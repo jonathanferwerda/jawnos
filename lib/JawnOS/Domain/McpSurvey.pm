@@ -53,23 +53,48 @@ sub mcp_survey_num {
 	return $n;
 }
 
-# The clamped limits. A saved Configure -> Plat -> Coding survey row
-# (mcp_survey_turns_soft/_hard/_total, mcp_survey_minutes_soft/_hard/_total,
-# mail app) is the first source; an environment variable overrides it for tests
-# or a machine: JAWNOS_MCP_SURVEY_TURNS_SOFT/_HARD/_TOTAL and
+# The clamped limits. The MCP server derives the raw turns/minutes from the
+# Coding agent's Turns per run and Minutes per run rows (mcp_survey_agent_limits)
+# and its environment variables override each key for tests or a machine:
+# JAWNOS_MCP_SURVEY_TURNS_SOFT/_HARD/_TOTAL and
 # JAWNOS_MCP_SURVEY_MINUTES_SOFT/_HARD/_TOTAL. The lifetime ceiling is the total
 # rows, defaulting to four times the hard limits and always above them. A
 # missing or bad value uses the house default; the low and high ends are clamped
 # so a typo cannot make every read refused at once or let a thread survey
 # without bound. Hard is always above soft.
+# The MCP survey budget follows the Coding agent's own per-run settings:
+# Turns per run (mail/coding_turns, default 60, 8..300) is the hard turn
+# limit and Minutes per run (mail/coding_run_minutes, default 30, 1..240) is
+# the hard minute limit. The soft warning sits at 40 percent of each (the old
+# 12/30 and 10/25 ratio); the lifetime cap across writes stays four times hard.
+our $mcp_survey_agent_turns_default = 60;
+our $mcp_survey_agent_minutes_default = 30;
+sub mcp_survey_agent_limits {
+	my ($turns, $minutes) = @_;
+	my $th = &mcp_survey_num($turns, $mcp_survey_agent_turns_default, 8, 300);
+	my $mh = &mcp_survey_num($minutes, $mcp_survey_agent_minutes_default, 1, 240);
+	my $ts = int($th * 2 / 5);
+	$ts = 1 if $ts < 1;
+	$ts = $th - 1 if $ts >= $th && $th > 1;
+	my $ms = int($mh * 2 / 5);
+	$ms = 1 if $ms < 1;
+	$ms = $mh - 1 if $ms >= $mh && $mh > 1;
+	return {
+		turns_soft => $ts,
+		turns_hard => $th,
+		minutes_soft => $ms,
+		minutes_hard => $mh,
+	};
+}
+
 sub mcp_survey_limits {
 	my ($raw) = @_;
 	$raw = {} unless ref $raw eq 'HASH';
-	my $ts = &mcp_survey_num($raw->{'turns_soft'}, $mcp_survey_turns_soft, 1, 60);
+	my $ts = &mcp_survey_num($raw->{'turns_soft'}, $mcp_survey_turns_soft, 1, 120);
 	my $th = &mcp_survey_num($raw->{'turns_hard'}, $mcp_survey_turns_hard, 2, 300);
 	$th = $ts + 1 if $th <= $ts;
-	my $ms = &mcp_survey_num($raw->{'minutes_soft'}, $mcp_survey_minutes_soft, 1, 60);
-	my $mh = &mcp_survey_num($raw->{'minutes_hard'}, $mcp_survey_minutes_hard, 2, 180);
+	my $ms = &mcp_survey_num($raw->{'minutes_soft'}, $mcp_survey_minutes_soft, 1, 120);
+	my $mh = &mcp_survey_num($raw->{'minutes_hard'}, $mcp_survey_minutes_hard, 2, 240);
 	$mh = $ms + 1 if $mh <= $ms;
 	# Accept either the raw Configure key (turns_total) or an already-computed
 	# limits hash (turns_total_hard) so calling limits on a limits hash is

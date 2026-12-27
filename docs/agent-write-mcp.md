@@ -478,23 +478,23 @@ still answered (the file may have changed outside), the third is refused. A
 `jawnos_run` job wait (`{"job":"..."}`) is not tracked - it repeats by
 design. A research thread's repeat refusal drops the write instruction.
 
-Limits are read from Configure → Plat → Coding: **MCP survey turns (soft)**,
-**(hard)** and **(total)**, **MCP survey minutes (soft)**, **(hard)** and
-**(total)** (`mail` app settings `mcp_survey_turns_soft`,
-`mcp_survey_turns_hard`, `mcp_survey_turns_total`, `mcp_survey_minutes_soft`,
-`mcp_survey_minutes_hard`, `mcp_survey_minutes_total`; defaults 12, 30, 120,
-10, 25 and 100). The total rows are the lifetime ceiling across writes
-(`turns_total_hard`/`minutes_total_hard`); left unset they default to four
-times the hard limits and are always kept above them, and the scope answer
-names them as `thread cap: N turns / M min across writes`. The server reads the
-saved rows from the live database through DBI (this machine's row, then `all`,
-then any row), cached for 15 seconds, so a save applies without a restart;
+Limits follow the Coding agent's own Configure → Plat → Coding **Turns per run**
+(`mail/coding_turns`, default 60, 8–300) and **Minutes per run**
+(`mail/coding_run_minutes`, default 30, 1–240): the hard limits are those two
+values, the soft warning is 40 percent of each (24 turns and 12 minutes by
+default), and the lifetime ceiling across writes is four times the hard limits
+(240 turns and 120 minutes by default, `turns_total_hard`/`minutes_total_hard`,
+always kept above the hard limits). The scope answer names the lifetime cap as
+`thread cap: N turns / M min across writes`. The server reads the two settings
+from the live database through DBI (this machine's row, then `all`, then any
+row), cached for 15 seconds, so a save applies without a restart;
 `JAWNOS_MCP_SURVEY_TURNS_SOFT`, `_TURNS_HARD`, `_TURNS_TOTAL`,
-`JAWNOS_MCP_SURVEY_MINUTES_SOFT`, `_MINUTES_HARD` and `_MINUTES_TOTAL` override
-the saved rows for tests or a machine. A bad value
-falls back to the default and the ends are clamped (soft turns 1–60, hard turns
-2–300, total turns 2–2000, soft minutes 1–60, hard minutes 2–180, total minutes
-2–1200; hard is always above soft and total above hard). The
+`JAWNOS_MCP_SURVEY_MINUTES_SOFT`, `_MINUTES_HARD` and `_MINUTES_TOTAL` still
+override them for tests or a machine. A bad value falls back to the default
+and the ends are clamped (soft turns 1–120, hard turns 2–300, total turns
+2–2000, soft minutes 1–120, hard minutes 2–240, total minutes 2–1200; hard is
+always above soft and total above hard). The separate MCP survey rows were
+removed from Configure; one pair of settings now drives both agents. The
 state is per scope in the server process and clears when the server restarts.
 A subagent gets a budget of its own, not the parent thread's: its survey key is
 namespaced apart from the scope (`<scope>#spawn-N`) and dropped when the child

@@ -35,8 +35,26 @@ is($L->{minutes_hard}, 25, 'default hard minute budget is 25');
 is($L->{turns_total_hard}, 120, 'default lifetime turn cap is four times hard (120)');
 is($L->{minutes_total_hard}, 100, 'default lifetime minute cap is four times hard (100)');
 
+my $A = subs::mcp_survey_agent_limits(60, 30);
+is($A->{turns_hard}, 60, 'the shared Turns per run setting is the hard turn budget');
+is($A->{minutes_hard}, 30, 'the shared Minutes per run setting is the hard minute budget');
+is($A->{turns_soft}, 24, 'the soft turn warning is 40 percent of hard');
+is($A->{minutes_soft}, 12, 'the soft minute warning is 40 percent of hard');
+my $A2 = subs::mcp_survey_agent_limits(30, 45);
+is($A2->{turns_hard}, 30, '30 turns sets the MCP hard turn limit');
+is($A2->{turns_soft}, 12, 'and its soft turn warning');
+is($A2->{minutes_hard}, 45, '45 minutes sets the MCP hard minute limit');
+is($A2->{minutes_soft}, 18, 'and its soft minute warning');
+is(subs::mcp_survey_agent_limits(9999, 9999)->{turns_hard}, 300, 'a huge shared turn setting is clamped to 300');
+is(subs::mcp_survey_agent_limits(1, 9999)->{turns_hard}, 8, 'a tiny shared turn setting is clamped to 8');
+is(subs::mcp_survey_agent_limits('bad', 'bad')->{minutes_hard}, 30, 'a bad shared minute setting falls back to 30');
+my $AL = subs::mcp_survey_limits(subs::mcp_survey_agent_limits(30, 45));
+is($AL->{turns_total_hard}, 120, 'the lifetime turn cap is four times the shared hard limit');
+is($AL->{minutes_total_hard}, 180, 'and the lifetime minute cap four times the shared hard limit');
+is(subs::mcp_survey_limits({ minutes_soft => 1, minutes_hard => 999 })->{minutes_hard}, 240, 'a hard minute budget is clamped to 240');
+
 my $C = subs::mcp_survey_limits({ turns_soft => 999, turns_hard => 9999, minutes_soft => 'x', minutes_hard => 0 });
-is($C->{turns_soft}, 60, 'a huge soft turn budget is clamped to 60');
+is($C->{turns_soft}, 120, 'a huge soft turn budget is clamped to 120');
 is($C->{turns_hard}, 300, 'a huge hard turn budget is clamped to 300');
 is($C->{minutes_soft}, 10, 'a bad soft minute value falls back to the default');
 is($C->{minutes_hard}, 11, 'a hard minute value below soft is pushed above it');
@@ -201,17 +219,11 @@ my $plat = '';
 	$plat = <$fh> // '';
 	close $fh;
 }
-like($plat, qr/MCP survey turns \(soft\)/, 'Plat offers the soft MCP survey turn row');
-like($plat, qr/'mcp_survey_turns_soft'/, 'and saves it as mcp_survey_turns_soft');
-like($plat, qr/'mcp_survey_turns_hard'/, 'Plat saves the hard turn row too');
-like($plat, qr/'mcp_survey_minutes_soft'/, 'Plat saves the soft minute row');
-like($plat, qr/'mcp_survey_minutes_hard'/, 'and the hard minute row');
-like($plat, qr/MCP survey turns \(total\)/, 'Plat offers the lifetime total turn row');
-like($plat, qr/'mcp_survey_turns_total'/, 'and saves it as mcp_survey_turns_total');
-like($plat, qr/MCP survey minutes \(total\)/, 'and the total minute row');
-like($plat, qr/'mcp_survey_minutes_total'/, 'saved as mcp_survey_minutes_total');
-like($plat, qr/setting="<%= \$name %>"/, 'each row saves under its own setting name');
-like($plat, qr/Read\/run turns before a Zed MCP agent is told to write/, 'the soft row hint names the effect');
+unlike($plat, qr/mcp_survey_turns_soft/, 'Plat no longer saves a separate MCP survey turn row');
+unlike($plat, qr/mcp_survey_minutes_hard/, 'or a separate MCP survey minute row');
+unlike($plat, qr/mcp_survey_turns_total/, 'or a lifetime MCP survey row');
+like($plat, qr/MCP survey budget/, 'Plat notes the MCP survey budget');
+like($plat, qr/Follows Turns per run and Minutes per run/, 'and names the coding settings it follows');
 my $help = '';
 {
 	open(my $fh, '<', "$root/perl/help/topics_configure.pl") or die $!;
@@ -219,9 +231,9 @@ my $help = '';
 	$help = <$fh> // '';
 	close $fh;
 }
-like($help, qr/MCP survey turns \(soft\) and \(hard\)/, 'the Configure help topic names the survey rows');
-like($help, qr/MCP survey minutes \(soft\) and \(hard\)/, 'and the minute rows');
-like($help, qr/MCP survey turns \(total\) and MCP survey minutes \(total\)/, 'the Configure help topic names the lifetime total rows');
+like($help, qr/follows Turns per run and Minutes per run/, 'the Configure help topic says the MCP survey follows the run settings');
+like($help, qr/soft warning is 40% of each/, 'and names the soft warning ratio');
+like($help, qr/lifetime cap across writes is four times the hard limits/, 'and names the lifetime cap');
 
 # --- the server end to end ---------------------------------------------------
 my $git = '';
@@ -478,12 +490,8 @@ SKIP: {
 	my $dbh = DBI->connect("dbi:SQLite:dbname=$sdb", '', '', { RaiseError => 1, PrintError => 0 });
 	$dbh->do('create table settings (setting text, value text, app text, device text, id integer)');
 	my @rows = (
-		[ 'mcp_survey_turns_soft', '2', 'mail', 'all', 1 ],
-		[ 'mcp_survey_turns_hard', '7', 'mail', 'all', 2 ],
-		[ 'mcp_survey_minutes_soft', '10', 'mail', 'all', 3 ],
-		[ 'mcp_survey_minutes_hard', '40', 'mail', 'zz-other', 4 ],
-		[ 'mcp_survey_turns_total', '9', 'mail', 'all', 5 ],
-		[ 'mcp_survey_minutes_total', '60', 'mail', 'all', 6 ],
+		[ 'coding_turns', '20', 'mail', 'all', 1 ],
+		[ 'coding_run_minutes', '45', 'mail', 'all', 2 ],
 	);
 	for my $r (@rows) {
 		$dbh->do('insert into settings (setting, value, app, device, id) values (?, ?, ?, ?, ?)', undef, @$r);
@@ -497,20 +505,20 @@ SKIP: {
 		JAWNOS_MCP_SURVEY_MINUTES_HARD => undef,
 	}, call(1, 'jawnos_privacy_scope', { id => 'settingprobe001' }));
 	is($c4, 0, 'settings session exits 0') or diag("stderr: $e4");
-	like(text($m4->[0]), qr/survey: 7 turns and 40 min of read\/run time before a write is required/,
-		'the saved Plat rows set the hard limits (the all row and the any-row fallback)');
+	like(text($m4->[0]), qr/survey: 20 turns and 45 min of read\/run time before a write is required/,
+		'the shared coding_rows set the MCP hard limits');
 	like(text($m4->[0]), qr/intent: build/, 'and the scope answer still names the intent');
-	like(text($m4->[0]), qr/thread cap: 9 turns \/ 60 min across writes/, 'the saved total rows set the thread cap');
+	like(text($m4->[0]), qr/thread cap: 80 turns \/ 180 min across writes/, 'the lifetime cap is four times the shared hard limits');
 	my ($c4b, $m4b, $e4b) = run_mcp_steps($repo, {
 		JAWNOS_WHERE_DB => $sdb,
 		JAWNOS_MCP_SURVEY_TURNS_SOFT => undef,
 		JAWNOS_MCP_SURVEY_TURNS_HARD => undef,
 		JAWNOS_MCP_SURVEY_MINUTES_SOFT => undef,
 		JAWNOS_MCP_SURVEY_MINUTES_HARD => undef,
-		JAWNOS_MCP_SURVEY_TURNS_TOTAL => '11',
+		JAWNOS_MCP_SURVEY_TURNS_TOTAL => '95',
 	}, call(1, 'jawnos_privacy_scope', { id => 'settingprobe003' }));
 	is($c4b, 0, 'total override session exits 0') or diag("stderr: $e4b");
-	like(text($m4b->[0]), qr/thread cap: 11 turns \/ 60 min across writes/, 'the env override replaces the saved total turn row');
+	like(text($m4b->[0]), qr/thread cap: 95 turns \/ 180 min across writes/, 'the env override replaces the derived total turn cap');
 }
 
 # The claim board is a read: its answer carries the survey line.

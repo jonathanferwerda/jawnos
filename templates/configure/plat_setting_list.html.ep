@@ -320,34 +320,10 @@
 						<label><%= &subs::ui('Minutes per run') %></label>
 						<input type="number" min="1" max="240" class="configure_input" data-reading="configure.plat.coding_run_minutes" app="mail" setting="coding_run_minutes" value="<%= $run_minutes %>" hint="<%= &subs::ui('How long one coding run may take before it stops; the default is 30 minutes and the most is 240') %>">
 					</div>
-					<%
-						my @mcp_survey = (
-							[ 'mcp_survey_turns_soft', 'MCP survey turns (soft)', 12, 1, 60,
-							  'Read/run turns before a Zed MCP agent is told to write; the default is 12' ],
-							[ 'mcp_survey_turns_hard', 'MCP survey turns (hard)', 30, 2, 300,
-							  'Read/run turns before read-only tools are refused until a changed tracked write (a checkpoint or scratch write does not count); the default is 30' ],
-							[ 'mcp_survey_minutes_soft', 'MCP survey minutes (soft)', 10, 1, 60,
-							  'Minutes of reading before a Zed MCP agent is told to write; the default is 10' ],
-							[ 'mcp_survey_minutes_hard', 'MCP survey minutes (hard)', 25, 2, 180,
-							  'Minutes of reading before read-only tools are refused until a changed tracked write (a checkpoint or scratch write does not count); the default is 25' ],
-							[ 'mcp_survey_turns_total', 'MCP survey turns (total)', 120, 2, 2000,
-							  'Read/run turns across writes before reads stay closed even after a write (the thread should finish or start fresh); the default is 120' ],
-							[ 'mcp_survey_minutes_total', 'MCP survey minutes (total)', 100, 2, 1200,
-							  'Minutes of reading across writes before reads stay closed even after a write (the thread should finish or start fresh); the default is 100' ],
-						);
-					%>
-					<% foreach my $row (@mcp_survey) {
-						my ($name, $label, $default, $low, $high, $hint) = @$row;
-						my $v = &subs::setting_grabber({ app => 'mail', setting => $name });
-						$v = $default unless defined $v && $v =~ /^\d+$/;
-						$v = $low if $v < $low;
-						$v = $high if $v > $high;
-					%>
 					<div class="cfg-row">
-						<label><%= &subs::ui($label) %></label>
-						<input type="number" min="<%= $low %>" max="<%= $high %>" class="configure_input" data-reading="configure.plat.<%= $name %>" app="mail" setting="<%= $name %>" value="<%= $v %>" hint="<%= &subs::ui($hint) %>">
+						<label><%= &subs::ui('MCP survey budget') %></label>
+						<span><%= &subs::ui('Follows Turns per run and Minutes per run: the hard limit is each value, the soft warning is 40% of it and the lifetime cap across writes is four times') %></span>
 					</div>
-					<% } %>
 					<% if ($setting eq 'coding_assistant') {
 						my $review = &subs::setting_grabber({ app => 'mail', setting => 'coding_review' });
 						$review = 'on' unless defined $review && length $review;

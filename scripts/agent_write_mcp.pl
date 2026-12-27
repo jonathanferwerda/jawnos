@@ -5630,36 +5630,40 @@ sub mcp_survey_module_loaded {
 	return eval { require $MCP_SURVEY_MODULE; 1 } ? 1 : 0;
 }
 
-# The clamped limits. A saved Configure -> Plat -> Coding survey row
-# (mcp_survey_turns_soft/_hard/_total, mcp_survey_minutes_soft/_hard/_total,
-# mail app) is the first source; an environment variable overrides it for tests
-# or a machine: JAWNOS_MCP_SURVEY_TURNS_SOFT/_HARD/_TOTAL and
+# The clamped limits. The raw turns/minutes follow the Coding agent's own
+# Turns per run and Minutes per run rows (mcp_survey_agent_limits: hard equal to
+# those, soft at 40%, lifetime cap four times hard), read from the live database
+# below. An environment variable overrides any key for tests or a machine:
+# JAWNOS_MCP_SURVEY_TURNS_SOFT/_HARD/_TOTAL and
 # JAWNOS_MCP_SURVEY_MINUTES_SOFT/_HARD/_TOTAL.
 sub mcp_survey_limits {
 	return undef unless mcp_survey_module_loaded();
 	my $set = mcp_survey_settings();
+	my $base = eval { subs::mcp_survey_agent_limits($set->{'coding_turns'}, $set->{'coding_run_minutes'}) };
+	$base = {} unless ref $base eq 'HASH';
 	my $pick = sub {
 		my ($env, $name) = @_;
 		return $ENV{$env} if defined $env && exists $ENV{$env} && defined $ENV{$env} && length $ENV{$env};
-		return $set->{$name};
+		return $base->{$name};
 	};
 	my $l = eval {
 		subs::mcp_survey_limits({
-			turns_soft => $pick->('JAWNOS_MCP_SURVEY_TURNS_SOFT', 'mcp_survey_turns_soft'),
-			turns_hard => $pick->('JAWNOS_MCP_SURVEY_TURNS_HARD', 'mcp_survey_turns_hard'),
-			minutes_soft => $pick->('JAWNOS_MCP_SURVEY_MINUTES_SOFT', 'mcp_survey_minutes_soft'),
-			minutes_hard => $pick->('JAWNOS_MCP_SURVEY_MINUTES_HARD', 'mcp_survey_minutes_hard'),
-			turns_total => $pick->('JAWNOS_MCP_SURVEY_TURNS_TOTAL', 'mcp_survey_turns_total'),
-			minutes_total => $pick->('JAWNOS_MCP_SURVEY_MINUTES_TOTAL', 'mcp_survey_minutes_total'),
+			turns_soft => $pick->('JAWNOS_MCP_SURVEY_TURNS_SOFT', 'turns_soft'),
+			turns_hard => $pick->('JAWNOS_MCP_SURVEY_TURNS_HARD', 'turns_hard'),
+			minutes_soft => $pick->('JAWNOS_MCP_SURVEY_MINUTES_SOFT', 'minutes_soft'),
+			minutes_hard => $pick->('JAWNOS_MCP_SURVEY_MINUTES_HARD', 'minutes_hard'),
+			turns_total => $pick->('JAWNOS_MCP_SURVEY_TURNS_TOTAL', 'turns_total'),
+			minutes_total => $pick->('JAWNOS_MCP_SURVEY_MINUTES_TOTAL', 'minutes_total'),
 		})
 	};
 	return ref $l eq 'HASH' ? $l : undef;
 }
 
-# The saved survey rows, read through DBI from the live database: this
-# machine's row, then 'all', then any row for the setting. Cached for
-# $MCP_SETTING_TTL seconds; no database or no DBI is an empty answer (the code
-# defaults apply). Never dies: a settings problem must not take tools down.
+# The saved Coding agent rows (coding_turns and coding_run_minutes, mail app),
+# read through DBI from the live database: this machine's row, then 'all', then
+# any row for the setting. Cached for $MCP_SETTING_TTL seconds; no database or
+# no DBI is an empty answer (the code defaults apply). Never dies: a settings
+# problem must not take tools down.
 sub mcp_survey_settings {
 	my $now = time();
 	{
@@ -5682,7 +5686,7 @@ sub mcp_survey_settings {
 			};
 			if ($dbh) {
 				my @devices = (mcp_time_device(), 'all', '');
-				for my $name (qw(mcp_survey_turns_soft mcp_survey_turns_hard mcp_survey_turns_total mcp_survey_minutes_soft mcp_survey_minutes_hard mcp_survey_minutes_total)) {
+				for my $name (qw(coding_turns coding_run_minutes)) {
 					for my $device (@devices) {
 						my ($sth, $ok, $value);
 						if (length $device) {

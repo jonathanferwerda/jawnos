@@ -273,9 +273,9 @@ Tools:
   twelve refuse a read-only reply (a shell survey included); a changed write to a
   tracked or new file (a worktree new file included), bump or commit resets it (a scratch/checkpoint write, a no-op, a
   refused write or a write-scope subagent does not), and a write of identical
-  content reports `no change` and does not reset it; the MCP thread's lifetime
-  ceiling across writes is set by Configure's MCP survey turns (total) and
-  minutes (total) rows;
+  content reports `no change` and does not reset it; the MCP thread follows the same
+  Turns per run and Minutes per run limits (hard at those values, soft at 40%,
+  lifetime cap four times hard);
   the thinking level is per-turn adaptive (survey continuations at `low`, decision turns at the configured
   level, the `NOTE:` digest carrying the plan), and terminal commands cap at 16384 characters so heredoc edits fit.
   Only read-only turns advance it (checks and refused turns do not; a
