@@ -14,7 +14,7 @@ pub static ROUTES: &[RouteSpec] = &[
 		kind: RouteKind::Write,
 		params: &["conversation"],
 		required: &[],
-		confirm: Some("I can stop the coding agent after its current step. Confirm it and I will."),
+		confirm: Some("I can stop the coding agent now. Confirm it and I will."),
 	},
 	RouteSpec {
 		name: "box_office.approve",

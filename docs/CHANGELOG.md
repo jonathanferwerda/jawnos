@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7554 - coding: the stop-the-coding-agent capability says stop now
 - v0.1.7553 - coding: IDE Stop ends the run at once instead of waiting for the step in flight
 - v0.1.7552 - claim board slot: skip the agent-board sweeps on non-coding-box machines too
 - v0.1.7551 - jobs: a slice linked to a coding thread belongs to that thread's coding agent

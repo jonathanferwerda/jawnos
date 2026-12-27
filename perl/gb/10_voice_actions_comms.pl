@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package gb;
 use strict;
 use warnings;
@@ -586,15 +587,15 @@ push @gb::app_actions_fallback, (
 			return 'I turned off ' . $label . $app . '.';
 		},
 	},
-	# Stopping the coding agent is the run's own cancel; it stops after the step
-	# it is on and rolls nothing back, which the confirmation says.
+	# Stopping the coding agent is the run's own cancel; it kills the running
+	# job at once and rolls nothing back, which the confirmation says.
 	{
 		app => 'agents', do => 'stop_coding', kind => 'write',
 		method => 'post', route => '/manager/coding/cancel',
 		params => { conversation => 'the coding conversation, coding unless given' },
 		required => {},
-		confirm => 'I can stop the coding agent after its current step. Confirm it and I will.',
-		desc => 'stop the coding agent after its current step',
+		confirm => 'I can stop the coding agent now. Confirm it and I will.',
+		desc => 'stop the coding agent now',
 		speech => sub {
 			my $d = ref $_[0] eq 'HASH' ? $_[0] : {};
 			return 'The coding agent is stopping after this step.' if $d->{'ok'};

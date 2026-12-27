@@ -223,6 +223,10 @@ matches the app's area (or in `03_engines_and_tools.pl` for a lone action):
 - `perl/gb/09_voice_actions_house.pl` — clock alarms and timers, tasks, money,
   warehouse, inventory, weather and the life reads.
 - `perl/gb/10_voice_actions_comms.pl` — email send/search, SMS, phone, music.
+  It also carries the coding-agent stop action, whose words, desc and confirm
+  say "stop the coding agent now" (the hard stop ends the run at once); the
+  capability source `perl/gb/app_actions.jawncode` carries the same wording and
+  the emitter regenerates the generated rows.
 - `perl/gb/11_voice_actions_system.pl` — power, notifications, packages, network,
   security, handbook, scan, studio, games, notes, search, ide, process monitor.
 - `perl/gb/12_voice_actions_errand.pl` — market needs/wants, call screening, the

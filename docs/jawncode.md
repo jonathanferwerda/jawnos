@@ -717,6 +717,13 @@ map. `t/642-jawncode-app-source.t` pins the source-to-data chain and proves the
 authority: an edit to a form in a temporary source reaches a temporary module
 while the fallback row still carries the old text.
 
+The `agents_stop_coding` wording is the latest example: its words, desc, answers
+and confirm say "stop the coding agent now" in `perl/gb/app_actions.jawncode`,
+and the emitter wrote the new text into `t/fixtures/jawncode-app-actions.json`
+and `perl/gb/app_actions_generated.pl`, with the fallback row in
+`perl/gb/10_voice_actions_comms.pl` and the engine route catalog
+`engine/crates/jawn-web/src/routes_generated.rs` kept in step.
+
 The same run emits the guide tools and the policy rows. The guide-tool source
 is the input too:
 

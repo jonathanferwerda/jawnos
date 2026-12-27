@@ -1419,12 +1419,12 @@ our @app_actions_generated = (
 		kind => 'write',
 		method => 'post',
 		route => '/manager/coding/cancel',
-		desc => 'stop the coding agent after its current step',
+		desc => 'stop the coding agent now',
 		params => {
 			'conversation' => 'the coding conversation, coding unless given',
 		},
 		required => {},
-		confirm => 'I can stop the coding agent after its current step. Confirm it and I will.',
+		confirm => 'I can stop the coding agent now. Confirm it and I will.',
 		speaks => 1,
 	},
 	{
