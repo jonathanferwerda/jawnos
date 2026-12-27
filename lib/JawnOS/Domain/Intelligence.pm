@@ -2348,6 +2348,75 @@ sub intelligence_claim_ready_start {
 	};
 }
 
+# Report a bug or request a feature from the IDE Claims pane. The job board
+# script remains the only writer: the report becomes an ordinary job labelled
+# bug or feature plus priority-<key>, so the Progress priority filter and the
+# Priority sort can order it. A chosen team is queued through the same
+# Assign to team path; the job is posted either way and a failed queue is
+# returned as team_error. Similar jobs are returned as a hint, not a block.
+sub intelligence_claim_job_report {
+	my (%p) = @_;
+	my $trim = sub {
+		my ($v) = @_;
+		return '' unless defined $v && !ref $v;
+		$v = "$v";
+		$v =~ s/^\s+|\s+$//g;
+		return $v;
+	};
+	my $type = lc $trim->($p{'type'} // $p{'kind'});
+	$type = 'feature' if $type eq 'request' || $type eq 'feature_request';
+	return { ok => 0, error => 'type must be bug or feature' }
+		unless $type eq 'bug' || $type eq 'feature';
+	my $title = $trim->($p{'title'});
+	$title =~ s/\s+/ /g;
+	return { ok => 0, error => 'a title is required' } unless length $title;
+	return { ok => 0, error => 'the title is too long (200 characters max)' } if length($title) > 200;
+	my $body = $_claim_text->(defined $p{'body'} ? $p{'body'} : ($p{'details'} // ''), 12000);
+	my $priority = lc $trim->($p{'priority'});
+	$priority = 'normal' if !length $priority || $priority eq 'medium';
+	return { ok => 0, error => 'priority must be low, normal, high or critical' }
+		unless $priority =~ /^(?:low|normal|high|critical)$/;
+	my $team = $trim->($p{'team'});
+	my $repo = ref $p{'repo'} eq 'HASH' ? $p{'repo'} : $_claim_repo->();
+	return { ok => 0, error => 'The job board is not in a git checkout.' } unless $repo;
+	if (length $team) {
+		my $tl = intelligence_claim_team_list(repo => $repo);
+		my %have = map { ($_->{'id'} // '') => 1 } @{ (ref $tl eq 'HASH' ? ($tl->{'teams'} || []) : []) };
+		return { ok => 0, error => "no team $team" } unless $have{$team};
+	}
+	my $agent = defined $p{'agent'} && length $p{'agent'} ? $trim->($p{'agent'}) : 'owner';
+	my ($rc, $out, $err) = $_job_exec->($repo, 'post', '--json',
+		'--agent', $agent, '--title', $title, '--body', $body,
+		'--label', $type, '--label', "priority-$priority");
+	$err =~ s/\s+$// if defined $err;
+	my $ans = eval { decode_json($out) };
+	if ($rc != 0 || ref $ans ne 'HASH' || !$ans->{'ok'} || ref $ans->{'job'} ne 'HASH') {
+		return { ok => 0, error => (length($err // '') ? $err : (length($out // '') ? $out : 'could not post the report')) };
+	}
+	my $job = $ans->{'job'};
+	my $id = $job->{'id'} // '';
+	my @labels = @{ (ref $job->{'labels'} eq 'ARRAY') ? $job->{'labels'} : [] };
+	my ($queued, $team_error);
+	if (length $team && length $id) {
+		my $q = eval { &intelligence_claim_team_queue($team, $id, repo => $repo, from => $agent) };
+		if (ref $q eq 'HASH' && $q->{'ok'}) { $queued = 1; }
+		else { $team_error = (ref $q eq 'HASH' && $q->{'error'}) ? $q->{'error'} : 'could not assign the job to the team'; }
+	}
+	return {
+		ok => 1,
+		id => $id,
+		title => ($job->{'title'} // $title),
+		type => $type,
+		priority => $priority,
+		labels => \@labels,
+		job => $job,
+		similar => (ref $ans->{'similar'} eq 'ARRAY' ? $ans->{'similar'} : []),
+		(length $team ? (team => $team) : ()),
+		(length $team && $queued ? (queued => 1) : ()),
+		(defined $team_error ? (team_error => $team_error) : ()),
+	};
+}
+
 # A house-side thumb on a job: up or down (none clears it). The job board stays
 # the owner of the file and lock; this only runs its vote command.
 sub intelligence_claim_job_vote {

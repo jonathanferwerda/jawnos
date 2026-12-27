@@ -1996,4 +1996,35 @@ sub action_92040 {
 	}, status => ($ans->{'ok'} ? 200 : 400));
 }
 
+# POST /manager/intelligence/claims/report
+#
+# Report a bug or request a feature from the IDE Claims pane. The domain posts
+# it as an ordinary job on the shared board (type and priority labels) and,
+# when a team is chosen, adds it to that team's job queue. The reply carries
+# the new job id so the pane can refresh and open it.
+sub action_92041 {
+	my $c = shift;
+	my %p = map { $_ => ($c->param($_) // '') } qw(type title body priority team);
+	$p{'agent'} = _claims_team_trim($c->param('agent')) if defined $c->param('agent');
+	my $res = eval { &subs::intelligence_claim_job_report(%p) }
+		|| { ok => 0, error => 'the report could not be posted' };
+	if ($res->{'ok'}) {
+		eval { &Websocket::send('server', { agent_claims => 'changed' }) };
+		$c->render(json => {
+			ok => 1,
+			id => $res->{'id'},
+			title => $res->{'title'},
+			type => $res->{'type'},
+			priority => $res->{'priority'},
+			labels => $res->{'labels'},
+			similar => $res->{'similar'},
+			($res->{'team'} ? (team => $res->{'team'}) : ()),
+			($res->{'queued'} ? (queued => 1) : ()),
+			($res->{'team_error'} ? (team_error => $res->{'team_error'}) : ()),
+		});
+		return;
+	}
+	$c->render(json => { ok => 0, error => ($res->{'error'} // 'the report could not be posted') }, status => 400);
+}
+
 1;

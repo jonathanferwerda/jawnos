@@ -1828,12 +1828,12 @@ function ideClaimsStop() {
 // (idePanelFiltersApply), which the poll calls beside ideAuditApply.
 var idePanelFilter = {
 	claims:   { q: '', status: 'all', sort: 'priority' },
-	progress: { q: '', status: 'all', sort: 'priority' }
+	progress: { q: '', status: 'all', priority: 'all', sort: 'priority' }
 };
 
 function idePanelState(which) {
 	if (!idePanelFilter[which]) {
-		idePanelFilter[which] = { q: '', type: 'all', status: 'all', sort: 'priority' };
+		idePanelFilter[which] = { q: '', type: 'all', status: 'all', priority: 'all', sort: 'priority' };
 	}
 	return idePanelFilter[which];
 }
@@ -1863,6 +1863,11 @@ function idePanelMatch(el, state) {
 	if (status !== 'all') {
 		var group = row.attr('data-status-group') || row.attr('data-state') || '';
 		if (group !== status) { return false; }
+	}
+	var prio = state.priority || 'all';
+	if (prio !== 'all') {
+		var level = row.attr('data-priority-level') || 'none';
+		if (level !== prio) { return false; }
 	}
 	return true;
 }
@@ -2010,6 +2015,10 @@ function idePanelFiltersApply(win) {
 			var on = ($(this).attr('data-panel-filter-status') || '') === (state.status || 'all');
 			$(this).toggleClass('is_active', on).attr('aria-pressed', on ? 'true' : 'false');
 		});
+		bar.find('.claim_audit_chip[data-panel-filter-priority]').each(function () {
+			var on = ($(this).attr('data-panel-filter-priority') || '') === (state.priority || 'all');
+			$(this).toggleClass('is_active', on).attr('aria-pressed', on ? 'true' : 'false');
+		});
 		bar.find('.claim_audit_chip[data-panel-filter-sort]').each(function () {
 			var on = ($(this).attr('data-panel-filter-sort') || '') === (state.sort || 'priority');
 			$(this).toggleClass('is_active', on).attr('aria-pressed', on ? 'true' : 'false');
@@ -2045,6 +2054,13 @@ $(document).on('click', '#ide_claims .claim_audit_chip[data-panel-filter-status]
 	var which = $(this).attr('data-panel-filter-for') || '';
 	if (!which) { return; }
 	idePanelState(which).status = $(this).attr('data-panel-filter-status') || 'all';
+	idePanelFiltersApply($(this).closest('.wind'));
+});
+$(document).on('click', '#ide_claims .claim_audit_chip[data-panel-filter-priority]', function (e) {
+	e.preventDefault();
+	var which = $(this).attr('data-panel-filter-for') || '';
+	if (!which) { return; }
+	idePanelState(which).priority = $(this).attr('data-panel-filter-priority') || 'all';
 	idePanelFiltersApply($(this).closest('.wind'));
 });
 $(document).on('click', '#ide_claims .claim_audit_chip[data-panel-filter-sort]', function (e) {
@@ -2992,6 +3008,131 @@ function ideClaimTeamQueue(team, id) {
 		}
 	});
 }
+
+// ---- Report a bug or request a feature ------------------------------------
+// The overlay sits beside #ide_claims, outside the 3-second board swap, so an
+// open form is never wiped. The report posts through the claims/report route,
+// which adds an ordinary job (bug or feature plus a priority label) and queues
+// it on a team when one is chosen.
+function ideClaimReportBox(win) {
+	var w = ideWind(win);
+	if (!w.length) { w = ideFrontWindow(); }
+	var box = w.find('#ide_claim_report');
+	return box.length ? box : $('#ide_claim_report');
+}
+function ideClaimReportStatus(box, text, isError) {
+	var st = box.find('.ide_claim_report_status');
+	if (!st.length) { return; }
+	st.text(text || '').toggleClass('is_error', !!isError).attr('hidden', !text);
+}
+function ideClaimReportTeams(box) {
+	var sel = box.find('select[name="team"]');
+	if (!sel.length) { return; }
+	var current = sel.val() || '';
+	$.ajax({
+		url: '/manager/intelligence/claims/teams',
+		type: 'GET',
+		dataType: 'json',
+		cache: false,
+		success: function (r) {
+			var teams = (r && r.ok && r.teams) ? r.teams : [];
+			sel.find('option').filter(function () { return ($(this).val() || '') !== ''; }).remove();
+			$.each(teams, function (i, t) {
+				var id = String((t && t.id) || '');
+				if (!id) { return; }
+				sel.append($('<option></option>').val(id).text(id));
+			});
+			if (current) { sel.val(current); }
+		}
+	});
+}
+function ideClaimReportOpen(win) {
+	var box = ideClaimReportBox(win);
+	if (!box.length) { return; }
+	box.removeAttr('hidden');
+	ideClaimReportStatus(box, '', false);
+	ideClaimReportTeams(box);
+	var title = box.find('input[name="title"]');
+	if (title.length) { title.trigger('focus'); }
+}
+function ideClaimReportClose(win) {
+	var box = ideClaimReportBox(win);
+	if (!box.length) { return; }
+	box.attr('hidden', true);
+	ideClaimReportStatus(box, '', false);
+}
+function ideClaimReportSubmit(form) {
+	form = $(form);
+	var box = form.closest('#ide_claim_report');
+	var title = String(form.find('input[name="title"]').val() || '').replace(/^\s+|\s+$/g, '');
+	if (!title) {
+		ideClaimReportStatus(box, ideAgentT('A title is required.'), true);
+		form.find('input[name="title"]').trigger('focus');
+		return;
+	}
+	var data = {
+		type: form.find('input[name="type"]:checked').val() || 'bug',
+		title: title,
+		body: form.find('textarea[name="body"]').val() || '',
+		priority: form.find('select[name="priority"]').val() || 'normal',
+		team: form.find('select[name="team"]').val() || ''
+	};
+	var btn = form.find('.ide_claim_report_submit');
+	if (btn.prop('disabled')) { return; }
+	btn.prop('disabled', true);
+	ideClaimReportStatus(box, ideAgentT('Reporting…'), false);
+	$.ajax({
+		url: '/manager/intelligence/claims/report',
+		type: 'POST',
+		dataType: 'json',
+		data: data,
+		success: function (r) {
+			if (!r || !r.ok) {
+				ideClaimReportStatus(box, (r && r.error) || ideAgentT('The report could not be posted.'), true);
+				return;
+			}
+			var id = String(r.id || '');
+			var win = form.closest('.wind');
+			form.find('input[name="title"]').val('');
+			form.find('textarea[name="body"]').val('');
+			form.find('select[name="team"]').val('');
+			form.find('input[name="type"][value="bug"]').prop('checked', true);
+			form.find('select[name="priority"]').val('normal');
+			ideClaimReportClose(win);
+			if (id) {
+				ideClaimAgentNote(ideAgentT('Reported job ') + id);
+				ideClaimsPanelSet('progress', win);
+				ideClaimsNudge(win);
+				ideClaimDetailOpen(id, win);
+			} else {
+				ideClaimsNudge(win);
+			}
+		},
+		error: function (xhr) {
+			var r = xhr && xhr.responseJSON;
+			ideClaimReportStatus(box, (r && r.error) || ideAgentT('The report could not be posted.'), true);
+		},
+		complete: function () { btn.prop('disabled', false); }
+	});
+}
+$(document).on('click', '#ide_claims .ide_claim_report_btn', function (e) {
+	e.preventDefault();
+	ideClaimReportOpen($(this).closest('.wind'));
+});
+$(document).on('click', '#ide_claim_report .ide_claim_report_close, #ide_claim_report .ide_claim_report_cancel', function (e) {
+	e.preventDefault();
+	ideClaimReportClose($(this).closest('.wind'));
+});
+$(document).on('click', '#ide_claim_report', function (e) {
+	if (e.target === this) { ideClaimReportClose($(this).closest('.wind')); }
+});
+$(document).on('submit', '#ide_claim_report form', function (e) {
+	e.preventDefault();
+	ideClaimReportSubmit(this);
+});
+$(document).on('keydown', '#ide_claim_report', function (e) {
+	if (e.key === 'Escape') { e.preventDefault(); ideClaimReportClose($(this).closest('.wind')); }
+});
 
 function ideClaimPlayTeam(team, pane, concurrency, minutes) {
 	team = String(team || '');

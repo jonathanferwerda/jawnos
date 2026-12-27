@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7532 - IDE Claims: report a bug or feature overlay with priority and team; Progress priority filter
 - v0.1.7531 - fix(clothesline): require regular episode gaps for an anticipatory rhythm
 - v0.1.7530 - agent messages: index as msg:<id> chunks and add claim show
 - claim messages: stamp warranty and prune all stale messages

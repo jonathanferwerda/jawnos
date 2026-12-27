@@ -18,20 +18,24 @@
 <% my $search_blob = (ref $search_blob eq 'CODE') ? $search_blob : sub { return '' }; %>
 <% my $status_group = (ref $status_group eq 'CODE') ? $status_group : sub { return 'open' }; %>
 <% my $rollup = (ref $rollup eq 'CODE') ? $rollup : sub { return (0, 0, 0, 1) }; %>
+<% my $job_priority = (ref $job_priority eq 'CODE') ? $job_priority : sub { return undef }; %>
 <% my ($done, $active, $open, $total) = $rollup->($n); %>
 <% my $eff = ($total > 0 && $done == $total) ? 'done' : $status; %>
 <% my $eff_group = ($total > 0 && $done == $total) ? 'done' : ($status eq 'open' ? 'open' : 'active'); %>
 <% my $pct = $total > 0 ? int($done * 100 / $total + 0.5) : 0; %>
 <% my $vote = $n->{'vote'} // ''; %>
-<% my $priority = $vote eq 'up' ? 2 : $vote eq 'down' ? 0 : 1; %>
+<% my $nprio = $job_priority->($n); %>
+<% my $nkey = $nprio ? $nprio->{'key'} : 'none'; %>
+<% my $priority = $nprio ? 30 + $nprio->{'rank'} : ($vote eq 'up' ? 2 : $vote eq 'down' ? 0 : 1); %>
 <% my @show = $depth < 6 ? grep { ref $_ eq 'HASH' && !$seen->{ $_->{'id'} // '' } } @kids : (); %>
 <% $seen->{$id} = 1 if length $id; %>
-<div class="claim_progress_node claim_graph_node claim_progress_depth_<%= $depth %>" data-job-id="<%= $id %>" data-sort-id="<%= $id %>"<% if (@kids) { %> data-collapse-id="<%= $id %>" data-collapse-default="<%= ($done >= $total) ? 1 : 0 %>"<% } %> data-job-detail="<%= $id %>" data-thread="<%= $n->{'thread'} // '' %>" data-host="<%= $n->{'host'} // '' %>" data-status="<%= $status %>" data-status-group="<%= $eff_group %>" data-type="<%= join(' ', @{ $type_keys->($n) }) %>" data-date="<%= $n->{'created_at'} // 0 %>" data-priority="<%= $priority %>" data-search="<%= $search_blob->($n) %>" role="button" tabindex="0">
+<div class="claim_progress_node claim_graph_node claim_progress_depth_<%= $depth %>" data-job-id="<%= $id %>" data-sort-id="<%= $id %>"<% if (@kids) { %> data-collapse-id="<%= $id %>" data-collapse-default="<%= ($done >= $total) ? 1 : 0 %>"<% } %> data-job-detail="<%= $id %>" data-thread="<%= $n->{'thread'} // '' %>" data-host="<%= $n->{'host'} // '' %>" data-status="<%= $status %>" data-status-group="<%= $eff_group %>" data-priority-level="<%= $nkey %>" data-type="<%= join(' ', @{ $type_keys->($n) }) %>" data-date="<%= $n->{'created_at'} // 0 %>" data-priority="<%= $priority %>" data-search="<%= $search_blob->($n) %>" role="button" tabindex="0">
 	<div class="claim_progress_node_head">
 		<% if (@kids) { %><button type="button" class="claim_progress_collapse" data-collapse-for="<%= $id %>" aria-expanded="<%= ($done >= $total) ? 'false' : 'true' %>" hint="<%= &subs::ui('Collapse or expand sub-slices') %>" aria-label="<%= &subs::ui('Collapse or expand sub-slices') %>">▾</button><% } %>
 		<% if (defined $n->{'order'}) { %><span class="claim_progress_order" hint="<%= &subs::ui('Order') %>"><%= $n->{'order'} %></span><% } %>
 		<span class="wb_id"><%= $id %></span>
 		<span class="claim_job_status claim_job_status_<%= $eff %>"><%= $eff %></span>
+		<% if ($nprio) { %><span class="claim_priority_chip claim_priority_<%= $nprio->{'key'} %>" hint="<%= &subs::ui('Priority') %>"><%= $nprio->{'label'} %></span><% } %>
 		<span class="claim_progress_title"><%= $n->{'title'} %></span>
 		<% if (@kids) { %><span class="claim_progress_ratio"><%= $done %>/<%= $total %></span><% } %>
 		<span class="claim_progress_actions">
@@ -48,7 +52,7 @@
 	<div class="claim_progress_children">
 		<div class="claim_progress_children_summary"><%= scalar @show %> <%= &subs::ui('sub-slices') %> · <%= $done %>/<%= $total %></div>
 		<div class="claim_progress_children_list">
-			<% foreach my $k (@show) { %><%= include 'apps/intelligence/claim_progress_node', node => $k, by => $by, all => $all, seen => $seen, depth => $depth + 1, rollup => $rollup, type_keys => $type_keys, search_blob => $search_blob, status_group => $status_group %><% } %>
+			<% foreach my $k (@show) { %><%= include 'apps/intelligence/claim_progress_node', node => $k, by => $by, all => $all, seen => $seen, depth => $depth + 1, rollup => $rollup, type_keys => $type_keys, search_blob => $search_blob, status_group => $status_group, job_priority => $job_priority %><% } %>
 		</div>
 	</div>
 	<% } %>

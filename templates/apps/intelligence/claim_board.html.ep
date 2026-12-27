@@ -48,6 +48,31 @@ my $job_type_keys = sub {
 	my %lab = map { lc($_ // '') => 1 } @{ (ref $j->{'labels'} eq 'ARRAY') ? $j->{'labels'} : [] };
 	return [ grep { $lab{$_} } map { $_->{'key'} } @job_types ];
 };
+# Priority labels: a report carries one priority-<key> label, and the Progress
+# priority filter and Sort -> Priority read it. A job without one keeps the
+# vote-derived priority.
+my @priority_levels = (
+	{ key => 'critical', label => &subs::ui('Critical'), rank => 4 },
+	{ key => 'high',     label => &subs::ui('High'),     rank => 3 },
+	{ key => 'normal',   label => &subs::ui('Normal'),   rank => 2 },
+	{ key => 'low',      label => &subs::ui('Low'),      rank => 1 },
+);
+my %priority_by_key = map { $_->{'key'} => $_ } @priority_levels;
+my $job_priority = sub {
+	my ($j) = @_;
+	return undef unless ref $j eq 'HASH' && ref $j->{'labels'} eq 'ARRAY';
+	for my $l (@{ $j->{'labels'} }) {
+		next unless defined && !ref;
+		next unless lc($l) =~ /^priority[-_:](critical|high|normal|medium|low)$/;
+		my $k = $1; $k = 'normal' if $k eq 'medium';
+		return $priority_by_key{$k};
+	}
+	return undef;
+};
+my $job_priority_key = sub {
+	my $p = $job_priority->($_[0]);
+	return $p ? $p->{'key'} : 'none';
+};
 my $status_group = sub {
 	my ($s) = @_;
 	$s = lc($s // 'open');
@@ -147,8 +172,9 @@ foreach my $pj ( @prog_roots ) {
 	push @prog_projects, { %$pj, '__done' => $d, '__active' => $a, '__open' => $o, '__total' => $t, '__done_all' => ($t > 0 && $d == $t) ? 1 : 0, '__group' => ($t > 0 && $d == $t) ? 'done' : (($a > 0 || $d > 0) ? 'active' : 'open') };
 }
 @prog_projects = sort {
-	my $pa = ($a->{'vote'} // '') eq 'up' ? 2 : ($a->{'vote'} // '') eq 'down' ? 0 : 1;
-	my $pb = ($b->{'vote'} // '') eq 'up' ? 2 : ($b->{'vote'} // '') eq 'down' ? 0 : 1;
+	my $qa = $job_priority->($a); my $qb = $job_priority->($b);
+	my $pa = $qa ? 30 + $qa->{'rank'} : (($a->{'vote'} // '') eq 'up' ? 2 : ($a->{'vote'} // '') eq 'down' ? 0 : 1);
+	my $pb = $qb ? 30 + $qb->{'rank'} : (($b->{'vote'} // '') eq 'up' ? 2 : ($b->{'vote'} // '') eq 'down' ? 0 : 1);
 	($pb <=> $pa)
 		|| (($b->{'created_at'} // 0) <=> ($a->{'created_at'} // 0))
 		|| ($a->{'id'} cmp $b->{'id'})
@@ -180,6 +206,7 @@ my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_to
 		<button type="button" class="ide_claim_pill is_active" data-claim-pill="progress" role="tab" aria-selected="true" hint="<%= &subs::ui('Project progress') %>"><%= &subs::ui('Progress') %> <span class="ide_claim_pill_count"><%= scalar @prog_projects %></span></button>
 		<button type="button" class="ide_claim_pill" data-claim-pill="claims" role="tab" aria-selected="false" hint="<%= &subs::ui('Claims') %>"><%= &subs::ui('Claims') %></button>
 		<button type="button" class="ide_claim_pill" data-claim-pill="teams" role="tab" aria-selected="false" hint="<%= &subs::ui('Teams and peasantry') %>"><%= &subs::ui('Teams') %> <span class="ide_claim_pill_count"><%= scalar @{$teams} + scalar @{$peasants} %></span></button>
+		<button type="button" class="ide_claim_report_btn" data-claim-report="open" hint="<%= &subs::ui('Report a bug or request a feature') %>"><%= &subs::ui('Report') %></button>
 	</div>
 
 	<div class="claim_panel" data-claim-panel="claims" role="tabpanel">
@@ -285,6 +312,13 @@ my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_to
 				<button type="button" class="claim_audit_chip" data-panel-filter-status="open" data-panel-filter-for="progress" aria-pressed="false"><%= &subs::ui('Not started') %></button>
 				<button type="button" class="claim_audit_chip" data-panel-filter-status="done" data-panel-filter-for="progress" aria-pressed="false"><%= &subs::ui('Done') %></button>
 			</div>
+			<div class="claim_audit_filter_row" role="group" aria-label="<%= &subs::ui('Filter by priority') %>">
+				<span class="claim_audit_filter_label"><%= &subs::ui('Priority') %></span>
+				<button type="button" class="claim_audit_chip is_active" data-panel-filter-priority="all" data-panel-filter-for="progress" aria-pressed="true"><%= &subs::ui('All') %></button>
+				<% foreach my $pl (@priority_levels) { %>
+				<button type="button" class="claim_audit_chip" data-panel-filter-priority="<%= $pl->{'key'} %>" data-panel-filter-for="progress" aria-pressed="false"><%= $pl->{'label'} %></button>
+				<% } %>
+			</div>
 			<div class="claim_audit_filter_row claim_audit_sort_row" role="group" aria-label="<%= &subs::ui('Sort jobs') %>">
 				<span class="claim_audit_filter_label"><%= &subs::ui('Sort') %></span>
 				<button type="button" class="claim_audit_chip is_active" data-panel-filter-sort="priority" data-panel-filter-for="progress" aria-pressed="true"><%= &subs::ui('Priority') %></button>
@@ -309,12 +343,13 @@ my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_to
 		<% } %>
 		<div class="claim_progress_list">
 			<% foreach my $pj (@prog_projects) { %>
-			<% my $pid = $pj->{'id'}; my $done = $pj->{'__done'}; my $active = $pj->{'__active'}; my $open = $pj->{'__open'}; my $total = $pj->{'__total'}; my $pct = $total > 0 ? int($done * 100 / $total + 0.5) : 0; my $pst = lc($pj->{'status'} // 'open'); my $pgroup = $pj->{'__group'}; my $vote = $pj->{'vote'} // ''; my $priority = $vote eq 'up' ? 2 : $vote eq 'down' ? 0 : 1; my $eff_status = $pj->{'__done_all'} ? 'done' : $pst; %>
-			<div class="claim_progress_project<%= $pj->{'__done_all'} ? ' claim_progress_project_done' : '' %>" data-project-id="<%= $pid %>" data-sort-id="<%= $pid %>" data-collapse-id="<%= $pid %>" data-collapse-default="0" data-status-group="<%= $pgroup %>" data-type="<%= join(' ', @{ $job_type_keys->($pj) }) %>" data-date="<%= $pj->{'created_at'} // 0 %>" data-priority="<%= $priority %>" data-search="<%= $prog_blob->($pj) %>">
-				<div class="claim_progress_project_head claim_graph_node" data-job-id="<%= $pid %>" data-job-detail="<%= $pid %>" data-thread="<%= $pj->{'thread'} // '' %>" data-host="<%= $pj->{'host'} // '' %>" data-status="<%= $pst %>" data-status-group="<%= $pgroup %>" data-type="<%= join(' ', @{ $job_type_keys->($pj) }) %>" data-date="<%= $pj->{'created_at'} // 0 %>" data-priority="<%= $priority %>" data-search="<%= $search_blob->($pj) %>" role="button" tabindex="0">
+			<% my $pid = $pj->{'id'}; my $done = $pj->{'__done'}; my $active = $pj->{'__active'}; my $open = $pj->{'__open'}; my $total = $pj->{'__total'}; my $pct = $total > 0 ? int($done * 100 / $total + 0.5) : 0; my $pst = lc($pj->{'status'} // 'open'); my $pgroup = $pj->{'__group'}; my $vote = $pj->{'vote'} // ''; my $pprio = $job_priority->($pj); my $pkey = $pprio ? $pprio->{'key'} : 'none'; my $priority = $pprio ? 30 + $pprio->{'rank'} : ($vote eq 'up' ? 2 : $vote eq 'down' ? 0 : 1); my $eff_status = $pj->{'__done_all'} ? 'done' : $pst; %>
+			<div class="claim_progress_project<%= $pj->{'__done_all'} ? ' claim_progress_project_done' : '' %>" data-project-id="<%= $pid %>" data-sort-id="<%= $pid %>" data-collapse-id="<%= $pid %>" data-collapse-default="0" data-status-group="<%= $pgroup %>" data-priority-level="<%= $pkey %>" data-type="<%= join(' ', @{ $job_type_keys->($pj) }) %>" data-date="<%= $pj->{'created_at'} // 0 %>" data-priority="<%= $priority %>" data-search="<%= $prog_blob->($pj) %>">
+				<div class="claim_progress_project_head claim_graph_node" data-job-id="<%= $pid %>" data-job-detail="<%= $pid %>" data-thread="<%= $pj->{'thread'} // '' %>" data-host="<%= $pj->{'host'} // '' %>" data-status="<%= $pst %>" data-status-group="<%= $pgroup %>" data-priority-level="<%= $pkey %>" data-type="<%= join(' ', @{ $job_type_keys->($pj) }) %>" data-date="<%= $pj->{'created_at'} // 0 %>" data-priority="<%= $priority %>" data-search="<%= $search_blob->($pj) %>" role="button" tabindex="0">
 					<button type="button" class="claim_progress_collapse" data-collapse-for="<%= $pid %>" aria-expanded="true" hint="<%= &subs::ui('Collapse or expand the slices') %>" aria-label="<%= &subs::ui('Collapse or expand the slices') %>">▾</button>
 					<span class="wb_id"><%= $pid %></span>
 					<span class="claim_job_status claim_job_status_<%= $eff_status %>"><%= $eff_status %></span>
+					<% if ($pprio) { %><span class="claim_priority_chip claim_priority_<%= $pprio->{'key'} %>" hint="<%= &subs::ui('Priority') %>"><%= $pprio->{'label'} %></span><% } %>
 					<span class="claim_progress_title"><%= $prog_name->($pj->{'title'}) %></span>
 					<span class="claim_progress_ratio"><%= $done %> / <%= $total %></span>
 					<span class="claim_progress_pct"><%= $pct %>%</span>
@@ -336,7 +371,7 @@ my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_to
 				<% my @pkids = @{ $prog_kids{$pid} || [] }; %>
 				<% if (@pkids) { %>
 				<div class="claim_progress_slices claim_progress_direct">
-					<% foreach my $k (@pkids) { %><%= include 'apps/intelligence/claim_progress_node', node => $k, by => \%prog_kids, all => \%prog_by, seen => { $pid => 1 }, depth => 0, rollup => $prog_rollup, type_keys => $job_type_keys, search_blob => $search_blob, status_group => $status_group %><% } %>
+					<% foreach my $k (@pkids) { %><%= include 'apps/intelligence/claim_progress_node', node => $k, by => \%prog_kids, all => \%prog_by, seen => { $pid => 1 }, depth => 0, rollup => $prog_rollup, type_keys => $job_type_keys, search_blob => $search_blob, status_group => $status_group, job_priority => $job_priority %><% } %>
 				</div>
 				<% } else { %>
 				<div class="claim_progress_no_slices intelligence_sub"><%= &subs::ui('No slices yet') %></div>
@@ -347,7 +382,7 @@ my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_to
 			<details class="claim_progress_others">
 				<summary><%= scalar @prog_singles %> <%= &subs::ui('other jobs') %></summary>
 				<div class="claim_progress_others_list">
-					<% foreach my $sj (sort { (($a->{'status'} // '') eq 'done' ? 1 : 0) <=> (($b->{'status'} // '') eq 'done' ? 1 : 0) || ($a->{'id'} <=> $b->{'id'}) } @prog_singles) { %><%= include 'apps/intelligence/claim_progress_node', node => $sj, by => \%prog_kids, all => \%prog_by, seen => { ($sj->{'id'} // '') => 1 }, depth => 0, rollup => $prog_rollup, type_keys => $job_type_keys, search_blob => $search_blob, status_group => $status_group %><% } %>
+					<% foreach my $sj (sort { (($a->{'status'} // '') eq 'done' ? 1 : 0) <=> (($b->{'status'} // '') eq 'done' ? 1 : 0) || ($a->{'id'} <=> $b->{'id'}) } @prog_singles) { %><%= include 'apps/intelligence/claim_progress_node', node => $sj, by => \%prog_kids, all => \%prog_by, seen => { ($sj->{'id'} // '') => 1 }, depth => 0, rollup => $prog_rollup, type_keys => $job_type_keys, search_blob => $search_blob, status_group => $status_group, job_priority => $job_priority %><% } %>
 				</div>
 			</details>
 			<% } %>

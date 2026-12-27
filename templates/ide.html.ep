@@ -230,6 +230,13 @@
 	#ide_claims .ide_claim_pill:hover { border-color:var(--ide-accent); }
 	#ide_claims .ide_claim_pill.is_active { background:var(--ide-accent); border-color:var(--ide-accent); color:#fff; font-weight:600; }
 	#ide_claims .ide_claim_pill_count { font-size:11.5px; opacity:.75; font-variant-numeric:tabular-nums; }
+	#ide_claims .ide_claim_report_btn { margin-left:auto; display:inline-flex; align-items:center; gap:5px; padding:3px 12px; border:1px solid var(--line); border-radius:999px; background:var(--panel-2, var(--panel)); color:inherit; font:inherit; font-size:13px; line-height:1.25; cursor:var(--jawnos-cursor-pointer, pointer); }
+	#ide_claims .ide_claim_report_btn:hover { border-color:var(--ide-accent); background:var(--panel); }
+	#ide_claims .claim_priority_chip { font-size:11px; padding:1px 7px; border-radius:999px; border:1px solid var(--line); background:var(--panel); white-space:nowrap; }
+	#ide_claims .claim_priority_critical { border-color:var(--danger, #c53030); color:var(--danger, #c53030); font-weight:600; }
+	#ide_claims .claim_priority_high { border-color:var(--warning, #b7791f); color:var(--warning, #b7791f); }
+	#ide_claims .claim_priority_normal { opacity:.8; }
+	#ide_claims .claim_priority_low { opacity:.65; }
 	#ide_claims .claim_panel { display:none; }
 	#ide_claims .claim_panel.is_active { display:block; }
 	#ide_claims .claim_progress_summary { display:flex; flex-wrap:wrap; gap:12px 18px; align-items:flex-end; justify-content:space-between; margin:4px 0 12px; padding:10px 12px; border:1px solid var(--line); border-radius:10px; background:var(--panel-2, var(--panel)); }
@@ -444,6 +451,32 @@
 	.ide_claim_submenu button { display: block; width: 100%; box-sizing: border-box; text-align: left; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 13px; padding: 7px 9px; border-radius: 6px; cursor: var(--jawnos-cursor-pointer, pointer); }
 	.ide_claim_submenu button:hover { background: var(--panel-2); }
 	.ide_claim_submenu_empty { padding: 6px 9px; font-size: 12px; opacity: .75; }
+	/* The report overlay sits outside the polled board, like the detail drawer. */
+	#ide_claim_report { position:fixed; inset:0; z-index:4500; display:flex; align-items:center; justify-content:center; padding:16px; background:rgba(0,0,0,.45); }
+	#ide_claim_report[hidden] { display:none; }
+	#ide_claim_report .ide_claim_report_card { width:min(560px, 100%); max-height:90vh; overflow:auto; box-sizing:border-box; padding:14px 16px; border:1px solid var(--line); border-radius:12px; background:var(--panel); box-shadow:0 18px 50px rgba(0,0,0,.35); }
+	#ide_claim_report .ide_claim_report_head { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:8px; }
+	#ide_claim_report .ide_claim_report_head h4 { margin:0; font-size:16px; }
+	#ide_claim_report .ide_claim_report_close { display:inline-flex; align-items:center; justify-content:center; width:26px; height:26px; padding:0; border:1px solid var(--line); border-radius:6px; background:transparent; color:inherit; font:inherit; cursor:var(--jawnos-cursor-pointer, pointer); }
+	#ide_claim_report .ide_claim_report_close:hover { border-color:var(--ide-accent); }
+	#ide_claim_report .ide_claim_report_form { display:flex; flex-direction:column; gap:10px; }
+	#ide_claim_report .ide_claim_report_type { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:0; padding:0; border:0; }
+	#ide_claim_report .ide_claim_report_type legend { font-size:11.5px; text-transform:uppercase; letter-spacing:.04em; opacity:.6; margin-right:2px; }
+	#ide_claim_report .ide_claim_report_type label { display:inline-flex; align-items:center; gap:4px; font-size:13px; cursor:var(--jawnos-cursor-pointer, pointer); }
+	#ide_claim_report .ide_claim_report_field { display:flex; flex-direction:column; gap:4px; font-size:13px; }
+	#ide_claim_report .ide_claim_report_field > span { font-size:11.5px; text-transform:uppercase; letter-spacing:.04em; opacity:.6; }
+	#ide_claim_report input[type="text"], #ide_claim_report textarea, #ide_claim_report select { width:100%; box-sizing:border-box; padding:6px 8px; border:1px solid var(--line); border-radius:8px; background:var(--panel-2, var(--panel)); color:inherit; font:inherit; font-size:13px; }
+	#ide_claim_report textarea { min-height:96px; resize:vertical; }
+	#ide_claim_report input[type="text"]:focus, #ide_claim_report textarea:focus, #ide_claim_report select:focus { border-color:var(--ide-accent); outline:none; }
+	#ide_claim_report .ide_claim_report_row { display:flex; flex-wrap:wrap; gap:10px; }
+	#ide_claim_report .ide_claim_report_row .ide_claim_report_field { flex:1 1 160px; min-width:0; }
+	#ide_claim_report .ide_claim_report_status { min-height:1em; font-size:12.5px; }
+	#ide_claim_report .ide_claim_report_status.is_error { color:var(--danger, #c53030); }
+	#ide_claim_report .ide_claim_report_actions { display:flex; flex-wrap:wrap; gap:8px; justify-content:flex-end; }
+	#ide_claim_report .ide_claim_report_submit, #ide_claim_report .ide_claim_report_cancel { font:inherit; font-size:13px; padding:5px 12px; border:1px solid var(--line); border-radius:8px; background:var(--panel-2, var(--panel)); color:inherit; cursor:var(--jawnos-cursor-pointer, pointer); }
+	#ide_claim_report .ide_claim_report_submit { border-color:var(--ide-accent); background:var(--ide-accent, var(--accent, #3b7ddd)); color:#fff; font-weight:600; }
+	#ide_claim_report .ide_claim_report_submit:hover, #ide_claim_report .ide_claim_report_cancel:hover { border-color:var(--ide-accent); }
+	#ide_claim_report .ide_claim_report_submit:disabled { opacity:.55; cursor:var(--jawnos-cursor-default, default); }
 	/* Land mode: the developer landing queue fills the pane. The card styles live
 	   here because the Configure card styles it used to borrow exist only while
 	   that window is open. */
@@ -567,6 +600,51 @@
 				<%= include 'apps/intelligence/claim_board', board => $claim_board %>
 			</div>
 			<div id="ide_claim_detail" class="ide_claim_detail" hidden></div>
+			<div id="ide_claim_report" class="ide_claim_report" hidden role="dialog" aria-modal="true" aria-labelledby="ide_claim_report_title">
+				<div class="ide_claim_report_card">
+					<div class="ide_claim_report_head">
+						<h4 id="ide_claim_report_title"><%= &subs::ui('Report a bug or request a feature') %></h4>
+						<button type="button" class="ide_claim_report_close" hint="<%= &subs::ui('Close') %>" aria-label="<%= &subs::ui('Close') %>">✕</button>
+					</div>
+					<form class="ide_claim_report_form">
+						<fieldset class="ide_claim_report_type">
+							<legend><%= &subs::ui('Type') %></legend>
+							<label><input type="radio" name="type" value="bug" checked> <%= &subs::ui('Bug') %></label>
+							<label><input type="radio" name="type" value="feature"> <%= &subs::ui('Feature') %></label>
+						</fieldset>
+						<label class="ide_claim_report_field">
+							<span><%= &subs::ui('Title') %></span>
+							<input type="text" name="title" required maxlength="200" autocomplete="off" placeholder="<%= &subs::ui('Short summary') %>">
+						</label>
+						<label class="ide_claim_report_field">
+							<span><%= &subs::ui('Details') %></span>
+							<textarea name="body" rows="4" placeholder="<%= &subs::ui('What happened, what you expected, or what you would like') %>"></textarea>
+						</label>
+						<div class="ide_claim_report_row">
+							<label class="ide_claim_report_field">
+								<span><%= &subs::ui('Priority') %></span>
+								<select name="priority">
+									<option value="critical"><%= &subs::ui('Critical') %></option>
+									<option value="high"><%= &subs::ui('High') %></option>
+									<option value="normal" selected><%= &subs::ui('Normal') %></option>
+									<option value="low"><%= &subs::ui('Low') %></option>
+								</select>
+							</label>
+							<label class="ide_claim_report_field">
+								<span><%= &subs::ui('Team') %></span>
+								<select name="team">
+									<option value=""><%= &subs::ui('No team') %></option>
+								</select>
+							</label>
+						</div>
+						<div class="ide_claim_report_status" role="status" aria-live="polite" hidden></div>
+						<div class="ide_claim_report_actions">
+							<button type="submit" class="ide_claim_report_submit"><%= &subs::ui('Report') %></button>
+							<button type="button" class="ide_claim_report_cancel"><%= &subs::ui('Cancel') %></button>
+						</div>
+					</form>
+				</div>
+			</div>
 		<% } elsif ($ide_mode eq 'land') { %>
 		<div id="ide_land" class="ide_land_pane">
 			<div class="landing_queue_inner">

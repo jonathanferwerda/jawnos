@@ -158,13 +158,26 @@ read is added and the 3-second poll swap keeps it current.
   by job id) and re-applied on every paint and poll swap, so a poll never
   re-opens or reorders the tree. Project bars and counts stay visible while
   collapsed.
-- The project order is stable: the server sorts by vote priority, then
-  `created_at`, then job id, and `idePanelSortCmp` uses `data-sort-id` as the
-  final tie-break, so the 3-second poll does not re-sort cards whose priority
-  and date are equal.
+- The project order is stable: the server sorts by priority (an explicit
+  `priority-<key>` label first, else the vote), then `created_at`, then job id,
+  and `idePanelSortCmp` uses `data-sort-id` as the final tie-break, so the
+  3-second poll does not re-sort cards whose priority and date are equal.
+- The Report button at the right of the pill row opens a report overlay (Type
+  Bug or Feature, Title, Details, Priority and an optional Team) outside the
+  polled board, like the detail drawer. It posts
+  `/manager/intelligence/claims/report` (action `92041`,
+  `intelligence_claim_job_report`), which adds an ordinary job through
+  `scripts/agent_jobs.pl post` labelled `bug` or `feature` plus
+  `priority-<key>` (`critical`, `high`, `normal` or `low`) and, when a team is
+  chosen, adds it to that team's job queue through the same Assign to team path.
+  A duplicate title or unknown team is refused before posting; a refused queue
+  leaves the posted job and returns `team_error`. On success the pane switches
+  to Progress, refreshes and opens the new job's detail drawer.
 - The search box matches every part of a project or slice (its `data-search`
   includes the whole subtree for a project), Status narrows to All, In
-  progress, Not started or Done, and Sort orders the project cards by Priority,
+  progress, Not started or Done, the Priority filter narrows by priority
+  (`data-priority-level`: Critical, High, Normal or Low; a project shows when
+  it or any slice matches), and Sort orders the project cards by Priority,
   Newest or Oldest. A filter keeps the ancestor path of any matching slice.
 - The overall summary at the top totals every job on the board (done / total,
   percentage, projects, in progress, open).
@@ -201,12 +214,13 @@ edge, or the same explicit task slug. Doc-only matches need `--docs`; ancestor/d
 pairs are skipped. Coverage: `t/2120-agent-jobs-board.t`, `t/2121-mcp-jobs.t`,
 `t/1197-coding-tools.t`.
 Claims and Progress each carry a search box, a Status button row and a Sort row
-(`Priority`, `Newest`, `Oldest`). Every card row emits `data-search`,
-`data-status-group`, `data-date` and `data-priority`, so one comparator and one
-matcher in `ide_agent.js` (`idePanelMatch`, `idePanelSortCmp`,
-`idePanelApplyClaims`, `idePanelApplyProgress`) serve both. Filter state lives
-in `idePanelFilter`, survives the poll swap, and Progress keeps the ancestor
-path of a matching slice visible.
+(`Priority`, `Newest`, `Oldest`). Progress also carries a Priority filter row
+(All, Critical, High, Normal, Low). Every card row emits `data-search`,
+`data-status-group`, `data-priority-level`, `data-date` and `data-priority`, so
+one comparator and one matcher in `ide_agent.js` (`idePanelMatch`,
+`idePanelSortCmp`, `idePanelApplyClaims`, `idePanelApplyProgress`) serve both.
+Filter state lives in `idePanelFilter`, survives the poll swap, and Progress
+keeps the ancestor path of a matching slice visible.
 
 ## The rest of the system
 
