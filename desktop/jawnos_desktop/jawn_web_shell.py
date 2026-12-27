@@ -960,6 +960,23 @@ def capture_mode_script(mode):
         "  function apply() {\n"
         "    try {\n"
         "      saved();\n"
+        "      try {\n"
+        "        if (!clothesLineAtRest()) {\n"
+        "          clothesLineAtRest = function () { return true; };\n"
+        "        }\n"
+        "      } catch (e) {\n"
+        "        try { clothesLineAtRest = function () { return true; }; } catch (e2) {}\n"
+        "      }\n"
+        "      try {\n"
+        "        if (typeof jawn_resting === 'function') {\n"
+        "          jawn_resting = function () { return false; };\n"
+        "        }\n"
+        "      } catch (e) {}\n"
+        "      try {\n"
+        "        if (typeof jawn_painting_resting === 'function') {\n"
+        "          jawn_painting_resting = function () { return false; };\n"
+        "        }\n"
+        "      } catch (e) {}\n"
         "      if (mode === 'desk') {\n"
         "        if (typeof deskShow === 'function') { deskShow(); return true; }\n"
         "        return false;\n"
@@ -976,6 +993,21 @@ def capture_mode_script(mode):
         "          } catch (e) { asked = false; }\n"
         "        }\n"
         "        return false;\n"
+        "      }\n"
+        "      try {\n"
+        "        var bg = document.getElementById('background');\n"
+        "        if (bg) {\n"
+        "          if (bg.style.display === 'none') { bg.style.display = ''; }\n"
+        "          if (typeof $ === 'function') { $('#background').show(); }\n"
+        "        }\n"
+        "      } catch (e) {}\n"
+        "      var payload = window.__jawnCapturePayload;\n"
+        "      if (payload && payload.appts && payload.appts['__specs']) {\n"
+        "        try {\n"
+        "          if (!payload.clothesline) { payload.clothesline = []; }\n"
+        "          graphicalize(payload);\n"
+        "          return true;\n"
+        "        } catch (e) {}\n"
         "      }\n"
         "      if (typeof graphicalize === 'function'\n"
         "          && typeof response === 'object' && response\n"
@@ -999,11 +1031,21 @@ def capture_mode_script(mode):
     ) % json.dumps(mode)
 
 
-def inject_capture_mode(html, mode=""):
-    """Insert the --mode layout script before </body> (or append it)."""
+def inject_capture_mode(html, mode="", payload=None):
+    """Insert the --mode layout script before </body> (or append it).
+
+    A payload (the Manager appointment_viewer JSON) is placed in
+    ``window.__jawnCapturePayload`` ahead of the script so the page's own
+    graphicalize() paints a canvas layout even when the render path's XHR does
+    not complete.
+    """
     if not mode:
         return html
-    script = capture_mode_script(mode)
+    script = ""
+    if payload is not None:
+        script += ("<script>window.__jawnCapturePayload = %s;</script>\n"
+                   % json.dumps(payload).replace("</", "<\\/"))
+    script += capture_mode_script(mode)
     index = html.lower().rfind("</body>")
     if index < 0:
         return html + script
@@ -1072,6 +1114,36 @@ def convert_ppm(ppm_path, out_path):
     return fallback
 
 
+def capture_page_payload(origin, mode, timeout=20.0):
+    """Fetch the Manager appointment_viewer JSON for a canvas --mode capture.
+
+    The capture tool has the authenticated loopback proxy, so it asks the
+    Manager here and hands the page the payload instead of relying on the
+    page's own XHR, which does not complete in the render path today.  Returns
+    None when the route refuses or answers a non-payload.
+    """
+    query = urllib.parse.urlencode({
+        "layout": mode, "scope": "fifteenminute", "sorts": "timestamp",
+        "filter": "all", "project": "all", "accounts": "all",
+        "timeshift": "0s", "timeshift_scope": "s", "time_machine": "",
+        "appt_view_toggle": "off", "background_images": "off",
+        "background_images_opacity": "1",
+    })
+    url = origin + "/manager/appointment_viewer?" + query
+    try:
+        request = urllib.request.Request(
+            url, headers={"X-Requested-With": "XMLHttpRequest"})
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            body = response.read(4 * 1024 * 1024)
+        data = json.loads(body.decode("utf-8", "replace"))
+    except Exception:
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("appts"), dict):
+        return None
+    data.setdefault("clothesline", [])
+    return data
+
+
 def capture_page(out_path, host, runtime, manager_url, *,
                  width=CAPTURE_DEFAULT_WIDTH,
                  height=CAPTURE_DEFAULT_HEIGHT,
@@ -1104,7 +1176,9 @@ def capture_page(out_path, host, runtime, manager_url, *,
     page_path = None
     origin = shell.start_proxy()
     try:
-        page = inject_capture_mode(shell.injected_page(), mode)
+        payload = (capture_page_payload(origin, mode)
+                   if mode and mode != "desk" else None)
+        page = inject_capture_mode(shell.injected_page(), mode, payload)
         handle, page_path = tempfile.mkstemp(prefix="jawn-web-capture-",
                                              suffix=".html")
         with os.fdopen(handle, "w", encoding="utf-8") as fh:

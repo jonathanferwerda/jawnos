@@ -242,18 +242,23 @@ setting or `--engine`, with no code change. The standalone host restores saved
 defaults, and the resolved size is what the Shell passes to the host. Tests:
 `desktop/tests/test_jawn_web_shell.py` and `t/2175-jawn-web-desktop-shell.t`.
 
-**jawn-web progress capture (2026-12-27, job 00000470):** `jawn_web_shell
+**jawn-web progress capture (2026-12-27, jobs 00000470, 00000474):** `jawn_web_shell
 --capture OUT` renders the authenticated Manager page once through the staged
 host's `render` path (no Wayland session needed) and writes OUT as PNG when
 ImageMagick is installed, else OUT.ppm. `--mode NAME` saves the Manager layout
 and drives the page's own layout switch (`desk`, `leaderboard`, `clockface`,
 `calendar`, `narrator`, `timeline`, `continent`); a canvas layout loads its
 printers lazily, so a canvas mode gets a longer default settle (12000 ms) than
-the desk (2500 ms). `--settle-ms N` overrides it and `--json` prints the
-capture record (out/format/bytes, mode, size, the page's script counts and pump
-errors). The capture default size is 1280x800; `--width`/`--height` override it,
-and `--runtime` picks the host's JS backend. A canvas mode whose layout the
-page cannot draw in the current render path stays on the saved layout and the
+the desk (2500 ms). For a canvas mode the capture fetches the
+`appointment_viewer` JSON through its loopback proxy and injects it as
+`window.__jawnCapturePayload` for the page's own `graphicalize()` to paint (the
+render path's XHR does not complete today), and the capture page holds
+`clothesLineAtRest()` true and `jawn_painting_resting()` false. `--settle-ms N`
+overrides the settle window and `--json` prints the capture record
+(out/format/bytes, mode, size, the page's script counts and pump errors). The
+capture default size is 1280x800; `--width`/`--height` override it, and
+`--runtime` picks the host's JS backend. A canvas mode whose layout the page
+cannot draw in the current render path stays on the saved layout and the
 record's `pump_errors`/`stderr_tail` names the page error. Tests:
 `desktop/tests/test_jawn_web_shell.py`.
 

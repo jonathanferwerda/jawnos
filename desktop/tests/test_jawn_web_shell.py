@@ -449,6 +449,9 @@ class JawnWebProgressCaptureTests(unittest.TestCase):
         self.assertIn("jawnos_layout_loaded", js)
         self.assertIn("jawnosLoadLayout", js)
         self.assertIn("calculator()", js)
+        self.assertIn("clothesLineAtRest", js)
+        self.assertIn("jawn_painting_resting", js)
+        self.assertIn("__jawnCapturePayload", js)
         self.assertEqual(shell.capture_mode_script(""), "")
         with self.assertRaises(ValueError):
             shell.capture_mode_script("nope")
@@ -461,6 +464,13 @@ class JawnWebProgressCaptureTests(unittest.TestCase):
         self.assertEqual(shell.inject_capture_mode(html), html)
         self.assertTrue(
             shell.inject_capture_mode("<p>x</p>", "desk").endswith("</script>"))
+        with_payload = shell.inject_capture_mode(
+            html, "leaderboard", {"appts": {"__specs": {"a": 1}},
+                                   "clothesline": []})
+        self.assertIn("window.__jawnCapturePayload", with_payload)
+        self.assertIn('"__specs"', with_payload)
+        self.assertLess(with_payload.index("__jawnCapturePayload"),
+                        with_payload.index('var mode = "leaderboard"'))
 
     def test_capture_argv_is_a_first_party_render_of_the_manager(self):
         argv = shell.capture_argv(
@@ -502,6 +512,18 @@ class JawnWebProgressCaptureTests(unittest.TestCase):
                     return
 
                 def do_GET(self):
+                    if self.path.startswith("/manager/appointment_viewer"):
+                        body = json.dumps({
+                            "appts": {"__specs": {"timestamp": 1},
+                                      "row": {}},
+                            "clothesline": [],
+                        }).encode("utf-8")
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return
                     body = b"<html><body><p>manager</p></body></html>"
                     self.send_response(200)
                     self.send_header("Content-Type", "text/html")
@@ -533,10 +555,10 @@ class JawnWebProgressCaptureTests(unittest.TestCase):
             out = os.path.join(tmp, "progress.png")
             record = shell.capture_page(
                 out, host, "jawnjs", upstream + "/manager", width=1280,
-                height=800, settle_ms=600, mode="desk", opener=opener,
+                height=800, settle_ms=600, mode="leaderboard", opener=opener,
                 jar=jar, upstream=upstream)
             self.assertTrue(record["ok"], record)
-            self.assertEqual(record["mode"], "desk")
+            self.assertEqual(record["mode"], "leaderboard")
             self.assertEqual(record["scripts_executed"], 16)
             self.assertEqual(record["scripts_failed"], 0)
             self.assertIn(record["format"], ("png", "ppm"))
@@ -544,7 +566,9 @@ class JawnWebProgressCaptureTests(unittest.TestCase):
             self.assertTrue(record["out"].startswith(out))
             with open(out + ".ppm.page.html", encoding="utf-8") as handle:
                 page = handle.read()
-            self.assertIn('var mode = "desk"', page)
+            self.assertIn('var mode = "leaderboard"', page)
+            self.assertIn("window.__jawnCapturePayload", page)
+            self.assertIn('"__specs"', page)
             self.assertIn("window.JawnDesktop.engine", page)
         finally:
             if upstream_server is not None:
