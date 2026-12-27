@@ -111,6 +111,20 @@ a browser reload or a manager restart resumes at the same cue.
   carries `followed => 1` and `follow_at` (the marker in seconds); its speech
   says it followed the transport. At the end it answers `done => 1, at_end => 1`.
   While held it is skipped like GO/Back/Jump.
+- **Tick**: advances the next cue (`last + 1`) when that cue carries a `time`
+  (wall clock `HH:MM[:SS]` in the house zone) or `timecode` (`HH:MM:SS[:FF]`,
+  `fps` default 25) timing marker and the clock or the supplied timecode has
+  reached it. The tick position is the request's `time` (`HH:MM[:SS]`) or
+  `timecode` (text or seconds), otherwise the wall time of `now` (epoch ms,
+  default this moment) in the house zone; a timecode cue with no timecode
+  position answers `ok => 1, waiting => 1`. Before the marker it answers
+  `waiting => 1` with `kind`, `due_at`, `due_text` and `position`; a due cue runs
+  like GO and carries `timed => 'wall' | 'timecode'` and `timed_at` (the marker
+  text). A next cue without a timing marker answers `manual => 1, next_index` and
+  runs nothing. `stage_show_tick({ show => ..., now => ..., time => ...,
+  timecode => ... })` ticks one show or every stored show whose next cue is
+  timed, and returns the fired cues; `perl/Alarm.pl` calls it on the same tick as
+  the scheduled scenes (`stage_schedule_tick`).
 - **Critical cue failure**: a failed cue still returns its runner result under
   `result` and `ok => 0`. If the cue is critical (the default), the show stops
   where it stands (`stopped => 1`, `advanced => 0`, `last` unchanged); a
@@ -179,9 +193,9 @@ reference checked afterwards: `resolved_scenes` (the scene now exists here) and
 
 - The show UI and the Audio/Video console deck UI; the staged confirmation for a
   loud cue is not split from the general show confirmation yet.
-- Wall-clock/timecode cues, show files pinning the audio/video plan versions (the export
-  carries the show and its scene snapshots; the audio/video plan references remain to be
-  added), and a cross-machine show view.
+- Show files pinning the audio/video plan versions (the export carries the show
+  and its scene snapshots; the audio/video plan references remain to be added),
+  and a cross-machine show view.
 - Per-cue `delay_ms` waits; a cue currently runs its scene immediately and the
   scene's own `delay` steps are the only timing.
 - The lighting engine, PWM cues, and the Pioneer ISCP and Sonos adapters remain

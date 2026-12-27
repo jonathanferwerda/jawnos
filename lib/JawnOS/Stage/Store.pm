@@ -1539,6 +1539,55 @@ sub stage_room_match {
 
 my %SHOW_CUE_BOOL = map { $_ => 1 } qw(critical late_night force);
 
+# Wall-clock seconds of day from 'HH:MM' or 'HH:MM:SS'. undef when malformed.
+sub _clock_seconds {
+	my ($text) = @_;
+	return undef unless defined $text && !ref $text;
+	return undef unless $text =~ /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/;
+	my ($h, $m, $s) = (0 + $1, 0 + $2, defined $3 ? 0 + $3 : 0);
+	return undef if $h > 23 || $m > 59 || $s > 59;
+	return $h * 3600 + $m * 60 + $s;
+}
+
+sub _clock_text {
+	my ($secs) = @_;
+	$secs = 0 + ($secs // 0);
+	$secs %= 86400;
+	return sprintf('%02d:%02d:%02d', int($secs / 3600), int(($secs % 3600) / 60), $secs % 60);
+}
+
+# Show timecode seconds from 'HH:MM:SS' or 'HH:MM:SS:FF' at `fps` frames a second.
+sub _timecode_seconds {
+	my ($text, $fps) = @_;
+	return undef unless defined $text && !ref $text;
+	$fps = 25 unless defined $fps && !ref $fps && "$fps" =~ /^\d+(?:\.\d+)?$/ && $fps > 0;
+	if ($text =~ /^(\d+):(\d{2}):(\d{2}):(\d{2})$/) {
+		my ($h, $m, $s, $f) = (0 + $1, 0 + $2, 0 + $3, 0 + $4);
+		return undef if $m > 59 || $s > 59 || $f >= $fps;
+		return $h * 3600 + $m * 60 + $s + $f / $fps;
+	}
+	return undef unless $text =~ /^(\d+):(\d{2}):(\d{2})$/;
+	my ($h, $m, $s) = (0 + $1, 0 + $2, 0 + $3);
+	return undef if $m > 59 || $s > 59;
+	return $h * 3600 + $m * 60 + $s;
+}
+
+sub _timecode_text {
+	my ($secs, $fps) = @_;
+	$secs = 0 + ($secs // 0);
+	$secs = 0 if $secs < 0;
+	$fps = 25 unless defined $fps && !ref $fps && "$fps" =~ /^\d+(?:\.\d+)?$/ && $fps > 0;
+	my $whole = int($secs + 1e-9);
+	my $frames = int(($secs - $whole) * $fps + 0.5);
+	if ($frames >= $fps) { $whole += 1; $frames = 0; }
+	my $h = int($whole / 3600);
+	my $m = int(($whole % 3600) / 60);
+	my $s = $whole % 60;
+	return $frames
+		? sprintf('%02d:%02d:%02d:%02d', $h, $m, $s, $frames)
+		: sprintf('%02d:%02d:%02d', $h, $m, $s);
+}
+
 sub _show_flag {
 	my ($value, $default) = @_;
 	return $default unless defined $value && !ref $value;
@@ -1724,6 +1773,34 @@ sub stage_show_save {
 				else {
 					return { ok => 0, error => "cue $number follow must be a number of seconds or an object" };
 				}
+			}
+			# A cue may be timed by the wall clock (`time`, HH:MM[:SS]) or by
+			# a show timecode (`timecode`, HH:MM:SS[:FF] with `fps`, default
+			# 25) instead of waiting for a manual GO or the audio transport.
+			# The store validates and normalizes the spelling; the show runner
+			# compares it on the tick.
+			if (exists $cue{'time'} && exists $cue{'timecode'}) {
+				return { ok => 0, error => "cue $number cannot carry both time and timecode" };
+			}
+			if (exists $cue{'time'}) {
+				my $raw = $cue{'time'};
+				my $secs = defined $raw && !ref $raw ? _clock_seconds(_text($raw)) : undef;
+				return { ok => 0, error => "cue $number time must be HH:MM or HH:MM:SS" } unless defined $secs;
+				$cue{'time'} = _clock_text($secs);
+			}
+			if (exists $cue{'timecode'}) {
+				my $raw = $cue{'timecode'};
+				my $fps = 25;
+				if (exists $cue{'fps'}) {
+					return { ok => 0, error => "cue $number fps must be a positive number" }
+						unless defined $cue{'fps'} && !ref $cue{'fps'}
+							&& "$cue{'fps'}" =~ /^\d+(?:\.\d+)?$/ && $cue{'fps'} > 0;
+					$fps = 0 + $cue{'fps'};
+				}
+				my $secs = defined $raw && !ref $raw ? _timecode_seconds(_text($raw), $fps) : undef;
+				return { ok => 0, error => "cue $number timecode must be HH:MM:SS or HH:MM:SS:FF" } unless defined $secs;
+				$cue{'timecode'} = _timecode_text($secs, $fps);
+				$cue{'fps'} = $fps if exists $cue{'fps'};
 			}
 			push @cues, \%cue;
 		}

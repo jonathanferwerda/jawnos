@@ -277,8 +277,18 @@ transport; `GET /manager/stage/shows`, `POST /manager/stage/show`,
 `POST /manager/stage/show/go`, `POST /manager/stage/show/back` and `GET /manager/stage/state` are
 live (`docs/stage-shows.md`); the Guide has confirmed `show_go`/`show_back` capabilities and
 `stage_query` reads shows. A failed critical cue stops the show where it stands; a non-critical
-failure is reported and the show moves on. The cue UI and wall-clock/timecode cues remain
+failure is reported and the show moves on. The cue UI remains
 open.
+
+**Wall-clock/timecode cues landed 2026-12-27.** A cue may carry `time` (wall clock
+`HH:MM[:SS]` in the house zone) or `timecode` (`HH:MM:SS[:FF]` with `fps`, default 25)
+instead of a manual GO or the audio transport; the store validates and normalizes both and
+refuses both on one cue. The show runner's `tick` action waits before the marker (`due_at`,
+`due_text`) and runs the cue when the fixed `time`/`timecode` or the wall time of `now` in
+the house zone reaches it, naming `timed`/`timed_at`; `stage_show_tick` ticks one show or
+every show with a timed next cue and `perl/Alarm.pl` calls it on the schedule tick beside
+`stage_schedule_tick`; pinned by `t/stage-show-clock.t`
+(`docs/stage-shows.md`).
 
 **Show files landed 2026-12-27.** `JawnOS::Stage::Show::stage_show_export` builds a portable
 show file (`format => 'jawnos-stage-show'`, `format_version => 1`): the show's cue list plus
@@ -1311,8 +1321,9 @@ The remaining work, in order (check an item when it lands):
   the Follow action), the Guide `show_go`/`show_back` capabilities and `stage_query` shows,
   and the stored console deck read model (`JawnOS::Stage::Decks` through `/manager/stage/state`,
   covering the Audio plan/Music transport, Video screen map and Lights device list) also landed
-  on 2026-12-24, and the portable show file export/import on 2026-12-27
-  (`t/stage-show-files.t`). The console UI, deck UI and wall-clock/timecode cues remain open.
+  on 2026-12-24, the portable show file export/import and wall-clock/timecode cues on
+  2026-12-27 (`t/stage-show-files.t`, `t/stage-show-clock.t`). The console UI and deck UI
+  remain open.
 - [ ] **7. Retire the legacy Stage settings rows** once no peer carries the pre-table build; the
   cross-version window is in `docs/stage-tables.md`.
 - [x] **8. Scene safety levels (2026-12-24).** A scene stores `safety` (`guest`, `home`, `trusted`;

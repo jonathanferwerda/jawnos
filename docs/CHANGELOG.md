@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7559 - stage: wall-clock and timecode show cues fire on the Alarm tick (job 00000212)
 - v0.1.7558 - engine: A11.3 make jawn-web the default when its staged host is verified
 - v0.1.7557 - jawn-web: --capture renders the real Manager page to a progress PNG
 - v0.1.7556 - stage: portable show file export and import (job 00000211)

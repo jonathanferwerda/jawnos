@@ -356,6 +356,123 @@ sub stage_show_import {
 	};
 }
 
+# ---------------------------------------------------- wall clock / timecode
+# Seconds of day from 'HH:MM' or 'HH:MM:SS'. undef when malformed.
+sub _wall_seconds {
+	my ($text) = @_;
+	return undef unless defined $text && !ref $text;
+	return undef unless $text =~ /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/;
+	my ($h, $m, $s) = (0 + $1, 0 + $2, defined $3 ? 0 + $3 : 0);
+	return undef if $h > 23 || $m > 59 || $s > 59;
+	return $h * 3600 + $m * 60 + $s;
+}
+
+# Show timecode seconds from 'HH:MM:SS' or 'HH:MM:SS:FF' at `fps` frames a second.
+sub _timecode_seconds_for {
+	my ($text, $fps) = @_;
+	return undef unless defined $text && !ref $text;
+	$fps = 25 unless defined $fps && !ref $fps && "$fps" =~ /^\d+(?:\.\d+)?$/ && $fps > 0;
+	if ($text =~ /^(\d+):(\d{2}):(\d{2}):(\d{2})$/) {
+		my ($h, $m, $s, $f) = (0 + $1, 0 + $2, 0 + $3, 0 + $4);
+		return undef if $m > 59 || $s > 59 || $f >= $fps;
+		return $h * 3600 + $m * 60 + $s + $f / $fps;
+	}
+	return undef unless $text =~ /^(\d+):(\d{2}):(\d{2})$/;
+	my ($h, $m, $s) = (0 + $1, 0 + $2, 0 + $3);
+	return undef if $m > 59 || $s > 59;
+	return $h * 3600 + $m * 60 + $s;
+}
+
+sub _now_ms {
+	my $now = eval { &subs::rightNow() };
+	return 0 + $now if defined $now && !ref $now && "$now" =~ /^\d+$/;
+	return time * 1000;
+}
+
+# The cue's own timing marker: `time` (wall clock HH:MM:SS) or `timecode`
+# (HH:MM:SS[:FF] with `fps`, default 25). Returns undef when the cue has neither.
+sub _cue_timing {
+	my ($cue) = @_;
+	return undef unless ref $cue eq 'HASH';
+	my $time = _text($cue->{'time'});
+	if (length $time) {
+		my $secs = _wall_seconds($time);
+		return { kind => 'wall', due => $secs, text => $time } if defined $secs;
+	}
+	my $tc = $cue->{'timecode'};
+	if (defined $tc && !ref $tc) {
+		my $fps = (defined $cue->{'fps'} && !ref $cue->{'fps'}
+			&& "$cue->{'fps'}" =~ /^\d+(?:\.\d+)?$/ && $cue->{'fps'} > 0)
+			? 0 + $cue->{'fps'} : 25;
+		my $text = _text($tc);
+		my $secs = _timecode_seconds_for($text, $fps);
+		return { kind => 'timecode', due => $secs, text => $text, fps => $fps } if defined $secs;
+	}
+	return undef;
+}
+
+# The tick position: the request's fixed `time` (HH:MM[:SS]) or `timecode`
+# (or seconds), otherwise the wall time of `now` (epoch ms, default this
+# moment) in the house zone. A timecode cue with no timecode position waits.
+sub _tick_position {
+	my ($timing, $spec) = @_;
+	if ($timing->{'kind'} eq 'wall') {
+		my $given = $spec->{'time'};
+		if (defined $given && !ref $given && length _text($given)) {
+			my $secs = _wall_seconds(_text($given));
+			return { error => "the wall time '$given' is not HH:MM or HH:MM:SS" } unless defined $secs;
+			return { position => $secs, explicit => 1 };
+		}
+		my $now = $spec->{'now'};
+		$now = _now_ms() unless defined $now && !ref $now && "$now" =~ /^\d+$/;
+		my $restore = eval { &subs::clock_zone_adopt(&subs::clock_zone_house()) };
+		my @t = localtime(int(0 + $now / 1000));
+		$restore->() if ref $restore eq 'CODE';
+		return { position => $t[2] * 3600 + $t[1] * 60 + $t[0], explicit => 0 };
+	}
+	my $given = $spec->{'timecode'};
+	if (!defined $given || ref $given) {
+		return { position => undef };
+	}
+	if ("$given" =~ /^\d+(?:\.\d+)?$/) {
+		return { position => 0 + $given, explicit => 1 };
+	}
+	my $secs = _timecode_seconds_for(_text($given), $timing->{'fps'} || 25);
+	return { error => "the timecode '$given' is not HH:MM:SS, HH:MM:SS:FF or seconds" } unless defined $secs;
+	return { position => $secs, explicit => 1 };
+}
+
+# The runner tick: advance any show whose next cue is timed by the wall clock
+# or a timecode and is due now. A show with no timed cue in its list is skipped
+# without reading its state. Returns the fired cues (one per show).
+sub stage_show_tick {
+	my ($spec) = @_;
+	$spec = {} unless ref $spec eq 'HASH';
+	my $names;
+	if (defined $spec->{'show'} && !ref $spec->{'show'} && length _text($spec->{'show'})) {
+		$names = [ _text($spec->{'show'}) ];
+	}
+	else {
+		my $shows = JawnOS::Stage::Store::stage_show_list();
+		$names = [ map { _text($_->{'name'}) }
+			grep { ref $_ eq 'HASH' && length _text($_->{'name'}) }
+			@{ ref $shows eq 'ARRAY' ? $shows : [] } ];
+	}
+	my @fired;
+	my @clock = ( grep { defined } map { $spec->{$_} } qw(now time timecode) ) ? 1 : 0;
+	for my $name ( @{ $names } ) {
+		my $show = JawnOS::Stage::Store::stage_show_get($name);
+		next unless ref $show eq 'HASH';
+		my $cues = ref $show->{'cues'} eq 'ARRAY' ? $show->{'cues'} : [];
+		next unless grep { ref $_ eq 'HASH' && (defined $_->{'time'} || defined $_->{'timecode'}) } @{ $cues };
+		my $answer = stage_show_go(undef, { %{ $spec }, show => $name, action => 'tick' });
+		next unless ref $answer eq 'HASH';
+		next unless $answer->{'ok'} && $answer->{'advanced'};
+		push @fired, { show => $answer->{'show'}, answer => $answer };
+	}
+	return \@fired;
+}
+
 sub stage_show_go {
 	my ($c, $spec) = @_;
 	$spec = {} unless ref $spec eq 'HASH';
@@ -401,13 +518,13 @@ sub stage_show_go {
 		};
 	}
 
-	unless ($action eq 'go' || $action eq 'back' || $action eq 'jump' || $action eq 'follow') {
+	unless ($action eq 'go' || $action eq 'back' || $action eq 'jump' || $action eq 'follow' || $action eq 'tick') {
 		return {
 			ok     => 0,
 			show   => $stored_name,
 			action => $action,
 			total  => $total,
-			error  => "unknown show action '$action' (go, back, jump, hold or follow)",
+			error  => "unknown show action '$action' (go, back, jump, hold, follow or tick)",
 		};
 	}
 
@@ -424,6 +541,8 @@ sub stage_show_go {
 
 	my $index;
 	my $followed;
+	my $timed;
+	my $timed_text;
 	if ($action eq 'follow') {
 		my $next_index = $state->{'last'} + 1;
 		if ($next_index >= $total) {
@@ -461,6 +580,47 @@ sub stage_show_go {
 		}
 		$index = $next_index;
 		$followed = $due;
+	}
+	elsif ($action eq 'tick') {
+		my $next_index = $state->{'last'} + 1;
+		if ($next_index >= $total) {
+			return {
+				%base, ok => 1, done => 1, at_end => 1,
+				last   => $state->{'last'},
+				speech => $total ? 'the show is at its end' : 'the show has no cues',
+			};
+		}
+		my $next = ref $cues->[$next_index] eq 'HASH' ? $cues->[$next_index] : {};
+		my $timing = _cue_timing($next);
+		unless ($timing) {
+			return {
+				%base, ok => 1, waiting => 1, manual => 1, next_index => $next_index,
+				speech => 'the next cue is not timed by the clock or a timecode',
+			};
+		}
+		my $pos = _tick_position($timing, $spec);
+		if (my $error = $pos->{'error'}) {
+			return { ok => 0, show => $stored_name, action => $action, total => $total, error => $error };
+		}
+		unless (defined $pos->{'position'}) {
+			return {
+				%base, ok => 1, waiting => 1, next_index => $next_index,
+				due_at => $timing->{'due'}, due_text => $timing->{'text'}, kind => $timing->{'kind'},
+				speech => 'no timecode position is supplied',
+			};
+		}
+		if ($timing->{'due'} > $pos->{'position'} + 0.000001) {
+			my $label = $timing->{'kind'} eq 'wall' ? 'the wall clock' : 'the timecode';
+			return {
+				%base, ok => 1, waiting => 1, next_index => $next_index,
+				due_at => $timing->{'due'}, due_text => $timing->{'text'}, kind => $timing->{'kind'},
+				position => $pos->{'position'},
+				speech => "the next cue waits for $label at $timing->{'text'}",
+			};
+		}
+		$index = $next_index;
+		$timed = $timing->{'kind'};
+		$timed_text = $timing->{'text'};
 	}
 	elsif ($action eq 'go') {
 		$index = $state->{'last'} + 1;
@@ -570,6 +730,8 @@ sub stage_show_go {
 		$speech = "ran $label of '$stored_name'";
 		$speech .= ' following the transport at ' . $followed . ' seconds'
 			if defined $followed;
+		$speech .= ($timed eq 'wall' ? ' on the wall clock at ' : ' on the timecode at ') . $timed_text
+			if defined $timed;
 	}
 	elsif ($stopped) {
 		$speech = "the critical $label of '$stored_name' failed and the show stopped";
@@ -592,6 +754,8 @@ sub stage_show_go {
 	);
 	$answer{'followed'} = 1 if defined $followed;
 	$answer{'follow_at'} = $followed if defined $followed;
+	$answer{'timed'} = $timed if defined $timed;
+	$answer{'timed_at'} = $timed_text if defined $timed;
 	$answer{'stopped'} = 1 if $stopped;
 	return \%answer;
 }

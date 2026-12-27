@@ -329,6 +329,12 @@ sub alarm_clock() {
 			$stage_next = JawnOS::Stage::Runner::stage_schedule_next_time();
 		};
 		$log->error('stage schedule tick: ' . $@) if $@;
+		# A show cue timed by the wall clock or a timecode fires on this same tick.
+		eval {
+			require JawnOS::Stage::Show;
+			JawnOS::Stage::Show::stage_show_tick({ 'now' => $timestamp });
+		};
+		$log->error('stage show tick: ' . $@) if $@;
 		my $next_data = &subs::next_appointment_time({ now => $last_moment });
 		my $next_time = $next_data->{'next_time'};
 		$next_run = $next_data->{'next_run'};
