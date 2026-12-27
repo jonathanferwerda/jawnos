@@ -1,7 +1,8 @@
+#!/usr/bin/perl
 # tests-for: desktop/jawnos_desktop/engine.py desktop/jawnos_desktop/gtk_shell.py desktop/jawnos_desktop/gtk_panel.py desktop/jawnos_desktop/qt_panel.py desktop/jawnos_desktop/qt_shell.py desktop/jawnos_desktop/bridge.py desktop/jawnos_desktop/core.py desktop/jawnos_desktop/trust.py public/js/manager/screening.js public/js/manager/screen_sources.js public/js/music.js public/js/manager/junderground/01_junderground_iife.js engine/crates/jawn-video/src/screen.rs engine/crates/jawn-video/src/bin/jawn_video.rs engine/crates/jawn-video/src/remote.rs engine/crates/jawn-video/src/remote_session.rs engine/crates/jawn-video/src/remote_chunk.rs engine/crates/jawn-video/src/remote_turn.rs engine/crates/jawn-video/src/serve.rs lib/JawnOS/Video/Engine.pm lib/JawnOS/Controller/manager_misc2.pm lib/JawnOS/Routes/manager_misc2.pm scripts/jawnos_deps.pl
-# covers:    the desktop's engines: the engine registry (qt default,
-#            webkit opt-in, the own jawn-web opt-in and off by default,
-#            ladybird deferred by name), the saved setting both
+# covers:    the desktop's engines: the engine registry (jawn-web default when
+#            its staged host answers, Qt then WebKitGTK the legacy fallback,
+#            webkit opt-in, the own jawn-web choice, ladybird deferred by name), the saved setting both
 #            panels write and the launcher reads, the capability record the
 #            shells publish and the GTK shell probes, the Qt sidecar a no-RTC
 #            engine spawns for Connect me, the virtual-screen fallback in the
@@ -65,7 +66,10 @@ print(s.get("engine"), "bogus_key" in s)
 ' 2>&1`;
 like($loaded, qr/^webkit False\s*$/m,
 	'the saved engine survives a settings round-trip (and unknown keys still drop)');
-like($core, qr/"engine": "qt"/, 'the default setting is qt');
+like($core, qr/"engine": ""/, 'the default setting is empty so the launcher resolves the flipped default');
+like($engine, qr/if available\(FLIPPED_DEFAULT\)\[0\]:\s+return FLIPPED_DEFAULT/s,
+	'auto resolves the flipped jawn-web default when its staged host answers');
+like($engine, qr/def legacy_default_engine/, 'the legacy Qt then WebKitGTK chain stays the fallback and rollback');
 
 # --- both panels offer the choice and restart into it -------------------------
 like($qt_panel, qr/QComboBox/, 'the Qt panel has an engine selector');

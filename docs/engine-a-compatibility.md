@@ -3554,10 +3554,32 @@ The live host loop now keeps a real Manager page's async work alive:
   (`jawn_web_live` row against the <3% CPU / <800 MB PSS targets). Tests:
   `desktop/tests/test_jawn_web_shell.py`, `t/2212-jawn-web-a11-live-measure.t`.
 
-- **A11.3 default flip landed 2026-12-26:** `NOT_READY` emptied, `engine.py`
-  flip/rollback helpers, launcher legacy fallback for an unavailable saved
-  jawn-web host; rollback by saving qt/webkit. Tests:
-  `desktop/tests/test_jawn_web_runtime.py`, `t/2213-jawn-web-a11-default-flip.t`.
+- **A11.3 default flip landed 2026-12-26 and became the real default 2026-12-27:**
+  `NOT_READY` emptied, `engine.py` flip/rollback helpers, launcher legacy
+  fallback for an unavailable saved jawn-web host; rollback by saving
+  qt/webkit. The default is now real: `default_engine()` returns `jawn-web`
+  when its staged host answers `--capabilities`, `legacy_default_engine()`
+  is the Qt then WebKitGTK fallback, `core.load_settings()` defaults `engine`
+  to empty (no saved choice) so a fresh machine resolves the flip, and a
+  saved `qt`/`webkit` or `--engine qt` keeps the legacy path. Rollback steps:
+  save `engine` = `qt` (or `webkit`) in `~/.config/jawnos/desktop.json`, use
+  the Configure panel's View engine selector, or launch
+  `jawnos-desktop --engine qt`; `engine.rollback_default(settings)` returns
+  that settings dict and an unavailable saved jawn-web host falls back to
+  the legacy chain on its own. Measured on the dev box 2026-12-27 (staged
+  host `engine/target/release/jawn-web`, `JAWNOS_JAWN_WEB` set, clean
+  config): `default_engine()` = `jawn-web`, `engine_for_launch({})` =
+  `jawn-web`, `desktop/jawnos-desktop --engine auto --probe` reports
+  `engine: jawn-web`, `available: true`, runtime `jawnjs`, capabilities
+  bridge/profiles/downloads/webauthn/console/threads; one-shot
+  `jawn-web render` of a local page (1280x800, `--runtime jawnjs
+  --settle-ms 1500`) = 1.52 s wall, 26,496 kB max RSS, exit 0. Rollback
+  checks on the same box: saved `qt` -> launch `qt`; `--engine qt` selects
+  the Qt shell (reaches Qt, which needs a display the headless agent shell
+  lacks); no staged host with saved `jawn-web` -> `qt`
+  (`legacy_default_engine()`); explicit `--engine qt` over a flipped
+  setting -> `qt`. Tests: `desktop/tests/test_jawn_web_runtime.py`,
+  `t/2213-jawn-web-a11-default-flip.t`, `t/187-desktop-engines.t`.
 
 ## 52. A4.7/A8 Android host cookie remint and script-failure reporting landed 2026-12-26
 

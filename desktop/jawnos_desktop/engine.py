@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """The desktop engines: what each view can do, and whether it is installed.
 
 One registry for the launcher (``desktop/jawnos-desktop``) and both control
@@ -20,11 +21,12 @@ C++ application framework, not a widget), it is not packaged by the distros
 we ship on, and hosting it as an external window is deferred. The registry
 keeps the name reserved so the launcher can refuse it by name.
 
-The own ``jawn-web`` engine is a selectable third engine, off by default:
-``auto`` still prefers Qt then WebKitGTK. It is offered only when the staged
-``perl/web/jawn-web`` host answers ``--capabilities``; its declared floor is
-honest where the engine has no native transport yet, and its desktop shell
-adapter is a separate integration step.
+The own ``jawn-web`` engine is the default when its staged
+``perl/web/jawn-web`` host is present and answers ``--capabilities``; without
+that host ``auto`` falls back to the legacy chain Qt WebEngine then
+WebKitGTK, and a saved choice of ``qt`` or ``webkit`` (or ``--engine qt``)
+rolls the flip back. Its declared floor is honest where the engine has no
+native transport yet.
 """
 
 import os
@@ -193,7 +195,15 @@ FLIPPED_DEFAULT = "jawn-web"
 
 
 def default_engine():
-    """The legacy auto default: Qt WebEngine, then WebKitGTK."""
+    """The auto default: the flipped jawn-web when its staged host is verified
+    here (A11.3), else the legacy chain Qt WebEngine, then WebKitGTK."""
+    if available(FLIPPED_DEFAULT)[0]:
+        return FLIPPED_DEFAULT
+    return legacy_default_engine()
+
+
+def legacy_default_engine():
+    """The legacy chain only: Qt WebEngine, then WebKitGTK (the rollback)."""
     for name in LEGACY_DEFAULT_CHAIN:
         if name == "qt" and qt_available():
             return name
@@ -239,15 +249,16 @@ def rollback_default(settings, previous="qt"):
 
 def engine_for_launch(settings, requested=""):
     """The engine a launch uses: an explicit request, then the saved setting
-    (including the A11.3 flip), failing back to the legacy default when the
-    saved engine is unavailable here so a missing flipped host rolls back.
+    (including the A11.3 flip), failing back to the default when the saved
+    engine is unavailable here so a missing flipped host rolls back to the
+    legacy chain.
     """
     name = normalize(requested) if requested else "auto"
     if name != "auto":
         return name
     saved = normalize((settings or {}).get("engine"))
     if saved != "auto":
-        return saved if available(saved)[0] else default_engine()
+        return saved if available(saved)[0] else legacy_default_engine()
     return default_engine()
 
 

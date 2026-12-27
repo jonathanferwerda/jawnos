@@ -17,13 +17,13 @@ Linux desktop.
 It runs on any distribution: the only requirements are `python3`, BlueZ, and —
 for the GUI — PySide6 with **Qt WebEngine** (Chromium: the manager view, the
 separate **Browse** window, and the session bar), or the opt-in **WebKitGTK**
-manager view. Qt WebEngine is the default and has the full WebRTC stack;
-WebKitGTK's is probed at runtime (Debian's build has no `RTCPeerConnection`,
-so calls there open a Qt sidecar window). The own **jawn-web** engine is a third,
-opt-in engine: the launcher offers it when the staged `perl/web/jawn-web` host
-is built (`perl scripts/build_web.pl`) and its desktop shell adapter lands
-(job 00000248); it declares no native RTC transport yet, so calls open the same
-Qt sidecar. Chat's SMS emoji want a colour emoji font (Noto Color
+manager view. The own **jawn-web** engine is the default when its staged
+`perl/web/jawn-web` host is built (`perl scripts/build_web.pl`): the launcher
+prefers it, then falls back to Qt WebEngine (the full WebRTC stack) or
+WebKitGTK (RTC probed at runtime — Debian's build has no `RTCPeerConnection`,
+so calls there open a Qt sidecar window). It declares no native RTC transport
+yet, so calls open the same Qt sidecar. A saved `qt`/`webkit` choice or
+`--engine qt` rolls the flip back. Chat's SMS emoji want a colour emoji font (Noto Color
 Emoji). Everything is per-user; nothing needs root.
 
 ## Layout
@@ -31,7 +31,7 @@ Emoji). Everything is per-user; nothing needs root.
 ```
 desktop/
   jawnosctl              the command line (start/stop/status/log/ble/…)
-  jawnos-desktop         the desktop window (Qt default, WebKitGTK and jawn-web opt-in)
+  jawnos-desktop         the desktop window (jawn-web default when staged, Qt/WebKitGTK fallback)
   jawnos-qt              the Qt WebEngine view directly
   jawnos-browse          the native Browse window (Qt WebEngine)
   jawnos-bt-daemon       the BLE bridge daemon (127.0.0.1:45999)
@@ -97,7 +97,8 @@ Distro packages, when you need them:
 | Debian / Ubuntu | `python3` `python3-gi` `python3-dbus` `bluez` |
 | Fedora | `python3` `python3-gobject` `python3-dbus` `bluez` |
 
-The default desktop view is **Qt WebEngine** (Chromium). Install it first:
+The legacy desktop view is **Qt WebEngine** (Chromium): it is the default
+fallback when the own jawn-web host is not staged. Install it first:
 
 | Distro | Qt view |
 |---|---|
@@ -112,8 +113,10 @@ cannot import it. The opt-in second engine is **WebKitGTK** (`python-gobject` +
 `webkit2gtk-4.1` on Arch, `python3-gi` + `gir1.2-webkit2-4.1` +
 `gir1.2-gtk-3.0` on Debian); pick it in either control panel's Settings card
 ("View engine") or with `--engine webkit`. `--engine auto` (the default when
-no engine is saved) prefers Qt and falls back to WebKitGTK, so a machine with
-only one installed still opens.
+no engine is saved) resolves the A11.3 flip: jawn-web when its staged host
+answers `--capabilities`, else Qt, else WebKitGTK, so a machine with only one
+of the two legacy engines installed still opens. Saving `engine` = `qt` or
+`webkit` (or `--engine qt`) rolls the flip back.
 
 `install.sh` checks for the Qt view and prints the right command for your
 distro if it is missing.

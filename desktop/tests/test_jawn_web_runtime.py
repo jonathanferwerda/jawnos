@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Pure degradation/capability tests for the jawn-web JS runtime seam (A4.7).
 
 Covers desktop/jawnos_desktop/engine.py: JS backend name normalization, the
@@ -215,15 +216,24 @@ class JawnWebDesktopEngineEntryTests(unittest.TestCase):
     def test_default_flip_to_jawn_web_and_rollback(self):
         flipped = engine.flip_default({})
         self.assertEqual(flipped["engine"], "jawn-web")
-        expected = (
-            "jawn-web" if engine.available("jawn-web")[0]
-            else engine.default_engine())
+        host_ready = engine.available("jawn-web")[0]
+        expected = "jawn-web" if host_ready else engine.default_engine()
         self.assertEqual(engine.engine_for_launch(flipped), expected)
         rolled = engine.rollback_default(flipped)
         self.assertEqual(rolled["engine"], "qt")
         self.assertEqual(engine.rollback_default(flipped, "webkit")["engine"], "webkit")
         self.assertEqual(engine.legacy_fallback_order(), ["qt", "webkit"])
-        self.assertIn(engine.default_engine(), ("qt", "webkit"))
+        # A11.3: the auto default is jawn-web when its staged host answers
+        # here, otherwise the legacy chain Qt then WebKitGTK.
+        if host_ready:
+            self.assertEqual(engine.default_engine(), "jawn-web")
+            self.assertEqual(engine.engine_for_launch({}), "jawn-web")
+        else:
+            self.assertIn(engine.default_engine(), ("qt", "webkit"))
+        self.assertIn(engine.legacy_default_engine(), ("qt", "webkit"))
+        # A saved legacy engine (the rollback) beats the flipped default.
+        if engine.available("qt")[0]:
+            self.assertEqual(engine.engine_for_launch(rolled), "qt")
         # An explicit request still wins over the saved flip.
         self.assertEqual(engine.engine_for_launch(flipped, "qt"), "qt")
         with self.assertRaises(ValueError):
@@ -238,7 +248,12 @@ class JawnWebDesktopEngineEntryTests(unittest.TestCase):
         self.assertIn("jawn-web", module["ENGINES"])
         self.assertEqual(module["choose_engine"]("jawn-web"), "jawn-web")
         self.assertEqual(module["choose_engine"]("jawnweb"), "jawn-web")
-        self.assertIn(module["choose_engine"]("auto"), ("qt", "webkit"))
+        auto = module["choose_engine"]("auto")
+        if engine.available("jawn-web")[0]:
+            self.assertEqual(auto, "jawn-web")
+        else:
+            self.assertIn(auto, ("qt", "webkit"))
+        self.assertEqual(module["choose_engine"]("qt"), "qt")
         # A saved jawn-web flip without a staged host rolls back to legacy.
         saved = module["choose_engine"](None, "jawn-web")
         if engine.available("jawn-web")[0]:

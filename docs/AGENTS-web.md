@@ -2,8 +2,12 @@
 
 Read this when a change is visible in the WebUI.
 
-- **Test the WebUI in the real desktop view.** The desktop view is **Qt WebEngine
-  (Chromium)** — the manager, Browse and the session bar all use it. Headless Chromium is for
+- **Test the WebUI in the real desktop view.** The desktop launcher resolves the
+  view engine: **jawn-web** (the own engine) by default when its staged
+  `perl/web/jawn-web` host answers `--capabilities`, else **Qt WebEngine
+  (Chromium)** then WebKitGTK; a saved `qt`/`webkit` or `--engine qt` is the
+  rollback. Whatever the launcher picked, the manager, Browse and the session
+  bar use that engine. Headless Chromium is for
   **automated checks only** (DOM smoke tests, route/JS error capture) — it is a different build
   with different flags from the Qt view, so it does not prove the real one. When a change is
   WebUI-visible, exercise it in the real JawnOS WebUI. A feature that depends on an engine detail

@@ -6642,4 +6642,45 @@ which is null/undefined for the element wrapper those functions append to
 `value is not a function` frames are all anonymous jQuery callbacks. The
 root cause and the remaining CPU/PSS profile stay open on **job 00000418**.
 
+### A11.3 default flip made the default real landed 2026-12-27
+
+- **jawn-web is the default when its staged host is verified (job 00000332):**
+  `engine.default_engine()` returns `jawn-web` when the staged
+  `perl/web/jawn-web` host answers `--capabilities`; otherwise it falls to
+  `legacy_default_engine()`, the legacy chain Qt WebEngine then WebKitGTK
+  (`legacy_fallback_order()` stays `["qt", "webkit"]`).
+  `core.load_settings()` now defaults `engine` to empty (no saved choice) so a
+  fresh machine (or one without a saved choice) resolves the flip instead of
+  `qt`; a saved `qt`/`webkit` remains an explicit rollback choice.
+  `engine_for_launch()` keeps an explicit request or saved legacy choice and
+  falls back to `legacy_default_engine()` when a saved engine is unavailable
+  (so a saved `jawn-web` without its host rolls back to Qt instead of
+  bouncing back), and `desktop/jawnos-desktop choose_engine` resolves `auto`
+  through `default_engine()`.
+- **Rollback:** save `engine` = `qt` (or `webkit`) in
+  `~/.config/jawnos/desktop.json`, use the Configure panel's View engine
+  selector, or launch `jawnos-desktop --engine qt`;
+  `engine.rollback_default(settings)` returns the settings dict for a
+  programmatic undo. Restoring the legacy Sway/XFCE session is independent of
+  the engine setting; `--engine webkit` keeps WebKitGTK selectable.
+- **Measured on the dev box 2026-12-27** (staged host from
+  `engine/target/release/jawn-web` via `JAWNOS_JAWN_WEB`, clean config with no
+  saved engine): `default_engine()` = `jawn-web`, `engine_for_launch({})` =
+  `jawn-web`; `desktop/jawnos-desktop --engine auto --probe` reports
+  `"engine": "jawn-web"`, `"available": true`, runtime `jawnjs`, features
+  host/js_runtime/console/threads and capabilities
+  bridge/profiles/downloads/webauthn/console/threads (rtc/getUserMedia/
+  displayCapture false, the declared floor). One-shot `jawn-web render` of a
+  local page (1280x800, `--runtime jawnjs --settle-ms 1500`, `/usr/bin/time
+  -v`): **1.52 s wall**, **26,496 kB max RSS**, exit 0, 3,072,000-byte PPM.
+  Rollback checks on the same box: a saved `qt` launches `qt`;
+  `--engine qt` selects the Qt shell (it reaches Qt, which aborts here only
+  because the headless agent shell has no display); with no staged host a
+  saved `jawn-web` launches `qt` via `legacy_default_engine()`; an explicit
+  `--engine qt` over a flipped setting launches `qt`. Tests:
+  `desktop/tests/test_jawn_web_runtime.py`, `t/187-desktop-engines.t` and
+  `t/2213-jawn-web-a11-default-flip.t`. Remaining for v1 cutover: the live
+  host loop on table/laptop/phone and the coordinator page retirement
+  (job 00000124).
+
 

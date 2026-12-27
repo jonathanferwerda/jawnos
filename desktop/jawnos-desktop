@@ -4,11 +4,13 @@
 Three engines, all hosted by this entry point (see
 ``jawnos_desktop/engine.py`` for the capability registry):
 
-    ./jawnos-desktop                  # the saved engine (default Qt WebEngine)
-    ./jawnos-desktop --engine auto    # Qt if installed, else WebKitGTK
+    ./jawnos-desktop                  # the saved engine (default: jawn-web when
+                                      # its staged host is verified, else Qt)
+    ./jawnos-desktop --engine auto    # jawn-web if its staged host answers,
+                                      # else Qt WebEngine, else WebKitGTK
     ./jawnos-desktop --engine qt      # Qt WebEngine (Chromium, full WebRTC)
     ./jawnos-desktop --engine webkit  # WebKitGTK (GTK shell; RTC is probed)
-    ./jawnos-desktop --engine jawn-web  # the own jawn-web engine (off by default)
+    ./jawnos-desktop --engine jawn-web  # the own jawn-web engine (the flip)
     ./jawnos-desktop --power-saver    # let Chromium throttle a hidden view
 
 The battery takes the power-saver path by default: a laptop that is discharging
@@ -147,13 +149,14 @@ def _engine(argv):
 def choose_engine(requested, saved=None):
     """Resolve the engine name: qt, webkit or jawn-web, or a refusal.
 
-    ``auto`` (and an empty request with no saved setting) prefers Qt
-    WebEngine and falls back to WebKitGTK, so a machine with only one of
-    the two installed still opens; the own jawn-web engine is never chosen
-    by ``auto`` and stays opt-in through the saved setting (the A11.3
-    default flip). A saved jawn-web whose staged host is unavailable on this
-    machine rolls back to the legacy default instead of failing to launch.
-    An explicit name is honoured or refused -- never silently swapped.
+    ``auto`` (and an empty request with no saved setting) resolves the A11.3
+    default: the own jawn-web engine when its staged host answers
+    ``--capabilities`` here, else the legacy chain Qt WebEngine then
+    WebKitGTK, so a machine with only one of the two installed still opens.
+    A saved ``qt`` or ``webkit`` (or ``--engine qt``) rolls the flip back;
+    an unavailable saved jawn-web falls back to the legacy chain instead of
+    failing to launch. An explicit name is honoured or refused -- never
+    silently swapped.
     """
     from jawnos_desktop import engine as _engines
     name = _engines.normalize(requested or (saved or ""))
