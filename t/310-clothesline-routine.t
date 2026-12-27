@@ -978,6 +978,21 @@ is(subs::clothesline_anticipatory_wave_name(9, 9), 'Morning', 'the learned wake 
 is(subs::clothesline_anticipatory_wave_name(5), 'Morning', 'the fixed boundary still names early morning without a wake hour');
 is(subs::clothesline_anticipatory_wave_name(undef), 'Routine', 'a wave with no clock is a routine');
 
+# A rhythm from a finished earlier routine is not absorbed into a later head:
+# an evening dinner habit hours before the night list, with no run-up into it,
+# waits for its own reach instead of joining the night wave (the peameal bacon
+# on the late-night clothesline). An imminent run-up and a habit later than its
+# anchor still place by the tests above.
+my $stale_rhythm_scan = { apps => {
+    bed           => { hour => 23, due => 1, recent_days => 9, days => 6, cadence => 7 },
+    sleep         => { hour => 2,  due => 1, recent_days => 9, days => 6, cadence => 7 },
+    peameal_bacon => { hour => 18, due => 1, recent_days => 1, days => 4, cadence => 8, max_daily_count => 1 },
+} };
+my $stale_rows = [ { app => 'bed', wave => 4 }, { app => 'sleep', wave => 4 } ];
+my $stale_out = subs::clothesline_anticipatory_habits($stale_rows, $stale_rhythm_scan, rhythms_only => 1);
+is_deeply([ map { $_->{'app'} } @{$stale_out} ], [qw(bed sleep)],
+    'a finished dinner rhythm is not pulled into the late night head');
+
 my @night_tail;
 for my $spec (
 	[2026, 11, 15, 9, 0], [2026, 11, 15, 12, 0], [2026, 11, 15, 18, 0],

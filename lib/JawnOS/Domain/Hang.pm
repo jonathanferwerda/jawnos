@@ -2234,6 +2234,17 @@ sub clothesline_anticipatory_habits {
 			my $hour = ref $row eq 'HASH' ? $row->{'hour'} : undef;
 			$at++ if defined $hour && $hour =~ /^\d+$/ && (0 + $hour) < $new->{'hour'};
 			$wave = $out[ $at < scalar @out ? $at : scalar @out - 1 ]{'wave'} || 0;
+			# A habit well before the nearest later routine, with no run-up into it,
+			# is a leftover of an already-finished earlier part of the day: an evening
+			# dinner rhythm hours from the late-night list would otherwise be stamped
+			# with the night wave and the reach/horizon could not place it back. Leave
+			# it for its own reach; the whole-day forecast and settings week carry it
+			# in the routine it belongs to. An imminent run-up (yogurt before lunch) and
+			# a habit later than its anchor still place as before.
+			if (!$runup && defined $best && $best > 2
+				&& defined $hour && $hour =~ /^\d+$/ && (0 + $hour) > $new->{'hour'}) {
+				next;
+			}
 		}
 		my $sub = (@out && $at < scalar @out && defined $out[$at]{'sub'}) ? $out[$at]{'sub'} : undef;
         splice @out, $at, 0, { app => $new->{'app'}, wave => $wave, (defined $sub ? (sub => $sub) : ()) };

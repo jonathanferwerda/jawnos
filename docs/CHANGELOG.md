@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7521 - fix(clothesline): keep a finished routine's habit out of a later wave head
 - v0.1.7520 - MCP: add jawnos_cat write/append in python/perl/sh/bash with survey budget reset
 - v0.1.7519 - mcp survey: explicit owner-continue grant reopens the read cycle
 - v0.1.7518 - coding: ask the person a multiple-choice question from a notification (web + phone pills, one answer)
