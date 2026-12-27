@@ -639,6 +639,16 @@ sub helper {
 	is($settled->{'reported_end_mismatch'}, undef, 'the mismatch flag clears when sysfs matches the reported end');
 }
 
+# --- the Power panel explains a reported firmware/UPower mismatch ----------
+{
+	my $power_js = read_file("$root/public/js/manager/power.js");
+	my $power_help = read_file("$root/perl/help/topics_apps.pl");
+	like($power_js, qr/reported_end_mismatch/, 'the Power panel reads the reported threshold mismatch');
+	like($power_js, qr/power_charge_note/, 'and renders a charge-row note');
+	like($power_js, qr/Firmware\/UPower reports a charge range of/, 'the note uses translatable English source text');
+	like($power_help, qr/UPower/, 'the Power help explains the reported firmware/UPower pair');
+}
+
 # --- who is managing power --------------------------------------------------
 # A fake systemctl that reports auto-cpufreq running and the others absent:
 # the manager answer must name exactly the daemon that would race JawnOS.

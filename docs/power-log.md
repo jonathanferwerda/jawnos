@@ -202,7 +202,8 @@ Charge reads keep the writable sysfs end threshold separate from the
 udev/UPower `CHARGE_LIMIT` tuple. UPower's hwdb can report a start/end pair the
 kernel does not expose, or one that differs from the current end value; JawnOS
 reports both and flags the mismatch, but only the saved sysfs end threshold is
-ever written back.
+ever written back. The Power app shows that mismatch under the charge slider
+and does not offer the hwdb tuple as a second writable limit.
 
 ## Rollup and retention
 

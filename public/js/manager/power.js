@@ -287,6 +287,31 @@ function powerRender(status, win) {
 		powerPick(w, '#power_charge').val(charge_end);
 		powerPick(w, '#power_charge_value').text(charge_end + '%');
 		powerPick(w, '#power_charge_row').show();
+		var $charge_row = powerPick(w, '#power_charge_row');
+		var $charge_note = powerPick(w, '#power_charge_note');
+		if (!$charge_note.length) {
+			$charge_note = $('<div id="power_charge_note" class="power_muted" style="margin-top:4px;"></div>');
+			$charge_row.append($charge_note);
+		}
+		var charge_note = '';
+		if (charge.reported_end_mismatch || charge.start_reported_only) {
+			var reported_range;
+			if (charge.reported_start !== undefined && charge.reported_start !== null
+				&& charge.reported_end !== undefined && charge.reported_end !== null) {
+				reported_range = charge.reported_start + '–' + charge.reported_end + '%';
+			}
+			else if (charge.reported_end !== undefined && charge.reported_end !== null) {
+				reported_range = charge.reported_end + '%';
+			}
+			if (reported_range) {
+				charge_note = jawnosT('Firmware/UPower reports a charge range of') + ' ' + reported_range + '. ';
+			}
+			if (charge.reported_end_mismatch && charge.end !== undefined && charge.end !== null) {
+				charge_note += jawnosT('The kernel end threshold is') + ' ' + charge.end + '%. ';
+			}
+			charge_note += jawnosT('JawnOS writes only the slider ceiling; the reported range is read-only here.');
+		}
+		$charge_note.text(charge_note).toggle(!!charge_note);
 	}
 	else {
 		powerPick(w, '#power_charge_row').hide();
