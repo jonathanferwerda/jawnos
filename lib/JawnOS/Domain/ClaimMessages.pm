@@ -243,6 +243,27 @@ sub claim_message_age_text {
 	return int($hr / 24) . 'd';
 }
 
+# The warranty a new claim-board message carries, in seconds from its write
+# time. The default is 14 days; 0 (or negative) means no warranty, so the
+# message lives until the daily age or dead-recipient rule removes it.
+my $CLAIM_MESSAGE_WARRANTY_SECONDS = 14 * 86400;
+
+sub claim_message_warranty_seconds {
+	my ($given) = @_;
+	return int($given) if defined $given && !ref $given && "$given" =~ /^-?\d+$/;
+	my $env = $ENV{'JAWNOS_CLAIM_MESSAGE_WARRANTY'};
+	return int($env) if defined $env && $env =~ /^-?\d+$/;
+	return $CLAIM_MESSAGE_WARRANTY_SECONDS;
+}
+
+sub claim_message_warranty_at {
+	my ($time, $seconds) = @_;
+	$time = int($time // 0);
+	$seconds = &claim_message_warranty_seconds($seconds);
+	return 0 if $seconds <= 0;
+	return $time + $seconds;
+}
+
 sub claim_message_messages_dir {
 	my ($common) = @_;
 	return '' unless defined $common && length $common;

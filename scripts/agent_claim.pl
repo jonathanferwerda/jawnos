@@ -266,6 +266,8 @@ my %opt = (
 	'tool'  => undef,
 	'lease' => undef,
 	'ticket' => undef,
+	'warranty' => undef,
+	'no_warranty' => 0,
 	'all'   => 0,
 	'json'  => 0,
 	'help'  => 0,
@@ -295,6 +297,8 @@ GetOptions(
 	'tool=s'        => \$opt{'tool'},
 	'lease=s'       => \$opt{'lease'},
 	'ticket=s'      => \$opt{'ticket'},
+	'warranty=s'    => \$opt{'warranty'},
+	'no-warranty'   => \$opt{'no_warranty'},
 	'all'           => \$opt{'all'},
 	'json'          => \$opt{'json'},
 	'help|h'        => \$opt{'help'},
@@ -341,10 +345,12 @@ agent_claim.pl - the shared claim board for agents working this repo at once
                                     [--priority normal|high|emergency] [--agent ID]
                                     [--reply-to ID] [--reply-all]
                                     [--status ack|affirm|dismiss]
+                                    [--warranty SECONDS | --no-warranty]
                                     (--to may be omitted when priority emergency)
   perl scripts/agent_claim.pl reply --id ID --text TEXT [--all]
                                     [--status ack|affirm|dismiss]
                                     [--priority normal|high|emergency] [--to TARGET]
+                                    [--warranty SECONDS | --no-warranty]
   perl scripts/agent_claim.pl inbox [--all] [--agent ID] [--json]
   perl scripts/agent_claim.pl pulse [--id N | --worktree PATH | --agent ID]
                                     [--phase working|landing|blocked|review]
@@ -1645,13 +1651,27 @@ sub _write_note {
 		my %seen_t = map { ($_->{'id'} // '') => $_ } @targets;
 		@targets = values %seen_t;
 		my $id = next_id(\@messages);
+		my $now = time;
+		my $warranty;
+		if ($opt{'no_warranty'}) {
+			$warranty = 0;
+		}
+		else {
+			my $given = defined $opt{'warranty'} && length $opt{'warranty'} ? $opt{'warranty'} : undef;
+			fail(2, 'warranty must be a non-negative number of seconds')
+				unless !defined $given || $given =~ /^\d+$/;
+			$warranty = claim_messages_ready() && defined &subs::claim_message_warranty_at
+				? &subs::claim_message_warranty_at($now, $given)
+				: (defined $given ? ($given > 0 ? $now + int($given) : 0) : $now + 14 * 86400);
+		}
 		my %m = (
 			id       => $id,
 			from     => $agent,
 			to       => $to,
 			text     => $text,
 			priority => $priority,
-			time     => time,
+			time     => $now,
+			warranty => $warranty,
 			worktree => $root,
 			branch   => current_branch(),
 		);

@@ -388,6 +388,8 @@ my $m1 = json_file("$claims/messages/00000001.json");
 is($m1->{'from'}, 'agent-a', 'message sender');
 is($m1->{'text'}, 'changing lib/Coop.pm next', 'message text');
 is_deeply($m1->{'to_claims'}, ['00000002'], 'message resolves the target claim');
+like($m1->{'warranty'}, qr/^\d+$/, 'message carries a warranty');
+cmp_ok($m1->{'warranty'}, '>', $m1->{'time'}, 'the warranty is ahead of the write time');
 ($rc, $out) = claim_cmd($wt_path, 'inbox', '--agent', 'agent-b');
 is($rc, 0, 'inbox runs');
 like($out, qr/changing lib\/Coop\.pm next/, 'inbox shows the message by claim id');
@@ -435,6 +437,14 @@ unlike($out, qr/agent note/, 'inbox still hides unrelated normal notes');
 my $all_em = $JSON->decode($out);
 my ($em_json) = grep { ($_->{'id'} // '') eq '00000004' } @{ $all_em->{'messages'} };
 is($em_json->{'priority'}, 'emergency', 'inbox json carries the emergency priority');
+($rc, $out) = claim_cmd($two, 'message', '--to', '00000002', '--text', 'no warranty note', '--agent', 'agent-a', '--no-warranty');
+is($rc, 0, 'message --no-warranty sends');
+my $m_nowarranty = json_file("$claims/messages/00000005.json");
+is($m_nowarranty->{'warranty'}, 0, '--no-warranty stores a zero warranty');
+($rc, $out) = claim_cmd($two, 'message', '--to', '00000002', '--text', 'short warranty', '--agent', 'agent-a', '--warranty', '60');
+is($rc, 0, 'message --warranty SECONDS sends');
+my $m_shortwarranty = json_file("$claims/messages/00000006.json");
+is($m_shortwarranty->{'warranty'}, $m_shortwarranty->{'time'} + 60, '--warranty sets the expiry from the write time');
 
 # 16. Doc/prose paths are shared like hot files: overlap is reported, never refused.
 my $doc_a = "$repo/.worktrees/doc-a";

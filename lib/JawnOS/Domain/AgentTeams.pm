@@ -55,6 +55,21 @@ sub agent_team_messages_dir {
 	return $dir;
 }
 
+# The warranty stamped on a new team message, in seconds from its write time.
+# ClaimMessages.pm owns the default; this local copy keeps AgentTeams.pm usable
+# on its own (scripts/agent_teams.pl requires it without the house boot).
+sub agent_team_message_warranty {
+	my ($time, $given) = @_;
+	my $sec;
+	if (defined $given && !ref $given && "$given" =~ /^-?\d+$/) { $sec = int($given); }
+	else {
+		my $env = $ENV{'JAWNOS_CLAIM_MESSAGE_WARRANTY'};
+		$sec = (defined $env && $env =~ /^-?\d+$/) ? int($env) : 14 * 86400;
+	}
+	return 0 if $sec <= 0;
+	return int($time) + $sec;
+}
+
 sub agent_team_with_lock {
 	my ($common, $code) = @_;
 	my $board = agent_team_board_dir($common);
@@ -643,6 +658,7 @@ sub agent_team_send {
 		if ($type eq 'reply' && (!defined $reply_to || !length $reply_to)) {
 			return (undef, 'reply requires reply_to');
 		}
+		my $warranty = $o{'no_warranty'} ? 0 : agent_team_message_warranty($now, $o{'warranty'});
 		my $m = {
 			id        => $mid,
 			from      => $from,
@@ -650,6 +666,7 @@ sub agent_team_send {
 			text      => $text,
 			priority  => $o{'priority'} // 'normal',
 			time      => $now,
+			warranty  => $warranty,
 			team_id   => $owner_id,
 			type      => $type,
 			to_agents => \@recipients,
@@ -936,6 +953,7 @@ sub agent_team_reap_expired {
 					id => $mid, from => $from, to => 'leader', text => $text,
 					priority => 'high', time => $now, team_id => $tid, type => 'error',
 					correlation_id => $corr, to_agents => \@to,
+					warranty => agent_team_message_warranty($now),
 				};
 				agent_team_write_json_atomic("$mdir/$mid.json", $note);
 

@@ -137,8 +137,13 @@ worktree and paths the way `jawnos_write` names them:
   an inbox read marks its high/emergency notes delivered without adding the suffix. The shared
   rules live in `lib/JawnOS/Domain/ClaimMessages.pm`; the MCP server's per-call cost is one `stat`
   of the messages dir, files are parsed once per process, and the Coding agent caches per run.
-  Messages are advisory like claims (never committed, no TTL), for heads-up about edits on shared
-  files.
+  Messages are advisory like claims (never committed), for heads-up about edits on shared
+  files. A new message carries `warranty` (epoch seconds, default 14 days; `--warranty SECONDS`
+  or `--no-warranty`, env `JAWNOS_CLAIM_MESSAGE_WARRANTY`). The daily prune removes messages
+  past their warranty, older than `messages_days`, or targeted non-emergency notes whose
+  resolved recipients are all dead (no live claim or live team member) after one hour; it also
+  clears delivered ids whose message is gone. Messages are indexed by meaning as virtual
+  `msg:<id>` chunks beside the claim-board jobs.
 - **Teams and team mailboxes.** A team is a roster under `<git-common-dir>/agent-claims/teams/<id>.json`
   with a leader, root job and members, managed by `scripts/agent_teams.pl` (the Coding `team` verb
   and the Zed MCP `jawnos_team` tool wrap it) over `lib/JawnOS/Domain/AgentTeams.pm`; team messages

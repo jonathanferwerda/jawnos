@@ -82,6 +82,16 @@ my $m_fresh = write_json("$base/messages/00000202.json", { id => '00000202', tea
 my $m_plain = write_json("$base/messages/00000203.json", { id => '00000203', from => 'a', to => 'b', time => $now - 40 * $DAY, text => 'old plain note' });
 my $m_old2 = write_json("$base/messages/00000204.json", { id => '00000204', team_id => 'activeteam', from => 'act-lead', to => 'leader', type => 'join', time => $now - 40 * $DAY, text => 'old active-team note' });
 
+# Warranty and dead-recipient fixtures. Claim 77 is live; claim 99 is stale
+# (its worktree is gone).
+write_json("$base/00000077.json", { id => '00000077', agent => 'live-a', task => 'live-task', worktree => $base, updated => $now - 60, started => $now - 60 });
+write_json("$base/00000099.json", { id => '00000099', agent => 'dead-a', task => 'dead-task', worktree => '/nonexistent/jawnos-worktree', updated => $now - 60, started => $now - 60 });
+my $m_warranty = write_json("$base/messages/00000205.json", { id => '00000205', from => 'a', to => '00000077', time => $now - 60, warranty => $now - 10, text => 'expired warranty note' });
+my $m_keep_warranty = write_json("$base/messages/00000206.json", { id => '00000206', from => 'a', to => '00000077', time => $now - 60, warranty => $now + 3600, text => 'live warranty note' });
+my $m_dead = write_json("$base/messages/00000207.json", { id => '00000207', from => 'a', to => '00000099', time => $now - 2 * 3600, warranty => $now + 3600, text => 'note to a dead claim' });
+my $m_live = write_json("$base/messages/00000208.json", { id => '00000208', from => 'a', to => '00000077', time => $now - 2 * 3600, warranty => $now + 3600, text => 'note to a live claim' });
+my $m_broadcast = write_json("$base/messages/00000209.json", { id => '00000209', from => 'a', to => 'all', priority => 'emergency', time => $now - 2 * 3600, warranty => $now + 3600, text => 'broadcast stays' });
+
 # Delivered ids for one agent: 201 (about to be pruned), 202 (fresh) and 999 (missing).
 my $ddir = "$base/delivered";
 my $dpath = subs::claim_message_delivered_path($ddir, 'agent-x');
@@ -92,10 +102,11 @@ my ($dr, $dr_err) = subs::agent_team_prune($common, now => $now, messages_days =
 ok(ref $dr eq 'HASH' && !$dr_err, 'dry-run prune ok') or diag($dr_err // '');
 is($dr->{'dry_run'}, 1, 'dry-run answer is marked dry_run');
 is($dr->{'teams_removed'}, 1, 'dry run would remove one abandoned team');
-is($dr->{'messages_removed'}, 2, 'dry run would remove two old team messages');
+is($dr->{'messages_removed'}, 5, 'dry run would remove old, expired-warranty and dead-recipient messages');
 is($dr->{'delivered_removed'}, 2, 'dry run would remove two stale delivered ids');
 ok(-f "$tdir/oldteam.json", 'dry run kept the abandoned roster');
 ok(-f $m_old1 && -f $m_old2, 'dry run kept the old team messages');
+ok(-f $m_warranty && -f $m_dead, 'dry run kept the expired-warranty and dead-recipient notes');
 is(scalar(keys %{ subs::claim_message_delivered_read($dpath) }), 3, 'dry run kept the delivered ids');
 
 # ---- real prune --------------------------------------------------------------
@@ -104,11 +115,11 @@ ok(ref $res eq 'HASH' && !$err, 'prune ok') or diag($err // '');
 is($res->{'ok'}, 1, 'prune answer is ok');
 is($res->{'dry_run'}, 0, 'real prune answer is not dry_run');
 is($res->{'teams_removed'}, 1, 'one abandoned roster removed');
-is($res->{'messages_removed'}, 2, 'two old team messages removed');
+is($res->{'messages_removed'}, 5, 'old, expired-warranty and dead-recipient messages removed');
 is($res->{'delivered_removed'}, 2, 'two stale delivered ids removed');
 is_deeply($res->{'teams'}, [ 'oldteam' ], 'the removed team id is reported');
 my @removed_msgs = sort @{ $res->{'messages'} || [] };
-is_deeply(\@removed_msgs, [ '00000201', '00000204' ], 'the removed message ids are reported');
+is_deeply(\@removed_msgs, [ '00000201', '00000203', '00000204', '00000205', '00000207' ], 'the removed message ids are reported');
 
 ok(!-f "$tdir/oldteam.json", 'abandoned roster removed');
 ok(-f "$tdir/liveteam.json", 'team with a live member kept');
@@ -117,7 +128,12 @@ ok(-f "$tdir/newteam.json", 'recent finished team kept');
 ok(!-f $m_old1, 'old message of the abandoned team removed');
 ok(!-f $m_old2, 'old message of the active team removed');
 ok(-f $m_fresh, 'fresh team message kept');
-ok(-f $m_plain, 'old non-team message kept');
+ok(!-f $m_plain, 'old non-team message removed by age');
+ok(!-f $m_warranty, 'message past its warranty removed');
+ok(-f $m_keep_warranty, 'message with a live warranty kept');
+ok(-f $m_live, 'note addressed to a live claim kept');
+ok(!-f $m_dead, 'note addressed only to a dead claim removed');
+ok(-f $m_broadcast, 'old emergency broadcast kept by its warranty');
 
 my $left = subs::claim_message_delivered_read($dpath);
 is_deeply([ sort keys %$left ], [ '00000202' ], 'delivered ids keep only messages that still exist');

@@ -149,6 +149,8 @@ my $first = subs::agent_team_read_json("$mdir/$assign->{id}.json");
 is($first->{team_id}, $id, 'on-disk message has team_id');
 is($first->{correlation_id}, $corr, 'on-disk message has correlation id');
 is($first->{type}, 'assign', 'on-disk type');
+like($first->{warranty}, qr/^\d+$/, 'on-disk message carries a warranty');
+cmp_ok($first->{warranty}, '>', $first->{time}, 'the warranty is ahead of the write time');
 
 # ---- compatibility with the existing ClaimMessages rules --------------------
 my $hm = { priority => 'high', from => 'lead-1', to => "team:$id/worker-1",
