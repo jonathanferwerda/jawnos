@@ -2684,6 +2684,17 @@ my $_claim_watch_state_write = sub {
 # machine's own screens.
 sub intelligence_claim_watch_tick {
 	my (%opts) = @_;
+	# Only the designated coding box (the landing authority) reads the board and
+	# relays it; a phone, tablet or other peer takes the signed relay push, so it
+	# skips the watcher before the two-scan house roster read on every tick. A
+	# caller handing in a board (the test seam) skips this gate too.
+	unless (ref $opts{'board'} eq 'HASH') {
+		my $kind = eval { &subs::device_setter() } // '';
+		return 'claim board: not a computer or server' unless &subs::qa_device_kind_eligible($kind);
+		my $authority = eval { &subs::land_queue_authority() };
+		return 'claim board: not the coding box'
+			unless ref $authority eq 'HASH' && $authority->{'ok'} && $authority->{'local'};
+	}
 	my $self = defined $opts{'self'} ? $opts{'self'} : (eval { &subs::signatorial_designer() } || '');
 	my $house = ref $opts{'house'} eq 'HASH' ? $opts{'house'} : (eval { &subs::workspace_house_read() } || {});
 	my %gate = (self => $self, house => $house);

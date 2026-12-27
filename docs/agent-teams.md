@@ -172,9 +172,12 @@ The live claim-board relay frame (`intelligence_claim_watch_tick` → `agent_cla
 carries `claim_leases`: id, agent, task, phase, pulse_age, lease_ttl and lease_remaining for every
 active claim, so a team or websocket surface can see a claim whose pulse stopped without a second
 board fetch; the slow landing lease is the same lease the team's worker lifecycle reaps on. The
-watcher returns `claim board: not in view` before reading the board while no machine's workspace
-roster shows the claim view (Intelligence Agents or the IDE Claims pill, not hidden), so an idle
-house pays nothing for it.
+watcher runs only on the designated coding box (the landing authority, `qa_nightly_device`): a
+phone or tablet returns `claim board: not a computer or server` and any other peer returns
+`claim board: not the coding box`, both before the house roster read, so every other machine takes
+the signed relay push instead. On the coding box it returns `claim board: not in view` before
+reading the board while no machine's workspace roster shows the claim view (Intelligence Agents or
+the IDE Claims pill, not hidden), so an idle house pays nothing for it.
 
 ## Why
 

@@ -951,6 +951,27 @@ like($board->{'jobs'}->[0]{'created_at'}, qr/^\d+$/, 'created_at is an epoch num
 	is($closed, 'claim board: not in view', 'no claim view open skips the board watcher');
 	is(scalar @sent, 0, 'and sends no relay');
 	is(scalar @notes, 0, 'and nudges no screens');
+	{
+		my $house_calls = 0;
+		local *subs::workspace_house_read = sub { $house_calls++; return { workspaces => [] } };
+		local *subs::device_setter = sub { 'mobile' };
+		local *subs::qa_device_kind_eligible = sub { 0 };
+		my $mobile = &subs::intelligence_claim_watch_tick(
+			state_path => $state_path, self => 'sig-phone', send => $send, notify => $notify);
+		is($mobile, 'claim board: not a computer or server', 'a phone skips the claim-board watcher');
+		is($house_calls, 0, 'without reading the house roster or scanning settings');
+		local *subs::qa_device_kind_eligible = sub { 1 };
+		local *subs::land_queue_authority = sub { { ok => 1, local => 0, target => { signatorial => 'aaaaaaaaaaaaaaaa' } } };
+		my $other = &subs::intelligence_claim_watch_tick(
+			state_path => $state_path, self => 'sig-laptop', send => $send, notify => $notify);
+		is($other, 'claim board: not the coding box', 'a non-coding-box computer skips the watcher');
+		is($house_calls, 0, 'without a settings scan on the gate');
+		local *subs::land_queue_authority = sub { { ok => 1, local => 1 } };
+		my $box = &subs::intelligence_claim_watch_tick(
+			state_path => $state_path, self => 'sig-server', send => $send, notify => $notify);
+		is($box, 'claim board: not in view', 'the coding box still runs the view gate');
+		is($house_calls, 1, 'and reads the house roster once there');
+	}
 	my $open_house = { workspaces => [ { id => 'desk-1', rosters => [
 		{ signatorial => 'sig-server', updated => $now_ms - 1000, windows => [ { app => 'ide', section => 'claims' } ] },
 	] } ] };

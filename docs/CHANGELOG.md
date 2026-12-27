@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7549 - claim board watcher: skip phones and other non-coding-box machines before the roster scan
 - v0.1.7548 - IDE Claims Progress: deleting a roadmap removes its slices and tombstones them
 - v0.1.7547 - Persist a durable tombstone when applying a peer single-row deletion
 - v0.1.7546 - mcp survey: a new owner message extends the overall budget by one bounded top-up
