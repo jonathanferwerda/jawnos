@@ -4149,6 +4149,7 @@ open on job 00000418.
   `a47_real_page` (6) and
   `a49_real_manager_js` (5).
 - Gallery app ported to a read-only protocol screen (`UiGallery`, t/2111): album home and album tile view over the existing GuideGallery tile reader, with Back/Refresh and scroll/key navigation.
+- **WebAudio device output landed 2026-12-27 (job 00000513 fix 4):** `window.AudioContext`/`webkitAudioContext` now exist in the jawn-web page shim over `jawnosWebAudio`; `CommandAudioSink` pipes interleaved f32le PCM to `JAWN_AUDIO_SINK` or the first `pw-cat`/`pacat`/`aplay`, and the `jawn-web host` loop pumps 20 ms blocks while the page's context is running (`__jawn_audio_output_start`/`_stop`/`_available`). Tests: crate audio tests + `t/2105-jawn-web-engine.t`; details in `docs/compositor-backed-engine.md`.
 
 ## 61. HTMLImageElement size properties and computed visibility/opacity landed 2026-12-27 (job 00000519)
 

@@ -6911,4 +6911,33 @@ Window]` for `globalThis`, CRLF-aware multiline regex anchors,
 returns false for them. The desk canvas paints the clothesline pill row on the
 laptop against the live Manager. Details: `docs/engine-a-compatibility.md` §59.
 
+### jawn-web device audio output and page `AudioContext` landed 2026-12-27 (job 00000513 fix 4)
+
+- **Finding:** `src/audio.rs` had a graph and a `RecordingAudioSink` but nothing reached a
+  device: the shim exposed only `jawnosWebAudio`, there was no page `AudioContext`, and the
+  host loop never rendered a block, so WebAudio and UI sounds in the jawn-web view were
+  silent.
+- **Sink:** `CommandAudioSink` spawns a player child (interleaved `f32` little-endian PCM on
+  its stdin): `JAWN_AUDIO_SINK` when set (space-separated; `off`/`0`/`none`/empty disables),
+  else the first `pw-cat`, `pacat` or `aplay` on `PATH` (`device_sink_command`,
+  `pcm_f32le_bytes`). A dead player stops the sink and counts a failure; it never stalls
+  the page.
+- **Graph:** `AudioContext` gains `attach_device_sink`/`has_device_sink`/`start_output`/
+  `stop_output`/`output_running`/`pump_output`/`device_sink_progress`, and host functions
+  `__jawn_audio_output_start`/`_stop`/`_available`. `pump_output` renders one block into the
+  attached sink and turns output off when the player is gone.
+- **Page shim:** `window.AudioContext`/`webkitAudioContext` (when absent) constructs the
+  `jawnosWebAudio` context, starts device output at construction, and maps
+  `resume`/`suspend`/`close` to the output host functions.
+- **Host loop:** `jawn_web.rs` attaches a sink at startup (logs
+  `jawn-web: audio output: <command>`) and, while `output_running()` (and the JS pump is
+  allowed), caps the loop timeout to 20 ms and pumps `sample_rate / 50` frames per turn.
+- **Tests:** `command_audio_sink_pipes_f32le_pcm_to_the_player`,
+  `audio_context_pumps_blocks_to_the_attached_device_sink`,
+  `web_audio_shim_exposes_audio_context_and_device_output` (crate audio tests) and
+  `t/2105-jawn-web-engine.t`.
+- **Note:** on the table the `jawn-audio --serve --backend alsa` engine owns the sound card;
+  point `JAWN_AUDIO_SINK` at a player the engine or PipeWire exposes when the engine manages
+  the device.
+
 

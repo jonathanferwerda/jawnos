@@ -1003,6 +1003,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
+    // The page's WebAudio graph plays to a real device through a player child
+    // (`JAWN_AUDIO_SINK`, else the first pw-cat/pacat/aplay on PATH); the host
+    // loop pumps 20 ms blocks while the page's AudioContext is running
+    // (job 00000513 fix 4).
+    if scriptable {
+        if let Some(command) = jawn_web::device_sink_command() {
+            match jawn_web::CommandAudioSink::new(command) {
+                Ok(sink) => {
+                    eprintln!("jawn-web: audio output: {}", sink.label());
+                    page.audio.attach_device_sink(sink);
+                }
+                Err(error) => eprintln!("jawn-web: audio output: cannot start the sink: {error}"),
+            }
+        }
+    }
     let window_identity = host_window_identity(
         content_view,
         &content_app_id,
@@ -1165,6 +1180,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .unwrap_or(content_refresh),
             );
         }
+        if scriptable && page.audio.output_running() && pump_js {
+            let wait = Duration::from_millis(20);
+            timeout = Some(timeout.map(|t| t.min(wait)).unwrap_or(wait));
+        }
 
         window.poll(timeout)?;
 
@@ -1191,6 +1210,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let (w, h) = (window.width(), window.height());
                     retained.paint_frame(&mut page, w as i32, h as i32, &mut frame);
                     let _ = present_frame(&mut window, &frame);
+                }
+                if page.audio.output_running() && pump_js {
+                    let frames = (page.audio.sample_rate() as usize / 50).max(64);
+                    if page.audio.pump_output(frames).is_none() {
+                        eprintln!("jawn-web: audio output stopped (the player child exited)");
+                    }
                 }
             }
         }

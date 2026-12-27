@@ -112,8 +112,9 @@ pub use atspi_bridge::{
 #[cfg(unix)]
 pub use atspi_bridge::{connect_atspi_bus, serve, serve_with_actions, BusConnection};
 pub use audio::{
-    AudioBuffer, AudioContext, AudioError, AudioSink, FilterKind, RecordingAudioSink,
-    RenderedAudio, Waveform, JAWNOS_WEB_AUDIO_SHIM_JS, MAX_AUDIO_BUFFER_FRAMES,
+    device_sink_command, pcm_f32le_bytes, AudioBuffer, AudioContext, AudioError, AudioSink,
+    CommandAudioSink, FilterKind, RecordingAudioSink, RenderedAudio, Waveform,
+    JAWNOS_WEB_AUDIO_SHIM_JS, MAX_AUDIO_BUFFER_FRAMES,
 };
 pub use dom_bindings::{
     forward_event_to_js, jquery_capability_report, DOM_SHIM_JS, JQUERY_VERSION,

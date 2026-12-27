@@ -656,6 +656,208 @@ impl AudioSink for RecordingAudioSink {
     }
 }
 
+/// Encode a rendered block as interleaved `f32` little-endian PCM, the wire
+/// format `pw-cat`, `pacat` and `aplay` read from their stdin.
+pub fn pcm_f32le_bytes(block: &RenderedAudio) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(block.samples.len() * 4);
+    for sample in &block.samples {
+        bytes.extend_from_slice(&sample.to_le_bytes());
+    }
+    bytes
+}
+
+/// The command line for a real device sink: `JAWN_AUDIO_SINK` when it is set
+/// (space-separated; `off`/`0`/`none`/empty disables output), otherwise the
+/// first PipeWire/PulseAudio/ALSA player found on `PATH`.
+pub fn device_sink_command() -> Option<Vec<String>> {
+    if let Ok(spec) = std::env::var("JAWN_AUDIO_SINK") {
+        let trimmed = spec.trim();
+        if trimmed.is_empty()
+            || trimmed == "off"
+            || trimmed == "0"
+            || trimmed == "none"
+        {
+            return None;
+        }
+        let parts: Vec<String> = trimmed.split_whitespace().map(|part| part.to_string()).collect();
+        if !parts.is_empty() {
+            return Some(parts);
+        }
+        return None;
+    }
+    const CANDIDATES: &[(&str, &[&str])] = &[
+        (
+            "pw-cat",
+            &[
+                "--playback",
+                "--format",
+                "f32",
+                "--rate",
+                "48000",
+                "--channels",
+                "2",
+                "-",
+            ],
+        ),
+        (
+            "pacat",
+            &[
+                "--playback",
+                "--format=float32le",
+                "--rate=48000",
+                "--channels=2",
+            ],
+        ),
+        (
+            "aplay",
+            &[
+                "-q",
+                "-f",
+                "F32_LE",
+                "-c",
+                "2",
+                "-r",
+                "48000",
+                "-t",
+                "raw",
+                "-",
+            ],
+        ),
+    ];
+    for (tool, args) in CANDIDATES {
+        if which_in_path(tool).is_some() {
+            let mut command = vec![(*tool).to_string()];
+            command.extend(args.iter().map(|arg| (*arg).to_string()));
+            return Some(command);
+        }
+    }
+    None
+}
+
+fn which_in_path(name: &str) -> Option<std::path::PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        let candidate = dir.join(name);
+        if is_executable(&candidate) {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+#[cfg(unix)]
+fn is_executable(path: &std::path::Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .map(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+        .unwrap_or(false)
+}
+
+#[cfg(not(unix))]
+fn is_executable(path: &std::path::Path) -> bool {
+    std::fs::metadata(path).map(|meta| meta.is_file()).unwrap_or(false)
+}
+
+/// A device audio sink that pipes interleaved `f32` little-endian PCM to a
+/// child player (`pw-cat`, `pacat` or `aplay`).
+///
+/// This is the jawn-web side of the `jawn-audio` device boundary: the host
+/// loop renders the page's WebAudio graph into it each turn. A player that
+/// exits or refuses the pipe stops the sink and counts a failure; it never
+/// stalls the page.
+#[derive(Debug)]
+pub struct CommandAudioSink {
+    command: Vec<String>,
+    child: Option<std::process::Child>,
+    stdin: Option<std::process::ChildStdin>,
+    blocks: usize,
+    frames: usize,
+    failures: usize,
+}
+
+impl CommandAudioSink {
+    /// Spawn the player; its stdin takes interleaved `f32` little-endian PCM.
+    pub fn new(command: Vec<String>) -> std::io::Result<CommandAudioSink> {
+        use std::process::{Command, Stdio};
+        if command.is_empty() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "audio sink command is empty",
+            ));
+        }
+        let mut child = Command::new(&command[0])
+            .args(&command[1..])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let stdin = child.stdin.take();
+        Ok(CommandAudioSink {
+            command,
+            child: Some(child),
+            stdin,
+            blocks: 0,
+            frames: 0,
+            failures: 0,
+        })
+    }
+
+    /// The command line the sink was built from.
+    pub fn label(&self) -> String {
+        self.command.join(" ")
+    }
+
+    pub fn blocks(&self) -> usize {
+        self.blocks
+    }
+
+    pub fn total_frames(&self) -> usize {
+        self.frames
+    }
+
+    pub fn failures(&self) -> usize {
+        self.failures
+    }
+
+    /// The player is still taking samples.
+    pub fn is_live(&self) -> bool {
+        self.stdin.is_some()
+    }
+
+    fn stop(&mut self) {
+        self.stdin = None;
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+impl AudioSink for CommandAudioSink {
+    fn write(&mut self, block: &RenderedAudio) {
+        use std::io::Write as _;
+        let Some(stdin) = self.stdin.as_mut() else {
+            self.failures += 1;
+            return;
+        };
+        let bytes = pcm_f32le_bytes(block);
+        if stdin.write_all(&bytes).and_then(|_| stdin.flush()).is_err() {
+            self.failures += 1;
+            self.stop();
+            return;
+        }
+        let channels = block.channels.max(1) as usize;
+        self.blocks += 1;
+        self.frames += block.samples.len() / channels;
+    }
+}
+
+impl Drop for CommandAudioSink {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
 #[derive(Debug)]
 struct AudioContextState {
     sample_rate: u32,
@@ -673,6 +875,10 @@ struct AudioContextState {
 #[derive(Clone, Debug)]
 pub struct AudioContext {
     inner: Arc<Mutex<AudioContextState>>,
+    /// Whether a page script asked the graph to play to the device sink.
+    output: Arc<std::sync::atomic::AtomicBool>,
+    /// The host's player child (`CommandAudioSink`) when the host attached one.
+    device: Arc<Mutex<Option<CommandAudioSink>>>,
 }
 
 impl Default for AudioContext {
@@ -711,6 +917,8 @@ impl AudioContext {
                 device_blocks: 0,
                 last_block: None,
             })),
+            output: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            device: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -1698,6 +1906,77 @@ impl AudioContext {
         self.lock().last_block.clone()
     }
 
+    /// Attach the host's device sink (a player child) to this graph.
+    pub fn attach_device_sink(&self, sink: CommandAudioSink) {
+        let mut device = self
+            .device
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        *device = Some(sink);
+    }
+
+    /// True when a live player child is attached.
+    pub fn has_device_sink(&self) -> bool {
+        let device = self
+            .device
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        device.as_ref().map(|sink| sink.is_live()).unwrap_or(false)
+    }
+
+    /// Start pumping the graph to the attached device sink; true when audible.
+    pub fn start_output(&self) -> bool {
+        if !self.has_device_sink() {
+            return false;
+        }
+        self.output
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        true
+    }
+
+    pub fn stop_output(&self) {
+        self.output
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub fn output_running(&self) -> bool {
+        self.output.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Render one block into the attached device sink. A dead player turns
+    /// output off so the host loop stops spinning on a broken pipe.
+    pub fn pump_output(&self, frames: usize) -> Option<RenderedAudio> {
+        if frames == 0 || !self.output_running() {
+            return None;
+        }
+        let mut device = self
+            .device
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let sink = device.as_mut()?;
+        if !sink.is_live() {
+            self.stop_output();
+            return None;
+        }
+        let block = self.render_to_sink(frames, sink);
+        if !sink.is_live() {
+            self.stop_output();
+        }
+        Some(block)
+    }
+
+    /// Blocks and frames the attached player child has taken (diagnostics).
+    pub fn device_sink_progress(&self) -> (usize, usize) {
+        let device = self
+            .device
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        device
+            .as_ref()
+            .map(|sink| (sink.blocks(), sink.total_frames()))
+            .unwrap_or((0, 0))
+    }
+
     /// Register the `__jawn_audio_*` host functions and evaluate
     /// `JAWNOS_WEB_AUDIO_SHIM_JS`.
     pub fn install_host_functions(&self, runtime: &mut dyn JsRuntime) -> Result<(), JsError> {
@@ -2089,6 +2368,28 @@ impl AudioContext {
                     block.channels,
                     samples_json(&block.samples)
                 )))
+            })),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_output_start",
+            crate::hardening::guard_host(Box::new(move |_args| {
+                Ok(JsValue::Bool(ctx.start_output()))
+            })),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_output_stop",
+            crate::hardening::guard_host(Box::new(move |_args| {
+                ctx.stop_output();
+                Ok(JsValue::Bool(true))
+            })),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_output_available",
+            crate::hardening::guard_host(Box::new(move |_args| {
+                Ok(JsValue::Bool(ctx.has_device_sink()))
             })),
         )?;
         let ctx = self.clone();
@@ -3018,6 +3319,42 @@ pub const JAWNOS_WEB_AUDIO_SHIM_JS: &str = r#"
       };
     }
   };
+  function jawnAudioPromise() {
+    if (typeof Promise !== 'undefined' && Promise.resolve) { return Promise.resolve(); }
+    return {
+      then: function (fn) { if (typeof fn === 'function') { fn(); } return this; },
+      catch: function () { return this; },
+      finally: function (fn) { if (typeof fn === 'function') { fn(); } return this; }
+    };
+  }
+  function JawnAudioContext() {
+    var ctx = globalThis.jawnosWebAudio.createContext();
+    ctx.state = 'running';
+    ctx.resume = function () {
+      if (typeof __jawn_audio_output_start === 'function') { __jawn_audio_output_start(); }
+      this.state = 'running';
+      return jawnAudioPromise();
+    };
+    ctx.suspend = function () {
+      if (typeof __jawn_audio_output_stop === 'function') { __jawn_audio_output_stop(); }
+      this.state = 'suspended';
+      return jawnAudioPromise();
+    };
+    ctx.close = function () {
+      if (typeof __jawn_audio_output_stop === 'function') { __jawn_audio_output_stop(); }
+      this.state = 'closed';
+      return jawnAudioPromise();
+    };
+    ctx.decodeAudioData = function () { return jawnAudioPromise(); };
+    if (typeof __jawn_audio_output_start === 'function') { __jawn_audio_output_start(); }
+    return ctx;
+  }
+  try {
+    if (typeof globalThis.AudioContext === 'undefined') { globalThis.AudioContext = JawnAudioContext; }
+    if (typeof globalThis.webkitAudioContext === 'undefined') {
+      globalThis.webkitAudioContext = JawnAudioContext;
+    }
+  } catch (e) {}
 })();
 "#;
 
@@ -4029,5 +4366,122 @@ mod tests {
             context.panner_position(panner as u32),
             Some((1.0, 2.0, 3.0))
         );
+    }
+
+    fn unique_audio_sink_path(tag: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        std::env::temp_dir().join(format!(
+            "jawn-web-audio-{}-{}-{}.raw",
+            tag,
+            std::process::id(),
+            nanos
+        ))
+    }
+
+    fn wait_for_bytes(path: &std::path::Path, want: usize) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for _ in 0..300 {
+            bytes = std::fs::read(path).unwrap_or_default();
+            if bytes.len() >= want {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        bytes
+    }
+
+    #[test]
+    fn command_audio_sink_pipes_f32le_pcm_to_the_player() {
+        let path = unique_audio_sink_path("sink");
+        let script = format!("cat > '{}'", path.display());
+        let mut sink = CommandAudioSink::new(vec![
+            "sh".to_string(),
+            "-c".to_string(),
+            script,
+        ])
+        .expect("the sink player starts");
+        assert!(sink.is_live());
+        let block = RenderedAudio {
+            sample_rate: 48_000,
+            channels: 2,
+            samples: vec![0.5, -0.25, 1.0, 0.0],
+        };
+        sink.write(&block);
+        let expected = pcm_f32le_bytes(&block);
+        assert_eq!(expected.len(), block.samples.len() * 4);
+        assert_eq!(expected[..4], 0.5f32.to_le_bytes());
+        let bytes = wait_for_bytes(&path, expected.len());
+        assert_eq!(bytes, expected);
+        assert_eq!(sink.blocks(), 1);
+        assert_eq!(sink.total_frames(), 2);
+        assert_eq!(sink.failures(), 0);
+        drop(sink);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn audio_context_pumps_blocks_to_the_attached_device_sink() {
+        let context = AudioContext::new(48_000);
+        assert!(!context.has_device_sink());
+        assert!(!context.start_output());
+        assert!(context.pump_output(480).is_none());
+        let path = unique_audio_sink_path("pump");
+        let script = format!("cat > '{}'", path.display());
+        let sink = CommandAudioSink::new(vec![
+            "sh".to_string(),
+            "-c".to_string(),
+            script,
+        ])
+        .expect("the sink player starts");
+        context.attach_device_sink(sink);
+        assert!(context.has_device_sink());
+        assert!(context.start_output());
+        assert!(context.output_running());
+        let oscillator = context.create_oscillator();
+        let destination = context.destination();
+        context.connect(oscillator, destination).unwrap();
+        assert!(context.start(oscillator));
+        let block = context.pump_output(480).expect("a pumped block");
+        assert_eq!(block.sample_rate, 48_000);
+        assert_eq!(block.channels, 2);
+        assert_eq!(block.samples.len(), 960);
+        assert!(block.samples.iter().any(|sample| sample.abs() > 0.01));
+        assert_eq!(context.device_sink_progress(), (1, 480));
+        let bytes = wait_for_bytes(&path, 480 * 2 * 4);
+        assert_eq!(bytes.len(), 480 * 2 * 4);
+        context.stop_output();
+        assert!(!context.output_running());
+        assert!(context.pump_output(480).is_none());
+        drop(context);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn web_audio_shim_exposes_audio_context_and_device_output() {
+        let context = AudioContext::new(48_000);
+        let mut runtime = RecordingRuntime::new();
+        context.install_host_functions(&mut runtime).unwrap();
+        let shim = runtime
+            .evals
+            .iter()
+            .find(|script| script.contains("JawnAudioContext"))
+            .expect("the AudioContext shim is installed");
+        assert!(shim.contains("globalThis.AudioContext"));
+        assert!(shim.contains("__jawn_audio_output_start"));
+        assert!(shim.contains("__jawn_audio_output_stop"));
+        assert_eq!(
+            runtime
+                .call_global("__jawn_audio_output_available", &[])
+                .unwrap(),
+            JsValue::Bool(false)
+        );
+        assert_eq!(
+            runtime.call_global("__jawn_audio_output_start", &[]).unwrap(),
+            JsValue::Bool(false)
+        );
+        assert!(!context.output_running());
     }
 }
