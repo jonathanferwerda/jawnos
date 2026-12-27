@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: templates/apps/ide_agent.html.ep public/js/manager/ide_agent.js templates/ide.html.ep public/js/manager/ide.js lib/JawnOS/Domain/Coding.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Domain/Ai2.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc11.pm lib/JawnOS/Controller/manager_agent_host.pm lib/JawnOS/Routes/manager_misc11.pm lib/JawnOS/Routes/manager_agent_host.pm perl/help/topics_apps.pl perl/help.pl templates/configure/plat_setting_list.html.ep lib/JawnOS/Domain/AgentHost.pm public/js/manager/coding/02_panels.js
 # covers:    the IDE agent's per-conversation model, thinking, working folder and
 #           host; the archive/trash rail and its ticked bulk actions; the
@@ -219,6 +220,14 @@ like($del_action, qr/coding_conversation_delete\(\$kind, \$name, \$c->param\('ho
 my $delete_local = sub_body($coding, 'coding_conversation_delete_local');
 ok(index($delete_local, 'agent_registry_forget') < index($delete_local, 'coding_conversation_epoch_bump'),
 	'and forgets the registry row before the settings cleanup that could strand it');
+my $delete_remote = sub_body($coding, 'coding_conversation_delete');
+like($delete_remote, qr/agent_host_forward\b[\s\S]*coding_conversation_delete_local\(\$kind, \$name\)/,
+	'a remote delete also forgets the gateway\'s own rail row and choices');
+like($delete_local, qr/setting => 'agent_host_' \. \$name, device => 'all'/,
+	'delete clears the house-wide stored host row');
+like($delete_local, qr/\baccess_v2\b/, 'delete clears the current access-mode setting key');
+like($delete_local, qr/setting => 'coding_' \. \$key \. '_' \. \$name, device => 'all'/,
+	'per-conversation choices are cleared as house-wide rows too');
 my $part30 = source('lib/JawnOS/Manager/Part30.pm');
 $part30 =~ s/[^\x00-\x7F]/ /g;
 my $adopt = sub_body($part30, 'agent_registry_adopt');

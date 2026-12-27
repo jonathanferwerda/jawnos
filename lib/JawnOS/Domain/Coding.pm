@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # The Coding agent's background run.
@@ -2215,6 +2216,11 @@ sub coding_conversation_delete {
 		&subs::agent_host_agents_forget($host) if ref $reply eq 'HASH' && $reply->{'ok'};
 		return (0, ($reply->{'error'} // 'the host did not delete it'))
 			unless ref $reply eq 'HASH' && $reply->{'ok'};
+		# The gateway keeps its own rail row for a thread run on the peer (the
+		# heal route notes one so the rail shows it) and the house-wide choices
+		# the thread pointed at. Forget them here too, or the row the peer just
+		# deleted reappears on the very next list refresh.
+		&coding_conversation_delete_local($kind, $name);
 		return (1, '');
 	}
 	return (0, $host_err) if length($host_err // '');
@@ -2231,17 +2237,22 @@ sub coding_conversation_delete_local {
 	&Manager::agent_registry_forget($kind, $name);
 	eval {
 		# The conversation is gone, so its per-conversation choices must not haunt a
-		# future thread that happens to reuse the name.
-		foreach my $key (qw(model thinking thinking_level folder access auto_approve)) {
-			&subs::setting_deleter({ app => '__president', setting => 'coding_' . $key . '_' . $name })
-				if $kind eq 'coding';
+		# future thread that happens to reuse the name. The choices are stored as
+		# house-wide rows (device 'all') with a per-device fallback, so delete both;
+		# the access mode's current key is coding_access_v2_.
+		if ($kind eq 'coding') {
+			foreach my $key (qw(model thinking thinking_level folder access access_v2 auto_approve)) {
+				&subs::setting_deleter({ app => '__president', setting => 'coding_' . $key . '_' . $name, device => 'all' });
+				&subs::setting_deleter({ app => '__president', setting => 'coding_' . $key . '_' . $name });
+			}
+			&subs::setting_deleter({ app => '__president', setting => 'coding_archived_' . $name, device => 'all' });
+			&subs::setting_deleter({ app => '__president', setting => 'agent_host_' . $name, device => 'all' });
+			&subs::setting_deleter({ app => '__president', setting => 'agent_host_' . $name });
+			# A conversation deleted starts fresh if the name is ever used again; spend
+			# from the deleted thread stays in the ledger but is not the new one's.
+			&subs::coding_conversation_epoch_bump($name);
+			&subs::agent_store_window_forget($name);
 		}
-		&subs::setting_deleter({ app => '__president', setting => 'coding_archived_' . $name, device => 'all' }) if $kind eq 'coding';
-		&subs::setting_deleter({ app => '__president', setting => 'agent_host_' . $name }) if $kind eq 'coding';
-		# A conversation deleted starts fresh if the name is ever used again; spend
-		# from the deleted thread stays in the ledger but is not the new one's.
-		&subs::coding_conversation_epoch_bump($name) if $kind eq 'coding';
-		&subs::agent_store_window_forget($name) if $kind eq 'coding';
 	};
 	return 1;
 }
