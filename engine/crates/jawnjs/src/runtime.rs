@@ -888,6 +888,11 @@ impl Runtime {
         total
     }
 
+    /// Heap slot vector length and capacity (diagnostics).
+    pub fn heap_slots(&self) -> (usize, usize) {
+        (self.heap.len(), self.heap.capacity())
+    }
+
     pub fn gc_collections(&self) -> u64 {
         self.gc_collections
     }
@@ -1076,6 +1081,14 @@ impl Runtime {
         }
         self.gc_collections += 1;
         self.gc_reclaimed += reclaimed;
+        // A peak (a load-time closure storm) leaves the slot Vec grown well
+        // past its live set; each slot holds a 240-byte ObjectData. Return the
+        // slack after a full sweep (job 00000418).
+        if self.heap.len() > 4096
+            && self.heap.capacity() > self.heap.len().saturating_add(self.heap.len() / 3)
+        {
+            self.heap.shrink_to_fit();
+        }
         reclaimed
     }
 
@@ -3209,8 +3222,8 @@ impl Runtime {
             } = stmt
             {
                 let user = UserFn {
-                    params: Arc::new(params.clone()),
-                    body: Arc::new(body.clone()),
+                    params: params.clone(),
+                    body: body.clone(),
                     env: env.clone(),
                     arrow: false,
                     is_async: *is_async,
@@ -3730,8 +3743,8 @@ impl Runtime {
                     }))
                 });
                 let user = UserFn {
-                    params: Arc::new(params.clone()),
-                    body: Arc::new(body.clone()),
+                    params: params.clone(),
+                    body: body.clone(),
                     env: self_env
                         .as_ref()
                         .map(|scope| scope.clone())
@@ -3755,11 +3768,11 @@ impl Runtime {
             Expr::Arrow { params, body, is_async } => {
                 let body = match body {
                     ArrowBody::Block(stmts) => stmts.clone(),
-                    ArrowBody::Expr(expr) => vec![Stmt::Return(Some((**expr).clone()))],
+                    ArrowBody::Expr(expr) => Arc::new(vec![Stmt::Return(Some((**expr).clone()))]),
                 };
                 let user = UserFn {
-                    params: Arc::new(params.clone()),
-                    body: Arc::new(body),
+                    params: params.clone(),
+                    body,
                     env: env.clone(),
                     arrow: true,
                     is_async: *is_async,
@@ -4527,8 +4540,8 @@ impl Runtime {
 
         if let Expr::Function { name, params, body, is_async, generator } = callee {
             let user = UserFn {
-                params: Arc::new(params.clone()),
-                body: Arc::new(body.clone()),
+                params: params.clone(),
+                body: body.clone(),
                 env: env.clone(),
                 arrow: false,
                 is_async: *is_async,
@@ -9951,14 +9964,16 @@ fn rewrite_expr_private(expr: &mut Expr, map: &BTreeMap<String, String>) {
             }
         }
         Expr::Function { params, body, .. } => {
-            rewrite_params_private(params, map);
-            rewrite_stmts_private(body, map);
+            rewrite_params_private(Arc::make_mut(params).as_mut_slice(), map);
+            rewrite_stmts_private(Arc::make_mut(body).as_mut_slice(), map);
         }
         Expr::Arrow { params, body, .. } => {
-            rewrite_params_private(params, map);
+            rewrite_params_private(Arc::make_mut(params).as_mut_slice(), map);
             match body {
                 ArrowBody::Expr(inner) => rewrite_expr_private(inner, map),
-                ArrowBody::Block(stmts) => rewrite_stmts_private(stmts, map),
+                ArrowBody::Block(stmts) => {
+                    rewrite_stmts_private(Arc::make_mut(stmts).as_mut_slice(), map)
+                }
             }
         }
         Expr::Await(inner)
@@ -10022,8 +10037,8 @@ fn rewrite_stmt_private(stmt: &mut Stmt, map: &BTreeMap<String, String>) {
             }
         }
         Stmt::Function { params, body, .. } => {
-            rewrite_params_private(params, map);
-            rewrite_stmts_private(body, map);
+            rewrite_params_private(Arc::make_mut(params).as_mut_slice(), map);
+            rewrite_stmts_private(Arc::make_mut(body).as_mut_slice(), map);
         }
         Stmt::Class { .. } | Stmt::Import { .. } | Stmt::ExportNamed { .. } | Stmt::ExportAll { .. } => {}
         Stmt::ExportDecl { decl, .. } | Stmt::ExportDefaultDecl(decl) => {
@@ -10581,6 +10596,40 @@ mod tests {
         );
         assert!(rt.eval("Object.freeze(o)").is_ok());
         assert!(rt.eval("Object.getOwnPropertyDescriptor(o,'x')").is_ok());
+    }
+
+    #[test]
+    fn function_instances_share_the_ast_body() {
+        // Evaluating a function expression used to deep-clone its body AST into
+        // every instance; the DOM shim's wrap() makes ~100 closures per node, so
+        // sharing the Arc keeps the Manager page's memory near the single parse
+        // (job 00000418).
+        let mut rt = Runtime::new();
+        rt.eval(
+            "function make(){ return function inner(x){ return x + 1; }; } var a = make(); var b = make();",
+        )
+        .unwrap();
+        let id_of = |rt: &mut Runtime, name: &str| match rt.eval(name).unwrap() {
+            Value::Obj(id) => id,
+            other => panic!("{name} is not an object: {other:?}"),
+        };
+        let a = id_of(&mut rt, "a");
+        let b = id_of(&mut rt, "b");
+        let body = |rt: &Runtime, id: ObjId| {
+            let object = rt.heap[id.0].lock().unwrap();
+            match &object.kind {
+                ObjKind::Function {
+                    f: Func::User(user), ..
+                } => user.body.clone(),
+                _ => panic!("not a user function"),
+            }
+        };
+        let (ba, bb) = (body(&rt, a), body(&rt, b));
+        assert!(
+            Arc::ptr_eq(&ba, &bb),
+            "two instances of the same function literal share the AST body"
+        );
+        assert_eq!(rt.eval("a(1) + b(2)").unwrap(), Value::Num(5.0));
     }
 
     #[test]

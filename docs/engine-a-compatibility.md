@@ -3822,6 +3822,29 @@ open on job 00000418.
   `layout::tests::absolute_without_positioned_ancestor_uses_the_viewport`;
   t/2105 source pins.
 
+## 57. jawnjs shares function ASTs and reports heap stats 2026-12-27 (job 00000418 / 00000473)
+
+- **Function/arrow AST sharing:** evaluating an `Expr::Function`, `Stmt::Function`
+  or `Expr::Arrow` deep-cloned its params and body AST into the new `UserFn`
+  (`params.clone()`, `body.clone()`). The DOM shim's `wrap()` evaluates ~100
+  getter/method closures per node, so the real Manager page cloned hundreds of
+  MB of AST during load and burned CPU on it. `ast.rs` now stores
+  `params: Arc<Vec<Param>>`, `body: Arc<Vec<Stmt>>` and
+  `ArrowBody::Block(Arc<Vec<Stmt>>)`, so evaluating clones only the `Arc`; the
+  private-field rewrite uses `Arc::make_mut`. Test:
+  `function_instances_share_the_ast_body`.
+- **Heap stats seam:** `JsRuntime::heap_stats`/`heap_slots` (jawnjs implements
+  them; the host prints a `JAWN_WEB_STATS=1` line after load and after
+  `--settle-ms`) report heap objects, estimated bytes, slot length/capacity and
+  RSS. A full GC now shrinks the slot Vec when capacity exceeds the live
+  length by more than a third.
+- **Measured on the table (1280x800, real Manager page, `render --settle-ms
+  2000`, 16 scripts 0 failures):** load RSS 851,588 KB -> 334,276 KB; maxrss
+  after settle 1236.8 MB -> 617.9 MB; CPU 14.9 s -> 9.8 s; wall 19.3 s ->
+  10.8 s. Live laptop steady CPU/PSS still to re-measure (job 00000418).
+- Tests: `function_instances_share_the_ast_body`; t/2105 pins.
+
+
 
 ## 57. A8.2 Android multiprocess content process landed 2026-12-27 (job 00000321)
 

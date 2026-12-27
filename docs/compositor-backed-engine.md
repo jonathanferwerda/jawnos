@@ -6697,4 +6697,16 @@ channel. Host tests: `engine/crates/jawn-web-android/tests/a8_android_multiproce
 verification on the phone awaits the A8.1 endpoint blocker (job 00000368); the
 app's JNI shim (`abi.rs`) wiring to this host is the follow-up.
 
+### jawnjs function AST sharing and heap stats landed 2026-12-27 (job 00000473)
+
+- `engine/crates/jawnjs/src/threads.rs` (`SharedRuntime`) exposes `heap_bytes`
+  and `heap_slots` beside `heap_objects` for the `JsRuntime` seam's
+  `heap_stats`/`heap_slots` diagnostics (`JAWN_WEB_STATS=1` in `jawn-web`).
+- `engine/crates/jawnjs/src/ast.rs` stores function/arrow params and body
+  behind `Arc`, so evaluating a function expression shares the AST instead of
+  deep-cloning it. The real Manager page's load RSS fell from 851 MB to 334 MB
+  and settle maxrss from 1236 MB to 618 MB; details in
+  `docs/engine-a-compatibility.md` section 57.
+
+
 

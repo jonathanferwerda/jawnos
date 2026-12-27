@@ -9,6 +9,8 @@
 //! `BigInt` are runtime built-ins; class/async/await syntax gaps were closed
 //! in job slices 00000052, 00000071 and 00000074; modules remain a later slice.
 
+use std::sync::Arc;
+
 /// A literal value in source.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Lit {
@@ -148,7 +150,7 @@ pub enum Param {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ArrowBody {
     Expr(Box<Expr>),
-    Block(Vec<Stmt>),
+    Block(Arc<Vec<Stmt>>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -171,13 +173,13 @@ pub enum Expr {
     Spread(Box<Expr>),
     Function {
         name: Option<String>,
-        params: Vec<Param>,
-        body: Vec<Stmt>,
+        params: Arc<Vec<Param>>,
+        body: Arc<Vec<Stmt>>,
         is_async: bool,
         generator: bool,
     },
     Arrow {
-        params: Vec<Param>,
+        params: Arc<Vec<Param>>,
         body: ArrowBody,
         is_async: bool,
     },
@@ -316,8 +318,8 @@ pub enum Stmt {
     Var(VarKind, Vec<(String, Option<Expr>)>),
     Function {
         name: String,
-        params: Vec<Param>,
-        body: Vec<Stmt>,
+        params: Arc<Vec<Param>>,
+        body: Arc<Vec<Stmt>>,
         is_async: bool,
         generator: bool,
     },

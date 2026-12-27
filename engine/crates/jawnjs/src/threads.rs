@@ -496,6 +496,26 @@ impl SharedRuntime {
         rt.heap_objects()
     }
 
+    pub fn heap_bytes(&self) -> usize {
+        let rt = self
+            .inner
+            .runtime
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        rt.heap_bytes()
+    }
+
+    /// Heap slot vector length and capacity (diagnostics: a Vec that grew to a
+    /// peak is the memory even when the live object count fell).
+    pub fn heap_slots(&self) -> (usize, usize) {
+        let rt = self
+            .inner
+            .runtime
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        rt.heap_slots()
+    }
+
     pub fn define_global(&self, name: &str, value: Value) {
         let mut rt = self
             .inner

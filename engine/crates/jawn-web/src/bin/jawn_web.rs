@@ -45,6 +45,27 @@ fn parse_dim(flag: &str, value: &str) -> u32 {
     }
 }
 
+/// Diagnostic heap/RSS line when `JAWN_WEB_STATS` is set (job 00000418).
+fn print_stats(runtime: &dyn jawn_web::JsRuntime, tag: &str) {
+    if std::env::var("JAWN_WEB_STATS").is_err() {
+        return;
+    }
+    let (objects, bytes) = runtime.heap_stats();
+    let (slots, capacity) = runtime.heap_slots();
+    let rss_kb = std::fs::read_to_string("/proc/self/statm")
+        .ok()
+        .and_then(|stat| {
+            stat.split_whitespace()
+                .nth(1)
+                .and_then(|v| v.parse::<usize>().ok())
+        })
+        .map(|pages| pages * 4)
+        .unwrap_or(0);
+    eprintln!(
+        "jawn-web: stats {tag}: heap_objects={objects} heap_bytes={bytes} heap_slots={slots} heap_capacity={capacity} rss_kb={rss_kb}"
+    );
+}
+
 fn unix_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -737,6 +758,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     if mode == "render" {
+        if let Some(rt) = js_runtime.as_deref() {
+            print_stats(rt, "load");
+        }
         // `--settle-ms` pumps due timers, animation frames, XHR/WebSocket and
         // dynamic assets before the snapshot, so a page whose layout is built
         // asynchronously (the Manager sizes its background canvases after
@@ -778,6 +802,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         let frame = page.frame(width as i32, height as i32);
+        if let Some(rt) = js_runtime.as_deref() {
+            print_stats(rt, "settle");
+        }
         let bytes = ppm(&frame);
         match out {
             Some(path) => std::fs::write(path, bytes)?,

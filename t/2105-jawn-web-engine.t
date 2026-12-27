@@ -1908,4 +1908,15 @@ like(read_file("$crate/src/layout.rs"),
 like(read_file("$crate/src/dom_bindings.rs"), qr/get offsetWidth\(\)/,
 	'the DOM shim exposes offsetWidth/offsetHeight for jQuery dimension helpers');
 
+# jawnjs shares function ASTs and reports heap stats (job 00000473).
+like(read_file("$root/engine/crates/jawnjs/src/ast.rs"), qr/params: Arc<Vec<Param>>/,
+	'function AST nodes share their params and body behind Arc');
+like(read_file("$root/engine/crates/jawnjs/src/runtime.rs"),
+	qr/fn function_instances_share_the_ast_body/,
+	'with a regression test that two instances share the AST body');
+like(read_file("$crate/src/runtime.rs"), qr/fn heap_stats\(&self\)/,
+	'the runtime seam reports heap stats');
+like(read_file("$crate/src/bin/jawn_web.rs"), qr/JAWN_WEB_STATS/,
+	'the host prints heap stats when JAWN_WEB_STATS is set');
+
  done_testing();

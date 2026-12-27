@@ -327,6 +327,17 @@ pub trait JsRuntime {
         Ok(())
     }
 
+    /// Live heap objects and estimated heap bytes for diagnostics (0, 0 when
+    /// the backend does not track them).
+    fn heap_stats(&self) -> (usize, usize) {
+        (0, 0)
+    }
+
+    /// Heap slot vector length and capacity for diagnostics.
+    fn heap_slots(&self) -> (usize, usize) {
+        (0, 0)
+    }
+
     /// Cap the backend heap objects for this page (0 leaves the backend
     /// default; jawnjs's is 500k). The first-party Manager policy raises it
     /// because the real bundle keeps ~195k live objects after load.

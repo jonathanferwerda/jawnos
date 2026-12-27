@@ -152,6 +152,14 @@ impl JsRuntime for JawnJsRuntime {
         self.inner.request_gc().unwrap_or(0)
     }
 
+    fn heap_stats(&self) -> (usize, usize) {
+        (self.inner.heap_objects(), self.inner.heap_bytes())
+    }
+
+    fn heap_slots(&self) -> (usize, usize) {
+        self.inner.heap_slots()
+    }
+
     fn collect_garbage_turn(&mut self, now_ms: u64) -> usize {
         // Adaptive turn-boundary GC (job 00000397): skip the full shared-heap
         // mark/sweep while the companion/page heap is stable and recent;

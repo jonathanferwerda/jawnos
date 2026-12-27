@@ -1406,8 +1406,8 @@ fn hoist_functions(rt: &mut Runtime, stmts: &[Stmt], env: &Arc<Mutex<Env>>) {
     for stmt in stmts {
         if let Stmt::Function { name, params, body, is_async, generator } = stmt {
             let user = UserFn {
-                params: Arc::new(params.clone()),
-                body: Arc::new(body.clone()),
+                params: params.clone(),
+                body: body.clone(),
                 env: env.clone(),
                 arrow: false,
                 is_async: *is_async,

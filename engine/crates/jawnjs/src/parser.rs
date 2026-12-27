@@ -7,6 +7,7 @@
 use crate::ast::*;
 use crate::lexer::{tokenize_with_spans, Kw, TemplatePart as LexTemplatePart, Tok, TokenSpan};
 use crate::JsError;
+use std::sync::Arc;
 
 /// Parse options bounding hostile input.
 #[derive(Clone, Debug)]
@@ -401,8 +402,8 @@ impl Parser {
                     let body = self.parse_function_body(is_async, generator)?;
                     let decl = Stmt::Function {
                         name,
-                        params,
-                        body,
+                        params: Arc::new(params),
+                        body: Arc::new(body),
                         is_async,
                         generator,
                     };
@@ -413,8 +414,8 @@ impl Parser {
                 self.skip_semicolon();
                 return Ok(Stmt::ExportDefaultExpr(Expr::Function {
                     name: None,
-                    params,
-                    body,
+                    params: Arc::new(params),
+                    body: Arc::new(body),
                     is_async,
                     generator,
                 }));
@@ -898,8 +899,8 @@ impl Parser {
         let body = self.parse_function_body(is_async, generator)?;
         Ok(Stmt::Function {
             name,
-            params,
-            body,
+            params: Arc::new(params),
+            body: Arc::new(body),
             is_async,
             generator,
         })
@@ -918,8 +919,8 @@ impl Parser {
         let body = self.parse_function_body(is_async, generator)?;
         Ok(Expr::Function {
             name,
-            params,
-            body,
+            params: Arc::new(params),
+            body: Arc::new(body),
             is_async,
             generator,
         })
@@ -1730,7 +1731,7 @@ impl Parser {
             self.async_depth += 1;
         }
         let body = if self.at_punct("{") {
-            Ok(ArrowBody::Block(self.parse_block_body()?))
+            Ok(ArrowBody::Block(Arc::new(self.parse_block_body()?)))
         } else {
             Ok(ArrowBody::Expr(Box::new(self.parse_assignment()?)))
         };
@@ -1835,7 +1836,7 @@ impl Parser {
                         self.expect_punct("=>")?;
                         let body = self.parse_arrow_body(true)?;
                         return Ok(Expr::Arrow {
-                            params: vec![Param::Name(param)],
+                            params: Arc::new(vec![Param::Name(param)]),
                             body,
                             is_async: true,
                         });
@@ -1849,7 +1850,7 @@ impl Parser {
                             if self.eat_punct("=>") {
                                 let body = self.parse_arrow_body(true)?;
                                 return Ok(Expr::Arrow {
-                                    params,
+                                    params: Arc::new(params),
                                     body,
                                     is_async: true,
                                 });
@@ -1863,7 +1864,7 @@ impl Parser {
                 if self.eat_punct("=>") {
                     let body = self.parse_arrow_body(false)?;
                     return Ok(Expr::Arrow {
-                        params: vec![Param::Name(name)],
+                        params: Arc::new(vec![Param::Name(name)]),
                         body,
                         is_async: false,
                     });
@@ -1877,7 +1878,7 @@ impl Parser {
                     if self.eat_punct("=>") {
                         let body = self.parse_arrow_body(false)?;
                         return Ok(Expr::Arrow {
-                            params,
+                            params: Arc::new(params),
                             body,
                             is_async: false,
                         });
@@ -1950,8 +1951,8 @@ impl Parser {
                         key_expr,
                         Expr::Function {
                             name: None,
-                            params,
-                            body,
+                            params: Arc::new(params),
+                            body: Arc::new(body),
                             is_async: false,
                             generator: false,
                         },
@@ -1986,8 +1987,8 @@ impl Parser {
                     key,
                     Expr::Function {
                         name: None,
-                        params,
-                        body,
+                        params: Arc::new(params),
+                        body: Arc::new(body),
                         is_async: async_method,
                         generator,
                     },
@@ -2030,8 +2031,8 @@ impl Parser {
                 let body = self.parse_block_body()?;
                 let function = Expr::Function {
                     name: None,
-                    params,
-                    body,
+                    params: Arc::new(params),
+                    body: Arc::new(body),
                     is_async: false,
                     generator: false,
                 };
@@ -2063,8 +2064,8 @@ impl Parser {
                     key,
                     Expr::Function {
                         name: None,
-                        params,
-                        body,
+                        params: Arc::new(params),
+                        body: Arc::new(body),
                         is_async: false,
                         generator: false,
                     },
