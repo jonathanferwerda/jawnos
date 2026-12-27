@@ -118,7 +118,7 @@ Still to do:
   - The relay/SFU half is `docs/infrastructure-roadmap.md` P7; coturn and the LiveKit SFU are live
     there, and this section is the app side.
   - phone ↔ guests/residents through their ticket — one transport per person.
-  - a `webrtc` entry in the chat transport dropdown (webrtc joins chat/sms/lora).
+  - a `webrtc` entry in the chat transport dropdown (webrtc joins chat/sms/lora). App-side dropdown, per-person marking and the explicit not-connected state landed 2026-12-27 (job 00000139); the live RTC transport and laptop audio relay remain as the next slice (00000140).
   - route call audio to the laptop (remote_machines).
 - **Test VOIP** — a free service to call in from another number (Fongo is installed
   on the handset as the current other-number path).

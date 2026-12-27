@@ -38,7 +38,7 @@
 			<div class="chat_composer_tools">
 				<%# how the next message travels: the conversation is the person's, the
 				    transport is just the road (chat rides the ticket thread, sms the
-				    phone, lora the LoRaWAN network - webrtc joins them later). A person
+				    phone, lora the LoRaWAN network, webrtc the ticket-to-phone road that is not connected yet). A person
 				    may keep more than one line, so sms is offered once per number and
 				    the chosen one is the number the next text goes to. %>
 				<% my @lines = @{ $sms_lines || [] }; %>
@@ -53,6 +53,7 @@
 							<option value="sms" data-line="<%= $lines[0] ? $lines[0]->{'value'} : '' %>">sms</option>
 						<% } %>
 						<option value="lora">LoRaWAN</option>
+							<option value="webrtc">WebRTC</option>
 					</select>
 				</span>
 				<span id="chat_sms_count" class="chat_sms_count"></span>

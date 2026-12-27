@@ -187,7 +187,7 @@ function chatMethodLabel(sel, onPerson, el) {
 			text = line || sel.find('option[value="sms"]').first().text() || fallback;
 		}
 		else {
-			text = sel.find('option[value="' + value + '"]').text() || fallback;
+			text = value == 'webrtc' ? (label.attr('data-webrtc') || 'WebRTC') : (sel.find('option[value="' + value + '"]').text() || fallback);
 		}
 	}
 	label.text(text);
@@ -355,7 +355,7 @@ function updateChatSmsCount(el) {
 	var section = mailQuery(win, '.mail_subsection.active').attr('section') || '';
 	var transport_el = mailQuery(win, '#mail_transport');
 	var transport = (transport_el.length && transport_el.is(':visible')) ? transport_el.val() : '';
-	if (!msg.length || (transport != 'sms' && section != 'sms')) { box.text(''); return; }
+	if (transport == 'webrtc' || !msg.length || (transport != 'sms' && section != 'sms')) { box.text(''); return; }
 	var unicode = /[^\x00-\x7F]/.test(msg);
 	var units = unicode ? msg.length : Array.from(msg).length;
 	var per = unicode ? 70 : 160;
