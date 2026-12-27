@@ -4101,6 +4101,7 @@ open on job 00000418.
   --lib --features jawnjs` (851 passed), `tests/window_animations.rs` (3
   passed incl. the 1ms reduced-motion rule), `a47_real_page` (6) and
   `a49_real_manager_js` (5).
+- Gallery app ported to a read-only protocol screen (`UiGallery`, t/2111): album home and album tile view over the existing GuideGallery tile reader, with Back/Refresh and scroll/key navigation.
 
 
 

@@ -6828,5 +6828,8 @@ Tests: crate `image_decode`/`layout` tests, `tests/icon_images.rs`
   (`StyleSheet.reduced_motion`, `Page::set_prefers_reduced_motion`) shortens
   `manager.css` window effects to 1ms, and `window.matchMedia` is implemented
   over `__jawn_match_media`. Details: `docs/window-animations.md`.
+### A10 Gallery protocol screen landed 2026-12-27
+
+`UiGallery` (lib/JawnOS/Domain/UiGallery.pm) ports the Gallery app (gallery_home/gallery_album) to a read-only protocol screen: home lists the appointment-file albums from `GuideGallery::_guide_gallery_tiles` (images/videos; audio recordings stay in the spoken answer), opening an album lists its tiles with Back/Refresh and scroll/key navigation. It reuses the existing controller/session-free tile reader, registers through `UiProtocol`, and is covered in t/2111-engine-ui-apps.t.
 
 

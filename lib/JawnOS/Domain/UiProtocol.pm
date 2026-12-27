@@ -732,6 +732,7 @@ require JawnOS::Domain::UiPeopleDupes;
 require JawnOS::Domain::UiApptStats;
 require JawnOS::Domain::UiVideo;
 require JawnOS::Domain::UiIntelligence;
+require JawnOS::Domain::UiGallery;
 
 ui_protocol_register(
 	app => 'clock',

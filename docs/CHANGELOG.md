@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7606 - A10 Gallery protocol screen: read-only UiGallery over GuideGallery
 - v0.1.7605 - ide claims: show active claim count on the Claims pill
 - v0.1.7604 - desktop: place the companion at its spot before the overlay maps
 - v0.1.7603 - jawn-web capture: verify the login session and add --folder for folders

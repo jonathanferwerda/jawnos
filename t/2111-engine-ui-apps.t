@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/UiMusic.pm lib/JawnOS/Domain/UiWeather.pm lib/JawnOS/Domain/UiStore.pm lib/JawnOS/Domain/UiActivity.pm lib/JawnOS/Domain/UiNotes.pm lib/JawnOS/Domain/UiEngines.pm lib/JawnOS/Domain/UiPower.pm lib/JawnOS/Domain/UiVacation.pm lib/JawnOS/Domain/UiClimate.pm lib/JawnOS/Domain/UiNetwork.pm lib/JawnOS/Domain/UiPackages.pm lib/JawnOS/Domain/UiClothesline.pm lib/JawnOS/Domain/UiNotifications.pm lib/JawnOS/Domain/UiPeople.pm lib/JawnOS/Domain/UiTasks.pm lib/JawnOS/Domain/UiStage.pm lib/JawnOS/Domain/UiHelp.pm lib/JawnOS/Domain/UiGames.pm lib/JawnOS/Domain/UiPhone.pm lib/JawnOS/Domain/UiSearch.pm lib/JawnOS/Domain/UiOffice.pm lib/JawnOS/Domain/UiDisplay.pm lib/JawnOS/Domain/UiSound.pm lib/JawnOS/Domain/UiEmail.pm lib/JawnOS/Domain/UiCamera.pm lib/JawnOS/Domain/UiHealth.pm lib/JawnOS/Domain/UiReminders.pm lib/JawnOS/Domain/UiEmbedded.pm lib/JawnOS/Domain/UiCrypto.pm lib/JawnOS/Domain/UiProcesses.pm lib/JawnOS/Domain/UiMarket.pm lib/JawnOS/Domain/UiWarehouse.pm lib/JawnOS/Domain/UiBudget.pm lib/JawnOS/Domain/UiCards.pm lib/JawnOS/Domain/UiScan.pm lib/JawnOS/Domain/Scan.pm lib/JawnOS/Domain/UiTravel.pm lib/JawnOS/Domain/UiInventory.pm lib/JawnOS/Domain/UiFolders.pm lib/JawnOS/Domain/UiChat.pm lib/JawnOS/Domain/UiMeasures.pm lib/JawnOS/Domain/UiAppointments.pm lib/JawnOS/Domain/UiRemote.pm lib/JawnOS/Domain/UiSecurity.pm lib/JawnOS/Domain/UiStudio.pm lib/JawnOS/Domain/UiSynth.pm lib/JawnOS/Domain/UiProtocol.pm lib/JawnOS/Domain/Loader.pm docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: lib/JawnOS/Domain/UiMusic.pm lib/JawnOS/Domain/UiWeather.pm lib/JawnOS/Domain/UiStore.pm lib/JawnOS/Domain/UiActivity.pm lib/JawnOS/Domain/UiNotes.pm lib/JawnOS/Domain/UiEngines.pm lib/JawnOS/Domain/UiPower.pm lib/JawnOS/Domain/UiVacation.pm lib/JawnOS/Domain/UiClimate.pm lib/JawnOS/Domain/UiNetwork.pm lib/JawnOS/Domain/UiPackages.pm lib/JawnOS/Domain/UiClothesline.pm lib/JawnOS/Domain/UiNotifications.pm lib/JawnOS/Domain/UiPeople.pm lib/JawnOS/Domain/UiTasks.pm lib/JawnOS/Domain/UiStage.pm lib/JawnOS/Domain/UiHelp.pm lib/JawnOS/Domain/UiGames.pm lib/JawnOS/Domain/UiPhone.pm lib/JawnOS/Domain/UiSearch.pm lib/JawnOS/Domain/UiOffice.pm lib/JawnOS/Domain/UiDisplay.pm lib/JawnOS/Domain/UiSound.pm lib/JawnOS/Domain/UiEmail.pm lib/JawnOS/Domain/UiCamera.pm lib/JawnOS/Domain/UiHealth.pm lib/JawnOS/Domain/UiReminders.pm lib/JawnOS/Domain/UiEmbedded.pm lib/JawnOS/Domain/UiCrypto.pm lib/JawnOS/Domain/UiProcesses.pm lib/JawnOS/Domain/UiMarket.pm lib/JawnOS/Domain/UiWarehouse.pm lib/JawnOS/Domain/UiBudget.pm lib/JawnOS/Domain/UiCards.pm lib/JawnOS/Domain/UiScan.pm lib/JawnOS/Domain/Scan.pm lib/JawnOS/Domain/UiTravel.pm lib/JawnOS/Domain/UiInventory.pm lib/JawnOS/Domain/UiFolders.pm lib/JawnOS/Domain/UiChat.pm lib/JawnOS/Domain/UiMeasures.pm lib/JawnOS/Domain/UiAppointments.pm lib/JawnOS/Domain/UiRemote.pm lib/JawnOS/Domain/UiSecurity.pm lib/JawnOS/Domain/UiStudio.pm lib/JawnOS/Domain/UiSynth.pm lib/JawnOS/Domain/UiGallery.pm lib/JawnOS/Domain/UiProtocol.pm lib/JawnOS/Domain/Loader.pm docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    the real Manager app ports to protocol screens: Music, Weather,
 #            Store, Activity and Notes read their live state, then Packages,
 #            Clothesline, Notifications, People and Tasks, Stage, Help, Games,
@@ -2403,5 +2403,49 @@ like($design, qr/A1 Appointments, Remote, Security, Studio and Synth protocol sc
 like($matrix, qr/Appointments, Remote, Security, Studio and Synth are ported to protocol screens/, 'and the acceptance plan names them');
 like($design, qr/A1 Folders navigation, Inventory measures and Travel route detail landed/, 'the design note records the A1 depth');
 like($matrix, qr/Folders can open a child folder, Inventory cycles an app/, 'and the acceptance plan names the depth');
+
+# A10 Gallery protocol screen: album home + album tile view over GuideGallery tiles
+{
+	no warnings 'once';
+	require JawnOS::Domain::GuideGallery;
+	my $gallery = read_file("$root/lib/JawnOS/Domain/UiGallery.pm");
+	like($protocol, qr/require JawnOS::Domain::UiGallery/, 'UiProtocol loads the Gallery screen');
+	like($gallery, qr/app => 'gallery'/, 'Gallery registers its protocol screen');
+	like($gallery, qr/ui_protocol_register/, 'Gallery registers through UiProtocol');
+
+	local *subs::_guide_gallery_tiles = sub {
+		return [
+			{ app => 'home', kind => 'image', name => 'a.jpg', timestamp => 1766539200000, label => undef, entry => { f => '/m/a.jpg' } },
+			{ app => 'home', kind => 'video', name => 'b.mp4', timestamp => 1766539200000, label => undef, entry => { f => '/m/b.mp4' } },
+			{ app => 'trip', kind => 'image', name => 'c.png', timestamp => 1766539200000, label => undef, entry => { f => '/m/c.png' } },
+		];
+	};
+	local *subs::format_name = sub { return defined $_[0] ? "$_[0]" : ''; };
+
+	my $live = subs::ui_protocol_state('gallery', 480, 320, undef, 1);
+	my %li = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
+	is($li{'album_0'}{'action'}, 'gallery.open:0', 'the first album row opens');
+	like($li{'album_0'}{'text'}, qr/home/, 'the home album is listed with its name');
+	like($li{'album_0'}{'text'}, qr/1 photo/, 'and its photo count');
+
+	my $open = subs::ui_protocol_action('gallery', { type => 'action', kind => 'press', target => 'album_0', value => 'gallery.open:0' });
+	ok($open->{'handled'} && $open->{'changed'}, 'opening an album is handled');
+	is(subs::_ui_protocol_gallery_view()->{'album'}, 'home', 'and remembers the open album');
+
+	my $album = subs::ui_protocol_state('gallery', 480, 320, undef, 2);
+	my %ai = map { ($_->{'id'} // '') => $_ } @{ $album->{'items'} || [] };
+	like($ai{'tile_0'}{'text'}, qr/a[.]jpg/, 'the album lists its first tile');
+	is($ai{'back'}{'action'}, 'gallery.back', 'with a Back button');
+
+	my $back = subs::ui_protocol_action('gallery', { type => 'action', kind => 'press', target => 'back', value => 'gallery.back' });
+	ok($back->{'handled'} && $back->{'changed'}, 'going back is handled');
+	is(subs::_ui_protocol_gallery_view()->{'album'}, '', 'and returns to the album list');
+
+	my $refresh = subs::ui_protocol_action('gallery', { type => 'action', kind => 'press', target => 'refresh', value => 'gallery.refresh' });
+	ok($refresh->{'handled'} && $refresh->{'force'}, 'Refresh is handled and forces a re-read');
+}
+
+like($design, qr/A10 Gallery protocol screen landed/, 'the design note records the Gallery screen');
+like($matrix, qr/Gallery app ported to a read-only protocol screen/, 'and the acceptance plan names it');
 
 done_testing();
