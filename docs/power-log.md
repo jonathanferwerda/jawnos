@@ -192,6 +192,11 @@ into `webui_visible`, and the bucket builder splits `webui_on_hours` and the
 - `power_last_applied()` and `power_cpu_read()` (`lib/JawnOS/Domain/Power.pm`)
   for the laptop plan, source, limit, boost, governor, EPP, firmware profile
   and temperatures;
+- a phone's source and plan come from its own battery status (`UNPLUGGED` is
+  not mains) and the laptop's applied row is ignored for it; the Power app's
+  idle saver (`POST /manager/power/idle`) applies the saver plan or Android
+  Battery saver plus the house phone saver after the screen has been off for
+  the chosen minutes, restoring the saved plan on wake;
 - `embedded_levels_scan` readings for boards (`kind='board'`) on the existing
   levels pass.
 

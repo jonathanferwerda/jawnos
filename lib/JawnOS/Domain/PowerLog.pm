@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # PowerLog: the battery and power log (docs/power-log.md).
@@ -714,17 +715,22 @@ sub power_log_tick {
 	}
 
 	my $status = lc(&_power_log_str($battery->{'status'}) // '');
-	my $source = &_power_log_str($opts->{'power_source'}) // &_power_log_str($applied->{'source'});
+	my $source = &_power_log_str($opts->{'power_source'});
+	# A phone's saved/applied plan is the laptop's record, not its own: the
+	# handset status is the authority there. A cable word of "UNPLUGGED" is not
+	# a plugged cable either.
+	$source = &_power_log_str($applied->{'source'}) if !defined $source && !$mobile;
 	if (!defined $source) {
 		my $plugged = lc(&_power_log_str($battery->{'plugged'}) // '');
-		if ($status eq 'charging' || $status eq 'full' || ($plugged ne '' && $plugged ne 'none')) {
+		my $plugged_ok = length $plugged && $plugged !~ /^(?:unplugged|none|unknown)$/;
+		if ($status eq 'charging' || $status eq 'full' || $plugged_ok) {
 			$source = 'ac';
 		}
 		elsif ($status eq 'discharging') {
 			$source = 'battery';
 		}
 	}
-	my $plan = &_power_log_str($applied->{'plan'});
+	my $plan = $mobile ? undef : &_power_log_str($applied->{'plan'});
 	$plan = 'saver' if defined $plan && lc($plan) eq 'powersaver';
 	$plan = undef if defined $plan && !&subs::power_plan_valid($plan);
 

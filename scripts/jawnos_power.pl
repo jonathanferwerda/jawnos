@@ -10,6 +10,7 @@
 #
 #   status
 #   apply <plan> <limit>       plan is auto|saver|balanced|performance
+#   idle                       read the X display's idle time and DPMS state
 #   settings <screen> <sleep> <lid> <type>
 #   sleep <type>               type is suspend|hibernate|hybrid_sleep|suspend_then_hibernate
 #   charge <end>               end is the battery's charge limit, 50..100
@@ -835,6 +836,19 @@ sub capture_command {
 	return { ok => $status == 0 ? 1 : 0, command => \@args, status => $status, output => $output };
 }
 
+# A read-only command that runs even in a dry run: a dry run must not pretend
+# the display or the desktop is absent.
+sub read_command {
+	my (@args) = @_;
+	my $pid = open(my $fh, '-|', @args);
+	return { ok => 0, output => '' } unless defined $pid;
+	local $/;
+	my $output = <$fh> // '';
+	close $fh;
+	my $status = $? >> 8;
+	return { ok => $status == 0 ? 1 : 0, output => $output };
+}
+
 # The daemons that re-apply their own power profile. Once JawnOS writes the CPU
 # and the sleep rules, a second daemon doing the same is two writers racing, so
 # a real plan asks systemd to stop it. The unit is left enabled, so a reboot
@@ -1285,9 +1299,69 @@ sub idle_state_write {
 	return 1;
 }
 
+# The X display for the idle probe. The Manager worker usually has no DISPLAY
+# (it is not a child of the desktop session), so fall back to the X socket.
+sub x11_display {
+	my $display = $ENV{'DISPLAY'};
+	return $display if defined $display && length $display;
+	my $dir = $ENV{'JAWNOS_X11_DIR'} || '/tmp/.X11-unix';
+	for my $sock ( sort glob("$dir/X*") ) {
+		if ($sock =~ m{/X(\d+)$}) { return ":$1"; }
+	}
+	return '';
+}
+
+# Read the display's user-idle time and DPMS state. The Python probe asks
+# XScreenSaver and the DPMS extension directly; xprintidle + xset are the
+# fallback. Output is a fact about this machine, never a write.
+sub idle_probe {
+	my $display = x11_display();
+	emit({ ok => 1, supported => 0, method => 'x11', reason => 'no X display was found' })
+		unless length $display;
+	local $ENV{'DISPLAY'} = $display;
+	if ((!defined $ENV{'XAUTHORITY'} || !length $ENV{'XAUTHORITY'}) && length $HOME && -e "$HOME/.Xauthority") {
+		$ENV{'XAUTHORITY'} = "$HOME/.Xauthority";
+	}
+	my $python = command_path('python3') || command_path('python');
+	my $dir = $0;
+	$dir =~ s{/[^/]+$}{};
+	$dir = '.' unless length $dir;
+	my $probe = "$dir/jawnos_idle_x11.py";
+	if ($python && -f $probe) {
+		my $run = read_command($python, $probe);
+		my $data = $run->{'ok'} ? eval { JSON::PP::decode_json($run->{'output'} || '') } : undef;
+		if (ref $data eq 'HASH') {
+			$data->{'ok'} = 1;
+			$data->{'method'} ||= 'x11';
+			$data->{'display'} = $display;
+			emit($data);
+		}
+	}
+	my $xprint = command_path('xprintidle');
+	my $xset = command_path('xset');
+	emit({ ok => 1, supported => 0, method => 'x11', reason => 'no X idle probe was found' })
+		unless $xprint && $xset;
+	my $idle_run = read_command($xprint);
+	my $q_run = read_command($xset, 'q');
+	my $idle_text = trim($idle_run->{'output'});
+	my $idle = ($idle_run->{'ok'} && $idle_text =~ /^\d+$/) ? $idle_text + 0 : undef;
+	my $monitor = ($q_run->{'ok'} && $q_run->{'output'} =~ /Monitor is (On|Off)/i) ? lc $1 : '';
+	emit({ ok => 1, supported => 0, method => 'x11', reason => 'the X display did not report idle and DPMS state' })
+		unless defined $idle && length $monitor;
+	emit({
+		ok => 1,
+		supported => 1,
+		method => 'x11',
+		display => $display,
+		idle_ms => $idle,
+		dpms_on => ($monitor eq 'on') ? 1 : 0,
+		screen_off => ($monitor eq 'off') ? 1 : 0,
+	});
+}
+
 # The screen timer is best effort and must never be claimed when neither tool
-# exists. On Sway it is the idle policy file jawnos-idle watches; gsettings owns
-# a GNOME session; xset owns an X display.
+# exists. On Sway it is the idle policy file jawnos-idle watches; XFCE keeps
+# DPMS in xfconf; gsettings owns a GNOME session; xset owns an X display.
 sub apply_screen {
 	my ($minutes, $lock_wanted) = @_;
 	my $sec = $minutes * 60;
@@ -1318,6 +1392,43 @@ sub apply_screen {
 			file => $path,
 			($ok ? () : (error => 'the idle policy file could not be written')),
 		};
+	}
+	# XFCE keeps DPMS in xfconf and ignores GNOME's gsettings key. Prefer the
+	# running xfce4-power-manager's own channel when it is there; DPMS sleep
+	# goes to never so only the chosen off time darkens the panel.
+	my $xfconf_bin = command_path('xfconf-query');
+	if ($xfconf_bin) {
+		my $read = read_command($xfconf_bin, '-c', 'xfce4-power-manager', '-p', '/xfce4-power-manager/dpms-on-ac-off');
+		my $current = $read->{'ok'} ? trim($read->{'output'}) : '';
+		if ($current =~ /^\d+$/) {
+			my @sets = (
+				[ 'xfce4-power-manager', '/xfce4-power-manager/dpms-on-ac-sleep', 0 ],
+				[ 'xfce4-power-manager', '/xfce4-power-manager/dpms-on-ac-off', $minutes ],
+				[ 'xfce4-power-manager', '/xfce4-power-manager/dpms-on-battery-sleep', 0 ],
+				[ 'xfce4-power-manager', '/xfce4-power-manager/dpms-on-battery-off', $minutes ],
+			);
+			if ($DRY) {
+				return {
+					supported => 1,
+					method => 'xfce',
+					ok => 1,
+					dry_run => 1,
+					writes => [ map { { channel => $_->[0], path => $_->[1], value => $_->[2] } } @sets ],
+				};
+			}
+			my (@changed, @failed);
+			for my $set ( @sets ) {
+				if (xfconf_set($set->[0], $set->[1], $set->[2])) { push @changed, $set->[1]; }
+				else { push @failed, $set->[1]; }
+			}
+			return {
+				supported => 1,
+				method => 'xfce',
+				ok => @failed ? 0 : 1,
+				changed => \@changed,
+				(@failed ? (failed => \@failed, error => 'xfconf could not set the XFCE screen timer') : ()),
+			};
+		}
 	}
 	my $gsettings = command_path('gsettings');
 	if ($gsettings) {
@@ -1431,6 +1542,9 @@ sub sleep_now {
 my $command = shift @ARGV // 'status';
 if ($command eq 'status') {
 	status();
+}
+elsif ($command eq 'idle') {
+	idle_probe();
 }
 elsif ($command eq 'apply') {
 	apply(shift @ARGV, shift @ARGV);

@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package Manager;
 
 # manager_power: the Power app and the taskbar's battery read.
@@ -251,6 +252,22 @@ sub action_58320 {
 	my $c = shift;
 	my $result = eval { &subs::power_boost_watts_set($c->param('watts')) };
 	$c->render(json => $result || { ok => 0, error => 'the ceiling could not be saved' });
+}
+
+# POST /manager/power/idle
+#
+# The idle saver: after the screen has been off this many minutes, apply Power
+# saver (and on a phone Android's battery saver plus the house phone saver) and
+# put the saved plan back on wake. Turning it off restores the saved plan now.
+sub action_58322 {
+	my $c = shift;
+	my %params;
+	for my $key (qw(enabled minutes)) {
+		my $value = $c->param($key);
+		$params{$key} = $value if defined $value && length $value;
+	}
+	my $result = eval { &subs::power_idle_set(\%params) };
+	$c->render(json => $result || { ok => 0, error => 'the idle setting could not be saved' });
 }
 
 1;

@@ -161,6 +161,12 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
   Sway; `sway.conf` starts the helper, the live image's Sway config starts it
   too, and `mkosi.conf` packages `swayidle` and `swaylock`. Tests:
   `t/2095-sway-idle.t`, `t/209-live-sway-config.t`, `desktop/tests/test_idle.py`.
+- **Idle saver and the X11 screen timer:** `Power.pm`'s idle saver uses
+  `scripts/jawnos_power.pl idle` on an X11 session; it reads the display's idle
+  time and DPMS state with `scripts/jawnos_idle_x11.py` (XScreenSaver +
+  libXext DPMS) and the XFCE session writes `Screen off after` to
+  `xfce4-power-manager`'s `dpms-on-ac-off`/`dpms-on-battery-off` xfconf keys
+  instead of GNOME's gsettings key. Tests: `t/2230-power-idle.t`.
 
 ## Building blocks to add
 

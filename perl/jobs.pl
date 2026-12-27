@@ -208,7 +208,7 @@ sub job_house_levels {
 		eval { &subs::house_levels_sync({ fast => $wanted }); };
 		my $synced = &subs::rightNow();
 		while (1) {
-			sleep 5;
+			sleep &subs::power_phone_saver_delay(5);
 			my $now = &subs::rightNow();
 			last if $now - $synced >= 120000;
 			$fast = &subs::cache_get({ app => '__president', context => 'levels', subcontext => 'fast' }) || 0;
@@ -230,7 +230,7 @@ sub job_device_mdns_sync {
 		# configured cadence also runs the full Scan so a subnet appliance that
 		# never advertises mDNS still appears without a manual Scan.
 		eval { &subs::device_scan_cadence_tick(); };
-		sleep 15;
+		sleep &subs::power_phone_saver_delay(15);
 	}
 }
 
@@ -259,7 +259,7 @@ sub job_house_advertise {
 		# The publisher lives as long as its child; beat while supervising, or
 		# the 5m lease expires and the reaper restarts a healthy tree.
 		eval { &subs::house_advertise_supervise(sub { &subs::subprocessor_heartbeat() }); };
-		sleep 30;
+		sleep &subs::power_phone_saver_delay(30);
 	}
 }
 
@@ -285,7 +285,7 @@ sub job_lan_presence_beacon {
 	while (1) {
 		&subs::subprocessor_heartbeat();
 		eval { &subs::lan_presence_send(); };
-		sleep 15;
+		sleep &subs::power_phone_saver_delay(15);
 	}
 }
 
@@ -295,7 +295,7 @@ sub job_lan_presence_listener {
 	while (1) {
 		&subs::subprocessor_heartbeat();
 		eval { &subs::lan_presence_listen(); };
-		sleep 5;
+		sleep &subs::power_phone_saver_delay(5);
 	}
 }
 
@@ -347,8 +347,9 @@ sub job_lan_mesh_wake {
 	while (1) {
 		&subs::subprocessor_heartbeat();
 		# A wake is the phone's start/stop reaching the mesh: poll twice a
-		# second so the websockets come back without a visible pause.
-		select(undef, undef, undef, 0.5);
+		# second so the websockets come back without a visible pause. The
+		# phone saver stretches that poll while the handset is saving power.
+		select(undef, undef, undef, &subs::power_phone_saver_active() ? 2 : 0.5);
 		my $wake = &subs::cache_get({ app => '__president', context => 'lan', subcontext => 'wake' });
 		next unless $wake;
 		&subs::cache_delete({ app => '__president', context => 'lan', subcontext => 'wake' });
@@ -368,7 +369,7 @@ sub job_ble_adopt_scan {
 	while (1) {
 		&subs::subprocessor_heartbeat();
 		eval { &subs::ble_adopt_scan(); };
-		sleep 300;
+		sleep &subs::power_phone_saver_delay(300);
 	}
 }
 
@@ -435,7 +436,7 @@ sub job_address_directory {
 	my $last = eval { &AddressDirectory::fingerprint() } || '';
 	while (1) {
 		&subs::subprocessor_heartbeat();
-		sleep 60;
+		sleep &subs::power_phone_saver_delay(60);
 		my $now = eval { &AddressDirectory::fingerprint() } || '';
 		next if $now eq $last;
 		$last = $now;

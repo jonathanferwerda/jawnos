@@ -131,6 +131,7 @@ sub utility_runner() {
 	# schedule from a dead one.
 	$gb::utility_tick_n = ($gb::utility_tick_n || 0) + 1;
 	my $trace = $gb::utility_tick_n <= 12;
+	my $phone_saver = &subs::power_phone_saver_active();
 	# The app's scheduled wake wants to know when the due work is done so it can
 	# release the CPU before its 45s backstop. It is written only after a tick
 	# that ran nothing, and removed as soon as a job starts, so a reader can tell
@@ -188,6 +189,12 @@ sub utility_runner() {
 				eval { write_file(&subs::home('~/.president/gps_pace'), $export); };
 				$gb::gps_pace_exported = $export;
 			}
+		}
+		# The phone's idle saver stretches every utility except navigation while
+		# the screen has been off, so the app can release the CPU between wakes.
+		if ($phone_saver && $t ne 'navigation' && $interval > 0) {
+			$interval = $interval * 4;
+			$interval = 300 if $interval < 300;
 		}
 		next if $interval <= 0;
 		# read per job: another job in this same pass may have run for minutes

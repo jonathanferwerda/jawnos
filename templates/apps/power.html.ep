@@ -4,6 +4,9 @@
 <% my $bright = ref $status eq 'HASH' && ref $status->{'brightness'} eq 'HASH' ? $status->{'brightness'} : {}; %>
 <% my $bright_ok = $bright->{'supported'} ? 1 : 0; %>
 <% my $bright_pct = $bright_ok && defined $bright->{'percent'} ? int($bright->{'percent'} + 0.5) : 100; %>
+<% my $idle = ref $status eq 'HASH' && ref $status->{'idle'} eq 'HASH' ? $status->{'idle'} : {}; %>
+<% my $idle_on = $idle->{'enabled'} ? 1 : 0; %>
+<% my $idle_min = $idle->{'minutes'} ? $idle->{'minutes'} + 0 : 10; %>
 <style>
 #power { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 14px; padding: 14px; overflow: auto; font-size: 16px; }
 #power .power_muted { opacity: .68; }
@@ -145,6 +148,21 @@
 	<div class="power_auto_row">
 		<label><input type="checkbox" id="power_auto" hint="<%= &subs::ui('Apply the matching plan when the cable changes') %>" checked> <%= &subs::ui('Switch plans automatically when the power source changes') %></label>
 		<button type="button" id="power_apply" hint="<%= &subs::ui('Use the saved plan for the current source now') %>"><%= &subs::ui('Apply now') %></button>
+	</div>
+	<div class="power_auto_row" id="power_idle_row">
+		<label><input type="checkbox" id="power_idle_enabled" hint="<%= &subs::ui('Use Power saver after the screen has been off for a while') %>"<%== $idle_on ? ' checked' : '' %>> <%= &subs::ui('Power saver while the screen is off') %></label>
+		<label><%= &subs::ui('After') %>
+			<select id="power_idle_minutes" hint="<%= &subs::ui('How long the screen has been off before saving power') %>">
+				<option value="1"<%== $idle_min == 1 ? ' selected' : '' %>>1 <%= &subs::ui('minute') %></option>
+				<option value="2"<%== $idle_min == 2 ? ' selected' : '' %>>2 <%= &subs::ui('minutes') %></option>
+				<option value="5"<%== $idle_min == 5 ? ' selected' : '' %>>5 <%= &subs::ui('minutes') %></option>
+				<option value="10"<%== $idle_min == 10 ? ' selected' : '' %>>10 <%= &subs::ui('minutes') %></option>
+				<option value="15"<%== $idle_min == 15 ? ' selected' : '' %>>15 <%= &subs::ui('minutes') %></option>
+				<option value="30"<%== $idle_min == 30 ? ' selected' : '' %>>30 <%= &subs::ui('minutes') %></option>
+			</select>
+		</label>
+		<button type="button" id="power_idle_save" hint="<%= &subs::ui('Save the idle power saver setting') %>"><%= &subs::ui('Save') %></button>
+		<span id="power_idle_status" class="power_muted"></span>
 	</div>
 	<% my $sleep_caps = (ref $status eq 'HASH' && ref $status->{'sleep'} eq 'HASH') ? $status->{'sleep'} : {}; %>
 	<% my %sleep_type_ok = map { $_ => 1 } @{ $sleep_caps->{'types'} || [] }; %>

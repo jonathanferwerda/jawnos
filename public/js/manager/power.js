@@ -151,6 +151,9 @@ function powerBind(win) {
 	w.on('change', '#power_auto', function() {
 		powerAuto($(this).prop('checked'), w);
 	});
+	w.on('click', '#power_idle_save', function() {
+		powerIdleSave(w);
+	});
 	w.on('change', '#power_manage', function() {
 		powerManage($(this).prop('checked'), w);
 	});
@@ -326,6 +329,13 @@ function powerRender(status, win) {
 		powerPick(w, '#power_save_' + source).removeClass('power_dirty');
 	});
 	powerPick(w, '#power_auto').prop('checked', status.config && status.config.auto ? true : false);
+	var idle = status.idle || {};
+	powerPick(w, '#power_idle_enabled').prop('checked', idle.enabled ? true : false);
+	powerPick(w, '#power_idle_minutes').val(String(idle.minutes || 10));
+	var idleNote = '';
+	if (idle.active) { idleNote = jawnosT('Power saver is on while the screen is off.'); }
+	else if (idle.enabled) { idleNote = jawnosT('After the screen has been off for') + ' ' + (idle.minutes || 10) + ' ' + jawnosT('minutes'); }
+	powerPick(w, '#power_idle_status').text(idleNote);
 	var managing = !!(status.config && status.config.manage);
 	powerPick(w, '#power_manage').prop('checked', managing);
 	var guard = (status.config && status.config.guard) || {};
@@ -680,6 +690,16 @@ function powerSave(source, win) {
 function powerAuto(on, win) {
 	var w = powerWindowBind(win);
 	$.post('/manager/power/auto', { auto: on ? 1 : 0 }, function(result) {
+		if (!result || !result.ok) { powerPick(w, '#power_status').text(jawnosT('The setting could not be saved.')); }
+		else { powerLoad(w); }
+	}, 'json');
+}
+
+function powerIdleSave(win) {
+	var w = powerWindowBind(win);
+	var enabled = powerPick(w, '#power_idle_enabled').prop('checked') ? 1 : 0;
+	var minutes = powerPick(w, '#power_idle_minutes').val();
+	$.post('/manager/power/idle', { enabled: enabled, minutes: minutes }, function(result) {
 		if (!result || !result.ok) { powerPick(w, '#power_status').text(jawnosT('The setting could not be saved.')); }
 		else { powerLoad(w); }
 	}, 'json');

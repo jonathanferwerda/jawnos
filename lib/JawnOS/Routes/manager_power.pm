@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package JawnOS::Routes::manager_power;
 
 use strict;
@@ -20,6 +21,7 @@ sub routes {
 		[58319, 'post', '/manager/power/thermal',  'action_58319'],
 		[58320, 'post', '/manager/power/boost_watts', 'action_58320'],
 		[58321, 'post', '/manager/power/brightness', 'action_58321'],
+		[58322, 'post', '/manager/power/idle',    'action_58322'],
 	);
 }
 

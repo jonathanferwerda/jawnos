@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # Power: the Power app's readings and its plan switch.
@@ -28,6 +29,9 @@ our $power_manager_probed_at;
 # still matches. The sleep rules are not in that row, so the first tick after a
 # start takes the plan once.
 our $power_start_applied;
+
+# The idle saver's screen-off duration, in minutes, and the offered waits.
+our @power_idle_minutes = (1, 2, 5, 10, 15, 30);
 
 # The sleep and display choices. Values are stored in minutes; 0 is Never.
 # Each is a closed set, so a request value never reaches the helper unchecked.
@@ -538,7 +542,10 @@ sub power_battery_read {
 		current => $sample->{'current'},
 		power => $sample->{'power'},
 		plugged => $plugged,
-		ac => ($plugged ne '' || $status eq 'charging' || $status eq 'full') ? 1 : 0,
+		# Android spells an unplugged cable "UNPLUGGED"; a non-empty string is
+		# not the same as a cable. Only a plugged word or a charging status is AC.
+		ac => ((length $plugged && $plugged !~ /^(?:unplugged|none|unknown)$/)
+			|| $status eq 'charging' || $status eq 'full') ? 1 : 0,
 		charge_eta => $sample->{'charge_eta'},
 		discharge_eta => $sample->{'discharge_eta'},
 		capacity_mah => $sample->{'capacity_mah'},
@@ -758,6 +765,10 @@ sub power_default_config {
 			sleep_type => 'suspend',
 			suspend_depth => 'shallow',
 		},
+		idle => { enabled => 1, minutes => 10 },
+		# After the screen has been off this long, apply Power saver and put
+		# the saved plan back when the screen wakes. A phone also turns on
+		# Android's battery saver and the house's phone saver.
 		# end is 0 until the person chooses a ceiling; the pack is left alone.
 		charge => { end => 0 },
 		# Older rows stored the OEM pair here; the helper now keeps the boot pair
@@ -839,6 +850,12 @@ sub power_config_clean {
 		$clean->{'sleep'}->{'suspend_depth'} = $sleep->{'suspend_depth'}
 			if &power_suspend_depth_valid($sleep->{'suspend_depth'});
 	}
+	my $idle = $config->{'idle'};
+	if (ref $idle eq 'HASH') {
+		$clean->{'idle'}->{'enabled'} = $idle->{'enabled'} ? 1 : 0 if exists $idle->{'enabled'};
+		$clean->{'idle'}->{'minutes'} = $idle->{'minutes'} + 0
+			if exists $idle->{'minutes'} && &power_timeout_valid($idle->{'minutes'}, \@power_idle_minutes);
+	}
 	# A profile is only present when the person changed it. Each kept block is
 	# complete: the fallback fills any key the profile did not name.
 	my $profiles = $config->{'profiles'};
@@ -909,6 +926,406 @@ sub power_last_applied_save {
 	}
 	&subs::cache_set({ app => 'power', context => 'applied', warranty => '-1y' }, $state);
 	return $state;
+}
+
+# The idle saver's state: when the screen was first seen off, and the override
+# currently in effect. It lives in a cache row (or the test's file) so a
+# restart does not reset the ten-minute clock or forget a temporary saver.
+sub power_idle_state {
+	my $file = $ENV{'JAWNOS_POWER_IDLE_FILE'};
+	if (defined $file && length $file) {
+		my $text = eval { read_file($file) };
+		my $stored = $text ? eval { decode_json($text) } : undef;
+		return ref $stored eq 'HASH' ? $stored : {};
+	}
+	my $stored = defined(&subs::cache_get)
+		? eval { &subs::cache_get({ app => 'power', context => 'idle' }) }
+		: undef;
+	return ref $stored eq 'HASH' ? $stored : {};
+}
+
+sub power_idle_state_save {
+	my ($state) = @_;
+	$state = {} unless ref $state eq 'HASH';
+	my $file = $ENV{'JAWNOS_POWER_IDLE_FILE'};
+	if (defined $file && length $file) {
+		eval { write_file($file, encode_json($state)) };
+		return $state;
+	}
+	eval { &subs::cache_set({ app => 'power', context => 'idle', warranty => '-7d' }, $state) }
+		if defined(&subs::cache_set);
+	return $state;
+}
+
+# The house phone saver's marker. Other workers (the utility scheduler and the
+# LAN loops) check one file instead of reading the database on every wake; the
+# power watch refreshes it about once a minute, so a stopped tree lets it go
+# stale instead of leaving the phone slow forever.
+sub power_saver_marker_path {
+	return $ENV{'JAWNOS_POWER_SAVER_FILE'} if defined $ENV{'JAWNOS_POWER_SAVER_FILE'} && length $ENV{'JAWNOS_POWER_SAVER_FILE'};
+	my $pres = eval { &subs::home('~/.president') } || '';
+	return length $pres ? "$pres/power_phone_saver" : '';
+}
+
+sub power_phone_saver_active {
+	my $path = &power_saver_marker_path();
+	return 0 unless length $path && -e $path;
+	my $mtime = (stat($path))[9] || 0;
+	return 0 unless $mtime;
+	my $now = time();
+	return ($now >= $mtime && $now - $mtime <= 180) ? 1 : 0;
+}
+
+sub power_phone_saver_mark {
+	my ($on) = @_;
+	my $path = &power_saver_marker_path();
+	return 0 unless length $path;
+	if ($on) {
+		my $mtime = -e $path ? ((stat($path))[9] || 0) : 0;
+		if (!$mtime || time() - $mtime >= 60) {
+			eval { write_file($path, time() . "\n") };
+		}
+		return 1;
+	}
+	eval { unlink $path } if -e $path;
+	return 0;
+}
+
+# How long a background loop should sleep between turns: the phone saver
+# stretches it while the handset is saving power.
+sub power_phone_saver_delay {
+	my ($seconds) = @_;
+	$seconds = 0 unless defined $seconds && $seconds > 0;
+	return $seconds unless &power_phone_saver_active();
+	return $seconds * 4;
+}
+
+# Whether this machine's screen is off. A phone answers through the app's
+# device.state; a Linux machine asks the helper's X11 probe (DPMS state).
+# Unsupported is a fact, not a failure: the idle saver simply does not run.
+sub power_idle_probe {
+	my $mobile = (&subs::device_setter() || '') eq 'mobile';
+	if ($mobile) {
+		my $state = eval { &subs::device_call('device.state', {}, 2) };
+		return { ok => 1, supported => 0, method => 'phone', reason => 'the phone state is unavailable' }
+			unless ref $state eq 'HASH' && exists $state->{'screen_on'};
+		return {
+			ok => 1,
+			supported => 1,
+			method => 'phone',
+			screen_off => $state->{'screen_on'} ? 0 : 1,
+			battery_saver => $state->{'battery_saver'} ? 1 : 0,
+		};
+	}
+	my $answer = &power_helper('idle');
+	return {
+		ok => 1,
+		supported => 0,
+		method => 'x11',
+		reason => (ref $answer eq 'HASH' && $answer->{'reason'}) ? $answer->{'reason'} : 'the screen state is unavailable',
+	} unless ref $answer eq 'HASH' && $answer->{'ok'} && $answer->{'supported'};
+	return {
+		ok => 1,
+		supported => 1,
+		method => $answer->{'method'} || 'x11',
+		screen_off => $answer->{'screen_off'} ? 1 : 0,
+		idle_ms => $answer->{'idle_ms'},
+	};
+}
+
+# Android's battery saver through the app bridge. The app answers unsupported
+# on an older build or without WRITE_SECURE_SETTINGS; the JawnOS phone saver
+# still applies, and the next wake restores only the system saver JawnOS set.
+sub power_phone_battery_saver_set {
+	my ($enabled) = @_;
+	my $answer = eval { &subs::device_call('power.battery_saver', { enabled => $enabled ? 1 : 0 }, 3) };
+	return { ok => 0, supported => 0, error => 'the phone bridge did not answer' }
+		unless ref $answer eq 'HASH';
+	my $now = $answer->{'battery_saver'};
+	return {
+		ok => $answer->{'ok'} ? 1 : 0,
+		supported => exists $answer->{'supported'} ? ($answer->{'supported'} ? 1 : 0) : ($answer->{'ok'} ? 1 : 0),
+		battery_saver => defined $now ? ($now ? 1 : 0) : ($enabled ? 1 : 0),
+		changed => $answer->{'changed'} ? 1 : 0,
+		error => $answer->{'error'} || '',
+	};
+}
+
+# Write one CPU plan without the sleep, lid, takeover or charge side effects
+# that belong to a saved plan switch. Used by the idle override and its restore.
+sub power_apply_plan_cpu {
+	my ($source, $plan, $limit, $boost, $idle) = @_;
+	$source = 'battery' unless defined $source && $source eq 'ac';
+	$plan = 'auto' unless &power_plan_valid($plan);
+	$limit = &power_limit_round($limit);
+	$boost = defined $boost ? ($boost ? 1 : 0) : 0;
+	my $answer = &power_helper('apply', $plan, $limit);
+	$answer = { ok => 0, error => 'the power helper failed' } unless ref $answer eq 'HASH';
+	my $state = {
+		at => &subs::rightNow(),
+		source => $source,
+		plan => $plan,
+		limit => $limit,
+		boost => $boost,
+		boot => &power_boot_id(),
+		ok => $answer->{'ok'} ? 1 : 0,
+		error => $answer->{'error'} || '',
+		supported => exists $answer->{'supported'} ? ($answer->{'supported'} ? 1 : 0) : 1,
+		idle => $idle ? 1 : 0,
+	};
+	&power_last_applied_save($state);
+	return ($answer, $state);
+}
+
+# Apply the temporary saver for one source. On a phone this is Android's
+# battery saver plus the house phone-saver marker; on a computer it is the
+# saver CPU plan with the source's saved limit kept.
+sub power_idle_apply_saver {
+	my ($config, $source, $wanted, $state, $probe, $mobile, $battery) = @_;
+	my $now = &subs::rightNow();
+	my $since = ($state->{'screen_off_since'} || 0) ? $state->{'screen_off_since'} + 0 : $now;
+	if ($mobile) {
+		my $prior = $probe->{'battery_saver'} ? 1 : 0;
+		my $set = 0;
+		my $error = '';
+		if (!$prior) {
+			my $answer = &power_phone_battery_saver_set(1);
+			$set = ($answer->{'ok'} && $answer->{'supported'}) ? 1 : 0;
+			$error = $answer->{'error'} || '';
+		}
+		my $next = {
+			screen_off_since => $since,
+			active => 1,
+			at => $now,
+			source => $source,
+			plan => 'saver',
+			limit => 0,
+			phone_battery_saver_before => $prior,
+			phone_battery_saver_set => $set,
+			phone_battery_saver_error => $error,
+		};
+		&power_idle_state_save($next);
+		&power_phone_saver_mark(1);
+		return {
+			active => 1,
+			applied => 'phone',
+			battery_saver_before => $prior,
+			battery_saver_set => $set,
+			error => $error,
+		};
+	}
+	my ($answer, $applied) = &power_apply_plan_cpu($source, 'saver', $wanted->{'limit'}, $wanted->{'boost'}, 1);
+	unless ($answer->{'ok'} && (!exists $answer->{'supported'} || $answer->{'supported'})) {
+		&power_idle_state_save({ screen_off_since => $since });
+		return {
+			active => 0,
+			applied => 'cpu',
+			error => $answer->{'error'} || 'the saver plan could not be applied',
+			supported => $answer->{'supported'},
+		};
+	}
+	my $next = {
+		screen_off_since => $since,
+		active => 1,
+		at => $now,
+		source => $source,
+		plan => 'saver',
+		limit => $wanted->{'limit'} + 0,
+	};
+	&power_idle_state_save($next);
+	return { active => 1, applied => 'cpu', answer => $answer, last => $applied };
+}
+
+# Put the machine back to its saved plan (or Android's prior battery-saver
+# state) and clear the override. reset_screen_off starts the idle clock fresh
+# when a person changes the setting; skip_cpu lets a caller that is about to
+# apply a new plan avoid writing the old one first.
+sub power_idle_restore {
+	my ($reason, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $state = &power_idle_state();
+	my $was_active = $state->{'active'} ? 1 : 0;
+	my $mobile = exists $opts->{'mobile'}
+		? ($opts->{'mobile'} ? 1 : 0)
+		: (((&subs::device_setter() || '') eq 'mobile') ? 1 : 0);
+	my $battery = ref $opts->{'battery'} eq 'HASH' ? $opts->{'battery'} : undef;
+	my $source = $opts->{'source'};
+	my $wanted = ref $opts->{'wanted'} eq 'HASH' ? $opts->{'wanted'} : undef;
+	unless (defined $source && length $source && $source eq 'ac') {
+		$source = undef unless defined $source && $source eq 'battery';
+	}
+	if (!$source) {
+		my $config = &power_config();
+		unless ($battery) { $battery = &power_battery_read(); }
+		$source = (!$battery->{'present'} || $battery->{'ac'}) ? 'ac' : 'battery';
+		$wanted = &power_plans_for_source($config, $source) unless $wanted;
+	}
+	$wanted = &power_plans_for_source(&power_config(), $source) unless $wanted;
+	my %result = ( ok => 1, reason => $reason, was_active => $was_active );
+	if ($was_active && $mobile) {
+		my $prior = $state->{'phone_battery_saver_before'} ? 1 : 0;
+		if ($prior) {
+			$result{'phone_battery_saver'} = { ok => 1, skipped => 'was already on', battery_saver => 1 };
+		}
+		elsif ($state->{'phone_battery_saver_set'}) {
+			my $pct = ref $battery eq 'HASH' ? $battery->{'percentage'} : undef;
+			# Never turn off the system's own low-battery saver on wake.
+			if (defined $pct && $pct <= 15) {
+				$result{'phone_battery_saver'} = { ok => 1, skipped => 'low battery', battery_saver => 1 };
+			}
+			else {
+				$result{'phone_battery_saver'} = &power_phone_battery_saver_set(0);
+			}
+		}
+		&power_phone_saver_mark(0);
+	}
+	elsif ($was_active && !$mobile && !$opts->{'skip_cpu'}) {
+		my ($answer, $applied) = &power_apply_plan_cpu($source, $wanted->{'plan'}, $wanted->{'limit'}, $wanted->{'boost'}, 0);
+		$result{'cpu'} = $answer;
+		$result{'applied'} = $applied;
+	}
+	elsif ($mobile) {
+		&power_phone_saver_mark(0);
+	}
+	my $keep_since = $opts->{'reset_screen_off'} ? 0 : ($state->{'screen_off_since'} || 0);
+	&power_idle_state_save({ screen_off_since => $keep_since });
+	return \%result;
+}
+
+# The ten-second watch's idle turn. Returns active => 1 when the temporary
+# saver is in effect (the caller must not apply the saved plan over it).
+sub power_idle_tick {
+	my ($params) = @_;
+	$params = {} unless ref $params eq 'HASH';
+	my $config = ref $params->{'config'} eq 'HASH' ? $params->{'config'} : &power_config();
+	my $idle_cfg = ref $config->{'idle'} eq 'HASH' ? $config->{'idle'} : { enabled => 1, minutes => 10 };
+	my $mobile = defined $params->{'mobile'}
+		? ($params->{'mobile'} ? 1 : 0)
+		: (((&subs::device_setter() || '') eq 'mobile') ? 1 : 0);
+	my $source = (defined $params->{'source'} && $params->{'source'} eq 'ac') ? 'ac' : 'battery';
+	my $wanted = ref $params->{'wanted'} eq 'HASH' ? $params->{'wanted'} : &power_plans_for_source($config, $source);
+	my $state = &power_idle_state();
+	my $active = $state->{'active'} ? 1 : 0;
+	my $now = &subs::rightNow();
+	&power_phone_saver_mark(1) if $active && $mobile;
+	my $probe = &power_idle_probe();
+	unless (ref $probe eq 'HASH' && $probe->{'supported'}) {
+		return {
+			ok => 1,
+			active => $active,
+			skipped => $active ? 'idle saver' : 'idle probe unavailable',
+			source => $source,
+			plan => $active ? 'saver' : '',
+			reason => ref $probe eq 'HASH' ? ($probe->{'reason'} || '') : '',
+		};
+	}
+	if ($probe->{'screen_off'}) {
+		my $since = $state->{'screen_off_since'} ? $state->{'screen_off_since'} + 0 : 0;
+		unless ($since) {
+			$since = $now;
+			if (!$active) {
+				$state->{'screen_off_since'} = $since;
+				&power_idle_state_save($state);
+			}
+		}
+		if ($active) {
+			my $keep = $idle_cfg->{'enabled'} ? 1 : 0;
+			$keep = 0 if $mobile && $source ne 'battery';
+			$keep = 0 if ($wanted->{'plan'} || '') eq 'auto' || ($wanted->{'plan'} || '') eq 'saver';
+			if (!$keep) {
+				my $restored = &power_idle_restore('idle no longer applies', {
+					source => $source,
+					wanted => $wanted,
+					battery => $params->{'battery'},
+					mobile => $mobile,
+				});
+				return { ok => 1, active => 0, skipped => 'idle restored', restored => $restored, source => $source };
+			}
+			if ($mobile) {
+				return { ok => 1, active => 1, skipped => 'idle saver', source => $source, plan => 'saver', since => $since };
+			}
+			my $last = ref $params->{'last'} eq 'HASH' ? $params->{'last'} : &power_last_applied();
+			my $boot = &power_boot_id();
+			my $still = ($last->{'ok'} && ($last->{'idle'} || 0)
+				&& ($last->{'plan'} || '') eq 'saver'
+				&& ($last->{'source'} || '') eq $source
+				&& (($last->{'boot'} || '') eq $boot)) ? 1 : 0;
+			if (!$still) {
+				my $applied = &power_idle_apply_saver($config, $source, $wanted, { %{ $state || {} }, screen_off_since => $since }, $probe, 0, $params->{'battery'});
+				return {
+					ok => 1,
+					active => $applied->{'active'} ? 1 : 0,
+					skipped => $applied->{'active'} ? 'idle saver' : 'idle saver unsupported',
+					source => $source,
+					plan => 'saver',
+					since => $since,
+					apply => $applied,
+				};
+			}
+			return { ok => 1, active => 1, skipped => 'idle saver', source => $source, plan => 'saver', since => $since };
+		}
+		my $minutes = $idle_cfg->{'minutes'} ? $idle_cfg->{'minutes'} + 0 : 10;
+		my $eligible = $idle_cfg->{'enabled'} ? 1 : 0;
+		$eligible = 0 if $mobile && $source ne 'battery';
+		$eligible = 0 if ($wanted->{'plan'} || '') eq 'auto' || ($wanted->{'plan'} || '') eq 'saver';
+		if ($eligible && $since && ($now - $since) >= $minutes * 60000) {
+			my $applied = &power_idle_apply_saver(
+				$config, $source, $wanted, { %{ $state || {} }, screen_off_since => $since },
+				$probe, $mobile, $params->{'battery'}
+			);
+			return {
+				ok => 1,
+				active => $applied->{'active'} ? 1 : 0,
+				skipped => $applied->{'active'} ? 'idle saver' : 'idle saver unsupported',
+				source => $source,
+				plan => 'saver',
+				since => $since,
+				apply => $applied,
+			};
+		}
+		return { ok => 1, active => 0, skipped => 'idle waiting', source => $source, since => $since, minutes => $minutes };
+	}
+	# The screen is on: clear the clock and restore what the override changed.
+	my $changed = 0;
+	if (($state->{'screen_off_since'} || 0) != 0) {
+		$state->{'screen_off_since'} = 0;
+		$changed = 1;
+	}
+	if ($active) {
+		my $restored = &power_idle_restore('screen on', {
+			source => $source,
+			wanted => $wanted,
+			battery => $params->{'battery'},
+			mobile => $mobile,
+			reset_screen_off => 1,
+		});
+		return { ok => 1, active => 0, skipped => 'idle restored', restored => $restored, source => $source };
+	}
+	&power_idle_state_save($state) if $changed;
+	return { ok => 1, active => 0 };
+}
+
+sub power_idle_set {
+	my ($params) = @_;
+	$params = {} unless ref $params eq 'HASH';
+	my $config = &power_config();
+	my $idle = ref $config->{'idle'} eq 'HASH' ? { %{ $config->{'idle'} } } : { enabled => 1, minutes => 10 };
+	if (exists $params->{'enabled'} && defined $params->{'enabled'} && length "$params->{'enabled'}") {
+		my $enabled = $params->{'enabled'};
+		$idle->{'enabled'} = ($enabled =~ /^(?:1|yes|on|true)$/i) ? 1 : 0;
+	}
+	if (exists $params->{'minutes'} && defined $params->{'minutes'} && length "$params->{'minutes'}") {
+		return { ok => 0, error => 'unknown idle timeout' }
+			unless &power_timeout_valid($params->{'minutes'}, \@power_idle_minutes);
+		$idle->{'minutes'} = $params->{'minutes'} + 0;
+	}
+	$config->{'idle'} = $idle;
+	$config = &power_config_save($config);
+	my $restored;
+	if (!$idle->{'enabled'}) {
+		$restored = &power_idle_restore('disabled', { reset_screen_off => 1 });
+	}
+	return { ok => 1, config => $config, restored => $restored };
 }
 
 # The daemons JawnOS stopped when it took the machine, and whether each was
@@ -1017,6 +1434,12 @@ sub power_screen_support {
 			&& &power_compositor_session();
 	return { supported => 1, method => 'swayidle' }
 		if &power_command_path('swayidle') && &power_command_path('swaymsg') && &power_sway_session();
+	return { supported => 1, method => 'xfce' }
+		if &power_command_path('xfconf-query')
+			&& &power_command_path('xfce4-power-manager')
+			&& (length($ENV{'DBUS_SESSION_BUS_ADDRESS'} || '') || length($ENV{'XDG_RUNTIME_DIR'} || ''))
+			&& length($ENV{'HOME'} || '')
+			&& -e "$ENV{'HOME'}/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-power-manager.xml";
 	return { supported => 1, method => 'gsettings' } if &power_command_path('gsettings');
 	return { supported => 1, method => 'xset' } if &power_command_path('xset') && length($ENV{'DISPLAY'} || '');
 	return { supported => 0, method => '', reason => 'no swayidle, jawnos-lock, gsettings or xset with a display was found' };
@@ -1100,12 +1523,25 @@ sub power_apply_plan {
 	if ($mobile && !$writable) {
 		# Android exposes no public CPU-governor API, and the app's bridge has
 		# no performance-mode method yet. A phone is told the truth instead of
-		# being sent a call nothing answers.
-		$answer = { ok => 0, supported => 0, error => '', bridge => 1, plan => $plan, limit => $limit };
+		# being sent a call nothing answers. ok=1 records the decision so the
+		# ten-second tick stops retrying it; supported=0 tells the app.
+		$answer = { ok => 1, supported => 0, error => '', bridge => 1, plan => $plan, limit => $limit,
+			reason => 'Android does not expose the CPU plan' };
+		my $state = {
+			at => &subs::rightNow(),
+			source => $source,
+			plan => $plan,
+			limit => $limit,
+			boost => $boost,
+			boot => &power_boot_id(),
+			ok => 1,
+			error => '',
+			supported => 0,
+		};
+		&power_last_applied_save($state);
+		return { %{$answer}, source => $source, plan => $plan, limit => $limit };
 	}
-	else {
-		$answer = &power_helper('apply', $plan, $limit);
-	}
+	$answer = &power_helper('apply', $plan, $limit);
 	my $state = {
 		at => &subs::rightNow(),
 		source => $source,
@@ -1179,8 +1615,14 @@ sub power_plan_set {
 	# Saving a plan is not a way to take the machine back from the system: when
 	# the master switch is off the plan is only stored, and the tick leaves the
 	# kernel alone.
-	$applied = &power_apply_plan($source, $plan, $limit)
-		if $config->{'manage'} && ($status->{'source'} || '') eq $source;
+	if ($config->{'manage'} && ($status->{'source'} || '') eq $source) {
+		&power_idle_restore('plan changed', {
+			skip_cpu => 1,
+			reset_screen_off => 1,
+			source => $source,
+		});
+		$applied = &power_apply_plan($source, $plan, $limit);
+	}
 	return { ok => 1, config => $config, applied => $applied };
 }
 
@@ -1217,6 +1659,11 @@ sub power_guard_set {
 # daemons the takeover recorded.
 sub power_manage_set {
 	my ($on) = @_;
+	my $idle_restored;
+	if (!$on) {
+		# Put the saved plan back before handing the machine to the system.
+		$idle_restored = &power_idle_restore('system managed');
+	}
 	my $config = &power_config();
 	$config->{'manage'} = $on ? 1 : 0;
 	$config = &power_config_save($config);
@@ -1230,13 +1677,19 @@ sub power_manage_set {
 		$config = &power_config();
 	}
 	my $thermal = $config->{'manage'} ? undef : &power_thermal_release();
-	return { ok => 1, config => $config, applied => $applied, release => $release, thermal => $thermal };
+	return { ok => 1, config => $config, applied => $applied, release => $release, thermal => $thermal, idle => $idle_restored };
 }
 
 sub power_apply_current {
 	my $status = &power_status();
 	my $source = ($status->{'source'} || '') eq 'ac' ? 'ac' : 'battery';
 	my $wanted = &power_plans_for_source(&power_config(), $source);
+	&power_idle_restore('apply now', {
+		skip_cpu => 1,
+		reset_screen_off => 1,
+		source => $source,
+		wanted => $wanted,
+	});
 	return &power_apply_plan($source, $wanted->{'plan'}, $wanted->{'limit'});
 }
 
@@ -1492,6 +1945,25 @@ sub power_plan_tick {
 	my $wanted = &power_plans_for_source($config, $source);
 	my $last = &power_last_applied();
 	my $boot = &power_boot_id();
+	my $idle = &power_idle_tick({
+		config => $config,
+		source => $source,
+		wanted => $wanted,
+		last => $last,
+		battery => $battery,
+		mobile => ($machine eq 'mobile'),
+	});
+	if ($idle->{'active'}) {
+		return {
+			ok => 1,
+			skipped => 'idle saver',
+			idle => $idle,
+			source => $source,
+			plan => 'saver',
+			limit => $wanted->{'limit'},
+		};
+	}
+	$last = &power_last_applied() if $idle->{'restored'};
 	if (length $boot && (($last->{'boot'} // '') ne $boot)) {
 		$power_start_applied = 1;
 		return &power_apply_plan($source, $wanted->{'plan'}, $wanted->{'limit'});
@@ -1889,6 +2361,8 @@ sub power_status {
 	# which can lag until the watch puts it back. The app shows the choice.
 	my $saved_charge = &power_charge_saved($config);
 	$charge->{'saved'} = $saved_charge if $charge->{'supported'} && $saved_charge;
+	my $idle_state = &power_idle_state();
+	my $idle_cfg = ref $config->{'idle'} eq 'HASH' ? $config->{'idle'} : {};
 	return {
 		ok => 1,
 		at => &subs::rightNow(),
@@ -1907,6 +2381,15 @@ sub power_status {
 		sleep_plan => &power_plan_valid($config->{$source}{'plan'}) ? $config->{$source}{'plan'} : 'balanced',
 		charge => $charge,
 		brightness => &power_brightness_read(),
+		idle => {
+			enabled => $idle_cfg->{'enabled'} ? 1 : 0,
+			minutes => $idle_cfg->{'minutes'} ? $idle_cfg->{'minutes'} + 0 : 10,
+			active => $idle_state->{'active'} ? 1 : 0,
+			screen_off_since => $idle_state->{'screen_off_since'} ? $idle_state->{'screen_off_since'} + 0 : 0,
+			source => $idle_state->{'source'} || '',
+			plan => $idle_state->{'plan'} || '',
+			phone_saver => &power_phone_saver_active() ? 1 : 0,
+		},
 	};
 }
 
