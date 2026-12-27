@@ -1078,3 +1078,11 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
 ## Large-file splits (2026-12-26)
 
 The coding background and guide prompt code moved out of single 7k-line files: `lib/JawnOS/Domain/Coding.pm` is the index plus `Coding2.pm`, `perl/help.pl` is the index plus `perl/help/code_*.pl`, and `public/js/manager/thejawn_companion.js` is the index plus `thejawn_companion/NN_*.js`; source-grep tests read the split through `module_source()`/`help_source()`/`js_source()`. `t/97-agent-help.t` carries the 20 KiB index budget.
+
+- 2026-12-27 — Agent conversations and turns sync, so deleting a thread now
+  tombstones every `agent_conversation` and `agent_turn` row it removes
+  (`deletion_registration_many`, `scope => 'single'`); without the tombstone the
+  hub handed the deleted rows back on the next pull and the thread reappeared in
+  the IDE rail. A turn rewrite (the 200-turn cap, compaction) tombstones only the
+  uuids it dropped, and a re-created conversation takes a fresh uuid (creation
+  moment in the uuid) so the old tombstone does not hold it back. `t/1196`.

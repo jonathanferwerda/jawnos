@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: lib/JawnOS/Domain/AgentStore.pm lib/JawnOS/Domain/Coding.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Manager/Part29.pm database/schema.sql lib/JawnOS/Domain/Migrations.pm
 # covers:    the durable main-DB store for coding/guide conversations and coding
 #            runs: the four tables, the 200-turn cap and the 40-turn model
@@ -59,6 +60,7 @@ subs::preload($_) for qw(
 	agent_store_transcript_steps agent_store_transcript_count agent_store_transcript_truncate
 	db_select db_insert db_update db_delete db_query
 	setting_grabber setting_setter rightNow agent_host_for log_writer
+	deletion_registration_many
 	coding_step_view coding_reasoning_view
 );
 
@@ -83,6 +85,7 @@ my $uuid_seq = 0;
 my $INSERTS = 0;
 my $clock = 1000;
 my @LOGS;
+my @TOMBSTONES;
 
 sub fake_match {
 	my ($row, $params) = @_;
@@ -158,6 +161,11 @@ sub fake_rows {
 	local *subs::rightNow = sub { return ++$clock };
 	local *subs::agent_host_for = sub { return 'peerbox' };
 	local *subs::log_writer = sub { push @LOGS, $_[0]; return 1 };
+	local *subs::deletion_registration_many = sub {
+		my ($rows) = @_;
+		push @TOMBSTONES, map { { %{$_} } } @{ $rows || [] };
+		return scalar @{ $rows || [] };
+	};
 
 	# A clean slate, then the old settings as a machine would still have them.
 	$TABLES{$_} = [] for qw(agent_conversation agent_turn agent_run agent_step);
@@ -234,6 +242,15 @@ sub fake_rows {
 	my %after = map { $_->{'uuid'} => 1 } @again;
 	is_deeply([ sort keys %before ], [ sort keys %after ], 'turn uuids are stable across a retry');
 
+	# A rewrite that drops turns (the cap, a compaction) tombstones the removed
+	# rows so a peer cannot hand them back.
+	@TOMBSTONES = ();
+	subs::agent_store_save_turns('coding', 'big', [ { role => 'user', content => 'save 250', created_at => 2250 } ]);
+	ok(scalar(grep { ($_->{'tbl'} // '') eq 'agent_turn' && ($_->{'scope'} // '') eq 'single' } @TOMBSTONES),
+		'a turn rewrite tombstones the turns it dropped');
+	is(scalar(grep { ($_->{'tbl'} // '') eq 'agent_turn' && $before{ $_->{'uuid'} // '' } } @TOMBSTONES), 200,
+		'one tombstone for each of the 200 dropped turn uuids');
+
 	subs::agent_store_save_turns('guide', 'helper', [ { role => 'user', content => 'hi' } ]);
 	my ($guide_row) = grep { $_->{'kind'} eq 'guide' && $_->{'name'} eq 'helper' } @{ $TABLES{'agent_conversation'} };
 	is($guide_row->{'host'}, '', 'a guide save stores an empty host');
@@ -247,11 +264,25 @@ sub fake_rows {
 	is($noted->{'title'}, 'A Chosen Title', 'the caller names the thread');
 	is($noted->{'turns'}, 2, 'the note carries the turn count');
 	is($noted->{'preview'}, 'name this thread please', 'the preview is the person\'s last words');
+	my ($noted_row) = grep { $_->{'kind'} eq 'coding' && $_->{'name'} eq 'noted' } @{ $TABLES{'agent_conversation'} };
+	my @noted_turn_uuids = map { $_->{'uuid'} } grep { $_->{'kind'} eq 'coding' && $_->{'name'} eq 'noted' } @{ $TABLES{'agent_turn'} };
+	@TOMBSTONES = ();
 	ok(subs::agent_store_registry_forget('coding', 'noted'), 'forget removes the conversation');
 	ok(!scalar(grep { $_->{'kind'} eq 'coding' && $_->{'name'} eq 'noted' } @{ $TABLES{'agent_conversation'} }),
 		'the conversation row is gone');
 	ok(!scalar(grep { $_->{'kind'} eq 'coding' && $_->{'name'} eq 'noted' } @{ $TABLES{'agent_turn'} }),
 		'and so are its turns');
+	my @gone = sort map { ($_->{'tbl'} // '') . ':' . ($_->{'uuid'} // '') } @TOMBSTONES;
+	my @want = sort ('agent_conversation:' . ($noted_row->{'uuid'} // ''), map { 'agent_turn:' . $_ } @noted_turn_uuids);
+	is_deeply(\@gone, \@want, 'forget tombstones the conversation row and its turns so a peer cannot hand them back');
+	is(scalar(grep { ($_->{'scope'} // '') eq 'single' && ($_->{'app'} // '') eq '__president' } @TOMBSTONES), scalar @TOMBSTONES,
+		'every tombstone is a single-row record for the sync rail');
+
+	# A thread restarted under the same name gets a new uuid, so the old
+	# tombstone does not hold the fresh row back.
+	subs::agent_store_save_turns('coding', 'noted', [ { role => 'user', content => 'start again', created_at => 5000 } ]);
+	my ($fresh_row) = grep { $_->{'kind'} eq 'coding' && $_->{'name'} eq 'noted' } @{ $TABLES{'agent_conversation'} };
+	isnt($fresh_row->{'uuid'}, $noted_row->{'uuid'}, 'a re-created thread takes a fresh conversation uuid');
 
 	# ---- run and step dual-write -----------------------------------------
 	# Raw steps now live in a per-run JSONL transcript; the DB rows are digests.

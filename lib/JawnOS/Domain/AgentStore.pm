@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # AgentStore: the durable main-DB home of coding and guide conversations and of
@@ -246,19 +247,34 @@ sub agent_store_registry_note {
 }
 
 # Forget a thread: its registry row and its turns. The caller also prunes the
-# old setting so it cannot resurrect a thread through the fallback.
+# old setting so it cannot resurrect a thread through the fallback. Both tables
+# ride the sync rail, so each deleted row also gets a single-row tombstone:
+# without one a peer (the hub) that still holds the row hands it straight back
+# on the next pull, and the deleted thread reappears in the rail.
 sub agent_store_registry_forget {
 	my ($kind, $name) = @_;
 	$kind = &_agent_store_kind($kind);
 	$name = &_agent_store_name($name);
 	return 0 unless length $name;
 	return 0 unless &agent_store_ready();
+	my @gone;
+	foreach my $table (qw(agent_conversation agent_turn)) {
+		my $rows = eval {
+			&subs::db_select($table, ['uuid'], { kind => $kind, name => $name })->hashes
+		} || [];
+		foreach my $row ( @{$rows} ) {
+			next unless ref $row eq 'HASH' && defined $row->{'uuid'} && length $row->{'uuid'};
+			push @gone, { tbl => $table, app => '__president', uuid => $row->{'uuid'}, scope => 'single' };
+		}
+	}
 	my $ok = eval {
 		&subs::db_delete('agent_turn', { kind => $kind, name => $name });
 		&subs::db_delete('agent_conversation', { kind => $kind, name => $name });
 		1;
 	};
-	return $ok ? 1 : 0;
+	return 0 unless $ok;
+	&_agent_store_tombstones(\@gone) if @gone;
+	return 1;
 }
 
 # Per-process memory of what the durable tables already hold for a run. The
@@ -826,6 +842,16 @@ sub _agent_store_uuid {
 	return substr($safe, 0, 200) . ':' . substr(sha256_hex($key), 0, 12);
 }
 
+# Register single-row deletion tombstones for synced rows that are gone for
+# good (a forgotten thread, a turn dropped by a rewrite). A peer applies them
+# by uuid and the merge refuses to take the row back from a stale donor.
+sub _agent_store_tombstones {
+	my ($rows) = @_;
+	return 0 unless ref $rows eq 'ARRAY' && scalar @{$rows};
+	my $registered = eval { &subs::deletion_registration_many($rows) };
+	return defined $registered ? $registered : 0;
+}
+
 sub _agent_store_reason {
 	my ($err) = @_;
 	$err = '' unless defined $err;
@@ -929,9 +955,12 @@ sub _agent_store_conversation_upsert {
 	$fields = {} unless ref $fields eq 'HASH';
 	my $existing = &_agent_store_conversation_row($kind, $name);
 	my $now = &_agent_store_now();
+	# A fresh row names the moment it was made: a deleted thread leaves a
+	# single-row tombstone on its uuid for good, so a thread later started
+	# under the same name must not reuse that uuid.
 	my $uuid = ($existing && length($existing->{'uuid'} // ''))
 		? $existing->{'uuid'}
-		: &_agent_store_uuid('conversation', $kind, $name);
+		: &_agent_store_uuid('conversation', $kind, $name, $now);
 	my %row = (
 		uuid       => $uuid,
 		kind       => $kind,
@@ -974,15 +1003,21 @@ sub _agent_store_turns_write {
 		created_at => $opt->{'created_at'},
 	});
 	my $conversation_uuid = $conversation->{'uuid'};
+	my $held = eval {
+		&subs::db_select('agent_turn', ['uuid'], { kind => $kind, name => $name })->hashes
+	} || [];
+	my @kept;
 	eval { &subs::db_delete('agent_turn', { kind => $kind, name => $name }) };
 	for my $index ( 0 .. $#list ) {
 		my $turn = $list[$index];
 		next unless ref $turn eq 'HASH';
 		my $created = defined $turn->{'created_at'} ? $turn->{'created_at'}
 			: (defined $turn->{'created'} ? $turn->{'created'} : $now + $index);
+		my $uuid = &_agent_store_uuid('turn', $kind, $name, $index, $created);
+		push @kept, $uuid;
 		eval {
 			&subs::db_insert('agent_turn', {
-				uuid              => &_agent_store_uuid('turn', $kind, $name, $index, $created),
+				uuid              => $uuid,
 				conversation_uuid => $conversation_uuid,
 				kind              => $kind,
 				name              => $name,
@@ -994,6 +1029,15 @@ sub _agent_store_turns_write {
 			});
 		};
 	}
+	# Turns this rewrite dropped (the 200-turn cap, a compaction) are deleted
+	# for good too: without a tombstone the hub hands them back on the next pull.
+	my %kept = map { $_ => 1 } @kept;
+	my @gone = map {
+		{ tbl => 'agent_turn', app => '__president', uuid => $_->{'uuid'}, scope => 'single' }
+	} grep {
+		ref $_ eq 'HASH' && defined $_->{'uuid'} && length $_->{'uuid'} && !$kept{ $_->{'uuid'} }
+	} @{$held};
+	&_agent_store_tombstones(\@gone) if @gone;
 	return 1;
 }
 
