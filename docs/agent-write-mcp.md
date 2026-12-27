@@ -86,16 +86,20 @@ Tools:
   string), plus optional `lang`, `test`, `dry_run`, `expect_sha256`, `no_warn`.
   Patches an existing file like `--patch` / `--diff`; it carries the same
   `warnings` as `jawnos_write`.
-- `jawnos_cat` — arguments `path` (required), `content` (required), optional
-  `mode` (`write` replaces the file; `append`, the default, adds content to its
-  end like `cat >>`), `lang` (`python`, `perl`, `sh`, `bash`; inferred from a
-  `.py`/`.pl`/`.sh`/`.bash` path when omitted), `test`, `dry_run`,
-  `expect_sha256`, `no_warn`. Cat-style write or append through
-  `agent_write.pl --append --lang LANG`: `lang` adds the language shebang to a
-  new, empty or replaced file and syntax-checks the whole result (`python3`
-  `ast.parse`, `perl -c`, `sh -n`, `bash -n`). It carries the same `warnings` as
-  `jawnos_write`, and a changed or newly created tracked file counts as write
-  progress for the survey budget exactly like `jawnos_write`/`jawnos_patch`.
+- `jawnos_cat` — arguments `path` (required), optional `content`, `mode`
+  (`read` reads the whole file or an `offset`/`limit`/`max_bytes` range like
+  `jawnos_read` and is a survey read that never counts as write progress; `write`
+  replaces the file; `append` adds content to its end like `cat >>`; the default
+  is `append` when `content` is given and `read` otherwise), `lang` (`python`,
+  `perl`, `sh`, `bash`; inferred from a `.py`/`.pl`/`.sh`/`.bash` path when
+  omitted for write/append), `test`, `dry_run`, `expect_sha256`, `no_warn`. For
+  write/append it runs `agent_write.pl --append --lang LANG`: `lang` adds the
+  language shebang to a new, empty or replaced file and syntax-checks the whole
+  result (`python3` `ast.parse`, `perl -c`, `sh -n`, `bash -n`). It carries the
+  same `warnings` as `jawnos_write`, and a changed or newly created tracked file
+  counts as write progress for the survey budget exactly like
+  `jawnos_write`/`jawnos_patch`; `mode: "read"` is counted and refused as a
+  survey read, not a write, so a cat look never resets the budget.
 - `jawnos_read` — arguments `path` or `symbol` (at least one), optional
   `offset` (1-based line), `limit` (line count), `max_bytes`, `scope`. Reads the
   file or range through `PrivacyFilter`; secret/personal/anatomy/profanity/sensitive
@@ -450,18 +454,20 @@ do not).`; at the soft limit (default 12 turns or 10 min) it becomes `Survey low
 … write with what you have now (or say what is still missing)`. At the hard limit
 (default 30 turns or 25 min) read-only and run tools (`jawnos_read`, `jawnos_grep`,
 `jawnos_where`, `jawnos_semantic`, `jawnos_focus`, `jawnos_help`, `jawnos_fetch`,
-`jawnos_tests`, `jawnos_run`, `jawnos_claims`, and a `spawn_agent` of either scope)
+`jawnos_tests`, `jawnos_run`, `jawnos_claims`, a `jawnos_cat` in `mode: "read"`, and a `spawn_agent` of either scope)
 are refused with `refused: survey budget spent (N turns and M min without a
 write)` until a changed write to a tracked or new file resets the budget. A write is
-decided after its result: only a `jawnos_write`/`jawnos_patch`/`jawnos_cat` that reported `ok`,
+decided after its result: only a `jawnos_write`/`jawnos_patch`/`jawnos_cat` write or append that reported `ok`,
 `changed` (or a newly created file) and a path that is not gitignored scratch
 counts as progress - a
 checkpoint in `.shots/`, a no-op rewrite, a `--dry-run`, a refused or failed
 write, a `jawnos_claim` (neutral bookkeeping) and a `spawn_agent` (a survey turn
-in either scope) do not reset it. The pure rule reports a write, patch or cat as the
+in either scope) do not reset it. The pure rule reports a write, patch or cat write/append as the
 legacy `progress` kind so a server script started before an update still resets
 as before, while the current server accepts both `progress` and `write` and
-decides from the result; a script and library from different versions therefore
+decides from the result; a `jawnos_cat` in `read` mode is a survey `read` kind
+that is counted, repeat-tracked and refused like any other read and never counts
+as progress; a script and library from different versions therefore
 cannot deadlock on an unknown kind. A lifetime ceiling (Configure's total rows,
 four times the hard limits by default: 120 turns or 100 min read across writes
 for one scope) refuses reads even after a write, so alternating a trivial

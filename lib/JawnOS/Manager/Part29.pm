@@ -5186,6 +5186,152 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		}
 		return $out;
 	}
+	if ($a eq 'cat') {
+		# cat: mode read (the default) is a look that reads a file; mode write
+		# replaces it and mode append adds content to its end. lang adds the
+		# language shebang to a new/empty/replaced file and syntax-checks the
+		# result with python3 ast.parse, perl -c, sh -n or bash -n. Survey
+		# progress is decided in coding_action_progress: cat read mode never
+		# counts as progress (even on a tracked path), cat write/append does.
+		my $mode = (defined $action->{'mode'} && !ref $action->{'mode'}) ? lc "$action->{'mode'}" : 'read';
+		return 'refused: cat mode must be read, write or append'
+			unless $mode eq 'read' || $mode eq 'write' || $mode eq 'append';
+		if ($mode eq 'read') {
+			my $abs = coding_path($action->{'path'});
+			return 'refused: that path is outside the repo or not allowed' unless $abs;
+			return 'no such file' unless -f $abs;
+			my $text = &subs::coding_text_chars(eval { read_file($abs) } // '');
+			$text =~ s/\x00//g;
+			if (defined $action->{'offset'} || defined $action->{'limit'}) {
+				return &subs::coding_read_range($text, $action->{'offset'}, $action->{'limit'});
+			}
+			if (length $text > 40000) { $text = substr($text, 0, 40000) . "\n... [trimmed]"; }
+			return length($text) ? $text : '(empty file)';
+		}
+		my $abs = coding_path($action->{'path'});
+		return 'refused: that path is outside the repo or not allowed' unless $abs;
+		my $rel = coding_rel($action->{'path'});
+		my $blocked = $primary_write_block->($rel);
+		return $blocked if length $blocked;
+		my $target_block = $write_target_block->($rel);
+		return $target_block if length $target_block;
+		my $claim_block = $claim_guard_block->($rel);
+		return $claim_block if length $claim_block;
+		my $content = $action->{'content'};
+		return 'refused: cat mode ' . $mode . ' needs "content"'
+			unless defined $content && !ref $content;
+		$content = "$content";
+		my %shebang = (
+			python => '#!/usr/bin/env python3',
+			perl   => '#!/usr/bin/perl',
+			sh     => '#!/bin/sh',
+			bash   => '#!/usr/bin/env bash',
+		);
+		my $lang = '';
+		if (defined $action->{'lang'} && !ref $action->{'lang'} && length "$action->{'lang'}") {
+			$lang = lc "$action->{'lang'}";
+			$lang =~ s/^\s+|\s+$//g;
+			$lang = 'python' if $lang eq 'py' || $lang eq 'python3';
+			$lang = 'perl' if $lang eq 'pl';
+			$lang = 'sh' if $lang eq 'shell';
+			return 'refused: cat lang must be python, perl, sh or bash'
+				unless exists $shebang{$lang};
+		}
+		else {
+			my $p = $action->{'path'} // '';
+			$lang = 'python' if $p =~ /\.py$/i;
+			$lang = 'perl' if $p =~ /\.pl$/i;
+			$lang = 'sh' if $p =~ /\.sh$/i;
+			$lang = 'bash' if $p =~ /\.bash$/i;
+		}
+		my $existed = -f $abs ? 1 : 0;
+		my $previous = $existed ? &subs::coding_text_chars(eval { read_file($abs) } // '') : undef;
+		$previous =~ s/\x00//g if defined $previous;
+		if (exists $action->{'expect_sha256'}) {
+			my $want = $action->{'expect_sha256'};
+			return 'refused: expect_sha256 must be a 64-character hex sha256'
+				unless defined $want && !ref $want && $want =~ /^[0-9a-fA-F]{64}$/;
+			return "refused: expect_sha256 needs an existing file: $rel" unless $existed;
+			my $cur_hash = lc $file_sha256->($abs);
+			return "refused: stale write: $rel current sha256 $cur_hash != expected " . lc $want
+				unless length $cur_hash && $cur_hash eq lc $want;
+		}
+		my $new_text = $mode eq 'append' ? (defined $previous ? $previous : '') . $content : $content;
+		if (length $lang && length $new_text && $new_text !~ /\A#!/) {
+			my $existing_body = $mode eq 'append' ? ($previous // '') : '';
+			$new_text = $shebang{$lang} . "\n" . $new_text unless length $existing_body;
+		}
+		my ($skind, $sline) = $secret_problem->($previous, $new_text, !$existed);
+		return "refused: content looks like a secret literal ($skind) at line $sline; not written."
+			if defined $skind;
+		return 'no change to ' . $rel if $existed && defined $previous && $new_text eq $previous;
+		require File::Basename;
+		my $dir = File::Basename::dirname($abs);
+		if (!-d $dir) { require File::Path; File::Path::make_path($dir); }
+		my $why = &subs::coding_write_file($abs, $new_text);
+		return $why if length $why;
+		$touched->{ $rel } = 1 if $touched;
+		my $problem = '';
+		if (length $lang) {
+			my $repo = coding_repo();
+			my $prog = 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read(), filename=sys.argv[1])';
+			my ($out, $ok, $timed_out);
+			if ($lang eq 'python') {
+				my $py = length($coding_which->('python3')) ? 'python3'
+					: (length($coding_which->('python')) ? 'python' : '');
+				if (length $py) {
+					($out, $ok, $timed_out) = $coding_tool_run->([ $py, '-c', $prog, $abs ], 30, $repo);
+					$problem = "$lang syntax check failed" if !$ok && !$timed_out;
+					$problem = "$lang check timed out" if $timed_out;
+				}
+			}
+			elsif ($lang eq 'perl') {
+				($out, $ok, $timed_out) = $coding_tool_run->([ $^X, '-Ilib', '-c', $abs ], 30, $repo);
+				$problem = "$lang syntax check failed" if !$ok && !$timed_out;
+				$problem = "$lang check timed out" if $timed_out;
+			}
+			else {
+				($out, $ok, $timed_out) = $coding_tool_run->([ $lang, '-n', $abs ], 30, $repo);
+				$problem = "$lang syntax check failed" if !$ok && !$timed_out;
+				$problem = "$lang check timed out" if $timed_out;
+			}
+			if (length $problem) {
+				my ($line) = grep { /\S/ } split /\n/, (defined $out ? $out : '');
+				$line = $problem unless defined $line;
+				$line =~ s/^\s+|\s+$//g;
+				$problem = substr($line, 0, 300);
+			}
+		}
+		$problem = &subs::coding_verify_text($rel, $new_text) unless length $problem;
+		$problem = $coding_compile_check->($abs) unless length $problem;
+		if (length $problem) {
+			if ($existed) {
+				&subs::coding_write_file($abs, $previous);
+			}
+			else {
+				unlink $abs;
+			}
+			delete $touched->{$rel} if $touched;
+			return 'refused: cat ' . $mode . ' on ' . $rel . ' breaks it: ' . $problem
+				. ($existed ? '; the file was restored to its previous content.' : '; the file was removed.');
+		}
+		my $out = ($mode eq 'append' ? 'appended ' : 'wrote ')
+			. length($content) . ' bytes to ' . ($action->{'path'} // '');
+		my $repo = coding_repo();
+		my @tests = $observed_tests->($repo, $rel);
+		$out .= "\ntests that observe $rel: " . join(', ', @tests) if @tests;
+		my %seen_hint;
+		for my $hint ($write_hints->($rel, !$existed, $previous, $new_text, $repo)) {
+			next if $seen_hint{$hint}++;
+			$out .= "\nhint: $hint";
+		}
+		$out .= "\nsha256: " . $content_sha256->($new_text) if exists $action->{'expect_sha256'};
+		if ($action->{'test'}) {
+			my $test_out = $scoped_tests_run->($repo, [$rel]);
+			$out .= "\n$test_out" if length $test_out;
+		}
+		return $out;
+	}
 	if ($a eq 'claim') {
 		my $repo = coding_repo();
 		my $script = "$repo/scripts/agent_claim.pl";
@@ -6020,7 +6166,7 @@ sub coding_system_prompt {
 	# Batch refusals are only discoverable by spending a turn on one, so the
 	# batch rules are stated here in both phases: semantic alone, locate not
 	# grep for a named symbol, and which verbs may batch (in order).
-	$system .= "\nBatch rules: semantic goes alone in its own turn (never with grep); to find a named symbol use locate with body:true rather than grep (grep is for literals); batch only the read/check verbs plus write/patch/test/run/terminal, which execute in order.\n";
+	$system .= "\nBatch rules: semantic goes alone in its own turn (never with grep); to find a named symbol use locate with body:true rather than grep (grep is for literals); batch only the read/check verbs plus write/patch/cat/test/run/terminal, which execute in order.\n";
 	my $privacy_scope = eval { &subs::coding_privacy_scope($conversation) } // '';
 	if (length $privacy_scope) {
 		$system .= "\nPrivacy scope for this thread: $privacy_scope. Private values appear as stable placeholders such as [[EMAIL_3FA9C1D2]] that only this thread\'s sealed vault resolves for your tools; subagents inherit the scope. Include the scope id in any subagent brief or handoff, and pass it as the scope on MCP tools acting for this thread. Never write a raw hidden value into a brief.\n";

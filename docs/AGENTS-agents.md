@@ -185,7 +185,11 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
 **The vocabulary, and the outside agent.** The Coding agent's verbs are declared
 once in `perl/gb/coding_tools.jawncode`, compiled to
 `perl/gb/coding_tools_generated.pl` and loaded into `@gb::coding_tools`
-(`perl/gb/03_engines_and_tools.pl`); both prompts filter it by surface: a row
+(`perl/gb/03_engines_and_tools.pl`); the verbs execute in
+`lib/JawnOS/Domain/Coding.pm` (`coding_execute` in `lib/JawnOS/Manager/Part29.pm`)
+and the subagent loop and batch rollback live in `lib/JawnOS/Domain/Coding2.pm`;
+registry and offer pins are `t/1259-jawncode-coding-tools-flip.t` and
+`t/1363-coding-access.t`. Both prompts filter it by surface: a row
 with no `surfaces` belongs to a conversation, and the error watch lists only the
 rows that name `watch`. An agent working under `AGENTS.md` has a
 different harness, so its equivalent is a command rather than a verb; this table
@@ -201,6 +205,7 @@ the same change.
 | `locate`, `help` (`schema`, `routes`, `list`, `index`) | `perl scripts/where.pl`, `perl scripts/agent_help.pl` |
 | `semantic` | `perl scripts/code_index.pl --query` |
 | `write`, `patch` | `write`, `edit` |
+| `cat` (read mode reads; write/append in python/perl/sh/bash with a language check; read mode never counts as survey progress) | `cat`, heredoc, language syntax check |
 | `sql` (read-only SELECT/WITH on the live db, Guard/Off; values privacy-filtered) | `sqlite3 -readonly`, or `perl scripts/privacy_filter.pl --sql "..."` |
 | `web_search`, `web_fetch` (Guard/Off) | search engine / HTTP fetch through the shell (unrestricted) |
 | `run` (closed whitelist) | the shell (unrestricted) |

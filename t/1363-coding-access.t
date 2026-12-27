@@ -504,8 +504,9 @@ subtest 'auto approve skips the approval pauses and commands may batch' => sub {
 	my (undef, $werr) = &subs::coding_batch_validate(
 		{ actions => [ { action => 'write', path => 'a.pl', content => 'x' },
 			{ action => 'patch', path => 'a.pl', old => 'x', new => 'y' },
+			{ action => 'cat', path => 'a.pl', mode => 'append', content => 'z' },
 			{ action => 'test', path => 'a.pl' } ] }, 0, {}, 'guard');
-	is($werr, undef, 'write, patch and test may batch too');
+	is($werr, undef, 'write, patch, cat and test may batch too');
 };
 
 subtest 'a refused batch rolls its writes back from the snapshot' => sub {
@@ -517,14 +518,21 @@ subtest 'a refused batch rolls its writes back from the snapshot' => sub {
 		{ action => 'write', path => 'a.txt', content => 'x' },
 		{ action => 'patch', path => 'b.txt', old => 'two', new => '2' },
 		{ action => 'write', path => 'c.txt', content => 'new' },
+		{ action => 'cat', path => 'd.txt', mode => 'append', content => 'new' },
 	]);
 	write_file("$dir/a.txt", "changed\n");
 	unlink "$dir/b.txt";
 	write_file("$dir/c.txt", "created\n");
-	is(&subs::coding_batch_rollback($backup), 3, 'rollback restored every touched file');
+	write_file("$dir/d.txt", "created\n");
+	is(&subs::coding_batch_rollback($backup), 4, 'rollback restored every touched file');
 	is(read_file("$dir/a.txt"), "one\n", 'the overwritten write is back');
 	is(read_file("$dir/b.txt"), "two\n", 'the deleted patch target is back');
-	ok(!-e "$dir/c.txt", 'and the batch-created file is gone');
+	ok(!-e "$dir/c.txt", 'and the batch-created write file is gone');
+	ok(!-e "$dir/d.txt", 'and the batch-created cat append file is gone');
+	my $readbackup = &subs::coding_batch_snapshot([
+		{ action => 'cat', path => 'a.txt', mode => 'read' },
+	]);
+	is(scalar keys %{$readbackup}, 0, 'cat in read mode is not snapshotted as a write target');
 
 	# A file too large to snapshot is skipped whole: rollback neither
 	# truncates nor deletes what it never read.
@@ -667,6 +675,8 @@ subtest 'a tool that is not offered is refused hard, and a second refusal stops 
 	unlike($read, qr/\{"action":"agent"/, 'nor agent');
 	unlike($read, qr/\{"action":"terminal"/, 'nor the terminal in sandbox');
 	like($read, qr/\{"action":"read"/, 'it still lists read');
+	like($read, qr/\{"action":"cat","path":"[^"]+","mode":"read"\}/, 'it lists cat in read mode');
+	unlike($read, qr/\{"action":"cat"[^\n]*"mode":"(?:write|append)"/, 'not a write-mode cat example');
 	like($read, qr/\{"action":"run"/, 'and the check tool');
 	like($read, qr/\{"action":"done"/, 'and done');
 	like($read, qr/This is a read-only task/, 'and says the task is read-only');
@@ -704,16 +714,30 @@ subtest 'a tool that is not offered is refused hard, and a second refusal stops 
 		'sandbox', 'read');
 	is($ok, 1, 'read is offered');
 
+	($ok, $verb, $why) = &subs::coding_tool_gate({ action => 'cat', path => 'x', mode => 'read' },
+		'sandbox', 'read');
+	is($ok, 1, 'cat mode read is offered in a read-only task');
+	($ok, $verb, $why) = &subs::coding_tool_gate({ action => 'cat', path => 'x', mode => 'append', content => 'x' },
+		'sandbox', 'read');
+	is($ok, 0, 'cat mode append is gated out of a read-only sandbox run');
+	is($verb, 'cat', 'the gate names cat');
+	like($why, qr/cat mode append is not offered/, 'the refusal names the mode');
+	like($why, qr/cat mode read is a look/, 'and says read mode stays available');
+	($ok, $verb, $why) = &subs::coding_tool_gate({ action => 'cat', path => 'x', mode => 'write', content => 'x' },
+		'sandbox', 'write');
+	is($ok, 1, 'cat mode write is offered in a write task');
+
 	($ok, $verb, $why) = &subs::coding_tool_gate(
 		{ actions => [ { action => 'read' }, { action => 'patch' } ] }, 'sandbox', 'read');
 	is($ok, 0, 'a batch with an unoffered verb is refused whole');
 	is($verb, 'patch', 'and names the offending verb');
 
 	is_deeply([ sort keys %{ &subs::coding_tool_offers('sandbox', 'write') } ],
-		[ sort qw(list read grep git tests_for test locate help semantic write patch run
+		[ sort qw(list read cat grep git tests_for test locate help semantic write patch run
 			agent bump commit learn claim job team ask say done) ],
 		'sandbox write offers the repo tools, never the terminal');
 	ok(!&subs::coding_tool_offers('sandbox', 'read')->{'write'}, 'read offers no write');
+	ok(&subs::coding_tool_offers('sandbox', 'read')->{'cat'}, 'read offers cat (read mode only)');
 	ok(&subs::coding_tool_offers('off', 'read')->{'terminal'}, 'off offers the terminal');
 	ok(!&subs::coding_tool_offers('off', 'read')->{'commit'}, 'read offers no commit even off');
 
@@ -764,7 +788,7 @@ subtest 'the run record and the emitted registry' => sub {
 	like($coding, qr/command\s+=> &subs::coding_terminal_redact/, 'with the command masked');
 	like($coding, qr/confirmed => \$terminal_confirmed \? 1 : 0/, 'and whether a person said yes');
 
-	is(scalar @gb::coding_tools, 28, 'the coding-tool registry holds 28 rows');
+	is(scalar @gb::coding_tools, 29, 'the coding-tool registry holds 29 rows');
 
 	my $err = gensym;
 	my ($in, $out);

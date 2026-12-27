@@ -56,9 +56,9 @@ ok(-f $module, 'the generated coding-tool module is checked in') or BAIL_OUT("mi
 is($gb::coding_tools_source, 'generated', 'the runtime coding tools are built from the generated data');
 
 # ---- the pinned count -------------------------------------------------------
-is(scalar @live,      28, "the runtime coding-tool registry holds 28 rows");
-is(scalar @fallback,  28, "the hand-written fallback holds 28 rows");
-is(scalar @generated, 28, "the generated data holds 28 rows");
+is(scalar @live,      29, "the runtime coding-tool registry holds 29 rows");
+is(scalar @fallback,  29, "the hand-written fallback holds 29 rows");
+is(scalar @generated, 29, "the generated data holds 29 rows");
 
 # ---- the generated module is data only -------------------------------------
 sub has_code {

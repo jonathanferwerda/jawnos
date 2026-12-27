@@ -60,7 +60,7 @@ sub must_run {
 }
 
 # --- the tool list -----------------------------------------------------------
-my %want = map { $_ => 1 } qw(grep git tests_for test locate help semantic read);
+my %want = map { $_ => 1 } qw(cat grep git tests_for test locate help semantic read);
 my %seen;
 for my $t ( @gb::coding_tools ) {
 	next unless $want{ $t->{'name'} };
@@ -964,6 +964,64 @@ PL
 	my $none = act({ action => 'write', path => 'lib/NoTest.pm',
 		content => "package NoTest;\n1;\n", test => 1 });
 	like($none, qr/^test: none claimed \(skipped\)/m, 'no claimed tests are skipped');
+};
+
+# --- cat: read mode is a look, write/append with language checks ------------
+subtest 'cat reads, writes and appends with language checks' => sub {
+	my $tmp = tempdir(CLEANUP => 1);
+	my $repo = "$tmp/repo";
+	make_path("$repo/lib");
+
+	no warnings 'redefine';
+	local *subs::coding_repo = sub { $repo };
+	local *Manager::coding_repo = sub { $repo };
+	local *subs::coding_verify_text = sub { '' };
+
+	write_file("$repo/lib/ReadMe.txt", "one\ntwo\nthree\n");
+	my $r = act({ action => 'cat', path => 'lib/ReadMe.txt' });
+	is($r, "one\ntwo\nthree\n", 'cat default mode reads the whole file');
+	my $r2 = act({ action => 'cat', path => 'lib/ReadMe.txt', mode => 'read', offset => 2, limit => 1 });
+	like($r2, qr/two/, 'cat read mode honours offset and limit');
+	like(act({ action => 'cat', path => '../escape.txt', mode => 'read' }), qr/^refused:/,
+		'cat read mode refuses an escaping path');
+
+	my $w = act({ action => 'cat', path => 'lib/Script.py', mode => 'write',
+		content => "print('one')\n", lang => 'python' });
+	like($w, qr/^wrote /, 'cat mode write writes the file') or diag($w);
+	is(read_file("$repo/lib/Script.py"), "#!/usr/bin/env python3\nprint('one')\n",
+		'cat lang python adds the shebang to a new file');
+	my $a = act({ action => 'cat', path => 'lib/Script.py', mode => 'append',
+		content => "print('two')\n" });
+	like($a, qr/^appended /, 'cat mode append appends the content') or diag($a);
+	is(read_file("$repo/lib/Script.py"),
+		"#!/usr/bin/env python3\nprint('one')\nprint('two')\n",
+		'append keeps the shebang and infers python from the .py path');
+	my $bad = act({ action => 'cat', path => 'lib/Script.py', mode => 'append',
+		content => "def broken(:\n", lang => 'python' });
+	like($bad, qr/^refused:.*breaks it/s, 'a broken python append is refused');
+	is(read_file("$repo/lib/Script.py"),
+		"#!/usr/bin/env python3\nprint('one')\nprint('two')\n",
+		'the refused append restores the file');
+	my $badmode = act({ action => 'cat', path => 'lib/ReadMe.txt', mode => 'replace', content => 'x' });
+	like($badmode, qr/^refused: cat mode/, 'an unknown cat mode is refused');
+	my $nocontent = act({ action => 'cat', path => 'lib/ReadMe.txt', mode => 'append' });
+	like($nocontent, qr/^refused: cat mode append needs "content"/, 'cat append without content is refused');
+	my $bash = act({ action => 'cat', path => 'lib/Thing.bash', mode => 'write',
+		content => "echo hi\n", lang => 'bash' });
+	like($bash, qr/^wrote /, 'cat mode write with lang bash works') or diag($bash);
+	is(read_file("$repo/lib/Thing.bash"), "#!/usr/bin/env bash\necho hi\n",
+		'cat lang bash adds the bash shebang');
+	my $shbad = act({ action => 'cat', path => 'lib/Broken.sh', mode => 'write',
+		content => "if then\n", lang => 'sh' });
+	like($shbad, qr/^refused:.*breaks it/s, 'a broken sh script is refused');
+	ok(!-e "$repo/lib/Broken.sh", 'the new broken shell script is removed');
+	my $perlbad = act({ action => 'cat', path => 'lib/BrokenPl.pl', mode => 'write',
+		content => "sub {\n", lang => 'perl' });
+	like($perlbad, qr/^refused:.*breaks it/s, 'a broken perl script is refused');
+	my $badlang = act({ action => 'cat', path => 'lib/X.txt', mode => 'write', content => 'x', lang => 'ruby' });
+	like($badlang, qr/^refused: cat lang must be /, 'an unknown cat lang is refused');
+	my $primary = act({ action => 'cat', path => '../x.txt', mode => 'write', content => 'x' });
+	like($primary, qr/^refused:/, 'cat write mode refuses an escaping path');
 };
 
 # --- write and patch stale-hash guard ----------------------------------------

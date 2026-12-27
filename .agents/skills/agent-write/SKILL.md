@@ -66,7 +66,9 @@ print('more')
 EOF
 ```
 
-`--batch` entries accept `append` and `lang` too.
+`--batch` entries accept `append` and `lang` too. On the MCP side,
+`jawnos_cat mode:"read"` reads the file and is a survey read (never write
+progress, never resets the survey budget); only a changed write/append resets it.
 
 Several files in one all-or-nothing call with `--batch`: stdin is a JSON array
 (or `{"files":[...]}`); each entry has `path` plus either `content` (whole

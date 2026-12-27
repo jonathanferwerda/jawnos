@@ -176,8 +176,9 @@ sub coding_wall_model_opt {
 # The survey budget for a write task: turns that only read do not change the
 # tree, so a model can survey forever without doing the work. After this many
 # read-only turns the instruction says to stop and write; at the hard limit a
-# read-only reply is refused. A write, patch, bump or commit resets it, so the
-# agent can survey again to check a change it made.
+# read-only reply is refused. A write, patch, cat write/append, bump or commit
+# resets it, so the agent can survey again to check a change it made. cat in
+# read mode is a look like read and NEVER counts as progress.
 our $coding_survey_soft = 6;
 our $coding_survey_hard = 12;
 
@@ -259,9 +260,9 @@ sub coding_terminal_read_only {
 }
 
 # A reply that only looks: a read verb, a read-only batch (every item a look,
-# including a survey-shaped terminal command), or a read-scope subagent. run
-# and test are checks, not reads: they are not refused, but they do not reset
-# the survey budget either.
+# including a survey-shaped terminal command), a cat in read mode, or a
+# read-scope subagent. run and test are checks, not reads: they are not refused,
+# but they do not reset the survey budget either.
 our @CODING_SURVEY_READ_VERBS = qw(list read grep git tests_for locate help sql web_search web_fetch semantic screen webui);
 sub coding_action_read_only {
 	my ($action) = @_;
@@ -280,6 +281,11 @@ sub coding_action_read_only {
 		my $scope = $action->{'scope'} // 'read';
 		$scope = '' if ref $scope;
 		return $scope eq 'write' ? 0 : 1;
+	}
+	if ($verb eq 'cat') {
+		# cat read mode is a look; cat write/append is not.
+		my $mode = (defined $action->{'mode'} && !ref $action->{'mode'}) ? lc "$action->{'mode'}" : 'read';
+		return $mode eq 'read' ? 1 : 0;
 	}
 	my %read = map { $_ => 1 } @CODING_SURVEY_READ_VERBS;
 	return $read{$verb} ? 1 : 0;
@@ -319,9 +325,11 @@ sub coding_path_scratch {
 # A turn that changes the tree (or ships it) resets the survey budget. A refused
 # or rolled-back write or patch does not (it changed nothing), and neither does a
 # no-op write (`no change`) or a write to a gitignored scratch/checkpoint path:
-# those count as an ordinary turn. A new (untracked) file in a worktree is the
-# work and does count, and a batch counts when any item is a progress action. A
-# write-scope subagent is delegation, not a tracked write by this turn. Pure.
+# those count as an ordinary turn. A cat in read mode is explicit bookkeeping: it
+# is a look, never progress, even on a tracked path; cat write/append counts like
+# write. A new (untracked) file in a worktree is the work and does count, and a
+# batch counts when any item is a progress action. A write-scope subagent is
+# delegation, not a tracked write by this turn. Pure.
 sub coding_action_progress {
 	my ($action, $obs) = @_;
 	return 0 unless ref $action eq 'HASH';
@@ -335,7 +343,11 @@ sub coding_action_progress {
 	}
 	my $verb = $action->{'action'} // '';
 	$verb = '' if ref $verb;
-	if ($verb eq 'write' || $verb eq 'patch') {
+	if ($verb eq 'cat') {
+		my $mode = (defined $action->{'mode'} && !ref $action->{'mode'}) ? lc "$action->{'mode'}" : 'read';
+		return 0 unless $mode eq 'write' || $mode eq 'append';
+	}
+	if ($verb eq 'write' || $verb eq 'patch' || $verb eq 'cat') {
 		my @paths = &coding_action_paths($action);
 		return 0 if @paths && !grep { !&coding_path_scratch($_) } @paths;
 		return 1;
@@ -425,7 +437,7 @@ sub coding_run_handoff {
 		return if ref $verb;
 		my $path = $action->{'path'} // $action->{'name'} // '';
 		$path = '' if ref $path;
-		if ($verb eq 'read' && length $path) {
+		if ($verb eq 'read' || ($verb eq 'cat' && ((defined $action->{'mode'} && !ref $action->{'mode'}) ? lc "$action->{'mode'}" : 'read') eq 'read') && length $path) {
 			my $entry = $path;
 			if (defined $action->{'offset'} && !ref $action->{'offset'}
 				&& defined $action->{'limit'} && !ref $action->{'limit'}) {
@@ -433,7 +445,9 @@ sub coding_run_handoff {
 			}
 			push @reads, $entry unless $seen_read{$entry}++;
 		}
-		elsif ($verb =~ /^(?:write|patch|commit|bump)$/ && length $path) {
+		elsif (($verb =~ /^(?:write|patch|commit|bump)$/
+			|| ($verb eq 'cat' && ((defined $action->{'mode'} && !ref $action->{'mode'}) ? lc "$action->{'mode'}" : 'read') =~ /^(?:write|append)$/))
+			&& length $path) {
 			push @writes, $path unless $seen_write{$path}++;
 		}
 	};
@@ -2489,8 +2503,11 @@ sub coding_task_phase {
 # The verbs a phase offers, in the order the prompt has always listed them.
 # Read runs keep every investigation and check tool; the write and ship set
 # appears only when the task asks for a change. `terminal` is off-access only.
-our @CODING_VERB_ORDER = qw(list read grep git tests_for test locate help sql web_search web_fetch semantic write patch run terminal screen webui agent bump commit learn claim job team ask say done);
-our @CODING_READ_VERBS = qw(list read grep git tests_for test locate help semantic run claim job team ask say done);
+# `cat` is offered in both phases: cat mode read is a look available to a
+# read-only task, while cat write/append is gated to a write task in
+# coding_tool_gate.
+our @CODING_VERB_ORDER = qw(list read cat grep git tests_for test locate help sql web_search web_fetch semantic write patch run terminal screen webui agent bump commit learn claim job team ask say done);
+our @CODING_READ_VERBS = qw(list read cat grep git tests_for test locate help semantic run claim job team ask say done);
 our @CODING_WRITE_VERBS = qw(write patch agent bump commit learn);
 
 sub coding_tool_offers {
@@ -2552,16 +2569,35 @@ sub coding_tool_gate {
 	my ($action, $access, $phase) = @_;
 	return (1, '', '') unless ref $action eq 'HASH';
 	my $offer = &coding_tool_offers($access, $phase);
-	my @verbs;
-	if (ref $action->{'actions'} eq 'ARRAY') {
-		push @verbs, map { ref $_ eq 'HASH' ? ($_->{'action'} // '') : '' } @{ $action->{'actions'} };
-	}
-	else {
-		push @verbs, ($action->{'action'} // '');
-	}
+	$phase = (defined $phase && $phase eq 'read') ? 'read' : 'write';
+	my @items = ref $action->{'actions'} eq 'ARRAY' ? @{ $action->{'actions'} } : ($action);
+	my @verbs = map { ref $_ eq 'HASH' ? ($_->{'action'} // '') : '' } @items;
 	my @bad = grep { length && !$offer->{$_} } @verbs;
-	return (1, '', '') unless @bad;
-	my $verb = $bad[0];
+	my ($verb, $cat_mode);
+	if (@bad) {
+		$verb = $bad[0];
+	}
+	elsif ($phase eq 'read') {
+		# cat is offered in both phases, but cat write/append is a write-task
+		# mode: in a read-only task cat mode read still runs, while cat
+		# write/append is refused here without closing cat read.
+		foreach my $item (@items) {
+			next unless ref $item eq 'HASH' && ($item->{'action'} // '') eq 'cat';
+			my $mode = (defined $item->{'mode'} && !ref $item->{'mode'}) ? lc "$item->{'mode'}" : 'read';
+			next if $mode eq 'read';
+			$verb = 'cat';
+			$cat_mode = $mode;
+			last;
+		}
+	}
+	return (1, '', '') unless defined $verb && length $verb;
+	if (defined $cat_mode) {
+		my $allowed = join(', ', &coding_tool_order($offer));
+		my $mode_word = (defined $access && $access eq 'off') ? 'Off' : 'Sandbox';
+		return (0, 'cat', "STOP: cat mode $cat_mode is not offered in this run ($mode_word access, read-only task); "
+			. "cat mode read is a look and stays available here. You may use only: $allowed. "
+			. "Do not send cat mode $cat_mode again in this run; continue with one of those tools, or reply with done and say what you cannot do.");
+	}
 	return (0, $verb, &coding_tool_refusal_text($verb, $access, $phase, $offer));
 }
 
@@ -3526,7 +3562,7 @@ sub coding_looks_like_action {
 # The verbs one {"actions":[...]} batch may carry, parent and child. A child
 # gets the read-only investigation and check verbs (list, read, grep, git,
 # tests_for, test, locate, help, semantic). A parent may also batch the checked commands (run,
-# terminal) and the writes (write, patch, test): items run in order through
+# terminal) and the writes (write, patch, cat, test): items run in order through
 # the same gates as lone actions, and the batch loop snapshots a write's
 # targets first so a refused item rolls the whole batch back. commit, bump,
 # learn and the turn-ending verbs stay lone - they are the run's own finish.
@@ -3550,7 +3586,7 @@ sub coding_batch_validate {
 	}
 	my %ok = $child
 		? map { $_ => 1 } qw(list read grep git tests_for test locate help semantic)
-		: map { $_ => 1 } qw(list read grep git tests_for locate help sql web_search web_fetch semantic run terminal screen webui write patch test);
+		: map { $_ => 1 } qw(list read grep git tests_for locate help sql web_search web_fetch semantic run terminal screen webui write patch cat test);
 	# The names this batch has located so far: seeded from the run, then each
 	# locate item in order, so [locate X, grep X] is allowed while a bare
 	# grep X is not.
@@ -3566,7 +3602,7 @@ sub coding_batch_validate {
 			unless length $verb;
 		return (undef, $child
 			? "batch item " . ($i + 1) . " ($verb): a subagent batch may carry only list, read, grep, git, tests_for, test, locate, help and semantic; drop $verb or send an allowed verb alone"
-			: "batch item " . ($i + 1) . " ($verb) cannot batch; batch only list, read, grep, git, tests_for, locate, help, sql, web_search, web_fetch, semantic, run, terminal, screen, webui, write, patch, test - send $verb alone next turn")
+			: "batch item " . ($i + 1) . " ($verb) cannot batch; batch only list, read, grep, git, tests_for, locate, help, sql, web_search, web_fetch, semantic, run, terminal, screen, webui, write, patch, cat, test - send $verb alone next turn")
 			unless $ok{$verb};
 		if (!$child && $verb eq 'locate') {
 			my $name = $sub->{'name'} // '';
@@ -3600,7 +3636,12 @@ sub coding_batch_snapshot {
 	foreach my $sub (@{$list}) {
 		next unless ref $sub eq 'HASH';
 		my $verb = $sub->{'action'} // '';
-		next unless $verb eq 'write' || $verb eq 'patch';
+		my $cat_write = 0;
+		if ($verb eq 'cat') {
+			my $mode = (defined $sub->{'mode'} && !ref $sub->{'mode'}) ? lc "$sub->{'mode'}" : 'read';
+			$cat_write = ($mode eq 'write' || $mode eq 'append') ? 1 : 0;
+		}
+		next unless $verb eq 'write' || $verb eq 'patch' || $cat_write;
 		my @paths;
 		if ($verb eq 'patch' && ref $sub->{'patches'} eq 'ARRAY') {
 			push @paths, map { (ref $_ eq 'HASH') ? ($_->{'path'} // $sub->{'path'}) : undef } @{ $sub->{'patches'} };
@@ -3697,7 +3738,7 @@ sub coding_batch_bounce {
 	return '' unless $ok{ $action->{'action'} // '' };
 	return $child
 		? "refused: that read can batch. Send ONE actions-batch - {\"actions\":[{...},{...}]} with up to $coding_batch_max list/read actions for every independent read you need next, and the answers come back together labelled [1/N]. Do not spend a turn per read. If this turn truly needs only this one read, send it alone again and it will run."
-		: "refused: that read can batch. Send ONE actions-batch - {\"actions\":[{...},{...}]} with up to $coding_batch_max read-only actions (list, read, git, tests_for, help, run, terminal, write, patch, test) for every independent read you need next, and the answers come back together labelled [1/N]. Do not spend a turn per read. If this turn truly needs only this one read, send it alone again and it will run.";
+		: "refused: that read can batch. Send ONE actions-batch - {\"actions\":[{...},{...}]} with up to $coding_batch_max read-only actions (list, read, git, tests_for, help, run, terminal, write, patch, cat, test) for every independent read you need next, and the answers come back together labelled [1/N]. Do not spend a turn per read. If this turn truly needs only this one read, send it alone again and it will run.";
 }
 
 # Whether a single grep bounces, unexecuted, toward the tool that answers it.

@@ -990,12 +990,12 @@ ok($tool_by_name{jawnos_semantic}{inputSchema}{properties}{paths}, 'jawnos_seman
 like($tool_by_name{jawnos_semantic}{description}, qr/path or paths filter narrows/, 'jawnos_semantic description names the path filter');
 is_deeply($tool_by_name{jawnos_write}{inputSchema}{required}, ['path', 'content'], 'jawnos_write schema requires path and content');
 is_deeply($tool_by_name{jawnos_patch}{inputSchema}{required}, ['path'], 'jawnos_patch schema requires path');
-is_deeply($tool_by_name{jawnos_cat}{inputSchema}{required}, ['path', 'content'], 'jawnos_cat schema requires path and content');
+is_deeply($tool_by_name{jawnos_cat}{inputSchema}{required}, ['path'], 'jawnos_cat schema requires path');
 ok(!$tool_by_name{jawnos_write}{inputSchema}{additionalProperties}, 'jawnos_write schema forbids extra properties');
 ok(!$tool_by_name{jawnos_patch}{inputSchema}{additionalProperties}, 'jawnos_patch schema forbids extra properties');
 ok(!$tool_by_name{jawnos_cat}{inputSchema}{additionalProperties}, 'jawnos_cat schema forbids extra properties');
 is_deeply($tool_by_name{jawnos_cat}{inputSchema}{properties}{lang}{enum}, ['python', 'perl', 'sh', 'bash'], 'jawnos_cat offers python, perl, sh and bash');
-is_deeply($tool_by_name{jawnos_cat}{inputSchema}{properties}{mode}{enum}, ['write', 'append'], 'jawnos_cat offers write and append modes');
+is_deeply($tool_by_name{jawnos_cat}{inputSchema}{properties}{mode}{enum}, ['read', 'write', 'append'], 'jawnos_cat offers read, write and append modes');
 like($tool_by_name{jawnos_cat}{description}, qr/survey budget/, 'jawnos_cat describes the survey budget reset');
 ok($tool_by_name{jawnos_write}{inputSchema}{properties}{lang}, 'jawnos_write schema accepts lang');
 ok($tool_by_name{jawnos_patch}{inputSchema}{properties}{lang}, 'jawnos_patch schema accepts lang');
@@ -1167,6 +1167,27 @@ is(read_raw("$wt/lib/McpCat.py"), "#!/usr/bin/env python3\nprint('one')\nprint('
 is($code, 0, 'MCP cat write mode call exits 0') or diag("stderr: $err");
 is(read_raw("$wt/lib/McpCat.py"), "#!/usr/bin/env python3\nprint('reset')\n",
 	'MCP cat mode write replaces the file');
+($code, $mcall, $err) = run_mcp($repo, mcp_line({
+	jsonrpc => '2.0', id => 66, method => 'tools/call',
+	params => {
+		name => 'jawnos_cat',
+		arguments => { path => 'jawnos/.worktrees/task/lib/McpCat.py', mode => 'read' },
+	},
+}));
+is($code, 0, 'MCP cat read call exits 0') or diag("stderr: $err");
+ok(!$mcall->[0]{result}{isError}, 'MCP cat read reports isError false');
+like($mcall->[0]{result}{content}[0]{text}, qr/print\('reset'\)/,
+	'MCP cat read mode returns the file text');
+($code, $mcall, $err) = run_mcp($repo, mcp_line({
+	jsonrpc => '2.0', id => 67, method => 'tools/call',
+	params => {
+		name => 'jawnos_cat',
+		arguments => { path => 'jawnos/.worktrees/task/lib/McpCat.py', limit => 1 },
+	},
+}));
+is($code, 0, 'MCP cat without content exits 0') or diag("stderr: $err");
+like($mcall->[0]{result}{content}[0]{text}, qr/^1\t#!/m,
+	'MCP cat without content defaults to read mode');
 ($code, $caterr, $err) = run_mcp($repo, mcp_line({
 	jsonrpc => '2.0', id => 64, method => 'tools/call',
 	params => { name => 'jawnos_cat', arguments => { path => 'lib/X.txt', content => 'x', lang => 'ruby' } },

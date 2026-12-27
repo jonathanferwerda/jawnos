@@ -117,26 +117,33 @@ sub mcp_survey_limits {
 	};
 }
 
-# How one call counts. A write, patch or cat is a *candidate* for progress: the
+# How one call counts. A write, patch or cat write/append is a *candidate* for progress: the
 # server checks its result after the write runs (mcp_survey_write_progress) and
 # only a changed tracked or new (untracked) file resets the budget - a
 # scratch/checkpoint file, a no-op rewrite or a refused/failed write does not.
 # It keeps the legacy 'progress' label so an old server script resets on it as
 # before and a new script treats it as the post-result candidate too; an old
 # script with a new library can never fall through to a refusal on an unknown
-# kind. A read, grep, run, tests, help, fetch or subagent (any scope: delegation
-# is a survey turn, not a tracked write by this thread) is a survey turn; the
-# scope, clock and claim-board tools are neutral bookkeeping.
+# kind. jawnos_cat in read mode is a survey read (never progress), exactly like
+# a read, grep, run, tests, help, fetch or subagent (any scope: delegation is a
+# survey turn, not a tracked write by this thread); the scope, clock and
+# claim-board tools are neutral bookkeeping.
 sub mcp_survey_tool_kind {
 	my ($tool, $args) = @_;
 	return 'none' unless defined $tool && !ref $tool && length $tool;
 	return 'none' if $tool eq 'jawnos_privacy_scope' || $tool eq 'jawnos_time';
-	return 'progress' if $tool eq 'jawnos_write' || $tool eq 'jawnos_patch' || $tool eq 'jawnos_cat';
+	if ($tool eq 'jawnos_cat') {
+		my $mode = (ref $args eq 'HASH' && defined $args->{'mode'} && !ref $args->{'mode'})
+			? lc "$args->{'mode'}"
+			: ((ref $args eq 'HASH' && exists $args->{'content'}) ? 'append' : 'read');
+		return $mode eq 'read' ? 'read' : 'progress';
+	}
+	return 'progress' if $tool eq 'jawnos_write' || $tool eq 'jawnos_patch';
 	return 'none' if $tool eq 'jawnos_claim';
 	return 'read';
 }
 
-# Whether a write/patch/cat result counts as progress: the write succeeded, at
+# Whether a write/patch/cat write result counts as progress: the write succeeded, at
 # least one file was created or changed, and the path is not gitignored
 # scratch (a checkpoint in .shots/, a build artifact, a release asset). A new
 # file in a worktree is untracked in git but still counts: it is the work.

@@ -23,6 +23,12 @@ our @coding_tools_generated = (
 		surfaces => [qw(coding watch)],
 	},
 	{
+		name => 'cat',
+		desc => 'read a file like cat (mode read, the default: whole file or optional offset/limit) or write/append a file in a programming language: mode append adds content to the end, mode write replaces it. lang is python, perl, sh or bash (inferred from .py/.pl/.sh/.bash) and adds the language shebang to a new/empty/replaced file and syntax-checks the result with that language (python3 ast.parse, perl -c, sh -n, bash -n); optional test:true runs the observing tests, expect_sha256 refuses a stale change. cat mode read is a look and NEVER counts as write progress, even on a tracked path; cat write/append counts as progress on a tracked path. Generated targets and secret literals are refused',
+		example => '{"action":"cat","path":"scripts/foo.py","mode":"append","content":"print(1)\\n","lang":"python"}',
+		surfaces => [qw(coding)],
+	},
+	{
 		name => 'grep',
 		desc => 'search the repo for a literal or a pattern; "path" defaults to the root, "glob" narrows it (for example *.pm), and "fixed":true treats the pattern as plain text. Uses rg when installed, else grep. Capped. A name is not a literal: locate answers a declaration in one step, and semantic answers the person\'s words. Batchable with other independent reads',
 		example => '{"action":"grep","pattern":"coding_execute","path":"lib","glob":"*.pm","fixed":true}',

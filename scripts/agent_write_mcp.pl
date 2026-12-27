@@ -870,27 +870,33 @@ sub tool_list {
 		{
 			name => 'jawnos_cat',
 			description => 'Write or append a file through the JawnOS worktree-aware agent_write tool in a '
-				. 'programming language (python, perl, sh or bash) and return its JSON result. mode "write" '
-				. 'replaces the file; mode "append" (the default) adds content to its end like cat >>. '
-				. 'lang adds the language shebang to a new, empty or replaced file and syntax-checks the '
-				. 'whole result (python3 ast.parse, perl -c, sh -n, bash -n); without lang it is inferred '
-				. 'from a .py/.pl/.sh/.bash path. A changed or newly created tracked file counts as write '
-				. 'progress and resets the thread survey budget, exactly like jawnos_write and jawnos_patch. '
-				. 'The result carries the same claim-board and trunk-delta warnings; set no_warn to skip them.',
+				. 'programming language (python, perl, sh or bash) and return its JSON result, or read it '
+				. 'with mode read. mode "write" replaces the file; mode "append" (the default when content is '
+				. 'given) adds content to its end like cat >>; mode "read" (the default without content) '
+				. 'reads the file like jawnos_read with optional offset/limit/max_bytes, is a survey read '
+				. 'and never counts as write progress. lang adds the language shebang to a new, empty or '
+				. 'replaced file and syntax-checks the whole result (python3 ast.parse, perl -c, sh -n, '
+				. 'bash -n); without lang it is inferred from a .py/.pl/.sh/.bash path. A changed or newly '
+				. 'created tracked file counts as write progress and resets the thread survey budget, '
+				. 'exactly like jawnos_write and jawnos_patch. The result carries the same claim-board and '
+				. 'trunk-delta warnings; set no_warn to skip them.',
 			inputSchema => {
 				type => 'object',
 				properties => {
 					path => { type => 'string' },
-					content => { type => 'string' },
-					mode => { type => 'string', enum => ['write', 'append'], description => 'write replaces the file; append (the default) adds content to its end' },
-					lang => { type => 'string', enum => ['python', 'perl', 'sh', 'bash'], description => 'programming language: adds a shebang on a new or empty file and syntax-checks with that language' },
+					content => { type => 'string', description => 'Required for mode write/append; not used with mode read' },
+					mode => { type => 'string', enum => ['read', 'write', 'append'], description => 'read reads the file (default without content); write replaces it; append (default with content) adds to its end' },
+					lang => { type => 'string', enum => ['python', 'perl', 'sh', 'bash'], description => 'programming language for write/append: adds a shebang on a new or empty file and syntax-checks with that language' },
+					offset => { type => 'integer', description => 'For mode read: first line (1-based)' },
+					limit => { type => 'integer', description => 'For mode read: line count' },
+					max_bytes => { type => 'integer', description => 'For mode read: output byte cap' },
 					test => { type => 'boolean' },
 					dry_run => { type => 'boolean' },
 					expect_sha256 => { type => 'string' },
 					no_warn => { type => 'boolean', description => 'Skip the claim-board and trunk-delta warnings' },
 					scope => { type => 'string', description => 'Agent-thread privacy scope id from jawnos_privacy_scope; pass the same id on every call' },
 				},
-				required => ['path', 'content'],
+				required => ['path'],
 				additionalProperties => JSON::PP::false(),
 			},
 		},
@@ -6045,7 +6051,7 @@ sub call_tool_direct {
 		unless $name eq 'jawnos_write' || $name eq 'jawnos_patch' || $name eq 'jawnos_cat';
 
 	my $scope = privacy_scope_arg($args);
-	my $e = check_keys($args, qw(path content mode lang test dry_run expect_sha256 no_warn edits diff scope));
+	my $e = check_keys($args, qw(path content mode lang test dry_run expect_sha256 no_warn edits diff offset limit max_bytes scope));
 	return (undef, { code => -32602, message => $e }) if defined $e;
 
 	my $path = $args->{path};
@@ -6081,10 +6087,10 @@ sub call_tool_direct {
 	}
 	my $cat_mode;
 	if ($name eq 'jawnos_cat') {
-		$cat_mode = exists $args->{mode} && defined $args->{mode} ? $args->{mode} : 'append';
-		return (undef, { code => -32602, message => 'mode must be "write" or "append"' })
-			unless is_str($cat_mode) && ($cat_mode eq 'write' || $cat_mode eq 'append');
-		if (!defined $lang) {
+		$cat_mode = exists $args->{mode} && defined $args->{mode} ? $args->{mode} : (exists $args->{content} ? 'append' : 'read');
+		return (undef, { code => -32602, message => 'mode must be "read", "write" or "append"' })
+			unless is_str($cat_mode) && ($cat_mode eq 'read' || $cat_mode eq 'write' || $cat_mode eq 'append');
+		if (!defined $lang && $cat_mode ne 'read') {
 			$lang = 'python' if $path =~ /\.py$/i;
 			$lang = 'perl' if $path =~ /\.pl$/i;
 			$lang = 'sh' if $path =~ /\.sh$/i;
@@ -6100,6 +6106,12 @@ sub call_tool_direct {
 	push @cmd, '--lang', $lang if defined $lang;
 
 	if ($name eq 'jawnos_cat') {
+		if ($cat_mode eq 'read') {
+			my $re = check_keys($args, qw(path mode offset limit max_bytes scope));
+			return (undef, { code => -32602, message => $re }) if defined $re;
+			my %rargs = map { $_ => $args->{$_} } grep { exists $args->{$_} } qw(path offset limit max_bytes scope);
+			return call_read_tool(\%rargs);
+		}
 		my $ce = check_keys($args, qw(path content mode lang test dry_run expect_sha256 no_warn scope));
 		return (undef, { code => -32602, message => $ce }) if defined $ce;
 		my $content = $args->{content};

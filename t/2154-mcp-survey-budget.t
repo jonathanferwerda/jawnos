@@ -70,7 +70,11 @@ is($CT2->{minutes_total_hard}, 26, 'a total minute cap at or below hard is pushe
 
 is(subs::mcp_survey_tool_kind('jawnos_write', {}), 'progress', 'a write keeps the legacy progress label so old scripts understand it');
 is(subs::mcp_survey_tool_kind('jawnos_patch', {}), 'progress', 'a patch keeps it too');
-is(subs::mcp_survey_tool_kind('jawnos_cat', {}), 'progress', 'jawnos_cat gets the same progress label as write and patch');
+is(subs::mcp_survey_tool_kind('jawnos_cat', { mode => 'write' }), 'progress', 'jawnos_cat write mode gets the progress label like write and patch');
+is(subs::mcp_survey_tool_kind('jawnos_cat', { mode => 'append' }), 'progress', 'jawnos_cat append mode is progress too');
+is(subs::mcp_survey_tool_kind('jawnos_cat', { content => 'x' }), 'progress', 'jawnos_cat with content defaults to append progress');
+is(subs::mcp_survey_tool_kind('jawnos_cat', { mode => 'read' }), 'read', 'jawnos_cat read mode is a survey read, never progress');
+is(subs::mcp_survey_tool_kind('jawnos_cat', {}), 'read', 'jawnos_cat with no content or mode defaults to read mode');
 is(subs::mcp_survey_tool_kind('jawnos_claim', { action => 'claim' }), 'none', 'a claim is neutral bookkeeping, not a reset');
 is(subs::mcp_survey_tool_kind('jawnos_claim', { action => 'message' }), 'none', 'a claim message is neutral too');
 is(subs::mcp_survey_tool_kind('spawn_agent', { scope => 'write' }), 'read', 'a write-scope subagent is a survey turn, not a reset');
@@ -675,6 +679,16 @@ ok($w5json && $w5json->{ok}, 'the cat append succeeds') or diag('text: ' . text(
 ok($w5json && $w5json->{files}[0]{new} && $w5json->{files}[0]{changed}, 'and reports a new changed file');
 like(text($w5m->[7]), qr/Survey: 4 turns and \d+ min left before a write is required/,
 	'a changed jawnos_cat write/append resets the budget for the next read');
+
+my $W6 = 'writescope00006';
+my ($w6c, $w6m, $w6e) = run_mcp_steps($wrepo, {}, $five_reads->($W6),
+	call(7, 'jawnos_cat', { path => "$wrepo/.worktrees/task/lib/Cat.txt", mode => 'read', scope => $W6 }),
+	$wread->(8, $W6, 6));
+is($w6c, 0, 'cat read session exits 0') or diag("stderr: $w6e");
+like(text($w6m->[6]), qr/^refused: survey budget spent/,
+	'jawnos_cat read mode is a survey read: it is refused when the budget is spent and never resets it');
+like(text($w6m->[7]), qr/^refused: survey budget spent/,
+	'and the next read stays refused too');
 
 # A no-op, a dry-run and a refused write do not reset it either.
 my ($w3c, $w3m, $w3e) = run_mcp_steps($wrepo, {}, $five_reads->($W3),

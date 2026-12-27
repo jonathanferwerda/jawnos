@@ -2902,6 +2902,9 @@ sub coding_prompt {
 		# task. A tool that is not offered is never named here.
 		next unless &subs::coding_tool_offered($t->{'name'}, $access, $phase);
 		my $ex = $t->{'example'} || ('{"action":"' . $t->{'name'} . '"}');
+		if (($t->{'name'} // '') eq 'cat' && !$write) {
+			$ex = '{"action":"cat","path":"lib/JawnOS/Domain/Coding.pm","mode":"read"}';
+		}
 		my $gap = ' ' x (length($ex) < 62 ? (62 - length($ex)) : 2);
 		$lines .= '  ' . $ex . $gap . $t->{'desc'} . "\n";
 	}
@@ -2976,7 +2979,7 @@ TXT
 	my @diag_batch = grep { $offer->{$_} } qw(screen webui sql web_search web_fetch);
 	$rules .= "- Batch by default: gather every independent read the next step needs into\n"
 		. "  one turn - reply {\"actions\":[{...},{...}]} with up to 6 read-only actions\n"
-		. "  (list, read, grep, git, tests_for, locate, help"
+		. "  (list, read, cat, grep, git, tests_for, locate, help"
 		. (@diag_batch ? ', ' . join(', ', @diag_batch) : '')
 		. ($sem_on ? ",\n  semantic when the index is enabled" : '') . ") and the answers come back together,\n"
 		. "  labelled [1/N], [2/N]. For example\n"
@@ -2995,6 +2998,10 @@ TXT
   "patches":[{"old":"...","new":"..."}] (each hunk may name its own path;
   max 20 hunks): they are matched in memory, written and verified once, and
   restored whole if any hunk or check fails.
+- Use cat to append (mode append) or write a file in a programming language:
+  lang python, perl, sh or bash adds the shebang to a new/empty/replaced file
+  and syntax-checks the result. cat mode read is a look and does not reset the
+  survey budget; cat write/append is write progress.
 - Use agent for a self-contained investigation or a scoped edit. When a task
   spans files or layers you will not yourself edit, delegate the reading:
   subagents investigate in parallel on their own turns and hand back one
@@ -3027,6 +3034,7 @@ TXT
   After a few, the instruction beside the turn says to stop surveying; when it
   says the budget is spent, a read-only reply (including a terminal survey) is
   refused. Write or patch with what you have, then read again to check the change.
+  cat mode read is a look and does not reset the budget; cat write/append does.
 - The finishing routine is: bump, then commit with a short message. A
   conversation runs in its own worktree, so after the commit ship with
   `perl scripts/land_enqueue.pl --trunk working --wait` through run; push and

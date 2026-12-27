@@ -82,11 +82,33 @@ ok(!&subs::coding_action_read_only({ action => 'agent', scope => 'write' }),
 	'a write-scope subagent is not');
 ok(!&subs::coding_action_read_only({ action => 'patch' }), 'a patch is not a look');
 ok(!&subs::coding_action_read_only({ action => 'run' }), 'a check is not a read to refuse');
+ok(&subs::coding_action_read_only({ action => 'cat' }), 'cat defaults to read mode and is a look');
+ok(&subs::coding_action_read_only({ action => 'cat', mode => 'read' }), 'cat read mode is a look');
+ok(!&subs::coding_action_read_only({ action => 'cat', mode => 'write' }), 'cat write mode is not a look');
+ok(!&subs::coding_action_read_only({ action => 'cat', mode => 'append' }), 'cat append mode is not a look');
 
 ok(&subs::coding_action_progress({ action => 'patch' }), 'a patch resets the budget');
 ok(&subs::coding_action_progress({ action => 'write' }), 'a write resets it');
 ok(&subs::coding_action_progress({ action => 'bump' }), 'a bump resets it');
 ok(&subs::coding_action_progress({ action => 'commit' }), 'a commit resets it');
+ok(!&subs::coding_action_progress({ action => 'cat', path => 'lib/Real.pm' }),
+	'cat in default read mode on a tracked path NEVER counts as progress');
+ok(!&subs::coding_action_progress({ action => 'cat', path => 'lib/Real.pm', mode => 'read' }),
+	'explicit cat read mode on a tracked path does not count as progress either');
+ok(&subs::coding_action_progress({ action => 'cat', path => 'lib/Real.pm', mode => 'append' }),
+	'cat append to a tracked path resets the budget');
+ok(&subs::coding_action_progress({ action => 'cat', path => 'lib/New.pm', mode => 'write' },
+	'wrote 5 bytes to lib/New.pm'),
+	'cat write of a new file resets it');
+ok(!&subs::coding_action_progress({ action => 'cat', path => '.shots/AGENT-CHECKPOINT.md', mode => 'append' }),
+	'cat append to the .shots checkpoint does not reset the budget');
+ok(!&subs::coding_action_progress({ action => 'cat', path => 'lib/Real.pm', mode => 'append' },
+	'no change to lib/Real.pm'),
+	'a no-op cat append does not reset it');
+ok(!&subs::coding_action_progress({ actions => [
+		{ action => 'cat', path => 'lib/Real.pm', mode => 'read' },
+		{ action => 'read', path => 'lib/Real.pm' },
+	] }), 'a batch of cat read and read is not progress');
 ok(!&subs::coding_action_progress({ action => 'agent', scope => 'write' }),
 	'a write-scope subagent is delegation and does not reset it');
 ok(!&subs::coding_action_progress({ action => 'read' }), 'a read does not');
@@ -216,6 +238,10 @@ is(survey_call('coding_terminal_read_only', ''), 0, 'an empty command is not a r
 # --- how a turn moves the survey streak --------------------------------------
 is(survey_call('coding_survey_streak', 3, { action => 'patch' }, 0), 0,
 	'a patch resets the streak to zero');
+is(survey_call('coding_survey_streak', 3, { action => 'cat', path => 'lib/Real.pm', mode => 'read' }, 0), 4,
+	'cat read mode advances the survey streak as a look');
+is(survey_call('coding_survey_streak', 3, { action => 'cat', path => 'lib/Real.pm', mode => 'append' }, 0), 0,
+	'cat append mode resets the streak as progress');
 is(survey_call('coding_survey_streak', 3, { action => 'read' }, 1), 3,
 	'a refused read leaves the streak unchanged');
 is(survey_call('coding_survey_streak', 3, { action => 'read' }, 0), 4,
@@ -348,7 +374,7 @@ like($part29, qr/semantic goes alone in its own turn/,
 like($part29, qr/locate with body:true rather than grep/,
 	'and to locate a named symbol with its body rather than grep it');
 like($part29, qr/grep is for literals/, 'with grep kept for literals');
-like($part29, qr/batch only the read\/check verbs plus write\/patch\/test\/run\/terminal/,
+like($part29, qr/batch only the read\/check verbs plus write\/patch\/cat\/test\/run\/terminal/,
 	'and names the verbs that may batch');
 
 done_testing();
