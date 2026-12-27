@@ -487,9 +487,11 @@ that is counted, repeat-tracked and refused like any other read and never counts
 as progress; a script and library from different versions therefore
 cannot deadlock on an unknown kind. A lifetime ceiling (four times the hard
 limits by default: 120 turns or 100 min read across writes for one scope)
-refuses reads even after a write and is not refilled by a new owner message, so
-alternating a trivial tracked write with reads cannot survey without bound;
-that refusal says to finish or start a fresh thread. The
+refuses reads even after a write, so alternating a trivial tracked write with
+reads cannot survey without bound; an explicit new owner message extends it by
+one hard window, up to four top-ups per thread (`JAWNOS_MCP_SURVEY_OWNER_TOPUPS`
+overrides the count), after which the refusal says to finish or start a fresh
+thread. The
 refusal is a plain tool result (not a protocol error) and is instant, so looping
 stops paying. A thread declared `intent: "research"` on `jawnos_privacy_scope`
 is told `Survey (research): N turns and M min surveyed; no write is required`
@@ -503,7 +505,7 @@ answer says the call carried no scope and asks for `jawnos_privacy_scope`.
 
 An interactive owner turn or a single long build, publish or run also reopens the cycle window: when at least the owner-turn idle gap (default 600 s) has elapsed since the previous tool call, `McpSurvey::mcp_survey_owner_turn_reset` folds the cycle's elapsed minutes into spent and clears the per-cycle turns and clock before the hard-refusal gate, so an owner go/continue message after a blocked or long-op thread is not kept locked. This is a time and idle boundary, not a write-progress reset: the lifetime total turns and spent minutes carry over (the overall runaway ceiling still holds), research and fresh/post-progress cycles are untouched, and a tight automated loop never idles this long, so scratch, claim or spawn activity cannot invoke it.
 
-An explicit owner message reopens the cycle immediately, without waiting for the idle gap. When the owner sends a new message (a go-ahead or continue, or a new request while the cycle is open), the agent relays that owner turn by calling `jawnos_privacy_scope` with the same `id` (scope id) and `owner_continue: true`; `McpSurvey::mcp_survey_owner_grant` clears the per-cycle turns and clock at once. The passive idle reset needs 600 s of silence, which a prompt owner reply after a block does not wait out, so without this relay a quick continue stayed refused. It is a cycle-only top-up, like the passive idle boundary: `mcp_survey_owner_grant` folds the cycle's elapsed minutes into spent, clears the per-cycle turns and clock, and keeps the cumulative total turns and spent minutes, so the overall thread ceiling (four times the hard limits) still bounds a long conversation; once it is spent the owner starts a fresh thread (a new scope) instead of the thread granting an endless lifetime. The unattended-runaway backstop still holds within a single unsupervised run (a changed write and the 600 s idle reset keep lifetime totals; a new owner message only tops up the cycle). Research and fresh/post-progress cycles are unchanged, and the grant is an explicit, logged owner-turn signal rather than a scratch, claim or spawn self-reset; the cycle refusal names the relay, and the lifetime refusal tells the thread to start a fresh one.
+An explicit owner message reopens the cycle immediately, without waiting for the idle gap. When the owner sends a new message (a go-ahead or continue, or a new request while the cycle is open), the agent relays that owner turn by calling `jawnos_privacy_scope` with the same `id` (scope id) and `owner_continue: true`; `McpSurvey::mcp_survey_owner_grant` clears the per-cycle turns and clock at once. The passive idle reset needs 600 s of silence, which a prompt owner reply after a block does not wait out, so without this relay a quick continue stayed refused. It is a bounded top-up: `mcp_survey_owner_grant` folds the cycle's elapsed minutes into spent, clears the per-cycle turns and clock, keeps the cumulative total turns and spent minutes, and adds one hard window (Turns per run / Minutes per run) to the overall allowance - up to four top-ups per thread (`owner_topups_max`, `JAWNOS_MCP_SURVEY_OWNER_TOPUPS`). A long conversation therefore continues across messages without an endless lifetime; once the base cap and every top-up are spent, the owner starts a fresh thread (a new scope). The unattended-runaway backstop still holds within a single unsupervised run (a changed write and the 600 s idle reset keep lifetime totals; a new owner message tops up the cycle and extends the overall cap once per top-up). Research and fresh/post-progress cycles are unchanged, and the grant is an explicit, logged owner-turn signal rather than a scratch, claim or spawn self-reset; the cycle refusal names the relay, and the lifetime refusal names the extension while top-ups remain and the fresh thread when they are used.
 
 A read the scope already answered twice is refused too, whatever the budget:
 `refused: this is the same request this thread already answered N times (tool);
@@ -522,8 +524,10 @@ values, the soft warning is 40 percent of each (24 turns and 12 minutes by
 default), and the lifetime ceiling across writes is four times the hard limits
 (240 turns and 120 minutes by default, `turns_total_hard`/`minutes_total_hard`,
 always kept above the hard limits). A new owner message tops the read cycle
-up to the hard limits but never refills the lifetime ceiling; once the thread
-cap is spent, a fresh thread (a new scope) gets a new budget. The scope answer names the lifetime cap as
+up to the hard limits and extends the overall cap by one hard window, up to
+four top-ups per thread (`JAWNOS_MCP_SURVEY_OWNER_TOPUPS` overrides the count);
+after those the thread is spent and a fresh thread (a new scope) gets a new
+base budget. The scope answer names the lifetime cap as
 `thread cap: N turns / M min across writes`. The server reads the two settings
 from the live database through DBI (this machine's row, then `all`, then any
 row), cached for 15 seconds, so a save applies without a restart;

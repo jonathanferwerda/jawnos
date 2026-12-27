@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7546 - mcp survey: a new owner message extends the overall budget by one bounded top-up
 - v0.1.7545 - relay queue: retire stale movements and hold a peer that answers 404
 - v0.1.7544 - coding: running lines added/removed tally beside the run number
 - v0.1.7543 - IDE Claims Progress: delete and vote buttons feedback

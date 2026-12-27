@@ -41,9 +41,13 @@ our $mcp_survey_turn_gap = 5;
 # the multiple.
 our $mcp_survey_total_turns_mult = 4;
 our $mcp_survey_total_minutes_mult = 4;
-# Seconds of idle between two read/run calls that marks a new interactive
+# Seconds of idle between two read/run calls that open a new interactive
 # owner-turn / long-build phase; see mcp_survey_owner_turn_reset.
 our $mcp_survey_owner_turn_gap = 600;
+# Owner top-ups: an explicit owner message (owner_continue) extends the overall
+# lifetime cap by one hard window per message, up to this many top-ups per
+# thread. The env override is JAWNOS_MCP_SURVEY_OWNER_TOPUPS.
+our $mcp_survey_owner_topups = 4;
 
 sub mcp_survey_num {
 	my ($v, $default, $min, $max) = @_;
@@ -58,11 +62,12 @@ sub mcp_survey_num {
 # Coding agent's Turns per run and Minutes per run rows (mcp_survey_agent_limits)
 # and its environment variables override each key for tests or a machine:
 # JAWNOS_MCP_SURVEY_TURNS_SOFT/_HARD/_TOTAL and
-# JAWNOS_MCP_SURVEY_MINUTES_SOFT/_HARD/_TOTAL. The lifetime ceiling is the total
-# rows, defaulting to four times the hard limits and always above them. A
-# missing or bad value uses the house default; the low and high ends are clamped
-# so a typo cannot make every read refused at once or let a thread survey
-# without bound. Hard is always above soft.
+# JAWNOS_MCP_SURVEY_MINUTES_SOFT/_HARD/_TOTAL, plus
+# JAWNOS_MCP_SURVEY_OWNER_TOPUPS for the per-thread owner top-up count. The
+# lifetime ceiling is the total rows, defaulting to four times the hard limits
+# and always above them. A missing or bad value uses the house default; the low
+# and high ends are clamped so a typo cannot make every read refused at once or
+# let a thread survey without bound. Hard is always above soft.
 # The MCP survey budget follows the Coding agent's own per-run settings:
 # Turns per run (mail/coding_turns, default 60, 8..300) is the hard turn
 # limit and Minutes per run (mail/coding_run_minutes, default 30, 1..240) is
@@ -108,6 +113,9 @@ sub mcp_survey_limits {
 		defined $raw->{'minutes_total'} ? $raw->{'minutes_total'} : $raw->{'minutes_total_hard'},
 		$mh * $mcp_survey_total_minutes_mult, 2, 1200);
 	$mt = $mh + 1 if $mt <= $mh;
+	my $ot = &mcp_survey_num(
+		defined $raw->{'owner_topups'} ? $raw->{'owner_topups'} : $raw->{'owner_topups_max'},
+		$mcp_survey_owner_topups, 0, 20);
 	return {
 		turns_soft => $ts,
 		turns_hard => $th,
@@ -115,6 +123,7 @@ sub mcp_survey_limits {
 		minutes_hard => $mh,
 		turns_total_hard => $tt,
 		minutes_total_hard => $mt,
+		owner_topups_max => $ot,
 	};
 }
 
@@ -217,21 +226,22 @@ sub mcp_survey_step {
 	my $last = ref $state eq 'HASH' ? &mcp_survey_num($state->{'last'}, 0, 0, undef) : 0;
 	my $total = ref $state eq 'HASH' ? &mcp_survey_num($state->{'total'}, 0, 0, undef) : 0;
 	my $spent = ref $state eq 'HASH' ? &mcp_survey_num($state->{'spent'}, 0, 0, undef) : 0;
+	my $topups = ref $state eq 'HASH' ? &mcp_survey_num($state->{'topups'}, 0, 0, undef) : 0;
 	$now = &mcp_survey_num($now, 0, 0, undef);
 	$gap = &mcp_survey_num($gap, $mcp_survey_turn_gap, 0, undef);
 	if (defined $action && $action eq 'progress') {
 		$spent += ($now - $started) / 60 if $started > 0 && $now > $started;
-		return { turns => 0, started => 0, last => 0, intent => 'build', total => $total, spent => $spent };
+		return { turns => 0, started => 0, last => 0, intent => 'build', total => $total, spent => $spent, topups => $topups };
 	}
-	return { turns => $turns, started => $started, last => $last, intent => $intent, total => $total, spent => $spent }
+	return { turns => $turns, started => $started, last => $last, intent => $intent, total => $total, spent => $spent, topups => $topups }
 		unless defined $action && $action eq 'read';
 	if ($started <= 0 || $turns <= 0) {
-		return { turns => 1, started => $now, last => $now, intent => $intent, total => $total + 1, spent => $spent };
+		return { turns => 1, started => $now, last => $now, intent => $intent, total => $total + 1, spent => $spent, topups => $topups };
 	}
 	if ($now - $last > $gap) {
-		return { turns => $turns + 1, started => $started, last => $now, intent => $intent, total => $total + 1, spent => $spent };
+		return { turns => $turns + 1, started => $started, last => $now, intent => $intent, total => $total + 1, spent => $spent, topups => $topups };
 	}
-	return { turns => $turns, started => $started, last => $now, intent => $intent, total => $total, spent => $spent };
+	return { turns => $turns, started => $started, last => $now, intent => $intent, total => $total, spent => $spent, topups => $topups };
 }
 
 # A new interactive phase after a large gap since the previous tool call: the
@@ -256,47 +266,55 @@ sub mcp_survey_owner_turn_reset {
 	my $last    = &mcp_survey_num($state->{'last'}, 0, 0, undef);
 	my $total   = &mcp_survey_num($state->{'total'}, 0, 0, undef);
 	my $spent   = &mcp_survey_num($state->{'spent'}, 0, 0, undef);
+	my $topups  = &mcp_survey_num($state->{'topups'}, 0, 0, undef);
 	$now = &mcp_survey_num($now, 0, 0, undef);
 	return $state unless $started > 0 && $turns > 0 && $last > 0;
 	return $state unless $now > $last && ($now - $last) >= $mcp_survey_owner_turn_gap;
 	# Fold the cycle's elapsed minutes into the lifetime spent total so an idle
 	# rescue cannot erase used minutes from the overall minute ceiling.
 	$spent += ($now - $started) / 60 if $started > 0 && $now > $started;
-	return { turns => 0, started => 0, last => 0, intent => 'build', total => $total, spent => $spent };
+	return { turns => 0, started => 0, last => 0, intent => 'build', total => $total, spent => $spent, topups => $topups };
 }
 
 # An explicit owner turn: the person sent a new message (a new request or
 # "go ahead/continue") and the thread relays it on the scope tool
-# (owner_continue). It tops up the read cycle immediately, without waiting for
-# the idle gap, so a prompt reply after a budget stop reopens the configured
-# 30-turn / 30-minute cycle. It is a cycle-only top-up: the cycle's elapsed
-# minutes fold into spent and the cumulative lifetime total turns and spent
-# minutes carry over, so the overall thread ceiling (four times the hard
-# limits) still bounds a long conversation; once it is spent the owner starts
-# a fresh thread (a new scope) instead of the thread granting an endless
-# lifetime. The unattended-runaway backstop still holds within one unsupervised
-# run (progress writes keep lifetime totals; the passive idle reset is
-# cycle-only), research and fresh/post-progress states are no-ops, and it is an
-# explicit logged owner-turn signal, never a scratch/claim/spawn self-reset.
-# Returns the same $state ref when nothing changes so the server can detect
-# "unchanged".
+# (owner_continue). It tops up the read cycle immediately without waiting for
+# the idle gap, and extends the overall thread budget by one hard window
+# (Turns per run / Minutes per run) - up to owner_topups_max top-ups per
+# thread - so a long conversation keeps going across messages without an
+# endless lifetime. The cycle's elapsed minutes fold into spent and the
+# cumulative lifetime total turns and spent minutes carry; once the base cap
+# and every owner top-up are spent, the owner starts a fresh thread (a new
+# scope). The unattended-runaway backstop still holds within one unsupervised
+# run (progress writes and the passive idle reset keep lifetime totals), and it
+# is an explicit logged owner-turn signal, never a scratch/claim/spawn
+# self-reset. Research and a fully fresh state are no-ops. Returns the same
+# $state ref when nothing changes so the server can detect "unchanged".
 sub mcp_survey_owner_grant {
-	my ($state, $now) = @_;
+	my ($state, $now, $limits) = @_;
 	return $state unless ref $state eq 'HASH';
 	my $intent = &mcp_survey_intent($state);
 	return $state if $intent eq 'research';
+	my $l = &mcp_survey_limits($limits);
+	my $max_topups = $l->{'owner_topups_max'} // $mcp_survey_owner_topups;
 	my $started = &mcp_survey_num($state->{'started'}, 0, 0, undef);
 	my $turns   = &mcp_survey_num($state->{'turns'}, 0, 0, undef);
 	my $last    = &mcp_survey_num($state->{'last'}, 0, 0, undef);
 	my $total   = &mcp_survey_num($state->{'total'}, 0, 0, undef);
 	my $spent   = &mcp_survey_num($state->{'spent'}, 0, 0, undef);
+	my $topups  = &mcp_survey_num($state->{'topups'}, 0, 0, undef);
 	$now = &mcp_survey_num($now, 0, 0, undef);
 	my $active_cycle = ($started > 0 && $turns > 0 && $last > 0);
-	# A fresh or post-progress cycle has nothing to top up; the lifetime ceiling
-	# is not refilled by an owner turn.
-	return $state unless $active_cycle;
-	$spent += ($now - $started) / 60 if $started > 0 && $now > $started;
-	return { turns => 0, started => 0, last => 0, intent => 'build', total => $total, spent => $spent };
+	my $used_any = ($total > 0 || $spent > 0 || $topups > 0);
+	# A fully fresh state has nothing to top up.
+	return $state unless $active_cycle || $used_any;
+	my $new_topups = $topups < $max_topups ? $topups + 1 : $topups;
+	return $state if !$active_cycle && $new_topups == $topups;
+	$spent += ($now - $started) / 60 if $active_cycle && $started > 0 && $now > $started;
+	return {
+		turns => 0, started => 0, last => 0, intent => 'build',
+		total => $total, spent => $spent, topups => $new_topups,
+	};
 }
 
 sub mcp_survey_turns_used {
@@ -323,13 +341,30 @@ sub mcp_survey_total_minutes_used {
 	return $spent + &mcp_survey_minutes_used($state, $now);
 }
 
+# The overall (lifetime) allowance for a thread: the base four-times-hard cap
+# plus one hard window for every owner top-up used, up to owner_topups_max.
+sub mcp_survey_lifetime_allowance {
+	my ($state, $limits) = @_;
+	my $l = &mcp_survey_limits($limits);
+	my $max = $l->{'owner_topups_max'} // $mcp_survey_owner_topups;
+	my $used = ref $state eq 'HASH' ? &mcp_survey_num($state->{'topups'}, 0, 0, undef) : 0;
+	$used = $max if $used > $max;
+	return {
+		turns_hard => $l->{'turns_total_hard'} + $used * $l->{'turns_hard'},
+		minutes_hard => $l->{'minutes_total_hard'} + $used * $l->{'minutes_hard'},
+		topups => $used,
+		topups_max => $max,
+		topups_left => $max - $used,
+	};
+}
+
 # True when the lifetime ceiling is reached: progress cannot clear total/spent,
-# so a write no longer reopens reads past it.
+# so a write no longer reopens reads past it; an owner top-up raises the cap.
 sub mcp_survey_lifetime_spent {
 	my ($state, $limits, $now) = @_;
-	my $l = &mcp_survey_limits($limits);
-	return 1 if &mcp_survey_total_turns_used($state) >= $l->{'turns_total_hard'};
-	return 1 if &mcp_survey_total_minutes_used($state, $now) >= $l->{'minutes_total_hard'};
+	my $a = &mcp_survey_lifetime_allowance($state, $limits);
+	return 1 if &mcp_survey_total_turns_used($state) >= $a->{'turns_hard'};
+	return 1 if &mcp_survey_total_minutes_used($state, $now) >= $a->{'minutes_hard'};
 	return 0;
 }
 
@@ -367,10 +402,14 @@ sub mcp_survey_note {
 	my $v = &mcp_survey_verdict($state, $l, $now);
 	if ($v eq 'hard') {
 		if (&mcp_survey_lifetime_spent($state, $l, $now)) {
+			my $a = &mcp_survey_lifetime_allowance($state, $l);
+			my $tail = $a->{'topups_left'} > 0
+				? "a write no longer reopens reads - write with what you have and finish, or a new owner message can top up the overall budget (" . $a->{'topups_left'} . " left)."
+				: "a write no longer reopens reads and every owner top-up is used - write with what you have and finish, or start a fresh thread.";
 			return "Survey budget spent for this thread: "
 				. &mcp_survey_total_turns_used($state) . " turns and "
 				. sprintf('%.0f', &mcp_survey_total_minutes_used($state, $now))
-				. " min across writes; a write no longer reopens reads - write with what you have and finish, or start a fresh thread.";
+				. " min across writes (cap " . $a->{'turns_hard'} . " turns / " . $a->{'minutes_hard'} . " min); " . $tail;
 		}
 		return "Survey budget spent: $turns turns and " . sprintf('%.0f', $min)
 			. " min without a write; read-only and run tools are closed until you write a changed tracked or new file (a checkpoint or scratch write does not count).";
@@ -390,17 +429,25 @@ sub mcp_survey_refusal {
 	my ($state, $limits, $now) = @_;
 	return '' unless &mcp_survey_verdict($state, $limits, $now) eq 'hard';
 	if (&mcp_survey_lifetime_spent($state, $limits, $now)) {
-		return 'refused: this thread has spent its overall survey budget ('
+		my $a = &mcp_survey_lifetime_allowance($state, $limits);
+		my $l = &mcp_survey_limits($limits);
+		my $head = 'refused: this thread has spent its overall survey budget ('
 			. &mcp_survey_total_turns_used($state) . ' turns and '
 			. sprintf('%.0f', &mcp_survey_total_minutes_used($state, $now))
-			. ' min across writes). A write or a new owner message no longer reopens reads on the spent thread budget; write with what you have and finish, or start a fresh thread.';
+			. ' min across writes; cap ' . $a->{'turns_hard'} . ' turns / ' . $a->{'minutes_hard'} . ' min).';
+		if ($a->{'topups_left'} > 0) {
+			return $head . ' A new owner message extends the overall budget by one window ('
+				. $l->{'turns_hard'} . ' turns / ' . $l->{'minutes_hard'} . ' min; '
+				. $a->{'topups_left'} . ' top-ups left): if the owner just sent one, call jawnos_privacy_scope with your scope id and owner_continue true to record the owner turn and extend the budget, then retry; otherwise write with what you have and finish, or start a fresh thread.';
+		}
+		return $head . ' Every owner top-up is used, so a new message no longer extends it: write with what you have and finish, or start a fresh thread.';
 	}
 	my $turns = &mcp_survey_turns_used($state);
 	my $min = &mcp_survey_minutes_used($state, $now);
 	return 'refused: survey budget spent (' . $turns . ' turns and ' . sprintf('%.0f', $min)
 		. ' min without a write). Read-only and run tools are closed until you write a changed'
 		. ' tracked or new file (a checkpoint or gitignored scratch write does not count); write with'
-		. ' what you have, or say what is still missing. If the owner just sent a new message telling you to go ahead or continue, call jawnos_privacy_scope with your scope id and owner_continue true to record the owner turn and reopen the read cycle (the overall thread budget still applies), then retry. If this thread is research only (no'
+		. ' what you have, or say what is still missing. If the owner just sent a new message telling you to go ahead or continue, call jawnos_privacy_scope with your scope id and owner_continue true to record the owner turn, reopen the read cycle and extend the overall budget by one window while top-ups remain, then retry. If this thread is research only (no'
 		. ' build was asked for), call jawnos_privacy_scope with intent "research" to keep reading.';
 }
 

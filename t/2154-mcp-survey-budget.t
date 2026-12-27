@@ -34,6 +34,7 @@ is($L->{minutes_soft}, 10, 'default soft minute budget is 10');
 is($L->{minutes_hard}, 25, 'default hard minute budget is 25');
 is($L->{turns_total_hard}, 120, 'default lifetime turn cap is four times hard (120)');
 is($L->{minutes_total_hard}, 100, 'default lifetime minute cap is four times hard (100)');
+is($L->{owner_topups_max}, 4, 'owner top-ups default to four per thread');
 
 my $A = subs::mcp_survey_agent_limits(60, 30);
 is($A->{turns_hard}, 60, 'the shared Turns per run setting is the hard turn budget');
@@ -67,6 +68,9 @@ is(subs::mcp_survey_limits($CT)->{turns_total_hard}, 9, 'limits on an already-co
 my $CT2 = subs::mcp_survey_limits({ turns_soft => 2, turns_hard => 5, turns_total => 3, minutes_soft => 1, minutes_hard => 25, minutes_total => 5 });
 is($CT2->{turns_total_hard}, 6, 'a total turn cap at or below hard is pushed above it');
 is($CT2->{minutes_total_hard}, 26, 'a total minute cap at or below hard is pushed above it');
+is(subs::mcp_survey_limits({ owner_topups => 2 })->{owner_topups_max}, 2, 'an owner top-up count is read from the raw row');
+is(subs::mcp_survey_limits({ owner_topups_max => 99 })->{owner_topups_max}, 20, 'owner top-ups are clamped at 20');
+is(subs::mcp_survey_limits({ owner_topups => 0 })->{owner_topups_max}, 0, 'zero disables owner top-ups');
 
 is(subs::mcp_survey_tool_kind('jawnos_write', {}), 'progress', 'a write keeps the legacy progress label so old scripts understand it');
 is(subs::mcp_survey_tool_kind('jawnos_patch', {}), 'progress', 'a patch keeps it too');
@@ -203,13 +207,13 @@ like(subs::mcp_survey_refusal({ turns => 5, started => 100, last => 100, intent 
 	like(subs::mcp_survey_refusal($lt_reset, $lim2, 100 + 99 * 60), qr/overall survey budget/, 'lifetime exhaustion is not rescued by owner idle');
 }
 
-# --- an explicit owner-continue grant reopens the cycle without an idle wait -
+# --- an explicit owner-continue grant reopens the cycle and extends the cap --
 {
 	local $subs::mcp_survey_owner_turn_gap = 600;
 	my $lim = { turns_soft => 3, turns_hard => 5, minutes_soft => 10, minutes_hard => 25 };
 	my $busy = { turns => 5, started => 100, last => 100, intent => 'build', total => 9, spent => 0 };
 	is(subs::mcp_survey_owner_turn_reset($busy, 120), $busy, 'precondition: a quick gap is not an idle reset');
-	my $grant = subs::mcp_survey_owner_grant($busy, 120);
+	my $grant = subs::mcp_survey_owner_grant($busy, 120, $lim);
 	is(ref $grant, 'HASH', 'owner grant returns a state');
 	isnt($grant, $busy, 'owner grant returns a fresh state ref');
 	is($grant->{turns}, 0, 'owner grant clears cycle turns');
@@ -218,31 +222,60 @@ like(subs::mcp_survey_refusal({ turns => 5, started => 100, last => 100, intent 
 	is($grant->{total}, 9, 'owner grant keeps the lifetime turn total');
 	cmp_ok($grant->{spent}, '>', 0, 'owner grant folds the cycle minutes into lifetime spent');
 	cmp_ok(abs($grant->{spent} - 20 / 60), '<', 0.000001, 'the folded minutes are the cycle elapsed time');
+	is($grant->{topups}, 1, 'owner grant records one overall top-up');
 	is($grant->{intent}, 'build', 'owner grant stays a build thread');
 	is(subs::mcp_survey_refusal($grant, $lim, 120), '', 'the granted cycle no longer refuses reads');
+	my $ga = subs::mcp_survey_lifetime_allowance($grant, $lim);
+	is($ga->{turns_hard}, 25, 'one hard window is added to the overall turn allowance');
+	is($ga->{minutes_hard}, 125, 'and one hard window to the overall minute allowance');
+	is($ga->{topups_left}, 3, 'four top-ups per thread remain three');
 	my $res = { turns => 9, started => 100, last => 100, intent => 'research', total => 9, spent => 0 };
-	is(subs::mcp_survey_owner_grant($res, 120), $res, 'research threads are unchanged by owner grant');
+	is(subs::mcp_survey_owner_grant($res, 120, $lim), $res, 'research threads are unchanged by owner grant');
 	my $zero = { turns => 0, started => 0, last => 0, intent => 'build', total => 0, spent => 0 };
-	is(subs::mcp_survey_owner_grant($zero, 120), $zero, 'a fully fresh state with no lifetime use is unchanged by owner grant');
+	is(subs::mcp_survey_owner_grant($zero, 120, $lim), $zero, 'a fully fresh state with no lifetime use is unchanged by owner grant');
 	my $midlife = { turns => 0, started => 0, last => 0, intent => 'build', total => 9, spent => 3 };
-	is(subs::mcp_survey_owner_grant($midlife, 120), $midlife, 'a post-progress window with no active cycle is unchanged by owner grant');
+	my $mg = subs::mcp_survey_owner_grant($midlife, 120, $lim);
+	isnt($mg, $midlife, 'an owner request extends a post-progress mid-life window');
+	is($mg->{turns}, 0, 'mid-life grant keeps the fresh cycle');
+	is($mg->{total}, 9, 'mid-life grant keeps the lifetime turn total');
+	is($mg->{spent}, 3, 'mid-life grant keeps the lifetime spent');
+	is($mg->{topups}, 1, 'mid-life grant records one top-up');
+	my $at_cap = { turns => 0, started => 0, last => 0, intent => 'build', total => 22, spent => 0, topups => 0 };
+	like(subs::mcp_survey_refusal($at_cap, $lim, 200), qr/overall survey budget/, 'precondition: the base overall turn cap refuses');
+	like(subs::mcp_survey_refusal($at_cap, $lim, 200), qr/extends the overall budget by one window/, 'the lifetime refusal names the owner top-up');
+	like(subs::mcp_survey_refusal($at_cap, $lim, 200), qr/owner_continue/, 'and tells the agent to relay the new owner message');
+	my $extended = subs::mcp_survey_owner_grant($at_cap, 200, $lim);
+	is($extended->{topups}, 1, 'the owner grant records the top-up');
+	is(subs::mcp_survey_refusal($extended, $lim, 200), '', 'and one window reopens the overall budget');
+	is(subs::mcp_survey_verdict($extended, $lim, 200), 'ok', 'the extended thread reads again');
+	my $maxed = { turns => 0, started => 0, last => 0, intent => 'build', total => 41, spent => 0, topups => 4 };
+	is(subs::mcp_survey_owner_grant($maxed, 200, $lim), $maxed, 'a thread with every top-up used is unchanged by another owner request');
+	is(subs::mcp_survey_lifetime_allowance($maxed, $lim)->{turns_hard}, 40, 'the overall turn allowance caps at the base plus four windows');
+	like(subs::mcp_survey_refusal($maxed, $lim, 200), qr/overall survey budget/, 'the exhausted thread stays refused');
+	like(subs::mcp_survey_refusal($maxed, $lim, 200), qr/Every owner top-up is used/, 'and says the top-ups are used');
+	like(subs::mcp_survey_refusal($maxed, $lim, 200), qr/start a fresh thread/, 'so the thread starts fresh');
+	unlike(subs::mcp_survey_refusal($maxed, $lim, 200), qr/owner_continue/, 'and no longer promises an owner_continue extension');
+	my $lim2 = { turns_soft => 3, turns_hard => 5, minutes_soft => 10, minutes_hard => 25, owner_topups => 0 };
+	is(subs::mcp_survey_owner_grant($at_cap, 200, $lim2), $at_cap, 'with top-ups off an owner request leaves a post-progress spent state unchanged');
 	my $life = { turns => 5, started => 100, last => 100, intent => 'build', total => 999, spent => 999 };
-	my $lg = subs::mcp_survey_owner_grant($life, 120);
+	my $lg = subs::mcp_survey_owner_grant($life, 120, $lim);
 	isnt($lg, $life, 'owner grant returns a fresh state for a lifetime-capped thread');
 	is($lg->{turns}, 0, 'lifetime grant clears the cycle');
 	is($lg->{total}, 999, 'owner grant keeps the lifetime turn total');
 	cmp_ok($lg->{spent}, '>=', 999, 'owner grant keeps the lifetime spent');
-	like(subs::mcp_survey_refusal($lg, $lim, 120), qr/overall survey budget/, 'lifetime exhaustion is not rescued by an explicit owner grant');
-	like(subs::mcp_survey_refusal($lg, $lim, 120), qr/start a fresh thread/, 'the lifetime refusal tells the thread to start fresh');
-	my $after_write = { turns => 0, started => 0, last => 0, intent => 'build', total => 999, spent => 999 };
-	is(subs::mcp_survey_owner_grant($after_write, 120), $after_write, 'lifetime-only exhaustion after a progress write is unchanged by owner grant');
-	like(subs::mcp_survey_refusal($after_write, $lim, 120), qr/overall survey budget/, 'the post-write lifetime-capped state still refuses after owner grant');
+	is($lg->{topups}, 1, 'owner grant still counts the top-up on a thread far past the cap');
+	like(subs::mcp_survey_refusal($lg, $lim, 120), qr/overall survey budget/, 'lifetime exhaustion beyond every top-up is not rescued');
+	like(subs::mcp_survey_refusal($lg, $lim, 120), qr/owner_continue/, 'the lifetime refusal names the relay while top-ups remain');
 	like(subs::mcp_survey_refusal({ turns => 5, started => 100, last => 100, intent => 'build' }, $lim, 160),
 		qr/owner_continue/, 'the hard refusal tells a blocked agent how to record the owner continue');
-	like(subs::mcp_survey_refusal({ turns => 0, started => 0, last => 0, intent => 'build', total => 999, spent => 999 }, $lim, 200),
-		qr/start a fresh thread/, 'the lifetime refusal tells the thread to start fresh');
-	unlike(subs::mcp_survey_refusal({ turns => 0, started => 0, last => 0, intent => 'build', total => 999, spent => 999 }, $lim, 200),
-		qr/owner_continue/, 'the lifetime refusal no longer promises an owner_continue refill');
+	my $after_write = { turns => 0, started => 0, last => 0, intent => 'build', total => 22, spent => 0, topups => 0 };
+	my $aw = subs::mcp_survey_owner_grant($after_write, 200, $lim);
+	is($aw->{topups}, 1, 'a post-write spent thread takes the owner top-up too');
+	is(subs::mcp_survey_refusal($aw, $lim, 200), '', 'and reads again after it');
+	my $keep = { turns => 1, started => 100, last => 100, intent => 'build', total => 1, spent => 0, topups => 2 };
+	is(subs::mcp_survey_step($keep, 'read', 200, 5)->{topups}, 2, 'a read keeps the top-up count');
+	is(subs::mcp_survey_step($keep, 'progress', 200, 5)->{topups}, 2, 'a progress write keeps the top-up count');
+	is(subs::mcp_survey_owner_turn_reset({ turns => 5, started => 100, last => 100, topups => 2, total => 9 }, 100 + 20 * 60)->{topups}, 2, 'the idle reset keeps the top-up count');
 }
 
 # --- the repeat-answer breaker ----------------------------------------------
@@ -307,6 +340,8 @@ like($help, qr/soft warning is 40% of each/, 'and names the soft warning ratio')
 like($help, qr/lifetime cap across writes is four times the hard limits/, 'and names the lifetime cap');
 like($help, qr/owner_continue/, 'the Configure help topic names the owner_continue cycle top-up');
 like($help, qr/thread lifetime totals carry/, 'and says the lifetime totals carry across owner turns');
+like($help, qr/extends the overall cap by one hard window/, 'and says an owner message extends the overall cap');
+like($help, qr/four top-ups per thread/, 'and caps the top-ups per thread');
 
 # --- the server end to end ---------------------------------------------------
 my $git = '';
@@ -767,5 +802,22 @@ like(text($w4m->[8]), qr/Survey budget spent for this thread: 7 turns/,
 	'the lifetime turn cap trips across writes');
 like(text($w4m->[9]), qr/^refused: this thread has spent its overall survey budget/,
 	'and reads stay refused even after the write');
+
+# An explicit owner message extends the overall cap by one window across calls.
+my $W7 = 'writescope00007';
+my ($w7c, $w7m, $w7e) = run_mcp_steps($wrepo, { JAWNOS_MCP_SURVEY_TURNS_TOTAL => '7' }, $five_reads->($W7),
+	call(7, 'jawnos_write', { path => "$wrepo/.worktrees/task/lib/Thing.txt", content => 'line one' . chr(10) . 'line two' . chr(10) . 'line three' . chr(10) . 'line four' . chr(10), scope => $W7 }),
+	$wread->(8, $W7, 6),
+	$wread->(9, $W7, 7),
+	$wread->(10, $W7, 9),
+	call(11, 'jawnos_privacy_scope', { id => $W7, owner_continue => JSON::PP::true }),
+	$wread->(12, $W7, 8));
+is($w7c, 0, 'owner top-up session exits 0') or diag("stderr: $w7e");
+like(text($w7m->[8]), qr/Survey budget spent for this thread: 7 turns/, 'the lifetime turn cap trips before the top-up');
+like(text($w7m->[9]), qr/^refused: this thread has spent its overall survey budget/, 'the next read refuses at the spent overall cap');
+like(text($w7m->[10]), qr/overall thread budget allows 12 turns \/ 125 min across writes/, 'the owner message extends the overall cap by one window');
+like(text($w7m->[10]), qr/3 top-ups left/, 'and counts the top-ups left');
+like(text($w7m->[10]), qr/\+5 turns \/ 25 min per new owner message, 3 left/, 'the scope line names the top-up rule');
+like(text($w7m->[11]), qr/Survey: 4 turns and \d+ min left before a write is required/, 'the next read is open again after the top-up');
 
 done_testing();

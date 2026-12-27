@@ -1348,13 +1348,13 @@ sub tool_list {
 		},
 		{
 			name => 'jawnos_privacy_scope',
-			description => 'Set or mint the privacy scope for this agent thread: a unique identifier used only by this thread. Call it once at the start of a thread (omit id to have one minted); when the owner sends a new message (a new request or a go-ahead/continue), call it again with owner_continue true to relay that owner turn and top up the read cycle (the thread\'s overall lifetime budget still applies), pass scope on every jawnos_* call, and include the scope id in any subagent brief so the child inherits the thread\'s sealed placeholder vault. Tokens never resolve across scopes. intent defaults to build (read/run tools are refused once the survey budget is spent until a write, patch, cat or claim); intent research declares a question-only thread that is counted but never refused.',
+			description => 'Set or mint the privacy scope for this agent thread: a unique identifier used only by this thread. Call it once at the start of a thread (omit id to have one minted); when the owner sends a new message (a new request or a go-ahead/continue), call it again with owner_continue true to relay that owner turn and top up the read cycle and the overall thread budget (one window per new message, up to the thread top-up cap), pass scope on every jawnos_* call, and include the scope id in any subagent brief so the child inherits the thread\'s sealed placeholder vault. Tokens never resolve across scopes. intent defaults to build (read/run tools are refused once the survey budget is spent until a write, patch, cat or claim); intent research declares a question-only thread that is counted but never refused.',
 			inputSchema => {
 				type => 'object',
 				properties => {
 					id => { type => 'string', description => 'A unique id for this agent thread (4-120 chars of letters, digits, . _ : -); omit to mint a random one' },
 					intent => { type => 'string', description => 'build (default): read/run tools are refused after the survey budget is spent until a write, patch, cat or claim; research: a question-only thread with no build asked for, reads are never refused but still counted' },
-					owner_continue => { type => 'boolean', description => 'Set true only on a new owner message (a new request or a go-ahead/continue): records the owner turn and tops up the read cycle immediately without waiting for the idle gap. It is a cycle-only top-up - the thread\'s overall lifetime totals still carry, so a spent thread still needs a fresh thread. Not a general reset; a scratch, claim or spawn action never sets it.' },
+					owner_continue => { type => 'boolean', description => 'Set true only on a new owner message (a new request or a go-ahead/continue): records the owner turn, reopens the read cycle immediately without waiting for the idle gap, and extends the overall thread budget by one window (Turns per run / Minutes per run) up to the thread top-up cap. Lifetime totals still carry, so once the top-ups are spent a thread needs a fresh one. Not a general reset; a scratch, claim or spawn action never sets it.' },
 				},
 				additionalProperties => JSON::PP::false(),
 			},
@@ -4943,21 +4943,23 @@ sub call_privacy_scope_tool {
 	if ($owner_continue && mcp_survey_module_loaded()) {
 		my $gkey = $scope;
 		my $gnow = Time::HiRes::time();
+		my $glimits = mcp_survey_limits();
 		my $gst = mcp_survey_state_get($gkey);
-		my $grst = eval { subs::mcp_survey_owner_grant($gst, $gnow) };
+		my $grst = eval { subs::mcp_survey_owner_grant($gst, $gnow, $glimits) };
 		if (ref $grst eq 'HASH' && "$grst" ne "$gst") {
-			my $glimits = mcp_survey_limits();
 			my $gafter = eval { subs::mcp_survey_refusal($grst, $glimits, $gnow) };
 			if (!defined $gafter || !length $gafter) {
 				mcp_survey_state_put($gkey, $grst);
-				$grant_note = "owner continue recorded: the read cycle is reopened for the new owner request (turns and minutes reset; the thread's overall lifetime totals still apply).";
+				my $ga = eval { subs::mcp_survey_lifetime_allowance($grst, $glimits) };
+				$grant_note = (ref $ga eq 'HASH')
+					? "owner continue recorded: the read cycle is reopened and the overall thread budget allows " . $ga->{'turns_hard'} . " turns / " . $ga->{'minutes_hard'} . " min across writes" . ($ga->{'topups_left'} > 0 ? " (" . $ga->{'topups_left'} . " top-ups left)" : '') . " for the new owner request."
+					: "owner continue recorded: the read cycle is reopened for the new owner request (the thread's overall lifetime totals still apply).";
 			}
 			else {
 				$grant_note = "owner continue recorded, but reads stay closed: " . $gafter;
 			}
 		}
 		else {
-			my $glimits = mcp_survey_limits();
 			my $gafter = eval { subs::mcp_survey_refusal($gst, $glimits, $gnow) };
 			if (defined $gafter && length $gafter) {
 				$grant_note = "owner continue recorded, but reads stay closed: " . $gafter;
@@ -5967,6 +5969,7 @@ sub mcp_survey_limits {
 			minutes_hard => $pick->('JAWNOS_MCP_SURVEY_MINUTES_HARD', 'minutes_hard'),
 			turns_total => $pick->('JAWNOS_MCP_SURVEY_TURNS_TOTAL', 'turns_total'),
 			minutes_total => $pick->('JAWNOS_MCP_SURVEY_MINUTES_TOTAL', 'minutes_total'),
+			owner_topups => $pick->('JAWNOS_MCP_SURVEY_OWNER_TOPUPS', 'owner_topups'),
 		})
 	};
 	return ref $l eq 'HASH' ? $l : undef;
@@ -6039,9 +6042,9 @@ sub mcp_survey_state_get {
 	my ($key) = @_;
 	lock($MCP_SURVEY_LOCK);
 	my $raw = $MCP_SURVEY{$key};
-	return { turns => 0, started => 0, last => 0, intent => 'build', total => 0, spent => 0 }
+	return { turns => 0, started => 0, last => 0, intent => 'build', total => 0, spent => 0, topups => 0 }
 		unless defined $raw && length $raw;
-	my ($t, $s, $l, $i, $tot, $sp) = split /\|/, $raw, 6;
+	my ($t, $s, $l, $i, $tot, $sp, $top) = split /\|/, $raw, 7;
 	return {
 		turns => (defined $t && $t =~ /^\d+$/) ? $t + 0 : 0,
 		started => (defined $s && $s =~ /^\d+(?:\.\d+)?$/) ? $s + 0 : 0,
@@ -6049,6 +6052,7 @@ sub mcp_survey_state_get {
 		intent => (defined $i && $i eq 'research') ? 'research' : 'build',
 		total => (defined $tot && $tot =~ /^\d+$/) ? $tot + 0 : 0,
 		spent => (defined $sp && $sp =~ /^\d+(?:\.\d+)?$/) ? $sp + 0 : 0,
+		topups => (defined $top && $top =~ /^\d+$/) ? $top + 0 : 0,
 	};
 }
 
@@ -6061,12 +6065,13 @@ sub mcp_survey_state_put {
 	my $intent = (($st->{'intent'} // '') eq 'research') ? 'research' : 'build';
 	my $total = ($st->{'total'} && $st->{'total'} > 0) ? int($st->{'total'}) : 0;
 	my $spent = ($st->{'spent'} && $st->{'spent'} > 0) ? 0 + $st->{'spent'} : 0;
+	my $topups = ($st->{'topups'} && $st->{'topups'} > 0) ? int($st->{'topups'}) : 0;
 	lock($MCP_SURVEY_LOCK);
-	if ($intent eq 'build' && !$turns && !$started && !$total && !$spent) {
+	if ($intent eq 'build' && !$turns && !$started && !$total && !$spent && !$topups) {
 		delete $MCP_SURVEY{$key};
 		return;
 	}
-	$MCP_SURVEY{$key} = join '|', $turns, $started, $last, $intent, $total, $spent;
+	$MCP_SURVEY{$key} = join '|', $turns, $started, $last, $intent, $total, $spent, $topups;
 }
 
 # Declare the intent of a thread scope (from jawnos_privacy_scope): research
@@ -6092,12 +6097,20 @@ sub mcp_survey_scope_line {
 	my $st = mcp_survey_state_get($key);
 	my $intent = eval { subs::mcp_survey_intent($st) } // 'build';
 	$intent = 'build' unless defined $intent && length $intent;
+	my $allow = eval { subs::mcp_survey_lifetime_allowance($st, $limits) };
+	my $cap = (ref $allow eq 'HASH')
+		? $allow->{'turns_hard'} . ' turns / ' . $allow->{'minutes_hard'} . ' min'
+		: $limits->{'turns_total_hard'} . ' turns / ' . $limits->{'minutes_total_hard'} . ' min';
+	my $topup = '';
+	if (ref $allow eq 'HASH' && $allow->{'topups_max'} > 0) {
+		$topup = ' (+' . $limits->{'turns_hard'} . ' turns / ' . $limits->{'minutes_hard'} . ' min per new owner message, ' . $allow->{'topups_left'} . ' left)';
+	}
 	return 'survey: ' . $limits->{'turns_hard'} . ' turns and ' . $limits->{'minutes_hard'}
 		. ' min of read/run time before a write is required (a changed tracked write resets it);'
 		. ' intent: ' . $intent
 		. ($intent eq 'research' ? ' (no write required)'
 			: ' (pass intent "research" for a question-only thread that should not be refused a read)')
-		. '; thread cap: ' . $limits->{'turns_total_hard'} . ' turns / ' . $limits->{'minutes_total_hard'} . ' min across writes';
+		. '; thread cap: ' . $cap . ' across writes' . $topup;
 }
 
 # Advance the budget for one tool call. Returns a hashref: kind, and either
