@@ -412,5 +412,48 @@ put_file($stale_job_path, JSON::PP->new->utf8->pretty->encode($sjh_data));
 is($rc, 1, 'take still refuses another holder job');
 like($out . $err, qr/holder looks stale/, 'the refusal says the holder looks stale');
 like($out . $err, qr/--force/, 'the stale refusal points at --force');
+# 10. A shared co-edit claim (both sides --shared) does not cover a path.
+# The second claim needs --force past the job-board slice guard (as on the real
+# board), then the take/guard cover ignores both shared claims.
+put_file("$repo/lib/SharedCover.pm", "package SharedCover;\n1;\n");
+git_in($repo, 'add', 'lib/SharedCover.pm');
+git_in($repo, 'commit', '-q', '-m', 'shared cover fixture');
+($rc) = git_in($repo, 'worktree', 'add', '-q', "$repo/.worktrees/nine", '-b', 'agent/nine');
+is($rc, 0, 'worktree nine');
+my $nine = "$repo/.worktrees/nine";
+($rc) = git_in($repo, 'worktree', 'add', '-q', "$repo/.worktrees/ten", '-b', 'agent/ten');
+is($rc, 0, 'worktree ten');
+my $ten = "$repo/.worktrees/ten";
+($rc, $out, $err) = claim_cmd($nine, 'claim', '--goal', 'shared cover first',
+	'--paths', 'lib/SharedCover.pm', '--task', 'shared-cover-first', '--agent', 'agent-f', '--shared');
+is($rc, 0, 'first shared claim succeeds') or diag("$out$err");
+($rc, $out, $err) = claim_cmd($ten, 'claim', '--goal', 'shared cover second',
+	'--paths', 'lib/SharedCover.pm', '--task', 'shared-cover-second', '--agent', 'agent-h', '--shared', '--force');
+is($rc, 0, 'shared co-edit claim on the same path succeeds') or diag("$out$err");
+my ($ten_claim) = grep { ($_->{'worktree'} // '') eq $ten } map { json_file($_) } glob("$claims/*.json");
+ok($ten_claim && $ten_claim->{'id'}, 'second shared claim id found');
+($rc, $out) = job_cmd($one, 'post', '--json', '--title', 'shared cover job',
+	'--paths', 'lib/SharedCover.pm', '--task', 'shared-cover-job', '--agent', 'agent-g');
+my $scj = JSON::PP->new->utf8->decode($out)->{job}{id};
+($rc, $out, $err) = job_cmd($ten, 'take', '--id', $scj, '--agent', 'agent-h',
+	'--claim', ($ten_claim ? $ten_claim->{'id'} : ''));
+is($rc, 0, 'take ignores a shared co-edit claim when the taker is shared') or diag("$out$err");
+# 11. A job whose recorded holder claim is gone no longer covers the path.
+($rc, $out) = job_cmd($one, 'post', '--json', '--title', 'orphan holder work',
+	'--paths', 'lib/OrphanCover.pm', '--task', 'orphan-holder', '--agent', 'agent-g');
+my $ohj = JSON::PP->new->utf8->decode($out)->{job}{id};
+my $oh_path = "$jobs/$ohj.json";
+my $oh = json_file($oh_path);
+$oh->{'status'} = 'claimed';
+$oh->{'claimed_by'} = 'agent-ghost';
+$oh->{'claimed_at'} = time - 3 * 86400;
+$oh->{'worktree'} = "$repo/.worktrees/ghost";
+$oh->{'claim_id'} = '00000999';
+put_file($oh_path, JSON::PP->new->utf8->pretty->encode($oh));
+($rc, $out) = job_cmd($one, 'post', '--json', '--title', 'orphan path work',
+	'--paths', 'lib/OrphanCover.pm', '--task', 'orphan-path', '--agent', 'agent-g');
+my $opj = JSON::PP->new->utf8->decode($out)->{job}{id};
+($rc, $out, $err) = job_cmd($seven, 'take', '--id', $opj, '--agent', 'agent-g');
+is($rc, 0, 'a job whose holder claim is gone does not cover a take') or diag("$out$err");
 
 done_testing;

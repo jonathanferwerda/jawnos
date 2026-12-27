@@ -426,18 +426,34 @@ sub take_claim_stale {
 # working on a shared code path, or another agent's in-progress job with a
 # shared code path. Hot and prose paths are ignored, the caller's own claim
 # and worktree are ignored, and a stale claim (gone worktree, expired pulse
-# lease, or over ttl) does not block. Returns blocker records for take.
+# lease, or over ttl) does not block. A claim that opted in to shared
+# co-editing does not cover either when the caller's own claim is shared, the
+# same rule the claim board applies, and a job whose recorded holder claim is
+# no longer live (released, expired, or gone) is an orphan and does not cover.
+# Returns blocker records for take.
 sub take_other_cover {
 	my ($board, $job, $siblings, $agent, $worktree, $claim_id, $thread) = @_;
 	my @jpaths = grep { defined && length } @{ $job->{'paths'} || [] };
 	return () unless @jpaths;
 	my $mywt = norm_path($worktree // '');
+	my @claims = read_claims($board);
+	my ($mine) = grep {
+		defined $claim_id && length $claim_id && pad_id($_->{'id'} // '') eq pad_id($claim_id)
+	} @claims;
+	my $my_shared = ($mine && $mine->{'shared'}) ? 1 : 0;
+	my %live_claim;
+	for my $c (@claims) {
+		next if take_claim_stale($c);
+		my $cid = pad_id($c->{'id'} // '');
+		$live_claim{$cid} = $c if length $cid;
+	}
 	my (@out, %seen, %seen_holder);
-	for my $c (read_claims($board)) {
+	for my $c (@claims) {
 		my $cid = $c->{'id'} // '';
 		next if defined $claim_id && length $claim_id && pad_id($cid) eq pad_id($claim_id);
 		next if length $mywt && norm_path($c->{'worktree'} // '') eq $mywt;
 		next if take_claim_stale($c);
+		next if $my_shared && $c->{'shared'};
 		my @hit;
 		for my $a (@jpaths) {
 			for my $b (@{ $c->{'paths'} || [] }) {
@@ -470,6 +486,11 @@ sub take_other_cover {
 		my $ost = lc($other->{'status'} // 'open');
 		next if $ost eq 'done' || $ost eq 'open';
 		next unless job_owner_differs($other, $agent, $worktree, $claim_id, $thread);
+		my $ocid = pad_id($other->{'claim_id'} // '');
+		if (length $ocid) {
+			next unless $live_claim{$ocid};
+			next if $my_shared && $live_claim{$ocid}{'shared'};
+		}
 		my @hit;
 		for my $a (@jpaths) {
 			for my $b (@{ $other->{'paths'} || [] }) {

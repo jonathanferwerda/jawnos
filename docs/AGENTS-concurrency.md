@@ -344,7 +344,9 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   already held by another agent/worktree/claim (exit 1, names the holder) unless `--force` is passed,
   and it refuses a job whose code paths another live claim or another agent's in-progress job already
   covers (`kind: covered`, hot and prose paths ignored, stale claims with a gone worktree or expired
-  pulse lease do not block) so the agent finds out before working, not after. `--force` takes it over,
+  pulse lease do not block, a shared co-edit claim does not cover when the taker's own claim carries
+  `--shared`, and a job whose recorded holder claim is gone or stale no longer covers) so the agent finds
+  out before working, not after. `--force` takes it over,
   records the displaced cover on the answer (`displaced`) and messages each displaced claim holder; a
   `take` refusal whose holder looks stale says so and names adopt/--force. `guard --job N` reports the
   same cover as a `covered` blocker.
