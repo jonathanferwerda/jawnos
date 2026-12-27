@@ -74,4 +74,12 @@ like($content_process, qr/async_pumps/, 'the session counts async pumps');
 like($design, qr/content-process timers and input landed 2026-12-26/, 'the design note records timers and input in the guest');
 like($acceptance, qr/content-process timers and input landed 2026-12-26/, 'and the acceptance plan records it');
 
+like($content_process, qr/pub struct WindowNavigation\b/, 'a window navigation answer names the routing');
+like($content_process, qr/pub fn navigate\b/, 'the window host switches content process on a cross-site navigation');
+like($content_process, qr/site_switches/, 'and counts the process switches');
+like($content_process, qr/fn window_content_host_switches_process_on_cross_site_navigation\b/,
+	'pinned by the cross-site crate test');
+like($design, qr/site-isolation process switch landed 2026-12-27/, 'the design note records the cross-site switch');
+like($acceptance, qr/site-isolation process switch landed 2026-12-27/, 'and the acceptance plan records it');
+
 done_testing();

@@ -752,6 +752,22 @@ pub enum ContentHostStep {
     Restarted,
 }
 
+/// The host-side result of navigating a window (same-site IPC or a content
+/// process switch to another site).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WindowNavigation {
+    /// Whether the window moved to a different content process.
+    pub switched: bool,
+    /// The process now rendering the window.
+    pub process: ProcessId,
+    /// The process the window was in before, when it differed.
+    pub previous: Option<ProcessId>,
+    /// The old process released because this window was its last view.
+    pub released: Option<ProcessId>,
+    /// The site the new document is isolated under.
+    pub site: SiteKey,
+}
+
 /// The guest's `Pump` reply: whether the page changed and when its next
 /// timer/async wakeup is due.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -781,6 +797,7 @@ pub struct WindowContentHost {
     pub frames: u64,
     pub pumps: u64,
     pub restarts: u64,
+    pub site_switches: u64,
     pub last_crash: Option<String>,
     pub last_pixels: Option<(u32, u32, Vec<u8>)>,
 }
@@ -820,6 +837,7 @@ impl WindowContentHost {
             restarts: 0,
             last_crash: None,
             last_pixels: None,
+            site_switches: 0,
         };
         let process = window.host.open_view(window_id, url, window.profile.clone(), now_ms)?;
         window.process = Some(process);
@@ -860,6 +878,7 @@ impl WindowContentHost {
             restarts: 0,
             last_crash: None,
             last_pixels: None,
+            site_switches: 0,
         };
         let process = window.host.open_view(
             window_id,
@@ -877,7 +896,25 @@ impl WindowContentHost {
             .process
             .ok_or(ProcessError::UnknownProcess(ProcessId(0)))?;
         let launch = match &self.launch_override {
-            Some(launch) => launch.clone(),
+            Some(launch) => {
+                // A caller-built launch keeps its argv, but retarget it to the
+                // window's current site so a cross-site switch neither violates
+                // site isolation nor speaks the old site's key.
+                let mut launch = launch.clone();
+                if let Some(site) = SiteKey::from_url(&self.url, self.profile.clone()) {
+                    launch.site = site.clone();
+                    let mut i = 0;
+                    while i + 1 < launch.args.len() {
+                        if launch.args[i] == "--site" {
+                            launch.args[i + 1] = site.origin.clone();
+                        } else if launch.args[i] == "--profile" {
+                            launch.args[i + 1] = site.profile.clone();
+                        }
+                        i += 1;
+                    }
+                }
+                launch
+            }
             None => {
                 let mut launch = self.host.launch_plan(id, self.program.clone())?;
                 if let Some(runtime) = &self.runtime {
@@ -912,6 +949,72 @@ impl WindowContentHost {
         if let Some(id) = self.process {
             let _ = self.host.ingest_message(id, &reply, 0);
         }
+        let navigate = IpcMessage::Navigate {
+            window_id: self.window_id,
+            url: self.url.clone(),
+            html: self.html.clone(),
+        };
+        spawned
+            .send(&navigate)
+            .map_err(|error| ProcessError::LaunchFailed(error.to_string()))?;
+        let reply = spawned
+            .recv()
+            .map_err(|error| ProcessError::LaunchFailed(error.to_string()))?;
+        if let IpcMessage::Frame { .. } = reply {
+            self.frames += 1;
+        }
+        if let Some(id) = self.process {
+            let _ = self.host.ingest_message(id, &reply, 0);
+        }
+        Ok(())
+    }
+
+    /// Navigate the window to a new page. A same-site document is sent to the
+    /// live guest as a `Navigate`; a cross-site URL switches the window to a
+    /// content process for the new site (`ProcessHost::navigate_view`), shuts
+    /// the old guest down and spawns the new one, so no DOM, JavaScript state
+    /// or rendered pixels cross the origin boundary. Returns the routing
+    /// decision; a crash relaunch of the new process keeps the new site.
+    pub fn navigate(
+        &mut self,
+        url: &str,
+        html: &str,
+        now_ms: u64,
+    ) -> Result<WindowNavigation, ProcessError> {
+        let site = SiteKey::from_url(url, self.profile.clone())
+            .ok_or_else(|| ProcessError::InvalidUrl(url.to_string()))?;
+        self.url = url.to_string();
+        self.html = html.to_string();
+        let navigation =
+            self.host
+                .navigate_view(self.window_id, url, self.profile.clone(), now_ms)?;
+        self.process = Some(navigation.process);
+        if navigation.switched {
+            if let Some(spawned) = self.spawned.as_mut() {
+                let _ = spawned.shutdown("cross-site navigation");
+                let _ = spawned.wait();
+            }
+            self.spawned = None;
+            // Nothing rendered under the old site is kept for the new one.
+            self.last_pixels = None;
+            self.site_switches += 1;
+            self.spawn_now(now_ms)?;
+        } else {
+            self.send_navigate()?;
+        }
+        Ok(WindowNavigation {
+            switched: navigation.switched,
+            process: navigation.process,
+            previous: navigation.previous,
+            released: navigation.released,
+            site,
+        })
+    }
+
+    fn send_navigate(&mut self) -> Result<(), ProcessError> {
+        let Some(spawned) = self.spawned.as_mut() else {
+            return Ok(());
+        };
         let navigate = IpcMessage::Navigate {
             window_id: self.window_id,
             url: self.url.clone(),
@@ -2149,5 +2252,132 @@ done"#;
         }
         let text = session.document_text(9).unwrap();
         assert!(text.contains("clicked"), "DOM text should show the click: {text}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn window_content_host_switches_process_on_cross_site_navigation() {
+        let log_path = std::env::temp_dir().join(format!(
+            "jawn-web-a6-site-switch-{}.log",
+            std::process::id()
+        ));
+        let log_path_s = log_path.to_string_lossy().to_string();
+        let _ = std::fs::remove_file(&log_path);
+        let site_a = SiteKey::new("https://a.test", "default");
+        let script = format!(
+            r#"
+site=; profile=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --site) site=$2; shift 2 ;;
+    --profile) profile=$2; shift 2 ;;
+    *) shift ;;
+  esac
+done
+printf '{{"type":"hello","version":1,"site":"%s","profile":"%s"}}\n' "$site" "$profile"
+read ready
+while read line; do
+  case "$line" in
+    *'"type":"surface"'*) printf '%s\n' '{{"type":"frame","windowId":1,"sequence":1}}' ;;
+    *'"type":"navigate"'*)
+      url=$(printf '%s' "$line" | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')
+      printf '%s|%s\n' "$site" "$url" >> '{log}'
+      printf '%s\n' '{{"type":"frame","windowId":1,"sequence":2}}' ;;
+    *'"type":"capture"'*)
+      case "$site" in
+        *b.test*) printf '%s\n' '{{"type":"pixels","windowId":1,"sequence":2,"width":1,"height":1,"format":"rgb24","data":"/wAA"}}' ;;
+        *) printf '%s\n' '{{"type":"pixels","windowId":1,"sequence":2,"width":1,"height":1,"format":"rgb24","data":"////"}}' ;;
+      esac ;;
+    *'"type":"shutdown"'*) exit 0 ;;
+  esac
+done
+"#,
+            log = log_path_s
+        );
+        let launch = ProcessLaunch {
+            program: "/bin/sh".to_string(),
+            args: vec![
+                "-c".to_string(),
+                script,
+                "sh".to_string(),
+                "--site".to_string(),
+                "https://a.test".to_string(),
+                "--profile".to_string(),
+                "default".to_string(),
+            ],
+            env: Vec::new(),
+            working_directory: None,
+            site: site_a.clone(),
+            sandbox: SandboxProfile::untrusted(),
+        };
+        let mut host = WindowContentHost::open_with_launch(
+            1,
+            "https://a.test/page",
+            "<p>a</p>",
+            launch,
+            1,
+            1,
+            100,
+        )
+        .unwrap();
+        let first_process = host.process.expect("a content process");
+        let first_pixels = host.capture().unwrap().unwrap();
+        assert_eq!(first_pixels.2, vec![255, 255, 255]);
+
+        let switched = host
+            .navigate("https://b.test/other", "<p>b</p>", 200)
+            .unwrap();
+        assert!(switched.switched, "cross-site navigation switches process");
+        assert_eq!(switched.site.origin, "https://b.test");
+        assert!(switched.process != first_process, "a new content process");
+        assert_eq!(switched.previous, Some(first_process));
+        assert_eq!(host.process, Some(switched.process));
+        assert_eq!(host.host.view_process(1), Some(switched.process));
+        assert_eq!(host.site_switches, 1);
+        assert!(
+            host.last_pixels.is_none(),
+            "no rendered frame crosses the origin boundary"
+        );
+        assert_eq!(
+            host.host.crash_reports().len(),
+            1,
+            "the old site's process is released"
+        );
+        let second_pixels = host.capture().unwrap().unwrap();
+        assert_eq!(
+            second_pixels.2,
+            vec![255, 0, 0],
+            "the new guest renders the new site's frame, not the old one's pixels"
+        );
+
+        let same = host
+            .navigate("https://b.test/again", "<p>b2</p>", 300)
+            .unwrap();
+        assert!(!same.switched, "same-site navigation stays in the process");
+        assert_eq!(same.process, switched.process);
+        assert_eq!(same.previous, None);
+        assert_eq!(host.process, Some(switched.process));
+        assert_eq!(host.site_switches, 1);
+        assert_eq!(host.capture().unwrap().unwrap().2, vec![255, 0, 0]);
+
+        let log = std::fs::read_to_string(&log_path).unwrap();
+        assert!(
+            log.contains("https://a.test|https://a.test/page"),
+            "guest A navigated only its own page: {log}"
+        );
+        assert!(
+            log.contains("https://b.test|https://b.test/other"),
+            "a fresh guest B navigated the new site: {log}"
+        );
+        assert!(
+            log.contains("https://b.test|https://b.test/again"),
+            "guest B handled the same-site navigation: {log}"
+        );
+        assert!(
+            !log.contains("https://a.test|https://b.test"),
+            "no document for site B was ever sent to site A's process: {log}"
+        );
+        let _ = std::fs::remove_file(&log_path);
+        host.shutdown();
     }
 }

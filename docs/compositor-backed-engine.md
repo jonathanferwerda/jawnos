@@ -6739,4 +6739,16 @@ Tests: crate `image_decode`/`layout` tests, `tests/icon_images.rs`
 (`page_frame_fetches_and_paints_a_same_origin_icon`) and
 `t/2180-jawn-web-images.t`.
 
+### A6 site-isolation process switch landed 2026-12-27 (job 00000318)
+
+- **A6.3 site-isolation process switch (job 00000318):** `WindowContentHost::navigate` routes a
+  window through `ProcessHost::navigate_view`: a cross-site navigation switches the window to a
+  content process for the new site (shutting the old guest down and clearing rendered pixels so
+  no state crosses the origin boundary), spawns the new guest with the new site's key, and
+  answers `WindowNavigation { switched, process, previous, released, site }`; a same-site
+  navigation stays in the same process. Crash relaunch (`step`) re-navigates the current site.
+  Tests: `window_content_host_switches_process_on_cross_site_navigation`,
+  `window_content_host_captures_frames_and_restarts_after_a_crash` and
+  `t/2209-jawn-web-a6-live-isolation.t`.
+
 

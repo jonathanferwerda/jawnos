@@ -160,7 +160,7 @@ pub use content_process::{
     decode_input_event, encode_input_event, parse_content_process_args,
     run_content_process_stdio, ChildStdio, ContentHostStep, ContentProcessConfig,
     ContentProcessOutcome, ContentProcessSession, PumpStatus, SpawnedContentProcess, StdioStream,
-    SurfaceInfo, WindowContentHost,
+    SurfaceInfo, WindowContentHost, WindowNavigation,
 };
 pub use ipc::{IpcChannel, IpcError, IpcMessage, IPC_PROTOCOL_VERSION, MAX_IPC_LINE_BYTES};
 pub use layout::{

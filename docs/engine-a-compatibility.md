@@ -3954,6 +3954,23 @@ open on job 00000418.
   `tests/icon_images.rs::page_frame_fetches_and_paints_a_same_origin_icon`,
   and `t/2180-jawn-web-images.t` source pins.
 
+### A6 site-isolation process switch landed 2026-12-27 (job 00000318)
+
+- **A6.3 site-isolation process switch (job 00000318):** `WindowContentHost::navigate(url, html,
+  now_ms)` in `engine/crates/jawn-web/src/content_process.rs` routes a window through
+  `ProcessHost::navigate_view`. A same-site document is sent to the live guest as a `Navigate`; a
+  cross-site URL switches the window to a content process for the new site, shuts the old guest
+  down, clears `last_pixels` (no rendered frame, DOM or JS state crosses the origin boundary),
+  spawns a new guest for the new site (a caller-built launch is retargeted to the new site's
+  `--site`/`--profile`), and counts `site_switches`. The answer is a `WindowNavigation { switched,
+  process, previous, released, site }` (exported from `jawn_web`). The new process inherits crash
+  relaunch from `step`/`spawn_now`, re-navigating the window's current site. Tests:
+  `window_content_host_switches_process_on_cross_site_navigation` (two scripted guests: site A
+  never receives site B's document, the new guest renders its own pixels, same-site navigation
+  stays in the process) and `window_content_host_captures_frames_and_restarts_after_a_crash`;
+  `t/2209-jawn-web-a6-live-isolation.t` pins the source. Remaining: binding the isolated window
+  host to a compositor row for the hidden-view freeze, and the desktop shell's untrusted route.
+
 
 
 
