@@ -215,6 +215,13 @@ sub land_queue_ticket {
 		$row{'tests_done'} = int($done)
 			if defined $done && $done =~ /^\d+$/;
 	}
+	# A landed wave records the version its bump produced (result.version,
+	# e.g. 0.1.7491); forward only that scalar, never the whole result/excerpt.
+	if ($state eq 'landed' && ref $ticket->{'result'} eq 'HASH') {
+		my $version = $ticket->{'result'}{'version'};
+		$row{'version'} = $version
+			if defined $version && $version =~ /^\d+\.\d+\.\d+$/;
+	}
 	return \%row;
 }
 

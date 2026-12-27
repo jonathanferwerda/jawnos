@@ -158,6 +158,9 @@ function landQueueRow(ticket, withTimes) {
 	var stale = ticket.state === 'running' && !!ticket.pid && ticket.pid_alive === 0;
 	$('<strong>').text(stale ? landQueueT('Stale running') : landQueueStateWord(ticket.state)).appendTo(head);
 	$('<span>').text(ticket.id || '').appendTo(head);
+	if (ticket.state === 'landed' && ticket.version) {
+		$('<span>').addClass('landing_queue_version').css({ 'font-family': 'monospace' }).text('v' + ticket.version).appendTo(head);
+	}
 	$('<span>').text(ticket.branch || '').css({ 'font-family': 'monospace' }).appendTo(head);
 	row.append(head);
 

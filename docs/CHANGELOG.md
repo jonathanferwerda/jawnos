@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7496 - ide: show the landed version on Land panel rows (job 00000414)
 - v0.1.7495 - jawn-web: cut companion animation CPU (share jawnjs AST, incremental rejections, layout cache, retained canvas frames)
 - v0.1.7494 - power: report udev charge threshold mismatch
 - v0.1.7493 - jawn-web: freeze hidden solo content-view JS pump, keep control plane alive (job 00000404)

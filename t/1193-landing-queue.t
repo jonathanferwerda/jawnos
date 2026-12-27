@@ -55,7 +55,8 @@ sub write_ticket {
 
 write_ticket('00000001', state => 'queued',    submitted_at => 1000, reason => 'first');
 write_ticket('00000002', state => 'running',   submitted_at => 1100, started_at => 1200, pid => 4242, reason => 'second');
-write_ticket('00000003', state => 'landed',    submitted_at => 900,  started_at => 950,  finished_at => 1050);
+write_ticket('00000003', state => 'landed',    submitted_at => 900,  started_at => 950,  finished_at => 1050,
+	result => { version => '0.1.7299' });
 write_ticket('00000004', state => 'refused',   submitted_at => 800,  started_at => 850,  finished_at => 950,
 	result => { excerpt => 'placeholder' }, reason => 'red suite');
 write_ticket('00000005', state => 'superseded', submitted_at => 700, finished_at => 800);
@@ -85,6 +86,13 @@ is($snap->{'live'}[1]{'pid'}, 4242, 'a running ticket keeps its pid');
 
 ok(!exists $snap->{'history'}[0]{'result'}, 'no result is carried into the view');
 ok(!exists $snap->{'history'}[0]{'excerpt'}, 'no excerpt is carried into the view');
+
+my ($landed_version_row) = grep { $_->{'id'} eq '00000003' } @{ $snap->{'history'} };
+ok($landed_version_row, 'the landed version ticket is in the history');
+is($landed_version_row->{'version'}, '0.1.7299', 'a landed row carries the version its wave bumped to');
+my ($unversioned_landed) = grep { $_->{'id'} eq '00000010' } @{ $snap->{'history'} };
+ok($unversioned_landed && !exists $unversioned_landed->{'version'},
+	'a landed ticket with no recorded version gets no version field');
 my $encoded = eval { encode_json($snap) };
 ok(defined $encoded && length $encoded, 'the snapshot encodes as valid JSON despite a binary excerpt')
 	or diag($@);
@@ -290,6 +298,8 @@ like($js, qr/data-landed/, 'once a summary lands the pane stops showing the load
 like($js, qr/function landQueueProgress\b/, 'the card applies a websocket test-progress frame in place');
 like($js, qr/landQueueT\('Tests'\)/, 'a running suite names its finished/total test counter');
 like($js, qr/addClass\('time'\)/, 'the updated age is a live house-clock time span');
+like($js, qr/landing_queue_version/, 'a landed row marks its version span');
+like($js, qr/'v' \+ ticket\.version/, 'and renders the bumped version with a v prefix after the ticket id');
 my $ws_handler = read_file("$FindBin::Bin/../public/js/manager/websocket/01_message_handler.js");
 like($ws_handler, qr/landQueueProgress\(data\['land_queue_progress'\]\)/, 'the websocket handler applies the progress frame');
 
