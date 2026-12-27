@@ -72,6 +72,22 @@ is(audio_state_dir(env => { 'HOME' => '/h' }), '/h/.local/state/jawnos/audio',
 	'and follow its fallback, outside the wiped ~/.president');
 
 # --- temp -------------------------------------------------------------------
+# --- Windows per-user roots (env-injected; the same no-$^O signal as home) --
+is(config_dir(env => { 'LOCALAPPDATA' => 'C:\\Users\\j\\AppData\\Local' }),
+	'C:\\Users\\j\\AppData\\Local\\jawnos', 'Windows config lives under LOCALAPPDATA');
+is(state_dir(env => { 'LOCALAPPDATA' => 'C:\\Users\\j\\AppData\\Local' }),
+	'C:\\Users\\j\\AppData\\Local\\jawnos', 'Windows durable state lives under LOCALAPPDATA');
+is(config_dir(env => { 'APPDATA' => 'C:\\Users\\j\\AppData\\Roaming' }),
+	'C:\\Users\\j\\AppData\\Roaming\\jawnos', 'APPDATA is the older roaming fallback');
+is(state_dir(env => { 'LOCALAPPDATA' => 'C:\\L', 'XDG_STATE_HOME' => '/x' }),
+	'/x/jawnos', 'an explicit XDG root still wins over the Windows root');
+
+# Windows has no shared /tmp: TEMP/TMP is the default root when no explicit
+# candidate is passed (the master seam calls tmp_dir() with no root).
+my $wintmp = tempdir(CLEANUP => 1);
+is(tmp_dir(env => { 'TEMP' => $wintmp }), $wintmp, 'TEMP is the Windows default temp root');
+is(tmp_dir(env => { 'TMP' => $wintmp }), $wintmp, 'TMP is the older Windows temp variable');
+
 my $tmp = tempdir(CLEANUP => 1);
 is(tmp_dir(root => $tmp), $tmp, 'a writable temp is kept');
 is(tmp_dir(root => "$tmp/none", env => { 'HOME' => '/h' }), '/h/.president',

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7609 - windows: Platform::Paths LOCALAPPDATA config/state roots and TEMP temp default (job 00000118)
 - v0.1.7608 - help: Windows first-run topics (unlock, ports, BLE, audio, permissions) + support matrix
 - v0.1.7607 - engine docs: record the rule-index timing on Music, Gallery and Folders
 - v0.1.7606 - A10 Gallery protocol screen: read-only UiGallery over GuideGallery

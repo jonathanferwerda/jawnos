@@ -460,7 +460,8 @@ shell is still to do.
 - The `Platform::Process` Windows backend (v0.1.2589) is exercised on VM200 by the master's
   liveness checks and `manager_killer.pl`, including the OpenProcess liveness path (v0.1.2629).
 - Windows platform modules: `ipconfig`/`Get-Net*`/`netstat -ano`, DNS-SD, `COM*`, the spooler,
-  WinRT BLE, clipboard/toasts/`ShellExecute`; `LOCALAPPDATA` and `%TEMP%` in `Paths`.
+  WinRT BLE, clipboard/toasts/`ShellExecute`.
+- `lib/JawnOS/Platform/Paths.pm` (`Platform::Paths`) Windows per-user roots landed (2026-12-27): `config_dir` and `state_dir` answer `%LOCALAPPDATA%\jawnos` (`%APPDATA%` as the older roaming fallback) and `tmp_dir` defaults to `%TEMP%`/`%TMP%` on a Windows root; the env-injected `t/244-platform-paths.t` covers them without a Windows box, and the XDG/POSIX and `/tmp` fallback paths are unchanged.
 - Wrap the tested bundle in one signed per-user `Setup.exe`: `installer/windows/jawnos.iss`
   (Inno Setup 6) installs under `%LOCALAPPDATA%`, owns the files, the shortcuts and the uninstall,
   asks for the house settings (name, email, domain, language) and writes `config.json` from them so

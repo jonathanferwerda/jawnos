@@ -169,18 +169,42 @@ sub database_schema_path {
 # XDG roots. Nothing reads config_dir yet; both are the answer the P2/P3
 # backends will need, and today they match the paths the desktop already
 # writes by hand (jawn's own XDG_STATE_HOME log seed, ~/.local/state/jawnos).
+# Windows per-user app roots are LOCALAPPDATA, with APPDATA as the older
+# roaming pair. POSIX sets neither; their presence is the same env-order
+# signal home() uses for USERPROFILE/HOMEDRIVE (no $^O branch), so the
+# Windows roots stay unit-testable with an injected env on any box.
+sub _windows_app_root {
+	my ($env) = @_;
+	my $root = $env->{'LOCALAPPDATA'} || $env->{'APPDATA'};
+	return (defined $root && length $root) ? $root : '';
+}
+
+# Join a Windows root (backslashes) to its app leaf without File::Spec
+# joining a POSIX '/' onto a Windows path in a non-Windows test process.
+sub _win_join {
+	my ($root, @parts) = @_;
+	$root =~ s{[\\/]+$}{};
+	return join('\\', $root, @parts);
+}
+
 sub config_dir {
 	my %opt = @_;
-	my $xdg = _env(%opt)->{'XDG_CONFIG_HOME'};
+	my $env = _env(%opt);
+	my $xdg = $env->{'XDG_CONFIG_HOME'};
 	return File::Spec->catdir($xdg, 'jawnos') if defined $xdg && length $xdg;
+	my $win = _windows_app_root($env);
+	return _win_join($win, 'jawnos') if length $win;
 	my $home = home(%opt);
 	return length($home) ? File::Spec->catdir($home, '.config', 'jawnos') : './.config/jawnos';
 }
 
 sub state_dir {
 	my %opt = @_;
-	my $xdg = _env(%opt)->{'XDG_STATE_HOME'};
+	my $env = _env(%opt);
+	my $xdg = $env->{'XDG_STATE_HOME'};
 	return File::Spec->catdir($xdg, 'jawnos') if defined $xdg && length $xdg;
+	my $win = _windows_app_root($env);
+	return _win_join($win, 'jawnos') if length $win;
 	my $home = home(%opt);
 	return length($home)
 		? File::Spec->catdir($home, '.local', 'state', 'jawnos')
@@ -203,8 +227,15 @@ sub audio_state_dir {
 # teaching gb::tmp_dir to follow TMPDIR is a separate decision.
 sub tmp_dir {
 	my %opt = @_;
+	my $env = _env(%opt);
 	my $root = $opt{'root'};
-	$root = '/tmp' unless defined $root && length $root;
+	unless (defined $root && length $root) {
+		# Windows has no shared /tmp; its per-user temp is TEMP/TMP. TMPDIR is
+		# deliberately not followed on POSIX (every worker agrees on /tmp); the
+		# TEMP/TMP names are Windows' own and only supply that default root.
+		my $win_temp = $env->{'TEMP'} || $env->{'TMP'};
+		$root = (defined $win_temp && length $win_temp) ? $win_temp : '/tmp';
+	}
 	return $root if -d $root && -w $root;
 	return data_dir(%opt);
 }
