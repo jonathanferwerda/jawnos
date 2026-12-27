@@ -1314,13 +1314,13 @@ sub tool_list {
 		},
 		{
 			name => 'jawnos_privacy_scope',
-			description => 'Set or mint the privacy scope for this agent thread: a unique identifier used only by this thread. Call it once at the start of a thread (omit id to have one minted); after a survey-budget stop, call it again with owner_continue true only to relay an explicit owner go-ahead or continue and reopen the read cycle, pass scope on every jawnos_* call, and include the scope id in any subagent brief so the child inherits the thread\'s sealed placeholder vault. Tokens never resolve across scopes. intent defaults to build (read/run tools are refused once the survey budget is spent until a write, patch, cat or claim); intent research declares a question-only thread that is counted but never refused.',
+			description => 'Set or mint the privacy scope for this agent thread: a unique identifier used only by this thread. Call it once at the start of a thread (omit id to have one minted); after a survey-budget stop, call it again with owner_continue true only to relay an explicit owner go-ahead or continue and reopen the read cycle (refilling the overall thread budget), pass scope on every jawnos_* call, and include the scope id in any subagent brief so the child inherits the thread\'s sealed placeholder vault. Tokens never resolve across scopes. intent defaults to build (read/run tools are refused once the survey budget is spent until a write, patch, cat or claim); intent research declares a question-only thread that is counted but never refused.',
 			inputSchema => {
 				type => 'object',
 				properties => {
 					id => { type => 'string', description => 'A unique id for this agent thread (4-120 chars of letters, digits, . _ : -); omit to mint a random one' },
 					intent => { type => 'string', description => 'build (default): read/run tools are refused after the survey budget is spent until a write, patch, cat or claim; research: a question-only thread with no build asked for, reads are never refused but still counted' },
-					owner_continue => { type => 'boolean', description => 'Set true only when the owner just sent a new message telling you to go ahead or continue after a survey-budget stop: records the owner turn and reopens the read cycle immediately (the lifetime cap still applies). Not a general reset; a scratch, claim or spawn action never sets it.' },
+					owner_continue => { type => 'boolean', description => 'Set true only when the owner just sent a new message telling you to go ahead or continue after a survey-budget stop: records the owner turn and reopens the read cycle and refills the overall thread budget (lifetime totals) for the new owner request immediately. Not a general reset; a scratch, claim or spawn action never sets it.' },
 				},
 				additionalProperties => JSON::PP::false(),
 			},
@@ -4702,7 +4702,7 @@ sub call_privacy_scope_tool {
 			my $gafter = eval { subs::mcp_survey_refusal($grst, $glimits, $gnow) };
 			if (!defined $gafter || !length $gafter) {
 				mcp_survey_state_put($gkey, $grst);
-				$grant_note = "owner continue recorded: the read cycle is reopened (turns and minutes reset; the lifetime total still counts).";
+				$grant_note = "owner continue recorded: the read cycle and overall thread budget are refilled for the new owner request (turns, minutes and lifetime totals reset).";
 			}
 			else {
 				$grant_note = "owner continue recorded, but reads stay closed: " . $gafter;

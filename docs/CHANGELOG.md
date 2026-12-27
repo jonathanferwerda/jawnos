@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7523 - mcp survey: refill the lifetime ceiling on an explicit owner continue
 - v0.1.7522 - IDE Claims: condense Roadmap, Graph and Audit into one Progress report
 - v0.1.7521 - fix(clothesline): keep a finished routine's habit out of a later wave head
 - v0.1.7520 - MCP: add jawnos_cat write/append in python/perl/sh/bash with survey budget reset

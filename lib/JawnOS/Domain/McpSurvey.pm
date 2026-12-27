@@ -224,9 +224,12 @@ sub mcp_survey_owner_turn_reset {
 # after a budget stop. The MCP server cannot see chat turns, so the blocked
 # agent relays the owner's continue on the scope tool (owner_continue); unlike
 # the passive idle reset this needs no long gap, so a prompt reply reopens the
-# cycle. It is still not a lifetime reset: cumulative total turns and spent
-# minutes carry over (the overall runaway ceiling, job 00000349, still holds),
-# research and fresh/post-progress cycles are untouched, and it is an explicit
+# cycle. Unlike the passive idle reset, an explicit owner request also refills
+# the lifetime ceiling: cumulative total turns and spent minutes clear for the
+# new supervised window, so a long conversation is not forced to a fresh thread.
+# The unattended-runaway backstop still holds within one unsupervised run
+# (progress writes keep lifetime totals; the passive idle reset is cycle-only),
+# research and fully-fresh states are no-ops, and it is an explicit
 # logged owner-turn signal, never a scratch/claim/spawn self-reset. Returns the
 # same $state ref when nothing changes so the server can detect "unchanged".
 sub mcp_survey_owner_grant {
@@ -239,8 +242,15 @@ sub mcp_survey_owner_grant {
 	my $last    = &mcp_survey_num($state->{'last'}, 0, 0, undef);
 	my $total   = &mcp_survey_num($state->{'total'}, 0, 0, undef);
 	my $spent   = &mcp_survey_num($state->{'spent'}, 0, 0, undef);
-	return $state unless $started > 0 && $turns > 0 && $last > 0;
-	return { turns => 0, started => 0, last => 0, intent => 'build', total => $total, spent => $spent };
+	my $active_cycle = ($started > 0 && $turns > 0 && $last > 0);
+	my $lifetime_used = ($total > 0 || $spent > 0);
+	# A fully fresh/post-progress thread with no accumulated budget is a no-op.
+	return $state unless $active_cycle || $lifetime_used;
+	# A new owner request starts a fresh supervised window: clear the cycle and
+	# refill the cumulative lifetime totals so the conversation continues in-thread.
+	# Progress writes still keep total/spent (unattended backstop, job 00000349);
+	# only this explicit logged owner-turn signal refills lifetime.
+	return { turns => 0, started => 0, last => 0, intent => 'build', total => 0, spent => 0 };
 }
 
 sub mcp_survey_turns_used {
@@ -337,14 +347,14 @@ sub mcp_survey_refusal {
 		return 'refused: this thread has spent its overall survey budget ('
 			. &mcp_survey_total_turns_used($state) . ' turns and '
 			. sprintf('%.0f', &mcp_survey_total_minutes_used($state, $now))
-			. ' min across writes). A write can no longer reopen reads; write with what you have and finish, or start a fresh thread.';
+			. ' min across writes). A write alone no longer reopens reads on the spent budget; if the owner just sent a new request or go-ahead, call jawnos_privacy_scope with your scope id and owner_continue true to record the owner turn, refill the overall budget and continue; otherwise write with what you have and finish, or start a fresh thread.';
 	}
 	my $turns = &mcp_survey_turns_used($state);
 	my $min = &mcp_survey_minutes_used($state, $now);
 	return 'refused: survey budget spent (' . $turns . ' turns and ' . sprintf('%.0f', $min)
 		. ' min without a write). Read-only and run tools are closed until you write a changed'
 		. ' tracked or new file (a checkpoint or gitignored scratch write does not count); write with'
-		. ' what you have, or say what is still missing. If the owner just sent a new message telling you to go ahead or continue, call jawnos_privacy_scope with your scope id and owner_continue true to record the owner turn and reopen the read cycle, then retry (the overall lifetime cap still applies). If this thread is research only (no'
+		. ' what you have, or say what is still missing. If the owner just sent a new message telling you to go ahead or continue, call jawnos_privacy_scope with your scope id and owner_continue true to record the owner turn, reopen the read cycle and refill the overall thread budget for the new owner request, then retry. If this thread is research only (no'
 		. ' build was asked for), call jawnos_privacy_scope with intent "research" to keep reading.';
 }
 

@@ -189,21 +189,34 @@ like(subs::mcp_survey_refusal({ turns => 5, started => 100, last => 100, intent 
 	is($grant->{turns}, 0, 'owner grant clears cycle turns');
 	is($grant->{started}, 0, 'owner grant clears the cycle clock');
 	is($grant->{last}, 0, 'owner grant clears last');
-	is($grant->{total}, 9, 'owner grant preserves lifetime turn total');
-	is($grant->{spent}, 0, 'owner grant preserves lifetime spent');
+	is($grant->{total}, 0, 'owner grant refills the lifetime turn total');
+	is($grant->{spent}, 0, 'owner grant refills the lifetime spent minutes');
 	is($grant->{intent}, 'build', 'owner grant stays a build thread');
 	is(subs::mcp_survey_refusal($grant, $lim, 120), '', 'the granted cycle no longer refuses reads');
 	my $res = { turns => 9, started => 100, last => 100, intent => 'research', total => 9, spent => 0 };
 	is(subs::mcp_survey_owner_grant($res, 120), $res, 'research threads are unchanged by owner grant');
-	my $fresh = { turns => 0, started => 0, last => 0, intent => 'build', total => 9, spent => 3 };
-	is(subs::mcp_survey_owner_grant($fresh, 120), $fresh, 'a fresh/post-progress cycle is unchanged by owner grant');
+	my $zero = { turns => 0, started => 0, last => 0, intent => 'build', total => 0, spent => 0 };
+	is(subs::mcp_survey_owner_grant($zero, 120), $zero, 'a fully fresh state with no lifetime use is unchanged by owner grant');
+	my $midlife = { turns => 0, started => 0, last => 0, intent => 'build', total => 9, spent => 3 };
+	my $mg = subs::mcp_survey_owner_grant($midlife, 120);
+	isnt($mg, $midlife, 'an owner request refills a post-progress mid-life window');
+	is($mg->{total}, 0, 'mid-life lifetime turn total refills');
+	is($mg->{spent}, 0, 'mid-life lifetime spent refills');
 	my $life = { turns => 5, started => 100, last => 100, intent => 'build', total => 999, spent => 999 };
 	my $lg = subs::mcp_survey_owner_grant($life, 120);
-	is($lg->{total}, 999, 'owner grant keeps the lifetime turn total');
-	is($lg->{spent}, 999, 'owner grant keeps the lifetime spent');
-	like(subs::mcp_survey_refusal($lg, $lim, 120), qr/overall survey budget/, 'lifetime exhaustion is not rescued by owner grant');
+	isnt($lg, $life, 'owner grant returns a fresh state for a lifetime-capped thread');
+	is($lg->{turns}, 0, 'lifetime grant clears the cycle');
+	is($lg->{total}, 0, 'owner grant refills the lifetime turn total');
+	is($lg->{spent}, 0, 'owner grant refills the lifetime spent');
+	is(subs::mcp_survey_refusal($lg, $lim, 120), '', 'lifetime exhaustion is rescued by an explicit owner grant');
+	my $after_write = { turns => 0, started => 0, last => 0, intent => 'build', total => 999, spent => 999 };
+	my $aw = subs::mcp_survey_owner_grant($after_write, 120);
+	isnt($aw, $after_write, 'lifetime-only exhaustion after a progress write still refills on owner request');
+	is(subs::mcp_survey_refusal($aw, $lim, 120), '', 'the post-write lifetime-capped state reads again after owner grant');
 	like(subs::mcp_survey_refusal({ turns => 5, started => 100, last => 100, intent => 'build' }, $lim, 160),
 		qr/owner_continue/, 'the hard refusal tells a blocked agent how to record the owner continue');
+	like(subs::mcp_survey_refusal({ turns => 0, started => 0, last => 0, intent => 'build', total => 999, spent => 999 }, $lim, 200),
+		qr/owner_continue/, 'the lifetime refusal names the owner-continue refill');
 }
 
 # --- the repeat-answer breaker ----------------------------------------------
