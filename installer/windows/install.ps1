@@ -421,6 +421,53 @@ if ($ticket.Code -eq 0) {
     Write-Warning "Could not mint the desktop ticket; the Gate still signs in.`n$($ticket.Text)"
 }
 
+# --- verify manifest seed ---------------------------------------------------
+# The restart guard (./jawn verify_start / tree_verify) runs
+# verify_change.pl --all --manifest <home>/.president/verify-manifest. A fresh
+# install has no manifest, so its first restart pays the full cold sweep
+# (~642s on VM200), holding the restart verdict. Build the manifest now, on
+# this machine: the node= flag and the module skip/ok verdicts are specific to
+# this host, so a prebuilt manifest cannot ship. The run is the same whole-tree
+# --all check the guard runs; it writes the manifest only when every file
+# passes. Best effort: any failure leaves the old full-sweep fallback, never a
+# broken install.
+try {
+    $presidentHome = $env:USERPROFILE
+    if ([string]::IsNullOrWhiteSpace($presidentHome) -and $env:HOMEDRIVE -and $env:HOMEPATH) {
+        $presidentHome = "$env:HOMEDRIVE$env:HOMEPATH"
+    }
+    $manifestDir = Join-Path $presidentHome '.president'
+    $verifyManifest = Join-Path $manifestDir 'verify-manifest'
+
+    if (Test-Path -LiteralPath $verifyManifest) {
+        Write-Step 'Verify manifest already present; leaving it.'
+    } else {
+        Write-Step 'Seeding the verify manifest (one-time tree check; this can take several minutes) ...'
+        New-Item -ItemType Directory -Force -Path $manifestDir | Out-Null
+        $verifySeed = $null
+        $verifyError = $null
+        Push-Location $appDir
+        try {
+            $verifySeed = Invoke-Capture -FilePath $perl -Arguments @(
+                'scripts\verify_change.pl', '--all', '--quiet', '--manifest', $verifyManifest
+            ) -TimeoutSeconds 900
+        } catch {
+            $verifyError = "$_"
+        } finally {
+            Pop-Location
+        }
+        if ($verifySeed -and $verifySeed.Code -eq 0 -and (Test-Path -LiteralPath $verifyManifest)) {
+            Write-Step 'Verify manifest seeded; the first restart uses the fast changed-file guard.'
+        } elseif ($verifyError) {
+            Write-Warning "The verify manifest seed did not finish ($verifyError); the first restart runs the full check."
+        } else {
+            Write-Warning "Could not seed the verify manifest (exit $($verifySeed.Code)); the first restart runs the full check.`n$($verifySeed.Text)"
+        }
+    }
+} catch {
+    Write-Warning "The verify manifest seed was skipped: $_"
+}
+
 # --- launch files -----------------------------------------------------------
 # One job per entry point:
 #   launch.bat  starts the house (the service);

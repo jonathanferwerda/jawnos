@@ -148,6 +148,23 @@ like($install, qr/if \(\$useWebView\)/, 'the interactive run starts the shell');
 like($install, qr/if \(\$up -and -not \$NoBrowser -and -not \$useWebView -and -not \$useQt\)/,
 	'and does not also open a browser');
 like($install, qr/'--tray'/, 'the shell keeps its tray icon');
+
+# The restart guard reads ~/.president/verify-manifest. A fresh install has
+# none, so the first restart paid the full cold sweep (642s on VM200); the
+# installer builds that manifest on-target once, best effort, and the portable
+# build ships and checks for the verifier it calls. The node= flag and module
+# skips are host-specific, so the seed runs on the target, not at build time.
+like($install, qr/verify_change\.pl/, 'install.ps1 seeds the manifest with verify_change.pl');
+like($install, qr/--all/, 'the seed runs the same whole-tree --all check as the guard');
+like($install, qr/--manifest/, 'the seed writes a --manifest path');
+like($install, qr/verify-manifest/, 'the seed names the guard manifest file');
+like($install, qr/\.president/, 'the seed writes under the same .president state dir as ./jawn');
+like($install, qr/USERPROFILE/, 'the state dir resolves through the Windows profile order');
+like($install, qr/Push-Location \$appDir/, 'the seed runs from the app tree so scripts\verify_change.pl resolves');
+like($install, qr/Invoke-Capture -FilePath \$perl/, 'the seed uses the bundled perl and the bounded drain-safe capture');
+like($install, qr/TimeoutSeconds 900/, 'the cold Windows sweep gets a long bounded timeout');
+like($install, qr/first restart runs the full check/, 'a seed failure warns and keeps the full-sweep fallback, not a failed install');
+like($build, qr/verify_change\.pl/, 'build-portable.ps1 ships the verifier the install seed calls');
 like($install, qr/Get-CimInstance Win32_Process/,
 	'an upgrade stops a running shell before copying files');
 

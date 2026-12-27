@@ -174,6 +174,14 @@ try {
     Write-Host "App source: $appSource"
     Write-Host "App payload: $appFiles files"
 
+    # install.ps1 seeds the restart guard's verify manifest on the target with
+    # scripts\verify_change.pl --all --manifest; a payload missing the verifier
+    # would silently fall back to the long first-restart sweep, so fail the
+    # portable build here instead of shipping that gap.
+    if (-not (Test-Path -LiteralPath (Join-Path $appDir 'scripts\verify_change.pl'))) {
+        throw "the staged app is missing scripts\verify_change.pl, which install.ps1 uses to seed the verify manifest"
+    }
+
     # --- runtime\ is the prepared Strawberry tree --------------------------
     Write-Host 'Copying the Perl runtime ...'
     Invoke-Robocopy $RuntimeDir (Join-Path $stage 'runtime')

@@ -448,10 +448,12 @@ shell is still to do.
   and the `releases` feed (448,316,396 bytes); `Setup.exe` remains the release
   path.
 - The restart verdict is written **before** the tree swap, so control is briefly unavailable during
-  the restart itself (up to ~2 minutes on the first, cold guard; later ones are ~4 s). Seed
-  `verify-manifest` at install time so a fresh install's first restart does not pay the full
-  `verify_change.pl --all` sweep (minutes); the guard is asynchronous, so the master keeps running
-  while it sweeps.
+  the restart itself (up to ~2 minutes on the first, cold guard; later ones are ~4 s). The installer now seeds `verify-manifest` at install time: `install.ps1` runs
+  `verify_change.pl --all --quiet --manifest ~/.president/verify-manifest` with the bundled Perl from
+  the app tree (best effort, with the full sweep as the fallback), and `build-portable.ps1` checks the
+  verifier is present in the portable payload. A fresh install's first restart then re-checks only
+  changed bytes instead of paying the full `verify_change.pl --all` sweep (minutes); the guard stays
+  asynchronous, so the master keeps running while it verifies.
 - Finish the no-fork mode: a Job Object or watchdog for the parent guard, and an absolute checkout
   path or `JAWNOS_TREE` in the spawns (`jawn:386-387`, `lib/JawnOS/Platform/Job.pm:33`, both
   relative).
@@ -468,8 +470,7 @@ shell is still to do.
   exercise it on VM200 (install, upgrade over a running house, uninstall, reinstall), then sign it
   (Authenticode). The built MSI (0.1.4187) is the P4/P5 managed-deployment option; MSIX is out of scope (D4).
   Also make the runtime build reproducible (download the portable Strawberry and `cpanm` the pinned
-  set from `.github/workflows/platform-p0.yml`) instead of trusting a prepared runtime, and seed
-  `verify-manifest` at install time.
+  set from `.github/workflows/platform-p0.yml`) instead of trusting a prepared runtime.
 - The desktop is wired on Windows in two lanes: `webview\JawnOSShell.exe` (C# WebView2, the
   default where the Evergreen runtime exists — it renders on a VM without a 3D GPU) and the Qt
   shell (`core_paths`, `core_process`, `core_secrets` with DPAPI, `core_shell`, `core_autostart`,
