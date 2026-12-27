@@ -36,6 +36,22 @@ like($board, qr/claim_team_message/, 'the team mailbox stays in the merged panel
 like($board, qr/No peasants parked right now\./, 'an empty pool has its own message');
 like($board, qr/Peasantry/, 'the commons names the peasantry');
 
+# Teams board readability (job 00000478): summary row, compact grid, click-to-open detail.
+like($board, qr/claim_team_summary/, 'the Teams pill has a summary row');
+like($board, qr/Select a team to see its agents, jobs and mailbox/, 'the summary says clicking a team opens its detail');
+like($board, qr/class="claim_team_open"/, 'each team card has an open button');
+like($board, qr/claim_team_detail/, 'each team card holds its detail block');
+like($board, qr/claim_team_section_agents/, 'the detail has an Agents section');
+like($board, qr/claim_team_section_jobs/, 'the detail has a Jobs section');
+like($board, qr/claim_team_section_mailbox/, 'the detail has a Mailbox section');
+like($board, qr/claim_team_brief/, 'a closed team card shows its agent chips');
+like($js, qr/ideTeamOpenToggle/, 'the JS toggles an open team');
+like($js, qr/ideTeamOpenApply/, 'the open team is re-applied after a poll swap');
+like($js, qr/ide_team_open/, 'the open team is remembered in localStorage');
+like($js, qr/claim_team_open/, 'clicks on the open button are bound');
+like($ide, qr/claim_team_cols/, 'the IDE lays the team detail out in columns');
+like($ide, qr/claim_team_scroll/, 'the IDE caps each detail list with a scroll');
+
 # Team, member, lease and mailbox timestamps are stored as epoch seconds; the
 # board must not divide them by 1000 (that showed a fresh team as days old).
 like($board, qr/my \$age = time\(\) - int\(\$t->\{'updated_at'\} \|\| 0\);/, 'team age is computed from the stored seconds');

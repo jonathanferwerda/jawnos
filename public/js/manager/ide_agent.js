@@ -1804,6 +1804,7 @@ function ideClaimsPanelPaint(win) {
 	});
 	idePanelFiltersApply(w);
 	ideClaimsCollapsedApply(pane);
+	ideTeamOpenApply(pane);
 	ideTeamMarkDraggable(pane);
 }
 function ideClaimsPanelSet(name, win) {
@@ -2077,6 +2078,48 @@ $(document).on('click', '#ide_claims .claim_audit_chip[data-panel-filter-sort]',
 // teams, or back to the peasantry. Each drop POSTs to the claims route; the
 // move is optimistic (the token updates immediately) and rolls back when the
 // server refuses. The poll swap is deferred while a drag or POST is in flight.
+// Clicking a team card opens its full-width detail (agents, jobs, mailbox).
+// The chosen team is remembered in this browser and re-applied after each
+// three-second board poll swap, so an open team stays open.
+var ideTeamOpenKey = 'ide_team_open';
+function ideTeamOpenSaved() {
+	var id = '';
+	try { id = localStorage.getItem(ideTeamOpenKey) || ''; } catch (e) {}
+	return id;
+}
+function ideTeamOpenPaint(pane, id) {
+	id = String(id || '');
+	pane.find('.claim_team').each(function () {
+		var card = $(this);
+		var open = !!id && (card.attr('data-team-id') || '') === id;
+		card.toggleClass('is_open', open);
+		card.closest('.claim_peasantry_team_slot').toggleClass('is_open', open);
+		card.find('.claim_team_open').first().attr('aria-expanded', open ? 'true' : 'false');
+	});
+}
+function ideTeamOpenApply(pane) {
+	if (!pane || !pane.length) { pane = $('#ide_claims'); }
+	if (!pane.length) { return; }
+	ideTeamOpenPaint(pane, ideTeamOpenSaved());
+}
+function ideTeamOpenToggle(team, pane) {
+	team = String(team || '');
+	if (!team) { return; }
+	var next = ideTeamOpenSaved() === team ? '' : team;
+	try { localStorage.setItem(ideTeamOpenKey, next); } catch (e) {}
+	ideTeamOpenApply(pane);
+}
+$(document).on('click', '#ide_claims .claim_team_open', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	var btn = $(this);
+	ideTeamOpenToggle(btn.attr('data-team-id') || btn.closest('.claim_team').attr('data-team-id') || '', btn.closest('#ide_claims'));
+});
+$(document).on('click', '#ide_claims .claim_team_head', function (e) {
+	if ($(e.target).closest('button, a, input, select, textarea, form').length) { return; }
+	var head = $(this);
+	ideTeamOpenToggle(head.closest('.claim_team').attr('data-team-id') || '', head.closest('#ide_claims'));
+});
 var ideTeamDragAgent = '';
 var ideTeamDragFrom = '';
 var ideTeamDragging = false;
@@ -2101,7 +2144,7 @@ function ideTeamMarkDraggable(pane) {
 		if (el.find('.claim_team_sendto').length) { return; }
 		var btn = $('<button type="button" class="claim_team_sendto" aria-label="Send to…" title="Send to…">→</button>');
 		if (isToken) { el.find('.claim_peasant_head').first().append(btn); }
-		else { el.find('td').first().append(btn); }
+		else { var cell = el.find('td').first(); if (!cell.length) { cell = el.find('.claim_team_member_head').first(); } cell.append(btn); }
 	});
 }
 
