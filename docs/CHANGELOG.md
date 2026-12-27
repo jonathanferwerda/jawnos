@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7590 - jawn-web: resolve height calc(percent +/- px) against the containing block
 - v0.1.7589 - jawn-web: computed style offsets, window fragment fallback
 - v0.1.7588 - agent teams: feedback triage status and promotion to a board job
 - v0.1.7587 - jawn-web capture: --app mounts Music, Gallery and Folders windows

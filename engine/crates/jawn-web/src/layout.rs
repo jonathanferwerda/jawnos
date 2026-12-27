@@ -2074,8 +2074,12 @@ impl<'a> Layout<'a> {
         let percent_height = style.height_percent.and_then(|pct| {
             containing_height.map(|basis| ((basis as i64 * pct as i64) / 100).max(0) as i32)
         });
+        let calc_height = style.height_calc.and_then(|length| {
+            containing_height.map(|basis| resolve_length(length, basis).max(0))
+        });
         let declared_height = replaced_height
             .or(percent_height)
+            .or(calc_height)
             .or(style.height)
             .or(aspect_height);
         // Auto horizontal margins centre a block that declares a width.

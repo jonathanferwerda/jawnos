@@ -436,10 +436,15 @@ pub(crate) fn computed_style_json(dom: &Dom, layout: &LayoutBindings, node: Node
         .width
         .map(length_text)
         .unwrap_or_else(|| "auto".to_string());
-    let height = style
-        .height
-        .map(|value| format!("{value}px"))
-        .unwrap_or_else(|| "auto".to_string());
+    let height = if let Some(value) = style.height {
+        format!("{value}px")
+    } else if let Some(length) = style.height_calc {
+        length_text(length)
+    } else if let Some(pct) = style.height_percent {
+        format!("{pct}%")
+    } else {
+        "auto".to_string()
+    };
     let top = style
         .top
         .map(length_text)
@@ -786,5 +791,17 @@ mod tests {
         assert!(computed.contains("\"left\":\"12%\""), "{computed}");
         assert!(computed.contains("\"right\":\"auto\""), "{computed}");
         assert!(computed.contains("\"zIndex\":\"7\""), "{computed}");
+    }
+
+    #[test]
+    fn calc_height_resolves_against_the_containing_block() {
+        let dom = Dom::parse(
+            "<div id=\"p\" style=\"position: fixed; height: 200px; width: 50px\">\
+             <div id=\"c\" style=\"height: calc(100% - 34px)\"></div>\
+             </div>",
+        );
+        let c = dom.get_element_by_id("c").unwrap();
+        let layout = bindings("", 100, 100);
+        assert_eq!(bounding_rect_parts(&dom, &layout, c), (0, 0, 50, 166));
     }
 }

@@ -1140,6 +1140,9 @@ pub struct ComputedStyle {
     /// `height: N%`, resolved against the containing block's definite height
     /// in layout (the Guide companion's `height: 100%` canvas host).
     pub height_percent: Option<i32>,
+    /// A `calc()` height that mixes px and a percentage of the containing
+    /// block height (`height: calc(100% - 34px)`).
+    pub height_calc: Option<Length>,
     /// `width`/`height` counting only content (`content-box` default) or the
     /// full padding+border box (`border-box`).
     pub box_sizing: BoxSizing,
@@ -1290,6 +1293,7 @@ impl ComputedStyle {
             max_width: None,
             height: None,
             height_percent: None,
+            height_calc: None,
             box_sizing: BoxSizing::ContentBox,
             min_height: None,
             max_height: None,
@@ -1396,6 +1400,7 @@ impl ComputedStyle {
             max_width: None,
             height: None,
             height_percent: None,
+            height_calc: None,
             box_sizing: BoxSizing::ContentBox,
             min_height: None,
             max_height: None,
@@ -2526,16 +2531,25 @@ fn apply_property(style: &mut ComputedStyle, property: &str, value: &str, parent
                     Length::Percent(pct) => {
                         style.height = None;
                         style.height_percent = Some(pct.max(0));
+                        style.height_calc = None;
                         style.replaced_intrinsic_size = None;
                     }
                     Length::Px(px) => {
                         style.height = Some(px.max(0));
                         style.height_percent = None;
+                        style.height_calc = None;
                         style.replaced_intrinsic_size = None;
                     }
                     Length::Calc { px, percent } if percent == 0 => {
                         style.height = Some(px.max(0));
                         style.height_percent = None;
+                        style.height_calc = None;
+                        style.replaced_intrinsic_size = None;
+                    }
+                    Length::Calc { px, percent } => {
+                        style.height = None;
+                        style.height_percent = None;
+                        style.height_calc = Some(Length::Calc { px, percent });
                         style.replaced_intrinsic_size = None;
                     }
                     _ => {}

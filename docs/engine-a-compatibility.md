@@ -4039,8 +4039,13 @@ open on job 00000418.
 - `windowResponseFragment` (`public/js/manager/windows.js`) falls back to
   `document.createDocumentFragment()` when `<template>.content` is absent, so
   the real app-window mount path works in jawn-web.
-- Tests: `layout_api::tests::computed_style_reports_offsets_and_z_index` and
+- Tests: `layout_api::tests::computed_style_reports_offsets_and_z_index`,
+  `layout_api::tests::calc_height_resolves_against_the_containing_block` and
   `t/1226-window-refresh.t`.
+- `style.rs`/`layout.rs` keep a `height: calc(<percent> +/- <px>)` instead of
+  dropping it (only `percent == 0` was read before): `.window_contents` uses
+  `height: calc(100% - var(--navbar_h, 36px) + 2px)`, so its height was auto
+  and the Music window's 240x317 content spilled out of the 240x210 frame.
 
 
 
