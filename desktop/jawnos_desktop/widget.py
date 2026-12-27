@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """The floating Jawn on an XFCE (or any X11) desktop.
 
 This is the native half of the wake listener. The manager page's companion
@@ -1751,9 +1752,12 @@ class FloatingJawn:
         the spot and when it was saved). The newest position wins, the same
         rule the page applies to the spot this window reports.
 
-        The move is repeated on the next idle: the window manager places a
-        newly mapped window on its own, and that placement lands after this
-        callback.
+        The spot is asked for before the map, and the move is repeated on the
+        next idle and a late timeout: the window manager places a newly mapped
+        (withdrawn) window on its own, and that placement can land after this
+        callback. Showing him at the WM's default first (often the screen
+        centre) is the wrong-position frame an enabled relocate/glide
+        transition then plays from, hence the pre-map placement below.
         """
         self._log_event("show", extra={
             "adaptive_hidden": int(bool(self.adaptive_hidden)),
@@ -1766,6 +1770,7 @@ class FloatingJawn:
                 self.obstacle_watcher.set_paused(False)
             except Exception:
                 pass
+        self._preposition_before_map()
         try:
             self.window.show()
         except Exception:
@@ -1778,18 +1783,56 @@ class FloatingJawn:
         # has been handled; one late move settles that placement too.
         GLib.timeout_add(150, self._restore_window_pos)
 
-    def _restore_window_pos(self):
+    def _face_window_origin(self):
+        """Window origin that puts his remembered face spot on the glass.
+
+        The same geometry before map and after it: face_pos is the face's
+        top-left on screen, and the portrait allocation offsets the window
+        origin to that box. None when there is no spot or window yet.
+        """
         pos = self.face_pos
-        if (pos is None or self.drag or not self.window
-                or not self.window.get_visible()):
-            return False
+        if pos is None or not self.window:
+            return None
         try:
             screen = self.window.get_screen()
             alloc = self.portrait.get_allocation()
-            left, top = placement.origin_for_spot(
+            return placement.origin_for_spot(
                 pos[0], pos[1], alloc.x, alloc.y,
                 screen.get_width(), screen.get_height(),
                 self.face_w, self.face_h, over=self._frame_over())
+        except Exception:
+            return None
+
+    def _preposition_before_map(self):
+        """Ask for his spot while the re-shown window is still withdrawn.
+
+        A window manager places a re-mapped notification window on its own,
+        often at the screen centre; moving only after show() let that wrong
+        position paint for a frame, and an enabled relocate/glide transition
+        then animated out from there. Set layer-shell margins or the requested
+        geometry before the map so the first painted frame is already at his
+        spot. The post-show idle/timeout restores remain the fallback for a WM
+        that re-places after map.
+        """
+        if self.drag or not self.window or self.face_pos is None:
+            return
+        target = self._face_window_origin()
+        if target is None:
+            return
+        try:
+            self._move_window(target[0], target[1])
+        except Exception:
+            pass
+
+    def _restore_window_pos(self):
+        if (self.face_pos is None or self.drag or not self.window
+                or not self.window.get_visible()):
+            return False
+        target = self._face_window_origin()
+        if target is None:
+            return False
+        left, top = target
+        try:
             try:
                 current = self._window_origin()
             except Exception:

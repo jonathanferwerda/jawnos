@@ -338,7 +338,14 @@ measured from a live pointer event (the outer-window chrome estimate is only the
 fallback), so an embedded WebUI's own shell bars do not offset the conversion;
 the widget echoes an adopted page spot back on the same stamp. A drag on either
 half is the spot the other keeps, and an avoidance step never becomes the
-person's pin.
+person's pin. On the desktop the GTK widget takes that spot before it maps a
+re-shown window: a withdrawn notification window is placed anew by the window
+manager when mapped, and showing it first let that default (often the screen
+centre) flash for a frame before the idle and 150 ms restores moved him, which
+an enabled relocate or glide transition then played from. The pre-map move sets
+the layer-shell margins or the requested geometry while the window is still
+hidden; the post-show idle and late restores stay as the fallback for a window
+manager that re-places after the map.
 
 Every move the floating Jawn makes is logged with its cause, both endpoints,
 the surface and the obstacle counts that drove it. The GTK widget writes to

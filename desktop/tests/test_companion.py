@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Unit tests for the desktop app's ownership of the floating Jawn.
 
 The widget itself needs GTK and a display; these cover the lifetime rules the
@@ -306,6 +307,38 @@ class ThejawnExtensionWidgetTests(unittest.TestCase):
                                 "hearing is at most 15 fps")
         self.assertIn("_cancel_pulse", self.function_source("_hide_window"))
         self.assertIn("_start_pulse", self.function_source("_show_window"))
+
+    def test_show_takes_his_spot_before_the_window_maps(self):
+        # Adaptive alt-tab hands the glass back to the native widget. A
+        # re-mapped notification window is placed by the WM at its own default
+        # (often the screen centre); asking for the saved/adopted spot only
+        # after show() let that wrong position paint, and an enabled
+        # relocate/glide transition then animated from it. The pre-map move
+        # must happen before window.show(), with the idle/late restores kept.
+        show = self.function_source("_show_window")
+        pre_call = show.find("_preposition_before_map()")
+        mapped = show.find("self.window.show()")
+        self.assertGreater(pre_call, -1, "_show_window pre-positions before map")
+        self.assertGreater(mapped, -1, "_show_window still maps the window")
+        self.assertLess(pre_call, mapped,
+                        "his spot is requested before window.show(), not after")
+        self.assertIn("_restore_window_pos", show)
+        self.assertIn("idle_add(self._restore_window_pos)", show)
+        self.assertIn("timeout_add(150, self._restore_window_pos)", show)
+
+        pre = self.function_source("_preposition_before_map")
+        self.assertIn("_move_window", pre)
+        # Pre-map placement runs while withdrawn: the visible guard belongs to
+        # the post-map restore, not to the move before display.
+        self.assertNotIn("get_visible", pre)
+
+        origin = self.function_source("_face_window_origin")
+        self.assertIn("origin_for_spot", origin)
+        self.assertIn("self.face_pos", origin)
+
+        restore = self.function_source("_restore_window_pos")
+        self.assertIn("get_visible", restore)
+        self.assertIn("_face_window_origin()", restore)
 
     def test_keep_above_restacks_in_process_without_xdotool(self):
         raise_above = self.function_source("_raise_above")

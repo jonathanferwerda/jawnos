@@ -855,6 +855,14 @@ static SVG rather than the JS theatre, so each effect gets its own fade
 length and Shuffle rotates the effects by move. Shuffle rotates the
 effects for moves too; None makes a move instant in every surface.
 Dragging is always the person's own motion and never plays a transition.
+Adaptive alt-tab hands the glass back to this widget when the WebUI loses
+focus; the window is then moved to its adopted or remembered spot while
+still withdrawn, before `show()` maps it. A re-mapped notification window is
+otherwise placed by the window manager at its own default (often the screen
+centre) for a frame, and the out-half of a relocate transition would play
+from there; the pre-map move sets the layer-shell margins or requested
+geometry first, and the post-show idle and 150 ms restores stay as the
+fallback for a WM that re-places after map.
 
 ## Their tools
 

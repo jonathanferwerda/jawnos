@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7604 - desktop: place the companion at its spot before the overlay maps
 - v0.1.7603 - jawn-web capture: verify the login session and add --folder for folders
 - v0.1.7602 - phone power profiles: app device.settings bridge wrappers (refresh rate, brightness, dark mode, battery saver, private DNS), performance/balanced/saver apply in power_apply_plan, claim job_id pin
 - v0.1.7601 - docs: drop the stale phone digital-assistant deferred plan
