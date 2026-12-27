@@ -307,6 +307,7 @@ if    ($cmd eq 'claim')   { cmd_claim($root, $common) }
 elsif ($cmd eq 'list')    { cmd_list($root, $common) }
 elsif ($cmd eq 'check')   { cmd_check($root, $common) }
 elsif ($cmd eq 'release') { cmd_release($root, $common) }
+elsif ($cmd eq 'adopt')   { cmd_adopt($root, $common) }
 elsif ($cmd eq 'prune')   { cmd_prune($root, $common) }
 elsif ($cmd eq 'warn')    { cmd_warn($root, $common) }
 elsif ($cmd eq 'message') { cmd_message($root, $common) }
@@ -1449,6 +1450,119 @@ sub cmd_release {
 	for my $c (@removed) {
 		print 'released ', $c->{'id'}, '  ', ($c->{'task'} // '?'), '  ', ($c->{'agent'} // '?'), "\n";
 	}
+}
+
+sub cmd_adopt {
+	my ($root, $common) = @_;
+	my $dir   = claims_dir($common);
+	my $explicit_agent = defined $opt{'agent'} && length $opt{'agent'} ? $opt{'agent'} : undef;
+	my $caller = defined $explicit_agent ? $explicit_agent : default_agent();
+	my $by_worktree = defined $opt{'worktree'} && length $opt{'worktree'};
+	my $reason = defined $opt{'note'} ? $opt{'note'} : '';
+	my $job_override = defined $opt{'job'} && length $opt{'job'} ? pad_id($opt{'job'}) : undef;
+	my @adopted;
+	with_lock($dir, sub {
+		my @claims = read_claims($dir);
+		my @sel;
+		if ($by_worktree) {
+			my $wt = norm_path($opt{'worktree'});
+			@sel = grep { norm_path($_->{'worktree'} // '') eq $wt } @claims;
+		} elsif (defined $opt{'id'} && length $opt{'id'}) {
+			my $id = pad_id($opt{'id'});
+			@sel = grep { ($_->{'id'} // '') eq $id } @claims;
+			fail(1, "no claim $id") unless @sel;
+		} elsif (defined $opt{'task'} && length $opt{'task'}) {
+			my $t = $opt{'task'};
+			@sel = grep { ($_->{'task'} // '') eq $t } @claims;
+		} else {
+			my @in = grep { norm_path($_->{'worktree'} // '') eq norm_path($root) } @claims;
+			my @own = grep { release_owner_ok($_->{'agent'} // '', $caller) } @in;
+			@sel = @own ? @own : @in;
+		}
+		if (@sel > 1) {
+			my @mine = grep { same_claim_owner($_->{'agent'} // '', $caller) } @sel;
+			@sel = @mine if @mine;
+		}
+		if (@sel > 1) {
+			fail(1, 'multiple claims match (' . join(', ', map { $_->{'id'} } @sel) . '); pass --id N to adopt one');
+		}
+		my $c = $sel[0];
+		return unless $c;
+		my $old_agent = $c->{'agent'} // '';
+		my $is_own = length $old_agent && release_owner_ok($old_agent, $caller);
+		if (!$is_own && !$opt{'force'}) {
+			fail(1, 'claim ' . ($c->{'id'} // '?') . ' by ' . ($old_agent || '?')
+				. ' belongs to another agent; pass --force to adopt/take it over');
+		}
+		my $now = time;
+		my $wt_path = $c->{'worktree'} // '';
+		my $lease_expired = (defined $c->{'pulse'} && defined $c->{'lease_ttl'}
+			&& ($c->{'pulse'} + $c->{'lease_ttl'}) < $now) ? 1 : 0;
+		my $wt_missing = (length $wt_path && !-d $wt_path) ? 1 : 0;
+		my $stale = ($lease_expired || $wt_missing) ? 1 : 0;
+		$c->{'history'} = [] unless ref $c->{'history'} eq 'ARRAY';
+		push @{$c->{'history'}}, {
+			at => $now, action => 'adopt', from => $old_agent, to => $caller,
+			force => $opt{'force'} ? 1 : 0, stale => $stale,
+			lease_expired => $lease_expired, worktree_missing => $wt_missing,
+			reason => $reason, job_id => $job_override // $c->{'job_id'},
+		};
+		$c->{'adopted_from'} = $old_agent if length $old_agent;
+		$c->{'adopted_at'} = $now;
+		$c->{'agent'} = $caller;
+		$c->{'pulse'} = $now;
+		$c->{'updated'} = $now;
+		$c->{'phase_since'} = $now;
+		$c->{'phase'} = 'working';
+		$c->{'lease_ttl'} = 1800 unless defined $c->{'lease_ttl'} && length $c->{'lease_ttl'};
+		$c->{'pulse_count'} = ($c->{'pulse_count'} // 0) + 1;
+		$c->{'last_pulse_tool'} = 'adopt';
+		write_claim($dir, $c);
+		my $notified = 0;
+		if (length $old_agent && !same_claim_owner($old_agent, $caller)) {
+			my $msg = eval { _write_note($root, $dir, $caller, $old_agent,
+				'Claim ' . ($c->{'id'} // '?') . ' (' . ($c->{'task'} // '?') . ') adopted by ' . $caller
+				. ($stale ? ' (stale/abandoned' . ($wt_missing ? ', worktree gone' : ', lease expired') . ')' : '')
+				. ($reason ne '' ? ': ' . $reason : '.')
+				. ' Paths, goal, job and lease transferred; adoption recorded.',
+				'normal', '', undef, 0); };
+			$notified = (ref $msg eq 'HASH' && defined $msg->{'id'}) ? 1 : 0;
+		}
+		my $jid = $job_override;
+		if (!defined $jid && defined $c->{'job_id'} && length $c->{'job_id'}) {
+			$jid = pad_id($c->{'job_id'});
+		}
+		my ($job_code, $job_data, $job_warning);
+		if (defined $jid && length $jid) {
+			my $jobs_script = "$root/scripts/agent_jobs.pl";
+			if (-f $jobs_script) {
+				my $jcwd = (length $wt_path && -d $wt_path) ? $wt_path : $root;
+				my @targv = ('take', '--id', $jid, '--claim', $c->{'id'}, '--agent', $caller, '--force', '--json');
+				($job_code, $job_data) = run_jobs_json($jcwd, $jobs_script, @targv);
+				if ($job_code != 0 || ref $job_data ne 'HASH' || !$job_data->{'ok'}) {
+					$job_warning = "claim adopted but job $jid relink failed (exit $job_code); run: agent_jobs.pl take --id $jid --claim $c->{'id'} --agent $caller --force";
+				}
+			} else {
+				$job_warning = "claim adopted but agent_jobs.pl missing; job $jid not relinked";
+			}
+		}
+		push @adopted, { id => $c->{'id'}, task => $c->{'task'}, from => $old_agent, agent => $caller,
+			job_id => $jid, notified => $notified, stale => $stale, job_warning => $job_warning };
+	});
+	for my $a (@adopted) {
+		if ($opt{'json'}) {
+			print $JSON_ONE->encode({ ok => 1, adopted => $a->{'id'}, task => $a->{'task'},
+				from => $a->{'from'}, agent => $a->{'agent'}, job_id => $a->{'job_id'},
+				notified => $a->{'notified'}, stale => $a->{'stale'}, job_warning => $a->{'job_warning'} }), chr(10);
+		} else {
+			print 'adopted ', $a->{'id'}, '  ', ($a->{'task'} // '?'), '  ', ($a->{'from'} || '?'), ' -> ', $a->{'agent'}, chr(10);
+			print '  job ', $a->{'job_id'}, ' relinked;', chr(10) if defined $a->{'job_id'} && length $a->{'job_id'};
+			print 'old holder notified;', chr(10) if $a->{'notified'};
+			print '  (stale/abandoned)', chr(10) if $a->{'stale'};
+			print '  WARNING: ', $a->{'job_warning'}, chr(10) if defined $a->{'job_warning'} && length $a->{'job_warning'};
+		}
+	}
+	fail(1, 'no claim to adopt for ' . ($by_worktree ? norm_path($opt{'worktree'}) : $root)) unless @adopted;
 }
 
 sub cmd_message {

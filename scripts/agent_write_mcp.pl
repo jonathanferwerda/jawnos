@@ -1085,7 +1085,7 @@ sub tool_list {
 				. 'doc/prose paths (docs/, *.md, AGENTS.md, .agents/, LICENSE) is reported and allowed, '
 				. 'unless either claim is exclusive (overlap refused even when both pass shared). '
 				. 'When the checkout has scripts/agent_jobs.pl the claim also guards the slice on the job board: a matching slice already done or claimed by another agent/worktree/claim refuses (names the job id; force overrides), a matching open or own slice is linked, and when none matches a slice job is created and linked. Pass job to link an explicit slice. '
-				. 'Arguments: action (claim, the default; release; message), goal (what you are doing; required '
+				. 'Arguments: action (claim, the default; adopt, release; message), goal (what you are doing; required '
 				. 'for a new claim), paths (array of repo paths, directories or * globs, relative to the '
 				. 'worktree; worktree-prefixed paths such as .worktrees/<task>/lib/Foo.pm are accepted '
 				. 'and stripped), task (slug; defaults to the branch with agent/ removed), next (the step '
@@ -1105,7 +1105,7 @@ sub tool_list {
 			inputSchema => {
 				type => 'object',
 				properties => {
-					action => { type => 'string', enum => ['claim', 'release', 'message', 'reply'] },
+					action => { type => 'string', enum => ['claim', 'adopt', 'release', 'message', 'reply'] },
 					goal => { type => 'string' },
 					paths => { type => 'array', items => { type => 'string' } },
 					task => { type => 'string' },
@@ -5273,8 +5273,8 @@ sub call_claim_tool {
 	my $e = check_keys($args, qw(action goal paths task next note shared exclusive to text priority agent id job worktree cwd ttl force scope reply_to reply_all status));
 	return _bad_arg($e) if defined $e;
 	my $action = defined $args->{'action'} ? $args->{'action'} : 'claim';
-	return _bad_arg('action must be claim, release, message or reply')
-		unless is_str($action) && ($action eq 'claim' || $action eq 'release' || $action eq 'message' || $action eq 'reply');
+	return _bad_arg('action must be claim, adopt, release, message or reply')
+		unless is_str($action) && ($action eq 'claim' || $action eq 'adopt' || $action eq 'release' || $action eq 'message' || $action eq 'reply');
 	return _bad_arg('reply_all must be a boolean') if exists $args->{'reply_all'} && !is_bool($args->{'reply_all'});
 	return _bad_arg('force must be a boolean') if exists $args->{'force'} && !is_bool($args->{'force'});
 	return _bad_arg('shared must be a boolean') if exists $args->{'shared'} && !is_bool($args->{'shared'});
