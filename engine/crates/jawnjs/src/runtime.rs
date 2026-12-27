@@ -2978,7 +2978,12 @@ impl Runtime {
         }
         if self.heap_objects() > self.max_heap_objects {
             return Err(Signal::Fatal(
-                "heap budget exceeded; script stopped".to_string(),
+                format!(
+                    "heap budget exceeded; script stopped (heap_objects={} max_heap_objects={} heap_bytes={})",
+                    self.heap_objects(),
+                    self.max_heap_objects,
+                    self.heap_bytes()
+                ),
             ));
         }
         if self.max_heap_bytes > 0 && self.heap_bytes() > self.max_heap_bytes {

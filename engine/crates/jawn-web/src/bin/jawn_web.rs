@@ -150,6 +150,51 @@ fn parse_rect(value: &str) -> (u32, u32) {
     }
 }
 
+/// Throttle a repeating host error line so a page whose every pump turn
+/// fails (for example a heap budget stop) cannot fill the host's stderr log:
+/// a new message logs at once, and the same message logs at most once per
+/// interval with the number of repeats it stood for.
+struct LogThrottle {
+    last: String,
+    repeats: u64,
+    last_log_ms: u64,
+    logged: bool,
+    interval_ms: u64,
+}
+
+impl LogThrottle {
+    fn new(interval_ms: u64) -> LogThrottle {
+        LogThrottle {
+            last: String::new(),
+            repeats: 0,
+            last_log_ms: 0,
+            logged: false,
+            interval_ms,
+        }
+    }
+
+    /// Record one occurrence at `now_ms`; returns the line to print, if any.
+    fn record(&mut self, message: &str, now_ms: u64) -> Option<String> {
+        if self.logged && message == self.last {
+            self.repeats += 1;
+            if now_ms.saturating_sub(self.last_log_ms) < self.interval_ms {
+                return None;
+            }
+            let repeats = self.repeats;
+            self.repeats = 0;
+            self.last_log_ms = now_ms;
+            return Some(format!(
+                "{message} (repeated {repeats} more time(s) since the last line)"
+            ));
+        }
+        self.last = message.to_string();
+        self.repeats = 0;
+        self.logged = true;
+        self.last_log_ms = now_ms;
+        Some(message.to_string())
+    }
+}
+
 fn content_view_app_id(value: &str) -> String {
     let trimmed = value.trim();
     if trimmed.is_empty() {
@@ -458,6 +503,7 @@ fn run_isolated_host(
     }
     let deadline = seconds.map(|s| Instant::now() + Duration::from_secs_f32(s.max(0.0)));
     let content_refresh = Duration::from_millis(500);
+    let mut pump_log = LogThrottle::new(10_000);
     while window.is_running() {
         let mut force_present = false;
         if row_bound {
@@ -535,7 +581,12 @@ fn run_isolated_host(
                         present_pixels_changed(&mut window, &pixels, &mut presented)?;
                     }
                 }
-                Err(error) => eprintln!("jawn-web: content process pump: {error}"),
+                Err(error) => {
+                    let message = format!("jawn-web: content process pump: {error}");
+                    if let Some(line) = pump_log.record(&message, unix_ms()) {
+                        eprintln!("{line}");
+                    }
+                }
             }
         }
         match host.step(unix_ms()) {
@@ -869,12 +920,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if let (Some(url), Some(rt)) = (url_arg.as_deref(), js_runtime.as_mut()) {
                     let settle_policy = jawn_web::host_page_policy(first_party);
                     let end = Instant::now() + Duration::from_millis(ms);
+                    let mut settle_log = LogThrottle::new(10_000);
                     while Instant::now() < end {
                         let now_ms = unix_ms();
                         if let Err(error) =
                             page.pump_async_at(&mut **rt, 4096, now_ms)
                         {
-                            eprintln!("jawn-web: settle pump: {error}");
+                            let message = format!("jawn-web: settle pump: {error}");
+                            if let Some(line) = settle_log.record(&message, now_ms) {
+                                eprintln!("{line}");
+                            }
                         }
                         let _ = page.pump_dynamic_assets(
                             &mut **rt,
@@ -947,6 +1002,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let deadline = seconds.map(|s| Instant::now() + Duration::from_secs_f32(s.max(0.0)));
     let content_refresh = Duration::from_millis(500);
+    let mut pump_log = LogThrottle::new(10_000);
     while window.is_running() {
         let mut force_present = false;
         if content_view {
@@ -1077,7 +1133,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if let Err(error) = page.pump_async_at(&mut **rt, 1024, now_ms) {
                         // A throwing timer/job is contained per turn; the host and
                         // compositor keep running (A4.1 watchdog/error containment).
-                        eprintln!("jawn-web: pump: {error}");
+                        // Repeated identical failures are throttled so a stuck page
+                        // cannot bloat the host log.
+                        let message = format!("jawn-web: pump: {error}");
+                        if let Some(line) = pump_log.record(&message, now_ms) {
+                            eprintln!("{line}");
+                        }
                     }
                 }
                 if page.is_dirty() && visible {
@@ -1099,6 +1160,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pump_error_log_throttle_keeps_a_new_message_and_aggregates_repeats() {
+        let mut throttle = LogThrottle::new(10_000);
+        assert_eq!(throttle.record("a", 1_000).as_deref(), Some("a"));
+        assert_eq!(throttle.record("a", 2_000), None);
+        assert_eq!(throttle.record("a", 3_000), None);
+        assert_eq!(
+            throttle.record("a", 11_000).as_deref(),
+            Some("a (repeated 3 more time(s) since the last line)")
+        );
+        assert_eq!(throttle.record("b", 12_000).as_deref(), Some("b"));
+        assert_eq!(throttle.record("b", 13_000), None);
+        assert_eq!(
+            throttle.record("b", 22_000).as_deref(),
+            Some("b (repeated 2 more time(s) since the last line)")
+        );
+    }
 
     #[test]
     fn content_view_identity_accepts_bare_and_prefixed_ids() {

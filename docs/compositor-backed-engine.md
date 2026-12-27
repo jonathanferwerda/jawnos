@@ -6832,4 +6832,21 @@ Tests: crate `image_decode`/`layout` tests, `tests/icon_images.rs`
 
 `UiGallery` (lib/JawnOS/Domain/UiGallery.pm) ports the Gallery app (gallery_home/gallery_album) to a read-only protocol screen: home lists the appointment-file albums from `GuideGallery::_guide_gallery_tiles` (images/videos; audio recordings stay in the spoken answer), opening an album lists its tiles with Back/Refresh and scroll/key navigation. It reuses the existing controller/session-free tile reader, registers through `UiProtocol`, and is covered in t/2111-engine-ui-apps.t.
 
+### jawn-web host pump-error log throttle and heap diagnostics landed 2026-12-27 (job 00000513)
+
+- **Live table finding:** the jawn-web Manager host left running on the jawnos-compositor
+  table desktop (22 h) logged `jawn-web: pump: [timer id=N] heap budget exceeded; script
+  stopped` on every turn; `~/.xsession-errors` grew to 59 MB / ~170k lines and the host's
+  live heap stayed above the 2,000,000-object first-party cap.
+- **Heap diagnostics:** the jawnjs runtime heap budget error now names the numbers
+  (`heap budget exceeded; script stopped (heap_objects=N max_heap_objects=N heap_bytes=N)`)
+  so an operator log says whether the live set is over the cap or the cap is the issue.
+- **Log throttle:** `jawn_web.rs` `LogThrottle` throttles the repeating pump, settle-pump
+  and content-process pump error lines: a new message logs at once and the same message at
+  most once per 10 s with the number of repeats it stood for
+  (`pump_error_log_throttle_keeps_a_new_message_and_aggregates_repeats`).
+- **Remaining:** the live-set growth to the cap (GC retention or the page's own state) is
+  still to be measured with the new numbers; this slice stops the log spam and makes the
+  next table run name the numbers.
+
 
