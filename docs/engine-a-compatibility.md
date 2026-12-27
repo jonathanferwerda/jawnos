@@ -3823,6 +3823,39 @@ open on job 00000418.
   t/2105 source pins.
 
 
+## 57. A8.2 Android multiprocess content process landed 2026-12-27 (job 00000321)
+
+- **Content-process host:** `engine/crates/jawn-web-android/src/content_process.rs`
+  adds `AndroidContentHost`, a one-window host over `jawn_web::WindowContentHost`:
+  it opens the page in a separate content process launched from a
+  `ProcessLaunch`, captures the guest's RGB24 frame (`capture`), converts it to
+  an opaque RGBA `FrameBuffer` (`rgb24_frame`) and posts it through the app's
+  `FrameTarget` (the Android `SurfaceView` on device, `RecordingFrameTarget` on
+  host tests). `android_content_launch(program, origin, first_party)` builds the
+  `--content-process --ipc-stdio --site <origin> --profile android --sandbox
+  first-party|untrusted --runtime jawnjs` launch with the house minimum
+  environment, so a trusted Manager origin gets `SandboxProfile::first_party()`
+  (route bridge allowed) and untrusted pages get the untrusted sandbox.
+- **Crash recovery and reattach:** `step(now_ms)` polls the child through the
+  supervisor (`ContentHostStep::Crashed` / `Restarted`), relaunching the guest
+  after its backoff and re-navigating the window to its page; `attach`/`detach`
+  rebind the SurfaceView target and `resize` reconfigures the guest's window
+  surface plus the target geometry. Input events and `pump` forward to the
+  guest's IPC channel.
+- **Tests:** `tests/a8_android_multiprocess.rs` (4 passed, host run 2026-12-27):
+  the first-party/untrusted launch shape, RGB24 to RGBA conversion and refusal
+  of short/empty frames, a scripted guest whose frames bind to the SurfaceView
+  target and whose exit 7 is recorded as a crash, relaunched after the backoff
+  with the window re-navigated, and a resize + input-forwarding round trip.
+  Existing crate tests stay green (a8_android_five_slices 8 passed,
+  a8_android_parity 5 passed). `cargo test -p jawn-web-android`.
+- **Device verification pending:** the on-device run (SM-S721W phone,
+  `JawnNativeWebActivity` loading the real Manager page in the separate content
+  process and binding its surface) is still open; the A8.1 page-fetch blocker
+  (job 00000368, paired Manager endpoint `goujawn` offline, `:45545` unreachable
+  from the app tailnet) must clear first. ABI wiring in `abi.rs` for the app's
+  JNI shim to drive `AndroidContentHost` is the next step after that.
+
 
 
 

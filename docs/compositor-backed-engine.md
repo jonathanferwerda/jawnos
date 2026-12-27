@@ -6683,4 +6683,18 @@ root cause and the remaining CPU/PSS profile stay open on **job 00000418**.
   host loop on table/laptop/phone and the coordinator page retirement
   (job 00000124).
 
+### A8.2 Android multiprocess content process landed 2026-12-27 (job 00000321)
+
+`engine/crates/jawn-web-android/src/content_process.rs` adds `AndroidContentHost`:
+a page window hosted in a separate content process (`WindowContentHost`, a
+`ProcessLaunch` from `android_content_launch` with the first-party Manager
+sandbox or the untrusted one), whose captured RGB24 frames are converted by
+`rgb24_frame` and posted into the app's `SurfaceView` `FrameTarget`. `step`
+records a crash and relaunches/re-navigates after the supervisor backoff;
+`attach`/`detach`/`resize` rebind the surface; input and `pump` cross the IPC
+channel. Host tests: `engine/crates/jawn-web-android/tests/a8_android_multiprocess.rs`
+(4 passed, 2026-12-27) and the existing crate tests stay green. Device
+verification on the phone awaits the A8.1 endpoint blocker (job 00000368); the
+app's JNI shim (`abi.rs`) wiring to this host is the follow-up.
+
 

@@ -15,6 +15,7 @@
 mod accessibility;
 mod bridge;
 mod chooser;
+mod content_process;
 mod host;
 mod ime;
 mod input;
@@ -39,6 +40,10 @@ pub use bridge::{
 pub use chooser::{
     DownloadBridge, DownloadReceipt, DownloadTransport, FileChooserBridge, FileChooserRequest,
     HostIoError, RecordingDownloadTransport, MAX_DELIVERY_BYTES, REQUEST_FILE_CHOOSER,
+};
+pub use content_process::{
+    android_content_launch, rgb24_frame, AndroidContentHost, ANDROID_CONTENT_RUNTIME,
+    ANDROID_PROFILE,
 };
 pub use host::{load_result_abi, AndroidPageHost, FrameTarget, RecordingFrameTarget};
 pub use ime::{AndroidImeEvent, ImeBridge, ImeOutcome};
