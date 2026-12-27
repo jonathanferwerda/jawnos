@@ -1542,10 +1542,27 @@ sub power_apply_plan {
 	my $writable = scalar grep { -w "$_/scaling_governor" } @policy;
 	my $mobile = (&subs::device_setter() || '') eq 'mobile';
 	if ($mobile && !$writable) {
-		# Android exposes no public CPU-governor API, and the app's bridge has
-		# no performance-mode method yet. A phone is told the truth instead of
-		# being sent a call nothing answers. ok=1 records the decision so the
-		# ten-second tick stops retrying it; supported=0 tells the app.
+		my $phone = eval { &subs::phone_profile_apply($plan) };
+		if (ref $phone eq 'HASH' && $phone->{'ok'} && $phone->{'supported'}) {
+			my $state = {
+				at => &subs::rightNow(),
+				source => $source,
+				plan => $plan,
+				limit => $limit,
+				boost => $boost,
+				boot => &power_boot_id(),
+				ok => 1,
+				error => '',
+				supported => 1,
+			};
+			&power_last_applied_save($state);
+			return { ok => 1, supported => 1, bridge => 1, plan => $plan, limit => $limit,
+				source => $source, phone => $phone };
+		}
+		# Android exposes no public CPU-governor API and the phone's profile
+		# bridge is silent or ungranted: told the truth instead of being sent a
+		# call nothing answers. ok=1 records the decision so the tick stops
+		# retrying it; supported=0 tells the app.
 		$answer = { ok => 1, supported => 0, error => '', bridge => 1, plan => $plan, limit => $limit,
 			reason => 'Android does not expose the CPU plan' };
 		my $state = {

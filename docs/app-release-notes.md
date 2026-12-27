@@ -5,6 +5,16 @@ this file, adds the release date and the version codes that are actually
 staged, and writes it back to the release. Keep the newest release at the top
 under a dated heading; older sections stay as history.
 
+## 2026-12-27 — phone settings bridge and phone power profiles
+
+- **Phone power profiles for the display and the night filter.** The app gains
+  a whitelisted `device.settings` bridge over `WRITE_SECURE_SETTINGS` (refresh
+  rate, brightness, dark mode, battery saver, private DNS) and the Power app
+  and Guide speak phone profiles through it: performance raises the refresh
+  rate and brightness, balanced keeps the standard rate at 70%, power saver
+  drops the rate, dims to 40%, turns the night filter and Android's Battery
+  saver on. Build 1564 / 0.118.566.
+
 ## 2026-12-27 — phone media state for the idle saver guard
 
 - **The idle saver stands down while audio or video plays.** `device.state`

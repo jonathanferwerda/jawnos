@@ -46,6 +46,8 @@ my %known = map { $_ => 1 } qw(
 	health.read
 	power.wake_lock
 	power.wake_unlock
+	power.battery_saver
+	device.settings
 	sms.send
 	sms.list
 	mms.list

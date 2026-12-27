@@ -1089,6 +1089,9 @@ sub cmd_claim {
 			fail(1, "could not take slice $slice_job_id: $why");
 		}
 		$claim->{'job_id'} = $slice_job_id;
+		# Pin the link to disk: an explicit --job or a slice the guard reuses
+		# skips the post branch above, and write-guard reads job_id from here.
+		with_lock($dir, sub { write_claim($dir, $claim) });
 	}
 
 	if ($opt{'json'}) {

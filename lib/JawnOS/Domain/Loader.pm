@@ -168,6 +168,9 @@ our %DOMAIN_MODULE;
 	# RefreshRate: the scheduled landing-replay report (scripts/refresh_rate.pl),
 	# kept on the same Butler/cadence/banked-report pattern as the two audits.
 	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::RefreshRate' for qw(refresh_rate_enabled refresh_rate_cadence refresh_rate_interval refresh_rate_count refresh_rate_report refresh_rate_bank refresh_rate_next refresh_rate_due refresh_rate_tick refresh_rate_run);
+	# PhoneSettings: the phone's own display, night-filter and resolver settings
+	# through the app's device.settings bridge, and the phone power profiles.
+	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::PhoneSettings' for qw(phone_settings_bridge_ok phone_setting_read phone_settings_read phone_setting_set refresh_rate_phone_set refresh_rate_phone_read brightness_phone_set brightness_phone_read dark_mode_phone_set dark_mode_phone_read battery_saver_phone_set private_dns_phone_set private_dns_phone_read phone_profile_settings phone_profile_apply);
 	# CodingToolsAudit: the scheduled per-mode pricing of the coding search tools
 	# (scripts/coding_tools_audit.pl), kept on the same Butler/cadence/banked-report
 	# pattern as the RefreshRate report above.
