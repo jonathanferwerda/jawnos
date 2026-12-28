@@ -171,7 +171,7 @@ my @builds = (
 		label   => 'web engine host',
 		# jawnjs is the own dependency-free JS runtime the Manager page runs on;
 		# without a backend the host reports `none` and the shell will not open.
-		features => 'wayland,jawnjs',
+		features => $web_features,
 	},
 	{
 		package => 'jawn-web',

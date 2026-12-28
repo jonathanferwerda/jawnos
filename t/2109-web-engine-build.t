@@ -9,6 +9,7 @@ use warnings;
 
 use Cwd qw(abs_path);
 use File::Copy qw(copy);
+use File::Slurp qw(read_file);
 use File::Path qw(make_path);
 use File::Spec;
 use File::Temp qw(tempdir);
@@ -176,6 +177,8 @@ like( $out, qr/^built: .*jawn-ui-coordinator/m, 'and the coordinator host' );
     like( $args, qr/-p jawn-ui --example coordinator --features wayland/, 'the coordinator example builds with the wayland feature' );
 	like( $args, qr/-p jawn-web --bin jawn-web --features wayland,jawnjs(?:,x11)?/,
 		'the web host builds with the wayland feature and the jawnjs backend' );
+	like( read_file($script), qr/features => \$web_features/,
+		'the web host feature list adds x11 when libX11 is available' );
 	like( $args, qr/-p jawn-web --bin jawn-web-console --features jawnjs/,
 		'the JS console host builds with the jawnjs backend' );
 }

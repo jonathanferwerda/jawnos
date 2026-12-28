@@ -249,7 +249,7 @@ defaults, and the resolved size is what the Shell passes to the host. Tests:
 optional `x11` feature (`X11Window`, plain libX11) and `jawn-web` uses it when
 the session has no Wayland compositor, so `jawnos-desktop --engine jawn-web`
 loads on the laptop's XFCE/X11 instead of exiting 2. `scripts/build_web.pl`
-adds the feature when libX11 is available. `jawn_web_panel.py` gives the
+passes the `x11` feature to the jawn-web host when libX11 is available. `jawn_web_panel.py` gives the
 engine the Qt control panel and tray (`ControlPanel`, show view/log, restart,
 the engine selector and the admin/console bridge action); `--panel` opens the
 panel beside the view, and `--capture`/`--measure-pid` are one-off launches
