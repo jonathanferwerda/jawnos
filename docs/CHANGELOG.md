@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-28
 
+- v0.1.7656 - docs: enable jawnos_survey in the MCP profile example
+- survey: bounded agent-requested allowance with reason and claimed paths
 - v0.1.7655 - engine: X11 IME focuses after map and filters events with a null window
 - v0.1.7654 - claims: compact jawnos_claims list and recent-only piggyback
 - v0.1.7652 - device: advertised capability tokens and panel action gating
