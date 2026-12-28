@@ -9,8 +9,9 @@
 //! behind the `x11` feature and links only libX11.
 
 use std::ffi::CString;
-use std::os::raw::{c_char, c_int, c_long, c_uint, c_ulong, c_void};
+use std::os::raw::{c_char, c_int, c_long, c_uint, c_ulong, c_ushort, c_void};
 use std::ptr;
+use std::slice;
 use std::time::Duration;
 
 use crate::input::{InputEvent, Key, Modifiers, PointerButton};
@@ -22,12 +23,18 @@ type Atom = c_ulong;
 type Visual = c_void;
 type GContext = *mut c_void;
 type XImage = c_void;
+type Xim = c_void;
+type Xic = c_void;
+type XIMStyle = c_ulong;
+type XIMProc = Option<unsafe extern "C" fn(*mut Xim, *mut c_void, *mut c_void)>;
 
 const KEY_PRESS: c_int = 2;
 const KEY_RELEASE: c_int = 3;
 const BUTTON_PRESS: c_int = 4;
 const BUTTON_RELEASE: c_int = 5;
 const MOTION_NOTIFY: c_int = 6;
+const FOCUS_IN: c_int = 9;
+const FOCUS_OUT: c_int = 10;
 const EXPOSE: c_int = 12;
 const DESTROY_NOTIFY: c_int = 17;
 const MAP_NOTIFY: c_int = 19;
@@ -44,6 +51,28 @@ const STRUCTURE_NOTIFY_MASK: c_long = 1 << 17;
 const FOCUS_CHANGE_MASK: c_long = 1 << 21;
 
 const ZPIXMAP: c_int = 2;
+
+// XIM input styles and lookup statuses.
+const XIM_PREEDIT_CALLBACKS: XIMStyle = 0x0002;
+const XIM_PREEDIT_NOTHING: XIMStyle = 0x0008;
+const XIM_STATUS_NOTHING: XIMStyle = 0x0400;
+const XIM_STYLE_CALLBACKS: XIMStyle = XIM_PREEDIT_CALLBACKS | XIM_STATUS_NOTHING;
+const XIM_STYLE_NOTHING: XIMStyle = XIM_PREEDIT_NOTHING | XIM_STATUS_NOTHING;
+const XLOOKUP_NONE: c_int = 1;
+const XLOOKUP_CHARS: c_int = 2;
+const XLOOKUP_KEYSYM: c_int = 3;
+const XLOOKUP_BOTH: c_int = 4;
+
+// XIM attribute names (the Xlib.h XN* strings, statically NUL-terminated).
+const XN_QUERY_INPUT_STYLE: &[u8] = b"queryInputStyle\0";
+const XN_INPUT_STYLE: &[u8] = b"inputStyle\0";
+const XN_CLIENT_WINDOW: &[u8] = b"clientWindow\0";
+const XN_FOCUS_WINDOW: &[u8] = b"focusWindow\0";
+const XN_PREEDIT_ATTRIBUTES: &[u8] = b"preeditAttributes\0";
+const XN_PREEDIT_START_CALLBACK: &[u8] = b"preeditStartCallback\0";
+const XN_PREEDIT_DONE_CALLBACK: &[u8] = b"preeditDoneCallback\0";
+const XN_PREEDIT_DRAW_CALLBACK: &[u8] = b"preeditDrawCallback\0";
+const XN_PREEDIT_CARET_CALLBACK: &[u8] = b"preeditCaretCallback\0";
 
 // X11 event structs. XEvent is a union of these; we hold the union as 24
 // longs (Xlib's XEvent storage) and cast it to the concrete event shape after
@@ -172,6 +201,41 @@ struct XClassHint {
 }
 
 #[repr(C)]
+struct XIMCallback {
+    client_data: *mut c_void,
+    callback: XIMProc,
+}
+
+#[repr(C)]
+struct XIMStyles {
+    count_styles: c_ushort,
+    supported_styles: *mut XIMStyle,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+union XIMTextString {
+    multi_byte: *mut c_char,
+    wide_char: *mut c_int,
+}
+
+#[repr(C)]
+struct XIMText {
+    length: c_ushort,
+    feedback: *mut c_ulong,
+    encoding_is_wchar: c_int,
+    string: XIMTextString,
+}
+
+#[repr(C)]
+struct XIMPreeditDrawCallbackStruct {
+    caret: c_int,
+    chg_first: c_int,
+    chg_length: c_int,
+    text: *mut XIMText,
+}
+
+#[repr(C)]
 struct XWindowAttributes {
     x: c_int,
     y: c_int,
@@ -285,6 +349,28 @@ extern "C" {
     ) -> c_int;
     fn XConnectionNumber(display: *mut Display) -> c_int;
     fn XFree(data: *mut c_void) -> c_int;
+    fn XOpenIM(
+        display: *mut Display,
+        db: *mut c_void,
+        res_name: *mut c_char,
+        res_class: *mut c_char,
+    ) -> *mut Xim;
+    fn XCloseIM(im: *mut Xim) -> c_int;
+    fn XGetIMValues(im: *mut Xim, ...) -> *mut c_char;
+    fn XCreateIC(im: *mut Xim, ...) -> *mut Xic;
+    fn XDestroyIC(ic: *mut Xic);
+    fn XSetICFocus(ic: *mut Xic);
+    fn XUnsetICFocus(ic: *mut Xic);
+    fn XFilterEvent(event: *mut XEvent, window: Window) -> c_int;
+    fn Xutf8LookupString(
+        ic: *mut Xic,
+        event: *mut XKeyEvent,
+        buffer: *mut c_char,
+        bytes: c_int,
+        keysym: *mut c_ulong,
+        status: *mut c_int,
+    ) -> c_int;
+    fn XVaCreateNestedList(unused: c_int, ...) -> *mut c_void;
 }
 
 extern "C" {
@@ -307,6 +393,9 @@ pub struct X11Window {
     running: bool,
     size_changed: bool,
     input_events: Vec<InputEvent>,
+    im: *mut Xim,
+    ic: *mut Xic,
+    ime: Option<Box<ImeState>>,
 }
 
 impl X11Window {
@@ -387,6 +476,7 @@ impl X11Window {
             }
             return Err("X11 could not create a graphics context".into());
         }
+        let (im, ic, ime) = open_ime(display, window);
         unsafe {
             XMapWindow(display, window);
             XFlush(display);
@@ -405,6 +495,9 @@ impl X11Window {
             running: true,
             size_changed: true,
             input_events: Vec::new(),
+            im,
+            ic,
+            ime,
         })
     }
 
@@ -535,7 +628,17 @@ impl X11Window {
         self.input_events.drain(..).collect()
     }
 
-    pub fn set_ime_active(&mut self, _active: bool) -> Result<(), String> {
+    pub fn set_ime_active(&mut self, active: bool) -> Result<(), String> {
+        if !self.ic.is_null() {
+            unsafe {
+                if active {
+                    XSetICFocus(self.ic);
+                } else {
+                    XUnsetICFocus(self.ic);
+                }
+                XFlush(self.display);
+            }
+        }
         Ok(())
     }
 
@@ -583,7 +686,16 @@ impl X11Window {
             let mut event: XEvent = unsafe { std::mem::zeroed() };
             unsafe { XNextEvent(self.display, &mut event) };
             count += 1;
-            self.handle_event(&event);
+            let filtered = if !self.ic.is_null() {
+                unsafe { XFilterEvent(&mut event, self.window) != 0 }
+            } else {
+                false
+            };
+            if !filtered {
+                self.handle_event(&event);
+            }
+            self.flush_ime_done();
+            self.drain_ime_events();
         }
         Ok(count)
     }
@@ -618,6 +730,26 @@ impl X11Window {
                     unsafe { *(event as *const XEvent as *const XExposeEvent) };
                 // Ask the host to repaint with the same geometry.
                 self.size_changed = true;
+            }
+            FOCUS_IN => {
+                if !self.ic.is_null() {
+                    unsafe {
+                        XSetICFocus(self.ic);
+                        XFlush(self.display);
+                    }
+                }
+            }
+            FOCUS_OUT => {
+                if !self.ic.is_null() {
+                    unsafe {
+                        XUnsetICFocus(self.ic);
+                        XFlush(self.display);
+                    }
+                }
+                if let Some(ime) = self.ime.as_mut() {
+                    ime.clear_preedit();
+                }
+                self.drain_ime_events();
             }
             MAP_NOTIFY => {
                 // The first frame may have been drawn before the map; ask for
@@ -706,6 +838,74 @@ impl X11Window {
 
     fn push_key(&mut self, event: &mut XKeyEvent, pressed: bool) {
         let modifiers = modifiers_from_state(event.state);
+        if pressed && !self.ic.is_null() {
+            let mut buffer = [0u8; 512];
+            let mut keysym: c_ulong = 0;
+            let mut status: c_int = 0;
+            let length = unsafe {
+                Xutf8LookupString(
+                    self.ic,
+                    event,
+                    buffer.as_mut_ptr() as *mut c_char,
+                    buffer.len() as c_int,
+                    &mut keysym,
+                    &mut status,
+                )
+            };
+            let bytes = if length > 0 && (length as usize) <= buffer.len() {
+                &buffer[..length as usize]
+            } else {
+                &[][..]
+            };
+            let text = String::from_utf8_lossy(bytes).into_owned();
+            match status {
+                XLOOKUP_CHARS => {
+                    if !text.is_empty() {
+                        self.clear_ime_composition();
+                        self.input_events.push(InputEvent::Text { text });
+                    }
+                    return;
+                }
+                XLOOKUP_BOTH => {
+                    if keysym == 0 && text.is_empty() {
+                        return;
+                    }
+                    if text.chars().count() > 1 {
+                        self.clear_ime_composition();
+                        self.input_events.push(InputEvent::Text { text });
+                        return;
+                    }
+                    let chars: Vec<c_char> = bytes.iter().map(|byte| *byte as c_char).collect();
+                    let key = key_from_keysym(keysym, &chars);
+                    self.input_events.push(InputEvent::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                    });
+                    return;
+                }
+                XLOOKUP_KEYSYM => {
+                    if keysym == 0 {
+                        return;
+                    }
+                    let key = key_from_keysym(keysym, &[]);
+                    self.input_events.push(InputEvent::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                    });
+                    return;
+                }
+                XLOOKUP_NONE => return,
+                _ => {
+                    if !text.is_empty() {
+                        self.clear_ime_composition();
+                        self.input_events.push(InputEvent::Text { text });
+                    }
+                    return;
+                }
+            }
+        }
         let keysym = unsafe { XLookupKeysym(event, 0) };
         if keysym == 0 {
             return;
@@ -729,6 +929,27 @@ impl X11Window {
         });
     }
 
+    fn drain_ime_events(&mut self) {
+        if let Some(ime) = self.ime.as_mut() {
+            if !ime.pending.is_empty() {
+                self.input_events.append(&mut ime.pending);
+            }
+        }
+    }
+
+    fn clear_ime_composition(&mut self) {
+        if let Some(ime) = self.ime.as_mut() {
+            ime.preedit.clear();
+            ime.pending_clear = false;
+        }
+    }
+
+    fn flush_ime_done(&mut self) {
+        if let Some(ime) = self.ime.as_mut() {
+            ime.flush_done();
+        }
+    }
+
     fn reset_image(&mut self) {
         if !self.image.is_null() {
             unsafe { XFree(self.image) };
@@ -742,6 +963,12 @@ impl Drop for X11Window {
     fn drop(&mut self) {
         self.reset_image();
         unsafe {
+            if !self.ic.is_null() {
+                XDestroyIC(self.ic);
+            }
+            if !self.im.is_null() {
+                XCloseIM(self.im);
+            }
             if !self.gc.is_null() {
                 XFreeGC(self.display, self.gc);
             }
@@ -753,6 +980,275 @@ impl Drop for X11Window {
             }
         }
     }
+}
+
+// --------------------------------------------------------------------------
+// X Input Method (XIM): preedit callbacks and committed UTF-8 text
+// --------------------------------------------------------------------------
+
+struct ImeState {
+    preedit: String,
+    pending: Vec<InputEvent>,
+    pending_clear: bool,
+    start_cb: XIMCallback,
+    done_cb: XIMCallback,
+    draw_cb: XIMCallback,
+    caret_cb: XIMCallback,
+}
+
+impl ImeState {
+    fn new() -> Box<ImeState> {
+        let mut state = Box::new(ImeState {
+            preedit: String::new(),
+            pending: Vec::new(),
+            pending_clear: false,
+            start_cb: XIMCallback {
+                client_data: ptr::null_mut(),
+                callback: Some(preedit_start_cb),
+            },
+            done_cb: XIMCallback {
+                client_data: ptr::null_mut(),
+                callback: Some(preedit_done_cb),
+            },
+            draw_cb: XIMCallback {
+                client_data: ptr::null_mut(),
+                callback: Some(preedit_draw_cb),
+            },
+            caret_cb: XIMCallback {
+                client_data: ptr::null_mut(),
+                callback: Some(preedit_caret_cb),
+            },
+        });
+        let ptr = &mut *state as *mut ImeState as *mut c_void;
+        state.start_cb.client_data = ptr;
+        state.done_cb.client_data = ptr;
+        state.draw_cb.client_data = ptr;
+        state.caret_cb.client_data = ptr;
+        state
+    }
+
+    fn set_preedit(&mut self, text: String) {
+        if self.preedit != text {
+            self.preedit = text.clone();
+            self.pending.push(InputEvent::Preedit { text });
+        }
+    }
+
+    fn clear_preedit(&mut self) {
+        if !self.preedit.is_empty() {
+            self.preedit.clear();
+            self.pending.push(InputEvent::Preedit {
+                text: String::new(),
+            });
+        }
+    }
+
+    fn flush_done(&mut self) {
+        if self.pending_clear {
+            self.pending_clear = false;
+            self.pending.push(InputEvent::Preedit {
+                text: String::new(),
+            });
+        }
+    }
+}
+
+unsafe extern "C" fn preedit_start_cb(
+    _im: *mut Xim,
+    client_data: *mut c_void,
+    _call_data: *mut c_void,
+) {
+    if client_data.is_null() {
+        return;
+    }
+    let state = &mut *(client_data as *mut ImeState);
+    state.clear_preedit();
+}
+
+unsafe extern "C" fn preedit_done_cb(
+    _im: *mut Xim,
+    client_data: *mut c_void,
+    _call_data: *mut c_void,
+) {
+    if client_data.is_null() {
+        return;
+    }
+    let state = &mut *(client_data as *mut ImeState);
+    if !state.preedit.is_empty() {
+        state.preedit.clear();
+        state.pending_clear = true;
+    }
+}
+
+unsafe extern "C" fn preedit_draw_cb(
+    _im: *mut Xim,
+    client_data: *mut c_void,
+    call_data: *mut c_void,
+) {
+    if client_data.is_null() || call_data.is_null() {
+        return;
+    }
+    let state = &mut *(client_data as *mut ImeState);
+    let draw = &*(call_data as *const XIMPreeditDrawCallbackStruct);
+    let replacement = if draw.text.is_null() {
+        String::new()
+    } else {
+        xim_text_to_string(&*draw.text)
+    };
+    let updated = apply_preedit_draw(
+        &state.preedit,
+        draw.chg_first,
+        draw.chg_length,
+        &replacement,
+    );
+    state.set_preedit(updated);
+}
+
+unsafe extern "C" fn preedit_caret_cb(
+    _im: *mut Xim,
+    _client_data: *mut c_void,
+    _call_data: *mut c_void,
+) {
+}
+
+unsafe fn xim_text_to_string(text: &XIMText) -> String {
+    if text.length == 0 {
+        return String::new();
+    }
+    if text.encoding_is_wchar != 0 {
+        let ptr = text.string.wide_char;
+        if ptr.is_null() {
+            return String::new();
+        }
+        let units = slice::from_raw_parts(ptr, text.length as usize);
+        units
+            .iter()
+            .filter_map(|unit| char::from_u32(*unit as u32))
+            .collect()
+    } else {
+        let ptr = text.string.multi_byte;
+        if ptr.is_null() {
+            return String::new();
+        }
+        let bytes = slice::from_raw_parts(ptr as *const u8, text.length as usize);
+        String::from_utf8_lossy(bytes).into_owned()
+    }
+}
+
+fn apply_preedit_draw(
+    current: &str,
+    chg_first: c_int,
+    chg_length: c_int,
+    replacement: &str,
+) -> String {
+    let mut chars: Vec<char> = current.chars().collect();
+    let len = chars.len();
+    let start = chg_first.max(0) as usize;
+    let start = start.min(len);
+    let end = if chg_length < 0 {
+        len
+    } else {
+        start.saturating_add(chg_length as usize).min(len)
+    };
+    let replacement: Vec<char> = replacement.chars().collect();
+    chars.splice(start..end, replacement);
+    chars.into_iter().collect()
+}
+
+fn open_ime(
+    display: *mut Display,
+    window: Window,
+) -> (*mut Xim, *mut Xic, Option<Box<ImeState>>) {
+    unsafe {
+        libc::setlocale(libc::LC_ALL, b"\0".as_ptr() as *const c_char);
+    }
+    let res_name = CString::new("jawnos-desktop").unwrap();
+    let res_class = CString::new("JawnOS").unwrap();
+    let im = unsafe {
+        XOpenIM(
+            display,
+            ptr::null_mut(),
+            res_name.as_ptr() as *mut c_char,
+            res_class.as_ptr() as *mut c_char,
+        )
+    };
+    if im.is_null() {
+        return (ptr::null_mut(), ptr::null_mut(), None);
+    }
+    let mut supports_callbacks = false;
+    let mut styles: *mut XIMStyles = ptr::null_mut();
+    let err = unsafe {
+        XGetIMValues(
+            im,
+            XN_QUERY_INPUT_STYLE.as_ptr() as *const c_char,
+            &mut styles,
+            ptr::null::<c_char>(),
+        )
+    };
+    if err.is_null() && !styles.is_null() {
+        let supported = unsafe { &*styles };
+        if !supported.supported_styles.is_null() && supported.count_styles > 0 {
+            let list = unsafe {
+                slice::from_raw_parts(supported.supported_styles, supported.count_styles as usize)
+            };
+            supports_callbacks = list.contains(&XIM_STYLE_CALLBACKS);
+        }
+        unsafe { XFree(styles as *mut c_void); }
+    }
+    let mut state = ImeState::new();
+    let mut ic = ptr::null_mut();
+    if supports_callbacks {
+        let nested = unsafe {
+            XVaCreateNestedList(
+                0,
+                XN_PREEDIT_START_CALLBACK.as_ptr() as *const c_char,
+                &mut state.start_cb as *mut XIMCallback,
+                XN_PREEDIT_DONE_CALLBACK.as_ptr() as *const c_char,
+                &mut state.done_cb as *mut XIMCallback,
+                XN_PREEDIT_DRAW_CALLBACK.as_ptr() as *const c_char,
+                &mut state.draw_cb as *mut XIMCallback,
+                XN_PREEDIT_CARET_CALLBACK.as_ptr() as *const c_char,
+                &mut state.caret_cb as *mut XIMCallback,
+                ptr::null::<c_char>(),
+            )
+        };
+        ic = unsafe {
+            XCreateIC(
+                im,
+                XN_INPUT_STYLE.as_ptr() as *const c_char,
+                XIM_STYLE_CALLBACKS,
+                XN_CLIENT_WINDOW.as_ptr() as *const c_char,
+                window,
+                XN_FOCUS_WINDOW.as_ptr() as *const c_char,
+                window,
+                XN_PREEDIT_ATTRIBUTES.as_ptr() as *const c_char,
+                nested,
+                ptr::null::<c_char>(),
+            )
+        };
+        if !nested.is_null() {
+            unsafe { XFree(nested); }
+        }
+    }
+    if ic.is_null() {
+        ic = unsafe {
+            XCreateIC(
+                im,
+                XN_INPUT_STYLE.as_ptr() as *const c_char,
+                XIM_STYLE_NOTHING,
+                XN_CLIENT_WINDOW.as_ptr() as *const c_char,
+                window,
+                XN_FOCUS_WINDOW.as_ptr() as *const c_char,
+                window,
+                ptr::null::<c_char>(),
+            )
+        };
+    }
+    if ic.is_null() {
+        unsafe { XCloseIM(im); }
+        return (ptr::null_mut(), ptr::null_mut(), None);
+    }
+    (im, ic, Some(state))
 }
 
 fn modifiers_from_state(state: c_uint) -> Modifiers {
@@ -808,5 +1304,36 @@ mod tests {
         let chars = [b'a' as c_char];
         assert_eq!(key_from_keysym(0x0061, &chars), Key::Character('a'));
         assert_eq!(key_from_keysym(0x1234, &[]), Key::Unknown(0x1234));
+    }
+
+    #[test]
+    fn preedit_draw_updates_composition_text_at_character_offsets() {
+        assert_eq!(apply_preedit_draw("", 0, 0, "か"), "か");
+        assert_eq!(apply_preedit_draw("か", 0, 1, "漢字"), "漢字");
+        assert_eq!(apply_preedit_draw("漢字", 1, 1, ""), "漢");
+        assert_eq!(apply_preedit_draw("かな", 1, -1, ""), "か");
+        assert_eq!(apply_preedit_draw("ab", 9, 0, "!"), "ab!");
+    }
+
+    #[test]
+    fn ime_state_emits_preedit_and_clear_events_once() {
+        let mut ime = ImeState::new();
+        ime.set_preedit("か".to_string());
+        ime.set_preedit("か".to_string());
+        assert_eq!(
+            ime.pending,
+            vec![InputEvent::Preedit {
+                text: "か".to_string()
+            }]
+        );
+        ime.preedit.clear();
+        ime.pending_clear = true;
+        ime.flush_done();
+        assert_eq!(
+            ime.pending.last(),
+            Some(&InputEvent::Preedit {
+                text: String::new()
+            })
+        );
     }
 }

@@ -1323,6 +1323,7 @@ pub fn encode_input_event(event: &jawn_ui::InputEvent) -> Option<(String, String
             ))
         }
         InputEvent::Text { text } => Some(("text".to_string(), text.clone())),
+        InputEvent::Preedit { text } => Some(("preedit".to_string(), text.clone())),
         InputEvent::Focus { focused } => Some((
             "focus".to_string(),
             if *focused { "true" } else { "false" }.to_string(),
@@ -1383,6 +1384,9 @@ pub fn decode_input_event(kind: &str, detail: &str) -> Option<jawn_ui::InputEven
             })
         }
         "text" => Some(InputEvent::Text {
+            text: detail.to_string(),
+        }),
+        "preedit" => Some(InputEvent::Preedit {
             text: detail.to_string(),
         }),
         "focus" => Some(InputEvent::Focus {
@@ -2160,6 +2164,9 @@ done"#;
             },
             InputEvent::Text {
                 text: "hi, there".to_string(),
+            },
+            InputEvent::Preedit {
+                text: "に".to_string(),
             },
             InputEvent::Focus { focused: true },
         ];

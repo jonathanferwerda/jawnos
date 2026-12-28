@@ -248,7 +248,12 @@ defaults, and the resolved size is what the Shell passes to the host. Tests:
 **jawn-web X11 host and control panel (2026-12-28):** `jawn-ui` adds an
 optional `x11` feature (`X11Window`, plain libX11) and `jawn-web` uses it when
 the session has no Wayland compositor, so `jawnos-desktop --engine jawn-web`
-loads on the laptop's XFCE/X11 instead of exiting 2. `scripts/build_web.pl`
+loads on the laptop's XFCE/X11 instead of exiting 2. The X11 adapter opens an
+X Input Method (`XOpenIM`/`XCreateIC`) when available, routes key events
+through `XFilterEvent` and `Xutf8LookupString`, and turns preedit
+start/draw/done callbacks into `InputEvent::Preedit` plus committed text into
+`InputEvent::Text` (falling back to `XIMPreeditNothing` or plain X key lookup
+when an input method is unavailable). `scripts/build_web.pl`
 passes the `x11` feature to the jawn-web host when libX11 is available. `jawn_web_panel.py` gives the
 engine the Qt control panel and tray (`ControlPanel`, show view/log, restart,
 the engine selector and the admin/console bridge action); `--panel` opens the

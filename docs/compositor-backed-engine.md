@@ -5798,7 +5798,10 @@ compiled for Android.
   gains an opt-in `x11` feature (`X11Window`, plain libX11) and the `jawn-web`
   host chooses it on an X11 session with no Wayland compositor, presenting the
   Manager page in a normal X11 window (pointer, keyboard, resize and close
-  events mapped into the same `InputEvent`s as the Wayland adapter).
+  events mapped into the same `InputEvent`s as the Wayland adapter); the
+  adapter also opens an XIM input method and maps its preedit callbacks and
+  committed UTF-8 text to `InputEvent::Preedit`/`InputEvent::Text` (the
+  content-process IPC carries `preedit` too).
   `scripts/build_web.pl` builds the host with `x11` when libX11 is available;
   `jawn_web_shell` accepts `DISPLAY` as well as `WAYLAND_DISPLAY` and runs
   `jawn_web_panel.py` (the shared Qt `ControlPanel` plus tray, `--panel`/`--no-tray`,
