@@ -16,6 +16,98 @@
    in-place prompt are not here: they are public/js/chunks/padlock.js, loaded on
    the manager only (the locked page owns its own single poll).
    [[/js-split]] */
+// Justify items into rows that fill `width` edge to edge. Every item keeps its
+// own width/height ratio (ratios[i]), each row shares one height, and items
+// are added until the row reaches the preferred `target` height; the final
+// short row keeps `target` without stretching. `extra` is fixed width each
+// item adds beyond its ratio-scaled part (a card's padding and border), so the
+// picture inside still fills its ratio. Returns
+// [{ height, items: [{ index, width, ratio }] }].
+function jawnosJustifiedRows(ratios, width, target, gap, extra) {
+	var rows = [];
+	var count = ratios ? ratios.length : 0;
+	width = Number(width) || 0;
+	target = Number(target) > 0 ? Number(target) : 150;
+	gap = Number(gap) || 0;
+	extra = Number(extra) || 0;
+	if (!count || !(width > 0)) { return rows; }
+	var finish = function (row, height, stretch) {
+		if (!row.length) { return; }
+		var items = [];
+		var used = 0;
+		for (var k = 0; k < row.length; k++) {
+			var w = Math.max(1, Math.round(row[k].ratio * height + extra));
+			if (stretch && k === row.length - 1) {
+				w = Math.max(1, Math.round(width - used - gap * (row.length - 1)));
+			}
+			used += w;
+			items.push({ index: row[k].index, width: w, ratio: row[k].ratio });
+		}
+		rows.push({ height: Math.max(1, Math.round(height)), items: items });
+	};
+	var row = [];
+	var sum = 0;
+	for (var i = 0; i < count; i++) {
+		var ratio = Number(ratios[i]);
+		if (!(ratio > 0)) { ratio = 1; }
+		var n = row.length + 1;
+		var fixed = n * extra + (n - 1) * gap;
+		var h = (width - fixed) / (sum + ratio);
+		if (h > 0 && h <= target && row.length) {
+			row.push({ index: i, ratio: ratio });
+			sum += ratio;
+			finish(row, h, true);
+			row = [];
+			sum = 0;
+		}
+		else {
+			row.push({ index: i, ratio: ratio });
+			sum += ratio;
+		}
+	}
+	if (row.length) {
+		var last = row.length;
+		var last_fixed = last * extra + (last - 1) * gap;
+		var fit = (width - last_fixed) / sum;
+		var h_last = (fit > 0 && fit < target) ? fit : target;
+		finish(row, h_last, false);
+	}
+	return rows;
+}
+
+// Apply jawnosJustifiedRows to the elements matching `selector` inside
+// `container`: each element carries its own width/height ratio in `data-ar`.
+// `extra` is the fixed horizontal chrome (padding+border) a card adds around
+// its picture. Returns the rows that were applied.
+function jawnosJustifyApply(container, selector, target, extra) {
+	if (!container) { return []; }
+	var width = container.clientWidth || 0;
+	if (!(width > 0)) { return []; }
+	var style = window.getComputedStyle ? getComputedStyle(container) : null;
+	var pad = style ? ((parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0)) : 0;
+	var gap = style ? (parseFloat(style.columnGap) || parseFloat(style.gap) || 0) : 0;
+	var avail = width - pad;
+	if (!(avail > 0)) { return []; }
+	var els = container.querySelectorAll(selector);
+	var ratios = [];
+	for (var i = 0; i < els.length; i++) {
+		var r = parseFloat(els[i].getAttribute('data-ar'));
+		ratios.push(r > 0 ? r : 1);
+	}
+	var rows = jawnosJustifiedRows(ratios, avail, target, gap, extra || 0);
+	for (var ri = 0; ri < rows.length; ri++) {
+		var row = rows[ri];
+		for (var k = 0; k < row.items.length; k++) {
+			var item = row.items[k];
+			var el = els[item.index];
+			if (!el) { continue; }
+			el.style.width = item.width + 'px';
+			el.style.height = row.height + 'px';
+		}
+	}
+	return rows;
+}
+
 var tree = {};
 var appointment_chronicler;
 var appointment_windows = {};

@@ -31,12 +31,14 @@
 .gallery_album_meta { padding:6px 8px; }
 .gallery_album_name { font-size:13px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .gallery_album_count { font-size:11px; color:#9a9aa6; margin-top:2px; }
-#gallery_grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(104px,1fr)); gap:3px; padding:3px; }
-.gallery_tile { position:relative; aspect-ratio:1/1; overflow:hidden; background:#17171c; cursor:var(--jawnos-cursor-pointer, pointer); border-radius:3px; }
+#gallery_grid { display:block; padding:3px; }
+.gallery_day_group { margin-bottom:6px; }
+.gallery_justified { display:flex; flex-wrap:wrap; align-items:flex-start; align-content:flex-start; gap:3px; }
+.gallery_tile { position:relative; width:150px; height:150px; overflow:hidden; background:#17171c; cursor:var(--jawnos-cursor-pointer, pointer); border-radius:3px; }
 .gallery_tile img { display:block; width:100%; height:100%; object-fit:cover; }
 .gallery_tile:hover img { opacity:.85; }
 .gallery_tile_badge { position:absolute; right:4px; bottom:4px; font-size:10px; letter-spacing:.04em; text-transform:uppercase; padding:2px 5px; border-radius:5px; background:#000a; color:#fff; }
-.gallery_day { grid-column:1/-1; padding:10px 4px 3px; font-size:12px; letter-spacing:.03em; color:#9a9aa6; text-transform:uppercase; }
+.gallery_day { padding:10px 4px 3px; font-size:12px; letter-spacing:.03em; color:#9a9aa6; text-transform:uppercase; }
 #gallery_empty { padding:40px 16px; text-align:center; color:#9a9aa6; font-size:14px; }
 #gallery_viewer { position:absolute; inset:0; z-index:60; background:#000; display:flex; align-items:center; justify-content:center; overflow:hidden; }
 /* full screen is a class, not the Fullscreen API: the desktop app and the

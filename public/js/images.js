@@ -45,6 +45,8 @@ function galleryNewState() {
 		targetUuid: '',
 		targetFile: '',
 		lazyObserver: null,
+		gridObserver: null,
+		arTimer: null,
 		lazyPending: false,
 		searchTimer: null,
 		wheelAt: 0,
@@ -399,6 +401,17 @@ function galleryInitWindow(response, node) {
 	root.find('#gallery_body').off('scroll.gallery').on('scroll.gallery', function() {
 		galleryScrollCheck(this);
 	});
+	// Re-justify a window's photos when its grid changes width (a dragged
+	// window, a rotated phone), not only when the document does.
+	if (typeof ResizeObserver === 'function' && !st.gridObserver) {
+		var observed = target.win;
+		st.gridObserver = new ResizeObserver(function() {
+			var t = galleryResolve(observed);
+			if (t) { galleryJustify(t); }
+		});
+		var grid_el = root.find('#gallery_grid')[0];
+		if (grid_el) { st.gridObserver.observe(grid_el); }
+	}
 	return target;
 }
 
@@ -607,7 +620,7 @@ function galleryRender(target) {
 	var empty = (st.view == 'albums') ? st.albums.length == 0 : st.items.length == 0;
 	root.find('#gallery_empty').toggle(empty);
 	if (!empty && st.view == 'grid' && st.items.length < st.total) {
-		root.find('#gallery_grid').append('<div class="gallery_more" style="grid-column:1/-1;text-align:center;padding:14px;color:#888;font-size:12px;">' + jawnosT('Loading…') + '</div>');
+		root.find('#gallery_grid').append('<div class="gallery_more" style="width:100%;text-align:center;padding:14px;color:#888;font-size:12px;">' + jawnosT('Loading…') + '</div>');
 	}
 	galleryLazyStart(target.win);
 	// a page shorter than the window would never fire a scroll: ask again so the
@@ -628,21 +641,63 @@ function galleryRenderAlbums(target) {
 	target.root.find('#gallery_albums').html(html);
 }
 
+function galleryItemRatio(item) {
+	var info = (item && item.info) || {};
+	var w = parseFloat(info.width);
+	var h = parseFloat(info.height);
+	if (w > 0 && h > 0) { return Math.round((w / h) * 1000) / 1000; }
+	return 1;
+}
+
+// Lay each day's photos into justified rows (jawnosJustifiedRows): the row
+// fills the grid's width and every photo keeps its own shape instead of being
+// cropped to a square block.
+function galleryJustify(target) {
+	var root = target ? target.root : $();
+	root.find('.gallery_justified').each(function() {
+		jawnosJustifyApply(this, '.gallery_tile', 160, 0);
+	});
+}
+
 function galleryRenderGrid(target) {
 	var html = '';
 	var last_day = '';
+	var open = false;
 	target.state.items.forEach(function(item, index) {
 		var day = galleryDay(item.sort_time || item.server_time);
 		if (day != last_day) {
-			html += '<div class="gallery_day">' + galleryEscape(day) + '</div>';
+			if (open) { html += '</div></div>'; }
+			html += '<div class="gallery_day_group"><div class="gallery_day">' + galleryEscape(day) + '</div><div class="gallery_justified">';
 			last_day = day;
+			open = true;
 		}
-		html += '<div class="gallery_tile" data-index="' + index + '">'
+		html += '<div class="gallery_tile" data-index="' + index + '" data-ar="' + galleryItemRatio(item) + '">'
 			+ '<img class="gallery_lazy" src="' + galleryPlaceholder + '" data-src="' + galleryEscape(item.thumb) + '" alt="' + galleryEscape(item.name) + '">'
 			+ (item.type == 'video' ? '<span class="gallery_tile_badge">' + jawnosT('Video') + '</span>' : '')
 			+ '</div>';
 	});
-	target.root.find('#gallery_grid').html(html);
+	if (open) { html += '</div></div>'; }
+	var grid = target.root.find('#gallery_grid');
+	grid.html(html);
+	// a thumbnail that arrives at its real shape re-justifies its day; the
+	// server's own facts (info.width/height) already sized the rest
+	grid.find('img.gallery_lazy').off('load.galleryar').on('load.galleryar', function() {
+		var w = this.naturalWidth, h = this.naturalHeight;
+		if (!(w > 1 && h > 1)) { return; }
+		var tile = $(this).closest('.gallery_tile');
+		var ar = String(Math.round((w / h) * 1000) / 1000);
+		if (tile.attr('data-ar') === ar) { return; }
+		tile.attr('data-ar', ar);
+		var st = target.state;
+		if (!st.arTimer) {
+			st.arTimer = setTimeout(function() {
+				st.arTimer = null;
+				var t = galleryResolve(target.win);
+				if (t) { galleryJustify(t); }
+			}, 60);
+		}
+	});
+	galleryJustify(target);
 }
 
 // ---- viewer -----------------------------------------------------------------
@@ -850,7 +905,9 @@ $(document).on('click', '#gallery_viewer_full', function() { galleryFullscreenTo
 $(window).on('resize', function() {
 	$('.wind[app="gallery"]').each(function() {
 		var target = galleryResolve(this);
-		if (target && target.root.find('#gallery_viewer').is(':visible')) { galleryViewerPad(this); }
+		if (!target) { return; }
+		galleryJustify(target);
+		if (target.root.find('#gallery_viewer').is(':visible')) { galleryViewerPad(this); }
 	});
 });
 $(document).on('click', '#gallery_viewer_prev', function() { galleryViewerStep(-1, this); });

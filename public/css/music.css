@@ -598,11 +598,12 @@ body.dark_theme .music_cfg_drawer {
 	padding: 6px;
 }
 #music .music_grid {
-	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+	display: flex;
+	flex-wrap: wrap;
 	gap: 12px;
 	padding: 12px;
-	align-content: start;
+	align-items: flex-start;
+	align-content: flex-start;
 }
 
 /* one card, whatever the layout */
@@ -638,11 +639,10 @@ body.dark_theme .music_cfg_drawer {
 	color: var(--ink-muted);
 	font-size: 13px;
 }
-/* the icons grid's row pitch is measured from real cards; a grid row that is
-   still waiting for its cards must not collapse the scroll height */
-#music .music_grid {
-	grid-auto-rows: min-content;
-}
+/* the icons grid's justified rows: music.js sets each card's width and its
+   art's height from jawnosJustifiedRows, so the row fills the window and every
+   picture keeps its shape. The fallback size keeps cards visible before the
+   first measure. */
 
 #music .music_track.playing {
 	/* the playing row is marked by the accent edge and inset bar; the old
@@ -776,8 +776,10 @@ body.dark_theme .music_cfg_drawer {
 	transform: scale(1.08);
 }
 
-/* the icons grid: a square picture over the three words */
+/* the icons grid: a justified picture over the three words */
 #music .music_grid .music_track {
+	flex: 0 0 auto;
+	width: 178px;
 	display: grid;
 	grid-template-columns: 1fr auto;
 	grid-template-areas:
@@ -791,8 +793,8 @@ body.dark_theme .music_cfg_drawer {
 #music .music_grid .music_track_art {
 	grid-area: art;
 	width: 100%;
-	height: auto;
-	aspect-ratio: 1 / 1;
+	height: 160px;
+	aspect-ratio: auto;
 }
 #music .music_grid .music_track_words { grid-area: words; }
 #music .music_grid .music_track_words .full_title {
@@ -820,11 +822,11 @@ body.dark_theme .music_cfg_drawer {
 
 /* a narrow window (and the phone) gets a tighter grid and a tighter row */
 @container (max-width: 520px) {
-	#music .music_grid { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; padding: 8px; }
+	#music .music_grid { gap: 8px; padding: 8px; }
 	#music .music_grid .music_track_words .full_title { font-size: 13px; }
 }
 @media (max-width: 700px) {
-	#music .music_grid { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; padding: 8px; }
+	#music .music_grid { gap: 8px; padding: 8px; }
 	#music .music_list { padding: 4px; }
 	#music .music_track { padding: 6px 8px; gap: 9px; }
 	#music .music_track_art { width: 46px; height: 46px; }
@@ -1398,6 +1400,16 @@ body.dark_theme[data-texture]:not(:is([data-texture="plain"], [data-texture="rou
 /* the list: a card per track - the picture, the words, then the time and the i
    held on the right - with the tags panel dropping to its own line when the i
    is tapped */
+/* a phone keeps the plain grid of squares: its cards are rows, not justified
+   pictures, so the desktop layout's flex rows do not apply there */
+#music[phone_layout="yes"] .music_grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+	gap: 12px;
+	padding: 12px;
+	align-content: start;
+	align-items: stretch;
+}
 #music[phone_layout="yes"] #files .music_track {
 	display: flex;
 	flex-wrap: wrap;

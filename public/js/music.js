@@ -5099,6 +5099,7 @@ musicShared.settings = music_equalizer;
 var musicWindowState = {
 	el: null, scroller: null, layout: 'list', offset: 0, total: 0, limit: 60,
 	baseTop: 0, baseBottom: 0, pitch: 0, gap: 0, columns: 1, measuredFor: '',
+	rows: null, rowGap: 0, rowChrome: 0, place: null,
 	seq: 0, busy: false, frame: 0, ro: null, restoreView: null
 };
 // The last list view measured while the list was really on screen. The theatre
@@ -5184,6 +5185,95 @@ function musicWindowRowAt(count, bottomAt, topY, guess) {
 }
 // [[/music-window-math]]
 
+// ---- the justified icons grid ----------------------------------------------
+// Every card's picture keeps its own width/height ratio and each row fills the
+// window, instead of cropping every cover to a square block. The ratios come
+// from the manifest (a probed video's facts, a square cover or montage tile
+// otherwise) and the row breaks are worked out for the whole queue once, so
+// the scroll padding and the mounted slice agree.
+var MUSIC_GRID_TARGET = 160;
+
+function musicEntryRatio(entry) {
+	if (!entry) { return 1; }
+	if (entry.montage) { return 1; }
+	var info = entry.info || {};
+	var w = parseFloat(info.width);
+	var h = parseFloat(info.height);
+	if (w > 0 && h > 0) { return w / h; }
+	return (entry.type === 'video') ? (16 / 9) : 1;
+}
+
+function musicRowAt(s, index) {
+	var rows = s && s.rows;
+	if (!rows || !rows.length) { return -1; }
+	var lo = 0, hi = rows.length - 1;
+	while (lo <= hi) {
+		var mid = (lo + hi) >> 1;
+		if (index < rows[mid].start) { hi = mid - 1; }
+		else if (index >= rows[mid].end) { lo = mid + 1; }
+		else { return mid; }
+	}
+	return Math.max(0, Math.min(rows.length - 1, lo));
+}
+
+function musicRowStart(s, index) {
+	var r = musicRowAt(s, index);
+	return (r >= 0) ? s.rows[r].start : Math.max(0, index);
+}
+
+function musicRowEnd(s, index) {
+	var rows = s && s.rows;
+	if (!rows || !rows.length) { return Math.max(0, index); }
+	if (index <= 0) { return 0; }
+	var r = musicRowAt(s, index - 1);
+	return (r >= 0) ? rows[r].end : index;
+}
+
+function musicGridLayout() {
+	var s = musicWindowState, el = s.el;
+	if (!el || s.layout !== 'grid' || !el.classList.contains('music_grid')) { s.rows = null; return; }
+	if (typeof musicPhoneLayout == 'function' && musicPhoneLayout()) { s.rows = null; return; }
+	var manifest = (typeof musicManifestRead == 'function') ? musicManifestRead() : null;
+	if (!manifest || !Array.isArray(manifest.songs)) { s.rows = null; return; }
+	var width = el.clientWidth || 0;
+	if (!(width > 0)) { return; }
+	var style = getComputedStyle(el);
+	var pad = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+	var gap = parseFloat(style.columnGap) || parseFloat(style.gap) || 0;
+	var avail = width - pad;
+	if (!(avail > 0)) { return; }
+	var card = el.querySelector('.music_track');
+	var cs = card ? getComputedStyle(card) : null;
+	var extra = cs ? ((parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0) + (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.borderRightWidth) || 0)) : 18;
+	var songs = manifest.songs;
+	var ratios = [];
+	for (var i = 0; i < songs.length; i++) { ratios.push(musicEntryRatio(songs[i])); }
+	var flat = jawnosJustifiedRows(ratios, avail, MUSIC_GRID_TARGET, gap, extra);
+	var rows = [];
+	var place = [];
+	for (var r = 0; r < flat.length; r++) {
+		var row = flat[r];
+		var first = row.items.length ? row.items[0].index : 0;
+		var last = row.items.length ? row.items[row.items.length - 1].index : first;
+		rows.push({ start: first, end: last + 1, height: row.height });
+		for (var k = 0; k < row.items.length; k++) {
+			place[row.items[k].index] = { width: row.items[k].width, height: row.height };
+		}
+	}
+	s.rows = rows;
+	s.rowGap = gap;
+	s.rowExtra = extra;
+	s.place = place;
+	var cards = el.querySelectorAll('.music_track');
+	for (var c = 0; c < cards.length; c++) {
+		var p = place[s.offset + c];
+		if (!p) { continue; }
+		cards[c].style.width = p.width + 'px';
+		var art = cards[c].querySelector('.music_track_art');
+		if (art) { art.style.height = p.height + 'px'; }
+	}
+}
+
 function musicWindowInit(restore) {
 	// A ready handler may reach here before musicInit has resolved a window.
 	// Prefer the already-bound window when its #music carries our mark (musicInit
@@ -5235,6 +5325,9 @@ function musicWindowInit(restore) {
 	if (restore) {
 		var view = musicViewPending(restore);
 		if (view) {
+			if (s.rows && s.rows.length) {
+				view.offset = musicRowStart(s, Math.min(view.offset, Math.max(0, s.total - 1)));
+			}
 			if (!musicWindowShown()) {
 				s.restoreView = view;
 			}
@@ -5276,6 +5369,7 @@ function musicWindowInit(restore) {
 function musicWindowMeasure() {
 	var s = musicWindowState, el = s.el;
 	if (!el) { return; }
+	musicGridLayout();
 	var cards = el.querySelectorAll('.music_track');
 	var style = getComputedStyle(el);
 	s.gap = parseFloat(style.rowGap || style.gap) || 0;
@@ -5335,6 +5429,16 @@ function musicWindowMeasure() {
 	}
 	else if (!(s.pitch > 0) && candidate > 0) { s.pitch = candidate; }
 	if (!(s.pitch > 0)) { s.pitch = (s.layout == 'grid') ? 190 : 74; }
+	if (s.layout == 'grid' && s.rows && s.rows.length) {
+		var chrome_sum = 0, chrome_n = 0;
+		for (var m = 0; m < cards.length; m++) {
+			var m_art = cards[m].querySelector('.music_track_art');
+			if (!m_art) { continue; }
+			var ch = cards[m].getBoundingClientRect().height - m_art.getBoundingClientRect().height;
+			if (ch > 0) { chrome_sum += ch; chrome_n++; }
+		}
+		if (chrome_n) { s.rowChrome = chrome_sum / chrome_n; }
+	}
 }
 
 function musicWindowApply() {
@@ -5343,6 +5447,19 @@ function musicWindowApply() {
 	var mounted = el.querySelectorAll('.music_track').length;
 	var before = Math.max(0, s.offset);
 	var after = Math.max(0, s.total - s.offset - mounted);
+	if (s.layout == 'grid' && s.rows && s.rows.length) {
+		var row_gap = s.rowGap || 0;
+		var chrome = s.rowChrome || 0;
+		var top_pad = 0, bottom_pad = 0;
+		for (var gi = 0; gi < s.rows.length; gi++) {
+			var grow = s.rows[gi];
+			if (grow.end <= s.offset) { top_pad += grow.height + chrome + row_gap; }
+			else if (grow.start >= s.offset + mounted) { bottom_pad += grow.height + chrome + row_gap; }
+		}
+		el.style.paddingTop = (s.baseTop + top_pad) + 'px';
+		el.style.paddingBottom = (s.baseBottom + bottom_pad) + 'px';
+		return;
+	}
 	// The pitch is the one stable row height measured above; sync reads the
 	// mounted cards' real edges. They cannot disagree about which row is at the
 	// top: this padding sets where the slice starts, and sync reads the cards from
@@ -5449,6 +5566,10 @@ function musicWindowSync() {
 	if (s.columns > 1) {
 		start = Math.floor(start / s.columns) * s.columns;
 		end = Math.min(s.total, Math.ceil(end / s.columns) * s.columns);
+	}
+	if (s.layout == 'grid' && s.rows && s.rows.length) {
+		start = musicRowStart(s, start);
+		end = (end >= s.total) ? s.total : musicRowEnd(s, end);
 	}
 	if (start === s.offset && end === mountedEnd) { return; }
 	musicWindowFetch(start, end, false);
@@ -5570,6 +5691,10 @@ function musicWindowFetch(start, end, force, done) {
 		start = Math.floor(start / s.columns) * s.columns;
 		end = Math.min(s.total, Math.ceil(end / s.columns) * s.columns);
 	}
+	if (s.layout == 'grid' && s.rows && s.rows.length) {
+		start = musicRowStart(s, start);
+		end = (end >= s.total) ? s.total : musicRowEnd(s, end);
+	}
 	if (end - start <= 0) { finish(); return; }
 	if (s.busy && !force) { finish(); return; }
 	var manifest = musicManifestRead();
@@ -5610,6 +5735,10 @@ function musicWindowFetch(start, end, force, done) {
 				if (s.columns > 1) {
 					again_start = Math.floor(again_start / s.columns) * s.columns;
 					again_end = Math.min(s.total, Math.ceil(again_end / s.columns) * s.columns);
+				}
+				if (s.layout == 'grid' && s.rows && s.rows.length) {
+					again_start = musicRowStart(s, again_start);
+					again_end = (again_end >= s.total) ? s.total : musicRowEnd(s, again_end);
 				}
 				if (again_start !== start || again_end !== end) {
 					musicWindowFetch(again_start, again_end, true, done);
