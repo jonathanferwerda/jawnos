@@ -6669,6 +6669,34 @@ which is null/undefined for the element wrapper those functions append to
 `value is not a function` frames are all anonymous jQuery callbacks. The
 root cause and the remaining CPU/PSS profile stay open on **job 00000418**.
 
+### Manager 1 Hz tick and getComputedStyle stylesheet cost cut 2026-12-28
+
+- **Live table profile (jawn-web compositor view, Manager page):**
+  stack samples of the jawn-web host showed the 1 Hz desk/taskbar tick
+  (`deskClockTick` -> `jawnosClockShow` + `jawnosClockInTaskbar`) dominated by
+  `getComputedStyle` and a full-page re-layout: jQuery `:visible` called
+  `getComputedStyle(#taskbar)`, whose `computed_style_for` in `layout_api.rs`
+  cloned the whole `StyleSheet` via `lock_style` and then called
+  `StyleSheet::for_viewport` (another full rules/keyframes clone + rule-index
+  rebuild); every scene/frame layout and `sync_css_animations_at` also called
+  `for_viewport` from scratch. After a 1 Hz clock text DOM change the host
+  re-lays out and paints the whole page, so the clone cost landed every second.
+- **Fix:** `layout_api.rs` now borrows the locked stylesheet (`with_style`) and
+  caches the viewport-filtered sheet in `LayoutBindings` keyed by stylesheet
+  generation + viewport; `Page` caches the viewport-filtered sheet
+  (`ViewportSheetCache`, invalidated by `style_generation` bumps) and the
+  scene/frame/canvas-slot/`sync_css_animations_at` paths call new
+  `render_scene_with_filtered_stylesheet`,
+  `render_frame_with_filtered_stylesheet` and
+  `layout_element_boxes_with_filtered_animations` entry points in `layout.rs`.
+  `jawnosClockInTaskbar()` checks the taskbar's `position="hidden"` attribute,
+  inline `display: none` and the `host_native_coordinator` marker instead of
+  jQuery `:visible`, removing the per-second `getComputedStyle` call.
+- **Tests:** `engine/crates/jawn-web` unit tests
+  `layout_api::tests::computed_style_reuses_filtered_sheet_and_follows_viewport_changes`
+  and `tests::filtered_stylesheet_cache_reuses_and_follows_generation_and_viewport`;
+  `t/167-time-machine-defaults-and-clock.t` pins the taskbar visibility check.
+
 ### A11.3 default flip made the default real landed 2026-12-27
 
 - **jawn-web is the default when its staged host is verified (job 00000332):**

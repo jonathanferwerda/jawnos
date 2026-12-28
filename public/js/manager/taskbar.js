@@ -353,9 +353,17 @@ function jawnosDockBottomOffset() {
 }
 
 // The clock headerPrinter draws: the taskbar owns it while the bar is up.
+// Checked every second by the desk/clock ticks, so avoid jQuery's :visible
+// (getComputedStyle/offsetWidth): jawn-web resolves the stylesheet per
+// getComputedStyle call. These are the CSS rules that hide the bar.
 function jawnosClockInTaskbar() {
-	var bar = $('#taskbar');
-	return bar.length > 0 && bar.is(':visible');
+	var doc = document.documentElement;
+	if (doc && doc.classList && doc.classList.contains('host_native_coordinator')) { return false; }
+	if (document.body && document.body.classList && document.body.classList.contains('host_native_coordinator')) { return false; }
+	var bar = document.getElementById('taskbar');
+	if (!bar) { return false; }
+	if ((bar.getAttribute('position') || '') === 'hidden') { return false; }
+	return !(bar.style && bar.style.display === 'none');
 }
 // The clock's text: a phone's bar is narrow, so there the day of the week goes,
 // the year shortens to two figures, and the date sits over the time; a desk

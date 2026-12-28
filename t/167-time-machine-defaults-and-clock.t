@@ -95,6 +95,12 @@ like($taskbar, qr/jawnos_tick_register\('taskbar_clock', jawnosClockFaceTick\)/,
 	'the once-a-second job is registered with the shared tick');
 like($taskbar, qr/typeof desk_visible != 'undefined' && desk_visible/,
 	"the desk's own tick is left to own the face");
+unlike($taskbar, qr/function jawnosClockInTaskbar\(\) \{[^}]*bar\.is\(':visible'\)/s,
+	'the per-second taskbar clock check avoids jQuery :visible/getComputedStyle');
+like($taskbar, qr/\(bar\.getAttribute\('position'\) \|\| ''\) === 'hidden'/,
+	'a hidden taskbar position counts as absent');
+like($taskbar, qr/classList\.contains\('host_native_coordinator'\)/,
+	'the native coordinator marker counts as absent');
 # The 1 Hz tick still walks the same jobs, but an unchanged face, astray flag or
 # added bar clock is no longer rewritten (or its HTML rebuilt) every second.
 like($taskbar, qr/function jawnosClockPaint\(clock, text\)/,

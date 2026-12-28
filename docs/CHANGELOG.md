@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-28
 
+- v0.1.7641 - engine: jawn-web borrow and cache the viewport-filtered stylesheet; cheap taskbar clock check
 - v0.1.7640 - desktop: jawn-web loads on X11 and gets the Qt control panel
 - v0.1.7639 - downloads: the app release names 0.118.572 (jawnos-app-1570-0.118.572.apk)
 - v0.1.7638 - downloads: the app release names 0.118.571 (jawnos-app-1569-0.118.571.apk)

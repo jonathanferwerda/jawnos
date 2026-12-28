@@ -15,7 +15,7 @@ use jawn_ui::{Color, TextAlign};
 use crate::css::StyleSheet;
 use crate::dom::{Dom, NodeId, DOCUMENT};
 use crate::html::{Document, Element, Node as HtmlNode};
-use crate::layout::{layout_element_boxes_with_animations, ElementBox};
+use crate::layout::{layout_element_boxes_with_filtered_animations, ElementBox};
 use crate::style::{
     compute_style, AlignItems, BorderStyle, BoxSizing, ComputedStyle, Display, FlexDirection,
     FlexWrap, JustifyContent, Length, Overflow, Position, TextTransform, Visibility, WhiteSpace,
@@ -43,6 +43,18 @@ pub(crate) struct LayoutBindings {
     /// The Page's decoded image cache, so `HTMLImageElement` reports its
     /// natural size and `complete` for a fetched `<img src>`.
     images: Option<crate::image_decode::ImageCache>,
+    /// The stylesheet filtered for the current viewport, cached until the sheet
+    /// generation or the viewport changes. `getComputedStyle()` runs on every
+    /// clock tick; filtering and re-indexing the whole sheet per call was a
+    /// large CPU cost on the live Manager page.
+    viewport_sheet: Arc<Mutex<Option<ViewportSheetCache>>>,
+}
+
+struct ViewportSheetCache {
+    style_version: u64,
+    width: i32,
+    height: i32,
+    sheet: Arc<StyleSheet>,
 }
 
 struct LayoutBoxCache {
@@ -68,6 +80,7 @@ impl LayoutBindings {
             layout_runs: Arc::new(AtomicU64::new(0)),
             animations: None,
             images: None,
+            viewport_sheet: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -119,14 +132,14 @@ fn layout_boxes(dom: &Dom, layout: &LayoutBindings) -> Arc<Vec<ElementBox>> {
         }
     }
     let document = dom.to_document();
-    let sheet = lock_style(layout);
+    let sheet = viewport_style(layout);
     let overrides = layout
         .animations
         .as_ref()
         .and_then(|animations| animations.lock().ok().map(|state| state.overrides().clone()));
-    let boxes = Arc::new(layout_element_boxes_with_animations(
+    let boxes = Arc::new(layout_element_boxes_with_filtered_animations(
         &document,
-        &sheet,
+        sheet.as_ref(),
         viewport_width,
         viewport_height,
         overrides.as_ref(),
@@ -148,7 +161,7 @@ fn layout_boxes(dom: &Dom, layout: &LayoutBindings) -> Arc<Vec<ElementBox>> {
 /// preferences (`prefers-reduced-motion`, desktop hover/pointer defaults).
 pub(crate) fn match_media_json(layout: &LayoutBindings, query: &str) -> String {
     let (width, height) = lock_viewport(layout);
-    let reduced = lock_style(layout).reduced_motion;
+    let reduced = with_style(layout, |sheet| sheet.reduced_motion);
     let matches = crate::css::match_media_list(query, width, height, reduced, true, true, true)
         .unwrap_or(false);
     format!("{{\"matches\":{}}}", matches)
@@ -163,11 +176,41 @@ pub(crate) fn visible_json(layout: &LayoutBindings) -> String {
     format!("{{\"visible\":{}}}", visible)
 }
 
-fn lock_style(layout: &LayoutBindings) -> StyleSheet {
+/// Run `f` against the shared stylesheet while it is locked, without cloning
+/// the whole sheet (A4.7: the live Manager's `getComputedStyle` calls cloned
+/// and re-indexed the stylesheet several times a second).
+fn with_style<R>(layout: &LayoutBindings, f: impl FnOnce(&StyleSheet) -> R) -> R {
     match layout.stylesheet.lock() {
-        Ok(guard) => guard.clone(),
-        Err(poison) => poison.into_inner().clone(),
+        Ok(guard) => f(&guard),
+        Err(poison) => f(&poison.into_inner()),
     }
+}
+
+/// The stylesheet filtered for the current viewport, cached until the stylesheet
+/// generation or the viewport changes.
+fn viewport_style(layout: &LayoutBindings) -> Arc<StyleSheet> {
+    let (width, height) = lock_viewport(layout);
+    let style_version = layout.style_version.load(Ordering::Relaxed);
+    if let Ok(guard) = layout.viewport_sheet.lock() {
+        if let Some(cache) = guard.as_ref() {
+            if cache.style_version == style_version
+                && cache.width == width
+                && cache.height == height
+            {
+                return cache.sheet.clone();
+            }
+        }
+    }
+    let filtered = Arc::new(with_style(layout, |sheet| sheet.for_viewport(width, height)));
+    if let Ok(mut guard) = layout.viewport_sheet.lock() {
+        *guard = Some(ViewportSheetCache {
+            style_version,
+            width,
+            height,
+            sheet: filtered.clone(),
+        });
+    }
+    filtered
 }
 
 fn lock_viewport(layout: &LayoutBindings) -> (i32, i32) {
@@ -448,12 +491,11 @@ fn computed_style_for(
     let path = dom_node_path(dom, node)?;
     let document = dom.to_document();
     let chain = element_chain(&document, &path)?;
-    let (width, height) = lock_viewport(layout);
-    let sheet = lock_style(layout).for_viewport(width, height);
+    let sheet = viewport_style(layout);
     let mut ancestors: Vec<&Element> = Vec::new();
     let mut style = ComputedStyle::initial();
     for element in chain {
-        style = compute_style(element, &ancestors, &style, &sheet);
+        style = compute_style(element, &ancestors, &style, sheet.as_ref());
         ancestors.push(element);
     }
     Some(style)
@@ -766,6 +808,29 @@ mod tests {
         let computed = computed_style_json(&dom, &plain, v);
         assert!(computed.contains("\"visibility\":\"visible\""), "{computed}");
         assert!(computed.contains("\"opacity\":\"1\""), "{computed}");
+    }
+
+    #[test]
+    fn computed_style_reuses_filtered_sheet_and_follows_viewport_changes() {
+        let dom = Dom::parse("<div id=\"v\"></div>");
+        let v = dom.get_element_by_id("v").unwrap();
+        let layout = bindings(
+            "@media (max-width: 100px) { #v { color: #ff0000; } } \
+             @media (min-width: 200px) { #v { color: #0000ff; } }",
+            50,
+            40,
+        );
+        let narrow = computed_style_json(&dom, &layout, v);
+        assert!(narrow.contains("#ff0000ff"), "{narrow}");
+        let again = computed_style_json(&dom, &layout, v);
+        assert_eq!(narrow, again, "the filtered sheet serves repeated queries");
+        *layout.viewport.lock().unwrap() = (300, 40);
+        let wide = computed_style_json(&dom, &layout, v);
+        assert!(wide.contains("#0000ffff"), "{wide}");
+        *layout.stylesheet.lock().unwrap() = StyleSheet::parse("#v { color: #00ff00; }");
+        layout.style_version.fetch_add(1, Ordering::Relaxed);
+        let updated = computed_style_json(&dom, &layout, v);
+        assert!(updated.contains("#00ff00ff"), "{updated}");
     }
 
     #[test]

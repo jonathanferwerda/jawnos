@@ -201,18 +201,44 @@ pub fn render_scene_with_canvas_slots_and_images_and_animations(
 ) -> (Scene, Vec<CanvasPlacement>) {
     let width = width.max(1);
     let height = height.max(1);
-    let mut nodes = Vec::new();
     let filtered = stylesheet.for_viewport(width, height);
+    render_scene_with_filtered_stylesheet(
+        document,
+        &filtered,
+        width,
+        height,
+        canvases,
+        images,
+        animations,
+    )
+}
+
+/// Like [`render_scene_with_canvas_slots_and_images_and_animations`], for a
+/// stylesheet already filtered for the viewport (see
+/// [`StyleSheet::for_viewport`]). The live host caches that sheet so a 1 Hz
+/// DOM change does not clone and re-index the whole stylesheet each frame.
+pub fn render_scene_with_filtered_stylesheet(
+    document: &Document,
+    filtered: &StyleSheet,
+    width: i32,
+    height: i32,
+    canvases: Option<&CanvasHub>,
+    images: Option<&ImageCache>,
+    animations: Option<&AnimationOverrides>,
+) -> (Scene, Vec<CanvasPlacement>) {
+    let width = width.max(1);
+    let height = height.max(1);
+    let mut nodes = Vec::new();
     // CSS propagates html's background, else body's, to the whole canvas; the
     // default browser canvas is white when neither paints one (job 00000447:
     // the Manager body is dark but the page painted white around its boxes).
     nodes.push(Node::fill(
         Rect::new(0, 0, width, height),
-        canvas_background(document, &filtered),
+        canvas_background(document, filtered),
     ));
     let mut slots = Vec::new();
     let mut layout = Layout {
-        sheet: &filtered,
+        sheet: filtered,
         floats: RefCell::new(FloatContext::new()),
         pending_marker: None,
         positioned: None,
@@ -300,6 +326,34 @@ pub fn render_frame_with_images_and_animations(
     let scene = render_scene_with_canvas_slots_and_images_and_animations(
         document,
         stylesheet,
+        width,
+        height,
+        canvases,
+        images,
+        animations,
+    )
+    .0;
+    let mut frame = FrameBuffer::new(width as u32, height as u32);
+    scene.paint(&mut frame);
+    frame
+}
+
+/// Like [`render_frame_with_images_and_animations`], for a stylesheet already
+/// filtered for the viewport.
+pub fn render_frame_with_filtered_stylesheet(
+    document: &Document,
+    filtered: &StyleSheet,
+    width: i32,
+    height: i32,
+    canvases: Option<&CanvasHub>,
+    images: Option<&ImageCache>,
+    animations: Option<&AnimationOverrides>,
+) -> FrameBuffer {
+    let width = width.max(1);
+    let height = height.max(1);
+    let scene = render_scene_with_filtered_stylesheet(
+        document,
+        filtered,
         width,
         height,
         canvases,
@@ -723,11 +777,25 @@ pub fn layout_element_boxes_with_animations(
     let width = width.max(1);
     let height = height.max(1);
     let filtered = stylesheet.for_viewport(width, height);
+    layout_element_boxes_with_filtered_animations(document, &filtered, width, height, animations)
+}
+
+/// Like [`layout_element_boxes_with_animations`], for a stylesheet already
+/// filtered for the viewport.
+pub fn layout_element_boxes_with_filtered_animations(
+    document: &Document,
+    filtered: &StyleSheet,
+    width: i32,
+    height: i32,
+    animations: Option<&AnimationOverrides>,
+) -> Vec<ElementBox> {
+    let width = width.max(1);
+    let height = height.max(1);
     let mut paths: HashMap<usize, Vec<usize>> = HashMap::new();
     collect_element_paths(&document.children, &mut Vec::new(), &mut paths);
     let recorder = BoxRecorder::recording();
     let mut layout = Layout {
-        sheet: &filtered,
+        sheet: filtered,
         floats: RefCell::new(FloatContext::new()),
         pending_marker: None,
         positioned: None,

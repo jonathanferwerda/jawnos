@@ -343,6 +343,13 @@ fn pump_error_text(error: &JsError) -> String {
     }
 }
 
+struct ViewportSheetCache {
+    generation: u64,
+    width: i32,
+    height: i32,
+    sheet: Arc<StyleSheet>,
+}
+
 /// A parsed page: its live DOM and the CSS collected from `<style>` elements.
 pub struct Page {
     pub dom: Dom,
@@ -373,6 +380,11 @@ pub struct Page {
     /// Stylesheet parses run so far (diagnostics/tests).
     style_parses: usize,
     viewport: Arc<Mutex<(i32, i32)>>,
+    /// Viewport-filtered stylesheet cache for the layout/paint paths, keyed by
+    /// stylesheet generation and viewport size. A 1 Hz clock DOM change re-lays
+    /// out the live Manager page; filtering and re-indexing the whole sheet per
+    /// frame was a large CPU cost.
+    viewport_sheet: Arc<Mutex<Option<ViewportSheetCache>>>,
     pub crashes: CrashLog,
     pub webauthn: WebAuthn,
     pub media: MediaHub,
@@ -535,6 +547,7 @@ impl Default for Page {
             style_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             style_parses: 0,
             viewport: Arc::new(Mutex::new((480, 320))),
+            viewport_sheet: Arc::new(Mutex::new(None)),
             crashes: CrashLog::new(),
             webauthn: WebAuthn::new(),
             media: MediaHub::new(),
@@ -599,6 +612,7 @@ impl Page {
             style_generation: Arc::new(std::sync::atomic::AtomicU64::new(1)),
             style_parses: 1,
             viewport: Arc::new(Mutex::new((480, 320))),
+            viewport_sheet: Arc::new(Mutex::new(None)),
             crashes: CrashLog::new(),
             webauthn: WebAuthn::new(),
             media: MediaHub::new(),
@@ -771,16 +785,18 @@ impl Page {
         self.set_viewport(width, height);
         self.preload_page_images();
         let document = self.document();
+        let sheet = self.filtered_stylesheet(width, height);
         let overrides = self.sample_css_animations(&document);
-        render_scene_with_images_and_animations(
+        crate::layout::render_scene_with_filtered_stylesheet(
             &document,
-            &self.stylesheet,
+            sheet.as_ref(),
             width,
             height,
             Some(&self.canvases),
             Some(&self.image_cache),
             Some(&overrides),
         )
+        .0
     }
 
     /// Render the page into a CPU frame buffer.
@@ -788,10 +804,11 @@ impl Page {
         self.set_viewport(width, height);
         self.preload_page_images();
         let document = self.document();
+        let sheet = self.filtered_stylesheet(width, height);
         let overrides = self.sample_css_animations(&document);
-        layout::render_frame_with_images_and_animations(
+        layout::render_frame_with_filtered_stylesheet(
             &document,
-            &self.stylesheet,
+            sheet.as_ref(),
             width,
             height,
             Some(&self.canvases),
@@ -811,10 +828,11 @@ impl Page {
         self.set_viewport(width, height);
         self.preload_page_images();
         let document = self.document();
+        let sheet = self.filtered_stylesheet(width, height);
         let overrides = self.sample_css_animations(&document);
-        layout::render_scene_with_canvas_slots_and_images_and_animations(
+        layout::render_scene_with_filtered_stylesheet(
             &document,
-            &self.stylesheet,
+            sheet.as_ref(),
             width,
             height,
             Some(&self.canvases),
@@ -861,13 +879,13 @@ impl Page {
         now_ms: u64,
     ) -> Vec<(crate::dom::NodeId, &'static str)> {
         let (width, height) = self.viewport();
-        let sheet = self.stylesheet.for_viewport(width, height);
+        let sheet = self.filtered_stylesheet(width, height);
         let mut animations = match self.css_animations.lock() {
             Ok(guard) => guard,
             Err(poison) => poison.into_inner(),
         };
         let before = animations.generation();
-        let events = animations.sync(document, &sheet, now_ms);
+        let events = animations.sync(document, sheet.as_ref(), now_ms);
         if animations.generation() != before {
             self.style_generation
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1002,6 +1020,34 @@ impl Page {
     /// The stylesheet generation (bumped by every real stylesheet parse).
     pub fn style_generation(&self) -> u64 {
         self.style_generation.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The stylesheet filtered for `width` x `height`, cached until the
+    /// stylesheet generation or the viewport changes.
+    fn filtered_stylesheet(&self, width: i32, height: i32) -> Arc<StyleSheet> {
+        let width = width.max(1);
+        let height = height.max(1);
+        let generation = self.style_generation();
+        if let Ok(guard) = self.viewport_sheet.lock() {
+            if let Some(cache) = guard.as_ref() {
+                if cache.generation == generation
+                    && cache.width == width
+                    && cache.height == height
+                {
+                    return cache.sheet.clone();
+                }
+            }
+        }
+        let filtered = Arc::new(self.stylesheet.for_viewport(width, height));
+        if let Ok(mut guard) = self.viewport_sheet.lock() {
+            *guard = Some(ViewportSheetCache {
+                generation,
+                width,
+                height,
+                sheet: filtered.clone(),
+            });
+        }
+        filtered
     }
 
     /// How many stylesheet parses `refresh_styles` has run (diagnostics/tests).
@@ -2815,6 +2861,36 @@ mod tests {
         cache.scene(&mut page, 40, 20).paint(&mut wide);
         assert_eq!(wide.pixel(30, 5), jawn_ui::Color::rgba(0, 0, 255, 255));
         assert_eq!(cache.rebuild_count(), 4);
+    }
+
+    #[test]
+    fn filtered_stylesheet_cache_reuses_and_follows_generation_and_viewport() {
+        let mut page = Page::parse(
+            "<style>@media (min-width: 200px) { p { color: #ff0000; } }</style><p>x</p>",
+        );
+        let a = page.filtered_stylesheet(300, 100);
+        let b = page.filtered_stylesheet(300, 100);
+        assert!(Arc::ptr_eq(&a, &b), "the same viewport reuses the filtered sheet");
+        assert_eq!(a.rules.len(), 1);
+        let narrow = page.filtered_stylesheet(100, 100);
+        assert_eq!(narrow.rules.len(), 0, "a different viewport filters again");
+        let before = page.filtered_stylesheet(300, 100);
+        page.set_prefers_reduced_motion(true);
+        let after = page.filtered_stylesheet(300, 100);
+        assert!(
+            !Arc::ptr_eq(&before, &after),
+            "a generation bump invalidates the cache"
+        );
+        let style = page.dom.elements_by_tag_name("style")[0];
+        page.dom
+            .set_text_content(style, "@media (min-width: 200px) { p { color: #00ff00; } }")
+            .unwrap();
+        page.refresh_styles();
+        let newer = page.filtered_stylesheet(300, 100);
+        assert!(
+            !Arc::ptr_eq(&after, &newer),
+            "a stylesheet parse invalidates the cache"
+        );
     }
 
     #[test]

@@ -196,6 +196,11 @@ app entry already has a home in `%manager_app_scripts` / `%manager_app_entry`
 - The replay recognises runtime JS by the hard-coded `public/js/` prefix. A runtime script served
   from another `public/` path would be treated as a non-runtime asset and under-counted.
 
+- **Taskbar clock visibility is CSS/data, not a computed-style probe.** `jawnosClockInTaskbar()` reads the
+  taskbar's `position="hidden"` attribute, inline `display: none` and the `host_native_coordinator` marker
+  instead of `$('#taskbar').is(':visible')`, so the shared 1 Hz desk/taskbar tick no longer triggers
+  `getComputedStyle` on jawn-web (t/167).
+
 ## Open questions
 
 1. Does `<0.1%` count restart-required landings? If it does, the target needs a server hot-swap and
