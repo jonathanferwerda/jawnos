@@ -111,7 +111,7 @@ like($marker_page, qr/id="marker_ai_strength_row"/, 'the change slider has its o
 like($marker_panel, qr/markerAiModelPick\(/, 'the model list is picked per mode');
 like($marker_panel, qr/text_groups/, 'Text API fills the picker with the chat models');
 like($marker_panel, qr/text_configured/, 'and defaults to the Guide model');
-like($marker_panel, qr/\$\('#marker_ai_strength_row'\)\.toggle\(!text\)/,
+like($marker_panel, qr/\$\('#marker_ai_strength_row'\)\.toggle\(false\)/,
 	'the change slider is hidden in text mode');
 like($marker_panel, qr/jawnosT\('Draw with AI'\)/, 'Text API labels the button Draw with AI');
 like($marker_panel, qr/jawnosT\('Stop'\)/, 'and the cancel button reads Stop');
@@ -121,6 +121,22 @@ like($marker_panel, qr/r\.mode === 'text'/, 'a text reply is a drawing plan');
 like($marker_panel, qr/markerAgentStart\(r\.ops/, 'and starts the playback');
 like($marker_panel, qr/previous_ops/, 'an edit of an AI plan sends the previous ops');
 like($marker_panel, qr/markerAgentStop\(\)/, 'Stop ends a playback that is running');
+
+# --- the image model decides between generating and editing --------------------
+like($marker_panel, qr/\.attr\('data-caps', \(m\.caps \|\| \[\]\)\.join\(' '\)\)/,
+	'each model option carries its capabilities');
+like($marker_panel, qr/function markerAiImageChosenEdit/, 'the fold tells a generation-only model from an editing one');
+like($marker_panel, qr/jawnosT\('Generate with AI'\)/, 'a text-to-image model labels the button Generate with AI');
+like($marker_panel, qr/jawnosT\('Generate a picture on a new layer with the AI'\)/, 'with a generation hint');
+like($marker_panel, qr/jawnosT\('Describe the picture the AI should generate'\)/, 'and a picture prompt hint');
+like($marker_panel, qr/jawnosT\('Draw a red circle, or a cat'\)/, 'and a picture placeholder');
+like($marker_panel, qr/jawnosT\('A generated picture lands on a new layer, so the original stays\.'\)/, 'and says where a generated picture lands');
+like($marker_panel, qr/\$\('#marker_ai_strength_row'\)\.toggle\(edit\)/, 'the change slider shows only for an editing model');
+like($marker_panel, qr/\.on\('change', '#marker_ai_model'/, 'choosing another image model re-tunes the fold');
+like($marker_panel, qr/var contain = \(r\.fit === 'contain'\)/, 'a generated picture is fitted without stretching');
+like($marker_panel, qr/if \(maskSnapshot && !contain\)/, 'and is not cut to the old selection');
+like($marker_panel, qr/jawnosT\('The AI generated the picture on a new layer\. \{0\} answered\.', r\.model\)/,
+	'and the status says the AI generated the picture');
 
 # --- the playback draws with the real toolkit, one op at a time -----------------
 like($marker_draw, qr/op\.op === 'stroke'/, 'the playback handles stroke ops');
@@ -148,9 +164,14 @@ for my $control ('Describe how the AI should change the drawing',
 	'Stop the AI edit',
 	'Describe the picture',
 	'Describe the picture the AI should draw',
+	'Describe the picture the AI should generate',
+	'Draw a red circle, or a cat',
 	'Draw a stick figure of a cat',
 	'Draw the picture on a new layer, step by step, with the AI',
 	'Draw with AI',
+	'Generate a picture on a new layer with the AI',
+	'Generate with AI',
+	'A generated picture lands on a new layer, so the original stays.',
 	'Image generation',
 	'Mode',
 	'Stop',
@@ -161,7 +182,11 @@ for my $control ('Describe how the AI should change the drawing',
 like($marker_topic, qr/Choose how the AI answers: an image model, or a text model that draws with Marker\\?'s tools/,
 	'the help topic lists the mode picker hint');
 like($marker_topic, qr/new layer/, 'the help topic says the answer lands on a new layer');
-like($marker_topic, qr/every image-editing model/, 'the help topic says the fold lists every image-editing model');
+like($marker_topic, qr/every image model the house can reach/, 'the help topic says the fold lists every image model');
+like($marker_topic, qr/image-generation models such as the free Cloudflare Workers AI Flux and Phoenix models/,
+	'and names the free Cloudflare image-generation models');
+like($marker_topic, qr/text-to-image model/, 'and explains generating a new picture');
+like($marker_topic, qr/Generate with AI/, 'and the Generate with AI button');
 like($marker_topic, qr/shown disabled/, 'and that a model without a key is shown disabled');
 like($marker_topic, qr/Cancel stops/, 'the help topic explains Cancel');
 like($marker_topic, qr/names the model that answered/, 'the help topic says the model is named');

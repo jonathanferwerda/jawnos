@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-28
 
+- v0.1.7680 - Marker: Image generation lists image-generation models and generates with them
 - v0.1.7679 - studio: AI control-surface core - schema, batch validation, undo plan
 - v0.1.7678 - gallery: jawn-web-safe time headings and resize fallback
 - v0.1.7677 - gallery: inline-flex salon wall and combine light time groups

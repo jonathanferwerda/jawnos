@@ -731,7 +731,7 @@ function markerAiModelsFill(data, groups, configured) {
 				if (m.paid) { label += ' ' + jawnosT('(paid)'); }
 			}
 			if (!m.ready) { label += ' ' + jawnosT('(key needed)'); }
-			var option = $('<option>').val(m.value).text(label);
+			var option = $('<option>').val(m.value).text(label).attr('data-caps', (m.caps || []).join(' '));
 			if (!m.ready) { option.prop('disabled', true); }
 			else if (!firstReady) { firstReady = m.value; }
 			optgroup.append(option);
@@ -774,6 +774,37 @@ function markerAiRefillModels() {
 	var data = markerAiModelData || {};
 	var pick = markerAiModelPick(data);
 	markerAiModelsFill(data, pick.groups, pick.configured);
+	if (markerAiMode() === 'image') { markerAiImageCapApply(); }
+}
+
+// The chosen image model decides what the fold offers: an image-editing model
+// changes the open drawing (with the change slider), while a text-to-image
+// model (Cloudflare's free Flux and Phoenix models, for instance) generates a
+// new picture and needs no change slider. A model with no caps on record keeps
+// the editing wording, so a custom configured model still reads as before.
+function markerAiImageChosenEdit() {
+	var caps = ($('#marker_ai_model option:selected').attr('data-caps') || '').split(/\s+/);
+	if (caps.indexOf('image') >= 0 && caps.indexOf('image-edit') < 0) { return false; }
+	return true;
+}
+
+function markerAiImageCapApply() {
+	if (markerAiMode() === 'text') { return; }
+	var edit = markerAiImageChosenEdit();
+	$('#marker_ai_strength_row').toggle(edit);
+	$('#marker_ai_prompt_label').text(edit ? jawnosT('Describe the change') : jawnosT('Describe the picture'));
+	$('#marker_ai_prompt')
+		.attr('placeholder', edit ? jawnosT('Make it sunny, or add a beard') : jawnosT('Draw a red circle, or a cat'))
+		.attr('hint', edit ? jawnosT('Describe how the AI should change the drawing') : jawnosT('Describe the picture the AI should generate'));
+	$('.marker_ai_edit')
+		.text(edit ? jawnosT('Edit with AI') : jawnosT('Generate with AI'))
+		.attr('hint', edit ? jawnosT('Edit the selected area, or the whole layer, with AI') : jawnosT('Generate a picture on a new layer with the AI'));
+	$('#marker_ai_cancel')
+		.text(jawnosT('Cancel'))
+		.attr('hint', jawnosT('Stop the AI edit'));
+	$('#marker_ai_status')
+		.text(edit ? jawnosT('Edits land on a new layer, so the original stays.') : jawnosT('A generated picture lands on a new layer, so the original stays.'))
+		.css('color', '');
 }
 
 // What the fold says and shows depends on the mode: Text API draws a whole
@@ -782,25 +813,30 @@ function markerAiRefillModels() {
 // Guide and the voice click.
 function markerAiModeApply() {
 	var text = markerAiMode() === 'text';
-	$('#marker_ai_strength_row').toggle(!text);
-	$('#marker_ai_prompt_label').text(text ? jawnosT('Describe the picture') : jawnosT('Describe the change'));
-	$('#marker_ai_prompt')
-		.attr('placeholder', text ? jawnosT('Draw a stick figure of a cat') : jawnosT('Make it sunny, or add a beard'))
-		.attr('hint', text ? jawnosT('Describe the picture the AI should draw') : jawnosT('Describe how the AI should change the drawing'));
-	$('.marker_ai_edit')
-		.text(text ? jawnosT('Draw with AI') : jawnosT('Edit with AI'))
-		.attr('hint', text ? jawnosT('Draw the picture on a new layer, step by step, with the AI') : jawnosT('Edit the selected area, or the whole layer, with AI'));
-	$('#marker_ai_cancel')
-		.text(text ? jawnosT('Stop') : jawnosT('Cancel'))
-		.attr('hint', text ? jawnosT('Stop the drawing') : jawnosT('Stop the AI edit'));
-	$('#marker_ai_status')
-		.text(text ? jawnosT('Drawings land on a new layer, step by step; Ctrl+Z steps back through the AI\'s operations.') : jawnosT('Edits land on a new layer, so the original stays.'))
-		.css('color', '');
 	if (markerAiModelData) { markerAiRefillModels(); }
+	if (!text) { markerAiImageCapApply(); return; }
+	$('#marker_ai_strength_row').toggle(false);
+	$('#marker_ai_prompt_label').text(jawnosT('Describe the picture'));
+	$('#marker_ai_prompt')
+		.attr('placeholder', jawnosT('Draw a stick figure of a cat'))
+		.attr('hint', jawnosT('Describe the picture the AI should draw'));
+	$('.marker_ai_edit')
+		.text(jawnosT('Draw with AI'))
+		.attr('hint', jawnosT('Draw the picture on a new layer, step by step, with the AI'));
+	$('#marker_ai_cancel')
+		.text(jawnosT('Stop'))
+		.attr('hint', jawnosT('Stop the drawing'));
+	$('#marker_ai_status')
+		.text(jawnosT('Drawings land on a new layer, step by step; Ctrl+Z steps back through the AI\'s operations.'))
+		.css('color', '');
 }
 
 $(document).on('change', '#marker_ai_mode', function() {
 	markerAiModeApply();
+});
+
+$(document).on('change', '#marker_ai_model', function() {
+	markerAiImageCapApply();
 });
 
 function markerAiStatus(text, failed) {
@@ -831,7 +867,11 @@ $(document).on('click', '.marker_ai_edit', function() {
 	var prompt = $('#marker_ai_prompt').val() || '';
 	prompt = prompt.replace(/^\s+|\s+$/g, '');
 	if (!prompt) {
-		markerAiStatus(mode === 'text' ? jawnosT('Describe the picture the AI should draw.') : jawnosT('Describe how the AI should change the drawing.'), true);
+		var msg;
+		if (mode === 'text') { msg = jawnosT('Describe the picture the AI should draw.'); }
+		else if (!markerAiImageChosenEdit()) { msg = jawnosT('Describe the picture the AI should generate.'); }
+		else { msg = jawnosT('Describe how the AI should change the drawing.'); }
+		markerAiStatus(msg, true);
 		return;
 	}
 	var layer = markerActiveLayer();
@@ -903,12 +943,23 @@ $(document).on('click', '.marker_ai_edit', function() {
 			img.onload = function() {
 				var target = rect;
 				var doc = markerDocSize();
-				// cut the answer to the mask snapshotted when the request went
-				// out, not the selection as it stands now: a lasso changes only
-				// inside the lasso, while a rectangle is unchanged because its
-				// mask is opaque across the whole crop.
+				// A generated picture (a text-to-image model) is fitted inside the
+				// target without stretching, centred; an edited picture fills it,
+				// cut to the mask snapshotted when the request went out, not the
+				// selection as it stands now: a lasso changes only inside the
+				// lasso, while a rectangle is unchanged because its mask is opaque
+				// across the whole crop.
+				var contain = (r.fit === 'contain');
+				var dx = target.x, dy = target.y, dw = target.w, dh = target.h;
+				if (contain && img.width > 0 && img.height > 0) {
+					var scale = Math.min(target.w / img.width, target.h / img.height);
+					dw = img.width * scale;
+					dh = img.height * scale;
+					dx = target.x + (target.w - dw) / 2;
+					dy = target.y + (target.h - dh) / 2;
+				}
 				var masked = img;
-				if (maskSnapshot) {
+				if (maskSnapshot && !contain) {
 					masked = document.createElement('canvas');
 					masked.width = target.w;
 					masked.height = target.h;
@@ -924,7 +975,7 @@ $(document).on('click', '.marker_ai_edit', function() {
 				nl.canvas.width = doc.w;
 				nl.canvas.height = doc.h;
 				nl.ctx = nl.canvas.getContext('2d');
-				nl.ctx.drawImage(masked, target.x, target.y, target.w, target.h);
+				nl.ctx.drawImage(masked, dx, dy, dw, dh);
 				nl.sessionDirty = true;
 				markerLayers.push(nl);
 				markerLayerActive = markerLayers.length - 1;
@@ -933,10 +984,14 @@ $(document).on('click', '.marker_ai_edit', function() {
 				markerCompose();
 				markerAutosaveSoon();
 				if (r.model) {
-					markerAiStatus(jawnosT('The AI changed the drawing on a new layer. {0} answered.', r.model), false);
+					markerAiStatus(contain
+						? jawnosT('The AI generated the picture on a new layer. {0} answered.', r.model)
+						: jawnosT('The AI changed the drawing on a new layer. {0} answered.', r.model), false);
 				}
 				else {
-					markerAiStatus(jawnosT('The AI changed the drawing on a new layer.'), false);
+					markerAiStatus(contain
+						? jawnosT('The AI generated the picture on a new layer.')
+						: jawnosT('The AI changed the drawing on a new layer.'), false);
 				}
 			};
 			img.onerror = function() {

@@ -630,6 +630,51 @@ sub action_44850 {
 		return;
 	}
 
+	# One click bills one provider: the model the request names, else the house's
+	# Image generation role (the model Pen generates with), else its Image
+	# editing role, and never a backup after a failure.
+	my $model = $c->param('model');
+	$model = '' unless defined $model && !ref $model;
+	$model =~ s/\A\s+|\s+\z//g;
+	if (!length $model) {
+		($model) = &subs::ai_role_models('text_to_image_assistant');
+		$model = '' unless defined $model && !ref $model;
+	}
+	if (!length $model) {
+		($model) = &subs::ai_role_models('image_edit_assistant');
+		$model = '' unless defined $model && !ref $model;
+	}
+	if (!length $model) {
+		$c->render(json => { ok => 0, error => 'No image model is set (Configure, Plat, Image generation or Image editing).' });
+		return;
+	}
+	# A text-to-image model (Cloudflare's Flux/Phoenix, for instance) takes no
+	# picture to start from: ask it for the picture in words and let the page
+	# fit the answer onto a new layer. A model that can edit keeps the
+	# image-to-image path below.
+	my $real = $model; $real =~ s/^[a-z][a-z0-9_]*:(.+)$/$1/;
+	my @caps = eval { &subs::ai_model_caps_by_name($real) } || ();
+	my $generates_only = (grep { $_ eq 'image' } @caps) && !(grep { $_ eq 'image-edit' } @caps);
+	if ($generates_only) {
+		my ($bytes, $rmime, $err) = &subs::ai_text_to_image({ prompt => $prompt, model => $model });
+		if (defined $bytes && length $bytes) {
+			my $out_mime = $rmime || 'image/png';
+			$log->info('Marker AI generate: ' . $model . ' answered ' . length($bytes) . ' bytes') if $log;
+			$c->render(json => {
+				ok    => 1,
+				kind  => 'generate',
+				fit   => 'contain',
+				image => 'data:' . $out_mime . ';base64,' . b64_encode($bytes),
+				mime  => $out_mime,
+				model => $model,
+			});
+			return;
+		}
+		$log->info('Marker AI generate: ' . $model . ' failed') if $log;
+		$c->render(json => { ok => 0, error => ($err || 'The image model did not answer.') });
+		return;
+	}
+
 	if (!defined $image || !length $image || $image !~ /\A[A-Za-z0-9+\/=]+\z/) {
 		$c->render(json => { ok => 0, error => 'Send the picture to edit.' });
 		return;
@@ -649,15 +694,6 @@ sub action_44850 {
 	}
 	my $width = $c->param('width');
 	my $height = $c->param('height');
-
-	# One click bills one provider: use the model the request names, else the
-	# first configured one, and never cascade to a backup after a failure.
-	my $model = $c->param('model');
-	($model) = &subs::ai_role_models('image_edit_assistant') unless defined $model && length $model;
-	if (!defined $model || !length $model) {
-		$c->render(json => { ok => 0, error => 'No image editing model is set (Configure, Plat, Image editing).' });
-		return;
-	}
 
 	my ($bytes,$rmime,$err) = &subs::ai_image_edit({
 		prompt => $prompt,
@@ -731,8 +767,11 @@ sub action_44851 {
 # an empty list, never a 500.
 sub action_44852 {
 	my $c = shift;
+	my ($image_gen) = &subs::ai_role_models('text_to_image_assistant');
+	$image_gen = '' unless defined $image_gen && !ref $image_gen;
 	my ($configured) = &subs::ai_role_models('image_edit_assistant');
-	$configured = '' unless defined $configured;
+	$configured = '' unless defined $configured && !ref $configured;
+	my $image_default = length($image_gen) ? $image_gen : $configured;
 	my ($guide_model) = &subs::ai_role_models('help_assistant');
 	$guide_model = '' unless defined $guide_model && !ref $guide_model;
 
@@ -806,6 +845,56 @@ sub action_44852 {
 		return \@groups;
 	};
 
+	# The Image generation list holds both catalogues: the text-to-image models
+	# (the free Cloudflare Flux/Phoenix ones and the Alibaba image models) and the
+	# image-editing ones, merged by provider and model, each row keeping its caps
+	# so the page knows whether it edits the drawing or generates a new picture.
+	my $merge_groups = sub {
+		my (@sets) = @_;
+		my (@order, %by_id);
+		foreach my $set (@sets) {
+			foreach my $group ( @{ ref $set eq 'ARRAY' ? $set : [] } ) {
+				next unless ref $group eq 'HASH';
+				my $gid = $group->{'id'} || '';
+				if (!exists $by_id{$gid}) {
+					$by_id{$gid} = { id => $gid, label => $group->{'label'} || $gid, models => [], seen => {} };
+					push @order, $gid;
+				}
+				my $dst = $by_id{$gid};
+				$dst->{'label'} = $group->{'label'} if defined $group->{'label'} && length $group->{'label'};
+				foreach my $m ( @{ ref $group->{'models'} eq 'ARRAY' ? $group->{'models'} : [] } ) {
+					next unless ref $m eq 'HASH';
+					my $value = $m->{'value'};
+					next unless defined $value && !ref $value && length $value;
+					if (exists $dst->{'seen'}{$value}) {
+						my $orig = $dst->{'models'}->[ $dst->{'seen'}{$value} ];
+						my %caps = map { $_ => 1 } ( @{ $orig->{'caps'} || [] }, @{ $m->{'caps'} || [] } );
+						$orig->{'caps'} = [ sort keys %caps ];
+						$orig->{'paid'} = 1 if $m->{'paid'};
+						$orig->{'trial'} = 1 if $m->{'trial'};
+					}
+					else {
+						push @{ $dst->{'models'} }, {
+							value => $value,
+							name  => (defined $m->{'name'} && !ref $m->{'name'} && length $m->{'name'}) ? $m->{'name'} : $value,
+							caps  => [ @{ ref $m->{'caps'} eq 'ARRAY' ? $m->{'caps'} : [] } ],
+							paid  => $m->{'paid'} ? 1 : 0,
+							trial => $m->{'trial'} ? 1 : 0,
+						};
+						$dst->{'seen'}{$value} = scalar @{ $dst->{'models'} } - 1;
+					}
+				}
+			}
+		}
+		my @merged;
+		foreach my $gid (@order) {
+			my $g = $by_id{$gid};
+			next unless scalar @{ $g->{'models'} };
+			push @merged, { id => $g->{'id'}, label => $g->{'label'}, models => $g->{'models'} };
+		}
+		return \@merged;
+	};
+
 	my $present = sub {
 		my ($groups, $want) = @_;
 		my $available = eval { &subs::ai_catalogue_available($groups) };
@@ -867,12 +956,16 @@ sub action_44852 {
 		return \@out;
 	};
 
-	my @out = @{ $present->($groups_for->('image-edit', 'v1'), $configured) };
+	my $image_groups = $merge_groups->(
+		$groups_for->('image', 'image-v1'),
+		$groups_for->('image-edit', 'v1'),
+	);
+	my @out = @{ $present->($image_groups, $image_default) };
 	my @text_out = @{ $present->($groups_for->('chat', 'chat-v1'), $guide_model) };
 
 	$c->render(json => {
 		ok              => 1,
-		configured      => $configured,
+		configured      => $image_default,
 		groups          => \@out,
 		guide_model     => $guide_model,
 		text_configured => $guide_model,
