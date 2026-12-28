@@ -556,19 +556,28 @@ sub action_44881 {
 }
 
 # POST /manager/marker/ai/edit
-# One AI edit of the drawing the browser sent. The picture travels as a data URL
-# (or bare base64), so the model receives only the pixels and the prompt; the
-# bytes come back base64-encoded in the same shape the page reads. Exactly one
-# model is asked: the named one, else the first configured one. The model's
-# error is the answer when it fails.
+# One AI edit (or drawing) of the drawing the browser sent. mode=image is the
+# image-editing path: the picture travels as a data URL (or bare base64), so
+# the model receives only the pixels and the prompt, and the bytes come back
+# base64-encoded in the same shape the page reads. mode=text is the drawing
+# path: a chat model answers with a JSON plan of Marker toolkit operations
+# (marker_ai_toolkit) that the page plays back itself, so no picture comes
+# back. Exactly one model is asked either way: the named one, else the first
+# configured one (for text, the Guide's). The model's error is the answer when
+# it fails.
 sub action_44850 {
 	my $c = shift;
+	my $mode = lc($c->param('mode') || 'image');
+	$mode = 'text' if $mode eq 'text' || $mode eq 'text_api' || $mode eq 'chat';
+	$mode = 'image' unless $mode eq 'text';
 	my $prompt = $c->param('prompt');
 	$prompt = '' unless defined $prompt;
 	$prompt =~ s/\A\s+//;
 	$prompt =~ s/\s+\z//;
 	if (!length $prompt) {
-		$c->render(json => { ok => 0, error => 'Tell me how the AI should change the drawing.' });
+		$c->render(json => { ok => 0, error => $mode eq 'text'
+			? 'Describe the picture the AI should draw.'
+			: 'Tell me how the AI should change the drawing.' });
 		return;
 	}
 
@@ -579,6 +588,48 @@ sub action_44850 {
 		$image = $2;
 	}
 	$image =~ s/\s+//g if defined $image;
+	if ($mode eq 'text') {
+		# the text path draws with its own model; the crop is only a reference
+		# for a model that can see pictures, so a missing or odd crop is fine
+		my $model = $c->param('model');
+		$model = '' unless defined $model && !ref $model;
+		$model =~ s/\A\s+|\s+\z//g;
+		if (!length $model) {
+			($model) = &subs::ai_role_models('help_assistant');
+			$model = '' unless defined $model && !ref $model;
+		}
+		if (!length $model) {
+			$c->render(json => { ok => 0, error => 'No drawing model is set (Configure, Plat, AI, Help guide).' });
+			return;
+		}
+		my $previous = $c->param('previous_ops');
+		$previous = undef unless defined $previous && !ref $previous && length $previous && length($previous) <= 400_000;
+		my $clean_image = (defined $image && length $image && $image =~ /\A[A-Za-z0-9+\/=]+\z/ && length($image) <= 16_000_000)
+			? $image : undef;
+		my ($ops, $err) = &subs::ai_marker_draw({
+			prompt       => $prompt,
+			model        => $model,
+			width        => $c->param('width'),
+			height       => $c->param('height'),
+			image        => $clean_image,
+			mime         => $mime,
+			previous_ops => $previous,
+		});
+		if (ref $ops eq 'ARRAY' && scalar @{$ops}) {
+			$log->info('Marker AI draw: ' . $model . ' answered ' . scalar(@{$ops}) . ' ops') if $log;
+			$c->render(json => {
+				ok    => 1,
+				mode  => 'text',
+				ops   => $ops,
+				model => $model,
+			});
+			return;
+		}
+		$log->info('Marker AI draw: ' . $model . ' failed') if $log;
+		$c->render(json => { ok => 0, error => ($err || 'The model did not answer.') });
+		return;
+	}
+
 	if (!defined $image || !length $image || $image !~ /\A[A-Za-z0-9+\/=]+\z/) {
 		$c->render(json => { ok => 0, error => 'Send the picture to edit.' });
 		return;
@@ -669,17 +720,21 @@ sub action_44851 {
 }
 
 # GET /manager/marker/ai/models
-# The image-editing models the house lists, grouped the way Marker's picker shows
-# them. Read-only, and model names and provider labels only: it never carries a
-# key. A provider whose key is not entered is still listed, marked not ready, so
-# the person can see what Configure would unlock rather than an empty fold. The
-# model configured for the role is offered even when the catalogue does not carry
-# it (a custom value), as its own small group, so the current setting stays
-# visible. A catalogue that cannot be read answers an empty list, never a 500.
+# The models the house lists for Marker's AI fold, grouped the way the picker
+# shows them: image-editing models for Image generation, chat models (with the
+# Guide's model as the default) for Text API. Read-only, and model names and
+# provider labels only: it never carries a key. A provider whose key is not
+# entered is still listed, marked not ready, so the person can see what
+# Configure would unlock rather than an empty fold. A configured model the
+# catalogue does not carry (a custom value) is offered as its own small group,
+# so the current setting stays visible. A catalogue that cannot be read answers
+# an empty list, never a 500.
 sub action_44852 {
 	my $c = shift;
 	my ($configured) = &subs::ai_role_models('image_edit_assistant');
 	$configured = '' unless defined $configured;
+	my ($guide_model) = &subs::ai_role_models('help_assistant');
+	$guide_model = '' unless defined $guide_model && !ref $guide_model;
 
 	# The catalogue probes every provider's model list, which is slow and not
 	# worth repeating on every Marker open. Cache the model groups, not the
@@ -689,28 +744,78 @@ sub action_44852 {
 	# that was briefly unreachable does not hide its models for the afternoon.
 	my $now = &subs::rightNow();
 	my $signature = eval { &subs::ai_catalogue_signature() } || '';
-	my $cache_key = 'v1|' . $signature;
 	my $full_ttl = 6 * 60 * 60 * 1000;
 	my $empty_ttl = 5 * 60 * 1000;
-	my $cached = eval {
-		&subs::cache_get({
-			app        => 'mail',
-			context    => 'marker_ai_models',
-			subcontext => $cache_key,
-		});
+	our %ready;
+
+	my $groups_for = sub {
+		my ($cap, $key) = @_;
+		my $cache_key = $key . '|' . $signature;
+		my @groups;
+		my $fresh = 0;
+		my $cached = eval {
+			&subs::cache_get({
+				app        => 'mail',
+				context    => 'marker_ai_models',
+				subcontext => $cache_key,
+			});
+		};
+		if (ref $cached eq 'HASH' && ref $cached->{'groups'} eq 'ARRAY' && defined $cached->{'at'}) {
+			my $age = $now - $cached->{'at'};
+			my $ttl = defined $cached->{'ttl'} ? $cached->{'ttl'} : $full_ttl;
+			$fresh = 1 if $age >= 0 && $age < $ttl;
+			@groups = @{ $cached->{'groups'} } if $fresh;
+		}
+		if (!$fresh) {
+			my $catalogue = eval { &subs::ai_model_catalogue($cap) };
+			$catalogue = [] unless ref $catalogue eq 'ARRAY';
+			foreach my $group ( @{$catalogue} ) {
+				next unless ref $group eq 'HASH';
+				my $gid = $group->{'id'} || '';
+				my @models;
+				foreach my $m ( @{ ref $group->{'models'} eq 'ARRAY' ? $group->{'models'} : [] } ) {
+					next unless ref $m eq 'HASH';
+					my $value = $m->{'value'};
+					next unless defined $value && !ref $value && length $value;
+					my $name = (defined $m->{'name'} && !ref $m->{'name'} && length $m->{'name'}) ? $m->{'name'} : $value;
+					push @models, {
+						value => $value,
+						name  => $name,
+						caps  => [ @{ ref $m->{'caps'} eq 'ARRAY' ? $m->{'caps'} : [] } ],
+						paid  => $m->{'paid'} ? 1 : 0,
+						trial => $m->{'trial'} ? 1 : 0,
+					};
+				}
+				next unless @models;
+				push @groups, {
+					id     => $gid,
+					label  => $group->{'label'} || $gid,
+					models => \@models,
+				};
+			}
+			my $ttl = @groups ? $full_ttl : $empty_ttl;
+			eval {
+				&subs::cache_set({
+					app        => 'mail',
+					context    => 'marker_ai_models',
+					subcontext => $cache_key,
+					warranty   => (@groups ? '-6h' : '-5m'),
+				}, { at => $now, ttl => $ttl, groups => \@groups });
+			};
+		}
+		return \@groups;
 	};
-	my @groups;
-	my $fresh = 0;
-	if (ref $cached eq 'HASH' && ref $cached->{'groups'} eq 'ARRAY' && defined $cached->{'at'}) {
-		my $age = $now - $cached->{'at'};
-		my $ttl = defined $cached->{'ttl'} ? $cached->{'ttl'} : $full_ttl;
-		$fresh = 1 if $age >= 0 && $age < $ttl;
-		@groups = @{ $cached->{'groups'} } if $fresh;
-	}
-	if (!$fresh) {
-		my $catalogue = eval { &subs::ai_model_catalogue('image-edit') };
-		$catalogue = [] unless ref $catalogue eq 'ARRAY';
-		foreach my $group ( @{$catalogue} ) {
+
+	my $present = sub {
+		my ($groups, $want) = @_;
+		my $available = eval { &subs::ai_catalogue_available($groups) };
+		%ready = ();
+		if (ref $available eq 'ARRAY') {
+			%ready = map { (($_->{'id'} || '') => 1) } grep { ref $_ eq 'HASH' } @{$available};
+		}
+		my @out;
+		my %carries;
+		foreach my $group ( @{$groups} ) {
 			next unless ref $group eq 'HASH';
 			my $gid = $group->{'id'} || '';
 			my @models;
@@ -718,96 +823,71 @@ sub action_44852 {
 				next unless ref $m eq 'HASH';
 				my $value = $m->{'value'};
 				next unless defined $value && !ref $value && length $value;
-				my $name = (defined $m->{'name'} && !ref $m->{'name'} && length $m->{'name'}) ? $m->{'name'} : $value;
+				$carries{$value} = 1;
+				my $row_name = (defined $m->{'name'} && !ref $m->{'name'} && length $m->{'name'}) ? $m->{'name'} : $value;
+				my $row_caps = ref $m->{'caps'} eq 'ARRAY' ? [ @{$m->{'caps'}} ] : [];
 				push @models, {
-					value => $value,
-					name  => $name,
-					caps  => [ @{ ref $m->{'caps'} eq 'ARRAY' ? $m->{'caps'} : [] } ],
-					paid  => $m->{'paid'} ? 1 : 0,
-					trial => $m->{'trial'} ? 1 : 0,
+					value      => $value,
+					name       => $row_name,
+					caps       => $row_caps,
+					ready      => $ready{$gid} ? 1 : 0,
+					configured => ($want ne '' && $value eq $want) ? 1 : 0,
+					paid       => $m->{'paid'} ? 1 : 0,
+					trial      => $m->{'trial'} ? 1 : 0,
+					label      => &subs::ai_model_choice_label({
+						name => $row_name, caps => $row_caps,
+						paid => ($m->{'paid'} ? 1 : 0), trial => ($m->{'trial'} ? 1 : 0),
+					}),
 				};
 			}
 			next unless @models;
-			push @groups, {
+			push @out, {
 				id     => $gid,
 				label  => $group->{'label'} || $gid,
+				ready  => $ready{$gid} ? 1 : 0,
 				models => \@models,
 			};
 		}
-		my $ttl = @groups ? $full_ttl : $empty_ttl;
-		eval {
-			&subs::cache_set({
-				app        => 'mail',
-				context    => 'marker_ai_models',
-				subcontext => $cache_key,
-				warranty   => (@groups ? '-6h' : '-5m'),
-			}, { at => $now, ttl => $ttl, groups => \@groups });
-		};
-	}
-
-	# Which groups this house can actually reach: a key entered, or the local
-	# Ollama and its peers. Readiness is cheap, so it is worked out fresh on every
-	# request rather than cached: adding a provider key lights the picker at once.
-	my %ready;
-	my $available = eval { &subs::ai_catalogue_available(\@groups) };
-	if (ref $available eq 'ARRAY') {
-		%ready = map { (($_->{'id'} || '') => 1) } grep { ref $_ eq 'HASH' } @{$available};
-	}
-
-	my @out;
-	my %carries;
-	foreach my $group ( @groups ) {
-		next unless ref $group eq 'HASH';
-		my $gid = $group->{'id'} || '';
-		my @models;
-		foreach my $m ( @{ ref $group->{'models'} eq 'ARRAY' ? $group->{'models'} : [] } ) {
-			next unless ref $m eq 'HASH';
-			my $value = $m->{'value'};
-			next unless defined $value && !ref $value && length $value;
-			$carries{$value} = 1;
-			my $row_name = (defined $m->{'name'} && !ref $m->{'name'} && length $m->{'name'}) ? $m->{'name'} : $value;
-			my $row_caps = ref $m->{'caps'} eq 'ARRAY' ? [ @{$m->{'caps'}} ] : [];
-			push @models, {
-				value      => $value,
-				name       => $row_name,
-				caps       => $row_caps,
-				ready      => $ready{$gid} ? 1 : 0,
-				configured => ($configured ne '' && $value eq $configured) ? 1 : 0,
-				paid       => $m->{'paid'} ? 1 : 0,
-				trial      => $m->{'trial'} ? 1 : 0,
-				label      => &subs::ai_model_choice_label({
-					name => $row_name, caps => $row_caps,
-					paid => ($m->{'paid'} ? 1 : 0), trial => ($m->{'trial'} ? 1 : 0),
-				}),
+		# A configured model the catalogue does not carry is still offered, so the
+		# current setting is visible and chosen even before Configure is opened.
+		if ($want ne '' && !$carries{$want}) {
+			unshift @out, {
+				id     => 'configured',
+				label  => &subs::ui('Configured model'),
+				ready  => 1,
+				models => [ {
+					value      => $want,
+					name       => $want,
+					ready      => 1,
+					configured => 1,
+					paid       => 0,
+				} ],
 			};
 		}
-		next unless @models;
-		push @out, {
-			id     => $gid,
-			label  => $group->{'label'} || $gid,
-			ready  => $ready{$gid} ? 1 : 0,
-			models => \@models,
-		};
-	}
+		return \@out;
+	};
 
-	# A configured model the catalogue does not carry is still offered, so the
-	# current setting is visible and chosen even before Configure is opened.
-	if ($configured ne '' && !$carries{$configured}) {
-		unshift @out, {
-			id     => 'configured',
-			label  => &subs::ui('Configured model'),
-			ready  => 1,
-			models => [ {
-				value      => $configured,
-				name       => $configured,
-				ready      => 1,
-				configured => 1,
-				paid       => 0,
-			} ],
-		};
-	}
+	my @out = @{ $present->($groups_for->('image-edit', 'v1'), $configured) };
+	my @text_out = @{ $present->($groups_for->('chat', 'chat-v1'), $guide_model) };
 
-	$c->render(json => { ok => 1, configured => $configured, groups => \@out });
+	$c->render(json => {
+		ok              => 1,
+		configured      => $configured,
+		groups          => \@out,
+		guide_model     => $guide_model,
+		text_configured => $guide_model,
+		text_groups     => \@text_out,
+	});
+}
+
+# GET /manager/marker/ai/toolkit
+# The drawing toolkit the text model is given (marker_ai_toolkit): the verbs,
+# their parameters and ranges, and the limits a plan is clamped to. Read-only,
+# pure data, no key and no model call; it is the same catalogue the prompt
+# renders and the validator enforces, offered so the Guide and tests can see it.
+sub action_44853 {
+	my $c = shift;
+	$c->render(json => { ok => 1, toolkit => &subs::marker_ai_toolkit() });
 }
 
 # POST /manager/room_namer

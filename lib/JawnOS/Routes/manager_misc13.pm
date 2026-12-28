@@ -22,6 +22,7 @@ sub routes {
 	[44850, 'post', '/manager/marker/ai/edit', 'action_44850'],
 	[44851, 'post', '/manager/marker/ai/ask', 'action_44851'],
 	[44852, 'get', '/manager/marker/ai/models', 'action_44852'],
+	[44853, 'get', '/manager/marker/ai/toolkit', 'action_44853'],
 	[44868, 'get', '/manager/marker/session/list', 'action_44868'],
 	[44874, 'get', '/manager/marker/session/load', 'action_44874'],
 	[44881, 'post', '/manager/marker/session/delete', 'action_44881'],

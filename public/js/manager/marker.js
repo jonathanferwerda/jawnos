@@ -5,6 +5,7 @@
      03_selection.js  - the select and move tools, the clipboard and effects on a selection
      04_stage.js  - paper sizes, rulers, the status bar, the brush cursor and the dialogs
      05_ai_console.js  - the socket ask that starts an AI edit in the open window
+     06_ai_draw.js  - the text model's JSON drawing plan: the toolkit playback, per-op undo and Stop
    /js/manager/bundle.js concatenates the index and these parts.
    [[/js-split]] */
 var marker = {

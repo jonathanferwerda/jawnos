@@ -1,9 +1,11 @@
 # tests-for: lib/JawnOS/Controller/manager_misc13.pm lib/JawnOS/Routes/manager_misc13.pm
-# covers:    Marker's AI edit route: the row and action are wired, the action
+# covers:    Marker's AI edit route: the rows and actions are wired, the action
 #            trims the prompt, accepts a data URL or bare base64, clamps the
 #            strength, asks exactly one image editing model (the named one,
 #            else the first configured) without cascading, and answers either
-#            a data-URL image or a sentence the page can show.
+#            a data-URL image or a sentence the page can show. Text mode asks
+#            the named chat model (else the Guide's) for a drawing plan and
+#            answers {mode:text, ops}, and /ai/toolkit serves the toolkit.
 
 use strict;
 use warnings;
@@ -58,6 +60,13 @@ for my $file (glob "$FindBin::Bin/../lib/JawnOS/Routes/*.pm") {
 }
 is($models_rows, 1, 'no other route row uses index 44852');
 
+like($routes,
+	qr/\[\s*44853\s*,\s*'get'\s*,\s*'\/manager\/marker\/ai\/toolkit'\s*,\s*'action_44853'\s*\]/,
+	'the route row GETs /manager/marker/ai/toolkit to action_44853');
+like($controller, qr/^\s*sub\s+action_44853\b/m, 'the controller defines action_44853');
+like($controller, qr/\bmarker_ai_toolkit\b/, 'the toolkit route serves the shared toolkit');
+like($controller, qr/\bai_marker_draw\b/, 'and the edit action calls the text drawing backend');
+
 # --- drive the action with a stand-in controller ------------------------------
 # A route action is a sub in the Manager package; the controller is not part of
 # the harness's core, so load it here and hand it the parameters a browser would
@@ -87,6 +96,13 @@ my $run_models = sub {
 	my (%param) = @_;
 	my $c = RouteTestController->new(param => \%param);
 	Manager::action_44852($c);
+	return $c->{'rendered'};
+};
+
+my $run_toolkit = sub {
+	my (%param) = @_;
+	my $c = RouteTestController->new(param => \%param);
+	Manager::action_44853($c);
 	return $c->{'rendered'};
 };
 
@@ -171,6 +187,92 @@ my $run_models = sub {
 	is($got->{'ok'}, 0, 'with no model configured the edit is refused');
 	like($got->{'error'}, qr/Image editing/,
 		'and the error points at the Image editing setting');
+}
+
+# --- text mode: a chat model returns a drawing plan -----------------------------
+{
+	no warnings 'redefine';
+	my %seen;
+	local *subs::ai_role_models = sub { return ('guide-model', 'backup-model') };
+	local *subs::ai_marker_draw = sub {
+		my ($opt) = @_;
+		%seen = %$opt;
+		return ([ { op => 'stroke', points => [[10,10],[20,20]], tool => 'pencil', colour => '#000000', size => 8, opacity => 1, erase => 0 } ], undef);
+	};
+	local *subs::ai_image_edit = sub { die 'the image path must not be called in text mode' };
+	my $got = $run->(prompt => '  draw a cat  ', mode => 'text', width => 700, height => 500, image => 'data:image/png;base64,QUJD');
+	is($got->{'ok'}, 1, 'a drawing plan answers ok');
+	is($got->{'mode'}, 'text', 'the answer is marked text mode');
+	is(ref $got->{'ops'}, 'ARRAY', 'and carries the operations');
+	is(scalar @{ $got->{'ops'} }, 1, 'with the operations returned');
+	is($got->{'model'}, 'guide-model', 'the Guide model is the default');
+	is($seen{'prompt'}, 'draw a cat', 'the prompt is trimmed');
+	is($seen{'model'}, 'guide-model', 'the drawing backend gets the Guide model');
+	is($seen{'width'}, 700, 'the target width travels');
+	is($seen{'height'}, 500, 'the target height travels');
+	is($seen{'image'}, 'QUJD', 'the crop travels as a reference image');
+}
+{
+	no warnings 'redefine';
+	my @calls;
+	local *subs::ai_role_models = sub { return ('guide-model', '') };
+	local *subs::ai_marker_draw = sub {
+		my ($opt) = @_;
+		push @calls, $opt->{'model'};
+		return ([ { op => 'text', x => 5, y => 5, text => 'hi', colour => '#000000', size => 32 } ], undef);
+	};
+	my $got = $run->(prompt => 'draw', mode => 'text', model => 'opencode:deepseek-flash');
+	is_deeply(\@calls, ['opencode:deepseek-flash'], 'an explicit chat model is the only one asked');
+	is($got->{'model'}, 'opencode:deepseek-flash', 'and it is named in the answer');
+}
+{
+	no warnings 'redefine';
+	local *subs::ai_role_models = sub { return ('', 'backup-model') };
+	local *subs::ai_marker_draw = sub { die 'the backend must not be called without a model' };
+	my $got = $run->(prompt => 'draw a cat', mode => 'text');
+	is($got->{'ok'}, 0, 'with no drawing model the text draw is refused');
+	like($got->{'error'}, qr/Help guide/, 'and the error points at the Guide model setting');
+}
+{
+	no warnings 'redefine';
+	local *subs::ai_role_models = sub { return ('guide-model', '') };
+	local *subs::ai_marker_draw = sub { return (undef, 'the model did not return a drawing plan') };
+	my $got = $run->(prompt => 'draw a cat', mode => 'text');
+	is($got->{'ok'}, 0, 'a failed plan fails the draw');
+	is($got->{'error'}, 'the model did not return a drawing plan', 'and the model error is the answer');
+}
+{
+	no warnings 'redefine';
+	local *subs::ai_role_models = sub { return ('guide-model', '') };
+	local *subs::ai_marker_draw = sub { die 'the backend must not be called for a blank prompt' };
+	my $got = $run->(prompt => "  \n ", mode => 'text');
+	is($got->{'ok'}, 0, 'a blank prompt is refused in text mode');
+	is($got->{'error'}, 'Describe the picture the AI should draw.', 'and the page is told what to do');
+}
+{
+	no warnings 'redefine';
+	my %seen;
+	local *subs::ai_role_models = sub { return ('guide-model', '') };
+	local *subs::ai_marker_draw = sub {
+		my ($opt) = @_;
+		%seen = %$opt;
+		return ([ { op => 'layer', name => 'sky' }, { op => 'fill', x => 1, y => 1, colour => '#00aaff', tolerance => 32 } ], undef);
+	};
+	my $got = $run->(prompt => 'blue sky', mode => 'text', previous_ops => '[{"op":"stroke","points":[[1,1],[2,2]]}]');
+	is($got->{'ok'}, 1, 'a revision answers ok');
+	is($seen{'previous_ops'}, '[{"op":"stroke","points":[[1,1],[2,2]]}]', 'the previous plan is passed to the drawer');
+}
+
+# --- the toolkit route serves the shared catalogue ------------------------------
+{
+	no warnings 'redefine';
+	local *subs::marker_ai_toolkit = sub {
+		return { version => 1, ops => [ { op => 'stroke', desc => 'x', params => [] } ], limits => { max_ops => 120 } };
+	};
+	my $got = $run_toolkit->();
+	is($got->{'ok'}, 1, 'the toolkit route answers ok');
+	is($got->{'toolkit'}->{'version'}, 1, 'and serves the toolkit catalogue');
+	is($got->{'toolkit'}->{'ops'}->[0]->{'op'}, 'stroke', 'with its verbs');
 }
 
 # --- the model picker's list --------------------------------------------------
@@ -289,7 +391,7 @@ sub catalogue_sample {
 {
 	no warnings 'redefine';
 	my $now = &subs::rightNow();
-	my ($seen_key, $written);
+	my (@seen_keys, $written);
 	local *subs::ai_role_models = sub { return ('openai:gpt-image-1', '') };
 	local *subs::ai_catalogue_signature = sub { return 'sig-cached' };
 	local *subs::ai_model_catalogue = sub { die 'a fresh cache must not probe the catalogue' };
@@ -299,7 +401,7 @@ sub catalogue_sample {
 	};
 	local *subs::cache_get = sub {
 		my ($p) = @_;
-		$seen_key = $p->{'subcontext'};
+		push @seen_keys, $p->{'subcontext'};
 		return {
 			at => $now,
 			ttl => 6 * 60 * 60 * 1000,
@@ -313,7 +415,8 @@ sub catalogue_sample {
 	local *subs::ui = sub { return $_[0] };
 
 	my $got = $run_models->();
-	is($seen_key, 'v1|sig-cached', 'the cached row is keyed by the catalogue signature');
+	is_deeply(\@seen_keys, [ 'v1|sig-cached', 'chat-v1|sig-cached' ],
+		'the cached rows are keyed by the catalogue signature, one per catalogue');
 	is($got->{'ok'}, 1, 'a cached list answers ok');
 	is($got->{'configured'}, 'openai:gpt-image-1', 'the configured model is fresh');
 	my @groups = @{ $got->{'groups'} || [] };
@@ -328,6 +431,7 @@ sub catalogue_sample {
 {
 	no warnings 'redefine';
 	my ($written_key, $written_warranty, $written_data);
+	my @written_keys;
 	local *subs::ai_role_models = sub { return ('', '') };
 	local *subs::ai_catalogue_signature = sub { return 'sig-miss' };
 	local *subs::ai_model_catalogue = sub { return catalogue_sample() };
@@ -336,6 +440,7 @@ sub catalogue_sample {
 	local *subs::cache_set = sub {
 		my ($p, $d) = @_;
 		$written_key = $p->{'subcontext'};
+		push @written_keys, $written_key;
 		$written_warranty = $p->{'warranty'};
 		$written_data = $d;
 		return 1;
@@ -343,7 +448,8 @@ sub catalogue_sample {
 	local *subs::ui = sub { return $_[0] };
 
 	my $got = $run_models->();
-	is($written_key, 'v1|sig-miss', 'a miss writes under the catalogue signature');
+	is_deeply(\@written_keys, [ 'v1|sig-miss', 'chat-v1|sig-miss' ],
+		'a miss writes under the catalogue signature, one row per catalogue');
 	is($written_warranty, '-6h', 'a non-empty catalogue is kept for six hours');
 	is($written_data->{'ttl'}, 6 * 60 * 60 * 1000, 'with a six-hour payload TTL');
 	is(scalar @{ $written_data->{'groups'} }, 2, 'both provider groups are cached');

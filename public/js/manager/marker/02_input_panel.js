@@ -144,6 +144,7 @@ function markerInit(whiteboard) {
 	markerSessionRestoreLast();
 	// fill the AI fold's model picker with what the house can reach; an empty list
 	// is not fatal, the edit still goes with the role's configured model
+	markerAiModeApply();
 	markerAiModelsLoad();
 }
 
@@ -692,11 +693,29 @@ var markerAiRequest = null;
 // unlock before choosing. The configured model is selected when it is offered,
 // else the first reachable one; with nothing reachable the picker stays empty and
 // the edit falls back to the role's configured model on the server.
-function markerAiModelsFill(data) {
+function markerAiMode() {
+	var v = $('#marker_ai_mode').val();
+	return v === 'text' ? 'text' : 'image';
+}
+
+// The mode picker chooses which catalogue fills the model list: an image model
+// for Image generation, the chat models for Text API (defaulting to the Guide's
+// model, which the house setting names).
+function markerAiModelPick(data) {
+	if (markerAiMode() === 'text') {
+		return {
+			groups: (data && data.text_groups) || [],
+			configured: (data && data.text_configured) || (data && data.guide_model) || ''
+		};
+	}
+	return { groups: (data && data.groups) || [], configured: (data && data.configured) || '' };
+}
+
+function markerAiModelsFill(data, groups, configured) {
 	var select = $('#marker_ai_model');
 	if (!select.length) { return; }
 	select.empty();
-	var groups = (data && data.groups) || [];
+	if (!groups) { groups = (data && data.groups) || []; }
 	var firstReady = '';
 	for (var i = 0; i < groups.length; i++) {
 		var group = groups[i] || {};
@@ -719,7 +738,7 @@ function markerAiModelsFill(data) {
 		}
 		if (optgroup.children().length) { select.append(optgroup); }
 	}
-	var configured = (data && data.configured) || '';
+	if (configured === undefined) { configured = (data && data.configured) || ''; }
 	if (configured && select.find('option').filter(function() { return this.value === configured; }).length) {
 		select.val(configured);
 	}
@@ -733,6 +752,8 @@ function markerAiModelsFill(data) {
 	if (typeof window.jawnosModelPickerSync === 'function') { window.jawnosModelPickerSync(select[0]); }
 }
 
+var markerAiModelData = null;
+
 function markerAiModelsLoad() {
 	var select = $('#marker_ai_model');
 	if (!select.length) { return; }
@@ -741,10 +762,46 @@ function markerAiModelsLoad() {
 		type: 'GET',
 		dataType: 'json',
 		success: function(data) {
-			if (data && data.ok) { markerAiModelsFill(data); }
+			if (data && data.ok) {
+				markerAiModelData = data;
+				markerAiRefillModels();
+			}
 		}
 	});
 }
+
+function markerAiRefillModels() {
+	var data = markerAiModelData || {};
+	var pick = markerAiModelPick(data);
+	markerAiModelsFill(data, pick.groups, pick.configured);
+}
+
+// What the fold says and shows depends on the mode: Text API draws a whole
+// picture step by step with a chat model, so the change slider is not offered
+// and Cancel reads Stop. The button keeps its marker_ai_edit class, which the
+// Guide and the voice click.
+function markerAiModeApply() {
+	var text = markerAiMode() === 'text';
+	$('#marker_ai_strength_row').toggle(!text);
+	$('#marker_ai_prompt_label').text(text ? jawnosT('Describe the picture') : jawnosT('Describe the change'));
+	$('#marker_ai_prompt')
+		.attr('placeholder', text ? jawnosT('Draw a stick figure of a cat') : jawnosT('Make it sunny, or add a beard'))
+		.attr('hint', text ? jawnosT('Describe the picture the AI should draw') : jawnosT('Describe how the AI should change the drawing'));
+	$('.marker_ai_edit')
+		.text(text ? jawnosT('Draw with AI') : jawnosT('Edit with AI'))
+		.attr('hint', text ? jawnosT('Draw the picture on a new layer, step by step, with the AI') : jawnosT('Edit the selected area, or the whole layer, with AI'));
+	$('#marker_ai_cancel')
+		.text(text ? jawnosT('Stop') : jawnosT('Cancel'))
+		.attr('hint', text ? jawnosT('Stop the drawing') : jawnosT('Stop the AI edit'));
+	$('#marker_ai_status')
+		.text(text ? jawnosT('Drawings land on a new layer, step by step; Ctrl+Z steps back through the AI\'s operations.') : jawnosT('Edits land on a new layer, so the original stays.'))
+		.css('color', '');
+	if (markerAiModelData) { markerAiRefillModels(); }
+}
+
+$(document).on('change', '#marker_ai_mode', function() {
+	markerAiModeApply();
+});
 
 function markerAiStatus(text, failed) {
 	$('#marker_ai_status').text(text).css('color', failed ? '#e5484d' : '');
@@ -758,6 +815,9 @@ function markerAiBusy(busy) {
 }
 
 $(document).on('click', '.marker_ai_cancel', function() {
+	// a plan being played back stops where it stands; a request still on the
+	// wire is aborted
+	if (typeof markerAgentStop === 'function' && markerAgentStop()) { return; }
 	var request = markerAiRequest;
 	if (!request) { return; }
 	markerAiRequest = null;
@@ -767,10 +827,11 @@ $(document).on('click', '.marker_ai_cancel', function() {
 });
 
 $(document).on('click', '.marker_ai_edit', function() {
+	var mode = markerAiMode();
 	var prompt = $('#marker_ai_prompt').val() || '';
 	prompt = prompt.replace(/^\s+|\s+$/g, '');
 	if (!prompt) {
-		markerAiStatus(jawnosT('Describe how the AI should change the drawing.'), true);
+		markerAiStatus(mode === 'text' ? jawnosT('Describe the picture the AI should draw.') : jawnosT('Describe how the AI should change the drawing.'), true);
 		return;
 	}
 	var layer = markerActiveLayer();
@@ -802,23 +863,37 @@ $(document).on('click', '.marker_ai_edit', function() {
 	var data = crop.toDataURL('image/png');
 	var value = parseInt($('#marker_ai_strength').val(), 10);
 	var model = $('#marker_ai_model').val() || '';
+	// a text model revises the plan already on its own layer, when there is one
+	var previousOps = null;
+	if (mode === 'text' && layer.ai && layer.ai.ops && layer.ai.ops.length) { previousOps = layer.ai.ops; }
+	var payload = {
+		prompt: prompt,
+		image: data,
+		strength: (value || 65) / 100,
+		width: rect.w,
+		height: rect.h,
+		app: markerApp(),
+		model: model,
+		mode: mode
+	};
+	if (previousOps) { payload.previous_ops = JSON.stringify(previousOps); }
 	markerAiBusy(true);
 	markerAiStatus(jawnosT('The AI is working…'), false);
 	var request = $.ajax({
 		url: '/manager/marker/ai/edit',
 		type: 'POST',
 		dataType: 'json',
-		data: {
-			prompt: prompt,
-			image: data,
-			strength: (value || 65) / 100,
-			width: rect.w,
-			height: rect.h,
-			app: markerApp(),
-			model: model
-		},
+		data: payload,
 		success: function(r) {
 			markerAiRequest = null;
+			if (r && r.ok && r.mode === 'text' && r.ops) {
+				markerAiStatus(jawnosT('The AI is drawing…'), false);
+				if (!markerAgentStart(r.ops, { prompt: prompt, model: r.model || '', rect: rect, replacing: !!previousOps })) {
+					markerAiBusy(false);
+					markerAiStatus('\u2717 ' + jawnosT('The AI did not draw anything.'), true);
+				}
+				return;
+			}
 			markerAiBusy(false);
 			if (!r || !r.ok || !r.image) {
 				markerAiStatus('\u2717 ' + ((r && r.error) || jawnosT('The AI did not answer.')), true);

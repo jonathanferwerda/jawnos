@@ -1806,4 +1806,367 @@ sub ai_text_to_video_veo {
 	return ($bytes, $fetch->res->headers->content_type || 'video/mp4', undef);
 }
 
+# ---- Marker's drawing toolkit (the text-model drawing path) ---------------
+# A chat model cannot return pixels, but it can return a plan: a JSON list of
+# Marker toolkit operations the page plays back with its own brushes
+# (public/js/manager/marker/06_ai_draw.js). The catalogue below is the single
+# source of truth for what a plan may hold - the prompt shows it to the model,
+# marker_ai_plan_validate() clamps a plan to it, and GET /manager/marker/ai/toolkit
+# serves it so the Guide and tests see the same API. Adding a verb here means
+# adding its handler in 06_ai_draw.js.
+sub marker_ai_toolkit {
+	return {
+		version => 1,
+		ops => [
+			{
+				op   => 'stroke',
+				desc => 'A freehand stroke through the points in order, drawn with one of Marker\'s brushes (pencil, brush, spray or blur; erase:true rubs pixels out).',
+				params => [
+					{ name => 'points', type => 'points', required => 1, max_points => 400, desc => 'At least one [x,y] point; up to 400.' },
+					{ name => 'tool', type => 'enum', values => [qw(pencil brush spray blur)], default => 'pencil' },
+					{ name => 'colour', type => 'colour', default => '#000000', desc => 'Hex colour (#rrggbb) or a named colour: black, white, red, orange, yellow, green, blue, purple, pink, brown, grey.' },
+					{ name => 'size', type => 'number', min => 1, max => 40, default => 8, desc => 'The Marker brush size (1-40); the drawn stroke is about twice as wide.' },
+					{ name => 'opacity', type => 'number', min => 0, max => 1, default => 1 },
+					{ name => 'erase', type => 'boolean', default => 0, desc => 'true erases instead of painting.' },
+				],
+			},
+			{
+				op   => 'path',
+				desc => 'One SVG path - lines, rectangles, circles, ellipses, polygons and curves. fill paints the shape first, then stroke outlines it.',
+				params => [
+					{ name => 'd', type => 'path', required => 1, max_len => 4000, desc => 'SVG path data, e.g. "M 100 100 L 200 200" or "M 408 300 a 62 52 0 1 0 124 0 a 62 52 0 1 0 -124 0".' },
+					{ name => 'stroke', type => 'colour', default => '#000000', desc => 'The outline colour; null or "" for no outline.' },
+					{ name => 'width', type => 'number', min => 1, max => 100, default => 4, desc => 'The outline width in pixels.' },
+					{ name => 'fill', type => 'colour', desc => 'The shape fill colour; omit for no fill.' },
+					{ name => 'opacity', type => 'number', min => 0, max => 1, default => 1 },
+				],
+			},
+			{
+				op   => 'fill',
+				desc => 'Flood-fill the area at the point, like the paint bucket.',
+				params => [
+					{ name => 'x', type => 'number', required => 1 },
+					{ name => 'y', type => 'number', required => 1 },
+					{ name => 'colour', type => 'colour', default => '#000000' },
+					{ name => 'tolerance', type => 'number', min => 0, max => 255, default => 32 },
+				],
+			},
+			{
+				op   => 'text',
+				desc => 'Draw text with its baseline starting at the point.',
+				params => [
+					{ name => 'x', type => 'number', required => 1 },
+					{ name => 'y', type => 'number', required => 1 },
+					{ name => 'text', type => 'string', required => 1, max_len => 200 },
+					{ name => 'colour', type => 'colour', default => '#000000' },
+					{ name => 'size', type => 'number', min => 4, max => 400, default => 32, desc => 'Font size in pixels.' },
+				],
+			},
+			{
+				op   => 'layer',
+				desc => 'Start a new layer for the operations that follow.',
+				params => [
+					{ name => 'name', type => 'string', max_len => 40, desc => 'The layer name; "AI: <prompt>" when omitted.' },
+				],
+			},
+		],
+		limits => { max_ops => 120, max_points => 4000, max_path_len => 4000, max_text_len => 200 },
+	};
+}
+
+my %marker_ai_named_colours = (
+	black  => '#000000', white  => '#ffffff', red    => '#e53935', orange => '#fb8c00',
+	yellow => '#fdd835', green  => '#43a047', blue   => '#1e88e5', purple => '#8e24aa',
+	pink   => '#d81b60', brown  => '#6d4c41', grey   => '#757575', gray   => '#757575',
+);
+
+sub _marker_ai_number {
+	my ($v, $min, $max, $default) = @_;
+	if (!defined $v || ref $v || $v !~ /\A\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)\s*\z/) {
+		return $default;
+	}
+	$v = 0 + $v;
+	$v = $min if defined $min && $v < $min;
+	$v = $max if defined $max && $v > $max;
+	return $v;
+}
+
+sub _marker_ai_colour {
+	my ($v, $default) = @_;
+	return $default unless defined $v && !ref $v && length $v;
+	$v = "$v";
+	$v =~ s/\A\s+|\s+\z//g;
+	return $marker_ai_named_colours{lc $v} if exists $marker_ai_named_colours{lc $v};
+	return $v if $v =~ /\A#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\z/;
+	return $default;
+}
+
+# Pull the JSON object (or array) out of a model's reply, tolerating markdown
+# fences and prose around it. Returns undef when there is none.
+sub _marker_ai_json_extract {
+	my ($text) = @_;
+	return undef unless defined $text && !ref $text;
+	$text =~ s/```[a-zA-Z]*//g;
+	my $start_obj = index($text, '{');
+	my $start_arr = index($text, '[');
+	my $start;
+	if ($start_obj >= 0 && ($start_arr < 0 || $start_obj < $start_arr)) { $start = $start_obj; }
+	elsif ($start_arr >= 0) { $start = $start_arr; }
+	else { return undef; }
+	my $open  = substr($text, $start, 1);
+	my $close = ($open eq '{') ? '}' : ']';
+	my ($depth, $in_str, $esc, $end) = (0, 0, 0, -1);
+	my $len = length $text;
+	for (my $i = $start; $i < $len; $i++) {
+		my $ch = substr($text, $i, 1);
+		if ($in_str) {
+			if ($esc) { $esc = 0; }
+			elsif ($ch eq '\\') { $esc = 1; }
+			elsif ($ch eq '"') { $in_str = 0; }
+			next;
+		}
+		if ($ch eq '"') { $in_str = 1; next; }
+		if ($ch eq $open) { $depth++; }
+		elsif ($ch eq $close) {
+			$depth--;
+			if ($depth == 0) { $end = $i; last; }
+		}
+	}
+	return undef if $end < 0;
+	return substr($text, $start, $end - $start + 1);
+}
+
+# Clamp a model's plan to the toolkit. Returns (\@ops, undef) or (undef, error).
+# Every op is self-contained (no hidden brush state between ops), unknown ops
+# and unknown keys are dropped, numbers are clamped to the canvas and the
+# toolkit's ranges, and the total count and length are capped.
+sub marker_ai_plan_validate {
+	my ($plan, $width, $height) = @_;
+	$width  = 816  unless defined $width  && $width  > 0;
+	$height = 1056 unless defined $height && $height > 0;
+	$width  = 4096 if $width  > 4096;
+	$height = 4096 if $height > 4096;
+	my $limits = &marker_ai_toolkit()->{'limits'};
+	my $max_ops = $limits->{'max_ops'} || 120;
+	my $max_points = $limits->{'max_points'} || 4000;
+	my $raw_ops;
+	if (ref $plan eq 'ARRAY') { $raw_ops = $plan; }
+	elsif (ref $plan eq 'HASH' && ref $plan->{'ops'} eq 'ARRAY') { $raw_ops = $plan->{'ops'}; }
+	else { return (undef, 'the drawing plan was not a JSON object with an "ops" list'); }
+	return (undef, 'the drawing plan had no operations') unless scalar @{$raw_ops};
+	my $pad = 64;
+	my $max_x = $width + $pad;
+	my $max_y = $height + $pad;
+	my @ops;
+	my $points_left = $max_points;
+	foreach my $raw ( @{$raw_ops} ) {
+		last if scalar(@ops) >= $max_ops;
+		next unless ref $raw eq 'HASH';
+		my $op = defined $raw->{'op'} && !ref $raw->{'op'} ? lc "$raw->{'op'}" : '';
+		$op =~ s/\A\s+|\s+\z//g;
+		next unless length $op;
+		if ($op eq 'stroke') {
+			my $pts = $raw->{'points'};
+			next unless ref $pts eq 'ARRAY' && scalar @{$pts};
+			my @clean;
+			foreach my $p ( @{$pts} ) {
+				last if scalar(@clean) >= 400 || $points_left <= 0;
+				next unless ref $p eq 'ARRAY' && scalar(@{$p}) >= 2;
+				my $x = _marker_ai_number($p->[0], -$pad, $max_x, undef);
+				my $y = _marker_ai_number($p->[1], -$pad, $max_y, undef);
+				next unless defined $x && defined $y;
+				push @clean, [ $x + 0, $y + 0 ];
+				$points_left--;
+			}
+			next unless @clean;
+			my $tool = defined $raw->{'tool'} && !ref $raw->{'tool'} ? lc "$raw->{'tool'}" : 'pencil';
+			$tool = 'pencil' unless grep { $_ eq $tool } qw(pencil brush spray blur);
+			push @ops, {
+				op      => 'stroke',
+				points  => \@clean,
+				tool    => $tool,
+				colour  => _marker_ai_colour($raw->{'colour'}, '#000000'),
+				size    => _marker_ai_number($raw->{'size'}, 1, 40, 8),
+				opacity => _marker_ai_number($raw->{'opacity'}, 0, 1, 1),
+				erase   => ($raw->{'erase'} && !ref($raw->{'erase'}) && $raw->{'erase'} ne '0' && lc("$raw->{'erase'}") ne 'false') ? 1 : 0,
+			};
+		}
+		elsif ($op eq 'path') {
+			my $d = defined $raw->{'d'} && !ref $raw->{'d'} ? "$raw->{'d'}" : '';
+			$d =~ s/\A\s+|\s+\z//g;
+			next unless length $d && length($d) <= 4000;
+			next unless $d =~ /\A[0-9eE.,\sMmLlHhVvCcSsQqTtAaZz+\-]+\z/;
+			next unless $d =~ /[MmLlCcSsQqTtAaHhVvZz]/ && $d =~ /\d/;
+			my $stroke = '#000000';
+			if (exists $raw->{'stroke'}) {
+				if (!defined $raw->{'stroke'} || ref $raw->{'stroke'} || !length "$raw->{'stroke'}") { $stroke = undef; }
+				else { $stroke = _marker_ai_colour($raw->{'stroke'}, undef); }
+			}
+			my $fill = defined $raw->{'fill'} && !ref $raw->{'fill'} && length "$raw->{'fill'}"
+				? _marker_ai_colour($raw->{'fill'}, undef) : undef;
+			next unless defined $stroke || defined $fill;
+			my %clean = (
+				op      => 'path',
+				d       => $d,
+				width   => _marker_ai_number($raw->{'width'}, 1, 100, 4),
+				opacity => _marker_ai_number($raw->{'opacity'}, 0, 1, 1),
+			);
+			$clean{'stroke'} = $stroke if defined $stroke;
+			$clean{'fill'} = $fill if defined $fill;
+			push @ops, \%clean;
+		}
+		elsif ($op eq 'fill') {
+			my $x = _marker_ai_number($raw->{'x'}, 0, $width, undef);
+			my $y = _marker_ai_number($raw->{'y'}, 0, $height, undef);
+			next unless defined $x && defined $y;
+			push @ops, {
+				op        => 'fill',
+				x         => $x,
+				y         => $y,
+				colour    => _marker_ai_colour($raw->{'colour'}, '#000000'),
+				tolerance => _marker_ai_number($raw->{'tolerance'}, 0, 255, 32),
+			};
+		}
+		elsif ($op eq 'text') {
+			my $x = _marker_ai_number($raw->{'x'}, 0, $width, undef);
+			my $y = _marker_ai_number($raw->{'y'}, 0, $height, undef);
+			my $text = defined $raw->{'text'} && !ref $raw->{'text'} ? "$raw->{'text'}" : '';
+			$text =~ s/[\x00-\x1f\x7f]+/ /g;
+			$text =~ s/\s+/ /g;
+			$text =~ s/\A\s+|\s+\z//g;
+			$text = substr($text, 0, 200);
+			next unless defined $x && defined $y && length $text;
+			push @ops, {
+				op     => 'text',
+				x      => $x,
+				y      => $y,
+				text   => $text,
+				colour => _marker_ai_colour($raw->{'colour'}, '#000000'),
+				size   => _marker_ai_number($raw->{'size'}, 4, 400, 32),
+			};
+		}
+		elsif ($op eq 'layer') {
+			my $name = defined $raw->{'name'} && !ref $raw->{'name'} ? "$raw->{'name'}" : '';
+			$name =~ s/[\x00-\x1f\x7f]+/ /g;
+			$name =~ s/\s+/ /g;
+			$name =~ s/\A\s+|\s+\z//g;
+			$name = substr($name, 0, 40);
+			push @ops, { op => 'layer', name => $name };
+		}
+	}
+	return (undef, 'the drawing plan had no drawable operations') unless @ops;
+	# a plan that is only a layer is not a drawing
+	return (undef, 'the drawing plan had no drawable operations')
+		unless grep { $_->{'op'} ne 'layer' } @ops;
+	return (\@ops, undef);
+}
+
+# The API reference the text model sees: rendered from marker_ai_toolkit() so
+# the prompt and the validator can never disagree about a verb or a range.
+sub marker_ai_toolkit_prompt {
+	my ($width, $height) = @_;
+	$width  = 816  unless defined $width  && $width  > 0;
+	$height = 1056 unless defined $height && $height > 0;
+	my $tk = &marker_ai_toolkit();
+	my @tools;
+	foreach my $o ( @{ $tk->{'ops'} } ) {
+		my @parts;
+		foreach my $p ( @{ $o->{'params'} } ) {
+			my $d = $p->{'name'} . ': ' . ($p->{'type'} || 'string');
+			$d .= ' any of ' . join(', ', @{ $p->{'values'} }) if ($p->{'type'} || '') eq 'enum' && ref $p->{'values'} eq 'ARRAY';
+			$d .= ' ' . $p->{'min'} . '-' . $p->{'max'} if defined $p->{'min'} && defined $p->{'max'};
+			$d .= ' (default ' . $p->{'default'} . ')' if defined $p->{'default'};
+			$d .= ' (required)' if $p->{'required'};
+			$d .= ' - ' . $p->{'desc'} if defined $p->{'desc'} && length $p->{'desc'};
+			push @parts, $d;
+		}
+		push @tools, '- {"op":"' . $o->{'op'} . '"}: ' . $o->{'desc'} . ' Fields: {' . join('; ', @parts) . '}';
+	}
+	my $limits = $tk->{'limits'} || {};
+	my $max_ops = $limits->{'max_ops'} || 120;
+	my $max_points = $limits->{'max_points'} || 4000;
+	return "You are drawing in Marker, a paint board. The canvas is $width by $height pixels; the origin (0,0) is the top left, x goes right, y goes down, and the background is transparent. You draw by returning a plan of operations that Marker runs one by one with its own tools.\n\n"
+		. "The toolkit:\n" . join("\n", @tools) . "\n\n"
+		. "Rules:\n"
+		. "- Reply with one JSON object and nothing else: {\"ops\":[...]} (no prose, no markdown fences).\n"
+		. "- Each operation is self-contained; colour is \"#rrggbb\" or one of: black, white, red, orange, yellow, green, blue, purple, pink, brown, grey.\n"
+		. "- Draw inside the canvas leaving a small margin; centre the picture and make it fill the canvas nicely.\n"
+		. "- At most $max_ops operations and $max_points points in total. Keep the picture simple and recognisable, made of a few confident strokes.\n"
+		. "- Use a layer operation only when a part should sit on its own layer, such as a background.";
+}
+
+# The text-model twin of ai_image_edit: ask the given chat model for a drawing
+# plan and return ($ops, undef) or (undef, error). One model is asked, never a
+# cascade; the prompt and the chat layer's privacy filter do the same work as
+# any other text call. When the model can see images and the page sent the
+# current crop, it is attached as a reference so a request can build on what
+# is already drawn.
+sub ai_marker_draw {
+	my ($data) = @_;
+	$data ||= {};
+	my $prompt = defined $data->{'prompt'} && !ref $data->{'prompt'} ? "$data->{'prompt'}" : '';
+	$prompt =~ s/\A\s+|\s+\z//g;
+	return (undef, 'no prompt') unless length $prompt;
+	my $width  = int($data->{'width'}  || 0);
+	my $height = int($data->{'height'} || 0);
+	$width  = 816  if $width  < 1;   $width  = 4096 if $width  > 4096;
+	$height = 1056 if $height < 1;   $height = 4096 if $height > 4096;
+	my $model = defined $data->{'model'} && !ref $data->{'model'} ? "$data->{'model'}" : '';
+	$model =~ s/\A\s+|\s+\z//g;
+	return (undef, 'no drawing model is set (Configure, Plat, AI, Help guide)') unless length $model;
+
+	# the plan already on the layer, when the person is asking for a change
+	my $previous = $data->{'previous_ops'};
+	if (defined $previous && !ref $previous && length $previous) {
+		my $decoded = eval { decode_json($previous) };
+		$previous = $decoded if !$@ && ref $decoded;
+	}
+	if (ref $previous eq 'HASH' && ref $previous->{'ops'} eq 'ARRAY') { $previous = $previous->{'ops'}; }
+	my ($prev_ops) = (ref $previous eq 'ARRAY' && scalar @{$previous})
+		? &marker_ai_plan_validate($previous, $width, $height) : (undef);
+
+	my $sys = &marker_ai_toolkit_prompt($width, $height);
+	my $content = $prompt;
+	if ($prev_ops) {
+		$content .= "\n\nThe current plan on the layer is:\n" . encode_json({ ops => $prev_ops })
+			. "\nChange it for this request and return the complete revised list of operations.";
+	}
+
+	# the current drawing as a reference only for a model that can see pictures
+	my %user_msg = ( role => 'user', content => $content );
+	if (defined $data->{'image'} && !ref $data->{'image'} && length $data->{'image'}) {
+		my $real = $model; $real =~ s/^[a-z][a-z0-9_]*://;
+		my @caps = eval { &subs::ai_model_caps_by_name($real) } || ();
+		if (grep { $_ eq 'vision' } @caps) {
+			my $image = $data->{'image'};
+			my $mime = $data->{'mime'} || 'image/png';
+			if ($image =~ /\Adata:([^;,]+)?;base64,(.*)\z/s) {
+				$mime = $1 if defined $1 && length $1;
+				$image = $2;
+			}
+			$image =~ s/\s+//g;
+			if (length($image) && $image =~ /\A[A-Za-z0-9+\/=]+\z/ && length($image) <= 16_000_000) {
+				$user_msg{'images'} = [ { data => $image, mime => $mime } ];
+				$user_msg{'content'} = "The attached picture is the current drawing on the canvas.\n\n" . $content;
+			}
+		}
+	}
+
+	my $thinking = '';
+	$thinking = eval { &subs::ai_role_thinking_effective('help_assistant') };
+	$thinking = '' unless defined $thinking && !ref $thinking;
+
+	my ($parts, $err) = &ai_chat_parts($model, [ { role => 'system', content => $sys }, \%user_msg ], $thinking, 'help_assistant', {});
+	return (undef, $err || 'the model returned nothing readable') if $err;
+	my $text = join '', map { $_->{'text'} } grep { ($_->{'type'} || '') eq 'text' } @{$parts || []};
+	return (undef, 'the model returned nothing readable') unless length $text;
+	my $json = &_marker_ai_json_extract($text);
+	return (undef, 'the model did not return a drawing plan') unless defined $json;
+	my $plan = eval { decode_json($json) };
+	return (undef, 'the drawing plan was not valid JSON') if $@ || !defined $plan;
+	my ($ops, $verr) = &marker_ai_plan_validate($plan, $width, $height);
+	return (undef, $verr) unless $ops;
+	return ($ops, undef);
+}
+
 1;

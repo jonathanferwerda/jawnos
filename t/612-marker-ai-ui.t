@@ -1,7 +1,9 @@
-# tests-for: templates/marker.html.ep public/js/manager/marker/02_input_panel.js perl/help/topics_apps.pl
-# covers:    Marker's AI fold: the prompt and strength controls, the call to the
-#            image-editing route, and the answer landing on a new layer while the
-#            help topic names the same controls.
+# tests-for: templates/marker.html.ep public/js/manager/marker/02_input_panel.js public/js/manager/marker/06_ai_draw.js perl/help/topics_apps.pl
+# covers:    Marker's AI fold: the mode picker (Image generation or Text API),
+#            the prompt and strength controls, the model list per mode, the call
+#            to the AI route, the text plan played back with the toolkit, and
+#            the answer landing on a new layer while the help topic names the
+#            same controls.
 
 use strict;
 use warnings;
@@ -14,6 +16,7 @@ use File::Slurp qw(read_file);
 my $root = "$FindBin::Bin/..";
 my $marker_page = read_file("$root/templates/marker.html.ep");
 my $marker_panel = read_file("$root/public/js/manager/marker/02_input_panel.js");
+my $marker_draw = read_file("$root/public/js/manager/marker/06_ai_draw.js");
 my $help = read_file("$root/perl/help/topics_apps.pl");
 
 # --- the controls the AI fold shows -------------------------------------------
@@ -98,6 +101,42 @@ like($marker_panel, qr/textStatus\s*==\s*'abort'/,
 like($marker_panel, qr/r\.model/, 'the status names the model the route reports');
 like($marker_panel, qr/markerAiBusy\(false\)/, 'the controls are re-enabled after a request');
 
+# --- the Mode list: Image generation or Text API --------------------------------
+like($marker_page, qr/id="marker_ai_mode"/, 'the fold has a mode picker');
+like($marker_page, qr/<option value="image"><%= &subs::ui\('Image generation'\) %>/,
+	'Image generation is the default mode');
+like($marker_page, qr/<option value="text"><%= &subs::ui\('Text API'\) %>/,
+	'and Text API is offered');
+like($marker_page, qr/id="marker_ai_strength_row"/, 'the change slider has its own row');
+like($marker_panel, qr/markerAiModelPick\(/, 'the model list is picked per mode');
+like($marker_panel, qr/text_groups/, 'Text API fills the picker with the chat models');
+like($marker_panel, qr/text_configured/, 'and defaults to the Guide model');
+like($marker_panel, qr/\$\('#marker_ai_strength_row'\)\.toggle\(!text\)/,
+	'the change slider is hidden in text mode');
+like($marker_panel, qr/jawnosT\('Draw with AI'\)/, 'Text API labels the button Draw with AI');
+like($marker_panel, qr/jawnosT\('Stop'\)/, 'and the cancel button reads Stop');
+like($marker_panel, qr/jawnosT\('Draw a stick figure of a cat'\)/, 'with a drawing placeholder');
+like($marker_panel, qr/mode\s*:\s*mode/, 'the request sends the mode');
+like($marker_panel, qr/r\.mode === 'text'/, 'a text reply is a drawing plan');
+like($marker_panel, qr/markerAgentStart\(r\.ops/, 'and starts the playback');
+like($marker_panel, qr/previous_ops/, 'an edit of an AI plan sends the previous ops');
+like($marker_panel, qr/markerAgentStop\(\)/, 'Stop ends a playback that is running');
+
+# --- the playback draws with the real toolkit, one op at a time -----------------
+like($marker_draw, qr/op\.op === 'stroke'/, 'the playback handles stroke ops');
+like($marker_draw, qr/op\.op === 'path'/, 'path ops');
+like($marker_draw, qr/op\.op === 'fill'/, 'fill ops');
+like($marker_draw, qr/op\.op === 'text'/, 'text ops');
+like($marker_draw, qr/op\.op === 'layer'/, 'layer ops');
+like($marker_draw, qr/markerDrawSegment\(/, 'strokes go through the real Marker brushes');
+like($marker_draw, qr/markerFloodFill\(/, 'fill goes through the paint bucket');
+like($marker_draw, qr/kind: 'rect'/, 'each op snapshots its pixels for undo');
+like($marker_draw, qr/markerNewLayer\(/, 'the first op puts the drawing on a new layer');
+like($marker_draw, qr/markerHistoryWholeLayer\(\)/, 'revising a plan replaces the layer undoably');
+like($marker_draw, qr/requestAnimationFrame\(markerAgentTick\)/, 'the plan is played back frame by frame');
+like($marker_draw, qr/function markerAgentStop/, 'Stop cancels the playback');
+like($marker_draw, qr/cancelAnimationFrame\(pb\.raf\)/, 'and cancels its pending frame');
+
 # --- the help topic names the same controls and the new layer ------------------
 my ($marker_topic) = $help =~ /(\$topic\{'marker'\}.*?)(?=\$topic\{'studio'\})/s;
 ok($marker_topic, 'the marker help topic is present');
@@ -106,13 +145,30 @@ for my $control ('Describe how the AI should change the drawing',
 	'Edit the selected area, or the whole layer, with AI',
 	'Choose the model that edits the drawing',
 	'Cancel',
-	'Stop the AI edit') {
+	'Stop the AI edit',
+	'Describe the picture',
+	'Describe the picture the AI should draw',
+	'Draw a stick figure of a cat',
+	'Draw the picture on a new layer, step by step, with the AI',
+	'Draw with AI',
+	'Image generation',
+	'Mode',
+	'Stop',
+	'Stop the drawing',
+	'Text API') {
 	like($marker_topic, qr/\Q$control\E/, "the help topic lists '$control'");
 }
+like($marker_topic, qr/Choose how the AI answers: an image model, or a text model that draws with Marker\\?'s tools/,
+	'the help topic lists the mode picker hint');
 like($marker_topic, qr/new layer/, 'the help topic says the answer lands on a new layer');
 like($marker_topic, qr/every image-editing model/, 'the help topic says the fold lists every image-editing model');
 like($marker_topic, qr/shown disabled/, 'and that a model without a key is shown disabled');
 like($marker_topic, qr/Cancel stops/, 'the help topic explains Cancel');
 like($marker_topic, qr/names the model that answered/, 'the help topic says the model is named');
+like($marker_topic, qr/Text API asks a chat model to draw/, 'the help topic explains Text API drawing');
+like($marker_topic, qr/step by step/, 'and that the plan is drawn step by step');
+like($marker_topic, qr/Ctrl\+Z steps back/, 'and that Ctrl+Z steps back through the operations');
+like($marker_topic, qr/Stop ends the drawing/, 'and that Stop ends the drawing where it stands');
+like($marker_topic, qr/Guide.{1,2}s model is the default/, 'and that the Guide\'s model is the default');
 
 done_testing();
