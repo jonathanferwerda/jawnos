@@ -154,36 +154,15 @@ sub action_6704 {
 		my $app_path = &subs::path_name($app);
 		push @uploaded_files, $upload;
 		my ($folder,$location);
-
-		if ($upload->{'type'} =~ /audio/gi) {
-			$upload_type = 'audio';
-			$folder = &subs::misc_machine_setting('rec_location');
-			$location = &subs::home($folder) . '/' . $app_path;
-		}
-		elsif ($upload->{'type'} =~ /video/gi) {
-			$upload_type = 'video';
-			$folder = &subs::misc_machine_setting('video_location');
-			$location = &subs::home($folder) . '/' . $app_path;
-		}
-		elsif ($upload->{'type'} =~ /pdf/gi) {
-			$upload_type = 'scan';
-			$folder = &subs::misc_machine_setting('document_location');
-			$location = &subs::home($folder) . '/' . $app_path;
-		}
-		elsif ($upload->{'type'} =~ /application/gi) {
-			$upload_type = 'software';
-			$folder = &subs::misc_machine_setting('download_location');
-			$location = &subs::home($folder) . '/' . $app_path;
-		}
-		elsif ($upload->{'type'} =~ /image/gi) {
-			$upload_type = 'image';
-			$folder = &subs::misc_machine_setting('photo_location');
-			$location = &subs::home($folder) . '/' . $app_path;
-		}
-		else {
-			$folder = &subs::misc_machine_setting('download_location');
-			$location = &subs::home($folder) . '/' . $app_path;
-		}
+		# What the file really is and where it belongs, read from its first bytes
+		# before the browser's Content-Type gets a vote; the header is the
+		# fallback when the bytes are unrecognised. The same sniff names the
+		# type the filing records, so an attribute image sent as
+		# application/octet-stream still lands in Photos.
+		my $family = &subs::upload_family(&subs::upload_head_bytes($upload->{'path'}), $upload->{'type'}, $filen);
+		$upload_type = $family->{'type'};
+		$folder = &subs::misc_machine_setting($family->{'folder'});
+		$location = &subs::home($folder) . '/' . $app_path;
 		require File::Path;
 		File::Path::make_path($location) unless -e $location;
 		# The browser picks the upload name; it is one component, never a path.
@@ -192,7 +171,13 @@ sub action_6704 {
 		$u->move_to($filename);
 		my $file_command = 'file ' . &subs::shell_quote($filename);
 		$linux_file .= `$file_command`;
-		my $filing = { f => $filename, att => $attribute, att_uuid => $uuid, uuid => &subs::random_string_creator(18), type => $upload_type, server_time => &subs::rightNow() };
+		my $risk = &subs::upload_risk($filename, &subs::upload_head_bytes($filename), $safe_name, $upload->{'type'});
+		if ($risk->{'level'} ne 'clean') {
+			$linux_file .= "\n" . $risk->{'level'} . ': ' . join('; ', @{$risk->{'reasons'} || []});
+		}
+		my $filing = { f => $filename, att => $attribute, att_uuid => $uuid, uuid => &subs::random_string_creator(18), type => $upload_type, mime => ($family->{'mime'} || ''), risk => $risk->{'level'}, scan => $risk->{'scan'}, server_time => &subs::rightNow() };
+		$filing->{'risk_reasons'} = $risk->{'reasons'} if $risk->{'reasons'} && @{$risk->{'reasons'}};
+		$filing->{'scan_detail'} = $risk->{'scan_detail'} if $risk->{'scan_detail'} && $risk->{'scan'} eq 'infected';
 		push @{$returner}, $filing;
 		push @{$atf}, $filing;
 

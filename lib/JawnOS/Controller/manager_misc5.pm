@@ -201,41 +201,19 @@ sub action_14764 {
 		$app = $init->{'app'};
 		my $app_path = &subs::path_name($app);
 
+		# Where the file really belongs and what it really is, read from its
+		# first bytes before the browser's Content-Type or the file name get
+		# a vote: a PNG that arrived as application/octet-stream, or a webm
+		# with a generic name, still lands in Photos or Videos instead of
+		# Downloads. The bytes win; the header and then the extension are the
+		# fallback when the bytes are unrecognised.
+		my $family = &subs::upload_family(&subs::upload_head_bytes($upload->{'path'}), $upload->{'type'}, $filen);
+
 		my ($folder,$location,$thumb);
-
-		if ($upload->{'type'} =~ /audio/gi) {
-			$upload_type = 'audio';
-			$folder = &subs::misc_machine_setting('rec_location');
-			$location = &subs::home($folder) . '/' . $app_path;
-		}
-		elsif ($upload->{'type'} =~ /video/gi || lc $ext eq 'webm' || lc $ext eq 'avi' || lc $ext eq 'mp4' || lc $ext eq 'mov' || lc $ext eq 'mkv') {
-			$upload_type = 'video';
-			$folder = &subs::misc_machine_setting('video_location');
-			$location = &subs::home($folder) . '/' . $app_path;
-			$thumb = $location . '/.thumbs';
-
-		}
-		elsif ($upload->{'type'} =~ /image/gi || lc($ext) =~ /^(?:jpg|jpeg|jpe|png|webp|heic|heif|bmp|tif|tiff|xcf|gif)$/) {
-			$upload_type = 'image';
-			$folder = &subs::misc_machine_setting('photo_location');
-			$location = &subs::home($folder) . '/' . $app_path;
-			$thumb = $location . '/.thumbs';
-		}
-		elsif ($upload->{'type'} =~ /pdf/gi) {
-			$upload_type = 'scan';
-			$folder = &subs::misc_machine_setting('document_location');
-			$location = &subs::home($folder) . '/' . $app_path;
-		}
-		elsif ($upload->{'type'} =~ /application/gi) {
-			$upload_type = 'software';
-			$folder = &subs::misc_machine_setting('download_location');
-			$location = &subs::home($folder) . '/' . $app_path;
-		}
-
-		else {
-			$folder = &subs::misc_machine_setting('download_location');
-			$location = &subs::home($folder) . '/' . $app_path;
-		}
+		$upload_type = $family->{'type'};
+		$folder = &subs::misc_machine_setting($family->{'folder'});
+		$location = &subs::home($folder) . '/' . $app_path;
+		$thumb = $location . '/.thumbs' if $family->{'thumb'};
 		make_path($location) unless -e $location;
 		my $upload_name = &subs::path_name($upload->{'filename'});
 		my $filename = $location . '/' . $upload_name;
@@ -262,8 +240,14 @@ sub action_14764 {
 		}
 		my $file_command = 'file ' . &subs::shell_quote($filename);
 		$linux_file .= `$file_command` . "\n";
+		# What the file really is and whether it is risky (executable, macro
+		# container, a name or type that contradicts the bytes, or malware when
+		# ClamAV is installed) is recorded on the file's own record.
+		my $risk = &subs::upload_risk($filename, &subs::upload_head_bytes($filename), $upload_name, $upload->{'type'});
 
-		my $u_data = { server_time => &subs::rightNow(), ocr => $ocr, f => $filename, uuid => $new_uuid, type => $upload_type };
+		my $u_data = { server_time => &subs::rightNow(), ocr => $ocr, f => $filename, uuid => $new_uuid, type => $upload_type, mime => ($family->{'mime'} || ''), risk => $risk->{'level'}, scan => $risk->{'scan'} };
+		$u_data->{'scan_detail'} = $risk->{'scan_detail'} if $risk->{'scan_detail'} && $risk->{'scan'} eq 'infected';
+		$u_data->{'risk_reasons'} = $risk->{'reasons'} if $risk->{'reasons'} && @{$risk->{'reasons'}};
 		# A picture remembers which way the phone was facing. The reading is
 		# written on the file's own record, the JSON this route puts in the
 		# appointment's `file`, because the direction belongs to the picture and

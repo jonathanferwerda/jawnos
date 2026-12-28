@@ -57,7 +57,7 @@ roadmap therefore separates the two jobs that “the IDE does Word docs” hides
 | File types | `lib/JawnOS/Manager/Part24.pm:446-452` now returns `office` plus a `surface` (`writer`/`sheet`/`slides`) for the binary family and `pdf` for PDF; `lib/JawnOS/Controller/manager_folders2.pm:518-526` dispatches them to Office. `lib/JawnOS/Domain/Archive.pm:929` and `lib/JawnOS/Domain/Warehouse.pm:548` keep the older document words. | One owner for extension → type → app; the Office surfaces and read-only rules. |
 | IDE | `templates/ide.html.ep:138-141`, `public/js/manager/ide.js`, `public/js/manager/ide_code.js`. Phase 0 refuses the binary family and PDF in `ide_file_open` and in the text Save before `read_file` (`lib/JawnOS/Manager/Part24.pm:564`, `lib/JawnOS/Controller/manager_misc10.pm:262-280`) and hands them to one read-only notice. | The Office editor; the IDE stays the code editor. |
 | Editor | `perl/help/topics_apps.pl:342-352`; a block-based article surface with styles, media blocks and a page. | A reference for Writer’s block model, not a dependency; articles stay articles. |
-| Files and attachments | Appointment files are JSON in `appointments.file`; Folders and the IDE tree list loose paths; the upload renamer uses `document_location` (`lib/JawnOS/Domain/File.pm:1153`). | A document record, revisions, managed exports, and a trust gate. |
+| Files and attachments | Appointment files are JSON in `appointments.file`; Folders and the IDE tree list loose paths; the upload renamer uses `document_location` (`lib/JawnOS/Domain/File.pm:1499`); the upload routes classify an incoming file by its real bytes (`subs::upload_family` from `plaintext_verdict`) before the browser header, and record a risk level and any ClamAV verdict on the file record (`subs::upload_risk`). | A document record, revisions, managed exports, and a trust gate. |
 | Privacy | `subs::app_private_now`, the media padlock, `seal_file` / `sealed_file_open` (`lib/JawnOS/Domain/Note.pm`). | Private documents wear the same lock and sealing. |
 | Sync | `subs::sync_table_list` discovers any table carrying `server_time` (`lib/JawnOS/Domain/Backup.pm:1479-1491`); `ost` drives the merge. | New tables carry both; conflicts keep a losing copy. |
 | PDF | `lib/JawnOS/PDF.pm` writes PDFs without an external tool; `pdftoppm`/Ghostscript are optional on the print path; PDF.js and pdf-lib are vendored for the Office PDF surface. | A page-layout exporter; PDF text reflow is not a goal; markup, form fill and page order save a copy. |
@@ -245,7 +245,7 @@ the Office store’s lazy create. A database built before this change gets the t
 ### 5.2 Exports
 
 Exports land under the existing `document_location` setting (the upload renamer already uses it,
-`lib/JawnOS/Domain/File.pm:1153`), in an `Office` folder:
+`lib/JawnOS/Domain/File.pm:1499`), in an `Office` folder:
 
 ```
 <document_location>/Office/<title>-<version>.<ext>

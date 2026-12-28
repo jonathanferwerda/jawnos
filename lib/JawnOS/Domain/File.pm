@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # File: extracted from subroutines.pl (package subs). Loaded on
@@ -1227,6 +1228,230 @@ sub adopt_media_type {
 	return 'audio'    if $base =~ /\.(?:mp3|m4a|flac|aiff?|aif|weba|wav|ogg|oga|opus)\z/i;
 	return 'document' if $base =~ /\.pdf\z/i;
 	return 'software';
+}
+
+# --- Upload inspection --------------------------------------------------------
+# What an uploaded file really is, and whether it is risky, read from its first
+# bytes (subs::plaintext_verdict) before the browser's Content-Type and the file
+# name get a word. A phone that sends a PNG as application/octet-stream, or a
+# webm with a generic name, still lands in the house's Photos or Videos
+# folder; a file that claims to be a picture while its bytes are a program is
+# flagged instead of being quietly filed as an image.
+
+# The first bytes of a file on disk, or '' when it cannot be read. 64 KiB is
+# what the house's other sniffers read: enough for the ZIP local headers an
+# OOXML/ODF verdict reads.
+sub upload_head_bytes {
+	my ($path) = @_;
+	return '' unless defined $path && length $path && -f $path && -r $path;
+	open(my $fh, '<', $path) or return '';
+	binmode $fh;
+	my $head = '';
+	read($fh, $head, 65536);
+	close $fh;
+	return defined $head ? $head : '';
+}
+
+# Which upload family a MIME type belongs to: image/video/audio/scan (a PDF),
+# software (another application container) or '' for plain text and anything
+# the house files in Downloads without a type of its own.
+my %UPLOAD_FAMILY_FOLDER = (
+	audio    => 'rec_location',
+	video    => 'video_location',
+	image    => 'photo_location',
+	scan     => 'document_location',
+	software => 'download_location',
+	''       => 'download_location',
+);
+
+sub upload_mime_family {
+	my ($mime) = @_;
+	$mime = lc($mime // '');
+	$mime =~ s/;.*//;
+	$mime =~ s/^\s+|\s+$//g;
+	return '' if !length $mime || $mime eq 'application/octet-stream' || $mime eq 'binary/octet-stream';
+	return 'image' if $mime =~ m{^image/};
+	return 'video' if $mime =~ m{^video/};
+	return 'audio' if $mime =~ m{^audio/} || $mime eq 'application/ogg';
+	return 'scan'  if $mime eq 'application/pdf';
+	return 'software' if $mime =~ m{^application/};
+	return '';
+}
+
+# The media family a file name suggests (by extension), used only when neither
+# the bytes nor the browser named a type. Mirrors the extensions the upload
+# route and file_device_renamer already route.
+sub upload_name_family {
+	my ($name) = @_;
+	return '' unless defined $name && length $name;
+	(my $base = $name) =~ s{.*/}{};
+	$base =~ s/\.enc\z//i;
+	my ($ext) = $base =~ /\.([A-Za-z0-9]+)\z/;
+	return '' unless defined $ext;
+	$ext = lc $ext;
+	return 'video' if $ext =~ /^(?:mp4|webm|mov|m4v|mkv|avi|mpe?g|ts|m2ts|3gp|3g2|ogv|flv|wmv)$/;
+	return 'image' if $ext =~ /^(?:jpg|jpeg|jpe|png|webp|heic|heif|bmp|tif|tiff|xcf|gif|svg)$/;
+	return 'audio' if $ext =~ /^(?:mp3|m4a|flac|aiff?|aif|weba|wav|ogg|oga|opus|wma|amr)$/;
+	return 'scan'  if $ext eq 'pdf';
+	return '';
+}
+
+# What an upload is and where it belongs. Returns a hashref with type (the
+# appointment's upload word, '' when the house files it without one), folder
+# (the misc machine setting naming the place), thumb (image or video), mime
+# (the type the bytes themselves show, '' when unrecognised) and mismatch (the
+# browser's word named a different family than the bytes).
+sub upload_family {
+	my ($head, $client_type, $name) = @_;
+	my $sniffed = &plaintext_verdict(defined $head ? $head : '');
+	$sniffed = defined $sniffed ? lc $sniffed : '';
+	my $client  = lc($client_type // '');
+	my $sniff_family  = &upload_mime_family($sniffed);
+	my $client_family = &upload_mime_family($client);
+	my $name_family   = &upload_name_family($name);
+	my $family = length($sniff_family) ? $sniff_family
+		: length($client_family) ? $client_family
+		: $name_family;
+	my $mismatch = (length($sniff_family) && length($client_family) && $sniff_family ne $client_family) ? 1 : 0;
+	my $type = $family;
+	$type = '' if $family eq '' || $sniffed eq 'text/plain' || $sniffed eq 'text/html' || $sniffed eq 'application/xml';
+	return {
+		type     => $type,
+		family   => $family,
+		folder   => $UPLOAD_FAMILY_FOLDER{$family} // 'download_location',
+		thumb    => ($family eq 'image' || $family eq 'video') ? 1 : 0,
+		mime     => $sniffed,
+		client   => $client,
+		mismatch => $mismatch,
+	};
+}
+
+# Byte signatures that are programs or macro-capable containers. dangerous
+# means the file can run or carry macros; suspicious means a legacy binary
+# that can hide macros and is never opened in the editor.
+my %UPLOAD_RISKY_MIME = (
+	'application/x-dosexec'                       => 'a Windows executable',
+	'application/x-elf'                           => 'a Linux executable',
+	'application/x-mach-binary'                   => 'a Mac executable',
+	'application/x-dex'                           => 'an Android DEX program',
+	'application/vnd.android.package-archive'     => 'an Android APK',
+	'application/java-archive'                    => 'a Java archive',
+	'application/x-rpm'                           => 'an RPM package',
+	'application/wasm'                            => 'a WebAssembly module',
+	'application/vnd.ms-word.document.macroEnabled.12'    => 'a Word file with macros',
+	'application/vnd.ms-excel.sheet.macroEnabled.12'      => 'an Excel file with macros',
+	'application/vnd.ms-powerpoint.presentation.macroEnabled.12' => 'a PowerPoint file with macros',
+	'application/x-ole-storage'                   => 'a legacy Office container that can carry macros',
+);
+my %UPLOAD_SUSPICIOUS_MIME = (
+	'application/msword'          => 'a legacy Word binary that can carry macros',
+	'application/vnd.ms-excel'    => 'a legacy Excel binary that can carry macros',
+	'application/vnd.ms-powerpoint' => 'a legacy PowerPoint binary that can carry macros',
+);
+my %UPLOAD_RISKY_EXT = map { $_ => 1 } qw(
+	exe com bat cmd scr pif cpl msi dll sys hta lnk reg
+	vbs vbe jse wsf wsh ps1 psd1 ps1xml msc
+	sh bash zsh fish ksh csh app command
+	deb rpm apk jar war dex class docm xlsm pptm
+);
+
+my %UPLOAD_RISK_RANK = ( clean => 0, suspicious => 1, dangerous => 2, infected => 3 );
+
+# Scan one file with ClamAV when it is installed. List form with `timeout`,
+# never a shell. Returns { scanner, verdict, detail }: verdict is 'clean' when
+# clamav answered OK, 'infected' with the signature in detail when it named a
+# detection, and 'unchecked' when no scanner exists, the scan errored or it
+# timed out (an absent answer is never read as clean).
+sub upload_scan_clam {
+	my ($path) = @_;
+	return { scanner => '', verdict => 'unchecked', detail => 'no file' }
+		unless defined $path && length $path && -f $path && -r $path;
+	my $bin = '';
+	foreach my $name (qw(clamdscan clamscan)) {
+		foreach my $dir (split /:/, ($ENV{'PATH'} // '')) {
+			next unless length $dir;
+			my $cand = File::Spec->catfile($dir, $name);
+			if (-x $cand) { $bin = $cand; last; }
+		}
+		last if length $bin;
+	}
+	return { scanner => '', verdict => 'unchecked', detail => 'no scanner installed' }
+		unless length $bin;
+	my $out = '';
+	my $opened = eval {
+		open(my $fh, '-|', 'timeout', '25', $bin, '--no-summary', '--stdout', $path) or die "$!";
+		local $/;
+		$out = <$fh> // '';
+		close $fh;
+		1;
+	};
+	my $code = $? >> 8;
+	my $scanner = (split m{/}, $bin)[-1];
+	return { scanner => $scanner, verdict => 'unchecked', detail => "scanner did not answer" }
+		unless $opened;
+	if ($out =~ /:\s*([^\s:]+)\s+FOUND\b/) {
+		return { scanner => $scanner, verdict => 'infected', detail => $1 };
+	}
+	return { scanner => $scanner, verdict => 'clean', detail => 'OK' } if $code == 0;
+	return { scanner => $scanner, verdict => 'unchecked', detail => "scanner exit $code" };
+}
+
+# How risky an upload is: what its bytes and its name say (executables,
+# macro-capable Office containers, scripts, a file whose bytes contradict the
+# type the browser claimed) plus an optional ClamAV scan when one is installed.
+# Always returns a hashref: level is clean/suspicious/dangerous/infected,
+# reasons is the list of plain sentences, scan carries the scanner's verdict
+# and detail. Nothing here refuses an upload; it tells the caller what to flag
+# (and lets it quarantine an infected file).
+sub upload_risk {
+	my ($path, $head, $name, $client_type) = @_;
+	$head = '' unless defined $head;
+	my $sniffed = &plaintext_verdict($head);
+	$sniffed = defined $sniffed ? lc $sniffed : '';
+	my $client = lc($client_type // '');
+	$client =~ s/;.*//;
+	$client =~ s/^\s+|\s+$//g;
+	$client = '' if $client eq 'application/octet-stream' || $client eq 'binary/octet-stream';
+	my $ext = '';
+	if (defined $name && length $name) {
+		(my $base = $name) =~ s{.*/}{};
+		$base =~ s/\.enc\z//i;
+		$ext = lc $1 if $base =~ /\.([A-Za-z0-9]+)\z/;
+	}
+	my $level = 'clean';
+	my @reasons;
+	my $raise = sub {
+		my ($to, $why) = @_;
+		return unless defined $why && length $why;
+		push @reasons, $why unless grep { $_ eq $why } @reasons;
+		$level = $to if ($UPLOAD_RISK_RANK{$to} // 0) > ($UPLOAD_RISK_RANK{$level} // 0);
+	};
+	if (length $sniffed && $UPLOAD_RISKY_MIME{$sniffed}) {
+		$raise->('dangerous', "its bytes are $UPLOAD_RISKY_MIME{$sniffed}");
+	}
+	elsif (length $sniffed && $UPLOAD_SUSPICIOUS_MIME{$sniffed}) {
+		$raise->('suspicious', "its bytes are $UPLOAD_SUSPICIOUS_MIME{$sniffed}");
+	}
+	if (length $ext && $UPLOAD_RISKY_EXT{$ext}) {
+		$raise->('dangerous', "the name ends in .$ext, an executable or script type");
+	}
+	my $sniff_family = &upload_mime_family($sniffed);
+	my $client_family = &upload_mime_family($client);
+	if (length($sniff_family) && length($client_family) && $sniff_family ne $client_family) {
+		$raise->('suspicious', "it claimed to be $client but its bytes are $sniffed");
+	}
+	my $scan = &upload_scan_clam($path);
+	if (($scan->{'verdict'} // '') eq 'infected') {
+		$raise->('infected', 'the virus scanner found ' . ($scan->{'detail'} || 'malware'));
+	}
+	return {
+		level      => $level,
+		reasons    => \@reasons,
+		sniffed    => $sniffed,
+		scan       => $scan->{'verdict'},
+		scan_detail => $scan->{'detail'},
+		scanner    => $scan->{'scanner'},
+	};
 }
 
 # What an adopt scan would offer from the folders a person picked. Folders are
