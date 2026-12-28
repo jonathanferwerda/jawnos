@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package Manager;
 
 # manager_misc7: route actions moved out of Manager.pl, one sub per route so a
@@ -639,7 +640,7 @@ sub action_26091 {
 	# pins the list against templates/start_menu/start_menu.html.ep. `internet`
 	# is the menu's word for the web app, and `office_app` is the key Office's
 	# window uses (the icon is office_toggle).
-	my %builtin = map { $_ => 1 } qw(
+	my %builtin = map { $_ => 1 } qw( reading
 		configure handbook budget travel mailbox music embedded controllers box_office cards
 		security terminal ide network gallery synth editor marker twirl studio store relational web warehouse
 		measures folders process_monitor market notes phone people email chat pen internet search help

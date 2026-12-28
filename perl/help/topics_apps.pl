@@ -655,6 +655,28 @@ $topic{'intelligence'} = {
 		related => [ 'start_menu', 'configure', 'budget' ]
 	};
 
+$topic{'reading'} = {
+		title => 'Reading', category => 'apps', app => 'reading',
+		templates => [ 'templates/apps/reading.html.ep', 'public/js/reading.js', 'templates/start_menu/start_menu.html.ep' ],
+		controls => [ 'Shelf', 'Chapters', 'Previous chapter', 'Next chapter', 'Bookmark', 'Bookmarks and notes', 'Copy excerpt', 'Close' ],
+		verified => '2026-12-28',
+		summary => 'A shelf of PDF and EPUB books in the House, read as reflowed text with chapters, bookmarks, notes, excerpts and remembered position, while reading time is logged as a Reading appointment.',
+		body => [
+			'Reading lists the PDF and EPUB files the House keeps, the same way the gallery lists photos. The shelf shows every book with its author and how far you have read; recently updated books sort to the top. Open a book to read it.',
+			'EPUB chapters come from the book table of contents and are shown as clean, reflowed text rather than the fixed pages of the source file, so the words fit a phone or a desktop window. Move between chapters with the dropdown, the arrow buttons or a left/right swipe. PDF text is extracted with the built-in pdf.js reader.',
+			'Tap Bookmark to mark the current chapter and position; open Bookmarks and notes to jump back, write a note, or keep a copied excerpt. Select text and use Copy excerpt to send it to the clipboard. Position, bookmarks and notes are saved in the House database, so opening the same book on another device in the House continues where you stopped.',
+			'Opening a book starts a Reading activity appointment that records the title and author; closing the reader or leaving the window stops it. The book also keeps its own appointment record with title and author, like a gallery photo does for its file.'
+		],
+		steps => [
+			'Open Reading from the media group of the start menu.',
+			'Tap a book on the shelf to open it.',
+			'Use the chapter dropdown, the arrows or swipe to move through the book.',
+			'Bookmark the page, open the marks panel to add notes or jump to a bookmark, and select text to copy an excerpt.',
+			'Close the reader to stop the Reading appointment; your place is remembered for the next open.'
+		],
+		related => [ 'start_menu' ]
+	};
+
 $topic{'sound'} = {
 		title => 'Sound', category => 'apps', app => 'sound',
 		templates => [ 'templates/apps/sound.html.ep', 'public/js/manager/sound.js', 'public/js/manager/sound/03_apps.js', 'public/js/manager/taskbar_sound.js', 'public/icons/sound.svg', 'templates/start_menu/start_menu.html.ep', 'templates/manager.html.ep', 'public/css/manager.css' ],

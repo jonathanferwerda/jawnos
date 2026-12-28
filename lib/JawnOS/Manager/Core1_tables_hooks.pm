@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package Manager;
 
 # Manager boot, part 1 of 2. The eager segment of the old Manager.pm: the app's
@@ -144,6 +145,7 @@ our @manager_bundle_files = qw(
 	/js/manager/artwork.js
 	/js/music.js
 	/js/images.js
+	/js/reading.js
 	/js/manager/configure.js
 	/js/manager/model_picker.js
 	/js/manager/windows.js

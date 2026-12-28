@@ -1,0 +1,52 @@
+<style>
+#reading { display:flex; flex-direction:column; width:100%; height:100%; min-height:0; background:#0b0b0d; color:#eee; font-family:system-ui,-apple-system,sans-serif; overflow:hidden; }
+#reading * { box-sizing:border-box; }
+.reading_header { display:flex; align-items:center; gap:6px; padding:7px 8px; flex-wrap:wrap; background:#151519; border-bottom:1px solid #2a2a30; flex:0 0 auto; }
+.reading_title { font-size:14px; font-weight:600; margin-right:auto; }
+.reading_btn { font-size:13px; line-height:1; padding:8px 11px; border:1px solid #34343c; border-radius:8px; background:#1d1d23; color:#ddd; cursor:var(--jawnos-cursor-pointer, pointer); }
+.reading_btn:disabled { opacity:.4; cursor:default; }
+.reading_select { font-size:13px; padding:7px 8px; border-radius:8px; border:1px solid #34343c; background:#101014; color:#eee; max-width:40vw; }
+.reading_body { flex:1 1 auto; min-height:0; overflow-y:auto; position:relative; -webkit-overflow-scrolling:touch; }
+#reading_shelf { padding:12px; display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:12px; }
+.reading_book { background:#1a1a20; border:1px solid #26262d; border-radius:10px; padding:12px; cursor:var(--jawnos-cursor-pointer, pointer); display:flex; flex-direction:column; gap:6px; min-height:96px; }
+.reading_book:hover { border-color:#4a4a56; }
+.reading_book_title { font-size:14px; font-weight:600; line-height:1.3; }
+.reading_book_author { font-size:12px; color:#9a9aa6; }
+.reading_book_progress { font-size:11px; color:#8ab4d8; margin-top:auto; }
+.reading_empty { padding:40px 16px; text-align:center; color:#9a9aa6; font-size:14px; }
+#reading_reader { display:none; }
+.reading_chapter { padding:18px 20px 70px; max-width:720px; margin:0 auto; font-size:17px; line-height:1.7; }
+.reading_chapter h1,.reading_chapter h2,.reading_chapter h3 { line-height:1.3; margin:.8em 0 .4em; }
+.reading_chapter p { margin:0 0 .9em; }
+.reading_chapter img { max-width:100%; }
+.reading_marks { position:absolute; right:8px; top:8px; width:min(320px,86vw); max-height:72%; overflow:auto; background:#151519; border:1px solid #34343c; border-radius:10px; padding:10px; z-index:20; display:none; }
+.reading_marks h4 { margin:8px 0 4px; font-size:13px; }
+.reading_mark { font-size:12px; padding:6px; border-bottom:1px solid #23232a; cursor:var(--jawnos-cursor-pointer, pointer); }
+.reading_mark small { color:#9a9aa6; display:block; }
+.reading_marks textarea { width:100%; min-height:54px; background:#101014; color:#eee; border:1px solid #34343c; border-radius:8px; padding:6px; font-size:12px; margin-top:4px; }
+.reading_marks .reading_save_note { margin-top:6px; }
+.reading_flash { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:#000c; color:#fff; padding:8px 14px; border-radius:8px; font-size:13px; z-index:60; opacity:0; transition:opacity .2s; pointer-events:none; max-width:80vw; }
+.reading_flash.show { opacity:1; }
+</style>
+<div id="reading" data-reading="app">
+	<div class="reading_header">
+		<span class="reading_title"><%= &subs::ui('Reading') %></span>
+		<button type="button" id="reading_back" class="reading_btn" style="display:none;" hint="Shelf"><%= &subs::ui('Shelf') %></button>
+		<select id="reading_chapters" class="reading_select" style="display:none;" hint="Chapters"></select>
+		<button type="button" id="reading_prev" class="reading_btn" style="display:none;" hint="Previous chapter">&#8249;</button>
+		<button type="button" id="reading_next" class="reading_btn" style="display:none;" hint="Next chapter">&#8250;</button>
+		<button type="button" id="reading_bookmark" class="reading_btn" style="display:none;" hint="Bookmark">&#128278;</button>
+		<button type="button" id="reading_marks_btn" class="reading_btn" style="display:none;" hint="Bookmarks and notes">&#9776;</button>
+		<button type="button" id="reading_copy" class="reading_btn" style="display:none;" hint="Copy excerpt">&#128203;</button>
+		<button type="button" id="reading_close" class="reading_btn" style="display:none;" hint="Close">&#10005;</button>
+	</div>
+	<div class="reading_body" id="reading_body">
+		<div id="reading_shelf"></div>
+		<div id="reading_empty" class="reading_empty" style="display:none;"><%= &subs::ui('No books yet. PDF and EPUB files in your House appear here.') %></div>
+		<div id="reading_reader">
+			<div id="reading_content" class="reading_chapter"></div>
+		</div>
+		<div id="reading_marks" class="reading_marks"></div>
+	</div>
+	<div id="reading_flash" class="reading_flash"></div>
+</div>
