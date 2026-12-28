@@ -68,9 +68,11 @@ sub lorawan_devices {
 	my ( @out, %seen );
 	foreach my $d (@rows) {
 		next unless ref $d eq 'HASH' && $d->{'ip'} && !$seen{ $d->{'ip'} }++;
-		my $caps = $d->{'capabilities'} || $d->{'caps'} || '';
-		$caps = encode_json($caps) if ref $caps;
-		next unless (($d->{'purpose'} || '') eq 'teletype' || $caps =~ /lora/i);
+		# Positive evidence only: teletype/T-Deck purpose or a reported
+		# lora/lorawan/tdeck ability. device_has_capability normalizes the
+		# capabilities/caps/abilities fields (mDNS TXT, JSON, array/hash);
+		# the permissive unknown-device UI gate is not used for deck routing.
+		next unless &subs::device_has_capability($d, 'lora');
 		push @out, {
 			name => $d->{'name'} || $d->{'computer_name'} || $d->{'chip_id'} || $d->{'ip'},
 			ip => $d->{'ip'},

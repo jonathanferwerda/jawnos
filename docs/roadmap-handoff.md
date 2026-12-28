@@ -497,9 +497,26 @@ are kept) on the configured house cadence: the `devices` app setting `scan_caden
 15-second `'device mdns sync'` job (`perl/jobs.pl`) calls the tick after the mDNS sync, so an
 appliance that never advertises mDNS still appears without a manual Scan (`t/device-scan-cadence.t`).
 
+Capability read-model and positive deck routing landed 2026-12-27 (job 00000150):
+`subs::device_capability_tokens`, `device_capability_set`,
+`device_capabilities_advertised`, the strict `device_has_capability` and the
+permissive panel gate `device_supports_action`/`device_filter_actions` normalize
+the mDNS TXT `abilities`, `capabilities`/`caps` (comma list, JSON string, array or
+hash), `family:detail` tokens and `purpose`. A device that advertises no ability
+list is unknown and keeps every current action, so older rows are not emptied;
+only an explicitly-capable device has unsupported panel actions hidden. The
+LoRa/T-Deck deck matcher (`lorawan_devices`) routes through the strict helper.
+The Embedded operator-door GPIO panel stays person-wired by design: the firmware
+`JAWNOS_CAPS` string is a board default, not a pin/app allowlist, so configured
+relay/servo/IR/media components are not hidden by it.
+
 Still to do:
-- A device's abilities are shown but not yet acted on (the `App`/Embedded panels
-  do not yet read `capabilities` to offer only what a device can do).
+- Gate the Dev/App device-list house actions (camera/scan/print/IR remote) with
+  `device_supports_action` once that action menu's template/JS is mapped, and
+  decide the component<->capability mapping if Embedded pin-app gating is wanted;
+  the Embedded GPIO panel itself does not filter user-wired apps. Original note:
+  a device's abilities are shown but the `App`/Embedded panels do not yet offer
+  only what a device can do.
 
 ## Handheld / Controller — Odroid Go Ultra (deferred)
 

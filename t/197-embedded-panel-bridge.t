@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: lib/JawnOS/Domain/Device.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/Ble.pm lib/JawnOS/Manager/Part34.pm lib/JawnOS/Manager/Part35.pm lib/JawnOS/Controller/manager_embedded.pm templates/embedded/body.html.ep templates/embedded/style.html.ep templates/embedded/watch.html.ep public/js/manager/embedded.js public/js/manager/embedded/04_pills.js
 # covers:    The Embedded panel says which machine a device is paired to, and a
 #            scan's results can be pressed instead of retyped. A board's GPIO
@@ -39,6 +40,55 @@ like($resolver, qr/return \$ip;/, 'and with the address itself when nobody claim
 
 my $loader = $read->('lib/JawnOS/Domain/Loader.pm');
 like($loader, qr/JawnOS::Domain::Device' for qw\([^)]*\bmachine_name_for_ip\b/, 'the loader maps it');
+
+# --- device capability read-model + panel action filter (job 00000150) ---
+subs::preload($_) for qw(device_capability_tokens device_capability_set
+	device_capabilities_advertised device_has_capability device_supports_action
+	device_filter_actions);
+{
+	# A device that reports no ability list (purpose-only / older row) is
+	# unknown: the panels keep every current action so nothing is emptied.
+	my $silent = { purpose => 'microcontroller' };
+	ok(!subs::device_capabilities_advertised($silent), 'purpose alone is not an advertised ability list');
+	is_deeply(subs::device_filter_actions($silent, [qw(camera print ir)]),
+		[qw(camera print ir)], 'an unknown device keeps all panel actions');
+	ok(subs::device_supports_action($silent, 'camera'), 'an unknown device is not hidden an action');
+
+	# Firmware mDNS TXT JAWNOS_CAPS comma list: lcd,led,relay,...,wifi.
+	my $board = { purpose => 'microcontroller', abilities => 'lcd,led,relay,servo,button,switch,pot,pins,wifi' };
+	ok(subs::device_capabilities_advertised($board), 'an abilities string is advertised');
+	ok(subs::device_has_capability($board, 'lcd'), 'the board reports lcd');
+	ok(!subs::device_has_capability($board, 'camera'), 'the board has no camera');
+	ok(!subs::device_supports_action($board, 'print'), 'unsupported print action is hidden for the board');
+	ok(subs::device_supports_action($board, 'lcd'), 'a reported lcd action is offered');
+	is_deeply(subs::device_filter_actions($board, [qw(lcd camera print wifi ir)]),
+		[qw(lcd wifi)], 'only reported actions survive the panel filter');
+
+	# Arrayref caps, ir:power family token, and action aliases.
+	my $cam = { capabilities => [qw(camera mic ir:power)] };
+	is_deeply(subs::device_filter_actions($cam, [qw(camera print ir mic gps)]),
+		[qw(camera ir mic)], 'array caps + ir family alias filter');
+	ok(subs::device_has_capability($cam, 'ir'), 'ir:power family satisfies the ir action');
+	ok(subs::device_has_capability({ abilities => 'infrared,remote' }, 'ir'),
+		'an infrared token satisfies the ir action alias');
+
+	# JSON string caps (the Part32 ad-hoc shape) and printer purpose fallback.
+	my $printer = { purpose => 'printer', caps => '["print","ipp"]' };
+	ok(subs::device_has_capability($printer, 'print'), 'JSON caps string is parsed');
+	ok(subs::device_has_capability({ purpose => 'printer' }, 'printer'), 'printer purpose is a positive class signal');
+	ok(!subs::device_capabilities_advertised({ purpose => 'printer' }), 'purpose-only printer stays unknown for the gate');
+
+	# Structured Stage/IPP hashref capabilities.
+	my $stage = { capabilities => { power => 1, ir => 1 } };
+	ok(subs::device_supports_action($stage, 'ir'), 'hashref Stage capabilities are read');
+
+	# LoRa/T-Deck positive routing (the Part32 lorawan_devices caller):
+	# teletype purpose or a lora/lorawan/tdeck ability, but not an unrelated board.
+	ok(subs::device_has_capability({ purpose => 'teletype' }, 'lora'), 'teletype purpose is a lora deck');
+	ok(subs::device_has_capability({ abilities => 'wifi,lorawan,gps' }, 'lora'), 'lorawan ability is a lora deck');
+	ok(subs::device_has_capability({ capabilities => ['tdeck'] }, 'lora'), 'tdeck capability is a lora deck');
+	ok(!subs::device_has_capability({ purpose => 'microcontroller', abilities => 'lcd,led,wifi' }, 'lora'), 'a non-lora board is not a lora deck');
+}
 
 # --- the panel is given the machine, by name ------------------------------
 my $part34 = $read->('lib/JawnOS/Manager/Part34.pm');

@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # Device: extracted from subroutines.pl (package subs). Loaded on
@@ -793,6 +794,136 @@ sub device_scan_cadence_minutes {
 	return 30 unless length $text;
 	return 0 if $text =~ /^(?:0|off|no|never|none)$/;
 	return $text =~ /^\d+$/ ? 0 + $text : 30;
+}
+
+# --- device advertised capabilities / abilities -------------------------
+# Firmware and mDNS TXT advertise what a board/app can do as a comma list
+# (JAWNOS_CAPS: lcd,led,relay,servo,button,switch,pot,pins,wifi,camera,...);
+# printer/Stage/IPP devices carry purpose or structured capabilities. The
+# Dev and Embedded panels read this to offer only the actions a device
+# reports. A device that advertises NO capability data is "unknown": panels
+# keep every current action for it (backward compatible, so an older
+# phone/computer row is not emptied); only a device that explicitly reports
+# an ability set has unsupported actions hidden.
+
+# Tokens that satisfy a panel action beyond the action's own name. Matching
+# is on the lowercased family before any ":"/"=" detail (ir:power -> ir).
+our %DEVICE_ACTION_CAP = (
+	camera  => [qw(camera cam image ocr qr qrcode)],
+	scan    => [qw(scan scanner camera mfp)],
+	print   => [qw(print printer ipp mfp)],
+	printer => [qw(printer print ipp mfp)],
+	ir      => [qw(ir infrared blaster remote)],
+	lora    => [qw(lora lorawan tdeck teletype)],
+	gps     => [qw(gps location)],
+	mic     => [qw(mic microphone audio voice)],
+	speaker => [qw(speaker audio sound buzzer)],
+	screen  => [qw(lcd display screen oled tft)],
+);
+
+# The normalized ability tokens (and their "family" before :/= detail) a
+# device row advertises across its capabilities/caps/abilities fields.
+sub device_capability_tokens {
+	my ($dev) = @_;
+	return () unless ref $dev eq 'HASH';
+	my @raw;
+	for my $key (qw(capabilities caps abilities)) {
+		my $v = $dev->{$key};
+		next unless defined $v;
+		if (ref $v eq 'ARRAY') { push @raw, grep { defined } @$v; }
+		elsif (ref $v eq 'HASH') { push @raw, grep { defined } keys %$v; }
+		elsif (!ref $v && length "$v") {
+			my $s = "$v";
+			if ($s =~ /^[\[\{]/s) {
+				my $j = eval { decode_json($s) };
+				if (ref $j eq 'ARRAY') { push @raw, @$j; }
+				elsif (ref $j eq 'HASH') { push @raw, keys %$j; }
+				else { push @raw, split /[,;\s]+/, $s; }
+			}
+			else { push @raw, split /[,;\s]+/, $s; }
+		}
+	}
+	my (%set, @ordered);
+	for my $tok (@raw) {
+		next unless defined $tok;
+		for my $piece (split /[,;\s]+/, lc "$tok") {
+			$piece =~ s/^\s+|\s+$//g;
+			next unless length $piece;
+			my ($fam) = $piece =~ /^([a-z0-9_]+)/;
+			$fam = $piece unless defined $fam && length $fam;
+			for my $t ($piece, $fam) {
+				next unless length $t;
+				unless ($set{$t}) { $set{$t} = 1; push @ordered, $t; }
+			}
+		}
+	}
+	return @ordered;
+}
+
+# Token set plus the device's self-reported purpose class (printer,
+# teletype, mobile, ...). Purpose satisfies positive matching but does not
+# by itself count as an advertised ability list for the unknown-device gate.
+sub device_capability_set {
+	my ($dev) = @_;
+	my %set;
+	$set{$_} = 1 for &device_capability_tokens($dev);
+	if (ref $dev eq 'HASH' && defined $dev->{'purpose'} && length $dev->{'purpose'}) {
+		my $p = lc "$dev->{'purpose'}";
+		$p =~ s/^\s+|\s+$//g;
+		$set{$p} = 1 if length $p && $p ne 'hmmm';
+	}
+	return \%set;
+}
+
+# True when the row carries an explicit abilities/capabilities list (mDNS
+# TXT, a caps field, or a structured Stage/IPP list). Purpose alone is not
+# an advertised ability list.
+sub device_capabilities_advertised {
+	my ($dev) = @_;
+	return 0 unless ref $dev eq 'HASH';
+	for my $key (qw(capabilities caps abilities)) {
+		my $v = $dev->{$key};
+		next unless defined $v;
+		if (ref $v eq 'ARRAY') { return 1 if scalar @$v; }
+		elsif (ref $v eq 'HASH') { return 1 if scalar keys %$v; }
+		elsif (!ref $v && length "$v") { return 1; }
+	}
+	return 0;
+}
+
+# Strict positive match: does this device report the action/feature (or an
+# alias), including its purpose class? Unlike device_supports_action this is
+# never permissive-true; callers that need positive evidence (LoRa deck
+# selection, printer routing) use it.
+sub device_has_capability {
+	my ($dev, $action) = @_;
+	return 0 unless defined $action && length $action;
+	my $set = &device_capability_set($dev);
+	my $a = lc "$action";
+	my @want = ($a, @{ $DEVICE_ACTION_CAP{$a} || [] });
+	for my $w (@want) {
+		$w = lc "$w";
+		next unless length $w;
+		return 1 if $set->{$w};
+		return 1 if grep { /^\Q$w\E(?:[:=]|$)/ } keys %$set;
+	}
+	return 0;
+}
+
+# Panel gate. Unknown devices (no advertised ability list) keep every
+# action so older rows are not emptied; an explicitly-capable device is
+# offered only the actions it reports.
+sub device_supports_action {
+	my ($dev, $action) = @_;
+	return 1 unless &device_capabilities_advertised($dev);
+	return &device_has_capability($dev, $action);
+}
+
+sub device_filter_actions {
+	my ($dev, $actions) = @_;
+	my @all = ref $actions eq 'ARRAY' ? @$actions : ();
+	return \@all unless &device_capabilities_advertised($dev);
+	return [ grep { &device_supports_action($dev, $_) } @all ];
 }
 
 sub device_scan_cadence_due {
