@@ -697,7 +697,10 @@ checkout and the master — the authority:
   else the claim start) and `claim_wall_s`. The landed ticket, `.shots/LANDED.json` and the
   `landed` event in `land.jsonl` carry it, so a finished task's wall time, survey minutes and
   model output tokens per second stay available as background after the claim and worktree
-  are gone. `land_enqueue.pl --json` includes `task` when one was built.
+  are gone. `land_enqueue.pl --json` includes `task` when one was built. The read-only
+  baseline tool `perl scripts/agent_timing_audit.pl [--days N] [--json]` reads those records,
+  `land.jsonl` and `ai_spend.ms` (plus code-index chunks for path sizes) and prints per-path-class,
+  size and model-speed distributions; it writes nothing.
 - **One suite per wave.** It rebases the wave's branches onto a growing tip in a scratch worktree,
   drops each branch's `VERSION` hunk, bumps once per branch, regenerates the generated indexes at the
   tip, runs the tests that claim the wave's changed files once on the integrated tree, and pushes

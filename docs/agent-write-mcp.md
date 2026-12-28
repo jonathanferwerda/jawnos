@@ -532,7 +532,9 @@ and the `landed` event in `land.jsonl` all carry it, so the timing survives the 
 release. A caller with no model statistics (the Zed main thread's own model calls happen
 in the client) leaves `speed` absent. The house's own model calls record their wall
 milliseconds in `ai_spend.ms` beside the provider and model, so output tokens per second
-is also readable per provider and model from the spend ledger.
+is also readable per provider and model from the spend ledger. The read-only baseline over
+both is `perl scripts/agent_timing_audit.pl [--days N] [--json]` (per-path-class, size and
+model-speed distributions; never writes).
 
 A read the scope already answered twice is refused too, whatever the budget:
 `refused: this is the same request this thread already answered N times (tool);
