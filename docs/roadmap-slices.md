@@ -347,6 +347,19 @@ executed. "Break further" is the same button on any child node.
   normalized to the board's 8-digit id before it relays; the IDE's Send to
   Agent, Prompt to Agent, vote and Remove work from the laptop with the dev box
   selected (`t/2214`).
+- Teams-board actions travel the same signed relay rail: when the local checkout
+  has no claim board, `_claims_team_forward` in
+  `lib/JawnOS/Controller/manager_intelligence.pm` posts the action with its form
+  fields, operation name (`team_create`, `peasant_register`, `team_assign`,
+  `team_return`, `team_move`, `team_leader`, `team_delete`, `team_close`,
+  `team_close_check`, `team_assign_job`, `team_assignment`, `teams_list`,
+  `team_queue`, `team_play`, `team_stop`, `team_prompt`, `claim_report`,
+  `feedback_job`, `feedback_status`) and `no_relay` to the coding host's
+  `POST /manager/agent/host/claims`; action `41221` dispatches to the matching
+  controller action through `Manager->can`, so Add team, Add worker, drag/move,
+  leader, delete/close, assign, Play/Stop, prompt, report and feedback land on
+  the machine that owns the board instead of writing a local team the relayed
+  board never shows (`t/2253`).
 
 ### Phase 6 — Scheduling (landed)
 

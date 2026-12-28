@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package Manager;
 
 # manager_agent_host: the peer half of the coding-agent host rail. A local
@@ -401,8 +402,12 @@ sub action_41213 {
 # The host owns the claim job files (a laptop's claim board is relayed from
 # here). A job-scoped claim action relayed here runs against this checkout's
 # board: the job read, prompt build, ready slices, slice thread start and link.
-# no_relay keeps a peer action from bouncing back; store_host records this
-# machine's signatorial on the thread for the gateway that asked.
+# A Teams-board action (team create, worker add/remove, move, leader, delete,
+# close, assign, play, stop, prompt, queue, report, feedback) is dispatched to
+# its own controller action on this checkout, so the laptop's board and its
+# writes always land on the machine that owns the board. no_relay keeps a peer
+# action from bouncing back; store_host records this machine's signatorial on
+# the thread for the gateway that asked.
 sub action_41221 {
 	my $c = shift;
 	my $signatorial = $c->param('signatorial');
@@ -507,6 +512,38 @@ sub action_41221 {
 		my $ans = eval { &subs::intelligence_claim_ready_start($id, $slices, %opts) } || { ok => 0, error => 'The ready slices could not be started.' };
 		$c->render(json => $ans);
 		return;
+	}
+	# Team and board writes are the same controller actions the browser calls;
+	# they read their form parameters from this request, so the relayed client
+	# gets the action's own JSON answer and status back.
+	my %team_ops = (
+		team_assign       => 'action_92024',
+		team_return       => 'action_92025',
+		team_move         => 'action_92026',
+		team_leader       => 'action_92027',
+		team_create       => 'action_92029',
+		peasant_register  => 'action_92030',
+		team_delete       => 'action_92032',
+		peasant_remove    => 'action_92033',
+		team_close        => 'action_92034',
+		team_assign_job   => 'action_92035',
+		team_assignment   => 'action_92036',
+		teams_list        => 'action_92037',
+		team_queue        => 'action_92038',
+		team_play         => 'action_92039',
+		team_stop         => 'action_92040',
+		claim_report      => 'action_92041',
+		feedback_job      => 'action_92042',
+		feedback_status   => 'action_92043',
+		team_prompt       => 'action_92044',
+		team_close_check  => 'action_92045',
+	);
+	if (my $action = $team_ops{$op}) {
+		my $code = Manager->can($action);
+		if ($code) {
+			$code->($c);
+			return;
+		}
 	}
 	$c->render(json => { ok => 0, error => 'unknown claim operation' });
 }

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-28
 
+- v0.1.7670 - claims teams: relay Teams-board actions to the host that owns the board
 - v0.1.7669 - appointments: panels follow the time machine when closed
 - v0.1.7668 - timeline: show a stopped span covering the whole view
 - v0.1.7667 - power: record a screen-off phone WebUI as hidden presence (job 00000450)

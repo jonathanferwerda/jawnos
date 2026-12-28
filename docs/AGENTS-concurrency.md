@@ -189,7 +189,13 @@ worktree and paths the way `jawnos_write` names them:
   lifecycle live in `docs/agent-teams.md`. The merged Teams pill's drag/drop is served by
   `POST /manager/intelligence/claims/team/{assign,return,move,leader}` (actions 92024–92027,
   `lib/JawnOS/Controller/manager_intelligence.pm`) over the same pool/roster domain; a drop changes
-  the worker's team at once and a refusal leaves it unchanged. The peasantry idle pool, park/await
+  the worker's team at once and a refusal leaves it unchanged. A machine without the claim
+  files (a laptop whose board is relayed from its coding host) forwards every Teams-board
+  action — Add team, Add worker, move, leader, delete, close, assign, Play/Stop, prompt,
+  queue, teams list, report and feedback — with its form fields and `no_relay` to that
+  host's signed `POST /manager/agent/host/claims`, and the host dispatches the operation to
+  the same controller action, so the board and its writes live on the machine that owns
+  the board. The peasantry idle pool, park/await
   protocol, character-to-model resolver and end-to-end test live in `docs/agent-teams.md`. An idle
   Coding thread addressed by a team assign is woken by the utility watcher
   (`coding_team_wake_tick`), which queues a new observation run instead of interrupting a live turn.

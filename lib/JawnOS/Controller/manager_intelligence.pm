@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package Manager;
 
 # GET /manager/intelligence
@@ -532,6 +533,44 @@ sub _claims_team_trim {
 	return $v;
 }
 
+# A Teams-board action belongs on the machine that owns the claim board. A
+# laptop whose checkout has no claim files draws the board relayed from its
+# coding host, so a local write (Add team, Add worker, move, delete, Play,
+# report) would create files the relayed board never shows. When this checkout
+# does not own the board, forward the action with its form parameters to the
+# host's signed /manager/agent/host/claims route, which runs the same controller
+# action there with no_relay so it never bounces back. Returns 1 when the peer
+# answered and its JSON has been rendered.
+sub _claims_team_forward {
+	my ($c, $op) = @_;
+	return 0 if $c->param('no_relay');
+	my $host = eval { &subs::intelligence_claim_remote_host() } || '';
+	return 0 unless length $host;
+	my %form;
+	my @pairs = @{ $c->req->params->pairs || [] };
+	for (my $i = 0; $i + 1 < @pairs; $i += 2) {
+		my ($k, $v) = ($pairs[$i], $pairs[$i + 1]);
+		next unless defined $k && length $k;
+		next if $k eq 'op' || $k eq 'signatorial' || $k eq 'no_relay';
+		$form{$k} = defined $v ? "$v" : '';
+	}
+	$form{'op'} = $op;
+	$form{'no_relay'} = 1;
+	my $reply = eval { &subs::agent_host_forward($host, 'post', '/manager/agent/host/claims', \%form) };
+	my $ans;
+	if (ref $reply eq 'HASH' && exists $reply->{'ok'}) {
+		$ans = $reply;
+	}
+	elsif (ref $reply eq 'HASH' && length($reply->{'error'} // '')) {
+		$ans = { ok => 0, error => $reply->{'error'} };
+	}
+	else {
+		$ans = { ok => 0, error => 'the claim board host did not answer' };
+	}
+	$c->render(json => $ans, status => ($ans->{'ok'} ? 200 : 400));
+	return 1;
+}
+
 # POST /manager/intelligence/claims/team/assign
 #
 # Conscript a parked peasant into a team (peasantry -> team). The domain owns
@@ -539,6 +578,7 @@ sub _claims_team_trim {
 # forwards the drag/drop action and nudges open board pages to refresh.
 sub action_92024 {
 	my $c = shift;
+	return if _claims_team_forward($c, 'team_assign');
 	my $agent = _claims_team_trim($c->param('agent'));
 	my $team  = _claims_team_trim($c->param('team') // $c->param('id'));
 	my $common = _claims_team_common();
@@ -577,6 +617,7 @@ sub action_92024 {
 # Return a worker from its team to the peasantry pool (team -> peasantry).
 sub action_92025 {
 	my $c = shift;
+	return if _claims_team_forward($c, 'team_return');
 	my $agent = _claims_team_trim($c->param('agent'));
 	my $team  = _claims_team_trim($c->param('team') // $c->param('from_team'));
 	my $common = _claims_team_common();
@@ -608,6 +649,7 @@ sub action_92025 {
 # worker on its old team untouched.
 sub action_92026 {
 	my $c = shift;
+	return if _claims_team_forward($c, 'team_move');
 	my $agent = _claims_team_trim($c->param('agent'));
 	my $to    = _claims_team_trim($c->param('to') // $c->param('team') // $c->param('id'));
 	my $common = _claims_team_common();
@@ -648,6 +690,7 @@ sub action_92026 {
 # the role from any previous leader.
 sub action_92027 {
 	my $c = shift;
+	return if _claims_team_forward($c, 'team_leader');
 	my $team  = _claims_team_trim($c->param('team') // $c->param('id'));
 	my $agent = _claims_team_trim($c->param('agent'));
 	my $common = _claims_team_common();
@@ -670,6 +713,7 @@ sub action_92027 {
 # form and nudges open board pages.
 sub action_92029 {
 	my $c = shift;
+	return if _claims_team_forward($c, 'team_create');
 	my $common = _claims_team_common();
 	$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400)
 		unless length $common;
@@ -702,6 +746,7 @@ sub action_92029 {
 # returned record on its next refresh.
 sub action_92030 {
 	my $c = shift;
+	return if _claims_team_forward($c, 'peasant_register');
 	my $common = _claims_team_common();
 	$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400)
 		unless length $common;
@@ -733,6 +778,7 @@ sub action_92030 {
 # by the domain and stays where it is).
 sub action_92033 {
 	my $c = shift;
+	return if _claims_team_forward($c, 'peasant_remove');
 	my $common = _claims_team_common();
 	$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400)
 		unless length $common;
@@ -753,6 +799,7 @@ sub action_92033 {
 # deleting a lane cannot drop working agents.
 sub action_92032 {
 	my $c = shift;
+	return if _claims_team_forward($c, 'team_delete');
 	my $common = _claims_team_common();
 	$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400)
 		unless length $common;
@@ -1812,6 +1859,7 @@ sub action_92411 {
 # on the team and returns all member claims.
 sub action_92034 {
 	my $c = shift;
+	return if _claims_team_forward($c, 'team_close');
 	my $common = _claims_team_common();
 	$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400)
 		unless length $common;
@@ -1855,6 +1903,7 @@ sub action_92034 {
 # board asks this before showing its confirm dialog and its stop-all checkbox.
 sub action_92045 {
 	my $c = shift;
+	return if _claims_team_forward($c, 'team_close_check');
 	my $common = _claims_team_common();
 	$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400)
 		unless length $common;
@@ -1876,6 +1925,7 @@ sub action_92045 {
 # carries the correlation id and state the member's Ack/Result will use.
 sub action_92035 {
 	my $c = shift;
+	return if _claims_team_forward($c, 'team_assign_job');
 	my $common = _claims_team_common();
 	$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400)
 		unless length $common;
@@ -1908,6 +1958,7 @@ sub action_92035 {
 # Ack or Result an assignment from the Teams board for its correlation id.
 sub action_92036 {
 	my $c = shift;
+	return if _claims_team_forward($c, 'team_assignment');
 	my $common = _claims_team_common();
 	$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400)
 		unless length $common;
@@ -1939,6 +1990,7 @@ sub action_92036 {
 # it loads the same roster list the Teams pill draws.
 sub action_92037 {
 	my $c = shift;
+	return if _claims_team_forward($c, 'teams_list');
 	my $ans = eval { &subs::intelligence_claim_team_list() }
 		|| { ok => 0, teams => [], error => 'the teams could not be read' };
 	$c->render(json => {
@@ -1955,6 +2007,7 @@ sub action_92037 {
 # can run through the list and start a coding thread for each pending job.
 sub action_92038 {
 	my $c = shift;
+	return if _claims_team_forward($c, 'team_queue');
 	my $team = _claims_team_trim($c->param('team') // $c->param('id'));
 	my $job  = _claims_team_trim($c->param('job') // $c->param('job_id'));
 	$c->render(json => { ok => 0, error => 'assign wants a team and a job id' }, status => 400)
@@ -1979,6 +2032,7 @@ sub action_92038 {
 # jobs this press starts at once. Reports started, skipped and failed.
 sub action_92039 {
 	my $c = shift;
+	return if _claims_team_forward($c, 'team_play');
 	my $team = _claims_team_trim($c->param('team') // $c->param('id'));
 	$c->render(json => { ok => 0, error => 'play wants a team id', started => [], skipped => [], failed => [] }, status => 400)
 		unless length $team;
@@ -2019,6 +2073,7 @@ sub action_92039 {
 # started are not cancelled).
 sub action_92040 {
 	my $c = shift;
+	return if _claims_team_forward($c, 'team_stop');
 	my $team = _claims_team_trim($c->param('team') // $c->param('id'));
 	$c->render(json => { ok => 0, error => 'stop wants a team id' }, status => 400)
 		unless length $team;
@@ -2040,6 +2095,7 @@ sub action_92040 {
 # agent on the team is told what the team is doing. Nudges open board pages.
 sub action_92044 {
 	my $c = shift;
+	return if _claims_team_forward($c, 'team_prompt');
 	my $common = _claims_team_common();
 	unless (length $common) {
 		$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400);
@@ -2073,6 +2129,7 @@ sub action_92044 {
 # the new job id so the pane can refresh and open it.
 sub action_92041 {
 	my $c = shift;
+	return if _claims_team_forward($c, 'claim_report');
 	my %p = map { $_ => ($c->param($_) // '') } qw(type title body priority team);
 	$p{'agent'} = _claims_team_trim($c->param('agent')) if defined $c->param('agent');
 	my $res = eval { &subs::intelligence_claim_job_report(%p) }
@@ -2104,6 +2161,7 @@ sub action_92041 {
 # open it.
 sub action_92042 {
 	my $c = shift;
+	return if _claims_team_forward($c, 'feedback_job');
 	my $fid = _claims_team_trim($c->param('feedback') // $c->param('id'));
 	$c->render(json => { ok => 0, error => 'make job wants a feedback id' }, status => 400)
 		unless length $fid;
@@ -2134,6 +2192,7 @@ sub action_92042 {
 # optional linked job id. The feedback store owns the file.
 sub action_92043 {
 	my $c = shift;
+	return if _claims_team_forward($c, 'feedback_status');
 	my $fid = _claims_team_trim($c->param('feedback') // $c->param('id'));
 	$c->render(json => { ok => 0, error => 'feedback status wants a feedback id' }, status => 400)
 		unless length $fid;
