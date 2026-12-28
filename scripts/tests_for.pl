@@ -229,15 +229,23 @@ sub header_hits_for {
 # path is cheap and exact; a large change set scans the test bodies once instead
 # of reading every body for every changed path. A repo without git falls back
 # to reading the bodies for the paths it is asked about.
+sub _body_word_ere {
+	my ($path) = @_;
+	return '(^|[^A-Za-z0-9_./-])' . quotemeta($path) . '([^A-Za-z0-9_./-]|$)';
+}
+
 sub _git_grep_body_tests {
 	my ($path) = @_;
 	return undef unless defined $path && length $path && $path !~ /[\x00-\x1f]/;
+	my @match = $path =~ m{/}
+		? ('-F', '-e', $path)
+		: ('-E', '-e', _body_word_ere($path));
 	my ($in, $out);
 	my $err = Symbol::gensym();
 	my $pid = eval {
 		IPC::Open3::open3($in, $out, $err,
 			'git', '-C', $root, 'grep', '--untracked', '--exclude-standard',
-			'-l', '-z', '-F', '-e', $path, '--', ':(glob)t/*.t')
+			'-l', '-z', @match, '--', ':(glob)t/*.t')
 	};
 	return undef unless $pid;
 	close $in;
@@ -268,8 +276,18 @@ sub _index_body_tests {
 	my ($path) = @_;
 	_load_bodies();
 	my @out;
+	# A top-level name without a '/' (the launcher script, a root file) is a
+	# word: a plain substring match found "jawn" inside "jawnos" and selected
+	# almost every test for a launcher change (job 492). Require a non-word
+	# character on each side of it; a path with a '/' keeps the exact substring.
+	my $word = $path =~ m{/} ? undef : qr/(?<![A-Za-z0-9_])\Q$path\E(?![A-Za-z0-9_])/;
 	for my $test (sort keys %body_fallback) {
-		push @out, $test if index($body_fallback{$test}, $path) >= 0;
+		if (defined $word) {
+			push @out, $test if $body_fallback{$test} =~ $word;
+		}
+		else {
+			push @out, $test if index($body_fallback{$test}, $path) >= 0;
+		}
 	}
 	return \@out;
 }
@@ -311,7 +329,9 @@ sub prime_body_hits {
 	my $fallback_re;
 	if (@fallback) {
 		my $alt = join('|', map { quotemeta } sort { length($b) <=> length($a) || $a cmp $b } @fallback);
-		$fallback_re = qr/($alt)/;
+		# Whole word only: a no-slash name like the launcher is a prefix of the
+		# project name too (see _index_body_tests).
+		$fallback_re = qr/(?<![A-Za-z0-9_])((?:$alt))(?![A-Za-z0-9_])/;
 	}
 	my $want_n = scalar keys %want;
 	my %hits;

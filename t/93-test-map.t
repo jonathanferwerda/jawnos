@@ -261,6 +261,23 @@ subtest 'a bulk change set keeps body claims' => sub {
 	unlike($out, qr/"full":1/, 'without forcing the full suite');
 };
 
+subtest 'a top-level name matches as a word, not inside a longer name' => sub {
+	# The launcher's file name is a prefix of the project name, and every test
+	# that spells the project contained it: a plain substring match selected
+	# 951 tests (effectively the full suite) for a launcher change, which could
+	# not fit the landing suite cap (job 492). Build the name at runtime so
+	# this body does not itself claim it.
+	my $name = join('', 'ja', 'wn');
+	my ($out, $rc) = run_tests_for('--files', $name, '--json');
+	is($rc, 0, 'the picker runs for the name');
+	like($out, qr/"tests":\[[^\]]*"t\/54-jawn-launcher\.t"/, 'the launcher test is selected');
+	unlike($out, qr/"effectively_full":1/, 'and the selection is not effectively the full suite');
+	unlike($out, qr/"t\/02-formatters\.t"/, 'a test that only spells the project name is not selected');
+	my ($list) = $out =~ /"tests":\[([^\]]*)/;
+	my $count = () = ($list // '') =~ /"t\//g;
+	cmp_ok($count, '<', 200, "the selection stays narrow ($count test(s))");
+};
+
 subtest 'nightly tests are left to the nightly gate' => sub {
 	my ($out, $rc) = run_tests_for('--files', 't/332-engine-build-real-crate.t', '--json');
 	is($rc, 0, 'the picker exits cleanly');
