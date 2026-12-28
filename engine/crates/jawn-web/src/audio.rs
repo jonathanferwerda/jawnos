@@ -2986,12 +2986,12 @@ fn has_upstream(state: &AudioContextState, node: u32, wanted: u32) -> bool {
 /// real `AudioContext` shim over `jawnosWebAudio` shares the stereo/sink seam.
 pub const JAWNOS_WEB_AUDIO_SHIM_JS: &str = r#"
 (function () {
-  function makeParam(nodeId, initial) {
-    return {
-      value: initial,
+  function makeParam(nodeId, initial, hostSetter) {
+    var current = Number(initial);
+    var param = {
       setValueAtTime: function (value, time) {
-        __jawn_audio_set_value_at_time(nodeId, Number(value), Number(time) || 0);
-        this.value = Number(value);
+        current = Number(value);
+        __jawn_audio_set_value_at_time(nodeId, current, Number(time) || 0);
       },
       linearRampToValueAtTime: function (value, time) {
         __jawn_audio_linear_ramp(nodeId, Number(value), Number(time) || 0);
@@ -3011,6 +3011,15 @@ pub const JAWNOS_WEB_AUDIO_SHIM_JS: &str = r#"
         return __jawn_audio_param_value_at(nodeId, Number(time) || 0);
       }
     };
+    Object.defineProperty(param, "value", {
+      get: function () { return current; },
+      set: function (value) {
+        var next = Number(value);
+        if (!hostSetter || hostSetter(next) !== false) { current = next; }
+      },
+      enumerable: true
+    });
+    return param;
   }
   function makeNode(id, type) {
     return {
@@ -3035,12 +3044,16 @@ pub const JAWNOS_WEB_AUDIO_SHIM_JS: &str = r#"
         get currentTime() { return __jawn_audio_current_time(); },
         createGain: function () {
           var node = makeNode(__jawn_audio_create_gain(), "gain");
-          node.gain = makeParam(node.id, 1);
+          node.gain = makeParam(node.id, 1, function (value) {
+            return __jawn_audio_set_gain(node.id, value);
+          });
           return node;
         },
         createOscillator: function () {
           var node = makeNode(__jawn_audio_create_oscillator(), "oscillator");
-          node.frequency = makeParam(node.id, 440);
+          node.frequency = makeParam(node.id, 440, function (value) {
+            return __jawn_audio_set_frequency(node.id, value);
+          });
           node.type = "sine";
           node.setType = function (name) {
             if (__jawn_audio_set_waveform(node.id, String(name))) { this.type = String(name); }
@@ -3056,67 +3069,54 @@ pub const JAWNOS_WEB_AUDIO_SHIM_JS: &str = r#"
               if (__jawn_audio_filter_type(node.id, String(name))) { kind = String(name); }
             }
           });
-          node.frequency = {
-            value: 350,
-            setValueAtTime: function (value) {
-              if (__jawn_audio_filter_frequency(node.id, Number(value))) {
-                this.value = Number(value);
-              }
-            }
-          };
-          node.Q = {
-            value: 1,
-            setValueAtTime: function (value) {
-              if (__jawn_audio_filter_q(node.id, Number(value))) {
-                this.value = Number(value);
-              }
-            }
-          };
+          node.frequency = makeParam(node.id, 350, function (value) {
+            return __jawn_audio_filter_frequency(node.id, value);
+          });
+          node.Q = makeParam(node.id, 1, function (value) {
+            return __jawn_audio_filter_q(node.id, value);
+          });
           return node;
         },
         createDelay: function (maxDelayTime) {
           var node = makeNode(
             __jawn_audio_create_delay(Number(maxDelayTime) || 1), "delay"
           );
-          node.delayTime = {
-            value: 0,
-            setValueAtTime: function (value) {
-              if (__jawn_audio_delay_time(node.id, Number(value))) {
-                this.value = Number(value);
-              }
-            }
-          };
+          node.delayTime = makeParam(node.id, 0, function (value) {
+            return __jawn_audio_delay_time(node.id, value);
+          });
           return node;
         },
         createStereoPanner: function () {
           var node = makeNode(__jawn_audio_create_stereo_panner(), "stereopanner");
-          node.pan = {
-            value: 0,
-            setValueAtTime: function (value) {
-              if (__jawn_audio_set_pan(node.id, Number(value))) {
-                this.value = Number(value);
-              }
-            },
-            linearRampToValueAtTime: function (value) {
-              if (__jawn_audio_set_pan(node.id, Number(value))) {
-                this.value = Number(value);
-              }
+          var pan = makeParam(node.id, 0, function (value) {
+            return __jawn_audio_set_pan(node.id, value);
+          });
+          pan.linearRampToValueAtTime = function (value) {
+            if (__jawn_audio_set_pan(node.id, Number(value))) {
+              this.value = Number(value);
             }
           };
+          node.pan = pan;
           return node;
         },
         createDynamicsCompressor: function () {
           var node = makeNode(__jawn_audio_create_compressor(), "dynamicscompressor");
           function param(name, host, initial) {
-            return {
-              value: initial,
-              setValueAtTime: function (value) {
-                if (host(node.id, Number(value))) { this.value = Number(value); }
-              },
-              linearRampToValueAtTime: function (value) {
-                if (host(node.id, Number(value))) { this.value = Number(value); }
-              }
+            var current = Number(initial);
+            var apply = function (value) {
+              var next = Number(value);
+              if (host(node.id, next)) { current = next; }
             };
+            var p = {
+              setValueAtTime: function (value) { apply(value); },
+              linearRampToValueAtTime: function (value) { apply(value); }
+            };
+            Object.defineProperty(p, "value", {
+              get: function () { return current; },
+              set: function (value) { apply(value); },
+              enumerable: true
+            });
+            return p;
           }
           node.threshold = param("threshold", __jawn_audio_compressor_threshold, -24);
           node.knee = param("knee", __jawn_audio_compressor_knee, 30);

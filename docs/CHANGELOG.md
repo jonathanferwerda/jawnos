@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-28
 
+- v0.1.7634 - engine: jawn-web WebAudio shim param.value assignment reaches the host graph
 - v0.1.7633 - engine: jawn-web host attaches the audio sink before page scripts run
 - v0.1.7632 - engine: jawn-web host run_page installs media/WebAudio and the remaining browser host functions
 - v0.1.7631 - engine: jawnjs GC reclaims unreachable closures, bound functions and promises (job 00000513 fix 5)

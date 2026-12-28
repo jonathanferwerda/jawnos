@@ -6940,6 +6940,20 @@ laptop against the live Manager. Details: `docs/engine-a-compatibility.md` §59.
   point `JAWN_AUDIO_SINK` at a player the engine or PipeWire exposes when the engine manages
   the device.
 
+### jawn-web WebAudio shim: plain `param.value = x` reaches the host graph landed 2026-12-27 (job 00000531)
+
+- **Live table finding:** an oscillator page that wrote `gain.gain.value = 0.25` rendered at
+  full scale (peak 1.0): the shim's `makeParam` exposed `value` as a plain data property, so
+  only `setValueAtTime`-style calls reached the host. Real page code sets `.value` directly.
+- **Fix:** `makeParam(nodeId, initial, hostSetter)` defines `value` as an accessor that calls
+  the node's host setter (`__jawn_audio_set_gain`, `__jawn_audio_set_frequency`,
+  `__jawn_audio_filter_frequency`, `__jawn_audio_filter_q`, `__jawn_audio_delay_time`,
+  `__jawn_audio_set_pan`); the dynamics-compressor `param` helper gets the same accessor.
+  `setValueAtTime` keeps the automation host call and the local value.
+- **Tests:** `engine/crates/jawn-web/tests/a47_audio_param.rs`
+  (`audio_context_shim_renders_with_plain_value_assignments`,
+  `audio_node_param_values_round_trip_through_the_shim`) plus the crate lib tests (871).
+
 ### jawn-web host attaches the audio sink before page scripts run landed 2026-12-27 (job 00000530)
 
 - **Live table finding:** a page that calls `new AudioContext()` and starts an oscillator at
