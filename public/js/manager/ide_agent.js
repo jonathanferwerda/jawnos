@@ -2589,6 +2589,88 @@ function ideFieldSelector(el) {
 	} catch (e) { return ''; }
 }
 
+// Snapshot every unsaved entry control in #ide_claims before a poll swaps the
+// pane HTML. The board already preserves search boxes and team prompt
+// textareas (searchHad / promptDrafts); this covers the rest - Add team, Add
+// worker, team assign, play/concurrency and feedback forms - so a re-render
+// cannot blank a sibling field the user already filled (e.g. required leader).
+// ideFieldSelector (landed with the focused-field draft work) gives a stable
+// per-control locator that survives the swap.
+function ideTeamFormDraftsCapture(target, activeEl) {
+	var drafts = [];
+	try {
+		target.find('input, textarea, select').each(function () {
+			var el = this;
+			var tag = (el.tagName || '').toLowerCase();
+			if (tag !== 'input' && tag !== 'textarea' && tag !== 'select') { return; }
+			var $el = $(el);
+			var itype = ($el.attr('type') || '').toLowerCase();
+			if (itype === 'submit' || itype === 'button' || itype === 'reset' || itype === 'image') { return; }
+			if ($el.is('.claim_audit_search, .claim_filter_search')) { return; }
+			if ($el.is('.claim_team_prompt_form textarea[name="prompt"]')) { return; }
+			if (el.disabled) { return; }
+			var selector = ideFieldSelector(el);
+			if (!selector) { return; }
+			var isCheck = $el.is(':checkbox, :radio');
+			var draft = {
+				selector: selector,
+				isCheck: isCheck,
+				value: $el.val() == null ? '' : $el.val(),
+				checked: isCheck ? !!el.checked : false,
+				active: el === activeEl,
+				caret: null
+			};
+			if (draft.active && !isCheck && typeof el.selectionStart === 'number' && el.selectionStart !== null) {
+				draft.caret = { start: el.selectionStart, end: el.selectionEnd };
+			}
+			drafts.push(draft);
+		});
+	} catch (e) {}
+	return drafts;
+}
+
+// Re-apply captured drafts after the pane HTML is replaced. Values/checked
+// state go back onto the matching controls; the previously focused field gets
+// focus and its caret restored. Radio groups share one selector, so match the
+// specific input by value before setting checked.
+function ideTeamFormDraftsRestore(target, drafts) {
+	if (!drafts || !drafts.length) { return; }
+	var activeDraft = null;
+	for (var i = 0; i < drafts.length; i++) {
+		var d = drafts[i];
+		if (!d || !d.selector) { continue; }
+		var $found;
+		try { $found = target.find(d.selector); } catch (e) { continue; }
+		if (!$found || !$found.length) { continue; }
+		if (d.isCheck) {
+			var cel = null;
+			if ($found.length > 1) {
+				cel = $found.filter(function () { return String($(this).val()) === String(d.value); })[0];
+			} else {
+				cel = $found[0];
+			}
+			if (cel && cel.checked !== d.checked) { cel.checked = d.checked; }
+		} else {
+			var el0 = $found[0];
+			var dv = d.value == null ? '' : String(d.value);
+			if (String($(el0).val() == null ? '' : $(el0).val()) !== dv) { $(el0).val(d.value); }
+		}
+		if (d.active) { activeDraft = d; }
+	}
+	if (activeDraft) {
+		try {
+			var $active = target.find(activeDraft.selector);
+			var ael = $active && $active.length ? $active[0] : null;
+			if (ael) {
+				ael.focus();
+				if (activeDraft.caret && typeof ael.setSelectionRange === 'function') {
+					try { ael.setSelectionRange(activeDraft.caret.start, activeDraft.caret.end); } catch (e) {}
+				}
+			}
+		} catch (e) {}
+	}
+}
+
 function ideClaimsRefresh(win) {
 	if (ideClaimsBusy || document.hidden) { return; }
 	if (ideTeamDragging || ideTeamMoveBusy) { setTimeout(function () { ideClaimsRefresh(win); }, 500); return; }
@@ -2649,6 +2731,7 @@ function ideClaimsRefresh(win) {
 						? { start: el.selectionStart, end: el.selectionEnd } : null
 				};
 			})();
+			var formDrafts = ideTeamFormDraftsCapture(target, document.activeElement);
 			target.html(response.html);
 			idePanelFiltersApply(w);
 			for (var si = 0; si < searchHad.length; si++) {
@@ -2664,6 +2747,7 @@ function ideClaimsRefresh(win) {
 			target.attr('data-signature', sig);
 			ideClaimsPanelPaint(w);
 			ideTeamMarkDraggable(target);
+			ideTeamFormDraftsRestore(target, formDrafts);
 			if (activeDraft && activeDraft.selector) {
 				try {
 					var draftEl = target.find(activeDraft.selector)[0];

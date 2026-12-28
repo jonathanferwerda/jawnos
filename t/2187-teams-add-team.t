@@ -63,4 +63,15 @@ like($js, qr/\/manager\/intelligence\/claims\/team\/create/, 'the JS posts to th
 like($js, qr/claim_team_controls form/, 'the form submit is delegated');
 like($help, qr/Add team creates a team from a leader/, 'the IDE help topic describes Add team');
 
+# The 3s board poll re-renders #ide_claims. A focused-only draft restore loses
+# the other filled Add team fields (leader/team/root_job/task) when focus moves
+# between them, so the required leader is blank on submit, native validation
+# blocks it, and no team/create POST is sent. The board must snapshot and
+# restore EVERY draft control across the swap, not only document.activeElement.
+like($js, qr/function ideTeamFormDraftsCapture\b/, 'the board snapshots all draft form controls before a poll swap');
+like($js, qr/target\.find\('input, textarea, select'\)/, 'draft capture covers every input, textarea and select, not only the focused field');
+like($js, qr/ideTeamFormDraftsCapture\(target,\s*document\.activeElement\).*?target\.html\(response\.html\)/s, 'all drafts are captured before the pane HTML is replaced');
+like($js, qr/target\.html\(response\.html\).*?ideTeamFormDraftsRestore\(target,\s*formDrafts\)/s, 'the captured values, focus and caret are restored after the swap');
+like($js, qr/claim_team_prompt_form textarea\[name="prompt"\]/, 'generic draft preservation leaves team prompt textareas to their own draft path');
+
 done_testing();
