@@ -359,7 +359,7 @@ function websocketStart(appt,address) {
 	}
 	var devices = {};
 	var uA = navigator.userAgent;
-	var browser_tab_id = bti || sessionStorage.getItem('browser_tab_id') ? sessionStorage.getItem('browser_tab_id') : '';
+	var browser_tab_id = sessionStorage.getItem('browser_tab_id') || bti || '';
 	var browser_tab = localStorage.getItem('browser_tab') ? localStorage.getItem('browser_tab') : '';
 	if (wsMultiplex && !address && !remote_page) {
 		websocketMuxStart(wappts, timestamp, browser_tab_id, browser_tab, uA);

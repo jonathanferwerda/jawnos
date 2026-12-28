@@ -284,7 +284,10 @@ def proxy_ws_url(local_origin, absolute_url):
     return ws_origin + WS_TUNNEL_PREFIX + token
 
 
-_WS_URL_RE = re.compile(r"(var\s+ws_url\s*=\s*')([^']*)(')")
+# Every page websocket URL variable: ws_url (the Manager socket), mail_ws_url
+# (/mail/ws) and paperboy_url (/observer/ws). The swap still only rewrites a
+# ws:// or wss:// value, so any other *_url global is left alone.
+_WS_URL_RE = re.compile(r"(var\s+[A-Za-z_$][\w$]*_url\s*=\s*')([^']*)(')")
 
 
 def rewrite_ws_url(html, local_origin):

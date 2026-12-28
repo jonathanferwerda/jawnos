@@ -113,6 +113,17 @@ class ShellAdapterTests(unittest.TestCase):
         self.assertEqual(shell.rewrite_ws_url(relative, "http://127.0.0.1:9999"),
                          relative)
         self.assertEqual(shell.rewrite_ws_url(html, ""), html)
+        mail = ("<script>var mail_ws_url = 'wss://host:45545/mail/ws';"
+                "</script>")
+        mail_out = shell.rewrite_ws_url(mail, "http://127.0.0.1:9999")
+        self.assertIn("var mail_ws_url = 'ws://127.0.0.1:9999/__jawn_ws/", mail_out)
+        self.assertNotIn("wss://host:45545", mail_out)
+        boy = "<script>var paperboy_url = 'wss://host:45545/observer/ws';</script>"
+        boy_out = shell.rewrite_ws_url(boy, "http://127.0.0.1:9999")
+        self.assertIn("var paperboy_url = 'ws://127.0.0.1:9999/__jawn_ws/", boy_out)
+        self.assertNotIn("wss://host:45545", boy_out)
+        plain = "<script>var ad_url = 'https://host:45545/a';</script>"
+        self.assertEqual(shell.rewrite_ws_url(plain, "http://127.0.0.1:9999"), plain)
 
     def test_injected_page_rewrites_the_ws_socket(self):
         view = shell.Shell("/bin/true", "jawnjs", "https://host:3000/manager")

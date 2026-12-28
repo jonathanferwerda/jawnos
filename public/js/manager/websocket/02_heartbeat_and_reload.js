@@ -57,7 +57,7 @@ function stayingAliveOne(data) {
 	var closer = $('.close_appointment[app="' + data.app + '"]');
 	var neighbours = $('.neighbours[app="' + data.app + '"]');
 	neighbours.find('.neighbour').each((i,n) => { n.remove() });
-	data.neighbours = data.neighbours.sort((a, b) => a.browser_tab_id.localeCompare(b.browser_tab_id));
+	data.neighbours = (data.neighbours || []).sort((a, b) => a.browser_tab_id.localeCompare(b.browser_tab_id));
 	if (typeof jawnosControllerVisible == 'function' ? jawnosControllerVisible() : $('#controller').is(':visible')) {
 		$.each(data.neighbours, function(i,n) {
 
@@ -67,7 +67,7 @@ function stayingAliveOne(data) {
 
 				if (neighbour_check.length != 0 ) { 
 					// remove
-					$.each(neighbour, function(u,m) { $('.neighbour[browser_tab_id="' + n.browser_tab_id + '"').remove() }); 
+					$.each(neighbour, function(u,m) { $('.neighbour[browser_tab_id="' + n.browser_tab_id + '"]').remove() }); 
 				}
 				else {
 					var neighbour = neighbours.find('.neighbour[browser_tab_id="' + n['browser_tab_id'] + '"]');
@@ -78,7 +78,7 @@ function stayingAliveOne(data) {
 
 			}
 			else {
-				var windows = JSON.parse(n.windows) ? JSON.parse(n.windows) : {};
+				var windows = n.windows ? (JSON.parse(n.windows) || {}) : {};
 				var neighbour_windows = '';
 				$('#musicData').html('');
 				if (data['app'] == 'tab') {
@@ -106,7 +106,7 @@ function stayingAliveOne(data) {
 					// window is closed or locked), which is not JSON - treat it as absent,
 					// the same as a peer that never played anything.
 					if ( n.music_data ) {
-						var md = JSON.parse(n.music_data) ? JSON.parse(n.music_data) : {};
+						var md = n.music_data ? (JSON.parse(n.music_data) || {}) : {};
 						var height = 200;
 						var width = height * md.title.ratio;
 						var vidya = '';
@@ -138,7 +138,7 @@ function stayingAliveOne(data) {
 					}
 				}
 				else if (data['app'] == 'server') {
-					var jd = JSON.parse(n.jp_data) ? JSON.parse(n.jp_data) : {};
+					var jd = n.jp_data ? (JSON.parse(n.jp_data) || {}) : {};
 					$.each(jd, function(ji,jv) {
 						var height = 200;
 						var width = height * jd.ratio;
@@ -155,7 +155,7 @@ function stayingAliveOne(data) {
 
 				}
 				else if (data['app'] == 'mail') {
-					neihbbours.append('mail');
+					neighbours.append('mail');
 				}
 				else {
 					var everything = [];
@@ -350,7 +350,8 @@ function websocketStop(app) {
 				if (ws[i] != null) { ws[i].close(); }
 				ws[i] = null;
 				delete ws[i];
-				clearInterval(heartbeat[app]);
+				clearInterval(heartbeat[i]);
+				delete heartbeat[i];
 				//closer.trigger('click');
 			}
 		});

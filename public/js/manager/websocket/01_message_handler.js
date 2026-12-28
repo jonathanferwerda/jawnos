@@ -392,15 +392,24 @@ function wsMessageDispatch(raw) {
 		if (data['terminal_opened'] !== undefined && typeof terminalOpened === 'function') {
 			terminalOpened(data);
 		}
-		var seenWs = $.grep(seenWsMessages, function(t,i) { return i.uuid == data.uuid });
-		if (seenWs.length > 0) {
-			return;
+		// A frame with a uuid is delivered once: the ring remembers the last
+		// few so a re-pushed message cannot fire twice. The key carries the
+		// type and the whole frame, because an update or a seen mark reuses its
+		// notification's uuid. The connection's own replies (connect,
+		// stayingAlive) wear the connection uuid on every frame, so they are
+		// never deduplicated.
+		if (data.uuid && data['type'] != 'connect' && data['type'] != 'stayingAlive') {
+			var seen_key = (data['type'] || '') + '|' + data.uuid + '|' + raw;
+			var seenWs = $.grep(seenWsMessages, function(t) { return t.uuid == data.uuid && t.key == seen_key; });
+			if (seenWs.length > 0) {
+				return;
+			}
+			seenWsMessages.push({ uuid: data.uuid, key: seen_key });
+			if (seenWsMessages.length > 10) {
+				seenWsMessages.splice(0, seenWsMessages.length - 10);
+			}
 		}
-		seenWsMessages.shift({ uuid: data.uuid });
-		if (seenWsMessages.length > 10) {
-			seenWsMessages.splice(10);
-		}
-		else if (data['type'] == 'voice') {
+		if (data['type'] == 'voice') {
 			/* The companion is a feature, not shell: a generic event keeps
 			   this file from naming its symbols. */
 			try {
