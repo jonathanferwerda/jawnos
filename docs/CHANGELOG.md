@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-28
 
+- v0.1.7631 - engine: jawnjs GC reclaims unreachable closures, bound functions and promises (job 00000513 fix 5)
+- desktop: jawn-web view shows the locked page on 423 and SIGTERM reaches the compositor session tree
 - v0.1.7630 - Coding + MCP: sibling checkouts (jawnos-app, jawnos-website) end to end
 - v0.1.7628 - Trunk fix: map _audio_manage_devices (Audio.pm) in Loader.pm
 - v0.1.7627 - test map: exclude / . - at the word boundary for a no-slash path
@@ -12,6 +14,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- engine: jawn-web device audio output and page AudioContext (job 00000513 fix 4)
 - v0.1.7629 - Standby idle mode: wake an idle leader on any team message addressed to it
 - docs: how to re-measure the phone master after job 492 lands
 - tests: give t/2080's MCP response wait 180s for the 300-turn clamp spawn

@@ -2447,12 +2447,14 @@ fn drive_async_flow(
             rt.mark_handled(pid);
             let shared: Arc<Mutex<Option<SuspendCont>>> = Arc::new(Mutex::new(Some(cont)));
             let s1 = shared.clone();
-            let on_fulfilled = rt.native_closure("asyncAwaitFulfilled", move |rt, args, _this, _new| {
+            let await_captures = [Value::Obj(out)];
+            let await_slot: Arc<Mutex<Vec<ObjId>>> = Arc::new(Mutex::new(Vec::new()));
+            let on_fulfilled = rt.native_await_closure("asyncAwaitFulfilled", &await_captures, await_slot.clone(), move |rt, args, _this, _new| {
                 let value = args.first().cloned().unwrap_or(Value::Undefined);
                 resume_async_await(rt, out, &s1, Ok(value))
             });
             let s2 = shared.clone();
-            let on_rejected = rt.native_closure("asyncAwaitRejected", move |rt, args, _this, _new| {
+            let on_rejected = rt.native_await_closure("asyncAwaitRejected", &await_captures, await_slot.clone(), move |rt, args, _this, _new| {
                 let reason = args.first().cloned().unwrap_or(Value::Undefined);
                 resume_async_await(rt, out, &s2, Err(Signal::Throw(reason)))
             });
@@ -2513,13 +2515,14 @@ pub(super) fn make_generator_object(
         done: false,
         is_async: user.is_async,
     }));
-    let next_fn = rt.native_closure("next", move |rt, args, _this, _new| {
+    let generator_captures = [Value::Obj(id)];
+    let next_fn = rt.native_closure_capturing("next", &generator_captures, move |rt, args, _this, _new| {
         call_generator_method(rt, id, "next", args)
     });
-    let return_fn = rt.native_closure("return", move |rt, args, _this, _new| {
+    let return_fn = rt.native_closure_capturing("return", &generator_captures, move |rt, args, _this, _new| {
         call_generator_method(rt, id, "return", args)
     });
-    let throw_fn = rt.native_closure("throw", move |rt, args, _this, _new| {
+    let throw_fn = rt.native_closure_capturing("throw", &generator_captures, move |rt, args, _this, _new| {
         call_generator_method(rt, id, "throw", args)
     });
     rt.set_prop(id, "next", next_fn);
@@ -2527,12 +2530,12 @@ pub(super) fn make_generator_object(
     rt.set_prop(id, "throw", throw_fn);
     let self_ref = id;
     if user.is_async {
-        let hook = rt.native_closure("asyncIterator", move |_rt, _args, _this, _new| {
+        let hook = rt.native_closure_capturing("iterator", &[Value::Obj(self_ref)], move |_rt, _args, _this, _new| {
             Ok(Value::Obj(self_ref))
         });
         rt.set_prop(id, "Symbol(asyncIterator)", hook);
     } else {
-        let hook = rt.native_closure("iterator", move |_rt, _args, _this, _new| {
+        let hook = rt.native_closure_capturing("iterator", &[Value::Obj(self_ref)], move |_rt, _args, _this, _new| {
             Ok(Value::Obj(self_ref))
         });
         rt.set_prop(id, "Symbol(iterator)", hook);
@@ -2798,16 +2801,22 @@ fn drive_async_generator_flow(
             rt.mark_handled(pid);
             let shared: Arc<Mutex<Option<SuspendCont>>> = Arc::new(Mutex::new(Some(cont)));
             let s1 = shared.clone();
-            let on_fulfilled = rt.native_closure(
+            let await_captures = [Value::Obj(out), Value::Obj(id)];
+            let await_slot: Arc<Mutex<Vec<ObjId>>> = Arc::new(Mutex::new(Vec::new()));
+            let on_fulfilled = rt.native_await_closure(
                 "asyncGeneratorAwaitFulfilled",
+                &await_captures,
+                await_slot.clone(),
                 move |rt, args, _this, _new| {
                     let value = args.first().cloned().unwrap_or(Value::Undefined);
                     resume_async_generator(rt, id, out, &s1, Ok(value))
                 },
             );
             let s2 = shared.clone();
-            let on_rejected = rt.native_closure(
+            let on_rejected = rt.native_await_closure(
                 "asyncGeneratorAwaitRejected",
+                &await_captures,
+                await_slot.clone(),
                 move |rt, args, _this, _new| {
                     let reason = args.first().cloned().unwrap_or(Value::Undefined);
                     resume_async_generator(rt, id, out, &s2, Err(Signal::Throw(reason)))
@@ -2829,8 +2838,12 @@ fn drive_async_generator_flow(
                 let shared: Arc<Mutex<Option<SuspendCont>>> =
                     Arc::new(Mutex::new(Some(cont)));
                 let s1 = shared.clone();
-                let on_fulfilled = rt.native_closure(
+                let yield_captures = [Value::Obj(out), Value::Obj(id)];
+                let yield_slot: Arc<Mutex<Vec<ObjId>>> = Arc::new(Mutex::new(Vec::new()));
+                let on_fulfilled = rt.native_await_closure(
                     "asyncGeneratorYieldFulfilled",
+                    &yield_captures,
+                    yield_slot.clone(),
                     move |rt, args, _this, _new| {
                         let value = args.first().cloned().unwrap_or(Value::Undefined);
                         let cont = s1.lock().unwrap_or_else(|p| p.into_inner()).take();
@@ -2842,8 +2855,10 @@ fn drive_async_generator_flow(
                     },
                 );
                 let s2 = shared.clone();
-                let on_rejected = rt.native_closure(
+                let on_rejected = rt.native_await_closure(
                     "asyncGeneratorYieldRejected",
+                    &yield_captures,
+                    yield_slot.clone(),
                     move |rt, args, _this, _new| {
                         let reason = args.first().cloned().unwrap_or(Value::Undefined);
                         resume_async_generator(rt, id, out, &s2, Err(Signal::Throw(reason)))

@@ -4220,3 +4220,5 @@ open on job 00000418.
 
 
 
+
+- **jawnjs GC reclaims closures and promises landed 2026-12-27 (job 00000513 fix 5):** every `Function`/`Promise` was a conservative root, leaking closures, bound functions, handlers, promise executors and await suspensions on a long-lived page. Native closures now record their captured heap ids (`native_captures`) and only opaque ones stay roots (`native_root`); module namespaces, private brands and the call stack are traced; await reactions release their root when the continuation is consumed. Test: `engine/crates/jawnjs/tests/gc_reclaims_closures_and_promises.rs`; details in `docs/compositor-backed-engine.md`.

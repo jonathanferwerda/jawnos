@@ -6940,6 +6940,34 @@ laptop against the live Manager. Details: `docs/engine-a-compatibility.md` §59.
   point `JAWN_AUDIO_SINK` at a player the engine or PipeWire exposes when the engine manages
   the device.
 
+### jawnjs GC: user closures and promises are collectable landed 2026-12-27 (job 00000513 fix 5)
+
+- **Finding:** `collect_garbage` made every `Function` and every `Promise` a
+  conservative root, because a few native closures capture opaque `ObjId`s. Measured on the
+  runtime: 5 000 unreachable closures, 5 000 handler functions, 1 000 promises with an
+  executor, 1 000 `.then` chains, 500 bound functions and 500 await suspensions each leaked
+  every object they created, none reclaimed. On the 22 h table Manager host the live set
+  therefore climbed past the 2 000 000-object first-party cap.
+- **Capture tracking:** `ObjectData` gains `native_captures: Vec<ObjId>` (heap ids a native
+  closure captured: resolve/reject handlers, `finally` handlers, bound target/this/args,
+  generator `next`/`return`/`throw`/iterator hooks, worker message handlers) and
+  `native_root: bool` (a closure holding opaque Rust state the collector cannot see:
+  promise combinator `AllState`, worker state, suspended continuations). `record_native_captures`,
+  `native_closure_capturing`, `native_closure_rooted`, `native_function_capturing` and
+  `native_await_closure` set them; the mark pass traces `native_captures` and roots only
+  `native_root` closures, generators and async function objects. Promise combinator handlers
+  stay conservative roots with their `resolve`/`reject` captured; await/yield reactions share
+  one slot and release both roots when either runs (their continuation is consumed).
+- **Other roots traced:** module namespaces and environments, private-brand fields and
+  accessors, and the call stack; freed rejected promises are pruned from
+  `rejected_promises`. The sweep clears the new fields.
+- **Tests:** `engine/crates/jawnjs/tests/gc_reclaims_closures_and_promises.rs`
+  (`unreachable_closures_handlers_and_timers_are_reclaimed`,
+  `unreachable_promises_chains_and_awaits_are_reclaimed`,
+  `reachable_closures_promises_and_bound_values_survive_collection`,
+  `generator_and_worker_api_still_survive_collection`) plus the full jawnjs (100 + suite)
+  and jawn-web (859 + integration) crate tests.
+
 ### jawn-web view lifecycle: locked house page and SIGTERM in the compositor session landed 2026-12-27 (job 00000526)
 
 - **Live table finding:** with the house padlock up, `/manager` answers HTTP 423 Locked with the

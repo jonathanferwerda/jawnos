@@ -884,7 +884,8 @@ fn install_worker_api(rt: &mut Runtime, shared: &Arc<SharedInner>) {
         });
         let post_state = state.clone();
         let post_weak = weak.clone();
-        let post_message = rt.native_closure("postMessage", move |rt, args, _this, _new| {
+        let post_captures = [state.handler.clone()];
+        let post_message = rt.native_closure_rooted("postMessage", &post_captures, move |rt, args, _this, _new| {
             if post_state.terminated.load(Ordering::SeqCst) {
                 return Ok(Value::Undefined);
             }
@@ -934,7 +935,7 @@ fn install_worker_api(rt: &mut Runtime, shared: &Arc<SharedInner>) {
             }
             let promise = Value::Obj(completion);
             let ok_worker = worker;
-            let on_ok = rt.native_closure("workerMessage", move |rt, args, _this, _new| {
+            let on_ok = rt.native_closure_capturing("workerMessage", &[Value::Obj(ok_worker)], move |rt, args, _this, _new| {
                 let value = args.first().cloned().unwrap_or(Value::Undefined);
                 let event = rt.alloc(ObjKind::Object);
                 rt.set_prop(event, "data", value);
@@ -950,7 +951,7 @@ fn install_worker_api(rt: &mut Runtime, shared: &Arc<SharedInner>) {
                 Ok(Value::Undefined)
             });
             let err_worker = worker;
-            let on_err = rt.native_closure("workerError", move |rt, args, _this, _new| {
+            let on_err = rt.native_closure_capturing("workerError", &[Value::Obj(err_worker)], move |rt, args, _this, _new| {
                 let value = args.first().cloned().unwrap_or(Value::Undefined);
                 let message = match &value {
                     Value::Obj(id) => match rt.get_prop(*id, "message") {
@@ -1029,7 +1030,7 @@ fn spawn_js_thread(
     let handle = rt.alloc(ObjKind::Object);
     rt.set_prop(handle, "id", Value::Num(control.id as f64));
     rt.set_prop(handle, "promise", Value::Obj(completion));
-    let join = rt.native_closure("join", move |_rt, _args, _this, _new| {
+    let join = rt.native_closure_capturing("join", &[Value::Obj(completion)], move |_rt, _args, _this, _new| {
         Ok(Value::Obj(completion))
     });
     rt.set_prop(handle, "join", join);

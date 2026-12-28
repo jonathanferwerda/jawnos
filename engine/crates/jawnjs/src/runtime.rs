@@ -235,6 +235,14 @@ pub struct ObjectData {
     pub private_props: BTreeMap<String, Value>,
     pub private_accessors: BTreeMap<String, Accessor>,
     pub private_brands: Vec<u64>,
+    /// Heap ids captured inside a native closure (resolve/reject handlers,
+    /// bound functions, generator methods, promise combinator handlers). The
+    /// collector traces these when it marks the closure, so a closure is an
+    /// ordinary object instead of being rooted forever (job 00000513 fix 5).
+    pub native_captures: Vec<ObjId>,
+    /// A native closure holding opaque Rust-side state the collector cannot
+    /// see; it stays a conservative root.
+    pub native_root: bool,
 }
 
 /// Internal control flow: JS throws, function returns, loop signals and fatal
@@ -940,8 +948,15 @@ impl Runtime {
         for (index, object) in self.heap.iter().enumerate() {
             let borrow = object.lock().unwrap_or_else(|p| p.into_inner());
             let is_generator = matches!(&borrow.kind, ObjKind::Generator(_));
-            let root = is_generator
-                || matches!(&borrow.kind, ObjKind::Function { .. } | ObjKind::Promise(_));
+            // User closures are ordinary objects now: their environment is
+            // traced when they are marked. An async function object stays a
+            // conservative root because a suspended await frame keeps its call
+            // environment only in the Rust continuation (job 00000513 fix 5).
+            let async_function = match &borrow.kind {
+                ObjKind::Function { f: Func::User(user), .. } => user.is_async,
+                _ => false,
+            };
+            let root = is_generator || async_function || borrow.native_root;
             drop(borrow);
             if is_generator {
                 has_generator = true;
@@ -967,6 +982,28 @@ impl Runtime {
                 objects.push(ObjId(id.0));
             }
         }
+        for record in self.modules.values() {
+            objects.push(record.namespace);
+            envs.push(record.env.clone());
+        }
+        for brand in self.private_brands.values() {
+            for value in brand.props.values() {
+                if let Value::Obj(id) = value {
+                    objects.push(*id);
+                }
+            }
+            for accessor in brand.accessors.values() {
+                if let Some(get) = accessor.get {
+                    objects.push(get);
+                }
+                if let Some(set) = accessor.set {
+                    objects.push(set);
+                }
+            }
+        }
+        for id in &self.call_stack {
+            objects.push(*id);
+        }
         loop {
             while let Some(id) = objects.pop() {
                 if id.0 >= len || marked[id.0] {
@@ -989,6 +1026,9 @@ impl Runtime {
                     if let Some(set) = accessor.set {
                         objects.push(set);
                     }
+                }
+                for captured in &object.native_captures {
+                    objects.push(*captured);
                 }
                 match &object.kind {
                     ObjKind::Array(elements) | ObjKind::Set(elements) => {
@@ -1083,9 +1123,18 @@ impl Runtime {
             object.accessors.clear();
             object.prototype = None;
             object.promise_handled = false;
+            object.native_captures.clear();
+            object.native_root = false;
             self.free_list.push(index);
             reclaimed += 1;
         }
+        self.rejected_promises.retain(|id| {
+            id.0 >= len
+                || !matches!(
+                    self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).kind,
+                    ObjKind::Free
+                )
+        });
         self.gc_collections += 1;
         self.gc_reclaimed += reclaimed;
         // A peak (a load-time closure storm) leaves the slot Vec grown well
@@ -1816,6 +1865,8 @@ impl Runtime {
                 private_props: BTreeMap::new(),
                 private_accessors: BTreeMap::new(),
                 private_brands: Vec::new(),
+                native_captures: Vec::new(),
+                native_root: false,
             }));
             id
         };
@@ -1830,6 +1881,8 @@ impl Runtime {
             private_props: BTreeMap::new(),
             private_accessors: BTreeMap::new(),
             private_brands: Vec::new(),
+            native_captures: Vec::new(),
+            native_root: false,
         };
         if link_to_function {
             self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).prototype = Some(self.function_proto);
@@ -1914,6 +1967,42 @@ impl Runtime {
             f: Func::Native(Arc::new(f)),
             name: name.map(|s| s.to_string()),
         })
+    }
+
+    fn native_function_capturing<F>(
+        &mut self,
+        name: Option<&str>,
+        captures: &[Value],
+        f: F,
+    ) -> ObjId
+    where
+        F: Fn(&mut Runtime, &[Value], Value, bool) -> Result<Value, Signal> + Send + Sync + 'static,
+    {
+        let id = self.native_function(name, f);
+        self.record_native_captures(id, captures, false);
+        id
+    }
+
+    /// Record the heap ids a native closure captured so the mark/sweep pass
+    /// traces them; `root` keeps an opaque closure (hidden Rust state) alive.
+    fn record_native_captures(&mut self, id: ObjId, captures: &[Value], root: bool) {
+        let ids: Vec<ObjId> = captures
+            .iter()
+            .filter_map(|value| match value {
+                Value::Obj(object) => Some(*object),
+                _ => None,
+            })
+            .collect();
+        if ids.is_empty() && !root {
+            return;
+        }
+        let mut object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
+        if !ids.is_empty() {
+            object.native_captures = ids;
+        }
+        if root {
+            object.native_root = true;
+        }
     }
 
     fn set_prop(&mut self, id: ObjId, key: &str, value: Value) {
@@ -5732,17 +5821,94 @@ impl Runtime {
         Value::Obj(id)
     }
 
+    fn native_closure_capturing<F>(&mut self, name: &str, captures: &[Value], f: F) -> Value
+    where
+        F: Fn(&mut Runtime, &[Value], Value, bool) -> Result<Value, Signal> + Send + Sync + 'static,
+    {
+        let id = self.alloc(ObjKind::Function {
+            f: Func::Native(Arc::new(f)),
+            name: Some(name.to_string()),
+        });
+        self.record_native_captures(id, captures, false);
+        Value::Obj(id)
+    }
+
+    /// A native closure holding opaque Rust-side state (a suspended
+    /// continuation, a worker state): kept as a conservative root, with any
+    /// named heap values it captured traced.
+    fn native_closure_rooted<F>(&mut self, name: &str, captures: &[Value], f: F) -> Value
+    where
+        F: Fn(&mut Runtime, &[Value], Value, bool) -> Result<Value, Signal> + Send + Sync + 'static,
+    {
+        let id = self.alloc(ObjKind::Function {
+            f: Func::Native(Arc::new(f)),
+            name: Some(name.to_string()),
+        });
+        self.record_native_captures(id, captures, true);
+        Value::Obj(id)
+    }
+
+    /// A promise-reaction closure over a suspended continuation: a conservative
+    /// root while the continuation is pending. The fulfilled and rejected halves
+    /// share one slot; whichever runs first releases both roots (the opaque
+    /// state is consumed) so completed awaits and generators are collected
+    /// (job 00000513 fix 5).
+    fn native_await_closure<F>(
+        &mut self,
+        name: &str,
+        captures: &[Value],
+        slot: Arc<Mutex<Vec<ObjId>>>,
+        f: F,
+    ) -> Value
+    where
+        F: Fn(&mut Runtime, &[Value], Value, bool) -> Result<Value, Signal> + Send + Sync + 'static,
+    {
+        let slot_in = slot.clone();
+        let id = self.alloc(ObjKind::Function {
+            f: Func::Native(Arc::new(
+                move |rt: &mut Runtime, args: &[Value], this: Value, is_new: bool| {
+                    let ids: Vec<ObjId> = {
+                        let mut guard = slot_in.lock().unwrap_or_else(|p| p.into_inner());
+                        std::mem::take(&mut *guard)
+                    };
+                    for my_id in ids {
+                        rt.release_native_root(my_id);
+                    }
+                    f(rt, args, this, is_new)
+                },
+            )),
+            name: Some(name.to_string()),
+        });
+        slot.lock().unwrap_or_else(|p| p.into_inner()).push(id);
+        self.record_native_captures(id, captures, true);
+        Value::Obj(id)
+    }
+
+    /// Clear the conservative-root flag on a native closure whose opaque state
+    /// was consumed (an await reaction that has run).
+    pub fn release_native_root(&mut self, id: ObjId) {
+        if id.0 >= self.heap.len() {
+            return;
+        }
+        let mut object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
+        object.native_root = false;
+    }
+
     fn concrete_resolve(&mut self, promise: ObjId, fulfilled: bool) -> Value {
         let name = if fulfilled { "resolve" } else { "reject" };
-        self.native_closure(name, move |rt, args, _this, _new| {
-            let value = args.first().cloned().unwrap_or(Value::Undefined);
-            if fulfilled {
-                rt.resolve_derived(promise, value);
-            } else {
-                rt.settle_promise(promise, false, value);
-            }
-            Ok(Value::Undefined)
-        })
+        self.native_closure_capturing(
+            name,
+            &[Value::Obj(promise)],
+            move |rt, args, _this, _new| {
+                let value = args.first().cloned().unwrap_or(Value::Undefined);
+                if fulfilled {
+                    rt.resolve_derived(promise, value);
+                } else {
+                    rt.settle_promise(promise, false, value);
+                }
+                Ok(Value::Undefined)
+            },
+        )
     }
 
     fn finally_handler(&mut self, handler: Value, fulfilled: bool) -> Value {
@@ -5751,7 +5917,8 @@ impl Runtime {
         } else {
             "finallyRejected"
         };
-        self.native_closure(name, move |rt, args, _this, _new| {
+        let captures = vec![handler.clone()];
+        self.native_closure_capturing(name, &captures, move |rt, args, _this, _new| {
             let value = args.first().cloned().unwrap_or(Value::Undefined);
             if rt.is_function(&handler) {
                 rt.call_value(handler.clone(), Value::Undefined, &[], false)?;
@@ -5770,7 +5937,8 @@ impl Runtime {
         index: usize,
         resolve: Value,
     ) -> Value {
-        self.native_closure("allFulfilled", move |rt, args, _this, _new| {
+        let captures = vec![resolve.clone()];
+        self.native_closure_rooted("allFulfilled", &captures, move |rt, args, _this, _new| {
             let value = args.first().cloned().unwrap_or(Value::Undefined);
             let finished = {
                 let mut current = state.lock().unwrap_or_else(|p| p.into_inner());
@@ -5806,7 +5974,8 @@ impl Runtime {
         fulfilled: bool,
         resolve: Value,
     ) -> Value {
-        self.native_closure("allSettled", move |rt, args, _this, _new| {
+        let captures = vec![resolve.clone()];
+        self.native_closure_rooted("allSettled", &captures, move |rt, args, _this, _new| {
             let value = args.first().cloned().unwrap_or(Value::Undefined);
             let entry = rt.alloc(ObjKind::Object);
             rt.set_prop(
@@ -7495,16 +7664,22 @@ fn function_bind_native(
     let bound_this = args.first().cloned().unwrap_or(Value::Undefined);
     let bound_args: Vec<Value> = args.iter().skip(1).cloned().collect();
     let target = this;
-    let bound = rt.native_function(Some("bound"), move |rt, call_args, _call_this, is_new| {
-        let mut combined = bound_args.clone();
-        combined.extend_from_slice(call_args);
-        let receiver = if is_new {
-            Value::Undefined
-        } else {
-            bound_this.clone()
-        };
-        rt.call_value(target.clone(), receiver, &combined, is_new)
-    });
+    let mut captures = vec![target.clone(), bound_this.clone()];
+    captures.extend(bound_args.iter().cloned());
+    let bound = rt.native_function_capturing(
+        Some("bound"),
+        &captures,
+        move |rt, call_args, _call_this, is_new| {
+            let mut combined = bound_args.clone();
+            combined.extend_from_slice(call_args);
+            let receiver = if is_new {
+                Value::Undefined
+            } else {
+                bound_this.clone()
+            };
+            rt.call_value(target.clone(), receiver, &combined, is_new)
+        },
+    );
     Ok(Value::Obj(bound))
 }
 
@@ -8272,7 +8447,8 @@ fn promise_all(
             let on_ok = rt.all_fulfill_handler(state.clone(), index, resolve_fn.clone());
             let state_err = state.clone();
             let reject = reject_fn.clone();
-            let on_err = rt.native_closure("allRejected", move |rt, args, _this, _new| {
+            let reject_captures = vec![reject.clone()];
+            let on_err = rt.native_closure_rooted("allRejected", &reject_captures, move |rt, args, _this, _new| {
                 let mut current = state_err.lock().unwrap_or_else(|p| p.into_inner());
                 if current.done {
                     return Ok(Value::Undefined);
