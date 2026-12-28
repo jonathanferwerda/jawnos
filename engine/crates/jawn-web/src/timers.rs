@@ -480,7 +480,7 @@ pub const TIMER_SHIM_JS: &str = r#"
   function schedule(handler, delay, repeat, args) {
     if (typeof handler !== 'function') return 0;
     var id = nextTimer++;
-    timerCallbacks[id] = { fn: handler, args: args };
+    timerCallbacks[id] = { fn: handler, args: args, repeat: repeat ? 1 : 0 };
     var delayMs = Number(delay);
     if (!isFinite(delayMs) || delayMs < 0) delayMs = 0;
     if (!__jawn_timer_set(id, delayMs, repeat ? 1 : 0)) {
@@ -507,8 +507,14 @@ pub const TIMER_SHIM_JS: &str = r#"
   globalThis.clearTimeout = clearTimer;
   globalThis.clearInterval = clearTimer;
   globalThis.__jawn_timer_due = function (id) {
-    var entry = timerCallbacks[Number(id)];
-    if (entry) entry.fn.apply(null, entry.args);
+    var key = Number(id);
+    var entry = timerCallbacks[key];
+    if (!entry) return;
+    // One-shot callbacks must not be retained after firing: the page creates
+    // hundreds of timeouts, and keeping each closure and its args live leaked
+    // the jawnjs heap (2M objects, GC thrash, ~85% CPU on the idle Manager).
+    if (!entry.repeat) { delete timerCallbacks[key]; }
+    entry.fn.apply(null, entry.args);
   };
 
   globalThis.requestAnimationFrame = function (handler) {
@@ -804,6 +810,8 @@ mod tests {
         queue.set_now(50);
         let mut runtime = RecordingRuntime::new();
         install_host_functions(&queue, &HouseClock::system(), &mut runtime).unwrap();
+        assert!(TIMER_SHIM_JS.contains("repeat: repeat ? 1 : 0"));
+        assert!(TIMER_SHIM_JS.contains("if (!entry.repeat) { delete timerCallbacks[key]; }"));
         assert!(runtime.evals[0].contains("globalThis.setTimeout"));
         assert!(runtime.evals[0].contains("globalThis.requestAnimationFrame"));
         assert!(runtime.evals[0].contains("globalThis.queueMicrotask"));

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-28
 
+- v0.1.7660 - engine: jawn-web timer shim drops fired one-shot callbacks
 - v0.1.7659 - engine: X11 IME decodes preedit UTF-8 and composition events carry data
 - v0.1.7658 - webui: cheap native pre-checks for the empty-desk timer ticks
 - v0.1.7657 - notifications: skip the SystemUI MediaOngoingActivity media-carrier tile

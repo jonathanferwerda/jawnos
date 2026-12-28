@@ -6749,6 +6749,12 @@ reset by a class change); full `cargo test -p jawn-web --lib` 862 passed.
   `jawnosLocalBiometricAuto`, `jawnosDurationTick`, `jawnosClockShow`) pre-check
   with native `document.querySelector`/`getElementsByClassName` before jQuery
   work (t/1613, t/1222, t/1210, t/167).
+- **Timer callback retention:** the JS timer shim's `__jawn_timer_due` deletes a
+  fired one-shot `setTimeout` entry from `timerCallbacks` (intervals keep
+  theirs), so the hundreds of timeout closures/args the Manager's timers create
+  are collectable instead of growing the jawnjs heap to the 2M-object budget
+  (the GC thrash and ~85% CPU late phase the timer diagnostic exposed). Test:
+  `timer_host_functions_install_shim_and_roundtrip`.
 
 ### A11.3 default flip made the default real landed 2026-12-27
 
