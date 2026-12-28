@@ -60,6 +60,12 @@ my ($team, $terr) = subs::agent_team_create($common, id => 'web1', leader => 'le
 ok(ref $team eq 'HASH' && !$terr, 'team web1 created') or diag($terr // '');
 subs::agent_team_add_member($common, 'web1', 'worker-lost', role => 'worker');
 subs::agent_team_add_member($common, 'web1', 'worker-live', role => 'worker');
+subs::agent_team_add_member($common, 'web1', 'worker-stale', role => 'worker');
+{
+	my $r0 = roster('web1');
+	$r0->{'members'}{'worker-stale'}{'last_seen'} = time() - 7200;
+	subs::agent_team_save($common, $r0);
+}
 
 my ($a1, $ae1) = subs::agent_team_send($common, 'web1', 'lead-s12', 'team:web1/worker-lost',
 	'lost slice', type => 'assign', priority => 'high');
@@ -92,6 +98,9 @@ ok(ref $first eq 'HASH' && $first->{'ok'}, 'first lifecycle sweep ok')
 is($first->{'throttled'}, 0, 'first sweep was not throttled');
 is($first->{'teams'}, 1, 'one expired team assignment reaped');
 is($first->{'peasants'}, 1, 'one expired idle peasant reaped');
+is($first->{'retired_count'}, 1, 'one stale roster member retired');
+my ($stale_row) = grep { ($_->{'agent'} // '') eq 'worker-stale' } @{ $first->{'retired'} || [] };
+ok($stale_row && ($stale_row->{'team'} // '') eq 'web1', 'the retired row names the stale member on web1');
 is(scalar(@{ $first->{'reaped'} || [] }), 2, 'both reaped rows are reported');
 my %kinds = map { ($_->{'kind'} // '') => 1 } @{ $first->{'reaped'} || [] };
 ok($kinds{'team'} && $kinds{'peasant'}, 'the reaped report names team and peasant');
@@ -101,6 +110,7 @@ is($r->{'assignments'}{$corr_lost}{'state'}, 'queued', 'expired assignment reque
 cmp_ok($r->{'assignments'}{$corr_lost}{'attempts'}, '>=', 2, 'requeue bumped attempts');
 ok(!$r->{'assignments'}{$corr_lost}{'lease_until'}, 'requeued assignment has no lease');
 is($r->{'members'}{'worker-lost'}{'status'}, 'lost', 'lost worker marked lost');
+ok(!$r->{'members'}{'worker-stale'}, 'stale member is off the roster after the sweep');
 my $live = $r->{'assignments'}{$corr_live};
 is($live->{'attempts'}, 1, 'live assignment was not requeued');
 ok(!$live->{'lease_until'} || $live->{'lease_until'} > $now, 'live assignment still leased');
@@ -140,7 +150,8 @@ ok(subs::agent_peasant_load($common, 'peasant-new'), 'the fresh peasant is still
 my $bad = subs::agent_peasant_lifecycle_tick($common,
 	now => $now + 200, state_path => $state,
 	reap_teams => sub { die "team boom\n" },
-	reap_peasants => sub { return ([], '') });
+	reap_peasants => sub { return ([], '') },
+	retire_stale => sub { return ([], '') });
 is($bad->{'ok'}, 0, 'a failing reaper marks the sweep not ok');
 like($bad->{'error'} // '', qr/team boom/, 'the reaper failure is reported');
 is($bad->{'peasants'}, 0, 'the other reaper still ran');

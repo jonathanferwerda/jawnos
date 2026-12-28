@@ -2446,7 +2446,7 @@ $(document).on('click', '#ide_claims .claim_team_close', async function (e) {
 	var el = $(this).closest('.claim_team');
 	var team = el.attr('data-team-id') || '';
 	if (!team) { return; }
-	if (!(await new Promise(function (resolve) { jawnosConfirm(ideAgentT('Close this team? Members are marked done and their claims released.'), function () { resolve(true); }, { on_cancel: function () { resolve(false); } }); }))) { return; }
+	if (!(await new Promise(function (resolve) { jawnosConfirm(ideAgentT('Close this team? The team is removed, its agents retired and their claims released.'), function () { resolve(true); }, { on_cancel: function () { resolve(false); } }); }))) { return; }
 	ideTeamAction('/manager/intelligence/claims/team/close', { team: team },
 		el.closest('#ide_claims'), ideAgentT('Closing…'), ideAgentT('Team closed'));
 });

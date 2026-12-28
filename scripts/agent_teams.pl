@@ -64,7 +64,7 @@ my %opt = (
 	notify => undef, wait => undef, timeout => undef, if_missing => 0, joins => undef,
 	character => undef, model => undef, 'model-reason' => undef, capabilities => undef,
 	note => undef, ttl => undef, 'reply-all' => 0, status => undef,
-	kind => undef, limit => undef, feedback => undef, job => undef, queue => 0,
+	kind => undef, limit => undef, feedback => undef, job => undef, queue => 0, stale => undef,
 );
 GetOptions(
 	'agent=s'          => \$opt{'agent'},
@@ -104,11 +104,12 @@ GetOptions(
 	'feedback=s'       => \$opt{'feedback'},
 	'job=s'            => \$opt{'job'},
 	'queue!'           => \$opt{'queue'},
+	'stale=i'          => \$opt{'stale'},
 ) or usage(2);
 
 usage(0) if $opt{'help'};
 
-my @KNOWN = qw(create join add remove leader status roster list send reply receive ack result close close-team wait heartbeat reap prune peasant feedback);
+my @KNOWN = qw(create join add remove leader status roster list send reply receive ack result close close-team wait heartbeat reap retire prune peasant feedback);
 unless (grep { $_ eq $cmd } @KNOWN) {
 	fail(2, "unknown command '$cmd' (want @KNOWN)");
 }
@@ -149,8 +150,9 @@ agent_teams.pl - durable leader/worker teams on the claim/job board
   result  --id T --from A --corr C --text "..." [--to leader] [--json]
   heartbeat --id T --agent A [--status S] [--correlation-id C] [--json]
   reap    [--id T] [--from A] [--json]   # requeue expired leases, notify leaders
+  retire  [--id T] [--stale SECS] [--json]   # retire roster members unseen for > 1h (or SECS)
   close   --id T --from A [--text "..."] [--json]   # graceful shutdown message
-  close-team --id T --from A [--text "..."] [--json]   # close team: members done, claims released
+  close-team --id T --from A [--text "..."] [--json]   # close team: remove team, retire members, release claims
   prune   [--messages-days N] [--teams-days N] [--feedback-days N] [--dry-run] [--json]   # team/mailbox/feedback TTL prune
   feedback [add] --from A [--id T] --text "..." [--kind suggestion|bug|praise|workflow] [--json]
   feedback list [--id T] [--from A] [--kind K] [--status open|addressed|dismissed] [--limit N] [--json]
@@ -350,9 +352,10 @@ elsif ($cmd eq 'status') {
 }
 elsif ($cmd eq 'roster') {
 	fail(2, '--id required') unless $id;
+	my ($retired) = subs::agent_team_retire_stale($common, id => $id);
 	my ($r, $err) = subs::agent_team_load($common, $id);
 	fail(1, $err) if $err;
-	emit({ team => $r }, "team $id leader=$r->{leader} members=" . join(',', sort keys %{ $r->{members} }));
+	emit({ team => $r, retired => ($retired || []) }, "team $id leader=$r->{leader} members=" . join(',', sort keys %{ $r->{members} }));
 }
 elsif ($cmd eq 'list') {
 	my $teams = subs::agent_team_list($common);
@@ -571,6 +574,14 @@ elsif ($cmd eq 'reap') {
 	my $n = scalar(@$reaped);
 	emit({ reaped => $reaped }, "reaped $n expired assignment(s)");
 }
+elsif ($cmd eq 'retire') {
+	my ($retired, $err) = subs::agent_team_retire_stale($common,
+		(defined $id && length $id ? (id => $id) : ()),
+		(defined $opt{'stale'} && $opt{'stale'} > 0 ? (max_age => int($opt{'stale'})) : ()));
+	fail(1, $err) if $err;
+	my $n = scalar(@{ $retired || [] });
+	emit({ retired => ($retired || []), count => $n }, "retired $n stale team member(s)");
+}
 elsif ($cmd eq 'close-team') {
 	fail(2, '--id and --from required') unless $id && $opt{'from'};
 	my ($res, $err) = subs::agent_team_close($common, $id,
@@ -579,9 +590,11 @@ elsif ($cmd eq 'close-team') {
 	fail(1, $err) if $err;
 	my %out = %$res; delete $out{'ok'};
 	emit(\%out, "team $id closed by " . ($res->{'closed_by'} // $opt{'from'})
-		. ": members=" . ($res->{'members_done'} // 0)
+		. ": removed=" . ($res->{'team_removed'} // 0)
+		. " retired=" . ($res->{'members_retired'} // 0)
 		. " assignments=" . ($res->{'assignments_closed'} // 0)
-		. " claims=" . scalar(@{ $res->{'claims_released'} || [] }));
+		. " claims=" . scalar(@{ $res->{'claims_released'} || [] })
+		. " peasants=" . scalar(@{ $res->{'peasants_released'} || [] }));
 }
 elsif ($cmd eq 'prune') {
 	my ($res, $err) = subs::agent_team_prune($common,

@@ -1806,8 +1806,9 @@ sub action_92411 {
 
 # POST /manager/intelligence/claims/team/close
 #
-# Close a team from the Teams board: send the advisory shutdown note, mark the
-# members done, terminate open assignments and release the members' claims.
+# Close a team from the Teams board: send the advisory shutdown note, retire and
+# remove every member, terminate open assignments, release the members' claims
+# and remove the team roster.
 sub action_92034 {
 	my $c = shift;
 	my $common = _claims_team_common();
@@ -1830,9 +1831,13 @@ sub action_92034 {
 	$c->render(json => {
 		ok => 1, team => $team,
 		closed_by => $res->{'closed_by'},
+		team_removed => $res->{'team_removed'},
 		members_done => $res->{'members_done'},
+		members_retired => $res->{'members_retired'},
+		retired => $res->{'retired'},
 		assignments_closed => $res->{'assignments_closed'},
 		claims_released => $res->{'claims_released'},
+		peasants_released => $res->{'peasants_released'},
 		roster => $res,
 	});
 }

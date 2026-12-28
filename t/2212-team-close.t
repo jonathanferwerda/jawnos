@@ -91,28 +91,37 @@ is($res->{'ok'}, 1, 'close answer is ok');
 is($res->{'team'}, 'web1', 'close answer names the team');
 is($res->{'closed_by'}, 'lead-close', 'close answer names the closer');
 is($res->{'members_done'}, 3, 'all three members marked done');
+is($res->{'team_removed'}, 1, 'the team roster file is removed');
+is($res->{'members_retired'}, 3, 'all three members retired');
+my @retired_who = sort map { $_->{'agent'} // '' } @{ $res->{'retired'} || [] };
+is_deeply(\@retired_who, [ 'lead-close', 'worker-close', 'worker-idle' ], 'retired names the members');
 is($res->{'assignments_closed'}, 1, 'the open assignment terminated');
 is(scalar(@{ $res->{'claims_released'} || [] }), 2, 'two member claims released');
 my @released_ids = sort map { $_->{'id'} // '' } @{ $res->{'claims_released'} || [] };
 is_deeply(\@released_ids, [ '00000091', '00000093' ], 'released exactly the member claims');
 
-my $r = roster_of('web1');
-for my $who (qw(lead-close worker-close worker-idle)) {
-	is($r->{'members'}{$who}{'status'}, 'done', "$who marked done");
-}
-my $closed = $r->{'assignments'}{$corr};
-is($closed->{'state'}, 'error', 'open assignment moved to a terminal state');
-ok(!$closed->{'lease_until'}, 'closed assignment has no lease');
-ok($closed->{'closed_at'}, 'closed assignment records closed_at');
+ok(!-f "$common/agent-claims/teams/web1.json", 'team web1 roster removed from the board');
+my ($gone, $gone_err) = subs::agent_team_load($common, 'web1');
+ok(!$gone && $gone_err =~ /no team/, 'closed team is gone from the store');
+my ($gone_close, $gone_close_err) = subs::agent_team_close($common, 'web1', from => 'lead-close');
+ok(!$gone_close && $gone_close_err && $gone_close_err =~ /no team/, 'closing a removed team is refused');
 
 ok(!-f $claim_w, 'worker claim released');
 ok(!-f $claim_l, 'leader claim released');
 ok(-f $claim_x, 'unrelated claim kept');
 
 # The shutdown note is advisory and reaches the other members at high priority.
-my ($in_w) = subs::agent_team_receive($common, 'web1', 'worker-idle');
-my @shut = grep { ($_->{'type'} // '') eq 'shutdown' } @{ $in_w || [] };
-is(scalar(@shut), 1, 'worker-idle received one shutdown note');
+my @shut;
+if (opendir(my $mdh, "$common/agent-claims/messages")) {
+	my @mnames = sort grep { /^\d+[.]json$/ } readdir($mdh);
+	closedir $mdh;
+	for my $name (@mnames) {
+		my $m = subs::agent_team_read_json("$common/agent-claims/messages/$name");
+		next unless ref $m eq 'HASH' && ($m->{'team_id'} // '') eq 'web1';
+		push @shut, $m if ($m->{'type'} // '') eq 'shutdown';
+	}
+}
+is(scalar(@shut), 1, 'one shutdown note written for web1');
 if (@shut) {
 	is($shut[0]->{'from'}, 'lead-close', 'shutdown note comes from the closer');
 	is_deeply([ sort @{ $shut[0]->{'to_agents'} || [] } ], [ 'worker-close', 'worker-idle' ], 'shutdown note reaches the other members');
@@ -123,8 +132,31 @@ if (@shut) {
 # Reap after close must not requeue a deliberately closed assignment.
 my ($reaped, $reap_err) = subs::agent_team_reap_expired($common, id => 'web1', agent => 'reaper');
 ok(!$reap_err, 'reap after close ok');
-is(scalar(@{ $reaped || [] }), 0, 'closed assignment is not reaped/requeued');
-is(roster_of('web1')->{'assignments'}{$corr}{'state'}, 'error', 'closed assignment stays terminal');
+is(scalar(@{ $reaped || [] }), 0, 'a removed team has nothing to reap');
+
+# ---- stale roster members retired after an hour -----------------------------
+is(subs::agent_team_stale_secs(), 3600, 'the roster staleness window is one hour');
+my ($st, $ste) = subs::agent_team_create($common, id => 'stale-team', leader => 'stale-lead');
+ok(ref $st eq 'HASH' && !$ste, 'stale-team created') or diag($ste // '');
+subs::agent_team_add_member($common, 'stale-team', 'stale-worker', role => 'worker');
+subs::agent_team_add_member($common, 'stale-team', 'fresh-worker', role => 'worker');
+{
+	my $roster = roster_of('stale-team');
+	my $old = time() - 7200;
+	$roster->{'members'}{'stale-lead'}{'last_seen'} = $old;
+	$roster->{'members'}{'stale-worker'}{'last_seen'} = $old;
+	$roster->{'members'}{'fresh-worker'}{'last_seen'} = time() - 60;
+	subs::agent_team_save($common, $roster);
+}
+my ($retired, $rerr) = subs::agent_team_retire_stale($common, now => time());
+ok(!$rerr && ref $retired eq 'ARRAY', 'stale retirement answers') or diag($rerr // '');
+my @stale_gone = sort map { $_->{'agent'} // '' } grep { ($_->{'team'} // '') eq 'stale-team' } @$retired;
+is_deeply(\@stale_gone, [ 'stale-lead', 'stale-worker' ], 'members unseen for over an hour are retired');
+my $sr = roster_of('stale-team');
+ok(!$sr->{'members'}{'stale-lead'} && !$sr->{'members'}{'stale-worker'}, 'stale members leave the roster');
+ok($sr->{'members'}{'fresh-worker'}, 'the freshly seen member stays');
+is($sr->{'leader'}, 'fresh-worker', 'leadership transfers to the remaining member');
+is($sr->{'members'}{'fresh-worker'}{'role'}, 'leader', 'the new leader has the leader role');
 
 # ---- refusal leaves state alone ---------------------------------------------
 my ($bad, $bad_err) = subs::agent_team_close($common, 'no-such-team', from => 'lead-close');
@@ -150,6 +182,9 @@ my $cli_claim = write_claim('00000094', 'w-cli', 'cli-slice');
 is($rc, 0, 'cli close-team rc=0') or diag('stderr=' . ($cerr // ''));
 ok($cd && $cd->{'ok'}, 'cli close-team ok');
 is($cd->{'members_done'}, 2, 'cli close marked both members done');
+is($cd->{'team_removed'}, 1, 'cli close removed the team');
+is($cd->{'members_retired'}, 2, 'cli close retired both members');
+ok(!-f "$common/agent-claims/teams/$cli_team.json", 'cli close removed the roster file');
 ok(!-f $cli_claim, 'cli close released the member claim');
 ($rc, $cd, $cerr) = run_cli('close-team', '--id', 'missing-team', '--from', 'x', '--json');
 cmp_ok($rc, '!=', 0, 'cli close-team refuses an unknown team');
@@ -158,6 +193,8 @@ cmp_ok($rc, '!=', 0, 'cli close-team refuses an unknown team');
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 like($loader, qr/JawnOS::Domain::AgentTeamsClose.*agent_team_close|agent_team_close.*JawnOS::Domain::AgentTeamsClose/s,
 	'Loader maps agent_team_close to AgentTeamsClose.pm');
+like($loader, qr/agent_team_retire_stale/, 'Loader maps agent_team_retire_stale');
+like($loader, qr/agent_team_stale_secs/, 'Loader maps agent_team_stale_secs');
 my $script = read_file("$root/scripts/agent_teams.pl");
 like($script, qr/close-team/, 'the CLI knows the close-team command');
 my $routes = read_file("$root/lib/JawnOS/Routes/manager_intelligence.pm");

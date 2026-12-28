@@ -362,6 +362,81 @@ sub agent_team_remove_member {
 	});
 }
 
+# A roster member seen longer ago than this is retired from its team. The
+# Teams board and the lifecycle sweep use one hour so a closed or crashed
+# agent thread stops showing as a running member.
+sub agent_team_stale_secs { return 3600; }
+
+# Retire roster members whose last_seen is older than max_age (default one
+# hour) from the team (and from one team when id is given). A retired member
+# is removed from the roster; when the leader is retired leadership transfers
+# to the longest-seen remaining member, or clears when none remain. Returns
+# (\@retired, '') where each row is { team, agent, role, last_seen }.
+sub agent_team_retire_stale {
+	my ($common, %o) = @_;
+	my $now = (defined $o{'now'} && !ref $o{'now'} && "$o{'now'}" =~ /^\d+$/)
+		? int($o{'now'}) : time();
+	my $max_age = (defined $o{'max_age'} && !ref $o{'max_age'} && "$o{'max_age'}" =~ /^\d+$/)
+		? int($o{'max_age'})
+		: (defined $o{'stale_secs'} && !ref $o{'stale_secs'} && "$o{'stale_secs'}" =~ /^\d+$/)
+			? int($o{'stale_secs'}) : agent_team_stale_secs();
+	return agent_team_with_lock($common, sub {
+		my $tdir = agent_team_teams_dir($common);
+		my @ids;
+		if (defined $o{'id'} && !ref $o{'id'} && length "$o{'id'}") {
+			my $one = "$o{'id'}";
+			return ([], "invalid team id $one") unless agent_team_valid_id($one);
+			@ids = ($one);
+		}
+		else {
+			opendir(my $dh, $tdir) or return ([], '');
+			@ids = sort map { /^([A-Za-z0-9_.-]+)[.]json$/ ? $1 : () } readdir($dh);
+			closedir $dh;
+		}
+		my @retired;
+		for my $tid (@ids) {
+			my $roster = agent_team_read_json("$tdir/$tid.json");
+			next unless ref $roster eq 'HASH' && ref $roster->{'members'} eq 'HASH';
+			my @gone;
+			for my $who (sort keys %{ $roster->{'members'} }) {
+				my $m = $roster->{'members'}{$who};
+				next unless ref $m eq 'HASH';
+				my $seen = $m->{'last_seen'};
+				next unless defined $seen && !ref $seen && "$seen" =~ /^\d+(?:[.]\d+)?$/;
+				next unless ($now - int($seen)) > $max_age;
+				push @gone, $who;
+			}
+			next unless @gone;
+			for my $who (@gone) {
+				my $m = $roster->{'members'}{$who};
+				push @retired, {
+					team => $tid,
+					agent => $who,
+					role => (ref $m eq 'HASH' ? ($m->{'role'} // 'worker') : 'worker'),
+					last_seen => (ref $m eq 'HASH' ? int($m->{'last_seen'} || 0) : 0),
+				};
+				delete $roster->{'members'}{$who};
+			}
+			my $lead = $roster->{'leader'} // '';
+			if (length $lead && !$roster->{'members'}{$lead}) {
+				my @rest = sort {
+					(int($roster->{'members'}{$b}{'last_seen'} || 0) <=> int($roster->{'members'}{$a}{'last_seen'} || 0))
+						|| ($a cmp $b)
+				} keys %{ $roster->{'members'} };
+				if (@rest) {
+					$roster->{'leader'} = $rest[0];
+					$roster->{'members'}{$rest[0]}{'role'} = 'leader';
+				}
+				else {
+					$roster->{'leader'} = '';
+				}
+			}
+			agent_team_save($common, $roster);
+		}
+		return (\@retired, '');
+	});
+}
+
 sub agent_team_set_leader {
 	my ($common, $id, $agent) = @_;
 	return agent_team_with_lock($common, sub {

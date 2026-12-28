@@ -828,7 +828,7 @@ sub agent_peasant_lifecycle_tick {
 	my $last = int($state->{'last'} || 0);
 	if ($last > 0 && $now >= $last && $now - $last < $interval) {
 		return { ok => 1, throttled => 1, last => $last, interval => $interval,
-			teams => 0, peasants => 0, reaped => [] };
+			teams => 0, peasants => 0, reaped => [], retired => [], retired_count => 0 };
 	}
 	my $who = (defined $o{'agent'} && !ref $o{'agent'} && length $o{'agent'}) ? "$o{'agent'}" : 'watch';
 	my $reap_teams = ref $o{'reap_teams'} eq 'CODE' ? $o{'reap_teams'} : sub {
@@ -836,6 +836,9 @@ sub agent_peasant_lifecycle_tick {
 	};
 	my $reap_peasants = ref $o{'reap_peasants'} eq 'CODE' ? $o{'reap_peasants'} : sub {
 		return &subs::agent_peasant_reap_expired($_[0], from => $_[1]);
+	};
+	my $retire_stale = ref $o{'retire_stale'} eq 'CODE' ? $o{'retire_stale'} : sub {
+		return &subs::agent_team_retire_stale($_[0], agent => $_[1], now => $now);
 	};
 	my ($team_reaped, $team_err, $peasant_reaped, $peasant_err) = ([], '', [], '');
 	($team_reaped, $team_err) = eval { $reap_teams->($common, $who) };
@@ -846,6 +849,11 @@ sub agent_peasant_lifecycle_tick {
 	if ($@ && !$peasant_err) { $peasant_err = "$@"; }
 	$peasant_err = '' unless defined $peasant_err;
 	$peasant_reaped = [] unless ref $peasant_reaped eq 'ARRAY';
+	my ($retired, $retire_err) = ([], '');
+	($retired, $retire_err) = eval { $retire_stale->($common, $who) };
+	if ($@ && !$retire_err) { $retire_err = "$@"; }
+	$retire_err = '' unless defined $retire_err;
+	$retired = [] unless ref $retired eq 'ARRAY';
 	my @reaped;
 	for my $t (@$team_reaped) {
 		next unless ref $t eq 'HASH';
@@ -881,12 +889,14 @@ sub agent_peasant_lifecycle_tick {
 	my %new_state = (
 		last => $now, agent => $who,
 		teams => scalar(@$team_reaped), peasants => scalar(@$peasant_reaped),
+		retired => scalar(@$retired),
 	);
 	$new_state{'prune_last'} = $prune_last if $prune_last > 0;
 	$state_write->(\%new_state);
 	my @errors;
 	push @errors, "team: $team_err" if length $team_err;
 	push @errors, "peasant: $peasant_err" if length $peasant_err;
+	push @errors, "retire: $retire_err" if length $retire_err;
 	push @errors, "prune: $prune_error" if defined $prune_error && length $prune_error;
 	return {
 		ok => (@errors ? 0 : 1),
@@ -896,6 +906,8 @@ sub agent_peasant_lifecycle_tick {
 		teams => scalar(@$team_reaped),
 		peasants => scalar(@$peasant_reaped),
 		reaped => \@reaped,
+		retired => $retired,
+		retired_count => scalar(@$retired),
 		(defined $pruned ? (pruned => $pruned) : ()),
 		(@errors ? (error => join('; ', @errors), errors => \@errors) : ()),
 	};

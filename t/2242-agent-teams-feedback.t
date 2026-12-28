@@ -192,8 +192,16 @@ ok($t3, 'team closenudge created');
 subs::agent_team_add_member($common, 'closenudge', 'worker-n', role => 'worker');
 my ($cres, $cerr) = subs::agent_team_close($common, 'closenudge', from => 'lead-n', text => 'done for the day');
 ok(ref $cres eq 'HASH' && !$cerr && $cres->{'ok'}, 'team close ok') or diag($cerr // '');
-my ($cmsgs) = subs::agent_team_receive($common, 'closenudge', 'worker-n');
-my ($shut) = grep { ($_->{'type'} // '') eq 'shutdown' } @{ $cmsgs || [] };
+my ($shut);
+if (opendir(my $mdh, "$common/agent-claims/messages")) {
+	my @mnames = sort grep { /^\d+[.]json$/ } readdir($mdh);
+	closedir $mdh;
+	for my $name (@mnames) {
+		my $m = subs::agent_team_read_json("$common/agent-claims/messages/$name");
+		next unless ref $m eq 'HASH' && ($m->{'team_id'} // '') eq 'closenudge';
+		$shut = $m if ($m->{'type'} // '') eq 'shutdown';
+	}
+}
 ok($shut, 'worker received the shutdown note');
 like($shut->{'text'}, qr/done for the day/, 'shutdown note keeps the closer text');
 like($shut->{'text'}, qr/feedback add --id closenudge/, 'shutdown note nudges team-system feedback');
