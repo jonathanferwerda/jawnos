@@ -175,7 +175,7 @@ Opened on a `webui_visibility` visible event over the tab WebSocket and closed
 on hidden, socket close or cull. The 60-second sample reads the presence cache
 into `webui_visible`, and the bucket builder splits `webui_on_hours` and the
 `discharge_webui_*`/`drop_webui_*` drain by it. Raw presence follows the raw
-7-day retention.
+7-day retention. On a mobile/bridge handset the Android WebView never fires `visibilitychange` when the screen goes off, so the tab WebSocket and presence cache can stay open and visible; `power_log_tick` reconciles that with the handset `screen_on` state and records `webui_visible=0` for a mobile sample whose screen is off, so the WebUI on/off drain and history do not count screen-off time as foreground WebUI use. The live WebView render/idle pause is the Android app's `WebView.onPause`/`onStop`; the jawn-web desktop host freezes hidden content views separately.
 
 ## Sampling
 

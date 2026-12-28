@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-28
 
+- v0.1.7667 - power: record a screen-off phone WebUI as hidden presence (job 00000450)
 - v0.1.7666 - jawn-web: honor pointer-events in hit testing
 - v0.1.7665 - claims: add a within duration filter to claim board list
 - v0.1.7664 - webui: native window queries in the desk background adjuster and cheap stamp

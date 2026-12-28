@@ -102,6 +102,41 @@ is($b->{'drop_webui_off'}, 1, 'the last one-percent drop is WebUI-off');
 ok(abs($b->{'discharge_webui_on'} - 2 / 60) < 0.0001, 'two minutes of discharging were WebUI-on');
 ok(abs($b->{'discharge_webui_off'} - 1 / 60) < 0.0001, 'one minute of discharging was WebUI-off');
 
+# --- a screen-off phone WebView keeps presence "visible" (Android never
+#     fires visibilitychange), but handset screen state is authoritative:
+#     screen_on=0 forces the recorded sample hidden (job 00000450) -----------
+$CACHE{'presence:SIG_TEST'} = 1;
+my $off_tick = subs::power_log_tick({
+	battery => { percentage => 60, status => 'Discharging', source => 'bridge' },
+	applied => { plan => 'balanced', source => 'battery', limit => 100, boost => 0 },
+	cpu => { governor => 'schedutil' },
+	device => 'SIG_TEST', device_name => 'test-phone', version => '0.1.9999',
+	now => $NOW + 240_000, force => 1,
+	phone_state => { screen_on => 0, battery_saver => 0, thermal_status => 0 },
+	usage => { cpu => 10, cpu_scope => 'system', mem => 40, cores => 4 },
+});
+ok($off_tick->{'inserted'}, 'a screen-off phone tick records a sample');
+my $row_off = $db->query('select screen_on, webui_visible, power_source, power_plan from power_sample where device = ? order by cast(at as integer) desc limit 1', 'SIG_TEST')->hashes->[0];
+is($row_off->{'screen_on'}, 0, 'the handset screen is recorded off');
+is($row_off->{'webui_visible'}, 0, 'a screen-off phone WebUI is hidden despite stale presence');
+is($row_off->{'power_source'}, 'battery', 'the bridge phone derives its own battery source');
+is($row_off->{'power_plan'}, undef, 'a mobile sample records no laptop power plan');
+
+$CACHE{'presence:SIG_TEST'} = 1;
+my $on_tick = subs::power_log_tick({
+	battery => { percentage => 59, status => 'Discharging', source => 'bridge' },
+	applied => { plan => 'balanced', source => 'battery', limit => 100, boost => 0 },
+	cpu => { governor => 'schedutil' },
+	device => 'SIG_TEST', device_name => 'test-phone', version => '0.1.9999',
+	now => $NOW + 300_000, force => 1,
+	phone_state => { screen_on => 1, battery_saver => 0, thermal_status => 0 },
+	usage => { cpu => 10, cpu_scope => 'system', mem => 40, cores => 4 },
+});
+ok($on_tick->{'inserted'}, 'a screen-on phone tick records a sample');
+my $row_on = $db->query('select screen_on, webui_visible from power_sample where device = ? order by cast(at as integer) desc limit 1', 'SIG_TEST')->hashes->[0];
+is($row_on->{'screen_on'}, 1, 'the handset screen is recorded on');
+is($row_on->{'webui_visible'}, 1, 'with the screen on, visible presence stands');
+
 # --- the socket and browser wiring -------------------------------------------
 my $ws = read_file("$root/lib/JawnOS/Controller/manager_ws.pm");
 my $js = read_file("$root/public/js/manager/manager/05_start_menu.js");

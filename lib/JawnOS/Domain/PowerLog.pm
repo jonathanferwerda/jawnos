@@ -714,6 +714,17 @@ sub power_log_tick {
 		$webui_visible = $pres if defined $pres && !ref $pres;
 	}
 
+	# A phone WebView never fires visibilitychange when the handset screen
+	# goes off, so its presence cache can stay "visible". A mobile/bridge
+	# device with the screen off cannot be showing the WebUI, so reconcile
+	# the sample to hidden: the rollup and the WebUI on/off drain split then
+	# do not count screen-off time as foreground WebUI use (job 00000450).
+	# The live WebView render/idle pause is the app's WebView.onPause/onStop.
+	my $screen_on = &_power_log_flag($state->{'screen_on'});
+	if ($mobile && defined $screen_on && $screen_on == 0) {
+		$webui_visible = 0;
+	}
+
 	my $status = lc(&_power_log_str($battery->{'status'}) // '');
 	my $source = &_power_log_str($opts->{'power_source'});
 	# A phone's saved/applied plan is the laptop's record, not its own: the
@@ -751,7 +762,7 @@ sub power_log_tick {
 		cpu_scope => &_power_log_str($usage->{'cpu_scope'}),
 		mem_pct => &_power_log_num($usage->{'mem'}),
 		cores => &_power_log_num($usage->{'cores'}),
-		screen_on => &_power_log_flag($state->{'screen_on'}),
+		screen_on => $screen_on,
 		webui_visible => &_power_log_flag($webui_visible),
 		battery_saver => &_power_log_flag($state->{'battery_saver'}),
 		thermal_status => &_power_log_num($state->{'thermal_status'}),
