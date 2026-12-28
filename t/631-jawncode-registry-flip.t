@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: lib/JawnOS/Domain/CapabilityLang.pm perl/gb/app_actions.jawncode perl/gb/app_actions_generated.pl perl/gb/14_app_actions_registry.pl scripts/jawncode_emit_registry.pl perl/gb/03_engines_and_tools.pl perl/gb/09_voice_actions_house.pl perl/gb/10_voice_actions_comms.pl perl/gb/11_voice_actions_system.pl perl/gb/12_voice_actions_errand.pl perl/gb/13_voice_actions_media.pl
 # covers:    The runtime flip: @gb::app_actions is built from the generated
 #            static data (perl/gb/app_actions_generated.pl) merged with the
@@ -57,9 +58,9 @@ ok(-f "$root/perl/gb/14_app_actions_registry.pl", 'the registry loader is presen
 is($gb::app_actions_source, 'generated', 'the runtime registry is built from the generated data');
 
 # ---- the pinned count -------------------------------------------------------
-is(scalar @live,      203, 'the runtime registry holds 203 rows');
-is(scalar @fallback,  203, 'the hand-written fallback holds 203 rows');
-is(scalar @generated, 203, 'the generated data holds 203 rows');
+is(scalar @live,      205, 'the runtime registry holds 205 rows');
+is(scalar @fallback,  205, 'the hand-written fallback holds 205 rows');
+is(scalar @generated, 205, 'the generated data holds 205 rows');
 
 # ---- the generated module is data only -------------------------------------
 ok(

@@ -1112,6 +1112,18 @@
       },
       {
          "app" : "studio",
+         "do" : "ai_command",
+         "name" : "studio_ai_command",
+         "source" : "(define-capability (studio_ai_command)\n  (words \"apply a validated batch of Studio control commands with read-back and undo\")\n  (desc \"apply a validated batch of Studio control commands with read-back and undo\")\n  (effect :write)\n  (group :media)\n  (route \"/manager/studio/ai/command\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you apply a validated batch of Studio control commands with read-back and undo?\" \"please apply a validated batch of Studio control commands with read-back and undo\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can apply that Studio control batch. Confirm it and I will.\")\n  (speech builtin)\n  (slots\n    (commands string \"a JSON array of studio command ops\" required \"the command batch as a JSON array\")\n  )\n  (does (app \"studio\" \"ai_command\" (commands $commands)))\n)\n"
+      },
+      {
+         "app" : "studio",
+         "do" : "ai_state",
+         "name" : "studio_ai_state",
+         "source" : "(define-capability (studio_ai_state)\n  (words \"read the Studio AI control state and available controls\")\n  (desc \"read the Studio AI control state and available controls\")\n  (effect :read)\n  (group :media)\n  (route \"/manager/studio/ai/state\")\n  (method \"get\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON answer, spoken as a sentence\")\n  (answers \"can you read the Studio AI control state and available controls?\" \"please read the Studio AI control state and available controls\")\n  (cost :fast)\n  (scope :local)\n  (speech builtin)\n  (does (app \"studio\" \"ai_state\"))\n)\n"
+      },
+      {
+         "app" : "studio",
          "do" : "last_song",
          "name" : "studio_last_song",
          "source" : "(define-capability (studio_last_song)\n  (words \"name the studio song that was open last\")\n  (desc \"name the studio song that was open last\")\n  (effect :read)\n  (group :media)\n  (route \"/manager/studio/last_song\")\n  (method \"get\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON answer, spoken as a sentence\")\n  (answers \"can you name the studio song that was open last?\" \"please name the studio song that was open last\")\n  (cost :fast)\n  (scope :local)\n  (speech builtin)\n  (does (app \"studio\" \"last_song\"))\n)\n"

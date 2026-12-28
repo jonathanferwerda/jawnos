@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: perl/gb/app_actions.jawncode perl/gb/app_actions_generated.pl scripts/jawncode_emit_registry.pl lib/JawnOS/Domain/CapabilityLang.pm perl/gb/09_voice_actions_house.pl perl/gb/10_voice_actions_comms.pl perl/gb/11_voice_actions_system.pl perl/gb/12_voice_actions_errand.pl perl/gb/13_voice_actions_media.pl
 # covers:    The app-action source is the emitter's input: the checked-in
 #            perl/gb/app_actions.jawncode compiles to the data module and the
@@ -52,7 +53,7 @@ ok(-f $source, 'the app-action jawncode source is checked in')
 	or BAIL_OUT("missing $source");
 
 my @fallback = grep { ref $_ eq 'HASH' } @gb::app_actions_fallback;
-is(scalar @fallback, 203, 'the fallback holds 203 rows');
+is(scalar @fallback, 205, 'the fallback holds 205 rows');
 
 # ---- the source compiles to one capability per row -------------------------
 my $text = slurp($source);

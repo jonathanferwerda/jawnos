@@ -1979,6 +1979,32 @@ our @app_actions_generated = (
 		speaks => 1,
 	},
 	{
+		app => 'studio',
+		do => 'ai_state',
+		kind => 'read',
+		method => 'get',
+		route => '/manager/studio/ai/state',
+		desc => 'read the Studio AI control state and available controls',
+		params => {},
+		speaks => 1,
+	},
+	{
+		app => 'studio',
+		do => 'ai_command',
+		kind => 'write',
+		method => 'post',
+		route => '/manager/studio/ai/command',
+		desc => 'apply a validated batch of Studio control commands with read-back and undo',
+		params => {
+			'commands' => 'a JSON array of studio command ops',
+		},
+		required => {
+			'commands' => 'the command batch as a JSON array',
+		},
+		confirm => 'I can apply that Studio control batch. Confirm it and I will.',
+		speaks => 1,
+	},
+	{
 		app => 'notes',
 		do => 'save',
 		kind => 'write',

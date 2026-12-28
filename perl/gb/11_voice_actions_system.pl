@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package gb;
 use strict;
 use warnings;
@@ -508,6 +509,37 @@ push @gb::app_actions_fallback, (
 			$p = (ref $p eq 'HASH') ? $p : {};
 			my $action = ($p->{'action'} // '') ne '' ? $p->{'action'} : 'the transport action';
 			return 'I sent ' . $action . ' to the Studio transport.';
+		},
+	},
+
+	{
+		app => 'studio', do => 'ai_state', kind => 'read',
+		method => 'get', route => '/manager/studio/ai/state',
+		params => {},
+		desc => 'read the Studio AI control state and available controls',
+		speech => sub {
+			my ($d) = @_;
+			$d = (ref $d eq 'HASH') ? $d : {};
+			return 'I could not read the Studio state.' unless $d->{'ok'};
+			my $name = (ref $d->{'last_song'} eq 'HASH') ? ($d->{'last_song'}{'name'} // '') : '';
+			return length $name ? 'Studio is open on ' . $name . '.' : 'Studio is ready.';
+		},
+	},
+	{
+		app => 'studio', do => 'ai_command', kind => 'write',
+		method => 'post', route => '/manager/studio/ai/command',
+		params => { commands => 'a JSON array of studio command ops' },
+		required => { commands => 'the command batch as a JSON array' },
+		confirm => 'I can apply that Studio control batch. Confirm it and I will.',
+		desc => 'apply a validated batch of Studio control commands with read-back and undo',
+		speech => sub {
+			my ($d) = @_;
+			$d = (ref $d eq 'HASH') ? $d : {};
+			my $results = (ref $d->{'results'} eq 'ARRAY') ? $d->{'results'} : [];
+			my $fail = grep { ref $_ eq 'HASH' && !$_->{'ok'} } @$results;
+			return 'The Studio command batch did not run.' unless @$results;
+			return 'Some Studio commands could not be applied.' if $fail;
+			return 'I applied the Studio commands.';
 		},
 	},
 
