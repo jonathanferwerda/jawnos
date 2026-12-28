@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-28
 
+- v0.1.7649 - engine: X11 IME calls setlocale before opening the display
 - v0.1.7648 - agent timing audit: read-only baseline by path class, size and model speed
 - v0.1.7647 - engine: X11 IME loads XMODIFIERS locale modifiers before opening XIM
 - v0.1.7646 - agent task time: log wall time, survey totals and model speed on landing

@@ -413,6 +413,9 @@ impl X11Window {
         if width == 0 || height == 0 {
             return Err("window dimensions must be non-zero".into());
         }
+        unsafe {
+            libc::setlocale(libc::LC_ALL, b"\0".as_ptr() as *const c_char);
+        }
         let display = unsafe { XOpenDisplay(ptr::null()) };
         if display.is_null() {
             return Err("cannot open an X11 display (is DISPLAY set?)".into());
@@ -1161,7 +1164,6 @@ fn open_ime(
     window: Window,
 ) -> (*mut Xim, *mut Xic, Option<Box<ImeState>>) {
     unsafe {
-        libc::setlocale(libc::LC_ALL, b"\0".as_ptr() as *const c_char);
         // Load XMODIFIERS (for example @im=ibus). Without this XOpenIM uses
         // Xlib's built-in local XIM and never reaches the session's input
         // method server.

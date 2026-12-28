@@ -249,8 +249,8 @@ defaults, and the resolved size is what the Shell passes to the host. Tests:
 optional `x11` feature (`X11Window`, plain libX11) and `jawn-web` uses it when
 the session has no Wayland compositor, so `jawnos-desktop --engine jawn-web`
 loads on the laptop's XFCE/X11 instead of exiting 2. The X11 adapter opens an
-X Input Method (`XOpenIM`/`XCreateIC`, with `XSetLocaleModifiers` loading
-`XMODIFIERS`) when available, routes key events
+X Input Method (`XOpenIM`/`XCreateIC`, with `setlocale` before the display
+and `XSetLocaleModifiers` loading `XMODIFIERS`) when available, routes key events
 through `XFilterEvent` and `Xutf8LookupString`, and turns preedit
 start/draw/done callbacks into `InputEvent::Preedit` plus committed text into
 `InputEvent::Text` (falling back to `XIMPreeditNothing` or plain X key lookup
