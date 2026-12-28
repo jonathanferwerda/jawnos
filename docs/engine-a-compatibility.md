@@ -2626,6 +2626,18 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   through it and repaints on handled input. Tests:
   `host_input_clicks_focuses_types_and_composes` and
   `t/2105-jawn-web-engine.t`.
+- **Desktop wheel/scroll input wired 2026-12-28:** `src/forms.rs`
+  `Dom::handle_input` maps `InputEvent::PointerAxis` (the Wayland host decodes
+  `wl_pointer` axis into it) to a hit-tested, bubbling cancelable `wheel` event
+  via `Dom::wheel`; previously axis events fell through the `_ => false`
+  wildcard, so mouse-wheel/trackpad scroll never reached page handlers
+  (start-menu app list, timeline, taskbar wheel). `Page::handle_input_to_js`
+  already forwards `dom.handle_input` events to JS through its wildcard arm,
+  so the in-process first-party host needs no `bin/jawn_web.rs` or
+  `content_process.rs` change; the sandbox content-process IPC `pointer-axis`
+  arm and host dblclick synthesis remain follow-ups. Test:
+  `pointer_axis_dispatches_wheel_to_the_hit_element` and
+  `t/2105-jawn-web-engine.t`.
 
 ## 45. A4 jawnjs classes, typed arrays, heap budgets, harness rows and module policy landed 2026-12-24
 

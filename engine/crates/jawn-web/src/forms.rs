@@ -2401,6 +2401,16 @@ impl Dom {
                 self.composition_update(node, text);
                 true
             }
+            InputEvent::PointerAxis { x, y, dx, dy, .. } => {
+                // The Wayland host decodes wl_pointer axis into PointerAxis;
+                // dispatch a bubbling wheel so page scroll/timeline/taskbar
+                // handlers fire. This previously fell through to `_ => false`.
+                let Some(hit) = self.element_at_point(boxes, *x, *y) else {
+                    return false;
+                };
+                self.wheel(hit, *dx, *dy, *x, *y);
+                true
+            }
             _ => false,
         }
     }
@@ -4715,5 +4725,30 @@ mod host_input_tests {
         assert!(button_box.pointer_events);
 
         assert_eq!(dom.element_at_point(&boxes, 50, 50), Some(button));
+    }
+
+    #[test]
+    fn pointer_axis_dispatches_wheel_to_the_hit_element() {
+        let html = "<div id='list' style='position:absolute;left:0;top:0;width:200px;height:200px;'><div id='apps' style='position:absolute;left:0;top:0;width:120px;height:120px;'>apps</div></div>";
+        let document = crate::html::parse(html);
+        let sheet = StyleSheet::parse("");
+        let boxes = layout_element_boxes(&document, &sheet, 200, 200);
+        let mut dom = Dom::parse(html);
+        let list = dom.get_element_by_id("list").expect("list");
+
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::<(i32, i32)>::new()));
+        let sink = seen.clone();
+        dom.add_event_listener(list, "wheel", false, move |event, _| {
+            sink.borrow_mut().push((event.delta_x, event.delta_y));
+        });
+
+        let handled = dom.handle_input(
+            &boxes,
+            &InputEvent::PointerAxis { x: 50, y: 50, dx: 0, dy: -120 },
+        );
+        assert!(handled, "wheel over a hit element is handled");
+        let borrowed = seen.borrow();
+        assert_eq!(borrowed.len(), 1, "one wheel event fired");
+        assert_eq!(borrowed[0], (0, -120), "wheel deltas reach the listener");
     }
 }

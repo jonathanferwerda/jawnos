@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-28
 
+- v0.1.7697 - jawn-web: wire desktop mouse wheel/PointerAxis to a wheel event
 - v0.1.7696 - land_status: answer queue lookups from a ticket summary index
 - v0.1.7695 - studio: chord recognition, staff notation and guitar chord charts
 - v0.1.7694 - jawn-web: match Qt/WebKit thumb rendering (calc radii, :where lists, centred cover, rounded clip)
