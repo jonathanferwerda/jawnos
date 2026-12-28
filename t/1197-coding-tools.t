@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: lib/JawnOS/Manager/Part29.pm perl/gb/03_engines_and_tools.pl perl/help.pl docs/AGENTS-agents.md t/1197-coding-tools.t
 # covers:    the Coding agent's read-only investigation tools: grep, read-only
 #           git history, tests_for, the scoped test runner, locate and help.
@@ -412,6 +413,12 @@ subtest 'claim works the shared claim board via agent_claim.pl' => sub {
 
 	like(act({ action => 'claim', do => 'list' }), qr/CLAIM: list --json agent=/, 'list reads the board');
 	like(act({ action => 'claim' }), qr/CLAIM: list --json/, 'list is the default');
+	like(act({ action => 'claim', do => 'list', topic => 'jawn-web', within => '12h',
+		paths => ['lib/A.pm'], task => 't', limit => 5 }),
+		qr/CLAIM: list --json --paths lib\/A\.pm --task t --topic jawn-web --within 12h --limit 5/,
+		'list passes topic, paths, task, within and limit');
+	like(act({ action => 'claim', do => 'list', within => 'soon' }), qr/^refused: claim list within must be a duration/,
+		'a bad within duration is refused');
 	like(act({ action => 'claim', do => 'check', paths => ['lib/A.pm'] }),
 		qr/CLAIM: check --json --paths lib\/A\.pm/, 'check passes the paths');
 	like(act({ action => 'claim', do => 'check', task => 'camera-timeout', shared => 1 }),

@@ -231,12 +231,15 @@ until the worktree claim links a live slice (`.shots/` and gitignored files exem
   `inbox`), `paths` (array; filters `list` to live claims sharing a path, and
   for check, and worktree-prefixed paths pick the worktree), `task`, `topic`
   (free-text filter over id, task, goal, next, note, agent, path, worktree and
-  branch), `shared` (for check, ask as a shared co-editor), `all`
+  branch), `within` (for list, a duration window such as `30m`, `12h` or `2d`;
+  keeps claims updated inside it independent of the TTL and lists matching stale
+  claims compactly), `shared` (for check, ask as a shared co-editor), `all`
   (for inbox, show every message), `verbose` (for list, print the full board),
   `limit` (for list, cap the rows; default 25, 0 means no cap), `ttl` (seconds),
   `worktree` or `cwd`. `list` is compact: only live/current claims, one line
-  each with id, task, agent, age, goal and paths, narrowed by `topic`, `task` or
-  `paths`; `verbose` (alias `--full`) prints the full board (claim details,
+  each with id, task, agent, age, goal and paths, narrowed by `topic`, `task`,
+  `paths` or `within` (which also shows matching stale claims inside the
+  window); `verbose` (alias `--full`) prints the full board (claim details,
   stale claims, every worktree with its claim or `(no active claim)`, and the
   overlaps, including `SHARED`), and `--json` gives the same shape (stale,
   worktrees and overlaps are empty unless verbose); `check`
@@ -249,7 +252,7 @@ until the worktree claim links a live slice (`.shots/` and gitignored files exem
   `scripts/agent_claim.pl` and the output is privacy filtered. The Coding
   agent's `claim` verb wraps the same CLI with `do` one of claim, release,
   message, list, check, prune or inbox (always `--json`, with the same
-  `topic`/`paths`/`task`/`verbose`/`limit` list filters), acting as its
+  `topic`/`paths`/`task`/`within`/`verbose`/`limit` list filters), acting as its
   `coding-agent/<scope>` identity.
 
   Claim pulse: every jawnos tool call carrying the thread's privacy scope

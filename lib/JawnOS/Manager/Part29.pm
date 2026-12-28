@@ -5524,6 +5524,12 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			push @argv, '--task', "$task" if defined $task && !ref $task && length "$task";
 			my $topic = $action->{'topic'};
 			push @argv, '--topic', "$topic" if defined $topic && !ref $topic && length "$topic";
+			my $within = $action->{'within'};
+			if (defined $within) {
+				return 'refused: claim list within must be a duration like 30m, 12h or 2d'
+					unless !ref $within && "$within" =~ /^\d+(?:\.\d+)?\s*[smhd]?$/i;
+				push @argv, '--within', "$within";
+			}
 			push @argv, '--verbose' if $flag->('verbose') || $flag->('full');
 			if (defined $action->{'limit'} && !ref $action->{'limit'} && "$action->{'limit'}" =~ /^\d+$/ && $action->{'limit'} <= 1000) {
 				push @argv, '--limit', "$action->{'limit'}";

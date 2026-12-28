@@ -538,5 +538,53 @@ my $filtered = $JSON->decode($out);
 is($filtered->{'filtered'}, JSON::PP::true, 'json marks a filtered list');
 is(scalar(@{ $filtered->{'claims'} }), 1, 'json topic filter keeps one claim');
 
+# 18. --within keeps claims updated inside a window, stale ones included.
+{
+	my $now_w = time();
+	my @wclaims = (
+		{ id => '00000080', agent => 'agent-c', task => 'recent-task', goal => 'jawn-web recent',
+		  paths => ['lib/JawnWeb.pm'], worktree => $two, branch => 'agent/two',
+		  started => $now_w - 600, updated => $now_w - 600, pulse => $now_w,
+		  phase => 'working', lease_ttl => 1800, pulse_count => 1, shared => 0, exclusive => 0 },
+		{ id => '00000081', agent => 'agent-c', task => 'stale-task', goal => 'jawn-web stale recent',
+		  paths => ['lib/JawnWeb.pm'], worktree => $two, branch => 'agent/two',
+		  started => $now_w - 7200, updated => $now_w - 7200, pulse => $now_w - 3600,
+		  phase => 'working', lease_ttl => 1800, pulse_count => 1, shared => 0, exclusive => 0 },
+		{ id => '00000082', agent => 'agent-c', task => 'old-task', goal => 'jawn-web old',
+		  paths => ['lib/JawnOld.pm'], worktree => $two, branch => 'agent/two',
+		  started => $now_w - 72000, updated => $now_w - 72000, pulse => $now_w,
+		  phase => 'working', lease_ttl => 1800, pulse_count => 1, shared => 0, exclusive => 0 },
+	);
+	write_file("$claims/$_->{'id'}.json", $JSON->encode($_)) for @wclaims;
+
+	($rc, $out) = claim_cmd($repo, 'list', '--topic', 'jawn-web', '--within', '12h');
+	is($rc, 0, 'list --within 12h runs');
+	like($out, qr/within 12h/, 'the header names the window');
+	like($out, qr/00000080/, 'within keeps a live claim inside the window');
+	like($out, qr/stale within 12h \(1\)/, 'within lists the matching stale claim');
+	like($out, qr/00000081/, 'the stale claim inside the window is shown');
+	like($out, qr/stale: no pulse/, 'the stale row names why it is stale');
+	unlike($out, qr/00000082/, 'a claim older than the window is excluded even if stale');
+
+	($rc, $out) = claim_cmd($repo, 'list', '--topic', 'jawn-web', '--within', '30m');
+	like($out, qr/00000080/, 'a short window keeps the recent live claim');
+	unlike($out, qr/00000081/, 'a short window drops the 2h stale claim');
+
+	($rc, $out) = claim_cmd($repo, 'list', '--topic', 'jawn-web', '--within', '24h');
+	like($out, qr/00000082/, 'a longer window finds an older stale claim independent of the TTL');
+	like($out, qr/stale within 24h \(2\)/, 'both stale claims match a 24h window');
+
+	($rc, $out) = claim_cmd($repo, 'list', '--topic', 'jawn-web', '--within', '12h', '--json');
+	my $wj = $JSON->decode($out);
+	is($wj->{'within'}, 43200, 'json carries the parsed window seconds');
+	is(scalar(@{ $wj->{'claims'} }), 1, 'json within keeps one live claim');
+	is(scalar(@{ $wj->{'stale'} }), 1, 'json within includes the matching stale claim');
+
+	($rc, $out) = claim_cmd($repo, 'list', '--within', 'soon');
+	is($rc, 2, 'a bad within duration is a usage error');
+	like($out, qr/within must be a duration/, 'the refusal names the duration shape');
+
+	unlink "$claims/$_->{'id'}.json" for @wclaims;
+}
 
 done_testing;

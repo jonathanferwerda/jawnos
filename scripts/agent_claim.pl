@@ -270,6 +270,7 @@ my %opt = (
 	'no_warranty' => 0,
 	'all'   => 0,
 	'topic' => undef,
+	'within' => undef,
 	'verbose' => 0,
 	'limit' => undef,
 	'json'  => 0,
@@ -281,6 +282,7 @@ GetOptions(
 	'paths|path=s@' => \$opt{'paths'},
 	'task=s'        => \$opt{'task'},
 	'topic=s'       => \$opt{'topic'},
+	'within=s'      => \$opt{'within'},
 	'verbose|full'  => \$opt{'verbose'},
 	'limit=s'       => \$opt{'limit'},
 	'note=s'        => \$opt{'note'},
@@ -342,7 +344,8 @@ agent_claim.pl - the shared claim board for agents working this repo at once
                                     [--exclusive | --no-exclusive]
                                     [--force] [--ttl SECONDS]
   perl scripts/agent_claim.pl list [--topic TEXT] [--paths a,b] [--task SLUG]
-                                    [--verbose] [--limit N] [--json] [--ttl SECONDS]
+                                    [--within DURATION] [--verbose] [--limit N]
+                                    [--json] [--ttl SECONDS]
   perl scripts/agent_claim.pl check --paths a,b,c | --task slug
                                     [--shared] [--json]
   perl scripts/agent_claim.pl warn --paths a,b,c [--worktree PATH]
@@ -399,9 +402,11 @@ and worktree_gc use);
 prune removes stale ones. list is compact by default: only live claims, one line each
 (id, task, agent, age, goal, paths), narrowed by --topic (free-text over id, task,
 goal, next, note, agent, path, worktree and branch), --task or --paths (a live claim
-sharing any of those paths); --verbose or --full prints the full board (claim
-details, stale claims, every worktree and the overlaps) and --limit caps the rows
-(default 25; 0 means no cap). message leaves a note for a
+sharing any of those paths); --within DURATION (30m, 12h, 2d or seconds) keeps
+claims updated inside that window independently of the TTL and lists matching
+stale claims compactly beside the live rows; --verbose or --full prints the full
+board (claim details, stale claims, every worktree and the overlaps) and --limit
+caps the rows (default 25; 0 means no cap). message leaves a note for a
 claim id, task or agent; --priority high (default normal) appends the unread
 note once to the recipient's next tool result, and --priority emergency
 broadcasts it to every agent except the sender on its next tool result
@@ -564,6 +569,21 @@ sub age_text {
 	my $h = int($m / 60);
 	return "${h}h" if $h < 48;
 	return int($h / 24) . 'd';
+}
+
+# Parse a short duration ("90s", "30m", "12h", "2d" or a bare number of
+# seconds) into seconds; undef when the text is not a positive duration.
+sub parse_duration {
+	my ($text) = @_;
+	return undef unless defined $text && !ref $text;
+	my $s = "$text";
+	$s =~ s/^\s+|\s+$//g;
+	return undef unless $s =~ /^(\d+(?:\.\d+)?)\s*([smhd]?)$/i;
+	my ($n, $u) = ($1, lc($2 // 's'));
+	my %mult = (s => 1, m => 60, h => 3600, d => 86400);
+	my $sec = int($n * $mult{$u});
+	return undef if $sec <= 0;
+	return $sec;
 }
 
 sub stale_reason {
@@ -1214,7 +1234,8 @@ sub compute_overlaps {
 }
 
 sub list_topic_match {
-	my ($c, $paths, $task, $terms) = @_;
+	my ($c, $paths, $task, $terms, $within) = @_;
+	if (defined $within && ($c->{'age'} // 0) > $within) { return 0; }
 	if (@$paths) {
 		my $hit = 0;
 		for my $p (@$paths) {
@@ -1229,7 +1250,7 @@ sub list_topic_match {
 		return 0 unless index(lc($c->{'task'} // ''), $task) >= 0;
 	}
 	if (@$terms) {
-		my $hay = lc join(' ', grep { defined && length } map { ref $_ ? '' : "$_" } (
+		my $hay = lc join(' ', grep { defined && length } map { defined $_ && !ref $_ ? "$_" : '' } (
 			$c->{'id'}, $c->{'task'}, $c->{'goal'}, $c->{'next'}, $c->{'note'},
 			$c->{'agent'}, $c->{'worktree'}, $c->{'branch'},
 			@{ (ref $c->{'paths'} eq 'ARRAY') ? $c->{'paths'} : [] },
@@ -1239,6 +1260,26 @@ sub list_topic_match {
 		}
 	}
 	return 1;
+}
+
+sub compact_claim_line {
+	my ($c, $extra) = @_;
+	my $goal = defined $c->{'goal'} ? "$c->{'goal'}" : '';
+	$goal =~ s/\s+/ /g;
+	$goal = substr($goal, 0, 80) . '...' if length $goal > 83;
+	my @p = @{ (ref $c->{'paths'} eq 'ARRAY') ? $c->{'paths'} : [] };
+	my $ptxt = '';
+	if (@p) {
+		my @show = @p > 4 ? @p[0 .. 3] : @p;
+		$ptxt = '  paths: ' . join(', ', @show) . (@p > 4 ? ' +' . (@p - 4) : '');
+	}
+	my $flags = '';
+	$flags .= ' [shared]' if $c->{'shared'};
+	$flags .= ' [exclusive]' if $c->{'exclusive'};
+	return '  ' . ($c->{'id'} // '?') . '  ' . ($c->{'task'} // '?') . '  ' . ($c->{'agent'} // '?')
+		. '  ' . age_text($c->{'age'} // 0) . ' ago' . $flags
+		. (defined $extra && length $extra ? $extra : '')
+		. (length $goal ? "  $goal" : '') . $ptxt;
 }
 
 sub cmd_list {
@@ -1276,15 +1317,22 @@ sub cmd_list {
 	my @filter_paths = split_paths(@{ $opt{'paths'} || [] });
 	my $filter_task = defined $opt{'task'} && length $opt{'task'} ? lc("$opt{'task'}") : '';
 	my @terms = grep { length } split /\s+/, lc(defined $opt{'topic'} ? "$opt{'topic'}" : '');
-	my $filtered = (@filter_paths || length $filter_task || @terms) ? 1 : 0;
+	my $within;
+	if (defined $opt{'within'} && length $opt{'within'}) {
+		$within = parse_duration($opt{'within'});
+		fail(2, 'within must be a duration like 30m, 12h or 2d') unless defined $within;
+	}
+	my $filtered = (@filter_paths || length $filter_task || @terms || defined $within) ? 1 : 0;
 	if ($filtered) {
-		@active = grep { list_topic_match($_, \@filter_paths, $filter_task, \@terms) } @active;
-		@stale  = grep { list_topic_match($_, \@filter_paths, $filter_task, \@terms) } @stale;
+		@active = grep { list_topic_match($_, \@filter_paths, $filter_task, \@terms, $within) } @active;
+		@stale  = grep { list_topic_match($_, \@filter_paths, $filter_task, \@terms, $within) } @stale;
 	}
 	my $verbose = $opt{'verbose'} ? 1 : 0;
 	my $limit = (defined $opt{'limit'} && $opt{'limit'} =~ /^\d+$/) ? int($opt{'limit'}) : 25;
 	my $shown = ($limit > 0 && @active > $limit) ? $limit : scalar @active;
 	my @shown_active = @active[0 .. $shown - 1];
+	my $stale_shown = ($limit > 0 && @stale > $limit) ? $limit : scalar @stale;
+	my @shown_stale = @stale[0 .. $stale_shown - 1];
 	my @overlaps = $verbose ? compute_overlaps(\@active) : ();
 	my @worktrees = $verbose ? worktree_rows(\@active) : ();
 
@@ -1293,9 +1341,10 @@ sub cmd_list {
 			dir       => $dir,
 			ttl       => $ttl,
 			now       => time,
+			within    => $within,
 			filtered  => $filtered ? JSON::PP::true : JSON::PP::false,
 			claims    => ($verbose ? \@active : \@shown_active),
-			stale     => $verbose ? \@stale : [],
+			stale     => ($verbose ? \@stale : (defined $within ? \@shown_stale : [])),
 			worktrees => $verbose ? \@worktrees : [],
 			overlaps  => $verbose ? \@overlaps : [],
 		}), "\n";
@@ -1303,7 +1352,8 @@ sub cmd_list {
 	}
 
 	if ($verbose) {
-		print "claim board  $dir  (ttl " . age_text($ttl) . ")\n";
+		print "claim board  $dir  (ttl " . age_text($ttl)
+			. (defined $within ? ', within ' . age_text($within) : '') . ")\n";
 		print "\nactive (" . scalar(@active) . "):\n";
 		if (!@active) { print "  none\n" }
 		for my $c (@active) {
@@ -1357,35 +1407,34 @@ sub cmd_list {
 		return;
 	}
 
-	# The compact default: only live claims, one line each.
-	my $match = (@filter_paths || length $filter_task || @terms) ? ' matching' : '';
-	print 'claim board  active (' . scalar(@active) . "$match)  ttl " . age_text($ttl) . "\n";
+	# The compact default: live claims, one line each; with --within the
+	# matching stale claims inside the window are listed compactly too.
+	my $match = (@filter_paths || length $filter_task || @terms || defined $within) ? ' matching' : '';
+	my $window = defined $within ? ' within ' . age_text($within) : '';
+	print 'claim board  active (' . scalar(@active) . "$match$window)  ttl " . age_text($ttl) . "\n";
 	if (!@active) {
 		print "  none\n";
-		print '  (' . scalar(@stale) . " stale hidden; pass --verbose for the full board)\n" if @stale;
-		return;
 	}
-	for my $c (@shown_active) {
-		my $goal = defined $c->{'goal'} ? "$c->{'goal'}" : '';
-		$goal =~ s/\s+/ /g;
-		$goal = substr($goal, 0, 80) . '...' if length $goal > 83;
-		my @p = @{ (ref $c->{'paths'} eq 'ARRAY') ? $c->{'paths'} : [] };
-		my $ptxt = '';
-		if (@p) {
-			my @show = @p > 4 ? @p[0 .. 3] : @p;
-			$ptxt = '  paths: ' . join(', ', @show) . (@p > 4 ? ' +' . (@p - 4) : '');
+	else {
+		print compact_claim_line($_, '') . "\n" for @shown_active;
+		if (@active > $shown) {
+			print '  ... ' . (@active - $shown) . ' more active (narrow with topic, paths, task or within; verbose shows the full board)' . "\n";
 		}
-		my $flags = '';
-		$flags .= ' [shared]' if $c->{'shared'};
-		$flags .= ' [exclusive]' if $c->{'exclusive'};
-		print '  ', $c->{'id'}, '  ', ($c->{'task'} // '?'), '  ', ($c->{'agent'} // '?'),
-			'  ', age_text($c->{'age'} // 0), ' ago', $flags,
-			(length $goal ? "  $goal" : ''), $ptxt, "\n";
 	}
-	if (@active > $shown) {
-		print '  ... ' . (@active - $shown) . ' more active (narrow with topic, paths or task; verbose shows the full board)' . "\n";
+	if (defined $within) {
+		if (@stale) {
+			print '  stale within ' . age_text($within) . ' (' . scalar(@stale) . "):\n";
+			for my $c (@shown_stale) {
+				print compact_claim_line($c, '  stale: ' . ($c->{'stale_reason'} // 'stale')) . "\n";
+			}
+			if (@stale > $stale_shown) {
+				print '  ... ' . (@stale - $stale_shown) . ' more stale (narrow with topic, paths, task or within; verbose shows the full board)' . "\n";
+			}
+		}
 	}
-	print '  (' . scalar(@stale) . " stale hidden; pass --verbose for the full board)\n" if @stale;
+	elsif (@stale) {
+		print '  (' . scalar(@stale) . " stale hidden; pass --verbose for the full board)\n";
+	}
 }
 
 sub cmd_check {

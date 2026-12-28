@@ -183,6 +183,8 @@ my ($code, $msgs, $err) = run_mcp_steps($repo,
 	}),
 	call(11, 'jawnos_claims', { action => 'list', verbose => JSON::PP::true, scope => 'claimtestscope01' }),
 	call(12, 'jawnos_claims', { action => 'list', topic => 'camera', scope => 'claimtestscope01' }),
+	call(13, 'jawnos_claims', { action => 'list', topic => 'camera', within => '12h', scope => 'claimtestscope01' }),
+	call(14, 'jawnos_claims', { action => 'list', within => 'soon', scope => 'claimtestscope01' }),
 );
 
 is($code, 0, 'claim MCP session exits 0') or diag("stderr: $err");
@@ -231,6 +233,12 @@ my $board_topic = $msgs->[11]{result}{content}[0]{text} // '';
 is($msgs->[11]{result}{isError}, 0, 'topic list succeeds');
 like($board_topic, qr/camera shutter/, 'topic filter keeps the matching claim');
 unlike($board_topic, qr/other work/, 'topic filter drops another claim');
+my $board_window = $msgs->[12]{result}{content}[0]{text} // '';
+is($msgs->[12]{result}{isError}, 0, 'within list succeeds');
+like($board_window, qr/camera shutter/, 'within filter keeps the recent claim');
+like($board_window, qr/within 12h/, 'within header names the window');
+ok($msgs->[13]{error}, 'a bad within duration is a JSON-RPC error');
+like($msgs->[13]{error}{message} // '', qr/within must be a duration/, 'and names the duration shape');
 
 my $check_hit = $msgs->[5]{result}{content}[0]{text} // '';
 is($msgs->[5]{result}{isError}, 1, 'check on a held path is an error result');

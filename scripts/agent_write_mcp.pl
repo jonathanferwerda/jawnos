@@ -1206,8 +1206,9 @@ sub tool_list {
 			name => 'jawnos_claims',
 			description => 'Read the shared claim board: who is working on what. Actions: list (the default; '
 				. 'shows only live/running claims, one compact line each, narrowed by topic, task '
-				. 'or paths, and capped by limit; verbose adds stale claims, every worktree and the '
-				. 'overlaps); check asks who holds overlapping paths or the same task '
+				. 'or paths, and capped by limit; within (30m, 12h, 2d) keeps claims updated inside '
+				. 'that window and lists matching stale claims compactly; verbose adds stale claims, '
+				. 'every worktree and the overlaps); check asks who holds overlapping paths or the same task '
 				. 'and returns an error result when a live claim overlaps a non-hot, non-prose path unless '
 				. 'both sides are shared; hot-file and doc/prose overlaps are reported and allowed; prune '
 				. 'removes stale claims; inbox prints messages addressed to '
@@ -1217,7 +1218,8 @@ sub tool_list {
 				. 'paths (array of '
 				. 'repo paths or globs; filters list to live claims sharing a path and accepts '
 				. 'worktree-prefixed paths), task, topic (free-text filter over id, task, goal, '
-				. 'note, agent, path, worktree and branch), '
+				. 'note, agent, path, worktree and branch), within (list: duration window such as '
+				. '30m, 12h or 2d), '
 				. 'shared (check as a shared co-editor), all (inbox), verbose (list: full board), '
 				. 'limit (list: max rows, default 25), ttl (seconds), worktree or cwd. '
 				. 'Use it before touching a file another agent may be on, and for a filtered view of the '
@@ -1229,6 +1231,7 @@ sub tool_list {
 					paths => { type => 'array', items => { type => 'string' } },
 					task => { type => 'string' },
 					topic => { type => 'string', description => 'For list: free-text filter over id, task, goal, next, note, agent, path, worktree and branch' },
+					within => { type => 'string', description => 'For list: duration window such as 30m, 12h or 2d; keeps claims updated inside it independent of the TTL and lists matching stale claims compactly' },
 					shared => { type => 'boolean', description => 'For check: ask as a shared co-editor' },
 					all => { type => 'boolean', description => 'For inbox: show every message' },
 					verbose => { type => 'boolean', description => 'For list: show the full board (claim details, stale claims, every worktree and overlaps)' },
@@ -5931,7 +5934,7 @@ sub call_claim_tool {
 sub call_claims_tool {
 	my ($args) = @_;
 	my $scope = privacy_scope_arg($args);
-	my $e = check_keys($args, qw(action paths task topic shared all verbose limit worktree cwd ttl scope));
+	my $e = check_keys($args, qw(action paths task topic within shared all verbose limit worktree cwd ttl scope));
 	return _bad_arg($e) if defined $e;
 	my $action = defined $args->{'action'} ? $args->{'action'} : 'list';
 	return _bad_arg('action must be list, check, prune or inbox')
@@ -5942,6 +5945,10 @@ sub call_claims_tool {
 	if (defined $args->{'topic'}) {
 		return _bad_arg('topic must be a non-empty string')
 			unless is_str($args->{'topic'}) && length $args->{'topic'};
+	}
+	if (defined $args->{'within'}) {
+		return _bad_arg('within must be a duration like 30m, 12h or 2d')
+			unless is_str($args->{'within'}) && $args->{'within'} =~ /^\d+(?:\.\d+)?\s*[smhd]?$/i;
 	}
 	my ($ttl, $te) = _int_arg($args->{'ttl'}, 'ttl', 0, 7 * 86400);
 	return _bad_arg($te) if defined $te;
@@ -5969,6 +5976,7 @@ sub call_claims_tool {
 	}
 	if ($action eq 'list') {
 		push @argv, '--topic', privacy_restore_text($args->{'topic'}, $scope) if defined $args->{'topic'};
+		push @argv, '--within', $args->{'within'} if defined $args->{'within'};
 		push @argv, '--verbose' if $args->{'verbose'} && "$args->{'verbose'}" ne '0';
 		push @argv, '--limit', $limit if defined $limit;
 	}
