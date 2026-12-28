@@ -215,8 +215,8 @@ like($picker, qr/if \(!found\) \{ virtualDevicePromise = null; \}/,
 	'a virtual-device miss is retried, not cached forever');
 my $eqform = `cd "$root" && python3 -c 'import runpy; m=runpy.run_path("desktop/jawnos-desktop"); print(m["_engine"](["--engine=webkit", "--webview"]))' 2>&1`;
 like($eqform, qr/\('webkit', \['--webview'\]\)/, 'the launcher parses --engine=<name> too');
-my $jw_engine = `cd "$root" && python3 -c 'import runpy; m=runpy.run_path("desktop/jawnos-desktop"); print(m["choose_engine"]("jawn-web"), m["choose_engine"]("jawnweb"), m["choose_engine"]("auto") in ("qt", "webkit"))' 2>&1`;
-like($jw_engine, qr/^jawn-web jawn-web True\s*$/m, 'the launcher accepts jawn-web (and auto never picks it)');
+my $jw_engine = `cd "$root" && python3 -c 'import runpy; m=runpy.run_path("desktop/jawnos-desktop"); print(m["choose_engine"]("jawn-web"), m["choose_engine"]("jawnweb"), m["choose_engine"]("auto") in ("qt", "webkit", "jawn-web"))' 2>&1`;
+like($jw_engine, qr/^jawn-web jawn-web True\s*$/m, 'the launcher accepts jawn-web (and auto resolves to a real engine, jawn-web once its host answers)');
 
 # --- the mesh-call sidecar ----------------------------------------------------
 like($jg, qr/function jgSidecarMesh\(handle, room\)/, 'the mesh asks for a sidecar where RTC is absent');

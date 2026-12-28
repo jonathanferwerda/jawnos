@@ -115,19 +115,22 @@ def jawn_web_host(jawn_dir=None):
     override = (os.environ.get("JAWNOS_JAWN_WEB") or "").strip()
     candidates = []
     if override:
+        # An explicit override wins: an absent path means unavailable, not a
+        # silent fallback to another checkout's staged host.
         candidates.append(override)
-    if not jawn_dir:
-        try:
-            from . import core
-            jawn_dir = (core.load_settings().get("jawn_dir") or "")
-        except Exception:
-            jawn_dir = ""
-    if jawn_dir:
+    else:
+        if not jawn_dir:
+            try:
+                from . import core
+                jawn_dir = (core.load_settings().get("jawn_dir") or "")
+            except Exception:
+                jawn_dir = ""
+        if jawn_dir:
+            candidates.append(os.path.join(
+                os.path.expanduser(jawn_dir), "perl", "web", "jawn-web"))
+        from . import DESKTOP_DIR
         candidates.append(os.path.join(
-            os.path.expanduser(jawn_dir), "perl", "web", "jawn-web"))
-    from . import DESKTOP_DIR
-    candidates.append(os.path.join(
-        os.path.dirname(DESKTOP_DIR), "perl", "web", "jawn-web"))
+            os.path.dirname(DESKTOP_DIR), "perl", "web", "jawn-web"))
     for path in candidates:
         if path and os.path.isfile(path) and (
                 os.name == "nt" or os.access(path, os.X_OK)):
