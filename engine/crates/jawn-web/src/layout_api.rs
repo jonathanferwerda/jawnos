@@ -301,6 +301,7 @@ fn display_name(display: Display) -> &'static str {
         Display::None => "none",
         Display::Flex => "flex",
         Display::Grid => "grid",
+        Display::Contents => "contents",
     }
 }
 

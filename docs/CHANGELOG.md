@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-28
 
+- v0.1.7661 - jawn-web: support inset, env(), color-mix and contents layout
 - v0.1.7660 - engine: jawn-web timer shim drops fired one-shot callbacks
 - v0.1.7659 - engine: X11 IME decodes preedit UTF-8 and composition events carry data
 - v0.1.7658 - webui: cheap native pre-checks for the empty-desk timer ticks

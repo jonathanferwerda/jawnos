@@ -1935,6 +1935,23 @@ impl<'a> Layout<'a> {
                     if style.display == Display::None {
                         continue;
                     }
+                    if style.display == Display::Contents {
+                        let mut contents_ancestors = ancestors.to_vec();
+                        contents_ancestors.push(element);
+                        let contents_height = self.layout_children(
+                            &element.children,
+                            x,
+                            y + cursor,
+                            width,
+                            &contents_ancestors,
+                            &style,
+                            list,
+                            Some(element),
+                            out,
+                        );
+                        cursor += contents_height;
+                        continue;
+                    }
                     if matches!(style.position, Position::Absolute | Position::Fixed) {
                         let (cx, cy, cw, ch) = match (style.position, self.positioned) {
                             (Position::Absolute, Some(block)) => {

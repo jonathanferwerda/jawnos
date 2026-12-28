@@ -26,6 +26,8 @@ pub enum Display {
     Flex,
     /// A block-level grid container (`grid` and `inline-grid` share this).
     Grid,
+    /// `display: contents`: the element generates no box; its children participate in layout.
+    Contents,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -742,12 +744,51 @@ impl CustomProperties {
     }
 }
 
+fn resolve_env_functions(input: &str) -> String {
+    if !input.contains("env(") {
+        return input.to_string();
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(start) = rest.find("env(") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 4..];
+        let Some(end) = find_matching_paren(after) else {
+            out.push_str(&rest[start..]);
+            return out;
+        };
+        let inner = &after[..end];
+        let parts = split_css_top_level(inner, &[',']);
+        let name = parts.first().map(|part| part.trim()).unwrap_or("");
+        let fallback = parts
+            .get(1)
+            .map(|part| part.trim())
+            .filter(|part| !part.is_empty());
+        let known_length = name.starts_with("safe-area-inset-")
+            || name.starts_with("titlebar-area-")
+            || name.starts_with("keyboard-inset-");
+        if let Some(fallback) = fallback {
+            out.push_str(fallback);
+        } else if known_length {
+            out.push_str("0px");
+        } else {
+            out.push_str("env(");
+            out.push_str(inner);
+            out.push(')');
+        }
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
 pub(crate) fn resolve_custom_properties(value: &str, custom: &CustomProperties) -> String {
+    let value = resolve_env_functions(value);
     if !value.contains("var(") {
-        return value.to_string();
+        return value;
     }
     let mut out = String::with_capacity(value.len());
-    let mut rest = value;
+    let mut rest = value.as_str();
     while let Some(start) = rest.find("var(") {
         out.push_str(&rest[..start]);
         let after = &rest[start + 4..];
@@ -1888,6 +1929,52 @@ fn apply_form_control_ua(element: &Element, style: &mut ComputedStyle) {
     }
 }
 
+fn parse_inset_shorthand(value: &str) -> Option<[Option<Length>; 4]> {
+    fn parse_side(token: &str) -> Option<Option<Length>> {
+        if token.eq_ignore_ascii_case("auto") {
+            Some(None)
+        } else {
+            parse_offset_length(token).map(Some)
+        }
+    }
+
+    let tokens: Vec<&str> = value.split_whitespace().collect();
+    Some(match tokens.len() {
+        1 => {
+            let side = parse_side(tokens[0])?;
+            [side, side, side, side]
+        }
+        2 => {
+            let vertical = parse_side(tokens[0])?;
+            let horizontal = parse_side(tokens[1])?;
+            [vertical, horizontal, vertical, horizontal]
+        }
+        3 => {
+            let top = parse_side(tokens[0])?;
+            let horizontal = parse_side(tokens[1])?;
+            let bottom = parse_side(tokens[2])?;
+            [top, horizontal, bottom, horizontal]
+        }
+        4 => {
+            let mut sides = [None; 4];
+            for index in 0..4 {
+                sides[index] = parse_side(tokens[index])?;
+            }
+            sides
+        }
+        _ => return None,
+    })
+}
+
+fn apply_inset_shorthand(style: &mut ComputedStyle, value: &str) {
+    if let Some(sides) = parse_inset_shorthand(value) {
+        style.top = sides[0];
+        style.right = sides[1];
+        style.bottom = sides[2];
+        style.left = sides[3];
+    }
+}
+
 fn apply_property(style: &mut ComputedStyle, property: &str, value: &str, parent_font_scale: i32) {
     match property {
         "display" => match value.to_ascii_lowercase().as_str() {
@@ -1898,6 +1985,7 @@ fn apply_property(style: &mut ComputedStyle, property: &str, value: &str, parent
             "none" => style.display = Display::None,
             "flex" | "inline-flex" | "table-row" => style.display = Display::Flex,
             "grid" | "inline-grid" => style.display = Display::Grid,
+            "contents" => style.display = Display::Contents,
             _ => {}
         },
         "position" => match value.to_ascii_lowercase().as_str() {
@@ -1987,6 +2075,7 @@ fn apply_property(style: &mut ComputedStyle, property: &str, value: &str, parent
                 style.left = Some(length);
             }
         }
+        "inset" => apply_inset_shorthand(style, value),
         "float" => match value.to_ascii_lowercase().as_str() {
             "left" | "inline-start" => style.float = FloatSide::Left,
             "right" | "inline-end" => style.float = FloatSide::Right,
@@ -3972,9 +4061,79 @@ fn default_display(tag: &str) -> Display {
 }
 
 /// Parse a CSS colour: named colours, `#rgb[a]`/`#rrggbb[aa]` and `rgb[a]()`.
+fn parse_color_mix(value: &str) -> Option<Color> {
+    let value = value.trim();
+    let lower = value.to_ascii_lowercase();
+    if !lower.starts_with("color-mix(") || !value.ends_with(')') {
+        return None;
+    }
+    let inner = &value["color-mix(".len()..value.len() - 1];
+    let parts = split_css_top_level(inner, &[',']);
+    if parts.len() < 3 {
+        return None;
+    }
+    let color_space = parts[0].trim().to_ascii_lowercase();
+    if !color_space.starts_with("in ") || !color_space.contains("srgb") {
+        return None;
+    }
+
+    fn color_stop(part: &str) -> Option<(Color, Option<f64>)> {
+        let part = part.trim();
+        if part.is_empty() {
+            return None;
+        }
+        let mut percentage = None;
+        let mut color_text = part;
+        if let Some(last_space) = part.rfind(char::is_whitespace) {
+            let last = &part[last_space + 1..];
+            if last.ends_with('%') {
+                if let Ok(parsed) = last[..last.len() - 1].parse::<f64>() {
+                    percentage = Some(parsed);
+                    color_text = part[..last_space].trim();
+                }
+            }
+        }
+        Some((parse_color(color_text)?, percentage))
+    }
+
+    let (first, first_pct) = color_stop(&parts[1])?;
+    let (second, second_pct) = color_stop(&parts[2])?;
+    let (w1, w2) = match (first_pct, second_pct) {
+        (Some(a), Some(b)) if a + b > 0.0 => (a / (a + b), b / (a + b)),
+        (Some(a), None) => (a / 100.0, (100.0 - a) / 100.0),
+        (None, Some(b)) => ((100.0 - b) / 100.0, b / 100.0),
+        _ => (0.5, 0.5),
+    };
+
+    let a1 = first.a as f64 / 255.0;
+    let a2 = second.a as f64 / 255.0;
+    let premul = |channel: u8, alpha: f64| channel as f64 * alpha;
+    let mix_premul = |c1: u8, c2: u8, p1: f64, p2: f64| {
+        premul(c1, a1) * p1 + premul(c2, a2) * p2
+    };
+    let mix_alpha = a1 * w1 + a2 * w2;
+    let mix_channel = |mixed: f64| {
+        if mix_alpha <= 0.0001 {
+            0
+        } else {
+            (mixed / mix_alpha).round().clamp(0.0, 255.0) as u8
+        }
+    };
+
+    Some(Color {
+        r: mix_channel(mix_premul(first.r, second.r, w1, w2)),
+        g: mix_channel(mix_premul(first.g, second.g, w1, w2)),
+        b: mix_channel(mix_premul(first.b, second.b, w1, w2)),
+        a: (mix_alpha * 255.0).round().clamp(0.0, 255.0) as u8,
+    })
+}
+
 pub fn parse_color(value: &str) -> Option<Color> {
     let value = value.trim();
     let lower = value.to_ascii_lowercase();
+    if lower.starts_with("color-mix(") {
+        return parse_color_mix(value);
+    }
     if lower == "transparent" {
         return Some(Color::TRANSPARENT);
     }
@@ -6233,6 +6392,79 @@ mod tests {
         assert!(doubled.text_decoration.underline);
         assert_eq!(doubled.text_decoration.style, TextDecorationStyle::Double);
         assert_eq!(doubled.text_decoration.color, None);
+    }
+
+    #[test]
+    fn parses_inset_env_and_color_mix() {
+        let initial = ComputedStyle::initial();
+        let sheet = StyleSheet::parse(
+            ".a { position: absolute; inset: 1px 2px 3px 4px; } \
+             .b { inset: 0; } \
+             .c { inset: auto 5%; } \
+             .d { display: contents; }",
+        );
+        let a = compute_style(
+            &el("div", &[("class", "a")]),
+            &[],
+            &initial,
+            &sheet,
+        );
+        assert_eq!(
+            (a.top, a.right, a.bottom, a.left),
+            (
+                Some(Length::Px(1)),
+                Some(Length::Px(2)),
+                Some(Length::Px(3)),
+                Some(Length::Px(4))
+            )
+        );
+        let b = compute_style(
+            &el("div", &[("class", "b")]),
+            &[],
+            &initial,
+            &sheet,
+        );
+        assert_eq!(
+            (b.top, b.right, b.bottom, b.left),
+            (
+                Some(Length::Px(0)),
+                Some(Length::Px(0)),
+                Some(Length::Px(0)),
+                Some(Length::Px(0))
+            )
+        );
+        let c = compute_style(
+            &el("div", &[("class", "c")]),
+            &[],
+            &initial,
+            &sheet,
+        );
+        assert_eq!(c.top, None);
+        assert_eq!(c.bottom, None);
+        assert_eq!(c.right, Some(Length::Percent(5)));
+        assert_eq!(c.left, Some(Length::Percent(5)));
+        let d = compute_style(
+            &el("div", &[("class", "d")]),
+            &[],
+            &initial,
+            &sheet,
+        );
+        assert_eq!(d.display, Display::Contents);
+
+        let resolved = resolve_custom_properties(
+            "calc(25px + env(safe-area-inset-bottom, 0px))",
+            &initial.custom,
+        );
+        assert_eq!(resolved, "calc(25px + 0px)");
+
+        let mixed = parse_color("color-mix(in srgb, #4f8cff 16%, #ffffff)").expect("color-mix");
+        assert_eq!((mixed.r, mixed.g, mixed.b, mixed.a), (227, 237, 255, 255));
+        let transparent = parse_color("color-mix(in srgb, #4f8cff 10%, transparent)")
+            .expect("transparent color-mix");
+        assert_eq!(
+            (transparent.r, transparent.g, transparent.b, transparent.a),
+            (79, 140, 255, 26)
+        );
     }
 
     #[test]
