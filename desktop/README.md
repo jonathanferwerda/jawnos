@@ -116,7 +116,12 @@ cannot import it. The opt-in second engine is **WebKitGTK** (`python-gobject` +
 no engine is saved) resolves the A11.3 flip: jawn-web when its staged host
 answers `--capabilities`, else Qt, else WebKitGTK, so a machine with only one
 of the two legacy engines installed still opens. Saving `engine` = `qt` or
-`webkit` (or `--engine qt`) rolls the flip back.
+`webkit` (or `--engine qt`) rolls the flip back. `JAWNOS_JAWN_WEB` names an
+explicit staged host and wins: an absent path leaves jawn-web unavailable
+instead of falling back to another checkout's host. The jawn-web adapter sends
+every page socket URL (`ws_url`, `mail_ws_url`, `paperboy_url`) through its
+local `/__jawn_ws/` tunnel; the Manager websocket script keeps its uuid dedup
+ring, neighbour beat and stop timers sound (`t/2262-websocket-js-bugs.t`).
 
 `install.sh` checks for the Qt view and prints the right command for your
 distro if it is missing.

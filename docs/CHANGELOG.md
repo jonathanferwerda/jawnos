@@ -5,6 +5,9 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-28
 
+- v0.1.7698 - docs: record websocket and jawn-web tunnel fixes in the lighter docs
+- desktop: honour JAWNOS_JAWN_WEB override and accept the A11.3 auto default
+- websocket: fix uuid dedup, neighbour beat, stop timers and tunnel mail sockets
 - v0.1.7697 - jawn-web: wire desktop mouse wheel/PointerAxis to a wheel event
 - v0.1.7696 - land_status: answer queue lookups from a ticket summary index
 - v0.1.7695 - studio: chord recognition, staff notation and guitar chord charts

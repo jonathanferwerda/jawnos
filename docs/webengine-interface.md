@@ -333,3 +333,16 @@ when a partial or missing build lacks the feature; and
 and `threads` floor only where the staged host reports them (the RTC/capture
 floor stays false). `jawn_web_shell.probe_facts` reports the feature rows.
 Tests: `desktop/tests/test_jawn_web_runtime.py`, `t/2201-jawn-web-rebaseline.t`.
+
+**WebSocket page sockets and host override (2026-12-28):** the adapter rewrites
+every page socket URL global (`ws_url`, `mail_ws_url`, `paperboy_url`), not only
+the Manager's `ws_url`, through `/__jawn_ws/` — a Mailbox or paperboy socket
+otherwise kept its absolute `wss://` URL, which the default build (no
+`native-tls` feature) cannot dial. `engine.jawn_web_host` now lets an explicit
+`JAWNOS_JAWN_WEB` path win (an absent override is unavailable, never a fallback
+to another checkout's staged host). The Manager websocket script fixes its
+uuid dedup ring (keyed by uuid, type and raw frame, never dropping a
+`notification_update` that reuses its notification's uuid), its mail neighbour
+typo/selector, full-stop heartbeat clearing and `browser_tab_id` fallback.
+Tests: `t/2262-websocket-js-bugs.t`, `desktop/tests/test_jawn_web_shell.py`,
+`t/187-desktop-engines.t`.
