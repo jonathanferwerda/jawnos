@@ -84,5 +84,33 @@ like($js, qr/Press close again to discard/, 'closing with unsaved work asks for 
 like($help, qr/summary => 'Write and lay out a magazine article/,
 	'the help summary names the writing surface');
 unlike($help, qr/summary => 'A rich text editor whose variables/, 'the old text-editor summary is gone');
+like($help, qr/An AI block is a prompt tag/, 'the help topic describes the AI prompt block');
+
+# --- the surface and media stay inside the window ----------------------------
+like($css, qr/\.editor_surface \{[^}]*height: 100%; max-height: 100%; min-height: 0; overflow: hidden/s,
+	'the editor surface is bounded by the window');
+like($css, qr/\.editor_content_parent \{[^}]*min-height: 0; width: 100%; overflow: hidden/s,
+	'the writing parent does not grow past the window');
+like($css, qr/\.editor_content_area \{[^}]*overflow-y: auto; overflow-x: hidden/s,
+	'the writing column is the scroller');
+like($css, qr/\.editor_content_area img,[^}]*max-width: 100% !important;[^}]*max-height: min\(70vh, 100%\)/s,
+	'a picture is contained by the column and the window');
+like($css, qr/\.editor_button_danger \{[^}]*var\(--runway-bad/, 'the danger button takes the theme colour');
+like($css, qr/\.editor_save_saved \{[^}]*var\(--runway-good/, 'the saved state takes the theme colour');
+unlike($css, qr/\.editor_button_danger \{[^}]*#b3261e/s, 'no hard-coded red on the danger button');
+
+# --- the AI prompt block -----------------------------------------------------
+like($template, qr/id="editor_add_ai"/, 'the toolbar has an AI block button');
+like($js, qr/function editorAiBlock\(/, 'an AI block is built from a prompt');
+like($js, qr{/manager/editor/ai_generate}, 'the block asks the AI route for its answer');
+like($js, qr/function editorAiNeutralise\(/, 'the prompt field is neutralised before saving');
+like($js, qr/editorAiNeutraliseAll\(area\)/, 'a save neutralises every AI block first');
+like($js, qr/function editorAiFill\(/, 'the answer is filled as plain paragraphs');
+unlike($js, qr/output\.innerHTML\s*=/, 'the AI answer is never parsed as HTML');
+my $route = read_file("$root/lib/JawnOS/Routes/manager_misc2.pm");
+my $ctl = read_file("$root/lib/JawnOS/Controller/manager_misc2.pm");
+like($route, qr{/manager/editor/ai_generate}, 'the AI route is registered');
+like($ctl, qr/sub action_99990 \{/, 'the AI route has its action');
+like($ctl, qr/ai_chat_role\(\$role,/, 'the route asks the AI role for an answer');
 
 done_testing();

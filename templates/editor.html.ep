@@ -19,6 +19,7 @@
 		<span class="editor_bar_separator"></span>
 		<button type="button" id="editor_add_text" class="editor_button" hint="<%= &subs::ui('Add a paragraph at the end') %>">+ <%= &subs::ui('Text') %></button>
 		<button type="button" id="editor_add_media" class="editor_button" hint="<%= &subs::ui('Add a picture, a track or a video') %>">+ <%= &subs::ui('Media') %></button>
+		<button type="button" id="editor_add_ai" class="editor_button" hint="<%= &subs::ui('Add an AI block: type a prompt and it fills the space with the answer') %>">+ AI</button>
 		<button type="button" id="editor_add_divider" class="editor_button editor_button_quiet" hint="<%= &subs::ui('Add a dividing rule') %>"><%= &subs::ui('Rule') %></button>
 		<input type="file" id="editor_file_picker" class="editor_file_picker" multiple accept="image/*,video/*,audio/*">
 	</div>

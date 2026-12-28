@@ -8,6 +8,7 @@ sub routes {
 	[7112, 'post', '/manager/magazine/publishing_receive', 'action_7112'],
 	[7170, 'post', '/manager/editor/save', 'action_7170'],
 	[7226, 'post', '/manager/editor/delete', 'action_7226'],
+	[99990, 'post', '/manager/editor/ai_generate', 'action_99990'],
 	[7767, 'get', '/manager/debrief_grabber', 'action_7767'],
 	[9001, 'get', '/manager/debrief', 'action_9001'],
 	[9002, 'post', '/manager/debrief', 'action_9002'],

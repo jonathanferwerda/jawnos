@@ -352,25 +352,27 @@ $topic{'video'} = {
 		],
 		related => [ 'gallery', 'folders' ]
 	};
-$topic{'editor'} = {
-		title => 'Editor', category => 'apps', app => 'editor',
-		controls => [ 'Add a dividing rule', 'Add a paragraph at the end', 'Add a picture, a track or a video', 'Article', 'Delete this article', 'Drag to move this block', 'New article' ],
-		summary => 'Write and lay out a magazine article on a page that reads like the newspaper.',
-		verified => '2026-12-07',
-		body => [
-			'Editor is the magazine surface: the article is a page you write on, not a rack of placeholders. Type straight into it. The style buttons restyle the block the caret is in - Headline, Subhead, Body, Quote or Caption - and Text starts a new paragraph. Everything is a block, so a headline, a picture, a quote and a caption are edited in place and read as a column when the article is published.',
-			'Anything can be dropped onto the page. A picture, a track, a video or a canvas dragged from another window lands as what it is; a file dropped from the desktop lands without being declared; a pasted screenshot is embedded; a URL becomes a link, or the media it points at. Pictures are shrunk and embedded in the article so the public homepage can show them without the vault, while a dropped track or video is stored with the article and linked.',
-			'Blocks move by their grip: the handle at the left of the block under the pointer drags it anywhere in the page, and Alt with the up or down arrow moves the block under the caret. Colours set the article\'s text and background, before a block is picked or on the block itself. Category decides where it belongs and Status says how far it has gone - draft, review, publish or recanted. Delete arms with a second press, and pressing the window\'s close with unsaved work asks for a second press rather than throwing it away.',
-			'The time and warranty fields use the house\'s time controls. Save, or Ctrl+S, writes the article and keeps the list in step; the toolbar shows Unsaved changes while an edit is waiting, and Saved once it is written. An article that has been published appears in the magazine and can be reopened here. The per-appointment notes editor and its variables are the separate text editor used in appointment windows; Editor is the magazine surface.'
-		],
-		steps => [
-			'Open Editor and choose an article, or press New.',
-			'Type the article; use the style buttons for a headline, a subhead, a quote or a caption.',
-			'Drop a picture, a track or a video on the page - or press Media to pick one - and drag the grip to move a block.',
-			'Set the colours, category and status, then Save (Ctrl+S).'
-		],
-		related => [ 'ide', 'notes' ]
-	};
+	$topic{'editor'} = {
+			title => 'Editor', category => 'apps', app => 'editor',
+			controls => [ 'Add a dividing rule', 'Add a paragraph at the end', 'Add a picture, a track or a video', 'Add an AI block: type a prompt and it fills the space with the answer', 'Article', 'Delete this article', 'Drag to move this block', 'New article' ],
+			summary => 'Write and lay out a magazine article on a page that reads like the newspaper.',
+			verified => '2026-12-28',
+			body => [
+				'Editor is the magazine surface: the article is a page you write on, not a rack of placeholders. Type straight into it. The style buttons restyle the block the caret is in - Headline, Subhead, Body, Quote or Caption - and Text starts a new paragraph. Everything is a block, so a headline, a picture, a quote and a caption are edited in place and read as a column when the article is published.',
+				'Anything can be dropped onto the page. A picture, a track, a video or a canvas dragged from another window lands as what it is; a file dropped from the desktop lands without being declared; a pasted screenshot is embedded; a URL becomes a link, or the media it points at. Pictures are shrunk and embedded in the article so the public homepage can show them without the vault, while a dropped track or video is stored with the article and linked. A picture or video stays inside the writing column: it is never wider than the page or taller than the window, and the column scrolls instead of the window.',
+				'Blocks move by their grip: the handle at the left of the block under the pointer drags it anywhere in the page, and Alt with the up or down arrow moves the block under the caret. Colours set the article\'s text and background, before a block is picked or on the block itself. Category decides where it belongs and Status says how far it has gone - draft, review, publish or recanted. Delete arms with a second press, and pressing the window\'s close with unsaved work asks for a second press rather than throwing it away.',
+				'An AI block is a prompt tag: press + AI, type a prompt in the block and press Run (or Ctrl+Enter). The model\'s answer fills the block\'s space as plain paragraphs, and the block saves with the article; click its AI tag or prompt to change the prompt and run it again. The house\'s Chat model answers, or the Guide\'s when no Chat model is set.',
+				'The time and warranty fields use the house\'s time controls. Save, or Ctrl+S, writes the article and keeps the list in step; the toolbar shows Unsaved changes while an edit is waiting, and Saved once it is written. An article that has been published appears in the magazine and can be reopened here. The per-appointment notes editor and its variables are the separate text editor used in appointment windows; Editor is the magazine surface.'
+			],
+			steps => [
+				'Open Editor and choose an article, or press New.',
+				'Type the article; use the style buttons for a headline, a subhead, a quote or a caption.',
+				'Drop a picture, a track or a video on the page - or press Media to pick one - and drag the grip to move a block.',
+				'Press + AI, type a prompt and press Run to fill that block with the answer.',
+				'Set the colours, category and status, then Save (Ctrl+S).'
+			],
+			related => [ 'ide', 'notes' ]
+		};
 $topic{'ide'} = {
 		title => 'IDE', category => 'apps', app => 'ide',
 		templates => [ 'templates/ide.html.ep', 'public/js/manager/ide.js', 'templates/apps/coding_chat.html.ep', 'public/js/manager/coding.js', 'templates/apps/ide_agent.html.ep', 'public/js/manager/ide_agent.js', 'public/js/manager/ide_land.js', 'templates/apps/intelligence/claim_board.html.ep', 'templates/apps/intelligence/claim_job.html.ep', 'templates/apps/intelligence/claim_job_node.html.ep', 'templates/apps/intelligence/claim_job_proposal.html.ep', 'templates/apps/intelligence/claim_job_ready.html.ep', 'templates/apps/intelligence/claim_progress_node.html.ep' ],

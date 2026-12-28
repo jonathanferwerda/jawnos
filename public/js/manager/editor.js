@@ -202,6 +202,7 @@ function editorInit(source, win) {
 		// server's allowlist
 		area.innerHTML = (source == 'new' || !stored) ? '' : (stored.textContent || '');
 		editorTidy(area);
+		editorAiRefresh(area);
 	}
 	editor_bound_once(w);
 	editorFitWindow(w);
@@ -747,6 +748,187 @@ function editorInsertTransfer(data, at, win) {
 	return handled;
 }
 
+// ---------------------------------------------------------------- AI block
+
+// An AI block is a prompt tag whose answer fills its own space. The saved
+// markup holds only the tag, the prompt as plain text and the answer's
+// paragraphs; the textarea and the Run button exist while a person is editing
+// the prompt, never in the stored article (the allowlist would drop them).
+function editorAiBlock(prompt) {
+	var block = document.createElement('div');
+	block.className = 'editor_ai_block';
+	block.setAttribute('contenteditable', 'false');
+	var head = document.createElement('div');
+	head.className = 'editor_ai_head';
+	var tag = document.createElement('span');
+	tag.className = 'editor_ai_tag';
+	tag.textContent = 'AI';
+	head.appendChild(tag);
+	var text = document.createElement('span');
+	text.className = 'editor_ai_prompt_text';
+	text.textContent = prompt || '';
+	head.appendChild(text);
+	var output = document.createElement('div');
+	output.className = 'editor_ai_output';
+	block.appendChild(head);
+	block.appendChild(output);
+	return block;
+}
+
+// The prompt is a plain-text span in the stored article; clicking it (or the
+// tag) swaps in the field and the Run button so the prompt can be typed.
+function editorAiEdit(block) {
+	if (!block || block.querySelector('.editor_ai_prompt')) { return; }
+	var head = block.querySelector('.editor_ai_head');
+	if (!head) { return; }
+	var text = head.querySelector('.editor_ai_prompt_text');
+	var prompt = text ? (text.textContent || '') : '';
+	if (text) { head.removeChild(text); }
+	var field = document.createElement('textarea');
+	field.className = 'editor_ai_prompt';
+	field.setAttribute('rows', '2');
+	field.setAttribute('placeholder', editorT('Type a prompt \u2014 the answer fills the space below', 'Type a prompt \u2014 the answer fills the space below'));
+	field.value = prompt;
+	head.appendChild(field);
+	var run = document.createElement('button');
+	run.type = 'button';
+	run.className = 'editor_button editor_ai_run';
+	run.textContent = editorT('Run', 'Run');
+	head.appendChild(run);
+	try { field.focus(); } catch (e) {}
+}
+
+// Put the field back to the stored shape: the prompt becomes plain text again
+// so the saved article carries no form control and reopening is clean.
+function editorAiNeutralise(block) {
+	if (!block) { return; }
+	var head = block.querySelector('.editor_ai_head');
+	if (!head) { return; }
+	var field = head.querySelector('.editor_ai_prompt');
+	if (field) {
+		var prompt = field.value || '';
+		var text = head.querySelector('.editor_ai_prompt_text');
+		if (!text) {
+			text = document.createElement('span');
+			text.className = 'editor_ai_prompt_text';
+			head.appendChild(text);
+		}
+		text.textContent = prompt;
+		head.removeChild(field);
+	}
+	var run = head.querySelector('.editor_ai_run');
+	if (run) { head.removeChild(run); }
+	block.classList.remove('editor_ai_busy');
+}
+
+function editorAiNeutraliseAll(area) {
+	if (!area) { return; }
+	var blocks = area.querySelectorAll('.editor_ai_block');
+	for (var i = 0; i < blocks.length; i++) { editorAiNeutralise(blocks[i]); }
+}
+
+// Plain text in, paragraphs out. The model's answer is never parsed as HTML:
+// every line becomes its own text node, so nothing it writes can become markup.
+function editorAiFill(block, answer) {
+	if (!block) { return; }
+	var output = block.querySelector('.editor_ai_output');
+	if (!output) { return; }
+	output.textContent = '';
+	var parts = String(answer || '').replace(/\r\n/g, '\n').split(/\n{2,}/);
+	for (var i = 0; i < parts.length; i++) {
+		var chunk = parts[i].replace(/^\s+|\s+$/g, '');
+		if (!chunk.length) { continue; }
+		var p = document.createElement('p');
+		p.textContent = chunk;
+		output.appendChild(p);
+	}
+	if (!output.children.length && String(answer || '').length) {
+		var one = document.createElement('p');
+		one.textContent = String(answer);
+		output.appendChild(one);
+	}
+}
+
+function editorAiGenerate(block, win) {
+	if (!block) { return; }
+	var field = block.querySelector('.editor_ai_prompt');
+	if (!field) { editorAiEdit(block); field = block.querySelector('.editor_ai_prompt'); }
+	var prompt = field ? (field.value || '').replace(/^\s+|\s+$/g, '') : '';
+	if (!prompt.length) {
+		if (field) { try { field.focus(); } catch (e) {} }
+		return;
+	}
+	if (block.classList.contains('editor_ai_busy')) { return; }
+	var w = editorWind(win || block);
+	var output = block.querySelector('.editor_ai_output');
+	block.classList.add('editor_ai_busy');
+	if (output) { output.textContent = editorT('Thinking\u2026', 'Thinking\u2026'); }
+	$.ajax({
+		url: '/manager/editor/ai_generate',
+		type: 'POST',
+		data: { prompt: prompt, article_uuid: (editorStateFor(w).article || 'none') },
+		success: function(response) {
+			var out = response || {};
+			try { out = (typeof out === 'string') ? JSON.parse(out) : out; } catch (e) { out = {}; }
+			block.classList.remove('editor_ai_busy');
+			if (out.ok) {
+				editorAiFill(block, out.text || '');
+				editorAiNeutralise(block);
+				editorDirty(w);
+			}
+			else if (output) {
+				output.textContent = out.error || editorT('The AI did not answer.', 'The AI did not answer.');
+			}
+		},
+		error: function() {
+			block.classList.remove('editor_ai_busy');
+			if (output) { output.textContent = editorT('The AI did not answer.', 'The AI did not answer.'); }
+		}
+	});
+}
+
+function editorAddAi(at, win) {
+	var w = editorWindowOr(win);
+	var st = editorStateFor(w);
+	var block = editorAiBlock('');
+	if (!at) { at = { block: st.selected, after: true }; }
+	editorInsert(block, at, w);
+	editorDirty(w);
+	editorAiEdit(block);
+	if (st) { st.selected = block; }
+	return block;
+}
+
+// Stored blocks come back from the allowlist without the editing furniture; a
+// block that a person had left with its field open is put back to reading shape.
+function editorAiRefresh(area) {
+	if (!area) { return; }
+	var blocks = area.querySelectorAll('.editor_ai_block');
+	for (var i = 0; i < blocks.length; i++) {
+		var b = blocks[i];
+		b.setAttribute('contenteditable', 'false');
+		var head = b.querySelector('.editor_ai_head');
+		if (!head) {
+			head = document.createElement('div');
+			head.className = 'editor_ai_head';
+			var tag = document.createElement('span');
+			tag.className = 'editor_ai_tag';
+			tag.textContent = 'AI';
+			var text = document.createElement('span');
+			text.className = 'editor_ai_prompt_text';
+			head.appendChild(tag);
+			head.appendChild(text);
+			b.insertBefore(head, b.firstChild);
+		}
+		if (!b.querySelector('.editor_ai_output')) {
+			var out = document.createElement('div');
+			out.className = 'editor_ai_output';
+			b.appendChild(out);
+		}
+		editorAiNeutralise(b);
+	}
+}
+
 // ---------------------------------------------------------------- binding
 
 function editor_bound_once(win) {
@@ -878,6 +1060,27 @@ function editor_bound_once(win) {
 		editorAddText(null, editorWind(this));
 	});
 
+	$(document).on('click', '#editor_add_ai', function() {
+		editorAddAi(null, editorWind(this));
+	});
+
+	$(document).on('click', '.editor_ai_tag, .editor_ai_prompt_text', function() {
+		var block = $(this).closest('.editor_ai_block')[0];
+		editorAiEdit(block);
+	});
+
+	$(document).on('click', '.editor_ai_run', function() {
+		var block = $(this).closest('.editor_ai_block')[0];
+		editorAiGenerate(block, editorWind(this));
+	});
+
+	$(document).on('keydown', '.editor_ai_prompt', function(e) {
+		if (e.key !== 'Enter' || (!e.ctrlKey && !e.metaKey)) { return; }
+		e.preventDefault();
+		var block = $(this).closest('.editor_ai_block')[0];
+		editorAiGenerate(block, editorWind(this));
+	});
+
 	$(document).on('click', '#editor_add_divider', function() {
 		var w = editorWind(this);
 		editorAddRule(null, w);
@@ -995,6 +1198,7 @@ function editor_bound_once(win) {
 		var w = editorWind(this);
 		var st = editorStateFor(w);
 		var area = editorArea(w);
+		editorAiNeutraliseAll(area);
 		var content = area ? area.innerHTML : '';
 		var headline = area ? area.querySelector('h1, h2, h3') : null;
 		var paragraph = area ? area.querySelector('p') : null;

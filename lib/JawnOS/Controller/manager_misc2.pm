@@ -167,6 +167,45 @@ sub action_7226 {
 	$c->render('text' => 'ok');
 }
 
+# POST /manager/editor/ai_generate
+#
+# An AI block in the Editor asks one prompt and fills its space with the answer.
+# The prompt is plain text and the answer comes back as plain text; the page
+# builds the paragraphs itself, so the model cannot inject markup into the
+# article. A model can take a minute, so the call runs in the child and the
+# worker stays free. The house's Chat role is asked first; a desk with no Chat
+# model falls back to the Guide's role.
+sub action_99990 {
+	my $c = shift;
+	my $prompt = $c->param('prompt');
+	$prompt = '' unless defined $prompt && !ref $prompt;
+	$prompt =~ s/\A\s+|\s+\z//g;
+	$prompt = substr($prompt, 0, 8000);
+	if (!length $prompt) {
+		$c->render(json => { ok => 0, error => 'Type a prompt for the AI block.' });
+		return;
+	}
+	my ($chat) = &subs::ai_role_models('chatbot_model');
+	my $role = (defined $chat && length $chat) ? 'chatbot_model' : 'help_assistant';
+	my $thinking = eval { &subs::ai_role_thinking_effective($role) } || '';
+	my @messages = (
+		{ role => 'system', content => 'You are the house\'s writing assistant inside the magazine Editor. Answer the prompt directly as article-ready prose. Do not mention that you are an AI. Use plain paragraphs; no markdown headings or code fences.' },
+		{ role => 'user', content => $prompt },
+	);
+	&subs::render_in_subprocess($c, sub {
+		my ($text, $err) = &subs::ai_chat_role($role, \@messages, $thinking);
+		return { text => (defined $text ? $text : ''), err => $err };
+	}, sub {
+		my ($c, $r) = @_;
+		$r ||= {};
+		if ($r->{'err'} || !length($r->{'text'} // '')) {
+			$c->render(json => { ok => 0, error => ($r->{'err'} || 'The AI did not answer.') });
+			return;
+		}
+		$c->render(json => { ok => 1, text => $r->{'text'}, role => $role });
+	});
+}
+
 # GET /manager/debrief_grabber
 sub action_7767 {
 	my $c = shift;
