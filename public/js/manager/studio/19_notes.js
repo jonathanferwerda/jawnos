@@ -117,6 +117,43 @@ function studioNotesIsBlack(n) {
 	return pc === 1 || pc === 3 || pc === 6 || pc === 8 || pc === 10;
 }
 
+// ---- the key signature under the clip --------------------------------------
+// The measure map carries a key signature (such as "A minor") at the clip's
+// start; the piano roll shades its scale tones and marks the tonic.
+function studioNotesKeyText() {
+	var st = studioNotesState;
+	var time = (st.take && Number(st.take.startTime)) || 0;
+	if (typeof studioMeasuresAtTime === 'function') {
+		var at = studioMeasuresAtTime(time);
+		if (at && at.key) { return at.key; }
+	}
+	if (typeof mixer !== 'undefined' && mixer && mixer['time'] && mixer['time']['key']) {
+		return String(mixer['time']['key']);
+	}
+	return 'C major';
+}
+
+function studioNotesKeyInfo() {
+	var names = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+	var raw = studioNotesKeyText();
+	if (typeof studioMeasureKeyClean === 'function') { raw = studioMeasureKeyClean(raw); }
+	var parts = String(raw || 'C major').split(/\s+/);
+	var tonic = names.indexOf(parts[0]);
+	if (tonic < 0) { tonic = 0; }
+	var minor = /minor/i.test(parts[1] || '');
+	return {
+		key: String(raw || 'C major'),
+		tonic: tonic,
+		minor: minor,
+		scale: minor ? [0, 2, 3, 5, 7, 8, 10] : [0, 2, 4, 5, 7, 9, 11]
+	};
+}
+
+function studioNotesKeyDegree(key, note) {
+	var pc = ((Math.round(Number(note) || 0) % 12) + 12) % 12;
+	return ((pc - key.tonic) % 12 + 12) % 12;
+}
+
 // ---- the take's own numbers ------------------------------------------------
 
 // A clip needs a length before a note can be kept inside it. `beats` wins when
@@ -218,6 +255,7 @@ function studioNotesDraw() {
 	if (!fit) { return; }
 	var ctx = fit.ctx, w = fit.w, h = fit.h;
 	var theme = studioNotesTheme();
+	var key = studioNotesKeyInfo();
 	var take = st.take;
 	var beats = take ? (Number(take.beats) || 0) : 0;
 	var bpbar = st.beatsPerBar || 4;
@@ -228,7 +266,8 @@ function studioNotesDraw() {
 	ctx.fillStyle = theme.panel2;
 	ctx.fillRect(0, 0, w, h);
 
-	// semitone rows: accidentals are a shade darker, and every octave is ruled
+	// semitone rows: accidentals are a shade darker, every octave is ruled,
+	// and the key signature shades the scale tones with the tonic tinted
 	var rows = Math.ceil(h / STUDIO_NOTES_ROW) + 1;
 	for (var i = 0; i < rows; i++) {
 		var note = st.topNote - i;
@@ -237,6 +276,19 @@ function studioNotesDraw() {
 		if (studioNotesIsBlack(note)) {
 			ctx.globalAlpha = 0.055;
 			ctx.fillStyle = theme.ink;
+			ctx.fillRect(0, y, w, STUDIO_NOTES_ROW);
+			ctx.globalAlpha = 1;
+		}
+		var degree = studioNotesKeyDegree(key, note);
+		if (degree === 0) {
+			ctx.globalAlpha = 0.14;
+			ctx.fillStyle = theme.accent;
+			ctx.fillRect(0, y, w, STUDIO_NOTES_ROW);
+			ctx.globalAlpha = 1;
+		}
+		else if (key.scale.indexOf(degree) === -1) {
+			ctx.globalAlpha = 0.14;
+			ctx.fillStyle = theme.line;
 			ctx.fillRect(0, y, w, STUDIO_NOTES_ROW);
 			ctx.globalAlpha = 1;
 		}
@@ -390,6 +442,7 @@ function studioNotesDrawKeys(theme) {
 	if (!fit) { return; }
 	var ctx = fit.ctx, w = fit.w, h = fit.h;
 	var st = studioNotesState;
+	var key = studioNotesKeyInfo();
 	ctx.clearRect(0, 0, w, h);
 	ctx.fillStyle = theme.panel2;
 	ctx.fillRect(0, 0, w, h);
@@ -402,6 +455,11 @@ function studioNotesDrawKeys(theme) {
 		ctx.globalAlpha = black ? 0.28 : 0.10;
 		ctx.fillStyle = theme.ink;
 		ctx.fillRect(0, y, w, STUDIO_NOTES_ROW - 1);
+		if (studioNotesKeyDegree(key, note) === 0) {
+			ctx.globalAlpha = 0.18;
+			ctx.fillStyle = theme.accent;
+			ctx.fillRect(0, y, w, STUDIO_NOTES_ROW - 1);
+		}
 		ctx.globalAlpha = 0.4;
 		ctx.strokeStyle = theme.line;
 		ctx.beginPath();
@@ -464,7 +522,8 @@ function studioNotesReadout() {
 			var name = patch.name || patch.family || '';
 			var bits = [
 				bars + ' ' + studioNotesText(bars === 1 ? 'bar' : 'bars'),
-				Math.round(studioNotesBpm()) + ' BPM'
+				Math.round(studioNotesBpm()) + ' BPM',
+				studioNotesKeyInfo().key
 			];
 			if (name) { bits.push(String(name)); }
 			var seconds = studioNotesClipSeconds();

@@ -34,7 +34,8 @@ function studioInit(data, el) {
 					loop_bars: studio_defaults['loop_bars'] || 4,
 					snap: studio_defaults['snap'] || 'bar',
 					count_in: (studio_defaults['count_in'] === undefined ? '' : studio_defaults['count_in']),
-					monitor: studio_defaults['monitor'] || 'no'
+					monitor: studio_defaults['monitor'] || 'no',
+					key: studio_defaults['key_signature'] || 'C major'
 				},
 				buttons: { record: { obg: '', bg: 'red', interval: '' }, stop: { obg: '', bg: 'lightgreen', interval: '' }, play: { obg: '', bg: 'yellow', interval: '' } },
 				settings: response.settings,
@@ -962,6 +963,7 @@ function studioRetriever() {
 	if (mixer['time']) {
 		if (mixer['time']['bpm']) { studioDom('#studio_bpm').val(mixer['time']['bpm']); }
 		if (mixer['time']['sig']) { studioDom('#studio_signature').val(mixer['time']['sig']); }
+		if (typeof studioMeasureConfigKeySync === 'function') { studioMeasureConfigKeySync(); }
 		if (mixer['time']['loop']) { mixer['time']['loop'] = mixer['time']['loop']; }
 	}
 

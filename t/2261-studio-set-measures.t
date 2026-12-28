@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/studio/02_canvas.js public/js/manager/studio/03_editing.js public/js/manager/studio/04_knobs.js public/js/manager/studio/06_controls.js templates/studio/markup.html.ep templates/studio/style.html.ep perl/help/topics_apps.pl t/2261-studio-set-measures.t
+# tests-for: public/js/manager/studio/02_canvas.js public/js/manager/studio/03_editing.js public/js/manager/studio/04_knobs.js public/js/manager/studio/06_controls.js public/js/manager/studio/19_notes.js templates/studio/markup.html.ep templates/studio/style.html.ep perl/help/topics_apps.pl t/2261-studio-set-measures.t
 # covers:    The Studio ruler's Set Measures menu and dialog: right-click a bar
 #            on the ruler, choose Set Measures, and edit the tempo and time
 #            signature at that point. Changes live in the song's measure map,
@@ -21,6 +21,7 @@ my $canvas  = read_file("$root/public/js/manager/studio/02_canvas.js");
 my $edit    = read_file("$root/public/js/manager/studio/03_editing.js");
 my $knobs   = read_file("$root/public/js/manager/studio/04_knobs.js");
 my $ctrl    = read_file("$root/public/js/manager/studio/06_controls.js");
+my $notes   = read_file("$root/public/js/manager/studio/19_notes.js");
 my $help    = read_file("$root/perl/help/topics_apps.pl");
 
 # --- the dialog markup and style --------------------------------------------
@@ -74,7 +75,7 @@ like($ctrl, qr/studioMeasuresSet\(studioBarIndexAtTime\(mixer\['time'\]\['positi
 	'the tempo field edits the measure under the playhead');
 like($ctrl, qr/studioMeasuresSet\(studioBarIndexAtTime\(mixer\['time'\]\['position'\] \|\| 0\), mixer\['time'\]\['bpm'\] \|\| 120, sig\);/,
 	'the signature field edits the measure under the playhead');
-like($ctrl, qr/if \(typeof studioMeasuresFollow === 'function'\) \{ studioMeasuresFollow\(false\); \}\s*mixer\['admin'\]/,
+like($ctrl, qr/if \(typeof studioMeasuresFollow === 'function'\) \{ studioMeasuresFollow\(false\); \}[\s\S]{0,160}mixer\['admin'\]/,
 	'a loaded song shows the measure under its playhead');
 
 # --- saving keeps the base measure ------------------------------------------
@@ -100,8 +101,29 @@ like($knobs, qr/song\['admin'\]\['key'\] = measureBase\.key;/, 'save stores the 
 like($ctrl, qr/mixer\['time'\]\['key'\] = admin\['key'\] \|\| mixer\['time'\]\['key'\] \|\| 'C major';/,
 	'load restores the base key signature');
 
+# --- Configure sets the key at the start of the song -------------------------
+like($markup, qr/setting="key_signature"/, 'Configure carries the key signature selector');
+like($markup, qr/Key signature<br>/, 'Configure labels the key signature');
+like($markup, qr/my \$key_option = "\$key_tonic \$key_mode"/, 'Configure lists every major and minor key');
+like($ctrl, qr/if \(setting == 'key_signature'\)/, 'Configure applies the key signature');
+like($ctrl, qr/studioMeasuresSet\(0, base\.bpm, base\.sig, key\);/, 'Configure sets the base measure key at bar 0');
+like($knobs, qr/key: studio_defaults\['key_signature'\] \|\| 'C major'/, 'a new song starts on the configured key');
+like($edit, qr/function studioMeasureConfigKeySync\(\)/, 'the Configure selector follows the song base key');
+
+# --- the note editor highlights the key signature's scale --------------------
+like($notes, qr/function studioNotesKeyText\(\)/, 'the editor reads the key at the clip start');
+like($notes, qr/function studioNotesKeyInfo\(\)/, 'the key is parsed into a tonic and scale');
+like($notes, qr/function studioNotesKeyDegree\(key, note\)/, 'a row maps to its scale degree');
+like($notes, qr/var key = studioNotesKeyInfo\(\);/, 'the roll reads the key before drawing');
+like($notes, qr/key\.scale\.indexOf\(degree\)/, 'out-of-scale rows are shaded');
+like($notes, qr/if \(degree === 0\)[\s\S]{0,120}theme\.accent/, 'the tonic row is tinted');
+like($notes, qr/studioNotesKeyInfo\(\)\.key/, 'the readout names the key signature');
+like($edit, qr/window\.studioNotesRefresh\(\)/, 'a key change refreshes the note editor');
+
 # --- the help topic describes it --------------------------------------------
 like($help, qr/Right-click the ruler[\s\S]{0,120}Set Measures/, 'the help topic explains the ruler menu');
+like($help, qr/Configure also carries a Key signature selector/, 'the help topic names the Configure key');
+like($help, qr/roll shades the scale tones/, 'the help topic describes the note editor highlight');
 like($help, qr/Key signature at this measure, such as C major/, 'the help topic names the key signature field');
 like($help, qr/Remove measure change/, 'the help topic names the remove button');
 

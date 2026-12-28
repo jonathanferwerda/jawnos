@@ -158,6 +158,13 @@ function studioMeasureBase() {
 	return studioMeasureMap()[0];
 }
 
+// Configure's key signature selector shows the song's base key (bar 0).
+function studioMeasureConfigKeySync() {
+	if (typeof studioDom !== 'function') { return; }
+	var el = studioDom('.studio_config[setting="key_signature"]');
+	if (el.length) { el.val(studioMeasureBase().key); }
+}
+
 function studioMeasureSegmentAtTime(t) {
 	var segs = studioMeasureSegments();
 	var found = segs[0];
@@ -234,6 +241,7 @@ function studioMeasuresFollow(force) {
 		if (studioDom('#studio_signature').length) { studioDom('#studio_signature').val(at.sig); }
 	}
 	if (changedTempo && typeof studioTempoSyncAll === 'function') { studioTempoSyncAll(); }
+	if (changedKey && typeof window !== 'undefined' && typeof window.studioNotesRefresh === 'function') { window.studioNotesRefresh(); }
 	return changedTempo || changedKey;
 }
 
@@ -265,6 +273,7 @@ function studioMeasuresSet(bar, bpm, sig, key) {
 		kept.push(m);
 	});
 	mixer['time']['measures'] = kept.map(function (m) { return { bar: m.bar, bpm: m.bpm, sig: m.sig, key: m.key }; });
+	studioMeasureConfigKeySync();
 	studioMeasuresFollow(true);
 	if (typeof studioTempoSyncAll === 'function') { studioTempoSyncAll(); }
 	if (typeof studioNoteClipsRestretch === 'function') { studioNoteClipsRestretch(); }
@@ -272,6 +281,7 @@ function studioMeasuresSet(bar, bpm, sig, key) {
 	if (typeof studioTimeDisplay === 'function') { studioTimeDisplay(); }
 	if (typeof studioDrawTracks === 'function') { studioDrawTracks(); }
 	if (typeof studioSaver === 'function') { studioSaver(); }
+	if (typeof window !== 'undefined' && typeof window.studioNotesRefresh === 'function') { window.studioNotesRefresh(); }
 	return kept;
 }
 
@@ -287,6 +297,7 @@ function studioMeasuresRemove(bar) {
 		kept.push(m);
 	});
 	mixer['time']['measures'] = kept.map(function (m) { return { bar: m.bar, bpm: m.bpm, sig: m.sig, key: m.key }; });
+	studioMeasureConfigKeySync();
 	studioMeasuresFollow(true);
 	if (typeof studioTempoSyncAll === 'function') { studioTempoSyncAll(); }
 	if (typeof studioNoteClipsRestretch === 'function') { studioNoteClipsRestretch(); }
@@ -294,6 +305,7 @@ function studioMeasuresRemove(bar) {
 	if (typeof studioTimeDisplay === 'function') { studioTimeDisplay(); }
 	if (typeof studioDrawTracks === 'function') { studioDrawTracks(); }
 	if (typeof studioSaver === 'function') { studioSaver(); }
+	if (typeof window !== 'undefined' && typeof window.studioNotesRefresh === 'function') { window.studioNotesRefresh(); }
 }
 
 // ---- the ruler's measure menu and dialog -----------------------------------

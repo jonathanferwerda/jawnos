@@ -705,6 +705,16 @@
 						</td>
 					</tr>
 					<tr>
+						<td>Key signature<br><span style="font-size:12px;">the key at the start of the song; Set Measures on the ruler changes it later</span></td>
+						<td>
+							<select class="studio_config" setting="key_signature">
+								<% foreach my $key_mode ('major', 'minor') { foreach my $key_tonic (qw(C C# D D# E F F# G G# A A# B)) { my $key_option = "$key_tonic $key_mode"; %>
+								<option value="<%= $key_option %>"<%= (($settings->{'key_signature'} || 'C major') eq $key_option) ? ' selected' : '' %>><%= $key_option %></option>
+								<% } } %>
+							</select>
+						</td>
+					</tr>
+					<tr>
 						<td>Count-in (beats)<br><span style="font-size:12px;">clicks this many beats before recording starts; blank follows the signature (4 in 4/4), 0 turns it off</span></td>
 						<td><input class="studio_config" setting="count_in" value="<%= $settings->{'count_in'} || '' %>"></td>
 					</tr>

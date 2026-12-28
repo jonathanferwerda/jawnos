@@ -925,6 +925,7 @@ function studioLoad(uuid) {
 			studioDom('#studio_signature').val(mixer['time']['sig']);
 			studioDom('#studio_bpm').val(mixer['time']['bpm']);
 			if (typeof studioMeasuresFollow === 'function') { studioMeasuresFollow(false); }
+			if (typeof studioMeasureConfigKeySync === 'function') { studioMeasureConfigKeySync(); }
 			mixer['admin'] = mixer['admin'] || {};
 			mixer['admin']['video_toggle'] = admin['video_toggle'];
 			studioDom('#studio_video_toggle').attr('toggled', admin['video_toggle']);
@@ -1251,6 +1252,19 @@ $(document).on('change', '.studio_config', function() {
 		mixer['time']['snap'] = value;
 		studioSaver();
 		studioDrawTracks();
+		return;
+	}
+	if (setting == 'key_signature') {
+		var key = (typeof studioMeasureKeyClean === 'function') ? studioMeasureKeyClean(value) : 'C major';
+		var base = (typeof studioMeasureBase === 'function') ? studioMeasureBase() : null;
+		if (base && typeof studioMeasuresSet === 'function') {
+			studioMeasuresSet(0, base.bpm, base.sig, key);
+		}
+		else {
+			if (!mixer['time']) { mixer['time'] = {}; }
+			mixer['time']['key'] = key;
+			studioSaver();
+		}
 		return;
 	}
 	if (setting == 'sample_rate') {
