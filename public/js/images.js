@@ -134,9 +134,11 @@ function galleryDay(ms) {
 	var date = new Date(Number(ms) || Date.now());
 	try {
 		return date.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' });
-	} catch (e) {
-		return date.toDateString();
+	} catch (e) {}
+	if (typeof date.getFullYear === 'function') {
+		return galleryDaysLong[date.getDay()] + ', ' + galleryMonthsShort[date.getMonth()] + ' ' + date.getDate() + ', ' + date.getFullYear();
 	}
+	return '';
 }
 
 // ---- lazy tiles -------------------------------------------------------------
@@ -412,6 +414,16 @@ function galleryInitWindow(response, node) {
 		var grid_el = root.find('#gallery_grid')[0];
 		if (grid_el) { st.gridObserver.observe(grid_el); }
 	}
+	else if (window.MutationObserver && !st.gridObserver) {
+		// jawn-web has no ResizeObserver yet: watch the window's own geometry.
+		var observed_win = target.win;
+		st.gridObserver = new MutationObserver(function() {
+			var t = galleryResolve(observed_win);
+			if (t) { galleryJustify(t); }
+		});
+		var win_el = target.win[0];
+		if (win_el) { st.gridObserver.observe(win_el, { attributes: true, attributeFilter: ['style', 'class'] }); }
+	}
 	return target;
 }
 
@@ -650,6 +662,9 @@ function galleryItemRatio(item) {
 }
 
 // [[gallery-time-groups]]
+var galleryMonthsShort = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+var galleryMonthsLong = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+var galleryDaysLong = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 // Time headings for the wall. A day with ten or more photos keeps its own
 // heading; lighter days are gathered into the week that holds them, and a
 // week still lighter than ten photos is gathered into its month.
@@ -659,9 +674,9 @@ function galleryDayKey(ms) {
 }
 function galleryWeekKey(ms) {
 	var d = new Date(Number(ms) || 0);
-	d.setHours(0, 0, 0, 0);
-	d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
-	return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
+	var back = (d.getDay() + 6) % 7;
+	var monday = new Date(Number(d.getTime()) - back * 86400000);
+	return monday.getFullYear() + '-' + (monday.getMonth() + 1) + '-' + monday.getDate();
 }
 function galleryMonthKey(ms) {
 	var d = new Date(Number(ms) || 0);
@@ -669,21 +684,19 @@ function galleryMonthKey(ms) {
 }
 function galleryWeekLabel(ms) {
 	var d = new Date(Number(ms) || 0);
-	d.setHours(0, 0, 0, 0);
-	d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+	var back = (d.getDay() + 6) % 7;
+	var monday = new Date(Number(d.getTime()) - back * 86400000);
 	try {
-		return jawnosT('Week of') + ' ' + d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-	} catch (e) {
-		return jawnosT('Week of') + ' ' + d.toDateString();
-	}
+		return jawnosT('Week of') + ' ' + monday.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+	} catch (e) {}
+	return jawnosT('Week of') + ' ' + galleryMonthsShort[monday.getMonth()] + ' ' + monday.getDate() + ', ' + monday.getFullYear();
 }
 function galleryMonthLabel(ms) {
 	var d = new Date(Number(ms) || 0);
 	try {
 		return d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
-	} catch (e) {
-		return String(d.getMonth() + 1) + '/' + d.getFullYear();
-	}
+	} catch (e) {}
+	return galleryMonthsLong[d.getMonth()] + ' ' + d.getFullYear();
 }
 function galleryTimeGroups(items) {
 	var days = [];

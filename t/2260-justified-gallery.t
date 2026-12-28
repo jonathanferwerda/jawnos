@@ -99,14 +99,17 @@ JS
 
 # --- time headings combine light periods ------------------------------------
 my ($tg) = $images =~ m{// \[\[gallery-time-groups\]\](.*?)// \[\[/gallery-time-groups\]\]}s;
+my ($gday) = $images =~ /(function galleryDay\(ms\)\s*\{.*?\n\}\n)/s;
 ok(defined $tg, 'the time grouping is marked for the runtime check');
+ok(defined $gday, 'galleryDay is readable for the fallback check');
 SKIP: {
-	skip 'node is not installed', 1 unless $node && defined $tg;
+	skip 'node is not installed', 1 unless $node && defined $tg && defined $gday;
 	my $script = <<"JS";
 function jawnosT(s) { return s; }
-function galleryDay(ms) { var d = new Date(Number(ms) || 0); return 'day:' + d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
 $tg
+$gday
 function fail(message) { console.error(message); process.exit(1); }
+['setHours', 'setDate', 'toLocaleDateString', 'toDateString'].forEach(function (n) { try { delete Date.prototype[n]; } catch (e) {} });
 function at(y, m, d) { return new Date(y, m - 1, d, 12, 0, 0).getTime(); }
 var items = [];
 function add(n, y, m, d) { for (var i = 0; i < n; i++) { items.push({ sort_time: at(y, m, d) }); } }
@@ -126,7 +129,9 @@ if (g[1].from !== 12 || g[1].to !== 15) { fail('month bounds'); }
 if (g[5].from !== 42 || g[5].to !== 52) { fail('last week bounds ' + g[5].from + '-' + g[5].to); }
 if (g[0].label.indexOf('Week of') !== 0) { fail('week label ' + g[0].label); }
 if (g[1].label.indexOf('2026') < 0 || g[1].label === g[0].label) { fail('month label ' + g[1].label); }
-if (g[2].label.indexOf('day:') !== 0) { fail('day label ' + g[2].label); }
+if (g[2].label.indexOf('2026') < 0) { fail('day label ' + g[2].label); }
+var dl = galleryDay(at(2026, 6, 1));
+if (!dl || dl.indexOf('2026') < 0) { fail('day fallback ' + dl); }
 process.exit(0);
 JS
 	my ($fh, $file) = tempfile(SUFFIX => '.js', UNLINK => 1);
@@ -135,6 +140,16 @@ JS
 	my $rc = system($node, $file);
 	is($rc, 0, 'days under ten gather into weeks, light weeks into months');
 }
+unlike($tg // '', qr/\.setDate\(|\.setHours\(/,
+	'the time grouping never calls Date setters (jawn-web lacks them)');
+like($images, qr/galleryDaysLong\[date\.getDay\(\)\]/,
+	'galleryDay falls back to getter-only month and day names');
+unlike($images, qr/date\.toDateString\(\)/,
+	'no toDateString fallback (jawn-web lacks it)');
+like($images, qr/else if \(window\.MutationObserver && !st\.gridObserver\)/,
+	'jawn-web gets a geometry fallback when ResizeObserver is absent');
+like($images, qr/attributeFilter: \['style', 'class'\]/,
+	'watching the window frame style and class');
 
 # --- the gallery photo wall --------------------------------------------------
 like($gallery_tpl, qr/\.gallery_wall \{ display:flex; flex-wrap:wrap;/,
