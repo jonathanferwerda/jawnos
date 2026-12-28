@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-28
 
+- v0.1.7655 - engine: X11 IME focuses after map and filters events with a null window
 - v0.1.7654 - claims: compact jawnos_claims list and recent-only piggyback
 - v0.1.7652 - device: advertised capability tokens and panel action gating
 - v0.1.7651 - ide: preserve Teams form drafts across board poll swaps; bind assign form

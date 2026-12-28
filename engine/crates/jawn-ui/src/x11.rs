@@ -333,6 +333,7 @@ extern "C" {
         height: c_uint,
     ) -> c_int;
     fn XFlush(display: *mut Display) -> c_int;
+    fn XSync(display: *mut Display, discard: c_int) -> c_int;
     fn XInternAtom(display: *mut Display, name: *const c_char, only_if_exists: c_int) -> Atom;
     fn XSetWMProtocols(
         display: *mut Display,
@@ -483,7 +484,10 @@ impl X11Window {
         let (im, ic, ime) = open_ime(display, window);
         unsafe {
             XMapWindow(display, window);
-            XFlush(display);
+            if !ic.is_null() {
+                XSetICFocus(ic);
+            }
+            XSync(display, 0);
         }
         Ok(X11Window {
             display,
@@ -691,7 +695,7 @@ impl X11Window {
             unsafe { XNextEvent(self.display, &mut event) };
             count += 1;
             let filtered = if !self.ic.is_null() {
-                unsafe { XFilterEvent(&mut event, self.window) != 0 }
+                unsafe { XFilterEvent(&mut event, 0) != 0 }
             } else {
                 false
             };
@@ -759,6 +763,12 @@ impl X11Window {
                 // The first frame may have been drawn before the map; ask for
                 // one repaint now that the window is visible.
                 self.size_changed = true;
+                if !self.ic.is_null() {
+                    unsafe {
+                        XSetICFocus(self.ic);
+                        XSync(self.display, 0);
+                    }
+                }
             }
             BUTTON_PRESS | BUTTON_RELEASE => {
                 let button = unsafe {
