@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-28
 
+- v0.1.7672 - ai: Alibaba Token Plan subscription image, speech and video generation models
 - v0.1.7671 - gallery and music: document the justified layout state and gate reason
 - gallery and music: justify the photo grid and the icons view
 - v0.1.7670 - claims teams: relay Teams-board actions to the host that owns the board

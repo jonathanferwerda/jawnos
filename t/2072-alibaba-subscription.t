@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: lib/JawnOS/Domain/Device2.pm lib/JawnOS/Domain/Ai2.pm lib/JawnOS/Domain/Ai3.pm lib/JawnOS/Domain/Intelligence.pm lib/JawnOS/Domain/Coding.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Controller/manager_configure4.pm perl/crew.pl templates/apps/intelligence.html.ep templates/apps/intelligence/cost.html.ep public/js/manager/ide_agent.js perl/help/topics_apps.pl perl/help/topics_functions.pl
 # covers:    the Alibaba Token Plan subscription provider (Alibaba (subscription)):
 #            its key, prefix, chat models, token-plan wire, token/Credit/dollar
@@ -34,7 +35,9 @@ for my $m (qw(
 )) {
 	ok($offered{$m}, "the subscription offers $m");
 }
-ok(!$offered{'qwen-image-3.0-pro'}, 'an image-endpoint model is not a chat choice');
+ok($offered{'qwen-image-3.0-pro'}, 'an image-generation model is carried on the subscription for the media roles');
+ok($offered{'qwen-audio-3.0-tts-plus'}, 'a speech-synthesis model is carried too');
+ok($offered{'happywan'}, 'and the video family is carried as well');
 ok(!$offered{'decision-model'}, 'a decision-endpoint model is not a chat choice');
 is(subs::ai_model_provider('alibaba_subscription:qwen3.8-flash'), 'alibaba_subscription',
 	'an alibaba_subscription model routes to the subscription');
@@ -81,10 +84,43 @@ is(subs::ai_model_resolve_name(''), '', 'an empty name stays empty');
 	my ($group) = grep { ($_->{'id'} || '') eq 'alibaba_subscription' } @{ $catalogue };
 	ok($group, 'the subscription group is in the chat catalogue');
 	is($group->{'label'}, 'Alibaba (subscription)', 'with the subscription label');
-	is_deeply([ map { $_->{'name'} } @{ $group->{'models'} || [] } ], [ @{ $sub->{'models'} } ],
+	is_deeply([ map { $_->{'name'} } @{ $group->{'models'} || [] } ],
+		[ grep { !/^(?:qwen-image-|wan2\.7-image|qwen-audio-|wan3\.0-video|happyhorse-|happywan)/ } @{ $sub->{'models'} } ],
 		'every subscription chat model reaches the picker');
 	ok(!grep({ $_->{'trial'} } @{ $group->{'models'} || [] }),
 		'no subscription row is marked as a free trial');
+	ok(!grep({ $_->{'name'} =~ /^(?:qwen-image-|wan2\.7-image|qwen-audio-|wan3\.0-video|happyhorse-|happywan)/ } @{ $group->{'models'} || [] }),
+		'and no image, audio or video model is offered as a chat choice');
+}
+# The media models reach the role catalogues that can use them, never chat.
+{
+	no warnings 'redefine', 'once';
+	local *subs::pen_model_list = sub { [] };
+	local *subs::cloudflare_model_list = sub { [] };
+	local *subs::ai_opencode_catalogue_cached = sub { undef };
+	local *subs::db_select = sub { CatalogRows->new([]) };
+	local *subs::settings_grabber = sub { return {} };
+for my $case (
+	[ image      => [ qw(qwen-image-3.0-pro qwen-image-2.0-pro qwen-image-2.0 wan2.7-image wan2.7-image-pro) ] ],
+	[ 'image-edit' => [ qw(qwen-image-3.0-pro) ] ],
+	[ 'audio-gen' => [ qw(qwen-audio-3.0-tts-plus) ] ],
+	[ 'video-gen' => [ qw(wan3.0-video happyhorse-1.1-t2v happyhorse-1.1-i2v happyhorse-1.1-r2v happywan) ] ],
+) {
+	my ($cap, $want) = @{$case};
+	my $catalogue = subs::ai_model_catalogue($cap);
+	my ($group) = grep { ($_->{'id'} || '') eq 'alibaba_subscription' } @{ $catalogue };
+	ok($group, "the subscription group is in the $cap catalogue");
+	my %have = map { $_->{'name'} => 1 } @{ ($group && $group->{'models'}) || [] };
+	is_deeply([ sort grep { $have{$_} } @{$want} ], [ sort @{$want} ],
+		"the $cap catalogue carries the subscription media models");
+}
+{
+	my $chat = subs::ai_model_catalogue('chat');
+	my ($group) = grep { ($_->{'id'} || '') eq 'alibaba_subscription' } @{ $chat };
+	my %chat = map { $_->{'name'} => 1 } @{ ($group && $group->{'models'}) || [] };
+	ok(!$chat{'qwen-image-3.0-pro'} && !$chat{'qwen-audio-3.0-tts-plus'} && !$chat{'happywan'},
+		'the media models never reach the chat catalogue');
+}
 }
 
 # ---- the plan and conversion ------------------------------------------------
@@ -173,6 +209,11 @@ like($ai2, qr/alibaba_subscription => 'https:\/\/token-plan\.ap-southeast-1\.maa
 	'the Token Plan compatible endpoint is wired');
 like($ai2, qr/alibaba_subscription => 'alibaba_subscription_key'/, 'and its own key reaches the call');
 like($ai2, qr/alibaba\|alibaba_subscription\)\\z\//, 'the subscription is asked for streamed usage');
+my $eval = read_file("$root/lib/JawnOS/Domain/Evaluation.pm");
+like($eval, qr{/api/v1/services/aigc/multimodal-generation/generation}, 'the image generation/edit endpoint is wired');
+like($eval, qr{/api/v1/services/aigc/video-generation/video-synthesis}, 'the video submit endpoint is wired');
+like($eval, qr{/api/v1/tasks/}, 'the video task query endpoint is wired');
+like($eval, qr{/api/v1/services/audio/tts/SpeechSynthesizer}, 'the speech synthesis endpoint is wired');
 my $crew = read_file("$root/perl/crew.pl");
 like($crew, qr/alibaba_subscription => 'alibaba_subscription_key'/, 'Crew resolves the subscription key');
 like($crew, qr/qw\/openai anthropic google xai mistral cohere groq openrouter deepseek opencode alibaba alibaba_subscription\//,

@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # Evaluation: extracted from subroutines.pl (package subs). Loaded on
@@ -821,6 +822,51 @@ my $ai_model_provider_of = sub {
 	return 'ollama';
 };
 
+# The Alibaba Token Plan subscription's media endpoints. Image generation and
+# editing share the multimodal-generation endpoint, video is an async job polled
+# at /api/v1/tasks/{id}, and speech synthesis answers an audio URL. Each helper
+# returns ($bytes, $mime, $error), the same shape as the chat-backed generators.
+my $alibaba_subscription_base = 'https://token-plan.ap-southeast-1.maas.aliyuncs.com';
+my $alibaba_subscription_key = sub {
+	my ($settings) = @_;
+	my $raw = (ref $settings eq 'HASH') ? $settings->{'alibaba_subscription_key'} : undef;
+	return '' unless defined $raw && length $raw;
+	my $key = eval { &subs::note_decrypter(&subs::suds_grabber(), $raw) };
+	$key = $raw unless defined $key && length $key;
+	return $key;
+};
+my $alibaba_subscription_download = sub {
+	my ($ua, $url) = @_;
+	return (undef, undef, 'the media URL is not a public host') unless $ai_media_url_ok->($url);
+	my $old_redirects = $ua->max_redirects;
+	$ua->max_redirects(0);
+	my $fetch = $ua->get($url);
+	$ua->max_redirects($old_redirects);
+	return (undef, undef, 'could not download the media: ' . $fetch->error->{'message'}) if $fetch->error;
+	my $res = $fetch->res;
+	my $bytes = $res ? $res->body : undef;
+	return (undef, undef, 'the media URL returned nothing') unless defined $bytes && length $bytes;
+	return ($bytes, ($res->headers->content_type || ''), undef);
+};
+my $alibaba_subscription_media_result = sub {
+	my ($ua, $body, $mime_hint) = @_;
+	$body = {} unless ref $body eq 'HASH';
+	# Image generation/edit: output.choices[0].message.content[0].image
+	my $url = $body->{'output'}->{'choices'}->[0]->{'message'}->{'content'}->[0]->{'image'};
+	# Speech synthesis: output.audio.url
+	$url = $body->{'output'}->{'audio'}->{'url'} unless defined $url && length $url;
+	if (defined $url && $url =~ m{^data:([^;,]+)?(?:;base64)?,(.*)$}s) {
+		my ($dm, $payload) = ($1 || $mime_hint || 'application/octet-stream', $2);
+		my $bytes = MIME::Base64::decode_base64($payload);
+		return ($bytes, $dm, undef) if defined $bytes && length $bytes;
+		return (undef, undef, 'the model returned empty media data');
+	}
+	return (undef, undef, 'the model answered without a media URL') unless defined $url && length $url;
+	my ($bytes, $mime, $err) = $alibaba_subscription_download->($ua, $url);
+	return (undef, undef, $err) if $err;
+	return ($bytes, $mime || $mime_hint || '', undef);
+};
+
 sub ai_text_to_image {
 	my ($data) = @_;
 	my $prompt = $data->{'prompt'} || '';
@@ -839,6 +885,30 @@ sub ai_text_to_image {
 		$data = { %$data, 'negative_prompt' => $safe_neg };
 	}
 	my $ua = Mojo::UserAgent->new(connect_timeout => 10, inactivity_timeout => 300, request_timeout => 600);
+	if ($provider eq 'alibaba_subscription' && $model =~ /^(?:alibaba_subscription:)?(?:qwen-image-|wan2\.7-image)/i) {
+		my $key = $alibaba_subscription_key->($settings);
+		return (undef, undef, 'no Alibaba (subscription) API key is set (Configure, Plat, Provider access)') unless length $key;
+		my $real = $model; $real =~ s/^alibaba_subscription://;
+		my $payload = {
+			model => $real,
+			input => { messages => [ { role => 'user', content => [ { text => $prompt } ] } ] },
+		};
+		if ($data->{'width'} && $data->{'height'}) {
+			$payload->{'parameters'}->{'size'} = int($data->{'width'}) . '*' . int($data->{'height'});
+		}
+		$payload->{'parameters'}->{'negative_prompt'} = $data->{'negative_prompt'} if $data->{'negative_prompt'};
+		my $tx = $ua->post($alibaba_subscription_base . '/api/v1/services/aigc/multimodal-generation/generation' => {
+			'Authorization' => 'Bearer ' . $key,
+			'Content-Type'  => 'application/json',
+		} => json => $payload);
+		return (undef, undef, 'could not reach the image model: ' . $tx->error->{'message'}) if $tx->error;
+		my $res = $tx->res;
+		return (undef, undef, 'the image model answered ' . $res->code . ': ' . substr(($res->body || ''), 0, 200)) unless $res->is_success;
+		my $body = eval { $res->json } || {};
+		my ($bytes, $mime, $err) = $alibaba_subscription_media_result->($ua, $body, 'image/png');
+		return (undef, undef, $err) if $err;
+		return ($bytes, $mime || 'image/png', undef);
+	}
 	if ($model =~ /^\@cf/) {
 		my $account = $settings->{'cloudflare_account'};
 		my $token = eval { &subs::note_decrypter(&subs::suds_grabber(), $settings->{'cloudflare_token'}) } || $settings->{'cloudflare_token'};
@@ -967,6 +1037,30 @@ sub ai_image_edit {
 			my $clean = eval { &subs::_pf_clean_image_data($image) };
 			$image = $clean if defined $clean && length $clean;
 		}
+	}
+
+	# Alibaba's Qwen-Image models edit through the multimodal-generation endpoint:
+	# the picture and the instruction ride one content array, and the answer is
+	# output.choices[0].message.content[0].image.
+	if ($provider eq 'alibaba_subscription' && $real =~ /^qwen-image-/i) {
+		my $key = $alibaba_subscription_key->($settings);
+		return (undef, undef, 'no Alibaba (subscription) API key is set (Configure, Plat, Provider access)') unless length $key;
+		my $data_url = 'data:' . $mime . ';base64,' . $image;
+		my $payload = {
+			model => $real,
+			input => { messages => [ { role => 'user', content => [ { image => $data_url }, { text => $ask } ] } ] },
+		};
+		my $tx = $ua->post($alibaba_subscription_base . '/api/v1/services/aigc/multimodal-generation/generation' => {
+			'Authorization' => 'Bearer ' . $key,
+			'Content-Type'  => 'application/json',
+		} => json => $payload);
+		return (undef, undef, 'could not reach the image model: ' . $tx->error->{'message'}) if $tx->error;
+		my $res = $tx->res;
+		return (undef, undef, 'the image model answered ' . $res->code . ': ' . substr(($res->body || ''), 0, 200)) unless $res->is_success;
+		my $body = eval { $res->json } || {};
+		my ($bytes, $omime, $err) = $alibaba_subscription_media_result->($ua, $body, 'image/png');
+		return (undef, undef, $err) if $err;
+		return ($bytes, $omime || 'image/png', undef);
 	}
 
 	# OpenAI's edit endpoint takes the picture as a multipart file, never base64.
@@ -1111,6 +1205,76 @@ sub ai_text_to_media {
 	# not asked as a chat turn; the chat layer is the fallback for everything else
 	return &ai_text_to_video_veo($model, $prompt, $data) if $kind eq 'video' && $model =~ /^(?:google:)?veo/i;
 	my $ua = Mojo::UserAgent->new(connect_timeout => 10, inactivity_timeout => 300, request_timeout => 600);
+	if ($provider eq 'alibaba_subscription') {
+		my $real = $model; $real =~ s/^alibaba_subscription://;
+		if ($kind eq 'audio' && $real =~ /(?:tts|cosyvoice|speech)/i) {
+			my @key_settings = &subs::ai_key_settings();
+			my $settings = &subs::settings_grabber({ app => 'mail', settings => [ @key_settings ] });
+			my $key = $alibaba_subscription_key->($settings);
+			return (undef, undef, 'no Alibaba (subscription) API key is set (Configure, Plat, Provider access)') unless length $key;
+			my $payload = {
+				model => $real,
+				input => {
+					text => $prompt,
+					voice => ($data->{'voice'} || 'longanhuan_v3.6'),
+					format => ($data->{'format'} || 'mp3'),
+					sample_rate => int($data->{'sample_rate'} || 24000),
+				},
+			};
+			my $tx = $ua->post($alibaba_subscription_base . '/api/v1/services/audio/tts/SpeechSynthesizer' => {
+				'Authorization' => 'Bearer ' . $key,
+				'Content-Type'  => 'application/json',
+			} => json => $payload);
+			return (undef, undef, 'could not reach the audio model: ' . $tx->error->{'message'}) if $tx->error;
+			my $res = $tx->res;
+			return (undef, undef, 'the audio model answered ' . $res->code . ': ' . substr(($res->body || ''), 0, 200)) unless $res->is_success;
+			my $body = eval { $res->json } || {};
+			my ($bytes, $omime, $err) = $alibaba_subscription_media_result->($ua, $body, 'audio/mpeg');
+			return (undef, undef, $err) if $err;
+			return ($bytes, $omime || 'audio/mpeg', undef);
+		}
+		if ($kind eq 'video' && $real =~ /(?:video|happy|wan)/i) {
+			my @key_settings = &subs::ai_key_settings();
+			my $settings = &subs::settings_grabber({ app => 'mail', settings => [ @key_settings ] });
+			my $key = $alibaba_subscription_key->($settings);
+			return (undef, undef, 'no Alibaba (subscription) API key is set (Configure, Plat, Provider access)') unless length $key;
+			my $params = {
+				resolution => ($data->{'resolution'} || '720P'),
+				ratio => ($data->{'ratio'} || ($real eq 'happywan' ? 'adaptive' : '16:9')),
+				duration => int($data->{'duration'} || 5),
+			};
+			my $payload = { model => $real, input => { prompt => $prompt }, parameters => $params };
+			$payload->{'input'}->{'media'} = $data->{'media'} if ref $data->{'media'} eq 'ARRAY' && @{ $data->{'media'} };
+			my $submit = $ua->post($alibaba_subscription_base . '/api/v1/services/aigc/video-generation/video-synthesis' => {
+				'Authorization' => 'Bearer ' . $key,
+				'Content-Type'  => 'application/json',
+				'X-DashScope-Async' => 'enable',
+			} => json => $payload);
+			return (undef, undef, 'could not reach the video model: ' . $submit->error->{'message'}) if $submit->error;
+			my $sres = $submit->res;
+			return (undef, undef, 'the video model answered ' . $sres->code . ': ' . substr(($sres->body || ''), 0, 200)) unless $sres->is_success;
+			my $sbody = eval { $sres->json } || {};
+			my $task_id = $sbody->{'output'}->{'task_id'};
+			return (undef, undef, 'the video model did not start a job: ' . substr(($sres->body || ''), 0, 200)) unless defined $task_id && length $task_id;
+			my ($video_url, $last_status);
+			for (my $i = 0; $i < 90; $i++) {
+				sleep 5 if $i;
+				my $poll = $ua->get($alibaba_subscription_base . '/api/v1/tasks/' . url_escape($task_id) => { 'Authorization' => 'Bearer ' . $key });
+				next if $poll->error;
+				my $pb = eval { $poll->res->json } || {};
+				my $status = $pb->{'output'}->{'task_status'} || '';
+				$last_status = $status if length $status;
+				if ($status eq 'SUCCEEDED') { $video_url = $pb->{'output'}->{'video_url'}; last; }
+				if ($status eq 'FAILED' || $status eq 'CANCELED' || $status eq 'UNKNOWN') {
+					return (undef, undef, 'the video model ' . lc($status) . ': ' . ($pb->{'output'}->{'message'} || $pb->{'message'} || 'no detail'));
+				}
+			}
+			return (undef, undef, 'the video model did not finish in time' . (length($last_status // '') ? ' (last status ' . $last_status . ')' : '')) unless defined $video_url && length $video_url;
+			my ($bytes, $omime, $err) = $alibaba_subscription_download->($ua, $video_url);
+			return (undef, undef, $err) if $err;
+			return ($bytes, $omime || 'video/mp4', undef);
+		}
+	}
 	my $ask = $prompt;
 	if ($kind eq 'video' && $data->{'width'} && $data->{'height'}) {
 		$ask .= ' Produce the video at ' . int($data->{'width'}) . ' by ' . int($data->{'height'}) . ' pixels.';

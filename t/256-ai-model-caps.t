@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: lib/JawnOS/Domain/Device2.pm
 # covers:    which names the Plat panel offers for chat and for Vision - the
 #           vision families ai_model_caps_by_name must recognise, so a picture
@@ -66,6 +67,12 @@ is( caps('flux-kontext'), 'image-edit', 'a Kontext model is an editor, not a gen
 is( caps('stable-diffusion-xl-img2img'), 'image-edit', 'an img2img name is an editor' );
 is( caps('stable-diffusion-xl-base-1.0'), 'image', 'a plain SDXL model only generates' );
 is( caps('dall-e-3'), 'image', 'DALL-E still generates' );
+is( caps('qwen-image-3.0-pro'), 'image+image-edit', 'Alibaba qwen-image-3.0-pro generates and edits' );
+is( caps('wan2.7-image-pro'), 'image', 'wan2.7-image-pro generates images' );
+is( caps('wan3.0-video'), 'video-gen', 'wan3.0-video generates video' );
+is( caps('happyhorse-1.1-t2v'), 'video-gen', 'happyhorse text-to-video is a video model' );
+is( caps('happywan'), 'video-gen', 'happywan is a video model' );
+is( caps('qwen-audio-3.0-tts-plus'), 'audio-gen', 'qwen-audio-3.0-tts-plus generates audio' );
 is( join('+', subs::ai_model_caps_by_task('Text-to-Image')), 'image', 'the generation task is image' );
 is( join('+', subs::ai_model_caps_by_task('Image-to-Image')), 'image-edit', 'the edit task is image-edit' );
 

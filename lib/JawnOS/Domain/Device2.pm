@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # Device2: extracted from subroutines.pl (package subs). Loaded on
@@ -1087,6 +1088,33 @@ sub ai_providers {
 		deepseek-v4-pro deepseek-v4-pro-0813 deepseek-v4-flash-0731
 		glm-5.4 glm-5.3 glm-5.2
 	/;
+	# Alibaba Token Plan also serves image, video and speech-synthesis models
+	# on their own native endpoints (not the chat protocol), so they are carried in the
+	# same provider group with explicit capabilities: the Plat AI role pickers offer
+	# them only where they apply, and Marker's image-editing picker gets the edit-capable
+	# image models. qwen-image-3.0-pro generates and edits; wan2.7-image and
+	# wan2.7-image-pro generate; qwen-audio-3.0-tts-plus speaks; the video family is
+	# one async job per call. The two qwen-image-2.x ids are Team Edition only and are
+	# named here so a Team house sees them, while a Personal key simply refuses them.
+	my @alibaba_subscription_media_models = qw/
+		qwen-image-3.0-pro qwen-image-2.0-pro qwen-image-2.0
+		wan2.7-image wan2.7-image-pro
+		qwen-audio-3.0-tts-plus
+		wan3.0-video happyhorse-1.1-t2v happyhorse-1.1-i2v happyhorse-1.1-r2v happywan
+	/;
+	my %alibaba_subscription_media_specs = (
+		'qwen-image-3.0-pro'    => { capabilities => { chat_completions => 0, image_generation => 1, image_editing => 1 } },
+		'qwen-image-2.0-pro'    => { capabilities => { chat_completions => 0, image_generation => 1 } },
+		'qwen-image-2.0'        => { capabilities => { chat_completions => 0, image_generation => 1 } },
+		'wan2.7-image'          => { capabilities => { chat_completions => 0, image_generation => 1 } },
+		'wan2.7-image-pro'      => { capabilities => { chat_completions => 0, image_generation => 1 } },
+		'qwen-audio-3.0-tts-plus' => { capabilities => { chat_completions => 0, audio_generation => 1 } },
+		'wan3.0-video'          => { capabilities => { chat_completions => 0, video_generation => 1 } },
+		'happyhorse-1.1-t2v'    => { capabilities => { chat_completions => 0, video_generation => 1 } },
+		'happyhorse-1.1-i2v'    => { capabilities => { chat_completions => 0, video_generation => 1 } },
+		'happyhorse-1.1-r2v'    => { capabilities => { chat_completions => 0, video_generation => 1 } },
+		'happywan'              => { capabilities => { chat_completions => 0, video_generation => 1 } },
+	);
 	# Model Studio's published Singapore list price, USD per million input and
 	# output tokens. Ai3 converts them to Token Plan Credits and plan dollars
 	# (see ai_subscription_plan): the plan meters a model at 400 Credits per US$1
@@ -1149,7 +1177,8 @@ sub ai_providers {
 			# pay-as-you-go DashScope one. Billed in Credits: the Pro plan is $43 a
 			# month for 200,000 Credits. No free trial; the prices and plan are read
 			# by Ai3 to turn JawnOS token spend into Credits and dollars.
-			models => [ @alibaba_subscription_models ],
+			models => [ @alibaba_subscription_models, @alibaba_subscription_media_models ],
+			model_specs => \%alibaba_subscription_media_specs,
 			prices => \%alibaba_subscription_prices,
 			plan => { name => 'Token Plan Personal Pro', price_usd => 43, credits => 200000, credits_per_list_usd => 400 } },
 		{ id => 'mistral',    label => 'Mistral',               keys => [ [ 'mistral_key', 'API key' ] ],
@@ -1258,6 +1287,14 @@ sub ai_provider_registered {
 sub ai_model_caps_by_name {
 	my ($name) = @_;
 	my $n = lc($name || '');
+	# Alibaba Token Plan's media families name their kind directly (qwen-image-3.0-pro,
+	# wan2.7-image-pro, wan3.0-video, happyhorse-1.1-t2v, happywan, qwen-audio-3.0-tts-plus)
+	# rather than using the generic keywords below, so recognise them first.
+	return ('image','image-edit') if $n =~ /^(?:qwen-image-3\.0-pro|qwen-image-2\.1-pro|qwen-image-2\.1-turbo|qwen-image-2\.0-pro|qwen-image-2\.0|qwen-image-3\.0)$/;
+	return ('image') if $n =~ /^wan2\.7-image(?:-pro)?$/;
+	return ('video-gen') if $n =~ /^(?:wan3\.0-video|happyhorse-[0-9.]+-(?:t2v|i2v|r2v)|happywan)$/;
+	return ('audio-gen') if $n =~ /^qwen-audio-[0-9.]+-tts/;
+	return ('audio') if $n =~ /^qwen-audio-[0-9.]+-asr/;
 	# Edit-capable names are recognised before the plain image family so a
 	# model that takes a picture in is not swallowed by the text-to-image regex.
 	return ('image','image-edit') if $n =~ /(gpt-image|gemini-[0-9.]+-(?:flash|pro)-image|nano-banana|image-edit|image_edit)/i;
