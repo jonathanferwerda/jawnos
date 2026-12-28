@@ -4059,7 +4059,8 @@ open on job 00000418.
   the real app-window mount path works in jawn-web.
 - Tests: `layout_api::tests::computed_style_reports_offsets_and_z_index`,
   `layout_api::tests::calc_height_resolves_against_the_containing_block` and
-  `t/1226-window-refresh.t`.
+  `t/1226-window-refresh.t` (which now also pins the taskbar cheap-stamp native
+  window/dialog guards).
 - `style.rs`/`layout.rs` keep a `height: calc(<percent> +/- <px>)` instead of
   dropping it (only `percent == 0` was read before): `.window_contents` uses
   `height: calc(100% - var(--navbar_h, 36px) + 2px)`, so its height was auto

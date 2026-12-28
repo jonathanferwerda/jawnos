@@ -365,7 +365,12 @@ function jawnosTaskbarWindowOrderTiles(tiles) {
 function jawnosTaskbarCheapStamp() {
 	var parts = [];
 	parts.push('order:' + ((typeof jawnosBars != 'undefined' && jawnosBars.window_order) ? jawnosBars.window_order.join(',') : ''));
-	$('.wind').each(function(i,v) {
+	var has_winds = true, has_dialogs = true;
+	if (typeof document !== 'undefined' && typeof document.getElementsByClassName === 'function') {
+		has_winds = document.getElementsByClassName('wind').length > 0;
+		has_dialogs = document.getElementsByClassName('dialog_box').length > 0;
+	}
+	if (has_winds) $('.wind').each(function(i,v) {
 		if (typeof jawnosWorkspaceWindowHere == 'function' && !jawnosWorkspaceWindowHere(this)) { return; }
 		var el = $(v);
 		var icon = el.find('.window_icon').first();
@@ -376,7 +381,7 @@ function jawnosTaskbarCheapStamp() {
 			icon.attr('src') || '', icon.attr('class') || '', icon.attr('style') || '',
 			icon.attr('hint') || '', icon.text() || '' ].join('\u0001'));
 	});
-	$('.dialog_box').each(function(i,v) {
+	if (has_dialogs) $('.dialog_box').each(function(i,v) {
 		if ($(v).is('[hidden]')) { return; }
 		var el = $(v);
 		var title = el.attr('data-dialog-title') || el.find('.jawnos_dialog_title, .folders_dialog_title').first().text() || 'Dialog';

@@ -143,5 +143,6 @@ JS
 
 like($js, qr/document\.querySelector\('\.wind\.jawnos_effect_travel'\)/, 'the sweep checks travel state natively');
 like($js, qr/!document\.querySelector\('\.wind'\)\) \{ return; \}/, 'and skips the jQuery each on an empty desk');
+like($js, qr/document\.querySelectorAll\('\.wind\[view="left"\], \.wind\[view="right"\]'\)/, 'the background adjuster reads edge windows natively');
 
 done_testing();

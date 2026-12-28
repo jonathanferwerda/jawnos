@@ -206,7 +206,8 @@ app entry already has a home in `%manager_app_scripts` / `%manager_app_entry`
   when no `.padlock_frame`/`#locked_screen` exists, `jawnosDurationTick` exits when no duration readout
   exists, and `calculator()`'s desk branch only calls `deskShow()` when the desk is not already visible;
   `jawnosClockShow` skips the added-taskbar query when only the primary bar exists (t/167, t/1613,
-  t/1222, t/1210).
+  t/1222, t/1210). `windowBackgroundAdjuster` and `jawnosTaskbarCheapStamp` also guard
+their jQuery loops with native `document.querySelectorAll`/`getElementsByClassName` (t/1226).
 
 ## Open questions
 

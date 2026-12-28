@@ -276,4 +276,7 @@ my $search_js = read_file("$root/public/js/manager/search.js");
 like($search_js, qr/mailMaker\(null, 'pen', \$\('\.wind\[app="pen"\]'\)\.first\(\)\[0\] \|\| null\)/,
 	'the search hand-off to Pen reuses an open Pen too');
 
+like($windows, qr/document\.getElementsByClassName\('wind'\)\.length > 0/, 'the taskbar cheap stamp skips the jQuery walks when no windows exist');
+like($windows, qr/if \(has_dialogs\) \$\(\'\.dialog_box\'\)\.each/, 'the dialog walk is skipped too');
+
 done_testing();

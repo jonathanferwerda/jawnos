@@ -1087,12 +1087,25 @@ function windowBackgroundAdjuster(data) {
 	// the poll runs every few seconds, and the old :visible filter re-asked the
 	// engine for layout once per matching window even when nothing sat at an edge.
 	var leftFree = 1, rightFree = 1;
-	$('.wind[view="left"], .wind[view="right"]').each(function() {
-		if (!jawnosWindowOnScreen(this)) { return; }
-		if (this.getAttribute('view') === 'left') { leftFree = 0; }
-		else { rightFree = 0; }
-		if (!leftFree && !rightFree) { return false; }
-	});
+	var edge_windows = (typeof document.querySelectorAll === 'function')
+		? document.querySelectorAll('.wind[view="left"], .wind[view="right"]') : null;
+	if (edge_windows) {
+		for (var ew = 0; ew < edge_windows.length; ew++) {
+			var edge = edge_windows[ew];
+			if (!jawnosWindowOnScreen(edge)) { continue; }
+			if (edge.getAttribute('view') === 'left') { leftFree = 0; }
+			else { rightFree = 0; }
+			if (!leftFree && !rightFree) { break; }
+		}
+	}
+	else {
+		$('.wind[view="left"], .wind[view="right"]').each(function() {
+			if (!jawnosWindowOnScreen(this)) { return; }
+			if (this.getAttribute('view') === 'left') { leftFree = 0; }
+			else { rightFree = 0; }
+			if (!leftFree && !rightFree) { return false; }
+		});
+	}
 	var layout = localStorage.getItem('layout') || '';
 	var layout_el = layout ? document.getElementById(layout) : null;
 	var full = (leftFree == rightFree) ? 1 : 0;
