@@ -2342,7 +2342,7 @@ function ideTeamAction(url, data, pane, sending, okMsg, onOk) {
 	});
 }
 
-$(document).on('submit', '#ide_claims .claim_team_controls form', function (e) {
+$(document).on('submit', '#ide_claims .claim_team_controls form, #ide_claims .claim_team_assign_form', function (e) {
 	e.preventDefault();
 	e.stopPropagation();
 	var form = $(this);
@@ -2550,6 +2550,45 @@ $(document).on('click', '#ide_claims .claim_team_feedback_status', function (e) 
 		btn.closest('#ide_claims'), ideAgentT('Saving…'), ideAgentT('Feedback updated'));
 });
 
+function ideFieldSelector(el) {
+	try {
+		var tag = (el.tagName || '').toLowerCase();
+		if (tag !== 'input' && tag !== 'textarea' && tag !== 'select') { return ''; }
+		var $el = $(el);
+		var name = el.name || '';
+		var type = ($el.attr('type') || '').toLowerCase();
+		var cls = (el.classList && el.classList[0]) || '';
+		var control = tag;
+		if (type) { control += '[type="' + type + '"]'; }
+		if (name) { control += '[name="' + name + '"]'; }
+		else if (cls) { control += '.' + cls; }
+		var $form = $el.closest('form');
+		if ($form.length) {
+			var fcls = ($form[0].classList && $form[0].classList[0]) || '';
+			var scope = 'form' + (fcls ? '.' + fcls : '');
+			var fact = $form.attr('data-claim-action') || '';
+			var ftid = $form.attr('data-team-id') || '';
+			if (fact) { scope += '[data-claim-action="' + fact + '"]'; }
+			if (ftid) { scope += '[data-team-id="' + ftid + '"]'; }
+			return scope + ' ' + control;
+		}
+		var $team = $el.closest('.claim_team');
+		if ($team.length) {
+			var ttid = $team.attr('data-team-id') || $el.attr('data-team-id') || '';
+			if (ttid) { return '.claim_team[data-team-id="' + ttid + '"] ' + control; }
+		}
+		var ownTid = $el.attr('data-team-id') || '';
+		var ownKey = $el.attr('data-panel-filter-search') || '';
+		if (ownTid || ownKey) {
+			var selfScope = control;
+			if (ownTid) { selfScope += '[data-team-id="' + ownTid + '"]'; }
+			if (ownKey) { selfScope += '[data-panel-filter-search="' + ownKey + '"]'; }
+			return selfScope;
+		}
+		return '';
+	} catch (e) { return ''; }
+}
+
 function ideClaimsRefresh(win) {
 	if (ideClaimsBusy || document.hidden) { return; }
 	if (ideTeamDragging || ideTeamMoveBusy) { setTimeout(function () { ideClaimsRefresh(win); }, 500); return; }
@@ -2589,6 +2628,27 @@ function ideClaimsRefresh(win) {
 					promptFocus = { team: ptid, caret: { start: pel.selectionStart, end: pel.selectionEnd } };
 				}
 			});
+			var activeDraft = null;
+			(function () {
+				var el = document.activeElement;
+				if (!el || el === document.body) { return; }
+				var tag = (el.tagName || '').toLowerCase();
+				if (tag !== 'input' && tag !== 'textarea' && tag !== 'select') { return; }
+				var $el = $(el);
+				if ($el.is('.claim_audit_search, .claim_filter_search')) { return; }
+				if ($el.is('.claim_team_prompt_form textarea[name="prompt"]')) { return; }
+				var selector = ideFieldSelector(el);
+				if (!selector) { return; }
+				var isCheck = $el.is(':checkbox, :radio');
+				activeDraft = {
+					selector: selector,
+					isCheck: isCheck,
+					value: isCheck ? null : ($el.val() == null ? '' : $el.val()),
+					checked: isCheck ? !!el.checked : false,
+					caret: (!isCheck && typeof el.selectionStart === 'number' && el.selectionStart !== null)
+						? { start: el.selectionStart, end: el.selectionEnd } : null
+				};
+			})();
 			target.html(response.html);
 			idePanelFiltersApply(w);
 			for (var si = 0; si < searchHad.length; si++) {
@@ -2604,6 +2664,24 @@ function ideClaimsRefresh(win) {
 			target.attr('data-signature', sig);
 			ideClaimsPanelPaint(w);
 			ideTeamMarkDraggable(target);
+			if (activeDraft && activeDraft.selector) {
+				try {
+					var draftEl = target.find(activeDraft.selector)[0];
+					if (draftEl) {
+						var $draftEl = $(draftEl);
+						if (activeDraft.isCheck) {
+							if (draftEl.checked !== activeDraft.checked) { draftEl.checked = activeDraft.checked; }
+						} else {
+							var dv = activeDraft.value == null ? '' : String(activeDraft.value);
+							if (String($draftEl.val() == null ? '' : $draftEl.val()) !== dv) { $draftEl.val(activeDraft.value); }
+						}
+						draftEl.focus();
+						if (activeDraft.caret && typeof draftEl.setSelectionRange === 'function') {
+							try { draftEl.setSelectionRange(activeDraft.caret.start, activeDraft.caret.end); } catch (e) {}
+						}
+					}
+				} catch (e) {}
+			}
 			if (promptDrafts && Object.keys(promptDrafts).length) {
 				target.find('.claim_team_prompt_form').each(function () {
 					var rf = $(this);

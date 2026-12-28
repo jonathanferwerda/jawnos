@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-28
 
+- v0.1.7651 - ide: preserve Teams form drafts across board poll swaps; bind assign form
 - v0.1.7650 - engine: jawn-web serve getComputedStyle from the shared computed-style cache
 - v0.1.7649 - engine: X11 IME calls setlocale before opening the display
 - v0.1.7648 - agent timing audit: read-only baseline by path class, size and model speed

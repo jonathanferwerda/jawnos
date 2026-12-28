@@ -145,6 +145,17 @@ like($js, qr/\/manager\/intelligence\/claims\/team\/assign_job/, 'the JS posts t
 like($js, qr/\/manager\/intelligence\/claims\/team\/assignment/, 'the JS posts to the assignment route');
 like($js, qr/claim_team_ack/, 'the JS binds the Ack control');
 like($js, qr/claim_team_result/, 'the JS binds the Result control');
+
+# The Teams board polls and swaps #ide_claims HTML every few seconds. The
+# assign form lives in the team detail, outside .claim_team_controls, so its
+# submit needs the shared delegated handler to match it; and a focused field
+# (assign job/note, worker select, concurrency, add-team/worker) must survive
+# the swap with its value, focus and caret intact.
+like($js, qr/on\('submit', '#ide_claims \.claim_team_controls form, #ide_claims \.claim_team_assign_form'/, 'the team assign form submits through the shared delegated handler');
+like($js, qr/function ideFieldSelector\b/, 'the poll can re-find a focused form control by a stable selector after the HTML swap');
+like($js, qr/var activeDraft = null;/, 'the refresh captures the focused form field before replacing the pane HTML');
+like($js, qr/ideFieldSelector\(el\).*?target\.html\(response\.html\)/s, 'the focused field is keyed before the poll swaps the pane HTML');
+like($js, qr/activeDraft\.selector.*?draftEl\.focus\(\)/s, 'the captured field value, focus and caret are restored after the swap');
 my $help = read_file("$root/perl/help/topics_apps.pl");
 like($help, qr/Assign job/, 'the help topic names the Assign job control');
 like($help, qr/assignment row has Ack and Result/, 'the help topic describes Ack and Result');
