@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-28
 
+- v0.1.7639 - downloads: the app release names 0.118.572 (jawnos-app-1570-0.118.572.apk)
 - v0.1.7638 - downloads: the app release names 0.118.571 (jawnos-app-1569-0.118.571.apk)
 - v0.1.7637 - agent teams: close removes the team, retires members and releases claims; retire roster members unseen > 1h
 - v0.1.7636 - power: phone adaptive brightness per profile; hide lid and adaptive rows where unsupported
