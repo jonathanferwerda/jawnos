@@ -42,6 +42,9 @@ pub struct Node {
     /// Optional clip rectangle (list rows, inline fields); hit-testing and
     /// painting both honour it.
     pub clip: Option<Rect>,
+    /// Optional per-corner radii for `clip` (`[top-left, top-right,
+    /// bottom-right, bottom-left]`): a picture clipped to a rounded frame.
+    pub clip_radii: Option<[i32; 4]>,
     /// Optional affine transform around the node's own coordinate space.
     pub transform: Option<crate::geometry::Affine2D>,
 }
@@ -66,6 +69,7 @@ impl Node {
             action: None,
             item_id: None,
             clip: None,
+            clip_radii: None,
             transform: None,
         }
     }
@@ -111,6 +115,11 @@ impl Node {
 
     pub fn with_clip(mut self, clip: Rect) -> Node {
         self.clip = Some(clip);
+        self
+    }
+
+    pub fn with_clip_radii(mut self, radii: [i32; 4]) -> Node {
+        self.clip_radii = Some(radii);
         self
     }
 
@@ -304,6 +313,7 @@ impl Scene {
         let mut clipped = ClippedTarget {
             inner: target,
             clip: damage,
+            radii: None,
         };
         self.paint_nodes(&mut clipped);
     }
@@ -324,7 +334,11 @@ impl Scene {
                 }
                 None => match node.clip {
                     Some(clip) => {
-                        let mut clipped = ClippedTarget { inner: target, clip };
+                        let mut clipped = ClippedTarget {
+                            inner: target,
+                            clip,
+                            radii: node.clip_radii,
+                        };
                         paint_node(&mut clipped, node);
                     }
                     None => paint_node(target, node),
@@ -527,6 +541,7 @@ fn paint_image<R: RenderTarget + ?Sized>(target: &mut R, bounds: Rect, data: &Im
 struct ClippedTarget<'a, R: RenderTarget + ?Sized> {
     inner: &'a mut R,
     clip: Rect,
+    radii: Option<[i32; 4]>,
 }
 
 impl<R: RenderTarget + ?Sized> RenderTarget for ClippedTarget<'_, R> {
@@ -543,8 +558,36 @@ impl<R: RenderTarget + ?Sized> RenderTarget for ClippedTarget<'_, R> {
 
     fn fill_rect(&mut self, rect: Rect, color: Color) {
         let clipped = rect.intersect(self.clip);
-        if !clipped.is_empty() {
+        if clipped.is_empty() {
+            return;
+        }
+        let Some(radii) = self.radii else {
             self.inner.fill_rect(clipped, color);
+            return;
+        };
+        let max_radius = self.clip.width.min(self.clip.height) / 2;
+        let clamped = [
+            radii[0].clamp(0, max_radius),
+            radii[1].clamp(0, max_radius),
+            radii[2].clamp(0, max_radius),
+            radii[3].clamp(0, max_radius),
+        ];
+        let top_band = clamped[0].max(clamped[1]);
+        let bottom_band = clamped[2].max(clamped[3]);
+        if clipped.y >= self.clip.y + top_band
+            && clipped.bottom() <= self.clip.bottom() - bottom_band
+        {
+            self.inner.fill_rect(clipped, color);
+            return;
+        }
+        for y in clipped.y..clipped.bottom() {
+            let (left_inset, right_inset) =
+                crate::shape::rounded_row_insets(self.clip, radii, y - self.clip.y);
+            let x0 = clipped.x.max(self.clip.x + left_inset);
+            let x1 = clipped.right().min(self.clip.right() - right_inset);
+            if x1 > x0 {
+                self.inner.fill_rect(Rect::new(x0, y, x1 - x0, 1), color);
+            }
         }
     }
 }
@@ -775,6 +818,29 @@ mod tests {
         assert_eq!(target.pixel(1, 1), Color::RED);
         assert_eq!(target.pixel(2, 0), Color::rgba(0, 0, 255, 255));
         assert_eq!(target.pixel(3, 1), Color::rgba(0, 0, 255, 255));
+    }
+
+    #[test]
+    fn rounded_clip_masks_an_image_corner() {
+        use crate::image::ImageData;
+        let data = ImageData {
+            width: 4,
+            height: 4,
+            pixels: vec![Color::RED; 16],
+        };
+        let mut scene = Scene::new();
+        scene.insert(Node::fill(rect(0, 0, 4, 4), Color::BLACK));
+        scene.insert(
+            Node::image(rect(0, 0, 4, 4), data)
+                .with_clip(rect(0, 0, 4, 4))
+                .with_clip_radii([2, 2, 2, 2]),
+        );
+        let mut target = FrameBuffer::new(4, 4);
+        assert!(scene.render(&mut target));
+        assert_eq!(target.pixel(0, 0), Color::BLACK, "a rounded corner keeps the frame");
+        assert_eq!(target.pixel(3, 0), Color::BLACK, "on both top corners");
+        assert_eq!(target.pixel(1, 1), Color::RED, "the picture inside the curve shows");
+        assert_eq!(target.pixel(2, 2), Color::RED, "and its centre");
     }
 
     #[test]

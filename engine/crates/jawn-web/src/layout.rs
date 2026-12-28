@@ -2628,7 +2628,28 @@ impl<'a> Layout<'a> {
                         content_height.max(1),
                     );
                     let drawn = object_fit_rect(style, box_rect, image.width, image.height);
-                    out.push(Node::image(drawn, (*image).clone()).with_clip(box_rect));
+                    let mut node = Node::image(drawn, (*image).clone()).with_clip(box_rect);
+                    // Clip the picture to the content box's rounded corners too:
+                    // Qt WebEngine and WebKitGTK round the image itself inside
+                    // its border, not only the border ring behind it.
+                    let content_radii = [
+                        (radii[0] - border.top.max(border.left) - padding.top.max(padding.left))
+                            .max(0),
+                        (radii[1] - border.top.max(border.right) - padding.top.max(padding.right))
+                            .max(0),
+                        (radii[2]
+                            - border.bottom.max(border.right)
+                            - padding.bottom.max(padding.right))
+                            .max(0),
+                        (radii[3]
+                            - border.bottom.max(border.left)
+                            - padding.bottom.max(padding.left))
+                            .max(0),
+                    ];
+                    if content_radii.iter().any(|&radius| radius > 0) {
+                        node = node.with_clip_radii(content_radii);
+                    }
+                    out.push(node);
                 }
             }
         }
@@ -5052,14 +5073,17 @@ fn object_fit_rect(
     let draw_w = (draw_w.round() as i32).max(1);
     let draw_h = (draw_h.round() as i32).max(1);
     let position_offset = |length: Length, spare: i32| -> i32 {
-        if spare <= 0 {
+        if spare == 0 {
             return 0;
         }
         match length {
-            Length::Percent(percent) => {
-                ((spare as i64 * percent as i64) / 100) as i32
-            }
-            Length::Px(px) => px.clamp(0, spare),
+            // When the drawn picture is smaller than the box, spare is
+            // positive and a percentage moves it in from the left/top. When
+            // object-fit: cover makes it larger, spare is negative and the
+            // percentage is the crop offset (50% is half the overhang, so a
+            // centred crop takes the middle of the picture, not its top-left).
+            Length::Percent(percent) => ((spare as i64 * percent as i64) / 100) as i32,
+            Length::Px(px) => px.clamp(spare.min(0), spare.max(0)),
             _ => 0,
         }
     };
@@ -8227,6 +8251,20 @@ mod tests {
         let natural = object_fit_rect(&style, box_rect, 20, 30);
         assert_eq!((natural.width, natural.height), (20, 30));
         assert_eq!((natural.x, natural.y), (0, 0));
+
+        let style = style_of_markup(
+            "<img class=\"w\">",
+            ".w { object-fit: cover; object-position: center; }",
+        );
+        let wide = object_fit_rect(&style, Rect::new(0, 0, 8, 8), 4, 1);
+        assert_eq!((wide.width, wide.height), (32, 8));
+        assert_eq!(
+            (wide.x, wide.y),
+            (-12, 0),
+            "a cover crop over a wide picture is centred, not pinned to the top-left"
+        );
+        let tall = object_fit_rect(&style, Rect::new(0, 0, 8, 8), 1, 4);
+        assert_eq!((tall.x, tall.y), (0, -12), "and a tall one is centred vertically");
     }
 
     #[test]

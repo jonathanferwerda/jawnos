@@ -1807,8 +1807,8 @@ fn parse_rule_list(
             }
             continue;
         }
-        let selectors: Vec<Selector> = header
-            .split(',')
+        let selectors: Vec<Selector> = split_top_level(&header, b',')
+            .into_iter()
             .filter_map(|part| Selector::parse(part.trim()))
             .collect();
         if selectors.is_empty() {
@@ -2470,6 +2470,22 @@ mod tests {
         assert!(!Selector::parse("form:valid")
             .unwrap()
             .matches_tree(&form, &[]));
+    }
+
+    #[test]
+    fn selector_lists_keep_functional_pseudo_arguments_whole() {
+        // A comma inside :where()/:is() belongs to its selector list, not the
+        // top-level rule header; splitting on it leaked `img[class*="thumb"]`
+        // as a two-class top-level selector that beat the thumb class's own
+        // 3px radius with the zero-specificity rule's 12px.
+        let sheet = StyleSheet::parse(
+            ":where(button, img[class*=\"thumb\"], .jonathan) { border-radius: 12px }",
+        );
+        assert_eq!(sheet.rules.len(), 1);
+        assert_eq!(sheet.rules[0].selectors.len(), 1, "one selector, not its comma parts");
+        assert_eq!(sheet.rules[0].selectors[0].specificity(), 0, ":where keeps zero specificity");
+        assert!(sheet.rules[0].selectors[0]
+            .matches(&el("img", &[("class", "tiny_thumb")]), &[]));
     }
 
     #[test]

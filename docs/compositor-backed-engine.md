@@ -6259,6 +6259,19 @@ console; errors carry line/column; tests, measurements and docs are green.
   background colour to the chosen box and expands/strips text; `text.rs` adds
   `expand_tabs`. Tests in the crate and `t/2186-jawn-web-a3-css-breadth.t`.
 
+### Thumb-scale render parity landed 2026-12-28 (slice 00000599)
+
+A live parity render of the fixed `*_thumb` scale on the table matched Qt
+WebEngine 6.12 and WebKitGTK 2.54.2 after four jawn-web gaps were closed:
+`style.rs` resolves nested custom properties (`--jawnos-corner:
+var(--corner_radius, 12px)`) and `calc()` `border-radius` tokens (split on
+top-level whitespace), `css.rs` keeps commas inside `:where(...)` selector
+lists whole instead of leaking `img[class*="thumb"]` as a top-level selector,
+`layout.rs` centres an `object-fit: cover` crop when the drawn rectangle is
+larger than the box, and `jawn-ui`'s `Node::clip_radii` / `rounded_row_insets`
+mask the picture inside the rounded frame. Tests:
+`t/2263-jawn-web-thumb-parity.t` and the new crate unit tests.
+
 ### A7 WebP lossless decode landed 2026-12-26 (job 00000336)
 
 `engine/crates/jawn-web/src/image_decode.rs` now decodes full VP8L lossless

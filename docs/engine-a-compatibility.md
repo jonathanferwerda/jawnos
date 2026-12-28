@@ -3308,6 +3308,26 @@ settings/flag change. Tests:
   `layout_expands_tabs_with_tab_size_in_measure_and_paint`,
   `layout_hyphens_none_disables_soft_hyphen_breaks` and
   `t/2186-jawn-web-a3-css-breadth.t`.
+- **Thumb-scale engine parity landed 2026-12-28 (slice 00000599):** a live
+  parity render of the fixed `*_thumb` scale on the table (32/40/50/200px
+  boxes and 3/6/9/12px corners from `--jawnos-corner`) matched Qt WebEngine
+  6.12 (PySide6) and WebKitGTK 2.54.2 once four gaps were closed: `style.rs`
+  resolves a custom property whose value is another `var()`
+  (`--jawnos-corner: var(--corner_radius, 12px)`), accepts `calc()` in
+  `border-radius` (`parse_radius_token` through `parse_length_unit`) and
+  splits a radius declaration on top-level whitespace so
+  `calc(12px * .25)` stays one token; `css.rs` splits selector lists with
+  `split_top_level` so commas inside `:where(...)` no longer leak
+  `img[class*="thumb"]` as a two-class top-level selector; `layout.rs`
+  centres an `object-fit: cover` crop when the drawn rectangle is larger than
+  the box (negative spare) and passes the content's inner radii to
+  `jawn-ui`'s new `Node::clip_radii`/`rounded_row_insets` rounded clip so the
+  picture itself is masked inside the rounded border. Tests:
+  `t/2263-jawn-web-thumb-parity.t` and crate tests
+  `parses_border_radius`,
+  `layout_places_replaced_elements_with_object_fit_and_position`,
+  `selector_lists_keep_functional_pseudo_arguments_whole` and
+  `rounded_clip_masks_an_image_corner`.
 ## A9/A10/A11 exit and seam slices landed 2026-12-26 (jobs 00000326, 00000327, 00000329, 00000330, 00000333)
 
 - **A9.3 accessibility exit checks landed (job 00000326):** the A9 exit is

@@ -65,6 +65,34 @@ pub fn rounded_rect_corners<R: RenderTarget + ?Sized>(
     }
 }
 
+/// Horizontal insets `(left, right)` of a rounded rectangle at `row` (0-based
+/// from `bounds.y`), with the corner radii clamped to half the shorter side.
+pub fn rounded_row_insets(bounds: Rect, radii: [i32; 4], row: i32) -> (i32, i32) {
+    let max_radius = bounds.width.min(bounds.height) / 2;
+    let tl = radii[0].clamp(0, max_radius);
+    let tr = radii[1].clamp(0, max_radius);
+    let br = radii[2].clamp(0, max_radius);
+    let bl = radii[3].clamp(0, max_radius);
+    if tl <= 0 && tr <= 0 && br <= 0 && bl <= 0 {
+        return (0, 0);
+    }
+    let left_inset = if row < tl {
+        corner_inset(tl, tl - row)
+    } else if row >= bounds.height - bl {
+        corner_inset(bl, row - (bounds.height - bl) + 1)
+    } else {
+        0
+    };
+    let right_inset = if row < tr {
+        corner_inset(tr, tr - row)
+    } else if row >= bounds.height - br {
+        corner_inset(br, row - (bounds.height - br) + 1)
+    } else {
+        0
+    };
+    (left_inset, right_inset)
+}
+
 fn corner_inset(radius: i32, dy: i32) -> i32 {
     if radius <= 0 || dy <= 0 {
         return 0;

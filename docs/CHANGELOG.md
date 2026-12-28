@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-28
 
+- v0.1.7694 - jawn-web: match Qt/WebKit thumb rendering (calc radii, :where lists, centred cover, rounded clip)
 - v0.1.7693 - Reading app: taste-gate accepted reason for the catalogue tile
 - Reading app: docs-gate accepted reasons for additive registration files
 - Reading app slice 2: routes, controller, start-menu tile, reader UI and help

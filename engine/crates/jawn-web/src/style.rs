@@ -783,8 +783,16 @@ fn resolve_env_functions(input: &str) -> String {
 }
 
 pub(crate) fn resolve_custom_properties(value: &str, custom: &CustomProperties) -> String {
+    resolve_custom_properties_depth(value, custom, 0)
+}
+
+fn resolve_custom_properties_depth(
+    value: &str,
+    custom: &CustomProperties,
+    depth: usize,
+) -> String {
     let value = resolve_env_functions(value);
-    if !value.contains("var(") {
+    if !value.contains("var(") || depth >= 16 {
         return value;
     }
     let mut out = String::with_capacity(value.len());
@@ -802,9 +810,12 @@ pub(crate) fn resolve_custom_properties(value: &str, custom: &CustomProperties) 
             None => (inner.trim(), None),
         };
         let resolved = match custom.get(name) {
-            Some(value) => value.to_string(),
+            // A custom property may itself name another var() (the house theme
+            // sets --jawnos-corner: var(--corner_radius, 12px)), so resolve the
+            // substituted value too, as Qt WebEngine and WebKit do.
+            Some(value) => resolve_custom_properties_depth(value, custom, depth + 1),
             None => fallback
-                .map(|fallback| resolve_custom_properties(fallback, custom))
+                .map(|fallback| resolve_custom_properties_depth(fallback, custom, depth + 1))
                 .unwrap_or_default(),
         };
         out.push_str(&resolved);
@@ -4600,9 +4611,10 @@ fn parse_overflow(value: &str) -> Option<Overflow> {
 }
 
 /// Parse one `border-radius` token into `(pixels, percent)`: a pixel length
-/// sets `percent = -1`, a percentage sets `pixels = 0`. Returns `None` for a
-/// token this engine does not understand (em/rem/calc radii), so the whole
-/// declaration is dropped exactly as before.
+/// sets `percent = -1`, a percentage sets `pixels = 0`. A `calc()` over pixels
+/// (how the house theme scales `--jawnos-corner`) resolves to pixels, and a
+/// calc over a percentage keeps the percentage; an em/rem or mixed token this
+/// engine cannot represent is still dropped.
 fn parse_radius_token(token: &str) -> Option<(i32, i32)> {
     let token = token.trim();
     if let Some(percent) = token.strip_suffix('%') {
@@ -4612,8 +4624,22 @@ fn parse_radius_token(token: &str) -> Option<(i32, i32)> {
         }
         return Some((0, pct.round().clamp(0.0, 100.0) as i32));
     }
-    let px = parse_length(token)?;
-    Some((px.max(0), -1))
+    if let Some(px) = parse_length(token) {
+        return Some((px.max(0), -1));
+    }
+    match parse_length_unit(token)? {
+        Length::Px(px) => Some((px.max(0), -1)),
+        Length::Percent(percent) => Some((0, percent.clamp(0, 100))),
+        Length::Calc { px, percent } if percent == 0 => Some((px.max(0), -1)),
+        Length::Calc { px, percent } if px == 0 => Some((0, percent.clamp(0, 100))),
+        Length::CalcEm {
+            px,
+            percent,
+            em,
+            rem,
+        } if percent == 0 && em == 0 && rem == 0 => Some((px.max(0), -1)),
+        _ => None,
+    }
 }
 
 /// Expand 1–4 per-corner values into `[top-left, top-right, bottom-right, bottom-left]`.
@@ -4633,7 +4659,11 @@ fn expand_radius<T: Copy>(values: &[T]) -> Option<[T; 4]> {
 fn parse_border_radius(value: &str) -> Option<([i32; 4], [i32; 4])> {
     let mut px = Vec::new();
     let mut pct = Vec::new();
-    for token in value.split_whitespace() {
+    for token in split_css_top_level(value, &[' ', '\t', '\n', '\r']) {
+        let token = token.trim();
+        if token.is_empty() {
+            continue;
+        }
         let (p, pc) = parse_radius_token(token)?;
         px.push(p);
         pct.push(pc);
@@ -6623,10 +6653,24 @@ mod tests {
 
     #[test]
     fn parses_border_radius() {
+        assert_eq!(
+            parse_length_unit("calc(12px * .5)"),
+            Some(Length::Calc { px: 6, percent: 0 }),
+            "leading-dot decimal in calc"
+        );
+        assert_eq!(
+            parse_length_unit("calc(12px * 0.5)"),
+            Some(Length::Calc { px: 6, percent: 0 })
+        );
         let sheet = StyleSheet::parse(
             ".r { border-radius: 4px } .n { border-radius: 0 } \
              .c { border-radius: 1px 2px 3px 4px } .t { border-radius: 2px 6px } \
-             .l { border-top-left-radius: 5px }",
+             .l { border-top-left-radius: 5px } \
+             .v { --corner: 12px; border-radius: calc(var(--corner, 12px) * .5) } \
+             .k { border-radius: calc(12px * .75) } \
+             .p { border-radius: calc(50% * .5) } \
+             .x { border-radius: calc(50% + 2px) } \
+             .y { --base: 12px; --corner: var(--base, 10px); border-radius: calc(var(--corner, 12px) * .5) }",
         );
         let rounded = compute_style(
             &el("div", &[("class", "r")]),
@@ -6663,6 +6707,64 @@ mod tests {
             &sheet,
         );
         assert_eq!(longhand.border_radius, [5, 0, 0, 0]);
+        let themed = compute_style(
+            &el("div", &[("class", "v")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(themed.border_radius, [6, 6, 6, 6], "calc(var(...) * .5) resolves to pixels");
+        assert_eq!(themed.border_radius_pct, [-1; 4]);
+        let nested = compute_style(
+            &el("div", &[("class", "y")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(
+            nested.border_radius,
+            [6, 6, 6, 6],
+            "a custom property that is itself a var() resolves transitively"
+        );
+        let scaled = compute_style(
+            &el("div", &[("class", "k")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(scaled.border_radius, [9, 9, 9, 9], "calc(12px * .75) resolves to 9px");
+        let percent_calc = compute_style(
+            &el("div", &[("class", "p")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(percent_calc.border_radius, [0; 4]);
+        assert_eq!(percent_calc.border_radius_pct, [25; 4], "a percentage calc keeps the percent");
+        let mixed = compute_style(
+            &el("div", &[("class", "x")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(mixed.border_radius, [0; 4], "an unrepresentable mixed calc is still dropped");
+        assert_eq!(mixed.border_radius_pct, [-1; 4]);
+
+        let themed_sheet = StyleSheet::parse(
+            ".t { border-radius: 3px } \
+             :where(button, img[class*=\"thumb\"], .jonathan) { border-radius: 12px }",
+        );
+        let thumb = compute_style(
+            &el("img", &[("class", "t tiny_thumb")]),
+            &[],
+            &ComputedStyle::initial(),
+            &themed_sheet,
+        );
+        assert_eq!(
+            thumb.border_radius,
+            [3, 3, 3, 3],
+            "a comma inside :where() must not leak img[class*=thumb] as a top-level selector"
+        );
     }
 
     #[test]
