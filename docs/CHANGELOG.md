@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-28
 
+- v0.1.7647 - engine: X11 IME loads XMODIFIERS locale modifiers before opening XIM
 - v0.1.7646 - agent task time: log wall time, survey totals and model speed on landing
 - v0.1.7645 - engine: jawn-web cache computed styles across text-only DOM updates and skip animation rediscovery
 - v0.1.7644 - engine: X11 IME composition (XIM preedit and commit) and content-process preedit

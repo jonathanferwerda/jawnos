@@ -370,6 +370,7 @@ extern "C" {
         keysym: *mut c_ulong,
         status: *mut c_int,
     ) -> c_int;
+    fn XSetLocaleModifiers(modifier_list: *const c_char) -> *mut c_char;
     fn XVaCreateNestedList(unused: c_int, ...) -> *mut c_void;
 }
 
@@ -1161,6 +1162,10 @@ fn open_ime(
 ) -> (*mut Xim, *mut Xic, Option<Box<ImeState>>) {
     unsafe {
         libc::setlocale(libc::LC_ALL, b"\0".as_ptr() as *const c_char);
+        // Load XMODIFIERS (for example @im=ibus). Without this XOpenIM uses
+        // Xlib's built-in local XIM and never reaches the session's input
+        // method server.
+        XSetLocaleModifiers(b"\0".as_ptr() as *const c_char);
     }
     let res_name = CString::new("jawnos-desktop").unwrap();
     let res_class = CString::new("JawnOS").unwrap();
