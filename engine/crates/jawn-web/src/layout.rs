@@ -226,6 +226,31 @@ pub fn render_scene_with_filtered_stylesheet(
     images: Option<&ImageCache>,
     animations: Option<&AnimationOverrides>,
 ) -> (Scene, Vec<CanvasPlacement>) {
+    render_scene_with_filtered_stylesheet_and_style_cache(
+        document,
+        filtered,
+        width,
+        height,
+        canvases,
+        images,
+        animations,
+        None,
+    )
+}
+
+/// Like [`render_scene_with_filtered_stylesheet`], sharing a computed-style
+/// cache across layout passes so a text-only DOM update reuses every element's
+/// resolved style instead of re-running the CSS cascade.
+pub fn render_scene_with_filtered_stylesheet_and_style_cache(
+    document: &Document,
+    filtered: &StyleSheet,
+    width: i32,
+    height: i32,
+    canvases: Option<&CanvasHub>,
+    images: Option<&ImageCache>,
+    animations: Option<&AnimationOverrides>,
+    style_cache: Option<&std::sync::Mutex<StyleCache>>,
+) -> (Scene, Vec<CanvasPlacement>) {
     let width = width.max(1);
     let height = height.max(1);
     let mut nodes = Vec::new();
@@ -239,6 +264,7 @@ pub fn render_scene_with_filtered_stylesheet(
     let mut slots = Vec::new();
     let mut layout = Layout {
         sheet: filtered,
+        style_cache,
         floats: RefCell::new(FloatContext::new()),
         pending_marker: None,
         positioned: None,
@@ -349,9 +375,7 @@ pub fn render_frame_with_filtered_stylesheet(
     images: Option<&ImageCache>,
     animations: Option<&AnimationOverrides>,
 ) -> FrameBuffer {
-    let width = width.max(1);
-    let height = height.max(1);
-    let scene = render_scene_with_filtered_stylesheet(
+    render_frame_with_filtered_stylesheet_and_style_cache(
         document,
         filtered,
         width,
@@ -359,6 +383,32 @@ pub fn render_frame_with_filtered_stylesheet(
         canvases,
         images,
         animations,
+        None,
+    )
+}
+
+/// Like [`render_frame_with_filtered_stylesheet`], with a shared style cache.
+pub fn render_frame_with_filtered_stylesheet_and_style_cache(
+    document: &Document,
+    filtered: &StyleSheet,
+    width: i32,
+    height: i32,
+    canvases: Option<&CanvasHub>,
+    images: Option<&ImageCache>,
+    animations: Option<&AnimationOverrides>,
+    style_cache: Option<&std::sync::Mutex<StyleCache>>,
+) -> FrameBuffer {
+    let width = width.max(1);
+    let height = height.max(1);
+    let scene = render_scene_with_filtered_stylesheet_and_style_cache(
+        document,
+        filtered,
+        width,
+        height,
+        canvases,
+        images,
+        animations,
+        style_cache,
     )
     .0;
     let mut frame = FrameBuffer::new(width as u32, height as u32);
@@ -373,6 +423,7 @@ pub fn document_height(document: &Document, stylesheet: &StyleSheet, width: i32)
     let filtered = stylesheet.for_viewport(width, 0);
     let mut layout = Layout {
         sheet: &filtered,
+        style_cache: None,
         floats: RefCell::new(FloatContext::new()),
         pending_marker: None,
         positioned: None,
@@ -789,6 +840,26 @@ pub fn layout_element_boxes_with_filtered_animations(
     height: i32,
     animations: Option<&AnimationOverrides>,
 ) -> Vec<ElementBox> {
+    layout_element_boxes_with_filtered_animations_and_style_cache(
+        document,
+        filtered,
+        width,
+        height,
+        animations,
+        None,
+    )
+}
+
+/// Like [`layout_element_boxes_with_filtered_animations`], with a shared style
+/// cache.
+pub fn layout_element_boxes_with_filtered_animations_and_style_cache(
+    document: &Document,
+    filtered: &StyleSheet,
+    width: i32,
+    height: i32,
+    animations: Option<&AnimationOverrides>,
+    style_cache: Option<&std::sync::Mutex<StyleCache>>,
+) -> Vec<ElementBox> {
     let width = width.max(1);
     let height = height.max(1);
     let mut paths: HashMap<usize, Vec<usize>> = HashMap::new();
@@ -796,6 +867,7 @@ pub fn layout_element_boxes_with_filtered_animations(
     let recorder = BoxRecorder::recording();
     let mut layout = Layout {
         sheet: filtered,
+        style_cache,
         floats: RefCell::new(FloatContext::new()),
         pending_marker: None,
         positioned: None,
@@ -891,8 +963,32 @@ fn accumulated_transform(
     value
 }
 
+/// Cross-frame computed-style cache shared by the scene, layout and box-query
+/// paths. `key` is `(dom style revision, stylesheet generation, width, height)`;
+/// `prepare` clears the map when that key changes.
+#[derive(Default)]
+pub struct StyleCache {
+    pub key: Option<(u64, u64, i32, i32)>,
+    pub styles: HashMap<u64, ComputedStyle>,
+    /// Lookups served from the map (diagnostics/tests).
+    pub hits: u64,
+    /// Lookups that had to run the CSS cascade (diagnostics/tests).
+    pub misses: u64,
+}
+
+impl StyleCache {
+    pub fn prepare(&mut self, key: (u64, u64, i32, i32)) {
+        if self.key != Some(key) {
+            self.key = Some(key);
+            self.styles.clear();
+        }
+    }
+}
+
 struct Layout<'a> {
     sheet: &'a StyleSheet,
+    /// Optional shared computed-style cache (keyed by `element.dom_node`).
+    style_cache: Option<&'a std::sync::Mutex<StyleCache>>,
     /// Floats active in normal flow, in absolute scene coordinates.
     floats: RefCell<FloatContext>,
     /// Marker text for the next list item laid out.
@@ -1698,7 +1794,32 @@ impl<'a> Layout<'a> {
         ancestors: &[&Element],
         parent: &ComputedStyle,
     ) -> ComputedStyle {
-        let mut style = compute_style(element, ancestors, parent, self.sheet);
+        let mut cached = None;
+        if let Some(cache) = self.style_cache {
+            if element.dom_node != 0 {
+                if let Ok(mut guard) = cache.lock() {
+                    if let Some(found) = guard.styles.get(&element.dom_node) {
+                        cached = Some(found.clone());
+                        guard.hits += 1;
+                    }
+                }
+            }
+        }
+        let mut style = match cached {
+            Some(style) => style,
+            None => {
+                let style = compute_style(element, ancestors, parent, self.sheet);
+                if let Some(cache) = self.style_cache {
+                    if element.dom_node != 0 {
+                        if let Ok(mut guard) = cache.lock() {
+                            guard.misses += 1;
+                            guard.styles.insert(element.dom_node, style.clone());
+                        }
+                    }
+                }
+                style
+            }
+        };
         if let Some(animations) = self.animations {
             if let Some(sample) = animations.get(element.dom_node) {
                 sample.apply(&mut style);

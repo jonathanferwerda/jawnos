@@ -268,6 +268,11 @@ pub struct CssAnimations {
     previous: Vec<(u64, TransitionBase)>,
     overrides: AnimationOverrides,
     next_frame_ms: Option<u64>,
+    /// Last `(dom style revision, stylesheet generation, width, height)` the
+    /// document was walked for animations/transitions.
+    discovery_key: Option<(u64, u64, i32, i32)>,
+    /// Full-document animation discovery passes run (diagnostics/tests).
+    discoveries: usize,
     generation: u64,
 }
 
@@ -296,6 +301,11 @@ impl CssAnimations {
         self.active.len()
     }
 
+    /// Full-document animation discovery passes run so far (diagnostics/tests).
+    pub fn discovery_count(&self) -> usize {
+        self.discoveries
+    }
+
     /// Discover active animations from the document and stylesheet, advance
     /// them to `now_ms`, update the sampled overrides and return the DOM
     /// events (`animationstart`, `animationiteration`, `animationend`) to
@@ -306,6 +316,23 @@ impl CssAnimations {
         sheet: &StyleSheet,
         now_ms: u64,
     ) -> Vec<(NodeId, &'static str)> {
+        self.sync_at(document, sheet, now_ms, None)
+    }
+
+    /// Like [`sync`], but skip the full-document style walk when `key`
+    /// `(dom style revision, stylesheet generation, width, height)` matches the
+    /// last discovery: text-only DOM updates leave every animation/transition
+    /// input unchanged, so only the running ones need advancing.
+    pub fn sync_at(
+        &mut self,
+        document: &Document,
+        sheet: &StyleSheet,
+        now_ms: u64,
+        key: Option<(u64, u64, i32, i32)>,
+    ) -> Vec<(NodeId, &'static str)> {
+        if key.is_some() && self.discovery_key == key {
+            return self.finish(None, now_ms);
+        }
         let mut found: Vec<(u64, AnimationSpec, Vec<AnimationStop>, TransformList, i32)> =
             Vec::new();
         let mut samples: Vec<TransitionSample> = Vec::new();
@@ -319,6 +346,8 @@ impl CssAnimations {
             &mut found,
             &mut samples,
         );
+        self.discoveries += 1;
+        self.discovery_key = key;
 
         let mut next_active: Vec<ActiveAnimation> = Vec::new();
         for (node, spec, stops, base_transform, base_opacity) in found {
@@ -357,59 +386,69 @@ impl CssAnimations {
             });
         }
         self.active = next_active;
+        self.finish(Some(&samples), now_ms)
+    }
 
+    fn finish(
+        &mut self,
+        samples: Option<&[TransitionSample]>,
+        now_ms: u64,
+    ) -> Vec<(NodeId, &'static str)> {
         let mut events: Vec<(NodeId, &'static str)> = Vec::new();
         let mut overrides = AnimationOverrides::default();
         let mut running = false;
         // Compare each transition-carrying element's base style with the last
         // sync and start, retarget or drop a transition for every changed
-        // supported property.
-        let mut next_previous: Vec<(u64, TransitionBase)> = Vec::with_capacity(samples.len());
-        for sample in &samples {
-            let previous = self
-                .previous
-                .iter()
-                .find(|(node, _)| *node == sample.node)
-                .map(|(_, base)| *base);
-            next_previous.push((sample.node, sample.base));
-            let Some(previous) = previous else {
-                continue;
-            };
-            for property in TRANSITION_PROPERTIES {
-                let old = previous.value(property);
-                let new = sample.base.value(property);
-                if old == new {
-                    continue;
-                }
-                let mut from = old;
-                if let Some(index) = self
-                    .transitions
+        // supported property. A cached sync (no style change) skips this and
+        // keeps the existing transitions.
+        if let Some(samples) = samples {
+            let mut next_previous: Vec<(u64, TransitionBase)> = Vec::with_capacity(samples.len());
+            for sample in samples {
+                let previous = self
+                    .previous
                     .iter()
-                    .position(|t| t.node == sample.node && t.property == property)
-                {
-                    from = transition_value_at(&self.transitions[index], now_ms);
-                    self.transitions.remove(index);
-                }
-                let specs = &sample.specs[..sample.count as usize];
-                if let Some(spec) = find_transition_spec(specs, property) {
-                    if spec.duration_ms > 0 {
-                        self.transitions.push(ActiveTransition {
-                            node: sample.node,
-                            property,
-                            from,
-                            to: new,
-                            started_ms: now_ms,
-                            delay_ms: spec.delay_ms,
-                            duration_ms: spec.duration_ms,
-                            timing: spec.timing,
-                        });
+                    .find(|(node, _)| *node == sample.node)
+                    .map(|(_, base)| *base);
+                next_previous.push((sample.node, sample.base));
+                let Some(previous) = previous else {
+                    continue;
+                };
+                for property in TRANSITION_PROPERTIES {
+                    let old = previous.value(property);
+                    let new = sample.base.value(property);
+                    if old == new {
+                        continue;
+                    }
+                    let mut from = old;
+                    if let Some(index) = self
+                        .transitions
+                        .iter()
+                        .position(|t| t.node == sample.node && t.property == property)
+                    {
+                        from = transition_value_at(&self.transitions[index], now_ms);
+                        self.transitions.remove(index);
+                    }
+                    let specs = &sample.specs[..sample.count as usize];
+                    if let Some(spec) = find_transition_spec(specs, property) {
+                        if spec.duration_ms > 0 {
+                            self.transitions.push(ActiveTransition {
+                                node: sample.node,
+                                property,
+                                from,
+                                to: new,
+                                started_ms: now_ms,
+                                delay_ms: spec.delay_ms,
+                                duration_ms: spec.duration_ms,
+                                timing: spec.timing,
+                            });
+                        }
                     }
                 }
             }
+            self.transitions
+                .retain(|t| samples.iter().any(|sample| sample.node == t.node));
+            self.previous = next_previous;
         }
-        self.transitions
-            .retain(|t| samples.iter().any(|sample| sample.node == t.node));
-        self.previous = next_previous;
         let active_transitions = std::mem::take(&mut self.transitions);
         let mut kept_transitions = Vec::with_capacity(active_transitions.len());
         for active in active_transitions {

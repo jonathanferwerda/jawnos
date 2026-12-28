@@ -311,6 +311,11 @@ pub struct Dom {
     pub(crate) active_element: Option<NodeId>,
     pub(crate) mutations: Vec<MutationRecord>,
     pub(crate) revision: u64,
+    /// Bumped only when a mutation can change computed style (structure,
+    /// attributes or text content's emptiness), not a plain text value update.
+    /// The layout style cache keys on it so the 1 Hz clock text change reuses
+    /// every element's computed style.
+    pub(crate) style_revision: u64,
     pub(crate) invalidation: Invalidation,
     pub(crate) event_trace: Option<Vec<(NodeId, crate::events::Event)>>,
     pub(crate) document_selection: crate::selection::DocumentSelection,
@@ -345,6 +350,7 @@ impl Dom {
             drag_anchor: None,
             mutations: Vec::new(),
             revision: 0,
+            style_revision: 0,
             invalidation: Invalidation::NONE,
             event_trace: None,
             document_selection: crate::selection::DocumentSelection::default(),
@@ -629,8 +635,17 @@ impl Dom {
     }
 
     pub(crate) fn invalidate(&mut self, invalidation: Invalidation) {
+        if invalidation.style {
+            self.style_revision = self.style_revision.saturating_add(1);
+        }
         self.invalidation.merge(invalidation);
         self.revision += 1;
+    }
+
+    /// The style-affecting mutation counter (text value updates that keep the
+    /// element non-empty do not bump it).
+    pub fn style_revision(&self) -> u64 {
+        self.style_revision
     }
 
     pub(crate) fn invalidate_all(&mut self) {
@@ -1449,6 +1464,9 @@ impl Dom {
             _ => None,
         };
         if let Some(old_value) = old_text {
+            // Non-empty to non-empty keeps every selector result (`:empty`
+            // included) the same; only layout/paint need to run.
+            let style_changed = old_value.is_empty() != text.is_empty();
             self.record(MutationRecord {
                 kind: MutationKind::CharacterData,
                 target: node,
@@ -1457,9 +1475,19 @@ impl Dom {
                 attribute_name: None,
                 old_value: Some(old_value),
             });
-            self.invalidate_all();
+            if style_changed {
+                self.invalidate_all();
+            } else {
+                self.invalidate_layout();
+            }
             return Ok(());
         }
+        let old_single_text = {
+            let children = &self.nodes[node].children;
+            children.len() == 1
+                && matches!(&self.nodes[children[0]].kind, NodeKind::Text(existing) if !existing.is_empty())
+                && !text.is_empty()
+        };
         let old: Vec<NodeId> = self.nodes[node].children.drain(..).collect();
         for &child in &old {
             self.nodes[child].parent = None;
@@ -1478,7 +1506,11 @@ impl Dom {
             attribute_name: None,
             old_value: None,
         });
-        self.invalidate_all();
+        if old_single_text {
+            self.invalidate_layout();
+        } else {
+            self.invalidate_all();
+        }
         Ok(())
     }
 
@@ -2110,11 +2142,20 @@ mod tests {
             }
         );
         assert!(!dom.is_dirty(), "flags were consumed");
+        let style_rev = dom.style_revision();
         dom.set_text_content(x, "two").unwrap();
         let flags = dom.take_invalidation();
         assert!(flags.layout);
+        assert!(
+            !flags.style,
+            "a non-empty text update does not change selector styles"
+        );
+        assert_eq!(dom.style_revision(), style_rev);
         assert_eq!(dom.text_content(x), "two");
         assert_eq!(dom.revision(), 2);
+        dom.set_text_content(x, "").unwrap();
+        assert!(dom.take_invalidation().style, ":empty can change");
+        assert!(dom.style_revision() > style_rev);
         dom.remove_attribute(x, "class").unwrap();
         assert_eq!(dom.attr(x, "class"), None);
     }

@@ -15,7 +15,7 @@ use jawn_ui::{Color, TextAlign};
 use crate::css::StyleSheet;
 use crate::dom::{Dom, NodeId, DOCUMENT};
 use crate::html::{Document, Element, Node as HtmlNode};
-use crate::layout::{layout_element_boxes_with_filtered_animations, ElementBox};
+use crate::layout::{layout_element_boxes_with_filtered_animations_and_style_cache, ElementBox};
 use crate::style::{
     compute_style, AlignItems, BorderStyle, BoxSizing, ComputedStyle, Display, FlexDirection,
     FlexWrap, JustifyContent, Length, Overflow, Position, TextTransform, Visibility, WhiteSpace,
@@ -48,6 +48,11 @@ pub(crate) struct LayoutBindings {
     /// clock tick; filtering and re-indexing the whole sheet per call was a
     /// large CPU cost on the live Manager page.
     viewport_sheet: Arc<Mutex<Option<ViewportSheetCache>>>,
+    /// Shared computed-style cache (keyed by `element.dom_node`) from the Page.
+    style_cache: Option<Arc<Mutex<crate::layout::StyleCache>>>,
+    /// Base-style generation (stylesheet parse / reduced motion only), so an
+    /// animation-override frame does not clear the style cache.
+    base_style_generation: Option<Arc<AtomicU64>>,
 }
 
 struct ViewportSheetCache {
@@ -81,6 +86,8 @@ impl LayoutBindings {
             animations: None,
             images: None,
             viewport_sheet: Arc::new(Mutex::new(None)),
+            style_cache: None,
+            base_style_generation: None,
         }
     }
 
@@ -105,6 +112,22 @@ impl LayoutBindings {
         images: crate::image_decode::ImageCache,
     ) -> LayoutBindings {
         self.images = Some(images);
+        self
+    }
+
+    pub(crate) fn with_style_cache(
+        mut self,
+        cache: Arc<Mutex<crate::layout::StyleCache>>,
+    ) -> LayoutBindings {
+        self.style_cache = Some(cache);
+        self
+    }
+
+    pub(crate) fn with_base_style_generation(
+        mut self,
+        generation: Arc<AtomicU64>,
+    ) -> LayoutBindings {
+        self.base_style_generation = Some(generation);
         self
     }
 
@@ -133,16 +156,32 @@ fn layout_boxes(dom: &Dom, layout: &LayoutBindings) -> Arc<Vec<ElementBox>> {
     }
     let document = dom.to_document();
     let sheet = viewport_style(layout);
+    if let Some(cache) = layout.style_cache.as_ref() {
+        let key = (
+            dom.style_revision(),
+            layout
+                .base_style_generation
+                .as_ref()
+                .map(|generation| generation.load(Ordering::Relaxed))
+                .unwrap_or_else(|| layout.style_version.load(Ordering::Relaxed)),
+            viewport_width,
+            viewport_height,
+        );
+        if let Ok(mut guard) = cache.lock() {
+            guard.prepare(key);
+        }
+    }
     let overrides = layout
         .animations
         .as_ref()
         .and_then(|animations| animations.lock().ok().map(|state| state.overrides().clone()));
-    let boxes = Arc::new(layout_element_boxes_with_filtered_animations(
+    let boxes = Arc::new(layout_element_boxes_with_filtered_animations_and_style_cache(
         &document,
         sheet.as_ref(),
         viewport_width,
         viewport_height,
         overrides.as_ref(),
+        layout.style_cache.as_deref(),
     ));
     layout.layout_runs.fetch_add(1, Ordering::Relaxed);
     if let Ok(mut guard) = layout.boxes.lock() {

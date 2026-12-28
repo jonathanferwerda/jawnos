@@ -91,6 +91,12 @@ values to the element's inline style on `requestAnimationFrame`.
   default property `all`). `TransitionProperty` covers `top`, `right`,
   `bottom`, `left`, `transform` and `opacity`; other names keep their slot and
   snap, as a zero-duration transition would.
+- `CssAnimations::sync_at` takes an optional `(dom style revision, base
+  stylesheet generation, width, height)` key; when it matches the last
+  discovery (a text-only DOM update), it skips the full-document
+  `collect_animations` style walk and only advances running
+  animations/transitions. The layout style cache (`layout::StyleCache`) reuses
+  resolved styles for the same key.
 - `engine/crates/jawn-web/src/anim.rs` `CssAnimations::sync` compares each
   transition-carrying element's base style with the previous sync and starts,
   retargets or drops a transition for a changed supported property. Overrides

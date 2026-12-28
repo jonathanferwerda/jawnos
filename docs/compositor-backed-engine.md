@@ -6700,6 +6700,35 @@ root cause and the remaining CPU/PSS profile stay open on **job 00000418**.
   and `tests::filtered_stylesheet_cache_reuses_and_follows_generation_and_viewport`;
   `t/167-time-machine-defaults-and-clock.t` pins the taskbar visibility check.
 
+### Manager text-only style cache and animation discovery cache landed 2026-12-28
+
+- **Live table follow-up:** after the filtered-sheet cache (v0.1.7641)
+the jawn-web host still sat near 90% CPU. Stack samples showed the per-second
+clock text update (non-empty-to-non-empty `textContent` on `#taskbar_clock`, whose
+face includes seconds) marking the whole DOM style-dirty, then two full CSS
+cascades per second: `anim::collect_animations` walks every element with
+`compute_style`, and layout walks them again (`CompoundSelector::matches`,
+`has_class`, `parse_declarations`).
+- **Fix:** `dom.rs` tracks `style_revision`, which bumps only when a mutation can
+change computed style: a non-empty-to-non-empty text content update is
+layout-only (`:empty` still bumps it). `lib.rs` adds a `Page` computed-style
+cache (`layout::StyleCache`, keyed by `dom_node`, cleared by style revision /
+base stylesheet generation / viewport) shared by the scene, frame and
+`LayoutBindings` box paths; `layout.rs` `Layout::style_for` reads/writes it, and
+`render_scene_with_filtered_stylesheet_and_style_cache` /
+`render_frame_with_filtered_stylesheet_and_style_cache` /
+`layout_element_boxes_with_filtered_animations_and_style_cache` take it.
+`base_style_generation` is bumped only by a stylesheet parse or reduced-motion
+change (not animation-override frames), so a running animation does not clear
+the style cache. `anim.rs` `CssAnimations::sync_at` skips the full-document
+discovery walk when its `(style revision, base stylesheet generation, viewport)`
+key is unchanged and advances only running animations/transitions.
+- **Tests:** `dom::tests::attributes_and_text_mark_style_and_layout_invalid`
+(pins the layout-only text update and `:empty` style bump),
+`tests::text_only_dom_change_reuses_computed_styles_and_animation_discovery`
+(style-cache hits and no animation rediscovery after a text-only update, both
+reset by a class change); full `cargo test -p jawn-web --lib` 862 passed.
+
 ### A11.3 default flip made the default real landed 2026-12-27
 
 - **jawn-web is the default when its staged host is verified (job 00000332):**

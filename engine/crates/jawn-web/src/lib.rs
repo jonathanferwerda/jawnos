@@ -377,6 +377,10 @@ pub struct Page {
     style_house: bool,
     /// Bumped whenever `refresh_styles` actually parses the stylesheet.
     style_generation: Arc<std::sync::atomic::AtomicU64>,
+    /// Bumped only when base styles change (a stylesheet parse or the
+    /// reduced-motion preference), not when animation overrides advance; the
+    /// filtered-sheet and computed-style caches key on it.
+    base_style_generation: Arc<std::sync::atomic::AtomicU64>,
     /// Stylesheet parses run so far (diagnostics/tests).
     style_parses: usize,
     viewport: Arc<Mutex<(i32, i32)>>,
@@ -385,6 +389,9 @@ pub struct Page {
     /// out the live Manager page; filtering and re-indexing the whole sheet per
     /// frame was a large CPU cost.
     viewport_sheet: Arc<Mutex<Option<ViewportSheetCache>>>,
+    /// Computed-style cache shared by the scene, layout and box-query paths,
+    /// keyed by style revision + stylesheet generation + viewport.
+    style_cache: Arc<Mutex<crate::layout::StyleCache>>,
     pub crashes: CrashLog,
     pub webauthn: WebAuthn,
     pub media: MediaHub,
@@ -545,9 +552,11 @@ impl Default for Page {
             style_source: String::new(),
             style_house: false,
             style_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            base_style_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             style_parses: 0,
             viewport: Arc::new(Mutex::new((480, 320))),
             viewport_sheet: Arc::new(Mutex::new(None)),
+            style_cache: Arc::new(Mutex::new(crate::layout::StyleCache::default())),
             crashes: CrashLog::new(),
             webauthn: WebAuthn::new(),
             media: MediaHub::new(),
@@ -610,9 +619,11 @@ impl Page {
             style_source: css,
             style_house: false,
             style_generation: Arc::new(std::sync::atomic::AtomicU64::new(1)),
+            base_style_generation: Arc::new(std::sync::atomic::AtomicU64::new(1)),
             style_parses: 1,
             viewport: Arc::new(Mutex::new((480, 320))),
             viewport_sheet: Arc::new(Mutex::new(None)),
+            style_cache: Arc::new(Mutex::new(crate::layout::StyleCache::default())),
             crashes: CrashLog::new(),
             webauthn: WebAuthn::new(),
             media: MediaHub::new(),
@@ -783,11 +794,12 @@ impl Page {
     /// Lay the page out into a retained scene for the given viewport size.
     pub fn scene(&self, width: i32, height: i32) -> Scene {
         self.set_viewport(width, height);
+        self.prepare_style_cache(width, height);
         self.preload_page_images();
         let document = self.document();
         let sheet = self.filtered_stylesheet(width, height);
         let overrides = self.sample_css_animations(&document);
-        crate::layout::render_scene_with_filtered_stylesheet(
+        crate::layout::render_scene_with_filtered_stylesheet_and_style_cache(
             &document,
             sheet.as_ref(),
             width,
@@ -795,6 +807,7 @@ impl Page {
             Some(&self.canvases),
             Some(&self.image_cache),
             Some(&overrides),
+            Some(self.style_cache.as_ref()),
         )
         .0
     }
@@ -802,11 +815,12 @@ impl Page {
     /// Render the page into a CPU frame buffer.
     pub fn frame(&self, width: i32, height: i32) -> FrameBuffer {
         self.set_viewport(width, height);
+        self.prepare_style_cache(width, height);
         self.preload_page_images();
         let document = self.document();
         let sheet = self.filtered_stylesheet(width, height);
         let overrides = self.sample_css_animations(&document);
-        layout::render_frame_with_filtered_stylesheet(
+        layout::render_frame_with_filtered_stylesheet_and_style_cache(
             &document,
             sheet.as_ref(),
             width,
@@ -814,6 +828,7 @@ impl Page {
             Some(&self.canvases),
             Some(&self.image_cache),
             Some(&overrides),
+            Some(self.style_cache.as_ref()),
         )
     }
 
@@ -826,11 +841,12 @@ impl Page {
         height: i32,
     ) -> (Scene, Vec<layout::CanvasPlacement>) {
         self.set_viewport(width, height);
+        self.prepare_style_cache(width, height);
         self.preload_page_images();
         let document = self.document();
         let sheet = self.filtered_stylesheet(width, height);
         let overrides = self.sample_css_animations(&document);
-        layout::render_scene_with_filtered_stylesheet(
+        layout::render_scene_with_filtered_stylesheet_and_style_cache(
             &document,
             sheet.as_ref(),
             width,
@@ -838,6 +854,7 @@ impl Page {
             Some(&self.canvases),
             Some(&self.image_cache),
             Some(&overrides),
+            Some(self.style_cache.as_ref()),
         )
     }
 
@@ -880,12 +897,18 @@ impl Page {
     ) -> Vec<(crate::dom::NodeId, &'static str)> {
         let (width, height) = self.viewport();
         let sheet = self.filtered_stylesheet(width, height);
+        let key = (
+            self.dom.style_revision(),
+            self.base_style_generation(),
+            width.max(1),
+            height.max(1),
+        );
         let mut animations = match self.css_animations.lock() {
             Ok(guard) => guard,
             Err(poison) => poison.into_inner(),
         };
         let before = animations.generation();
-        let events = animations.sync(document, sheet.as_ref(), now_ms);
+        let events = animations.sync_at(document, sheet.as_ref(), now_ms, Some(key));
         if animations.generation() != before {
             self.style_generation
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -955,6 +978,8 @@ impl Page {
         .with_visible(self.visible.clone())
         .with_animations(self.css_animations.clone())
         .with_images(self.image_cache.clone())
+        .with_style_cache(self.style_cache.clone())
+        .with_base_style_generation(self.base_style_generation.clone())
     }
 
     /// Set the host's `prefers-reduced-motion` preference. CSS media rules,
@@ -970,6 +995,8 @@ impl Page {
             snapshot.set_reduced_motion(reduced);
         }
         self.style_generation
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.base_style_generation
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
@@ -1014,6 +1041,8 @@ impl Page {
         self.style_source = css;
         self.style_house = self.house_stylesheet;
         self.style_generation.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.base_style_generation
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.style_parses += 1;
     }
 
@@ -1022,12 +1051,19 @@ impl Page {
         self.style_generation.load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// The base-style generation: bumped by a stylesheet parse or reduced-motion
+    /// change, not by animation-override frames.
+    pub fn base_style_generation(&self) -> u64 {
+        self.base_style_generation
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// The stylesheet filtered for `width` x `height`, cached until the
     /// stylesheet generation or the viewport changes.
     fn filtered_stylesheet(&self, width: i32, height: i32) -> Arc<StyleSheet> {
         let width = width.max(1);
         let height = height.max(1);
-        let generation = self.style_generation();
+        let generation = self.base_style_generation();
         if let Ok(guard) = self.viewport_sheet.lock() {
             if let Some(cache) = guard.as_ref() {
                 if cache.generation == generation
@@ -1048,6 +1084,39 @@ impl Page {
             });
         }
         filtered
+    }
+
+    /// Reset the computed-style cache when the style revision, stylesheet
+    /// generation or viewport changed; text-only DOM updates keep its entries.
+    fn prepare_style_cache(&self, width: i32, height: i32) {
+        let key = (
+            self.dom.style_revision(),
+            self.base_style_generation(),
+            width.max(1),
+            height.max(1),
+        );
+        if let Ok(mut cache) = self.style_cache.lock() {
+            cache.prepare(key);
+        }
+    }
+
+    /// Computed-style cache `(hits, misses)` (diagnostics/tests).
+    pub fn style_cache_stats(&self) -> (u64, u64) {
+        match self.style_cache.lock() {
+            Ok(cache) => (cache.hits, cache.misses),
+            Err(poison) => {
+                let cache = poison.into_inner();
+                (cache.hits, cache.misses)
+            }
+        }
+    }
+
+    /// Full-document CSS animation discovery passes run (diagnostics/tests).
+    pub fn animation_discoveries(&self) -> usize {
+        match self.css_animations.lock() {
+            Ok(animations) => animations.discovery_count(),
+            Err(poison) => poison.into_inner().discovery_count(),
+        }
     }
 
     /// How many stylesheet parses `refresh_styles` has run (diagnostics/tests).
@@ -2890,6 +2959,50 @@ mod tests {
         assert!(
             !Arc::ptr_eq(&after, &newer),
             "a stylesheet parse invalidates the cache"
+        );
+    }
+
+    #[test]
+    fn text_only_dom_change_reuses_computed_styles_and_animation_discovery() {
+        let mut page = Page::parse(
+            "<style>#a { color: #ff0000; } .spin { animation: s 1s linear infinite; } \
+             @keyframes s { from { opacity: 0; } to { opacity: 1; } }</style>\
+             <div id=\"a\">one</div><div class=\"spin\">x</div>",
+        );
+        let _ = page.frame(80, 40);
+        let (_, misses) = page.style_cache_stats();
+        assert!(misses > 0, "the first frame resolves styles");
+        let discoveries = page.animation_discoveries();
+        assert!(discoveries >= 1, "the first frame discovers animations");
+        let a = page.dom.get_element_by_id("a").unwrap();
+        let text = page.dom.children(a)[0];
+        page.dom.set_text_content(text, "two").unwrap();
+        assert!(
+            !page.dom.invalidation().style,
+            "a non-empty text update is layout-only"
+        );
+        let _ = page.frame(80, 40);
+        assert_eq!(
+            page.style_cache_stats().1,
+            misses,
+            "the style cache served the text update"
+        );
+        assert_eq!(
+            page.animation_discoveries(),
+            discoveries,
+            "no animation rediscovery on a text update"
+        );
+        let a = page.dom.get_element_by_id("a").unwrap();
+        page.dom.set_attribute(a, "class", "other").unwrap();
+        let misses_before = page.style_cache_stats().1;
+        let _ = page.frame(80, 40);
+        assert!(
+            page.style_cache_stats().1 > misses_before,
+            "a class change re-resolves styles"
+        );
+        assert!(
+            page.animation_discoveries() > discoveries,
+            "and rediscovers animations"
         );
     }
 
