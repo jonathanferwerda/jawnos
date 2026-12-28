@@ -1011,18 +1011,44 @@ impl TcpStreamIo {
     }
 }
 
+impl TcpStreamIo {
+    /// The desktop proxy or Manager can restart and half-close the TCP
+    /// connection while the WebSocket is retained for close/error event
+    /// delivery. Each `TcpStreamIo` owns two duplicated fds (the read half
+    /// plus the `try_clone()`d write half); if the peer FIN/error is not
+    /// released, the socket lingers in CLOSE-WAIT and the host loop keeps an
+    /// open or immediate wakeup that never parks (table idle CPU spin,
+    /// 2026-12-28). Release the OS socket on terminal EOF/error while keeping
+    /// the in-memory connection state for the page's close events.
+    fn release_peer_socket(&self) {
+        let _ = self.read_stream.shutdown(std::net::Shutdown::Both);
+        let _ = self.write_stream.shutdown(std::net::Shutdown::Both);
+    }
+}
+
 impl WebSocketStream for TcpStreamIo {
     fn read(&mut self, buffer: &mut [u8]) -> Result<usize, WebSocketError> {
-        self.read_stream
-            .read(buffer)
-            .map_err(|error| WebSocketError::Transport(error.to_string()))
+        match self.read_stream.read(buffer) {
+            Ok(0) => {
+                self.release_peer_socket();
+                Ok(0)
+            }
+            other => other.map_err(|error| WebSocketError::Transport(error.to_string())),
+        }
     }
 
     fn poll_read(&mut self, buffer: &mut [u8]) -> Result<Option<usize>, WebSocketError> {
         match self.read_stream.read(buffer) {
+            Ok(0) => {
+                self.release_peer_socket();
+                Ok(Some(0))
+            }
             Ok(count) => Ok(Some(count)),
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
-            Err(error) => Err(WebSocketError::Transport(error.to_string())),
+            Err(error) => {
+                self.release_peer_socket();
+                Err(WebSocketError::Transport(error.to_string()))
+            }
         }
     }
 

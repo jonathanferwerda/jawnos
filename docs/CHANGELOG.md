@@ -21,6 +21,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-28
 
+- v0.1.7715 - jawn-web: release duplicated ws fds on peer EOF to stop idle host spin
 - upload: classify uploads by their real bytes and flag risky files (jobs 607, 608)
 - editor: pin no literal cursor keyword in the editor script and template (t/217)
 - editor: contain the surface and media in the window, theme the chrome, and add an AI prompt block
