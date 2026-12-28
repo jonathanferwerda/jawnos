@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package Manager;
 
 # manager_misc9: route actions moved out of Manager.pl, one sub per route so a
@@ -2295,6 +2296,194 @@ sub action_44034 {
 
 	$c->render(json => { ok => 1, file => $path });
 	return;
+}
+
+# GET /manager/studio/ai/state
+#
+# Read-only describe for the Studio AI panel and Guide tools: the control schema,
+# live transport/engine status and the last song. It never opens a window or
+# changes the session; an engine that is not running is an honest unavailable,
+# never a 500.
+sub action_44048 {
+	my $c = shift;
+	$c->render(json => &studio_ai_state());
+	return;
+}
+
+sub studio_ai_state {
+	require JawnOS::Audio::Engine;
+
+	my $transport = eval { &JawnOS::Audio::Engine::audio_engine_transport('status') };
+	$transport = { ok => 0, error => 'the audio engine did not answer' }
+		unless ref $transport eq 'HASH';
+
+	my $available = eval { &JawnOS::Audio::Engine::audio_engine_available() };
+	$available = (defined $available && !ref $available && $available) ? 1 : 0;
+
+	my $last = {};
+	my $uuid = eval { &subs::setting_grabber({ app => 'studio', setting => 'last_song' }) };
+	if (defined $uuid && !ref $uuid && $uuid =~ /^[A-Za-z0-9_-]+$/) {
+		my $song = eval {
+			&subs::db_select('appointments', undef, { type => 'studio', uuid => $uuid })->hashes->[0];
+		};
+		if (ref $song eq 'HASH') {
+			my $name = $song->{'app'} // '';
+			$name = &subs::format_name($name) if length $name;
+			$last = { uuid => $song->{'uuid'}, app => ($song->{'app'} // ''), name => $name };
+		}
+	}
+
+	return {
+		ok        => 1,
+		schema    => &subs::studio_ai_schema(),
+		transport => $transport,
+		engine    => { available => $available },
+		last_song => $last,
+	};
+}
+
+# POST /manager/studio/ai/command
+#
+# The model/Guide batch control API. The whole batch is planned and validated by
+# the StudioAI domain core before anything is applied; each op then rides the same
+# engine path the Studio page uses, with per-op read-back and a reverse undo plan.
+# Live in-session ops only (param.set, synth note/all_off, transport status/update/
+# seek); transport start/stop and the take/listen/drums lifecycle keep their own
+# orchestrated routes with mixer lease and restore, so the batch never bypasses
+# that suspend/restore.
+sub action_44049 {
+	my $c = shift;
+	require JawnOS::Audio::Engine;
+
+	my $raw = eval { $c->req->json };
+	my $commands = (ref $raw eq 'HASH') ? $raw->{commands} : undef;
+	if (ref $commands ne 'ARRAY') {
+		my $j = $c->param('commands_json') // $c->param('commands');
+		if (defined $j && length $j) {
+			$commands = eval { decode_json($j) };
+		}
+	}
+	unless (ref $commands eq 'ARRAY') {
+		$c->render(json => { ok => 0, error => 'a command batch needs a JSON commands array' }, status => 400);
+		return;
+	}
+
+	my ($error, $plan, $index) = &subs::studio_ai_plan($commands);
+	if (defined $error) {
+		$c->render(json => { ok => 0, error => $error, index => $index }, status => 400);
+		return;
+	}
+
+	my $before = &studio_ai_before_state();
+
+	my @results;
+	my $all_ok = 1;
+	for my $op (@{$plan}) {
+		my $res = &studio_ai_apply_safe($op);
+		$all_ok = 0 unless $res->{ok};
+		push @results, {
+			%{$res},
+			op => $op->{op},
+			(defined $op->{action} ? (action => $op->{action}) : ()),
+		};
+	}
+
+	my $undo = &subs::studio_ai_reverse($plan, $before);
+	$c->render(json => {
+		ok      => $all_ok ? 1 : 0,
+		results => \@results,
+		undo    => $undo,
+		before  => $before,
+	});
+	return;
+}
+
+# Best-effort transport before-state for undo. The engine owns live param values;
+# arbitrary dotted params have no bulk read-back, so param reverses need prior
+# values the panel/Guide already holds (a later undo token). Transport scalar
+# fields come back from status.
+sub studio_ai_before_state {
+	my $st = eval { &JawnOS::Audio::Engine::audio_engine_transport('status') };
+	return {} unless ref $st eq 'HASH';
+	my $t = $st->{transport};
+	return {} unless ref $t eq 'HASH';
+	my %f;
+	for my $k (qw(bpm gain beats_per_bar loop_start loop_end position)) {
+		$f{$k} = $t->{$k} if defined $t->{$k} && !ref $t->{$k};
+	}
+	return { transport => \%f, params => {} };
+}
+
+# Apply one cleaned op, never throwing into the request: validator errors and an
+# engine that is down both come back as a structured not-ok result.
+sub studio_ai_apply_safe {
+	my ($op) = @_;
+	my $res = eval { &studio_ai_apply_op($op) };
+	if ($@) {
+		return { ok => 0, error => 'apply failed: ' . $@ };
+	}
+	return $res if ref $res eq 'HASH';
+	return { ok => 0, error => 'the audio engine did not answer' };
+}
+
+sub studio_ai_apply_op {
+	my ($op) = @_;
+	my $kind = $op->{op} // '';
+
+	if ($kind eq 'param.set') {
+		my $target = $op->{target} // '';
+		my ($error, $name, $value);
+		if ($target eq 'listen') {
+			($error, $name, $value) = &studio_listen_param($op->{name}, $op->{value});
+			return { ok => 0, error => $error } if defined $error;
+			return &JawnOS::Audio::Engine::audio_engine_param(undef, $name, $value, 'listen', $op->{strip});
+		}
+		if ($target eq 'master') {
+			($error, $name, $value) = &studio_master_param($op->{name}, $op->{value});
+			return { ok => 0, error => $error } if defined $error;
+			return &JawnOS::Audio::Engine::audio_engine_param(undef, $name, $value, 'master');
+		}
+		if ($target eq 'input') {
+			($error, $name, $value) = &studio_input_param($op->{name}, $op->{value});
+			return { ok => 0, error => $error } if defined $error;
+			return &JawnOS::Audio::Engine::audio_engine_param(undef, $name, $value, 'input');
+		}
+		return { ok => 0, error => 'param.set target must be listen, master or input (got ' . $target . ')' };
+	}
+
+	if ($kind eq 'synth') {
+		my $action = $op->{action} // '';
+		if ($action eq 'note') {
+			return &JawnOS::Audio::Engine::audio_engine_synth('note', {
+				note => $op->{note}, velocity => $op->{velocity}, on => $op->{on},
+			});
+		}
+		if ($action eq 'all_off') {
+			return &JawnOS::Audio::Engine::audio_engine_synth('all_off');
+		}
+		return { ok => 0, error => 'synth ' . $action . ' patch/routing rides /manager/studio/synth with its decoded patch; the batch applies note and all_off' };
+	}
+
+	if ($kind eq 'transport') {
+		my $action = $op->{action} // '';
+		if ($action eq 'status') {
+			return &JawnOS::Audio::Engine::audio_engine_transport('status');
+		}
+		if ($action eq 'update' || $action eq 'seek') {
+			my %fields;
+			for my $k (qw(position bpm beats_per_bar gain loop_start loop_end clips sends master master_values drums synth_clips)) {
+				$fields{$k} = $op->{$k} if exists $op->{$k};
+			}
+			return &JawnOS::Audio::Engine::audio_engine_transport($action, \%fields);
+		}
+		return { ok => 0, error => 'transport ' . $action . ' is a session lifecycle action; POST /manager/studio/transport owns mixer suspend/restore for start/stop' };
+	}
+
+	if ($kind eq 'drums') {
+		return { ok => 0, error => 'drums audition lifecycle is not in the AI batch yet; use /manager/studio/drums' };
+	}
+
+	return { ok => 0, error => 'unknown studio op ' . $kind };
 }
 
 # POST /manager/studio/synth

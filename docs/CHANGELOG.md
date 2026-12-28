@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-28
 
+- v0.1.7688 - studio: AI describe/command routes with engine apply and read-back (1b)
 - v0.1.7687 - studio: chart recorded takes' notes and key for the AI agent
 - v0.1.7686 - studio: add a key signature to each measure in Set Measures
 - v0.1.7685 - web: one fixed *_thumb size scale

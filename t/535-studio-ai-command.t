@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/StudioAI.pm lib/JawnOS/Domain/Loader.pm
+# tests-for: lib/JawnOS/Domain/StudioAI.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc9.pm lib/JawnOS/Routes/manager_misc9.pm
 # covers:    Studio AI control surface: the model-facing control schema, whole-batch
 #            validation, command planning and undo planning, plus Loader registration.
 #            The live engine apply + HTTP routes are the next slice (job 00000576).
@@ -162,5 +162,51 @@ my $rev3 = subs::studio_ai_reverse(
 	{ params => {} },
 );
 is(scalar @$rev3, 0, 'param without a captured prior value produces no reverse op');
+
+# --- 1b: HTTP route registration + controller actions (t/58/t/335 shape) ------
+my $routes_text = join '', map { read_file($_) } sort glob("$root/lib/JawnOS/Routes/*.pm");
+ok(index($routes_text, q{[44048, 'get', '/manager/studio/ai/state', 'action_44048']}) >= 0,
+	'GET /manager/studio/ai/state route row is registered');
+ok(index($routes_text, q{[44049, 'post', '/manager/studio/ai/command', 'action_44049']}) >= 0,
+	'POST /manager/studio/ai/command route row is registered');
+
+require "$root/lib/JawnOS/Controller/manager_misc9.pm";
+ok(Manager->can('action_44048'), 'controller defines action_44048 (ai/state)');
+ok(Manager->can('action_44049'), 'controller defines action_44049 (ai/command)');
+ok(Manager->can('studio_ai_state'), 'studio_ai_state helper exists');
+ok(Manager->can('studio_ai_apply_safe'), 'studio_ai_apply_safe helper exists');
+ok(Manager->can('studio_ai_before_state'), 'studio_ai_before_state helper exists');
+
+# read-only describe never dies with no engine/socket: schema + honest status
+my $state = Manager::studio_ai_state();
+is(ref $state, 'HASH', 'studio_ai_state returns a hashref');
+is(ref $state->{schema}, 'HASH', 'state carries the control schema');
+is($state->{schema}{version}, 1, 'schema version is 1');
+ok(exists $state->{transport}, 'state reports transport status');
+ok(exists $state->{engine}, 'state reports engine availability');
+ok(exists $state->{last_song}, 'state reports last song');
+is(ref $state->{last_song}, 'HASH', 'last_song is a hash (empty when none open)');
+
+my $before_state = Manager::studio_ai_before_state();
+is(ref $before_state, 'HASH', 'before-state returns a hashref with the engine down');
+
+# safe apply: engine down / deferred lifecycle are structured results, never die
+my $r_status = Manager::studio_ai_apply_safe({ op => 'transport', action => 'status' });
+is(ref $r_status, 'HASH', 'transport status apply returns a result hash');
+ok(exists $r_status->{ok}, 'status result carries an ok flag');
+
+my $r_synth = Manager::studio_ai_apply_safe({ op => 'synth', action => 'all_off' });
+is(ref $r_synth, 'HASH', 'synth all_off apply returns a result hash');
+ok(exists $r_synth->{ok}, 'synth result carries an ok flag');
+
+my $r_start = Manager::studio_ai_apply_safe({ op => 'transport', action => 'start' });
+is(ref $r_start, 'HASH', 'transport start is a structured result, not a crash');
+is($r_start->{ok}, 0, 'start/stop lifecycle is not applied by the batch');
+like($r_start->{error}, qr{transport|lifecycle|manager/studio/transport}i,
+	'lifecycle error names the dedicated transport route');
+
+my $r_drums = Manager::studio_ai_apply_safe({ op => 'drums', action => 'hit' });
+is(ref $r_drums, 'HASH', 'drums deferred lifecycle is a structured result');
+is($r_drums->{ok}, 0, 'drums audition lifecycle is deferred with an error');
 
 done_testing();
