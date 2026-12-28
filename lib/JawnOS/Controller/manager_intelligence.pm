@@ -582,10 +582,14 @@ sub action_92024 {
 	my $agent = _claims_team_trim($c->param('agent'));
 	my $team  = _claims_team_trim($c->param('team') // $c->param('id'));
 	my $common = _claims_team_common();
-	$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400)
-		unless length $common;
-	$c->render(json => { ok => 0, error => 'assign wants an agent and a team' }, status => 400)
-		unless length $agent && length $team;
+	unless (length $common) {
+		$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400);
+		return;
+	}
+	unless (length $agent && length $team) {
+		$c->render(json => { ok => 0, error => 'assign wants an agent and a team' }, status => 400);
+		return;
+	}
 	my $from = _claims_team_trim($c->param('from') // $c->param('actor'));
 	my $leader = _claims_team_trim($c->param('leader'));
 	my $n = $c->param('notify');
@@ -597,8 +601,10 @@ sub action_92024 {
 			notify => $notify)
 	};
 	$err ||= $@ unless defined $err && length $err;
-	$c->render(json => { ok => 0, error => ($err || 'could not conscript the worker') }, status => 400)
-		if !ref $res;
+	if (!ref $res) {
+		$c->render(json => { ok => 0, error => ($err || 'could not conscript the worker') }, status => 400);
+		return;
+	}
 	my $ok = !defined $err || !length $err;
 	eval { &Websocket::send('server', { agent_claims => 'changed' }) } if $ok;
 	$c->render(json => {
@@ -621,16 +627,22 @@ sub action_92025 {
 	my $agent = _claims_team_trim($c->param('agent'));
 	my $team  = _claims_team_trim($c->param('team') // $c->param('from_team'));
 	my $common = _claims_team_common();
-	$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400)
-		unless length $common;
-	$c->render(json => { ok => 0, error => 'return wants an agent' }, status => 400)
-		unless length $agent;
+	unless (length $common) {
+		$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400);
+		return;
+	}
+	unless (length $agent) {
+		$c->render(json => { ok => 0, error => 'return wants an agent' }, status => 400);
+		return;
+	}
 	my ($res, $err) = eval {
 		&subs::agent_peasant_return($common, $agent, (length $team ? (team => $team) : ()))
 	};
 	$err ||= $@ unless defined $err && length $err;
-	$c->render(json => { ok => 0, error => ($err || 'could not return the worker') }, status => 400)
-		if !ref $res;
+	if (!ref $res) {
+		$c->render(json => { ok => 0, error => ($err || 'could not return the worker') }, status => 400);
+		return;
+	}
 	my $ok = !defined $err || !length $err;
 	eval { &Websocket::send('server', { agent_claims => 'changed' }) } if $ok;
 	$c->render(json => {
@@ -653,10 +665,14 @@ sub action_92026 {
 	my $agent = _claims_team_trim($c->param('agent'));
 	my $to    = _claims_team_trim($c->param('to') // $c->param('team') // $c->param('id'));
 	my $common = _claims_team_common();
-	$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400)
-		unless length $common;
-	$c->render(json => { ok => 0, error => 'move wants an agent and a target' }, status => 400)
-		unless length $agent && length $to;
+	unless (length $common) {
+		$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400);
+		return;
+	}
+	unless (length $agent && length $to) {
+		$c->render(json => { ok => 0, error => 'move wants an agent and a target' }, status => 400);
+		return;
+	}
 	my $from = _claims_team_trim($c->param('from') // $c->param('actor'));
 	my $leader = _claims_team_trim($c->param('leader'));
 	my $n = $c->param('notify');
@@ -668,8 +684,10 @@ sub action_92026 {
 			notify => $notify)
 	};
 	$err ||= $@ unless defined $err && length $err;
-	$c->render(json => { ok => 0, error => ($err || 'could not move the worker') }, status => 400)
-		if !ref $res;
+	if (!ref $res) {
+		$c->render(json => { ok => 0, error => ($err || 'could not move the worker') }, status => 400);
+		return;
+	}
 	my $ok = !defined $err || !length $err;
 	eval { &Websocket::send('server', { agent_claims => 'changed' }) } if $ok;
 	$c->render(json => {
@@ -694,14 +712,20 @@ sub action_92027 {
 	my $team  = _claims_team_trim($c->param('team') // $c->param('id'));
 	my $agent = _claims_team_trim($c->param('agent'));
 	my $common = _claims_team_common();
-	$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400)
-		unless length $common;
-	$c->render(json => { ok => 0, error => 'leader wants a team and a member' }, status => 400)
-		unless length $team && length $agent;
+	unless (length $common) {
+		$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400);
+		return;
+	}
+	unless (length $team && length $agent) {
+		$c->render(json => { ok => 0, error => 'leader wants a team and a member' }, status => 400);
+		return;
+	}
 	my ($roster, $err) = eval { &subs::agent_team_set_leader($common, $team, $agent) };
 	$err ||= $@ unless defined $err && length $err;
-	$c->render(json => { ok => 0, error => ($err || 'could not set the leader') }, status => 400)
-		if !$roster || (defined $err && length $err);
+	if (!$roster || (defined $err && length $err)) {
+		$c->render(json => { ok => 0, error => ($err || 'could not set the leader') }, status => 400);
+		return;
+	}
 	eval { &Websocket::send('server', { agent_claims => 'changed' }) };
 	$c->render(json => { ok => 1, team => $team, leader => $agent, roster => $roster });
 }
@@ -715,16 +739,20 @@ sub action_92029 {
 	my $c = shift;
 	return if _claims_team_forward($c, 'team_create');
 	my $common = _claims_team_common();
-	$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400)
-		unless length $common;
+	unless (length $common) {
+		$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400);
+		return;
+	}
 	my $leader   = _claims_team_trim($c->param('leader') // $c->param('agent'));
 	my $id       = _claims_team_trim($c->param('team') // $c->param('id'));
 	my $root_job = _claims_team_trim($c->param('root_job') // $c->param('job'));
 	my $task     = _claims_team_trim($c->param('task'));
 	my $thread   = _claims_team_trim($c->param('thread'));
 	my $host     = _claims_team_trim($c->param('host'));
-	$c->render(json => { ok => 0, error => 'add team wants a leader' }, status => 400)
-		unless length $leader;
+	unless (length $leader) {
+		$c->render(json => { ok => 0, error => 'add team wants a leader' }, status => 400);
+		return;
+	}
 	my %a = (leader => $leader, agent => $leader);
 	$a{'id'} = $id if length $id;
 	$a{'root_job'} = $root_job if length $root_job;
@@ -733,8 +761,10 @@ sub action_92029 {
 	$a{'host'} = $host if length $host;
 	my ($roster, $err) = eval { &subs::agent_team_create($common, %a) };
 	$err ||= $@ unless defined $err && length $err;
-	$c->render(json => { ok => 0, error => ($err || 'could not create the team') }, status => 400)
-		if !$roster || (defined $err && length $err);
+	if (!$roster || (defined $err && length $err)) {
+		$c->render(json => { ok => 0, error => ($err || 'could not create the team') }, status => 400);
+		return;
+	}
 	eval { &Websocket::send('server', { agent_claims => 'changed' }) };
 	$c->render(json => { ok => 1, team => $roster->{'id'}, roster => $roster });
 }
@@ -748,11 +778,15 @@ sub action_92030 {
 	my $c = shift;
 	return if _claims_team_forward($c, 'peasant_register');
 	my $common = _claims_team_common();
-	$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400)
-		unless length $common;
+	unless (length $common) {
+		$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400);
+		return;
+	}
 	my $agent = _claims_team_trim($c->param('agent'));
-	$c->render(json => { ok => 0, error => 'add worker wants an agent' }, status => 400)
-		unless length $agent;
+	unless (length $agent) {
+		$c->render(json => { ok => 0, error => 'add worker wants an agent' }, status => 400);
+		return;
+	}
 	my %a = (agent => $agent);
 	for my $k (qw(character model model_reason thread host capabilities note)) {
 		my $v = _claims_team_trim($c->param($k));
@@ -762,8 +796,10 @@ sub action_92030 {
 	$a{'ttl'} = int($ttl) if length $ttl && $ttl =~ /^\d+$/ && int($ttl) > 0;
 	my ($rec, $err) = eval { &subs::agent_peasant_register($common, %a) };
 	$err ||= $@ unless defined $err && length $err;
-	$c->render(json => { ok => 0, error => ($err || 'could not park the worker') }, status => 400)
-		if !ref $rec || (defined $err && length $err);
+	if (!ref $rec || (defined $err && length $err)) {
+		$c->render(json => { ok => 0, error => ($err || 'could not park the worker') }, status => 400);
+		return;
+	}
 	eval { &Websocket::send('server', { agent_claims => 'changed' }) };
 	$c->render(json => {
 		ok => 1, agent => $agent, peasant => $rec,
@@ -780,15 +816,21 @@ sub action_92033 {
 	my $c = shift;
 	return if _claims_team_forward($c, 'peasant_remove');
 	my $common = _claims_team_common();
-	$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400)
-		unless length $common;
+	unless (length $common) {
+		$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400);
+		return;
+	}
 	my $agent = _claims_team_trim($c->param('agent'));
-	$c->render(json => { ok => 0, error => 'remove worker wants an agent' }, status => 400)
-		unless length $agent;
+	unless (length $agent) {
+		$c->render(json => { ok => 0, error => 'remove worker wants an agent' }, status => 400);
+		return;
+	}
 	my ($rec, $err) = eval { &subs::agent_peasant_remove($common, $agent) };
 	$err ||= $@ unless defined $err && length $err;
-	$c->render(json => { ok => 0, error => ($err || 'could not remove the worker') }, status => 400)
-		if !ref $rec || (defined $err && length $err);
+	if (!ref $rec || (defined $err && length $err)) {
+		$c->render(json => { ok => 0, error => ($err || 'could not remove the worker') }, status => 400);
+		return;
+	}
 	eval { &Websocket::send('server', { agent_claims => 'changed' }) };
 	$c->render(json => { ok => 1, agent => $agent, peasant => $rec });
 }
@@ -801,15 +843,21 @@ sub action_92032 {
 	my $c = shift;
 	return if _claims_team_forward($c, 'team_delete');
 	my $common = _claims_team_common();
-	$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400)
-		unless length $common;
+	unless (length $common) {
+		$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400);
+		return;
+	}
 	my $team = _claims_team_trim($c->param('team') // $c->param('id'));
-	$c->render(json => { ok => 0, error => 'delete team wants a team id' }, status => 400)
-		unless length $team;
+	unless (length $team) {
+		$c->render(json => { ok => 0, error => 'delete team wants a team id' }, status => 400);
+		return;
+	}
 	my ($roster, $err) = eval { &subs::agent_team_delete($common, $team) };
 	$err ||= $@ unless defined $err && length $err;
-	$c->render(json => { ok => 0, error => ($err || 'could not delete the team') }, status => 400)
-		if !$roster || (defined $err && length $err);
+	if (!$roster || (defined $err && length $err)) {
+		$c->render(json => { ok => 0, error => ($err || 'could not delete the team') }, status => 400);
+		return;
+	}
 	eval { &Websocket::send('server', { agent_claims => 'changed' }) };
 	$c->render(json => { ok => 1, team => $team, roster => $roster });
 }
@@ -1861,11 +1909,15 @@ sub action_92034 {
 	my $c = shift;
 	return if _claims_team_forward($c, 'team_close');
 	my $common = _claims_team_common();
-	$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400)
-		unless length $common;
+	unless (length $common) {
+		$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400);
+		return;
+	}
 	my $team = _claims_team_trim($c->param('team') // $c->param('id'));
-	$c->render(json => { ok => 0, error => 'close team wants a team id' }, status => 400)
-		unless length $team;
+	unless (length $team) {
+		$c->render(json => { ok => 0, error => 'close team wants a team id' }, status => 400);
+		return;
+	}
 	my $from = _claims_team_trim($c->param('from') // $c->param('agent') // 'board');
 	my $text = _claims_team_trim($c->param('text'));
 	my $stop_raw = $c->param('stop_threads');
@@ -1876,8 +1928,10 @@ sub action_92034 {
 			(length($text) ? (text => $text) : ()))
 	};
 	$err ||= $@ unless defined $err && length $err;
-	$c->render(json => { ok => 0, error => ($err || 'could not close the team') }, status => 400)
-		if !ref $res || (defined $err && length $err);
+	if (!ref $res || (defined $err && length $err)) {
+		$c->render(json => { ok => 0, error => ($err || 'could not close the team') }, status => 400);
+		return;
+	}
 	eval { &Websocket::send('server', { agent_claims => 'changed' }) };
 	$c->render(json => {
 		ok => 1, team => $team,
@@ -1905,15 +1959,21 @@ sub action_92045 {
 	my $c = shift;
 	return if _claims_team_forward($c, 'team_close_check');
 	my $common = _claims_team_common();
-	$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400)
-		unless length $common;
+	unless (length $common) {
+		$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400);
+		return;
+	}
 	my $team = _claims_team_trim($c->param('team') // $c->param('id'));
-	$c->render(json => { ok => 0, error => 'close check wants a team id' }, status => 400)
-		unless length $team;
+	unless (length $team) {
+		$c->render(json => { ok => 0, error => 'close check wants a team id' }, status => 400);
+		return;
+	}
 	my ($res, $err) = eval { &subs::agent_team_close($common, $team, preflight => 1) };
 	$err ||= $@ unless defined $err && length $err;
-	$c->render(json => { ok => 0, error => ($err || 'could not inspect the team') }, status => 400)
-		if !ref $res || (defined $err && length $err);
+	if (!ref $res || (defined $err && length $err)) {
+		$c->render(json => { ok => 0, error => ($err || 'could not inspect the team') }, status => 400);
+		return;
+	}
 	my %out = %$res;
 	delete $out{'ok'};
 	$c->render(json => { ok => 1, %out });
@@ -1927,15 +1987,19 @@ sub action_92035 {
 	my $c = shift;
 	return if _claims_team_forward($c, 'team_assign_job');
 	my $common = _claims_team_common();
-	$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400)
-		unless length $common;
+	unless (length $common) {
+		$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400);
+		return;
+	}
 	my $team = _claims_team_trim($c->param('team') // $c->param('id'));
 	my $worker = _claims_team_trim($c->param('worker') // $c->param('agent'));
 	my $job = _claims_team_trim($c->param('job'));
 	my $from = _claims_team_trim($c->param('from'));
 	my $text = _claims_team_trim($c->param('text'));
-	$c->render(json => { ok => 0, error => 'assign job wants a team, a member and a job id' }, status => 400)
-		unless length $team && length $worker && length $job;
+	unless (length $team && length $worker && length $job) {
+		$c->render(json => { ok => 0, error => 'assign job wants a team, a member and a job id' }, status => 400);
+		return;
+	}
 	my ($res, $err) = eval {
 		&subs::agent_team_assign_job($common, $team,
 			worker => $worker, job => $job,
@@ -1943,8 +2007,10 @@ sub action_92035 {
 			(length($text) ? (text => $text) : ()))
 	};
 	$err ||= $@ unless defined $err && length $err;
-	$c->render(json => { ok => 0, error => ($err || 'could not assign the job') }, status => 400)
-		if !ref $res || (defined $err && length $err);
+	if (!ref $res || (defined $err && length $err)) {
+		$c->render(json => { ok => 0, error => ($err || 'could not assign the job') }, status => 400);
+		return;
+	}
 	eval { &Websocket::send('server', { agent_claims => 'changed' }) };
 	$c->render(json => {
 		ok => 1, team => $team, worker => $worker, job => ($res->{'job'} // $job),
@@ -1960,23 +2026,29 @@ sub action_92036 {
 	my $c = shift;
 	return if _claims_team_forward($c, 'team_assignment');
 	my $common = _claims_team_common();
-	$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400)
-		unless length $common;
+	unless (length $common) {
+		$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400);
+		return;
+	}
 	my $team = _claims_team_trim($c->param('team') // $c->param('id'));
 	my $agent = _claims_team_trim($c->param('agent') // $c->param('worker'));
 	my $corr = _claims_team_trim($c->param('corr') // $c->param('correlation_id'));
 	my $action = lc _claims_team_trim($c->param('action'));
 	my $text = _claims_team_trim($c->param('text'));
-	$c->render(json => { ok => 0, error => 'assignment update wants a team, member, correlation and ack or result' }, status => 400)
-		unless length $team && length $agent && length $corr && ($action eq 'ack' || $action eq 'result');
+	unless (length $team && length $agent && length $corr && ($action eq 'ack' || $action eq 'result')) {
+		$c->render(json => { ok => 0, error => 'assignment update wants a team, member, correlation and ack or result' }, status => 400);
+		return;
+	}
 	my ($res, $err) = eval {
 		&subs::agent_team_assignment_update($common, $team,
 			from => $agent, corr => $corr, action => $action,
 			(length($text) ? (text => $text) : ()))
 	};
 	$err ||= $@ unless defined $err && length $err;
-	$c->render(json => { ok => 0, error => ($err || 'could not update the assignment') }, status => 400)
-		if !ref $res || (defined $err && length $err);
+	if (!ref $res || (defined $err && length $err)) {
+		$c->render(json => { ok => 0, error => ($err || 'could not update the assignment') }, status => 400);
+		return;
+	}
 	eval { &Websocket::send('server', { agent_claims => 'changed' }) };
 	$c->render(json => {
 		ok => 1, team => $team, corr => $corr, worker => $agent,
@@ -2010,8 +2082,10 @@ sub action_92038 {
 	return if _claims_team_forward($c, 'team_queue');
 	my $team = _claims_team_trim($c->param('team') // $c->param('id'));
 	my $job  = _claims_team_trim($c->param('job') // $c->param('job_id'));
-	$c->render(json => { ok => 0, error => 'assign wants a team and a job id' }, status => 400)
-		unless length $team && length $job;
+	unless (length $team && length $job) {
+		$c->render(json => { ok => 0, error => 'assign wants a team and a job id' }, status => 400);
+		return;
+	}
 	my $from = _claims_team_trim($c->param('from'));
 	my $ans = eval {
 		&subs::intelligence_claim_team_queue($team, $job, (length $from ? (from => $from) : ()))
@@ -2034,8 +2108,10 @@ sub action_92039 {
 	my $c = shift;
 	return if _claims_team_forward($c, 'team_play');
 	my $team = _claims_team_trim($c->param('team') // $c->param('id'));
-	$c->render(json => { ok => 0, error => 'play wants a team id', started => [], skipped => [], failed => [] }, status => 400)
-		unless length $team;
+	unless (length $team) {
+		$c->render(json => { ok => 0, error => 'play wants a team id', started => [], skipped => [], failed => [] }, status => 400);
+		return;
+	}
 	my %opts;
 	my $source = $c->param('source') // '';
 	$source =~ s/[^A-Za-z0-9_-]//g;
@@ -2075,8 +2151,10 @@ sub action_92040 {
 	my $c = shift;
 	return if _claims_team_forward($c, 'team_stop');
 	my $team = _claims_team_trim($c->param('team') // $c->param('id'));
-	$c->render(json => { ok => 0, error => 'stop wants a team id' }, status => 400)
-		unless length $team;
+	unless (length $team) {
+		$c->render(json => { ok => 0, error => 'stop wants a team id' }, status => 400);
+		return;
+	}
 	my $ans = eval { &subs::intelligence_claim_team_stop($team) }
 		|| { ok => 0, error => 'the team could not be stopped' };
 	if ($ans->{'ok'}) {
@@ -2163,8 +2241,10 @@ sub action_92042 {
 	my $c = shift;
 	return if _claims_team_forward($c, 'feedback_job');
 	my $fid = _claims_team_trim($c->param('feedback') // $c->param('id'));
-	$c->render(json => { ok => 0, error => 'make job wants a feedback id' }, status => 400)
-		unless length $fid;
+	unless (length $fid) {
+		$c->render(json => { ok => 0, error => 'make job wants a feedback id' }, status => 400);
+		return;
+	}
 	my $queue_raw = $c->param('queue');
 	my $queue = (defined $queue_raw && "$queue_raw" =~ /^(?:1|true|on|yes)$/i) ? 1 : 0;
 	my $res = eval { &subs::intelligence_claim_feedback_promote($fid, queue => $queue) }
@@ -2194,11 +2274,15 @@ sub action_92043 {
 	my $c = shift;
 	return if _claims_team_forward($c, 'feedback_status');
 	my $fid = _claims_team_trim($c->param('feedback') // $c->param('id'));
-	$c->render(json => { ok => 0, error => 'feedback status wants a feedback id' }, status => 400)
-		unless length $fid;
+	unless (length $fid) {
+		$c->render(json => { ok => 0, error => 'feedback status wants a feedback id' }, status => 400);
+		return;
+	}
 	my $status = _claims_team_trim($c->param('status'));
-	$c->render(json => { ok => 0, error => 'feedback status wants a status' }, status => 400)
-		unless length $status;
+	unless (length $status) {
+		$c->render(json => { ok => 0, error => 'feedback status wants a status' }, status => 400);
+		return;
+	}
 	my $job = _claims_team_trim($c->param('job'));
 	my $from = _claims_team_trim($c->param('from') // $c->param('agent') // 'owner');
 	my $res = eval {

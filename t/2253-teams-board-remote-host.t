@@ -166,4 +166,15 @@ like($docs, qr/Teams-board actions land on the coding host/,
 like($roadmap, qr/Teams-board actions travel the same signed relay rail/,
 	'docs/roadmap-slices.md records the Teams-board relay');
 
+# A refusal must answer once: rendering a second time aborts the response, so the
+# relayed peer request waits until its 10s inactivity timeout.
+like($ctrl_src,
+	qr/unless \(length \$leader\) \{\n\t\t\$c->render\(json => \{ ok => 0, error => 'add team wants a leader' \}, status => 400\);\n\t\treturn;\n\t\}/,
+	'an add-team refusal returns after rendering once');
+like($ctrl_src,
+	qr/if \(!\$roster \|\| \(defined \$err && length \$err\)\) \{\n\t\t\$c->render\(json => \{ ok => 0, error => \(\$err \|\| 'could not delete the team'\) \}, status => 400\);\n\t\treturn;\n\t\}/,
+	'a delete-team refusal returns after rendering once');
+unlike($ctrl_src, qr/\$c->render\(json => \{ ok => 0, error => '[^']*', status => 400\)\n\t\t(?:unless|if) /,
+	'no Teams-board refusal renders and then falls through to a second render');
+
 done_testing();
