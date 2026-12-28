@@ -28,6 +28,7 @@ my @calls;
 my %settings = (
 	refresh_rate => 'auto',
 	brightness => 60,
+	adaptive_brightness => 'no',
 	dark_mode => 0,
 	battery_saver => 0,
 	private_dns_mode => 'opportunistic',
@@ -58,6 +59,7 @@ my $saver_state = 0;
 		if ($args && exists $args->{'value'}) {
 			my $bad = 0;
 			if ($name eq 'brightness' && ($args->{'value'} !~ /^\d{1,3}$/ || $args->{'value'} > 100)) { $bad = 1; }
+			if ($name eq 'adaptive_brightness' && $args->{'value'} !~ /^(?:yes|no)$/) { $bad = 1; }
 			if ($name eq 'refresh_rate' && $args->{'value'} !~ /^(?:auto|standard|high)$/) { $bad = 1; }
 			if ($name eq 'private_dns_mode' && $args->{'value'} !~ /^(?:off|opportunistic|hostname)$/) { $bad = 1; }
 			if ($name eq 'private_dns_hostname' && $args->{'value'} !~ /\.[A-Za-z]/) { $bad = 1; }
@@ -79,9 +81,10 @@ my $saver_state = 0;
 	like($source, qr/refresh_rate_phone_set/, 'the refresh rate wrapper is named to the ask');
 	like($source, qr/private_dns_phone_set/, 'and the private DNS wrapper');
 	SKIP: {
-		skip 'app source not beside this checkout', 4 unless defined $java && length $java;
+		skip 'app source not beside this checkout', 5 unless defined $java && length $java;
 		like($java, qr/\"refresh_rate\", NAMESPACE_SECURE, \"peak_refresh_rate\"/, 'the app whitelists refresh_rate -> peak_refresh_rate');
 		like($java, qr/\"brightness\", NAMESPACE_SYSTEM, \"screen_brightness\"/, 'and brightness -> screen_brightness');
+		like($java, qr/\"adaptive_brightness\", NAMESPACE_SYSTEM, \"screen_brightness_mode\"/, 'and adaptive_brightness -> screen_brightness_mode');
 		like($java, qr/\"dark_mode\", NAMESPACE_SECURE, \"ui_night_mode\"/, 'and dark_mode -> ui_night_mode');
 		like($java, qr/\"private_dns_mode\", NAMESPACE_GLOBAL/, 'and private_dns_mode');
 	}
@@ -106,6 +109,17 @@ my $saver_state = 0;
 	is($b->{'value'}, 55, 'and reads back');
 	is(subs::brightness_phone_set(140)->{'ok'}, 0, 'out of range brightness is refused');
 	is(subs::brightness_phone_set('x')->{'ok'}, 0, 'non-numeric brightness is refused');
+
+	my $a = subs::adaptive_brightness_phone_set(1);
+	ok($a->{'ok'}, 'adaptive brightness turns on');
+	is($settings{'adaptive_brightness'}, 'yes', 'as yes');
+	subs::adaptive_brightness_phone_set(0);
+	is($settings{'adaptive_brightness'}, 'no', 'and off as no');
+	is(subs::adaptive_brightness_phone_read(), 'no', 'reading back is the stored word');
+	{
+		local *subs::device_setter = sub { 'mobile' };
+		is(subs::adaptive_brightness_phone_supported(), 1, 'a phone with the bridge supports adaptive brightness');
+	}
 
 	my $d = subs::dark_mode_phone_set(1);
 	ok($d->{'ok'}, 'dark mode turns on');
@@ -136,6 +150,7 @@ my $saver_state = 0;
 	is($perf->{'refresh_rate'}, 'high', 'performance raises the refresh rate');
 	is($perf->{'brightness'}, 100, 'and the brightness');
 	is($perf->{'battery_saver'}, 'no', 'and leaves battery saver off');
+	is($perf->{'adaptive_brightness'}, 'no', 'performance keeps manual brightness');
 	my $bal = subs::phone_profile_settings('balanced');
 	is($bal->{'refresh_rate'}, 'standard', 'balanced keeps the standard rate');
 	is($bal->{'brightness'}, 70, 'at moderate brightness');
@@ -157,6 +172,13 @@ my $saver_state = 0;
 	is($settings{'brightness'}, '100', 'brightness took');
 	is($applied->{'applied'}{'battery_saver'}, 0, 'battery saver is off');
 	ok((grep { $_->[0] eq 'power.battery_saver' } @calls), 'through the battery saver bridge');
+
+	@calls = ();
+	my $adaptive = subs::phone_profile_apply('balanced', 'yes');
+	ok($adaptive->{'ok'}, 'applying balanced with adaptive brightness succeeds');
+	is($settings{'adaptive_brightness'}, 'yes', 'the profile block adaptive selection is applied');
+	my @writes = grep { $_->[0] eq 'device.settings' && exists $_->[1]{'value'} } @calls;
+	is($writes[-1][1]{'name'}, 'adaptive_brightness', 'adaptive brightness is written after the brightness percentage');
 
 	$saver_state = 0;
 	my $saved = subs::phone_profile_apply('saver');

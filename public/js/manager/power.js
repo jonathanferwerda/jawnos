@@ -194,7 +194,7 @@ function powerBind(win) {
 	// A choice in the sleep card is unsaved until Save. Mark the plan picked so
 	// the twenty-second status poll cannot refill the controls over the person's
 	// edit, and mark Save so the pending change is visible.
-	w.on('change', '#power_screen_timeout, #power_sleep_timeout, #power_lid_action, #power_button_action, #power_sleep_type, #power_sleep_depth', function() {
+	w.on('change', '#power_screen_timeout, #power_sleep_timeout, #power_lid_action, #power_button_action, #power_sleep_type, #power_sleep_depth, #power_adaptive_brightness', function() {
 		powerPick(w, '#power_sleep_plan').data('picked', 1);
 		powerPick(w, '#power_sleep_save').addClass('power_dirty');
 	});
@@ -361,6 +361,7 @@ function powerRender(status, win) {
 		powerSleepFill(sleepPlan, w);
 	}
 	if (sleepCaps.lid) { powerPick(w, '#power_lid_row').show(); } else { powerPick(w, '#power_lid_row').hide(); }
+	if (sleepCaps.adaptive_brightness) { powerPick(w, '#power_adaptive_brightness_row').show(); } else { powerPick(w, '#power_adaptive_brightness_row').hide(); }
 	var sleepTypes = sleepCaps.types || [];
 	if (sleepCaps.screen && sleepCaps.screen.supported) {
 		powerPick(w, '#power_screen_timeout').prop('disabled', false);
@@ -474,6 +475,7 @@ function powerSleepFill(plan, win) {
 	powerPick(w, '#power_screen_timeout').val(String(block.screen_timeout === undefined || block.screen_timeout === null ? 0 : block.screen_timeout));
 	powerPick(w, '#power_sleep_timeout').val(String(block.sleep_timeout === undefined || block.sleep_timeout === null ? 0 : block.sleep_timeout));
 	powerPick(w, '#power_lid_action').val(block.lid_action || 'suspend');
+	powerPick(w, '#power_adaptive_brightness').val(block.adaptive_brightness === 'yes' ? 'yes' : 'no');
 	powerPick(w, '#power_button_action').val(block.power_action || 'poweroff');
 	powerPick(w, '#power_sleep_depth').val(block.suspend_depth || 'shallow');
 	var caps = (powerStatusData && powerStatusData.sleep) || {};
@@ -575,6 +577,8 @@ function powerSleepSave(win) {
 	if (plan) { data.plan = plan; }
 	var lid = powerPick(w, '#power_lid_action').val();
 	if (lid) { data.lid_action = lid; }
+	var adaptive = powerPick(w, '#power_adaptive_brightness').val();
+	if (adaptive) { data.adaptive_brightness = adaptive; }
 	var power = powerPick(w, '#power_button_action').val();
 	if (power) { data.power_action = power; }
 	var type = powerPick(w, '#power_sleep_type').val();

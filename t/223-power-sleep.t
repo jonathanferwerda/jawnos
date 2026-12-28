@@ -515,6 +515,9 @@ sub helper {
 	like($template, qr/id="power_sleep_timeout"/, 'the sleep timeout has its select');
 	like($template, qr/id="power_lid_row"/, 'the lid row exists');
 	like($template, qr/id="power_lid_action"/, 'the lid action has its select');
+	like($template, qr/id="power_adaptive_brightness_row"/, 'the adaptive brightness row exists');
+	like($template, qr/id="power_adaptive_brightness"/, 'the adaptive brightness has its select');
+	like($template, qr/\$sleep_caps->\{'adaptive_brightness'\}/, 'the adaptive brightness row is conditional on the phone bridge');
 	like($template, qr/id="power_button_action"/, 'the power-button action has its select');
 	like($template, qr/value="suspend_lock"/, 'Suspend + Lock is offered');
 	like($template, qr/id="power_sleep_type"/, 'the sleep type has its select');
@@ -526,6 +529,8 @@ sub helper {
 	like($js, qr{\$\.post\('/manager/power/sleep_now'}, 'Sleep now posts to the fixed route');
 	like($js, qr/powerSleepTypes\(/, 'the sleep type list is rebuilt from what the machine supports');
 	like($js, qr/sleepCaps\.lid/, 'the lid row follows the capability read');
+	like($js, qr/sleepCaps\.adaptive_brightness/, 'the adaptive brightness row follows the capability read');
+	like($js, qr/data\.adaptive_brightness/, 'the adaptive brightness choice is posted');
 	like($js, qr/data\.power_action/, 'the power-button action is posted');
 	like($js, qr/#power_screen_timeout, #power_sleep_timeout, #power_lid_action, #power_button_action, #power_sleep_type/,
 		'editing any sleep control holds the card against the status poll');

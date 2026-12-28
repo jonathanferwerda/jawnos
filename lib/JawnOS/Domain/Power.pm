@@ -111,6 +111,13 @@ sub power_suspend_depth_valid {
 	return (defined $depth && $depth =~ /^(?:shallow|deep|auto)$/) ? 1 : 0;
 }
 
+# Adaptive brightness is a phone's own automatic-brightness switch, kept per
+# power profile as On or Off (yes/no).
+sub power_adaptive_brightness_valid {
+	my ($value) = @_;
+	return (defined $value && $value =~ /^(?:yes|no)$/) ? 1 : 0;
+}
+
 # The thermal guard's ceiling and floor, and the boost switch's watt ceiling
 # (0 means the platform peak).
 sub power_thermal_target_valid {
@@ -764,6 +771,7 @@ sub power_default_config {
 			power_action => 'poweroff',
 			sleep_type => 'suspend',
 			suspend_depth => 'shallow',
+			adaptive_brightness => 'no',
 		},
 		idle => { enabled => 1, minutes => 10 },
 		# After the screen has been off this long, apply Power saver and put
@@ -849,6 +857,8 @@ sub power_config_clean {
 			if &power_sleep_type_valid($sleep->{'sleep_type'});
 		$clean->{'sleep'}->{'suspend_depth'} = $sleep->{'suspend_depth'}
 			if &power_suspend_depth_valid($sleep->{'suspend_depth'});
+		$clean->{'sleep'}->{'adaptive_brightness'} = $sleep->{'adaptive_brightness'}
+			if &power_adaptive_brightness_valid($sleep->{'adaptive_brightness'});
 	}
 	my $idle = $config->{'idle'};
 	if (ref $idle eq 'HASH') {
@@ -877,6 +887,8 @@ sub power_config_clean {
 				if &power_sleep_type_valid($entry->{'sleep_type'});
 			$block->{'suspend_depth'} = $entry->{'suspend_depth'}
 				if &power_suspend_depth_valid($entry->{'suspend_depth'});
+			$block->{'adaptive_brightness'} = $entry->{'adaptive_brightness'}
+				if &power_adaptive_brightness_valid($entry->{'adaptive_brightness'});
 			$clean->{'profiles'}{$plan} = $block;
 		}
 	}
@@ -1385,7 +1397,9 @@ sub power_takeover_state_save {
 
 # Whether a lid switch exists. /proc/acpi/button/lid/<device>/state is the
 # kernel's own answer; a machine without one has no lid and no row to show.
+# A phone never has a lid, whatever its proc tree happens to expose.
 sub power_lid_present {
+	return 0 if (&subs::device_setter() || '') eq 'mobile';
 	my $proc = $ENV{'JAWNOS_POWER_PROC'} || '/proc';
 	$proc =~ s{/+$}{};
 	$proc = '/' if $proc eq '';
@@ -1468,8 +1482,12 @@ sub power_screen_support {
 
 sub power_sleep_capabilities {
 	my @types = &power_supported_sleep_types();
+	my $mobile = (&subs::device_setter() || '') eq 'mobile';
+	my $adaptive = 0;
+	$adaptive = eval { &subs::adaptive_brightness_phone_supported() } ? 1 : 0 if $mobile;
 	return {
-		lid => &power_lid_present() ? 1 : 0,
+		lid => (!$mobile && &power_lid_present()) ? 1 : 0,
+		adaptive_brightness => $adaptive,
 		types => \@types,
 		screen => &power_screen_support(),
 		systemd => &power_command_path('systemctl') ? 1 : 0,
@@ -1542,7 +1560,10 @@ sub power_apply_plan {
 	my $writable = scalar grep { -w "$_/scaling_governor" } @policy;
 	my $mobile = (&subs::device_setter() || '') eq 'mobile';
 	if ($mobile && !$writable) {
-		my $phone = eval { &subs::phone_profile_apply($plan) };
+		my $phone = eval {
+			my $block = &power_sleep_block(&power_config(), $plan);
+			&subs::phone_profile_apply($plan, $block->{'adaptive_brightness'});
+		};
 		if (ref $phone eq 'HASH' && $phone->{'ok'} && $phone->{'supported'}) {
 			my $state = {
 				at => &subs::rightNow(),
@@ -1808,6 +1829,11 @@ sub power_sleep_set {
 			unless &power_suspend_depth_valid($params->{'suspend_depth'});
 		$sleep->{'suspend_depth'} = $params->{'suspend_depth'};
 	}
+	if (exists $params->{'adaptive_brightness'}) {
+		return { ok => 0, error => 'unknown adaptive brightness' }
+			unless &power_adaptive_brightness_valid($params->{'adaptive_brightness'});
+		$sleep->{'adaptive_brightness'} = $params->{'adaptive_brightness'};
+	}
 	if (exists $params->{'sleep_type'}) {
 		my $type = $params->{'sleep_type'};
 		return { ok => 0, error => 'unknown sleep type' } unless &power_sleep_type_valid($type);
@@ -1842,6 +1868,11 @@ sub power_sleep_set {
 		: (&power_plan_valid($last->{'plan'}) ? $last->{'plan'} : 'balanced');
 	my $own = ($config->{'manage'} && $current_plan ne 'auto') ? 1 : 0;
 	my ($answer, $ignored) = &power_sleep_write($sleep, $capabilities, $own);
+	my $mobile = (&subs::device_setter() || '') eq 'mobile';
+	my $adaptive_answer;
+	if ($mobile && exists $params->{'adaptive_brightness'}) {
+		$adaptive_answer = eval { &subs::adaptive_brightness_phone_set($sleep->{'adaptive_brightness'} eq 'yes') };
+	}
 	return {
 		%{$answer},
 		ok => $answer->{'ok'} ? 1 : 0,
@@ -1849,6 +1880,7 @@ sub power_sleep_set {
 		applied => $answer,
 		capabilities => $capabilities,
 		sleep_ignored => $ignored,
+		(exists $params->{'adaptive_brightness'} ? (adaptive_brightness => $adaptive_answer) : ()),
 	};
 }
 

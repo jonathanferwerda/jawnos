@@ -176,7 +176,7 @@
 				<option value="performance"><%= &subs::lang('power_performance') %></option>
 			</select>
 		</label>
-		<div class="power_muted"><%= &subs::ui('Each power profile keeps its own timers and lid action.') %></div>
+		<div class="power_muted"><%= &subs::ui('Each power profile keeps its own timers and display controls.') %></div>
 		<label><%= &subs::ui('Screen off after') %>
 			<select id="power_screen_timeout">
 				<option value="0"><%= &subs::ui('Never') %></option>
@@ -193,6 +193,12 @@
 			<span id="power_brightness_value"><%= $bright_ok ? $bright_pct . '%' : '—' %></span>
 		</label>
 		<div id="power_brightness_note" class="power_muted"<%== $bright_ok ? ' style="display:none"' : '' %>><%= &subs::ui('Not available on this machine') %></div>
+		<label id="power_adaptive_brightness_row"<%== $sleep_caps->{'adaptive_brightness'} ? '' : ' style="display:none"' %>><%= &subs::ui('Adaptive brightness') %>
+			<select id="power_adaptive_brightness" hint="<%= &subs::ui('Let the phone adjust the screen brightness for the light around it') %>">
+				<option value="no"><%= &subs::ui('Off') %></option>
+				<option value="yes"><%= &subs::ui('On') %></option>
+			</select>
+		</label>
 <% if ($controller_device) { %>
 		<div class="power_muted"><%= &subs::ui('A controller does not suspend; the screen goes dark instead.') %></div>
 <% } else { %>

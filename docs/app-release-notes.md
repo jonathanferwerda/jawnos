@@ -5,6 +5,15 @@ this file, adds the release date and the version codes that are actually
 staged, and writes it back to the release. Keep the newest release at the top
 under a dated heading; older sections stay as history.
 
+## 2026-12-28 — adaptive brightness in phone power profiles
+
+- **Each phone power profile carries an Adaptive brightness choice.** The app's
+  whitelisted `device.settings` bridge gains `adaptive_brightness`
+  (`screen_brightness_mode`), and the Power app's Sleep and display card shows
+  an Adaptive brightness On/Off select for each profile only where a phone
+  bridge offers it. Profiles apply the selection after the brightness
+  percentage; the lid-close row is hidden on a phone, which has no lid.
+
 ## 2026-12-27 — phone settings bridge and phone power profiles
 
 - **Phone power profiles for the display and the night filter.** The app gains

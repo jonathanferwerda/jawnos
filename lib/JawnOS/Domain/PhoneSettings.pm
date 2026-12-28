@@ -74,6 +74,26 @@ sub refresh_rate_phone_read {
 	return &phone_setting_read('refresh_rate');
 }
 
+# Adaptive brightness (Android's automatic brightness): yes turns it on, no
+# turns the phone's manual mode back on. The app's brightness write leaves the
+# mode manual, so a profile applies this selection after the percentage.
+sub adaptive_brightness_phone_set {
+	my ($on) = @_;
+	return &phone_setting_set('adaptive_brightness', $on ? 'yes' : 'no');
+}
+
+sub adaptive_brightness_phone_read {
+	return &phone_setting_read('adaptive_brightness');
+}
+
+# Whether this phone's bridge can carry adaptive brightness. A computer has no
+# such control, and an older app build has no whitelist row for it.
+sub adaptive_brightness_phone_supported {
+	return 0 unless (&subs::device_setter() || '') eq 'mobile';
+	my $value = &adaptive_brightness_phone_read();
+	return defined $value ? 1 : 0;
+}
+
 # Brightness as a percentage (0..100).
 sub brightness_phone_set {
 	my ($percent) = @_;
@@ -155,9 +175,9 @@ sub private_dns_phone_read {
 # person's night filter is never flipped by Balanced or Performance.
 our %phone_profile_settings = (
 	auto        => {},
-	saver       => { refresh_rate => 'standard', brightness => 40, dark_mode => 'yes', battery_saver => 'yes' },
-	balanced    => { refresh_rate => 'standard', brightness => 70, battery_saver => 'no' },
-	performance => { refresh_rate => 'high', brightness => 100, battery_saver => 'no' },
+	saver       => { refresh_rate => 'standard', brightness => 40, adaptive_brightness => 'no', dark_mode => 'yes', battery_saver => 'yes' },
+	balanced    => { refresh_rate => 'standard', brightness => 70, adaptive_brightness => 'no', battery_saver => 'no' },
+	performance => { refresh_rate => 'high', brightness => 100, adaptive_brightness => 'no', battery_saver => 'no' },
 );
 
 sub phone_profile_settings {
@@ -169,19 +189,28 @@ sub phone_profile_settings {
 # Apply one phone power profile through the bridge. A plan with no phone
 # settings (auto) writes nothing and reports skipped.
 sub phone_profile_apply {
-	my ($plan) = @_;
+	my ($plan, $adaptive) = @_;
 	$plan = 'auto' unless defined $plan && length $plan;
 	my $want = &phone_profile_settings($plan);
 	return { ok => 1, supported => 1, plan => $plan, skipped => 'no phone settings for this plan', applied => {} }
 		unless %{$want};
+	# A profile block's own Adaptive brightness choice (from the Power page)
+	# overrides the built-in default for this plan.
+	$want->{'adaptive_brightness'} = $adaptive
+		if defined $adaptive && $adaptive =~ /^(?:yes|no)$/;
 	my %applied;
 	my @errors;
 	my $supported = 1;
-	foreach my $name (sort keys %{$want}) {
+	my @names = sort grep { $_ ne 'adaptive_brightness' } keys %{$want};
+	# Adaptive brightness goes last: the app's brightness write switches the
+	# phone to manual mode, so the adaptive selection must be applied after it.
+	push @names, 'adaptive_brightness' if exists $want->{'adaptive_brightness'};
+	foreach my $name (@names) {
 		my $value = $want->{$name};
 		my $answer = $name eq 'battery_saver' ? &battery_saver_phone_set($value eq 'yes' || $value eq '1')
 			: $name eq 'refresh_rate' ? &refresh_rate_phone_set($value)
 			: $name eq 'brightness' ? &brightness_phone_set($value)
+			: $name eq 'adaptive_brightness' ? &adaptive_brightness_phone_set($value eq 'yes')
 			: $name eq 'dark_mode' ? &dark_mode_phone_set($value eq 'yes')
 			: &phone_setting_set($name, $value);
 		$supported = 0 unless $answer->{'supported'};
