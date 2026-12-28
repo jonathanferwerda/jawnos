@@ -1,0 +1,324 @@
+#!/usr/bin/perl
+package subs;
+
+# Studio AI control surface (parent job 00000575, slice 00000576).
+#
+# The model-facing describe + batched command API for the Studio app. This module
+# is the pure safety core: control schema, whole-batch validation, command planning
+# and undo planning. It deliberately has no Mojo controller and no live audio-engine
+# socket, so the contract is unit-testable without a device. The HTTP actions in
+# Controller/manager_misc9.pm decode the JSON batch, call these subs, and apply the
+# cleaned plan through JawnOS::Audio::Engine and the existing studio_* validators;
+# the engine and the target-specific param validators stay the final authority at
+# apply time.
+#
+# Command shape: every item in a batch is a HASH with `op` plus params. The whole
+# batch is validated before anything is applied; one invalid op rejects the batch
+# and reports its index. Ranges mirror the controller validators in
+# lib/JawnOS/Controller/manager_misc9.pm (studio_transport_fields,
+# studio_transport_clips, studio_transport_synth_clips and the take param targets).
+
+use strict;
+use warnings;
+no warnings 'once';
+use utf8;
+
+# Finite JSON number, exponent allowed; mirrors studio_transport_decimal in the
+# controller so the domain layer does not depend on the request object.
+sub studio_ai_decimal {
+	my ($value) = @_;
+	return undef unless defined $value && !ref $value && length $value;
+	return undef unless $value =~ /\A\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?\s*\z/;
+	my $n = $value + 0;
+	return undef unless $n == $n && abs($n) < 1e308;
+	return $n;
+}
+
+sub studio_ai_int {
+	my ($value) = @_;
+	my $n = studio_ai_decimal($value);
+	return undef unless defined $n && $n == int($n);
+	return int($n);
+}
+
+sub studio_ai_bool {
+	my ($value) = @_;
+	return 0 unless defined $value;
+	return 1 if ref $value;
+	return 1 if $value =~ /\A\s*(?:1|true|yes|on)\s*\z/i;
+	return 0 if $value =~ /\A\s*(?:0|false|no|off)\s*\z/i;
+	return undef;
+}
+
+# The writable ops the model sees. Keep the ranges in step with manager_misc9.pm.
+sub studio_ai_schema {
+	return {
+		version => 1,
+		ops     => {
+			transport => {
+				desc    => 'Read or change Studio transport: play, stop, seek, tempo, signature, loop and the running plan.',
+				actions => [qw(status start stop seek update)],
+				params  => {
+					action        => { type => 'enum', values => [qw(status start stop seek update)], required => 1 },
+					bpm           => { type => 'num', min => 0, exclusive_min => 1, desc => 'tempo, beats per minute, greater than zero' },
+					beats_per_bar => { type => 'int', min => 1, max => 32 },
+					gain          => { type => 'num', min => 0, max => 1 },
+					position      => { type => 'num', min => 0, unit => 'seconds' },
+					loop_start    => { type => 'num', min => 0, unit => 'seconds' },
+					loop_end      => { type => 'num', min => 0, unit => 'seconds', note => 'when both are set, loop_end must be greater than loop_start' },
+				},
+				update_requires_one_of => [qw(clips sends master master_values drums synth_clips)],
+			},
+			'param.set' => {
+				desc   => 'Set one engine or insert parameter by dotted path for a take target (listen, master or input).',
+				params => {
+					target => { type => 'enum', values => [qw(listen master input)], required => 1 },
+					name   => { type => 'str', required => 1, nonempty => 1, desc => 'dotted engine/insert parameter path, e.g. loop.bars or a pedal id.param' },
+					value  => { type => 'any', required => 1 },
+					strip  => { type => 'int', min => 0, optional => 1 },
+				},
+				note => 'Target-specific ranges and names are enforced by studio_listen_param, studio_master_param and studio_input_param and by the engine at apply time.',
+			},
+			synth => {
+				desc    => 'Real-time synth events while the transport owns the output.',
+				actions => [qw(note patch all_off routing)],
+				params  => {
+					action   => { type => 'enum', values => [qw(note patch all_off routing)], required => 1 },
+					note     => { type => 'int', min => 0, max => 127, required_for => ['note'] },
+					velocity => { type => 'num', min => 0, max => 1, default => 1 },
+					on       => { type => 'bool', desc => 'true to press, false to release a note' },
+				},
+			},
+			drums => {
+				desc    => 'Audition the studio kit: open the output for pads, hit a voice, or close.',
+				actions => [qw(open hit close)],
+			},
+		},
+	};
+}
+
+sub studio_ai_err {
+	my ($index, $error) = @_;
+	return (defined $index ? "command $index: $error" : $error);
+}
+
+# Clean + range-check a transport command. Returns ($error, $clean).
+sub studio_ai_clean_transport {
+	my ($p) = @_;
+	return ('transport needs an action', undef) unless ref $p eq 'HASH';
+	my $action = $p->{action};
+	$action = '' unless defined $action && !ref $action;
+	$action = lc $action;
+	unless (grep { $_ eq $action } qw(status start stop seek update)) {
+		return ('transport action must be one of start, stop, seek, update or status', undef);
+	}
+	my %c = (op => 'transport', action => $action);
+
+	if (exists $p->{bpm} && length $p->{bpm}) {
+		my $bpm = studio_ai_decimal($p->{bpm});
+		return ('transport bpm must be a finite number greater than zero', undef)
+			unless defined $bpm && $bpm > 0;
+		$c{bpm} = $bpm;
+	}
+	if (exists $p->{beats_per_bar} && length $p->{beats_per_bar}) {
+		my $b = studio_ai_int($p->{beats_per_bar});
+		return ('transport beats_per_bar must be a whole number from 1 to 32', undef)
+			unless defined $b && $b >= 1 && $b <= 32;
+		$c{beats_per_bar} = $b;
+	}
+	if (exists $p->{gain} && length $p->{gain}) {
+		my $g = studio_ai_decimal($p->{gain});
+		return ('transport gain must be a number from 0 to 1', undef)
+			unless defined $g && $g >= 0 && $g <= 1;
+		$c{gain} = $g;
+	}
+	for my $key (qw(position loop_start loop_end)) {
+		next unless exists $p->{$key} && length $p->{$key};
+		my $n = studio_ai_decimal($p->{$key});
+		return ("transport $key must be a finite, non-negative number of seconds", undef)
+			unless defined $n && $n >= 0;
+		$c{$key} = $n;
+	}
+	if (defined $c{loop_start} && defined $c{loop_end} && $c{loop_end} <= $c{loop_start}) {
+		return ('transport loop_end must be greater than loop_start, or both cleared', undef);
+	}
+	# seek needs a position; the controller enforces the same.
+	if ($action eq 'seek' && !exists $c{position}) {
+		return ('seek needs position: seconds on the song timeline', undef);
+	}
+	# A running-transport update carries a plan change. Scalar-only tempo/gain
+	# changes ride engine params (param.set), mirroring studio_transport_fields.
+	if ($action eq 'update') {
+		my %plan_key = map { $_ => 1 } qw(clips sends master master_values drums synth_clips);
+		my $has = 0;
+		for my $k (keys %plan_key) { $has = 1 if exists $p->{$k}; }
+		unless ($has) {
+			return ('update needs clips, sends, master, master_values, drums or synth_clips: the change for the running transport', undef);
+		}
+		# Pass the complex plan structures through; the controller's
+		# studio_transport_fields validates their nested shape and ranges.
+		for my $k (qw(clips sends master master_values drums synth_clips)) {
+			$c{$k} = $p->{$k} if exists $p->{$k};
+		}
+	}
+	return (undef, \%c);
+}
+
+sub studio_ai_clean_param {
+	my ($p) = @_;
+	return ('param.set needs params', undef) unless ref $p eq 'HASH';
+	my $target = $p->{target};
+	$target = '' unless defined $target && !ref $target;
+	$target = lc $target;
+	unless (grep { $_ eq $target } qw(listen master input)) {
+		return ('param.set target must be listen, master or input', undef);
+	}
+	my $name = $p->{name};
+	$name = '' unless defined $name && !ref $name;
+	$name =~ s/^\s+|\s+\z//g;
+	return ('param.set needs a non-empty parameter name', undef) unless length $name;
+	return ('param.set needs a value', undef) unless exists $p->{value} && defined $p->{value};
+
+	my %c = (op => 'param.set', target => $target, name => $name, value => $p->{value});
+	if (exists $p->{strip} && defined $p->{strip} && length $p->{strip}) {
+		my $strip = studio_ai_int($p->{strip});
+		return ('strip must be a whole, non-negative number', undef)
+			unless defined $strip && $strip >= 0;
+		$c{strip} = $strip;
+	}
+	return (undef, \%c);
+}
+
+sub studio_ai_clean_synth {
+	my ($p) = @_;
+	return ('synth needs params', undef) unless ref $p eq 'HASH';
+	my $action = $p->{action};
+	$action = '' unless defined $action && !ref $action;
+	$action = lc $action;
+	unless (grep { $_ eq $action } qw(note patch all_off routing)) {
+		return ('synth action must be note, patch, all_off or routing', undef);
+	}
+	my %c = (op => 'synth', action => $action);
+	if ($action eq 'note') {
+		my $note = studio_ai_int($p->{note});
+		return ('synth note needs a whole number from 0 to 127', undef)
+			unless defined $note && $note >= 0 && $note <= 127;
+		$c{note} = $note;
+		my $velocity = 1;
+		if (exists $p->{velocity} && defined $p->{velocity} && length $p->{velocity}) {
+			$velocity = studio_ai_decimal($p->{velocity});
+			return ('synth velocity must be a number from 0 to 1', undef)
+				unless defined $velocity && $velocity >= 0 && $velocity <= 1;
+		}
+		$c{velocity} = $velocity;
+		if (exists $p->{on}) {
+			my $on = studio_ai_bool($p->{on});
+			return ('synth on must be boolean', undef) unless defined $on;
+			$c{on} = $on ? 1 : 0;
+		}
+	}
+	for my $k (qw(patch_json patch routing_json routing)) {
+		$c{$k} = $p->{$k} if exists $p->{$k};
+	}
+	return (undef, \%c);
+}
+
+sub studio_ai_clean_drums {
+	my ($p) = @_;
+	return ('drums needs params', undef) unless ref $p eq 'HASH';
+	my $action = $p->{action};
+	$action = '' unless defined $action && !ref $action;
+	$action = lc $action;
+	unless (grep { $_ eq $action } qw(open hit close)) {
+		return ('drums action must be open, hit or close', undef);
+	}
+	my %c = (op => 'drums', action => $action);
+	for my $k (qw(drums_json drums master_json master master_values_json master_values)) {
+		$c{$k} = $p->{$k} if exists $p->{$k};
+	}
+	return (undef, \%c);
+}
+
+# Validate + clean one command. Returns ($error, $clean). $error is undef on success.
+sub studio_ai_validate_command {
+	my ($cmd) = @_;
+	return ('command must be an object', undef) unless ref $cmd eq 'HASH';
+	my $op = $cmd->{op};
+	$op = '' unless defined $op && !ref $op;
+	if ($op eq 'transport') { return studio_ai_clean_transport($cmd); }
+	if ($op eq 'param.set') { return studio_ai_clean_param($cmd); }
+	if ($op eq 'synth')     { return studio_ai_clean_synth($cmd); }
+	if ($op eq 'drums')     { return studio_ai_clean_drums($cmd); }
+	return ("unknown studio op '$op': expected transport, param.set, synth or drums", undef);
+}
+
+# Validate the whole batch before apply. Returns ($error, $plan, $index). On success
+# $error is undef and $plan is the arrayref of cleaned commands. On failure $plan is
+# undef and $index is the offending batch position (0-based).
+sub studio_ai_plan {
+	my ($commands) = @_;
+	return ('commands must be an array of objects', undef, undef)
+		unless ref $commands eq 'ARRAY';
+	my @plan;
+	for my $i (0 .. $#{$commands}) {
+		my ($error, $clean) = studio_ai_validate_command($commands->[$i]);
+		if (defined $error) {
+			return (studio_ai_err($i, $error), undef, $i);
+		}
+		push @plan, $clean;
+	}
+	return (undef, \@plan, undef);
+}
+
+# Reverse an applied batch from a captured before-state, best effort. $before is:
+#   { transport => { bpm=>.., gain=>.., beats_per_bar=>.., loop_start=>.., loop_end=>.. },
+#     params    => { "listen:3:loop.bars" => $old_value, ... } }
+# Returns an arrayref of reverse command hashes in apply order (reverse of the batch).
+# Ops with no captured prior value have no automatic reverse and are skipped; the
+# apply layer reports those as non-undoable.
+sub studio_ai_reverse {
+	my ($commands, $before) = @_;
+	$commands = [] unless ref $commands eq 'ARRAY';
+	$before   = {} unless ref $before eq 'HASH';
+	my $prior_t = ref $before->{transport} eq 'HASH' ? $before->{transport} : {};
+	my $prior_p = ref $before->{params}    eq 'HASH' ? $before->{params}    : {};
+	my @reverse;
+
+	for my $cmd (reverse @{$commands}) {
+		next unless ref $cmd eq 'HASH';
+		my $op = $cmd->{op} // '';
+
+		if ($op eq 'param.set') {
+			my $strip = defined $cmd->{strip} ? $cmd->{strip} : '';
+			my $key = join(':', $cmd->{target} // '', $strip, $cmd->{name} // '');
+			if (exists $prior_p->{$key}) {
+				push @reverse, {
+					op      => 'param.set',
+					target  => $cmd->{target},
+					name    => $cmd->{name},
+					defined $cmd->{strip} ? (strip => $cmd->{strip}) : (),
+					value   => $prior_p->{$key},
+				};
+			}
+		}
+		elsif ($op eq 'transport') {
+			# Restore the scalar transport fields the batch changed, where the
+			# before-state captured them. The apply layer sends these through the
+			# same engine path (a running plan restore may also carry master/clips).
+			my %restore;
+			for my $field (qw(bpm gain beats_per_bar loop_start loop_end)) {
+				if (exists $cmd->{$field} && exists $prior_t->{$field}) {
+					$restore{$field} = $prior_t->{$field};
+				}
+			}
+			if (%restore) {
+				push @reverse, { op => 'transport', action => 'update', %restore };
+			}
+		}
+		# synth/drums are momentary events; their safe reverse is all_off/close,
+		# which the apply layer adds when the session is live.
+	}
+	return \@reverse;
+}
+
+1;
