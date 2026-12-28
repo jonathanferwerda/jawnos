@@ -48,6 +48,12 @@ our $mcp_survey_owner_turn_gap = 600;
 # lifetime cap by one hard window per message, up to this many top-ups per
 # thread. The env override is JAWNOS_MCP_SURVEY_OWNER_TOPUPS.
 our $mcp_survey_owner_topups = 4;
+# Agent-requested survey allowances: a build thread that has spent its current
+# read allowance may ask jawnos_survey for extra turns/minutes (reason + paths)
+# this many times per thread; each grant is bounded to half a hard window and
+# never extends the lifetime cap. The env override is
+# JAWNOS_MCP_SURVEY_AGENT_GRANTS.
+our $mcp_survey_agent_grants = 2;
 
 sub mcp_survey_num {
 	my ($v, $default, $min, $max) = @_;
@@ -116,6 +122,9 @@ sub mcp_survey_limits {
 	my $ot = &mcp_survey_num(
 		defined $raw->{'owner_topups'} ? $raw->{'owner_topups'} : $raw->{'owner_topups_max'},
 		$mcp_survey_owner_topups, 0, 20);
+	my $ag = &mcp_survey_num(
+		defined $raw->{'agent_grants'} ? $raw->{'agent_grants'} : $raw->{'agent_grants_max'},
+		$mcp_survey_agent_grants, 0, 6);
 	return {
 		turns_soft => $ts,
 		turns_hard => $th,
@@ -124,6 +133,7 @@ sub mcp_survey_limits {
 		turns_total_hard => $tt,
 		minutes_total_hard => $mt,
 		owner_topups_max => $ot,
+		agent_grants_max => $ag,
 	};
 }
 
@@ -177,7 +187,7 @@ sub mcp_survey_exempt_time {
 sub mcp_survey_tool_kind {
 	my ($tool, $args) = @_;
 	return 'none' unless defined $tool && !ref $tool && length $tool;
-	return 'none' if $tool eq 'jawnos_privacy_scope' || $tool eq 'jawnos_time';
+	return 'none' if $tool eq 'jawnos_privacy_scope' || $tool eq 'jawnos_time' || $tool eq 'jawnos_survey';
 	if ($tool eq 'jawnos_cat') {
 		my $mode = (ref $args eq 'HASH' && defined $args->{'mode'} && !ref $args->{'mode'})
 			? lc "$args->{'mode'}"
@@ -250,21 +260,29 @@ sub mcp_survey_step {
 	my $total = ref $state eq 'HASH' ? &mcp_survey_num($state->{'total'}, 0, 0, undef) : 0;
 	my $spent = ref $state eq 'HASH' ? &mcp_survey_num($state->{'spent'}, 0, 0, undef) : 0;
 	my $topups = ref $state eq 'HASH' ? &mcp_survey_num($state->{'topups'}, 0, 0, undef) : 0;
+	my $gt = ref $state eq 'HASH' ? &mcp_survey_num($state->{'grant_turns'}, 0, 0, undef) : 0;
+	my $gm = ref $state eq 'HASH' ? &mcp_survey_num($state->{'grant_minutes'}, 0, 0, undef) : 0;
+	my $grants = ref $state eq 'HASH' ? &mcp_survey_num($state->{'grants'}, 0, 0, undef) : 0;
 	$now = &mcp_survey_num($now, 0, 0, undef);
 	$gap = &mcp_survey_num($gap, $mcp_survey_turn_gap, 0, undef);
 	if (defined $action && $action eq 'progress') {
 		$spent += ($now - $started) / 60 if $started > 0 && $now > $started;
-		return { turns => 0, started => 0, last => 0, intent => 'build', total => $total, spent => $spent, topups => $topups };
+		return { turns => 0, started => 0, last => 0, intent => 'build', total => $total, spent => $spent, topups => $topups,
+			grant_turns => 0, grant_minutes => 0, grants => $grants };
 	}
-	return { turns => $turns, started => $started, last => $last, intent => $intent, total => $total, spent => $spent, topups => $topups }
+	return { turns => $turns, started => $started, last => $last, intent => $intent, total => $total, spent => $spent, topups => $topups,
+		grant_turns => $gt, grant_minutes => $gm, grants => $grants }
 		unless defined $action && $action eq 'read';
 	if ($started <= 0 || $turns <= 0) {
-		return { turns => 1, started => $now, last => $now, intent => $intent, total => $total + 1, spent => $spent, topups => $topups };
+		return { turns => 1, started => $now, last => $now, intent => $intent, total => $total + 1, spent => $spent, topups => $topups,
+			grant_turns => $gt, grant_minutes => $gm, grants => $grants };
 	}
 	if ($now - $last > $gap) {
-		return { turns => $turns + 1, started => $started, last => $now, intent => $intent, total => $total + 1, spent => $spent, topups => $topups };
+		return { turns => $turns + 1, started => $started, last => $now, intent => $intent, total => $total + 1, spent => $spent, topups => $topups,
+			grant_turns => $gt, grant_minutes => $gm, grants => $grants };
 	}
-	return { turns => $turns, started => $started, last => $now, intent => $intent, total => $total, spent => $spent, topups => $topups };
+	return { turns => $turns, started => $started, last => $now, intent => $intent, total => $total, spent => $spent, topups => $topups,
+		grant_turns => $gt, grant_minutes => $gm, grants => $grants };
 }
 
 # A new interactive phase after a large gap since the previous tool call: the
@@ -290,13 +308,15 @@ sub mcp_survey_owner_turn_reset {
 	my $total   = &mcp_survey_num($state->{'total'}, 0, 0, undef);
 	my $spent   = &mcp_survey_num($state->{'spent'}, 0, 0, undef);
 	my $topups  = &mcp_survey_num($state->{'topups'}, 0, 0, undef);
+	my $grants  = &mcp_survey_num($state->{'grants'}, 0, 0, undef);
 	$now = &mcp_survey_num($now, 0, 0, undef);
 	return $state unless $started > 0 && $turns > 0 && $last > 0;
 	return $state unless $now > $last && ($now - $last) >= $mcp_survey_owner_turn_gap;
 	# Fold the cycle's elapsed minutes into the lifetime spent total so an idle
 	# rescue cannot erase used minutes from the overall minute ceiling.
 	$spent += ($now - $started) / 60 if $started > 0 && $now > $started;
-	return { turns => 0, started => 0, last => 0, intent => 'build', total => $total, spent => $spent, topups => $topups };
+	return { turns => 0, started => 0, last => 0, intent => 'build', total => $total, spent => $spent, topups => $topups,
+		grant_turns => 0, grant_minutes => 0, grants => $grants };
 }
 
 # An explicit owner turn: the person sent a new message (a new request or
@@ -326,6 +346,7 @@ sub mcp_survey_owner_grant {
 	my $total   = &mcp_survey_num($state->{'total'}, 0, 0, undef);
 	my $spent   = &mcp_survey_num($state->{'spent'}, 0, 0, undef);
 	my $topups  = &mcp_survey_num($state->{'topups'}, 0, 0, undef);
+	my $grants  = &mcp_survey_num($state->{'grants'}, 0, 0, undef);
 	$now = &mcp_survey_num($now, 0, 0, undef);
 	my $active_cycle = ($started > 0 && $turns > 0 && $last > 0);
 	my $used_any = ($total > 0 || $spent > 0 || $topups > 0);
@@ -337,6 +358,7 @@ sub mcp_survey_owner_grant {
 	return {
 		turns => 0, started => 0, last => 0, intent => 'build',
 		total => $total, spent => $spent, topups => $new_topups,
+		grant_turns => 0, grant_minutes => 0, grants => $grants,
 	};
 }
 
@@ -380,6 +402,117 @@ sub mcp_survey_summary {
 	};
 }
 
+# Cycle limits with any self-granted survey allowance added: the base
+# soft/hard thresholds plus the turns/minutes granted for this read cycle.
+# The lifetime caps are unchanged, so a grant cannot raise the overall ceiling.
+# Pure.
+sub mcp_survey_cycle_limits {
+	my ($state, $limits) = @_;
+	return $limits if ref $limits eq 'HASH' && $limits->{'cycle_applied'};
+	my $l = &mcp_survey_limits($limits);
+	my $gt = ref $state eq 'HASH' ? &mcp_survey_num($state->{'grant_turns'}, 0, 0, undef) : 0;
+	my $gm = ref $state eq 'HASH' ? &mcp_survey_num($state->{'grant_minutes'}, 0, 0, undef) : 0;
+	my %c = %{$l};
+	$c{'turns_soft'} += $gt;
+	$c{'turns_hard'} += $gt;
+	$c{'minutes_soft'} += $gm;
+	$c{'minutes_hard'} += $gm;
+	$c{'turns_soft'} = $c{'turns_hard'} - 1 if $c{'turns_soft'} >= $c{'turns_hard'} && $c{'turns_hard'} > 1;
+	$c{'minutes_soft'} = $c{'minutes_hard'} - 1 if $c{'minutes_soft'} >= $c{'minutes_hard'} && $c{'minutes_hard'} > 1;
+	$c{'cycle_applied'} = 1;
+	return \%c;
+}
+
+# The allowance a task's files justify: file count and code-index chunks (when
+# supplied) scaled into extra turns and minutes, bounded to half a hard window.
+# Phase 2's timing audit supplies the baseline these starting constants can be
+# tuned from; a pure rule so a caller can show the recommendation before
+# granting it. Pure.
+sub mcp_survey_allowance_recommend {
+	my ($limits, $breadth) = @_;
+	my $l = &mcp_survey_limits($limits);
+	$breadth = {} unless ref $breadth eq 'HASH';
+	my $files = int(&mcp_survey_num($breadth->{'files'}, 0, 0, 200));
+	my $chunks = int(&mcp_survey_num($breadth->{'chunks'}, 0, 0, 100000));
+	my $half_t = int($l->{'turns_hard'} / 2);
+	$half_t = 1 if $half_t < 1;
+	my $half_m = int($l->{'minutes_hard'} / 2);
+	$half_m = 1 if $half_m < 1;
+	my $turns = 6 + 2 * $files + int($chunks / 25);
+	my $minutes = 5 + $files + int($chunks / 60);
+	$turns = $half_t if $turns > $half_t;
+	$minutes = $half_m if $minutes > $half_m;
+	$turns = 1 if $turns < 1;
+	$minutes = 1 if $minutes < 1;
+	return { turns => $turns + 0, minutes => $minutes + 0, files => $files + 0, chunks => $chunks + 0 };
+}
+
+# One agent-requested allowance for the current read cycle. Allowed only when
+# the current effective hard limit is spent, at most agent_grants_max times per
+# thread (default 2), and never past the thread's remaining lifetime turns or
+# minutes (the grant adds to this cycle, not the lifetime cap). A research
+# thread never refuses reads so it needs none. Returns a hash with ok, state,
+# turns/minutes granted and the recommendation details; state is the same ref
+# when refused. Pure.
+sub mcp_survey_agent_grant {
+	my ($state, $now, $limits, $breadth) = @_;
+	my $l = &mcp_survey_limits($limits);
+	my $st = ref $state eq 'HASH' ? $state : {};
+	my $now_n = &mcp_survey_num($now, 0, 0, undef);
+	if (&mcp_survey_intent($st) eq 'research') {
+		return { ok => 0, state => $state, error => 'research thread: reads are never refused, so no survey allowance is needed' };
+	}
+	my $max = $l->{'agent_grants_max'} // $mcp_survey_agent_grants;
+	my $used = int(&mcp_survey_num($st->{'grants'}, 0, 0, undef));
+	my $gt = &mcp_survey_num($st->{'grant_turns'}, 0, 0, undef);
+	my $gm = &mcp_survey_num($st->{'grant_minutes'}, 0, 0, undef);
+	if (&mcp_survey_lifetime_spent($st, $l, $now_n)) {
+		return { ok => 0, state => $state, error => 'overall survey budget spent: a survey allowance adds to the current read cycle only and cannot extend the lifetime cap - write with what you have, wait for a new owner message, or start a fresh thread' };
+	}
+	if ($used >= $max) {
+		return { ok => 0, state => $state, error => "no agent survey allowance remains for this thread ($used of $max used): write with what you have and finish, or start a fresh thread" };
+	}
+	my $turns_used = &mcp_survey_turns_used($st);
+	my $minutes_used = &mcp_survey_minutes_used($st, $now_n);
+	my $cur_turns = $l->{'turns_hard'} + $gt;
+	my $cur_minutes = $l->{'minutes_hard'} + $gm;
+	if ($turns_used < $cur_turns && $minutes_used < $cur_minutes) {
+		my $tleft = $cur_turns - $turns_used;
+		my $mleft = int($cur_minutes - $minutes_used + 0.999999);
+		return { ok => 0, state => $state, remaining_turns => $tleft, remaining_minutes => $mleft,
+			error => "the current survey allowance is not spent yet ($tleft turns and $mleft min left): use it, or write with what you have; request again only when it is spent" };
+	}
+	my $rec = &mcp_survey_allowance_recommend($l, $breadth);
+	my $allow = &mcp_survey_lifetime_allowance($st, $l);
+	my $total_turns = &mcp_survey_total_turns_used($st);
+	my $total_minutes = &mcp_survey_total_minutes_used($st, $now_n);
+	my $rem_turns = $allow->{'turns_hard'} - $total_turns;
+	$rem_turns = 0 if $rem_turns < 0;
+	my $rem_minutes = $allow->{'minutes_hard'} - $total_minutes;
+	$rem_minutes = 0 if $rem_minutes < 0;
+	my $grant_turns = $rec->{'turns'};
+	$grant_turns = int($rem_turns) if $grant_turns > $rem_turns;
+	my $grant_minutes = $rec->{'minutes'};
+	$grant_minutes = int($rem_minutes) if $grant_minutes > $rem_minutes;
+	if ($grant_turns <= 0 && $grant_minutes <= 0) {
+		return { ok => 0, state => $state, error => 'no lifetime survey allowance remains to grant: write with what you have and finish, or start a fresh thread' };
+	}
+	my %new = %{$st};
+	$new{'grant_turns'} = $gt + $grant_turns;
+	$new{'grant_minutes'} = $gm + $grant_minutes;
+	$new{'grants'} = $used + 1;
+	return {
+		ok => 1, state => \%new,
+		turns => $grant_turns + 0, minutes => $grant_minutes + 0,
+		recommended_turns => $rec->{'turns'}, recommended_minutes => $rec->{'minutes'},
+		files => $rec->{'files'}, chunks => $rec->{'chunks'},
+		grants => $used + 1, grants_max => $max, grants_left => $max - ($used + 1),
+		total_turns => $total_turns, total_minutes => int($total_minutes * 10 + 0.5) / 10,
+		lifetime_turns_hard => $allow->{'turns_hard'},
+		lifetime_minutes_hard => $allow->{'minutes_hard'},
+	};
+}
+
 # The overall (lifetime) allowance for a thread: the base four-times-hard cap
 # plus one hard window for every owner top-up used, up to owner_topups_max.
 sub mcp_survey_lifetime_allowance {
@@ -411,7 +544,7 @@ sub mcp_survey_lifetime_spent {
 # lifetime ceiling, 'soft' at either cycle soft limit, 'ok' below both.
 sub mcp_survey_verdict {
 	my ($state, $limits, $now) = @_;
-	my $l = &mcp_survey_limits($limits);
+	my $l = &mcp_survey_cycle_limits($state, $limits);
 	return 'research' if &mcp_survey_intent($state) eq 'research';
 	my $turns = &mcp_survey_turns_used($state);
 	my $min = &mcp_survey_minutes_used($state, $now);
@@ -425,7 +558,7 @@ sub mcp_survey_verdict {
 # before a write is required, and what to do in the last stretch.
 sub mcp_survey_note {
 	my ($state, $limits, $now) = @_;
-	my $l = &mcp_survey_limits($limits);
+	my $l = &mcp_survey_cycle_limits($state, $limits);
 	my $turns = &mcp_survey_turns_used($state);
 	my $min = &mcp_survey_minutes_used($state, $now);
 	my $tleft = $l->{'turns_hard'} - $turns;
@@ -483,11 +616,16 @@ sub mcp_survey_refusal {
 	}
 	my $turns = &mcp_survey_turns_used($state);
 	my $min = &mcp_survey_minutes_used($state, $now);
+	my $max_grants = &mcp_survey_limits($limits)->{'agent_grants_max'} // $mcp_survey_agent_grants;
+	my $grants_used = ref $state eq 'HASH' ? int(&mcp_survey_num($state->{'grants'}, 0, 0, undef)) : 0;
+	my $allowance = ($max_grants > 0 && $grants_used < $max_grants)
+		? ' You may request a bounded survey allowance with jawnos_survey (a reason and the files you are touching); it adds to this read cycle only and never extends the overall cap.'
+		: '';
 	return 'refused: survey budget spent (' . $turns . ' turns and ' . sprintf('%.0f', $min)
 		. ' min without a write). Read-only and run tools are closed until you write a changed'
 		. ' tracked or new file (a checkpoint or gitignored scratch write does not count); write with'
 		. ' what you have, or say what is still missing. If the owner just sent a new message telling you to go ahead or continue, call jawnos_privacy_scope with your scope id and owner_continue true to record the owner turn, reopen the read cycle and extend the overall budget by one window while top-ups remain, then retry. If this thread is research only (no'
-		. ' build was asked for), call jawnos_privacy_scope with intent "research" to keep reading.';
+		. ' build was asked for), call jawnos_privacy_scope with intent "research" to keep reading.' . $allowance;
 }
 
 # What a write, patch, cat or claim says back is covered by the reset; a repeat of a

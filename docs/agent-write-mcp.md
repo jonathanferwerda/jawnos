@@ -404,6 +404,20 @@ until the worktree claim links a live slice (`.shots/` and gitignored files exem
   subagent brief. The answer also carries the authoritative house time context
   (`jawnos_time`'s line), so the thread starts with the current house clock and
   zone.
+- `jawnos_survey` — arguments `scope` (required), `reason` (3-500 characters)
+  and `paths` (optional array; defaults to this scope's live claim paths). When
+  a build thread has spent its current read allowance it may ask for a bounded
+  allowance: the server validates the paths, sizes the recommendation from the
+  file count and code_index chunks (`McpSurvey::mcp_survey_allowance_recommend`:
+  turns = 6 + 2*files + chunks/25, minutes = 5 + files + chunks/60, each capped at
+  half the hard window), and `McpSurvey::mcp_survey_agent_grant` adds it to the
+  current read cycle only when the current effective allowance is spent, at most
+  twice per thread (`agent_grants_max`, `JAWNOS_MCP_SURVEY_AGENT_GRANTS`, default
+  2). Grants never extend the lifetime cap and clamp to its remaining turns and
+  minutes; a research thread, a lifetime-spent thread, a request before the
+  current allowance is spent, or a request past the cap is refused. The call is
+  neutral (not a read turn) so a spent thread can ask it, and its `mcp_calls`
+  ledger row records `reason_bytes` and the path count (never the reason text).
 
 All read-side output comes from a `PrivacyFilter` state keyed by the thread's
 `scope` (the active one set by `jawnos_privacy_scope`, or the `scope` argument
@@ -526,6 +540,18 @@ answer says the call carried no scope and asks for `jawnos_privacy_scope`.
 An interactive owner turn or a single long build, publish or run also reopens the cycle window: when at least the owner-turn idle gap (default 600 s) has elapsed since the previous tool call, `McpSurvey::mcp_survey_owner_turn_reset` folds the cycle's elapsed minutes into spent and clears the per-cycle turns and clock before the hard-refusal gate, so an owner go/continue message after a blocked or long-op thread is not kept locked. This is a time and idle boundary, not a write-progress reset: the lifetime total turns and spent minutes carry over (the overall runaway ceiling still holds), research and fresh/post-progress cycles are untouched, and a tight automated loop never idles this long, so scratch, claim or spawn activity cannot invoke it.
 
 An explicit owner message reopens the cycle immediately, without waiting for the idle gap. When the owner sends a new message (a go-ahead or continue, or a new request while the cycle is open), the agent relays that owner turn by calling `jawnos_privacy_scope` with the same `id` (scope id) and `owner_continue: true`; `McpSurvey::mcp_survey_owner_grant` clears the per-cycle turns and clock at once. The passive idle reset needs 600 s of silence, which a prompt owner reply after a block does not wait out, so without this relay a quick continue stayed refused. It is a bounded top-up: `mcp_survey_owner_grant` folds the cycle's elapsed minutes into spent, clears the per-cycle turns and clock, keeps the cumulative total turns and spent minutes, and adds one hard window (Turns per run / Minutes per run) to the overall allowance - up to four top-ups per thread (`owner_topups_max`, `JAWNOS_MCP_SURVEY_OWNER_TOPUPS`). A long conversation therefore continues across messages without an endless lifetime; once the base cap and every top-up are spent, the owner starts a fresh thread (a new scope). The unattended-runaway backstop still holds within a single unsupervised run (a changed write and the 600 s idle reset keep lifetime totals; a new owner message tops up the cycle and extends the overall cap once per top-up). Research and fresh/post-progress cycles are unchanged, and the grant is an explicit, logged owner-turn signal rather than a scratch, claim or spawn self-reset; the cycle refusal names the relay, and the lifetime refusal names the extension while top-ups remain and the fresh thread when they are used.
+
+**Agent survey allowance.** A build thread that has spent its current read allowance can ask for
+a bounded allowance with `jawnos_survey` (a reason and its claimed paths). `McpSurvey::mcp_survey_agent_grant`
+checks that the current effective hard limit is spent, that fewer than `agent_grants_max` (default 2,
+`JAWNOS_MCP_SURVEY_AGENT_GRANTS`) requests have been made, and that the lifetime cap still has turns or
+minutes left. `mcp_survey_allowance_recommend` sizes the grant from the file count and code_index
+chunks, capped at half a hard window; the grant is added as `grant_turns`/`grant_minutes` to the current
+cycle's soft and hard limits. A progress write, an idle owner reset or an owner top-up clears the
+cycle grant while keeping the thread's request count; lifetime totals and caps are unchanged and a
+grant is clamped to what remains of the lifetime cap. A research thread needs none, and the cycle
+refusal names the allowance while requests remain. The scope answer names
+`self-allowance: N bounded jawnos_survey request(s) (never extends this cap)`.
 
 **Task timing at landing.** The first `jawnos_privacy_scope` call on a scope is its
 original time; `jawnos_land` passes the scope id, that original epoch, and the

@@ -933,9 +933,13 @@ is($mres->[0]{result}{protocolVersion}, '2024-11-05', 'MCP initialize defaults p
 my $mlist;
 ($code, $mlist, $err) = run_mcp($repo, mcp_line({ jsonrpc => '2.0', id => 3, method => 'tools/list' }));
 my $tools = $mlist->[0]{result}{tools};
-is(scalar(@$tools), 20, 'MCP tools/list returns twenty tools');
+is(scalar(@$tools), 21, 'MCP tools/list returns twenty-one tools');
 my %tool_by_name = map { $_->{name} => $_ } @$tools;
 ok($tool_by_name{jawnos_privacy_scope}, 'MCP tools/list has jawnos_privacy_scope');
+ok($tool_by_name{jawnos_survey}, 'MCP tools/list has jawnos_survey');
+is_deeply($tool_by_name{jawnos_survey}{inputSchema}{required}, ['scope', 'reason'], 'jawnos_survey requires scope and reason');
+ok($tool_by_name{jawnos_survey}{inputSchema}{properties}{paths}, 'jawnos_survey accepts paths');
+like($tool_by_name{jawnos_survey}{description}, qr/bounded survey allowance/, 'jawnos_survey describes the bounded allowance');
 ok($tool_by_name{jawnos_time}, 'MCP tools/list has jawnos_time');
 like($tool_by_name{jawnos_time}{description}, qr/authoritative JawnOS house time/, 'jawnos_time describes the authoritative house clock');
 ok($tool_by_name{jawnos_time}{inputSchema}{properties}{scope}, 'jawnos_time schema accepts a scope');

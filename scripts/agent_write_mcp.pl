@@ -1374,6 +1374,20 @@ sub tool_list {
 				additionalProperties => JSON::PP::false(),
 			},
 		},
+		{
+			name => 'jawnos_survey',
+			description => 'Ask for a bounded survey allowance for this thread when the current read allowance is spent. Pass scope (from jawnos_privacy_scope), a short reason and the files you are touching (or rely on the worktree live claim paths). The server recommends extra turns/minutes from the file count and code_index chunks, adds them to the current read cycle only, logs the request and never extends the overall lifetime cap; at most 2 requests per thread and only once the current allowance is spent. A research thread is never refused and needs no allowance.',
+			inputSchema => {
+				type => 'object',
+				properties => {
+					scope => { type => 'string', description => 'Agent-thread privacy scope id from jawnos_privacy_scope (required)' },
+					reason => { type => 'string', description => 'Short reason the extra read allowance is needed (3-500 characters)' },
+					paths => { type => 'array', items => { type => 'string' }, description => 'The files being touched (optional; defaults to this scope\'s live claim paths). Paths are normalized like jawnos_claim paths.' },
+				},
+				required => [ 'scope', 'reason' ],
+				additionalProperties => JSON::PP::false(),
+			},
+		},
 	];
 }
 
@@ -5039,6 +5053,158 @@ sub call_time_tool {
 	return (tool_result(privacy_filter_text($text, $scope), 0), undef);
 }
 
+# The live claim for this thread's scope, if any: its worktree and paths are the
+# default files a survey allowance is sized from. Read directly from the shared
+# claim board; a claim whose worktree no longer exists is ignored.
+sub survey_live_claim {
+	my ($scope) = @_;
+	return undef unless defined $GIT_COMMON && length $GIT_COMMON;
+	my $dir = "$GIT_COMMON/agent-claims";
+	return undef unless -d $dir;
+	my $want = claim_default_agent($scope);
+	return undef unless defined $want && length $want;
+	opendir(my $dh, $dir) or return undef;
+	my $best;
+	for my $name (sort { $b cmp $a } grep { /^\d+\.json$/ } readdir $dh) {
+		open(my $fh, '<', "$dir/$name") or next;
+		local $/;
+		my $text = <$fh>;
+		close $fh;
+		my $c = eval { $JSON->decode($text // '') };
+		next unless ref $c eq 'HASH';
+		next unless (($c->{'agent'} // '') eq $want);
+		my $wt = $c->{'worktree'} // '';
+		next if length $wt && !-d $wt;
+		$best = $c;
+		last;
+	}
+	closedir $dh;
+	return $best;
+}
+
+# The paths a survey allowance is based on: the request's paths (normalized and
+# validated like claim paths), else the live claim's paths. Never accepts an
+# absolute path outside the checkout or a generated build directory.
+sub survey_request_paths {
+	my ($args, $scope, $claim) = @_;
+	my $root = (ref $claim eq 'HASH' && defined $claim->{'worktree'} && length $claim->{'worktree'}
+		&& -d $claim->{'worktree'}) ? $claim->{'worktree'} : (real_path($REPO) || $REPO);
+	my @claim_paths;
+	if (ref $claim eq 'HASH' && ref $claim->{'paths'} eq 'ARRAY') {
+		my %seen;
+		for my $cp (@{ $claim->{'paths'} }) {
+			next unless is_str($cp) && length $cp;
+			push @claim_paths, "$cp" unless $seen{"$cp"}++;
+		}
+	}
+	my $pp = $args->{'paths'};
+	if (defined $pp) {
+		return (undef, 'paths must be an array of strings') unless ref $pp eq 'ARRAY';
+		if (!@$pp) {
+			return (@claim_paths ? (\@claim_paths, undef)
+				: (undef, 'paths is empty and this thread has no live claim paths; list the files you are touching'));
+		}
+		my (undef, $clean, $perr) = claim_paths({ paths => $pp }, $scope, $root);
+		return (undef, $perr) if defined $perr;
+		return (undef, 'paths must name at least one repo file') unless ref $clean eq 'ARRAY' && @$clean;
+		my %seen;
+		my @out = grep { !$seen{$_}++ } @$clean;
+		return (\@out, undef);
+	}
+	return (\@claim_paths, undef) if @claim_paths;
+	return (undef, 'no live claim with paths for this scope: claim the files with jawnos_claim first, or pass paths');
+}
+
+# Code-index chunk count for the claimed paths, when a built index is present.
+# A missing index or table is 0 chunks, never an error: the file count still
+# sizes the allowance.
+sub survey_code_chunks {
+	my ($root, $paths) = @_;
+	return 0 unless ref $paths eq 'ARRAY' && @$paths;
+	return 0 unless eval { require DBI; 1 };
+	my @candidates;
+	push @candidates, "$PRIMARY_REAL/run/code_index.db" if defined $PRIMARY_REAL && length $PRIMARY_REAL;
+	push @candidates, "$root/run/code_index.db" if defined $root && length $root;
+	my ($db) = grep { defined $_ && length $_ && -f $_ } @candidates;
+	return 0 unless defined $db && length $db;
+	my $dbh = eval {
+		DBI->connect("dbi:SQLite:dbname=$db", '', '', {
+			RaiseError => 0, PrintError => 0, ReadOnly => 1, sqlite_busy_timeout => 2000,
+		});
+	};
+	return 0 unless $dbh;
+	my $chunks = 0;
+	my $sth = eval { $dbh->prepare('select count(*) from chunk where path = ?') };
+	if ($sth) {
+		for my $p (@$paths) {
+			my $cnt;
+			if (eval { $sth->execute($p); ($cnt) = $sth->fetchrow_array; $sth->finish; 1 }) {
+				$chunks += int($cnt || 0);
+			}
+		}
+	}
+	eval { $dbh->disconnect };
+	return $chunks;
+}
+
+# jawnos_survey: an explicit, bounded request for more read allowance after the
+# current allowance is spent. The reason and paths are validated, the live
+# claim supplies the default paths, the code-index chunk count sizes the
+# recommendation, and the pure McpSurvey::mcp_survey_agent_grant rule decides
+# whether a grant fits the current cycle and the thread's lifetime cap. The
+# call itself is neutral (kind none) so an agent at the hard limit can ask it.
+sub call_survey_tool {
+	my ($args) = @_;
+	$args = {} unless ref $args eq 'HASH';
+	my $scope = privacy_scope_arg($args);
+	my $e = check_keys($args, qw(reason paths scope));
+	return _bad_arg($e) if defined $e;
+	return _bad_arg('scope is required: pass the id from jawnos_privacy_scope')
+		unless defined $scope && length $scope;
+	my $reason = $args->{'reason'};
+	return _bad_arg('reason must be a non-empty string') unless is_str($reason) && length $reason;
+	$reason = "$reason";
+	$reason =~ s/[\r\n\t]+/ /g;
+	$reason =~ s/\s+/ /g;
+	$reason =~ s/^\s+|\s+$//g;
+	return _bad_arg('reason must be 3-500 characters') if length($reason) < 3 || length($reason) > 500;
+	unless (mcp_survey_module_loaded()) {
+		return (tool_result('refused: the survey budget rules are not available in this checkout', 1), undef);
+	}
+	my $limits = mcp_survey_limits();
+	return (tool_result('refused: the survey budget limits are not available', 1), undef)
+		unless defined $limits;
+	my $claim = survey_live_claim($scope);
+	my ($paths, $perr) = survey_request_paths($args, $scope, $claim);
+	return _bad_arg(privacy_filter_text($perr, $scope)) if defined $perr;
+	my $root = (ref $claim eq 'HASH' && defined $claim->{'worktree'} && length $claim->{'worktree'}
+		&& -d $claim->{'worktree'}) ? $claim->{'worktree'} : (real_path($REPO) || $REPO);
+	my $chunks = survey_code_chunks($root, $paths);
+	my $now = Time::HiRes::time();
+	my $st = mcp_survey_state_get($scope);
+	my $res = eval {
+		subs::mcp_survey_agent_grant($st, $now, $limits, {
+			files => scalar(@$paths), chunks => $chunks,
+		});
+	};
+	$res = { ok => 0, error => 'the survey allowance could not be computed' } unless ref $res eq 'HASH';
+	if (!$res->{'ok'}) {
+		my $msg = (defined $res->{'error'} && length $res->{'error'})
+			? "$res->{'error'}" : 'the survey allowance was refused';
+		return (tool_result(privacy_filter_text('refused: ' . $msg, $scope), 1), undef);
+	}
+	mcp_survey_state_put($scope, $res->{'state'});
+	my $text = 'survey allowance granted: +' . $res->{'turns'} . ' turns and +' . $res->{'minutes'}
+		. ' min for this read cycle (' . scalar(@$paths) . ' file(s), ' . $chunks . ' code chunk(s) recommended'
+		. '; request ' . $res->{'grants'} . ' of ' . $res->{'grants_max'} . ' for this thread'
+		. ($res->{'grants_left'} > 0 ? ', ' . $res->{'grants_left'} . ' left' : ', none left')
+		. '; overall cap unchanged at ' . $res->{'lifetime_turns_hard'} . ' turns / '
+		. $res->{'lifetime_minutes_hard'} . ' min).';
+	my $note = eval { subs::mcp_survey_note($res->{'state'}, $limits, $now) };
+	$text .= "\n" . $note if defined $note && length $note;
+	return (tool_result(privacy_filter_text($text, $scope), 0), undef);
+}
+
 # --- the shared claim board ------------------------------------------------
 #
 # jawnos_claim and jawnos_claims wrap scripts/agent_claim.pl. The board lives in
@@ -6050,6 +6216,7 @@ sub mcp_survey_limits {
 			turns_total => $pick->('JAWNOS_MCP_SURVEY_TURNS_TOTAL', 'turns_total'),
 			minutes_total => $pick->('JAWNOS_MCP_SURVEY_MINUTES_TOTAL', 'minutes_total'),
 			owner_topups => $pick->('JAWNOS_MCP_SURVEY_OWNER_TOPUPS', 'owner_topups'),
+			agent_grants => $pick->('JAWNOS_MCP_SURVEY_AGENT_GRANTS', 'agent_grants'),
 		})
 	};
 	return ref $l eq 'HASH' ? $l : undef;
@@ -6143,9 +6310,10 @@ sub mcp_survey_state_get {
 	my ($key) = @_;
 	lock($MCP_SURVEY_LOCK);
 	my $raw = $MCP_SURVEY{$key};
-	return { turns => 0, started => 0, last => 0, intent => 'build', total => 0, spent => 0, topups => 0 }
+	return { turns => 0, started => 0, last => 0, intent => 'build', total => 0, spent => 0, topups => 0,
+		grant_turns => 0, grant_minutes => 0, grants => 0 }
 		unless defined $raw && length $raw;
-	my ($t, $s, $l, $i, $tot, $sp, $top) = split /\|/, $raw, 7;
+	my ($t, $s, $l, $i, $tot, $sp, $top, $gt, $gm, $ag) = split /\|/, $raw, 10;
 	return {
 		turns => (defined $t && $t =~ /^\d+$/) ? $t + 0 : 0,
 		started => (defined $s && $s =~ /^\d+(?:\.\d+)?$/) ? $s + 0 : 0,
@@ -6154,6 +6322,9 @@ sub mcp_survey_state_get {
 		total => (defined $tot && $tot =~ /^\d+$/) ? $tot + 0 : 0,
 		spent => (defined $sp && $sp =~ /^\d+(?:\.\d+)?$/) ? $sp + 0 : 0,
 		topups => (defined $top && $top =~ /^\d+$/) ? $top + 0 : 0,
+		grant_turns => (defined $gt && $gt =~ /^\d+$/) ? $gt + 0 : 0,
+		grant_minutes => (defined $gm && $gm =~ /^\d+$/) ? $gm + 0 : 0,
+		grants => (defined $ag && $ag =~ /^\d+$/) ? $ag + 0 : 0,
 	};
 }
 
@@ -6167,12 +6338,15 @@ sub mcp_survey_state_put {
 	my $total = ($st->{'total'} && $st->{'total'} > 0) ? int($st->{'total'}) : 0;
 	my $spent = ($st->{'spent'} && $st->{'spent'} > 0) ? 0 + $st->{'spent'} : 0;
 	my $topups = ($st->{'topups'} && $st->{'topups'} > 0) ? int($st->{'topups'}) : 0;
+	my $gt = ($st->{'grant_turns'} && $st->{'grant_turns'} > 0) ? int($st->{'grant_turns'}) : 0;
+	my $gm = ($st->{'grant_minutes'} && $st->{'grant_minutes'} > 0) ? int($st->{'grant_minutes'}) : 0;
+	my $ag = ($st->{'grants'} && $st->{'grants'} > 0) ? int($st->{'grants'}) : 0;
 	lock($MCP_SURVEY_LOCK);
-	if ($intent eq 'build' && !$turns && !$started && !$total && !$spent && !$topups) {
+	if ($intent eq 'build' && !$turns && !$started && !$total && !$spent && !$topups && !$gt && !$gm && !$ag) {
 		delete $MCP_SURVEY{$key};
 		return;
 	}
-	$MCP_SURVEY{$key} = join '|', $turns, $started, $last, $intent, $total, $spent, $topups;
+	$MCP_SURVEY{$key} = join '|', $turns, $started, $last, $intent, $total, $spent, $topups, $gt, $gm, $ag;
 }
 
 # Declare the intent of a thread scope (from jawnos_privacy_scope): research
@@ -6206,12 +6380,16 @@ sub mcp_survey_scope_line {
 	if (ref $allow eq 'HASH' && $allow->{'topups_max'} > 0) {
 		$topup = ' (+' . $limits->{'turns_hard'} . ' turns / ' . $limits->{'minutes_hard'} . ' min per new owner message, ' . $allow->{'topups_left'} . ' left)';
 	}
+	my $allowance = '';
+	if ($intent ne 'research' && ($limits->{'agent_grants_max'} // 0) > 0) {
+		$allowance = '; self-allowance: ' . $limits->{'agent_grants_max'} . ' bounded jawnos_survey request(s) (never extends this cap)';
+	}
 	return 'survey: ' . $limits->{'turns_hard'} . ' turns and ' . $limits->{'minutes_hard'}
 		. ' min of read/run time before a write is required (a changed tracked write resets it);'
 		. ' intent: ' . $intent
 		. ($intent eq 'research' ? ' (no write required)'
 			: ' (pass intent "research" for a question-only thread that should not be refused a read)')
-		. '; thread cap: ' . $cap . ' across writes' . $topup;
+		. '; thread cap: ' . $cap . ' across writes' . $topup . $allowance;
 }
 
 # A jawnos_run job wait for a yielded job whose own call was exempt from the
@@ -6436,6 +6614,7 @@ sub call_tool_direct {
 		return (undef, { code => -32602, message => 'scope must be 4-120 characters of letters, digits, . _ : -' });
 	}
 	return call_privacy_scope_tool($args) if $name eq 'jawnos_privacy_scope';
+	return call_survey_tool($args) if $name eq 'jawnos_survey';
 	return call_time_tool($args) if $name eq 'jawnos_time';
 	return call_read_tool($args) if $name eq 'jawnos_read';
 	return call_grep_tool($args) if $name eq 'jawnos_grep';
@@ -6741,6 +6920,12 @@ sub mcp_call_summary {
 		$sum{'paths'} = scalar(@$paths) if ref $paths eq 'ARRAY';
 		my $cwd = $str->($args->{'cwd'});
 		$sum{'cwd'} = $cwd if defined $cwd;
+	}
+	elsif ($tool eq 'jawnos_survey') {
+		my $reason = $str->($args->{'reason'}, 500);
+		$sum{'reason_bytes'} = length($reason) if defined $reason;
+		my $paths = $args->{'paths'};
+		$sum{'paths'} = scalar(@$paths) if ref $paths eq 'ARRAY';
 	}
 	elsif ($tool eq 'jawnos_write' || $tool eq 'jawnos_patch' || $tool eq 'jawnos_cat') {
 		my $p = $str->($args->{'path'});

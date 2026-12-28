@@ -71,6 +71,76 @@ is($CT2->{minutes_total_hard}, 26, 'a total minute cap at or below hard is pushe
 is(subs::mcp_survey_limits({ owner_topups => 2 })->{owner_topups_max}, 2, 'an owner top-up count is read from the raw row');
 is(subs::mcp_survey_limits({ owner_topups_max => 99 })->{owner_topups_max}, 20, 'owner top-ups are clamped at 20');
 is(subs::mcp_survey_limits({ owner_topups => 0 })->{owner_topups_max}, 0, 'zero disables owner top-ups');
+is(subs::mcp_survey_limits({})->{agent_grants_max}, 2, 'agent survey allowances default to two per thread');
+is(subs::mcp_survey_limits({ agent_grants => 0 })->{agent_grants_max}, 0, 'zero disables agent survey allowances');
+is(subs::mcp_survey_limits({ agent_grants_max => 99 })->{agent_grants_max}, 6, 'agent survey allowances are clamped at six');
+
+my $base_limits = { turns_soft => 3, turns_hard => 5, minutes_soft => 10, minutes_hard => 25, turns_total => 20, minutes_total => 100 };
+my $cyc = subs::mcp_survey_cycle_limits({ grant_turns => 2, grant_minutes => 6 }, $base_limits);
+is($cyc->{turns_hard}, 7, 'a cycle grant raises the hard turn limit');
+is($cyc->{minutes_hard}, 31, 'and the hard minute limit');
+is($cyc->{turns_soft}, 5, 'and shifts the soft turn warning by the same grant');
+is($cyc->{minutes_soft}, 16, 'and the soft minute warning');
+is($cyc->{turns_total_hard}, 20, 'without changing the lifetime turn cap');
+is($cyc->{minutes_total_hard}, 100, 'or the lifetime minute cap');
+my $rec = subs::mcp_survey_allowance_recommend({}, { files => 2, chunks => 50 });
+is($rec->{turns}, 12, 'two files and fifty chunks recommend 12 turns');
+is($rec->{minutes}, 7, 'and 7 minutes');
+my $rec_cap = subs::mcp_survey_allowance_recommend({}, { files => 100, chunks => 100000 });
+is($rec_cap->{turns}, 15, 'the turn recommendation is bounded to half the hard window');
+is($rec_cap->{minutes}, 12, 'and the minute recommendation too');
+my $spent = { turns => 5, started => 100, last => 100, intent => 'build', total => 5, spent => 0 };
+my $fresh = { turns => 1, started => 100, last => 100, intent => 'build', total => 1, spent => 0 };
+my $notyet = subs::mcp_survey_agent_grant($fresh, 100, $base_limits, { files => 2, chunks => 50 });
+is($notyet->{ok}, 0, 'an allowance is refused before the current cycle is spent');
+like($notyet->{error}, qr/not spent yet \(4 turns and 25 min left\)/, 'naming the remaining current allowance');
+is($notyet->{state}, $fresh, 'and leaving the state ref unchanged');
+my $g1 = subs::mcp_survey_agent_grant($spent, 100, $base_limits, { files => 2, chunks => 50 });
+is($g1->{ok}, 1, 'a spent cycle gets an allowance');
+is($g1->{turns}, 2, 'bounded to half the hard turn window');
+is($g1->{minutes}, 7, 'and the recommended minute allowance');
+is($g1->{grants}, 1, 'counting one request');
+is($g1->{grants_left}, 1, 'with one left');
+is($g1->{lifetime_turns_hard}, 20, 'not extending the lifetime turn cap');
+is($g1->{state}{grant_turns}, 2, 'adding the grant to the cycle state');
+is($g1->{state}{grant_minutes}, 7, 'on both axes');
+is(subs::mcp_survey_refusal($g1->{state}, $base_limits, 100), '', 'the granted cycle allows more reads');
+my $g1read = subs::mcp_survey_step($g1->{state}, 'read', 106, 5);
+is($g1read->{turns}, 6, 'a read spends a granted turn');
+is($g1read->{grant_turns}, 2, 'and keeps the granted turns');
+is($g1read->{grants}, 1, 'and the request count');
+my $notspent2 = subs::mcp_survey_agent_grant($g1->{state}, 100, $base_limits, { files => 1, chunks => 0 });
+is($notspent2->{ok}, 0, 'a second request waits until the granted allowance is spent');
+like($notspent2->{error}, qr/not spent yet \(2 turns and 32 min left\)/, 'naming the granted allowance left');
+my $spent2 = { %{ $g1->{state} }, turns => 7 };
+my $g2 = subs::mcp_survey_agent_grant($spent2, 100, $base_limits, { files => 1, chunks => 0 });
+is($g2->{ok}, 1, 'a second request after that is granted');
+is($g2->{grants}, 2, 'counting two requests');
+is($g2->{grants_left}, 0, 'with none left');
+my $spent3 = { %{ $g2->{state} }, turns => 9 };
+my $g3 = subs::mcp_survey_agent_grant($spent3, 100, $base_limits, { files => 1, chunks => 0 });
+is($g3->{ok}, 0, 'a third request is refused by the per-thread cap');
+like($g3->{error}, qr/no agent survey allowance remains for this thread \(2 of 2 used\)/, 'naming the cap');
+my $research_g = subs::mcp_survey_agent_grant({ turns => 5, started => 100, last => 100, intent => 'research', total => 5 }, 100, $base_limits, { files => 1 });
+is($research_g->{ok}, 0, 'a research thread needs no allowance');
+like($research_g->{error}, qr/research thread/, 'and says so');
+my $lifetime_g = subs::mcp_survey_agent_grant({ turns => 5, started => 100, last => 100, total => 20 }, 100, $base_limits, { files => 1 });
+is($lifetime_g->{ok}, 0, 'a lifetime-spent thread gets no allowance');
+like($lifetime_g->{error}, qr/overall survey budget spent/, 'and is told the lifetime cap cannot be extended');
+my $clamped_g = subs::mcp_survey_agent_grant({ turns => 5, started => 100, last => 100, total => 19 }, 100, $base_limits, { files => 2, chunks => 50 });
+is($clamped_g->{ok}, 1, 'a grant is clamped to the remaining lifetime allowance');
+is($clamped_g->{turns}, 1, 'with one lifetime turn left it grants one turn');
+my $off_g = subs::mcp_survey_agent_grant($spent, 100, { %$base_limits, agent_grants => 0 }, { files => 1 });
+is($off_g->{ok}, 0, 'zero agent grants disables the request');
+my $progressed = subs::mcp_survey_step($g1->{state}, 'progress', 200, 5);
+is($progressed->{grant_turns}, 0, 'a changed write clears the cycle grant');
+is($progressed->{grants}, 1, 'but keeps the request count for the thread');
+my $owner_reset = subs::mcp_survey_owner_turn_reset($g1->{state}, 100 + 20 * 60);
+is($owner_reset->{grant_turns}, 0, 'an idle owner reset clears the cycle grant');
+is($owner_reset->{grants}, 1, 'and keeps the request count');
+my $owner_topup = subs::mcp_survey_owner_grant({ %{ $g1->{state} }, total => 9 }, 120, $base_limits);
+is($owner_topup->{grant_turns}, 0, 'an owner top-up opens a cycle without the old grant');
+is($owner_topup->{grants}, 1, 'and keeps the request count');
 
 my $sum = subs::mcp_survey_summary({ turns => 2, started => 100, last => 100, intent => 'build', total => 9, spent => 3 }, 220);
 is($sum->{turns}, 9, 'the landing summary carries the lifetime turn total');
@@ -98,6 +168,8 @@ is(subs::mcp_survey_tool_kind('spawn_agent', {}), 'read', 'a read-scope subagent
 is(subs::mcp_survey_tool_kind('jawnos_read', {}), 'read', 'a read is a read');
 is(subs::mcp_survey_tool_kind('jawnos_run', {}), 'read', 'a run is a read');
 is(subs::mcp_survey_tool_kind('jawnos_privacy_scope', {}), 'none', 'the scope tool is neutral');
+is(subs::mcp_survey_tool_kind('jawnos_survey', {}), 'none', 'jawnos_survey is neutral so a spent thread can ask');
+is(subs::mcp_survey_repeat_key('jawnos_survey', { reason => 'x' }), '', 'a survey request is not repeat-tracked');
 is(subs::mcp_survey_tool_kind('jawnos_time', {}), 'none', 'the clock tool is neutral');
 is(subs::mcp_survey_tool_kind('jawnos_land', {}), 'none', 'the landing tool is neutral bookkeeping and exempt from the survey budget');
 is(subs::mcp_survey_tool_kind('jawnos_tests', { run => 1 }), 'none', 'running tests is exempt from the survey budget');
@@ -418,6 +490,7 @@ git_in($repo, 'add', '.');
 is(git_in($repo, 'commit', '-q', '-m', 'seed'), 0, 'seed commit');
 is(git_in($repo, 'worktree', 'add', '-q', "$repo/.worktrees/task", '-b', 'agent/task'), 0, 'fixture worktree task');
 is(git_in($repo, 'worktree', 'add', '-q', "$repo/.worktrees/task2", '-b', 'agent/task2'), 0, 'fixture worktree task2');
+is(git_in($repo, 'worktree', 'add', '-q', "$repo/.worktrees/task3", '-b', 'agent/task3'), 0, 'fixture worktree task3');
 
 sub mcp_line {
 	return JSON::PP->new->utf8->encode($_[0]) . "\n";
@@ -848,5 +921,42 @@ like(text($w7m->[10]), qr/overall thread budget allows 12 turns \/ 125 min acros
 like(text($w7m->[10]), qr/3 top-ups left/, 'and counts the top-ups left');
 like(text($w7m->[10]), qr/\+5 turns \/ 25 min per new owner message, 3 left/, 'the scope line names the top-up rule');
 like(text($w7m->[11]), qr/Survey: 4 turns and \d+ min left before a write is required/, 'the next read is open again after the top-up');
+
+# --- a spent build thread can request one bounded allowance -------------------
+my $G = 'grantscope0001';
+my ($gc, $gm, $ge) = run_mcp_steps($repo, {},
+	call(1, 'jawnos_privacy_scope', { id => $G }),
+	call(2, 'jawnos_claim', { action => 'claim', goal => 'survey grant test', paths => [ 'lib/Thing.txt' ], worktree => 'task3', scope => $G }),
+	$read->(3, $G, 1),
+	$read->(4, $G, 2),
+	$read->(5, $G, 3),
+	$read->(6, $G, 4),
+	$read->(7, $G, 5),
+	call(8, 'jawnos_survey', { scope => $G, reason => 'finish reading the landing tests before editing' }),
+	$read->(9, $G, 6),
+	call(10, 'jawnos_survey', { scope => $G, reason => 'second request before spending' }),
+	$read->(11, $G, 7),
+	call(12, 'jawnos_survey', { scope => $G, reason => 'request the second bounded allowance' }),
+	call(13, 'jawnos_survey', { scope => $G, reason => 'third request over the cap' }),
+	call(14, 'jawnos_survey', { scope => $G, reason => '' }),
+);
+is($gc, 0, 'grant MCP session exits 0') or diag("stderr: $ge");
+like(text($gm->[0]), qr/self-allowance: 2 bounded jawnos_survey request\(s\)/, 'the scope answer names the self-allowance rule');
+like(text($gm->[1]), qr/claimed 00000003/, 'the grant test claims its worktree') or diag(text($gm->[1]));
+like(text($gm->[6]), qr/Survey budget spent: 5 turns/, 'the five reads spend the hard limit');
+is($gm->[7]{result}{isError}, 0, 'the allowance grant is not an error result') or diag(text($gm->[7]));
+like(text($gm->[7]), qr/survey allowance granted: \+2 turns and \+6 min/, 'the spent cycle gets a bounded allowance');
+like(text($gm->[7]), qr/1 file\(s\), 0 code chunk\(s\) recommended/, 'sized from the live claim path and code-index chunks');
+like(text($gm->[7]), qr/request 1 of 2 for this thread, 1 left/, 'and says how many requests remain');
+like(text($gm->[7]), qr/overall cap unchanged at 20 turns \/ 100 min/, 'without extending the lifetime cap');
+like(text($gm->[8]), qr/Survey low: 1 turns and \d+ min left/, 'the next read uses the granted allowance');
+like(text($gm->[9]), qr/^refused: the current survey allowance is not spent yet \(1 turns/, 'a request before the granted allowance is spent is refused');
+is($gm->[9]{result}{isError}, 1, 'as an error result');
+like(text($gm->[11]), qr/survey allowance granted: \+2 turns and \+6 min/, 'a second request after it is spent is granted');
+like(text($gm->[11]), qr/request 2 of 2 for this thread, none left/, 'with the per-thread cap now reached');
+like(text($gm->[12]), qr/^refused: no agent survey allowance remains for this thread \(2 of 2 used\)/, 'a third request is refused by the cap');
+is($gm->[12]{result}{isError}, 1, 'as an error result');
+ok($gm->[13]{error}, 'an empty reason is a protocol error');
+like($gm->[13]{error}{message} // '', qr/reason must be a non-empty string/, 'naming the missing reason');
 
 done_testing();
