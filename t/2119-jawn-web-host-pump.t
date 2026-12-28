@@ -58,6 +58,13 @@ like($backend, qr/host_policy_defaults_to_untrusted_and_opts_into_first_party/,
 my $lib = read_file($lib_rs);
 like($lib, qr/host_page_policy/, 'lib.rs re-exports host_page_policy');
 
+my $audio_at = index($bin, "jawn-web: audio output:");
+my $run_page_at = index($bin, "page.run_page(");
+ok($audio_at >= 0, 'the host attaches the audio device sink');
+ok($run_page_at >= 0 && $audio_at < $run_page_at,
+    'the audio sink is attached before page scripts run (job 00000530)');
+like($bin, qr/pump_output\(frames\)/, 'the host loop pumps rendered audio blocks to the sink');
+
 like(read_file($engine_doc), qr/A4\.7 host script pump landed 2026-12-24/,
     'the engine design doc records the host pump slice');
 like(read_file($compat_doc), qr/A4\.7 host pump landed 2026-12-24/,

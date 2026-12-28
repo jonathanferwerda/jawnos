@@ -873,6 +873,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .as_ref()
         .map(|runtime| runtime.name() != "none")
         .unwrap_or(false);
+    // The page's WebAudio graph plays to a real device through a player child
+    // (`JAWN_AUDIO_SINK`, else the first pw-cat/pacat/aplay on PATH); attach it
+    // before `run_page` so a page's load-time `new AudioContext()` starts output,
+    // and the host loop pumps 20 ms blocks while output is running
+    // (job 00000513 fix 4, job 00000530).
+    if scriptable {
+        if let Some(command) = jawn_web::device_sink_command() {
+            match jawn_web::CommandAudioSink::new(command) {
+                Ok(sink) => {
+                    eprintln!("jawn-web: audio output: {}", sink.label());
+                    page.audio.attach_device_sink(sink);
+                }
+                Err(error) => eprintln!("jawn-web: audio output: cannot start the sink: {error}"),
+            }
+        }
+    }
     if scriptable {
         if let Some(url) = url_arg.as_deref() {
             let policy = jawn_web::host_page_policy(first_party);
@@ -1003,21 +1019,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
-    // The page's WebAudio graph plays to a real device through a player child
-    // (`JAWN_AUDIO_SINK`, else the first pw-cat/pacat/aplay on PATH); the host
-    // loop pumps 20 ms blocks while the page's AudioContext is running
-    // (job 00000513 fix 4).
-    if scriptable {
-        if let Some(command) = jawn_web::device_sink_command() {
-            match jawn_web::CommandAudioSink::new(command) {
-                Ok(sink) => {
-                    eprintln!("jawn-web: audio output: {}", sink.label());
-                    page.audio.attach_device_sink(sink);
-                }
-                Err(error) => eprintln!("jawn-web: audio output: cannot start the sink: {error}"),
-            }
-        }
-    }
     let window_identity = host_window_identity(
         content_view,
         &content_app_id,

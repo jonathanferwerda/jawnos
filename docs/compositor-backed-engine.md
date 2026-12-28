@@ -6940,6 +6940,20 @@ laptop against the live Manager. Details: `docs/engine-a-compatibility.md` §59.
   point `JAWN_AUDIO_SINK` at a player the engine or PipeWire exposes when the engine manages
   the device.
 
+### jawn-web host attaches the audio sink before page scripts run landed 2026-12-27 (job 00000530)
+
+- **Live table finding:** a page that calls `new AudioContext()` and starts an oscillator at
+  load time executed its script in `Page::run_page` before the host attached its
+  `CommandAudioSink` (that code sat just before the Wayland window opened), so
+  `start_output()` returned false (no sink yet) and the loop never pumped frames; the page
+  reported 0 failures while the sink file stayed empty.
+- **Fix:** `jawn_web.rs` attaches the device sink right after `scriptable` is resolved and
+  before `run_page`, so a load-time `AudioContext` starts output; `AudioContext::start_output`
+  still requires a live sink.
+- **Tests:** `t/2119-jawn-web-host-pump.t` pins the attach-before-`run_page` order and the
+  `pump_output` call; live check on `table` with an oscillator page and
+  `JAWN_AUDIO_SINK=/tmp/audio-sink.sh` wrote nonzero f32le frames.
+
 ### jawn-web host `run_page` installs the full browser host function set landed 2026-12-27 (job 00000529)
 
 - **Live table finding:** `jawn-web host` runs `Page::run_page`, which installed only
