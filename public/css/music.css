@@ -306,8 +306,8 @@ body.dark_theme .music_cfg_drawer {
 }
 #music #audio_controls .control:hover { background-color: var(--music-line-soft); }
 #music #audio_controls img.medium_thumb {
+	width: 44px;
 	height: 44px;
-	max-width: 64px;
 	border: none;
 	background: transparent;
 }
@@ -481,7 +481,7 @@ body.dark_theme .music_cfg_drawer {
 	#music #interface { height: 52px; }
 	#music #audio_controls { gap: 6px; padding: 0 6px; }
 	#music #audio_controls .control { padding: 2px; border-radius: 9px; }
-	#music #audio_controls img.medium_thumb { height: 32px; max-width: 38px; }
+	#music #audio_controls img.medium_thumb { width: 32px; height: 32px; }
 	#music #music_search { height: 30px; padding: 0 10px; font-size: 14px; }
 	#music #music_library_name { padding: 0 10px; font-size: 10px; }
 	#music #progress_readout { font-size: 13px; letter-spacing: 0; }

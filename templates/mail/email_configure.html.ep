@@ -207,7 +207,7 @@
 				</table>
 			</span>
 		<% } %>
-		<button class="email_config_server_add hover little_thumb" style="text-align:center;">Add Server</button>
+		<button class="email_config_server_add hover" style="text-align:center;">Add Server</button>
 		<%# Attachment scanning. These are settings under 'mail', so they sync across the
 		    mesh and reach the machine that actually receives (the one whose purpose is
 		    server, where clamd answers). The receiver consults them; nothing here scans

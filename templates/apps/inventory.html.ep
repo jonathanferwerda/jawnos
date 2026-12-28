@@ -120,7 +120,7 @@
 				</select>
 				<span class="inventory_chart_note statistic_graph_caption"><%= &subs::format_name($s_display) %></span>
 			</div>
-			<button class="statistic_page little_thumb hover" style="<% if ($page_colours->{'plate'}) { %>background-color:<%= $page_colours->{'plate'} %>;color:<%= $page_colours->{'ink'} %>;<% } %>" hint="<%= $page_hint %>" aria-label="<%= $page_hint %>"><%= $page_label %></button>
+			<button class="statistic_page hover" style="<% if ($page_colours->{'plate'}) { %>background-color:<%= $page_colours->{'plate'} %>;color:<%= $page_colours->{'ink'} %>;<% } %>" hint="<%= $page_hint %>" aria-label="<%= $page_hint %>"><%= $page_label %></button>
 		</div>
 		<div class="inventory_chart_wrap">
 			<canvas id="<%= $app %>_line_graph" class="statistic_graph" scope="<%= $chart_unit %>" role="img" aria-label="<%= &subs::ui('The selected measure over the recent periods') %>"></canvas>

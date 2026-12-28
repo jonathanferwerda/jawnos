@@ -778,7 +778,13 @@
 	border-radius: 10px;
 }
 
+/* A chat photo keeps its shape inside the 180x140 preview box the rule above
+   declares: the little_thumb class is only the template's sizing hook, so its
+   fixed 40px square must not shrink the photo to 40x40. */
 .chat_shell .chat_messages .mail_message_attachments img.chat_photo {
+	width: auto;
+	height: auto;
+	object-fit: contain;
 	cursor: var(--jawnos-cursor-pointer, pointer);
 }
 

@@ -551,10 +551,10 @@
 		.music_player_bar #transport { display: flex; align-items: center; gap: 0; flex: 0 0 auto; }
 		.music_player_bar .control { display: inline-block; padding: 1px; border-radius: 10px; transition: background-color .15s; }
 		.music_player_bar .control:hover { background-color: rgba(255,255,255,.12); }
-		.music_player_bar .medium_thumb { height: 42px; max-width: 48px; border: none; background: transparent; }
+		.music_player_bar .medium_thumb { width: 42px; height: 42px; border: none; background: transparent; }
 		.music_player_bar .music_shuffle,
 		.music_player_bar .music_repeat,
-		.music_player_bar .little_thumb { height: 34px; border: none; background: transparent; }
+		.music_player_bar .little_thumb { width: 34px; height: 34px; border: none; background: transparent; }
 		.music_player_bar .music_shuffle,
 		.music_player_bar .music_repeat { flex: 0 0 auto; }
 		/* the title sits where the seek used to, taking the row's slack. A long
@@ -594,24 +594,24 @@
 		.music_player_bar #<%= $miss %>_jog_wheel_frame { height: 72px; width: 72px; }
 		@container (min-width: 380px) {
 			.media_controls.music_player_bar { gap: 2px; padding: 0 6px; }
-			.music_player_bar .medium_thumb { height: 48px; max-width: 54px; }
+			.music_player_bar .medium_thumb { width: 48px; height: 48px; }
 			.music_player_bar .music_shuffle,
 			.music_player_bar .music_repeat,
-			.music_player_bar .little_thumb { height: 40px; }
+			.music_player_bar .little_thumb { width: 40px; height: 40px; }
 			.music_player_bar #<%= $id %>_full_title { font-size: 16px; }
 		}
 		@container (min-width: 560px) {
-			.music_player_bar .medium_thumb { height: 54px; max-width: 62px; }
+			.music_player_bar .medium_thumb { width: 54px; height: 54px; }
 			.music_player_bar .music_shuffle,
 			.music_player_bar .music_repeat,
-			.music_player_bar .little_thumb { height: 46px; }
+			.music_player_bar .little_thumb { width: 46px; height: 46px; }
 			.music_player_bar #<%= $id %>_full_title { font-size: 18px; }
 		}
 		@container (min-width: 760px) {
-			.music_player_bar .medium_thumb { height: 60px; max-width: 68px; }
+			.music_player_bar .medium_thumb { width: 60px; height: 60px; }
 			.music_player_bar .music_shuffle,
 			.music_player_bar .music_repeat,
-			.music_player_bar .little_thumb { height: 52px; }
+			.music_player_bar .little_thumb { width: 52px; height: 52px; }
 		}
 		/* A narrow player - a phone, or a small window - cannot hold the
 		   transport, theatre, shuffle, repeat, tools, title and fullscreen once
@@ -621,10 +621,10 @@
 		   where the row has room again. */
 		@container (max-width: 559px) {
 			.media_controls.music_player_bar { gap: 0; padding: 0 4px; }
-			.music_player_bar .medium_thumb { height: 36px; max-width: 42px; }
+			.music_player_bar .medium_thumb { width: 36px; height: 36px; }
 			.music_player_bar .music_shuffle,
 			.music_player_bar .music_repeat,
-			.music_player_bar .little_thumb { height: 30px; }
+			.music_player_bar .little_thumb { width: 30px; height: 30px; }
 			.music_player_bar #<%= $id %>_full_title { font-size: 14px; }
 		}
 		/* the theatre-mode picture fills the window: the container takes the

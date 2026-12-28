@@ -75,9 +75,9 @@ like($css, qr/#music \.media_controls\.music_player_bar \{ z-index: 16; \}/,
 # wrapped to a third row. The compact step is last so it answers the
 # enlargement, and it stops at 560px where the row has room again.
 like($style, qr/\@container \(max-width: 559px\)/, 'a narrow player bar has a compact step');
-like($style, qr/\@container \(max-width: 559px\) \{.*?\.music_player_bar \.medium_thumb \{ height: 36px; max-width: 42px; \}/s,
+like($style, qr/\@container \(max-width: 559px\) \{.*?\.music_player_bar \.medium_thumb \{ width: 36px; height: 36px; \}/s,
 	'the transport icons shrink there');
-like($style, qr/\@container \(max-width: 559px\) \{.*?\.music_shuffle,.*?\.little_thumb \{ height: 30px; \}/s,
+like($style, qr/\@container \(max-width: 559px\) \{.*?\.music_shuffle,.*?\.little_thumb \{ width: 30px; height: 30px; \}/s,
 	'and so do the small buttons');
 my $compact_at = index($style, '@container (max-width: 559px)');
 my $enlarged_at = index($style, '@container (min-width: 380px)');

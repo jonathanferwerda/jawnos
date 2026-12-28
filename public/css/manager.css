@@ -4656,9 +4656,9 @@ body.dark_theme #ide {
 #security table td { padding: 6px 8px; vertical-align: middle; border-bottom: 1px solid var(--line); }
 #security table th { font-weight: bold; }
 #security table td.time { white-space: nowrap; }
-#security table img.medium_thumb { height: 40px; max-width: 40px; }
-#security table img.little_thumb { height: 28px; width: 28px; max-width: 28px; }
-#security table img.large_thumb { height: 56px; max-width: 56px; }
+#security table img.medium_thumb { width: 40px; height: 40px; }
+#security table img.little_thumb { width: 28px; height: 28px; }
+#security table img.large_thumb { width: 56px; height: 56px; }
 
 /* ---------------- Folders ---------------- */
 /* The window is a column: toolbar, an optional tab strip, the path row, then a

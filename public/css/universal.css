@@ -8,15 +8,40 @@ input::-webkit-inner-spin-button {
 input[type=number] {
 	-moz-appearance: textfield;
 }
-.miniscule_thumb { max-width: 75px; height: 20px; border: solid; border-radius: 2px; background-color: lightgrey; }
-.tiny_thumb { max-width: 125px; height: 32px; border: solid; border-radius: 3px; background-color: lightgrey;}
-.little_thumb {  object-fit: cover; max-width: 240px; height: 40px; border: solid; border-radius: 6px; background-color: lightgrey;}
-.petite_thumb {  object-fit: cover; max-width: 240px; height: 30px; border: solid; border-radius: 6px; background-color: lightgrey;}
-.medium_thumb {  object-fit: cover; max-width: 250px; height: 50px; border: solid; border-radius: 9px; background-color: lightgrey;}
-.large_thumb {  object-fit: cover; max-width: 300px; height: 80px; border: solid; border-radius: 12px; background-color: lightgrey;}
-.huge_thumb {  object-fit: cover; max-width: 400px; height: 120px; border: solid; border-radius: 12px; background-color: lightgrey;}
-.massive_thumb {  object-fit: cover; max-width: 400px; height: 160px; border: solid; border-radius: 12px; background-color: lightgrey;}
-.gigantic_thumb {  object-fit: cover; max-width: 600px; height: 200px; border: solid; border-radius: 12px; background-color: lightgrey;}
+/* ---- the thumb size scale ------------------------------------------------
+   One fixed square per tier. The old rules set only a height and a
+   max-width, so a picture's drawn width followed its own aspect ratio (a
+   portrait came out as a sliver, a panorama filled the width) while a
+   square icon drew square; miniscule and tiny also lacked object-fit and
+   stretched. Now every tier has the same box on an image or a video,
+   box-sizing keeps the border inside it, object-fit frames the picture
+   instead of distorting it, and the border, plate and corner follow the
+   theme tokens the rest of the controls use (the lightgrey plate and
+   color-less border used to stay lightgrey and currentColor in dark mode).
+   A text button that only wanted a plate keeps its own button rule instead
+   of wearing a thumb class. */
+.miniscule_thumb, .tiny_thumb, .petite_thumb, .little_thumb, .medium_thumb,
+.large_thumb, .huge_thumb, .massive_thumb, .gigantic_thumb {
+	display: inline-block;
+	box-sizing: border-box;
+	max-width: 100%;
+	object-fit: cover;
+	object-position: center;
+	border-style: solid;
+	border-width: var(--button_border, 1px);
+	border-color: var(--button_border_colour, var(--line));
+	background-color: var(--panel-2, lightgrey);
+	vertical-align: middle;
+}
+.miniscule_thumb { width: 20px; height: 20px; border-radius: calc(var(--jawnos-corner, 12px) * .17); }
+.tiny_thumb { width: 32px; height: 32px; border-radius: calc(var(--jawnos-corner, 12px) * .25); }
+.petite_thumb { width: 36px; height: 36px; border-radius: calc(var(--jawnos-corner, 12px) * .5); }
+.little_thumb { width: 40px; height: 40px; border-radius: calc(var(--jawnos-corner, 12px) * .5); }
+.medium_thumb { width: 50px; height: 50px; border-radius: calc(var(--jawnos-corner, 12px) * .75); }
+.large_thumb { width: 80px; height: 80px; border-radius: var(--jawnos-corner, 12px); }
+.huge_thumb { width: 120px; height: 120px; border-radius: var(--jawnos-corner, 12px); }
+.massive_thumb { width: 160px; height: 160px; border-radius: var(--jawnos-corner, 12px); }
+.gigantic_thumb { width: 200px; height: 200px; border-radius: var(--jawnos-corner, 12px); }
 .circular_thumb { border-radius: 50%; }
 /* The Alert's body: the frame (title bar, close, scrolling body) lives in
    #alert_dialog - see manager.html.ep and public/js/manager/dialog.js - so this
@@ -157,11 +182,6 @@ body.solo_view .window_contents {
 body.dark_theme { --ink: #e6e6e6; --ink-muted: #9a9a9a; --panel: #1b1d21; --panel-2: #24272c; --line: #3a3f47; --time-fixed: #1f3a2a; --chat-bubble-me: #2b4a33; --chat-bubble-them: #24394f; --runway-good: #6fbf8a; --runway-bad: #e0837c; color-scheme: dark; }
 body.dark_theme {
 	background-image: linear-gradient(180deg, rgba(255,255,255,.035), rgba(0,0,0,.18));
-}
-body.dark_theme .tiny_thumb, body.dark_theme .little_thumb, body.dark_theme .petite_thumb,
-body.dark_theme .medium_thumb, body.dark_theme .large_thumb, body.dark_theme .huge_thumb,
-body.dark_theme .massive_thumb, body.dark_theme .gigantic_thumb, body.dark_theme .miniscule_thumb {
-	background-color: var(--panel-2);
 }
 /* An icon button can carry its plate as an inline background-color (the
    appointment action rows, the Configure pseudonym cards, the now tile). On a
