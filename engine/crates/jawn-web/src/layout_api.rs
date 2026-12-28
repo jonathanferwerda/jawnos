@@ -527,6 +527,22 @@ fn computed_style_for(
     if node == DOCUMENT {
         return None;
     }
+    let (width, height) = lock_viewport(layout);
+    let cache = layout.style_cache.as_ref();
+    if let Some(cache) = cache {
+        let generation = layout
+            .base_style_generation
+            .as_ref()
+            .map(|generation| generation.load(Ordering::Relaxed))
+            .unwrap_or_else(|| layout.style_version.load(Ordering::Relaxed));
+        if let Ok(mut guard) = cache.lock() {
+            guard.prepare((dom.style_revision(), generation, width, height));
+            if let Some(style) = guard.styles.get(&(node as u64)).cloned() {
+                guard.hits += 1;
+                return Some(style);
+            }
+        }
+    }
     let path = dom_node_path(dom, node)?;
     let document = dom.to_document();
     let chain = element_chain(&document, &path)?;
@@ -536,6 +552,12 @@ fn computed_style_for(
     for element in chain {
         style = compute_style(element, &ancestors, &style, sheet.as_ref());
         ancestors.push(element);
+    }
+    if let Some(cache) = cache {
+        if let Ok(mut guard) = cache.lock() {
+            guard.misses += 1;
+            guard.styles.insert(node as u64, style.clone());
+        }
     }
     Some(style)
 }
@@ -870,6 +892,37 @@ mod tests {
         layout.style_version.fetch_add(1, Ordering::Relaxed);
         let updated = computed_style_json(&dom, &layout, v);
         assert!(updated.contains("#00ff00ff"), "{updated}");
+    }
+
+    #[test]
+    fn get_computed_style_uses_the_shared_style_cache() {
+        let mut dom = Dom::parse("<div id=\"v\"></div>");
+        let v = dom.get_element_by_id("v").unwrap();
+        let cache = Arc::new(Mutex::new(crate::layout::StyleCache::default()));
+        let layout = bindings("#v { color: #ff0000; }", 100, 40).with_style_cache(cache.clone());
+        let first = computed_style_json(&dom, &layout, v);
+        assert!(first.contains("#ff0000ff"), "{first}");
+        {
+            let guard = cache.lock().unwrap();
+            assert_eq!((guard.hits, guard.misses), (0, 1));
+        }
+        let second = computed_style_json(&dom, &layout, v);
+        assert_eq!(second, first);
+        {
+            let guard = cache.lock().unwrap();
+            assert_eq!(
+                (guard.hits, guard.misses),
+                (1, 1),
+                "a repeated getComputedStyle reuses the cached computed style"
+            );
+        }
+        dom.set_attribute(v, "class", "other").unwrap();
+        let third = computed_style_json(&dom, &layout, v);
+        assert_eq!(third, first);
+        {
+            let guard = cache.lock().unwrap();
+            assert_eq!(guard.misses, 2, "a style mutation invalidates the cache");
+        }
     }
 
     #[test]

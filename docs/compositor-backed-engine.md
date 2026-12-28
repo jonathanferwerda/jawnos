@@ -6729,6 +6729,21 @@ key is unchanged and advances only running animations/transitions.
 (style-cache hits and no animation rediscovery after a text-only update, both
 reset by a class change); full `cargo test -p jawn-web --lib` 862 passed.
 
+### getComputedStyle served from the shared style cache landed 2026-12-28
+
+- **Live table finding:** after the style cache landed (v0.1.7645) the
+  jawn-web host still ran at ~85% CPU; timer diagnostics showed the 3 s
+  `calculator()` -> `deskShow()` tick costing ~600 ms/call and several 1 s
+  timers 20-65 ms each. jQuery `.hide()`/`.show()`/`:visible`/`.css()` call
+  `getComputedStyle`, and `layout_api::computed_style_for` still called
+  `dom.to_document()` (cloning the whole DOM) and `compute_style` for the
+  element chain on every call, ignoring the Page style cache.
+- **Fix:** `computed_style_for` prepares the shared `LayoutBindings.style_cache`
+  (keyed by `dom.style_revision()`, base stylesheet generation and viewport)
+  and serves repeated `getComputedStyle` calls from the cached `ComputedStyle`
+  by node id, storing misses after the normal DOM-snapshot + cascade path.
+- **Tests:** `layout_api::tests::get_computed_style_uses_the_shared_style_cache`.
+
 ### A11.3 default flip made the default real landed 2026-12-27
 
 - **jawn-web is the default when its staged host is verified (job 00000332):**
