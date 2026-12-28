@@ -32,9 +32,11 @@
 .gallery_album_name { font-size:13px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .gallery_album_count { font-size:11px; color:#9a9aa6; margin-top:2px; }
 #gallery_grid { display:block; padding:3px; }
-.gallery_day_group { margin-bottom:6px; }
-.gallery_justified { display:flex; flex-wrap:wrap; align-items:flex-start; align-content:flex-start; gap:3px; }
-.gallery_tile { position:relative; width:150px; height:150px; overflow:hidden; background:#17171c; cursor:var(--jawnos-cursor-pointer, pointer); border-radius:3px; }
+.gallery_wall { display:flex; flex-wrap:wrap; align-items:flex-start; align-content:flex-start; gap:3px; }
+.gallery_tile { position:relative; width:200px; height:150px; overflow:hidden; background:#17171c; cursor:var(--jawnos-cursor-pointer, pointer); border-radius:3px; }
+.gallery_tile_missing { background:#202027; }
+.gallery_tile_missing img { opacity:0; }
+.gallery_tile_missing::after { content:''; position:absolute; left:50%; top:50%; width:28px; height:22px; margin:-11px 0 0 -14px; border:2px solid #4a4a56; border-radius:3px; }
 .gallery_tile img { display:block; width:100%; height:100%; object-fit:cover; }
 .gallery_tile:hover img { opacity:.85; }
 .gallery_tile_badge { position:absolute; right:4px; bottom:4px; font-size:10px; letter-spacing:.04em; text-transform:uppercase; padding:2px 5px; border-radius:5px; background:#000a; color:#fff; }

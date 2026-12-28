@@ -649,42 +649,38 @@ function galleryItemRatio(item) {
 	return 1;
 }
 
-// Lay each day's photos into justified rows (jawnosJustifiedRows): the row
-// fills the grid's width and every photo keeps its own shape instead of being
-// cropped to a square block.
+// Lay the wall with jawnosSalonRows: rows fill the width and every photo
+// keeps its own shape, at varied sizes like a salon wall instead of uniform
+// blocks. There is one continuous wall rather than a row per calendar day.
 function galleryJustify(target) {
 	var root = target ? target.root : $();
-	root.find('.gallery_justified').each(function() {
-		jawnosJustifyApply(this, '.gallery_tile', 160, 0);
+	root.find('.gallery_wall').each(function() {
+		jawnosSalonApply(this, '.gallery_tile', 170, 0);
 	});
 }
 
 function galleryRenderGrid(target) {
-	var html = '';
-	var last_day = '';
-	var open = false;
+	var html = '<div class="gallery_wall">';
 	target.state.items.forEach(function(item, index) {
 		var day = galleryDay(item.sort_time || item.server_time);
-		if (day != last_day) {
-			if (open) { html += '</div></div>'; }
-			html += '<div class="gallery_day_group"><div class="gallery_day">' + galleryEscape(day) + '</div><div class="gallery_justified">';
-			last_day = day;
-			open = true;
-		}
-		html += '<div class="gallery_tile" data-index="' + index + '" data-ar="' + galleryItemRatio(item) + '">'
+		html += '<div class="gallery_tile" data-index="' + index + '" data-ar="' + galleryItemRatio(item) + '" title="' + galleryEscape(day + ' · ' + item.name) + '">'
 			+ '<img class="gallery_lazy" src="' + galleryPlaceholder + '" data-src="' + galleryEscape(item.thumb) + '" alt="' + galleryEscape(item.name) + '">'
 			+ (item.type == 'video' ? '<span class="gallery_tile_badge">' + jawnosT('Video') + '</span>' : '')
 			+ '</div>';
 	});
-	if (open) { html += '</div></div>'; }
+	html += '</div>';
 	var grid = target.root.find('#gallery_grid');
 	grid.html(html);
-	// a thumbnail that arrives at its real shape re-justifies its day; the
+	// a thumbnail that arrives at its real shape re-packs the wall; the
 	// server's own facts (info.width/height) already sized the rest
-	grid.find('img.gallery_lazy').off('load.galleryar').on('load.galleryar', function() {
+	grid.find('img.gallery_lazy').off('load.galleryar error.galleryar').on('load.galleryar', function() {
 		var w = this.naturalWidth, h = this.naturalHeight;
-		if (!(w > 1 && h > 1)) { return; }
+		if (!(w > 1 && h > 1)) {
+			if (this.complete && w < 1 && h < 1) { $(this).closest('.gallery_tile').addClass('gallery_tile_missing'); }
+			return;
+		}
 		var tile = $(this).closest('.gallery_tile');
+		tile.removeClass('gallery_tile_missing');
 		var ar = String(Math.round((w / h) * 1000) / 1000);
 		if (tile.attr('data-ar') === ar) { return; }
 		tile.attr('data-ar', ar);
@@ -696,6 +692,8 @@ function galleryRenderGrid(target) {
 				if (t) { galleryJustify(t); }
 			}, 60);
 		}
+	}).on('error.galleryar', function() {
+		$(this).closest('.gallery_tile').addClass('gallery_tile_missing');
 	});
 	galleryJustify(target);
 }

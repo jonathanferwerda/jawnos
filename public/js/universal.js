@@ -75,11 +75,75 @@ function jawnosJustifiedRows(ratios, width, target, gap, extra) {
 	return rows;
 }
 
-// Apply jawnosJustifiedRows to the elements matching `selector` inside
-// `container`: each element carries its own width/height ratio in `data-ar`.
+// A salon/scatter wall: like jawnosJustifiedRows, but each row aims at a
+// different height (a fixed varied rhythm), so some pictures hang large and
+// others small instead of every row and card being the same block. Rows still
+// fill the width and each picture keeps its own width/height ratio. Returns
+// the same [{ height, items: [{ index, width, ratio }] }] shape.
+function jawnosSalonRows(ratios, width, target, gap, extra) {
+	var rows = [];
+	var count = ratios ? ratios.length : 0;
+	width = Number(width) || 0;
+	target = Number(target) > 0 ? Number(target) : 150;
+	gap = Number(gap) || 0;
+	extra = Number(extra) || 0;
+	if (!count || !(width > 0)) { return rows; }
+	var rhythm = [1.65, 0.8, 1.25, 0.7, 1.45, 0.95, 1.85, 0.75, 1.15, 0.85, 1.35, 1.0];
+	var finish = function (row, height, stretch) {
+		if (!row.length) { return; }
+		var items = [];
+		var used = 0;
+		for (var k = 0; k < row.length; k++) {
+			var w = Math.max(1, Math.round(row[k].ratio * height + extra));
+			if (stretch && k === row.length - 1) {
+				w = Math.max(1, Math.round(width - used - gap * (row.length - 1)));
+			}
+			used += w;
+			items.push({ index: row[k].index, width: w, ratio: row[k].ratio });
+		}
+		rows.push({ height: Math.max(1, Math.round(height)), items: items });
+	};
+	var row = [];
+	var sum = 0;
+	var index = 0;
+	for (var i = 0; i < count; i++) {
+		var ratio = Number(ratios[i]);
+		if (!(ratio > 0)) { ratio = 1; }
+		var n = row.length + 1;
+		var fixed = n * extra + (n - 1) * gap;
+		var h = (width - fixed) / (sum + ratio);
+		var want = target * rhythm[index % rhythm.length];
+		if (h > 0 && h <= want && row.length) {
+			row.push({ index: i, ratio: ratio });
+			sum += ratio;
+			finish(row, h, true);
+			row = [];
+			sum = 0;
+			index++;
+		}
+		else {
+			row.push({ index: i, ratio: ratio });
+			sum += ratio;
+		}
+	}
+	if (row.length) {
+		var last = row.length;
+		var last_fixed = last * extra + (last - 1) * gap;
+		var fit = (width - last_fixed) / sum;
+		var want_last = target * rhythm[index % rhythm.length];
+		var stretch = row.length >= 2 && fit > 0 && fit <= want_last * 1.8;
+		var h_last = stretch ? fit : Math.min(want_last, fit > 0 ? fit : want_last);
+		if (!(h_last > 0)) { h_last = want_last; }
+		finish(row, h_last, stretch);
+	}
+	return rows;
+}
+
+// Apply jawnosJustifiedRows (or a supplied row builder such as
+// jawnosSalonRows) to the elements matching `selector` inside `container`: each element carries its own width/height ratio in `data-ar`.
 // `extra` is the fixed horizontal chrome (padding+border) a card adds around
 // its picture. Returns the rows that were applied.
-function jawnosJustifyApply(container, selector, target, extra) {
+function jawnosJustifyApply(container, selector, target, extra, rowsFn) {
 	if (!container) { return []; }
 	var width = container.clientWidth || 0;
 	if (!(width > 0)) { return []; }
@@ -94,7 +158,7 @@ function jawnosJustifyApply(container, selector, target, extra) {
 		var r = parseFloat(els[i].getAttribute('data-ar'));
 		ratios.push(r > 0 ? r : 1);
 	}
-	var rows = jawnosJustifiedRows(ratios, avail, target, gap, extra || 0);
+	var rows = (typeof rowsFn == 'function' ? rowsFn : jawnosJustifiedRows)(ratios, avail, target, gap, extra || 0);
 	for (var ri = 0; ri < rows.length; ri++) {
 		var row = rows[ri];
 		for (var k = 0; k < row.items.length; k++) {
@@ -106,6 +170,10 @@ function jawnosJustifyApply(container, selector, target, extra) {
 		}
 	}
 	return rows;
+}
+
+function jawnosSalonApply(container, selector, target, extra) {
+	return jawnosJustifyApply(container, selector, target, extra, jawnosSalonRows);
 }
 
 var tree = {};

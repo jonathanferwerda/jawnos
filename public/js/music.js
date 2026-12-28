@@ -5185,12 +5185,13 @@ function musicWindowRowAt(count, bottomAt, topY, guess) {
 }
 // [[/music-window-math]]
 
-// ---- the justified icons grid ----------------------------------------------
+// ---- the salon icons grid -------------------------------------------------
 // Every card's picture keeps its own width/height ratio and each row fills the
-// window, instead of cropping every cover to a square block. The ratios come
-// from the manifest (a probed video's facts, a square cover or montage tile
-// otherwise) and the row breaks are worked out for the whole queue once, so
-// the scroll padding and the mounted slice agree.
+// window, with rows aimed at different heights so covers hang at varied sizes
+// (a salon/scatter wall instead of uniform blocks). The ratios come from the
+// manifest (a probed video's facts, a square cover or montage tile otherwise)
+// and the row breaks are worked out for the whole queue once, so the scroll
+// padding and the mounted slice agree.
 var MUSIC_GRID_TARGET = 160;
 
 function musicEntryRatio(entry) {
@@ -5248,7 +5249,7 @@ function musicGridLayout() {
 	var songs = manifest.songs;
 	var ratios = [];
 	for (var i = 0; i < songs.length; i++) { ratios.push(musicEntryRatio(songs[i])); }
-	var flat = jawnosJustifiedRows(ratios, avail, MUSIC_GRID_TARGET, gap, extra);
+	var flat = jawnosSalonRows(ratios, avail, MUSIC_GRID_TARGET, gap, extra);
 	var rows = [];
 	var place = [];
 	for (var r = 0; r < flat.length; r++) {

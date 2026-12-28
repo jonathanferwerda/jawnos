@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-28
 
+- v0.1.7676 - gallery and music: salon wall of mixed-size pictures, not day rows
 - v0.1.7675 - Marker: AI text mode draws a JSON toolkit plan with the Guide or a chat model
 - v0.1.7674 - claims teams: return after a refused Teams-board action
 - v0.1.7672 - ai: Alibaba Token Plan subscription image, speech and video generation models
