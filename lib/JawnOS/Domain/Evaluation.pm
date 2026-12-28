@@ -943,7 +943,13 @@ sub ai_text_to_image {
 		}
 		my $binary = $res->body;
 		return (undef, undef, 'the image model returned nothing') unless defined $binary && length $binary;
-		return ($binary, 'image/png', undef);
+		# Workers AI answers in the model's own format (Phoenix returns JPEG,
+		# the flux models PNG); keep the provider's content type instead of
+		# stamping every image PNG, or the data URL names the wrong type.
+		my $ctype = eval { $res->headers->content_type } || '';
+		$ctype = '' if ref $ctype;
+		$ctype = 'image/png' unless $ctype =~ m{^image/};
+		return ($binary, $ctype, undef);
 	}
 	# any other model: whatever the chat layer hands back as an image part (a
 	# multimodal model that draws, or a URL to fetch). The chat layer has no size

@@ -172,4 +172,27 @@ package main;
 	is( $poll->{'headers'}->{'Authorization'}, 'Bearer sk-sp-test', 'with the subscription key' );
 }
 
+# ---- Cloudflare Workers AI image generation keeps the provider's mime ----------
+{
+	my $ua = FakeMediaUA->new(
+		FakeMediaRes->new( 200, 'JPEG-BYTES', undef, 'image/jpeg' ),
+	);
+	local *Mojo::UserAgent::new = sub { return $ua };
+	local *subs::ai_key_settings = sub { ('cloudflare_account', 'cloudflare_token') };
+	local *subs::settings_grabber = sub { { text_to_image_assistant => '@cf/leonardo/phoenix-1.0', cloudflare_account => 'acct', cloudflare_token => 'tok' } };
+	local *subs::suds_grabber = sub { undef };
+	local *subs::note_decrypter = sub { $_[1] };
+	my ( $bytes, $mime, $err ) = subs::ai_text_to_image({
+		prompt => 'a red square',
+		model  => '@cf/leonardo/phoenix-1.0',
+	});
+	ok( !$err, 'Cloudflare image generation answers without an error' ) or diag('cloudflare error: ' . ( $err // 'undef' ));
+	is( $bytes, 'JPEG-BYTES', 'the provider bytes come back untouched' );
+	is( $mime, 'image/jpeg', 'with the content type the provider declared, not always PNG' );
+	my $post = $ua->requests->[0];
+	like( $post->{'url'}, qr{/ai/run/\@cf/leonardo/phoenix-1\.0\z}, 'it posts to the Workers AI run endpoint' );
+	is( $post->{'headers'}->{'Authorization'}, 'Bearer tok', 'with the token' );
+	is( $post->{'payload'}->{'prompt'}, 'a red square', 'and the prompt' );
+}
+
 done_testing();
