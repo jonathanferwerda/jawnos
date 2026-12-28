@@ -649,26 +649,140 @@ function galleryItemRatio(item) {
 	return 1;
 }
 
-// Lay the wall with jawnosSalonRows: rows fill the width and every photo
-// keeps its own shape, at varied sizes like a salon wall instead of uniform
-// blocks. There is one continuous wall rather than a row per calendar day.
+// [[gallery-time-groups]]
+// Time headings for the wall. A day with ten or more photos keeps its own
+// heading; lighter days are gathered into the week that holds them, and a
+// week still lighter than ten photos is gathered into its month.
+function galleryDayKey(ms) {
+	var d = new Date(Number(ms) || 0);
+	return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
+}
+function galleryWeekKey(ms) {
+	var d = new Date(Number(ms) || 0);
+	d.setHours(0, 0, 0, 0);
+	d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+	return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
+}
+function galleryMonthKey(ms) {
+	var d = new Date(Number(ms) || 0);
+	return d.getFullYear() + '-' + (d.getMonth() + 1);
+}
+function galleryWeekLabel(ms) {
+	var d = new Date(Number(ms) || 0);
+	d.setHours(0, 0, 0, 0);
+	d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+	try {
+		return jawnosT('Week of') + ' ' + d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+	} catch (e) {
+		return jawnosT('Week of') + ' ' + d.toDateString();
+	}
+}
+function galleryMonthLabel(ms) {
+	var d = new Date(Number(ms) || 0);
+	try {
+		return d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+	} catch (e) {
+		return String(d.getMonth() + 1) + '/' + d.getFullYear();
+	}
+}
+function galleryTimeGroups(items) {
+	var days = [];
+	var i = 0;
+	while (i < items.length) {
+		var ms = items[i].sort_time || items[i].server_time || 0;
+		var dk = galleryDayKey(ms);
+		var j = i + 1;
+		while (j < items.length) {
+			var m2 = items[j].sort_time || items[j].server_time || 0;
+			if (galleryDayKey(m2) !== dk) { break; }
+			j++;
+		}
+		days.push({ from: i, to: j, count: j - i, key: dk, week: galleryWeekKey(ms), month: galleryMonthKey(ms), ms: ms });
+		i = j;
+	}
+	var weeks = [];
+	i = 0;
+	while (i < days.length) {
+		var d = days[i];
+		if (d.count >= 10) {
+			weeks.push({ kind: 'day', from: d.from, to: d.to, count: d.count, label: galleryDay(d.ms), month: d.month, ms: d.ms });
+			i++;
+			continue;
+		}
+		var wk = d.week;
+		var from = d.from, to = d.to, count = d.count, j2 = i;
+		while (j2 + 1 < days.length && days[j2 + 1].count < 10 && days[j2 + 1].week === wk) {
+			j2++;
+			to = days[j2].to;
+			count += days[j2].count;
+		}
+		weeks.push({ kind: 'week', from: from, to: to, count: count, label: galleryWeekLabel(d.ms), month: d.month, ms: d.ms });
+		i = j2 + 1;
+	}
+	var out = [];
+	i = 0;
+	while (i < weeks.length) {
+		var w = weeks[i];
+		if (w.kind === 'day' || w.count >= 10) {
+			out.push(w);
+			i++;
+			continue;
+		}
+		var mk = w.month;
+		var from2 = w.from, to2 = w.to, count2 = w.count, j3 = i;
+		while (j3 + 1 < weeks.length && weeks[j3 + 1].kind === 'week' && weeks[j3 + 1].count < 10 && weeks[j3 + 1].month === mk) {
+			j3++;
+			to2 = weeks[j3].to;
+			count2 += weeks[j3].count;
+		}
+		out.push({ kind: 'month', from: from2, to: to2, count: count2, label: galleryMonthLabel(w.ms), month: mk, ms: w.ms });
+		i = j3 + 1;
+	}
+	return out;
+}
+// [[/gallery-time-groups]]
+
+// Lay each time group's wall with jawnosSalonRows: rows fill the width and
+// every photo keeps its own shape, at varied sizes like a salon wall instead
+// of uniform blocks. The flex rules are also applied inline so a window shell
+// opened before this stylesheet is still rows across the window, not one
+// stacked column.
 function galleryJustify(target) {
 	var root = target ? target.root : $();
+	var grid = root.find('#gallery_grid');
+	if (grid.length) { grid.css({ display: 'block', padding: '3px' }); }
 	root.find('.gallery_wall').each(function() {
+		this.style.display = 'flex';
+		this.style.flexWrap = 'wrap';
+		this.style.alignItems = 'flex-start';
+		this.style.alignContent = 'flex-start';
+		var gap = 0;
+		try {
+			var computed = window.getComputedStyle ? getComputedStyle(this) : null;
+			if (computed) { gap = parseFloat(computed.columnGap) || parseFloat(computed.gap) || 0; }
+		} catch (e) {}
+		if (!(gap > 0)) { gap = 3; }
+		this.style.gap = gap + 'px';
 		jawnosSalonApply(this, '.gallery_tile', 170, 0);
 	});
 }
 
 function galleryRenderGrid(target) {
-	var html = '<div class="gallery_wall">';
-	target.state.items.forEach(function(item, index) {
-		var day = galleryDay(item.sort_time || item.server_time);
-		html += '<div class="gallery_tile" data-index="' + index + '" data-ar="' + galleryItemRatio(item) + '" title="' + galleryEscape(day + ' · ' + item.name) + '">'
-			+ '<img class="gallery_lazy" src="' + galleryPlaceholder + '" data-src="' + galleryEscape(item.thumb) + '" alt="' + galleryEscape(item.name) + '">'
-			+ (item.type == 'video' ? '<span class="gallery_tile_badge">' + jawnosT('Video') + '</span>' : '')
-			+ '</div>';
+	var items = target.state.items || [];
+	var groups = galleryTimeGroups(items);
+	var html = '';
+	groups.forEach(function(group) {
+		html += '<div class="gallery_time_group"><div class="gallery_day">' + galleryEscape(group.label) + '</div><div class="gallery_wall">';
+		for (var i = group.from; i < group.to; i++) {
+			var item = items[i];
+			var day = galleryDay(item.sort_time || item.server_time);
+			html += '<div class="gallery_tile" data-index="' + i + '" data-ar="' + galleryItemRatio(item) + '" title="' + galleryEscape(day + ' · ' + item.name) + '">'
+				+ '<img class="gallery_lazy" src="' + galleryPlaceholder + '" data-src="' + galleryEscape(item.thumb) + '" alt="' + galleryEscape(item.name) + '">'
+				+ (item.type == 'video' ? '<span class="gallery_tile_badge">' + jawnosT('Video') + '</span>' : '')
+				+ '</div>';
+		}
+		html += '</div></div>';
 	});
-	html += '</div>';
 	var grid = target.root.find('#gallery_grid');
 	grid.html(html);
 	// a thumbnail that arrives at its real shape re-packs the wall; the

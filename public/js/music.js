@@ -5246,6 +5246,14 @@ function musicGridLayout() {
 	var card = el.querySelector('.music_track');
 	var cs = card ? getComputedStyle(card) : null;
 	var extra = cs ? ((parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0) + (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.borderRightWidth) || 0)) : 18;
+	// A Music window opened before the stylesheet changed (or a page that
+	// cached the old grid columns) still lays out as rows: the flex dress goes
+	// inline on the wall itself.
+	el.style.display = 'flex';
+	el.style.flexWrap = 'wrap';
+	el.style.alignItems = 'flex-start';
+	el.style.alignContent = 'flex-start';
+	if (gap > 0) { el.style.gap = gap + 'px'; }
 	var songs = manifest.songs;
 	var ratios = [];
 	for (var i = 0; i < songs.length; i++) { ratios.push(musicEntryRatio(songs[i])); }

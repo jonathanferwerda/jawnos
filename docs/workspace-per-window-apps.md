@@ -135,7 +135,7 @@ version-checked and reported as a conflict.
 | --- | --- | --- |
 | Terminal, Folders, Now | own instance id | several windows already |
 | Marker | canvas | resets when the canvas changes |
-| Gallery | `galleryWindows[win id]` | `public/js/images.js`: the salon-style photo wall keeps a per-window resize observer and a thumbnail-ratio relayout timer |
+| Gallery | `galleryWindows[win id]` | `public/js/images.js`: the salon-style photo wall keeps a per-window resize observer, a thumbnail-ratio relayout timer and the day/week/month time headings (light days gather into a week, a light week into a month) |
 | IDE, Editor, coding chat | `ideStates` / `editorStates` | agent chat rail kept trunk (singleton) |
 | Music | `musicWindows[win id]` + per-window player | `public/js/music.js`: each window's `tree`, `<video>` element, position, queue and decoded clocks live in its slot; `musicPick` scopes lookups; one remote/LiveKit stream, the MSE engine and the server player/content caches follow the front window; the icons view's salon-wall row model and place map live on the window state |
 | Market, Store, Warehouse | `marketWindows` / `storeStates` / `warehouseWindows` | browse/view per window; list, stock, cart and customer shared |

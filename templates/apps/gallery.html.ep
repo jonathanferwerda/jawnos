@@ -32,6 +32,7 @@
 .gallery_album_name { font-size:13px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .gallery_album_count { font-size:11px; color:#9a9aa6; margin-top:2px; }
 #gallery_grid { display:block; padding:3px; }
+.gallery_time_group { margin-bottom:6px; }
 .gallery_wall { display:flex; flex-wrap:wrap; align-items:flex-start; align-content:flex-start; gap:3px; }
 .gallery_tile { position:relative; width:200px; height:150px; overflow:hidden; background:#17171c; cursor:var(--jawnos-cursor-pointer, pointer); border-radius:3px; }
 .gallery_tile_missing { background:#202027; }

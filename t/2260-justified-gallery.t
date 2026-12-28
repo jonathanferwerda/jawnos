@@ -1,8 +1,11 @@
 # tests-for: public/js/universal.js public/js/images.js public/js/music.js public/css/music.css templates/apps/gallery.html.ep perl/help/topics_apps.pl
 # covers:    The Gallery photo grid and the Music icons (thumbnail) view hang
-#            their pictures in a salon-style/scatter wall: continuous rows that
-#            fill the width at varied heights and sizes, each picture keeping
-#            its own width/height ratio instead of being a square block.
+#            their pictures in a salon-style/scatter wall: rows fill the width
+#            at varied heights and sizes, each picture keeping its own ratio.
+#            The Gallery groups them under day headings when a day has ten or
+#            more photos, gathering lighter days into a week and a light week
+#            into a month, and lays the wall out inline so an older window
+#            shell still renders rows rather than one stacked column.
 
 use strict;
 use warnings;
@@ -94,25 +97,68 @@ JS
 	is($rc, 0, 'salon rows fill the width, vary in height and keep each ratio');
 }
 
+# --- time headings combine light periods ------------------------------------
+my ($tg) = $images =~ m{// \[\[gallery-time-groups\]\](.*?)// \[\[/gallery-time-groups\]\]}s;
+ok(defined $tg, 'the time grouping is marked for the runtime check');
+SKIP: {
+	skip 'node is not installed', 1 unless $node && defined $tg;
+	my $script = <<"JS";
+function jawnosT(s) { return s; }
+function galleryDay(ms) { var d = new Date(Number(ms) || 0); return 'day:' + d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
+$tg
+function fail(message) { console.error(message); process.exit(1); }
+function at(y, m, d) { return new Date(y, m - 1, d, 12, 0, 0).getTime(); }
+var items = [];
+function add(n, y, m, d) { for (var i = 0; i < n; i++) { items.push({ sort_time: at(y, m, d) }); } }
+add(2, 2026, 6, 1); add(2, 2026, 6, 2); add(2, 2026, 6, 3); add(2, 2026, 6, 4); add(2, 2026, 6, 5); add(2, 2026, 6, 6); // week of 12 -> week
+add(3, 2026, 6, 9); // week of 3 -> month
+add(12, 2026, 7, 15); // day of 12 -> day
+add(2, 2026, 8, 3); add(3, 2026, 8, 10); // two light weeks in Aug -> month of 5
+add(10, 2026, 9, 5); // day of 10 -> day
+add(2, 2026, 10, 5); add(3, 2026, 10, 7); add(5, 2026, 10, 9); // light days in one week = 10 -> week
+var g = galleryTimeGroups(items);
+var kinds = g.map(function(x) { return x.kind; }).join(',');
+if (kinds !== 'week,month,day,month,day,week') { fail('kinds ' + kinds); }
+var counts = g.map(function(x) { return x.count; }).join(',');
+if (counts !== '12,3,12,5,10,10') { fail('counts ' + counts); }
+if (g[0].from !== 0 || g[0].to !== 12) { fail('week bounds ' + g[0].from + '-' + g[0].to); }
+if (g[1].from !== 12 || g[1].to !== 15) { fail('month bounds'); }
+if (g[5].from !== 42 || g[5].to !== 52) { fail('last week bounds ' + g[5].from + '-' + g[5].to); }
+if (g[0].label.indexOf('Week of') !== 0) { fail('week label ' + g[0].label); }
+if (g[1].label.indexOf('2026') < 0 || g[1].label === g[0].label) { fail('month label ' + g[1].label); }
+if (g[2].label.indexOf('day:') !== 0) { fail('day label ' + g[2].label); }
+process.exit(0);
+JS
+	my ($fh, $file) = tempfile(SUFFIX => '.js', UNLINK => 1);
+	print {$fh} $script;
+	close $fh;
+	my $rc = system($node, $file);
+	is($rc, 0, 'days under ten gather into weeks, light weeks into months');
+}
+
 # --- the gallery photo wall --------------------------------------------------
 like($gallery_tpl, qr/\.gallery_wall \{ display:flex; flex-wrap:wrap;/,
-	'the photo grid is one continuous salon wall');
+	'the photo grid is a salon wall');
+like($gallery_tpl, qr/\.gallery_time_group \{/,
+	'with a heading for each day, week or month group');
 unlike($gallery_tpl, qr/\.gallery_tile \{[^}]*aspect-ratio:\s*1\s*\/\s*1/,
 	'a gallery tile is no longer a forced square block');
-unlike($gallery_tpl, qr/gallery_day_group/,
-	'the photo wall no longer breaks into a row per day');
 like($gallery_tpl, qr/\.gallery_tile_missing \{/,
 	'a failed thumbnail has a quiet missing-picture tile');
 like($images, qr/function galleryJustify\(target\)/,
 	'gallery.js has one re-pack entry point');
+like($images, qr/this\.style\.display = 'flex';/,
+	'the wall lays itself out as flex inline, so an old window shell is still rows');
+like($images, qr/this\.style\.flexWrap = 'wrap';/,
+	'and wraps inline');
+like($images, qr/grid\.css\(\{ display: 'block', padding: '3px' \}\)/,
+	'and overrides an old grid shell');
 like($images, qr/jawnosSalonApply\(this, '\.gallery_tile', 170, 0\)/,
 	'gallery tiles are laid out with the shared salon helper');
-like($images, qr/class="gallery_wall"/,
-	'the render draws one continuous wall');
-unlike($images, qr/gallery_day_group/,
-	'and no per-day containers');
-like($images, qr/data-ar="' \+ galleryItemRatio\(item\)/,
-	'each tile carries the ratio the server knows');
+like($images, qr/galleryTimeGroups\(items\)/,
+	'the render groups by the adaptive time headings');
+like($images, qr/gallery_time_group/,
+	'and draws each time group');
 like($images, qr/load\.galleryar/,
 	'a thumbnail that arrives re-packs at its real shape');
 like($images, qr/error\.galleryar/,
@@ -134,6 +180,8 @@ like($music, qr/jawnosSalonRows\(ratios, avail, MUSIC_GRID_TARGET, gap, extra\)/
 	'and lays the icons view out with the shared salon helper');
 like($music, qr/function musicGridLayout\(\)/,
 	'one pass lays the whole queue into salon rows');
+like($music, qr/el\.style\.display = 'flex';/,
+	'the music wall lays its flex dress inline too');
 like($music, qr/cards\[c\]\.style\.width = p\.width \+ 'px';/,
 	'each mounted card takes its row width');
 like($music, qr/art\.style\.height = p\.height \+ 'px';/,
@@ -150,8 +198,10 @@ like($apply // '', qr/grow\.height \+ chrome \+ row_gap/,
 # --- the help topics say what the wall is now --------------------------------
 like($help, qr/salon-style wall, with pictures of different sizes/,
 	'the Gallery help topic describes the salon wall');
-like($help, qr/salon wall keeps each photo\\'s shape/,
-	'and its steps');
+like($help, qr/lighter days gather under the week that holds them/,
+	'and the day/week/month combining');
+like($help, qr/groups light days under a week or month/,
+	'and its steps describe the combined headings');
 like($help, qr/salon-style wall of pictures/,
 	'the Music help topic describes the salon icons view');
 
