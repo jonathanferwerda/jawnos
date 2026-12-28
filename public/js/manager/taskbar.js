@@ -496,14 +496,16 @@ function jawnosClockShow(timestamp) {
 	jawnosClockAstrayApply();
 	// every added taskbar carries the same face: keep its clock with the first
 	var flag = primary_clock.attr('astray');
-	$('.jawnos_taskbar').not('#taskbar').children('[data-role="clock"]').each(function () {
-		var clock = $(this);
-		jawnosClockPaint(clock, text);
-		if (flag) {
-			if (clock.attr('astray') != flag) { clock.attr('astray', flag); }
-		}
-		else if (clock.attr('astray') !== undefined) { clock.removeAttr('astray'); }
-	});
+	if (typeof document == 'undefined' || typeof document.getElementsByClassName != 'function' || document.getElementsByClassName('jawnos_taskbar').length > 1) {
+		$('.jawnos_taskbar').not('#taskbar').children('[data-role="clock"]').each(function () {
+			var clock = $(this);
+			jawnosClockPaint(clock, text);
+			if (flag) {
+				if (clock.attr('astray') != flag) { clock.attr('astray', flag); }
+			}
+			else if (clock.attr('astray') !== undefined) { clock.removeAttr('astray'); }
+		});
+	}
 }
 
 // The face is anchored on the view's centre as the server last read it, and then

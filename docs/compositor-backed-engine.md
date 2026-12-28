@@ -6743,6 +6743,11 @@ reset by a class change); full `cargo test -p jawn-web --lib` 862 passed.
   and serves repeated `getComputedStyle` calls from the cached `ComputedStyle`
   by node id, storing misses after the normal DOM-snapshot + cascade path.
 - **Tests:** `layout_api::tests::get_computed_style_uses_the_shared_style_cache`.
+- **Idle JS ticks:** `calculator()`'s desk branch skips `deskShow()` when the desk is
+  already visible, and the 1 Hz/600 ms loops (`jawnosWindowVisibilitySweep`,
+  `jawnosLocalBiometricAuto`, `jawnosDurationTick`, `jawnosClockShow`) pre-check
+  with native `document.querySelector`/`getElementsByClassName` before jQuery
+  work (t/1613, t/1222, t/1210, t/167).
 
 ### A11.3 default flip made the default real landed 2026-12-27
 

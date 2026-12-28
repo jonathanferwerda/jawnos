@@ -475,7 +475,9 @@ function calculator() {
 	// in desk.js), so the whole appointment_viewer round trip is skipped.
 	if (localStorage.getItem('layout') == 'desk') {
 		if (typeof windowBackgroundAdjuster == 'function') { windowBackgroundAdjuster({ caller: 'calculator' }); }
-		if (typeof deskShow == 'function') { deskShow(); }
+		// An already visible desk only needs the layout check above; deskShow
+		// repaints the canvas, clothesline and pollers for every 3 s poll.
+		if (!(typeof desk_visible != 'undefined' && desk_visible) && typeof deskShow == 'function') { deskShow(); }
 		return;
 	}
 

@@ -142,4 +142,6 @@ like($js, qr/setInterval\(function \(\) \{\s*if \(document\.hidden\) \{ return; 
 like($js, qr/document\.addEventListener\('visibilitychange', function \(\) \{\s*if \(!document\.hidden\) \{ jawnosSearchCheck\(\); \}/,
 	'returning to the tab still checks the search index');
 
+like($js, qr/!document\.querySelector\('\.appointment_detail_duration, \.jawnos_duration'\)\) \{ return; \}/, 'the duration tick exits before jQuery when no duration readout is shown');
+
 done_testing();

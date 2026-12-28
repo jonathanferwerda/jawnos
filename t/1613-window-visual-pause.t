@@ -36,7 +36,7 @@ like($js, qr/function jawnosWindowVisualWake\(/, 'bringing a window forward rest
 like($js, qr/jawnosWindowVisualWake\(target\)/, 'the window stacker wakes the target it raises');
 like($js, qr/setInterval\(jawnosWindowVisibilitySweep, 1000\)/, 'a slow sweep catches a cover that does not move the stack');
 like($js, qr/setTimeout\(jawnosWindowVisibilitySweep, 700\)/, 'the wake sweep waits for the raise travel to land');
-like($js, qr/if \(typeof document != 'undefined' && !document\.hidden && \$\('\.wind\.jawnos_effect_travel'\)\.length\) \{ return; \}/,
+like($js, qr/if \(document\.querySelector\('\.wind\.jawnos_effect_travel'\)\) \{ return; \}/,
 	'a visible sweep waits for a traveling window to land');
 like($js, qr/visibilitychange/, 'a hidden page pauses every window');
 like($js, qr/\.pause\(\)/, 'a playing video or audio clip is paused with the content');
@@ -140,5 +140,8 @@ JS
 	my $out = `$node $harness $root/public/js/manager/windows/03_stack.js 2>&1`;
 	is($? >> 8, 0, 'the visibility check follows the top element and the page state');
 }
+
+like($js, qr/document\.querySelector\('\.wind\.jawnos_effect_travel'\)/, 'the sweep checks travel state natively');
+like($js, qr/!document\.querySelector\('\.wind'\)\) \{ return; \}/, 'and skips the jQuery each on an empty desk');
 
 done_testing();

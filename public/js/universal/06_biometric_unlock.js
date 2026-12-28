@@ -404,6 +404,10 @@ function jawnosRevealLocalBiometric() {
 var jawnosBiometricAutoAt = {};
 
 function jawnosLocalBiometricAuto() {
+	// An unlocked page with no padlock frame has nothing to auto-unlock; the
+	// 600 ms tick must not pay for jQuery selection on every desk second.
+	if (typeof document != 'undefined' && typeof document.querySelector == 'function'
+		&& !document.querySelector('.padlock_frame') && !document.querySelector('#locked_screen')) { return; }
 	jawnosRevealLocalBiometric();
 	// The websocket prompt chunk is already answering this unlock locally;
 	// one OS prompt is enough.

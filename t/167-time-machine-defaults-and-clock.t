@@ -185,4 +185,7 @@ else {
 	diag('node is not installed; the syntax checks are skipped');
 }
 
+like($timeshift, qr/!\(typeof desk_visible != 'undefined' && desk_visible\) && typeof deskShow == 'function'/, 'the desk calculator poll skips deskShow when the desk is already up');
+like($taskbar, qr/document\.getElementsByClassName\('jawnos_taskbar'\)\.length > 1/, 'the extra-taskbar clock sync runs only with added taskbars');
+
 done_testing();

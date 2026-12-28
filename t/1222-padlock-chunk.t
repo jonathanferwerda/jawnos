@@ -235,4 +235,6 @@ else {
 	diag('node is not installed; the runtime mount harness is skipped');
 }
 
+like($universal_06, qr/!document\.querySelector\('\.padlock_frame'\) && !document\.querySelector\('#locked_screen'\)\) \{ return; \}/, 'the 600ms biometric auto-tick exits when no padlock is shown');
+
 done_testing();

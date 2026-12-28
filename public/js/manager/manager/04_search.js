@@ -416,6 +416,7 @@ function jawnosDurationTick() {
 	// this walk every second in the background. appointment_chron repaints on
 	// the way back in.
 	if (document.hidden) { return; }
+	if (typeof document.querySelector == 'function' && !document.querySelector('.appointment_detail_duration, .jawnos_duration')) { return; }
 	var now = Date.now();
 	$('.appointment_detail_duration, .jawnos_duration').each(function () {
 		var cell = $(this);
