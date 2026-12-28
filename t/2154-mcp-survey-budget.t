@@ -72,6 +72,18 @@ is(subs::mcp_survey_limits({ owner_topups => 2 })->{owner_topups_max}, 2, 'an ow
 is(subs::mcp_survey_limits({ owner_topups_max => 99 })->{owner_topups_max}, 20, 'owner top-ups are clamped at 20');
 is(subs::mcp_survey_limits({ owner_topups => 0 })->{owner_topups_max}, 0, 'zero disables owner top-ups');
 
+my $sum = subs::mcp_survey_summary({ turns => 2, started => 100, last => 100, intent => 'build', total => 9, spent => 3 }, 220);
+is($sum->{turns}, 9, 'the landing summary carries the lifetime turn total');
+is($sum->{minutes}, 5, 'and the lifetime minutes spent reading');
+is($sum->{cycle_turns}, 2, 'with the current cycle turns');
+is($sum->{topups}, 0, 'and the owner top-ups used');
+is($sum->{intent}, 'build', 'and the declared intent');
+my $rsum = subs::mcp_survey_summary({ turns => 1, started => 100, last => 100, intent => 'research', total => 4, spent => 0, topups => 1 }, 160);
+is($rsum->{intent}, 'research', 'a research thread summary keeps its intent');
+is($rsum->{minutes}, 1, 'and rounds its minutes to one decimal');
+is($rsum->{topups}, 1, 'and keeps its top-ups');
+is(subs::mcp_survey_summary(undef, 220)->{turns}, 0, 'an absent survey state has no turns');
+
 is(subs::mcp_survey_tool_kind('jawnos_write', {}), 'progress', 'a write keeps the legacy progress label so old scripts understand it');
 is(subs::mcp_survey_tool_kind('jawnos_patch', {}), 'progress', 'a patch keeps it too');
 is(subs::mcp_survey_tool_kind('jawnos_cat', { mode => 'write' }), 'progress', 'jawnos_cat write mode gets the progress label like write and patch');

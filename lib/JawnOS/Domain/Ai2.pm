@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # Ai2: extracted from subroutines.pl (package subs). Loaded on
@@ -2386,6 +2387,7 @@ sub ai_chat_raw {
 	# A caller that passes a sink wants the tokens as they arrive. A peer's own
 	# Ollama and Cloudflare are relayed or answered whole, so they never stream.
 	my $sink = (ref $opt eq 'HASH' && ref $opt->{'on_delta'} eq 'CODE') ? $opt->{'on_delta'} : undef;
+	my $t0 = Time::HiRes::time();
 	my $wants_stream = ($sink && $provider ne 'ollama_remote' && $provider ne 'cloudflare' && $provider ne 'ollama_cloud') ? 1 : 0;
 
 	# a peer's own Ollama: carry the call to that machine's manager, which runs it
@@ -2461,6 +2463,7 @@ sub ai_chat_raw {
 			my %bank = (ref $opt eq 'HASH' ? %{$opt} : ());
 			$bank{'cached'} = $cached;
 			$bank{'cache_write'} = $cache_write;
+			$bank{'ms'} = int((Time::HiRes::time() - $t0) * 1000);
 			eval { &subs::ai_spend_note('ollama_remote', $in, $out, $model, $role, \%bank) };
 			$rbody->{'__privacy'} = $privacy_state if $privacy_state && $privacy_state->{'replaced'} && ref $rbody eq 'HASH';
 			return ($rbody, undef);
@@ -2851,6 +2854,7 @@ sub ai_chat_raw {
 	my %spend_opt = (ref $opt eq 'HASH' ? %{$opt} : ());
 	$spend_opt{'cached'} = $cached // 0;
 	$spend_opt{'cache_write'} = $cache_write // 0;
+	$spend_opt{'ms'} = int((Time::HiRes::time() - $t0) * 1000);
 	&subs::ai_spend_note($provider, $in, $out, $real, $role, \%spend_opt);
 	return ($body, undef);
 }

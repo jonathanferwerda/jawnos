@@ -6281,9 +6281,31 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 
 		# 3. Queue the branch and wait for the verdict; rebase when the preflight
 		# says the branch conflicts or carries merge commits, then enqueue again.
+		# Model speed rides the landing ticket so a task's wall time can later be
+		# compared across models and providers: the run's model and its output
+		# tokens against the model's own generation time (the same ratio the
+		# Coding panel shows), read from the run state and the spend ledger.
+		my @speed_args;
+		if (ref $opt eq 'HASH' && defined $opt->{'run'} && "$opt->{'run'}" =~ /^\d+$/) {
+			my $run_id = $opt->{'run'} + 0;
+			my $run_state = eval { &subs::coding_run_state_load($run_id) } || {};
+			my $model = (ref $run_state eq 'HASH' && defined $run_state->{'model'}) ? "$run_state->{'model'}" : '';
+			my $model_ms = (ref $run_state eq 'HASH' && defined $run_state->{'model_ms'}
+				&& "$run_state->{'model_ms'}" =~ /^\d+$/) ? int($run_state->{'model_ms'}) : 0;
+			my $spend = eval { &subs::coding_run_spend($run_id, 0) } || {};
+			my $provider = length $model ? (eval { &subs::ai_model_provider($model) } // '') : '';
+			push @speed_args, '--task-model', $model if length $model;
+			push @speed_args, '--task-provider', $provider if defined $provider && length $provider;
+			if (ref $spend eq 'HASH') {
+				push @speed_args, '--task-tokens-in', int($spend->{'tokens_in'} || 0);
+				push @speed_args, '--task-tokens-out', int($spend->{'tokens_out'} || 0);
+				push @speed_args, '--task-tokens-cached', int($spend->{'tokens_cached'} || 0);
+			}
+			push @speed_args, '--task-model-ms', $model_ms if $model_ms > 0;
+		}
 		my $enqueue = sub {
 			my ($out, $ok, $timed) = $coding_tool_run->(
-				[ $^X, $enq, '--trunk', 'working', '--wait', '--timeout', $land_wait ],
+				[ $^X, $enq, '--trunk', 'working', '--wait', '--timeout', $land_wait, @speed_args ],
 				$land_wait + 60, $repo, $ping_tick->('landing queue'));
 			$out = '' unless defined $out;
 			$out .= "\n... [timed out after " . ($land_wait + 60) . "s]" if $timed;

@@ -2241,4 +2241,69 @@ subtest 'a running suite reports its test progress' => sub {
 	ok(ref $rec->{'tickets'} eq 'ARRAY' && @{ $rec->{'tickets'} }, 'naming the running ticket');
 };
 
+subtest 'a landed ticket records the task timing and model speed' => sub {
+	my $f = fixture();
+	commit_file($f->{'wt1'}, 'timed.txt', "timed\n", 'timed: add a file');
+	my $claims = "$f->{'primary'}/.git/agent-claims";
+	make_path($claims);
+	my $now = int(time());
+	my $claim_started = $now - 120;
+	write_file("$claims/00000009.json", JSON::PP->new->encode({
+		id => '00000009', agent => 'qa', goal => 'land me', task => 'timed-task',
+		worktree => $f->{'wt1'}, paths => ['timed.txt'], started => $claim_started,
+		updated => $now, pulse => $now, pulse_count => 7, phase => 'landing',
+	}));
+	my ($badc, $bado) = enqueue($f, $f->{'wt1'}, '--task-original', 'soon');
+	is($badc, 2, 'a non-numeric task-original is refused before a ticket');
+	like($bado, qr/--task-original must be a non-negative integer/, 'naming the bad option');
+	my $original = $now - 300;
+	my ($c, $o) = enqueue($f, $f->{'wt1'},
+		'--task-scope', 'timedscope01', '--task-original', $original,
+		'--task-survey-turns', 12, '--task-survey-minutes', 8.5, '--task-survey-topups', 1,
+		'--task-intent', 'build',
+		'--task-model', 'provider:fast-model', '--task-provider', 'provider',
+		'--task-tokens-in', 4000, '--task-tokens-out', 800, '--task-tokens-cached', 100,
+		'--task-model-ms', 2000,
+	);
+	is($c, 0, 'the timed branch enqueues') or diag($o);
+	my $t = ticket_json($o);
+	my $task = $t->{'task'} || {};
+	is($task->{'scope'}, 'timedscope01', 'the ticket records the thread scope');
+	is($task->{'original_at'}, $original, 'and the original privacy_scope call time');
+	is($task->{'claim_id'}, '00000009', 'with the worktree claim id');
+	is($task->{'claim_started'}, $claim_started, 'and when it was claimed');
+	is($task->{'claim_pulse_count'}, 7, 'and the claim pulse count');
+	is($task->{'survey_turns'}, 12, 'and the survey turn total');
+	is($task->{'survey_minutes'}, 8.5, 'and the survey minutes');
+	is($task->{'survey_topups'}, 1, 'and the owner top-ups');
+	is($task->{'survey_intent'}, 'build', 'and the intent');
+	is($task->{'speed'}{'model'}, 'provider:fast-model', 'the model speed names the model');
+	is($task->{'speed'}{'provider'}, 'provider', 'and its provider');
+	is($task->{'speed'}{'tokens_out'}, 800, 'with the output tokens');
+	is($task->{'speed'}{'model_ms'}, 2000, 'and the model time');
+	is($task->{'speed'}{'tokens_per_second'}, 400, '800 tokens over 2 s is 400 tok/s');
+	my ($rc, $out) = coordinator($f, '--train-size', '1', '--jobs', '1', '--no-restart');
+	is($rc, 0, 'the coordinator lands the timed ticket') or diag($out);
+	my (undef, $st) = status($f, '--id', $t->{'id'});
+	my $lt = $st->{'ticket'}{'task'} || {};
+	is($lt->{'original_at'}, $original, 'the landed ticket keeps the original time');
+	is($lt->{'claim_id'}, '00000009', 'and the claim id');
+	is($lt->{'survey_turns'}, 12, 'and the survey turns');
+	is($lt->{'landed_at'}, int($st->{'ticket'}{'finished_at'}), 'the landed record names when it landed');
+	like($lt->{'land_s'}, qr/^\d+$/, 'and how long the landing itself took');
+	ok(($lt->{'wall_s'} // 0) >= 300, 'wall time runs from the original scope call');
+	ok(($lt->{'claim_wall_s'} // 0) >= 120, 'claim wall time runs from the claim start');
+	my $stamp = eval { JSON::PP->new->decode(read_file("$f->{'wt1'}/.shots/LANDED.json")) } || {};
+	is($stamp->{'task'}{'survey_turns'}, 12, 'the worktree stamp carries the task timing');
+	ok(!-f "$claims/00000009.json", 'the claim is released after its timing is snapshotted');
+	my $ledger = "$f->{'primary'}/.git/land-queue/land.jsonl";
+	my ($landed_line) = grep {
+		my $e = eval { JSON::PP->new->decode($_) } || {};
+		($e->{'event'} // '') eq 'landed' && ($e->{'id'} // '') eq ($t->{'id'} // '');
+	} lines($ledger);
+	my $landed = eval { JSON::PP->new->decode($landed_line // '') } || {};
+	is($landed->{'task'}{'survey_turns'}, 12, 'the landed event carries the task timing');
+	is($landed->{'task'}{'speed'}{'tokens_per_second'}, 400, 'and the model speed');
+};
+
 done_testing();

@@ -364,6 +364,22 @@ sub mcp_survey_total_minutes_used {
 	return $spent + &mcp_survey_minutes_used($state, $now);
 }
 
+# The thread's survey totals as one small hash for the landing task record:
+# lifetime turns and minutes spent reading, the current cycle's turns, owner
+# top-ups used and the declared intent. Pure.
+sub mcp_survey_summary {
+	my ($state, $now) = @_;
+	my $min = &mcp_survey_total_minutes_used($state, $now);
+	$min = 0 if $min < 0;
+	return {
+		turns => &mcp_survey_total_turns_used($state),
+		minutes => int($min * 10 + 0.5) / 10,
+		cycle_turns => &mcp_survey_turns_used($state),
+		topups => ref $state eq 'HASH' ? &mcp_survey_num($state->{'topups'}, 0, 0, undef) : 0,
+		intent => &mcp_survey_intent($state),
+	};
+}
+
 # The overall (lifetime) allowance for a thread: the base four-times-hard cap
 # plus one hard window for every owner top-up used, up to owner_topups_max.
 sub mcp_survey_lifetime_allowance {

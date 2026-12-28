@@ -11,7 +11,14 @@
 # A ticket is one committed branch waiting to land:
 #
 #   { id, branch, sha, base, worktree, box, agent, reason, submitted_at,
-#     state, attempts, not_before, pid, started_at, finished_at, result, jobs }
+#     state, attempts, not_before, pid, started_at, finished_at, result, jobs,
+#     task }
+#
+# `task` is the optional timing record: the caller's scope original time and
+# survey totals, the worktree claim snapshot at enqueue, an optional model
+# speed block (output tokens per second), and the landing times mark_landed
+# fills in before releasing the claim. The ticket, .shots/LANDED.json and the
+# landed event in land.jsonl carry it as background for later tuning.
 #
 # `jobs` names the claim-board job ids (scripts/agent_jobs.pl) the branch's
 # commits marked with a `Jawn-Job:` trailer: the coordinator completes them when
@@ -352,6 +359,7 @@ sub write_landed_marker {
 		trunk      => $a{'trunk'},
 		landed_at  => $at,
 	);
+	$m{'task'} = $a{'task'} if ref $a{'task'} eq 'HASH' && %{ $a{'task'} };
 	open(my $fh, '>', $path) or return;
 	print $fh json()->encode(\%m), "\n";
 	close $fh or return;
@@ -420,21 +428,108 @@ sub broadcast_emergency {
 	return $rc == 0 ? 1 : 0;
 }
 
+# A worktree path normalized the way the claim board matches it (scripts/agent_claim.pl
+# stores the worktree path from whichever checkout ran the claim).
+sub _norm_worktree_path {
+	my ($p) = @_;
+	$p = defined $p ? "$p" : '';
+	$p =~ s/^\s+|\s+$//g;
+	$p =~ s{^\./}{};
+	$p =~ s{/+$}{};
+	$p =~ s{/+}{/}g;
+	return $p;
+}
+
+# One worktree's claim JSON from the claim board, without releasing it. The
+# ticket's task record snapshots the claim's id, start time, paths and pulse
+# count at enqueue so the timing survives the claim release at landing.
+sub worktree_claim {
+	my ($common, $worktree) = @_;
+	return undef unless defined $common && length $common
+		&& defined $worktree && length $worktree;
+	my $dir = "$common/agent-claims";
+	return undef unless -d $dir;
+	my $want = _norm_worktree_path($worktree);
+	opendir(my $dh, $dir) or return undef;
+	my $found;
+	for my $name (sort readdir $dh) {
+		next unless $name =~ /^\d+\.json$/;
+		open(my $fh, '<', "$dir/$name") or next;
+		local $/;
+		my $text = <$fh>;
+		close $fh;
+		my $c = eval { json()->decode($text // '') };
+		next unless ref $c eq 'HASH';
+		next unless _norm_worktree_path($c->{'worktree'} // '') eq $want;
+		$found = $c;
+		last;
+	}
+	closedir $dh;
+	return $found;
+}
+
+# The claim fields a task record keeps: the claim id, when the task was claimed,
+# its task slug and paths, the pulse count and the last activity. Goal text is
+# deliberately left on the claim board, not copied into the landing queue.
+sub task_claim_snapshot {
+	my ($c) = @_;
+	return {} unless ref $c eq 'HASH';
+	my %t;
+	$t{'claim_id'} = "$c->{'id'}" if defined $c->{'id'} && length "$c->{'id'}";
+	$t{'claim_started'} = int($c->{'started'})
+		if defined $c->{'started'} && !ref $c->{'started'} && "$c->{'started'}" =~ /^\d+$/;
+	$t{'claim_task'} = "$c->{'task'}"
+		if defined $c->{'task'} && !ref $c->{'task'} && "$c->{'task'}" =~ /^[A-Za-z0-9._-]{1,100}$/;
+	if (ref $c->{'paths'} eq 'ARRAY' && @{ $c->{'paths'} }) {
+		my @paths = grep { defined $_ && !ref $_ && length "$_" } @{ $c->{'paths'} };
+		$t{'claim_paths'} = [ @paths[ 0 .. ($#paths > 39 ? 39 : $#paths) ] ] if @paths;
+	}
+	$t{'claim_pulse_count'} = int($c->{'pulse_count'})
+		if defined $c->{'pulse_count'} && !ref $c->{'pulse_count'} && "$c->{'pulse_count'}" =~ /^\d+$/;
+	my $last = defined $c->{'pulse'} ? $c->{'pulse'} : $c->{'updated'};
+	$t{'claim_last_pulse'} = int($last)
+		if defined $last && !ref $last && "$last" =~ /^\d+$/;
+	$t{'claim_phase'} = "$c->{'phase'}"
+		if defined $c->{'phase'} && !ref $c->{'phase'} && "$c->{'phase'}" =~ /^(?:working|landing|blocked|review)$/;
+	return \%t;
+}
+
+# A task's model-speed record: provider and model, token counts and output
+# tokens per second against the model's own generation time (the same ratio
+# the Coding panel shows). Missing values are omitted; a zero or impossible
+# model_ms leaves tokens_per_second out rather than dividing by zero.
+sub task_speed_record {
+	my (%a) = @_;
+	my %s;
+	for my $k (qw(model provider)) {
+		my $v = $a{$k};
+		next unless defined $v && !ref $v && length "$v";
+		$v = "$v";
+		$v =~ s/[\x00-\x1f]+/ /g;
+		$v = substr($v, 0, 120) if length($v) > 120;
+		$s{$k} = $v if length $v;
+	}
+	for my $k (qw(tokens_in tokens_out tokens_cached)) {
+		my $v = $a{$k};
+		$s{$k} = int($v) if defined $v && !ref $v && "$v" =~ /^\d+$/;
+	}
+	my $ms = $a{'model_ms'};
+	if (defined $ms && !ref $ms && "$ms" =~ /^\d+$/ && $ms > 0) {
+		$s{'model_ms'} = int($ms);
+		my $out = $s{'tokens_out'} // 0;
+		$s{'tokens_per_second'} = int(($out / ($s{'model_ms'} / 1000)) * 10 + 0.5) / 10
+			if $out > 0;
+	}
+	return \%s;
+}
+
 sub release_worktree_claim {
 	my ($common, $worktree) = @_;
 	return () unless defined $common && length $common
 		&& defined $worktree && length $worktree;
 	my $dir = "$common/agent-claims";
 	return () unless -d $dir;
-	my $norm = sub {
-		my $p = defined $_[0] ? "$_[0]" : '';
-		$p =~ s/^\s+|\s+$//g;
-		$p =~ s{^\./}{};
-		$p =~ s{/+$}{};
-		$p =~ s{/+}{/}g;
-		return $p;
-	};
-	my $want = $norm->($worktree);
+	my $want = _norm_worktree_path($worktree);
 	my @released;
 	open(my $lock, '>>', "$dir/.lock") or return ();
 	flock($lock, LOCK_EX);
@@ -449,7 +544,7 @@ sub release_worktree_claim {
 		close $fh;
 		my $c = eval { json()->decode($text // '') };
 		next unless ref $c eq 'HASH';
-		next unless $norm->($c->{'worktree'} // '') eq $want;
+		next unless _norm_worktree_path($c->{'worktree'} // '') eq $want;
 		unlink $path or next;
 		push @released, (defined $c->{'id'} && length $c->{'id'} ? $c->{'id'} : $id);
 	}

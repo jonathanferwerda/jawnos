@@ -514,6 +514,26 @@ An interactive owner turn or a single long build, publish or run also reopens th
 
 An explicit owner message reopens the cycle immediately, without waiting for the idle gap. When the owner sends a new message (a go-ahead or continue, or a new request while the cycle is open), the agent relays that owner turn by calling `jawnos_privacy_scope` with the same `id` (scope id) and `owner_continue: true`; `McpSurvey::mcp_survey_owner_grant` clears the per-cycle turns and clock at once. The passive idle reset needs 600 s of silence, which a prompt owner reply after a block does not wait out, so without this relay a quick continue stayed refused. It is a bounded top-up: `mcp_survey_owner_grant` folds the cycle's elapsed minutes into spent, clears the per-cycle turns and clock, keeps the cumulative total turns and spent minutes, and adds one hard window (Turns per run / Minutes per run) to the overall allowance - up to four top-ups per thread (`owner_topups_max`, `JAWNOS_MCP_SURVEY_OWNER_TOPUPS`). A long conversation therefore continues across messages without an endless lifetime; once the base cap and every top-up are spent, the owner starts a fresh thread (a new scope). The unattended-runaway backstop still holds within a single unsupervised run (a changed write and the 600 s idle reset keep lifetime totals; a new owner message tops up the cycle and extends the overall cap once per top-up). Research and fresh/post-progress cycles are unchanged, and the grant is an explicit, logged owner-turn signal rather than a scratch, claim or spawn self-reset; the cycle refusal names the relay, and the lifetime refusal names the extension while top-ups remain and the fresh thread when they are used.
 
+**Task timing at landing.** The first `jawnos_privacy_scope` call on a scope is its
+original time; `jawnos_land` passes the scope id, that original epoch, and the
+thread's survey summary (`McpSurvey::mcp_survey_summary`: lifetime turns and
+minutes, owner top-ups, declared intent) to `scripts/land_enqueue.pl`
+(`--task-scope`, `--task-original`, `--task-survey-*`, `--task-intent`). The enqueue
+snapshots the worktree's claim (id, start, task, paths, pulse count) into the ticket's
+optional `task` record. Callers that know the model speed pass `--task-model`,
+`--task-provider`, `--task-tokens-in`, `--task-tokens-out`, `--task-tokens-cached` and
+`--task-model-ms` — the Coding agent's `land` verb fills them from its run state and
+spend ledger — and `LandQueue::task_speed_record` turns the output tokens against the
+model's own generation time into `speed.tokens_per_second` (the same ratio the Coding
+panel shows). On landing `mark_landed` finishes the record with `enqueued_at`,
+`land_started_at`, `landed_at`, `wait_s`, `land_s`, `wall_s` (from `original_at` when
+known, else `claim_started`) and `claim_wall_s`; the landed ticket, `.shots/LANDED.json`
+and the `landed` event in `land.jsonl` all carry it, so the timing survives the claim
+release. A caller with no model statistics (the Zed main thread's own model calls happen
+in the client) leaves `speed` absent. The house's own model calls record their wall
+milliseconds in `ai_spend.ms` beside the provider and model, so output tokens per second
+is also readable per provider and model from the spend ledger.
+
 A read the scope already answered twice is refused too, whatever the budget:
 `refused: this is the same request this thread already answered N times (tool);
 the answer will not change - write with what you have, change the request, or

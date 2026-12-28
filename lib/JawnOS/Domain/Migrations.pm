@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # Migrations half of the domain layer: functions subroutines.pl calls that used
@@ -531,6 +532,9 @@ sub update_database($data) {
 			-- 1 when the provider reported usage, 0 for a call that could not
 			-- report it, so a zero-token row is never mistaken for a free call
 			metered INT,
+			-- wall milliseconds the provider took for this call, so output tokens
+			-- per second can be read per provider and model (0 when not timed)
+			ms INT,
 			ost VARCHAR(255),
 			server_time VARCHAR(255)
 		)',
@@ -556,6 +560,7 @@ sub update_database($data) {
 		'alter table ai_spend add column metered INT',
 		'alter table ai_spend add column tokens_cached INT',
 		'alter table ai_spend add column tokens_cache_write INT',
+		'alter table ai_spend add column ms INT',
 		'drop index if exists idx_ai_spend',
 		'create index if not exists idx_ai_spend_minute on ai_spend (minute)',
 		'create index if not exists idx_ai_spend_provider on ai_spend (provider, minute)',

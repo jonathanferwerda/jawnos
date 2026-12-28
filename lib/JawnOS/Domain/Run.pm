@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # Run: extracted from subroutines.pl (package subs). Loaded on
@@ -1363,6 +1364,8 @@ sub ai_spend_note {
 	$cache_write = (defined $cache_write && $cache_write =~ /^\d+$/) ? ($cache_write + 0) : 0;
 	my $metered = ($in || $out) ? 1 : 0;
 	return 0 unless $metered || $opt->{'count_unmetered'};
+	my $ms = $opt->{'ms'};
+	$ms = (defined $ms && !ref $ms && "$ms" =~ /^\d+$/) ? ($ms + 0) : 0;
 	$provider = '' unless defined $provider;
 	$model = '' unless defined $model;
 	$role = '' unless defined $role;
@@ -1385,6 +1388,7 @@ sub ai_spend_note {
 			tokens_cache_write => $cache_write,
 			calls => 1,
 			metered => $metered,
+			ms => $ms,
 			server_time => &subs::rightNow(),
 		});
 	};

@@ -376,7 +376,7 @@ $DOMAIN_MODULE{$_} = 'JawnOS::Domain::ClaimMessages' for qw(claim_message_priori
 # The MCP server's survey budget: read turns and minutes per thread scope
 # before a write is required, required directly by scripts/agent_write_mcp.pl
 # like Domain/PrivacyFilter.pm.
-$DOMAIN_MODULE{$_} = 'JawnOS::Domain::McpSurvey' for qw(mcp_survey_num mcp_survey_agent_limits mcp_survey_limits mcp_survey_tool_kind mcp_survey_exempt_time mcp_survey_team_wait mcp_survey_pause mcp_survey_write_progress mcp_survey_intent mcp_survey_step mcp_survey_turns_used mcp_survey_minutes_used mcp_survey_total_turns_used mcp_survey_total_minutes_used mcp_survey_lifetime_spent mcp_survey_lifetime_allowance mcp_survey_verdict mcp_survey_note mcp_survey_refusal mcp_survey_repeat_key mcp_survey_repeat_count mcp_survey_repeat_record mcp_survey_repeat_refusal mcp_survey_unscoped_note mcp_survey_owner_turn_reset mcp_survey_owner_grant);
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::McpSurvey' for qw(mcp_survey_num mcp_survey_agent_limits mcp_survey_limits mcp_survey_tool_kind mcp_survey_exempt_time mcp_survey_team_wait mcp_survey_pause mcp_survey_write_progress mcp_survey_intent mcp_survey_step mcp_survey_turns_used mcp_survey_minutes_used mcp_survey_total_turns_used mcp_survey_total_minutes_used mcp_survey_summary mcp_survey_lifetime_spent mcp_survey_lifetime_allowance mcp_survey_verdict mcp_survey_note mcp_survey_refusal mcp_survey_repeat_key mcp_survey_repeat_count mcp_survey_repeat_record mcp_survey_repeat_refusal mcp_survey_unscoped_note mcp_survey_owner_turn_reset mcp_survey_owner_grant);
 
 our $AUTOLOAD;
 sub AUTOLOAD {

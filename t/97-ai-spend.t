@@ -76,6 +76,12 @@ package main;
 	ok !&subs::ai_spend_note('deepseek', undef, undef), 'a call that reported no usage is not banked';
 	ok !&subs::ai_spend_note('deepseek', 0, 0), 'and neither is a zero';
 	is scalar @inserted, 2, 'so nothing more was written';
+	ok &subs::ai_spend_note('openrouter', 500, 100, 'm', 'r', { ms => 1250 }),
+		'a call with timing banks its wall milliseconds';
+	is $inserted[2]->{'ms'}, 1250, 'so output tokens per second can be read per provider and model';
+	ok &subs::ai_spend_note('openrouter', 500, 100, 'm', 'r'),
+		'a call without timing still banks its row';
+	is $inserted[3]->{'ms'}, 0, 'with zero milliseconds rather than a missing field';
 
 	# A poor cache hit on a named run call is logged with the caller's reason;
 	# a good hit, a short prompt or a call with no note stays quiet.

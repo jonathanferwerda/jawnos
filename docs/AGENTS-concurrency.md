@@ -688,6 +688,16 @@ checkout and the master — the authority:
   without waiting for the timer. A wave already in flight makes the nudge a harmless no-op and the
   running drain picks the ticket up in its next pass; the timer remains the safety net. `--no-kick`
   (or `JAWNOS_LAND_NO_KICK=1`) leaves the timer in charge.
+- **A landed ticket records its task timing.** At enqueue `land_enqueue.pl` snapshots the
+  worktree's claim (`LandQueue::worktree_claim` / `task_claim_snapshot`: id, started, task,
+  paths, pulse count) and the caller's `--task-*` timing flags (scope, original time, survey
+  totals, intent, and an optional model speed block) into the ticket's `task` record. The
+  coordinator finishes it in `mark_landed` before releasing the claim: `enqueued_at`,
+  `land_started_at`, `landed_at`, `wait_s`, `land_s`, `wall_s` (from the original scope call
+  else the claim start) and `claim_wall_s`. The landed ticket, `.shots/LANDED.json` and the
+  `landed` event in `land.jsonl` carry it, so a finished task's wall time, survey minutes and
+  model output tokens per second stay available as background after the claim and worktree
+  are gone. `land_enqueue.pl --json` includes `task` when one was built.
 - **One suite per wave.** It rebases the wave's branches onto a growing tip in a scratch worktree,
   drops each branch's `VERSION` hunk, bumps once per branch, regenerates the generated indexes at the
   tip, runs the tests that claim the wave's changed files once on the integrated tree, and pushes

@@ -1123,6 +1123,36 @@ sub mark_landed {
 		code => 0, version => $version, subject => $subject, sha => $tip,
 		message => "landed v$version - $subject",
 	};
+	# Finish the task-timing record: the claim snapshot at landing (its worktree
+	# claim is released just after this), the queue wait and land time, and the
+	# wall time from the thread's original privacy_scope call when known (else
+	# the claim start) to the landing. The record stays on the ticket for
+	# background timing; the worktree stamp and the landed event carry it too.
+	my $task = ref $t->{'task'} eq 'HASH' ? { %{ $t->{'task'} } } : {};
+	if (defined $t->{'worktree'} && length $t->{'worktree'} && !$t->{'remote'}) {
+		my $snap = LandQueue::task_claim_snapshot(
+			LandQueue::worktree_claim($common, $t->{'worktree'}));
+		for my $k (keys %$snap) {
+			$task->{$k} = $snap->{$k}
+				if !exists $task->{$k} || $k eq 'claim_pulse_count'
+					|| $k eq 'claim_last_pulse' || $k eq 'claim_phase';
+		}
+	}
+	$task->{'enqueued_at'} = int($t->{'submitted_at'})
+		if defined $t->{'submitted_at'} && "$t->{'submitted_at'}" =~ /^\d+$/;
+	$task->{'land_started_at'} = int($t->{'started_at'})
+		if defined $t->{'started_at'} && "$t->{'started_at'}" =~ /^\d+$/ && $t->{'started_at'} > 0;
+	$task->{'landed_at'} = int($finished);
+	$task->{'wait_s'} = int($wait);
+	my $land_s = int($finished) - int($t->{'started_at'} // $finished);
+	$task->{'land_s'} = $land_s if $land_s >= 0;
+	my $origin = exists $task->{'original_at'} ? $task->{'original_at'} : $task->{'claim_started'};
+	$task->{'wall_s'} = int($finished) - int($origin)
+		if defined $origin && !ref $origin && "$origin" =~ /^\d+$/ && int($finished) >= int($origin);
+	$task->{'claim_wall_s'} = int($finished) - int($task->{'claim_started'})
+		if defined $task->{'claim_started'} && !ref $task->{'claim_started'}
+			&& "$task->{'claim_started'}" =~ /^\d+$/ && int($finished) >= int($task->{'claim_started'});
+	$t->{'task'} = $task;
 	LandQueue::write_ticket($dir, $t);
 	# Stamp the worktree while the ticket still names it: the sweep trusts the
 	# stamp as proof the task is finished. The branch commit is the ticket's
@@ -1132,12 +1162,14 @@ sub mark_landed {
 		LandQueue::write_landed_marker($t->{'worktree'},
 			version => $version, subject => $subject,
 			sha => $t->{'sha'}, landed_sha => $tip,
-			trunk => $opt{'trunk'}, landed_at => $finished);
+			trunk => $opt{'trunk'}, landed_at => $finished,
+			task => $t->{'task'});
 	}
 	LandQueue::event($dir, {
 		event => 'landed', id => $t->{'id'}, branch => $t->{'branch'},
 		version => $version, wait_s => $wait,
 		land_s => $finished - ($t->{'started_at'} // $finished),
+		task => $t->{'task'},
 	});
 }
 

@@ -87,6 +87,19 @@ GetOptions(
 	'no-preflight'   => \$opt{'no_preflight'},
 	'allow-dirty'    => \$opt{'allow_dirty'},
 	'job=s@'         => \$opt{'job'},
+	'task-scope=s'   => \$opt{'task_scope'},
+	'task-original=s' => \$opt{'task_original'},
+	'task-survey-turns=s' => \$opt{'task_survey_turns'},
+	'task-survey-minutes=s' => \$opt{'task_survey_minutes'},
+	'task-survey-topups=s' => \$opt{'task_survey_topups'},
+	'task-intent=s'  => \$opt{'task_intent'},
+	'task-model=s'   => \$opt{'task_model'},
+	'task-provider=s' => \$opt{'task_provider'},
+	'task-tokens-in=s' => \$opt{'task_tokens_in'},
+	'task-tokens-out=s' => \$opt{'task_tokens_out'},
+	'task-tokens-cached=s' => \$opt{'task_tokens_cached'},
+	'task-model-ms=s' => \$opt{'task_model_ms'},
+	'task-json=s'    => \$opt{'task_json'},
 	'help'           => \$opt{'help'},
 ) or usage(2);
 usage(0) if $opt{'help'};
@@ -100,6 +113,7 @@ for my $job (@{ $opt{'job'} || [] }) {
 	finish(2, 'usage', "--job '$job' is not a claim-board job id")
 		unless defined $job && $job =~ /^\d+$/;
 }
+validate_task_opts();
 
 # The flag is the env var, set here so a caller with no terminal to export it
 # in (a sandboxed coding agent) gets the same deliberate escape the hook
@@ -274,7 +288,8 @@ sub local_enqueue {
 		if $prc != 0;
 
 	if ($opt{'authority'}) {
-		my $arc = enqueue_on_authority($primary, $branch, $sha);
+		my $task = build_task_record($common, $root);
+		my $arc = enqueue_on_authority($primary, $branch, $sha, $task);
 		return ($branch, 1, $primary) if $arc == 0;
 		exit $arc;
 	}
@@ -289,6 +304,7 @@ sub local_enqueue {
 		branch => $branch, sha => $sha, base => $base,
 		worktree => $root, remote => 0,
 		jobs => [ ticket_jobs($root, $base, $sha) ],
+		task => build_task_record($common, $root),
 	});
 	return ($branch, 0, $primary);
 }
@@ -328,7 +344,7 @@ sub wait_for_verdict {
 }
 
 sub enqueue_on_authority {
-	my ($primary, $branch, $sha) = @_;
+	my ($primary, $branch, $sha, $task) = @_;
 	my @fwd = (
 		'--remote',
 		'--branch', $branch,
@@ -342,6 +358,8 @@ sub enqueue_on_authority {
 	push @fwd, '--no-preflight' if $opt{'no_preflight'};
 	push @fwd, '--allow-dirty' if $opt{'allow_dirty'};
 	push @fwd, '--job', $_ for @{ $opt{'job'} || [] };
+	push @fwd, '--task-json', LandQueue::json()->encode($task)
+		if ref $task eq 'HASH' && %{ $task };
 
 	print STDERR "land_enqueue: pushed $branch; enqueueing on $opt{'authority'}\n"
 		unless $opt{'json'} || LandQueue::is_local_host($opt{'authority'});
@@ -433,7 +451,78 @@ sub remote_enqueue {
 		worktree => '', remote => 1,
 		box => $opt{'box'} // 'remote',
 		jobs => [ ticket_jobs($root, $base, $sha) ],
+		task => build_task_record($common, ''),
 	});
+}
+
+# The task-timing options are optional and come from the landing caller (the
+# MCP server's scope survey totals, the Coding run's model speed) or from a
+# forwarded --task-json. A bad value is refused before a ticket is written.
+sub validate_task_opts {
+	for my $k (qw(task_original task_survey_turns task_survey_topups
+		task_tokens_in task_tokens_out task_tokens_cached task_model_ms)) {
+		next unless defined $opt{$k} && length $opt{$k};
+		(my $flag = $k) =~ tr/_/-/;
+		finish(2, 'usage', "--$flag must be a non-negative integer")
+			unless $opt{$k} =~ /^\d+$/;
+	}
+	if (defined $opt{'task_survey_minutes'} && length $opt{'task_survey_minutes'}) {
+		finish(2, 'usage', '--task-survey-minutes must be a non-negative number')
+			unless $opt{'task_survey_minutes'} =~ /^\d+(?:\.\d+)?$/;
+	}
+	if (defined $opt{'task_intent'} && length $opt{'task_intent'}) {
+		finish(2, 'usage', '--task-intent must be build or research')
+			unless $opt{'task_intent'} =~ /^(?:build|research)$/;
+	}
+	if (defined $opt{'task_scope'} && length $opt{'task_scope'}) {
+		finish(2, 'usage', '--task-scope must be 4-120 characters of letters, digits, . _ : -')
+			unless $opt{'task_scope'} =~ /^[A-Za-z0-9._:-]{4,120}$/;
+	}
+	if (defined $opt{'task_original'} && length $opt{'task_original'} && $opt{'task_original'} <= 0) {
+		finish(2, 'usage', '--task-original must be a positive epoch time');
+	}
+	if (defined $opt{'task_json'} && length $opt{'task_json'}) {
+		my $j = eval { JSON::PP->new->decode($opt{'task_json'}) };
+		finish(2, 'usage', '--task-json must be a JSON object') unless ref $j eq 'HASH';
+	}
+}
+
+# One task record for the ticket: the caller's timing flags, the worker's claim
+# snapshot (id, start, paths, pulse count) and any forwarded --task-json. The
+# coordinator adds the landing times and turns it into the final record; an
+# empty hash is no record (a manual enqueue with no timing flags or claim).
+sub build_task_record {
+	my ($common, $root) = @_;
+	my %task;
+	if (defined $opt{'task_json'} && length $opt{'task_json'}) {
+		my $j = eval { JSON::PP->new->decode($opt{'task_json'}) };
+		%task = %$j if ref $j eq 'HASH';
+	}
+	if (defined $root && length $root && !$opt{'remote'}) {
+		my $snap = LandQueue::task_claim_snapshot(LandQueue::worktree_claim($common, $root));
+		for my $k (keys %$snap) {
+			$task{$k} = $snap->{$k} unless exists $task{$k};
+		}
+	}
+	$task{'scope'} = $opt{'task_scope'}
+		if defined $opt{'task_scope'} && length $opt{'task_scope'};
+	$task{'original_at'} = int($opt{'task_original'})
+		if defined $opt{'task_original'} && $opt{'task_original'} =~ /^\d+$/ && $opt{'task_original'} > 0;
+	$task{'survey_turns'} = int($opt{'task_survey_turns'})
+		if defined $opt{'task_survey_turns'} && $opt{'task_survey_turns'} =~ /^\d+$/;
+	$task{'survey_minutes'} = 0 + $opt{'task_survey_minutes'}
+		if defined $opt{'task_survey_minutes'} && $opt{'task_survey_minutes'} =~ /^\d+(?:\.\d+)?$/;
+	$task{'survey_topups'} = int($opt{'task_survey_topups'})
+		if defined $opt{'task_survey_topups'} && $opt{'task_survey_topups'} =~ /^\d+$/;
+	$task{'survey_intent'} = $opt{'task_intent'}
+		if defined $opt{'task_intent'} && $opt{'task_intent'} =~ /^(?:build|research)$/;
+	my $speed = LandQueue::task_speed_record(
+		model => $opt{'task_model'}, provider => $opt{'task_provider'},
+		tokens_in => $opt{'task_tokens_in'}, tokens_out => $opt{'task_tokens_out'},
+		tokens_cached => $opt{'task_tokens_cached'}, model_ms => $opt{'task_model_ms'},
+	);
+	$task{'speed'} = $speed if ref $speed eq 'HASH' && %$speed;
+	return %task ? \%task : undef;
 }
 
 # The same branch in the queue is a refreshed snapshot, not a second ticket. A
@@ -455,6 +544,7 @@ sub write_or_refresh {
 		$existing->{'allow_dirty'} = $opt{'allow_dirty'} ? 1 : 0;
 		$existing->{'worktree'}   = $w->{'worktree'} if defined $w->{'worktree'};
 		$existing->{'jobs'}       = $w->{'jobs'} if defined $w->{'jobs'};
+		$existing->{'task'}       = $w->{'task'} if ref $w->{'task'} eq 'HASH' && %{ $w->{'task'} };
 		$existing->{'not_before'} = 0;
 		LandQueue::write_ticket($dir, $existing);
 		my $pos = LandQueue::position($dir, $existing->{'id'});
@@ -477,6 +567,7 @@ sub write_or_refresh {
 		remote       => $w->{'remote'} ? 1 : 0,
 		allow_dirty  => $opt{'allow_dirty'} ? 1 : 0,
 		jobs         => $w->{'jobs'} || [],
+		( ref $w->{'task'} eq 'HASH' && %{ $w->{'task'} } ? ( task => $w->{'task'} ) : () ),
 		box          => $w->{'box'} // hostname(),
 		agent        => agent_name(),
 		reason       => $opt{'reason'} // '',
@@ -544,6 +635,7 @@ sub output {
 			ok => 1, id => $t->{'id'}, branch => $t->{'branch'}, sha => $t->{'sha'},
 			position => $pos, remote => $t->{'remote'} ? 1 : 0,
 			jobs => $t->{'jobs'} || [],
+			( ref $t->{'task'} eq 'HASH' && %{ $t->{'task'} } ? ( task => $t->{'task'} ) : () ),
 		}), "\n";
 		print STDERR "land_enqueue: $line\nland_enqueue: $next\n";
 	}
@@ -592,6 +684,12 @@ land_enqueue.pl - put one committed branch in the landing queue
   --allow-dirty sets JAWNOS_ALLOW_DIRTY_PRIMARY=1 here and records it on the
   ticket: the coordinator lands it but does not fast-forward the primary over
   its uncommitted work (promotion meets that later).
+  Task timing (optional, from the landing caller): --task-scope, --task-original,
+  --task-survey-turns, --task-survey-minutes, --task-survey-topups, --task-intent,
+  --task-model, --task-provider, --task-tokens-in, --task-tokens-out,
+  --task-tokens-cached and --task-model-ms. The worktree's claim snapshot is
+  added automatically; the ticket's `task` record and the landed event keep the
+  task's wall time and model output tokens per second as background.
   Writing the ticket nudges the coordinator unit to start a wave now
   (sudo -n systemctl); --no-kick (or JAWNOS_LAND_NO_KICK=1) leaves that to
   the timer.

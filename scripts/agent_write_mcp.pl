@@ -92,6 +92,10 @@ my $MCP_SURVEY_LOCK :shared;
 # identical requests is refused after the second answer.
 my %MCP_SURVEY_SEEN :shared;
 my $MCP_SURVEY_SEEN_LOCK :shared;
+# The first jawnos_privacy_scope call time per scope: the thread's original
+# time, logged with the task when it lands so its total wall time is known.
+my %MCP_SCOPE_STARTED :shared;
+my $MCP_SCOPE_STARTED_LOCK :shared;
 # Cache of the saved Plat survey settings (mail app), refreshed every
 # $MCP_SETTING_TTL seconds so a save shows up without a query per tool call.
 my %MCP_SETTING_CACHE :shared;
@@ -3227,8 +3231,23 @@ sub call_land_tool {
 
 	# 3. Queue the branch and wait for the verdict.
 	my $run_enq = sub {
+		my @task_args;
+		if (defined $scope && length $scope) {
+			push @task_args, '--task-scope', $scope;
+			my $original = mcp_scope_started_get($scope);
+			push @task_args, '--task-original', int($original) if defined $original;
+			if (mcp_survey_module_loaded()) {
+				my $sum = eval { subs::mcp_survey_summary(mcp_survey_state_get($scope), Time::HiRes::time()) };
+				if (ref $sum eq 'HASH') {
+					push @task_args, '--task-survey-turns', $sum->{'turns'};
+					push @task_args, '--task-survey-minutes', $sum->{'minutes'};
+					push @task_args, '--task-survey-topups', $sum->{'topups'};
+					push @task_args, '--task-intent', $sum->{'intent'};
+				}
+			}
+		}
 		my ($c, $out, $err, $timed) = run_cmd_capture($root, $wait + 60,
-			$^X, $enq, '--trunk', 'working', '--wait', '--timeout', $wait);
+			$^X, $enq, '--trunk', 'working', '--wait', '--timeout', $wait, @task_args);
 		my $o = decode_text($out);
 		my $e2 = decode_text($err);
 		my $t = $o;
@@ -4942,6 +4961,7 @@ sub call_privacy_scope_tool {
 		lock($PRIVACY_LOCK);
 		$PRIVACY_SCOPE = $scope;
 	}
+	mcp_scope_started_touch($scope, Time::HiRes::time());
 	mcp_survey_declare($scope, $intent);
 	my $grant_note = '';
 	if ($owner_continue && mcp_survey_module_loaded()) {
@@ -6077,6 +6097,27 @@ sub mcp_survey_key {
 	my ($args) = @_;
 	my $scope = privacy_scope_arg($args);
 	return defined $scope ? $scope : '';
+}
+
+# The scope's original time is its first jawnos_privacy_scope call; later calls
+# (owner_continue, intent changes, a subagent sharing the scope) keep it.
+sub mcp_scope_started_touch {
+	my ($scope, $now) = @_;
+	return 0 unless defined $scope && !ref $scope && length $scope;
+	$now = Time::HiRes::time()
+		unless defined $now && !ref $now && "$now" =~ /^\d+(?:\.\d+)?$/ && $now > 0;
+	lock($MCP_SCOPE_STARTED_LOCK);
+	$MCP_SCOPE_STARTED{$scope} = 0 + $now
+		unless defined $MCP_SCOPE_STARTED{$scope} && $MCP_SCOPE_STARTED{$scope} > 0;
+	return $MCP_SCOPE_STARTED{$scope};
+}
+
+sub mcp_scope_started_get {
+	my ($scope) = @_;
+	return undef unless defined $scope && !ref $scope && length $scope;
+	lock($MCP_SCOPE_STARTED_LOCK);
+	my $v = $MCP_SCOPE_STARTED{$scope};
+	return (defined $v && $v > 0) ? $v + 0 : undef;
 }
 
 sub mcp_survey_state_get {

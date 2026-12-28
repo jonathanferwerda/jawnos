@@ -344,4 +344,30 @@ unlink "$tmp/.rebase-conflict";
 	like($msgs->[4]{error}{message} // '', qr/message must be a non-empty string/, 'an empty message is refused');
 }
 
+# --- land passes the thread's original scope time and survey totals ----------
+put_file("$WT/lib/Timed.txt", "timed\n");
+put_file("$tmp/.land-mode", "landed\n");
+unlink "$tmp/land-enqueue.log";
+{
+	my $before = time();
+	my ($code, $msgs, $err) = run_mcp_steps($repo,
+		call(1, 'jawnos_privacy_scope', { id => $S, intent => 'build' }),
+		call(2, 'jawnos_privacy_scope', { id => $S, owner_continue => JSON::PP::true }),
+		call(3, 'jawnos_read', { path => 'lib/Thing.txt', scope => $S }),
+		call(4, 'jawnos_land', { worktree => 'task', message => 'timed landing', scope => $S }),
+	);
+	my $after = time();
+	is($code, 0, 'timed land session exits 0') or diag("stderr: $err");
+	is($msgs->[3]{result}{isError}, 0, 'the timed branch lands') or diag(text($msgs->[3]));
+	my $log = read_raw("$tmp/land-enqueue.log");
+	like($log, qr/--task-scope \Q$S\E/, 'land_enqueue receives the thread scope');
+	like($log, qr/--task-original (\d+)/, 'and the original privacy_scope call time');
+	my ($orig) = $log =~ /--task-original (\d+)/;
+	cmp_ok($orig // 0, '>=', $before - 1, 'the original time is the first scope call, not a later one');
+	cmp_ok($orig // 9e9, '<=', $after, 'and is on the house clock');
+	like($log, qr/--task-survey-turns [1-9]\d*/, 'the read turn is counted in the survey totals');
+	like($log, qr/--task-survey-topups \d+/, 'and the top-ups ride too');
+	like($log, qr/--task-intent build/, 'with the declared intent');
+}
+
 done_testing();
