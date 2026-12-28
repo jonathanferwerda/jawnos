@@ -16,6 +16,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-28
 
+- v0.1.7709 - jawn-web: event-driven content-child exit wait for idle host (job 00000582)
 - jawnjs: add Object.hasOwn, Array.prototype.toReversed, Object.groupBy
 - v0.1.7702 - studio: Guide capabilities for AI state/command + jawncode registry (1c)
 - v0.1.7701 - Travel: save looks (1y warranty, refreshed on relook) and the travel-ai roadmap

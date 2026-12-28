@@ -7172,4 +7172,9 @@ laptop against the live Manager. Details: `docs/engine-a-compatibility.md` §59.
   (`test_launcher_unblocks_termination_signals_for_its_children`), `t/jawnos-compositor.t`
   (the `sigprocmask(SIG_UNBLOCK, ...)` pin).
 
+### jawn-web idle: event-driven content-child exit wait (job 00000582, 2026-12-28)
+
+- The isolated content-process host loop woke every 250 ms to poll child health even with no page timers or I/O (`bin/jawn_web.rs` `health_poll`). `SpawnedContentProcess` now dups the child's stdout read end as an owned, drop-closed `exit_fd` (`content_process.rs`); on Wayland the host blocks on the window display fd plus the child exit fd through the existing `WaylandWindow::poll_extra`, so an idle standalone window sleeps until a window event, a guest timer or immediate child EOF/exit instead of the timed poll, and crash/respawn detection is immediate rather than up to 250 ms. The 250 ms health cap is unchanged for X11, a crashed/backoff child (`spawned = None`) and the no-backend fallback; bound compositor rows keep their 500 ms `content_refresh` control poll. `host_wait_timeout` is the pure timeout decision, unit-tested in `host_wait_timeout_tests` (7 cases).
+- **Verification:** `cargo test -p jawn-web --bin jawn-web host_wait_timeout` (7/7) and `cargo test -p jawn-web --lib content_process` (21/21, incl. spawn/handshake, crash-restart, EOF and cross-site navigation) on `wayland,jawnjs,x11`; the write gate maps `t/2105`, `t/2109`, `t/2215`, `t/332` for the queue.
+
 

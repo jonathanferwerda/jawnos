@@ -239,6 +239,46 @@ impl DesktopWindow {
             DesktopWindow::X11(window) => window.height(),
         }
     }
+
+    /// Whether the window backend can block on an extra fd (the content child's
+    /// exit fd) alongside the display fd. Only the Wayland `poll_extra` wait does;
+    /// X11 and the no-backend fallback use the timed health poll.
+    #[allow(unreachable_code)]
+    fn supports_child_exit_fd(&self) -> bool {
+        #[cfg(feature = "wayland")]
+        if let DesktopWindow::Wayland(_) = self {
+            return true;
+        }
+        {
+            false
+        }
+    }
+
+    /// Wait for window/input events up to `timeout`. On Wayland, `child_fd` is also
+    /// waited on (POLLIN/POLLHUP) so a content-child exit wakes the loop at once;
+    /// other backends ignore it and use the ordinary timed poll.
+    #[allow(unreachable_code)]
+    fn poll_host(
+        &mut self,
+        timeout: Option<Duration>,
+        child_fd: Option<i32>,
+    ) -> Result<usize, String> {
+        #[cfg(feature = "wayland")]
+        if let DesktopWindow::Wayland(window) = self {
+            return window
+                .poll_extra(timeout, child_fd)
+                .map(|(dispatched, _extra_ready)| dispatched);
+        }
+        #[cfg(feature = "x11")]
+        if let DesktopWindow::X11(window) = self {
+            let _ = child_fd; // X11 has no extra-fd wait; supports_child_exit_fd() is false.
+            return window.poll(timeout);
+        }
+        {
+            let _ = child_fd;
+            self.poll(timeout)
+        }
+    }
 }
 
 fn present_frame(
@@ -757,7 +797,7 @@ fn run_isolated_host(
             Ok(jawn_web::ContentHostStep::Healthy) => {}
             Err(error) => eprintln!("jawn-web: content process health: {error}"),
         }
-        let mut timeout = match deadline {
+        let timeout = match deadline {
             Some(deadline) => {
                 let now = Instant::now();
                 if now >= deadline {
@@ -767,22 +807,26 @@ fn run_isolated_host(
             }
             None => None,
         };
-        // Wake periodically to poll the child's health, and at the guest's next
-        // timer/async deadline; no frame is presented while the page is idle.
-        let health_poll = Duration::from_millis(250);
-        timeout = Some(timeout.map(|t| t.min(health_poll)).unwrap_or(health_poll));
-        if let Some(wakeup) = next_wakeup {
-            let wait = Duration::from_millis(wakeup.saturating_sub(unix_ms()).max(1));
-            timeout = Some(timeout.map(|t| t.min(wait)).unwrap_or(wait));
-        }
-        if row_bound {
-            timeout = Some(
-                timeout
-                    .map(|t| t.min(content_refresh))
-                    .unwrap_or(content_refresh),
-            );
-        }
-        window.poll(timeout)?;
+        // Event-driven child health: on Wayland a live content child provides an
+        // exit fd the window wait blocks on, so an idle host sleeps until a
+        // window event, guest timer, compositor refresh or child exit instead of
+        // waking every 250ms to poll try_wait. The fixed health poll stays as the
+        // fallback for X11, a crashed/backoff child (no fd) or no window backend.
+        let child_fd = if window.supports_child_exit_fd() {
+            host.child_exit_fd()
+        } else {
+            None
+        };
+        let exit_driven = child_fd.is_some();
+        let wait_timeout = host_wait_timeout(
+            timeout,
+            unix_ms(),
+            next_wakeup,
+            row_bound,
+            exit_driven,
+            content_refresh,
+        );
+        window.poll_host(wait_timeout, child_fd)?;
     }
     host.shutdown();
     println!(
@@ -794,6 +838,109 @@ fn run_isolated_host(
         host.restarts
     );
     Ok(())
+}
+
+/// Decide how long the isolated content-host loop waits in `window.poll*`.
+///
+/// `exit_driven` is true when a live content-child exit fd is part of the wait
+/// (Wayland `poll_extra`), so the fixed 250ms health poll is unnecessary: child
+/// exit wakes the wait directly. Guest timers, the compositor row refresh and an
+/// explicit deadline still cap the sleep. Returns `None` to block until a window
+/// event, guest timer, compositor poll or child exit.
+fn host_wait_timeout(
+    remaining: Option<Duration>,
+    now_ms: u64,
+    next_wakeup_ms: Option<u64>,
+    row_bound: bool,
+    exit_driven: bool,
+    content_refresh: Duration,
+) -> Option<Duration> {
+    let mut timeout = remaining;
+    if !exit_driven {
+        let health_poll = Duration::from_millis(250);
+        timeout = Some(timeout.map(|t| t.min(health_poll)).unwrap_or(health_poll));
+    }
+    if let Some(wakeup) = next_wakeup_ms {
+        let wait = Duration::from_millis(wakeup.saturating_sub(now_ms).max(1));
+        timeout = Some(timeout.map(|t| t.min(wait)).unwrap_or(wait));
+    }
+    if row_bound {
+        timeout = Some(timeout.map(|t| t.min(content_refresh)).unwrap_or(content_refresh));
+    }
+    timeout
+}
+
+#[cfg(test)]
+mod host_wait_timeout_tests {
+    use super::host_wait_timeout;
+    use std::time::Duration;
+
+    const NOW_MS: u64 = 1_000_000;
+    const REFRESH: Duration = Duration::from_millis(500);
+
+    #[test]
+    fn idle_running_child_with_exit_fd_blocks_without_health_poll() {
+        // Wayland, live child, no timers/deadline/compositor row: block until the
+        // window fd or child exit; the 250ms health wakeup is gone.
+        let timeout = host_wait_timeout(None, NOW_MS, None, false, true, REFRESH);
+        assert_eq!(timeout, None);
+    }
+
+    #[test]
+    fn idle_without_exit_fd_keeps_the_250ms_health_poll() {
+        // X11, no live child (crashed/backoff) or no extra-fd wait: legacy cap.
+        let timeout = host_wait_timeout(None, NOW_MS, None, false, false, REFRESH);
+        assert_eq!(timeout, Some(Duration::from_millis(250)));
+    }
+
+    #[test]
+    fn guest_timer_caps_an_otherwise_infinite_exit_driven_wait() {
+        let wake = NOW_MS + 1000;
+        let timeout = host_wait_timeout(None, NOW_MS, Some(wake), false, true, REFRESH);
+        assert_eq!(timeout, Some(Duration::from_millis(1000)));
+    }
+
+    #[test]
+    fn guest_timer_cannot_lengthen_the_health_fallback() {
+        let wake = NOW_MS + 5000;
+        let timeout = host_wait_timeout(None, NOW_MS, Some(wake), false, false, REFRESH);
+        assert_eq!(timeout, Some(Duration::from_millis(250)));
+    }
+
+    #[test]
+    fn compositor_row_refresh_caps_exit_driven_wait() {
+        // A bound compositor row keeps its 500ms control poll even with a child fd.
+        let timeout = host_wait_timeout(None, NOW_MS, None, true, true, REFRESH);
+        assert_eq!(timeout, Some(Duration::from_millis(500)));
+    }
+
+    #[test]
+    fn deadline_remaining_caps_both_modes() {
+        assert_eq!(
+            host_wait_timeout(Some(Duration::from_millis(100)), NOW_MS, None, false, true, REFRESH),
+            Some(Duration::from_millis(100))
+        );
+        // Fallback health poll is shorter than a far deadline.
+        assert_eq!(
+            host_wait_timeout(
+                Some(Duration::from_millis(5000)),
+                NOW_MS,
+                None,
+                false,
+                false,
+                REFRESH
+            ),
+            Some(Duration::from_millis(250))
+        );
+    }
+
+    #[test]
+    fn nearest_of_timer_and_refresh_wins() {
+        // Guest wakeup in 100ms beats the 500ms compositor refresh, exit-driven.
+        let wake = NOW_MS + 100;
+        let timeout = host_wait_timeout(None, NOW_MS, Some(wake), true, true, REFRESH);
+        assert_eq!(timeout, Some(Duration::from_millis(100)));
+    }
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

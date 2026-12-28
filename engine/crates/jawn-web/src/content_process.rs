@@ -233,6 +233,12 @@ impl Write for ChildStdio {
 pub struct SpawnedContentProcess {
     pub child: Child,
     pub channel: IpcChannel<ChildStdio>,
+    /// Dup of the child's stdout read end, owned so the host event loop can
+    /// block on child exit (EOF/HUP) instead of polling `try_wait` on a fixed
+    /// timer. The dup refers to the same pipe and closes on drop. Unix only;
+    /// the timed health poll is the fallback on other platforms.
+    #[cfg(unix)]
+    pub exit_fd: Option<std::os::fd::OwnedFd>,
 }
 
 impl SpawnedContentProcess {
@@ -252,9 +258,20 @@ impl SpawnedContentProcess {
                 "content process stdout is not piped",
             )
         })?;
+        // Dup the pipe read end before `stdout` moves into the IPC channel. The
+        // dup sees the same EOF/HUP when the child exits; the host waits on it
+        // alongside the window fd. A failed dup is non-fatal: `exit_fd` stays
+        // None and the loop keeps the fixed timed health poll.
+        #[cfg(unix)]
+        let exit_fd = {
+            use std::os::fd::AsFd;
+            stdout.as_fd().try_clone_to_owned().ok()
+        };
         Ok(SpawnedContentProcess {
             child,
             channel: IpcChannel::new(ChildStdio::new(stdin, stdout)),
+            #[cfg(unix)]
+            exit_fd,
         })
     }
 
@@ -1197,6 +1214,24 @@ impl WindowContentHost {
                 Ok(ContentHostStep::Restarted)
             }
         }
+    }
+
+    /// Raw fd that becomes ready (read EOF / HUP) when the live content child
+    /// exits, for event-driven host polling. `None` when no child is running or
+    /// on non-Unix backends (the timed health poll is then used).
+    #[cfg(unix)]
+    pub fn child_exit_fd(&self) -> Option<i32> {
+        use std::os::fd::AsRawFd;
+        self.spawned
+            .as_ref()
+            .and_then(|spawned| spawned.exit_fd.as_ref())
+            .map(|fd| fd.as_raw_fd())
+    }
+
+    /// No waitable child-exit fd on non-Unix; the host keeps the timed poll.
+    #[cfg(not(unix))]
+    pub fn child_exit_fd(&self) -> Option<i32> {
+        None
     }
 
     /// Ask the child to shut down and release the window's view.
