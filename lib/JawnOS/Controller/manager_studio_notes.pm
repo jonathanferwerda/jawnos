@@ -44,6 +44,111 @@ sub studio_notes_song_write {
 		{ uuid => $row->{'uuid'}, type => 'studio' });
 }
 
+# The tempo, meter, key and title the song saved (Set Measures writes tempo,
+# signature and key at bar 0 in admin.time). Used as the sheet/companion
+# defaults when the request does not override them.
+sub studio_notes_song_music {
+	my ($data, $row) = @_;
+	my $time = ref $data->{'admin'} eq 'HASH' && ref $data->{'admin'}->{'time'} eq 'HASH'
+		? $data->{'admin'}->{'time'} : {};
+	my $bpm = &subs::studio_notes_number($time->{'bpm'});
+	$bpm = 120 unless defined $bpm && $bpm >= 20 && $bpm <= 400;
+	my $sig = defined $time->{'sig'} && !ref $time->{'sig'} && length $time->{'sig'} ? $time->{'sig'} : '4/4';
+	my ($num) = $sig =~ /(\d+)/;
+	my $bpb = defined $num && $num >= 1 && $num <= 32 ? int($num) : 4;
+	my $key_text = $time->{'key'};
+	if ((!defined $key_text || !length $key_text) && ref $time->{'measures'} eq 'ARRAY') {
+		for my $m (@{ $time->{'measures'} }) {
+			next unless ref $m eq 'HASH';
+			if (defined $m->{'key'} && !ref $m->{'key'} && length $m->{'key'}) { $key_text = $m->{'key'}; last; }
+		}
+	}
+	my $key = defined $key_text && !ref $key_text && length $key_text ? &subs::studio_notes_parse_key($key_text) : undef;
+	my $title = $row && defined $row->{'app'} && length $row->{'app'} ? &subs::format_name($row->{'app'}) : 'Studio take';
+	return { bpm => $bpm, beats_per_bar => $bpb, key => $key, title => $title, time_signature => $sig };
+}
+
+# How many bars the chart's chord progression spans at the given tempo; the
+# companion's default length follows the recorded progression instead of
+# always making four bars.
+sub studio_notes_chart_bars {
+	my ($chart, $bpm, $bpb) = @_;
+	$bpm = 120 unless defined $bpm && $bpm > 0;
+	$bpb = 4 unless defined $bpb && $bpb >= 1;
+	my $bar_sec = (60 / $bpm) * $bpb;
+	my $max_end = 0;
+	if (ref $chart eq 'HASH') {
+		for my $c (@{ $chart->{'chords'} || [] }) {
+			next unless ref $c eq 'HASH';
+			my $e = ($c->{'t'} || 0) + ($c->{'d'} || 0);
+			$max_end = $e if $e > $max_end;
+		}
+		if (ref $chart->{'takes'} eq 'HASH') {
+			for my $one (values %{ $chart->{'takes'} }) {
+				next unless ref $one eq 'HASH';
+				my $e = ($one->{'start'} || 0) + ($one->{'duration'} || 0);
+				$max_end = $e if $e > $max_end;
+			}
+		}
+		if ($chart->{'duration'}) {
+			my $e = ($chart->{'start'} || 0) + $chart->{'duration'};
+			$max_end = $e if $e > $max_end;
+		}
+	}
+	return 4 unless $max_end > 0;
+	my $bars = int($max_end / $bar_sec + 0.999999);
+	$bars = 1 if $bars < 1;
+	$bars = 64 if $bars > 64;
+	return $bars;
+}
+
+# Render a chart as the sheet payload: the quantized score, the staff/guitar
+# SVG and the MusicXML. The caller chooses which form to return.
+sub studio_notes_sheet_render {
+	my ($chart, %opts) = @_;
+	require JawnOS::Domain::StudioSheet;
+	my $score = &subs::studio_sheet_score($chart, %opts);
+	my $svg = &subs::studio_sheet_svg($chart, %opts);
+	my $xml = &subs::studio_sheet_musicxml($chart, %opts);
+	return ($score, $svg, $xml);
+}
+
+sub studio_notes_sheet_respond {
+	my ($c, $chart, $opts) = @_;
+	my $format = lc($c->param('format') || 'json');
+	$format = 'json' unless $format eq 'svg' || $format eq 'musicxml' || $format eq 'json';
+	my ($score, $svg, $xml) = eval { &studio_notes_sheet_render($chart, %{ $opts || {} }) };
+	unless ($score) {
+		if ($format eq 'json') {
+			$c->render(json => { ok => 0, error => 'the sheet music could not be rendered' }, status => 500);
+		}
+		else {
+			$c->render(text => 'the sheet music could not be rendered', status => 500);
+		}
+		return;
+	}
+	if ($format eq 'svg') {
+		$c->res->headers->content_type('image/svg+xml; charset=utf-8');
+		$c->render(text => $svg);
+		return;
+	}
+	if ($format eq 'musicxml') {
+		$c->res->headers->content_type('application/vnd.recordare.musicxml+xml; charset=utf-8');
+		$c->render(text => $xml);
+		return;
+	}
+	$c->render(json => {
+		ok => 1,
+		sheet => $score,
+		svg => $svg,
+		musicxml => $xml,
+		key => $score->{'key'},
+		progression => $score->{'progression'},
+		chords => $score->{'chords'},
+		description => &subs::studio_notes_describe($chart),
+	});
+}
+
 # Resolve a take name or its take_file URL to a real file inside the recording
 # folder. Nothing outside that folder named studio-take-* can be analysed.
 sub studio_notes_resolve_file {
@@ -305,12 +410,10 @@ sub action_44051 {
 sub action_44052 {
 	my $c = shift;
 	my $uuid = $c->param('uuid');
-	my $row = defined $uuid && length $uuid ? &studio_notes_song_row($uuid) : undef;
-	my $chart;
-	if ($row) {
-		my $data = &studio_notes_song_data($row);
-		$chart = ref $data->{'admin'} eq 'HASH' ? $data->{'admin'}->{'note_chart'} : undef;
-	}
+	my $row = &studio_notes_song_row($uuid);
+	my $data = $row ? &studio_notes_song_data($row) : {};
+	my $music = $row ? &studio_notes_song_music($data, $row) : {};
+	my $chart = $row && ref $data->{'admin'} eq 'HASH' ? $data->{'admin'}->{'note_chart'} : undef;
 	my $key_text = $c->param('key');
 	my $key;
 	if (defined $key_text && !ref $key_text && length $key_text) {
@@ -333,7 +436,14 @@ sub action_44052 {
 		my $decoded = eval { decode_json($patch_raw) };
 		$patch = $decoded if ref $decoded eq 'HASH';
 	}
+	my $chart_has_key = ref $chart eq 'HASH' && ref $chart->{'key'} eq 'HASH' && defined $chart->{'key'}{'tonic'};
+	$key = $music->{'key'} if !$key && !$chart_has_key && ref $music->{'key'} eq 'HASH';
 	my %opts;
+	$opts{bpm} = $music->{'bpm'} if defined $music->{'bpm'};
+	$opts{beats_per_bar} = $music->{'beats_per_bar'} if defined $music->{'beats_per_bar'};
+	if (ref $chart eq 'HASH') {
+		$opts{bars} = &studio_notes_chart_bars($chart, $opts{bpm} || 120, $opts{beats_per_bar} || 4);
+	}
 	for my $name (qw(bars bpm beats_per_bar start)) {
 		my $value = $c->param($name);
 		$opts{$name} = $value if defined $value && !ref $value && length $value;
@@ -353,11 +463,139 @@ sub action_44052 {
 		uuid => ($row ? $row->{'uuid'} : undef),
 		chart_key => (ref $chart eq 'HASH' ? $chart->{'key'} : undef),
 		key => $companion->{'key'},
+		progression => $companion->{'progression'},
+		followed => $companion->{'followed'},
 		description => &subs::studio_notes_describe($chart),
 		companion => $companion,
 		clip => $clip,
 		synth_clips => { clips => [ $clip ] },
 	});
+}
+
+# GET /manager/studio/sheet — the staff notation, guitar chord charts and
+# MusicXML for a saved song's note chart. format=json (default) returns the
+# score plus inline SVG and MusicXML; format=svg or format=musicxml returns the
+# printable document itself. `uuid` defaults to the house's last song.
+sub action_44053 {
+	my $c = shift;
+	my $row = &studio_notes_song_row($c->param('uuid'));
+	unless ($row) {
+		$c->render(json => { ok => 0, error => 'there is no saved song to read a sheet from' }, status => 404);
+		return;
+	}
+	my $data = &studio_notes_song_data($row);
+	my $chart = ref $data->{'admin'} eq 'HASH' ? $data->{'admin'}->{'note_chart'} : undef;
+	unless (ref $chart eq 'HASH') {
+		$c->render(json => { ok => 0, error => 'this song has no note chart yet' }, status => 404);
+		return;
+	}
+	my $music = &studio_notes_song_music($data, $row);
+	my %opts = (
+		title => $music->{'title'}, bpm => $music->{'bpm'},
+		beats_per_bar => $music->{'beats_per_bar'},
+	);
+	for my $name (qw(title bpm beats_per_bar max_bars origin)) {
+		my $value = $c->param($name);
+		$opts{$name} = $value if defined $value && !ref $value && length $value;
+	}
+	my $key_text = $c->param('key');
+	if (defined $key_text && !ref $key_text && length $key_text) {
+		my $key = &subs::studio_notes_parse_key($key_text);
+		unless ($key) {
+			$c->render(json => { ok => 0, error => 'key must name a note and major or minor, for example A minor' }, status => 400);
+			return;
+		}
+		$opts{key} = $key;
+	}
+	elsif ($music->{'key'} && !(ref $chart->{'key'} eq 'HASH' && defined $chart->{'key'}{'tonic'})) {
+		$opts{key} = $music->{'key'};
+	}
+	&studio_notes_sheet_respond($c, $chart, \%opts);
+}
+
+# POST /manager/studio/sheet — render a chart the page has not saved yet (its
+# chart_json) or the saved song's chart, returning the SVG/MusicXML payload for
+# the Sheet dialog and its download buttons.
+sub action_44054 {
+	my $c = shift;
+	my $raw = $c->param('chart_json');
+	$raw = $c->param('chart') unless defined $raw && length $raw;
+	my $row = &studio_notes_song_row($c->param('uuid'));
+	my $data = $row ? &studio_notes_song_data($row) : {};
+	my ($chart, $error);
+	if (defined $raw && !ref $raw && length $raw) {
+		if (length($raw) > 4_000_000) {
+			$c->render(json => { ok => 0, error => 'the note chart is too large' }, status => 400);
+			return;
+		}
+		my $decoded = eval { decode_json($raw) };
+		unless (ref $decoded eq 'HASH') {
+			$c->render(json => { ok => 0, error => 'the note chart must be a JSON object' }, status => 400);
+			return;
+		}
+		if (ref $decoded->{'takes'} eq 'HASH') {
+			my $summary;
+			my $seen = 0;
+			for my $tk (sort keys %{ $decoded->{'takes'} }) {
+				last if ++$seen > 64;
+				my $one = $decoded->{'takes'}->{$tk};
+				next unless ref $one eq 'HASH';
+				my ($ce, $clean) = &subs::studio_notes_chart_clean($one);
+				next if $ce || !$clean;
+				my ($next) = &subs::studio_notes_chart_merge($summary, $clean, {
+					take_key => $tk, channel => $one->{'channel'}, take => $one->{'take'},
+					start => $one->{'start'}, uuid => $one->{'uuid'}, source => $one->{'source'},
+				});
+				$summary = $next if $next;
+			}
+			if ($summary) { $chart = $summary; }
+			else {
+				$c->render(json => { ok => 0, error => 'the note chart has no readable takes' }, status => 400);
+				return;
+			}
+		}
+		else {
+			($error, $chart) = &subs::studio_notes_chart_clean($decoded);
+		}
+	}
+	elsif ($row && ref $data->{'admin'} eq 'HASH' && ref $data->{'admin'}->{'note_chart'} eq 'HASH') {
+		$chart = $data->{'admin'}->{'note_chart'};
+	}
+	else {
+		$c->render(json => { ok => 0, error => 'give chart_json or name a saved song with a note chart' }, status => 400);
+		return;
+	}
+	unless ($chart) {
+		$c->render(json => { ok => 0, error => ($error || 'the note chart could not be read') }, status => 400);
+		return;
+	}
+	my $music = $row ? &studio_notes_song_music($data, $row) : { bpm => 120, beats_per_bar => 4, title => 'Studio take' };
+	my %opts = (
+		title => $music->{'title'}, bpm => $music->{'bpm'},
+		beats_per_bar => $music->{'beats_per_bar'},
+	);
+	for my $name (qw(title bpm beats_per_bar max_bars origin)) {
+		my $value = $c->param($name);
+		$opts{$name} = $value if defined $value && !ref $value && length $value;
+	}
+	my $sig = $c->param('sig');
+	if (defined $sig && !ref $sig && $sig =~ /(\d+)\s*\/\s*\d+/) {
+		my $num = int($1);
+		$opts{beats_per_bar} = $num if $num >= 1 && $num <= 32;
+	}
+	my $key_text = $c->param('key');
+	if (defined $key_text && !ref $key_text && length $key_text) {
+		my $key = &subs::studio_notes_parse_key($key_text);
+		unless ($key) {
+			$c->render(json => { ok => 0, error => 'key must name a note and major or minor, for example A minor' }, status => 400);
+			return;
+		}
+		$opts{key} = $key;
+	}
+	elsif ($music->{'key'} && !(ref $chart->{'key'} eq 'HASH' && defined $chart->{'key'}{'tonic'})) {
+		$opts{key} = $music->{'key'};
+	}
+	&studio_notes_sheet_respond($c, $chart, \%opts);
 }
 
 1;

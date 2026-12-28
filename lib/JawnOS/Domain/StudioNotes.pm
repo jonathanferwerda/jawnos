@@ -400,6 +400,7 @@ sub studio_notes_analyze_reader {
 				d => studio_notes_round($cur->{d}, 3),
 				notes => [ @{ $cur->{notes} } ],
 				names => [ map { studio_notes_note_name($_) } @{ $cur->{notes} } ],
+				bass => $cur->{bass},
 				conf => studio_notes_round($cur->{conf}, 2),
 			};
 		}
@@ -457,7 +458,7 @@ sub studio_notes_analyze_reader {
 			$fund[$ni->{midi}] = $h1;
 			$top_score = $score if $score > $top_score;
 		}
-		my $thr = $top_score * 0.35;
+		my $thr = $top_score * 0.30;
 		my %best_pc;
 		for my $ni (@note_info) {
 			my $m = $ni->{midi};
@@ -467,13 +468,14 @@ sub studio_notes_analyze_reader {
 			if (!$best_pc{$pc} || $scores[$m] > $scores[$best_pc{$pc}]) { $best_pc{$pc} = $m; }
 		}
 		my @top = sort { ($scores[$b] || 0) <=> ($scores[$a] || 0) } values %best_pc;
-		splice @top, 4 if @top > 4;
+		splice @top, 6 if @top > 6;
 		if (!@top) {
 			$close->();
 			next;
 		}
 		for my $m (@top) { $chroma[$m % 12] += ($scores[$m] || 0); }
 		my @notes = sort { $a <=> $b } @top;
+		my $bass = $notes[0];
 		my $phone = $top[0];
 		my $pc_top = $phone % 12;
 		my $dur = $hop / $rate;
@@ -489,11 +491,12 @@ sub studio_notes_analyze_reader {
 		if ($merge) {
 			$cur->{d} += $dur;
 			$cur->{conf} = $conf if $conf > $cur->{conf};
+			$cur->{bass} = $bass if $bass < ($cur->{bass} // 999);
 			if (scalar(@notes) >= scalar(@{ $cur->{notes} })) { $cur->{notes} = \@notes; }
 		}
 		else {
 			$close->();
-			$cur = { t => $frame_t, d => $dur, notes => \@notes, conf => $conf, pc => $pc_top };
+			$cur = { t => $frame_t, d => $dur, notes => \@notes, bass => $bass, conf => $conf, pc => $pc_top };
 		}
 	}
 	$close->();
@@ -506,7 +509,7 @@ sub studio_notes_analyze_reader {
 	if (@segments > $STUDIO_NOTES_MAX_SEGMENTS) {
 		@segments = @segments[0 .. $STUDIO_NOTES_MAX_SEGMENTS - 1];
 	}
-	return {
+	my $chart = {
 		version => 1,
 		duration => studio_notes_round($total_dur, 3),
 		rate => $rate,
@@ -516,6 +519,8 @@ sub studio_notes_analyze_reader {
 		key => $key,
 		notes_heard => studio_notes_heard(\@segments),
 	};
+	studio_notes_chords($chart);
+	return $chart;
 }
 
 # The most frequent notes across a chart's segments, for a compact AI summary.
@@ -533,6 +538,282 @@ sub studio_notes_heard {
 	my @list = sort { $b->[1] <=> $a->[1] } map { [ $_, $count{$_} ] } keys %count;
 	splice @list, 8 if @list > 8;
 	return [ map { { midi => int($_->[0]), name => studio_notes_note_name($_->[0]), weight => studio_notes_round($_->[1], 2) } } @list ];
+}
+
+# ---- chord recognition -----------------------------------------------------#
+#
+# A broad template library, simple qualities first. A recording is matched
+# against every root and quality: the score rewards observed pitch classes that
+# belong to the chord, penalises missing chord tones, and lets the bass note
+# decide inversions and lookalikes (C6 vs Am7). Extended and altered qualities
+# win when their extra tones are actually present, so Cmaj7 does not collapse
+# to C and C9 keeps its D and Bb.
+
+my @STUDIO_NOTES_CHORDS = (
+	[ '', [ 0, 4, 7 ] ],
+	[ 'm', [ 0, 3, 7 ] ],
+	[ '5', [ 0, 7 ] ],
+	[ 'sus2', [ 0, 2, 7 ] ],
+	[ 'sus4', [ 0, 5, 7 ] ],
+	[ 'dim', [ 0, 3, 6 ] ],
+	[ 'aug', [ 0, 4, 8 ] ],
+	[ '6', [ 0, 4, 7, 9 ] ],
+	[ 'm6', [ 0, 3, 7, 9 ] ],
+	[ '7', [ 0, 4, 7, 10 ] ],
+	[ 'maj7', [ 0, 4, 7, 11 ] ],
+	[ 'm7', [ 0, 3, 7, 10 ] ],
+	[ 'm7b5', [ 0, 3, 6, 10 ] ],
+	[ 'dim7', [ 0, 3, 6, 9 ] ],
+	[ 'mMaj7', [ 0, 3, 7, 11 ] ],
+	[ '7sus4', [ 0, 5, 7, 10 ] ],
+	[ 'add9', [ 0, 2, 4, 7 ] ],
+	[ 'madd9', [ 0, 2, 3, 7 ] ],
+	[ '6/9', [ 0, 2, 4, 7, 9 ] ],
+	[ 'm6/9', [ 0, 2, 3, 7, 9 ] ],
+	[ '9', [ 0, 2, 4, 7, 10 ] ],
+	[ 'maj9', [ 0, 2, 4, 7, 11 ] ],
+	[ 'm9', [ 0, 2, 3, 7, 10 ] ],
+	[ '7b5', [ 0, 4, 6, 10 ] ],
+	[ '7#5', [ 0, 4, 8, 10 ] ],
+	[ '7b9', [ 0, 1, 4, 7, 10 ] ],
+	[ '7#9', [ 0, 3, 4, 7, 10 ] ],
+	[ '9sus4', [ 0, 2, 5, 7, 10 ] ],
+	[ '7sus2', [ 0, 2, 7, 10 ] ],
+	[ 'm7#5', [ 0, 3, 8, 10 ] ],
+	[ '11', [ 0, 2, 4, 5, 7, 10 ] ],
+	[ 'm11', [ 0, 2, 3, 5, 7, 10 ] ],
+	[ 'maj7#11', [ 0, 4, 6, 7, 11 ] ],
+	[ '13', [ 0, 2, 4, 7, 9, 10 ] ],
+	[ 'maj13', [ 0, 2, 4, 7, 9, 11 ] ],
+	[ 'm13', [ 0, 2, 3, 7, 9, 10 ] ],
+	[ 'add11', [ 0, 4, 5, 7 ] ],
+	[ 'maj7#5', [ 0, 4, 8, 11 ] ],
+);
+
+my @STUDIO_NOTES_FLAT_NAMES = ( 'C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B' );
+my @STUDIO_NOTES_CHORD_NAMES = ( 'C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B' );
+
+sub studio_notes_chord_templates {
+	return [ map { { suffix => $_->[0], intervals => [ @{ $_->[1] } ] } } @STUDIO_NOTES_CHORDS ];
+}
+
+sub studio_notes_chord_template {
+	my ($suffix) = @_;
+	return undef unless defined $suffix;
+	for my $t (@STUDIO_NOTES_CHORDS) {
+		return [ @{ $t->[1] } ] if lc($suffix) eq lc($t->[0]);
+	}
+	return undef;
+}
+
+# Flat keys spell their black notes with flats (Bb, Eb, Ab...), sharp keys with
+# sharps; chord symbols and the staff's note names both follow the key.
+sub studio_notes_prefer_flats {
+	my ($key) = @_;
+	return 0 unless ref $key eq 'HASH';
+	my $tonic = defined $key->{tonic} && $key->{tonic} =~ /\A\d+\z/ ? int($key->{tonic}) : 0;
+	my $mode = (defined $key->{mode} && lc($key->{mode}) eq 'minor') ? 'minor' : 'major';
+	my %flat_major = map { $_ => 1 } ( 5, 10, 3, 8, 1, 6 );
+	my %flat_minor = map { $_ => 1 } ( 2, 7, 0, 5, 10, 3, 8 );
+	return $mode eq 'minor' ? ($flat_minor{$tonic} ? 1 : 0) : ($flat_major{$tonic} ? 1 : 0);
+}
+
+sub studio_notes_pc_name {
+	my ($pc, $flat) = @_;
+	return '' unless defined $pc && !ref $pc && $pc =~ /\A\d+\z/;
+	$pc = int($pc) % 12;
+	return $flat ? $STUDIO_NOTES_FLAT_NAMES[$pc] : $STUDIO_NOTES_NAMES[$pc];
+}
+
+# Chord symbols use the common spelling (Bb, Eb, Ab; C#, F#) regardless of the
+# key's staff spelling, so a slash bass reads F7/Eb rather than F7/D#.
+sub studio_notes_chord_pc_name {
+	my ($pc) = @_;
+	return '' unless defined $pc && !ref $pc && $pc =~ /\A\d+\z/;
+	return $STUDIO_NOTES_CHORD_NAMES[int($pc) % 12];
+}
+
+# Detect the chord in one segment (notes array) or a chroma histogram.
+# `$source` may be a segment hash ({notes, bass, chroma}) or an array of MIDI
+# notes. `$opts` may give bass (MIDI), key ({tonic,mode}) and prefer_flats.
+# Returns undef when fewer than two pitch classes were heard.
+sub studio_notes_chord_detect {
+	my ($source, $opts) = @_;
+	$opts ||= {};
+	my @notes;
+	my @chroma;
+	my $bass_midi = $opts->{bass};
+	if (ref $source eq 'ARRAY') {
+		@notes = @$source;
+	}
+	elsif (ref $source eq 'HASH') {
+		@notes = @{ $source->{notes} || [] };
+		@chroma = @{ $source->{chroma} || [] };
+		$bass_midi = $source->{bass} if defined $source->{bass};
+	}
+	else { return undef; }
+	my @weights = (0) x 12;
+	if (!@notes && @chroma >= 12) {
+		for my $i (0 .. 11) {
+			my $v = studio_notes_number($chroma[$i]);
+			$weights[$i] = (defined $v && $v > 0) ? $v : 0;
+		}
+	}
+	else {
+		for my $n (@notes) {
+			next unless defined $n && !ref $n && $n =~ /\A\s*-?\d+\s*\z/;
+			$weights[int($n) % 12] += 1;
+		}
+	}
+	my $total = 0;
+	$total += $_ for @weights;
+	return undef unless $total > 0;
+	my $seen = 0;
+	for my $w (@weights) { $seen++ if $w > $total * 0.015; }
+	return undef if $seen < 2;
+	my $bass_pc = defined $bass_midi && $bass_midi =~ /\A\s*\d+\s*\z/ ? int($bass_midi) % 12 : undef;
+	my ($best_root, $best_suffix, $best_intervals, $best_score, $best_cov);
+	for my $tpl (@STUDIO_NOTES_CHORDS) {
+		my ($suffix, $ivs) = @$tpl;
+		for my $root (0 .. 11) {
+			my %in;
+			my ($n, $present, $inside) = (0, 0, 0);
+			for my $iv (@$ivs) {
+				my $pc = ($root + $iv) % 12;
+				next if $in{$pc}++;
+				$n++;
+				my $w = $weights[$pc];
+				$inside += $w;
+				$present++ if $w > $total * 0.015;
+			}
+			my $cov = $inside / $total;
+			my $presence = $n ? $present / $n : 0;
+			my $score = 0.70 * $cov + 0.30 * $presence;
+			$score += 0.04 * ($weights[$root] / $total);
+			if (defined $bass_pc) {
+				$score += 0.12 if $bass_pc == $root;
+				$score += 0.03 if $in{$bass_pc};
+			}
+			$score -= 0.18 unless $weights[$root] > $total * 0.015;
+			$score -= 0.0005 * scalar(@$ivs);
+			if (!defined $best_score || $score > $best_score + 1e-9) {
+				($best_root, $best_suffix, $best_intervals, $best_score, $best_cov) = ($root, $suffix, $ivs, $score, $cov);
+			}
+		}
+	}
+	return undef unless defined $best_root;
+	my $flat = defined $opts->{prefer_flats} ? $opts->{prefer_flats} : studio_notes_prefer_flats($opts->{key});
+	my $base = studio_notes_chord_pc_name($best_root) . $best_suffix;
+	my $symbol = $base;
+	if (defined $bass_pc && $bass_pc != $best_root) {
+		$symbol .= '/' . studio_notes_chord_pc_name($bass_pc);
+	}
+	my $conf = $best_score;
+	$conf = 0 if $conf < 0;
+	$conf = 1 if $conf > 1;
+	return {
+		root => $best_root,
+		quality => $best_suffix,
+		suffix => $best_suffix,
+		symbol => $symbol,
+		bass => $bass_pc,
+		bass_name => defined $bass_pc ? studio_notes_chord_pc_name($bass_pc) : undef,
+		intervals => [ @$best_intervals ],
+		confidence => studio_notes_round($conf, 2),
+		score => studio_notes_round($best_score, 3),
+		coverage => studio_notes_round($best_cov, 3),
+	};
+}
+
+# Annotate every segment with its chord and build the run-length chord list
+# (`chords`) plus `progression` (the symbols in order). A run merges adjacent
+# segments of the same chord so a held chord is one entry, not one per frame.
+sub studio_notes_chords {
+	my ($chart) = @_;
+	return $chart unless ref $chart eq 'HASH';
+	my $key = $chart->{key};
+	my @chords;
+	my $cur;
+	for my $seg (@{ $chart->{segments} || [] }) {
+		next unless ref $seg eq 'HASH';
+		my $chord = studio_notes_chord_detect($seg, { key => $key, bass => $seg->{bass} });
+		if ($chord) { $seg->{chord} = $chord; }
+		else { delete $seg->{chord}; }
+		next unless $chord;
+		my $t = studio_notes_number($seg->{t}) || 0;
+		my $d = studio_notes_number($seg->{d}) || 0;
+		my $same = $cur
+			&& $cur->{root} == $chord->{root}
+			&& $cur->{quality} eq $chord->{quality}
+			&& ((defined $cur->{bass} ? $cur->{bass} : -1) == (defined $chord->{bass} ? $chord->{bass} : -1))
+			&& $t <= $cur->{t} + $cur->{d} + 0.12;
+		if ($same) {
+			my $end = $t + $d;
+			$cur->{d} = studio_notes_round($end - $cur->{t}, 3) if $end > $cur->{t} + $cur->{d};
+			$cur->{confidence} = $chord->{confidence} if $chord->{confidence} > $cur->{confidence};
+		}
+		else {
+			$cur = {
+				t => studio_notes_round($t, 3), d => studio_notes_round($d, 3),
+				symbol => $chord->{symbol}, root => $chord->{root}, quality => $chord->{quality},
+				bass => $chord->{bass}, bass_name => $chord->{bass_name},
+				intervals => [ @{ $chord->{intervals} } ], confidence => $chord->{confidence},
+			};
+			push @chords, $cur;
+		}
+	}
+	$chart->{chords} = \@chords;
+	$chart->{progression} = [ map { $_->{symbol} } @chords ];
+	return $chart;
+}
+
+# The chord list for any chart shape (a take's own segments or a song summary's
+# takes), offset by each take's start on the song timeline.
+sub studio_notes_all_chords {
+	my ($chart) = @_;
+	return [] unless ref $chart eq 'HASH';
+	if (ref $chart->{chords} eq 'ARRAY' && @{ $chart->{chords} }) {
+		my $offset = studio_notes_number($chart->{start}) || 0;
+		return [ map { { %{ $_ }, t => studio_notes_round((studio_notes_number($_->{t}) || 0) + $offset, 3) } } @{ $chart->{chords} } ];
+	}
+	my @out;
+	if (ref $chart->{takes} eq 'HASH') {
+		for my $take_key (sort { ($chart->{takes}{$a}{start} || 0) <=> ($chart->{takes}{$b}{start} || 0) } keys %{ $chart->{takes} }) {
+			my $one = $chart->{takes}{$take_key};
+			next unless ref $one eq 'HASH';
+			my $offset = studio_notes_number($one->{start}) || 0;
+			my $list = ref $one->{chords} eq 'ARRAY' ? $one->{chords} : [];
+			if (!@$list && ref $one->{segments} eq 'ARRAY' && @{ $one->{segments} }) {
+				my $tmp = { segments => $one->{segments}, key => $chart->{key} };
+				studio_notes_chords($tmp);
+				$list = $tmp->{chords} || [];
+			}
+			for my $c (@$list) {
+				next unless ref $c eq 'HASH';
+				push @out, { %$c, t => studio_notes_round((studio_notes_number($c->{t}) || 0) + $offset, 3) };
+			}
+		}
+	}
+	elsif (ref $chart->{segments} eq 'ARRAY') {
+		my $tmp = { segments => $chart->{segments}, key => $chart->{key}, start => $chart->{start} };
+		studio_notes_chords($tmp);
+		@out = @{ $tmp->{chords} || [] };
+	}
+	@out = sort { $a->{t} <=> $b->{t} } @out;
+	my @merged;
+	for my $c (@out) {
+		my $last = @merged ? $merged[-1] : undef;
+		if ($last && $last->{root} == $c->{root} && $last->{quality} eq $c->{quality}
+			&& ((defined $last->{bass} ? $last->{bass} : -1) == (defined $c->{bass} ? $c->{bass} : -1))
+			&& $c->{t} <= $last->{t} + $last->{d} + 0.12) {
+			my $end = $c->{t} + ($c->{d} || 0);
+			$last->{d} = studio_notes_round($end - $last->{t}, 3) if $end > $last->{t} + $last->{d};
+		}
+		else {
+			push @merged, { %$c };
+		}
+	}
+	return \@merged;
 }
 
 # A WAV file or buffer as a chart, with a duration cap.
@@ -631,23 +912,24 @@ sub studio_notes_chart_clean {
 			next unless defined $n && !ref $n && $n =~ /\A\s*\d+\s*\z/;
 			next if $n < 0 || $n > 127;
 			push @clean_notes, int($n);
-			last if @clean_notes >= 6;
+			last if @clean_notes >= 8;
 		}
 		next unless @clean_notes;
 		@clean_notes = sort { $a <=> $b } @clean_notes;
 		my $conf = studio_notes_number($seg->{conf});
 		$conf = 0 unless defined $conf && $conf >= 0;
 		$conf = 1 if $conf > 1;
-		push @clean_seg, {
+		my %clean_seg = (
 			t => studio_notes_round($t, 3),
 			d => studio_notes_round($d, 3),
 			notes => \@clean_notes,
 			names => [ map { studio_notes_note_name($_) } @clean_notes ],
 			conf => studio_notes_round($conf, 2),
-		};
+		);
+		my $bass = $seg->{bass};
+		$clean_seg{bass} = int($bass) if defined $bass && !ref $bass && $bass =~ /\A\s*\d+\s*\z/ && $bass <= 127;
+		push @clean_seg, \%clean_seg;
 	}
-	$out{segments} = \@clean_seg;
-	$out{notes_heard} = studio_notes_heard(\@clean_seg);
 	my $chroma = ref $chart->{chroma} eq 'ARRAY' ? $chart->{chroma} : [];
 	my @clean_chroma;
 	for my $i (0 .. 11) {
@@ -656,9 +938,17 @@ sub studio_notes_chart_clean {
 		$v = 1 if $v > 1;
 		push @clean_chroma, studio_notes_round($v, 4);
 	}
-	$out{chroma} = \@clean_chroma;
 	my $key = studio_notes_clean_key($chart->{key});
+	$out{chroma} = \@clean_chroma;
 	$out{key} = $key if $key;
+	# The chords are recomputed from the cleaned notes and bass, so a client
+	# cannot post a chord that the notes do not support.
+	my $tmp = { segments => \@clean_seg, chroma => \@clean_chroma, key => $key };
+	studio_notes_chords($tmp);
+	$out{segments} = $tmp->{segments};
+	$out{chords} = $tmp->{chords};
+	$out{progression} = $tmp->{progression};
+	$out{notes_heard} = studio_notes_heard($tmp->{segments});
 	return (undef, \%out);
 }
 
@@ -729,6 +1019,19 @@ sub studio_notes_chart_merge {
 	$summary->{takes} = $takes;
 	$summary->{chroma} = \@norm;
 	$summary->{key} = studio_notes_key(\@norm);
+	my $all_chords = studio_notes_all_chords({ takes => $takes });
+	$summary->{chords} = $all_chords;
+	$summary->{progression} = [ map { $_->{symbol} } @$all_chords ];
+	my (@uniq, %seen_chord);
+	for my $c (@$all_chords) {
+		next if $seen_chord{ $c->{symbol} }++;
+		push @uniq, {
+			symbol => $c->{symbol}, root => $c->{root}, quality => $c->{quality},
+			bass => $c->{bass}, bass_name => $c->{bass_name},
+			intervals => (ref $c->{intervals} eq 'ARRAY' ? [ @{ $c->{intervals} } ] : undef),
+		};
+	}
+	$summary->{chord_chart} = \@uniq;
 	$summary->{segments_count} = 0;
 	$summary->{segments_count} += scalar(@{ $takes->{$_}{segments} || [] }) for keys %$takes;
 	$summary->{updated} = $meta->{updated} if defined $meta->{updated};
@@ -747,6 +1050,11 @@ sub studio_notes_describe {
 	my $line = 'Key of ' . $key->{label} . ' (confidence ' . ($key->{confidence} // 0) . ')';
 	$line .= ', relative ' . $rel if length $rel;
 	$line .= '; notes heard: ' . $names if length $names;
+	my $prog = ref $chart->{progression} eq 'ARRAY' ? $chart->{progression} : [];
+	if (@$prog) {
+		my @short = @$prog[0 .. ($#$prog > 11 ? 11 : $#$prog)];
+		$line .= '; chords: ' . join(' | ', @short);
+	}
 	$line .= '; ' . ($chart->{segments_count} || scalar(@{ $chart->{segments} || [] })) . ' chart segments';
 	return $line;
 }
@@ -782,8 +1090,12 @@ sub studio_notes_default_patch {
 	};
 }
 
-# Write a bass line and chord pad that complements a chart's key. Returns a
-# synth-clip-shaped hash: notes {n,t,d,v} in beats, patch, start, beats, bpm.
+# Write a bass line and chord pad that complements a chart's key. When the
+# chart carries detected chords, the accompaniment follows that progression
+# (root, quality, extensions and slash bass) bar by bar; with no detected
+# chords it falls back to a diatonic I-V-vi-IV (major) or i-VI-III-VII (minor)
+# progression. Returns a synth-clip-shaped hash: notes {n,t,d,v} in beats,
+# patch, start, beats, bpm, plus the chord each bar/piece plays.
 sub studio_notes_companion {
 	my ($chart, %opts) = @_;
 	my $key;
@@ -808,49 +1120,145 @@ sub studio_notes_companion {
 	my $start = studio_notes_number($opts{start});
 	$start = 0 unless defined $start && $start >= 0;
 	my $patch = ref $opts{patch} eq 'HASH' ? $opts{patch} : studio_notes_default_patch();
-	# A progression that sits well under a single melody: I V vi IV (major),
-	# i VI III VII (minor), one chord per bar.
-	my @prog = $mode eq 'minor' ? (0, 5, 2, 6) : (0, 4, 5, 3);
-	my (@notes, @chords);
-	my $fmt_t = sub { studio_notes_round($_[0], 4) };
-	for my $bar (0 .. $bars - 1) {
-		my $deg = $prog[$bar % scalar(@prog)];
+	my $flat = studio_notes_prefer_flats($key);
+	my $detected = studio_notes_all_chords($chart);
+	my $beat_sec = 60 / $bpm;
+	my @fallback_prog = $mode eq 'minor' ? (0, 5, 2, 6) : (0, 4, 5, 3);
+
+	my $fallback_chord = sub {
+		my ($bar) = @_;
+		my $deg = $fallback_prog[$bar % scalar(@fallback_prog)];
 		my $rt = $scale->[$deg % 7];
 		my $third = $scale->[($deg + 2) % 7];
 		my $fifth = $scale->[($deg + 4) % 7];
 		my $root_pc = ($tonic + $rt) % 12;
-		my $third_pc = ($tonic + $third) % 12;
-		my $fifth_pc = ($tonic + $fifth) % 12;
-		my $bar_t = $bar * $bpb;
-		my $base = 48 + $root_pc;                    # C3..B3 pad root
-		my $third_i = ($third_pc - $root_pc + 12) % 12;
-		my $fifth_i = ($fifth_pc - $root_pc + 12) % 12;
-		for my $pitch ([ $base, 0.40 ], [ $base + $third_i, 0.38 ], [ $base + $fifth_i, 0.38 ]) {
-			push @notes, { n => $pitch->[0], t => $fmt_t->($bar_t), d => $bpb, v => $pitch->[1] };
-		}
-		my $bass = 36 + $root_pc;                    # C2..B2 bass root
-		my $bass_fifth = $bass + $fifth_i;
-		my $half = int($bpb / 2);
-		push @notes, { n => $bass, t => $fmt_t->($bar_t), d => ($bpb >= 2 ? 0.9 : $bpb), v => 0.85 };
-		if ($bpb >= 2) {
-			push @notes, { n => $bass, t => $fmt_t->($bar_t + $half), d => 0.85, v => 0.75 };
-		}
-		if ($bpb >= 4) {
-			push @notes, { n => $bass_fifth, t => $fmt_t->($bar_t + $bpb - 1), d => 0.8, v => 0.70 };
-		}
-		push @chords, {
-			bar => $bar + 1, degree => $deg + 1,
-			root => $root_pc, name => $STUDIO_NOTES_NAMES[$root_pc],
-			midi => [ $base, $base + $third_i, $base + $fifth_i ],
+		my $iv3 = (($tonic + $third) - $root_pc + 12) % 12;
+		my $iv5 = (($tonic + $fifth) - $root_pc + 12) % 12;
+		my $suffix = $iv3 == 4 ? '' : ($iv3 == 3 ? 'm' : 'dim');
+		return {
+			source => 'key', degree => $deg + 1, root => $root_pc, quality => $suffix,
+			bass => $root_pc, symbol => studio_notes_pc_name($root_pc, $flat) . $suffix,
+			intervals => [ 0, $iv3, $iv5 ],
 		};
+	};
+	my $chord_at = sub {
+		my ($time, $bar) = @_;
+		if (@$detected) {
+			my $pick;
+			for my $c (@$detected) {
+				my $ct = studio_notes_number($c->{t}) || 0;
+				my $cd = studio_notes_number($c->{d}) || 0.25;
+				if ($time >= $ct - 0.04 && $time < $ct + $cd) { $pick = $c; last; }
+			}
+			if (!$pick) {
+				for my $c (@$detected) {
+					my $ct = studio_notes_number($c->{t}) || 0;
+					if ($ct <= $time) { $pick = $c; }
+					else { last; }
+				}
+			}
+			$pick ||= $detected->[0];
+			if ($pick && defined $pick->{root} && $pick->{root} =~ /\A\d+\z/) {
+				my $ivs = ref $pick->{intervals} eq 'ARRAY' ? $pick->{intervals} : studio_notes_chord_template($pick->{quality});
+				$ivs ||= [ 0, 4, 7 ];
+				return {
+					source => 'detected', root => int($pick->{root}) % 12,
+					quality => ($pick->{quality} // ''),
+					symbol => ($pick->{symbol} || studio_notes_pc_name($pick->{root}, $flat)),
+					bass => (defined $pick->{bass} && $pick->{bass} =~ /\A\d+\z/ ? int($pick->{bass}) % 12 : int($pick->{root}) % 12),
+					intervals => [ @$ivs ], confidence => $pick->{confidence},
+				};
+			}
+		}
+		return $fallback_chord->($bar);
+	};
+
+	my (@notes, @chords);
+	my $fmt_t = sub { studio_notes_round($_[0], 4) };
+	for my $bar (0 .. $bars - 1) {
+		my $bar_t = $bar * $bpb;
+		my $bar_sec = $start + $bar_t * $beat_sec;
+		my @pieces;
+		my $step = 0.5;
+		for (my $pos = 0; $pos < $bpb - 1e-9; $pos += $step) {
+			my $ch = $chord_at->($bar_sec + $pos * $beat_sec, $bar);
+			my $last = @pieces ? $pieces[-1] : undef;
+			if ($last && $last->{chord}{root} == $ch->{root}
+				&& $last->{chord}{quality} eq $ch->{quality}
+				&& $last->{chord}{bass} == $ch->{bass}) {
+				$last->{beats} += $step;
+			}
+			else {
+				push @pieces, { start => $pos, beats => $step, chord => $ch };
+			}
+		}
+		for my $piece (@pieces) {
+			my $ch = $piece->{chord};
+			my $root_pc = $ch->{root};
+			my $bass_pc = defined $ch->{bass} ? $ch->{bass} : $root_pc;
+			my $ivs = ref $ch->{intervals} eq 'ARRAY' ? $ch->{intervals} : [ 0, 4, 7 ];
+			my @uniq_iv;
+			my %seen_iv;
+			for my $iv (@$ivs) {
+				my $pc = int($iv) % 12;
+				next if $seen_iv{$pc}++;
+				push @uniq_iv, $pc;
+				last if @uniq_iv >= 6;
+			}
+			@uniq_iv = (0, 4, 7) unless @uniq_iv;
+			my $base = 48 + $root_pc;
+			my @pad_midi;
+			for my $iv (@uniq_iv) {
+				my $midi = $base + $iv;
+				$midi -= 12 if $midi > 72;
+				push @pad_midi, $midi;
+				push @notes, {
+					n => $midi, t => $fmt_t->($bar_t + $piece->{start}),
+					d => $fmt_t->($piece->{beats}), v => ($iv == 0 ? 0.40 : 0.34),
+				};
+			}
+			my $bass = 36 + $bass_pc;
+			my $fifth_iv = 7;
+			for my $iv (@uniq_iv) {
+				next if $iv == 0;
+				if (abs($iv - 7) < abs($fifth_iv - 7)) { $fifth_iv = $iv; }
+			}
+			my $bass_fifth = $bass + $fifth_iv;
+			my $len = $piece->{beats};
+			my $at = $bar_t + $piece->{start};
+			push @notes, {
+				n => $bass, t => $fmt_t->($at),
+				d => $fmt_t->($len >= 2 ? 0.9 : $len), v => 0.85,
+			};
+			if ($len >= 2) {
+				push @notes, { n => $bass, t => $fmt_t->($at + $len / 2), d => 0.85, v => 0.75 };
+			}
+			if ($len >= 4) {
+				push @notes, { n => $bass_fifth, t => $fmt_t->($at + $len - 1), d => 0.8, v => 0.70 };
+			}
+			push @chords, {
+				bar => $bar + 1, beat => studio_notes_round($piece->{start}, 2),
+				symbol => $ch->{symbol}, root => $root_pc, quality => $ch->{quality},
+				bass => $bass_pc, name => studio_notes_pc_name($root_pc, $flat),
+				midi => [ sort { $a <=> $b } @pad_midi ], source => $ch->{source},
+			};
+		}
 	}
 	@notes = sort { $a->{t} <=> $b->{t} || $a->{n} <=> $b->{n} } @notes;
+	my @progression;
+	my $last_symbol = '';
+	for my $c (@chords) {
+		next if $c->{symbol} eq $last_symbol;
+		push @progression, $c->{symbol};
+		$last_symbol = $c->{symbol};
+	}
 	return {
 		ok => 1,
 		key => {
-			tonic => $tonic, mode => $mode,
-			name => $STUDIO_NOTES_NAMES[$tonic],
-			label => $STUDIO_NOTES_NAMES[$tonic] . ' ' . $mode,
+			name => studio_notes_pc_name($tonic, $flat),
+			label => studio_notes_pc_name($tonic, $flat) . ' ' . $mode,
+			tonic => $tonic,
+			mode => $mode,
 		},
 		scale => [ do { my @pcs = map { ($tonic + $_) % 12 } @$scale; sort { $a <=> $b } @pcs } ],
 		bpm => $bpm,
@@ -861,6 +1269,8 @@ sub studio_notes_companion {
 		patch => $patch,
 		notes => \@notes,
 		chords => \@chords,
+		progression => \@progression,
+		followed => (@$detected ? 1 : 0),
 	};
 }
 

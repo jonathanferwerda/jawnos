@@ -91,7 +91,14 @@ finished take's chart on decode. `lib/JawnOS/Routes/manager_studio_notes.pm` /
 `GET /manager/studio/companion`; `lib/JawnOS/Routes.pm` appends the module to `@NAMES`, and
 `lib/JawnOS/Controller/manager_misc9.pm`'s Studio Save handler folds each saved take file's
 chart into the song appointment's `admin.note_chart` (never in the UI), so the Studio AI can
-read the key and write complementary music. Tests: `t/536-studio-note-chart.t`.
+read the key and write complementary music. The chart also names chords across a broad
+template library (triads, sus, power, 6/7/9/11/13, altered and slash chords);
+`studio_notes_companion` follows the detected chord progression when there is one, falling
+back to the key's diatonic progression otherwise. `lib/JawnOS/Domain/StudioSheet.pm`
+quantizes the chart to bars and draws staff notation (grand staff, key/time signature,
+noteheads/stems/ledger lines, chord symbols), guitar chord diagrams and MusicXML;
+`GET|POST /manager/studio/sheet` returns them and the Studio Sheet dialog downloads SVG or
+MusicXML. Tests: `t/536-studio-note-chart.t`, `t/537-studio-chords-sheet.t`.
 
 **The panel layout, as it was meant.** The four panels should *pack*: a panel claims the span it
 needs and the others reflow around it (CSS grid auto-flow with spans, or a masonry of columns),

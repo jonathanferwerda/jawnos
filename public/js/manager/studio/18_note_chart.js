@@ -217,6 +217,7 @@ function studioNoteChartClose(state) {
 			d: studioNoteChartRound(cur.d, 3),
 			notes: cur.notes.slice(),
 			names: cur.notes.map(function (n) { return studioNoteChartNoteName(n); }),
+			bass: cur.bass,
 			conf: studioNoteChartRound(cur.conf, 2)
 		});
 		if (state.segments.length > studioNoteChartMaxSegments) { state.segments.shift(); }
@@ -299,7 +300,7 @@ function studioNoteChartStep(state, limit) {
 			fund[note.midi] = h1;
 			if (score > topScore) { topScore = score; }
 		}
-		var thr = topScore * 0.35;
+		var thr = topScore * 0.30;
 		var bestPc = {};
 		for (ni = 0; ni < list.length; ni++) {
 			note = list[ni];
@@ -314,10 +315,11 @@ function studioNoteChartStep(state, limit) {
 			if (Object.prototype.hasOwnProperty.call(bestPc, pcKey)) { top.push(bestPc[pcKey]); }
 		}
 		top.sort(function (a, b) { return scores[b] - scores[a]; });
-		if (top.length > 4) { top = top.slice(0, 4); }
+		if (top.length > 6) { top = top.slice(0, 6); }
 		if (!top.length) { studioNoteChartClose(state); continue; }
 		for (i = 0; i < top.length; i++) { state.chroma[top[i] % 12] += scores[top[i]]; }
 		var notesOut = top.slice().sort(function (a, b) { return a - b; });
+		var bassMidi = notesOut[0];
 		var phone = top[0];
 		var pcTop = phone % 12;
 		var conf = topScore > 0 ? 1 - Math.exp(-topScore / ((peak * 3) || 1)) : 0;
@@ -334,11 +336,12 @@ function studioNoteChartStep(state, limit) {
 		if (merge) {
 			cur.d += hopDur;
 			if (conf > cur.conf) { cur.conf = conf; }
+			if (bassMidi < cur.bass) { cur.bass = bassMidi; }
 			if (notesOut.length >= cur.notes.length) { cur.notes = notesOut; }
 		}
 		else {
 			studioNoteChartClose(state);
-			state.cur = { t: fi * hopDur, d: hopDur, notes: notesOut, conf: conf, pc: pcTop };
+			state.cur = { t: fi * hopDur, d: hopDur, notes: notesOut, bass: bassMidi, conf: conf, pc: pcTop };
 		}
 	}
 	return state.nextFrame >= state.frameCount;
@@ -366,6 +369,199 @@ function studioNoteChartHeard(segments) {
 	});
 }
 
+// ---- chord recognition -----------------------------------------------------
+// Same template library and scoring as Domain::StudioNotes: the observed pitch
+// classes are matched against every root and quality; chord tones count for it,
+// missing tones count against it, and the bass note decides inversions and
+// lookalikes (C6 vs Am7).
+var studioNoteChartChordTemplates = [
+	['', [0, 4, 7]], ['m', [0, 3, 7]], ['5', [0, 7]], ['sus2', [0, 2, 7]], ['sus4', [0, 5, 7]],
+	['dim', [0, 3, 6]], ['aug', [0, 4, 8]], ['6', [0, 4, 7, 9]], ['m6', [0, 3, 7, 9]],
+	['7', [0, 4, 7, 10]], ['maj7', [0, 4, 7, 11]], ['m7', [0, 3, 7, 10]], ['m7b5', [0, 3, 6, 10]],
+	['dim7', [0, 3, 6, 9]], ['mMaj7', [0, 3, 7, 11]], ['7sus4', [0, 5, 7, 10]],
+	['add9', [0, 2, 4, 7]], ['madd9', [0, 2, 3, 7]], ['6/9', [0, 2, 4, 7, 9]], ['m6/9', [0, 2, 3, 7, 9]],
+	['9', [0, 2, 4, 7, 10]], ['maj9', [0, 2, 4, 7, 11]], ['m9', [0, 2, 3, 7, 10]],
+	['7b5', [0, 4, 6, 10]], ['7#5', [0, 4, 8, 10]], ['7b9', [0, 1, 4, 7, 10]], ['7#9', [0, 3, 4, 7, 10]],
+	['9sus4', [0, 2, 5, 7, 10]], ['7sus2', [0, 2, 7, 10]], ['m7#5', [0, 3, 8, 10]],
+	['11', [0, 2, 4, 5, 7, 10]], ['m11', [0, 2, 3, 5, 7, 10]], ['maj7#11', [0, 4, 6, 7, 11]],
+	['13', [0, 2, 4, 7, 9, 10]], ['maj13', [0, 2, 4, 7, 9, 11]], ['m13', [0, 2, 3, 7, 9, 10]],
+	['add11', [0, 4, 5, 7]], ['maj7#5', [0, 4, 8, 11]]
+];
+var studioNoteChartChordNames = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+
+function studioNoteChartChordPcName(pc) {
+	pc = Math.floor(Number(pc));
+	if (!isFinite(pc)) { return ''; }
+	return studioNoteChartChordNames[((pc % 12) + 12) % 12];
+}
+
+function studioNoteChartChordDetect(source, opts) {
+	opts = opts || {};
+	var notes = [], chroma = [], bassMidi = opts.bass;
+	if (Object.prototype.toString.call(source) === '[object Array]') { notes = source; }
+	else if (source && typeof source === 'object') {
+		notes = source.notes || [];
+		chroma = source.chroma || [];
+		if (source.bass !== undefined && source.bass !== null) { bassMidi = source.bass; }
+	}
+	else { return null; }
+	var weights = [0,0,0,0,0,0,0,0,0,0,0,0];
+	var i, j;
+	if (!notes.length && chroma.length >= 12) {
+		for (i = 0; i < 12; i++) {
+			var v = Number(chroma[i]);
+			weights[i] = (isFinite(v) && v > 0) ? v : 0;
+		}
+	}
+	else {
+		for (i = 0; i < notes.length; i++) {
+			var n = Number(notes[i]);
+			if (isFinite(n)) { weights[((Math.round(n) % 12) + 12) % 12] += 1; }
+		}
+	}
+	var total = 0;
+	for (i = 0; i < 12; i++) { total += weights[i]; }
+	if (!(total > 0)) { return null; }
+	var seen = 0;
+	for (i = 0; i < 12; i++) { if (weights[i] > total * 0.015) { seen++; } }
+	if (seen < 2) { return null; }
+	var bassPc = (bassMidi !== undefined && bassMidi !== null && isFinite(Number(bassMidi)))
+		? ((Math.round(Number(bassMidi)) % 12) + 12) % 12 : null;
+	var bestRoot = null, bestSuffix = null, bestIntervals = null, bestScore = null, bestCov = 0;
+	for (j = 0; j < studioNoteChartChordTemplates.length; j++) {
+		var tpl = studioNoteChartChordTemplates[j];
+		var suffix = tpl[0], ivs = tpl[1];
+		for (var root = 0; root < 12; root++) {
+			var inChord = {}, nc = 0, present = 0, inside = 0;
+			for (var k = 0; k < ivs.length; k++) {
+				var pc = (root + ivs[k]) % 12;
+				if (inChord[pc]) { continue; }
+				inChord[pc] = true; nc++;
+				var w = weights[pc];
+				inside += w;
+				if (w > total * 0.015) { present++; }
+			}
+			var cov = inside / total;
+			var presence = nc ? present / nc : 0;
+			var score = 0.70 * cov + 0.30 * presence;
+			score += 0.04 * (weights[root] / total);
+			if (bassPc !== null) {
+				if (bassPc === root) { score += 0.12; }
+				if (inChord[bassPc]) { score += 0.03; }
+			}
+			if (!(weights[root] > total * 0.015)) { score -= 0.18; }
+			score -= 0.0005 * ivs.length;
+			if (bestScore === null || score > bestScore + 1e-9) {
+				bestRoot = root; bestSuffix = suffix; bestIntervals = ivs; bestScore = score; bestCov = cov;
+			}
+		}
+	}
+	if (bestRoot === null) { return null; }
+	var base = studioNoteChartChordPcName(bestRoot) + bestSuffix;
+	var symbol = base;
+	if (bassPc !== null && bassPc !== bestRoot) { symbol += '/' + studioNoteChartChordPcName(bassPc); }
+	var conf = bestScore;
+	if (conf < 0) { conf = 0; }
+	if (conf > 1) { conf = 1; }
+	return {
+		root: bestRoot, quality: bestSuffix, suffix: bestSuffix, symbol: symbol,
+		bass: bassPc, bass_name: bassPc !== null ? studioNoteChartChordPcName(bassPc) : null,
+		intervals: bestIntervals.slice(), confidence: studioNoteChartRound(conf, 2),
+		score: studioNoteChartRound(bestScore, 3), coverage: studioNoteChartRound(bestCov, 3)
+	};
+}
+
+function studioNoteChartChords(chart) {
+	if (!chart || typeof chart !== 'object') { return chart; }
+	var segments = chart.segments || [];
+	var chords = [], cur = null, i;
+	for (i = 0; i < segments.length; i++) {
+		var seg = segments[i];
+		if (!seg) { continue; }
+		var chord = studioNoteChartChordDetect(seg, { key: chart.key, bass: seg.bass });
+		if (chord) { seg.chord = chord; } else { delete seg.chord; }
+		if (!chord) { continue; }
+		var t = Number(seg.t) || 0, d = Number(seg.d) || 0;
+		var same = cur && cur.root === chord.root && cur.quality === chord.quality
+			&& ((cur.bass === undefined || cur.bass === null ? -1 : cur.bass) === (chord.bass === undefined || chord.bass === null ? -1 : chord.bass))
+			&& t <= cur.t + cur.d + 0.12;
+		if (same) {
+			var end = t + d;
+			if (end > cur.t + cur.d) { cur.d = studioNoteChartRound(end - cur.t, 3); }
+			if (chord.confidence > cur.confidence) { cur.confidence = chord.confidence; }
+		}
+		else {
+			cur = {
+				t: studioNoteChartRound(t, 3), d: studioNoteChartRound(d, 3), symbol: chord.symbol,
+				root: chord.root, quality: chord.quality, bass: chord.bass, bass_name: chord.bass_name,
+				intervals: chord.intervals.slice(), confidence: chord.confidence
+			};
+			chords.push(cur);
+		}
+	}
+	chart.chords = chords;
+	chart.progression = chords.map(function (c) { return c.symbol; });
+	return chart;
+}
+
+function studioNoteChartAllChords(chart) {
+	if (!chart || typeof chart !== 'object') { return []; }
+	if (chart.chords && chart.chords.length) {
+		var off = Number(chart.start) || 0;
+		return chart.chords.map(function (c) {
+			var copy = {};
+			for (var k in c) { if (Object.prototype.hasOwnProperty.call(c, k)) { copy[k] = c[k]; } }
+			copy.t = studioNoteChartRound((Number(c.t) || 0) + off, 3);
+			return copy;
+		});
+	}
+	var out = [];
+	if (chart.takes && typeof chart.takes === 'object') {
+		var keys = Object.keys(chart.takes).sort(function (a, b) {
+			return (Number(chart.takes[a].start) || 0) - (Number(chart.takes[b].start) || 0);
+		});
+		keys.forEach(function (k) {
+			var one = chart.takes[k];
+			if (!one) { return; }
+			var list = one.chords || [];
+			if (!list.length && one.segments && one.segments.length) {
+				var tmp = studioNoteChartChords({ segments: one.segments, key: chart.key });
+				list = tmp.chords || [];
+			}
+			if (!list.length) { return; }
+			var offset = Number(one.start) || 0;
+			list.forEach(function (c) {
+				var copy = {};
+				for (var p in c) { if (Object.prototype.hasOwnProperty.call(c, p)) { copy[p] = c[p]; } }
+				copy.t = studioNoteChartRound((Number(c.t) || 0) + offset, 3);
+				out.push(copy);
+			});
+		});
+	}
+	else if (chart.segments && chart.segments.length) {
+		var tmp = studioNoteChartChords({ segments: chart.segments, key: chart.key, start: chart.start });
+		out = tmp.chords || [];
+	}
+	out.sort(function (a, b) { return a.t - b.t; });
+	var merged = [];
+	out.forEach(function (c) {
+		var last = merged.length ? merged[merged.length - 1] : null;
+		var same = last && last.root === c.root && last.quality === c.quality
+			&& ((last.bass === undefined || last.bass === null ? -1 : last.bass) === (c.bass === undefined || c.bass === null ? -1 : c.bass))
+			&& c.t <= last.t + last.d + 0.12;
+		if (same) {
+			var end = c.t + (c.d || 0);
+			if (end > last.t + last.d) { last.d = studioNoteChartRound(end - last.t, 3); }
+		}
+		else {
+			var copy = {};
+			for (var p in c) { if (Object.prototype.hasOwnProperty.call(c, p)) { copy[p] = c[p]; } }
+			merged.push(copy);
+		}
+	});
+	return merged;
+}
+
 function studioNoteChartFinish(state) {
 	studioNoteChartClose(state);
 	var chromaMax = 0, i;
@@ -377,7 +573,7 @@ function studioNoteChartFinish(state) {
 	var duration = state.framesDone * state.hop / state.rate;
 	if (duration > state.actualDuration) { duration = state.actualDuration; }
 	var key = studioNoteChartKey(chroma);
-	return {
+	var chart = {
 		version: 1,
 		duration: studioNoteChartRound(duration, 3),
 		rate: state.rate,
@@ -387,6 +583,8 @@ function studioNoteChartFinish(state) {
 		key: key,
 		notes_heard: studioNoteChartHeard(state.segments)
 	};
+	studioNoteChartChords(chart);
+	return chart;
 }
 
 // The synchronous detector, used by tests and short snippets.
@@ -432,6 +630,8 @@ function studioNoteChartMerge(song, chart, meta) {
 		segments: chart.segments || [],
 		chroma: chart.chroma || [0,0,0,0,0,0,0,0,0,0,0,0],
 		key: chart.key || null,
+		chords: chart.chords || [],
+		progression: chart.progression || [],
 		notes_heard: chart.notes_heard || [],
 		source: meta.source || 'audio'
 	};
@@ -455,6 +655,16 @@ function studioNoteChartMerge(song, chart, meta) {
 	for (var s = 0; s < 12; s++) { if (sum[s] > max) { max = sum[s]; } }
 	summary.chroma = sum.map(function (v) { return max > 0 ? studioNoteChartRound(v / max, 4) : 0; });
 	summary.key = studioNoteChartKey(summary.chroma);
+	var all_chords = studioNoteChartAllChords({ takes: summary.takes });
+	summary.chords = all_chords;
+	summary.progression = all_chords.map(function (c) { return c.symbol; });
+	var seen_chord = {}, unique_chords = [];
+	all_chords.forEach(function (c) {
+		if (seen_chord[c.symbol]) { return; }
+		seen_chord[c.symbol] = true;
+		unique_chords.push({ symbol: c.symbol, root: c.root, quality: c.quality, bass: c.bass, bass_name: c.bass_name, intervals: c.intervals });
+	});
+	summary.chord_chart = unique_chords;
 	summary.updated = Date.now ? Date.now() : (new Date()).getTime();
 	return summary;
 }

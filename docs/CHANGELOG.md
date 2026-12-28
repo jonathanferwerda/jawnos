@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-28
 
+- v0.1.7695 - studio: chord recognition, staff notation and guitar chord charts
 - v0.1.7694 - jawn-web: match Qt/WebKit thumb rendering (calc radii, :where lists, centred cover, rounded clip)
 - v0.1.7693 - Reading app: taste-gate accepted reason for the catalogue tile
 - Reading app: docs-gate accepted reasons for additive registration files
