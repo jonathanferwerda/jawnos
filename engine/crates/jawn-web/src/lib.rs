@@ -1822,6 +1822,25 @@ impl Page {
         self.install_network_host_functions(url, runtime)?;
         self.install_xhr_host_functions(url, runtime)?;
         self.install_websocket_host_functions(url, runtime)?;
+        // The remaining browser host functions the other run paths install
+        // (`run_scripts_for_url`): media elements and WebAudio (so a page's
+        // `new AudioContext()` and `<video>`/`<audio>` shims exist on the host
+        // path), plus IndexedDB, Cache Storage, service worker, WebAuthn,
+        // WebGL, RTC, trust, history, clipboard and URL. Without them a page
+        // on the jawn-web host saw `typeof AudioContext === "undefined"`
+        // (job 00000529).
+        self.install_indexeddb_host_functions(url, runtime)?;
+        self.install_cache_storage_host_functions(url, runtime)?;
+        self.install_service_worker_host_functions(url, runtime)?;
+        self.install_webauthn_host_functions(url, runtime)?;
+        self.install_media_host_functions(runtime)?;
+        self.install_web_audio_host_functions(runtime)?;
+        self.install_webgl_host_functions(runtime)?;
+        self.install_rtc_host_functions(runtime)?;
+        self.install_trust_host_functions(url, runtime)?;
+        self.install_history_host_functions(url, runtime)?;
+        self.install_clipboard_host_functions(runtime)?;
+        self.install_url_host_functions(runtime)?;
         self.install_timer_host_functions(runtime, now)?;
         self.install_rejection_host_functions(runtime)?;
         self.install_permission_host_functions(url, runtime)?;
@@ -3138,6 +3157,38 @@ mod tests {
         let rejections = page.take_rejections();
         assert_eq!(rejections[0].reason, "late failure");
         assert_eq!(page.rejection_count(), 0);
+    }
+
+    #[test]
+    fn run_page_installs_media_web_audio_and_the_rest_of_the_browser_host_functions() {
+        use crate::runtime::test_support::RecordingRuntime;
+
+        let mut page = Page::parse("<script>first()</script>");
+        let mut runtime = RecordingRuntime::new();
+        let policy = PagePolicy::untrusted();
+        page.run_page("https://example.test/page", &mut runtime, &policy, 100)
+            .unwrap();
+        let evals = runtime.evals.join("\n");
+        for needle in [
+            "globalThis.jawnosIDB",
+            "globalThis.jawnosCaches",
+            "serviceWorker",
+            "globalThis.jawnosWebAuthn",
+            "globalThis.jawnosMedia",
+            "globalThis.jawnosWebAudio",
+            "JawnAudioContext",
+            "globalThis.jawnosWebGL",
+            "globalThis.RTCPeerConnection",
+            "globalThis.jawnTrust",
+            "globalThis.history",
+            "navigator.clipboard",
+            "globalThis.URL",
+        ] {
+            assert!(
+                evals.contains(needle),
+                "run_page did not install {needle}"
+            );
+        }
     }
 
     #[test]

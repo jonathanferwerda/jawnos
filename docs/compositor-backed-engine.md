@@ -6940,6 +6940,28 @@ laptop against the live Manager. Details: `docs/engine-a-compatibility.md` §59.
   point `JAWN_AUDIO_SINK` at a player the engine or PipeWire exposes when the engine manages
   the device.
 
+### jawn-web host `run_page` installs the full browser host function set landed 2026-12-27 (job 00000529)
+
+- **Live table finding:** `jawn-web host` runs `Page::run_page`, which installed only
+  storage/encoding/network/XHR/WebSocket/timers/rejection/permission/sandbox/canvas/image —
+  it never called `install_media_host_functions` or `install_web_audio_host_functions` (nor
+  IndexedDB, Cache Storage, service worker, WebAuthn, WebGL, RTC, trust, history, clipboard
+  or URL), unlike `run_scripts_for_url`. A page on the host path saw `typeof AudioContext`,
+  `jawnosWebAudio` and `window.AudioContext` all `undefined`, so the job 00000513 fix 4
+  WebAudio shim never reached the Manager page.
+- **Fix:** `run_page` installs the same full set as `run_scripts_for_url` (media, WebAudio,
+  IndexedDB, Cache Storage, service worker, WebAuthn, WebGL, RTC, trust, history, clipboard,
+  URL) before the timers, rejection, permission, sandbox, canvas, image and DOM bindings.
+- **Tests:** `tests::run_page_installs_media_web_audio_and_the_rest_of_the_browser_host_functions`
+  and the full jawn-web crate suite (lib + integration with `jawnjs`).
+- **Live verification of fixes 2-5 on `table` (v0.1.7631):** restarting the jawn-web view
+  lists the window as `native`, `app: jawnos-desktop`, `x 0 y 30 w 1366 h 738` (saved
+  geometry clamped to the usable area); the view fetches the 423 locked page (18 scripts,
+  0 failures) and stays up behind the lock surface; `kill -TERM` now stops the host and the
+  session supervisor restarts the view in 2 s (previously only SIGKILL worked); the host
+  logs `jawn-web: audio output: pw-cat --playback --format f32 --rate 48000 --channels 2 -`
+  (the first sink on PATH).
+
 ### jawnjs GC: user closures and promises are collectable landed 2026-12-27 (job 00000513 fix 5)
 
 - **Finding:** `collect_garbage` made every `Function` and every `Promise` a
