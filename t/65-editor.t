@@ -107,6 +107,11 @@ like($js, qr/function editorAiNeutralise\(/, 'the prompt field is neutralised be
 like($js, qr/editorAiNeutraliseAll\(area\)/, 'a save neutralises every AI block first');
 like($js, qr/function editorAiFill\(/, 'the answer is filled as plain paragraphs');
 unlike($js, qr/output\.innerHTML\s*=/, 'the AI answer is never parsed as HTML');
+# the editor asks the desk's cursor set like every other manager script
+unlike($js, qr/['"]?cursor['"]?\s*:\s*['"]?(?:pointer|text|default|grab|grabbing|auto)\b/,
+	'no literal cursor keyword in editor.js (t/217)');
+unlike($template, qr/cursor\s*:\s*(?:pointer|text|default|grab|auto)\b/,
+	'no literal cursor keyword in the editor template (t/217)');
 my $route = read_file("$root/lib/JawnOS/Routes/manager_misc2.pm");
 my $ctl = read_file("$root/lib/JawnOS/Controller/manager_misc2.pm");
 like($route, qr{/manager/editor/ai_generate}, 'the AI route is registered');
