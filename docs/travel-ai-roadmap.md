@@ -1,0 +1,255 @@
+# Travel AI — an AI panel over the ground you are looking at
+
+> **Entry point:** `docs/roadmap.md`. **Status:** planned, 2026-12-28 (slice 1 building). Nothing
+> here is shipped yet.
+>
+> **Not this season's critical path.** The season plan stays `docs/roadmap.md`.
+
+Travel already knows how to draw the ground (measured maps, a tile provider, the house vector
+basemap, fixes and tracks), how to judge a shape against a GPS fix (`lib/JawnOS/Domain/Plates.pm`),
+and how to run an app when you enter or leave a plate (`navigation_automation` in
+`lib/JawnOS/Domain/Appointment.pm`, `home_plate_duties`). What it lacks is a place to **ask** — about
+the map in front of you, about the roads and water on it, about the paths you usually take, and
+about the spots you have only been to once — and a way to turn a **named place** into ground
+(a home plate polygon) without tracing its boundary by hand.
+
+This roadmap adds that in small slices, reusing the existing pieces rather than inventing a second
+geofence or a second map store.
+
+---
+
+## 1. Charter
+
+1. **Ask the ground.** An AI panel inside the Travel window answers inquiries about the view on
+   screen: which roads run through it, where the water is, how this area relates to places you
+   have measured, and what you usually do here.
+2. **Look once, keep it.** Every piece of ground you look at is saved as a lightweight *look*
+   record for a year, and looking again refreshes it. A look is a `cache` row, not a map picture:
+   cheap, bounded, and already swept by the house's cache rules.
+3. **Named place to ground.** "Make Warwick Conservation Area a home plate" finds the place on
+   OpenStreetMap, takes its real boundary polygon, and writes it as a `home_plate_duties` plate —
+   no manual drawing.
+4. **Automatic enter/leave.** A plate made that way carries `placement` (`within` = arriving,
+   `without` = leaving) and an `action` (`start`, `record`, `stop`); `navigation_automation` already
+   reads those on every GPS fix and starts/stops the app. The slice only has to produce a plate the
+   existing reader understands.
+5. **Usual paths and one-time spots.** From the recorded `continent` fixes, derive the routes you
+   take repeatedly and the places you have stood at exactly once, so the panel can answer "where do
+   I usually walk?" and "what have I only been to once?" — and ground a look with that context.
+
+Private data rule: the panel sends **place names, area summaries and map crops** to a model, never
+raw GPS coordinates or fix timestamps as free text. `PrivacyFilter.pm` treats coordinates as
+`personal`, so a prompt built from names is the honest shape.
+
+---
+
+## 2. What already exists (do not rebuild)
+
+| Need | Existing code |
+| --- | --- |
+| Plate shapes (circle, box, path, polygon) and point-in-shape with GPS accuracy | `lib/JawnOS/Domain/Plates.pm` (`plate_areas`, `plate_contains`, `plate_fix_relation`, `plate_normalize`, `plate_ground_for`) |
+| Enter/leave duties run on every fix | `lib/JawnOS/Domain/Appointment.pm` `navigation_automation` (~line 1239), `home_plate_duties` setting |
+| Plate written from the map or from Configure | `POST /manager/travel/plate` (`action_32878`), `POST /manager/configure/home_plate/shape` (`action_54102`) |
+| Overpass lookup + 7-day cache pattern | `POST /manager/travel/branches` (`action_54031`), `plate_branch_escape`, `plate_branch_dedupe` |
+| Cache with a warranty, swept by the alarm | `subs::cache_set` / `cache_get` (`lib/JawnOS/Domain/File.pm`), `perl/Alarm.pl` (deletes `cache` where `warranty < now`) |
+| Vision and chat roles | `subs::ai_chat_role`, `visual_assistant`, `help_assistant` (`lib/JawnOS/Domain/Ai2.pm`), Configure → Plat role pickers |
+| Map crops from measured maps | `travel_map_box_bytes`, `travel_map_bounds` (`lib/JawnOS/Manager/Part26.pm`, `Part25.pm`) |
+| Map view and overlays | `public/js/manager/travel.js` + `travel/` parts; `jawnosMap` `onChange`, `onDraw`, `viewBounds`, `fitBounds`; `jawnosPlateAreaDraw` |
+| Fixes and tracks | `continent` rows, `travel_atlas_points`, `travel_atlas_appointments`, `carrier_track` |
+| Vector basemap layers (roads, water, boundaries, landuse) | `basemaps/*.pmtiles` staged by `scripts/osm_basemap.pl`, served at `/manager/travel/basemap` |
+
+**Two facts to respect** (they shape the slices):
+
+- `cache_get` does **not** check the warranty (`lib/JawnOS/Domain/File.pm:730` says so). Only the
+  alarm sweeps it, hourly. A look read must filter `warranty > now` itself, and a relook is a
+  `cache_set` on the same key (it updates the row in place and moves the warranty out a year).
+- The `cache` table is per-device unless `cache_context_shared` names the context
+  (`lib/JawnOS/Domain/File.pm:865`). Slice 1 keeps looks per-device (a look on the phone stays on
+  the phone); sharing looks across the house is an open question in §5.
+
+---
+
+## 3. Data shapes
+
+### 3.1 A look (slice 1)
+
+One `cache` row: `app = 'travel'`, `context = 'travel_look'`, `subcontext = <cell key>`,
+`warranty = ago_calc('-1y', now)`, data (Sereal, like every cache row):
+
+```json
+{
+  "key": "z15:12345:23456",
+  "nw": { "lat": 0.0, "lon": 0.0 },
+  "se": { "lat": 0.0, "lon": 0.0 },
+  "z": 15,
+  "provider": "osm",
+  "name": "",
+  "placed": 1,           // a measured map covered the view
+  "fixes": 12,           // fixes inside the box at save time
+  "visits": 1,           // distinct appointment sessions those fixes belong to
+  "at": 1798495178105    // epoch ms of the last look
+}
+```
+
+`key` is the map-engine tile cell at the view's rounded zoom (`z` + tile x/y of the centre of the
+bounds), so panning a metre does not spam rows: one look per cell, refreshed in place. Bounds are
+stored too so the panel can say "this ground" and a later slice can answer by area.
+
+### 3.2 A place plate (slice 3–4)
+
+Written through the existing `plate_normalize` shape:
+
+```json
+{
+  "uuid": "…", "kind": "area", "placement": "within", "action": "start",
+  "self": "on", "app": "…",
+  "name": "Warwick Conservation Area",
+  "source": "osm:nwr/123456",
+  "areas": [ { "shape": "polygon", "points": [ { "lat": 0.0, "lon": 0.0 }, … ] } ]
+}
+```
+
+Stored in the app's `home_plate_duties` exactly like a drawn flag, so `navigation_automation`,
+`plate_fix_relation` and the Travel map's `jawnosPlateAreaDraw` need no new reader.
+
+---
+
+## 4. Slices
+
+### Slice 1 — Saved travel looks (one-year warranty, refreshed on relook)
+
+- **Domain:** new `lib/JawnOS/Domain/TravelLook.pm`: `travel_look_key` (tile-cell key at the
+  rounded zoom), `travel_look_save` (validates numbers, clamps zoom 1..20, writes `cache_set` with
+  `context => 'travel_look'`, `warranty => '-1y'`), `travel_look_list` (reads rows, drops any whose
+  `warranty < now`, newest first), `travel_look_contains`, `travel_look_context` (fixes and
+  appointment sessions inside the box). Registered in `lib/JawnOS/Domain/Loader.pm` on its own
+  `JawnOS::Domain::TravelLook` line.
+- **Route:** `POST /manager/travel/look` (`action_99000`) saves the look from the engine's bounds
+  (`nw_lat/nw_lon/se_lat/se_lon`, with `minLat/maxLat/minLon/maxLon` accepted too), its zoom and
+  provider, and what the house knows about the ground; `GET /manager/travel/look` (`action_99001`)
+  lists the live looks on this device.
+- **Client:** `public/js/manager/travel.js`'s settle hook posts the look 1.2 s after the view
+  settles (`travelLookSave`), skipping a cell already sent.
+- **Docs/help:** the travel topic in `perl/help/topics_people.pl` names saved looks and their
+  yearly refresh; this doc and the `docs/roadmap.md` single-home row.
+- **Tests:** `t/2270-travel-looks.t`.
+
+Exit: a Travel window that settles posts one look per tile cell, the row carries a one-year
+warranty, a relook refreshes it, an expired row is not returned, and the travel topic names it.
+
+### Slice 2 — Travel AI panel (ask about the map on screen)
+
+- **Panel:** an inline layer in `templates/travel/travel.html.ep` shaped like the existing
+  street/3D layers (title bar, close button, conversation list, input, model note), opened from the
+  toolbar and from a long-press menu entry in `travelViewMenu`. A new `travel/10_ai_panel.js` part
+  (index manifest in `travel.js`).
+- **Route:** `POST /manager/travel/ask` (`action_99002`) takes `question`, the view bounds/zoom and
+  the current look key; builds a bounded context block: the look (if live), measured map names in
+  view, measured place names in the box, place name (reverse geocode via
+  `subs::weather_reverse_geocode` when the provider answers), fix count and visit count, and a
+  summary of usual paths (slice 5) when present. Calls a new `travel_assistant` role (Configure →
+  Plat role list, `AI_ROLE_LABEL`, fallback pair), guarded by `guide_timing` like `/manager/help/ask`.
+  Answer shape `{ answer, look, context_used }`.
+- **Vision path (optional, off by default):** when the Vision role is set and the question asks
+  about a picture (a measured map on screen), send the cropped map bytes via `travel_map_box_bytes`
+  — never the raw fix list.
+- **Privacy:** the context builder sends names and counts only; coordinates stay out of the text.
+- **Tests:** `t/2271-travel-ai-ask.t` — route registered, context block carries names not
+  coordinates, unset role answers a plain "no Travel model is set", panel template has the input and
+  the close button, travel topic names the panel.
+
+Exit: pressing Travel AI in a Travel window opens the panel, a question about the view answers with
+the house's own facts about that ground (places, looks, fix counts) and never sends a raw coordinate
+as text.
+
+### Slice 3 — Named place to ground (OpenStreetMap boundary lookup)
+
+- **Lookup:** `POST /manager/travel/place_shape` takes `name` (and optional `lat`, `lon`,
+  `radius`), runs one Overpass query for the name across boundary-like tags
+  (`boundary~"national_park|protected_area|nature_reserve|administrative"`, `leisure=park|nature_reserve|golf_course`,
+  `landuse~"forest|meadow|recreation_ground|conservation"`, `natural=wood|wetland`), `out geom`, and
+  returns candidates `{ name, tags, id, areas, bbox, centre }`. Reuse `plate_branch_escape` and the
+  `plate_branch_dedupe` idea; cache under `context => 'travel_place_shape'`, `warranty => '-7d'` (the
+  branches cache pattern). Bound the polygon: simplify to ≤ 200 points, reject rings under 3 points,
+  clamp radius to 1..50 km.
+- **Choosing one:** if several candidates come back, answer all of them with their area (m²) so the
+  person picks. A single exact-name match is the default.
+- **Areas -> plate:** `subs::plate_normalize` on `{ kind => 'area', areas => [...] }`.
+- **Tests:** `t/2272-travel-place-shape.t` — name cleaning, the query text shape (tag groups,
+  escaped name), Overpass JSON → polygons conversion against a fixture (way geometry list, relation
+  with members, multipolygon outer/inner dropped safely), the 200-point simplification cap, cache
+  key and warranty, route row.
+
+Exit: "Warwick Conservation Area" returns its OSM boundary as polygon areas; no answer invents a
+boundary when Overpass has none (it says so).
+
+### Slice 4 — Place-derived home plate duty (auto start/stop on enter/leave)
+
+- **Route:** `POST /manager/travel/plate_from_place` takes `app`, `name` (or an explicit `areas`
+  from slice 3), `placement` (`within` = arriving, `without` = leaving), `action` (`start`,
+  `record`, `stop`), optional `device`. It looks the name up with the slice 3 helper when no `areas`
+  are given, writes the duty into the app's `home_plate_duties` through `plate_normalize` (keeping
+  `source => 'osm:nwr/<id>'` and `name`), relays to peers the way `action_25725` does, and answers
+  `{ saved: 1, plate, created }`. Refuses an empty ground, a bad placement/action, or an app that is
+  hidden.
+- **Reuse, not a second geofence:** `navigation_automation` already reads `plate_ground_for` →
+  `plate_fix_relation` → `appointment_writer` for every fix. This slice proves that path end to end
+  for a polygon plate with a test fixture (fix inside → start, fix outside → stop, `uncertain`
+  accuracy fixes do not flip).
+- **Tests:** `t/2273-travel-place-duty.t` — the route writes a duty with polygon areas and the
+  chosen placement/action; `plate_fix_relation` says inside/outside/uncertain for the polygon; the
+  duty shape matches what `action_25725` and `navigation_automation` read; a bad request writes
+  nothing.
+
+Exit: a named place becomes a home-plate duty with one call, and a GPS fix inside the polygon
+starts the app while a fix well outside stops it — the existing navigation automation doing the work.
+
+### Slice 5 — Usual paths and one-time spots
+
+- **Read-only derivation:** from `continent` fixes (bounded window, e.g. last 90 days, moving fixes
+  only), bucket fixes into ~50 m grid cells, count distinct days per cell, and build edge counts
+  between consecutive cells of the same appointment/carrier track. A cell visited on ≥ 3 distinct
+  days and an edge traversed ≥ 3 times is "usual"; a cell with exactly one visit is "once".
+- **Cache:** one house-wide row `context => 'travel_paths'`, `warranty => '-1d'` (the predictor's
+  pattern), with `usual` cells/edges and `once` spots (bounded top N).
+- **Surface:** `GET/POST /manager/travel/paths` (POST rebuilds) and a line overlay in Travel drawn
+  under tracks; the panel's context (slice 2) reads the top usual cells named by the nearest
+  measured places and the recent one-time spots.
+- **Tests:** `t/2274-travel-paths.t` — cell bucketing, day counting across duplicate fixes, edge
+  repeat counting ignores jitter under the cell size, one-time spots exclude cells with ≥2 visits,
+  the overlay draws usual lines without breaking track drawing.
+
+Exit: the house names the paths you take repeatedly and the spots you have visited once, and the
+AI panel can cite them when you ask.
+
+### Slice 6 — Guide, voice and help coverage
+
+- **Guide tool:** extend `travel_query` (`perl/gb/guide_tools.jawncode` + regenerated registry) with
+  modes `looks` (recent saved looks, optionally filtered by `place`), `usual_paths`, and `once` (the
+  one-time spots); keep the read-only contract and the decline rules unchanged.
+- **Voice/capability:** no new voice verb unless the panel earns one; the Guide opens the Travel AI
+  panel through the existing travel open action instead of adding a second map opener.
+- **Help:** update the Travel topic (panel, looks, named-place plates, usual paths), the Explain
+  topic if any new Configure role row appears (`travel_assistant`), and `docs/AGENTS-*` if a
+  permanent note is warranted.
+- **Tests:** extend the travel query test (`t/1381-travel-query.t`) and the jawncode registry guard.
+
+Exit: "what places have I only been to once?", "where do I usually walk?" and "what maps have I
+saved?" answer from the Guide with the same facts the panel shows, and the travel help topic
+describes the panel.
+
+---
+
+## 5. Open questions (record the answer when a slice reaches them)
+
+1. **Look granularity:** one row per tile cell at the rounded view zoom, or one per measured map?
+   Proposed: per tile cell (slice 1), because it also covers tile-only ground with no measured map.
+2. **Shared looks across machines:** proposed per-device at first (slice 1), then shared
+   (`cache_context_shared`) once the privacy read is agreed. Confirm with `known_places`.
+3. **Place plates and hidden apps:** a plate is created on a specific app; refuse hidden apps as
+   `/manager/travel/plate` already does.
+4. **Overpass availability:** the branch lookup already depends on Overpass; a place boundary that
+   Overpass cannot answer should say so, not fall back to a guessed circle.
+5. **Model choice for the Travel AI panel:** a dedicated `travel_assistant` role or the existing
+   `help_assistant` with a Travel brief? Proposed: a dedicated role so a mapping model can be
+   picked without changing the Guide, with `help_assistant` as the documented fallback.

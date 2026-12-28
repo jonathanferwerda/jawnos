@@ -899,4 +899,93 @@ sub action_99839 {
 	$c->render(json => { ok => 1, result => $result });
 }
 
+# The view the Travel window is looking at, from the bounds the client sent:
+# nw_lat/nw_lon/se_lat/se_lon (the same corners the engine hands viewBounds),
+# with minLat/maxLat/minLon/maxLon accepted for a caller that uses guess_gap's
+# spelling. A box that is not a real box is no view at all.
+sub travel_look_view_from {
+	my ($c) = @_;
+	my $nw_lat = $c->param('nw_lat');
+	my $nw_lon = $c->param('nw_lon');
+	my $se_lat = $c->param('se_lat');
+	my $se_lon = $c->param('se_lon');
+	if (!(defined $nw_lat && length $nw_lat && defined $se_lat && length $se_lat)) {
+		$nw_lat = $c->param('maxLat');
+		$nw_lon = $c->param('minLon');
+		$se_lat = $c->param('minLat');
+		$se_lon = $c->param('maxLon');
+	}
+	my %view = (
+		nw => { lat => 0 + ($nw_lat // 0), lon => 0 + ($nw_lon // 0) },
+		se => { lat => 0 + ($se_lat // 0), lon => 0 + ($se_lon // 0) },
+		z  => 0 + ($c->param('z') // 15),
+		provider => $c->param('provider') // '',
+	);
+	return undef unless &subs::travel_look_key(
+		$view{'nw'}{'lat'}, $view{'nw'}{'lon'},
+		$view{'se'}{'lat'}, $view{'se'}{'lon'},
+		$view{'z'}
+	);
+	return \%view;
+}
+
+# Whether a measured map (not a guess) covers the middle of a view's ground.
+sub travel_look_placed {
+	my ($view) = @_;
+	my $mid_lat = ($view->{'nw'}{'lat'} + $view->{'se'}{'lat'}) / 2;
+	my $mid_lon = ($view->{'nw'}{'lon'} + $view->{'se'}{'lon'}) / 2;
+	my $maps = eval { return decode_json &subs::setting_grabber({ app => 'travel', setting => 'maps' }) } || [];
+	foreach my $map ( @{$maps} ) {
+		next if $map->{'guessed'};
+		&travel_map_home_plate($map);
+		my $bounds = &travel_map_bounds($map);
+		next unless $bounds;
+		return 1 if $mid_lat <= $bounds->{'nw'}{'lat'} && $mid_lat >= $bounds->{'se'}{'lat'}
+			&& $mid_lon >= $bounds->{'nw'}{'lon'} && $mid_lon <= $bounds->{'se'}{'lon'};
+	}
+	return 0;
+}
+
+# The saved Travel looks: the ground a Travel window settled on, kept a year
+# and refreshed whenever the person looks at the same ground again. A look is
+# one cache row keyed by the tile cell at the view's rounded zoom, so panning
+# a metre does not make a second look. POST saves (or refreshes) the look;
+# GET lists the live ones.
+# POST /manager/travel/look
+sub action_99000 {
+	my $c = shift;
+	my $view = &travel_look_view_from($c);
+	unless ($view) {
+		$c->render(json => { error => 'no view of the ground was given' });
+		return;
+	}
+	# what the house knows about this ground, for the look's own record: how
+	# many fixes sit in the box, how many visits they belong to, and whether a
+	# measured map already covers it
+	my $context = &subs::travel_look_context($view);
+	my $look = {
+		%{$view},
+		placed => &travel_look_placed($view),
+		fixes => $context->{'fixes'},
+		visits => $context->{'visits'},
+		name => $c->param('name') // '',
+	};
+	my $saved = &subs::travel_look_save($look);
+	unless ($saved) {
+		$c->render(json => { error => 'the look could not be saved' });
+		return;
+	}
+	$c->render(json => { ok => 1, look => $saved });
+}
+
+# GET /manager/travel/look
+# The read half of the saved looks: the live looks on this device, newest
+# first. A cached warranty is checked here and now, not only when the alarm
+# sweeps the table.
+sub action_99001 {
+	my $c = shift;
+	my $looks = &subs::travel_look_list({ limit => $c->param('limit') });
+	$c->render(json => { ok => 1, looks => $looks });
+}
+
 1;

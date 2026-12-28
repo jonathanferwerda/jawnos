@@ -100,6 +100,7 @@ this file; an existing task slug is skipped.
 | Agent teams, leader/worker coordination and live agent messaging | `docs/agent-teams.md` | `docs/AGENTS-concurrency.md` owns claims, one-way messages and landing; `docs/roadmap-slices.md` owns slice-to-thread start; this doc owns dynamic teams, mailboxes, wake and worker lifecycle |
 | Deferred operational items | `docs/AGENTS-roadmap.md` | handoff links here for the house key |
 | Battery/power logging and the week history graph | `docs/power-log.md` | the start menu's System page opens the history view; Process Monitor owns the chart |
+| Travel AI panel, saved looks, named-place plates, usual paths | `docs/travel-ai-roadmap.md` | `perl/help/topics_people.pl` (travel topic) describes the UI words |
 
 ## Documents, by status
 
@@ -119,6 +120,7 @@ this file; an existing task slug is skipped.
 | `docs/transcription-roadmap.md` | **complete — 2026-11-27** | whisper roles, the shelved sherpa path, and the remaining operational work |
 | `docs/AGENTS-roadmap.md` | **active** | deferred operational items |
 | `docs/power-log.md` | **built — S1–S5 landed 2026-12-25** | 60s power samples with version stamp, tiered retention to 1y, WebUI presence, `/manager/power/history`, Process Monitor History, System card press |
+| `docs/travel-ai-roadmap.md` | **planned — 2026-12-28; slice 1 building** | Travel AI panel, saved looks (1y warranty, refreshed on relook), named-place plates from OSM boundaries and auto start/stop, usual paths and one-time spots; board job `00000613`+ |
 | `docs/migration-roadmap.md` | **paused** | per-worker port reference; §3 baseline is stale |
 | `docs/infrastructure-roadmap.md` | **active but off-path** | hub/VPS/tailnet move |
 | `docs/studio-audio-roadmap.md` | **under way** | the native audio engine and the house patchbay |

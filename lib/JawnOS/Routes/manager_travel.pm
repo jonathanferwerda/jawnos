@@ -20,6 +20,8 @@ sub routes {
 	[54032, 'get', '/manager/travel/branches', 'action_54032'],
 	[54321, 'get', '/manager/travel/heading', 'action_54321'],
 	[99839, 'get', '/manager/travel/uwb', 'action_99839'],
+	[99000, 'post', '/manager/travel/look', 'action_99000'],
+	[99001, 'get', '/manager/travel/look', 'action_99001'],
 	);
 }
 

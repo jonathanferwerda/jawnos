@@ -43,6 +43,8 @@ function travelNewState() {
 		hiddenMaps: [],
 		anchorMap: '',
 		viewSave: null,
+		lookTimer: null,
+		lookSent: '',
 		basePoints: [],
 		placeGroups: [],
 		plateList: [],
@@ -218,6 +220,36 @@ function travelViewPersist(win) {
 	settingSetter({ 'app': 'travel', 'setting': 'map_view', 'value': JSON.stringify({ lat: v.lat, lon: v.lon, z: v.z }) });
 }
 
+// Every piece of ground the map settles on is remembered as a look: one cache
+// row per tile cell, kept for a year and refreshed whenever the same ground is
+// looked at again. The server names the cell; the client only hands it the
+// bounds the view is showing. A pause in the pan is one look, not one per
+// frame, and a look already sent for this cell is not sent again until the
+// person moves on.
+function travelLookSave(win) {
+	var w = travelWindowBind(win);
+	var st = travelState(w);
+	if (!st || !st.map || !w.length) { return; }
+	var b = st.map.viewBounds ? st.map.viewBounds() : null;
+	if (!b || !b.nw || !b.se) { return; }
+	var v = st.map.view();
+	var key = [b.nw.lat, b.nw.lon, b.se.lat, b.se.lon, v.z].map(function (n) { return (+n).toFixed(3); }).join(',');
+	if (st.lookSent === key) { return; }
+	st.lookSent = key;
+	$.ajax({
+		url: '/manager/travel/look',
+		type: 'POST',
+		data: {
+			nw_lat: b.nw.lat, nw_lon: b.nw.lon,
+			se_lat: b.se.lat, se_lon: b.se.lon,
+			z: v.z,
+			provider: travelPick(w, '.travel_provider').val() || '',
+			timestamp: Date.now()
+		},
+		error: function() { if (st.lookSent === key) { st.lookSent = ''; } }
+	});
+}
+
 // The canvas is found by its class, not its id: two windows carry the same
 // inner ids, and create() takes the id only long enough to find the element.
 function travelCanvas(win) {
@@ -296,6 +328,11 @@ function travelMapEngine(win) {
 	map.onChange(function() {
 		clearTimeout(st.viewSave);
 		st.viewSave = setTimeout(function() { travelViewPersist(w); }, 700);
+	});
+	// and remember the ground itself as a look, once the view settles
+	map.onChange(function() {
+		clearTimeout(st.lookTimer);
+		st.lookTimer = setTimeout(function() { travelLookSave(w); }, 1200);
 	});
 	// home plates are fetched for the ground on screen, after the view settles
 	map.onChange(function() {
