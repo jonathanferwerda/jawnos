@@ -135,9 +135,9 @@ version-checked and reported as a conflict.
 | --- | --- | --- |
 | Terminal, Folders, Now | own instance id | several windows already |
 | Marker | canvas | resets when the canvas changes |
-| Gallery | `galleryWindows[win id]` | `public/js/images.js` |
+| Gallery | `galleryWindows[win id]` | `public/js/images.js`: the justified photo rows keep a per-window resize observer and a thumbnail-ratio relayout timer |
 | IDE, Editor, coding chat | `ideStates` / `editorStates` | agent chat rail kept trunk (singleton) |
-| Music | `musicWindows[win id]` + per-window player | `public/js/music.js`: each window's `tree`, `<video>` element, position, queue and decoded clocks live in its slot; `musicPick` scopes lookups; one remote/LiveKit stream, the MSE engine and the server player/content caches follow the front window |
+| Music | `musicWindows[win id]` + per-window player | `public/js/music.js`: each window's `tree`, `<video>` element, position, queue and decoded clocks live in its slot; `musicPick` scopes lookups; one remote/LiveKit stream, the MSE engine and the server player/content caches follow the front window; the icons view's justified row model and place map live on the window state |
 | Market, Store, Warehouse | `marketWindows` / `storeStates` / `warehouseWindows` | browse/view per window; list, stock, cart and customer shared |
 | People, Notes, Tasks | `peopleWindows` / `notesWindows` / `taskWindows` | selected person/note/task, filter, scroll and open panels per window; server records and one task list setting stay shared |
 | Phone, Clock | `phoneWindows` / `clockWindows` | pane, dial draft, list scroll and open IVR panels per Phone window; face and unfolded alarm per Clock window. One live call, one ring, the time-machine moment, and the server records stay shared. Calendar and the clockface are shared canvas printers, not window apps |
