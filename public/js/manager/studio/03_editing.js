@@ -25,14 +25,327 @@ function studioRecordOffset(ch) {
 	return offset;
 }
 
+// ---- the measure map -------------------------------------------------------
+//
+// Tempo and time signature can change at a bar line. `mixer.time.measures` is
+// the song's list of those changes as { bar, bpm, sig }, sorted by bar, bar 0
+// always first. Between two entries the tempo and signature stay constant, so
+// each span has its own bar length and a time or a bar maps through the spans
+// in turn. A song with no list has one span at the transport's own values, so
+// every old song reads exactly as before.
+
+function studioMeasureNumber(value, fallback) {
+	var n = (typeof studioKnobNumber === 'function') ? studioKnobNumber(value, fallback) : parseFloat(value);
+	if (n === null || n === undefined || isNaN(n) || !isFinite(n)) { n = fallback; }
+	return n;
+}
+
+function studioMeasureSigBeats(sig) {
+	var n = parseInt(String(sig || '4/4').split('/')[0], 10);
+	return (n >= 1 && n <= 32) ? n : 4;
+}
+
+function studioMeasureSigClean(sig) {
+	var parts = String(sig === undefined || sig === null ? '' : sig).trim().split('/');
+	var num = parseInt(parts[0], 10);
+	var den = parseInt(parts[1] === undefined ? '4' : parts[1], 10);
+	if (!(num >= 1 && num <= 32)) { num = 4; }
+	if ([1, 2, 4, 8, 16, 32].indexOf(den) === -1) { den = 4; }
+	return num + '/' + den;
+}
+
+function studioMeasureBarSeconds(bpm, sig) {
+	var beats = studioMeasureSigBeats(sig);
+	return Math.max(0.05, (60 / bpm) * beats);
+}
+
+// The measure spans in time order, one per entry in the map.
+function studioMeasureSegments() {
+	var map = studioMeasureMap();
+	var segs = [];
+	for (var i = 0; i < map.length; i++) {
+		var ev = map[i];
+		var prev = segs.length ? segs[segs.length - 1] : null;
+		var start = prev ? (prev.start + (ev.bar - prev.barStart) * prev.barSeconds) : 0;
+		var barSeconds = studioMeasureBarSeconds(ev.bpm, ev.sig);
+		if (prev) { prev.end = start; }
+		segs.push({
+			barStart: ev.bar, start: start, end: Infinity,
+			bpm: ev.bpm, sig: ev.sig,
+			beats: studioMeasureSigBeats(ev.sig), barSeconds: barSeconds
+		});
+	}
+	if (segs.length) { segs[0].start = 0; }
+	return segs;
+}
+
+// The stored list, or one implicit bar-0 entry from the transport's values. A
+// stored entry at bar 0 is the song's base tempo and signature.
+function studioMeasureMap() {
+	var raw = mixer['time'] && mixer['time']['measures'];
+	var out = [];
+	if (Object.prototype.toString.call(raw) === '[object Array]') {
+		raw.forEach(function (m) {
+			if (!m || typeof m !== 'object') { return; }
+			var bar = Math.max(0, Math.floor(studioMeasureNumber(m.bar, 0)));
+			var bpm = studioMeasureNumber(m.bpm, 0);
+			if (!(bpm > 0)) { return; }
+			bpm = Math.max(30, Math.min(240, bpm));
+			out.push({ bar: bar, bpm: bpm, sig: studioMeasureSigClean(m.sig) });
+		});
+	}
+	out.sort(function (a, b) {
+		if (a.bar !== b.bar) { return a.bar - b.bar; }
+		return 0;
+	});
+	var uniq = [];
+	out.forEach(function (m) {
+		if (uniq.length && uniq[uniq.length - 1].bar === m.bar) { uniq[uniq.length - 1] = m; }
+		else { uniq.push(m); }
+	});
+	if (!uniq.length || uniq[0].bar > 0) {
+		var baseBpm = studioMeasureNumber(mixer['time'] && mixer['time']['bpm'], 120);
+		if (!(baseBpm > 0)) { baseBpm = 120; }
+		uniq.unshift({
+			bar: 0, bpm: Math.max(30, Math.min(240, baseBpm)),
+			sig: studioMeasureSigClean(mixer['time'] && mixer['time']['sig'])
+		});
+	}
+	return uniq;
+}
+
+function studioMeasureBase() {
+	return studioMeasureMap()[0];
+}
+
+function studioMeasureSegmentAtTime(t) {
+	var segs = studioMeasureSegments();
+	var found = segs[0];
+	for (var i = 0; i < segs.length; i++) {
+		if (t >= segs[i].start - 1e-9) { found = segs[i]; }
+		else { break; }
+	}
+	return found;
+}
+
+function studioMeasureSegmentAtBar(bar) {
+	var segs = studioMeasureSegments();
+	var found = segs[0];
+	for (var i = 0; i < segs.length; i++) {
+		if (bar >= segs[i].barStart) { found = segs[i]; }
+		else { break; }
+	}
+	return found;
+}
+
+function studioBarIndexAtTime(t) {
+	var seg = studioMeasureSegmentAtTime(Math.max(0, Number(t) || 0));
+	return seg.barStart + Math.floor(Math.max(0, t - seg.start) / seg.barSeconds + 1e-9);
+}
+
+function studioBarTime(bar) {
+	var seg = studioMeasureSegmentAtBar(Math.max(0, Math.floor(Number(bar) || 0)));
+	return seg.start + (Math.max(0, Math.floor(Number(bar) || 0)) - seg.barStart) * seg.barSeconds;
+}
+
+function studioMeasuresAtTime(t) {
+	t = Math.max(0, Number(t) || 0);
+	var seg = studioMeasureSegmentAtTime(t);
+	return { bpm: seg.bpm, sig: seg.sig, beats: seg.beats, bar: studioBarIndexAtTime(t) };
+}
+
+function studioMeasurePosition(t) {
+	t = Math.max(0, Number(t) || 0);
+	var segs = studioMeasureSegments();
+	var seg = segs[0];
+	for (var si = 0; si < segs.length; si++) {
+		if (t >= segs[si].start - 1e-9) { seg = segs[si]; }
+		else { break; }
+	}
+	var beat = 60 / seg.bpm;
+	var barOffset = Math.floor((t - seg.start) / seg.barSeconds + 1e-9);
+	var bar = seg.barStart + barOffset;
+	var inBar = (t - (seg.start + barOffset * seg.barSeconds)) / beat;
+	if (inBar < 0) { inBar = 0; }
+	var total = 0;
+	for (var i = 0; i < segs.length; i++) {
+		if (segs[i] === seg) { break; }
+		total += (segs[i].end - segs[i].start) / (60 / segs[i].bpm);
+	}
+	total += (t - seg.start) / beat;
+	return { bar: bar, inBar: inBar, beat: Math.floor(total + 1e-9), bpm: seg.bpm, sig: seg.sig };
+}
+
+// The transport follows the measure under the playhead as it runs. A crossing
+// changes the live tempo and signature, which retimes the click and the engine
+// in place on the next tick.
+function studioMeasuresFollow(force) {
+	if (!mixer['time']) { return false; }
+	if (typeof studioRemoteTarget !== 'undefined' && studioRemoteTarget) { return false; }
+	var at = studioMeasuresAtTime(mixer['time']['position'] || 0);
+	var changed = String(mixer['time']['bpm']) !== String(at.bpm) || String(mixer['time']['sig']) !== String(at.sig);
+	if (!changed && !force) { return false; }
+	mixer['time']['bpm'] = at.bpm;
+	mixer['time']['sig'] = at.sig;
+	if (typeof studioDom === 'function') {
+		if (studioDom('#studio_bpm').length) { studioDom('#studio_bpm').val(at.bpm); }
+		if (studioDom('#studio_signature').length) { studioDom('#studio_signature').val(at.sig); }
+	}
+	if (changed && typeof studioTempoSyncAll === 'function') { studioTempoSyncAll(); }
+	return changed;
+}
+
+// Set the measure at `bar`, creating an override there when it differs from the
+// measure before it. Bar 0 is the song's base tempo and signature.
+function studioMeasuresSet(bar, bpm, sig) {
+	if (!mixer['time']) { mixer['time'] = {}; }
+	bar = Math.max(0, Math.floor(studioMeasureNumber(bar, 0)));
+	bpm = studioMeasureNumber(bpm, studioMeasureNumber(mixer['time']['bpm'], 120));
+	if (!(bpm >= 30 && bpm <= 240)) { bpm = Math.max(30, Math.min(240, bpm || 120)); }
+	bpm = Math.round(bpm * 100) / 100;
+	sig = studioMeasureSigClean((sig === undefined || sig === null || String(sig).trim() === '') ? (mixer['time']['sig'] || '4/4') : sig);
+	var map = studioMeasureMap().map(function (m) { return { bar: m.bar, bpm: m.bpm, sig: m.sig }; });
+	var found = false;
+	for (var i = 0; i < map.length; i++) {
+		if (map[i].bar === bar) { map[i].bpm = bpm; map[i].sig = sig; found = true; break; }
+	}
+	if (!found) { map.push({ bar: bar, bpm: bpm, sig: sig }); }
+	map.sort(function (a, b) { return a.bar - b.bar; });
+	var kept = [];
+	map.forEach(function (m) {
+		if (!kept.length) { m.bar = 0; kept.push(m); return; }
+		var prev = kept[kept.length - 1];
+		if (prev.bpm === m.bpm && prev.sig === m.sig) { return; }
+		kept.push(m);
+	});
+	mixer['time']['measures'] = kept.map(function (m) { return { bar: m.bar, bpm: m.bpm, sig: m.sig }; });
+	studioMeasuresFollow(true);
+	if (typeof studioTempoSyncAll === 'function') { studioTempoSyncAll(); }
+	if (typeof studioNoteClipsRestretch === 'function') { studioNoteClipsRestretch(); }
+	if (typeof studioEngineTempoChanged === 'function') { studioEngineTempoChanged(); }
+	if (typeof studioTimeDisplay === 'function') { studioTimeDisplay(); }
+	if (typeof studioDrawTracks === 'function') { studioDrawTracks(); }
+	if (typeof studioSaver === 'function') { studioSaver(); }
+	return kept;
+}
+
+function studioMeasuresRemove(bar) {
+	bar = Math.floor(studioMeasureNumber(bar, 0));
+	if (bar <= 0 || !mixer['time']) { return; }
+	var map = studioMeasureMap().filter(function (m) { return m.bar !== bar; });
+	var kept = [];
+	map.forEach(function (m) {
+		if (!kept.length) { m.bar = 0; kept.push(m); return; }
+		var prev = kept[kept.length - 1];
+		if (prev.bpm === m.bpm && prev.sig === m.sig) { return; }
+		kept.push(m);
+	});
+	mixer['time']['measures'] = kept.map(function (m) { return { bar: m.bar, bpm: m.bpm, sig: m.sig }; });
+	studioMeasuresFollow(true);
+	if (typeof studioTempoSyncAll === 'function') { studioTempoSyncAll(); }
+	if (typeof studioNoteClipsRestretch === 'function') { studioNoteClipsRestretch(); }
+	if (typeof studioEngineTempoChanged === 'function') { studioEngineTempoChanged(); }
+	if (typeof studioTimeDisplay === 'function') { studioTimeDisplay(); }
+	if (typeof studioDrawTracks === 'function') { studioDrawTracks(); }
+	if (typeof studioSaver === 'function') { studioSaver(); }
+}
+
+// ---- the ruler's measure menu and dialog -----------------------------------
+
+function studioMeasureMenu(bar, px, py) {
+	studioDom('.studio_menu').remove();
+	var menu = $('<div class="studio_menu studio_measure_menu"></div>');
+	$('<div class="studio_menu_head"></div>')
+		.text(studioLayoutText('Measure') + ' ' + bar)
+		.appendTo(menu);
+	$('<button type="button" class="studio_menu_row"></button>')
+		.attr('data-measure-bar', bar)
+		.text(studioLayoutText('Set Measures'))
+		.appendTo(menu);
+	$('body').append(menu);
+	var margin = 6;
+	var left = Math.min(px, $(window).width() - menu.outerWidth() - margin);
+	var top = Math.min(py, $(window).height() - menu.outerHeight() - margin);
+	menu.css({ left: Math.max(margin, left), top: Math.max(margin, top) });
+}
+
+function studioMeasureDialogOpen(bar) {
+	bar = Math.max(0, Math.floor(studioMeasureNumber(bar, 0)));
+	studioMeasureTargetBar = bar;
+	var seg = studioMeasureSegmentAtBar(bar);
+	var map = studioMeasureMap();
+	var override = false;
+	for (var i = 1; i < map.length; i++) {
+		if (map[i].bar === bar) { override = true; break; }
+	}
+	studioDom('#studio_measure_title').text(studioLayoutText('Set Measures'));
+	studioDom('#studio_measure_bpm').val(seg.bpm);
+	studioDom('#studio_measure_sig').val(seg.sig);
+	var at = studioBarTime(bar);
+	var label = studioLayoutText('Measure') + ' ' + bar;
+	if (typeof studioClockLabel === 'function') { label += '  \u00b7  ' + studioClockLabel(at); }
+	studioDom('#studio_measure_at').text(label);
+	studioDom('#studio_measure_remove').toggle(override);
+	studioDom('#studio_measure_dialog').show();
+	studioDom('#studio_measure_bpm').trigger('focus').trigger('select');
+}
+
+function studioMeasureDialogApply() {
+	var bar = studioMeasureTargetBar;
+	var bpm = studioMeasureNumber(studioDom('#studio_measure_bpm').val(), 120);
+	var sig = studioMeasureSigClean(studioDom('#studio_measure_sig').val());
+	studioDom('#studio_measure_dialog').hide();
+	studioMeasuresSet(bar, bpm, sig);
+}
+
+var studioMeasureTargetBar = 0;
+
+$(document).on('contextmenu', '#studio_ruler_canvas', function (e) {
+	if (!this) { return; }
+	e.preventDefault();
+	var t = studioTimelineTimeAt(this, e.clientX);
+	var bar = studioBarIndexAtTime(t);
+	studioMeasureMenu(bar, e.clientX, e.clientY);
+});
+
+$(document).on('click', '.studio_measure_menu .studio_menu_row', function (e) {
+	e.preventDefault();
+	var bar = parseInt($(this).attr('data-measure-bar'), 10);
+	studioDom('.studio_menu').remove();
+	if (!(bar >= 0)) { return; }
+	studioMeasureDialogOpen(bar);
+});
+
+$(document).on('click', '#studio_measure_close', function () {
+	studioDom('#studio_measure_dialog').hide();
+});
+
+$(document).on('click', '#studio_measure_apply', function () {
+	studioMeasureDialogApply();
+});
+
+$(document).on('click', '#studio_measure_remove', function () {
+	var bar = studioMeasureTargetBar;
+	studioDom('#studio_measure_dialog').hide();
+	studioMeasuresRemove(bar);
+});
+
+$(document).on('keydown', '#studio_measure_bpm, #studio_measure_sig', function (e) {
+	if (e.key == 'Enter') { e.preventDefault(); studioMeasureDialogApply(); }
+});
+
+$(document).on('keydown', function (e) {
+	if (e.key == 'Escape' && studioDom('#studio_measure_dialog').is(':visible')) {
+		studioDom('#studio_measure_dialog').hide();
+	}
+});
+
 // ---- loop regions ----------------------------------------------------------
 
 // One bar of the current tempo + signature, in seconds.
 function studioBarSeconds() {
-	var bpm = studioKnobNumber(mixer['time']['bpm'], 120) || 120;
-	var sig = String(mixer['time']['sig'] || '4/4').split('/');
-	var beats = studioKnobNumber(sig[0], 4) || 4;
-	return Math.max(0.05, (60 / bpm) * beats);
+	var seg = studioMeasureSegmentAtTime(mixer['time'] && mixer['time']['position'] || 0);
+	return seg.barSeconds;
 }
 
 // How many bars a loop take covers. Blank or 0 means "follow the playing": no
@@ -45,8 +358,8 @@ function studioLoopBars() {
 }
 
 function studioBeatSeconds() {
-	var bpm = studioKnobNumber(mixer['time']['bpm'], 120) || 120;
-	return 60 / bpm;
+	var seg = studioMeasureSegmentAtTime(mixer['time'] && mixer['time']['position'] || 0);
+	return 60 / seg.bpm;
 }
 
 // Where a recording locks: the bar line (default), the nearest beat, or

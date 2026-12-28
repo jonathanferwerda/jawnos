@@ -754,6 +754,13 @@ function studioSaver() {
 		// when that is exactly 1; a song without it is read the old way.
 		fader_curve: 'mixer2',
 		settings: { channel_count: String(tracks.length || 1) } };
+	// The saved bpm/sig are the song's base (bar 0), not whatever measure the
+	// playhead happened to sit in when Save was pressed.
+	var measureBase = (typeof studioMeasureBase === 'function') ? studioMeasureBase() : null;
+	if (measureBase && song['admin']) {
+		song['admin']['bpm'] = measureBase.bpm;
+		song['admin']['sig'] = measureBase.sig;
+	}
 	studioSongStore(song);
 	return song;
 }

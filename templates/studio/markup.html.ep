@@ -625,6 +625,25 @@
 			<% } %>
 		</div>
 	</div>
+	<div id="studio_measure_dialog" class="studio_dialog studio_measure_dialog" style="display:none;" role="dialog" aria-modal="true" aria-label="<%= &subs::ui('Set Measures') %>">
+		<div class="studio_dialog_bar">
+			<b id="studio_measure_title"><%= &subs::ui('Set Measures') %></b>
+			<button id="studio_measure_close" class="hover" hint="<%= &subs::ui('Close this dialog') %>"><%= &subs::ui('Close') %></button>
+		</div>
+		<div class="studio_measure_body">
+			<label class="studio_measure_field"><%= &subs::ui('Tempo (BPM)') %>
+				<input id="studio_measure_bpm" type="number" min="30" max="240" step="0.01" hint="<%= &subs::ui('Tempo at this measure in beats per minute') %>">
+			</label>
+			<label class="studio_measure_field"><%= &subs::ui('Time signature') %>
+				<input id="studio_measure_sig" value="4/4" hint="<%= &subs::ui('Time signature at this measure, such as 4/4') %>">
+			</label>
+			<span id="studio_measure_at" class="studio_measure_at"></span>
+			<span class="studio_measure_actions">
+				<button id="studio_measure_remove" class="hover" style="display:none;" hint="<%= &subs::ui('Remove this measure change and follow the measure before it') %>"><%= &subs::ui('Remove measure change') %></button>
+				<button id="studio_measure_apply" class="hover" hint="<%= &subs::ui('Set the tempo and time signature from this measure') %>"><%= &subs::ui('Set Measures') %></button>
+			</span>
+		</div>
+	</div>
 	<div id="studio_media_panel" class="studio_dialog studio_media_dialog" style="display:none;" role="dialog" aria-label="<%= &subs::ui('Media in this song') %>">
 		<div class="studio_dialog_bar">
 			<b><%= &subs::ui('Media in this song') %></b>

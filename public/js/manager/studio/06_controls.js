@@ -347,6 +347,7 @@ function studioTransportTick() {
 
 	if (status == 'play' || status == 'record') {
 		studioClockAdvance();
+		if (typeof studioMeasuresFollow === 'function') { studioMeasuresFollow(false); }
 		if (mixer['time']['status'] == 'stop') {
 			studioTimeDisplay();
 			studioDrawTracks();
@@ -398,20 +399,25 @@ function studioClockLabel(seconds) {
 }
 
 function studioTimeDisplay() {
-	var bpm = studioKnobNumber(mixer['time']['bpm'], 120) || 120;
-	var time = mixer['time']['position'];
-	var tick = time * (bpm / 60);
+	var time = mixer['time']['position'] || 0;
 	if (!mixer['time']['sig']) {
 		mixer['time']['sig'] = studioDom('#studio_signature').val() || '4/4';
 	}
-	var tsig = String(mixer['time']['sig']).split('/');
-	var beats = studioKnobNumber(tsig[0], 4) || 4;
-	mixer['time']['beat'] = Math.floor(tick);
-	mixer['time']['bar'] = Math.floor(tick / beats);
+	var pos = (typeof studioMeasurePosition === 'function') ? studioMeasurePosition(time) : null;
+	if (!pos) {
+		var bpm = studioKnobNumber(mixer['time']['bpm'], 120) || 120;
+		var tick = time * (bpm / 60);
+		var tsig = String(mixer['time']['sig'] || '4/4').split('/');
+		var beats = studioKnobNumber(tsig[0], 4) || 4;
+		var bar = Math.floor(tick / beats);
+		pos = { beat: Math.floor(tick), bar: bar, inBar: tick - (bar * beats), sig: mixer['time']['sig'] };
+	}
+	mixer['time']['beat'] = pos.beat;
+	mixer['time']['bar'] = pos.bar;
 	// The beats line is the bar and the beat, with a hundredth of a beat after
 	// it: 0:0.00 at the song's start. The clock above says the same moment in
 	// minutes and seconds, so neither one has to switch to the other.
-	var inBar = tick - (mixer['time']['bar'] * beats);
+	var inBar = pos.inBar;
 	if (inBar < 0) { inBar = 0; }
 	var beatFraction = (Math.floor((inBar * 100) + 1e-6) / 100).toFixed(2);
 
@@ -453,6 +459,12 @@ $(document).on('change', '#studio_bpm', function() {
 	} else if (bpm < 30) {
 		bpm = 30;
 		$(this).val(bpm);
+	}
+	if (typeof studioMeasuresSet === 'function') {
+		// The field edits the measure under the playhead, so a tempo typed at a
+		// bar becomes a change there and typing at the start sets the song's base.
+		studioMeasuresSet(studioBarIndexAtTime(mixer['time']['position'] || 0), bpm, mixer['time']['sig'] || '4/4');
+		return;
 	}
 	mixer['time']['bpm'] = bpm;
 	// Every tempo-synced time control resolves against the new BPM; the engine
@@ -623,6 +635,10 @@ $(document).on('change', '#studio_signature', function() {
 	}
 
 	$(this).val(sig);
+	if (typeof studioMeasuresSet === 'function' && !(typeof studioRemoteTarget !== 'undefined' && studioRemoteTarget)) {
+		studioMeasuresSet(studioBarIndexAtTime(mixer['time']['position'] || 0), mixer['time']['bpm'] || 120, sig);
+		return;
+	}
 	mixer['time']['sig'] = sig;
 });
 
@@ -907,6 +923,7 @@ function studioLoad(uuid) {
 			mixer['time']['status'] = 'stop';
 			studioDom('#studio_signature').val(mixer['time']['sig']);
 			studioDom('#studio_bpm').val(mixer['time']['bpm']);
+			if (typeof studioMeasuresFollow === 'function') { studioMeasuresFollow(false); }
 			mixer['admin'] = mixer['admin'] || {};
 			mixer['admin']['video_toggle'] = admin['video_toggle'];
 			studioDom('#studio_video_toggle').attr('toggled', admin['video_toggle']);

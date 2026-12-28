@@ -1768,6 +1768,39 @@
 		width: min(620px, 92vw);
 		max-height: 72%;
 	}
+	/* The measure sheet: the tempo and time signature at one bar of the ruler. */
+	.studio_measure_dialog {
+		width: min(400px, 92vw);
+	}
+	.studio_measure_body {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		padding: 10px;
+	}
+	.studio_measure_field {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px;
+		font-size: 13px;
+	}
+	.studio_measure_field input {
+		width: 110px;
+		padding: 3px 6px;
+	}
+	.studio_measure_at {
+		font-size: 12px;
+		opacity: .65;
+	}
+	.studio_measure_actions {
+		display: flex;
+		justify-content: flex-end;
+		gap: 6px;
+	}
+	.studio_measure_actions button {
+		padding: 4px 10px;
+	}
 	.studio_media_actions {
 		display: flex;
 		gap: 6px;

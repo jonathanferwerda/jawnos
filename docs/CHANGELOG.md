@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-28
 
+- v0.1.7684 - studio: right-click the ruler for Set Measures tempo and time signature
 - v0.1.7683 - AI image generation: decode Cloudflare's JSON result.image envelope (flux models)
 - v0.1.7682 - Reading app slice 1: PDF/EPUB extraction, shelf, progress and Reading activity sessions
 - v0.1.7681 - AI image generation: keep the provider's image mime (Cloudflare Phoenix returns JPEG)

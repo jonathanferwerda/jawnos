@@ -663,6 +663,7 @@ function studioSeek(t) {
 	if (!(t >= 0)) { t = 0; }
 	t = Math.min(t, duration);
 	mixer['time']['position'] = t;
+	if (typeof studioMeasuresFollow === 'function') { studioMeasuresFollow(false); }
 	if (mixer['time']['status'] == 'play' && typeof studioClockStart === 'function') {
 		studioClockStart(t);
 	}
@@ -744,6 +745,11 @@ function studioDrawRuler() {
 		}
 	}
 	else {
+		var measureSegs = (typeof studioMeasureSegments === 'function') ? studioMeasureSegments() : [];
+		if (measureSegs.length > 1) {
+			studioDrawMeasureRuler(ctx, canvas, view, w, h, measureSegs, line, ink);
+		}
+		else {
 		// bars and beats: bar lines taller and labelled, beats shorter
 		var bar = studioBarSeconds();
 		var beat = studioBeatSeconds();
@@ -796,6 +802,7 @@ function studioDrawRuler() {
 				ctx.fillText(String(ni), barx + 3, 2);
 			}
 		}
+		}
 	}
 
 	var position = (mixer['time'] && mixer['time']['position']) || 0;
@@ -814,6 +821,80 @@ function studioDrawRuler() {
 		ctx.lineTo(px, 5);
 		ctx.closePath();
 		ctx.fill();
+	}
+}
+
+// The ruler when the song has measure changes: each span is drawn at its own
+// tempo and signature, so bar lines and beat ticks stay on the bar.
+function studioDrawMeasureRuler(ctx, canvas, view, w, h, segs, line, ink) {
+	ctx.font = '9px sans-serif';
+	ctx.textBaseline = 'top';
+	ctx.lineWidth = 1;
+	var spans = [2, 4, 8, 16, 32, 64];
+	var divisions = [1 / 16, 1 / 8, 1 / 4, 1 / 2];
+	for (var si = 0; si < segs.length; si++) {
+		var seg = segs[si];
+		if (seg.end < view.start - 1e-9 || seg.start > view.end + 1e-9) { continue; }
+		var beat = 60 / seg.bpm;
+		var bar = seg.barSeconds;
+		var pxBar = studioTimelineWidth(canvas, bar);
+		var pxBeat = studioTimelineWidth(canvas, beat);
+		var every = 1;
+		for (var e = 0; e < spans.length && (pxBar * every) < 46; e++) { every = spans[e]; }
+		var gridStep = 0;
+		for (var d = 0; d < divisions.length; d++) {
+			if (studioTimelineWidth(canvas, beat * divisions[d]) >= 6) { gridStep = beat * divisions[d]; break; }
+		}
+		var first = Math.max(view.start, seg.start);
+		var last = Math.min(view.end, seg.end);
+		if (!(last >= first)) { continue; }
+		if (gridStep > 0) {
+			var g0 = Math.ceil((first - seg.start) / gridStep - 1e-9);
+			var g1 = Math.floor((last - seg.start) / gridStep + 1e-9);
+			for (var gi = g0; gi <= g1; gi++) {
+				var gt = seg.start + gi * gridStep;
+				if (seg.end !== Infinity && gt >= seg.end - 1e-9) { break; }
+				var gbeats = (gt - seg.start) / beat;
+				if (Math.abs(gbeats - Math.round(gbeats)) < 1e-6) { continue; }
+				var gx = studioTimelineXAt(canvas, gt);
+				ctx.strokeStyle = line;
+				ctx.beginPath();
+				ctx.moveTo(gx + 0.5, h - 3);
+				ctx.lineTo(gx + 0.5, h);
+				ctx.stroke();
+			}
+		}
+		if (pxBeat >= 5) {
+			var b0 = Math.ceil((first - seg.start) / beat - 1e-9);
+			var b1 = Math.floor((last - seg.start) / beat + 1e-9);
+			for (var bi = b0; bi <= b1; bi++) {
+				var bt = seg.start + bi * beat;
+				if (seg.end !== Infinity && bt >= seg.end - 1e-9) { break; }
+				var bx = studioTimelineXAt(canvas, bt);
+				ctx.strokeStyle = line;
+				ctx.beginPath();
+				ctx.moveTo(bx + 0.5, h - 5);
+				ctx.lineTo(bx + 0.5, h);
+				ctx.stroke();
+			}
+		}
+		var n0 = Math.ceil((first - seg.start) / bar - 1e-9);
+		var n1 = Math.floor((last - seg.start) / bar + 1e-9);
+		for (var ni = n0; ni <= n1; ni++) {
+			var bart = seg.start + ni * bar;
+			if (seg.end !== Infinity && bart >= seg.end - 1e-9) { break; }
+			var barx = studioTimelineXAt(canvas, bart);
+			ctx.strokeStyle = line;
+			ctx.beginPath();
+			ctx.moveTo(barx + 0.5, h - 10);
+			ctx.lineTo(barx + 0.5, h);
+			ctx.stroke();
+			var number = seg.barStart + ni;
+			if ((number % every) === 0 && barx < w - 10) {
+				ctx.fillStyle = ink;
+				ctx.fillText(String(number), barx + 3, 2);
+			}
+		}
 	}
 }
 
