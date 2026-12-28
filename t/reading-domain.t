@@ -128,7 +128,9 @@ is($disp->{format}, 'epub', 'extract_book dispatches epub server-side');
 
 my $pdf = subs::reading_extract_book('/nonexistent/book.pdf');
 is($pdf->{format}, 'pdf', 'pdf dispatch format');
-is($pdf->{client_extract}, 'pdfjs', 'pdf text is a client-side pdf.js marker (no server poppler)');
+ok($pdf->{ok}, 'pdf dispatch ok even when no text is extracted');
+ok(!$pdf->{client_extract}, 'no pdf.js marker: home JawnOS::PDF::Text server extractor');
+is(ref($pdf->{chapters}), 'ARRAY', 'pdf chapters array');
 
 my $bad = subs::reading_extract_book('/nonexistent/book.mobi');
 ok(!$bad->{ok}, 'unsupported format rejected');

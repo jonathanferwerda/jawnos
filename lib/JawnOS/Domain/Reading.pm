@@ -279,10 +279,9 @@ sub reading_extract_epub {
 	};
 }
 
-# Dispatch by extension. PDF text is extracted client-side with pdf.js (the
-# house ships it under public/js/office/vendor); the server owns shelf, progress
-# and appointments, so a PDF open returns a client-extract marker with no
-# server-side chapter text.
+# Dispatch by extension. EPUB is unzipped server-side; PDF text is read by the
+# home JawnOS::PDF::Text reader (FlateDecode/WinAnsi content streams), so both
+# formats return reflowed server chapters and no pdf.js is shipped to the reader.
 sub reading_extract_book {
 	my ($path) = @_;
 	my $ext = _reading_ext($path);
@@ -290,13 +289,17 @@ sub reading_extract_book {
 		return reading_extract_epub($path);
 	}
 	if ($ext eq 'pdf') {
+		my $pages = eval { require JawnOS::PDF::Text; JawnOS::PDF::Text::extract_pages($path) };
+		if (!$pages || ref($pages) ne 'ARRAY' || !@$pages) {
+			return { ok => 1, format => 'pdf', chapters => [], title => undef, author => undef, unsupported => 1 };
+		}
+		my $html = join("\n", map { $_->{'html'} // '' } @$pages);
 		return {
-			ok             => 1,
-			format         => 'pdf',
-			client_extract => 'pdfjs',
-			chapters       => [],
-			title          => undef,
-			author         => undef,
+			ok       => 1,
+			format   => 'pdf',
+			chapters => [ { idx => 0, title => 'Book', html => $html } ],
+			title    => undef,
+			author   => undef,
 		};
 	}
 	return { ok => 0, error => "unsupported book format: " . ($ext || 'unknown') };
