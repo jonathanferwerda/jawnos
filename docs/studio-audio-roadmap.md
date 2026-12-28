@@ -79,6 +79,20 @@ engine could monitor, a guitar plugged into the interface was silent by design, 
 instrument input is **channel 1** (the mic is 0), and the
 patch cable used for the latency measurements still occupies it unless it has been unplugged.
 
+**The recorded note chart, 2026-12-28.** A finished Studio take is read once — the page
+as soon as the take decodes, the server when a saved take is charted — into an invisible
+note chart kept beside the song: segments of notes in seconds, a twelve-pitch-class chroma
+and the key signature (Krumhansl-Kessler major/minor correlation, with the relative key).
+`lib/JawnOS/Domain/StudioNotes.pm` holds the pure WAV/PCM16 detector, key maths, chart
+validation/merge and `studio_notes_companion` (a bass + chord pad synth clip in the
+detected key); `public/js/manager/studio/18_note_chart.js` is the browser's copy and posts a
+finished take's chart on decode. `lib/JawnOS/Routes/manager_studio_notes.pm` /
+`Controller/manager_studio_notes.pm` add `GET|POST /manager/studio/chart` and
+`GET /manager/studio/companion`; `lib/JawnOS/Routes.pm` appends the module to `@NAMES`, and
+`lib/JawnOS/Controller/manager_misc9.pm`'s Studio Save handler folds each saved take file's
+chart into the song appointment's `admin.note_chart` (never in the UI), so the Studio AI can
+read the key and write complementary music. Tests: `t/536-studio-note-chart.t`.
+
 **The panel layout, as it was meant.** The four panels should *pack*: a panel claims the span it
 needs and the others reflow around it (CSS grid auto-flow with spans, or a masonry of columns),
 rather than a fixed 2×2 where the transport always owns a quarter of the desk. The dock/float and

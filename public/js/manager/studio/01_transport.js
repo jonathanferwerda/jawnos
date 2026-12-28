@@ -1728,6 +1728,9 @@ function studioTakeRequestBuffer(take) {
 	}).then(function (audio) {
 		take.buffer = audio;
 		delete take.bufferLoading;
+		// The invisible note chart reads a freshly recorded take once its audio
+		// decodes; nothing is drawn and a saved take (a uuid) is left to the song.
+		if (typeof studioNoteChartTake === 'function') { studioNoteChartTake(take); }
 		// The element owns a video's length: its audio track can stop before the
 		// last frame, so only an audio take takes the decoded duration.
 		var video = !!(take.encoding && String(take.encoding).indexOf('video') !== -1);

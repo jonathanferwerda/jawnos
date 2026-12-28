@@ -17,6 +17,7 @@
      15_house_patch.js - the plan's other sources in the input picker: monitor, mute, inserts, bus take
      16_bounce.js  - print a take or a selection through its pedal chain
      17_tools.js   - cursor/select/cut, the cross-lane selection and its actions
+     18_note_chart.js - the invisible chart of a recorded take: notes, chroma, key
      19_notes.js   - the note editor: piano roll, notes in beats, velocity lane
      20_media.js   - the Media sheet: every take in the song, its track and time
      21_video_engine.js - the engine preview: the plan/start/stop socket and JVID frames

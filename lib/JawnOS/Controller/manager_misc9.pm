@@ -878,14 +878,25 @@ sub action_28480 {
 		$write->{'uuid'} = $uuid;
 		my $song_saved = &subs::db_select('appointments', undef, { uuid => $uuid, app => $app })->hashes->[0];
 		my $old_files = eval { return decode_json $song_saved->{'file'} } || [];
+		my $old_data = eval { decode_json($song_saved->{'data'} // '') };
+		if (ref $old_data eq 'HASH' && ref $old_data->{'admin'} eq 'HASH'
+			&& ref $old_data->{'admin'}->{'note_chart'} eq 'HASH') {
+			$data->{'admin'} = {} unless ref $data->{'admin'} eq 'HASH';
+			$data->{'admin'}->{'note_chart'} = $old_data->{'admin'}->{'note_chart'}
+				unless ref $data->{'admin'}->{'note_chart'} eq 'HASH';
+		}
 		push @files, @{$old_files};
 		&studio_media_import_collect($imports, $take_location, &studio_take_folder(), \@files);
 	 	$write->{'file'} = encode_json \@files;
+		&studio_notes_song_attach($data, \@files) if defined &studio_notes_song_attach;
+		$write->{'data'} = encode_json $data;
 		&subs::db_update('appointments', $write, { uuid => $uuid, app => $app });
 	}
 	else {
 		&studio_media_import_collect($imports, $take_location, &studio_take_folder(), \@files);
 		$write->{'file'} = encode_json \@files;
+		&studio_notes_song_attach($data, \@files) if defined &studio_notes_song_attach;
+		$write->{'data'} = encode_json $data;
 		&appointment_writer($c,$write);
 	}
 
