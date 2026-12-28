@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-28
 
+- v0.1.7630 - Coding + MCP: sibling checkouts (jawnos-app, jawnos-website) end to end
 - v0.1.7628 - Trunk fix: map _audio_manage_devices (Audio.pm) in Loader.pm
 - v0.1.7627 - test map: exclude / . - at the word boundary for a no-slash path
 - test map: match a no-slash path as a whole word, not inside a longer name

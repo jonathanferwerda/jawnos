@@ -674,6 +674,7 @@ sub _app_action_pending_reload;
 sub _app_verify_seen;
 sub _app_expect_field;
 sub coding_rel;
+sub coding_touch_key;
 sub coding_execute;
 sub coding_system_prompt;
 sub coding_conversation_load;

@@ -2107,6 +2107,91 @@ sub coding_project_default {
 		base_ref => 'origin/working', kind => 'jawnos', test_command => '' };
 }
 
+# The sibling checkouts the house also works in (the Android app fork and the
+# website). Each is a built-in plain project while its folder is there: the
+# app branches from its jawnos branch, the website from main.
+sub coding_project_siblings {
+	my @out;
+	for my $spec (
+		[ 'jawnos-app', 'JawnOS App', '~/jawnos-app/termux-app', 'jawnos' ],
+		[ 'jawnos-website', 'JawnOS Website', '~/jawnos-website', 'main' ],
+	) {
+		my ($name, $label, $path, $base) = @$spec;
+		$path = &subs::home($path);
+		next unless -d $path && -d "$path/.git";
+		push @out, { name => $name, label => $label, path => $path,
+			base_ref => $base, kind => 'plain', test_command => '' };
+	}
+	return @out;
+}
+
+# Every sibling root a Coding path may name beyond the run's own repo: the app
+# checkout with its ~/jawnos-app/worktrees worktrees, and the website with its
+# own worktree list. Real paths, longest first.
+sub coding_sibling_roots {
+	my @roots;
+	my %seen;
+	my $add = sub {
+		my ($p) = @_;
+		return unless defined $p && length $p && -d $p;
+		my $real = &coding_real_path($p);
+		$real = $p unless length $real;
+		push @roots, $real unless $seen{$real}++;
+	};
+	for my $spec (
+		'~/jawnos-app/termux-app',
+		'~/jawnos-website',
+	) {
+		my $primary = &subs::home($spec);
+		next unless -d "$primary/.git";
+		$add->($primary);
+		if (defined $coding_git_run) {
+			my ($out, $ok) = $coding_git_run->('git', '-C', $primary, 'worktree', 'list', '--porcelain');
+			# The git helper hands back one trimmed line (newlines joined as spaces),
+			# so the worktree rows are read by their "worktree PATH" to "HEAD" shape.
+			for my $m ((defined $ok && $ok ? ($out // '') : '') =~ /worktree\s+(\S+)\s+HEAD/g) {
+				$add->($m);
+			}
+		}
+	}
+	return sort { length($b) <=> length($a) } @roots;
+}
+
+# The checkout root a real absolute path resolves in: the run's own repo first,
+# then a sibling root that contains it. '' when it is in neither.
+sub coding_root_for {
+	my ($abs) = @_;
+	return '' unless defined $abs && length $abs;
+	my @cands;
+	my $rr = &coding_real_path(&coding_repo());
+	push @cands, $rr if length $rr;
+	push @cands, &coding_sibling_roots();
+	my %seen;
+	for my $r (sort { length($b) <=> length($a) } grep { !$seen{$_}++ } @cands) {
+		return $r if $abs eq $r || index($abs, "$r/") == 0;
+	}
+	return '';
+}
+
+# The sibling checkouts the house also works in (the Android app fork and the
+# website). Each is a built-in plain project while its folder is there: the
+# app branches from its jawnos branch and keeps its worktrees in
+# ~/jawnos-app/worktrees, the website from main.
+sub coding_project_siblings {
+	my @out;
+	for my $spec (
+		[ 'jawnos-app', 'JawnOS App', '~/jawnos-app/termux-app', 'jawnos' ],
+		[ 'jawnos-website', 'JawnOS Website', '~/jawnos-website', 'main' ],
+	) {
+		my ($name, $label, $path, $base) = @$spec;
+		$path = &subs::home($path);
+		next unless -d $path && -d "$path/.git";
+		push @out, { name => $name, label => $label, path => $path,
+			base_ref => $base, kind => 'plain', test_command => '' };
+	}
+	return @out;
+}
+
 sub coding_project_saved_list {
 	my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'coding_projects', device => 'all' }) };
 	$raw = eval { &subs::setting_grabber({ app => '__president', setting => 'coding_projects' }) }
@@ -2135,6 +2220,7 @@ sub coding_project_list {
 		};
 	};
 	$push->(&coding_project_default());
+	$push->($_) for &coding_project_siblings();
 	$push->($_) for @{&coding_project_saved_list()};
 	# Legacy roots: every configured *_location folder is a plain project too.
 	my $misc = eval { &subs::misc_setting_list() } || {};

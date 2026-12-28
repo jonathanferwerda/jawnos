@@ -782,13 +782,24 @@ sub print_conflict {
 sub jobs_script_for {
 	my ($root) = @_;
 	return '' unless defined $root && length $root;
-	my $p = "$root/scripts/agent_jobs.pl";
-	return '' unless -f $p;
-	open(my $fh, '<', $p) or return '';
-	local $/;
-	my $text = <$fh>;
-	close $fh;
-	return (defined $text && $text =~ /cmd eq 'guard'/) ? $p : '';
+	# A sibling checkout (jawnos-app worktrees, jawnos-website) carries no
+	# scripts/agent_jobs.pl of its own; the house script beside this one runs
+	# from the checkout's cwd and keeps that checkout's own board. Any other
+	# checkout (a fixture repo, a jawnos worktree) keeps the claim-only
+	# behaviour when it has no jobs script of its own.
+	my $script_dir = dirname(abs_path($0) // $0);
+	my $sibling = ($root =~ m{/(?:jawnos-app|jawnos-website)(?:/|$)}) ? 1 : 0;
+	my @cand = ("$root/scripts/agent_jobs.pl");
+	push @cand, "$script_dir/agent_jobs.pl" if $sibling;
+	for my $p (@cand) {
+		next unless -f $p;
+		open(my $fh, '<', $p) or next;
+		local $/;
+		my $text = <$fh>;
+		close $fh;
+		return $p if defined $text && $text =~ /cmd eq 'guard'/;
+	}
+	return '';
 }
 
 sub run_jobs_json {

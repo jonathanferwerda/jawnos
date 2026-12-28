@@ -772,6 +772,17 @@ Set `JAWNOS_EXTRA_ROOTS` to a colon-separated list of additional repo
 primaries to allow more checkouts; the two house siblings are added
 automatically when present. The same traversal (`..`), real-path/symlink,
 forbidden-path and primary-checkout checks apply to every root, and the jawnos
-primary stays read-only for agents. Reads and greps use the same root list
+primary stays read-only for agents. A sibling's primary checkout is read-only
+too (writes belong in its worktrees); its worktrees are writable like any
+jawnos worktree. Reads and greps use the same root list
 after the MCP server reconnects; write/patch calls go through the per-call
 writer subprocess.
+
+A sibling worktree carries no `scripts/agent_claim.pl` or `agent_jobs.pl` of its
+own: `agent_claim.pl` falls back to the house `agent_jobs.pl` beside it, so a
+claim in `~/jawnos-app/worktrees/<task>` links a slice on that checkout's own
+board and the write guard passes. The Coding agent reaches the same sibling
+roots (`coding_sibling_roots`, `coding_root_for`: built-in `jawnos-app` and
+`jawnos-website` projects, app worktrees under `~/jawnos-app/worktrees`); its
+write/patch/cat guards, claim guard and touched-file keys use the resolved
+checkout root, and a sibling file is not run through the house verifier.

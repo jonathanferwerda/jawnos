@@ -533,10 +533,18 @@ sub error_watch_path {
 # Apply path runs, so the agent learns at once instead of staging a file that
 # breaks the tree. Returns '' when it passes, else the reason.
 sub coding_verify_text {
-	my ($rel, $content) = @_;
+	my ($rel, $content, $abs) = @_;
 	return '' unless defined $content && length $content;
 	my $repo = &error_watch_repo();
 	return '' unless -f "$repo/scripts/verify_change.pl";
+	# A file in a sibling checkout (jawnos-app, jawnos-website) or one of their
+	# worktrees is not governed by the house verifier: its own toolchain checks it.
+	if (defined $abs && length $abs) {
+		my $repo_real = Cwd::abs_path($repo);
+		$repo_real = $repo unless defined $repo_real && length $repo_real;
+		return '' unless length $repo_real
+			&& ($abs eq $repo_real || index($abs, "$repo_real/") == 0);
+	}
 	my $ext = ($rel =~ /\.([A-Za-z0-9]+)$/) ? lc $1 : '';
 	return '' unless $ext =~ /^(?:pl|pm|t|js|mjs|cjs|ep|json)$/;
 	# perl -c runs a file's BEGIN blocks, so compiling proposed Perl would run

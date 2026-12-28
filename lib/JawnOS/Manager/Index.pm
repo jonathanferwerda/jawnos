@@ -155,6 +155,7 @@ our %SUB = (
 	'coding_conversation_save'               => 'JawnOS/Manager/Part29.pm',
 	'coding_execute'                         => 'JawnOS/Manager/Part29.pm',
 	'coding_rel'                             => 'JawnOS/Manager/Part29.pm',
+	'coding_touch_key'                       => 'JawnOS/Manager/Part29.pm',
 	'coding_system_prompt'                   => 'JawnOS/Manager/Part29.pm',
 	'construct_crest_find_by_uuid'           => 'JawnOS/Manager/Part20.pm',
 	'construct_crest_install'                => 'JawnOS/Manager/Part21.pm',

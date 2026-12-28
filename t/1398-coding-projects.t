@@ -182,6 +182,43 @@ subtest 'a plain project gets its own pack, jawnos keeps the house one' => sub {
 	like($house, qr/never tests_for --staged/, 'the house project keeps the house pack');
 };
 
+subtest 'sibling checkouts are built-in projects and resolve as path roots' => sub {
+	my $home = tempdir(CLEANUP => 1);
+	my $app = "$home/jawnos-app/termux-app";
+	my $site = "$home/jawnos-website";
+	make_path("$app/.git", "$home/jawnos-app/worktrees/t1", "$site/.git");
+	no warnings 'redefine';
+	local *subs::setting_grabber = sub { undef };
+	local *subs::setting_setter = sub { 1 };
+	local *subs::home = sub {
+		my ($p) = @_;
+		$p = '' unless defined $p;
+		$p =~ s{^~}{$home};
+		return $p;
+	};
+	local *subs::format_name = sub { $_[0] };
+	local *subs::device_setter = sub { 'local' };
+	local *subs::misc_setting_list = sub { {} };
+	local *subs::coding_repo = sub { "$home/jawnos" };
+
+	my $list = &subs::coding_project_list();
+	my ($a) = grep { $_->{'name'} eq 'jawnos-app' } @{$list};
+	ok($a, 'the app checkout lists as a built-in project');
+	is($a->{'path'}, $app, 'at ~/jawnos-app/termux-app');
+	is($a->{'base_ref'}, 'jawnos', 'branching from its jawnos branch');
+	my ($w) = grep { $_->{'name'} eq 'jawnos-website' } @{$list};
+	ok($w, 'the website lists as a built-in project');
+	is($w->{'base_ref'}, 'main', 'branching from main');
+
+	my @roots = &subs::coding_sibling_roots();
+	ok((grep { $_ eq $app } @roots), 'the app checkout is a sibling root');
+	ok((grep { $_ eq $site } @roots), 'and the website');
+	is(&subs::coding_root_for("$app/app/src/main/Java.java"), $app,
+		'a path in the app checkout resolves to the app root');
+	is(&subs::coding_root_for("$home/jawnos/lib/Thing.pm"), "$home/jawnos",
+		'and a path in the run own repo resolves to that repo');
+};
+
 # --- the route and the pickers ---------------------------------------------------
 subtest 'the project route and picker plumbing' => sub {
 	my $misc_ctrl = source('lib/JawnOS/Controller/manager_misc11.pm');

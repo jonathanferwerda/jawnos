@@ -3790,6 +3790,19 @@ sub coding_rel($rel) {
 	return $rel;
 }
 
+# The key a touched path is recorded under: repo-relative for a file in the run's
+# own checkout (the commit pathspec expects that), the absolute real path for a
+# file in a sibling checkout (jawnos-app, jawnos-website) or one of its worktrees.
+sub coding_touch_key($abs) {
+	return '' unless defined $abs && length $abs;
+	my $repo = coding_repo();
+	my $repo_real = &subs::coding_real_path($repo);
+	if (length $repo_real && ($abs eq $repo_real || index($abs, "$repo_real/") == 0)) {
+		return coding_rel(substr($abs, length $repo_real));
+	}
+	return $abs;
+}
+
 # The wall-clock deadline (epoch seconds, from the run loop) of the coding run
 # executing an action. Every tool timeout below is clipped to it, so a long
 # tool cannot outlive the run's budget.
@@ -4004,68 +4017,119 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 	# files are not the tree's history, so they stay writable. Access Off
 	# does not lift this - it widens the shell, not the tree.
 	my $primary_write_block = sub {
-		my ($rel) = @_;
+		my ($rel, $abs) = @_;
 		$rel = '' unless defined $rel;
 		return '' if $rel eq '.shots' || index($rel, '.shots/') == 0;
 		my $repo_now = coding_repo();
 		my $repo_real = &subs::coding_real_path($repo_now);
 		return '' unless length $repo_real;
-		# Every registered project's primary checkout is read-only, not only
-		# ~/jawnos: writes belong in that project's own worktrees.
+		# The checkout root this path belongs to: the run's own repo, or a sibling
+		# checkout (jawnos-app, jawnos-website) or one of their worktrees.
+		my $root_real = length($abs // '') ? &subs::coding_root_for($abs) : $repo_real;
+		return '' unless length $root_real;
+		my $rel_root = length($abs // '') && $root_real ne $repo_real ? substr($abs, length($root_real)) : $rel;
+		$rel_root =~ s{^/+}{};
+		return '' if $rel_root eq '.shots' || index($rel_root, '.shots/') == 0;
+		# Is that root its repository's primary checkout? A linked worktree has a
+		# `.git` file (or a different git dir); the primary is the checkout whose
+		# git common dir is its own .git.
+		my ($gd) = $subs::coding_git_run->('git', '-C', $root_real, 'rev-parse', '--path-format=absolute', '--git-common-dir');
+		$gd = '' unless defined $gd;
+		$gd =~ s/\s+$//;
+		my $gd_dir = length $gd ? $gd : '';
+		$gd_dir =~ s{/\.git/?$}{};
+		return '' unless length $gd_dir && $gd_dir eq $root_real;
+		# Only a house project's primary (the built-in jawnos, a registered
+		# project, or a sibling checkout) is read-only: a plain folder worked in
+		# place, or a fixture repo, keeps its own rules.
 		my %primary;
 		my $primary_now = &subs::coding_real_path(&subs::home('~/jawnos'));
-		$primary{$primary_now} = '' if length $primary_now;
+		$primary{$primary_now} = 1 if length $primary_now;
 		my $projects = eval { &subs::coding_project_list() };
 		if (ref $projects eq 'ARRAY') {
 			foreach my $rec ( @{$projects} ) {
 				next unless ref $rec eq 'HASH' && defined $rec->{'path'} && length $rec->{'path'};
 				my $real = &subs::coding_real_path($rec->{'path'});
-				next unless length $real;
-				my $base = $rec->{'base_ref'} || '';
-				$primary{$real} = $base
-					if !exists $primary{$real} || (length $base && !length $primary{$real});
+				$primary{$real} = 1 if length $real;
 			}
 		}
-		return '' unless exists $primary{$repo_real};
-		my $base_ref = $primary{$repo_real};
-		$base_ref = 'HEAD' unless defined $base_ref && length $base_ref;
-		my (undef, $ignored) = $subs::coding_git_run->('git', '-C', $repo_now, 'check-ignore', '-q', '--', $rel);
+		return '' unless $primary{$root_real};
+		my (undef, $ignored) = $subs::coding_git_run->('git', '-C', $root_real, 'check-ignore', '-q', '--', $rel_root);
 		return '' if $ignored;
-		return 'refused: ' . (length $rel ? "$rel is" : 'this is') . ' in the primary checkout, which is read-only for agents at every access level - writes belong in a worktree. Make one from the repo root (git worktree add .worktrees/<task> -b agent/<task> ' . $base_ref . '), run the thread there (its Folder), and write there instead. (.shots/ and gitignored files are exempt.)';
-	};
-	# Preflight checks for write and patch: generated targets are refused with
-	# the command that owns them, a high-confidence secret literal in added
-	# text is refused without echoing it, and post-write hints name missing
-	# language labels, non-fixture contacts and the jawncode emit command.
-	my $write_target_block = sub {
-		my ($rel) = @_;
-		$rel = '' unless defined $rel;
-		if ($rel =~ m{^perl/gb/(?:app_actions|guide_tools|coding_tools|capability_policy)_generated\.pl$}) {
-			return "refused: generated jawncode registry: edit the .jawncode source and run perl scripts/jawncode_emit_registry.pl --out t/fixtures/jawncode-app-actions.json --module-out --tools-module-out --coding-module-out --policy-out --policy-module-out and --guard ($rel)";
+		my $base_ref = 'HEAD';
+		my $wt_hint = '.worktrees/<task>';
+		if ($root_real ne $repo_real) {
+			my $pname = $root_real;
+			$pname =~ s{.*/}{};
+			if ($pname eq 'termux-app') {
+				(my $parent = $root_real) =~ s{/[^/]+$}{};
+				$wt_hint = "$parent/worktrees/<task>";
+				$base_ref = 'jawnos';
+			}
+			elsif ($pname eq 'jawnos-website') { $base_ref = 'main'; }
+			else {
+				my $proj = eval { &subs::coding_project_for_path($root_real) } || {};
+				$base_ref = ($proj->{'base_ref'} || 'HEAD');
+			}
 		}
-		return 'refused: VERSION is bumped by scripts/version_bump.pl (or the lander), not edited by hand' if $rel eq 'VERSION';
-		return 'refused: the lander writes docs/CHANGELOG.md' if $rel eq 'docs/CHANGELOG.md';
-		return "refused: generated build directory: do not write generated build output ($rel)" if $rel =~ m{^(?:\.pio|build)/};
+		else {
+			my $primary_now = &subs::coding_real_path(&subs::home('~/jawnos'));
+			if ($root_real eq $primary_now) { $base_ref = 'origin/working'; }
+			else {
+				my $proj = eval { &subs::coding_project_for_path($root_real) } || {};
+				$base_ref = ($proj->{'base_ref'} || 'HEAD');
+			}
+		}
+		return 'refused: ' . (length $rel_root ? "$rel_root is" : 'this is') . ' in the primary checkout, which is read-only for agents at every access level - writes belong in a worktree. Make one from the repo root (git worktree add ' . $wt_hint . ' -b agent/<task> ' . $base_ref . '), run the thread there (its Folder), and write there instead. (.shots/ and gitignored files are exempt.)';
+	};
+	# Where a resolved path lives: the checkout root (the run's own repo, or a
+	# sibling checkout / worktree it also reaches) and the path relative to it.
+	my $target_of = sub {
+		my ($abs) = @_;
+		my $repo = coding_repo();
+		my $repo_real = &subs::coding_real_path($repo);
+		my $root = &subs::coding_root_for($abs);
+		$root = $repo_real if !length $root && length $repo_real;
+		return ($root, substr($abs, length $root)) if length $root;
+		return ($repo_real, '');
+	};
+	my $write_target_block = sub {
+		my ($rel, $abs) = @_;
+		my $repo_real = &subs::coding_real_path(coding_repo());
+		my ($root, $relroot) = length($abs // '') ? $target_of->($abs) : ($repo_real, $rel);
+		$relroot = coding_rel($relroot);
+		if (length $root && $root eq $repo_real) {
+			if ($relroot =~ m{^perl/gb/(?:app_actions|guide_tools|coding_tools|capability_policy)_generated\.pl$}) {
+				return "refused: generated jawncode registry: edit the .jawncode source and run perl scripts/jawncode_emit_registry.pl --out t/fixtures/jawncode-app-actions.json --module-out --tools-module-out --coding-module-out --policy-out --policy-module-out and --guard ($relroot)";
+			}
+			return 'refused: VERSION is bumped by scripts/version_bump.pl (or the lander), not edited by hand' if $relroot eq 'VERSION';
+			return 'refused: the lander writes docs/CHANGELOG.md' if $relroot eq 'docs/CHANGELOG.md';
+		}
+		return "refused: generated build directory: do not write generated build output ($relroot)" if $relroot =~ m{^(?:\.pio|build)/};
 		return '';
 	};
 	# The claim-slice guard mirrors agent_write.pl: a Coding write needs an active
 	# claim linked to a live slice when the checkout has the claim board. .shots
 	# and gitignored files stay exempt; fixture repos without the scripts skip it.
 	my $claim_guard_block = sub {
-		my ($rel) = @_;
-		$rel = '' unless defined $rel;
-		return '' if $rel eq '.shots' || index($rel, '.shots/') == 0;
+		my ($rel, $abs) = @_;
 		my $repo = coding_repo();
 		return '' unless defined $repo && length $repo;
-		my $claim_script = "$repo/scripts/agent_claim.pl";
-		return '' unless -f $claim_script;
-		my (undef, $ignored) = $subs::coding_git_run->('git', '-C', $repo, 'check-ignore', '-q', '--', $rel);
+		my $repo_real = &subs::coding_real_path($repo);
+		my ($root, $relroot) = length($abs // '') ? $target_of->($abs) : ($repo_real, $rel);
+		$relroot = coding_rel($relroot);
+		return '' if $relroot eq '.shots' || index($relroot, '.shots/') == 0;
+		my $claim_script = '';
+		for my $p ("$repo/scripts/agent_claim.pl", &subs::home('~/jawnos') . '/scripts/agent_claim.pl') {
+			if (-f $p) { $claim_script = $p; last; }
+		}
+		return '' unless length $claim_script;
+		my (undef, $ignored) = $subs::coding_git_run->('git', '-C', $root, 'check-ignore', '-q', '--', $relroot);
 		return '' if $ignored;
-		my $root = &subs::coding_real_path($repo) || $repo;
 		my $agent = &subs::coding_claim_agent($claim_scope);
 		local $ENV{'JAWNOS_AGENT'} = $agent if defined $agent && length $agent;
 		my ($out) = $coding_tool_run->([ $^X, $claim_script, 'write-guard',
-			'--worktree', $root, '--paths', $rel, '--json' ], 15, $repo);
+			'--worktree', $root, '--paths', $relroot, '--json' ], 15, $root);
 		$out = defined $out ? &subs::coding_text_chars($out) : '';
 		my $data = eval { decode_json($out) };
 		return '' if ref $data eq 'HASH' && $data->{'ok'};
@@ -4075,7 +4139,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		$claim_err = 'the claimed slice guard could not run' unless defined $claim_err && length $claim_err;
 		$claim_err =~ s/\s+/ /g;
 		return "refused: claim guard: $claim_err\n"
-			. "(claim the paths with the claim verb (do:\"claim\", goal, paths) or run `perl scripts/agent_claim.pl claim --goal <task> --paths $rel` which creates/links a job, or create a job and claim it: use the job verb post then take; .shots/ and gitignored files are exempt)";
+			. "(claim the paths with the claim verb (do:\"claim\", goal, paths) or run `perl scripts/agent_claim.pl claim --goal <task> --paths $relroot` which creates/links a job, or create a job and claim it: use the job verb post then take; .shots/ and gitignored files are exempt)";
 	};
 	my $added_lines = sub {
 		my ($old_text, $new_text, $is_new) = @_;
@@ -4974,9 +5038,10 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		foreach my $h (@hunks) {
 			return 'refused: every patch hunk needs a "path" (give one "path" on the patch for all hunks, or a "path" on each hunk), and nothing was written.'
 				unless defined $h->{'path'} && length $h->{'path'};
-			my $blocked = $primary_write_block->(coding_rel($h->{'path'}));
+			my $habs = coding_path($h->{'path'});
+			my $blocked = $primary_write_block->(coding_rel($h->{'path'}), $habs);
 			return $blocked if length $blocked;
-			my $target_block = $write_target_block->(coding_rel($h->{'path'}));
+			my $target_block = $write_target_block->(coding_rel($h->{'path'}), $habs);
 			return $target_block if length $target_block;
 		}
 		# Group by file, in the order given, reading each file once and
@@ -4987,7 +5052,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			my $abs = coding_path($h->{'path'});
 			return 'refused: that path is outside the repo or not allowed' unless $abs;
 			return 'no such file: ' . $h->{'path'} unless -f $abs;
-			my $rel = coding_rel($h->{'path'});
+			my $rel = coding_touch_key($abs);
 			unless (exists $orig{$rel}) {
 				my $text = &subs::coding_text_chars(eval { read_file($abs) } // '');
 				$text =~ s/\x00//g;
@@ -5025,7 +5090,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 				if defined $skind;
 		}
 		foreach my $rel (@files) {
-			my $claim_block = $claim_guard_block->($rel);
+			my $claim_block = $claim_guard_block->($rel, $abs_of{$rel});
 			return $claim_block if length $claim_block;
 		}
 		my %expect_of;
@@ -5073,7 +5138,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		# every file this patch wrote: a broken tree is worse than the
 		# change not being made.
 		foreach my $rel (@files) {
-			my $problem = &subs::coding_verify_text($rel, $cur{$rel});
+			my $problem = &subs::coding_verify_text($rel, $cur{$rel}, $abs_of{$rel});
 			$problem = $coding_compile_check->($abs_of{$rel}) unless length $problem;
 			if (length $problem) {
 				&subs::coding_write_file($abs_of{$_}, $orig{$_}) foreach @files;
@@ -5149,12 +5214,12 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 	if ($a eq 'write') {
 		my $abs = coding_path($action->{'path'});
 		return 'refused: that path is outside the repo or not allowed' unless $abs;
-		my $rel = coding_rel($action->{'path'});
-		my $blocked = $primary_write_block->($rel);
+		my $rel = coding_touch_key($abs);
+		my $blocked = $primary_write_block->(coding_rel($action->{'path'}), $abs);
 		return $blocked if length $blocked;
-		my $target_block = $write_target_block->($rel);
+		my $target_block = $write_target_block->(coding_rel($action->{'path'}), $abs);
 		return $target_block if length $target_block;
-		my $claim_block = $claim_guard_block->($rel);
+		my $claim_block = $claim_guard_block->(coding_rel($action->{'path'}), $abs);
 		return $claim_block if length $claim_block;
 		my $content = $action->{'content'};
 		$content = '' unless defined $content;
@@ -5182,7 +5247,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		$touched->{ $rel } = 1 if $touched;
 		# tell the agent at once when what it just wrote cannot parse or compile,
 		# and put the tree back: a broken file must not survive a failed write.
-		my $problem = &subs::coding_verify_text($rel, $content);
+		my $problem = &subs::coding_verify_text($rel, $content, $abs);
 		$problem = $coding_compile_check->($abs) unless length $problem;
 		if (length $problem) {
 			if ($existed) {
@@ -5235,12 +5300,12 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		}
 		my $abs = coding_path($action->{'path'});
 		return 'refused: that path is outside the repo or not allowed' unless $abs;
-		my $rel = coding_rel($action->{'path'});
-		my $blocked = $primary_write_block->($rel);
+		my $rel = coding_touch_key($abs);
+		my $blocked = $primary_write_block->(coding_rel($action->{'path'}), $abs);
 		return $blocked if length $blocked;
-		my $target_block = $write_target_block->($rel);
+		my $target_block = $write_target_block->(coding_rel($action->{'path'}), $abs);
 		return $target_block if length $target_block;
-		my $claim_block = $claim_guard_block->($rel);
+		my $claim_block = $claim_guard_block->(coding_rel($action->{'path'}), $abs);
 		return $claim_block if length $claim_block;
 		my $content = $action->{'content'};
 		return 'refused: cat mode ' . $mode . ' needs "content"'
@@ -5327,7 +5392,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 				$problem = substr($line, 0, 300);
 			}
 		}
-		$problem = &subs::coding_verify_text($rel, $new_text) unless length $problem;
+		$problem = &subs::coding_verify_text($rel, $new_text, $abs) unless length $problem;
 		$problem = $coding_compile_check->($abs) unless length $problem;
 		if (length $problem) {
 			if ($existed) {
@@ -5359,7 +5424,8 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 	}
 	if ($a eq 'claim') {
 		my $repo = coding_repo();
-		my $script = "$repo/scripts/agent_claim.pl";
+		my $script = -f "$repo/scripts/agent_claim.pl" ? "$repo/scripts/agent_claim.pl"
+			: &subs::home('~/jawnos') . '/scripts/agent_claim.pl';
 		return '(no claim board here: scripts/agent_claim.pl is only in the JawnOS checkout)'
 			unless -f $script;
 		my $do = $action->{'do'};
@@ -5478,7 +5544,8 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 
 	if ($a eq 'job') {
 		my $repo = coding_repo();
-		my $script = "$repo/scripts/agent_jobs.pl";
+		my $script = -f "$repo/scripts/agent_jobs.pl" ? "$repo/scripts/agent_jobs.pl"
+			: &subs::home('~/jawnos') . '/scripts/agent_jobs.pl';
 		return '(no job board here: scripts/agent_jobs.pl is only in the JawnOS checkout)'
 			unless -f $script;
 		my $do = $action->{'do'};
@@ -5600,7 +5667,8 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 				# A Coding job take also claims the slice: the claim script runs the
 				# job guard (refusing done or another agent's active job) before
 				# creating/refreshing this worktree's claim and taking the job.
-				my $claim_script = "$repo/scripts/agent_claim.pl";
+				my $claim_script = -f "$repo/scripts/agent_claim.pl" ? "$repo/scripts/agent_claim.pl"
+					: &subs::home('~/jawnos') . '/scripts/agent_claim.pl';
 				my $auto_claim = '';
 				if (-f $claim_script) {
 					my ($jout) = $coding_tool_run->([ $^X, $script, 'list', '--id', "$id", '--status', 'all', '--json' ], 15, $repo);

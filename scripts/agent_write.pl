@@ -259,6 +259,7 @@ $git_common = abs_path("$primary/.git") // "$primary/.git" unless length $git_co
 my $primary_real = abs_path($primary) // $primary;
 
 my @wt_roots;
+my @primary_reals = ($primary_real);
 {
 	my ($out) = run_in(undef, 5, 'git', '-C', $primary, 'worktree', 'list', '--porcelain');
 	for my $line (split /\n/, ($out // '')) {
@@ -286,14 +287,20 @@ push @wt_roots, $primary_real unless grep { $_ eq $primary_real } @wt_roots;
         push @wt_roots, $r;
         my ($out, $code) = run_in(undef, 8, 'git', '-C', $r, 'worktree', 'list', '--porcelain');
         next unless defined $code && $code == 0 && defined $out;
+        my $first = 1;
         for my $line (split /\n/, $out) {
             next unless $line =~ /^worktree\s+(.+)$/;
             my $real = abs_path($1);
-            push @wt_roots, (defined $real && length $real ? $real : $1);
+            my $p = (defined $real && length $real ? $real : $1);
+            push @primary_reals, $p if $first;
+            $first = 0;
+            push @wt_roots, $p;
         }
     }
     my %seen_root;
     @wt_roots = grep { length && !$seen_root{$_}++ } @wt_roots;
+    my %seen_primary;
+    @primary_reals = grep { length && !$seen_primary{$_}++ } @primary_reals;
 }
 
 
@@ -398,8 +405,20 @@ sub resolve_target {
 	for my $re (@FORBIDDEN) {
 		return (undef, "that path is not allowed ($rel)") if $rel =~ $re;
 	}
-	if ($root eq $primary_real && !git_ignored($primary_real, $rel)) {
-		return (undef, "$rel is in the primary checkout, which is read-only for agents at every access level - writes belong in a worktree. Make one from the repo root (git worktree add .worktrees/<task> -b agent/<task> origin/working), run the thread there, and write there instead. (.shots/ and gitignored files are exempt.)");
+	if (grep { $_ eq $root } @primary_reals) {
+		my $base_ref = 'origin/working';
+		my $wt_hint = '.worktrees/<task>';
+		if ($root ne $primary_real) {
+			my $pname = basename($root);
+			$base_ref = 'HEAD';
+			if ($pname eq 'termux-app') {
+				$wt_hint = dirname($root) . '/worktrees/<task>';
+				$base_ref = 'jawnos';
+			}
+			elsif ($pname eq 'jawnos-website') { $base_ref = 'main'; }
+		}
+		return (undef, "$rel is in the primary checkout, which is read-only for agents at every access level - writes belong in a worktree. Make one from the repo root (git worktree add $wt_hint -b agent/<task> $base_ref), run the thread there, and write there instead. (.shots/ and gitignored files are exempt.)")
+			unless git_ignored($root, $rel);
 	}
 	return (undef, 'that path is a symlink, which the agent may not write through') if -l $abs;
 	return ({ abs => $real, root => $root, rel => $rel }, '');

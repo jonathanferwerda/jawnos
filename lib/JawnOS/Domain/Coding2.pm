@@ -2654,6 +2654,7 @@ our $coding_conversation_repo = sub {
 	my ($conversation) = @_;
 	my $slug = $coding_conversation_slug->($conversation);
 	my $folder = &coding_conversation_folder($conversation);
+	require File::Basename;
 	# A folder that is not a git repository has no history to branch from, so the
 	# run works in it directly. A git folder (or a subfolder of one) gets a
 	# worktree from that repository, which is the collision protection.
@@ -2671,7 +2672,11 @@ our $coding_conversation_repo = sub {
 	my $default = ($primary eq $default_repo
 		|| ((($project->{'kind'} || '') eq 'jawnos') && (($project->{'path'} || '') eq $primary))) ? 1 : 0;
 	my $scope = $default ? '' : '-' . substr(Digest::SHA::sha1_hex($primary), 0, 8);
-	my $base = "$primary/.worktrees";
+	# The Android app keeps its worktrees beside the checkout
+	# (~/jawnos-app/worktrees, its own AGENTS.md rule), not under .worktrees/.
+	my $base = (($primary =~ m{/termux-app$}) && -d File::Basename::dirname($primary))
+		? File::Basename::dirname($primary) . '/worktrees'
+		: "$primary/.worktrees";
 	my $path = "$base/coding-$slug$scope";
 	# A worktree added earlier is reused as it is: its branch may hold work that
 	# has not landed yet, and throwing it away would lose it.

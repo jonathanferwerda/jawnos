@@ -826,14 +826,22 @@ sub coding_path($rel) {
 	return undef if $rel =~ /[\x00-\x1f"`\\\$;(){}|&<>]/;
 	my $repo = &coding_repo();
 	my $repo_real = &coding_real_path($repo);
+	# The sibling checkouts the house also works in (jawnos-app, jawnos-website)
+	# and their worktrees are reachable too: an absolute path in one resolves to
+	# its real path (not repo-relative); everything else outside the repo is
+	# still refused instead of being flattened into a folder under the repo.
+	my $sibling_root = '';
 	if ($rel =~ m{^/}) {
-		# An absolute path is a real path: inside the repo it becomes its
-		# repo-relative name, and outside the repo it is refused instead of
-		# being flattened into a folder under the repo.
 		my $abs_real = &coding_real_path($rel);
 		return undef unless length $repo_real && length $abs_real;
-		return undef unless $abs_real eq $repo_real || index($abs_real, "$repo_real/") == 0;
-		$rel = substr($abs_real, length $repo_real);
+		if ($abs_real eq $repo_real || index($abs_real, "$repo_real/") == 0) {
+			$rel = substr($abs_real, length $repo_real);
+		}
+		else {
+			$sibling_root = &coding_root_for($abs_real);
+			return undef unless length $sibling_root && $sibling_root ne $repo_real;
+			$rel = substr($abs_real, length $sibling_root);
+		}
 	}
 	$rel =~ s{^/+}{};
 	return undef if $rel =~ m{^(?:\.git|\.secrets|\.president|releases|voices)(?:/|$)};
@@ -843,12 +851,14 @@ sub coding_path($rel) {
 	# the live ticket is a credential, and it sits in a folder that is otherwise
 	# the agent's scratch space
 	return undef if $rel eq '.shots/ticket.txt';
-	my $abs = $repo . ($rel eq '' ? '' : '/' . $rel);
+	my $root = length $sibling_root ? $sibling_root : $repo;
+	my $abs = $root . ($rel eq '' ? '' : '/' . $rel);
 	# The name is not the file: a symlink inside the repo can take a path out of
 	# it. Judge where it really goes, and refuse it when that is outside.
 	my $abs_real = &coding_real_path($abs);
-	if (length $repo_real && length $abs_real) {
-		return undef unless $abs_real eq $repo_real || index($abs_real, "$repo_real/") == 0;
+	my $root_real = length $sibling_root ? $sibling_root : $repo_real;
+	if (length $root_real && length $abs_real) {
+		return undef unless $abs_real eq $root_real || index($abs_real, "$root_real/") == 0;
 	}
 	# Hand back the path that was actually checked, not the name it was asked for,
 	# so nothing between the check and the write can be redirected by a symlink.
