@@ -1201,6 +1201,9 @@ pub struct ComputedStyle {
     pub border_colors: [Option<Color>; 4],
     /// Corner radii in pixels: `[top-left, top-right, bottom-right, bottom-left]`.
     pub border_radius: [i32; 4],
+    /// Per-corner `border-radius` percentage (e.g. `50` for `50%`); `-1` when the
+    /// corner was given as a pixel length. Resolved against the border box at paint.
+    pub border_radius_pct: [i32; 4],
     /// Border line style (`solid` by default).
     pub border_style: BorderStyle,
     /// Per-side border styles (`top`, `right`, `bottom`, `left`).
@@ -1241,6 +1244,9 @@ pub struct ComputedStyle {
     pub overflow_x: Overflow,
     /// `overflow-y`: hidden/scroll/auto clips child content vertically.
     pub overflow_y: Overflow,
+    /// `scrollbar-width: none` suppresses the engine's painted scrollbar.
+    /// The WebUI sets it on every element; `false` keeps the engine bar.
+    pub scrollbar_hidden: bool,
     pub flex_direction: FlexDirection,
     /// Whether a row flex container breaks its items onto multiple lines.
     pub flex_wrap: FlexWrap,
@@ -1372,6 +1378,7 @@ impl ComputedStyle {
             border_color: None,
             border_colors: [None; 4],
             border_radius: [0; 4],
+            border_radius_pct: [-1; 4],
             border_style: BorderStyle::Solid,
             border_styles: [None; 4],
             outline_width: 2,
@@ -1391,6 +1398,7 @@ impl ComputedStyle {
             max_height: None,
             overflow_x: Overflow::Visible,
             overflow_y: Overflow::Visible,
+            scrollbar_hidden: false,
             flex_direction: FlexDirection::Row,
             flex_wrap: FlexWrap::NoWrap,
             justify_content: JustifyContent::FlexStart,
@@ -1481,6 +1489,7 @@ impl ComputedStyle {
             border_color: None,
             border_colors: [None; 4],
             border_radius: [0; 4],
+            border_radius_pct: [-1; 4],
             border_style: BorderStyle::Solid,
             border_styles: [None; 4],
             outline_width: 2,
@@ -1500,6 +1509,7 @@ impl ComputedStyle {
             max_height: None,
             overflow_x: Overflow::Visible,
             overflow_y: Overflow::Visible,
+            scrollbar_hidden: false,
             flex_direction: FlexDirection::Row,
             flex_wrap: FlexWrap::NoWrap,
             justify_content: JustifyContent::FlexStart,
@@ -2783,6 +2793,11 @@ fn apply_property(style: &mut ComputedStyle, property: &str, value: &str, parent
                 style.overflow_y = overflow;
             }
         }
+        "scrollbar-width" => {
+            // universal.css hides every scrollbar with `* { scrollbar-width: none }`;
+            // honor it so the engine does not paint a bar the page asked to hide.
+            style.scrollbar_hidden = value.trim().eq_ignore_ascii_case("none");
+        }
         "text-overflow" => match value.to_ascii_lowercase().as_str() {
             "ellipsis" => style.text_overflow = TextOverflow::Ellipsis,
             "clip" => style.text_overflow = TextOverflow::Clip,
@@ -2892,8 +2907,9 @@ fn apply_property(style: &mut ComputedStyle, property: &str, value: &str, parent
             }
         }
         "border-radius" => {
-            if let Some(radii) = parse_border_radius(value) {
+            if let Some((radii, pct)) = parse_border_radius(value) {
                 style.border_radius = radii;
+                style.border_radius_pct = pct;
             }
         }
         "border-top-left-radius" => {
@@ -4573,21 +4589,46 @@ fn parse_overflow(value: &str) -> Option<Overflow> {
     }
 }
 
-/// Parse `border-radius` values (1–4 lengths) into
-/// `[top-left, top-right, bottom-right, bottom-left]` pixels.
-fn parse_border_radius(value: &str) -> Option<[i32; 4]> {
-    let values: Vec<i32> = value
-        .split_whitespace()
-        .map(parse_length)
-        .collect::<Option<Vec<i32>>>()?;
-    let clamp = |px: i32| px.max(0);
-    match values.as_slice() {
-        [all] => Some([clamp(*all); 4]),
-        [a, b] => Some([clamp(*a), clamp(*b), clamp(*a), clamp(*b)]),
-        [a, b, c] => Some([clamp(*a), clamp(*b), clamp(*c), clamp(*b)]),
-        [tl, tr, br, bl] => Some([clamp(*tl), clamp(*tr), clamp(*br), clamp(*bl)]),
+/// Parse one `border-radius` token into `(pixels, percent)`: a pixel length
+/// sets `percent = -1`, a percentage sets `pixels = 0`. Returns `None` for a
+/// token this engine does not understand (em/rem/calc radii), so the whole
+/// declaration is dropped exactly as before.
+fn parse_radius_token(token: &str) -> Option<(i32, i32)> {
+    let token = token.trim();
+    if let Some(percent) = token.strip_suffix('%') {
+        let pct = percent.trim().parse::<f64>().ok()?;
+        if !pct.is_finite() || pct < 0.0 {
+            return None;
+        }
+        return Some((0, pct.round().clamp(0.0, 100.0) as i32));
+    }
+    let px = parse_length(token)?;
+    Some((px.max(0), -1))
+}
+
+/// Expand 1–4 per-corner values into `[top-left, top-right, bottom-right, bottom-left]`.
+fn expand_radius<T: Copy>(values: &[T]) -> Option<[T; 4]> {
+    match values {
+        [all] => Some([*all; 4]),
+        [a, b] => Some([*a, *b, *a, *b]),
+        [a, b, c] => Some([*a, *b, *c, *b]),
+        [tl, tr, br, bl] => Some([*tl, *tr, *br, *bl]),
         _ => None,
     }
+}
+
+/// Parse `border-radius` values (1–4 lengths or percentages) into
+/// `(pixels, percents)` per corner. Percent corners carry `pixels = 0` and a
+/// `0..=100` percent; pixel corners carry `percents = -1`.
+fn parse_border_radius(value: &str) -> Option<([i32; 4], [i32; 4])> {
+    let mut px = Vec::new();
+    let mut pct = Vec::new();
+    for token in value.split_whitespace() {
+        let (p, pc) = parse_radius_token(token)?;
+        px.push(p);
+        pct.push(pc);
+    }
+    Some((expand_radius(&px)?, expand_radius(&pct)?))
 }
 
 /// Parse `align-items` / a `place-*` first component.

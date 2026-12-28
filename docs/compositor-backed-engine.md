@@ -1807,6 +1807,23 @@ run is recorded in `docs/jawnos-compositor-handoff.md`.
   `scroll` always). Tests: the crate's
   `overflow_auto_paints_a_vertical_scrollbar_when_content_overflows` test and
   `t/2105-jawn-web-engine.t`.
+- **Hidden scrollbars and percentage radii landed 2026-12-28:** the WebUI hides
+  every scrollbar (`public/css/universal.css`: `* { scrollbar-width: none }` and
+  `*::-webkit-scrollbar { display: none }`); `src/style.rs` now parses
+  `scrollbar-width: none` into a per-box flag and `src/layout.rs` skips the
+  engine's painted track/thumb for those boxes, so the floating
+  `#thejawn_companion` bubble and other `overflow-y: auto` regions no longer
+  show a scrollbar no reference browser paints. `border-radius` percentages
+  (`50%`, used by status dots, avatars and badges) no longer parse-and-drop:
+  `src/style.rs` stores a per-corner percent alongside pixels and
+  `src/layout.rs` resolves it against the border box at paint time, so circular
+  dots stay round instead of falling back to squares; pixel radii and the px
+  longhands are unchanged. Tests: the crate's
+  `scrollbar_width_none_hides_the_painted_scrollbar` and
+  `percentage_border_radius_rounds_a_square_dot` tests and
+  `t/2105-jawn-web-engine.t`. The macOS traffic-light window controls are
+  `<img>` icons served as WebP sidecars; a flattened-alpha mirror issue is
+  tracked separately as job 00000561.
 - **A3 opacity landed 2026-12-23:** `src/style.rs` parses `opacity` (clamped
   to 0–1, stored in hundredths, not inherited); `src/layout.rs` scales the
   alpha of a block's box, scrollbar and descendants, so nested opacity

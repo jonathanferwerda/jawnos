@@ -2414,11 +2414,22 @@ impl<'a> Layout<'a> {
         let inner_height = (box_height - border.top - border.bottom).max(0);
         let border_color = style.border_color.unwrap_or(style.color);
         let has_border = border.top > 0 || border.right > 0 || border.bottom > 0 || border.left > 0;
+        // Percentage radii (`border-radius: 50%`) resolve against the border box.
+        // The painter uses circular arcs, so a percentage resolves against the
+        // smaller side: on a square dot `50%` is exactly half, yielding a circle.
+        let radius_box = border_width.min(box_height).max(0);
+        let corner_radius = |i: usize| -> i32 {
+            if style.border_radius_pct[i] >= 0 {
+                (radius_box as i64 * style.border_radius_pct[i] as i64 / 100) as i32
+            } else {
+                style.border_radius[i].max(0)
+            }
+        };
         let radii = [
-            style.border_radius[0].max(0),
-            style.border_radius[1].max(0),
-            style.border_radius[2].max(0),
-            style.border_radius[3].max(0),
+            corner_radius(0),
+            corner_radius(1),
+            corner_radius(2),
+            corner_radius(3),
         ];
         let has_radius = radii.iter().any(|&radius| radius > 0);
         if paints {
@@ -2730,7 +2741,7 @@ impl<'a> Layout<'a> {
             }
         }
         out.extend(children);
-        if paints && matches!(style.overflow_y, Overflow::Scroll | Overflow::Auto) {
+        if paints && !style.scrollbar_hidden && matches!(style.overflow_y, Overflow::Scroll | Overflow::Auto) {
             if inner_width >= 4 && inner_height > 0 {
                 if overflowing_y || style.overflow_y == Overflow::Scroll {
                     let track_x = inner_x + inner_width - 4;
@@ -2753,7 +2764,7 @@ impl<'a> Layout<'a> {
                 }
             }
         }
-        if paints && matches!(style.overflow_x, Overflow::Scroll | Overflow::Auto) {
+        if paints && !style.scrollbar_hidden && matches!(style.overflow_x, Overflow::Scroll | Overflow::Auto) {
             if inner_width > 0 && inner_height >= 4 {
                 if overflowing_x || style.overflow_x == Overflow::Scroll {
                     let track_y = inner_y + inner_height - 4;
@@ -7547,6 +7558,60 @@ mod tests {
         let sheet = StyleSheet::parse(".sc { width: 20px; height: 10px; overflow: scroll; }");
         let frame = render_frame(&document, &sheet, 24, 16);
         assert_ne!(frame.pixel(17, 2), Color::WHITE, "scroll always shows a bar");
+    }
+
+    #[test]
+    fn scrollbar_width_none_hides_the_painted_scrollbar() {
+        let html = "<div class=\"sc\"><div class=\"big\"></div></div>";
+        let sheet = StyleSheet::parse(
+            ".sc { width: 20px; height: 10px; overflow: auto; } \
+             .big { width: 10px; height: 30px; background: #ff0000; }",
+        );
+        let frame = render_frame(&parse(html), &sheet, 24, 16);
+        assert_eq!(
+            frame.pixel(17, 0),
+            Color::rgba(128, 128, 128, 255),
+            "overflowing auto box paints an engine scrollbar before hiding"
+        );
+
+        let sheet = StyleSheet::parse(
+            ".sc { width: 20px; height: 10px; overflow: auto; scrollbar-width: none; } \
+             .big { width: 10px; height: 30px; background: #ff0000; }",
+        );
+        let frame = render_frame(&parse(html), &sheet, 24, 16);
+        assert_eq!(
+            frame.pixel(17, 2),
+            Color::WHITE,
+            "scrollbar-width:none suppresses the engine scrollbar the page hid"
+        );
+    }
+
+    #[test]
+    fn percentage_border_radius_rounds_a_square_dot() {
+        let html = "<div class=\"dot\"></div>";
+        // `border-radius: 50%` on a square red dot paints a circle: the corner
+        // is clipped instead of staying a square block.
+        let sheet = StyleSheet::parse(
+            ".dot { width: 12px; height: 12px; background: #ff0000; border-radius: 50%; }",
+        );
+        let frame = render_frame(&parse(html), &sheet, 14, 14);
+        assert_ne!(
+            frame.pixel(0, 0),
+            Color::rgba(255, 0, 0, 255),
+            "50% radius rounds the corner instead of painting a square"
+        );
+        assert_eq!(
+            frame.pixel(6, 6),
+            Color::rgba(255, 0, 0, 255),
+            "the dot's centre stays painted"
+        );
+
+        // Pixel radii still resolve through the same storage.
+        let sheet = StyleSheet::parse(
+            ".dot { width: 12px; height: 12px; background: #ff0000; border-radius: 6px; }",
+        );
+        let frame = render_frame(&parse(html), &sheet, 14, 14);
+        assert_ne!(frame.pixel(0, 0), Color::rgba(255, 0, 0, 255));
     }
 
     #[test]

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-28
 
+- v0.1.7663 - engine(jawn-web): hide scrollbars for scrollbar-width:none and resolve percentage border-radius
 - v0.1.7662 - agent teams: preserve all board form drafts across the claims poll
 - v0.1.7661 - jawn-web: support inset, env(), color-mix and contents layout
 - v0.1.7660 - engine: jawn-web timer shim drops fired one-shot callbacks
