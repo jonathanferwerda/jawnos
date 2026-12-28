@@ -96,16 +96,38 @@ if ($opt{'stats'}) {
 }
 
 if ($opt{'all'} || $opt{'refused'}) {
-	my @all = @{ LandQueue::tickets($dir) };
-	my @shown = $opt{'refused'} ? grep { is_refused($_) } @all : @all;
-	my %state;
-	$state{ $_->{'state'} // 'queued' }++ for @all;
+	# The state counts and the refused candidates come from the queue index; only
+	# the refused tickets themselves are decoded, instead of every ticket in
+	# the queue once per printed refusal.
+	my $state = LandQueue::ticket_state_counts($dir);
+	my @shown;
+	if ($opt{'refused'}) {
+		my $rows = LandQueue::ticket_rows($dir);
+		# Any row the index calls live is decoded too: an in-place edit can turn a
+		# queued ticket into a refused one without moving the queue directory.
+		my @cand = sort {
+			($rows->{$a}{'submitted_at'} // 0) <=> ($rows->{$b}{'submitted_at'} // 0)
+				|| $a cmp $b
+		} grep {
+			my $s = ($rows->{$_}{'state'} // 'queued');
+			$s eq 'refused' || $s eq 'blocked' || $s eq 'superseded'
+				|| $s eq 'queued' || $s eq 'running';
+		} keys %$rows;
+		for my $id (@cand) {
+			my $t = LandQueue::ticket_by_id($dir, $id) or next;
+			next unless is_refused($t);
+			push @shown, $t;
+		}
+	}
+	else {
+		@shown = @{ LandQueue::tickets($dir) };
+	}
 	my $bad = grep { is_refused($_) } @shown;
 	if ($opt{'json'}) {
 		print JSON::PP->new->canonical->encode({
 			ok => 1,
 			tickets => \@shown,
-			counts => \%state,
+			counts => $state,
 		}), "\n";
 	}
 	else {
@@ -113,7 +135,7 @@ if ($opt{'all'} || $opt{'refused'}) {
 			print $opt{'refused'} ? "no refused tickets\n" : "no tickets\n";
 		}
 		print_ticket($_) for @shown;
-		print 'tickets: ', join(', ', map { "$_ $state{$_}" } sort keys %state), "\n" if %state;
+		print 'tickets: ', join(', ', map { "$_ $state->{$_}" } sort keys %$state), "\n" if %$state;
 	}
 	exit(($opt{'check'} && $bad) ? 1 : 0);
 }
@@ -176,7 +198,7 @@ sub is_refused {
 
 sub json_line {
 	my ($t) = @_;
-	my $pos = $t ? LandQueue::position($dir, $t->{'id'}) : 0;
+	my $pos = ($t && LandQueue::live($t)) ? LandQueue::position($dir, $t->{'id'}) : 0;
 	return JSON::PP->new->canonical->encode({
 		ok => 1,
 		ticket => $t,
@@ -207,9 +229,10 @@ sub print_ticket {
 	my ($t) = @_;
 	return unless $t;
 	my $s = $t->{'state'} // 'queued';
-	my $pos = LandQueue::position($dir, $t->{'id'});
+	my $live = LandQueue::live($t);
+	my $pos = $live ? LandQueue::position($dir, $t->{'id'}) : 0;
 	my $line = "ticket $t->{'id'}: $s";
-	$line .= " (position $pos)" if LandQueue::live($t) && $pos;
+	$line .= " (position $pos)" if $live && $pos;
 	$line .= " v$t->{'result'}{'version'}" if ref $t->{'result'} eq 'HASH'
 		&& length($t->{'result'}{'version'} // '');
 	print "$line\n";
@@ -256,16 +279,17 @@ sub print_queue {
 	my ($dir) = @_;
 	my $c = LandQueue::counts($dir);
 	print 'queue: ', ($c->{'queued'} // 0), ' queued, ', ($c->{'running'} // 0), " running\n";
-	my @live = grep { LandQueue::live($_) } @{ LandQueue::tickets($dir) };
+	my @live = LandQueue::live_rows($dir);
 	my $n = 0;
-	for my $t (@live) {
+	for my $row (@live) {
 		$n++;
-		if (($t->{'state'} // '') eq 'running') {
+		if (($row->{'state'} // '') eq 'running') {
+			my $t = LandQueue::ticket_by_id($dir, $row->{'id'}) || {};
 			my $pid = $t->{'pid'} // 0;
-			print "  running $t->{'id'}  $t->{'branch'}", ($pid ? " (pid $pid)" : ''), "\n";
+			print "  running $row->{'id'}  $row->{'branch'}", ($pid ? " (pid $pid)" : ''), "\n";
 		}
 		else {
-			print "  $n. $t->{'id'}  $t->{'branch'}  ", age($t->{'submitted_at'}), "\n";
+			print "  $n. $row->{'id'}  $row->{'branch'}  ", age($row->{'submitted_at'}), "\n";
 		}
 	}
 	return unless @live;

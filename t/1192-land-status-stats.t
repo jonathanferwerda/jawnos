@@ -147,4 +147,71 @@ like($tout, qr/^\s+excerpt:$/m, 'the excerpt is labelled');
 like($tout, qr/TIMEOUT: boot never reached the login/, 'its first line is printed');
 like($tout, qr/assertion boot failed at t\/01-a\.t line 3/, 'and its second line');
 
+# The queue index: a branch poll and the refused list answer from the summary
+# index beside the queue directory instead of decoding every ticket, and the
+# index follows a ticket written through LandQueue::write_ticket and an
+# in-place edit.
+{
+	my $q2 = tempdir(CLEANUP => 1);
+	my ($grc, $gout) = sh('git', 'init', '-b', 'main', $q2);
+	is($grc, 0, 'a third temp repo is initialised') or diag($gout);
+	my $qdir2 = "$q2/.git/land-queue";
+	make_path($qdir2);
+	my $canon = JSON::PP->new->canonical;
+	for my $n (1 .. 40) {
+		my $tid = sprintf('%08d', $n);
+		my $state = $n == 40 ? 'refused' : $n == 39 ? 'queued' : 'landed';
+		write_file("$qdir2/$tid.json", $canon->encode({
+			id => $tid, branch => "agent/b$n", state => $state,
+			submitted_at => 1000 + $n, box => 'box', agent => 'agent',
+			reason => 'r', result => { excerpt => 'x' x 1000, state => 'nested' },
+		}));
+	}
+	my ($brc, $bout) = run_status($q2, '--branch', 'agent/b40');
+	is($brc, 1, 'a refused branch poll exits 1') or diag($bout);
+	like($bout, qr/ticket 00000040: refused/, 'and reports the refused ticket');
+	ok(-f "$qdir2.index", 'the queue index is written beside the queue directory');
+	my ($jrc2, $jout2) = run_status($q2, '--branch', 'agent/b39', '--json');
+	my $jj = eval { JSON::PP->new->decode($jout2) } || {};
+	is($jrc2, 0, 'a queued branch JSON poll succeeds') or diag($jout2);
+	is($jj->{'ticket'}{'state'}, 'queued', 'with the queued ticket');
+	is($jj->{'position'}, 1, 'and its queue position');
+	is($jj->{'counts'}{'queued'}, 1, 'and live counts from the index');
+	is($jj->{'counts'}{'running'}, 0, 'with no running ticket');
+	my ($rrc, $rout) = run_status($q2, '--refused', '--json');
+	my $rj = eval { JSON::PP->new->decode($rout) } || {};
+	is(scalar @{ $rj->{'tickets'} || [] }, 1, 'the refused list finds the one refusal');
+	is($rj->{'counts'}{'landed'}, 38, 'with the landed count');
+	is($rj->{'counts'}{'refused'}, 1, 'and the refused count');
+	# A ticket written through LandQueue::write_ticket keeps the index current.
+	require "$real/scripts/land_lib.pl";
+	LandQueue::write_ticket($qdir2, {
+		id => '00000039', branch => 'agent/b39', state => 'landed',
+		submitted_at => 1039, box => 'box', agent => 'agent',
+		reason => 'r', result => { version => '0.1.2' },
+	});
+	my ($lrc2, $lout2) = run_status($q2, '--branch', 'agent/b39', '--json');
+	my $lj = eval { JSON::PP->new->decode($lout2) } || {};
+	is($lj->{'ticket'}{'state'}, 'landed', 'a ticket written through write_ticket is seen landed');
+	is($lj->{'counts'}{'queued'}, 0, 'and the index counts moved with it');
+	# An in-place cut from live to refused is seen by the refused list.
+	LandQueue::write_ticket($qdir2, {
+		id => '00000039', branch => 'agent/b39', state => 'queued',
+		submitted_at => 1039, box => 'box', agent => 'agent', reason => 'r',
+	});
+	my $path = "$qdir2/00000039.json";
+	open(my $in, '<:raw', $path) or die "read $path: $!";
+	my $raw = do { local $/; <$in> };
+	close $in;
+	my $rec = JSON::PP->new->decode($raw);
+	$rec->{'state'} = 'refused';
+	$rec->{'finished_at'} = 2000;
+	write_file($path, $canon->encode($rec));
+	my ($rrc2, $rout2) = run_status($q2, '--refused', '--check', '--json');
+	my $rj2 = eval { JSON::PP->new->decode($rout2) } || {};
+	is($rrc2, 1, 'the in-place refusal is found by --refused --check');
+	ok(scalar(grep { ($_->{'branch'} // '') eq 'agent/b39' } @{ $rj2->{'tickets'} || [] }),
+		'and listed by branch');
+}
+
 done_testing();

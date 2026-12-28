@@ -804,6 +804,12 @@ checkout and the master — the authority:
   class and the message the coordinator left; `--check` exits 1 while one is waiting (a monitor's
   signal), and `--all` includes the landed tickets. This is the read-only answer to "what is
   stranded?", without needing a branch or ticket id.
+- **The queue reads from an index.** `scripts/land_lib.pl` keeps a one-line-per-ticket summary
+  index beside the queue directory (`<queue>.index`: id, state, submitted_at, branch and the
+  file's mtime/size), so `land_status.pl --branch` polls and `--refused` do not decode every
+  ticket in the (thousands-deep) queue on each call. `write_ticket` updates the index; a reader
+  trusts it while the queue directory mtime matches, re-stats the few rows it uses, and reconciles
+  by statting each ticket and re-reading only changed ones when the directory moved.
 - **The warden rescues orphans, in the dead of night.** `scripts/land_warden.pl` (timer
   `jawnos-land-warden.timer`, every fifteen minutes) takes one refused ticket the coordinator left,
   recreates a `warden/land-<id>-<stamp>` branch from its commit or its origin branch under

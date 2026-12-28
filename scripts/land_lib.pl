@@ -41,6 +41,7 @@ use IPC::Open3 qw(open3);
 use JSON::PP ();
 use Symbol qw(gensym);
 use Sys::Hostname qw(hostname);
+use Time::HiRes ();
 
 # All callers run from the repo root and tests require this file by absolute
 # path, so dirname(__FILE__) is the reliable way to find the shared budget.
@@ -721,15 +722,398 @@ sub read_ticket {
 	return ref $t eq 'HASH' ? $t : undef;
 }
 
+# --- ticket summary index ---------------------------------------------------
+# Listing or polling the queue used to JSON-decode every ticket file in the
+# directory: the real queue holds thousands of tickets, so a `land_status
+# --branch` poll spent seconds of CPU and `--refused` rescanned the queue once
+# per printed ticket. The index beside the queue directory keeps one line per
+# ticket with only the scalar fields a lookup needs (id, state, submitted_at,
+# branch, worktree) plus the ticket file's mtime and size. Readers trust the
+# index while the queue directory's mtime matches, re-stat the entries they
+# use, and reconcile (statting every ticket, re-reading only the changed ones)
+# when the directory moved; every write_ticket keeps it current. Directory
+# mtimes are compared at Time::HiRes resolution so two writes in the same
+# second are distinct.
+
+sub ticket_index_path {
+	my ($dir) = @_;
+	return "$dir.index";
+}
+
+sub _idx_escape {
+	my ($s) = @_;
+	$s = '' unless defined $s && !ref $s;
+	$s =~ s/\\/\\\\/g;
+	$s =~ s/\t/\\t/g;
+	$s =~ s/\n/\\n/g;
+	$s =~ s/\r/\\r/g;
+	return $s;
+}
+
+sub _idx_unescape {
+	my ($s) = @_;
+	$s = '' unless defined $s;
+	return $s if index($s, '\\') < 0;
+	$s =~ s/\\([\\tnr])/$1 eq 't' ? "\t" : $1 eq 'n' ? "\n" : $1 eq 'r' ? "\r" : '\\'/ge;
+	return $s;
+}
+
+sub _idx_dir_mtime {
+	my ($dir) = @_;
+	my @st = Time::HiRes::stat($dir);
+	return @st ? sprintf('%.6f', $st[9]) : '0';
+}
+
+sub _idx_ticket_stat {
+	my ($path) = @_;
+	my @st = Time::HiRes::stat($path);
+	return () unless @st;
+	return (sprintf('%.6f', $st[9]), $st[7]);    # mtime, size
+}
+
+sub _idx_row_from_fields {
+	my ($id, $state, $submitted_at, $branch, $mtime, $size) = @_;
+	return {
+		id           => defined $id && length $id ? "$id" : '',
+		state        => defined $state && length $state ? "$state" : 'queued',
+		submitted_at => (defined $submitted_at && "$submitted_at" =~ /^\d+$/) ? int($submitted_at) : 0,
+		branch       => defined $branch ? "$branch" : '',
+		mtime        => defined $mtime ? "$mtime" : '0',
+		size         => defined $size ? int($size) : -1,
+	};
+}
+
+sub _idx_row_from_ticket {
+	my ($t, $mtime, $size) = @_;
+	return _idx_row_from_fields(
+		$t->{'id'}, $t->{'state'} // 'queued', $t->{'submitted_at'},
+		$t->{'branch'} // '', $mtime, $size,
+	);
+}
+
+# Top-level scalar fields of one ticket JSON without decoding its nested
+# result/excerpt/task objects (a refusal can carry a whole suite log). Only the
+# keys a queue lookup needs are kept, and their JSON string values are
+# unescaped.
+sub _ticket_raw_summary {
+	my ($raw) = @_;
+	my %o;
+	return %o unless defined $raw && length $raw;
+	my %want = map { $_ => 1 } qw(id state submitted_at branch);
+	my $len = length $raw;
+	my $i = index($raw, '{');
+	return %o if $i < 0;
+	$i++;
+	while ($i < $len) {
+		$i++ while $i < $len && substr($raw, $i, 1) =~ /[\s,]/;
+		last if $i >= $len || substr($raw, $i, 1) ne '"';
+		my $kstart = $i + 1;
+		my $j = $kstart;
+		while ($j < $len) {
+			my $c = substr($raw, $j, 1);
+			if ($c eq '\\') { $j += 2; next }
+			last if $c eq '"';
+			$j++;
+		}
+		last if $j >= $len;
+		my $key = substr($raw, $kstart, $j - $kstart);
+		$i = $j + 1;
+		$i++ while $i < $len && substr($raw, $i, 1) =~ /[\s:]/;
+		last if $i >= $len;
+		my $ch = substr($raw, $i, 1);
+		if ($ch eq '"') {
+			my $s = $i + 1;
+			my $e = $s;
+			while ($e < $len) {
+				my $c = substr($raw, $e, 1);
+				if ($c eq '\\') { $e += 2; next }
+				last if $c eq '"';
+				$e++;
+			}
+			last if $e >= $len;
+			if ($want{$key}) {
+				my $lit = substr($raw, $s, $e - $s);
+				if ($key eq 'branch') {
+					my $val = eval { json()->decode('"' . $lit . '"') };
+					$o{$key} = defined $val ? "$val" : $lit;
+				}
+				else {
+					$o{$key} = $lit;
+				}
+			}
+			$i = $e + 1;
+		}
+		elsif ($ch eq '{' || $ch eq '[') {
+			my $open = $ch;
+			my $close = $ch eq '{' ? '}' : ']';
+			my $depth = 0;
+			my $in = 0;
+			my $j = $i;
+			while ($j < $len) {
+				my $c = substr($raw, $j, 1);
+				if ($in) {
+					if ($c eq '\\') { $j += 2; next }
+					$in = 0 if $c eq '"';
+				}
+				else {
+					if ($c eq '"') { $in = 1 }
+					elsif ($c eq $open) { $depth++ }
+					elsif ($c eq $close) { $depth--; last if $depth == 0 }
+				}
+				$j++;
+			}
+			$i = $j + 1;
+		}
+		else {
+			my $e = $i;
+			$e++ while $e < $len && substr($raw, $e, 1) =~ /[^,}\s]/;
+			$o{$key} = substr($raw, $i, $e - $i) if $want{$key};
+			$i = $e;
+		}
+	}
+	return %o;
+}
+
+sub _idx_parse {
+	my ($text) = @_;
+	return undef unless defined $text && length $text;
+	my @lines = split /\n/, $text;
+	my $head = shift @lines;
+	my ($tag, $ver, $mtime) = split /\t/, ($head // '');
+	return undef unless ($tag // '') eq 'landq' && ($ver // '') eq '2';
+	my %rows;
+	for my $line (@lines) {
+		next unless length $line;
+		my @f = split /\t/, $line, -1;
+		next unless @f >= 6;
+		my $id = $f[0];
+		next unless length $id && $id =~ /^\d+$/;
+		$rows{$id} = _idx_row_from_fields(
+			$id, $f[1], $f[2], _idx_unescape($f[3]), $f[4], $f[5],
+		);
+	}
+	return { mtime => ($mtime // '0'), rows => \%rows };
+}
+
+sub _index_read {
+	my ($dir) = @_;
+	my $path = ticket_index_path($dir);
+	open(my $fh, '<:raw', $path) or return undef;
+	local $/;
+	my $text = <$fh>;
+	close $fh;
+	return _idx_parse($text);
+}
+
+sub _index_write {
+	my ($dir, $idx) = @_;
+	my $path = ticket_index_path($dir);
+	my $rows = $idx->{'rows'} || {};
+	my @ids = sort keys %$rows;
+	my @out = ("landq\t2\t" . ($idx->{'mtime'} // '0') . "\t" . scalar(@ids));
+	for my $id (@ids) {
+		my $r = $rows->{$id};
+		push @out, join("\t",
+			$id, $r->{'state'}, ($r->{'submitted_at'} // 0),
+			_idx_escape($r->{'branch'}),
+			($r->{'mtime'} // '0'), ($r->{'size'} // -1));
+	}
+	my $tmp = "$path.$$.tmp";
+	open(my $fh, '>:raw', $tmp) or return 0;
+	print $fh join("\n", @out), "\n";
+	close $fh;
+	return rename($tmp, $path) ? 1 : 0;
+}
+
+sub _index_lock {
+	my ($dir) = @_;
+	my $lock = ticket_index_path($dir) . '.lock';
+	open(my $fh, '>>', $lock) or return undef;
+	flock($fh, LOCK_EX);
+	return $fh;
+}
+
+# Every ticket's summary row, keyed by id. A fresh index (directory mtime
+# matches) answers in one read; otherwise every ticket file is statted and
+# only the files whose mtime/size changed (or that are new) are re-read. A
+# process keeps the rows it just parsed while the directory has not moved, so
+# one command that looks up, positions and counts reads the index once.
+my %INDEX_CACHE;
+
+sub ticket_index_rows {
+	my ($dir) = @_;
+	my $now = _idx_dir_mtime($dir);
+	my $cached = $INDEX_CACHE{$dir};
+	return $cached->{'rows'} if $cached && $cached->{'mtime'} eq $now;
+	my $idx = _index_read($dir);
+	if ($idx && ($idx->{'mtime'} // '') eq $now) {
+		$INDEX_CACHE{$dir} = { mtime => $now, rows => $idx->{'rows'} };
+		return $idx->{'rows'};
+	}
+
+	my $old = $idx ? $idx->{'rows'} : undef;
+	for my $attempt (1 .. 3) {
+		my %rows;
+		opendir(my $dh, $dir);
+		my @names = $dh ? grep { /^\d+\.json$/ } readdir $dh : ();
+		closedir $dh if $dh;
+		my $changed = !$old;
+		for my $name (@names) {
+			my ($id) = $name =~ /^(\d+)\.json$/;
+			my $path = "$dir/$name";
+			my ($mtime, $size) = _idx_ticket_stat($path);
+			next unless defined $mtime;
+			my $prev = $old ? $old->{$id} : undef;
+			if ($prev && ($prev->{'mtime'} // '') eq $mtime && ($prev->{'size'} // -1) == $size) {
+				$rows{$id} = $prev;
+				next;
+			}
+			open(my $fh, '<:raw', $path) or next;
+			local $/;
+			my $raw = <$fh>;
+			close $fh;
+			my %f = _ticket_raw_summary($raw);
+			$rows{$id} = _idx_row_from_fields(
+				$id, $f{'state'} // 'queued', $f{'submitted_at'},
+				$f{'branch'} // '', $mtime, $size,
+			);
+			$changed = 1;
+		}
+		$changed = 1 if $old && scalar(keys %rows) != scalar(keys %$old);
+		# The directory moved while we scanned: scan again rather than record a
+		# mtime newer than the rows it covers. On the last attempt write the rows
+		# with a never-fresh mtime so the next reader reconciles.
+		my $check = _idx_dir_mtime($dir);
+		if ($check ne $now) {
+			$now = $check;
+			$old = \%rows;
+			if ($attempt < 3) { next }
+			$now = '0';
+		}
+		my $lock = _index_lock($dir);
+		if ($lock) {
+			my $cur_now = _idx_dir_mtime($dir);
+			my $cur = _index_read($dir);
+			# Another reader or writer moved the index past our scan: its rows are
+			# current, while ours may miss a change that landed since. Answer from
+			# it rather than writing our older view back with a fresh stamp.
+			if ($cur && ($cur->{'mtime'} // '') eq $cur_now) {
+				close $lock;
+				$INDEX_CACHE{$dir} = { mtime => $cur_now, rows => $cur->{'rows'} };
+				return $cur->{'rows'};
+			}
+			# Stamp the scanned time only while the directory has not moved past
+			# the rows we read; otherwise leave the index un-fresh for the next
+			# reader to reconcile.
+			my $stamp = ($cur_now eq $now) ? $now : '0';
+			_index_write($dir, { mtime => $stamp, rows => \%rows });
+			close $lock;
+			if ($cur_now eq $now) {
+				$INDEX_CACHE{$dir} = { mtime => $now, rows => \%rows };
+			}
+		}
+		return \%rows;
+	}
+	return $old || {};
+}
+
+# Re-read one row when its ticket file changed under the index (an in-place
+# edit by a test or a hand repair). Cheap enough to run on the few entries a
+# lookup touches.
+sub _ticket_row_refresh {
+	my ($dir, $row) = @_;
+	return undef unless ref $row eq 'HASH';
+	my $id = $row->{'id'} // '';
+	return undef unless length $id && $id =~ /^\d+$/;
+	my $path = ticket_path($dir, $id);
+	my ($mtime, $size) = _idx_ticket_stat($path);
+	return undef unless defined $mtime;
+	if (($row->{'mtime'} // '') eq $mtime && ($row->{'size'} // -1) == $size) {
+		return $row;
+	}
+	open(my $fh, '<:raw', $path) or return undef;
+	local $/;
+	my $raw = <$fh>;
+	close $fh;
+	my %f = _ticket_raw_summary($raw);
+	return _idx_row_from_fields($id, $f{'state'} // 'queued', $f{'submitted_at'},
+		$f{'branch'} // '', $mtime, $size);
+}
+
+# Every ticket's summary row, keyed by id.
+sub ticket_rows {
+	my ($dir) = @_;
+	return ticket_index_rows($dir);
+}
+
+# State counts over every ticket row, without decoding the history. Live rows
+# are re-stat'd so an in-place change is seen.
+sub ticket_state_counts {
+	my ($dir) = @_;
+	my $rows = ticket_index_rows($dir);
+	my %c;
+	for my $row (values %$rows) {
+		my $r = live($row) ? (_ticket_row_refresh($dir, $row) || $row) : $row;
+		my $s = $r->{'state'} // 'queued';
+		$c{$s}++;
+	}
+	return \%c;
+}
+
+# Live ticket rows in queue order (submitted_at, then id). Only the live rows
+# are re-stat'd.
+sub live_rows {
+	my ($dir) = @_;
+	my $rows = ticket_index_rows($dir);
+	my @live;
+	for my $row (values %$rows) {
+		next unless live($row);
+		my $cur = _ticket_row_refresh($dir, $row) || next;
+		push @live, $cur if live($cur);
+	}
+	@live = sort {
+		($a->{'submitted_at'} // 0) <=> ($b->{'submitted_at'} // 0)
+			|| ($a->{'id'} // '') cmp ($b->{'id'} // '')
+	} @live;
+	return @live;
+}
+
+# Keep an existing index current after a ticket write. The header only takes
+# the new directory mtime when this rename is the only change since the index
+# was read; otherwise the index stays marked stale so the next reader
+# reconciles rather than trusting rows a concurrent writer has not added yet.
+sub _index_note_ticket {
+	my ($dir, $t, $path, $before, $after) = @_;
+	return unless -f ticket_index_path($dir);
+	my ($mtime, $size) = _idx_ticket_stat($path);
+	return unless defined $mtime;
+	my $lock = _index_lock($dir);
+	return unless $lock;
+	my $idx = _index_read($dir);
+	if ($idx) {
+		$idx->{'rows'}{ "$t->{'id'}" } = _idx_row_from_ticket($t, $mtime, $size);
+		my $now = _idx_dir_mtime($dir);
+		if (($idx->{'mtime'} // '') eq $before && $now eq $after) {
+			$idx->{'mtime'} = $after;
+		}
+		_index_write($dir, $idx);
+		delete $INDEX_CACHE{$dir};
+	}
+	close $lock;
+}
+
 sub write_ticket {
 	my ($dir, $t) = @_;
 	my $id = $t->{'id'} or die "ticket has no id\n";
 	my $path = ticket_path($dir, $id);
 	my $tmp  = "$path.$$.tmp";
+	my $before = _idx_dir_mtime($dir);
 	open(my $fh, '>', $tmp) or die "cannot write $tmp: $!\n";
 	print $fh json()->encode($t);
 	close $fh;
 	rename $tmp, $path or die "cannot rename $tmp: $!\n";
+	my $after = _idx_dir_mtime($dir);
+	_index_note_ticket($dir, $t, $path, $before, $after);
 	return $path;
 }
 
@@ -751,19 +1135,33 @@ sub tickets {
 
 sub find_ticket {
 	my ($dir, %want) = @_;
-	my $found;
-	for my $t (@{ tickets($dir) }) {
-		if (defined $want{'id'}) {
-			return $t if $t->{'id'} eq $want{'id'};
-			next;
+	my $rows = ticket_index_rows($dir);
+	if (defined $want{'id'}) {
+		my $row = $rows->{$want{'id'}};
+		if (!$row) {
+			($row) = grep { ($_->{'id'} // '') eq $want{'id'} } values %$rows;
 		}
-		next unless defined $want{'branch'} && ($t->{'branch'} // '') eq $want{'branch'};
-		next if defined $want{'live'} && $want{'live'} && !live($t);
-		# The newest ticket for a branch is the one to report; an older landed
-		# one must not hide the refusal that came after it.
-		$found = $t;
+		return undef unless $row;
+		my $cur = _ticket_row_refresh($dir, $row) || return undef;
+		return undef if defined $want{'live'} && $want{'live'} && !live($cur);
+		return ticket_by_id($dir, $cur->{'id'}) || $row;
 	}
-	return $found;
+	return undef unless defined $want{'branch'};
+	my @cand = grep { ($_->{'branch'} // '') eq $want{'branch'} } values %$rows;
+	@cand = sort {
+		($a->{'submitted_at'} // 0) <=> ($b->{'submitted_at'} // 0)
+			|| ($a->{'id'} // '') cmp ($b->{'id'} // '')
+	} @cand;
+	# The newest ticket for a branch is the one to report; an older landed one
+	# must not hide the refusal that came after it.
+	for my $row (reverse @cand) {
+		my $cur = _ticket_row_refresh($dir, $row) || next;
+		next unless ($cur->{'branch'} // '') eq $want{'branch'};
+		next if defined $want{'live'} && $want{'live'} && !live($cur);
+		my $full = ticket_by_id($dir, $cur->{'id'});
+		return $full if $full;
+	}
+	return undef;
 }
 
 # Read one ticket by id, without scanning the queue. The wait loops poll
@@ -792,25 +1190,24 @@ sub due {
 
 sub position {
 	my ($dir, $id) = @_;
-	my @live = grep { live($_) } @{ tickets($dir) };
 	my $n = 0;
-	for my $t (@live) {
+	for my $row (live_rows($dir)) {
 		$n++;
-		return $n if $t->{'id'} eq $id;
+		return $n if ($row->{'id'} // '') eq ($id // '');
 	}
 	return 0;
 }
 
 sub live_count {
 	my ($dir) = @_;
-	return scalar grep { live($_) } @{ tickets($dir) };
+	return scalar live_rows($dir);
 }
 
 sub counts {
 	my ($dir) = @_;
 	my %c = (queued => 0, running => 0);
-	for my $t (@{ tickets($dir) }) {
-		my $s = $t->{'state'} // 'queued';
+	for my $row (live_rows($dir)) {
+		my $s = $row->{'state'} // 'queued';
 		$c{$s}++ if exists $c{$s};
 	}
 	return \%c;
