@@ -12,6 +12,7 @@
 //! A real engine plugs in as another [`TextEngine`] impl and no layout code
 //! changes; the crate still depends only on `jawn-ui`.
 
+use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, RwLock};
 
 use jawn_ui::{Color, ImageData, Node, Rect};
@@ -420,6 +421,32 @@ pub fn font_stack() -> Option<Arc<FontStack>> {
     font_stack_cell().read().ok().and_then(|guard| guard.clone())
 }
 
+static FAMILY_STACKS: OnceLock<RwLock<HashMap<String, Option<Arc<FontStack>>>>> = OnceLock::new();
+
+fn family_stack_cell() -> &'static RwLock<HashMap<String, Option<Arc<FontStack>>>> {
+    FAMILY_STACKS.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+/// The real font stack for one CSS `font-family` list, loaded from the
+/// installed font catalog and cached by normalized list. `None` when no face
+/// in the list could be loaded, leaving the caller on the default stack.
+pub fn stack_for_family(css: &str) -> Option<Arc<FontStack>> {
+    let key = css.trim().to_ascii_lowercase();
+    if key.is_empty() {
+        return None;
+    }
+    if let Ok(guard) = family_stack_cell().read() {
+        if let Some(found) = guard.get(&key) {
+            return found.clone();
+        }
+    }
+    let loaded = FontStack::for_family_list(css).map(Arc::new);
+    if let Ok(mut guard) = family_stack_cell().write() {
+        guard.insert(key, loaded.clone());
+    }
+    loaded
+}
+
 fn raster_text_image(
     stack: &FontStack,
     width: i32,
@@ -490,6 +517,28 @@ pub fn text_node(bounds: Rect, text: &str, color: Color, scale: i32) -> Node {
     Node::text(bounds, text, color, scale)
 }
 
+/// A text run painted with the stack resolved from `family` (a CSS
+/// `font-family` list), falling back to [`text_node`] when the list cannot be
+/// loaded or is empty.
+pub fn text_node_for_family(
+    bounds: Rect,
+    text: &str,
+    color: Color,
+    scale: i32,
+    family: &str,
+) -> Node {
+    if !family.trim().is_empty() {
+        if let Some(stack) = stack_for_family(family) {
+            if let Some(image) =
+                raster_text_image(&stack, bounds.width, bounds.height, text, scale, color)
+            {
+                return Node::image(bounds, image);
+            }
+        }
+    }
+    text_node(bounds, text, color, scale)
+}
+
 /// The engine layout uses for measurement and break decisions.
 pub fn engine() -> Box<dyn TextEngine> {
     if let Some(stack) = font_stack() {
@@ -497,6 +546,17 @@ pub fn engine() -> Box<dyn TextEngine> {
     } else {
         Box::new(UiTextEngine)
     }
+}
+
+/// The measurement engine for a CSS `font-family` list, falling back to
+/// [`engine`] when the list is empty or no face resolves.
+pub fn engine_for(family: &str) -> Box<dyn TextEngine> {
+    if !family.trim().is_empty() {
+        if let Some(stack) = stack_for_family(family) {
+            return Box::new(FontTextEngine::new(stack));
+        }
+    }
+    engine()
 }
 
 /// Expand `\t` to the next tab stop `tab_px` pixels wide, measuring each

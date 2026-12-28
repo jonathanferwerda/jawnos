@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-28
 
+- v0.1.7700 - jawn-web: render all Misc configure fonts natively
 - v0.1.7699 - Reading PDF: home JawnOS::PDF::Text extractor, no pdf.js
 - v0.1.7698 - docs: record websocket and jawn-web tunnel fixes in the lighter docs
 - desktop: honour JAWNOS_JAWN_WEB override and accept the A11.3 auto default

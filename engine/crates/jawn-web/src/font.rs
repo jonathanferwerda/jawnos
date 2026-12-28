@@ -7,10 +7,11 @@
 //! HarfBuzz or FreeType is involved. [`FontStack`] walks an ordered chain of
 //! fonts so a character the primary face lacks falls back to the next one.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::fs;
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
 /// A font parsing or loading failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -873,6 +874,51 @@ impl FontStack {
         }
     }
 
+    /// Load a stack for a CSS `font-family` list: each named family is
+    /// resolved against the installed font catalog (with the house aliases
+    /// for Arial/Helvetica/Times/Courier/Georgia and the generic families),
+    /// then the broad system fallback chain is appended for missing glyphs.
+    /// Returns `None` when no named face can be loaded.
+    pub fn for_family_list(css: &str) -> Option<FontStack> {
+        let mut paths: Vec<String> = Vec::new();
+        for raw in css.split(',') {
+            let name = raw.trim().trim_matches('"').trim_matches('\'').trim();
+            if name.is_empty() {
+                continue;
+            }
+            let lower = name.to_ascii_lowercase();
+            if matches!(
+                lower.as_str(),
+                "inherit" | "initial" | "unset" | "revert" | "revert-layer"
+            ) {
+                continue;
+            }
+            for path in resolve_family_paths(name) {
+                if !paths.contains(&path) {
+                    paths.push(path);
+                }
+            }
+        }
+        let mut fonts: Vec<Arc<Font>> = Vec::new();
+        for path in &paths {
+            if let Ok(font) = Font::load(path) {
+                fonts.push(Arc::new(font));
+            }
+        }
+        if fonts.is_empty() {
+            return None;
+        }
+        for path in system_font_paths() {
+            if paths.contains(&path) {
+                continue;
+            }
+            if let Ok(font) = Font::load(&path) {
+                fonts.push(Arc::new(font));
+            }
+        }
+        Some(FontStack { fonts })
+    }
+
     pub fn font_count(&self) -> usize {
         self.fonts.len()
     }
@@ -958,6 +1004,249 @@ impl FontStack {
     }
 }
 
+/// Replace the six-character subset prefix a PDF-style font name may carry
+/// (`ABCDEF+Family`).
+fn strip_subset_prefix(name: &str) -> &str {
+    let bytes = name.as_bytes();
+    if bytes.len() > 7
+        && bytes[6] == b'+'
+        && bytes[..6].iter().all(|b| b.is_ascii_alphanumeric())
+    {
+        &name[7..]
+    } else {
+        name
+    }
+}
+
+/// Read the font's family name from its `name` table (name ID 16, the
+/// typographic family, falling back to ID 1 and then ID 4). Handles Windows
+/// UTF-16BE records and Mac Roman ASCII records. Only the table directory and
+/// the `name` table are inspected.
+fn name_table_family(data: &[u8]) -> Option<String> {
+    if data.len() < 12 {
+        return None;
+    }
+    let num_tables = u16_at(data, 4).ok()? as usize;
+    let mut name_offset = None;
+    for index in 0..num_tables {
+        let rec = 12 + index * 16;
+        let tag = data.get(rec..rec + 4)?;
+        if tag == b"name" {
+            name_offset = Some(u32_at(data, rec + 8).ok()? as usize);
+            break;
+        }
+    }
+    let offset = name_offset?;
+    let count = u16_at(data, offset + 2).ok()? as usize;
+    let string_offset = offset.checked_add(u16_at(data, offset + 4).ok()? as usize)?;
+    let mut best: Option<(u8, String)> = None;
+    for index in 0..count {
+        let rec = offset + 6 + index * 12;
+        let platform = u16_at(data, rec).ok()?;
+        let encoding = u16_at(data, rec + 2).ok()?;
+        let name_id = u16_at(data, rec + 6).ok()?;
+        let length = u16_at(data, rec + 8).ok()? as usize;
+        let string_off = u16_at(data, rec + 10).ok()? as usize;
+        if !matches!(name_id, 1 | 4 | 16) {
+            continue;
+        }
+        let start = string_offset.checked_add(string_off)?;
+        let bytes = data.get(start..start.checked_add(length)?)?;
+        let decoded = if platform == 3 || platform == 0 {
+            let units: Vec<u16> = bytes
+                .chunks_exact(2)
+                .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
+                .collect();
+            String::from_utf16_lossy(&units)
+        } else if platform == 1 && encoding == 0 {
+            bytes.iter().map(|&byte| byte as char).collect()
+        } else {
+            continue;
+        };
+        let decoded = decoded.trim().trim_start_matches('\u{feff}');
+        if decoded.is_empty() {
+            continue;
+        }
+        let name = strip_subset_prefix(decoded).to_string();
+        // Prefer the typographic family (16), then the legacy family (1),
+        // then the full name (4); prefer Windows Unicode records over Mac.
+        let score = match (name_id, platform) {
+            (16, 3) => 0,
+            (1, 3) => 1,
+            (4, 3) => 2,
+            (16, 1) => 3,
+            (1, 1) => 4,
+            (4, 1) => 5,
+            _ => 6,
+        };
+        if best.as_ref().map_or(true, |(existing, _)| score < *existing) {
+            best = Some((score, name));
+        }
+    }
+    best.map(|(_, name)| name)
+}
+
+fn normalize_family(name: &str) -> String {
+    name.trim()
+        .trim_matches('"')
+        .trim_matches('\'')
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase()
+}
+
+fn font_search_dirs() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Ok(extra) = std::env::var("JAWNOS_FONT_DIRS") {
+        for part in extra.split(':').filter(|part| !part.is_empty()) {
+            dirs.push(PathBuf::from(part));
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        dirs.push(PathBuf::from(&home).join(".local/share/fonts"));
+        dirs.push(PathBuf::from(&home).join(".fonts"));
+    }
+    if let Ok(data_home) = std::env::var("XDG_DATA_HOME") {
+        dirs.push(PathBuf::from(data_home).join("fonts"));
+    }
+    dirs.push(PathBuf::from("/usr/local/share/fonts"));
+    dirs.push(PathBuf::from("/usr/share/fonts"));
+    dirs.push(PathBuf::from("/system/fonts"));
+    dirs
+}
+
+fn collect_font_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+    if depth > 5 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_font_files(&path, depth + 1, out);
+        } else if let Some(ext) = path.extension().and_then(|ext| ext.to_str()) {
+            if ext.eq_ignore_ascii_case("ttf") {
+                out.push(path);
+            }
+        }
+    }
+}
+
+/// A regular face rather than a bold/italic/oblique/style variant, so the
+/// catalog maps a family to the upright book face first.
+fn is_regular_face(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return true;
+    };
+    let lower = name.to_ascii_lowercase();
+    let stem = lower.strip_suffix(".ttf").unwrap_or(&lower);
+    !["-bold", "-italic", "-oblique", "-black", "-thin", "-light", "-medium",
+      "-semibold", "-heavy", "-extrabold", "-extralight", "-demi", "-book",
+      "-semibolditalic", "-bolditalic", "-boldoblique"]
+        .iter()
+        .any(|token| stem.contains(token))
+}
+
+/// Installed font families (lowercase, whitespace-normalized) mapped to the
+/// regular `.ttf` path that supplies them. Built once from the font search
+/// directories; the parser only reads each file's `name` table metadata.
+fn font_catalog() -> &'static HashMap<String, String> {
+    static CATALOG: OnceLock<HashMap<String, String>> = OnceLock::new();
+    CATALOG.get_or_init(|| {
+        let mut files: Vec<PathBuf> = Vec::new();
+        for dir in font_search_dirs() {
+            collect_font_files(&dir, 0, &mut files);
+        }
+        files.sort();
+        let mut map: HashMap<String, String> = HashMap::new();
+        for path in files {
+            if !is_regular_face(&path) {
+                continue;
+            }
+            let Ok(data) = fs::read(&path) else {
+                continue;
+            };
+            let Some(family) = name_table_family(&data) else {
+                continue;
+            };
+            let key = normalize_family(&family);
+            if key.is_empty() {
+                continue;
+            }
+            map.entry(key)
+                .or_insert_with(|| path.to_string_lossy().into_owned());
+        }
+        map
+    })
+}
+
+/// The aliases the stock CSS families resolve to when their own face is not
+/// installed: metric- or style-compatible house TTFs (Arial/Helvetica to
+/// Liberation Sans, Times to Liberation Serif, Courier to Liberation Mono,
+/// the Windows families to DejaVu, and the generic families to the house
+/// sans/serif/mono faces).
+const FAMILY_ALIASES: &[(&str, &[&str])] = &[
+    ("arial", &["liberation sans", "dejavu sans"]),
+    ("helvetica neue", &["liberation sans", "dejavu sans"]),
+    ("helvetica", &["liberation sans", "dejavu sans"]),
+    ("times new roman", &["liberation serif", "dejavu serif"]),
+    ("times", &["liberation serif", "dejavu serif"]),
+    ("courier new", &["liberation mono", "dejavu sans mono"]),
+    ("courier", &["liberation mono", "dejavu sans mono"]),
+    ("georgia", &["dejavu serif", "liberation serif"]),
+    ("palatino linotype", &["dejavu serif", "liberation serif"]),
+    ("iowan old style", &["dejavu serif", "liberation serif"]),
+    ("palatino", &["dejavu serif", "liberation serif"]),
+    ("verdana", &["dejavu sans", "liberation sans"]),
+    ("trebuchet ms", &["dejavu sans", "liberation sans"]),
+    ("tahoma", &["dejavu sans", "liberation sans"]),
+    ("segoe ui", &["dejavu sans", "liberation sans"]),
+    ("noto sans", &["dejavu sans", "liberation sans"]),
+    ("inter", &["dejavu sans", "liberation sans"]),
+    ("cantarell", &["dejavu sans", "liberation sans"]),
+    ("impact", &["dejavu sans", "liberation sans"]),
+    ("jetbrains mono", &["dejavu sans mono", "liberation mono"]),
+    ("comic sans ms", &["dejavu sans", "liberation sans"]),
+    ("system-ui", &["dejavu sans", "liberation sans"]),
+    ("-apple-system", &["dejavu sans", "liberation sans"]),
+    ("ui-sans-serif", &["dejavu sans", "liberation sans"]),
+    ("sans-serif", &["dejavu sans", "liberation sans"]),
+    ("ui-serif", &["dejavu serif", "liberation serif"]),
+    ("serif", &["dejavu serif", "liberation serif"]),
+    ("ui-monospace", &["dejavu sans mono", "liberation mono"]),
+    ("monospace", &["dejavu sans mono", "liberation mono"]),
+    ("cursive", &["dejavu sans", "liberation sans"]),
+    ("fantasy", &["dejavu sans", "liberation sans"]),
+];
+
+/// Resolve one CSS family name to the installed regular TTF paths that can
+/// supply it (the exact family first, then its house aliases). Empty when
+/// nothing matches.
+pub fn resolve_family_paths(name: &str) -> Vec<String> {
+    let key = normalize_family(name);
+    if key.is_empty() {
+        return Vec::new();
+    }
+    let catalog = font_catalog();
+    let mut paths: Vec<String> = Vec::new();
+    if let Some(path) = catalog.get(&key) {
+        paths.push(path.clone());
+    }
+    if let Some((_, aliases)) = FAMILY_ALIASES.iter().find(|(alias, _)| *alias == key) {
+        for alias in aliases.iter() {
+            if let Some(path) = catalog.get(*alias) {
+                if !paths.contains(path) {
+                    paths.push(path.clone());
+                }
+            }
+        }
+    }
+    paths
+}
+
 /// Candidate system font files, sans first and the broad fallback faces after
 /// it. Only existing files are returned.
 pub fn system_font_paths() -> Vec<String> {
@@ -981,6 +1270,45 @@ mod tests {
 
     fn stack() -> Option<FontStack> {
         FontStack::system()
+    }
+
+    #[test]
+    fn family_lists_resolve_distinct_installed_faces() {
+        let sans = FontStack::for_family_list("Arial, sans-serif");
+        let serif = FontStack::for_family_list("Georgia, serif");
+        let mono = FontStack::for_family_list("Courier New, monospace");
+        let (Some(sans), Some(serif), Some(mono)) = (sans, serif, mono) else {
+            return;
+        };
+        let width = |stack: &FontStack, text: &'static str| -> i32 {
+            let px = 28;
+            text.chars().map(|ch| stack.advance_px(ch, px).0).sum()
+        };
+        assert!(sans.font_count() > 0 && serif.font_count() > 0 && mono.font_count() > 0);
+        assert_ne!(
+            width(&mono, "iiiiiiii"),
+            width(&sans, "iiiiiiii"),
+            "monospace advances wider than the proportional sans face"
+        );
+        assert_ne!(
+            width(&serif, "Hello, world!"),
+            width(&sans, "Hello, world!"),
+            "serif and sans resolve to different installed faces"
+        );
+        // An unknown family falls back to the generic stack rather than panicking.
+        let unknown = FontStack::for_family_list("No Such Family, sans-serif");
+        assert!(unknown.is_some());
+    }
+
+    #[test]
+    fn name_table_reads_a_family_name() {
+        let Some(path) = system_font_paths().into_iter().next() else {
+            return;
+        };
+        let data = fs::read(&path).unwrap();
+        let family = name_table_family(&data).expect("name table family");
+        assert!(!family.is_empty());
+        assert!(!family.contains('\0'));
     }
 
     #[test]

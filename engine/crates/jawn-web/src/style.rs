@@ -638,6 +638,12 @@ pub struct ContentString {
     bytes: [u8; MAX_CONTENT],
 }
 
+impl Default for ContentString {
+    fn default() -> ContentString {
+        ContentString::EMPTY
+    }
+}
+
 impl ContentString {
     pub const EMPTY: ContentString = ContentString {
         len: 0,
@@ -1167,6 +1173,10 @@ pub struct ComputedStyle {
     pub text_transform: TextTransform,
     /// Font family selected from the CSS `font-family` (inherited).
     pub font_family: FontFamily,
+    /// The full inherited CSS `font-family` list (`Georgia, serif`), used by
+    /// the real font stack to choose the installed face. Fixed-size so
+    /// `ComputedStyle` stays `Copy`; empty means the initial face.
+    pub font_family_css: ContentString,
     /// Font weight 100..900 (inherited).
     pub font_weight: i32,
     /// Font style (inherited).
@@ -1368,6 +1378,7 @@ impl ComputedStyle {
             text_align: TextAlign::Left,
             text_transform: TextTransform::None,
             font_family: FontFamily::Mono,
+            font_family_css: ContentString::EMPTY,
             font_weight: 400,
             font_style: FontStyle::Normal,
             letter_spacing: 0,
@@ -1480,6 +1491,7 @@ impl ComputedStyle {
             text_align: inherited.text_align,
             text_transform: inherited.text_transform,
             font_family: inherited.font_family,
+            font_family_css: inherited.font_family_css,
             font_weight: inherited.font_weight,
             font_style: inherited.font_style,
             letter_spacing: inherited.letter_spacing,
@@ -2433,12 +2445,18 @@ fn apply_property(style: &mut ComputedStyle, property: &str, value: &str, parent
             }
         }
         "font-family" => {
-            let lower = value.to_ascii_lowercase();
-            style.font_family = if lower.contains("mono") || lower.contains("courier") {
-                FontFamily::Mono
+            let trimmed = value.trim();
+            let lower = trimmed.to_ascii_lowercase();
+            if lower == "inherit" {
+                // Keep the inherited family list and its Mono/Proportional class.
             } else {
-                FontFamily::Proportional
-            };
+                style.font_family = if lower.contains("mono") || lower.contains("courier") {
+                    FontFamily::Mono
+                } else {
+                    FontFamily::Proportional
+                };
+                style.font_family_css.set(trimmed);
+            }
         }
         "font-weight" => {
             let lower = value.to_ascii_lowercase();
@@ -7148,6 +7166,19 @@ mod tests {
     }
 
     #[test]
+    fn font_family_var_keeps_the_whole_misc_stack() {
+        let sheet = StyleSheet::parse(
+            ":root { --jawnos-font: Georgia, serif; } body { font-family: var(--jawnos-font); }",
+        );
+        let root = el("html", &[]);
+        let body = el("body", &[]);
+        let root_style = compute_style(&root, &[], &ComputedStyle::initial(), &sheet);
+        let body_style = compute_style(&body, &[&root], &root_style, &sheet);
+        assert_eq!(body_style.font_family_css.as_str(), "Georgia, serif");
+        assert_eq!(body_style.font_family, FontFamily::Proportional);
+    }
+
+    #[test]
     fn custom_properties_resolve_var_and_inherit() {
         let sheet = StyleSheet::parse(
             "p { --accent: #ff0000; color: var(--accent); \
@@ -7189,6 +7220,7 @@ mod tests {
         );
         let style = compute_style(&el("p", &[]), &[], &ComputedStyle::initial(), &sheet);
         assert_eq!(style.font_family, FontFamily::Mono);
+        assert_eq!(style.font_family_css.as_str(), "monospace");
         assert_eq!(style.font_weight, 700);
         assert_eq!(style.font_style, FontStyle::Italic);
         assert_eq!(style.letter_spacing, 2);
@@ -7202,6 +7234,7 @@ mod tests {
         assert_eq!(style.grid_columns.tracks[1], GridTrack::AutoFit(20));
         let child = compute_style(&el("span", &[]), &[], &style, &StyleSheet::parse(""));
         assert_eq!(child.font_family, FontFamily::Mono, "font inherits");
+        assert_eq!(child.font_family_css.as_str(), "monospace", "font family list inherits");
         assert_eq!(child.transform_translate, None);
     }
 

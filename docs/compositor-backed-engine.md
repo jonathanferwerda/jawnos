@@ -5521,6 +5521,7 @@ compiled for Android.
   widths against the Qt reference (`QFontMetricsF` on Liberation Sans at
   14px/28px, kerning on) and checks antialiased frame output. Tests:
   `font::tests::*`, `a3_font_stack` and `t/2105-jawn-web-engine.t`.
+- **A3 native Misc configure fonts landed 2026-12-28:** `src/font.rs` reads each installed `.ttf`'s `name` table into a catalog (`resolve_family_paths`, with Arial/Helvetica→Liberation Sans, Times→Liberation Serif, Courier→Liberation Mono, the Windows families to DejaVu and the generic families) and `FontStack::for_family_list` builds a per-`font-family` stack with the broad system fallback chain. `src/style.rs` keeps the full inherited CSS `font-family` list (`ComputedStyle.font_family_css`, resolving `var(--jawnos-font)`), `src/text.rs` caches stacks per family (`stack_for_family`, `engine_for`, `text_node_for_family`), and `src/layout.rs` measures and paints each inline piece with its own family. All Misc configure choices (System, Noto Sans, Inter, Cantarell, Segoe UI, Helvetica, Arial, Verdana, Trebuchet, Georgia, Palatino, Times, JetBrains Mono, Courier, Comic Sans, Impact) now paint from installed real faces instead of the bitmap fallback. Tests: `font::tests::family_lists_resolve_distinct_installed_faces`, `name_table_reads_a_family_name`, `style::tests::font_family_var_keeps_the_whole_misc_stack`, `a3_font_stack::every_misc_configure_font_family_paints_native_text` and `t/2105-jawn-web-engine.t`.
 
 ### A3 replaced-element ratio and alt-text fitting landed 2026-12-25
 

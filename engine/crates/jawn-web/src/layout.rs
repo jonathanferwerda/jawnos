@@ -27,7 +27,7 @@ use crate::image_decode::ImageCache;
 use crate::text::{self, TextEngine, TextPiece};
 use crate::style::{
     compute_pseudo_style, compute_style, parse_color, AlignItems, BackgroundClip, BackgroundSize, BorderStyle, BoxSizing, Clear,
-    ComputedStyle, Display, Edges, FlexDirection, FlexWrap, FloatSide, GradientStop, GridAreas,
+    ComputedStyle, ContentString, Display, Edges, FlexDirection, FlexWrap, FloatSide, GradientStop, GridAreas,
     GridAutoFlow, GridLine, GridTrack, Hyphens, JustifyContent, LinearGradient,
     JustifyItems, Length, LinearLength, LineHeight, ListStyle, MAX_GRID_TRACKS, ObjectFit, Overflow, Position,
     TabSize, TextDecoration, TextDecorationStyle, TextShadow, TextOverflow, TextTransform, TransformList,
@@ -547,15 +547,16 @@ fn control_label(element: &Element) -> Option<String> {
 }
 
 /// Truncate an `alt` label to the content box width (no ellipsis).
-fn fit_alt_text(text: &str, max_width: i32, scale: i32) -> String {
+fn fit_alt_text(text: &str, max_width: i32, scale: i32, family: &str) -> String {
     if max_width <= 0 {
         return String::new();
     }
+    let engine = text::engine_for(family);
     let mut out = String::new();
     for ch in text.chars() {
         let mut candidate = out.clone();
         candidate.push(ch);
-        if text::engine().width(&candidate, scale) > max_width {
+        if engine.width(&candidate, scale) > max_width {
             break;
         }
         out = candidate;
@@ -1507,12 +1508,13 @@ fn outer_vertical(style: &ComputedStyle, basis: i32) -> i32 {
 
 /// The width of a text node with its whitespace collapsed, measured through
 /// the `TextEngine` seam.
-fn collapsed_text_width(text: &str, scale: i32) -> i32 {
-    let collapsed = text::engine().collapse(text);
+fn collapsed_text_width(text: &str, scale: i32, family: &str) -> i32 {
+    let engine = text::engine_for(family);
+    let collapsed = engine.collapse(text);
     if collapsed.is_empty() {
         return 0;
     }
-    text::engine().width(&collapsed, scale)
+    engine.width(&collapsed, scale)
 }
 
 /// Offset before the first item and extra space between items for
@@ -1927,6 +1929,7 @@ impl<'a> Layout<'a> {
                     line_height_px(&pseudo),
                     pseudo.word_break,
                     pseudo.visibility == Visibility::Visible,
+                    pseudo.font_family_css,
                 ));
             }
         }
@@ -1946,6 +1949,7 @@ impl<'a> Layout<'a> {
                         line_height_px(parent_style),
                         parent_style.word_break,
                         parent_style.visibility == Visibility::Visible,
+                        parent_style.font_family_css,
                     ));
                 }
                 HtmlNode::Element(element) => {
@@ -2193,6 +2197,7 @@ impl<'a> Layout<'a> {
                     line_height_px(&pseudo),
                     pseudo.word_break,
                     pseudo.visibility == Visibility::Visible,
+                    pseudo.font_family_css,
                 ));
             }
         }
@@ -2354,13 +2359,16 @@ impl<'a> Layout<'a> {
         let mut children = Vec::new();
         let content_height = if let Some(mut label) = control_label(element) {
             if element.tag == "img" {
-                label = fit_alt_text(&label, content_width, style.font_scale);
+                label = fit_alt_text(&label, content_width, style.font_scale, style.font_family_css.as_str());
             }
             let mut height = 0;
             if !label.is_empty() {
                 let scale = style.font_scale;
                 if paints {
-                    let width = text::engine().width(&label, scale).min(content_width).max(1);
+                    let width = text::engine_for(style.font_family_css.as_str())
+                        .width(&label, scale)
+                        .min(content_width)
+                        .max(1);
                     children.push(text::text_node(
                         Rect::new(content_x, content_y, width, scale * GLYPH_HEIGHT),
                         &label,
@@ -2696,7 +2704,9 @@ impl<'a> Layout<'a> {
         if let Some(marker) = marker {
             if paints {
                 let scale = style.font_scale.max(1);
-                let width = text::engine().width(&marker, scale).max(1);
+                let width = text::engine_for(style.font_family_css.as_str())
+                    .width(&marker, scale)
+                    .max(1);
                 let marker_x = (content_x - width - 4).max(0);
                 children.push(text::text_node(
                     Rect::new(marker_x, content_y, width, scale * GLYPH_HEIGHT),
@@ -3029,7 +3039,7 @@ impl<'a> Layout<'a> {
                 continue;
             }
             let wanted = match &children[item.index] {
-                HtmlNode::Text(text) => collapsed_text_width(text, item.style.font_scale),
+                HtmlNode::Text(text) => collapsed_text_width(text, item.style.font_scale, item.style.font_family_css.as_str()),
                 HtmlNode::Element(element) => {
                     self.intrinsic_content_width(element, &item.style, ancestors, width)
                 }
@@ -3104,7 +3114,7 @@ impl<'a> Layout<'a> {
             let justify = style.justify_self.unwrap_or(container.justify_items);
             let mut content = match &children[item.index] {
                 HtmlNode::Text(text) if justify != JustifyItems::Stretch => {
-                    collapsed_text_width(text, style.font_scale).min(fit)
+                    collapsed_text_width(text, style.font_scale, style.font_family_css.as_str()).min(fit)
                 }
                 HtmlNode::Text(_) => fit,
                 HtmlNode::Element(element)
@@ -3136,6 +3146,7 @@ impl<'a> Layout<'a> {
                             line_height_px(&sized),
                             sized.word_break,
                             sized.visibility == Visibility::Visible,
+                            sized.font_family_css,
                         )],
                         0,
                         0,
@@ -3257,6 +3268,7 @@ impl<'a> Layout<'a> {
                             line_height_px(&item.style),
                             item.style.word_break,
                             item.style.visibility == Visibility::Visible,
+                            item.style.font_family_css,
                         )],
                         x_pos,
                         y_pos,
@@ -3376,7 +3388,7 @@ impl<'a> Layout<'a> {
         }
         if element.tag == "input" || element.tag == "select" {
             return control_label(element)
-                .map(|label| collapsed_text_width(&label, style.font_scale))
+                .map(|label| collapsed_text_width(&label, style.font_scale, style.font_family_css.as_str()))
                 .unwrap_or(0);
         }
         let mut next = ancestors.to_vec();
@@ -3400,10 +3412,10 @@ impl<'a> Layout<'a> {
                         if row_items > 0 {
                             row_total += gap;
                         }
-                        row_total += collapsed_text_width(text, style.font_scale);
+                        row_total += collapsed_text_width(text, style.font_scale, style.font_family_css.as_str());
                         row_items += 1;
                     } else {
-                        line += collapsed_text_width(text, style.font_scale);
+                        line += collapsed_text_width(text, style.font_scale, style.font_family_css.as_str());
                     }
                 }
                 HtmlNode::Element(child_element) => {
@@ -3478,7 +3490,7 @@ impl<'a> Layout<'a> {
         for item in items {
             let style = &item.style;
             let preferred = match (&children[item.index], style.flex_basis, style.width) {
-                (HtmlNode::Text(text), _, _) => collapsed_text_width(text, style.font_scale),
+                (HtmlNode::Text(text), _, _) => collapsed_text_width(text, style.font_scale, style.font_family_css.as_str()),
                 (HtmlNode::Element(_), Some(basis), _) => resolve_length(basis, width),
                 (HtmlNode::Element(_), None, Some(explicit)) => resolve_length(explicit, width),
                 (HtmlNode::Element(element), None, None) => {
@@ -3591,7 +3603,7 @@ impl<'a> Layout<'a> {
         for item in items {
             let style = &item.style;
             let preferred = match (&children[item.index], style.flex_basis, style.width) {
-                (HtmlNode::Text(text), _, _) => collapsed_text_width(text, style.font_scale),
+                (HtmlNode::Text(text), _, _) => collapsed_text_width(text, style.font_scale, style.font_family_css.as_str()),
                 (HtmlNode::Element(_), Some(basis), _) => resolve_length(basis, width),
                 (HtmlNode::Element(_), None, Some(explicit)) => {
                     resolve_length(explicit, width)
@@ -3669,6 +3681,7 @@ impl<'a> Layout<'a> {
                             line_height_px(&sized),
                             sized.word_break,
                             sized.visibility == Visibility::Visible,
+                            sized.font_family_css,
                         )],
                         0,
                         0,
@@ -3745,6 +3758,7 @@ impl<'a> Layout<'a> {
                                 line_height_px(&item.style),
                                 item.style.word_break,
                                 item.style.visibility == Visibility::Visible,
+                                item.style.font_family_css,
                             )],
                             positions[i],
                             y_pos,
@@ -3795,7 +3809,7 @@ impl<'a> Layout<'a> {
             let style = &item.style;
             let align = style.align_self.unwrap_or(container.align_items);
             let w = match &children[item.index] {
-                HtmlNode::Text(text) => collapsed_text_width(text, style.font_scale),
+                HtmlNode::Text(text) => collapsed_text_width(text, style.font_scale, style.font_family_css.as_str()),
                 HtmlNode::Element(element) => {
                     if let Some(explicit) = style.width {
                         resolve_length(explicit, width)
@@ -3829,6 +3843,7 @@ impl<'a> Layout<'a> {
                             line_height_px(&item_style),
                             item_style.word_break,
                             item_style.visibility == Visibility::Visible,
+                            item_style.font_family_css,
                         )],
                         0,
                         0,
@@ -3967,6 +3982,7 @@ impl<'a> Layout<'a> {
                             line_height_px(&item.style),
                             item.style.word_break,
                             item.style.visibility == Visibility::Visible,
+                            item.style.font_family_css,
                         )],
                         x_pos,
                         positions[i],
@@ -4039,6 +4055,7 @@ impl<'a> Layout<'a> {
                     line_height_px(style),
                     style.word_break,
                     style.visibility == Visibility::Visible,
+                    style.font_family_css,
                 )),
                 HtmlNode::Element(child_element) => {
                     let child_style = self.style_for(child_element, &next, style);
@@ -4093,6 +4110,7 @@ enum InlineItem {
         i32,
         WordBreak,
         bool,
+        ContentString,
     ),
     Break,
     Atomic(InlineAtomic),
@@ -4130,6 +4148,8 @@ struct Piece {
     span: Option<usize>,
     decoration: TextDecoration,
     vertical_align: VerticalAlign,
+    /// The CSS `font-family` list this piece is measured and painted with.
+    font_family: ContentString,
     /// The inline-block fragment's outer height (0 for a text piece).
     height: i32,
     /// Resolved `line-height` override in pixels (0 = natural line box).
@@ -4244,7 +4264,7 @@ fn reorder_bidi(pieces: Vec<Piece>, base: Direction, unicode_bidi: UnicodeBidi) 
         if piece.nodes.is_none() {
             let source = sources[index];
             if piece.text != pieces[source].text {
-                piece.width = text::engine().width(&piece.text, piece.scale);
+                piece.width = text::engine_for(piece.font_family.as_str()).width(&piece.text, piece.scale);
             }
         }
     }
@@ -4257,6 +4277,7 @@ struct LineTextStyle {
     word_spacing: i32,
     letter_spacing: i32,
     bold: bool,
+    font_family: ContentString,
 }
 
 impl LineTextStyle {
@@ -4266,6 +4287,7 @@ impl LineTextStyle {
             word_spacing: style.word_spacing,
             letter_spacing: style.letter_spacing,
             bold: style.font_weight >= 600,
+            font_family: style.font_family_css,
         }
     }
 }
@@ -4312,9 +4334,11 @@ impl LineState {
         decoration: TextDecoration,
         line_height: i32,
         visible: bool,
+        font_family: ContentString,
     ) {
         if self.pending_space && !self.pieces.is_empty() {
-            let space_width = (text::engine().space_width(scale) + self.text_style.word_spacing).max(1);
+            let engine = text::engine_for(font_family.as_str());
+            let space_width = (engine.space_width(scale) + self.text_style.word_spacing).max(1);
             self.pieces.push(Piece {
                 text: " ".into(),
                 color,
@@ -4323,6 +4347,7 @@ impl LineState {
                 span: self.pending_span.or(span),
                 decoration: self.pending_decoration.unwrap_or(decoration),
                 vertical_align: VerticalAlign::Baseline,
+                font_family,
                 height: 0,
                 line_height: self.pending_line_height,
                 nodes: None,
@@ -4336,11 +4361,12 @@ impl LineState {
         self.pending_decoration = None;
         self.pending_line_height = 0;
         self.pending_visible = None;
+        let engine = text::engine_for(font_family.as_str());
         let char_count = word.chars().count();
         if self.text_style.letter_spacing != 0 && char_count > 1 {
             for (index, ch) in word.chars().enumerate() {
                 let text = ch.to_string();
-                let mut width = text::engine().width(&text, scale);
+                let mut width = engine.width(&text, scale);
                 if index + 1 < char_count {
                     width = (width + self.text_style.letter_spacing).max(1);
                 }
@@ -4352,6 +4378,7 @@ impl LineState {
                     span,
                     decoration,
                     vertical_align: VerticalAlign::Baseline,
+                    font_family,
                     height: 0,
                     line_height,
                     nodes: None,
@@ -4363,7 +4390,7 @@ impl LineState {
             self.max_scale = self.max_scale.max(scale);
             return;
         }
-        let width = text::engine().width(&word, scale);
+        let width = engine.width(&word, scale);
         self.pieces.push(Piece {
             text: word,
             color,
@@ -4372,6 +4399,7 @@ impl LineState {
             span,
             decoration,
             vertical_align: VerticalAlign::Baseline,
+            font_family,
             height: 0,
             line_height,
             nodes: None,
@@ -4551,7 +4579,7 @@ impl LineState {
                 piece.scale * GLYPH_HEIGHT,
             );
             if let Some(shadow) = self.text_style.text_shadow {
-                out.push(text::text_node(
+                out.push(text::text_node_for_family(
                     Rect::new(
                         text_x + shadow.dx,
                         text_y + shadow.dy,
@@ -4561,10 +4589,11 @@ impl LineState {
                     &piece.text,
                     shadow.color,
                     piece.scale,
+                    piece.font_family.as_str(),
                 ));
             }
             if self.text_style.bold {
-                out.push(text::text_node(
+                out.push(text::text_node_for_family(
                     Rect::new(
                         text_x + piece.scale.max(1),
                         text_y,
@@ -4574,9 +4603,16 @@ impl LineState {
                     &piece.text,
                     piece.color,
                     piece.scale,
+                    piece.font_family.as_str(),
                 ));
             }
-            out.push(text::text_node(bounds, &piece.text, piece.color, piece.scale));
+            out.push(text::text_node_for_family(
+                bounds,
+                &piece.text,
+                piece.color,
+                piece.scale,
+                piece.font_family.as_str(),
+            ));
             let scale = piece.scale.max(1);
             let width = piece.width.max(1);
             let decoration_color = piece.decoration.color.unwrap_or(piece.color);
@@ -5034,7 +5070,9 @@ fn styled_inline_text(text: &str, style: &ComputedStyle) -> String {
     };
     if cleaned.contains('\t') {
         let tab_px = match style.tab_size {
-            TabSize::Spaces(count) => count.max(1) * text::engine().space_width(style.font_scale).max(1),
+            TabSize::Spaces(count) => {
+                count.max(1) * text::engine_for(style.font_family_css.as_str()).space_width(style.font_scale).max(1)
+            }
             TabSize::Pixels(px) => px.max(1),
         };
         text::expand_tabs(&cleaned, style.font_scale, tab_px)
@@ -5113,7 +5151,7 @@ fn truncate_line_with_ellipsis(
     available: i32,
     max_scale: i32,
 ) -> (Vec<Piece>, i32) {
-    let (color, scale, span, decoration, line_height) = {
+    let (color, scale, span, decoration, line_height, font_family) = {
         let source = pieces
             .iter()
             .rev()
@@ -5126,6 +5164,7 @@ fn truncate_line_with_ellipsis(
                 piece.span,
                 piece.decoration,
                 piece.line_height,
+                piece.font_family,
             ),
             None => (
                 Color::BLACK,
@@ -5133,11 +5172,12 @@ fn truncate_line_with_ellipsis(
                 None,
                 TextDecoration::default(),
                 0,
+                ContentString::EMPTY,
             ),
         }
     };
     let ellipsis = "\u{2026}";
-    let ellipsis_width = text::engine().width(ellipsis, scale);
+    let ellipsis_width = text::engine_for(font_family.as_str()).width(ellipsis, scale);
     let budget = (available - ellipsis_width).max(0);
     let mut kept: Vec<Piece> = Vec::new();
     let mut used = 0i32;
@@ -5149,9 +5189,9 @@ fn truncate_line_with_ellipsis(
         }
         if piece.nodes.is_none() && !piece.text.is_empty() {
             let remaining = (budget - used).max(0);
-            let fitted = fit_text_prefix(&piece.text, piece.scale, remaining);
+            let fitted = fit_text_prefix(&piece.text, piece.scale, remaining, piece.font_family.as_str());
             if !fitted.is_empty() {
-                let width = text::engine().width(&fitted, piece.scale);
+                let width = text::engine_for(piece.font_family.as_str()).width(&fitted, piece.scale);
                 piece.text = fitted;
                 piece.width = width;
                 used += width;
@@ -5173,6 +5213,7 @@ fn truncate_line_with_ellipsis(
         span,
         decoration,
         vertical_align: VerticalAlign::Baseline,
+        font_family,
         height: 0,
         line_height,
         nodes: None,
@@ -5182,17 +5223,18 @@ fn truncate_line_with_ellipsis(
     (kept, used + ellipsis_width)
 }
 
-fn fit_text_prefix(text: &str, scale: i32, max_width: i32) -> String {
+fn fit_text_prefix(text: &str, scale: i32, max_width: i32, family: &str) -> String {
     if max_width <= 0 {
         return String::new();
     }
-    if text::engine().width(text, scale) <= max_width {
+    let engine = text::engine_for(family);
+    if engine.width(text, scale) <= max_width {
         return text.to_string();
     }
     let mut prefix = String::new();
     for ch in text.chars() {
         prefix.push(ch);
-        if text::engine().width(&prefix, scale) > max_width {
+        if engine.width(&prefix, scale) > max_width {
             prefix.pop();
             break;
         }
@@ -5284,6 +5326,7 @@ fn layout_inline_flow(
                 line_height,
                 word_break,
                 visible,
+                font_family,
             ) => {
                 let white_space = *white_space;
                 let wrap_width = if matches!(white_space, WhiteSpace::Nowrap | WhiteSpace::Pre) {
@@ -5313,6 +5356,7 @@ fn layout_inline_flow(
                                 *line_height,
                                 *visible,
                                 wrap_width,
+                                *font_family,
                                 &mut current,
                                 &mut finished,
                             );
@@ -5327,7 +5371,7 @@ fn layout_inline_flow(
                             );
                         }
                     } else {
-                        for piece in text::engine().pieces(segment) {
+                        for piece in text::engine_for(font_family.as_str()).pieces(segment) {
                             match piece {
                                 TextPiece::Space => {
                                     current.pending_space = true;
@@ -5346,6 +5390,7 @@ fn layout_inline_flow(
                                     *word_break,
                                     *visible,
                                     wrap_width,
+                                    *font_family,
                                     &mut current,
                                     &mut finished,
                                 ),
@@ -5516,10 +5561,11 @@ fn emit_preserved(
     line_height: i32,
     visible: bool,
     width: i32,
+    font_family: ContentString,
     current: &mut LineState,
     lines: &mut Vec<LineState>,
 ) {
-    let chunk_width = text::engine().width(&text, scale);
+    let chunk_width = text::engine_for(font_family.as_str()).width(&text, scale);
     if !current.pieces.is_empty() && current.width + chunk_width > width {
         lines.push(current.take_line());
     }
@@ -5536,6 +5582,7 @@ fn emit_preserved(
         span,
         decoration,
         vertical_align: VerticalAlign::Baseline,
+        font_family,
         height: 0,
         line_height,
         nodes: None,
@@ -5570,6 +5617,7 @@ fn emit_atomic(
             span: current.pending_span,
             decoration: current.pending_decoration.unwrap_or_default(),
             vertical_align: VerticalAlign::Baseline,
+            font_family: ContentString::EMPTY,
             height: 0,
             line_height: current.pending_line_height,
             nodes: None,
@@ -5592,6 +5640,7 @@ fn emit_atomic(
         span: atomic.span,
         decoration: TextDecoration::default(),
         vertical_align: atomic.vertical_align,
+        font_family: ContentString::EMPTY,
         height: atomic.height,
         line_height: 0,
         nodes: Some(atomic.nodes),
@@ -5610,10 +5659,11 @@ fn emit_word(
     word_break: WordBreak,
     visible: bool,
     width: i32,
+    font_family: ContentString,
     current: &mut LineState,
     lines: &mut Vec<LineState>,
 ) {
-    let engine = text::engine();
+    let engine = text::engine_for(font_family.as_str());
     let word_width = engine.width(word, scale);
     let space_width = if current.pending_space && !current.pieces.is_empty() {
         engine.space_width(scale)
@@ -5631,6 +5681,7 @@ fn emit_word(
                 line_height,
                 visible,
                 width,
+                font_family,
                 current,
                 lines,
             );
@@ -5649,6 +5700,7 @@ fn emit_word(
                 line_height,
                 visible,
                 width,
+                font_family,
                 current,
                 lines,
             );
@@ -5661,7 +5713,7 @@ fn emit_word(
     }
     if current.pieces.is_empty() && word_width > width {
         if let Some((head, tail)) = engine.split_to_fit(word, scale, width) {
-            current.push_word(head, color, scale, span, decoration, line_height, visible);
+            current.push_word(head, color, scale, span, decoration, line_height, visible, font_family);
             lines.push(current.take_line());
             emit_word(
                 &tail,
@@ -5673,13 +5725,14 @@ fn emit_word(
                 word_break,
                 visible,
                 width,
+                font_family,
                 current,
                 lines,
             );
             return;
         }
     }
-    current.push_word(word.to_string(), color, scale, span, decoration, line_height, visible);
+    current.push_word(word.to_string(), color, scale, span, decoration, line_height, visible, font_family);
 }
 
 /// Break a word between characters to fill the current line: `word-break:
@@ -5694,10 +5747,11 @@ fn emit_broken_word(
     line_height: i32,
     visible: bool,
     width: i32,
+    font_family: ContentString,
     current: &mut LineState,
     lines: &mut Vec<LineState>,
 ) {
-    let engine = text::engine();
+    let engine = text::engine_for(font_family.as_str());
     let mut rest: String = word.to_string();
     while !rest.is_empty() {
         let space_width = if current.pending_space && !current.pieces.is_empty() {
@@ -5711,7 +5765,7 @@ fn emit_broken_word(
             (width - current.width - space_width).max(0)
         };
         if engine.width(&rest, scale) <= available {
-            current.push_word(rest, color, scale, span, decoration, line_height, visible);
+            current.push_word(rest, color, scale, span, decoration, line_height, visible, font_family);
             return;
         }
         if !current.pieces.is_empty() {
@@ -5737,7 +5791,7 @@ fn emit_broken_word(
             head = rest.chars().take(1).collect();
         }
         rest = rest.chars().skip(consumed).collect();
-        current.push_word(head, color, scale, span, decoration, line_height, visible);
+        current.push_word(head, color, scale, span, decoration, line_height, visible, font_family);
         if !rest.is_empty() {
             lines.push(current.take_line());
         }
