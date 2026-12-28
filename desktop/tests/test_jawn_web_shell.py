@@ -1068,6 +1068,63 @@ class JawnWebProgressCaptureTests(unittest.TestCase):
             if upstream_server is not None:
                 upstream_server.shutdown()
                 upstream_server.server_close()
+    def test_login_session_accepts_a_locked_house_and_serves_the_locked_page(self):
+        upstream_server = None
+        try:
+            class Handler(http.server.BaseHTTPRequestHandler):
+                protocol_version = "HTTP/1.1"
+
+                def log_message(self, fmt, *args):
+                    return
+
+                def _send(self, code, body, cookie=None):
+                    self.send_response(code)
+                    if cookie:
+                        self.send_header("Set-Cookie", cookie)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+
+                def do_GET(self):
+                    cookie = self.headers.get("Cookie") or ""
+                    xhr = "XMLHttpRequest" in (
+                        self.headers.get("X-Requested-With") or "")
+                    if self.path == "/box_office/live":
+                        self._send(200, b"minted", "session=live; Path=/")
+                    elif self.path == "/manager":
+                        if "session=live" not in cookie:
+                            self._send(401, b"denied")
+                        elif xhr:
+                            self._send(423, b'{"error":"locked","locked":1}')
+                        else:
+                            self._send(423, b"<html><body>locked</body></html>")
+                    else:
+                        self._send(404, b"")
+
+            upstream_server = http.server.ThreadingHTTPServer(
+                ("127.0.0.1", 0), Handler)
+            threading.Thread(target=upstream_server.serve_forever,
+                             daemon=True).start()
+            port = upstream_server.server_address[1]
+            origin = "http://127.0.0.1:%d" % port
+            with unittest.mock.patch(
+                    "jawnos_desktop.qt_shell.ticket_candidates",
+                    return_value=[origin + "/box_office/live"]), \
+                 unittest.mock.patch.object(
+                    shell.core, "jawn_working_port", return_value=port):
+                opener, jar, base = shell.login_session()
+                self.assertEqual(base, origin)
+                self.assertEqual([c.value for c in jar], ["live"])
+                view = shell.Shell("/opt/jawn-web", "jawnjs",
+                                   origin + "/manager", opener=opener,
+                                   jar=jar, upstream=origin)
+                page = view.fetch_page()
+            self.assertIn("locked", page)
+            self.assertNotIn('"error"', page)
+        finally:
+            if upstream_server is not None:
+                upstream_server.shutdown()
+                upstream_server.server_close()
 
 
 if __name__ == "__main__":

@@ -13,6 +13,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -262,6 +263,19 @@ class JawnWebDesktopEngineEntryTests(unittest.TestCase):
             self.assertIn(saved, ("qt", "webkit"))
         with self.assertRaises(ValueError):
             module["choose_engine"]("nonsense")
+
+    def test_launcher_unblocks_termination_signals_for_its_children(self):
+        import signal
+        launcher = os.path.join(
+            os.path.dirname(__file__), "..", "jawnos-desktop")
+        module = runpy.run_path(os.path.abspath(launcher))
+        calls = []
+        with mock.patch.object(
+                signal, "pthread_sigmask",
+                side_effect=lambda how, sigs: calls.append((how, set(sigs)))):
+            module["unblock_termination_signals"]()
+        self.assertEqual(
+            calls, [(signal.SIG_UNBLOCK, {signal.SIGTERM, signal.SIGINT})])
 
 
 if __name__ == "__main__":

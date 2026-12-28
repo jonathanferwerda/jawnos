@@ -99,13 +99,18 @@ def login_ticket(jawn_dir=None):
     return candidates[0] if candidates else None
 
 
+LOCKED_STATUS = 423
+
+
 def manager_session_ok(opener, base, timeout):
     """True when the jar holds a session the Manager accepts.
 
     ``/manager`` answers the Gate page with HTTP 200 to a cookieless or
     lapsed request, so the check asks the way the page's own XHR does: with
     ``X-Requested-With: XMLHttpRequest`` a lapsed session gets 401 JSON and the
-    real Manager page gets 200.
+    real Manager page gets 200. A 423 Locked answer is the house padlock's
+    locked page: the session is a live login (the Qt shell treats the same 423
+    as a served page in ``errorpage.answered_by_server``).
     """
     try:
         request = urllib.request.Request(
@@ -113,6 +118,14 @@ def manager_session_ok(opener, base, timeout):
         with opener.open(request, timeout=timeout) as response:
             response.read(200000)
             return response.getcode() == 200
+    except urllib.error.HTTPError as error:
+        if error.code == LOCKED_STATUS:
+            try:
+                error.read(200000)
+            except Exception:
+                pass
+            return True
+        return False
     except Exception:
         return False
 
@@ -1051,14 +1064,36 @@ class Shell:
             return ""
 
     def fetch_page(self, limit=8 * 1024 * 1024):
-        """Fetch the authenticated Manager page (the login session)."""
+        """Fetch the authenticated Manager page (the login session).
+
+        A 423 Locked answer is the house padlock's locked page: its body is the
+        real page (the locked screen with the ways in) and the view runs it
+        behind the lock surface instead of exiting before the view opens. The
+        XHR header makes the padlock gate answer JSON, so a 423 JSON body is
+        re-read without the header to get the page itself.
+        """
         if self.opener is None:
             raise RuntimeError("no Manager session")
         url = self.manager_url or (self.upstream + "/manager")
         request = urllib.request.Request(
             url, headers={"X-Requested-With": "XMLHttpRequest"})
-        with self.opener.open(request, timeout=15) as response:
-            return response.read(limit).decode("utf-8", "replace")
+        try:
+            with self.opener.open(request, timeout=15) as response:
+                return response.read(limit).decode("utf-8", "replace")
+        except urllib.error.HTTPError as error:
+            if error.code != LOCKED_STATUS:
+                raise
+            body = error.read(limit).decode("utf-8", "replace")
+            if body.lstrip().startswith("{"):
+                plain = urllib.request.Request(url)
+                try:
+                    with self.opener.open(plain, timeout=15) as response:
+                        return response.read(limit).decode("utf-8", "replace")
+                except urllib.error.HTTPError as locked:
+                    if locked.code != LOCKED_STATUS:
+                        raise
+                    return locked.read(limit).decode("utf-8", "replace")
+            return body
 
     def injected_page(self, html=None):
         if html is None:

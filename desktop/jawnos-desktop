@@ -186,8 +186,27 @@ def _drop_flag(args, flag):
     return args
 
 
+def unblock_termination_signals():
+    """Let SIGTERM/SIGINT reach this process and the children it spawns.
+
+    The JawnOS compositor installs its SIGINT/SIGTERM handlers with
+    wl_event_loop_add_signal (a signalfd), which leaves both signals blocked in
+    the process mask; a view forked from its --startup child inherits that
+    mask, so kill -TERM and the shell's own proc.terminate() never reached the
+    desktop or the jawn-web host and the shell fell back to SIGKILL after five
+    seconds. Unblock both before any engine spawns a child.
+    """
+    try:
+        import signal
+        signal.pthread_sigmask(
+            signal.SIG_UNBLOCK, {signal.SIGTERM, signal.SIGINT})
+    except Exception:
+        pass
+
+
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
+    unblock_termination_signals()
     # One desktop window per user: ask a running window to focus itself and
     # exit, before either engine is imported. The shells claim the control
     # socket themselves too, which settles two launches that race past this

@@ -91,6 +91,8 @@ like($main_c, qr/begin_interactive\(edge_toplevel, JW_CURSOR_RESIZE,/,
 	'through the compositor resize grab');
 
 like($main_c, qr/wlr_backend_autocreate\(/, 'the compositor creates a wlroots backend');
+like($main_c, qr/sigprocmask\(SIG_UNBLOCK, &unblocked, NULL\);/,
+	'the --startup child unblocks SIGINT/SIGTERM inherited from the compositor signalfd');
 like($main_c, qr/wlr_xdg_shell_create\(/, 'and an xdg-shell');
 like($main_c, qr/if \(xdg_popup->parent != NULL\) \{\s*parent = wlr_xdg_surface_try_from_wlr_surface\(xdg_popup->parent\);\s*\}/,
 	'an unparented xdg_popup never passes NULL to wlroots');

@@ -6940,4 +6940,27 @@ laptop against the live Manager. Details: `docs/engine-a-compatibility.md` §59.
   point `JAWN_AUDIO_SINK` at a player the engine or PipeWire exposes when the engine manages
   the device.
 
+### jawn-web view lifecycle: locked house page and SIGTERM in the compositor session landed 2026-12-27 (job 00000526)
+
+- **Live table finding:** with the house padlock up, `/manager` answers HTTP 423 Locked with the
+  locked screen page; `jawn_web_shell.login_session` only accepted a 200, `fetch_page` raised
+  401 and `jawnos-desktop --webview` exited 1 every 2 s (the session supervisor restart loop).
+  `manager_session_ok` now treats the 423 as a valid session (the Qt shell already treats a
+  423 as a served page in `errorpage.answered_by_server`), and `fetch_page` returns the locked
+  page body; because the XHR header makes the padlock gate answer JSON, a 423 JSON body is
+  re-read without the header to get the page. The view now stays up behind `jawnos-lock` and
+  the locked page reloads itself once the house is opened.
+- **SIGTERM was blocked in the session tree:** the compositor installs its SIGINT/SIGTERM
+  handlers with `wl_event_loop_add_signal` (a signalfd), which leaves both signals blocked in
+  the process signal mask; the `--startup` fork inherits the mask, so the desktop view and the
+  jawn-web host ignored `kill -TERM` and `Shell.run`'s `proc.terminate()` only ended after its
+  5 s SIGKILL fallback. `desktop/compositor/main.c` now unblocks SIGINT/SIGTERM in the
+  `--startup` child before `execl`, and `jawnos-desktop` calls `unblock_termination_signals()`
+  at the start of `main()` so its engine children inherit the unblocked mask too.
+- **Tests:** `desktop/tests/test_jawn_web_shell.py`
+  (`test_login_session_accepts_a_locked_house_and_serves_the_locked_page`),
+  `desktop/tests/test_jawn_web_runtime.py`
+  (`test_launcher_unblocks_termination_signals_for_its_children`), `t/jawnos-compositor.t`
+  (the `sigprocmask(SIG_UNBLOCK, ...)` pin).
+
 

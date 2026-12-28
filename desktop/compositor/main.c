@@ -5909,7 +5909,17 @@ int main(int argc, char *argv[]) {
 	if (startup_cmd != NULL) {
 		pid_t pid = fork();
 		if (pid == 0) {
+			sigset_t unblocked;
 			setpgid(0, 0);
+			/* wl_event_loop_add_signal() handles SIGINT/SIGTERM through a
+			 * signalfd with both signals blocked in the process mask, and a
+			 * fork inherits that mask. Unblock them here so the session
+			 * services, the desktop view and the jawn-web host can be
+			 * stopped with SIGTERM instead of only SIGKILL. */
+			sigemptyset(&unblocked);
+			sigaddset(&unblocked, SIGINT);
+			sigaddset(&unblocked, SIGTERM);
+			sigprocmask(SIG_UNBLOCK, &unblocked, NULL);
 			execl("/bin/sh", "/bin/sh", "-c", startup_cmd,
 				(void *)NULL);
 			_exit(127);
