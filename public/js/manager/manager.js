@@ -100,6 +100,7 @@ $(document).on('click', '.time_jump', function() {
 			if (response.new_timestamp) {
 				j.attr('timestamp',response.new_timestamp);
 				j.closest('.walkman_controls').find('.time_jump').attr('timestamp',response.new_timestamp);
+				jawnosApptWindowTimestampSet(j, response.new_timestamp);
 				if (jawnosApptWalkmanGlobal()) {
 					$('#time_machine').val(response.date);
 					localStorage.setItem('time_machine',response.date);

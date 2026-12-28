@@ -119,7 +119,7 @@ function inventoryDetails(app) {
 	$.ajax({
 		url: '/manager/inventory/details',
 		type: 'GET',
-		data: { timestamp: timestamp, app: app, scope_count: sscv, calc: sc, lock: sdl, display: sdv, visual: sv, movement: jsmv, s_scroll: s_scroll, page_scope: ir.attr('page_scope') },
+		data: { timestamp: jawnosApptPanelTimestamp(iq), time_machine: jawnosApptPanelTimeMachine(iq), app: app, scope_count: sscv, calc: sc, lock: sdl, display: sdv, visual: sv, movement: jsmv, s_scroll: s_scroll, page_scope: ir.attr('page_scope') },
 		success: function(response) {
 			// the request is done the moment the answer lands: clearing the flag here
 			// keeps a draw that throws from leaving every page control silently deaf,

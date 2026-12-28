@@ -226,6 +226,7 @@ function appActExclusive(app, keep) {
 		var panel = appointment.find('.' + container);
 		if (panel.is(':visible')) { panel.hide(); }
 	});
+	if (typeof jawnosApptPanelsHidden == 'function') { jawnosApptPanelsHidden(appointment); }
 }
 
 var config_appt_containers = {

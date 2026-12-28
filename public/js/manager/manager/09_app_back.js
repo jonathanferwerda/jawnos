@@ -815,6 +815,7 @@ $(document).on('click', '.measures', function() {
 	var container = $('.appointment[app="' + app + '"]').find('.re_measures');
 	if (container.is(':visible')) {
 		container.hide();
+		jawnosApptPanelsHidden(parent);
 	}
 	else {
 		appActExclusive(app, 'measures');

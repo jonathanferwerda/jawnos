@@ -24,14 +24,15 @@ function taskWindowRoot(node) {
 }
 
 $(document).on('click', '.tasks', function() {
-	var timestamp = Date.now();
 	var parent = $(this).closest('.appointment');
+	var timestamp = jawnosApptPanelTimestamp(this);
 	var app = parent.attr('app');
 	// The panel beside this button, not every copy of the app on the page: a
 	// second window of the same app owns its own .re_tasks.
 	var container = parent.find('.re_tasks').first();
 	if (container.is(':visible')) {
 		container.hide();
+		jawnosApptPanelsHidden(parent);
 	}
 	else {
 		appActExclusive(app, 'tasks');
@@ -155,7 +156,7 @@ function appointmentTasksGrabber(app,timestamp,node) {
 	$.ajax({
 		url: '/manager/tasks',
 		type: 'GET',
-		data: { timestamp: timestamp, app: app },
+		data: { timestamp: timestamp, app: app, time_machine: jawnosApptPanelTimeMachine($node.length ? $node : appt) },
 		success: function(response) {
 			appointmentTaskReopener(container,response.html);
 			container.show();

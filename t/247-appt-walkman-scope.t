@@ -17,6 +17,7 @@ use RepoSource;
 my $root = repo_root();
 my $manager = read_file("$root/public/js/manager/manager.js");
 my $edit    = read_file("$root/public/js/manager/manager/10_appointment_edit.js");
+my $windows = read_file("$root/public/js/manager/windows.js");
 my $maker   = read_file("$root/public/js/manager/keyboard/02_music_and_handlers.js");
 my $config  = read_file("$root/templates/apps/clock/machine.html.ep");
 my $layout  = read_file("$root/templates/layouts/manager.html.ep");
@@ -32,18 +33,24 @@ like($manager, qr/if \(jawnosApptWalkmanGlobal\(\)\) \{\s*\$\('#time_machine'\)\
 	'the global clock moves only in the ticked branch');
 like($manager, qr/appointmentDetailsGrabber\(j, undefined, response\.date\);/,
 	'unticked, only this app reads its details at that moment');
-like($manager, qr/j\.attr\('timestamp',response\.new_timestamp\);\s*j\.closest\('\.walkman_controls'\)\.find\('\.time_jump'\)\.attr\('timestamp',response\.new_timestamp\);\s*if \(jawnosApptWalkmanGlobal\(\)\)/s,
-	'both branches walk the buttons on to the next record first');
+like($manager, qr/j\.attr\('timestamp',response\.new_timestamp\);\s*j\.closest\('\.walkman_controls'\)\.find\('\.time_jump'\)\.attr\('timestamp',response\.new_timestamp\);\s*jawnosApptWindowTimestampSet\(j, response\.new_timestamp\);\s*if \(jawnosApptWalkmanGlobal\(\)\)/s,
+	'both branches walk the buttons and the window on to the next record first');
 
 # --- the details reader can take a moment of its own ------------------------
 like($edit, qr/function appointmentDetailsGrabber\(a,source,time_machine_override\)/,
 	'the details reader takes an optional time machine');
-like($edit, qr/typeof time_machine_override == 'undefined' \|\| time_machine_override === null\) \? localStorage\.getItem\('time_machine'\) : time_machine_override/,
-	'it falls back to the house clock only when the walkman names no moment');
-like($edit, qr/if \(!time_machine \|\| !String\(time_machine\)[^\n]*\) \{\s*\n\s*var shown = \$\(a\)\.closest\('\.appointment'\)\.attr\('last'\);/s,
-	'with no time machine pinned it reads around the record the window shows');
-like($edit, qr/if \(isFinite\(shown_ts\) && shown_ts > 0\) \{ timestamp = shown_ts; \}/,
-	'and keeps the clock when the window names no record');
+like($edit, qr/typeof time_machine_override == 'undefined' \|\| time_machine_override === null\) \? jawnosApptPanelTimeMachine\(a\) : time_machine_override/,
+	'it falls back to the window or house clock only when the walkman names no moment');
+like($edit, qr/var timestamp = jawnosApptPanelTimestamp\(a\);/,
+	'with no window timestamp the details reader follows the global time machine');
+like($edit, qr/function jawnosApptWindowTimestamp\(node\) \{/,
+	'the appointment window keeps its own timestamp while a panel holds it');
+like($edit, qr/function jawnosApptPanelsHidden\(appointment\) \{/,
+	'a hidden panel clears the appointment window timestamp');
+like($edit, qr/if \(win !== undefined\) \{ return win; \}\s*\n\s*if \(typeof timestamp != 'undefined' && timestamp\) \{ return timestamp; \}/,
+	'and an undefined window timestamp follows the global time machine');
+like($windows, qr/if \(typeof jawnosApptPanelsHidden == 'function'\) \{ jawnosApptPanelsHidden\(appointment\); \}/,
+	'closing another panel in the row clears the window timestamp too');
 
 # --- the tick in the walkman's Configure ------------------------------------
 like($config, qr/setting_grabber\(\{ app => 'keyboard', setting => 'appt_walkman_global' \}\)/,

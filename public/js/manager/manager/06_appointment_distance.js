@@ -40,6 +40,7 @@ $(document).on('click','.inventory', function() {
 	}
 	else {
 		iq.hide();
+		jawnosApptPanelsHidden($(this).closest('.appointment'));
 	}
 	appActSync(app);
 });

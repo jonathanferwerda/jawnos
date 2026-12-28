@@ -1,3 +1,51 @@
+// The appointment window's own timestamp: the moment the walkman last walked
+// this window to. It stays undefined while the window's panels are closed, so
+// the details, tasks, measures and inventory pages follow the global time
+// machine instead of the last prev/next press. Closing or hiding one of those
+// panels clears it again (jawnosApptPanelsHidden).
+function jawnosApptPanelNames() {
+	return [ 're_details', 're_tasks', 're_measures', 'inventory_details' ];
+}
+function jawnosApptWindowTimestamp(node) {
+	var box = $(node && node.jquery ? node : $(node));
+	var appt = box.closest('.appointment');
+	if (!appt.length) { appt = box.find('.appointment').first(); }
+	var value = parseInt(appt.attr('timestamp'), 10);
+	return (isFinite(value) && value > 0) ? value : undefined;
+}
+function jawnosApptWindowTimestampSet(node, value) {
+	var box = $(node && node.jquery ? node : $(node));
+	var appt = box.closest('.appointment');
+	if (!appt.length) { appt = box.find('.appointment').first(); }
+	if (typeof value == 'undefined' || value === null || value === '') { appt.removeAttr('timestamp'); return; }
+	appt.attr('timestamp', value);
+}
+function jawnosApptPanelsOpen(appointment) {
+	var appt = $(appointment);
+	if (!appt.length) { return false; }
+	var names = jawnosApptPanelNames();
+	for (var i = 0; i < names.length; i++) {
+		if (appt.find('.' + names[i]).filter(':visible').length) { return true; }
+	}
+	return false;
+}
+function jawnosApptPanelsHidden(appointment) {
+	$(appointment).each(function() {
+		if (!jawnosApptPanelsOpen($(this))) { jawnosApptWindowTimestampSet($(this), undefined); }
+	});
+}
+// A panel's request follows the window's timestamp when the walkman set one,
+// otherwise the house's global time machine (the live centre timestamp).
+function jawnosApptPanelTimestamp(node) {
+	var win = jawnosApptWindowTimestamp(node);
+	if (win !== undefined) { return win; }
+	if (typeof timestamp != 'undefined' && timestamp) { return timestamp; }
+	return Date.now();
+}
+function jawnosApptPanelTimeMachine(node) {
+	if (jawnosApptWindowTimestamp(node) !== undefined) { return ''; }
+	return localStorage.getItem('time_machine') || '';
+}
 $(document).on('click','.edit_app_submit', function() {
 	var edit = $(this);
 	var app = edit.attr('app');
@@ -285,7 +333,7 @@ function appointmentMeasuresGrabber(a) {
 	$.ajax({
 		url: '/manager/appointment_measures',
 		type: 'GET',
-		data: { app: app, timestamp: timestamp },
+		data: { app: app, timestamp: jawnosApptPanelTimestamp(a), time_machine: jawnosApptPanelTimeMachine(a) },
 		success: function(response) {
 			container.html(response).show();
 		}
@@ -304,6 +352,7 @@ $(document).on('click', '.det', function() {
 	// an empty panel
 	if (container.is(':visible') && container.find('.appointment_detail').length > 0) {
 		container.html('<span class="detail_json" app="' + app + '">{}</span>').hide();
+		jawnosApptPanelsHidden(parent);
 	}
 	else {
 		appActExclusive(app, 'det');
@@ -368,20 +417,13 @@ function appointmentDetailsGrabber(a,source,time_machine_override) {
 	if ($('.wind[app="' + app + '"]').length > 0) {
 		var container = parent.find('.re_details');
 		container.html('');
-		var timestamp = Date.now();
+		// The window's own timestamp while the walkman holds it, else the
+		// global time machine; a closed window keeps no lock of its own.
+		var timestamp = jawnosApptPanelTimestamp(a);
 		var timeshift = localStorage.getItem('timeshift') + localStorage.getItem('timeshift_scope');
 		// the walkman may read this app at a moment of its own, leaving the
 		// house's time machine where it stands
-		var time_machine = (typeof time_machine_override == 'undefined' || time_machine_override === null) ? localStorage.getItem('time_machine') : time_machine_override;
-		// With no time machine pinned, read around the record the window is
-		// showing: Date.now() would leave a past sale or bank line outside a
-		// small scope (a ledger app opened after its last transaction read as
-		// an empty list).
-		if (!time_machine || !String(time_machine).replace(/^\s+|\s+$/g, '').length) {
-			var shown = $(a).closest('.appointment').attr('last');
-			var shown_ts = parseInt(shown, 10);
-			if (isFinite(shown_ts) && shown_ts > 0) { timestamp = shown_ts; }
-		}
+		var time_machine = (typeof time_machine_override == 'undefined' || time_machine_override === null) ? jawnosApptPanelTimeMachine(a) : time_machine_override;
 		var sorts = localStorage.getItem('sorts');
 		var scope = localStorage.getItem('scope');
 		var filter = localStorage.getItem('filter');
@@ -472,8 +514,14 @@ function appointmentDetailsUpdater(app) {
 		if ($('.wind[app="' + dapp + '"]').length > 0) {
 			updates[dapp] = {};
 			updates[dapp]['details'] = [];
-			var data = $('.detail_json[app="' + dapp + '"]').text() || {};
-			updates[dapp]['data'] = JSON.parse(data);
+			var data_text = $('.detail_json[app="' + dapp + '"]').text() || '{}';
+			var data = {};
+			try { data = JSON.parse(data_text); } catch (e) { data = {}; }
+			// The saved request may have been the walkman's moment; read it again
+			// at the window's own timestamp or the current global time machine.
+			data.timestamp = jawnosApptPanelTimestamp(ve);
+			data.time_machine = jawnosApptPanelTimeMachine(ve);
+			updates[dapp]['data'] = data;
 			$.ajax({
 				url: '/manager/appointment_details',
 				type: 'GET',
