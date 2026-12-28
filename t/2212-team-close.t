@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/AgentTeams.pm lib/JawnOS/Domain/AgentTeamsClose.pm scripts/agent_teams.pl lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm templates/apps/intelligence/claim_board.html.ep public/js/manager/ide_agent.js perl/help/topics_apps.pl docs/agent-teams.md
+# tests-for: lib/JawnOS/Domain/AgentTeams.pm lib/JawnOS/Domain/AgentTeamsClose.pm scripts/agent_teams.pl lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm templates/apps/intelligence/claim_board.html.ep public/js/manager/ide_agent.js public/js/manager/dialog.js perl/help/topics_apps.pl docs/agent-teams.md
 # covers:    Peasantry S14 (board job 00000377, roadmap 00000373): closing a team
 #            marks every member done, terminates queued/acked assignments without
 #            requeue, sends the shutdown note and releases each member's active
@@ -158,6 +158,72 @@ ok($sr->{'members'}{'fresh-worker'}, 'the freshly seen member stays');
 is($sr->{'leader'}, 'fresh-worker', 'leadership transfers to the remaining member');
 is($sr->{'members'}{'fresh-worker'}{'role'}, 'leader', 'the new leader has the leader role');
 
+# ---- preflight, uncommitted work and stop-all -------------------------------
+{
+	my $wt = "$common/dirty-wt";
+	make_path($wt);
+	system('git', 'init', '-q', $wt);
+	open(my $fh, '>', "$wt/notes.txt") or die $!;
+	print $fh "uncommitted\n";
+	close $fh;
+	my $claim_w = "$common/agent-claims/00000095.json";
+	subs::agent_team_write_json_atomic($claim_w,
+		{ id => '00000095', agent => 'guard-worker', task => 'guard-slice', updated => time(), worktree => $wt });
+	my $claim_d = write_claim('00000096', 'guard-dead', 'dead-slice');
+	my ($gt) = subs::agent_team_create($common, id => 'guarded', leader => 'guard-lead');
+	ok(ref $gt eq 'HASH', 'guarded team created');
+	subs::agent_team_add_member($common, 'guarded', 'guard-worker', role => 'worker', thread => 'thread-live', host => 'box');
+	subs::agent_team_add_member($common, 'guarded', 'guard-dead', role => 'worker');
+
+	my @cancelled;
+	my $cur_state = {
+		'thread-live' => { run => 4242, state => 'active', worktree => $wt, conversation => 'thread-live' },
+	};
+	no warnings 'redefine';
+	local *subs::coding_run_current = sub {
+		my ($th) = @_;
+		return $cur_state->{$th} ? { %{ $cur_state->{$th} } } : { run => 0, state => 'none', worktree => '' };
+	};
+	local *subs::coding_run_cancel = sub {
+		my ($id) = @_;
+		push @cancelled, $id;
+		return 1;
+	};
+
+	my ($pf, $pferr) = subs::agent_team_close($common, 'guarded', preflight => 1);
+	ok(ref $pf eq 'HASH' && !$pferr, 'preflight answers') or diag($pferr // '');
+	is(scalar(@{ $pf->{'active_threads'} || [] }), 1, 'preflight names one active thread');
+	my $at = $pf->{'active_threads'}[0] || {};
+	is($at->{'thread'}, 'thread-live', 'active thread names the conversation');
+	is($at->{'run'}, 4242, 'active thread carries its run id');
+	is($at->{'state'}, 'active', 'active thread carries its state');
+	is(scalar(@{ $pf->{'claims'} || [] }), 2, 'preflight lists the member claims');
+	my $un = $pf->{'uncommitted'}[0] || {};
+	is($un->{'path'}, $wt, 'preflight names the dirty worktree');
+	ok((grep { $_ eq 'notes.txt' } @{ $un->{'files'} || [] }), 'preflight lists the uncommitted file');
+
+	my ($c1, $e1) = subs::agent_team_close($common, 'guarded', from => 'guard-lead');
+	ok(ref $c1 eq 'HASH' && !$e1, 'close without the checkbox ok') or diag($e1 // '');
+	is(scalar(@{ $c1->{'threads_stopped'} || [] }), 0, 'no thread is stopped without the checkbox');
+	is(scalar(@cancelled), 0, 'coding_run_cancel is not called without the checkbox');
+	is(scalar(@{ $c1->{'claims_kept'} || [] }), 1, 'the active/dirty member claim is kept');
+	ok(-f $claim_w, 'the active/dirty claim stays on the board');
+	ok(!-f $claim_d, 'the inactive member claim is returned');
+
+	my ($gt2) = subs::agent_team_create($common, id => 'guarded2', leader => 'guard-lead');
+	subs::agent_team_add_member($common, 'guarded2', 'stop-worker', role => 'worker', thread => 'thread-live', host => 'box');
+	subs::agent_team_write_json_atomic("$common/agent-claims/00000097.json",
+		{ id => '00000097', agent => 'stop-worker', task => 'guard-slice', updated => time(), worktree => $wt });
+	my ($c2, $e2) = subs::agent_team_close($common, 'guarded2', from => 'guard-lead', stop_threads => 1);
+	ok(ref $c2 eq 'HASH' && !$e2, 'close with stop_threads ok') or diag($e2 // '');
+	is(scalar(@{ $c2->{'threads_stopped'} || [] }), 1, 'the live thread is reported stopped');
+	is($c2->{'threads_stopped'}[0]->{'run'}, 4242, 'stopped thread carries its run id');
+	ok($c2->{'threads_stopped'}[0]->{'stopped'}, 'the cancel succeeded');
+	is_deeply(\@cancelled, [ 4242 ], 'coding_run_cancel called with the live run');
+	is(scalar(@{ $c2->{'claims_released'} || [] }), 1, 'the stopped member claim is returned');
+	ok(!-f "$common/agent-claims/00000097.json", 'the stopped claim leaves the board');
+}
+
 # ---- refusal leaves state alone ---------------------------------------------
 my ($bad, $bad_err) = subs::agent_team_close($common, 'no-such-team', from => 'lead-close');
 ok(!$bad && $bad_err, 'closing an unknown team is refused');
@@ -200,16 +266,28 @@ like($script, qr/close-team/, 'the CLI knows the close-team command');
 my $routes = read_file("$root/lib/JawnOS/Routes/manager_intelligence.pm");
 like($routes, qr/\[\s*92034\s*,\s*'post'\s*,\s*'\/manager\/intelligence\/claims\/team\/close'\s*,\s*'action_92034'\s*\]/,
 	'the team close route is 92034 POST /manager/intelligence/claims/team/close');
+like($routes, qr/\[\s*92045\s*,\s*'post'\s*,\s*'\/manager\/intelligence\/claims\/team\/close_check'\s*,\s*'action_92045'\s*\]/,
+	'the close preflight route is 92045 POST /manager/intelligence/claims/team/close_check');
 my $controller = read_file("$root/lib/JawnOS/Controller/manager_intelligence.pm");
 like($controller, qr/sub\s+action_92034\b/, 'the controller defines the team close action');
 like($controller, qr/agent_team_close/, 'the team close action calls agent_team_close');
+like($controller, qr/sub\s+action_92045\b/, 'the controller defines the close preflight action');
+like($controller, qr/preflight\s*=>\s*1/, 'the close preflight action asks for preflight');
+like($controller, qr/stop_threads/, 'the team close action forwards stop_threads');
 my $board = read_file("$root/templates/apps/intelligence/claim_board.html.ep");
 like($board, qr/class="claim_team_close"/, 'a team card has a Close team control');
 my $js = read_file("$root/public/js/manager/ide_agent.js");
 like($js, qr/\/manager\/intelligence\/claims\/team\/close/, 'the JS posts to the team close route');
 like($js, qr/claim_team_close/, 'the JS binds the Close team control');
+like($js, qr/\/manager\/intelligence\/claims\/team\/close_check/, 'the JS asks the close preflight route first');
+like($js, qr/stop all running threads and return claims/, 'the dialog offers the stop-all checkbox label');
+like($js, qr/stop_threads\s*=\s*1/, 'the checked box sends stop_threads=1');
+my $dialog = read_file("$root/public/js/manager/dialog.js");
+like($dialog, qr/alert_confirm_checkbox/, 'the confirm dialog renders a checkbox when asked');
+like($dialog, qr/yes\(value, checked\)/, 'the confirm callback receives the checkbox state');
 my $help = read_file("$root/perl/help/topics_apps.pl");
 like($help, qr/Close team/, 'the help topic names the Close team control');
+like($help, qr/stop all running threads and return claims/, 'the help topic names the stop-all checkbox');
 my $docs = read_file("$root/docs/agent-teams.md");
 like($docs, qr/agent_team_close/, 'docs/agent-teams.md records agent_team_close');
 

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-28
 
+- v0.1.7643 - agent teams: close dialog warns about active threads and uncommitted work, with stop-all and return-claims checkbox
 - v0.1.7642 - scripts: build_web passes the x11 feature to the jawn-web host
 - v0.1.7641 - engine: jawn-web borrow and cache the viewport-filtered stylesheet; cheap taskbar clock check
 - v0.1.7640 - desktop: jawn-web loads on X11 and gets the Qt control panel

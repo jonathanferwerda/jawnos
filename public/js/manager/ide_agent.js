@@ -2446,9 +2446,45 @@ $(document).on('click', '#ide_claims .claim_team_close', async function (e) {
 	var el = $(this).closest('.claim_team');
 	var team = el.attr('data-team-id') || '';
 	if (!team) { return; }
-	if (!(await new Promise(function (resolve) { jawnosConfirm(ideAgentT('Close this team? The team is removed, its agents retired and their claims released.'), function () { resolve(true); }, { on_cancel: function () { resolve(false); } }); }))) { return; }
-	ideTeamAction('/manager/intelligence/claims/team/close', { team: team },
-		el.closest('#ide_claims'), ideAgentT('Closing…'), ideAgentT('Team closed'));
+	var pane = el.closest('#ide_claims');
+	var info = await new Promise(function (resolve) {
+		$.ajax({
+			url: '/manager/intelligence/claims/team/close_check', type: 'POST', dataType: 'json',
+			data: { team: team },
+			success: function (r) { resolve((r && r.ok) ? r : null); },
+			error: function () { resolve(null); }
+		});
+	});
+	var active = (info && info.active_threads) || [];
+	var dirty = (info && info.uncommitted) || [];
+	var claims = (info && info.claims) || [];
+	var message = ideAgentT('Close this team? The team is removed, its agents retired and their claims released.');
+	var box = null;
+	if (active.length || dirty.length) {
+		var lines = [];
+		if (active.length) {
+			lines.push(ideAgentT('Running threads:') + ' ' + active.length + ' (' + active.map(function (a) {
+				return (a.thread || a.agent || '?') + (a.state ? ' [' + a.state + ']' : '');
+			}).join(', ') + ')');
+		}
+		if (dirty.length) {
+			lines.push(ideAgentT('Uncommitted work:') + ' ' + dirty.length + ' (' + dirty.map(function (d) {
+				return (d.path || '') + (d.count ? ' (' + d.count + ')' : '');
+			}).join(', ') + ')');
+		}
+		if (claims.length) { lines.push(ideAgentT('Claims held by this team:') + ' ' + claims.length); }
+		message = ideAgentT('Close this team? The team is removed and its agents retired.') + '\n\n' + lines.join('\n');
+		box = { label: ideAgentT('stop all running threads and return claims'), checked: false };
+	}
+	var answer = await new Promise(function (resolve) {
+		jawnosConfirm(message, function (v, checked) { resolve({ ok: true, stop: !!checked }); },
+			{ on_cancel: function () { resolve({ ok: false }); }, title: ideAgentT('Close team'), checkbox: box });
+	});
+	if (!answer.ok) { return; }
+	var data = { team: team };
+	if (answer.stop) { data.stop_threads = 1; }
+	ideTeamAction('/manager/intelligence/claims/team/close', data, pane,
+		ideAgentT('Closing…'), ideAgentT('Team closed'));
 });
 
 $(document).on('click', '#ide_claims .claim_team_ack, #ide_claims .claim_team_result', async function (e) {

@@ -33,8 +33,9 @@ like($dialog, qr/function jawnosConfirmClear\(run_cancel\)/,
 	'and a close drops it');
 like($dialog, qr/function jawnosAlertClose\(run_cancel\) \{\n\tjawnosConfirmClear\(run_cancel === true\);/,
 	'so the X and Escape cancel rather than answer');
-like($dialog, qr/'#alert_confirm_ok', function\(\) \{[\s\S]*?var yes = jawnos_confirm_yes;[\s\S]*?jawnosAlertClose\(\);[\s\S]*?yes\(value\)/,
+like($dialog, qr/'#alert_confirm_ok', function\(\) \{[\s\S]*?var yes = jawnos_confirm_yes;[\s\S]*?jawnosAlertClose\(\);[\s\S]*?yes\(value(?:, checked)?\)/,
 	'the action runs after the dialog closes, and only on OK');
+like($dialog, qr/options\.checkbox[\s\S]*?alert_confirm_checkbox/, 'a question may carry an optional checkbox');
 like($dialog, qr/class="cancel" id="alert_confirm_cancel"/,
 	'Cancel carries the class Escape presses');
 like($dialog, qr/class="ok" id="alert_confirm_ok"/,

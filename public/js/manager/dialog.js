@@ -183,6 +183,15 @@ function jawnosConfirm(message, on_yes, options) {
 	jawnos_confirm_no = (typeof options.on_cancel === 'function') ? options.on_cancel : null;
 	var content = $('#alert');
 	content.text(message === undefined ? '' : message).addClass('jawnos_dialog_text');
+	if (options.checkbox) {
+		var box = (typeof options.checkbox === 'object') ? options.checkbox : { label: String(options.checkbox) };
+		content.css('text-align', 'left');
+		var label = $('<label class="usual_remember_label jawnos_confirm_checkbox"></label>');
+		var cb = $('<input type="checkbox" id="alert_confirm_checkbox">');
+		if (box.checked) { cb.prop('checked', true); }
+		label.append(cb).append(document.createTextNode(' ' + jawnosDialogT(box.label || '')));
+		content.append(label);
+	}
 	$('#alert_message').text('');
 	$('#alert_input').attr('type', 'text').attr('autocomplete', 'off').hide().val('');
 	$('#alert_buttons').html(
@@ -319,7 +328,7 @@ function jawnosConfirmClear(run_cancel) {
 	jawnos_usual_choice_open = false;
 	$('#alert_buttons').hide().empty();
 	$('#alert_input').attr('type', 'text').attr('autocomplete', 'off').hide().val('');
-	$('#alert').removeClass('jawnos_dialog_text');
+	$('#alert').removeClass('jawnos_dialog_text').css('text-align', '');
 	if (run_cancel && typeof no === 'function') { no(); }
 }
 
@@ -346,8 +355,9 @@ $(document).on('click', '#alert_confirm_ok', function() {
 	var yes = jawnos_confirm_yes;
 	// A prompt's answer must be read before the close empties the input.
 	var value = $('#alert_input').is(':visible') ? $('#alert_input').val() : null;
+	var checked = $('#alert_confirm_checkbox').length ? $('#alert_confirm_checkbox').is(':checked') : false;
 	jawnosAlertClose();
-	if (typeof yes === 'function') { yes(value); }
+	if (typeof yes === 'function') { yes(value, checked); }
 });
 
 $(document).on('click', '#alert_confirm_cancel', function() {

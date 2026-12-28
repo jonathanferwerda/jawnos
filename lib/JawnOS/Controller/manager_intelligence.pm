@@ -1808,7 +1808,8 @@ sub action_92411 {
 #
 # Close a team from the Teams board: send the advisory shutdown note, retire and
 # remove every member, terminate open assignments, release the members' claims
-# and remove the team roster.
+# and remove the team roster. stop_threads=1 also stops every live coding thread
+# on the team and returns all member claims.
 sub action_92034 {
 	my $c = shift;
 	my $common = _claims_team_common();
@@ -1819,9 +1820,11 @@ sub action_92034 {
 		unless length $team;
 	my $from = _claims_team_trim($c->param('from') // $c->param('agent') // 'board');
 	my $text = _claims_team_trim($c->param('text'));
+	my $stop_raw = $c->param('stop_threads');
+	my $stop = (defined $stop_raw && "$stop_raw" =~ /^(?:1|true|on|yes)$/i) ? 1 : 0;
 	my ($res, $err) = eval {
 		&subs::agent_team_close($common, $team,
-			from => $from,
+			from => $from, stop_threads => $stop,
 			(length($text) ? (text => $text) : ()))
 	};
 	$err ||= $@ unless defined $err && length $err;
@@ -1837,9 +1840,34 @@ sub action_92034 {
 		retired => $res->{'retired'},
 		assignments_closed => $res->{'assignments_closed'},
 		claims_released => $res->{'claims_released'},
+		claims_kept => $res->{'claims_kept'},
 		peasants_released => $res->{'peasants_released'},
+		threads_stopped => $res->{'threads_stopped'},
+		stop_threads => $res->{'stop_threads'},
 		roster => $res,
 	});
+}
+
+# POST /manager/intelligence/claims/team/close_check
+#
+# What closing a team would stop or return: live house coding threads, worktrees
+# with uncommitted work and the member claims on the shared board. The Teams
+# board asks this before showing its confirm dialog and its stop-all checkbox.
+sub action_92045 {
+	my $c = shift;
+	my $common = _claims_team_common();
+	$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400)
+		unless length $common;
+	my $team = _claims_team_trim($c->param('team') // $c->param('id'));
+	$c->render(json => { ok => 0, error => 'close check wants a team id' }, status => 400)
+		unless length $team;
+	my ($res, $err) = eval { &subs::agent_team_close($common, $team, preflight => 1) };
+	$err ||= $@ unless defined $err && length $err;
+	$c->render(json => { ok => 0, error => ($err || 'could not inspect the team') }, status => 400)
+		if !ref $res || (defined $err && length $err);
+	my %out = %$res;
+	delete $out{'ok'};
+	$c->render(json => { ok => 1, %out });
 }
 
 # POST /manager/intelligence/claims/team/assign_job
