@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package Manager;
 
 # manager_configure: route actions moved out of Manager.pl, one sub per route so a
@@ -191,18 +192,6 @@ sub action_6704 {
 		$u->move_to($filename);
 		my $file_command = 'file ' . &subs::shell_quote($filename);
 		$linux_file .= `$file_command`;
-
-		if ($safe_name =~ /\.avi\z/i) {
-			my $old_filename = $filename;
-			my $new_filename = $filename;
-			$new_filename =~ s/\.(?:avi|mkv)\z/.mp4/i;
-			&subs::subprocessor(sub {
-				system('ffmpeg', '-i', $old_filename, $new_filename);
-				system('shred', '-u', $old_filename);
-				&subs::file_encrypter({ app => $app });
-			}, { name => "Video file converter" });
-			$filename = $new_filename;
-		}
 		my $filing = { f => $filename, att => $attribute, att_uuid => $uuid, uuid => &subs::random_string_creator(18), type => $upload_type, server_time => &subs::rightNow() };
 		push @{$returner}, $filing;
 		push @{$atf}, $filing;

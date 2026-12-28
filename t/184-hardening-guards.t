@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: lib/JawnOS/Domain/File.pm lib/JawnOS/Domain/Format.pm lib/JawnOS/Domain/Crypto.pm lib/JawnOS/Domain/Crypt.pm lib/JawnOS/Domain/Sent.pm lib/JawnOS/Domain/Doctor.pm lib/JawnOS/Manager/Part04.pm lib/JawnOS/Manager/Part05.pm lib/JawnOS/Manager/Part13.pm lib/JawnOS/Manager/Part17.pm lib/JawnOS/Controller/manager_configure.pm lib/JawnOS/Controller/manager_configure3.pm lib/JawnOS/Controller/manager_configure4.pm lib/JawnOS/Controller/manager_configure5.pm lib/JawnOS/Controller/manager_embedded.pm lib/JawnOS/Controller/manager_misc.pm lib/JawnOS/Controller/manager_misc5.pm lib/JawnOS/Controller/manager_misc6.pm lib/JawnOS/Controller/manager_misc12.pm lib/JawnOS/Controller/manager_misc14.pm lib/JawnOS/Controller/manager_mail.pm lib/JawnOS/Controller/mail_ws.pm qa/coding_night/run.pl qa/systemd/jawnos-qa-coding.service desktop/install-wallet.sh jp/alarmclock/alarmclock_02_ble_handlers_wifi_setup.ino jp/alarmclock/alarmclock_03_loop_house_inputs_jobs.ino jt/jt_01_globals_ble_house.ino jt/jt_02_lorawan_radio_gps.ino jt/jt_03_setup.ino jw/jw_01_globals.ino jw/jw_03_setup.ino public/js/manager/embedded/01_ota_nowme.js templates/embedded/body.html.ep lib/JawnOS/Controller/manager_mail2.pm lib/JawnOS/Controller/manager_misc2.pm lib/JawnOS/Controller/manager_misc7.pm lib/JawnOS/Controller/manager_misc9.pm lib/JawnOS/Controller/manager_misc10.pm lib/JawnOS/Controller/manager_misc13.pm lib/JawnOS/Controller/sesh_check.pm lib/JawnOS/Domain/Generate.pm lib/JawnOS/Domain/Weather.pm lib/JawnOS/Manager/Part30.pm lib/JawnOS/Manager/Part32.pm lib/JawnOS/Controller/manager_ws.pm lib/JawnOS/Controller/manager_misc11.pm lib/JawnOS/Controller/manager_misc3.pm lib/JawnOS/Domain/Backup.pm lib/JawnOS/Domain/Name.pm lib/JawnOS/Manager/Part02.pm lib/JawnOS/Manager/Part06.pm lib/JawnOS/Manager/Part10.pm
 # covers:    The second audit pass: file reads stay inside a root, peer proof is
 #           signed, the console channel escapes its data, and OTA needs a token.
@@ -78,7 +79,7 @@ unlike($conf5, qr/`tail \$path`/, 'no raw restore path reaches the shell');
 
 my $conf = source('lib/JawnOS/Controller/manager_configure.pm');
 like($conf, qr/path_name\(\$upload->\{'filename'\}\)/, 'an upload name is one filesystem component');
-like($conf, qr/system\('ffmpeg'/, 'the video converter runs ffmpeg in list form');
+unlike($conf, qr/Video file converter/, 'an upload is filed as sent: no avi/mkv to mp4 conversion');
 
 my $crypt = source('lib/JawnOS/Domain/Crypt.pm');
 unlike($crypt, qr/return \(\$stored \? 0 : 1\)/, 'peer_verify has no unsigned first-contact branch');
@@ -139,7 +140,7 @@ like($misc5, qr/&subs::path_name\(\$upload->\{'filename'\}\)/, 'an uploaded name
 like($misc5, qr/make_path\(\$location\)/, 'the upload folder is made in process, not through a shell');
 like($misc5, qr/make_path\(\$thumb\)/, 'the thumbnail folder is made in process too');
 like($misc5, qr/'file ' \. &subs::shell_quote\(\$filename\)/, 'the file probe quotes its path');
-like($misc5, qr/system\('shred', '-u', \$old_filename\)/, 'shred runs in list form');
+unlike($misc5, qr/Video file converter/, 'an upload is filed as sent: no avi/mkv to mp4 conversion');
 unlike($misc5, qr/`file \$filename`/, 'no raw upload path reaches the shell');
 
 my $misc7 = source('lib/JawnOS/Controller/manager_misc7.pm');

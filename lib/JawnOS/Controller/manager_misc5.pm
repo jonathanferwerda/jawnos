@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package Manager;
 
 # manager_misc5: route actions moved out of Manager.pl, one sub per route so a
@@ -261,16 +262,6 @@ sub action_14764 {
 		}
 		my $file_command = 'file ' . &subs::shell_quote($filename);
 		$linux_file .= `$file_command` . "\n";
-		if ($upload_name =~ /avi$|mkv$/gi) {
-			my $old_filename = $filename;
-			$filename =~ s/avi$|mkv$/mp4/;
-			&subs::subprocessor(sub {
-				my $ffmpeg_cmd = 'ffmpeg -nostdin -i ' . &subs::shell_quote($old_filename) . ' ' . &subs::shell_quote($filename) . ' & exit /b';
-				`$ffmpeg_cmd`;
-				system('shred', '-u', $old_filename);
-				&subs::file_encrypter({ app => $app });
-			}, { name => "Video file converter" });
-		}
 
 		my $u_data = { server_time => &subs::rightNow(), ocr => $ocr, f => $filename, uuid => $new_uuid, type => $upload_type };
 		# A picture remembers which way the phone was facing. The reading is
