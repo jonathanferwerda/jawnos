@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-28
 
+- v0.1.7692 - test(webp): pin alpha on the old-recipe mirror invalidation rebuild
 - v0.1.7691 - upload: drop the avi/mkv to mp4 conversion
 - v0.1.7690 - Marker: add an NSFW content filter and model capability
 - v0.1.7689 - studio: Configure key signature and note editor scale highlighting

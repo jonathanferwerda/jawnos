@@ -219,6 +219,15 @@ my $before_size = length $before;
 		is($rc, 0, 'the old-recipe SVG cache run exits 0') or diag($err);
 		like($out, qr/^webp cache: 1\b/m, 'a sidecar with an old raster recipe is re-encoded');
 		unlike($out, qr/1 kept/, 'and not kept');
+
+		# The rebuild an old-recipe sig triggers is the alpha-preserving raster, not
+		# the flattened white-corner sidecar the live mirror was stuck serving.
+		my $rebuilt = read_file($svg_sidecar, binmode => ':raw');
+		is(substr($rebuilt, 0, 4), 'RIFF', 'the invalidation rebuild is a WebP RIFF file');
+		is(substr($rebuilt, 8, 4), 'WEBP', 'and names WebP');
+		my $rebuilt_corner = `$generator \Q$svg_sidecar\E -crop 1x1+1+1 +repage txt:- 2>/dev/null`;
+		like($rebuilt_corner, qr/#00000000|\bnone\b/i,
+			'the old-recipe rebuild keeps the transparent corner (alpha preserved)');
 	}
 }
 
