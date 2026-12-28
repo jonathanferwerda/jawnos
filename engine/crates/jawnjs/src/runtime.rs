@@ -502,6 +502,8 @@ impl Runtime {
         let values = rt.native_function(Some("values"), object_values);
         let entries = rt.native_function(Some("entries"), object_entries);
         let from_entries = rt.native_function(Some("fromEntries"), object_from_entries);
+        let object_has_own = rt.native_function(Some("hasOwn"), object_has_own);
+        let object_group_by = rt.native_function(Some("groupBy"), object_group_by);
         let object_is = rt.native_function(Some("is"), object_is);
         let get_proto = rt.native_function(Some("getPrototypeOf"), object_get_prototype_of);
         let set_proto = rt.native_function(Some("setPrototypeOf"), object_set_prototype_of);
@@ -521,6 +523,8 @@ impl Runtime {
         rt.set_prop(object_ctor, "values", Value::Obj(values));
         rt.set_prop(object_ctor, "entries", Value::Obj(entries));
         rt.set_prop(object_ctor, "fromEntries", Value::Obj(from_entries));
+        rt.set_prop(object_ctor, "hasOwn", Value::Obj(object_has_own));
+        rt.set_prop(object_ctor, "groupBy", Value::Obj(object_group_by));
         rt.set_prop(object_ctor, "is", Value::Obj(object_is));
         rt.set_prop(object_ctor, "getPrototypeOf", Value::Obj(get_proto));
         rt.set_prop(object_ctor, "setPrototypeOf", Value::Obj(set_proto));
@@ -552,6 +556,8 @@ impl Runtime {
         rt.set_prop(array_proto, "findLast", Value::Obj(array_find_last));
         let array_find_last_index = rt.native_function(Some("findLastIndex"), array_proto_find_last_index);
         rt.set_prop(array_proto, "findLastIndex", Value::Obj(array_find_last_index));
+        let array_to_reversed = rt.native_function(Some("toReversed"), array_proto_to_reversed);
+        rt.set_prop(array_proto, "toReversed", Value::Obj(array_to_reversed));
         let array_values = rt.native_function(Some("values"), array_proto_values);
         rt.set_prop(array_proto, "values", Value::Obj(array_values));
         rt.set_prop(array_ctor, "prototype", Value::Obj(array_proto));
@@ -5174,6 +5180,7 @@ impl Runtime {
             "flatMap" => array_proto_flat_map(self, args, Value::Obj(id), false),
             "findLast" => array_proto_find_last(self, args, Value::Obj(id), false),
             "findLastIndex" => array_proto_find_last_index(self, args, Value::Obj(id), false),
+            "toReversed" => array_proto_to_reversed(self, args, Value::Obj(id), false),
             _ => Err(Signal::Throw(self.error_value(
                 "TypeError",
                 &format!("array method {key} is not implemented"),
@@ -7966,6 +7973,18 @@ fn array_proto_flat_map(
     Ok(Value::Obj(id))
 }
 
+fn array_proto_to_reversed(
+    rt: &mut Runtime,
+    _args: &[Value],
+    this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let mut elements = array_like_elements(rt, &this).unwrap_or_default();
+    elements.reverse();
+    let id = rt.alloc(ObjKind::Array(elements));
+    Ok(Value::Obj(id))
+}
+
 fn array_proto_find_last(
     rt: &mut Runtime,
     args: &[Value],
@@ -8802,6 +8821,34 @@ fn object_has_own_property(
     Ok(Value::Bool(found))
 }
 
+fn object_has_own(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let object = args.first().cloned().unwrap_or(Value::Undefined);
+    let key = args.get(1).map(to_property_key).unwrap_or_default();
+    let found = match object {
+        Value::Null | Value::Undefined => {
+            return Err(Signal::Throw(rt.error_value(
+                "TypeError",
+                "Object.hasOwn called on null or undefined",
+            )));
+        }
+        Value::Obj(id) => rt.has_own_property(id, &key),
+        Value::Str(text) => {
+            key == "length"
+                || key
+                    .parse::<usize>()
+                    .map(|index| index < text.chars().count())
+                    .unwrap_or(false)
+        }
+        _ => false,
+    };
+    Ok(Value::Bool(found))
+}
+
 fn object_is_prototype_of(
     rt: &mut Runtime,
     args: &[Value],
@@ -8970,6 +9017,41 @@ fn object_from_entries(
                 }
             }
         }
+    }
+    Ok(Value::Obj(target))
+}
+
+fn object_group_by(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let items = args.first().cloned().unwrap_or(Value::Undefined);
+    let callback = args.get(1).cloned().unwrap_or(Value::Undefined);
+    if !rt.is_function(&callback) {
+        return Err(Signal::Throw(rt.error_value(
+            "TypeError",
+            "Object.groupBy callback is not a function",
+        )));
+    }
+    let elements = array_like_elements(rt, &items).unwrap_or_default();
+    let target = rt.alloc(ObjKind::Object);
+    let mut groups: std::collections::BTreeMap<String, Vec<Value>> =
+        std::collections::BTreeMap::new();
+    for (index, item) in elements.iter().enumerate() {
+        let key_value = rt.call_value(
+            callback.clone(),
+            Value::Undefined,
+            &[item.clone(), Value::Num(index as f64)],
+            false,
+        )?;
+        let key = to_property_key(&key_value);
+        groups.entry(key).or_default().push(item.clone());
+    }
+    for (key, values) in groups {
+        let array_id = rt.alloc(ObjKind::Array(values));
+        rt.write_member(Value::Obj(target), &key, Value::Obj(array_id))?;
     }
     Ok(Value::Obj(target))
 }
@@ -12289,6 +12371,11 @@ mod tests {
         assert_eq!(rt.eval("var o = Object.seal({ a: 1 }); Object.isSealed(o) + ':' + Object.isExtensible(o)").unwrap(), Value::Str("true:false".into()));
         assert_eq!(rt.eval("var o = {}; Object.preventExtensions(o); Object.isExtensible(o)").unwrap(), Value::Bool(false));
         assert_eq!(rt.eval("function f(a, b) {} f.length + ':' + f.name").unwrap(), Value::Str("2:f".into()));
+        assert_eq!(rt.eval("Object.hasOwn({ a: 1 }, 'a') + ':' + Object.hasOwn({ a: 1 }, 'b')").unwrap(), Value::Str("true:false".into()));
+        assert_eq!(rt.eval("var ho = Object.create({ p: 1 }); ho.q = 2; Object.hasOwn(ho, 'p') + ':' + Object.hasOwn(ho, 'q')").unwrap(), Value::Str("false:true".into()));
+        assert_eq!(rt.eval("Object.hasOwn([10, 20], '0') + ':' + Object.hasOwn('abc', '1')").unwrap(), Value::Str("true:true".into()));
+        assert_eq!(rt.eval("var src = [1, 2, 3]; var rev = src.toReversed(); rev.join(',') + '|' + src.join(',')").unwrap(), Value::Str("3,2,1|1,2,3".into()));
+        assert_eq!(rt.eval("var g = Object.groupBy([1, 2, 3, 4], function (x) { return x % 2 ? 'odd' : 'even'; }); g.odd.join(',') + '/' + g.even.join(',')").unwrap(), Value::Str("1,3/2,4".into()));
         assert_eq!(rt.eval("typeof new Error('x').stack").unwrap(), Value::Str("string".into()));
         assert_eq!(rt.eval("JSON.stringify({ a: 1, b: 2 }, ['a'])").unwrap(), Value::Str("{\"a\":1}".into()));
         assert_eq!(rt.eval("JSON.stringify({ a: 1 }, null, 2)").unwrap(), Value::Str("{\n  \"a\": 1\n}".into()));

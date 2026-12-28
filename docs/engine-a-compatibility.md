@@ -1546,6 +1546,18 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   executes on `jawnjs` (DOM shim through `Page::run_page`) and module star
   re-export works. Tests: crate `jawnjs` tests and
   `t/2132-jawn-web-a4-five-slices.t`.
+- **jawnjs ES2022-24 built-ins landed 2026-12-28 (slice 00000601):**
+  `engine/crates/jawnjs` adds `Object.hasOwn` (static own-property check,
+  spec `TypeError` on null/undefined, null-proto/array/string aware),
+  `Array.prototype.toReversed` (non-mutating reversed copy; registered on
+  `array_proto` with a `call_array_method` fast-dispatch arm) and
+  `Object.groupBy` (iterable-to-object grouping through `write_member`;
+  callback errors propagate and a non-function callback throws
+  `TypeError`). The WebUI-called ES2019-21 methods were already covered;
+  these close the newer zero-engine-hit surface (vendored React already
+  calls `Object.hasOwn` in `public/js/dos/js-dos.js`). Eval assertions in
+  `builtin_methods_and_instanceof_breadth_work`; tests: `cargo test -p jawnjs`
+  and `t/2120-jawnjs-builtins.t` / `t/2125-jawnjs-builtins.t`.
 
 ## 19. A8 Android host five slices landed 2026-12-24
 
