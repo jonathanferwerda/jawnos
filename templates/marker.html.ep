@@ -160,6 +160,10 @@
 					<option value="image"><%= &subs::ui('Image generation') %></option>
 					<option value="text"><%= &subs::ui('Text API') %></option>
 				</select>
+				<div class="marker_ai_nsfw_row" style="display:flex;align-items:center;gap:5px;margin:4px 0;">
+					<input type="checkbox" id="marker_ai_nsfw" class="marker_ai_nsfw" hint="<%= &subs::ui('Show only models that allow adult content; leave it unticked for harmless pictures') %>">
+					<label class="marker_slider_label" for="marker_ai_nsfw" style="margin:0;"><%= &subs::ui('NSFW content') %></label>
+				</div>
 				<label class="marker_slider_label" for="marker_ai_model"><%= &subs::ui('Model') %></label>
 				<select id="marker_ai_model" class="marker_ai_model" hint="<%= &subs::ui('Choose the model that edits the drawing') %>" style="width:100%"></select>
 				<label class="marker_slider_label" id="marker_ai_prompt_label" for="marker_ai_prompt"><%= &subs::ui('Describe the change') %></label>

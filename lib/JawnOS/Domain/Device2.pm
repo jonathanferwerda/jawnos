@@ -1030,6 +1030,9 @@ sub _ai_custom_model_caps {
 	if (exists $c->{'video_generation'} || exists $c->{'video_gen'}) {
 		$set->('video-gen', ($c->{'video_generation'} || $c->{'video_gen'}) ? 1 : 0);
 	}
+	if (exists $c->{'nsfw'} || exists $c->{'adult'} || exists $c->{'uncensored'}) {
+		$set->('nsfw', ($c->{'nsfw'} || $c->{'adult'} || $c->{'uncensored'}) ? 1 : 0);
+	}
 	my %seen;
 	@caps = grep { !$seen{$_}++ } @caps;
 	return @caps;
@@ -1280,11 +1283,28 @@ sub ai_provider_registered {
 # The model choices, grouped by provider, for the dropdowns. Ollama and
 # Cloudflare are read live; the rest are the fixed lists above.
 #
+# A model whose name marks it uncensored (dolphin, abliterated, unfiltered,
+# venice...): the one name signal for adult content. Configure -> Plat -> AI ->
+# NSFW models marks more explicitly.
+sub _ai_model_nsfw_name {
+	my ($name) = @_;
+	my $n = lc(defined $name && !ref $name ? "$name" : '');
+	return 0 unless length $n;
+	return $n =~ /(?:uncensor|abliterat|nsfw|unfiltered|venice|(?:^|[\s._\/-])dolphin)/ ? 1 : 0;
+}
+
 # Which of chat / vision / image / audio a model can serve, so a role only offers
 # models that fit it: a text chatbot is not offered a vision-only model, and the
 # Vision role is not offered a plain text one. A name is the only signal for most
 # providers, so this is a heuristic and errs toward 'chat'.
 sub ai_model_caps_by_name {
+	my ($name) = @_;
+	my @caps = &_ai_model_caps_by_name_base($name);
+	push @caps, 'nsfw' if &_ai_model_nsfw_name($name) && !grep { $_ eq 'nsfw' } @caps;
+	return @caps;
+}
+
+sub _ai_model_caps_by_name_base {
 	my ($name) = @_;
 	my $n = lc($name || '');
 	# Alibaba Token Plan's media families name their kind directly (qwen-image-3.0-pro,
@@ -1334,6 +1354,7 @@ sub ai_model_caps {
 		push @caps, 'other'  if $c{'embedding'};
 		push @caps, 'chat'   if $c{'completion'};
 		push @caps, 'vision' if $c{'vision'};
+		push @caps, 'nsfw'   if &_ai_model_nsfw_name($name) && !grep { $_ eq 'nsfw' } @caps;
 		return @caps if @caps;
 	}
 	if (defined $provider && &ai_provider_is_custom($provider)) {
@@ -1357,6 +1378,7 @@ sub ai_model_caps {
 		push @caps, 'image-edit'
 			if $name =~ qr/img2img|image-to-image|inpaint|kontext|image-edit/i
 			&& !grep { $_ eq 'image-edit' } @caps;
+		push @caps, 'nsfw' if &_ai_model_nsfw_name($name) && !grep { $_ eq 'nsfw' } @caps;
 		return @caps;
 	}
 	my $family = (ref $meta eq 'HASH' && ref $meta->{'details'} eq 'HASH') ? ($meta->{'details'}->{'family'} || '') : '';

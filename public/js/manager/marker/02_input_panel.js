@@ -711,11 +711,16 @@ function markerAiModelPick(data) {
 	return { groups: (data && data.groups) || [], configured: (data && data.configured) || '' };
 }
 
-function markerAiModelsFill(data, groups, configured) {
+function markerAiNsfwOn() {
+	return $('#marker_ai_nsfw').is(':checked');
+}
+
+function markerAiModelsFill(data, groups, configured, preferred) {
 	var select = $('#marker_ai_model');
 	if (!select.length) { return; }
 	select.empty();
 	if (!groups) { groups = (data && data.groups) || []; }
+	var nsfw = markerAiNsfwOn();
 	var firstReady = '';
 	for (var i = 0; i < groups.length; i++) {
 		var group = groups[i] || {};
@@ -725,6 +730,7 @@ function markerAiModelsFill(data, groups, configured) {
 		for (var j = 0; j < models.length; j++) {
 			var m = models[j] || {};
 			if (!m.value) { continue; }
+			if (nsfw && (m.caps || []).indexOf('nsfw') < 0) { continue; }
 			var label = m.label || '';
 			if (!label) {
 				label = m.name || m.value;
@@ -738,9 +744,15 @@ function markerAiModelsFill(data, groups, configured) {
 		}
 		if (optgroup.children().length) { select.append(optgroup); }
 	}
+	if (nsfw && !select.find('option').length) {
+		select.append($('<option>').val('').text(jawnosT('No NSFW model is available')).prop('disabled', true));
+	}
 	if (configured === undefined) { configured = (data && data.configured) || ''; }
-	if (configured && select.find('option').filter(function() { return this.value === configured; }).length) {
+	if (configured && select.find('option').filter(function() { return this.value === configured && !this.disabled; }).length) {
 		select.val(configured);
+	}
+	else if (preferred && select.find('option').filter(function() { return this.value === preferred && !this.disabled; }).length) {
+		select.val(preferred);
 	}
 	else if (firstReady) {
 		select.val(firstReady);
@@ -770,11 +782,18 @@ function markerAiModelsLoad() {
 	});
 }
 
-function markerAiRefillModels() {
+function markerAiNsfwStatus() {
+	if (!markerAiNsfwOn() || ($('#marker_ai_model').val() || '')) { return; }
+	markerAiStatus(jawnosT('No NSFW model is available. Turn NSFW off, or add one under Configure, Plat, AI, NSFW models.'), true);
+}
+
+function markerAiRefillModels(keepCurrent) {
 	var data = markerAiModelData || {};
 	var pick = markerAiModelPick(data);
-	markerAiModelsFill(data, pick.groups, pick.configured);
+	var preferred = keepCurrent ? ($('#marker_ai_model').val() || '') : '';
+	markerAiModelsFill(data, pick.groups, pick.configured, preferred);
 	if (markerAiMode() === 'image') { markerAiImageCapApply(); }
+	markerAiNsfwStatus();
 }
 
 // The chosen image model decides what the fold offers: an image-editing model
@@ -813,8 +832,8 @@ function markerAiImageCapApply() {
 // Guide and the voice click.
 function markerAiModeApply() {
 	var text = markerAiMode() === 'text';
-	if (markerAiModelData) { markerAiRefillModels(); }
-	if (!text) { markerAiImageCapApply(); return; }
+	if (markerAiModelData) { markerAiRefillModels(false); }
+	if (!text) { markerAiImageCapApply(); markerAiNsfwStatus(); return; }
 	$('#marker_ai_strength_row').toggle(false);
 	$('#marker_ai_prompt_label').text(jawnosT('Describe the picture'));
 	$('#marker_ai_prompt')
@@ -829,6 +848,7 @@ function markerAiModeApply() {
 	$('#marker_ai_status')
 		.text(jawnosT('Drawings land on a new layer, step by step; Ctrl+Z steps back through the AI\'s operations.'))
 		.css('color', '');
+	markerAiNsfwStatus();
 }
 
 $(document).on('change', '#marker_ai_mode', function() {
@@ -837,6 +857,13 @@ $(document).on('change', '#marker_ai_mode', function() {
 
 $(document).on('change', '#marker_ai_model', function() {
 	markerAiImageCapApply();
+});
+
+$(document).on('change', '#marker_ai_nsfw', function() {
+	markerAiRefillModels(true);
+	if (markerAiMode() === 'image') { markerAiImageCapApply(); }
+	else { $('#marker_ai_status').text(jawnosT('Drawings land on a new layer, step by step; Ctrl+Z steps back through the AI\'s operations.')).css('color', ''); }
+	markerAiNsfwStatus();
 });
 
 function markerAiStatus(text, failed) {
@@ -872,6 +899,10 @@ $(document).on('click', '.marker_ai_edit', function() {
 		else if (!markerAiImageChosenEdit()) { msg = jawnosT('Describe the picture the AI should generate.'); }
 		else { msg = jawnosT('Describe how the AI should change the drawing.'); }
 		markerAiStatus(msg, true);
+		return;
+	}
+	if (markerAiNsfwOn() && !($('#marker_ai_model').val() || '')) {
+		markerAiStatus(jawnosT('No NSFW model is available. Turn NSFW off, or add one under Configure, Plat, AI, NSFW models.'), true);
 		return;
 	}
 	var layer = markerActiveLayer();
@@ -914,7 +945,8 @@ $(document).on('click', '.marker_ai_edit', function() {
 		height: rect.h,
 		app: markerApp(),
 		model: model,
-		mode: mode
+		mode: mode,
+		nsfw: markerAiNsfwOn() ? 1 : 0
 	};
 	if (previousOps) { payload.previous_ops = JSON.stringify(previousOps); }
 	markerAiBusy(true);

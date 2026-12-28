@@ -76,4 +76,10 @@ is( caps('qwen-audio-3.0-tts-plus'), 'audio-gen', 'qwen-audio-3.0-tts-plus gener
 is( join('+', subs::ai_model_caps_by_task('Text-to-Image')), 'image', 'the generation task is image' );
 is( join('+', subs::ai_model_caps_by_task('Image-to-Image')), 'image-edit', 'the edit task is image-edit' );
 
+# NSFW/adult-content names carry the nsfw cap beside their kind.
+is( caps('dolphin3:latest'), 'chat+nsfw', 'a dolphin model is marked nsfw' );
+is( caps('llama3-uncensored'), 'chat+nsfw', 'an uncensored name is marked nsfw' );
+is( join('+', subs::ai_model_caps('ollama', 'dolphin3', { capabilities => [qw(completion)] })),
+	'chat+nsfw', 'a provider capability list keeps the nsfw name cap' );
+
 done_testing();

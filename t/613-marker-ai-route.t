@@ -334,10 +334,42 @@ my $run_toolkit = sub {
 	is_deeply(\@calls, ['@cf/leonardo/phoenix-1.0'], 'so the model Pen generates with answers');
 }
 
+# --- NSFW content is refused for a model not marked for it --------------------
+{
+	no warnings 'redefine';
+	local *subs::ai_role_models = sub { return ('guide-model', '') };
+	local *subs::ai_model_nsfw_allowed = sub { return 0 };
+	local *subs::ai_marker_draw = sub { die 'the drawing backend must not be called for a non-NSFW model' };
+	my $got = $run->(prompt => 'a picture', mode => 'text', nsfw => 1);
+	is($got->{'ok'}, 0, 'NSFW text drawing is refused for a model not marked NSFW');
+	like($got->{'error'}, qr/not marked for NSFW content/, 'and says why');
+}
+{
+	no warnings 'redefine';
+	local *subs::ai_role_models = sub { return ('', '') };
+	local *subs::ai_model_caps_by_name = sub { return ('image') };
+	local *subs::ai_model_nsfw_allowed = sub { return 0 };
+	local *subs::ai_text_to_image = sub { die 'the generator must not be called for a non-NSFW model' };
+	my $got = $run->(prompt => 'a picture', mode => 'image', model => '@cf/leonardo/phoenix-1.0', nsfw => 1);
+	is($got->{'ok'}, 0, 'NSFW image generation is refused for a filtered model');
+	like($got->{'error'}, qr/not marked for NSFW content/, 'and says why');
+}
+{
+	no warnings 'redefine';
+	local *subs::ai_role_models = sub { return ('', '') };
+	local *subs::ai_model_caps_by_name = sub { return ('image') };
+	local *subs::ai_model_nsfw_allowed = sub { return 1 };
+	local *subs::ai_text_to_image = sub { return ('PNGNSFW', 'image/png', undef) };
+	local *subs::ai_image_edit = sub { die 'the edit path must not be called' };
+	my $got = $run->(prompt => 'a picture', mode => 'image', model => 'custom_my_endpoint:my-model', nsfw => 1);
+	is($got->{'ok'}, 1, 'an NSFW-marked model is accepted with NSFW ticked');
+	is($got->{'kind'}, 'generate', 'and takes the generation path');
+}
+
 # --- the model picker's list --------------------------------------------------
 # The picker catalogue is cached for hours; these tests must not read or write
 # the live cache. Individual blocks below override the key/read/write behaviour.
-subs::preload($_) for qw(cache_get cache_set ai_catalogue_signature ai_model_catalogue ai_catalogue_available ai_role_models ai_model_caps_by_name ai_text_to_image ui rightNow setting_grabber);
+subs::preload($_) for qw(cache_get cache_set ai_catalogue_signature ai_model_catalogue ai_catalogue_available ai_role_models ai_model_caps_by_name ai_model_nsfw_allowed ai_text_to_image ui rightNow setting_grabber);
 {
 	local *subs::cache_get = sub { return undef };
 	local *subs::cache_set = sub { return 1 };

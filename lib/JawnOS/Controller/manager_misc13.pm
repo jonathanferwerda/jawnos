@@ -570,6 +570,9 @@ sub action_44850 {
 	my $mode = lc($c->param('mode') || 'image');
 	$mode = 'text' if $mode eq 'text' || $mode eq 'text_api' || $mode eq 'chat';
 	$mode = 'image' unless $mode eq 'text';
+	my $raw_nsfw = $c->param('nsfw');
+	my $nsfw = (defined $raw_nsfw && !ref $raw_nsfw && $raw_nsfw
+		&& $raw_nsfw !~ /\A(?:0|false|off|no)\z/i) ? 1 : 0;
 	my $prompt = $c->param('prompt');
 	$prompt = '' unless defined $prompt;
 	$prompt =~ s/\A\s+//;
@@ -600,6 +603,10 @@ sub action_44850 {
 		}
 		if (!length $model) {
 			$c->render(json => { ok => 0, error => 'No drawing model is set (Configure, Plat, AI, Help guide).' });
+			return;
+		}
+		if ($nsfw && !&subs::ai_model_nsfw_allowed($model)) {
+			$c->render(json => { ok => 0, error => 'That model is not marked for NSFW content. Turn NSFW off or pick an NSFW model (Configure, Plat, AI, NSFW models).' });
 			return;
 		}
 		my $previous = $c->param('previous_ops');
@@ -648,12 +655,16 @@ sub action_44850 {
 		$c->render(json => { ok => 0, error => 'No image model is set (Configure, Plat, Image generation or Image editing).' });
 		return;
 	}
+	if ($nsfw && !&subs::ai_model_nsfw_allowed($model)) {
+		$c->render(json => { ok => 0, error => 'That model is not marked for NSFW content. Turn NSFW off or pick an NSFW model (Configure, Plat, AI, NSFW models).' });
+		return;
+	}
 	# A text-to-image model (Cloudflare's Flux/Phoenix, for instance) takes no
 	# picture to start from: ask it for the picture in words and let the page
 	# fit the answer onto a new layer. A model that can edit keeps the
 	# image-to-image path below.
 	my $real = $model; $real =~ s/^[a-z][a-z0-9_]*:(.+)$/$1/;
-	my @caps = eval { &subs::ai_model_caps_by_name($real) } || ();
+	my @caps = eval { &subs::ai_model_caps_by_name($real) };
 	my $generates_only = (grep { $_ eq 'image' } @caps) && !(grep { $_ eq 'image-edit' } @caps);
 	if ($generates_only) {
 		my ($bytes, $rmime, $err) = &subs::ai_text_to_image({ prompt => $prompt, model => $model });

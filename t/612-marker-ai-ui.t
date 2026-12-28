@@ -138,6 +138,19 @@ like($marker_panel, qr/if \(maskSnapshot && !contain\)/, 'and is not cut to the 
 like($marker_panel, qr/jawnosT\('The AI generated the picture on a new layer\. \{0\} answered\.', r\.model\)/,
 	'and the status says the AI generated the picture');
 
+# --- the NSFW content box narrows the picker to NSFW models ---------------------
+like($marker_page, qr/id="marker_ai_nsfw"/, 'the fold has an NSFW content checkmark');
+like($marker_page, qr/hint="<%= &subs::ui\('Show only models that allow adult content; leave it unticked for harmless pictures'\) %>"/,
+	'with a hint saying what it does');
+like($marker_page, qr/<%= &subs::ui\('NSFW content'\) %>/, 'and its label');
+like($marker_panel, qr/function markerAiNsfwOn/, 'the panel reads the NSFW box');
+like($marker_panel, qr/\(m\.caps \|\| \[\]\)\.indexOf\('nsfw'\) < 0/, 'and hides models not marked NSFW while it is ticked');
+like($marker_panel, qr/jawnosT\('No NSFW model is available'\)/, 'showing a placeholder when none is offered');
+like($marker_panel, qr/\.on\('change', '#marker_ai_nsfw'/, 'changing it refills the picker');
+like($marker_panel, qr/nsfw: markerAiNsfwOn\(\) \? 1 : 0/, 'and the request carries the NSFW flag');
+like($marker_panel, qr/jawnosT\('No NSFW model is available\. Turn NSFW off, or add one under Configure, Plat, AI, NSFW models\.'\)/,
+	'with a message saying where to add one');
+
 # --- the playback draws with the real toolkit, one op at a time -----------------
 like($marker_draw, qr/op\.op === 'stroke'/, 'the playback handles stroke ops');
 like($marker_draw, qr/op\.op === 'path'/, 'path ops');
@@ -174,6 +187,9 @@ for my $control ('Describe how the AI should change the drawing',
 	'A generated picture lands on a new layer, so the original stays.',
 	'Image generation',
 	'Mode',
+	'NSFW content',
+	'No NSFW model is available',
+	'Show only models that allow adult content; leave it unticked for harmless pictures',
 	'Stop',
 	'Stop the drawing',
 	'Text API') {
@@ -187,6 +203,8 @@ like($marker_topic, qr/image-generation models such as the free Cloudflare Worke
 	'and names the free Cloudflare image-generation models');
 like($marker_topic, qr/text-to-image model/, 'and explains generating a new picture');
 like($marker_topic, qr/Generate with AI/, 'and the Generate with AI button');
+like($marker_topic, qr/NSFW content box narrows the Model list/, 'and explains the NSFW content box');
+like($marker_topic, qr/Configure → Plat → AI → NSFW models/, 'and names the Plat NSFW models list');
 like($marker_topic, qr/shown disabled/, 'and that a model without a key is shown disabled');
 like($marker_topic, qr/Cancel stops/, 'the help topic explains Cancel');
 like($marker_topic, qr/names the model that answered/, 'the help topic says the model is named');

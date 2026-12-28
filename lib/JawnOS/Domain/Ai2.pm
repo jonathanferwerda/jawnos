@@ -323,6 +323,93 @@ sub ai_model_blocked_match {
 	return 0;
 }
 
+# The house NSFW models list: one model id per line (provider:model, a bare
+# name, or a prefix ending in *), read the way the blocked list is. Models
+# named here are treated as allowing adult content.
+sub ai_model_nsfw {
+	my ($raw) = @_;
+	if (!defined $raw) {
+		$raw = eval { &subs::setting_grabber({ app => 'mail', setting => 'ai_model_nsfw', device => 'all' }) };
+		if (!defined $raw || (!ref $raw && !length $raw)) {
+			my $local = eval { &subs::setting_grabber({ app => 'mail', setting => 'ai_model_nsfw' }) };
+			$raw = $local if defined $local && length $local;
+		}
+	}
+	my @names;
+	if (ref $raw eq 'ARRAY') { @names = @{$raw} }
+	elsif (defined $raw && length $raw) {
+		my $list = eval { decode_json($raw) };
+		if (defined $list && !ref $list && $list =~ /^\s*\[/) {
+			my $again = eval { decode_json($list) };
+			$list = $again if ref $again eq 'ARRAY';
+		}
+		if (ref $list eq 'ARRAY') { @names = @{$list} }
+		elsif (defined $list && !ref $list) { @names = split /[\s,]+/, $list }
+		else { @names = split /[\s,]+/, $raw }
+	}
+	my (%seen, @out);
+	foreach my $n ( @names ) {
+		next if !defined $n || ref $n;
+		$n =~ s/^\s+|\s+$//g;
+		next unless $n =~ /^[A-Za-z0-9@][A-Za-z0-9._:+\/@*-]{0,159}$/;
+		next if $seen{lc $n}++;
+		push @out, $n;
+		last if @out >= 500;
+	}
+	return \@out;
+}
+
+# Whether a model is marked as allowing adult content: an uncensored name
+# (dolphin, abliterated, ...), a custom endpoint that declares the capability,
+# or the house NSFW models list (Configure -> Plat -> AI -> NSFW models).
+sub ai_model_nsfw_allowed {
+	my ($model, $name) = @_;
+	my $m = defined $model && !ref $model ? "$model" : '';
+	my $n = defined $name && !ref $name && length $name ? "$name" : $m;
+	my $real = $m;
+	$real =~ s/\A[a-z][a-z0-9_]*:(.+)\z/$1/;
+	$real = $n unless length $real;
+	return 0 unless length $m || length $real;
+	my $list = eval { &ai_model_nsfw() } || [];
+	return 1 if scalar @{$list} && &ai_model_blocked_match($m, $real, $list);
+	my @caps;
+	foreach my $cand ( $m, $real ) {
+		next unless defined $cand && length $cand;
+		my @c = eval { &subs::ai_model_caps_by_name($cand) };
+		push @caps, @c if @c;
+	}
+	return 1 if grep { $_ eq 'nsfw' } @caps;
+	my ($provider) = $m =~ /\A([a-z][a-z0-9_]*):/;
+	if (defined $provider && eval { &subs::ai_provider_is_custom($provider) }) {
+		my $spec = eval { &subs::ai_custom_model_spec($m) };
+		if (ref $spec eq 'HASH' && ref $spec->{'capabilities'} eq 'HASH') {
+			my $c = $spec->{'capabilities'};
+			return 1 if $c->{'nsfw'} || $c->{'adult'} || $c->{'uncensored'};
+		}
+	}
+	return 0;
+}
+
+# Mark catalogue rows whose model the house NSFW models list names: they carry
+# the nsfw cap so Marker's NSFW box offers them.
+sub ai_model_nsfw_mark {
+	my ($groups, $list) = @_;
+	$groups = [] unless ref $groups eq 'ARRAY';
+	$list = &ai_model_nsfw() unless ref $list eq 'ARRAY';
+	return $groups unless scalar @{$list};
+	foreach my $group ( @{$groups} ) {
+		next unless ref $group eq 'HASH' && ref $group->{'models'} eq 'ARRAY';
+		foreach my $m ( @{ $group->{'models'} } ) {
+			next unless ref $m eq 'HASH';
+			my $caps = ref $m->{'caps'} eq 'ARRAY' ? $m->{'caps'} : [];
+			next if grep { $_ eq 'nsfw' } @{$caps};
+			push @{$caps}, 'nsfw' if &ai_model_blocked_match($m->{'value'}, $m->{'name'}, $list);
+			$m->{'caps'} = $caps;
+		}
+	}
+	return $groups;
+}
+
 # Ollama's public cloud catalogue, as the rows a picker can offer. The endpoint
 # needs no key: it is the same list the cloud model library shows
 # (https://ollama.com/search?c=cloud) and each row already states its
@@ -676,6 +763,7 @@ sub ai_model_catalogue {
 		}
 		@out = grep { scalar @{ $_->{'models'} } } @out;
 	}
+	&ai_model_nsfw_mark(\@out);
 	return \@out;
 }
 

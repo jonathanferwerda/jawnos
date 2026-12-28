@@ -489,8 +489,9 @@
 		refreshOpenPanel();
 	});
 	// The Blocked models box under Provider access hides its entries from every
-	// picker; the server reads the same house-wide setting and filters the list.
-	$(document).on('change', '.ai_blocked_input', function () {
+	// picker, and the NSFW models box marks entries as allowing adult content;
+	// the server reads the same house-wide settings and filters/marks the lists.
+	$(document).on('change', '.ai_blocked_input, .ai_nsfw_input', function () {
 		var box = $(this);
 		var payload = {
 			app: box.attr('app') || 'mail',
