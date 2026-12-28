@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: scripts/agent_claim.pl
 # covers:    the shared claim board - claim/list/check/release/prune across two
 #            worktrees in one repo, the hard-vs-hot conflict rule, ownership of
@@ -102,19 +103,29 @@ is($c1->{'worktree'}, $one, 'worktree');
 is($c1->{'next'}, 'wire the route', 'next step');
 is(scalar(@{ $c1->{'paths'} }), 3, 'three paths recorded');
 
-# 2. The board is visible from another worktree, with the worktree list.
+# 2. The compact list shows only live claims; verbose adds worktrees and details.
 ($rc, $out) = claim_cmd($two, 'list');
 is($rc, 0, 'list from worktree two');
 like($out, qr/active \(1\)/, 'one active claim');
-like($out, qr/camera shutter/, 'goal shown');
-like($out, qr/claim 00000001/, 'worktree row names the claim');
-like($out, qr/\(no active claim\)/, 'an unclaimed worktree is listed');
+like($out, qr/camera shutter/, 'goal shown on the compact line');
+like($out, qr/public\/js\/manager\/camera\.js/, 'paths shown on the compact line');
+unlike($out, qr/\(no active claim\)/, 'compact list omits the worktree table');
+unlike($out, qr/worktrees \(/, 'compact list omits unclaimed worktrees');
+($rc, $out) = claim_cmd($two, 'list', '--verbose');
+is($rc, 0, 'list --verbose');
+like($out, qr/claim 00000001/, 'verbose worktree row names the claim');
+like($out, qr/\(no active claim\)/, 'verbose lists an unclaimed worktree');
 ($rc, $out) = claim_cmd($two, 'list', '--json');
 is($rc, 0, 'list --json');
 my $lj = $JSON->decode($out);
 is(scalar(@{ $lj->{'claims'} }), 1, 'json claims');
 is($lj->{'claims'}[0]{'id'}, '00000001', 'json claim id');
-ok(ref $lj->{'worktrees'} eq 'ARRAY' && @{ $lj->{'worktrees'} } >= 3, 'json worktrees');
+is(scalar(@{ $lj->{'worktrees'} }), 0, 'compact json omits worktrees');
+is(scalar(@{ $lj->{'stale'} }), 0, 'compact json omits stale claims');
+($rc, $out) = claim_cmd($two, 'list', '--json', '--verbose');
+is($rc, 0, 'list --json --verbose');
+my $ljv = $JSON->decode($out);
+ok(ref $ljv->{'worktrees'} eq 'ARRAY' && @{ $ljv->{'worktrees'} } >= 3, 'verbose json worktrees');
 
 # 3. A non-hot path overlap is refused and writes nothing.
 ($rc, $out) = claim_cmd($two, 'claim',
@@ -177,8 +188,8 @@ is($rc, 0, '--force claims over a hard conflict');
 like($out, qr/override: claimed over 00000001/, 'override is printed');
 my $c2 = json_file("$claims/00000002.json");
 is_deeply($c2->{'override'}, ['00000001'], 'override recorded');
-($rc, $out) = claim_cmd($two, 'list');
-like($out, qr/HARD/, 'list reports the hard overlap');
+($rc, $out) = claim_cmd($two, 'list', '--verbose');
+like($out, qr/HARD/, 'verbose list reports the hard overlap');
 
 # 7. Release: own claim only on the worktree; another agent's claim needs --force.
 ($rc, $out) = claim_cmd($two, 'release');
@@ -250,6 +261,10 @@ ok(-f "$claims/00000001.json", 'claim file present');
 ($rc) = git($repo, 'worktree', 'remove', '--force', $one);
 is($rc, 0, 'worktree one removed');
 ($rc, $out) = claim_cmd($repo, 'list', '--json');
+my $sd = $JSON->decode($out);
+is(scalar(@{ $sd->{'claims'} }), 0, 'gone-worktree claim is not active');
+is(scalar(@{ $sd->{'stale'} }), 0, 'compact json hides stale claims');
+($rc, $out) = claim_cmd($repo, 'list', '--json', '--verbose');
 my $sj = $JSON->decode($out);
 is(scalar(@{ $sj->{'claims'} }), 0, 'gone-worktree claim is not active');
 is(scalar(@{ $sj->{'stale'} }), 1, 'gone-worktree claim is stale');
@@ -264,7 +279,7 @@ like($out, qr/nothing stale/, 'second prune finds nothing');
 # 10. The TTL marks a fresh claim stale when asked.
 ($rc, $out) = claim_cmd($two, 'claim', '--goal', 'ttl task', '--paths', 'lib/Ttl.pm', '--agent', 'agent-b');
 is($rc, 0, 'fresh claim');
-($rc, $out) = claim_cmd($two, 'list', '--ttl', '0', '--json');
+($rc, $out) = claim_cmd($two, 'list', '--ttl', '0', '--json', '--verbose');
 my $tj = $JSON->decode($out);
 is(scalar(@{ $tj->{'claims'} }), 0, 'ttl 0 hides the claim as active');
 is(scalar(@{ $tj->{'stale'} }), 1, 'ttl 0 shows it stale');
@@ -311,9 +326,9 @@ like($out, qr/shares shared path/, 'shared overlap reported');
 like($out, qr/00000001/, 'shared overlap names holder');
 my $coop_b = json_file("$claims/00000002.json");
 is($coop_b->{'shared'}, 1, 'second shared recorded');
-($rc, $out) = claim_cmd($repo, 'list');
-like($out, qr/SHARED/, 'list reports the shared overlap');
-like($out, qr/shared: yes/, 'list shows the shared flag');
+($rc, $out) = claim_cmd($repo, 'list', '--verbose');
+like($out, qr/SHARED/, 'verbose list reports the shared overlap');
+like($out, qr/shared: yes/, 'verbose list shows the shared flag');
 ($rc, $out) = claim_cmd($repo, 'check', '--paths', 'lib/Coop.pm', '--agent', 'agent-a');
 is($rc, 1, 'check without --shared sees a hard overlap');
 ($rc, $out) = claim_cmd($repo, 'check', '--paths', 'lib/Coop.pm', '--shared');
@@ -353,8 +368,8 @@ is($rc, 1, 'shared does not admit an exclusive holder');
 is($rc, 1, 'check refuses a path held exclusively');
 my $excl_chk = $JSON->decode($out);
 is($excl_chk->{'conflicts'}[0]{'claim'}{'exclusive'}, 1, 'check json carries the exclusive holder');
-($rc, $out) = claim_cmd($repo, 'list');
-like($out, qr/exclusive: yes \(no overlap until released\)/, 'list shows the exclusive flag');
+($rc, $out) = claim_cmd($repo, 'list', '--verbose');
+like($out, qr/exclusive: yes \(no overlap until released\)/, 'verbose list shows the exclusive flag');
 ($rc, $out) = claim_cmd($excl_a, 'claim', '--goal', 'exclusive doc rewrite', '--agent', 'agent-a', '--no-exclusive');
 is($rc, 0, '--no-exclusive turns it off on a refresh');
 my $excl_off = json_file("$claims/00000003.json");
@@ -473,8 +488,8 @@ like($out, qr/shares doc path/, 'doc overlap is reported');
 like($out, qr/AGENTS-concurrency\.md/, 'doc overlap names the shared doc');
 like($out, qr/00000003/, 'doc overlap names the holder');
 ok(-f "$claims/00000004.json", 'doc overlap claim written');
-($rc, $out) = claim_cmd($repo, 'list');
-like($out, qr/^  DOC\s+00000003/m, 'list reports the doc overlap as DOC');
+($rc, $out) = claim_cmd($repo, 'list', '--verbose');
+like($out, qr/^  DOC\s+00000003/m, 'verbose list reports the doc overlap as DOC');
 unlike($out, qr/^  HARD\s+0000000[34]/m, 'doc overlap is not listed as HARD');
 ($rc, $out) = claim_cmd($doc_a, 'check', '--paths', 'AGENTS.md');
 is($rc, 0, 'check allows a doc-only overlap');
@@ -501,5 +516,27 @@ like($out, qr/shares doc path/, 'mixed refusal still reports the doc share');
 ($rc, $out) = claim_cmd($repo, 'check', '--paths', 'docs/notes.md,lib/Foo.pm');
 is($rc, 1, 'check refuses a mixed doc and code overlap');
 like($out, qr/lib\/Foo\.pm/, 'mixed check names the code path');
+
+# 17. Topic, paths, task and limit narrow the compact list.
+($rc, $out) = claim_cmd($repo, 'list', '--topic', 'doc edit a');
+like($out, qr/00000003/, 'topic matches the goal');
+unlike($out, qr/00000004/, 'topic excludes a non-matching claim');
+like($out, qr/matching/, 'a filtered list says it is filtered');
+($rc, $out) = claim_cmd($repo, 'list', '--topic', 'docs/notes.md');
+like($out, qr/00000004/, 'topic matches a path');
+($rc, $out) = claim_cmd($repo, 'list', '--paths', 'lib/Foo.pm');
+like($out, qr/00000004/, 'paths filter keeps a claim on that path');
+unlike($out, qr/00000003/, 'paths filter drops other claims');
+($rc, $out) = claim_cmd($repo, 'list', '--task', 'doc-a');
+like($out, qr/00000003/, 'task filter matches the task');
+unlike($out, qr/00000004/, 'task filter drops another task');
+($rc, $out) = claim_cmd($repo, 'list', '--limit', '1');
+like($out, qr/0000000[34]/, 'limit shows one claim');
+like($out, qr/3 more active/, 'and counts the rest');
+($rc, $out) = claim_cmd($repo, 'list', '--json', '--topic', 'doc edit a');
+my $filtered = $JSON->decode($out);
+is($filtered->{'filtered'}, JSON::PP::true, 'json marks a filtered list');
+is(scalar(@{ $filtered->{'claims'} }), 1, 'json topic filter keeps one claim');
+
 
 done_testing;

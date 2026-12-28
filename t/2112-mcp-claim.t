@@ -181,6 +181,8 @@ my ($code, $msgs, $err) = run_mcp_steps($repo,
 		action => 'check',
 		paths => [ '.worktrees/task/lib/Camera.pm', '.worktrees/other/lib/Other.pm' ],
 	}),
+	call(11, 'jawnos_claims', { action => 'list', verbose => JSON::PP::true, scope => 'claimtestscope01' }),
+	call(12, 'jawnos_claims', { action => 'list', topic => 'camera', scope => 'claimtestscope01' }),
 );
 
 is($code, 0, 'claim MCP session exits 0') or diag("stderr: $err");
@@ -216,10 +218,19 @@ is_deeply($c2->{'paths'}, [ 'lib/Other.pm' ], 'the worktree prefix is stripped f
 
 my $board = $msgs->[4]{result}{content}[0]{text} // '';
 is($msgs->[4]{result}{isError}, 0, 'list succeeds');
-like($board, qr/camera shutter/, 'board shows the first goal');
-like($board, qr/other work/, 'board shows the second goal');
-like($board, qr/claim 00000001/, 'board lists the claiming worktree');
-like($board, qr/\(no active claim\)/, 'board lists unclaimed worktrees');
+like($board, qr/camera shutter/, 'compact board shows the first goal');
+like($board, qr/other work/, 'compact board shows the second goal');
+like($board, qr/lib\/Camera\.pm/, 'compact board shows a path');
+unlike($board, qr/claim 00000001/, 'compact board omits the worktree table');
+unlike($board, qr/\(no active claim\)/, 'compact board lists no unclaimed worktrees');
+my $board_full = $msgs->[10]{result}{content}[0]{text} // '';
+is($msgs->[10]{result}{isError}, 0, 'verbose list succeeds');
+like($board_full, qr/claim 00000001/, 'verbose board lists the claiming worktree');
+like($board_full, qr/\(no active claim\)/, 'verbose board lists unclaimed worktrees');
+my $board_topic = $msgs->[11]{result}{content}[0]{text} // '';
+is($msgs->[11]{result}{isError}, 0, 'topic list succeeds');
+like($board_topic, qr/camera shutter/, 'topic filter keeps the matching claim');
+unlike($board_topic, qr/other work/, 'topic filter drops another claim');
 
 my $check_hit = $msgs->[5]{result}{content}[0]{text} // '';
 is($msgs->[5]{result}{isError}, 1, 'check on a held path is an error result');
@@ -441,5 +452,20 @@ like($em_c, qr/all hands: stop landing/, 'an agent with no claim also receives i
 my $em_inbox = $m8->[5]{result}{content}[0]{text} // '';
 like($em_inbox, qr/\[emergency\][^\n]*piggyscopeB -> all/, 'inbox shows the emergency to an unaddressed agent');
 unlike($em_inbox, qr/\[claim board\]/, 'inbox that read the emergency gets no suffix');
+
+# An old high note is not piggybacked on a tool result, but inbox still shows it.
+put_file("$claims/messages/00009001.json", $JSON->encode({
+	id => '00009001', priority => 'high', to => 'mcp/oldscopeA', from => 'mcp/sender',
+	text => 'stale high note', time => time() - 2 * 86400,
+}));
+my ($rc12, $m12, $e12) = run_mcp_steps($repo,
+	call(1, 'jawnos_read', { path => 'README', scope => 'oldscopeA' }),
+	call(2, 'jawnos_claims', { action => 'inbox', scope => 'oldscopeA' }),
+);
+is($rc12, 0, 'stale note session exits 0') or diag("stderr: $e12");
+my $old_read = $m12->[0]{result}{content}[0]{text} // '';
+unlike($old_read, qr/stale high note/, 'an old high note is not piggybacked on a tool result');
+my $old_inbox = $m12->[1]{result}{content}[0]{text} // '';
+like($old_inbox, qr/stale high note/, 'inbox still shows the old note');
 
 done_testing;

@@ -228,20 +228,28 @@ suggests `agent`), and passes the thread's scoped agent automatically. To take o
 `agent_write.pl` / `jawnos_write` / `jawnos_patch` / `jawnos_cat` refuse a changed write
 until the worktree claim links a live slice (`.shots/` and gitignored files exempt).
 - `jawnos_claims` — arguments `action` (`list`, the default; `check`; `prune`;
-  `inbox`), `paths` (array; for check, and worktree-prefixed paths pick the
-  worktree), `task`, `shared` (for check, ask as a shared co-editor), `all`
-  (for inbox, show every message), `ttl` (seconds), `worktree` or `cwd`. `list`
-  prints the shared board (active and stale claims, every worktree with its
-  claim or `(no active claim)`, and the overlaps, including `SHARED`); `check`
+  `inbox`), `paths` (array; filters `list` to live claims sharing a path, and
+  for check, and worktree-prefixed paths pick the worktree), `task`, `topic`
+  (free-text filter over id, task, goal, next, note, agent, path, worktree and
+  branch), `shared` (for check, ask as a shared co-editor), `all`
+  (for inbox, show every message), `verbose` (for list, print the full board),
+  `limit` (for list, cap the rows; default 25, 0 means no cap), `ttl` (seconds),
+  `worktree` or `cwd`. `list` is compact: only live/current claims, one line
+  each with id, task, agent, age, goal and paths, narrowed by `topic`, `task` or
+  `paths`; `verbose` (alias `--full`) prints the full board (claim details,
+  stale claims, every worktree with its claim or `(no active claim)`, and the
+  overlaps, including `SHARED`), and `--json` gives the same shape (stale,
+  worktrees and overlaps are empty unless verbose); `check`
   is the read-only question before touching a file and returns an error result
   when a live claim overlaps a non-hot, non-prose path (unless both sides are
   shared); hot-file and doc/prose overlaps are reported and allowed;
   `prune` removes stale claims; `inbox` prints messages addressed to this agent
-  or this worktree's claims, and a high-priority or emergency unread note is
+  or this worktree's claims, and a recent high-priority or emergency unread note is
   also appended once to this agent's next jawnos tool result. Wraps
   `scripts/agent_claim.pl` and the output is privacy filtered. The Coding
   agent's `claim` verb wraps the same CLI with `do` one of claim, release,
-  message, list, check, prune or inbox (always `--json`), acting as its
+  message, list, check, prune or inbox (always `--json`, with the same
+  `topic`/`paths`/`task`/`verbose`/`limit` list filters), acting as its
   `coding-agent/<scope>` identity.
 
   Claim pulse: every jawnos tool call carrying the thread's privacy scope
@@ -263,7 +271,12 @@ until the worktree claim links a live slice (`.shots/` and gitignored files exem
   the message was sent) and for each emergency note, which every agent except
   its sender receives; then it records the id in
   `<git-common-dir>/agent-claims/delivered/<sha1(agent)>.json` so a restarted
-  server does not repeat it. An `inbox` call marks the high/emergency notes
+  server does not repeat it. Only current notes are rendered: the suffix keeps
+  notes from the last 12 h and at most the newest five (env
+  `JAWNOS_CLAIM_MESSAGE_MAX_AGE` and `JAWNOS_CLAIM_MESSAGE_MAX_SHOWN` override;
+  0 disables a cap), and names how many older unread notes were left for
+  `inbox`; older notes are still recorded delivered and remain readable in
+  `inbox`. An `inbox` call marks the high/emergency notes
   it prints delivered without adding the suffix. Normal messages are never
   appended. The matching, suffix and delivered-state helpers live in
   `lib/JawnOS/Domain/ClaimMessages.pm`, shared with the Coding agent. The check

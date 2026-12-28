@@ -401,7 +401,7 @@ my $_claim_run = sub {
 		delete @ENV{qw(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR)};
 		$ENV{'GIT_DIR'} = $repo->{'common'};
 		$ENV{'GIT_WORK_TREE'} = $repo->{'root'};
-		$pid = eval { open3($in, $out, $err, $^X, $script, 'list', '--json', '--ttl', $ttl) };
+		$pid = eval { open3($in, $out, $err, $^X, $script, 'list', '--json', '--verbose', '--ttl', $ttl) };
 	}
 	return undef unless $pid;
 	close $in;

@@ -82,6 +82,31 @@ my $long_suffix = subs::claim_message_suffix([
 ]);
 like($long_suffix, qr/x{320}\.\.\./, 'a long note is clipped at 320 characters');
 
+# Piggyback only current notes: an old note is left for inbox and the newest
+# few are shown with the rest counted.
+my $now_pb = time();
+my $old_note = { id => '00000010', priority => 'high', from => 'a', text => 'old news', time => $now_pb - 2 * 86400 };
+is(subs::claim_message_suffix([$old_note]), '', 'an old note is not piggybacked');
+my @many_notes = map {
+	{ id => sprintf('000001%02d', $_), priority => 'high', from => 'a', text => "note $_", time => $now_pb - $_ * 60 }
+} (1 .. 7);
+my $many_suffix = subs::claim_message_suffix(\@many_notes);
+like($many_suffix, qr/5 unread high-priority messages:/, 'only the newest five notes are headed');
+like($many_suffix, qr/note 1/, 'the newest note is shown');
+unlike($many_suffix, qr/note 6/, 'notes past the cap are hidden');
+like($many_suffix, qr/\+2 older unread notes/, 'hidden notes are counted for inbox');
+my ($kept_old, $hidden_old) = subs::claim_message_select([$old_note], { now => $now_pb });
+is(scalar(@$kept_old), 0, 'select drops notes outside the age window');
+is($hidden_old, 1, 'and counts them as hidden');
+my ($kept_many, $hidden_many) = subs::claim_message_select(\@many_notes, { now => $now_pb });
+is_deeply([ map { $_->{'id'} } @$kept_many ], [ map { sprintf('000001%02d', $_) } (1 .. 5) ],
+	'select keeps the newest five in order');
+is($hidden_many, 2, 'and counts the two older notes');
+{
+	local $ENV{'JAWNOS_CLAIM_MESSAGE_MAX_AGE'} = '0';
+	like(subs::claim_message_suffix([$old_note]), qr/old news/, 'a zero max age turns the window off');
+}
+
 # ---- take, delivered state and per-agent isolation -------------------------
 my $dir = tempdir(CLEANUP => 1);
 my $mdir = "$dir/agent-claims/messages";

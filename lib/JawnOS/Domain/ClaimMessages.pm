@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # ClaimMessages: the pure-core rules behind the claim board's agent messages.
@@ -40,6 +41,55 @@ sub claim_message_is_piggyback {
 	my ($m) = @_;
 	my $p = &claim_message_priority($m);
 	return ($p eq 'high' || $p eq 'emergency') ? 1 : 0;
+}
+
+# A tool result carries only current notes: a note older than the piggyback
+# window (default 12h; JAWNOS_CLAIM_MESSAGE_MAX_AGE overrides, 0 means no age
+# cap) is left for inbox, and at most the newest few (default 5;
+# JAWNOS_CLAIM_MESSAGE_MAX_SHOWN overrides, 0 means no cap) are rendered. A
+# fresh thread otherwise receives every old emergency broadcast on its first
+# tool call and burns its context on stale board history.
+my $CLAIM_MESSAGE_PIGGYBACK_MAX_AGE = 12 * 3600;
+my $CLAIM_MESSAGE_PIGGYBACK_MAX_SHOWN = 5;
+
+sub claim_message_piggyback_max_age {
+	my $v = $ENV{'JAWNOS_CLAIM_MESSAGE_MAX_AGE'};
+	return int($v) if defined $v && $v =~ /^\d+$/;
+	return $CLAIM_MESSAGE_PIGGYBACK_MAX_AGE;
+}
+
+sub claim_message_piggyback_max_shown {
+	my $v = $ENV{'JAWNOS_CLAIM_MESSAGE_MAX_SHOWN'};
+	return int($v) if defined $v && $v =~ /^\d+$/;
+	return $CLAIM_MESSAGE_PIGGYBACK_MAX_SHOWN;
+}
+
+# Pick the piggyback notes to render: recent ones inside the window, newest
+# first, capped at the shown limit. Returns (kept arrayref, hidden count).
+sub claim_message_select {
+	my ($msgs, $opt) = @_;
+	my $o = ref $opt eq 'HASH' ? $opt : {};
+	my $now = defined $o->{'now'} ? int($o->{'now'}) : time();
+	my $max_age = defined $o->{'max_age'} ? int($o->{'max_age'}) : &claim_message_piggyback_max_age();
+	my $limit = defined $o->{'limit'} ? int($o->{'limit'}) : &claim_message_piggyback_max_shown();
+	my @recent;
+	my $hidden = 0;
+	for my $m (@{ ref $msgs eq 'ARRAY' ? $msgs : [] }) {
+		next unless ref $m eq 'HASH';
+		my $t = $m->{'time'};
+		$t = $now unless defined $t && !ref $t && "$t" =~ /^\d+(?:\.\d+)?$/;
+		$t = int($t);
+		if ($max_age > 0 && ($now - $t) > $max_age) { $hidden++; next; }
+		push @recent, [ $t, $m ];
+	}
+	@recent = sort {
+		($b->[0] <=> $a->[0]) || ((($b->[1]{'id'} // '') cmp ($a->[1]{'id'} // '')))
+	} @recent;
+	if ($limit > 0 && @recent > $limit) {
+		$hidden += @recent - $limit;
+		@recent = @recent[0 .. $limit - 1];
+	}
+	return ([ map { $_->[1] } @recent ], $hidden);
 }
 
 # Reply statuses a message can carry: ack (seen, no commitment), affirm
@@ -340,8 +390,11 @@ sub claim_message_delivered_save {
 # to its client, while the Coding agent sends it through the wire filter with
 # the rest of the observation.
 sub claim_message_suffix {
-	my ($msgs) = @_;
+	my ($msgs, $opt) = @_;
 	return '' unless ref $msgs eq 'ARRAY' && @$msgs;
+	my ($selected, $hidden) = &claim_message_select($msgs, $opt);
+	$msgs = $selected;
+	return '' unless @$msgs;
 	my ($em, $hi) = (0, 0);
 	for my $m (@$msgs) {
 		my $p = &claim_message_priority($m);
@@ -376,6 +429,8 @@ sub claim_message_suffix {
 		my $rt = defined $m->{'reply_to'} && length $m->{'reply_to'} ? " (reply to #$m->{'reply_to'})" : '';
 		push @lines, "  #$id$tags$rt from $from ($age ago): $text";
 	}
+	push @lines, "  (+$hidden older unread note" . ($hidden == 1 ? '' : 's')
+		. '; jawnos_claims action inbox shows all)' if $hidden > 0;
 	push @lines, '  Reply: jawnos_claim message --to <agent> --reply-to <id> [--reply-all] [--status ack|affirm|dismiss] --text "..." (Coding: perl scripts/agent_claim.pl message); all: jawnos_claims action inbox';
 	return "\n" . join("\n", @lines);
 }

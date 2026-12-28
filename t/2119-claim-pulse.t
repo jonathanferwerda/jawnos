@@ -167,7 +167,7 @@ $stopped->{'lease_ttl'} = 1800;
 $stopped->{'pulse'} = time() - 1900;
 $stopped->{'updated'} = time() - 2000;
 write_file("$claims/00000001.json", JSON::PP->new->utf8->canonical->pretty->encode($stopped));
-($rc, $out) = claim_cmd($repo, 'list', '--json');
+($rc, $out) = claim_cmd($repo, 'list', '--json', '--verbose');
 my $lj = $JSON->decode($out);
 is(scalar(@{ $lj->{'claims'} }), 0, 'a stopped-pulse claim is not active');
 is(scalar(@{ $lj->{'stale'} }), 1, 'it is listed stale');

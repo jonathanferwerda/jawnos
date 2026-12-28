@@ -269,6 +269,9 @@ my %opt = (
 	'warranty' => undef,
 	'no_warranty' => 0,
 	'all'   => 0,
+	'topic' => undef,
+	'verbose' => 0,
+	'limit' => undef,
 	'json'  => 0,
 	'help'  => 0,
 );
@@ -277,6 +280,9 @@ GetOptions(
 	'goal=s'        => \$opt{'goal'},
 	'paths|path=s@' => \$opt{'paths'},
 	'task=s'        => \$opt{'task'},
+	'topic=s'       => \$opt{'topic'},
+	'verbose|full'  => \$opt{'verbose'},
+	'limit=s'       => \$opt{'limit'},
 	'note=s'        => \$opt{'note'},
 	'next=s'        => \$opt{'next'},
 	'id=s'          => \$opt{'id'},
@@ -335,7 +341,8 @@ agent_claim.pl - the shared claim board for agents working this repo at once
                                     [--id N] [--shared | --no-shared]
                                     [--exclusive | --no-exclusive]
                                     [--force] [--ttl SECONDS]
-  perl scripts/agent_claim.pl list [--json] [--ttl SECONDS]
+  perl scripts/agent_claim.pl list [--topic TEXT] [--paths a,b] [--task SLUG]
+                                    [--verbose] [--limit N] [--json] [--ttl SECONDS]
   perl scripts/agent_claim.pl check --paths a,b,c | --task slug
                                     [--shared] [--json]
   perl scripts/agent_claim.pl warn --paths a,b,c [--worktree PATH]
@@ -389,7 +396,12 @@ client) and prefers that own claim when the worktree holds several; another
 agent's claim needs --force (the refusal suggests --agent <owner>). --worktree
 PATH removes the claim of that worktree with no owner check (the path the lander
 and worktree_gc use);
-prune removes stale ones. message leaves a note for a
+prune removes stale ones. list is compact by default: only live claims, one line each
+(id, task, agent, age, goal, paths), narrowed by --topic (free-text over id, task,
+goal, next, note, agent, path, worktree and branch), --task or --paths (a live claim
+sharing any of those paths); --verbose or --full prints the full board (claim
+details, stale claims, every worktree and the overlaps) and --limit caps the rows
+(default 25; 0 means no cap). message leaves a note for a
 claim id, task or agent; --priority high (default normal) appends the unread
 note once to the recipient's next tool result, and --priority emergency
 broadcasts it to every agent except the sender on its next tool result
@@ -1201,6 +1213,34 @@ sub compute_overlaps {
 	return @out;
 }
 
+sub list_topic_match {
+	my ($c, $paths, $task, $terms) = @_;
+	if (@$paths) {
+		my $hit = 0;
+		for my $p (@$paths) {
+			for my $q (@{ $c->{'paths'} || [] }) {
+				if (path_hit($p, $q)) { $hit = 1; last }
+			}
+			last if $hit;
+		}
+		return 0 unless $hit;
+	}
+	if (length $task) {
+		return 0 unless index(lc($c->{'task'} // ''), $task) >= 0;
+	}
+	if (@$terms) {
+		my $hay = lc join(' ', grep { defined && length } map { ref $_ ? '' : "$_" } (
+			$c->{'id'}, $c->{'task'}, $c->{'goal'}, $c->{'next'}, $c->{'note'},
+			$c->{'agent'}, $c->{'worktree'}, $c->{'branch'},
+			@{ (ref $c->{'paths'} eq 'ARRAY') ? $c->{'paths'} : [] },
+		));
+		for my $t (@$terms) {
+			return 0 if index($hay, $t) < 0;
+		}
+	}
+	return 1;
+}
+
 sub cmd_list {
 	my ($root, $common) = @_;
 	my $dir = claims_dir($common);
@@ -1233,73 +1273,119 @@ sub cmd_list {
 		$c->{'pulse_stale'} = (defined $c->{'stale_reason'} && $c->{'stale_reason'} =~ /^no pulse/) ? 1 : 0;
 		if ($r) { push @stale, $c } else { push @active, $c }
 	}
-	my @overlaps = compute_overlaps(\@active);
-	my @worktrees = worktree_rows(\@active);
+	my @filter_paths = split_paths(@{ $opt{'paths'} || [] });
+	my $filter_task = defined $opt{'task'} && length $opt{'task'} ? lc("$opt{'task'}") : '';
+	my @terms = grep { length } split /\s+/, lc(defined $opt{'topic'} ? "$opt{'topic'}" : '');
+	my $filtered = (@filter_paths || length $filter_task || @terms) ? 1 : 0;
+	if ($filtered) {
+		@active = grep { list_topic_match($_, \@filter_paths, $filter_task, \@terms) } @active;
+		@stale  = grep { list_topic_match($_, \@filter_paths, $filter_task, \@terms) } @stale;
+	}
+	my $verbose = $opt{'verbose'} ? 1 : 0;
+	my $limit = (defined $opt{'limit'} && $opt{'limit'} =~ /^\d+$/) ? int($opt{'limit'}) : 25;
+	my $shown = ($limit > 0 && @active > $limit) ? $limit : scalar @active;
+	my @shown_active = @active[0 .. $shown - 1];
+	my @overlaps = $verbose ? compute_overlaps(\@active) : ();
+	my @worktrees = $verbose ? worktree_rows(\@active) : ();
 
 	if ($opt{'json'}) {
 		print $JSON_ONE->encode({
 			dir       => $dir,
 			ttl       => $ttl,
 			now       => time,
-			claims    => \@active,
-			stale     => \@stale,
-			worktrees => \@worktrees,
-			overlaps  => \@overlaps,
+			filtered  => $filtered ? JSON::PP::true : JSON::PP::false,
+			claims    => ($verbose ? \@active : \@shown_active),
+			stale     => $verbose ? \@stale : [],
+			worktrees => $verbose ? \@worktrees : [],
+			overlaps  => $verbose ? \@overlaps : [],
 		}), "\n";
 		return;
 	}
 
-	print "claim board  $dir  (ttl " . age_text($ttl) . ")\n";
-	print "\nactive (" . scalar(@active) . "):\n";
-	if (!@active) { print "  none\n" }
-	for my $c (@active) {
-		print '  ', $c->{'id'}, '  ', ($c->{'task'} // '?'), '  ',
-			age_text($c->{'age'}), ' ago  ', ($c->{'agent'} // '?'), "\n";
-		print "    goal: $c->{'goal'}\n" if length($c->{'goal'} // '');
-		print "    next: $c->{'next'}\n" if length($c->{'next'} // '');
-		print "    note: $c->{'note'}\n" if length($c->{'note'} // '');
-		print "    shared: yes (co-edit opt-in)\n" if $c->{'shared'};
-		print "    exclusive: yes (no overlap until released)\n" if $c->{'exclusive'};
-		if (defined $c->{'lease_ttl'}) {
-			print '    phase: ', ($c->{'phase'} || 'working'), ' (pulse ', age_text($c->{'pulse_age'} // 0),
-				' ago, lease ', age_text($c->{'lease_ttl'} // 0), ', ',
-				age_text($c->{'lease_remaining'} // 0), " left)\n";
+	if ($verbose) {
+		print "claim board  $dir  (ttl " . age_text($ttl) . ")\n";
+		print "\nactive (" . scalar(@active) . "):\n";
+		if (!@active) { print "  none\n" }
+		for my $c (@active) {
+			print '  ', $c->{'id'}, '  ', ($c->{'task'} // '?'), '  ',
+				age_text($c->{'age'}), ' ago  ', ($c->{'agent'} // '?'), "\n";
+			print "    goal: $c->{'goal'}\n" if length($c->{'goal'} // '');
+			print "    next: $c->{'next'}\n" if length($c->{'next'} // '');
+			print "    note: $c->{'note'}\n" if length($c->{'note'} // '');
+			print "    shared: yes (co-edit opt-in)\n" if $c->{'shared'};
+			print "    exclusive: yes (no overlap until released)\n" if $c->{'exclusive'};
+			if (defined $c->{'lease_ttl'}) {
+				print '    phase: ', ($c->{'phase'} || 'working'), ' (pulse ', age_text($c->{'pulse_age'} // 0),
+					' ago, lease ', age_text($c->{'lease_ttl'} // 0), ', ',
+					age_text($c->{'lease_remaining'} // 0), " left)\n";
+			}
+			print '    paths: ', join(', ', @{ $c->{'paths'} || [] }), "\n" if @{ $c->{'paths'} || [] };
+			if (defined $c->{'worktree'} && length $c->{'worktree'}) {
+				my $br = length($c->{'branch'} // '') ? " [$c->{'branch'}]" : '';
+				print "    worktree: $c->{'worktree'}$br\n";
+			}
 		}
-		print '    paths: ', join(', ', @{ $c->{'paths'} || [] }), "\n" if @{ $c->{'paths'} || [] };
-		if (defined $c->{'worktree'} && length $c->{'worktree'}) {
-			my $br = length($c->{'branch'} // '') ? " [$c->{'branch'}]" : '';
-			print "    worktree: $c->{'worktree'}$br\n";
+		if (@stale) {
+			print "\nstale (" . scalar(@stale) . ', prune removes these):' . "\n";
+			for my $c (@stale) {
+				print '  ', $c->{'id'}, '  ', ($c->{'task'} // '?'), '  ', ($c->{'agent'} // '?'),
+					'  - ', $c->{'stale_reason'}, "\n";
+			}
 		}
-	}
-	if (@stale) {
-		print "\nstale (" . scalar(@stale) . ', prune removes these):' . "\n";
-		for my $c (@stale) {
-			print '  ', $c->{'id'}, '  ', ($c->{'task'} // '?'), '  ', ($c->{'agent'} // '?'),
-				'  - ', $c->{'stale_reason'}, "\n";
+		print "\nworktrees (" . scalar(@worktrees) . "):\n";
+		for my $w (@worktrees) {
+			my $tag = $w->{'primary'} ? '*' : ' ';
+			my $br  = length($w->{'branch'} // '') ? " [$w->{'branch'}]" : '';
+			my $who = defined $w->{'claim'}
+				? "  claim $w->{'claim'}  $w->{'agent'}  \"$w->{'goal'}\""
+				: '  (no active claim)';
+			print "  $tag ", basename($w->{'path'}), "$br$who\n";
 		}
-	}
-	print "\nworktrees (" . scalar(@worktrees) . "):\n";
-	for my $w (@worktrees) {
-		my $tag = $w->{'primary'} ? '*' : ' ';
-		my $br  = length($w->{'branch'} // '') ? " [$w->{'branch'}]" : '';
-		my $who = defined $w->{'claim'}
-			? "  claim $w->{'claim'}  $w->{'agent'}  \"$w->{'goal'}\""
-			: '  (no active claim)';
-		print "  $tag ", basename($w->{'path'}), "$br$who\n";
-	}
-	if (@overlaps) {
-		my %by = map { ($_->{'id'} // '') => $_ } @active;
-		print "\noverlaps (" . scalar(@overlaps) . "):\n";
-		for my $o (@overlaps) {
-			my $a = $by{ $o->{'a'} } || {};
-			my $b = $by{ $o->{'b'} } || {};
-			my @why = (@{ $o->{'paths'} || [] }, @{ $o->{'tasks'} || [] });
-			my $label = $o->{'kind'} eq 'hard' ? 'HARD  ' : $o->{'kind'} eq 'shared' ? 'SHARED' : $o->{'kind'} eq 'doc' ? 'DOC   ' : 'hot   ';
-			print "  $label  $o->{'a'} (" . ($a->{'agent'} // '?') . ' ' . ($a->{'task'} // '?') . ")"
-				. " ~ $o->{'b'} (" . ($b->{'agent'} // '?') . ' ' . ($b->{'task'} // '?') . "): "
-				. join(', ', @why) . "\n";
+		if (@overlaps) {
+			my %by = map { ($_->{'id'} // '') => $_ } @active;
+			print "\noverlaps (" . scalar(@overlaps) . "):\n";
+			for my $o (@overlaps) {
+				my $a = $by{ $o->{'a'} } || {};
+				my $b = $by{ $o->{'b'} } || {};
+				my @why = (@{ $o->{'paths'} || [] }, @{ $o->{'tasks'} || [] });
+				my $label = $o->{'kind'} eq 'hard' ? 'HARD  ' : $o->{'kind'} eq 'shared' ? 'SHARED' : $o->{'kind'} eq 'doc' ? 'DOC   ' : 'hot   ';
+				print "  $label  $o->{'a'} (" . ($a->{'agent'} // '?') . ' ' . ($a->{'task'} // '?') . ")"
+					. " ~ $o->{'b'} (" . ($b->{'agent'} // '?') . ' ' . ($b->{'task'} // '?') . "): "
+					. join(', ', @why) . "\n";
+			}
 		}
+		return;
 	}
+
+	# The compact default: only live claims, one line each.
+	my $match = (@filter_paths || length $filter_task || @terms) ? ' matching' : '';
+	print 'claim board  active (' . scalar(@active) . "$match)  ttl " . age_text($ttl) . "\n";
+	if (!@active) {
+		print "  none\n";
+		print '  (' . scalar(@stale) . " stale hidden; pass --verbose for the full board)\n" if @stale;
+		return;
+	}
+	for my $c (@shown_active) {
+		my $goal = defined $c->{'goal'} ? "$c->{'goal'}" : '';
+		$goal =~ s/\s+/ /g;
+		$goal = substr($goal, 0, 80) . '...' if length $goal > 83;
+		my @p = @{ (ref $c->{'paths'} eq 'ARRAY') ? $c->{'paths'} : [] };
+		my $ptxt = '';
+		if (@p) {
+			my @show = @p > 4 ? @p[0 .. 3] : @p;
+			$ptxt = '  paths: ' . join(', ', @show) . (@p > 4 ? ' +' . (@p - 4) : '');
+		}
+		my $flags = '';
+		$flags .= ' [shared]' if $c->{'shared'};
+		$flags .= ' [exclusive]' if $c->{'exclusive'};
+		print '  ', $c->{'id'}, '  ', ($c->{'task'} // '?'), '  ', ($c->{'agent'} // '?'),
+			'  ', age_text($c->{'age'} // 0), ' ago', $flags,
+			(length $goal ? "  $goal" : ''), $ptxt, "\n";
+	}
+	if (@active > $shown) {
+		print '  ... ' . (@active - $shown) . ' more active (narrow with topic, paths or task; verbose shows the full board)' . "\n";
+	}
+	print '  (' . scalar(@stale) . " stale hidden; pass --verbose for the full board)\n" if @stale;
 }
 
 sub cmd_check {

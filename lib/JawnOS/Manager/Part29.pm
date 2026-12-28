@@ -5519,6 +5519,15 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		}
 		elsif ($do eq 'list') {
 			push @argv, '--ttl', $ttl if defined $ttl;
+			push @argv, '--paths', join(',', @paths) if @paths;
+			my $task = $action->{'task'};
+			push @argv, '--task', "$task" if defined $task && !ref $task && length "$task";
+			my $topic = $action->{'topic'};
+			push @argv, '--topic', "$topic" if defined $topic && !ref $topic && length "$topic";
+			push @argv, '--verbose' if $flag->('verbose') || $flag->('full');
+			if (defined $action->{'limit'} && !ref $action->{'limit'} && "$action->{'limit'}" =~ /^\d+$/ && $action->{'limit'} <= 1000) {
+				push @argv, '--limit', "$action->{'limit'}";
+			}
 		}
 		elsif ($do eq 'check') {
 			return 'refused: claim check wants paths or a task'

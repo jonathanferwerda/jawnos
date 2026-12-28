@@ -103,14 +103,14 @@ worktree and paths the way `jawnos_write` names them:
 - **Docs are shared too.** An overlap on only doc/prose paths (`docs/`, `*.md`, `AGENTS.md`,
   `.agents/`, `LICENSE`) is reported as `shares doc path` and allowed, never refused: the docs
   gate makes many agents update the same tracked doc in one commit, and prose rebases cheaply.
-  `list` shows it as `DOC`. A claim that also overlaps a code path still refuses on that path.
+  `list --verbose` shows it as `DOC`. A claim that also overlaps a code path still refuses on that path.
 - **Exclusive when a rewrite must not share.** `claim --exclusive` marks the claim's paths
   exclusive: an overlap with them is refused like a code conflict even where hot or doc paths
-  would be allowed, and even when both sides pass `--shared`. `list` shows `exclusive: yes`,
+  would be allowed, and even when both sides pass `--shared`. `list --verbose` shows `exclusive: yes`,
   `check`/`warn` name the holder, and `--no-exclusive` turns it off on a refresh.
 - **Shared co-editing is opt-in.** A claim with `--shared` marks its paths for concurrent work;
   another claim may overlap only when both sides carry `--shared` (the second claim passes it too).
-  `list` reports that overlap as `SHARED`, `check --shared` exits 0 with `shares shared path`, and
+  `list --verbose` reports that overlap as `SHARED`, `check --shared` exits 0 with `shares shared path`, and
   one-sided `--shared` still refuses (the refusal points at `--shared`). `--no-shared` turns the
   opt-in off on a refresh. The overlap is still printed with the other claim, so each agent sees
   who else is changing the file.
@@ -137,7 +137,11 @@ worktree and paths the way `jawnos_write` names them:
   `all`. A high-priority note (`--priority high`) is appended once to the recipient's next tool
   result — an MCP tool result (any jawnos_* call) or the Coding agent's next observation — with its
   id, sender, age and text; `--priority emergency` does the same for every other agent (the sender
-  is not echoed, and `--to` is optional, defaulting to `all`). Delivered ids are recorded in
+  is not echoed, and `--to` is optional, defaulting to `all`). Only current notes ride along: the
+  suffix renders notes from the last 12 h, at most the newest five (`JAWNOS_CLAIM_MESSAGE_MAX_AGE`
+  and `JAWNOS_CLAIM_MESSAGE_MAX_SHOWN` override; 0 disables a cap), and says how many older unread
+  notes are left for `inbox`; older notes stay readable in `inbox` and are recorded delivered.
+  Delivered ids are recorded in
   `<git-common-dir>/agent-claims/delivered/<sha1(agent)>.json`; normal notes wait for the inbox, and
   an inbox read marks its high/emergency notes delivered without adding the suffix. The shared
   rules live in `lib/JawnOS/Domain/ClaimMessages.pm`; the MCP server's per-call cost is one `stat`
@@ -216,9 +220,12 @@ worktree and paths the way `jawnos_write` names them:
    `remote_machine_sync`; the browser poll and push handling
    are `public/js/manager/intelligence.js` and `public/js/manager/websocket/01_message_handler.js`; the
    Agents help topic is `perl/help/topics_apps.pl`; the permission map in `lib/JawnOS/Domain/Access.pm` keeps the
-   claims routes under intelligence and the shared UI protocol rails under core. `perl scripts/agent_claim.pl list` prints live claims, stale ones, every
-  worktree with its claim or `(no active claim)`, and the overlaps between live claims. `--json`
-  gives the same as one object. `check --paths a,b` (or `--task slug`) is the read-only question
+   claims routes under intelligence and the shared UI protocol rails under core. `perl scripts/agent_claim.pl list` is compact by default: only live claims, one
+  line each (id, task, agent, age, goal, paths), narrowed by `--topic`, `--task` or `--paths`
+  and capped by `--limit` (default 25). `--verbose` (alias `--full`) prints the full board —
+  claim details, stale claims, every worktree with its claim or `(no active claim)`, and the
+  overlaps between live claims. `--json` gives the same shape (stale, worktrees and overlaps
+  are empty unless verbose). `check --paths a,b` (or `--task slug`) is the read-only question
   before touching a file; it exits 1 when a live claim overlaps a non-hot, non-prose path, and
   reports a hot or doc share without refusing.
 - **A claim goes stale** once its `updated` time is older than the TTL (`--ttl`, `JAWNOS_CLAIM_TTL`,
