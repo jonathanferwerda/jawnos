@@ -1065,7 +1065,8 @@ impl Dom {
         }
         let event = Event::new("compositionstart")
             .with_bubbles(true)
-            .with_cancelable(true);
+            .with_cancelable(true)
+            .with_data(String::new());
         if self.dispatch_event(node, event).default_prevented {
             return false;
         }
@@ -1090,7 +1091,8 @@ impl Dom {
             Event::new("compositionupdate")
                 .with_bubbles(true)
                 .with_cancelable(false)
-                .with_detail(text.to_string()),
+                .with_detail(text.to_string())
+                .with_data(text.to_string()),
         );
         true
     }
@@ -1113,7 +1115,8 @@ impl Dom {
             Event::new("compositionend")
                 .with_bubbles(true)
                 .with_cancelable(false)
-                .with_detail(text.to_string()),
+                .with_detail(text.to_string())
+                .with_data(text.to_string()),
         );
         if !text.is_empty() {
             self.insert_text_with(node, text, "insertCompositionText");
@@ -1139,7 +1142,8 @@ impl Dom {
             Event::new("compositionend")
                 .with_bubbles(true)
                 .with_cancelable(false)
-                .with_detail(String::new()),
+                .with_detail(String::new())
+                .with_data(String::new()),
         );
         true
     }
@@ -3285,11 +3289,19 @@ mod tests {
         let area = dom.get_element_by_id("a").unwrap();
         let readonly = dom.get_element_by_id("ro").unwrap();
         let events = Rc::new(RefCell::new(Vec::<String>::new()));
+        let data_events = Rc::new(RefCell::new(Vec::<String>::new()));
         for kind in ["compositionstart", "compositionupdate", "compositionend", "input"] {
             let sink = events.clone();
             dom.add_event_listener(form, kind, false, move |event, _| {
                 sink.borrow_mut()
                     .push(format!("{}:{}", event.kind, event.detail.clone().unwrap_or_default()));
+            });
+        }
+        for kind in ["compositionstart", "compositionupdate", "compositionend"] {
+            let sink = data_events.clone();
+            dom.add_event_listener(form, kind, false, move |event, _| {
+                sink.borrow_mut()
+                    .push(format!("{}:{}", event.kind, event.data.clone().unwrap_or_default()));
             });
         }
 
@@ -3314,8 +3326,18 @@ mod tests {
                 "input:ab日本".to_string(),
             ]
         );
+        assert_eq!(
+            *data_events.borrow(),
+            vec![
+                "compositionstart:".to_string(),
+                "compositionupdate:に".to_string(),
+                "compositionupdate:日本".to_string(),
+                "compositionend:日本".to_string(),
+            ]
+        );
 
         events.borrow_mut().clear();
+        data_events.borrow_mut().clear();
         assert!(dom.composition_start(area));
         assert!(dom.composition_update(area, "かな"));
         assert!(dom.composition_cancel(area));
@@ -3323,6 +3345,14 @@ mod tests {
         assert_eq!(dom.value(area), Some("ab日本".to_string()));
         assert_eq!(
             *events.borrow(),
+            vec![
+                "compositionstart:".to_string(),
+                "compositionupdate:かな".to_string(),
+                "compositionend:".to_string(),
+            ]
+        );
+        assert_eq!(
+            *data_events.borrow(),
             vec![
                 "compositionstart:".to_string(),
                 "compositionupdate:かな".to_string(),

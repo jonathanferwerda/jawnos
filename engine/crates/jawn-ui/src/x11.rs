@@ -8,7 +8,7 @@
 //! translated into the same `InputEvent`s the Wayland adapter emits. It is
 //! behind the `x11` feature and links only libX11.
 
-use std::ffi::CString;
+use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int, c_long, c_uint, c_ulong, c_ushort, c_void};
 use std::ptr;
 use std::slice;
@@ -1144,9 +1144,23 @@ unsafe fn xim_text_to_string(text: &XIMText) -> String {
         if ptr.is_null() {
             return String::new();
         }
-        let bytes = slice::from_raw_parts(ptr as *const u8, text.length as usize);
-        String::from_utf8_lossy(bytes).into_owned()
+        let explicit = slice::from_raw_parts(ptr as *const u8, text.length as usize);
+        // XIM servers differ on whether XIMText.length counts bytes or
+        // characters (IBus counts UTF-8 characters but the buffer is still
+        // NUL-terminated). Prefer the explicit bytes when they are valid UTF-8
+        // and fall back to the NUL-terminated string otherwise.
+        let terminated = CStr::from_ptr(ptr).to_bytes();
+        decode_xim_multi_byte(explicit, terminated)
     }
+}
+
+fn decode_xim_multi_byte(explicit: &[u8], terminated: &[u8]) -> String {
+    let bytes = if !explicit.is_empty() && std::str::from_utf8(explicit).is_ok() {
+        explicit
+    } else {
+        terminated
+    };
+    String::from_utf8_lossy(bytes).into_owned()
 }
 
 fn apply_preedit_draw(
@@ -1321,6 +1335,15 @@ mod tests {
         let chars = [b'a' as c_char];
         assert_eq!(key_from_keysym(0x0061, &chars), Key::Character('a'));
         assert_eq!(key_from_keysym(0x1234, &[]), Key::Unknown(0x1234));
+    }
+
+    #[test]
+    fn xim_text_decodes_explicit_utf8_and_nul_terminated_fallback() {
+        assert_eq!(decode_xim_multi_byte(b"n", b"n"), "n");
+        assert_eq!(
+            decode_xim_multi_byte(&[0xe5], "年".as_bytes()),
+            "年"
+        );
     }
 
     #[test]

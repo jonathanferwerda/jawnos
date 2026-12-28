@@ -5801,7 +5801,8 @@ compiled for Android.
   events mapped into the same `InputEvent`s as the Wayland adapter); the
   adapter also opens an XIM input method and maps its preedit callbacks and
   committed UTF-8 text to `InputEvent::Preedit`/`InputEvent::Text` (the
-  content-process IPC carries `preedit` too).
+  content-process IPC carries `preedit` too); composition events expose the
+  preedit/commit text in `data` as well as `detail`.
   `scripts/build_web.pl` builds the host with `x11` when libX11 is available;
   `jawn_web_shell` accepts `DISPLAY` as well as `WAYLAND_DISPLAY` and runs
   `jawn_web_panel.py` (the shared Qt `ControlPanel` plus tray, `--panel`/`--no-tray`,

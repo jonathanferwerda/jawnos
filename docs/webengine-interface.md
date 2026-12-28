@@ -254,7 +254,8 @@ and `XSetLocaleModifiers` loading `XMODIFIERS`), focuses the input context after
 mapping, routes events through `XFilterEvent` (with a null window, so XIM
 protocol messages reach the callbacks) and `Xutf8LookupString`, and turns preedit
 start/draw/done callbacks into `InputEvent::Preedit` plus committed text into
-`InputEvent::Text` (falling back to `XIMPreeditNothing` or plain X key lookup
+`InputEvent::Text`; the DOM composition events carry the preedit/commit text in
+`data` as well as `detail` (falling back to `XIMPreeditNothing` or plain X key lookup
 when an input method is unavailable). `scripts/build_web.pl`
 passes the `x11` feature to the jawn-web host when libX11 is available. `jawn_web_panel.py` gives the
 engine the Qt control panel and tray (`ControlPanel`, show view/log, restart,
