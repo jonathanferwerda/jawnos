@@ -943,12 +943,31 @@ sub ai_text_to_image {
 		}
 		my $binary = $res->body;
 		return (undef, undef, 'the image model returned nothing') unless defined $binary && length $binary;
-		# Workers AI answers in the model's own format (Phoenix returns JPEG,
-		# the flux models PNG); keep the provider's content type instead of
-		# stamping every image PNG, or the data URL names the wrong type.
+		# Workers AI answers in two shapes: raw image bytes (Phoenix returns
+		# JPEG), or a JSON envelope whose result.image is base64 (the flux
+		# models). Decode the envelope, and read the format from the bytes
+		# when the provider did not declare an image content type.
 		my $ctype = eval { $res->headers->content_type } || '';
 		$ctype = '' if ref $ctype;
-		$ctype = 'image/png' unless $ctype =~ m{^image/};
+		if ($ctype !~ m{^image/} && $binary =~ /\A\s*\{/) {
+			my $envelope = eval { decode_json($binary) } || {};
+			my $b64 = (ref $envelope eq 'HASH' && ref $envelope->{'result'} eq 'HASH')
+				? $envelope->{'result'}->{'image'} : undef;
+			return (undef, undef, 'the image model returned no image')
+				unless defined $b64 && !ref $b64 && length $b64;
+			$b64 =~ s{\Adata:[^;,]+;base64,}{}i;
+			my $decoded = eval { MIME::Base64::decode_base64($b64) };
+			return (undef, undef, 'the image model returned no image')
+				unless defined $decoded && length $decoded;
+			$binary = $decoded;
+			$ctype = '';
+		}
+		if ($ctype !~ m{^image/}) {
+			$ctype = (substr($binary, 0, 3) eq "\xff\xd8\xff") ? 'image/jpeg'
+				: (substr($binary, 0, 8) eq "\x89PNG\r\n\x1a\n") ? 'image/png'
+				: (length($binary) >= 12 && substr($binary, 0, 4) eq 'RIFF' && substr($binary, 8, 4) eq 'WEBP') ? 'image/webp'
+				: 'image/png';
+		}
 		return ($binary, $ctype, undef);
 	}
 	# any other model: whatever the chat layer hands back as an image part (a

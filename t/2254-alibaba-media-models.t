@@ -15,6 +15,8 @@ use FindBin;
 use lib "$FindBin::Bin/../lib";
 use Mojo::UserAgent;
 use Test::More;
+use MIME::Base64 ();
+use JSON::PP ();
 
 # The media download guard resolves the returned host; keep this test offline by
 # answering every lookup with one public address.
@@ -193,6 +195,26 @@ package main;
 	like( $post->{'url'}, qr{/ai/run/\@cf/leonardo/phoenix-1\.0\z}, 'it posts to the Workers AI run endpoint' );
 	is( $post->{'headers'}->{'Authorization'}, 'Bearer tok', 'with the token' );
 	is( $post->{'payload'}->{'prompt'}, 'a red square', 'and the prompt' );
+}
+
+# ---- a JSON-envelope Cloudflare model (flux) decodes result.image ------------
+{
+	my $jpeg = "\xff\xd8\xff\xe0" . ( 'J' x 16 );
+	my $ua = FakeMediaUA->new(
+		FakeMediaRes->new( 200, JSON::PP::encode_json({ result => { image => MIME::Base64::encode_base64( $jpeg, '' ) }, success => JSON::PP::true }), undef, 'application/json' ),
+	);
+	local *Mojo::UserAgent::new = sub { return $ua };
+	local *subs::ai_key_settings = sub { ('cloudflare_account', 'cloudflare_token') };
+	local *subs::settings_grabber = sub { { text_to_image_assistant => '@cf/black-forest-labs/flux-1-schnell', cloudflare_account => 'acct', cloudflare_token => 'tok' } };
+	local *subs::suds_grabber = sub { undef };
+	local *subs::note_decrypter = sub { $_[1] };
+	my ( $bytes, $mime, $err ) = subs::ai_text_to_image({
+		prompt => 'a sunny landscape',
+		model  => '@cf/black-forest-labs/flux-1-schnell',
+	});
+	ok( !$err, 'the JSON-envelope model answers without an error' ) or diag('flux error: ' . ( $err // 'undef' ));
+	is( $bytes, $jpeg, 'the base64 result.image is decoded to the image bytes' );
+	is( $mime, 'image/jpeg', 'and the format is read from the bytes' );
 }
 
 done_testing();
