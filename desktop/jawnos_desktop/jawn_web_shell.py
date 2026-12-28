@@ -27,12 +27,12 @@ policy.  This adapter is the shell around it:
   ``docs/webengine-interface.md`` section 4 degradations (calls open the Qt
   sidecar, no Screen source).
 
-Embedding path: a separate Wayland toplevel process, because the engine has a
-Wayland client adapter only (no X11 host).  On a machine whose session is X11
-(the laptop's XFCE today) the view therefore needs a Wayland session (Sway or
-the JawnOS compositor) or the engine's render/offscreen path; ``main`` says so
-and exits 2 when ``WAYLAND_DISPLAY`` is unset.  The default engine stays Qt
-WebEngine.
+Embedding path: a separate window process, because the engine opens a
+Wayland toplevel when a Wayland session is present and an X11 window on an
+X11 session (the laptop's XFCE) when the host is built with the `x11` feature.
+The Qt control panel and tray (`jawn_web_panel.py`) run around the view, so
+the engine gets the same panel as the Qt and GTK engines. The default engine
+stays Qt WebEngine.
 """
 
 import argparse
@@ -55,7 +55,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import DESKTOP_DIR, bridge, core, engine, native_windows
+from . import DESKTOP_DIR, bridge, core, engine, native_windows, single_instance
 from .core_paths import state_dir
 
 DEFAULT_WIDTH = 1100
@@ -433,6 +433,7 @@ class BridgeActions:
         self.view_size = view_size
         self.window_app = window_app
         self.request = request
+        self.admin = None
 
     def _apps_module(self):
         if self.apps is not None:
@@ -473,6 +474,11 @@ class BridgeActions:
                 return {"ok": False, "error": "unavailable"}
             if action == "open_manager":
                 return {"ok": False, "error": "unavailable"}
+            if action in ("admin_console", "admin-console", "jawn_admin_open"):
+                callback = getattr(self, "admin", None)
+                if callable(callback):
+                    callback()
+                return {"ok": True}
         except Exception:
             return {"ok": False, "error": "unavailable"}
         return {"ok": False, "error": "unknown action"}
@@ -1953,6 +1959,12 @@ def main(argv=None):
                                 CAPTURE_LAYOUT_SETTLE_MS))
     parser.add_argument("--json", action="store_true",
                         help="print the --capture record as one JSON line")
+    parser.add_argument("--panel", action="store_true",
+                        help="open the control panel beside the view")
+    parser.add_argument("--no-tray", action="store_true",
+                        help="no status-tray icon; closing the view quits")
+    parser.add_argument("--no-start", action="store_true",
+                        help="do not start jawn when it is down")
     # Shell flags the other engines take (--webview, --no-start, --call, ...)
     # are engine-specific; ignore them so the same session line works for all.
     args, _unknown = parser.parse_known_args(argv)
@@ -1990,11 +2002,17 @@ def main(argv=None):
         failure(facts["runtime"].get("reason")
                 or "no JavaScript backend is compiled in this jawn-web host")
         return 2
-    if not os.environ.get("WAYLAND_DISPLAY"):
-        failure("the jawn-web view needs a Wayland session today "
-                "(the engine has no X11 host); run it under Sway or the "
-                "JawnOS compositor, or use qt/webkit")
+    if not os.environ.get("WAYLAND_DISPLAY") and not os.environ.get("DISPLAY"):
+        failure("the jawn-web view needs a Wayland or X11 display "
+                "(set WAYLAND_DISPLAY or DISPLAY; use qt/webkit on a headless box)")
         return 2
+
+    if not getattr(args, "no_start", False):
+        try:
+            if not core.jawn_up(jawn_dir):
+                core.start_all(jawn_dir, settings.get("ble_with_jawn", True))
+        except Exception:
+            pass
 
     width, height = resolve_window_dimensions(args, settings)
 
@@ -2024,6 +2042,29 @@ def main(argv=None):
                   width=width, height=height, title=args.title,
                   jawn_dir=jawn_dir)
     shell.settings = settings
+    try:
+        from . import jawn_web_panel
+        use_panel = jawn_web_panel.available()
+    except Exception:
+        jawn_web_panel = None
+        use_panel = False
+    control_listener = None
+    control_path = single_instance.control_socket_path()
+    if use_panel and single_instance.single_instance_enabled():
+        control_listener = single_instance.control_listen(control_path)
+        if control_listener is None:
+            forwarded = single_instance.forward_focus(control_path)
+            if isinstance(forwarded, dict) and forwarded.get("ok"):
+                return 0
+            if isinstance(forwarded, dict):
+                failure(forwarded.get("error")
+                        or "the running window could not be focused")
+                return 1
+            control_listener = single_instance.control_listen(control_path)
+    if use_panel:
+        return jawn_web_panel.run_desktop(
+            shell, settings, args, control_listener=control_listener,
+            control_path=control_path)
     return shell.run(timeout=args.seconds)
 
 

@@ -2935,11 +2935,11 @@ proxy carrying the session cookie and rewritten Origin/Referer, and injects
 the marker, capability record, section 4 RTC/mediaDevices shim withdrawal
 and the `window.webkit.messageHandlers` bridge shim. `BridgeActions` answers
 the house bridge from `bridge.py`/`native_windows.py`/`native_apps.py`. The
-embedding path is a separate Wayland toplevel process (no X11 host today), so
-a session without `WAYLAND_DISPLAY` exits 2; switching back to qt/webkit is a
-settings/flag change. Until the adapter is verified on the laptop, both panels
-refuse to save `jawn-web` with an alert that says "not ready yet" and keep the
-previously saved engine (`engine.NOT_READY`/`revert_engine`). Tests:
+embedding path was initially a Wayland toplevel only; the 2026-12-28 X11 host
+and Qt control panel (`jawn_web_panel.py`) now also load it on the laptop's
+XFCE/X11 and give it the same panel/tray as the Qt and GTK engines (see
+`docs/webengine-interface.md`). Switching back to qt/webkit is a
+settings/flag change. Tests:
 `desktop/tests/test_jawn_web_shell.py`, `t/2175-jawn-web-desktop-shell.t`.
 
 - **A7 media loop and default playback rate landed 2026-12-24:** `src/media.rs` adds `loop_playback`/`default_playback_rate` state on `MediaElement` with `set_loop`/`is_looping`/`set_default_playback_rate`/`default_playback_rate`, wraps playback at the duration instead of ending while looping (non-loop end behavior unchanged), adds `__jawn_media_set_loop`/`__jawn_media_set_default_rate` hosts and `loop`/`defaultPlaybackRate` shim properties. Tests: `media_loop_wraps_at_end_and_default_rate_is_stored` and `t/2161-jawn-web-a7-slices-4.t`.

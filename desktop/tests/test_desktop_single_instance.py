@@ -40,7 +40,8 @@ class ShouldForwardTests(unittest.TestCase):
             self.assertTrue(single_instance.should_forward(["--engine", "qt"]))
 
     def test_probe_and_call_are_one_off_windows(self):
-        for argv in (["--probe"], ["--call", "handle"], ["--call=handle"]):
+        for argv in (["--probe"], ["--call", "handle"], ["--call=handle"],
+                     ["--capture", "/tmp/out.png"], ["--measure-pid", "12"]):
             self.assertTrue(single_instance.is_one_off(argv), argv)
             self.assertFalse(single_instance.should_forward(argv), argv)
 

@@ -42,6 +42,19 @@ my $coord_out = "$root/perl/ui/jawn-ui-coordinator";
 my $check    = grep { $_ eq '--check' } @ARGV;
 my $if_stale = grep { $_ eq '--if-stale' } @ARGV;
 my $debug    = grep { $_ eq '--debug' } @ARGV;
+# The jawn-web host opens a Wayland toplevel by default and an X11 window on an
+# X11 session when libX11 is available; keep the X11 feature optional so a
+# machine with Wayland-only headers still builds the host.
+my $web_features = 'wayland,jawnjs';
+if ( $^O ne 'MSWin32' ) {
+	my $x11_ok = system('pkg-config --exists x11 2>/dev/null') == 0;
+	if ( !$x11_ok ) {
+		for my $lib ( '/usr/lib/libX11.so', '/usr/lib/x86_64-linux-gnu/libX11.so' ) {
+			if ( !$x11_ok && ( -e $lib || -e "$lib.6" ) ) { $x11_ok = 1 }
+		}
+	}
+	$web_features .= ',x11' if $x11_ok;
+}
 
 if ($check) {
 	my $missing = 0;

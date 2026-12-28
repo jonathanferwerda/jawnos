@@ -154,6 +154,12 @@ my $toml = read_file("$crate/Cargo.toml");
 like($toml, qr/^gpu = \["dep:wgpu"\]$/m, 'the gpu feature is opt-in');
 like($toml, qr/^wayland = \["dep:wayland-client", "dep:wayland-protocols", "dep:libc"\]$/m,
 	'and the wayland feature carries its own dependencies');
+like($toml, qr/^x11 = \["dep:libc"\]$/m,
+	'and the x11 feature is opt-in');
+like(read_file("$crate/src/lib.rs"), qr/pub use x11::X11Window/,
+	'the optional X11 window adapter is exported');
+like(read_file("$crate/src/x11.rs"), qr/pub struct X11Window/,
+	'with an Xlib window that presents frames and input');
 like($toml, qr/^android = \[\]$/m, 'and the android feature is dependency-free');
 like($toml, qr/name = "wayland_demo"[\s\S]*required-features = \["wayland"\]/,
 	'the Wayland demo is gated on the wayland feature');
@@ -289,6 +295,14 @@ SKIP: {
 	my $android = `'$cargo' test --offline --manifest-path '$manifest' -p jawn-ui --features android 2>&1`;
 	is($? >> 8, 0, 'cargo test -p jawn-ui --features android passes') or diag($android);
 	like($android, qr/rgba_format_premultiplies_and_honours_stride/, 'the Android conversion tests ran');
+	SKIP: {
+		skip 'libX11 is not available', 2
+			unless system('pkg-config --exists x11 2>/dev/null') == 0;
+		my $x11 = `'$cargo' test --offline --manifest-path '$manifest' -p jawn-ui --features x11 x11 2>&1`;
+		is($? >> 8, 0, 'cargo test -p jawn-ui --features x11 passes') or diag($x11);
+		like($x11, qr/keysym_mapping_covers_named_and_character_keys/,
+			'the X11 adapter tests ran');
+	}
 }
 
 done_testing();

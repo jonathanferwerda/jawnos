@@ -36,6 +36,8 @@ mod android_abi;
 mod gpu;
 #[cfg(feature = "wayland")]
 mod wayland;
+#[cfg(feature = "x11")]
+mod x11;
 
 pub use bridge::Bridge;
 pub use clock::{
@@ -81,3 +83,5 @@ pub use gpu::GpuRenderer;
 pub use wayland::{
     page_surface_app_id, WaylandHost, WaylandWindow, PAGE_SURFACE_PREFIX,
 };
+#[cfg(feature = "x11")]
+pub use x11::X11Window;

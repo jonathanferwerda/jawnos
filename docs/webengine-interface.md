@@ -232,15 +232,29 @@ the house bridge with `bridge.py`/`native_windows.py`/`native_apps.py`
 window/app actions, `page_windows`). The engine RTC/mediaDevices shims are
 withdrawn where the declared floor is false, so section 4 applies (calls open
 the Qt sidecar, the Screen source is hidden). Embedding path: a separate
-Wayland toplevel process, because the engine has a Wayland adapter only; a
-session without `WAYLAND_DISPLAY` (the laptop's XFCE/X11 today) prints that
-message and exits 2 — the view needs Sway/the compositor or the engine's
-render/offscreen path. Switching back to qt/webkit is the saved engine
-setting or `--engine`, with no code change. The standalone host restores saved
+window process: a Wayland toplevel when `WAYLAND_DISPLAY` is set, or an X11
+window on an X11 session (the laptop's XFCE) when the staged host was built
+with the optional `x11` feature (`jawn-ui` `X11Window`). The shell runs the
+Qt control panel and tray (`jawn_web_panel.py`) around that view, like the Qt
+and GTK engines, and answers the page's `admin_console` bridge action by
+opening the panel; a headless session still exits 2 with a message naming the
+missing display. Switching back to qt/webkit is the saved engine setting or
+`--engine`, with no code change. The standalone host restores saved
 `window_width`/`window_height` from `desktop.json` when explicit `--width` or
 `--height` flags are absent; invalid or zero values fall back to the adapter
 defaults, and the resolved size is what the Shell passes to the host. Tests:
 `desktop/tests/test_jawn_web_shell.py` and `t/2175-jawn-web-desktop-shell.t`.
+
+**jawn-web X11 host and control panel (2026-12-28):** `jawn-ui` adds an
+optional `x11` feature (`X11Window`, plain libX11) and `jawn-web` uses it when
+the session has no Wayland compositor, so `jawnos-desktop --engine jawn-web`
+loads on the laptop's XFCE/X11 instead of exiting 2. `scripts/build_web.pl`
+adds the feature when libX11 is available. `jawn_web_panel.py` gives the
+engine the Qt control panel and tray (`ControlPanel`, show view/log, restart,
+the engine selector and the admin/console bridge action); `--panel` opens the
+panel beside the view, and `--capture`/`--measure-pid` are one-off launches
+that do not forward to a running desktop. Tests: `t/2101-jawn-ui-engine.t`,
+`t/2109-web-engine-build.t`, `desktop/tests/test_jawn_web_shell.py`.
 
 **jawn-web progress capture (2026-12-27, jobs 00000470, 00000474):** `jawn_web_shell
 --capture OUT` renders the authenticated Manager page once through the staged

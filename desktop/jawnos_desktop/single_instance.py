@@ -45,7 +45,7 @@ ENABLE_ENV = "JAWNOS_DESKTOP_SINGLE_INSTANCE"
 
 # Flags whose launch is a one-off window, never a second desktop window: the
 # probe measures and exits, and --call joins a call from its own sidecar page.
-ONE_OFF_FLAGS = ("--probe", "--call")
+ONE_OFF_FLAGS = ("--probe", "--call", "--capture", "--measure-pid")
 
 
 def control_socket_path():

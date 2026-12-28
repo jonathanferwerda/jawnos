@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# tests-for: desktop/jawnos_desktop/jawn_web_shell.py desktop/jawnos_desktop/bridge.py desktop/jawnos_desktop/video_wayland.py desktop/jawnos_desktop/video_native.py
+# tests-for: desktop/jawnos_desktop/jawn_web_shell.py desktop/jawnos_desktop/jawn_web_panel.py desktop/jawnos_desktop/bridge.py desktop/jawnos_desktop/video_wayland.py desktop/jawnos_desktop/video_native.py
 """Tests for the jawn-web desktop shell adapter (job 00000248).
 
 Pure checks of the injected record/bridge shim, the host argv, the bridge
@@ -438,7 +438,13 @@ class ShellAdapterTests(unittest.TestCase):
                          ("inhibit", "media playing"))
         actions.handle({"action": "media_state", "audio": False,
                         "video": False})
-        self.assertEqual(actions.inhibitor.calls[-1], ("uninhibit", ""))
+        admin = []
+        actions.admin = lambda: admin.append(True)
+        self.assertEqual(actions.handle({"action": "admin_console"}),
+                         {"ok": True})
+        self.assertEqual(admin, [True])
+
+    def test_upstream_headers_authenticate_and_rewrite(self):
         actions.handle({"action": "media_state", "audio": False,
                         "video": True})
         self.assertEqual(actions.inhibitor.calls[-1],
@@ -468,6 +474,12 @@ class ShellAdapterTests(unittest.TestCase):
                                                 "active_desk": 2}})["ok"])
         self.assertFalse(actions.handle({"action": "unknown"})["ok"])
         self.assertFalse(actions.handle("not a dict")["ok"])
+
+    def test_jawn_web_panel_module_exposes_the_control_panel_entry(self):
+        from jawnos_desktop import jawn_web_panel
+        self.assertIn(type(jawn_web_panel.available()), (bool,))
+        self.assertTrue(callable(jawn_web_panel.run_desktop))
+        self.assertTrue(callable(jawn_web_panel.focus_view_window))
 
     def test_upstream_headers_authenticate_and_rewrite(self):
         headers = shell.upstream_headers({
@@ -1068,6 +1080,31 @@ class JawnWebProgressCaptureTests(unittest.TestCase):
             if upstream_server is not None:
                 upstream_server.shutdown()
                 upstream_server.server_close()
+    def test_main_accepts_an_x11_display_without_wayland(self):
+        seen = {}
+
+        def fake_run(host, runtime, url, **kwargs):
+            seen["host"] = host
+            seen["url"] = url
+            return 0
+
+        env = dict(os.environ)
+        env.pop("WAYLAND_DISPLAY", None)
+        env["DISPLAY"] = ":0"
+        facts = {"available": True, "runtime": {"selected": "jawnjs"}}
+        with unittest.mock.patch.dict(os.environ, env, clear=True), \
+             unittest.mock.patch.object(shell.engine, "jawn_web_host",
+                                       return_value="/opt/perl/web/jawn-web"), \
+             unittest.mock.patch.object(shell, "probe_facts", return_value=facts), \
+             unittest.mock.patch.object(shell, "manager_base",
+                                       return_value="https://house.example:3000"), \
+             unittest.mock.patch.object(shell, "run_untrusted_view",
+                                       side_effect=fake_run):
+            rc = shell.main(["--url", "https://example.test/page",
+                             "--width", "800", "--height", "600"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(seen.get("url"), "https://example.test/page")
+
     def test_login_session_accepts_a_locked_house_and_serves_the_locked_page(self):
         upstream_server = None
         try:

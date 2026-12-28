@@ -5794,6 +5794,19 @@ compiled for Android.
   the render/offscreen path. Tests:
   `desktop/tests/test_jawn_web_shell.py`, `t/2175-jawn-web-desktop-shell.t`.
 
+- **jawn-web X11 host and control panel landed 2026-12-28:** `jawn-ui`
+  gains an opt-in `x11` feature (`X11Window`, plain libX11) and the `jawn-web`
+  host chooses it on an X11 session with no Wayland compositor, presenting the
+  Manager page in a normal X11 window (pointer, keyboard, resize and close
+  events mapped into the same `InputEvent`s as the Wayland adapter).
+  `scripts/build_web.pl` builds the host with `x11` when libX11 is available;
+  `jawn_web_shell` accepts `DISPLAY` as well as `WAYLAND_DISPLAY` and runs
+  `jawn_web_panel.py` (the shared Qt `ControlPanel` plus tray, `--panel`/`--no-tray`,
+  admin/console bridge action, single-instance focus) around the view. The
+  laptop's XFCE/X11 session loaded the real Manager page through it (16 scripts,
+  0 failures). Tests: `t/2101-jawn-ui-engine.t`, `t/2109-web-engine-build.t`,
+  `desktop/tests/test_jawn_web_shell.py`.
+
 ### A4.6/A4.5 five slices landed 2026-12-25
 
 - **A4.6 jawnjs ES modules landed 2026-12-25 (job 00000053):** the parser and

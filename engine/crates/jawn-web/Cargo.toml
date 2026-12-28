@@ -22,6 +22,7 @@ libc = "0.2"
 default = []
 # Present the page in a Wayland toplevel through the jawn-ui host adapter.
 wayland = ["jawn-ui/wayland"]
+x11 = ["jawn-ui/x11"]
 # Build the own dependency-free jawnjs runtime behind the JsRuntime seam.
 jawnjs = ["dep:jawnjs"]
 # Link the system OpenSSL through native-tls for HTTPS and wss:// transports.

@@ -174,7 +174,7 @@ like( $out, qr/^built: .*jawn-ui-coordinator/m, 'and the coordinator host' );
 	like( $args, qr/-p jawn-ui --bin jawn-ui-host --features wayland/,
 		'the UI host builds with the wayland feature' );
     like( $args, qr/-p jawn-ui --example coordinator --features wayland/, 'the coordinator example builds with the wayland feature' );
-	like( $args, qr/-p jawn-web --bin jawn-web --features wayland,jawnjs/,
+	like( $args, qr/-p jawn-web --bin jawn-web --features wayland,jawnjs(?:,x11)?/,
 		'the web host builds with the wayland feature and the jawnjs backend' );
 	like( $args, qr/-p jawn-web --bin jawn-web-console --features jawnjs/,
 		'the JS console host builds with the jawnjs backend' );

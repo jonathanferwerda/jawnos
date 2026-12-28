@@ -9,7 +9,8 @@
 //!                   [--read-root PATH] [--write-root PATH] [--device NAME]
 //!
 //! `render` writes a binary PPM (to stdout without `--out`). `host` presents the
-//! page in one Wayland toplevel through `jawn-ui`'s Wayland adapter and stays
+//! page in one Wayland toplevel (or an X11 window when the session is X11 and
+//! the `x11` feature is built) through `jawn-ui`'s host adapter and stays
 //! until the window closes or `--seconds` runs out. A missing FILE (or `-`)
 //! reads the HTML from stdin.
 //!
@@ -102,8 +103,146 @@ fn ppm(frame: &jawn_ui::FrameBuffer) -> Vec<u8> {
 /// buffer. A configure/resize from the compositor can arrive right after the
 /// first present while that buffer is still in flight; presenting again then
 /// is backpressure, not a fatal error.
+/// The desktop window the host presents into: a Wayland toplevel by default,
+/// or an X11 window on an X11 session (the laptop's XFCE).
+enum DesktopWindow {
+    #[cfg(feature = "wayland")]
+    Wayland(jawn_ui::WaylandWindow),
+    #[cfg(feature = "x11")]
+    X11(jawn_ui::X11Window),
+}
+
+impl DesktopWindow {
+    fn wants_x11() -> bool {
+        let wayland = std::env::var_os("WAYLAND_DISPLAY")
+            .map(|value| !value.is_empty())
+            .unwrap_or(false);
+        let display = std::env::var_os("DISPLAY")
+            .map(|value| !value.is_empty())
+            .unwrap_or(false);
+        !wayland && display
+    }
+
+    fn open(title: &str, width: u32, height: u32) -> Result<DesktopWindow, String> {
+        Self::open_with_app_id(title, "", width, height)
+    }
+
+    fn open_with_app_id(
+        title: &str,
+        app_id: &str,
+        width: u32,
+        height: u32,
+    ) -> Result<DesktopWindow, String> {
+        #[cfg(all(feature = "wayland", feature = "x11"))]
+        {
+            if Self::wants_x11() {
+                return Ok(DesktopWindow::X11(jawn_ui::X11Window::open_with_app_id(
+                    title, app_id, width, height,
+                )?));
+            }
+            return Ok(DesktopWindow::Wayland(if app_id.is_empty() {
+                jawn_ui::WaylandWindow::open(title, width, height)?
+            } else {
+                jawn_ui::WaylandWindow::open_with_app_id(title, app_id, width, height)?
+            }));
+        }
+        #[cfg(all(feature = "x11", not(feature = "wayland")))]
+        {
+            let _ = app_id;
+            return Ok(DesktopWindow::X11(jawn_ui::X11Window::open(
+                title, width, height,
+            )?));
+        }
+        #[cfg(all(feature = "wayland", not(feature = "x11")))]
+        {
+            return Ok(DesktopWindow::Wayland(if app_id.is_empty() {
+                jawn_ui::WaylandWindow::open(title, width, height)?
+            } else {
+                jawn_ui::WaylandWindow::open_with_app_id(title, app_id, width, height)?
+            }));
+        }
+        #[cfg(not(any(feature = "wayland", feature = "x11")))]
+        {
+            let _ = (title, app_id, width, height);
+            Err("jawn-web host was built without a window backend (wayland or x11)".into())
+        }
+    }
+
+    fn present(&mut self, frame: &jawn_ui::FrameBuffer) -> Result<(), String> {
+        match self {
+            #[cfg(feature = "wayland")]
+            DesktopWindow::Wayland(window) => window.present(frame),
+            #[cfg(feature = "x11")]
+            DesktopWindow::X11(window) => window.present(frame),
+        }
+    }
+
+    fn poll(&mut self, timeout: Option<Duration>) -> Result<usize, String> {
+        match self {
+            #[cfg(feature = "wayland")]
+            DesktopWindow::Wayland(window) => window.poll(timeout),
+            #[cfg(feature = "x11")]
+            DesktopWindow::X11(window) => window.poll(timeout),
+        }
+    }
+
+    fn is_running(&self) -> bool {
+        match self {
+            #[cfg(feature = "wayland")]
+            DesktopWindow::Wayland(window) => window.is_running(),
+            #[cfg(feature = "x11")]
+            DesktopWindow::X11(window) => window.is_running(),
+        }
+    }
+
+    fn is_in_flight(&self) -> bool {
+        match self {
+            #[cfg(feature = "wayland")]
+            DesktopWindow::Wayland(window) => window.is_in_flight(),
+            #[cfg(feature = "x11")]
+            DesktopWindow::X11(window) => window.is_in_flight(),
+        }
+    }
+
+    fn take_resize(&mut self) -> Option<(u32, u32)> {
+        match self {
+            #[cfg(feature = "wayland")]
+            DesktopWindow::Wayland(window) => window.take_resize(),
+            #[cfg(feature = "x11")]
+            DesktopWindow::X11(window) => window.take_resize(),
+        }
+    }
+
+    fn take_input(&mut self) -> Vec<jawn_ui::InputEvent> {
+        match self {
+            #[cfg(feature = "wayland")]
+            DesktopWindow::Wayland(window) => window.take_input(),
+            #[cfg(feature = "x11")]
+            DesktopWindow::X11(window) => window.take_input(),
+        }
+    }
+
+    fn width(&self) -> u32 {
+        match self {
+            #[cfg(feature = "wayland")]
+            DesktopWindow::Wayland(window) => window.width(),
+            #[cfg(feature = "x11")]
+            DesktopWindow::X11(window) => window.width(),
+        }
+    }
+
+    fn height(&self) -> u32 {
+        match self {
+            #[cfg(feature = "wayland")]
+            DesktopWindow::Wayland(window) => window.height(),
+            #[cfg(feature = "x11")]
+            DesktopWindow::X11(window) => window.height(),
+        }
+    }
+}
+
 fn present_frame(
-    window: &mut jawn_ui::WaylandWindow,
+    window: &mut DesktopWindow,
     frame: &jawn_ui::FrameBuffer,
 ) -> Result<(), String> {
     let deadline = Instant::now() + Duration::from_millis(500);
@@ -403,7 +542,7 @@ fn rgb_to_frame(width: u32, height: u32, bytes: &[u8]) -> Option<jawn_ui::FrameB
 }
 
 fn present_pixels(
-    window: &mut jawn_ui::WaylandWindow,
+    window: &mut DesktopWindow,
     pixels: &Option<(u32, u32, Vec<u8>)>,
 ) -> Result<(), String> {
     if let Some((width, height, bytes)) = pixels {
@@ -415,7 +554,7 @@ fn present_pixels(
 }
 
 fn present_pixels_changed(
-    window: &mut jawn_ui::WaylandWindow,
+    window: &mut DesktopWindow,
     pixels: &Option<(u32, u32, Vec<u8>)>,
     presented: &mut Option<(u32, u32, Vec<u8>)>,
 ) -> Result<(), String> {
@@ -487,9 +626,9 @@ fn run_isolated_host(
     let content_page_id = content_view_page_id(content_app_id);
     let row_bound = isolated_host_row_bound(content_view, &content_page_id);
     let mut window = if row_bound {
-        jawn_ui::WaylandWindow::open_with_app_id(title, content_app_id, width, height)?
+        DesktopWindow::open_with_app_id(title, content_app_id, width, height)?
     } else {
-        jawn_ui::WaylandWindow::open(title, width, height)?
+        DesktopWindow::open(title, width, height)?
     };
     let _ = window.take_resize();
     let compositor_socket = if row_bound {
@@ -1025,9 +1164,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         window_id_arg.as_deref().unwrap_or(""),
     );
     let mut window = if !window_identity.is_empty() {
-        jawn_ui::WaylandWindow::open_with_app_id(&title, &window_identity, width, height)?
+        DesktopWindow::open_with_app_id(&title, &window_identity, width, height)?
     } else {
-        jawn_ui::WaylandWindow::open(&title, width, height)?
+        DesktopWindow::open(&title, width, height)?
     };
     let _ = window.take_resize();
     let compositor_socket = if content_view {
