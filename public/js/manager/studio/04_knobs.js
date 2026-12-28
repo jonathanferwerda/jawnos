@@ -760,6 +760,7 @@ function studioSaver() {
 	if (measureBase && song['admin']) {
 		song['admin']['bpm'] = measureBase.bpm;
 		song['admin']['sig'] = measureBase.sig;
+		song['admin']['key'] = measureBase.key;
 	}
 	studioSongStore(song);
 	return song;

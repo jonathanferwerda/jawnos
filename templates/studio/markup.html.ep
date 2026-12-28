@@ -637,10 +637,13 @@
 			<label class="studio_measure_field"><%= &subs::ui('Time signature') %>
 				<input id="studio_measure_sig" value="4/4" hint="<%= &subs::ui('Time signature at this measure, such as 4/4') %>">
 			</label>
+			<label class="studio_measure_field"><%= &subs::ui('Key signature') %>
+				<select id="studio_measure_key" hint="<%= &subs::ui('Key signature at this measure, such as C major') %>"></select>
+			</label>
 			<span id="studio_measure_at" class="studio_measure_at"></span>
 			<span class="studio_measure_actions">
 				<button id="studio_measure_remove" class="hover" style="display:none;" hint="<%= &subs::ui('Remove this measure change and follow the measure before it') %>"><%= &subs::ui('Remove measure change') %></button>
-				<button id="studio_measure_apply" class="hover" hint="<%= &subs::ui('Set the tempo and time signature from this measure') %>"><%= &subs::ui('Set Measures') %></button>
+				<button id="studio_measure_apply" class="hover" hint="<%= &subs::ui('Set the tempo, time signature and key from this measure') %>"><%= &subs::ui('Set Measures') %></button>
 			</span>
 		</div>
 	</div>

@@ -1785,7 +1785,8 @@
 		gap: 10px;
 		font-size: 13px;
 	}
-	.studio_measure_field input {
+	.studio_measure_field input,
+	.studio_measure_field select {
 		width: 110px;
 		padding: 3px 6px;
 	}

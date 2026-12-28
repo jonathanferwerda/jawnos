@@ -920,6 +920,7 @@ function studioLoad(uuid) {
 			mixer['time']['metronome'] = admin['metronome'] || 'no';
 			mixer['time']['bpm'] = admin['bpm'] || 120;
 			mixer['time']['sig'] = admin['sig'] || '4/4';
+			mixer['time']['key'] = admin['key'] || mixer['time']['key'] || 'C major';
 			mixer['time']['status'] = 'stop';
 			studioDom('#studio_signature').val(mixer['time']['sig']);
 			studioDom('#studio_bpm').val(mixer['time']['bpm']);

@@ -41,7 +41,7 @@ like($edit, qr/function studioMeasureSegments\(\)/, 'the map is split into timed
 like($edit, qr/function studioMeasureSegmentAtTime\(t\)/, 'a time maps to its measure segment');
 like($edit, qr/function studioBarIndexAtTime\(t\)/, 'a time maps to its bar');
 like($edit, qr/function studioBarTime\(bar\)/, 'a bar maps back to its time');
-like($edit, qr/function studioMeasuresSet\(bar, bpm, sig\)/, 'one helper writes a measure');
+like($edit, qr/function studioMeasuresSet\(bar, bpm, sig, key\)/, 'one helper writes a measure');
 like($edit, qr/function studioMeasuresRemove\(bar\)/, 'one helper removes a measure change');
 like($edit, qr/function studioMeasuresFollow\(force\)/, 'the transport follows the measure under the playhead');
 like($edit, qr/mixer\['time'\]\['measures'\] = kept\.map/, 'the map is stored on the song time');
@@ -83,8 +83,26 @@ like($knobs, qr/var measureBase = \(typeof studioMeasureBase === 'function'\) \?
 like($knobs, qr/song\['admin'\]\['bpm'\] = measureBase\.bpm;[\s\S]{0,80}song\['admin'\]\['sig'\] = measureBase\.sig;/,
 	'save stores the base tempo and signature, not the playhead measure');
 
+# --- the key signature in the measure dialog ---------------------------------
+like($markup, qr/id="studio_measure_key"/, 'the dialog carries the key signature field');
+like($markup, qr/Key signature/, 'the dialog labels the key signature');
+like($edit, qr/function studioMeasureKeyOptions\(\)/, 'the supported key signatures are one list');
+like($edit, qr/function studioMeasureKeyClean\(key\)/, 'a key signature is normalised');
+like($edit, qr/function studioMeasureKeyFill\(selected\)/, 'the dialog fills the key signature list');
+like($edit, qr/studioMeasureKeyFill\(seg\.key\)/, 'the dialog shows the key signature at the point');
+like($edit, qr/var key = studioMeasureKeyClean\(studioDom\('#studio_measure_key'\)\.val\(\)\);/, 'the dialog reads the chosen key signature');
+like($edit, qr/function studioMeasuresSet\(bar, bpm, sig, key\)/, 'a measure carries the key signature too');
+like($edit, qr/studioMeasuresSet\(bar, bpm, sig, key\);/, 'applying the dialog writes the key signature');
+like($edit, qr/if \(prev\.bpm === m\.bpm && prev\.sig === m\.sig && prev\.key === m\.key\) \{ return; \}/,
+	'a measure change matching the previous key is folded away');
+like($edit, qr/mixer\['time'\]\['key'\] = at\.key;/, 'the transport follows the key under the playhead');
+like($knobs, qr/song\['admin'\]\['key'\] = measureBase\.key;/, 'save stores the base key signature');
+like($ctrl, qr/mixer\['time'\]\['key'\] = admin\['key'\] \|\| mixer\['time'\]\['key'\] \|\| 'C major';/,
+	'load restores the base key signature');
+
 # --- the help topic describes it --------------------------------------------
 like($help, qr/Right-click the ruler[\s\S]{0,120}Set Measures/, 'the help topic explains the ruler menu');
+like($help, qr/Key signature at this measure, such as C major/, 'the help topic names the key signature field');
 like($help, qr/Remove measure change/, 'the help topic names the remove button');
 
 done_testing();

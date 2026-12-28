@@ -27,12 +27,42 @@ function studioRecordOffset(ch) {
 
 // ---- the measure map -------------------------------------------------------
 //
-// Tempo and time signature can change at a bar line. `mixer.time.measures` is
-// the song's list of those changes as { bar, bpm, sig }, sorted by bar, bar 0
-// always first. Between two entries the tempo and signature stay constant, so
-// each span has its own bar length and a time or a bar maps through the spans
-// in turn. A song with no list has one span at the transport's own values, so
-// every old song reads exactly as before.
+// Tempo, time signature and key signature can change at a bar line.
+// `mixer.time.measures` is the song's list of those changes as
+// { bar, bpm, sig, key }, sorted by bar, bar 0 always first. Between two
+// entries the values stay constant, so each span has its own bar length and a
+// time or a bar maps through the spans in turn. A song with no list has one
+// span at the transport's own values, so every old song reads exactly as
+// before.
+
+function studioMeasureKeyOptions() {
+	var tonics = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+	var out = [];
+	['major', 'minor'].forEach(function (mode) {
+		tonics.forEach(function (tonic) { out.push(tonic + ' ' + mode); });
+	});
+	return out;
+}
+
+function studioMeasureKeyClean(key) {
+	var list = studioMeasureKeyOptions();
+	var raw = String(key === undefined || key === null ? '' : key).trim();
+	if (list.indexOf(raw) !== -1) { return raw; }
+	// Accept short forms such as C, Am, F# minor or Bb major.
+	var m = raw.match(/^([A-Ga-g])([#b]?)\s*(m|min|minor|maj|major)?$/i);
+	if (m) {
+		var tonic = m[1].toUpperCase();
+		if (m[2] === '#') { tonic += '#'; }
+		else if (m[2] === 'b') {
+			var flats = { 'Db': 'C#', 'Eb': 'D#', 'Gb': 'F#', 'Ab': 'G#', 'Bb': 'A#' };
+			if (flats[tonic + 'b']) { tonic = flats[tonic + 'b']; }
+		}
+		var mode = /^(m|min|minor)$/i.test(m[3] || '') ? 'minor' : 'major';
+		var pick = tonic + ' ' + mode;
+		if (list.indexOf(pick) !== -1) { return pick; }
+	}
+	return 'C major';
+}
 
 function studioMeasureNumber(value, fallback) {
 	var n = (typeof studioKnobNumber === 'function') ? studioKnobNumber(value, fallback) : parseFloat(value);
@@ -71,7 +101,7 @@ function studioMeasureSegments() {
 		if (prev) { prev.end = start; }
 		segs.push({
 			barStart: ev.bar, start: start, end: Infinity,
-			bpm: ev.bpm, sig: ev.sig,
+			bpm: ev.bpm, sig: ev.sig, key: ev.key,
 			beats: studioMeasureSigBeats(ev.sig), barSeconds: barSeconds
 		});
 	}
@@ -91,7 +121,10 @@ function studioMeasureMap() {
 			var bpm = studioMeasureNumber(m.bpm, 0);
 			if (!(bpm > 0)) { return; }
 			bpm = Math.max(30, Math.min(240, bpm));
-			out.push({ bar: bar, bpm: bpm, sig: studioMeasureSigClean(m.sig) });
+			out.push({
+				bar: bar, bpm: bpm, sig: studioMeasureSigClean(m.sig),
+				key: (m.key === undefined || m.key === null || String(m.key).trim() === '') ? '' : studioMeasureKeyClean(m.key)
+			});
 		});
 	}
 	out.sort(function (a, b) {
@@ -108,9 +141,16 @@ function studioMeasureMap() {
 		if (!(baseBpm > 0)) { baseBpm = 120; }
 		uniq.unshift({
 			bar: 0, bpm: Math.max(30, Math.min(240, baseBpm)),
-			sig: studioMeasureSigClean(mixer['time'] && mixer['time']['sig'])
+			sig: studioMeasureSigClean(mixer['time'] && mixer['time']['sig']),
+			key: studioMeasureKeyClean(mixer['time'] && mixer['time']['key'])
 		});
 	}
+	// An older entry saved before key signatures existed inherits the key before it.
+	var lastKey = studioMeasureKeyClean(mixer['time'] && mixer['time']['key']);
+	uniq.forEach(function (m) {
+		if (!m.key) { m.key = lastKey; }
+		else { lastKey = m.key; }
+	});
 	return uniq;
 }
 
@@ -151,7 +191,7 @@ function studioBarTime(bar) {
 function studioMeasuresAtTime(t) {
 	t = Math.max(0, Number(t) || 0);
 	var seg = studioMeasureSegmentAtTime(t);
-	return { bpm: seg.bpm, sig: seg.sig, beats: seg.beats, bar: studioBarIndexAtTime(t) };
+	return { bpm: seg.bpm, sig: seg.sig, key: seg.key, beats: seg.beats, bar: studioBarIndexAtTime(t) };
 }
 
 function studioMeasurePosition(t) {
@@ -173,52 +213,58 @@ function studioMeasurePosition(t) {
 		total += (segs[i].end - segs[i].start) / (60 / segs[i].bpm);
 	}
 	total += (t - seg.start) / beat;
-	return { bar: bar, inBar: inBar, beat: Math.floor(total + 1e-9), bpm: seg.bpm, sig: seg.sig };
+	return { bar: bar, inBar: inBar, beat: Math.floor(total + 1e-9), bpm: seg.bpm, sig: seg.sig, key: seg.key };
 }
 
 // The transport follows the measure under the playhead as it runs. A crossing
-// changes the live tempo and signature, which retimes the click and the engine
-// in place on the next tick.
+// changes the live tempo, signature and key, which retimes the click and the
+// engine in place on the next tick.
 function studioMeasuresFollow(force) {
 	if (!mixer['time']) { return false; }
 	if (typeof studioRemoteTarget !== 'undefined' && studioRemoteTarget) { return false; }
 	var at = studioMeasuresAtTime(mixer['time']['position'] || 0);
-	var changed = String(mixer['time']['bpm']) !== String(at.bpm) || String(mixer['time']['sig']) !== String(at.sig);
-	if (!changed && !force) { return false; }
+	var changedTempo = String(mixer['time']['bpm']) !== String(at.bpm) || String(mixer['time']['sig']) !== String(at.sig);
+	var changedKey = String(mixer['time']['key'] || '') !== String(at.key);
+	if (!changedTempo && !changedKey && !force) { return false; }
 	mixer['time']['bpm'] = at.bpm;
 	mixer['time']['sig'] = at.sig;
+	mixer['time']['key'] = at.key;
 	if (typeof studioDom === 'function') {
 		if (studioDom('#studio_bpm').length) { studioDom('#studio_bpm').val(at.bpm); }
 		if (studioDom('#studio_signature').length) { studioDom('#studio_signature').val(at.sig); }
 	}
-	if (changed && typeof studioTempoSyncAll === 'function') { studioTempoSyncAll(); }
-	return changed;
+	if (changedTempo && typeof studioTempoSyncAll === 'function') { studioTempoSyncAll(); }
+	return changedTempo || changedKey;
 }
 
 // Set the measure at `bar`, creating an override there when it differs from the
-// measure before it. Bar 0 is the song's base tempo and signature.
-function studioMeasuresSet(bar, bpm, sig) {
+// measure before it. Bar 0 is the song's base tempo, signature and key.
+function studioMeasuresSet(bar, bpm, sig, key) {
 	if (!mixer['time']) { mixer['time'] = {}; }
 	bar = Math.max(0, Math.floor(studioMeasureNumber(bar, 0)));
 	bpm = studioMeasureNumber(bpm, studioMeasureNumber(mixer['time']['bpm'], 120));
 	if (!(bpm >= 30 && bpm <= 240)) { bpm = Math.max(30, Math.min(240, bpm || 120)); }
 	bpm = Math.round(bpm * 100) / 100;
 	sig = studioMeasureSigClean((sig === undefined || sig === null || String(sig).trim() === '') ? (mixer['time']['sig'] || '4/4') : sig);
-	var map = studioMeasureMap().map(function (m) { return { bar: m.bar, bpm: m.bpm, sig: m.sig }; });
+	if (key === undefined || key === null || String(key).trim() === '') {
+		key = studioMeasureSegmentAtBar(bar).key;
+	}
+	key = studioMeasureKeyClean(key);
+	var map = studioMeasureMap().map(function (m) { return { bar: m.bar, bpm: m.bpm, sig: m.sig, key: m.key }; });
 	var found = false;
 	for (var i = 0; i < map.length; i++) {
-		if (map[i].bar === bar) { map[i].bpm = bpm; map[i].sig = sig; found = true; break; }
+		if (map[i].bar === bar) { map[i].bpm = bpm; map[i].sig = sig; map[i].key = key; found = true; break; }
 	}
-	if (!found) { map.push({ bar: bar, bpm: bpm, sig: sig }); }
+	if (!found) { map.push({ bar: bar, bpm: bpm, sig: sig, key: key }); }
 	map.sort(function (a, b) { return a.bar - b.bar; });
 	var kept = [];
 	map.forEach(function (m) {
 		if (!kept.length) { m.bar = 0; kept.push(m); return; }
 		var prev = kept[kept.length - 1];
-		if (prev.bpm === m.bpm && prev.sig === m.sig) { return; }
+		if (prev.bpm === m.bpm && prev.sig === m.sig && prev.key === m.key) { return; }
 		kept.push(m);
 	});
-	mixer['time']['measures'] = kept.map(function (m) { return { bar: m.bar, bpm: m.bpm, sig: m.sig }; });
+	mixer['time']['measures'] = kept.map(function (m) { return { bar: m.bar, bpm: m.bpm, sig: m.sig, key: m.key }; });
 	studioMeasuresFollow(true);
 	if (typeof studioTempoSyncAll === 'function') { studioTempoSyncAll(); }
 	if (typeof studioNoteClipsRestretch === 'function') { studioNoteClipsRestretch(); }
@@ -237,10 +283,10 @@ function studioMeasuresRemove(bar) {
 	map.forEach(function (m) {
 		if (!kept.length) { m.bar = 0; kept.push(m); return; }
 		var prev = kept[kept.length - 1];
-		if (prev.bpm === m.bpm && prev.sig === m.sig) { return; }
+		if (prev.bpm === m.bpm && prev.sig === m.sig && prev.key === m.key) { return; }
 		kept.push(m);
 	});
-	mixer['time']['measures'] = kept.map(function (m) { return { bar: m.bar, bpm: m.bpm, sig: m.sig }; });
+	mixer['time']['measures'] = kept.map(function (m) { return { bar: m.bar, bpm: m.bpm, sig: m.sig, key: m.key }; });
 	studioMeasuresFollow(true);
 	if (typeof studioTempoSyncAll === 'function') { studioTempoSyncAll(); }
 	if (typeof studioNoteClipsRestretch === 'function') { studioNoteClipsRestretch(); }
@@ -269,6 +315,17 @@ function studioMeasureMenu(bar, px, py) {
 	menu.css({ left: Math.max(margin, left), top: Math.max(margin, top) });
 }
 
+function studioMeasureKeyFill(selected) {
+	var select = studioDom('#studio_measure_key');
+	if (!select.length) { return; }
+	if (!select.find('option').length) {
+		studioMeasureKeyOptions().forEach(function (key) {
+			$('<option></option>').attr('value', key).text(key).appendTo(select);
+		});
+	}
+	select.val(studioMeasureKeyClean(selected));
+}
+
 function studioMeasureDialogOpen(bar) {
 	bar = Math.max(0, Math.floor(studioMeasureNumber(bar, 0)));
 	studioMeasureTargetBar = bar;
@@ -281,6 +338,7 @@ function studioMeasureDialogOpen(bar) {
 	studioDom('#studio_measure_title').text(studioLayoutText('Set Measures'));
 	studioDom('#studio_measure_bpm').val(seg.bpm);
 	studioDom('#studio_measure_sig').val(seg.sig);
+	studioMeasureKeyFill(seg.key);
 	var at = studioBarTime(bar);
 	var label = studioLayoutText('Measure') + ' ' + bar;
 	if (typeof studioClockLabel === 'function') { label += '  \u00b7  ' + studioClockLabel(at); }
@@ -294,8 +352,9 @@ function studioMeasureDialogApply() {
 	var bar = studioMeasureTargetBar;
 	var bpm = studioMeasureNumber(studioDom('#studio_measure_bpm').val(), 120);
 	var sig = studioMeasureSigClean(studioDom('#studio_measure_sig').val());
+	var key = studioMeasureKeyClean(studioDom('#studio_measure_key').val());
 	studioDom('#studio_measure_dialog').hide();
-	studioMeasuresSet(bar, bpm, sig);
+	studioMeasuresSet(bar, bpm, sig, key);
 }
 
 var studioMeasureTargetBar = 0;
@@ -330,7 +389,7 @@ $(document).on('click', '#studio_measure_remove', function () {
 	studioMeasuresRemove(bar);
 });
 
-$(document).on('keydown', '#studio_measure_bpm, #studio_measure_sig', function (e) {
+$(document).on('keydown', '#studio_measure_bpm, #studio_measure_sig, #studio_measure_key', function (e) {
 	if (e.key == 'Enter') { e.preventDefault(); studioMeasureDialogApply(); }
 });
 
