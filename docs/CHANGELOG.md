@@ -5,6 +5,9 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-28
 
+- v0.1.7693 - Reading app: taste-gate accepted reason for the catalogue tile
+- Reading app: docs-gate accepted reasons for additive registration files
+- Reading app slice 2: routes, controller, start-menu tile, reader UI and help
 - v0.1.7692 - test(webp): pin alpha on the old-recipe mirror invalidation rebuild
 - v0.1.7691 - upload: drop the avi/mkv to mp4 conversion
 - v0.1.7690 - Marker: add an NSFW content filter and model capability
