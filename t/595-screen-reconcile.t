@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: lib/JawnOS/Manager/Part18.pm lib/JawnOS/Manager/Part19.pm lib/JawnOS/Manager/Part21.pm lib/JawnOS/Controller/manager_budget.pm lib/JawnOS/Controller/manager_configure5.pm lib/JawnOS/Routes/manager_configure5.pm templates/budget/statement.html.ep public/js/manager/budget/01_reconcile_payables.js perl/Alarm.pl
 # covers:    a screen recording becomes the same dated lines a statement does,
 #            the plan that samples it, and the de-duplication of rows that
@@ -186,7 +187,11 @@ is(Manager::notification_watcher(), 0, 'a phone with no bridge has no fresh noti
 	my @drawer = (
 		$sms,
 		{ package => 'com.example.gps', id => 19020, tag => '', title => 'JawnOS GPS', content => 'GPS 15 m', when => 1798235108087, ongoing => 1 },
-		{ package => 'com.android.systemui', id => 12030705, tag => '', title => 'MediaOngoingActivity', content => '', when => 1798235090819, ongoing => 1 },
+		# This SystemUI media-carrier host is really posted non-ongoing (isOngoing() false,
+			# no transport category/session), so the ongoing skip and the on-device media filter
+			# both miss it; the grabber package+title media-carrier rule drops it. Keep
+			# ongoing => 0 to pin the production leak, not the broad ongoing filter.
+			{ package => 'com.android.systemui', id => 12030705, tag => '', title => 'MediaOngoingActivity', content => '', when => 1798235090819, ongoing => 0 },
 		{ package => subs::app_package(), id => 19010, tag => '', title => 'JawnOS Tailnet', content => 'Connected', when => 1798231399394, ongoing => 0 },
 		$fresh_sms,
 	);

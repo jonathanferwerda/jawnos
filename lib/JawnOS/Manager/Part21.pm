@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package Manager;
 
 # Manager helpers, part 21 of 37. Moved out of Manager.pl so a
@@ -397,6 +398,14 @@ sub notification_grabber($data) {
 			next if $n->{'ongoing'};
 			# JawnOS's own status notices are not the person's phone notices.
 			next if defined $n->{'package'} && $n->{'package'} eq &subs::app_package();
+			# SystemUI's media-carrier host (the MediaOngoingActivity tile behind the
+			# browser/social media controls) is persistent system chrome, not a notice that
+			# arrived. The platform reports it isOngoing() false and it has no transport
+			# category or MediaSession token, so the ongoing skip above and the on-device
+			# media filter both miss it; Android reposts it with a fresh time and it would be
+			# stored as a new row on every poll. Drop that known artifact by package + title.
+			next if defined $n->{'package'} && $n->{'package'} eq 'com.android.systemui' &&
+				$n->{'title'} =~ /MediaOngoing/i;
 			# The app bridge returns the package, not a termux key. Synthesize the
 			# key once, before the row is stored, so attribution, the bill's uuid and
 			# the "already booked" check all see the same bank.

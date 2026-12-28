@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-28
 
+- v0.1.7657 - notifications: skip the SystemUI MediaOngoingActivity media-carrier tile
 - v0.1.7656 - docs: enable jawnos_survey in the MCP profile example
 - survey: bounded agent-requested allowance with reason and claimed paths
 - v0.1.7655 - engine: X11 IME focuses after map and filters events with a null window
