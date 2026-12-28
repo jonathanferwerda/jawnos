@@ -280,7 +280,7 @@ sub _index_body_tests {
 	# word: a plain substring match found "jawn" inside "jawnos" and selected
 	# almost every test for a launcher change (job 492). Require a non-word
 	# character on each side of it; a path with a '/' keeps the exact substring.
-	my $word = $path =~ m{/} ? undef : qr/(?<![A-Za-z0-9_])\Q$path\E(?![A-Za-z0-9_])/;
+	my $word = $path =~ m{/} ? undef : qr{(?<![A-Za-z0-9_./-])\Q$path\E(?![A-Za-z0-9_./-])};
 	for my $test (sort keys %body_fallback) {
 		if (defined $word) {
 			push @out, $test if $body_fallback{$test} =~ $word;

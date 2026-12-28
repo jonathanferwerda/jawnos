@@ -3,8 +3,16 @@
 Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 (`v<version> - ...`) mark the points where `VERSION` was bumped.
 
+## 2026-12-28
+
+- v0.1.7627 - test map: exclude / . - at the word boundary for a no-slash path
+- test map: match a no-slash path as a whole word, not inside a longer name
+
 ## 2026-12-27
 
+- docs: how to re-measure the phone master after job 492 lands
+- tests: give t/2080's MCP response wait 180s for the 300-turn clamp spawn
+- jawn: take the tree child's exit once a second instead of 20 times
 - v0.1.7626 - jawn-web: top_navbar title bar — background, box-sizing, flex and custom-property fixes
 - v0.1.7625 - jawn-web capture: probe the Manager session as XHR so the Gate page's 200 is not a login
 - v0.1.7624 - jawn-web: settle the Manager XHRs and paint the real desk (job 00000483)
