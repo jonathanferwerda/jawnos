@@ -722,6 +722,7 @@ fn element_box_for(
             height: viewport_height,
             scroll_width: viewport_width,
             scroll_height: viewport_height,
+            pointer_events: true,
         });
     }
     let boxes = layout_boxes(dom, layout);

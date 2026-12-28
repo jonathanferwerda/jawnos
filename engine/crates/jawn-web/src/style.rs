@@ -1176,6 +1176,8 @@ pub struct ComputedStyle {
     pub word_break: WordBreak,
     /// `visibility: hidden` keeps layout space but skips painting (inherited).
     pub visibility: Visibility,
+    /// `pointer-events: none` skips hit testing unless a descendant re-enables it (inherited).
+    pub pointer_events: bool,
     /// Line box height override (inherited).
     pub line_height: LineHeight,
     /// List item marker style (inherited).
@@ -1365,6 +1367,7 @@ impl ComputedStyle {
             text_overflow: TextOverflow::Clip,
             word_break: WordBreak::Normal,
             visibility: Visibility::Visible,
+            pointer_events: true,
             line_height: LineHeight::Normal,
             list_style: ListStyle::Disc,
             opacity: 100,
@@ -1476,6 +1479,7 @@ impl ComputedStyle {
             text_overflow: TextOverflow::Clip,
             word_break: inherited.word_break,
             visibility: inherited.visibility,
+            pointer_events: inherited.pointer_events,
             line_height: inherited.line_height,
             list_style: inherited.list_style,
             opacity: 100,
@@ -2516,6 +2520,12 @@ fn apply_property(style: &mut ComputedStyle, property: &str, value: &str, parent
         "visibility" => match value.to_ascii_lowercase().as_str() {
             "visible" => style.visibility = Visibility::Visible,
             "hidden" | "collapse" => style.visibility = Visibility::Hidden,
+            _ => {}
+        },
+        "pointer-events" => match value.trim().to_ascii_lowercase().as_str() {
+            "none" => style.pointer_events = false,
+            "auto" | "all" | "visiblepainted" | "visiblefill" | "visiblestroke"
+            | "visible" | "painted" | "fill" | "stroke" => style.pointer_events = true,
             _ => {}
         },
         "word-break" => match value.to_ascii_lowercase().as_str() {
@@ -6506,6 +6516,28 @@ mod tests {
             (transparent.r, transparent.g, transparent.b, transparent.a),
             (79, 140, 255, 26)
         );
+    }
+
+    #[test]
+    fn pointer_events_parse_and_inherit() {
+        let initial = ComputedStyle::initial();
+        let sheet = StyleSheet::parse(
+            ".off { pointer-events: none; } .on { pointer-events: all; } .auto { pointer-events: auto; }",
+        );
+        let off = compute_style(&el("div", &[("class", "off")]), &[], &initial, &sheet);
+        assert!(!off.pointer_events);
+
+        let inherited = ComputedStyle::for_tag("span", &off);
+        assert!(!inherited.pointer_events, "pointer-events inherits none");
+
+        let all = compute_style(&el("button", &[("class", "on")]), &[], &off, &sheet);
+        assert!(all.pointer_events, "all re-enables hit testing");
+
+        let auto = compute_style(&el("span", &[("class", "auto")]), &[], &off, &sheet);
+        assert!(auto.pointer_events, "auto re-enables hit testing");
+
+        let default = compute_style(&el("div", &[]), &[], &initial, &sheet);
+        assert!(default.pointer_events);
     }
 
     #[test]

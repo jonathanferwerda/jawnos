@@ -2242,6 +2242,9 @@ impl Dom {
     pub fn element_at_point(&self, boxes: &[ElementBox], x: i32, y: i32) -> Option<NodeId> {
         let mut best: Option<(usize, NodeId)> = None;
         for b in boxes {
+            if !b.pointer_events {
+                continue;
+            }
             if b.width <= 0 || b.height <= 0 {
                 continue;
             }
@@ -4687,5 +4690,30 @@ mod host_input_tests {
         ));
         assert!(dom.handle_input(&boxes, &InputEvent::Focus { focused: false }));
         assert_eq!(dom.active_element(), None);
+    }
+
+    #[test]
+    fn pointer_events_none_overlay_passes_through_hit_test() {
+        let html = "<button id=\"b\" style=\"position:absolute;left:0;top:0;width:100px;height:100px;\">Go</button>\
+<div id=\"overlay\" class=\"off\" style=\"position:absolute;left:0;top:0;width:100px;height:100px;\"></div>";
+        let document = crate::html::parse(html);
+        let sheet = StyleSheet::parse(".off { pointer-events: none; }");
+        let boxes = layout_element_boxes(&document, &sheet, 200, 200);
+        let dom = Dom::parse(html);
+        let button = dom.get_element_by_id("b").expect("button");
+        let overlay = dom.get_element_by_id("overlay").expect("overlay");
+
+        let overlay_box = boxes
+            .iter()
+            .find(|b| dom.element_at_path(&b.path) == Some(overlay))
+            .expect("overlay box");
+        assert!(!overlay_box.pointer_events);
+        let button_box = boxes
+            .iter()
+            .find(|b| dom.element_at_path(&b.path) == Some(button))
+            .expect("button box");
+        assert!(button_box.pointer_events);
+
+        assert_eq!(dom.element_at_point(&boxes, 50, 50), Some(button));
     }
 }

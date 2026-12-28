@@ -666,6 +666,8 @@ pub struct ElementBox {
     pub scroll_width: i32,
     /// Scrollable content height (`scrollHeight`) for a scroll container.
     pub scroll_height: i32,
+    /// CSS `pointer-events` hit-test permission; false boxes are skipped by pointer input.
+    pub pointer_events: bool,
 }
 
 /// Records the border box layout actually placed for every element.
@@ -676,6 +678,7 @@ pub(crate) struct BoxRecorder {
     scopes: RefCell<Vec<Vec<(usize, Rect)>>>,
     scrolls: RefCell<HashMap<usize, (i32, i32)>>,
     transforms: RefCell<HashMap<usize, jawn_ui::Affine2D>>,
+    pointer_events: RefCell<HashMap<usize, bool>>,
 }
 
 impl BoxRecorder {
@@ -690,6 +693,7 @@ impl BoxRecorder {
             scopes: RefCell::new(Vec::new()),
             scrolls: RefCell::new(HashMap::new()),
             transforms: RefCell::new(HashMap::new()),
+            pointer_events: RefCell::new(HashMap::new()),
         }
     }
     pub(crate) fn record(&self, element: &Element, rect: Rect) {
@@ -785,6 +789,18 @@ impl BoxRecorder {
 
     pub(crate) fn finish_scrolls(&self) -> HashMap<usize, (i32, i32)> {
         self.scrolls.borrow().clone()
+    }
+
+    pub(crate) fn record_pointer_events(&self, element: &Element, enabled: bool) {
+        if !self.enabled {
+            return;
+        }
+        let key = element as *const Element as usize;
+        self.pointer_events.borrow_mut().insert(key, enabled);
+    }
+
+    pub(crate) fn finish_pointer_events(&self) -> HashMap<usize, bool> {
+        self.pointer_events.borrow().clone()
     }
 }
 
@@ -895,6 +911,7 @@ pub fn layout_element_boxes_with_filtered_animations_and_style_cache(
     let boxes = layout.recorder.finish();
     let scrolls = layout.recorder.finish_scrolls();
     let transforms = layout.recorder.finish_transforms();
+    let pointer_events = layout.recorder.finish_pointer_events();
     let mut parents: HashMap<usize, Option<usize>> = HashMap::new();
     collect_element_parents(&document.children, None, &mut parents);
     let mut memo: HashMap<usize, jawn_ui::Affine2D> = HashMap::new();
@@ -919,6 +936,7 @@ pub fn layout_element_boxes_with_filtered_animations_and_style_cache(
                 height: rect.height,
                 scroll_width,
                 scroll_height,
+                pointer_events: pointer_events.get(&pointer).copied().unwrap_or(true),
             });
         }
     }
@@ -2720,6 +2738,7 @@ impl<'a> Layout<'a> {
         let overflowing_x = children_right > inner_x + inner_width;
         let overflowing_y = natural_content_height > content_height;
         self.recorder.record_scroll(element, scroll_width, scroll_height);
+        self.recorder.record_pointer_events(element, style.pointer_events);
         self.recorder
             .record(element, Rect::new(box_x, box_y, border_width, box_height));
         self.recorder.merge(child_boxes);
