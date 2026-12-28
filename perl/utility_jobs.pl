@@ -48,6 +48,10 @@ our $announced_beat;
 # seconds. Two at a time drains the backlog without that spike.
 our $utility_boot_at;
 our $utility_pass_cap = 2;
+# How long a watcher whose gate says this machine is not the place for it
+# waits before checking again. A minute keeps an idle laptop or phone quiet
+# between checks instead of re-running the gate on every five-second tick.
+our $utility_gate_hold_ms = 60 * 1000;
 # The open handle of the one-scheduler-per-machine lock. A lexical in
 # utility_functions would close when that sub returns, releasing the lock it just
 # took; this keeps it for the life of the process.
@@ -84,6 +88,23 @@ sub utility_cpu_ms {
 	my @cpu = times();
 	return ($cpu[0] + $cpu[1]) * 1000;
 }
+
+# Whether a watcher tick's returned line is only its gate verdict: this machine
+# is not the coding box, or nobody has the pane open. Such a tick read no board
+# and did no work, so it must not take one of the tick's pass slots - the
+# landing and claim watchers sit on 4-5s slots, and when a laptop or phone
+# adopted the default both verdicts filled the two-job cap every tick and
+# starved remote_machine_sync (and with it the ten-minute ai_balance reading).
+sub utility_gate_verdict {
+	my ($job, $line) = @_;
+	return 0 unless defined $line && !ref $line;
+	return 1 if defined $job && $job eq 'land_queue_watch'
+		&& $line =~ /^land queue: (?:not a computer or server|not the coding box|not in view)\z/;
+	return 1 if defined $job && $job eq 'intelligence_claim_watch'
+		&& $line =~ /^claim board: (?:not a computer or server|not the coding box|not in view|not a checkout)\z/;
+	return 0;
+}
+
 sub utility_runner() {
 	return if $gb::utility_functions_watcher == 0;
 	# Give the servers and the WebView their few seconds first: a tree that has
@@ -302,13 +323,31 @@ sub utility_runner() {
 				$log->info("utility $t: $effect");
 			}
 		}
+		# A watcher tick that only returned its gate verdict did no work. Give
+		# its pass slot back and drop it from the tick's ran jobs, so two 4-5s
+		# watchers cannot fill the two-job cap on every tick and starve sync. A
+		# verdict that this machine is not the place for the watcher also holds
+		# its next slot a minute out, so an idle tree writes utility_idle and
+		# can sleep (a view opening reruns the tick from its route).
+		my $gate_verdict = ($success == 1 && &utility_gate_verdict($t, $effect)) ? 1 : 0;
+		my $gate_hold = 0;
+		if ($gate_verdict) {
+			$gate_hold = ($effect =~ /not in view\z/) ? 0 : 1;
+			$started--;
+			delete $ran_jobs{$t};
+		}
 		# The next slot is on the grid, not "one interval from when this one
 		# finished": a slow run or a busy tick delays this run only, never every
 		# run after it. A run that overruns its whole interval skips the slot it
 		# missed rather than firing twice.
 		my $done = &subs::rightNow();
 		$slot->{'due'} = (int($done / $period) + 1) * $period;
+		$slot->{'due'} = $done + $utility_gate_hold_ms
+			if $gate_hold && $slot->{'due'} < $done + $utility_gate_hold_ms;
 	}
+	# A tick that only saw gate verdicts did no work: it must not keep the idle
+	# marker away or log a busy line.
+	$ran = 0 unless keys %ran_jobs;
 	# A tick that ran anything names each job's wall/CPU milliseconds, even after
 	# the first twelve: that line is the attribution a power audit needs. A tick
 	# that started nothing stays silent after the twelfth, so an idle tree writes

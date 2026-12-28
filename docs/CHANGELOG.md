@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-28
 
+- v0.1.7635 - utility: gate-verdict watcher ticks release the pass slot
 - v0.1.7634 - engine: jawn-web WebAudio shim param.value assignment reaches the host graph
 - v0.1.7633 - engine: jawn-web host attaches the audio sink before page scripts run
 - v0.1.7632 - engine: jawn-web host run_page installs media/WebAudio and the remaining browser host functions

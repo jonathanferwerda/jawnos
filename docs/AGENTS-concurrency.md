@@ -211,7 +211,9 @@ worktree and paths the way `jawnos_write` names them:
    `lib/JawnOS/Domain/Intelligence.pm`; the routes are `lib/JawnOS/Controller/manager_intelligence.pm` and
    `lib/JawnOS/Routes/manager_intelligence.pm`; the watcher is the `intelligence_claim_watch` slot in
    `perl/gb/01_state_and_defaults.pl` (which also carries the `land_queue_watch` five-second landing slot) attached by
-   `perl/utility_jobs.pl`; the browser poll and push handling
+   `perl/utility_jobs.pl`; the two watcher ticks return a gate verdict (not a computer or server, not the coding box,
+   not in view) without taking a pass slot and hold their next check a minute out, so they cannot starve
+   `remote_machine_sync`; the browser poll and push handling
    are `public/js/manager/intelligence.js` and `public/js/manager/websocket/01_message_handler.js`; the
    Agents help topic is `perl/help/topics_apps.pl`; the permission map in `lib/JawnOS/Domain/Access.pm` keeps the
    claims routes under intelligence and the shared UI protocol rails under core. `perl scripts/agent_claim.pl list` prints live claims, stale ones, every

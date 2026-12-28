@@ -13,6 +13,15 @@ and the utime/stime ticks in field 14/15 of `stat`.
   roster scan, and the utility slot returns on `claim board: not a computer or
   server` before the four sibling sweeps (`utility_jobs.pl`). Phone
   `intelligence_claim_watch` dropped to 0 rows / 0 ms.
+- **Utility pass cap** — the pass cap is two started jobs per five-second tick,
+  and a watcher tick that only returns its gate verdict (not a computer or
+  server, not the coding box, not in view) now gives its slot back instead of
+  counting as started. Without that, both 4–5s watchers filled the cap every
+  tick on a laptop or phone that adopted the default intervals and
+  `remote_machine_sync` never ran, so the house's ten-minute `ai_balance`
+  reading stayed stale on those machines. A standing verdict also holds the
+  watcher a minute out and a gate-only tick writes `utility_idle`, so the
+  phone can release the CPU between wakes (`t/2232-watcher-gate-pass-cap.t`).
 - **471** — baseline screen-off measurement on battery: 25.6% CPU of one core,
   ~3%/h drain, top workers peer, `./jawn`, utility, lan presence, slow loops.
 - **472** — `subprocessor_heartbeat` throttled 1s → 10s (shortest lease is 2m),
