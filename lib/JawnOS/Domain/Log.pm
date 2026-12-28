@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # Log half of the domain layer: functions subroutines.pl calls that used
@@ -145,6 +146,15 @@ sub log_reader {
 			# Its own timestamp is behind the view whenever the view sits inside
 			# the day, so a start-only test would drop it at fine zooms.
 			[ 'appointments indexed by idx12_appts', '(type = ? and ' . $tint . ' < ? and ' . $stopint . ' > ?)', [ 'day', $fetch_end, $t ] ],
+			# A stopped span covering the whole window: it began behind the view
+			# and stopped past the reach, so its stop is not inside the window
+			# and the running line (type start/record) has already let it go (a
+			# stopped row changes type to 'stop'). It is still drawn as a band
+			# across the view, so fetch it. Asked against the stop index so a
+			# live view (whose reach is in the future) is an empty seek instead
+			# of a walk over every past stop.
+			[ (($t || 0) < 0 || ($fetch_end || 0) < 0) ? 'appointments' : 'appointments indexed by idx9_appts',
+			  '(' . $stopint . ' > ? and ' . $tint . ' < ?)', [ $fetch_end, $t ] ],
 		);
 		my $stick_suffix = '';
 		my @stick_suffix_variables;

@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package Manager;
 
 # manager_misc6: route actions moved out of Manager.pl, one sub per route so a
@@ -794,7 +795,14 @@ sub action_25183 {
 						$s < $window_end && $e > $period;
 					}
 					else {
-						$_->{'timestamp'} > $period && $_->{'timestamp'} < $window_end;
+						my $s = ($_->{'timestamp'} // 0) + 0;
+						my $e = (defined $_->{'stop_timestamp'} && $_->{'stop_timestamp'} =~ /^\d+$/)
+							? $_->{'stop_timestamp'} + 0 : undef;
+						# A stopped span is present whenever it overlaps the window,
+						# even one that began before it and stopped after it; a row
+						# with no stop keeps the start-inside-window test.
+						defined $e ? ($s < $window_end && $e > $period)
+						           : ($s > $period && $s < $window_end);
 					}
 				} @{$appts->{$a}->{$type}}) {
 					$appts->{$a}->{$scope . '_occurrences'} = scalar @present;
