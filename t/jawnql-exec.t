@@ -1,0 +1,57 @@
+# tests-for: engine/crates/jawnql-exec engine/crates/jawnql-exec/src/lib.rs engine/crates/jawnql-exec/Cargo.toml
+# covers:    jawnql slice 4 (job 704, docs/jawnql.md) part 1 (executor):
+#            the logical Plan (scan/filter/project/hash join/group-by
+#            aggregate/sort/limit), Expr evaluation with SQL three-valued
+#            logic delegated to jawnql-functions, NULL padding for LEFT
+#            joins, and the crate's unit tests.
+
+use strict;
+use warnings;
+
+use Cwd qw(abs_path);
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+
+my $root = abs_path("$FindBin::Bin/..");
+my $manifest = "$root/engine/Cargo.toml";
+my $crate = "$root/engine/crates/jawnql-exec";
+
+sub slurp {
+	my ($path) = @_;
+	open my $fh, '<', $path or die "read $path: $!\n";
+	local $/;
+	my $text = <$fh>;
+	close $fh;
+	return defined $text ? $text : '';
+}
+
+my $lib = slurp("$crate/src/lib.rs");
+my $cargo_toml = slurp("$crate/Cargo.toml");
+like($cargo_toml, qr/^name = "jawnql-exec"$/m, 'the crate manifest names jawnql-exec');
+like($cargo_toml, qr/jawnql-functions/, 'exec depends on the functions crate');
+like($lib, qr/pub struct Table \{/, 'in-memory table is public');
+like($lib, qr/pub enum Plan \{/, 'logical plan is public');
+like($lib, qr/pub enum Expr \{/, 'expression IR is public');
+like($lib, qr/pub fn execute\(/, 'plan execution is public');
+like($lib, qr/pub fn eval_expr\(/, 'expression evaluation is public');
+like($lib, qr/EXEC_UNKNOWN_TABLE/, 'unknown-table stable code is carried');
+like($lib, qr/EXEC_COLUMN_OUT_OF_RANGE/, 'column-range stable code is carried');
+like($lib, qr/JoinType::Left/, 'left join is implemented');
+like($lib, qr/hash join/i, 'hash join is documented');
+like($lib, qr/three-valued/i, 'three-valued logic is documented');
+
+my $cargo = $ENV{'CARGO'} || '';
+if (!length $cargo) {
+	my $on_path = grep { -x "$_/cargo" } split /:/, ($ENV{'PATH'} || '');
+	$cargo = $on_path ? 'cargo'
+		: (-x "$ENV{'HOME'}/.cargo/bin/cargo" ? "$ENV{'HOME'}/.cargo/bin/cargo" : '');
+}
+SKIP: {
+	skip 'no cargo toolchain on this machine', 2 unless length $cargo;
+	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawnql-exec 2>&1`;
+	is($? >> 8, 0, 'cargo test --offline -p jawnql-exec passes') or diag($out);
+	like($out, qr/test result: ok\. \d+ passed/, 'the exec crate unit tests passed');
+}
+
+done_testing();

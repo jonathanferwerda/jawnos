@@ -1660,6 +1660,7 @@ dependencies = [
 name = "jawnql-exec"
 version = "0.1.0"
 dependencies = [
+ "jawnql-functions",
  "jawnql-types",
 ]
 

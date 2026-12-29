@@ -1,10 +1,36 @@
-//! jawnql-exec: the query executor for the typed logical IR.
+//! jawnql-exec: query execution over the typed logical IR (slice 4 part 1,
+//! job 704).
 //!
-//! Slice 0d modular-workspace skeleton (docs/jawnql.md decisions 16 and 23).
-//! CRUD, joins, aggregates, JDoc/FTS/vector/jawncode operators land with the
-//! query and breadth slices; this crate fixes the execution boundary and a
-//! green smoke test. It depends only on the shared [`jawnql_types`] vocabulary,
-//! so an executor-only change does not rebuild storage or the parser.
+//! The relational executor the SQL front-end (jawnql-sql-parser) and the
+//! planner (jawnql-planner) lower to: [`Plan`] nodes (scan, filter,
+//! project, hash join, group-by aggregate, sort, limit) executed over
+//! in-memory [`Table`]s whose cells are [`jawnql_functions::Value`]s.
+//! Expression evaluation delegates scalar semantics to jawnql-functions
+//! (one implementation of SQLite function/CAST/LIKE behaviour for the
+//! executor, the aggregate path and the service layer) and keeps the
+//! executor's own rules here:
+//!
+//! * comparisons with a NULL operand yield NULL (three-valued logic),
+//!   `AND`/`OR` collapse `FALSE AND NULL` / `TRUE OR NULL` per SQL90;
+//! * integer arithmetic is checked (overflow promotes to REAL), division
+//!   or modulo by zero is NULL, and `||` concatenates text conversions
+//!   (NULL if either side is NULL);
+//! * joins are hash joins on the equality keys (numeric keys unify
+//!   `1` and `1.0`), `LEFT` padding unmatched left rows with NULLs;
+//! * aggregates group with NULLs together and preserve first-seen group
+//!   order; `COUNT(*)` counts rows, `count(col)` counts non-nulls.
+//!
+//! Persistent execution over the storage slice (job 701) replaces the
+//! in-memory scan source with page-backed cursors; the plan/expression
+//! semantics and their tests carry over unchanged.
+
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+use std::fmt;
+
+use jawnql_functions::{
+    cast_value, cmp_values, eval_aggregate, eval_scalar, values_equal, FuncError, Value,
+};
 
 /// Package/crate name for per-crate `-p` test selection and build_jawnql.pl.
 pub const CRATE_NAME: &str = "jawnql-exec";
@@ -12,18 +38,764 @@ pub const CRATE_NAME: &str = "jawnql-exec";
 /// Crate version from the package manifest.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Why execution was refused.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ExecError {
+    /// A scan named a table that is not in the catalog.
+    UnknownTable(String),
+    /// A column index ran past the row width.
+    ColumnOutOfRange(usize),
+    /// A table was built with ragged rows.
+    RaggedTable(String),
+    /// A scalar/aggregate function refused (code delegated).
+    Function(FuncError),
+}
+
+impl ExecError {
+    /// Stable machine-readable code.
+    pub fn code(&self) -> &'static str {
+        match self {
+            ExecError::UnknownTable(_) => "EXEC_UNKNOWN_TABLE",
+            ExecError::ColumnOutOfRange(_) => "EXEC_COLUMN_OUT_OF_RANGE",
+            ExecError::RaggedTable(_) => "EXEC_RAGGED_TABLE",
+            ExecError::Function(inner) => inner.code(),
+        }
+    }
+}
+
+impl fmt::Display for ExecError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ExecError::UnknownTable(name) => write!(f, "no such table: {}", name),
+            ExecError::ColumnOutOfRange(idx) => write!(f, "column {} out of range", idx),
+            ExecError::RaggedTable(msg) => write!(f, "ragged table: {}", msg),
+            ExecError::Function(inner) => write!(f, "{}", inner),
+        }
+    }
+}
+
+impl std::error::Error for ExecError {}
+
+/// An in-memory table: the scan source for part 1, replaced by
+/// page-backed cursors when the storage slice lands.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Table {
+    /// Table name (scan lookup key).
+    pub name: String,
+    /// Column names in order.
+    pub columns: Vec<String>,
+    /// Rows, each exactly `columns.len()` cells.
+    pub rows: Vec<Vec<Value>>,
+}
+
+impl Table {
+    /// Build and validate a table.
+    pub fn new(
+        name: &str,
+        columns: &[&str],
+        rows: Vec<Vec<Value>>,
+    ) -> Result<Self, ExecError> {
+        for (idx, row) in rows.iter().enumerate() {
+            if row.len() != columns.len() {
+                return Err(ExecError::RaggedTable(format!(
+                    "table {} row {} has {} cells, expected {}",
+                    name,
+                    idx,
+                    row.len(),
+                    columns.len()
+                )));
+            }
+        }
+        Ok(Table {
+            name: name.to_string(),
+            columns: columns.iter().map(|c| c.to_string()).collect(),
+            rows,
+        })
+    }
+}
+
+/// Binary operators in [`Expr::Binary`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinOp {
+    /// `=`
+    Eq,
+    /// `<>` / `!=`
+    Ne,
+    /// `<`
+    Lt,
+    /// `<=`
+    Le,
+    /// `>`
+    Gt,
+    /// `>=`
+    Ge,
+    /// `+`
+    Add,
+    /// `-`
+    Sub,
+    /// `*`
+    Mul,
+    /// `/` (division by zero is NULL)
+    Div,
+    /// `%` (modulo by zero is NULL)
+    Mod,
+    /// Three-valued AND.
+    And,
+    /// Three-valued OR.
+    Or,
+    /// `||` text concatenation.
+    Concat,
+    /// `x LIKE pattern` (left is the string, right the pattern).
+    Like,
+    /// `x GLOB pattern`.
+    Glob,
+}
+
+/// A scalar expression over a row (columns by index).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Expr {
+    /// A constant.
+    Literal(Value),
+    /// Row column by index.
+    Column(usize),
+    /// Binary operation.
+    Binary(Box<Expr>, BinOp, Box<Expr>),
+    /// A jawnql-functions scalar call by name.
+    Func(String, Vec<Expr>),
+    /// `CASE WHEN when THEN then ELSE otherwise END`.
+    Case {
+        /// Condition expression.
+        when: Box<Expr>,
+        /// Result when the condition is TRUE.
+        then: Box<Expr>,
+        /// Result otherwise (FALSE or NULL condition).
+        otherwise: Box<Expr>,
+    },
+    /// `expr IS NULL` (yields 1/0, never NULL).
+    IsNull(Box<Expr>),
+    /// `CAST(expr AS type)`.
+    Cast(Box<Expr>, String),
+}
+
+/// One aggregate in an [`Plan::Aggregate`] node.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AggSpec {
+    /// Aggregate function name (`count`, `sum`, `avg`, `min`, `max`,
+    /// `total`, `group_concat`).
+    pub func: String,
+    /// Input column, or None for COUNT(*) (row count).
+    pub column: Option<usize>,
+}
+
+/// Join kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JoinType {
+    /// Only matched pairs.
+    Inner,
+    /// Matched pairs plus unmatched left rows padded with NULLs.
+    Left,
+}
+
+/// A logical plan node. Column indexes in expressions and keys refer to
+/// the node's input row layout (joins concatenate left then right).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Plan {
+    /// Read a named table.
+    Scan(String),
+    /// Keep rows whose predicate is TRUE.
+    Filter {
+        /// Input plan.
+        input: Box<Plan>,
+        /// Row predicate.
+        predicate: Expr,
+    },
+    /// Compute one output row per input row.
+    Project {
+        /// Input plan.
+        input: Box<Plan>,
+        /// Output expressions.
+        exprs: Vec<Expr>,
+    },
+    /// Hash join on one equality key per side.
+    Join {
+        /// Left input.
+        left: Box<Plan>,
+        /// Right input.
+        right: Box<Plan>,
+        /// Key column on the left.
+        left_key: usize,
+        /// Key column on the right.
+        right_key: usize,
+        /// Inner or left join.
+        join_type: JoinType,
+    },
+    /// Group-by aggregation (empty `group_by` = one whole-table group).
+    Aggregate {
+        /// Input plan.
+        input: Box<Plan>,
+        /// Grouping columns (output first, in order).
+        group_by: Vec<usize>,
+        /// Aggregate outputs after the group columns.
+        aggregates: Vec<AggSpec>,
+    },
+    /// Stable sort; keys are (column, descending).
+    Sort {
+        /// Input plan.
+        input: Box<Plan>,
+        /// Sort keys.
+        keys: Vec<(usize, bool)>,
+    },
+    /// Skip `offset`, take `count` rows.
+    Limit {
+        /// Input plan.
+        input: Box<Plan>,
+        /// Maximum rows to return.
+        count: usize,
+        /// Rows to skip first.
+        offset: usize,
+    },
+}
+
+fn column(row: &[Value], idx: usize) -> Result<Value, ExecError> {
+    row.get(idx)
+        .cloned()
+        .ok_or(ExecError::ColumnOutOfRange(idx))
+}
+
+fn numeric_binary(
+    op: BinOp,
+    left: &Value,
+    right: &Value,
+) -> Result<Value, ExecError> {
+    let lf = left.as_f64().unwrap_or(0.0);
+    let rf = right.as_f64().unwrap_or(0.0);
+    if matches!(op, BinOp::Div | BinOp::Mod) && rf == 0.0 {
+        return Ok(Value::Null);
+    }
+    if let (Value::Int(a), Value::Int(b)) = (left, right) {
+        let int_result = match op {
+            BinOp::Add => a.checked_add(*b),
+            BinOp::Sub => a.checked_sub(*b),
+            BinOp::Mul => a.checked_mul(*b),
+            BinOp::Div => {
+                if *b == -1 && *a == i64::MIN {
+                    None
+                } else if *b != 0 {
+                    Some(a / b)
+                } else {
+                    None
+                }
+            }
+            BinOp::Mod => {
+                if *b != 0 {
+                    Some(a % b)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        if let Some(result) = int_result {
+            return Ok(Value::Int(result));
+        }
+        // Overflow (or the i64::MIN / -1 corner) promotes to REAL.
+    }
+    let result = match op {
+        BinOp::Add => lf + rf,
+        BinOp::Sub => lf - rf,
+        BinOp::Mul => lf * rf,
+        BinOp::Div => lf / rf,
+        BinOp::Mod => lf % rf,
+        _ => unreachable!("numeric_binary called with non-arithmetic op"),
+    };
+    Ok(Value::Real(result))
+}
+
+/// Evaluate an expression against one row.
+pub fn eval_expr(expr: &Expr, row: &[Value]) -> Result<Value, ExecError> {
+    match expr {
+        Expr::Literal(value) => Ok(value.clone()),
+        Expr::Column(idx) => column(row, *idx),
+        Expr::IsNull(inner) => Ok(Value::Int(u8::from(eval_expr(inner, row)?.is_null()) as i64)),
+        Expr::Cast(inner, type_name) => {
+            let value = eval_expr(inner, row)?;
+            cast_value(&value, type_name).map_err(ExecError::Function)
+        }
+        Expr::Case {
+            when,
+            then,
+            otherwise,
+        } => {
+            if eval_expr(when, row)?.truthy() == Some(true) {
+                eval_expr(then, row)
+            } else {
+                eval_expr(otherwise, row)
+            }
+        }
+        Expr::Func(name, args) => {
+            let mut values = Vec::with_capacity(args.len());
+            for arg in args {
+                values.push(eval_expr(arg, row)?);
+            }
+            eval_scalar(name, &values).map_err(ExecError::Function)
+        }
+        Expr::Binary(left, op, right) => {
+            let lv = eval_expr(left, row)?;
+            // Short-circuit the collapsing AND/OR cases so a NULL/false
+            // identity does not need the other side.
+            match op {
+                BinOp::And => {
+                    if lv.truthy() == Some(false) {
+                        return Ok(Value::Int(0));
+                    }
+                    let rv = eval_expr(right, row)?;
+                    return Ok(match (lv.truthy(), rv.truthy()) {
+                        (Some(true), Some(true)) => Value::Int(1),
+                        (Some(false), _) | (_, Some(false)) => Value::Int(0),
+                        _ => Value::Null,
+                    });
+                }
+                BinOp::Or => {
+                    if lv.truthy() == Some(true) {
+                        return Ok(Value::Int(1));
+                    }
+                    let rv = eval_expr(right, row)?;
+                    return Ok(match (lv.truthy(), rv.truthy()) {
+                        (Some(true), _) | (_, Some(true)) => Value::Int(1),
+                        (Some(false), Some(false)) => Value::Int(0),
+                        _ => Value::Null,
+                    });
+                }
+                _ => {}
+            }
+            let rv = eval_expr(right, row)?;
+            match op {
+                BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                    if lv.is_null() || rv.is_null() {
+                        return Ok(Value::Null);
+                    }
+                    let ordering = cmp_values(&lv, &rv);
+                    let truth = match op {
+                        BinOp::Eq => values_equal(&lv, &rv),
+                        BinOp::Ne => !values_equal(&lv, &rv),
+                        BinOp::Lt => ordering == Ordering::Less,
+                        BinOp::Le => ordering != Ordering::Greater,
+                        BinOp::Gt => ordering == Ordering::Greater,
+                        BinOp::Ge => ordering != Ordering::Less,
+                        _ => unreachable!(),
+                    };
+                    Ok(Value::Int(u8::from(truth) as i64))
+                }
+                BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
+                    if lv.is_null() || rv.is_null() {
+                        Ok(Value::Null)
+                    } else {
+                        numeric_binary(*op, &lv, &rv)
+                    }
+                }
+                BinOp::Concat => {
+                    if lv.is_null() || rv.is_null() {
+                        Ok(Value::Null)
+                    } else {
+                        Ok(Value::Text(format!("{}{}", lv.to_text(), rv.to_text())))
+                    }
+                }
+                BinOp::Like => {
+                    // x LIKE pattern: eval_scalar takes (pattern, string).
+                    eval_scalar("like", &[rv, lv]).map_err(ExecError::Function)
+                }
+                BinOp::Glob => eval_scalar("glob", &[rv, lv]).map_err(ExecError::Function),
+                BinOp::And | BinOp::Or => unreachable!("handled above"),
+            }
+        }
+    }
+}
+
+/// Join-key encoding: type-tagged, numeric-unifying (1 ≡ 1.0), with NULLs
+/// sharing one key (join equality still excludes NULL keys at match time).
+fn join_key(value: &Value) -> String {
+    match value {
+        Value::Null => "N;".to_string(),
+        Value::Int(v) => format!("I{};", v),
+        Value::Real(v) => {
+            if v.fract() == 0.0 && *v >= i64::MIN as f64 && *v <= i64::MAX as f64 {
+                format!("I{};", *v as i64)
+            } else {
+                format!("R{};", v.to_bits())
+            }
+        }
+        Value::Text(text) => format!("T{}:{};", text.len(), text),
+        Value::Blob(bytes) => format!(
+            "B{}:{};",
+            bytes.len(),
+            bytes.iter().map(|b| format!("{:02x}", b)).collect::<String>()
+        ),
+    }
+}
+
+/// Execute a plan against named in-memory tables, returning output rows.
+pub fn execute(plan: &Plan, tables: &[Table]) -> Result<Vec<Vec<Value>>, ExecError> {
+    Ok(execute_inner(plan, tables)?.0)
+}
+
+fn execute_inner(
+    plan: &Plan,
+    tables: &[Table],
+) -> Result<(Vec<Vec<Value>>, usize), ExecError> {
+    match plan {
+        Plan::Scan(name) => {
+            let table = tables
+                .iter()
+                .find(|t| &t.name == name)
+                .ok_or_else(|| ExecError::UnknownTable(name.clone()))?;
+            Ok((table.rows.clone(), table.columns.len()))
+        }
+        Plan::Filter { input, predicate } => {
+            let (rows, width) = execute_inner(input, tables)?;
+            let mut out = Vec::new();
+            for row in rows {
+                if eval_expr(predicate, &row)?.truthy() == Some(true) {
+                    out.push(row);
+                }
+            }
+            Ok((out, width))
+        }
+        Plan::Project { input, exprs } => {
+            let (rows, _) = execute_inner(input, tables)?;
+            let mut out = Vec::with_capacity(rows.len());
+            for row in &rows {
+                let mut projected = Vec::with_capacity(exprs.len());
+                for expr in exprs {
+                    projected.push(eval_expr(expr, row)?);
+                }
+                out.push(projected);
+            }
+            Ok((out, exprs.len()))
+        }
+        Plan::Join {
+            left,
+            right,
+            left_key,
+            right_key,
+            join_type,
+        } => {
+            let (left_rows, left_width) = execute_inner(left, tables)?;
+            let (right_rows, right_width) = execute_inner(right, tables)?;
+            let mut index: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+            for (idx, row) in right_rows.iter().enumerate() {
+                let key_value = column(row, *right_key)?;
+                if key_value.is_null() {
+                    continue;
+                }
+                index.entry(join_key(&key_value)).or_default().push(idx);
+            }
+            let mut out = Vec::new();
+            for left_row in &left_rows {
+                let key_value = column(left_row, *left_key)?;
+                let matches = if key_value.is_null() {
+                    None
+                } else {
+                    index.get(&join_key(&key_value))
+                };
+                match matches {
+                    Some(matches) => {
+                        for match_idx in matches {
+                            let mut joined = left_row.clone();
+                            joined.extend(right_rows[*match_idx].iter().cloned());
+                            out.push(joined);
+                        }
+                    }
+                    None => {
+                        if *join_type == JoinType::Left {
+                            let mut joined = left_row.clone();
+                            joined.extend(vec![Value::Null; right_width]);
+                            out.push(joined);
+                        }
+                    }
+                }
+            }
+            Ok((out, left_width + right_width))
+        }
+        Plan::Aggregate {
+            input,
+            group_by,
+            aggregates,
+        } => {
+            let (rows, _) = execute_inner(input, tables)?;
+            // (group key values, member rows) in first-seen order.
+            let mut groups: Vec<(Vec<Value>, Vec<Vec<Value>>)> = Vec::new();
+            for row in rows {
+                let key: Vec<Value> = group_by
+                    .iter()
+                    .map(|col| column(&row, *col))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let encoded: Vec<String> = key.iter().map(join_key).collect();
+                match groups
+                    .iter_mut()
+                    .find(|(existing_key, _)| existing_key.iter().map(join_key).collect::<Vec<_>>() == encoded)
+                {
+                    Some((_, members)) => members.push(row),
+                    None => groups.push((key, vec![row])),
+                }
+            }
+            if group_by.is_empty() && groups.is_empty() {
+                groups.push((Vec::new(), Vec::new()));
+            }
+            let mut out = Vec::with_capacity(groups.len());
+            for (key, members) in groups {
+                let mut row = key;
+                for spec in aggregates {
+                    let value = match spec.column {
+                        None => Value::Int(members.len() as i64),
+                        Some(col) => {
+                            let values: Vec<Value> = members
+                                .iter()
+                                .map(|member| column(member, col))
+                                .collect::<Result<Vec<_>, _>>()?;
+                            eval_aggregate(&spec.func, &values).map_err(ExecError::Function)?
+                        }
+                    };
+                    row.push(value);
+                }
+                out.push(row);
+            }
+            Ok((out, group_by.len() + aggregates.len()))
+        }
+        Plan::Sort { input, keys } => {
+            let (mut rows, width) = execute_inner(input, tables)?;
+            for (col, _) in keys {
+                if width > 0 && *col >= width {
+                    return Err(ExecError::ColumnOutOfRange(*col));
+                }
+            }
+            rows.sort_by(|a, b| {
+                for (col, descending) in keys {
+                    let ordering = cmp_values(&a[*col], &b[*col]);
+                    let ordering = if *descending { ordering.reverse() } else { ordering };
+                    if ordering != Ordering::Equal {
+                        return ordering;
+                    }
+                }
+                Ordering::Equal
+            });
+            Ok((rows, width))
+        }
+        Plan::Limit {
+            input,
+            count,
+            offset,
+        } => {
+            let (rows, width) = execute_inner(input, tables)?;
+            Ok((
+                rows.into_iter().skip(*offset).take(*count).collect(),
+                width,
+            ))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn t(text: &str) -> Value {
+        Value::Text(text.to_string())
+    }
+
+    fn col(idx: usize) -> Expr {
+        Expr::Column(idx)
+    }
+
+    fn lit(value: Value) -> Expr {
+        Expr::Literal(value)
+    }
+
+    fn bin(left: Expr, op: BinOp, right: Expr) -> Expr {
+        Expr::Binary(Box::new(left), op, Box::new(right))
+    }
+
+    fn users() -> Table {
+        Table::new(
+            "users",
+            &["id", "name", "age", "city"],
+            vec![
+                vec![Value::Int(1), t("amy"), Value::Int(34), t("lyon")],
+                vec![Value::Int(2), t("bo"), Value::Int(17), t("lyon")],
+                vec![Value::Int(3), t("cy"), Value::Int(52), t("oslo")],
+                vec![Value::Int(4), t("di"), Value::Null, t("oslo")],
+            ],
+        )
+        .unwrap()
+    }
+
+    fn orders() -> Table {
+        Table::new(
+            "orders",
+            &["oid", "user_id", "total"],
+            vec![
+                vec![Value::Int(10), Value::Int(1), Value::Int(50)],
+                vec![Value::Int(11), Value::Int(1), Value::Real(25.0)],
+                vec![Value::Int(12), Value::Int(3), Value::Int(9)],
+            ],
+        )
+        .unwrap()
+    }
 
     #[test]
     fn crate_id_and_version_are_set() {
         assert_eq!(CRATE_NAME, "jawnql-exec");
         assert!(!VERSION.is_empty());
+        assert_eq!(jawnql_types::CRATE_NAME, "jawnql-types");
     }
 
     #[test]
-    fn shares_types_vocabulary() {
-        assert_eq!(jawnql_types::CRATE_NAME, "jawnql-types");
+    fn filter_project_with_function_and_arithmetic() {
+        let plan = Plan::Project {
+            input: Box::new(Plan::Filter {
+                input: Box::new(Plan::Scan("users".to_string())),
+                predicate: bin(col(2), BinOp::Gt, lit(Value::Int(30))),
+            }),
+            exprs: vec![
+                Expr::Func("upper".to_string(), vec![col(1)]),
+                bin(col(2), BinOp::Add, lit(Value::Int(1))),
+                bin(col(1), BinOp::Concat, lit(t("!"))),
+            ],
+        };
+        let rows = execute(&plan, &[users()]).unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                vec![t("AMY"), Value::Int(35), t("amy!")],
+                vec![t("CY"), Value::Int(53), t("cy!")],
+            ]
+        );
+    }
+
+    #[test]
+    fn null_logic_div_zero_and_case() {
+        let plan = Plan::Project {
+            input: Box::new(Plan::Scan("users".to_string())),
+            exprs: vec![
+                bin(col(2), BinOp::Div, lit(Value::Int(0))),
+                Expr::IsNull(Box::new(col(2))),
+                Expr::Case {
+                    when: Box::new(bin(col(2), BinOp::Gt, lit(Value::Int(40)))),
+                    then: Box::new(lit(t("senior"))),
+                    otherwise: Box::new(lit(t("junior"))),
+                },
+                bin(lit(Value::Int(0)), BinOp::And, col(2)),
+                bin(lit(Value::Int(1)), BinOp::Or, col(2)),
+            ],
+        };
+        let rows = execute(&plan, &[users()]).unwrap();
+        assert_eq!(rows[0][0], Value::Null, "x/0 is NULL");
+        assert_eq!(rows[3][1], Value::Int(1));
+        assert_eq!(rows[0][1], Value::Int(0));
+        assert_eq!(rows[2][2], t("senior"));
+        assert_eq!(rows[3][2], t("junior"), "NULL condition takes ELSE");
+        assert_eq!(rows[3][3], Value::Int(0), "FALSE AND NULL is FALSE");
+        assert_eq!(rows[3][4], Value::Int(1), "TRUE OR NULL is TRUE");
+    }
+
+    #[test]
+    fn inner_and_left_hash_joins() {
+        let make = |join_type: JoinType| Plan::Join {
+            left: Box::new(Plan::Scan("users".to_string())),
+            right: Box::new(Plan::Scan("orders".to_string())),
+            left_key: 0,
+            right_key: 1,
+            join_type,
+        };
+        let inner = execute(&make(JoinType::Inner), &[users(), orders()]).unwrap();
+        assert_eq!(inner.len(), 3);
+        assert_eq!(inner[0][6], Value::Int(50));
+
+        let left = execute(&make(JoinType::Left), &[users(), orders()]).unwrap();
+        assert_eq!(left.len(), 5);
+        let bo = left.iter().find(|r| r[1] == t("bo")).unwrap();
+        assert_eq!(bo[4], Value::Null, "unmatched left row pads NULLs");
+        assert_eq!(bo.len(), 7);
+    }
+
+    #[test]
+    fn group_by_aggregates_count_sum_avg() {
+        let plan = Plan::Aggregate {
+            input: Box::new(Plan::Scan("users".to_string())),
+            group_by: vec![3],
+            aggregates: vec![
+                AggSpec { func: "count".to_string(), column: None },
+                AggSpec { func: "count".to_string(), column: Some(2) },
+                AggSpec { func: "sum".to_string(), column: Some(2) },
+                AggSpec { func: "avg".to_string(), column: Some(2) },
+            ],
+        };
+        let rows = execute(&plan, &[users()]).unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                vec![t("lyon"), Value::Int(2), Value::Int(2), Value::Int(51), Value::Real(25.5)],
+                vec![t("oslo"), Value::Int(2), Value::Int(1), Value::Int(52), Value::Real(52.0)],
+            ]
+        );
+
+        let whole = Plan::Aggregate {
+            input: Box::new(Plan::Scan("users".to_string())),
+            group_by: vec![],
+            aggregates: vec![AggSpec { func: "count".to_string(), column: None }],
+        };
+        assert_eq!(
+            execute(&whole, &[users()]).unwrap(),
+            vec![vec![Value::Int(4)]]
+        );
+    }
+
+    #[test]
+    fn sort_desc_limit_offset_and_like() {
+        let plan = Plan::Limit {
+            input: Box::new(Plan::Sort {
+                input: Box::new(Plan::Scan("users".to_string())),
+                keys: vec![(2, true)],
+            }),
+            count: 2,
+            offset: 1,
+        };
+        let rows = execute(&plan, &[users()]).unwrap();
+        // Ages desc: 52(cy), 34(amy), 17(bo), NULL(di) — offset 1 take 2.
+        assert_eq!(rows[0][1], t("amy"));
+        assert_eq!(rows[1][1], t("bo"));
+
+        let like_plan = Plan::Filter {
+            input: Box::new(Plan::Scan("users".to_string())),
+            predicate: bin(col(1), BinOp::Like, lit(t("a%"))),
+        };
+        let rows = execute(&like_plan, &[users()]).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0][1], t("amy"));
+    }
+
+    #[test]
+    fn cast_and_unknown_errors() {
+        let plan = Plan::Project {
+            input: Box::new(Plan::Scan("users".to_string())),
+            exprs: vec![Expr::Cast(Box::new(col(2)), "TEXT".to_string())],
+        };
+        let rows = execute(&plan, &[users()]).unwrap();
+        assert_eq!(rows[0][0], t("34"));
+        assert_eq!(rows[3][0], Value::Null);
+
+        let missing = Plan::Scan("nope".to_string());
+        assert_eq!(
+            execute(&missing, &[users()]).unwrap_err().code(),
+            "EXEC_UNKNOWN_TABLE"
+        );
+        let bad_col = Plan::Project {
+            input: Box::new(Plan::Scan("users".to_string())),
+            exprs: vec![col(9)],
+        };
+        assert_eq!(
+            execute(&bad_col, &[users()]).unwrap_err().code(),
+            "EXEC_COLUMN_OUT_OF_RANGE"
+        );
+        assert!(Table::new("bad", &["a", "b"], vec![vec![Value::Int(1)]]).is_err());
     }
 }

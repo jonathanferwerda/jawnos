@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7852 - jawnql slice 4 (part 1, job 704): jawnql-functions SQLite scalar/aggregate/date/JSON1 library and jawnql-exec relational executor
 - v0.1.7851 - Team create: return three shuffled alternative names in CLI/MCP response and reshuffle suggestions per call
 - v0.1.7850 - jawnql sites inventory: structural test and refreshed snapshot
 - v0.1.7849 - jawnql slice 1 (part 2): jawnql-storage core

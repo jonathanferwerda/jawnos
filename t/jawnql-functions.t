@@ -1,0 +1,59 @@
+# tests-for: engine/crates/jawnql-functions engine/crates/jawnql-functions/src/lib.rs
+# covers:    jawnql slice 4 (job 704, docs/jawnql.md) part 1 (functions):
+#            SQLite storage-class values and ordering, scalar functions
+#            (coalesce/substr/like/glob/round/...), CAST prefix rules,
+#            aggregates with SQLite empty-set rules, unix-ms date/strftime
+#            conversion, and the JSON1 subset, plus the crate's unit tests.
+
+use strict;
+use warnings;
+
+use Cwd qw(abs_path);
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+
+my $root = abs_path("$FindBin::Bin/..");
+my $manifest = "$root/engine/Cargo.toml";
+my $crate = "$root/engine/crates/jawnql-functions";
+
+sub slurp {
+	my ($path) = @_;
+	open my $fh, '<', $path or die "read $path: $!\n";
+	local $/;
+	my $text = <$fh>;
+	close $fh;
+	return defined $text ? $text : '';
+}
+
+my $lib = slurp("$crate/src/lib.rs");
+my $cargo_toml = slurp("$crate/Cargo.toml");
+like($cargo_toml, qr/^name = "jawnql-functions"$/m, 'the crate manifest names jawnql-functions');
+like($lib, qr/pub enum Value \{/, 'storage-class value enum is public');
+like($lib, qr/pub fn cmp_values\(/, 'SQLite ordering is public');
+like($lib, qr/pub fn cast_value\(/, 'CAST implementation is public');
+like($lib, qr/pub fn eval_scalar\(/, 'scalar evaluator is public');
+like($lib, qr/pub fn eval_aggregate\(/, 'aggregate evaluator is public');
+like($lib, qr/FUNC_UNKNOWN_FUNCTION/, 'unknown-function stable code is carried');
+like($lib, qr/FUNC_INVALID_JSON/, 'invalid-JSON stable code is carried');
+like($lib, qr/pub fn like_match\(/, 'LIKE matcher is public');
+like($lib, qr/pub fn glob_match\(/, 'GLOB matcher is public');
+like($lib, qr/pub fn datetime_from_unix_ms\(/, 'unix-ms date conversion is public');
+like($lib, qr/pub fn strftime_format\(/, 'strftime formatting is public');
+like($lib, qr/json_extract/, 'JSON1 extract is present');
+like($lib, qr/pub fn aggregate_group_concat\(/, 'group_concat aggregate is public');
+
+my $cargo = $ENV{'CARGO'} || '';
+if (!length $cargo) {
+	my $on_path = grep { -x "$_/cargo" } split /:/, ($ENV{'PATH'} || '');
+	$cargo = $on_path ? 'cargo'
+		: (-x "$ENV{'HOME'}/.cargo/bin/cargo" ? "$ENV{'HOME'}/.cargo/bin/cargo" : '');
+}
+SKIP: {
+	skip 'no cargo toolchain on this machine', 2 unless length $cargo;
+	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawnql-functions 2>&1`;
+	is($? >> 8, 0, 'cargo test --offline -p jawnql-functions passes') or diag($out);
+	like($out, qr/test result: ok\. \d+ passed/, 'the functions crate unit tests passed');
+}
+
+done_testing();
