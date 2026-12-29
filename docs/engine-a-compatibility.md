@@ -4041,6 +4041,16 @@ open on job 00000418.
   WebP sidecar when the client advertises `image/webp` (both the table and
   laptop have the `~/.president/asset_webp` cache), and the existing VP8L
   decoder paints it.
+- **Clipped icon plates keep their alpha:** ImageMagick's internal SVG renderer
+  ignores `clipPath` (and `mask`), so the psychedelic sets' rotated rings reached
+  the rounded plate's corners and their WebP sidecars went opaque
+  (`alpha_is_used=0`). `scripts/optimize_images.pl` now rasterizes an SVG whose
+  bytes contain `clip-path` with `rsvg-convert` or `gdk-pixbuf-thumbnailer` when
+  installed (ImageMagick then encodes the WebP from that PNG), falls back to
+  ImageMagick otherwise, and keys a clipped SVG's cache signature to the chosen
+  tool (`svg-raster-2-<tool>`) so installing one retires old sidecars. Regression:
+  `t/519-optimize-images.t` clipPath case; the box (gdk-pixbuf-thumbnailer) and
+  laptop (rsvg-convert) mirrors were refreshed clean. (job 00000732)
 - Tests: `image_decode::tests::load_image_source_advertises_webp_and_decodes_the_sidecar`,
   `image_decode::tests::image_cache_preloads_distinct_img_sources_once`,
   `layout::tests::img_src_and_background_paint_from_the_image_cache`,

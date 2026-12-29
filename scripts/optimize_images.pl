@@ -125,6 +125,16 @@ unless ($tool) {
 	exit 0;
 }
 
+# ImageMagick's internal SVG renderer ignores clip-path (and mask), so a clipped
+# plate rasterizes with opaque corners. Prefer an external SVG rasterizer that
+# honours clipping when one is installed: rasterize to a PNG and let ImageMagick
+# encode the WebP from that. Fall back to ImageMagick when neither is present.
+my $rsvg_tool = which('rsvg-convert');
+my $gdk_tool  = which('gdk-pixbuf-thumbnailer');
+my $svg_raster_tool = $rsvg_tool ? 'rsvg-convert'
+	: $gdk_tool ? 'gdk-pixbuf-thumbnailer'
+	: 'imagemagick';
+
 # Collect PNGs and the icon-set SVGs first, sorted and de-duplicated, so a
 # repeated path cannot make a file be counted (or compressed) twice. The SVGs
 # only feed the WebP cache: they are never rewritten as PNGs.
@@ -288,13 +298,17 @@ for my $file (@files) {
 			make_path(dirname($target));
 			my @cache_flags = ('-define', 'webp:lossless=true');
 			# An icon-set SVG is rendered at its display/2x size; the 512-square
-			# intrinsic is four times more pixels than the desk ever draws. The
-			# transparent background keeps the plate's rounded corners, and
-			# ImageMagick reads it when the source is decoded, so -background none
-			# must come before the input or the corners rasterize opaque white.
-			push @cache_flags, ('-resize', '128x128') if $is_svg;
-			my @cache_pre = $is_svg ? ('-background', 'none') : ();
-			my $w = encode($file, '.webp', $temp_dir, \@cache_pre, @cache_flags);
+			# intrinsic is four times more pixels than the desk ever draws. A clipped
+			# SVG needs a clipPath-aware rasterizer (ImageMagick's internal renderer
+			# ignores clip-path and leaves the plate corners opaque); with no such
+			# tool, fall back to ImageMagick with -background none before the input
+			# so the plate's rounded corners stay transparent.
+			my $raster_png = $is_svg ? rasterize_svg($file, 128, $temp_dir) : undef;
+			push @cache_flags, ('-resize', '128x128') if $is_svg && !defined $raster_png;
+			my @cache_pre = (!$is_svg || defined $raster_png) ? () : ('-background', 'none');
+			my $w = encode(defined $raster_png ? $raster_png : $file, '.webp',
+				$temp_dir, \@cache_pre, @cache_flags);
+			unlink $raster_png if defined $raster_png;
 			if ($w->{'error'}) {
 				warn "webp-cache skip $file: $w->{'error'}\n";
 			}
@@ -462,8 +476,63 @@ sub source_fingerprint {
 	# The SVG raster recipe is part of the freshness key: a recipe change (such
 	# as fixing the transparent background) must retire sidecars built by the
 	# old one even though the vector's bytes did not move.
-	$fingerprint .= ':svg-raster-1' if $path =~ /\.svg\z/i;
+	if ($path =~ /\.svg\z/i) {
+		# An SVG that clips needs a clipPath-aware rasterizer; name the tool in the
+		# key so installing one later retires sidecars the ImageMagick fallback
+		# built, while SVGs without clipping keep the old marker and stay cached.
+		my $clips = $bytes =~ /clip-path/ ? 1 : 0;
+		if ($clips && $svg_raster_tool ne 'imagemagick') {
+			$fingerprint .= ':svg-raster-2-' . $svg_raster_tool;
+		} else {
+			$fingerprint .= ':svg-raster-1';
+		}
+	}
 	return $fingerprint;
+}
+
+# Rasterize an SVG to a PNG for the WebP cache with a clipPath-aware tool, or
+# return undef so the caller falls back to the ImageMagick encode.
+sub rasterize_svg {
+	my ($file, $size, $temp_dir) = @_;
+	return undef if $svg_raster_tool eq 'imagemagick';
+	my ($fh, $tmp) = eval {
+		tempfile('.optimize-images-svg-XXXXXX', DIR => $temp_dir, SUFFIX => '.png', UNLINK => 1);
+	};
+	return undef unless $fh && $tmp;
+	close $fh;
+	my ($ok, $why);
+	if ($svg_raster_tool eq 'rsvg-convert') {
+		my ($w, $h) = svg_target_dims($file, $size);
+		($ok, $why) = run_cmd($timeout, $rsvg_tool, '-w', $w, '-h', $h, '-o', $tmp, $file);
+	} else {
+		($ok, $why) = run_cmd($timeout, $gdk_tool, '-s', $size, $file, $tmp);
+	}
+	unless ($ok && -s $tmp && png_magic($tmp)) {
+		unlink $tmp;
+		return undef;
+	}
+	return $tmp;
+}
+
+# The SVG's own aspect ratio fit inside a $size-square box, for rsvg-convert's
+# -w/-h. Falls back to a square when the root has no usable dimensions.
+sub svg_target_dims {
+	my ($file, $size) = @_;
+	open(my $fh, '<:raw', $file) or return ($size, $size);
+	my $head = '';
+	read($fh, $head, 4096);
+	close $fh;
+	my ($aw, $ah);
+	if ($head =~ /<svg\b[^>]*\bwidth=["']([\d.]+)(?:px)?["'][^>]*\bheight=["']([\d.]+)(?:px)?["']/i) {
+		($aw, $ah) = ($1, $2);
+	} elsif ($head =~ /<svg\b[^>]*\bviewBox=["']\s*[-\d.]+\s+[-\d.]+\s+([\d.]+)\s+([\d.]+)/i) {
+		($aw, $ah) = ($1, $2);
+	}
+	return ($size, $size) unless $aw && $ah && $aw > 0 && $ah > 0;
+	my $scale = $size / ($aw > $ah ? $aw : $ah);
+	my $w = int($aw * $scale + 0.5) || 1;
+	my $h = int($ah * $scale + 0.5) || 1;
+	return ($w, $h);
 }
 
 # Move the candidate into place, keeping the mode of the file it replaces (for

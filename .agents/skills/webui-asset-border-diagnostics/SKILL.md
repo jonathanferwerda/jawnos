@@ -80,8 +80,12 @@ ring inset from the element edge, inspect the image, not CSS:
   rasterize on white and the plate's inset rounded corners become a white frame. The
   fix passes pre-input flags through `encode()` and includes a raster-recipe marker in
   the SVG cache fingerprint so old sidecars rebuild on the next `--webp-cache-only`
-  pass. `lib/JawnOS.pm` (`negotiate_public_webp`) serves the mirror when the request's
-  `Accept` includes `image/webp`.
+  pass. A clipped plate (`clip-path`) additionally needs a clipPath-aware rasterizer:
+  ImageMagick's internal SVG renderer ignores `clip-path`, so `scripts/optimize_images.pl`
+  uses `rsvg-convert` or `gdk-pixbuf-thumbnailer` for clipped SVGs and keys the
+  signature to the chosen tool (`svg-raster-2-<tool>`). `lib/JawnOS.pm`
+  (`negotiate_public_webp`) serves the mirror when the request's `Accept` includes
+  `image/webp`.
 - The icon-set SVGs themselves carry `stroke="rgba(255,255,255,0.22)" stroke-width="3"`
   on the plate rect — a faint rim, not an opaque white border. Do not confuse it with
   the white-corner mirror.

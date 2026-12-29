@@ -229,6 +229,31 @@ my $before_size = length $before;
 		like($rebuilt_corner, qr/#00000000|\bnone\b/i,
 			'the old-recipe rebuild keeps the transparent corner (alpha preserved)');
 	}
+
+	# A clipPath plate: ImageMagick's internal SVG renderer ignores clip-path, so
+	# a rotated band reaches the corner and the sidecar loses its alpha. The script
+	# must rasterize a clipped SVG with a clipPath-aware tool.
+	SKIP: {
+		my $have_clip = system('sh', '-c',
+			'command -v rsvg-convert >/dev/null 2>&1 || command -v gdk-pixbuf-thumbnailer >/dev/null 2>&1') == 0;
+		skip 'no clipPath-aware SVG rasterizer (rsvg-convert or gdk-pixbuf-thumbnailer)', 4
+			unless $have_clip;
+		make_path("$proj/public/icons/sets/psychedelic_dark");
+		my $clip_src = read_file("$root/public/icons/sets/psychedelic_dark/ticket.svg");
+		write_file("$proj/public/icons/sets/psychedelic_dark/ticket.svg", $clip_src);
+		my $clip_sidecar = "$cache/public/icons/sets/psychedelic_dark/ticket.svg.webp";
+		($rc, $out, $err) = run_script(
+			'--root', $proj, '--paths', 'public/icons', '--min-bytes', '0',
+			'--webp-cache', $cache, '--webp-cache-only',
+		);
+		is($rc, 0, 'the clipped SVG cache run exits 0') or diag($err);
+		ok(-s $clip_sidecar, 'the clipped SVG gets a WebP sidecar');
+		my $clip_corner = `$generator \Q$clip_sidecar\E -crop 1x1+1+1 +repage txt:- 2>/dev/null`;
+		like($clip_corner, qr/#00000000|\bnone\b/i,
+			'the clipPath plate keeps a transparent corner');
+		like(read_file("$clip_sidecar.sig"), qr/svg-raster-2/,
+			'the clipped SVG signature records the clip-aware raster recipe');
+	}
 }
 
 done_testing();
