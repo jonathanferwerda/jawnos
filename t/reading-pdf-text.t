@@ -60,4 +60,100 @@ print $tfh "just a text file with no pdf streams";
 close $tfh;
 is_deeply(JawnOS::PDF::Text::extract_pages($txt), [], 'non-PDF yields no pages');
 
+# --- CID/Type0 publisher book: ToUnicode CMap decodes 2-byte hex codes ---------
+# Subset fonts use small CIDs (not ASCII) with Identity-H and a ToUnicode CMap;
+# the page shows 2-byte hex strings. Content and CMap are both FlateDecode with
+# LF-only stream framing, like real Unix producers (the EOL skip + inflate path).
+require Compress::Zlib;
+my $cmap_src = <<'CMAP';
+/CIDInit /ProcSet findresource begin
+12 dict begin
+begincmap
+/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def
+/CMapName /Adobe-Identity-UCS def
+/CMapType 2 def
+1 begincodespacerange
+<0000> <FFFF>
+endcodespacerange
+5 beginbfchar
+<0001> <0048>
+<0002> <0065>
+<0003> <006C>
+<0004> <006F>
+<0005> <0020>
+endbfchar
+1 beginbfrange
+<0006> <000B> [<0052> <0061> <0064> <0069> <006E> <0067>]
+endbfrange
+endcmap
+CMapName currentdict /CMap defineresource pop
+end
+end
+CMAP
+
+my $cid_content = "BT /F1 18 Tf 72 700 Td"
+	. " <00010002000300030004000500060002000700080009000A000B> Tj ET\n";
+
+my $cmap_z = Compress::Zlib::compress($cmap_src);
+my $content_z = Compress::Zlib::compress($cid_content);
+
+my @cid_obj;
+$cid_obj[1] = '<< /Type /Catalog /Pages 2 0 R >>';
+$cid_obj[2] = '<< /Type /Pages /Kids [3 0 R] /Count 1 >>';
+$cid_obj[3] = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]'
+	. ' /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>';
+$cid_obj[4] = '<< /Type /Font /Subtype /Type0 /BaseFont /ABCDEF+BookFont'
+	. ' /Encoding /Identity-H /DescendantFonts [6 0 R] /ToUnicode 7 0 R >>';
+$cid_obj[5] = { dict => '<< /Length ' . length($content_z) . ' /Filter /FlateDecode >>', stream => $content_z };
+$cid_obj[6] = '<< /Type /Font /Subtype /CIDFontType2 /BaseFont /ABCDEF+BookFont'
+	. ' /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 1000 >>';
+$cid_obj[7] = { dict => '<< /Length ' . length($cmap_z) . ' /Filter /FlateDecode >>', stream => $cmap_z };
+
+my $cid_pdf = "%PDF-1.5\n%\xE2\xE3\xCF\xD3\n";
+for my $i (1 .. 7) {
+	$cid_pdf .= "$i 0 obj\n";
+	if (ref $cid_obj[$i] eq 'HASH') {
+		$cid_pdf .= $cid_obj[$i]{dict} . "\nstream\n" . $cid_obj[$i]{stream} . "\nendstream\n";
+	}
+	else {
+		$cid_pdf .= $cid_obj[$i] . "\n";
+	}
+	$cid_pdf .= "endobj\n";
+}
+
+my ($cfh, $cpath) = tempfile('jawn_cid_pdf_XXXXXX', SUFFIX => '.pdf', TMPDIR => 1, UNLINK => 1);
+binmode $cfh;
+print $cfh $cid_pdf;
+close $cfh;
+ok(-s $cpath, 'cid: fixture pdf written');
+
+my $cpages = JawnOS::PDF::Text::extract_pages($cpath);
+is(ref($cpages), 'ARRAY', 'cid: extract_pages returns arrayref');
+my $ctext = join(' ', map { $_->{'text'} // '' } @$cpages);
+$ctext =~ s/\s+/ /g;
+like($ctext, qr/Hello Reading/, 'cid: 2-byte CID hex decodes through ToUnicode bfchar + array bfrange');
+unlike($ctext, qr/[\x00-\x08\x0E-\x1F]/, 'cid: no raw C0 control garbage from undecoded CIDs');
+
+my $cres = subs::reading_extract_book($cpath);
+is($cres->{'format'}, 'pdf', 'cid: reading dispatch format pdf');
+ok($cres->{'ok'}, 'cid: reading extract ok');
+like($cres->{'chapters'}[0]{'html'}, qr/Hello Reading/, 'cid: chapter html carries decoded text');
+
+# Parser unit coverage for the simple contiguous bfrange form and codespace width.
+my $simple_cmap = <<'CMAP';
+begincmap
+1 begincodespacerange
+<0000> <FFFF>
+endcodespacerange
+1 beginbfrange
+<0020> <0023> <0041>
+endbfrange
+endcmap
+CMAP
+my $parsed = JawnOS::PDF::Text::_parse_cmap($simple_cmap);
+is($parsed->{'width'}, 2, 'cmap: codespacerange width 2');
+is($parsed->{'map'}{0x20}, 'A', 'cmap: simple bfrange lo maps to dststart');
+is($parsed->{'map'}{0x21}, 'B', 'cmap: simple bfrange increments');
+is($parsed->{'map'}{0x23}, 'D', 'cmap: simple bfrange reaches hi');
+
 done_testing();
