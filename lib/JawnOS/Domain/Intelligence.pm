@@ -684,7 +684,7 @@ my $_claim_view = sub {
 		$phase = 'working' unless length $phase && $phase =~ /^(?:working|landing|blocked|review)$/;
 		my $lease = $has_lease
 			? ((defined $c->{'lease_ttl'} && $c->{'lease_ttl'} =~ /^\d+$/ && $c->{'lease_ttl'} > 0)
-				? int($c->{'lease_ttl'}) : ($phase eq 'working' ? 1800 : 3600))
+				? int($c->{'lease_ttl'}) : 3600)
 			: undef;
 		my $pulse = (defined $c->{'pulse'} && $c->{'pulse'} =~ /^\d+$/) ? int($c->{'pulse'}) : $updated;
 		my $pulse_age = $now - $pulse;

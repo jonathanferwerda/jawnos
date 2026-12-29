@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # AgentTeamsPrune.pm - TTL/prune for team rosters, team mailbox messages and
@@ -48,7 +49,7 @@ sub _prune_claim_live {
 		my $phase = (defined $c->{'phase'} && $c->{'phase'} =~ /^(?:working|landing|blocked|review)$/)
 			? $c->{'phase'} : 'working';
 		my $lease = (defined $c->{'lease_ttl'} && $c->{'lease_ttl'} =~ /^\d+$/ && $c->{'lease_ttl'} > 0)
-			? int($c->{'lease_ttl'}) : ($phase eq 'working' ? 1800 : 3600);
+			? int($c->{'lease_ttl'}) : 3600;
 		my $pulse = $c->{'pulse'};
 		my $at = (defined $pulse && $pulse =~ /^\d+$/) ? int($pulse) : $updated;
 		return 0 if $at > 0 && ($now - $at) >= $lease;

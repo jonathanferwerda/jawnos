@@ -239,7 +239,7 @@ worktree and paths the way `jawnos_write` names them:
 - **A claim goes stale** once its `updated` time is older than the TTL (`--ttl`, `JAWNOS_CLAIM_TTL`,
   default 12h), its worktree no longer exists (a landed worktree removed by the lander makes it
   stale at once), or its **pulse** stops for longer than its lease (`lib/JawnOS/Domain/ClaimPulse.pm`).
-  A claim is a lease: `claim` sets `phase: working` (1800 s lease) and a `pulse`; every MCP tool call
+  A claim is a lease: `claim` sets `phase: working` (3600 s lease) and a `pulse`; every MCP tool call
   carrying the thread's privacy scope and every Coding-agent turn (and long tool wait) refreshes that
   pulse, so a crashed or disconnected agent goes stale at the lease instead of holding paths for 12h.
   A MCP call also names the checkout it touches (`worktree`/`cwd`/`path`), so it refreshes a claim
@@ -248,11 +248,14 @@ worktree and paths the way `jawnos_write` names them:
   upgrading it.
   `perl scripts/agent_claim.pl pulse [--phase working|landing|blocked|review] [--lease SECONDS]`
   refreshes a claim by worktree, id or agent (a same-phase pulse does not bump `updated`, so the board
-  signature and relay stay quiet); `landing` (3600 s) is the slow lease a queued landing uses —
+  signature and relay stay quiet); every phase uses the same 3600 s lease (`landing` included) —
   `land_enqueue.pl` moves the worktree's claim to it, the coordinator pulses queued/running tickets, and
-  `land_status.pl --wait` pulses while it watches. Stale claims never block a claim or a `check`, are
-  listed apart (`stale_reason` says no pulse for N over lease M, `pulse_stale: 1`), and `prune`
-  removes them (a 20 s throttle is `JAWNOS_CLAIM_PULSE_SECONDS`). A claim written before the lease
+  `land_status.pl --wait` pulses while it watches. A claim nobody touches for over an hour goes stale;
+  stale claims never block a claim or a `check`, are listed apart (`stale_reason` says no pulse for N
+  over lease M, `pulse_stale: 1`), and `prune` removes them (a 20 s throttle is
+  `JAWNOS_CLAIM_PULSE_SECONDS`). When a stale claim is pruned or swept, or the job board sees a stale or
+  missing linked claim, its unfinished linked job (claimed, planning, building or testing) goes back
+  to open unless it has landed (status done), clearing the holder fields. A claim written before the lease
   existed (no `pulse`, no `lease_ttl`) keeps the TTL-only rule and shows no phase or lease on the
   board (not a working lease or 0 left). The live claim-board relay frame also
   carries `claim_leases` (id, agent, task, phase, pulse_age, lease_ttl, lease_remaining) so a team or
@@ -271,11 +274,11 @@ worktree and paths the way `jawnos_write` names them:
   agent's claim needs `--force`, and the refusal names the holder and suggests `--agent <owner>`. The
   MCP `release` action
   passes the thread's scoped agent, and a `jawnos_run` child carries that scoped `JAWNOS_AGENT`, so
-  the cleanup command knows its owner. To take over stale or foreign work without losing continuity, `perl scripts/agent_claim.pl adopt --id N|--task S|--worktree P [--force] [--note reason] [--job J]` (MCP: `jawnos_claim` action `adopt`) transfers a claim atomically instead of release plus re-claim: it keeps the claim id, paths, goal, `job_id`, worktree and branch, reassigns the agent and resets pulse/lease/phase, records an adoption history entry (from, to, at, reason, force and stale/lease/worktree-missing evidence), notifies the previous holder, and best-effort relinks the linked job slice (`agent_jobs.pl take --force --claim`). The same owner/`--force` guard as release applies: a foreign or live claim requires `--force` (the override is recorded), and adopting an already-owned claim is a no-op refresh. This is the supported path for the abandoned `claimed` job and expired-lease family whose worktrees and pulses are gone but whose board entries still block the slice guard.
+  the cleanup command knows its owner. To take over stale or foreign work without losing continuity, `perl scripts/agent_claim.pl adopt --id N|--task S|--worktree P [--force] [--note reason] [--job J]` (MCP: `jawnos_claim` action `adopt`) transfers a claim atomically instead of release plus re-claim: it keeps the claim id, paths, goal, `job_id`, worktree and branch, reassigns the agent and resets pulse/lease/phase, records an adoption history entry (from, to, at, reason, force and stale/lease/worktree-missing evidence), notifies the previous holder, and best-effort relinks the linked job slice (`agent_jobs.pl take --force --claim`). The same owner/`--force` guard as release applies: a foreign or live claim requires `--force` (the override is recorded), and adopting an already-owned claim is a no-op refresh. This is the supported path for the abandoned `claimed` job and expired-lease family whose worktrees and pulses are gone but whose board entries still block the slice guard. A stale claim's unfinished linked job also returns to open automatically when the claim is pruned, swept, or seen by the job board as stale or missing.
 
 The board is advisory state for agents, not a gate: the pre-commit hook, the landing queue and the
 `VERSION` lock still enforce the rules they own. A thread that crashes leaves a claim that goes
-stale on the TTL; nothing depends on a clean release.
+stale on its lease; nothing depends on a clean release.
 
 ### Persistent jobs: the agent whiteboard
 

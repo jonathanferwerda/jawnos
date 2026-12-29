@@ -223,7 +223,9 @@ paths ignored, a stale claim with a gone worktree or expired pulse lease does no
 co-edit claim does not cover when the taker's own claim is `--shared`, and a job whose recorded
 holder claim is gone or stale no longer covers) so the agent
 learns before working instead of after; `--force` names the displaced holders and messages each
-displaced claim. Coverage: `t/2202-slice-claim-guard.t`.
+displaced claim. A stale claim's unfinished linked job returns to open unless it has landed
+(status done), both when the job board reconciles and when `agent_claim.pl prune` removes the stale
+claim. Coverage: `t/2202-slice-claim-guard.t`.
 
 ## Overlap report
 

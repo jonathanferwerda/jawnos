@@ -33,7 +33,7 @@
 #
 # A claim is live within the hard TTL (JAWNOS_CLAIM_TTL, default 12h), while
 # its worktree still exists, and - once it has a pulse - while its pulse is
-# inside its lease (phase working 1800s, landing/blocked/review 3600s; see
+# inside its one-hour lease (3600s in every phase; see
 # Domain/ClaimPulse.pm). Every tool call an agent makes refreshes `pulse`;
 # a crashed agent stops pulsing and the claim goes stale at the lease, not the
 # 12h TTL. `claim` sets phase working and pulses; `pulse --phase landing` is
@@ -100,7 +100,7 @@ sub pulse_phase_ok {
 sub pulse_lease_default {
 	my ($p) = @_;
 	$p = defined $p && pulse_phase_ok($p) ? $p : 'working';
-	return ($p eq 'working') ? 1800 : 3600;
+	return 3600;
 }
 
 # An agent id may carry its thread scope after a slash (mcp:zed/<scope>,
@@ -374,8 +374,8 @@ agent_claim.pl - the shared claim board for agents working this repo at once
 
 Claims are stored in <git-common-dir>/agent-claims/, shared by every worktree.
 A claim is live within --ttl seconds (default 12h, or JAWNOS_CLAIM_TTL), while
-its worktree exists, and while its pulse is inside its lease (phase working
-1800s; landing, blocked and review 3600s; Domain/ClaimPulse.pm). Tools pulse
+its worktree exists, and while its pulse is inside its one-hour lease (3600s
+in every phase; Domain/ClaimPulse.pm). Tools pulse
 the claim they are working for; a crashed agent stops pulsing and goes stale
 at the lease. `claim` sets phase working and pulses; `pulse --phase landing`
 marks a queued landing's slower lease. claim refreshes the claim of the worktree it runs in.
@@ -1674,7 +1674,7 @@ sub cmd_adopt {
 		$c->{'updated'} = $now;
 		$c->{'phase_since'} = $now;
 		$c->{'phase'} = 'working';
-		$c->{'lease_ttl'} = 1800 unless defined $c->{'lease_ttl'} && length $c->{'lease_ttl'};
+		$c->{'lease_ttl'} = 3600 unless defined $c->{'lease_ttl'} && length $c->{'lease_ttl'};
 		$c->{'pulse_count'} = ($c->{'pulse_count'} // 0) + 1;
 		$c->{'last_pulse_tool'} = 'adopt';
 		write_claim($dir, $c);
@@ -2088,6 +2088,52 @@ sub cmd_pulse {
 	}
 }
 
+# Put the unfinished job slice a stale claim held back to open so the next
+# agent can take it. A done job is landed and left alone. Caller holds the
+# board lock.
+sub reopen_claim_job {
+	my ($common, $c, $now) = @_;
+	return () unless defined $common && length $common && ref $c eq 'HASH';
+	my $cid = pad_id($c->{'id'} // '');
+	my $jid = pad_id($c->{'job_id'} // '');
+	return () unless length $cid || length $jid;
+	my $jdir = "$common/$DIR_NAME/jobs";
+	opendir(my $dh, $jdir) or return ();
+	my @names = sort grep { /^\d+\.json$/ } readdir($dh);
+	closedir $dh;
+	my @reopened;
+	for my $name (@names) {
+		my $path = "$jdir/$name";
+		open(my $fh, '<', $path) or next;
+		local $/;
+		my $text = <$fh>;
+		close $fh;
+		my $job = eval { $JSON_ONE->decode($text // '') };
+		next unless ref $job eq 'HASH';
+		my $st = lc($job->{'status'} // 'open');
+		next unless $st =~ /^(?:claimed|planning|building|testing)$/;
+		my $jcid = pad_id($job->{'claim_id'} // '');
+		my $job_id = pad_id($job->{'id'} // ($name =~ /^(\d+)/ ? $1 : ''));
+		my $links = (length $jcid && length $cid && $jcid eq $cid)
+			|| (length $jid && length $job_id && $jid eq $job_id
+				&& (!length $jcid || $jcid eq $cid));
+		next unless $links;
+		$job->{'status'} = 'open';
+		delete @{$job}{qw(claimed_by claimed_at claim_id worktree branch completed_by completed_at completed_claim_id auto_closed_by_job)};
+		$job->{'updated_at'} = $now;
+		$job->{'reopened_at'} = $now;
+		$job->{'reopened_from_claim'} = $cid if length $cid;
+		$job->{'id'} = $job_id if length $job_id;
+		my $tmp = "$path.$$.tmp";
+		open(my $wfh, '>', $tmp) or next;
+		print $wfh $JSON->encode($job);
+		close($wfh) or do { unlink $tmp; next };
+		unless (rename($tmp, $path)) { unlink $tmp; next }
+		push @reopened, { id => $job_id, title => ($job->{'title'} // '') };
+	}
+	return @reopened;
+}
+
 sub cmd_prune {
 	my ($root, $common) = @_;
 	my $dir = claims_dir($common);
@@ -2099,12 +2145,15 @@ sub cmd_prune {
 			next unless $r;
 			unlink "$dir/$c->{'id'}.json";
 			$c->{'stale_reason'} = $r;
+			my @reopened = reopen_claim_job($common, $c, time);
+			$c->{'reopened_jobs'} = [ map { $_->{'id'} } @reopened ] if @reopened;
 			push @removed, $c;
 		}
 	});
 	if ($opt{'json'}) {
 		print $JSON_ONE->encode({
-			pruned => [ map { { id => $_->{'id'}, reason => $_->{'stale_reason'} } } @removed ],
+			pruned => [ map { { id => $_->{'id'}, reason => $_->{'stale_reason'},
+				(@{ $_->{'reopened_jobs'} || [] } ? (reopened_jobs => $_->{'reopened_jobs'}) : ()) } } @removed ],
 		}), "\n";
 		return;
 	}

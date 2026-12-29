@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7731 - claim board: one-hour stale lease reopens unfinished linked job
 - v0.1.7730 - MCP: add jawnos_loiter to wait for messages, landings, files and times
 - v0.1.7729 - jawn-web: default permessage-deflate offer and tested wss refusal
 - v0.1.7728 - jawn-web: promote display:contents children in flex/grid; percent heights are not stretch-auto (jobs 00000635, 00000495)

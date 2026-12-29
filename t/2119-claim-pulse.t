@@ -35,18 +35,18 @@ require "$root/lib/JawnOS/Domain/ClaimPulse.pm";
 
 # --- the pure module's lease rules ------------------------------------------
 my $now = 1_800_000_000;
-my $fresh = { phase => 'working', pulse => $now - 30, updated => $now - 100, lease_ttl => 1800 };
+my $fresh = { phase => 'working', pulse => $now - 30, updated => $now - 100, lease_ttl => 3600 };
 my $st = subs::claim_pulse_state($fresh, $now, 12 * 3600);
 is($st->{'stale'}, 0, 'a freshly pulsed working claim is live');
 is($st->{'phase'}, 'working', 'the phase reads working');
-is($st->{'lease_ttl'}, 1800, 'the working lease default is 1800s');
-is($st->{'lease_remaining'}, 1770, 'the remaining lease counts from the pulse');
+is($st->{'lease_ttl'}, 3600, 'the working lease default is 3600s');
+is($st->{'lease_remaining'}, 3570, 'the remaining lease counts from the pulse');
 
-my $old_pulse = { phase => 'working', pulse => $now - 1801, updated => $now - 1900, lease_ttl => 1800 };
+my $old_pulse = { phase => 'working', pulse => $now - 3601, updated => $now - 3700, lease_ttl => 3600 };
 $st = subs::claim_pulse_state($old_pulse, $now, 12 * 3600);
 is($st->{'stale'}, 1, 'a working claim whose pulse stopped past its lease is stale');
 is($st->{'kind'}, 'pulse', 'the slow gone-pulse state is named pulse');
-like($st->{'reason'}, qr/no pulse for .* over lease 30m \(phase working\)/, 'the reason names the lease and phase');
+like($st->{'reason'}, qr/no pulse for .* over lease 1h \(phase working\)/, 'the reason names the lease and phase');
 
 my $landing = { phase => 'landing', pulse => $now - 700, updated => $now - 800, lease_ttl => 3600 };
 $st = subs::claim_pulse_state($landing, $now, 12 * 3600);
@@ -63,7 +63,7 @@ $st = subs::claim_pulse_state($hard, $now, 12 * 3600);
 is($st->{'stale'}, 1, 'the 12h hard TTL still caps a claim that keeps pulsing');
 is($st->{'kind'}, 'ttl', 'and the stale kind is ttl');
 
-is(subs::claim_pulse_lease_default('working'), 1800, 'lease_default working');
+is(subs::claim_pulse_lease_default('working'), 3600, 'lease_default working');
 is(subs::claim_pulse_lease_default('landing'), 3600, 'lease_default landing');
 is(subs::claim_pulse_phase_ok('working'), 1, 'working is a phase');
 is(subs::claim_pulse_phase_ok('nope'), 0, 'an unknown phase is refused');
@@ -126,7 +126,7 @@ like($out, qr/phase: working/, 'claim prints the working phase');
 my $c1_text = read_file("$claims/00000001.json");
 my $c1 = eval { $JSON->decode($c1_text) };
 is($c1->{'phase'}, 'working', 'claim records phase working');
-is($c1->{'lease_ttl'}, 1800, 'claim records the working lease');
+is($c1->{'lease_ttl'}, 3600, 'claim records the working lease');
 ok(defined $c1->{'pulse'} && $c1->{'pulse'} > 0, 'claim starts the pulse');
 is($c1->{'pulse_count'}, 1, 'claim counts its first pulse');
 
@@ -163,9 +163,9 @@ like($out, qr/claimed by agent-a/, 'the refusal names the holder');
 # A stopped pulse is stale at the lease, not at the 12h hard TTL.
 my $stopped = jfile("$claims/00000001.json");
 $stopped->{'phase'} = 'working';
-$stopped->{'lease_ttl'} = 1800;
-$stopped->{'pulse'} = time() - 1900;
-$stopped->{'updated'} = time() - 2000;
+$stopped->{'lease_ttl'} = 3600;
+$stopped->{'pulse'} = time() - 3700;
+$stopped->{'updated'} = time() - 3800;
 write_file("$claims/00000001.json", JSON::PP->new->utf8->canonical->pretty->encode($stopped));
 ($rc, $out) = claim_cmd($repo, 'list', '--json', '--verbose');
 my $lj = $JSON->decode($out);
@@ -181,7 +181,7 @@ is($rc, 0, 'pulsing a stale claim revives it');
 $lj = $JSON->decode($out);
 is(scalar(@{ $lj->{'claims'} }), 1, 'the revived claim is active again');
 is($lj->{'claims'}[0]{'phase'}, 'working', 'the board row carries the phase');
-is($lj->{'claims'}[0]{'lease_ttl'}, 1800, 'the board row carries the lease');
+is($lj->{'claims'}[0]{'lease_ttl'}, 3600, 'the board row carries the lease');
 ok($lj->{'claims'}[0]{'lease_remaining'} > 0, 'the board row carries the remaining lease');
 
 # A legacy claim (no pulse, no lease_ttl) has no lease fields on the board row.
@@ -204,8 +204,8 @@ ok($lj->{'claims'}[0]{'lease_remaining'} > 0, 'the board row carries the remaini
 
 # Prune removes a pulse-stale claim.
 $stopped = jfile("$claims/00000001.json");
-$stopped->{'pulse'} = time() - 1900;
-$stopped->{'updated'} = time() - 2000;
+$stopped->{'pulse'} = time() - 3700;
+$stopped->{'updated'} = time() - 3800;
 write_file("$claims/00000001.json", JSON::PP->new->utf8->canonical->pretty->encode($stopped));
 ($rc, $out) = claim_cmd($repo, 'prune');
 is($rc, 0, 'prune runs');

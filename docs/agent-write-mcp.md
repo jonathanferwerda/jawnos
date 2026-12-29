@@ -260,12 +260,12 @@ until the worktree claim links a live slice (`.shots/` and gitignored files exem
   naming a worktree, cwd or path also refreshes a bare-label claim (`mcp:zed`)
   in that checkout and upgrades its agent id to the scoped one, so a claim
   written without the scope cannot expire at its lease while its thread works.
-  The working lease is 1800 s, so a crashed or disconnected agent's claim goes
-  stale at the lease instead of holding paths for the 12 h hard TTL
+  The lease is 3600 s in every phase, so a crashed or disconnected agent's claim
+  goes stale after an hour instead of holding paths for the 12 h hard TTL
   (JAWNOS_CLAIM_PULSE_SECONDS sets the 20 s throttle; 0 pulses each call).
   A wait for a yielded job (jawnos_run with a job id, or jawnos_tests run) pulses
   the job's own scope and worktree when the wait carries neither, so a long suite
-  keeps the claim's lease alive. `agent_claim.pl pulse --phase landing` is the slow lease a queued landing uses; stale_reason says `no pulse for N over lease M`.
+  keeps the claim's lease alive. `agent_claim.pl pulse --phase landing` keeps the same one-hour lease a queued landing uses, and a stale claim's unfinished linked job returns to open unless it has landed; stale_reason says `no pulse for N over lease M`.
 
   High-priority and emergency delivery: after a tool result is built, the server
   appends at most one compact suffix (`[claim board] ...`, privacy filtered) for

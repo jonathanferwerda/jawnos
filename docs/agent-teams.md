@@ -185,7 +185,7 @@
 A claim is a lease (docs/AGENTS-concurrency.md; `lib/JawnOS/Domain/ClaimPulse.pm`): every
 MCP tool call carrying the thread's privacy scope and every Coding-agent turn refresh the claim's
 `pulse` (a call naming the worktree also upgrades a bare-label claim there to the scoped id), so a
-crashed or disconnected agent goes stale at its lease (1800 s working, 3600 s landing)
+crashed or disconnected agent goes stale at its lease (3600 s in every phase, 3600 s landing)
 instead of the 12 h hard TTL. `agent_claim.pl pulse --phase landing` is the slow lease a queued
 landing uses; `land_enqueue.pl` moves the worktree's claim to it, the coordinator pulses queued and
 running tickets, and `land_status.pl --wait` pulses while it watches. The Coding agent pulses from

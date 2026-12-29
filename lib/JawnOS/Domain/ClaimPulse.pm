@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # ClaimPulse: the claim board's heartbeat, lease and phase rules.
@@ -5,10 +6,12 @@ package subs;
 # A claim is a lease, not just a note. Every tool call an agent makes while it
 # holds a claim refreshes the claim's pulse; a claim that stops pulsing is no
 # longer live, so a crashed or disconnected agent cannot hold paths for the
-# whole 12h hard TTL. The phase changes the lease:
-#   working  - the agent is editing/reading; short lease (default 1800 s)
-#   landing  - the branch is queued for landing; slow lease (default 3600 s)
-#   blocked  - the agent is waiting on a person or another agent; slow lease
+# whole 12h hard TTL. Every phase uses the same one-hour lease (3600 s), so a
+# claim nobody has touched for over an hour goes stale:
+#   working  - the agent is editing/reading
+#   landing  - the branch is queued for landing
+#   blocked  - the agent is waiting on a person or another agent
+#   review   - the claim is waiting for review
 # The hard TTL (JAWNOS_CLAIM_TTL, default 12h) still caps a claim even when it
 # keeps pulsing, so an abandoned session cannot live forever.
 # A claim written without its thread's scope carries only the client label
@@ -31,7 +34,7 @@ use File::Path qw(make_path);
 use JSON::PP ();
 
 my $JSON = JSON::PP->new->utf8->canonical;
-my $DEFAULT_WORK_LEASE = 1800;
+my $DEFAULT_WORK_LEASE = 3600;
 my $DEFAULT_LANDING_LEASE = 3600;
 my $LOCK_NAME = '.lock';
 my %PHASE_LEASE = (
@@ -316,10 +319,55 @@ sub claim_pulse_row {
 	};
 }
 
+# A stale claim no longer holds its linked job: an unfinished job slice (status
+# claimed, planning, building or testing) whose claim_id is this claim goes
+# back to open with its holder fields cleared, unless the work has landed (the
+# job is done). Caller holds the board lock.
+sub claim_pulse_reopen_job {
+	my ($common, $claim, $now) = @_;
+	return () unless defined $common && length $common && ref $claim eq 'HASH';
+	my $pad = sub {
+		my ($v) = @_;
+		return '' unless defined $v && !ref $v && "$v" =~ /^\d+$/;
+		return sprintf('%08d', $v);
+	};
+	my $cid = $pad->($claim->{'id'});
+	my $jid = $pad->($claim->{'job_id'});
+	return () unless length $cid || length $jid;
+	my $jdir = "$common/agent-claims/jobs";
+	opendir(my $dh, $jdir) or return ();
+	my @names = sort grep { /^\d+\.json$/ } readdir($dh);
+	closedir $dh;
+	my @reopened;
+	for my $name (@names) {
+		my $path = "$jdir/$name";
+		my $job = claim_pulse_read_claim($path);
+		next unless $job;
+		my $st = lc($job->{'status'} // 'open');
+		next unless $st =~ /^(?:claimed|planning|building|testing)$/;
+		my $jcid = $pad->($job->{'claim_id'});
+		my $job_id = $pad->($job->{'id'} // ($name =~ /^(\d+)/ ? $1 : ''));
+		my $links = (length $jcid && length $cid && $jcid eq $cid)
+			|| (length $jid && length $job_id && $jid eq $job_id
+				&& (!length $jcid || $jcid eq $cid));
+		next unless $links;
+		$job->{'status'} = 'open';
+		delete @{$job}{qw(claimed_by claimed_at claim_id worktree branch completed_by completed_at completed_claim_id auto_closed_by_job)};
+		$job->{'updated_at'} = $now;
+		$job->{'reopened_at'} = $now;
+		$job->{'reopened_from_claim'} = $cid if length $cid;
+		$job->{'id'} = $job_id if length $job_id;
+		next unless claim_pulse_write_claim($path, $job);
+		push @reopened, { id => $job_id, title => ($job->{'title'} // '') };
+	}
+	return @reopened;
+}
+
 # Sweep stale claims off the board: a claim whose pulse lease has expired (or
 # whose worktree is gone) is dead and holds nothing; remove its file so the
 # board never accumulates abandoned claims. Legacy claims with no pulse keep
-# the TTL-only rule. Returns the rows removed.
+# the TTL-only rule. Its unfinished linked job returns to open. Returns the
+# rows removed.
 sub claim_pulse_sweep {
 	my ($common, %opt) = @_;
 	my $dir = claim_pulse_board_dir($common);
@@ -340,11 +388,14 @@ sub claim_pulse_sweep {
 		my $id = defined $c->{'id'} && length $c->{'id'} ? "$c->{'id'}" : ($name =~ /^(\d+)/ ? $1 : '');
 		my $st = claim_pulse_state($c, $now, $ttl);
 		next unless $st->{'stale'};
+		my @reopened;
 		if ($prune) {
 			unlink $path or next;
+			@reopened = claim_pulse_reopen_job($common, $c, $now);
 		}
 		push @out, { id => $id, reason => $st->{'reason'}, kind => $st->{'kind'},
-			agent => ($c->{'agent'} // ''), task => ($c->{'task'} // '') };
+			agent => ($c->{'agent'} // ''), task => ($c->{'task'} // ''),
+			(@reopened ? (reopened_jobs => [ map { $_->{'id'} } @reopened ]) : ()) };
 	}
 	close $lock;
 	return @out;

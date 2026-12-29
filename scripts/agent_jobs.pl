@@ -415,11 +415,52 @@ sub take_claim_stale {
 	return 1 if $now - $updated >= $ttl;
 	if (exists $c->{'pulse'} || exists $c->{'lease_ttl'}) {
 		my $lease = $c->{'lease_ttl'};
-		$lease = (defined $lease && $lease =~ /^\d+$/ && $lease > 0) ? int($lease) : 1800;
+		$lease = (defined $lease && $lease =~ /^\d+$/ && $lease > 0) ? int($lease) : 3600;
 		my $at = defined $c->{'pulse'} && $c->{'pulse'} =~ /^\d+$/ ? int($c->{'pulse'}) : int($updated);
 		return 1 if $now - $at >= $lease;
 	}
 	return 0;
+}
+
+# A job still in an in-progress phase whose linked claim is gone or stale (and
+# whose work has not landed, so status is not done) goes back to open, clearing
+# the holder fields for the next agent. Caller holds the board lock.
+sub reconcile_stale_jobs_unlocked {
+	my ($board, $jdir, $jobs, $now) = @_;
+	$now = time unless defined $now;
+	my %live;
+	for my $c (read_claims($board)) {
+		next if take_claim_stale($c);
+		my $cid = pad_id($c->{'id'} // '');
+		$live{$cid} = $c if length $cid;
+	}
+	my @reopened;
+	for my $job (@{$jobs || []}) {
+		next unless ref $job eq 'HASH';
+		my $st = lc($job->{'status'} // 'open');
+		next unless $st =~ /^(?:claimed|planning|building|testing)$/;
+		my $cid = pad_id($job->{'claim_id'} // '');
+		next unless length $cid;
+		next if $live{$cid};
+		$job->{'status'} = 'open';
+		delete @{$job}{qw(claimed_by claimed_at claim_id worktree branch completed_by completed_at completed_claim_id auto_closed_by_job)};
+		$job->{'updated_at'} = $now;
+		$job->{'reopened_at'} = $now;
+		$job->{'reopened_from_claim'} = $cid;
+		write_job($jdir, $job);
+		push @reopened, $job;
+	}
+	return @reopened;
+}
+
+sub reconcile_stale_jobs {
+	my ($board, $jdir) = @_;
+	my @reopened;
+	with_lock($board, sub {
+		my @jobs = read_jobs($jdir);
+		@reopened = reconcile_stale_jobs_unlocked($board, $jdir, \@jobs, time);
+	});
+	return @reopened;
 }
 
 # What already covers this job's paths before it is taken: another live claim
@@ -926,6 +967,7 @@ sub cmd_overlaps {
 	my ($root, $common) = @_;
 	my $board = board_dir($common);
 	my $jdir  = jobs_dir($board);
+	reconcile_stale_jobs($board, $jdir);
 	my @jobs  = read_jobs($jdir);
 	my $status = defined $opt{'status'} && length $opt{'status'} ? lc $opt{'status'} : ($opt{'all'} ? 'all' : 'active');
 	my %allowed = map { $_ => 1 } qw(active all open claimed planning building testing done completed);
@@ -1220,6 +1262,7 @@ sub cmd_guard {
 	$task =~ s{[^A-Za-z0-9_.-]+}{-}g;
 	my $explicit = defined $opt{'job'} && length $opt{'job'} ? pad_id($opt{'job'})
 		: (defined $opt{'id'} && length $opt{'id'} ? pad_id($opt{'id'}) : undef);
+	reconcile_stale_jobs($board, $jdir);
 	my @jobs = read_jobs($jdir);
 	my ($job, $action, @blockers, @similar);
 	if (defined $explicit) {
@@ -1437,6 +1480,7 @@ sub cmd_similar {
 	my ($root, $common) = @_;
 	my $board = board_dir($common);
 	my $jdir  = jobs_dir($board);
+	reconcile_stale_jobs($board, $jdir);
 	my @jobs  = read_jobs($jdir);
 	my $probe = {
 		title  => defined $opt{'title'} ? trim_text($opt{'title'}) : '',
@@ -1472,6 +1516,7 @@ sub cmd_list {
 	my ($root, $common) = @_;
 	my $board = board_dir($common);
 	my $jdir  = jobs_dir($board);
+	reconcile_stale_jobs($board, $jdir);
 	my @jobs  = read_jobs($jdir);
 	my $status = defined $opt{'status'} && length $opt{'status'} ? lc $opt{'status'}
 		: ($opt{'all'} ? 'all' : 'active');
@@ -1530,6 +1575,7 @@ sub cmd_take {
 		? int($ENV{'JAWNOS_CLAIM_TTL'}) : 12 * 3600;
 
 	my ($job, $claim_id, $found_claim, @displaced);
+	reconcile_stale_jobs($board, $jdir);
 	with_lock($board, sub {
 		my @jobs = read_jobs($jdir);
 		($job) = grep { ($_->{'id'} // '') eq $id } @jobs;
@@ -1973,6 +2019,7 @@ sub cmd_gate {
 	my $jdir  = jobs_dir($board);
 	my $id    = defined $opt{'id'} && length $opt{'id'} ? pad_id($opt{'id'}) : undef;
 	fail(2, 'gate wants --id JOB_ID') unless defined $id;
+	reconcile_stale_jobs($board, $jdir);
 	my @jobs = read_jobs($jdir);
 	my ($job) = grep { ($_->{'id'} // '') eq $id } @jobs;
 	fail(1, "no job $id") unless $job;
@@ -1998,6 +2045,7 @@ sub cmd_ready {
 	my $jdir  = jobs_dir($board);
 	my $parent = defined $opt{'parent'} && length $opt{'parent'} ? pad_id($opt{'parent'}) : undef;
 	fail(2, 'ready wants --parent JOB_ID') unless defined $parent;
+	reconcile_stale_jobs($board, $jdir);
 	my @jobs = read_jobs($jdir);
 	my ($p) = grep { ($_->{'id'} // '') eq $parent } @jobs;
 	fail(1, "no parent job $parent") unless $p;

@@ -455,5 +455,49 @@ put_file($oh_path, JSON::PP->new->utf8->pretty->encode($oh));
 my $opj = JSON::PP->new->utf8->decode($out)->{job}{id};
 ($rc, $out, $err) = job_cmd($seven, 'take', '--id', $opj, '--agent', 'agent-g');
 is($rc, 0, 'a job whose holder claim is gone does not cover a take') or diag("$out$err");
+# 12. A stale claim puts its unfinished linked job back to open; a done job stays done.
+($rc) = git_in($repo, 'worktree', 'add', '-q', "$repo/.worktrees/eleven", '-b', 'agent/eleven');
+is($rc, 0, 'worktree eleven');
+my $eleven = "$repo/.worktrees/eleven";
+($rc, $out, $err) = claim_cmd($eleven, 'claim', '--goal', 'idle claim reopens slice',
+	'--paths', 'lib/IdleReopen.pm', '--task', 'idle-reopens-slice', '--agent', 'agent-s');
+is($rc, 0, 'stale reopen claim succeeds') or diag("$out$err");
+my ($sr_claim) = grep { ($_->{'worktree'} // '') eq $eleven } map { json_file($_) } glob("$claims/*.json");
+ok($sr_claim && $sr_claim->{'id'}, 'stale reopen claim id found');
+my $sr_id = $sr_claim->{'id'};
+my $sr_job = $sr_claim->{'job_id'};
+ok(length $sr_job, 'claim links a slice job');
+is(json_file("$jobs/$sr_job.json")->{'status'}, 'claimed', 'linked job starts claimed');
+my $sr_path = "$claims/$sr_id.json";
+my $sr_data = json_file($sr_path);
+$sr_data->{'phase'} = 'working';
+$sr_data->{'lease_ttl'} = 3600;
+$sr_data->{'pulse'} = time - 3700;
+$sr_data->{'updated'} = time - 3700;
+put_file($sr_path, JSON::PP->new->utf8->pretty->encode($sr_data));
+($rc, $out) = job_cmd($repo, 'list', '--json', '--id', $sr_job);
+my $sr_list = JSON::PP->new->utf8->decode($out);
+my ($sr_row) = grep { ($_->{'id'} // '') eq $sr_job } @{ $sr_list->{'jobs'} || [] };
+is($sr_row->{'status'}, 'open', 'a stale claim returns its unfinished job to open');
+is($sr_row->{'claim_id'}, undef, 'the reopened job drops the stale claim link');
+ok(-f $sr_path, 'job reconciliation leaves the stale claim file for prune');
+# Prune also reopens a claimed unfinished job.
+my $sr_job_data = json_file("$jobs/$sr_job.json");
+$sr_job_data->{'status'} = 'claimed';
+$sr_job_data->{'claim_id'} = $sr_id;
+$sr_job_data->{'claimed_by'} = 'agent-s';
+put_file("$jobs/$sr_job.json", JSON::PP->new->utf8->pretty->encode($sr_job_data));
+($rc, $out, $err) = claim_cmd($repo, 'prune');
+is($rc, 0, 'prune runs with a stale linked job') or diag("$out$err");
+like($out, qr/pruned \Q$sr_id\E/, 'prune removes the stale claim');
+is(json_file("$jobs/$sr_job.json")->{'status'}, 'open', 'prune returns its unfinished job to open');
+# A landed (done) job stays done.
+my $sr_done = json_file("$jobs/$sr_job.json");
+$sr_done->{'status'} = 'done';
+$sr_done->{'claim_id'} = $sr_id;
+put_file("$jobs/$sr_job.json", JSON::PP->new->utf8->pretty->encode($sr_done));
+put_file($sr_path, JSON::PP->new->utf8->pretty->encode($sr_data));
+job_cmd($repo, 'list', '--json', '--id', $sr_job);
+is(json_file("$jobs/$sr_job.json")->{'status'}, 'done', 'a landed job stays done when the claim is stale');
 
 done_testing;
