@@ -3471,14 +3471,6 @@ sub clothesline_occurrence_head {
 	my $limit = $opt{'limit'} || 40;
 	my $horizon = (defined $opt{'horizon'} && $opt{'horizon'} > 0) ? $opt{'horizon'} : (240 * 60 * 1000);
 	my $all = $opt{'all'} ? 1 : 0;
-	# While the day is closed and the person rests, done counts are empty and
-	# every next slot is a first occurrence: the 1am pee is the morning pee's
-	# slot, hours from every frame, so the head would show only the night's
-	# own slots. The preview instead reads the next day whole, in its own
-	# order, as the sequence walk did - wake, pee, water - until the wake
-	# opens a day of its own. Slots kept twice or more only.
-	my $resting_preview = (!$all && ref $scan->{'day'} eq 'HASH' && $scan->{'day'}{'resting'}) ? 1 : 0;
-	$all = 1 if $resting_preview;
 	my $restore = &clock_zone_adopt(&clock_zone_house());
 	my $sessions = ref $scan->{'sessions'} eq 'ARRAY' ? $scan->{'sessions'} : [];
 	my $gap = (ref $scan->{'pause'} && $scan->{'pause'} =~ /^\d+$/ && $scan->{'pause'} > 0)
@@ -3549,13 +3541,58 @@ sub clothesline_occurrence_head {
 	elsif (ref $scan->{'last'} eq 'HASH' && defined $scan->{'last'}{'app'}) {
 		$last_app = $scan->{'last'}{'app'};
 	}
+	# While resting (the day closed at sleep; no wake has opened the next),
+	# done counts are empty, so every next slot reads as a first occurrence
+	# and the morning routine would preview hours early. The night is its
+	# own wave: per app, the occurrence slot whose clock times are actually
+	# now - the 1am pee is yesterday's ninth, not tomorrow's first. Slots
+	# kept twice or more, seen within ninety minutes of this clock time.
+	if (!$all && ref $scan->{'day'} eq 'HASH' && $scan->{'day'}{'resting'} && defined $now_clock) {
+		my @night;
+		foreach my $app (sort keys %{ $model->{'any'} }) {
+			my $best;
+			foreach my $occ (sort { $a <=> $b } keys %{ $model->{'slots'}{$app} || {} }) {
+				my $slot = $model->{'slots'}{$app}{$occ};
+				next unless ref $slot eq 'HASH' && $slot->{'days'} >= 2;
+				next unless ref $slot->{'clock'} eq 'ARRAY' && @{ $slot->{'clock'} } >= 6;
+				my $nearest = 1440;
+				foreach my $cm (@{ $slot->{'clock'} }) {
+					my $d = abs($cm - $now_clock);
+					$d = 1440 - $d if $d > 720;
+					$nearest = $d if $d < $nearest;
+				}
+				next if $nearest > 90;
+				my $med = &{$median}($slot->{'clock'});
+				next unless defined $med;
+				my $delta = ((($med - $now_clock) + 720) % 1440) - 720;
+				my $sigma = &{$sigma_of}($slot->{'clock'});
+				my $sig = $delta < 0 ? ($sigma * 3 > 60 ? $sigma * 3 : 60) : $sigma;
+				my $kernel = exp(-0.5 * (($delta / $sig) ** 2));
+				my $p = $total ? (($slot->{'days'} + 0.5) / ($total + 1)) : 0;
+				my $cand = {
+					app => $app, occ => $occ, score => $p * $kernel, p => $p, pt => 0, kernel => $kernel,
+					sigma_min => $sigma, delta_min => $delta,
+					wave => &{$mode_wave}($slot->{'waves'}), hour => int(($med + 30) / 60) % 24,
+					elapsed_min => &{$median}($slot->{'elapsed'}), clock_min => $med,
+					off => (defined &{$median}($slot->{'elapsed'}) ? &{$median}($slot->{'elapsed'}) * 60000 : undef),
+				};
+				$best = $cand if !$best || $cand->{'score'} > $best->{'score'};
+			}
+			push @night, $best if $best;
+		}
+		@night = sort { $b->{'score'} <=> $a->{'score'} || $a->{'delta_min'} <=> $b->{'delta_min'} || $a->{'app'} cmp $b->{'app'} } @night;
+		@night = @night[0 .. $limit - 1] if @night > $limit;
+		foreach my $c (@night) { $c->{'sub'} = $c->{'wave'}; }
+		my $cw = (@night && defined $night[0]{'wave'}) ? $night[0]{'wave'} : 0;
+		$restore->() if $restore;
+		return { list => \@night, current_wave => $cw, current_subwave => $cw, days => $total, resting => 1 };
+	}
 	my @cand;
 	foreach my $app (sort keys %{ $model->{'any'} }) {
 		my $occ = ($done->{$app} || 0) + 1;
 		my $slot = $model->{'slots'}{$app}{$occ};
 		next unless ref $slot eq 'HASH';
 		next unless $slot->{'days'} >= 2 || $all;
-		next if $resting_preview && $slot->{'days'} < 2;
 		my $elapsed = &{$median}($slot->{'elapsed'});
 		my $clock = &{$median}($slot->{'clock'});
 		next unless defined $elapsed || defined $clock;

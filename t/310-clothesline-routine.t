@@ -2267,14 +2267,25 @@ is(sprintf('%.4f', $early_rests->{'rests'}[0]{'stop_hour'}), sprintf('%.4f', $la
 	# While resting the day is closed and done counts are empty: the next
 	# pee is the morning pee's slot, hours from every frame at 1am, so the
 	# head previews the next day whole instead - wake, pee, water in order.
-	my $rscan = $oscan->({});
-	$rscan->{'day'} = { start => $today_start, resting => 1 };
-	my $rest_head = subs::clothesline_occurrence_head($rscan, $today_start + 964 * 60000);
+	# While resting the night is its own wave: the 1am pee is an evening
+	# occurrence seen at this hour, not tomorrow's morning routine previewed
+	# early. Eight days with a 1am pee and water, an evening tea, and a
+	# morning wake - at 1:23 only the night steps are offered.
+	my @rest_sessions;
+	for my $d (1 .. 8) {
+		my $rb = JawnOSTest::ts(2026, 12, $d, 14, 0);
+		push @rest_sessions, { seq => [qw(wake_up pee evening_tea night_water)],
+			times => [ $rb, $rb + 960 * 60000, $rb + 690 * 60000, $rb + 970 * 60000 ], start => $rb };
+	}
+	my $rscan = { sessions => \@rest_sessions, apps => {}, done => {},
+		day => { start => JawnOSTest::ts(2026, 12, 11, 14, 0), resting => 1 }, current => {},
+		pause => 20 * 60 * 1000, running => {}, last => {}, last_two => [] };
+	my $rest_head = subs::clothesline_occurrence_head($rscan, JawnOSTest::ts(2026, 12, 11, 14, 0) + 983 * 60000);
 	my @rest_apps = map { $_->{'app'} } @{ $rest_head->{'list'} };
-	ok((grep({ $_ eq 'pee' } @rest_apps)), 'while resting, the morning pee is in the preview');
-	my ($pee_at) = grep { $rest_apps[$_] eq 'pee' } 0 .. $#rest_apps;
-	my ($water_at) = grep { $rest_apps[$_] eq 'water' } 0 .. $#rest_apps;
-	ok($pee_at < $water_at, 'pee before water, as the morning takes them');
+	ok((grep({ $_ eq 'pee' } @rest_apps)), 'while resting, the 1am pee is offered');
+	ok((grep({ $_ eq 'night_water' } @rest_apps)), 'and the night water with it');
+	ok(!(grep({ $_ eq 'wake_up' } @rest_apps)), 'but the morning wake is not previewed hours early');
+	ok(!(grep({ $_ eq 'evening_tea' } @rest_apps)), 'and neither is the evening tea');
 }
 
 done_testing();

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7782 - clothesline night wave: while resting, clock-night slots not morning preview
 - v0.1.7781 - clothesline rest preview: next day whole while the day is closed
 - v0.1.7780 - downloads: the app release names 0.118.577 (jawnos-app-1575-0.118.577.apk)
 - v0.1.7779 - engine: jawn-web crate split slice 3 — jawn-web-net (storage, net, cache, policy, trust, csp, xhr, websocket, url_api, download, history, webauthn, cache_storage, service_worker, spawn, console, http2, routes) (job 00000669)
