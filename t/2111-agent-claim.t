@@ -678,4 +678,115 @@ git($repo, 'worktree', 'remove', '--force', $test_b);
 	rename($stash, $mdir) or die "restore messages: $!";
 }
 
+# 21. Per-file claim areas (--areas path#symbol / path#start-end): both sides
+# must declare areas for the exact same file and every pair must be provably
+# disjoint, else the whole-file rule stands.
+{
+	my $area_c = "$repo/.worktrees/area-c";
+	my $area_d = "$repo/.worktrees/area-d";
+	($rc) = git($repo, 'worktree', 'add', '-q', $area_c, '-b', 'agent/area-c');
+	is($rc, 0, 'fixture worktree area-c');
+	($rc) = git($repo, 'worktree', 'add', '-q', $area_d, '-b', 'agent/area-d');
+	is($rc, 0, 'fixture worktree area-d');
+
+	($rc, $out) = claim_cmd($two, 'claim', '--goal', 'area alpha',
+		'--paths', 'lib/BigAreas.pm', '--areas', 'lib/BigAreas.pm#alphaSym', '--agent', 'agent-a');
+	is($rc, 0, 'area claim succeeds') or diag($out);
+	like($out, qr/areas: lib\/BigAreas\.pm#alphaSym/, 'claim prints its areas');
+	my $area_a = json_file("$claims/00000001.json");
+	is_deeply($area_a->{'areas'}, ['lib/BigAreas.pm#alphaSym'], 'areas stored on the claim');
+	($rc, $out) = claim_cmd($area_c, 'claim', '--goal', 'area beta',
+		'--paths', 'lib/BigAreas.pm', '--areas', 'lib/BigAreas.pm#betaSym', '--agent', 'agent-b');
+	is($rc, 0, 'disjoint symbol area on the same file is allowed') or diag($out);
+	like($out, qr/shares disjoint area/, 'disjoint area overlap is reported');
+	like($out, qr/betaSym vs alphaSym \(disjoint\)/, 'the report names both areas');
+	($rc, $out) = claim_cmd($repo, 'list', '--verbose');
+	like($out, qr/^  AREA\s+/m, 'verbose list reports the area overlap as AREA');
+	($rc, $out) = claim_cmd($repo, 'list');
+	like($out, qr/\[areas: lib\/BigAreas\.pm#alphaSym\]/, 'compact list flags the declared areas');
+
+	($rc, $out) = claim_cmd($area_d, 'claim', '--goal', 'area alpha again',
+		'--paths', 'lib/BigAreas.pm', '--areas', 'lib/BigAreas.pm#alphaSym', '--agent', 'agent-c');
+	is($rc, 1, 'the same symbol area is refused');
+	like($out, qr/refused:/, 'same-area refusal is named');
+	($rc, $out) = claim_cmd($area_d, 'claim', '--goal', 'whole file claim',
+		'--paths', 'lib/BigAreas.pm', '--agent', 'agent-c');
+	is($rc, 1, 'a claim without areas still refuses against an area claim');
+	($rc, $out) = claim_cmd($area_d, 'claim', '--goal', 'area gamma',
+		'--paths', 'lib/BigAreas.pm', '--areas', 'lib/BigAreas.pm#gammaSym', '--agent', 'agent-c');
+	is($rc, 0, 'a third disjoint symbol is allowed') or diag($out);
+
+	($rc, $out) = claim_cmd($repo, 'check', '--paths', 'lib/BigAreas.pm', '--areas', 'lib/BigAreas.pm#deltaSym');
+	is($rc, 0, 'check with a disjoint area exits 0');
+	like($out, qr/area: same file, disjoint declared areas/, 'check names the area share');
+	($rc, $out) = claim_cmd($repo, 'check', '--paths', 'lib/BigAreas.pm', '--areas', 'lib/BigAreas.pm#deltaSym', '--json');
+	my $area_chk = $JSON->decode($out);
+	is($area_chk->{'ok'}, JSON::PP::true, 'check json ok for disjoint areas');
+	is(scalar(@{ $area_chk->{'area'} }), 3, 'check json lists every disjoint area holder');
+	($rc, $out) = claim_cmd($repo, 'check', '--paths', 'lib/BigAreas.pm');
+	is($rc, 1, 'check without areas sees the whole-file conflict');
+	($rc, $out) = claim_cmd($area_d, 'warn', '--paths', 'lib/BigAreas.pm', '--json');
+	my $area_warn = $JSON->decode($out);
+	is(scalar(@{ $area_warn->{'warnings'} }), 0, 'warn inherits the worktree claim areas and stays quiet');
+	($rc, $out) = claim_cmd($repo, 'warn', '--paths', 'lib/BigAreas.pm', '--areas', 'lib/BigAreas.pm#epsilonSym', '--json');
+	$area_warn = $JSON->decode($out);
+	is(scalar(@{ $area_warn->{'warnings'} }), 0, 'warn with disjoint areas lists no area-only warnings');
+	($rc, $out) = claim_cmd($repo, 'warn', '--paths', 'lib/BigAreas.pm', '--json');
+	$area_warn = $JSON->decode($out);
+	ok(scalar(@{ $area_warn->{'warnings'} }) >= 1, 'warn without areas still names the holders');
+	is_deeply($area_warn->{'warnings'}[0]{'areas'}, ['lib/BigAreas.pm#alphaSym'], 'warn carries the holder areas');
+
+	# Ranges: disjoint ranges prove, overlapping ranges and symbol-vs-range do not.
+	($rc, $out) = claim_cmd($two, 'claim', '--goal', 'area range low', '--paths', 'lib/BigAreas.pm',
+		'--areas', 'lib/BigAreas.pm#100-200', '--agent', 'agent-a', '--force');
+	is($rc, 0, 'owner refreshes to a line range with --force past the mixed-form overlap') or diag($out);
+	($rc, $out) = claim_cmd($area_c, 'claim', '--goal', 'area range high', '--paths', 'lib/BigAreas.pm',
+		'--areas', 'lib/BigAreas.pm#201-300', '--agent', 'agent-b', '--force');
+	is($rc, 0, 'second holder refreshes to the disjoint range') or diag($out);
+	($rc, $out) = claim_cmd($area_d, 'claim', '--goal', 'area range overlap', '--paths', 'lib/BigAreas.pm',
+		'--areas', 'lib/BigAreas.pm#150-250', '--agent', 'agent-c');
+	is($rc, 1, 'an overlapping range against range holders is refused');
+	($rc, $out) = claim_cmd($area_d, 'claim', '--goal', 'area range clear', '--paths', 'lib/BigAreas.pm',
+		'--areas', 'lib/BigAreas.pm#301-400', '--agent', 'agent-c');
+	is($rc, 0, 'a disjoint range against range holders is allowed') or diag($out);
+	($rc, $out) = claim_cmd($area_d, 'claim', '--goal', 'area symbol clear', '--paths', 'lib/BigAreas.pm',
+		'--areas', 'lib/BigAreas.pm#gammaSym', '--agent', 'agent-c');
+	is($rc, 1, 'a symbol against range holders is not provable either');
+
+	# Exclusive reads on the declared area: a disjoint area still gets in.
+	($rc, $out) = claim_cmd($two, 'claim', '--goal', 'area range low', '--areas', 'lib/BigAreas.pm#100-200',
+		'--agent', 'agent-a', '--exclusive', '--force');
+	is($rc, 0, 'holder marks its range exclusive') or diag($out);
+	($rc, $out) = claim_cmd($area_c, 'claim', '--goal', 'area range high', '--areas', 'lib/BigAreas.pm#201-300',
+		'--agent', 'agent-b');
+	is($rc, 0, 'a disjoint range is allowed beside an exclusive area') or diag($out);
+	like($out, qr/shares disjoint area/, 'the exclusive holder is reported as an area share');
+
+	# Malformed areas are a usage error, and --areas '' clears them.
+	($rc, $out) = claim_cmd($area_d, 'claim', '--areas', 'lib/BigAreas.pm#300-100', '--agent', 'agent-c');
+	is($rc, 2, 'a backwards range is a usage error');
+	like($out, qr/areas must be path#symbol or path#start-end/, 'the usage error names the shape');
+	($rc, $out) = claim_cmd($area_d, 'claim', '--areas', 'lib/BigAreas.pm', '--agent', 'agent-c');
+	is($rc, 2, 'an area without a #area is a usage error');
+	($rc, $out) = claim_cmd($area_d, 'claim', '--goal', 'clear areas fixture', '--paths', 'lib/ClearAreas.pm',
+		'--areas', 'lib/ClearAreas.pm#onlySym', '--agent', 'agent-c');
+	is($rc, 0, 'a lone area claim on a fresh file succeeds') or diag($out);
+	($rc, $out) = claim_cmd($area_d, 'claim', '--goal', 'clear areas fixture', '--areas', '', '--agent', 'agent-c');
+	is($rc, 0, 'refresh with --areas empty succeeds') or diag($out);
+	my ($d_claim) = grep { ($_->{'worktree'} // '') eq $area_d } map { json_file($_) } glob("$claims/*.json");
+	ok($d_claim && !exists $d_claim->{'areas'}, '--areas empty clears the declared areas');
+
+	# A legacy claim with no areas field at all reads as a whole-file claim.
+	{
+		my $legacy = { id => '00000090', agent => 'agent-legacy', task => 'legacy', goal => 'legacy area claim',
+			paths => ['lib/LegacyAreas.pm'], worktree => $two, branch => 'agent/two',
+			started => time, updated => time, pulse => time, phase => 'working', lease_ttl => 3600 };
+		write_file("$claims/00000090.json", $JSON->encode($legacy));
+		($rc, $out) = claim_cmd($area_d, 'claim', '--goal', 'legacy area overlap', '--paths', 'lib/LegacyAreas.pm',
+			'--areas', 'lib/LegacyAreas.pm#someSym', '--agent', 'agent-c');
+		is($rc, 1, 'an area against a legacy no-areas claim falls back to the whole-file refusal');
+		unlink "$claims/00000090.json";
+	}
+}
+
 done_testing;

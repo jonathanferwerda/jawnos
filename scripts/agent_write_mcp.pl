@@ -1177,11 +1177,12 @@ sub tool_list {
 				. 'unless both claims pass shared (recognized co-editing); an overlap on only hot files, test files (t/) or '
 				. 'doc/prose paths (docs/, *.md, AGENTS.md, .agents/, LICENSE) is reported and allowed, '
 				. 'unless either claim is exclusive (overlap refused even when both pass shared). '
+				. 'areas (array of path#symbol or path#start-end) narrows a claim inside one big file: when both claims declare areas for the exact same file and every pair is provably disjoint (different symbols, or non-overlapping ranges), the overlap is allowed and reported instead of refused; a missing area keeps the whole-file rule. '
 				. 'When the checkout has scripts/agent_jobs.pl the claim also guards the slice on the job board: a matching slice already done or claimed by another agent/worktree/claim refuses (names the job id; force overrides), a matching open or own slice is linked, and when none matches a slice job is created and linked. Pass job to link an explicit slice. '
 				. 'Arguments: action (claim, the default; adopt, release; message), goal (what you are doing; required '
 				. 'for a new claim), paths (array of repo paths, directories or * globs, relative to the '
 				. 'worktree; worktree-prefixed paths such as .worktrees/<task>/lib/Foo.pm are accepted '
-				. 'and stripped), task (slug; defaults to the branch with agent/ removed), next (the step '
+				. 'and stripped), areas (array of path#symbol / path#start-end for a big file, see above), task (slug; defaults to the branch with agent/ removed), next (the step '
 				. 'you are on), note, job (explicit slice job id to link), exclusive (keep these paths exclusive: overlap refused even where hot/doc/test '
 				. 'would be allowed), shared (mark these paths as shared co-editing; another shared claim '
 				. 'may overlap), agent (defaults to this MCP label and thread scope), id (update a '
@@ -1199,6 +1200,7 @@ sub tool_list {
 				type => 'object',
 				properties => {
 					action => { type => 'string', enum => ['claim', 'adopt', 'release', 'message', 'reply'] },
+						areas => { type => 'array', items => { type => 'string' }, description => 'Per-file claim areas: path#symbol or path#start-end; disjoint declared areas on the same file are allowed instead of refused (both claims must declare)' },
 					goal => { type => 'string' },
 					paths => { type => 'array', items => { type => 'string' } },
 					task => { type => 'string' },
@@ -1232,7 +1234,7 @@ sub tool_list {
 				. 'that window and lists matching stale claims compactly; verbose adds stale claims, '
 				. 'every worktree and the overlaps); check asks who holds overlapping paths or the same task '
 				. 'and returns an error result when a live claim overlaps a non-hot, non-prose, non-test path unless '
-				. 'both sides are shared; hot-file, test-file and doc/prose overlaps are reported and allowed; prune '
+				. 'both sides are shared; disjoint declared areas on the same file are reported and allowed too (pass areas to check as that area); hot-file, test-file and doc/prose overlaps are reported and allowed; prune '
 				. 'removes stale claims; inbox prints messages addressed to '
 				. 'this agent or this worktree\'s claims, newest first and capped at 10 by default '
 				. '(limit changes the cap, 0 means no cap; all shows every message); high-priority and '
@@ -1243,7 +1245,7 @@ sub tool_list {
 				. 'worktree-prefixed paths), task, topic (free-text filter over id, task, goal, '
 				. 'note, agent, path, worktree and branch), within (list: duration window such as '
 				. '30m, 12h or 2d), '
-				. 'shared (check as a shared co-editor), all (inbox), verbose (list: full board), '
+				. 'shared (check as a shared co-editor), areas (check: path#symbol / path#start-end areas to check as), all (inbox), verbose (list: full board), '
 				. 'limit (list: max rows, default 25; inbox: max messages, default 10; 0 means no cap), ttl (seconds), worktree or cwd. '
 				. 'Use it before touching a file another agent may be on, and for a filtered view of the '
 				. 'board before picking a task.',
@@ -1251,6 +1253,7 @@ sub tool_list {
 				type => 'object',
 				properties => {
 					action => { type => 'string', enum => ['list', 'check', 'prune', 'inbox'] },
+						areas => { type => 'array', items => { type => 'string' }, description => 'For check: per-file areas (path#symbol or path#start-end) to check as; disjoint declared areas on the same file are allowed' },
 					paths => { type => 'array', items => { type => 'string' } },
 					task => { type => 'string' },
 					topic => { type => 'string', description => 'For list: free-text filter over id, task, goal, next, note, agent, path, worktree and branch' },
@@ -5373,6 +5376,26 @@ sub claim_paths {
 	return ($root, \@out, undef);
 }
 
+sub claim_areas {
+	my ($args, $scope) = @_;
+	my $aa = $args->{'areas'};
+	return ([], undef) unless defined $aa;
+	return (undef, 'areas must be an array of strings') unless ref $aa eq 'ARRAY';
+	return (undef, 'too many areas (max 50)') if @$aa > 50;
+	my @out;
+	for my $i (0 .. $#$aa) {
+		my $raw = $aa->[$i];
+		return (undef, "areas[$i] must be a non-empty string") unless is_str($raw) && length $raw;
+		my $a = privacy_restore_text($raw, $scope);
+		$a =~ s/^\s+|\s+$//g;
+		return (undef, "areas[$i] is too long") if length $a > 400;
+		return (undef, "areas[$i] must be path#symbol or path#start-end (no commas or spaces)")
+			unless $a =~ /^[^#\s,]+#[^#\s,]+$/;
+		push @out, $a;
+	}
+	return (\@out, undef);
+}
+
 sub claim_run {
 	my ($root, $scope, @argv) = @_;
 	my $script = claim_script_path($root);
@@ -6637,7 +6660,7 @@ sub claim_pending_high_for {
 sub call_claim_tool {
 	my ($args) = @_;
 	my $scope = privacy_scope_arg($args);
-	my $e = check_keys($args, qw(action goal paths task next note shared exclusive to text priority agent id job worktree cwd ttl force scope reply_to reply_all status));
+	my $e = check_keys($args, qw(action goal paths areas task next note shared exclusive to text priority agent id job worktree cwd ttl force scope reply_to reply_all status));
 	return _bad_arg($e) if defined $e;
 	my $action = defined $args->{'action'} ? $args->{'action'} : 'claim';
 	return _bad_arg('action must be claim, adopt, release, message or reply')
@@ -6648,6 +6671,8 @@ sub call_claim_tool {
 	return _bad_arg('exclusive must be a boolean') if exists $args->{'exclusive'} && !is_bool($args->{'exclusive'});
 	my ($ttl, $te) = _int_arg($args->{'ttl'}, 'ttl', 0, 7 * 86400);
 	return _bad_arg($te) if defined $te;
+	my ($areas, $aerr) = claim_areas($args, $scope);
+	return _bad_arg(privacy_filter_text($aerr, $scope)) if defined $aerr;
 
 	my ($root, $err) = claim_target($args, $scope);
 	return _bad_arg(privacy_filter_text($err, $scope)) if defined $err;
@@ -6722,6 +6747,7 @@ sub call_claim_tool {
 		}
 		push @argv, '--agent', $agent;
 		push @argv, '--paths', join(',', @$paths) if @$paths;
+		push @argv, '--areas', join(',', @$areas) if @$areas;
 		if (exists $args->{'shared'} && is_bool($args->{'shared'})) {
 			push @argv, ($args->{'shared'} && "$args->{'shared'}" ne '0') ? '--shared' : '--no-shared';
 		}
@@ -6749,7 +6775,7 @@ sub call_claim_tool {
 sub call_claims_tool {
 	my ($args) = @_;
 	my $scope = privacy_scope_arg($args);
-	my $e = check_keys($args, qw(action paths task topic within shared all verbose limit worktree cwd ttl scope));
+	my $e = check_keys($args, qw(action paths areas task topic within shared all verbose limit worktree cwd ttl scope));
 	return _bad_arg($e) if defined $e;
 	my $action = defined $args->{'action'} ? $args->{'action'} : 'list';
 	return _bad_arg('action must be list, check, prune or inbox')
@@ -6767,6 +6793,8 @@ sub call_claims_tool {
 	}
 	my ($ttl, $te) = _int_arg($args->{'ttl'}, 'ttl', 0, 7 * 86400);
 	return _bad_arg($te) if defined $te;
+	my ($areas, $aerr) = claim_areas($args, $scope);
+	return _bad_arg(privacy_filter_text($aerr, $scope)) if defined $aerr;
 	my ($limit, $le) = _int_arg($args->{'limit'}, 'limit', 0, 1000);
 	return _bad_arg($le) if defined $le;
 
@@ -6797,6 +6825,7 @@ sub call_claims_tool {
 		push @argv, '--limit', $limit if defined $limit;
 	}
 	push @argv, '--paths', join(',', @$paths) if @$paths;
+	push @argv, '--areas', join(',', @$areas) if @$areas && $action eq 'check';
 	push @argv, '--shared' if $args->{'shared'} && "$args->{'shared'}" ne '0';
 	push @argv, '--ttl', $ttl if defined $ttl;
 	return claim_run($root, $scope, @argv);

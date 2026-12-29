@@ -512,4 +512,53 @@ put_file($sr_path, JSON::PP->new->utf8->pretty->encode($sr_data));
 job_cmd($repo, 'list', '--json', '--id', $sr_job);
 is(json_file("$jobs/$sr_job.json")->{'status'}, 'done', 'a landed job stays done when the claim is stale');
 
+# 13. Per-file claim areas: a disjoint area on the same file claims and takes
+# fine through the whole guard path; an overlapping area still refuses.
+($rc) = git_in($repo, 'worktree', 'add', '-q', "$repo/.worktrees/areaone", '-b', 'agent/areaone');
+is($rc, 0, 'worktree areaone');
+($rc) = git_in($repo, 'worktree', 'add', '-q', "$repo/.worktrees/areatwo", '-b', 'agent/areatwo');
+is($rc, 0, 'worktree areatwo');
+my $twelve = "$repo/.worktrees/areaone";
+my $thirteen = "$repo/.worktrees/areatwo";
+($rc, $out, $err) = claim_cmd($twelve, 'claim', '--goal', 'painting alpha symbol',
+	'--paths', 'lib/BigFile.pm', '--task', 'bigfile-alpha', '--agent', 'agent-a',
+	'--areas', 'lib/BigFile.pm#alphaSym');
+is($rc, 0, 'first big-file area claim succeeds') or diag("$out$err");
+($rc, $out, $err) = claim_cmd($thirteen, 'claim', '--goal', 'resizing beta widget',
+	'--paths', 'lib/BigFile.pm', '--task', 'bigfile-beta', '--agent', 'agent-b',
+	'--areas', 'lib/BigFile.pm#betaSym');
+is($rc, 0, 'a disjoint area claim on the same file succeeds through the slice guard') or diag("$out$err");
+like($out, qr/shares disjoint area/, 'the disjoint area share is reported');
+like($out, qr/slice: \d+ \(created\)/, 'the disjoint area gets its own slice');
+my ($thirteen_claim) = grep { ($_->{'worktree'} // '') eq $thirteen } map { json_file($_) } glob("$claims/*.json");
+ok($thirteen_claim && $thirteen_claim->{'job_id'}, 'disjoint area claim links its slice');
+# An overlapping area still refuses at the claim gate.
+($rc) = git_in($repo, 'worktree', 'add', '-q', "$repo/.worktrees/areathree", '-b', 'agent/areathree');
+is($rc, 0, 'worktree areathree');
+my $fourteen = "$repo/.worktrees/areathree";
+($rc, $out, $err) = claim_cmd($fourteen, 'claim', '--goal', 'bigfile alpha again',
+	'--paths', 'lib/BigFile.pm', '--task', 'bigfile-alpha-again', '--agent', 'agent-c',
+	'--areas', 'lib/BigFile.pm#alphaSym');
+is($rc, 1, 'an overlapping area claim is refused');
+# take_other_cover: a job on the same file takes fine for a disjoint area.
+($rc, $out) = job_cmd($one, 'post', '--json', '--title', 'bigfile gamma work',
+	'--paths', 'lib/BigFile.pm', '--task', 'bigfile-gamma', '--agent', 'agent-g');
+is($rc, 0, 'a same-file job posts') or diag($out);
+my $gamma_job = JSON::PP->new->utf8->decode($out)->{job}{id};
+($rc, $out, $err) = job_cmd($thirteen, 'take', '--id', $gamma_job, '--agent', 'agent-b',
+	'--claim', ($thirteen_claim ? $thirteen_claim->{'id'} : ''));
+is($rc, 0, 'take ignores a disjoint-area claim on the same file') or diag("$out$err");
+# guard --areas: a probe area disjoint from every holder covers nothing.
+($rc, $out) = job_cmd($fourteen, 'post', '--json', '--title', 'bigfile delta work',
+	'--paths', 'lib/BigFile.pm', '--task', 'bigfile-delta', '--agent', 'agent-c');
+my $delta_job = JSON::PP->new->utf8->decode($out)->{job}{id};
+($rc, $out) = job_cmd($fourteen, 'guard', '--job', $delta_job, '--agent', 'agent-c',
+	'--worktree', $fourteen, '--areas', 'lib/BigFile.pm#zetaSym', '--json');
+is($rc, 0, 'explicit guard with a disjoint probe area passes') or diag($out);
+is(JSON::PP->new->utf8->decode($out)->{action}, 'use', 'guard action is use for the disjoint probe');
+($rc, $out) = job_cmd($fourteen, 'guard', '--job', $delta_job, '--agent', 'agent-c',
+	'--worktree', $fourteen, '--areas', 'lib/BigFile.pm#betaSym', '--json');
+is($rc, 1, 'explicit guard with an overlapping probe area refuses');
+is(JSON::PP->new->utf8->decode($out)->{action}, 'refuse', 'guard action is refuse for the overlapping probe');
+
 done_testing;

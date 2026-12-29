@@ -197,7 +197,11 @@ Tools:
   `.worktrees/<task>/lib/Foo.pm` are accepted and stripped), `task`, `next`,
   `note`, `job` (explicit slice job id to link), `shared` (mark the paths for opt-in shared co-editing), `exclusive`
   (keep these paths exclusive: overlap refused even where hot/doc/test would be allowed,
-  and even when both sides pass `shared`), `agent`
+  and even when both sides pass `shared`), `areas` (array of `path#symbol` or
+  `path#start-end` narrowing a claim inside one big file: when both claims declare
+  areas for the same file and every pair is provably disjoint, the overlap is
+  allowed and reported instead of refused; a missing area keeps the whole-file
+  rule), `agent`
   (default: this MCP label and the thread privacy scope, so two threads on the
   box do not read as one agent), `id`, `force`, `ttl` (seconds; default 12h),
   `worktree` (a `.worktrees/<task>` name) or `cwd` (a repo folder or worktree
@@ -218,7 +222,8 @@ Tools:
   it lands on the primary checkout. A non-hot, non-prose, non-test path overlap with another live
   claim is refused (error result) and names the holder unless both claims pass
   `shared` (recognized as a shared co-edit and allowed); a hot-file, test-file (`t/`)
-  or doc/prose overlap is reported and allowed unless either claim is `exclusive`. Re-running
+  or doc/prose overlap is reported and allowed unless either claim is `exclusive`; disjoint
+  declared `areas` on the same file are reported and allowed the same way. Re-running
   `claim` in the same worktree refreshes it. When the checkout has `scripts/agent_jobs.pl`, a claim also
 guards the slice on the job board: it links or creates a slice job, refuses a slice already done or
 claimed by another agent/worktree/claim (error result, names the holder; `force` overrides), and

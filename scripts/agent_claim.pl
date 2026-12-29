@@ -42,7 +42,9 @@
 # fields passed. A claim is refused when its paths overlap a live claim of
 # another agent on a path that is not one of the hot files named in
 # docs/AGENTS-concurrency.md ("Hot files") or a test file (t/); an overlap on
-# only hot or test paths is reported as hot and allowed. Doc and prose paths
+# only hot or test paths is reported as hot and allowed. Per-file --areas
+# (below) can turn a same-file overlap between disjoint declared areas into
+# an allowed area share. Doc and prose paths
 # (docs/, *.md, AGENTS.md, .agents/, LICENSE) are reported as doc and allowed
 # too: the docs gate makes many agents edit the same tracked doc in the same
 # commit. A claim may mark
@@ -51,6 +53,14 @@
 # allowed; one-sided --shared does not admit an overlap. A claim may also mark
 # its paths exclusive (--exclusive): an overlap with it is refused even where
 # hot or doc paths would be allowed, and even when both sides pass --shared.
+# --areas path#symbol / path#start-end narrows one file's claim to a symbol or a
+# 1-based line range: when BOTH claims declare areas for the exact same file and
+# every pair is provably disjoint (different symbols, or non-overlapping ranges;
+# symbol-vs-range and glob paths never prove), the overlap is an allowed 'area'
+# share instead of a refusal - exclusive included, since the exclusivity reads
+# on the declared area. Any missing area falls back to the whole-file rule
+# above; legacy claims without areas are unchanged. A refresh without --areas
+# keeps them; --areas '' clears them.
 # --force claims over a
 # conflict and records the claim ids it overrode. Agents can leave each other a
 # message with `message --to <claim-id|task|agent> --text TEXT` and read their
@@ -247,6 +257,7 @@ my %opt = (
 	'agent' => undef,
 	'goal'  => undef,
 	'paths' => undef,
+	'areas' => undef,
 	'task'  => undef,
 	'note'  => undef,
 	'next'  => undef,
@@ -282,6 +293,7 @@ GetOptions(
 	'agent=s'       => \$opt{'agent'},
 	'goal=s'        => \$opt{'goal'},
 	'paths|path=s@' => \$opt{'paths'},
+		'areas=s@'      => \$opt{'areas'},
 	'task=s'        => \$opt{'task'},
 	'topic=s'       => \$opt{'topic'},
 	'within=s'      => \$opt{'within'},
@@ -340,7 +352,7 @@ sub usage {
 agent_claim.pl - the shared claim board for agents working this repo at once
 
   perl scripts/agent_claim.pl claim --goal "TEXT" [--paths a,b,c] [--task slug]
-                                    [--next TEXT] [--note TEXT] [--agent ID]
+                                    [--areas path#symbol,path#start-end] [--next TEXT] [--note TEXT] [--agent ID]
                                     [--job JOB_ID] [--no-job]
                                     [--id N] [--shared | --no-shared]
                                     [--exclusive | --no-exclusive]
@@ -349,8 +361,8 @@ agent_claim.pl - the shared claim board for agents working this repo at once
                                     [--within DURATION] [--verbose] [--limit N]
                                     [--json] [--ttl SECONDS]
   perl scripts/agent_claim.pl check --paths a,b,c | --task slug
-                                    [--shared] [--json]
-  perl scripts/agent_claim.pl warn --paths a,b,c [--worktree PATH]
+                                    [--shared] [--areas path#symbol,...] [--json]
+  perl scripts/agent_claim.pl warn --paths a,b,c [--areas path#symbol,...] [--worktree PATH]
                                     [--ttl SECONDS] [--json]
   perl scripts/agent_claim.pl release [--id N | --task slug | --worktree PATH]
                                     [--agent ID] [--force]
@@ -423,6 +435,12 @@ who else is working on the file; it never refuses and ignores the claim of
 --worktree (the writing worktree). A claim with --exclusive keeps its paths
 exclusive even where hot, doc or test paths would be reported and allowed: an
 overlap with it is refused unless forced.
+--areas path#symbol or path#start-end narrows a claim inside one big file:
+when both claims declare areas for the exact same file and every pair is
+provably disjoint (different symbols, or non-overlapping line ranges), the
+overlap is reported as an allowed area share; symbol-vs-range, glob paths
+and any missing area keep the whole-file rule. check/warn accept --areas
+too and otherwise inherit them from this worktree's own claim.
 USAGE
 	exit $code;
 }
@@ -737,6 +755,98 @@ sub claim_is_shared {
 	return $c->{'shared'} ? 1 : 0;
 }
 
+# --- Per-file claim areas -------------------------------------------------
+# A claim may name the area of a file it will edit: --areas path#symbol or
+# --areas path#start-end (1-based inclusive line range, on the base the two
+# worktrees share). Areas only ever narrow a conflict, and only when BOTH
+# claims declare areas for the exact same concrete file and every declared
+# pair is provably disjoint: two different symbol names, or two line ranges
+# that do not overlap. A symbol against a range, a glob or directory path, or
+# a missing area on either side is never provable, so the pair falls back to
+# today's whole-file rule (hard/hot/doc/shared/exclusive as before). Legacy
+# claims carry no areas field and read exactly as they always did. The board
+# coordinates intent; it does not prove the merge - the land queue still
+# rebases and serializes, so an area claim that drifts into the other
+# agent's symbol surfaces there, not in a silent overwrite.
+sub parse_area_spec {
+	my ($spec) = @_;
+	return undef unless defined $spec && !ref $spec;
+	my $s = "$spec";
+	$s =~ s/^\s+|\s+$//g;
+	return undef unless $s =~ /^([^#\s,]+)#([^#\s,]+)$/;
+	my ($p, $a) = ($1, $2);
+	$p = norm_path($p);
+	return undef unless length $p && $p !~ /[*?]/;
+	if ($a =~ /^[0-9-]+$/) {
+		return undef unless $a =~ /^(\d+)(?:-(\d+))?$/;
+		my ($lo, $hi) = ($1, defined $2 ? $2 : $1);
+		return undef if $lo < 1 || $hi < $lo;
+		$a = $hi > $lo ? "$lo-$hi" : "$lo";
+	}
+	return ($p, $a);
+}
+
+sub split_areas {
+	my (@raw) = @_;
+	my @out;
+	for my $r (@raw) {
+		next unless defined $r;
+		for my $s (split /,/, $r) {
+			$s =~ s/^\s+|\s+$//g;
+			next unless length $s;
+			my ($p, $a) = parse_area_spec($s);
+			fail(2, "areas must be path#symbol or path#start-end for one file (got '$s')")
+				unless defined $p;
+			push @out, "$p#$a";
+		}
+	}
+	my %seen;
+	return grep { !$seen{$_}++ } @out;
+}
+
+sub claim_areas_of {
+	my ($c) = @_;
+	return (ref $c eq 'HASH' && ref $c->{'areas'} eq 'ARRAY') ? @{ $c->{'areas'} } : ();
+}
+
+sub areas_for_path {
+	my ($c, $path) = @_;
+	my $want = norm_path($path);
+	my @out;
+	for my $spec (claim_areas_of($c)) {
+		my ($p, $a) = parse_area_spec($spec);
+		push @out, $a if defined $p && $p eq $want;
+	}
+	return @out;
+}
+
+sub area_pair_disjoint {
+	my ($a, $b) = @_;
+	my $ra = ($a =~ /^(\d+)(?:-(\d+))?$/) ? [ $1, defined $2 ? $2 : $1 ] : undef;
+	my $rb = ($b =~ /^(\d+)(?:-(\d+))?$/) ? [ $1, defined $2 ? $2 : $1 ] : undef;
+	if ($ra && $rb) { return ($ra->[1] < $rb->[0] || $rb->[1] < $ra->[0]) ? 1 : 0 }
+	return 0 if $ra || $rb;
+	return ($a ne $b) ? 1 : 0;
+}
+
+# Returns (1, label) only when both claims declare areas for the same
+# concrete file and every pair is provably disjoint; (0, '') otherwise.
+sub areas_disjoint_pair {
+	my ($a, $b, $p, $q) = @_;
+	my $np = norm_path($p);
+	return (0, '') unless $np eq norm_path($q);
+	return (0, '') if $np =~ /[*?]/;
+	my @aa = areas_for_path($a, $np);
+	my @bb = areas_for_path($b, $np);
+	return (0, '') unless @aa && @bb;
+	for my $x (@aa) {
+		for my $y (@bb) {
+			return (0, '') unless area_pair_disjoint($x, $y);
+		}
+	}
+	return (1, $p . ' areas ' . join('/', @aa) . ' vs ' . join('/', @bb) . ' (disjoint)');
+}
+
 sub claim_is_exclusive {
 	my ($c) = @_;
 	return $c->{'exclusive'} ? 1 : 0;
@@ -744,7 +854,7 @@ sub claim_is_exclusive {
 
 sub claim_overlaps {
 	my ($a, $b) = @_;
-	my (@hard, @hot, @shared, @task, @doc);
+	my (@hard, @hot, @shared, @task, @doc, @area);
 	my @ap = @{ $a->{'paths'} || [] };
 	my @bp = @{ $b->{'paths'} || [] };
 	my $both_shared = claim_is_shared($a) && claim_is_shared($b);
@@ -755,7 +865,10 @@ sub claim_overlaps {
 			next unless path_hit($p, $q);
 			my $label = $p eq $q ? $p : "$p ~ $q";
 			next if $seen{$label}++;
-			if ($any_exclusive) {
+			my ($disjoint, $alabel) = areas_disjoint_pair($a, $b, $p, $q);
+			if ($disjoint) {
+				push @area, $alabel;
+			} elsif ($any_exclusive) {
 				push @hard, $label;
 			} elsif ($both_shared) {
 				push @shared, $label;
@@ -781,7 +894,7 @@ sub claim_overlaps {
 			}
 		}
 	}
-	return (\@hard, \@hot, \@shared, \@task, \@doc);
+	return (\@hard, \@hot, \@shared, \@task, \@doc, \@area);
 }
 
 sub pad_id {
@@ -810,6 +923,8 @@ sub print_conflict {
 	print "    why:  " . join(', ', @why) . "\n" if @why;
 	print "    shared: yes (co-edit opt-in)\n" if $o->{'shared'};
 	print "    exclusive: yes (overlap refused)\n" if $o->{'exclusive'};
+	my @oareas = claim_areas_of($o);
+	print '    areas: ' . join(', ', @oareas) . "\n" if @oareas;
 	print "    worktree: $o->{'worktree'}\n" if defined $o->{'worktree'} && length $o->{'worktree'};
 }
 
@@ -919,6 +1034,8 @@ sub cmd_claim {
 	$task =~ s{[^A-Za-z0-9_.-]+}{-}g;
 	my $paths_given = (defined $opt{'paths'} && @{ $opt{'paths'} }) ? 1 : 0;
 	my @paths = split_paths(@{ $opt{'paths'} || [] });
+	my $areas_given = defined $opt{'areas'} ? 1 : 0;
+	my @areas = $areas_given ? split_areas(@{ $opt{'areas'} || [] }) : ();
 
 	# Before claiming, guard the slice on the job board. Runs outside the claim
 	# lock because agent_jobs.pl takes the same board lock. Fixture repos without
@@ -959,6 +1076,7 @@ sub cmd_claim {
 			push @gargv, '--title', $goal if length $goal;
 			push @gargv, '--body', $body if length $body;
 			push @gargv, '--paths', join(',', @paths) if @paths;
+		push @gargv, '--areas', join(',', @areas) if @areas;
 			push @gargv, '--task', $task if length $task;
 		}
 		$slice_guard_args = [@gargv];
@@ -1000,7 +1118,7 @@ sub cmd_claim {
 		}
 	}
 
-	my ($status, $claim, $hard, $hot, $shared, $doc);
+	my ($status, $claim, $hard, $hot, $shared, $doc, $area_tmp);
 	with_lock($dir, sub {
 		my @claims = read_claims($dir);
 		my $mine;
@@ -1018,7 +1136,7 @@ sub cmd_claim {
 					. " ($mine->{'id'}); use another worktree or --force");
 			}
 		}
-		my $any_field = defined $opt{'goal'} || $paths_given
+		my $any_field = defined $opt{'goal'} || $paths_given || $areas_given
 			|| defined $opt{'next'} || defined $opt{'note'} || defined $opt{'task'}
 			|| defined $opt{'shared'} || defined $opt{'exclusive'};
 		fail(2, 'claim wants --goal "what you are doing" (and usually --paths)') if !$mine && !$any_field && !length($opt{'goal'} // '');
@@ -1035,6 +1153,9 @@ sub cmd_claim {
 		$c{'task'}     = ($by_id && $mine && !defined $opt{'task'}) ? ($mine->{'task'} // $task) : $task;
 		$c{'goal'}     = defined $opt{'goal'} ? $opt{'goal'} : ($mine ? ($mine->{'goal'} // '') : '');
 		$c{'paths'}    = $paths_given ? \@paths : ($mine && ref $mine->{'paths'} eq 'ARRAY' ? $mine->{'paths'} : []);
+		if ($areas_given) {
+			if (@areas) { $c{'areas'} = \@areas } else { delete $c{'areas'} }
+		}
 		$c{'note'}     = defined $opt{'note'} ? $opt{'note'} : ($mine ? ($mine->{'note'} // '') : '');
 		$c{'next'}     = defined $opt{'next'} ? $opt{'next'} : ($mine ? ($mine->{'next'} // '') : '');
 		$c{'shared'}   = defined $opt{'shared'}
@@ -1069,24 +1190,25 @@ sub cmd_claim {
 
 		fail(2, 'claim needs a non-empty --goal') if !length($c{'goal'} // '');
 
-		my (@hard, @hot, @shared, @doc);
+		my (@hard, @hot, @shared, @doc, @area);
 		for my $other (@claims) {
 			next if ($other->{'id'} // '') eq $id;
 			next if stale_reason($other, $ttl);
-			my ($h, $w, $s, $t, $d) = claim_overlaps(\%c, $other);
+			my ($h, $w, $s, $t, $d, $ar) = claim_overlaps(\%c, $other);
 			push @hard, { claim => $other, paths => $h, tasks => $t } if @$h || @$t;
 			push @hot,  { claim => $other, paths => $w } if @$w;
 			push @shared, { claim => $other, paths => $s } if @$s;
 			push @doc, { claim => $other, paths => $d } if @$d;
+			push @area, { claim => $other, paths => $ar } if @$ar;
 		}
 		if (@hard && !$opt{'force'}) {
-			($status, $claim, $hard, $hot, $shared, $doc) = ('refused', \%c, \@hard, \@hot, \@shared, \@doc);
+			($status, $claim, $hard, $hot, $shared, $doc, $area_tmp) = ('refused', \%c, \@hard, \@hot, \@shared, \@doc, \@area);
 			return;
 		}
 		delete $c{'override'};
 		$c{'override'} = [ map { $_->{'claim'}{'id'} } @hard ] if @hard;
 		write_claim($dir, \%c);
-		($status, $claim, $hard, $hot, $shared, $doc) = ('ok', \%c, \@hard, \@hot, \@shared, \@doc);
+		($status, $claim, $hard, $hot, $shared, $doc, $area_tmp) = ('ok', \%c, \@hard, \@hot, \@shared, \@doc, \@area);
 	});
 
 	my $slice_posted;
@@ -1148,6 +1270,7 @@ sub cmd_claim {
 			hot    => $hot,
 			doc    => $doc,
 			shared => $shared,
+			area   => $area_tmp,
 			hard   => $hard,
 		}), "\n";
 		exit($status eq 'ok' ? 0 : 1);
@@ -1159,6 +1282,7 @@ sub cmd_claim {
 		print_conflict($_, 'shares hot path') for @$hot;
 		print_conflict($_, 'shares doc path') for @$doc;
 		print_conflict($_, 'shares shared path') for @$shared;
+		print_conflict($_, 'shares disjoint area') for @$area_tmp;
 		print "  Coordinate with that claim's agent, narrow --paths, or pass --force to claim anyway.\n";
 		if (grep { $_->{'claim'}{'exclusive'} } @$hard) {
 			print "  A holder marked its paths --exclusive; overlap is refused until it releases (or pass --force).\n";
@@ -1180,9 +1304,12 @@ sub cmd_claim {
 	print "  shared: yes (co-edit opt-in)\n" if $claim->{'shared'};
 	print "  exclusive: yes (no overlap until released)\n" if $claim->{'exclusive'};
 	print '  paths: ', join(', ', @{ $claim->{'paths'} || [] }), "\n" if @{ $claim->{'paths'} || [] };
+	my @claim_areas = claim_areas_of($claim);
+	print '  areas: ', join(', ', @claim_areas), "\n" if @claim_areas;
 	print_conflict($_, 'shares hot path') for @$hot;
 	print_conflict($_, 'shares doc path') for @$doc;
 	print_conflict($_, 'shares shared path') for @$shared;
+	print_conflict($_, 'shares disjoint area') for @$area_tmp;
 	print '  override: claimed over ', join(', ', map { $_->{'claim'}{'id'} } @$hard), "\n" if @$hard;
 	exit 0;
 }
@@ -1215,7 +1342,7 @@ sub compute_overlaps {
 	my @out;
 	for my $i (0 .. $#$claims) {
 		for my $j ($i + 1 .. $#$claims) {
-			my ($h, $w, $s, $t, $d) = claim_overlaps($claims->[$i], $claims->[$j]);
+			my ($h, $w, $s, $t, $d, $ar) = claim_overlaps($claims->[$i], $claims->[$j]);
 			# Name the pair by claim id so the board lines read the same
 			# whichever order the claims were sorted into.
 			my ($ai, $bi) = (($claims->[$i]{'id'} // ''), ($claims->[$j]{'id'} // ''));
@@ -1231,6 +1358,9 @@ sub compute_overlaps {
 			}
 			if (@$s) {
 				push @out, { kind => 'shared', a => $ai, b => $bi, paths => $s };
+			}
+			if (@$ar) {
+				push @out, { kind => 'area', a => $ai, b => $bi, paths => $ar };
 			}
 		}
 	}
@@ -1280,6 +1410,8 @@ sub compact_claim_line {
 	my $flags = '';
 	$flags .= ' [shared]' if $c->{'shared'};
 	$flags .= ' [exclusive]' if $c->{'exclusive'};
+	my @careas = claim_areas_of($c);
+	$flags .= ' [areas: ' . join(',', @careas) . ']' if @careas;
 	return '  ' . ($c->{'id'} // '?') . '  ' . ($c->{'task'} // '?') . '  ' . ($c->{'agent'} // '?')
 		. '  ' . age_text($c->{'age'} // 0) . ' ago' . $flags
 		. (defined $extra && length $extra ? $extra : '')
@@ -1368,6 +1500,8 @@ sub cmd_list {
 			print "    note: $c->{'note'}\n" if length($c->{'note'} // '');
 			print "    shared: yes (co-edit opt-in)\n" if $c->{'shared'};
 			print "    exclusive: yes (no overlap until released)\n" if $c->{'exclusive'};
+			my @vareas = claim_areas_of($c);
+			print '    areas: ' . join(', ', @vareas) . "\n" if @vareas;
 			if (defined $c->{'lease_ttl'}) {
 				print '    phase: ', ($c->{'phase'} || 'working'), ' (pulse ', age_text($c->{'pulse_age'} // 0),
 					' ago, lease ', age_text($c->{'lease_ttl'} // 0), ', ',
@@ -1402,7 +1536,7 @@ sub cmd_list {
 				my $a = $by{ $o->{'a'} } || {};
 				my $b = $by{ $o->{'b'} } || {};
 				my @why = (@{ $o->{'paths'} || [] }, @{ $o->{'tasks'} || [] });
-				my $label = $o->{'kind'} eq 'hard' ? 'HARD  ' : $o->{'kind'} eq 'shared' ? 'SHARED' : $o->{'kind'} eq 'doc' ? 'DOC   ' : 'hot   ';
+				my $label = $o->{'kind'} eq 'hard' ? 'HARD  ' : $o->{'kind'} eq 'shared' ? 'SHARED' : $o->{'kind'} eq 'area' ? 'AREA  ' : $o->{'kind'} eq 'doc' ? 'DOC   ' : 'hot   ';
 				print "  $label  $o->{'a'} (" . ($a->{'agent'} // '?') . ' ' . ($a->{'task'} // '?') . ")"
 					. " ~ $o->{'b'} (" . ($b->{'agent'} // '?') . ' ' . ($b->{'task'} // '?') . "): "
 					. join(', ', @why) . "\n";
@@ -1449,15 +1583,25 @@ sub cmd_check {
 	my $task = defined $opt{'task'} && length $opt{'task'} ? $opt{'task'} : undef;
 	fail(2, 'check wants --paths a,b or --task slug') unless @paths || defined $task;
 
+	# --areas, else inherit the areas this worktree's own claim declared, so a
+	# check from that worktree (and agent_write's area-aware warn) sees the
+	# same disjoint-area answers the claim itself got.
+	my @areas = defined $opt{'areas'} ? split_areas(@{ $opt{'areas'} || [] }) : ();
 	my %probe = ( id => '', task => $task // '', paths => \@paths, worktree => $root, shared => $opt{'shared'} ? 1 : 0 );
-	my (@hard, @hot, @shared, @doc);
+	if (!@areas) {
+		my ($mine) = grep { norm_path($_->{'worktree'} // '') eq norm_path($root) && !stale_reason($_, $ttl) } read_claims($dir);
+		@areas = $mine ? claim_areas_of($mine) : ();
+	}
+	$probe{'areas'} = \@areas if @areas;
+	my (@hard, @hot, @shared, @doc, @area);
 	for my $other (read_claims($dir)) {
 		next if stale_reason($other, $ttl);
-		my ($h, $w, $s, $t, $d) = claim_overlaps(\%probe, $other);
+		my ($h, $w, $s, $t, $d, $ar) = claim_overlaps(\%probe, $other);
 		push @hard, { claim => $other, paths => $h, tasks => $t } if @$h || @$t;
 		push @hot,  { claim => $other, paths => $w } if @$w;
 		push @shared, { claim => $other, paths => $s } if @$s;
 		push @doc, { claim => $other, paths => $d } if @$d;
+		push @area, { claim => $other, paths => $ar } if @$ar;
 	}
 
 	if ($opt{'json'}) {
@@ -1467,6 +1611,7 @@ sub cmd_check {
 			hot       => \@hot,
 			doc       => \@doc,
 			shared    => \@shared,
+			area      => \@area,
 		}), "\n";
 		exit(@hard ? 1 : 0);
 	}
@@ -1476,6 +1621,7 @@ sub cmd_check {
 		print_conflict($_, 'shares hot path') for @hot;
 		print_conflict($_, 'shares doc path') for @doc;
 		print_conflict($_, 'shares shared path') for @shared;
+		print_conflict($_, 'shares disjoint area') for @area;
 		if (grep { $_->{'claim'}{'shared'} } @hard) {
 			print "  A holder marks its paths shared; pass --shared to co-edit if you both agree.\n";
 		}
@@ -1484,10 +1630,13 @@ sub cmd_check {
 	print_conflict($_, 'shares hot path') for @hot;
 	print_conflict($_, 'shares doc path') for @doc;
 	print_conflict($_, 'shares shared path') for @shared;
+	print_conflict($_, 'shares disjoint area') for @area;
 	if (@shared) {
 		print 'shared: co-editing ' . join(', ', map { $_->{'claim'}{'id'} } @shared) . " active claim(s)\n";
 	} elsif (@doc) {
 		print 'doc: prose overlap with ' . join(', ', map { $_->{'claim'}{'id'} } @doc) . " active claim(s) (reported, allowed)\n";
+	} elsif (@area) {
+		print 'area: same file, disjoint declared areas with ' . join(', ', map { $_->{'claim'}{'id'} } @area) . " active claim(s) (reported, allowed)\n";
 	} else {
 		print 'clear: no active claim on ' . join(', ', @paths) . "\n";
 	}
@@ -1501,15 +1650,21 @@ sub cmd_warn {
 	my @paths = split_paths(@{ $opt{'paths'} || [] });
 	fail(2, 'warn wants --paths a,b') unless @paths;
 	my $wt = norm_path(defined $opt{'worktree'} && length $opt{'worktree'} ? $opt{'worktree'} : $root);
+	my @areas = defined $opt{'areas'} ? split_areas(@{ $opt{'areas'} || [] }) : ();
 	my %self = (
 		id => '', task => '', paths => \@paths, worktree => $wt,
 		shared => $opt{'shared'} ? 1 : 0,
 	);
+	if (!@areas) {
+		my ($mine) = grep { norm_path($_->{'worktree'} // '') eq $wt && !stale_reason($_, $ttl) } read_claims($dir);
+		@areas = $mine ? claim_areas_of($mine) : ();
+	}
+	$self{'areas'} = \@areas if @areas;
 	my @warnings;
 	for my $other (read_claims($dir)) {
 		next if stale_reason($other, $ttl);
 		next if norm_path($other->{'worktree'} // '') eq $wt;
-		my ($h, $w, $s, $t, $d) = claim_overlaps(\%self, $other);
+		my ($h, $w, $s, $t, $d, $ar) = claim_overlaps(\%self, $other);
 		my @why = (@$h, @$w, @$s, @$d, @$t);
 		next unless @why;
 		my $kind = (@$h || @$t) ? 'hard' : @$s ? 'shared' : @$d ? 'doc' : 'hot';
@@ -1523,6 +1678,7 @@ sub cmd_warn {
 			worktree => $other->{'worktree'} // '',
 			shared => $other->{'shared'} ? 1 : 0,
 			exclusive => $other->{'exclusive'} ? 1 : 0,
+			areas => [ claim_areas_of($other) ],
 			kind => $kind,
 			paths => \@paths_hit,
 			tasks => \@tasks_hit,
@@ -1548,6 +1704,7 @@ sub cmd_warn {
 		print '  why:  ' . join(', ', @why) . "\n" if @why;
 		print "  shared: yes (co-edit opt-in)\n" if $w->{'shared'};
 		print "  exclusive: yes (no overlap until released)\n" if $w->{'exclusive'};
+		print '  areas: ' . join(', ', @{ $w->{'areas'} || [] }) . "\n" if @{ $w->{'areas'} || [] };
 		print "  worktree: $w->{'worktree'}\n" if defined $w->{'worktree'} && length $w->{'worktree'};
 	}
 	return;

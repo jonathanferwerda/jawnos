@@ -5436,6 +5436,11 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			unless grep { $_ eq $do } @claim_cmds;
 		my $agent = &subs::coding_claim_agent($claim_scope);
 		my @paths = map { "$_" } grep { defined && !ref && length "$_" } @{ (ref $action->{'paths'} eq 'ARRAY') ? $action->{'paths'} : [] };
+		my @areas = map { "$_" } grep { defined && !ref && length "$_" } @{ (ref $action->{'areas'} eq 'ARRAY') ? $action->{'areas'} : [] };
+		for my $area (@areas) {
+			return 'refused: claim areas must be path#symbol or path#start-end (no commas or spaces)'
+				unless $area =~ /^[^#\s,]+#[^#\s,]+$/;
+		}
 		my $ttl;
 		if (defined $action->{'ttl'} && !ref $action->{'ttl'} && length "$action->{'ttl'}") {
 			return 'refused: claim ttl must be a number of seconds (0..604800)'
@@ -5461,6 +5466,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 				push @argv, "--$k", $v;
 			}
 			push @argv, '--paths', join(',', @paths) if @paths;
+			push @argv, '--areas', join(',', @areas) if @areas;
 			push @argv, '--agent', $agent;
 			my $thread = $thread_conversation->();
 			push @argv, '--thread', $thread if length $thread;
@@ -5540,6 +5546,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 				unless @paths || (defined $action->{'task'} && !ref $action->{'task'} && length "$action->{'task'}");
 			push @argv, '--paths', join(',', @paths) if @paths;
 			push @argv, '--task', "$action->{'task'}" if defined $action->{'task'} && !ref $action->{'task'} && length "$action->{'task'}";
+			push @argv, '--areas', join(',', @areas) if @areas;
 			push @argv, '--shared' if $flag->('shared');
 			push @argv, '--ttl', $ttl if defined $ttl;
 		}

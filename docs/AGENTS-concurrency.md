@@ -117,6 +117,23 @@ worktree and paths the way `jawnos_write` names them:
   one-sided `--shared` still refuses (the refusal points at `--shared`). `--no-shared` turns the
   opt-in off on a refresh. The overlap is still printed with the other claim, so each agent sees
   who else is changing the file.
+- **Areas narrow a big file.** `claim --areas path#symbol` (or `path#start-end` for a 1-based
+  inclusive line range on the shared base) declares the area of one file the claim will edit,
+  instead of the whole file. When **both** claims declare areas for the exact same concrete file
+  and every pair is provably disjoint — different symbol names, or non-overlapping ranges — the
+  overlap is reported as `shares disjoint area` (`AREA` in `list --verbose`, `area` in JSON) and
+  allowed, never refused: `exclusive` reads on the declared area, so it does not block a disjoint
+  area either. Anything unprovable falls back to the whole-file rules above: a missing area on
+  either side (legacy claims have none and read as whole-file claims), a symbol against a range,
+  an overlapping pair, or a glob/directory path. `check --areas` and `warn --areas` ask as an area
+  (and inherit this worktree claim's areas when none is passed, so `agent_write` warnings stay
+  quiet for a disjoint neighbour); a refresh without `--areas` keeps them, `--areas ''` clears
+  them, and changing the area form past a neighbour needs coordination or the owner's `--force`
+  refresh. The slice guard and `take` cover apply the same disjoint test, so a second agent on a
+  disjoint area claims and takes its own slice instead of waiting for a release. Areas coordinate
+  intent, they do not prove the merge: edits that drift outside the declared area, or shared
+  imports/headers both sides touch, still surface as a rebase conflict in the land queue, which
+  remains the serializer.
 - **Messages between agents.** `perl scripts/agent_claim.pl message --to <claim-id|task|agent>
   --text "what is changing" [--priority normal|high|emergency]` writes a note to
   `<git-common-dir>/agent-claims/messages/`; `inbox` prints notes addressed to this agent or this
@@ -369,7 +386,8 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   and it refuses a job whose code paths another live claim or another agent's in-progress job already
   covers (`kind: covered`, hot, prose and test paths ignored, stale claims with a gone worktree or expired
   pulse lease do not block, a shared co-edit claim does not cover when the taker's own claim carries
-  `--shared`, and a job whose recorded holder claim is gone or stale no longer covers) so the agent finds
+  `--shared`, claims whose declared areas are disjoint from the taker's areas on the same file do not
+  cover (see "Areas narrow a big file" above), and a job whose recorded holder claim is gone or stale no longer covers) so the agent finds
   out before working, not after. `--force` takes it over,
   records the displaced cover on the answer (`displaced`) and messages each displaced claim holder; a
   `take` refusal whose holder looks stale says so and names adopt/--force. `guard --job N` reports the

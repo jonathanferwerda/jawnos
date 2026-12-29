@@ -92,6 +92,7 @@ GetOptions(
 	'note=s'        => \$opt{'note'},
 	'label=s@'      => \$opt{'label'},
 	'paths|path=s@' => \$opt{'paths'},
+	'areas=s@'      => \$opt{'areas'},
 	'status=s'      => \$opt{'status'},
 	'vote=s'        => \$opt{'vote'},
 	'id=s'          => \$opt{'id'},
@@ -469,8 +470,66 @@ sub reconcile_stale_jobs {
 # same rule the claim board applies, and a job whose recorded holder claim is
 # no longer live (released, expired, or gone) is an orphan and does not cover.
 # Returns blocker records for take.
+# Per-file claim areas (agent_claim.pl --areas path#symbol|path#start-end),
+# mirrored here in miniature: areas only stop a cover/block when BOTH sides
+# declare areas for the exact same concrete file and every pair is provably
+# disjoint (different symbols, or non-overlapping line ranges). Anything else
+# - a missing area, a symbol against a range, a glob path - covers as before.
+sub job_area_parts {
+	my ($spec) = @_;
+	return () unless defined $spec && !ref $spec && "$spec" =~ /^([^#\s,]+)#([^#\s,]+)$/;
+	my ($p, $a) = (norm_path($1), $2);
+	return () if $p =~ /[*?]/;
+	if ($a =~ /^[0-9-]+$/) {
+		return () unless $a =~ /^(\d+)(?:-(\d+))?$/ && $1 >= 1 && (!defined $2 || $2 >= $1);
+	}
+	return ($p, $a);
+}
+
+sub job_split_areas {
+	my (@raw) = @_;
+	my @out;
+	for my $r (@raw) {
+		next unless defined $r;
+		for my $s (split /,/, $r) {
+			$s =~ s/^\s+|\s+$//g;
+			next unless length $s;
+			my ($p, $a) = job_area_parts($s);
+			fail(2, "areas must be path#symbol or path#start-end for one file (got '$s')") unless defined $p;
+			push @out, "$p#$a";
+		}
+	}
+	my %seen;
+	return grep { !$seen{$_}++ } @out;
+}
+
+sub job_claim_areas {
+	my ($c) = @_;
+	return (ref $c eq 'HASH' && ref $c->{'areas'} eq 'ARRAY') ? @{ $c->{'areas'} } : ();
+}
+
+sub job_areas_disjoint {
+	my ($aa, $bb, $path) = @_;
+	my @alist = ref $aa eq 'ARRAY' ? @$aa : ();
+	my @blist = ref $bb eq 'ARRAY' ? @$bb : ();
+	my $want = norm_path($path);
+	my @as = map { my ($p, $a) = job_area_parts($_); (defined $p && $p eq $want) ? $a : () } @alist;
+	my @bs = map { my ($p, $a) = job_area_parts($_); (defined $p && $p eq $want) ? $a : () } @blist;
+	return 0 unless @as && @bs;
+	for my $x (@as) {
+		for my $y (@bs) {
+			my $rx = ($x =~ /^(\d+)(?:-(\d+))?$/) ? [ $1, defined $2 ? $2 : $1 ] : undef;
+			my $ry = ($y =~ /^(\d+)(?:-(\d+))?$/) ? [ $1, defined $2 ? $2 : $1 ] : undef;
+			if ($rx && $ry) { return 0 unless $rx->[1] < $ry->[0] || $ry->[1] < $rx->[0] }
+			elsif ($rx || $ry) { return 0 }
+			else { return 0 if $x eq $y }
+		}
+	}
+	return 1;
+}
+
 sub take_other_cover {
-	my ($board, $job, $siblings, $agent, $worktree, $claim_id, $thread) = @_;
+	my ($board, $job, $siblings, $agent, $worktree, $claim_id, $thread, $probe_areas) = @_;
 	my @jpaths = grep { defined && length } @{ $job->{'paths'} || [] };
 	return () unless @jpaths;
 	my $mywt = norm_path($worktree // '');
@@ -479,6 +538,10 @@ sub take_other_cover {
 		defined $claim_id && length $claim_id && pad_id($_->{'id'} // '') eq pad_id($claim_id)
 	} @claims;
 	my $my_shared = ($mine && $mine->{'shared'}) ? 1 : 0;
+	# Declared areas win over the stored claim's: agent_claim.pl guard passes
+	# the areas being claimed now, before the refreshed claim reaches disk.
+	my @my_areas = (ref $probe_areas eq 'ARRAY' && @$probe_areas)
+		? @$probe_areas : ($mine ? job_claim_areas($mine) : ());
 	my %live_claim;
 	for my $c (@claims) {
 		next if take_claim_stale($c);
@@ -497,6 +560,7 @@ sub take_other_cover {
 			for my $b (@{ $c->{'paths'} || [] }) {
 				next unless job_path_matches($a, $b);
 				next if take_path_shared($a) && take_path_shared($b);
+				next if norm_path($a) eq norm_path($b) && job_areas_disjoint(\@my_areas, [ job_claim_areas($c) ], $a);
 				push @hit, $a unless grep { $_ eq $a } @hit;
 			}
 		}
@@ -525,8 +589,10 @@ sub take_other_cover {
 		next if $ost eq 'done' || $ost eq 'open';
 		next unless job_owner_differs($other, $agent, $worktree, $claim_id, $thread);
 		my $ocid = pad_id($other->{'claim_id'} // '');
+		my $holder_claim;
 		if (length $ocid) {
 			next unless $live_claim{$ocid};
+			$holder_claim = $live_claim{$ocid};
 			next if $my_shared && $live_claim{$ocid}{'shared'};
 		}
 		my @hit;
@@ -534,6 +600,8 @@ sub take_other_cover {
 			for my $b (@{ $other->{'paths'} || [] }) {
 				next unless job_path_matches($a, $b);
 				next if take_path_shared($a) && take_path_shared($b);
+				next if $holder_claim && norm_path($a) eq norm_path($b)
+					&& job_areas_disjoint(\@my_areas, [ job_claim_areas($holder_claim) ], $a);
 				push @hit, $a unless grep { $_ eq $a } @hit;
 			}
 		}
@@ -1202,8 +1270,17 @@ sub guard_title_match {
 # touched the same file is not the same slice). Roadmap containers are plans,
 # not slices, so they are excluded.
 sub guard_matching_jobs {
-	my ($jobs, $probe) = @_;
+	my ($jobs, $probe, $board) = @_;
 	my @probe_paths = @{ (ref $probe->{'paths'} eq 'ARRAY') ? $probe->{'paths'} : [] };
+	my @probe_areas = @{ (ref $probe->{'areas'} eq 'ARRAY') ? $probe->{'areas'} : [] };
+	my %live_areas;
+	if (defined $board && length $board && @probe_areas) {
+		for my $c (read_claims($board)) {
+			next if take_claim_stale($c);
+			my $cid = pad_id($c->{'id'} // '');
+			$live_areas{$cid} = [ job_claim_areas($c) ] if length $cid;
+		}
+	}
 	my %cand;
 	for my $j (@{$jobs || []}) {
 		next unless ref $j eq 'HASH';
@@ -1211,6 +1288,7 @@ sub guard_matching_jobs {
 		next unless length $id;
 		next if grep { lc($_) eq 'roadmap' } @{ $j->{'labels'} || [] };
 		my $hit = guard_title_match($j, $probe) ? 1 : 0;
+		my $by_title = $hit;
 		my $st = lc($j->{'status'} // 'open');
 		my $is_active = ($st eq 'done') ? 0
 			: (($st =~ /^(?:claimed|planning|building|testing)$/
@@ -1224,6 +1302,27 @@ sub guard_matching_jobs {
 					next if job_doc_path($a) && job_doc_path($b);
 					$hit = 1;
 				}
+			}
+		}
+		# A by-path-only match whose holder's live claim works a disjoint
+		# declared area of the same file is not this slice: the two agents are
+		# on different areas, so the match must not block the second claim.
+		# A title/task match stays matched - that really is the same slice.
+		if ($hit && !$by_title && $is_active && @probe_areas) {
+			my $ocid = pad_id($j->{'claim_id'} // '');
+			my $holder_areas = length $ocid ? $live_areas{$ocid} : undef;
+			if ($holder_areas && @$holder_areas) {
+				my ($saw_pair, $all_disjoint) = (0, 1);
+				for my $a (@probe_paths) {
+					for my $b (@{ $j->{'paths'} || [] }) {
+						next unless job_path_matches($a, $b);
+						next if job_doc_path($a) && job_doc_path($b);
+						$saw_pair++;
+						$all_disjoint = 0
+							unless norm_path($a) eq norm_path($b) && job_areas_disjoint(\@probe_areas, $holder_areas, $a);
+					}
+				}
+				$hit = 0 if $saw_pair && $all_disjoint;
 			}
 		}
 		$cand{$id} = 1 if $hit;
@@ -1252,6 +1351,7 @@ sub cmd_guard {
 	my $wt    = defined $opt{'worktree'} && length $opt{'worktree'} ? $opt{'worktree'} : $root;
 	my $claim_id = defined $opt{'claim'} && length $opt{'claim'} ? pad_id($opt{'claim'}) : undef;
 	my @paths = split_paths(@{ $opt{'paths'} || [] });
+	my @areas = job_split_areas(@{ $opt{'areas'} || [] });
 	my @labels = split_labels(@{ $opt{'label'} || [] });
 	my $title = defined $opt{'title'} && length trim_text($opt{'title'}) ? trim_text($opt{'title'})
 		: (defined $opt{'goal'} ? trim_text($opt{'goal'}) : '');
@@ -1273,7 +1373,7 @@ sub cmd_guard {
 		my $b = job_guard_blocker($job, $agent, $wt, $claim_id, $thread);
 		push @blockers, $b if $b;
 		if (!$b || $b->{'kind'} ne 'done') {
-			my @cover = take_other_cover($board, $job, \@jobs, $agent, $wt, $claim_id, $thread);
+			my @cover = take_other_cover($board, $job, \@jobs, $agent, $wt, $claim_id, $thread, \@areas);
 			for my $c (@cover) {
 				push @blockers, {
 					kind => 'covered', id => ($c->{'id'} // ''), title => ($c->{'goal'} // ''),
@@ -1288,8 +1388,8 @@ sub cmd_guard {
 	}
 	else {
 		my $probe = { title => $title, body => (defined $opt{'body'} ? trim_text($opt{'body'}) : ''),
-			paths => \@paths, labels => \@labels, task => $task };
-		my @matches = guard_matching_jobs(\@jobs, $probe);
+			paths => \@paths, labels => \@labels, task => $task, areas => \@areas };
+		my @matches = guard_matching_jobs(\@jobs, $probe, $board);
 		my (@usable_mine, @usable_open);
 		for my $m (@matches) {
 			my $b = job_guard_blocker($m, $agent, $wt, $claim_id, $thread);
@@ -1327,7 +1427,7 @@ sub cmd_guard {
 			worktree => ($job->{'worktree'} // ''), claim_id => ($job->{'claim_id'} // '') } : undef),
 		blockers => \@blockers,
 		similar => \@similar,
-		probe => { title => $title, task => $task, paths => \@paths },
+		probe => { title => $title, task => $task, paths => \@paths, areas => \@areas },
 	);
 	$out{'reason'} = join('; ', map { $_->{'reason'} } @blockers) if @blockers;
 	if ($opt{'json'}) {

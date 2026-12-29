@@ -555,4 +555,42 @@ my $cid_e = $m14->[3]{result}{content}[0]{text} // '';
 like($cid_e, qr/beta-claim-note-only/, 'the other claim owner receives its own note');
 unlike($cid_e, qr/alpha-claim-note-only/, 'and not the first owner\'s');
 
+# Per-file claim areas through the MCP tools: disjoint declared areas on one
+# big file claim and check fine; a missing area keeps the refusal.
+is(git_in($repo, 'worktree', 'add', '-q', "$repo/.worktrees/atask", '-b', 'agent/atask'), 0, 'fixture worktree atask');
+is(git_in($repo, 'worktree', 'add', '-q', "$repo/.worktrees/aother", '-b', 'agent/aother'), 0, 'fixture worktree aother');
+my ($rcA, $mA, $eA) = run_mcp_steps($repo,
+	call(1, 'jawnos_claim', {
+		action => 'claim', goal => 'mcp area alpha', paths => [ 'lib/BigMcp.pm' ],
+		areas => [ 'lib/BigMcp.pm#alphaSym' ], worktree => 'atask', scope => 'areascopeA',
+	}),
+	call(2, 'jawnos_claim', {
+		action => 'claim', goal => 'mcp area beta', paths => [ 'lib/BigMcp.pm' ],
+		areas => [ 'lib/BigMcp.pm#betaSym' ], worktree => 'aother', scope => 'areascopeB',
+	}),
+	call(3, 'jawnos_claims', {
+		action => 'check', paths => [ 'lib/BigMcp.pm' ],
+		areas => [ 'lib/BigMcp.pm#gammaSym' ], scope => 'areascopeC',
+	}),
+	call(4, 'jawnos_claims', {
+		action => 'check', paths => [ 'lib/BigMcp.pm' ], scope => 'areascopeC',
+	}),
+	call(5, 'jawnos_claim', {
+		action => 'claim', goal => 'bad area', paths => [ 'lib/BigMcp.pm' ],
+		areas => [ 'lib/BigMcp.pm' ], worktree => 'atask', scope => 'areascopeA',
+	}),
+);
+is($rcA, 0, 'areas MCP session exits 0') or diag("stderr: $eA");
+is($mA->[0]{result}{isError}, 0, 'area claim succeeds through the tool') or diag($mA->[0]{result}{content}[0]{text} // '');
+my ($area_claim_id) = ($mA->[0]{result}{content}[0]{text} // '') =~ /claimed (\d+)/;
+my $area_file = defined $area_claim_id ? claim_file($area_claim_id) : undef;
+is_deeply($area_file ? $area_file->{'areas'} : undef, [ 'lib/BigMcp.pm#alphaSym' ], 'areas are stored on the claim');
+is($mA->[1]{result}{isError}, 0, 'a disjoint area claim on the same file succeeds');
+like($mA->[1]{result}{content}[0]{text} // '', qr/shares disjoint area/, 'the disjoint area share is reported');
+is($mA->[2]{result}{isError}, 0, 'check with a disjoint area passes');
+like($mA->[2]{result}{content}[0]{text} // '', qr/area: same file, disjoint declared areas/, 'check names the area share');
+is($mA->[3]{result}{isError}, 1, 'check without areas still refuses the held file');
+ok($mA->[4]{error}, 'a malformed area is a JSON-RPC error');
+like($mA->[4]{error}{message} // '', qr/areas\[\d+\] must be path#symbol or path#start-end/, 'and names the area shape');
+
 done_testing;
