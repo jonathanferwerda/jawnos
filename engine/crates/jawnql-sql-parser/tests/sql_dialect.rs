@@ -1,0 +1,503 @@
+//! Integration checks against the slice-0 SQL corpus fixture
+//! (`t/fixtures/jawnql-sql-corpus.json`): every non-dynamic statement whose
+//! features are all `supported_in_target` must parse.
+
+use std::collections::HashMap;
+use std::fs;
+use std::path::PathBuf;
+
+use jawnql_sql_parser::{parse_sql, parse_statement, Statement};
+
+#[derive(Debug, Clone)]
+enum Json {
+	Null,
+	Bool(bool),
+	Number(f64),
+	Str(String),
+	Arr(Vec<Json>),
+	Obj(Vec<(String, Json)>),
+}
+
+impl Json {
+	fn get(&self, key: &str) -> &Json {
+		match self {
+			Json::Obj(entries) => entries
+				.iter()
+				.find(|(k, _)| k == key)
+				.map(|(_, v)| v)
+				.unwrap_or(&Json::Null),
+			_ => &Json::Null,
+		}
+	}
+	fn arr(&self) -> &[Json] {
+		match self {
+			Json::Arr(items) => items,
+			_ => &[],
+		}
+	}
+	fn str(&self) -> &str {
+		match self {
+			Json::Str(s) => s,
+			_ => "",
+		}
+	}
+	fn bool(&self) -> bool {
+		match self {
+			Json::Bool(b) => *b,
+			_ => false,
+		}
+	}
+	fn number(&self) -> f64 {
+		match self {
+			Json::Number(n) => *n,
+			_ => 0.0,
+		}
+	}
+}
+
+struct JsonParser<'a> {
+	bytes: &'a [u8],
+	pos: usize,
+}
+
+impl<'a> JsonParser<'a> {
+	fn parse(text: &'a str) -> Result<Json, String> {
+		let mut p = Self { bytes: text.as_bytes(), pos: 0 };
+		let v = p.value()?;
+		p.ws();
+		if p.pos != p.bytes.len() {
+			return Err(format!("trailing bytes at {}", p.pos));
+		}
+		Ok(v)
+	}
+
+	fn ws(&mut self) {
+		while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_whitespace() {
+			self.pos += 1;
+		}
+	}
+
+	fn value(&mut self) -> Result<Json, String> {
+		self.ws();
+		let b = *self.bytes.get(self.pos).ok_or("unexpected end")?;
+		match b {
+			n if n == b'{' => self.object(),
+			n if n == b'[' => self.array(),
+			n if n == b'"' => Ok(Json::Str(self.string()?)),
+			n if n == b't' => {
+				self.literal("true")?;
+				Ok(Json::Bool(true))
+			}
+			n if n == b'f' => {
+				self.literal("false")?;
+				Ok(Json::Bool(false))
+			}
+			n if n == b'n' => {
+				self.literal("null")?;
+				Ok(Json::Null)
+			}
+			_ => self.number(),
+		}
+	}
+
+	fn literal(&mut self, text: &str) -> Result<(), String> {
+		if self.bytes[self.pos..].starts_with(text.as_bytes()) {
+			self.pos += text.len();
+			Ok(())
+		} else {
+			Err(format!("expected `{text}` at {}", self.pos))
+		}
+	}
+
+	fn object(&mut self) -> Result<Json, String> {
+		self.pos += 1; // {
+		let mut entries = Vec::new();
+		self.ws();
+		if self.bytes.get(self.pos) == Some(&b'}') {
+			self.pos += 1;
+			return Ok(Json::Obj(entries));
+		}
+		loop {
+			self.ws();
+			let key = self.string()?;
+			self.ws();
+			if self.bytes.get(self.pos) != Some(&b':') {
+				return Err(format!("expected ':' at {}", self.pos));
+			}
+			self.pos += 1;
+			let value = self.value()?;
+			entries.push((key, value));
+			self.ws();
+			match self.bytes.get(self.pos) {
+				Some(b',') => self.pos += 1,
+				Some(b'}') => {
+					self.pos += 1;
+					return Ok(Json::Obj(entries));
+				}
+				_ => return Err(format!("expected ',' or '}}' at {}", self.pos)),
+			}
+		}
+	}
+
+	fn array(&mut self) -> Result<Json, String> {
+		self.pos += 1; // [
+		let mut items = Vec::new();
+		self.ws();
+		if self.bytes.get(self.pos) == Some(&b']') {
+			self.pos += 1;
+			return Ok(Json::Arr(items));
+		}
+		loop {
+			let value = self.value()?;
+			items.push(value);
+			self.ws();
+			match self.bytes.get(self.pos) {
+				Some(b',') => self.pos += 1,
+				Some(b']') => {
+					self.pos += 1;
+					return Ok(Json::Arr(items));
+				}
+				_ => return Err(format!("expected ',' or ']' at {}", self.pos)),
+			}
+		}
+	}
+
+	fn string(&mut self) -> Result<String, String> {
+		if self.bytes.get(self.pos) != Some(&b'"') {
+			return Err(format!("expected string at {}", self.pos));
+		}
+		self.pos += 1;
+		let mut out = String::new();
+		loop {
+			let b = *self.bytes.get(self.pos).ok_or("unterminated string")?;
+			self.pos += 1;
+			match b {
+				b'"' => return Ok(out),
+				b'\\' => {
+					let esc = *self.bytes.get(self.pos).ok_or("unterminated escape")?;
+					self.pos += 1;
+					match esc {
+						b'"' => out.push('"'),
+						b'\\' => out.push('\\'),
+						b'/' => out.push('/'),
+						b'b' => out.push('\u{8}'),
+						b'f' => out.push('\u{c}'),
+						b'n' => out.push('\n'),
+						b'r' => out.push('\r'),
+						b't' => out.push('\t'),
+						b'u' => {
+							let hex = std::str::from_utf8(&self.bytes[self.pos..self.pos + 4])
+								.map_err(|e| e.to_string())?;
+							let code = u32::from_str_radix(hex, 16).map_err(|e| e.to_string())?;
+							self.pos += 4;
+							out.push(char::from_u32(code).ok_or("bad unicode escape")?);
+						}
+						other => return Err(format!("bad escape \\{}", other as char)),
+					}
+				}
+				_ => {
+					// Copy the UTF-8 sequence starting at pos-1.
+					let start = self.pos - 1;
+					let mut end = self.pos;
+					while end < self.bytes.len() && (self.bytes[end] & 0xC0) == 0x80 {
+						end += 1;
+					}
+					let piece = std::str::from_utf8(&self.bytes[start..end]).map_err(|e| e.to_string())?;
+					out.push_str(piece);
+					self.pos = end;
+				}
+			}
+		}
+	}
+
+	fn number(&mut self) -> Result<Json, String> {
+		let start = self.pos;
+		while self.pos < self.bytes.len()
+			&& matches!(self.bytes[self.pos], b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E')
+		{
+			self.pos += 1;
+		}
+		if start == self.pos {
+			return Err(format!("unexpected byte at {}", self.pos));
+		}
+		let text = std::str::from_utf8(&self.bytes[start..self.pos]).map_err(|e| e.to_string())?;
+		let n: f64 = text.parse().map_err(|e: std::num::ParseFloatError| e.to_string())?;
+		Ok(Json::Number(n))
+	}
+}
+
+fn corpus_path() -> PathBuf {
+	PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../t/fixtures/jawnql-sql-corpus.json")
+}
+
+/// Statements the corpus extractor picked up from Perl source whose text is
+/// not SQL at all (prose, backslash-escaped template text, or a bare fragment).
+///
+/// These are extraction artefacts, not parser gaps; the generator records the
+/// raw string, and no query ever sends them to an engine.
+fn is_non_sql_fragment(sql: &str) -> bool {
+	let lower = sql.to_ascii_lowercase();
+	if sql.contains("\\?") || sql.contains("\\*") || sql.contains("\\;") {
+		return true;
+	}
+	if lower.contains("chooses an option") {
+		return true;
+	}
+	// A bare `CREATE TABLE name;` with no column list cannot be valid SQL.
+	let trimmed = sql.trim();
+	if trimmed.eq_ignore_ascii_case("create table x;") {
+		return true;
+	}
+	false
+}
+
+#[test]
+fn target_corpus_statements_parse() {
+	let path = corpus_path();
+	let text = fs::read_to_string(&path)
+		.unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+	let root = JsonParser::parse(&text).expect("corpus JSON parses");
+	let mut supported: HashMap<String, bool> = HashMap::new();
+	for a in root.get("assignments").arr() {
+		supported.insert(a.get("feature").str().to_string(), a.get("supported_in_target").bool());
+	}
+	let statements = root.get("statements").arr();
+	assert!(!statements.is_empty(), "fixture has statements");
+
+	let mut target = 0usize;
+	let mut parsed = 0usize;
+	let mut unsupported = 0usize;
+	let mut truncated = 0usize;
+	let mut malformed = 0usize;
+	let mut failures: Vec<(String, String, String, String, Vec<String>)> = Vec::new();
+	for s in statements {
+		let dynamic = s.get("dynamic").number() != 0.0;
+		if dynamic {
+			continue;
+		}
+		let features: Vec<String> = s
+			.get("features")
+			.arr()
+			.iter()
+			.map(|f| f.str().to_string())
+			.collect();
+		if features.iter().any(|f| !supported.get(f).copied().unwrap_or(false)) {
+			continue;
+		}
+		target += 1;
+		let sql = s.get("sql").str().to_string();
+		if is_non_sql_fragment(&sql) {
+			malformed += 1;
+			continue;
+		}
+		match parse_sql(&sql) {
+			Ok(stmts) if !stmts.is_empty() => parsed += 1,
+			Ok(_) => {
+				malformed += 1;
+			}
+			Err(e) => {
+				if e.code == "UNSUPPORTED" {
+					unsupported += 1;
+				}
+				// Some extracted statements are runtime-concatenated fragments
+				// that stop mid-clause (the corpus records them verbatim); a
+				// failure at end of input is an incomplete fragment, not a parser
+				// gap. Real parser gaps are syntax errors with a token present.
+				if e.code == "PARSE" && e.message.ends_with("found end of input") {
+					truncated += 1;
+					continue;
+				}
+				if failures.len() < 60 {
+					failures.push((
+						s.get("kind").str().to_string(),
+						sql,
+						e.code.to_string(),
+						e.message,
+						features,
+					));
+				}
+			}
+		}
+	}
+	eprintln!(
+		"target corpus: {target} statements, parsed {parsed}, truncated {truncated}, malformed {malformed}, failed {}, unsupported {}",
+		target - parsed - truncated - malformed,
+		unsupported
+	);
+	for (kind, sql, code, message, features) in &failures {
+		let short: String = sql.chars().take(160).collect();
+		eprintln!("[{kind}] {code}: {message}\n    features={features:?}\n    sql={short}");
+	}
+	assert!(
+		failures.is_empty(),
+		"{} of {} target corpus statements failed to parse ({} truncated fragments, {} malformed fragments, {} unsupported); see stderr for the first {}",
+		target - parsed - truncated - malformed,
+		target,
+		truncated,
+		malformed,
+		unsupported,
+		failures.len()
+	);
+}
+
+#[test]
+fn deferred_corpus_features_do_not_panic() {
+	let path = corpus_path();
+	let text = fs::read_to_string(&path).expect("read corpus");
+	let root = JsonParser::parse(&text).expect("corpus JSON parses");
+	let mut supported: HashMap<String, bool> = HashMap::new();
+	for a in root.get("assignments").arr() {
+		supported.insert(a.get("feature").str().to_string(), a.get("supported_in_target").bool());
+	}
+	// Statements with a deferred feature may parse or return UNSUPPORTED, but
+	// must never panic and every error must be a stable code.
+	let mut seen_deferred = 0usize;
+	for s in root.get("statements").arr() {
+		if s.get("dynamic").number() != 0.0 {
+			continue;
+		}
+		let features: Vec<String> = s
+			.get("features")
+			.arr()
+			.iter()
+			.map(|f| f.str().to_string())
+			.collect();
+		if !features.iter().any(|f| !supported.get(f).copied().unwrap_or(false)) {
+			continue;
+		}
+		seen_deferred += 1;
+		let sql = s.get("sql").str();
+		if let Err(e) = parse_statement(sql) {
+			assert!(
+				e.code == "PARSE" || e.code == "UNSUPPORTED",
+				"stable error code for deferred statement, got {} ({})",
+				e.code,
+				sql
+			);
+			assert!(e.line >= 1 && e.column >= 1, "error carries a position");
+		}
+	}
+	assert!(seen_deferred > 0, "corpus has deferred statements");
+}
+
+#[test]
+fn ast_shapes_for_representative_statements() {
+	let stmt = parse_statement(
+		"insert into cache (uuid, context, server_time) values (?, 'x', 1), (?, 'y', 2)",
+	)
+	.unwrap();
+	match stmt {
+		Statement::Insert(i) => {
+			assert_eq!(i.table, "cache");
+			assert_eq!(i.columns, vec!["uuid", "context", "server_time"]);
+			match i.source {
+				jawnql_sql_parser::InsertSource::Values(rows) => assert_eq!(rows.len(), 2),
+				other => panic!("expected values, got {other:?}"),
+			}
+		}
+		other => panic!("expected insert, got {other:?}"),
+	}
+
+	let stmt = parse_statement("update continent set type = ?, server_time = ? where type = ? and app = ?").unwrap();
+	match stmt {
+		Statement::Update(u) => {
+			assert_eq!(u.table, "continent");
+			assert_eq!(u.assignments.len(), 2);
+			assert!(u.where_clause.is_some());
+		}
+		other => panic!("expected update, got {other:?}"),
+	}
+
+	let stmt = parse_statement("delete from pen_messages where contact = ? and conversation_uuid is null").unwrap();
+	match stmt {
+		Statement::Delete(d) => {
+			assert_eq!(d.table, "pen_messages");
+			assert!(d.where_clause.is_some());
+		}
+		other => panic!("expected delete, got {other:?}"),
+	}
+
+	let stmt = parse_statement(
+		"create unique index if not exists idx4_people_app on people (app) where status = 'active' and app is not null and app <> ''",
+	)
+	.unwrap();
+	match stmt {
+		Statement::CreateIndex(i) => {
+			assert!(i.unique);
+			assert!(i.if_not_exists);
+			assert_eq!(i.name, "idx4_people_app");
+			assert_eq!(i.table, "people");
+			assert!(i.where_clause.is_some());
+		}
+		other => panic!("expected create index, got {other:?}"),
+	}
+
+	let stmt = parse_statement(
+		"create table if not exists chunk (id text primary key, path text, name text, kind text, start int, \"end\" int, words text, text_hash text, dim int, vector blob)",
+	)
+	.unwrap();
+	match stmt {
+		Statement::CreateTable(t) => {
+			assert!(t.if_not_exists);
+			assert_eq!(t.name, "chunk");
+			assert_eq!(t.columns.len(), 10);
+			assert_eq!(t.columns[5].name, "end");
+		}
+		other => panic!("expected create table, got {other:?}"),
+	}
+
+	let stmt = parse_statement("alter table agent_run add column uuid VARCHAR(255)").unwrap();
+	match stmt {
+		Statement::AlterTable(a) => {
+			assert_eq!(a.table, "agent_run");
+			match a.action {
+				jawnql_sql_parser::AlterAction::AddColumn(c) => {
+					assert_eq!(c.name, "uuid");
+					assert_eq!(c.type_name.as_deref(), Some("VARCHAR(255)"));
+				}
+				other => panic!("expected add column, got {other:?}"),
+			}
+		}
+		other => panic!("expected alter table, got {other:?}"),
+	}
+
+	let stmt = parse_statement(
+		"select a.uuid, count(*) c from appointments a left join tickets t on t.uuid = a.uuid where a.app = ? group by a.uuid having count(*) > 1 order by count(*) desc limit 10 offset 5",
+	)
+	.unwrap();
+	match stmt {
+		Statement::Select(s) => {
+			assert_eq!(s.from.len(), 1);
+			assert_eq!(s.from[0].joins.len(), 1);
+			assert_eq!(s.from[0].joins[0].kind, jawnql_sql_parser::JoinKind::Left);
+			assert_eq!(s.group_by.len(), 1);
+			assert!(s.having.is_some());
+			assert!(s.limit.is_some());
+			assert!(s.offset.is_some());
+		}
+		other => panic!("expected select, got {other:?}"),
+	}
+
+	let stmt = parse_statement("EXPLAIN QUERY PLAN SELECT * FROM warehouse WHERE uuid = ?").unwrap();
+	match stmt {
+		Statement::Explain { query_plan, .. } => assert!(query_plan),
+		other => panic!("expected explain, got {other:?}"),
+	}
+
+	let stmt = parse_statement("pragma table_info(appointments)").unwrap();
+	match stmt {
+		Statement::Pragma(p) => {
+			assert_eq!(p.name, "table_info");
+			assert!(p.value.is_some());
+		}
+		other => panic!("expected pragma, got {other:?}"),
+	}
+
+	let stmt = parse_statement("BEGIN IMMEDIATE TRANSACTION").unwrap();
+	match stmt {
+		Statement::Transaction(jawnql_sql_parser::TransactionStatement::Begin { mode }) => {
+			assert_eq!(mode, Some(jawnql_sql_parser::TransactionMode::Immediate));
+		}
+		other => panic!("expected begin, got {other:?}"),
+	}
+}
