@@ -1128,7 +1128,8 @@ sub tool_list {
 				. 'tool call (this or spawn_agent or a tested write) yields after about two minutes '
 				. 'with a job id so the agent can take a model turn and keep its prompt cache warm: '
 				. 'call jawnos_run with only {"job":"..."} to keep waiting, and repeat until the '
-				. 'result arrives.',
+				. 'result arrives. A successful git commit command resets this thread\'s survey budget '
+				. 'like a changed write.',
 			inputSchema => {
 				type => 'object',
 				properties => {
@@ -6545,7 +6546,11 @@ sub mcp_survey_begin {
 	# scratch write, a no-op, a dry-run or a refused/failed write. 'progress' is
 	# the legacy label from an older McpSurvey; accept both.
 	if ($kind eq 'write' || $kind eq 'progress') {
-		return { kind => 'write', key => $key, now => $now };
+		# A jawnos_run git commit is decided from the command result, not a
+		# write JSON (mcp_survey_commit_progress in mcp_survey_finish).
+		my $s = { kind => 'write', key => $key, now => $now };
+		$s->{'run_commit'} = 1 if $name eq 'jawnos_run';
+		return $s;
 	}
 	my $st = mcp_survey_state_get($key);
 	my $refusal = eval { subs::mcp_survey_refusal($st, $limits, $now) };
@@ -6586,9 +6591,11 @@ sub mcp_survey_begin {
 	return { kind => 'read', note => (defined $note ? $note : '') };
 }
 
-# Decide a write/patch after it ran: a changed or newly created tree file resets
-# the survey (and the repeat fingerprints); a checkpoint or gitignored scratch
-# write, a no-op, a dry-run or a refused/failed write counts as a read turn instead.
+# Decide a write, patch or git commit run after it ran: a changed or newly
+# created tree file (or a successful git commit) resets the survey (and the
+# repeat fingerprints); a checkpoint or gitignored scratch write, a no-op, a
+# dry-run, a git commit that reported nothing to commit (or failed) or a
+# refused/failed write counts as a read turn instead.
 sub mcp_survey_finish {
 	my ($survey, $result, $error) = @_;
 	return $survey unless ref $survey eq 'HASH' && ($survey->{'kind'} // '') eq 'write';
@@ -6596,9 +6603,20 @@ sub mcp_survey_finish {
 	return $survey unless length $key && mcp_survey_module_loaded();
 	my $now = Time::HiRes::time();
 	my $progress = 0;
+	my $text = '';
 	if (!defined $error && ref $result eq 'HASH') {
 		my $c0 = ref $result->{'content'} eq 'ARRAY' ? $result->{'content'}[0] : undef;
-		my $text = ref $c0 eq 'HASH' ? ($c0->{'text'} // '') : '';
+		$text = ref $c0 eq 'HASH' ? ($c0->{'text'} // '') : '';
+	}
+	if ($survey->{'run_commit'}) {
+		if (!defined $error && ref $result eq 'HASH') {
+			my $is_err = $result->{'isError'} ? 1 : 0;
+			$progress = 1 if eval {
+				subs::mcp_survey_commit_progress({ ok => ($is_err ? 0 : 1), text => $text })
+			};
+		}
+	}
+	elsif (!defined $error && ref $result eq 'HASH') {
 		my $json = (defined $text && length $text) ? eval { JSON::PP->new->decode($text) } : undef;
 		$progress = 1 if eval { subs::mcp_survey_write_progress($json) };
 	}

@@ -167,6 +167,41 @@ is(subs::mcp_survey_tool_kind('spawn_agent', { scope => 'write' }), 'read', 'a w
 is(subs::mcp_survey_tool_kind('spawn_agent', {}), 'read', 'a read-scope subagent is a read');
 is(subs::mcp_survey_tool_kind('jawnos_read', {}), 'read', 'a read is a read');
 is(subs::mcp_survey_tool_kind('jawnos_run', {}), 'read', 'a run is a read');
+is(subs::mcp_survey_tool_kind('jawnos_run', { command => 'git commit -m "msg"' }), 'progress',
+	'a jawnos_run git commit is a progress candidate');
+is(subs::mcp_survey_tool_kind('jawnos_run', { command => 'git status' }), 'read',
+	'a plain git status run is still a survey read');
+is(subs::mcp_survey_tool_kind('jawnos_run', { command => 'git commit --dry-run' }), 'read',
+	'a git commit dry run is a survey read, never progress');
+is(subs::mcp_survey_git_commit('cd /x && git add -A && git commit -q -m "msg"'), 1,
+	'a chained git commit command is recognised');
+is(subs::mcp_survey_git_commit('git -C dir commit --amend --no-edit'), 1,
+	'a git commit with global options is recognised');
+is(subs::mcp_survey_git_commit('/usr/bin/git commit -m x'), 1,
+	'an absolute git path is recognised');
+is(subs::mcp_survey_git_commit('FOO=1 git commit -m x'), 1,
+	'an environment prefix still invokes git commit');
+is(subs::mcp_survey_git_commit('git commit -m "--dry-run"'), 1,
+	'a message value that looks like an option is still a commit');
+is(subs::mcp_survey_git_commit('git log --grep "git commit"'), 0,
+	'a git log search for git commit is not a commit');
+is(subs::mcp_survey_git_commit('echo git commit'), 0,
+	'an echo that mentions git commit is not a commit');
+is(subs::mcp_survey_git_commit('git commit --dry-run'), 0,
+	'a git commit dry run is not a commit');
+is(subs::mcp_survey_git_commit('git commit --help'), 0,
+	'a git commit help is not a commit');
+is(subs::mcp_survey_git_commit('git commit-graph write'), 0,
+	'git commit-graph is not a commit');
+is(subs::mcp_survey_git_commit(undef), 0, 'an absent command is not a commit');
+is(subs::mcp_survey_commit_progress({ ok => 1, text => '[working abc1234] survey commit' }), 1,
+	'a successful git commit is progress even with -q empty output');
+is(subs::mcp_survey_commit_progress({ ok => 0, text => 'nothing to commit, working tree clean' }), 0,
+	'a failed git commit is not progress');
+is(subs::mcp_survey_commit_progress({ ok => 1, text => "On branch working\nnothing to commit, working tree clean\n" }), 0,
+	'git reporting nothing to commit is not progress');
+is(subs::mcp_survey_commit_progress({ ok => 1, text => 'no changes added to commit (use "git add")' }), 0,
+	'no staged changes is not progress');
 is(subs::mcp_survey_tool_kind('jawnos_privacy_scope', {}), 'none', 'the scope tool is neutral');
 is(subs::mcp_survey_tool_kind('jawnos_survey', {}), 'none', 'jawnos_survey is neutral so a spent thread can ask');
 is(subs::mcp_survey_repeat_key('jawnos_survey', { reason => 'x' }), '', 'a survey request is not repeat-tracked');
@@ -890,6 +925,29 @@ my $rjson = eval { JSON::PP->new->decode(text($w3m->[8])) };
 ok($rjson && !$rjson->{ok}, 'a refused write returns ok false');
 like(text($w3m->[9]), qr/^refused: survey budget spent/,
 	'no-op, dry-run and refused writes leave the budget spent');
+
+# A successful git commit run through jawnos_run resets a spent budget; a failed
+# commit (nothing to commit) and a dry run do not.
+my $CG1 = 'commitscope0001';
+my $CG2 = 'commitscope0002';
+is(git_in($wrepo, 'worktree', 'add', '-q', "$wrepo/.worktrees/commit", '-b', 'agent/commit'), 0, 'commit fixture worktree');
+put_file("$wrepo/.worktrees/commit/lib/Thing.txt", 'line one' . chr(10) . 'line two committed' . chr(10));
+my ($cg1c, $cg1m, $cg1e) = run_mcp_steps($wrepo, {}, $five_reads->($CG1),
+	call(7, 'jawnos_run', { command => 'git add -A && git commit -q -m "survey commit"', cwd => "$wrepo/.worktrees/commit", scope => $CG1 }),
+	$wread->(8, $CG1, 6));
+is($cg1c, 0, 'git commit session exits 0') or diag("stderr: $cg1e");
+like(text($cg1m->[5]), qr/Survey budget spent: 5 turns/, 'five reads spend the hard budget before the commit');
+unlike(text($cg1m->[6]), qr/^refused:/, 'a git commit run is not refused by the spent survey');
+like(text($cg1m->[7]), qr/Survey: 4 turns and \d+ min left before a write is required/,
+	'a successful git commit run resets the survey budget for the next read');
+my ($cg2c, $cg2m, $cg2e) = run_mcp_steps($wrepo, {}, $five_reads->($CG2),
+	call(7, 'jawnos_run', { command => 'git commit -m "nothing here"', cwd => "$wrepo/.worktrees/commit", scope => $CG2 }),
+	$wread->(8, $CG2, 6));
+is($cg2c, 0, 'failed commit session exits 0') or diag("stderr: $cg2e");
+like(text($cg2m->[6]), qr/nothing to commit/, 'the clean worktree reports nothing to commit');
+like(text($cg2m->[7]), qr/^refused: survey budget spent/,
+	'a failed git commit does not reset the spent survey budget');
+
 # The lifetime ceiling refuses reads across a real write too.
 my $W4 = 'writescope00004';
 my ($w4c, $w4m, $w4e) = run_mcp_steps($wrepo, { JAWNOS_MCP_SURVEY_TURNS_TOTAL => '7' }, $five_reads->($W4),

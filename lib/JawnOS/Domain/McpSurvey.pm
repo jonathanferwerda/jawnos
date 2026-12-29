@@ -141,13 +141,15 @@ sub mcp_survey_limits {
 # server checks its result after the write runs (mcp_survey_write_progress) and
 # only a changed tracked or new (untracked) file resets the budget - a
 # scratch/checkpoint file, a no-op rewrite or a refused/failed write does not.
-# It keeps the legacy 'progress' label so an old server script resets on it as
-# before and a new script treats it as the post-result candidate too; an old
-# script with a new library can never fall through to a refusal on an unknown
-# kind. jawnos_cat in read mode is a survey read (never progress), exactly like
-# a read, grep, run, tests, help, fetch or subagent (any scope: delegation is a
-# survey turn, not a tracked write by this thread); the scope, clock and
-# claim-board tools are neutral bookkeeping.
+# A jawnos_run that invokes git commit is a progress candidate too (decided by
+# mcp_survey_commit_progress from the exit status and output), since committing
+# the tracked work is progress. They keep the legacy 'progress' label so an old
+# server script resets on it as before and a new script treats it as the
+# post-result candidate too; an old script with a new library can never fall
+# through to a refusal on an unknown kind. jawnos_cat in read mode is a survey
+# read (never progress), exactly like a read, grep, run, tests, help, fetch or
+# subagent (any scope: delegation is a survey turn, not a tracked write by this
+# thread); the scope, clock and claim-board tools are neutral bookkeeping.
 # A team wait: a leader sitting for agents' mail, not surveying the tree. Only
 # the blocking waits count - jawnos_team wait (including a joins wait), receive
 # with a wait key (the server sends --wait for it) and peasant await/
@@ -195,6 +197,9 @@ sub mcp_survey_tool_kind {
 		return $mode eq 'read' ? 'read' : 'progress';
 	}
 	return 'progress' if $tool eq 'jawnos_write' || $tool eq 'jawnos_patch';
+	if ($tool eq 'jawnos_run' && ref $args eq 'HASH' && &mcp_survey_git_commit($args->{'command'})) {
+		return 'progress';
+	}
 	return 'none' if $tool eq 'jawnos_claim';
 	return 'none' if &mcp_survey_exempt_time($tool, $args);
 	return 'read';
@@ -217,6 +222,154 @@ sub mcp_survey_pause {
 	$next{'started'} = $started + $e if $started > 0;
 	$next{'last'} = $last + $e if $last > 0;
 	return \%next;
+}
+
+# Split a shell command into simple commands (token word lists), splitting on
+# unquoted ; | & newlines and parentheses and respecting single/double quotes,
+# backslash escapes and comments. Used only to recognise a git commit.
+sub mcp_survey_shell_segments {
+	my ($command) = @_;
+	return () unless defined $command && !ref $command && length $command;
+	my (@segments, @words);
+	my $word = '';
+	my $in_word = 0;
+	my $quote = '';
+	my $i = 0;
+	my $n = length $command;
+	my $push_word = sub {
+		if ($in_word) {
+			push @words, $word;
+			$word = '';
+			$in_word = 0;
+		}
+	};
+	my $push_seg = sub {
+		$push_word->();
+		push @segments, [ @words ] if @words;
+		@words = ();
+	};
+	while ($i < $n) {
+		my $c = substr($command, $i, 1);
+		if (length $quote) {
+			if ($c eq '\\' && $quote eq '"' && $i + 1 < $n) {
+				$word .= substr($command, $i + 1, 1);
+				$i += 2;
+				next;
+			}
+			if ($c eq $quote) { $quote = ''; $i++; next; }
+			$word .= $c;
+			$i++;
+			next;
+		}
+		if ($c eq "'" || $c eq '"') {
+			$quote = $c;
+			$in_word = 1;
+			$i++;
+			next;
+		}
+		if ($c eq '\\' && $i + 1 < $n) {
+			$word .= substr($command, $i + 1, 1);
+			$in_word = 1;
+			$i += 2;
+			next;
+		}
+		if ($c eq ' ' || $c eq "\t" || $c eq "\r" || $c eq '>' || $c eq '<') {
+			$push_word->();
+			$i++;
+			next;
+		}
+		if ($c eq ';' || $c eq "\n" || $c eq '|' || $c eq '&' || $c eq '(' || $c eq ')' || $c eq '{' || $c eq '}') {
+			$push_seg->();
+			$i++;
+			next;
+		}
+		if ($c eq '#' && !$in_word) {
+			$push_seg->();
+			$i++ while $i < $n && substr($command, $i, 1) ne "\n";
+			next;
+		}
+		$word .= $c;
+		$in_word = 1;
+		$i++;
+	}
+	$push_seg->();
+	return @segments;
+}
+
+# Whether a shell command invokes git commit for real: a segment whose command
+# is git (after environment assignments and common wrappers), whose subcommand
+# is commit, and which is not a --dry-run or --help. A git log/show grep for
+# "git commit", an echo or a quoted string is not a commit. Pure.
+sub mcp_survey_git_commit {
+	my ($command) = @_;
+	return 0 unless defined $command && !ref $command && length $command;
+	my %commit_value = map { $_ => 1 }
+		qw(-m -F -C -c --author --date --fixup --squash --template --cleanup --trailer --pathspec-from-file -S --reuse-message -t);
+	for my $words (&mcp_survey_shell_segments($command)) {
+		next unless ref $words eq 'ARRAY' && @$words;
+		my @w = @$words;
+		while (@w) {
+			my $t = $w[0];
+			last unless defined $t;
+			if ($t =~ /^[A-Za-z_][A-Za-z0-9_]*=/) { shift @w; next; }
+			if ($t eq 'env' || $t eq 'command' || $t eq 'exec' || $t eq 'time' || $t eq 'timeout' || $t eq 'sudo') {
+				shift @w;
+				while (@w) {
+					my $o = $w[0];
+					if ($o =~ /^-/) {
+						shift @w;
+						shift @w if $o eq '-u' || $o eq '-g' || $o eq '-C' || $o eq '-n' || $o eq '-s' || $o eq '--user' || $o eq '--chdir';
+						next;
+					}
+					if ($o =~ /^[A-Za-z_][A-Za-z0-9_]*=/) { shift @w; next; }
+					if ($t eq 'timeout' && $o =~ /^\d/) { shift @w; next; }
+					last;
+				}
+				next;
+			}
+			last;
+		}
+		next unless @w;
+		(my $cmd = $w[0]) =~ s{.*/}{};
+		next unless $cmd eq 'git';
+		shift @w;
+		my $sub = '';
+		while (@w) {
+			my $t = shift @w;
+			if (defined $t && $t =~ /^-/) {
+				shift @w if $t eq '-C' || $t eq '-c' || $t eq '--git-dir' || $t eq '--work-tree'
+					|| $t eq '--namespace' || $t eq '--exec-path' || $t eq '--config-env';
+				next;
+			}
+			$sub = defined $t ? $t : '';
+			last;
+		}
+		next unless $sub eq 'commit';
+		my $bad = 0;
+		while (@w) {
+			my $a = shift @w;
+			last if !defined $a;
+			last if $a eq '--';
+			if ($commit_value{$a}) { shift @w; next; }
+			if ($a eq '--dry-run' || $a eq '--help' || $a eq '-h') { $bad = 1; last; }
+		}
+		return 0 if $bad;
+		return 1;
+	}
+	return 0;
+}
+
+# Whether a git commit run result counts as progress: the command exited 0 and
+# git did not report that there was nothing to commit. $result is
+# { ok => 0/1, text => ... }. Pure.
+sub mcp_survey_commit_progress {
+	my ($result) = @_;
+	return 0 unless ref $result eq 'HASH';
+	return 0 unless $result->{'ok'};
+	my $text = $result->{'text'};
+	$text = '' unless defined $text && !ref $text;
+	return 0 if $text =~ /\b(?:nothing|no changes) (?:added )?to commit\b/i;
+	return 1;
 }
 
 # Whether a write/patch/cat write result counts as progress: the write succeeded, at

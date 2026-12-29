@@ -321,6 +321,10 @@ until the worktree claim links a live slice (`.shots/` and gitignored files exem
   by default; it starts at the audit marker) or `perl scripts/tests_for.pl ...`
   work without exposing raw private or
   censor-triggering text. Exit status is reported. Placeholders in the command are restored through the scope before it runs.
+  A command that invokes `git commit` is a progress candidate for the survey budget:
+  a successful commit (exit 0, git not reporting nothing to commit) resets it
+  like a changed write, while a `--dry-run`, `--help`, failed or
+  nothing-to-commit commit counts as a read turn.
   A grep-like command (`rg`, `ripgrep`, `grep`, `egrep`, `fgrep`, `ag`, `ack` or `git grep`,
   including `-e`/`--regexp` or first-positional patterns) whose pattern is
   a bare identifier is refused once per name until `jawnos_where` answers it, with its own
@@ -531,10 +535,11 @@ the wait is not repeat-tracked. The exemption is only the blocking wait: a
 still reads the mailbox and counts like any read. A `jawnos_tests`
 list (`run` absent or false) is still an ordinary read. A write is
 decided after its result: only a `jawnos_write`/`jawnos_patch`/`jawnos_cat` write or append that reported `ok`,
-`changed` (or a newly created file) and a path that is not gitignored scratch
-counts as progress - a
+`changed` (or a newly created file) and a path that is not gitignored scratch,
+or a `jawnos_run` whose command invokes `git commit` and exited 0 without
+reporting nothing to commit, counts as progress - a
 checkpoint in `.shots/`, a no-op rewrite, a `--dry-run`, a refused or failed
-write, a `jawnos_claim` (neutral bookkeeping), `jawnos_land` or a test run
+write, a failed or nothing-to-commit `git commit`, a `jawnos_claim` (neutral bookkeeping), `jawnos_land` or a test run
 (exempt) and a `spawn_agent` (a survey turn in either scope) do not reset it. The pure rule reports a write, patch or cat write/append as the
 legacy `progress` kind so a server script started before an update still resets
 as before, while the current server accepts both `progress` and `write` and
