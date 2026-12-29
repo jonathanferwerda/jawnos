@@ -170,3 +170,71 @@ fn generator_and_worker_api_still_survive_collection() {
     rt.collect_garbage();
     assert_eq!(rt.eval("g.next().value").unwrap(), Value::Num(3.0));
 }
+
+#[test]
+fn dropped_generators_and_async_fns_are_reclaimed() {
+    // (job 00000643) With the blanket roots gone, a generator nobody can
+    // reach (its suspended frame included) and an unreferenced async
+    // function object are ordinary garbage again. Generator frames take
+    // two collections: their suspended roots unregister when the sweep
+    // drops the dead generator's continuation, freeing the frame's
+    // contents on the next cycle (floating garbage for one cycle).
+    let mut rt = Runtime::new();
+    rt.collect_garbage();
+    let base = rt.heap_objects();
+    rt.eval(
+        "function* gen() { var local = { n: 1 }; yield local.n; }\n\
+         for (var i = 0; i < 1000; i++) { var g = gen(); g.next(); } g = null;",
+    )
+    .unwrap();
+    rt.drain_jobs().unwrap();
+    rt.collect_garbage();
+    rt.collect_garbage();
+    assert!(
+        rt.heap_objects() <= base + 4,
+        "live {} above baseline {base} after dropping generators",
+        rt.heap_objects()
+    );
+    live_after(
+        "for (var i = 0; i < 1000; i++) { var af = async function (n) { var local = { n: n }; await Promise.resolve(n); return local.n; }; af(i); }",
+    );
+}
+
+#[test]
+fn suspended_yield_frame_locals_survive_collection() {
+    // (job 00000643) A plain-yield suspension roots its frame env exactly
+    // like an await suspension does.
+    let mut rt = Runtime::new();
+    rt.eval(
+        "function* gen() { var local = { label: 'yield-local' }; yield 1; return local.label; }\n\
+         var g = gen();\n\
+         var first = g.next().value;",
+    )
+    .unwrap();
+    for _ in 0..10 {
+        rt.eval("for (var j = 0; j < 200; j++) { ({ junk: j }); }").unwrap();
+        rt.collect_garbage();
+    }
+    assert_eq!(rt.eval("first").unwrap(), Value::Num(1.0));
+    assert_eq!(rt.eval("g.next().value").unwrap(), Value::Str("yield-local".to_string()));
+
+    // yield*: the inner generator's locals and the outer frame both ride
+    // the delegation continuations' registered roots.
+    let mut rt = Runtime::new();
+    rt.eval(
+        "function* inner() { var il = { label: 'inner-local' }; yield 1; return il.label; }\n\
+         function* outer() { var ol = { label: 'outer-local' }; var r = yield* inner(); yield ol.label + ':' + r; }\n\
+         var og = outer();\n\
+         var ofirst = og.next().value;",
+    )
+    .unwrap();
+    for _ in 0..10 {
+        rt.eval("for (var j = 0; j < 200; j++) { ({ junk: j }); }").unwrap();
+        rt.collect_garbage();
+    }
+    assert_eq!(rt.eval("ofirst").unwrap(), Value::Num(1.0));
+    assert_eq!(
+        rt.eval("og.next().value").unwrap(),
+        Value::Str("outer-local:inner-local".to_string())
+    );
+}

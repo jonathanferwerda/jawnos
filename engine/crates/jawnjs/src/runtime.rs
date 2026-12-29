@@ -44,6 +44,29 @@ pub struct GeneratorState {
     pub(crate) is_async: bool,
 }
 
+/// One suspended continuation's GC roots (job 00000643): the marker token
+/// the owning `SuspendedRootGuard` unregisters by, plus the frame envs and
+/// captured values to trace while the continuation is pending.
+type SuspendedRootEntry = (Arc<Mutex<()>>, Vec<Arc<Mutex<Env>>>, Vec<Value>);
+
+/// Unregisters a suspended continuation's roots when dropped — on resume
+/// (the wrapped closure drops it before calling through) and on drop
+/// without resuming (a generator closed or collected while suspended, so
+/// its frame cannot leak roots forever).
+struct SuspendedRootGuard {
+    registry: Arc<Mutex<Vec<SuspendedRootEntry>>>,
+    marker: Arc<Mutex<()>>,
+}
+
+impl Drop for SuspendedRootGuard {
+    fn drop(&mut self) {
+        let ptr = Arc::as_ptr(&self.marker) as usize;
+        if let Ok(mut roots) = self.registry.lock() {
+            roots.retain(|(token, _, _)| Arc::as_ptr(token) as usize != ptr);
+        }
+    }
+}
+
 /// A JavaScript value crossing the host ABI.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
@@ -375,11 +398,14 @@ pub struct Runtime {
     gc_requested: Option<Arc<AtomicBool>>,
     /// Number of ticks that observed a pending GC request.
     safepoint_hits: Option<Arc<AtomicUsize>>,
-    /// Roots held by suspended continuations (job 00000636 (c)): a pending
-    /// await/yield continuation holds its frame env and captured locals only
-    /// in opaque Rust state, so the collector traces these until it resumes.
-    /// Keyed by a token Arc created per suspension.
-    suspended_roots: Vec<(Arc<Mutex<()>>, Vec<Arc<Mutex<Env>>>, Vec<Value>)>,
+    /// Roots held by suspended continuations (jobs 00000636 (c), 00000643):
+    /// a pending await/yield continuation holds its frame env and captured
+    /// locals only in opaque Rust state, so the collector traces these
+    /// until it resumes — or its continuation is dropped (a generator
+    /// closed or collected without resuming), which the guard in
+    /// `SuspendedRootGuard` handles. Shared behind Arc/Mutex so the guard
+    /// inside the continuation can unregister on drop.
+    suspended_roots: Arc<Mutex<Vec<SuspendedRootEntry>>>,
     /// Live thread controls whose queued tasks hold Values (job 00000636
     /// (b)); installed by `SharedRuntime` so queued work is traced.
     thread_controls: Option<Arc<Mutex<Vec<Arc<threads::ThreadControl>>>>>,
@@ -447,7 +473,7 @@ impl Runtime {
             interrupt: None,
             gc_requested: None,
             safepoint_hits: None,
-            suspended_roots: Vec::new(),
+            suspended_roots: Arc::new(Mutex::new(Vec::new())),
             thread_controls: None,
         };
         let global = rt.alloc(ObjKind::Global);
@@ -960,31 +986,11 @@ impl Runtime {
             }
         }
         envs.push(self.global_env.clone());
-        let mut has_generator = false;
+        // Native closures with opaque Rust state root themselves via
+        // native_root until their state is consumed (release_native_root);
+        // user closures are traced through their captured env when marked.
         for (index, object) in self.heap.iter().enumerate() {
-            let borrow = object.lock().unwrap_or_else(|p| p.into_inner());
-            let is_generator = matches!(&borrow.kind, ObjKind::Generator(_));
-            // User closures are ordinary objects now: their environment is
-            // traced when they are marked. An async function object stays a
-            // conservative root because a suspended await frame keeps its call
-            // environment only in the Rust continuation (job 00000513 fix 5).
-            let async_function = match &borrow.kind {
-                ObjKind::Function { f: Func::User(user), .. } => user.is_async,
-                _ => false,
-            };
-            let root = is_generator || async_function || borrow.native_root;
-            drop(borrow);
-            if is_generator {
-                has_generator = true;
-            }
-            if root {
-                objects.push(ObjId(index));
-            }
-        }
-        // A suspended generator's continuation closures can capture values we
-        // cannot introspect; keep its heap reachable while one is live.
-        if has_generator {
-            for index in 0..len {
+            if object.lock().unwrap_or_else(|p| p.into_inner()).native_root {
                 objects.push(ObjId(index));
             }
         }
@@ -1020,13 +1026,20 @@ impl Runtime {
         for id in &self.call_stack {
             objects.push(*id);
         }
-        // Suspended async frames: their call envs live only inside the
-        // opaque CPS continuation (job 00000636 (c)).
-        for (_, root_envs, root_values) in &self.suspended_roots {
-            envs.extend(root_envs.iter().cloned());
-            for value in root_values {
-                if let Value::Obj(id) = value {
-                    objects.push(*id);
+        // Suspended async/yield frames: their call envs and captured
+        // locals live only inside opaque CPS continuations (jobs 00000636
+        // (c), 00000643); the registry holds them until resume or drop.
+        {
+            let roots = self
+                .suspended_roots
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            for (_, root_envs, root_values) in roots.iter() {
+                envs.extend(root_envs.iter().cloned());
+                for value in root_values {
+                    if let Value::Obj(id) = value {
+                        objects.push(*id);
+                    }
                 }
             }
         }
@@ -5939,19 +5952,27 @@ impl Runtime {
     }
 
     /// Wrap a suspension continuation so its frame envs and captured locals
-    /// stay GC roots while pending (job 00000636 (c)) and are dropped the
-    /// moment it resumes.
+    /// stay GC roots while pending (jobs 00000636 (c), 00000643) and are
+    /// dropped the moment it resumes — or is dropped without resuming (a
+    /// generator closed/collected while suspended), via the guard the
+    /// wrapped closure owns.
     fn wrap_suspended_cont(
         &mut self,
         envs: Vec<Arc<Mutex<Env>>>,
         values: Vec<Value>,
         cont: SuspendCont,
     ) -> SuspendCont {
-        let markr = Arc::new(Mutex::new(()));
-        self.suspended_roots.push((markr.clone(), envs, values));
+        let marker = Arc::new(Mutex::new(()));
+        self.suspended_roots
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push((marker.clone(), envs, values));
+        let guard = SuspendedRootGuard {
+            registry: self.suspended_roots.clone(),
+            marker,
+        };
         Box::new(move |rt, result| {
-            let ptr = Arc::as_ptr(&markr) as usize;
-            rt.suspended_roots.retain(|(t, _, _)| Arc::as_ptr(t) as usize != ptr);
+            drop(guard);
             cont(rt, result)
         })
     }

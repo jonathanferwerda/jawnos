@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7733 - jawnjs GC: trace yield continuations and remove blanket generator/async roots (job 00000643)
 - v0.1.7732 - land: build the queue summary from the ticket index instead of decoding every ticket
 - v0.1.7731 - claim board: one-hour stale lease reopens unfinished linked job
 - v0.1.7730 - MCP: add jawnos_loiter to wait for messages, landings, files and times

@@ -167,10 +167,22 @@ fn await_flow(rt: &mut Runtime, value: Value, env: Arc<Mutex<Env>>, cont: S<Valu
     SuspendFlow::Await(pid, cont)
 }
 
-fn yield_flow(value: Value, cont: S<Value>) -> SuspendFlow {
+fn yield_flow(
+    rt: &mut Runtime,
+    value: Value,
+    env: Arc<Mutex<Env>>,
+    cont: S<Value>,
+) -> SuspendFlow {
+    // (job 00000643) Like await_flow: the frame env lives only in this
+    // opaque continuation while the generator is suspended; root it until
+    // the continuation resumes or is dropped.
     SuspendFlow::Yield(
         value,
-        Box::new(move |rt, result| call(&cont, rt, result)),
+        rt.wrap_suspended_cont(
+            vec![env],
+            Vec::new(),
+            Box::new(move |rt, result| call(&cont, rt, result)),
+        ),
     )
 }
 
@@ -198,7 +210,12 @@ fn iterator_result(rt: &mut Runtime, result: Value) -> Result<(Value, bool), Sig
     Ok((value, done))
 }
 
-fn start_yield_star(rt: &mut Runtime, iterable: Value, cont: S<Value>) -> SuspendFlow {
+fn start_yield_star(
+    rt: &mut Runtime,
+    iterable: Value,
+    env: Arc<Mutex<Env>>,
+    cont: S<Value>,
+) -> SuspendFlow {
     let has_next = match &iterable {
         Value::Obj(id) => match iterator_method(rt, &iterable, "next") {
             Ok(method) => method.is_some() || rt.kind_tag(*id) == "generator",
@@ -207,11 +224,11 @@ fn start_yield_star(rt: &mut Runtime, iterable: Value, cont: S<Value>) -> Suspen
         _ => false,
     };
     if has_next {
-        return yield_star_object_step(rt, iterable, Ok(Value::Undefined), cont);
+        return yield_star_object_step(rt, iterable, Ok(Value::Undefined), &env, cont);
     }
     match rt.for_each_values(&iterable) {
         Ok(values) => {
-            yield_star_values_step(rt, Arc::new(values), 0, Ok(Value::Undefined), cont)
+            yield_star_values_step(rt, Arc::new(values), 0, Ok(Value::Undefined), &env, cont)
         }
         Err(sig) => call(&cont, rt, Err(sig)),
     }
@@ -222,6 +239,7 @@ fn yield_star_values_step(
     values: Arc<Vec<Value>>,
     index: usize,
     resume: Result<Value, Signal>,
+    env: &Arc<Mutex<Env>>,
     cont: S<Value>,
 ) -> SuspendFlow {
     match resume {
@@ -230,17 +248,23 @@ fn yield_star_values_step(
                 let value = values[index].clone();
                 let values2 = values.clone();
                 let cont2 = cont.clone();
+                let env2 = env.clone();
                 SuspendFlow::Yield(
                     value,
-                    Box::new(move |rt, next| {
-                        yield_star_values_step(
-                            rt,
-                            values2.clone(),
-                            index + 1,
-                            next,
-                            cont2.clone(),
-                        )
-                    }),
+                    rt.wrap_suspended_cont(
+                        vec![env.clone()],
+                        values[index..].to_vec(),
+                        Box::new(move |rt, next| {
+                            yield_star_values_step(
+                                rt,
+                                values2.clone(),
+                                index + 1,
+                                next,
+                                &env2,
+                                cont2.clone(),
+                            )
+                        }),
+                    ),
                 )
             } else {
                 call(&cont, rt, Ok(Value::Undefined))
@@ -256,6 +280,7 @@ fn yield_star_object_step(
     rt: &mut Runtime,
     iterator: Value,
     resume: Result<Value, Signal>,
+    env: &Arc<Mutex<Env>>,
     cont: S<Value>,
 ) -> SuspendFlow {
     let (method, arg, outer_return) = match resume {
@@ -289,17 +314,18 @@ fn yield_star_object_step(
         rt.mark_handled(pid);
         let iterator2 = iterator.clone();
         let cont2 = cont.clone();
+        let env2 = env.clone();
         return SuspendFlow::Await(
             pid,
-            rt.wrap_suspended_cont(Vec::new(), vec![iterator.clone()], Box::new(move |rt, settled| match settled {
+            rt.wrap_suspended_cont(vec![env.clone()], vec![iterator.clone()], Box::new(move |rt, settled| match settled {
                 Err(sig) => call(&cont2, rt, Err(sig)),
                 Ok(resolved) => {
-                    finish_yield_star_result(rt, &iterator2, resolved, outer_return, cont2.clone())
+                    finish_yield_star_result(rt, &iterator2, resolved, outer_return, &env2, cont2.clone())
                 }
             })),
         );
     }
-    finish_yield_star_result(rt, &iterator, result, outer_return, cont)
+    finish_yield_star_result(rt, &iterator, result, outer_return, env, cont)
 }
 
 fn finish_yield_star_result(
@@ -307,6 +333,7 @@ fn finish_yield_star_result(
     iterator: &Value,
     result: Value,
     outer_return: bool,
+    env: &Arc<Mutex<Env>>,
     cont: S<Value>,
 ) -> SuspendFlow {
     let (value, done) = match iterator_result(rt, result) {
@@ -322,11 +349,16 @@ fn finish_yield_star_result(
     }
     let iterator2 = iterator.clone();
     let cont2 = cont.clone();
+    let env2 = env.clone();
     SuspendFlow::Yield(
         value,
-        Box::new(move |rt, next| {
-            yield_star_object_step(rt, iterator2.clone(), next, cont2.clone())
-        }),
+        rt.wrap_suspended_cont(
+            vec![env.clone()],
+            vec![iterator.clone()],
+            Box::new(move |rt, next| {
+                yield_star_object_step(rt, iterator2.clone(), next, &env2, cont2.clone())
+            }),
+        ),
     )
 }
 
@@ -985,29 +1017,31 @@ fn eval_expr_cps(
             )
         }
         Expr::Yield(inner) => match inner {
-            None => yield_flow(Value::Undefined, cont),
+            None => yield_flow(rt, Value::Undefined, env.clone(), cont),
             Some(inner) => {
                 let cont2 = cont.clone();
+                let env2 = env.clone();
                 eval_expr_cps(
                     rt,
                     &inner,
                     &env,
                     sc(move |rt, result| match result {
                         Err(sig) => call(&cont2, rt, Err(sig)),
-                        Ok(value) => yield_flow(value, cont2.clone()),
+                        Ok(value) => yield_flow(rt, value, env2, cont2.clone()),
                     }),
                 )
             }
         },
         Expr::YieldStar(inner) => {
             let cont2 = cont.clone();
+            let env2 = env.clone();
             eval_expr_cps(
                 rt,
                 &inner,
                 &env,
                 sc::<Value, _>(move |rt, result| match result {
                     Err(sig) => call(&cont2, rt, Err(sig)),
-                    Ok(iterable) => start_yield_star(rt, iterable, cont2.clone()),
+                    Ok(iterable) => start_yield_star(rt, iterable, env2, cont2.clone()),
                 }),
             )
         }
@@ -2503,6 +2537,7 @@ pub(super) fn make_generator_object(
     call_env: Arc<Mutex<Env>>,
 ) -> ObjId {
     let body = user.body.clone();
+    let root_env = call_env.clone();
     let start: SuspendCont = Box::new(move |rt, _input| {
         exec_stmts_cps(
             rt,
@@ -2511,6 +2546,9 @@ pub(super) fn make_generator_object(
             sc(|_rt, result| SuspendFlow::Done(result)),
         )
     });
+    // (job 00000643) An unstarted generator's frame env lives only in this
+    // start closure; root it until the first next() invokes it.
+    let start = rt.wrap_suspended_cont(vec![root_env], Vec::new(), start);
     let id = rt.alloc(ObjKind::Generator(GeneratorState {
         resume: Some(start),
         started: false,
