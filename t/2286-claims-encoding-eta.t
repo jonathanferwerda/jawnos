@@ -97,6 +97,8 @@ my $sect = "\x{A7}";
 my $good_title = "jawnql $em sealed ${sect}1 caf\x{E9}";
 my $bad_title  = "Legacy " . chr(0xE2) . chr(0x20AC) . chr(0x201D) . " broken " . chr(0xC2) . chr(0xA7) . "2";
 my $fixed_title = "Legacy $em broken ${sect}2";
+my $bad_ctrl = "Dash " . chr(0xE2) . chr(0x80) . chr(0x94) . " here";
+my $fixed_ctrl = "Dash $em here";
 my $now = time;
 
 # --- argv text is stored as characters, not double-encoded mojibake -----
@@ -183,14 +185,21 @@ write_job_file($jobs_dir, '00000092', {
 	title => $bad_title, labels => [], paths => [], status => 'open', created_at => $now,
 	created_by => 'tester',
 });
+write_job_file($jobs_dir, '00000093', {
+	title => $bad_ctrl, labels => [], paths => [], status => 'open', created_at => $now,
+	created_by => 'tester',
+});
 ($code, $out) = job_cmd($repo, 'list', '--json', '--status', 'open');
 is($code, 0, 'list works over legacy mojibake') or diag($out);
 my ($legacy) = grep { $_->{'id'} eq '00000092' } @{ decode_json($out)->{'jobs'} };
 is($legacy->{'title'}, $fixed_title, 'list output repairs the stored mojibake');
+my ($legacy_ctrl) = grep { $_->{'id'} eq '00000093' } @{ decode_json($out)->{'jobs'} };
+is($legacy_ctrl->{'title'}, $fixed_ctrl, 'list output repairs Latin-1-control mojibake');
 
 ($code, $out) = job_cmd($repo, 'repair-encoding', '--json');
 is($code, 0, 'repair-encoding works') or diag($out);
 is(json_file("$jobs_dir/00000092.json")->{'title'}, $fixed_title, 'repair rewrites the stored file');
+is(json_file("$jobs_dir/00000093.json")->{'title'}, $fixed_ctrl, 'repair rewrites Latin-1-control mojibake');
 is(json_file("$jobs_dir/$timed_id.json")->{'title'}, $good_title, 'correctly stored text is untouched');
 
 # --- claims and messages: same encoding story ------------------------------
@@ -247,6 +256,7 @@ my $ok_require = eval { require "$root/lib/JawnOS/Domain/ClaimMessages.pm"; 1 };
 ok($ok_require, 'ClaimMessages loads standalone') or diag($@);
 if ($ok_require) {
 	is(&subs::claim_message_fix_mojibake($bad_title), $fixed_title, 'mojibake repair is exact');
+	is(&subs::claim_message_fix_mojibake($bad_ctrl), $fixed_ctrl, 'Latin-1-control mojibake repair is exact');
 	is(&subs::claim_message_fix_mojibake($good_title), $good_title, 'correct text is left alone');
 	my $legacy_msg = "$dir/legacy_message.json";
 	write_file($legacy_msg, $JSON->encode({ id => '88', text => $bad_title }));

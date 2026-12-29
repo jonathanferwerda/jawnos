@@ -582,6 +582,7 @@ sub claim_fix_mojibake {
 		last unless $s =~ /[^\x00-\x7F]/;
 		my $src = $s;
 		my $bytes = eval { encode('cp1252', $src, FB_CROAK) };
+		if (!defined $bytes) { my $src2 = $s; $bytes = eval { encode('iso-8859-1', $src2, FB_CROAK) }; }
 		last unless defined $bytes;
 		my $raw = $bytes;
 		my $fixed = eval { decode('UTF-8', $raw, FB_CROAK) };
