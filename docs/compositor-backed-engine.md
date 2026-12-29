@@ -6950,8 +6950,8 @@ Tests: crate `image_decode`/`layout` tests, `tests/icon_images.rs`
   occluded, minimized or off-desk, keeping the content process, 250ms health poll, Wayland
   loop and page-actions poll alive at the 500ms `content_refresh` cadence. Showing the row
   resumes pump, input and presentation. Tests: `isolated_host_binds_to_a_row_only_with_a_page_id`
-  and `t/2209-jawn-web-a6-live-isolation.t`. Remaining: live device/privileged verification
-  and the production update channel.
+  and `t/2209-jawn-web-a6-live-isolation.t`. Live results and the production
+  update-channel decision are recorded in the 2026-12-29 job 00000500 entry at the end of this file.
 
 ### A6 desktop shell untrusted route landed 2026-12-27 (job 00000311)
 
@@ -7265,3 +7265,10 @@ A same-day audit of the 2026-12-28 jawn-web landings (computed-style caching v0.
 
 
 
+
+### A6 remainder live verification and production channel decision (2026-12-29, job 00000500)
+
+- **A6.2 privileged jail results:** box (dev) and laptop (`vivotop`) both passed the forked-child enforcement tests with no skip (`cargo test -p jawn-web-host --lib <test> -- --nocapture`): `user_namespace_isolation_is_enforced_in_a_forked_child` (user+pid namespaces enforced), `seccomp_filter_blocks_unlisted_syscalls_in_a_forked_child` (fork and AF_INET denied by the seccomp filter) and `mount_isolation_pivots_to_a_minimal_root_in_a_forked_child` (`/etc/passwd` and `/proc/self/uid_map` denied after `pivot_root`). On the phone (SM-S721W, Android 6.1.162): from the app uid shell `unshare -Ur true`, `unshare -Urp true` and `unshare -Urm true` all return `unshare: Invalid argument`, and no `libjawn_web_host.so` content guest is staged at `/data/data/<pkg>/files/usr/lib/`; the privileged jail cannot run on the phone until the A8.2 guest binary is shipped. Recorded as unavailable on phone, enforced on box and laptop.
+- **A6.3 switch/crash:** box and laptop both passed `window_content_host_switches_process_on_cross_site_navigation` and `window_content_host_captures_frames_and_restarts_after_a_crash` (2 passed each). No live compositor session is running on the dev box (headless, no `jawnos-compositor` process) and the laptop is an XFCE/X11 session with no Wayland compositor (`WAYLAND_DISPLAY` unset, no `wayland-0`), so the live row-bound compositor run stays pending on a compositor-session machine; `t/2209-jawn-web-a6-live-isolation.t` pins the row binding and process-switch/crash source.
+- **A6.4 production channel decision:** the stable and working feed URLs are `https://dl.jawnos.ca/jawn-web/stable.txt` and `https://dl.jawnos.ca/jawn-web/working.txt` (the same `dl.jawnos.ca` host as `desktop_release.json`). `scripts/build_web.pl` writes the sidecar beside each staged host (`perl/web/jawn-web.update`, channel via `JAWN_WEB_CHANNEL=stable|working`, version from `VERSION`, sha256 + size from the staged binary); rollout publishes the staged host and sidecar to those URLs and applies with `jawn_web_update --host perl/web/jawn-web --apply ARTIFACT`; `--rollback` restores `perl/web/jawn-web.previous` and state in `perl/web/jawn-web.update-state`, with digest/size refusal and crash rollback. Tests: `engine/crates/jawn-web/tests/a6_update_cadence.rs` and `t/2210-jawn-web-a6-update-cadence.t`.
+- **v1 cutover:** `default_engine()`/`engine_for_launch`/`rollback_default` are on working (`t/2213-jawn-web-a11-default-flip.t` 15/15 pass). 2026-12-29 probes with `JAWNOS_JAWN_WEB` set: box (`engine/target/release/jawn-web`) and laptop (`/home/jawn/jawnos/perl/web/jawn-web`) both report `--engine auto --probe` -> `"engine": "jawn-web"`, `"available": true`, runtime `jawnjs`, features `host/js_runtime/console/threads`, capabilities `bridge/profiles/downloads/webauthn/console/threads` and the declared floor (`rtc`, `getUserMedia`, `displayCapture` false). The phone loads the real Manager page in the jawn-web host via loopback (A8.1 cleared, job 00000368); its app dashboard engine selection remains a saved choice with rollback to WebView.

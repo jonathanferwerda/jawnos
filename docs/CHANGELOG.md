@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7821 - docs: record A6 remainder verification, production update channel decision and v1 cutover results
 - v0.1.7820 - jawnql slice 0: compression policy probe and measured real-DB ratios, corpus/differential golden in scorecard, JDoc/scorecard docs and tests
 - v0.1.7819 - docs: record A8.1 phone blocker cleared — Manager page loads in Android jawn-web host
 - v0.1.7818 - jawnql slice 0: SQL corpus, differential oracle and fixtures Jawn-Job: 728
