@@ -552,3 +552,107 @@ document.addEventListener('wheel', function (event) {
 	if (!event.ctrlKey && !event.metaKey) { return; }
 	event.preventDefault();
 }, { passive: false });
+
+
+// ---- the pointer hand on every explicitly clickable control ----------------
+// A control is clickable when jQuery holds a click handler on it or on an
+// ancestor that delegates to a selector it matches, even when the element is a
+// span or a picture that never got the .hover class. On pointerover mark that
+// control with .jawnos_clickable so the sheet gives it the set's pointer, and
+// leave any element that already asks for another shape (text, grab, move,
+// resize) alone.
+(function jawnosPointerAffordance() {
+	if (typeof document === 'undefined' || !document.addEventListener) { return; }
+	function eventsOf(node) {
+		if (typeof jQuery !== 'function' || !jQuery._data || !node) { return null; }
+		try { return jQuery._data(node, 'events') || null; } catch (e) { return null; }
+	}
+	var clickTypes = ['click', 'mousedown', 'pointerdown', 'touchstart', 'dblclick'];
+	function clickHandlers(node) {
+		var ev = eventsOf(node), out = [];
+		if (!ev) { return out; }
+		for (var i = 0; i < clickTypes.length; i++) {
+			var list = ev[clickTypes[i]];
+			if (list && list.length) { out = out.concat(list); }
+		}
+		return out;
+	}
+	function directClick(node) {
+		var h = clickHandlers(node);
+		for (var i = 0; i < h.length; i++) {
+			if (!h[i].selector) { return true; }
+		}
+		return false;
+	}
+	var selectorCache = { key: '', css: '', others: [] };
+	function selectorList() {
+		var h = clickHandlers(document), sels = [];
+		for (var i = 0; i < h.length; i++) {
+			if (h[i].selector) { sels.push(h[i].selector); }
+		}
+		var key = sels.join('\u0001');
+		if (selectorCache.key === key) { return selectorCache; }
+		var css = [], others = [];
+		for (var j = 0; j < sels.length; j++) {
+			var ok = false;
+			try { document.createDocumentFragment().querySelector(sels[j]); ok = true; } catch (e) {}
+			if (ok) { css.push(sels[j]); } else { others.push(sels[j]); }
+		}
+		selectorCache = { key: key, css: css.join(', '), others: others };
+		return selectorCache;
+	}
+	function matches(node, sel) {
+		if (typeof jQuery === 'function' && jQuery.find && jQuery.find.matchesSelector) {
+			try { return jQuery.find.matchesSelector(node, sel); } catch (e) { return false; }
+		}
+		try { return node.matches(sel); } catch (e) { return false; }
+	}
+	function delegatedMatch(node) {
+		var list = selectorList();
+		if (list.css) {
+			try { if (node.matches(list.css)) { return true; } } catch (e) {}
+		}
+		for (var i = 0; i < list.others.length; i++) {
+			if (matches(node, list.others[i])) { return true; }
+		}
+		var root = node.parentNode;
+		while (root && root.nodeType === 1) {
+			var h = clickHandlers(root);
+			for (var j = 0; j < h.length; j++) {
+				if (h[j].selector && matches(node, h[j].selector)) { return true; }
+			}
+			root = root.parentNode;
+		}
+		return false;
+	}
+	function clickableAt(target) {
+		var node = target && target.nodeType === 1 ? target : (target ? target.parentNode : null);
+		while (node && node.nodeType === 1) {
+			if (node.tagName === 'HTML' || node.tagName === 'BODY') { return null; }
+			if (directClick(node)) { return node; }
+			if (delegatedMatch(node)) { return node; }
+			node = node.parentNode;
+		}
+		return null;
+	}
+	function mark(node) {
+		var tag = node.tagName;
+		if (/^(INPUT|TEXTAREA|SELECT|OPTION|OPTGROUP)$/.test(tag)) { return; }
+		if (node.disabled || node.getAttribute('aria-disabled') === 'true') { return; }
+		if (node.getAttribute('contenteditable') === 'true') { return; }
+		if (node.classList && (node.classList.contains('disabled') || node.classList.contains('text_editor') || node.classList.contains('jawnos_clickable'))) { return; }
+		var cs = window.getComputedStyle ? getComputedStyle(node) : null;
+		if (!cs || (cs.cursor !== 'auto' && cs.cursor !== 'default')) { return; }
+		if (node.classList) { node.classList.add('jawnos_clickable'); }
+	}
+	function onOver(e) {
+		var target = e && e.target && e.target.nodeType === 1 ? e.target : (e && e.target ? e.target.parentNode : null);
+		if (!target || !target.tagName) { return; }
+		var cs = window.getComputedStyle ? getComputedStyle(target) : null;
+		if (cs && cs.cursor !== 'auto' && cs.cursor !== 'default') { return; }
+		var node = clickableAt(target);
+		if (node) { mark(node); }
+	}
+	var overEvent = (typeof window !== 'undefined' && window.PointerEvent) ? 'pointerover' : 'mouseover';
+	document.addEventListener(overEvent, onOver, true);
+})();

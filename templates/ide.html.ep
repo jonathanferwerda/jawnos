@@ -348,7 +348,7 @@
 	#ide_claims .claim_graph_node[data-status="done"] { opacity:.82; }
 	#ide_claims .claim_graph_blocked { font-size:11.5px; color:var(--danger, #c53030); overflow-wrap:anywhere; }
 	#ide_claims .claim_graph_ready { font-size:11.5px; color:var(--accent, #3b7ddd); }
-	#ide_claims .claim_graph_node[data-job-detail] { cursor:var(--jawnos-cursor-pointer, pointer); }
+	#ide_claims .claim_graph_node[data-job-detail], #ide_claims .wb_card[data-job-detail] { cursor:var(--jawnos-cursor-pointer, pointer); }
 	#ide_claims .claim_graph_node[data-job-detail]:hover, #ide_claims .claim_graph_node[data-job-detail]:focus-visible { border-color:var(--ide-accent); outline:none; }
 	#ide_claims .claim_team { margin:10px 0; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--panel-2, var(--panel)); }
 	#ide_claims .claim_team_head { display:flex; flex-wrap:wrap; gap:8px; align-items:baseline; margin-bottom:6px; }

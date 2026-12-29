@@ -5,7 +5,7 @@
      03_unlock_requests_media_locks.js - unlock confirmations, app-only access, media padlocks
      05_theme_ink_icon_swap.js - theme ink and the icon set swap
      06_biometric_unlock.js - the device's own biometric key
-     07_hints_long_press_multiselect.js - hover/touch hints, long press menus, multi-selects
+     07_hints_long_press_multiselect.js - hover/touch hints, the pointer hand on clickables, long press menus, multi-selects
      08_device_shares_shadow_mode.js - device shares and the shadow-mode page
      09_webui_diag.js - live page diagnostics the Coding agent's webui live mode asks for
      10_webui_dom.js - structured DOM answers the Coding agent's webui dom mode asks for
