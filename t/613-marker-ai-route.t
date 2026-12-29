@@ -374,6 +374,7 @@ subs::preload($_) for qw(cache_get cache_set ai_catalogue_signature ai_model_cat
 	local *subs::cache_get = sub { return undef };
 	local *subs::cache_set = sub { return 1 };
 	local *subs::ai_catalogue_signature = sub { return 'test-sig' };
+	local *subs::ai_model_nsfw = sub { return [] };
 
 sub catalogue_sample {
 	return [
@@ -579,6 +580,7 @@ sub catalogue_sample {
 	local *subs::ai_catalogue_available = sub { return [ @{ $_[0] } ] };
 	local *subs::cache_get = sub { return undef };
 	local *subs::cache_set = sub { return 1 };
+	local *subs::ai_model_nsfw = sub { return [] };
 	local *subs::ui = sub { return $_[0] };
 	my $got = $run_models->();
 	is($got->{'ok'}, 1, 'both catalogues answer ok');

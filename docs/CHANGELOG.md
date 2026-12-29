@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7832 - t/613: stub the NSFW models list in the model-list blocks The live NSFW marking added to /manager/marker/ai/models made the earlier hard-coded caps assertions fail when the house has mail/ai_model_nsfw set (as on this machine). Stub subs::ai_model_nsfw as empty in those blocks so the test is hermetic; the dedicated live-list block still covers the mark.
 - v0.1.7831 - jawnql slice 0d: modular workspace, features and build_jawnql.pl
 - v0.1.7830 - agent change
 - v0.1.7829 - Measure ETA actuals from first claim (preserved across re-takes) and exclude implausibly tiny calibration samples claimed at landing time. Jawn-Job: 00000742
