@@ -55,6 +55,12 @@ use Time::HiRes qw(sleep time);
 use JawnOS::Audio::Engine ();
 use JawnOS::Audio::Gate qw(gate_analyse gate_detect_device);
 
+# Gate report text is arbitrary Unicode. Give both output streams a UTF-8
+# layer so character strings are encoded on the way out instead of warning
+# Wide character in print.
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
+
 my $json = 0;
 my $help = 0;
 my %opt = (
@@ -560,7 +566,7 @@ sub decode_line {
 		$line = $candidate if $candidate =~ /\S/;
 	}
 	return undef unless defined $line && $line =~ /\S/;
-	my $decoded = eval { JSON::PP->new->decode($line) };
+	my $decoded = eval { JSON::PP->new->utf8->decode($line) };
 	return ref $decoded eq 'HASH' ? $decoded : undef;
 }
 

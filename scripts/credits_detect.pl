@@ -33,6 +33,10 @@ use JSON::PP ();
 use POSIX ();
 use Symbol qw(gensym);
 
+# CLI text is arbitrary Unicode; the layer encodes character strings on the way out.
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
+
 my @EXTS = qw(mp4 mkv webm m4v avi mov mpg mpeg ts);
 
 my %opt = (
@@ -130,7 +134,7 @@ for (my $i = 0; $i < @files; $i += $workers) {
 			$pid = fork();
 			if (defined $pid && $pid == 0) {
 				my $window = detect_file($file, \%opt, $tick);
-				if (open(my $fh, '>', $out)) {
+				if (open(my $fh, '>:encoding(UTF-8)', $out)) {
 					print {$fh} JSON::PP->new->canonical->encode({ window => $window });
 					close $fh;
 				}
@@ -139,7 +143,7 @@ for (my $i = 0; $i < @files; $i += $workers) {
 		}
 		unless (defined $pid) {
 			my $window = detect_file($file, \%opt, $tick);
-			if (open(my $fh, '>', $out)) {
+			if (open(my $fh, '>:encoding(UTF-8)', $out)) {
 				print {$fh} JSON::PP->new->canonical->encode({ window => $window });
 				close $fh;
 			}

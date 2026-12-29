@@ -38,6 +38,10 @@ use POSIX qw(strftime);
 use Time::HiRes qw(time);
 use JSON::PP ();
 
+# CLI text is arbitrary Unicode; the layer encodes character strings on the way out.
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
+
 my ($app, $apply, $vacuum, $no_backup, $database) = ('music', 0, 0, 0, '');
 my ($prune_paths, $prune_loudness, $all) = (0, 0, 0);
 for my $arg (@ARGV) {

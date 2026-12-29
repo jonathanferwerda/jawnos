@@ -19,6 +19,13 @@
 
 use strict;
 use warnings;
+use utf8;
+
+# Release titles, notes and warnings carry arbitrary Unicode (em dashes,
+# emoji). Give both output streams a UTF-8 layer; use utf8 keeps the literal
+# em dashes characters so the layer encodes them once.
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
 use FindBin;
 use Cwd qw(abs_path);
 use File::Slurp qw(read_file write_file);

@@ -26,6 +26,10 @@ use POSIX qw(strftime);
 use Time::HiRes qw(time);
 use JSON::PP ();
 
+# CLI text is arbitrary Unicode; the layer encodes character strings on the way out.
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
+
 my ($apply, $vacuum, $no_backup, $database) = (0, 0, 0, '');
 for my $arg (@ARGV) {
 	if ($arg eq '--apply')       { $apply = 1 }

@@ -82,6 +82,7 @@
 
 use strict;
 use warnings;
+use utf8;
 
 # Landing progress and JSON carry arbitrary text (job titles, agent goals,
 # em dashes). Give both output streams a UTF-8 layer so character strings are

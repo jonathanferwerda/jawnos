@@ -31,6 +31,13 @@ use File::Temp qw(tempfile);
 use File::Copy qw(copy);
 use Mojo::JSON qw(decode_json encode_json);
 use Mojo::UserAgent;
+
+# Photo names and report lines are arbitrary Unicode. Give both output streams
+# a UTF-8 layer so character strings are encoded on the way out instead of
+# warning Wide character in print. write_json keeps its raw handle for
+# encode_json's UTF-8 bytes.
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
 chdir "$FindBin::Bin/.." or die "cannot find the jawnos root: $!";
 require './perl/subroutines.pl';
 
