@@ -426,6 +426,31 @@ with no gate regression; the cutover gate compares the live house snapshot befor
   transactions/savepoints -> slice 2 `jawnql-2-concurrency`; VACUUM/ANALYZE/REINDEX and
   integrity_check -> slice 1 `jawnql-1-storage-core`.
 
+### Storage core implementation (slice 1)
+
+- `engine/crates/jawnql-page` (landed v0.1.7834): the 16-byte clear page frame header,
+  32-byte payload header, page-type registry, page AAD builder, cell pointer array
+  layout and 24-byte overflow pointers; 13 crate tests.
+- `engine/crates/jawnql-wal` (landed v0.1.7834): the 24-byte WAL record frame, WAL
+  AAD, record types 1-9, canonical TLV payloads, torn-tail scan, recovery planning
+  (commit order, abort/torn discard, duplicate `commit_seq` rejection) and
+  group-commit batch policy; 12 crate tests.
+- `engine/crates/jawnql-storage` (job 748, db-slice): the embedded encrypted store:
+  120-byte boot envelope + dual superblock slots with canonical TLV body and
+  alternating generations, 8 KiB encrypted page frames whose plaintext is a
+  codec-encoded (`EncodedFrame`) page payload, encrypted redo WAL appends with
+  one `fdatasync` per commit, crash recovery replaying committed page images
+  with the LSN guard, per-file random DEKs wrapped under K_house, online K_house
+  rekey (rewraps both DEKs and rewrites both superblock slots so the old key can
+  no longer open the file), `check`, `compact`, `backup` and `restore`; 12 crate
+  tests covering create/commit/read/checkpoint, WAL recovery, torn-tail
+  recovery, zero-plaintext file/WAL scan, tamper/wrong-key, page swap, rekey,
+  backup/restore verification, compaction and codec threshold policy.
+- The usable page payload is `page_size - 44` bytes when stored raw
+  (`max_payload_size`): 16-byte frame header + 12-byte codec frame header +
+  16-byte AEAD tag. FFI/CLI wrappers are job 750 (Jens half); the `jawnqld`
+  service and concurrent writer sequencer are slice 6/2 on top of this API.
+
 ### Guide and voice retrieval
 
 Today the Guide and voice touch four derived stores (`docs/memory-index.md`): `Semantic.pm` /

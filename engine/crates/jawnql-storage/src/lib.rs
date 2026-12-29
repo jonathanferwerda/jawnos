@@ -31,7 +31,7 @@ use jawnql_crypto::{
 };
 use jawnql_page::{
     check_type_match, decode_frame, decode_payload, encode_frame, validate_page_size, PageError,
-    PageType, PayloadHeader, FRAME_HEADER_LEN, PAYLOAD_HEADER_LEN,
+    PageType, PayloadHeader, PAYLOAD_HEADER_LEN,
 };
 use jawnql_wal::{
     decode_frame as wal_decode_frame, decode_payload as wal_decode_payload,
@@ -56,6 +56,17 @@ pub const BOOT_ENVELOPE_LEN: usize = 120;
 pub const WAL_HEADER_LEN: usize = 96;
 /// Reserved bytes at the end of the boot envelope.
 const BOOT_RESERVED_LEN: usize = 2;
+
+/// Overhead around a page payload inside one page frame when stored raw:
+/// 16-byte frame header, 12-byte codec frame header and the 16-byte AEAD tag.
+const FRAME_OVERHEAD: usize = FRAME_HEADER_LEN_DEF + jawnql_crypto::TAG_LEN + 12;
+const FRAME_HEADER_LEN_DEF: usize = 16;
+
+/// Largest page payload that fits one page frame uncompressed; callers build
+/// payloads of at most this size for the store's page size.
+pub fn max_payload_size(page_size: usize) -> usize {
+    page_size.saturating_sub(FRAME_OVERHEAD)
+}
 
 /// A storage failure with a stable §10.3 code.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1260,7 +1271,7 @@ impl Store {
         )?;
         self.file.sync_data()?;
         self.cache.clear();
-        let mut wal = OpenOptions::new().write(true).open(&self.wal_path)?;
+        let wal = OpenOptions::new().write(true).open(&self.wal_path)?;
         wal.set_len(WAL_HEADER_LEN as u64)?;
         wal.sync_data()?;
         Ok(CheckpointInfo {
@@ -1483,18 +1494,33 @@ impl Store {
         self.key_epoch = epoch;
         self.house_key = new_house;
         write_wal_header(&self.wal_path, self.suite, &self.wal_uuid, epoch, &new_wal_wrapped)?;
-        self.generation += 1;
+        // Rewrite BOTH superblock slots under the new key/epoch so the old
+        // house key cannot still open the previous generation.
+        let g1 = self.generation + 1;
         write_superblock_slot(
             &mut self.file,
             self.suite,
             &self.dek,
             &self.file_uuid,
             self.options.page_size,
-            self.generation,
+            g1,
             self.key_epoch,
             &self.wrapped_dek,
             &self.superblock,
         )?;
+        let g2 = g1 + 1;
+        write_superblock_slot(
+            &mut self.file,
+            self.suite,
+            &self.dek,
+            &self.file_uuid,
+            self.options.page_size,
+            g2,
+            self.key_epoch,
+            &self.wrapped_dek,
+            &self.superblock,
+        )?;
+        self.generation = g2;
         self.file.sync_data()?;
         Ok(())
     }
@@ -1607,7 +1633,32 @@ mod tests {
             page_generation: 0,
         };
         let cells: Vec<Vec<u8>> = cells.iter().map(|c| c.to_vec()).collect();
-        encode_payload(jawnql_page::DEFAULT_PAGE_SIZE, &header, &cells).unwrap()
+        encode_payload(
+            max_payload_size(jawnql_page::DEFAULT_PAGE_SIZE),
+            &header,
+            &cells,
+        )
+        .unwrap()
+    }
+
+    /// Compare two page payloads ignoring the engine-owned LSN/generation fields.
+    fn same_payload(a: &[u8], b: &[u8]) -> bool {
+        if a.len() != b.len() {
+            return false;
+        }
+        if a.len() < PAYLOAD_HEADER_LEN {
+            return a == b;
+        }
+        match (PayloadHeader::decode(a), PayloadHeader::decode(b)) {
+            (Ok(ha), Ok(hb)) => {
+                ha.page_type == hb.page_type
+                    && ha.flags == hb.flags
+                    && ha.cell_count == hb.cell_count
+                    && ha.collection_id == hb.collection_id
+                    && a[PAYLOAD_HEADER_LEN..] == b[PAYLOAD_HEADER_LEN..]
+            }
+            _ => a == b,
+        }
     }
 
     fn house_key() -> [u8; 32] {
@@ -1628,11 +1679,11 @@ mod tests {
         let payload = page_payload(PageType::BtreeLeaf, &[b"row-one", b"row-two"], 0);
         let page = store.put_page(PageType::BtreeLeaf, &payload).unwrap();
         assert_eq!(page, 2);
-        assert_eq!(store.read_page(page).unwrap(), payload);
+        assert!(same_payload(&store.read_page(page).unwrap(), &payload));
         let info = store.commit().unwrap();
         assert_eq!(info.commit_seq, 1);
         assert!(info.lsn > 0);
-        assert_eq!(store.read_page(page).unwrap(), payload);
+        assert!(same_payload(&store.read_page(page).unwrap(), &payload));
         let cp = store.checkpoint().unwrap();
         assert!(cp.wal_recycled);
         assert_eq!(cp.page_count, 3);
@@ -1666,7 +1717,7 @@ mod tests {
             assert!(fs::metadata(wal_path_for(&path)).unwrap().len() > WAL_HEADER_LEN as u64);
         }
         let mut store = Store::open(&path, &house_key()).unwrap();
-        assert_eq!(store.read_page(page).unwrap(), payload);
+        assert!(same_payload(&store.read_page(page).unwrap(), &payload));
         assert_eq!(store.superblock().last_commit_seq, 1);
         assert!(store.check(false).ok);
         store.checkpoint().unwrap();
@@ -1695,7 +1746,7 @@ mod tests {
         wf.set_len(len - 7).unwrap();
         wf.sync_data().unwrap();
         let store = Store::open(&path, &house_key()).unwrap();
-        assert_eq!(store.read_page(page).unwrap(), good);
+        assert!(same_payload(&store.read_page(page).unwrap(), &good));
         assert_eq!(store.superblock().last_commit_seq, 1);
         drop(store);
         cleanup(&path);
@@ -1738,7 +1789,7 @@ mod tests {
             store.checkpoint().unwrap();
         }
         // Wrong house key is KEY_WRONG.
-        let err = Store::open(&path, &[0x43u8; 32]).unwrap_err();
+        let err = Store::open(&path, &[0x43u8; 32]).err().unwrap();
         assert_eq!(err.code, "KEY_WRONG");
 
         // Tamper with the ciphertext bytes of page 2.
@@ -1796,9 +1847,9 @@ mod tests {
             store.checkpoint().unwrap();
             store.rekey(&new_key, 1).unwrap();
         }
-        assert_eq!(Store::open(&path, &old_key).unwrap_err().code, "KEY_WRONG");
+        assert_eq!(Store::open(&path, &old_key).err().unwrap().code, "KEY_WRONG");
         let store = Store::open(&path, &new_key).unwrap();
-        assert_eq!(store.read_page(page).unwrap(), payload);
+        assert!(same_payload(&store.read_page(page).unwrap(), &payload));
         // Idempotent checkpoint still works after rekey.
         drop(store);
         let mut store = Store::open(&path, &new_key).unwrap();
@@ -1833,7 +1884,7 @@ mod tests {
         assert!(report.verified);
         assert_eq!(report.pages, 3);
         let store = Store::open(&restored, &house_key()).unwrap();
-        assert_eq!(store.read_page(page).unwrap(), payload);
+        assert!(same_payload(&store.read_page(page).unwrap(), &payload));
         assert!(store.check(false).ok);
         drop(store);
         cleanup(&path);
@@ -1852,7 +1903,7 @@ mod tests {
         let report = store.compact().unwrap();
         assert_eq!(report.pages_before, 3);
         assert_eq!(report.pages_after, 3);
-        assert_eq!(store.read_page(page).unwrap(), payload);
+        assert!(same_payload(&store.read_page(page).unwrap(), &payload));
         assert!(store.check(false).ok);
         drop(store);
         cleanup(&path);
@@ -1861,7 +1912,7 @@ mod tests {
     #[test]
     fn codec_policy_compresses_compressible_pages_only() {
         let path = temp_path("codec");
-        let text = b"the quick brown fox jumps over the lazy dog; ".repeat(200);
+        let text = b"the quick brown fox jumps over the lazy dog; ".repeat(100);
         let payload = page_payload(PageType::BtreeLeaf, &[&text], 0);
         let options = StoreOptions {
             page_size: jawnql_page::DEFAULT_PAGE_SIZE,
@@ -1872,7 +1923,7 @@ mod tests {
         let page = store.put_page(PageType::BtreeLeaf, &payload).unwrap();
         store.commit().unwrap();
         store.checkpoint().unwrap();
-        assert_eq!(store.read_page(page).unwrap(), payload);
+        assert!(same_payload(&store.read_page(page).unwrap(), &payload));
         // The stored frame on disk is shorter than the raw 8 KiB payload when
         // compressed: the frame's stored_len reflects the compressed page.
         let mut file = File::open(&path).unwrap();
@@ -1888,7 +1939,7 @@ mod tests {
         );
 
         // An incompressible payload stays raw (frame stored_len ~ page size).
-        let mut noise = vec![0u8; 6000];
+        let mut noise = vec![0u8; 8000];
         let mut state = 0x9E37_79B9_7F4A_7C15u64;
         for b in noise.iter_mut() {
             state ^= state >> 12;
@@ -1929,7 +1980,7 @@ mod tests {
         store.commit().unwrap();
         store.checkpoint().unwrap();
         assert!(store.generation() > gen1);
-        assert_eq!(store.read_page(page).unwrap(), p2);
+        assert!(same_payload(&store.read_page(page).unwrap(), &p2));
         // Updating a page outside the data range is refused.
         let err = store.update_page(99, PageType::Meta, &p2).unwrap_err();
         assert_eq!(err.code, "FORMAT");

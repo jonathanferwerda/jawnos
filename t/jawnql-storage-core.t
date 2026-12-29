@@ -1,0 +1,72 @@
+# tests-for: engine/crates/jawnql-storage engine/crates/jawnql-storage/src/lib.rs engine/crates/jawnql-storage/Cargo.toml engine/Cargo.lock
+# covers:    the jawnql storage core (slice 1, docs/jawnql-format.md 3, 5, 6,
+#            8, 10): boot envelope + dual superblock slots, encrypted page
+#            frames with codec-encoded payloads, encrypted redo WAL with crash
+#            recovery, DEK wrap under K_house, rekey, check, compact, backup
+#            and restore, plus the crate's crash/tamper/zero-plaintext tests.
+
+use strict;
+use warnings;
+
+use Cwd qw(abs_path);
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+
+my $root = abs_path("$FindBin::Bin/..");
+my $manifest = "$root/engine/Cargo.toml";
+my $crate = "$root/engine/crates/jawnql-storage";
+
+sub slurp {
+	my ($path) = @_;
+	open my $fh, '<', $path or die "read $path: $!\n";
+	local $/;
+	my $text = <$fh>;
+	close $fh;
+	return defined $text ? $text : '';
+}
+
+my $lib = slurp("$crate/src/lib.rs");
+my $cargo_toml = slurp("$crate/Cargo.toml");
+like($cargo_toml, qr/^name = "jawnql-storage"$/m, 'the crate manifest names jawnql-storage');
+like($cargo_toml, qr/jawnql-crypto = \{ path = "\.\.\/jawnql-crypto" \}/, 'storage depends on jawnql-crypto');
+like($cargo_toml, qr/jawnql-codec = \{ path = "\.\.\/jawnql-codec" \}/, 'storage depends on jawnql-codec');
+like($cargo_toml, qr/jawnql-page = \{ path = "\.\.\/jawnql-page" \}/, 'storage depends on jawnql-page');
+like($cargo_toml, qr/jawnql-wal = \{ path = "\.\.\/jawnql-wal" \}/, 'storage depends on jawnql-wal');
+
+like($lib, qr/pub const DB_MAGIC: &\[u8; 8\] = b"JAWNQLDB";/, 'boot envelope magic matches the spec');
+like($lib, qr/pub const BOOT_ENVELOPE_LEN: usize = 120;/, 'boot envelope is 118 bytes + 2 reserved');
+like($lib, qr/pub const WAL_HEADER_LEN: usize = 96;/, 'WAL file header is 96 bytes');
+like($lib, qr/pub fn max_payload_size\(/, 'usable page payload size is exposed');
+like($lib, qr/pub fn create\(/, 'Store::create is public');
+like($lib, qr/pub fn open\(/, 'Store::open is public');
+like($lib, qr/pub fn commit\(/, 'Store::commit is public');
+like($lib, qr/pub fn checkpoint\(/, 'Store::checkpoint is public');
+like($lib, qr/pub fn check\(&self, quick: bool\) -> CheckReport/, 'Store::check returns CheckReport');
+like($lib, qr/pub fn compact\(&mut self\)/, 'Store::compact is public');
+like($lib, qr/pub fn backup\(&self, dest: &Path\)/, 'Store::backup is public');
+like($lib, qr/pub fn restore\(src: &Path, dest: &Path, house_key: &\[u8; 32\]\)/, 'Store::restore is public');
+like($lib, qr/pub fn rekey\(&mut self, new_house_key: &\[u8; 32\], new_epoch: u32\)/, 'Store::rekey is public');
+like($lib, qr/"PAGE_AAD_MISMATCH"/, 'stable PAGE_AAD_MISMATCH code is carried');
+like($lib, qr/"KEY_WRONG"/, 'stable KEY_WRONG code is carried');
+like($lib, qr/"SUPERBLOCK_CORRUPT"/, 'stable SUPERBLOCK_CORRUPT code is carried');
+like($lib, qr/"WAL_CORRUPT"/, 'stable WAL_CORRUPT code is carried');
+like($lib, qr/fn plaintext_never_appears_in_file_or_wal/, 'the zero-plaintext test exists');
+like($lib, qr/fn torn_wal_tail_keeps_the_last_durable_commit/, 'the torn-WAL recovery test exists');
+like($lib, qr/fn page_swap_between_numbers_fails_authentication/, 'the page-swap test exists');
+like($lib, qr/fn tamper_wrong_key_and_page_swap_are_detected/, 'the tamper/wrong-key test exists');
+
+my $cargo = $ENV{'CARGO'} || '';
+if (!length $cargo) {
+	my $on_path = grep { -x "$_/cargo" } split /:/, ($ENV{'PATH'} || '');
+	$cargo = $on_path ? 'cargo'
+		: (-x "$ENV{'HOME'}/.cargo/bin/cargo" ? "$ENV{'HOME'}/.cargo/bin/cargo" : '');
+}
+SKIP: {
+	skip 'no cargo toolchain on this machine', 2 unless length $cargo;
+	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawnql-storage 2>&1`;
+	is($? >> 8, 0, 'cargo test -p jawnql-storage passes') or diag($out);
+	like($out, qr/test result: ok\. 12 passed/, 'the storage crate unit tests passed');
+}
+
+done_testing();

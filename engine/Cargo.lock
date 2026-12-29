@@ -1730,7 +1730,11 @@ dependencies = [
 name = "jawnql-storage"
 version = "0.1.0"
 dependencies = [
+ "jawnql-codec",
+ "jawnql-crypto",
+ "jawnql-page",
  "jawnql-types",
+ "jawnql-wal",
 ]
 
 [[package]]
