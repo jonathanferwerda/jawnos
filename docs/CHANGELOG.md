@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7811 - jawnql scorecard: load bench sibling at runtime so the file guard's isolated perl -c passes
+- jawnql slice 0 (half with db-slice): format spec + JDoc vectors, scorecard/bench harness and measured SQLite baseline budgets
 - v0.1.7810 - Peasantry roadmap auto-team: the first idle worker becomes the team leader
 - v0.1.7809 - jawnql call-site inventory: line-shift-proof pinning, exclude jawnql tooling Jawn-Job: 00000725
 - jawnql slice 0: SQLite call-site inventory (script, doc, test, fixture) — 185 direct files (4/129/49/3), 40 CLI sites, 2 Minion DBs Jawn-Job: 00000725

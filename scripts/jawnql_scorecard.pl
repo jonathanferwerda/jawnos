@@ -64,12 +64,22 @@ use Getopt::Long qw(GetOptions);
 use JSON::PP ();
 use Time::HiRes qw(time);
 
-BEGIN {
-	my $here = defined $FindBin::Bin ? abs_path($FindBin::Bin) : abs_path('scripts');
-	require "$here/jawnql_bench.pl";
-}
-
 our $SCHEMA = 'jawnql-scorecard/1';
+
+sub load_bench {
+	return 1 if defined &JawnQL::Bench::measure;
+	my @candidates = (
+		"$FindBin::Bin/jawnql_bench.pl",
+		"$FindBin::Bin/../scripts/jawnql_bench.pl",
+	);
+	for my $candidate (@candidates) {
+		next unless -f $candidate;
+		my $ok = eval { require $candidate; 1 };
+		die "jawnql_scorecard: cannot load $candidate: $@\n" if !$ok;
+		return 1 if defined &JawnQL::Bench::measure;
+	}
+	die "jawnql_scorecard: cannot find scripts/jawnql_bench.pl next to $FindBin::Bin\n";
+}
 
 sub json_codec { return JSON::PP->new->utf8->canonical->allow_nonref; }
 
@@ -502,6 +512,7 @@ sub main {
 	) or usage(2);
 	usage(0) if $opt{'help'};
 	usage(2) if @ARGV;
+	load_bench();
 
 	my $root = defined $opt{'root'} ? abs_path($opt{'root'}) : abs_path("$FindBin::Bin/..");
 	my $fixtures = defined $opt{'fixtures'} ? $opt{'fixtures'}
