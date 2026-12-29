@@ -321,4 +321,86 @@ sub studio_ai_reverse {
 	return \@reverse;
 }
 
+# --- proposed batches + server undo tokens (job 00000576 remainder, #645) ----
+# A whole-plan replacement (transport update/seek carrying clips, synth_clips or
+# drums) overwrites the running arrangement, so it is confirm-gated even when a
+# caller applies automatically. Scalars, param.set, synth notes and drums hits
+# are the immediate/auto-apply path. Paid media generation (slice #578) keeps
+# its own server-side gate in its route.
+sub studio_ai_batch_needs_confirm {
+	my ($plan) = @_;
+	return 0 unless ref $plan eq 'ARRAY';
+	for my $cmd (@{$plan}) {
+		next unless ref $cmd eq 'HASH' && ($cmd->{op} // '') eq 'transport';
+		next unless ($cmd->{action} // '') eq 'update' || ($cmd->{action} // '') eq 'seek';
+		for my $k (qw(clips synth_clips drums)) {
+			return 1 if exists $cmd->{$k};
+		}
+	}
+	return 0;
+}
+
+sub studio_ai_pending_root {
+	my ($dir) = @_;
+	if (defined $dir && length $dir) { return $dir; }
+	my $home = eval { &subs::home('~/.president/studio_ai_pending') };
+	return (defined $home && length $home) ? $home : '';
+}
+
+sub studio_ai_token_ok {
+	my ($token) = @_;
+	$token = '' unless defined $token && !ref $token;
+	return ($token =~ /^stai_[0-9a-f]{16,64}$/) ? $token : '';
+}
+
+# Store one pending payload ({kind:"propose"|"undo", ...}) under a fresh token.
+# Returns the token, or '' when the store is unwritable (callers then fall back
+# to the inline undo ops). Tokens live one hour; get drops expired ones.
+sub studio_ai_pending_put {
+	my ($payload, $dir) = @_;
+	return '' unless ref $payload eq 'HASH';
+	my $root = studio_ai_pending_root($dir);
+	return '' unless length $root;
+	eval { require File::Path; File::Path::make_path($root) };
+	return '' unless -d $root;
+	require Digest::SHA;
+	my $token = 'stai_' . substr(Digest::SHA::sha256_hex(join(':', time, $$, rand, rand)), 0, 32);
+	my $data = { %{$payload}, created => time };
+	my $json = eval { encode_json($data) };
+	return '' unless defined $json;
+	my $path = "$root/$token.json";
+	my $tmp  = "$path.$$.tmp";
+	return '' unless open(my $fh, '>', $tmp);
+	print {$fh} $json;
+	close $fh;
+	rename($tmp, $path) or return '';
+	return $token;
+}
+
+sub studio_ai_pending_get {
+	my ($token, $dir) = @_;
+	$token = studio_ai_token_ok($token);
+	return undef unless length $token;
+	my $root = studio_ai_pending_root($dir);
+	return undef unless length $root;
+	my $path = "$root/$token.json";
+	return undef unless -f $path;
+	my $raw = '';
+	if (open(my $fh, '<', $path)) { local $/; $raw = <$fh> // ''; close $fh; }
+	my $data = eval { decode_json($raw) };
+	unless (ref $data eq 'HASH') { unlink $path; return undef; }
+	my $age = time - ($data->{created} // 0);
+	if ($age < 0 || $age > 3600) { unlink $path; return undef; }
+	return $data;
+}
+
+sub studio_ai_pending_drop {
+	my ($token, $dir) = @_;
+	$token = studio_ai_token_ok($token);
+	return 0 unless length $token;
+	my $root = studio_ai_pending_root($dir);
+	return 0 unless length $root;
+	return unlink("$root/$token.json") ? 1 : 0;
+}
+
 1;

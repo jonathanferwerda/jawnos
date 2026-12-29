@@ -1,7 +1,8 @@
 # tests-for: lib/JawnOS/Domain/StudioAI.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc9.pm lib/JawnOS/Routes/manager_misc9.pm
 # covers:    Studio AI control surface: the model-facing control schema, whole-batch
 #            validation, command planning and undo planning, plus Loader registration.
-#            The live engine apply + HTTP routes are the next slice (job 00000576).
+#            The live engine apply + HTTP routes landed with job 00000576; proposed/
+#            confirmed batches and server undo tokens are the 00000576 remainder (#645).
 
 use strict;
 use warnings;
@@ -208,5 +209,27 @@ like($r_start->{error}, qr{transport|lifecycle|manager/studio/transport}i,
 my $r_drums = Manager::studio_ai_apply_safe({ op => 'drums', action => 'hit' });
 is(ref $r_drums, 'HASH', 'drums deferred lifecycle is a structured result');
 is($r_drums->{ok}, 0, 'drums audition lifecycle is deferred with an error');
+
+# --- proposed/confirmed batches + undo tokens (job 00000576 remainder) -------
+my (undef, $scalar_plan) = subs::studio_ai_plan([{ op => 'param.set', target => 'master', name => 'out.0.gain', value => 0.5 }]);
+is(subs::studio_ai_batch_needs_confirm($scalar_plan), 0, 'scalar batch needs no confirm');
+my ($cerr, $cplan) = subs::studio_ai_plan([
+	{ op => 'transport', action => 'update', synth_clips => { clips => [] } },
+]);
+is($cerr, undef, 'plan replacement batch plans') or diag $cerr;
+is(subs::studio_ai_batch_needs_confirm($cplan), 1, 'whole-plan replacement is confirm-gated');
+
+my $tmp_root = "$root/.president-test-studio-ai-$$";
+my $token = subs::studio_ai_pending_put({ kind => 'propose', plan => $cplan }, $tmp_root);
+like($token, qr/^stai_[0-9a-f]+$/, 'pending put mints a stai_ token');
+my $got = subs::studio_ai_pending_get($token, $tmp_root);
+is(ref $got, 'HASH', 'pending get returns the stored payload');
+is($got->{kind}, 'propose', 'stored kind round-trips');
+is($got->{plan}[0]{op}, 'transport', 'stored plan round-trips');
+is(subs::studio_ai_pending_get('stai_deadbeef', $tmp_root), undef, 'unknown token gets nothing');
+is(subs::studio_ai_pending_get('../etc/passwd', $tmp_root), undef, 'path-shaped token refused');
+is(subs::studio_ai_pending_drop($token, $tmp_root), 1, 'pending drop removes the token');
+is(subs::studio_ai_pending_get($token, $tmp_root), undef, 'dropped token is gone (one-shot)');
+system('rm', '-rf', '--', $tmp_root);
 
 done_testing();

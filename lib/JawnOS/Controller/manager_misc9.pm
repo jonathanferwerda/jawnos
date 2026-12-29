@@ -2351,16 +2351,54 @@ sub studio_ai_state {
 # seek); transport start/stop and the take/listen/drums lifecycle keep their own
 # orchestrated routes with mixer lease and restore, so the batch never bypasses
 # that suspend/restore.
+#
+# Modes (job 00000576 remainder): no mode applies immediately (auto-apply) and
+# returns the inline undo ops plus a server undo_token. mode=propose validates,
+# stores the cleaned plan under a token and applies nothing; mode=confirm with
+# that token applies it; mode=reject drops it. mode=undo with an undo_token
+# applies the stored reverse ops once. A whole-plan replacement (transport
+# update/seek carrying clips/synth_clips/drums) is confirm-gated: immediate
+# calls without confirm=1 get needs_confirm instead of applying.
 sub action_44049 {
 	my $c = shift;
 	require JawnOS::Audio::Engine;
 
 	my $raw = eval { $c->req->json };
-	my $commands = (ref $raw eq 'HASH') ? $raw->{commands} : undef;
-	if (ref $commands ne 'ARRAY') {
-		my $j = $c->param('commands_json') // $c->param('commands');
-		if (defined $j && length $j) {
-			$commands = eval { decode_json($j) };
+	$raw = {} unless ref $raw eq 'HASH';
+	my $mode = lc($raw->{mode} // $c->param('mode') // '');
+	my $token = $raw->{token} // $raw->{undo_token} // $c->param('token') // '';
+	my $confirm = ($raw->{confirm} || $c->param('confirm')) ? 1 : 0;
+
+	if ($mode eq 'reject') {
+		my $dropped = &subs::studio_ai_pending_drop($token);
+		$c->render(json => { ok => $dropped ? 1 : 0, rejected => $dropped ? 1 : 0 });
+		return;
+	}
+
+	my $commands;
+	my $pending_kind = '';
+	if ($mode eq 'confirm' || $mode eq 'undo') {
+		my $pending = &subs::studio_ai_pending_get($token);
+		unless (ref $pending eq 'HASH') {
+			$c->render(json => { ok => 0, error => 'no live proposed batch for that token (it expired or was already used)' }, status => 400);
+			return;
+		}
+		$pending_kind = $pending->{kind} // '';
+		$commands = ($mode eq 'undo') ? $pending->{undo} : $pending->{plan};
+		unless (($mode eq 'confirm' && $pending_kind eq 'propose') || ($mode eq 'undo' && $pending_kind eq 'undo')) {
+			$c->render(json => { ok => 0, error => 'that token is not a ' . $mode . ' token' }, status => 400);
+			return;
+		}
+		&subs::studio_ai_pending_drop($token);
+		$confirm = 1;
+	}
+	else {
+		$commands = $raw->{commands};
+		if (ref $commands ne 'ARRAY') {
+			my $j = $c->param('commands_json') // $c->param('commands');
+			if (defined $j && length $j) {
+				$commands = eval { decode_json($j) };
+			}
 		}
 	}
 	unless (ref $commands eq 'ARRAY') {
@@ -2371,6 +2409,24 @@ sub action_44049 {
 	my ($error, $plan, $index) = &subs::studio_ai_plan($commands);
 	if (defined $error) {
 		$c->render(json => { ok => 0, error => $error, index => $index }, status => 400);
+		return;
+	}
+
+	if ($mode eq 'propose') {
+		my $ptoken = &subs::studio_ai_pending_put({ kind => 'propose', plan => $plan });
+		$c->render(json => {
+			ok => ($ptoken ne '') ? 1 : 0, proposed => 1, token => $ptoken,
+			commands => $plan, needs_confirm => 1,
+			($ptoken ne '' ? () : (error => 'the proposal store is unavailable')),
+		});
+		return;
+	}
+
+	if (!$confirm && &subs::studio_ai_batch_needs_confirm($plan)) {
+		$c->render(json => {
+			ok => 0, needs_confirm => 1, commands => $plan,
+			error => 'this batch replaces the running plan (clips/synth_clips/drums); propose it or resend with confirm=1',
+		});
 		return;
 	}
 
@@ -2389,11 +2445,17 @@ sub action_44049 {
 	}
 
 	my $undo = &subs::studio_ai_reverse($plan, $before);
+	my $undo_token = '';
+	if ($mode ne 'undo' && ref $undo eq 'ARRAY' && @{$undo}) {
+		$undo_token = &subs::studio_ai_pending_put({ kind => 'undo', undo => $undo });
+	}
 	$c->render(json => {
 		ok      => $all_ok ? 1 : 0,
 		results => \@results,
 		undo    => $undo,
+		undo_token => $undo_token,
 		before  => $before,
+		readback => &studio_ai_before_state(),
 	});
 	return;
 }
