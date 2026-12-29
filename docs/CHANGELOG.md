@@ -3,6 +3,10 @@
 Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 (`v<version> - ...`) mark the points where `VERSION` was bumped.
 
+## 2026-12-29
+
+- v0.1.7703 - land_status: exit when the poll parent is gone, and list one branch's --all from the index
+
 ## 2026-12-28
 
 - v0.1.7702 - studio: Guide capabilities for AI state/command + jawncode registry (1c)

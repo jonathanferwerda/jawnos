@@ -212,6 +212,18 @@ like($tout, qr/assertion boot failed at t\/01-a\.t line 3/, 'and its second line
 	is($rrc2, 1, 'the in-place refusal is found by --refused --check');
 	ok(scalar(grep { ($_->{'branch'} // '') eq 'agent/b39' } @{ $rj2->{'tickets'} || [] }),
 		'and listed by branch');
+	# --branch narrows --all to that branch's tickets only, through the index.
+	my ($arc2, $aout2) = run_status($q2, '--branch', 'agent/b39', '--all', '--json');
+	my $aj = eval { JSON::PP->new->decode($aout2) } || {};
+	is($arc2, 0, 'a branch --all listing succeeds') or diag($aout2);
+	is(scalar @{ $aj->{'tickets'} || [] }, 1, 'the branch --all lists only that branch');
+	is($aj->{'tickets'}[0]{'branch'}, 'agent/b39', 'and its ticket is the named branch');
+	is($aj->{'counts'}{'landed'}, 38, 'with the whole queue in counts');
+	is($aj->{'counts'}{'refused'}, 2, 'and both refusals counted');
+	my ($a2rc, $a2out) = run_status($q2, '--branch', 'agent/nope', '--all', '--json');
+	my $a2j = eval { JSON::PP->new->decode($a2out) } || {};
+	is($a2rc, 0, 'an unknown branch --all listing succeeds') or diag($a2out);
+	is(scalar @{ $a2j->{'tickets'} || [] }, 0, 'with no tickets for that branch');
 }
 
 done_testing();

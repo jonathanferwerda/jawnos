@@ -54,6 +54,12 @@ usage(2) unless $opt{'authority_port'} =~ /^\d+$/;
 $opt{'refused'} = 1 if $opt{'check'} && !$opt{'all'};
 $opt{'id'} = sprintf('%08d', $opt{'id'}) if defined $opt{'id'} && $opt{'id'} =~ /^\d+$/;
 
+# A shell that polled us from a loop (`while ...; do land_status ...; done`) can
+# exit while this process is still decoding ticket files; stdout is buffered,
+# so SIGPIPE would only land on the first flush. Leave as soon as the parent
+# is gone instead of scanning the whole queue for nobody.
+exit 2 if orphaned();
+
 if ($opt{'authority'}) {
 	my @fwd;
 	push @fwd, '--id', $opt{'id'} if defined $opt{'id'};
@@ -96,31 +102,32 @@ if ($opt{'stats'}) {
 }
 
 if ($opt{'all'} || $opt{'refused'}) {
-	# The state counts and the refused candidates come from the queue index; only
-	# the refused tickets themselves are decoded, instead of every ticket in
-	# the queue once per printed refusal.
+	# The state counts and the candidates come from the queue index; only the
+	# matching tickets themselves are decoded, instead of every ticket in the
+	# queue once per printed refusal. --branch narrows the listing too, so a
+	# poll of one branch's --all does not decode the whole history.
 	my $state = LandQueue::ticket_state_counts($dir);
+	my $rows = LandQueue::ticket_rows($dir);
+	my $branch = defined $opt{'branch'} && length $opt{'branch'} ? $opt{'branch'} : '';
+	# Any row the index calls live is decoded too: an in-place edit can turn a
+	# queued ticket into a refused one without moving the queue directory.
+	my @cand = sort {
+		($rows->{$a}{'submitted_at'} // 0) <=> ($rows->{$b}{'submitted_at'} // 0)
+			|| $a cmp $b
+	} grep {
+		my $row = $rows->{$_};
+		my $s = ($row->{'state'} // 'queued');
+		(length($branch) && ($row->{'branch'} // '') ne $branch)
+			? 0
+			: (!$opt{'refused'} || $s eq 'refused' || $s eq 'blocked'
+				|| $s eq 'superseded' || $s eq 'queued' || $s eq 'running');
+	} keys %$rows;
 	my @shown;
-	if ($opt{'refused'}) {
-		my $rows = LandQueue::ticket_rows($dir);
-		# Any row the index calls live is decoded too: an in-place edit can turn a
-		# queued ticket into a refused one without moving the queue directory.
-		my @cand = sort {
-			($rows->{$a}{'submitted_at'} // 0) <=> ($rows->{$b}{'submitted_at'} // 0)
-				|| $a cmp $b
-		} grep {
-			my $s = ($rows->{$_}{'state'} // 'queued');
-			$s eq 'refused' || $s eq 'blocked' || $s eq 'superseded'
-				|| $s eq 'queued' || $s eq 'running';
-		} keys %$rows;
-		for my $id (@cand) {
-			my $t = LandQueue::ticket_by_id($dir, $id) or next;
-			next unless is_refused($t);
-			push @shown, $t;
-		}
-	}
-	else {
-		@shown = @{ LandQueue::tickets($dir) };
+	for my $id (@cand) {
+		my $t = LandQueue::ticket_by_id($dir, $id) or next;
+		next if $opt{'refused'} && !is_refused($t);
+		next if length $branch && ($t->{'branch'} // '') ne $branch;
+		push @shown, $t;
 	}
 	my $bad = grep { is_refused($_) } @shown;
 	if ($opt{'json'}) {
@@ -153,6 +160,7 @@ if ($t && $opt{'wait'}) {
 	my $pulsed = 0;
 	while (LandQueue::live($t) && time < $deadline) {
 		sleep 2;
+		exit 2 if orphaned();
 		# One ticket file per poll, not a scan of the whole queue: waiters
 		# poll for up to --timeout seconds each, and the queue only grows.
 		$t = LandQueue::ticket_by_id($dir, $t->{'id'}) || $t;
@@ -187,6 +195,12 @@ if ($t) {
 	exit 0;
 }
 exit 0;
+
+# True once the shell that launched us is gone: a poll loop that ended (or was
+# cut off) leaves us with init as parent, still holding CPU for a lost pipe.
+sub orphaned {
+	return getppid() == 1;
+}
 
 # A refused ticket is a terminal one that did not land: it still owes a fix or a
 # decision, and that is what the board must show.

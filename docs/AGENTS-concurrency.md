@@ -809,7 +809,10 @@ checkout and the master — the authority:
   file's mtime/size), so `land_status.pl --branch` polls and `--refused` do not decode every
   ticket in the (thousands-deep) queue on each call. `write_ticket` updates the index; a reader
   trusts it while the queue directory mtime matches, re-stats the few rows it uses, and reconciles
-  by statting each ticket and re-reading only changed ones when the directory moved.
+  by statting each ticket and re-reading only changed ones when the directory moved. `--branch <b>
+  --all` lists only that branch from the index. A `land_status.pl` whose shell parent exited
+  (`getppid() == 1`: a poll loop that ended or was cut off) exits 2 at startup and on each `--wait`
+  sleep instead of scanning the queue for a lost pipe.
 - **The warden rescues orphans, in the dead of night.** `scripts/land_warden.pl` (timer
   `jawnos-land-warden.timer`, every fifteen minutes) takes one refused ticket the coordinator left,
   recreates a `warden/land-<id>-<stamp>` branch from its commit or its origin branch under
