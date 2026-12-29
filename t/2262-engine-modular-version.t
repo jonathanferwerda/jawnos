@@ -84,6 +84,20 @@ like($build_engine, qr/crates\/jawn-audio-core/, 'build_engine.pl watches the au
 like($build_engine, qr/crates\/jawn-audio-dsp/, 'build_engine.pl watches the audio DSP crate');
 like($build_video, qr/crates\/jawn-video-core/, 'build_video.pl watches the video core crate');
 
+like($build_engine, qr/use Digest::SHA qw\(sha256_hex\)/, 'build_engine.pl hashes the staged binary');
+like($build_engine, qr/jawn-audio\.update/, 'build_engine.pl writes the update manifest sidecar');
+like($build_engine, qr/JAWN_AUDIO_CHANNEL/, 'build_engine.pl takes a channel from the environment');
+like($build_engine, qr/update-manifest:/, 'build_engine.pl reports the manifest it staged');
+like($build_engine, qr/artifact=jawn-audio/, 'the audio manifest names its artifact');
+like($build_video, qr/use Digest::SHA qw\(sha256_hex\)/, 'build_video.pl hashes the staged binary');
+like($build_video, qr/jawn-video\.update/, 'build_video.pl writes the update manifest sidecar');
+like($build_video, qr/JAWN_VIDEO_CHANNEL/, 'build_video.pl takes a channel from the environment');
+like($build_video, qr/update-manifest:/, 'build_video.pl reports the manifest it staged');
+like($build_video, qr/artifact=jawn-video/, 'the video manifest names its artifact');
+like($agents_web, qr/\.update/, 'AGENTS-web records the engine update manifests');
+like($video_doc, qr/\.update/, 'the video engine doc records the update manifest');
+like($audio_doc, qr/\.update/, 'the audio roadmap records the update manifest');
+
 like($agents_web, qr/jawn-video-core/, 'AGENTS-web records the video core crate');
 like($agents_web, qr/jawn-audio-core/, 'AGENTS-web records the audio core crate');
 like($video_doc, qr/jawn-video-core/, 'the video engine doc records the core crate');

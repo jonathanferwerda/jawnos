@@ -30,6 +30,7 @@
 use strict;
 use warnings;
 
+use Digest::SHA qw(sha256_hex);
 use File::Basename qw(dirname);
 use File::Copy qw(copy);
 use File::Find ();
@@ -247,6 +248,42 @@ if ( !copy( $built, $tmp ) || !chmod( 0755, $tmp ) || !rename( $tmp, $out ) ) {
 	die "could not stage $built at $out: $!\n";
 }
 print "staged: $out\n";
+
+# A staged-build version sidecar, the same shape build_web.pl writes for the
+# web host: version (the repository VERSION), channel (JAWN_VIDEO_CHANNEL,
+# default working), the sha256 and size of the staged binary and the artifact
+# name. A reader verifies the digest before replacing perl/video/jawn-video.
+{
+	my $version = '';
+	if ( open my $vfh, '<', "$root/VERSION" ) {
+		local $/;
+		$version = <$vfh> // '';
+		close $vfh;
+	}
+	$version =~ s/^\s+|\s+$//g;
+	my $channel = ( defined $ENV{'JAWN_VIDEO_CHANNEL'} && length $ENV{'JAWN_VIDEO_CHANNEL'} )
+		? $ENV{'JAWN_VIDEO_CHANNEL'} : 'working';
+	if ( $version =~ /^\d+\.\d+\.\d+$/ && $channel =~ /^(stable|working)$/ ) {
+		open my $bfh, '<:raw', $out or die "cannot read $out: $!\n";
+		local $/;
+		my $bytes = <$bfh>;
+		close $bfh;
+		my $digest = sha256_hex($bytes);
+		my $size   = length($bytes);
+		my $sidecar = "$out.update";
+		my ( $sfh, $tmpm ) = tempfile(
+			'jawn-video.update.XXXXXX', DIR => dirname($sidecar), UNLINK => 0 );
+		print $sfh "version=$version channel=$channel sha256=$digest artifact=jawn-video size=$size\n";
+		close $sfh;
+		if ( !rename( $tmpm, $sidecar ) ) {
+			my $err = $!;
+			unlink $tmpm if -e $tmpm;
+			die "could not stage $sidecar: $err\n";
+		}
+		print "update-manifest: $sidecar (version=$version channel=$channel sha256=",
+			substr( $digest, 0, 12 ), " size=$size)\n";
+	}
+}
 
 # A vision build also stages the LiteRT shared libraries beside the binary;
 # the rpath build.rs adds makes the pair independent of LD_LIBRARY_PATH.

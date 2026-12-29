@@ -42,6 +42,7 @@
 use strict;
 use warnings;
 
+use Digest::SHA qw(sha256_hex);
 use File::Basename ();
 use File::Copy qw(copy);
 use File::Find ();
@@ -469,6 +470,42 @@ if ( !copy( $binary, $tmp ) || !chmod( 0755, $tmp ) || !rename( $tmp, $out ) ) {
 	die "cannot stage $out: $err\n";
 }
 print "built: $out\n";
+
+# A staged-build version sidecar, the same shape build_web.pl writes for the
+# web host: version (the repository VERSION), channel (JAWN_AUDIO_CHANNEL,
+# default working), the sha256 and size of the staged binary and the artifact
+# name. A reader verifies the digest before replacing perl/audio/jawn-audio.
+{
+	my $version = '';
+	if ( open my $vfh, '<', "$root/VERSION" ) {
+		local $/;
+		$version = <$vfh> // '';
+		close $vfh;
+	}
+	$version =~ s/^\s+|\s+$//g;
+	my $channel = ( defined $ENV{'JAWN_AUDIO_CHANNEL'} && length $ENV{'JAWN_AUDIO_CHANNEL'} )
+		? $ENV{'JAWN_AUDIO_CHANNEL'} : 'working';
+	if ( $version =~ /^\d+\.\d+\.\d+$/ && $channel =~ /^(stable|working)$/ ) {
+		open my $bfh, '<:raw', $out or die "cannot read $out: $!\n";
+		local $/;
+		my $bytes = <$bfh>;
+		close $bfh;
+		my $digest = sha256_hex($bytes);
+		my $size   = length($bytes);
+		my $sidecar = "$out.update";
+		my ( $sfh, $tmpm ) = tempfile(
+			'jawn-audio.update.XXXXXX', DIR => File::Basename::dirname($sidecar), UNLINK => 0 );
+		print $sfh "version=$version channel=$channel sha256=$digest artifact=jawn-audio size=$size\n";
+		close $sfh;
+		if ( !rename( $tmpm, $sidecar ) ) {
+			my $err = $!;
+			unlink $tmpm if -e $tmpm;
+			die "could not stage $sidecar: $err\n";
+		}
+		print "update-manifest: $sidecar (version=$version channel=$channel sha256=",
+			substr( $digest, 0, 12 ), " size=$size)\n";
+	}
+}
 
 # A sherpa build also stages the recogniser, the speaker embedder and the
 # shared libraries they load. The `$ORIGIN` rpath added before the build makes

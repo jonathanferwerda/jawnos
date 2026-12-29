@@ -87,7 +87,10 @@ camera, publishing, hardware encode and the tool-backed codecs) and
 opt-in `gst`, `remote`, `serve` and `vision` layers. Editing a core module
 rebuilds only the small crate; `scripts/build_video.pl --if-stale` watches both
 crates. The build stamps the repository `VERSION` into `ENGINE_VERSION`
-(`build.rs`), and `jawn-video --version` prints `jawn-video <version>`.
+(`build.rs`), and `jawn-video --version` prints `jawn-video <version>`. The staged binary also gets a
+`perl/video/jawn-video.update` sidecar in the same shape as the web host's
+manifest (`version=`, `channel=` from `JAWN_VIDEO_CHANNEL`, default `working`,
+`sha256=`, `artifact=jawn-video`, `size=`).
 
 ### 2.1 Studio records video as a browser take
 

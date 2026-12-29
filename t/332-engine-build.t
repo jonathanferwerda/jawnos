@@ -7,6 +7,7 @@ use strict;
 use warnings;
 
 use Cwd qw(abs_path);
+use Digest::SHA qw(sha256_hex);
 use Errno qw(ETXTBSY);
 use Fcntl qw(O_WRONLY);
 use File::Copy qw(copy);
@@ -67,6 +68,9 @@ sub fixture {
 	open( my $man, '>', "$dir/engine/Cargo.toml" ) or die "$dir/engine/Cargo.toml: $!";
 	print {$man} "[package]\nname = \"fixture\"\nversion = \"0.0.0\"\nedition = \"2021\"\n";
 	close $man;
+	open( my $vfh, '>', "$dir/VERSION" ) or die "$dir/VERSION: $!";
+	print {$vfh} "0.1.7777\n";
+	close $vfh;
 	return $dir;
 }
 
@@ -253,6 +257,26 @@ SH
 	ok( -x "$dir/perl/audio/jawn-audio", 'and stages a binary' );
 	like( $stdout, qr/^built: /m, 'and says built: with the path' );
 
+	my $sidecar = "$dir/perl/audio/jawn-audio.update";
+	ok( -f $sidecar, 'and stages the update manifest sidecar' );
+	my $manifest = do {
+		open( my $mh, '<', $sidecar ) or die "$sidecar: $!";
+		local $/;
+		<$mh>;
+	};
+	my $staged_bytes = do {
+		open( my $bh, '<:raw', "$dir/perl/audio/jawn-audio" ) or die $!;
+		local $/;
+		<$bh>;
+	};
+	my $digest = sha256_hex($staged_bytes);
+	my $size   = length $staged_bytes;
+	like( $manifest,
+		qr/^version=0\.1\.7777 channel=working sha256=\Q$digest\E artifact=jawn-audio size=$size$/m,
+		'the sidecar names the version, channel, digest, artifact and size' );
+	like( $stdout, qr/^update-manifest: .*jawn-audio\.update/m,
+		'and reports the manifest it staged' );
+
 	my ( $ran, $text ) = capture("$dir/perl/audio/jawn-audio");
 	is( $ran, 0, 'the staged binary runs' );
 	like( $text, qr/fake-engine-debug/, 'and came from the debug profile' );
@@ -323,7 +347,7 @@ SH
 	opendir( my $dh, "$dir/perl/audio" ) or die "$dir/perl/audio: $!";
 	my @left = sort grep { $_ ne '.' && $_ ne '..' } readdir $dh;
 	closedir $dh;
-	is_deeply( \@left, ['jawn-audio'], 'and leaves no temp file behind' );
+	is_deeply( \@left, ['jawn-audio', 'jawn-audio.update'], 'and leaves no temp file behind' );
 }
 
 # --- --if-stale builds only when engine/ moved ------------------------------

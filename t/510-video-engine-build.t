@@ -8,6 +8,7 @@ use strict;
 use warnings;
 
 use Cwd qw(abs_path);
+use Digest::SHA qw(sha256_hex);
 use File::Copy qw(copy);
 use File::Path qw(make_path);
 use File::Spec;
@@ -65,6 +66,9 @@ sub fixture {
 		open( my $fh, '>', $path ) or die "$path: $!";
 		close $fh;
 	}
+	open( my $vfh, '>', "$dir/VERSION" ) or die "$dir/VERSION: $!";
+	print {$vfh} "0.1.7777\n";
+	close $vfh;
 	open( my $src, '>', "$dir/engine/crates/jawn-video/src/lib.rs" ) or die $!;
 	print {$src} "// fixture\n";
 	close $src;
@@ -179,6 +183,26 @@ sub features_of {
 		or diag( $stdout . $stderr );
 	ok( -x "$dir/perl/video/jawn-video", 'and stages a binary' );
 	like( $stdout, qr/^staged: /m, 'and says staged: with the path' );
+
+	my $sidecar = "$dir/perl/video/jawn-video.update";
+	ok( -f $sidecar, 'and stages the update manifest sidecar' );
+	my $manifest = do {
+		open( my $mh, '<', $sidecar ) or die "$sidecar: $!";
+		local $/;
+		<$mh>;
+	};
+	my $staged_bytes = do {
+		open( my $bh, '<:raw', "$dir/perl/video/jawn-video" ) or die $!;
+		local $/;
+		<$bh>;
+	};
+	my $digest = sha256_hex($staged_bytes);
+	my $size   = length $staged_bytes;
+	like( $manifest,
+		qr/^version=0\.1\.7777 channel=working sha256=\Q$digest\E artifact=jawn-video size=$size$/m,
+		'the sidecar names the version, channel, digest, artifact and size' );
+	like( $stdout, qr/^update-manifest: .*jawn-video\.update/m,
+		'and reports the manifest it staged' );
 
 	my $features = features_of($ware);
 	like( $features, qr/(?:^|,)serve(?:,|$)/, 'serve is always built' );
