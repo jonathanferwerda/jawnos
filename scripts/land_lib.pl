@@ -1139,6 +1139,30 @@ sub tickets {
 	} @t ];
 }
 
+# Full tickets whose state is one of @states, in queue order. The summary index
+# names the files to open, so a queue with thousands of landed tickets costs one
+# index read instead of decoding every ticket (tickets() took ~3s of CPU on a
+# 5,400-ticket queue, and the coordinator called it on every wave and every
+# settle poll). Each candidate is re-read and its state checked again, so an
+# in-place edit is never trusted from a stale row.
+sub tickets_in_states {
+	my ($dir, @states) = @_;
+	my %want = map { $_ => 1 } grep { defined && length } @states;
+	return [] unless %want;
+	my $rows = ticket_index_rows($dir);
+	my @ids = sort {
+		($rows->{$a}{'submitted_at'} // 0) <=> ($rows->{$b}{'submitted_at'} // 0)
+			|| ($a // '') cmp ($b // '')
+	} grep { $want{ ($rows->{$_}{'state'}) // 'queued' } } keys %$rows;
+	my @t;
+	for my $id (@ids) {
+		my $t = ticket_by_id($dir, $id) or next;
+		next unless $want{ ($t->{'state'}) // 'queued' };
+		push @t, $t;
+	}
+	return \@t;
+}
+
 sub find_ticket {
 	my ($dir, %want) = @_;
 	my $rows = ticket_index_rows($dir);
@@ -1240,7 +1264,8 @@ sub stamp_phase {
 sub reap {
 	my ($dir) = @_;
 	my @reaped;
-	for my $t (@{ tickets($dir) }) {
+	for my $row (grep { ($_->{'state'} // '') eq 'running' } live_rows($dir)) {
+		my $t = ticket_by_id($dir, $row->{'id'}) or next;
 		next unless ($t->{'state'} // '') eq 'running';
 		my $pid = $t->{'pid'} // 0;
 		my $alive = $pid && kill(0, $pid);
@@ -1269,9 +1294,7 @@ sub is_hot_ticket {
 	my $base = $t->{'base'} // '';
 	my $sha  = $t->{'sha'} // '';
 	return 0 unless length $base && length $sha;
-	my ($rc, $out) = run_cmd('git', '-C', $root, 'diff', '--name-only', "$base..$sha");
-	return 0 if $rc != 0;
-	for my $path (split /\n/, $out) {
+	for my $path (changed_files($root, $base, $sha)) {
 		return 1 if is_hot_path($path);
 	}
 	return 0;
@@ -1326,11 +1349,22 @@ sub prescan_ticket {
 		. 'then run it with --continue)', \@conflicts);
 }
 
+# base..sha names immutable commits, so one process that asks twice (select_wave
+# twice per wave, is_hot_ticket in run_wave, changed_files for the scope) pays
+# for the git diff once. The cache is bounded so a long drain does not grow it.
+my %CHANGED_FILES_CACHE;
 sub changed_files {
 	my ($root, $base, $sha) = @_;
+	return () unless defined $root && length $root
+		&& defined $base && length $base && defined $sha && length $sha;
+	my $key = join("\0", $root, $base, $sha);
+	return @{ $CHANGED_FILES_CACHE{$key} } if exists $CHANGED_FILES_CACHE{$key};
 	my ($rc, $out) = run_cmd('git', '-C', $root, 'diff', '--name-only', "$base..$sha");
 	return () if $rc != 0;
-	return grep { length } split /\n/, $out;
+	my @files = grep { length } split /\n/, $out;
+	%CHANGED_FILES_CACHE = () if keys(%CHANGED_FILES_CACHE) >= 512;
+	$CHANGED_FILES_CACHE{$key} = \@files;
+	return @files;
 }
 
 # Why a push was refused decides whether trying again can help. A moved trunk

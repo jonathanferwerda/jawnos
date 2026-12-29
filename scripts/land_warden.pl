@@ -113,7 +113,7 @@ if (!$opt{'dry_run'} && coordinator_busy($common)) {
 	exit 0;
 }
 
-my @tickets = @{ LandQueue::tickets($dir) };
+my @tickets = @{ LandQueue::tickets_in_states($dir, 'refused', 'blocked') };
 my @candidates = grep { is_stranded($_) } @tickets;
 if (defined $opt{'ticket'}) {
 	my @one = grep { ($_->{'id'} // '') eq $opt{'ticket'} } @candidates;

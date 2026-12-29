@@ -227,7 +227,7 @@ sub select_wave {
 	my ($root, $dir, $size) = @_;
 	my @queued = grep {
 		($_->{'state'} // '') eq 'queued' && LandQueue::due($_)
-	} @{ LandQueue::tickets($dir) };
+	} @{ LandQueue::tickets_in_states($dir, 'queued') };
 	return [] unless @queued;
 
 	# Triage first: an escalated trunk blocker owns the next wave. Its queued
@@ -335,7 +335,7 @@ sub newest_submitted {
 sub wait_for_queue_to_settle {
 	my ($dir, $cap, $quiet) = @_;
 	return if ($cap // 0) <= 0;
-	my @queued = grep { ($_->{'state'} // '') eq 'queued' } @{ LandQueue::tickets($dir) };
+	my @queued = grep { ($_->{'state'} // '') eq 'queued' } @{ LandQueue::tickets_in_states($dir, 'queued') };
 	return unless @queued;
 	my $newest = newest_submitted(\@queued);
 	return unless defined $newest;
@@ -347,7 +347,7 @@ sub wait_for_queue_to_settle {
 		return if $now - $newest >= $quiet;
 		return if $now - $start >= $cap;
 		select(undef, undef, undef, 0.25);
-		my @now_queued = grep { ($_->{'state'} // '') eq 'queued' } @{ LandQueue::tickets($dir) };
+		my @now_queued = grep { ($_->{'state'} // '') eq 'queued' } @{ LandQueue::tickets_in_states($dir, 'queued') };
 		$newest = newest_submitted(\@now_queued);
 		return unless defined $newest;
 	}

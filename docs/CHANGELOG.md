@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7727 - land: read the queue from the ticket index in the coordinator, settle poll and warden
 - v0.1.7726 - mcp: a successful git commit run resets the survey budget (job 00000642)
 - v0.1.7725 - suite: land exclusive phase raises the gate lease to the whole pool
 - v0.1.7724 - jawnjs GC: root Promise.all results, thread-queue values and suspended await frames (job 00000636)

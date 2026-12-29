@@ -1592,6 +1592,35 @@ subtest 'a ticket can be read by id without scanning the queue' => sub {
 	ok(!LandQueue::ticket_by_id($d, '../etc'), 'a non-id reads as undef, never a path');
 };
 
+subtest 'state selection reads only the indexed tickets' => sub {
+	require "$real/scripts/land_lib.pl";
+	my $d = tempdir(CLEANUP => 1);
+	LandQueue::write_ticket($d, {
+		id => '00002001', branch => 'agent/landed', state => 'landed', submitted_at => 100,
+	});
+	LandQueue::write_ticket($d, {
+		id => '00002002', branch => 'agent/queued-b', state => 'queued', submitted_at => 300,
+	});
+	LandQueue::write_ticket($d, {
+		id => '00002003', branch => 'agent/refused', state => 'refused', submitted_at => 200,
+	});
+	LandQueue::write_ticket($d, {
+		id => '00002004', branch => 'agent/queued-a', state => 'queued', submitted_at => 100,
+	});
+	my $q = LandQueue::tickets_in_states($d, 'queued');
+	is_deeply([ map { $_->{'id'} } @$q ], ['00002004', '00002002'],
+		'queued tickets come back in queue order');
+	is($q->[0]{'branch'}, 'agent/queued-a', 'with their full ticket fields');
+	my $r = LandQueue::tickets_in_states($d, 'refused', 'blocked');
+	is_deeply([ map { $_->{'id'} } @$r ], ['00002003'],
+		'a terminal state selection reads only its rows');
+	is_deeply([ map { $_->{'id'} } @{ LandQueue::tickets_in_states($d, 'queued') } ],
+		['00002004', '00002002'], 'the index keeps the selection exact');
+	write_file("$d/00002005.json", '{not json');
+	is_deeply([ map { $_->{'id'} } @{ LandQueue::tickets_in_states($d, 'queued') } ],
+		['00002004', '00002002'], 'an unreadable ticket file is skipped, not fatal');
+};
+
 subtest 'a guard refusal is refused once and the drain moves on' => sub {
 	my $f = fixture();
 

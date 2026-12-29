@@ -840,7 +840,14 @@ checkout and the master — the authority:
   ticket in the (thousands-deep) queue on each call. `write_ticket` updates the index; a reader
   trusts it while the queue directory mtime matches, re-stats the few rows it uses, and reconciles
   by statting each ticket and re-reading only changed ones when the directory moved. `--branch <b>
-  --all` lists only that branch from the index. A `land_status.pl` whose shell parent exited
+  --all` lists only that branch from the index. The coordinator reads the queue through it too:
+  `LandQueue::tickets_in_states` gives `select_wave` the queued tickets and the warden the
+  refused/blocked ones, `reap` starts from the running rows, and `wait_for_queue_to_settle` reads the
+  index's queued tickets every 0.25 s, so a wave start or a settle poll reads only the relevant
+  ticket files
+  instead of decoding the thousands-deep history (that scan was ~3 s of CPU per call and pinned a
+  core during the pre-wave settle). `changed_files` is memoized per process, so the two
+  `select_wave` passes, `is_hot_ticket` and the scope no longer repeat the same `git diff`. A `land_status.pl` whose shell parent exited
   (`getppid() == 1`: a poll loop that ended or was cut off) exits 2 at startup and on each `--wait`
   sleep instead of scanning the queue for a lost pipe.
 - **The warden rescues orphans, in the dead of night.** `scripts/land_warden.pl` (timer
