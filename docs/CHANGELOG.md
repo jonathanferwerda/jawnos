@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7813 - Peasantry roadmap auto-team: later idle workers join the team as workers
 - v0.1.7812 - Raise claim-board relay fetch timeouts (request 30s) so laptop/phone gateways can read dev's board, whose build now routinely exceeds 4s. Jawn-Job: 00000731
 - v0.1.7811 - jawnql scorecard: load bench sibling at runtime so the file guard's isolated perl -c passes
 - jawnql slice 0 (half with db-slice): format spec + JDoc vectors, scorecard/bench harness and measured SQLite baseline budgets

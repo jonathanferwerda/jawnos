@@ -282,6 +282,23 @@ like($loader, qr/JawnOS::Domain::Peasantry.*agent_peasant_lifecycle_tick|agent_p
 	# A second ensure and a later sweep neither duplicate the team.
 	my ($again) = subs::agent_peasant_ensure_roadmap_team($common, 'park-roadmap', now => $t);
 	is(($again || {})->{'created'}, 0, 'a second ensure creates no second team');
+
+	# A later idle worker on the same roadmap joins the existing team as a worker.
+	$write_claim_job->('91000017', 'park-second', '92000012', $t);
+	my ($p_second, $pe_second) = subs::agent_peasant_register($common, agent => 'park-second', ttl => 1800);
+	ok(ref $p_second eq 'HASH' && !$pe_second, 'the second roadmap worker parks') or diag($pe_second // '');
+	my @big_after = $team_for_root->('92000001');
+	is(scalar(@big_after), 1, 'the second worker reuses the roadmap team');
+	my ($bt2) = @big_after ? subs::agent_team_load($common, $big_after[0]{'id'}) : (undef);
+	is(($bt2->{'leader'} // ''), 'park-roadmap', 'the first worker stays the team leader');
+	my $bm2 = ref $bt2 eq 'HASH' ? $bt2->{'members'}{'park-second'} : undef;
+	ok(ref $bm2 eq 'HASH', 'the second worker is on the roster');
+	is(($bm2->{'role'} // ''), 'worker', 'the second worker joins as a worker');
+	is(((subs::agent_peasant_load($common, 'park-second') || {})->{'team_id'} // ''), ($bt2->{'id'} // ''),
+		'the second worker points at the team');
+	my ($lead_in) = @big_after ? subs::agent_team_receive($common, $big_after[0]{'id'}, 'park-roadmap') : ([]);
+	my @joins = grep { ($_->{'type'} // '') eq 'join' && (($_->{'text'} // '') =~ /park-second/) } @{ $lead_in || [] };
+	ok(scalar(@joins) >= 1, 'the leader gets a join note for the second roadmap worker');
 	my $sweep_state = "$common/lifecycle_roadmap_team.json";
 	my $sweep = subs::agent_peasant_lifecycle_tick($common,
 		now => $t + 2, state_path => $sweep_state, agent => 'watch');

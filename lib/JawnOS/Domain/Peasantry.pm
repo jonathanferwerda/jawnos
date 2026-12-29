@@ -1060,9 +1060,10 @@ sub _peasant_claim_job_for_agent {
 
 # Ensure one idle peasant has a team for the wide roadmap its live claim slices.
 # The first idle worker there takes the leader seat: the worker that triggers a
-# new team is conscripted from the peasantry into it as leader, and an existing
-# empty leaderless team takes the waiting worker as leader the same way.
-# Returns ({ created => 0|1, led => 0|1, ... }, '') or (undef, $error).
+# new team (or finds an empty leaderless one) is conscripted from the peasantry
+# into it as leader. A later idle worker on the roadmap joins the existing team
+# as a worker and notifies its leader with the high join note.
+# Returns ({ created => 0|1, led => 0|1, joined => 0|1, ... }, '') or (undef, $error).
 sub agent_peasant_ensure_roadmap_team {
 	my ($common, $agent, %o) = @_;
 	return ({ created => 0 }, '') unless agent_peasant_valid_agent($agent);
@@ -1084,6 +1085,8 @@ sub agent_peasant_ensure_roadmap_team {
 	my $existing = _peasant_team_for_roadmap($common, $jobs, $root_id, $chain);
 	my $team_id = $existing;
 	my $made_team = 0;
+	my ($has_leader, $has_members) = (0, 0);
+	my $lead = '';
 	unless (length $team_id) {
 		my $roadmap = $jobs->{$root_id};
 		my $task = (ref $roadmap eq 'HASH' && defined $roadmap->{'task'} && !ref $roadmap->{'task'})
@@ -1101,27 +1104,37 @@ sub agent_peasant_ensure_roadmap_team {
 		return ({ created => 0, team => $team_id, roadmap => $root_id }, '')
 			if $lerr || ref $roster ne 'HASH';
 		my $members = ref $roster->{'members'} eq 'HASH' ? $roster->{'members'} : {};
-		my $lead = defined $roster->{'leader'} && !ref $roster->{'leader'} ? "$roster->{'leader'}" : '';
-		# Another team already has a leader or members: this worker stays in the
-		# pool. An empty leaderless lane is the case where they are first there.
-		return ({ created => 0, team => $team_id, roadmap => $root_id }, '')
-			if length $lead || keys %$members;
+		$lead = defined $roster->{'leader'} && !ref $roster->{'leader'} ? "$roster->{'leader'}" : '';
+		$has_leader = length($lead) ? 1 : 0;
+		$has_members = keys %$members ? 1 : 0;
 	}
-	my ($taken, $terr) = agent_peasant_take($common, $agent, $team_id,
-		leader => $agent, role => 'worker', notify => 0);
+	# An empty leaderless lane (new or existing) is the case where the waiting
+	# worker is first there and takes the leader seat; otherwise they join the
+	# existing team as a worker (silent when the team has no leader yet).
+	my $as_leader = ($made_team || (!$has_leader && !$has_members)) ? 1 : 0;
+	my %take = ($as_leader
+		? (leader => $agent, role => 'worker', notify => 0)
+		: (role => 'worker', notify => ($has_leader ? 1 : 0)));
+	$take{'from'} = 'auto-team';
+	my ($taken, $terr) = agent_peasant_take($common, $agent, $team_id, %take);
 	if ($terr || ref $taken ne 'HASH') {
-		my $why = $terr || 'could not add the worker as leader';
+		my $why = $terr || ($as_leader ? 'could not add the worker as leader' : 'could not add the worker to the team');
 		return (undef, $made_team ? "team $team_id created but $why" : $why);
 	}
+	my $roster = ref $taken->{'team'} eq 'HASH' ? $taken->{'team'} : undef;
+	my $team_lead = $roster
+		? (defined $roster->{'leader'} && !ref $roster->{'leader'} ? "$roster->{'leader'}" : '')
+		: $lead;
 	return ({
 		created => ($made_team ? 1 : 0),
-		led => 1,
+		led => ($as_leader ? 1 : 0),
+		joined => ($as_leader ? 0 : 1),
 		team_id => $team_id,
-		team => ($taken->{'team'} || undef),
+		team => $roster,
 		roadmap => $root_id,
 		slice => $job_id,
 		slices => $slices,
-		leader => $agent,
+		leader => $team_lead,
 	}, '');
 }
 
