@@ -454,10 +454,11 @@ my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_to
 				   my $please = int($p->{'lease_until'} || 0); my $pleft = $please > 0 ? $please - time() : 0;
 				   my $pseen = int($p->{'last_seen'} || 0); my $page = $pseen > 0 ? time() - $pseen : 0; $page = 0 if $page < 0; %>
 				<div class="claim_peasant_token claim_peasant_token_<%= $pstatus %>" data-agent="<%= $p->{'agent'} %>" data-status="<%= $pstatus %>" data-character="<%= $pchar %>" data-team-id="<%= $p->{'team_id'} // '' %>">
-					<div class="claim_peasant_figure" aria-hidden="true"><span class="claim_peasant_avatar"><%= uc(substr($pchar || $p->{'agent'} || '?', 0, 1)) %></span></div>
+					<div class="claim_peasant_figure" aria-hidden="true"><span class="claim_peasant_avatar"><%= uc(substr($pchar || ($p->{'name'} // '') || $p->{'agent'} || '?', 0, 1)) %></span></div>
 					<div class="claim_peasant_body">
-						<div class="claim_peasant_head"><b><%= $p->{'agent'} %></b><span class="claim_peasant_status"><%= $pstatus %></span><% if ($pstatus eq 'idle') { %><button type="button" class="claim_peasant_remove" title="<%= &subs::ui('Remove from the peasantry') %>" aria-label="<%= &subs::ui('Remove from the peasantry') %>">×</button><% } %></div>
+						<div class="claim_peasant_head"><b title="<%= $p->{'agent'} %>"><%= length($p->{'name'} // '') ? $p->{'name'} : $p->{'agent'} %></b><span class="claim_peasant_status"><%= $pstatus %></span><% if ($pstatus eq 'idle') { %><button type="button" class="claim_peasant_remove" title="<%= &subs::ui('Remove from the peasantry') %>" aria-label="<%= &subs::ui('Remove from the peasantry') %>">×</button><% } %></div>
 						<div class="claim_peasant_meta">
+							<% if (length($p->{'name'} // '')) { %><span class="claim_meta" title="<%= $p->{'agent'} %>"><%= $p->{'agent'} %></span><% } %>
 							<% if (length $pchar) { %><span class="claim_peasant_character"><%= $pchar %></span><% } %>
 							<% if (length $pmodel) { %><span class="claim_chip claim_model_chip"<% if (length $preason) { %> title="<%= $preason %>"<% } %>><%= $pmodel %></span><% } elsif (length $preason) { %><span class="claim_chip claim_model_chip is_none"><%= $preason %></span><% } %>
 						</div>
@@ -500,7 +501,7 @@ my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_to
 			<% if (@members) { %>
 			<div class="claim_team_brief">
 				<% foreach my $m (@members) { my $mstatus = length($m->{'status'} // '') ? $m->{'status'} : '-'; my $mrole = $m->{'role'} // ''; %>
-				<span class="claim_chip" title="<%= $m->{'agent'} %> (<%= $mstatus %>)"><%= $m->{'agent'} %><% if ($mrole eq 'leader') { %> ★<% } %></span>
+				<span class="claim_chip" title="<%= $m->{'agent'} %> (<%= $mstatus %>)"><%= length($m->{'name'} // '') ? $m->{'name'} : $m->{'agent'} %><% if ($mrole eq 'leader') { %> ★<% } %></span>
 				<% } %>
 			</div>
 			<% } %>
@@ -532,12 +533,13 @@ my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_to
 					   my $mrole = $m->{'role'} // ''; my $mchar = $m->{'character'} // ''; my $mmodel = $m->{'model'} // ''; my $mreason = $m->{'model_reason'} // '';
 					   my $mstatus = length($m->{'status'} // '') ? $m->{'status'} : '-'; %>
 					<li class="claim_team_member" data-agent="<%= $m->{'agent'} %>" data-role="<%= $mrole %>">
-						<div class="claim_team_member_head"><b><%= $m->{'agent'} %></b>
+						<div class="claim_team_member_head"><b title="<%= $m->{'agent'} %>"><%= length($m->{'name'} // '') ? $m->{'name'} : $m->{'agent'} %></b>
 							<% if (length $mrole) { %><span class="claim_chip claim_team_role<%= $mrole eq 'leader' ? ' is_leader' : '' %>"><%= $mrole %></span><% } %>
 							<span class="claim_chip claim_team_status"><%= $mstatus %></span>
 							<% if ($mrole ne 'leader') { %><button type="button" class="claim_team_make_leader" title="<%= &subs::ui('Make leader') %>" aria-label="<%= &subs::ui('Make leader') %>">★</button><% } %>
 						</div>
 						<div class="claim_team_member_meta">
+							<% if (length($m->{'name'} // '')) { %><span class="claim_meta" title="<%= $m->{'agent'} %>"><%= $m->{'agent'} %></span><% } %>
 							<% if (length $mchar) { %><span class="claim_chip"><%= $mchar %></span><% } %>
 							<% if (length $mmodel) { %><span class="claim_chip claim_model_chip" title="<%= $mreason %>"><%= $mmodel %></span><% } %>
 							<% if (length($m->{'thread'} // '')) { %><span class="claim_meta"><%= &subs::ui('Thread') %>: <%= $m->{'thread'} %></span><% } %>
@@ -556,7 +558,7 @@ my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_to
 				<form class="claim_team_assign_form" data-claim-action="team-assign" data-team-id="<%= $t->{'id'} %>">
 					<select name="worker" aria-label="<%= &subs::ui('Worker') %>">
 					<% foreach my $m (@members) { my $who = (ref $m eq 'HASH') ? ($m->{'agent'} // '') : ''; next unless length $who; %>
-					<option value="<%= $who %>"><%= $who %></option>
+					<option value="<%= $who %>"><%= length(($m->{'name'} // '')) ? "$m->{'name'} ($who)" : $who %></option>
 					<% } %>
 					</select>
 					<input type="text" name="job" placeholder="<%= &subs::ui('Job id') %>" required>

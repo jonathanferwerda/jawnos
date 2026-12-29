@@ -546,6 +546,13 @@ subtest 'team coordinates leader/worker boards via agent_teams.pl' => sub {
 	like($create_named, qr/--if-missing/, 'create passes --if-missing');
 	like($create_named, qr/--leader lead-web/, 'create passes the leader');
 
+	my $name_set = act({ action => 'team', do => 'name', name => 'Ada' });
+	like($name_set, qr/TEAM: name --json --agent coding-agent/, 'name runs as the Coding agent');
+	like($name_set, qr/--name Ada/, 'name passes the requested name');
+	my $name_list = act({ action => 'team', do => 'name' });
+	like($name_list, qr/TEAM: name --json --agent coding-agent/, 'name without a name lists active names');
+	unlike($name_list, qr/--name/, 'listing names sends no --name flag');
+
 	my $join = act({ action => 'team', do => 'join', id => 'web' });
 	like($join, qr/TEAM: join --json --agent coding-agent/, 'join adds the Coding agent itself');
 	like($join, qr/--id web/, 'join passes the team id');

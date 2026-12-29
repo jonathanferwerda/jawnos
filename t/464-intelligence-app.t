@@ -175,7 +175,7 @@ like($board->{'jobs'}->[0]{'created_at'}, qr/^\d+$/, 'created_at is an epoch num
 					updated_at => $now - 30,
 					members => {
 						'lead-1' => { agent => 'lead-1', role => 'leader', status => 'joined', last_seen => $now - 20 },
-						'worker-1' => { agent => 'worker-1', role => 'worker', status => 'busy', last_seen => $now - 10, thread => 'slice-00000035', host => 'local' },
+						'worker-1' => { agent => 'worker-1', name => 'Bramble', role => 'worker', status => 'busy', last_seen => $now - 10, thread => 'slice-00000035', host => 'local' },
 					},
 					assignments => {
 						'c-1' => { state => 'acked', worker => 'worker-1', attempts => 1, lease_until => $now + 120 },
@@ -195,6 +195,7 @@ like($board->{'jobs'}->[0]{'created_at'}, qr/^\d+$/, 'created_at is an epoch num
 		is(scalar @{ $team->{'members'} }, 2, 'the roster members are carried');
 		my ($worker) = grep { $_->{'agent'} eq 'worker-1' } @{ $team->{'members'} };
 		ok($worker && $worker->{'status'} eq 'busy', 'a member status is carried');
+		is($worker->{'name'}, 'Bramble', 'the member human name is carried');
 		is($team->{'assignments'}->[0]->{'corr'}, 'c-1', 'in-flight assignment correlation is carried');
 		is($team->{'assignments'}->[0]->{'state'}, 'acked', 'assignment ack state is carried');
 		ok($team->{'assignments'}->[0]->{'lease_until'} > $now, 'assignment lease is carried');
@@ -241,7 +242,7 @@ like($board->{'jobs'}->[0]{'created_at'}, qr/^\d+$/, 'created_at is an epoch num
 			ttl => 100,
 			peasants => [
 				{
-					agent => 'peasant-1', thread => 'th-1', host => 'box', character => 'squirrelly',
+					agent => 'peasant-1', name => 'Dovetail', thread => 'th-1', host => 'box', character => 'squirrelly',
 					model => '@box/qwen', model_reason => 'preferred', status => 'idle',
 					parked_at => $now - 10, lease_ttl => 1800, lease_until => $now + 1790,
 					last_seen => $now - 5, note => 'waiting for a team', caps => [ 'perl', 'js' ],
@@ -253,6 +254,7 @@ like($board->{'jobs'}->[0]{'created_at'}, qr/^\d+$/, 'created_at is an epoch num
 		is(scalar @{ $pboard->{'peasants'} }, 1, 'one peasant is shaped');
 		my $p = $pboard->{'peasants'}->[0];
 		is($p->{'agent'}, 'peasant-1', 'the peasant agent is carried');
+		is($p->{'name'}, 'Dovetail', 'the peasant human name is carried');
 		is($p->{'character'}, 'squirrelly', 'the peasant character is carried');
 		is($p->{'model'}, '@box/qwen', 'the peasant model chip is carried');
 		is($p->{'model_reason'}, 'preferred', 'the model fallback reason is carried');

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7764 - agent names: human-readable names for MCP and Coding agents (WIP)
 - v0.1.7763 - engine: split jawn-video and jawn-audio into small crates and add engine version numbers
 - v0.1.7762 - ide: preserve claims board scroll during refresh
 - v0.1.7761 - claims: recognize junderground checkouts as sibling repos

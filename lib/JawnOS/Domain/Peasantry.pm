@@ -80,6 +80,31 @@ sub _peasant_caps {
 
 sub _peasant_now { return time(); }
 
+# Resolve the worker's human-readable name: an explicit name is registered for
+# the agent (AgentNames.pm), otherwise the agent's existing name is used.
+sub _peasant_name_for {
+	my ($common, $agent, $want) = @_;
+	if (defined $want && !ref $want && length "$want") {
+		my ($rec, $err) = &subs::agent_name_set($common, $agent, "$want");
+		return (undef, $err) if $err;
+		return ($rec->{'name'}, '');
+	}
+	my $name = eval { &subs::agent_name_for($common, $agent) } // '';
+	return ($name, '');
+}
+
+sub _peasant_touch_name {
+	my ($common, $agent) = @_;
+	eval { &subs::agent_name_touch($common, $agent) } if defined &subs::agent_name_touch;
+	return;
+}
+
+sub _peasant_display {
+	my ($rec, $agent) = @_;
+	my $name = (ref $rec eq 'HASH' && defined $rec->{'name'} && !ref $rec->{'name'}) ? "$rec->{'name'}" : '';
+	return length $name ? "$name ($agent)" : "$agent";
+}
+
 sub agent_peasant_load {
 	my ($common, $agent) = @_;
 	return undef unless agent_peasant_valid_agent($agent);
@@ -131,6 +156,9 @@ sub agent_peasant_register {
 		}
 		my $ttl = agent_peasant_lease_seconds($a{'ttl'});
 		my $rec = $existing || { agent => $agent, created_at => $now };
+		my ($pname, $nerr) = _peasant_name_for($common, $agent, $a{'name'});
+		return (undef, $nerr) if $nerr;
+		$rec->{'name'} = $pname if defined $pname && length $pname;
 		$rec->{'status'}      = 'idle';
 		$rec->{'thread'}       = $a{'thread'}       if defined $a{'thread'};
 		$rec->{'host'}         = $a{'host'}         if defined $a{'host'};
@@ -170,6 +198,7 @@ sub agent_peasant_heartbeat {
 			$rec->{'lease_until'} = $until;
 		}
 		$rec->{'last_seen'} = $now;
+		_peasant_touch_name($common, $agent);
 		agent_peasant_write($common, $rec);
 		return ($rec, '');
 	});
@@ -269,7 +298,8 @@ sub agent_peasant_take {
 		thread => $thread, host => $host,
 		character => $rec->{'character'}, model => $rec->{'model'},
 		model_reason => $rec->{'model_reason'}, model_source => $rec->{'model_source'},
-		work_profile => $rec->{'work_profile'});
+		work_profile => $rec->{'work_profile'},
+		(defined $rec->{'name'} && length $rec->{'name'} ? (name => $rec->{'name'}) : ()));
 	if ($add_err) {
 		$restore->();
 		return (undef, $add_err);
@@ -304,7 +334,8 @@ sub agent_peasant_take {
 			my $char = (defined $rec->{'character'} && length $rec->{'character'}) ? ' as ' . $rec->{'character'} : '';
 			my $model = (defined $rec->{'model'} && length $rec->{'model'}) ? ' model ' . $rec->{'model'} : '';
 			my $job = $roster->{'root_job'} ? " for job $roster->{root_job}" : '';
-			my $text = "team $team: worker $agent joined from the peasantry$char$model$where. "
+			my $disp = _peasant_display($rec, $agent);
+			my $text = "team $team: worker $disp joined from the peasantry$char$model$where. "
 				. "You are the leader ($lead) of team $team$job. "
 				. "Delegate a disjoint slice: agent_teams.pl send --id $team --from $lead --to team:$team/$agent --type assign --corr <corr> --text \"...\"; "
 				. "collect ack/result with: agent_teams.pl wait --id $team --agent $lead; "
@@ -336,7 +367,8 @@ sub agent_peasant_take {
 			role => $a{'role'} // 'worker', thread => $thread, host => $host,
 			character => $busy->{'character'}, model => $busy->{'model'},
 			model_reason => $busy->{'model_reason'}, model_source => $busy->{'model_source'},
-			work_profile => $busy->{'work_profile'});
+			work_profile => $busy->{'work_profile'},
+			(defined $busy->{'name'} && length $busy->{'name'} ? (name => $busy->{'name'}) : ()));
 	}
 
 	return ({
@@ -387,6 +419,7 @@ sub agent_peasant_return {
 		$r->{'lease_ttl'}    = $ttl;
 		$r->{'lease_until'}  = $now + $ttl;
 		$r->{'last_seen'}    = $now;
+		_peasant_touch_name($common, $agent);
 		agent_peasant_write($common, $r);
 		return ({ peasant => $r, notice => $notice }, '');
 	});
@@ -434,7 +467,9 @@ sub agent_peasant_move {
 		model => ($rec0 ? $rec0->{'model'} : $prev->{'model'}),
 		model_reason => ($rec0 ? $rec0->{'model_reason'} : $prev->{'model_reason'}),
 		model_source => ($rec0 ? $rec0->{'model_source'} : $prev->{'model_source'}),
-		work_profile => ($rec0 ? $rec0->{'work_profile'} : $prev->{'work_profile'}));
+		work_profile => ($rec0 ? $rec0->{'work_profile'} : $prev->{'work_profile'}),
+		name => ($rec0 && defined $rec0->{'name'} && length $rec0->{'name'}) ? $rec0->{'name'}
+			: (($prev && defined $prev->{'name'} && length $prev->{'name'}) ? $prev->{'name'} : undef));
 	if ($add_err) {
 		# Roll the membership back so the refusal leaves the worker where it was.
 		agent_team_add_member($common, $from_team, $agent,
@@ -442,7 +477,8 @@ sub agent_peasant_move {
 			thread => $prev->{'thread'}, host => $prev->{'host'},
 			character => $prev->{'character'}, model => $prev->{'model'},
 			model_reason => $prev->{'model_reason'}, model_source => $prev->{'model_source'},
-			work_profile => $prev->{'work_profile'});
+			work_profile => $prev->{'work_profile'},
+			(defined $prev->{'name'} && length $prev->{'name'} ? (name => $prev->{'name'}) : ()));
 		return (undef, $add_err);
 	}
 	my $leader = $added->{'leader'};
@@ -454,7 +490,8 @@ sub agent_peasant_move {
 		}
 		else {
 			my $char = ($rec0 && defined $rec0->{'character'} && length $rec0->{'character'}) ? ' as ' . $rec0->{'character'} : '';
-			my $text = "team $to_team: worker $agent reassigned from team $from_team$char. "
+			my $disp = _peasant_display($rec0, $agent);
+			my $text = "team $to_team: worker $disp reassigned from team $from_team$char. "
 				. "You are the leader ($leader) of team $to_team. "
 				. "Delegate a disjoint slice: agent_teams.pl send --id $to_team --from $leader --to team:$to_team/$agent --type assign --corr <corr> --text \"...\"; "
 				. "collect ack/result with: agent_teams.pl wait --id $to_team --agent $leader; "
@@ -538,6 +575,7 @@ sub agent_peasant_reap_expired {
 			unlink $path;
 			push @expired, {
 				agent => $agent,
+				(defined $rec->{'name'} ? (name => $rec->{'name'}) : ()),
 				(defined $rec->{'character'} ? (character => $rec->{'character'}) : ()),
 				(defined $rec->{'model'} ? (model => $rec->{'model'}) : ()),
 				(defined $rec->{'thread'} ? (thread => $rec->{'thread'}) : ()),

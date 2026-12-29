@@ -454,6 +454,8 @@ my $_job_run = sub {
 my $_teams_token = sub {
 	my ($dir) = @_;
 	my @parts;
+	my @nst = stat($dir . '/names.json');
+	push @parts, 'n:' . (@nst ? $nst[7] . ':' . $nst[9] : 'none');
 	my $tdir = $dir . '/teams';
 	if (opendir(my $dh, $tdir)) {
 		my @names = sort grep { /^[A-Za-z0-9_.-]+[.]json$/ } readdir($dh);
@@ -492,11 +494,37 @@ my $_teams_token = sub {
 # The team rosters plus the messages each team owns, grouped for the board's
 # Teams view. The roster files are the owner of the team state (agent_teams.pl
 # and AgentTeams.pm); the board only reads them.
+# Agent names (names.json) by agent id for the board's team and peasantry
+# shapes: a name set after a worker joined is shown without rewriting the
+# roster or pool file.
+my $_agent_names_run = sub {
+	my ($dir) = @_;
+	return {} unless defined $dir && length $dir;
+	open(my $fh, '<:raw', $dir . '/names.json') or return {};
+	local $/;
+	my $raw = <$fh> // '';
+	close $fh;
+	my $d = eval { decode_json($raw) };
+	return {} unless ref $d eq 'HASH';
+	my %by_agent;
+	for my $k (keys %$d) {
+		my $r = $d->{$k};
+		next unless ref $r eq 'HASH';
+		my $a = $r->{'agent'};
+		my $n = $r->{'name'};
+		next unless defined $a && !ref $a && length "$a" && defined $n && !ref $n && length "$n";
+		$by_agent{"$a"} = "$n";
+	}
+	return \%by_agent;
+};
+
 # A digest of the peasantry pool files: a parked, reserved or returned worker
 # rewrites its pool record, so the cached board must refresh too.
 my $_peasants_token = sub {
 	my ($dir) = @_;
 	my @parts;
+	my @nst = stat($dir . '/names.json');
+	push @parts, 'n:' . (@nst ? $nst[7] . ':' . $nst[9] : 'none');
 	my $pdir = $dir . '/peasants';
 	if (opendir(my $dh, $pdir)) {
 		my @names = sort grep { /\.json$/ } readdir($dh);
@@ -519,6 +547,7 @@ my $_peasants_run = sub {
 	opendir(my $dh, $pdir) or return [];
 	my @names = sort grep { /\.json$/ } readdir($dh);
 	closedir $dh;
+	my $nmap = $_agent_names_run->($dir);
 	my @rows;
 	for my $name (@names) {
 		open(my $fh, '<:raw', $pdir . '/' . $name) or next;
@@ -527,6 +556,9 @@ my $_peasants_run = sub {
 		close $fh;
 		my $p = eval { decode_json($raw) };
 		next unless ref $p eq 'HASH' && defined $p->{'agent'} && !ref $p->{'agent'} && length $p->{'agent'};
+		if ((!defined $p->{'name'} || !length "$p->{'name'}") && defined $nmap->{ "$p->{'agent'}" }) {
+			$p->{'name'} = $nmap->{ "$p->{'agent'}" };
+		}
 		push @rows, $p;
 	}
 	return \@rows;
@@ -539,6 +571,7 @@ my $_teams_run = sub {
 	opendir(my $dh, $tdir) or return [];
 	my @names = sort grep { /^[A-Za-z0-9_.-]+[.]json$/ } readdir($dh);
 	closedir $dh;
+	my $nmap = $_agent_names_run->($dir);
 	my %teams;
 	my @ids;
 	for my $name (@names) {
@@ -553,6 +586,15 @@ my $_teams_run = sub {
 		next unless length $id;
 		$t->{'id'} = $id;
 		$t->{'messages'} = [];
+		if (ref $t->{'members'} eq 'HASH') {
+			for my $a (keys %{ $t->{'members'} }) {
+				my $m = $t->{'members'}{$a};
+				next unless ref $m eq 'HASH';
+				if ((!defined $m->{'name'} || !length "$m->{'name'}") && defined $nmap->{"$a"}) {
+					$m->{'name'} = $nmap->{"$a"};
+				}
+			}
+		}
 		$teams{$id} = $t;
 		push @ids, $id;
 	}
@@ -818,6 +860,7 @@ my $_claim_view = sub {
 			next unless ref $m eq 'HASH';
 			push @members, {
 				agent => $_claim_text->($m->{'agent'} // $agent),
+				name => $_claim_text->($m->{'name'}),
 				role => $_claim_text->($m->{'role'}),
 				status => $_claim_text->($m->{'status'}),
 				thread => $_claim_text->($m->{'thread'}),
@@ -897,6 +940,7 @@ my $_claim_view = sub {
 		next unless length $agent;
 		push @peasants, {
 			agent => $agent,
+			name => $_claim_text->($p->{'name'}),
 			thread => $_claim_text->($p->{'thread'}),
 			host => $_claim_text->($p->{'host'}),
 			character => $_claim_text->($p->{'character'}),

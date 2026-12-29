@@ -220,7 +220,9 @@ worktree and paths the way `jawnos_write` names them:
   host's signed `POST /manager/agent/host/claims`, and the host dispatches the operation to
   the same controller action, so the board and its writes live on the machine that owns
   the board. The peasantry idle pool, park/await
-  protocol, character-to-model resolver and end-to-end test live in `docs/agent-teams.md`. An idle
+  protocol, character-to-model resolver and end-to-end test live in `docs/agent-teams.md`. Agent names
+  (MCP `jawnos_privacy_scope name` / `jawnos_team name`, Coding `team` `name`, the peasantry/team rosters
+  and addressing, and claim messages `--to <name>`) also live in `docs/agent-teams.md`. An idle
   Coding thread addressed by a team assign is woken by the utility watcher
   (`coding_team_wake_tick`), which queues a new observation run instead of interrupting a live turn.
   A house Coding thread addressed by a plain (non-assign) high/emergency claim or team message is

@@ -65,6 +65,7 @@ my %opt = (
 	character => undef, model => undef, 'model-reason' => undef, capabilities => undef,
 	note => undef, ttl => undef, 'reply-all' => 0, status => undef,
 	kind => undef, limit => undef, feedback => undef, job => undef, queue => 0, stale => undef,
+	name => undef,
 );
 GetOptions(
 	'agent=s'          => \$opt{'agent'},
@@ -105,11 +106,12 @@ GetOptions(
 	'job=s'            => \$opt{'job'},
 	'queue!'           => \$opt{'queue'},
 	'stale=i'          => \$opt{'stale'},
+	'name=s'           => \$opt{'name'},
 ) or usage(2);
 
 usage(0) if $opt{'help'};
 
-my @KNOWN = qw(create join add remove leader status roster list send reply receive ack result close close-team wait heartbeat reap retire prune peasant feedback);
+my @KNOWN = qw(name create join add remove leader status roster list send reply receive ack result close close-team wait heartbeat reap retire prune peasant feedback);
 unless (grep { $_ eq $cmd } @KNOWN) {
 	fail(2, "unknown command '$cmd' (want @KNOWN)");
 }
@@ -131,6 +133,7 @@ sub usage {
 agent_teams.pl - durable leader/worker teams on the claim/job board
 
   create  [--leader A] [--id T] [--if-missing] [--root-job J] [--task T] [--agent A] [--json]
+  name    [--agent A] [--name NAME] [--json]   # give this agent a unique human-readable name, or list active names
   join    --id T [--agent A] [--role worker|leader] [--thread N] [--host H]
           [--notify|--no-notify] [--json]     # self-join an existing team (any runtime)
   add     --id T --agent A [--role worker|leader] [--thread N] [--host H]
@@ -235,6 +238,8 @@ my $prune_lib = "$root/lib/JawnOS/Domain/AgentTeamsPrune.pm";
 require $prune_lib if -f $prune_lib;
 my $feedback_lib = "$root/lib/JawnOS/Domain/AgentTeamsFeedback.pm";
 require $feedback_lib if -f $feedback_lib;
+my $names_lib = "$root/lib/JawnOS/Domain/AgentNames.pm";
+require $names_lib if -f $names_lib;
 
 my $agent = $opt{'agent'} // $opt{'from'} // default_agent();
 my $branch = current_branch();
@@ -250,7 +255,32 @@ sub emit {
 
 my $id = $opt{'id'};
 
-if ($cmd eq 'create') {
+if ($cmd eq 'name') {
+	fail(2, 'cannot load agent names (lib/JawnOS/Domain/AgentNames.pm)') unless defined &subs::agent_name_set;
+	my $who = defined $opt{'agent'} && length $opt{'agent'} ? $opt{'agent'} : default_agent();
+	my $want = $opt{'name'};
+	if (defined $want && !ref $want && length "$want") {
+		my ($rec, $err) = subs::agent_name_set($common, $who, "$want");
+		if ($err) {
+			my $rows = eval { subs::agent_name_list($common) } || [];
+			my $active = @$rows ? join(', ', map { "$_->{'name'} ($_->{'agent'})" } @$rows) : '(none)';
+			fail(1, "$err; active names: $active");
+		}
+		my $rows = eval { subs::agent_name_list($common) } || [];
+		my $active = @$rows ? join(', ', map { "$_->{'name'} ($_->{'agent'})" } @$rows) : '(none)';
+		emit({ agent => $who, name => $rec->{'name'}, record => $rec, names => $rows },
+			"agent $who name=$rec->{'name'}; active names: $active");
+	}
+	else {
+		my $rec = eval { subs::agent_name_record($common, $who) };
+		my $rows = eval { subs::agent_name_list($common) } || [];
+		my $mine = ref $rec eq 'HASH' ? ($rec->{'name'} // '') : '';
+		my $active = @$rows ? join(', ', map { "$_->{'name'} ($_->{'agent'})" } @$rows) : '(none)';
+		emit({ agent => $who, name => $mine, (ref $rec eq 'HASH' ? (record => $rec) : ()), names => $rows },
+			"agent $who name=" . (length $mine ? $mine : '(none)') . "; active names: $active");
+	}
+}
+elsif ($cmd eq 'create') {
 	my $leader = $opt{'leader'} // $opt{'from'} // $agent;
 	my ($r, $err) = subs::agent_team_create($common,
 		id => $id, leader => $leader, agent => $agent,
@@ -284,7 +314,8 @@ elsif ($cmd eq 'add') {
 	my $worker = $opt{'agent'};
 	my $actor  = $opt{'from'} // default_agent();
 	my ($r, $err) = subs::agent_team_add_member($common, $id, $worker,
-		role => $opt{'role'}, thread => $opt{'thread'}, host => $opt{'host'}, status => $opt{'status'});
+		role => $opt{'role'}, thread => $opt{'thread'}, host => $opt{'host'}, status => $opt{'status'},
+		(defined $opt{'name'} && length $opt{'name'} ? (name => $opt{'name'}) : ()));
 	fail(1, $err) if $err;
 
 	# Dynamic leader promotion: the owner adds a helper around a running job
@@ -373,9 +404,10 @@ elsif ($cmd eq 'peasant') {
 			agent => $who, thread => $opt{'thread'}, host => $opt{'host'},
 			character => $opt{'character'}, model => $opt{'model'},
 			model_reason => $opt{'model_reason'}, capabilities => $opt{'capabilities'},
-			note => $opt{'note'}, ttl => $opt{'ttl'});
+			note => $opt{'note'}, ttl => $opt{'ttl'},
+			(defined $opt{'name'} && length $opt{'name'} ? (name => $opt{'name'}) : ()));
 		fail(1, $err) if $err;
-		emit({ peasant => $r }, "peasant $r->{agent} parked in the peasantry lease_until=$r->{lease_until} (max " . subs::agent_peasant_max_lease() . "s)");
+		emit({ peasant => $r }, "peasant " . (length($r->{'name'} // '') ? "$r->{'name'} ($r->{'agent'})" : $r->{'agent'}) . " parked in the peasantry lease_until=$r->{lease_until} (max " . subs::agent_peasant_max_lease() . "s)");
 	}
 	elsif ($op eq 'await' || $op eq 'park_and_wait') {
 		my $who = $opt{'agent'} // default_agent();
@@ -384,7 +416,8 @@ elsif ($cmd eq 'peasant') {
 			agent => $who, thread => $opt{'thread'}, host => $opt{'host'},
 			character => $opt{'character'}, model => $opt{'model'},
 			model_reason => $opt{'model_reason'}, capabilities => $opt{'capabilities'},
-			note => $opt{'note'}, ttl => $opt{'ttl'}, wait => $secs);
+			note => $opt{'note'}, ttl => $opt{'ttl'}, wait => $secs,
+			(defined $opt{'name'} && length $opt{'name'} ? (name => $opt{'name'}) : ()));
 		fail(1, $err) if $err;
 		my $msg = $res->{'off_lease'}
 			? "peasant $who off lease: " . ($res->{'reason'} // 'lease_expired')
@@ -398,7 +431,7 @@ elsif ($cmd eq 'peasant') {
 		fail(1, $err) if $err;
 		my @lines;
 		for my $r (@$rows) {
-			my @bits = ($r->{'agent'}, '[' . ($r->{'status'} // 'idle') . ']');
+			my @bits = (length($r->{'name'} // '') ? "$r->{name} ($r->{agent})" : $r->{'agent'}, '[' . ($r->{'status'} // 'idle') . ']');
 			push @bits, 'character=' . $r->{'character'} if defined $r->{'character'} && length $r->{'character'};
 			push @bits, 'model=' . $r->{'model'} if defined $r->{'model'} && length $r->{'model'};
 			push @bits, 'team=' . $r->{'team_id'} if defined $r->{'team_id'} && length $r->{'team_id'};

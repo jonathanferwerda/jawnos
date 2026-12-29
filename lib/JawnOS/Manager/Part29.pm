@@ -5749,7 +5749,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		my $do = $action->{'do'};
 		$do = 'list' unless defined $do && !ref $do && length "$do";
 		$do = lc "$do";
-		my @team_cmds = qw(create join add start remove leader status roster list send reply receive wait ack result close heartbeat reap peasant feedback);
+		my @team_cmds = qw(create join add start remove leader status roster list name send reply receive wait ack result close heartbeat reap peasant feedback);
 		return 'refused: team do must be one of ' . join(', ', @team_cmds)
 			unless grep { $_ eq $do } @team_cmds;
 		my $agent = &subs::coding_claim_agent($claim_scope);
@@ -5777,6 +5777,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			my %pflag = (
 				character => 'character', model => 'model', model_reason => 'model-reason',
 				capabilities => 'capabilities', note => 'note', ttl => 'ttl', leader => 'leader',
+				name => 'name',
 			);
 			for my $j (sort keys %pflag) {
 				my $v = $action->{$j};
@@ -5888,7 +5889,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		# management commands name a target member whose CLI --agent is that member,
 		# and add also sends --from as the acting leader for the notify join note.
 		my $as_from = ($do =~ /^(?:send|reply|ack|result|close|reap|add)$/) ? 1 : 0;
-		my $as_self = ($do =~ /^(?:receive|wait|heartbeat|create|join)$/) ? 1 : 0;
+		my $as_self = ($do =~ /^(?:receive|wait|heartbeat|create|join|name)$/) ? 1 : 0;
 		push @argv, '--from', $agent if $as_from;
 		push @argv, '--agent', $agent if $as_self;
 		if ($do =~ /^(?:add|remove|leader|status)$/) {
@@ -5902,7 +5903,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			correlation_id => 'correlation-id', reply_to => 'reply-to',
 			root_job => 'root-job', task => 'task', role => 'role',
 			thread => 'thread', host => 'host', leader => 'leader',
-			status => 'status', since_id => 'since-id',
+			status => 'status', since_id => 'since-id', name => 'name',
 		);
 		for my $j (sort keys %team_flag) {
 			my $v = $action->{$j};

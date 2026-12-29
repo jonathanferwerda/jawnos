@@ -168,7 +168,49 @@ sub agent_team_load {
 	my $roster = agent_team_read_json($path);
 	return (undef, "no team $id") unless $roster;
 	$roster->{'members'} = {} unless ref $roster->{'members'} eq 'HASH';
+	for my $a (sort keys %{ $roster->{'members'} }) {
+		my $m = $roster->{'members'}{$a};
+		next unless ref $m eq 'HASH';
+		next if defined $m->{'name'} && !ref $m->{'name'} && length "$m->{'name'}";
+		my $n = eval { &subs::agent_name_for($common, $a) } // '';
+		$m->{'name'} = $n if defined $n && length $n;
+	}
 	return ($roster, '');
+}
+
+# The worker's human-readable name (AgentNames.pm): an explicit name is
+# registered for the agent, otherwise its existing name is used.
+sub _team_name_for {
+	my ($common, $agent, $want) = @_;
+	if (defined $want && !ref $want && length "$want") {
+		my ($rec, $err) = &subs::agent_name_set($common, $agent, "$want");
+		return ('', $err) if $err;
+		return ($rec->{'name'}, '');
+	}
+	my $name = eval { &subs::agent_name_for($common, $agent) } // '';
+	return (defined $name ? $name : '', '');
+}
+
+# Resolve one address token to an agent id: an exact roster member, then a
+# roster member's human name (case-insensitive), then the name registry. Returns
+# '' when the token matches nobody on the roster or registry.
+sub _team_resolve_token {
+	my ($common, $roster, $token) = @_;
+	return '' unless defined $token && !ref $token && length "$token";
+	my $members = (ref $roster eq 'HASH' && ref $roster->{'members'} eq 'HASH') ? $roster->{'members'} : {};
+	return "$token" if $members->{"$token"};
+	my $key = eval { &subs::agent_name_key("$token") } // '';
+	return '' unless length $key;
+	for my $a (sort keys %$members) {
+		my $m = $members->{$a};
+		next unless ref $m eq 'HASH';
+		my $mn = $m->{'name'} // '';
+		my $mk = length $mn ? (eval { &subs::agent_name_key($mn) } // lc $mn) : '';
+		return $a if length $mk && $mk eq $key;
+	}
+	my $resolved = eval { &subs::agent_name_resolve($common, "$token") } // '';
+	return $resolved if defined $resolved && length $resolved;
+	return '';
 }
 
 sub agent_team_save {
@@ -201,6 +243,7 @@ sub agent_team_create {
 			return (undef, "team $id already exists");
 		}
 		my $now = time();
+		my $lead_name = eval { &subs::agent_name_for($common, $leader) } // '';
 		my $roster = {
 			id         => $id,
 			leader     => $leader,
@@ -214,6 +257,7 @@ sub agent_team_create {
 				$leader => {
 					agent => $leader, role => 'leader', status => 'joined',
 					thread => $a{'thread'} // undef, host => $a{'host'} // undef,
+					(defined $lead_name && length $lead_name ? (name => $lead_name) : ()),
 					last_seen => $now,
 				},
 			},
@@ -253,11 +297,14 @@ sub agent_team_add_member {
 		my $now = time();
 		my $role = $a{'role'} // 'worker';
 		$role = 'worker' unless $ROLES{$role};
+		my ($mname, $nerr) = _team_name_for($common, $agent, $a{'name'});
+		return (undef, $nerr) if $nerr;
 		if (my $m = $roster->{'members'}{$agent}) {
 			$m->{'role'}   = $role if $a{'set_role'};
 			$m->{'status'} = $a{'status'} if defined $a{'status'} && $STATUSES{$a{'status'}};
 			$m->{'thread'} = $a{'thread'} if exists $a{'thread'};
 			$m->{'host'}   = $a{'host'} if exists $a{'host'};
+			$m->{'name'}   = $mname if defined $mname && length $mname;
 			for my $k (qw(character model model_reason model_source work_profile)) {
 				$m->{$k} = $a{$k} if exists $a{$k};
 			}
@@ -267,6 +314,7 @@ sub agent_team_add_member {
 				agent => $agent, role => $role,
 				status => (defined $a{'status'} && $STATUSES{$a{'status'}}) ? $a{'status'} : 'joined',
 				thread => $a{'thread'} // undef, host => $a{'host'} // undef,
+				(defined $mname && length $mname ? (name => $mname) : ()),
 				last_seen => $now,
 			};
 			for my $k (qw(character model model_reason model_source work_profile)) {
@@ -286,11 +334,14 @@ sub agent_team_join_note_text {
 	my ($id, $roster, $worker, %o) = @_;
 	my $lead = $roster->{'leader'} // '';
 	my $job = $roster->{'root_job'} ? " for job $roster->{root_job}" : '';
+	my $wm = (ref $roster eq 'HASH' && ref $roster->{'members'} eq 'HASH' && ref $roster->{'members'}{$worker} eq 'HASH')
+		? ($roster->{'members'}{$worker}{'name'} // '') : '';
+	my $wdisp = (defined $wm && !ref $wm && length "$wm") ? "$wm ($worker)" : $worker;
 	my @where;
 	push @where, 'thread ' . $o{'thread'} if defined $o{'thread'} && length $o{'thread'};
 	push @where, 'host ' . $o{'host'} if defined $o{'host'} && length $o{'host'};
 	my $where = @where ? ' (' . join(', ', @where) . ')' : '';
-	return "team $id: worker $worker joined$where. You are the leader ($lead) of team $id$job. "
+	return "team $id: worker $wdisp joined$where. You are the leader ($lead) of team $id$job. "
 		. "Delegate a disjoint slice: agent_teams.pl send --id $id --from $lead --to team:$id/$worker --type assign --corr <corr> --text \"...\"; "
 		. "collect ack/result with: agent_teams.pl wait --id $id --agent $lead; "
 		. "heartbeat and lease/reap recover a lost worker. Addresses: leader, all, team:$id, team:$id/<agent>. "
@@ -314,16 +365,20 @@ sub agent_team_join {
 		my $is_new = $r->{'members'}{$agent} ? 0 : 1;
 		my $role = $a{'role'} // 'worker';
 		$role = 'worker' unless $ROLES{$role};
+		my ($mname, $nerr) = _team_name_for($common, $agent, $a{'name'});
+		return (undef, $nerr, 0) if $nerr;
 		if (my $m = $r->{'members'}{$agent}) {
 			$m->{'thread'} = $a{'thread'} if exists $a{'thread'};
 			$m->{'host'}   = $a{'host'}   if exists $a{'host'};
 			$m->{'status'} = $a{'status'} if defined $a{'status'} && $STATUSES{$a{'status'}};
+			$m->{'name'}   = $mname if defined $mname && length $mname;
 			$m->{'last_seen'} = $now;
 		} else {
 			$r->{'members'}{$agent} = {
 				agent => $agent, role => $role,
 				status => (defined $a{'status'} && $STATUSES{$a{'status'}}) ? $a{'status'} : 'joined',
 				thread => $a{'thread'} // undef, host => $a{'host'} // undef,
+				(defined $mname && length $mname ? (name => $mname) : ()),
 				last_seen => $now,
 			};
 		}
@@ -612,7 +667,7 @@ sub agent_team_reply_recipients {
 }
 
 sub agent_team_recipients {
-	my ($parsed, $roster, $sender) = @_;
+	my ($parsed, $roster, $sender, $common) = @_;
 	my @agents;
 	my $kind = $parsed->{'kind'} // 'direct';
 	if ($kind eq 'all') {
@@ -630,7 +685,9 @@ sub agent_team_recipients {
 				@agents = ($roster->{'leader'}) if defined $roster->{'leader'} && length $roster->{'leader'};
 			}
 			else {
-				@agents = ($a) if $roster->{'members'}{$a};
+				my $resolved = _team_resolve_token($common, $roster, $a);
+				$resolved = $a if (!defined $resolved || !length $resolved) && defined $a;
+				@agents = ($resolved) if defined $resolved && length $resolved && $roster->{'members'}{$resolved};
 			}
 		}
 	} elsif ($kind eq 'leader') {
@@ -638,7 +695,12 @@ sub agent_team_recipients {
 			@agents = ($roster->{'leader'});
 		}
 	} else {
-		@agents = ($parsed->{'agent'}) if defined $parsed->{'agent'} && length $parsed->{'agent'};
+		my $a = $parsed->{'agent'};
+		if (defined $a && length $a) {
+			my $resolved = _team_resolve_token($common, $roster, $a);
+			$resolved = $a unless defined $resolved && length $resolved;
+			@agents = ($resolved) if length $resolved;
+		}
 	}
 	my %seen;
 	# The leader address names the leader even when the leader is the sender:
@@ -751,12 +813,16 @@ sub agent_team_send {
 		my ($roster, $err) = agent_team_load($common, $owner_id);
 		return (undef, $err) if $err;
 		my $parsed = agent_team_address_parse($to);
-		my @recipients = agent_team_recipients($parsed, $roster, $from);
+		my @recipients = agent_team_recipients($parsed, $roster, $from, $common);
 		# A direct address that is not a team/leader/all target still sends even
 		# if the recipient is not a roster member (cross-agent heads-up); team
-		# and leader addresses resolve to roster members only.
+		# and leader addresses resolve to roster members only. A human name is
+		# resolved through the roster and the name registry first.
 		if (!@recipients && ($parsed->{'kind'} eq 'direct')) {
-			@recipients = ($parsed->{'agent'});
+			my $who = $parsed->{'agent'};
+			my $res = _team_resolve_token($common, $roster, $who);
+			$who = $res if defined $res && length $res;
+			@recipients = ($who) if defined $who && length $who;
 		}
 		my $mdir = agent_team_messages_dir($common);
 		my $mid = agent_team_next_numeric_id($mdir);
@@ -903,7 +969,7 @@ sub agent_team_receive {
 					$hit = 1 if grep { $_ eq $agent } @$to_agents;
 				} else {
 					my $parsed = agent_team_address_parse($m->{'to'});
-					my @r = agent_team_recipients($parsed, $roster, $m->{'from'});
+					my @r = agent_team_recipients($parsed, $roster, $m->{'from'}, $common);
 					$hit = 1 if grep { $_ eq $agent } @r;
 				}
 				next unless $hit;
@@ -945,7 +1011,7 @@ sub agent_team_scan_mail {
 			} else {
 				$roster //= (agent_team_load($common, $id))[0];
 				my $parsed = agent_team_address_parse($m->{'to'});
-				my @r = agent_team_recipients($parsed, $roster, $m->{'from'});
+				my @r = agent_team_recipients($parsed, $roster, $m->{'from'}, $common);
 				$hit = 1 if grep { $_ eq $agent } @r;
 			}
 			next unless $hit;
@@ -1040,6 +1106,8 @@ sub agent_team_heartbeat {
 		return (undef, "$agent is not in team $id") unless $m;
 		$m->{'last_seen'} = $now;
 		$m->{'status'} = $o{'status'} if defined $o{'status'} && length $o{'status'};
+		my $n = eval { &subs::agent_name_for($common, $agent) } // '';
+		$m->{'name'} = $n if defined $n && length $n;
 		my $corr = $o{'correlation_id'};
 		if ($corr && ref $roster->{'assignments'} eq 'HASH' && (my $a = $roster->{'assignments'}{$corr})) {
 			$a->{'lease_until'} = $now + agent_team_lease_ttl();

@@ -171,6 +171,23 @@ sub claim_messages_ready {
 	return $CLAIM_MESSAGES_LOADED;
 }
 
+# Agent names (Domain/AgentNames.pm) resolve a human name in --to to its agent
+# id, so an agent can message another by name. Loaded on demand like
+# ClaimMessages; a fixture repo without the module keeps the bare target.
+my $AGENT_NAMES_LOADED = 0;
+sub agent_names_ready {
+	return 1 if $AGENT_NAMES_LOADED;
+	my $root = abs_path(dirname(abs_path($0)) . '/..');
+	for my $cand ("$root/lib/JawnOS/Domain/AgentNames.pm",
+		(defined $ENV{'JAWNOS_AGENT_NAME_MODULE'} ? $ENV{'JAWNOS_AGENT_NAME_MODULE'} : ())) {
+		next unless -f $cand;
+		my $ok = eval { require $cand; 1 };
+		$AGENT_NAMES_LOADED = 1 if $ok;
+		last;
+	}
+	return $AGENT_NAMES_LOADED;
+}
+
 # Fallbacks used only when Domain/ClaimMessages.pm is not beside the script (a
 # bare fixture copy): the same three rules, kept tiny on purpose.
 sub _msg_agent_match {
@@ -1966,6 +1983,21 @@ sub _write_note {
 		}
 		my %seen_t = map { ($_->{'id'} // '') => $_ } @targets;
 		@targets = values %seen_t;
+		my $common_dir = $dir;
+		$common_dir =~ s{/agent-claims$}{};
+		my @to_agent_ids = map { $_->{'agent'} // '' } grep { defined $_->{'agent'} && length $_->{'agent'} } @targets;
+		my %seen_a = map { $_ => 1 } @to_agent_ids;
+		if (agent_names_ready()) {
+			for my $t (split /,/, $to) {
+				my $one = $t;
+				$one =~ s/^\s+|\s+$//g;
+				next unless length $one;
+				next if $one =~ /^\d+$/;
+				my $res = eval { subs::agent_name_resolve($common_dir, $one) };
+				next unless defined $res && length $res;
+				push @to_agent_ids, $res unless $seen_a{$res}++;
+			}
+		}
 		my $id = next_id(\@messages);
 		my $now = time;
 		my $warranty;
@@ -2003,7 +2035,7 @@ sub _write_note {
 			$m{'type'} = 'reply' unless defined $m{'type'};
 		}
 		$m{'to_claims'} = [ map { $_->{'id'} } @targets ] if @targets;
-		$m{'to_agents'} = [ map { $_->{'agent'} // '' } @targets ] if @targets;
+		$m{'to_agents'} = \@to_agent_ids if @to_agent_ids;
 		write_message($dir, \%m);
 		$stored = \%m;
 	});

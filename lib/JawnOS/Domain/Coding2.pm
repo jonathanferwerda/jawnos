@@ -818,6 +818,8 @@ sub coding_run_subagent {
 	my $child_wall_budget = (defined $opt->{'wall_budget'} && !ref $opt->{'wall_budget'}
 		&& "$opt->{'wall_budget'}" =~ /^\d+$/ && $opt->{'wall_budget'} > 0) ? $opt->{'wall_budget'} + 0 : 0;
 	my $child_wall_extra = 0;
+	my $child_agent_line = (defined $opt->{'agent_line'} && !ref $opt->{'agent_line'} && length $opt->{'agent_line'})
+		? "$opt->{'agent_line'}" : '';
 	my $child_wall_left = sub {
 		return $child_wall_deadline > 0 ? $child_wall_deadline + $child_wall_extra - time() : -1;
 	};
@@ -931,7 +933,7 @@ sub coding_run_subagent {
 				$opt->{'model'}, $opt->{'fallback'},
 				[ { role => 'system', content => $system },
 				  { role => 'user', content => $child_call_win->{'text'} },
-				  { role => 'user', content => $child_survey_prefix . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, cat, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $child_turns) . "\n" . &coding_wall_note($child_wall_left->(), $child_wall_budget) . "\n" . &coding_time_line() } ],
+				  { role => 'user', content => $child_survey_prefix . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, cat, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $child_turns) . "\n" . &coding_wall_note($child_wall_left->(), $child_wall_budget) . "\n" . &coding_time_line() . (length $child_agent_line ? "\n" . $child_agent_line : '') } ],
 				$child_thinking, 'coding_assistant', &subs::coding_wall_model_opt({ run => $opt->{'run'}, json => 1, cache_note => $child_cache_note, privacy_scope => $opt->{'privacy_scope'} }, $child_wall_deadline)
 			);
 			my $text = &subs::ai_parts_text($parts, 'text');
@@ -948,7 +950,7 @@ sub coding_run_subagent {
 					$opt->{'model'}, $opt->{'fallback'},
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $retry_win->{'text'} },
-					  { role => 'user', content => $child_survey_prefix . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, cat, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $child_turns) . "\n" . &coding_wall_note($child_wall_left->(), $child_wall_budget) . "\n" . &coding_time_line() } ],
+					  { role => 'user', content => $child_survey_prefix . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, cat, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $child_turns) . "\n" . &coding_wall_note($child_wall_left->(), $child_wall_budget) . "\n" . &coding_time_line() . (length $child_agent_line ? "\n" . $child_agent_line : '') } ],
 					'', 'coding_assistant', &subs::coding_wall_model_opt({ run => $opt->{'run'}, json => 1, num_predict => 16384, cache_note => 'subagent retry (thinking off, raised output)', privacy_scope => $opt->{'privacy_scope'} }, $child_wall_deadline)
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
@@ -979,7 +981,7 @@ sub coding_run_subagent {
 					$opt->{'model'}, $opt->{'fallback'},
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $retry_win->{'text'} },
-					  { role => 'user', content => $child_survey_prefix . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, cat, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $child_turns) . "\n" . &coding_wall_note($child_wall_left->(), $child_wall_budget) . "\n" . &coding_time_line() } ],
+					  { role => 'user', content => $child_survey_prefix . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, cat, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $child_turns) . "\n" . &coding_wall_note($child_wall_left->(), $child_wall_budget) . "\n" . &coding_time_line() . (length $child_agent_line ? "\n" . $child_agent_line : '') } ],
 					'', 'coding_assistant', &subs::coding_wall_model_opt({ run => $opt->{'run'}, json => 1, num_predict => 16384, cache_note => 'subagent retry (thinking off, raised output)', privacy_scope => $opt->{'privacy_scope'} }, $child_wall_deadline)
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
@@ -2892,6 +2894,10 @@ sub coding_run_job {
 				defined $subs::coding_repo_override && length $subs::coding_repo_override
 					? $subs::coding_repo_override : &subs::coding_repo());
 		} // '';
+		# This thread's identity line: its agent id, chosen human-readable name (or
+		# how to pick one) and the active names, shown beside the clock so it does
+		# not duplicate another agent. Subagents inherit the same line.
+		my $agent_line = eval { &subs::coding_agent_line($privacy_scope, $claim_common) } // '';
 		my $claim_cache = {};
 		# The claim lease: every turn and every long tool wait refreshes the
 		# pulse of the claim this thread holds, so a crashed or disconnected run
@@ -3237,7 +3243,7 @@ sub coding_run_job {
 				$model, $fallback,
 				[ { role => 'system', content => $system },
 				  { role => 'user', content => $call_win->{'text'} },
-				  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, cat, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_wall_note($wall_left->(), $wall_budget) . "\n" . &coding_time_line() } ],
+				  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, cat, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_wall_note($wall_left->(), $wall_budget) . "\n" . &coding_time_line() . (length $agent_line ? "\n" . $agent_line : '') } ],
 				$turn_thinking, 'coding_assistant', $wall_model_opt->({ on_delta => $sink, run => $id, json => 1, cache_note => $cache_note, privacy_scope => $privacy_scope })
 			);
 			my $text = &subs::ai_parts_text($parts, 'text');
@@ -3260,7 +3266,7 @@ sub coding_run_job {
 					$model, $fallback,
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $retry_win->{'text'} },
-					  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, cat, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_wall_note($wall_left->(), $wall_budget) . "\n" . &coding_time_line() } ],
+					  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, cat, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_wall_note($wall_left->(), $wall_budget) . "\n" . &coding_time_line() . (length $agent_line ? "\n" . $agent_line : '') } ],
 					'', 'coding_assistant', $wall_model_opt->({ on_delta => $sink, run => $id, json => 1, num_predict => 16384, cache_note => 'retry (thinking off, raised output)', privacy_scope => $privacy_scope })
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
@@ -3321,7 +3327,7 @@ sub coding_run_job {
 					$model, $fallback,
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $retry_win->{'text'} },
-					  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, cat, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_wall_note($wall_left->(), $wall_budget) . "\n" . &coding_time_line() } ],
+					  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, cat, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_wall_note($wall_left->(), $wall_budget) . "\n" . &coding_time_line() . (length $agent_line ? "\n" . $agent_line : '') } ],
 					'', 'coding_assistant', $wall_model_opt->({ on_delta => $sink, run => $id, json => 1, num_predict => 16384, cache_note => 'retry (thinking off, raised output)', privacy_scope => $privacy_scope })
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
@@ -3476,6 +3482,7 @@ sub coding_run_job {
 						max          => $child_max,
 						run          => $id,
 						privacy_scope => $privacy_scope,
+						agent_line   => $agent_line,
 						wall_deadline => $wall_deadline->(),
 						wall_budget  => $wall_budget,
 						conversation => $conversation,

@@ -1686,6 +1686,32 @@ sub coding_claim_agent {
 	return length $scope ? "coding-agent/$scope" : 'coding-agent';
 }
 
+# The volatile identity line a Coding run (and its subagents, which share the
+# thread's scope) sees beside the clock: the thread's agent id, its chosen
+# human-readable name (or how to pick one), and the active names so it does not
+# duplicate another agent. Names live on the shared claim board
+# (Domain/AgentNames.pm); an unreadable board leaves only the agent id.
+sub coding_agent_line {
+	my ($scope, $common) = @_;
+	my $agent = &coding_claim_agent($scope);
+	return '' unless defined $agent && length $agent;
+	if (!defined $common || !length $common) {
+		$common = eval { &subs::claim_message_common_dir(&subs::coding_repo()) } // '';
+	}
+	return "Agent identity: $agent" unless defined $common && length $common;
+	my $name = (defined &subs::agent_name_for) ? eval { &subs::agent_name_for($common, $agent) } : '';
+	$name = '' unless defined $name;
+	my $rows = (defined &subs::agent_name_list) ? eval { &subs::agent_name_list($common) } : [];
+	$rows = [] unless ref $rows eq 'ARRAY';
+	my @bits = map { "$_->{'name'} ($_->{'agent'})" } grep { ref $_ eq 'HASH' } @$rows;
+	if (@bits > 30) { my $more = @bits - 30; @bits = @bits[0 .. 29]; push @bits, "+$more more"; }
+	my $active = @bits ? join(', ', @bits) : '(none)';
+	if (length $name) {
+		return "Agent identity: $agent; your name is \"$name\". Active names: $active. Other agents can address you by that name in team messages (team:<id>/<name> or to <name>) and claim messages.";
+	}
+	return "Agent identity: $agent; you have no name yet. Active names: $active. Pick a unique human-readable name (1-40 letters, digits, spaces, . _ ' -) not in that list and set it with the team verb: {\"action\":\"team\",\"do\":\"name\",\"name\":\"<name>\"}; other agents can then address you by that name.";
+}
+
 # Read the shared board's messages for unread high-priority or emergency notes
 # addressed to this agent (or broadcast to all) and return the compact suffix
 # to append to the turn's observation. The cache is per run, so each message
