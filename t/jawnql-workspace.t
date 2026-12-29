@@ -151,6 +151,8 @@ my $log_after_build = file_text($cargo_log);
 my $build_invocations = () = ( $log_after_build =~ /^cargo /mg );
 cmp_ok( $build_invocations, '>=', 2, 'fake cargo logged version probe + test' );
 
+like( $o2, qr/^built: jawnql /m, 'a successful run reports the built: line the git watcher logs' );
+
 # Immediate re-run: stamp is current, no cargo invocation.
 my ( $c3, $o3, $e3 ) = run_fixture('--if-stale');
 is( $c3, 0, 'fresh --if-stale exits 0' ) or diag $e3, $o3;

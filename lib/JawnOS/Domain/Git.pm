@@ -403,21 +403,21 @@ sub git_watcher_check {
 	# helper is already staged) so a changed crate never keeps running the
 	# previous helper. A machine without cargo simply keeps the exact Perl
 	# fallback.
-	my $grep_cargo = 0;
+	my $rust_cargo = 0;
 	if ( defined $ENV{'CARGO'} && length $ENV{'CARGO'} && -f $ENV{'CARGO'} && -x $ENV{'CARGO'} ) {
-		$grep_cargo = 1;
+		$rust_cargo = 1;
 	}
 	else {
 		for my $dir ( split /:/, ( $ENV{'PATH'} // '' ) ) {
 			next unless length $dir;
-			if ( -f "$dir/cargo" && -x "$dir/cargo" ) { $grep_cargo = 1; last }
+			if ( -f "$dir/cargo" && -x "$dir/cargo" ) { $rust_cargo = 1; last }
 		}
-		if ( !$grep_cargo && defined $ENV{'HOME'} && length $ENV{'HOME'} ) {
+		if ( !$rust_cargo && defined $ENV{'HOME'} && length $ENV{'HOME'} ) {
 			my $cargo = "$ENV{'HOME'}/.cargo/bin/cargo";
-			$grep_cargo = 1 if -f $cargo && -x $cargo;
+			$rust_cargo = 1 if -f $cargo && -x $cargo;
 		}
 	}
-	if ( ( $grep_cargo || -x './perl/grep/jawnos-grep' )
+	if ( ( $rust_cargo || -x './perl/grep/jawnos-grep' )
 		&& -f './scripts/build_grep.pl' && -f './scripts/jawnos_grep/Cargo.toml' ) {
 		$restage_engine->('grep helper', $^X, './scripts/build_grep.pl', '--if-stale');
 	}
@@ -427,6 +427,15 @@ sub git_watcher_check {
 	if ( ( -x './perl/web/jawn-web' || -x './perl/ui/jawn-ui-host' )
 		&& -f './scripts/build_web.pl' && -f './engine/Cargo.toml' ) {
 		$restage_engine->('web/UI engine hosts', $^X, './scripts/build_web.pl', '--if-stale');
+	}
+	# The jawnql database engine is a per-machine Rust workspace build too: a
+	# pull that changes engine/crates/jawnql-* rebuilds it on every machine with
+	# cargo, so a device that pulled the new code does not keep the previous
+	# engine. --if-stale skips cargo when no jawnql source moved, and a machine
+	# without cargo skips cleanly inside build_jawnql.pl.
+	if ( $rust_cargo
+		&& -f './scripts/build_jawnql.pl' && -f './engine/Cargo.toml' ) {
+		$restage_engine->('jawnql engine', $^X, './scripts/build_jawnql.pl', '--if-stale');
 	}
 	# whisper.cpp's Vulkan build lives outside the tree but is still a per-machine
 	# artifact: a machine that has built one restages it when the checkout or the

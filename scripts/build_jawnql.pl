@@ -203,5 +203,5 @@ if (open(my $fh, '>', $stamp)) {
     close $fh;
 }
 my $built = $only ? $only : join(' ', @names);
-print "ok: jawnql " . ($opt_build ? 'build' : 'tests') . " passed ($built)\n";
+print "built: jawnql " . ($opt_build ? 'build' : 'tests') . " ($built)\n";
 exit 0;

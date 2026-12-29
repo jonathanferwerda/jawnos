@@ -101,7 +101,9 @@ A copy of `jawnos.db` or a backup reveals every table; only selected values are 
     carried as `VARCHAR`, shrinking the 23 expression-index casts before the Guide index depends on
     it.
 16. **Modular build.** Rust workspace split into small responsibility crates with feature flags;
-    `scripts/build_jawnql.pl --if-stale` builds only changed crates/components; per-crate tests and
+    `scripts/build_jawnql.pl --if-stale` builds only changed crates/components and is run by the
+    post-pull git watcher on every machine with cargo (the audio/video/web engine rule), so a
+    device that pulls a jawnql crate change rebuilds it before the restart; per-crate tests and
     CI jobs, shared target cache, no monolithic codegen. A Perl or app-only change must not rebuild
     the engine; an FTS or service-only change must not rebuild the storage/query crates.
 17. **Power-aware runtime.** The service is event-driven (no per-query poll loops), uses group
@@ -277,6 +279,11 @@ working queue:
   Perl/app-only change skips cargo entirely, plus `--check`, `--build`, `--only <crate>` and
   `--features <csv>`. An `--only` build runs from that crate's own manifest so its features apply
   unambiguously, and a machine without a Rust toolchain is an optional `skip`.
+- The post-pull git watcher (`lib/JawnOS/Domain/Git.pm`) runs
+  `scripts/build_jawnql.pl --if-stale` on any machine with cargo, between the installs and the
+  restart ask, so a device that pulls a jawnql crate change rebuilds it like the audio, video and
+  web engines; a successful run prints `built: jawnql ...` for the watcher log (`t/250`,
+  `t/jawnql-workspace.t`).
 - Incremental A-B proof (dev box): a full `--if-stale` run tested all 20 crates and wrote the
   stamp; an immediate re-run printed `fresh:` with no cargo invocation; after touching
   `jawnql-fts/src/lib.rs`, the next run printed only `Compiling jawnql-fts` (storage/page/types and

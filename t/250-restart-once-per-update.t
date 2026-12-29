@@ -133,7 +133,7 @@ my $grep_at = index($git, "build_grep.pl', '--if-stale'");
 ok($grep_at >= 0, 'the watcher restages a stale grep helper');
 ok($grep_at > $installs_at, 'after the installs, like the other artifacts');
 ok($grep_at < $ask_at, 'and before it asks for the restart');
-like($git, qr/grep_cargo \|\| -x '\.\/perl\/grep\/jawnos-grep'.*?build_grep\.pl/s,
+like($git, qr/rust_cargo \|\| -x '\.\/perl\/grep\/jawnos-grep'.*?build_grep\.pl/s,
 	'and builds when cargo is present or a helper is already staged');
 
 # The web/UI engine hosts are staged the same way, only where one is already
@@ -144,6 +144,15 @@ ok($web_at > $installs_at && $web_at < $ask_at,
 	'after the installs and before the restart');
 like($git, qr/-x '\.\/perl\/web\/jawn-web' \|\| -x '\.\/perl\/ui\/jawn-ui-host'.*?build_web\.pl/s,
 	'and only when a web or UI host is already staged');
+
+# The jawnql database engine is a per-machine Rust workspace build too: a pull
+# that changes engine/crates/jawnql-* rebuilds it wherever cargo is present.
+my $jawnql_at = index($git, "build_jawnql.pl', '--if-stale'");
+ok($jawnql_at >= 0, 'the watcher restages a stale jawnql engine');
+ok($jawnql_at > $installs_at && $jawnql_at < $ask_at,
+	'after the installs and before the restart');
+like($git, qr/\$rust_cargo\s*&& -f '\.\/scripts\/build_jawnql\.pl'.*?build_jawnql\.pl/s,
+	'and builds when cargo is present');
 
 # whisper.cpp's Vulkan build is external but still restaged when this machine
 # has built one (the marker exists) and the checkout is present.

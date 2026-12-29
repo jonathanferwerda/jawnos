@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7840 - jawnql: rebuild engine on pull in the git watcher The post-pull git watcher runs build_jawnql.pl --if-stale where cargo is present, like the audio/video/web engines; build_jawnql.pl logs built:/ fresh: for the watcher. Tests and docs updated. Jawn-Job: 753
 - v0.1.7839 - jawnql slice 2 (part 1, job 702): jawnql-txn MVCC snapshots, first-committer-wins, serializable validation and group commit (one fsync per batch)
 - v0.1.7838 - jawnql slice 1: implement jawnql-crypto (AEAD/AAD, K_house HKDF, DEK wrap/rewrap) and jawnql-codec (none/lz4/zstd registry, 12.5% threshold, incompressible tracker, frame header) with tests
 - v0.1.7837 - network/device: fix unknown-CIDR sprintf and undef-purpose eq warnings (job 745)

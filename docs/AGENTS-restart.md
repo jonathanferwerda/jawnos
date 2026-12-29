@@ -101,12 +101,15 @@ libraries are staged beside it) and `perl/video/jawn-video`, or the restart boot
 The web/UI engine hosts (`perl/web/jawn-web`, `perl/ui/jawn-ui-host`) follow the same rule.
 
 - **The git watcher** runs `scripts/build_engine.pl --if-stale`, `scripts/build_video.pl
-  --if-stale`, `scripts/build_grep.pl --if-stale`, `scripts/build_web.pl --if-stale`,
+  --if-stale`, `scripts/build_jawnql.pl --if-stale`, `scripts/build_grep.pl --if-stale`,
+  `scripts/build_web.pl --if-stale`,
   `scripts/build_sco.pl --if-stale`, the compositor's `build.sh --if-stale` /
   `build-lock.sh --if-stale`, and `scripts/whisper_build.pl --if-stale` when this machine has a
   whisper Vulkan marker, after a pull, before its restart.
   The grep helper has no hardware gate and builds when cargo is present (or a helper is already
-  staged). The SCO helper, the compositor pair and the web/UI hosts build only where a binary is
+  staged). The jawnql engine builds the same way on any machine with cargo; its build script
+  prints `built:`/`fresh:` for the watcher log, skips without a Rust toolchain and `--if-stale`
+  leaves a Perl/app-only pull alone. The SCO helper, the compositor pair and the web/UI hosts build only where a binary is
   already staged, so a machine without BlueZ, wlroots or a Wayland host pays nothing. The audio
   build adopts a staged sherpa runtime beside the engine (as the video build adopts a staged
   LiteRT), so a changed engine does not leave an old `jawn-asr` or `jawn-speaker`. `--if-stale` is
