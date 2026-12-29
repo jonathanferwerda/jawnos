@@ -1,9 +1,11 @@
-# tests-for: lib/JawnOS/Routes/manager_reading.pm lib/JawnOS/Controller/manager_reading.pm templates/apps/reading.html.ep public/js/reading.js perl/help/topics_apps.pl lib/JawnOS/Domain/Reading.pm
+# tests-for: lib/JawnOS/Routes/manager_reading.pm lib/JawnOS/Controller/manager_reading.pm templates/apps/reading.html.ep public/js/reading.js perl/help/topics_apps.pl lib/JawnOS/Domain/Reading.pm perl/gb/02_labels_and_collectives.pl public/js/manager/manager/05_start_menu.js public/js/manager/windows/01_storage.js
 # covers:    the Reading start-menu app registration - route rows + controller
-#            actions, @NAMES and JS bundle wiring, the start-menu media tile,
-#            the reader window shell, the shelf/open/progress/close client, and
-#            the home-extractor drift checks (help wording, no dead pdf.js
-#            client-extract branch, PDF placeholder kept).
+#            actions, @NAMES and JS bundle wiring, the start-menu media tile
+#            wired to its app window (known_appts, icon map, toggle click,
+#            readingInit on window open), the reader window shell, the
+#            shelf/open/progress/close client, and the home-extractor drift
+#            checks (help wording, no dead pdf.js client-extract branch, PDF
+#            placeholder kept).
 
 use strict;
 use warnings;
@@ -23,6 +25,9 @@ my $bundle     = slurp('lib/JawnOS/Manager/Core1_tables_hooks.pm');
 my $menu       = slurp('templates/start_menu/start_menu.html.ep');
 my $template   = slurp('templates/apps/reading.html.ep');
 my $js         = slurp('public/js/reading.js');
+my $known      = slurp('perl/gb/02_labels_and_collectives.pl');
+my $menu_js    = slurp('public/js/manager/manager/05_start_menu.js');
+my $windows_js = slurp('public/js/manager/windows/01_storage.js');
 
 # --- route part ---------------------------------------------------------------
 like($routes, qr/package JawnOS::Routes::manager_reading/, 'routes package');
@@ -69,6 +74,14 @@ like($js, qr/touchstart|touchend/, 'swipe touch handling');
 like($js, qr/reading_chapters|fillChapters/, 'chapter dropdown wiring');
 like($js, qr/bookmark/i, 'bookmark action');
 like($js, qr/getSelection|clipboard/, 'copy excerpt support');
+
+# --- start-menu tile wired to the app window (job 622 live check) -------------
+like($known, qr/reading\s*=>\s*\{\s*icon\s*=>\s*'\/images\/decipherable\/file\.png'\s*\}/, 'reading is in gb::known_appts (jawnos_builtin_apps)');
+like($menu_js, qr/reading_toggle:\s*'reading'/, 'reading_toggle is in startMenuIconApps');
+like($js, qr/jQuery\(document\)\.on\('click',\s*'#reading_toggle'/, 'reading toggle click opens the window');
+like($js, qr/appWindowOpener\('reading'/, 'toggle uses appWindowOpener for reading');
+like($js, qr/window\.readingInit\s*=\s*init/, 'readingInit is exposed for window open');
+like($windows_js, qr/i == 'reading'[\s\S]{0,160}?readingInit\(\)/, 'app window opener initializes reading after render');
 
 # --- home-extractor drift (no browser pdf.js to the reader) -------------------
 my $help   = slurp('perl/help/topics_apps.pl');

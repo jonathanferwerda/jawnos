@@ -228,6 +228,8 @@
 
 	function init() {
 		if (!$('reading')) { return; }
+		if (inited) { showReader(false); loadShelf(); return; }
+		inited = true;
 		showReader(false);
 		loadShelf();
 
@@ -267,6 +269,15 @@
 		});
 		window.addEventListener('pagehide', function () { closeSession(true); });
 	}
+
+	var inited = false;
+	function openReaderWindow() {
+		if (typeof appWindowOpener === 'function') { appWindowOpener('reading', Date.now(), { visible: 'yes' }); }
+	}
+	if (typeof jQuery !== 'undefined') {
+		jQuery(document).on('click', '#reading_toggle', openReaderWindow);
+	}
+	window.readingInit = init;
 
 	if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', init); }
 	else { init(); }

@@ -164,6 +164,7 @@ our $known_appts = {
 	travel => { icon => "/images/decipherable/aeroplane.png" },
 	mailbox => { icon => "/images/decipherable/envelope.png" },
 	music => { icon => "/images/make believe/music.png" },
+	reading => { icon => '/images/decipherable/file.png' },
 	embedded => { icon => "/images/decipherable/microchip.png" },
 	controllers => { icon => "/images/decipherable/computer.png" },
 	box_office => { icon => "/images/decipherable/ticket.png" },

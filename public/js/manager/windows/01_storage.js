@@ -613,6 +613,9 @@ function appWindowOpenerNow(i,timestamp,v) {
 					if (i == 'music') {
 						musicInit();
 					}
+					else if (i == 'reading') {
+						if (typeof readingInit === 'function') { readingInit(); }
+					}
 					else if (i == 'twirl') {
 						twirlGame();
 					}
