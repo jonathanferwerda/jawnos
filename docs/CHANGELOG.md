@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7845 - downloads: the app release names 0.118.582 (jawnos-app-1580-0.118.582.apk)
 - v0.1.7844 - docs: record the jawn-web CSS cursor property and the Wayland/X11 cursor backends
 - jawn-web: build the CSS cursor property — inherited ComputedStyle cursor (keywords + url() list fallback), getComputedStyle cursor, Page::cursor_at over pointer-events hit boxes, and the window cursor on Wayland (wl_shm cursor surface) and X11 (cursor font glyph)
 - v0.1.7843 - jawnql slice 5 (part 1, job 705): jawnql-fts unicode61/BM25 inverted index and int8 quantized vector search
