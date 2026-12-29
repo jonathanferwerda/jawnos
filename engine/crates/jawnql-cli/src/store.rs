@@ -17,6 +17,7 @@ pub const USAGE: &str = "\
 jawnql — the JawnOS database admin tool (jawnql slice 1 storage core)
 
 usage:
+  jawnql --version
   jawnql store check   --db PATH [--quick] [--json] [--key-file PATH | --key-hex HEX]
   jawnql store compact --db PATH [--json] [--key-file PATH | --key-hex HEX]
   jawnql store backup  --db PATH --dest PATH [--json] [--key-file PATH | --key-hex HEX]

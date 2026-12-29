@@ -268,7 +268,8 @@ Workspace crates under `engine/crates/` (each with its own tests and a narrow in
   (`version=`, `channel=` from `JAWNQL_CHANNEL` default `working`, `sha256=`, `size=`,
   `artifact=`) shaped like `build_web.pl`/`build_engine.pl`. `engine/crates/jawnql-types/build.rs`
   stamps the repository `VERSION` into `jawnql_types::BUILD_VERSION` (rustc env
-  `JAWNQL_VERSION`), so a staged binary carries the same number as its sidecar. A bin gated by
+  `JAWNQL_VERSION`), so a staged binary carries the same number as its sidecar; `jawnql --version`
+  (also `-V`/`version`) prints `jawnql <BUILD_VERSION>`. A bin gated by
   `required-features` is left to its own slice; a component feature (`cli`/`ffi`/`service`) is
   enabled for its staging build. `--if-stale` treats a staged artifact and sidecar at least as new
   as every jawnql source as fresh.
@@ -313,6 +314,9 @@ or `not staged:` without failing a clean checkout; `--build` stages instead of t
 declared bin linked only by `--features` is skipped. The watcher gate is `(cargo present or
 perl/jawnql/jawnql already staged)`. `t/jawnql-build-artifacts.t` pins the staging, sidecar digest
 and size, the fresh skip, the stale restage and the no-artifact no-op with a fake-cargo fixture.
+**CLI version surface (2026-12-29, job 772, branch `agent/jawnql-cli-version`).** `jawnql --version`
+(`-V`, `version`) prints `jawnql <jawnql_types::BUILD_VERSION>` and exits 0, so the staged binary
+reports the same repository `VERSION` as its sidecar; pinned by a `jawnql-cli` unit test.
 
 ### Native document type and dynamic columns
 

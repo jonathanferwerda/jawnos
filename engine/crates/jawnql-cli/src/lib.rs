@@ -3,7 +3,10 @@
 //!
 //! Slice 1 (docs/jawnql.md) implements the `store` subcommands over the
 //! [`jawnql_storage`] core API. The crate keeps the slice 0d boundary, the
-//! `cli` feature flag and the shared [`jawnql_types`] vocabulary.
+//! `cli` feature flag and the shared [`jawnql_types`] vocabulary, plus
+//! `--version`, which prints the stamped repository `VERSION`
+//! (`jawnql_types::BUILD_VERSION`) so a staged binary and its `.update` sidecar
+//! report the same number.
 
 pub mod cli_args;
 pub mod store;
@@ -23,6 +26,11 @@ pub fn run(args: &[String]) -> Outcome {
         return Outcome { code: 2, stdout: String::new(), stderr: format!("jawnql: no command given\n\n{USAGE}") };
     }
     match args[0].as_str() {
+        "-V" | "--version" | "version" => Outcome {
+            code: 0,
+            stdout: format!("jawnql {}\n", jawnql_types::BUILD_VERSION),
+            stderr: String::new(),
+        },
         "-h" | "--help" | "help" => Outcome { code: 0, stdout: USAGE.to_string(), stderr: String::new() },
         "store" => store::dispatch(&args[1..]),
         other => Outcome {
@@ -67,6 +75,18 @@ mod tests {
         for word in ["store check", "store compact", "store backup", "store restore", "store rekey"] {
             assert!(out.stdout.contains(word), "usage missing {word}");
         }
+    }
+
+    #[test]
+    fn version_prints_the_stamped_build_version() {
+        for flag in ["--version", "-V", "version"] {
+            let out = run(&[flag.to_string()]);
+            assert_eq!(out.code, 0, "{flag} exits 0");
+            assert_eq!(out.stdout, format!("jawnql {}\n", jawnql_types::BUILD_VERSION));
+            assert!(out.stderr.is_empty(), "{flag} writes no stderr");
+        }
+        assert!(!jawnql_types::BUILD_VERSION.is_empty());
+        assert_eq!(jawnql_types::BUILD_VERSION.split('.').count(), 3);
     }
 
     #[test]
