@@ -284,26 +284,53 @@ function startMenuToggle(data) {
 			if (focus_on_open) { startMenuFocusInitial(); }
 			return;
 		}
-		$.ajax({
-			url: '/manager/start_menu',
-			type: 'GET',
-			data: { menu: menu },
-			success: function(response) {
-				if (response.html) {
-					// The server resolves an empty menu to this install's default
-					// (the app list, on a new install and afterwards), so the cache
-					// and the saved choice follow what was actually drawn.
-					var shown = response.menu || menu || '';
-					if (shown && !localStorage.getItem('start_menu_menu')) {
-						localStorage.setItem('start_menu_menu', shown);
+			$.ajax({
+				url: '/manager/start_menu',
+				type: 'GET',
+				data: { menu: menu },
+				// The route answers JSON; say so instead of letting the shim (or a
+				// missing Content-Type) hand back a string whose .html is undefined
+				// (job 00000661).
+				dataType: 'json',
+				success: function(response) {
+					if (response && response.html) {
+						// The server resolves an empty menu to this install's default
+						// (the app list, on a new install and afterwards), so the cache
+						// and the saved choice follow what was actually drawn.
+						var shown = response.menu || menu || '';
+						if (shown && !localStorage.getItem('start_menu_menu')) {
+							localStorage.setItem('start_menu_menu', shown);
+						}
+						startMenuHtml[shown] = response.html;
+						startMenuRender(response.html, st);
+						if (focus_on_open) { startMenuFocusInitial(); }
 					}
-					startMenuHtml[shown] = response.html;
-					startMenuRender(response.html, st);
-					if (focus_on_open) { startMenuFocusInitial(); }
+					else {
+						startMenuShowShipped(st, focus_on_open);
+					}
+				},
+				error: function() {
+					// No markup came back: show the panel shipped in the page
+					// instead of silently never opening (job 00000661).
+					startMenuShowShipped(st, focus_on_open);
 				}
-			}
-		});
+			});
 	}
+}
+
+// Show the menu panel shipped in the page markup when the fetch for fresh
+// markup fails or carries no html: a complete panel is already in the DOM
+// (listified at load), so opening it beats a silent no-op (job 00000661).
+// A tab press (source set, menu already standing) keeps the standing panel.
+function startMenuShowShipped(st, focus_on_open) {
+	var start_menu = $('#start_menu');
+	if (!start_menu.length || jawnosStartMenuOpen(start_menu)) { return false; }
+	start_menu.show();
+	jawnosStartMenuPlace();
+	st.attr('toggled', 'open');
+	jawnosStartMenuUnfold(start_menu, st);
+	if (focus_on_open) { startMenuFocusInitial(); }
+	return true;
 }
 
 // Swap a menu's markup in - fresh from the server or out of the per-tab cache -
