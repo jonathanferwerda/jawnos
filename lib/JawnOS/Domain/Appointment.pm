@@ -3471,6 +3471,14 @@ sub clothesline_occurrence_head {
 	my $limit = $opt{'limit'} || 40;
 	my $horizon = (defined $opt{'horizon'} && $opt{'horizon'} > 0) ? $opt{'horizon'} : (240 * 60 * 1000);
 	my $all = $opt{'all'} ? 1 : 0;
+	# While the day is closed and the person rests, done counts are empty and
+	# every next slot is a first occurrence: the 1am pee is the morning pee's
+	# slot, hours from every frame, so the head would show only the night's
+	# own slots. The preview instead reads the next day whole, in its own
+	# order, as the sequence walk did - wake, pee, water - until the wake
+	# opens a day of its own. Slots kept twice or more only.
+	my $resting_preview = (!$all && ref $scan->{'day'} eq 'HASH' && $scan->{'day'}{'resting'}) ? 1 : 0;
+	$all = 1 if $resting_preview;
 	my $restore = &clock_zone_adopt(&clock_zone_house());
 	my $sessions = ref $scan->{'sessions'} eq 'ARRAY' ? $scan->{'sessions'} : [];
 	my $gap = (ref $scan->{'pause'} && $scan->{'pause'} =~ /^\d+$/ && $scan->{'pause'} > 0)
@@ -3547,6 +3555,7 @@ sub clothesline_occurrence_head {
 		my $slot = $model->{'slots'}{$app}{$occ};
 		next unless ref $slot eq 'HASH';
 		next unless $slot->{'days'} >= 2 || $all;
+		next if $resting_preview && $slot->{'days'} < 2;
 		my $elapsed = &{$median}($slot->{'elapsed'});
 		my $clock = &{$median}($slot->{'clock'});
 		next unless defined $elapsed || defined $clock;

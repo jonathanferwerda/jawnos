@@ -2264,6 +2264,17 @@ is(sprintf('%.4f', $early_rests->{'rests'}[0]{'stop_hour'}), sprintf('%.4f', $la
 	my @night_apps = map { $_->{'app'} } @{ $night_head->{'list'} };
 	ok(!(grep({ $_ eq 'evening_tea' } @night_apps)), 'an evening-only step is not offered at 1am');
 	ok((grep({ $_ eq 'night_water' } @night_apps)), 'a step seen at this hour still is');
+	# While resting the day is closed and done counts are empty: the next
+	# pee is the morning pee's slot, hours from every frame at 1am, so the
+	# head previews the next day whole instead - wake, pee, water in order.
+	my $rscan = $oscan->({});
+	$rscan->{'day'} = { start => $today_start, resting => 1 };
+	my $rest_head = subs::clothesline_occurrence_head($rscan, $today_start + 964 * 60000);
+	my @rest_apps = map { $_->{'app'} } @{ $rest_head->{'list'} };
+	ok((grep({ $_ eq 'pee' } @rest_apps)), 'while resting, the morning pee is in the preview');
+	my ($pee_at) = grep { $rest_apps[$_] eq 'pee' } 0 .. $#rest_apps;
+	my ($water_at) = grep { $rest_apps[$_] eq 'water' } 0 .. $#rest_apps;
+	ok($pee_at < $water_at, 'pee before water, as the morning takes them');
 }
 
 done_testing();
