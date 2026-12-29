@@ -317,12 +317,37 @@ fn composite_pixel(op: CompositeOp, dst: Color, src: Color) -> Color {
 }
 
 /// An RGBA pixel buffer (`width * height * 4` bytes, transparent by default).
+/// Canvas 2D fill rule (`nonzero` default, or `evenodd`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FillRule {
+    Nonzero,
+    EvenOdd,
+}
+
+impl FillRule {
+    pub fn parse(name: &str) -> FillRule {
+        if name.trim().eq_ignore_ascii_case("evenodd") || name.trim() == "even-odd" {
+            FillRule::EvenOdd
+        } else {
+            FillRule::Nonzero
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            FillRule::Nonzero => "nonzero",
+            FillRule::EvenOdd => "evenodd",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Canvas {
     width: u32,
     height: u32,
     pixels: Vec<u8>,
     clip: Option<(i32, i32, i32, i32)>,
+    /// Rasterised clip mask (255 = paint allowed), `width*height` bytes.
+    clip_mask: Option<Vec<u8>>,
     composite: CompositeOp,
 }
 
@@ -333,6 +358,7 @@ impl Canvas {
             height,
             pixels: vec![0; width as usize * height as usize * 4],
             clip: None,
+            clip_mask: None,
             composite: CompositeOp::SourceOver,
         }
     }
@@ -350,6 +376,7 @@ impl Canvas {
             height: image.height,
             pixels,
             clip: None,
+            clip_mask: None,
             composite: CompositeOp::SourceOver,
         }
     }
@@ -368,6 +395,28 @@ impl Canvas {
 
     pub fn clip_bounds(&self) -> Option<(i32, i32, i32, i32)> {
         self.clip
+    }
+
+    pub fn set_clip_mask(&mut self, mask: Option<Vec<u8>>) {
+        self.clip_mask = match mask {
+            Some(m) if m.len() == self.width as usize * self.height as usize => Some(m),
+            Some(_) => None,
+            None => None,
+        };
+    }
+
+    pub fn clip_mask(&self) -> Option<&[u8]> {
+        self.clip_mask.as_deref()
+    }
+
+    fn clip_allows(&self, x: i32, y: i32) -> bool {
+        if let Some(mask) = &self.clip_mask {
+            let idx = y as usize * self.width as usize + x as usize;
+            if mask.get(idx).copied().unwrap_or(0) == 0 {
+                return false;
+            }
+        }
+        true
     }
 
     pub fn set_composite_op(&mut self, op: CompositeOp) {
@@ -507,6 +556,9 @@ impl Canvas {
         }
         for row in y0..y1 {
             for column in x0..x1 {
+                if !self.clip_allows(column, row) {
+                    continue;
+                }
                 let index = ((row as u32 * self.width + column as u32) * 4) as usize;
                 self.pixels[index..index + 4].fill(0);
             }
@@ -642,42 +694,85 @@ impl Canvas {
         if points.len() < 3 {
             return;
         }
+        let subpaths = [points];
+        self.fill_subpaths_paint(&subpaths, FillRule::EvenOdd, paint);
+    }
+
+    /// Fill several subpaths as one path honouring `rule`: crossings are
+    /// accumulated across ALL subpaths (winding number for
+    /// `Nonzero`, parity for `EvenOdd`), so holes work.
+    pub fn fill_subpaths_paint(
+        &mut self,
+        subpaths: &[&[(i32, i32)]],
+        rule: FillRule,
+        paint: impl Fn(i32, i32) -> Color,
+    ) {
         let mut min_y = i32::MAX;
         let mut max_y = i32::MIN;
-        for &(_, y) in points {
-            min_y = min_y.min(y);
-            max_y = max_y.max(y);
+        for sub in subpaths {
+            for &(_, y) in *sub {
+                min_y = min_y.min(y);
+                max_y = max_y.max(y);
+            }
+        }
+        if min_y == i32::MAX {
+            return;
         }
         let y_start = min_y.max(0);
         let y_end = max_y.min(self.height as i32);
         for y in y_start..y_end {
             let sample = y as f64 + 0.5;
-            let mut crossings = Vec::new();
-            for index in 0..points.len() {
-                let (x0, y0) = points[index];
-                let (x1, y1) = points[(index + 1) % points.len()];
-                let y0 = y0 as f64;
-                let y1 = y1 as f64;
-                let inside = (y0 <= sample && y1 > sample) || (y1 <= sample && y0 > sample);
-                if inside {
-                    let x = x0 as f64 + (sample - y0) * (x1 as f64 - x0 as f64) / (y1 - y0);
-                    crossings.push(x);
+            // (x, winding delta): +1 descending edge, -1 ascending.
+            let mut crossings: Vec<(f64, i32)> = Vec::new();
+            for points in subpaths {
+                if points.len() < 2 {
+                    continue;
+                }
+                for index in 0..points.len() {
+                    let (x0, y0) = points[index];
+                    let (x1, y1) = points[(index + 1) % points.len()];
+                    let y0f = y0 as f64;
+                    let y1f = y1 as f64;
+                    let delta = if y0f <= sample && y1f > sample {
+                        1
+                    } else if y1f <= sample && y0f > sample {
+                        -1
+                    } else {
+                        continue;
+                    };
+                    let x = x0 as f64 + (sample - y0f) * (x1 as f64 - x0 as f64) / (y1f - y0f);
+                    crossings.push((x, delta));
                 }
             }
-            crossings.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-            let mut pair = 0usize;
-            while pair + 1 < crossings.len() {
-                let left = crossings[pair];
-                let right = crossings[pair + 1];
-                let start = ((left - 0.5).ceil() as i32).max(0);
-                let end = ((right - 0.5).ceil() as i32).min(self.width as i32);
+            crossings.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+            let mut winding: i32 = 0;
+            for index in 0..crossings.len() {
+                winding += crossings[index].1;
+                let Some((left, _)) = crossings.get(index) else { break };
+                let Some((right, _)) = crossings.get(index + 1) else { break };
+                let inside = match rule {
+                    FillRule::Nonzero => winding != 0,
+                    FillRule::EvenOdd => index % 2 == 0,
+                };
+                if !inside {
+                    continue;
+                }
+                let start = ((*left - 0.5).ceil() as i32).max(0);
+                let end = ((*right - 0.5).ceil() as i32).min(self.width as i32);
                 for x in start..end {
                     let color = paint(x, y);
                     self.blend_pixel(x, y, color);
                 }
-                pair += 2;
             }
         }
+    }
+
+    /// Fill several subpaths with one colour honouring `rule`.
+    pub fn fill_subpaths(&mut self, subpaths: &[&[(i32, i32)]], rule: FillRule, color: Color) {
+        if color.a == 0 {
+            return;
+        }
+        self.fill_subpaths_paint(subpaths, rule, |_, _| color);
     }
 
     fn blend_pixel(&mut self, x: i32, y: i32, src: Color) {
@@ -688,6 +783,9 @@ impl Canvas {
             if x < x0 || y < y0 || x >= x1 || y >= y1 {
                 return;
             }
+        }
+        if !self.clip_allows(x, y) {
+            return;
         }
         let index = ((y as u32 * self.width + x as u32) * 4) as usize;
         let dst = Color::rgba(
@@ -776,6 +874,33 @@ impl Affine {
     fn is_axis_aligned(&self) -> bool {
         self.b == 0.0 && self.c == 0.0
     }
+
+    /// The inverse transform, or `None` when singular. Used to sample
+    /// gradients/patterns in user space from device pixel centres.
+    fn inverse(&self) -> Option<Affine> {
+        let det = self.a * self.d - self.b * self.c;
+        if !det.is_finite() || det == 0.0 {
+            return None;
+        }
+        Some(Affine {
+            a: self.d / det,
+            b: -self.b / det,
+            c: -self.c / det,
+            d: self.a / det,
+            e: (self.c * self.f - self.d * self.e) / det,
+            f: (self.b * self.e - self.a * self.f) / det,
+        })
+    }
+
+    /// `sqrt(|det|)` — the average linear scale of this transform.
+    fn uniform_scale(&self) -> f64 {
+        let det = self.a * self.d - self.b * self.c;
+        if det.is_finite() {
+            det.abs().sqrt()
+        } else {
+            1.0
+        }
+    }
 }
 
 /// A linear or radial gradient coordinate pair.
@@ -837,7 +962,13 @@ impl Gradient {
 
     /// The gradient colour at a device pixel (pixel centres are sampled).
     pub fn color_at(&self, x: i32, y: i32) -> Color {
-        self.color_at_offset(self.parameter_at(x as f64 + 0.5, y as f64 + 0.5))
+        self.color_at_point(x as f64 + 0.5, y as f64 + 0.5)
+    }
+
+    /// The gradient colour at a point in the gradient's own (user)
+    /// coordinate space.
+    pub fn color_at_point(&self, x: f64, y: f64) -> Color {
+        self.color_at_offset(self.parameter_at(x, y))
     }
 
     fn parameter_at(&self, x: f64, y: f64) -> f64 {
@@ -852,14 +983,40 @@ impl Gradient {
                     ((x - x0) * dx + (y - y0) * dy) / length_sq
                 }
             }
-            GradientKind::Radial { r0, x1, y1, r1, .. } => {
+            GradientKind::Radial { x0, y0, r0, x1, y1, r1 } => {
+                // Solve |P - (C0 + t*d)| = r0 + t*(r1-r0) for t,
+                // honouring the focal centre/radius (x0,y0,r0), not just
+                // the outer circle.
                 let span = r1 - r0;
                 if span <= 0.0 {
                     0.0
                 } else {
-                    let dx = x - x1;
-                    let dy = y - y1;
-                    ((dx * dx + dy * dy).sqrt() - r0) / span
+                    let dcx = x1 - x0;
+                    let dcy = y1 - y0;
+                    let fx = x - x0;
+                    let fy = y - y0;
+                    let a = dcx * dcx + dcy * dcy - span * span;
+                    let b = -2.0 * (fx * dcx + fy * dcy + r0 * span);
+                    let c = fx * fx + fy * fy - r0 * r0;
+                    if a.abs() < 1e-12 {
+                        if b.abs() < 1e-12 {
+                            0.0
+                        } else {
+                            -c / b
+                        }
+                    } else {
+                        let disc = b * b - 4.0 * a * c;
+                        if disc < 0.0 {
+                            0.0
+                        } else {
+                            let root = disc.sqrt();
+                            let t1 = (-b + root) / (2.0 * a);
+                            let t2 = (-b - root) / (2.0 * a);
+                            // The outer intersection gives the gradient
+                            // parameter; clamp handles points past it.
+                            t1.max(t2)
+                        }
+                    }
                 }
             }
         };
@@ -973,7 +1130,7 @@ struct Canvas2DState {
     fill_gradient: Option<Gradient>,
     fill_pattern: Option<Pattern>,
     stroke_style: Color,
-    line_width: i32,
+    line_width: f64,
     line_cap: String,
     line_join: String,
     miter_limit: f64,
@@ -987,6 +1144,7 @@ struct Canvas2DState {
     dash_offset: f64,
     transform: Affine,
     clip_bounds: Option<(i32, i32, i32, i32)>,
+    clip_mask: Option<Vec<u8>>,
     font: String,
     font_scale: i32,
     font_family: FontFamily,
@@ -1003,7 +1161,7 @@ pub struct Canvas2D {
     fill_gradient: Option<Gradient>,
     fill_pattern: Option<Pattern>,
     stroke_style: Color,
-    line_width: i32,
+    line_width: f64,
     line_cap: String,
     line_join: String,
     miter_limit: f64,
@@ -1017,6 +1175,7 @@ pub struct Canvas2D {
     dash_offset: f64,
     transform: Affine,
     clip_bounds: Option<(i32, i32, i32, i32)>,
+    clip_mask: Option<Vec<u8>>,
     path: Vec<PathCommand>,
     saved: Vec<Canvas2DState>,
     font: String,
@@ -1036,7 +1195,7 @@ impl Canvas2D {
             fill_gradient: None,
             fill_pattern: None,
             stroke_style: Color::BLACK,
-            line_width: 1,
+            line_width: 1.0,
             line_cap: "butt".to_string(),
             line_join: "miter".to_string(),
             miter_limit: 10.0,
@@ -1050,6 +1209,7 @@ impl Canvas2D {
             dash_offset: 0.0,
             transform: Affine::identity(),
             clip_bounds: None,
+            clip_mask: None,
             path: Vec::new(),
             saved: Vec::new(),
             font: "10px sans-serif".to_string(),
@@ -1078,8 +1238,23 @@ impl Canvas2D {
         self.stroke_style
     }
 
-    pub fn line_width(&self) -> i32 {
+    pub fn line_width(&self) -> f64 {
         self.line_width
+    }
+
+    /// Effective device-pixel stroke width: user `lineWidth` scaled by
+    /// `sqrt(|det(CTM)|)` (at least 1 so fractional widths stay visible).
+    fn device_line_width(&self) -> i32 {
+        let scaled = self.line_width * self.transform.uniform_scale();
+        if !scaled.is_finite() || scaled <= 0.0 {
+            1
+        } else {
+            scaled.round().max(1.0).min(1024.0) as i32
+        }
+    }
+
+    fn device_line_width_f(&self) -> f64 {
+        (self.line_width * self.transform.uniform_scale()).max(0.0)
     }
 
     pub fn global_alpha(&self) -> u8 {
@@ -1179,27 +1354,67 @@ impl Canvas2D {
         self.intersect_clip(min_x, min_y, max_x, max_y);
     }
 
-    /// Clip to the bounding box of the current path (rectangular clip region).
+    /// Clip to the current path rasterised as a mask (nonzero rule).
     pub fn clip(&mut self) {
+        self.clip_with_rule(FillRule::Nonzero);
+    }
+
+    /// Clip to the current path honouring `rule`, intersected with any
+    /// existing clip. The path is rasterised into an alpha mask on a
+    /// scratch canvas, so circular/irregular clips keep their shape
+    /// (bbox corners stay transparent).
+    pub fn clip_with_rule(&mut self, rule: FillRule) {
+        let polygons = path_polygons(&self.path);
+        if polygons.iter().all(|p| p.len() < 3) {
+            return;
+        }
+        let w = self.canvas.width();
+        let h = self.canvas.height();
+        let mut scratch = Canvas::new(w, h);
+        let refs: Vec<&[(i32, i32)]> = polygons.iter().map(|p| p.as_slice()).collect();
+        scratch.fill_subpaths(&refs, rule, Color::rgba(255, 255, 255, 255));
+        let mut mask = vec![0u8; w as usize * h as usize];
+        for i in 0..mask.len() {
+            let a = scratch.pixels.get(i * 4 + 3).copied().unwrap_or(0);
+            mask[i] = a;
+        }
+        // Intersect with existing mask and bounds.
+        if let Some(existing) = &self.clip_mask {
+            for i in 0..mask.len() {
+                let e = existing.get(i).copied().unwrap_or(0);
+                mask[i] = if mask[i] > 0 && e > 0 { 255 } else { 0 };
+            }
+        }
+        if let Some((cx0, cy0, cx1, cy1)) = self.clip_bounds {
+            for y in 0..h as i32 {
+                for x in 0..w as i32 {
+                    if x < cx0 || y < cy0 || x >= cx1 || y >= cy1 {
+                        mask[y as usize * w as usize + x as usize] = 0;
+                    }
+                }
+            }
+        }
+        self.clip_mask = Some(mask);
+        // Keep clip_bounds as the (tightened) bbox for host/API compat.
         let mut min_x = i32::MAX;
         let mut min_y = i32::MAX;
         let mut max_x = i32::MIN;
         let mut max_y = i32::MIN;
-        for command in &self.path {
-            match *command {
-                PathCommand::MoveTo(x, y) | PathCommand::LineTo(x, y) => {
-                    min_x = min_x.min(x);
-                    min_y = min_y.min(y);
-                    max_x = max_x.max(x);
-                    max_y = max_y.max(y);
-                }
-                PathCommand::ClosePath => {}
+        for poly in &polygons {
+            for &(x, y) in poly {
+                min_x = min_x.min(x);
+                min_y = min_y.min(y);
+                max_x = max_x.max(x);
+                max_y = max_y.max(y);
             }
         }
-        if min_x == i32::MAX {
-            return;
+        if min_x != i32::MAX {
+            self.intersect_clip(min_x, min_y, max_x, max_y);
         }
-        self.intersect_clip(min_x, min_y, max_x, max_y);
+    }
+
+    pub fn clip_mask(&self) -> Option<&[u8]> {
+        self.clip_mask.as_deref()
     }
 
     fn intersect_clip(&mut self, x0: i32, y0: i32, x1: i32, y1: i32) {
@@ -1216,10 +1431,26 @@ impl Canvas2D {
             y1 = y1.min(cy1);
         }
         self.clip_bounds = Some((x0, y0, x1.max(x0), y1.max(y0)));
+        // Also intersect any raster mask with the new rect bounds.
+        if let Some(mask) = &mut self.clip_mask {
+            let w = self.canvas.width() as i32;
+            let (bx0, by0, bx1, by1) = self.clip_bounds.unwrap();
+            for y in 0..self.canvas.height() as i32 {
+                for x in 0..w {
+                    if x < bx0 || y < by0 || x >= bx1 || y >= by1 {
+                        let idx = y as usize * w as usize + x as usize;
+                        if let Some(cell) = mask.get_mut(idx) {
+                            *cell = 0;
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fn apply_clip(&mut self) {
         self.canvas.set_clip_bounds(self.clip_bounds);
+        self.canvas.set_clip_mask(self.clip_mask.clone());
         self.canvas.set_composite_op(self.composite);
     }
 
@@ -1238,9 +1469,9 @@ impl Canvas2D {
         self.stroke_style = color;
     }
 
-    pub fn set_line_width(&mut self, width: i32) {
-        if width > 0 {
-            self.line_width = width;
+    pub fn set_line_width(&mut self, width: f64) {
+        if width.is_finite() && width > 0.0 {
+            self.line_width = width.min(4096.0);
         }
     }
 
@@ -1792,6 +2023,7 @@ impl Canvas2D {
             dash_offset: self.dash_offset,
             transform: self.transform,
             clip_bounds: self.clip_bounds,
+            clip_mask: self.clip_mask.clone(),
             font: self.font.clone(),
             font_scale: self.font_scale,
             font_family: self.font_family,
@@ -1823,6 +2055,7 @@ impl Canvas2D {
                 self.dash_offset = state.dash_offset;
                 self.transform = state.transform;
                 self.clip_bounds = state.clip_bounds;
+                self.clip_mask = state.clip_mask;
                 self.font = state.font;
                 self.font_scale = state.font_scale;
                 self.font_family = state.font_family;
@@ -1861,9 +2094,15 @@ impl Canvas2D {
         let min_y = corners.iter().map(|point| point.1).min().unwrap_or(0);
         let max_y = corners.iter().map(|point| point.1).max().unwrap_or(0);
         self.paint_rect_shadow(min_x, min_y, max_x, max_y, &corners);
+        let inv = self.transform.inverse();
         if let Some(pattern) = pattern {
-            let paint = |px: i32, py: i32| {
-                let mut color = pattern.color_at(px, py).unwrap_or(Color::TRANSPARENT);
+            let paint = move |px: i32, py: i32| {
+                let (ux, uy) = inv
+                    .map(|m| m.apply(px as f64 + 0.5, py as f64 + 0.5))
+                    .unwrap_or((px as f64 + 0.5, py as f64 + 0.5));
+                let mut color = pattern
+                    .color_at(ux.floor() as i32, uy.floor() as i32)
+                    .unwrap_or(Color::TRANSPARENT);
                 color.a = (color.a as u32 * alpha as u32 / 255) as u8;
                 color
             };
@@ -1876,8 +2115,11 @@ impl Canvas2D {
             return;
         }
         if let Some(gradient) = gradient {
-            let paint = |px: i32, py: i32| {
-                let mut color = gradient.color_at(px, py);
+            let paint = move |px: i32, py: i32| {
+                let (ux, uy) = inv
+                    .map(|m| m.apply(px as f64 + 0.5, py as f64 + 0.5))
+                    .unwrap_or((px as f64 + 0.5, py as f64 + 0.5));
+                let mut color = gradient.color_at_point(ux, uy);
                 color.a = (color.a as u32 * alpha as u32 / 255) as u8;
                 color
             };
@@ -1954,14 +2196,26 @@ impl Canvas2D {
             let max_x = corners.iter().map(|point| point.0).max().unwrap_or(0);
             let min_y = corners.iter().map(|point| point.1).min().unwrap_or(0);
             let max_y = corners.iter().map(|point| point.1).max().unwrap_or(0);
-            self.canvas
-                .stroke_rect(min_x, min_y, max_x - min_x, max_y - min_y, color, self.line_width);
+            self.canvas.stroke_rect(
+                min_x,
+                min_y,
+                max_x - min_x,
+                max_y - min_y,
+                color,
+                self.device_line_width(),
+            );
         } else {
             for index in 0..4 {
                 let from = corners[index];
                 let to = corners[(index + 1) % 4];
-                self.canvas
-                    .stroke_line(from.0, from.1, to.0, to.1, color, self.line_width);
+                self.canvas.stroke_line(
+                    from.0,
+                    from.1,
+                    to.0,
+                    to.1,
+                    color,
+                    self.device_line_width(),
+                );
             }
         }
     }
@@ -2253,8 +2507,14 @@ impl Canvas2D {
 
     /// Fill the current path (open subpaths close implicitly).
     pub fn fill(&mut self) {
+        self.fill_with_rule(FillRule::Nonzero);
+    }
+
+    /// Fill the current path honouring `rule` across all subpaths.
+    pub fn fill_with_rule(&mut self, rule: FillRule) {
         self.apply_clip();
         let polygons = path_polygons(&self.path);
+        let poly_refs: Vec<&[(i32, i32)]> = polygons.iter().map(|p| p.as_slice()).collect();
         if self.shadow_enabled() {
             let color = self.shadow_paint_color();
             let off_x = self.shadow_offset_x.round() as i32;
@@ -2276,41 +2536,44 @@ impl Canvas2D {
                     self.canvas
                         .fill_rect(min_x, min_y, max_x - min_x, max_y - min_y, color);
                 } else {
-                    self.canvas.fill_polygon(&shadow, color);
+                    self.canvas.fill_subpaths(&[&shadow], rule, color);
                 }
             }
         }
         let alpha = self.global_alpha;
+        let inv = self.transform.inverse();
         if let Some(pattern) = self.fill_pattern.clone() {
-            let paint = |px: i32, py: i32| {
-                let mut color = pattern.color_at(px, py).unwrap_or(Color::TRANSPARENT);
+            let paint = move |px: i32, py: i32| {
+                let (ux, uy) = inv
+                    .map(|m| m.apply(px as f64 + 0.5, py as f64 + 0.5))
+                    .unwrap_or((px as f64 + 0.5, py as f64 + 0.5));
+                let mut color = pattern
+                    .color_at(ux.floor() as i32, uy.floor() as i32)
+                    .unwrap_or(Color::TRANSPARENT);
                 color.a = (color.a as u32 * alpha as u32 / 255) as u8;
                 color
             };
-            for polygon in &polygons {
-                self.canvas.fill_polygon_paint(polygon, paint);
-            }
+            self.canvas.fill_subpaths_paint(&poly_refs, rule, paint);
             return;
         }
         if let Some(gradient) = self.fill_gradient.clone() {
-            let paint = |px: i32, py: i32| {
-                let mut color = gradient.color_at(px, py);
+            let paint = move |px: i32, py: i32| {
+                let (ux, uy) = inv
+                    .map(|m| m.apply(px as f64 + 0.5, py as f64 + 0.5))
+                    .unwrap_or((px as f64 + 0.5, py as f64 + 0.5));
+                let mut color = gradient.color_at_point(ux, uy);
                 color.a = (color.a as u32 * alpha as u32 / 255) as u8;
                 color
             };
-            for polygon in &polygons {
-                self.canvas.fill_polygon_paint(polygon, paint);
-            }
+            self.canvas.fill_subpaths_paint(&poly_refs, rule, paint);
             return;
         }
         let color = self.applied(self.fill_style);
-        for polygon in polygons {
-            self.canvas.fill_polygon(&polygon, color);
-        }
+        self.canvas.fill_subpaths(&poly_refs, rule, color);
     }
 
     fn stroke_round_at(&mut self, x: i32, y: i32, color: Color) {
-        let radius = (self.line_width as f64 / 2.0).max(0.5);
+        let radius = (self.device_line_width_f() / 2.0).max(0.5);
         let mut points = Vec::new();
         let steps = 12;
         for index in 0..steps {
@@ -2353,16 +2616,61 @@ impl Canvas2D {
         if !current.is_empty() {
             subpaths.push((current, closed));
         }
+        let dev_w = self.device_line_width();
+        let scale = self.transform.uniform_scale();
+        let dash_dev: Vec<f64> = self.dash.iter().map(|d| (d * scale).max(0.0)).collect();
+        let dash_off_dev = self.dash_offset * scale;
         for (points, is_closed) in subpaths {
-            for pair in points.windows(2) {
-                self.canvas.stroke_line(
-                    pair[0].0,
-                    pair[0].1,
-                    pair[1].0,
-                    pair[1].1,
-                    color,
-                    self.line_width,
-                );
+            if dash_dev.is_empty() || dash_dev.iter().all(|d| *d <= 0.0) {
+                for pair in points.windows(2) {
+                    self.canvas
+                        .stroke_line(pair[0].0, pair[0].1, pair[1].0, pair[1].1, color, dev_w);
+                }
+            } else {
+                let total: f64 = dash_dev.iter().sum();
+                let mut dist = 0.0f64; // along this subpath, device px
+                for pair in points.windows(2) {
+                    let (x0, y0) = (pair[0].0 as f64, pair[0].1 as f64);
+                    let (x1, y1) = (pair[1].0 as f64, pair[1].1 as f64);
+                    let seg_len = ((x1 - x0).powi(2) + (y1 - y0).powi(2)).sqrt();
+                    if seg_len <= 0.0 {
+                        continue;
+                    }
+                    let mut s = 0.0f64;
+                    while s < seg_len - 1e-9 {
+                        // position within dash cycle
+                        let pos = (dist + s + dash_off_dev).rem_euclid(total);
+                        let mut acc = 0.0f64;
+                        let mut idx = 0usize;
+                        for (i, d) in dash_dev.iter().enumerate() {
+                            if pos < acc + *d {
+                                idx = i;
+                                acc += *d; // acc now = end of current dash
+                                break;
+                            }
+                            acc += *d;
+                            idx = i;
+                        }
+                        let on = idx % 2 == 0;
+                        let to_boundary = (acc - pos).max(0.0);
+                        let step = to_boundary.min(seg_len - s);
+                        let next = if step <= 1e-9 { seg_len - s } else { step };
+                        if on && next > 0.0 {
+                            let t0 = s / seg_len;
+                            let t1 = (s + next) / seg_len;
+                            self.canvas.stroke_line(
+                                (x0 + (x1 - x0) * t0).round() as i32,
+                                (y0 + (y1 - y0) * t0).round() as i32,
+                                (x0 + (x1 - x0) * t1).round() as i32,
+                                (y0 + (y1 - y0) * t1).round() as i32,
+                                color,
+                                dev_w,
+                            );
+                        }
+                        s += next;
+                    }
+                    dist += seg_len;
+                }
             }
             if self.line_join == "round" {
                 let start = if is_closed { 1 } else { 1 };
@@ -2385,7 +2693,7 @@ impl Canvas2D {
                     if self.line_cap == "round" {
                         self.stroke_round_at(x, y, color);
                     } else {
-                        let radius = (self.line_width / 2).max(1);
+                        let radius = (dev_w / 2).max(1);
                         self.canvas.fill_rect(
                             x - radius,
                             y - radius,
@@ -2700,8 +3008,12 @@ impl CanvasHub {
             "__jawn_canvas_line_width",
             crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
-                let width = i32_arg(args.get(1), "canvas lineWidth")?;
-                hub.with_context(id, |ctx| if width > 0 { ctx.set_line_width(width.min(64)) })?;
+                let width = number_arg(args.get(1), "canvas lineWidth")?;
+                hub.with_context(id, |ctx| {
+                    if width.is_finite() && width > 0.0 {
+                        ctx.set_line_width(width.min(4096.0))
+                    }
+                })?;
                 Ok(JsValue::Undefined)
             })),
         )?;
@@ -3166,7 +3478,12 @@ impl CanvasHub {
             "__jawn_canvas_fill",
             crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
-                hub.with_context(id, |ctx| ctx.fill())?;
+                let rule = args
+                    .get(1)
+                    .and_then(JsValue::as_str)
+                    .map(FillRule::parse)
+                    .unwrap_or(FillRule::Nonzero);
+                hub.with_context(id, |ctx| ctx.fill_with_rule(rule))?;
                 Ok(JsValue::Undefined)
             })),
         )?;
@@ -3300,7 +3617,12 @@ impl CanvasHub {
             "__jawn_canvas_clip",
             crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
-                hub.with_context(id, |ctx| ctx.clip())?;
+                let rule = args
+                    .get(1)
+                    .and_then(JsValue::as_str)
+                    .map(FillRule::parse)
+                    .unwrap_or(FillRule::Nonzero);
+                hub.with_context(id, |ctx| ctx.clip_with_rule(rule))?;
                 Ok(JsValue::Undefined)
             })),
         )?;
@@ -3576,18 +3898,41 @@ pub const JAWNOS_CANVAS_SHIM_JS: &str = r##"
         var ax = number(), ay = number();
         if (ay === null) { i++; continue; }
         if (rel) { ax += cx; ay += cy; }
-        /* An SVG elliptical arc as a canvas ellipse when it is a circle-like
-           sweep; the rig uses arcs only for small rounded corners. */
+        /* SVG elliptical arc: endpoint->centre conversion (spec F.6.5),
+           honouring radii scaling, x-axis-rotation, large-arc and sweep. */
         var arx = Math.abs(rx), ary = Math.abs(ry);
-        if (arx > 0 && ary > 0) {
-          var midx = (cx + ax) / 2, midy = (cy + ay) / 2;
-          var ang = Math.atan2(ay - cy, ax - cx);
-          var half = Math.sqrt(Math.pow((ax - cx) / 2, 2) + Math.pow((ay - cy) / 2, 2));
-          var start = ang - Math.PI;
-          var end = ang;
-          if (!sweep) { start = ang; end = ang + Math.PI; }
-          path.ellipse(midx, midy, arx, ary, (Number(rot) || 0) * Math.PI / 180, start, end, !sweep);
-          void half; void large;
+        if (ax !== cx || ay !== cy) {
+          if (!(arx > 0) || !(ary > 0)) {
+            path.lineTo(ax, ay);
+          } else {
+            var phi = (Number(rot) || 0) * Math.PI / 180;
+            var cosP = Math.cos(phi), sinP = Math.sin(phi);
+            var dx = (cx - ax) / 2, dy = (cy - ay) / 2;
+            var x1p = cosP * dx + sinP * dy;
+            var y1p = -sinP * dx + cosP * dy;
+            var lam = (x1p * x1p) / (arx * arx) + (y1p * y1p) / (ary * ary);
+            if (lam > 1) { var sq = Math.sqrt(lam); arx *= sq; ary *= sq; }
+            var num = arx * arx * ary * ary - arx * arx * y1p * y1p - ary * ary * x1p * x1p;
+            var den = arx * arx * y1p * y1p + ary * ary * x1p * x1p;
+            var co = (large !== sweep ? 1 : -1) * (den > 0 ? Math.sqrt(Math.max(0, num / den)) : 0);
+            var cxp = co * arx * y1p / ary;
+            var cyp = co * (-ary * x1p / arx);
+            var ccx = cosP * cxp - sinP * cyp + (cx + ax) / 2;
+            var ccy = sinP * cxp + cosP * cyp + (cy + ay) / 2;
+            function angBetween(ux, uy, vx, vy) {
+              var d = Math.sqrt((ux * ux + uy * uy) * (vx * vx + vy * vy));
+              if (!d) { return 0; }
+              var c = Math.max(-1, Math.min(1, (ux * vx + uy * vy) / d));
+              var a = Math.acos(c);
+              if (ux * vy - uy * vx < 0) { a = -a; }
+              return a;
+            }
+            var th1 = angBetween(1, 0, (x1p - cxp) / arx, (y1p - cyp) / ary);
+            var dth = angBetween((x1p - cxp) / arx, (y1p - cyp) / ary, (-x1p - cxp) / arx, (-y1p - cyp) / ary);
+            if (!sweep && dth > 0) { dth -= 2 * Math.PI; }
+            else if (sweep && dth < 0) { dth += 2 * Math.PI; }
+            path.ellipse(ccx, ccy, arx, ary, phi, th1, th1 + dth, !sweep);
+          }
         }
         cx = ax; cy = ay; lastCmd = c;
       } else {
@@ -3837,12 +4182,18 @@ pub const JAWNOS_CANVAS_SHIM_JS: &str = r##"
         ]);
       },
       clip: function (path, rule) {
+        var r = "nonzero";
         if (path && path._jawnPath2D) { replayPath(this, path); }
-        __jawn_canvas_clip(this._id);
+        else if (typeof path === "string") { r = path; }
+        if (typeof rule === "string") { r = rule; }
+        __jawn_canvas_clip(this._id, String(r));
       },
       fill: function (path, rule) {
+        var r = "nonzero";
         if (path && path._jawnPath2D) { replayPath(this, path); }
-        __jawn_canvas_fill(this._id);
+        else if (typeof path === "string") { r = path; }
+        if (typeof rule === "string") { r = rule; }
+        __jawn_canvas_fill(this._id, String(r));
       },
       stroke: function (path) {
         if (path && path._jawnPath2D) { replayPath(this, path); }
@@ -4479,8 +4830,8 @@ mod tests {
         assert!(context.set_fill_style("#ff0000"));
         assert!(!context.set_fill_style("not-a-colour"));
         assert!(context.set_stroke_style("black"));
-        context.set_line_width(1);
-        assert_eq!(context.line_width(), 1);
+        context.set_line_width(1.0);
+        assert_eq!(context.line_width(), 1.0);
 
         context.fill_rect(1, 1, 3, 3);
         let red = Color::rgba(255, 0, 0, 255);
@@ -4494,7 +4845,7 @@ mod tests {
         context.close_path();
         context.set_fill_style("lime");
         context.set_global_alpha(128);
-        context.set_line_width(2);
+        context.set_line_width(2.0);
         context.fill();
         let filled = context.canvas().pixel(1, 1).unwrap();
         assert_eq!(filled.a, 255);
@@ -5386,7 +5737,7 @@ mod tests {
 
         let mut butt = Canvas2D::new(16, 12);
         butt.set_stroke_style("black");
-        butt.set_line_width(4);
+        butt.set_line_width(4.0);
         butt.begin_path();
         butt.move_to(4, 6);
         butt.line_to(12, 6);
@@ -5394,7 +5745,7 @@ mod tests {
         assert_eq!(butt.canvas().pixel(2, 6), Some(Color::TRANSPARENT));
         let mut round = Canvas2D::new(16, 12);
         round.set_stroke_style("black");
-        round.set_line_width(4);
+        round.set_line_width(4.0);
         assert!(round.set_line_cap("round"));
         round.begin_path();
         round.move_to(4, 6);
@@ -5586,5 +5937,114 @@ mod tests {
                 .unwrap(),
             JsValue::Bool(true)
         );
+    }
+
+    #[test]
+    fn canvas_gradient_under_transform_and_radial_focal() {
+        // Gradient defined 0..1 horizontally, painted scaled 60x10 into 0..60.
+        let mut ctx = Canvas2D::new(64, 16);
+        let mut g = Gradient::linear(0.0, 0.0, 1.0, 0.0);
+        g.add_color_stop(0.0, Color::rgba(255, 0, 0, 255));
+        g.add_color_stop(1.0, Color::rgba(0, 0, 255, 255));
+        ctx.set_fill_gradient(g);
+        ctx.scale(60.0, 10.0);
+        ctx.fill_rect(0, 0, 1, 1);
+        let left = ctx.canvas().pixel(1, 5).unwrap();
+        let right = ctx.canvas().pixel(58, 5).unwrap();
+        assert!(left.r > 200 && left.b < 60, "left {left:?} should be red-ish");
+        assert!(right.b > 200 && right.r < 60, "right {right:?} should be blue-ish");
+        // Radial with offset focal centre: focal at (2,8) r0=0, outer (8,8) r1=8.
+        // Pixel near focal must be start colour even though far from outer centre.
+        let mut ctx2 = Canvas2D::new(16, 16);
+        let mut rg = Gradient::radial(2.0, 8.0, 0.0, 8.0, 8.0, 8.0);
+        rg.add_color_stop(0.0, Color::rgba(255, 255, 255, 255));
+        rg.add_color_stop(1.0, Color::rgba(0, 0, 0, 255));
+        ctx2.set_fill_gradient(rg);
+        ctx2.fill_rect(0, 0, 16, 16);
+        let near_focal = ctx2.canvas().pixel(2, 8).unwrap();
+        assert!(near_focal.r > 180, "near focal {near_focal:?} should be light");
+        let far = ctx2.canvas().pixel(15, 8).unwrap();
+        assert!(far.r < near_focal.r, "far {far:?} darker than focal {near_focal:?}");
+    }
+
+    #[test]
+    fn canvas_fill_rules_evenodd_and_nonzero_holes() {
+        // Outer rect CW, inner rect same winding: evenodd hole transparent;
+        // nonzero fills it. Inner opposite winding: nonzero hole.
+        fn hole_ctx(inner_rev: bool, rule: FillRule) -> Canvas2D {
+            let mut ctx = Canvas2D::new(20, 20);
+            ctx.set_fill_style("#ff0000");
+            ctx.begin_path();
+            ctx.rect(2, 2, 16, 16);
+            if inner_rev {
+                ctx.move_to(6, 6);
+                ctx.line_to(6, 14);
+                ctx.line_to(14, 14);
+                ctx.line_to(14, 6);
+                ctx.close_path();
+            } else {
+                ctx.rect(6, 6, 8, 8);
+            }
+            ctx.fill_with_rule(rule);
+            ctx
+        }
+        let eo = hole_ctx(false, FillRule::EvenOdd);
+        assert_eq!(eo.canvas().pixel(10, 10), Some(Color::TRANSPARENT), "evenodd hole");
+        assert_eq!(eo.canvas().pixel(3, 3), Some(Color::rgba(255, 0, 0, 255)));
+        let nz_same = hole_ctx(false, FillRule::Nonzero);
+        assert_eq!(nz_same.canvas().pixel(10, 10), Some(Color::rgba(255, 0, 0, 255)), "nonzero same winding fills");
+        let nz_opp = hole_ctx(true, FillRule::Nonzero);
+        assert_eq!(nz_opp.canvas().pixel(10, 10), Some(Color::TRANSPARENT), "nonzero opposite winding hole");
+    }
+
+    #[test]
+    fn canvas_circular_clip_corners_transparent() {
+        let mut ctx = Canvas2D::new(20, 20);
+        ctx.set_fill_style("#ff0000");
+        ctx.begin_path();
+        ctx.arc(10.0, 10.0, 8.0, 0.0, std::f64::consts::TAU, false);
+        ctx.close_path();
+        ctx.clip();
+        ctx.fill_rect(0, 0, 20, 20);
+        assert_eq!(ctx.canvas().pixel(10, 10), Some(Color::rgba(255, 0, 0, 255)), "centre painted");
+        assert_eq!(ctx.canvas().pixel(1, 1), Some(Color::TRANSPARENT), "bbox corner not painted");
+        assert_eq!(ctx.canvas().pixel(18, 18), Some(Color::TRANSPARENT), "bbox corner not painted");
+    }
+
+    #[test]
+    fn canvas_dash_gap_and_scaled_and_fractional_line_width() {
+        // Dash: [4,4] on a 20px horizontal line -> gap pixel transparent.
+        let mut ctx = Canvas2D::new(24, 8);
+        ctx.set_stroke_style("#ff0000");
+        ctx.set_line_width(1.0);
+        assert!(ctx.set_line_dash(&[4.0, 4.0]));
+        ctx.begin_path();
+        ctx.move_to(0, 4);
+        ctx.line_to(20, 4);
+        ctx.stroke();
+        assert_eq!(ctx.canvas().pixel(1, 4), Some(Color::rgba(255, 0, 0, 255)), "dash on");
+        assert_eq!(ctx.canvas().pixel(6, 4), Some(Color::TRANSPARENT), "dash gap");
+        // scale(3) + lineWidth 2 -> ~6px wide stroke covers centre +/-2.
+        let mut ctx2 = Canvas2D::new(32, 32);
+        ctx2.set_stroke_style("#ff0000");
+        ctx2.scale(3.0, 3.0);
+        ctx2.set_line_width(2.0);
+        ctx2.begin_path();
+        ctx2.move_to(0, 5);
+        ctx2.line_to(10, 5);
+        ctx2.stroke();
+        // device centre y=15
+        assert_eq!(ctx2.canvas().pixel(15, 15), Some(Color::rgba(255, 0, 0, 255)));
+        assert_eq!(ctx2.canvas().pixel(15, 13), Some(Color::rgba(255, 0, 0, 255)), "2px above centre covered at scale 3");
+        assert_eq!(ctx2.canvas().pixel(15, 17), Some(Color::rgba(255, 0, 0, 255)), "2px below centre covered");
+        // Fractional width 0.5 stays visible (at least 1 device px).
+        let mut ctx3 = Canvas2D::new(16, 8);
+        ctx3.set_stroke_style("#00ff00");
+        ctx3.set_line_width(0.5);
+        ctx3.begin_path();
+        ctx3.move_to(0, 4);
+        ctx3.line_to(15, 4);
+        ctx3.stroke();
+        assert_eq!(ctx3.canvas().pixel(7, 4), Some(Color::rgba(0, 255, 0, 255)), "fractional width visible");
     }
 }
