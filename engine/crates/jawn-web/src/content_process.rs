@@ -1336,6 +1336,10 @@ pub fn encode_input_event(event: &jawn_ui::InputEvent) -> Option<(String, String
                 ),
             ))
         }
+        InputEvent::PointerAxis { x, y, dx, dy } => Some((
+            "pointer-axis".to_string(),
+            format!("{x},{y},{dx},{dy}"),
+        )),
         InputEvent::Key {
             key,
             pressed,
@@ -1398,6 +1402,17 @@ pub fn decode_input_event(kind: &str, detail: &str) -> Option<jawn_ui::InputEven
                 button,
                 pressed,
             })
+        }
+        "pointer-axis" => {
+            let parts: Vec<&str> = detail.split(',').collect();
+            if parts.len() != 4 {
+                return None;
+            }
+            let x = parts[0].parse().ok()?;
+            let y = parts[1].parse().ok()?;
+            let dx = parts[2].parse().ok()?;
+            let dy = parts[3].parse().ok()?;
+            Some(InputEvent::PointerAxis { x, y, dx, dy })
         }
         "key" => {
             let parts: Vec<&str> = detail.split(',').collect();
@@ -2181,6 +2196,12 @@ done"#;
                 y: 6,
                 button: PointerButton::Other(9),
                 pressed: false,
+            },
+            InputEvent::PointerAxis {
+                x: 10,
+                y: 20,
+                dx: -3,
+                dy: 5,
             },
             InputEvent::Key {
                 key: Key::Enter,
