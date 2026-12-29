@@ -81,6 +81,7 @@ like($menu_js, qr/reading_toggle:\s*'reading'/, 'reading_toggle is in startMenuI
 like($js, qr/jQuery\(document\)\.on\('click',\s*'#reading_toggle'/, 'reading toggle click opens the window');
 like($js, qr/appWindowOpener\('reading'/, 'toggle uses appWindowOpener for reading');
 like($js, qr/window\.readingInit\s*=\s*init/, 'readingInit is exposed for window open');
+like($js, qr/root\._readingBound\s*=\s*true/, 'init binds listeners on the current window root (re-binds after a DOM re-render)');
 like($windows_js, qr/i == 'reading'[\s\S]{0,160}?readingInit\(\)/, 'app window opener initializes reading after render');
 
 # --- home-extractor drift (no browser pdf.js to the reader) -------------------

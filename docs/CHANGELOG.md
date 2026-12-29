@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7836 - Reading: rebind reader listeners on the current window root after re-render (job 622 live check) The Reading window can be re-rendered after open; keep a _readingBound marker on the #reading root so readingInit() binds bookmark/notes/copy/close handlers on the live nodes.
 - v0.1.7835 - CLI scripts: UTF-8 output layers so wide characters never warn
 - v0.1.7834 - jawnql slice 1 (part 1): jawnql-page frame/payload format and jawnql-wal redo format
 - v0.1.7833 - studio-audio #197 partial: peer route delegation Domain/Audio.pm route decision + peer state via #196 manage read and house roster; Loader registered; t/362 and audio/loader gate green (16 files, 741 assertions). Slice stays open: live uplink send, Sound badge, two-engine run remain; no completion trailer. P5 doc updated.

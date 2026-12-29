@@ -227,9 +227,10 @@
 	}
 
 	function init() {
-		if (!$('reading')) { return; }
-		if (inited) { showReader(false); loadShelf(); return; }
-		inited = true;
+		var root = $('reading');
+		if (!root) { return; }
+		if (root._readingBound) { showReader(false); loadShelf(); return; }
+		root._readingBound = true;
 		showReader(false);
 		loadShelf();
 
@@ -270,7 +271,6 @@
 		window.addEventListener('pagehide', function () { closeSession(true); });
 	}
 
-	var inited = false;
 	function openReaderWindow() {
 		if (typeof appWindowOpener === 'function') { appWindowOpener('reading', Date.now(), { visible: 'yes' }); }
 	}
