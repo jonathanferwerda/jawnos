@@ -1,0 +1,14 @@
+[package]
+name = "jawnql-planner"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "jawnql: catalog, DDL, indexes, prepared plans and the typed query builder"
+publish = false
+
+[lib]
+name = "jawnql_planner"
+path = "src/lib.rs"
+
+[dependencies]
+jawnql-types = { path = "../jawnql-types" }

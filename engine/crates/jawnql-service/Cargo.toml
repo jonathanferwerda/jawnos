@@ -1,0 +1,20 @@
+[package]
+name = "jawnql-service"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "jawnql: jawnqld local service, client auth, key isolation and ops"
+publish = false
+
+[lib]
+name = "jawnql_service"
+path = "src/lib.rs"
+
+[features]
+# The local jawnqld daemon is an optional component so embedded/leaf builds can
+# exclude the service stack (docs/jawnql.md decision 16). The skeleton declares
+# the flag; the real server/auth deps are gated here in the service slice.
+service = []
+
+[dependencies]
+jawnql-types = { path = "../jawnql-types" }

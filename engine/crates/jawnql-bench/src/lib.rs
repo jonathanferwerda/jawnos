@@ -1,0 +1,30 @@
+//! jawnql-bench: the recurring benchmark/scorecard harness and the fixed
+//! speed, power and storage budgets.
+//!
+//! Slice 0d modular-workspace skeleton (docs/jawnql.md decisions 16 and 19).
+//! The cross-engine SQLite-vs-jawnql scorecard is driven by
+//! `scripts/jawnql_scorecard.pl` (slice 0); this Rust crate is the in-engine
+//! benchmark target later slices populate. It fixes the boundary and a green
+//! smoke test, depending only on [`jawnql_types`].
+
+/// Package/crate name for per-crate `-p` test selection and build_jawnql.pl.
+pub const CRATE_NAME: &str = "jawnql-bench";
+
+/// Crate version from the package manifest.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crate_id_and_version_are_set() {
+        assert_eq!(CRATE_NAME, "jawnql-bench");
+        assert!(!VERSION.is_empty());
+    }
+
+    #[test]
+    fn shares_types_vocabulary() {
+        assert_eq!(jawnql_types::CRATE_NAME, "jawnql-types");
+    }
+}

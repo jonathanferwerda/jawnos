@@ -1,0 +1,14 @@
+[package]
+name = "jawnql-wal"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "jawnql: redo write-ahead log, framed records, group commit and recovery"
+publish = false
+
+[lib]
+name = "jawnql_wal"
+path = "src/lib.rs"
+
+[dependencies]
+jawnql-types = { path = "../jawnql-types" }

@@ -1,0 +1,13 @@
+[package]
+name = "jawnql-types"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "jawnql: canonical value/type vocabulary, catalog identifiers and shared query-IR types"
+publish = false
+
+[lib]
+name = "jawnql_types"
+path = "src/lib.rs"
+
+[dependencies]

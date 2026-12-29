@@ -1,0 +1,14 @@
+[package]
+name = "jawnql-crypto"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "jawnql: AEAD page/value encryption, DEK/K_house key wrap, AAD and hashing"
+publish = false
+
+[lib]
+name = "jawnql_crypto"
+path = "src/lib.rs"
+
+[dependencies]
+jawnql-types = { path = "../jawnql-types" }

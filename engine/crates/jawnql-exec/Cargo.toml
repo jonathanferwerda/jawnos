@@ -1,0 +1,14 @@
+[package]
+name = "jawnql-exec"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "jawnql: query execution — CRUD, joins, aggregates and native IR operators"
+publish = false
+
+[lib]
+name = "jawnql_exec"
+path = "src/lib.rs"
+
+[dependencies]
+jawnql-types = { path = "../jawnql-types" }

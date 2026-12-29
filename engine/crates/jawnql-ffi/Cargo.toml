@@ -1,0 +1,20 @@
+[package]
+name = "jawnql-ffi"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "jawnql: C ABI and wire/ABI boundary for the Perl DBD::JawnQL and Python client"
+publish = false
+
+[lib]
+name = "jawnql_ffi"
+path = "src/lib.rs"
+
+[features]
+# The C ABI / shared library is an optional packaging component. The skeleton
+# builds an rlib; cdylib/staticlib + generated ABI headers land with the
+# integration slice (docs/jawnql.md decision 16).
+ffi = []
+
+[dependencies]
+jawnql-types = { path = "../jawnql-types" }

@@ -1,0 +1,14 @@
+[package]
+name = "jawnql-codec"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "jawnql: page/value codecs and the compression registry (none/lz4/zstd thresholds)"
+publish = false
+
+[lib]
+name = "jawnql_codec"
+path = "src/lib.rs"
+
+[dependencies]
+jawnql-types = { path = "../jawnql-types" }

@@ -1,0 +1,19 @@
+[package]
+name = "jawnql-chunk"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "jawnql: hybrid roles, dynamic hub placement, encrypted chunks and envelope keys"
+publish = false
+
+[lib]
+name = "jawnql_chunk"
+path = "src/lib.rs"
+
+[features]
+# Hybrid/chunked placement and envelope encryption are optional (offline leaves
+# and the dynamic hub); the skeleton declares the flag, real deps land later.
+chunk = []
+
+[dependencies]
+jawnql-types = { path = "../jawnql-types" }

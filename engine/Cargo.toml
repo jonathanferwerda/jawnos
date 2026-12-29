@@ -75,7 +75,7 @@ jawn-drums = { path = "crates/jawn-drums" }
 # `cargo test --workspace` covers them and the engine binary links the voices
 # when they are wired.
 [workspace]
-members = ["crates/jawn-synth", "crates/jawn-drums", "crates/jawn-video", "crates/jawn-video-core", "crates/jawn-audio-core", "crates/jawn-audio-dsp", "crates/jawn-ui", "crates/jawn-web-core", "crates/jawn-web-text", "crates/jawn-web-net", "crates/jawn-web-leaf", "crates/jawn-web-dom", "crates/jawn-web-a11y", "crates/jawn-web-shims", "crates/jawn-web-host", "crates/jawn-web", "crates/jawn-web-android", "crates/jawn-web-measure", "crates/jawnjs"]
+members = ["crates/jawn-synth", "crates/jawn-drums", "crates/jawn-video", "crates/jawn-video-core", "crates/jawn-audio-core", "crates/jawn-audio-dsp", "crates/jawn-ui", "crates/jawn-web-core", "crates/jawn-web-text", "crates/jawn-web-net", "crates/jawn-web-leaf", "crates/jawn-web-dom", "crates/jawn-web-a11y", "crates/jawn-web-shims", "crates/jawn-web-host", "crates/jawn-web", "crates/jawn-web-android", "crates/jawn-web-measure", "crates/jawnjs", "crates/jawnql-types", "crates/jawnql-codec", "crates/jawnql-crypto", "crates/jawnql-page", "crates/jawnql-wal", "crates/jawnql-storage", "crates/jawnql-txn", "crates/jawnql-sql-parser", "crates/jawnql-planner", "crates/jawnql-exec", "crates/jawnql-functions", "crates/jawnql-fts", "crates/jawnql-cold", "crates/jawnql-chunk", "crates/jawnql-repl", "crates/jawnql-service", "crates/jawnql-ffi", "crates/jawnql-cli", "crates/jawnql-bench", "crates/jawnql-jawncode"]
 
 # Every edit to the web engine is an ordinary build: keep codegen per-crate and
 # per-CGU so one changed file recompiles only its own crate and not the whole

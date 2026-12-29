@@ -1,0 +1,23 @@
+[package]
+name = "jawnql-fts"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "jawnql: FTS/BM25 and quantized vector/search operators"
+publish = false
+
+[lib]
+name = "jawnql_fts"
+path = "src/lib.rs"
+
+[features]
+# Search is an optional component so a minimal phone/service build can exclude
+# the FTS/vector stack (docs/jawnql.md decision 16). The skeleton declares the
+# flags; the real BM25/vector dependencies are gated here in the search slice.
+fts = []
+vector = []
+# Shared search/corpus test fixtures are opt-in and never ship in a release.
+fixtures = []
+
+[dependencies]
+jawnql-types = { path = "../jawnql-types" }

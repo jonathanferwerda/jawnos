@@ -1,0 +1,14 @@
+[package]
+name = "jawnql-functions"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "jawnql: built-in SQL functions, JSON1/date and compatibility shims"
+publish = false
+
+[lib]
+name = "jawnql_functions"
+path = "src/lib.rs"
+
+[dependencies]
+jawnql-types = { path = "../jawnql-types" }

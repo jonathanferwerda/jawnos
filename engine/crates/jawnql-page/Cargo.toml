@@ -1,0 +1,14 @@
+[package]
+name = "jawnql-page"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "jawnql: fixed 8 KiB page layout, page headers, offsets and checksums"
+publish = false
+
+[lib]
+name = "jawnql_page"
+path = "src/lib.rs"
+
+[dependencies]
+jawnql-types = { path = "../jawnql-types" }

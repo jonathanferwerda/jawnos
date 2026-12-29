@@ -261,6 +261,31 @@ Workspace crates under `engine/crates/` (each with its own tests and a narrow in
 - Packaging ships separate artifacts per component and platform; an app-only landing does not
   rebuild the engine, and an FTS or service-only landing does not rebuild storage/query.
 
+**Slice 0d status (2026-12-29, job 713, branch `agent/jawnql-slice0d` off v0.1.7807).**
+The modular workspace skeleton and incremental builder are implemented and landing through the
+working queue:
+
+- `engine/Cargo.toml` lists 20 `engine/crates/jawnql-*` responsibility crates as workspace members
+  (types, codec, crypto, page, wal, storage, txn, sql-parser, planner, exec, functions, fts, cold,
+  chunk, repl, service, ffi, cli, bench, jawncode); each compiles and has a smoke test.
+- Feature flags separate the optional components: `fts`, `vector` and `fixtures` on `jawnql-fts`;
+  `chunk` on `jawnql-chunk`; `service` on `jawnql-service`; `cli` on `jawnql-cli`; `ffi` on
+  `jawnql-ffi`. The real optional dependencies are gated behind these in their owning slices; the
+  feature matrix is declared now.
+- `scripts/build_jawnql.pl --if-stale` follows the `build_web.pl`/`build_engine.pl` pattern: a
+  shared target cache (`$CARGO_TARGET_DIR`, else `engine/target`), a freshness stamp so a
+  Perl/app-only change skips cargo entirely, plus `--check`, `--build`, `--only <crate>` and
+  `--features <csv>`. An `--only` build runs from that crate's own manifest so its features apply
+  unambiguously, and a machine without a Rust toolchain is an optional `skip`.
+- Incremental A-B proof (dev box): a full `--if-stale` run tested all 20 crates and wrote the
+  stamp; an immediate re-run printed `fresh:` with no cargo invocation; after touching
+  `jawnql-fts/src/lib.rs`, the next run printed only `Compiling jawnql-fts` (storage/page/types and
+  the other unrelated crates were not recompiled) and the workspace tests stayed green;
+  `build_jawnql.pl --only jawnql-fts --features fts,vector,fixtures` built from
+  `engine/crates/jawnql-fts/Cargo.toml`. `t/jawnql-workspace.t` pins the members, features,
+  `--check`, the fresh-skip and `-p`/`--only`/`--features` selection with a fake-cargo fixture, and
+  `cargo test -p jawnql-types ... -p jawnql-jawncode` is green.
+
 ### Native document type and dynamic columns
 
 JSON is used across the schema (`appointments.data`, `options`, `measures`, `duties`, `formulas`,

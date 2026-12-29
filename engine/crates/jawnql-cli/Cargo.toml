@@ -1,0 +1,19 @@
+[package]
+name = "jawnql-cli"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "jawnql: command-line admin — check, compact, backup, restore and rekey"
+publish = false
+
+[lib]
+name = "jawnql_cli"
+path = "src/lib.rs"
+
+[features]
+# The command-line tool is an optional component; the skeleton declares the
+# flag and the binary/arg parsing lands with the storage/ops slices.
+cli = []
+
+[dependencies]
+jawnql-types = { path = "../jawnql-types" }

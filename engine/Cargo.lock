@@ -1486,6 +1486,143 @@ name = "jawnjs"
 version = "0.1.0"
 
 [[package]]
+name = "jawnql-bench"
+version = "0.1.0"
+dependencies = [
+ "jawnql-types",
+]
+
+[[package]]
+name = "jawnql-chunk"
+version = "0.1.0"
+dependencies = [
+ "jawnql-types",
+]
+
+[[package]]
+name = "jawnql-cli"
+version = "0.1.0"
+dependencies = [
+ "jawnql-types",
+]
+
+[[package]]
+name = "jawnql-codec"
+version = "0.1.0"
+dependencies = [
+ "jawnql-types",
+]
+
+[[package]]
+name = "jawnql-cold"
+version = "0.1.0"
+dependencies = [
+ "jawnql-types",
+]
+
+[[package]]
+name = "jawnql-crypto"
+version = "0.1.0"
+dependencies = [
+ "jawnql-types",
+]
+
+[[package]]
+name = "jawnql-exec"
+version = "0.1.0"
+dependencies = [
+ "jawnql-types",
+]
+
+[[package]]
+name = "jawnql-ffi"
+version = "0.1.0"
+dependencies = [
+ "jawnql-types",
+]
+
+[[package]]
+name = "jawnql-fts"
+version = "0.1.0"
+dependencies = [
+ "jawnql-types",
+]
+
+[[package]]
+name = "jawnql-functions"
+version = "0.1.0"
+dependencies = [
+ "jawnql-types",
+]
+
+[[package]]
+name = "jawnql-jawncode"
+version = "0.1.0"
+dependencies = [
+ "jawnql-types",
+]
+
+[[package]]
+name = "jawnql-page"
+version = "0.1.0"
+dependencies = [
+ "jawnql-types",
+]
+
+[[package]]
+name = "jawnql-planner"
+version = "0.1.0"
+dependencies = [
+ "jawnql-types",
+]
+
+[[package]]
+name = "jawnql-repl"
+version = "0.1.0"
+dependencies = [
+ "jawnql-types",
+]
+
+[[package]]
+name = "jawnql-service"
+version = "0.1.0"
+dependencies = [
+ "jawnql-types",
+]
+
+[[package]]
+name = "jawnql-sql-parser"
+version = "0.1.0"
+dependencies = [
+ "jawnql-types",
+]
+
+[[package]]
+name = "jawnql-storage"
+version = "0.1.0"
+dependencies = [
+ "jawnql-types",
+]
+
+[[package]]
+name = "jawnql-txn"
+version = "0.1.0"
+dependencies = [
+ "jawnql-types",
+]
+
+[[package]]
+name = "jawnql-types"
+version = "0.1.0"
+
+[[package]]
+name = "jawnql-wal"
+version = "0.1.0"
+dependencies = [
+ "jawnql-types",
+]
+
+[[package]]
 name = "jni-sys"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -1,0 +1,14 @@
+[package]
+name = "jawnql-txn"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "jawnql: MVCC snapshots, row/index conflict detection and group commit"
+publish = false
+
+[lib]
+name = "jawnql_txn"
+path = "src/lib.rs"
+
+[dependencies]
+jawnql-types = { path = "../jawnql-types" }
