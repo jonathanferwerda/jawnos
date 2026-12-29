@@ -165,7 +165,7 @@ function timelineMachineStamp(ms) {
 function timelineScroller(data) {
 	var wp = 0;
 	var span = response.appts['__specs']['end'] - response.appts['__specs']['start'];
-	var ww = $('#background').width();
+	var ww = $('#background').width() || $(window).width();
 
 		
 	if (data.mousediff) {
@@ -234,7 +234,7 @@ function timelineScroller(data) {
 // view back mid-flight.
 function timelineGlide(diff) {
 	var span = response.appts['__specs']['end'] - response.appts['__specs']['start'];
-	var ww = $('#background').width();
+	var ww = $('#background').width() || $(window).width();
 	cancelAnimationFrame(clothesLinePos['timelineSmoothScrolling']);
 	var last = undefined;
 	var reach = .97 / .03;
@@ -276,7 +276,7 @@ function timelineSlideToNow(finish) {
 	var from = numeral(specs['timestamp']).value();
 	var target = Date.now();
 	var span = numeral(specs['end']).value() - numeral(specs['start']).value();
-	var ww = $('#background').width();
+	var ww = $('#background').width() || $(window).width();
 	if (!isFinite(from) || !from || !isFinite(span) || span <= 0 || !ww) { return false; }
 	var total = target - from;
 	// already there: no journey to animate
@@ -334,7 +334,7 @@ function timelineFling(diff) {
 		// the samples are pixels of finger travel; the glide moves in time, so one
 		// frame of the swipe has to cross the same bridge a wheel event does
 		var span = response.appts['__specs']['end'] - response.appts['__specs']['start'];
-		var ww = $('#background').width();
+		var ww = $('#background').width() || $(window).width();
 		if (!ww) { return; }
 		timelineGlide(((moved / elapsed) * 16) * (span / ww));
 	}, 80);

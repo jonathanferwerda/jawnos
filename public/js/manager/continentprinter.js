@@ -160,7 +160,8 @@ function continentTappables(response) {
 // graticule, with labels where they fit.
 function continentPlot(appts, sort) {
 	var canvas = document.getElementById('continent');
-	canvas.width = $('#background').width();
+	var bgWidth = $('#background').width();
+	canvas.width = bgWidth > 1 ? bgWidth : $(window).width();
 	canvas.height = $(window).height();
 	ctx = canvas.getContext('2d');
 	ctx.clearRect(0, 0, canvas.width, canvas.height);

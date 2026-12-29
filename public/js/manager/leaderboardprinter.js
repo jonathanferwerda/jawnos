@@ -10,7 +10,10 @@ function leaderboardPrinter(appts) {
 	var filter = scope + '_' + sorts;
 	$('#leaderboard').show();
 	var canvas = document.getElementById('leaderboard');
-	canvas.width = $('#background').width();
+	// #background may be hidden/released (desk mode): measure 0 there, so
+	// fall back to the window width instead of a 1px backing store (job 00000527).
+	var bgWidth = $('#background').width();
+	canvas.width = bgWidth > 1 ? bgWidth : $(window).width();
 
 	// one row per app that has a value for the current scope+sort, biggest first
 	var appt_storage = [];

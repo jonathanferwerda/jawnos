@@ -89,7 +89,8 @@ function timelinePrinter(appts,sort,offset) {
 	var canvas = document.getElementById('timeline');
 
 	$('#timeline').show();
-	var canvasWidth = $('#background').width();
+	var bgWidth = $('#background').width();
+	var canvasWidth = bgWidth > 1 ? bgWidth : $(window).width();
 
 	var rowHeight = 40;
 	// the span's band is tall enough for the appointment's own name (20px type)

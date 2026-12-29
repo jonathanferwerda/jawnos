@@ -9,7 +9,8 @@ function narratorPrinter(appts) {
 	var font = '400 22px Arial';
 	var top = headerHeight + clothesLineHeight + 30;
 	var canvas = document.getElementById('narrator');
-	canvas.width = $('#background').width();
+	var bgWidth = $('#background').width();
+	canvas.width = bgWidth > 1 ? bgWidth : $(window).width();
 
 	var ink = (typeof jawnosPrinterInk == 'function') ? jawnosPrinterInk() : jawnosInk();
 	var darkTheme = (typeof jawnosDeskDark == 'function') ? jawnosDeskDark() : ((typeof jawnosTextureDark == 'function') ? jawnosTextureDark() : false);

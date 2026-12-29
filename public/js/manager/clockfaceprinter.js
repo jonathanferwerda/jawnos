@@ -43,7 +43,8 @@ $(document).ready(function() {
 function clockfacePrinter(appts) {
 	appPosition = [];
 	var canvas = document.getElementById('clockface');
-	canvas.width = $('#background').width();
+	var bgWidth = $('#background').width();
+	canvas.width = bgWidth > 1 ? bgWidth : $(window).width();
 	canvas.height = $(window).height();
 	ctx = canvas.getContext('2d');
 	ctx.clearRect(0, 0, canvas.width, canvas.height);
