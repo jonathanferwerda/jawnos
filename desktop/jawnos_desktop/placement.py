@@ -354,7 +354,8 @@ def choose_spot(current, spots, obstacles, vw, vh, width, height,
     }
 
 
-def first_free_spot(spots, obstacles, vw, vh, width, height, over=None):
+def first_free_spot(spots, obstacles, vw, vh, width, height, over=None,
+                    top=DEFAULT_TOP, bottom=DEFAULT_BOTTOM):
     """The highest-ranked usual spot no window or control covers, or None.
 
     The return-home check for a face an escape displaced: spots are ranked
@@ -366,7 +367,7 @@ def first_free_spot(spots, obstacles, vw, vh, width, height, over=None):
     """
     fallback = None
     for spot in _prepared(spots, vw, vh, width, height,
-                          DEFAULT_TOP, DEFAULT_BOTTOM, over):
+                          top, bottom, over):
         candidate = box(spot["left"], spot["top"], width, height)
         soft = False
         blocked = False

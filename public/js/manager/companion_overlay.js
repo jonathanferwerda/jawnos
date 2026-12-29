@@ -137,33 +137,15 @@ function thejawnOverlayOverPx(over) {
 }
 
 function thejawnOverlayDefaultSpots(vw, vh, w, h, over) {
-	var o = thejawnOverlayOverPx(over);
-	var right = vw - w + o.right;
-	var low = vh - h + o.bottom;
-	return [
-		{ left: right, top: low, count: 3 },
-		{ left: -o.left, top: low, count: 2 },
-		{ left: right, top: -o.top, count: 1 },
-		{ left: -o.left, top: -o.top, count: 0 }
-	];
+	/* The phone has no desktop panels: edge-to-edge glass, with the system
+	   bars carried by the native insets (`over`), so the top/bottom strips
+	   are 0. The ranked corners come from the shared placement core. */
+	return CompanionPlacement.defaultSpots(vw, vh, w, h, 0, 0, over);
 }
 
 function thejawnOverlayPreparedSpots(spots, vw, vh, w, h, over) {
-	var o = thejawnOverlayOverPx(over);
-	var out = [];
-	for (var i = 0; i < (spots || []).length; i++) {
-		var spot = spots[i] || {};
-		var left = thejawnOverlayNum(spot.left, NaN);
-		var top = thejawnOverlayNum(spot.top, NaN);
-		if (!isFinite(left) || !isFinite(top)) { continue; }
-		out.push({
-			left: thejawnOverlayClamp(left, -o.left, Math.max(-o.left, vw - w + o.right)),
-			top: thejawnOverlayClamp(top, -o.top, Math.max(-o.top, vh - h + o.bottom)),
-			count: thejawnOverlayNum(spot.count, 0),
-			last: thejawnOverlayNum(spot.last, 0)
-		});
-	}
-	return out;
+	/* Phone glass: no desktop strips (top/bottom 0), system insets in `over`. */
+	return CompanionPlacement.prepared(spots, vw, vh, w, h, 0, 0, over);
 }
 
 function thejawnOverlayScore(candidate, obstacles, current) {
@@ -192,76 +174,12 @@ function thejawnOverlayScore(candidate, obstacles, current) {
 /* The first clear usual spot wins; otherwise the nearest clear cell, then the
    quietest cell, then the least-covered one. Same order as placement.py. */
 function thejawnOverlayChooseSpot(current, spots, obstacles, vw, vh, w, h, over) {
-	obstacles = obstacles || [];
-	var o = thejawnOverlayOverPx(over);
-	var minLeft = -o.left, minTop = -o.top;
-	var maxLeft = Math.max(minLeft, vw - w + o.right);
-	var maxTop = Math.max(minTop, vh - h + o.bottom);
-	current = {
-		left: thejawnOverlayClamp(current && current.left, minLeft, maxLeft),
-		top: thejawnOverlayClamp(current && current.top, minTop, maxTop)
-	};
-	var usual = thejawnOverlayPreparedSpots(spots, vw, vh, w, h, o);
-	/* The first hard-clear ranked spot wins; a ranked spot that only covers
-	   text is kept as the soft fallback (still ahead of every grid cell),
-	   mirroring choose_spot in placement.py. */
-	var softSpot = null;
-	for (var i = 0; i < usual.length; i++) {
-		var spotBox = thejawnOverlayBox(usual[i].left, usual[i].top, w, h);
-		var spotScore = thejawnOverlayScore(spotBox, obstacles, current);
-		if (spotScore.hit === 0 && !spotScore.active) {
-			var spotEntry = { left: usual[i].left, top: usual[i].top, free: !spotScore.soft, soft: !!spotScore.soft, source: 'spot' };
-			if (!spotScore.soft) { return spotEntry; }
-			if (!softSpot) { softSpot = spotEntry; }
-		}
-	}
-
-	var bestFree = null, bestSoft = null, bestQuiet = null, bestAny = null;
-	var step = 24;
-	for (var left = minLeft; left <= maxLeft + 0.5; left += step) {
-		for (var top = minTop; top <= maxTop + 0.5; top += step) {
-			var candidate = thejawnOverlayBox(left, top, w, h);
-			var score = thejawnOverlayScore(candidate, obstacles, current);
-			var entry = {
-				left: left, top: top,
-				free: score.hit === 0 && !score.active && !score.soft,
-				soft: !!score.soft,
-				clearance: score.clearance, distance: score.distance
-			};
-			var hardFree = score.hit === 0 && !score.active;
-			if (entry.free && (bestFree === null
-					|| entry.distance < bestFree.distance - 0.01
-					|| (Math.abs(entry.distance - bestFree.distance) <= 0.01
-						&& entry.clearance > bestFree.clearance))) {
-				bestFree = entry;
-			}
-			if (hardFree && (bestSoft === null
-					|| entry.distance < bestSoft.distance - 0.01
-					|| (Math.abs(entry.distance - bestSoft.distance) <= 0.01
-						&& entry.clearance > bestSoft.clearance))) {
-				bestSoft = entry;
-			}
-			var key = [score.hit, -score.clearance, score.distance];
-			if (!score.active) {
-				if (bestQuiet === null || key[0] < bestQuiet.key[0]
-						|| (key[0] === bestQuiet.key[0]
-							&& (key[1] < bestQuiet.key[1]
-								|| (key[1] === bestQuiet.key[1] && key[2] < bestQuiet.key[2])))) {
-					bestQuiet = { key: key, entry: entry };
-				}
-			}
-			if (bestAny === null || key[0] < bestAny.key[0]
-					|| (key[0] === bestAny.key[0]
-						&& (key[1] < bestAny.key[1]
-							|| (key[1] === bestAny.key[1] && key[2] < bestAny.key[2])))) {
-				bestAny = { key: key, entry: entry };
-			}
-		}
-	}
-	var pick = bestFree || softSpot || bestSoft || (bestQuiet && bestQuiet.entry) || (bestAny && bestAny.entry);
-	if (!pick) { return { left: current.left, top: current.top, free: false, source: 'current' }; }
-	if (pick !== softSpot) { pick.source = 'grid'; }
-	return pick;
+	/* The ranked-spots-first, soft-fallback, nearest-grid decision lives once
+	   in the shared core (mirrors placement.choose_spot). The phone glass has
+	   no desktop panels: top/bottom strips are 0, system bars arrive in `over`.
+	   The core's step/margin defaults match the port this replaces. */
+	return CompanionPlacement.chooseSpot(current, spots, obstacles, vw, vh, w, h,
+		0, 0, CompanionPlacement.DEFAULT_STEP, CompanionPlacement.DEFAULT_MARGIN, over);
 }
 
 /* The first hard-clear ranked spot, soft text aside: the return-home
@@ -270,17 +188,12 @@ function thejawnOverlayChooseSpot(current, spots, obstacles, vw, vh, w, h, over)
    over staying on the escape cell - the same read as first_free_spot in
    placement.py and AreaHome in the page companion. */
 function thejawnOverlayFirstFreeSpot(spots, obstacles, vw, vh, w, h, over) {
-	var o = thejawnOverlayOverPx(over);
-	var usual = thejawnOverlayPreparedSpots(spots, vw, vh, w, h, o);
-	var fallback = null;
-	for (var i = 0; i < usual.length; i++) {
-		var spotBox = thejawnOverlayBox(usual[i].left, usual[i].top, w, h);
-		var spotScore = thejawnOverlayScore(spotBox, obstacles || [], { left: usual[i].left, top: usual[i].top });
-		if (spotScore.hit !== 0 || spotScore.active) { continue; }
-		if (!spotScore.soft) { return { left: usual[i].left, top: usual[i].top, source: 'spot' }; }
-		if (!fallback) { fallback = { left: usual[i].left, top: usual[i].top, source: 'spot' }; }
-	}
-	return fallback;
+	/* Return-home is the shared first-free ranked spot, soft text aside; the
+	   phone uses edge-to-edge glass (top/bottom 0, insets in `over`). The
+	   overlay keeps the `source` tag its move log and tests expect. */
+	var home = CompanionPlacement.firstFreeSpot(spots, obstacles, vw, vh, w, h, over, 0, 0);
+	if (home) { home.source = 'spot'; }
+	return home;
 }
 
 /* --- the native window ------------------------------------------------- */

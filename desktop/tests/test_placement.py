@@ -363,5 +363,45 @@ class PlacementTest(unittest.TestCase):
             {"windows": []}, 100, 104))
 
 
+    def test_shared_placement_vectors(self):
+        # The same language-neutral fixture the JS core runs in t/1602: the
+        # Python port and the shared JS decisions must agree vector for vector.
+        import json
+        import re
+        fixture = os.path.join(os.path.dirname(__file__),
+                               "fixtures", "placement_vectors.json")
+        with open(fixture, "r", encoding="utf-8") as fh:
+            doc = json.load(fh)
+        vectors = doc.get("vectors", doc)
+        self.assertGreaterEqual(len(vectors), 15)
+
+        def py_name(fn):
+            return re.sub(r'([a-z0-9])([A-Z])', r'\1_\2', fn).lower()
+
+        def matches(actual, expected, path):
+            if isinstance(expected, dict):
+                self.assertIsInstance(actual, dict, path)
+                for key, value in expected.items():
+                    self.assertIn(key, actual, path + "." + key)
+                    matches(actual[key], value, path + "." + key)
+            elif isinstance(expected, list):
+                self.assertIsInstance(actual, list, path)
+                self.assertEqual(len(actual), len(expected), path + " length")
+                for i, value in enumerate(expected):
+                    matches(actual[i], value, path + "[%d]" % i)
+            else:
+                self.assertEqual(actual, expected, path)
+
+        ran = 0
+        for vector in vectors:
+            fn = vector["fn"]
+            func = getattr(placement, py_name(fn))
+            result = func(*vector.get("args", []))
+            matches(result, vector.get("expect"),
+                     vector.get("name") or fn)
+            ran += 1
+        self.assertGreaterEqual(ran, 15)
+
+
 if __name__ == "__main__":
     unittest.main()

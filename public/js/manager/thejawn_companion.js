@@ -81,31 +81,15 @@ function thejawnCompanionNum(value, fallback) {
    box and its listening ring hanging off the glass. Missing sides are 0, so
    every older caller clamps exactly as before. */
 function thejawnCompanionOverPx(over) {
-	over = over || {};
-	return {
-		left: Math.max(0, thejawnCompanionNum(over.left, 0)),
-		top: Math.max(0, thejawnCompanionNum(over.top, 0)),
-		right: Math.max(0, thejawnCompanionNum(over.right, 0)),
-		bottom: Math.max(0, thejawnCompanionNum(over.bottom, 0))
-	};
+	/* The visible-figure overscan math is the shared placement core's. */
+	return CompanionPlacement.overPx(over);
 }
 
 function thejawnCompanionClampPos(pos, w, h, vw, vh, limit, barHeight, over) {
-	pos = pos || {};
-	var o = thejawnCompanionOverPx(over);
-	var width = Math.max(0, thejawnCompanionNum(w, 0));
-	var height = Math.max(0, thejawnCompanionNum(h, 0));
-	var glassW = Math.max(width, thejawnCompanionNum(vw, width));
-	var glassH = Math.max(height, thejawnCompanionNum(vh, height));
-	var topLimit = Math.max(0, thejawnCompanionNum(limit, 0));
-	var bottomBar = Math.max(0, thejawnCompanionNum(barHeight, 0));
-	var minLeft = -o.left;
-	var maxLeft = Math.max(minLeft, glassW - width + o.right);
-	var minTop = topLimit - o.top;
-	var maxTop = Math.max(minTop, glassH - height - bottomBar + o.bottom);
-	var left = thejawnNumClamp(thejawnCompanionNum(pos.left, maxLeft), minLeft, maxLeft);
-	var top = thejawnNumClamp(thejawnCompanionNum(pos.top, maxTop), minTop, maxTop);
-	return { left: Math.round(left), top: Math.round(top) };
+	/* The in-page taskbar limit/bar are the shell's top/bottom strips; the
+	   shared core does the glass + overscan clamp and rounding. */
+	var c = CompanionPlacement.clampToGlass(pos, w, h, vw, vh, limit, barHeight, over);
+	return { left: c.left, top: c.top };
 }
 
 function thejawnNumClamp(value, low, high) {
@@ -534,24 +518,15 @@ var THEJAWN_HINT_RADIUS = 40;
 /* True when a spot is the place a tickle just pushed him off, until the hint
    expires. Pure, so t/777 can drive it. */
 function thejawnCompanionHinted(spot, hint, now, radius) {
-	if (!spot || !hint || typeof spot !== 'object' || typeof hint !== 'object') { return false; }
-	var at = thejawnCompanionNum(now, Date.now());
-	var until = thejawnCompanionNum(hint.until, 0);
-	if (until > 0 && at >= until) { return false; }
-	var r = Math.max(0, thejawnCompanionNum(radius, THEJAWN_HINT_RADIUS));
-	return Math.abs(thejawnCompanionNum(hint.left, 0) - thejawnCompanionNum(spot.left, 0)) <= r
-		&& Math.abs(thejawnCompanionNum(hint.top, 0) - thejawnCompanionNum(spot.top, 0)) <= r;
+	return CompanionPlacement.spotHinted(spot, hint, now, radius);
 }
 
 function thejawnCompanionBox(left, top, w, h) {
-	return { left: left, top: top, right: left + w, bottom: top + h };
+	return CompanionPlacement.box(left, top, w, h);
 }
 
 function thejawnCompanionOverlaps(a, b, margin) {
-	if (!a || !b) { return false; }
-	var m = Math.max(0, thejawnCompanionNum(margin, 0));
-	return a.left < b.right + m && a.right > b.left - m
-		&& a.top < b.bottom + m && a.bottom > b.top - m;
+	return CompanionPlacement.overlaps(a, b, margin);
 }
 
 /* How far box a reaches into box b (b grown by margin): the overlap's
@@ -592,10 +567,7 @@ function thejawnCompanionBlocking(a, b, margin) {
 
 /* The gap between two boxes: 0 when they touch or overlap. */
 function thejawnCompanionGap(a, b) {
-	if (!a || !b) { return 0; }
-	var dx = Math.max(a.left - b.right, b.left - a.right, 0);
-	var dy = Math.max(a.top - b.bottom, b.top - a.bottom, 0);
-	return Math.sqrt(dx * dx + dy * dy);
+	return CompanionPlacement.gap(a, b);
 }
 
 /* Where to stand when a window, a clickable control or a used text field

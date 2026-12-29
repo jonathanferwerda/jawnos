@@ -1103,3 +1103,23 @@ manualAtMs` in `JawnCompanionOverlay`, jawnos-app repo): the newest of
 the native and page manual choices ranks #1, and standing on the native
 manual spot holds it even over soft text. An automatic escape never
 clears either pin.
+
+The two JS surfaces no longer carry separate copies of the decision
+rules. Their shared pure core is
+`public/js/manager/companion_placement_core.js`
+(`window.CompanionPlacement`), loaded by the manager bundle right before
+`thejawn_companion.js` (`@manager_bundle_files` in
+`lib/JawnOS/Manager/Core1_tables_hooks.pm`) and by
+`templates/persona/overlay.html.ep` before `companion_overlay.js`. The
+overlay's `thejawnOverlay*` choose, home and default-spot functions
+delegate to it; the in-page companion delegates the shared box, overlap,
+gap, overscan, clamp and hint primitives while keeping its taskbar,
+bow-depth graze, toggle-weight and keyboard adapters. The Python port is
+pinned to the same language-neutral vectors in
+`desktop/tests/fixtures/placement_vectors.json`, run by both
+`desktop/tests/test_placement.py` and the `t/1602` node checker, so a
+JS/Python drift fails either test. The glass strips are parameters rather
+than one constant: the desktop widget uses top 40 / bottom 8 for its
+panels, the in-page companion passes its taskbar limit and bar height,
+and the phone overlay uses 0/0 with the system bars carried by the native
+`over` insets.

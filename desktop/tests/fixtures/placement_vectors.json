@@ -1,0 +1,51 @@
+{
+  "note": "Shared placement decision vectors for the floating companion. The JS core (public/js/manager/companion_placement_core.js) and the Python port (desktop/jawnos_desktop/placement.py) both run this file, so a drift between the two copies fails desktop/tests/test_placement.py and t/1602-companion-overlay.t. Rectangles are plain {left, top, right, bottom}; obstacles add kind ('text' is the soft tier; anything else is hard), weight and active. Bounds are explicit per case: the desktop widget uses top=40/bottom=8, the phone overlay uses 0/0 with system bars carried by the `over` insets.",
+  "vectors": [
+    { "name": "overlapping boxes overlap", "fn": "overlaps", "args": [{"left": 0, "top": 0, "right": 10, "bottom": 10}, {"left": 5, "top": 5, "right": 20, "bottom": 20}, 0], "expect": true },
+    { "name": "separate boxes do not overlap", "fn": "overlaps", "args": [{"left": 0, "top": 0, "right": 10, "bottom": 10}, {"left": 20, "top": 0, "right": 25, "bottom": 10}, 0], "expect": false },
+    { "name": "text is the soft tier", "fn": "isSoft", "args": [{"kind": "text"}], "expect": true },
+    { "name": "a control is hard", "fn": "isSoft", "args": [{"kind": "control"}], "expect": false },
+    { "name": "an unkinded box is hard", "fn": "isSoft", "args": [{}], "expect": false },
+    { "name": "gap between boxes is the space between them", "fn": "gap", "args": [{"left": 0, "top": 0, "right": 10, "bottom": 10}, {"left": 20, "top": 0, "right": 25, "bottom": 5}], "expect": 10 },
+    { "name": "clamp low", "fn": "clamp", "args": [-5, 0, 10], "expect": 0 },
+    { "name": "clamp keeps an in-range value", "fn": "clamp", "args": [5, 0, 10], "expect": 5 },
+    { "name": "clamp high", "fn": "clamp", "args": [99, 0, 10], "expect": 10 },
+
+    { "name": "desktop default spots are the four corners at 40/8", "fn": "defaultSpots",
+      "args": [800, 600, 100, 100, 40, 8, null],
+      "expect": [ {"left": 700, "top": 492, "count": 3}, {"left": 0, "top": 492, "count": 2}, {"left": 700, "top": 40, "count": 1}, {"left": 0, "top": 40, "count": 0} ] },
+    { "name": "phone default spots are edge to edge at 0/0", "fn": "defaultSpots",
+      "args": [390, 844, 56, 67, 0, 0, null],
+      "expect": [ {"left": 334, "top": 777, "count": 3}, {"left": 0, "top": 777, "count": 2}, {"left": 334, "top": 0, "count": 1}, {"left": 0, "top": 0, "count": 0} ] },
+
+    { "name": "a clear number one spot is home", "fn": "chooseSpot",
+      "args": [ {"left": 0, "top": 700}, [{"left": 320, "top": 700, "count": 999}], [], 390, 844, 56, 67, 0, 0, 24, 6, null ],
+      "expect": {"left": 320, "top": 700, "source": "spot", "free": true, "soft": false} },
+    { "name": "a number one spot over full-screen text is a soft home, not covered", "fn": "chooseSpot",
+      "args": [ {"left": 0, "top": 700}, [{"left": 320, "top": 700, "count": 999}], [{"left": 0, "top": 0, "right": 390, "bottom": 844, "kind": "text", "weight": 1}], 390, 844, 56, 67, 0, 0, 24, 6, null ],
+      "expect": {"left": 320, "top": 700, "source": "spot", "free": false, "soft": true} },
+    { "name": "a control over number one lands on the clear number two spot", "fn": "chooseSpot",
+      "args": [ {"left": 0, "top": 600}, [{"left": 650, "top": 650, "count": 999}, {"left": 650, "top": 100, "count": 2}], [{"left": 600, "top": 600, "right": 800, "bottom": 800, "kind": "control", "weight": 4}], 800, 800, 100, 100, 40, 8, 24, 6, null ],
+      "expect": {"left": 650, "top": 100, "source": "spot"} },
+
+    { "name": "return home takes the highest clear ranked spot", "fn": "firstFreeSpot",
+      "args": [ [{"left": 600, "top": 600, "count": 9}, {"left": 20, "top": 700, "count": 4}], [{"left": 600, "top": 600, "right": 800, "bottom": 800}], 800, 800, 100, 100, null, 40, 8 ],
+      "expect": {"left": 20, "top": 692} },
+    { "name": "text is a soft fallback for return home, not a permanent cover", "fn": "firstFreeSpot",
+      "args": [ [{"left": 600, "top": 600, "count": 9}], [{"left": 0, "top": 0, "right": 800, "bottom": 800, "kind": "text", "weight": 1}], 800, 800, 100, 100, null, 40, 8 ],
+      "expect": {"left": 600, "top": 600} },
+    { "name": "return home is null when every spot is hard covered", "fn": "firstFreeSpot",
+      "args": [ [{"left": 600, "top": 600, "count": 9}], [{"left": 0, "top": 0, "right": 800, "bottom": 800}], 800, 800, 100, 100, null, 40, 8 ],
+      "expect": null },
+    { "name": "phone return home keeps a soft-covered number one over the escape cell", "fn": "firstFreeSpot",
+      "args": [ [{"left": 320, "top": 700, "count": 999}], [{"left": 300, "top": 680, "right": 390, "bottom": 844, "kind": "text", "weight": 1}], 390, 844, 56, 67, null, 0, 0 ],
+      "expect": {"left": 320, "top": 700} },
+
+    { "name": "a spot near the tickle hint is shunned", "fn": "spotHinted",
+      "args": [{"left": 110, "top": 95}, {"left": 100, "top": 100, "until": 5000}, 4000], "expect": true },
+    { "name": "a distant spot is not hinted", "fn": "spotHinted",
+      "args": [{"left": 300, "top": 100}, {"left": 100, "top": 100, "until": 5000}, 4000], "expect": false },
+    { "name": "an expired hint no longer shuns", "fn": "spotHinted",
+      "args": [{"left": 100, "top": 100}, {"left": 100, "top": 100, "until": 5000}, 5000], "expect": false }
+  ]
+}

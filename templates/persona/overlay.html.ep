@@ -149,6 +149,7 @@
 	</div>
 	<script src="/js/manager/persona_canvas.js"></script>
 	<script src="/js/manager/persona_face.js"></script>
-	<script src="/js/manager/companion_overlay.js"></script>
+	<script src="/js/manager/companion_placement_core.js"></script>
+		<script src="/js/manager/companion_overlay.js"></script>
 </body>
 </html>

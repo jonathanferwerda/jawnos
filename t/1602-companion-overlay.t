@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Controller/manager_sound.pm lib/JawnOS/Routes/manager_sound.pm templates/persona/overlay.html.ep public/js/manager/companion_overlay.js public/js/manager/thejawn_companion.js
+# tests-for: lib/JawnOS/Controller/manager_sound.pm lib/JawnOS/Routes/manager_sound.pm templates/persona/overlay.html.ep public/js/manager/companion_overlay.js public/js/manager/companion_placement_core.js public/js/manager/thejawn_companion.js desktop/jawnos_desktop/placement.py desktop/tests/fixtures/placement_vectors.json
 # covers:    the phone overlay's transparent page, its route and reading, the
 #            same rig and wardrobe, the placement port, and the page hook that
 #            stops the in-page companion while the native window is up
@@ -177,6 +177,7 @@ var sandbox = {
 sandbox.window = sandbox;
 vm.createContext(sandbox);
 try {
+	if (process.argv[3]) { vm.runInContext(fs.readFileSync(process.argv[3], 'utf8'), sandbox, { filename: process.argv[3] }); }
 	vm.runInContext(fs.readFileSync(file, 'utf8'), sandbox, { filename: file });
 } catch (e) {
 	console.log('the overlay did not evaluate: ' + e.message);
@@ -239,13 +240,45 @@ coveredLayout.soft = [];
 coveredLayout.controls = [{ left: 300, top: 680, right: 390, bottom: 844 }];
 sandbox.thejawnOverlayAvoid(coveredLayout);
 check(moves.length === 1, 'a control over the native manual spot still forces an escape: ' + JSON.stringify(moves));
+	/* --- shared placement vectors: the same JSON the Python port runs --- */
+	if (process.argv[4]) {
+		var vectorsDoc = JSON.parse(fs.readFileSync(process.argv[4], 'utf8'));
+		var vectors = vectorsDoc.vectors || vectorsDoc;
+		function vmMatch(actual, expected, path, fails) {
+			if (expected && typeof expected === 'object' && !Array.isArray(expected)) {
+				if (!actual || typeof actual !== 'object') { fails.push(path + ': expected object'); return; }
+				for (var vk in expected) { vmMatch(actual[vk], expected[vk], path + '.' + vk, fails); }
+			} else if (Array.isArray(expected)) {
+				if (!Array.isArray(actual) || actual.length !== expected.length) { fails.push(path + ': expected array len ' + expected.length); return; }
+				for (var vai = 0; vai < expected.length; vai++) { vmMatch(actual[vai], expected[vai], path + '[' + vai + ']', fails); }
+			} else {
+				var vok = actual === expected;
+				if (!vok && typeof expected === 'number' && typeof actual === 'number') { vok = Math.abs(actual - expected) < 1e-9; }
+				if (!vok) { fails.push(path + ': expected ' + JSON.stringify(expected) + ' got ' + JSON.stringify(actual)); }
+			}
+		}
+		var vecRan = 0;
+		for (var vi = 0; vi < vectors.length; vi++) {
+			var vv = vectors[vi];
+			var vfn = sandbox.CompanionPlacement && sandbox.CompanionPlacement[vv.fn];
+			if (typeof vfn !== 'function') { bad.push('vector ' + vv.fn + ': no such core function'); continue; }
+			var vgot;
+			try { vgot = vfn.apply(null, vv.args || []); }
+			catch (ve) { bad.push('vector ' + (vv.name || vv.fn) + ' threw: ' + ve.message); continue; }
+			var vfails = [];
+			vmMatch(vgot, vv.expect, vv.fn, vfails);
+			if (vfails.length) { bad.push('vector ' + (vv.name || vv.fn) + ': ' + vfails.join(' | ')); }
+			vecRan++;
+		}
+		check(vecRan >= 15, 'the shared placement vectors ran against the JS core (' + vecRan + '/' + vectors.length + ')');
+	}
 if (bad.length) { console.log(bad.join('\n')); process.exit(1); }
 console.log('ok');
 JS
 	my ($ch, $checker) = tempfile(SUFFIX => '.js', UNLINK => 1);
 	print $ch $overlay_check;
 	close $ch;
-	my $out = `$node "$checker" "$root/public/js/manager/companion_overlay.js" 2>&1`;
+	my $out = `$node "$checker" "$root/public/js/manager/companion_overlay.js" "$root/public/js/manager/companion_placement_core.js" "$root/desktop/tests/fixtures/placement_vectors.json" 2>&1`;
 	is($? >> 8, 0, 'the overlay placement port keeps a soft #1 home and escapes controls to #2')
 		or diag($out);
 }

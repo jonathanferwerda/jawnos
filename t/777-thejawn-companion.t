@@ -973,7 +973,7 @@ if (bad.length) {
 console.log('ok');
 JS
 	my ($ch, $checker) = tempfile(SUFFIX => '.js', UNLINK => 1);
-	my ($cf, $compfile) = tempfile(SUFFIX => '.js', UNLINK => 1); print $cf $companion; close $cf;
+	my ($cf, $compfile) = tempfile(SUFFIX => '.js', UNLINK => 1); print $cf read_file("$root/public/js/manager/companion_placement_core.js"), $companion; close $cf;
 	print $ch $check;
 	close $ch;
 	my $out = `$node "$checker" "$compfile" 2>&1`;
@@ -1018,8 +1018,10 @@ my @bundle_mentions = $core =~ m{/js/manager/thejawn_companion\.js}g;
 is(scalar(@bundle_mentions), 1, 'the companion is in the bundle list once');
 my ($bundle_block) = $core =~ /our \@manager_bundle_files = qw\((.*?)\)\s*;/s;
 like($bundle_block // '', qr{/js/manager/thejawn_companion\.js}, 'the companion loads with the core bundle');
-like($bundle_block // '', qr{/js/manager/persona_face\.js\s+/js/manager/thejawn_companion\.js},
+like($bundle_block // '', qr{/js/manager/persona_face\.js\s+(?:/js/manager/companion_placement_core\.js\s+)?/js/manager/thejawn_companion\.js},
 	'the face module loads before the companion');
+like($bundle_block // '', qr{/js/manager/companion_placement_core\.js\s+/js/manager/thejawn_companion\.js},
+	'the shared placement core loads before the companion');
 unlike($core, qr/\]\s*,\s*\n\s*\w+\s*=>\s*\[qw\([^)]*thejawn_companion/m,
 	'the companion is not deferred to a lazy app chunk');
 
