@@ -21,8 +21,10 @@ use jawn_ui::{
     TextAlign, TextStyle, GLYPH_HEIGHT,
 };
 
+use crate::font::FontStack;
 use crate::runtime::{JsError, JsRuntime, JsValue};
 use crate::style::parse_color;
+use crate::text::{raster_text_image, stack_for_family, stack_text_width};
 
 /// Canvas 2D `globalCompositeOperation` modes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -988,6 +990,7 @@ struct Canvas2DState {
     font: String,
     font_scale: i32,
     font_family: FontFamily,
+    font_families: String,
     text_align: String,
     text_baseline: String,
 }
@@ -1019,6 +1022,8 @@ pub struct Canvas2D {
     font: String,
     font_scale: i32,
     font_family: FontFamily,
+    font_families: String,
+    font_stack_override: Option<Arc<FontStack>>,
     text_align: String,
     text_baseline: String,
 }
@@ -1050,6 +1055,8 @@ impl Canvas2D {
             font: "10px sans-serif".to_string(),
             font_scale: 1,
             font_family: FontFamily::Proportional,
+            font_families: "sans-serif".to_string(),
+            font_stack_override: None,
             text_align: "start".to_string(),
             text_baseline: "alphabetic".to_string(),
         }
@@ -1374,11 +1381,18 @@ impl Canvas2D {
         }
         let lower = trimmed.to_ascii_lowercase();
         let mut scale = None;
+        // The family list is whatever follows the size token in the
+        // original string (`20px/1.5 'My Font', sans-serif`); track byte
+        // offsets while scanning tokens like the size parser below.
+        let mut families = String::new();
+        let mut cursor = 0usize;
         for token in trimmed.split_whitespace() {
+            let start = cursor + trimmed[cursor..].find(token).unwrap_or(0);
             let token_lower = token.to_ascii_lowercase();
-            let pixels = if let Some(px) = token_lower.strip_suffix("px") {
+            let size_part = token_lower.split('/').next().unwrap_or(&token_lower);
+            let pixels = if let Some(px) = size_part.strip_suffix("px") {
                 px.trim().parse::<f32>().ok()
-            } else if let Some(pt) = token_lower.strip_suffix("pt") {
+            } else if let Some(pt) = size_part.strip_suffix("pt") {
                 pt.trim().parse::<f32>().ok().map(|pt| pt * 96.0 / 72.0)
             } else {
                 None
@@ -1386,9 +1400,11 @@ impl Canvas2D {
             if let Some(px) = pixels {
                 if px.is_finite() && px > 0.0 {
                     scale = Some(((px / GLYPH_HEIGHT as f32).round() as i32).clamp(1, 64));
+                    families = trimmed[start + token.len()..].trim().to_string();
                     break;
                 }
             }
+            cursor = start + token.len();
         }
         let Some(scale) = scale else {
             return false;
@@ -1399,6 +1415,14 @@ impl Canvas2D {
         } else {
             FontFamily::Proportional
         };
+        self.font_families = if families.is_empty() {
+            trimmed.to_string()
+        } else {
+            families
+        };
+        // Resolve real faces through the same catalog DOM text uses; the
+        // bitmap font remains the fallback when no family list loads.
+        self.font_stack_override = stack_for_family(&self.font_families);
         self.font = lower;
         true
     }
@@ -1436,7 +1460,22 @@ impl Canvas2D {
 
     /// Measure `text` under the current `font` in device pixels.
     pub fn measure_text(&self, text: &str) -> i32 {
+        if let Some(stack) = &self.font_stack_override {
+            return stack_text_width(stack, text, self.font_scale);
+        }
         text_size_styled(text, &self.text_style()).0
+    }
+
+    /// `(width, height)` of `text` under the current font: the resolved
+    /// real-face stack's advances when one loaded, else bitmap metrics.
+    fn text_dimensions(&self, text: &str) -> (i32, i32) {
+        if let Some(stack) = &self.font_stack_override {
+            return (
+                stack_text_width(stack, text, self.font_scale),
+                self.font_scale * GLYPH_HEIGHT,
+            );
+        }
+        text_size_styled(text, &self.text_style())
     }
 
     fn text_origin(&self, text: &str, x: i32, y: i32) -> Option<(TextStyle, i32, i32, i32, i32)> {
@@ -1444,7 +1483,7 @@ impl Canvas2D {
             return None;
         }
         let style = self.text_style();
-        let (width, height) = text_size_styled(text, &style);
+        let (width, height) = self.text_dimensions(text);
         if width <= 0 || height <= 0 {
             return None;
         }
@@ -1476,6 +1515,25 @@ impl Canvas2D {
         };
         let bounds = Rect::new(left, top, width.max(1), height.max(1));
         let color = self.applied(self.fill_style);
+        // Real-face path: rasterize through the resolved FontStack (the
+        // same helper DOM text paints with) and composite under the clip.
+        if let Some(stack) = self.font_stack_override.clone() {
+            if let Some(image) =
+                raster_text_image(&stack, width, height, text, self.font_scale, color)
+            {
+                self.apply_clip();
+                for py in 0..image.height as i32 {
+                    for px in 0..image.width as i32 {
+                        let pixel =
+                            image.pixels[(py as usize) * (image.width as usize) + px as usize];
+                        if pixel.a > 0 {
+                            self.canvas.fill_rect(left + px, top + py, 1, 1, pixel);
+                        }
+                    }
+                }
+                return;
+            }
+        }
         self.apply_clip();
         draw_text_styled(&mut self.canvas, bounds, text, &style, color);
     }
@@ -1486,13 +1544,19 @@ impl Canvas2D {
             return;
         };
         let mut mask = Canvas::new(width as u32, height as u32);
-        draw_text_styled(
-            &mut mask,
-            Rect::new(0, 0, width, height),
-            text,
-            &style,
-            Color::WHITE,
-        );
+        let rastered = self.font_stack_override.clone().and_then(|stack| {
+            raster_text_image(&stack, width, height, text, self.font_scale, Color::WHITE)
+        });
+        match &rastered {
+            Some(image) => mask = Canvas::from_image_data(image),
+            None => draw_text_styled(
+                &mut mask,
+                Rect::new(0, 0, width, height),
+                text,
+                &style,
+                Color::WHITE,
+            ),
+        }
         let color = self.applied(self.stroke_style);
         if color.a == 0 {
             return;
@@ -1731,6 +1795,7 @@ impl Canvas2D {
             font: self.font.clone(),
             font_scale: self.font_scale,
             font_family: self.font_family,
+            font_families: self.font_families.clone(),
             text_align: self.text_align.clone(),
             text_baseline: self.text_baseline.clone(),
         });
@@ -1761,6 +1826,8 @@ impl Canvas2D {
                 self.font = state.font;
                 self.font_scale = state.font_scale;
                 self.font_family = state.font_family;
+                self.font_families = state.font_families;
+                self.font_stack_override = stack_for_family(&self.font_families);
                 self.text_align = state.text_align;
                 self.text_baseline = state.text_baseline;
                 true
@@ -4801,10 +4868,12 @@ mod tests {
 
     #[test]
     fn canvas_text_draws_glyphs_measures_and_aligns() {
+        // An unresolvable family keeps the bitmap font, so these metrics
+        // stay exact; the resolved-face path has its own test below.
         let mut context = Canvas2D::new(40, 20);
         assert!(context.set_fill_style("#ffffff"));
-        assert!(context.set_font("7px monospace"));
-        assert_eq!(context.font(), "7px monospace");
+        assert!(context.set_font("7px jawn-no-such-mono"));
+        assert_eq!(context.font(), "7px jawn-no-such-mono");
         assert_eq!(context.measure_text("A"), 5);
         assert!(context.set_text_baseline("top"));
         context.fill_text("A", 0, 0);
@@ -4816,7 +4885,7 @@ mod tests {
 
         let mut right = Canvas2D::new(40, 20);
         right.set_fill_style("#ffffff");
-        right.set_font("7px monospace");
+        right.set_font("7px jawn-no-such-mono");
         right.set_text_baseline("top");
         assert!(right.set_text_align("right"));
         right.fill_text("A", 10, 0);
@@ -4827,17 +4896,56 @@ mod tests {
         assert_eq!(right.canvas().pixel(2, 0), Some(Color::TRANSPARENT));
 
         let mut big = Canvas2D::new(40, 40);
-        assert!(big.set_font("14px monospace"));
+        assert!(big.set_font("14px jawn-no-such-mono"));
         assert_eq!(big.measure_text("A"), 10);
         assert!(!big.set_font("no size here"));
 
         context.save();
-        assert!(context.set_font("14px monospace"));
+        assert!(context.set_font("14px jawn-no-such-mono"));
         assert!(context.set_text_align("center"));
         assert!(context.restore());
-        assert_eq!(context.font(), "7px monospace");
+        assert_eq!(context.font(), "7px jawn-no-such-mono");
         assert_eq!(context.text_align(), "start");
         assert_eq!(context.text_baseline(), "top");
+    }
+
+    #[test]
+    fn canvas_text_uses_resolved_family_face_when_available() {
+        // Job 00000605: ctx.font families resolve through the same catalog
+        // DOM text uses; measuring and painting follow the real face when
+        // one loads, and the bitmap font otherwise.
+        let Some(stack) = crate::text::stack_for_family("monospace") else {
+            return;
+        };
+        let mut context = Canvas2D::new(40, 20);
+        assert!(context.set_fill_style("#ffffff"));
+        assert!(context.set_font("7px monospace"));
+        assert_eq!(
+            context.measure_text("A"),
+            crate::text::stack_text_width(&stack, "A", 1)
+        );
+        assert!(context.set_text_baseline("top"));
+        context.fill_text("A", 0, 0);
+        let mut bitmap = Canvas2D::new(40, 20);
+        bitmap.set_fill_style("#ffffff");
+        bitmap.set_font("7px jawn-no-such-mono");
+        bitmap.set_text_baseline("top");
+        bitmap.fill_text("A", 0, 0);
+        let differs = (0..20).any(|y| {
+            (0..40).any(|x| {
+                context.canvas().pixel(x, y) != bitmap.canvas().pixel(x, y)
+            })
+        });
+        assert!(differs, "resolved face paints differently from the bitmap font");
+        // save/restore carries the family (and its resolution) with it.
+        context.save();
+        assert!(context.set_font("14px jawn-no-such-mono"));
+        assert_eq!(context.measure_text("A"), 10);
+        assert!(context.restore());
+        assert_eq!(
+            context.measure_text("A"),
+            crate::text::stack_text_width(&stack, "A", 1)
+        );
     }
 
     #[test]
@@ -4861,7 +4969,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             runtime
-                .call_global("__jawn_canvas_font", &[id.into(), "7px monospace".into()])
+                .call_global("__jawn_canvas_font", &[id.into(), "7px jawn-no-such-mono".into()])
                 .unwrap(),
             JsValue::Bool(true)
         );
@@ -5109,7 +5217,7 @@ mod tests {
         runtime
             .call_global(
                 "__jawn_canvas_font",
-                &[id.into(), "7px monospace".into()],
+                &[id.into(), "7px jawn-no-such-mono".into()],
             )
             .unwrap();
         runtime

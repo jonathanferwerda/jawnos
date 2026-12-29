@@ -453,7 +453,7 @@ pub fn stack_for_family(css: &str) -> Option<Arc<FontStack>> {
     loaded
 }
 
-fn raster_text_image(
+pub(crate) fn raster_text_image(
     stack: &FontStack,
     width: i32,
     height: i32,
@@ -508,6 +508,18 @@ fn raster_text_image(
         height,
         pixels,
     })
+}
+
+/// Advance width of `text` at bitmap `scale` under `stack`: the pen total
+/// [`raster_text_image`] paints with (hmtx advances, no kerning, newlines
+/// dropped), so a caller measuring with this width paints exactly that wide.
+pub(crate) fn stack_text_width(stack: &FontStack, text: &str, scale: i32) -> i32 {
+    let px = scale.max(1) * jawn_ui::GLYPH_HEIGHT;
+    UiTextEngine::measure_text(text)
+        .chars()
+        .filter(|ch| *ch != '\n')
+        .map(|ch| stack.advance_px(ch, px).0.max(0))
+        .sum()
 }
 
 /// A scene node for one painted text run: an image rasterized from the active
