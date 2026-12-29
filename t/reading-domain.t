@@ -1,7 +1,7 @@
 #!/usr/bin/perl
 # tests-for: lib/JawnOS/Domain/Reading.pm
 # covers:    book kind detection, EPUB metadata/spine/chapter extraction and the
-#            PDF client-extract marker. The DB-backed shelf/progress/session
+#            server-side PDF dispatch (no pdf.js client-extract marker). The DB-backed shelf/progress/session
 #            subs mirror the gallery appointments file entries and are covered
 #            by the route/controller contract tests.
 

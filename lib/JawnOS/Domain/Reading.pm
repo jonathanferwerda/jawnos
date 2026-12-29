@@ -5,10 +5,10 @@ package subs;
 # Reading activity appointments. Book files are stored like gallery images: an
 # appointments row carries a JSON `file` array of entries ({f,type,label,info});
 # the shelf reads those rows and the reader reflows the extracted chapter text
-# instead of preserving the PDF's fixed layout. EPUB is extracted server-side
-# with Archive::Zip + Mojo::DOM. PDF text is extracted by the pdf.js the house
-# already ships (public/js/office/vendor/pdf.js) in the browser and cached back
-# here; the server keeps the shelf, progress and appointment records.
+# instead of preserving the PDF's fixed layout. Both formats are extracted
+# server-side: EPUB with Archive::Zip + Mojo::DOM, PDF with the home
+# JawnOS::PDF::Text reader. The server also keeps the shelf, progress and
+# appointment records.
 
 use strict;
 use warnings;
@@ -533,7 +533,7 @@ sub reading_book_open {
 	return {
 		ok => 1, format => $format, title => $title, author => $author,
 		appt_uuid => $appt_uuid, session => $session->{'uuid'},
-		chapters => $book->{'chapters'} || [], client_extract => $book->{'client_extract'},
+		chapters => $book->{'chapters'} || [],
 	};
 }
 

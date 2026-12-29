@@ -178,7 +178,7 @@
 			state.closed = false;
 			showReader(true);
 			$('reading_marks').style.display = 'none';
-			if (res.client_extract === 'pdfjs' || (res.format === 'pdf' && !state.chapters.length)) {
+			if (res.format === 'pdf' && !state.chapters.length) {
 				$('reading_chapters').style.display = 'none';
 				$('reading_prev').style.display = 'none';
 				$('reading_next').style.display = 'none';
