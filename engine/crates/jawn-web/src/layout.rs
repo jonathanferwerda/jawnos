@@ -1545,12 +1545,39 @@ fn justify_offsets(justify: JustifyContent, free: i32, count: usize) -> (i32, i3
     }
 }
 
-/// One flex item: its index in the container's children plus its computed
-/// style (text nodes use an anonymous inline style inheriting from the
-/// container).
-struct FlexItem {
-    index: usize,
+/// One flex/grid item: its source node plus its computed style (text nodes
+/// use an anonymous inline style inheriting from their parent). The source
+/// carries the ancestor chain above an element item so `display:contents`
+/// wrappers have already been promoted away at collection time (job
+/// 00000635): wrappers contribute their children as items, with the wrapper
+/// itself in the chain for descendant matching and inheritance.
+enum FlexSource<'a> {
+    Text(&'a str),
+    Element(&'a Element, Vec<&'a Element>),
+}
+
+struct FlexItem<'a> {
+    source: FlexSource<'a>,
     style: ComputedStyle,
+}
+
+impl<'a> FlexItem<'a> {
+    fn is_element(&self) -> bool {
+        matches!(self.source, FlexSource::Element(..))
+    }
+
+    /// Ancestor chain for laying out this item's element: the chain above it
+    /// (including any contents wrappers) plus the element itself.
+    fn ancestors_with(&self, element: &'a Element) -> Vec<&'a Element> {
+        match &self.source {
+            FlexSource::Element(_, chain) => {
+                let mut next = chain.clone();
+                next.push(element);
+                next
+            }
+            FlexSource::Text(_) => vec![element],
+        }
+    }
 }
 
 /// One grid item's resolved cell placement (0-based column/row and spans).
@@ -1645,7 +1672,7 @@ fn mark_grid_area(
 /// lines and spans, then row-major auto-placement from the cursor, growing
 /// implicit columns and rows as needed.
 fn place_grid_items(
-    items: &[FlexItem],
+    items: &[FlexItem<'_>],
     base_columns: usize,
     base_rows: usize,
     areas: &GridAreas,
@@ -2937,42 +2964,70 @@ impl<'a> Layout<'a> {
         }
     }
 
-    /// Lay out a grid container: explicit `grid-template-columns`/`-rows`
-    /// tracks (px, %, `fr` or auto), `grid-column`/`grid-row` spans and explicit
-    /// placement, row-major auto-placement, `column-gap`/`row-gap`,
-    /// `justify-content` for leftover track space and `align-items`
-    /// stretch/alignment per row, with named `grid-template-areas` placement.
-    fn layout_grid_children(
-        &mut self,
-        children: &[HtmlNode],
-        x: i32,
-        y: i32,
-        width: i32,
-        container: &ComputedStyle,
-        ancestors: &[&Element],
-        out: &mut Vec<Node>,
-    ) -> i32 {
-        let mut items: Vec<FlexItem> = Vec::new();
-        for (index, child) in children.iter().enumerate() {
+    /// Collect flex/grid items from `children`, promoting `display:contents`
+    /// wrappers (job 00000635): a wrapper contributes its children as items
+    /// of this container, inheriting through the wrapper's computed style
+    /// and keeping it in their ancestor chain.
+    fn collect_flow_items<'tree>(
+        &self,
+        children: &'tree [HtmlNode],
+        ancestors: &[&'tree Element],
+        parent_style: &ComputedStyle,
+        items: &mut Vec<FlexItem<'tree>>,
+    ) {
+        for child in children {
             match child {
                 HtmlNode::Text(text) => {
                     if text.trim().is_empty() {
                         continue;
                     }
                     items.push(FlexItem {
-                        index,
-                        style: ComputedStyle::for_tag("span", container),
+                        source: FlexSource::Text(text),
+                        style: ComputedStyle::for_tag("span", parent_style),
                     });
                 }
                 HtmlNode::Element(element) => {
-                    let style = self.style_for(element, ancestors, container);
+                    let style = self.style_for(element, ancestors, parent_style);
                     if style.display == Display::None {
                         continue;
                     }
-                    items.push(FlexItem { index, style });
+                    if style.display == Display::Contents {
+                        let mut contents_ancestors = ancestors.to_vec();
+                        contents_ancestors.push(element);
+                        self.collect_flow_items(
+                            &element.children,
+                            &contents_ancestors,
+                            &style,
+                            items,
+                        );
+                        continue;
+                    }
+                    items.push(FlexItem {
+                        source: FlexSource::Element(element, ancestors.to_vec()),
+                        style,
+                    });
                 }
             }
         }
+    }
+
+    /// Lay out a grid container: explicit `grid-template-columns`/`-rows`
+    /// tracks (px, %, `fr` or auto), `grid-column`/`grid-row` spans and explicit
+    /// placement, row-major auto-placement, `column-gap`/`row-gap`,
+    /// `justify-content` for leftover track space and `align-items`
+    /// stretch/alignment per row, with named `grid-template-areas` placement.
+    fn layout_grid_children<'tree>(
+        &mut self,
+        children: &'tree [HtmlNode],
+        x: i32,
+        y: i32,
+        width: i32,
+        container: &ComputedStyle,
+        ancestors: &[&'tree Element],
+        out: &mut Vec<Node>,
+    ) -> i32 {
+        let mut items: Vec<FlexItem<'tree>> = Vec::new();
+        self.collect_flow_items(children, ancestors, container, &mut items);
         if items.is_empty() {
             return 0;
         }
@@ -3038,10 +3093,10 @@ impl<'a> Layout<'a> {
             if auto_in_span.is_empty() {
                 continue;
             }
-            let wanted = match &children[item.index] {
-                HtmlNode::Text(text) => collapsed_text_width(text, item.style.font_scale, item.style.font_family_css.as_str()),
-                HtmlNode::Element(element) => {
-                    self.intrinsic_content_width(element, &item.style, ancestors, width)
+            let wanted = match &item.source {
+                FlexSource::Text(text) => collapsed_text_width(text, item.style.font_scale, item.style.font_family_css.as_str()),
+                FlexSource::Element(element, chain) => {
+                    self.intrinsic_content_width(element, &item.style, chain, width)
                 }
             } + outer_horizontal(&item.style, width);
             let current_span: i32 = (cell.column..cell.column + cell.column_span)
@@ -3112,18 +3167,18 @@ impl<'a> Layout<'a> {
                 + style.padding.right;
             let fit = (cell - outer_fixed).max(0);
             let justify = style.justify_self.unwrap_or(container.justify_items);
-            let mut content = match &children[item.index] {
-                HtmlNode::Text(text) if justify != JustifyItems::Stretch => {
+            let mut content = match &item.source {
+                FlexSource::Text(text) if justify != JustifyItems::Stretch => {
                     collapsed_text_width(text, style.font_scale, style.font_family_css.as_str()).min(fit)
                 }
-                HtmlNode::Text(_) => fit,
-                HtmlNode::Element(element)
+                FlexSource::Text(_) => fit,
+                FlexSource::Element(element, chain)
                     if justify != JustifyItems::Stretch && style.width.is_none() =>
                 {
-                    self.intrinsic_content_width(element, style, ancestors, cell)
+                    self.intrinsic_content_width(element, style, chain, cell)
                         .min(fit)
                 }
-                HtmlNode::Element(_) => match style.width {
+                FlexSource::Element(..) => match style.width {
                     Some(declared) => resolve_length(declared, cell).min(fit),
                     None => fit,
                 },
@@ -3132,8 +3187,8 @@ impl<'a> Layout<'a> {
             item_widths[i] = content;
             let mut sized = *style;
             sized.width = Some(Length::Px(content));
-            let height = match &children[item.index] {
-                HtmlNode::Text(text) => {
+            let height = match &item.source {
+                FlexSource::Text(text) => {
                     let mut scratch = Vec::new();
                     layout_inline(
                         &[InlineItem::Text(
@@ -3162,9 +3217,8 @@ impl<'a> Layout<'a> {
                         &mut scratch,
                     )
                 }
-                HtmlNode::Element(element) => {
-                    let mut next = ancestors.to_vec();
-                    next.push(element);
+                FlexSource::Element(element, _) => {
+                    let next = item.ancestors_with(element);
                     let mut scratch = Vec::new();
                     self.layout_block(element, &sized, &next, 0, 0, cell, &mut scratch)
                 }
@@ -3233,8 +3287,10 @@ impl<'a> Layout<'a> {
             let item_h = item_heights[i];
             let align = item.style.align_self.unwrap_or(container.align_items);
             let stretched = align == AlignItems::Stretch
-                && matches!(&children[item.index], HtmlNode::Element(_))
-                && item.style.height.is_none();
+                && item.is_element()
+                && item.style.height.is_none()
+                && item.style.height_percent.is_none()
+                && item.style.height_calc.is_none();
             let mut sized = item.style;
             sized.width = Some(Length::Px(item_widths[i]));
             let justify = item.style.justify_self.unwrap_or(container.justify_items);
@@ -3254,8 +3310,8 @@ impl<'a> Layout<'a> {
                 AlignItems::FlexEnd => cell_y + cell_h - item_h,
                 AlignItems::Center => cell_y + (cell_h - item_h) / 2,
             };
-            match &children[item.index] {
-                HtmlNode::Text(text) => {
+            match &item.source {
+                FlexSource::Text(text) => {
                     let mut scratch = Vec::new();
                     layout_inline(
                         &[InlineItem::Text(
@@ -3285,9 +3341,8 @@ impl<'a> Layout<'a> {
                     );
                     out.extend(scratch);
                 }
-                HtmlNode::Element(element) => {
-                    let mut next = ancestors.to_vec();
-                    next.push(element);
+                FlexSource::Element(element, _) => {
+                    let next = item.ancestors_with(element);
                     self.layout_block(element, &sized, &next, x_pos, y_pos, cell_w, out);
                 }
             }
@@ -3295,37 +3350,18 @@ impl<'a> Layout<'a> {
         total_height
     }
 
-    fn layout_flex_children(
+    fn layout_flex_children<'tree>(
         &mut self,
-        children: &[HtmlNode],
+        children: &'tree [HtmlNode],
         x: i32,
         y: i32,
         width: i32,
         container: &ComputedStyle,
-        ancestors: &[&Element],
+        ancestors: &[&'tree Element],
         out: &mut Vec<Node>,
     ) -> i32 {
-        let mut items: Vec<FlexItem> = Vec::new();
-        for (index, child) in children.iter().enumerate() {
-            match child {
-                HtmlNode::Text(text) => {
-                    if text.trim().is_empty() {
-                        continue;
-                    }
-                    items.push(FlexItem {
-                        index,
-                        style: ComputedStyle::for_tag("span", container),
-                    });
-                }
-                HtmlNode::Element(element) => {
-                    let style = self.style_for(element, ancestors, container);
-                    if style.display == Display::None {
-                        continue;
-                    }
-                    items.push(FlexItem { index, style });
-                }
-            }
-        }
+        let mut items: Vec<FlexItem<'tree>> = Vec::new();
+        self.collect_flow_items(children, ancestors, container, &mut items);
         if items.is_empty() {
             return 0;
         }
@@ -3456,15 +3492,15 @@ impl<'a> Layout<'a> {
     /// items are packed greedily into lines that fit the container width and
     /// each line is laid out with the single-line algorithm. `wrap-reverse`
     /// stacks the lines from the bottom up.
-    fn layout_flex_row(
+    fn layout_flex_row<'tree>(
         &mut self,
-        children: &[HtmlNode],
-        items: &[FlexItem],
+        children: &'tree [HtmlNode],
+        items: &[FlexItem<'tree>],
         x: i32,
         y: i32,
         width: i32,
         container: &ComputedStyle,
-        ancestors: &[&Element],
+        ancestors: &[&'tree Element],
         out: &mut Vec<Node>,
     ) -> i32 {
         if container.flex_wrap == FlexWrap::NoWrap {
@@ -3489,12 +3525,12 @@ impl<'a> Layout<'a> {
         let mut outer: Vec<i32> = Vec::with_capacity(items.len());
         for item in items {
             let style = &item.style;
-            let preferred = match (&children[item.index], style.flex_basis, style.width) {
-                (HtmlNode::Text(text), _, _) => collapsed_text_width(text, style.font_scale, style.font_family_css.as_str()),
-                (HtmlNode::Element(_), Some(basis), _) => resolve_length(basis, width),
-                (HtmlNode::Element(_), None, Some(explicit)) => resolve_length(explicit, width),
-                (HtmlNode::Element(element), None, None) => {
-                    self.intrinsic_content_width(element, style, ancestors, width)
+            let preferred = match (&item.source, style.flex_basis, style.width) {
+                (FlexSource::Text(text), _, _) => collapsed_text_width(text, style.font_scale, style.font_family_css.as_str()),
+                (FlexSource::Element(..), Some(basis), _) => resolve_length(basis, width),
+                (FlexSource::Element(..), None, Some(explicit)) => resolve_length(explicit, width),
+                (FlexSource::Element(element, chain), None, None) => {
+                    self.intrinsic_content_width(element, style, chain, width)
                 }
             };
             let content = self.clamp_flex_width(style, preferred, width);
@@ -3582,15 +3618,15 @@ impl<'a> Layout<'a> {
 
     /// Lay out one single-line row flex container (`items` in DOM order);
     /// returns the line's cross size.
-    fn layout_flex_line(
+    fn layout_flex_line<'tree>(
         &mut self,
-        children: &[HtmlNode],
-        items: &[&FlexItem],
+        _children: &'tree [HtmlNode],
+        items: &[&FlexItem<'tree>],
         x: i32,
         y: i32,
         width: i32,
         container: &ComputedStyle,
-        ancestors: &[&Element],
+        _ancestors: &[&'tree Element],
         out: &mut Vec<Node>,
     ) -> i32 {
         let reverse = container.flex_direction == FlexDirection::RowReverse;
@@ -3602,14 +3638,14 @@ impl<'a> Layout<'a> {
         let mut content: Vec<i32> = Vec::with_capacity(count);
         for item in items {
             let style = &item.style;
-            let preferred = match (&children[item.index], style.flex_basis, style.width) {
-                (HtmlNode::Text(text), _, _) => collapsed_text_width(text, style.font_scale, style.font_family_css.as_str()),
-                (HtmlNode::Element(_), Some(basis), _) => resolve_length(basis, width),
-                (HtmlNode::Element(_), None, Some(explicit)) => {
+            let preferred = match (&item.source, style.flex_basis, style.width) {
+                (FlexSource::Text(text), _, _) => collapsed_text_width(text, style.font_scale, style.font_family_css.as_str()),
+                (FlexSource::Element(..), Some(basis), _) => resolve_length(basis, width),
+                (FlexSource::Element(..), None, Some(explicit)) => {
                     resolve_length(explicit, width)
                 }
-                (HtmlNode::Element(element), None, None) => {
-                    self.intrinsic_content_width(element, style, ancestors, width)
+                (FlexSource::Element(element, chain), None, None) => {
+                    self.intrinsic_content_width(element, style, chain, width)
                 }
             };
             content.push(self.clamp_flex_width(style, preferred, width));
@@ -3667,8 +3703,8 @@ impl<'a> Layout<'a> {
             cursor += outer + gap + extra_gap;
             let mut sized = item.style;
             sized.width = Some(Length::Px(content[i]));
-            let height = match &children[item.index] {
-                HtmlNode::Text(text) => {
+            let height = match &item.source {
+                FlexSource::Text(text) => {
                     let mut scratch = Vec::new();
                     layout_inline(
                         &[InlineItem::Text(
@@ -3697,9 +3733,8 @@ impl<'a> Layout<'a> {
                         &mut scratch,
                     )
                 }
-                HtmlNode::Element(element) => {
-                    let mut next = ancestors.to_vec();
-                    next.push(element);
+                FlexSource::Element(element, _) => {
+                    let next = item.ancestors_with(element);
                     let mut scratch = Vec::new();
                     self.layout_block(
                         element,
@@ -3731,8 +3766,10 @@ impl<'a> Layout<'a> {
             sized.width = Some(Length::Px(content[i]));
             let align = item.style.align_self.unwrap_or(container.align_items);
             let stretched = align == AlignItems::Stretch
-                && matches!(&children[item.index], HtmlNode::Element(_))
-                && item.style.height.is_none();
+                && item.is_element()
+                && item.style.height.is_none()
+                && item.style.height_percent.is_none()
+                && item.style.height_calc.is_none();
             if stretched {
                 let target = (cross - outer_vertical(&item.style, width)).max(0);
                 sized.height = Some(target);
@@ -3743,9 +3780,9 @@ impl<'a> Layout<'a> {
                 AlignItems::FlexEnd => y + cross - height,
                 AlignItems::Center => y + (cross - height) / 2,
             };
-            match &children[item.index] {
-                HtmlNode::Text(_) => {
-                    if let HtmlNode::Text(text) = &children[item.index] {
+            match &item.source {
+                FlexSource::Text(text) => {
+                    {
                         let mut scratch = Vec::new();
                         layout_inline(
                             &[InlineItem::Text(
@@ -3776,9 +3813,8 @@ impl<'a> Layout<'a> {
                         out.extend(scratch);
                     }
                 }
-                HtmlNode::Element(element) => {
-                    let mut next = ancestors.to_vec();
-                    next.push(element);
+                FlexSource::Element(element, _) => {
+                    let next = item.ancestors_with(element);
                     self.layout_block(element, &sized, &next, positions[i], y_pos, width, out);
                 }
             }
@@ -3786,15 +3822,15 @@ impl<'a> Layout<'a> {
         cross
     }
 
-    fn layout_flex_column(
+    fn layout_flex_column<'tree>(
         &mut self,
-        children: &[HtmlNode],
-        items: &[FlexItem],
+        _children: &'tree [HtmlNode],
+        items: &[FlexItem<'tree>],
         x: i32,
         y: i32,
         width: i32,
         container: &ComputedStyle,
-        ancestors: &[&Element],
+        _ancestors: &[&'tree Element],
         out: &mut Vec<Node>,
     ) -> i32 {
         let reverse = container.flex_direction == FlexDirection::ColumnReverse;
@@ -3808,15 +3844,15 @@ impl<'a> Layout<'a> {
         for item in items {
             let style = &item.style;
             let align = style.align_self.unwrap_or(container.align_items);
-            let w = match &children[item.index] {
-                HtmlNode::Text(text) => collapsed_text_width(text, style.font_scale, style.font_family_css.as_str()),
-                HtmlNode::Element(element) => {
+            let w = match &item.source {
+                FlexSource::Text(text) => collapsed_text_width(text, style.font_scale, style.font_family_css.as_str()),
+                FlexSource::Element(element, chain) => {
                     if let Some(explicit) = style.width {
                         resolve_length(explicit, width)
                     } else if align == AlignItems::Stretch {
                         (width - outer_horizontal(style, width)).max(0)
                     } else {
-                        self.intrinsic_content_width(element, style, ancestors, width)
+                        self.intrinsic_content_width(element, style, chain, width)
                     }
                 }
             };
@@ -3829,8 +3865,8 @@ impl<'a> Layout<'a> {
         for (i, item) in items.iter().enumerate() {
             let mut item_style = item.style;
             item_style.width = Some(Length::Px(content_w[i]));
-            let height = match &children[item.index] {
-                HtmlNode::Text(text) => {
+            let height = match &item.source {
+                FlexSource::Text(text) => {
                     let mut scratch = Vec::new();
                     layout_inline(
                         &[InlineItem::Text(
@@ -3859,9 +3895,8 @@ impl<'a> Layout<'a> {
                         &mut scratch,
                     )
                 }
-                HtmlNode::Element(element) => {
-                    let mut next = ancestors.to_vec();
-                    next.push(element);
+                FlexSource::Element(element, _) => {
+                    let next = item.ancestors_with(element);
                     let mut scratch = Vec::new();
                     self.layout_block(
                         element,
@@ -3887,7 +3922,7 @@ impl<'a> Layout<'a> {
                 let total_grow: i32 = items.iter().map(|item| item.style.flex_grow.max(0)).sum();
                 if total_grow > 0 {
                     for (i, item) in items.iter().enumerate() {
-                        if !matches!(&children[item.index], HtmlNode::Element(_)) {
+                        if !item.is_element() {
                             continue;
                         }
                         let grow = item.style.flex_grow.max(0);
@@ -3908,12 +3943,12 @@ impl<'a> Layout<'a> {
                 let total_weight: i64 = items
                     .iter()
                     .enumerate()
-                    .filter(|(i, _)| matches!(&children[items[*i].index], HtmlNode::Element(_)))
+                    .filter(|(i, _)| items[*i].is_element())
                     .map(|(i, item)| item.style.flex_shrink.max(0) as i64 * heights[i] as i64)
                     .sum();
                 if total_weight > 0 {
                     for (i, item) in items.iter().enumerate() {
-                        if !matches!(&children[item.index], HtmlNode::Element(_)) {
+                        if !item.is_element() {
                             continue;
                         }
                         let shrink = item.style.flex_shrink.max(0) as i64;
@@ -3968,8 +4003,8 @@ impl<'a> Layout<'a> {
                 AlignItems::Center => x + (width - outer_w) / 2,
                 AlignItems::FlexEnd => x + width - outer_w,
             };
-            match &children[item.index] {
-                HtmlNode::Text(text) => {
+            match &item.source {
+                FlexSource::Text(text) => {
                     let mut scratch = Vec::new();
                     layout_inline(
                         &[InlineItem::Text(
@@ -3999,9 +4034,8 @@ impl<'a> Layout<'a> {
                     );
                     out.extend(scratch);
                 }
-                HtmlNode::Element(element) => {
-                    let mut next = ancestors.to_vec();
-                    next.push(element);
+                FlexSource::Element(element, _) => {
+                    let next = item.ancestors_with(element);
                     self.layout_block(element, &sized[i], &next, x_pos, positions[i], width, out);
                 }
             }
@@ -6510,6 +6544,85 @@ mod tests {
         assert_eq!(frame.pixel(29, 12), Color::rgba(0, 255, 0, 255));
         assert_eq!(frame.pixel(30, 12), Color::WHITE);
         assert_eq!(document_height(&document, &sheet, 40), 20);
+    }
+
+    #[test]
+    fn percent_and_calc_height_resolve_against_static_parent() {
+        // Job 00000495: a static parent with a definite height is the
+        // percentage basis, not only a positioned ancestor.
+        let document = parse(
+            "<div class=\"p\"><div class=\"c\"></div></div><div class=\"p\"><div class=\"d\"></div></div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".p { height: 40px; width: 20px; } \
+             .c { height: calc(100% - 10px); background: #ff0000; } \
+             .d { height: 50%; background: #00ff00; }",
+        );
+        let frame = render_frame(&document, &sheet, 30, 90);
+        assert_eq!(frame.pixel(5, 29), Color::rgba(255, 0, 0, 255), "calc(100% - 10px) of 40px");
+        assert_eq!(frame.pixel(5, 30), Color::WHITE);
+        assert_eq!(frame.pixel(5, 59), Color::rgba(0, 255, 0, 255), "50% of 40px in second parent");
+        assert_eq!(frame.pixel(5, 60), Color::WHITE);
+    }
+
+    #[test]
+    fn contents_children_are_promoted_in_flex_and_grid() {
+        // Job 00000635: a display:contents wrapper inside a flex/grid
+        // container contributes its children as items of the container,
+        // in source order, instead of becoming one item itself.
+        let document = parse(
+            "<div class=\"row\"><div class=\"a\"></div><div class=\"wrap\"><div class=\"b\"></div><div class=\"c\"></div></div></div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".row { display: flex; } \
+             .wrap { display: contents; } \
+             .a { width: 10px; height: 8px; background: #ff0000; } \
+             .b { width: 10px; height: 8px; background: #00ff00; } \
+             .c { width: 10px; height: 8px; background: #0000ff; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 20);
+        assert_eq!(frame.pixel(5, 4), Color::rgba(255, 0, 0, 255), "first item");
+        assert_eq!(frame.pixel(15, 4), Color::rgba(0, 255, 0, 255), "promoted wrapper child");
+        assert_eq!(frame.pixel(25, 4), Color::rgba(0, 0, 255, 255), "second promoted child");
+
+        let document = parse(
+            "<div class=\"g\"><div class=\"wrap\"><div class=\"b\"></div><div class=\"c\"></div></div></div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".g { display: grid; grid-template-columns: 20px 20px; } \
+             .wrap { display: contents; } \
+             .b { height: 8px; background: #00ff00; } \
+             .c { height: 8px; background: #0000ff; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 20);
+        assert_eq!(frame.pixel(10, 4), Color::rgba(0, 255, 0, 255), "grid cell one");
+        assert_eq!(frame.pixel(30, 4), Color::rgba(0, 0, 255, 255), "grid cell two");
+
+        // Text inside a contents wrapper becomes an anonymous flex item.
+        let document = parse("<div class=\"row\"><div class=\"a\"></div><div class=\"wrap\">Hi</div></div>");
+        let sheet = StyleSheet::parse(
+            ".row { display: flex; } .wrap { display: contents; } \
+             .a { width: 10px; height: 8px; background: #ff0000; }",
+        );
+        let scene = render_scene(&document, &sheet, 60, 30);
+        let texts = scene_text_nodes(&scene);
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0].1, "Hi");
+        assert_eq!(texts[0].0.x, 10, "promoted text after the 10px item");
+    }
+
+    #[test]
+    fn flex_item_percent_height_is_not_stretched() {
+        // Job 00000495 in a flex row: height:50% resolves against the
+        // container's definite height and is not treated as auto/stretch.
+        let document = parse("<div class=\"row\"><div class=\"a\"></div></div>");
+        let sheet = StyleSheet::parse(
+            ".row { display: flex; height: 40px; } \
+             .a { width: 10px; height: 50%; background: #ff0000; }",
+        );
+        let frame = render_frame(&document, &sheet, 30, 50);
+        assert_eq!(frame.pixel(5, 19), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(5, 25), Color::WHITE);
     }
 
     #[test]
