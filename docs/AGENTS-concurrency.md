@@ -314,7 +314,8 @@ stale on its lease; nothing depends on a clean release.
 (`agent_claim.pl prune`) and inactive names (`agent_teams.pl name prune --force`; the name active
 window is one hour, `agent_name_active_secs()`, and live board presence means an unexpired peasant
 lease, a non-stale team member or a claim pulse inside its lease), stops stray tests/probes on
-this box and the phone/laptop/table over `remote_machine.pl ssh`, salvages real unlanded work
+this box and every House machine in `remote_machine.pl list` (hub, goujawn, laptop, table, phone,
+...; report any unreachable peer) over `remote_machine.pl ssh`, salvages real unlanded work
 through the landing queue, and sweeps landed worktrees with `worktree_gc.pl --trunk working --apply`.
 
 ### Persistent jobs: the agent whiteboard

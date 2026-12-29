@@ -2,8 +2,9 @@
 # tests-for: .agents/skills/tidy/SKILL.md AGENTS.md
 # covers:    The tidy skill names the house-cleaning duties: expiring agents,
 #            teams, peasants, claims and names; stopping stray tests/probes
-#            locally and on phone/laptop/table; salvaging and landing real
-#            unlanded work; and sweeping worktrees with worktree_gc.
+#            on this dev box and every House machine in remote_machine.pl
+#            list (hub, goujawn, laptop, table, phone, ...); salvaging and
+#            landing real unlanded work; and sweeping worktrees with worktree_gc.
 
 use strict;
 use warnings;
@@ -18,7 +19,15 @@ my $skill = read_file("$root/.agents/skills/tidy/SKILL.md");
 my $map = read_file("$root/AGENTS.md");
 
 like($skill, qr/remote_machine\.pl ssh/,
-	'the tidy skill checks the phone, laptop and table over SSH by signatorial');
+	'the tidy skill checks House peers over SSH by signatorial');
+like($skill, qr/remote_machine\.pl list/,
+	'it derives every House machine from the roster');
+like($skill, qr/hub.*goujawn|goujawn.*hub/s,
+	'it names hub and goujawn among the House machines');
+like($skill, qr/every other House machine|every House machine/i,
+	'it applies to every House machine, not a fixed subset');
+like($skill, qr/unreachable|timed out/i,
+	'it reports and retries an unreachable peer instead of skipping it');
 like($skill, qr/close-team/,
 	'it closes abandoned teams');
 like($skill, qr/peasant reap/,

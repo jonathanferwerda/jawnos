@@ -1,6 +1,6 @@
 ---
 name: tidy
-description: Put the House back in clean standing — expire stale agents, teams, peasants, claims and names; stop stray tests and probes here and on the phone, laptop and table; land real unlanded work; and sweep landed worktrees and branches.
+description: Put the House back in clean standing — expire stale agents, teams, peasants, claims and names; stop stray tests and probes on this dev box and every other House machine in remote_machine.pl list (hub, goujawn, laptop, table, phone, ...); land real unlanded work; and sweep landed worktrees and branches.
 ---
 
 # House tidy
@@ -18,9 +18,9 @@ worktrees → verify. Work in a worktree for any source write; claim the paths f
   agent's scope) and pass its `scope` on every call; include it in subagent briefs.
 - Read the house clock (`jawnos_time`), never the model host's zone.
 
-## 2. Stop stray tests and probes
+## 2. Stop stray tests and probes on every House machine
 
-**This box** — list processes for tests/probes/orphaned generators (not every Perl worker):
+**This box (dev)** — list processes for tests/probes/orphaned generators (not every Perl worker):
 
 ```sh
 ps -eo pid,ppid,etime,cmd | grep -E 'prove|run_tests|tests_for|test-suite|jawnql_sql_corpus|_audit\.pl|_probe|probe\.pl|engine_tests|pio run|cargo test'
@@ -30,25 +30,28 @@ Kill only the stray process you identified (SIGTERM, then SIGKILL if it ignores 
 the house daemons (`President.pl`, `./jawn`, `jawnos-desktop`, audio/compositor services).
 Check the process's `cwd` and parent when unsure (`ls -l /proc/PID/cwd`, `ps -o ppid= -p PID`).
 
-**Peers** — resolve each machine by signatorial, never a hardcoded IP or `.secrets/ssh.txt`.
-The signatorials are usually `phone`, `laptop` and `table` (use `remote_machine.pl list`):
+**Every other House machine** — the machine roster is the source of truth:
+`perl scripts/remote_machine.pl list` lists every SSH-reachable House machine (currently
+including `hub`, `goujawn`, `laptop`, `table` and `phone`, plus any future
+peer). Check **all** of them, never a fixed subset; resolve each by signatorial, never a
+hardcoded IP or `.secrets/ssh.txt`:
 
 ```sh
-perl scripts/remote_machine.pl ssh phone 'hostname; id -un'
-perl scripts/remote_machine.pl ssh laptop 'hostname; id -un'
-perl scripts/remote_machine.pl ssh table 'hostname; id -un'
+# dev is this box (checked above); the roster adds every other House machine.
+for m in $(perl scripts/remote_machine.pl list | awk -F'\t' '{print $2}'); do
+  echo "===== $m"
+  timeout 45 perl scripts/remote_machine.pl ssh "$m" \
+    'hostname; id -un; ps -eo pid,ppid,user,etime,args | grep -E "prove|run_tests|tests_for|test-suite|jawnql_sql_corpus|_audit\.pl|probe|pio |cargo test|gradle|engine_tests" | grep -vE "grep|kprobe|auditd|jawnos-|President.pl|Coding.pl|\./jawn|libbin_perl|dbus" | head -20' \
+    || echo "$m unreachable or timed out (retry / report)"
+done
 ```
 
-Then list processes on each and look for the same tests/probes/generators:
-
-```sh
-perl scripts/remote_machine.pl ssh laptop 'ps -eo pid,ppid,user,etime,args | grep -E "perl|python|prove|cargo|pio |gradle|jawnql|audit|probe|sql_corpus|test" | grep -vE "grep|President.pl|Coding.pl|jawn-bt|./jawn|libbin_perl|dbus|auditd|kprobe|jawnos-"'
-```
-
-The phone's SSH user is usually `u0_a369` (the resolver falls back to it only when the
-roster/config names it; otherwise pass `--user u0_a369`). Its normal house tree
-(`./jawn`, `President.pl`, `Coding.pl`, `jawn-bt`) is expected — only stop stray tests/probes.
-Repeat the check until no test/probe is running on any of the three machines.
+A peer that cannot be reached or times out is reported and retried, not silently skipped;
+continue the tidy and name it in the report. The phone's SSH user is usually `u0_a369`
+(the resolver falls back to it only when the roster/config names it; otherwise pass
+`--user u0_a369`). Its normal house tree (`./jawn`, `President.pl`, `Coding.pl`,
+`jawn-bt`) is expected — only stop stray tests/probes. Repeat the check until no test/probe
+is running on this box or on any House machine.
 
 ## 3. Expire agents, teams, peasants, claims and names
 
@@ -185,7 +188,7 @@ local branch (`git branch -D agent/<task>`) when it is fully landed.
 
 ## 6. Verify and report
 
-- No stray tests/probes locally or on phone/laptop/table.
+- No stray tests/probes on this box or any other House machine from `remote_machine.pl list` (including hub, goujawn, laptop, table, phone; report any unreachable peer).
 - Claim board: only intentional live claims; no stale teams; peasantry clean; names pruned.
 - Worktrees: `worktree_gc.pl --trunk working` reports no `wip` except intentional work;
   no abandoned warden/old worktrees; landed branches merged on `origin/working`.

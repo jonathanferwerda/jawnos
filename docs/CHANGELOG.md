@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7886 - tidy skill: cover every House machine from remote_machine.pl list (dev, hub, goujawn, laptop, table, phone, any peer) and report unreachable peers
 - v0.1.7885 - worktree_gc: delete a landed worktree's origin backup branch by putting --no-verify after the push subcommand (t/172)
 - v0.1.7884 - tidy: add the tidy skill; expire agent names after one hour with live-presence checks and add agent_teams.pl name prune [--force]
 - v0.1.7883 - jawn-web: live host pumps dynamic script chunks (pump_page loop), DOM replaceChild/createElementNS and jawnjs Array.prototype.sort/splice native properties (job 623 salvage; tests t/2267-t/2269)
