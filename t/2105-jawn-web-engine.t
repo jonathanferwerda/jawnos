@@ -1,4 +1,4 @@
-# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-web/ engine/crates/jawn-web-a11y/ engine/crates/jawn-web-shims/ engine/crates/jawn-web-leaf/ engine/crates/jawn-web-text/src/font.rs engine/crates/jawn-web/tests/a3_font_stack.rs engine/crates/jawn-web-core/src/runtime.rs engine/crates/jawn-web-net/src/policy.rs engine/crates/jawn-web-core/src/rejections.rs engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web/src/modules.rs engine/crates/jawn-web-shims/src/timers.rs engine/crates/jawn-web/src/process.rs engine/crates/jawn-web/src/permissions.rs engine/crates/jawn-web-net/src/storage.rs engine/crates/jawn-web-net/src/net.rs engine/crates/jawn-web-net/src/websocket.rs engine/crates/jawn-web-net/src/xhr.rs engine/crates/jawn-web-net/src/cache.rs docs/compositor-backed-engine.md docs/webengine-interface.md docs/engine-a-compatibility.md engine/crates/jawn-web-text/src/lib.rs engine/crates/jawn-web-text/src/html.rs engine/crates/jawn-web-text/src/bidi.rs engine/crates/jawn-web-text/src/text.rs engine/crates/jawn-web-text/src/encoding.rs engine/crates/jawn-web-text/
+# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-web/ engine/crates/jawn-web-a11y/ engine/crates/jawn-web-shims/ engine/crates/jawn-web-host/ engine/crates/jawn-web-leaf/ engine/crates/jawn-web-text/src/font.rs engine/crates/jawn-web/tests/a3_font_stack.rs engine/crates/jawn-web-core/src/runtime.rs engine/crates/jawn-web-net/src/policy.rs engine/crates/jawn-web-core/src/rejections.rs engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web/src/modules.rs engine/crates/jawn-web-shims/src/timers.rs engine/crates/jawn-web/src/process.rs engine/crates/jawn-web-host/src/permissions.rs engine/crates/jawn-web-net/src/storage.rs engine/crates/jawn-web-net/src/net.rs engine/crates/jawn-web-net/src/websocket.rs engine/crates/jawn-web-net/src/xhr.rs engine/crates/jawn-web-net/src/cache.rs docs/compositor-backed-engine.md docs/webengine-interface.md docs/engine-a-compatibility.md engine/crates/jawn-web-text/src/lib.rs engine/crates/jawn-web-text/src/html.rs engine/crates/jawn-web-text/src/bidi.rs engine/crates/jawn-web-text/src/text.rs engine/crates/jawn-web-text/src/encoding.rs engine/crates/jawn-web-text/
 # covers:    A is JawnOS's own jawn-web engine: the first slice parses HTML and
 #            CSS, resolves a small cascade, lays out blocks and inline text and
 #            paints through the jawn-ui scene; the docs no longer reject building
@@ -19,6 +19,7 @@ my $crate = "$root/engine/crates/jawn-web";
 my $domdir = "$root/engine/crates/jawn-web-dom";
 my $a11ydir = "$root/engine/crates/jawn-web-a11y";
 my $shims = "$root/engine/crates/jawn-web-shims";
+my $host = "$root/engine/crates/jawn-web-host";
 my $netdir = "$root/engine/crates/jawn-web-net";
 my $jtext = "$root/engine/crates/jawn-web-text";
 my $core = "$root/engine/crates/jawn-web-core";
@@ -61,7 +62,7 @@ like(read_file("$core/src/runtime.rs"), qr/pub struct NullRuntime/,
 	'and a dependency-free default backend');
 like(read_file("$crate/src/lib.rs"), qr/pub fn run_scripts/,
 	'pages evaluate scripts through the seam');
-like(read_file("$crate/Cargo.toml"), qr/^jawnjs = \["dep:jawnjs"\]$/m,
+like(read_file("$crate/Cargo.toml"), qr/^jawnjs = \["dep:jawnjs", "jawn-web-host\/jawnjs"\]$/m,
 	'the jawnjs backend is an opt-in feature');
 like(read_file($manifest), qr/\[profile\.release\][^\[]*incremental = true/s,
 	'the release profile is incremental so a jawn-web edit recompiles only its own codegen');
@@ -323,7 +324,7 @@ like(read_file("$crate/src/process.rs"), qr/pub struct ProcessTable/,
 	'the content-process isolation model is present');
 like(read_file("$crate/src/process.rs"), qr/pub struct ProcessSupervisor/,
 	'with crash restart supervision');
-like(read_file("$crate/src/permissions.rs"), qr/pub struct PermissionBroker/,
+like(read_file("$host/src/permissions.rs"), qr/pub struct PermissionBroker/,
 	'the permission broker is present');
 like(read_file("$core/src/rejections.rs"), qr/pub struct RejectionLog/,
 	'the unhandled-rejection log is present');
@@ -783,8 +784,8 @@ SKIP: {
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
-	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawn-web -p jawn-web-core -p jawn-web-text -p jawn-web-net -p jawn-web-leaf -p jawn-web-dom -p jawn-web-a11y -p jawn-web-shims 2>&1`;
-	is($? >> 8, 0, 'cargo test -p jawn-web -p jawn-web-core -p jawn-web-text -p jawn-web-net -p jawn-web-leaf -p jawn-web-dom -p jawn-web-a11y -p jawn-web-shims passes') or diag($out);
+	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawn-web -p jawn-web-core -p jawn-web-text -p jawn-web-net -p jawn-web-leaf -p jawn-web-dom -p jawn-web-a11y -p jawn-web-shims -p jawn-web-host 2>&1`;
+	is($? >> 8, 0, 'cargo test -p jawn-web -p jawn-web-core -p jawn-web-text -p jawn-web-net -p jawn-web-leaf -p jawn-web-dom -p jawn-web-a11y -p jawn-web-shims -p jawn-web-host passes') or diag($out);
 	like($out, qr/test result: ok\./, 'the jawn-web, jawn-web-core, jawn-web-text, jawn-web-net and jawn-web-leaf unit tests ran');
 	like($out, qr/inline_text_wraps_within_the_block_width/,
 		'the layout wrapping test ran');
@@ -1497,9 +1498,9 @@ like(read_file("$crate/src/scripts.rs"), qr/WatchdogStop::TurnBudget/,
 	'and the script runner reports watchdog stops and turn skips');
 like(read_file("$core/src/runtime.rs"), qr/fn set_watchdog/,
 	'the runtime seam carries the watchdog budget hook');
-like(read_file("$crate/src/jawnjs_backend.rs"), qr/fn set_watchdog/,
+like(read_file("$host/src/jawnjs_backend.rs"), qr/fn set_watchdog/,
 	'and the jawnjs adapter forwards the step budget');
-like(read_file("$crate/src/jawnjs_backend.rs"), qr/set_max_time_ms/,
+like(read_file("$host/src/jawnjs_backend.rs"), qr/set_max_time_ms/,
 	'and the wall-clock budget');
 ok(-f "$crate/tests/a4_watchdog.rs", 'the watchdog integration test exists');
 like($doc, qr/A4\.1 script watchdog landed 2026-12-24/,

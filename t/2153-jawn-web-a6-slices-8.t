@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/process.rs engine/crates/jawn-web/src/content_process.rs engine/crates/jawn-web/src/permissions.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/process.rs engine/crates/jawn-web/src/content_process.rs engine/crates/jawn-web-host/src/permissions.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A6 jawn-web slices: idle process eviction at the cap,
 #            process policy validation, content-process resize repaint,
 #            permission origin canonicalization and the due restart batch.
@@ -15,11 +15,12 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $host = "$root/engine/crates/jawn-web-host";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 my $process = read_file("$crate/src/process.rs");
 my $content = read_file("$crate/src/content_process.rs");
-my $permissions = read_file("$crate/src/permissions.rs");
+my $permissions = read_file("$host/src/permissions.rs");
 
 # Slice 1: idle eviction at the process cap.
 like($process, qr/fn bind_view_with_reap\b/, 'view binding reaps idle processes at the cap');

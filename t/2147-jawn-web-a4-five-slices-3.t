@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web-core/src/runtime.rs engine/crates/jawn-web/src/jawnjs_backend.rs engine/crates/jawn-web-net/src/websocket.rs engine/crates/jawn-web-shims/src/timers.rs engine/crates/jawnjs/src/lib.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawn-web/tests/a4_slices_six.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-core/src/runtime.rs engine/crates/jawn-web-host/src/jawnjs_backend.rs engine/crates/jawn-web-net/src/websocket.rs engine/crates/jawn-web-shims/src/timers.rs engine/crates/jawnjs/src/lib.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawn-web/tests/a4_slices_six.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A4 slices: JsError name/message/stack, automatic unhandled
 #            rejection tracking, WebSocket frame/message caps, the timer/clock
 #            host boundary and jawnjs Promise constructor/chaining/combinators.
@@ -18,6 +18,7 @@ my $crate = "$root/engine/crates/jawn-web";
 my $netdir = "$root/engine/crates/jawn-web-net";
 my $core = "$root/engine/crates/jawn-web-core";
 my $shims = "$root/engine/crates/jawn-web-shims";
+my $host = "$root/engine/crates/jawn-web-host";
 my $jawnjs = "$root/engine/crates/jawnjs";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
@@ -27,7 +28,7 @@ my $integration = read_file("$crate/tests/a4_slices_six.rs");
 my $runtime = read_file("$core/src/runtime.rs");
 my $js_lib = read_file("$jawnjs/src/lib.rs");
 my $js_runtime = read_file("$jawnjs/src/runtime.rs");
-my $backend = read_file("$crate/src/jawnjs_backend.rs");
+my $backend = read_file("$host/src/jawnjs_backend.rs");
 like($runtime, qr/pub name: String/, 'JsError carries a name');
 like($runtime, qr/pub stack: Option<String>/, 'and an optional stack');
 like($runtime, qr/pub fn type_error\b/, 'typed constructors exist');

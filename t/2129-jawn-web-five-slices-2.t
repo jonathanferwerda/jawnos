@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web-core/src/lib.rs engine/crates/jawn-web-dom/src/events.rs engine/crates/jawn-web-net/src/csp.rs engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web/src/ipc.rs engine/crates/jawn-web/src/permissions.rs engine/crates/jawn-web-shims/src/timers.rs engine/crates/jawn-web-core/src/pins.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web-core/src/lib.rs engine/crates/jawn-web-dom/src/events.rs engine/crates/jawn-web-net/src/csp.rs engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web/src/ipc.rs engine/crates/jawn-web-host/src/permissions.rs engine/crates/jawn-web-shims/src/timers.rs engine/crates/jawn-web-core/src/pins.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five more jawn-web slices: the Rust<->JS event field bridge,
 #            CSP script nonces and SHA-256 hashes, content-process IPC line
 #            framing, the permission prompt queue and the house clock/Date
@@ -17,6 +17,7 @@ my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
 my $netdir = "$root/engine/crates/jawn-web-net";
 my $shims = "$root/engine/crates/jawn-web-shims";
+my $host = "$root/engine/crates/jawn-web-host";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 
@@ -67,13 +68,13 @@ like($acceptance, qr/content-process IPC line framing landed 2026-12-24/,
 	'and the acceptance plan records it');
 
 # Slice 4: permission prompt queue.
-like(read_file("$crate/src/permissions.rs"), qr/pub struct PermissionPrompt\b/,
+like(read_file("$host/src/permissions.rs"), qr/pub struct PermissionPrompt\b/,
 	'the permission prompt record is present');
-like(read_file("$crate/src/permissions.rs"), qr/pub fn request_with_prompt\b/,
+like(read_file("$host/src/permissions.rs"), qr/pub fn request_with_prompt\b/,
 	'with a request path that queues prompts');
-like(read_file("$crate/src/permissions.rs"), qr/pub fn answer_prompt\b/,
+like(read_file("$host/src/permissions.rs"), qr/pub fn answer_prompt\b/,
 	'answers that store decisions');
-like(read_file("$crate/src/permissions.rs"), qr/pub fn expire_prompts\b/,
+like(read_file("$host/src/permissions.rs"), qr/pub fn expire_prompts\b/,
 	'and timeout expiry');
 like($design, qr/permission prompt queue landed 2026-12-24/,
 	'the design note records permission prompts');

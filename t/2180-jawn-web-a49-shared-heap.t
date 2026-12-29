@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnjs/src/threads.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawnjs/src/runtime_suspend.rs engine/crates/jawnjs/src/lib.rs engine/crates/jawnjs/tests/a49_threads.rs engine/crates/jawn-web-net/src/spawn.rs engine/crates/jawn-web/src/jawnjs_backend.rs engine/crates/jawn-web-core/src/runtime.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web-core/src/lib.rs engine/crates/jawn-web-net/src/policy.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web/src/route_bridge.rs engine/crates/jawn-web-core/src/watchdog.rs engine/crates/jawn-web-core/src/containment.rs engine/crates/jawn-web/tests/a49_threads.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md t/2180-jawn-web-a49-shared-heap.t
+# tests-for: engine/crates/jawnjs/src/threads.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawnjs/src/runtime_suspend.rs engine/crates/jawnjs/src/lib.rs engine/crates/jawnjs/tests/a49_threads.rs engine/crates/jawn-web-net/src/spawn.rs engine/crates/jawn-web-host/src/jawnjs_backend.rs engine/crates/jawn-web-core/src/runtime.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web-core/src/lib.rs engine/crates/jawn-web-net/src/policy.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web-host/src/route_bridge.rs engine/crates/jawn-web-core/src/watchdog.rs engine/crates/jawn-web-core/src/containment.rs engine/crates/jawn-web/tests/a49_threads.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md t/2180-jawn-web-a49-shared-heap.t
 # covers:    A4.9.0-A4.9.4 shared-heap multithreaded jawnjs: the thread-safe
 #            shared value model, SharedRuntime/ThreadContext, jawnos.spawn and
 #            concurrent callbacks, the host/thread boundary (main-thread-only
@@ -21,12 +21,12 @@ my @files = map { "$root/$_" } (
     'engine/crates/jawnjs/src/lib.rs',
     'engine/crates/jawnjs/tests/a49_threads.rs',
     'engine/crates/jawn-web-net/src/spawn.rs',
-    'engine/crates/jawn-web/src/jawnjs_backend.rs',
+    'engine/crates/jawn-web-host/src/jawnjs_backend.rs',
     'engine/crates/jawn-web-core/src/runtime.rs',
     'engine/crates/jawn-web/src/lib.rs',
     'engine/crates/jawn-web-net/src/policy.rs',
     'engine/crates/jawn-web/src/dom_bindings.rs',
-    'engine/crates/jawn-web/src/route_bridge.rs',
+    'engine/crates/jawn-web-host/src/route_bridge.rs',
     'engine/crates/jawn-web/tests/a49_threads.rs',
 );
 for my $path (@files) {
@@ -119,7 +119,7 @@ for my $needle (
 like(read_file("$root/engine/crates/jawn-web/src/dom_bindings.rs"),
     qr/DOM host function is main-thread-only/,
     'DomSlot refuses off-thread access');
-like(read_file("$root/engine/crates/jawn-web/src/route_bridge.rs"),
+like(read_file("$root/engine/crates/jawn-web-host/src/route_bridge.rs"),
     qr/jawnos_route is main-thread-only/,
     'the route bridge is main-thread-only');
 like(read_file("$root/engine/crates/jawn-web-net/src/policy.rs"),
@@ -129,13 +129,13 @@ my $web_lib = read_file("$root/engine/crates/jawn-web/src/lib.rs");
 like($web_lib, qr/jawn_web_net::\{[^}]*\bspawn\b/, 'jawn-web exposes the spawn boundary module from jawn-web-net');
 like($web_lib, qr/set_thread_admission\(policy\.allows_threads_for\(url\)\)/,
     'run_page forwards the origin-bound first-party admission to the runtime');
-like(read_file("$root/engine/crates/jawn-web/src/backend.rs"),
+like(read_file("$root/engine/crates/jawn-web-host/src/backend.rs"),
     qr/\\"capabilities\\":\[\\"threads\\"\]/,
     'the capability record reports threads on a jawnjs build');
 like(read_file("$root/engine/crates/jawnjs/src/threads.rs"),
     qr/fn sync_thread_api[\s\S]*?rt\.set_prop\(ns, "spawn", Value::Undefined\)/,
     'untrusted pages have jawnos.spawn withdrawn');
-my $backend = read_file("$root/engine/crates/jawn-web/src/jawnjs_backend.rs");
+my $backend = read_file("$root/engine/crates/jawn-web-host/src/jawnjs_backend.rs");
 like($backend, qr/SharedRuntime as JawnJs/, 'the jawn-web backend runs on SharedRuntime');
 like($backend, qr/fn set_thread_admission/, 'the backend forwards admission');
 

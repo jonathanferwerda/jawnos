@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/process.rs engine/crates/jawn-web/src/content_process.rs engine/crates/jawn-web/src/permissions.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/src/bin/jawn_web.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/process.rs engine/crates/jawn-web/src/content_process.rs engine/crates/jawn-web-host/src/permissions.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/src/bin/jawn_web.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five more A6 jawn-web slices: content-process argument/sandbox
 #            parsing, the stdio content-process binary entry, the spawned
 #            child IPC channel, the process host coordinator and the
@@ -15,6 +15,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $host = "$root/engine/crates/jawn-web-host";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 
@@ -79,7 +80,7 @@ like($acceptance, qr/process host coordinator landed 2026-12-24/,
 	'and the acceptance plan records it');
 
 # Slice 5: permission prompt pump.
-like(read_file("$crate/src/permissions.rs"), qr/state\.requests\.push\(PermissionRequest/,
+like(read_file("$host/src/permissions.rs"), qr/state\.requests\.push\(PermissionRequest/,
 	'expired prompts record a denied request');
 like(read_file("$crate/src/lib.rs"), qr/pub fn expire_permission_prompts\b/,
 	'Page expires prompts on the house clock');

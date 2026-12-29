@@ -28,12 +28,7 @@ mod dynamic_assets;
 mod ipc;
 mod measure;
 mod modules;
-mod permissions;
 mod process;
-mod route_bridge;
-mod backend;
-#[cfg(feature = "jawnjs")]
-mod jawnjs_backend;
 mod sandbox;
 mod scripts;
 mod page_timers;
@@ -73,6 +68,13 @@ pub use jawn_web_a11y::{accessibility, atspi_bridge};
 // `jawn-web-shims`; re-export them at the crate root so every `crate::timers`
 // and `crate::webgl` path is unchanged.
 pub use jawn_web_shims::{timers, webgl};
+// The host wiring layer (permissions, route bridge, backend selection and the
+// jawnjs adapter) lives in `jawn-web-host`; re-export it at the crate root so
+// every `crate::permissions`, `crate::route_bridge` and `crate::backend` path
+// is unchanged.
+pub use jawn_web_host::{backend, permissions, route_bridge};
+#[cfg(feature = "jawnjs")]
+pub use jawn_web_host::jawnjs_backend;
 
 pub use bidi::{paragraph_direction, visual_runs, Direction, VisualRun};
 pub use cache::{CacheLookup, HttpCache};

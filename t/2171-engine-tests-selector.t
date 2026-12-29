@@ -115,7 +115,7 @@ subtest 'six or more units in one crate collapse into one whole-crate run' => su
 		'engine/crates/jawn-web/src/dom_bindings.rs',
 		'engine/crates/jawn-web/src/ipc.rs',
 		'engine/crates/jawn-web/src/modules.rs',
-		'engine/crates/jawn-web/src/permissions.rs',
+		'engine/crates/jawn-web/src/dynamic_assets.rs',
 		'engine/crates/jawn-web/src/process.rs',
 		'engine/crates/jawn-web/src/scripts.rs',
 	);

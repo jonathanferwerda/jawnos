@@ -1392,6 +1392,7 @@ dependencies = [
  "jawn-web-a11y",
  "jawn-web-core",
  "jawn-web-dom",
+ "jawn-web-host",
  "jawn-web-leaf",
  "jawn-web-net",
  "jawn-web-shims",
@@ -1428,6 +1429,16 @@ dependencies = [
  "jawn-web-core",
  "jawn-web-net",
  "jawn-web-text",
+]
+
+[[package]]
+name = "jawn-web-host"
+version = "0.1.0"
+dependencies = [
+ "jawn-web-core",
+ "jawn-web-net",
+ "jawn-web-shims",
+ "jawnjs",
 ]
 
 [[package]]

@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/process.rs engine/crates/jawn-web/src/permissions.rs engine/crates/jawn-web-net/src/update.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/process.rs engine/crates/jawn-web-host/src/permissions.rs engine/crates/jawn-web-net/src/update.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A6 jawn-web slices: host window-state tracking, launch
 #            failure crash recording, http(s)-only site keys, permission
 #            file persistence and verified update activation. Crate tests
@@ -15,10 +15,11 @@ use File::Slurp qw(read_file);
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
 my $netdir = "$root/engine/crates/jawn-web-net";
+my $host = "$root/engine/crates/jawn-web-host";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 my $process = read_file("$crate/src/process.rs");
-my $permissions = read_file("$crate/src/permissions.rs");
+my $permissions = read_file("$host/src/permissions.rs");
 my $update = read_file("$netdir/src/update.rs");
 
 # Slice 1: host window state.

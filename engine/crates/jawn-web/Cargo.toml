@@ -29,6 +29,8 @@ jawn-web-dom = { path = "../jawn-web-dom" }
 jawn-web-a11y = { path = "../jawn-web-a11y" }
 # The timer/frame queue and the WebGL shim are their own leaf crate too.
 jawn-web-shims = { path = "../jawn-web-shims" }
+# The host wiring layer (permissions, route bridge, backend selection) is its own crate.
+jawn-web-host = { path = "../jawn-web-host" }
 jawnjs = { path = "../jawnjs", optional = true }
 native-tls = { version = "0.2", optional = true }
 
@@ -41,7 +43,7 @@ default = []
 wayland = ["jawn-ui/wayland"]
 x11 = ["jawn-ui/x11"]
 # Build the own dependency-free jawnjs runtime behind the JsRuntime seam.
-jawnjs = ["dep:jawnjs"]
+jawnjs = ["dep:jawnjs", "jawn-web-host/jawnjs"]
 # Link the system OpenSSL through native-tls for HTTPS and wss:// transports.
 native-tls = ["dep:native-tls", "jawn-web-net/native-tls"]
 

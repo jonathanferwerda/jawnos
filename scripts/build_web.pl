@@ -80,7 +80,7 @@ sub newest_source_mtime {
 		  "$root/engine/crates/jawn-ui", "$root/engine/crates/jawn-web",
 		  "$root/engine/crates/jawn-web-core", "$root/engine/crates/jawn-web-text",
 		  "$root/engine/crates/jawn-web-net", "$root/engine/crates/jawn-web-leaf",
-		  "$root/engine/crates/jawn-web-dom", "$root/engine/crates/jawn-web-a11y", "$root/engine/crates/jawn-web-shims",
+		  "$root/engine/crates/jawn-web-dom", "$root/engine/crates/jawn-web-a11y", "$root/engine/crates/jawn-web-shims", "$root/engine/crates/jawn-web-host",
 		  "$root/engine/crates/jawnjs" );
 	foreach my $path (@roots) {
 		if ( -d $path ) {

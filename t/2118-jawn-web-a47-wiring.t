@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/backend.rs engine/crates/jawn-web/src/jawnjs_backend.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/Cargo.toml engine/crates/jawn-web/src/bin/jawn_web.rs engine/crates/jawn-web/tests/a47_jawnjs_wiring.rs desktop/jawnos_desktop/engine.py desktop/tests/test_jawn_web_runtime.py docs/compositor-backed-engine.md docs/engine-a-compatibility.md docs/webengine-interface.md
+# tests-for: engine/crates/jawn-web-host/src/backend.rs engine/crates/jawn-web-host/src/jawnjs_backend.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/Cargo.toml engine/crates/jawn-web/src/bin/jawn_web.rs engine/crates/jawn-web/tests/a47_jawnjs_wiring.rs desktop/jawnos_desktop/engine.py desktop/tests/test_jawn_web_runtime.py docs/compositor-backed-engine.md docs/engine-a-compatibility.md docs/webengine-interface.md
 # covers:    A4.7 backend wiring: the JsRuntime backend registry/selection and
 #            capability JSON, the jawnjs JsRuntime adapter behind its feature,
 #            the host binary --runtime/--capabilities flags, the engine.py
@@ -18,8 +18,8 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $manifest = "$root/engine/Cargo.toml";
-my $backend_rs = "$root/engine/crates/jawn-web/src/backend.rs";
-my $adapter_rs = "$root/engine/crates/jawn-web/src/jawnjs_backend.rs";
+my $backend_rs = "$root/engine/crates/jawn-web-host/src/backend.rs";
+my $adapter_rs = "$root/engine/crates/jawn-web-host/src/jawnjs_backend.rs";
 my $lib_rs = "$root/engine/crates/jawn-web/src/lib.rs";
 my $cargo_toml = "$root/engine/crates/jawn-web/Cargo.toml";
 my $bin_rs = "$root/engine/crates/jawn-web/src/bin/jawn_web.rs";
@@ -60,8 +60,8 @@ for my $needle (
 }
 
 my $lib = read_file($lib_rs);
-like($lib, qr/mod backend;/, 'lib.rs includes the backend module');
-like($lib, qr/#\[cfg\(feature = "jawnjs"\)\]\s*\nmod jawnjs_backend;/,
+like($lib, qr/jawn_web_host::\{[^}]*\bbackend\b/s, 'lib.rs re-exports the host backend module');
+like($lib, qr/#\[cfg\(feature = "jawnjs"\)\]\s*\npub use jawn_web_host::jawnjs_backend;/,
     'the jawnjs adapter is feature-gated');
 like($lib, qr/pub use backend::\{/, 'lib.rs re-exports the backend API');
 like($lib, qr/select_runtime/, 'select_runtime is exported');
@@ -69,7 +69,7 @@ like($lib, qr/#\[cfg\(feature = "jawnjs"\)\]\s*\npub use jawnjs_backend::JawnJsR
     'JawnJsRuntime is exported under its feature');
 
 my $toml = read_file($cargo_toml);
-like($toml, qr/^jawnjs = \["dep:jawnjs"\]/m, 'the jawnjs cargo feature is declared');
+like($toml, qr/^jawnjs = \["dep:jawnjs", "jawn-web-host\/jawnjs"\]/m, 'the jawnjs cargo feature is declared');
 like($toml, qr/jawnjs = \{ path = "\.\.\/jawnjs", optional = true \}/,
     'jawnjs is an optional path dependency');
 

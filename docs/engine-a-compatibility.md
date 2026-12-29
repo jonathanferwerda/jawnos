@@ -1049,8 +1049,9 @@ bindings/policy slices:
   The independent browser-feature leaves (WebAudio, media, WebRTC, clipboard,
   IndexedDB) live in `engine/crates/jawn-web-leaf`, re-exported at the
   `jawn-web` crate root after the crate split. The timer/animation-frame queue
-  and the WebGL core shim live in `engine/crates/jawn-web-shims`, and the
-  accessibility tree and AT-SPI bridge in `engine/crates/jawn-web-a11y`,
+  and the WebGL core shim live in `engine/crates/jawn-web-shims`, the permission
+  queue, route bridge and backend selection in `engine/crates/jawn-web-host`,
+  and the accessibility tree and AT-SPI bridge in `engine/crates/jawn-web-a11y`,
   likewise re-exported at the `jawn-web` crate root.
 - **A4.6 `jawnjs`:** new dependency-free `engine/crates/jawnjs` crate with the
   lexer/AST/parser/interpreter, host ABI, Promise microtasks, instruction

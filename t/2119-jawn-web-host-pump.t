@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/bin/jawn_web.rs engine/crates/jawn-web/src/backend.rs engine/crates/jawn-web/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/bin/jawn_web.rs engine/crates/jawn-web-host/src/backend.rs engine/crates/jawn-web/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    the A4.7 host script pump: the jawn-web Wayland/PPM host bin runs
 #            page scripts through the selected JsRuntime under the house
 #            PagePolicy (untrusted default, explicit first-party opt-in),
@@ -19,7 +19,7 @@ use File::Slurp qw(read_file);
 my $root = abs_path("$FindBin::Bin/..");
 my $manifest = "$root/engine/Cargo.toml";
 my $bin_rs = "$root/engine/crates/jawn-web/src/bin/jawn_web.rs";
-my $backend_rs = "$root/engine/crates/jawn-web/src/backend.rs";
+my $backend_rs = "$root/engine/crates/jawn-web-host/src/backend.rs";
 my $lib_rs = "$root/engine/crates/jawn-web/src/lib.rs";
 my $engine_doc = "$root/docs/compositor-backed-engine.md";
 my $compat_doc = "$root/docs/engine-a-compatibility.md";
@@ -80,7 +80,7 @@ if (!length $cargo) {
 SKIP: {
     skip 'no cargo toolchain on this machine', 2 unless length $cargo;
     local $ENV{PATH} = "$ENV{HOME}/.cargo/bin:$ENV{PATH}";
-    my $out = `'$cargo' test --offline --manifest-path '$manifest' --features jawnjs -p jawn-web --lib backend 2>&1`;
+    my $out = `'$cargo' test --offline --manifest-path '$manifest' --features jawnjs -p jawn-web-host --lib backend 2>&1`;
     is($? >> 8, 0, 'cargo test backend (host policy) passes') or diag($out);
     like($out, qr/host_policy_defaults_to_untrusted/, 'the host policy test ran');
 }

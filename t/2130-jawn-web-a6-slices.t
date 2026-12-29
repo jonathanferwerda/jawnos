@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/process.rs engine/crates/jawn-web/src/ipc.rs engine/crates/jawn-web/src/permissions.rs engine/crates/jawn-web/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/process.rs engine/crates/jawn-web/src/ipc.rs engine/crates/jawn-web-host/src/permissions.rs engine/crates/jawn-web/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A6 jawn-web slices: URL site keys and view routing, the
 #            content-process IPC line channel, the sandbox launch
 #            specification, restart backoff and the permission host bridge.
@@ -15,6 +15,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $host = "$root/engine/crates/jawn-web-host";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 
@@ -79,13 +80,13 @@ like($acceptance, qr/restart backoff landed 2026-12-24/,
 	'and the acceptance plan records it');
 
 # Slice 5: permission host bridge.
-like(read_file("$crate/src/permissions.rs"), qr/pub const JAWNOS_PERMISSIONS_SHIM_JS/,
+like(read_file("$host/src/permissions.rs"), qr/pub const JAWNOS_PERMISSIONS_SHIM_JS/,
 	'the permissions shim is defined');
-like(read_file("$crate/src/permissions.rs"), qr/__jawn_permission_request/,
+like(read_file("$host/src/permissions.rs"), qr/__jawn_permission_request/,
 	'with a permission request host function');
-like(read_file("$crate/src/permissions.rs"), qr/__jawn_permission_query/,
+like(read_file("$host/src/permissions.rs"), qr/__jawn_permission_query/,
 	'and a query host function');
-like(read_file("$crate/src/permissions.rs"), qr/pub fn check\b/,
+like(read_file("$host/src/permissions.rs"), qr/pub fn check\b/,
 	'with a non-recording check');
 like(read_file("$crate/src/lib.rs"), qr/pub fn install_permission_host_functions\b/,
 	'Page installs the permission bridge');

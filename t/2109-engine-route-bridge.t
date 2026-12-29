@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web-net/src/routes.rs engine/crates/jawn-web-net/src/routes_generated.rs engine/crates/jawn-web/src/route_bridge.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web/Cargo.toml scripts/engine_route_catalog.pl scripts/engine_route_bridge.pl docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-net/src/routes.rs engine/crates/jawn-web-net/src/routes_generated.rs engine/crates/jawn-web-host/src/route_bridge.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web/Cargo.toml scripts/engine_route_catalog.pl scripts/engine_route_bridge.pl docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    the typed route bridge: the generated app.do route catalogue, the
 #            Rust RouteBridge/LineRouteTransport over the JsRuntime seam host
 #            function, and the Manager-side line bridge with --resolve.
@@ -16,6 +16,7 @@ use JSON::PP ();
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
 my $netdir = "$root/engine/crates/jawn-web-net";
+my $host = "$root/engine/crates/jawn-web-host";
 my $catalog_script = "$root/scripts/engine_route_catalog.pl";
 my $bridge_script = "$root/scripts/engine_route_bridge.pl";
 my $generated = read_file("$netdir/src/routes_generated.rs");
@@ -31,15 +32,15 @@ like($generated, qr/name: "market\.add_item"/, 'and the market write route');
 like($generated, qr/kind: RouteKind::Write/, 'with read/write kinds');
 like($generated, qr/required: &\["text"\]/, 'and required parameters');
 
-like(read_file("$crate/src/route_bridge.rs"), qr/pub trait RouteTransport/,
+like(read_file("$host/src/route_bridge.rs"), qr/pub trait RouteTransport/,
 	'the Rust route bridge has a transport seam');
-like(read_file("$crate/src/route_bridge.rs"), qr/pub const ROUTE_HOST_FUNCTION: &str = "jawnos_route"/,
+like(read_file("$host/src/route_bridge.rs"), qr/pub const ROUTE_HOST_FUNCTION: &str = "jawnos_route"/,
 	'and installs the jawnos_route host function');
-like(read_file("$crate/src/route_bridge.rs"), qr/pub const ROUTE_SHIM_JS/,
+like(read_file("$host/src/route_bridge.rs"), qr/pub const ROUTE_SHIM_JS/,
 	'with a JS shim for jawnos.route');
-like(read_file("$crate/src/route_bridge.rs"), qr/globalThis\.jawnos\.route = route/,
+like(read_file("$host/src/route_bridge.rs"), qr/globalThis\.jawnos\.route = route/,
 	'that exposes jawnos.route on the global');
-like(read_file("$crate/src/route_bridge.rs"), qr/pub fn install/,
+like(read_file("$host/src/route_bridge.rs"), qr/pub fn install/,
 	'the route bridge installs on any JsRuntime backend');
 like(read_file("$crate/src/lib.rs"), qr/pub fn run_scripts_with_routes/,
 	'Page can install storage and routes before its scripts');
@@ -51,7 +52,7 @@ like(read_file("$crate/src/dom_bindings.rs"), qr/globalThis\.document = document
 	'and binds document on the global');
 ok(!-e "$crate/examples/route_page.rs",
 	'the SpiderMonkey route_page example is gone');
-like(read_file("$crate/src/route_bridge.rs"), qr/pub struct LineRouteTransport/,
+like(read_file("$host/src/route_bridge.rs"), qr/pub struct LineRouteTransport/,
 	'with a line transport for the Manager bridge');
 
 my $compile = `'$^X' -c '$bridge_script' 2>&1`;
@@ -109,8 +110,8 @@ SKIP: {
 	my $manifest = "$root/engine/Cargo.toml";
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
-	my $test = `'$cargo' test --offline --manifest-path '$manifest' -p jawn-web 2>&1`;
-	is($? >> 8, 0, 'cargo test -p jawn-web passes') or diag($test);
+	my $test = `'$cargo' test --offline --manifest-path '$manifest' -p jawn-web -p jawn-web-host 2>&1`;
+	is($? >> 8, 0, 'cargo test -p jawn-web -p jawn-web-host passes') or diag($test);
 	like($test, qr/route_bridge::tests::catalog_carries_the_clock_email_and_market_routes/,
 		'the route catalogue test ran');
 	like($test, qr/route_bridge::tests::installing_registers_the_host_function_on_the_runtime/,

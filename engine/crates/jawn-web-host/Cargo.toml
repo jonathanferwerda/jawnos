@@ -1,0 +1,23 @@
+[package]
+name = "jawn-web-host"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "The JavaScript/host wiring layer of the jawn-web engine: the permission prompt queue, the Manager route bridge, backend selection/capability reporting and the jawnjs runtime adapter."
+publish = false
+
+[lib]
+name = "jawn_web_host"
+path = "src/lib.rs"
+
+[dependencies]
+jawn-web-core = { path = "../jawn-web-core" }
+jawn-web-net = { path = "../jawn-web-net" }
+# The permission clock and timer seam live in the shims leaf.
+jawn-web-shims = { path = "../jawn-web-shims" }
+jawnjs = { path = "../jawnjs", optional = true }
+
+[features]
+default = []
+# Build the own dependency-free jawnjs runtime adapter behind the JsRuntime seam.
+jawnjs = ["dep:jawnjs"]

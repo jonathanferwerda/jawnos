@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/process.rs engine/crates/jawn-web/src/ipc.rs engine/crates/jawn-web/src/content_process.rs engine/crates/jawn-web/src/permissions.rs engine/crates/jawn-web-net/src/update.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/process.rs engine/crates/jawn-web/src/ipc.rs engine/crates/jawn-web/src/content_process.rs engine/crates/jawn-web-host/src/permissions.rs engine/crates/jawn-web-net/src/update.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A6 jawn-web slices: crash relaunch after cooldown,
 #            isolated-origin process isolation, content-process navigation
 #            and document rendering, permission decision persistence and
@@ -16,6 +16,7 @@ use File::Slurp qw(read_file);
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
 my $netdir = "$root/engine/crates/jawn-web-net";
+my $host = "$root/engine/crates/jawn-web-host";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 
@@ -46,7 +47,7 @@ like($design, qr/content-process navigation and rendering landed 2026-12-24/, 't
 like($acceptance, qr/content-process navigation and rendering landed 2026-12-24/, 'and the acceptance plan records it');
 
 # Slice 4: permission decision persistence.
-my $permissions = read_file("$crate/src/permissions.rs");
+my $permissions = read_file("$host/src/permissions.rs");
 like($permissions, qr/pub fn export_decisions\b/, 'permission decisions export as lines');
 like($permissions, qr/pub fn import_decisions\b/, 'and import atomically');
 like($permissions, qr/InvalidStoredDecision/, 'with a typed refusal for bad lines');
