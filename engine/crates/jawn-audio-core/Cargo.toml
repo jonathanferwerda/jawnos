@@ -14,11 +14,14 @@ path = "src/lib.rs"
 default = []
 # Reported by backends::availability; the root jawn-audio package forwards its
 # own device-backend features so the report matches what was compiled in.
-alsa = []
+alsa = ["dep:alsa"]
 jack = []
 oboe = []
 
 [dependencies]
+# The backends report probes the ALSA default PCM with the `alsa` feature on;
+# the root package forwards its `alsa` feature here so the crate is linked.
+alsa = { version = "0.9", optional = true }
 # Pure-Rust peer authentication; no device or C library dependency.
 hmac = "0.12"
 sha2 = "0.10"

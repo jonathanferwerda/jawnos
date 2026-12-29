@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7767 - engine: link the alsa crate in jawn-audio-core when the alsa feature is on
 - v0.1.7766 - agent names: require at least 3 characters
 - v0.1.7765 - engine: stage .update version sidecars for jawn-video and jawn-audio
 - v0.1.7764 - agent names: human-readable names for MCP and Coding agents (WIP)

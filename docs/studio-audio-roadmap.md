@@ -153,7 +153,9 @@ repository `VERSION` into `ENGINE_VERSION` (`build.rs`), and
 `jawn-audio --version` prints `jawn-audio <version>`. The staged binary also gets
 a `perl/audio/jawn-audio.update` sidecar in the same shape as the web host's
 manifest (`version=`, `channel=` from `JAWN_AUDIO_CHANNEL`, default `working`,
-`sha256=`, `artifact=jawn-audio`, `size=`).
+`sha256=`, `artifact=jawn-audio`, `size=`). The root package's `alsa` feature
+forwards to `jawn-audio-core/alsa`, and the core crate's own `alsa` feature
+links the optional `alsa` crate its default-PCM probe uses.
 
 ---
 

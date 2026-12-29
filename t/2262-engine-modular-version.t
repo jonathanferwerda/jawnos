@@ -64,6 +64,10 @@ like($audio, qr/jawn-audio-dsp\s*=\s*\{\s*path\s*=\s*"crates\/jawn-audio-dsp"/,
 like($audio_lib, qr/pub use jawn_audio_core::\{/, 'jawn-audio re-exports the core crate modules');
 like($audio_lib, qr/pub use jawn_audio_dsp::\{/, 'jawn-audio re-exports the DSP crate modules');
 like($audio_core, qr/^name\s*=\s*"jawn-audio-core"/m, 'the audio core crate is named');
+like($audio_core, qr/^alsa\s*=\s*\["dep:alsa"\]$/m,
+    'the audio core alsa feature links the alsa crate its backend probe uses');
+like($audio_core, qr/^alsa\s*=\s*\{ version = "0\.9", optional = true \}$/m,
+    'and the alsa dependency is optional');
 like($audio_dsp, qr/^name\s*=\s*"jawn-audio-dsp"/m, 'the audio DSP crate is named');
 ok(-f "$root/engine/crates/jawn-audio-core/src/proto.rs", 'proto moved to the audio core crate');
 ok(-f "$root/engine/crates/jawn-audio-core/src/wav.rs", 'wav moved to the audio core crate');

@@ -7238,7 +7238,9 @@ A same-day audit of the 2026-12-28 jawn-web landings (computed-style caching v0.
   `jawn-video --version` / `jawn-audio --version` print it. `scripts/build_engine.pl`
   and `scripts/build_video.pl` watch the new crates for `--if-stale`;
   `scripts/engine_tests.pl` narrows changes to the new crates; `t/187-desktop-engines.t`
-  and the other tests that read the moved files follow.
+  and the other tests that read the moved files follow. `engine/Cargo.lock`
+  records the new workspace path crates and the optional `alsa` dependency that
+  `jawn-audio-core`'s `alsa` feature links for its default-PCM probe.
 
 
 

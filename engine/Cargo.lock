@@ -1330,6 +1330,7 @@ dependencies = [
 name = "jawn-audio-core"
 version = "0.1.0"
 dependencies = [
+ "alsa",
  "hmac",
  "sha2",
 ]
