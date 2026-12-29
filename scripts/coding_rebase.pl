@@ -29,6 +29,11 @@ use utf8;
 use Getopt::Long qw(GetOptions);
 use JSON::PP ();
 
+# Git output (branch names, commit subjects, paths) is arbitrary Unicode:
+# encode character strings on the way out instead of warning "Wide character in print".
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
+
 my %opt = (
 	'onto'     => 'origin/working',
 	'fetch'    => 1,

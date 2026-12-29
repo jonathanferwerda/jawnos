@@ -66,6 +66,12 @@ use Encode qw(encode_utf8);
 use File::Path qw(make_path);
 use JSON::PP ();
 
+# Paths and plan text are arbitrary Unicode: encode character strings on the
+# way out instead of warning "Wide character in print". The transcript file
+# itself stays '>:raw' and is fed encode_utf8 bytes.
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
+
 my $usage = <<'USAGE';
 usage: perl scripts/coding_transcript_migrate.pl [--db=PATH] [--transcript-dir=DIR] [--apply] [--vacuum] [--run=ID]
 

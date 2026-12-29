@@ -46,6 +46,12 @@ use Mojo::SQLite;
 use Time::HiRes qw(time);
 use Time::Local qw(timegm);
 
+# CLI text is arbitrary Unicode (planner answers, decoded JSON questions, em
+# dashes); the encoding layer encodes character strings on the way out instead
+# of warning Wide character in print.
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
+
 my $ROOT = File::Spec->rel2abs("$Bin/..");
 
 # ---- command line -----------------------------------------------------------

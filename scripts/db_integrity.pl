@@ -29,6 +29,12 @@ use File::Path qw(make_path);
 use File::Basename qw(dirname);
 require DBI;
 
+# CLI text is arbitrary Unicode (database paths and quick_check lines); the
+# encoding layer encodes character strings on the way out instead of warning
+# Wide character in print.
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
+
 chdir "$FindBin::Bin/.." or die "db_integrity: cannot enter the tree: $!\n";
 
 my %opt = (json => 0);
@@ -73,7 +79,9 @@ sub write_report {
 	my $dir = dirname($report);
 	eval { make_path($dir) } unless -d $dir;
 	my $tmp = "$report.$$.tmp";
-	return 0 unless open(my $fh, '>', $tmp);
+	# The report is a character string (JSON::PP->new->canonical without ->utf8),
+	# so the file itself carries the UTF-8 layer.
+	return 0 unless open(my $fh, '>:encoding(UTF-8)', $tmp);
 	print {$fh} JSON::PP->new->canonical->encode($data);
 	close $fh;
 	rename $tmp, $report or do { unlink $tmp; return 0 };

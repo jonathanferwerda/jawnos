@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7856 - CLI scripts batch 2: UTF-8 output layers for coding/audit text scripts
 - v0.1.7855 - jawnql slice 5 (part 2, job 705): persisted delta-varint FTS posting segments with cross-checked load, plus implementation notes
 - v0.1.7854 - jawnql slice 1: storage crash-injection harness (WAL, checkpoint, superblock slots)
 - v0.1.7853 - CLI scripts batch 1: UTF-8 output layers for agent/MCP text scripts

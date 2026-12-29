@@ -24,6 +24,11 @@ use Getopt::Long qw(GetOptions);
 use JSON::PP ();
 use Cwd qw(abs_path);
 
+# Branch names and commit subjects are arbitrary Unicode: encode character
+# strings on the way out instead of warning "Wide character in print".
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
+
 my %opt;
 GetOptions(
 	\%opt,

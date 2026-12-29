@@ -19,6 +19,11 @@ use lib "$FindBin::Bin/../lib";
 use DBI;
 use JSON::PP ();
 
+# Run errors and summaries are arbitrary Unicode: encode character strings on
+# the way out instead of warning "Wide character in print".
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
+
 my $days = 7;
 my $json_out = 0;
 while (@ARGV) {
