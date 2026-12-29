@@ -5,6 +5,9 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7704 - Travel: place-derived home plate duty (auto start/stop on enter/leave)
+- Travel: named place to ground via OpenStreetMap boundary
+- Travel: AI panel asks about the ground on screen
 - v0.1.7703 - land_status: exit when the poll parent is gone, and list one branch's --all from the index
 
 ## 2026-12-28

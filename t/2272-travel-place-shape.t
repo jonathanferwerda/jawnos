@@ -139,11 +139,16 @@ like($controller, qr/^\s*sub\s+\Q$row[1]\E\b/m, 'the place action exists in the 
 my ($pbody) = $controller =~ /^sub\s+\Q$row[1]\E\b(.*?)(?=^sub\s|\z)/ms;
 $pbody //= '';
 like($pbody, qr/travel_place_clean_name/, 'the action cleans the name with the domain helper');
-like($pbody, qr/travel_place_query/, 'the action builds the query with the domain helper');
-like($pbody, qr/travel_place_parse/, 'the action parses the Overpass answer with the domain helper');
-like($pbody, qr/overpass-api\.de\/api\/interpreter/, 'the query goes to the Overpass interpreter');
-like($pbody, qr/context\s*=>\s*'travel_place_shape'/, 'the answer is cached under its own context');
-like($pbody, qr/warranty\s*=>\s*'-7d'/, 'the answer is kept for a week');
+like($pbody, qr/travel_place_shape_lookup/, 'the action runs the shared lookup helper');
+# The lookup itself is shared with the plate route (slice 4), so the
+# query/parse/cache contract is read from that helper's body.
+my ($lbody) = $controller =~ /^sub\s+travel_place_shape_lookup\b(.*?)(?=^sub\s|\z)/ms;
+$lbody //= '';
+like($lbody, qr/travel_place_query/, 'the lookup builds the query with the domain helper');
+like($lbody, qr/travel_place_parse/, 'the lookup parses the Overpass answer with the domain helper');
+like($lbody, qr/overpass-api\.de\/api\/interpreter/, 'the query goes to the Overpass interpreter');
+like($lbody, qr/context\s*=>\s*'travel_place_shape'/, 'the answer is cached under its own context');
+like($lbody, qr/warranty\s*=>\s*'-7d'/, 'the answer is kept for a week');
 like($pbody, qr/none\s*=>/, 'an empty answer says no boundary was found');
 
 # --------------------------------------------------------------- the help topic

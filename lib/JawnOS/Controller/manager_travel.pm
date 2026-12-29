@@ -1084,35 +1084,147 @@ sub action_99003 {
 	if (!defined $radius) {
 		return $c->render(json => { error => 'the radius is not valid' });
 	}
-	my $key = &subs::travel_place_cache_key($name, $centre, $radius);
-	my $week = 7 * 24 * 60 * 60 * 1000;
-	my $cached = eval { &subs::cache_get({ app => 'travel', context => 'travel_place_shape', subcontext => $key }) };
-	if (ref $cached eq 'HASH' && ref $cached->{'places'} eq 'ARRAY'
-		&& (($cached->{'at'} || 0) + 0) > &subs::rightNow() - $week) {
-		$c->render(json => { ok => 1, name => $name, places => $cached->{'places'}, cached => 1 });
-		return;
+	my ($places, $err, $cached) = &travel_place_shape_lookup($name, $centre, $radius);
+	if (defined $err) {
+		return $c->render(json => { error => $err });
 	}
-	my $query = &subs::travel_place_query($name, $centre, $radius);
-	unless (length $query) {
-		$c->render(json => { error => 'that name cannot be searched' });
-		return;
-	}
-	my $ua = Mojo::UserAgent->new(connect_timeout => 4, inactivity_timeout => 30, request_timeout => 35);
-	my $res = eval { $ua->post('https://overpass-api.de/api/interpreter' => form => { data => $query })->result };
-	unless ($res && $res->is_success) {
-		$c->render(json => { error => 'the place lookup did not answer' });
-		return;
-	}
-	my $body = eval { $res->json } || {};
-	my $places = &subs::travel_place_parse($body);
-	eval { &subs::cache_set({ app => 'travel', context => 'travel_place_shape', subcontext => $key, warranty => '-7d' }, { at => &subs::rightNow(), places => $places }) };
 	my $exact = &subs::travel_place_exact($places, $name);
 	$c->render(json => {
 		ok => 1,
 		name => $name,
 		places => $places,
 		exact => (ref $exact eq 'ARRAY' ? scalar @{$exact} : 0),
+		cached => ($cached ? 1 : 0),
 		none => (@{$places} ? 0 : 'no boundary was found for that place on OpenStreetMap'),
+	});
+}
+
+# The lookup itself, shared by the find route and the plate route: a seven-day
+# cache under travel_place_shape, else one Overpass query. Returns
+# ($places, undef, $from_cache) or (undef, $error, 0).
+sub travel_place_shape_lookup {
+	my ($name, $centre, $radius) = @_;
+	my $key = &subs::travel_place_cache_key($name, $centre, $radius);
+	my $week = 7 * 24 * 60 * 60 * 1000;
+	my $cached = eval { &subs::cache_get({ app => 'travel', context => 'travel_place_shape', subcontext => $key }) };
+	if (ref $cached eq 'HASH' && ref $cached->{'places'} eq 'ARRAY'
+		&& (($cached->{'at'} || 0) + 0) > &subs::rightNow() - $week) {
+		return ($cached->{'places'}, undef, 1);
+	}
+	my $query = &subs::travel_place_query($name, $centre, $radius);
+	return (undef, 'that name cannot be searched', 0) unless length $query;
+	my $ua = Mojo::UserAgent->new(connect_timeout => 4, inactivity_timeout => 30, request_timeout => 35);
+	my $res = eval { $ua->post('https://overpass-api.de/api/interpreter' => form => { data => $query })->result };
+	return (undef, 'the place lookup did not answer', 0) unless ($res && $res->is_success);
+	my $body = eval { $res->json } || {};
+	my $places = &subs::travel_place_parse($body);
+	eval { &subs::cache_set({ app => 'travel', context => 'travel_place_shape', subcontext => $key, warranty => '-7d' }, { at => &subs::rightNow(), places => $places }) };
+	return ($places, undef, 0);
+}
+
+# A named place becomes a home-plate duty: the place's OpenStreetMap boundary
+# is written into the app's home_plate_duties with the chosen placement
+# (within = arriving, without = leaving) and action (start, record, stop), in
+# the same shape the map's own flag writes. Existing navigation_automation on
+# every GPS fix then starts and stops the app on enter/leave; nothing here is
+# a second geofence. The name is looked up with the slice 3 helper unless
+# explicit `areas` are handed in; the peers are relayed the settings row the
+# way the configure plate save relays it.
+# POST /manager/travel/plate_from_place
+sub action_99004 {
+	my $c = shift;
+	my $app = lc($c->param('app') // '');
+	$app =~ s/^\s+|\s+$//g;
+	return $c->render(json => { error => 'an app is needed' }) unless length $app && $app =~ /^[a-z0-9_\-]+$/;
+	my $name = &subs::travel_place_clean_name($c->param('name'));
+	my $raw_areas = $c->param('areas');
+	my $areas;
+	if (defined $raw_areas && length $raw_areas) {
+		$areas = eval { decode_json $raw_areas };
+		unless (ref $areas eq 'ARRAY' && @{$areas}) {
+			return $c->render(json => { error => 'that ground is not valid' });
+		}
+	}
+	return $c->render(json => { error => 'that app is hidden' }) if &subs::app_hidden_now($app);
+	my ($placement, $action) = &subs::travel_duty_behaviour($c->param('placement'), $c->param('action'));
+	my $source = $c->param('source') // '';
+	if (!defined $areas) {
+		return $c->render(json => { error => 'type a place name to find' }) unless length $name;
+		my $centre = &subs::travel_place_centre($c->param('lat'), $c->param('lon'));
+		if (!defined $centre && (defined $c->param('lat') || defined $c->param('lon'))) {
+			return $c->render(json => { error => 'that place is not valid' });
+		}
+		my $radius = &subs::travel_place_radius($c->param('radius'));
+		return $c->render(json => { error => 'the radius is not valid' }) unless defined $radius;
+		my ($places, $err) = &travel_place_shape_lookup($name, $centre, $radius);
+		if (defined $err) {
+			return $c->render(json => { error => $err });
+		}
+		unless (ref $places eq 'ARRAY' && @{$places}) {
+			return $c->render(json => { error => 'no boundary was found for that place on OpenStreetMap' });
+		}
+		my $exact = &subs::travel_place_exact($places, $name);
+		my ($pick);
+		if ($c->param('id')) {
+			(my $want = $c->param('id')) =~ s/^\s+|\s+$//g;
+			($pick) = grep { ("$_->{'id'}" // '') eq $want } @{$places};
+		}
+		$pick ||= $exact->[0] if ref $exact eq 'ARRAY' && @{$exact} == 1;
+		$pick ||= $places->[0] if scalar @{$places} == 1;
+		unless ($pick) {
+			# several places share the name: answer them so the person picks one
+			$c->render(json => {
+				ok => 0,
+				ambiguous => [ map { { id => $_->{'id'}, name => $_->{'name'}, kind => $_->{'kind'}, area_m2 => $_->{'area_m2'} } } @{$places}[ 0 .. (@{$places} > 10 ? 9 : $#{$places}) ] ],
+				places => $places,
+			});
+			return;
+		}
+		$areas = $pick->{'areas'};
+		$name = $pick->{'name'} if defined $pick->{'name'} && length $pick->{'name'};
+		$source = 'osm:' . $pick->{'id'} unless length $source;
+		$source = 'osm:' . $pick->{'id'} if defined $pick->{'id'} && $c->param('id');
+	}
+	my $plate = &subs::travel_duty_build({
+		app => $app,
+		name => $name,
+		areas => $areas,
+		placement => $placement,
+		action => $action,
+		device => $c->param('device'),
+		source => (length $source ? $source : 'osm'),
+	});
+	unless (defined $plate && &subs::travel_duty_ok($plate)) {
+		return $c->render(json => { error => 'that place has no usable ground to make a plate from' });
+	}
+	my $duties = eval { return decode_json &subs::setting_grabber({ app => $app, setting => 'home_plate_duties' }) } || [];
+	my $merged = &subs::travel_duty_merge($duties, $plate);
+	&subs::setting_setter({ app => $app, setting => 'home_plate_duties', value => encode_json $merged });
+	# the app needs a base plate for the older readers; the first ground set here is it
+	my $base = eval { return decode_json &subs::setting_grabber({ app => $app, setting => 'home_plate' }) } || {};
+	my $created = 0;
+	if (!$base->{'latitude'}) {
+		$created = 1;
+		$base = {
+			app => $app, type => 'home_plate', uuid => &subs::random_string_creator(22),
+			timestamp => &subs::rightNow(), server_time => &subs::rightNow(),
+			latitude => $plate->{'latitude'}, longitude => $plate->{'longitude'},
+			name => $plate->{'name'}, source => $plate->{'source'},
+		};
+		&subs::setting_setter({ app => $app, setting => 'home_plate', value => encode_json $base });
+	}
+	# tell the other machines the duty changed, as the configure plate save does
+	&subs::subprocessor(sub {
+		Mojo::IOLoop->reset;
+		eval { &subs::remote_relay_request($c, { dissemination => 'yes' }); };
+	}, { name => 'home place plate relay' });
+	$c->render(json => {
+		ok => 1,
+		saved => 1,
+		app => $app,
+		name => $plate->{'name'},
+		plate => $plate,
+		created => $created,
 	});
 }
 

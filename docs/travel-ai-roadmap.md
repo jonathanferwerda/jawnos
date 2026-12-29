@@ -196,21 +196,27 @@ boundary when Overpass has none (it says so).
 
 ### Slice 4 — Place-derived home plate duty (auto start/stop on enter/leave)
 
-- **Route:** `POST /manager/travel/plate_from_place` takes `app`, `name` (or an explicit `areas`
-  from slice 3), `placement` (`within` = arriving, `without` = leaving), `action` (`start`,
-  `record`, `stop`), optional `device`. It looks the name up with the slice 3 helper when no `areas`
-  are given, writes the duty into the app's `home_plate_duties` through `plate_normalize` (keeping
-  `source => 'osm:nwr/<id>'` and `name`), relays to peers the way `action_25725` does, and answers
-  `{ saved: 1, plate, created }`. Refuses an empty ground, a bad placement/action, or an app that is
-  hidden.
+- **Domain:** new `lib/JawnOS/Domain/TravelDuty.pm`: `travel_duty_behaviour` (placement
+  `within|without`, action `start|record|stop`, safe defaults), `travel_duty_area` (valid polygon
+  points, ring closed, capped at 200 points), `travel_duty_build` (validates app/name, normalises
+  through `plate_normalize`, keeps `source => 'osm:<id>'` and `name`), `travel_duty_merge`
+  (replace by uuid or append) and `travel_duty_ok` (ground present, reach > 0, areas non-empty,
+  placement/action in the reader's vocabulary). Registered in `lib/JawnOS/Domain/Loader.pm`.
+- **Route:** `POST /manager/travel/plate_from_place` (`action_99004`) takes `app`, `name` (or an
+  explicit `areas` from slice 3), `placement`, `action`, optional `device`, `id`, `lat`, `lon`,
+  `radius`. It looks the name up with `travel_place_shape_lookup` (the slice 3 helper, shared with
+  the find route) when no `areas` are given; when several places share the name it answers them
+  with `area_m2` so the person picks (a single exact match is the default). A hidden app, a bad
+  ground, a bad placement/action writes nothing. On success it writes `home_plate_duties` through
+  `setting_setter`, sets the app's base `home_plate` when there is none (`created`), relays to
+  peers with `remote_relay_request`, and answers `{ ok, saved, app, name, plate, created }`.
 - **Reuse, not a second geofence:** `navigation_automation` already reads `plate_ground_for` →
-  `plate_fix_relation` → `appointment_writer` for every fix. This slice proves that path end to end
-  for a polygon plate with a test fixture (fix inside → start, fix outside → stop, `uncertain`
-  accuracy fixes do not flip).
-- **Tests:** `t/2273-travel-place-duty.t` — the route writes a duty with polygon areas and the
-  chosen placement/action; `plate_fix_relation` says inside/outside/uncertain for the polygon; the
-  duty shape matches what `action_25725` and `navigation_automation` read; a bad request writes
-  nothing.
+  `plate_fix_relation` → `appointment_writer` for every fix. This slice proves that path end to
+  end for a polygon plate: a fix in the middle is `inside`, a far fix `outside`, and a loose fix
+  on the edge stays `uncertain` instead of flipping.
+- **Tests:** `t/2273-travel-place-duty.t` — behaviour defaults, area validation/closing/cap, build
+  and refusal cases, merge by uuid, `navigation_automation`'s readers against the polygon, the
+  route row/controller contract, travel topic.
 
 Exit: a named place becomes a home-plate duty with one call, and a GPS fix inside the polygon
 starts the app while a fix well outside stops it — the existing navigation automation doing the work.
