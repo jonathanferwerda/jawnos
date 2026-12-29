@@ -13,6 +13,7 @@ if (typeof studioEl !== 'function') { var studioEl = function (id) { return docu
 
 var studioAiInstalling = false;
 var studioAiUndoToken = '';
+var studioAiGenConfirmedFor = '';
 
 function studioAiText(text) {
 	return (typeof jawnosT === 'function') ? jawnosT(text) : text;
@@ -165,6 +166,93 @@ function studioAiSend() {
 	});
 }
 
+// Media generation (job 00000578): the prompt is the ask box text. A paid
+// model answers needs_confirm first and the card asks before anything is
+// spent; then the job is polled and the finished file adopted onto a track
+// through the same take shape the Media import returns.
+function studioAiGenerateAdopt(job, row) {
+	$.ajax({
+		url: '/manager/studio/ai/generate/adopt', type: 'POST', dataType: 'json',
+		data: { job: job },
+		success: function(r) {
+			r = r || {};
+			if (r.ok && r.src && typeof studioMediaAddTake === 'function') {
+				studioMediaAddTake(r, undefined);
+				row.text(studioAiText('Generated track added to the song.'));
+			}
+			else if (r.ok && r.src) {
+				row.text(studioAiText('Generated: ') + r.src);
+			}
+			else { row.attr('data-kind', 'error').text(String(r.error || studioAiText('The generated file could not be added.'))); }
+		},
+		error: function() { row.attr('data-kind', 'error').text(studioAiText('The generated file could not be added.')); }
+	});
+}
+
+function studioAiGeneratePoll(job, row, tries) {
+	$.ajax({
+		url: '/manager/studio/ai/generate/status', type: 'GET', dataType: 'json',
+		data: { job: job },
+		success: function(r) {
+			r = r || {};
+			if (r.state === 'done') { studioAiGenerateAdopt(job, row); }
+			else if (r.state === 'failed') {
+				row.attr('data-kind', 'error').text(String(r.error || studioAiText('Generation failed.')));
+			}
+			else if (tries > 120) {
+				row.attr('data-kind', 'error').text(studioAiText('Generation is taking unusually long; check back in a moment.'));
+			}
+			else {
+				row.text(studioAiText('Generating…') + ' (' + (r.state || 'queued') + ')');
+				setTimeout(function() { studioAiGeneratePoll(job, row, tries + 1); }, 4000);
+			}
+		},
+		error: function() {
+			if (tries <= 120) { setTimeout(function() { studioAiGeneratePoll(job, row, tries + 1); }, 4000); }
+		}
+	});
+}
+
+function studioAiGenerateStart(payload, row) {
+	$.ajax({
+		url: '/manager/studio/ai/generate', type: 'POST', dataType: 'json',
+		contentType: 'application/json', data: JSON.stringify(payload),
+		success: function(r) {
+			r = r || {};
+			if (r.needs_confirm) {
+				row.text(studioAiText('This generation model is paid') + ' (' + (r.model || '') + '). ' + studioAiText('Press Generate again to spend on it.'));
+				row.attr('data-kind', 'tool');
+				studioAiGenConfirmedFor = payload.kind + ':' + payload.prompt;
+			}
+			else if (r.ok && r.job) {
+				row.text(studioAiText('Generating…') + ' (' + (r.model || '') + ')');
+				studioAiGeneratePoll(r.job, row, 0);
+			}
+			else { row.attr('data-kind', 'error').text(String(r.error || studioAiText('Generation could not start.'))); }
+		},
+		error: function(xhr) {
+			var msg = studioAiText('Generation could not start.');
+			try { var r = JSON.parse(xhr && xhr.responseText || '{}'); if (r && r.error) { msg = String(r.error); } } catch (e) {}
+			row.attr('data-kind', 'error').text(msg);
+		}
+	});
+}
+
+function studioAiGenerate() {
+	var input = $('#stai-ask');
+	var prompt = String(input.val() || '').replace(/^\s+|\s+$/g, '');
+	if (!prompt) {
+		studioAiRow('error', studioAiText('Type what to generate in the ask box first, then press Generate into a track.'));
+		input.focus();
+		return;
+	}
+	var kind = $('#stai-gen-kind').val() || 'audio';
+	var row = studioAiRow('answer', studioAiText('Generating…'));
+	var payload = { kind: kind, prompt: prompt, model: $('#stai-model').val() || '', confirm: 0 };
+	if (studioAiGenConfirmedFor === kind + ':' + prompt) { payload.confirm = 1; studioAiGenConfirmedFor = ''; }
+	studioAiGenerateStart(payload, row);
+}
+
 if (typeof $ !== 'undefined' && $) {
 	studioAiInstall();
 	$(studioAiInstall);
@@ -180,6 +268,7 @@ if (typeof $ !== 'undefined' && $) {
 		try { localStorage.setItem('studio_ai_autoapply', $(this).prop('checked') ? '1' : '0'); } catch (e) {}
 	});
 	$(document).on('click', '#stai-send', function() { studioAiSend(); });
+	$(document).on('click', '#stai-generate', function() { studioAiGenerate(); });
 	$(document).on('keydown', '#stai-ask', function(e) {
 		if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); studioAiSend(); }
 		else if (e.key === 'Escape') { studioAiClose(); }

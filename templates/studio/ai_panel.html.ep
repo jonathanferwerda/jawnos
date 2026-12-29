@@ -46,6 +46,14 @@
 % }
 			</select>
 		</label>
+		<label>
+			<%= &subs::ui('Generate') %>
+			<select id="stai-gen-kind">
+				<option value="audio"><%= &subs::ui('Audio track') %></option>
+				<option value="video"><%= &subs::ui('Video track') %></option>
+			</select>
+		</label>
+		<button id="stai-generate" class="hover" type="button"><%= &subs::ui('Generate into a track') %></button>
 	</div>
 	<div id="stai-log" aria-live="polite"></div>
 	<div style="display:flex;gap:6px;">

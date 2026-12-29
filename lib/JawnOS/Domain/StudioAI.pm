@@ -94,6 +94,16 @@ sub studio_ai_schema {
 				desc    => 'Audition the studio kit: open the output for pads, hit a voice, or close.',
 				actions => [qw(open hit close)],
 			},
+			'media.generate' => {
+				desc   => 'Generate a real audio or video track from a text prompt (job 00000578). Not applied in a command batch: POST /manager/studio/ai/generate starts the job (paid models need confirm=1), poll its status, then adopt imports the result onto a track.',
+				params => {
+					kind     => { type => 'enum', values => [qw(audio video)], required => 1 },
+					prompt   => { type => 'str', required => 1, nonempty => 1, desc => 'what to generate, e.g. a video of a person singing these lyrics down a street' },
+					model    => { type => 'str', desc => 'a catalogue model for the kind cap; absent uses the Plat generation setting' },
+					duration => { type => 'int', min => 1, max => 120, desc => 'requested seconds where the provider allows it' },
+					voice    => { type => 'str', desc => 'speech voice for a TTS audio model' },
+				},
+			},
 		},
 	};
 }
@@ -281,7 +291,47 @@ sub studio_ai_clean_drums {
 	return (undef, \%c);
 }
 
-# Validate + clean one command. Returns ($error, $clean). $error is undef on success.
+# Clean a media generation request (job 00000578). The catalogue/paid checks
+# live in the controller because they read house settings; this is the pure
+# shape gate shared by the batch validator and the /ai/generate route.
+sub studio_ai_clean_media {
+	my ($p) = @_;
+	return ('media.generate needs params', undef) unless ref $p eq 'HASH';
+	my $kind = lc($p->{kind} // '');
+	return ('media.generate kind must be audio or video', undef)
+		unless $kind eq 'audio' || $kind eq 'video';
+	my $prompt = $p->{prompt};
+	$prompt = '' unless defined $prompt && !ref $prompt;
+	$prompt =~ s/^\s+|\s+$//g;
+	return ('media.generate needs a prompt describing what to generate', undef) unless length $prompt;
+	return ('media.generate prompt is too long (2000 characters)', undef) if length $prompt > 2000;
+	my %c = (op => 'media.generate', kind => $kind, prompt => $prompt);
+	for my $key (qw(model voice)) {
+		next unless exists $p->{$key} && defined $p->{$key} && !ref $p->{$key} && length $p->{$key};
+		return ("media.generate $key is too long", undef) if length $p->{$key} > 200;
+		$c{$key} = $p->{$key};
+	}
+	if (exists $p->{duration} && defined $p->{duration} && length $p->{duration}) {
+		my $d = studio_ai_int($p->{duration});
+		return ('media.generate duration must be a whole number from 1 to 120', undef)
+			unless defined $d && $d >= 1 && $d <= 120;
+		$c{duration} = $d;
+	}
+	return (undef, \%c);
+}
+
+# The model gate for a generation request: a requested model must be in the
+# catalogue values for the kind cap; no request means the Plat setting (the
+# controller resolves and reports which). $values is the controller-built
+# list of catalogue model ids for 'audio-gen' or 'video-gen'.
+sub studio_ai_media_model_error {
+	my ($kind, $model, $values) = @_;
+	return undef unless defined $model && !ref $model && length $model;
+	return "unknown $kind generation model '$model'" unless ref $values eq 'ARRAY';
+	for my $v (@{$values}) { return undef if defined $v && $v eq $model; }
+	return "model '$model' is not an available $kind generation model";
+}
+
 sub studio_ai_validate_command {
 	my ($cmd) = @_;
 	return ('command must be an object', undef) unless ref $cmd eq 'HASH';
@@ -291,7 +341,8 @@ sub studio_ai_validate_command {
 	if ($op eq 'param.set') { return studio_ai_clean_param($cmd); }
 	if ($op eq 'synth')     { return studio_ai_clean_synth($cmd); }
 	if ($op eq 'drums')     { return studio_ai_clean_drums($cmd); }
-	return ("unknown studio op '$op': expected transport, param.set, synth or drums", undef);
+	if ($op eq 'media.generate') { return studio_ai_clean_media($cmd); }
+	return ("unknown studio op '$op': expected transport, param.set, synth, drums or media.generate", undef);
 }
 
 # Validate the whole batch before apply. Returns ($error, $plan, $index). On success
@@ -373,7 +424,9 @@ sub studio_ai_batch_needs_confirm {
 	my ($plan) = @_;
 	return 0 unless ref $plan eq 'ARRAY';
 	for my $cmd (@{$plan}) {
-		next unless ref $cmd eq 'HASH' && ($cmd->{op} // '') eq 'transport';
+		next unless ref $cmd eq 'HASH';
+		return 1 if ($cmd->{op} // '') eq 'media.generate';
+		next unless ($cmd->{op} // '') eq 'transport';
 		next unless ($cmd->{action} // '') eq 'update' || ($cmd->{action} // '') eq 'seek';
 		for my $k (qw(clips synth_clips drums)) {
 			return 1 if exists $cmd->{$k};

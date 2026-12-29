@@ -2497,6 +2497,298 @@ sub action_44055 {
 	return;
 }
 
+# --- media generation jobs (job 00000578) ------------------------------------
+# POST /manager/studio/ai/generate -> forked child runs the existing
+# ai_text_to_media (which polls its provider inside), writes the bytes plus a
+# status file; GET .../generate/status is polled by the panel;
+# POST .../generate/adopt copies the result into the studio drawer in the
+# exact shape /manager/studio/import returns, so the page adds it as a take
+# unchanged. A paid model needs confirm=1 here even when the panel applies
+# automatically. Job dirs sweep away after two days, like the controller
+# upload jobs.
+sub studio_ai_gen_root {
+	my $dir = &subs::home('~/.president/studio_gen');
+	eval { File::Path::make_path($dir) } unless -d $dir;
+	return -d $dir ? $dir : '';
+}
+
+sub studio_ai_gen_job_ok {
+	my $job = shift // '';
+	return ($job =~ /^[A-Za-z0-9_-]{8,64}$/) ? $job : '';
+}
+
+sub studio_ai_gen_dir {
+	my $job = &studio_ai_gen_job_ok($_[0]);
+	return '' unless length $job;
+	my $root = &studio_ai_gen_root();
+	return '' unless length $root;
+	return $root . '/' . $job;
+}
+
+sub studio_ai_gen_status_read {
+	my ($jobdir) = @_;
+	my $path = $jobdir . '/status.json';
+	return { state => 'idle' } unless -f $path;
+	my $raw = '';
+	if (open(my $fh, '<', $path)) { local $/; $raw = <$fh> // ''; close $fh; }
+	my $status = eval { decode_json($raw) };
+	return ref $status eq 'HASH' ? $status : { state => 'idle' };
+}
+
+sub studio_ai_gen_status_write {
+	my ($jobdir, $status) = @_;
+	my $path = $jobdir . '/status.json';
+	my $tmp = $path . '.' . $$ . '.tmp';
+	return 0 unless open(my $fh, '>', $tmp);
+	print {$fh} encode_json($status);
+	close $fh;
+	return rename($tmp, $path) ? 1 : 0;
+}
+
+sub studio_ai_gen_sweep {
+	my ($root) = @_;
+	return unless defined $root && length $root && opendir(my $dh, $root);
+	my @old = grep {
+		!/^\./ && -d "$root/$_" && (time - ((stat("$root/$_"))[9] // 0)) > 2 * 86400
+	} readdir $dh;
+	closedir $dh;
+	foreach my $dir (@old) { system('rm', '-rf', '--', "$dir"); }
+}
+
+# The catalogue model ids for one generation cap, for the request check.
+sub studio_ai_gen_catalogue_values {
+	my ($kind) = @_;
+	my $cap = $kind eq 'audio' ? 'audio-gen' : 'video-gen';
+	my $cat = eval { &subs::ai_model_catalogue($cap) };
+	my @values;
+	if (ref $cat eq 'ARRAY') {
+		for my $group (@{$cat}) {
+			next unless ref $group eq 'HASH' && ref $group->{models} eq 'ARRAY';
+			push @values, map { $_->{value} } grep { ref $_ eq 'HASH' && defined $_->{value} } @{ $group->{models} };
+		}
+	}
+	return \@values;
+}
+
+# Resolve the model a generation will spend on: the requested catalogue
+# model, or the Plat generation setting for the kind. Returns (model, error).
+sub studio_ai_gen_resolve_model {
+	my ($kind, $requested) = @_;
+	if (defined $requested && length $requested) {
+		my $error = &subs::studio_ai_media_model_error($kind, $requested, &studio_ai_gen_catalogue_values($kind));
+		return (undef, $error) if defined $error;
+		return ($requested, undef);
+	}
+	my $setting = $kind eq 'audio' ? 'text_to_audio_assistant' : 'text_to_video_assistant';
+	my $model = eval { &subs::setting_grabber({ app => 'mail', setting => $setting }) };
+	$model = '' unless defined $model && !ref $model;
+	return (undef, "no $kind generation model is set (Configure, Plat)") unless length $model;
+	return ($model, undef);
+}
+
+sub studio_ai_gen_is_paid {
+	my ($model) = @_;
+	my $paid = eval { &subs::ai_model_paid($model) };
+	return ($@ || !defined $paid || ref $paid) ? 0 : ($paid ? 1 : 0);
+}
+
+# The confirm gate, pure so the test pins it without a provider: a paid model
+# without confirm never forks a job, whatever the caller would auto-apply.
+sub studio_ai_gen_needs_confirm {
+	my ($paid, $confirm) = @_;
+	return ($paid && !$confirm) ? 1 : 0;
+}
+
+sub studio_ai_gen_ext_for_mime {
+	my ($mime) = @_;
+	my %ext = (
+		'audio/mpeg' => 'mp3', 'audio/mp3' => 'mp3', 'audio/wav' => 'wav',
+		'audio/x-wav' => 'wav', 'audio/ogg' => 'ogg', 'audio/mp4' => 'm4a',
+		'video/mp4' => 'mp4', 'video/webm' => 'webm',
+	);
+	$mime = '' unless defined $mime && !ref $mime;
+	return $ext{lc $mime} // '';
+}
+
+# The detached child: run the generator, keep the bytes and the honest status.
+sub studio_ai_gen_run {
+	my ($job) = @_;
+	my $jobdir = &studio_ai_gen_dir($job);
+	return unless length $jobdir;
+	my $meta = &studio_ai_gen_status_read($jobdir);
+	my $req = ref $meta->{request} eq 'HASH' ? $meta->{request} : {};
+	&studio_ai_gen_status_write($jobdir, { state => 'running', kind => $req->{kind}, model => $req->{model}, created => $meta->{created} });
+	my ($bytes, $mime, $error) = eval { &subs::ai_text_to_media($req->{kind}, $req) };
+	$error = $@ if $@ && !defined $error;
+	if (!defined $bytes || !length $bytes) {
+		&studio_ai_gen_status_write($jobdir, {
+			state => 'failed', kind => $req->{kind}, model => $req->{model},
+			error => $error || 'the generation model returned nothing', created => $meta->{created},
+		});
+		return;
+	}
+	my $ext = &studio_ai_gen_ext_for_mime($mime);
+	$ext = $req->{kind} eq 'video' ? 'mp4' : 'mp3' unless length $ext;
+	open(my $fh, '>', "$jobdir/out.$ext") or do {
+		&studio_ai_gen_status_write($jobdir, { state => 'failed', error => 'the generated file could not be stored', created => $meta->{created} });
+		return;
+	};
+	binmode $fh;
+	print {$fh} $bytes;
+	close $fh;
+	&studio_ai_gen_status_write($jobdir, {
+		state => 'done', kind => $req->{kind}, model => $req->{model},
+		file => "$jobdir/out.$ext", mime => $mime, ext => $ext, created => $meta->{created},
+	});
+}
+
+sub action_44056 {
+	my $c = shift;
+	require File::Path;
+	my $raw = eval { $c->req->json };
+	$raw = {} unless ref $raw eq 'HASH';
+	my %req = (
+		kind    => $raw->{kind} // $c->param('kind') // '',
+		prompt  => $raw->{prompt} // $c->param('prompt') // '',
+		model   => $raw->{model} // $c->param('model') // '',
+	);
+	$req{duration} = $raw->{duration} // $c->param('duration') if defined($raw->{duration} // $c->param('duration'));
+	$req{voice} = $raw->{voice} // $c->param('voice') if defined($raw->{voice} // $c->param('voice'));
+	my $confirm = ($raw->{confirm} || $c->param('confirm')) ? 1 : 0;
+
+	my ($error, $clean) = &subs::studio_ai_clean_media(\%req);
+	if (defined $error) {
+		$c->render(json => { ok => 0, error => $error }, status => 400);
+		return;
+	}
+	my ($model, $model_error) = &studio_ai_gen_resolve_model($clean->{kind}, $clean->{model});
+	if (defined $model_error) {
+		$c->render(json => { ok => 0, error => $model_error }, status => 400);
+		return;
+	}
+	my $paid = &studio_ai_gen_is_paid($model);
+	if (&studio_ai_gen_needs_confirm($paid, $confirm)) {
+		$c->render(json => {
+			ok => 0, needs_confirm => 1, kind => $clean->{kind}, model => $model, paid => 1,
+			error => "the $model generation model is paid; resend with confirm=1 to spend on it",
+		});
+		return;
+	}
+
+	my $root = &studio_ai_gen_root();
+	unless (length $root) {
+		$c->render(json => { ok => 0, error => 'the generation job folder is unavailable' }, status => 503);
+		return;
+	}
+	&studio_ai_gen_sweep($root);
+	my $job = 'stgen_' . substr(&subs::random_string_creator(20), 0, 20);
+	my $jobdir = &studio_ai_gen_dir($job);
+	eval { File::Path::make_path($jobdir) };
+	unless (length $jobdir && -d $jobdir) {
+		$c->render(json => { ok => 0, error => 'the generation job folder could not be created' }, status => 503);
+		return;
+	}
+	my %stored = %{$clean};
+	$stored{model} = $model;
+	delete $stored{op};
+	&studio_ai_gen_status_write($jobdir, { state => 'queued', kind => $clean->{kind}, model => $model, request => \%stored, created => time });
+
+	my $pid = fork();
+	unless (defined $pid) {
+		$c->render(json => { ok => 0, error => 'the generation job could not start' }, status => 503);
+		return;
+	}
+	if ($pid) {
+		$c->render(json => { ok => 1, job => $job, state => 'queued', kind => $clean->{kind}, model => $model, paid => $paid });
+		return;
+	}
+	POSIX::setsid();
+	require JawnOS::Platform::Process;
+	eval { JawnOS::Platform::Process::release_listeners() };
+	open(STDIN, '<', '/dev/null');
+	open(STDOUT, '>', $jobdir . '/log.txt');
+	open(STDERR, '>&', \*STDOUT);
+	eval { &studio_ai_gen_run($job) };
+	POSIX::_exit(0);
+}
+
+sub action_44057 {
+	my $c = shift;
+	my $job = &studio_ai_gen_job_ok($c->param('job'));
+	unless (length $job) {
+		$c->render(json => { ok => 0, error => 'bad job' }, status => 400);
+		return;
+	}
+	my $jobdir = &studio_ai_gen_dir($job);
+	my $status = (length $jobdir && -d $jobdir) ? &studio_ai_gen_status_read($jobdir) : { state => 'idle' };
+	$c->render(json => {
+		ok => 1, job => $job, state => ($status->{state} // 'idle'),
+		kind => $status->{kind}, model => $status->{model},
+		(defined $status->{error} ? (error => $status->{error}) : ()),
+		(defined $status->{mime} ? (mime => $status->{mime}) : ()),
+	});
+	return;
+}
+
+sub action_44058 {
+	my $c = shift;
+	require File::Path;
+	my $job = &studio_ai_gen_job_ok($c->param('job'));
+	unless (length $job) {
+		$c->render(json => { ok => 0, error => 'bad job' }, status => 400);
+		return;
+	}
+	my $jobdir = &studio_ai_gen_dir($job);
+	my $status = (length $jobdir && -d $jobdir) ? &studio_ai_gen_status_read($jobdir) : {};
+	unless (($status->{state} // '') eq 'done') {
+		$c->render(json => { ok => 0, error => 'that generation has not finished' }, status => 400);
+		return;
+	}
+	if (ref $status->{adopted} eq 'HASH' && length($status->{adopted}{f} // '')) {
+		$c->render(json => { ok => 1, %{ $status->{adopted} } });
+		return;
+	}
+	my $source = $status->{file} // '';
+	unless (length $source && -f $source) {
+		$c->render(json => { ok => 0, error => 'that generated file is no longer there' }, status => 400);
+		return;
+	}
+	my $ext = $status->{ext} // '';
+	$ext = 'mp4' if !length $ext && ($status->{kind} // '') eq 'video';
+	$ext = 'mp3' if !length $ext;
+	my $folder = &studio_take_folder();
+	unless (length $folder) {
+		$c->render(json => { ok => 0, error => 'no recording folder is set, so the generated file has nowhere to go' }, status => 503);
+		return;
+	}
+	my $drawer = File::Spec->catdir($folder, 'studio');
+	my $ready = eval { File::Path::make_path($drawer); 1 };
+	unless ($ready && -d $drawer) {
+		$c->render(json => { ok => 0, error => 'the recording folder could not be created' }, status => 503);
+		return;
+	}
+	my ($copy_error, $target) = &studio_media_import_copy($source, $drawer, $ext);
+	if (defined $copy_error) {
+		$c->render(json => { ok => 0, error => $copy_error }, status => 500);
+		return;
+	}
+	my $mime = $status->{mime} // (($status->{kind} // '') eq 'video' ? 'video/mp4' : 'audio/mpeg');
+	my $name = 'Generated ' . ($status->{kind} // 'media') . ' track';
+	my %adopted = (
+		uuid     => &subs::random_string_creator(17),
+		f        => $target,
+		src      => '/file_open?file=' . uri_encode($target),
+		name     => $name,
+		type     => $status->{kind} // 'audio',
+		encoding => $mime,
+		duration => 0,
+	);
+	$status->{adopted} = \%adopted;
+	&studio_ai_gen_status_write($jobdir, $status);
+	$c->render(json => { ok => 1, %adopted });
+	return;
+}
+
 # Best-effort transport before-state for undo. The engine owns live param values;
 # arbitrary dotted params have no bulk read-back, so param reverses need prior
 # values the panel/Guide already holds (a later undo token). Transport scalar
@@ -2580,6 +2872,10 @@ sub studio_ai_apply_op {
 
 	if ($kind eq 'drums') {
 		return { ok => 0, error => 'drums audition lifecycle is not in the AI batch yet; use /manager/studio/drums' };
+	}
+
+	if ($kind eq 'media.generate') {
+		return { ok => 0, error => 'media generation is a job, not a batch op: POST /manager/studio/ai/generate, then adopt the result' };
 	}
 
 	return { ok => 0, error => 'unknown studio op ' . $kind };
