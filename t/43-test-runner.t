@@ -455,6 +455,70 @@ subtest 'an active gate lease caps an iterate suite' => sub {
 	is(max_concurrency($log), 3, 'the same tests reach three without the lease');
 };
 
+# 7h2. a landing suite's exclusive phase raises the lease to the whole pool so
+# an iterate runner that is still iterating stops starting children and drains,
+# instead of holding its capacity - jobs share until the suite times out
+# (job 632: ticket 00005372 passed every test then failed as a suite timeout).
+subtest 'a landing exclusive phase drains an iterating suite' => sub {
+	my $dir = tempdir(CLEANUP => 1);
+	my $elog = "$dir/exclusive.log";
+	my $excl = "$dir/alone.t";
+	open(my $fh, '>', $excl) or die "$excl: $!";
+	print $fh <<'PERL';
+# suite: exclusive
+use Test::More;
+open(my $f, '>>', $ENV{POOL_LOG}) or die $!;
+print $f "s alone\n";
+close $f;
+select(undef, undef, undef, 0.2);
+open(my $g, '>>', $ENV{POOL_LOG}) or die $!;
+print $g "e alone\n";
+close $g;
+ok(1, 'exclusive ran');
+done_testing;
+PERL
+	close $fh;
+	my @iter = map { write_pool_test("$dir/iter$_.t", undef) } 1 .. 12;
+
+	local $ENV{POOL_LOG} = $dir . '/pool.log';
+	local $ENV{JAWNOS_IN_SUITE} = '';
+	local $ENV{JAWNOS_TEST_SLOTS_DIR} = $dir;
+	local $ENV{JAWNOS_TEST_SLOTS} = 4;
+	local $ENV{JAWNOS_TEST_RESERVE} = 1;
+	local $ENV{JAWNOS_LAND_JOBS} = 2;
+
+	# The lander's lease: 2 of the 4 slots, so an iterate runner may keep 2.
+	ok(TestBudget::gate_write(2), 'the lander holds the 2-job lease');
+	local $ENV{JAWNOS_TEST_ROLE} = 'iterate';
+	my $iter_pid = fork();
+	die "fork: $!" unless defined $iter_pid;
+	if (!$iter_pid) {
+		my @t = ($dir, @iter);
+		my ($rc) = run_engine('--jobs', 2, @iter);
+		POSIX::_exit($rc);
+	}
+	# let the iterate runner start its first children and hold its share
+	select(undef, undef, undef, 0.6);
+	$ENV{JAWNOS_TEST_ROLE} = 'land';
+	$ENV{POOL_LOG} = $elog;
+	my ($rc, $out) = run_engine('--jobs', 2, '--suite-timeout', 12, $excl);
+	kill 'TERM', $iter_pid;
+	waitpid($iter_pid, 0);
+	TestBudget::gate_clear();
+
+	is($rc, 0, 'the landing exclusive test runs while an iterate suite is still iterating') or diag($out);
+	is_deeply([ map { /^([se])/ ? $1 : () } slurp_lines($elog) ], [qw(s e)],
+		'the exclusive test started and finished');
+};
+
+sub slurp_lines {
+	my ($file) = @_;
+	open(my $fh, '<', $file) or return ();
+	my @l = map { chomp; $_ } <$fh>;
+	close $fh;
+	return @l;
+}
+
 # 8. the engine actually runs tests, and a failure is a failure
 subtest 'the fork engine reports pass and failure' => sub {
 	my $dir = tempdir(CLEANUP => 1);

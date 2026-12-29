@@ -238,6 +238,71 @@ sub gate_clear {
 	return;
 }
 
+# Is $pid one of this process's ancestors (parent, grandparent, ...)? The
+# lander that wrote the lease starts the suite runner as its child, so the
+# runner may raise that lease without taking over a lease another lander owns.
+# Linux /proc gives the ppid; elsewhere only the direct parent can be checked.
+sub _proc_ppid {
+	my ($pid) = @_;
+	open(my $fh, '<', "/proc/$pid/stat") or return 0;
+	my $line = <$fh>;
+	close $fh;
+	return 0 unless defined $line;
+	# comm is in parentheses and may hold spaces or parentheses itself, so
+	# the state and ppid are the fields after the last ')'.
+	my ($rest) = $line =~ /\)\s+(.*)\z/;
+	return 0 unless defined $rest;
+	my @f = split ' ', $rest;
+	return ($f[1] // 0) + 0;
+}
+
+sub _ancestor_pid {
+	my ($pid) = @_;
+	return 0 unless defined $pid && $pid =~ /^\d+$/ && $pid > 0;
+	my $cur = $$;
+	for (1 .. 32) {
+		my $ppid = _proc_ppid($cur);
+		if (!$ppid && $cur == $$) {
+			$ppid = eval { require POSIX; POSIX::getppid() } || 0;
+		}
+		last unless $ppid && $ppid > 0 && $ppid != $cur;
+		return 1 if $ppid == $pid;
+		$cur = $ppid;
+		last if $cur == 1;
+	}
+	return 0;
+}
+
+# Raise the gate lease to the whole capacity. A land runner calls this before
+# its `# suite: exclusive` phase: an exclusive test needs every slot in the
+# pool, while iterate runners under the normal lease (capacity - jobs) keep
+# starting new children and hold the slots the exclusive test is waiting for
+# until the suite times out. With jobs = capacity iterate allowed is 0, so no
+# new iterate child starts and the running ones drain. When a live lease is an
+# ancestor's (the coordinator, agent_land or promoter that spawned this suite)
+# the lease keeps that pid, so its own gate_clear still owns and removes it;
+# a live lease another process holds is left alone. The returned flag says
+# whether this process wrote the lease and must gate_clear it afterwards.
+sub gate_claim_all {
+	my ($slots) = @_;
+	$slots = capacity() unless defined $slots && $slots =~ /^\d+$/ && $slots > 0;
+	my $live = gate_active();
+	my $owner = $$;
+	if ($live) {
+		$owner = $live->{'pid'};
+		return 0 if $owner != $$ && !_ancestor_pid($owner);
+	}
+	my $dir = slots_dir();
+	eval { File::Path::make_path($dir) unless -d $dir };
+	return 0 unless -d $dir && -w $dir;
+	my $tmp = "$dir/gate.lease.$$";
+	open(my $fh, '>', $tmp) or return 0;
+	print {$fh} "$owner " . time() . " " . ($slots + 0) . "\n";
+	close $fh or do { unlink $tmp; return 0 };
+	rename($tmp, gate_path()) or do { unlink $tmp; return 0 };
+	return $owner == $$ ? 1 : 0;
+}
+
 unless (caller) {
 	my $json = 0;
 	while (@ARGV) {

@@ -977,6 +977,12 @@ lease instead of taking it over, and `gate_clear` only removes the caller's own 
 (or a stale one), so a second land process (a promotion beside a landing, or an
 agent clearance) cannot delete a running wave's lease and let iterate suites refill
 the slots the wave is waiting for.
+The land suite's `# suite: exclusive` phase needs the whole pool, so before it starts the
+runner raises the lease to `capacity` with `TestBudget::gate_claim_all()` (job 632): tied
+to the lander's pid when the live lease is an ancestor's, so the lander still clears it;
+with no lease the runner writes its own and clears it after the phase. With `jobs = capacity`
+an iterate runner's allowed share drops to zero, so it starts no new children, the running
+ones drain, and the exclusive test gets every slot instead of timing out the suite.
 The slot directory prefers `~/.president` over `XDG_RUNTIME_DIR` so the systemd lander's lease and the
 agents' pool always meet in one place.
 

@@ -301,7 +301,11 @@ live an iterate suite starts no new child beyond `capacity - jobs`, and a
 running child finishes rather than being killed. The lease belongs to the
 process that wrote it: `gate_write` keeps a live foreign lease and `gate_clear`
 clears only its own, so a fixture or promotion cannot erase a running wave's
-lease. A red wave's suite is retried
+lease. Before its `# suite: exclusive` phase the land runner raises the lease to
+the whole `capacity` (`TestBudget::gate_claim_all()`), so an iterating suite's
+share drops to zero, its running children drain, and the exclusive test gets
+every slot instead of waiting until the suite timeout (job 632). A red wave's
+suite is retried
 once, on only the files the first run named as failed. Children run at nice
 10 by default (`--nice 0` disables), and the
 lander passes `--nice 0` so the gate wins over the agents it serializes. A test

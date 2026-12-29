@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7725 - suite: land exclusive phase raises the gate lease to the whole pool
 - v0.1.7724 - jawnjs GC: root Promise.all results, thread-queue values and suspended await frames (job 00000636)
 - v0.1.7723 - jawn-web: PointerAxis arm in content-process IPC so sandboxed windows scroll (job 00000637)
 - v0.1.7722 - agent_write_mcp: sleep the long waits (0.5s recheck), memoize the agent label, share board-scan caches with Coding

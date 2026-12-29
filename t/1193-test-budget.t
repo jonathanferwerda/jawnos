@@ -267,4 +267,56 @@ subtest 'gate_write refuses an unwritable directory' => sub {
 	chmod 0755, $dir or die "chmod $dir: $!";
 };
 
+subtest 'gate_claim_all raises the lease to the whole capacity' => sub {
+	my $dir = tempdir(CLEANUP => 1);
+	local %ENV = %ENV;
+	$ENV{'JAWNOS_TEST_SLOTS_DIR'} = $dir;
+
+	is(TestBudget::gate_claim_all(6), 1, 'with no lease the runner writes its own full lease and owns it');
+	my $lease = TestBudget::gate_read();
+	is($lease->{'pid'}, $$, 'the lease names this runner');
+	is($lease->{'jobs'}, 6, 'and claims every slot');
+	TestBudget::gate_clear();
+	ok(!TestBudget::gate_active(), 'and the runner clears it');
+
+	ok(TestBudget::gate_write(4), 'the lander holds a 4-job lease');
+	is(TestBudget::gate_claim_all(6), 1, 'a lease this process wrote is raised to the whole capacity');
+	$lease = TestBudget::gate_read();
+	is($lease->{'jobs'}, 6, 'the lease now claims every slot');
+	is($lease->{'pid'}, $$, 'kept on the writing pid, which is still this process');
+	TestBudget::gate_clear();
+
+	my $parent = POSIX::getppid();
+	SKIP: {
+		skip 'getppid is not usable here', 6 if !$parent || $parent <= 1 || $parent == $$;
+		open(my $fh, '>', "$dir/gate.lease") or die "$dir/gate.lease: $!";
+		print $fh "$parent " . int(time()) . " 4\n";
+		close $fh;
+		is(TestBudget::gate_claim_all(6), 0, 'an ancestor\'s 4-job lease is raised without taking ownership');
+		$lease = TestBudget::gate_read();
+		is($lease->{'jobs'}, 6, 'the ancestor lease now claims every slot');
+		is($lease->{'pid'}, $parent, 'and keeps the lander pid that still owns it');
+		TestBudget::gate_clear();
+		is(TestBudget::gate_read()->{'jobs'}, 6, 'gate_clear leaves a live ancestor lease in place');
+		unlink "$dir/gate.lease";
+	}
+
+	my $foreign = fork();
+	die "fork: $!" unless defined $foreign;
+	if (!$foreign) {
+		select(undef, undef, undef, 15);
+		POSIX::_exit(0);
+	}
+	# A descendant is not an ancestor: its lease is foreign and left alone.
+	open(my $gfh, '>', "$dir/gate.lease") or die "$dir/gate.lease: $!";
+	print $gfh "$foreign " . int(time()) . " 2\n";
+	close $gfh;
+	is(TestBudget::gate_claim_all(6), 0, 'a live foreign lease is left alone');
+	is(TestBudget::gate_read()->{'jobs'}, 2, 'and its job count is unchanged');
+	is(TestBudget::gate_read()->{'pid'}, $foreign, 'and its owner is unchanged');
+	kill 'TERM', $foreign;
+	waitpid($foreign, 0);
+	TestBudget::gate_clear();
+};
+
 done_testing;

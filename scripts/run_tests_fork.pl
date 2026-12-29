@@ -414,7 +414,21 @@ my $assertions = 0;
 
 progress_write();
 run_batch($limit, @parallel);
-run_batch(1, @exclusive) if @exclusive && !$suite_timed_out;
+if (@exclusive && !$suite_timed_out) {
+	# An exclusive test needs the whole pool. Raise the gate lease to the full
+	# capacity first: under the lander's normal lease (capacity - jobs) an
+	# iterate runner may still start children and hold the slots this phase
+	# waits for, and the landing suite timed out there (ticket 00005372).
+	# jobs = capacity stops new iterate starts; their running children drain
+	# and the exclusive test runs. When the lease belongs to this run's own
+	# lander it keeps that pid and the lander still clears it.
+	my $exclusive_lease_owned = 0;
+	if ($pool_on && !$ENV{'JAWNOS_IN_SUITE'}) {
+		$exclusive_lease_owned = 1 if eval { TestBudget::gate_claim_all($capacity) };
+	}
+	run_batch(1, @exclusive) if !$suite_timed_out;
+	TestBudget::gate_clear($$) if $exclusive_lease_owned;
+}
 
 my $wall = time() - $started;
 write_hints(%durations);
@@ -911,7 +925,10 @@ sub acquire_slots {
 	my $allowed = $allowed_count;
 	if ($role eq 'iterate' && !$ENV{'JAWNOS_IN_SUITE'}) {
 		my $lease = TestBudget::gate_active();
-		if ($lease) {
+		# The exclusive phase's own lease (written by this runner) must not
+		# cap the runner that raised it to the whole pool; an ancestor's land
+		# lease still does.
+		if ($lease && $lease->{'pid'} != $$) {
 			my $cap = $capacity - $lease->{'jobs'};
 			$cap = 0 if $cap < 0;
 			$cap = $allowed if $cap > $allowed;
