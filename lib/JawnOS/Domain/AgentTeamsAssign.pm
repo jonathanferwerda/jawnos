@@ -11,6 +11,7 @@ package subs;
 
 use strict;
 use warnings;
+use JSON::PP ();
 
 sub _assign_trim {
 	my ($v) = @_;
@@ -329,6 +330,316 @@ sub agent_team_assignment_update {
 		state => $new,
 		message => $m,
 	}, '');
+}
+
+# ---- team job watch ---------------------------------------------------------
+# The leader sees every change under the team's purview: the root_job and its
+# descendant slices, plus any queued or assigned job and their descendants.
+# A tick snapshots each job's status, holder, claim, thread, reopened and stale
+# state (a claimed/planning/building/testing job whose recorded claim is missing
+# or expired is stale), diffs against the stored snapshot and sends the leader
+# one high job-watch note for the changes. The first sight of a team only
+# seeds, so an older board does not flood the leader.
+
+sub _team_watch_epoch {
+	my ($v) = @_;
+	return undef unless defined $v && !ref $v && "$v" =~ /^\d+(?:\.\d+)?$/;
+	my $n = 0 + $v;
+	$n = int($n > 1e12 ? $n / 1000 : $n);
+	return $n > 0 ? $n : undef;
+}
+
+sub _team_watch_claim_live {
+	my ($c, $now) = @_;
+	return 0 unless ref $c eq 'HASH';
+	my $pulse = _team_watch_epoch($c->{'pulse'}) // _team_watch_epoch($c->{'updated'}) // _team_watch_epoch($c->{'started'});
+	return 0 unless defined $pulse;
+	my $age = $now - $pulse;
+	$age = 0 if $age < 0;
+	my $ttl = int($c->{'lease_ttl'} // 0);
+	$ttl = 3600 if $ttl <= 0;
+	return $age < $ttl ? 1 : 0;
+}
+
+sub _team_watch_claims {
+	my ($common, $now) = @_;
+	my (%by_id, %by_job);
+	my $board = agent_team_board_dir($common);
+	opendir(my $dh, $board) or return { by_id => \%by_id, by_job => \%by_job };
+	my @names = sort grep { /\.json$/ } readdir($dh);
+	closedir $dh;
+	for my $name (@names) {
+		my $c = agent_team_read_json("$board/$name");
+		next unless ref $c eq 'HASH';
+		next unless defined $c->{'agent'} || defined $c->{'job_id'} || defined $c->{'pulse'} || defined $c->{'lease_ttl'};
+		my $cid = _assign_job_pad(_assign_trim($c->{'id'} // ($name =~ /^(\d+)\.json$/ ? $1 : '')));
+		my $jid = _assign_job_pad(_assign_trim($c->{'job_id'}));
+		my $row = {
+			id => $cid, job_id => $jid, agent => _assign_trim($c->{'agent'}),
+			live => _team_watch_claim_live($c, $now) ? 1 : 0,
+		};
+		$by_id{$cid} = $row if length $cid;
+		push @{ $by_job{$jid} }, $row if length $jid;
+	}
+	return { by_id => \%by_id, by_job => \%by_job };
+}
+
+sub _team_watch_purview {
+	my ($jobs, $roster) = @_;
+	my %kids;
+	for my $id (keys %$jobs) {
+		my $j = $jobs->{$id};
+		my $p = _assign_job_pad(_assign_trim($j->{'parent_id'}));
+		push @{ $kids{$p} }, $id if length $p;
+	}
+	my @roots;
+	push @roots, _assign_job_pad(_assign_trim($roster->{'root_job'})) if defined $roster->{'root_job'};
+	my $q = ref $roster->{'queue'} eq 'ARRAY' ? $roster->{'queue'} : [];
+	for my $e (@$q) {
+		next unless ref $e eq 'HASH';
+		my $j = _assign_job_pad(_assign_trim($e->{'job'}));
+		push @roots, $j if length $j;
+	}
+	my $as = ref $roster->{'assignments'} eq 'HASH' ? $roster->{'assignments'} : {};
+	for my $corr (keys %$as) {
+		my $a = $as->{$corr};
+		next unless ref $a eq 'HASH';
+		my $j = _assign_job_pad(_assign_trim($a->{'job'}));
+		push @roots, $j if length $j;
+	}
+	my %pur;
+	my @stack = grep { length } @roots;
+	my %seen;
+	while (@stack) {
+		my $id = pop @stack;
+		next unless length $id;
+		next if $seen{$id}++;
+		$pur{$id} = 1;
+		for my $c (@{ $kids{$id} || [] }) { push @stack, $c unless $seen{$c}; }
+	}
+	return \%pur;
+}
+
+sub _team_watch_snapshot {
+	my ($job, $jid, $claims) = @_;
+	my $status = lc($job->{'status'} // 'open');
+	my $cid = _assign_job_pad(_assign_trim($job->{'claim_id'}));
+	my @linked;
+	if (length $cid && $claims->{by_id}{$cid}) { push @linked, $claims->{by_id}{$cid}; }
+	else { push @linked, @{ $claims->{by_job}{$jid} || [] }; }
+	my ($live, $cagent) = (0, '');
+	for my $c (@linked) {
+		$live = 1 if $c->{'live'};
+		$cagent = $c->{'agent'} if !length $cagent && length $c->{'agent'};
+	}
+	my $inprog = $status =~ /^(?:claimed|planning|building|testing)$/ ? 1 : 0;
+	my $stale = ($inprog && length $cid && !$live) ? 1 : 0;
+	my $holder = _assign_trim($job->{'claimed_by'});
+	$holder = $cagent if !length $holder && length $cagent;
+	my @paths = @{ ref $job->{'paths'} eq 'ARRAY' ? $job->{'paths'} : [] };
+	my @labels = @{ ref $job->{'labels'} eq 'ARRAY' ? $job->{'labels'} : [] };
+	return {
+		status => $status, title => _assign_trim($job->{'title'}),
+		claimed_by => $holder, claim_id => $cid, claim_agent => $cagent,
+		thread => _assign_trim($job->{'thread'}),
+		updated_at => int($job->{'updated_at'} || 0),
+		completed_by => _assign_trim($job->{'completed_by'}),
+		completed_at => int($job->{'completed_at'} || 0),
+		reopened => (defined $job->{'reopened_at'} && "$job->{'reopened_at'}" ne '' && "$job->{'reopened_at'}" ne '0') ? 1 : 0,
+		reopened_at => int($job->{'reopened_at'} || 0),
+		reopened_from_claim => _assign_job_pad(_assign_trim($job->{'reopened_from_claim'})),
+		stale => $stale,
+		paths => join('|', sort @paths), labels => join('|', sort @labels),
+		parent_id => _assign_job_pad(_assign_trim($job->{'parent_id'})),
+	};
+}
+
+sub _team_watch_kind {
+	my ($p, $c) = @_;
+	return '' unless ref $p eq 'HASH' && ref $c eq 'HASH';
+	my $ps = lc($p->{'status'} // '');
+	my $cs = lc($c->{'status'} // '');
+	my $reopen = ($p->{'reopened_at'} // 0) != ($c->{'reopened_at'} // 0)
+		|| ($p->{'reopened_from_claim'} // '') ne ($c->{'reopened_from_claim'} // '');
+	return 'closed' if $cs eq 'done' && $ps ne 'done';
+	if ($reopen) {
+		return length($c->{'reopened_from_claim'} // '') ? 'stale' : 'reopened';
+	}
+	if ($ps ne $cs) {
+		return 'claimed' if $cs =~ /^(?:claimed|planning|building|testing)$/
+			&& $ps !~ /^(?:claimed|planning|building|testing)$/;
+		return 'reopened' if $cs eq 'open' && $ps =~ /^(?:claimed|planning|building|testing)$/;
+		return 'status';
+	}
+	return 'stale' if ($c->{'stale'} // 0) && !($p->{'stale'} // 0);
+	return 'claimed' if ($p->{'claimed_by'} // '') ne ($c->{'claimed_by'} // '') && length($c->{'claimed_by'} // '');
+	for my $k (qw(title claimed_by claim_id claim_agent thread updated_at completed_by completed_at stale reopened reopened_at reopened_from_claim paths labels parent_id status)) {
+		my $pv = defined $p->{$k} ? "$p->{$k}" : '';
+		my $cv = defined $c->{$k} ? "$c->{$k}" : '';
+		return 'updated' if $pv ne $cv;
+	}
+	return '';
+}
+
+sub _team_watch_text {
+	my ($events) = @_;
+	my @lines;
+	for my $e (@$events) {
+		my $j = 'job ' . ($e->{'job'} // '');
+		$j .= ' (' . $e->{'title'} . ')' if length($e->{'title'} // '');
+		my $k = $e->{'kind'} // '';
+		my $line;
+		if ($k eq 'closed') {
+			$line = "$j closed" . (length($e->{'completed_by'} // '') ? " by $e->{'completed_by'}" : '') . ' (done)';
+		}
+		elsif ($k eq 'claimed') {
+			my $who = length($e->{'claimed_by'} // '') ? " by $e->{'claimed_by'}" : '';
+			$line = "$j claimed$who" . (length($e->{'status'} // '') ? " (status $e->{'status'})" : '');
+		}
+		elsif ($k eq 'stale') { $line = "$j stale: its claim is missing or expired"; }
+		elsif ($k eq 'reopened') { $line = "$j reopened"; }
+		elsif ($k eq 'added') { $line = "$j added under the team"; }
+		elsif ($k eq 'removed') { $line = "$j removed from the board or the team purview"; }
+		elsif ($k eq 'status') {
+			$line = "$j status " . (($e->{'prev_status'} // '') || '?') . ' -> ' . (($e->{'status'} // '') || '?');
+		}
+		else { $line = "$j updated"; }
+		push @lines, '- ' . $line;
+	}
+	return join("\n", @lines);
+}
+
+sub agent_team_job_watch_tick {
+	my ($common, %o) = @_;
+	$common = (defined $common && !ref $common && length $common) ? "$common" : '';
+	if (!length $common) {
+		my ($rc, $root) = eval { &subs::land_queue_git('rev-parse', '--show-toplevel') };
+		$root =~ s/\s+$// if defined $root;
+		$common = eval { &subs::claim_message_common_dir($root) } // ''
+			if $rc == 0 && defined $root && length $root;
+	}
+	return { ok => 0, error => 'no claim board', throttled => 0, teams => 0, events_count => 0, events => [], notified => [] }
+		unless length $common;
+	my $now = (defined $o{'now'} && !ref $o{'now'} && "$o{'now'}" =~ /^\d+$/) ? int($o{'now'}) : time();
+	my $interval = (defined $o{'interval'} && !ref $o{'interval'} && "$o{'interval'}" =~ /^\d+$/) ? int($o{'interval'}) : 10;
+	$interval = 1 if $interval < 1;
+	my $state_path = (defined $o{'state_path'} && !ref $o{'state_path'} && length $o{'state_path'})
+		? "$o{'state_path'}"
+		: (eval { &subs::home('~/.president/agent_teams_job_watch.json') }
+			|| (($ENV{'HOME'} // '') . '/.president/agent_teams_job_watch.json'));
+	my $JSON = JSON::PP->new->utf8->canonical;
+	my $state_read = ref $o{'state_read'} eq 'CODE' ? $o{'state_read'} : sub {
+		return {} unless defined $state_path && length $state_path && -f $state_path;
+		open(my $fh, '<:raw', $state_path) or return {};
+		local $/;
+		my $raw = <$fh> // '';
+		close $fh;
+		my $d = eval { $JSON->decode($raw) };
+		return ref $d eq 'HASH' ? $d : {};
+	};
+	my $state_write = ref $o{'state_write'} eq 'CODE' ? $o{'state_write'} : sub {
+		my ($s) = @_;
+		return 0 unless defined $state_path && length $state_path;
+		my ($dir) = $state_path =~ m{^(.*)/[^/]+$};
+		eval { make_path($dir) } if defined $dir && length $dir && !-d $dir;
+		my $tmp = "$state_path.$$.tmp";
+		open(my $fh, '>:raw', $tmp) or return 0;
+		print $fh $JSON->encode($s);
+		close $fh or do { unlink $tmp; return 0 };
+		return rename($tmp, $state_path) ? 1 : 0;
+	};
+	my $state = $state_read->();
+	$state = {} unless ref $state eq 'HASH';
+	my $last = int($state->{'last'} || 0);
+	if ($last > 0 && $now >= $last && $now - $last < $interval) {
+		return { ok => 1, throttled => 1, last => $last, interval => $interval,
+			teams => 0, events_count => 0, events => [], notified => [] };
+	}
+	my %jobs;
+	my $jdir = agent_team_board_dir($common) . '/jobs';
+	if (opendir(my $dh, $jdir)) {
+		my @names = sort grep { /^\d+\.json$/ } readdir($dh);
+		closedir $dh;
+		for my $name (@names) {
+			my $j = agent_team_read_json("$jdir/$name");
+			next unless ref $j eq 'HASH';
+			my $id = _assign_job_pad(_assign_trim($j->{'id'} // ($name =~ /^(\d+)\.json$/ ? $1 : '')));
+			next unless length $id;
+			$j->{'id'} = $id;
+			$jobs{$id} = $j;
+		}
+	}
+	my $claims = _team_watch_claims($common, $now);
+	my $prev_teams = ref $state->{'teams'} eq 'HASH' ? $state->{'teams'} : {};
+	my %new_teams;
+	my (@events, @notified, @errors);
+	my $teams_seen = 0;
+	my $tdir = agent_team_teams_dir($common);
+	if (opendir(my $dh, $tdir)) {
+		my @names = sort grep { /^[A-Za-z0-9_.-]+\.json$/ } readdir($dh);
+		closedir $dh;
+		for my $name (@names) {
+			my $roster = agent_team_read_json("$tdir/$name");
+			next unless ref $roster eq 'HASH';
+			my $tid = (defined $roster->{'id'} && length "$roster->{'id'}") ? "$roster->{'id'}" : ($name =~ s/\.json$//r);
+			my $leader = _assign_trim($roster->{'leader'});
+			next unless length $leader;
+			$teams_seen++;
+			my $pur = _team_watch_purview(\%jobs, $roster);
+			my %cur;
+			for my $jid (sort keys %$pur) {
+				next unless ref $jobs{$jid} eq 'HASH';
+				$cur{$jid} = _team_watch_snapshot($jobs{$jid}, $jid, $claims);
+			}
+			my $prev = ref $prev_teams->{$tid} eq 'HASH' ? $prev_teams->{$tid} : undef;
+			my @ev;
+			if (ref $prev eq 'HASH') {
+				for my $jid (sort keys %cur) {
+					my $c = $cur{$jid};
+					my $p = $prev->{$jid};
+					if (ref $p ne 'HASH') {
+						push @ev, { team => $tid, job => $jid, kind => 'added', title => ($c->{'title'} // ''),
+							status => ($c->{'status'} // ''), prev_status => '', claimed_by => ($c->{'claimed_by'} // ''),
+							completed_by => '', stale => ($c->{'stale'} ? 1 : 0) };
+						next;
+					}
+					my $kind = _team_watch_kind($p, $c);
+					next unless length $kind;
+					push @ev, { team => $tid, job => $jid, kind => $kind, title => ($c->{'title'} // ''),
+						status => ($c->{'status'} // ''), prev_status => ($p->{'status'} // ''),
+						claimed_by => ($c->{'claimed_by'} // ''), completed_by => ($c->{'completed_by'} // ''),
+						stale => ($c->{'stale'} ? 1 : 0) };
+				}
+				for my $jid (sort keys %$prev) {
+					next if exists $cur{$jid};
+					my $p = $prev->{$jid};
+					next unless ref $p eq 'HASH';
+					push @ev, { team => $tid, job => $jid, kind => 'removed', title => ($p->{'title'} // ''),
+						status => '', prev_status => ($p->{'status'} // ''), claimed_by => ($p->{'claimed_by'} // ''),
+						completed_by => '', stale => 0 };
+				}
+			}
+			$new_teams{$tid} = \%cur;
+			next unless @ev;
+			push @events, @ev;
+			my $text = "team $tid: " . _team_watch_text(\@ev)
+				. "\nReview the job board or run agent_teams.pl roster --id $tid.";
+			my ($m, $serr) = eval { agent_team_send($common, $tid, 'job-watch', 'leader', $text, type => 'note', priority => 'high') };
+			if (!$m || $serr) {
+				push @errors, "team $tid: " . ($serr || $@ || 'could not notify the leader');
+			}
+			else {
+				push @notified, { team => $tid, leader => $leader, message_id => ($m->{'id'} // ''), events_count => scalar(@ev) };
+			}
+		}
+	}
+	my $new_state = { last => $now, teams => \%new_teams };
+	$state_write->($new_state);
+	return {
+		ok => (@errors ? 0 : 1), throttled => 0, now => $now, interval => $interval,
+		teams => $teams_seen, events_count => scalar(@events), events => \@events, notified => \@notified,
+		(@errors ? (error => join('; ', @errors), errors => \@errors) : ()),
+	};
 }
 
 1;

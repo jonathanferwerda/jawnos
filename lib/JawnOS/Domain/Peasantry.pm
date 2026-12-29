@@ -1212,6 +1212,7 @@ sub _peasant_auto_park_active {
 
 sub agent_peasant_lifecycle_tick {
 	my ($common, %o) = @_;
+	my $passed_common = (defined $common && !ref $common && length $common) ? 1 : 0;
 	$common = (defined $common && !ref $common && length $common) ? "$common" : '';
 	if (!length $common) {
 		my ($rc, $root) = eval { &subs::land_queue_git('rev-parse', '--show-toplevel') };
@@ -1222,6 +1223,23 @@ sub agent_peasant_lifecycle_tick {
 	return { ok => 0, error => 'no claim board', throttled => 0, teams => 0, peasants => 0, reaped => [] }
 		unless length $common;
 	my $now = (defined $o{'now'} && !ref $o{'now'} && "$o{'now'}" =~ /^\d+$/) ? int($o{'now'}) : time();
+	# The team job watch rides the same watcher call before the lifecycle
+	# throttle, keeping its own 10 s cadence so a leader hears about claimed,
+	# stale, closed or changed purview jobs promptly. Test callers passing a
+	# temp common keep the watch state under that temp common.
+	my $watch_lib = __FILE__;
+	$watch_lib =~ s{[^/]+$}{AgentTeamsAssign.pm};
+	require $watch_lib if !defined &agent_team_job_watch_tick && -f $watch_lib;
+	if (defined &agent_team_job_watch_tick) {
+		my %wh = (now => $now);
+		if (defined $o{'state_path'} && !ref $o{'state_path'} && length "$o{'state_path'}") {
+			$wh{'state_path'} = "$o{'state_path'}.job_watch";
+		}
+		elsif ($passed_common) {
+			$wh{'state_path'} = "$common/team_job_watch_state.json";
+		}
+		eval { agent_team_job_watch_tick($common, %wh) };
+	}
 	my $interval = (defined $o{'interval'} && !ref $o{'interval'} && "$o{'interval'}" =~ /^\d+$/) ? int($o{'interval'}) : 60;
 	$interval = 1 if $interval < 1;
 	my $state_path = (defined $o{'state_path'} && !ref $o{'state_path'} && length $o{'state_path'})

@@ -199,6 +199,44 @@ my @db_started;
 	is(scalar(@db_skip), 2, 'Play reports both assigned jobs skipped');
 }
 
+# ---- team job watch: the leader sees purview job changes --------------------
+write_json("$base/jobs/00000700.json", { id => '00000700', title => 'watch roadmap', status => 'open', labels => ['roadmap'] });
+write_json("$base/jobs/00000701.json", { id => '00000701', title => 'watch slice one', status => 'open', parent_id => '00000700' });
+write_json("$base/jobs/00000702.json", { id => '00000702', title => 'watch slice two', status => 'open', parent_id => '00000700' });
+write_json("$base/jobs/00000703.json", { id => '00000703', title => 'outside job', status => 'open' });
+subs::agent_team_create($common, id => 'watchteam', leader => 'lead-watch', root_job => '00000700');
+my $watch_state = "$common/job_watch_state.json";
+my $w0 = subs::agent_team_job_watch_tick($common, now => 1800000000, state_path => $watch_state, interval => 10);
+ok(ref $w0 eq 'HASH' && $w0->{'ok'}, 'job watch seeds ok') or diag(($w0 && $w0->{'error'}) // '');
+is($w0->{'events_count'}, 0, 'the first job watch seeds with no events');
+write_json("$base/jobs/00000701.json", { id => '00000701', title => 'watch slice one', status => 'planning', parent_id => '00000700', claimed_by => 'worker-a', claim_id => '00009001', claimed_at => 1800000011 });
+write_json("$base/00009001.json", { id => '00009001', agent => 'worker-a', job_id => '00000701', pulse => 1800000012, updated => 1800000012, lease_ttl => 3600 });
+my $w1 = subs::agent_team_job_watch_tick($common, now => 1800000015, state_path => $watch_state, interval => 10);
+is($w1->{'events_count'}, 1, 'the watch reports the claimed job');
+is($w1->{'events'}[0]{'kind'}, 'claimed', 'the change is a claim');
+is($w1->{'events'}[0]{'job'}, '00000701', 'the claimed job is named');
+my ($win) = subs::agent_team_receive($common, 'watchteam', 'lead-watch');
+my @wnotes = grep { ($_->{'type'} // '') eq 'note' && (($_->{'text'} // '') =~ /00000701/) } @{ $win || [] };
+ok(scalar(@wnotes) >= 1, 'the leader gets a job-watch note for the claim');
+ok(@wnotes && subs::claim_message_is_piggyback($wnotes[0]), 'the job-watch note is high/piggyback');
+write_json("$base/jobs/00000702.json", { id => '00000702', title => 'watch slice two', status => 'done', parent_id => '00000700', completed_by => 'worker-b', completed_at => 1800000021 });
+my $w2 = subs::agent_team_job_watch_tick($common, now => 1800000025, state_path => $watch_state, interval => 10);
+my ($cl) = grep { ($_->{'kind'} // '') eq 'closed' && ($_->{'job'} // '') eq '00000702' } @{ $w2->{'events'} || [] };
+ok($cl, 'a closed job is reported');
+write_json("$base/00009001.json", { id => '00009001', agent => 'worker-a', job_id => '00000701', pulse => 1799990000, updated => 1799990000, lease_ttl => 3600 });
+my $w3 = subs::agent_team_job_watch_tick($common, now => 1800000035, state_path => $watch_state, interval => 10);
+my ($st) = grep { ($_->{'kind'} // '') eq 'stale' && ($_->{'job'} // '') eq '00000701' } @{ $w3->{'events'} || [] };
+ok($st, 'a stale claim on a purview job is reported stale');
+write_json("$base/jobs/00000702.json", { id => '00000702', title => 'watch slice two renamed', status => 'done', parent_id => '00000700', completed_by => 'worker-b', completed_at => 1800000021, updated_at => 1800000041 });
+my $w4 = subs::agent_team_job_watch_tick($common, now => 1800000045, state_path => $watch_state, interval => 10);
+my ($up) = grep { ($_->{'kind'} // '') eq 'updated' && ($_->{'job'} // '') eq '00000702' } @{ $w4->{'events'} || [] };
+ok($up, 'another purview job change is reported as updated');
+my $wt = subs::agent_team_job_watch_tick($common, now => 1800000046, state_path => $watch_state, interval => 10);
+ok($wt->{'throttled'}, 'a watch inside the interval is throttled');
+write_json("$base/jobs/00000703.json", { id => '00000703', title => 'outside changed', status => 'open', updated_at => 1800000050 });
+my $w5 = subs::agent_team_job_watch_tick($common, now => 1800000055, state_path => $watch_state, interval => 10);
+is($w5->{'events_count'}, 0, 'a job outside the team purview raises no watch event');
+
 # ---- the board payload shapes the queue and the job on assignments -----------
 my $board_probe = do {
 	# Shape a team from the roster the same way the board does.

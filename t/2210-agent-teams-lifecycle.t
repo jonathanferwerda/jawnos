@@ -165,6 +165,7 @@ like($util, qr/coding_team_wake_tick\(\)/, 'the claim-board watcher keeps the id
 like($util, qr/agent_peasant_lifecycle_tick\(\)/, 'the claim-board watcher calls the lifecycle sweep');
 my $peas = read_file("$root/lib/JawnOS/Domain/Peasantry.pm");
 like($peas, qr/sub agent_peasant_lifecycle_tick\b/, 'Peasantry.pm defines the lifecycle tick');
+	like($peas, qr/agent_team_job_watch_tick/, 'the lifecycle tick calls the team job watch');
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 like($loader, qr/agent_peasant_lifecycle_tick/, 'Loader maps the lifecycle tick');
 like($loader, qr/JawnOS::Domain::Peasantry.*agent_peasant_lifecycle_tick|agent_peasant_lifecycle_tick.*JawnOS::Domain::Peasantry/s,

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7823 - Team leader job watch: notify the leader of claimed, stale, closed or changed purview jobs
 - v0.1.7822 - Reading: reconcile help, reader and domain comment with the home PDF extractor (follow-up 727) Help says PDF text is extracted on the House and reflowed; drop dead client_extract pdfjs branch and never-set open field; header names JawnOS::PDF::Text. Jawn-Job: 00000727
 - v0.1.7821 - docs: record A6 remainder verification, production update channel decision and v1 cutover results
 - v0.1.7820 - jawnql slice 0: compression policy probe and measured real-DB ratios, corpus/differential golden in scorecard, JDoc/scorecard docs and tests
