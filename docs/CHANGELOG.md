@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7768 - clothesline anticipatory: occurrence-wave model replaces canonical-day head
 - v0.1.7767 - engine: link the alsa crate in jawn-audio-core when the alsa feature is on
 - v0.1.7766 - agent names: require at least 3 characters
 - v0.1.7765 - engine: stage .update version sidecars for jawn-video and jawn-audio

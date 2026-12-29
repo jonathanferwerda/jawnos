@@ -41,6 +41,13 @@
 #            sessions, and the rest keep their order. A one-off is not a routine
 #            step, a weekly or monthly step is offered on its due day, and an
 #            every-other-day task, a stale rhythm or a bursty rare item is not.
+#            The head itself is read from the occurrence model: one slot per
+#            (step, occurrence in the day), scored by how often the slot is
+#            kept given the ones before it, a kernel on its usual minute in
+#            the tightest of the elapsed, clock and gap-since-last frames,
+#            and what followed the last step - so a step taken twice a day
+#            offers both times, a step taken early never drags the day
+#            forward, and a due monthly rhythm joins at its hour.
 
 use strict;
 use warnings;
@@ -2106,6 +2113,93 @@ is(sprintf('%.4f', $early_rests->{'rests'}[0]{'start_hour'}), sprintf('%.4f', $l
 	'a rest at the same clock hour reads the same on the second as on the twentieth');
 is(sprintf('%.4f', $early_rests->{'rests'}[0]{'stop_hour'}), sprintf('%.4f', $late_rests->{'rests'}[0]{'stop_hour'}),
 	'and its wake reads the same too');
+
+# --- the occurrence model: repeats, order and due rhythms --------------------
+# Ten training days, clocklike: water and coffee twice a day (morning and
+# afternoon slots), lunch at midday, laundry on two days only, a rare burst
+# on two days at dinner time. The model keeps one slot per occurrence, so the
+# afternoon water is its own slot, not the morning one's repeat.
+{
+	my @sessions;
+	my @pat = (
+		['wake_up', 0], ['pee', 5], ['water', 10], ['coffee', 15],
+		['lunch', 210], ['water', 240], ['coffee', 300], ['bed', 780],
+	);
+	for my $d (1 .. 10) {
+		my $base = JawnOSTest::ts(2026, 12, $d, 9, 0);
+		my (@seq, @times);
+		my @steps = @pat;
+		push @steps, ['laundry', 60] if $d == 1 || $d == 8;
+		push @steps, ['rare_burst', 540] if $d == 1 || $d == 2;
+		@steps = sort { $a->[1] <=> $b->[1] } @steps;
+		for my $st (@steps) { push @seq, $st->[0]; push @times, $base + $st->[1] * 60000; }
+		push @sessions, { seq => \@seq, times => \@times, start => $base };
+	}
+	my $today_start = JawnOSTest::ts(2026, 12, 11, 9, 0);
+	my $oscan = sub {
+		my ($done) = @_;
+		return {
+			sessions => \@sessions, apps => {}, done => $done,
+			day => { start => $today_start }, current => {},
+			pause => 20 * 60 * 1000, running => {}, last => { app => 'wake_up' }, last_two => ['wake_up'],
+		};
+	};
+	my $omodel = subs::clothesline_occurrence_model(\@sessions, gap => 20 * 60 * 1000);
+	is($omodel->{'days'}, 10, 'the occurrence model reads ten training days');
+	is($omodel->{'slots'}{'water'}{1}{'days'}, 10, 'the morning water slot is kept every day');
+	is($omodel->{'slots'}{'water'}{2}{'days'}, 10, 'the afternoon water is its own slot, kept every day');
+	is($omodel->{'slots'}{'coffee'}{2}{'days'}, 10, 'and the afternoon coffee likewise');
+	is($omodel->{'slots'}{'laundry'}{1}{'days'}, 2, 'the two-day step is a slot seen on two days');
+	my @w1 = sort { $a <=> $b } @{ $omodel->{'slots'}{'water'}{1}{'elapsed'} };
+	my @w2 = sort { $a <=> $b } @{ $omodel->{'slots'}{'water'}{2}{'elapsed'} };
+	is($w1[int($#w1 / 2)], 10, 'the morning water sits ten minutes into the day');
+	is($w2[int($#w2 / 2)], 240, 'the afternoon water sits four hours in');
+	ok($omodel->{'slots'}{'water'}{2}{'waves'}[0] > $omodel->{'slots'}{'water'}{1}{'waves'}[0],
+		'the afternoon slot sits in a later wave than the morning one');
+	# Morning: the due daily slots lead, the two-day step trails, lunch (hours
+	# away) and the dinner-time burst are not offered yet.
+	my $morning = subs::clothesline_occurrence_head($oscan->({ wake_up => 1, pee => 1 }), $today_start + 20 * 60000);
+	my @m_apps = map { $_->{'app'} } @{ $morning->{'list'} };
+	ok(grep({ $_ eq 'water' } @m_apps[0 .. 1]), 'the morning water leads after wake and pee');
+	my ($lunch_rank) = grep { $m_apps[$_] eq 'lunch' } 0 .. $#m_apps;
+	ok(!defined $lunch_rank || $lunch_rank >= 3, 'lunch is not among the leading pills hours early');
+	ok(!(grep({ $_ eq 'rare_burst' } @m_apps)), 'the rare dinner-time burst is not offered in the morning');
+	my ($laundry_rank) = grep { $m_apps[$_] eq 'laundry' } 0 .. $#m_apps;
+	ok(defined $laundry_rank && $laundry_rank > 1, 'a step kept on two days in ten trails the daily steps');
+	# The second water: with the morning water and coffee done, the afternoon
+	# slot is the next occurrence the day keeps - the repeat the old dedupe
+	# could never offer.
+	my $repeat = subs::clothesline_occurrence_head(
+		$oscan->({ wake_up => 1, pee => 1, water => 1, coffee => 1, lunch => 1 }),
+		$today_start + 250 * 60000);
+	my @r_apps = map { $_->{'app'} } @{ $repeat->{'list'} };
+	ok(grep({ $_ eq 'water' } @r_apps[0 .. 2]), 'after the morning water, its afternoon occurrence is offered again');
+	# Out of order: lunch taken at ten does not drag the day forward. The
+	# morning slots still lead and lunch itself is not re-offered.
+	my $ooo = subs::clothesline_occurrence_head(
+		$oscan->({ wake_up => 1, pee => 1, lunch => 1 }), $today_start + 65 * 60000);
+	my @o_apps = map { $_->{'app'} } @{ $ooo->{'list'} };
+	ok(grep({ $_ eq 'water' } @o_apps[0 .. 1]), 'lunch taken early leaves the morning water leading');
+	ok(!(grep({ $_ eq 'lunch' } @o_apps)), 'and the taken lunch is not offered again');
+	# The whole day, in the day's own order, once per app.
+	my $whole = subs::clothesline_occurrence_head($oscan->({}), $today_start, all => 1, limit => 400);
+	my @w_apps = map { $_->{'app'} } @{ $whole->{'list'} };
+	is(scalar(grep({ $_ eq 'water' } @w_apps)), 1, 'the whole-day list names water once');
+	ok((grep({ $_ eq 'lunch' } @w_apps)) && (grep({ $_ eq 'bed' } @w_apps)), 'and carries the midday and night steps');
+	my ($lunch_at) = grep { $w_apps[$_] eq 'lunch' } 0 .. $#w_apps;
+	my ($coffee_at) = grep { $w_apps[$_] eq 'coffee' } 0 .. $#w_apps;
+	ok($coffee_at < $lunch_at, 'in the order the day takes them');
+	# A monthly rhythm the fortnight never held joins on its due evening.
+	my $rscan = $oscan->({});
+	# The suite pins TZ=UTC while the model reads the house zone (EST in
+	# December), so the 17:30 UTC query moment is 12:30 on the house clock and
+	# the rhythm's hour is 13:00 there.
+	$rscan->{'apps'} = { cheap_rhythm => { due => 1, rhythm_regular => 1, rhythm_fresh => 1,
+		rhythm_cadence => 30, rhythm_episodes => 3, hour => 13, days => 3, cadence => 30 } };
+	my $evening = subs::clothesline_occurrence_head($rscan, $today_start + 510 * 60000);
+	ok(grep({ $_->{'app'} eq 'cheap_rhythm' } @{ $evening->{'list'} }),
+		'a due monthly rhythm outside the training days is offered at its hour');
+}
 
 done_testing();
 

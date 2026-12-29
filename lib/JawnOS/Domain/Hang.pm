@@ -918,6 +918,27 @@ sub clothesline_head_build {
 	my $say = ref $opt{'say'} eq 'HASH' ? $opt{'say'} : {};
 	my $next_wave = $opt{'next_wave'} ? 1 : 0;
 	my %model = (ref $opt{'model'} eq 'HASH' ? (model => $opt{'model'}) : ());
+	# The occurrence head first: the next due occurrences of the training days,
+	# each scored by how often its slot is kept, how near its usual minute it
+	# sits in elapsed, clock and gap-since-last frames, and what follows the
+	# last step. A step taken twice a day offers its second occurrence; a step
+	# taken early does not drag the day forward. When the training days teach
+	# no slot twice (a fresh house, a synthetic scan) the sequence path below
+	# stands as it did.
+	my $occ = eval { &clothesline_occurrence_head($scan, $server_time, limit => 40,
+		horizon => ($next_wave ? (240 * 60 * 1000) : (90 * 60 * 1000))) } || {};
+	if (ref $occ->{'list'} eq 'ARRAY' && @{ $occ->{'list'} }) {
+		my $rows = &clothesline_rail_filter_rows($occ->{'list'}, $scan);
+		my $running_occ = ($scan->{'current'} && $scan->{'current'}{'running'}) ? $scan->{'current'}{'running'} : undef;
+		if (defined $running_occ && length $running_occ && !grep { $_->{'app'} eq $running_occ } @{$rows}) {
+			unshift @{$rows}, { app => $running_occ, wave => ($occ->{'current_wave'} || 0), sub => $occ->{'current_subwave'} };
+		}
+		$rows = &clothesline_head_horizon($rows, $scan, $server_time, $say, $occ->{'current_wave'}, $occ->{'current_subwave'});
+		$rows = &clothesline_night_guard($rows, $scan, $server_time, $say);
+		$restore->() if $restore;
+		return { head => $rows, wave => ($occ->{'current_wave'} || 0),
+			subwave => (defined $occ->{'current_subwave'} ? $occ->{'current_subwave'} : 0), list => $rows };
+	}
 	# Every app's days and the order the day runs in. The appointment scan reads
 	# only the steps the person starts and stops themselves, so a task or a
 	# default option does not teach the line a routine of its own.
@@ -1002,7 +1023,8 @@ sub clothesline_head_horizon {
 			if ($running->{$app} || ($say->{$app} || '') eq 'include' || $_->{'keep'}) { $keep = 1; }
 			else {
 				my $row = $daily->{'apps'}{$app};
-				my $hour = ref $row eq 'HASH' ? $row->{'hour'} : undef;
+				my $hour = (ref $_ eq 'HASH' && defined $_->{'hour'} && $_->{'hour'} =~ /^\d+$/) ? (0 + $_->{'hour'})
+					: (ref $row eq 'HASH' ? $row->{'hour'} : undef);
 				if (!defined $hour || $hour !~ /^\d+$/) { $keep = 1; }
 				else {
 					my $off = (($hour - $start_hour) % 24) * 3600000;
@@ -1833,10 +1855,19 @@ sub clothesline_anticipatory_week {
 		my $daily = &clothesline_daily_hours($morning, history => $history, live => $live);
 		# The whole day, not the head: every routine the day keeps, and every habit
 		# the one day the routine was read from happened to leave out.
-		my $ant = &clothesline_sequence_anticipate($daily, $morning, limit => 400, all_waves => 1);
-		my @rows = @{ &clothesline_anticipatory_habits(
-			[ grep { ref $_ eq 'HASH' && defined $_->{'app'} && length $_->{'app'} } @{ $ant->{'list'} || [] } ],
-			$daily) };
+		# The whole day from the occurrence model: every slot the training
+		# days kept, in the day's own order. The sequence walk stands by
+		# when no slot qualifies (a fresh house).
+		my $occ_week = &clothesline_occurrence_head($daily, $morning, limit => 400, all => 1);
+		my $ant_list = (ref $occ_week->{'list'} eq 'ARRAY' && @{ $occ_week->{'list'} })
+			? [ grep { ref $_ eq 'HASH' && defined $_->{'app'} && length $_->{'app'} } @{ $occ_week->{'list'} } ]
+			: undef;
+		my $ant = $ant_list ? { list => $ant_list, base => undef }
+			: &clothesline_sequence_anticipate($daily, $morning, limit => 400, all_waves => 1);
+		my @rows = $ant_list ? @{$ant_list}
+			: @{ &clothesline_anticipatory_habits(
+				[ grep { ref $_ eq 'HASH' && defined $_->{'app'} && length $_->{'app'} } @{ $ant->{'list'} || [] } ],
+				$daily) };
 		my @learned = map { $_->{'app'} } @rows;
 		# A day the person curated is its own pills in their order, each in the
 		# routine they put it in; the older shape (a plain list) still reads.

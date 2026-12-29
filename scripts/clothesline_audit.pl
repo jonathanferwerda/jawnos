@@ -471,6 +471,7 @@ if ($replay) {
 	my (@rdays, %bucket);
 	my ($samples, $empty, $lead_sum, $lead_n, $max_lead) = (0, 0, 0, 0, 0);
 	my ($next_n, $top1, $top3) = (0, 0, 0);
+	my ($occ_top1, $occ_top3) = (0, 0);
 	foreach my $seg ( @segments ) {
 		my $times = ref $seg->{'times'} eq 'ARRAY' ? $seg->{'times'} : [];
 		my $seq = ref $seg->{'seq'} eq 'ARRAY' ? $seg->{'seq'} : [];
@@ -522,6 +523,12 @@ if ($replay) {
 				my @top = map { $_->{'app'} } grep { ref $_ eq 'HASH' && defined $_->{'app'} }
 					@head[0 .. (@head > 3 ? 2 : $#head)];
 				if (grep { $_ eq $next_app } @top) { $top3++; $d3++; }
+				# The occurrence model on the same as-of scan: the rebuild's own
+				# next-step score, beside the head the rail hangs today.
+				my $occ = eval { &subs::clothesline_occurrence_head($scan, $t, limit => 8) } || {};
+				my @occ_apps = map { $_->{'app'} } grep { ref $_ eq 'HASH' && defined $_->{'app'} } @{ $occ->{'list'} || [] };
+				if (@occ_apps && $occ_apps[0] eq $next_app) { $occ_top1++; }
+				if (@occ_apps && grep { $_ eq $next_app } @occ_apps[0 .. (@occ_apps > 3 ? 2 : $#occ_apps)]) { $occ_top3++; }
 			}
 		}
 		next unless $ds;
@@ -554,6 +561,10 @@ if ($replay) {
 		top1_rate => $rate->($next_n, $top1),
 		top3 => $top3,
 		top3_rate => $rate->($next_n, $top3),
+		occ_top1 => $occ_top1,
+		occ_top1_rate => $rate->($next_n, $occ_top1),
+		occ_top3 => $occ_top3,
+		occ_top3_rate => $rate->($next_n, $occ_top3),
 		days => \@rdays,
 	};
 }
@@ -778,6 +789,8 @@ else {
 	if ($r->{'next'}) {
 		printf "  next step: top-1 %d%% (%d/%d), top-3 %d%%\n",
 			$r->{'top1_rate'}, $r->{'top1'}, $r->{'next'}, $r->{'top3_rate'};
+		printf "  occurrence next step: top-1 %d%% (%d/%d), top-3 %d%%\n",
+			$r->{'occ_top1_rate'}, $r->{'occ_top1'}, $r->{'next'}, $r->{'occ_top3_rate'};
 	}
 	foreach my $d ( @{ $r->{'days'} || [] } ) {
 		printf "  %s  %d sample(s)  empty %d  mean lead %+s  max %s  next %d  top1 %d%%  top3 %d%%\n",

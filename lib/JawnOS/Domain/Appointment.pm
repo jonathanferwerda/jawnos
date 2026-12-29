@@ -3385,6 +3385,308 @@ sub clothesline_sequence_anticipate {
 }
 
 
+# The occurrence model: what the day keeps, learned per occurrence rather than
+# per app. One slot per (app, occurrence number in the day), each with the
+# minutes since the day's first step and the house-clock minutes it was taken
+# at, the wave (a stretch of the day split on the day's own pause, never a
+# fixed part-of-day bucket) it usually sits in, and how many of the training
+# days kept it. A step taken twice a day is two slots; a weekly step is a slot
+# seen on few days. The clock is adopted here, at the entry, so no caller can
+# read the model's hours in the box's zone.
+sub clothesline_occurrence_model {
+	my ($sessions, %opt) = @_;
+	$sessions = [] unless ref $sessions eq 'ARRAY';
+	my $gap = (defined $opt{'gap'} && $opt{'gap'} > 0) ? $opt{'gap'} : (45 * 60 * 1000);
+	my $restore = &clock_zone_adopt(&clock_zone_house());
+	my (%slots, %any, %trans, %from, %trans2, %from2, %pool_gaps);
+	my $days = 0;
+	foreach my $s (@{$sessions}) {
+		next unless ref $s eq 'HASH' && ref $s->{'seq'} eq 'ARRAY' && @{ $s->{'seq'} };
+		my @seq = @{ $s->{'seq'} };
+		my @times = ref $s->{'times'} eq 'ARRAY' ? @{ $s->{'times'} } : ();
+		my $start = (@times && defined $times[0] && $times[0] =~ /^\d+$/) ? (0 + $times[0])
+			: (defined $s->{'start'} && $s->{'start'} =~ /^\d+$/) ? (0 + $s->{'start'}) : undef;
+		$days++;
+		my (%seen_day, %occ, %last_elapsed);
+		my ($wave, $prev) = (0, undef);
+		for my $i (0 .. $#seq) {
+			my $app = $seq[$i];
+			next unless defined $app && length $app;
+			my $ms = (@times > $i && defined $times[$i] && $times[$i] =~ /^\d+$/) ? (0 + $times[$i]) : undef;
+			$wave++ if defined $ms && defined $prev && $i > 0 && ($ms - $prev) > $gap;
+			$prev = $ms if defined $ms;
+			my $n = ++$occ{$app};
+			$any{$app} = 1 unless $seen_day{$app}++;
+			my $slot = ($slots{$app} ||= {})->{$n} ||= { days => 0, elapsed => [], clock => [], waves => [], gaps => [] };
+			if (defined $ms && defined $start) {
+				my $el = int(($ms - $start) / 60000 + 0.5);
+				push @{ $slot->{'elapsed'} }, $el;
+				# The gap this occurrence follows: how long after its own last
+				# time today it usually comes. For a step the day cycles through
+				# (the sixth living_room), the count's minute means little - how
+				# many cycles today has run - but the gap since its last time is
+				# the day's own rhythm and predicts the next one.
+				push @{ $slot->{'gaps'} }, ($el - $last_elapsed{$app})
+					if $n >= 2 && defined $last_elapsed{$app};
+				push @{ $pool_gaps{$app} }, ($el - $last_elapsed{$app})
+					if defined $last_elapsed{$app};
+				$last_elapsed{$app} = $el;
+				my @t = localtime(int($ms / 1000));
+				push @{ $slot->{'clock'} }, ($t[2] * 60 + $t[1]) if @t >= 3;
+				push @{ $slot->{'waves'} }, $wave;
+			}
+			if ($i > 0 && defined $seq[$i - 1] && length $seq[$i - 1]) {
+				$trans{ $seq[$i - 1] }{$app}++;
+				$from{ $seq[$i - 1] }++;
+				if ($i > 1 && defined $seq[$i - 2] && length $seq[$i - 2]) {
+					$trans2{ $seq[$i - 2] }{ $seq[$i - 1] }{$app}++;
+					$from2{ $seq[$i - 2] }{ $seq[$i - 1] }++;
+				}
+			}
+		}
+		foreach my $app (keys %seen_day) {
+			for my $n (keys %{ $slots{$app} || {} }) { $slots{$app}{$n}{'days'}++ if $occ{$app} >= $n; }
+		}
+	}
+	$restore->() if $restore;
+	return { days => $days, slots => \%slots, any => \%any, trans => \%trans, from => \%from, trans2 => \%trans2, from2 => \%from2, pool_gaps => \%pool_gaps };
+}
+
+# The next occurrences the day is due, scored from the occurrence model: for
+# each app the slot after the ones already done today, kept when its usual
+# minute is within the horizon ahead or already past (an overdue slot is
+# still the likeliest next press; a skipped one is never required, and a step
+# done early never drags the day forward, because nothing here advances by
+# position). The score is how often the slot was kept, faded by how far its
+# usual minute sits from now, in whichever of the elapsed, clock and
+# gap-since-last frames that slot keeps tightest; what followed the last
+# step multiplies the score, so a cycle's order leads inside its wave. A
+# due rhythm the training fortnight never held (a monthly step) joins from the
+# scan's own rhythm evidence. With all=>1 (the settings week's whole day)
+# done is ignored and the slots come back in the day's own order, once per app.
+sub clothesline_occurrence_head {
+	my ($scan, $now, %opt) = @_;
+	$scan = {} unless ref $scan eq 'HASH';
+	$now = &rightNow() unless defined $now && $now =~ /^\d+$/;
+	my $limit = $opt{'limit'} || 40;
+	my $horizon = (defined $opt{'horizon'} && $opt{'horizon'} > 0) ? $opt{'horizon'} : (240 * 60 * 1000);
+	my $all = $opt{'all'} ? 1 : 0;
+	my $restore = &clock_zone_adopt(&clock_zone_house());
+	my $sessions = ref $scan->{'sessions'} eq 'ARRAY' ? $scan->{'sessions'} : [];
+	my $gap = (ref $scan->{'pause'} && $scan->{'pause'} =~ /^\d+$/ && $scan->{'pause'} > 0)
+		? (0 + $scan->{'pause'}) : (45 * 60 * 1000);
+	my $model = &clothesline_occurrence_model($sessions, gap => $gap);
+	# Transitions from the banked 90-day predictor when it is there: fourteen
+	# days of sessions are too sparse to learn a cycle's order, and the utility
+	# already keeps the long count. The sessions' own transitions stand in
+	# when no banked model exists (a test, a fresh house).
+	my $banked = eval { &cache_get({ app => '__president', context => 'clothesline_predictor' }) };
+	if (ref $banked eq 'HASH' && ref $banked->{'trans'} eq 'HASH') {
+		$model->{'trans'} = $banked->{'trans'};
+		$model->{'from'} = $banked->{'from'};
+		$model->{'trans2'} = $banked->{'trans2'} if ref $banked->{'trans2'} eq 'HASH';
+		$model->{'from2'} = $banked->{'from2'} if ref $banked->{'from2'} eq 'HASH';
+		$model->{'trans2n'} = $banked->{'trans2n'} if ref $banked->{'trans2n'} eq 'HASH';
+	}
+	my $total = $model->{'days'} || 0;
+	my $apps_row = ref $scan->{'apps'} eq 'HASH' ? $scan->{'apps'} : {};
+	my $done = ($all || ref $scan->{'done'} ne 'HASH') ? {} : $scan->{'done'};
+	my $running = ref $scan->{'running'} eq 'HASH' ? $scan->{'running'} : {};
+	my $day_start = (ref $scan->{'day'} eq 'HASH' && defined $scan->{'day'}{'start'} && $scan->{'day'}{'start'} =~ /^\d+$/)
+		? (0 + $scan->{'day'}{'start'})
+		: (ref $scan->{'current'} eq 'HASH' && defined $scan->{'current'}{'start'} && $scan->{'current'}{'start'} =~ /^\d+$/)
+			? (0 + $scan->{'current'}{'start'}) : undef;
+	my $now_elapsed = (defined $day_start && $now >= $day_start) ? int(($now - $day_start) / 60000 + 0.5) : undef;
+	my @now_t = localtime(int($now / 1000));
+	my $now_clock = (@now_t >= 3) ? ($now_t[2] * 60 + $now_t[1]) : undef;
+	my $median = sub {
+		my ($list) = @_;
+		return undef unless ref $list eq 'ARRAY' && @{$list};
+		my @s = sort { $a <=> $b } @{$list};
+		my $mid = int($#s / 2);
+		return (@s % 2) ? $s[$mid] : int(($s[$mid] + $s[$mid + 1]) / 2 + 0.5);
+	};
+	my $mode_wave = sub {
+		my ($list) = @_;
+		return 0 unless ref $list eq 'ARRAY' && @{$list};
+		my %count;
+		$count{$_}++ for @{$list};
+		my ($best, $n) = (0, -1);
+		foreach my $w (sort { $a <=> $b } keys %count) {
+			if ($count{$w} > $n) { ($best, $n) = ($w, $count{$w}); }
+		}
+		return $best;
+	};
+	# How tightly a slot keeps its minute: the interquartile spread of its own
+	# elapsed minutes, floored so a burst's steps minutes apart still order
+	# sharply and capped so a loose slot (a bath somewhere in the evening)
+	# stays broad. This is the kernel width below.
+	my $sigma_of = sub {
+		my ($list) = @_;
+		return 60 unless ref $list eq 'ARRAY' && @{$list} >= 4;
+		my @s = sort { $a <=> $b } @{$list};
+		my $q = sub { my ($f) = @_; return $s[int($f * $#s + 0.5)]; };
+		my $iqr = &{$q}(0.75) - &{$q}(0.25);
+		my $sigma = $iqr / 1.349;
+		$sigma = 12 if $sigma < 12;
+		$sigma = 180 if $sigma > 180;
+		return $sigma;
+	};
+	my $last_app;
+	my $prev_app;
+	if (ref $scan->{'last_two'} eq 'ARRAY' && @{ $scan->{'last_two'} }) {
+		$last_app = $scan->{'last_two'}[-1];
+		$prev_app = $scan->{'last_two'}[-2] if @{ $scan->{'last_two'} } >= 2;
+	}
+	elsif (ref $scan->{'last'} eq 'HASH' && defined $scan->{'last'}{'app'}) {
+		$last_app = $scan->{'last'}{'app'};
+	}
+	my @cand;
+	foreach my $app (sort keys %{ $model->{'any'} }) {
+		my $occ = ($done->{$app} || 0) + 1;
+		my $slot = $model->{'slots'}{$app}{$occ};
+		next unless ref $slot eq 'HASH';
+		next unless $slot->{'days'} >= 2 || $all;
+		my $elapsed = &{$median}($slot->{'elapsed'});
+		my $clock = &{$median}($slot->{'clock'});
+		next unless defined $elapsed || defined $clock;
+		# P(this occurrence is kept | the previous one was): the unconditional
+		# rate would bury a cycling step's seventh time under its first's,
+		# though a day that took it six times takes it a seventh nearly always.
+		my $prev_days = $occ > 1 ? ($model->{'slots'}{$app}{$occ - 1}{'days'} || 0) : $total;
+		my $p = $prev_days ? (($slot->{'days'} + 0.5) / ($prev_days + 1)) : 0;
+		my $row = $apps_row->{$app};
+		if (!$all && ref $row eq 'HASH' && ($row->{'cadence'} || 0) >= 5 && ($row->{'days'} || 0) >= 4 && !$row->{'due'}) {
+			$p *= 0.3;
+		}
+		# The tighter frame wins per slot: a step kept at the same clock hour
+		# however the wake drifts reads on the clock; a step kept an hour after
+		# waking reads on elapsed time; a step already taken today reads on the
+		# gap since its last time today plus its usual gap. The kernel width is
+		# the chosen frame's spread.
+		my ($delta_e, $delta_c, $delta_g);
+		my $sigma_g;
+		if (defined $now_elapsed && defined $elapsed) { $delta_e = $elapsed - $now_elapsed; }
+		if (defined $now_clock && defined $clock) { $delta_c = ((($clock - $now_clock) + 720) % 1440) - 720; }
+		my $done_n = $done->{$app} || 0;
+		if ($done_n > 0 && defined $now_elapsed && defined $day_start
+			&& ref $scan->{'done_ms'} eq 'HASH' && ref $scan->{'done_ms'}{$app} eq 'ARRAY'
+			&& @{ $scan->{'done_ms'}{$app} }) {
+			# The pooled gap: how long after its own last time today the step
+			# usually comes again, over every repeat in the training days. A
+			# cycling step's count this far varies by day, so its next time is
+			# better read from its last time today plus this gap than from the
+			# minute its nth occurrence fell on other days.
+			my $gap_list = $model->{'pool_gaps'}{$app};
+			my $gap_med = &{$median}($gap_list);
+			if (defined $gap_med) {
+				my $last_ms = $scan->{'done_ms'}{$app}[-1];
+				my $expected = int(($last_ms - $day_start) / 60000 + 0.5) + $gap_med;
+				$delta_g = $expected - $now_elapsed;
+				$sigma_g = &{$sigma_of}($gap_list);
+			}
+		}
+		my $delta;
+		my $sigma;
+		my $sigma_e = &{$sigma_of}($slot->{'elapsed'});
+		my $sigma_c = &{$sigma_of}($slot->{'clock'});
+		my @frames;
+		push @frames, [$delta_g, $sigma_g] if defined $delta_g;
+		push @frames, [$delta_e, $sigma_e] if defined $delta_e;
+		push @frames, [$delta_c, $sigma_c] if defined $delta_c;
+		# Any frame that puts the slot near now keeps it: a cycling step's
+		# count-minute can be hours off while its gap-since-last is minutes
+		# away, and excluding it on the count frame alone loses the step the
+		# day is in the middle of. The kernel is the best frame's.
+		my $kernel = 0;
+		foreach my $f (@frames) {
+			next if !$all && $f->[0] * 60000 > $horizon;
+			next if !$all && $f->[0] < -240;
+			# An overdue slot fades slower than a future one approaches: a
+			# daily step whose tight minute passed while the day ran errands
+			# is still the likeliest next press, not a forgotten one.
+			my $sig = $f->[0] < 0 ? ($f->[1] * 3 > 60 ? $f->[1] * 3 : 60) : $f->[1];
+			my $k = exp(-0.5 * (($f->[0] / $sig) ** 2));
+			if ($k > $kernel) { $kernel = $k; ($delta, $sigma) = @{$f}; }
+		}
+		if ($all && !defined $delta && @frames) { ($delta, $sigma) = @{ $frames[0] }; }
+		next unless defined $delta;
+		my $pt = 0;
+		my $used2 = 0;
+		my $p1 = 0;
+		if (defined $last_app && ($model->{'from'}{$last_app} || 0) > 0) {
+			$p1 = (($model->{'trans'}{$last_app}{$app} || 0) + 0.15) / ($model->{'from'}{$last_app} + 1);
+		}
+		if (defined $prev_app && defined $last_app && ($model->{'from2'}{$prev_app}{$last_app} || 0) > 0) {
+			my $support = ref $model->{'trans2n'} eq 'HASH'
+				? ($model->{'trans2n'}{$prev_app}{$last_app}{$app} || 0)
+				: ($model->{'trans2'}{$prev_app}{$last_app}{$app} || 0);
+			my $p2 = ($model->{'trans2'}{$prev_app}{$last_app}{$app} || 0) / $model->{'from2'}{$prev_app}{$last_app};
+			if ($support >= 2 && $p2 >= 0.1) { $pt = $p2; $used2 = 1; }
+		}
+		$pt = $p1 if !$used2;
+		my $score = $p * $kernel * (0.25 + 2.2 * $pt);
+		$score *= 1.3 if $running->{$app};
+		push @cand, {
+			app => $app, occ => $occ, score => $score, p => $p, pt => $pt, kernel => $kernel, sigma_min => $sigma, delta_min => $delta,
+			wave => &{$mode_wave}($slot->{'waves'}), hour => (defined $clock ? int(($clock + 30) / 60) % 24 : undef),
+			elapsed_min => $elapsed, clock_min => $clock,
+			off => (defined $elapsed ? $elapsed * 60000 : undef),
+		};
+	}
+	# A due rhythm the training days never held: the scan's monthly evidence.
+	foreach my $app (sort keys %{$apps_row}) {
+		next if $model->{'any'}{$app};
+		next if $done->{$app};
+		my $row = $apps_row->{$app};
+		next unless ref $row eq 'HASH' && $row->{'due'} && $row->{'rhythm_regular'} && $row->{'rhythm_fresh'};
+		next unless defined $row->{'rhythm_cadence'} && $row->{'rhythm_cadence'} >= 5 && $row->{'rhythm_cadence'} <= 31;
+		next unless ($row->{'rhythm_episodes'} || 0) >= 2;
+		next unless defined $row->{'hour'} && $row->{'hour'} =~ /^\d+$/;
+		my $clock = (0 + $row->{'hour'}) * 60;
+		my $elapsed;
+		if (defined $day_start) {
+			my @st = localtime(int($day_start / 1000));
+			my $start_clock = (@st >= 3) ? ($st[2] * 60 + $st[1]) : 0;
+			$elapsed = (($clock - $start_clock) % 1440);
+		}
+		my $delta;
+		if (defined $now_elapsed && defined $elapsed) { $delta = $elapsed - $now_elapsed; }
+		elsif (defined $now_clock) { $delta = ((($clock - $now_clock) + 720) % 1440) - 720; }
+		next unless defined $delta;
+		next if !$all && $delta * 60000 > $horizon;
+		my $fade = $delta >= 0 ? exp(-$delta / 120) : exp($delta / 240);
+		my $hour = 0 + $row->{'hour'};
+		my $wave = ($hour >= 22 || $hour < 5) ? 4 : $hour >= 17 ? 3 : $hour >= 14 ? 2 : $hour >= 11 ? 1 : 0;
+		push @cand, {
+			app => $app, occ => 1, score => 0.12 * $fade, p => 0.12, delta_min => $delta,
+			wave => $wave, hour => $hour, elapsed_min => $elapsed, clock_min => $clock,
+			off => (defined $elapsed ? $elapsed * 60000 : undef), rhythm => 1,
+		};
+	}
+	my @out;
+	if ($all) {
+		my %seen;
+		foreach my $c (sort { (defined $a->{'elapsed_min'} ? $a->{'elapsed_min'} : 1e9) <=> (defined $b->{'elapsed_min'} ? $b->{'elapsed_min'} : 1e9)
+			|| (defined $a->{'clock_min'} ? $a->{'clock_min'} : 1e9) <=> (defined $b->{'clock_min'} ? $b->{'clock_min'} : 1e9)
+			|| $a->{'app'} cmp $b->{'app'} } @cand) {
+			next if $seen{ $c->{'app'} }++;
+			$c->{'sub'} = $c->{'wave'};
+			push @out, $c;
+		}
+	}
+	else {
+		foreach my $c (sort { $b->{'score'} <=> $a->{'score'} || $a->{'delta_min'} <=> $b->{'delta_min'} || $a->{'app'} cmp $b->{'app'} } @cand) {
+			$c->{'sub'} = $c->{'wave'};
+			push @out, $c;
+		}
+	}
+	@out = @out[0 .. $limit - 1] if @out > $limit;
+	my $current_wave = (@out && defined $out[0]{'wave'}) ? $out[0]{'wave'} : 0;
+	$restore->() if $restore;
+	return { list => \@out, current_wave => $current_wave, current_subwave => $current_wave, days => $total };
+}
+
 # ---- activity and Health Connect appointments -------------------------
 
 our @ACTIVITY_APPT_KEYS = qw(walking running cycling driving still sleep);
