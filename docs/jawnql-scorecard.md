@@ -44,9 +44,14 @@ slices whose engine must exist.
 The SQL corpus and differential oracle belong to the slice 0 corpus work
 (`scripts/jawnql_sql_corpus.pl`, `scripts/jawnql_differential.pl`,
 `t/fixtures/jawnql-sql-corpus.json`, `t/fixtures/jawnql-differential.json`). The
-scorecard records the corpus entry count when the fixture is published and folds a
-differential summary passed with `--differential-json FILE` into the correctness row;
-until then the corpus cell reads `pending`.
+scorecard reads `t/fixtures/jawnql-sql-corpus.json` by default (or `--corpus FILE`):
+it counts the `statements` entries and the `assignments`/`unsupported` lists so the
+correctness cell reads `corpus available (<N> statements, <M> unsupported assigned)`.
+It reads the differential golden `t/fixtures/jawnql-differential.json` by default (or
+`--differential-json FILE`), counting `dialect.cases`, `schema_probes` and `coverage`
+features and reporting `differential golden (...)`; a `{total, passed, failed}`
+comparison report is folded into the correctness gate too. Missing fixtures keep the
+cell `pending`.
 
 ## What is measured
 
@@ -183,6 +188,71 @@ jawnql's slice 2/6 must report `fsyncs_per_commit_batch`, `idle_wakeups` and
 `idle_network_bytes` for the same gates (budget: <= 1 fsync per batch, 0 idle wakeups,
 0 idle network bytes).
 
+## Compression policy measurements (decision 14)
+
+`scripts/jawnql_scorecard.pl --compression` (and `scripts/jawnql_bench.pl
+--compress-profile`) measures compressibility on copies of the same databases before any
+codec is enabled for a collection. Method: SQLite `dbstat` groups pages by collection;
+up to 32 pages per collection are sampled evenly and compressed as one block with
+`zstd -1` and `zstd -3` (zstd 1.5.7 CLI); up to 60 values of 256+ bytes per
+`LONGTEXT`/`BLOB` column are sampled for the overflow policy; a 96-page whole-database
+sample gives the overall ratio. A collection recommends a codec only when it saves >=
+12.5% (ratio <= 0.875), matching the format threshold; otherwise `none`. FTS5 shadow
+tables are excluded (postings policy, slice 5). The recorded baseline is
+`t/fixtures/jawnql-compression-policy.json`; every collection still starts at `none`.
+
+### Measured baseline — 2026-12-29
+
+| profile | database sample zstd1 / zstd3 | collections meeting >=12.5% | recommendations | overflow columns meeting |
+|---|---:|---:|---|---:|
+| house | 0.374 / 0.369 | 12/12 | zstd:1 (hot/warm), zstd:3 (cold) | 8/8 (all zstd:1) |
+| code_index | 0.651 / 0.634 | 9/9 | zstd:1 (5), fts postings (4, slice 5) | 0/1 (`chunk.vector` 0.925 -> none) |
+| memory_index | 0.527 / 0.513 | 6/6 | zstd:1 (4), fts postings (2) | 0/1 (`chunk.vector` 0.925 -> none) |
+
+House collections (MB are SQLite page bytes before compression):
+
+| collection | class | MB | zstd1 | zstd3 | threshold | recommended |
+|---|---|---:|---:|---:|---|---|
+| `appointments` | hot | 60.12 | 0.349 | 0.342 | met | `zstd:1` |
+| `mcp_calls` | cold | 29.02 | 0.195 | 0.197 | met | `zstd:3` |
+| `continent` | cold | 28.29 | 0.318 | 0.320 | met | `zstd:3` |
+| `warehouse` | cold | 15.27 | 0.339 | 0.344 | met | `zstd:3` |
+| `idx2_continent` | cold | 14.22 | 0.364 | 0.363 | met | `zstd:3` |
+| `cache` | hot | 11.39 | 0.363 | 0.344 | met | `zstd:1` |
+| `settings` | hot | 9.21 | 0.517 | 0.513 | met | `zstd:1` |
+| `sqlite_autoindex_continent_1` | cold | 9.11 | 0.553 | 0.552 | met | `zstd:3` |
+| `sqlite_autoindex_appointments_1` | hot | 8.72 | 0.688 | 0.685 | met | `zstd:1` |
+| `window_events` | cold | 8.45 | 0.144 | 0.144 | met | `zstd:3` |
+| `agent_step` | cold | 8.05 | 0.313 | 0.295 | met | `zstd:3` |
+| `where_calls` | cold | 7.68 | 0.150 | 0.146 | met | `zstd:3` |
+
+Overflow values (`LONGTEXT`/`BLOB` columns, 256+ bytes):
+
+| profile | column | values | sample KiB | zstd1 | zstd3 | threshold | recommended |
+|---|---|---:|---:|---:|---:|---|---|
+| house | `appointments.data` | 60 | 113.9 | 0.265 | 0.275 | met | `zstd:1` |
+| house | `appointments.notes` | 39 | 287.1 | 0.753 | 0.753 | met | `zstd:1` |
+| house | `appointments.start_notes` | 60 | 94.8 | 0.756 | 0.756 | met | `zstd:1` |
+| house | `appointments.end_notes` | 38 | 31.6 | 0.759 | 0.758 | met | `zstd:1` |
+| house | `appointments.file` | 60 | 53.2 | 0.246 | 0.247 | met | `zstd:1` |
+| house | `appointments.measures` | 60 | 19.4 | 0.230 | 0.236 | met | `zstd:1` |
+| house | `appointments.options` | 60 | 17.6 | 0.152 | 0.152 | met | `zstd:1` |
+| house | `cache.data` | 12 | 723.8 | 0.470 | 0.456 | met | `zstd:1` |
+| code_index | `chunk.vector` | 60 | 180.2 | 0.925 | 0.925 | **not met** | `none` |
+| memory_index | `chunk.vector` | 60 | 180.2 | 0.925 | 0.925 | **not met** | `none` |
+
+Notes:
+
+- `lz4` is not installed on this host and is unmeasured; hot/warm pages therefore
+  recommend `zstd:1` until lz4 is measured. Every collection still starts at `none`;
+  enabling a codec requires this ratio plus the scorecard CPU/battery row (decision 14).
+- Vectors (`chunk.vector`) are effectively incompressible at the threshold (0.925); they
+  get `none` here and scalar/int8 quantization in slice 5, not blind compression.
+- Run `perl scripts/jawnql_bench.pl --db <copy> --compress-profile --json` for detail
+  (including per-block `ms` and `mb_per_s`), or
+  `perl scripts/jawnql_scorecard.pl --compression --compare-sqlite` to fold the probe
+  into the report and the `compression_probe` gate.
+
 ## Per-slice scorecard rows
 
 Every slice adds a row with `--slice <n> --record` (the harness replaces the row with the
@@ -194,7 +264,7 @@ the same fixtures on copies of the same databases.
 
 | Slice | Date | Engine | Correctness | Speed | Writes | Storage | Power | Memory | Gate |
 |---|---|---|---|---|---|---|---|---|---|
-| 0 | 2026-12-29T20:15:43Z | sqlite baseline (jawnql pending) | 21/21 query hashes, errors 0, corpus pending | p50<=8.352 ms, p95<=9.369 ms | insert 618082 ops/s | code_index 246.4 MB, house 345.9 MB, memory_index 2.1 MB | cpu 310 ms, ctx 0, disk 0.0 MB | peak RSS 20.2 MB | pending |
+| 0 | 2026-12-29T20:43:29Z | sqlite baseline (jawnql pending) | 21/21 query hashes, errors 0, corpus available (6530 statements, 24 unsupported assigned); differential golden (46 dialect cases, 12 probes) | p50<=4.842 ms, p95<=6.236 ms | insert 613561 ops/s | code_index 246.4 MB, house 346.2 MB, memory_index 2.1 MB, compression 27/27 >=12.5% | cpu 230 ms, ctx 0, disk 0.0 MB | peak RSS 38.0 MB | pending |
 <!-- jawnql-scorecard:auto:end -->
 
 ## Gate policy and maintenance

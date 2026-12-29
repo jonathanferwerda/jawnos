@@ -60,6 +60,7 @@ use POSIX qw(ceil);
 use Time::HiRes qw(time);
 
 our $SCHEMA         = 'jawnql-bench/1';
+our $COMPRESS_SCHEMA = 'jawnql-compress-profile/1';
 our $PROBE_TABLE    = 'jawnql_bench_probe';
 our $COMMIT_PROBE   = 'jawnql_bench_probe_commit';
 our $DEFAULT_REPEAT = 25;
@@ -647,6 +648,357 @@ sub measure {
 	return $result;
 }
 
+sub find_exe {
+	my ($name) = @_;
+	return undef unless defined $ENV{'PATH'} && length $ENV{'PATH'};
+	for my $dir (split /:/, $ENV{'PATH'}) {
+		next unless length $dir;
+		my $candidate = File::Spec->catfile($dir, $name);
+		return $candidate if -f $candidate && -x $candidate;
+	}
+	return undef;
+}
+
+sub zstd_version {
+	my ($zstd) = @_;
+	return undef unless defined $zstd;
+	my $pid = open my $fh, '-|', $zstd, '--version';
+	return undef unless defined $pid;
+	local $/;
+	my $out = <$fh>;
+	close $fh;
+	return undef if (($? >> 8) != 0) || !defined $out;
+	my ($version) = $out =~ /v(\d+\.\d+\.\d+)/;
+	return $version;
+}
+
+sub compress_block {
+	my ($bytes, $level, $zstd, $workdir, $tag) = @_;
+	return undef if !defined $zstd || !defined $bytes || !length $bytes;
+	my $input = File::Spec->catfile($workdir, 'jawnql-cz-' . safe_label($tag) . "-$$.in");
+	open my $fh, '>:raw', $input or die "jawnql_bench: cannot write $input: $!\n";
+	print $fh $bytes;
+	close $fh or die "jawnql_bench: cannot close $input: $!\n";
+	my $t0 = time();
+	my $pid = open my $pipe, '-|', $zstd, '-q', '-c', "-$level", $input;
+	if (!defined $pid) {
+		unlink $input;
+		die "jawnql_bench: cannot run $zstd: $!\n";
+	}
+	local $/;
+	my $compressed = <$pipe>;
+	close $pipe;
+	my $exit = $? >> 8;
+	my $ms = (time() - $t0) * 1000.0;
+	unlink $input;
+	die "jawnql_bench: zstd -$level exited $exit\n" if $exit != 0;
+	$compressed = '' unless defined $compressed;
+	my $raw = length $bytes;
+	my $stored = length $compressed;
+	return {
+		raw_bytes        => $raw,
+		compressed_bytes => $stored,
+		ratio            => $raw > 0 ? $stored / $raw : undef,
+		savings          => $raw > 0 ? 1 - ($stored / $raw) : undef,
+		ms               => $ms,
+		mb_per_s         => $ms > 0 ? ($raw / 1048576.0) / ($ms / 1000.0) : undef,
+	};
+}
+
+sub read_page_bytes {
+	my ($path, $page_size, $pagenos) = @_;
+	open my $fh, '<:raw', $path or die "jawnql_bench: cannot read $path: $!\n";
+	my $bytes = '';
+	for my $page (@$pagenos) {
+		next unless defined $page && $page > 0;
+		seek($fh, ($page - 1) * $page_size, 0);
+		my $chunk;
+		my $n = read($fh, $chunk, $page_size);
+		$bytes .= $chunk if defined $n && $n > 0;
+	}
+	close $fh;
+	return $bytes;
+}
+
+sub sample_list {
+	my ($list, $limit) = @_;
+	my @items = @$list;
+	return [] unless @items;
+	return \@items if !defined $limit || $limit <= 0 || @items <= $limit;
+	my $n = scalar @items;
+	my @out;
+	for my $i (0 .. $limit - 1) {
+		push @out, $items[int($i * $n / $limit)];
+	}
+	return \@out;
+}
+
+my %COLD_COLLECTION = map { $_ => 1 } qw(
+	continent mcp_calls where_calls window_events power_sample power_bucket
+	webui_latency agent_step clothesline_hangs clothesline_opens usage_sessions
+	warehouse appointments_daily ai_spend
+);
+my %HOT_COLLECTION = map { $_ => 1 } qw(
+	appointments appts settings websockets cache meta devices options tickets
+);
+
+sub collection_policy_class {
+	my ($name) = @_;
+	my $text = defined $name ? $name : '';
+	if ($text =~ /(?:_fts(?:_data|_idx|_content|_docsize|_config)?\z|_fts_)/i) {
+		return ('fts', 'postings (slice 5)');
+	}
+	my $target = $text;
+	if ($text =~ /\A(?:idx\d*_|sqlite_autoindex_)([A-Za-z0-9_]+)/) {
+		$target = $1;
+	}
+	for my $cold (sort keys %COLD_COLLECTION) {
+		return ('cold', 'cold') if $target =~ /\A\Q$cold\E/;
+	}
+	for my $hot (sort keys %HOT_COLLECTION) {
+		return ('hot', 'hot') if $target =~ /\A\Q$hot\E/;
+	}
+	return ('warm', 'warm');
+}
+
+sub compress_recommendation {
+	my ($class, $ratio1, $ratio3) = @_;
+	return 'none (postings policy, slice 5)' if $class eq 'fts';
+	my @ratios = grep { defined } ($ratio1, $ratio3);
+	return 'none' unless @ratios;
+	my ($best) = sort { $a <=> $b } @ratios;
+	return 'none' if (1 - $best) < 0.125 - 1e-9;
+	return 'zstd:3' if $class eq 'cold';
+	return 'zstd:1';
+}
+
+sub annotate_compress {
+	my ($class, $block1, $block3) = @_;
+	my $r1 = defined $block1 && defined $block1->{'ratio'} ? $block1->{'ratio'} : undef;
+	my $r3 = defined $block3 && defined $block3->{'ratio'} ? $block3->{'ratio'} : undef;
+	my $met = defined $r1 && $r1 <= 0.875 - 1e-9 || defined $r3 && $r3 <= 0.875 - 1e-9;
+	return {
+		zstd1              => $block1,
+		zstd3              => $block3,
+		lz4                => undef,
+		lz4_note           => 'lz4 codec not installed on the measuring host',
+		threshold_permille => 125,
+		min_savings        => 0.125,
+		threshold_met      => $met ? JSON::PP::true : JSON::PP::false,
+		recommended_codec  => compress_recommendation($class, $r1, $r3),
+	};
+}
+
+sub compress_profile {
+	my (%args) = @_;
+	my $source = $args{'db'};
+	die "jawnql_bench: --db is required\n" unless defined $source && length $source;
+	$source = abs_path($source) if -e $source;
+	die "jawnql_bench: database not found: $source\n" unless -s $source;
+
+	my $zstd = find_exe('zstd');
+	my $page_limit = defined $args{'pages'} ? 0 + $args{'pages'} : 48;
+	my $db_pages = defined $args{'db_pages'} ? 0 + $args{'db_pages'} : 128;
+	my $value_limit = defined $args{'values'} ? 0 + $args{'values'} : 100;
+	my $value_bytes_cap = defined $args{'value_bytes_cap'} ? 0 + $args{'value_bytes_cap'} : 262144;
+	my $collection_limit = defined $args{'collections'} ? 0 + $args{'collections'} : 25;
+	my $label = defined $args{'label'} && length $args{'label'} ? $args{'label'} : basename($source);
+
+	my $result = {
+		schema             => $COMPRESS_SCHEMA,
+		label              => $label,
+		source_db          => $source,
+		status             => 'ok',
+		threshold_permille => 125,
+		min_savings        => 0.125,
+		levels             => [1, 3],
+		collections        => {},
+		overflow_columns   => [],
+		lz4                => undef,
+		lz4_note           => 'lz4 codec not installed; measure lz4 before enabling it for hot pages',
+	};
+	if (!defined $zstd) {
+		$result->{'status'} = 'zstd_missing';
+		$result->{'note'} = 'zstd CLI not found; compression ratios were not measured';
+		return $result;
+	}
+	$result->{'zstd_version'} = zstd_version($zstd);
+
+	my $workdir = $args{'workdir'};
+	if (defined $workdir && length $workdir) {
+		make_path($workdir) unless -d $workdir;
+	}
+	else {
+		$workdir = tempdir('jawnql-compress-XXXXXX', TMPDIR => 1, CLEANUP => 1);
+	}
+	my $copy = File::Spec->catfile($workdir, 'compress-' . safe_label($label) . '-' . $$ . '.db');
+	copy_database($source, $copy);
+
+	my $dbh = connect_db($copy);
+	my $page_size = pragma_value($dbh, 'page_size');
+	my $page_count = pragma_value($dbh, 'page_count');
+	$result->{'page_size'} = $page_size;
+	$result->{'page_count'} = $page_count;
+
+	if ($page_size && $page_count) {
+		my @all_pages = (1 .. $page_count);
+		my $sample = sample_list(\@all_pages, $db_pages);
+		my $bytes = read_page_bytes($copy, $page_size, $sample);
+		my $b1 = compress_block($bytes, 1, $zstd, $workdir, "$label-db-1");
+		my $b3 = compress_block($bytes, 3, $zstd, $workdir, "$label-db-3");
+		$result->{'database_sample'} = {
+			sample_pages => scalar @$sample,
+			raw_bytes    => length $bytes,
+			zstd1        => $b1,
+			zstd3        => $b3,
+			recommended_codec => compress_recommendation('warm',
+				$b1 && $b1->{'ratio'}, $b3 && $b3->{'ratio'}),
+		};
+	}
+
+	my $collections = eval {
+		$dbh->selectall_arrayref(
+			'SELECT name, count(*) AS pages, sum(pgsize) AS bytes FROM dbstat GROUP BY name ORDER BY bytes DESC',
+			{ Slice => {} });
+	};
+	if (!$collections || ref $collections ne 'ARRAY') {
+		$result->{'status'} = 'dbstat_unavailable';
+		$result->{'note'} = 'SQLite dbstat is not available; per-collection ratios were not measured';
+		eval { $dbh->disconnect };
+		unlink $copy, "$copy-wal", "$copy-shm" unless $args{'keep'};
+		return $result;
+	}
+	my @top = grep { ($_->{'bytes'} || 0) >= 8192 } @$collections;
+	@top = @top[0 .. ($collection_limit - 1)] if @top > $collection_limit;
+	for my $coll (@top) {
+		my $name = $coll->{'name'};
+		next unless defined $name && length $name;
+		my ($class, $ownership) = collection_policy_class($name);
+		my $pg_sth = $dbh->prepare('SELECT pageno FROM dbstat WHERE name = ? ORDER BY pageno');
+		$pg_sth->execute($name);
+		my @pagenos = map { $_->[0] } @{ $pg_sth->fetchall_arrayref };
+		$pg_sth->finish;
+		my $sample = sample_list(\@pagenos, $page_limit);
+		my $bytes = read_page_bytes($copy, $page_size, $sample);
+		next unless length $bytes;
+		my $b1 = compress_block($bytes, 1, $zstd, $workdir, "$label-$name-1");
+		my $b3 = compress_block($bytes, 3, $zstd, $workdir, "$label-$name-3");
+		my $info = annotate_compress($class, $b1, $b3);
+		$info->{'pages'}        = 0 + ($coll->{'pages'} || 0);
+		$info->{'bytes'}        = 0 + ($coll->{'bytes'} || 0);
+		$info->{'sample_pages'} = scalar @$sample;
+		$info->{'sample_bytes'} = length $bytes;
+		$info->{'class'}        = $class;
+		$info->{'ownership'}    = $ownership;
+		$result->{'collections'}{$name} = $info;
+	}
+
+	my $tables = eval {
+		$dbh->selectall_arrayref(
+			"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND sql NOT LIKE 'CREATE VIRTUAL%'",
+			{ Slice => {} });
+	} || [];
+	my $column_budget = 20;
+	my @overflow;
+	for my $trow (@$tables) {
+		last if $column_budget <= 0;
+		my $table = $trow->{'name'};
+		next unless defined $table && $table =~ /\A[A-Za-z_][A-Za-z0-9_]*\z/;
+		next if $table =~ /_fts_(?:data|idx|content|docsize|config)\z/;
+		my $cols = eval { $dbh->selectall_arrayref("PRAGMA table_info(\"$table\")", { Slice => {} }) } || [];
+		for my $col (@$cols) {
+			last if $column_budget <= 0;
+			my $type = uc($col->{'type'} // '');
+			next unless $type =~ /\A(?:LONGTEXT|BLOB)\z/;
+			my $cname = $col->{'name'};
+			next unless defined $cname && $cname =~ /\A[A-Za-z_][A-Za-z0-9_]*\z/;
+			$column_budget--;
+			my $sql = sprintf('SELECT "%s" FROM "%s" WHERE "%s" IS NOT NULL AND typeof("%s") IN (\'text\',\'blob\') AND length("%s") >= 256 LIMIT %d',
+				$cname, $table, $cname, $cname, $cname, $value_limit);
+			my $values = eval { $dbh->selectcol_arrayref($sql) };
+			next if !$values || !@$values;
+			my $buf = '';
+			my $count = 0;
+			for my $val (@$values) {
+				next unless defined $val && length($val) >= 256;
+				last if length($buf) >= $value_bytes_cap;
+				$buf .= pack('V', length $val) . $val;
+				$count++;
+			}
+			next unless length $buf;
+			my $b1 = compress_block($buf, 1, $zstd, $workdir, "$label-ovf-$table-$cname-1");
+			my $b3 = compress_block($buf, 3, $zstd, $workdir, "$label-ovf-$table-$cname-3");
+			my $info = annotate_compress('overflow', $b1, $b3);
+			$info->{'table'}        = $table;
+			$info->{'column'}       = $cname;
+			$info->{'values'}       = $count;
+			$info->{'sample_bytes'} = length $buf;
+			push @overflow, $info;
+		}
+	}
+	$result->{'overflow_columns'} = \@overflow;
+
+	my ($measured, $met, $ov_measured, $ov_met) = (0, 0, 0, 0);
+	my %recommendations;
+	for my $name (sort keys %{ $result->{'collections'} }) {
+		my $c = $result->{'collections'}{$name};
+		$measured++;
+		$met++ if $c->{'threshold_met'};
+		$recommendations{$c->{'recommended_codec'}}++;
+	}
+	for my $o (@overflow) {
+		$ov_measured++;
+		$ov_met++ if $o->{'threshold_met'};
+		$recommendations{$o->{'recommended_codec'}}++;
+	}
+	$result->{'summary'} = {
+		collections_measured        => $measured,
+		collections_threshold_met   => $met,
+		overflow_columns_measured   => $ov_measured,
+		overflow_columns_threshold_met => $ov_met,
+		collection_recommendations  => \%recommendations,
+		threshold_permille          => 125,
+		min_savings                 => 0.125,
+	};
+
+	eval { $dbh->disconnect };
+	if (!$args{'keep'}) {
+		unlink $copy, "$copy-wal", "$copy-shm";
+	}
+	return $result;
+}
+
+sub summary_compress_human {
+	my ($r) = @_;
+	my @lines;
+	push @lines, sprintf('compression policy [%s] %s', $r->{'label'}, $r->{'source_db'});
+	if (($r->{'status'} // '') ne 'ok') {
+		push @lines, 'status: ' . $r->{'status'} . (defined $r->{'note'} ? ' - ' . $r->{'note'} : '');
+		return join("\n", @lines) . "\n";
+	}
+	push @lines, sprintf('zstd %s, threshold %d permille (%.1f%% savings), levels %s',
+		$r->{'zstd_version'} // '?', $r->{'threshold_permille'},
+		100 * ($r->{'min_savings'} // 0), join(',', @{ $r->{'levels'} || [] }));
+	if (my $db = $r->{'database_sample'}) {
+		push @lines, sprintf('database sample: %d pages, %d bytes, zstd1=%.3f, zstd3=%.3f -> %s',
+			$db->{'sample_pages'}, $db->{'raw_bytes'},
+			$db->{'zstd1'}{'ratio'} // 0, $db->{'zstd3'}{'ratio'} // 0,
+			$db->{'recommended_codec'});
+	}
+	for my $name (sort keys %{ $r->{'collections'} }) {
+		my $c = $r->{'collections'}{$name};
+		push @lines, sprintf('  %-28s %-6s pages=%-6s bytes=%-9s zstd1=%.3f zstd3=%.3f savings=%.1f%% -> %s',
+			$name, $c->{'class'}, $c->{'pages'}, $c->{'bytes'},
+			$c->{'zstd1'}{'ratio'} // 0, $c->{'zstd3'}{'ratio'} // 0,
+			100 * ($c->{'zstd1'}{'savings'} // 0), $c->{'recommended_codec'});
+	}
+	my $s = $r->{'summary'} || {};
+	push @lines, sprintf('overflow columns: %d measured, %d meet >=12.5%%; collections: %d/%d meet',
+		$s->{'overflow_columns_measured'} // 0, $s->{'overflow_columns_threshold_met'} // 0,
+		$s->{'collections_threshold_met'} // 0, $s->{'collections_measured'} // 0);
+	return join("\n", @lines) . "\n";
+}
+
 sub summary_human {
 	my ($r) = @_;
 	my @lines;
@@ -699,6 +1051,11 @@ usage: perl scripts/jawnql_bench.pl --db PATH [options]
   --keep             keep the working copy
   --no-writes        skip the write benchmark
   --json             print the JSON result only
+  --compress-profile run the per-collection compression policy probe
+  --compress-pages N pages sampled per collection (default 48)
+  --compress-db-pages N pages sampled across the database (default 128)
+  --compress-values N values sampled per overflow column (default 100)
+  --compress-collections N collections measured (default 25)
   --help             this text
 USAGE
 	exit $code;
@@ -713,6 +1070,7 @@ sub main {
 		keep      => 0,
 		no_writes => 0,
 		help      => 0,
+		compress_profile => 0,
 	);
 	GetOptions(
 		'db=s'        => \$opt{'db'},
@@ -726,11 +1084,42 @@ sub main {
 		'keep!'       => \$opt{'keep'},
 		'no-writes!'  => \$opt{'no_writes'},
 		'json!'       => \$opt{'json'},
+		'compress-profile!' => \$opt{'compress_profile'},
+		'compress-pages=i'  => \$opt{'compress_pages'},
+		'compress-db-pages=i' => \$opt{'compress_db_pages'},
+		'compress-values=i' => \$opt{'compress_values'},
+		'compress-collections=i' => \$opt{'compress_collections'},
 		'help|h'      => \$opt{'help'},
 	) or usage(2);
 	usage(0) if $opt{'help'};
 	usage(2) unless defined $opt{'db'} && length $opt{'db'};
 	usage(2) if @ARGV;
+
+	if ($opt{'compress_profile'}) {
+		my $comp = eval {
+			compress_profile(
+				db          => $opt{'db'},
+				label       => $opt{'label'},
+				pages       => $opt{'compress_pages'},
+				db_pages    => $opt{'compress_db_pages'},
+				values      => $opt{'compress_values'},
+				collections => $opt{'compress_collections'},
+				workdir     => $opt{'workdir'},
+				keep        => $opt{'keep'},
+			);
+		};
+		if ($@) {
+			print STDERR $@;
+			exit 2;
+		}
+		if ($opt{'json'}) {
+			print json_codec()->encode($comp), "\n";
+		}
+		else {
+			print summary_compress_human($comp);
+		}
+		exit 0;
+	}
 
 	my $result = eval { measure(%opt) };
 	if ($@) {

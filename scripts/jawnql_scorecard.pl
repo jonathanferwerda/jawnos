@@ -41,6 +41,8 @@
 #   --repeat N              timed runs per query (default 25)
 #   --writes N              synthetic probe rows (default 500)
 #   --slice LABEL           slice label for the markdown row (default "base")
+#   --compression           measure per-collection compression policy (zstd 1/3, >=12.5% threshold)
+#   --compression-top N     collections sampled per profile (default 25)
 #   --json                  print the machine-readable report
 #   --markdown              print the markdown table row
 #   --record                insert/replace the row in the scorecard doc (needs --slice)
@@ -114,6 +116,8 @@ usage: perl scripts/jawnql_scorecard.pl [options]
   --repeat N              timed runs per query (default 25)
   --writes N              synthetic probe rows (default 500)
   --slice LABEL           slice label for the markdown row (default "base")
+  --compression           measure per-collection compression policy (zstd 1/3, >=12.5% threshold)
+  --compression-top N     collections sampled per profile (default 25)
   --json                  print the machine-readable report
   --markdown              print the markdown table row
   --record                insert/replace the row in the scorecard doc (needs --slice)
@@ -320,13 +324,19 @@ sub corpus_summary {
 		return { status => 'error', path => $path, error => "$@" };
 	}
 	my $entries = 0;
+	my %extra;
 	if (ref $data eq 'ARRAY') { $entries = scalar @$data; }
 	elsif (ref $data eq 'HASH') {
-		for my $key (qw(entries queries statements corpus)) {
+		for my $key (qw(statements entries queries corpus)) {
 			if (ref $data->{$key} eq 'ARRAY') { $entries = scalar @{ $data->{$key} }; last; }
 		}
+		$extra{'assignments'} = scalar @{ $data->{'assignments'} } if ref $data->{'assignments'} eq 'ARRAY';
+		$extra{'unsupported'} = scalar @{ $data->{'unsupported'} } if ref $data->{'unsupported'} eq 'ARRAY';
+		$extra{'features'} = scalar @{ $data->{'features'} } if ref $data->{'features'} eq 'ARRAY';
+		$extra{'tables'} = scalar @{ $data->{'tables'} } if ref $data->{'tables'} eq 'ARRAY';
+		$extra{'summary'} = $data->{'summary'} if ref $data->{'summary'} eq 'HASH';
 	}
-	return { status => 'available', path => $path, entries => $entries };
+	return { status => 'available', path => $path, entries => $entries, %extra };
 }
 
 sub differential_summary {
@@ -337,13 +347,35 @@ sub differential_summary {
 	if ($@ || ref $data ne 'HASH') {
 		return { status => 'error', path => $path, error => "$@" };
 	}
-	return {
-		status => (defined $data->{'failed'} && $data->{'failed'} > 0) ? 'fail' : 'available',
-		path   => $path,
-		total  => $data->{'total'},
-		passed => $data->{'passed'},
-		failed => $data->{'failed'},
-	};
+	if (exists $data->{'passed'} || exists $data->{'failed'}) {
+		return {
+			status => (defined $data->{'failed'} && $data->{'failed'} > 0) ? 'fail' : 'available',
+			path   => $path,
+			total  => $data->{'total'},
+			passed => $data->{'passed'},
+			failed => $data->{'failed'},
+		};
+	}
+	my %out = (
+		status         => 'available',
+		path           => $path,
+		golden         => 1,
+		sqlite_version => $data->{'sqlite_version'},
+	);
+	if (ref $data->{'dialect'} eq 'HASH') {
+		my $cases = $data->{'dialect'}{'cases'};
+		$out{'dialect_cases'} = ref $cases eq 'HASH' ? scalar keys %$cases
+			: (ref $cases eq 'ARRAY' ? scalar @$cases : undef);
+		my $errors = $data->{'dialect'}{'errors'};
+		$out{'dialect_errors'} = ref $errors eq 'HASH' ? scalar keys %$errors
+			: (ref $errors eq 'ARRAY' ? scalar @$errors : undef);
+	}
+	$out{'schema_probes'} = scalar keys %{ $data->{'schema_probes'} }
+		if ref $data->{'schema_probes'} eq 'HASH';
+	$out{'coverage_features'} = scalar keys %{ $data->{'coverage'} }
+		if ref $data->{'coverage'} eq 'HASH';
+	$out{'schema_statements_ok'} = $data->{'schema_statements_ok'};
+	return \%out;
 }
 
 sub pct_or_dash {
@@ -386,7 +418,23 @@ sub aggregate_markdown_row {
 		$best_insert = $ins if defined $ins && (!defined $best_insert || $ins > $best_insert);
 	}
 	my $corpus = $report->{'correctness'}{'corpus'}{'status'} // 'pending';
+	if ($corpus eq 'available') {
+		my $cs = $report->{'correctness'}{'corpus'};
+		$corpus = sprintf('available (%d statements, %d unsupported assigned)',
+			$cs->{'entries'} // 0, $cs->{'unsupported'} // 0);
+	}
 	my $corr = sprintf('%d/%d query hashes, errors %d, corpus %s', $ok_q, $total_q, $errors, $corpus);
+	my $diff_status = $report->{'correctness'}{'differential'}{'status'} // 'pending';
+	if ($diff_status eq 'available') {
+		my $ds = $report->{'correctness'}{'differential'};
+		$corr .= defined $ds->{'golden'}
+			? sprintf('; differential golden (%d dialect cases, %d probes)',
+				$ds->{'dialect_cases'} // 0, $ds->{'schema_probes'} // 0)
+			: '; differential available';
+	}
+	elsif ($diff_status eq 'fail') {
+		$corr .= '; differential fail';
+	}
 	if (@jawnql) {
 		my @bad = grep { ($report->{'profiles'}{$_}{'compare'}{'status'} // '') ne 'pass' } @profiles;
 		$corr .= @bad ? '; parity fail' : '; parity ok';
@@ -395,10 +443,18 @@ sub aggregate_markdown_row {
 	my $speed = sprintf('p50<=%.3f ms, p95<=%.3f ms', $max_p50, $max_p95);
 	my $writes = defined $best_insert ? sprintf('insert %.0f ops/s', $best_insert) : 'n/a';
 	my @storage;
+	my ($comp_measured, $comp_met) = (0, 0);
 	for my $p (@sqlite) {
 		my $b = $report->{'profiles'}{$p}{'sqlite'}{'storage'}{'checkpointed_bytes'} // 0;
 		push @storage, sprintf('%s %.1f MB', $p, $b / 1048576.0);
+		my $comp = $report->{'profiles'}{$p}{'compression'};
+		if (ref $comp eq 'HASH' && ($comp->{'status'} // '') eq 'ok') {
+			$comp_measured += 0 + ($comp->{'summary'}{'collections_measured'} // 0);
+			$comp_met += 0 + ($comp->{'summary'}{'collections_threshold_met'} // 0);
+		}
 	}
+	push @storage, sprintf('compression %d/%d >=12.5%%', $comp_met, $comp_measured)
+		if $comp_measured;
 	my ($cpu, $ctx, $disk) = (0, 0, 0);
 	for my $p (@sqlite) {
 		my $pw = $report->{'profiles'}{$p}{'sqlite'}{'power'} || {};
@@ -479,12 +535,14 @@ sub main {
 	my %opt = (
 		compare_sqlite  => 0,
 		require_jawnql  => 0,
-		repeat          => $JawnQL::Bench::DEFAULT_REPEAT,
-		writes          => $JawnQL::Bench::DEFAULT_WRITES,
+		repeat          => 25,
+		writes          => 500,
 		json            => 0,
 		markdown        => 0,
 		record          => 0,
 		strict          => 0,
+		compression     => 0,
+		compression_top => 25,
 		help            => 0,
 		slice           => 'base',
 	);
@@ -506,6 +564,8 @@ sub main {
 		'json!'           => \$opt{'json'},
 		'markdown!'       => \$opt{'markdown'},
 		'record!'         => \$opt{'record'},
+		'compression!'    => \$opt{'compression'},
+		'compression-top=i' => \$opt{'compression_top'},
 		'doc=s'           => \$opt{'doc'},
 		'strict!'         => \$opt{'strict'},
 		'help|h'          => \$opt{'help'},
@@ -521,6 +581,8 @@ sub main {
 		: File::Spec->catfile($root, 't', 'fixtures', 'jawnql-scorecard-budgets.json');
 	my $corpus_path = defined $opt{'corpus'} ? $opt{'corpus'}
 		: File::Spec->catfile($root, 't', 'fixtures', 'jawnql-sql-corpus.json');
+	my $differential_path = defined $opt{'differential_json'} ? $opt{'differential_json'}
+		: File::Spec->catfile($root, 't', 'fixtures', 'jawnql-differential.json');
 	my $doc_path = defined $opt{'doc'} ? $opt{'doc'}
 		: File::Spec->catfile($root, 'docs', 'jawnql-scorecard.md');
 
@@ -557,6 +619,7 @@ sub main {
 		fixtures        => $fixtures,
 		budgets_file    => $budgets_path,
 		compare_sqlite  => $opt{'compare_sqlite'} ? 1 : 0,
+		compression     => $opt{'compression'} ? 1 : 0,
 		jawnql_bin      => $jawnql_bin,
 		profiles        => {},
 	);
@@ -599,6 +662,36 @@ sub main {
 		$entry->{'sqlite'} = $sqlite;
 		$measured_any = 1;
 
+		if ($opt{'compression'}) {
+			my $comp = eval {
+				JawnQL::Bench::compress_profile(
+					db          => $db_path,
+					label       => $name,
+					pages       => 48,
+					collections => $opt{'compression_top'},
+					values      => 100,
+				);
+			};
+			if ($@) {
+				$entry->{'compression'} = { status => 'error', error => "$@" };
+				push @gate_rows, { name => "$name\0compression_probe", status => 'fail', detail => "$@" };
+			}
+			else {
+				$entry->{'compression'} = $comp;
+				my $status = $comp->{'status'} // 'error';
+				my $gate = $status eq 'ok' ? 'pass' : ($status eq 'error' ? 'fail' : 'pending');
+				my $detail = $status eq 'ok'
+					? sprintf('%d/%d collections meet >=12.5%% savings (zstd %s, overflow %d/%d)',
+						$comp->{'summary'}{'collections_threshold_met'} // 0,
+						$comp->{'summary'}{'collections_measured'} // 0,
+						$comp->{'zstd_version'} // '?',
+						$comp->{'summary'}{'overflow_columns_threshold_met'} // 0,
+						$comp->{'summary'}{'overflow_columns_measured'} // 0)
+					: ($comp->{'note'} // $status);
+				push @gate_rows, { name => "$name\0compression_probe", status => $gate, detail => $detail };
+			}
+		}
+
 		if ($opt{'compare_sqlite'}) {
 			if (defined $jawnql_bin) {
 				my $jawnql = measure_jawnql_profile($jawnql_bin, $name, $profile, $db_path, $fixtures, \%opt);
@@ -627,7 +720,7 @@ sub main {
 
 	$report{'correctness'} = {
 		corpus       => corpus_summary($corpus_path),
-		differential => differential_summary($opt{'differential_json'}),
+		differential => differential_summary($differential_path),
 	};
 	if ($opt{'compare_sqlite'} && ($report{'correctness'}{'differential'}{'status'} // '') eq 'available') {
 		# non-fatal record; parity gate is per query
@@ -681,6 +774,13 @@ sub main {
 							next unless ($q->{'status'} // '') eq 'ok';
 							my $v = $q->{'latency'}{'p95_ms'} // 0; $m = $v if $v > $m; } $m },
 						$s->{'writes'}{'insert_ops_per_sec'} // 0;
+					if (ref $e->{'compression'} eq 'HASH' && ($e->{'compression'}{'status'} // '') eq 'ok') {
+						printf "  %-13s compression: %d/%d collections meet >=12.5%% (zstd %s)\n",
+							$p,
+							$e->{'compression'}{'summary'}{'collections_threshold_met'} // 0,
+							$e->{'compression'}{'summary'}{'collections_measured'} // 0,
+							$e->{'compression'}{'zstd_version'} // '?';
+					}
 				}
 				else {
 					print "  $p: " . ($e->{'status'} // 'unknown') . "\n";

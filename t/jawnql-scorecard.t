@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# tests-for: scripts/jawnql_scorecard.pl scripts/jawnql_bench.pl docs/jawnql-scorecard.md t/fixtures/jawnql-scorecard-queries.json t/fixtures/jawnql-scorecard-budgets.json
+# tests-for: scripts/jawnql_scorecard.pl scripts/jawnql_bench.pl docs/jawnql-scorecard.md t/fixtures/jawnql-scorecard-queries.json t/fixtures/jawnql-scorecard-budgets.json t/fixtures/jawnql-compression-policy.json
 # covers:    the slice 0 SQLite-vs-jawnql scorecard harness on a synthetic
 #            database: scripts/jawnql_bench.pl measures a copy (storage, query
 #            hashes/latency, writes, power, memory, skipped optional tables) without
@@ -16,6 +16,7 @@ use utf8;
 
 use Cwd qw(abs_path);
 use DBI ();
+use Digest::SHA ();
 use File::Temp qw(tempdir);
 use FindBin;
 use JSON::PP ();
@@ -44,6 +45,13 @@ sub spew {
 	open my $fh, '>:raw', $path or die "cannot write $path: $!\n";
 	print $fh $text;
 	close $fh;
+}
+
+sub has_zstd {
+	for my $dir (split /:/, ($ENV{'PATH'} // '')) {
+		return 1 if -f "$dir/zstd" && -x "$dir/zstd";
+	}
+	return 0;
 }
 
 sub run_cmd {
@@ -79,11 +87,24 @@ for my $profile (qw(house code_index memory_index)) {
 
 like(slurp($scorecard_doc), qr/jawnql-scorecard:auto:start/, 'scorecard doc has auto markers');
 like(slurp($scorecard_doc), qr/12\.5\s*%/, 'scorecard doc states the 12.5% compression gate');
+like(slurp($scorecard_doc), qr/Compression policy measurements/, 'scorecard doc records compression policy measurements');
+{
+	my $policy_fixture = "$root/t/fixtures/jawnql-compression-policy.json";
+	my $policy = $json->decode(slurp($policy_fixture));
+	is($policy->{'schema'}, 'jawnql-compression-policy/1', 'compression policy fixture schema');
+	is($policy->{'threshold_permille'}, 125, 'compression policy fixture threshold');
+	for my $profile (qw(house code_index memory_index)) {
+		ok(ref $policy->{'profiles'}{$profile}{'collections'} eq 'ARRAY',
+			"compression policy fixture has $profile collections");
+	}
+}
 
 # --- synthetic SQLite database for the house profile ------------------------
 
 my $work = tempdir('jawnql-scorecard-test-XXXXXX', TMPDIR => 1, CLEANUP => 1);
 my $db_path = "$work/house.db";
+my @no_corpus = ('--corpus', "$work/missing-corpus.json",
+	'--differential-json', "$work/missing-differential.json");
 {
 	my $dbh = DBI->connect("dbi:SQLite:dbname=$db_path", '', '',
 		{ RaiseError => 1, PrintError => 0, AutoCommit => 1 });
@@ -98,6 +119,9 @@ my $db_path = "$work/house.db";
 		timestamp TEXT)});
 	$dbh->do(q{CREATE TABLE cache (
 		uuid TEXT UNIQUE, app TEXT, device TEXT, timestamp TEXT)});
+	$dbh->do(q{CREATE TABLE blobs (
+		id INTEGER PRIMARY KEY, note LONGTEXT, payload BLOB, vec BLOB)});
+	$dbh->do(q{CREATE INDEX idx_blobs_note ON blobs(note)});
 
 	my $ins = $dbh->prepare('INSERT INTO settings (setting,value,timestamp,app,server_time,device,uuid) VALUES (?,?,?,?,?,?,?)');
 	for my $i (1 .. 30) {
@@ -119,6 +143,20 @@ my $db_path = "$work/house.db";
 	my $ci = $dbh->prepare('INSERT INTO cache (uuid,app,device,timestamp) VALUES (?,?,?,?)');
 	for my $i (1 .. 10) {
 		$ci->execute("cache-uuid-$i", 'chat', 'computer', '1834519568881');
+	}
+	# A compressible long-text/blob table and an incompressible pseudo-random
+	# vector blob for the compression policy probe (decision 14 threshold).
+	my $note = 'the quick brown fox jumps over the lazy dog; ' x 14;
+	my $bo = $dbh->prepare('INSERT INTO blobs (id,note,payload,vec) VALUES (?,?,?,CAST(? AS BLOB))');
+	for my $i (1 .. 40) {
+		my $material = "row-$i";
+		my $vec = '';
+		while (length($vec) < 400) {
+			$material = Digest::SHA::sha256($material);
+			$vec .= $material;
+		}
+		$vec = substr($vec, 0, 400);
+		$bo->execute($i, $note . " row $i", 'A' x 400, $vec);
 	}
 	$dbh->disconnect;
 }
@@ -158,35 +196,129 @@ my $db_path = "$work/house.db";
 	is(-s $db_path > 0, 1, 'source database still present');
 }
 
+# --- compression policy probe (decision 14, section 5.5 of the format) -----
+
+subtest 'compression policy probe' => sub {
+	if (!has_zstd()) {
+		plan skip_all => 'zstd CLI not installed';
+	}
+	my ($out, $exit) = run_cmd($^X, $bench, '--db', $db_path,
+		'--compress-profile', '--compress-pages', '16', '--compress-db-pages', '32',
+		'--compress-values', '20', '--compress-collections', '20', '--json');
+	is($exit, 0, 'jawnql_bench.pl --compress-profile exits 0') or diag($out);
+	my $c = eval { JSON::PP->new->decode($out) };
+	ok(ref $c eq 'HASH', 'compress profile prints JSON') or diag($@);
+	is($c->{'schema'}, 'jawnql-compress-profile/1', 'compress profile schema');
+	is($c->{'status'}, 'ok', 'compress profile status ok');
+	ok(defined $c->{'zstd_version'}, 'zstd version recorded');
+	ok(defined $c->{'database_sample'}{'zstd1'}{'ratio'}, 'database sample ratio measured');
+	my $blobs = $c->{'collections'}{'blobs'};
+	ok(defined $blobs, 'blobs collection measured');
+	ok($blobs->{'threshold_met'}, 'compressible blobs collection meets >=12.5%');
+	like($blobs->{'recommended_codec'}, qr/^zstd:/, 'compressible collection recommends zstd');
+	my %overflow = map { $_->{'column'} => $_ } @{ $c->{'overflow_columns'} || [] };
+	ok(defined $overflow{'payload'}, 'compressible payload column sampled');
+	ok($overflow{'payload'}{'threshold_met'}, 'payload overflow meets >=12.5%');
+	ok(defined $overflow{'vec'}, 'incompressible vec column sampled');
+	ok(!$overflow{'vec'}{'threshold_met'}, 'incompressible vec misses the 12.5% threshold');
+	is($overflow{'vec'}{'recommended_codec'}, 'none', 'incompressible vec recommends none');
+};
+
 # --- scripts/jawnql_scorecard.pl: SQLite baseline, pending jawnql ----------
 
 my $baseline_json;
 {
 	my ($out, $exit) = run_cmd($^X, $scorecard,
-		'--compare-sqlite', '--only', 'house', '--db', "house=$db_path",
+		'--compare-sqlite', '--compression', '--compression-top', '10',
+		'--only', 'house', '--db', "house=$db_path",
 		'--fixtures', $queries_fixture, '--budgets', $budgets_fixture,
+		'--corpus', "$work/missing-corpus.json",
+		'--differential-json', "$work/missing-differential.json",
 		'--repeat', '2', '--writes', '10', '--slice', '0', '--json');
 	is($exit, 0, 'scorecard --compare-sqlite exits 0 while jawnql is pending') or diag($out);
 	$baseline_json = eval { JSON::PP->new->decode($out) };
 	ok(ref $baseline_json eq 'HASH', 'scorecard prints JSON') or diag($@);
 	is($baseline_json->{'schema'}, 'jawnql-scorecard/1', 'scorecard schema');
 	is($baseline_json->{'slice'}, '0', 'slice label recorded');
+	is($baseline_json->{'compression'}, 1, 'compression flag recorded in the report');
 	is($baseline_json->{'gate'}{'status'}, 'pending', 'jawnql side is pending in slice 0');
 	my $p = $baseline_json->{'profiles'}{'house'};
+	if (has_zstd()) {
+		my $comp = $p->{'compression'};
+		ok(ref $comp eq 'HASH', 'scorecard measured compression for house');
+		is($comp->{'status'}, 'ok', 'scorecard compression probe status ok');
+		cmp_ok($comp->{'summary'}{'collections_measured'}, '>=', 1, 'scorecard compression measured collections');
+		my ($cgate) = grep { ($_->{'name'} // '') eq "house\0compression_probe" }
+			@{ $baseline_json->{'gate'}{'checks'} };
+		ok(defined $cgate, 'compression_probe gate check present');
+		is(defined $cgate ? $cgate->{'status'} : undef, 'pass', 'compression probe gate passes');
+	}
+	else {
+		skip 'zstd CLI not installed', 5;
+	}
 	is($p->{'sqlite'}{'status'}, 'ok', 'sqlite baseline measured');
 	is($p->{'jawnql'}{'status'}, 'not_implemented', 'jawnql engine is not built yet');
 	is($p->{'compare'}{'status'}, 'pending', 'compare gate is pending');
 	is($baseline_json->{'correctness'}{'corpus'}{'status'}, 'pending',
-		'corpus fixture status is pending until published');
+		'corpus fixture status is pending when absent');
+	is($baseline_json->{'correctness'}{'differential'}{'status'}, 'pending',
+		'differential report status is pending when absent');
 	my @pending = grep { ($_->{'status'} // '') eq 'pending' } @{ $baseline_json->{'gate'}{'checks'} };
 	ok(scalar(@pending) >= 1, 'gate checks carry the pending jawnql entry');
+}
+
+# corpus + differential golden shapes are folded into correctness
+{
+	my $corpus_file = "$work/sql-corpus.json";
+	spew($corpus_file, $json->encode({
+		schema => 1,
+		statements => [ { id => 's1' }, { id => 's2' }, { id => 's3' } ],
+		assignments => [ { feature => 'a' }, { feature => 'b' } ],
+		unsupported => [ { feature => 'c', job => '00000704' } ],
+		features => [ 'a', 'b' ],
+	}));
+	my $diff_file = "$work/differential-golden.json";
+	spew($diff_file, $json->encode({
+		schema => 1,
+		sqlite_version => '3.46.1',
+		dialect => { cases => { one => {}, two => {} }, errors => [ 'e1' ] },
+		schema_probes => { p1 => [], p2 => [] },
+		coverage => { a => [], b => [] },
+		schema_statements_ok => 198,
+	}));
+	my ($out, $exit) = run_cmd($^X, $scorecard,
+		'--only', 'house', '--db', "house=$db_path",
+		'--fixtures', $queries_fixture, '--budgets', $budgets_fixture,
+		'--corpus', $corpus_file, '--differential-json', $diff_file,
+		'--repeat', '1', '--writes', '5', '--slice', 'corpus-shape', '--json');
+	is($exit, 0, 'scorecard folds the corpus and differential fixtures') or diag($out);
+	my $r = eval { JSON::PP->new->decode($out) };
+	my $corpus = $r->{'correctness'}{'corpus'};
+	is($corpus->{'status'}, 'available', 'corpus status available');
+	is($corpus->{'entries'}, 3, 'corpus statement count recorded');
+	is($corpus->{'assignments'}, 2, 'corpus assignments count recorded');
+	is($corpus->{'unsupported'}, 1, 'corpus unsupported count recorded');
+	my $diff = $r->{'correctness'}{'differential'};
+	is($diff->{'status'}, 'available', 'differential golden available');
+	is($diff->{'golden'}, 1, 'differential golden flag set');
+	is($diff->{'dialect_cases'}, 2, 'differential dialect cases counted');
+	is($diff->{'schema_probes'}, 2, 'differential schema probes counted');
+	is($diff->{'coverage_features'}, 2, 'differential coverage features counted');
+	my ($md, $mexit) = run_cmd($^X, $scorecard,
+		'--only', 'house', '--db', "house=$db_path",
+		'--fixtures', $queries_fixture, '--budgets', $budgets_fixture,
+		'--corpus', $corpus_file, '--differential-json', $diff_file,
+		'--repeat', '1', '--writes', '5', '--slice', 'corpus-shape', '--markdown');
+	is($mexit, 0, 'scorecard markdown with corpus exits 0');
+	like($md, qr/corpus available \(3 statements, 1 unsupported assigned\)/, 'markdown row names the corpus count');
+	like($md, qr/differential golden \(2 dialect cases, 2 probes\)/, 'markdown row names the differential golden');
 }
 
 # --strict turns the pending jawnql side into a failure.
 {
 	my ($out, $exit) = run_cmd($^X, $scorecard,
 		'--compare-sqlite', '--strict', '--only', 'house', '--db', "house=$db_path",
-		'--fixtures', $queries_fixture, '--budgets', $budgets_fixture,
+		'--fixtures', $queries_fixture, '--budgets', $budgets_fixture, @no_corpus,
 		'--repeat', '1', '--writes', '5', '--slice', '0', '--json');
 	is($exit, 1, 'scorecard --strict exits 1 while jawnql is pending');
 	my $r = eval { JSON::PP->new->decode($out) };
@@ -200,7 +332,7 @@ my $baseline_json;
 	for my $run (1, 2) {
 		my ($out, $exit) = run_cmd($^X, $scorecard,
 			'--only', 'house', '--db', "house=$db_path",
-			'--fixtures', $queries_fixture, '--budgets', $budgets_fixture,
+			'--fixtures', $queries_fixture, '--budgets', $budgets_fixture, @no_corpus,
 			'--repeat', '1', '--writes', '5', '--slice', 'test-slice',
 			'--record', '--doc', $doc_copy);
 		is($exit, 0, "scorecard --record exits 0 (run $run)") or diag($out);
@@ -211,7 +343,7 @@ my $baseline_json;
 	like($rows[0], qr/sqlite baseline \(jawnql pending\)/, 'recorded row names the sqlite baseline');
 	my ($markdown, $mexit) = run_cmd($^X, $scorecard,
 		'--only', 'house', '--db', "house=$db_path",
-		'--fixtures', $queries_fixture, '--budgets', $budgets_fixture,
+		'--fixtures', $queries_fixture, '--budgets', $budgets_fixture, @no_corpus,
 		'--repeat', '1', '--writes', '5', '--slice', 'base', '--markdown');
 	is($mexit, 0, 'scorecard --markdown exits 0');
 	like($markdown, qr/^\| base \| .* \| baseline \|\s*$/m, 'markdown row has the slice columns');
@@ -267,7 +399,7 @@ my $fake_pass = write_fake_jawnql("$work/jawnql-pass", '');
 	my ($out, $exit) = run_cmd($^X, $scorecard,
 		'--compare-sqlite', '--jawnql-bin', $fake_pass, '--only', 'house',
 		'--db', "house=$db_path", '--fixtures', $queries_fixture,
-		'--budgets', $generous_file, '--repeat', '1', '--writes', '5',
+		'--budgets', $generous_file, @no_corpus, '--repeat', '1', '--writes', '5',
 		'--slice', 'test-pass', '--json');
 	is($exit, 0, 'compare passes with a parity jawnql CLI and generous budgets') or diag($out);
 	my $r = eval { JSON::PP->new->decode($out) };
@@ -289,7 +421,7 @@ MUTATE
 	my ($out, $exit) = run_cmd($^X, $scorecard,
 		'--compare-sqlite', '--jawnql-bin', $fake_fail, '--only', 'house',
 		'--db', "house=$db_path", '--fixtures', $queries_fixture,
-		'--budgets', $budgets_fixture, '--repeat', '1', '--writes', '5',
+		'--budgets', $budgets_fixture, @no_corpus, '--repeat', '1', '--writes', '5',
 		'--slice', 'test-fail', '--json');
 	is($exit, 1, 'compare exits 1 on a latency/storage regression');
 	my $r = eval { JSON::PP->new->decode($out) };

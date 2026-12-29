@@ -1,0 +1,114 @@
+{
+  "schema": "jawnql-compression-policy/1",
+  "measured_on": "2026-12-29",
+  "note": "Measured compression policy baseline for decision 14 from copies of the real databases (scripts/jawnql_bench.pl --compress-profile, zstd CLI 1.5.7 levels 1 and 3, >=12.5% savings threshold). Page ratios sample up to 32 raw SQLite pages per collection via dbstat; overflow columns sample up to 60 values of 256+ bytes. Collections start at codec none; enable a codec only per this measured data and the scorecard CPU/battery numbers. lz4 was not installed on the measuring host and is unmeasured.",
+  "threshold_permille": 125,
+  "min_savings": 0.125,
+  "levels": [1, 3],
+  "lz4_note": "lz4 not installed; unmeasured",
+  "profiles": {
+    "house": {
+      "status": "ok",
+      "zstd_version": "1.5.7",
+      "database_sample": {
+        "ratio_zstd1": 0.374,
+        "ratio_zstd3": 0.369,
+        "recommended_codec": "zstd:1"
+      },
+      "collections": [
+        { "name": "agent_step", "class": "cold", "megabytes": 8.05, "ratio_zstd1": 0.313, "ratio_zstd3": 0.295, "threshold_met": true, "recommended_codec": "zstd:3" },
+        { "name": "appointments", "class": "hot", "megabytes": 60.12, "ratio_zstd1": 0.349, "ratio_zstd3": 0.342, "threshold_met": true, "recommended_codec": "zstd:1" },
+        { "name": "cache", "class": "hot", "megabytes": 11.39, "ratio_zstd1": 0.363, "ratio_zstd3": 0.344, "threshold_met": true, "recommended_codec": "zstd:1" },
+        { "name": "continent", "class": "cold", "megabytes": 28.29, "ratio_zstd1": 0.318, "ratio_zstd3": 0.32, "threshold_met": true, "recommended_codec": "zstd:3" },
+        { "name": "idx2_continent", "class": "cold", "megabytes": 14.22, "ratio_zstd1": 0.364, "ratio_zstd3": 0.363, "threshold_met": true, "recommended_codec": "zstd:3" },
+        { "name": "mcp_calls", "class": "cold", "megabytes": 29.02, "ratio_zstd1": 0.195, "ratio_zstd3": 0.197, "threshold_met": true, "recommended_codec": "zstd:3" },
+        { "name": "settings", "class": "hot", "megabytes": 9.21, "ratio_zstd1": 0.517, "ratio_zstd3": 0.513, "threshold_met": true, "recommended_codec": "zstd:1" },
+        { "name": "sqlite_autoindex_appointments_1", "class": "hot", "megabytes": 8.72, "ratio_zstd1": 0.688, "ratio_zstd3": 0.685, "threshold_met": true, "recommended_codec": "zstd:1" },
+        { "name": "sqlite_autoindex_continent_1", "class": "cold", "megabytes": 9.11, "ratio_zstd1": 0.553, "ratio_zstd3": 0.552, "threshold_met": true, "recommended_codec": "zstd:3" },
+        { "name": "warehouse", "class": "cold", "megabytes": 15.27, "ratio_zstd1": 0.339, "ratio_zstd3": 0.344, "threshold_met": true, "recommended_codec": "zstd:3" },
+        { "name": "where_calls", "class": "cold", "megabytes": 7.68, "ratio_zstd1": 0.15, "ratio_zstd3": 0.146, "threshold_met": true, "recommended_codec": "zstd:3" },
+        { "name": "window_events", "class": "cold", "megabytes": 8.45, "ratio_zstd1": 0.144, "ratio_zstd3": 0.144, "threshold_met": true, "recommended_codec": "zstd:3" }
+      ],
+      "overflow_columns": [
+        { "table": "appointments", "column": "data", "values": 60, "sample_kb": 113.9, "ratio_zstd1": 0.265, "ratio_zstd3": 0.275, "threshold_met": true, "recommended_codec": "zstd:1" },
+        { "table": "appointments", "column": "notes", "values": 39, "sample_kb": 287.1, "ratio_zstd1": 0.753, "ratio_zstd3": 0.753, "threshold_met": true, "recommended_codec": "zstd:1" },
+        { "table": "appointments", "column": "start_notes", "values": 60, "sample_kb": 94.8, "ratio_zstd1": 0.756, "ratio_zstd3": 0.756, "threshold_met": true, "recommended_codec": "zstd:1" },
+        { "table": "appointments", "column": "end_notes", "values": 38, "sample_kb": 31.6, "ratio_zstd1": 0.759, "ratio_zstd3": 0.758, "threshold_met": true, "recommended_codec": "zstd:1" },
+        { "table": "appointments", "column": "file", "values": 60, "sample_kb": 53.2, "ratio_zstd1": 0.246, "ratio_zstd3": 0.247, "threshold_met": true, "recommended_codec": "zstd:1" },
+        { "table": "appointments", "column": "measures", "values": 60, "sample_kb": 19.4, "ratio_zstd1": 0.23, "ratio_zstd3": 0.236, "threshold_met": true, "recommended_codec": "zstd:1" },
+        { "table": "appointments", "column": "options", "values": 60, "sample_kb": 17.6, "ratio_zstd1": 0.152, "ratio_zstd3": 0.152, "threshold_met": true, "recommended_codec": "zstd:1" },
+        { "table": "cache", "column": "data", "values": 12, "sample_kb": 723.8, "ratio_zstd1": 0.47, "ratio_zstd3": 0.456, "threshold_met": true, "recommended_codec": "zstd:1" }
+      ],
+      "summary": {
+        "collection_recommendations": { "zstd:1": 12, "zstd:3": 8 },
+        "collections_measured": 12,
+        "collections_threshold_met": 12,
+        "min_savings": 0.125,
+        "overflow_columns_measured": 8,
+        "overflow_columns_threshold_met": 8,
+        "threshold_permille": 125
+      }
+    },
+    "code_index": {
+      "status": "ok",
+      "zstd_version": "1.5.7",
+      "database_sample": {
+        "ratio_zstd1": 0.651,
+        "ratio_zstd3": 0.634,
+        "recommended_codec": "zstd:1"
+      },
+      "collections": [
+        { "name": "chunk", "class": "warm", "megabytes": 198.34, "ratio_zstd1": 0.761, "ratio_zstd3": 0.752, "threshold_met": true, "recommended_codec": "zstd:1" },
+        { "name": "chunk_fts_content", "class": "fts", "megabytes": 14.11, "ratio_zstd1": 0.221, "ratio_zstd3": 0.21, "threshold_met": true, "recommended_codec": "none (postings policy, slice 5)" },
+        { "name": "chunk_fts_data", "class": "fts", "megabytes": 19.86, "ratio_zstd1": 0.262, "ratio_zstd3": 0.262, "threshold_met": true, "recommended_codec": "none (postings policy, slice 5)" },
+        { "name": "chunk_fts_docsize", "class": "fts", "megabytes": 0.67, "ratio_zstd1": 0.27, "ratio_zstd3": 0.273, "threshold_met": true, "recommended_codec": "none (postings policy, slice 5)" },
+        { "name": "chunk_fts_idx", "class": "fts", "megabytes": 0.07, "ratio_zstd1": 0.396, "ratio_zstd3": 0.383, "threshold_met": true, "recommended_codec": "none (postings policy, slice 5)" },
+        { "name": "idx_chunk_name", "class": "warm", "megabytes": 1.62, "ratio_zstd1": 0.385, "ratio_zstd3": 0.372, "threshold_met": true, "recommended_codec": "zstd:1" },
+        { "name": "idx_chunk_path", "class": "warm", "megabytes": 2.44, "ratio_zstd1": 0.15, "ratio_zstd3": 0.151, "threshold_met": true, "recommended_codec": "zstd:1" },
+        { "name": "meta", "class": "hot", "megabytes": 0.03, "ratio_zstd1": 0.251, "ratio_zstd3": 0.264, "threshold_met": true, "recommended_codec": "zstd:1" },
+        { "name": "sqlite_autoindex_chunk_1", "class": "warm", "megabytes": 3.32, "ratio_zstd1": 0.202, "ratio_zstd3": 0.199, "threshold_met": true, "recommended_codec": "zstd:1" }
+      ],
+      "overflow_columns": [
+        { "table": "chunk", "column": "vector", "values": 60, "sample_kb": 180.2, "ratio_zstd1": 0.925, "ratio_zstd3": 0.925, "threshold_met": false, "recommended_codec": "none" }
+      ],
+      "summary": {
+        "collection_recommendations": { "none": 1, "none (postings policy, slice 5)": 4, "zstd:1": 5 },
+        "collections_measured": 9,
+        "collections_threshold_met": 9,
+        "min_savings": 0.125,
+        "overflow_columns_measured": 1,
+        "overflow_columns_threshold_met": 0,
+        "threshold_permille": 125
+      }
+    },
+    "memory_index": {
+      "status": "ok",
+      "zstd_version": "1.5.7",
+      "database_sample": {
+        "ratio_zstd1": 0.527,
+        "ratio_zstd3": 0.513,
+        "recommended_codec": "zstd:1"
+      },
+      "collections": [
+        { "name": "chunk", "class": "warm", "megabytes": 1.18, "ratio_zstd1": 0.746, "ratio_zstd3": 0.744, "threshold_met": true, "recommended_codec": "zstd:1" },
+        { "name": "chunk_fts_content", "class": "fts", "megabytes": 0.17, "ratio_zstd1": 0.456, "ratio_zstd3": 0.447, "threshold_met": true, "recommended_codec": "none (postings policy, slice 5)" },
+        { "name": "chunk_fts_data", "class": "fts", "megabytes": 0.15, "ratio_zstd1": 0.608, "ratio_zstd3": 0.583, "threshold_met": true, "recommended_codec": "none (postings policy, slice 5)" },
+        { "name": "idx_memory_chunk_source", "class": "warm", "megabytes": 0.02, "ratio_zstd1": 0.408, "ratio_zstd3": 0.409, "threshold_met": true, "recommended_codec": "zstd:1" },
+        { "name": "idx_memory_chunk_uuid", "class": "warm", "megabytes": 0.02, "ratio_zstd1": 0.514, "ratio_zstd3": 0.498, "threshold_met": true, "recommended_codec": "zstd:1" },
+        { "name": "sqlite_autoindex_chunk_1", "class": "warm", "megabytes": 0.02, "ratio_zstd1": 0.427, "ratio_zstd3": 0.428, "threshold_met": true, "recommended_codec": "zstd:1" }
+      ],
+      "overflow_columns": [
+        { "table": "chunk", "column": "vector", "values": 60, "sample_kb": 180.2, "ratio_zstd1": 0.925, "ratio_zstd3": 0.925, "threshold_met": false, "recommended_codec": "none" }
+      ],
+      "summary": {
+        "collection_recommendations": { "none": 1, "none (postings policy, slice 5)": 2, "zstd:1": 4 },
+        "collections_measured": 6,
+        "collections_threshold_met": 6,
+        "min_savings": 0.125,
+        "overflow_columns_measured": 1,
+        "overflow_columns_threshold_met": 0,
+        "threshold_permille": 125
+      }
+    }
+  }
+}

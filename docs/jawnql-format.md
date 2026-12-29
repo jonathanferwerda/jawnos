@@ -308,6 +308,38 @@ compress_media: 0, min_bytes: 64}` until a scorecard measurement licenses a chan
 | Vector indexes | scalar/int8 quantization + SIMD rerank (slice 5) |
 | FTS postings | delta-varint/block-max compressed postings (slice 5) |
 
+### 5.5 Measured baseline (slice 0)
+
+First measured policy baseline from copies of the real databases on 2026-12-29
+(`scripts/jawnql_bench.pl --compress-profile`, zstd CLI 1.5.7 levels 1 and 3, up to 32
+SQLite pages per collection via `dbstat`, up to 60 values of 256+ bytes per overflow
+column; stored in `t/fixtures/jawnql-compression-policy.json`, full tables in
+`docs/jawnql-scorecard.md`). Every collection still starts at codec `none` (decision 14);
+this data is the evidence for enabling a codec per collection in slice 1+.
+
+- **House DB (`database/jawnos.db`):** the 96-page database sample compresses to 0.374
+  (zstd 1) / 0.369 (zstd 3), about 63% saved. 12/12 top collections measured meet the
+  >= 12.5% threshold: hot/warm (`appointments` 0.349, `settings` 0.517, `cache` 0.363,
+  `sqlite_autoindex_appointments_1` 0.688) recommend `zstd:1`; cold (`mcp_calls` 0.195,
+  `where_calls` 0.150, `window_events` 0.144, `continent` 0.318, `warehouse` 0.339,
+  `agent_step` 0.313, `sqlite_autoindex_continent_1` 0.553, `idx2_continent` 0.364)
+  recommend `zstd:3`. 8/8 sampled overflow columns (`appointments.data` 0.265,
+  `notes`/`start_notes`/`end_notes` about 0.75, `file` 0.246, `measures` 0.230,
+  `options` 0.152, `cache.data` 0.470) meet the threshold and stay `zstd:1` (level 3 is
+  not better on these blocks).
+- **Code index (`run/code_index.db`):** database sample 0.651 (zstd 1) / 0.634 (zstd 3);
+  `chunk` 0.761 -> `zstd:1`; index collections 0.150-0.385 -> `zstd:1`. FTS5 shadow
+  collections (0.210-0.396) are excluded from page compression and handled by the
+  postings codec in slice 5. **`chunk.vector` compresses only to 0.925 (7.5% savings),
+  below the 12.5% threshold -> `none`**; vectors are quantized in slice 5 instead of
+  compressed blindly.
+- **Memory index (`run/memory_index.db`):** database sample 0.527 / 0.513; `chunk` 0.746
+  -> `zstd:1`; `chunk.vector` 0.925 -> `none` as in the code index.
+- **lz4 is not installed on the measuring host** and is unmeasured; hot/warm pages
+  therefore recommend `zstd:1` until lz4 is built and measured. The probe records
+  compression `ms` and `mb_per_s` in the scorecard JSON; enabling a codec for a
+  collection still requires the speed/power/storage scorecard row (decision 14/19).
+
 ## 6. Keys, DEK and K_house
 
 Key hierarchy (decision 1; key phases and threshold recovery are the separate decision in

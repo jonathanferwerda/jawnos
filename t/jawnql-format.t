@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# tests-for: docs/jawnql-format.md t/fixtures/jawnql-jdoc-vectors.json
+# tests-for: docs/jawnql-format.md t/fixtures/jawnql-jdoc-vectors.json t/fixtures/jawnql-compression-policy.json
 # covers:    the slice 0 jawnql format specification: the required sections for
 #            page layout (8 KiB default), codec registry and the >=12.5% threshold,
 #            AEAD/AAD binding, DEK/K_house wrap, encrypted redo WAL, MVCC,
@@ -73,6 +73,32 @@ my %required = (
 for my $name (sort keys %required) {
 	like($doc_text, $required{$name}, "format doc covers: $name");
 }
+
+# --- measured compression policy baseline (decision 14, section 5.5) --------
+
+my $policy = JSON::PP->new->decode(slurp("$root/t/fixtures/jawnql-compression-policy.json"));
+is($policy->{'schema'}, 'jawnql-compression-policy/1', 'compression policy baseline schema');
+is($policy->{'threshold_permille'}, 125, 'compression policy threshold is 12.5%');
+is($policy->{'min_savings'}, 0.125, 'compression policy min savings');
+for my $profile (qw(house code_index memory_index)) {
+	ok(ref $policy->{'profiles'}{$profile}{'collections'} eq 'ARRAY',
+		"compression policy has $profile collections");
+	ok(scalar @{ $policy->{'profiles'}{$profile}{'collections'} } > 0,
+		"$profile has measured collections");
+}
+my %house_collections = map { $_->{'name'} => $_ }
+	@{ $policy->{'profiles'}{'house'}{'collections'} };
+ok($house_collections{'appointments'}{'threshold_met'}, 'appointments meets the >=12.5% threshold');
+is($house_collections{'appointments'}{'recommended_codec'}, 'zstd:1', 'hot appointments recommends zstd:1');
+is($house_collections{'mcp_calls'}{'recommended_codec'}, 'zstd:3', 'cold mcp_calls recommends zstd:3');
+my ($vector) = grep { $_->{'column'} eq 'vector' }
+	@{ $policy->{'profiles'}{'code_index'}{'overflow_columns'} };
+ok(defined $vector, 'code index records the chunk.vector overflow sample');
+ok(!$vector->{'threshold_met'}, 'chunk.vector misses the 12.5% threshold');
+is($vector->{'recommended_codec'}, 'none', 'chunk.vector recommends none');
+like($doc_text, qr/Measured baseline/i, 'format doc records the measured compression baseline');
+like($doc_text, qr/0\.925/, 'format doc records the vector ratio');
+like($doc_text, qr/zstd:1/, 'format doc records a zstd:1 recommendation');
 
 # --- JDoc v1 reference encoder (implements section 12 of the spec) -----------
 
