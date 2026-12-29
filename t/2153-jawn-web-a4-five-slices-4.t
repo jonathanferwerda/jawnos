@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/runtime.rs engine/crates/jawn-web/src/jawnjs_backend.rs engine/crates/jawn-web/src/console_log.rs engine/crates/jawn-web/src/storage.rs engine/crates/jawn-web/src/websocket.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawn-web/tests/a4_slices_seven.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-core/src/runtime.rs engine/crates/jawn-web/src/jawnjs_backend.rs engine/crates/jawn-web/src/console_log.rs engine/crates/jawn-web/src/storage.rs engine/crates/jawn-web/src/websocket.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawn-web/tests/a4_slices_seven.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A4 slices: seam global/property/receiver access, jawnjs heap
 #            and wall-clock budgets, jawnjs Array/String/Number/Math built-ins,
 #            the storage/cookie/WebSocket host boundary, and console privacy
@@ -15,13 +15,14 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $core = "$root/engine/crates/jawn-web-core";
 my $jawnjs = "$root/engine/crates/jawnjs";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 my $integration = read_file("$crate/tests/a4_slices_seven.rs");
 
 # Slice 1: A4.0 seam global/property/receiver access.
-my $runtime = read_file("$crate/src/runtime.rs");
+my $runtime = read_file("$core/src/runtime.rs");
 my $js_runtime = read_file("$jawnjs/src/runtime.rs");
 my $backend = read_file("$crate/src/jawnjs_backend.rs");
 like($runtime, qr/fn define_global\b/, 'the seam can define a global');

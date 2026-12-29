@@ -31,7 +31,6 @@ mod cache;
 mod cache_storage;
 mod canvas;
 mod console_log;
-mod containment;
 mod content_process;
 mod csp;
 mod css;
@@ -42,7 +41,6 @@ mod download;
 mod dynamic_assets;
 mod events;
 mod forms;
-mod hardening;
 mod html;
 mod http2;
 mod image_decode;
@@ -54,11 +52,9 @@ mod media;
 mod measure;
 mod modules;
 mod net;
-mod pins;
 mod policy;
 mod permissions;
 mod process;
-mod rejections;
 mod route_bridge;
 mod routes;
 mod rtc;
@@ -69,7 +65,6 @@ mod url_api;
 mod backend;
 #[cfg(feature = "jawnjs")]
 mod jawnjs_backend;
-mod runtime;
 mod sandbox;
 mod scripts;
 mod selection;
@@ -84,13 +79,17 @@ mod trust;
 mod update;
 mod webauthn;
 mod webgl;
-mod watchdog;
 mod websocket;
 mod xhr;
 
 use std::sync::{Arc, Mutex};
 
 use jawn_ui::{FrameBuffer, Paint, Rect, Scene};
+
+// The dependency-free base lives in `jawn-web-core` (a smaller crate so an
+// edit there recompiles only its own codegen); re-export the modules at the
+// crate root so every `crate::runtime`, `crate::pins` path is unchanged.
+pub use jawn_web_core::{containment, hardening, pins, rejections, runtime, watchdog};
 
 pub use bidi::{paragraph_direction, visual_runs, Direction, VisualRun};
 pub use cache::{CacheLookup, HttpCache};

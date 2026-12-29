@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnjs/src/threads.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawnjs/src/runtime_suspend.rs engine/crates/jawnjs/src/lib.rs engine/crates/jawnjs/tests/a49_threads.rs engine/crates/jawn-web/src/spawn.rs engine/crates/jawn-web/src/jawnjs_backend.rs engine/crates/jawn-web/src/runtime.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/src/policy.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web/src/route_bridge.rs engine/crates/jawn-web/src/watchdog.rs engine/crates/jawn-web/src/containment.rs engine/crates/jawn-web/tests/a49_threads.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md t/2180-jawn-web-a49-shared-heap.t
+# tests-for: engine/crates/jawnjs/src/threads.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawnjs/src/runtime_suspend.rs engine/crates/jawnjs/src/lib.rs engine/crates/jawnjs/tests/a49_threads.rs engine/crates/jawn-web/src/spawn.rs engine/crates/jawn-web/src/jawnjs_backend.rs engine/crates/jawn-web-core/src/runtime.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web-core/src/lib.rs engine/crates/jawn-web/src/policy.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web/src/route_bridge.rs engine/crates/jawn-web-core/src/watchdog.rs engine/crates/jawn-web-core/src/containment.rs engine/crates/jawn-web/tests/a49_threads.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md t/2180-jawn-web-a49-shared-heap.t
 # covers:    A4.9.0-A4.9.4 shared-heap multithreaded jawnjs: the thread-safe
 #            shared value model, SharedRuntime/ThreadContext, jawnos.spawn and
 #            concurrent callbacks, the host/thread boundary (main-thread-only
@@ -22,7 +22,7 @@ my @files = map { "$root/$_" } (
     'engine/crates/jawnjs/tests/a49_threads.rs',
     'engine/crates/jawn-web/src/spawn.rs',
     'engine/crates/jawn-web/src/jawnjs_backend.rs',
-    'engine/crates/jawn-web/src/runtime.rs',
+    'engine/crates/jawn-web-core/src/runtime.rs',
     'engine/crates/jawn-web/src/lib.rs',
     'engine/crates/jawn-web/src/policy.rs',
     'engine/crates/jawn-web/src/dom_bindings.rs',

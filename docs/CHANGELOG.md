@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7749 - engine: jawn-web crate split slice 1 — jawn-web-core (runtime, hardening, pins, watchdog, containment, rejections) (job 00000652)
 - v0.1.7748 - docs: Jawnternet on Android (job 653)
 - v0.1.7747 - claims: treat test paths (t/) as shared hot paths
 - v0.1.7746 - ide: let the navbar row scroll horizontally on narrow/mobile windows

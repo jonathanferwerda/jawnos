@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnjs/src/lexer.rs engine/crates/jawnjs/src/parser.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web/src/watchdog.rs engine/crates/jawn-web/tests/a49_real_manager_js.rs scripts/jawn_web_harness.pl docs/engine-a-compatibility.md docs/compositor-backed-engine.md t/2177-jawnjs-real-manager-fixes.t
+# tests-for: engine/crates/jawnjs/src/lexer.rs engine/crates/jawnjs/src/parser.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web-core/src/watchdog.rs engine/crates/jawn-web/tests/a49_real_manager_js.rs scripts/jawn_web_harness.pl docs/engine-a-compatibility.md docs/compositor-backed-engine.md t/2177-jawnjs-real-manager-fixes.t
 # covers:    jobs 00000270 / 00000271: the real Manager page's vendored jQuery +
 #            jQuery UI load under jawnjs and the real Manager bundle.js parses
 #            under the house parse budget; the watchdog reports the real parse
@@ -18,7 +18,7 @@ my $parser = "$root/engine/crates/jawnjs/src/parser.rs";
 my $runtime = "$root/engine/crates/jawnjs/src/runtime.rs";
 my $dom = "$root/engine/crates/jawn-web/src/dom_bindings.rs";
 my $scripts = "$root/engine/crates/jawn-web/src/scripts.rs";
-my $watchdog = "$root/engine/crates/jawn-web/src/watchdog.rs";
+my $watchdog = "$root/engine/crates/jawn-web-core/src/watchdog.rs";
 my $test = "$root/engine/crates/jawn-web/tests/a49_real_manager_js.rs";
 my $harness = "$root/scripts/jawn_web_harness.pl";
 my $acceptance = "$root/docs/engine-a-compatibility.md";

@@ -469,14 +469,13 @@ impl JsRuntime for NullRuntime {
     }
 }
 
-#[cfg(test)]
-pub(crate) mod test_support {
+pub mod test_support {
     use super::{HostFunction, JsError, JsRuntime, JsValue};
     use crate::watchdog::WatchdogBudget;
 
     /// A dependency-free test runtime: records scripts in order, runs
     /// registered host functions for `name()` calls, and counts job drains.
-    pub(crate) struct RecordingRuntime {
+    pub struct RecordingRuntime {
         pub evals: Vec<String>,
         pub drains: usize,
         pub watchdogs: Vec<WatchdogBudget>,
@@ -484,7 +483,7 @@ pub(crate) mod test_support {
     }
 
     impl RecordingRuntime {
-        pub(crate) fn new() -> RecordingRuntime {
+        pub fn new() -> RecordingRuntime {
             RecordingRuntime {
                 evals: Vec::new(),
                 drains: 0,

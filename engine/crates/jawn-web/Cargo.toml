@@ -12,6 +12,10 @@ path = "src/lib.rs"
 
 [dependencies]
 jawn-ui = { path = "../jawn-ui" }
+# The dependency-free base (JsRuntime seam, hardening, pins/digest, watchdog,
+# containment, rejections) is its own small crate so an edit there recompiles it
+# instead of the whole engine crate.
+jawn-web-core = { path = "../jawn-web-core" }
 jawnjs = { path = "../jawnjs", optional = true }
 native-tls = { version = "0.2", optional = true }
 

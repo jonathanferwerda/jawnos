@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web/src/pins.rs engine/crates/jawn-web/src/timers.rs engine/crates/jawn-web/src/dom.rs engine/crates/jawn-web/src/events.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web/src/html.rs engine/crates/jawn-web/src/policy.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/tests/a4_five_slices.rs engine/crates/jawnjs/src/runtime.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web-core/src/pins.rs engine/crates/jawn-web/src/timers.rs engine/crates/jawn-web/src/dom.rs engine/crates/jawn-web/src/events.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web/src/html.rs engine/crates/jawn-web/src/policy.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web-core/src/lib.rs engine/crates/jawn-web/tests/a4_five_slices.rs engine/crates/jawnjs/src/runtime.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A4 slices: script Subresource Integrity, the animation frame
 #            pacer, the engine-to-JS focus/keyboard event bridge, the DOM node
 #            cap under PagePolicy, and the jawnjs built-ins/house-shim run.
@@ -15,6 +15,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $core = "$root/engine/crates/jawn-web-core";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 
@@ -27,7 +28,7 @@ like($scripts, qr/fn sha512_family\b/, 'sha256/sha384/sha512 digests are impleme
 like($scripts, qr/verify_subresource_integrity\(integrity, &response\.body\)/,
 	'external scripts are checked before evaluation');
 like($scripts, qr/"integrity", message/, 'a mismatch is contained under the integrity phase');
-like(read_file("$crate/src/pins.rs"), qr/pub fn decode_base64\b/, 'base64 decoding is shared');
+like(read_file("$core/src/pins.rs"), qr/pub fn decode_base64\b/, 'base64 decoding is shared');
 like(read_file("$crate/src/lib.rs"), qr/verify_subresource_integrity/,
 	'the integrity API is re-exported');
 

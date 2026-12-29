@@ -1040,7 +1040,7 @@ The remaining A4 tail work landed in the `jawn-web-a4-tail` worktree (claim
 00000063), in parallel with the A4.0–A4.4 runtime/lifecycle/event-loop/
 bindings/policy slices:
 
-- **A4.5 hardening:** `engine/crates/jawn-web/src/hardening.rs` adds the shared
+- **A4.5 hardening:** `engine/crates/jawn-web-core/src/hardening.rs` adds the shared
   host-boundary validators (`HostArguments`, `BoundaryError`,
   `validate_host_name`/`validate_host_string`), the re-entrancy guard and the
   frozen-global integrity script; `engine/crates/jawn-web/tests/a4_hardening.rs`
@@ -1094,7 +1094,7 @@ engines. Tests: `t/2154-jawn-oracle.t` and `t/2156-jawn-oracle-parity.t`.
 
 ## 6. A4.1 script watchdog landed 2026-12-24
 
-`engine/crates/jawn-web/src/watchdog.rs` adds `ScriptWatchdog`,
+`engine/crates/jawn-web-core/src/watchdog.rs` adds `ScriptWatchdog`,
 `WatchdogBudget`, `WatchdogLimits` and `WatchdogStop`; `ScriptPolicy` carries
 `max_script_steps`/`max_script_time_ms`/`max_turn_time_ms`; the
 `JsRuntime::set_watchdog` seam hook passes the per-script budget to the
@@ -1161,7 +1161,7 @@ tracking images and sets a 12px body floor. `Page` owns `console`
 
 ## 9. A4.5 crash containment and measurement helpers landed 2026-12-24
 
-`engine/crates/jawn-web/src/containment.rs` adds `CrashLog`, `CrashReport`,
+`engine/crates/jawn-web-core/src/containment.rs` adds `CrashLog`, `CrashReport`,
 `contain` and `contain_js`: script eval, module evaluation, timer/rAF, XHR,
 WebSocket and job-drain pumps and DOM event dispatch are wrapped in
 `catch_unwind`; a panic is recorded with its phase (`script`, `timer`, `raf`,

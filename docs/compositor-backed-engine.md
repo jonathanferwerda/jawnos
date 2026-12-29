@@ -599,7 +599,7 @@ run is recorded in `docs/jawnos-compositor-handoff.md`.
   boundary (`</stylex>` does not close a style). Tests: the crate's
   `textarea_and_title_are_rcdata_and_decode_entities` and
   `raw_text_closes_only_on_a_tag_boundary`, plus `t/2105-jawn-web-engine.t`.
-- **Runtime seam landed 2026-12-23:** `engine/crates/jawn-web/src/runtime.rs`
+- **Runtime seam landed 2026-12-23:** `engine/crates/jawn-web-core/src/runtime.rs`
   defines the object-safe `JsRuntime` trait (`eval`, `define_host_function`,
   `call_global`, `drain_jobs`), `JsValue`/`JsError`/`HostFunction` and the
   dependency-free `NullRuntime` default; `Page::scripts`/`Page::run_scripts`
@@ -2934,7 +2934,7 @@ execution context (own stack, call depth and watchdog budget) over the same
 
 **What blocks it today:** `HostFunction` is
 `Box<dyn FnMut(&[JsValue]) -> Result<JsValue, JsError> + Send + 'static>`
-(`engine/crates/jawn-web/src/runtime.rs:171`) and the watchdog
+(`engine/crates/jawn-web-core/src/runtime.rs:171`) and the watchdog
 (`src/watchdog.rs`, `JsRuntime::set_watchdog`) already gives per-script
 budgets, but `jawnjs::Runtime` is single-threaded by construction:
 `heap: Vec<RefCell<ObjectData>>`, `Rc<RefCell<Env>>` environments and
@@ -7212,5 +7212,10 @@ A same-day audit of the 2026-12-28 jawn-web landings (computed-style caching v0.
 - **Audio shim:** `AudioParam.setValueAtTime` set the JS mirror `current` unconditionally while the host rejects non-finite values; it now tracks the host result like the `value` setter.
 - **Tests:** `style::tests::audit_20261228_style_hardening`, `dom::tests::style_and_textarea_text_and_form_state_bump_style_revision`, `forms::tests::blur_commits_and_ends_live_composition`, x11 `keysym_mapping_covers_named_and_character_keys`/`xim_text_decodes_explicit_utf8_and_nul_terminated_fallback` extensions, and `test_ws_tunnel_target_must_be_rewritten_and_same_host` in `desktop/tests/test_jawn_web_shell.py`. Engine gate (`scripts/engine_tests.pl --run`) and the desktop python suite pass.
 - **Deferred (posted as jobs):** GC root tracing for suspended async continuations, `Promise.all` result state and Rust thread queues (the 2026-12-28 GC landing leaves them unrooted; a blanket root currently masks generators/async functions instead); `display:contents` promotion inside flex/grid item collection; the content-process `PointerAxis` IPC arm the wheel landing deferred; the ws fd-release branch (job 00000594) still awaiting landing.
+
+### jawn-web crate split, slice 1: `jawn-web-core` (2026-12-28, job 00000652)
+
+- **The bottom of the dependency graph is its own small crate.** `engine/crates/jawn-web-core` holds `runtime.rs` (`JsRuntime` seam, `JsValue`/`JsError`, `NullRuntime`, `test_support::RecordingRuntime`), `hardening.rs`, `pins.rs` (SHA-256/base64/pins), `watchdog.rs`, `containment.rs` and `rejections.rs`; no dependency beyond `std`. `jawn-web/src/lib.rs` re-exports them (`pub use jawn_web_core::{containment, hardening, pins, rejections, runtime, watchdog};`) so every `crate::runtime` / `crate::pins` path in the remaining modules is unchanged. `test_support` is now public (not `#[cfg(test)]`) because the dependent crate's unit tests use `RecordingRuntime`.
+- **Next slices** (job 00000652): dom/style/layout, net/storage and the leaf feature crates, as the four live claims on `jawn-web/src` free up.
 
 

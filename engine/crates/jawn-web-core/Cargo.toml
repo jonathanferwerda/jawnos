@@ -1,0 +1,11 @@
+[package]
+name = "jawn-web-core"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "The dependency-free base of jawn-web: the JsRuntime seam, host-call hardening, digest/pin helpers, watchdog, crash containment and rejection log."
+publish = false
+
+[lib]
+name = "jawn_web_core"
+path = "src/lib.rs"

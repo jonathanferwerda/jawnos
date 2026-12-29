@@ -1,4 +1,4 @@
-# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-web/ engine/crates/jawn-web/src/font.rs engine/crates/jawn-web/tests/a3_font_stack.rs engine/crates/jawn-web/src/runtime.rs engine/crates/jawn-web/src/policy.rs engine/crates/jawn-web/src/rejections.rs engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web/src/modules.rs engine/crates/jawn-web/src/timers.rs engine/crates/jawn-web/src/process.rs engine/crates/jawn-web/src/permissions.rs engine/crates/jawn-web/src/storage.rs engine/crates/jawn-web/src/net.rs engine/crates/jawn-web/src/websocket.rs engine/crates/jawn-web/src/xhr.rs engine/crates/jawn-web/src/cache.rs docs/compositor-backed-engine.md docs/webengine-interface.md docs/engine-a-compatibility.md
+# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-web/ engine/crates/jawn-web/src/font.rs engine/crates/jawn-web/tests/a3_font_stack.rs engine/crates/jawn-web-core/src/runtime.rs engine/crates/jawn-web/src/policy.rs engine/crates/jawn-web-core/src/rejections.rs engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web/src/modules.rs engine/crates/jawn-web/src/timers.rs engine/crates/jawn-web/src/process.rs engine/crates/jawn-web/src/permissions.rs engine/crates/jawn-web/src/storage.rs engine/crates/jawn-web/src/net.rs engine/crates/jawn-web/src/websocket.rs engine/crates/jawn-web/src/xhr.rs engine/crates/jawn-web/src/cache.rs docs/compositor-backed-engine.md docs/webengine-interface.md docs/engine-a-compatibility.md
 # covers:    A is JawnOS's own jawn-web engine: the first slice parses HTML and
 #            CSS, resolves a small cascade, lays out blocks and inline text and
 #            paints through the jawn-ui scene; the docs no longer reject building
@@ -16,6 +16,7 @@ use File::Slurp qw(read_file);
 my $root = abs_path("$FindBin::Bin/..");
 my $manifest = "$root/engine/Cargo.toml";
 my $crate = "$root/engine/crates/jawn-web";
+my $core = "$root/engine/crates/jawn-web-core";
 
 like(read_file($manifest), qr/"crates\/jawn-web"/,
 	'jawn-web is a Cargo workspace member');
@@ -48,9 +49,9 @@ like(read_file("$crate/Cargo.toml"), qr/name = "jawn-web"[\s\S]*required-feature
 	'the host bin is gated on wayland');
 like(read_file("$root/scripts/build_web.pl"), qr/jawn-web/,
 	'and scripts/build_web.pl stages it');
-like(read_file("$crate/src/runtime.rs"), qr/pub trait JsRuntime/,
+like(read_file("$core/src/runtime.rs"), qr/pub trait JsRuntime/,
 	'the neutral JavaScript runtime seam is present');
-like(read_file("$crate/src/runtime.rs"), qr/pub struct NullRuntime/,
+like(read_file("$core/src/runtime.rs"), qr/pub struct NullRuntime/,
 	'and a dependency-free default backend');
 like(read_file("$crate/src/lib.rs"), qr/pub fn run_scripts/,
 	'pages evaluate scripts through the seam');
@@ -318,7 +319,7 @@ like(read_file("$crate/src/process.rs"), qr/pub struct ProcessSupervisor/,
 	'with crash restart supervision');
 like(read_file("$crate/src/permissions.rs"), qr/pub struct PermissionBroker/,
 	'the permission broker is present');
-like(read_file("$crate/src/rejections.rs"), qr/pub struct RejectionLog/,
+like(read_file("$core/src/rejections.rs"), qr/pub struct RejectionLog/,
 	'the unhandled-rejection log is present');
 like(read_file("$crate/src/modules.rs"), qr/pub fn transform_module/,
 	'the ES module loader lowers static imports and exports');
@@ -776,9 +777,9 @@ SKIP: {
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
-	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawn-web 2>&1`;
-	is($? >> 8, 0, 'cargo test -p jawn-web passes') or diag($out);
-	like($out, qr/test result: ok\./, 'the jawn-web unit tests ran');
+	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawn-web -p jawn-web-core 2>&1`;
+	is($? >> 8, 0, 'cargo test -p jawn-web -p jawn-web-core passes') or diag($out);
+	like($out, qr/test result: ok\./, 'the jawn-web and jawn-web-core unit tests ran');
 	like($out, qr/inline_text_wraps_within_the_block_width/,
 		'the layout wrapping test ran');
 	like($out, qr/run_scripts_evaluates_in_order_and_drains_jobs/,
@@ -1478,17 +1479,17 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/WebSocket binary messages landed 2026-12-23/,
 	'and records the WebSocket binary slice');
 # A4.1 script watchdog slice.
-like(read_file("$crate/src/watchdog.rs"), qr/pub struct ScriptWatchdog/,
+like(read_file("$core/src/watchdog.rs"), qr/pub struct ScriptWatchdog/,
 	'the script watchdog tracks per-script and per-turn budgets');
-like(read_file("$crate/src/watchdog.rs"), qr/pub struct WatchdogBudget/,
+like(read_file("$core/src/watchdog.rs"), qr/pub struct WatchdogBudget/,
 	'and exposes the backend-facing budget');
-like(read_file("$crate/src/watchdog.rs"), qr/pub enum WatchdogStop/,
+like(read_file("$core/src/watchdog.rs"), qr/pub enum WatchdogStop/,
 	'and classifies watchdog stops');
 like(read_file("$crate/src/policy.rs"), qr/max_script_time_ms/,
 	'the script policy carries watchdog time budgets');
 like(read_file("$crate/src/scripts.rs"), qr/WatchdogStop::TurnBudget/,
 	'and the script runner reports watchdog stops and turn skips');
-like(read_file("$crate/src/runtime.rs"), qr/fn set_watchdog/,
+like(read_file("$core/src/runtime.rs"), qr/fn set_watchdog/,
 	'the runtime seam carries the watchdog budget hook');
 like(read_file("$crate/src/jawnjs_backend.rs"), qr/fn set_watchdog/,
 	'and the jawnjs adapter forwards the step budget');
@@ -1568,9 +1569,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A7 canvas scene presentation landed 2026-12-24/,
 	'and the acceptance plan records canvas scene presentation');
 # Unhandled-rejection console slice.
-like(read_file("$crate/src/rejections.rs"), qr/pub fn console_lines/,
+like(read_file("$core/src/rejections.rs"), qr/pub fn console_lines/,
 	'pending rejections produce console lines');
-like(read_file("$crate/src/rejections.rs"), qr/unhandledrejection/,
+like(read_file("$core/src/rejections.rs"), qr/unhandledrejection/,
 	'and the shim dispatches the unhandledrejection event');
 like($doc, qr/A4\.2 unhandled-rejection console landed 2026-12-24/,
 	'and the design note records the rejection console');
@@ -1619,9 +1620,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/selector :lang and attribute flags landed 2026-12-23/,
 	'and records the selector :lang/flags slice');
 # A4.5 crash containment and measurement slice.
-like(read_file("$crate/src/containment.rs"), qr/pub struct CrashLog/,
+like(read_file("$core/src/containment.rs"), qr/pub struct CrashLog/,
 	'the crash containment log exists');
-like(read_file("$crate/src/containment.rs"), qr/pub fn contain\b/,
+like(read_file("$core/src/containment.rs"), qr/pub fn contain\b/,
 	'and contains panics at the host boundary');
 like(read_file("$crate/src/measure.rs"), qr/pub fn measure_page/,
 	'the per-machine measurement helper exists');
@@ -1925,7 +1926,7 @@ like(read_file("$root/engine/crates/jawnjs/src/ast.rs"), qr/params: Arc<Vec<Para
 like(read_file("$root/engine/crates/jawnjs/src/runtime.rs"),
 	qr/fn function_instances_share_the_ast_body/,
 	'with a regression test that two instances share the AST body');
-like(read_file("$crate/src/runtime.rs"), qr/fn heap_stats\(&self\)/,
+like(read_file("$core/src/runtime.rs"), qr/fn heap_stats\(&self\)/,
 	'the runtime seam reports heap stats');
 like(read_file("$crate/src/bin/jawn_web.rs"), qr/JAWN_WEB_STATS/,
 	'the host prints heap stats when JAWN_WEB_STATS is set');

@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/src/events.rs engine/crates/jawn-web/src/csp.rs engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web/src/ipc.rs engine/crates/jawn-web/src/permissions.rs engine/crates/jawn-web/src/timers.rs engine/crates/jawn-web/src/pins.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web-core/src/lib.rs engine/crates/jawn-web/src/events.rs engine/crates/jawn-web/src/csp.rs engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web/src/ipc.rs engine/crates/jawn-web/src/permissions.rs engine/crates/jawn-web/src/timers.rs engine/crates/jawn-web-core/src/pins.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five more jawn-web slices: the Rust<->JS event field bridge,
 #            CSP script nonces and SHA-256 hashes, content-process IPC line
 #            framing, the permission prompt queue and the house clock/Date

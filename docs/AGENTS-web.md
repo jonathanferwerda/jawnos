@@ -108,3 +108,4 @@ Read this when a change is visible in the WebUI.
   checks per-engine baselines (`qa/ui/baselines/*.json`), with `--url` for a
   live page; `--notify-url`/`--notify-cookie` (or `JAWNOS_ORACLE_NOTIFY_URL`)
   opt a run into pushing findings to the charm review dialog.
+- **Engine build time.** `engine/Cargo.toml` sets `[profile.release] incremental = true`, so one-file edit to `jawn-web` recompiles its own codegen (a few seconds, not the whole crate). The dependency-free base (runtime seam, hardening, pins/digest, watchdog, containment, rejections) is its own small crate `engine/crates/jawn-web-core`, re-exported by `jawn-web/src/lib.rs`; further module groups (dom/style/layout, net/storage, leaf features) are job 00000652.

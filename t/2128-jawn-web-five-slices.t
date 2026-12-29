@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/pins.rs engine/crates/jawn-web/src/storage.rs engine/crates/jawn-web/src/net.rs engine/crates/jawn-web/src/websocket.rs engine/crates/jawn-web/src/canvas.rs engine/crates/jawn-web/src/modules.rs engine/crates/jawn-web/src/trust.rs engine/crates/jawn-web/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-core/src/pins.rs engine/crates/jawn-web/src/storage.rs engine/crates/jawn-web/src/net.rs engine/crates/jawn-web/src/websocket.rs engine/crates/jawn-web/src/canvas.rs engine/crates/jawn-web/src/modules.rs engine/crates/jawn-web/src/trust.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web-core/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five jawn-web slices built from the B baseline: SameSite and
 #            third-party cookie policy, fetch Headers/request headers, Canvas
 #            2D affine transforms, literal dynamic import() and certificate
@@ -15,6 +15,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $core = "$root/engine/crates/jawn-web-core";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 
@@ -81,11 +82,11 @@ like($acceptance, qr/dynamic `import\(\)` landed 2026-12-24/,
 	'and the acceptance plan records it');
 
 # Slice 5: certificate pins.
-like(read_file("$crate/src/pins.rs"), qr/pub fn sha256\b/,
+like(read_file("$core/src/pins.rs"), qr/pub fn sha256\b/,
 	'the pin module has a dependency-free SHA-256');
-like(read_file("$crate/src/pins.rs"), qr/pub struct CertificatePin\b/,
+like(read_file("$core/src/pins.rs"), qr/pub struct CertificatePin\b/,
 	'with a certificate/SPKI pin type');
-like(read_file("$crate/src/pins.rs"), qr/pub struct CertificatePins\b/,
+like(read_file("$core/src/pins.rs"), qr/pub struct CertificatePins\b/,
 	'and a host pin set with wildcards and a pin file loader');
 like(read_file("$crate/src/trust.rs"), qr/pub fn verify_certificate\b/,
 	'the trust policy verifies certificates against pins');
