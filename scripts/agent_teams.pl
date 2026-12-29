@@ -264,20 +264,34 @@ if ($cmd eq 'name') {
 		if ($err) {
 			my $rows = eval { subs::agent_name_list($common) } || [];
 			my $active = @$rows ? join(', ', map { "$_->{'name'} ($_->{'agent'})" } @$rows) : '(none)';
-			fail(1, "$err; active names: $active");
+			my $sugg = eval { subs::agent_name_suggestions($common) } || {};
+			my $rec_name = defined $sugg->{'recommended'} && length $sugg->{'recommended'} ? "; recommended name: $sugg->{'recommended'}" : '';
+			fail(1, "$err; active names: $active$rec_name");
 		}
 		my $rows = eval { subs::agent_name_list($common) } || [];
 		my $active = @$rows ? join(', ', map { "$_->{'name'} ($_->{'agent'})" } @$rows) : '(none)';
-		emit({ agent => $who, name => $rec->{'name'}, record => $rec, names => $rows },
-			"agent $who name=$rec->{'name'}; active names: $active");
+		my $sugg = eval { subs::agent_name_suggestions($common) } || {};
+		my @ideas = @{ (ref $sugg->{'names'} eq 'ARRAY') ? $sugg->{'names'} : [] };
+		my $rec_name = defined $sugg->{'recommended'} ? $sugg->{'recommended'} : '';
+		emit({ agent => $who, name => $rec->{'name'}, record => $rec, names => $rows,
+			recommended_name => $rec_name, name_ideas => [@ideas] },
+			"agent $who name=$rec->{'name'}; active names: $active"
+			. (length $rec_name ? "; recommended name: $rec_name" : '')
+			. (@ideas ? '; name ideas: ' . join(', ', @ideas) : ''));
 	}
 	else {
 		my $rec = eval { subs::agent_name_record($common, $who) };
 		my $rows = eval { subs::agent_name_list($common) } || [];
 		my $mine = ref $rec eq 'HASH' ? ($rec->{'name'} // '') : '';
 		my $active = @$rows ? join(', ', map { "$_->{'name'} ($_->{'agent'})" } @$rows) : '(none)';
-		emit({ agent => $who, name => $mine, (ref $rec eq 'HASH' ? (record => $rec) : ()), names => $rows },
-			"agent $who name=" . (length $mine ? $mine : '(none)') . "; active names: $active");
+		my $sugg = eval { subs::agent_name_suggestions($common) } || {};
+		my @ideas = @{ (ref $sugg->{'names'} eq 'ARRAY') ? $sugg->{'names'} : [] };
+		my $rec_name = (ref $sugg eq 'HASH' && defined $sugg->{'recommended'}) ? $sugg->{'recommended'} : '';
+		emit({ agent => $who, name => $mine, (ref $rec eq 'HASH' ? (record => $rec) : ()), names => $rows,
+			recommended_name => $rec_name, name_ideas => [@ideas] },
+			"agent $who name=" . (length $mine ? $mine : '(none)') . "; active names: $active"
+			. (length $rec_name ? "; recommended name: $rec_name" : '')
+			. (@ideas ? '; name ideas: ' . join(', ', @ideas) : ''));
 	}
 }
 elsif ($cmd eq 'create') {

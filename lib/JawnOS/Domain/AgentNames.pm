@@ -34,6 +34,21 @@ my $CLAIM_ACTIVE   = 12 * 3600;
 
 my %RESERVED = map { $_ => 1 } qw(all leader team teams peasantry pool idle);
 
+# A fixed pool of 100 readable names suggested to a new agent; the first name
+# not held by an active agent is recommended so nobody sits brainstorming.
+my @NAME_POOL = qw(
+	Ada Adair Alba Alton Amara Ansel Archer Aria Arlo Ashby
+	Aster Atlas Aubrey August Aurora Avery Baird Bastian Bea Beryl
+	Blair Bramble Briar Brin Cael Calla Carver Caspian Cedar Celeste
+	Clover Cora Cove Cyra Daisy Dara Delphi Dovetail Echo Eden
+	Elara Ellis Ember Emory Esme Fable Fae Farah Fen Finch
+	Flora Flynn Gale Garnet Gemma Gideon Glen Greer Hale Harlow
+	Hazel Heath Hero Hollis Idris Indie Iris Isla Ives Jade
+	Jora Juniper Kael Kestrel Kira Kit Lana Lark Laurel Lena
+	Linden Lior Lotus Lyra Mabel Maeve Maple Mara Marlow Mica
+	Milo Mira Moss Nara Nell Nova Ola Orin Paloma Pearl
+);
+
 sub agent_name_active_secs { return $ACTIVE_SECS; }
 sub agent_name_max_len     { return $MAX_NAME_LEN; }
 
@@ -254,6 +269,34 @@ sub agent_name_for {
 	return (ref $rec eq 'HASH' && defined $rec->{'name'}) ? "$rec->{'name'}" : '';
 }
 
+# The 100-name pool plus the first name not held by an active agent (the
+# recommended one). When every pool name is active, a fresh numbered variant
+# is recommended. Both come from the live registry, so the recommendation is
+# always free to take.
+sub agent_name_suggestions {
+	my ($common, %o) = @_;
+	my $rows = agent_name_list($common, %o);
+	my %active = map { lc($_->{'name'}) => 1 }
+		grep { ref $_ eq 'HASH' && defined $_->{'name'} && length "$_->{'name'}" } @$rows;
+	my @names = @NAME_POOL;
+	my $recommended = '';
+	for my $n (@names) {
+		next if $active{ lc $n };
+		$recommended = $n;
+		last;
+	}
+	if (!length $recommended) {
+		my $base = @names ? $names[0] : 'Ada';
+		for my $i (2 .. 999) {
+			my $cand = "$base-$i";
+			next if $active{ lc $cand };
+			$recommended = $cand;
+			last;
+		}
+	}
+	return { names => [ @names ], recommended => $recommended };
+}
+
 # Resolve a human name (case-insensitive) to the agent id that holds it.
 sub agent_name_resolve {
 	my ($common, $name) = @_;
@@ -368,6 +411,12 @@ sub agent_name_line {
 	}
 	else {
 		push @lines, "agent name: none yet - choose a unique human-readable name ($MIN_NAME_LEN-$MAX_NAME_LEN letters, digits, spaces, . _ ' -) not in the active names below";
+		my $sugg = agent_name_suggestions($common, %o);
+		if (ref $sugg eq 'HASH' && defined $sugg->{'recommended'} && length $sugg->{'recommended'}) {
+			push @lines, "recommended name: $sugg->{'recommended'}";
+			my @ideas = @{ (ref $sugg->{'names'} eq 'ARRAY') ? $sugg->{'names'} : [] };
+			push @lines, 'name ideas: ' . join(', ', @ideas) if @ideas;
+		}
 	}
 	push @lines, "active names: $active";
 	return join("\n", @lines);

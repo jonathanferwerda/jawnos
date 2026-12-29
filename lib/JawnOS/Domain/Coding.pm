@@ -1709,7 +1709,12 @@ sub coding_agent_line {
 	if (length $name) {
 		return "Agent identity: $agent; your name is \"$name\". Active names: $active. Other agents can address you by that name in team messages (team:<id>/<name> or to <name>) and claim messages.";
 	}
-	return "Agent identity: $agent; you have no name yet. Active names: $active. Pick a unique human-readable name (3-40 letters, digits, spaces, . _ ' -) not in that list and set it with the team verb: {\"action\":\"team\",\"do\":\"name\",\"name\":\"<name>\"}; other agents can then address you by that name.";
+	my $sugg = (defined &subs::agent_name_suggestions) ? eval { &subs::agent_name_suggestions($common) } : undef;
+	my $rec = (ref $sugg eq 'HASH' && defined $sugg->{'recommended'}) ? "$sugg->{'recommended'}" : '';
+	my $tip = length $rec
+		? "Recommended name: \"$rec\" - set it with the team verb: {\"action\":\"team\",\"do\":\"name\",\"name\":\"$rec\"}; the team verb name without a name lists 100 name ideas and a recommendation."
+		: 'Ask the team verb name without a name for 100 name ideas and a recommendation.';
+	return "Agent identity: $agent; you have no name yet. Active names: $active. $tip Names are 3-40 letters, digits, spaces, . _ ' - and not in that list; other agents can then address you by that name.";
 }
 
 # Read the shared board's messages for unread high-priority or emergency notes
