@@ -216,4 +216,150 @@ like($loader, qr/JawnOS::Domain::Peasantry.*agent_peasant_lifecycle_tick|agent_p
 	is(scalar(@$rows), 1, 'auto-park is idempotent: one peasant record per agent');
 }
 
+# ---- roadmap auto-team: an idle peasant slicing a >3-slice roadmap --------
+{
+	my $t = time();
+	require JSON::PP;
+	my $board = "$common/agent-claims";
+	my $jdir = "$board/jobs";
+	make_path($jdir);
+	my $write_job = sub {
+		my ($id, %f) = @_;
+		open(my $fh, '>', "$jdir/$id.json") or die "job $id: $!";
+		print $fh JSON::PP::encode_json({ id => $id, status => 'open', labels => [], paths => [], %f });
+		close $fh;
+	};
+	my $write_claim_job = sub {
+		my ($id, $agent, $jid, $pulse) = @_;
+		open(my $fh, '>', "$board/$id.json") or die "claim $id: $!";
+		print $fh JSON::PP::encode_json({
+			id => $id, agent => $agent, task => 'roadmap-auto-team', phase => 'working',
+			lease_ttl => 3600, pulse => $pulse, updated => $pulse, started => $pulse,
+			job_id => $jid,
+		});
+		close $fh;
+	};
+	my $team_for_root = sub {
+		my ($root) = @_;
+		my ($teams) = subs::agent_team_list($common);
+		$teams = [] unless ref $teams eq 'ARRAY';
+		my @hit = grep { ($_->{'root_job'} // '') eq $root } @$teams;
+		return @hit;
+	};
+
+	# A roadmap with four direct slices and one with three.
+	$write_job->('92000001', title => 'Big roadmap', task => 'big-roadmap', labels => ['roadmap']);
+	for my $i (1..4) {
+		$write_job->(sprintf('920000%02d', 10 + $i), title => "Big slice $i",
+			task => "big-roadmap-slice-$i", labels => ['slice'], parent_id => '92000001');
+	}
+	$write_job->('92000002', title => 'Small roadmap', task => 'small-roadmap', labels => ['roadmap']);
+	for my $i (1..3) {
+		$write_job->(sprintf('920000%02d', 20 + $i), title => "Small slice $i",
+			task => "small-roadmap-slice-$i", labels => ['slice'], parent_id => '92000002');
+	}
+
+	# Registering a live-claim worker on a slice of the four-slice roadmap
+	# creates one leaderless team for the roadmap and keeps the worker idle.
+	$write_claim_job->('91000010', 'park-roadmap', '92000011', $t);
+	my ($p_big, $pe_big) = subs::agent_peasant_register($common, agent => 'park-roadmap', ttl => 1800);
+	ok(ref $p_big eq 'HASH' && !$pe_big, 'the roadmap worker parks in the peasantry') or diag($pe_big // '');
+	my @big_team = $team_for_root->('92000001');
+	is(scalar(@big_team), 1, 'one team is auto-created for the four-slice roadmap');
+	my ($bt) = @big_team ? subs::agent_team_load($common, $big_team[0]{'id'}) : (undef);
+	ok(ref $bt eq 'HASH', 'the auto team loads');
+	is($bt->{'root_job'}, '92000001', 'the auto team carries the roadmap root job');
+	is($bt->{'task'}, 'big-roadmap', 'the auto team carries the roadmap task');
+	is($bt->{'leader'} // '', '', 'the auto team starts leaderless');
+	is(scalar(keys %{ $bt->{'members'} || {} }), 0, 'the auto team starts with no members');
+	is(($bt->{'created_by'} // ''), '', 'the auto team records no creator agent');
+	is((subs::agent_peasant_load($common, 'park-roadmap') || {})->{'status'}, 'idle',
+		'the worker stays idle in the peasantry');
+
+	# A second ensure and a later sweep neither duplicate the team.
+	my ($again) = subs::agent_peasant_ensure_roadmap_team($common, 'park-roadmap', now => $t);
+	is(($again || {})->{'created'}, 0, 'a second ensure creates no second team');
+	my $sweep_state = "$common/lifecycle_roadmap_team.json";
+	my $sweep = subs::agent_peasant_lifecycle_tick($common,
+		now => $t + 2, state_path => $sweep_state, agent => 'watch');
+	ok(ref $sweep eq 'HASH' && $sweep->{'ok'}, 'the roadmap auto-team sweep is ok')
+		or diag(($sweep && $sweep->{'error'}) // 'no answer');
+	is(scalar($team_for_root->('92000001')), 1, 'the sweep did not duplicate the roadmap team');
+	is($sweep->{'teams_created_count'}, 0, 'the sweep reports no new team for a roadmap that already has one');
+
+	# A roadmap with only three slices does not get a team.
+	$write_claim_job->('91000011', 'park-small', '92000021', $t);
+	my ($p_small, $pe_small) = subs::agent_peasant_register($common, agent => 'park-small', ttl => 1800);
+	ok(ref $p_small eq 'HASH' && !$pe_small, 'the three-slice roadmap worker parks') or diag($pe_small // '');
+	is(scalar($team_for_root->('92000002')), 0, 'a three-slice roadmap does not get an auto team');
+
+	# A team whose root_job is a sibling slice resolves to the same roadmap root.
+	$write_job->('92000003', title => 'Sibling roadmap', task => 'sibling-roadmap', labels => ['roadmap']);
+	for my $i (1..4) {
+		$write_job->(sprintf('920000%02d', 30 + $i), title => "Sibling slice $i",
+			task => "sibling-roadmap-slice-$i", labels => ['slice'], parent_id => '92000003');
+	}
+	my ($sib, $serr) = subs::agent_team_create($common, id => 'sibling-team', root_job => '92000032');
+	ok(ref $sib eq 'HASH' && !$serr, 'a sibling-slice team is created') or diag($serr // '');
+	$write_claim_job->('91000012', 'park-sibling', '92000031', $t);
+	subs::agent_peasant_register($common, agent => 'park-sibling', ttl => 1800);
+	is(scalar($team_for_root->('92000003')), 0, 'a sibling-slice team counts as associated with the roadmap');
+
+	# A team with the roadmap slice's task also counts as associated.
+	$write_job->('92000004', title => 'Task roadmap', task => 'task-roadmap', labels => ['roadmap']);
+	for my $i (1..4) {
+		$write_job->(sprintf('920000%02d', 40 + $i), title => "Task slice $i",
+			task => "task-roadmap-slice-$i", labels => ['slice'], parent_id => '92000004');
+	}
+	my ($task_team, $terr) = subs::agent_team_create($common, id => 'task-team', task => 'task-roadmap-slice-1');
+	ok(ref $task_team eq 'HASH' && !$terr, 'a task-matched team is created') or diag($terr // '');
+	$write_claim_job->('91000013', 'park-task', '92000041', $t);
+	subs::agent_peasant_register($common, agent => 'park-task', ttl => 1800);
+	is(scalar($team_for_root->('92000004')), 0, 'a team with the slice task counts as associated');
+
+	# A claim on the roadmap root itself is not a slice.
+	$write_job->('92000005', title => 'Root-claimee roadmap', task => 'root-roadmap', labels => ['roadmap']);
+	for my $i (1..4) {
+		$write_job->(sprintf('920000%02d', 50 + $i), title => "Root slice $i",
+			task => "root-roadmap-slice-$i", labels => ['slice'], parent_id => '92000005');
+	}
+	$write_claim_job->('91000014', 'park-root', '92000005', $t);
+	subs::agent_peasant_register($common, agent => 'park-root', ttl => 1800);
+	is(scalar($team_for_root->('92000005')), 0, 'a claim on the roadmap root does not trigger an auto team');
+
+	# A busy peasant is not idle in the pool, so no team is created.
+	$write_job->('92000006', title => 'Busy roadmap', task => 'busy-roadmap', labels => ['roadmap']);
+	for my $i (1..4) {
+		$write_job->(sprintf('920000%02d', 60 + $i), title => "Busy slice $i",
+			task => "busy-roadmap-slice-$i", labels => ['slice'], parent_id => '92000006');
+	}
+	$write_claim_job->('91000015', 'park-busy', '92000061', $t);
+	subs::agent_peasant_register($common, agent => 'park-busy', ttl => 1800, no_roadmap_team => 1);
+	my $busy_rec = subs::agent_peasant_load($common, 'park-busy');
+	$busy_rec->{'status'} = 'busy';
+	subs::agent_peasant_write($common, $busy_rec);
+	my ($busy_res) = subs::agent_peasant_ensure_roadmap_team($common, 'park-busy', now => $t);
+	is(($busy_res || {})->{'created'}, 0, 'a busy peasant does not get an auto team');
+	is(scalar($team_for_root->('92000006')), 0, 'the busy roadmap has no auto team');
+
+	# The lifecycle sweep creates and reports the team for a worker parked before
+	# its claim appeared.
+	$write_job->('92000007', title => 'Sweep roadmap', task => 'sweep-roadmap', labels => ['roadmap']);
+	for my $i (1..4) {
+		$write_job->(sprintf('920000%02d', 70 + $i), title => "Sweep slice $i",
+			task => "sweep-roadmap-slice-$i", labels => ['slice'], parent_id => '92000007');
+	}
+	subs::agent_peasant_register($common, agent => 'park-sweep', ttl => 1800);
+	$write_claim_job->('91000016', 'park-sweep', '92000071', $t);
+	my $sweep2 = subs::agent_peasant_lifecycle_tick($common,
+		now => $t + 120, state_path => $sweep_state, agent => 'watch');
+	ok(ref $sweep2 eq 'HASH' && $sweep2->{'ok'}, 'the later sweep is ok')
+		or diag(($sweep2 && $sweep2->{'error'}) // 'no answer');
+	is($sweep2->{'teams_created_count'}, 1, 'the sweep creates one roadmap team');
+	my ($row) = grep { ($_->{'agent'} // '') eq 'park-sweep' } @{ $sweep2->{'teams_created'} || [] };
+	ok($row && ($row->{'roadmap'} // '') eq '92000007', 'the created row names the roadmap');
+	ok($row && ($row->{'slice'} // '') eq '92000071', 'the created row names the slice');
+	is(scalar($team_for_root->('92000007')), 1, 'the sweep roadmap now has its team');
+}
+
 done_testing();

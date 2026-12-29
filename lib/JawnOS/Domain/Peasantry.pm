@@ -140,7 +140,7 @@ sub agent_peasant_register {
 	my ($common, %a) = @_;
 	my $agent = $a{'agent'};
 	return (undef, 'agent required') unless agent_peasant_valid_agent($agent);
-	return agent_team_with_lock($common, sub {
+	my ($rec, $err) = agent_team_with_lock($common, sub {
 		my $now = _peasant_now();
 		my $existing = agent_peasant_load($common, $agent);
 		if ($existing) {
@@ -177,6 +177,14 @@ sub agent_peasant_register {
 		agent_peasant_write($common, $rec);
 		return ($rec, '');
 	});
+	return (undef, $err) if $err;
+	# A worker parked in the pool while its live claim links a slice of a
+	# roadmap with more than three slices gets that roadmap's team created.
+	# The sweep passes no_roadmap_team so it creates and reports the team in
+	# one pass after parking.
+	eval { agent_peasant_ensure_roadmap_team($common, $agent) }
+		unless $a{'no_roadmap_team'};
+	return ($rec, '');
 }
 
 # Park a newly named agent in the idle pool unless it is already on a team or
@@ -895,6 +903,234 @@ sub _peasant_active_claim_agents {
 	return (\@out, '');
 }
 
+# ---- roadmap auto-team ------------------------------------------------------
+# An idle pool worker whose live claim links a slice job gets a team created
+# automatically when that slice belongs to a roadmap job with more than three
+# direct child slices and no team is already associated with the roadmap's
+# work. The team is leaderless (an agent takes the lead later) and its root
+# job is the roadmap, so the Teams board carries the roadmap lane once.
+
+sub _peasant_job_pad {
+	my ($id) = @_;
+	return '' unless defined $id && !ref $id;
+	my $s = "$id";
+	$s =~ s/^\s+|\s+$//g;
+	return '' unless length $s;
+	return sprintf('%08d', $s) if $s =~ /^\d+$/;
+	return $s;
+}
+
+sub _peasant_jobs_load {
+	my ($common) = @_;
+	my %jobs;
+	my $dir = agent_team_board_dir($common) . '/jobs';
+	opendir(my $dh, $dir) or return \%jobs;
+	my @names = sort grep { /^\d+\.json$/ } readdir($dh);
+	closedir $dh;
+	for my $name (@names) {
+		my $job = agent_team_read_json("$dir/$name");
+		next unless ref $job eq 'HASH';
+		my $id = _peasant_job_pad($job->{'id'});
+		$id = _peasant_job_pad($name =~ /^(\d+)\.json$/ ? $1 : '') unless length $id;
+		next unless length $id;
+		$job->{'id'} = $id;
+		my $parent = _peasant_job_pad($job->{'parent_id'});
+		$job->{'parent_id'} = $parent if length $parent;
+		$jobs{$id} = $job;
+	}
+	return \%jobs;
+}
+
+# Walk a job up its parent_id chain to the roadmap root. Returns [slice, parent,
+# ..., roadmap] when the job has at least one existing parent; undef when the
+# job is unknown or is itself the root (not a slice of a roadmap).
+sub _peasant_job_chain {
+	my ($jobs, $id) = @_;
+	return undef unless ref $jobs eq 'HASH';
+	my $cur = _peasant_job_pad($id);
+	return undef unless length $cur && ref $jobs->{$cur} eq 'HASH';
+	my @chain = ($cur);
+	my %seen = ($cur => 1);
+	my $n = 0;
+	while ($n++ < 64) {
+		my $job = $jobs->{$cur};
+		last unless ref $job eq 'HASH';
+		my $parent = _peasant_job_pad($job->{'parent_id'});
+		last unless length $parent;
+		last if $seen{$parent}++;
+		my $pjob = $jobs->{$parent};
+		last unless ref $pjob eq 'HASH';
+		push @chain, $parent;
+		$cur = $parent;
+	}
+	return undef if @chain < 2;
+	return \@chain;
+}
+
+sub _peasant_job_root {
+	my ($jobs, $id) = @_;
+	my $cur = _peasant_job_pad($id);
+	return '' unless length $cur;
+	return $cur unless ref $jobs eq 'HASH' && ref $jobs->{$cur} eq 'HASH';
+	my $chain = _peasant_job_chain($jobs, $cur);
+	return $chain ? $chain->[-1] : $cur;
+}
+
+# Direct child jobs of the roadmap root count as its slices (a slice is a child
+# job, labelled slice or not).
+sub _peasant_roadmap_slice_count {
+	my ($jobs, $root_id) = @_;
+	my $root = _peasant_job_pad($root_id);
+	return 0 unless length $root && ref $jobs eq 'HASH';
+	my $n = 0;
+	for my $id (keys %$jobs) {
+		my $job = $jobs->{$id};
+		next unless ref $job eq 'HASH';
+		$n++ if _peasant_job_pad($job->{'parent_id'}) eq $root;
+	}
+	return $n;
+}
+
+# A team is associated with the roadmap work when its root_job, a queued job or
+# its task resolves to the same roadmap root (or the roadmap/slice task).
+sub _peasant_team_for_roadmap {
+	my ($common, $jobs, $root_id, $chain) = @_;
+	my $root = _peasant_job_pad($root_id);
+	return '' unless length $root;
+	my %chain = map { $_ => 1 } @{ ref $chain eq 'ARRAY' ? $chain : [] };
+	my %tasks;
+	for my $id (keys %chain) {
+		my $j = ref $jobs eq 'HASH' ? $jobs->{$id} : undef;
+		next unless ref $j eq 'HASH';
+		my $t = defined $j->{'task'} && !ref $j->{'task'} ? "$j->{'task'}" : '';
+		$tasks{$t} = 1 if length $t;
+	}
+	my $belongs = sub {
+		my ($jid) = @_;
+		my $p = _peasant_job_pad($jid);
+		return 0 unless length $p;
+		return 1 if $p eq $root || $chain{$p};
+		return _peasant_job_root($jobs, $p) eq $root ? 1 : 0;
+	};
+	my $tdir = agent_team_teams_dir($common);
+	opendir(my $dh, $tdir) or return '';
+	my @names = sort grep { /^[A-Za-z0-9_.-]+\.json$/ } readdir($dh);
+	closedir $dh;
+	for my $name (@names) {
+		my $roster = agent_team_read_json("$tdir/$name");
+		next unless ref $roster eq 'HASH';
+		my $tid = (defined $roster->{'id'} && !ref $roster->{'id'} && length "$roster->{'id'}")
+			? "$roster->{'id'}" : ($name =~ s/\.json$//r);
+		my $rj = defined $roster->{'root_job'} && !ref $roster->{'root_job'} ? "$roster->{'root_job'}" : '';
+		return $tid if length $rj && $belongs->($rj);
+		if (ref $roster->{'queue'} eq 'ARRAY') {
+			for my $q (@{ $roster->{'queue'} }) {
+				my $qj = ref $q eq 'HASH' ? ($q->{'job'} // '') : $q;
+				return $tid if defined $qj && !ref $qj && length "$qj" && $belongs->($qj);
+			}
+		}
+		my $task = defined $roster->{'task'} && !ref $roster->{'task'} ? "$roster->{'task'}" : '';
+		return $tid if length $task && $tasks{$task};
+	}
+	return '';
+}
+
+sub _peasant_claim_job_for_agent {
+	my ($common, $agent, $now) = @_;
+	return '' unless agent_peasant_valid_agent($agent);
+	my $board = agent_team_board_dir($common);
+	opendir(my $dh, $board) or return '';
+	my @names = sort grep { /\.json$/ } readdir($dh);
+	closedir $dh;
+	for my $name (@names) {
+		my $c = agent_team_read_json("$board/$name");
+		next unless ref $c eq 'HASH';
+		next unless ($c->{'agent'} // '') eq "$agent";
+		next unless defined $c->{'pulse'} || defined $c->{'lease_ttl'}
+			|| defined $c->{'task'} || defined $c->{'goal'}
+			|| defined $c->{'job_id'} || defined $c->{'phase'};
+		next unless _peasant_claim_is_live($c, $now);
+		my $jid = _peasant_job_pad($c->{'job_id'});
+		return $jid if length $jid;
+	}
+	return '';
+}
+
+# Ensure one idle peasant has a team for the wide roadmap its live claim slices.
+# Returns ({ created => 0|1, ... }, '') or (undef, $error).
+sub agent_peasant_ensure_roadmap_team {
+	my ($common, $agent, %o) = @_;
+	return ({ created => 0 }, '') unless agent_peasant_valid_agent($agent);
+	my $now = (defined $o{'now'} && !ref $o{'now'} && "$o{'now'}" =~ /^\d+$/)
+		? int($o{'now'}) : _peasant_now();
+	my $rec = agent_peasant_load($common, $agent);
+	return ({ created => 0 }, '') unless $rec && ($rec->{'status'} // 'idle') eq 'idle';
+	return ({ created => 0 }, '') if length agent_peasant_team_for($common, $agent);
+	my $claim = ref $o{'claim'} eq 'HASH' ? $o{'claim'} : undef;
+	my $job_id = $claim ? _peasant_job_pad($claim->{'job_id'})
+		: _peasant_claim_job_for_agent($common, $agent, $now);
+	return ({ created => 0 }, '') unless length $job_id;
+	my $jobs = ref $o{'jobs'} eq 'HASH' ? $o{'jobs'} : _peasant_jobs_load($common);
+	my $chain = _peasant_job_chain($jobs, $job_id);
+	return ({ created => 0 }, '') unless $chain;
+	my $root_id = $chain->[-1];
+	my $slices = _peasant_roadmap_slice_count($jobs, $root_id);
+	return ({ created => 0 }, '') unless $slices > 3;
+	my $existing = _peasant_team_for_roadmap($common, $jobs, $root_id, $chain);
+	return ({ created => 0, team => $existing, roadmap => $root_id }, '')
+		if length $existing;
+	my $roadmap = $jobs->{$root_id};
+	my $task = (ref $roadmap eq 'HASH' && defined $roadmap->{'task'} && !ref $roadmap->{'task'})
+		? "$roadmap->{'task'}" : '';
+	my %args = (root_job => $root_id);
+	$args{'task'} = $task if length $task;
+	my ($team, $err) = agent_team_create($common, %args);
+	return (undef, $err || 'could not create the roadmap team')
+		if $err || ref $team ne 'HASH';
+	return ({
+		created => 1,
+		team_id => ($team->{'id'} // ''),
+		team => $team,
+		roadmap => $root_id,
+		slice => $job_id,
+		slices => $slices,
+	}, '');
+}
+
+# Sweep live claims whose agent is parked idle in the pool and ensure a team for
+# each wide roadmap slice. Returns (\@created, \@errors).
+sub _peasant_ensure_roadmap_teams {
+	my ($common, $now) = @_;
+	$now = _peasant_now() unless defined $now && "$now" =~ /^\d+$/;
+	my ($rows) = _peasant_active_claim_agents($common, $now);
+	$rows = [] unless ref $rows eq 'ARRAY';
+	my $jobs = _peasant_jobs_load($common);
+	my (@created, @errors);
+	for my $row (@$rows) {
+		next unless ref $row eq 'HASH';
+		my $agent = $row->{'agent'};
+		next unless agent_peasant_valid_agent($agent);
+		my $rec = agent_peasant_load($common, $agent);
+		next unless $rec && ($rec->{'status'} // 'idle') eq 'idle';
+		my ($res, $err) = eval { agent_peasant_ensure_roadmap_team($common, $agent,
+			now => $now, claim => $row->{'claim'}, jobs => $jobs) };
+		$err = "$@" if $@ && (!defined $err || !length "$err");
+		if (defined $err && length "$err") {
+			push @errors, "agent $agent: $err";
+			next;
+		}
+		next unless ref $res eq 'HASH' && $res->{'created'};
+		push @created, {
+			team => ($res->{'team_id'} // ''),
+			roadmap => ($res->{'roadmap'} // ''),
+			slice => ($res->{'slice'} // ''),
+			agent => $agent,
+			slices => ($res->{'slices'} // 0),
+		};
+	}
+	return (\@created, \@errors);
+}
+
 # Idempotently park active unteamed agents. Team members and busy/reserved
 # peasants are left to the roster and take/move flows; register refuses those
 # too, so a racing conscript is never overwritten. Existing idle peasants are
@@ -913,7 +1149,7 @@ sub _peasant_park_agents {
 			my $st = $existing->{'status'} // 'idle';
 			next unless $st eq 'idle';
 		}
-		my %args = (agent => $agent);
+		my %args = (agent => $agent, no_roadmap_team => 1);
 		if (!$existing) {
 			my $id = $row->{'id'} // '';
 			$args{'note'} = "auto-parked from claim $id" if length $id;
@@ -976,7 +1212,8 @@ sub agent_peasant_lifecycle_tick {
 	my $last = int($state->{'last'} || 0);
 	if ($last > 0 && $now >= $last && $now - $last < $interval) {
 		return { ok => 1, throttled => 1, last => $last, interval => $interval,
-			teams => 0, peasants => 0, reaped => [], retired => [], retired_count => 0 };
+			teams => 0, peasants => 0, reaped => [], retired => [], retired_count => 0,
+			teams_created => [], teams_created_count => 0 };
 	}
 	my $who = (defined $o{'agent'} && !ref $o{'agent'} && length $o{'agent'}) ? "$o{'agent'}" : 'watch';
 	my $reap_teams = ref $o{'reap_teams'} eq 'CODE' ? $o{'reap_teams'} : sub {
@@ -1033,6 +1270,22 @@ sub agent_peasant_lifecycle_tick {
 		$park_err = length($park_err) ? $park_err : "$@";
 		$park_err = 'auto-park failed' unless length $park_err;
 	}
+	# An idle peasant whose live claim links a slice of a roadmap with more than
+	# three slices gets that roadmap's team created once when no team is already
+	# associated with the roadmap work. Run after auto-park so a newly parked
+	# worker is seen in the pool; a failure is reported without failing the sweep.
+	my $teams_created = [];
+	my $auto_team_err = '';
+	eval {
+		my ($created, $errs) = _peasant_ensure_roadmap_teams($common, $now);
+		$teams_created = $created if ref $created eq 'ARRAY';
+		$auto_team_err = join('; ', @{ $errs || [] });
+		1;
+	};
+	if ($@ && !length $auto_team_err) {
+		$auto_team_err = "$@";
+		$auto_team_err =~ s/\s+$//;
+	}
 	# The team/mailbox TTL prune runs on its own daily cadence (default 1 day)
 	# so abandoned rosters and old team messages do not grow forever.
 	my $prune_interval = (defined $o{'prune_interval'} && !ref $o{'prune_interval'} && "$o{'prune_interval'}" =~ /^\d+$/)
@@ -1056,6 +1309,7 @@ sub agent_peasant_lifecycle_tick {
 		teams => scalar(@$team_reaped), peasants => scalar(@$peasant_reaped),
 		retired => scalar(@$retired),
 		parked => scalar(@$parked),
+		teams_created => scalar(@$teams_created),
 	);
 	$new_state{'prune_last'} = $prune_last if $prune_last > 0;
 	$state_write->(\%new_state);
@@ -1065,6 +1319,7 @@ sub agent_peasant_lifecycle_tick {
 	push @errors, "retire: $retire_err" if length $retire_err;
 	push @errors, "prune: $prune_error" if defined $prune_error && length $prune_error;
 	push @errors, "park: $park_err" if length $park_err;
+	push @errors, "auto team: $auto_team_err" if length $auto_team_err;
 	return {
 		ok => (@errors ? 0 : 1),
 		throttled => 0,
@@ -1077,6 +1332,8 @@ sub agent_peasant_lifecycle_tick {
 		retired_count => scalar(@$retired),
 		parked => $parked,
 		parked_count => scalar(@$parked),
+		teams_created => $teams_created,
+		teams_created_count => scalar(@$teams_created),
 		(defined $pruned ? (pruned => $pruned) : ()),
 		(@errors ? (error => join('; ', @errors), errors => \@errors) : ()),
 	};
