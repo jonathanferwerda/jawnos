@@ -1120,6 +1120,9 @@ impl Dom {
     }
 
     /// Dispatch `pointerdown` for a pointer pressed at viewport coordinates.
+    /// Mouse pointers also get the compatibility `mousedown` right after
+    /// (job 00000660): canvas/page code listening for mouse events must
+    /// never depend on pointer events existing.
     pub fn pointer_down(
         &mut self,
         node: NodeId,
@@ -1130,7 +1133,7 @@ impl Dom {
         client_y: i32,
         button: i16,
     ) -> Event {
-        self.pointer_event(
+        let event = self.pointer_event(
             "pointerdown",
             node,
             pointer_id,
@@ -1140,7 +1143,47 @@ impl Dom {
             client_y,
             button,
             button_mask(button),
-        )
+        );
+        if pointer_type == "mouse" {
+            self.mouse_down(node, client_x, client_y, button);
+        }
+        event
+    }
+
+    /// Dispatch a bubbling, cancelable `mousedown` with `button` and its
+    /// buttons bitmask (job 00000660).
+    pub fn mouse_down(&mut self, node: NodeId, client_x: i32, client_y: i32, button: i16) -> Event {
+        self.mouse_pointer_event("mousedown", node, client_x, client_y, button, button_mask(button))
+    }
+
+    /// Dispatch a bubbling, cancelable `mouseup` for a released button
+    /// (job 00000660).
+    pub fn mouse_up(&mut self, node: NodeId, client_x: i32, client_y: i32, button: i16) -> Event {
+        self.mouse_pointer_event("mouseup", node, client_x, client_y, button, button_mask(button))
+    }
+
+    /// Dispatch a bubbling, cancelable `mousemove` with the currently
+    /// pressed `buttons` bitmask (job 00000660).
+    pub fn mouse_move(&mut self, node: NodeId, client_x: i32, client_y: i32, buttons: u16) -> Event {
+        self.mouse_pointer_event("mousemove", node, client_x, client_y, -1, buttons)
+    }
+
+    fn mouse_pointer_event(
+        &mut self,
+        kind: &str,
+        node: NodeId,
+        client_x: i32,
+        client_y: i32,
+        button: i16,
+        buttons: u16,
+    ) -> Event {
+        let event = Event::new(kind)
+            .with_bubbles(true)
+            .with_cancelable(true)
+            .with_client(client_x, client_y)
+            .with_button(button)
+            .with_buttons(buttons);
+        self.dispatch_event(node, event)
     }
 
     /// Dispatch `pointermove` with the currently pressed `buttons`.
@@ -1154,7 +1197,10 @@ impl Dom {
         client_y: i32,
         buttons: u16,
     ) -> Event {
-        self.pointer_event(
+        // Implicit capture (job 00000660): while a host press is active,
+        // moves keep targeting the press element even off its rect.
+        let node = self.press_target.map(|(pressed, _)| pressed).unwrap_or(node);
+        let event = self.pointer_event(
             "pointermove",
             node,
             pointer_id,
@@ -1164,7 +1210,11 @@ impl Dom {
             client_y,
             -1,
             buttons,
-        )
+        );
+        if pointer_type == "mouse" {
+            self.mouse_move(node, client_x, client_y, buttons);
+        }
+        event
     }
 
     /// Dispatch `pointerup` for a released pointer (no buttons remain down).
@@ -1178,6 +1228,7 @@ impl Dom {
         client_y: i32,
         button: i16,
     ) -> Event {
+        let node = self.press_target.map(|(pressed, _)| pressed).unwrap_or(node);
         let event = self.pointer_event(
             "pointerup",
             node,
@@ -1189,6 +1240,9 @@ impl Dom {
             button,
             0,
         );
+        if pointer_type == "mouse" {
+            self.mouse_up(node, client_x, client_y, button);
+        }
         self.implicit_release_pointer_capture(pointer_id);
         event
     }

@@ -308,6 +308,12 @@ pub struct Dom {
     pub(crate) scroll_state: HashMap<NodeId, (i32, i32)>,
     pub(crate) pointer_captures: HashMap<u32, crate::events::PointerCapture>,
     pub(crate) drag_anchor: Option<(NodeId, usize)>,
+    /// Target (and button code) of the currently pressed pointer button;
+    /// `click` fires on release only when press and release hit the same
+    /// node (job 00000660).
+    pub(crate) press_target: Option<(NodeId, i16)>,
+    /// Last completed click and when it landed, for `dblclick` synthesis.
+    pub(crate) last_click: Option<(NodeId, std::time::Instant)>,
     pub(crate) active_element: Option<NodeId>,
     pub(crate) mutations: Vec<MutationRecord>,
     pub(crate) revision: u64,
@@ -348,6 +354,8 @@ impl Dom {
             pointer_captures: HashMap::new(),
             active_element: None,
             drag_anchor: None,
+            press_target: None,
+            last_click: None,
             mutations: Vec::new(),
             revision: 0,
             style_revision: 0,

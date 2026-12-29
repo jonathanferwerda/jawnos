@@ -2331,7 +2331,10 @@ impl Dom {
                     PointerButton::Right => 2,
                     PointerButton::Other(n) => (*n).min(i16::MAX as u32) as i16,
                 };
-                self.click_at(hit, *x, *y, code);
+                // Click is a press+release pair (job 00000660): remember the
+                // press target; the release arm fires click (and dblclick)
+                // only if it lands on the same node.
+                self.press_target = Some((hit, code));
                 if code == 0 && self.is_text_editable(hit) {
                     if let Some(rect) = self.box_for_node(boxes, hit) {
                         let index = self.caret_index_for_x(hit, rect, *x);
@@ -2342,10 +2345,38 @@ impl Dom {
                 true
             }
             InputEvent::PointerButton {
-                pressed: false, ..
+                x,
+                y,
+                button,
+                pressed: false,
             } => {
                 let had_drag = self.drag_anchor.take().is_some();
-                had_drag
+                let code = match button {
+                    PointerButton::Left => 0,
+                    PointerButton::Middle => 1,
+                    PointerButton::Right => 2,
+                    PointerButton::Other(n) => (*n).min(i16::MAX as u32) as i16,
+                };
+                let mut clicked = false;
+                if let Some((press_node, press_code)) = self.press_target.take() {
+                    if press_code == code
+                        && self.element_at_point(boxes, *x, *y) == Some(press_node)
+                    {
+                        self.click_at(press_node, *x, *y, code);
+                        clicked = true;
+                        let now = std::time::Instant::now();
+                        if let Some((last_node, last_at)) = self.last_click {
+                            if last_node == press_node
+                                && now.duration_since(last_at)
+                                    < std::time::Duration::from_millis(500)
+                            {
+                                self.double_click(press_node, *x, *y, code);
+                            }
+                        }
+                        self.last_click = Some((press_node, now));
+                    }
+                }
+                had_drag || clicked
             }
             InputEvent::PointerMove { x, .. } => {
                 let Some((node, anchor)) = self.drag_anchor else {

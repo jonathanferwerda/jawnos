@@ -223,3 +223,85 @@ fn pointer_input_reaches_js_listeners_for_the_floating_companion() {
         JsValue::String("down:10,10:pad|move:20,12|up:20,12".to_string())
     );
 }
+
+
+#[test]
+fn canvas_gets_mouse_events_scaled_offsets_and_release_click() {
+    // (job 00000660) Mouse compatibility events, click on release, and
+    // offsetX/Y scaled from CSS pixels to canvas backing pixels.
+    let html = r#"<html><head><style>
+        html, body { margin: 0; padding: 0; }
+        #cv { position: absolute; left: 0; top: 0; width: 150px; height: 75px; }
+      </style></head><body><canvas id="cv" width="300" height="150"></canvas><script>
+      globalThis.__events = [];
+      var cv = document.getElementById('cv');
+      cv.addEventListener('mousedown', function (e) {
+        globalThis.__events.push('mdown:' + e.offsetX + ',' + e.offsetY);
+      });
+      cv.addEventListener('mousemove', function (e) {
+        globalThis.__events.push('mmove:' + e.offsetX + ',' + e.offsetY);
+      });
+      cv.addEventListener('mouseup', function (e) {
+        globalThis.__events.push('mup:' + e.offsetX + ',' + e.offsetY);
+      });
+      cv.addEventListener('click', function (e) {
+        globalThis.__events.push('click:' + e.offsetX + ',' + e.offsetY);
+      });
+      cv.addEventListener('dblclick', function () {
+        globalThis.__events.push('dblclick');
+      });
+    </script></body></html>"#;
+    let mut page = Page::parse(html);
+    let mut runtime = select_runtime(Some("jawnjs")).unwrap();
+    let policy = PagePolicy::first_party();
+    let report = page
+        .run_page("http://127.0.0.1:9000/manager", &mut *runtime, &policy, 0)
+        .expect("page runs");
+    assert!(report.ok(), "script failures: {:?}", report.failures);
+    let boxes = layout_element_boxes(&page.document(), &page.stylesheet, 200, 200);
+    let press = |page: &mut Page, runtime: &mut dyn jawn_web::JsRuntime, x: i32, y: i32| {
+        assert!(page.handle_input_to_js(
+            runtime,
+            &boxes,
+            &InputEvent::PointerButton {
+                x,
+                y,
+                button: PointerButton::Left,
+                pressed: true,
+            }
+        ));
+    };
+    let release = |page: &mut Page, runtime: &mut dyn jawn_web::JsRuntime, x: i32, y: i32| {
+        assert!(page.handle_input_to_js(
+            runtime,
+            &boxes,
+            &InputEvent::PointerButton {
+                x,
+                y,
+                button: PointerButton::Left,
+                pressed: false,
+            }
+        ));
+    };
+    // Press inside, drag outside (still targets the canvas), release
+    // outside: mouseup reaches the canvas, click does not.
+    press(&mut page, &mut *runtime, 20, 10);
+    assert!(page.handle_input_to_js(
+        &mut *runtime,
+        &boxes,
+        &InputEvent::PointerMove { x: 500, y: 500 }
+    ));
+    release(&mut page, &mut *runtime, 500, 500);
+    // Full press+release inside: click. Again within 500ms: dblclick.
+    press(&mut page, &mut *runtime, 20, 10);
+    release(&mut page, &mut *runtime, 20, 10);
+    press(&mut page, &mut *runtime, 20, 10);
+    release(&mut page, &mut *runtime, 20, 10);
+    assert_eq!(
+        runtime.eval("globalThis.__events.join('|')").unwrap(),
+        JsValue::String(
+            "mdown:40,20|mmove:1000,1000|mup:1000,1000|mdown:40,20|mup:40,20|click:40,20|mdown:40,20|mup:40,20|click:40,20|dblclick"
+                .to_string()
+        )
+    );
+}

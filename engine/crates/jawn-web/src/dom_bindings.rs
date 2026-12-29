@@ -1035,6 +1035,10 @@ pub const DOM_SHIM_JS: &str = r#"
     this.buttons = init.buttons === undefined ? 0 : Number(init.buttons);
     this.clientX = Number(init.clientX || 0);
     this.clientY = Number(init.clientY || 0);
+    this.offsetX = init.offsetX === undefined ? 0 : Number(init.offsetX);
+    this.offsetY = init.offsetY === undefined ? 0 : Number(init.offsetY);
+    this.pageX = init.pageX === undefined ? this.clientX : Number(init.pageX);
+    this.pageY = init.pageY === undefined ? this.clientY : Number(init.pageY);
     this.screenX = Number(init.screenX || 0);
     this.screenY = Number(init.screenY || 0);
     this.deltaX = Number(init.deltaX || 0);
@@ -1105,6 +1109,27 @@ pub const DOM_SHIM_JS: &str = r#"
     if (!event || typeof event !== 'object') event = new Event(String(event));
     if (typeof event.type !== 'string') event.type = String(event.type || '');
     event.target = wrap(targetId);
+    // offset/page coordinates (job 00000660): offset from the target's
+    // border box, scaled by backing-store/CSS ratio for canvas targets
+    // so canvas press code lands in backing pixels.
+    if (typeof event.clientX === 'number' && event.target) {
+      try {
+        var rect = event.target.getBoundingClientRect ? event.target.getBoundingClientRect() : null;
+        if (rect) {
+          var scaleX = 1, scaleY = 1;
+          if (event.target.tagName === 'CANVAS') {
+            if (rect.width > 0 && event.target.width) scaleX = event.target.width / rect.width;
+            if (rect.height > 0 && event.target.height) scaleY = event.target.height / rect.height;
+          }
+          event.offsetX = (event.clientX - rect.left) * scaleX;
+          event.offsetY = (event.clientY - rect.top) * scaleY;
+        }
+        var scrollX = typeof globalThis.scrollX === 'number' ? globalThis.scrollX : 0;
+        var scrollY = typeof globalThis.scrollY === 'number' ? globalThis.scrollY : 0;
+        event.pageX = event.clientX + scrollX;
+        event.pageY = event.clientY + scrollY;
+      } catch (e) {}
+    }
     event.currentTarget = null;
     event.defaultPrevented = false;
     event._stopped = false;
