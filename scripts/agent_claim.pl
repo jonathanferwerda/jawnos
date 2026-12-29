@@ -19,6 +19,7 @@
 #   perl scripts/agent_claim.pl release --id 7
 #   perl scripts/agent_claim.pl release --worktree /path/to/.worktrees/task
 #   perl scripts/agent_claim.pl prune
+#   perl scripts/agent_claim.pl repair-encoding
 #   perl scripts/agent_claim.pl pulse [--id N | --worktree PATH | --agent ID]
 #                                    [--phase working|landing|blocked|review]
 #                                    [--tool NAME] [--lease SECONDS]
@@ -88,6 +89,7 @@ use warnings;
 use utf8;
 
 use Cwd qw(abs_path getcwd);
+use Encode qw(decode encode FB_CROAK);
 use Fcntl qw(:flock);
 use File::Basename qw(basename dirname);
 use File::Path qw(make_path);
@@ -379,6 +381,15 @@ GetOptions(
 
 usage(0) if $opt{'help'};
 
+# Command-line text arrives as UTF-8 bytes; decode it to Perl characters
+# before the utf8 JSON encoder sees it or stored text double-encodes
+# (an em dash shows as three Latin-1 characters). See agent_jobs.pl.
+for my $k (keys %opt) {
+	my $v = $opt{$k};
+	if (ref $v eq 'ARRAY') { $opt{$k} = [ map { claim_board_text($_) } @$v ]; }
+	elsif (defined $v && !ref $v) { $opt{$k} = claim_board_text($v); }
+}
+
 my ($root, $common) = repo();
 if    ($cmd eq 'claim')   { cmd_claim($root, $common) }
 elsif ($cmd eq 'list')    { cmd_list($root, $common) }
@@ -393,7 +404,8 @@ elsif ($cmd eq 'inbox')   { cmd_inbox($root, $common) }
 elsif ($cmd eq 'show')    { cmd_show($root, $common) }
 elsif ($cmd eq 'pulse')   { cmd_pulse($root, $common) }
 elsif ($cmd eq 'write-guard') { cmd_write_guard($root, $common) }
-else { fail(2, "unknown command '$cmd' (want claim, list, check, warn, release, prune, message, reply, inbox, show, pulse or write-guard)") }
+elsif ($cmd eq 'repair-encoding') { cmd_repair_encoding($root, $common) }
+else { fail(2, "unknown command '$cmd' (want claim, list, check, warn, release, prune, message, reply, inbox, show, pulse, write-guard or repair-encoding)") }
 
 sub usage {
 	my ($code) = @_;
@@ -417,6 +429,7 @@ agent_claim.pl - the shared claim board for agents working this repo at once
   perl scripts/agent_claim.pl release [--id N | --task slug | --worktree PATH]
                                     [--agent ID] [--force]
   perl scripts/agent_claim.pl prune [--json] [--ttl SECONDS]
+  perl scripts/agent_claim.pl repair-encoding [--json]
   perl scripts/agent_claim.pl message --to TARGET --text TEXT
                                     [--priority normal|high|emergency] [--agent ID]
                                     [--reply-to ID] [--reply-all]
@@ -547,6 +560,61 @@ sub with_lock {
 	return @result;
 }
 
+# UTF-8 bytes from argv -> Perl characters (see the note at GetOptions).
+# Encode/decode consume their source, so always pass a copy.
+sub claim_board_text {
+	my ($s) = @_;
+	return $s unless defined $s && !ref $s;
+	return $s if utf8::is_utf8($s);
+	my $copy = "$s";
+	my $d = eval { decode('UTF-8', $copy, FB_CROAK) };
+	return defined $d ? $d : $s;
+}
+
+# Repair mojibake (UTF-8 bytes read as Latin-1/cp1252 chars and encoded
+# again). Only fires when the whole string round-trips cp1252 -> strict
+# UTF-8 to something different; correct text is left alone. See
+# agent_jobs.pl board_fix_mojibake.
+sub claim_fix_mojibake {
+	my ($s) = @_;
+	return $s unless defined $s && !ref $s;
+	for (1 .. 3) {
+		last unless $s =~ /[^\x00-\x7F]/;
+		my $src = $s;
+		my $bytes = eval { encode('cp1252', $src, FB_CROAK) };
+		last unless defined $bytes;
+		my $raw = $bytes;
+		my $fixed = eval { decode('UTF-8', $raw, FB_CROAK) };
+		last unless defined $fixed && $fixed ne $s;
+		$s = $fixed;
+	}
+	return $s;
+}
+
+sub claim_fix_deep {
+	my ($v) = @_;
+	my $n = 0;
+	if (ref $v eq 'HASH') {
+		for my $k (keys %{$v}) {
+			if (ref $v->{$k}) { $n += claim_fix_deep($v->{$k}); }
+			elsif (defined $v->{$k}) {
+				my $f = claim_fix_mojibake("$v->{$k}");
+				if ($f ne "$v->{$k}") { $v->{$k} = $f; $n++; }
+			}
+		}
+	}
+	elsif (ref $v eq 'ARRAY') {
+		for my $e (@{$v}) {
+			if (ref $e) { $n += claim_fix_deep($e); }
+			elsif (defined $e) {
+				my $f = claim_fix_mojibake("$e");
+				if ($f ne "$e") { $e = $f; $n++; }
+			}
+		}
+	}
+	return $n;
+}
+
 sub read_claims {
 	my ($dir) = @_;
 	opendir(my $dh, $dir) or return ();
@@ -560,6 +628,7 @@ sub read_claims {
 		close $fh;
 		my $c = eval { $JSON_ONE->decode($text // '') };
 		next unless ref $c eq 'HASH';
+		claim_fix_deep($c);
 		$c->{'id'} = $id unless defined $c->{'id'} && length $c->{'id'};
 		$c->{'paths'} = [] unless ref $c->{'paths'} eq 'ARRAY';
 		push @claims, $c;
@@ -603,6 +672,7 @@ sub read_messages {
 		close $fh;
 		my $m = eval { $JSON_ONE->decode($text // '') };
 		next unless ref $m eq 'HASH';
+		claim_fix_deep($m);
 		$m->{'id'} = $id unless defined $m->{'id'} && length $m->{'id'};
 		push @messages, $m;
 	}
@@ -622,6 +692,44 @@ sub write_message {
 		fail(2, "cannot rename $tmp: $!");
 	}
 	return $path;
+}
+
+# repair-encoding: rewrite claim and message files stored with mojibake
+# text. Reads already repair in memory (and the next write persists it);
+# this cleans the stored files now for every other reader.
+sub cmd_repair_encoding {
+	my ($root, $common) = @_;
+	my $dir = "$common/$DIR_NAME";
+	my ($files, $strings) = (0, 0);
+	with_lock($dir, sub {
+		my $fix_dir = sub {
+			my ($path, $write) = @_;
+			return unless -d $path;
+			opendir(my $dh, $path) or fail(2, "cannot open $path: $!");
+			my @names = sort grep { /^\d+\.json$/ } readdir($dh);
+			closedir $dh;
+			for my $name (@names) {
+				open(my $fh, '<', "$path/$name") or next;
+				local $/;
+				my $text = <$fh>;
+				close $fh;
+				my $rec = eval { $JSON_ONE->decode($text // '') };
+				next unless ref $rec eq 'HASH';
+				my $n = claim_fix_deep($rec);
+				next unless $n;
+				$rec->{'id'} = $1 if $name =~ /^(\d+)\.json$/ && !length($rec->{'id'} // '');
+				$write->($rec);
+				$files++; $strings += $n;
+			}
+		};
+		$fix_dir->($dir, sub { write_claim($dir, $_[0]) });
+		$fix_dir->("$dir/messages", sub { write_message($dir, $_[0]) });
+	});
+	if ($opt{'json'}) {
+		print $JSON_ONE->encode({ ok => JSON::PP::true, files => $files + 0, strings => $strings + 0 }), "\n";
+		return;
+	}
+	print "repaired encoding in $files file(s), $strings string(s)\n";
 }
 
 sub ttl {

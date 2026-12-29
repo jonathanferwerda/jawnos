@@ -37,7 +37,7 @@
 		<div class="claim_job_detail_ids">
 			<span class="wb_id"><%= $j->{'id'} %></span>
 			<span class="claim_job_status claim_job_status_<%= $status %>"><%= $status %></span>
-			<% foreach my $l (@labels) { %><span class="claim_path"><%= $l %></span><% } %>
+			<% foreach my $l (@labels) { %><span class="claim_path"><%= $l %></span><% } %><% if (($j->{'eta_remaining_s'} // 0) > 0) { %><span class="claim_path claim_eta_chip" hint="<%= &subs::ui('Estimated remaining work from the open slices') %>"><%= &subs::ui('ETA remaining') %> ~<%= &subs::claim_eta_text($j->{'eta_remaining_s'}) %></span><% } elsif (($j->{'estimate_s'} // 0) > 0) { %><span class="claim_path claim_eta_chip" hint="<%= &subs::ui('Estimated effort; suggested ETA applies the learned calibration') %>"><%= &subs::ui('ETA') %> ~<%= &subs::claim_eta_text(($j->{'eta_suggested_s'} // 0) > 0 ? $j->{'eta_suggested_s'} : $j->{'estimate_s'}) %></span><% } %><% if ($status eq 'done' && ($j->{'actual_s'} // 0) > 0) { %><span class="claim_path claim_eta_chip" hint="<%= &subs::ui('Actual time from claimed to completed') %>"><%= &subs::ui('took') %> <%= &subs::claim_eta_text($j->{'actual_s'}) %></span><% } %>
 		</div>
 		<button type="button" class="claim_job_close hover" hint="<%= &subs::ui('Close') %>" aria-label="<%= &subs::ui('Close') %>">✕</button>
 	</div>
@@ -113,7 +113,7 @@
 				<div class="claim_paths"><% foreach my $p (@paths) { %><span class="claim_path"><%= $p %></span><% } %></div>
 			</div>
 			<% } %>
-			<% if (length($j->{'source_ref'} // '')) { %><div class="claim_meta"><%= &subs::ui('Source') %>: <%= $j->{'source_ref'} %></div><% } %>
+			<% if (($j->{'estimate_s'} // 0) > 0) { %><div class="claim_meta"><%= &subs::ui('Estimate') %>: <%= &subs::claim_eta_text($j->{'estimate_s'}) %><% if (($j->{'eta_suggested_s'} // 0) > 0 && $j->{'eta_suggested_s'} != $j->{'estimate_s'}) { %> (<%= &subs::ui('suggested') %> ~<%= &subs::claim_eta_text($j->{'eta_suggested_s'}) %>, ×<%= $j->{'eta_factor'} // 1 %> <%= &subs::ui('from') %> <%= $j->{'eta_factor_samples'} // 0 %> <%= &subs::ui('done jobs') %>)<% } %></div><% } %><% if (($j->{'actual_s'} // 0) > 0) { %><div class="claim_meta"><%= &subs::ui('Actual') %>: <%= &subs::claim_eta_text($j->{'actual_s'}) %></div><% } %><% if (length($j->{'source_ref'} // '')) { %><div class="claim_meta"><%= &subs::ui('Source') %>: <%= $j->{'source_ref'} %></div><% } %>
 			<% if (defined $j->{'order'}) { %><div class="claim_meta"><%= &subs::ui('Order') %>: <%= $j->{'order'} %></div><% } %>
 			<% if (@depends) { %><div class="claim_meta"><%= &subs::ui('Depends on') %>: <%= join(', ', @depends) %></div><% } %>
 			<% if (length($j->{'generated_by'} // '')) { %><div class="claim_meta"><%= &subs::ui('Sliced by') %>: <%= $j->{'generated_by'} %></div><% } %>

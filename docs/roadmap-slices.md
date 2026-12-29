@@ -46,6 +46,14 @@ Progress. A saved legacy pill choice lands on Progress.
 | `source_hash` | digest used for idempotent re-slicing |
 | `prompt` | the built prompt, editable and cached |
 | `thread`, `host`, `thread_started_at` | linked coding conversation |
+| `estimate_s` | planned effort in seconds (`--estimate 2d`, `1w2d`, `5-7d` on post/update) |
+| `actual_s` | claimed-to-completed seconds, recorded on complete |
+
+Estimates calibrate themselves: `eta` reports the median actual/estimate ratio over
+done jobs that have both (overall and per label), each estimated job's suggested ETA
+(estimate × its best-covered cohort's factor), and a roadmap's remaining ETA summed
+over its open leaf slices. The doc slicer forwards a slice section's `Estimate:` line
+as the child's `--estimate`.
 
 Old job files keep reading; the board view carries the fields (bounded) and the
 detail route carries full bodies, prompts and the nested tree.
@@ -64,6 +72,9 @@ detail route carries full bodies, prompts and the nested tree.
 - `list --parent ID` / `--roots` filter the board read.
 - `complete` now walks auto-close children recursively (with a cycle guard), so
   completing a root can close a flagged slice tree.
+- `eta [--id N]` reads the calibration and suggested ETAs; `list --json` and `tree --json`
+  carry them per job (`eta_suggested_s`, `eta_remaining_s`, `actual_s`).
+- `repair-encoding` rewrites job files stored with mojibake text; reads repair in memory.
 - The MCP `jawnos_jobs` tool and the Coding `job` verb expose the read commands
   (`list` with `parent`/`roots`, `tree` with optional `depth`, `children`,
   `ready` and `gate`) alongside `similar` and `overlaps`; the CLI stays the

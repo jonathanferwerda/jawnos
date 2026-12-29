@@ -149,6 +149,7 @@ for my $s (@slices) {
 			'--source-ref', $source_ref, '--source-hash', $s->{'source_hash'} );
 		push @argv, ( '--acceptance', $s->{'acceptance'} ) if length($s->{'acceptance'} // '');
 		push @argv, ( '--order', $s->{'order'} ) if defined $s->{'order'};
+		push @argv, ( '--estimate', $s->{'estimate'} ) if length($s->{'estimate'} // '');
 		my ($urc, $uout, $uerr) = run_jobs($root, @argv);
 		my $uans = eval { $JSON->decode($uout) };
 		if ($urc == 0 && ref $uans eq 'HASH' && $uans->{'ok'}) {
@@ -171,6 +172,7 @@ for my $s (@slices) {
 		'--source-hash', $s->{'source_hash'} );
 	push @argv, ( '--acceptance', $s->{'acceptance'} ) if length($s->{'acceptance'} // '');
 	push @argv, ( '--order', $s->{'order'} ) if defined $s->{'order'};
+	push @argv, ( '--estimate', $s->{'estimate'} ) if length($s->{'estimate'} // '');
 	my ($prc, $pout, $perr) = run_jobs($root, @argv);
 	my $pans = eval { $JSON->decode($pout) };
 	if ($prc == 0 && ref $pans eq 'HASH' && ref $pans->{'job'} eq 'HASH') {
@@ -346,6 +348,7 @@ sub parse_slices {
 			my $key = (defined $num && $num =~ /^\d+$/) ? "slice-$num" : slug($title);
 			my $order = (defined $num && $num =~ /^\d+$/) ? int($num) : scalar(@out) + 1;
 			my ($exit, @bullets) = section_parts(\@sec);
+			my $estimate = section_estimate(\@sec);
 			my (@landed, @open);
 			for my $b (@bullets) {
 				if ($b =~ /^\*\*[^*]{0,140}?\b(?:landed|started|staged|done|complete(?:d)?)\b/i) {
@@ -378,6 +381,7 @@ sub parse_slices {
 				source_hash => md5_hex(encode_utf8(join("\n", @sec))),
 				landed => scalar(@landed),
 				open => scalar(@open),
+				(length $estimate ? (estimate => $estimate) : ()),
 			};
 			$i = $j;
 		}
@@ -386,6 +390,20 @@ sub parse_slices {
 		}
 	}
 	return @out;
+}
+
+# The slice section's own estimate line, when it states one:
+# "- **Estimate:** 2-3 d", "Estimate: 1w" or "**Estimate:** 5–7 person-weeks".
+# Returns the duration text agent_jobs.pl --estimate parses, or ''.
+sub section_estimate {
+	my ($sec) = @_;
+	for my $line (@{$sec}) {
+		next unless $line =~ /Estimate:?\*+\s*:?\s*(.*)$/i || $line =~ /\bEstimate:\s*(.*)$/i;
+		my $rest = $1 // '';
+		if ($rest =~ /^\s*(\d+(?:\.\d+)?\s*(?:[-\x{2013}\x{2014}]|to)\s*\d+(?:\.\d+)?\s*(?:person-weeks?|weeks?|days?|hours?|minutes?|[smhdw]\b)?)/i) { return trim($1); }
+		if ($rest =~ /^\s*(\d+(?:\.\d+)?\s*(?:person-weeks?|weeks?|days?|hours?|minutes?|[smhdw]\b)(?:\s*\d+(?:\.\d+)?\s*(?:person-weeks?|weeks?|days?|hours?|minutes?|[smhdw]\b))?)/i) { return trim($1); }
+	}
+	return '';
 }
 
 sub section_parts {

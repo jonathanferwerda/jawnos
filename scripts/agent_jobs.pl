@@ -11,7 +11,9 @@
 #
 #   perl scripts/agent_jobs.pl post --title "camera shutter leaves the lens open" \
 #        --body "The timeout path does not stop the preview." \
-#        --label bug,critical --paths public/js/manager/camera.js
+#        --label bug,critical --paths public/js/manager/camera.js --estimate 2d
+#   perl scripts/agent_jobs.pl eta [--id N] [--json]
+#   perl scripts/agent_jobs.pl repair-encoding [--json]
 #   perl scripts/agent_jobs.pl list
 #   perl scripts/agent_jobs.pl jobs --status open --label bug
 #   perl scripts/agent_jobs.pl take --id 1
@@ -24,6 +26,7 @@ use warnings;
 use utf8;
 
 use Cwd qw(abs_path);
+use Encode qw(decode encode FB_CROAK);
 use Fcntl qw(:flock);
 use File::Basename qw(basename);
 use File::Path qw(make_path);
@@ -81,6 +84,7 @@ my %opt = (
 	docs => 0,
 	no_similar => 0,
 	force => 0,
+	estimate => undef,
 	goal => undef,
 	job => undef,
 	worktree => undef,
@@ -120,6 +124,7 @@ GetOptions(
 	'docs'          => \$opt{'docs'},
 	'no-similar'    => sub { $opt{'no_similar'} = 1 },
 	'force'         => \$opt{'force'},
+	'estimate=s'    => \$opt{'estimate'},
 	'goal=s'        => \$opt{'goal'},
 	'job=s'         => \$opt{'job'},
 	'worktree=s'    => \$opt{'worktree'},
@@ -129,6 +134,17 @@ GetOptions(
 ) or usage(2);
 
 usage(0) if $opt{'help'};
+
+# Command-line text arrives as UTF-8 bytes. Decode it to Perl characters
+# before the utf8 JSON encoder sees it, or a title like "jawnql — sealed"
+# is stored double-encoded as "jawnql â€” sealed" (the bytes read as
+# Latin-1 characters, then encoded again). Strings already carrying the
+# utf8 flag (an in-process caller) and non-UTF-8 bytes pass through.
+for my $k (keys %opt) {
+	my $v = $opt{$k};
+	if (ref $v eq 'ARRAY') { $opt{$k} = [ map { board_text($_) } @$v ]; }
+	elsif (defined $v && !ref $v) { $opt{$k} = board_text($v); }
+}
 
 my ($root, $common) = repo();
 # Test seam: redirect the board root to an isolated temp board (used by the
@@ -152,7 +168,9 @@ elsif ($cmd eq 'link')                { cmd_link($root, $common) }
 elsif ($cmd eq 'similar' || $cmd eq 'find') { cmd_similar($root, $common) }
 elsif ($cmd eq 'overlaps' || $cmd eq 'overlap') { cmd_overlaps($root, $common) }
 elsif ($cmd eq 'guard')               { cmd_guard($root, $common) }
-else { fail(2, "unknown command '$cmd' (want post, list, jobs, take, status, vote, delete, complete, children, tree, gate, ready, update, link, similar, overlaps or guard)") }
+elsif ($cmd eq 'eta')                 { cmd_eta($root, $common) }
+elsif ($cmd eq 'repair-encoding')     { cmd_repair_encoding($root, $common) }
+else { fail(2, "unknown command '$cmd' (want post, list, jobs, take, status, vote, delete, complete, children, tree, gate, ready, update, link, similar, overlaps, guard, eta or repair-encoding)") }
 
 sub usage {
 	my ($code) = @_;
@@ -165,7 +183,7 @@ agent_jobs.pl - persistent jobs/issues on the shared claim board
                                     [--paths a,b,c] [--task slug] [--agent ID]
                                     [--parent JOB_ID] [--auto-close] [--json]
                                     [--acceptance "DONE WHEN"] [--verify "COMMAND"]
-                                    [--source-ref "DOC#SECTION"] [--order N]
+                                    [--source-ref "DOC#SECTION"] [--order N] [--estimate 2d|1w2d|5-7d]
                                     [--depends-on JOB_ID[,JOB_ID]] [--generated-by NAME]
                                     [--source-hash HASH] [--prompt "TEXT"]
   perl scripts/agent_jobs.pl list [--status active|open|claimed|planning|building|testing|done|all]
@@ -181,7 +199,7 @@ agent_jobs.pl - persistent jobs/issues on the shared claim board
                                     [--acceptance TEXT] [--verify COMMAND]
                                     [--source-ref REF] [--order N] [--depends-on IDS]
                                     [--generated-by NAME] [--source-hash HASH]
-                                    [--prompt TEXT] [--json]
+                                    [--prompt TEXT] [--estimate DURATION|--estimate ""] [--json]
   perl scripts/agent_jobs.pl link --id N --thread NAME [--host HOST] [--json]
   perl scripts/agent_jobs.pl take --id N [--claim CLAIM_ID] [--status planning|building|testing]
                                      [--agent ID] [--thread NAME] [--force] [--json]
@@ -195,6 +213,8 @@ agent_jobs.pl - persistent jobs/issues on the shared claim board
                                     [--status active|all|...] [--all] [--limit N] [--min N] [--json]
   perl scripts/agent_jobs.pl overlaps [--status active|all|...] [--all] [--file FILE]
                                     [--docs] [--limit N] [--json]
+  perl scripts/agent_jobs.pl eta [--id N] [--json]
+  perl scripts/agent_jobs.pl repair-encoding [--json]
   perl scripts/agent_jobs.pl guard [--job JOB_ID | --goal "TEXT" | --title "TEXT"]
                                     [--paths a,b] [--task slug] [--agent ID]
                                     [--worktree PATH] [--claim CLAIM_ID] [--thread NAME] [--force] [--json]
@@ -235,6 +255,14 @@ roadmap, follow-up. list defaults to active jobs (open and the in-progress phase
 --status all includes completed jobs. take links a job to this worktree's
 active claim, or to --claim ID; complete marks it done without releasing the
 claim, so the normal landing/release flow still owns claim cleanup. --parent links a caveat/risk/gap/sub-job to its owning job; --auto-close marks an explicit child to close with that parent. Completion reports unresolved linked and path-overlapping caveats; only auto-close children are closed automatically.
+
+--estimate DURATION (2h, 1w2d, 5-7d; a range takes its midpoint) stores the
+planned effort as estimate_s. Completing a job records actual_s (claimed to
+completed). eta reports the learned calibration: the median actual/estimate
+ratio over done jobs with both values, overall and per label, and each
+estimated job's suggested ETA. A roadmap's eta remaining sums its open
+leaf slices' suggested ETAs. repair-encoding rewrites job files stored with
+mojibake text (UTF-8 read as Latin-1 and re-encoded).
 USAGE
 	exit $code;
 }
@@ -298,6 +326,64 @@ sub with_lock {
 	return @result;
 }
 
+
+# UTF-8 bytes from argv/env -> Perl characters (see the note at GetOptions).
+sub board_text {
+	my ($s) = @_;
+	return $s unless defined $s && !ref $s;
+	return $s if utf8::is_utf8($s);
+	my $copy = "$s";
+	my $d = eval { decode('UTF-8', $copy, FB_CROAK) };
+	return defined $d ? $d : $s;
+}
+
+# Repair text that was UTF-8 bytes read as Latin-1/cp1252 characters and
+# then encoded again (mojibake: an em dash shown as three Latin-1 chars).
+# The repair only fires when the whole string round-trips: every character
+# encodes back through cp1252 to bytes that are strict UTF-8 decoding to
+# something different. Correctly stored text does not round-trip and is
+# left alone. Up to three passes undo repeated damage.
+sub board_fix_mojibake {
+	my ($s) = @_;
+	return $s unless defined $s && !ref $s;
+	for (1 .. 3) {
+		last unless $s =~ /[^\x00-\x7F]/;
+		my $src = $s;
+		my $bytes = eval { encode('cp1252', $src, FB_CROAK) };
+		last unless defined $bytes;
+		my $raw = $bytes;
+		my $fixed = eval { decode('UTF-8', $raw, FB_CROAK) };
+		last unless defined $fixed && $fixed ne $s;
+		$s = $fixed;
+	}
+	return $s;
+}
+
+# Fix every string value in a decoded record; returns how many changed.
+sub board_fix_deep {
+	my ($v) = @_;
+	my $n = 0;
+	if (ref $v eq 'HASH') {
+		for my $k (keys %{$v}) {
+			if (ref $v->{$k}) { $n += board_fix_deep($v->{$k}); }
+			elsif (defined $v->{$k}) {
+				my $f = board_fix_mojibake("$v->{$k}");
+				if ($f ne "$v->{$k}") { $v->{$k} = $f; $n++; }
+			}
+		}
+	}
+	elsif (ref $v eq 'ARRAY') {
+		for my $e (@{$v}) {
+			if (ref $e) { $n += board_fix_deep($e); }
+			elsif (defined $e) {
+				my $f = board_fix_mojibake("$e");
+				if ($f ne "$e") { $e = $f; $n++; }
+			}
+		}
+	}
+	return $n;
+}
+
 sub read_jobs {
 	my ($dir) = @_;
 	opendir(my $dh, $dir) or return ();
@@ -311,6 +397,7 @@ sub read_jobs {
 		close $fh;
 		my $j = eval { $JSON_ONE->decode($text // '') };
 		next unless ref $j eq 'HASH';
+		board_fix_deep($j);
 		$j->{'id'} = $id unless defined $j->{'id'} && length $j->{'id'};
 		$j->{'labels'} = [] unless ref $j->{'labels'} eq 'ARRAY';
 		$j->{'paths'} = [] unless ref $j->{'paths'} eq 'ARRAY';
@@ -347,6 +434,7 @@ sub find_worktree_claim {
 		close $fh;
 		my $c = eval { $JSON_ONE->decode($text // '') };
 		next unless ref $c eq 'HASH';
+		board_fix_deep($c);
 		return $c if norm_path($c->{'worktree'} // '') eq norm_path($root);
 	}
 	return undef;
@@ -364,6 +452,7 @@ sub read_claims {
 		close $fh;
 		my $c = eval { $JSON_ONE->decode($text // '') };
 		next unless ref $c eq 'HASH';
+		board_fix_deep($c);
 		$c->{'paths'} = [] unless ref $c->{'paths'} eq 'ARRAY';
 		$c->{'id'} = pad_id($1) if !defined $c->{'id'} && $name =~ /^(\d+)\.json$/;
 		push @claims, $c;
@@ -1102,6 +1191,199 @@ sub job_gate {
 	return { ready => (@blockers ? 0 : 1), blockers => \@blockers };
 }
 
+# --- Estimates and learned calibration -------------------------------------
+# A job may carry estimate_s (planned effort, set with --estimate "2d" /
+# "1w2d" / "5-7d"; a range takes its midpoint). On completion actual_s is
+# completed_at - claimed_at. Done jobs that have both give a calibration:
+# the median actual/estimate ratio, overall and per label. An open job's
+# suggested ETA is its estimate times the factor from its best-covered
+# cohort (a label with at least 3 samples, else the overall pool when it
+# has at least 3, else 1). A roadmap's remaining ETA sums the suggested
+# ETAs of its open leaf slices. `eta` prints the calibration so the next
+# estimate starts from what this board has actually taken.
+
+sub parse_estimate {
+	my ($text) = @_;
+	return undef unless defined $text && !ref $text;
+	my %mult = (s => 1, m => 60, h => 3600, d => 86400, w => 7 * 86400);
+	my $s = lc "$text";
+	$s =~ s/person-weeks?/w/g;
+	$s =~ s/\bweeks?\b/w/g;
+	$s =~ s/\bdays?\b/d/g;
+	$s =~ s/\bhours?\b/h/g;
+	$s =~ s/\bminutes?\b/m/g;
+	$s =~ s/seconds?/s/g;
+	$s =~ s/^\s+|\s+$//g;
+	$s =~ s/\s+//g;
+	if ($s =~ /^(\d+(?:\.\d+)?)(?:-|\x{2013}|\x{2014}|to)(\d+(?:\.\d+)?)([smhdw])$/) {
+		my $avg = ($1 + $2) / 2;
+		my $sec = int($avg * $mult{$3} + 0.5);
+		return $sec > 0 ? $sec : undef;
+	}
+	my $rest = $s;
+	my $total = 0;
+	my $seen = 0;
+	while ($rest =~ s/^(\d+(?:\.\d+)?)([smhdw])//) { $total += $1 * $mult{$2}; $seen++; }
+	if (!$seen && $rest =~ /^\d+$/) { $total = $rest; $rest = ''; $seen = 1; }
+	return undef unless $seen && !$rest;
+	my $sec = int($total + 0.5);
+	return $sec > 0 ? $sec : undef;
+}
+
+sub duration_text {
+	my ($s) = @_;
+	$s = int($s || 0);
+	return '0s' if $s <= 0;
+	my $out = '';
+	for my $pair ([604800, 'w'], [86400, 'd'], [3600, 'h'], [60, 'm'], [1, 's']) {
+		my ($v, $u) = @$pair;
+		if ($s >= $v) { $out .= int($s / $v) . $u; $s %= $v; }
+	}
+	return $out;
+}
+
+sub job_actual_s {
+	my ($j) = @_;
+	return int($j->{'actual_s'}) if defined $j->{'actual_s'} && !ref $j->{'actual_s'} && $j->{'actual_s'} =~ /^\d+$/ && $j->{'actual_s'} > 0;
+	my $done = int($j->{'completed_at'} || 0);
+	my $start = int($j->{'claimed_at'} || 0);
+	return ($done > $start && $start > 0) ? $done - $start : undef;
+}
+
+sub _eta_median {
+	my ($vals) = @_;
+	return undef unless @$vals;
+	my @v = sort { $a <=> $b } @$vals;
+	my $mid = int(@v / 2);
+	return @v % 2 ? $v[$mid] : ($v[$mid - 1] + $v[$mid]) / 2;
+}
+
+sub _eta_factor {
+	my ($f) = @_;
+	return undef unless defined $f;
+	return 0 + sprintf('%.3f', $f);
+}
+
+sub eta_calibration {
+	my ($jobs) = @_;
+	my @ratios;
+	my %by_label;
+	my %label_seen;
+	for my $j (@{ $jobs || [] }) {
+		next unless ref $j eq 'HASH' && ($j->{'status'} // '') eq 'done';
+		my $est = $j->{'estimate_s'};
+		next unless defined $est && !ref $est && $est =~ /^\d+$/ && $est > 0;
+		my $act = job_actual_s($j);
+		next unless defined $act && $act > 0;
+		my $r = $act / $est;
+		push @ratios, $r;
+		my %seen_label;
+		for my $l (@{ (ref $j->{'labels'} eq 'ARRAY') ? $j->{'labels'} : [] }) {
+			next unless defined $l && !ref $l && length $l;
+			my $key = lc "$l";
+			next if $seen_label{$key}++;
+			push @{ $by_label{$key} }, $r;
+		}
+	}
+	my %labels;
+	for my $k (sort keys %by_label) {
+		$labels{$k} = { samples => scalar(@{ $by_label{$k} }), factor => _eta_factor(_eta_median($by_label{$k})) };
+	}
+	return {
+		samples => scalar(@ratios),
+		factor => _eta_factor(_eta_median(\@ratios)),
+		by_label => \%labels,
+	};
+}
+
+# Annotate jobs in memory (never persisted) with eta_factor /
+# eta_suggested_s from the calibration, and eta_remaining_s: the sum of
+# suggested ETAs over open leaf descendants (a roadmap's remaining work).
+sub eta_annotate_jobs {
+	my ($jobs) = @_;
+	my $cal = eta_calibration($jobs);
+	for my $j (@{ $jobs || [] }) {
+		next unless ref $j eq 'HASH';
+		my $act = job_actual_s($j);
+		$j->{'actual_s'} = $act if defined $act && ($j->{'status'} // '') eq 'done';
+	}
+	for my $j (@{ $jobs || [] }) {
+		next unless ref $j eq 'HASH';
+		my $est = $j->{'estimate_s'};
+		next unless defined $est && !ref $est && $est =~ /^\d+$/ && $est > 0;
+		my ($factor, $samples, $source) = (undef, 0, 'none');
+		my ($best_label, $best_n);
+		for my $l (@{ (ref $j->{'labels'} eq 'ARRAY') ? $j->{'labels'} : [] }) {
+			next unless defined $l && !ref $l && length $l;
+			my $row = $cal->{'by_label'}{ lc "$l" };
+			next unless $row && $row->{'samples'} >= 3;
+			if (!defined $best_n || $row->{'samples'} > $best_n
+				|| ($row->{'samples'} == $best_n && lc("$l") lt $best_label)) {
+				$best_label = lc "$l"; $best_n = $row->{'samples'};
+			}
+		}
+		if (defined $best_label) {
+			my $row = $cal->{'by_label'}{$best_label};
+			($factor, $samples, $source) = ($row->{'factor'}, $row->{'samples'}, "label:$best_label");
+		} elsif ($cal->{'samples'} >= 3 && defined $cal->{'factor'}) {
+			($factor, $samples, $source) = ($cal->{'factor'}, $cal->{'samples'}, 'all');
+		} else {
+			($factor, $samples, $source) = (1, $cal->{'samples'}, 'none');
+		}
+		$j->{'eta_factor'} = _eta_factor($factor);
+		$j->{'eta_factor_samples'} = $samples;
+		$j->{'eta_factor_source'} = $source;
+		$j->{'eta_suggested_s'} = int($est * $factor + 0.5);
+	}
+	my %kids;
+	for my $j (@{ $jobs || [] }) {
+		next unless ref $j eq 'HASH' && defined $j->{'parent_id'} && length $j->{'parent_id'};
+		push @{ $kids{ $j->{'parent_id'} } }, $j;
+	}
+	my %memo;
+	my $remaining;
+	$remaining = sub {
+		my ($j, $seen) = @_;
+		my $id = $j->{'id'} // '';
+		return $memo{$id} if length $id && exists $memo{$id};
+		return 0 if length $id && $seen->{$id};
+		$seen->{$id} = 1 if length $id;
+		my @mine = length $id ? @{ $kids{$id} || [] } : ();
+		my $sum = 0;
+		if (@mine) {
+			$sum += $remaining->($_, $seen) for @mine;
+		} elsif (($j->{'status'} // 'open') ne 'done') {
+			$sum = int($j->{'eta_suggested_s'} || 0);
+		}
+		delete $seen->{$id} if length $id;
+		$memo{$id} = $sum if length $id;
+		return $sum;
+	};
+	for my $j (@{ $jobs || [] }) {
+		next unless ref $j eq 'HASH';
+		my $rem = $remaining->($j, {});
+		$j->{'eta_remaining_s'} = $rem if $rem > 0;
+	}
+	return $cal;
+}
+
+sub eta_mini {
+	my ($j) = @_;
+	my $row = {
+		id => $j->{'id'}, title => $j->{'title'}, status => ($j->{'status'} // 'open'),
+		labels => (ref $j->{'labels'} eq 'ARRAY' ? $j->{'labels'} : []),
+	};
+	$row->{'estimate_s'} = int($j->{'estimate_s'}) if defined $j->{'estimate_s'} && $j->{'estimate_s'} =~ /^\d+$/;
+	my $act = job_actual_s($j);
+	$row->{'actual_s'} = $act if defined $act;
+	$row->{'eta_factor'} = $j->{'eta_factor'} if defined $j->{'eta_factor'};
+	$row->{'eta_factor_samples'} = $j->{'eta_factor_samples'} if defined $j->{'eta_factor_samples'};
+	$row->{'eta_factor_source'} = $j->{'eta_factor_source'} if defined $j->{'eta_factor_source'};
+	$row->{'eta_suggested_s'} = $j->{'eta_suggested_s'} if defined $j->{'eta_suggested_s'};
+	$row->{'eta_remaining_s'} = $j->{'eta_remaining_s'} if defined $j->{'eta_remaining_s'};
+	return $row;
+}
+
 sub age_text {
 	my ($s) = @_;
 	$s = int($s || 0);
@@ -1165,6 +1447,21 @@ sub print_job {
 		print '    verify: ', join(' ; ', @{ $j->{'verify'} }), "\n";
 	}
 	if (defined $j->{'order'}) { print "    order: $j->{'order'}\n"; }
+	if (defined $j->{'estimate_s'} && $j->{'estimate_s'} =~ /^\d+$/) {
+		my $line = '    estimate: ' . duration_text($j->{'estimate_s'});
+		if (defined $j->{'eta_suggested_s'} && $j->{'eta_suggested_s'} != $j->{'estimate_s'}) {
+			$line .= ' (suggested ' . duration_text($j->{'eta_suggested_s'})
+				. ', x' . ($j->{'eta_factor'} // 1) . ' from ' . ($j->{'eta_factor_samples'} // 0) . ' done job(s))';
+		}
+		print "$line\n";
+	}
+	if (defined $j->{'eta_remaining_s'} && $j->{'eta_remaining_s'} > 0) {
+		print '    eta remaining: ' . duration_text($j->{'eta_remaining_s'}) . "\n";
+	}
+	my $actual = job_actual_s($j);
+	if (($j->{'status'} // '') eq 'done' && defined $actual) {
+		print '    actual: ' . duration_text($actual) . "\n";
+	}
 	if (ref $j->{'depends_on'} eq 'ARRAY' && @{ $j->{'depends_on'} }) {
 		print '    depends on: ', join(', ', @{ $j->{'depends_on'} }), "\n";
 	}
@@ -1478,6 +1775,11 @@ sub cmd_post {
 	my $source_ref = defined $opt{'source_ref'} ? trim_text($opt{'source_ref'}) : '';
 	my $order = defined $opt{'order'} ? int($opt{'order'}) : undef;
 	fail(2, '--order must be zero or more') if defined $order && $order < 0;
+	my $estimate_s;
+	if (defined $opt{'estimate'} && length $opt{'estimate'}) {
+		$estimate_s = parse_estimate($opt{'estimate'});
+		fail(2, "--estimate '$opt{'estimate'}' is not a duration like 2h, 1w2d or 5-7d") unless defined $estimate_s;
+	}
 	my @depends = split_job_ids(@{ $opt{'depends_on'} || [] });
 	for my $dep (@depends) { fail(2, "depends-on '$dep' is not a job id") unless $dep =~ /^\d+$/; }
 	my $generated_by = defined $opt{'generated_by'} ? trim_text($opt{'generated_by'}) : '';
@@ -1551,6 +1853,7 @@ sub cmd_post {
 			( @verify ? ( verify => \@verify ) : () ),
 			( length $source_ref ? ( source_ref => $source_ref ) : () ),
 			( defined $order ? ( order => $order ) : () ),
+			( defined $estimate_s ? ( estimate_s => $estimate_s ) : () ),
 			( @depends ? ( depends_on => \@depends ) : () ),
 			( length $generated_by ? ( generated_by => $generated_by ) : () ),
 			( length $source_hash ? ( source_hash => $source_hash ) : () ),
@@ -1615,6 +1918,7 @@ sub cmd_list {
 	my $jdir  = jobs_dir($board);
 	reconcile_stale_jobs($board, $jdir);
 	my @jobs  = read_jobs($jdir);
+	my $eta_calibration = eta_annotate_jobs(\@jobs);
 	my $status = defined $opt{'status'} && length $opt{'status'} ? lc $opt{'status'}
 		: ($opt{'all'} ? 'all' : 'active');
 	my %allowed = map { $_ => 1 } qw(active all open claimed planning building testing done completed);
@@ -1636,6 +1940,7 @@ sub cmd_list {
 			dir   => $jdir,
 			now   => time,
 			count => scalar(@selected),
+			calibration => $eta_calibration,
 			jobs  => \@selected,
 		}), "\n";
 		return;
@@ -1869,6 +2174,8 @@ sub cmd_complete {
 		$job->{'completed_at'}       = $now;
 		$job->{'completed_claim_id'} = $job->{'claim_id'} if defined $job->{'claim_id'};
 		$job->{'updated_at'}         = $now;
+		my $act_s = job_actual_s($job);
+		$job->{'actual_s'} = $act_s if defined $act_s;
 		write_job($jdir, $job);
 
 		my @open = grep { ($_->{'status'} // 'open') ne 'done' && ($_->{'id'} // '') ne $id } @jobs;
@@ -1962,6 +2269,7 @@ sub cmd_tree {
 	$depth = 0 if $depth < 0;
 	$depth = 8 if $depth > 8;
 	my @jobs = read_jobs($jdir);
+	eta_annotate_jobs(\@jobs);
 	my $node = build_tree(\@jobs, $id, $depth, {});
 	fail(1, "no job $id") unless $node;
 	my %by_id = map { ($_->{'id'} // '') => $_ } @jobs;
@@ -1990,9 +2298,90 @@ sub cmd_tree {
 		my $labels = join(', ', @{ $n->{'labels'} || [] });
 		print $pad, $n->{'id'}, '  ', ($n->{'status'} // 'open'), '  ',
 			(length $labels ? "[$labels]  " : ''), ($n->{'title'} // ''), "\n";
+		if (defined $n->{'estimate_s'}) {
+			print $pad, '  estimate: ', duration_text($n->{'estimate_s'});
+			print ' (suggested ', duration_text($n->{'eta_suggested_s'}), ')' if defined $n->{'eta_suggested_s'} && $n->{'eta_suggested_s'} != $n->{'estimate_s'};
+			print "\n";
+		}
+		print $pad, '  eta remaining: ', duration_text($n->{'eta_remaining_s'}), "\n" if defined $n->{'eta_remaining_s'} && $n->{'eta_remaining_s'} > 0;
 		$print_tree->($_, $indent + 1) for @{ $n->{'children'} || [] };
 	};
 	$print_tree->($node, 0);
+}
+
+# eta [--id JOB_ID]: the learned calibration (median actual/estimate over
+# done jobs with both, overall and per label) and each estimated job's
+# suggested ETA. With --id, that job plus its roadmap remaining ETA.
+sub cmd_eta {
+	my ($root, $common) = @_;
+	my $board = board_dir($common);
+	my $jdir  = jobs_dir($board);
+	my @jobs  = read_jobs($jdir);
+	my $cal   = eta_annotate_jobs(\@jobs);
+	my $id    = defined $opt{'id'} && length $opt{'id'} ? pad_id($opt{'id'}) : undef;
+	my @estimated = grep { defined $_->{'estimate_s'} } @jobs;
+	if (defined $id) {
+		my ($job) = grep { ($_->{'id'} // '') eq $id } @jobs;
+		fail(1, "no job $id") unless $job;
+		if ($opt{'json'}) {
+			print $JSON_ONE->encode({ ok => JSON::PP::true, job => eta_mini($job), calibration => $cal }), "\n";
+			return;
+		}
+		print_job($job);
+		return;
+	}
+	if ($opt{'json'}) {
+		print $JSON_ONE->encode({ ok => JSON::PP::true, calibration => $cal,
+			jobs => [ map { eta_mini($_) } sort { ($a->{'id'} // '') cmp ($b->{'id'} // '') } @estimated ] }), "\n";
+		return;
+	}
+	if (defined $cal->{'factor'}) {
+		print "calibration: x$cal->{'factor'} median actual/estimate over $cal->{'samples'} done job(s)\n";
+	} else {
+		print "calibration: no done job has both an estimate and an actual yet ($cal->{'samples'} samples)\n";
+	}
+	for my $k (sort keys %{ $cal->{'by_label'} }) {
+		my $row = $cal->{'by_label'}{$k};
+		print "  label $k: x$row->{'factor'} over $row->{'samples'} done job(s)\n";
+	}
+	if (!@estimated) { print "no estimated jobs on the board yet (post/update with --estimate 2d)\n"; return; }
+	print "\n";
+	print_job($_) for sort { ($a->{'id'} // '') cmp ($b->{'id'} // '') } @estimated;
+}
+
+# repair-encoding: rewrite job files whose text was stored mojibake
+# (UTF-8 bytes read as Latin-1 and encoded again). Reads already repair
+# in memory and the next write persists the fix; this rewrites the files
+# now so stored text is clean for every other reader.
+sub cmd_repair_encoding {
+	my ($root, $common) = @_;
+	my $board = board_dir($common);
+	my $jdir  = jobs_dir($board);
+	my ($files, $strings);
+	with_lock($board, sub {
+		$files = 0; $strings = 0;
+		opendir(my $dh, $jdir) or fail(2, "cannot open $jdir: $!");
+		my @names = sort grep { /^\d+\.json$/ } readdir($dh);
+		closedir $dh;
+		for my $name (@names) {
+			open(my $fh, '<', "$jdir/$name") or next;
+			local $/;
+			my $text = <$fh>;
+			close $fh;
+			my $j = eval { $JSON_ONE->decode($text // '') };
+			next unless ref $j eq 'HASH';
+			my $n = board_fix_deep($j);
+			next unless $n;
+			$j->{'id'} = $1 if $name =~ /^(\d+)\.json$/ && !length($j->{'id'} // '');
+			write_job($jdir, $j);
+			$files++; $strings += $n;
+		}
+	});
+	if ($opt{'json'}) {
+		print $JSON_ONE->encode({ ok => JSON::PP::true, files => $files + 0, strings => $strings + 0 }), "\n";
+		return;
+	}
+	print "repaired encoding in $files job file(s), $strings string(s)\n";
 }
 
 sub cmd_update {
@@ -2047,6 +2436,16 @@ sub cmd_update {
 		}
 		if (defined $opt{'order'}) {
 			$job->{'order'} = int($opt{'order'});
+			$changed = 1;
+		}
+		if (defined $opt{'estimate'}) {
+			my $v = trim_text($opt{'estimate'});
+			if (!length $v) { delete $job->{'estimate_s'}; }
+			else {
+				my $est = parse_estimate($v);
+				fail(2, "--estimate '$v' is not a duration like 2h, 1w2d or 5-7d") unless defined $est;
+				$job->{'estimate_s'} = $est;
+			}
 			$changed = 1;
 		}
 		if (@{ $opt{'paths'} || [] }) {

@@ -13,6 +13,7 @@
 <% my $peasants = (ref $b->{'peasants'} eq 'ARRAY') ? $b->{'peasants'} : []; %>
 <% my $team_feedback = (ref $b->{'team_feedback'} eq 'ARRAY') ? $b->{'team_feedback'} : []; %>
 <% my $counts = (ref $b->{'counts'} eq 'HASH') ? $b->{'counts'} : {}; %>
+<% my $eta_cal = (ref $b->{'eta_calibration'} eq 'HASH') ? $b->{'eta_calibration'} : {}; %>
 <% my $ttl = (defined $b->{'ttl'} && $b->{'ttl'} =~ /^\d+$/) ? int($b->{'ttl'}) : 12 * 3600; %>
 <% my $dur = sub {
 	my ($s) = @_;
@@ -343,7 +344,7 @@ my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_to
 			<div class="claim_progress_totals">
 				<span><b><%= scalar @prog_projects %></b> <%= &subs::ui('projects') %></span>
 				<span><b><%= $prog_all_active %></b> <%= &subs::ui('in progress') %></span>
-				<span><b><%= $prog_all_open %></b> <%= &subs::ui('open') %></span>
+				<span><b><%= $prog_all_open %></b> <%= &subs::ui('open') %></span><% if (($eta_cal->{'samples'} // 0) > 0 && ($eta_cal->{'factor'} // 0) > 0) { %><span class="claim_eta_calibration" hint="<%= &subs::ui('Suggested ETAs multiply estimates by this median actual/estimate ratio from done jobs') %>">×<%= $eta_cal->{'factor'} %> <%= &subs::ui('estimate calibration') %> (<%= $eta_cal->{'samples'} %> <%= &subs::ui('done') %>)</span><% } %>
 			</div>
 		</div>
 		<% if (!@prog_projects && !@prog_singles) { %>
@@ -374,7 +375,7 @@ my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_to
 						<span class="claim_progress_done"><b><%= $done %></b> <%= &subs::ui('done') %></span>
 						<span class="claim_progress_active"><b><%= $active %></b> <%= &subs::ui('in progress') %></span>
 						<span class="claim_progress_open"><b><%= $open %></b> <%= &subs::ui('open') %></span>
-						<% if (length($pj->{'claimed_by'} // '')) { %><span class="claim_progress_claimed"><%= &subs::ui('claimed by') %> <%= $pj->{'claimed_by'} %></span><% } %>
+						<% if (length($pj->{'claimed_by'} // '')) { %><span class="claim_progress_claimed"><%= &subs::ui('claimed by') %> <%= $pj->{'claimed_by'} %></span><% } %><% if (($pj->{'eta_remaining_s'} // 0) > 0) { %><span class="claim_progress_eta" hint="<%= &subs::ui('Estimated remaining work from the open slices') %>"><%= &subs::ui('ETA remaining') %> ~<%= &subs::claim_eta_text($pj->{'eta_remaining_s'}) %></span><% } %>
 						<% if ($pj->{'__done_all'}) { %><span class="claim_progress_complete"><%= &subs::ui('Complete') %></span><% } %>
 					</div>
 				</div>

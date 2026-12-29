@@ -21,6 +21,7 @@ use warnings;
 use utf8;
 
 use Cwd qw(abs_path);
+use Encode ();
 use Digest::SHA ();
 use File::Basename qw(dirname);
 use Fcntl ();
@@ -450,6 +451,46 @@ sub claim_message_suffix {
 	return "\n" . join("\n", @lines);
 }
 
+# Repair mojibake in one string: text that was UTF-8 bytes read as
+# Latin-1/cp1252 characters and encoded again (an em dash stored as three
+# Latin-1 chars). Fires only when the whole string round-trips cp1252 ->
+# strict UTF-8 to something different; correct text is unchanged. Encode
+# consumes its source, so pass copies. Notifications read through here
+# must show the repaired text even before the stored file is rewritten
+# (scripts/agent_claim.pl repair-encoding rewrites the files).
+sub claim_message_fix_mojibake {
+	my ($s) = @_;
+	return $s unless defined $s && !ref $s;
+	for (1 .. 3) {
+		last unless $s =~ /[^\x00-\x7F]/;
+		my $src = $s;
+		my $bytes = eval { Encode::encode('cp1252', $src, Encode::FB_CROAK) };
+		last unless defined $bytes;
+		my $raw = $bytes;
+		my $fixed = eval { Encode::decode('UTF-8', $raw, Encode::FB_CROAK) };
+		last unless defined $fixed && $fixed ne $s;
+		$s = $fixed;
+	}
+	return $s;
+}
+
+sub claim_message_fix_deep {
+	my ($v) = @_;
+	if (ref $v eq 'HASH') {
+		for my $k (keys %{$v}) {
+			if (ref $v->{$k}) { claim_message_fix_deep($v->{$k}); }
+			elsif (defined $v->{$k}) { $v->{$k} = claim_message_fix_mojibake("$v->{$k}"); }
+		}
+	}
+	elsif (ref $v eq 'ARRAY') {
+		for my $e (@{$v}) {
+			if (ref $e) { claim_message_fix_deep($e); }
+			elsif (defined $e) { $e = claim_message_fix_mojibake("$e"); }
+		}
+	}
+	return $v;
+}
+
 # Stat-keyed decode cache for repeated board scans (the Coding wake tick
 # every 5s, the team-wait mailbox scan every 1s): a message file is opened
 # and JSON-decoded once per (mtime,size) signature per process instead of
@@ -471,6 +512,7 @@ sub claim_message_read_cached {
 		my $raw = <$fh>;
 		close $fh;
 		$m = eval { $JSON->decode($raw // '') };
+		claim_message_fix_deep($m) if ref $m eq 'HASH';
 	}
 	$m = undef unless ref $m eq 'HASH';
 	%CLAIM_MESSAGE_READ_CACHE = () if keys %CLAIM_MESSAGE_READ_CACHE >= 4096;
@@ -514,6 +556,7 @@ sub claim_message_unread {
 			close $fh;
 			$raw = '' unless defined $raw;
 			my $dm = eval { $JSON->decode($raw) };
+			claim_message_fix_deep($dm) if ref $dm eq 'HASH';
 			if (ref $dm eq 'HASH' && &claim_message_is_piggyback($dm)) {
 				$cache->{$id} = $dm;
 				$m = $dm;
@@ -524,6 +567,7 @@ sub claim_message_unread {
 		}
 		elsif (length $entry > 2 && substr($entry, 0, 2) eq 'H:') {
 			$m = eval { $JSON->decode(substr($entry, 2)) };
+			claim_message_fix_deep($m) if ref $m eq 'HASH';
 			$cache->{$id} = $m if ref $m eq 'HASH';
 		}
 		next unless ref $m eq 'HASH';

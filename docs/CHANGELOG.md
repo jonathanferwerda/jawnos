@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7803 - Fix claims board mojibake; add job estimates/actuals, learned ETA calibration and roadmap remaining ETAs (repair-encoding rewrites stored mojibake). Jawn-Job: 00000720
 - v0.1.7802 - engine: jawn-web crate split slice 5 — Page host spine into jawn-web-host; jawn-web facade
 - v0.1.7801 - claim board: active claims show the agent's human name, not the mcp id Jawn-Job: 721
 - v0.1.7800 - docs: jawnql IR-first query core and native jawncode capabilities

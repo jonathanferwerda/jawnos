@@ -357,12 +357,30 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   `templates/apps/intelligence/claim_job.html.ep` and `claim_job_node.html.ep`.
 - **Slice fields on a job:** `post` accepts `--acceptance "done when"`, `--verify COMMAND`
   (repeatable), `--source-ref DOC#SECTION`, `--order N`, `--depends-on JOB_ID[,JOB_ID]`,
-  `--generated-by NAME`, `--source-hash HASH`, `--prompt TEXT` and `--thread NAME [--host H]`;
+  `--generated-by NAME`, `--source-hash HASH`, `--prompt TEXT`, `--estimate DURATION` and `--thread NAME [--host H]`;
   `update --id N` changes or clears them (and `--paths a,b` corrects a job's paths after the
   fact), and `link --id N --thread NAME [--host H]` records the
   coding conversation. The fields are optional, so old job files keep reading. `complete` now
   walks `--auto-close` children recursively (cycle-guarded), so completing a root can close a
-  flagged slice tree. `perl scripts/roadmap_slices.pl --job JOB_ID` imports a roadmap job's
+  flagged slice tree.
+- **Estimates, actuals and calibration:** `post`/`update` accept `--estimate DURATION`
+  (`2h`, `1w2d`, `5-7d`; a range takes its midpoint, an empty value on `update` clears it),
+  stored as `estimate_s`. Completing a job records `actual_s` (claimed to completed).
+  `eta [--id N]` reports the learned calibration — the median actual/estimate ratio over
+  done jobs with both values, overall and per label — and each estimated job's suggested
+  ETA: its estimate times the factor from its best-covered cohort (a label with at least
+  three samples, else the overall pool). A roadmap's remaining ETA (`eta_remaining_s`,
+  shown as **ETA remaining** on the Progress card and in the drawer) sums the suggested
+  ETAs of its open leaf slices. `roadmap_slices.pl` forwards a slice section's own
+  `Estimate:` line as `--estimate`. Read the calibration before estimating new work:
+  `perl scripts/agent_jobs.pl eta`.
+- **Board text encoding:** titles, goals and message text are Unicode. The board scripts
+  decode UTF-8 argv bytes before JSON-encoding, so an em dash is stored as an em dash
+  (it was stored double-encoded as `â€”` when argv bytes were read as Latin-1). Reads
+  repair any legacy mojibake in memory — board, inbox and notifications alike — and
+  `repair-encoding` on `agent_jobs.pl` / `agent_claim.pl` rewrites the stored claim,
+  job and message files clean. Correctly stored text never round-trips through the
+  repair and is left alone. `perl scripts/roadmap_slices.pl --job JOB_ID` imports a roadmap job's
   source doc `### Slice N — title` sections as labelled `slice` children (idempotent; an
   unclaimed open child follows its source hash, a claimed child is left alone). The detail
   drawer's **Break into slices** asks the coding-assistant role through

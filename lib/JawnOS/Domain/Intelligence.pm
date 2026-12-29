@@ -302,6 +302,18 @@ my $_claim_ttl = sub {
 
 # One claim field as a plain, bounded, single-line string: the JSON is written
 # by agents and can carry anything, and the board never hands markup to a page.
+# Undo mojibake (UTF-8 bytes read as Latin-1/cp1252 and re-encoded, so an
+# em dash shows as three Latin-1 characters) for any board text that still
+# carries it: a relayed snapshot from an older host, or a file written
+# before agent_jobs.pl/agent_claim.pl decoded their argv. The board
+# scripts repair on read/write; this keeps the pane correct regardless.
+my $_claim_unmojibake = sub {
+	my ($t) = @_;
+	return $t unless defined $t && $t =~ /[^\x00-\x7F]/;
+	my $f = eval { &subs::claim_message_fix_mojibake($t) };
+	return defined $f ? $f : $t;
+};
+
 my $_claim_text = sub {
 	my ($v) = @_;
 	return '' unless defined $v && !ref $v;
@@ -310,7 +322,7 @@ my $_claim_text = sub {
 	$t =~ s/\s+/ /g;
 	$t =~ s/^\s+|\s+$//g;
 	$t = substr($t, 0, 4000) if length($t) > 4000;
-	return $t;
+	return $_claim_unmojibake->($t);
 };
 
 # A multi-line field for the job detail drawer: keep paragraph breaks, drop
@@ -323,10 +335,25 @@ my $_claim_block = sub {
 	$t =~ s/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]//g;
 	$t =~ s/[ \t]+\n/\n/g;
 	$t =~ s/^\s+|\s+$//g;
+	$t = $_claim_unmojibake->($t);
 	$max = 12000 unless defined $max && $max =~ /^\d+$/ && $max > 0;
 	$t = substr($t, 0, $max) . "\n..." if length($t) > $max;
 	return $t;
 };
+
+# A duration in seconds as 1w2d4h30m (the board's ETA chips). Empty for
+# zero/absent so templates can test the result.
+sub claim_eta_text {
+	my ($s) = @_;
+	$s = int($s || 0);
+	return '' if $s <= 0;
+	my $out = '';
+	for my $pair ([604800, 'w'], [86400, 'd'], [3600, 'h'], [60, 'm'], [1, 's']) {
+		my ($v, $u) = @$pair;
+		if ($s >= $v) { $out .= int($s / $v) . $u; $s %= $v; }
+	}
+	return $out;
+}
 
 # The checkout this manager runs from and its shared agent-claims directory.
 my $_claim_repo = sub {
@@ -841,6 +868,12 @@ my $_claim_view = sub {
 			host => $_claim_text->($j->{'host'}),
 			has_prompt => (length($j->{'prompt'} // '') ? 1 : 0),
 			created_at => int($j->{'created_at'} || 0),
+			estimate_s => (defined $j->{'estimate_s'} && $j->{'estimate_s'} =~ /^\d+$/ ? int($j->{'estimate_s'}) : 0),
+			actual_s => (defined $j->{'actual_s'} && $j->{'actual_s'} =~ /^\d+$/ ? int($j->{'actual_s'}) : 0),
+			eta_suggested_s => (defined $j->{'eta_suggested_s'} && $j->{'eta_suggested_s'} =~ /^\d+$/ ? int($j->{'eta_suggested_s'}) : 0),
+			eta_remaining_s => (defined $j->{'eta_remaining_s'} && $j->{'eta_remaining_s'} =~ /^\d+$/ ? int($j->{'eta_remaining_s'}) : 0),
+			eta_factor => (defined $j->{'eta_factor'} && $j->{'eta_factor'} =~ /^\d+(?:\.\d+)?$/ ? 0 + $j->{'eta_factor'} : 0),
+			eta_factor_samples => (defined $j->{'eta_factor_samples'} && $j->{'eta_factor_samples'} =~ /^\d+$/ ? int($j->{'eta_factor_samples'}) : 0),
 		};
 	}
 	# The whiteboard shows every active job and the newest completed ones; an
@@ -992,6 +1025,24 @@ my $_claim_view = sub {
 		delete @f{qw(age percent remaining lease_percent lease_remaining pulse_age)};
 		return \%f;
 	};
+	my $eta_calibration = { samples => 0, factor => 0, by_label => {} };
+	if (ref $raw->{'eta_calibration'} eq 'HASH') {
+		my $c = $raw->{'eta_calibration'};
+		my %by_label;
+		my $src = ref $c->{'by_label'} eq 'HASH' ? $c->{'by_label'} : {};
+		for my $k (keys %{$src}) {
+			next unless ref $src->{$k} eq 'HASH';
+			$by_label{$k} = {
+				samples => (defined $src->{$k}{'samples'} && $src->{$k}{'samples'} =~ /^\d+$/ ? int($src->{$k}{'samples'}) : 0),
+				factor => (defined $src->{$k}{'factor'} && $src->{$k}{'factor'} =~ /^\d+(?:\.\d+)?$/ ? 0 + $src->{$k}{'factor'} : 0),
+			};
+		}
+		$eta_calibration = {
+			samples => (defined $c->{'samples'} && $c->{'samples'} =~ /^\d+$/ ? int($c->{'samples'}) : 0),
+			factor => (defined $c->{'factor'} && $c->{'factor'} =~ /^\d+(?:\.\d+)?$/ ? 0 + $c->{'factor'} : 0),
+			by_label => \%by_label,
+		};
+	}
 	my $signature = md5_hex(JSON::PP->new->canonical->encode({
 		ttl => $ttl,
 		active => [ map { $strip->($_) } @active ],
@@ -999,6 +1050,7 @@ my $_claim_view = sub {
 		overlaps => \@overlaps,
 		worktrees => \@worktrees,
 		jobs => \@jobs,
+		eta_calibration => $eta_calibration,
 		teams => \@teams,
 		peasants => \@peasants,
 		team_feedback => \@team_feedback,
@@ -1014,6 +1066,7 @@ my $_claim_view = sub {
 		overlaps => \@overlaps,
 		worktrees => \@worktrees,
 		jobs => \@jobs,
+		eta_calibration => $eta_calibration,
 		teams => \@teams,
 		peasants => \@peasants,
 		team_feedback => \@team_feedback,
@@ -1247,6 +1300,12 @@ sub intelligence_claim_job {
 			thread => $_claim_text->($n->{'thread'}),
 			host => $_claim_text->($n->{'host'}),
 			(defined $started ? (thread_started_at => $started) : ()),
+			estimate_s => (defined $n->{'estimate_s'} && $n->{'estimate_s'} =~ /^\d+$/ ? int($n->{'estimate_s'}) : 0),
+			actual_s => (defined $n->{'actual_s'} && $n->{'actual_s'} =~ /^\d+$/ ? int($n->{'actual_s'}) : 0),
+			eta_suggested_s => (defined $n->{'eta_suggested_s'} && $n->{'eta_suggested_s'} =~ /^\d+$/ ? int($n->{'eta_suggested_s'}) : 0),
+			eta_remaining_s => (defined $n->{'eta_remaining_s'} && $n->{'eta_remaining_s'} =~ /^\d+$/ ? int($n->{'eta_remaining_s'}) : 0),
+			eta_factor => (defined $n->{'eta_factor'} && $n->{'eta_factor'} =~ /^\d+(?:\.\d+)?$/ ? 0 + $n->{'eta_factor'} : 0),
+			eta_factor_samples => (defined $n->{'eta_factor_samples'} && $n->{'eta_factor_samples'} =~ /^\d+$/ ? int($n->{'eta_factor_samples'}) : 0),
 			children => \@children,
 		};
 	};
@@ -2706,6 +2765,7 @@ sub intelligence_claim_board {
 				if (ref $raw eq 'HASH') {
 					my $jobs_raw = $_job_run->($repo);
 					$raw->{'jobs'} = (ref $jobs_raw eq 'HASH' && ref $jobs_raw->{'jobs'} eq 'ARRAY') ? $jobs_raw->{'jobs'} : [];
+						$raw->{'eta_calibration'} = (ref $jobs_raw eq 'HASH' && ref $jobs_raw->{'calibration'} eq 'HASH') ? $jobs_raw->{'calibration'} : {};
 						$raw->{'teams'} = $_teams_run->($dir);
 						$raw->{'peasants'} = $_peasants_run->($dir);
 						$raw->{'team_feedback'} = $_team_feedback_run->($dir);

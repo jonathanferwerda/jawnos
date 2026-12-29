@@ -13,7 +13,7 @@ you do not plan from a stale paragraph or mistake a done slice for open work.
    slice's detail; do not restate or revise a decision in a second doc.
 2. **Board live state — the read surfaces.** A roadmap root is a job labelled `roadmap` whose body
    carries `Source: docs/...`; a **slice** is a child job (`parent_id`) labelled `slice` with
-   `order`, `acceptance`, `verify`, `paths`, `depends_on` and `source_ref`. The board status wins
+   `order`, `estimate` (planned duration), `acceptance`, `verify`, `paths`, `depends_on` and `source_ref`. The board status wins
    over a doc paragraph; a slice already claimed, planned, building or done is not open work.
 3. **What can start now.** `ready` lists a parent's child slices with their blockers, and `gate`
    checks one job's `depends_on` and path overlaps. Use them instead of guessing from status.
@@ -28,10 +28,20 @@ you do not plan from a stale paragraph or mistake a done slice for open work.
 | Direct slices | `action:"children"`, `id:"N"` | `"do":"children"`, `"id":"N"` | `perl scripts/agent_jobs.pl children --id N --json` |
 | Ready and blocked slices | `action:"ready"`, `parent:"N"` | `"do":"ready"`, `"parent":"N"` | `perl scripts/agent_jobs.pl ready --parent N --json` |
 | One slice's blockers | `action:"gate"`, `id:"N"` | `"do":"gate"`, `"id":"N"` | `perl scripts/agent_jobs.pl gate --id N --json` |
+| ETAs and calibration | `action:"eta"`, optional `id` for one job/roadmap | `"do":"eta"`, optional `"id"` | `perl scripts/agent_jobs.pl eta [--id N] --json` |
 | Duplicate check before a post | `action:"similar"` | `"do":"similar"` | `perl scripts/agent_jobs.pl similar ...` |
 
 `list` defaults to active jobs; pass `all` / `status:"all"` to include done jobs. `label` narrows
 by label and `id` selects one job. The CLI also prints human output without `--json`.
+
+## Estimating and calibration
+
+`post`/`update` take `--estimate` (MCP/Coding `estimate`): a duration like `2d`, `1w2d` or
+`5-7d`. Completing a job records `actual_s` (claimed to completed). `eta` gives the learned
+median actual/estimate factor (overall and per label) and each job's suggested ETA; a
+roadmap's `eta_remaining_s` sums its open slices. Read `eta` before estimating new work so
+numbers improve as done jobs accumulate. `repair-encoding` on both board scripts rewrites
+files stored with mojibake text (reads repair in memory regardless).
 
 ## Working a slice
 

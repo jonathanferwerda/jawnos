@@ -5576,8 +5576,8 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		my $do = $action->{'do'};
 		$do = 'list' unless defined $do && !ref $do && length "$do";
 		$do = lc "$do";
-		return 'refused: job do must be post, list, similar, overlaps, tree, children, ready, gate, guard, take, status or complete'
-			unless $do =~ /^(?:list|post|similar|overlaps|tree|children|ready|gate|guard|take|status|complete)$/;
+		return 'refused: job do must be post, list, similar, overlaps, tree, children, ready, gate, guard, take, status, complete or eta'
+			unless $do =~ /^(?:list|post|similar|overlaps|tree|children|ready|gate|guard|take|status|complete|eta)$/;
 		my $agent = &subs::coding_claim_agent($claim_scope);
 		my @argv = ($do, '--json', '--agent', $agent);
 		my @labels = map { "$_" } grep { defined && !ref && length "$_" } @{ (ref $action->{'labels'} eq 'ARRAY') ? $action->{'labels'} : [] };
@@ -5604,6 +5604,12 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			my $parent = $action->{'parent'};
 			push @argv, '--parent', "$parent" if defined $parent && !ref $parent && length "$parent";
 			push @argv, '--auto-close' if $action->{'auto_close'} && "$action->{'auto_close'}" ne '0';
+			my $estimate = $action->{'estimate'};
+			if (defined $estimate && !ref $estimate && length "$estimate") {
+				$estimate = "$estimate";
+				return 'refused: job estimate is too long' if length($estimate) > 100;
+				push @argv, '--estimate', $estimate;
+			}
 		}
 		elsif ($do eq 'list') {
 			push @argv, '--all' if $action->{'all'} && "$action->{'all'}" ne '0';
@@ -5676,6 +5682,10 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			push @argv, '--paths', join(',', @paths) if @paths;
 			push @argv, '--thread', $thread if length $thread;
 			push @argv, '--force' if $action->{'force'} && "$action->{'force'}" ne '0';
+		}
+		elsif ($do eq 'eta') {
+			my $id = $action->{'id'};
+			push @argv, '--id', "$id" if defined $id && !ref $id && length "$id";
 		}
 		else {
 			my $id = $action->{'id'};

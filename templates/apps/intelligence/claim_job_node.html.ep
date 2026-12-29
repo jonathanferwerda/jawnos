@@ -7,7 +7,7 @@
 	<button type="button" class="claim_slice_open" data-job-id="<%= $n->{'id'} %>" hint="<%= &subs::ui('Open this slice') %>">
 		<span class="wb_id"><%= $n->{'id'} %></span>
 		<span class="claim_job_status claim_job_status_<%= $status %>"><%= $status %></span>
-		<span class="claim_slice_title"><%= $n->{'title'} %></span>
+		<span class="claim_slice_title"><%= $n->{'title'} %></span><% if (($n->{'eta_remaining_s'} // 0) > 0) { %><span class="claim_path claim_eta_chip"><%= &subs::ui('ETA') %> ~<%= &subs::claim_eta_text($n->{'eta_remaining_s'}) %></span><% } elsif (($n->{'estimate_s'} // 0) > 0) { %><span class="claim_path claim_eta_chip"><%= &subs::ui('ETA') %> ~<%= &subs::claim_eta_text(($n->{'eta_suggested_s'} // 0) > 0 ? $n->{'eta_suggested_s'} : $n->{'estimate_s'}) %></span><% } %><% if ($status eq 'done' && ($n->{'actual_s'} // 0) > 0) { %><span class="claim_path claim_eta_chip"><%= &subs::ui('took') %> <%= &subs::claim_eta_text($n->{'actual_s'}) %></span><% } %>
 		<% if (@kids) { %><span class="claim_slice_count"><%= scalar @kids %></span><% } %>
 	</button>
 	<% if (@kids) { %>
