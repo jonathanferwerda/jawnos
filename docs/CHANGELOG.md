@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7775 - agent names: 300-name pool (200 new, 150 European names) and shuffled recommendations
 - v0.1.7774 - clothesline assembly: carry delta_min/elapsed_min/hour onto hung items
 - v0.1.7773 - thejawn placement: one semantics across in-page, phone overlay and desktop widget
 - v0.1.7772 - clothesline head_keep: wave/due-aware selection, not a positional slice

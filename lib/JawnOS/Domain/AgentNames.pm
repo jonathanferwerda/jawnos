@@ -34,8 +34,12 @@ my $CLAIM_ACTIVE   = 12 * 3600;
 
 my %RESERVED = map { $_ => 1 } qw(all leader team teams peasantry pool idle);
 
-# A fixed pool of 100 readable names suggested to a new agent; the first name
-# not held by an active agent is recommended so nobody sits brainstorming.
+# A fixed pool of 300 readable human names (200 English/international and
+# 150 European non-English, with Spanish, French, German, Dutch, Italian,
+# Portuguese, Scandinavian, Polish, Czech, Hungarian, Greek and Irish names)
+# suggested to a new agent; the first free name in a per-agent shuffle is
+# recommended so two threads rarely chase the same name and nobody sits
+# brainstorming one.
 my @NAME_POOL = qw(
 	Ada Adair Alba Alton Amara Ansel Archer Aria Arlo Ashby
 	Aster Atlas Aubrey August Aurora Avery Baird Bastian Bea Beryl
@@ -47,6 +51,26 @@ my @NAME_POOL = qw(
 	Jora Juniper Kael Kestrel Kira Kit Lana Lark Laurel Lena
 	Linden Lior Lotus Lyra Mabel Maeve Maple Mara Marlow Mica
 	Milo Mira Moss Nara Nell Nova Ola Orin Paloma Pearl
+	Abigail Addison Ainsley Beatrice Bennett Bridget Callum Cameron Charlotte Clara
+	Conrad Daphne Declan Dominic Eleanor Elaine Everett Felicity Fiona Franklin
+	Georgia Graham Harriet Imogen Josephine Kendall Lillian Margaret Nathaniel Olive
+	Owen Penelope Phineas Quentin Rosalind Rowena Sebastian Silas Spencer Tabitha
+	Theodore Thomas Tilly Valerie Vivian Walter Winnie Xavier Zachary Harrison
+	Alejandro Alfonso Alma Andres Beatriz Camila Carmen Catalina Diego Dolores
+	Emilia Enrique Esteban Felipe Guadalupe Ignacio Ines Javier Joaquin Jorge
+	Jose Juan Lucia Luis Manuel Amelie Antoine Camille Celine Claude
+	Colette Delphine Didier Elodie Etienne Fabien Fleur Francois Gaston Genevieve
+	Giselle Henri Jacques Jean Juliette Laurent Lucie Anja Anneliese Bernd
+	Birgit Dieter Dietrich Elke Ernst Franz Frieda Greta Gunter Hans
+	Heidi Helmut Hilde Ingrid Jens Jorg Jurgen Karl Klaus Anouk
+	Bram Daan Eva Femke Gijs Hendrik Jeroen Joost Kees Klaas
+	Lotte Maarten Marieke Niels Pieter Sanne Sven Alessandra Alessandro Bianca
+	Carlo Chiara Davide Domenico Federica Filippo Francesca Gianni Giovanni Giulia
+	Giuseppe Leonardo Claudia Duarte Joana Joao Luisa Mariana Nuno Pedro
+	Astrid Bjorn Freja Gunnar Karin Lars Leif Liv Magnus Maja
+	Nils Tor Agnieszka Andrzej Bartosz Katarzyna Krzysztof Malgorzata Piotr Tomasz
+	Zofia Jakub Jiri Vaclav Gabor Istvan Laszlo Zsofia Eleni Giorgos
+	Kostas Nikos Stavros Yannis Aoife Ciaran Eoin Niamh Padraig Siobhan
 );
 
 sub agent_name_active_secs { return $ACTIVE_SECS; }
@@ -269,16 +293,47 @@ sub agent_name_for {
 	return (ref $rec eq 'HASH' && defined $rec->{'name'}) ? "$rec->{'name'}" : '';
 }
 
-# The 100-name pool plus the first name not held by an active agent (the
-# recommended one). When every pool name is active, a fresh numbered variant
-# is recommended. Both come from the live registry, so the recommendation is
-# always free to take.
+# Deterministic per-seed shuffle (xorshift32): different agent ids get
+# different recommendation orders so two new threads rarely chase one name;
+# the same seed always gives the same order for tests and repeat calls.
+sub _name_shuffle_seed {
+	my ($seed) = @_;
+	my $h = 2166136261;
+	for my $ch (split //, defined $seed ? "$seed" : '') {
+		$h ^= ord($ch);
+		$h = ($h * 16777619) & 0xFFFFFFFF;
+	}
+	return $h ? $h : 0x9E3779B9;
+}
+
+sub _name_shuffled {
+	my ($seed, $items) = @_;
+	my @a = @{ ref $items eq 'ARRAY' ? $items : [] };
+	my $state = _name_shuffle_seed($seed) & 0xFFFFFFFF;
+	$state = 0x9E3779B9 if !$state;
+	for (my $i = $#a; $i > 0; $i--) {
+		$state ^= ($state << 13) & 0xFFFFFFFF;
+		$state ^= ($state >> 17);
+		$state ^= ($state << 5) & 0xFFFFFFFF;
+		$state &= 0xFFFFFFFF;
+		my $j = $state % ($i + 1);
+		@a[$i, $j] = @a[$j, $i];
+	}
+	return \@a;
+}
+
+# The 300-name pool plus the first name not held by an active agent (the
+# recommended one), in a shuffle seeded by the caller's agent id when given.
+# When every pool name is active, a fresh numbered variant is recommended.
+# Both come from the live registry, so the recommendation is always free to
+# take.
 sub agent_name_suggestions {
 	my ($common, %o) = @_;
 	my $rows = agent_name_list($common, %o);
 	my %active = map { lc($_->{'name'}) => 1 }
 		grep { ref $_ eq 'HASH' && defined $_->{'name'} && length "$_->{'name'}" } @$rows;
-	my @names = @NAME_POOL;
+	my $seed = (defined $o{'seed'} && !ref $o{'seed'} && length "$o{'seed'}") ? "$o{'seed'}" : 'agent-names';
+	my @names = @{ _name_shuffled($seed, \@NAME_POOL) };
 	my $recommended = '';
 	for my $n (@names) {
 		next if $active{ lc $n };
@@ -411,7 +466,10 @@ sub agent_name_line {
 	}
 	else {
 		push @lines, "agent name: none yet - choose a unique human-readable name ($MIN_NAME_LEN-$MAX_NAME_LEN letters, digits, spaces, . _ ' -) not in the active names below";
-		my $sugg = agent_name_suggestions($common, %o);
+		my %so = %o;
+		$so{'seed'} = (defined $o{'seed'} && !ref $o{'seed'} && length "$o{'seed'}") ? "$o{'seed'}"
+			: ((defined $agent && !ref $agent && length "$agent") ? "$agent" : 'agent-names');
+		my $sugg = agent_name_suggestions($common, %so);
 		if (ref $sugg eq 'HASH' && defined $sugg->{'recommended'} && length $sugg->{'recommended'}) {
 			push @lines, "recommended name: $sugg->{'recommended'}";
 			my @ideas = @{ (ref $sugg->{'names'} eq 'ARRAY') ? $sugg->{'names'} : [] };

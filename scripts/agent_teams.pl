@@ -264,16 +264,19 @@ if ($cmd eq 'name') {
 		if ($err) {
 			my $rows = eval { subs::agent_name_list($common) } || [];
 			my $active = @$rows ? join(', ', map { "$_->{'name'} ($_->{'agent'})" } @$rows) : '(none)';
-			my $sugg = eval { subs::agent_name_suggestions($common) } || {};
+			my $sugg = eval { subs::agent_name_suggestions($common, seed => $who) } || {};
 			my $rec_name = defined $sugg->{'recommended'} && length $sugg->{'recommended'} ? "; recommended name: $sugg->{'recommended'}" : '';
 			fail(1, "$err; active names: $active$rec_name");
 		}
 		my $rows = eval { subs::agent_name_list($common) } || [];
+		my @rows_out = map { { name => $_->{'name'}, agent => $_->{'agent'}, active => $_->{'active'} } } @$rows;
+		my $rec_out = { name => $rec->{'name'}, agent => $rec->{'agent'} };
+		$rec_out->{'taken_from'} = $rec->{'taken_from'} if defined $rec->{'taken_from'};
 		my $active = @$rows ? join(', ', map { "$_->{'name'} ($_->{'agent'})" } @$rows) : '(none)';
-		my $sugg = eval { subs::agent_name_suggestions($common) } || {};
+		my $sugg = eval { subs::agent_name_suggestions($common, seed => $who) } || {};
 		my @ideas = @{ (ref $sugg->{'names'} eq 'ARRAY') ? $sugg->{'names'} : [] };
 		my $rec_name = defined $sugg->{'recommended'} ? $sugg->{'recommended'} : '';
-		emit({ agent => $who, name => $rec->{'name'}, record => $rec, names => $rows,
+		emit({ agent => $who, name => $rec->{'name'}, record => $rec_out, names => \@rows_out,
 			recommended_name => $rec_name, name_ideas => [@ideas] },
 			"agent $who name=$rec->{'name'}; active names: $active"
 			. (length $rec_name ? "; recommended name: $rec_name" : '')
@@ -283,11 +286,12 @@ if ($cmd eq 'name') {
 		my $rec = eval { subs::agent_name_record($common, $who) };
 		my $rows = eval { subs::agent_name_list($common) } || [];
 		my $mine = ref $rec eq 'HASH' ? ($rec->{'name'} // '') : '';
+		my @rows_out = map { { name => $_->{'name'}, agent => $_->{'agent'}, active => $_->{'active'} } } @$rows;
 		my $active = @$rows ? join(', ', map { "$_->{'name'} ($_->{'agent'})" } @$rows) : '(none)';
-		my $sugg = eval { subs::agent_name_suggestions($common) } || {};
+		my $sugg = eval { subs::agent_name_suggestions($common, seed => $who) } || {};
 		my @ideas = @{ (ref $sugg->{'names'} eq 'ARRAY') ? $sugg->{'names'} : [] };
 		my $rec_name = (ref $sugg eq 'HASH' && defined $sugg->{'recommended'}) ? $sugg->{'recommended'} : '';
-		emit({ agent => $who, name => $mine, (ref $rec eq 'HASH' ? (record => $rec) : ()), names => $rows,
+		emit({ agent => $who, name => $mine, (ref $rec eq 'HASH' ? (record => { name => $mine, agent => ($rec->{'agent'} // $who) }) : ()), names => \@rows_out,
 			recommended_name => $rec_name, name_ideas => [@ideas] },
 			"agent $who name=" . (length $mine ? $mine : '(none)') . "; active names: $active"
 			. (length $rec_name ? "; recommended name: $rec_name" : '')

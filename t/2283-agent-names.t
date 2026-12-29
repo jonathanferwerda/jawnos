@@ -108,29 +108,43 @@ my ($short, $short_err) = subs::agent_name_set($common, 'short/agent', 'Al');
 ok(!$short && $short_err && $short_err =~ /3-40/, 'the short-name refusal states the 3-40 rule') or diag($short_err // 'none');
 is(subs::agent_name_valid('x' x 41), 0, 'a name over 40 characters is refused');
 
-# ---- suggestions: 100-name pool and the recommended free name ---------------
+# ---- suggestions: 300-name pool and the recommended free name ---------------
 my $scommon = tempdir(CLEANUP => 1);
 make_path("$scommon/agent-claims");
 my $sugg0 = subs::agent_name_suggestions($scommon);
-is(scalar @{ $sugg0->{names} || [] }, 100, 'the pool offers 100 names');
-is(scalar(keys %{ { map { lc($_) => 1 } @{ $sugg0->{names} } } }), 100, 'the 100 names are unique');
+is(scalar @{ $sugg0->{names} || [] }, 300, 'the pool offers 300 names');
+is(scalar(keys %{ { map { lc($_) => 1 } @{ $sugg0->{names} } } }), 300, 'the 300 names are unique');
 my @invalid_ideas = grep { !subs::agent_name_valid($_) } @{ $sugg0->{names} };
 is_deeply(\@invalid_ideas, [], 'every name idea is a valid name');
-is($sugg0->{recommended}, 'Ada', 'the first free pool name is recommended');
-subs::agent_name_set($scommon, 'agent/a', 'Ada');
-is(subs::agent_name_suggestions($scommon)->{recommended}, 'Adair', 'the recommendation skips an active name');
+my %by_name = map { $_ => 1 } @{ $sugg0->{names} };
+ok($by_name{'Alejandro'} && $by_name{'Camille'} && $by_name{'Anja'} && $by_name{'Daan'},
+	'the pool carries Spanish, French, German and Dutch names');
+my $sugg_alpha = subs::agent_name_suggestions($scommon, seed => 'agent-alpha');
+my $sugg_beta = subs::agent_name_suggestions($scommon, seed => 'agent-beta');
+is($sugg_alpha->{recommended}, subs::agent_name_suggestions($scommon, seed => 'agent-alpha')->{recommended},
+	'the same seed recommends the same name');
+isnt(join(',', @{ $sugg_alpha->{names} }), join(',', @{ $sugg_beta->{names} }),
+	'different agents get a different shuffled order');
+is($sugg0->{recommended}, $sugg0->{names}[0], 'the recommendation is the first free name in the shuffled order');
+my $rec0 = $sugg0->{recommended};
+subs::agent_name_set($scommon, 'agent/a', $rec0);
+my $sugg1 = subs::agent_name_suggestions($scommon);
+isnt($sugg1->{recommended}, $rec0, 'the recommendation skips an active name');
+ok((grep { $_ eq $sugg1->{recommended} } @{ $sugg1->{names} }), 'the next recommendation is from the pool');
+my $rec_b = subs::agent_name_suggestions($scommon, seed => 'agent/b')->{recommended};
 my $sline = subs::agent_name_line($scommon, 'agent/b');
-like($sline, qr/recommended name: Adair/, 'the identity line names the recommended free name');
-like($sline, qr/name ideas: .*Ada/, 'the identity line when unnamed lists the name ideas');
-my ($set_rec, $set_err) = subs::agent_name_set($scommon, 'agent/c', subs::agent_name_suggestions($scommon)->{recommended});
-ok($set_rec && !$set_err && ($set_rec->{name} // '') eq 'Adair', 'the recommended name can be taken');
+like($sline, qr/recommended name: \Q$rec_b\E/, 'the identity line names the recommended free name');
+like($sline, qr/name ideas: /, 'the identity line when unnamed lists the name ideas');
+my ($set_rec, $set_err) = subs::agent_name_set($scommon, 'agent/c', $rec_b);
+ok($set_rec && !$set_err && ($set_rec->{name} // '') eq $rec_b, 'the recommended name can be taken');
+my %already = map { lc($_) => 1 } ($rec0, $rec_b);
 my $scount = 0;
 for my $nm (@{ $sugg0->{names} }) {
-	next if lc $nm eq 'ada' || lc $nm eq 'adair';
+	next if $already{ lc $nm }++;
 	subs::agent_name_set($scommon, 'pool/agent' . (++$scount), $nm);
 }
 my $allsugg = subs::agent_name_suggestions($scommon);
-like($allsugg->{recommended} // '', qr/^Ada-\d+$/, 'a numbered variant is recommended when all 100 names are active');
+like($allsugg->{recommended} // '', qr/^[A-Za-z]+-\d+$/, 'a numbered variant is recommended when all 300 names are active');
 ok(subs::agent_name_valid($allsugg->{recommended}), 'the numbered recommendation is still a valid name');
 
 my ($r1, $e1) = subs::agent_name_set($common, 'mcp:zed/aaaa', 'Ada');
@@ -234,8 +248,8 @@ ok((grep { ref $_ eq 'HASH' && ($_->{name} // '') eq 'Ember' } @{ $named->{names
 is($rc, 0, 'agent_teams.pl name show rc=0') or diag("stderr=$err out=$out");
 my $shown = eval { $JSON->decode($out) };
 is($shown->{name}, 'Ember', 'the CLI shows the agent current name');
-ok(ref $shown->{name_ideas} eq 'ARRAY' && scalar @{ $shown->{name_ideas} } == 100,
-	'the CLI name answer carries 100 name ideas');
+ok(ref $shown->{name_ideas} eq 'ARRAY' && scalar @{ $shown->{name_ideas} } == 300,
+	'the CLI name answer carries 300 name ideas');
 ok(defined $shown->{recommended_name} && length $shown->{recommended_name},
 	'the CLI name answer recommends a free name');
 
@@ -308,12 +322,12 @@ SKIP: {
 	like($unnamed, qr/"do":"name"/, 'the unnamed Coding line shows how to set the name');
 	like($unnamed, qr/Active names: /, 'the unnamed Coding line lists the active names');
 	like($unnamed, qr/Recommended name: "[^"]+"/, 'the unnamed Coding line recommends a free name');
-	like($unnamed, qr/100 name ideas/, 'the unnamed Coding line points at the 100-name idea list');
+	like($unnamed, qr/300 name ideas/, 'the unnamed Coding line points at the 300-name idea list');
 }
 
 # ---- MCP privacy scope names flow -------------------------------------------
 SKIP: {
-	skip 'git is required for the MCP fixture', 24 unless length $git;
+	skip 'git is required for the MCP fixture', 27 unless length $git;
 	my $tmp = tempdir(CLEANUP => 1);
 	my $repo = "$tmp/jawnos";
 	make_path("$repo/scripts", "$repo/lib/JawnOS/Domain");
@@ -410,8 +424,12 @@ SKIP: {
 	like($t1, qr/privacy scope: scopeflow01/, 'the scope is returned');
 	like($t1, qr/agent name: none yet/, 'an unnamed thread is told it has no name yet');
 	like($t1, qr/active names:/, 'the privacy scope answer lists the active names');
-	like($t1, qr/recommended name: Ada/, 'the privacy scope answer recommends a free name');
-	like($t1, qr/name ideas: .*Ada/, 'the privacy scope answer lists 100 name ideas');
+	like($t1, qr/recommended name: [A-Za-z][A-Za-z-]*/, 'the privacy scope answer recommends a free name');
+	my ($t1_rec) = $t1 =~ /recommended name: (\S+)/;
+	my ($t1_ideas) = $t1 =~ /name ideas: ([^\n]+)/;
+	my @t1_list = defined $t1_ideas ? split /, /, $t1_ideas : ();
+	is(scalar @t1_list, 300, 'the privacy scope answer lists 300 name ideas');
+	ok(defined $t1_rec && (grep { $_ eq $t1_rec } @t1_list), 'the recommended name is in the ideas list');
 
 	my $t2 = $msgs[2]{result}{content}[0]{text} // '';
 	is($msgs[2]{result}{isError}, 0, 'setting the name succeeds') or diag($t2);
@@ -420,13 +438,15 @@ SKIP: {
 	my $t3 = $msgs[3]{result}{content}[0]{text} // '';
 	is($msgs[3]{result}{isError}, 0, 'a second thread gets its scope');
 	like($t3, qr/Ada \(.+scopeflow01\)/, 'the active names include the first thread name and id');
-	like($t3, qr/recommended name: Adair/, 'the recommendation skips the active name');
+	my ($t3_rec) = $t3 =~ /recommended name: (\S+)/;
+	ok(defined $t3_rec && length $t3_rec && lc($t3_rec) ne 'ada', 'the recommendation skips the active name');
 
 	my $t4 = $msgs[4]{result}{content}[0]{text} // '';
 	is($msgs[4]{result}{isError}, 1, 'a duplicate active name is refused with an error result');
 	like($t4, qr/already used/, 'the duplicate refusal says the name is used');
 	like($t4, qr/active names:.*Ada/, 'the duplicate refusal lists the active names');
-	like($t4, qr/recommended name: Adair/, 'the duplicate refusal recommends a free name');
+	my ($t4_rec) = $t4 =~ /recommended name: (\S+)/;
+	ok(defined $t4_rec && length $t4_rec && lc($t4_rec) ne 'ada', 'the duplicate refusal recommends a free name');
 
 	my $t5 = $msgs[5]{result}{content}[0]{text} // '';
 	is($msgs[5]{result}{isError}, 0, 'a fresh name succeeds after the refusal') or diag($t5);
@@ -436,7 +456,11 @@ SKIP: {
 	is($msgs[6]{result}{isError}, 0, 'jawnos_team name sets a name through MCP') or diag($t6);
 	like($t6, qr/"name":"Cedar"/, 'the team name action returns the stored name');
 	like($t6, qr/Cedar/, 'the team name action text names the agent');
-	like($t6, qr/"name_ideas":\[/, 'the team name answer carries the 100 name ideas');
+	like($t6, qr/"name_ideas":\[/, 'the team name answer carries the name ideas');
+	my ($json6) = split /\n/, $t6, 2;
+	my $j6 = eval { JSON::PP->new->utf8->decode($json6) };
+	is(scalar @{ (ref $j6 eq 'HASH' ? ($j6->{name_ideas} || []) : []) }, 300,
+		'the team name answer carries 300 name ideas');
 }
 
 done_testing();
