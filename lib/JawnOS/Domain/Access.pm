@@ -54,6 +54,7 @@ our %ACCESS_APP = (
 	notes        => [qw(notes note_delete notes_delete note_header note_retriever note_save note_to_appt notes_categories tasks)],
 	clock        => [qw(clock time_jump time_preview)],
 	intelligence => [qw(intelligence)],
+	reading      => [qw(reading)],
 );
 
 # Shared rails and the desktop shell: reachable by any resident who passes the
