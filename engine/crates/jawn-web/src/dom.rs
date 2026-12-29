@@ -1455,6 +1455,15 @@ impl Dom {
         if node >= self.nodes.len() {
             return Err(DomError::new("unknown node"));
         }
+        // A `<style>` element's text IS the stylesheet and a `<textarea>`'s
+        // text is its baked value: rewriting either (even non-empty to
+        // non-empty) changes selector results, so the text-only fast path
+        // below must not skip the style invalidation hosts use to re-parse.
+        let style_sensitive = matches!(self.tag(node), Some("style" | "textarea"))
+            || self.nodes[node]
+                .parent
+                .and_then(|parent| self.tag(parent))
+                .map_or(false, |tag| tag == "style" || tag == "textarea");
         let old_text = match &mut self.nodes[node].kind {
             NodeKind::Text(existing) => {
                 let old = existing.clone();
@@ -1466,7 +1475,7 @@ impl Dom {
         if let Some(old_value) = old_text {
             // Non-empty to non-empty keeps every selector result (`:empty`
             // included) the same; only layout/paint need to run.
-            let style_changed = old_value.is_empty() != text.is_empty();
+            let style_changed = style_sensitive || old_value.is_empty() != text.is_empty();
             self.record(MutationRecord {
                 kind: MutationKind::CharacterData,
                 target: node,
@@ -1506,7 +1515,7 @@ impl Dom {
             attribute_name: None,
             old_value: None,
         });
-        if old_single_text {
+        if old_single_text && !style_sensitive {
             self.invalidate_layout();
         } else {
             self.invalidate_all();
@@ -2158,6 +2167,36 @@ mod tests {
         assert!(dom.style_revision() > style_rev);
         dom.remove_attribute(x, "class").unwrap();
         assert_eq!(dom.attr(x, "class"), None);
+    }
+
+    #[test]
+    fn style_and_textarea_text_and_form_state_bump_style_revision() {
+        // `<style>` text is the stylesheet and `<textarea>` text is its
+        // baked value: non-empty to non-empty rewrites still change
+        // selector results, so they must not take the text-only fast path.
+        // Form state (value/checked) is likewise baked into the snapshot
+        // selectors match on (`:valid`, `:checked`, `[value=...]`).
+        let mut dom = Dom::parse(
+            "<style>p { color: red }</style><textarea id=\"t\">abc</textarea>\
+             <input id=\"i\" required value=\"ok\"><input id=\"c\" type=\"checkbox\" checked>",
+        );
+        let style_el = dom.elements_by_tag_name("style")[0];
+        let rev = dom.style_revision();
+        dom.set_text_content(style_el, "p { color: blue }").unwrap();
+        assert!(dom.style_revision() > rev, "style text rewrite");
+        assert!(dom.take_invalidation().style);
+        let textarea = dom.get_element_by_id("t").unwrap();
+        let rev = dom.style_revision();
+        dom.set_text_content(textarea, "a").unwrap();
+        assert!(dom.style_revision() > rev, "textarea text rewrite");
+        let input = dom.get_element_by_id("i").unwrap();
+        let rev = dom.style_revision();
+        assert!(dom.set_value(input, ""));
+        assert!(dom.style_revision() > rev, "value change");
+        let checkbox = dom.get_element_by_id("c").unwrap();
+        let rev = dom.style_revision();
+        assert!(dom.set_checked(checkbox, false));
+        assert!(dom.style_revision() > rev, "checked change");
     }
 
     #[test]

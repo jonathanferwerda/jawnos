@@ -592,7 +592,10 @@ impl Dom {
         }
         state.dirty = false;
         if changed {
-            self.invalidate_layout();
+            // Selected-option state is baked into the snapshot selectors
+            // match on (`:checked`, `[value="..."]`), so a layout-only
+            // invalidation would leave cached styles stale.
+            self.invalidate_all();
         }
         changed
     }
@@ -623,7 +626,7 @@ impl Dom {
             state.dirty = false;
         }
         if changed {
-            self.invalidate_layout();
+            self.invalidate_all();
             let detail = self.files(node).join(", ");
             self.dispatch_value_event(node, "input", &detail);
             self.dispatch_value_event(node, "change", &detail);
@@ -710,7 +713,7 @@ impl Dom {
             state.values = None;
             state.dirty = false;
             if changed {
-                self.invalidate_layout();
+                self.invalidate_all();
             }
             return changed;
         }
@@ -719,7 +722,10 @@ impl Dom {
         state.value = Some(value);
         state.dirty = false;
         if changed {
-            self.invalidate_layout();
+            // The live value is baked into snapshot attributes that
+            // `:valid`/`:placeholder-shown`/`[value=...]` match on; cached
+            // computed styles must be dropped, not just layout.
+            self.invalidate_all();
         }
         changed
     }
@@ -1346,11 +1352,13 @@ impl Dom {
             return false;
         }
         let before = self.checked(node);
+        let mut peers_cleared = false;
         if kind == "radio" && checked {
             let group = self.radio_group(node);
             for other in group {
                 if other != node && self.checked(other) {
                     self.form_state.entry(other).or_default().checked = Some(false);
+                    peers_cleared = true;
                 }
             }
         }
@@ -1358,8 +1366,10 @@ impl Dom {
         if let Some(state) = self.form_state.get_mut(&node) {
             state.dirty = false;
         }
-        if before != checked {
-            self.invalidate_layout();
+        if before != checked || peers_cleared {
+            // `:checked` and group peers are baked into the snapshot the
+            // style cache is keyed on; invalidate styles as well as layout.
+            self.invalidate_all();
         }
         before != checked
     }
@@ -1644,7 +1654,7 @@ impl Dom {
         let changed = state.custom_validity != wanted;
         state.custom_validity = wanted;
         if changed {
-            self.invalidate_layout();
+            self.invalidate_all();
         }
         changed
     }
@@ -1899,7 +1909,7 @@ impl Dom {
             }
         }
         if changed {
-            self.invalidate_layout();
+            self.invalidate_all();
         }
         true
     }
@@ -2172,6 +2182,17 @@ impl Dom {
         let Some(previous) = self.active_element.take() else {
             return false;
         };
+        // End any live IME composition before blur: commit the preedit text
+        // (as browsers do on focus loss) so the control does not stay in
+        // composing state forever, suppressing later keys and eating text
+        // typed after refocus through the composition-commit path.
+        if let Some(preedit) = self.composition_text(previous) {
+            let committed =
+                !preedit.is_empty() && self.composition_commit(previous, &preedit.clone());
+            if !committed {
+                self.composition_cancel(previous);
+            }
+        }
         self.commit_value(previous);
         let mut blur = Event::new("blur")
             .with_bubbles(false)
@@ -2402,6 +2423,9 @@ impl Dom {
                 true
             }
             InputEvent::PointerAxis { x, y, dx, dy, .. } => {
+                if *dx == 0 && *dy == 0 {
+                    return false;
+                }
                 // The Wayland host decodes wl_pointer axis into PointerAxis;
                 // dispatch a bubbling wheel so page scroll/timeline/taskbar
                 // handlers fire. This previously fell through to `_ => false`.
@@ -3374,6 +3398,19 @@ mod tests {
         );
         assert!(!dom.composition_commit(area, "x"));
         assert!(!dom.composition_start(readonly));
+    }
+
+    #[test]
+    fn blur_commits_and_ends_live_composition() {
+        let mut dom = Dom::parse("<input id=\"a\" value=\"ab\"><input id=\"b\">");
+        let a = dom.get_element_by_id("a").unwrap();
+        let b = dom.get_element_by_id("b").unwrap();
+        assert!(dom.focus(a));
+        assert!(dom.composition_start(a));
+        assert!(dom.composition_update(a, "かな"));
+        assert!(dom.focus(b), "moving focus blurs a");
+        assert_eq!(dom.composition_text(a), None, "composition ended on blur");
+        assert_eq!(dom.value(a), Some("abかな".to_string()), "preedit committed");
     }
 
     #[test]

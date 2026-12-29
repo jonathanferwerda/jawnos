@@ -23,7 +23,7 @@ my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 
 # calc() border-radius and nested custom properties
 like($style, qr/fn resolve_custom_properties_depth\(/, 'custom properties resolve transitively');
-like($style, qr/Some\(value\) => resolve_custom_properties_depth\(value, custom, depth \+ 1\)/,
+like($style, qr/Some\(value\) => resolve_custom_properties_depth\(value, custom, depth \+ 1, budget\)/,
 	'a custom property that is itself a var() is expanded');
 like($style, qr/match parse_length_unit\(token\)\?/, 'a radius token accepts calc() lengths');
 like($style, qr/split_css_top_level\(value, &\[\x27 \x27, \x27\\t\x27, \x27\\n\x27, \x27\\r\x27\]\)/,

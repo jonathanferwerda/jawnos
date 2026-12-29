@@ -651,10 +651,15 @@ impl ContentString {
     };
 
     pub fn set(&mut self, text: &str) {
-        if text.len() <= MAX_CONTENT {
-            self.bytes[..text.len()].copy_from_slice(text.as_bytes());
-            self.len = text.len() as u8;
+        // `len` is a u8 over a 256-byte buffer: storing 256 wrapped to 0
+        // (empty) and >256 silently kept the previous value. Always
+        // overwrite, truncating to 255 bytes at a char boundary.
+        let mut take = text.len().min(MAX_CONTENT - 1);
+        while take > 0 && !text.is_char_boundary(take) {
+            take -= 1;
         }
+        self.bytes[..take].copy_from_slice(&text.as_bytes()[..take]);
+        self.len = take as u8;
     }
 
     pub fn as_str(&self) -> &str {
@@ -766,17 +771,42 @@ fn resolve_env_functions(input: &str) -> String {
         let inner = &after[..end];
         let parts = split_css_top_level(inner, &[',']);
         let name = parts.first().map(|part| part.trim()).unwrap_or("");
-        let fallback = parts
-            .get(1)
-            .map(|part| part.trim())
-            .filter(|part| !part.is_empty());
-        let known_length = name.starts_with("safe-area-inset-")
-            || name.starts_with("titlebar-area-")
-            || name.starts_with("keyboard-inset-");
-        if let Some(fallback) = fallback {
-            out.push_str(fallback);
-        } else if known_length {
+        // The fallback is everything after the first top-level comma and
+        // may itself contain commas and nested env() calls.
+        let fallback = if parts.len() > 1 {
+            let joined = parts[1..]
+                .iter()
+                .map(|part| part.trim())
+                .collect::<Vec<_>>()
+                .join(",");
+            if joined.is_empty() {
+                None
+            } else {
+                Some(joined)
+            }
+        } else {
+            None
+        };
+        // Only the exact environment variables this engine defines (as
+        // 0px) may ignore a fallback; a prefix match would swallow e.g.
+        // env(safe-area-inset-foo, 20px).
+        let known_length = matches!(
+            name,
+            "safe-area-inset-top"
+                | "safe-area-inset-right"
+                | "safe-area-inset-bottom"
+                | "safe-area-inset-left"
+                | "titlebar-area-x"
+                | "titlebar-area-y"
+                | "titlebar-area-width"
+                | "titlebar-area-height"
+                | "keyboard-inset-width"
+                | "keyboard-inset-height"
+        );
+        if known_length {
             out.push_str("0px");
+        } else if let Some(fallback) = fallback {
+            out.push_str(&resolve_env_functions(&fallback));
         } else {
             out.push_str("env(");
             out.push_str(inner);
@@ -789,13 +819,21 @@ fn resolve_env_functions(input: &str) -> String {
 }
 
 pub(crate) fn resolve_custom_properties(value: &str, custom: &CustomProperties) -> String {
-    resolve_custom_properties_depth(value, custom, 0)
+    // Shared expansion budget: the depth cap alone does not bound a
+    // branching value such as `--a: var(--b) var(--b) ...` (96-byte custom
+    // values can hold ~9 refs), whose substitution tree grows as
+    // refs^depth. Page CSS must not be able to hang/OOM the host by
+    // fan-out, so total var() substitutions per resolution are capped;
+    // legitimate themes need a handful.
+    let mut budget: usize = 1024;
+    resolve_custom_properties_depth(value, custom, 0, &mut budget)
 }
 
 fn resolve_custom_properties_depth(
     value: &str,
     custom: &CustomProperties,
     depth: usize,
+    budget: &mut usize,
 ) -> String {
     let value = resolve_env_functions(value);
     if !value.contains("var(") || depth >= 16 {
@@ -811,6 +849,11 @@ fn resolve_custom_properties_depth(
             return out;
         };
         let inner = &after[..end];
+        if *budget == 0 {
+            out.push_str(&rest[start..]);
+            return out;
+        }
+        *budget -= 1;
         let (name, fallback) = match inner.split_once(',') {
             Some((name, fallback)) => (name.trim(), Some(fallback.trim())),
             None => (inner.trim(), None),
@@ -819,9 +862,9 @@ fn resolve_custom_properties_depth(
             // A custom property may itself name another var() (the house theme
             // sets --jawnos-corner: var(--corner_radius, 12px)), so resolve the
             // substituted value too, as Qt WebEngine and WebKit do.
-            Some(value) => resolve_custom_properties_depth(value, custom, depth + 1),
+            Some(value) => resolve_custom_properties_depth(value, custom, depth + 1, budget),
             None => fallback
-                .map(|fallback| resolve_custom_properties_depth(fallback, custom, depth + 1))
+                .map(|fallback| resolve_custom_properties_depth(fallback, custom, depth + 1, budget))
                 .unwrap_or_default(),
         };
         out.push_str(&resolved);
@@ -1975,7 +2018,14 @@ fn parse_inset_shorthand(value: &str) -> Option<[Option<Length>; 4]> {
         }
     }
 
-    let tokens: Vec<&str> = value.split_whitespace().collect();
+    // Split at top level so `calc(100% - 10px)` stays one token instead of
+    // being shredded by split_whitespace into unparseable fragments.
+    let owned: Vec<String> = split_css_top_level(value, &[' ', '\t', '\n', '\r'])
+        .into_iter()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect();
+    let tokens: Vec<&str> = owned.iter().map(String::as_str).collect();
     Some(match tokens.len() {
         1 => {
             let side = parse_side(tokens[0])?;
@@ -2952,23 +3002,27 @@ fn apply_property(style: &mut ComputedStyle, property: &str, value: &str, parent
             }
         }
         "border-top-left-radius" => {
-            if let Some(px) = parse_length(value) {
-                style.border_radius[0] = px.max(0);
+            if let Some((px, pct)) = parse_radius_token(value) {
+                style.border_radius[0] = px;
+                style.border_radius_pct[0] = pct;
             }
         }
         "border-top-right-radius" => {
-            if let Some(px) = parse_length(value) {
-                style.border_radius[1] = px.max(0);
+            if let Some((px, pct)) = parse_radius_token(value) {
+                style.border_radius[1] = px;
+                style.border_radius_pct[1] = pct;
             }
         }
         "border-bottom-right-radius" => {
-            if let Some(px) = parse_length(value) {
-                style.border_radius[2] = px.max(0);
+            if let Some((px, pct)) = parse_radius_token(value) {
+                style.border_radius[2] = px;
+                style.border_radius_pct[2] = pct;
             }
         }
         "border-bottom-left-radius" => {
-            if let Some(px) = parse_length(value) {
-                style.border_radius[3] = px.max(0);
+            if let Some((px, pct)) = parse_radius_token(value) {
+                style.border_radius[3] = px;
+                style.border_radius_pct[3] = pct;
             }
         }
         "outline" => {
@@ -4124,11 +4178,13 @@ fn parse_color_mix(value: &str) -> Option<Color> {
     }
     let inner = &value["color-mix(".len()..value.len() - 1];
     let parts = split_css_top_level(inner, &[',']);
-    if parts.len() < 3 {
+    if parts.len() < 3 || parts.len() > 3 {
+        // Only the two-colour form is implemented; silently dropping
+        // further stops would paint a colour the author never asked for.
         return None;
     }
     let color_space = parts[0].trim().to_ascii_lowercase();
-    if !color_space.starts_with("in ") || !color_space.contains("srgb") {
+    if color_space != "in srgb" {
         return None;
     }
 
@@ -4140,9 +4196,20 @@ fn parse_color_mix(value: &str) -> Option<Color> {
         let mut percentage = None;
         let mut color_text = part;
         if let Some(last_space) = part.rfind(char::is_whitespace) {
-            let last = &part[last_space + 1..];
+            // Slice on the whitespace char's own byte length: `+ 1` splits
+            // (and panics inside) multi-byte whitespace such as U+00A0.
+            let ws_len = part[last_space..]
+                .chars()
+                .next()
+                .map_or(1, |ch| ch.len_utf8());
+            let last = &part[last_space + ws_len..];
             if last.ends_with('%') {
                 if let Ok(parsed) = last[..last.len() - 1].parse::<f64>() {
+                    // Out-of-range or non-finite percentages (NaN% parses
+                    // as f64) must not become extrapolation weights.
+                    if !parsed.is_finite() || !(0.0..=100.0).contains(&parsed) {
+                        return None;
+                    }
                     percentage = Some(parsed);
                     color_text = part[..last_space].trim();
                 }
@@ -4153,11 +4220,17 @@ fn parse_color_mix(value: &str) -> Option<Color> {
 
     let (first, first_pct) = color_stop(&parts[1])?;
     let (second, second_pct) = color_stop(&parts[2])?;
-    let (w1, w2) = match (first_pct, second_pct) {
-        (Some(a), Some(b)) if a + b > 0.0 => (a / (a + b), b / (a + b)),
-        (Some(a), None) => (a / 100.0, (100.0 - a) / 100.0),
-        (None, Some(b)) => ((100.0 - b) / 100.0, b / 100.0),
-        _ => (0.5, 0.5),
+    // Per spec, when both percentages are present their weights normalise
+    // to sum 1 and the result alpha is scaled by min(sum, 100)/100 (two
+    // 25% stops mix at half opacity, not fully opaque). A single or absent
+    // percentage already sums to 100, so its multiplier is 1.
+    let (w1, w2, alpha_multiplier) = match (first_pct, second_pct) {
+        (Some(a), Some(b)) if a + b > 0.0 => {
+            (a / (a + b), b / (a + b), ((a + b) / 100.0).min(1.0))
+        }
+        (Some(a), None) => (a / 100.0, (100.0 - a) / 100.0, 1.0),
+        (None, Some(b)) => ((100.0 - b) / 100.0, b / 100.0, 1.0),
+        _ => (0.5, 0.5, 1.0),
     };
 
     let a1 = first.a as f64 / 255.0;
@@ -4179,7 +4252,7 @@ fn parse_color_mix(value: &str) -> Option<Color> {
         r: mix_channel(mix_premul(first.r, second.r, w1, w2)),
         g: mix_channel(mix_premul(first.g, second.g, w1, w2)),
         b: mix_channel(mix_premul(first.b, second.b, w1, w2)),
-        a: (mix_alpha * 255.0).round().clamp(0.0, 255.0) as u8,
+        a: (mix_alpha * alpha_multiplier * 255.0).round().clamp(0.0, 255.0) as u8,
     })
 }
 
@@ -5006,6 +5079,7 @@ impl CalcValue {
 struct CalcParser<'a> {
     bytes: &'a [u8],
     pos: usize,
+    depth: usize,
 }
 
 impl<'a> CalcParser<'a> {
@@ -5069,8 +5143,16 @@ impl<'a> CalcParser<'a> {
     fn factor(&mut self) -> Option<CalcValue> {
         match self.peek()? {
             b'(' => {
+                // Page CSS must not overflow the host stack with deeply
+                // nested parentheses; legitimate calc() nests a few levels.
+                if self.depth >= 64 {
+                    return None;
+                }
+                self.depth += 1;
                 self.pos += 1;
-                let value = self.expression()?;
+                let value = self.expression();
+                self.depth -= 1;
+                let value = value?;
                 if self.peek()? != b')' {
                     return None;
                 }
@@ -5161,6 +5243,7 @@ fn eval_calc_expression(text: &str) -> Option<CalcValue> {
     let mut parser = CalcParser {
         bytes: text.as_bytes(),
         pos: 0,
+        depth: 0,
     };
     let result = parser.expression()?;
     parser.skip_ws();
@@ -6564,6 +6647,62 @@ mod tests {
             (transparent.r, transparent.g, transparent.b, transparent.a),
             (79, 140, 255, 26)
         );
+    }
+
+    #[test]
+    fn audit_20261228_style_hardening() {
+        let initial = ComputedStyle::initial();
+        // inset shorthand keeps calc() together as one side.
+        let sheet = StyleSheet::parse(".a { inset: calc(100% - 10px) 0; }");
+        let a = compute_style(&el("div", &[("class", "a")]), &[], &initial, &sheet);
+        assert_eq!(a.top, Some(Length::Calc { px: -10, percent: 100 }));
+        assert_eq!(a.right, Some(Length::Px(0)));
+        // env(): a defined name ignores its fallback, an unknown name uses
+        // it (recursively, commas included), and a merely-prefixed name is
+        // not defined.
+        let env = |value: &str| resolve_custom_properties(value, &initial.custom);
+        assert_eq!(env("env(safe-area-inset-bottom, 20px)"), "0px");
+        assert_eq!(env("env(safe-area-inset-foo, 20px)"), "20px");
+        assert_eq!(env("env(--nope, env(safe-area-inset-top, 3px))"), "0px");
+        assert_eq!(env("env(--nope, 1px, 2px)"), "1px,2px");
+        // color-mix: both-percent alpha multiplier, multi-byte whitespace
+        // (U+00A0) must not panic, NaN% is rejected.
+        let halved = parse_color("color-mix(in srgb, red 25%, blue 25%)").expect("half mix");
+        assert_eq!((halved.r, halved.b, halved.a), (128, 128, 128));
+        let nbsp = parse_color("color-mix(in srgb, red\u{a0}20%, blue)").expect("nbsp mix");
+        assert_eq!(nbsp.a, 255);
+        assert_eq!(parse_color("color-mix(in srgb, red NaN%, blue)"), None);
+        assert_eq!(parse_color("color-mix(in srgb, red 150%, blue)"), None);
+        // Border-radius longhands update the percent side too, in cascade.
+        let sheet = StyleSheet::parse(
+            ".a { border-radius: 50%; border-top-left-radius: 5px; } \
+             .b { border-top-left-radius: 20%; }",
+        );
+        let a = compute_style(&el("div", &[("class", "a")]), &[], &initial, &sheet);
+        assert_eq!((a.border_radius[0], a.border_radius_pct[0]), (5, -1));
+        assert_eq!(a.border_radius_pct[1], 50);
+        let b = compute_style(&el("div", &[("class", "b")]), &[], &initial, &sheet);
+        assert_eq!((b.border_radius[0], b.border_radius_pct[0]), (0, 20));
+        // calc() nesting is depth-capped instead of overflowing the stack.
+        let deep = format!("calc({}1px{})", "(".repeat(200), ")".repeat(200));
+        assert_eq!(parse_length_unit(&deep), None);
+        assert!(parse_length_unit("calc(((1px + 2px)))").is_some());
+        // Branching var() fan-out is budget-capped (6 refs x 5 deep would
+        // otherwise expand to thousands of leaves per substitution node).
+        let mut custom = CustomProperties::new();
+        custom.set("--v0", "x");
+        for i in 1..6 {
+            let value = format!("var(--v{}) ", i - 1).repeat(6);
+            custom.set(&format!("--v{i}"), value.trim());
+        }
+        let resolved = resolve_custom_properties("var(--v5)", &custom);
+        assert!(resolved.len() < 100_000, "bounded expansion, got {}", resolved.len());
+        // ContentString always overwrites and truncates at 255 bytes.
+        let mut content = ContentString::default();
+        content.set(&"a".repeat(300));
+        assert_eq!(content.as_str().len(), 255);
+        content.set("x");
+        assert_eq!(content.as_str(), "x");
     }
 
     #[test]

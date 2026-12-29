@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7716 - jawn-web audit fixes: style-cache invalidation, CSS expansion bounds, XIM decode, tunnel allowlist
 - v0.1.7714 - Travel: Guide looks, usual paths and one-time spots modes
 - v0.1.7713 - Travel: usual paths and one-time spots from recorded fixes
 - v0.1.7712 - upload: risk review dialog for risky uploads (Delete or Save)

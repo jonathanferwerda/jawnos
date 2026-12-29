@@ -442,6 +442,12 @@ pub fn stack_for_family(css: &str) -> Option<Arc<FontStack>> {
     }
     let loaded = FontStack::for_family_list(css).map(Arc::new);
     if let Ok(mut guard) = family_stack_cell().write() {
+        // The key is page-controlled CSS: bound the cache so a page
+        // minting distinct font-family strings cannot grow it without
+        // limit (each miss also loads/parses font files).
+        if guard.len() >= 32 && !guard.contains_key(&key) {
+            guard.clear();
+        }
         guard.insert(key, loaded.clone());
     }
     loaded

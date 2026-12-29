@@ -690,7 +690,11 @@ impl X11Window {
 
     fn dispatch_pending(&mut self) -> Result<usize, String> {
         let mut count = 0usize;
-        while unsafe { XPending(self.display) } > 0 {
+        // Cap one drain: a peer flooding events must not starve poll()
+        // forever. poll() calls dispatch_pending first, so any remainder
+        // is picked up immediately on the next call.
+        const MAX_EVENTS_PER_DRAIN: usize = 256;
+        while count < MAX_EVENTS_PER_DRAIN && unsafe { XPending(self.display) } > 0 {
             let mut event: XEvent = unsafe { std::mem::zeroed() };
             unsafe { XNextEvent(self.display, &mut event) };
             count += 1;
@@ -889,6 +893,9 @@ impl X11Window {
                         self.input_events.push(InputEvent::Text { text });
                         return;
                     }
+                    if !text.is_empty() {
+                        self.clear_ime_composition();
+                    }
                     let chars: Vec<c_char> = bytes.iter().map(|byte| *byte as c_char).collect();
                     let key = key_from_keysym(keysym, &chars);
                     self.input_events.push(InputEvent::Key {
@@ -955,6 +962,11 @@ impl X11Window {
         if let Some(ime) = self.ime.as_mut() {
             ime.preedit.clear();
             ime.pending_clear = false;
+            // Queued preedit updates from the draw callback that ran for
+            // this same keypress must not be delivered after the committed
+            // text: they would reopen a ghost composition in the control.
+            ime.pending
+                .retain(|event| !matches!(event, InputEvent::Preedit { .. }));
         }
     }
 
@@ -1137,6 +1149,7 @@ unsafe fn xim_text_to_string(text: &XIMText) -> String {
         let units = slice::from_raw_parts(ptr, text.length as usize);
         units
             .iter()
+            .take_while(|unit| **unit != 0)
             .filter_map(|unit| char::from_u32(*unit as u32))
             .collect()
     } else {
@@ -1148,17 +1161,43 @@ unsafe fn xim_text_to_string(text: &XIMText) -> String {
         // XIM servers differ on whether XIMText.length counts bytes or
         // characters (IBus counts UTF-8 characters but the buffer is still
         // NUL-terminated). Prefer the explicit bytes when they are valid UTF-8
-        // and fall back to the NUL-terminated string otherwise.
-        let terminated = CStr::from_ptr(ptr).to_bytes();
+        // and fall back to the NUL-terminated string otherwise. The
+        // terminated scan is bounded: a character count can hide at most
+        // four UTF-8 bytes per character, so never scan an unbounded CStr
+        // on IM-supplied length alone.
+        let scan_limit = (text.length as usize).saturating_mul(4).max(explicit.len());
+        let mut terminated_len = None;
+        for offset in 0..scan_limit {
+            if unsafe { *ptr.add(offset) } == 0 {
+                terminated_len = Some(offset);
+                break;
+            }
+        }
+        let terminated = match terminated_len {
+            Some(len) => unsafe { slice::from_raw_parts(ptr as *const u8, len) },
+            None => explicit,
+        };
         decode_xim_multi_byte(explicit, terminated)
     }
 }
 
 fn decode_xim_multi_byte(explicit: &[u8], terminated: &[u8]) -> String {
-    let bytes = if !explicit.is_empty() && std::str::from_utf8(explicit).is_ok() {
-        explicit
-    } else {
-        terminated
+    // When length counts characters, `explicit` is a valid-UTF-8 prefix of
+    // the real text ('éé' with length 2 gives one whole é): preferring it
+    // silently drops the rest. When both candidates are valid UTF-8 the
+    // longer one is the full buffer; otherwise take the valid one.
+    let explicit_ok = !explicit.is_empty() && std::str::from_utf8(explicit).is_ok();
+    let terminated_ok = std::str::from_utf8(terminated).is_ok();
+    let bytes = match (explicit_ok, terminated_ok) {
+        (true, true) => {
+            if terminated.len() > explicit.len() {
+                terminated
+            } else {
+                explicit
+            }
+        }
+        (true, false) => explicit,
+        _ => terminated,
     };
     String::from_utf8_lossy(bytes).into_owned()
 }
@@ -1307,6 +1346,17 @@ fn key_from_keysym(keysym: c_ulong, text: &[c_char]) -> Key {
         0xff55 => Key::PageUp,
         0xff56 => Key::PageDown,
         _ => {
+            // The fallback text arrives as raw bytes: decode UTF-8 first so
+            // a multi-byte character (e.g. 'é' from XLOOKUP_BOTH) maps to
+            // Key::Character instead of mangling to Latin-1/Unknown.
+            let bytes: Vec<u8> = text.iter().map(|byte| *byte as u8).collect();
+            if let Ok(decoded) = std::str::from_utf8(&bytes) {
+                let mut chars = decoded.chars();
+                match (chars.next(), chars.next()) {
+                    (Some(ch), None) if !ch.is_control() => return Key::Character(ch),
+                    _ => return Key::Unknown(keysym as u32),
+                }
+            }
             let mut chars = text.iter().map(|byte| *byte as u8 as char);
             match (chars.next(), chars.next()) {
                 (Some(ch), None) if !ch.is_control() => Key::Character(ch),
@@ -1334,6 +1384,10 @@ mod tests {
         assert_eq!(key_from_keysym(0x0020, &[]), Key::Space);
         let chars = [b'a' as c_char];
         assert_eq!(key_from_keysym(0x0061, &chars), Key::Character('a'));
+        // A multi-byte UTF-8 fallback is one character, not two Latin-1
+        // bytes (XLOOKUP_BOTH for a single accented character).
+        let e_acute: [c_char; 2] = [0xc3_u8 as i8, 0xa9_u8 as i8];
+        assert_eq!(key_from_keysym(0x00e9, &e_acute), Key::Character('é'));
         assert_eq!(key_from_keysym(0x1234, &[]), Key::Unknown(0x1234));
     }
 
@@ -1343,6 +1397,12 @@ mod tests {
         assert_eq!(
             decode_xim_multi_byte(&[0xe5], "年".as_bytes()),
             "年"
+        );
+        // Character-count length: the explicit slice is a whole-char
+        // prefix of the real text and must not win over the full buffer.
+        assert_eq!(
+            decode_xim_multi_byte(&[0xc3, 0xa9], "éé".as_bytes()),
+            "éé"
         );
     }
 

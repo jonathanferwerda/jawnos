@@ -125,6 +125,43 @@ class ShellAdapterTests(unittest.TestCase):
         plain = "<script>var ad_url = 'https://host:45545/a';</script>"
         self.assertEqual(shell.rewrite_ws_url(plain, "http://127.0.0.1:9999"), plain)
 
+    def test_ws_tunnel_target_must_be_rewritten_and_same_host(self):
+        # The tunnel token is unsigned base64: a crafted token must not be
+        # able to point the proxy at an arbitrary host/port (SSRF) or smuggle
+        # controls into the forwarded request. Manager sockets share the
+        # upstream hostname but run on their own ws port, so the port differs.
+        upstream = "https://host:3000"
+        self.assertTrue(shell._ws_tunnel_target_ok(
+            "wss://host:45545/manager/ws?x=1", upstream))
+        self.assertTrue(shell._ws_tunnel_target_ok(
+            "ws://host:45545/mail/ws", upstream))
+        self.assertFalse(shell._ws_tunnel_target_ok(
+            "wss://attacker.example:443/manager/ws", upstream))
+        self.assertFalse(shell._ws_tunnel_target_ok(
+            "https://host:3000/manager/ws", upstream))
+        self.assertFalse(shell._ws_tunnel_target_ok(
+            "wss://user@host:45545/manager/ws", upstream))
+        self.assertFalse(shell._ws_tunnel_target_ok(
+            "wss://host:45545/manager/ws\r\nInjected: 1", upstream))
+        self.assertFalse(shell._ws_tunnel_target_ok(
+            "wss://host:99999/manager/ws", upstream))
+        # Only URLs actually rewritten into a served page are tunnelled.
+        targets = set()
+        shell.rewrite_ws_url(
+            "<script>var ws_url = 'wss://host:45545/manager/ws';</script>",
+            "http://127.0.0.1:9999", targets)
+        self.assertEqual(targets, {"wss://host:45545/manager/ws"})
+        view = shell.Shell("/bin/true", "jawnjs", upstream + "/manager")
+        self.assertEqual(view._ws_tunnel_targets, set())
+        view.start_proxy()
+        try:
+            view.injected_page(
+                "<html><head></head><body><script>var ws_url = "
+                "'wss://host:45545/manager/ws';</script></body></html>")
+        finally:
+            view.stop_proxy()
+        self.assertIn("wss://host:45545/manager/ws", view._ws_tunnel_targets)
+
     def test_injected_page_rewrites_the_ws_socket(self):
         view = shell.Shell("/bin/true", "jawnjs", "https://host:3000/manager")
         view.local_origin = "http://127.0.0.1:1234"

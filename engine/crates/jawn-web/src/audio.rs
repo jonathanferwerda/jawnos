@@ -2990,8 +2990,13 @@ pub const JAWNOS_WEB_AUDIO_SHIM_JS: &str = r#"
     var current = Number(initial);
     var param = {
       setValueAtTime: function (value, time) {
-        current = Number(value);
-        __jawn_audio_set_value_at_time(nodeId, current, Number(time) || 0);
+        var next = Number(value);
+        // Mirror the value setter: only track `current` when the host
+        // accepts the value (it rejects non-finite input), otherwise
+        // param.value would diverge from the audible graph.
+        if (__jawn_audio_set_value_at_time(nodeId, next, Number(time) || 0) !== false) {
+          current = next;
+        }
       },
       linearRampToValueAtTime: function (value, time) {
         __jawn_audio_linear_ramp(nodeId, Number(value), Number(time) || 0);

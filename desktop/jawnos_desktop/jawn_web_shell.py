@@ -284,14 +284,52 @@ def proxy_ws_url(local_origin, absolute_url):
     return ws_origin + WS_TUNNEL_PREFIX + token
 
 
+def _ws_tunnel_target_ok(target, upstream):
+    """A decoded tunnel token may only name the upstream origin.
+
+    The token is unsigned base64 of an absolute URL, and this proxy is
+    reachable by any local process, so without this check a crafted
+    token turns the proxy into an unauthenticated SSRF/connect-and-
+    splice oracle (and the Manager cookie computed for the target
+    would ride along). Legitimate tokens are the page's own absolute
+    Manager socket URLs, which are same-origin with the upstream.
+    Control/space characters are refused so the target cannot inject
+    into the forwarded request line or headers. The port is not compared:
+    Manager sockets run on their own ws port (PORT_MSG), distinct from
+    the http upstream port. Exact-target allowlisting happens in the
+    caller against the URLs this shell actually rewrote into the page.
+    """
+    try:
+        tparts = urllib.parse.urlsplit(target)
+        uparts = urllib.parse.urlsplit(upstream)
+        tparts.port
+    except ValueError:
+        return False
+    if tparts.scheme not in ("ws", "wss"):
+        return False
+    if tparts.username or tparts.password:
+        return False
+    if (tparts.hostname or "").lower() != (uparts.hostname or "").lower():
+        return False
+    for field in (tparts.path, tparts.query, tparts.netloc):
+        if any(ord(char) <= 0x20 or ord(char) == 0x7F for char in field):
+            return False
+    return True
+
+
 # Every page websocket URL variable: ws_url (the Manager socket), mail_ws_url
 # (/mail/ws) and paperboy_url (/observer/ws). The swap still only rewrites a
 # ws:// or wss:// value, so any other *_url global is left alone.
 _WS_URL_RE = re.compile(r"(var\s+[A-Za-z_$][\w$]*_url\s*=\s*')([^']*)(')")
 
 
-def rewrite_ws_url(html, local_origin):
-    """Point the page's absolute Manager WebSocket at the local proxy."""
+def rewrite_ws_url(html, local_origin, targets=None):
+    """Point the page's absolute Manager WebSocket at the local proxy.
+
+    When `targets` (a set) is given, every absolute URL rewritten into
+    the page is recorded in it; the proxy later only tunnels targets in
+    that set, so a crafted token cannot name an arbitrary socket.
+    """
     if not local_origin:
         return html or ""
     local_netloc = urllib.parse.urlsplit(local_origin).netloc
@@ -301,6 +339,8 @@ def rewrite_ws_url(html, local_origin):
         if value.startswith(("ws://", "wss://")):
             netloc = urllib.parse.urlsplit(value).netloc
             if netloc and netloc != local_netloc:
+                if targets is not None:
+                    targets.add(value)
                 return (match.group(1)
                         + proxy_ws_url(local_origin, value)
                         + match.group(3))
@@ -785,6 +825,11 @@ class _ProxyHandler(http.server.BaseHTTPRequestHandler):
                     padded.encode("ascii")).decode("utf-8")
             except Exception:
                 target = ""
+        if parsed.path.startswith(WS_TUNNEL_PREFIX) and (
+                target not in getattr(shell, "_ws_tunnel_targets", ())
+                or not _ws_tunnel_target_ok(target, shell.upstream)):
+            self._fail(400, b"jawn-web proxy websocket: bad tunnel target\n")
+            return
         if target:
             tparts = urllib.parse.urlsplit(target)
             secure = tparts.scheme == "wss"
@@ -805,6 +850,10 @@ class _ProxyHandler(http.server.BaseHTTPRequestHandler):
             netloc = parts.netloc
             origin = shell.upstream
             cookie = shell.cookie_header(shell.upstream)
+        if any(ord(char) <= 0x20 or ord(char) == 0x7F
+               for char in (path + "?" + query + netloc)):
+            self._fail(400, b"jawn-web proxy websocket: bad request target\n")
+            return
         lines = [
             "GET %s%s HTTP/1.1" % (path, ("?" + query) if query else ""),
             "Host: %s" % netloc,
@@ -814,7 +863,7 @@ class _ProxyHandler(http.server.BaseHTTPRequestHandler):
         for key in ("Sec-WebSocket-Key", "Sec-WebSocket-Version",
                     "Sec-WebSocket-Protocol", "Sec-WebSocket-Extensions"):
             value = self.headers.get(key)
-            if value:
+            if value and "\r" not in value and "\n" not in value:
                 lines.append("%s: %s" % (key, value))
         if cookie:
             lines.append("Cookie: %s" % cookie)
@@ -1028,6 +1077,7 @@ class Shell:
             pass
         self.settings = None
         self.place_window = True
+        self._ws_tunnel_targets = set()
         self.local_origin = ""
         self._server = None
         self._thread = None
@@ -1108,7 +1158,8 @@ class Shell:
         if html is None:
             html = self.fetch_page()
         if self.local_origin:
-            html = rewrite_ws_url(html, self.local_origin)
+            html = rewrite_ws_url(html, self.local_origin,
+                                  self._ws_tunnel_targets)
         script = capability_js() + "\n" + bridge_shim_js(self.token)
         return inject_head(html, script)
 
