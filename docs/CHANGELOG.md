@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7871 - jawnql slice 8 (part 1, job 708): jawnql-chunk content-defined chunking, dedupe store via codec threshold, envelope wraps and bounded placement cache
 - v0.1.7870 - Fix phone profiles skipping brightness while adaptive is On phone_profile_apply no longer sends the fixed manual brightness percentage when the resolved adaptive-brightness choice is yes; Android owns the screen level in auto mode. Adaptive Off still writes the profile brightness and manual mode. Update phone profile/power apply tests, Power help, and the power-log bridge doc. Jawn-Job: 00000769
 - v0.1.7869 - jawnql CLI: --version prints the stamped BUILD_VERSION (job 772)
 - v0.1.7868 - jawnql slice 1 close-out: scorecard row 1 and storage-core completion note

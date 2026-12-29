@@ -1615,6 +1615,7 @@ dependencies = [
 name = "jawnql-chunk"
 version = "0.1.0"
 dependencies = [
+ "jawnql-codec",
  "jawnql-types",
 ]
 

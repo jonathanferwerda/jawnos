@@ -17,3 +17,4 @@ chunk = []
 
 [dependencies]
 jawnql-types = { path = "../jawnql-types" }
+jawnql-codec = { path = "../jawnql-codec" }
