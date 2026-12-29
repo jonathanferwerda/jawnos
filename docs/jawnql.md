@@ -477,8 +477,15 @@ with no gate regression; the cutover gate compares the live house snapshot befor
   1 when slot 0's boot envelope is torn (18 crate tests).
 - The usable page payload is `page_size - 44` bytes when stored raw
   (`max_payload_size`): 16-byte frame header + 12-byte codec frame header +
-  16-byte AEAD tag. FFI/CLI wrappers are job 750 (Jens half); the `jawnqld`
-  service and concurrent writer sequencer are slice 6/2 on top of this API.
+  16-byte AEAD tag. FFI/CLI wrappers landed with job 750 (v0.1.7863: C ABI
+  store handle exports and `jawnql store check|compact|backup|restore|rekey`).
+- **Slice 1 closed:** children 748 (page/wal/storage), 749 (crypto/codec), 750
+  (ffi/cli), 761 (crash-injection harness) and 762 (compact dual-slot fix)
+  landed; the repeated `cargo test -p jawnql-types..-p jawnql-cli` stack and
+  `t/jawnql-storage-*.t` are green, and scorecard row 1 is recorded in
+  `docs/jawnql-scorecard.md` (SQLite baseline; jawnql bench pending until the
+  query engine in slice 3). The `jawnqld` service, concurrent writer sequencer
+  and SQL/query layer remain slices 6, 2 and 3 on top of this API.
 
 ### Guide and voice retrieval
 

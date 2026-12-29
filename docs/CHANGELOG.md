@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7868 - jawnql slice 1 close-out: scorecard row 1 and storage-core completion note
 - v0.1.7867 - CLI scripts batch 4: UTF-8 output layers for app/media scripts
 - v0.1.7866 - coding chat header title: show the thread agent's shortened name then the thread title coding_agent_title (Domain/Coding.pm, Loader) prefixes a coding thread's title with subs::shorthand_name($name, 7) . ': ' when its agent (coding-agent/<scope>) has a name in the names registry; /manager/agents/list and /manager/agents/thread return it, so chat header, rail and Agents list agree. Docs, help topic and t/2283 cover it. Jawn-Job: 00000766
 - v0.1.7865 - jawnql slice 6 part 1 (job 768): jawnql-service protocol framing, session auth and status metrics core

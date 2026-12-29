@@ -273,11 +273,20 @@ same slice label). The slice 0 row is the SQLite baseline with the jawnql side p
 (engine starts in slice 1). Slices 1–10 and 0d/6b/8b/11–13 record the same columns from
 the same fixtures on copies of the same databases.
 
+The slice 1 row records the SQLite baseline on the same copies: the jawnql
+benchmark side needs the `jawnql bench` subcommand, which lands with the query
+engine (slice 3; the slice-1 CLI exposes only `store check|compact|backup|
+restore|rekey`), so its jawnql cell stays pending until then. Slice-1 storage
+core measurements (>= 12.5% codec threshold, zero-plaintext, crash/tamper/page
+swap recovery, repair/rekey, compact/backup/restore) are pinned by the crate
+tests and `t/jawnql-storage-core.t`.
+
 <!-- jawnql-scorecard:auto:start -->
 
 | Slice | Date | Engine | Correctness | Speed | Writes | Storage | Power | Memory | Gate |
 |---|---|---|---|---|---|---|---|---|---|
 | 0 | 2026-12-29T20:43:29Z | sqlite baseline (jawnql pending) | 21/21 query hashes, errors 0, corpus available (6530 statements, 24 unsupported assigned); differential golden (46 dialect cases, 12 probes) | p50<=4.842 ms, p95<=6.236 ms | insert 613561 ops/s | code_index 246.4 MB, house 346.2 MB, memory_index 2.1 MB, compression 27/27 >=12.5% | cpu 230 ms, ctx 0, disk 0.0 MB | peak RSS 38.0 MB | pending |
+| 1 | 2026-12-29T22:30:44Z | sqlite baseline (jawnql pending) | 21/21 query hashes, errors 0, corpus available (6530 statements, 24 unsupported assigned); differential golden (46 dialect cases, 12 probes) | p50<=6.596 ms, p95<=10.057 ms | insert 568951 ops/s | code_index 246.4 MB, house 348.3 MB, memory_index 2.1 MB | cpu 310 ms, ctx 0, disk 0.0 MB | peak RSS 20.7 MB | baseline |
 <!-- jawnql-scorecard:auto:end -->
 
 ## Gate policy and maintenance
