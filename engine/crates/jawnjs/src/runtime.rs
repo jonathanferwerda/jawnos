@@ -4757,9 +4757,13 @@ impl Runtime {
         let f = match extracted {
             Some(f) => f,
             None => {
+                // Name the callee's kind so pump errors say what was
+                // actually called (job 00000420: a bare "value is not a
+                // function" hid an XHR completion slot holding an object).
+                let tag = self.kind_tag(id);
                 return Err(Signal::Throw(
-                    self.error_value("TypeError", "value is not a function"),
-                ))
+                    self.error_value("TypeError", &format!("value is not a function ({tag})"))
+                ));
             }
         };
 

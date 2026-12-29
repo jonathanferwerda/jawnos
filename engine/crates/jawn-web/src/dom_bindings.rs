@@ -41,6 +41,11 @@ pub const DOM_SHIM_JS: &str = r#"
   function kindOf(id) { return String(__jawn_dom_kind(id)); }
 
   function wrap(id) {
+    // A null/undefined host result (querySelector miss, no form owner, no
+    // active element, ...) must stay null: Number(null) is 0, which would
+    // otherwise manufacture the DOCUMENT wrapper and poison collections
+    // built from the result (job 00000420).
+    if (id === null || id === undefined || id === '' || id === false) return null;
     var n = Number(id);
     if (!isFinite(n) || n < 0) return null;
     id = Math.floor(n);

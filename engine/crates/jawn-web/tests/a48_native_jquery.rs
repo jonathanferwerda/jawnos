@@ -179,6 +179,77 @@ mod jawnjs_core {
     }
 
     #[test]
+    fn jawnjs_vendored_jquery_prepend_and_append_sequences() {
+        // (job 00000420) The exact Manager pump-error shapes:
+        // jawnosShellHandleEnsure prepends a handle into a bar element it
+        // just appended, and jawnosWorkspaceWidgetSync appends a glyph dot
+        // into an emptied find() result. Real jQuery 3.6.1 domManip takes
+        // the document from the target's ownerDocument and calls
+        // createDocumentFragment on it.
+        let source = include_str!("../../../../public/js/jquery.js");
+        let safe = source.replace("</script", "<\\/script");
+        let html = [
+            r#"<html><body><div id="taskbar_workspaces"><span class="taskbar_workspaces_glyph"></span></div><div class="jawnos_bar" id="bar1"><span class="slot"></span></div><script>"#,
+            &safe,
+            r#"</script><script>
+  var el = $('<div class="jawnos_bar jawnos_taskbar" data-bar-kind="taskbar"></div>');
+  el.append('<span class="taskbar_windows"></span>');
+  el.append('<span class="taskbar_widgets"></span>');
+  el.append('<span class="taskbar_pins"></span>');
+  el.append('<span class="taskbar_icons"></span>');
+  el.append('<span class="taskbar_clock"></span>');
+  el.attr('data-bar-id', 'bar1').addClass('jawnos_workspace_off');
+  $('body').append(el);
+  globalThis.__bar_node_type = el[0] && el[0].nodeType;
+  globalThis.__bar_doc_type = el[0] && el[0].ownerDocument && el[0].ownerDocument.nodeType;
+  if (!el.children('.jawnos_bar_handle').length) {
+    var handle = $('<span class="jawnos_bar_handle" role="button" tabindex="0"></span>')
+      .attr('hint', 'hint').attr('aria-label', 'hint').text('x');
+    el.prepend(handle);
+  }
+  globalThis.__handle_count = el.find('.jawnos_bar_handle').length;
+  globalThis.__bar_first_tag = el.children()[0] && el.children()[0].tagName;
+  var glyph = $('#taskbar_workspaces').find('.taskbar_workspaces_glyph').empty();
+  glyph.append($('<i></i>'));
+  globalThis.__glyph_items = glyph.find('i').length;
+  $('.jawnos_bar').each(function () {
+    var el = $(this);
+    globalThis.__each_this_type = this && this.nodeType;
+    globalThis.__each_el_first_type = el[0] && el[0].nodeType;
+    if (!el.children('.jawnos_bar_handle').length) {
+      el.prepend($('<span class="jawnos_bar_handle"></span>'));
+    }
+  });
+  globalThis.__server_handle_count = $('#bar1').children('.jawnos_bar_handle').length;
+  globalThis.__qs_miss_is_null = document.querySelector('.nope-nope') === null;
+  globalThis.__gid_miss_is_null = document.getElementById('nope-nope') === null;
+</script></body></html>"#,
+        ]
+        .concat();
+        let mut page = Page::parse(&html);
+        let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+        let mut policy = PagePolicy::first_party();
+        policy.jquery = JQueryPolicy::disabled();
+        let report = page
+            .run_page("https://jawnos.test/manager", &mut *runtime, &policy, 100_000)
+            .expect("page runs");
+        assert!(report.ok(), "script failures: {:?}", report.failures);
+        assert_eq!(runtime.eval("globalThis.__bar_node_type").unwrap(), JsValue::Number(1.0));
+        assert_eq!(runtime.eval("globalThis.__bar_doc_type").unwrap(), JsValue::Number(9.0));
+        assert_eq!(runtime.eval("globalThis.__handle_count").unwrap(), JsValue::Number(1.0));
+        assert_eq!(
+            runtime.eval("globalThis.__bar_first_tag").unwrap(),
+            JsValue::String("SPAN".to_string())
+        );
+        assert_eq!(runtime.eval("globalThis.__glyph_items").unwrap(), JsValue::Number(1.0));
+        assert_eq!(runtime.eval("globalThis.__each_this_type").unwrap(), JsValue::Number(1.0));
+        assert_eq!(runtime.eval("globalThis.__each_el_first_type").unwrap(), JsValue::Number(1.0));
+        assert_eq!(runtime.eval("globalThis.__server_handle_count").unwrap(), JsValue::Number(1.0));
+        assert_eq!(runtime.eval("globalThis.__qs_miss_is_null").unwrap(), JsValue::Bool(true));
+        assert_eq!(runtime.eval("globalThis.__gid_miss_is_null").unwrap(), JsValue::Bool(true));
+    }
+
+    #[test]
     fn jawnjs_runs_native_jquery_plugin_hooks_and_support() {
         let html = r#"<html><body><div id="box" style="height: 20px"></div>
 <script>
