@@ -1,0 +1,17 @@
+[package]
+name = "jawn-web-shims"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "The page shim leaves of the jawn-web engine: the timers/animation-frame queue and house clock, and the WebGL core shim over the canvas layer."
+publish = false
+
+[lib]
+name = "jawn_web_shims"
+path = "src/lib.rs"
+
+[dependencies]
+jawn-web-core = { path = "../jawn-web-core" }
+jawn-web-dom = { path = "../jawn-web-dom" }
+# The WebGL shim paints through the jawn-ui scene directly.
+jawn-ui = { path = "../jawn-ui" }

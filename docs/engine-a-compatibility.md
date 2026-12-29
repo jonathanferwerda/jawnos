@@ -1048,7 +1048,10 @@ bindings/policy slices:
   integration test names are listed in `docs/compositor-backed-engine.md` §8.
   The independent browser-feature leaves (WebAudio, media, WebRTC, clipboard,
   IndexedDB) live in `engine/crates/jawn-web-leaf`, re-exported at the
-  `jawn-web` crate root after the crate split.
+  `jawn-web` crate root after the crate split. The timer/animation-frame queue
+  and the WebGL core shim live in `engine/crates/jawn-web-shims`, and the
+  accessibility tree and AT-SPI bridge in `engine/crates/jawn-web-a11y`,
+  likewise re-exported at the `jawn-web` crate root.
 - **A4.6 `jawnjs`:** new dependency-free `engine/crates/jawnjs` crate with the
   lexer/AST/parser/interpreter, host ABI, Promise microtasks, instruction
   budgets and the shared conformance corpus (`cargo test -p jawnjs`, 7 tests).

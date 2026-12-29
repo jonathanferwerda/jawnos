@@ -27,6 +27,8 @@ jawn-web-leaf = { path = "../jawn-web-leaf" }
 jawn-web-dom = { path = "../jawn-web-dom" }
 # The accessibility tree and AT-SPI bridge are their own crate too.
 jawn-web-a11y = { path = "../jawn-web-a11y" }
+# The timer/frame queue and the WebGL shim are their own leaf crate too.
+jawn-web-shims = { path = "../jawn-web-shims" }
 jawnjs = { path = "../jawnjs", optional = true }
 native-tls = { version = "0.2", optional = true }
 

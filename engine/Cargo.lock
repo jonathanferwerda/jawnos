@@ -1394,6 +1394,7 @@ dependencies = [
  "jawn-web-dom",
  "jawn-web-leaf",
  "jawn-web-net",
+ "jawn-web-shims",
  "jawn-web-text",
  "jawnjs",
  "libc",
@@ -1451,6 +1452,15 @@ dependencies = [
  "jawn-web-core",
  "jawn-web-text",
  "native-tls",
+]
+
+[[package]]
+name = "jawn-web-shims"
+version = "0.1.0"
+dependencies = [
+ "jawn-ui",
+ "jawn-web-core",
+ "jawn-web-dom",
 ]
 
 [[package]]

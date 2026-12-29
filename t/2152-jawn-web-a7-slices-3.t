@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/webgl.rs engine/crates/jawn-web-leaf/src/audio.rs engine/crates/jawn-web-dom/src/image_decode.rs engine/crates/jawn-web-leaf/src/media.rs engine/crates/jawn-web-leaf/src/rtc.rs engine/crates/jawn-web/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-shims/src/webgl.rs engine/crates/jawn-web-leaf/src/audio.rs engine/crates/jawn-web-dom/src/image_decode.rs engine/crates/jawn-web-leaf/src/media.rs engine/crates/jawn-web-leaf/src/rtc.rs engine/crates/jawn-web/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A7 jawn-web slices: WebGL depth/blend/cull state, WebAudio
 #            analyser and wave shaper, baseline JPEG decode, the
 #            MediaSource/SourceBuffer shim, and RTC binary data channels.
@@ -17,12 +17,13 @@ my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
 my $domdir = "$root/engine/crates/jawn-web-dom";
 my $leaf = "$root/engine/crates/jawn-web-leaf";
+my $shims = "$root/engine/crates/jawn-web-shims";
 my $lib = read_file("$crate/src/lib.rs");
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 
 # Slice 1: A7 WebGL depth, blend and cull state.
-my $webgl = read_file("$crate/src/webgl.rs");
+my $webgl = read_file("$shims/src/webgl.rs");
 like($webgl, qr/pub fn set_depth_function\b/, 'depth comparison is settable');
 like($webgl, qr/pub fn set_depth_mask\b/, 'depth writes are maskable');
 like($webgl, qr/pub fn set_clear_depth\b/, 'clear depth is settable');

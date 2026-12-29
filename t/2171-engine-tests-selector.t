@@ -112,16 +112,16 @@ subtest 'a manifest change still runs the dependent whole' => sub {
 subtest 'six or more units in one crate collapse into one whole-crate run' => sub {
 	my ($code, $out) = run_script(
 		'--files',
-		'engine/crates/jawn-web/src/webgl.rs',
+		'engine/crates/jawn-web/src/dom_bindings.rs',
 		'engine/crates/jawn-web/src/ipc.rs',
 		'engine/crates/jawn-web/src/modules.rs',
 		'engine/crates/jawn-web/src/permissions.rs',
-		'engine/crates/jawn-web/src/timers.rs',
+		'engine/crates/jawn-web/src/process.rs',
 		'engine/crates/jawn-web/src/scripts.rs',
 	);
 	is($code, 0, 'exits 0');
 	like($out, qr/jawn-web\s+whole crate/, 'collapses to the crate');
-	unlike($out, qr/--lib webgl/, 'no per-module filters remain');
+	unlike($out, qr/--lib dom_bindings/, 'no per-module filters remain');
 };
 
 subtest '--dry-run prints the cargo command; --json is machine-readable' => sub {

@@ -36,8 +36,7 @@ mod backend;
 mod jawnjs_backend;
 mod sandbox;
 mod scripts;
-mod timers;
-mod webgl;
+mod page_timers;
 #[cfg(test)]
 mod page_wiring_tests;
 #[cfg(test)]
@@ -70,6 +69,10 @@ pub use jawn_web_dom::{anim, canvas, css, dom, events, forms, image_decode, layo
 // re-export them at the crate root so every `crate::accessibility` and
 // `crate::atspi_bridge` path is unchanged.
 pub use jawn_web_a11y::{accessibility, atspi_bridge};
+// The timer/animation-frame queue and the WebGL core shim live in
+// `jawn-web-shims`; re-export them at the crate root so every `crate::timers`
+// and `crate::webgl` path is unchanged.
+pub use jawn_web_shims::{timers, webgl};
 
 pub use bidi::{paragraph_direction, visual_runs, Direction, VisualRun};
 pub use cache::{CacheLookup, HttpCache};

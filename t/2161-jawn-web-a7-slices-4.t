@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web-dom/src/canvas.rs engine/crates/jawn-web-leaf/src/audio.rs engine/crates/jawn-web-leaf/src/media.rs engine/crates/jawn-web-leaf/src/rtc.rs engine/crates/jawn-web/src/webgl.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-dom/src/canvas.rs engine/crates/jawn-web-leaf/src/audio.rs engine/crates/jawn-web-leaf/src/media.rs engine/crates/jawn-web-leaf/src/rtc.rs engine/crates/jawn-web-shims/src/webgl.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A7 jawn-web slices (fourth dedicated batch): Canvas2D line
 #            dash/offset state, WebAudio StereoPannerNode, media loop + default
 #            playback rate, RTCDataChannel reliability configuration, and
@@ -18,6 +18,7 @@ my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
 my $domdir = "$root/engine/crates/jawn-web-dom";
 my $leaf = "$root/engine/crates/jawn-web-leaf";
+my $shims = "$root/engine/crates/jawn-web-shims";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 
@@ -71,7 +72,7 @@ like($design, qr/A7 RTC data channel reliability configuration landed 2026-12-24
 like($acceptance, qr/A7 RTC data channel reliability configuration landed 2026-12-24/, 'and the acceptance plan records it');
 
 # Slice 5: A7 WebGL scissor box and color write mask state.
-my $webgl = read_file("$crate/src/webgl.rs");
+my $webgl = read_file("$shims/src/webgl.rs");
 like($webgl, qr/pub fn set_scissor/, 'the scissor box is settable');
 like($webgl, qr/pub fn set_scissor_test/, 'the scissor test toggle is settable');
 like($webgl, qr/pub fn set_color_mask/, 'the color write mask is settable');

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7793 - engine: jawn-web crate split slice 5 — jawn-web-shims (timers, webgl)
 - v0.1.7792 - agent names: recommend a female/male pair; auto-park a named unteamed agent in the peasantry
 - v0.1.7791 - engine: jawn-web crate split slice 5 — jawn-web-a11y (accessibility, atspi_bridge)
 - v0.1.7790 - chirp: listener backs off on a dead recorder instead of spinning at 100% CPU

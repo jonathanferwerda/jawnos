@@ -1,4 +1,4 @@
-# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-web/ engine/crates/jawn-web-a11y/ engine/crates/jawn-web-leaf/ engine/crates/jawn-web-text/src/font.rs engine/crates/jawn-web/tests/a3_font_stack.rs engine/crates/jawn-web-core/src/runtime.rs engine/crates/jawn-web-net/src/policy.rs engine/crates/jawn-web-core/src/rejections.rs engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web/src/modules.rs engine/crates/jawn-web/src/timers.rs engine/crates/jawn-web/src/process.rs engine/crates/jawn-web/src/permissions.rs engine/crates/jawn-web-net/src/storage.rs engine/crates/jawn-web-net/src/net.rs engine/crates/jawn-web-net/src/websocket.rs engine/crates/jawn-web-net/src/xhr.rs engine/crates/jawn-web-net/src/cache.rs docs/compositor-backed-engine.md docs/webengine-interface.md docs/engine-a-compatibility.md engine/crates/jawn-web-text/src/lib.rs engine/crates/jawn-web-text/src/html.rs engine/crates/jawn-web-text/src/bidi.rs engine/crates/jawn-web-text/src/text.rs engine/crates/jawn-web-text/src/encoding.rs engine/crates/jawn-web-text/
+# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-web/ engine/crates/jawn-web-a11y/ engine/crates/jawn-web-shims/ engine/crates/jawn-web-leaf/ engine/crates/jawn-web-text/src/font.rs engine/crates/jawn-web/tests/a3_font_stack.rs engine/crates/jawn-web-core/src/runtime.rs engine/crates/jawn-web-net/src/policy.rs engine/crates/jawn-web-core/src/rejections.rs engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web/src/modules.rs engine/crates/jawn-web-shims/src/timers.rs engine/crates/jawn-web/src/process.rs engine/crates/jawn-web/src/permissions.rs engine/crates/jawn-web-net/src/storage.rs engine/crates/jawn-web-net/src/net.rs engine/crates/jawn-web-net/src/websocket.rs engine/crates/jawn-web-net/src/xhr.rs engine/crates/jawn-web-net/src/cache.rs docs/compositor-backed-engine.md docs/webengine-interface.md docs/engine-a-compatibility.md engine/crates/jawn-web-text/src/lib.rs engine/crates/jawn-web-text/src/html.rs engine/crates/jawn-web-text/src/bidi.rs engine/crates/jawn-web-text/src/text.rs engine/crates/jawn-web-text/src/encoding.rs engine/crates/jawn-web-text/
 # covers:    A is JawnOS's own jawn-web engine: the first slice parses HTML and
 #            CSS, resolves a small cascade, lays out blocks and inline text and
 #            paints through the jawn-ui scene; the docs no longer reject building
@@ -18,6 +18,7 @@ my $manifest = "$root/engine/Cargo.toml";
 my $crate = "$root/engine/crates/jawn-web";
 my $domdir = "$root/engine/crates/jawn-web-dom";
 my $a11ydir = "$root/engine/crates/jawn-web-a11y";
+my $shims = "$root/engine/crates/jawn-web-shims";
 my $netdir = "$root/engine/crates/jawn-web-net";
 my $jtext = "$root/engine/crates/jawn-web-text";
 my $core = "$root/engine/crates/jawn-web-core";
@@ -308,7 +309,7 @@ like(read_file("$crate/src/scripts.rs"), qr/pub fn collect_script_specs/,
 	'the script lifecycle module collects specs');
 like(read_file("$crate/src/scripts.rs"), qr/pub struct ScriptReport/,
 	'and returns a per-script report');
-like(read_file("$crate/src/timers.rs"), qr/pub struct TimerQueue/,
+like(read_file("$shims/src/timers.rs"), qr/pub struct TimerQueue/,
 	'the timer and idle queue is present');
 like(read_file("$crate/src/dom_bindings.rs"), qr/__jawn_dom_dispatch_native/,
 	'DOM bindings expose the event bridge');
@@ -782,8 +783,8 @@ SKIP: {
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
-	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawn-web -p jawn-web-core -p jawn-web-text -p jawn-web-net -p jawn-web-leaf -p jawn-web-dom -p jawn-web-a11y 2>&1`;
-	is($? >> 8, 0, 'cargo test -p jawn-web -p jawn-web-core -p jawn-web-text -p jawn-web-net -p jawn-web-leaf -p jawn-web-dom -p jawn-web-a11y passes') or diag($out);
+	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawn-web -p jawn-web-core -p jawn-web-text -p jawn-web-net -p jawn-web-leaf -p jawn-web-dom -p jawn-web-a11y -p jawn-web-shims 2>&1`;
+	is($? >> 8, 0, 'cargo test -p jawn-web -p jawn-web-core -p jawn-web-text -p jawn-web-net -p jawn-web-leaf -p jawn-web-dom -p jawn-web-a11y -p jawn-web-shims passes') or diag($out);
 	like($out, qr/test result: ok\./, 'the jawn-web, jawn-web-core, jawn-web-text, jawn-web-net and jawn-web-leaf unit tests ran');
 	like($out, qr/inline_text_wraps_within_the_block_width/,
 		'the layout wrapping test ran');

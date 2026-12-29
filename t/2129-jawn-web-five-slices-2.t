@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web-core/src/lib.rs engine/crates/jawn-web-dom/src/events.rs engine/crates/jawn-web-net/src/csp.rs engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web/src/ipc.rs engine/crates/jawn-web/src/permissions.rs engine/crates/jawn-web/src/timers.rs engine/crates/jawn-web-core/src/pins.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web-core/src/lib.rs engine/crates/jawn-web-dom/src/events.rs engine/crates/jawn-web-net/src/csp.rs engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web/src/ipc.rs engine/crates/jawn-web/src/permissions.rs engine/crates/jawn-web-shims/src/timers.rs engine/crates/jawn-web-core/src/pins.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five more jawn-web slices: the Rust<->JS event field bridge,
 #            CSP script nonces and SHA-256 hashes, content-process IPC line
 #            framing, the permission prompt queue and the house clock/Date
@@ -16,6 +16,7 @@ use File::Slurp qw(read_file);
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
 my $netdir = "$root/engine/crates/jawn-web-net";
+my $shims = "$root/engine/crates/jawn-web-shims";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 
@@ -80,11 +81,11 @@ like($acceptance, qr/permission prompt queue landed 2026-12-24/,
 	'and the acceptance plan records it');
 
 # Slice 5: house clock and Date shim.
-like(read_file("$crate/src/timers.rs"), qr/pub struct HouseClock\b/,
+like(read_file("$shims/src/timers.rs"), qr/pub struct HouseClock\b/,
 	'the house clock is present');
-like(read_file("$crate/src/timers.rs"), qr/globalThis\.Date = HouseDate/,
+like(read_file("$shims/src/timers.rs"), qr/globalThis\.Date = HouseDate/,
 	'and the Date shim installs the house clock');
-like(read_file("$crate/src/timers.rs"), qr/__jawn_clock_now/,
+like(read_file("$shims/src/timers.rs"), qr/__jawn_clock_now/,
 	'over the clock host function');
 like(read_file("$crate/src/lib.rs"), qr/pub fn set_clock_fixed_ms\b/,
 	'Page offers host-controlled clock fixes');

@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web-leaf/src/audio.rs engine/crates/jawn-web-leaf/src/media.rs engine/crates/jawn-web-leaf/src/rtc.rs engine/crates/jawn-web/src/webgl.rs engine/crates/jawn-web/tests/a7_compat_harness.rs scripts/jawn_web_harness.pl docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-leaf/src/audio.rs engine/crates/jawn-web-leaf/src/media.rs engine/crates/jawn-web-leaf/src/rtc.rs engine/crates/jawn-web-shims/src/webgl.rs engine/crates/jawn-web/tests/a7_compat_harness.rs scripts/jawn_web_harness.pl docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A7 jawn-web slices toward testing: WebAudio compressor /
 #            convolver / channel merge-split / spatial panner with a
 #            stereo-aware render, media default-rate JSON + cue rendering +
@@ -19,6 +19,7 @@ use File::Slurp qw(read_file);
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
 my $leaf = "$root/engine/crates/jawn-web-leaf";
+my $shims = "$root/engine/crates/jawn-web-shims";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 my $harness = read_file("$root/scripts/jawn_web_harness.pl");
@@ -90,7 +91,7 @@ like($design, qr/A7 RTC breadth landed 2026-12-25/, 'the design note records RTC
 like($acceptance, qr/A7 RTC reliability wiring, DTMF sender and transport seam/, 'and the acceptance plan records it');
 
 # Slice 4: A7 WebGL breadth.
-my $webgl = read_file("$crate/src/webgl.rs");
+my $webgl = read_file("$shims/src/webgl.rs");
 like($webgl, qr/pub fn set_stencil_function/, 'the stencil function is settable');
 like($webgl, qr/pub fn set_stencil_op/, 'stencil ops are settable');
 like($webgl, qr/pub fn set_stencil_mask/, 'the stencil write mask is settable');

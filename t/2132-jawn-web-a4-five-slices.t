@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web-core/src/pins.rs engine/crates/jawn-web/src/timers.rs engine/crates/jawn-web-dom/src/dom.rs engine/crates/jawn-web-dom/src/events.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web-text/src/html.rs engine/crates/jawn-web-net/src/policy.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web-core/src/lib.rs engine/crates/jawn-web/tests/a4_five_slices.rs engine/crates/jawnjs/src/runtime.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web-core/src/pins.rs engine/crates/jawn-web-shims/src/timers.rs engine/crates/jawn-web-dom/src/dom.rs engine/crates/jawn-web-dom/src/events.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web-text/src/html.rs engine/crates/jawn-web-net/src/policy.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web-core/src/lib.rs engine/crates/jawn-web/tests/a4_five_slices.rs engine/crates/jawnjs/src/runtime.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A4 slices: script Subresource Integrity, the animation frame
 #            pacer, the engine-to-JS focus/keyboard event bridge, the DOM node
 #            cap under PagePolicy, and the jawnjs built-ins/house-shim run.
@@ -19,6 +19,7 @@ my $domdir = "$root/engine/crates/jawn-web-dom";
 my $netdir = "$root/engine/crates/jawn-web-net";
 my $jtext = "$root/engine/crates/jawn-web-text";
 my $core = "$root/engine/crates/jawn-web-core";
+my $shims = "$root/engine/crates/jawn-web-shims";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 
@@ -36,7 +37,7 @@ like(read_file("$crate/src/lib.rs"), qr/verify_subresource_integrity/,
 	'the integrity API is re-exported');
 
 # Slice 2: A4.2 frame pacer.
-my $timers = read_file("$crate/src/timers.rs");
+my $timers = read_file("$shims/src/timers.rs");
 like($timers, qr/pub struct FramePacer\b/, 'the frame pacer exists');
 like($timers, qr/pub const DEFAULT_FRAME_INTERVAL_MS\b/, 'with a default frame interval');
 like($timers, qr/state\.pacer\.request\(now\)/, 'rAF requests are paced');
@@ -44,7 +45,7 @@ like($timers, qr/if !state\.pacer\.is_due\(now\)/, 'frames wait for the interval
 like($timers, qr/state\.pacer\.present\(now\)/, 'a presented frame is recorded');
 like($timers, qr/let frame_due = if state\.rafs\.is_empty\(\)/,
 	'next_deadline includes the paced frame deadline');
-like($timers, qr/pub fn next_frame_ms\b/, 'Page exposes the next frame deadline');
+like(read_file("$crate/src/page_timers.rs"), qr/pub fn next_frame_ms\b/, 'Page exposes the next frame deadline');
 like(read_file("$crate/src/lib.rs"), qr/FramePacer/, 'the pacer is re-exported');
 
 # Slice 3: A4.3 engine event bridge.

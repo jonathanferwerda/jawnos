@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web-dom/src/image_decode.rs engine/crates/jawn-web/src/webgl.rs engine/crates/jawn-web-leaf/src/audio.rs engine/crates/jawn-web-leaf/src/media.rs engine/crates/jawn-web-leaf/src/rtc.rs engine/crates/jawn-web/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-dom/src/image_decode.rs engine/crates/jawn-web-shims/src/webgl.rs engine/crates/jawn-web-leaf/src/audio.rs engine/crates/jawn-web-leaf/src/media.rs engine/crates/jawn-web-leaf/src/rtc.rs engine/crates/jawn-web/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A7 jawn-web slices: dependency-free image decoding (PNG/BMP
 #            and data URLs), the non-DOS WebGL core shim, WebAudio biquad
 #            filter and delay nodes, media text tracks/cues, and RTC
@@ -18,6 +18,7 @@ my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
 my $domdir = "$root/engine/crates/jawn-web-dom";
 my $leaf = "$root/engine/crates/jawn-web-leaf";
+my $shims = "$root/engine/crates/jawn-web-shims";
 my $lib = read_file("$crate/src/lib.rs");
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
@@ -39,7 +40,7 @@ like($acceptance, qr/A7 image decode landed 2026-12-24/,
 	'and the acceptance plan records it');
 
 # Slice 2: A7 non-DOS WebGL core shim.
-my $webgl = read_file("$crate/src/webgl.rs");
+my $webgl = read_file("$shims/src/webgl.rs");
 like($webgl, qr/pub struct WebGlContext\b/, 'the WebGL context is modelled');
 like($webgl, qr/pub struct WebGlHub\b/, 'and the per-page hub');
 like($webgl, qr/pub fn draw_arrays\b/, 'drawArrays rasterizes triangles');
@@ -47,7 +48,7 @@ like($webgl, qr/pub fn get_attrib_location\b/, 'attributes resolve by name');
 like($webgl, qr/pub fn get_uniform_location\b/, 'uniforms resolve by name');
 like($webgl, qr/WebGLRenderingContext/, 'the shim installs WebGLRenderingContext');
 like($webgl, qr/__jawn_webgl_draw_arrays/, 'and the draw host function');
-like($lib, qr/^mod webgl;$/m, 'lib.rs declares the WebGL module');
+like($lib, qr/jawn_web_shims::\{[^}]*\bwebgl\b/s, 'lib.rs re-exports the WebGL module');
 like($lib, qr/pub webgl: WebGlHub/, 'the page owns a WebGL hub');
 like($lib, qr/pub fn install_webgl_host_functions\b/,
 	'and installs its host functions');

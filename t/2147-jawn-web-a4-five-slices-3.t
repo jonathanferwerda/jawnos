@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web-core/src/runtime.rs engine/crates/jawn-web/src/jawnjs_backend.rs engine/crates/jawn-web-net/src/websocket.rs engine/crates/jawn-web/src/timers.rs engine/crates/jawnjs/src/lib.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawn-web/tests/a4_slices_six.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-core/src/runtime.rs engine/crates/jawn-web/src/jawnjs_backend.rs engine/crates/jawn-web-net/src/websocket.rs engine/crates/jawn-web-shims/src/timers.rs engine/crates/jawnjs/src/lib.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawn-web/tests/a4_slices_six.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A4 slices: JsError name/message/stack, automatic unhandled
 #            rejection tracking, WebSocket frame/message caps, the timer/clock
 #            host boundary and jawnjs Promise constructor/chaining/combinators.
@@ -17,6 +17,7 @@ my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
 my $netdir = "$root/engine/crates/jawn-web-net";
 my $core = "$root/engine/crates/jawn-web-core";
+my $shims = "$root/engine/crates/jawn-web-shims";
 my $jawnjs = "$root/engine/crates/jawnjs";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
@@ -74,7 +75,7 @@ like($acceptance, qr/A4\.4 WebSocket frame\/message caps landed 2026-12-24/,
 	'and the acceptance plan records it');
 
 # Slice 4: A4.5 timer/clock host boundary.
-my $timers = read_file("$crate/src/timers.rs");
+my $timers = read_file("$shims/src/timers.rs");
 like($timers, qr/use crate::hardening::with_host_boundary/, 'timers use the shared host boundary');
 like($timers, qr/with_host_boundary\(args, 3, 3/, 'timer_set is arity-checked');
 like($timers, qr/with_host_boundary\(args, 0, 0/, 'clock/performance functions take no arguments');
