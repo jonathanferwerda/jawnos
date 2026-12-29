@@ -28,10 +28,11 @@ fn src_path(name: &str) -> PathBuf {
     if here.exists() {
         return here;
     }
-    // The text layer (encoding, html, bidi, font, text) and the network/storage
-    // layer (xhr, net, storage, ...) live in the sibling jawn-web-text and
-    // jawn-web-net crates after the 00000652 crate split.
-    for sibling in ["jawn-web-text", "jawn-web-net"] {
+    // The text layer (encoding, html, bidi, font, text), the network/storage
+    // layer (xhr, net, storage, ...) and the browser-feature leaves (media,
+    // audio, rtc, clipboard, indexeddb) live in sibling crates after the
+    // 00000652 crate split.
+    for sibling in ["jawn-web-text", "jawn-web-net", "jawn-web-leaf"] {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../")
             .join(sibling)

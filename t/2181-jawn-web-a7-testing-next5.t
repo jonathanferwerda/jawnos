@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/audio.rs engine/crates/jawn-web/src/media.rs engine/crates/jawn-web/src/rtc.rs engine/crates/jawn-web/src/webgl.rs engine/crates/jawn-web/tests/a7_compat_harness.rs scripts/jawn_web_harness.pl docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-leaf/src/audio.rs engine/crates/jawn-web-leaf/src/media.rs engine/crates/jawn-web-leaf/src/rtc.rs engine/crates/jawn-web/src/webgl.rs engine/crates/jawn-web/tests/a7_compat_harness.rs scripts/jawn_web_harness.pl docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A7 jawn-web slices toward testing: WebAudio compressor /
 #            convolver / channel merge-split / spatial panner with a
 #            stereo-aware render, media default-rate JSON + cue rendering +
@@ -18,12 +18,13 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $leaf = "$root/engine/crates/jawn-web-leaf";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 my $harness = read_file("$root/scripts/jawn_web_harness.pl");
 
 # Slice 1: A7 WebAudio breadth.
-my $audio = read_file("$crate/src/audio.rs");
+my $audio = read_file("$leaf/src/audio.rs");
 like($audio, qr/pub fn create_dynamics_compressor/, 'dynamics compressor nodes can be created');
 like($audio, qr/pub fn set_compressor_threshold/, 'compressor threshold is settable');
 like($audio, qr/pub fn create_convolver/, 'convolver nodes can be created');
@@ -49,7 +50,7 @@ like($design, qr/A7 WebAudio breadth landed 2026-12-25/, 'the design note record
 like($acceptance, qr/A7 WebAudio compressor, convolver, channel merge\/split and spatial panner/, 'and the acceptance plan records it');
 
 # Slice 2: A7 media breadth.
-my $media = read_file("$crate/src/media.rs");
+my $media = read_file("$leaf/src/media.rs");
 like($media, qr/MediaEvent::LoadedData => "loadeddata"/, 'loadeddata event is named');
 like($media, qr/MediaEvent::DurationChange => "durationchange"/, 'durationchange event is named');
 like($media, qr/MediaEvent::CanPlayThrough => "canplaythrough"/, 'canplaythrough event is named');
@@ -71,7 +72,7 @@ like($design, qr/A7 media breadth landed 2026-12-25/, 'the design note records m
 like($acceptance, qr/A7 media default-rate state JSON, cue rendering and remaining events/, 'and the acceptance plan records it');
 
 # Slice 3: A7 RTC breadth.
-my $rtc = read_file("$crate/src/rtc.rs");
+my $rtc = read_file("$leaf/src/rtc.rs");
 like($rtc, qr/pub fn create_data_channel_with_reliability/, 'reliability-aware channel creation exists');
 like($rtc, qr/__jawn_rtc_create_data_channel_reliable/, 'the reliability host call is present');
 like($rtc, qr/maxRetransmits: retransmits/, 'the shim forwards maxRetransmits');

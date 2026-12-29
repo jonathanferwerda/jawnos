@@ -2552,7 +2552,6 @@ fn decode_indexeddb(
 mod tests {
     use super::*;
     use crate::runtime::test_support::RecordingRuntime;
-    use crate::Page;
 
     const ORIGIN: &str = "https://example.com";
 
@@ -2733,37 +2732,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn page_indexeddb_round_trips_through_the_page_api() {
-        let page = Page::parse("<p>hi</p>");
-        page.indexeddb
-            .open("https://example.com", "app", &[("kv", StoreOptions::new())])
-            .unwrap();
-        page.indexeddb
-            .put("https://example.com", "app", "kv", Some("theme"), "dark")
-            .unwrap();
-        assert_eq!(
-            page.indexeddb
-                .get("https://example.com", "app", "kv", "theme")
-                .unwrap()
-                .as_deref(),
-            Some("dark")
-        );
-        let mut runtime = RecordingRuntime::new();
-        page.install_indexeddb_host_functions("https://example.com/page", &mut runtime)
-            .unwrap();
-        let value = runtime
-            .call_global(
-                "__jawn_idb_get",
-                &["app".into(), "kv".into(), "theme".into()],
-            )
-            .unwrap();
-        assert_eq!(value, JsValue::String("dark".into()));
-        assert!(page
-            .install_indexeddb_host_functions("not a url", &mut runtime)
-            .is_err());
-    }
-
     fn temp_indexeddb_path(tag: &str) -> std::path::PathBuf {
         std::env::temp_dir().join(format!(
             "jawn-web-indexeddb-{tag}-{}-{}.bin",
@@ -2819,13 +2787,6 @@ mod tests {
             loaded.put(ORIGIN, "notes", "notes", None, "third").unwrap(),
             "2",
             "auto-increment state persists across the round trip"
-        );
-        let page = Page::parse("<p>hi</p>");
-        page.indexeddb.load_from_path(&path).unwrap();
-        assert_eq!(
-            page.save_indexeddb(&path).unwrap(),
-            3,
-            "page helpers save and load IndexedDB"
         );
         let _ = std::fs::remove_file(&path);
     }

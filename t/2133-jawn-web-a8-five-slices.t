@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web-android/ engine/crates/jawn-web/src/media.rs engine/Cargo.toml engine/Cargo.lock scripts/build_engine.pl docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-android/ engine/crates/jawn-web-leaf/src/media.rs engine/Cargo.toml engine/Cargo.lock scripts/build_engine.pl docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    the five A8 Android host slices: the NDK r30 cross-build of the
 #            new jawn-web-android cdylib, the SurfaceView page host, touch
 #            hit testing and pointer/click dispatch, IME and lifecycle with
@@ -80,7 +80,7 @@ like($ime_src, qr/fn handle_key/, 'hardware keys go through keydown');
 my $life_src = read_file("$crate/src/lifecycle.rs");
 like($life_src, qr/BackgroundAudio/, 'background audio is a lifecycle state');
 like($life_src, qr/pub struct LifecycleController/, 'the controller is pure state');
-like(read_file("$root/engine/crates/jawn-web/src/media.rs"),
+like(read_file("$root/engine/crates/jawn-web-leaf/src/media.rs"),
     qr/pub fn pause_all_playing/, 'MediaHub pauses playing media on background');
 like(read_file("$crate/src/abi.rs"), qr/jawn_web_android_ime_commit/,
     'the C ABI exports the IME surface');

@@ -1,4 +1,4 @@
-//! tests-for: engine/crates/jawn-web/src/audio.rs engine/crates/jawn-web/tests/a47_audio_param.rs
+//! tests-for: engine/crates/jawn-web-leaf/src/audio.rs engine/crates/jawn-web/tests/a47_audio_param.rs
 //! covers:    plain `param.value = x` assignments on WebAudio nodes take
 //!            effect on the host graph: a gain set through `gain.gain.value`
 //!            scales the rendered oscillator, and the filter/delay/panner

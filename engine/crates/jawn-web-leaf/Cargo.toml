@@ -1,0 +1,16 @@
+[package]
+name = "jawn-web-leaf"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "The browser-feature leaves of jawn-web: WebAudio, media elements, WebRTC, clipboard and IndexedDB host seams and JS shims."
+publish = false
+
+[lib]
+name = "jawn_web_leaf"
+path = "src/lib.rs"
+
+[dependencies]
+# The JsRuntime seam, hardening guards and digest/pin helpers the leaf modules
+# build their host functions on.
+jawn-web-core = { path = "../jawn-web-core" }

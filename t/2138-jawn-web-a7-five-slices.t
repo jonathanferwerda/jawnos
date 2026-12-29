@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/image_decode.rs engine/crates/jawn-web/src/webgl.rs engine/crates/jawn-web/src/audio.rs engine/crates/jawn-web/src/media.rs engine/crates/jawn-web/src/rtc.rs engine/crates/jawn-web/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/image_decode.rs engine/crates/jawn-web/src/webgl.rs engine/crates/jawn-web-leaf/src/audio.rs engine/crates/jawn-web-leaf/src/media.rs engine/crates/jawn-web-leaf/src/rtc.rs engine/crates/jawn-web/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A7 jawn-web slices: dependency-free image decoding (PNG/BMP
 #            and data URLs), the non-DOS WebGL core shim, WebAudio biquad
 #            filter and delay nodes, media text tracks/cues, and RTC
@@ -16,6 +16,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $leaf = "$root/engine/crates/jawn-web-leaf";
 my $lib = read_file("$crate/src/lib.rs");
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
@@ -55,7 +56,7 @@ like($acceptance, qr/A7 WebGL shim core landed 2026-12-24/,
 	'and the acceptance plan records it');
 
 # Slice 3: A7 WebAudio filter and delay nodes.
-my $audio = read_file("$crate/src/audio.rs");
+my $audio = read_file("$leaf/src/audio.rs");
 like($audio, qr/pub enum FilterKind\b/, 'biquad filter kinds are exposed');
 like($audio, qr/pub fn create_biquad_filter\b/, 'filters can be created');
 like($audio, qr/pub fn create_delay\b/, 'delay nodes can be created');
@@ -70,7 +71,7 @@ like($acceptance, qr/A7 WebAudio filter and delay nodes landed 2026-12-24/,
 	'and the acceptance plan records it');
 
 # Slice 4: A7 media text tracks and cues.
-my $media = read_file("$crate/src/media.rs");
+my $media = read_file("$leaf/src/media.rs");
 like($media, qr/pub enum TextTrackKind\b/, 'text track kinds are modelled');
 like($media, qr/pub struct TextTrackCue\b/, 'timed cues are modelled');
 like($media, qr/pub fn add_text_track\b/, 'tracks can be added');
@@ -84,7 +85,7 @@ like($acceptance, qr/A7 media text tracks landed 2026-12-24/,
 	'and the acceptance plan records it');
 
 # Slice 5: A7 RTC data-channel inbox and capture frames.
-my $rtc = read_file("$crate/src/rtc.rs");
+my $rtc = read_file("$leaf/src/rtc.rs");
 like($rtc, qr/pub struct CaptureFrame\b/, 'capture frames are modelled');
 like($rtc, qr/pub fn capture_frame\b/, 'video tracks yield fake frames');
 like($rtc, qr/pub fn receive_data_channel\b/, 'data channels receive messages');

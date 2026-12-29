@@ -2502,7 +2502,6 @@ fn string_arg(value: Option<&JsValue>, what: &str) -> Result<String, JsError> {
 mod tests {
     use super::*;
     use crate::runtime::test_support::RecordingRuntime;
-    use crate::Page;
 
     #[test]
     fn media_element_load_play_advance_and_end() {
@@ -3218,24 +3217,6 @@ mod tests {
                 )
                 .unwrap(),
             JsValue::Null
-        );
-    }
-
-    #[test]
-    fn page_media_wiring_exposes_the_hub() {
-        let page = Page::parse("<p>hi</p>");
-        let id = page.media.create(MediaKind::Audio);
-        assert_eq!(page.media.element(id).unwrap().kind, MediaKind::Audio);
-        let mut runtime = RecordingRuntime::new();
-        page.install_media_host_functions(&mut runtime).unwrap();
-        assert_eq!(
-            runtime
-                .call_global("__jawn_media_state", &[(id as f64).into()])
-                .unwrap()
-                .as_str()
-                .unwrap()
-                .contains("\"state\":\"empty\""),
-            true
         );
     }
 

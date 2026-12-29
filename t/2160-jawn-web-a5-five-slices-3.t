@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web-net/src/csp.rs engine/crates/jawn-web-net/src/net.rs engine/crates/jawn-web/src/indexeddb.rs engine/crates/jawn-web-net/src/cache_storage.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/tests/a5_five_slices_3.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-net/src/csp.rs engine/crates/jawn-web-net/src/net.rs engine/crates/jawn-web-leaf/src/indexeddb.rs engine/crates/jawn-web-net/src/cache_storage.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/tests/a5_five_slices_3.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A5 slices (3): CSP report endpoints and delivery,
 #            upgrade-insecure-requests/block-all-mixed-content, IndexedDB
 #            deleteObjectStore/deleteIndex and transaction abort, Cache
@@ -17,13 +17,14 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $leaf = "$root/engine/crates/jawn-web-leaf";
 my $netdir = "$root/engine/crates/jawn-web-net";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 my $integration = read_file("$crate/tests/a5_five_slices_3.rs");
 my $csp = read_file("$netdir/src/csp.rs");
 my $net = read_file("$netdir/src/net.rs");
-my $indexeddb = read_file("$crate/src/indexeddb.rs");
+my $indexeddb = read_file("$leaf/src/indexeddb.rs");
 my $cache_storage = read_file("$netdir/src/cache_storage.rs");
 my $lib = read_file("$crate/src/lib.rs");
 

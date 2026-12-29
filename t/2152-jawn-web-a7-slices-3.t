@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/webgl.rs engine/crates/jawn-web/src/audio.rs engine/crates/jawn-web/src/image_decode.rs engine/crates/jawn-web/src/media.rs engine/crates/jawn-web/src/rtc.rs engine/crates/jawn-web/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/webgl.rs engine/crates/jawn-web-leaf/src/audio.rs engine/crates/jawn-web/src/image_decode.rs engine/crates/jawn-web-leaf/src/media.rs engine/crates/jawn-web-leaf/src/rtc.rs engine/crates/jawn-web/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A7 jawn-web slices: WebGL depth/blend/cull state, WebAudio
 #            analyser and wave shaper, baseline JPEG decode, the
 #            MediaSource/SourceBuffer shim, and RTC binary data channels.
@@ -15,6 +15,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $leaf = "$root/engine/crates/jawn-web-leaf";
 my $lib = read_file("$crate/src/lib.rs");
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
@@ -40,7 +41,7 @@ like($acceptance, qr/A7 WebGL depth blend and cull state landed 2026-12-24/,
 	'and the acceptance plan records it');
 
 # Slice 2: A7 WebAudio analyser and wave shaper.
-my $audio = read_file("$crate/src/audio.rs");
+my $audio = read_file("$leaf/src/audio.rs");
 like($audio, qr/struct AnalyserState\b/, 'analyser state is modelled');
 like($audio, qr/pub fn create_analyser\b/, 'analysers can be created');
 like($audio, qr/pub fn analyser_frequency_data\b/, 'frequency bins are exposed');
@@ -73,7 +74,7 @@ like($acceptance, qr/A7 JPEG baseline decode landed 2026-12-24/,
 	'and the acceptance plan records it');
 
 # Slice 4: A7 MediaSource and SourceBuffer shim.
-my $media = read_file("$crate/src/media.rs");
+my $media = read_file("$leaf/src/media.rs");
 like($media, qr/pub struct MediaSource\b/, 'MediaSource is modelled');
 like($media, qr/pub struct SourceBuffer\b/, 'SourceBuffer is modelled');
 like($media, qr/pub struct MediaSourceHub\b/, 'the source hub is modelled');
@@ -93,7 +94,7 @@ like($acceptance, qr/A7 MediaSource and SourceBuffer shim landed 2026-12-24/,
 	'and the acceptance plan records it');
 
 # Slice 5: A7 RTC binary data channels.
-my $rtc = read_file("$crate/src/rtc.rs");
+my $rtc = read_file("$leaf/src/rtc.rs");
 like($rtc, qr/pub fn send_data_channel_binary\b/, 'binary sends queue payloads');
 like($rtc, qr/pub fn receive_data_channel_binary\b/, 'binary receives queue payloads');
 like($rtc, qr/pub fn take_data_channel_binary_messages\b/, 'and drain binary queues');

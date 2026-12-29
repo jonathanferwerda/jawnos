@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/accessibility.rs engine/crates/jawn-web/src/indexeddb.rs engine/crates/jawn-web-net/src/webauthn.rs engine/crates/jawn-web/src/layout.rs engine/crates/jawn-web/src/css.rs engine/crates/jawn-web/src/dom.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/accessibility.rs engine/crates/jawn-web-leaf/src/indexeddb.rs engine/crates/jawn-web-net/src/webauthn.rs engine/crates/jawn-web/src/layout.rs engine/crates/jawn-web/src/css.rs engine/crates/jawn-web/src/dom.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five jawn-web slices: the A9 AT-SPI and Android accessibility
 #            bridge, A5 IndexedDB secondary indexes and key ranges, A5 WebAuthn
 #            attestation object decoding and ES256 packed self-attestation,
@@ -17,6 +17,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $leaf = "$root/engine/crates/jawn-web-leaf";
 my $netdir = "$root/engine/crates/jawn-web-net";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
@@ -41,17 +42,17 @@ like($acceptance, qr/AT-SPI and Android accessibility bridge landed 2026-12-24/,
 	'and the acceptance plan records it');
 
 # Slice 2: A5 IndexedDB secondary indexes and key ranges.
-like(read_file("$crate/src/indexeddb.rs"), qr/pub struct IndexSpec\b/,
+like(read_file("$leaf/src/indexeddb.rs"), qr/pub struct IndexSpec\b/,
 	'the secondary index spec is modelled');
-like(read_file("$crate/src/indexeddb.rs"), qr/pub struct KeyRange\b/,
+like(read_file("$leaf/src/indexeddb.rs"), qr/pub struct KeyRange\b/,
 	'with index key ranges');
-like(read_file("$crate/src/indexeddb.rs"), qr/pub fn create_index\b/,
+like(read_file("$leaf/src/indexeddb.rs"), qr/pub fn create_index\b/,
 	'and index creation');
-like(read_file("$crate/src/indexeddb.rs"), qr/pub fn index_entries\b/,
+like(read_file("$leaf/src/indexeddb.rs"), qr/pub fn index_entries\b/,
 	'and index queries');
-like(read_file("$crate/src/indexeddb.rs"), qr/IDBKeyRange/,
+like(read_file("$leaf/src/indexeddb.rs"), qr/IDBKeyRange/,
 	'the shim installs IDBKeyRange');
-like(read_file("$crate/src/indexeddb.rs"), qr/fn indexeddb_secondary_indexes_query_and_enforce_uniqueness\b/,
+like(read_file("$leaf/src/indexeddb.rs"), qr/fn indexeddb_secondary_indexes_query_and_enforce_uniqueness\b/,
 	'covered by the index test');
 like($design, qr/IndexedDB secondary indexes and key ranges landed 2026-12-24/,
 	'the design note records the indexes');

@@ -1046,6 +1046,9 @@ bindings/policy slices:
   frozen-global integrity script; `engine/crates/jawn-web/tests/a4_hardening.rs`
   is the external fuzz/soak plus boundary integration test. Unit and
   integration test names are listed in `docs/compositor-backed-engine.md` §8.
+  The independent browser-feature leaves (WebAudio, media, WebRTC, clipboard,
+  IndexedDB) live in `engine/crates/jawn-web-leaf`, re-exported at the
+  `jawn-web` crate root after the crate split.
 - **A4.6 `jawnjs`:** new dependency-free `engine/crates/jawnjs` crate with the
   lexer/AST/parser/interpreter, host ABI, Promise microtasks, instruction
   budgets and the shared conformance corpus (`cargo test -p jawnjs`, 7 tests).

@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/accessibility.rs engine/crates/jawn-web/src/audio.rs engine/crates/jawn-web-net/src/trust.rs engine/crates/jawn-web-net/src/net.rs engine/crates/jawn-web/src/canvas.rs engine/crates/jawn-web/src/modules.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/accessibility.rs engine/crates/jawn-web-leaf/src/audio.rs engine/crates/jawn-web-net/src/trust.rs engine/crates/jawn-web-net/src/net.rs engine/crates/jawn-web/src/canvas.rs engine/crates/jawn-web/src/modules.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five jawn-web slices: A9 accessibility keyboard focus navigation,
 #            A7 audio scheduled automation, A5 custom root store, A7 canvas
 #            gradients and clipping, and A4.1 module live bindings. The crate
@@ -15,6 +15,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $leaf = "$root/engine/crates/jawn-web-leaf";
 my $netdir = "$root/engine/crates/jawn-web-net";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
@@ -34,7 +35,7 @@ like($acceptance, qr/A9 accessibility keyboard focus navigation landed 2026-12-2
 	'and the acceptance plan records it');
 
 # Slice 2: A7 audio scheduled automation.
-my $audio = read_file("$crate/src/audio.rs");
+my $audio = read_file("$leaf/src/audio.rs");
 like($audio, qr/pub enum AutomationEvent\b/, 'audio automation events are exposed');
 like($audio, qr/pub fn set_value_at_time\b/, 'instant value scheduling is present');
 like($audio, qr/pub fn linear_ramp_to_value_at_time\b/, 'linear ramps are present');

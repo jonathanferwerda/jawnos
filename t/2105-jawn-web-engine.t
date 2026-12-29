@@ -1,4 +1,4 @@
-# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-web/ engine/crates/jawn-web-text/src/font.rs engine/crates/jawn-web/tests/a3_font_stack.rs engine/crates/jawn-web-core/src/runtime.rs engine/crates/jawn-web-net/src/policy.rs engine/crates/jawn-web-core/src/rejections.rs engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web/src/modules.rs engine/crates/jawn-web/src/timers.rs engine/crates/jawn-web/src/process.rs engine/crates/jawn-web/src/permissions.rs engine/crates/jawn-web-net/src/storage.rs engine/crates/jawn-web-net/src/net.rs engine/crates/jawn-web-net/src/websocket.rs engine/crates/jawn-web-net/src/xhr.rs engine/crates/jawn-web-net/src/cache.rs docs/compositor-backed-engine.md docs/webengine-interface.md docs/engine-a-compatibility.md engine/crates/jawn-web-text/src/lib.rs engine/crates/jawn-web-text/src/html.rs engine/crates/jawn-web-text/src/bidi.rs engine/crates/jawn-web-text/src/text.rs engine/crates/jawn-web-text/src/encoding.rs engine/crates/jawn-web-text/
+# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-web/ engine/crates/jawn-web-leaf/ engine/crates/jawn-web-text/src/font.rs engine/crates/jawn-web/tests/a3_font_stack.rs engine/crates/jawn-web-core/src/runtime.rs engine/crates/jawn-web-net/src/policy.rs engine/crates/jawn-web-core/src/rejections.rs engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web/src/modules.rs engine/crates/jawn-web/src/timers.rs engine/crates/jawn-web/src/process.rs engine/crates/jawn-web/src/permissions.rs engine/crates/jawn-web-net/src/storage.rs engine/crates/jawn-web-net/src/net.rs engine/crates/jawn-web-net/src/websocket.rs engine/crates/jawn-web-net/src/xhr.rs engine/crates/jawn-web-net/src/cache.rs docs/compositor-backed-engine.md docs/webengine-interface.md docs/engine-a-compatibility.md engine/crates/jawn-web-text/src/lib.rs engine/crates/jawn-web-text/src/html.rs engine/crates/jawn-web-text/src/bidi.rs engine/crates/jawn-web-text/src/text.rs engine/crates/jawn-web-text/src/encoding.rs engine/crates/jawn-web-text/
 # covers:    A is JawnOS's own jawn-web engine: the first slice parses HTML and
 #            CSS, resolves a small cascade, lays out blocks and inline text and
 #            paints through the jawn-ui scene; the docs no longer reject building
@@ -19,6 +19,7 @@ my $crate = "$root/engine/crates/jawn-web";
 my $netdir = "$root/engine/crates/jawn-web-net";
 my $jtext = "$root/engine/crates/jawn-web-text";
 my $core = "$root/engine/crates/jawn-web-core";
+my $leaf = "$root/engine/crates/jawn-web-leaf";
 
 like(read_file($manifest), qr/"crates\/jawn-web"/,
 	'jawn-web is a Cargo workspace member');
@@ -227,15 +228,15 @@ like(read_file("$netdir/src/webauthn.rs"), qr/pub fn authenticate/,
 	'with assertions and a signature counter');
 like(read_file("$crate/src/lib.rs"), qr/pub fn install_webauthn_host_functions/,
 	'and page WebAuthn wiring');
-like(read_file("$crate/src/media.rs"), qr/pub struct MediaElement/,
+like(read_file("$leaf/src/media.rs"), qr/pub struct MediaElement/,
 	'the media element core is present');
-like(read_file("$crate/src/media.rs"), qr/pub struct MediaHub/,
+like(read_file("$leaf/src/media.rs"), qr/pub struct MediaHub/,
 	'with a media hub and host functions');
 like(read_file("$crate/src/lib.rs"), qr/pub fn install_media_host_functions/,
 	'and page media wiring');
-like(read_file("$crate/src/audio.rs"), qr/pub struct AudioContext/,
+like(read_file("$leaf/src/audio.rs"), qr/pub struct AudioContext/,
 	'the WebAudio graph core is present');
-like(read_file("$crate/src/audio.rs"), qr/pub enum Waveform/,
+like(read_file("$leaf/src/audio.rs"), qr/pub enum Waveform/,
 	'with oscillator waveforms and gain');
 like(read_file("$crate/src/lib.rs"), qr/pub fn install_web_audio_host_functions/,
 	'and page WebAudio wiring');
@@ -291,9 +292,9 @@ like(read_file("$netdir/src/download.rs"), qr/pub fn sanitize_filename/,
 	'with safe filename handling');
 like(read_file("$crate/src/lib.rs"), qr/pub fn download_url/,
 	'and a page download helper');
-like(read_file("$crate/src/indexeddb.rs"), qr/pub struct IndexedDb/,
+like(read_file("$leaf/src/indexeddb.rs"), qr/pub struct IndexedDb/,
 	'the IndexedDB core store is present');
-like(read_file("$crate/src/indexeddb.rs"), qr/pub const INDEXEDDB_SHIM_JS/,
+like(read_file("$leaf/src/indexeddb.rs"), qr/pub const INDEXEDDB_SHIM_JS/,
 	'with host functions and a JS shim');
 like(read_file("$crate/src/lib.rs"), qr/pub fn install_indexeddb_host_functions/,
 	'and page IndexedDB wiring');
@@ -335,9 +336,9 @@ like(read_file("$netdir/src/service_worker.rs"), qr/pub const SERVICE_WORKER_SHI
 	'with a navigator.serviceWorker shim');
 like(read_file("$crate/src/lib.rs"), qr/pub fn install_service_worker_host_functions/,
 	'and page service-worker wiring');
-like(read_file("$crate/src/indexeddb.rs"), qr/pub fn save_to_path/,
+like(read_file("$leaf/src/indexeddb.rs"), qr/pub fn save_to_path/,
 	'IndexedDB persists to disk');
-like(read_file("$crate/src/indexeddb.rs"), qr/pub fn load_from_path/,
+like(read_file("$leaf/src/indexeddb.rs"), qr/pub fn load_from_path/,
 	'and loads back');
 like(read_file("$crate/src/lib.rs"), qr/pub fn save_indexeddb/,
 	'with page IndexedDB persistence helpers');
@@ -779,9 +780,9 @@ SKIP: {
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
-	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawn-web -p jawn-web-core -p jawn-web-text -p jawn-web-net 2>&1`;
-	is($? >> 8, 0, 'cargo test -p jawn-web -p jawn-web-core -p jawn-web-text -p jawn-web-net passes') or diag($out);
-	like($out, qr/test result: ok\./, 'the jawn-web, jawn-web-core, jawn-web-text and jawn-web-net unit tests ran');
+	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawn-web -p jawn-web-core -p jawn-web-text -p jawn-web-net -p jawn-web-leaf 2>&1`;
+	is($? >> 8, 0, 'cargo test -p jawn-web -p jawn-web-core -p jawn-web-text -p jawn-web-net -p jawn-web-leaf passes') or diag($out);
+	like($out, qr/test result: ok\./, 'the jawn-web, jawn-web-core, jawn-web-text, jawn-web-net and jawn-web-leaf unit tests ran');
 	like($out, qr/inline_text_wraps_within_the_block_width/,
 		'the layout wrapping test ran');
 	like($out, qr/run_scripts_evaluates_in_order_and_drains_jobs/,
@@ -1551,9 +1552,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A5 async Cache Storage API shim landed 2026-12-24/,
 	'and the acceptance plan records the async Cache Storage shim');
 # Media video/audio shims and device sink slice.
-like(read_file("$crate/src/media.rs"), qr/pub struct RecordingSink/,
+like(read_file("$leaf/src/media.rs"), qr/pub struct RecordingSink/,
 	'the media device sink fake is present');
-like(read_file("$crate/src/media.rs"), qr/globalThis\.jawnosVideo/,
+like(read_file("$leaf/src/media.rs"), qr/globalThis\.jawnosVideo/,
 	'and the video/audio JS shims are installed');
 like($doc, qr/A7 jawn-video\/jawn-audio JS shims and device sink landed 2026-12-24/,
 	'and the design note records the media shims and sink');
@@ -1581,9 +1582,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A4\.2 unhandled-rejection console landed 2026-12-24/,
 	'and the acceptance plan records the rejection console');
 # RTC and capture core slice.
-like(read_file("$crate/src/rtc.rs"), qr/pub struct RtcHub/,
+like(read_file("$leaf/src/rtc.rs"), qr/pub struct RtcHub/,
 	'the RTC hub is present');
-like(read_file("$crate/src/rtc.rs"), qr/pub const JAWNOS_RTC_SHIM_JS/,
+like(read_file("$leaf/src/rtc.rs"), qr/pub const JAWNOS_RTC_SHIM_JS/,
 	'with RTCPeerConnection and capture shims');
 like(read_file("$crate/src/lib.rs"), qr/pub fn install_rtc_host_functions/,
 	'and page RTC wiring');
@@ -1661,9 +1662,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A4\.2 History API landed 2026-12-24/,
 	'and the acceptance plan records the history API');
 # Clipboard API slice.
-like(read_file("$crate/src/clipboard.rs"), qr/pub struct Clipboard/,
+like(read_file("$leaf/src/clipboard.rs"), qr/pub struct Clipboard/,
 	'the clipboard core is present');
-like(read_file("$crate/src/clipboard.rs"), qr/JAWNOS_CLIPBOARD_SHIM_JS/,
+like(read_file("$leaf/src/clipboard.rs"), qr/JAWNOS_CLIPBOARD_SHIM_JS/,
 	'with a navigator.clipboard shim');
 like(read_file("$crate/src/lib.rs"), qr/pub fn install_clipboard_host_functions/,
 	'and page clipboard wiring');
@@ -1685,11 +1686,11 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A4\.1 URL and URLSearchParams landed 2026-12-24/,
 	'and the acceptance plan records the URL API');
 # WebAudio stereo and device sink slice.
-like(read_file("$crate/src/audio.rs"), qr/pub struct RenderedAudio/,
+like(read_file("$leaf/src/audio.rs"), qr/pub struct RenderedAudio/,
 	'the rendered audio block is present');
-like(read_file("$crate/src/audio.rs"), qr/pub trait AudioSink/,
+like(read_file("$leaf/src/audio.rs"), qr/pub trait AudioSink/,
 	'with a device sink seam');
-like(read_file("$crate/src/audio.rs"), qr/pub fn render_stereo/,
+like(read_file("$leaf/src/audio.rs"), qr/pub fn render_stereo/,
 	'and stereo rendering');
 like($doc, qr/A7 WebAudio stereo and device sink landed 2026-12-24/,
 	'and the design note records WebAudio stereo/sink');

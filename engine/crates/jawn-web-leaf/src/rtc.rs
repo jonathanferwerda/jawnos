@@ -2481,7 +2481,6 @@ fn tracks_json(tracks: &[CaptureTrack]) -> String {
 mod tests {
     use super::*;
     use crate::runtime::test_support::RecordingRuntime;
-    use crate::Page;
 
     fn answer_for(hub: &RtcHub, id: u32, offer_sdp: &str) -> String {
         hub.set_remote_description(id, DescriptionKind::Offer, offer_sdp)
@@ -3246,29 +3245,6 @@ mod tests {
             .call_global("__jawn_rtc_stats", &[connection.into()])
             .unwrap();
         assert!(stats.as_str().unwrap().contains("\"selectedPair\":null"));
-    }
-
-    #[test]
-    fn page_rtc_wiring_exposes_the_hub() {
-        let page = Page::parse("<p>hi</p>");
-        let id = page.rtc.create_connection();
-        assert_eq!(
-            page.rtc.connection(id).unwrap().connection_state,
-            ConnectionState::New
-        );
-        let mut runtime = RecordingRuntime::new();
-        page.install_rtc_host_functions(&mut runtime).unwrap();
-        let state = runtime
-            .call_global("__jawn_rtc_state", &[(id as f64).into()])
-            .unwrap();
-        assert!(state
-            .as_str()
-            .unwrap()
-            .contains("\"connectionState\":\"new\""));
-        assert!(runtime
-            .evals
-            .iter()
-            .any(|script| script.contains("RTCPeerConnection")));
     }
 
     #[test]

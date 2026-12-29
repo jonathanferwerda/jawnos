@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7785 - engine: jawn-web crate split leaf — jawn-web-leaf (audio, media, rtc, clipboard, indexeddb) (job 00000675)
 - v0.1.7784 - clothesline running apps are always in the occurrence head
 - v0.1.7783 - downloads: the app release names 0.118.578 (jawnos-app-1576-0.118.578.apk)
 - v0.1.7782 - clothesline night wave: while resting, clock-night slots not morning preview

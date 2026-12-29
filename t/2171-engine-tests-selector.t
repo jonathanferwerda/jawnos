@@ -38,9 +38,9 @@ subtest 'a changed integration test selects only that target' => sub {
 };
 
 subtest 'a changed src module narrows to a lib filter, nested paths keep modules' => sub {
-	my ($code, $out) = run_script('--files', 'engine/crates/jawn-web/src/audio.rs');
+	my ($code, $out) = run_script('--files', 'engine/crates/jawn-web-leaf/src/audio.rs');
 	is($code, 0, 'exits 0');
-	like($out, qr/jawn-web\s+(?:--lib audio|whole crate)\b/, 'one module filter (or the whole crate when a dependency names it)');
+	like($out, qr/jawn-web-leaf\s+--lib audio\b/, 'one module filter in the leaf crate');
 
 	my ($code2, $out2) = run_script('--files', 'engine/crates/jawn-web-net/src/net/content_encoding.rs');
 	is($code2, 0, 'nested path exits 0');
@@ -95,10 +95,10 @@ subtest 'reverse path dependencies narrow to the files that name the changed mod
 };
 
 subtest 'a changed module that no dependent names drags nothing in' => sub {
-	my ($code, $out) = run_script('--files', 'engine/crates/jawn-web/src/audio.rs');
+	my ($code, $out) = run_script('--files', 'engine/crates/jawn-web-leaf/src/audio.rs');
 	is($code, 0, 'exits 0');
 	like($out, qr/selected 1 engine test unit/, 'just the one module unit');
-	like($out, qr/jawn-web\s+--lib audio\b/, 'jawn-web audio only');
+	like($out, qr/jawn-web-leaf\s+--lib audio\b/, 'jawn-web-leaf audio only');
 	unlike($out, qr/jawn-web-android/, 'android is not dragged in by a word like `buffer`');
 };
 
@@ -112,16 +112,16 @@ subtest 'a manifest change still runs the dependent whole' => sub {
 subtest 'six or more units in one crate collapse into one whole-crate run' => sub {
 	my ($code, $out) = run_script(
 		'--files',
-		'engine/crates/jawn-web/src/audio.rs',
 		'engine/crates/jawn-web/src/canvas.rs',
-		'engine/crates/jawn-web/src/media.rs',
-		'engine/crates/jawn-web/src/rtc.rs',
 		'engine/crates/jawn-web/src/webgl.rs',
 		'engine/crates/jawn-web/src/ipc.rs',
+		'engine/crates/jawn-web/src/forms.rs',
+		'engine/crates/jawn-web/src/style.rs',
+		'engine/crates/jawn-web/src/layout.rs',
 	);
 	is($code, 0, 'exits 0');
 	like($out, qr/jawn-web\s+whole crate/, 'collapses to the crate');
-	unlike($out, qr/--lib audio/, 'no per-module filters remain');
+	unlike($out, qr/--lib canvas/, 'no per-module filters remain');
 };
 
 subtest '--dry-run prints the cargo command; --json is machine-readable' => sub {

@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/css.rs engine/crates/jawn-web/src/dom.rs engine/crates/jawn-web/src/accessibility.rs engine/crates/jawn-web/src/indexeddb.rs engine/crates/jawn-web/src/style.rs engine/crates/jawn-web/src/layout.rs engine/crates/jawn-web/src/layout_api.rs engine/crates/jawn-web/src/events.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/css.rs engine/crates/jawn-web/src/dom.rs engine/crates/jawn-web/src/accessibility.rs engine/crates/jawn-web-leaf/src/indexeddb.rs engine/crates/jawn-web/src/style.rs engine/crates/jawn-web/src/layout.rs engine/crates/jawn-web/src/layout_api.rs engine/crates/jawn-web/src/events.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five jawn-web slices: CSS :has(+ …)/:has(~ …) sibling relative
 #            selectors, the AT-SPI host walker over accessibility handles,
 #            IndexedDB store key ranges and cursors, CSS calc() lengths, and
@@ -16,6 +16,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $leaf = "$root/engine/crates/jawn-web-leaf";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 
@@ -56,19 +57,19 @@ like($acceptance, qr/AT-SPI host walker landed 2026-12-24/,
 	'and the acceptance plan records it');
 
 # Slice 3: IndexedDB store key ranges and cursors.
-like(read_file("$crate/src/indexeddb.rs"), qr/pub fn entries_in_range\b/,
+like(read_file("$leaf/src/indexeddb.rs"), qr/pub fn entries_in_range\b/,
 	'store range queries are present');
-like(read_file("$crate/src/indexeddb.rs"), qr/pub fn keys_in_range\b/,
+like(read_file("$leaf/src/indexeddb.rs"), qr/pub fn keys_in_range\b/,
 	'for keys');
-like(read_file("$crate/src/indexeddb.rs"), qr/pub fn count_range\b/,
+like(read_file("$leaf/src/indexeddb.rs"), qr/pub fn count_range\b/,
 	'and counts');
-like(read_file("$crate/src/indexeddb.rs"), qr/TransactionStore\.prototype\.openCursor\b/,
+like(read_file("$leaf/src/indexeddb.rs"), qr/TransactionStore\.prototype\.openCursor\b/,
 	'the shim exposes openCursor');
-like(read_file("$crate/src/indexeddb.rs"), qr/IndexRef\.prototype\.openKeyCursor\b/,
+like(read_file("$leaf/src/indexeddb.rs"), qr/IndexRef\.prototype\.openKeyCursor\b/,
 	'and index openKeyCursor');
-like(read_file("$crate/src/indexeddb.rs"), qr/function buildCursorRequest\b/,
+like(read_file("$leaf/src/indexeddb.rs"), qr/function buildCursorRequest\b/,
 	'through a cursor request');
-like(read_file("$crate/src/indexeddb.rs"),
+like(read_file("$leaf/src/indexeddb.rs"),
 	qr/fn indexeddb_ranges_and_cursor_shim_surface\b/,
 	'covered by the range/cursor test');
 like($design, qr/IndexedDB store key ranges and cursors landed 2026-12-24/,

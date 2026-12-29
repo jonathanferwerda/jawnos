@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/canvas.rs engine/crates/jawn-web/src/audio.rs engine/crates/jawn-web/src/media.rs engine/crates/jawn-web/src/rtc.rs engine/crates/jawn-web/src/webgl.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/canvas.rs engine/crates/jawn-web-leaf/src/audio.rs engine/crates/jawn-web-leaf/src/media.rs engine/crates/jawn-web-leaf/src/rtc.rs engine/crates/jawn-web/src/webgl.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A7 jawn-web slices (fourth dedicated batch): Canvas2D line
 #            dash/offset state, WebAudio StereoPannerNode, media loop + default
 #            playback rate, RTCDataChannel reliability configuration, and
@@ -16,6 +16,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $leaf = "$root/engine/crates/jawn-web-leaf";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 
@@ -33,7 +34,7 @@ like($design, qr/A7 Canvas line dash pattern and offset state landed 2026-12-24/
 like($acceptance, qr/A7 Canvas line dash pattern and offset state landed 2026-12-24/, 'and the acceptance plan records it');
 
 # Slice 2: A7 WebAudio StereoPannerNode.
-my $audio = read_file("$crate/src/audio.rs");
+my $audio = read_file("$leaf/src/audio.rs");
 like($audio, qr/pub fn stereo_pan_gains/, 'equal-power stereo pan gains helper exists');
 like($audio, qr/pub fn create_stereo_panner/, 'stereo panner nodes can be created');
 like($audio, qr/pub fn set_pan/, 'the pan parameter is settable');
@@ -45,7 +46,7 @@ like($design, qr/A7 WebAudio stereo panner node landed 2026-12-24/, 'the design 
 like($acceptance, qr/A7 WebAudio stereo panner node landed 2026-12-24/, 'and the acceptance plan records it');
 
 # Slice 3: A7 media loop and default playback rate.
-my $media = read_file("$crate/src/media.rs");
+my $media = read_file("$leaf/src/media.rs");
 like($media, qr/pub fn set_loop/, 'loop flag is settable');
 like($media, qr/pub fn is_looping/, 'loop flag is readable');
 like($media, qr/pub fn set_default_playback_rate/, 'default playback rate is settable');
@@ -58,7 +59,7 @@ like($design, qr/A7 media loop and default playback rate landed 2026-12-24/, 'th
 like($acceptance, qr/A7 media loop and default playback rate landed 2026-12-24/, 'and the acceptance plan records it');
 
 # Slice 4: A7 RTC data channel reliability configuration.
-my $rtc = read_file("$crate/src/rtc.rs");
+my $rtc = read_file("$leaf/src/rtc.rs");
 like($rtc, qr/pub struct DataChannelReliability/, 'data channel reliability config is modelled');
 like($rtc, qr/pub fn from_ordered/, 'reliability defaults from the ordered flag');
 like($rtc, qr/pub fn validate/, 'reliability configuration is validated');

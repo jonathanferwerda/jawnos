@@ -189,7 +189,6 @@ pub const JAWNOS_CLIPBOARD_SHIM_JS: &str = r#"
 mod tests {
     use super::*;
     use crate::runtime::test_support::RecordingRuntime;
-    use crate::Page;
 
     #[test]
     fn clipboard_requires_host_permission_and_round_trips_text() {
@@ -250,19 +249,4 @@ mod tests {
             .is_err());
     }
 
-    #[test]
-    fn page_clipboard_wiring_exposes_the_clipboard() {
-        let page = Page::parse("<p>hi</p>");
-        page.clipboard.allow();
-        page.clipboard.write_text("copied").unwrap();
-        assert_eq!(page.clipboard.text(), "copied");
-        let mut runtime = RecordingRuntime::new();
-        page.install_clipboard_host_functions(&mut runtime).unwrap();
-        assert_eq!(
-            runtime
-                .call_global("__jawn_clipboard_read", &[])
-                .unwrap(),
-            JsValue::String("copied".into())
-        );
-    }
 }

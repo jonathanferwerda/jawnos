@@ -20,6 +20,9 @@ jawn-web-core = { path = "../jawn-web-core" }
 jawn-web-text = { path = "../jawn-web-text" }
 # The network/storage/policy layer is its own crate too.
 jawn-web-net = { path = "../jawn-web-net" }
+# The browser-feature leaves (WebAudio, media elements, WebRTC, clipboard,
+# IndexedDB) are their own crate so an edit there recompiles that leaf.
+jawn-web-leaf = { path = "../jawn-web-leaf" }
 jawnjs = { path = "../jawnjs", optional = true }
 native-tls = { version = "0.2", optional = true }
 

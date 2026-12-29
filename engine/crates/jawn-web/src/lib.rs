@@ -25,7 +25,6 @@
 mod accessibility;
 mod anim;
 mod atspi_bridge;
-mod audio;
 mod canvas;
 mod content_process;
 mod css;
@@ -35,18 +34,14 @@ mod dynamic_assets;
 mod events;
 mod forms;
 mod image_decode;
-mod indexeddb;
 mod ipc;
 mod layout;
 mod layout_api;
-mod media;
 mod measure;
 mod modules;
 mod permissions;
 mod process;
 mod route_bridge;
-mod rtc;
-mod clipboard;
 mod backend;
 #[cfg(feature = "jawnjs")]
 mod jawnjs_backend;
@@ -58,6 +53,8 @@ mod timers;
 mod webgl;
 #[cfg(test)]
 mod page_wiring_tests;
+#[cfg(test)]
+mod leaf_page_tests;
 
 use std::sync::{Arc, Mutex};
 
@@ -74,6 +71,10 @@ pub use jawn_web_text::{bidi, encoding, font, html, text};
 // The network, storage and policy layer lives in `jawn-web-net`; re-export it
 // at the crate root so `crate::net`, `crate::storage`, ... paths are unchanged.
 pub use jawn_web_net::{cache, cache_storage, console, console_log, csp, download, history, http2, net, policy, routes, service_worker, spawn, storage, trust, update, url_api, webauthn, websocket, xhr};
+// The browser-feature leaves (WebAudio, media elements, WebRTC, clipboard and
+// IndexedDB) live in `jawn-web-leaf`; re-export them at the crate root so
+// every `crate::audio` / `crate::media` / `crate::rtc` path is unchanged.
+pub use jawn_web_leaf::{audio, clipboard, indexeddb, media, rtc};
 
 pub use bidi::{paragraph_direction, visual_runs, Direction, VisualRun};
 pub use cache::{CacheLookup, HttpCache};

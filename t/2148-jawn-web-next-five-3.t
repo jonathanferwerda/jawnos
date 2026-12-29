@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/style.rs engine/crates/jawn-web/src/layout.rs engine/crates/jawn-web/src/layout_api.rs engine/crates/jawn-web/src/indexeddb.rs engine/crates/jawn-web/src/events.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/style.rs engine/crates/jawn-web/src/layout.rs engine/crates/jawn-web/src/layout_api.rs engine/crates/jawn-web-leaf/src/indexeddb.rs engine/crates/jawn-web/src/events.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five jawn-web slices 3: CSS em/rem length units and
 #            min()/max()/clamp() functions, IndexedDB getKey/cursor.update/
 #            IDBKeyRange validation, the drag-and-drop JS shim with DragHub,
@@ -16,6 +16,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $leaf = "$root/engine/crates/jawn-web-leaf";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 
@@ -54,21 +55,21 @@ like($acceptance, qr/CSS `min\(\)`, `max\(\)` and `clamp\(\)` length functions l
 	'and the acceptance plan records them');
 
 # Slice 3: IndexedDB getKey, cursor.update and IDBKeyRange validation.
-like(read_file("$crate/src/indexeddb.rs"), qr/pub fn get_key\b/,
+like(read_file("$leaf/src/indexeddb.rs"), qr/pub fn get_key\b/,
 	'getKey is modelled');
-like(read_file("$crate/src/indexeddb.rs"), qr/pub fn index_get_key\b/,
+like(read_file("$leaf/src/indexeddb.rs"), qr/pub fn index_get_key\b/,
 	'for indexes');
-like(read_file("$crate/src/indexeddb.rs"), qr/__jawn_idb_get_key/,
+like(read_file("$leaf/src/indexeddb.rs"), qr/__jawn_idb_get_key/,
 	'with host functions');
-like(read_file("$crate/src/indexeddb.rs"), qr/__jawn_idb_index_get_key/,
+like(read_file("$leaf/src/indexeddb.rs"), qr/__jawn_idb_index_get_key/,
 	'for index getKey');
-like(read_file("$crate/src/indexeddb.rs"), qr/function makeKeyRange\b/,
+like(read_file("$leaf/src/indexeddb.rs"), qr/function makeKeyRange\b/,
 	'IDBKeyRange validates bounds');
-like(read_file("$crate/src/indexeddb.rs"), qr/includes: function/,
+like(read_file("$leaf/src/indexeddb.rs"), qr/includes: function/,
 	'and exposes includes');
-like(read_file("$crate/src/indexeddb.rs"), qr/update: source\.update/,
+like(read_file("$leaf/src/indexeddb.rs"), qr/update: source\.update/,
 	'cursors expose update');
-like(read_file("$crate/src/indexeddb.rs"),
+like(read_file("$leaf/src/indexeddb.rs"),
 	qr/fn indexeddb_get_key_cursor_update_and_range_includes\b/,
 	'covered by the getKey/update/range test');
 like($design, qr/IndexedDB `getKey`, `cursor\.update` and `IDBKeyRange` validation\s+landed 2026-12-24/,

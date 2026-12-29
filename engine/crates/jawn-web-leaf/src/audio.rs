@@ -3424,7 +3424,6 @@ fn string_arg(value: Option<&JsValue>, what: &str) -> Result<String, JsError> {
 mod tests {
     use super::*;
     use crate::runtime::test_support::RecordingRuntime;
-    use crate::Page;
 
     fn assert_close(actual: &[f32], expected: &[f32]) {
         assert_eq!(actual.len(), expected.len());
@@ -4181,21 +4180,6 @@ mod tests {
                 )
                 .unwrap(),
             JsValue::Bool(false)
-        );
-    }
-
-    #[test]
-    fn page_web_audio_wiring_exposes_the_context() {
-        let page = Page::parse("<p>hi</p>");
-        assert_eq!(page.audio.sample_rate(), 48_000);
-        let mut runtime = RecordingRuntime::new();
-        page.install_web_audio_host_functions(&mut runtime)
-            .unwrap();
-        assert_eq!(
-            runtime
-                .call_global("__jawn_audio_sample_rate", &[])
-                .unwrap(),
-            JsValue::Number(48_000.0)
         );
     }
 
