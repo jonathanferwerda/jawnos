@@ -3958,12 +3958,17 @@ open on job 00000418.
   with the window re-navigated, and a resize + input-forwarding round trip.
   Existing crate tests stay green (a8_android_five_slices 8 passed,
   a8_android_parity 5 passed). `cargo test -p jawn-web-android`.
-- **Device verification pending:** the on-device run (SM-S721W phone,
-  `JawnNativeWebActivity` loading the real Manager page in the separate content
-  process and binding its surface) is still open; the A8.1 page-fetch blocker
-  (job 00000368, paired Manager endpoint `goujawn` offline, `:45545` unreachable
-  from the app tailnet) must clear first. ABI wiring in `abi.rs` for the app's
-  JNI shim to drive `AndroidContentHost` is the next step after that.
+- **A8.1 blocker cleared 2026-12-29 (job 00000368):** on the connected
+  SM-S721W (phone app 1576 / 0.118.578, `loopback_manager: true`,
+  `working_port: 45545`), `JawnNativeWebActivity` attached its 1080x2340
+  SurfaceView and loaded the real Manager page: after one transient first-launch
+  `ConnectException`, the retry answered `401` and reminted the session, then
+  logged `native web: loadHtml=1` on successive 30 s refreshes
+  (`~/manager.log` lines 87302-87678; Manager logged GET /manager/ 200 from
+  127.0.0.1). The paired-goujawn/domain fetch failure is gone with loopback
+  Manager config; A8.1 is met. The separate-content-process device run is still
+  open: this run used the in-process host fallback (no `content load` log), so
+  A8.2 on-device verification remains the next step.
 
 ## 58. A8.2 Android content-process ABI wiring landed 2026-12-27 (job 00000321)
 
@@ -4009,8 +4014,10 @@ open on job 00000418.
   launch falls back to the A8.1 in-process host otherwise. `native-web.t` pins
   the symbols; the release APK 0.118.561 carries the guest binary from
   `build_engine.pl --android` and was published as `jawnos-app-1559-0.118.561.apk`
-  with engine runtime part 0.1.7569. Phone verification stays blocked by the
-  A8.1 endpoint (job 00000368).
+  with engine runtime part 0.1.7569. A8.1 cleared on the phone 2026-12-29
+  (job 00000368: app 1576 / 0.118.578 loaded the Manager page via loopback);
+  the content-process run on the phone is still open because this launch
+  fell back to the in-process host.
 ## 58. jawn-web same-origin img icons landed 2026-12-27 (job 00000475)
 
 - **`img` and CSS backgrounds load same-origin URLs:** `image_decode.rs` adds

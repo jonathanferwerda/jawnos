@@ -6858,8 +6858,12 @@ records a crash and relaunches/re-navigates after the supervisor backoff;
 `attach`/`detach`/`resize` rebind the surface; input and `pump` cross the IPC
 channel. Host tests: `engine/crates/jawn-web-android/tests/a8_android_multiprocess.rs`
 (4 passed, 2026-12-27) and the existing crate tests stay green. Device
-verification on the phone awaits the A8.1 endpoint blocker (job 00000368); the
-app's JNI shim (`abi.rs`) wiring to this host is the follow-up.
+verification on the phone is still open: the A8.1 blocker cleared 2026-12-29
+(job 00000368: phone app 1576 / 0.118.578 with `loopback_manager: true`
+loaded the Manager page after a 401 remint and logged `native web: loadHtml=1`
+on successive refreshes), but that launch used the in-process fallback; the
+separate-content-process device run and app JNI shim (`abi.rs`) wiring are the
+follow-up.
 
 ### jawnjs function AST sharing and heap stats landed 2026-12-27 (job 00000473)
 
@@ -6888,8 +6892,10 @@ executable `libjawn_web_host.so` in the app's jniLibs. Host tests:
 `tests/a8_android_content_bin.rs` (real guest handshake/navigate/capture/shutdown,
 2 passed); `t/2215-jawn-web-a8-content-abi.t` pins it. The app shim/Java/Activity
 wiring landed in app 0.118.561 (versionCode 1559, termux-app commit d3981173);
-the APK carries `libjawn_web_host.so` beside `libjawn_web_android.so`. Phone
-verification remains open (A8.1 blocker job 00000368).
+the APK carries `libjawn_web_host.so` beside `libjawn_web_android.so`. A8.1
+cleared on the phone 2026-12-29 (job 00000368: app 1576 / 0.118.578 loaded
+the Manager page over loopback 127.0.0.1:45545); the separate-content-process
+device run is still open.
 ### jawn-web same-origin img icons landed 2026-12-27 (job 00000475)
 
 `jawn-web` layout now paints same-origin `<img src>` and CSS background images
