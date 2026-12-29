@@ -756,6 +756,55 @@ fn write_superblock_slot(
     Ok(())
 }
 
+fn probe_boot_page_size(file: &mut File, file_len: u64) -> Result<usize, StorageError> {
+    // Fast path: a readable boot envelope in slot 0 carries page_size.
+    let mut probe = [0u8; BOOT_ENVELOPE_LEN];
+    if file.seek(SeekFrom::Start(0)).is_ok() && file.read_exact(&mut probe).is_ok() {
+        if let Ok(env) = BootEnvelope::decode(&probe) {
+            if validate_page_size(env.page_size as usize).is_ok() {
+                return Ok(env.page_size as usize);
+            }
+        }
+        // Magic + page_size may still be readable when the rest of the slot 0
+        // envelope was torn (cipher/kdf/wrap damage).
+        if &probe[0..8] == DB_MAGIC
+            && u16::from_le_bytes([probe[8], probe[9]]) == FORMAT_VERSION
+        {
+            let ps = u32::from_le_bytes([probe[12], probe[13], probe[14], probe[15]]) as usize;
+            if validate_page_size(ps).is_ok() {
+                return Ok(ps);
+            }
+        }
+    }
+    // Slot 0's envelope is unreadable: probe the supported page sizes for a
+    // valid boot envelope in slot 1 (offset == page_size).
+    for ps in [
+        jawnql_page::MIN_PAGE_SIZE,
+        8192usize,
+        16384,
+        32768,
+        jawnql_page::MAX_PAGE_SIZE,
+    ] {
+        if (ps + BOOT_ENVELOPE_LEN) as u64 > file_len {
+            continue;
+        }
+        let mut probe = [0u8; BOOT_ENVELOPE_LEN];
+        if file.seek(SeekFrom::Start(ps as u64)).is_ok()
+            && file.read_exact(&mut probe).is_ok()
+        {
+            if let Ok(env) = BootEnvelope::decode(&probe) {
+                if env.page_size as usize == ps {
+                    return Ok(ps);
+                }
+            }
+        }
+    }
+    Err(StorageError::new(
+        "SUPERBLOCK_CORRUPT",
+        "boot envelope is missing or its page_size is invalid",
+    ))
+}
+
 struct OpenedSlot {
     generation: u64,
     file_uuid: FileUuid,
@@ -932,19 +981,9 @@ impl Store {
         if file_len < jawnql_page::MIN_PAGE_SIZE as u64 {
             return Err(StorageError::new("SUPERBLOCK_CORRUPT", "file shorter than one page"));
         }
-        // Read the first 120 bytes of slot 0 to learn page_size, then validate
-        // both full slots.
-        let mut probe = [0u8; BOOT_ENVELOPE_LEN];
-        file.seek(SeekFrom::Start(0))?;
-        file.read_exact(&mut probe)
-            .map_err(|_| StorageError::new("SUPERBLOCK_CORRUPT", "missing slot 0"))?;
-        let page_size = u32::from_le_bytes([probe[12], probe[13], probe[14], probe[15]]) as usize;
-        if validate_page_size(page_size).is_err() {
-            return Err(StorageError::new(
-                "SUPERBLOCK_CORRUPT",
-                format!("boot page_size {page_size} invalid"),
-            ));
-        }
+        // Learn page_size from slot 0's boot envelope, falling back to slot 1
+        // when slot 0's envelope was torn, then validate both full slots.
+        let page_size = probe_boot_page_size(&mut file, file_len)?;
         let mut errors = Vec::new();
         let mut slots: Vec<OpenedSlot> = Vec::new();
         for slot in 0..2u64 {
@@ -1444,13 +1483,29 @@ impl Store {
             .write(true)
             .open(&tmp)?;
         new_file.set_len(pages_before * self.options.page_size as u64)?;
+        // Write BOTH superblock slots (two consecutive generations) so the new
+        // file is valid at offset 0 no matter which slot the current generation
+        // maps to; slot 0 always carries a readable boot envelope.
+        let g1 = self.generation;
         write_superblock_slot(
             &mut new_file,
             self.suite,
             &self.dek,
             &self.file_uuid,
             self.options.page_size,
-            self.generation,
+            g1,
+            self.key_epoch,
+            &self.wrapped_dek,
+            &self.superblock,
+        )?;
+        let g2 = g1 + 1;
+        write_superblock_slot(
+            &mut new_file,
+            self.suite,
+            &self.dek,
+            &self.file_uuid,
+            self.options.page_size,
+            g2,
             self.key_epoch,
             &self.wrapped_dek,
             &self.superblock,
@@ -1472,6 +1527,7 @@ impl Store {
         }
         new_file.sync_data()?;
         fs::rename(&tmp, &self.path)?;
+        self.generation = g2;
         self.file = OpenOptions::new().read(true).write(true).open(&self.path)?;
         let new_len = fs::metadata(&self.path)?.len();
         Ok(CompactReport {
@@ -1980,6 +2036,40 @@ mod tests {
         assert_eq!(report.pages_before, 3);
         assert_eq!(report.pages_after, 3);
         assert!(same_payload(&store.read_page(page).unwrap(), &payload));
+        assert!(store.check(false).ok);
+        drop(store);
+        // Regression: the compacted file must reopen cleanly (slot 0 carries a
+        // readable boot envelope after both slots are rewritten).
+        let reopened = Store::open(&path, &house_key()).unwrap();
+        assert!(same_payload(&reopened.read_page(page).unwrap(), &payload));
+        assert!(reopened.check(false).ok);
+        drop(reopened);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn torn_slot_zero_boot_envelope_falls_back_to_slot_one() {
+        let path = temp_path("torn-slot-zero");
+        let payload = page_payload(PageType::BtreeLeaf, &[b"slot-one-fallback"], 0);
+        {
+            let mut store =
+                Store::create(&path, &house_key(), 0, StoreOptions::default()).unwrap();
+            store.put_page(PageType::BtreeLeaf, &payload).unwrap();
+            store.commit().unwrap();
+            // Checkpoint writes generation 2 into slot 1, leaving slot 0 at
+            // generation 1.
+            store.checkpoint().unwrap();
+        }
+        // Zero slot 0's 120-byte boot envelope (a torn slot 0 write).
+        let mut bytes = fs::read(&path).unwrap();
+        for b in &mut bytes[0..BOOT_ENVELOPE_LEN] {
+            *b = 0;
+        }
+        fs::write(&path, &bytes).unwrap();
+        // Open probes page sizes and finds the valid slot 1 at offset page_size.
+        let store = Store::open(&path, &house_key()).unwrap();
+        assert!(same_payload(&store.read_page(2).unwrap(), &payload));
+        assert_eq!(store.superblock().last_commit_seq, 1);
         assert!(store.check(false).ok);
         drop(store);
         cleanup(&path);

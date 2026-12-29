@@ -467,6 +467,14 @@ with no gate regression; the cutover gate compares the live house snapshot befor
   tests covering create/commit/read/checkpoint, WAL recovery, torn-tail
   recovery, zero-plaintext file/WAL scan, tamper/wrong-key, page swap, rekey,
   backup/restore verification, compaction and codec threshold policy.
+- Crash injection (cfg(test)-only `CrashPoint` hooks): crash before the WAL write,
+  a torn WAL batch keeping the previous commit, mid-checkpoint after the page
+  writes before the superblock, a torn new superblock slot falling back to the
+  previous generation, and a crash after the superblock write before WAL
+  truncation (idempotent replay; recovery skips frames at or below the
+  superblock `checkpoint_lsn`). `compact` writes both superblock slots into the
+  rewritten file and `open` probes the supported page sizes to fall back to slot
+  1 when slot 0's boot envelope is torn (18 crate tests).
 - The usable page payload is `page_size - 44` bytes when stored raw
   (`max_payload_size`): 16-byte frame header + 12-byte codec frame header +
   16-byte AEAD tag. FFI/CLI wrappers are job 750 (Jens half); the `jawnqld`

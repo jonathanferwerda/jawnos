@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7859 - jawnql storage fix: compact rewrites both superblock slots; open falls back to slot 1 when slot 0 boot envelope is torn
 - v0.1.7858 - studio-audio #200 partial: decode-to-clock sync jawn-video-core ffmpeg.rs: frame_clock_sync Present/Wait/Drop within one frame of the engine clock; 7 cargo tests green; decode/pts infra reused. Slice open: live preview loop, ffmpeg build, two-camera gate need cameras; no trailer. P7 doc updated.
 - v0.1.7857 - jawnql build: stage release artifacts and .update sidecars (job 757)
 - v0.1.7856 - CLI scripts batch 2: UTF-8 output layers for coding/audit text scripts

@@ -61,6 +61,8 @@ like($lib, qr/fn crash_mid_checkpoint_pages_recovers_from_wal/, 'the mid-checkpo
 like($lib, qr/fn crash_torn_superblock_slot_falls_back_to_previous_generation/, 'the torn superblock slot test exists');
 like($lib, qr/fn crash_after_superblock_before_wal_truncate_replays_idempotently/, 'the idempotent WAL replay test exists');
 like($lib, qr/enum CrashPoint/, 'the cfg(test) crash-point harness is defined');
+like($lib, qr/fn torn_slot_zero_boot_envelope_falls_back_to_slot_one/, 'the torn slot-0 fallback test exists');
+like($lib, qr/fn probe_boot_page_size/, 'open probes slot 1 for page_size when slot 0 is torn');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {
@@ -72,7 +74,7 @@ SKIP: {
 	skip 'no cargo toolchain on this machine', 2 unless length $cargo;
 	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawnql-storage 2>&1`;
 	is($? >> 8, 0, 'cargo test -p jawnql-storage passes') or diag($out);
-	like($out, qr/test result: ok\. 17 passed/, 'the storage crate unit tests passed');
+	like($out, qr/test result: ok\. 18 passed/, 'the storage crate unit tests passed');
 }
 
 done_testing();
