@@ -311,9 +311,73 @@ pub const MAX_PAGE_IMAGES: usize = 256;
 /// from memory after the first fetch instead of refetching and re-decoding it
 /// on every frame. A failed source is remembered as `None`, so a missing icon
 /// is requested once rather than on every frame.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct ImageCache {
-    inner: Arc<Mutex<HashMap<String, Option<Arc<ImageData>>>>>,
+    inner: Arc<Mutex<ImageCacheState>>,
+}
+
+/// Retention limits for the per-Page decoded image cache (job 00000592): a
+/// long-lived SPA session otherwise accumulates every decoded photo bitmap
+/// forever (~1.29GB late PSS). The byte cap holds a generous visible working
+/// set (preload runs before every frame, so a smaller cap would refetch and
+/// re-decode each frame) while the entry cap bounds tiny icons and `None`
+/// failure markers. Eviction only drops the cache's `Arc`; scenes already
+/// holding the image keep painting it until the next repaint.
+pub const DEFAULT_IMAGE_CACHE_MAX_BYTES: usize = 128 * 1024 * 1024;
+pub const DEFAULT_IMAGE_CACHE_MAX_ENTRIES: usize = 512;
+
+struct ImageCacheState {
+    entries: HashMap<String, (Option<Arc<ImageData>>, u64)>,
+    bytes: usize,
+    seq: u64,
+    max_bytes: usize,
+    max_entries: usize,
+}
+
+impl Default for ImageCache {
+    fn default() -> ImageCache {
+        ImageCache::with_limits(
+            DEFAULT_IMAGE_CACHE_MAX_BYTES,
+            DEFAULT_IMAGE_CACHE_MAX_ENTRIES,
+        )
+    }
+}
+
+fn image_entry_bytes(image: &Option<Arc<ImageData>>) -> usize {
+    image
+        .as_ref()
+        .map_or(0, |data| data.pixels.capacity() * std::mem::size_of::<jawn_ui::Color>())
+}
+
+impl ImageCacheState {
+    fn touch(&mut self) -> u64 {
+        self.seq += 1;
+        self.seq
+    }
+
+    fn put(&mut self, key: String, image: Option<Arc<ImageData>>) {
+        let bytes = image_entry_bytes(&image);
+        let seq = self.touch();
+        if let Some((old, _)) = self.entries.insert(key, (image, seq)) {
+            self.bytes = self.bytes.saturating_sub(image_entry_bytes(&old));
+        }
+        self.bytes += bytes;
+        self.evict();
+    }
+
+    fn evict(&mut self) {
+        while self.bytes > self.max_bytes || self.entries.len() > self.max_entries {
+            let oldest = self
+                .entries
+                .iter()
+                .min_by_key(|(_, (_, seq))| *seq)
+                .map(|(key, _)| key.clone());
+            let Some(oldest) = oldest else { break };
+            if let Some((old, _)) = self.entries.remove(&oldest) {
+                self.bytes = self.bytes.saturating_sub(image_entry_bytes(&old));
+            }
+        }
+    }
 }
 
 impl ImageCache {
@@ -321,23 +385,62 @@ impl ImageCache {
         ImageCache::default()
     }
 
-    fn lock(&self) -> MutexGuard<'_, HashMap<String, Option<Arc<ImageData>>>> {
-        self.inner
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
+    /// A cache with explicit retention limits (mirrors `HttpCache::with_limits`).
+    pub fn with_limits(max_bytes: usize, max_entries: usize) -> ImageCache {
+        ImageCache {
+            inner: Arc::new(Mutex::new(ImageCacheState {
+                entries: HashMap::new(),
+                bytes: 0,
+                seq: 0,
+                max_bytes: max_bytes.max(1),
+                max_entries: max_entries.max(1),
+            })),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, ImageCacheState> {
+        self.inner.lock().unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    /// Number of retained entries (including remembered failures).
+    pub fn len(&self) -> usize {
+        self.lock().entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Decoded pixel bytes currently retained.
+    pub fn cached_bytes(&self) -> usize {
+        self.lock().bytes
+    }
+
+    pub fn clear(&self) {
+        let mut state = self.lock();
+        state.entries.clear();
+        state.bytes = 0;
     }
 
     pub fn get(&self, src: &str) -> Option<Arc<ImageData>> {
-        self.lock().get(src.trim()).cloned().flatten()
+        let mut state = self.lock();
+        let seq = state.touch();
+        match state.entries.get_mut(src.trim()) {
+            Some((entry, entry_seq)) => {
+                *entry_seq = seq;
+                entry.clone()
+            }
+            None => None,
+        }
     }
 
     pub fn is_known(&self, src: &str) -> bool {
-        self.lock().contains_key(src.trim())
+        self.lock().entries.contains_key(src.trim())
     }
 
     pub fn insert(&self, src: &str, image: Option<ImageData>) -> Option<Arc<ImageData>> {
         let stored = image.map(Arc::new);
-        self.lock().insert(src.trim().to_string(), stored.clone());
+        self.lock().put(src.trim().to_string(), stored.clone());
         stored
     }
 
@@ -351,13 +454,19 @@ impl ImageCache {
         cookies: &CookieJar,
     ) -> Option<Arc<ImageData>> {
         let key = src.trim();
-        if let Some(entry) = self.lock().get(key) {
-            return entry.clone();
+        {
+            let mut state = self.lock();
+            let seq = state.touch();
+            if let Some((entry, entry_seq)) = state.entries.get_mut(key) {
+                let hit = entry.clone();
+                *entry_seq = seq;
+                return hit;
+            }
         }
         let stored = load_image_source(page_url, key, network, cookies)
             .ok()
             .map(Arc::new);
-        self.lock().insert(key.to_string(), stored.clone());
+        self.lock().put(key.to_string(), stored.clone());
         stored
     }
 
@@ -3377,6 +3486,63 @@ mod tests {
         assert_eq!((image.width, image.height), (4, 4));
         assert_eq!(image.pixels[0], Color::rgba(255, 0, 0, 255));
         handle.join().unwrap();
+    }
+
+    #[test]
+    fn image_cache_evicts_least_recently_used_under_byte_and_entry_caps() {
+        // (job 00000592) 4x4 images are 64 bytes of pixels.
+        fn tiny_image(color: Color) -> ImageData {
+            ImageData {
+                width: 4,
+                height: 4,
+                pixels: vec![color; 16],
+            }
+        }
+        let cache = ImageCache::with_limits(128, 2);
+        let clipped_a = cache.insert("a", Some(tiny_image(Color::rgba(255, 0, 0, 255))));
+        cache.insert("b", Some(tiny_image(Color::rgba(0, 255, 0, 255))));
+        cache.insert("c", Some(tiny_image(Color::rgba(0, 0, 255, 255))));
+        assert!(cache.cached_bytes() <= 128, "bytes {}", cache.cached_bytes());
+        assert!(cache.len() <= 2);
+        assert!(cache.get("a").is_none(), "least recently used evicted");
+        assert!(cache.get("c").is_some());
+        // An Arc cloned out before eviction still paints correctly.
+        assert_eq!(
+            clipped_a.expect("insert returns the image").pixels[0],
+            Color::rgba(255, 0, 0, 255)
+        );
+
+        // get() refreshes recency: touching "a" makes "b" the victim.
+        let cache = ImageCache::with_limits(128, 512);
+        cache.insert("a", Some(tiny_image(Color::rgba(255, 0, 0, 255))));
+        cache.insert("b", Some(tiny_image(Color::rgba(0, 255, 0, 255))));
+        assert!(cache.get("a").is_some());
+        cache.insert("c", Some(tiny_image(Color::rgba(0, 0, 255, 255))));
+        assert!(cache.get("a").is_some(), "touched entry survives");
+        assert!(cache.get("b").is_none(), "untouched entry evicted");
+
+        // Replacing a key does not double-count its bytes.
+        let cache = ImageCache::with_limits(128, 512);
+        cache.insert("a", Some(tiny_image(Color::rgba(255, 0, 0, 255))));
+        cache.insert("a", Some(tiny_image(Color::rgba(0, 255, 0, 255))));
+        assert_eq!(cache.cached_bytes(), 64);
+        assert_eq!(cache.len(), 1);
+
+        // An image larger than the whole budget is returned but not retained.
+        let cache = ImageCache::with_limits(16, 512);
+        let big = cache.insert("big", Some(tiny_image(Color::rgba(9, 9, 9, 255))));
+        assert!(big.is_some());
+        assert!(cache.get("big").is_none());
+        assert_eq!(cache.cached_bytes(), 0);
+
+        // Remembered failures count toward the entry cap and evict by LRU.
+        let cache = ImageCache::with_limits(1 << 20, 2);
+        cache.insert("missing-a", None);
+        cache.insert("missing-b", None);
+        cache.insert("missing-c", None);
+        assert_eq!(cache.len(), 2);
+        assert!(!cache.is_known("missing-a"));
+        assert!(cache.is_known("missing-c"));
     }
 
     #[test]
