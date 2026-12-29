@@ -96,11 +96,29 @@ subtest 'reverse path dependencies narrow to the files that name the changed mod
 };
 
 subtest 'a changed module that no dependent names drags nothing in' => sub {
-	my ($code, $out) = run_script('--files', 'engine/crates/jawn-web-leaf/src/audio.rs');
+	my ($code, $out) = run_script('--files', 'engine/crates/jawn-web-net/src/net/content_encoding.rs');
 	is($code, 0, 'exits 0');
 	like($out, qr/selected 1 engine test unit/, 'just the one module unit');
-	like($out, qr/jawn-web-leaf\s+--lib audio\b/, 'jawn-web-leaf audio only');
+	like($out, qr/jawn-web-net\s+--lib net::content_encoding\b/, 'jawn-web-net content_encoding only');
+	unlike($out, qr/jawn-web-host\s+whole crate/, 'no dependent crate is dragged in whole');
 	unlike($out, qr/jawn-web-android/, 'android is not dragged in by a word like `buffer`');
+};
+
+subtest 'a sibling module narrows through re-export aliases in the dependents' => sub {
+	my ($code, $out) = run_script('--files', 'engine/crates/jawn-web-dom/src/canvas.rs');
+	is($code, 0, 'canvas exits 0');
+	like($out, qr/jawn-web-dom\s+--lib canvas\b/, 'the changed dom module runs');
+	like($out, qr/jawn-web-host\s+--lib page\b/, 'host page names the CanvasHub re-export');
+	like($out, qr/jawn-web-shims\s+--lib webgl\b/, 'shims webgl names crate::canvas');
+	like($out, qr/jawn-web\s+--test canvas_path2d\b/, 'the facade test that names canvas runs');
+	unlike($out, qr/jawn-web-host\s+whole crate/, 'the host crate is not dragged in whole');
+	unlike($out, qr/jawn-web\s+whole crate/, 'nor the facade crate');
+
+	my ($code2, $out2) = run_script('--files', 'engine/crates/jawn-web-leaf/src/audio.rs');
+	is($code2, 0, 'audio exits 0');
+	like($out2, qr/jawn-web-leaf\s+--lib audio\b/, 'the changed leaf module runs');
+	like($out2, qr/jawn-web-host\s+--lib page\b/, 'host page names the audio re-export');
+	unlike($out2, qr/jawn-web-host\s+whole crate/, 'host is not whole for an audio change');
 };
 
 subtest 'a manifest change still runs the dependent whole' => sub {

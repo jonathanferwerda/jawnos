@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7807 - engine_tests.pl: narrow sibling jawn-web crate module edits through re-export tables
 - v0.1.7806 - Peasantry: auto-create a team for a wide roadmap slice
 - v0.1.7805 - reading: CID/ToUnicode PDF decode in the home extractor (follow-up 622)
 - v0.1.7804 - Repair Latin-1-control mojibake too (iso-8859-1 fallback after cp1252) so stored board titles fix fully. Jawn-Job: 00000720

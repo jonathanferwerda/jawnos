@@ -282,26 +282,382 @@ sub package_files {
 	return @out;
 }
 
-# A file in the dependent names one of the changed module's public symbols
-# through the dependency's own path: a qualified `jawn_ui::text_size`
-# (or `jawn_ui::host::Host`) or an entry in a `use jawn_ui::{...}` list.
-# The qualified form is what keeps a local `buffer` or `present` in another
-# crate from counting as a use of jawn-web's audio module.
-sub mentions_any {
-	my ($file, $dep_ident, @symbols) = @_;
+# --- re-export tables and dependent narrowing --------------------------------
+# A sibling crate's module can be named by a dependent in two ways: directly
+# through the dependency's Rust path, or through a crate-root re-export.
+# `jawn-web-host/src/exports.rs` turns `pub use jawn_web_dom::{dom, canvas}`
+# into local `crate::dom` / `crate::canvas` aliases and re-exports individual
+# items (`pub use dom::{Dom, NodeId}`), and `jawn-web` forwards the host's root
+# with `pub use jawn_web_host::*;`. Read those `pub use` tables so a sibling
+# module edit narrows to the dependent files that actually name the module or
+# one of its symbols, instead of treating the table file itself (often lib.rs)
+# as a whole-crate use.
+
+my %pkg_ident;
+for my $p (values %pkgs) {
+	(my $id = $p->{name}) =~ s/-/_/g;
+	$pkg_ident{$id} = $p->{name};
+}
+
+my %exports_cache;
+my %exports_building;
+
+sub source_modules {
+	my $pkg = shift;
+	my $lib = read_text("$root/$pkg->{dir}/src/lib.rs");
+	my %mod;
+	while ($lib =~ /^\s*(?:pub\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;/mg) {
+		$mod{$1} = 1;
+	}
+	return \%mod;
+}
+
+sub strip_pub_uses {
+	my $text = shift;
+	$text =~ s/^\s*pub\s+use\s+[^;]+;//msg;
+	return $text;
+}
+
+sub strip_comments {
+	my $text = shift;
+	$text =~ s{//[^\n]*}{}g;
+	return $text;
+}
+
+sub split_use_entries {
+	my $inner = shift;
+	my @entries;
+	for my $part (split /,/, $inner) {
+		$part =~ s/^\s+|\s+$//g;
+		next unless length $part;
+		my ($name, $alias) = $part =~ /^([A-Za-z_][A-Za-z0-9_]*)(?:\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?$/;
+		next unless defined $name;
+		push @entries, [ $name, defined $alias ? $alias : $name ];
+	}
+	return @entries;
+}
+
+sub parse_use_clause {
+	my $clause = shift;
+	$clause =~ s/\s+/ /g;
+	$clause =~ s/^\s+|\s+$//g;
+	return { star => 1, base => $1 } if $clause =~ m!^(.*?)\s*::\s*\*\s*$!;
+	if ($clause =~ m!^(.*?)\s*::\s*\{([^}]*)\}\s*$!s) {
+		return { base => $1, entries => [ split_use_entries($2) ] };
+	}
+	my ($path, $alias);
+	if ($clause =~ m!^(.*?)\s+as\s+([A-Za-z_][A-Za-z0-9_]*)\s*$!) {
+		($path, $alias) = ($1, $2);
+	}
+	else { $path = $clause }
+	my @seg = split /\s*::\s*/, $path;
+	my $name = pop @seg;
+	return undef unless defined $name && length $name;
+	return { base => join('::', @seg), name => $name, alias => defined $alias ? $alias : $name };
+}
+
+sub module_file {
+	my ($pkg, $module) = @_;
+	my $base = "$pkg->{dir}/src/" . join('/', split /::/, $module);
+	for my $candidate ("$base.rs", "$base/mod.rs") {
+		return $candidate if -f "$root/$candidate";
+	}
+	return '';
+}
+
+sub resolve_base {
+	my ($pkg, $base, $env) = @_;
+	return undef unless defined $base;
+	my @seg = split /\s*::\s*/, $base;
+	return undef unless @seg;
+	if ($seg[0] eq 'crate' || $seg[0] eq 'self' || $seg[0] eq 'super') { shift @seg; }
+	return { kind => 'crate', pkg => $pkg->{name} } unless @seg;
+	my $first = shift @seg;
+	my $target;
+	if (exists $env->{$first}) {
+		$target = { %{ $env->{$first} } };
+	}
+	elsif (exists $pkg_ident{$first}) {
+		my $dpkg = $pkg_ident{$first};
+		unless (@seg) {
+			return { kind => 'crate', pkg => $dpkg };
+		}
+		my $sub = shift @seg;
+		my $dex = package_exports($dpkg);
+		$target = exists $dex->{$sub}
+			? { %{ $dex->{$sub} } }
+			: { kind => 'item', pkg => $dpkg, module => '', item => $sub };
+	}
+	elsif (-f "$root/$pkg->{dir}/src/$first.rs" || -d "$root/$pkg->{dir}/src/$first") {
+		$target = { kind => 'module', pkg => $pkg->{name}, module => $first };
+	}
+	else { return undef; }
+	if (@seg) {
+		if (($target->{kind} || '') eq 'module' || ($target->{kind} || '') eq 'crate') {
+			my $m = join('::', grep { length } ($target->{module} // '', @seg));
+			$target = { kind => 'module', pkg => $target->{pkg}, module => $m };
+		}
+		else {
+			$target = { kind => 'item', pkg => $target->{pkg}, module => $target->{module} // '', item => $seg[-1] };
+		}
+	}
+	return $target;
+}
+
+sub export_name {
+	my ($out, $env, $name, $entry) = @_;
+	$out->{$name} = $entry unless exists $out->{$name};
+	$env->{$name} = $entry;
+}
+
+sub process_export_file {
+	my ($file, $pkg, $out, $env, $seen) = @_;
+	return if $seen->{$file}++;
 	my $text = read_text("$root/$file");
-	return 0 unless length $text;
-	return 0 unless $text =~ /\b\Q$dep_ident\E\s*::/;
-	for my $symbol (@symbols) {
+	return unless length $text;
+	# `use crate::{a, b};` aliases local modules for later `pub use a::{...}`.
+	while ($text =~ /^\s*use\s+crate\s*::\s*\{([^}]*)\}\s*;/mg) {
+		for my $part (split /,/, $1) {
+			$part =~ s/^\s+|\s+$//g;
+			next unless $part =~ /^([A-Za-z_][A-Za-z0-9_]*)$/;
+			$env->{$1} ||= { kind => 'module', pkg => $pkg->{name}, module => $1 };
+		}
+	}
+	my @clauses;
+	while ($text =~ /^\s*pub\s+use\s+([^;]+);/mg) {
+		push @clauses, $1;
+	}
+	for my $clause (@clauses) {
+		my $u = parse_use_clause($clause);
+		next unless $u;
+		my $base = resolve_base($pkg, $u->{base}, $env);
+		if ($u->{star}) {
+			next unless $base;
+			if (($base->{kind} || '') eq 'crate' && $base->{pkg} ne $pkg->{name}) {
+				my $dex = package_exports($base->{pkg});
+				for my $name (keys %$dex) {
+					export_name($out, $env, $name, { %{ $dex->{$name} } });
+				}
+			}
+			elsif (($base->{kind} || '') eq 'module' && $base->{pkg} eq $pkg->{name}) {
+				my $mfile = module_file($pkg, $base->{module});
+				process_export_file($mfile, $pkg, $out, $env, $seen) if length $mfile;
+			}
+			next;
+		}
+		next unless $base;
+		if ($u->{entries}) {
+			for my $pair (@{ $u->{entries} }) {
+				my ($name, $alias) = @$pair;
+				if ($name eq 'self') {
+					$alias = (split /\s*::\s*/, $u->{base})[-1] if $alias eq 'self';
+					export_name($out, $env, $alias, { %$base });
+					next;
+				}
+				if (($base->{kind} || '') eq 'crate') {
+					my $dex = package_exports($base->{pkg});
+					if (exists $dex->{$name}) {
+						export_name($out, $env, $alias, { %{ $dex->{$name} } });
+					}
+					else {
+						export_name($out, $env, $alias, { kind => 'item', pkg => $base->{pkg}, module => '', item => $name });
+					}
+				}
+				elsif (($base->{kind} || '') eq 'module') {
+					export_name($out, $env, $alias, { kind => 'item', pkg => $base->{pkg}, module => $base->{module}, item => $name });
+				}
+			}
+		}
+		else {
+			my $name = $u->{alias};
+			if (($base->{kind} || '') eq 'crate') {
+				my $dex = package_exports($base->{pkg});
+				my $entry = exists $dex->{$u->{name}}
+					? { %{ $dex->{$u->{name}} } }
+					: { kind => 'item', pkg => $base->{pkg}, module => '', item => $u->{name} };
+				export_name($out, $env, $name, $entry);
+			}
+			elsif (($base->{kind} || '') eq 'module') {
+				export_name($out, $env, $name, { kind => 'item', pkg => $base->{pkg}, module => $base->{module}, item => $u->{name} });
+			}
+		}
+	}
+}
+
+sub package_exports {
+	my $name = shift;
+	return $exports_cache{$name} if exists $exports_cache{$name};
+	return {} if $exports_building{$name}++;
+	my $pkg = $pkgs{$name};
+	my %out;
+	my %env;
+	my $mods = source_modules($pkg);
+	for my $m (keys %$mods) {
+		$env{$m} = { kind => 'module', pkg => $name, module => $m };
+	}
+	my $lib = "$pkg->{dir}/src/lib.rs";
+	process_export_file($lib, $pkg, \%out, \%env, {}) if -f "$root/$lib";
+	my $lib_text = read_text("$root/$lib");
+	while ($lib_text =~ /^\s*pub\s+mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;/mg) {
+		$out{$1} ||= { kind => 'module', pkg => $name, module => $1 };
+	}
+	delete $exports_building{$name};
+	return $exports_cache{$name} = \%out;
+}
+
+sub path_re {
+	my $path = shift // '';
+	return join('\s*::\s*', map { quotemeta } grep { length } split /::/, $path);
+}
+
+sub direct_mentions {
+	my ($text, $changed_ident, $changed_module, $sym) = @_;
+	return 0 unless $text =~ /\b\Q$changed_ident\E\s*::/;
+	my @seg = grep { length } split /::/, $changed_module;
+	if (@seg) {
+		my $mod_re = join('\s*::\s*', map { quotemeta } @seg);
+		return 1 if $text =~ /\b\Q$changed_ident\E\s*::\s*$mod_re\b/;
+	}
+	for my $symbol (keys %$sym) {
 		next unless $text =~ /\b\Q$symbol\E\b/;
-		return 1 if $text =~ /\b\Q$dep_ident\E\s*::\s*(?:[A-Za-z_][A-Za-z0-9_]*\s*::\s*)*\Q$symbol\E\b/;
-		# `use jawn_ui::{InputEvent, Key, Host}` - the names live in one
-		# brace list after the crate path.
-		while ($text =~ /\buse\s+\Q$dep_ident\E\s*::\s*\{([^}]*)\}/gs) {
+		return 1 if $text =~ /\b\Q$changed_ident\E\s*::\s*(?:[A-Za-z_][A-Za-z0-9_]*\s*::\s*)*\Q$symbol\E\b/;
+		while ($text =~ /\buse\s+\Q$changed_ident\E\s*::\s*\{([^}]*)\}/gs) {
 			return 1 if $1 =~ /\b\Q$symbol\E\b/;
 		}
 	}
 	return 0;
+}
+
+sub entry_match {
+	my ($entry, $changed_pkg, $changed_module, $sym) = @_;
+	return unless ($entry->{pkg} // '') eq $changed_pkg;
+	my $module = $entry->{module} // '';
+	return unless length $module;
+	if (($entry->{kind} || '') eq 'module') {
+		return ('module', '') if $module eq $changed_module;
+		if (index($changed_module, $module . '::') == 0) {
+			return ('ancestor', substr($changed_module, length($module) + 2));
+		}
+		return;
+	}
+	if (($entry->{kind} || '') eq 'item' && $module eq $changed_module) {
+		return ('item', '') if !%$sym || $sym->{$entry->{item} // ''};
+	}
+	return;
+}
+
+sub entry_used_internal {
+	my ($text, $name, $type, $rest, $sym) = @_;
+	if ($type eq 'module') {
+		return 1 if $text =~ /\bcrate\s*::\s*\Q$name\E\b/;
+		return 1 if $text =~ /\bself\s*::\s*\Q$name\E\b/;
+	}
+	elsif ($type eq 'ancestor') {
+		my $rest_re = path_re($rest);
+		return 1 if length $rest_re && $text =~ /\bcrate\s*::\s*\Q$name\E\s*::\s*$rest_re\b/;
+		for my $symbol (keys %$sym) {
+			next unless $text =~ /\b\Q$symbol\E\b/;
+			return 1 if $text =~ /\bcrate\s*::\s*\Q$name\E\s*::\s*(?:[A-Za-z_][A-Za-z0-9_]*\s*::\s*)*\Q$symbol\E\b/;
+			while ($text =~ /\buse\s+crate\s*::\s*\Q$name\E\s*::\s*\{([^}]*)\}/gs) {
+				return 1 if $1 =~ /\b\Q$symbol\E\b/;
+			}
+		}
+	}
+	elsif ($type eq 'item') {
+		return 1 if $text =~ /\bcrate\s*::\s*\Q$name\E\b/;
+		if ($text =~ /\buse\s+crate\s*::\s*\*\s*;/ && $text =~ /\b\Q$name\E\b/) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+sub entry_used_external {
+	my ($text, $ident, $name, $type, $rest, $sym) = @_;
+	if ($type eq 'module') {
+		return 1 if $text =~ /\b\Q$ident\E\s*::\s*\Q$name\E\b/;
+		return 1 if $text =~ /\buse\s+\Q$ident\E\s*::\s*\Q$name\E\b/;
+		while ($text =~ /\buse\s+\Q$ident\E\s*::\s*\{([^}]*)\}/gs) {
+			return 1 if $1 =~ /\b\Q$name\E\b/;
+		}
+	}
+	elsif ($type eq 'ancestor') {
+		my $rest_re = path_re($rest);
+		return 1 if length $rest_re && $text =~ /\b\Q$ident\E\s*::\s*\Q$name\E\s*::\s*$rest_re\b/;
+		for my $symbol (keys %$sym) {
+			next unless $text =~ /\b\Q$symbol\E\b/;
+			return 1 if $text =~ /\b\Q$ident\E\s*::\s*\Q$name\E\s*::\s*(?:[A-Za-z_][A-Za-z0-9_]*\s*::\s*)*\Q$symbol\E\b/;
+			while ($text =~ /\buse\s+\Q$ident\E\s*::\s*\Q$name\E\s*::\s*\{([^}]*)\}/gs) {
+				return 1 if $1 =~ /\b\Q$symbol\E\b/;
+			}
+		}
+	}
+	elsif ($type eq 'item') {
+		return 1 if $text =~ /\b\Q$ident\E\s*::\s*\Q$name\E\b/;
+		while ($text =~ /\buse\s+\Q$ident\E\s*::\s*\{([^}]*)\}/gs) {
+			return 1 if $1 =~ /\b\Q$name\E\b/;
+		}
+		if ($text =~ /\buse\s+\Q$ident\E\s*::\s*\*\s*;/ && $text =~ /\b\Q$name\E\b/) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+sub dependent_hits {
+	my ($dep_name, $changed_pkg, $changed_ident, $changed_module, $symbols) = @_;
+	my $dep_pkg = $pkgs{$dep_name};
+	my %sym = map { $_ => 1 } @$symbols;
+	(my $own_ident = $dep_name) =~ s/-/_/g;
+	# Matching root exports of this package and its direct dependencies, grouped
+	# by the crate ident a source file would use to reach them.
+	my @groups;
+	my $own = package_exports($dep_name);
+	my @own_matches;
+	for my $name (keys %$own) {
+		my @m = entry_match($own->{$name}, $changed_pkg, $changed_module, \%sym);
+		push @own_matches, [ $name, @m ] if @m;
+	}
+	push @groups, { ident => $own_ident, matches => \@own_matches, internal => 1 } if @own_matches;
+	for my $dep_name (@{ $dep_pkg->{depends} || [] }) {
+		my $dex = package_exports($dep_name);
+		my @matches;
+		for my $name (keys %$dex) {
+			my @m = entry_match($dex->{$name}, $changed_pkg, $changed_module, \%sym);
+			push @matches, [ $name, @m ] if @m;
+		}
+		next unless @matches;
+		(my $did = $dep_name) =~ s/-/_/g;
+		push @groups, { ident => $did, matches => \@matches, internal => 0 };
+	}
+	my @hits;
+	for my $file (package_files($dep_pkg)) {
+		# A binary/main file has no narrow unit and would collapse the whole
+		# dependent; a library module or integration test is the test surface.
+		next if $file =~ m{/src/(?:bin/|main\.rs$)};
+		my $text = strip_pub_uses(strip_comments(read_text("$root/$file")));
+		next unless length $text;
+		my $hit = direct_mentions($text, $changed_ident, $changed_module, \%sym);
+		unless ($hit) {
+			my $external_own = $file =~ m{/(?:tests|src/bin)/};
+			for my $group (@groups) {
+				my $self_crate = $group->{ident} eq $own_ident && $group->{internal};
+				for my $m (@{ $group->{matches} }) {
+					my ($name, $type, $rest) = @$m;
+					if ($self_crate && !$external_own) {
+						$hit = 1 if entry_used_internal($text, $name, $type, $rest, \%sym);
+					}
+					else {
+						$hit = 1 if entry_used_external($text, $group->{ident}, $name, $type, $rest, \%sym);
+					}
+					last if $hit;
+				}
+				last if $hit;
+			}
+		}
+		push @hits, $file if $hit;
+	}
+	return @hits;
 }
 
 sub classify_file {
@@ -407,13 +763,14 @@ else {
 					$note->($dep, "$path (depends on $pkg_name; no public exports)");
 					next;
 				}
-				my @hit = grep { mentions_any($_, $dep_ident, @symbols) } package_files($pkgs{$dep});
+				my @hit = dependent_hits($dep, $pkg_name, $dep_ident, $value, \@symbols);
 				# jawn-ui's `Host` is the shared host surface; a change to it
 				# reaches almost every jawn-web file through `use jawn_ui::{...}`
 				# without the `jawn_ui::` path, so the narrowed selection is
-				# the whole crate there. Same for anything matching this much.
+				# the whole crate there. Same for anything matching this much,
+				# but a two-file crate narrows to its one naming module first.
 				my $dep_total = scalar package_files($pkgs{$dep});
-				if ($dep_total && @hit > 0 && @hit >= $dep_total / 2) {
+				if ($dep_total > 2 && @hit > 0 && @hit >= $dep_total / 2) {
 					$whole{$dep} = 1;
 					$note->($dep, "$path (depends on $pkg_name; $dep_total files name it)");
 					next;

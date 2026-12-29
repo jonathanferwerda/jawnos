@@ -1018,12 +1018,19 @@ the whole crate.
 - Packages are read from `engine/Cargo.toml` and the workspace members, and reverse path
 dependencies are followed *narrowed*: a manifest change runs the dependent whole, while a `src`
 module change runs only the dependent's files that name one of that module's public symbols through
-the dependency's path (`jawn_ui::text_size`, `use jawn_ui::{...}`) - a `jawn-ui` text-metrics
-change runs `jawn-web`'s `canvas`/`layout`/`style`/`text` modules and skips `jawn-web-android`, and
-a `jawnjs` parser change runs only `jawnjs`. A module with no public items (`layout_api`) drags
-nothing in, and symbols that half the dependent's files name fall back to the dependent whole. The
-audio engine is `jawn-audio` (`engine/src`, `engine/tests`) with `jawn-synth` and `jawn-drums`; the
-video engine is `jawn-video`.
+the dependency's path (`jawn_ui::text_size`, `use jawn_ui::{...}`) or through a crate-root
+re-export table (`pub use jawn_web_dom::{dom, canvas}` aliases `crate::dom`/`crate::canvas`, its item
+re-exports like `pub use dom::{Dom, NodeId}`, and a facade's `pub use jawn_web_host::*` so
+`jawn_web::Dom` resolves back to `jawn_web_dom::dom`). The re-export table itself is not counted as
+a dependent use, and binary/main files are not test units. A `jawn-ui` text-metrics change runs
+`jawn-web-dom`'s `canvas`/`layout`/`layout_api`/`style` and `jawn-web-text`'s `text`; a
+`jawn-web-dom` canvas change runs the dom module, `jawn-web-host`'s `page`, `jawn-web-shims`'s
+`webgl` and the `jawn-web` tests that name canvas - not `jawn-web-host` whole; a `jawn-web-net`
+`content_encoding` change drags no dependent in. A module with no public items (`layout_api`) drags
+nothing in, and symbols that half the dependent's files name fall back to the dependent whole
+unless the crate has two files, where the naming module wins. The audio engine is `jawn-audio`
+(`engine/src`, `engine/tests`) with `jawn-synth` and `jawn-drums`; the video engine is
+`jawn-video`.
 - `--run` reuses one shared `CARGO_TARGET_DIR` (`$JAWNOS_CARGO_TARGET_CACHE`, else
   `$XDG_CACHE_HOME/jawnos-cargo/engine`), caps `CARGO_BUILD_JOBS` (default 4, `--cargo-jobs`) and
   runs at nice 10 (`--nice 0` disables), so parallel engine agents do not each build a cold crate.
