@@ -1,0 +1,728 @@
+# jawnql on-disk format, crypto, MVCC, compression and JDoc
+
+**Status:** **slice 0 spec — 2026-12-29.** Normative for `jawnql-core`, `jawnql-page`,
+`jawnql-codec`, `jawnql-crypto`, `jawnql-wal`, `jawnql-txn`, `jawnql-fts`, `jawnql-cold`
+and the `jawnql-types`/`jawnql-codec` document value. Implementation lands in slices 1–8b
+of `docs/jawnql.md` (decisions 1–3, 13–15, 19, 22).
+**Read with:** `docs/jawnql.md` (decisions and roadmap), `docs/jawnql-scorecard.md`
+(budgets and the SQLite baseline), `docs/house-key-roles-and-shamir.md` (house key,
+doors and threshold recovery), `docs/AGENTS-facts.md` (row/sync fields).
+
+## 1. Scope and conventions
+
+This document fixes the version 1 file format so the storage core, the WAL/MVCC layer,
+backups and the native `DOCUMENT` value can be built and tested independently. The SQL
+subset, planner and compatibility shims are specified by the corpus and differential
+oracle from `scripts/jawnql_sql_corpus.pl`/`scripts/jawnql_differential.pl`
+(see §12 and §13).
+
+Conventions:
+
+- **Byte order** is little-endian (LE) for fixed integers. Byte arrays (UUIDS, keys,
+  strings) are raw bytes.
+- **Varint** means canonical unsigned LEB128 (7 bits per byte, high bit continues):
+  a value uses the fewest bytes and a zero byte is never a leading continuation.
+  Zigzag varint maps signed 64-bit integers: `n >= 0 ? 2n : -2n - 1`.
+- **Strings** are UTF-8 without Unicode normalization; validity (well-formed UTF-8) is
+  required on write and decode.
+- **Page numbers** are 64-bit unsigned physical offsets in units of `page_size`; page 0
+  and page 1 are the two superblock slots, data pages start at 2.
+- **LSN** is a 64-bit monotonically increasing log sequence number. **commit_seq** is a
+  64-bit total commit order. **HLC** is `(wall_ms << 16) | logical` (48-bit wall clock
+  milliseconds plus 16-bit logical counter, per decision 6).
+- **AEAD** is AES-256-GCM by default (cipher suite 1; 96-bit nonce, 128-bit tag);
+  cipher suite 2 is ChaCha20-Poly1305 with the same key/nonce sizes for platforms
+  without AES-NI. Cipher suite ids are recorded in the boot envelope (§3.1).
+- **Codec id** names a compression algorithm (§5). Codec ids are never inferred from
+  data; every compressed payload records the id that was used.
+- **Names** (`page_type`, record types, codec names) are numbers on disk and listed in
+  registries in this document; unknown ids are rejected, not guessed.
+- **All arithmetic** on lengths, counts and offsets is range-checked before use;
+  malformed pages, records and documents are errors (`FORMAT`, `CORRUPT`, `JDOC_*`), never
+  panics or out-of-bounds reads.
+
+## 2. File set
+
+A database is a directory-less file set with a shared file identifier (`file_uuid`):
+
+| File | Contents |
+|---|---|
+| `jawnos.db` (name chosen by the owner) | superblocks and encrypted pages; the database store |
+| `<db>.jwal` | encrypted redo WAL segments; bounded and recycled after checkpoints |
+| `<db>.snap-<snapshot_uuid>` | optional online snapshot/backup file (§10.4), fully encrypted |
+| `<db>.tmp-*` | temporary build files; encrypted and removed on completion or recovery |
+
+Whole-file copies, backups and snapshots are AEAD ciphertext; a byte scan of any of them
+must not reveal row text, JSON keys/values or `sqlite_master` SQL (`zero-plaintext` test).
+Temporary plaintext buffers exist only in memory and are zeroized best-effort after use.
+
+## 3. Database file layout
+
+### 3.1 Boot envelope and superblocks
+
+Pages 0 and 1 are **superblock slots**. Each slot begins with a clear boot envelope
+(118 bytes), followed by the encrypted superblock body and zero padding to `page_size`.
+Clear metadata is limited to what is needed to identify the file and unwrap its key; it
+carries no schema, row, catalog or key plaintext.
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 8 | magic `JAWNQLDB` |
+| 8 | 2 | format version (u16 LE) = 1 |
+| 10 | 1 | cipher suite id (1 = AES-256-GCM, 2 = ChaCha20-Poly1305) |
+| 11 | 1 | KDF id (1 = HKDF-SHA256) |
+| 12 | 4 | `page_size` (u32 LE, default 8192; 4096..65536, power of two) |
+| 16 | 16 | `file_uuid` |
+| 32 | 4 | `key_epoch` (u32 LE) of the K_house that wrapped the DEK |
+| 36 | 8 | `superblock_generation` (u64 LE), monotonic 1, 2, 3, ... |
+| 44 | 12 | wrapped-DEK nonce |
+| 56 | 48 | wrapped DEK: 32-byte ciphertext + 16-byte tag |
+| 104 | 12 | superblock nonce |
+| 116 | 2 | superblock ciphertext length (u16 LE, includes the 16-byte tag) |
+| 118 | 2 | reserved, zero |
+| 120 | `stored_len` | encrypted superblock body (ciphertext + tag), then zero padding |
+
+`page_size` is repeated in the encrypted superblock body; the two values must agree or
+the file is rejected. Data page 0 and 1 offsets use the boot envelope's `page_size`.
+
+Superblock body (canonical TLV: `tag u8, length varint, value`; fields in ascending tag
+order, unknown tags are rejected in v1):
+
+| Tag | Field | Encoding |
+|---|---|---|
+| 1 | `page_size` | u32 LE |
+| 2 | `catalog_root_page` | u64 LE |
+| 3 | `catalog_root_level` | u16 LE |
+| 4 | `page_count` | u64 LE |
+| 5 | `freelist_head_page` | u64 LE |
+| 6 | `freelist_page_count` | u64 LE |
+| 7 | `checkpoint_lsn` | u64 LE |
+| 8 | `last_commit_seq` | u64 LE |
+| 9 | `schema_version` | u32 LE |
+| 10 | `feature_flags` | u64 LE |
+| 11 | `codec_registry` | list of codec entries (§5.1) |
+| 12 | `collection_policies` | list of collection policy entries (§5.2) |
+| 13 | `change_feed_cursor` | u64 LE |
+| 14 | `oldest_snapshot_seq` | u64 LE |
+| 15 | `created_wall_ms` | u64 LE |
+
+Writers alternate slots 0 and 1: each checkpoint writes the new generation to the slot
+not holding the current valid generation, fsyncs it, then treats it as current. On open,
+both slots are validated (magic, version, `page_size`, `file_uuid`, DEK unwrap and AEAD
+tag, body decode); the valid slot with the highest `superblock_generation` wins. A torn
+or corrupt newest slot falls back to the previous one; if neither validates, open fails
+with `SUPERBLOCK_CORRUPT` and the `check` tool explains which slot failed and why.
+
+Superblock AEAD: key is the file DEK; AAD is
+`"jawnql-sb-v1" || file_uuid || superblock_generation(u64 LE) || slot(u8)`.
+
+### 3.2 Page frame and page types
+
+Every data page occupies exactly `page_size` bytes. A 16-byte clear frame header is
+followed by ciphertext + tag and zero padding:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 12 | page nonce |
+| 12 | 1 | `page_type` (u8, §3.3) |
+| 13 | 1 | frame flags: bit 0 `hot` hint (codec policy), others reserved 0 |
+| 14 | 2 | `stored_len` (u16 LE): ciphertext length including the 16-byte tag; `0..page_size-16` |
+| 16 | `stored_len` | ciphertext || tag; the remaining bytes are zero |
+
+Page AEAD: key is the file DEK; AAD is
+
+```
+"jawnql-page-v1" || file_uuid(16) || page_number(u64 LE)
+  || page_type(u8) || format_version(u16 LE)
+```
+
+Binding `file_uuid`, `page_number` and `page_type` makes a page copied to another file,
+slot or page number fail authentication (page-swap test). Replay of an older valid page
+at the same number is detected by the copy-on-write/checkpoint generation recorded in
+the encrypted page header and the superblock's `checkpoint_lsn`/`page_count` invariants.
+
+The decrypted page payload (after decompression, see §5) starts with an encrypted page
+header (fixed 32 bytes):
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 1 | page_type (must match the frame) |
+| 1 | 1 | payload flags (bit 0: leaf; bit 1: has overflow links; others reserved) |
+| 2 | 2 | cell count |
+| 4 | 2 | cell content start (offset from payload start) |
+| 6 | 2 | free-space end |
+| 8 | 2 | fragmented free bytes |
+| 10 | 2 | reserved |
+| 12 | 4 | `collection_id` |
+| 16 | 8 | `page_lsn` (u64 LE) |
+| 24 | 8 | `page_generation` (u64 LE; the superblock generation that wrote it) |
+
+Cell pointer array entries are u16 offsets from the payload start, sorted by key. Cell
+layout depends on page type; index keys are prefix-compressed against the previous cell
+(decision 15).
+
+### 3.3 Page type registry
+
+| Id | Type | Payload |
+|---|---|---|
+| 1 | `btree_internal` | separator keys and child page numbers |
+| 2 | `btree_leaf` | row cells (rowid/uuid -> compact row) |
+| 3 | `catalog` | catalog/DDL records (tables, columns, indexes, views, triggers, policies) |
+| 4 | `overflow` | chunks of one off-page value (chain of pages) |
+| 5 | `freelist_trunk` | runs of free page numbers |
+| 6 | `freelist_leaf` | free page numbers |
+| 7 | `doc_store` | JDoc overflow blobs referenced by `DB->'a.b'` documents (§12) |
+| 8 | `fts_postings` | inverted-index postings / block-max |
+| 9 | `vector_segment` | quantized vector segments and metadata |
+| 10 | `cold_segment` | columnar cold segments (§8b, optional feature) |
+| 11 | `change_feed` | durable per-change records and cursors |
+| 12 | `meta` | small engine metadata and counters |
+
+Unknown page types are `CORRUPT`. Page types 8–11 may be absent when their feature flag
+is off; the page header still carries the registry id so a reader can diagnose a newer
+file.
+
+## 4. Record and row encoding
+
+### 4.1 Compact row cells
+
+Rows are stored in `btree_leaf` cells. A cell is:
+
+1. `key_len` varint and key bytes: the primary key (`uuid` bytes when the table has a
+   unique `uuid` column, otherwise an 8-byte rowid). `btree_leaf` and `btree_internal`
+   store key bytes; index pages prefix-compress the key against the previous cell (the
+   shared prefix length is a varint before the suffix).
+2. `payload_len` varint and the row payload (or a 16-byte off-page pointer when the
+   whole payload does not fit — large rows use overflow pages).
+
+Row payload header:
+
+- `column_count` varint;
+- NULL bitmap of `ceil(column_count / 8)` bytes (bit 1 = NULL, no value follows);
+- for each non-NULL column in schema order: `type_tag u8` + value (below), or an
+  off-page pointer `type_tag 0x10` + `{page u64, offset u32, stored_len u32,
+  original_len u32, codec u8, reserved}` (24 bytes).
+
+Inline values of up to `overflow_threshold` bytes (default `page_size / 4`, 2048 bytes at
+8 KiB) live in the cell; larger `TEXT`/`BLOB`/`DOCUMENT` values move to overflow pages
+and are read lazily (decision 15). `inline_max` (default 64 bytes) is the builder's
+target for small strings; values between `inline_max` and `overflow_threshold` may be
+stored inline when the page has room, never split mid-value.
+
+Value type tags for rows and index keys:
+
+| Tag | Type | Encoding |
+|---|---|---|
+| 0x00 | NULL | no payload |
+| 0x01 | false | no payload |
+| 0x02 | true | no payload |
+| 0x03 | integer | zigzag varint (64-bit) |
+| 0x04 | real | IEEE-754 binary64 LE; NaN/Inf rejected, `-0.0` normalized to `+0.0` |
+| 0x05 | decimal | scale u8, sign u8, ULEB128 magnitude (§12.4) |
+| 0x06 | text | varint length + UTF-8 bytes |
+| 0x07 | blob | varint length + bytes |
+| 0x08 | uuid | 16 raw bytes |
+| 0x09 | time | zigzag varint epoch milliseconds UTC |
+| 0x0A | document | JDoc bytes (§12), inline or `0x10` pointer |
+| 0x10 | off-page pointer | 24-byte pointer to an overflow chain |
+
+Index keys use the same tags so a typed key compares without re-parsing text; SQLite
+affinity and expression-index semantics are resolved by the query layer and recorded in
+the differential corpus, not in the storage encoding.
+
+### 4.2 Overflow chains
+
+A value larger than `overflow_threshold` is compressed as a whole when the codec policy
+says so (§5), then split into chunks of at most `page_size - 64` bytes. The first page
+records `total_original_len`, `total_stored_len`, `codec_id`, `chunk_count` and the
+`next_page` number; each subsequent page records the next page number and its chunk.
+The chain is written during the same transaction and its pages are freed on delete or
+rewrite. A reader follows the chain lazily and verifies each page's AEAD AAD and the
+reassembled length; a broken or short chain is `CORRUPT`.
+
+## 5. Compression and codec registry
+
+Compression happens **before** encryption (decision 1/14). The encrypted page/value
+header records `codec_id`, `original_len`, `stored_len` and a `threshold_permille`
+policy id, so a collection can change policy without rewriting unchanged pages.
+
+### 5.1 Codec registry
+
+The superblock carries the registry; built-in ids are:
+
+| Id | Name | Level | Notes |
+|---|---|---|---|
+| 0 | `none` | 0 | raw bytes |
+| 1 | `lz4` | 0 | fast block codec for hot/warm pages and WAL batches |
+| 2 | `zstd` | 1–22 | stored level; hot/warm level 1–2, cold/overflow/backup levels 3–19 |
+| 3 | `reserved` | — | not valid in v1 |
+
+A registry entry is `{id u8, name text, level i8, min_savings_permille u16,
+min_bytes u32, scope bitmask}`. Unknown codec ids are `FORMAT_UNSUPPORTED`. Implementing a
+new codec means a new id and a registry row, never reusing an id with different bytes.
+
+### 5.2 Compression policy
+
+The invariant from decision 14 is enforced at encode time:
+
+- **Threshold.** Compress a page, value, WAL record or backup block only when
+  `compressed_len <= original_len * (1000 - 125) / 1000`, i.e. it saves **at least 12.5%**,
+  and the result plus its header is smaller than the original. Otherwise write raw with
+  codec 0. The threshold is recorded in the registry (`min_savings_permille = 125`) and
+  tested.
+- **Incompressible detection.** For a payload type not yet classified, a fast
+  `lz4` probe (or a sample of the first block) runs first; if the sample misses the
+  threshold, the payload is stored raw and the collection/payload class remembers
+  `incompressible` so later blocks skip the probe (bounded re-probing after a policy
+  change). Already-compressed media (declared media types, image/audio/video/archive
+  magic or a collection `never` policy) is never compressed.
+- **Never blanket.** Every collection starts at `none`; enabling `lz4`/`zstd` for a
+  collection requires the measured ratio and CPU/battery numbers from
+  `scripts/jawnql_scorecard.pl` (decision 14/19). The scorecard is the gate; the codec
+  policy table in the superblock is the switch.
+- **Tiny/hot data.** Payloads smaller than `min_bytes` (default 256 bytes for pages, 64
+  bytes for values) and pages flagged `hot` stay uncompressed or use `lz4` only when
+  measured to pay. High zstd levels never run on the interactive write path.
+- **No recompression churn.** A page whose bytes did not change is not recompressed or
+  rewritten; policy changes apply on the next write/compaction or an explicit maintenance
+  job when idle/on mains power (decision 17).
+
+### 5.3 Per-collection policy record
+
+`collection_policies` entries are
+`{collection_id u32, codec_id u8, level i8, threshold_permille u16, hot_codec u8,
+cold_codec u8, compress_media u8 (0 never, 1 measured), min_bytes u32}`. The default
+entry for every collection is `{codec_id: 0, level: 0, threshold_permille: 125,
+compress_media: 0, min_bytes: 64}` until a scorecard measurement licenses a change.
+
+### 5.4 Working table (from `docs/jawnql.md`)
+
+| Data | Policy |
+|---|---|
+| Hot B-tree pages | `none` or `lz4` by measurement; >= 12.5% savings required |
+| Warm/cold pages | `zstd` level 1–2 |
+| Overflow `LONGTEXT`/`BLOB` | `zstd` 1–3; incompressible media raw |
+| Redo WAL | `lz4`/`zstd` level 1 on batch records; bounded, idle checkpoint |
+| Backups/snapshots | higher `zstd` level + content-defined chunk dedupe (slice 8) |
+| Cold append-only tables | optional compressed columnar segments + zone maps (slice 8b) |
+| Vector indexes | scalar/int8 quantization + SIMD rerank (slice 5) |
+| FTS postings | delta-varint/block-max compressed postings (slice 5) |
+
+## 6. Keys, DEK and K_house
+
+Key hierarchy (decision 1; key phases and threshold recovery are the separate decision in
+`docs/house-key-roles-and-shamir.md`):
+
+```
+house key (house-key root, 32 bytes)
+  -> K_house = HKDF-SHA256(IKM = house key, salt = "jawnql-kdf-salt-v1",
+                            info = "jawnql K_house v1", L = 32)
+       key_epoch 0, 1, 2, ... (monotonic, incremented on rotation)
+       -> per-file random DEK (32 bytes) wrapped by K_house
+            -> page, superblock, WAL record, overflow, backup AEAD
+```
+
+- **DEK.** Each database file and each WAL file has an independent random 256-bit DEK
+  (CSPRNG) generated at creation. It is stored only as `wrapped_dek` in the boot envelope:
+  `AEAD_encrypt(K_house, wrap_nonce, DEK, AAD_wrap)` where
+
+  ```
+  AAD_wrap = "jawnql-dek-v1" || file_uuid(16) || key_epoch(u32 LE)
+  ```
+
+  A wrapped DEK moved to another file or epoch fails authentication. Once unwrapped, the
+  DEK lives in memory in the key holder and is never written in the clear.
+- **K_house rotation (online, cheap).** Increment `key_epoch`, derive the new K_house,
+  unwrap each file's DEK with the old epoch, rewrap under the new epoch with a fresh
+  nonce and AAD, and write a new superblock generation. No page is rewritten.
+- **DEK rotation (offline, re-encrypt).** Generate a new DEK (and a new `file_uuid` for
+  the replacement file), read pages with the old DEK, re-encrypt and write a new file
+  generation with a new `key_epoch`; verify page count/AEAD/integrity, fsync, swap
+  atomically, then destroy the old file. Rotation is an offline/maintenance job, never
+  blocking interactive writes (decision 17).
+- **Device and member wrapping.** A leaf/phone may wrap its file DEK under a device key
+  (`house_key_wrap`, `Domain/Tunnel.pm`) with the house path as recovery; Shamir
+  threshold shares (`Domain/House2.pm`) protect cold archives. Those envelopes are
+  scoped to slices 6/8 and reuse `AAD_wrap` with a domain label for the wrapper type.
+
+## 7. AEAD and AAD map
+
+| Object | Key | Nonce | AAD |
+|---|---|---|---|
+| Page frame | file DEK | random 96-bit, in frame | `"jawnql-page-v1" || file_uuid || page_number(u64 LE) || page_type(u8) || format_version(u16 LE)` |
+| Superblock | file DEK | random 96-bit, in boot envelope | `"jawnql-sb-v1" || file_uuid || generation(u64 LE) || slot(u8)` |
+| Wrapped DEK | K_house(epoch) | random 96-bit, in boot envelope | `"jawnql-dek-v1" || file_uuid || key_epoch(u32 LE)` |
+| WAL record | WAL file DEK | derived `wal_lsn` or random stored in frame | `"jawnql-wal-v1" || wal_uuid || lsn(u64 LE) || record_type(u8)` |
+| Backup/manifest | file DEK or backup key | random per block/record | domain-separated with `backup_uuid` and block index |
+
+Nonces are never reused under the same key: page and superblock nonces come from the
+CSPRNG and every write uses a fresh one; WAL nonces come from the monotonic LSN (or a
+fresh random value stored in the frame) and a WAL segment always has a fresh WAL file
+DEK/`wal_uuid`. Re-keying replaces the DEK, so pre- and post-rekey domains are separate.
+
+## 8. Redo WAL
+
+### 8.1 File and records
+
+`<db>.jwal` has a boot envelope of its own (`magic JAWNQLWL`, version 1, cipher suite,
+KDF, `wal_uuid`, `key_epoch`, wrapped DEK) followed by variable-length record frames:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 12 | record nonce |
+| 12 | 1 | `record_type` |
+| 13 | 1 | flags (bit 0: compressed) |
+| 14 | 2 | `stored_len` (u16 LE, includes tag) |
+| 16 | 8 | `lsn` (u64 LE) |
+| 24 | `stored_len` | ciphertext || tag |
+
+Record AEAD AAD is `"jawnql-wal-v1" || wal_uuid || lsn(u64 LE) || record_type(u8)`.
+The decrypted payload is canonical TLV: `txn_id u64`, `flags`, and a type-specific body.
+Record types:
+
+| Id | Type | Body |
+|---|---|---|
+| 1 | `begin` | `txn_id`, `snapshot_seq`, isolation flags |
+| 2 | `page_image` | `page_number`, full new page payload (before-compression bytes or compressed per codec policy) |
+| 3 | `page_delta` | `page_number`, cell inserts/updates/deletes (physiological redo) |
+| 4 | `commit` | `txn_id`, `commit_seq`, `hlc`, commit markers |
+| 5 | `abort` | `txn_id` |
+| 6 | `checkpoint_marker` | `checkpoint_lsn`, `oldest_snapshot_seq` |
+| 7 | `alloc` | page allocation/free runs |
+| 8 | `ddl` | catalog change records |
+| 9 | `change_feed` | `{collection, uuid, revision, hlc, op}` for replication |
+
+`page_image` is used by the first commits/checkpoints or when a delta is larger than the
+image; `page_delta` is the normal write path; both apply only when the target page's
+`page_lsn` is older than the record LSN (idempotent replay).
+
+### 8.2 Group commit and durability
+
+- A transaction's changes are buffered privately until commit. Commit appends its
+  records and a `commit` record with `commit_seq`; durability is reached when the batch
+  containing that `commit` record is written and `fdatasync`ed once.
+- The writer sequencer batches concurrent commits: all commits ready before the batch
+  cut share **one** contiguous write and **one** `fdatasync` (adaptive batch size so a
+  busy burst amortizes and an idle machine does not wait). Commit order is total for
+  overlapping data (`commit_seq`); unrelated writes may share a batch (decisions 9/17).
+- The WAL is bounded. A checkpoint (idle, size threshold, or explicit call) flushes dirty
+  pages, writes the new superblock generation with `checkpoint_lsn`, fsyncs, and only then
+  recycles WAL segments. Checkpointing runs off the interactive path.
+- Power/durability budget: one `fdatasync` per commit batch; no busy poll loops; WAL
+  fsync count and wakeups are exposed by `jawnql status` (slice 6).
+
+### 8.3 Recovery
+
+On open after a crash:
+
+1. Validate the two superblocks, pick the newest valid generation; recover its
+   `checkpoint_lsn`, `page_count` and catalog root.
+2. Scan WAL frames from `checkpoint_lsn + 1` in LSN order. A frame whose AEAD tag or
+   bounds fail ends the valid prefix (truncation); frames after it are ignored and the
+   tail is truncated/recycled.
+3. Apply frames of transactions with a `commit` record in the valid prefix, in
+   `commit_seq` order: page images/deltas only where `record_lsn > target.page_lsn`.
+   Transactions without `commit` are discarded (`abort`/torn).
+4. Set the recovered `last_commit_seq`; leave a `checkpoint_marker` to trigger the next
+   idle checkpoint. Never apply a record twice (idempotent LSN guard).
+
+Crash-injection points (kill before/during/after WAL write, mid-fsync, mid-checkpoint,
+mid-superblock write, torn slot) must all recover to the last durable commit with no
+torn row or dangling page; the tests live in the storage-core slice.
+
+## 9. MVCC, transactions and conflicts
+
+- **Snapshots.** Every transaction gets `snapshot_seq` (the last committed sequence at
+  start). A read returns the newest row version with `commit_seq <= snapshot_seq` that
+  is not a tombstone at that snapshot. Snapshots are cheap integers; VACUUM/compaction
+  keeps versions and tombstones until `oldest_snapshot_seq`.
+- **Row identity and revision.** Each row carries `uuid` (logical key) or rowid plus
+  `revision` (u64, bumped on every change), `hlc` (decision 6) and a tombstone flag.
+  Existing `server_time`/`ost` columns stay readable for LWW compatibility with
+  `docs/AGENTS-facts.md`; conflict records may be surfaced for review (slice 7).
+- **Write conflicts.** At commit, a transaction validates its read set (row keys and
+  index keys it read or constrained). If a concurrent transaction committed a change to
+  the same row or index key after `snapshot_seq`, the commit is refused with
+  `CONFLICT_RETRY`; the client retry API reruns the transaction body. Unique index
+  violations are reported as `CONSTRAINT_UNIQUE` (not a retry).
+- **Serializable option.** Critical operations pass `isolation = serializable`; the
+  validator also guards predicate/index-range reads (gap/next-key markers) so a
+  concurrent insert in a read range causes retry. Repeated retry exhaustion is reported,
+  never silently dropped.
+- **Total order.** Overlapping data commits in a total `commit_seq` order; unrelated
+  transactions may share one group-commit `fdatasync` without losing order.
+- **Rows/indexes.** Writes are copy-on-write page updates; a commit publishes the new
+  page images/deltas in the WAL and the checkpointer installs new page versions. No
+  process holds the database file directly once `jawnqld` owns it (slice 6); the
+  embedded mode uses the same MVCC/WAL code for tests and single-process tools.
+
+## 10. Recovery, integrity, backup and maintenance
+
+### 10.1 Checkpoint and compaction
+
+Checkpoints flush dirty pages (COW), fsync them, write the new superblock slot with a
+higher generation and `checkpoint_lsn`, fsync, and recycle WAL pages/segments. Compaction
+(the idle/maintenance job) rewrites fragmented pages, reclaims overflow/free pages and
+applies current per-collection codec policies; it runs when idle, on mains power or
+charging on leaves (decision 17), and never blocks interactive writes.
+
+### 10.2 `check` / `verify` / `repair`
+
+- `check` reads every live page (walking the catalog, b-trees, overflow and free list),
+  verifies AEAD tags with the page AAD, page generation/LSN invariants, key ordering and
+  cell bounds, codec lengths and overflow chain lengths, and reports counts and first
+  failing page/collection with a stable error code. `--quick` checks superblocks/catalog
+  and samples pages; `check --json` is the doctor input.
+- `repair` never rewrites silently: it requires an explicit backup/snapshot and reports
+  every action; unrecoverable pages are reported, not zeroed.
+
+### 10.3 Integrity errors
+
+Error codes are stable: `FORMAT`, `FORMAT_UNSUPPORTED`, `SUPERBLOCK_CORRUPT`,
+`PAGE_CORRUPT`, `PAGE_AAD_MISMATCH`, `PAGE_SWAP`, `WAL_CORRUPT`, `OVERFLOW_BROKEN`,
+`KEY_WRONG`, `KEY_EPOCH_STALE`, `CONSTRAINT_UNIQUE`, `CONFLICT_RETRY`,
+`JDOC_MALFORMED`, `JDOC_LIMIT`, `LIMIT_*`. An AEAD failure is never treated as a cache
+miss.
+
+### 10.4 Backup, snapshot, restore
+
+- **Online snapshot/backup.** Start from a consistent snapshot LSN (or a checkpoint):
+  copy the superblock and live pages to a new encrypted backup file (`backup_uuid`,
+  own DEK wrapped under K_house or the device key). Copying uses the MVCC snapshot so
+  writers continue; a snapshot must contain exactly the catalog/page set of its
+  `snapshot_seq`.
+- **Compression/dedupe.** Backups use the higher `zstd` level allowed by the policy and,
+  in slice 8, encrypted content-defined chunks with keyed IDs and dedupe; the manifest
+  records per-table row counts and content hashes.
+- **Restore.** Write the backup pages/superblock into a fresh file with a new superblock
+  generation, run `check`, verify per-table counts/hashes against the manifest, then
+  swap atomically. A backup is never restored across machines in place (identity repair
+  follows `docs/AGENTS-records.md`); restore onto the same machine or import into a new
+  file.
+- **Rekey.** K_house rotation rewraps DEKs (§6); DEK rotation rebuilds the file offline
+  and verifies before exchanging it.
+
+## 11. Compatibility boundary (summary)
+
+The storage format does not know SQL. The query layer maps SQLite-dialect behavior
+(dynamic values/affinity, `CAST`, `LIKE`/`GLOB`/`REGEXP`, NULL ordering, `date`/`strftime`
+with the house timezone, JSON1, partial/expression indexes, `sqlite_master`/`pragma_*`
+shims) onto typed values, indexes and the shared query IR (decisions 4, 15, 18, 22, 23).
+The differential corpus (`t/fixtures/jawnql-sql-corpus.json`,
+`t/fixtures/jawnql-differential.json`, `t/fixtures/jawnql-dialect.sql`, owned by the
+slice 0 corpus work) and `scripts/jawnql_differential.pl` are the source of truth for
+dialect parity; `scripts/jawnql_scorecard.pl` consumes the corpus/differential summary
+for the correctness row.
+
+## 12. JDoc document type encoding (decision 22)
+
+`DOCUMENT` is a first-class value whose canonical on-disk bytes are **JDoc v1**. JSON is
+the text edge format; a JSON text inserted into a `DOCUMENT` column or a Perl hash/array
+is canonicalized to JDoc on write, and JSON text is produced on demand for legacy
+callers. **Sereal is never the storage format** (Perl-specific semantics/versions,
+whole-value decode, no partial path/index); CBOR/MessagePack are wire/import formats;
+JSONB/BSON are reference points only.
+
+### 12.1 Header (36 bytes)
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 2 | magic `JD` (`0x4A 0x44`) |
+| 2 | 1 | version = 1 |
+| 3 | 1 | flags: bit 0 `canonical` (1), bit 1 `has_overflow` (1 when overflow table is non-empty) |
+| 4 | 4 | `total_len` (u32 LE): whole document bytes |
+| 8 | 4 | `root_offset` (u32 LE): offset of the root value record; v1 writes 36 |
+| 12 | 4 | `key_count` (u32 LE) |
+| 16 | 4 | `keys_offset` (u32 LE), 0 when `key_count = 0` |
+| 20 | 4 | `overflow_count` (u32 LE) |
+| 24 | 4 | `overflow_offset` (u32 LE), 0 when `overflow_count = 0` |
+| 28 | 8 | `key_dict_id` (u64 LE): per-page/collection key-dictionary id, 0 = document-local only |
+
+Layout order: header (36) → root value record → key table (when `key_count > 0`) →
+overflow table (when `overflow_count > 0`). `keys_offset` is
+`36 + root_record_length`; `overflow_offset` is `keys_offset + key_table_length` (or
+`36 + root_record_length` when there is no key table). The root record ends where the key
+table (or overflow table / `total_len`) begins; `total_len` must match the file bytes.
+
+**Key table** at `keys_offset`:
+
+```
+u32 count
+u32 offsets[count]     ; relative to keys_offset, strictly ascending
+entries: [u16 byte_len][utf8 key bytes]...
+```
+
+Keys are unique and sorted in ascending raw **UTF-8 byte order** (no Unicode
+normalization is applied; callers normalize if their semantics require it). Entry
+offsets point at `[u16 len][bytes]`; the first entry starts after `4 + 4*count`. Keys
+longer than 65535 bytes are rejected (`JDOC_LIMIT`).
+
+**Overflow table** at `overflow_offset`: `overflow_count` fixed 24-byte entries:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 8 | `page` (u64 LE) in the `doc_store`/overflow page space |
+| 8 | 4 | `offset` in the page |
+| 12 | 4 | `stored_len` (compressed/encrypted payload bytes) |
+| 16 | 4 | `original_len` |
+| 20 | 1 | `codec_id` |
+| 21 | 1 | reserved 0 |
+| 22 | 2 | reserved 0 |
+
+Large strings/blobs live in off-page `doc_store`/overflow pages and are referenced by
+index into this table, so a document value stays small and a path read fetches overflow
+only when that path is requested. The page-level codec threshold (§5) still applies to
+the stored bytes.
+
+### 12.2 Value records and tags
+
+Every value is a record starting with a tag byte. Container offsets are relative to the
+start of that record; a record's length is implied by its content/entry table and the
+parent's offsets (or `total_len` at the root).
+
+| Tag | Kind | Payload |
+|---|---|---|
+| `0x00` | null | none |
+| `0x01` | false | none |
+| `0x02` | true | none |
+| `0x03` | int64 | zigzag varint |
+| `0x04` | float64 | 8 bytes IEEE-754 LE; NaN/Inf rejected; `-0.0` -> `+0.0` |
+| `0x05` | decimal | `scale u8`, `sign u8` (0 pos, 1 neg), ULEB128 magnitude; canonical: zero = `scale 0, sign 0, magnitude 0`; trailing decimal zeros stripped by lowering scale with the same magnitude |
+| `0x06` | string (inline) | varint `byte_len` + UTF-8 bytes |
+| `0x07` | bytes (inline) | varint `byte_len` + raw bytes |
+| `0x08` | uuid | 16 raw bytes |
+| `0x09` | time | zigzag varint epoch milliseconds UTC |
+| `0x0A` | array | `u32 count`, `u32 entries_offset` (= 9), entry table `u32 offsets[count]` (each relative to array record start), then value records in order |
+| `0x0B` | object | `u32 count`, `u32 entries_offset` (= 9), entry table of `count` × `{u32 key_index, u32 value_offset}` (8 bytes each; `key_index` into the key table, sorted ascending by key bytes), then value records |
+| `0x86` | off-page string | `u32 overflow_index` into the overflow table |
+| `0x87` | off-page bytes | `u32 overflow_index` |
+
+Array order is preserved. Object keys are unique and emitted in ascending key-table order
+(which is UTF-8 byte order), so the canonical byte encoding of a value is unique. An
+object or array record starts with a 9-byte header (tag + count + entries_offset), then
+the entry table, then the values; value offsets include the whole record prefix. Unknown
+tags are `JDOC_MALFORMED` in v1.
+
+### 12.3 Canonicalization rules
+
+- Integers use canonical minimal zigzag varints and stay integers; a JSON `1.0` is a
+  float64 (`0x04`) while `1` is an integer (`0x03`).
+- Floats reject NaN/Infinity and normalize negative zero to positive zero.
+- Strings/bytes are exact UTF-8/byte sequences; strings are validated UTF-8; no
+  normalization, escaping or whitespace exists in binary JDoc.
+- Object keys are sorted by raw UTF-8 bytes, duplicate keys are rejected at encode/decode
+  time, empty strings are allowed as keys.
+- Decimals are normalized as in §12.2; integers used as decimals should stay integers
+  unless the schema/caller chose decimal.
+- The canonical document hash is SHA-256 over the full canonical JDoc bytes (an optional
+  keyed variant may use HMAC-SHA256 with a collection key for index privacy; the format
+  is unchanged). Canonical bytes make equality, dedupe and hashing byte-stable across
+  peers.
+
+### 12.4 Limits and safety
+
+Decode enforces configurable bounds with stable errors (`JDOC_LIMIT`): maximum document
+bytes (default 64 MiB), nesting depth (64), keys per object (100000), inline string/bytes
+length (65535 bytes; larger must be off-page), array count and total entries, overflow
+index bounds and page/offset/length bounds against the document's referenced store.
+Decoders never trust offsets/counts before checking they lie inside the document and
+never allocate based on an unchecked length. Malformed/oversized documents are fuzzed;
+a path read decodes only the nodes along the path and never materializes unrelated
+values.
+
+### 12.5 Simple document interface and path indexes
+
+- `DOCUMENT` columns accept Perl hashes/arrays or JSON text transparently; existing JSON
+  columns can be converted or read as before. Callers read `doc->'field'`,
+  `doc->'items'[0]`, `doc_get(doc,'a.b')`, test existence, list keys, iterate arrays
+  (`array_each`/`json_each`), and update a path; no MariaDB-style
+  `COLUMN_CREATE`/`COLUMN_GET`/`COLUMN_JSON` or manual column-ID registry is required.
+- Path indexes (`doc->'field'`, `doc_get(doc,'a.b')`) are ordinary typed B-tree entries:
+  single, compound, unique, partial and array multi-key (one entry per element for
+  `json_each`-style queries), stored as typed keys (§4.1). The planner rewrites
+  `json_extract`/path filters, ordering and grouping onto matching path indexes; a path
+  update rewrites the document (COW) and maintains its path indexes in the same
+  transaction.
+- JSON1 functions (`json_valid`, `json_extract`, `json_type`, `json_array_length`,
+  `json_each`, `json_tree`, `json_object`, `json_array`, `json_quote`,
+  `json_group_array`, `json_group_object`, `json_set`/`json_insert`/`json_replace`/
+  `json_remove`/`json_patch`, `->`, `->>`) operate over both legacy JSON text and native
+  `DOCUMENT` values. `json_each` streams elements through the decoded document cache.
+  The adapter returns JSON text to legacy callers until a caller requests the native
+  value/hash; views over `measures`/`appointments` continue to work.
+- Existing JSON columns (`appointments.data`, `options`, `measures`, `duties`,
+  `formulas`, `taxes`, `steps_*` views) migrate in the document-type slice (6b); typed
+  schema normalization happens first (decision 15).
+
+### 12.6 Test vectors (JDoc v1)
+
+Hex is lowercase big-endian byte order as written to disk (fixed integers are LE as
+marked in §12.1). These vectors are asserted by `t/jawnql-format.t` and shared with the
+Rust `jawnql-types` tests later.
+
+| Value (JSON text) | Len | Canonical JDoc v1 hex |
+|---|---|---|
+| `null` | 37 | `4a440101250000002400000000000000000000000000000000000000000000000000000000` |
+| `{"a":1}` | 66 | `4a44010142000000240000000100000037000000000000000000000000000000000000000b0100000009000000000000001100000003020100000008000000010061` |
+| `[1,true,"x"]` | 63 | `4a4401013f000000240000000000000000000000000000000000000000000000000000000a0300000009000000150000001700000018000000030202060178` |
+| `{"a":[1,2],"b":null}` | 101 | `4a44010165000000240000000200000053000000000000000000000000000000000000000b02000000090000000000000019000000010000002e0000000a020000000900000011000000130000000302030400020000000c0000000f000000010061010062` |
+
+Worked first vector: header magic `4a44`, version `01`, flags `01`; `total_len = 0x25 =
+37`, `root_offset = 0x24 = 36`, all counts 0; root `00` (null). In `{"a":1}` the root is an
+object (`0b`) with one key (key table entry `61` = `a`), entry `(key_index 0, value
+offset 0x11)` and value `03 02` (int zigzag 1 = 2).
+
+## 13. JSON/JSON1 differential fixture baseline
+
+The JSON/JSON1 differential baseline is owned by the slice 0 corpus/differential work
+and consumed by the scorecard:
+
+- `t/fixtures/jawnql-sql-corpus.json` — extracted SQL statements/features including the
+  JSON/JSON1 cases, each with `name`, `kind`, `sql`, `features` (shape agreed with
+  `scripts/jawnql_sql_corpus.pl`; the scorecard records the entry count when present and
+  marks the row pending until published).
+- `t/fixtures/jawnql-differential.json` and `t/fixtures/jawnql-dialect.sql` — the
+  differential oracle cases/inputs run against SQLite and jawnql by
+  `scripts/jawnql_differential.pl`.
+
+Baseline case families that must appear in the differential corpus (values, types,
+ordering and error behavior compared against SQLite):
+
+1. **Validity/type** — `json_valid` on valid/invalid text (empty, malformed, trailing
+   garbage, BOM/whitespace), `json_type` on null/true/false/int/real/text/array/object
+   and absent paths.
+2. **Extraction** — `json_extract`, `->`, `->>` on object keys, nested paths,
+   quoted/escaped keys, array indexes (positive, negative, out of range), missing
+   paths, `$` root, multiple paths, and values that are `null`/booleans/numbers/strings.
+3. **Arrays/trees** — `json_array_length`, `json_each` and `json_tree` row counts,
+   keys, types, atom/ full key/path values, `root`/`id`/`parent` fields, empty arrays
+   and objects.
+4. **Construction** — `json_object`, `json_array`, `json_quote`, `json_group_array`,
+   `json_group_object` including order, null handling and duplicate keys.
+5. **Mutation** — `json_set`, `json_insert`, `json_replace`, `json_remove`,
+   `json_patch` on existing/missing paths, arrays and malformed inputs.
+6. **Numbers/types** — integer/real distinction and formatting, large 64-bit integers,
+   `-0`, exponent forms, boolean vs integer truth values in extraction, `CAST`/`typeof`
+   parity, and JSON text round-trips through a `DOCUMENT`/`JSON` column.
+7. **Errors/limits** — malformed JSON error type/behavior in each function, missing
+   paths (SQL NULL), path syntax errors, oversized/deep documents (`JDOC_LIMIT`),
+   and `json_valid` remaining total (never raising).
+8. **Index parity** — path/expression index plans produce the same rows/order as a
+   scan under the SQLite-compatible semantics; legacy JSON text and native `DOCUMENT`
+   values return identical values to the same query.
+
+The exact expected rows/hashes are recorded by the differential harness from SQLite on
+copies of the real schema; `scripts/jawnql_scorecard.pl --differential-json FILE` folds
+its summary into the scorecard correctness row, and slice 6b/4 add the DOCUMENT/JSON1
+cases to the same corpus rather than a separate harness.
+
+## 14. Versioning and change control
+
+- `format_version` is 1 in the boot envelope, page AAD and JDoc header. Adding a page
+  type, codec, record type or TLV tag is a compatible extension when readers can reject
+  unknown ids clearly; changing an existing layout, AAD, KDF or canonical rule requires
+  `format_version = 2` and a migration/rewrite, never a silent reinterpretation.
+- The format spec is owned outside engine internals (no generated headers), so the
+  service/FFI/CLI can change without changing this document.
+- Any format change updates this document and the `t/jawnql-format.t` checks in the same
+  commit, plus the JDoc vectors when canonical encoding changes.

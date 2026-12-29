@@ -1,0 +1,102 @@
+{
+  "schema": "jawnql-scorecard-budgets/1",
+  "measured_on": "2026-12-29",
+  "note": "Speed, storage, power, memory and correctness gates from docs/jawnql.md decisions 13-15 and 19. Ratio gates compare jawnql against the SQLite baseline measured on copies of the same database. 1.0 means parity; a slice is refused when a gate regresses beyond its threshold. The slice 0 baseline is SQLite only (jawnql is not built until slice 1), so jawnql rows start as pending.",
+  "fixtures": {
+    "source_databases": {
+      "house": "database/jawnos.db (real-shaped house copy, about 346 MiB)",
+      "code_index": "run/code_index.db (code index, about 247 MiB)",
+      "memory_index": "run/memory_index.db (memory index, about 2.1 MiB)"
+    },
+    "query_fixture": "t/fixtures/jawnql-scorecard-queries.json",
+    "default_repeat": 25,
+    "default_writes": 500
+  },
+  "correctness": {
+    "parity_required": true,
+    "error_parity_required": true,
+    "corpus_differential_required": true
+  },
+  "speed": {
+    "latency_p50_ratio_max": 1.0,
+    "latency_p95_ratio_max": 1.0,
+    "write_ops_per_sec_ratio_min": 1.0,
+    "single_commit_p50_ratio_max": 1.0,
+    "startup_ratio_max": 1.0
+  },
+  "storage": {
+    "total_bytes_ratio_max": 0.875,
+    "min_compression_savings": 0.125,
+    "compression_threshold_permille": 125
+  },
+  "power": {
+    "cpu_ms_ratio_max": 1.0,
+    "fsyncs_per_commit_batch_max": 1,
+    "idle_wakeups_max": 0,
+    "idle_network_bytes_max": 0
+  },
+  "memory": {
+    "desktop_rss_peak_mb_max": 256,
+    "leaf_rss_peak_mb_max": 96,
+    "page_cache_mb": {
+      "desktop": 64,
+      "leaf": 16
+    }
+  },
+  "baseline_sqlite": {
+    "measured_on": "2026-12-29",
+    "sqlite_version": "3.46.1",
+    "repeat": 20,
+    "writes": 500,
+    "profiles": {
+      "house": {
+        "checkpointed_bytes": 362582016,
+        "source_total_bytes": 367464448,
+        "page_size": 4096,
+        "queries_ok": 11,
+        "queries_total": 11,
+        "queries_error": 0,
+        "max_p50_ms": 4.797,
+        "max_p95_ms": 6.6459,
+        "insert_ops_per_sec": 471270,
+        "update_ops_per_sec": 652708,
+        "delete_ops_per_sec": 848706,
+        "single_commit_p50_ms": 0.0322,
+        "cpu_ms": 180,
+        "rss_peak_mb": 20.32
+      },
+      "code_index": {
+        "checkpointed_bytes": 258342912,
+        "source_total_bytes": 258342912,
+        "page_size": 4096,
+        "queries_ok": 6,
+        "queries_total": 6,
+        "queries_error": 0,
+        "max_p50_ms": 0.0391,
+        "max_p95_ms": 0.067,
+        "insert_ops_per_sec": 592416,
+        "update_ops_per_sec": 655360,
+        "delete_ops_per_sec": 734297,
+        "single_commit_p50_ms": 0.082,
+        "cpu_ms": 10,
+        "rss_peak_mb": 19.85
+      },
+      "memory_index": {
+        "checkpointed_bytes": 2187264,
+        "source_total_bytes": 2187264,
+        "page_size": 4096,
+        "queries_ok": 4,
+        "queries_total": 4,
+        "queries_error": 0,
+        "max_p50_ms": 0.0579,
+        "max_p95_ms": 0.1011,
+        "insert_ops_per_sec": 454126,
+        "update_ops_per_sec": 653726,
+        "delete_ops_per_sec": 737395,
+        "single_commit_p50_ms": 0.097,
+        "cpu_ms": 10,
+        "rss_peak_mb": 20.32
+      }
+    }
+  }
+}

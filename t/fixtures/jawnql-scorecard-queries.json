@@ -1,0 +1,187 @@
+{
+  "schema": "jawnql-scorecard-queries/1",
+  "note": "Fixture query sets for scripts/jawnql_bench.pl and scripts/jawnql_scorecard.pl. Values bound to ? come from the sample column at run time so no live row data is written into this fixture. Every profile must stay executable against a copy of the real database schema.",
+  "profiles": {
+    "house": {
+      "db": "database/jawnos.db",
+      "label": "house",
+      "queries": [
+        {
+          "name": "settings_lookup",
+          "kind": "lookup",
+          "sql": "SELECT value FROM settings WHERE setting = ? LIMIT 1",
+          "sample": [
+            { "table": "settings", "column": "setting", "where": "setting IS NOT NULL" }
+          ]
+        },
+        {
+          "name": "settings_by_app",
+          "kind": "lookup",
+          "sql": "SELECT setting, value FROM settings WHERE app = ? ORDER BY setting LIMIT 20",
+          "sample": [
+            { "table": "settings", "column": "app", "where": "app IS NOT NULL" }
+          ]
+        },
+        {
+          "name": "settings_count",
+          "kind": "aggregate",
+          "sql": "SELECT count(*) FROM settings"
+        },
+        {
+          "name": "settings_like_scan",
+          "kind": "scan",
+          "sql": "SELECT id, setting FROM settings WHERE setting LIKE 'payment%' LIMIT 50"
+        },
+        {
+          "name": "appointments_by_app",
+          "kind": "lookup",
+          "sql": "SELECT uuid, timestamp, status FROM appointments WHERE app = ? ORDER BY timestamp DESC LIMIT 20",
+          "sample": [
+            { "table": "appointments", "column": "app", "where": "app IS NOT NULL" }
+          ]
+        },
+        {
+          "name": "appointments_recent",
+          "kind": "range",
+          "sql": "SELECT uuid, app, timestamp, status FROM appointments WHERE timestamp >= ? ORDER BY timestamp DESC LIMIT 50",
+          "sample": [
+            { "table": "appointments", "column": "timestamp", "where": "timestamp IS NOT NULL" }
+          ]
+        },
+        {
+          "name": "appointments_count",
+          "kind": "aggregate",
+          "sql": "SELECT count(*) FROM appointments"
+        },
+        {
+          "name": "appointments_json",
+          "kind": "json",
+          "sql": "SELECT uuid, CASE WHEN json_valid(data) THEN json_extract(data, '$.status') END FROM appointments WHERE json_valid(data) LIMIT 20"
+        },
+        {
+          "name": "appointments_fts",
+          "kind": "fts",
+          "optional_table": "appointments_fts",
+          "sql": "SELECT rowid FROM appointments_fts WHERE appointments_fts MATCH ? LIMIT 10",
+          "sample": [
+            {
+              "table": "appointments",
+              "column": "app",
+              "where": "app IS NOT NULL",
+              "format": "fts_phrase"
+            }
+          ]
+        },
+        {
+          "name": "websockets_by_app",
+          "kind": "lookup",
+          "sql": "SELECT uuid, connected FROM websockets WHERE app = ? AND browser_tab_id IS NOT NULL LIMIT 10",
+          "sample": [
+            { "table": "websockets", "column": "app", "where": "app IS NOT NULL" }
+          ]
+        },
+        {
+          "name": "cache_lookup",
+          "kind": "lookup",
+          "sql": "SELECT uuid, timestamp FROM cache WHERE app = ? AND device = ? LIMIT 5",
+          "sample": [
+            { "table": "cache", "column": "app", "where": "app IS NOT NULL" },
+            { "table": "cache", "column": "device", "where": "device IS NOT NULL" }
+          ]
+        }
+      ]
+    },
+    "code_index": {
+      "db": "run/code_index.db",
+      "label": "code_index",
+      "queries": [
+        {
+          "name": "chunk_lookup",
+          "kind": "lookup",
+          "sql": "SELECT id, path, name, kind FROM chunk WHERE id = ?",
+          "sample": [
+            { "table": "chunk", "column": "id", "where": "id IS NOT NULL" }
+          ]
+        },
+        {
+          "name": "chunk_by_path",
+          "kind": "range",
+          "sql": "SELECT id, path, start, \"end\" FROM chunk WHERE path = ? ORDER BY start LIMIT 20",
+          "sample": [
+            { "table": "chunk", "column": "path", "where": "path IS NOT NULL" }
+          ]
+        },
+        {
+          "name": "chunk_count",
+          "kind": "aggregate",
+          "sql": "SELECT count(*) FROM chunk"
+        },
+        {
+          "name": "chunk_scan",
+          "kind": "scan",
+          "sql": "SELECT id, name FROM chunk WHERE start >= ? LIMIT 50",
+          "sample": [
+            { "table": "chunk", "column": "start", "where": "start IS NOT NULL" }
+          ]
+        },
+        {
+          "name": "meta_count",
+          "kind": "aggregate",
+          "sql": "SELECT count(*) FROM meta"
+        },
+        {
+          "name": "chunk_fts",
+          "kind": "fts",
+          "optional_table": "chunk_fts",
+          "sql": "SELECT id FROM chunk_fts WHERE chunk_fts MATCH ? LIMIT 10",
+          "sample": [
+            {
+              "table": "chunk",
+              "column": "name",
+              "where": "name IS NOT NULL AND length(name) > 0",
+              "format": "fts_phrase"
+            }
+          ]
+        }
+      ]
+    },
+    "memory_index": {
+      "db": "run/memory_index.db",
+      "label": "memory_index",
+      "queries": [
+        {
+          "name": "chunk_by_app",
+          "kind": "lookup",
+          "sql": "SELECT id, title FROM chunk WHERE app = ? ORDER BY ts DESC LIMIT 20",
+          "sample": [
+            { "table": "chunk", "column": "app", "where": "app IS NOT NULL" }
+          ]
+        },
+        {
+          "name": "chunk_count",
+          "kind": "aggregate",
+          "sql": "SELECT count(*) FROM chunk"
+        },
+        {
+          "name": "chunk_scan",
+          "kind": "scan",
+          "sql": "SELECT id, title FROM chunk ORDER BY ts DESC LIMIT 50"
+        },
+        {
+          "name": "chunk_fts",
+          "kind": "fts",
+          "optional_table": "chunk_fts",
+          "sql": "SELECT id FROM chunk_fts WHERE chunk_fts MATCH ? LIMIT 10",
+          "sample": [
+            {
+              "table": "chunk",
+              "column": "app",
+              "where": "app IS NOT NULL",
+              "format": "fts_phrase"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

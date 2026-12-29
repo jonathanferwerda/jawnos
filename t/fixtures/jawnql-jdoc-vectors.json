@@ -1,0 +1,30 @@
+{
+  "schema": "jawnql-jdoc-v1-vectors/1",
+  "note": "Canonical JDoc v1 test vectors from docs/jawnql-format.md section 12.6. json is the input value as JSON text (null/true/false/int/string/array/object); hex is the canonical JDoc v1 byte encoding (lowercase). t/jawnql-format.t encodes each value and asserts the hex matches the document and this fixture.",
+  "vectors": [
+    {
+      "name": "null",
+      "json": "null",
+      "len": 37,
+      "hex": "4a440101250000002400000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "name": "object_int",
+      "json": "{\"a\":1}",
+      "len": 66,
+      "hex": "4a44010142000000240000000100000037000000000000000000000000000000000000000b0100000009000000000000001100000003020100000008000000010061"
+    },
+    {
+      "name": "array_mixed",
+      "json": "[1,true,\"x\"]",
+      "len": 63,
+      "hex": "4a4401013f000000240000000000000000000000000000000000000000000000000000000a0300000009000000150000001700000018000000030202060178"
+    },
+    {
+      "name": "object_array_null",
+      "json": "{\"a\":[1,2],\"b\":null}",
+      "len": 101,
+      "hex": "4a44010165000000240000000200000053000000000000000000000000000000000000000b02000000090000000000000019000000010000002e0000000a020000000900000011000000130000000302030400020000000c0000000f000000010061010062"
+    }
+  ]
+}

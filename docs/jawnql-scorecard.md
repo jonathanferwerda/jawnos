@@ -1,0 +1,212 @@
+# jawnql scorecard — SQLite vs jawnql
+
+**Status:** **slice 0 baseline — 2026-12-29.** The recurring measurement required by
+decision 19 of `docs/jawnql.md`. Slice 0 fixes the fixtures, budgets and the SQLite
+baseline on copies of the real databases; the jawnql side starts in slice 1 (storage
+core) and every slice records its row here with no gate regression.
+**Read with:** `docs/jawnql.md` (decisions 13–15, 19), `docs/jawnql-format.md` (format,
+codec policy and JDoc), `scripts/jawnql_scorecard.pl`, `scripts/jawnql_bench.pl`.
+
+## How it runs
+
+```sh
+# SQLite baseline on the real database copies (the default paths)
+perl scripts/jawnql_scorecard.pl
+
+# SQLite vs jawnql; a jawnql CLI is found at engine/target/{release,debug}/jawnql,
+# --jawnql-bin, or $JAWNQL_BIN. With no engine yet the jawnql side is pending.
+perl scripts/jawnql_scorecard.pl --compare-sqlite
+
+# machine-readable report, or the markdown row for this slice
+perl scripts/jawnql_scorecard.pl --compare-sqlite --json
+perl scripts/jawnql_scorecard.pl --compare-sqlite --slice 1 --record
+```
+
+`scripts/jawnql_scorecard.pl` measures each profile in
+`t/fixtures/jawnql-scorecard-queries.json` on a **fresh copy** of the database made with
+SQLite's online backup API (the live file and its `-wal`/`-shm` sidecars are only read).
+`scripts/jawnql_bench.pl --db PATH --profile house --json` is the single-database
+measurement engine and can be run alone. `--db kind=path` overrides a profile database
+for measurement outside the repo root.
+
+When `--compare-sqlite` finds a jawnql CLI it invokes
+
+```sh
+<jawnql-bin> bench --db PATH --queries FILE --profile NAME --repeat N --writes N --json
+```
+
+which must print the `jawnql-bench/1` JSON document; the harness then compares result
+hashes/counts, errors, p50/p95 latency, write throughput, single-commit latency,
+startup, storage, CPU, memory and fsync/wakeup bounds against SQLite. A gate regression
+exits 1. `--strict` (or `--require-jawnql`) makes a pending jawnql side a failure for
+slices whose engine must exist.
+
+The SQL corpus and differential oracle belong to the slice 0 corpus work
+(`scripts/jawnql_sql_corpus.pl`, `scripts/jawnql_differential.pl`,
+`t/fixtures/jawnql-sql-corpus.json`, `t/fixtures/jawnql-differential.json`). The
+scorecard records the corpus entry count when the fixture is published and folds a
+differential summary passed with `--differential-json FILE` into the correctness row;
+until then the corpus cell reads `pending`.
+
+## What is measured
+
+| Area | Metrics |
+|---|---|
+| correctness | per-query result row count + canonical-JSON SHA-256 hash, error parity, corpus/differential summary |
+| speed | per-query p50/p95/p99 (nearest-rank over N timed runs after one warm-up), startup (connect + first catalog query), insert/update/delete ops/s, single-row commit p50/p95 |
+| storage | checkpointed database bytes, source DB/WAL/SHM bytes, page size, page count, freelist, schema object counts (tables/indexes/views/triggers), compression ratio once jawnql compresses |
+| power | CPU user/system/process ms, wall ms, context switches, disk write bytes and write calls from `/proc/self/io`; fsyncs per commit batch and idle wakeups (reported as null with a note when the host is not instrumented; jawnql must report them via `jawnql status`) |
+| memory | peak RSS (`VmHWM`) and end RSS for the measuring process; jawnql device-class cache/RSS budgets |
+| search | FTS query latency (`appointments_fts`, `chunk_fts`); vector/Guide lookup rows are added by slices 5 and 11 |
+
+Fixture queries bind sampled values from the database at run time (`sample` in the JSON)
+so no live row data is stored in `t/fixtures/jawnql-scorecard-queries.json`. An
+`optional_table` query (for example an FTS5 table absent from a fresh synthetic
+database) is listed as `skipped_missing_table` instead of failing.
+
+## Fixtures
+
+- `t/fixtures/jawnql-scorecard-queries.json` — `house`, `code_index` and `memory_index`
+  profiles and their query sets.
+- `t/fixtures/jawnql-scorecard-budgets.json` — thresholds (ratios/absolute limits) and
+  the recorded SQLite baseline summary.
+- Real database copies used for the baseline: `database/jawnos.db` (346 MiB), the code
+  index (`run/code_index.db`, 247 MiB) and the memory index (`run/memory_index.db`,
+  2.1 MiB); tests use a small synthetic SQLite database so the suite stays fast.
+
+## Budgets (decision 13, 14, 19)
+
+Gates compare jawnql to the SQLite baseline measured on the same query fixture and the
+same database copy. Ratios are jawnql / SQLite; `1.0` is parity. The gates live in
+`t/fixtures/jawnql-scorecard-budgets.json` and are enforced by
+`scripts/jawnql_scorecard.pl --compare-sqlite`.
+
+| Gate | Budget | Why |
+|---|---|---|
+| correctness parity | 100% of queries match result rows + SHA-256; error counts match | differential corpus and parity guards |
+| query latency | p50 and p95 ratio <= 1.0 per query | hot query latency at least SQLite parity |
+| write throughput | insert/update/delete ops/s ratio >= 1.0 | concurrent writers must not be slower than SQLite |
+| single commit | p50 ratio <= 1.0 | group commit must not add commit latency |
+| startup | ratio <= 1.0 | service/embedded open must not regress |
+| storage | checkpointed bytes ratio <= 0.875 (saves >= 12.5%) | storage below SQLite after compression (decision 13/14) |
+| compression threshold | min savings 12.5% per page/value/WAL record | codec policy floor (decision 14) |
+| CPU | ratio <= 1.0 | no power regression on hot paths |
+| fsync / wakeups | <= 1 `fdatasync` per commit batch; 0 idle wakeups; 0 idle network bytes | event-driven group commit (decision 17) |
+| memory | peak RSS <= 256 MB desktop/member, <= 96 MB leaf/phone; page cache 64/16 MB default | memory bounded per device (decision 13) |
+
+A slice is refused if functionality passes but its speed, power, storage, memory or
+lookup gate regresses. All collections start at codec `none`; enabling `lz4`/`zstd` is
+only accepted with the measured ratio and CPU/battery row in this document.
+
+## SQLite baseline — measured 2026-12-29
+
+Representative run: 20 timed runs per query after one warm-up, 500 synthetic probe rows
+for writes, working copies in the system temp dir (a tmpfs on this host, so
+`disk_write_bytes` reads 0 and commit latency reflects tmpfs rather than disk fsync; the
+ratios are still apples-to-apples because both engines run on the same copy location).
+Re-run `perl scripts/jawnql_scorecard.pl --compare-sqlite --json` on the target hardware
+to recalibrate.
+
+### Correctness
+
+All fixture queries ran with zero errors: **11/11** house, **6/6** code index, **4/4**
+memory index. SQLite 3.46.1. Per-query result hashes are in the JSON report (the
+scorecard carries `result_sha256` per query; the hash is over canonical JSON of the
+result rows, including types and order).
+
+### Speed (ms, p50 / p95)
+
+| house query | kind | rows | p50 | p95 |
+|---|---|---:|---:|---:|
+| `settings_lookup` | lookup | 1 | 0.011 | 0.017 |
+| `settings_by_app` | lookup | 20 | 0.020 | 0.062 |
+| `settings_count` | aggregate | 1 | 0.009 | 0.012 |
+| `settings_like_scan` | scan | 5 | 4.797 | 6.646 |
+| `appointments_by_app` | lookup | 1 | 0.007 | 0.012 |
+| `appointments_recent` | range | 50 | 0.056 | 0.135 |
+| `appointments_count` | aggregate | 1 | 1.023 | 1.084 |
+| `appointments_json` | json | 20 | 2.071 | 2.446 |
+| `appointments_fts` | fts | 7 | 0.027 | 0.081 |
+| `websockets_by_app` | lookup | 10 | 0.013 | 0.018 |
+| `cache_lookup` | lookup | 1 | 0.007 | 0.033 |
+
+| code_index query | kind | rows | p50 | p95 |
+|---|---|---:|---:|---:|
+| `chunk_lookup` | lookup | 1 | 0.013 | 0.020 |
+| `chunk_by_path` | range | 6 | 0.018 | 0.052 |
+| `chunk_count` | aggregate | 1 | 0.031 | 0.059 |
+| `chunk_scan` | scan | 50 | 0.039 | 0.056 |
+| `meta_count` | aggregate | 1 | 0.011 | 0.015 |
+| `chunk_fts` | fts | 10 | 0.039 | 0.067 |
+
+| memory_index query | kind | rows | p50 | p95 |
+|---|---|---:|---:|---:|
+| `chunk_by_app` | lookup | 12 | 0.058 | 0.101 |
+| `chunk_count` | aggregate | 1 | 0.011 | 0.024 |
+| `chunk_scan` | scan | 50 | 0.041 | 0.084 |
+| `chunk_fts` | fts | 10 | 0.036 | 0.085 |
+
+Startup (connect + first catalog query): house 1.8 ms, code index 0.13 ms, memory index
+0.13 ms.
+
+### Writes (500-row synthetic probe, one transaction per op class)
+
+| profile | insert ops/s | update ops/s | delete ops/s | single commit p50 | p95 |
+|---|---:|---:|---:|---:|---:|
+| house copy | 471,270 | 652,708 | 848,706 | 0.032 ms | 0.054 ms |
+| code_index copy | 592,416 | 655,360 | 734,297 | 0.082 ms | 0.101 ms |
+| memory_index copy | 454,126 | 653,726 | 737,395 | 0.097 ms | 0.137 ms |
+
+### Storage
+
+| profile | checkpointed bytes | source total (db+wal+shm) | page size | pages | freelist | schema |
+|---|---:|---:|---:|---:|---:|---|
+| house | 362,582,016 (345.8 MiB) | 367,464,448 | 4096 | 88,521 | 77 | 116 tables, 265 indexes, 3 views, 6 triggers |
+| code_index | 258,342,912 (246.4 MiB) | 258,342,912 | 4096 | 63,072 | 1,509 | 8 tables incl. FTS5 shadow tables, 4 indexes |
+| memory_index | 2,187,264 (2.1 MiB) | 2,187,264 | 4096 | 534 | 128 | 8 tables incl. FTS5 shadow tables, 5 indexes |
+
+The house DB is in WAL mode with a 4 MiB WAL at rest; the index DBs are in rollback
+journal mode. jawnql's default page size is 8 KiB (format spec) and its storage gate is
+<= 0.875 of these checkpointed sizes after compression.
+
+### Power and memory
+
+| profile | CPU (user+sys) | wall | context switches | disk write calls | peak RSS |
+|---|---:|---:|---:|---:|---:|
+| house | 180 ms | 188 ms | 0 | 147 | 20.3 MB |
+| code_index | 10 ms | 12 ms | 0 | 274 | 19.9 MB |
+| memory_index | 10 ms | 12 ms | 0 (2 nonvoluntary) | 274 | 20.3 MB |
+
+fsyncs and idle wakeups are not instrumented in the slice 0 harness (no strace
+dependency; the harness starts no idle loop); they are reported as `null` with a note.
+jawnql's slice 2/6 must report `fsyncs_per_commit_batch`, `idle_wakeups` and
+`idle_network_bytes` for the same gates (budget: <= 1 fsync per batch, 0 idle wakeups,
+0 idle network bytes).
+
+## Per-slice scorecard rows
+
+Every slice adds a row with `--slice <n> --record` (the harness replaces the row with the
+same slice label). The slice 0 row is the SQLite baseline with the jawnql side pending
+(engine starts in slice 1). Slices 1–10 and 0d/6b/8b/11–13 record the same columns from
+the same fixtures on copies of the same databases.
+
+<!-- jawnql-scorecard:auto:start -->
+
+| Slice | Date | Engine | Correctness | Speed | Writes | Storage | Power | Memory | Gate |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | 2026-12-29T20:15:43Z | sqlite baseline (jawnql pending) | 21/21 query hashes, errors 0, corpus pending | p50<=8.352 ms, p95<=9.369 ms | insert 618082 ops/s | code_index 246.4 MB, house 345.9 MB, memory_index 2.1 MB | cpu 310 ms, ctx 0, disk 0.0 MB | peak RSS 20.2 MB | pending |
+<!-- jawnql-scorecard:auto:end -->
+
+## Gate policy and maintenance
+
+- Run the scorecard as part of every slice's verification (`scripts/jawnql_scorecard.pl
+  --compare-sqlite --json`); a regression beyond the budget fails the slice. Add new
+  fixture queries (FTS/vector/Guide, cold segments) to the profiles rather than creating
+  a second benchmark, and update the budget fixture when the owner agrees a new budget.
+- Fixed fixtures, warmed runs and nearest-rank percentiles keep noise visible; record the
+  median of the report, not a best-of run, and re-measure the live snapshot before/after
+  migration (slice 10).
+- Correctness is the first gate: a speed win with a hash mismatch is a failure. Error
+  parity matters even for statements expected to fail.
+- This document, `docs/jawnql-format.md` and the fixtures are the single home for the
+  measurement contract; slices link here instead of restating numbers.
