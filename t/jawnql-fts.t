@@ -1,9 +1,11 @@
 # tests-for: engine/crates/jawnql-fts engine/crates/jawnql-fts/src/lib.rs
-# covers:    jawnql slice 5 (job 705, docs/jawnql.md decision 15) part 1:
+# covers:    jawnql slice 5 (job 705) parts 1-2 + slice 11 part 1 (job 716):
 #            unicode61 tokenization, the positional inverted index, BM25
 #            ranking, the MATCH query grammar (AND/OR/NOT/phrase/prefix),
-#            optimize rebuild, and int8 quantized vectors with exact
-#            cosine rerank, plus the crate's unit tests.
+#            optimize rebuild, persisted delta-varint posting segments,
+#            int8 quantized vectors with exact cosine rerank, hybrid
+#            retrieval with structured filters and visibility exclusions,
+#            plus the crate's unit tests.
 
 use strict;
 use warnings;
@@ -44,6 +46,12 @@ like($lib, qr/pub fn serialize\(/, 'segment serialization is public');
 like($lib, qr/pub fn deserialize\(/, 'segment deserialization is public');
 like($lib, qr/FTS_CORRUPT_SEGMENT/, 'corrupt-segment stable code is carried');
 like($lib, qr/delta-varint/i, 'delta-varint posting encoding is documented');
+like($lib, qr/pub struct RetrievalIndex/, 'hybrid retrieval index is public');
+like($lib, qr/pub struct RetrievalQuery/, 'retrieval query is public');
+like($lib, qr/pub enum Visibility/, 'visibility classes are defined');
+like($lib, qr/Tombstoned,/, 'tombstoned exclusion class is defined');
+like($lib, qr/include_private/, 'private-inclusion gate is present');
+like($lib, qr/pub struct RetrievalHit/, 'retrieval hits with excerpts are public');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

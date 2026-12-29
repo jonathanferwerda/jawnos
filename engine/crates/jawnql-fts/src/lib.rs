@@ -877,6 +877,286 @@ impl VectorIndex {
     }
 }
 
+// --- Hybrid retrieval (slice 11 part 1, job 716) -----------------------
+
+/// Visibility class of an indexed document. Sealed and tombstoned
+/// documents are never returned by this layer; private documents only
+/// when the caller explicitly asks (`include_private`). The normal
+/// visibility rules still gate live-row read-back in the service layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Visibility {
+    /// Ordinary house-visible record.
+    House,
+    /// Private-app record (excluded unless requested).
+    Private,
+    /// Sealed record (never returned here).
+    Sealed,
+    /// Tombstoned record (never returned here).
+    Tombstoned,
+}
+
+/// Structured metadata for one indexed document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocMeta {
+    /// House uuid of the record.
+    pub uuid: String,
+    /// Owning app (e.g. `notes`, `appointments`).
+    pub app: String,
+    /// Record type within the app.
+    pub doc_type: String,
+    /// Record time in unix milliseconds (filters compare against this).
+    pub time_ms: i64,
+    /// Visibility class.
+    pub visibility: Visibility,
+}
+
+/// One hybrid retrieval request: text and/or vector, structured filters,
+/// modality weights.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RetrievalQuery {
+    /// MATCH-style text query (empty = text-only browse, all candidates).
+    pub text: String,
+    /// Exact uuid filter.
+    pub uuid: Option<String>,
+    /// Exact app filter.
+    pub app: Option<String>,
+    /// Exact type filter.
+    pub doc_type: Option<String>,
+    /// Inclusive lower time bound (unix ms).
+    pub time_from_ms: Option<i64>,
+    /// Inclusive upper time bound (unix ms).
+    pub time_to_ms: Option<i64>,
+    /// Include private-app documents (default false).
+    pub include_private: bool,
+    /// Dense query vector for the vector modality.
+    pub vector: Option<Vec<f32>>,
+    /// BM25 blend weight (default 0.7).
+    pub bm25_weight: f64,
+    /// Vector blend weight (default 0.3).
+    pub vector_weight: f64,
+    /// Maximum hits to return.
+    pub limit: usize,
+}
+
+impl RetrievalQuery {
+    /// A text-only query with the default 0.7/0.3 blend.
+    pub fn new(text: &str) -> Self {
+        RetrievalQuery {
+            text: text.to_string(),
+            uuid: None,
+            app: None,
+            doc_type: None,
+            time_from_ms: None,
+            time_to_ms: None,
+            include_private: false,
+            vector: None,
+            bm25_weight: 0.7,
+            vector_weight: 0.3,
+            limit: 10,
+        }
+    }
+}
+
+/// One retrieval hit: the blended score, both modality scores, and an
+/// excerpt of the live text the caller follows back through normal
+/// read paths (this layer never stores a second full copy beyond the
+/// indexed fields themselves).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RetrievalHit {
+    /// Index document id.
+    pub doc_id: DocId,
+    /// House uuid from metadata.
+    pub uuid: String,
+    /// Blended normalized score.
+    pub score: f64,
+    /// Raw BM25 score when the text modality matched.
+    pub bm25: Option<f64>,
+    /// Exact cosine when the vector modality matched.
+    pub vector: Option<f64>,
+    /// Excerpt around the first matching term (or the field head).
+    pub excerpt: String,
+}
+
+/// Hybrid BM25 + quantized-vector retrieval over metadata-filtered
+/// documents (the Guide/voice lookup shape, slice 11 part 1).
+#[derive(Debug, Default)]
+pub struct RetrievalIndex {
+    fts: FtsIndex,
+    vectors: VectorIndex,
+    meta: BTreeMap<DocId, DocMeta>,
+    texts: BTreeMap<DocId, Vec<String>>,
+}
+
+impl RetrievalIndex {
+    /// An empty retrieval index.
+    pub fn new() -> Self {
+        RetrievalIndex::default()
+    }
+
+    /// Indexed documents.
+    pub fn len(&self) -> usize {
+        self.meta.len()
+    }
+
+    /// Whether the index is empty.
+    pub fn is_empty(&self) -> bool {
+        self.meta.is_empty()
+    }
+
+    /// Insert or replace a document with metadata, fields and an
+    /// optional dense vector.
+    pub fn add(
+        &mut self,
+        doc_id: DocId,
+        meta: DocMeta,
+        fields: &[&str],
+        vector: Option<&[f32]>,
+    ) {
+        self.fts.add_document(doc_id, fields);
+        match vector {
+            Some(values) => self.vectors.add(doc_id, values),
+            None => {
+                self.vectors.remove(doc_id);
+            }
+        }
+        self.texts.insert(
+            doc_id,
+            fields.iter().map(|field| field.to_string()).collect(),
+        );
+        self.meta.insert(doc_id, meta);
+    }
+
+    /// Remove a document from every modality.
+    pub fn remove(&mut self, doc_id: DocId) -> bool {
+        self.fts.remove_document(doc_id);
+        self.vectors.remove(doc_id);
+        self.texts.remove(&doc_id);
+        self.meta.remove(&doc_id).is_some()
+    }
+
+    fn passes_filters(&self, doc_id: DocId, query: &RetrievalQuery) -> bool {
+        let Some(meta) = self.meta.get(&doc_id) else {
+            return false;
+        };
+        match meta.visibility {
+            Visibility::Sealed | Visibility::Tombstoned => return false,
+            Visibility::Private if !query.include_private => return false,
+            _ => {}
+        }
+        if let Some(uuid) = &query.uuid {
+            if &meta.uuid != uuid {
+                return false;
+            }
+        }
+        if let Some(app) = &query.app {
+            if &meta.app != app {
+                return false;
+            }
+        }
+        if let Some(doc_type) = &query.doc_type {
+            if &meta.doc_type != doc_type {
+                return false;
+            }
+        }
+        if let Some(from) = query.time_from_ms {
+            if meta.time_ms < from {
+                return false;
+            }
+        }
+        if let Some(to) = query.time_to_ms {
+            if meta.time_ms > to {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn excerpt_for(&self, doc_id: DocId, terms: &[String]) -> String {
+        let Some(fields) = self.texts.get(&doc_id) else {
+            return String::new();
+        };
+        for field in fields {
+            let lowered = field.to_lowercase();
+            for term in terms {
+                if let Some(byte_pos) = lowered.find(term.as_str()) {
+                    let chars: Vec<char> = field.chars().collect();
+                    let char_pos = field[..byte_pos].chars().count();
+                    let start = char_pos.saturating_sub(40);
+                    let end = (char_pos + 100).min(chars.len());
+                    let mut excerpt: String = chars[start..end].iter().collect();
+                    if start > 0 {
+                        excerpt.insert(0, '…');
+                    }
+                    if end < chars.len() {
+                        excerpt.push('…');
+                    }
+                    return excerpt;
+                }
+            }
+        }
+        fields.first().map(|field| field.chars().take(120).collect()).unwrap_or_default()
+    }
+
+    /// Run a hybrid retrieval query. Candidates come from whichever
+    /// modalities are present (text BM25 and/or vector cosine); scores
+    /// are max-normalized per modality and blended by the query weights.
+    pub fn search(&self, query: &RetrievalQuery) -> Result<Vec<RetrievalHit>, FtsError> {
+        let mut bm25_scores: BTreeMap<DocId, f64> = BTreeMap::new();
+        if !query.text.trim().is_empty() {
+            // Fetch generously; blending/filters/limit apply after.
+            let limit = usize::MAX / 4;
+            for hit in self.fts.search(&query.text, limit)? {
+                bm25_scores.insert(hit.doc_id, hit.score);
+            }
+        }
+        let mut vector_scores: BTreeMap<DocId, f64> = BTreeMap::new();
+        if let Some(vector) = &query.vector {
+            for hit in self.vectors.search(vector, usize::MAX / 4) {
+                vector_scores.insert(hit.doc_id, hit.score);
+            }
+        }
+        let mut candidates: BTreeSet<DocId> = BTreeSet::new();
+        candidates.extend(bm25_scores.keys().copied());
+        candidates.extend(vector_scores.keys().copied());
+        if query.text.trim().is_empty() && query.vector.is_none() {
+            candidates = self.meta.keys().copied().collect();
+        }
+        let bm25_max = bm25_scores.values().copied().fold(0.0f64, f64::max);
+        let vector_max = vector_scores.values().copied().fold(0.0f64, f64::max);
+        let terms = tokenize(&query.text);
+        let mut hits: Vec<RetrievalHit> = Vec::new();
+        for doc_id in candidates {
+            if !self.passes_filters(doc_id, query) {
+                continue;
+            }
+            let bm25 = bm25_scores.get(&doc_id).copied();
+            let vector = vector_scores.get(&doc_id).copied();
+            let normalized = |score: Option<f64>, max: f64| match score {
+                Some(value) if max > 0.0 => value / max,
+                _ => 0.0,
+            };
+            let score = query.bm25_weight * normalized(bm25, bm25_max)
+                + query.vector_weight * normalized(vector, vector_max);
+            hits.push(RetrievalHit {
+                doc_id,
+                uuid: self.meta[&doc_id].uuid.clone(),
+                score,
+                bm25,
+                vector,
+                excerpt: self.excerpt_for(doc_id, &terms),
+            });
+        }
+        hits.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(a.doc_id.cmp(&b.doc_id))
+        });
+        hits.truncate(query.limit.max(1));
+        Ok(hits)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1093,5 +1373,124 @@ mod tests {
             FtsIndex::deserialize(b"not a segment").unwrap_err().code(),
             "FTS_CORRUPT_SEGMENT"
         );
+    }
+
+    fn meta(uuid: &str, app: &str, doc_type: &str, time_ms: i64, visibility: Visibility) -> DocMeta {
+        DocMeta {
+            uuid: uuid.to_string(),
+            app: app.to_string(),
+            doc_type: doc_type.to_string(),
+            time_ms,
+            visibility,
+        }
+    }
+
+    fn retrieval_index() -> RetrievalIndex {
+        let mut index = RetrievalIndex::new();
+        index.add(
+            1,
+            meta("u-1", "notes", "note", 1_700_000_000_000, Visibility::House),
+            &["the garden gate hinges squeak in the wind"],
+            Some(&[1.0, 0.0]),
+        );
+        index.add(
+            2,
+            meta("u-2", "notes", "note", 1_700_100_000_000, Visibility::House),
+            &["garden of forking paths and the stone gate"],
+            Some(&[0.0, 1.0]),
+        );
+        index.add(
+            3,
+            meta("u-3", "appointments", "appt", 1_700_200_000_000, Visibility::Private),
+            &["garden appointment at the gate house"],
+            Some(&[1.0, 0.0]),
+        );
+        index.add(
+            4,
+            meta("u-4", "notes", "note", 1_700_300_000_000, Visibility::Sealed),
+            &["garden gate sealed record"],
+            Some(&[1.0, 0.0]),
+        );
+        index.add(
+            5,
+            meta("u-5", "notes", "note", 1_700_400_000_000, Visibility::Tombstoned),
+            &["garden gate deleted record"],
+            Some(&[1.0, 0.0]),
+        );
+        index
+    }
+
+    #[test]
+    fn retrieval_text_bm25_with_visibility_exclusions() {
+        let index = retrieval_index();
+        let hits = index.search(&RetrievalQuery::new("garden gate")).unwrap();
+        let ids: Vec<DocId> = hits.iter().map(|h| h.doc_id).collect();
+        assert_eq!(ids, vec![1, 2], "private/sealed/tombstoned excluded by default");
+        assert!(hits[0].bm25.is_some());
+        assert!(hits[0].excerpt.to_lowercase().contains("garden gate"));
+        assert_eq!(hits[0].uuid, "u-1");
+
+        let mut with_private = RetrievalQuery::new("garden gate");
+        with_private.include_private = true;
+        let hits = index.search(&with_private).unwrap();
+        let ids: Vec<DocId> = hits.iter().map(|h| h.doc_id).collect();
+        assert!(ids.contains(&3), "private included on request");
+        assert!(!ids.contains(&4) && !ids.contains(&5), "sealed/tombstoned never return");
+    }
+
+    #[test]
+    fn retrieval_structured_filters() {
+        let index = retrieval_index();
+        let mut by_app = RetrievalQuery::new("garden");
+        by_app.app = Some("appointments".to_string());
+        by_app.include_private = true;
+        let hits = index.search(&by_app).unwrap();
+        assert_eq!(hits.iter().map(|h| h.doc_id).collect::<Vec<_>>(), vec![3]);
+
+        let mut by_time = RetrievalQuery::new("garden");
+        by_time.time_from_ms = Some(1_700_050_000_000);
+        by_time.time_to_ms = Some(1_700_150_000_000);
+        let hits = index.search(&by_time).unwrap();
+        assert_eq!(hits.iter().map(|h| h.doc_id).collect::<Vec<_>>(), vec![2]);
+
+        let mut by_uuid = RetrievalQuery::new("");
+        by_uuid.uuid = Some("u-2".to_string());
+        let hits = index.search(&by_uuid).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].uuid, "u-2");
+    }
+
+    #[test]
+    fn retrieval_hybrid_blend_ranks_both_modalities() {
+        let index = retrieval_index();
+        // Vector points at docs 1/3/4/5 (private/sealed filtered to 1);
+        // text points at 1/2. Doc 1 must win the blend.
+        let mut query = RetrievalQuery::new("garden");
+        query.vector = Some(vec![1.0, 0.0]);
+        query.limit = 10;
+        let hits = index.search(&query).unwrap();
+        assert_eq!(hits[0].doc_id, 1);
+        assert!(hits[0].vector.is_some());
+        assert!(hits[0].score > hits[1].score);
+
+        // Vector-only query (no text) still ranks and filters.
+        let mut vector_only = RetrievalQuery::new("");
+        vector_only.vector = Some(vec![0.0, 1.0]);
+        let hits = index.search(&vector_only).unwrap();
+        assert_eq!(hits[0].doc_id, 2);
+        assert!(hits[0].bm25.is_none());
+    }
+
+    #[test]
+    fn retrieval_remove_and_limit() {
+        let mut index = retrieval_index();
+        assert!(index.remove(1));
+        assert!(!index.remove(1));
+        let mut query = RetrievalQuery::new("garden gate");
+        query.limit = 1;
+        let hits = index.search(&query).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].doc_id, 2);
+        assert_eq!(index.len(), 4);
     }
 }
