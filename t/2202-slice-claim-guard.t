@@ -561,4 +561,48 @@ is(JSON::PP->new->utf8->decode($out)->{action}, 'use', 'guard action is use for 
 is($rc, 1, 'explicit guard with an overlapping probe area refuses');
 is(JSON::PP->new->utf8->decode($out)->{action}, 'refuse', 'guard action is refuse for the overlapping probe');
 
+# 14. Sibling checkouts with no scripts/ of their own (junderground root and
+# *-worktrees worktree paths) get slice linking from the house jobs script
+# beside agent_claim.pl, on the sibling repo's own board.
+{
+	my $sib = "$tmp/junderground/repo";
+	make_path("$sib/lib/JawnOS/Domain", "$tmp/junderground-worktrees");
+	copy("$root/lib/JawnOS/Domain/PrivacyFilter.pm", "$sib/lib/JawnOS/Domain/PrivacyFilter.pm")
+		or die "copy sibling PrivacyFilter.pm: $!";
+	put_file("$sib/lib/BigFile.ex", "defmodule BigFile do\nend\n");
+	git_in($sib, 'init', '-q', '-b', 'working');
+	git_in($sib, 'config', 'user.email', '[[EMAIL_A8CE45B5]]');
+	git_in($sib, 'config', 'user.name',  'sibling guard test');
+	git_in($sib, 'add', '.');
+	git_in($sib, 'commit', '-q', '-m', 'sibling seed');
+	my $sib_one = "$tmp/junderground-worktrees/one";
+	my $sib_two = "$tmp/junderground-worktrees/two";
+	my $sib_three = "$tmp/junderground-worktrees/three";
+	($rc) = git_in($sib, 'worktree', 'add', '-q', $sib_one, '-b', 'agent/sib-one');
+	is($rc, 0, 'sibling worktree one');
+	($rc) = git_in($sib, 'worktree', 'add', '-q', $sib_two, '-b', 'agent/sib-two');
+	is($rc, 0, 'sibling worktree two');
+	($rc) = git_in($sib, 'worktree', 'add', '-q', $sib_three, '-b', 'agent/sib-three');
+	is($rc, 0, 'sibling worktree three');
+	ok(!-f "$sib/scripts/agent_jobs.pl", 'the sibling checkout has no jobs script of its own');
+	($rc, $out, $err) = claim_cmd($sib_one, 'claim', '--goal', 'painting alpha symbol',
+		'--paths', 'lib/BigFile.ex', '--task', 'sib-alpha', '--agent', 'agent-a',
+		'--areas', 'lib/BigFile.ex#alphaSym');
+	is($rc, 0, 'sibling claim succeeds through the house scripts') or diag("$out$err");
+	like($out, qr/slice: 00000001 \(created\)/, 'the sibling claim creates and links a slice');
+	my $sib_job = json_file("$sib/.git/agent-claims/jobs/00000001.json");
+	ok($sib_job, 'the slice lives on the sibling repo board');
+	is($sib_job ? $sib_job->{'status'} : '', 'claimed', 'the sibling slice is claimed');
+	($rc, $out, $err) = claim_cmd($sib_two, 'claim', '--goal', 'resizing beta widget',
+		'--paths', 'lib/BigFile.ex', '--task', 'sib-beta', '--agent', 'agent-b',
+		'--areas', 'lib/BigFile.ex#betaSym');
+	is($rc, 0, 'a disjoint area claim in the sibling repo succeeds') or diag("$out$err");
+	like($out, qr/shares disjoint area/, 'the sibling disjoint area share is reported');
+	like($out, qr/slice: 00000002 \(created\)/, 'the disjoint sibling area gets its own slice');
+	($rc, $out, $err) = claim_cmd($sib_three, 'claim', '--goal', 'painting alpha again',
+		'--paths', 'lib/BigFile.ex', '--task', 'sib-alpha-again', '--agent', 'agent-c',
+		'--areas', 'lib/BigFile.ex#alphaSym');
+	is($rc, 1, 'an overlapping area in the sibling repo is refused');
+}
+
 done_testing;

@@ -66,7 +66,10 @@ worktree and paths the way `jawnos_write` names them:
   the goal, paths, worktree, branch and `--agent` (MCP: the server label and the thread privacy
   scope, so two threads are not one agent; CLI: `JAWNOS_AGENT`, else `user@host`), and prints its
   id. Re-running `claim` in the same worktree refreshes that claim and updates the fields passed.
-- **Claiming guards the slice on the job board.** When the worktree has `scripts/agent_jobs.pl`,
+- **Claiming guards the slice on the job board.** When the worktree has `scripts/agent_jobs.pl`
+  (sibling checkouts with no scripts of their own — `jawnos-app`, `jawnos-website`, `junderground`
+  and `thejunderground.com`, roots or their `*-worktrees` — borrow the house `agent_jobs.pl` beside
+  `agent_claim.pl` and keep the slice board in their own repo),
   `claim` runs `agent_jobs.pl guard` first: a matching slice job that is done or already claimed by
   another agent/worktree/claim refuses the claim (exit 1, names the slice and holder; `--force`
   overrides), a matching open or own slice is linked, and when none matches claim creates a slice
