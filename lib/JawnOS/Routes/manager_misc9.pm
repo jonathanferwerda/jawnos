@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package JawnOS::Routes::manager_misc9;
 
 use strict;
@@ -56,6 +57,7 @@ sub routes {
 	[44047, 'get', '/manager/studio/cameras', 'action_44047'],
 	[44048, 'get', '/manager/studio/ai/state', 'action_44048'],
 	[44049, 'post', '/manager/studio/ai/command', 'action_44049'],
+	[44055, 'post', '/manager/studio/ai/ask', 'action_44055'],
 	[99979, 'get', '/manager/vision/status', 'action_99979'],
 	[99980, 'post', '/manager/vision/start', 'action_99980'],
 	[99981, 'post', '/manager/vision/stop', 'action_99981'],

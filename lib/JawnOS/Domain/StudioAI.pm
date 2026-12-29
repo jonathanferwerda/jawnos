@@ -403,4 +403,98 @@ sub studio_ai_pending_drop {
 	return unlink("$root/$token.json") ? 1 : 0;
 }
 
+# --- embedded Guide chat bridge (job 00000645, for the #580 panel) ----------
+# POST /manager/studio/ai/ask mirrors Travel's /travel/ask: bounded question in,
+# Guide-role answer out, with the current studio state + control schema as
+# context. The model may propose a batch by ending its reply with a line
+# "STUDIO_COMMANDS: <json array>"; the server extracts and validates it here
+# and the controller stores it as a proposal token — nothing is applied by the
+# ask itself. Applying stays with /ai/command (immediate, confirm, or the
+# panel's auto-apply confirm), so chat text alone can never move the engine.
+sub studio_ai_ask_question {
+	my ($text) = @_;
+	return '' unless defined $text && !ref $text;
+	my $q = "$text";
+	$q =~ s/^\s+|\s+$//g;
+	$q =~ s/\s+/ /g;
+	return '' unless length $q;
+	return substr($q, 0, 2000);
+}
+
+# Split a model reply into (answer, commands, error). No marker means a plain
+# answer with no proposal; a marker whose JSON does not decode to an array is
+# reported, never guessed at.
+sub studio_ai_extract_commands {
+	my ($text) = @_;
+	return ('', undef, 'the studio assistant returned nothing') unless defined $text && !ref $text && length $text;
+	my ($answer, $rest) = split(/STUDIO_COMMANDS:\s*/, $text, 2);
+	$answer = '' unless defined $answer;
+	$answer =~ s/^\s+|\s+$//g;
+	$answer =~ s/```.*$//s if $answer =~ /```/ && !length ($rest // '');
+	return ($answer, undef, undef) unless defined $rest && length $rest;
+	$rest =~ s/^```(?:json)?\s*//;
+	$rest =~ s/\s*```.*$//s;
+	$rest =~ s/^\s+|\s+$//g;
+	my $commands = eval { decode_json($rest) };
+	return ($answer, undef, 'the proposed studio commands were not readable JSON') if $@ || ref $commands ne 'ARRAY';
+	return ($answer, $commands, undef);
+}
+
+sub studio_ai_ask_system {
+	my ($state) = @_;
+	$state = {} unless ref $state eq 'HASH';
+	my $schema_json = eval { encode_json(&studio_ai_schema()) } // '{}';
+	my $t = ref $state->{transport} eq 'HASH' ? $state->{transport} : {};
+	my $tt = ref $t->{transport} eq 'HASH' ? $t->{transport} : {};
+	my $song = ref $state->{last_song} eq 'HASH' ? $state->{last_song} : {};
+	my $lines = [
+		'You are the Studio assistant inside the JawnOS Studio app, helping the musician with the song open in front of them.',
+		'Answer helpfully and briefly about the song, its transport, tracks and controls.',
+		'You may propose studio control changes only with these ops (schema JSON follows): ' . $schema_json,
+		'If you propose a change, end your reply with a final line exactly: STUDIO_COMMANDS: [..json array of command objects..]',
+		'The proposal is shown to the musician and applied only after Apply (or their auto-apply setting); say "proposed" not "done".',
+		'Song: ' . ($song->{name} // $song->{app} // 'none open'),
+		'Engine available: ' . ((ref $state->{engine} eq 'HASH' && $state->{engine}{available}) ? 'yes' : 'no'),
+		'Transport: bpm=' . ($tt->{bpm} // '?') . ' gain=' . ($tt->{gain} // '?') . ' position=' . ($tt->{position} // '?'),
+	];
+	if (ref $state->{chart} eq 'HASH' && length ($state->{chart}{key} // '')) {
+		push @{$lines}, 'Note chart key signature: ' . $state->{chart}{key};
+	}
+	return join("\n", @{$lines});
+}
+
+# One panel question. $model is optional: a picker choice from the shared model
+# picker, run through the house fallback resolver; empty means the Guide role.
+sub studio_ai_ask {
+	my ($question, $state, $model) = @_;
+	my $q = studio_ai_ask_question($question);
+	return { error => 'ask a question about the song first', answer => '' } unless length $q;
+	my $role = 'help_assistant';
+	my ($primary) = eval { &subs::ai_role_models($role) };
+	$model = '' unless defined $model && !ref $model;
+	if (!length $model && (!defined $primary || !length $primary)) {
+		return { error => 'no Guide model is set', answer => '', role => $role };
+	}
+	my $system = studio_ai_ask_system($state);
+	my $thinking = eval { &subs::ai_role_thinking_effective($role) };
+	my @msgs = ({ role => 'system', content => $system }, { role => 'user', content => $q });
+	my ($text, $err);
+	if (length $model) {
+		my ($parts, $perr) = eval { &subs::ai_chat_parts_with_fallback($model, $primary // '', \@msgs, $thinking, $role) };
+		if (ref $parts eq 'ARRAY') {
+			$text = join '', map { $_->{text} // '' } grep { ($_->{type} // '') eq 'text' } @{$parts};
+		}
+		$err = $perr || $@;
+	}
+	else {
+		($text, $err) = eval { &subs::ai_chat_role($role, \@msgs, $thinking) };
+		$err = $@ if $@;
+	}
+	my ($answer, $commands, $cerr) = studio_ai_extract_commands($text);
+	if ($err || !length $answer) {
+		return { error => $err || $cerr || 'the studio assistant returned nothing readable', answer => '', role => $role };
+	}
+	return { answer => substr($answer, 0, 4000), role => $role, commands => $commands, commands_error => $cerr };
+}
+
 1;

@@ -2460,6 +2460,43 @@ sub action_44049 {
 	return;
 }
 
+# POST /manager/studio/ai/ask
+#
+# The Studio panel's chat bridge (job 00000645): one question to the Guide role
+# with the live studio state as context, mirroring /manager/travel/ask. If the
+# model proposes commands, the server validates the whole batch here and stores
+# it as a proposal token; the ask itself applies nothing. The panel confirms
+# the token through /ai/command (auto-apply when its Configure toggle is on,
+# Apply button when off), and Reject drops it.
+sub action_44055 {
+	my $c = shift;
+	my $question = $c->param('question') // '';
+	my $model = $c->param('model') // '';
+	my $state = &studio_ai_state();
+	my $res = eval { &subs::studio_ai_ask($question, $state, $model) };
+	if ($@ || ref $res ne 'HASH') {
+		$c->render(json => { ok => 0, error => 'the studio assistant could not be reached', answer => '' });
+		return;
+	}
+	my %out = (ok => length ($res->{answer} // '') ? 1 : 0, answer => $res->{answer} // '', role => $res->{role} // '');
+	$out{error} = $res->{error} if defined $res->{error} && length $res->{error};
+	if (ref $res->{commands} eq 'ARRAY') {
+		my ($error, $plan, $index) = &subs::studio_ai_plan($res->{commands});
+		if (defined $error) {
+			$out{commands_error} = $error;
+		}
+		else {
+			my $token = &subs::studio_ai_pending_put({ kind => 'propose', plan => $plan });
+			$out{proposed} = { token => $token, commands => $plan, needs_confirm => &subs::studio_ai_batch_needs_confirm($plan) ? 1 : 0 };
+		}
+	}
+	elsif (defined $res->{commands_error}) {
+		$out{commands_error} = $res->{commands_error};
+	}
+	$c->render(json => \%out);
+	return;
+}
+
 # Best-effort transport before-state for undo. The engine owns live param values;
 # arbitrary dotted params have no bulk read-back, so param reverses need prior
 # values the panel/Guide already holds (a later undo token). Transport scalar

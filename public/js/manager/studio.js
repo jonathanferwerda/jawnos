@@ -24,6 +24,7 @@
      22_video_switcher.js - the Video panel: sources and the Cut/Fade/Wipe switch
      23_video_fx.js - the Video panel's per-source FX controls
      24_video_overlay.js - the Video panel's text and icon overlay
+     25_ai.js          - the Studio AI panel: chat dock, tool cards, Configure (auto-apply)
      26_sheet.js   - the Sheet dialog: staff notation, guitar chord charts, MusicXML
      12_tuner.js   - the chromatic tuner on Jtune: listening, pitch, note, arrows
    /js/manager/bundle.js concatenates the index and these parts.

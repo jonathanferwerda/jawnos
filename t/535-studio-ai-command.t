@@ -170,10 +170,13 @@ ok(index($routes_text, q{[44048, 'get', '/manager/studio/ai/state', 'action_4404
 	'GET /manager/studio/ai/state route row is registered');
 ok(index($routes_text, q{[44049, 'post', '/manager/studio/ai/command', 'action_44049']}) >= 0,
 	'POST /manager/studio/ai/command route row is registered');
+ok(index($routes_text, q{[44055, 'post', '/manager/studio/ai/ask', 'action_44055']}) >= 0,
+	'POST /manager/studio/ai/ask route row is registered (job 00000645)');
 
 require "$root/lib/JawnOS/Controller/manager_misc9.pm";
 ok(Manager->can('action_44048'), 'controller defines action_44048 (ai/state)');
 ok(Manager->can('action_44049'), 'controller defines action_44049 (ai/command)');
+ok(Manager->can('action_44055'), 'controller defines action_44055 (ai/ask)');
 ok(Manager->can('studio_ai_state'), 'studio_ai_state helper exists');
 ok(Manager->can('studio_ai_apply_safe'), 'studio_ai_apply_safe helper exists');
 ok(Manager->can('studio_ai_before_state'), 'studio_ai_before_state helper exists');
@@ -231,5 +234,20 @@ is(subs::studio_ai_pending_get('../etc/passwd', $tmp_root), undef, 'path-shaped 
 is(subs::studio_ai_pending_drop($token, $tmp_root), 1, 'pending drop removes the token');
 is(subs::studio_ai_pending_get($token, $tmp_root), undef, 'dropped token is gone (one-shot)');
 system('rm', '-rf', '--', $tmp_root);
+
+# ask-bridge extraction (job 00000645): plain answers carry no proposal, a
+# STUDIO_COMMANDS line decodes to an array, garbage is reported not guessed.
+my ($ans, $cmds, $xerr) = subs::studio_ai_extract_commands('The tempo is 140.');
+is($ans, 'The tempo is 140.', 'plain answer passes through');
+is($cmds, undef, 'plain answer proposes nothing');
+($ans, $cmds, $xerr) = subs::studio_ai_extract_commands("Proposed a tempo change.\nSTUDIO_COMMANDS: [{\"op\":\"transport\",\"action\":\"start\",\"bpm\":140}]");
+is($ans, 'Proposed a tempo change.', 'answer text excludes the commands line');
+is(ref $cmds, 'ARRAY', 'commands line decodes to an array');
+is($cmds->[0]{bpm}, 140, 'decoded command carries bpm');
+($ans, $cmds, $xerr) = subs::studio_ai_extract_commands("Try this.\nSTUDIO_COMMANDS: not json");
+is($cmds, undef, 'unreadable commands yield no batch');
+like($xerr, qr/not readable/, 'unreadable commands are reported');
+is(subs::studio_ai_ask_question('  '), '', 'blank ask stays blank');
+like(subs::studio_ai_ask_system({ engine => { available => 0 }, last_song => { name => 'Song' } }), qr/Song/, 'ask system prompt carries the song context');
 
 done_testing();

@@ -1,0 +1,58 @@
+<%# Studio AI panel dock (job 00000580, bridge job 00000645): markup only;
+    public/js/manager/studio/25_ai.js wires it (ask, tool cards, Apply/Undo,
+    Configure popover). Hidden until the AI button on the layout bar opens it. %>
+<%
+	my $stai_catalogue = eval { &subs::ai_model_catalogue('chat') };
+	$stai_catalogue = [] unless ref $stai_catalogue eq 'ARRAY';
+	my ($stai_guide_model) = eval { &subs::ai_role_models('help_assistant') };
+	$stai_guide_model = '' unless defined $stai_guide_model && !ref $stai_guide_model;
+%>
+<style>
+#stai-dock { display:none; flex-direction:column; gap:6px; margin:6px; padding:8px;
+	border:1px solid #444; border-radius:8px; background:#1c1c1c; color:#eee; max-height:46vh; }
+#stai-dock.open { display:flex; }
+#stai-log { overflow-y:auto; min-height:60px; display:flex; flex-direction:column; gap:4px; }
+.stai_row { padding:5px 8px; border-radius:8px; font-size:13px; white-space:pre-wrap;
+	overflow-wrap:anywhere; max-width:94%; }
+.stai_row.ask { align-self:flex-end; background:#2b4a6f; color:#fff; }
+.stai_row.answer { align-self:flex-start; background:#222; }
+.stai_row.error { align-self:flex-start; background:#4a2424; }
+.stai_row.tool { align-self:flex-start; background:#26351f; }
+#stai-config { display:none; gap:8px; align-items:center; flex-wrap:wrap; }
+#stai-config.open { display:flex; }
+</style>
+<div id="stai-dock" role="region" aria-label="Studio AI">
+	<div style="display:flex;gap:6px;align-items:center;">
+		<b><%= &subs::ui('Studio AI') %></b>
+		<span style="flex:1"></span>
+		<button id="stai_configure" class="hover" type="button"><%= &subs::ui('Configure') %></button>
+		<button id="stai_close" class="hover" type="button"><%= &subs::ui('Close') %></button>
+	</div>
+	<div id="stai-config">
+		<label>
+			<input id="stai-auto" type="checkbox" checked>
+			<%= &subs::ui('Apply proposed changes automatically') %>
+		</label>
+		<label>
+			<%= &subs::ui('Model') %>
+			<select id="stai-model" class="jawnos_model_select">
+				<option value=""><%= &subs::ui('Guide model (default)') %></option>
+% foreach my $stai_p (@{$stai_catalogue}) {
+%   next unless ref $stai_p eq 'HASH' && ref $stai_p->{models} eq 'ARRAY';
+%   foreach my $stai_m (@{ $stai_p->{models} }) {
+%     next unless ref $stai_m eq 'HASH' && length ($stai_m->{value} // '');
+				<option value="<%= $stai_m->{value} %>"<%= ($stai_guide_model eq $stai_m->{value}) ? ' selected' : '' %>><%= $stai_m->{name} // $stai_m->{value} %></option>
+%   }
+% }
+			</select>
+		</label>
+	</div>
+	<div id="stai-log" aria-live="polite"></div>
+	<div style="display:flex;gap:6px;">
+		<input id="stai-ask" type="text" style="flex:1"
+			placeholder="<%= &subs::ui('Ask about this song') %>"
+			aria-label="<%= &subs::ui('Ask about this song') %>">
+		<button id="stai-send" class="hover" type="button"><%= &subs::ui('Ask') %></button>
+		<button id="stai-undo" class="hover" type="button" style="display:none"><%= &subs::ui('Undo') %></button>
+	</div>
+</div>

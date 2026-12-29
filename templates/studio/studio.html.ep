@@ -22,4 +22,5 @@
 <% $channel_count = 1 if $channel_count < 1; %>
 <% $channel_count = 32 if $channel_count > 32; %>
 <%= include 'studio/markup', button_icon => $button_icon, channel_count => $channel_count, max_tracks => 32, settings => $settings %>
+<%= include 'studio/ai_panel' %>
 <%= include 'studio/style', channel_count => $channel_count, max_tracks => 32 %>
