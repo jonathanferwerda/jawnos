@@ -1,6 +1,7 @@
 # tests-for: scripts/worktree_gc.pl
 # covers:    the sweep - it removes only a landed, clean, unused worktree, and it
-#           never touches the primary, unmerged work, or uncommitted files
+#            never touches the primary, unmerged work, or uncommitted files;
+#            the remote sweep also takes landed publish/* refs, locally too
 
 use strict;
 use warnings;
@@ -361,6 +362,49 @@ subtest 'the remote sweep deletes landed backup branches only' => sub {
 	isnt($gc1, 0, 'the landed one is gone from origin');
 	my ($gc2) = git($origin, 'rev-parse', '--verify', 'refs/heads/agent/unmerged');
 	is($gc2, 0, 'the unlanded one is still on origin');
+};
+
+# --- publish branches: remote and local sweep ------------------------------
+# A publish/downloads-* branch is a one-commit downloads.json bump with no
+# worktree. Landed (here by fast-forward merge) it is swept on origin and
+# locally; unlanded it stays on both.
+git($primary, 'checkout', '-q', '-b', 'publish/downloads-landed');
+write_file("$primary/downloads.json", "{\"app\":\"fixture-1\"}\n");
+git($primary, 'add', '.');
+git($primary, 'commit', '-q', '-m', 'downloads: the app release names fixture-1 (fixture.apk)');
+git($primary, 'checkout', '-q', 'main');
+git($primary, 'merge', '-q', '--ff-only', 'publish/downloads-landed');
+git($primary, 'push', '-q', 'origin', 'main');
+git($primary, 'push', '-q', 'origin', 'publish/downloads-landed');
+git($primary, 'checkout', '-q', '-b', 'publish/downloads-unlanded');
+write_file("$primary/downloads2.json", "{}\n");
+git($primary, 'add', '.');
+git($primary, 'commit', '-q', '-m', 'downloads: the app release names fixture-2 (fixture.apk)');
+git($primary, 'checkout', '-q', 'main');
+git($primary, 'push', '-q', 'origin', 'publish/downloads-unlanded');
+
+subtest 'the sweep deletes landed publish branches locally and on origin' => sub {
+	my ($rc, $out) = gc($primary, '--remote-only', '--apply');
+	is($rc, 0, 'remote-only sweep exits cleanly') or diag($out);
+	like($out, qr/removed origin\/publish\/downloads-landed/, 'a landed publish branch is deleted on origin');
+	like($out, qr/wip\s+origin\/publish\/downloads-unlanded/, 'an unlanded publish branch is kept on origin');
+
+	my ($pc1) = git($origin, 'rev-parse', '--verify', 'refs/heads/publish/downloads-landed');
+	isnt($pc1, 0, 'the landed publish ref is gone from origin');
+	my ($pc2) = git($origin, 'rev-parse', '--verify', 'refs/heads/publish/downloads-unlanded');
+	is($pc2, 0, 'the unlanded publish ref is still on origin');
+	my ($plc) = git($primary, 'rev-parse', '--verify', 'refs/heads/publish/downloads-landed');
+	is($plc, 0, 'remote-only leaves the local publish ref alone');
+
+	($rc, $out) = gc($primary);
+	like($out, qr/would\s+remove publish\/downloads-landed/, 'report mode names the landed local publish ref');
+	like($out, qr/wip\s+publish\/downloads-unlanded \(its work is not on/, 'and keeps the unlanded local one');
+	($rc, $out) = gc($primary, '--apply');
+	like($out, qr/removed publish\/downloads-landed/, 'apply deletes the landed local publish ref');
+	my ($pld) = git($primary, 'rev-parse', '--verify', 'refs/heads/publish/downloads-landed');
+	isnt($pld, 0, 'the local publish ref is gone');
+	my ($plu) = git($primary, 'rev-parse', '--verify', 'refs/heads/publish/downloads-unlanded');
+	is($plu, 0, 'the unlanded local publish ref survives');
 };
 
 done_testing();
