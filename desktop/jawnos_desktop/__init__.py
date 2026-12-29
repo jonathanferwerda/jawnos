@@ -38,6 +38,13 @@ import sys
 # access violation before the first window (VM200, 2026-11-21).
 if sys.platform.startswith("linux"):
     os.environ.setdefault("QT_QPA_PLATFORMTHEME", "generic")
+    # The X11/XFCE desktop session does not export the ibus IM variables and
+    # does not autostart ibus-daemon; give this shell and its engine/perl
+    # children XMODIFIERS/GTK_IM/QT_IM defaults so jawn-ui XOpenIM reaches the
+    # ibus XIM bridge. Env-only at import (no spawn); ibus autostart is the
+    # explicit ensure_linux_ime() launcher hook (job #770). Existing values win.
+    from .ime_setup import apply_ime_env
+    apply_ime_env(os.environ)
 
 __version__ = "0.1.0"
 

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7878 - desktop: ensure ibus/XIM env + ibus autostart in house session (#770) ime_setup.py: graphical-Linux XMODIFIERS/GTK_IM/QT_IM defaults + best-effort ibus-daemon autostart, opt-outs, injectable/never-raises. Wired __init__ env hook + jawnos-desktop launcher ensure_linux_ime(); 16 tests + webengine-interface doc. Live GUI/phone verify stays on #770.
 - v0.1.7877 - jawnql-ffi: build cdylib/staticlib so the FFI artifact is staged (job 776)
 - v0.1.7876 - continue rebase after docs_gate_accepted.json + agent-index.md conflict resolution (job 700)
 - jawnql slice 0b: wire Doctor safety-snapshot house-key seal + enable stopgap by default (job 700); t/jawnql-sqlite-stopgap 21 PASS, doctor/tidy/bootstrap gate green.

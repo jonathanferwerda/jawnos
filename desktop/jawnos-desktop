@@ -34,6 +34,17 @@ _here = os.path.dirname(os.path.realpath(__file__))
 if _here not in sys.path:
     sys.path.insert(0, _here)
 
+# House X11/XFCE sessions do not export the ibus IM variables and do not
+# autostart ibus-daemon; bring up the ibus XIM bridge and inherit the
+# GTK/Qt/Xlib IM env before any engine window or child is created. Best-effort
+# and never fatal; headless/non-Linux/opt-out/no-ibus are no-ops (job #770).
+if sys.platform.startswith("linux"):
+    try:
+        from jawnos_desktop.ime_setup import ensure_linux_ime
+        ensure_linux_ime()
+    except Exception:
+        pass
+
 ENGINES = ("auto", "qt", "webkit", "jawn-web")
 
 # Chromium throttles and eventually freezes a hidden or occluded page. The
