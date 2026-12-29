@@ -1680,7 +1680,7 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
 ## 21. A9/A7/A5/A4 next five slices landed 2026-12-24
 
 - **A9 accessibility keyboard focus navigation landed 2026-12-24:**
-  `engine/crates/jawn-web/src/accessibility.rs` adds `focusable`/`tab_index`
+  `engine/crates/jawn-web-a11y/src/accessibility.rs` adds `focusable`/`tab_index`
   to `AccessibilityNode`, `focusable_nodes()` in tab order (positive tabindex
   first, hidden/disabled/tabindex<0 excluded), `next_focusable(current,
   forward)` wrapping, `focused_node()`, and `focus_accessibility_node`/

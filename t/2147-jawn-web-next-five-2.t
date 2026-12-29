@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web-dom/src/css.rs engine/crates/jawn-web-dom/src/dom.rs engine/crates/jawn-web/src/accessibility.rs engine/crates/jawn-web-leaf/src/indexeddb.rs engine/crates/jawn-web-dom/src/style.rs engine/crates/jawn-web-dom/src/layout.rs engine/crates/jawn-web-dom/src/layout_api.rs engine/crates/jawn-web-dom/src/events.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-dom/src/css.rs engine/crates/jawn-web-dom/src/dom.rs engine/crates/jawn-web-a11y/src/accessibility.rs engine/crates/jawn-web-leaf/src/indexeddb.rs engine/crates/jawn-web-dom/src/style.rs engine/crates/jawn-web-dom/src/layout.rs engine/crates/jawn-web-dom/src/layout_api.rs engine/crates/jawn-web-dom/src/events.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five jawn-web slices: CSS :has(+ …)/:has(~ …) sibling relative
 #            selectors, the AT-SPI host walker over accessibility handles,
 #            IndexedDB store key ranges and cursors, CSS calc() lengths, and
@@ -18,6 +18,7 @@ my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
 my $domdir = "$root/engine/crates/jawn-web-dom";
 my $leaf = "$root/engine/crates/jawn-web-leaf";
+my $a11ydir = "$root/engine/crates/jawn-web-a11y";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 
@@ -41,15 +42,15 @@ like($acceptance, qr/CSS `:has\(\+ …\)` and `:has\(~ …\)` sibling relative s
 	'and the acceptance plan records it');
 
 # Slice 2: AT-SPI host walker.
-like(read_file("$crate/src/accessibility.rs"), qr/pub struct AtspiWalker\b/,
+like(read_file("$a11ydir/src/accessibility.rs"), qr/pub struct AtspiWalker\b/,
 	'the AT-SPI host walker is present');
-like(read_file("$crate/src/accessibility.rs"), qr/pub struct AtspiEntry\b/,
+like(read_file("$a11ydir/src/accessibility.rs"), qr/pub struct AtspiEntry\b/,
 	'with handle-indexed entries');
-like(read_file("$crate/src/accessibility.rs"), qr/pub fn atspi_walker\b/,
+like(read_file("$a11ydir/src/accessibility.rs"), qr/pub fn atspi_walker\b/,
 	'built from the accessibility tree');
-like(read_file("$crate/src/accessibility.rs"), qr/fn focus\(&self, dom: &mut Dom/,
+like(read_file("$a11ydir/src/accessibility.rs"), qr/fn focus\(&self, dom: &mut Dom/,
 	'and focus/activate actions');
-like(read_file("$crate/src/accessibility.rs"),
+like(read_file("$a11ydir/src/accessibility.rs"),
 	qr/fn atspi_walker_resolves_handles_parents_children_and_actions\b/,
 	'covered by the walker test');
 like($design, qr/AT-SPI host walker landed 2026-12-24/,

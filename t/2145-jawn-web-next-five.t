@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/accessibility.rs engine/crates/jawn-web-leaf/src/indexeddb.rs engine/crates/jawn-web-net/src/webauthn.rs engine/crates/jawn-web-dom/src/layout.rs engine/crates/jawn-web-dom/src/css.rs engine/crates/jawn-web-dom/src/dom.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-a11y/src/accessibility.rs engine/crates/jawn-web-leaf/src/indexeddb.rs engine/crates/jawn-web-net/src/webauthn.rs engine/crates/jawn-web-dom/src/layout.rs engine/crates/jawn-web-dom/src/css.rs engine/crates/jawn-web-dom/src/dom.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five jawn-web slices: the A9 AT-SPI and Android accessibility
 #            bridge, A5 IndexedDB secondary indexes and key ranges, A5 WebAuthn
 #            attestation object decoding and ES256 packed self-attestation,
@@ -20,21 +20,22 @@ my $crate = "$root/engine/crates/jawn-web";
 my $domdir = "$root/engine/crates/jawn-web-dom";
 my $leaf = "$root/engine/crates/jawn-web-leaf";
 my $netdir = "$root/engine/crates/jawn-web-net";
+my $a11ydir = "$root/engine/crates/jawn-web-a11y";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 
 # Slice 1: A9 AT-SPI and Android accessibility bridge.
-like(read_file("$crate/src/accessibility.rs"), qr/pub fn atspi_role_name\b/,
+like(read_file("$a11ydir/src/accessibility.rs"), qr/pub fn atspi_role_name\b/,
 	'the AT-SPI role name mapping is present');
-like(read_file("$crate/src/accessibility.rs"), qr/pub fn atspi_interfaces\b/,
+like(read_file("$a11ydir/src/accessibility.rs"), qr/pub fn atspi_interfaces\b/,
 	'with AT-SPI interface sets');
-like(read_file("$crate/src/accessibility.rs"), qr/pub fn android_class_name\b/,
+like(read_file("$a11ydir/src/accessibility.rs"), qr/pub fn android_class_name\b/,
 	'and Android widget class names');
-like(read_file("$crate/src/accessibility.rs"), qr/pub fn atspi_snapshot_json\b/,
+like(read_file("$a11ydir/src/accessibility.rs"), qr/pub fn atspi_snapshot_json\b/,
 	'plus an AT-SPI snapshot');
-like(read_file("$crate/src/accessibility.rs"), qr/pub fn android_snapshot_json\b/,
+like(read_file("$a11ydir/src/accessibility.rs"), qr/pub fn android_snapshot_json\b/,
 	'and an Android node-info snapshot');
-like(read_file("$crate/src/accessibility.rs"),
+like(read_file("$a11ydir/src/accessibility.rs"),
 	qr/fn atspi_snapshot_serializes_roles_states_and_children\b/,
 	'covered by the snapshot test');
 like($design, qr/AT-SPI and Android accessibility bridge landed 2026-12-24/,

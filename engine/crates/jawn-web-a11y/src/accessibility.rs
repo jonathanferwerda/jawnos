@@ -10,7 +10,7 @@
 //! `visibility:hidden`, non-rendered tags) are omitted, and
 //! `role="presentation"`/`"none"` nodes are unwrapped into their children.
 
-use crate::dom::{Dom, NodeId, NodeKind, DOCUMENT};
+use jawn_web_dom::dom::{Dom, NodeId, NodeKind, DOCUMENT};
 
 /// One accessibility role (a pragmatic subset of ARIA).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

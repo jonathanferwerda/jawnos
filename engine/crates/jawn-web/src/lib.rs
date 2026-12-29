@@ -22,8 +22,6 @@
 //! media and full form-control layout are later
 //! slices while the legacy engines stay the fallback.
 
-mod accessibility;
-mod atspi_bridge;
 mod content_process;
 mod dom_bindings;
 mod dynamic_assets;
@@ -68,6 +66,10 @@ pub use jawn_web_leaf::{audio, clipboard, indexeddb, media, rtc};
 // modules at the crate root so `crate::dom`, `crate::style`, `crate::layout`
 // paths are unchanged.
 pub use jawn_web_dom::{anim, canvas, css, dom, events, forms, image_decode, layout, layout_api, selection, style};
+// The accessibility tree and the live AT-SPI bridge live in `jawn-web-a11y`;
+// re-export them at the crate root so every `crate::accessibility` and
+// `crate::atspi_bridge` path is unchanged.
+pub use jawn_web_a11y::{accessibility, atspi_bridge};
 
 pub use bidi::{paragraph_direction, visual_runs, Direction, VisualRun};
 pub use cache::{CacheLookup, HttpCache};

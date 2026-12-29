@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/tests/a9_accessibility_exit.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/src/accessibility.rs scripts/jawn_web_harness.pl desktop/jawnos_desktop/engine.py desktop/jawnos_desktop/jawn_web_shell.py desktop/tests/test_jawn_web_runtime.py docs/compositor-backed-engine.md docs/engine-a-compatibility.md docs/webengine-interface.md
+# tests-for: engine/crates/jawn-web/tests/a9_accessibility_exit.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web-a11y/src/accessibility.rs scripts/jawn_web_harness.pl desktop/jawnos_desktop/engine.py desktop/jawnos_desktop/jawn_web_shell.py desktop/tests/test_jawn_web_runtime.py docs/compositor-backed-engine.md docs/engine-a-compatibility.md docs/webengine-interface.md
 # covers:    the jawn-web re-baseline slices (jobs 00000326, 00000327, 00000329,
 #            00000330, 00000333): the A9.3 accessibility exit tests and the
 #            re-exports they need, the A10.1 harness rows with no UNKNOWN status

@@ -1,4 +1,4 @@
-// tests-for: engine/crates/jawn-web/src/atspi_bridge.rs engine/crates/jawn-web/tests/a9_atspi_bridge.rs
+// tests-for: engine/crates/jawn-web-a11y/src/atspi_bridge.rs engine/crates/jawn-web/tests/a9_atspi_bridge.rs
 // covers:    A9.1 live AT-SPI bridge: the AT-SPI object tree answers
 //            (children, role, name, state, action, properties), D-Bus address
 //            parsing, and the EXTERNAL auth handshake + serve loop against a

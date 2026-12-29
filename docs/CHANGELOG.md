@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7791 - engine: jawn-web crate split slice 5 — jawn-web-a11y (accessibility, atspi_bridge)
 - v0.1.7790 - chirp: listener backs off on a dead recorder instead of spinning at 100% CPU
 - v0.1.7789 - engine: jawn-web crate split slice 4 — jawn-web-dom (dom, events, selection, css, style, layout, layout_api, anim, canvas, forms, image_decode)
 - v0.1.7788 - clothesline clock gate stands down when elapsed-due within three hours

@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/accessibility.rs engine/crates/jawn-web-leaf/src/audio.rs engine/crates/jawn-web-net/src/trust.rs engine/crates/jawn-web-net/src/net.rs engine/crates/jawn-web-dom/src/canvas.rs engine/crates/jawn-web/src/modules.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-a11y/src/accessibility.rs engine/crates/jawn-web-leaf/src/audio.rs engine/crates/jawn-web-net/src/trust.rs engine/crates/jawn-web-net/src/net.rs engine/crates/jawn-web-dom/src/canvas.rs engine/crates/jawn-web/src/modules.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five jawn-web slices: A9 accessibility keyboard focus navigation,
 #            A7 audio scheduled automation, A5 custom root store, A7 canvas
 #            gradients and clipping, and A4.1 module live bindings. The crate
@@ -18,11 +18,12 @@ my $crate = "$root/engine/crates/jawn-web";
 my $domdir = "$root/engine/crates/jawn-web-dom";
 my $leaf = "$root/engine/crates/jawn-web-leaf";
 my $netdir = "$root/engine/crates/jawn-web-net";
+my $a11ydir = "$root/engine/crates/jawn-web-a11y";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 
 # Slice 1: A9 accessibility keyboard focus navigation.
-my $accessibility = read_file("$crate/src/accessibility.rs");
+my $accessibility = read_file("$a11ydir/src/accessibility.rs");
 like($accessibility, qr/pub focusable: bool/, 'accessibility nodes carry focusability');
 like($accessibility, qr/pub tab_index: i32/, 'and their tabindex');
 like($accessibility, qr/pub fn focusable_nodes\b/, 'focusable nodes are listed in tab order');

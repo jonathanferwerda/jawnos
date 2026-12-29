@@ -25,6 +25,8 @@ jawn-web-net = { path = "../jawn-web-net" }
 jawn-web-leaf = { path = "../jawn-web-leaf" }
 # The DOM, style, layout and paint layer is its own crate too.
 jawn-web-dom = { path = "../jawn-web-dom" }
+# The accessibility tree and AT-SPI bridge are their own crate too.
+jawn-web-a11y = { path = "../jawn-web-a11y" }
 jawnjs = { path = "../jawnjs", optional = true }
 native-tls = { version = "0.2", optional = true }
 

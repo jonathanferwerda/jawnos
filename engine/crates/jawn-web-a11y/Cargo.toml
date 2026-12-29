@@ -1,0 +1,15 @@
+[package]
+name = "jawn-web-a11y"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "The accessibility layer of the jawn-web engine: the ARIA accessibility tree, focus navigation and the live AT-SPI D-Bus bridge."
+publish = false
+
+[lib]
+name = "jawn_web_a11y"
+path = "src/lib.rs"
+
+[dependencies]
+# The tree walks the live DOM of `jawn-web-dom`; nothing else in the engine.
+jawn-web-dom = { path = "../jawn-web-dom" }

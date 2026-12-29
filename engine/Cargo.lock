@@ -1389,6 +1389,7 @@ name = "jawn-web"
 version = "0.1.0"
 dependencies = [
  "jawn-ui",
+ "jawn-web-a11y",
  "jawn-web-core",
  "jawn-web-dom",
  "jawn-web-leaf",
@@ -1397,6 +1398,13 @@ dependencies = [
  "jawnjs",
  "libc",
  "native-tls",
+]
+
+[[package]]
+name = "jawn-web-a11y"
+version = "0.1.0"
+dependencies = [
+ "jawn-web-dom",
 ]
 
 [[package]]

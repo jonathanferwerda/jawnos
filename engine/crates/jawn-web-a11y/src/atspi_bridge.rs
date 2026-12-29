@@ -10,7 +10,7 @@
 //! socket or a live session bus via `connect_atspi_bus`.
 
 use crate::accessibility::{AtspiEntry, AtspiWalker};
-use crate::dom::Dom;
+use jawn_web_dom::dom::Dom;
 
 /// The object-path prefix every accessible object lives under.
 pub const ATSPI_PREFIX: &str = "/org/a11y/atspi/accessible/";

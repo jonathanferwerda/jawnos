@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/atspi_bridge.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/tests/a9_atspi_bridge.rs engine/crates/jawn-web/examples/jawn_web_atspi.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-a11y/src/atspi_bridge.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/tests/a9_atspi_bridge.rs engine/crates/jawn-web/examples/jawn_web_atspi.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    A9.1 live AT-SPI bridge: the dependency-free D-Bus wire codec,
 #            EXTERNAL auth and Hello/GetAddress helpers, the AtspiBridge tree
 #            answers (including Component.GrabFocus), the scripted-bus
@@ -13,7 +13,8 @@ use Test::More;
 use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
-my $bridge = read_file("$root/engine/crates/jawn-web/src/atspi_bridge.rs");
+my $a11ydir = "$root/engine/crates/jawn-web-a11y";
+my $bridge = read_file("$a11ydir/src/atspi_bridge.rs");
 my $lib = read_file("$root/engine/crates/jawn-web/src/lib.rs");
 my $test = read_file("$root/engine/crates/jawn-web/tests/a9_atspi_bridge.rs");
 my $example_path = "$root/engine/crates/jawn-web/examples/jawn_web_atspi.rs";
