@@ -188,8 +188,10 @@ my $bundle_comp = index($bundle // '', '/js/manager/thejawn_companion.js');
 ok($bundle_canvas >= 0, 'the bundle includes persona_canvas.js');
 ok($bundle_canvas >= 0 && $bundle_face > $bundle_canvas,
 	'the bundle loads persona_canvas.js before persona_face.js');
-like($bundle // '', qr{/js/manager/persona_face\.js\s+/js/manager/thejawn_companion\.js},
-	'and persona_face.js stays immediately before thejawn_companion.js (t/777 pin)');
+like($bundle // '', qr{/js/manager/persona_face\.js\s+(?:/js/manager/companion_placement_core\.js\s+)?/js/manager/thejawn_companion\.js},
+	'the face module loads before the companion, with the shared placement core between them (t/777 pin)');
+like($bundle // '', qr{/js/manager/companion_placement_core\.js\s+/js/manager/thejawn_companion\.js},
+	'the shared placement core loads immediately before the companion');
 
 # --- docs -------------------------------------------------------------------
 like($guide, qr/^## Canvas backend$/m, 'the character guide has a Canvas backend section');
