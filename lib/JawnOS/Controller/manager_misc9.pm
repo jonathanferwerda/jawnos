@@ -1039,16 +1039,18 @@ sub action_30875 {
 
 # POST /manager/ide/mode
 # Which surface the IDE shows: the project tree and editor (files), the
-# conversation rail and inline chat (agent), the shared claim board (claims)
-# or the landing queue (land). The value is a closed set, so a misspelled mode
-# cannot leave the window with no surface.
+# conversation rail and inline chat (agent), or the shared claim board (claims).
+# The landing queue is the Claims pane's Land subpill now; a legacy 'land'
+# request maps to claims. The value is a closed set, so a misspelled mode cannot
+# leave the window with no surface.
 sub action_30891 {
 	my $c = shift;
 	my $mode = $c->param('mode') // '';
 	unless ($mode eq 'files' || $mode eq 'agent' || $mode eq 'claims' || $mode eq 'land') {
-		$c->render(json => { ok => 0, error => 'mode must be files, agent, claims or land' }, status => 400);
+		$c->render(json => { ok => 0, error => 'mode must be files, agent or claims' }, status => 400);
 		return;
 	}
+	$mode = 'claims' if $mode eq 'land';
 	&subs::setting_setter({ app => 'ide', setting => 'mode', value => $mode });
 	$c->render(json => { ok => 1, mode => $mode });
 }

@@ -1643,8 +1643,7 @@ function ideAgentBootWhenReady(mode) {
 		tries += 1;
 		if (mode === 'agent' && $('#ide_agent').length) { clearInterval(timer); ideRosterSectionSync(mode); ideAgentBoot(); return; }
 		if (mode === 'claims' && $('#ide_claims').length) { clearInterval(timer); ideRosterSectionSync(mode); if (typeof ideClaimsBoot === 'function') { ideClaimsBoot(); } return; }
-		if (mode === 'land' && $('#ide_land').length) { clearInterval(timer); ideRosterSectionSync(mode); if (typeof ideLandBoot === 'function') { ideLandBoot(); } return; }
-		if (mode === 'files' && !$('#ide_agent').length && !$('#ide_claims').length && !$('#ide_land').length) { clearInterval(timer); ideRosterSectionSync(mode); return; }
+		if (mode === 'files' && !$('#ide_agent').length && !$('#ide_claims').length) { clearInterval(timer); ideRosterSectionSync(mode); return; }
 		if (tries > 60) { clearInterval(timer); }
 	}, 100);
 }
@@ -1670,7 +1669,6 @@ function ideModeLoadingPaint(mode, win) {
 	ideModeButtonsPaint(mode, root);
 	root.find('.ide_mode_loading').remove();
 	var text = mode === 'claims' ? ideAgentT('Loading the claim board…')
-		: mode === 'land' ? ideAgentT('Loading the landing queue…')
 		: mode === 'agent' ? ideAgentT('Loading the conversation…')
 		: ideAgentT('Loading…');
 	var box = $('<div class="ide_mode_loading" role="status" aria-live="polite"></div>');
@@ -1687,10 +1685,10 @@ function ideModeLoadingClear(win) {
 }
 
 function ideAgentModeSet(mode, win) {
-	if (mode !== 'agent' && mode !== 'files' && mode !== 'claims' && mode !== 'land') { return; }
+	if (mode !== 'agent' && mode !== 'files' && mode !== 'claims') { return; }
 	if (mode === ideAgentMode()) { return; }
 	ideAgentDefaultsClose();
-	if (mode !== 'land' && typeof landQueueStop === 'function') { landQueueStop(); }
+	if (mode !== 'claims' && typeof landQueueStop === 'function') { landQueueStop(); }
 	var w = ideModeLoadingPaint(mode, win);
 	if (!w || !w.length) { w = ideFrontWindow(); }
 	$.ajax({
@@ -1727,12 +1725,12 @@ var ideClaimsTimer = null;
 var ideClaimsBusy = false;
 var ideClaimsInterval = 3000;
 var ideClaimsPanel = '';
-var ideClaimsPanelNames = { claims: 1, progress: 1, teams: 1 };
+var ideClaimsPanelNames = { claims: 1, progress: 1, teams: 1, land: 1 };
 
-// The pill chosen in the Claims pane (Progress, Claims or Teams) is kept in this
-// browser so a reload or a poll swap comes back to the same panel. Progress is
+// The pill chosen in the Claims pane (Progress, Claims, Teams or Land) is kept in
+// this browser so a reload or a poll swap comes back to the same panel. Progress is
 // the consolidated project report. Teams is the merged peasantry-and-teams view; there is no separate Peasants pill.
-// A saved legacy Roadmap, Graph or Audit choice lands on Progress.
+// Land is the developer landing queue. A saved legacy Roadmap, Graph or Audit choice lands on Progress.
 function ideClaimsPanelSaved() {
 	if (ideClaimsPanel && ideClaimsPanelNames[ideClaimsPanel]) { return ideClaimsPanel; }
 	var saved = '';
@@ -1806,6 +1804,12 @@ function ideClaimsPanelPaint(win) {
 	ideClaimsCollapsedApply(pane);
 	ideTeamOpenApply(pane);
 	ideTeamMarkDraggable(pane);
+	// Land is a Claims subpill: the roster section names the Land panel while it is
+	// open so the landing queue authority keeps targeting this screen, and the
+	// queue poll runs only while that subpill is in front.
+	var section = (name === 'land') ? 'land' : 'claims';
+	if (($('#ide').attr('data-workspace-section') || '') !== section) { ideRosterSectionSync(section); }
+	if (typeof landQueueMaybeStart === 'function') { landQueueMaybeStart(w); }
 }
 function ideClaimsPanelSet(name, win) {
 	if (!ideClaimsPanelNames[name]) { return; }
@@ -2748,7 +2752,15 @@ function ideClaimsRefresh(win) {
 				};
 			})();
 			var formDrafts = ideTeamFormDraftsCapture(target, document.activeElement);
+			var landPanel = target.find('.claim_panel[data-claim-panel="land"]').first();
+			var landHad = landPanel.length > 0;
+			if (landHad) { landPanel.detach(); }
 			target.html(response.html);
+			if (landHad) {
+				var landNew = target.find('.claim_panel[data-claim-panel="land"]').first();
+				if (landNew.length) { landNew.replaceWith(landPanel); }
+				else { target.find('.claim_board_inner').append(landPanel); }
+			}
 			idePanelFiltersApply(w);
 			for (var si = 0; si < searchHad.length; si++) {
 				if (!searchHad[si].focus) { continue; }

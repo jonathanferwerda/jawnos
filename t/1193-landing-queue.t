@@ -211,12 +211,16 @@ like($controller, qr/land_queue_progress_frame/, 'the peer push shapes the runni
 like($controller, qr/Websocket::send\('tab', \$progress\)/, 'and sends a progress-only frame when only the counter moved');
 like($controller, qr/land_queue => 'changed'/, 'nudging local tabs on a real queue change');
 my $template = read_file("$FindBin::Bin/../templates/ide.html.ep");
-like($template, qr/id="landing_queue_live"/, 'the Land pane has a live list');
-like($template, qr/id="landing_queue_history"/, 'the Land pane has a history drawer');
-like($template, qr/id="ide_land"/, 'the landing queue lives in the IDE Land pane');
-like($template, qr/data-mode="land"/, 'the IDE mode switch has a Land button');
-like($template, qr/landing_queue_loading/, 'the Land live list starts with a loading row');
-like($template, qr/ide_mode_loading_spinner/, 'and its spinner');
+my $board = read_file("$FindBin::Bin/../templates/apps/intelligence/claim_board.html.ep");
+like($board, qr/id="landing_queue_live"/, 'the Land pane has a live list');
+like($board, qr/id="landing_queue_history"/, 'the Land pane has a history drawer');
+like($board, qr/id="ide_land"/, 'the landing queue lives in the Claims Land panel');
+like($board, qr/data-claim-pill="land"/, 'the Claims pill row has a Land subpill');
+like($board, qr/data-claim-panel="land"/, 'the Land panel sits beside the claim board');
+like($board, qr/landing_queue_loading/, 'the Land live list starts with a loading row');
+like($board, qr/ide_mode_loading_spinner/, 'and its spinner');
+like($template, qr/include 'apps\/intelligence\/claim_board'/, 'the IDE Claims pane mounts the board and its Land subpill');
+unlike($template, qr/data-mode="land"/, 'the IDE mode switch no longer has a separate Land button');
 my $qa = read_file("$FindBin::Bin/../templates/configure/qa_panel.html.ep");
 unlike($qa, qr/include 'configure\/landing_queue'/, 'Plat QA no longer includes the landing queue card');
 
@@ -299,6 +303,7 @@ like($js, qr/function landQueueLoadingShow\b/, 'the Land pane paints the loading
 like($js, qr/ide_land_loading/, 'the Land loading pane is marked apart from the mode-switch overlay');
 like($js, qr/data-landed/, 'once a summary lands the pane stops showing the loading overlay');
 like($js, qr/function landQueueProgress\b/, 'the card applies a websocket test-progress frame in place');
+like($js, qr/closest\('\.claim_panel'\)\.hasClass\('is_active'\)/, 'the Land poll runs only while its Claims subpill is active');
 like($js, qr/landQueueT\('Tests'\)/, 'a running suite names its finished/total test counter');
 like($js, qr/addClass\('time'\)/, 'the updated age is a live house-clock time span');
 like($js, qr/landing_queue_version/, 'a landed row marks its version span');

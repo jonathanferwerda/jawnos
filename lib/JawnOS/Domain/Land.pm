@@ -783,8 +783,8 @@ sub land_queue_fetch {
 	return { ok => 0, error => 'the landing authority refused the request (is this machine paired with it?)' };
 }
 
-# Is the IDE Land pane actually in view? A window's roster entry says when it
-# is hidden, and its data-workspace-section names the current pill.
+# Is the IDE Claims Land subpill actually in view? A window's roster entry says
+# when it is hidden, and its data-workspace-section names the current pill.
 my $_land_view_open = sub {
 	my ($windows) = @_;
 	return 0 unless ref $windows eq 'ARRAY';
@@ -798,9 +798,9 @@ my $_land_view_open = sub {
 	return 0;
 };
 
-# Which machines have the IDE Land pane open? Each machine's workspace roster
-# carries the window's current sub-screen (the IDE stamps its mode as
-# data-workspace-section); only those screens need the authority's push.
+# Which machines have the IDE Claims Land subpill open? Each machine's workspace
+# roster carries the window's current sub-screen (the IDE stamps the Claims Land
+# subpill as data-workspace-section); only those screens need the authority's push.
 sub land_queue_watch_targets {
 	my (%opts) = @_;
 	my $house = ref $opts{'house'} eq 'HASH' ? $opts{'house'} : (eval { &subs::workspace_house_read() } || {});

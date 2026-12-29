@@ -104,9 +104,9 @@ parent; pass `--allow-duplicate` to post anyway.
   in `intelligence_claim_board`), so the pane appears at once and the poll
   brings the live board a moment later.
 - The IDE stamps its current pill as `data-workspace-section` (synced on every mode
-  switch), so the claim board relay (`intelligence_claim_board_targets`) reaches a
-  machine with the IDE Claims pane open as well as Intelligence → Agents; the
-  landing queue authority pushes to IDE Land the same way. Coverage: the target
+  switch and subpill change), so the claim board relay (`intelligence_claim_board_targets`) reaches a
+  machine with the IDE Claims pane open as well as Intelligence → Agents; the claims Land subpill
+  stamps `land` so the landing queue authority pushes to it the same way. Coverage: the target
   scan in `t/464-intelligence-app.t` and the template wiring in
   `t/1194-ide-agent-mode.t`.
 - A node shows its ancestors, full body, acceptance, verify commands, paths,

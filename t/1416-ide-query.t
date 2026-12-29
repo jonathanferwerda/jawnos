@@ -195,9 +195,9 @@ sub qa {
 
 	setting_set('mode', 'land');
 	$r = qa({ mode => 'status' });
-	like($r->{'speech'}, qr/^IDE: Land mode \(the landing queue\); working in the jawnos repo/,
-		'land mode reads as the landing queue');
-	unlike($r->{'speech'}, qr/showing the editor/, 'land mode names no files pane');
+	like($r->{'speech'}, qr/^IDE: Claims mode \(the claim board\); working in the jawnos repo/,
+		'the legacy land mode reads as Claims mode, since Land is a Claims subpill');
+	unlike($r->{'speech'}, qr/showing the editor/, 'legacy land mode names no files pane');
 
 	setting_set('mode', 'files');
 

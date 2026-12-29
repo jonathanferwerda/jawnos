@@ -237,11 +237,11 @@ worktree and paths the way `jawnos_write` names them:
   out as `Disjoint areas`, not as an overlap or a hot share. A screen on another machine (a laptop or phone) is kept live too:
   the machine with the claim files relays each change to machines whose workspace roster shows Intelligence → Agents
   or the IDE Claims pill open, and that machine stores the board and nudges its own open pages. The landing queue's
-  authority does the same for the IDE Land pill (`POST /manager/agent_tools/landing_queue_peer`): its five-second
+  authority does the same for the IDE Claims pane's Land subpill (`POST /manager/agent_tools/landing_queue_peer`): its five-second
   watcher relays the summary to those targets and nudges their tabs, while the remote fallback read is throttled to
   25 seconds. While a wave is in its suite, `run_tests_fork.pl` writes its finished/total counter to the coordinator's
   progress file, the coordinator mirrors it to `<git-common-dir>/land-queue.progress`, and the watcher overlays it on the
-  running ticket; when only that counter moved it pushes `land_queue_progress` over the websocket and the Land pane
+  running ticket; when only that counter moved it pushes `land_queue_progress` over the websocket and the Land panel
   updates the row's Tests done/total in place without fetching the summary. A machine with no local claims also asks the
   coding agent's host (its `agent_host_default` or saved conversation host, the dev box) directly over the signed host
   rail at `GET /manager/intelligence/claims_source`, so the chart finds the board even before a relay arrives. The board reader and relay are in

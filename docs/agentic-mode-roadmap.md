@@ -45,21 +45,23 @@ working with no proxy in the path.
 
 The visible product, using today's run API.
 
-- `[x]` `ide.mode` setting (`files` | `agent` | `claims` | `land`) and a mode switch in the IDE
-  navbar (Files | Agent | Claims | Land). The remote machine picker rides that navbar beside the
-  switch, so every pill shows it, and the Agent rail's New conversation button is the theme icon
-  set add icon. The IDE stamps its current pill as `data-workspace-section` (synced on every mode
-  switch), so the claim board relay reaches a machine with the IDE Claims pane open and the
-  landing queue authority pushes its summary to one with the IDE Land pane open; each target
-  stores the pushed state and its local websocket nudge refreshes the pane at once.
-- `[x]` Land mode shows the developer landing queue in the IDE (`#ide_land`, `public/js/manager/ide_land.js`),
-  moved out of Configure -> Plat -> QA; the card (Live, Last finished, History with From/To and a
-  1,000-ticket splice) is the same summary route, scoped to the IDE window. The QA authority's
-  watcher (five-second local check, remote fallback throttled to 25s) relays a changed summary to
-  target machines over `POST /manager/agent_tools/landing_queue_peer` and nudges their tabs. Land is
-  accepted by `POST /manager/ide/mode`, and `templates/configure/landing_queue.html.ep` plus
-  `public/js/manager/configure/16_landing_queue.js` are gone. The pane covers itself with the same
-  loading spinner until its first summary lands (`landQueueLoadingShow`). While a wave is in its suite, the card
+- `[x]` `ide.mode` setting (`files` | `agent` | `claims`; a legacy `land` migrates to `claims` on the Land
+  subpill) and a mode switch in the IDE navbar (Files | Agent | Claims). The remote machine picker rides
+  that navbar beside the switch, so every pill shows it, and the Agent rail's New conversation button is
+  the theme icon set add icon. The IDE stamps its current pill as `data-workspace-section` (synced on
+  every mode switch), so the claim board relay reaches a machine with the IDE Claims pane open, and
+  the Claims Land subpill stamps `land` so the landing queue authority pushes its summary to one with
+  that subpill open; each target stores the pushed state and its local websocket nudge refreshes the
+  pane at once.
+- `[x]` The Claims pane's Land subpill shows the developer landing queue in the IDE (`#ide_land` inside
+  the Claims pane, `public/js/manager/ide_land.js`), moved out of Configure -> Plat -> QA; the card
+  (Live, Last finished, History with From/To and a 1,000-ticket splice) is the same summary route,
+  scoped to the IDE window. The QA authority's watcher (five-second local check, remote fallback
+  throttled to 25s) relays a changed summary to target machines over
+  `POST /manager/agent_tools/landing_queue_peer` and nudges their tabs. A legacy `land` is accepted
+  by `POST /manager/ide/mode` and maps to `claims`, and `templates/configure/landing_queue.html.ep`
+  plus `public/js/manager/configure/16_landing_queue.js` are gone. The panel covers itself with the
+  same loading spinner until its first summary lands (`landQueueLoadingShow`). While a wave is in its suite, the card
   reads Tests done/total from the coordinator's progress sidecar; the watcher pushes only that counter as a
   `land_queue_progress` websocket frame and the row updates in place, and the updated age is a live `.time` span.
 - `[x]` Claims mode (the shared claim board) is the IDE's third mode beside Files and Agent;
@@ -133,8 +135,8 @@ The visible product, using today's run API.
   proxied. A remote heal also writes a local registry row so the row survives
   a reload; a conversation created on the host by another client is not merged
   yet.
-- `[x]` The toolbar's machine picker (on every pill: Files, Agent, Claims and
-  Land) lists This machine and the peers; the choice rides the next task and is
+- `[x]` The toolbar's machine picker (on every pill: Files, Agent and
+  Claims) lists This machine and the peers; the choice rides the next task and is
   remembered with the thread.
 - `[x]` A remote host does not require a model on the local device; the host
   enforces its own.

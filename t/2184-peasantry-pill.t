@@ -72,8 +72,8 @@ unlike($board, qr/\$p->\{'lease_until'\} \|\| 0\) \/ 1000/, 'peasant lease is no
 unlike($board, qr/\$p->\{'last_seen'\} \|\| 0\) \/ 1000/, 'peasant last seen is not treated as milliseconds');
 unlike($board, qr/\$m->\{'created_at'\} \|\| 0\) \/ 1000/, 'mailbox age is not treated as milliseconds');
 
-like($js, qr/ideClaimsPanelNames = \{ claims: 1, progress: 1, teams: 1 \}/,
-	'the panel names keep Teams and add no Peasants pill');
+like($js, qr/ideClaimsPanelNames = \{ claims: 1, progress: 1, teams: 1, land: 1 \}/,
+	'the panel names keep Teams and Land and add no Peasants pill');
 like($js, qr/peasantry-and-teams view; there is no separate Peasants pill/,
 	'the JS comment records the merge');
 

@@ -116,14 +116,15 @@ out for itself.
 - `section` is the app's current sub-screen when it reports one. Intelligence marks its active pill
   (`data-workspace-section`) and asks the roster to sync on a pill change, so a house-wide live view
   can tell which machines have a particular screen open - the claim board watches for `agents` on
-  Intelligence and `claims` on the IDE, and the landing queue watches for `land` on the IDE. The IDE
-  stamps its current mode as `data-workspace-section` and syncs on every mode switch. A window
+  Intelligence and `claims` on the IDE, and the landing queue watches for `land` on the IDE (the
+  Claims pane's Land subpill, which stamps `land` while it is in front and `claims` for its sibling
+  subpills). The IDE stamps its current mode as `data-workspace-section` and syncs on every mode switch. A window
   marked `visible: no` is not in view. The claim board watcher and the landing queue watcher
   each run only on the designated coding box (the QA nightly / landing authority,
   `qa_nightly_device`): every other machine, a phone included, skips the watcher before the roster
   read and is served by the authority's signed push. On the coding box the claim board watcher
   skips its board read and relay while no machine shows the claim view, and the landing queue
-  watcher runs only while the IDE Land pane is in view on some roster.
+  watcher runs only while the IDE Claims Land subpill is in view on some roster.
 
 The machine builds each roster from the windows whose own desk is that one (`jawnosWorkspaceRoster`),
 and `jawnosWorkspaceRosterPush` posts one roster per desk to

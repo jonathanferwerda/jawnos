@@ -584,11 +584,18 @@ sub ide_opener($data) {
 	my $view = ($settings->{'view'} && $settings->{'view'} eq 'editor') ? 'editor' : 'list';
 	my $bgc = &subs::setting_grabber({ app => 'misc', setting => 'ide_sidebar_container_background_colour', device => $device });
 	# Files is the editor and its project tree; agent is the conversation rail and
-	# the inline chat that replace them; claims and land are the shared claim board
-	# and the landing queue. Anything that is not a mode is the old one, so a
-	# person who never touched the switch opens the IDE as before.
+	# the inline chat that replace them; claims is the shared claim board, with
+	# the landing queue as its Land subpill. A legacy saved 'land' mode opens
+	# Claims on the Land subpill once and is migrated to 'claims'. Anything that
+	# is not a mode is the old one, so a person who never touched the switch opens
+	# the IDE as before.
 	my $saved_mode = $settings->{'mode'} // '';
-	my $mode = ($saved_mode eq 'agent' || $saved_mode eq 'claims' || $saved_mode eq 'land') ? $saved_mode : 'files';
+	my $initial_panel = ($saved_mode eq 'land') ? 'land' : '';
+	my $mode = ($saved_mode eq 'agent' || $saved_mode eq 'claims' || $saved_mode eq 'land') ? ($saved_mode eq 'land' ? 'claims' : $saved_mode) : 'files';
+	if ($saved_mode eq 'land') {
+		&subs::setting_setter({ app => 'ide', setting => 'mode', value => 'claims' });
+		$settings->{'mode'} = 'claims';
+	}
 	# The board shells out to the claim script, so it is read only for the claims
 	# surface; files/agent opens do not pay for it.
 	my $claim_board;
@@ -604,6 +611,7 @@ sub ide_opener($data) {
 		template => 'ide',
 		tabs => $tabs,
 		mode => $mode,
+		claim_panel => $initial_panel,
 		window_maker => $c->param('window_maker'),
 		background_colour => $bgc,
 		misc_settings => &misc_setting_list(),

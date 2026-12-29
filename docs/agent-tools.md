@@ -512,13 +512,13 @@ duplicate indexes, and that every action is routed. Use indexes `86200..86209`.
 | POST | `/manager/agent_tools/landing_queue_peer` | 86209 | a signed peer (landing summary push) |
 
 The landing queue watcher slot (`land_queue_watch`, five seconds) in `perl/gb/01_state_and_defaults.pl` checks the
-QA authority's local directory cheaply and pushes a changed summary to machines whose IDE Land pane is open over
+QA authority's local directory cheaply and pushes a changed summary to machines whose IDE Claims pane has the Land subpill open over
 `landing_queue_peer`; a remote machine's fallback read is throttled to 25 seconds. A watcher tick that only returns
 its gate verdict (not a computer or server, not the coding box, not in view) gives its pass slot back and holds its
 next check a minute out, so two four-to-five-second watchers cannot fill the two-job pass cap and starve
 `remote_machine_sync` on a laptop or phone. While a wave is in its suite, the
 coordinator mirrors the runner's finished/total test count to `<git-common-dir>/land-queue.progress`; the watcher and
-`landing_queue_peer` push that counter as a `land_queue_progress` websocket frame and the Land pane updates the running
+`landing_queue_peer` push that counter as a `land_queue_progress` websocket frame and the Land panel updates the running
 row in place without fetching the summary.
 
 Controller actions live in `lib/JawnOS/Controller/manager_agent_tools.pm`

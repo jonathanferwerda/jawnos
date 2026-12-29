@@ -202,16 +202,16 @@ my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_to
 		<h4><%= &subs::ui('Claim board') %></h4>
 		<span class="intelligence_sub"><%= &subs::ui('Shared across worktrees; a claim goes stale after') %> <%= $dur->($ttl) %></span>
 	</div>
-	<% if (!$b->{'ok'}) { %>
-		<p class="intelligence_empty"><%= $b->{'error'} || &subs::ui('The claim board could not be read.') %></p>
-	<% } else { %>
 	<div class="ide_claim_pills" role="tablist" aria-label="<%= &subs::ui('Claim board panels') %>">
 		<button type="button" class="ide_claim_pill is_active" data-claim-pill="progress" role="tab" aria-selected="true" hint="<%= &subs::ui('Project progress') %>"><%= &subs::ui('Progress') %> <span class="ide_claim_pill_count"><%= scalar @prog_projects %></span></button>
 		<button type="button" class="ide_claim_pill" data-claim-pill="claims" role="tab" aria-selected="false" hint="<%= &subs::ui('Claims') %>"><%= &subs::ui('Claims') %> <span class="ide_claim_pill_count"><%= scalar @{$active} %></span></button>
 		<button type="button" class="ide_claim_pill" data-claim-pill="teams" role="tab" aria-selected="false" hint="<%= &subs::ui('Teams and peasantry') %>"><%= &subs::ui('Teams') %> <span class="ide_claim_pill_count"><%= scalar @{$teams} + scalar @{$peasants} %></span></button>
+		<button type="button" class="ide_claim_pill" data-claim-pill="land" role="tab" aria-selected="false" hint="<%= &subs::ui('Landing queue') %>"><%= &subs::ui('Land') %></button>
 		<button type="button" class="ide_claim_report_btn" data-claim-report="open" hint="<%= &subs::ui('Report a bug or request a feature') %>"><%= &subs::ui('Report') %></button>
 	</div>
-
+	<% if (!$b->{'ok'}) { %>
+		<p class="intelligence_empty"><%= $b->{'error'} || &subs::ui('The claim board could not be read.') %></p>
+	<% } else { %>
 	<div class="claim_panel" data-claim-panel="claims" role="tabpanel">
 			<div class="claim_audit_filters claim_filter_bar" data-panel-filter-bar="claims">
 				<div class="claim_audit_search_row">
@@ -676,4 +676,53 @@ my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_to
 		</div>
 	</div>
 	<% } %>
+	<div class="claim_panel" data-claim-panel="land" role="tabpanel">
+		<div id="ide_land" class="ide_land_pane">
+			<div class="landing_queue_inner">
+				<div class="landing_queue_card" id="landing_queue_card">
+					<div class="landing_queue_head">
+						<h3><%= &subs::ui('Landing queue') %></h3>
+						<div class="landing_queue_actions">
+							<span id="landing_queue_source" class="landing_queue_note" style="margin:0 8px 0 0;"></span>
+							<button type="button" id="landing_queue_refresh" class="button"><%= &subs::ui('Refresh') %></button>
+						</div>
+					</div>
+					<div style="margin:6px 0 8px;">
+						<%== &subs::help_note(&subs::ui('The landing queue on the machine chosen for the nightly QA run, refreshed as the queue changes with a thirty-second fallback poll; every screen in the house is told when it changes. While a wave is in its suite, its finished/total test count is pushed to open Land panes over the websocket and the updated age ticks live. The queue belongs to that machine\'s checkout, so a worker\'s own checkout has no queue to show.'), topic => 'ide') %>
+					</div>
+					<div id="landing_queue_counts" class="landing_queue_note" style="margin:0 0 4px;"></div>
+					<div id="landing_queue_status" class="landing_queue_note" style="margin:0 0 8px;white-space:pre-wrap;"></div>
+					<div class="landing_queue_lists">
+						<div class="landing_queue_col">
+							<h4><%= &subs::ui('Live') %></h4>
+							<div id="landing_queue_live" class="landing_queue_list"><span class="landing_queue_loading"><span class="ide_mode_loading_spinner" aria-hidden="true"></span> <%= &subs::ui('Loading the landing queue…') %></span></div>
+						</div>
+						<div class="landing_queue_col">
+							<h4><%= &subs::ui('Last finished') %></h4>
+							<div id="landing_queue_recent" class="landing_queue_list"></div>
+						</div>
+					</div>
+					<div class="landing_queue_actions" style="margin-top:10px;">
+						<button type="button" id="landing_queue_history_toggle" class="button"><%= &subs::ui('History') %></button>
+						<span id="landing_queue_history_status" class="landing_queue_note" style="margin:0 0 0 8px;"></span>
+					</div>
+					<div id="landing_queue_history" style="display:none;margin-top:8px;">
+						<div class="landing_queue_history_controls">
+							<label><%= &subs::ui('From') %><br><input type="datetime-local" id="landing_queue_start"></label>
+							<label><%= &subs::ui('To') %><br><input type="datetime-local" id="landing_queue_end"></label>
+							<button type="button" id="landing_queue_history_apply" class="button"><%= &subs::ui('Show') %></button>
+							<button type="button" id="landing_queue_history_clear" class="button"><%= &subs::ui('All time') %></button>
+						</div>
+						<div id="landing_queue_history_rows" class="landing_queue_rows"></div>
+						<div class="landing_queue_actions" style="margin-top:6px;align-items:center;">
+							<button type="button" id="landing_queue_history_prev" class="button"><%= &subs::ui('Previous 50') %></button>
+							<button type="button" id="landing_queue_history_next" class="button"><%= &subs::ui('Next 50') %></button>
+							<button type="button" id="landing_queue_history_splice" class="button"><%= &subs::ui('Next 1,000') %></button>
+							<span id="landing_queue_history_page" class="landing_queue_note" style="margin:0 0 0 8px;"></span>
+						</div>
+					</div>
+				</div>
+			</div>
+		</div>
+	</div>
 </div>

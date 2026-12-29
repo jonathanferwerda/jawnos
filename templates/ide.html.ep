@@ -1,5 +1,5 @@
 <% no warnings 'uninitialized'; %>
-<% my $ide_mode = (($mode // '') eq 'agent' || ($mode // '') eq 'claims' || ($mode // '') eq 'land') ? ($mode // '') : 'files'; %>
+<% my $raw_mode = $mode // ''; my $ide_mode = ($raw_mode eq 'agent') ? 'agent' : (($raw_mode eq 'claims' || $raw_mode eq 'land') ? 'claims' : 'files'); my $initial_panel = (($claim_panel // '') eq 'land' || $raw_mode eq 'land') ? 'land' : ''; %>
 
 <%# The IDE's chrome (toolbar, tree and code pane). The code view's own colours
     live in manager.css beside the token palette; the chrome below wears the
@@ -605,13 +605,13 @@
 	#ide_claim_report .ide_claim_report_submit { border-color:var(--ide-accent); background:var(--ide-accent, var(--accent, #3b7ddd)); color:#fff; font-weight:600; }
 	#ide_claim_report .ide_claim_report_submit:hover, #ide_claim_report .ide_claim_report_cancel:hover { border-color:var(--ide-accent); }
 	#ide_claim_report .ide_claim_report_submit:disabled { opacity:.55; cursor:var(--jawnos-cursor-default, default); }
-	/* Land mode: the developer landing queue fills the pane. The card styles live
-	   here because the Configure card styles it used to borrow exist only while
-	   that window is open. */
+	/* Land panel: the developer landing queue is a Claims subpill. The card
+	   styles live here because the Configure card styles it used to borrow
+	   exist only while that window is open. */
 	#ide_land {
-		flex: 1 1 auto; min-height: 0; overflow: auto; box-sizing: border-box;
-		padding: 14px 18px; background: var(--panel);
+		position: relative; min-height: 0; box-sizing: border-box;
 	}
+	#ide_land .ide_mode_loading { top: 0; }
 	#ide_land .landing_queue_inner { max-width: 980px; margin: 0 auto; }
 	#ide_land .landing_queue_card { border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2, var(--panel)); padding: 10px 12px; }
 	#ide_land .landing_queue_head { display: flex; gap: 10px; align-items: baseline; justify-content: space-between; flex-wrap: wrap; }
@@ -662,7 +662,6 @@
 			<button type="button" class="ide_mode_button<%= $ide_mode eq 'files' ? ' active' : '' %>" data-mode="files" hint="Files">Files</button>
 			<button type="button" class="ide_mode_button<%= $ide_mode eq 'agent' ? ' active' : '' %>" data-mode="agent" hint="Agent">Agent</button>
 				<button type="button" class="ide_mode_button<%= $ide_mode eq 'claims' ? ' active' : '' %>" data-mode="claims" hint="Claims">Claims</button>
-			<button type="button" class="ide_mode_button<%= $ide_mode eq 'land' ? ' active' : '' %>" data-mode="land" hint="Land">Land</button>
 		</span>
 	</div>
 	<% if ($ide_mode eq 'files') { %>
@@ -773,60 +772,13 @@
 					</form>
 				</div>
 			</div>
-		<% } elsif ($ide_mode eq 'land') { %>
-		<div id="ide_land" class="ide_land_pane">
-			<div class="landing_queue_inner">
-				<div class="landing_queue_card" id="landing_queue_card">
-					<div class="landing_queue_head">
-						<h3><%= &subs::ui('Landing queue') %></h3>
-						<div class="landing_queue_actions">
-							<span id="landing_queue_source" class="landing_queue_note" style="margin:0 8px 0 0;"></span>
-							<button type="button" id="landing_queue_refresh" class="button"><%= &subs::ui('Refresh') %></button>
-						</div>
-					</div>
-					<div style="margin:6px 0 8px;">
-						<%== &subs::help_note(&subs::ui('The landing queue on the machine chosen for the nightly QA run, refreshed as the queue changes with a thirty-second fallback poll; every screen in the house is told when it changes. While a wave is in its suite, its finished/total test count is pushed to open Land panes over the websocket and the updated age ticks live. The queue belongs to that machine\'s checkout, so a worker\'s own checkout has no queue to show.'), topic => 'ide') %>
-					</div>
-					<div id="landing_queue_counts" class="landing_queue_note" style="margin:0 0 4px;"></div>
-					<div id="landing_queue_status" class="landing_queue_note" style="margin:0 0 8px;white-space:pre-wrap;"></div>
-					<div class="landing_queue_lists">
-						<div class="landing_queue_col">
-							<h4><%= &subs::ui('Live') %></h4>
-							<div id="landing_queue_live" class="landing_queue_list"><span class="landing_queue_loading"><span class="ide_mode_loading_spinner" aria-hidden="true"></span> <%= &subs::ui('Loading the landing queue…') %></span></div>
-						</div>
-						<div class="landing_queue_col">
-							<h4><%= &subs::ui('Last finished') %></h4>
-							<div id="landing_queue_recent" class="landing_queue_list"></div>
-						</div>
-					</div>
-					<div class="landing_queue_actions" style="margin-top:10px;">
-						<button type="button" id="landing_queue_history_toggle" class="button"><%= &subs::ui('History') %></button>
-						<span id="landing_queue_history_status" class="landing_queue_note" style="margin:0 0 0 8px;"></span>
-					</div>
-					<div id="landing_queue_history" style="display:none;margin-top:8px;">
-						<div class="landing_queue_history_controls">
-							<label><%= &subs::ui('From') %><br><input type="datetime-local" id="landing_queue_start"></label>
-							<label><%= &subs::ui('To') %><br><input type="datetime-local" id="landing_queue_end"></label>
-							<button type="button" id="landing_queue_history_apply" class="button"><%= &subs::ui('Show') %></button>
-							<button type="button" id="landing_queue_history_clear" class="button"><%= &subs::ui('All time') %></button>
-						</div>
-						<div id="landing_queue_history_rows" class="landing_queue_rows"></div>
-						<div class="landing_queue_actions" style="margin-top:6px;align-items:center;">
-							<button type="button" id="landing_queue_history_prev" class="button"><%= &subs::ui('Previous 50') %></button>
-							<button type="button" id="landing_queue_history_next" class="button"><%= &subs::ui('Next 50') %></button>
-							<button type="button" id="landing_queue_history_splice" class="button"><%= &subs::ui('Next 1,000') %></button>
-							<span id="landing_queue_history_page" class="landing_queue_note" style="margin:0 0 0 8px;"></span>
-						</div>
-					</div>
-				</div>
-			</div>
-		</div>
 		<% } else { %>
 	<%= include 'apps/ide_agent' %>
 	<% } %>
 </div>
 <script nonce="<%= &subs::csp_nonce() %>">
 	var ideMode = '<%= $ide_mode %>';
+	var ideClaimsInitialPanel = '<%= $initial_panel %>';
 	// The window this template is being parsed into. `document.currentScript`
 	// is the one reliable identity while two IDE windows are on the page.
 	var ideWin = (document.currentScript && document.currentScript.closest) ? $(document.currentScript.closest('.wind')) : $();
@@ -853,10 +805,8 @@
 		var ideS = ideStateFor(ideWin);
 		ideS.searchActive = false;
 		if (ideMode === 'claims') {
+			if (ideClaimsInitialPanel && typeof ideClaimsPanelSet === 'function') { ideClaimsPanelSet(ideClaimsInitialPanel, ideWin); }
 			if (typeof ideClaimsBoot === 'function') { ideClaimsBoot(ideWin); }
-		}
-		else if (ideMode === 'land') {
-			if (typeof ideLandBoot === 'function') { ideLandBoot(ideWin); }
 		}
 		else if (typeof ideAgentBoot === 'function') { ideAgentBoot(ideWin); }
 	}

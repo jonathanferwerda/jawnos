@@ -107,7 +107,8 @@ sub _guide_ide_mode {
 	my ($settings) = @_;
 	$settings = {} unless ref $settings eq 'HASH';
 	my $mode = _guide_ide_clean($settings->{'mode'});
-	return $mode if $mode eq 'agent' || $mode eq 'claims' || $mode eq 'land';
+	return 'claims' if $mode eq 'land';
+	return $mode if $mode eq 'agent' || $mode eq 'claims';
 	return 'files';
 }
 
@@ -365,7 +366,6 @@ sub guide_ide_answer {
 	my %mode_word = (
 		agent  => 'Agent mode (the coding conversation rail)',
 		claims => 'Claims mode (the claim board)',
-		land   => 'Land mode (the landing queue)',
 		files  => 'Files mode',
 	);
 	my $ide_mode = _guide_ide_mode($settings);

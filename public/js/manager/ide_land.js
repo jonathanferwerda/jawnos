@@ -1,4 +1,4 @@
-// ---- landing queue (IDE Land mode) ------------------------------------------
+// ---- landing queue (IDE Claims -> Land subpill) -----------------------------
 // The developer's landing queue, read on the machine chosen for the nightly QA
 // run. Live and the last few finished tickets stay on the card; History is a
 // drawer of 50 at a time with a From/To range and a 1,000-ticket splice. A
@@ -6,8 +6,9 @@
 // .text(), never as markup. The server caps each history response at 1,000
 // tickets and the 30-second refresh asks for the summary only.
 //
-// The pane lives in the IDE window (mode 'land'), so every query is scoped to
-// that window; a page can have two IDE windows open, each with its own pane.
+// The pane lives in the IDE window's Claims pane, as the Land subpill, so every
+// query is scoped to that window; a page can have two IDE windows open, each
+// with its own pane.
 function landQueueT(text) {
 	return (typeof jawnosT === 'function') ? jawnosT(text) : text;
 }
@@ -43,15 +44,13 @@ function landQueueFind(win, selector) {
 // with the same loading pane the pill switch paints (templates/ide.html.ep)
 // until the first answer lands. Later polls and relays refresh quietly.
 function landQueueLoadingShow(win) {
-	var w = landQueueWin(win);
-	if (!w.length) { return; }
-	var root = w.find('#ide');
-	if (!root.length) { return; }
-	root.find('.ide_land_loading').remove();
+	var pane = landQueueFind(win, '#ide_land');
+	if (!pane.length) { return; }
+	pane.find('.ide_land_loading').remove();
 	var box = $('<div class="ide_mode_loading ide_land_loading" role="status" aria-live="polite"></div>');
 	box.append($('<span class="ide_mode_loading_spinner" aria-hidden="true"></span>'));
 	box.append($('<span class="ide_mode_loading_text"></span>').text(landQueueT('Loading the landing queue…')));
-	root.append(box);
+	pane.append(box);
 }
 
 function landQueueLoadingHide(win) {
@@ -364,7 +363,7 @@ function landQueueRefresh(win) {
 function landQueueNudge() {
 	$('.wind[app="ide"]').each(function() {
 		var w = $(this);
-		if (!w.find('#ide_land').length) { return; }
+		if (!landQueueVisible(w)) { return; }
 		landQueueFetchSummary(w);
 		if (w.find('#landing_queue_history').is(':visible')) { landQueueFetchHistory(w); }
 	});
@@ -372,8 +371,13 @@ function landQueueNudge() {
 
 function landQueueVisible(win) {
 	if (document.hidden) { return false; }
-	if (win && win.length) { return win.find('#ide_land').length > 0; }
-	return $('.wind[app="ide"] #ide_land').length > 0;
+	if (win && win.length) {
+		var pane = win.find('#ide_land');
+		return pane.length > 0 && pane.closest('.claim_panel').hasClass('is_active');
+	}
+	return $('.wind[app="ide"] #ide_land').filter(function () {
+		return $(this).closest('.claim_panel').hasClass('is_active');
+	}).length > 0;
 }
 
 function landQueueStart(win) {
@@ -399,7 +403,7 @@ function landQueueMaybeStart(win) {
 	else { landQueueStop(); }
 }
 
-// Boot for the IDE's Land pane: the template calls this once the pane is there.
+// Boot for the IDE's Land subpill: the Claims pane calls this once the pane is there.
 function ideLandBoot(win) {
 	var w = landQueueWin(win);
 	if (!w.length || !w.find('#ide_land').length) { return; }
