@@ -627,4 +627,55 @@ like($out, qr/exclusive: yes/, 'test refusal names exclusivity');
 git($repo, 'worktree', 'remove', '--force', $test_a);
 git($repo, 'worktree', 'remove', '--force', $test_b);
 
+# 20. Inbox lists messages newest first and caps the list at 10 unless
+# --limit or --all says otherwise.
+{
+	my $now_i = time();
+	my $mdir = "$claims/messages";
+	my $stash = "$claims/messages.stash";
+	rename($mdir, $stash) or die "stash messages: $!";
+	make_path($mdir);
+	for my $n (1 .. 12) {
+		my $id = sprintf('000091%02d', $n);
+		write_file("$claims/messages/$id.json", $JSON->encode({
+			id => $id, from => 'agent-sender', to => 'agent-inbox',
+			text => "inbox note $n", time => $now_i - (13 - $n) * 60,
+		}));
+	}
+	($rc, $out) = claim_cmd($repo, 'inbox', '--agent', 'agent-inbox');
+	is($rc, 0, 'inbox runs with many messages');
+	my @shown = $out =~ /^(000091\d\d)\s/mg;
+	is_deeply(\@shown,
+		[ map { sprintf('000091%02d', $_) } (12, 11, 10, 9, 8, 7, 6, 5, 4, 3) ],
+		'inbox shows the newest 10 messages, newest first');
+	like($out, qr/2 older hidden/, 'inbox counts the hidden older notes');
+	($rc, $out) = claim_cmd($repo, 'inbox', '--agent', 'agent-inbox', '--limit', '3');
+	my @three = $out =~ /^(000091\d\d)\s/mg;
+	is_deeply(\@three, [ '00009112', '00009111', '00009110' ], '--limit 3 shows the three newest');
+	like($out, qr/9 older hidden/, 'limit footer counts the rest');
+	($rc, $out) = claim_cmd($repo, 'inbox', '--agent', 'agent-inbox', '--limit', '0');
+	my @all = $out =~ /^(000091\d\d)\s/mg;
+	is(scalar(@all), 12, '--limit 0 shows every message');
+	unlike($out, qr/older hidden/, 'no footer when everything is shown');
+	($rc, $out) = claim_cmd($repo, 'inbox', '--agent', 'agent-inbox', '--all');
+	my @every = $out =~ /^(000091\d\d)\s/mg;
+	is(scalar(@every), 12, '--all shows every message');
+	is($every[0], '00009112', '--all is still newest first');
+	($rc, $out) = claim_cmd($repo, 'inbox', '--agent', 'agent-inbox', '--json');
+	my $ij = $JSON->decode($out);
+	is($ij->{'total'}, 12, 'inbox json reports the total before the cap');
+	is(scalar(@{ $ij->{'messages'} }), 10, 'inbox json carries the default 10');
+	is($ij->{'messages'}[0]{'id'}, '00009112', 'inbox json is newest first');
+	is($ij->{'messages'}[9]{'id'}, '00009103', 'inbox json ends at the tenth newest');
+	($rc, $out) = claim_cmd($repo, 'inbox', '--agent', 'agent-inbox', '--json', '--limit', '2');
+	my $ij2 = $JSON->decode($out);
+	is(scalar(@{ $ij2->{'messages'} }), 2, 'inbox json respects --limit');
+	($rc, $out) = claim_cmd($repo, 'inbox', '--agent', 'agent-inbox', '--limit', 'many');
+	is($rc, 2, 'a non-numeric inbox limit is refused');
+	like($out, qr/limit must be a number/, 'and names the limit rule');
+	unlink "$mdir/$_.json" for map { sprintf('000091%02d', $_) } (1 .. 12);
+	rmdir($mdir) or die "rmdir messages: $!";
+	rename($stash, $mdir) or die "restore messages: $!";
+}
+
 done_testing;

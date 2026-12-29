@@ -449,6 +449,8 @@ subtest 'claim works the shared claim board via agent_claim.pl' => sub {
 		'reply without an id is refused');
 	like(act({ action => 'claim', do => 'inbox' }), qr/CLAIM: inbox --json --agent \S+/, 'inbox reads this agent mail');
 	like(act({ action => 'claim', do => 'inbox', all => 1 }), qr/CLAIM: inbox --json --agent \S+ --all/, 'inbox all passes --all');
+	like(act({ action => 'claim', do => 'inbox', limit => 5 }), qr/CLAIM: inbox --json --agent \S+ --limit 5/,
+		'inbox passes limit');
 	like(act({ action => 'claim', do => 'prune', ttl => 60 }), qr/CLAIM: prune --json --ttl 60/, 'prune passes the ttl');
 	like(act({ action => 'claim', do => 'prune', ttl => 'soon' }), qr/^refused: claim ttl must be/, 'a non-numeric ttl is refused');
 	like(act({ action => 'claim', do => 'fly' }), qr/^refused: claim do must be/, 'an unknown claim action is refused');

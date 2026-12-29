@@ -54,7 +54,8 @@
 # --force claims over a
 # conflict and records the claim ids it overrode. Agents can leave each other a
 # message with `message --to <claim-id|task|agent> --text TEXT` and read their
-# inbox with `inbox [--all]`; messages live beside claims in messages/. A
+# inbox with `inbox` (newest first, at most 10 by default; `--limit N` or
+# `--all` shows more); messages live beside claims in messages/. A
 # message with --priority high is delivered once to its recipient (MCP or
 # Coding agent) and one with --priority emergency is broadcast to every agent
 # on its next tool result; --to may be omitted for an emergency. A message may
@@ -364,7 +365,7 @@ agent_claim.pl - the shared claim board for agents working this repo at once
                                     [--status ack|affirm|dismiss]
                                     [--priority normal|high|emergency] [--to TARGET]
                                     [--warranty SECONDS | --no-warranty]
-  perl scripts/agent_claim.pl inbox [--all] [--agent ID] [--json]
+  perl scripts/agent_claim.pl inbox [--all] [--limit N] [--agent ID] [--json]
   perl scripts/agent_claim.pl show --id ID [--json]
   perl scripts/agent_claim.pl pulse [--id N | --worktree PATH | --agent ID]
                                     [--phase working|landing|blocked|review]
@@ -413,8 +414,9 @@ claim id, task or agent; --priority high (default normal) appends the unread
 note once to the recipient's next tool result, and --priority emergency
 broadcasts it to every agent except the sender on its next tool result
 (--to, default all, is kept only as the note's target record). inbox
-prints messages addressed to this agent or this worktree's claims (--all shows
-every message). warn is the read-only
+prints messages addressed to this agent or this worktree's claims, newest first,
+at most 10 by default (--limit N caps them, 0 means no cap; --all shows every
+message). warn is the read-only
 heads-up a write calls: it lists every other worktree's active claim that
 overlaps --paths, with the claim id, so jawnos_write and jawnos_patch can say
 who else is working on the file; it never refuses and ignores the claim of
@@ -1981,14 +1983,28 @@ sub cmd_inbox {
 		$mine_tasks{$c->{'task'}} = 1 if defined $c->{'task'} && length $c->{'task'};
 	}
 	my @messages = sort {
-		($a->{'time'} // 0) <=> ($b->{'time'} // 0) || ($a->{'id'} // '') cmp ($b->{'id'} // '')
+		($b->{'time'} // 0) <=> ($a->{'time'} // 0) || ($b->{'id'} // '') cmp ($a->{'id'} // '')
 	} read_messages($dir);
 	my @selected = $opt{'all'}
 		? @messages
 		: grep { inbox_matches($_, $agent, \%mine_ids, \%mine_tasks) } @messages;
+	my $total = scalar @selected;
+	my $limit;
+	if (defined $opt{'limit'} && length $opt{'limit'}) {
+		fail(2, 'limit must be a number of messages (0 means no cap)') unless $opt{'limit'} =~ /^\d+$/;
+		$limit = int($opt{'limit'});
+	}
+	elsif ($opt{'all'}) {
+		$limit = 0;
+	}
+	else {
+		$limit = 10;
+	}
+	@selected = @selected[0 .. $limit - 1] if $limit > 0 && @selected > $limit;
 	if ($opt{'json'}) {
 		print $JSON_ONE->encode({
 			agent    => $agent,
+			total    => $total,
 			messages => \@selected,
 		}), "\n";
 		return;
@@ -2005,6 +2021,9 @@ sub cmd_inbox {
 		my $rt = defined $m->{'reply_to'} && length $m->{'reply_to'} ? " (reply to #$m->{'reply_to'})" : '';
 		print $m->{'id'}, '  ', $tag, $st, $age, ' ago  ', ($m->{'from'} // '?'), ' -> ', ($m->{'to'} // '?'), "$rt\n";
 		print '  ', ($m->{'text'} // ''), "\n";
+	}
+	if (@selected < $total) {
+		print '  ... ', ($total - scalar @selected), " older hidden (use --limit N or --all)\n";
 	}
 }
 

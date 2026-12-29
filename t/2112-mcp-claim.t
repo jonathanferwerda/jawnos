@@ -476,6 +476,40 @@ unlike($old_read, qr/stale high note/, 'an old high note is not piggybacked on a
 my $old_inbox = $m12->[1]{result}{content}[0]{text} // '';
 like($old_inbox, qr/stale high note/, 'inbox still shows the old note');
 
+# Inbox lists newest first and caps at 10 unless limit says otherwise.
+my $mdir = "$claims/messages";
+my $stash = "$claims/messages.stash";
+rename($mdir, $stash) or die "stash messages: $!";
+make_path($mdir);
+for my $n (1 .. 12) {
+	my $id = sprintf('000093%02d', $n);
+	put_file("$mdir/$id.json", $JSON->encode({
+		id => $id, priority => 'normal', to => 'mcp/limitscopeA', from => 'mcp/sender',
+		text => "limit note $n", time => time() - (13 - $n) * 60,
+	}));
+}
+my ($rc14, $m14, $e14) = run_mcp_steps($repo,
+	call(1, 'jawnos_claims', { action => 'inbox', scope => 'limitscopeA' }),
+	call(2, 'jawnos_claims', { action => 'inbox', limit => 3, scope => 'limitscopeA' }),
+	call(3, 'jawnos_claims', { action => 'inbox', limit => 0, scope => 'limitscopeA' }),
+);
+is($rc14, 0, 'inbox limit session exits 0') or diag("stderr: $e14");
+my $lim1 = $m14->[0]{result}{content}[0]{text} // '';
+my @lim1_ids = $lim1 =~ /^(000093\d\d)\s/mg;
+is(scalar(@lim1_ids), 10, 'MCP inbox defaults to 10 messages');
+is($lim1_ids[0], '00009312', 'MCP inbox lists newest first');
+is($lim1_ids[9], '00009303', 'and stops at the tenth newest');
+like($lim1, qr/2 older hidden/, 'MCP inbox counts the hidden older notes');
+my $lim2 = $m14->[1]{result}{content}[0]{text} // '';
+my @lim2_ids = $lim2 =~ /^(000093\d\d)\s/mg;
+is_deeply(\@lim2_ids, [ '00009312', '00009311', '00009310' ], 'MCP inbox limit caps the messages');
+my $lim3 = $m14->[2]{result}{content}[0]{text} // '';
+my @lim3_ids = $lim3 =~ /^(000093\d\d)\s/mg;
+is(scalar(@lim3_ids), 12, 'MCP inbox limit 0 shows every message');
+unlink "$mdir/$_.json" for map { sprintf('000093%02d', $_) } (1 .. 12);
+rmdir($mdir) or die "rmdir messages: $!";
+rename($stash, $mdir) or die "restore messages: $!";
+
 # A high note addressed to a claim id resolves its owner on every tool result
 # (metadata-cached, not JSON-decoded), so the owner's thread gets it once and a
 # note for another agent's claim is left alone.

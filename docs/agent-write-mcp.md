@@ -235,7 +235,8 @@ until the worktree claim links a live slice (`.shots/` and gitignored files exem
   keeps claims updated inside it independent of the TTL and lists matching stale
   claims compactly), `shared` (for check, ask as a shared co-editor), `all`
   (for inbox, show every message), `verbose` (for list, print the full board),
-  `limit` (for list, cap the rows; default 25, 0 means no cap), `ttl` (seconds),
+  `limit` (for list, cap the rows; default 25; for inbox, cap the messages;
+  default 10; 0 means no cap), `ttl` (seconds),
   `worktree` or `cwd`. `list` is compact: only live/current claims, one line
   each with id, task, agent, age, goal and paths, narrowed by `topic`, `task`,
   `paths` or `within` (which also shows matching stale claims inside the
@@ -247,7 +248,7 @@ until the worktree claim links a live slice (`.shots/` and gitignored files exem
   when a live claim overlaps a non-hot, non-prose, non-test path (unless both sides are
   shared); hot-file, test-file and doc/prose overlaps are reported and allowed;
   `prune` removes stale claims; `inbox` prints messages addressed to this agent
-  or this worktree's claims, and a recent high-priority or emergency unread note is
+  or this worktree's claims, newest first and at most 10 by default, and a recent high-priority or emergency unread note is
   also appended once to this agent's next jawnos tool result. Wraps
   `scripts/agent_claim.pl` and the output is privacy filtered. The Coding
   agent's `claim` verb wraps the same CLI with `do` one of claim, release,

@@ -1234,7 +1234,8 @@ sub tool_list {
 				. 'and returns an error result when a live claim overlaps a non-hot, non-prose, non-test path unless '
 				. 'both sides are shared; hot-file, test-file and doc/prose overlaps are reported and allowed; prune '
 				. 'removes stale claims; inbox prints messages addressed to '
-				. 'this agent or this worktree\'s claims, all shows every message; high-priority and '
+				. 'this agent or this worktree\'s claims, newest first and capped at 10 by default '
+				. '(limit changes the cap, 0 means no cap; all shows every message); high-priority and '
 				. 'emergency unread messages are also appended once to this agent\'s next jawnos tool result, '
 				. 'recent notes only (last 12h, newest 5) with older ones counted for inbox), '
 				. 'paths (array of '
@@ -1243,7 +1244,7 @@ sub tool_list {
 				. 'note, agent, path, worktree and branch), within (list: duration window such as '
 				. '30m, 12h or 2d), '
 				. 'shared (check as a shared co-editor), all (inbox), verbose (list: full board), '
-				. 'limit (list: max rows, default 25), ttl (seconds), worktree or cwd. '
+				. 'limit (list: max rows, default 25; inbox: max messages, default 10; 0 means no cap), ttl (seconds), worktree or cwd. '
 				. 'Use it before touching a file another agent may be on, and for a filtered view of the '
 				. 'board before picking a task.',
 			inputSchema => {
@@ -1257,7 +1258,7 @@ sub tool_list {
 					shared => { type => 'boolean', description => 'For check: ask as a shared co-editor' },
 					all => { type => 'boolean', description => 'For inbox: show every message' },
 					verbose => { type => 'boolean', description => 'For list: show the full board (claim details, stale claims, every worktree and overlaps)' },
-					limit => { type => 'integer', description => 'For list: cap the claims shown (default 25; 0 means no cap)' },
+					limit => { type => 'integer', description => 'For list: cap the claims shown (default 25; 0 means no cap); for inbox: cap the messages shown (default 10; 0 means no cap)' },
 					ttl => { type => 'integer' },
 					worktree => { type => 'string', description => 'Task name under .worktrees/ (for example camera-shutter)' },
 					cwd => { type => 'string', description => 'Repo folder or worktree root the query is about' },
@@ -6781,6 +6782,7 @@ sub call_claims_tool {
 	if ($action eq 'inbox') {
 		push @argv, '--agent', claim_default_agent($scope);
 		push @argv, '--all' if $args->{'all'} && "$args->{'all'}" ne '0';
+		push @argv, '--limit', $limit if defined $limit;
 		return claim_run($root, $scope, @argv);
 	}
 	if (defined $args->{'task'}) {

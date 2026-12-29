@@ -5549,6 +5549,9 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		elsif ($do eq 'inbox') {
 			push @argv, '--agent', $agent;
 			push @argv, '--all' if $flag->('all');
+			if (defined $action->{'limit'} && !ref $action->{'limit'} && "$action->{'limit'}" =~ /^\d+$/ && $action->{'limit'} <= 1000) {
+				push @argv, '--limit', "$action->{'limit'}";
+			}
 		}
 		local $ENV{'JAWNOS_AGENT'} = $agent;
 		my ($out) = $coding_tool_run->([ $^X, $script, @argv ], 30, $repo);

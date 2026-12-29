@@ -120,7 +120,8 @@ worktree and paths the way `jawnos_write` names them:
 - **Messages between agents.** `perl scripts/agent_claim.pl message --to <claim-id|task|agent>
   --text "what is changing" [--priority normal|high|emergency]` writes a note to
   `<git-common-dir>/agent-claims/messages/`; `inbox` prints notes addressed to this agent or this
-  worktree's claims (`--all` shows every message, `--json` for machine form). A message may answer
+  worktree's claims, newest first and at most 10 by default (`--limit N` caps them, 0 means no
+  cap, `--all` shows every message, `--json` for machine form with `total` before the cap). A message may answer
   another (`--reply-to <id>`, optional `--reply-all`) and carry a reply status (`--status
   ack|affirm|dismiss`; accept/approve/yes normalise to affirm, decline/reject/no to dismiss).
   `reply --id <msg-id> --text "..."` answers a note: it goes to the parent's sender unless `--to`
@@ -137,7 +138,7 @@ worktree and paths the way `jawnos_write` names them:
   MCP: `jawnos_claim`
   action `message` with `to`/`text`/`priority` (plus `reply_to`/`reply_all`/`status`), action
   `reply` with `reply_to` (or `id`) and `text`, and `jawnos_claims` action `inbox` with optional
-  `all`. A high-priority note (`--priority high`) is appended once to the recipient's next tool
+  `all` or `limit` (default 10 messages, newest first; `limit` 0 means no cap). A high-priority note (`--priority high`) is appended once to the recipient's next tool
   result — an MCP tool result (any jawnos_* call) or the Coding agent's next observation — with its
   id, sender, age and text; `--priority emergency` does the same for every other agent (the sender
   is not echoed, and `--to` is optional, defaulting to `all`). Only current notes ride along: the
