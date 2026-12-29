@@ -1,4 +1,4 @@
-# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawnjs/ engine/crates/jawn-web-core/src/hardening.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web-core/src/lib.rs engine/crates/jawn-web/tests/ scripts/jawn_web_harness.pl docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawnjs/ engine/crates/jawn-web-core/src/hardening.rs engine/crates/jawn-web-host/src/lib.rs engine/crates/jawn-web-core/src/lib.rs engine/crates/jawn-web/tests/ scripts/jawn_web_harness.pl docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    the A4 tail slices that finish the JS runtime integration: A4.5
 #            host-boundary hardening, the A4.6 dependency-free jawnjs runtime
 #            (parser/interpreter/host ABI/promises) and the A4.7 compatibility
@@ -16,6 +16,7 @@ use Test::More;
 use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
+my $host = "$root/engine/crates/jawn-web-host";
 my $manifest = "$root/engine/Cargo.toml";
 my $jawnjs_dir = "$root/engine/crates/jawnjs";
 my $hardening = "$root/engine/crates/jawn-web-core/src/hardening.rs";
@@ -50,7 +51,7 @@ like($itest, qr/hostile_pages_and_scripts_are_contained_without_panicking/,
 like($itest, qr/ReentrancyGuard/, 'the integration test exercises the guard');
 
 # lib.rs wires the module and re-exports the boundary API.
-my $lib = read_file("$root/engine/crates/jawn-web/src/lib.rs");
+my $lib = join('', map { read_file("$root/engine/crates/jawn-web-host/src/$_") } qw(lib.rs page.rs exports.rs));
 like($lib, qr/jawn_web_core::\{[^}]*\bhardening\b/, 'lib.rs re-exports the hardening module from jawn-web-core');
 like($lib, qr/pub use hardening::/, 'lib.rs re-exports the hardening API');
 

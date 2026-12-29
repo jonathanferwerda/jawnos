@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/process.rs engine/crates/jawn-web/src/content_process.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-host/src/process.rs engine/crates/jawn-web-host/src/content_process.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A6 jawn-web slices: host IPC intake, crash reports and due
 #            restarts, trusted-origin sandbox profiles, idle process reaping,
 #            and content-process document text with a cross-site site guard.
@@ -15,10 +15,11 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $host = "$root/engine/crates/jawn-web-host";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
-my $process = read_file("$crate/src/process.rs");
-my $content = read_file("$crate/src/content_process.rs");
+my $process = read_file("$host/src/process.rs");
+my $content = read_file("$host/src/content_process.rs");
 
 # Slice 1: host IPC intake.
 like($process, qr/pub fn ingest_message\b/, 'the host ingests content-process messages');

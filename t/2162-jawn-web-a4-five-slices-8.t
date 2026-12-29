@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnjs/src/runtime.rs engine/crates/jawnjs/src/lexer.rs engine/crates/jawnjs/src/ast.rs engine/crates/jawnjs/src/parser.rs engine/crates/jawn-web-net/src/policy.rs engine/crates/jawn-web/src/modules.rs engine/crates/jawn-web/src/scripts.rs scripts/jawn_web_harness.pl docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawnjs/src/runtime.rs engine/crates/jawnjs/src/lexer.rs engine/crates/jawnjs/src/ast.rs engine/crates/jawnjs/src/parser.rs engine/crates/jawn-web-net/src/policy.rs engine/crates/jawn-web-host/src/modules.rs engine/crates/jawn-web-host/src/scripts.rs scripts/jawn_web_harness.pl docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    A4 tasks 51/54/55/57/60: jawnjs classes, typed arrays/DataView,
 #            heap budgets and mark/sweep, harness --run rows, and the module
 #            policy edge. Runs the crate unit tests for the new behavior.
@@ -12,8 +12,9 @@ use Test::More;
 use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
+my $host = "$root/engine/crates/jawn-web-host";
 my $js = "$root/engine/crates/jawnjs/src";
-my $web = "$root/engine/crates/jawn-web/src";
+my $web = "$root/engine/crates/jawn-web-host/src";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 my $runtime = read_file("$js/runtime.rs");
@@ -94,7 +95,7 @@ SKIP: {
 	like($out, qr/classes_support_methods_statics_getters_inheritance_and_super/, 'the class test ran');
 	like($out, qr/typed_arrays_and_data_view_share_buffers_and_bounds/, 'the typed array test ran');
 	like($out, qr/heap_bytes_accounting_and_mark_sweep_reclaim_unreachable_objects/, 'the GC test ran');
-	my $web_out = `'$cargo' test --offline --manifest-path '$manifest' -p jawn-web --features jawnjs module_policy 2>&1`;
+	my $web_out = `'$cargo' test --offline --manifest-path '$manifest' -p jawn-web-host --features jawnjs module_policy 2>&1`;
 	like($web_out, qr/test result: ok/, 'the module policy tests pass') or diag($web_out);
 }
 

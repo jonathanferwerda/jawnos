@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/process.rs engine/crates/jawn-web/src/ipc.rs engine/crates/jawn-web-host/src/permissions.rs engine/crates/jawn-web/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-host/src/process.rs engine/crates/jawn-web-host/src/ipc.rs engine/crates/jawn-web-host/src/permissions.rs engine/crates/jawn-web-host/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A6 jawn-web slices: URL site keys and view routing, the
 #            content-process IPC line channel, the sandbox launch
 #            specification, restart backoff and the permission host bridge.
@@ -20,15 +20,15 @@ my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 
 # Slice 1: URL site keys and view routing.
-like(read_file("$crate/src/process.rs"), qr/pub fn from_url\b/,
+like(read_file("$host/src/process.rs"), qr/pub fn from_url\b/,
 	'SiteKey builds from page URLs');
-like(read_file("$crate/src/process.rs"), qr/ProcessError::InvalidUrl/,
+like(read_file("$host/src/process.rs"), qr/ProcessError::InvalidUrl/,
 	'opaque or malformed URLs are refused');
-like(read_file("$crate/src/process.rs"), qr/pub fn acquire_url\b/,
+like(read_file("$host/src/process.rs"), qr/pub fn acquire_url\b/,
 	'processes are acquired by page URL');
-like(read_file("$crate/src/process.rs"), qr/pub fn bind_view\b/,
+like(read_file("$host/src/process.rs"), qr/pub fn bind_view\b/,
 	'and windows bind to a content process');
-like(read_file("$crate/src/lib.rs"), qr/ProcessTable, SandboxProfile, SiteKey/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/ProcessTable, SandboxProfile, SiteKey/,
 	'the process API is re-exported');
 like($design, qr/URL site keys and view routing landed 2026-12-24/,
 	'the design note records URL site keys');
@@ -36,15 +36,15 @@ like($acceptance, qr/URL site keys and view routing landed 2026-12-24/,
 	'and the acceptance plan records it');
 
 # Slice 2: IPC line channel.
-like(read_file("$crate/src/ipc.rs"), qr/pub struct IpcChannel\b/,
+like(read_file("$host/src/ipc.rs"), qr/pub struct IpcChannel\b/,
 	'the IPC line channel is present');
-like(read_file("$crate/src/ipc.rs"), qr/pub fn accept_handshake\b/,
+like(read_file("$host/src/ipc.rs"), qr/pub fn accept_handshake\b/,
 	'with a host handshake check');
-like(read_file("$crate/src/ipc.rs"), qr/pub fn hello\b/,
+like(read_file("$host/src/ipc.rs"), qr/pub fn hello\b/,
 	'and a content-process greeting');
-like(read_file("$crate/src/ipc.rs"), qr/IpcError::Closed/,
+like(read_file("$host/src/ipc.rs"), qr/IpcError::Closed/,
 	'EOF becomes a typed error');
-like(read_file("$crate/src/lib.rs"), qr/pub use ipc::\{IpcChannel/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/pub use ipc::\{IpcChannel/,
 	'the channel is re-exported');
 like($design, qr/content-process IPC line channel landed 2026-12-24/,
 	'the design note records the IPC channel');
@@ -52,13 +52,13 @@ like($acceptance, qr/content-process IPC line channel landed 2026-12-24/,
 	'and the acceptance plan records it');
 
 # Slice 3: sandbox launch spec.
-like(read_file("$crate/src/process.rs"), qr/pub struct ProcessLaunch\b/,
+like(read_file("$host/src/process.rs"), qr/pub struct ProcessLaunch\b/,
 	'the launch specification is present');
-like(read_file("$crate/src/process.rs"), qr/pub const CONTENT_PROCESS_FLAG/,
+like(read_file("$host/src/process.rs"), qr/pub const CONTENT_PROCESS_FLAG/,
 	'with the content-process flag');
-like(read_file("$crate/src/process.rs"), qr/command\.env_clear\(\)/,
+like(read_file("$host/src/process.rs"), qr/command\.env_clear\(\)/,
 	'and a cleared environment');
-like(read_file("$crate/src/process.rs"), qr/pub fn spawn\b/,
+like(read_file("$host/src/process.rs"), qr/pub fn spawn\b/,
 	'and spawns with piped IPC stdio');
 like($design, qr/sandbox launch specification landed 2026-12-24/,
 	'the design note records the sandbox launch spec');
@@ -66,13 +66,13 @@ like($acceptance, qr/sandbox launch specification landed 2026-12-24/,
 	'and the acceptance plan records it');
 
 # Slice 4: restart backoff.
-like(read_file("$crate/src/process.rs"), qr/pub fn with_backoff\b/,
+like(read_file("$host/src/process.rs"), qr/pub fn with_backoff\b/,
 	'the supervisor configures exponential backoff');
-like(read_file("$crate/src/process.rs"), qr/pub fn mark_crashed_at\b/,
+like(read_file("$host/src/process.rs"), qr/pub fn mark_crashed_at\b/,
 	'with timestamped crashes');
-like(read_file("$crate/src/process.rs"), qr/pub fn recover_at\b/,
+like(read_file("$host/src/process.rs"), qr/pub fn recover_at\b/,
 	'and cooldown-aware recovery');
-like(read_file("$crate/src/process.rs"), qr/RestartCooldown/,
+like(read_file("$host/src/process.rs"), qr/RestartCooldown/,
 	'refusing until the cooldown elapses');
 like($design, qr/restart backoff landed 2026-12-24/,
 	'the design note records restart backoff');
@@ -88,9 +88,9 @@ like(read_file("$host/src/permissions.rs"), qr/__jawn_permission_query/,
 	'and a query host function');
 like(read_file("$host/src/permissions.rs"), qr/pub fn check\b/,
 	'with a non-recording check');
-like(read_file("$crate/src/lib.rs"), qr/pub fn install_permission_host_functions\b/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/pub fn install_permission_host_functions\b/,
 	'Page installs the permission bridge');
-like(read_file("$crate/src/lib.rs"), qr/pub permissions: PermissionBroker/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/pub permissions: PermissionBroker/,
 	'and owns the broker');
 like($design, qr/permission host bridge landed 2026-12-24/,
 	'the design note records the permission bridge');

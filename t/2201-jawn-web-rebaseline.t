@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/tests/a9_accessibility_exit.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web-a11y/src/accessibility.rs scripts/jawn_web_harness.pl desktop/jawnos_desktop/engine.py desktop/jawnos_desktop/jawn_web_shell.py desktop/tests/test_jawn_web_runtime.py docs/compositor-backed-engine.md docs/engine-a-compatibility.md docs/webengine-interface.md
+# tests-for: engine/crates/jawn-web/tests/a9_accessibility_exit.rs engine/crates/jawn-web-host/src/lib.rs engine/crates/jawn-web-a11y/src/accessibility.rs scripts/jawn_web_harness.pl desktop/jawnos_desktop/engine.py desktop/jawnos_desktop/jawn_web_shell.py desktop/tests/test_jawn_web_runtime.py docs/compositor-backed-engine.md docs/engine-a-compatibility.md docs/webengine-interface.md
 # covers:    the jawn-web re-baseline slices (jobs 00000326, 00000327, 00000329,
 #            00000330, 00000333): the A9.3 accessibility exit tests and the
 #            re-exports they need, the A10.1 harness rows with no UNKNOWN status
@@ -18,8 +18,9 @@ use File::Slurp qw(read_file);
 binmode Test::More->builder->$_, ':encoding(UTF-8)' for qw(output failure_output todo_output);
 
 my $root = abs_path("$FindBin::Bin/..");
+my $host = "$root/engine/crates/jawn-web-host";
 my $a9_test = "$root/engine/crates/jawn-web/tests/a9_accessibility_exit.rs";
-my $lib_rs = "$root/engine/crates/jawn-web/src/lib.rs";
+my $lib_rs = "$root/engine/crates/jawn-web-host/src/lib.rs";
 my $harness = "$root/scripts/jawn_web_harness.pl";
 my $engine_py = "$root/desktop/jawnos_desktop/engine.py";
 my $shell_py = "$root/desktop/jawnos_desktop/jawn_web_shell.py";
@@ -44,7 +45,7 @@ for my $needle (
 ) {
     like($a9, qr/\Q$needle\E/, "the A9 exit test covers $needle");
 }
-my $lib = read_file($lib_rs);
+my $lib = join('', map { read_file("$root/engine/crates/jawn-web-host/src/$_") } qw(lib.rs page.rs exports.rs));
 like($lib,
     qr/pub use accessibility::\{\s*activate_accessibility_node, build_accessibility_tree, focus_accessibility_node,\s*AccessibilityNode, AtspiEntry, AtspiWalker, Role,\s*\};/s,
     'lib.rs re-exports the accessibility walker and focus helpers');

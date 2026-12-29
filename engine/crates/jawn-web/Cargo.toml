@@ -3,7 +3,7 @@ name = "jawn-web"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.70"
-description = "JawnOS's own web engine: HTML/CSS parsing, style, layout and painting into the jawn-ui scene."
+description = "JawnOS's own web engine: the public facade over the jawn-web crates plus the host binaries and integration tests."
 publish = false
 
 [lib]
@@ -12,27 +12,10 @@ path = "src/lib.rs"
 
 [dependencies]
 jawn-ui = { path = "../jawn-ui" }
-# The dependency-free base (JsRuntime seam, hardening, pins/digest, watchdog,
-# containment, rejections) is its own small crate so an edit there recompiles it
-# instead of the whole engine crate.
-jawn-web-core = { path = "../jawn-web-core" }
-# The text layer (html, bidi, font, text, encoding) is its own crate too.
-jawn-web-text = { path = "../jawn-web-text" }
-# The network/storage/policy layer is its own crate too.
-jawn-web-net = { path = "../jawn-web-net" }
-# The browser-feature leaves (WebAudio, media elements, WebRTC, clipboard,
-# IndexedDB) are their own crate so an edit there recompiles that leaf.
-jawn-web-leaf = { path = "../jawn-web-leaf" }
-# The DOM, style, layout and paint layer is its own crate too.
-jawn-web-dom = { path = "../jawn-web-dom" }
-# The accessibility tree and AT-SPI bridge are their own crate too.
-jawn-web-a11y = { path = "../jawn-web-a11y" }
-# The timer/frame queue and the WebGL shim are their own leaf crate too.
-jawn-web-shims = { path = "../jawn-web-shims" }
-# The host wiring layer (permissions, route bridge, backend selection) is its own crate.
+# The Page host spine, host wiring and content-process layer.
 jawn-web-host = { path = "../jawn-web-host" }
+# Integration tests parse house scripts directly under the jawnjs feature.
 jawnjs = { path = "../jawnjs", optional = true }
-native-tls = { version = "0.2", optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -40,12 +23,12 @@ libc = "0.2"
 [features]
 default = []
 # Present the page in a Wayland toplevel through the jawn-ui host adapter.
-wayland = ["jawn-ui/wayland"]
-x11 = ["jawn-ui/x11"]
+wayland = ["jawn-ui/wayland", "jawn-web-host/wayland"]
+x11 = ["jawn-ui/x11", "jawn-web-host/x11"]
 # Build the own dependency-free jawnjs runtime behind the JsRuntime seam.
 jawnjs = ["dep:jawnjs", "jawn-web-host/jawnjs"]
 # Link the system OpenSSL through native-tls for HTTPS and wss:// transports.
-native-tls = ["dep:native-tls", "jawn-web-net/native-tls"]
+native-tls = ["jawn-web-host/native-tls"]
 
 [[bin]]
 name = "jawn-web"

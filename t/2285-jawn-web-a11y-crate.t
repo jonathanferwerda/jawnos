@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web-a11y/ engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/Cargo.toml engine/Cargo.toml engine/Cargo.lock scripts/build_web.pl docs/compositor-backed-engine.md docs/engine-a-compatibility.md docs/AGENTS-web.md t/2285-jawn-web-a11y-crate.t
+# tests-for: engine/crates/jawn-web-a11y/ engine/crates/jawn-web-host/src/lib.rs engine/crates/jawn-web/Cargo.toml engine/Cargo.toml engine/Cargo.lock scripts/build_web.pl docs/compositor-backed-engine.md docs/engine-a-compatibility.md docs/AGENTS-web.md t/2285-jawn-web-a11y-crate.t
 # covers:    the jawn-web accessibility crate split: the accessibility tree
 #            and the live AT-SPI bridge move to engine/crates/jawn-web-a11y,
 #            re-exported at the jawn-web crate root, with build_web.pl watching
@@ -14,9 +14,10 @@ use Test::More;
 
 my $root = abs_path("$FindBin::Bin/..");
 
+my $host = "$root/engine/crates/jawn-web-host";
 my $workspace = read_file("$root/engine/Cargo.toml");
 my $web = read_file("$root/engine/crates/jawn-web/Cargo.toml");
-my $web_lib = read_file("$root/engine/crates/jawn-web/src/lib.rs");
+my $web_lib = join('', map { read_file("$root/engine/crates/jawn-web-host/src/$_") } qw(lib.rs page.rs exports.rs));
 my $a11y = read_file("$root/engine/crates/jawn-web-a11y/Cargo.toml");
 my $a11y_lib = read_file("$root/engine/crates/jawn-web-a11y/src/lib.rs");
 my $build_web = read_file("$root/scripts/build_web.pl");
@@ -25,8 +26,8 @@ my $compat_doc = read_file("$root/docs/engine-a-compatibility.md");
 my $agents_web = read_file("$root/docs/AGENTS-web.md");
 
 like($workspace, qr/"crates\/jawn-web-a11y"/, 'the workspace lists jawn-web-a11y');
-like($web, qr/jawn-web-a11y\s*=\s*\{\s*path\s*=\s*"\.\.\/jawn-web-a11y"/,
-    'jawn-web depends on its accessibility crate');
+like(read_file("$host/Cargo.toml"), qr/jawn-web-a11y\s*=\s*\{\s*path\s*=\s*"\.\.\/jawn-web-a11y"/,
+    'the host crate depends on its accessibility crate');
 like($a11y, qr/^name\s*=\s*"jawn-web-a11y"/m, 'the accessibility crate is named');
 like($a11y, qr/jawn-web-dom\s*=\s*\{\s*path\s*=\s*"\.\.\/jawn-web-dom"/,
     'the accessibility crate depends on jawn-web-dom');

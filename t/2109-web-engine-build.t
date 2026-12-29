@@ -20,6 +20,7 @@ use Symbol qw(gensym);
 use Test::More;
 
 my $root   = abs_path("$FindBin::Bin/..");
+my $host = "$root/engine/crates/jawn-web-host";
 my $script = "$root/scripts/build_web.pl";
 
 sub capture {
@@ -96,13 +97,14 @@ sub fixture {
 		"$dir/scripts",
 		"$dir/engine/crates/jawn-ui/src",
 		"$dir/engine/crates/jawn-web/src",
+		"$dir/engine/crates/jawn-web-host/src",
 		"$dir/engine/crates/jawnjs/src",
 	);
 	copy( $script, "$dir/scripts/build_web.pl" ) or die "copy: $!";
 	open( my $man, '>', "$dir/engine/Cargo.toml" ) or die $!;
 	print {$man} "[package]\nname = \"fixture\"\nversion = \"0.0.0\"\nedition = \"2021\"\n";
 	close $man;
-	for my $crate (qw(jawn-ui jawn-web jawnjs)) {
+	for my $crate (qw(jawn-ui jawn-web jawn-web-host jawnjs)) {
 		open( my $lib, '>', "$dir/engine/crates/$crate/src/lib.rs" ) or die $!;
 		print {$lib} "pub fn fixture() {}\n";
 		close $lib;
@@ -208,7 +210,7 @@ like( $out, qr/^built: .*jawn-ui-coordinator/m, 'and the coordinator host' );
 	is( ( stat "$dir/perl/ui/jawn-ui-host" )[1], $ui_first, 'and the UI host' );
 
 	my $future = time + 30;
-	utime( $future, $future, "$dir/engine/crates/jawn-web/src/lib.rs" ) or die "utime: $!";
+	utime( $future, $future, "$dir/engine/crates/jawn-web-host/src/lib.rs" ) or die "utime: $!";
 	( $status, $stdout, $stderr ) = run_in( $dir, '--if-stale' );
 	is( $status, 0, '--if-stale rebuilds after a jawn-web source changes' ) or diag( $stdout . $stderr );
 	like( $stdout, qr/^built: /m, 'and reports the new build' );

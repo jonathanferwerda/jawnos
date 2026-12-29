@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web-net/src/service_worker.rs engine/crates/jawn-web-net/src/csp.rs engine/crates/jawn-web-net/src/net.rs engine/crates/jawn-web-net/src/storage.rs engine/crates/jawn-web-leaf/src/indexeddb.rs engine/crates/jawn-web-net/src/download.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web/tests/a5_five_slices_4.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-net/src/service_worker.rs engine/crates/jawn-web-net/src/csp.rs engine/crates/jawn-web-net/src/net.rs engine/crates/jawn-web-net/src/storage.rs engine/crates/jawn-web-leaf/src/indexeddb.rs engine/crates/jawn-web-net/src/download.rs engine/crates/jawn-web-host/src/lib.rs engine/crates/jawn-web-host/src/scripts.rs engine/crates/jawn-web/tests/a5_five_slices_4.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A5 slices (4): service worker script fetch/install/activate
 #            lifecycle and Service-Worker-Allowed, CSP Reporting API and
 #            enforcing violation reports, aggregate profile bundle and
@@ -17,6 +17,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $host = "$root/engine/crates/jawn-web-host";
 my $leaf = "$root/engine/crates/jawn-web-leaf";
 my $netdir = "$root/engine/crates/jawn-web-net";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
@@ -28,8 +29,8 @@ my $net = read_file("$netdir/src/net.rs");
 my $storage = read_file("$netdir/src/storage.rs");
 my $indexeddb = read_file("$leaf/src/indexeddb.rs");
 my $download = read_file("$netdir/src/download.rs");
-my $lib = read_file("$crate/src/lib.rs");
-my $scripts = read_file("$crate/src/scripts.rs");
+my $lib = join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs));
+my $scripts = read_file("$host/src/scripts.rs");
 
 # Slice 1: service worker lifecycle.
 like($service_worker, qr/pub fn register_with_allowed\b/, 'Service-Worker-Allowed registration exists');

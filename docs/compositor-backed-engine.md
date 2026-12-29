@@ -2767,10 +2767,10 @@ idle timers/frames; startup and footprint are measured per machine.
   3,281/261, `.find` 3,192/216, `.val` 2,585/212, `.append` 2,518/180,
   `.each` 1,684/211, `.closest` 1,262/202, `.css` 1,221/168; static `$.ajax`
   1,117/199, `$.each` 939/125, `$.post` 281/69. The script reads
-  `JQUERY_SUPPORTED_API` from `engine/crates/jawn-web/src/jquery.rs` for the
+  `JQUERY_SUPPORTED_API` from `engine/crates/jawn-web-host/src/jquery.rs` for the
   `implemented`/`needed` status; the recorded rows are in
   `docs/engine-a-compatibility.md` §2/§3 (A4.8 matrix).
-- `engine/crates/jawn-web/src/jquery.rs` (nested in `dom_bindings`, no upstream
+- `engine/crates/jawn-web-host/src/jquery.rs` (nested in `dom_bindings`, no upstream
   source) adds `__jawn_jquery_select`, `filter`, `matches_any`, `closest`,
   `children`, `parents` and `contains` host functions over the live `Dom`,
   plus `JQUERY_SHIM_JS`: `$`/`jQuery` selection, traversal, attr/prop/class/
@@ -2857,7 +2857,7 @@ idle timers/frames; startup and footprint are measured per machine.
   compound operators (chained property assignments); named function
   expressions bind their own name in their closure; `String.prototype.concat`;
   `Array.prototype.push` accepts array-like objects.
-- `engine/crates/jawn-web/src/dom_bindings.rs`: `document.implementation`
+- `engine/crates/jawn-web-host/src/dom_bindings.rs`: `document.implementation`
   with `createHTMLDocument(title)` so the jQuery `support.createHTMLDocument`
   feature probe returns a document with `head`/`body` and factory methods.
 - `engine/crates/jawn-web/examples/measure_jquery.rs` records the page result
@@ -2878,7 +2878,7 @@ idle timers/frames; startup and footprint are measured per machine.
   clearCloneStyle, cors, createHTMLDocument, noCloneChecked, optSelected,
   radioValue, tbody), `jQuery.cssHooks`, `jQuery.cssNumber`, `jQuery.propHooks`,
   `jQuery.fx` (off/speeds/step) and `jQuery.expr` in
-  `engine/crates/jawn-web/src/jquery.rs`; `.css()` consults `cssHooks` and
+  `engine/crates/jawn-web-host/src/jquery.rs`; `.css()` consults `cssHooks` and
   `cssNumber`, `.prop()` consults `propHooks`, and `fx.off`/`fx.speeds` drive
   animation timing. Test: `jawnjs_runs_native_jquery_plugin_hooks_and_support`.
 - Collection parity: `pushStack(elems)` and `prevObject`, collection
@@ -6156,7 +6156,7 @@ console; errors carry line/column; tests, measurements and docs are green.
   `String.prototype.toString`/`valueOf` return the string;
   `engine/crates/jawnjs/src/regex.rs` parses the `y` flag.
 - **A4.3/A4.6 jawn-web shims and limits for the real Manager page:**
-  `engine/crates/jawn-web/src/dom_bindings.rs` exposes
+  `engine/crates/jawn-web-host/src/dom_bindings.rs` exposes
   `getComputedStyle().getPropertyValue` (kebab and `--custom` names),
   `document.elementFromPoint`/`elementsFromPoint` (host hit test over
   `Dom::element_at_point`), and the `hidden` attribute as UA `display:none`;
@@ -6185,7 +6185,7 @@ console; errors carry line/column; tests, measurements and docs are green.
   full Manager page no longer reproduce after the 2026-12-25 host/companion
   presentation fixes (jobs 00000304/00000337), and the live pump path is now
   contained and regression-tested (job 00000294, landed 2026-12-26):
-  `Page::pump_async_at` (`engine/crates/jawn-web/src/lib.rs:1229`) catches each
+  `Page::pump_async_at` (`engine/crates/jawn-web-host/src/lib.rs:1229`) catches each
   timer/rAF/XHR/WebSocket/jobs callback throw per turn, labels its source
   (`[timer]`, `[raf]`, `[xhr]`, `[websocket]`, `[jobs]`), keeps sibling due
   callbacks, later events and turn-end GC running, and returns the labelled
@@ -6641,7 +6641,7 @@ worker/safepoint `request_gc` and the A4.9 shared-heap protocol are unchanged.
 The neutral seam gains `JsRuntime::collect_garbage_turn(now_ms)` with a default
 that delegates to `collect_garbage` (other backends keep per-turn behavior);
 the jawnjs backend overrides it to the adaptive path and the pump call site in
-engine/crates/jawn-web/src/lib.rs is renamed. Policy, baseline state and unit
+engine/crates/jawn-web-host/src/lib.rs is renamed. Policy, baseline state and unit
 tests live in jawnjs threads.rs (`turn_gc_is_due`).
 
 Verification on the v0.1.7487 rebase: `cargo test -p jawnjs` (lib +
@@ -7227,11 +7227,12 @@ A same-day audit of the 2026-12-28 jawn-web landings (computed-style caching v0.
   in `jawn-web/src/leaf_page_tests.rs`; `scripts/build_web.pl` watches the new
   crate.
 - **Next slices** (job 00000652): dom/style/layout, as the live claims on `jawn-web/src` free up.
-- **Slice 3 (`jawn-web-net`, 2026-12-29, job 00000669):** the network, storage and policy layer moved to `engine/crates/jawn-web-net` — `storage`, `net` (+`net/content_encoding`), `cache`, `http2`, `policy`, `trust`, `csp`, `xhr`, `websocket`, `url_api`, `download`, `history`, `webauthn`, `cache_storage`, `service_worker`, `spawn`, `console`, `console_log`, `update`, `routes`, `routes_generated`. `jawn-web/src/lib.rs` re-exports them at the crate root (`pub use jawn_web_net::{...}`); `scripts/engine_route_catalog.pl` writes `routes_generated.rs` into the new crate. `jawnjs_backend` stayed in `jawn-web` because it is feature-gated on `jawnjs` and re-exported from a `#[cfg(feature = "jawnjs")]` module. The Page-level unit tests of the moved modules live in `engine/crates/jawn-web/src/page_wiring_tests.rs` (they build `jawn_web::Page` and touch its private fields).
-- **Slice 4 (`jawn-web-dom`, 2026-12-29, job 00000686):** the ten-module strongly connected component of the document layer moved to `engine/crates/jawn-web-dom` — `dom`, `events`, `selection`, `css`, `style`, `layout`, `layout_api`, `anim`, `canvas`, `forms`, `image_decode` (+`image_decode/vp8`, `image_decode/vp8_tables`). Those modules call each other in every direction, so they are one crate rather than ten; it depends on `jawn-web-core`, `jawn-web-text`, `jawn-web-net` and `jawn-ui` (no cycle). `jawn-web/src/lib.rs` re-exports them at the crate root (`pub use jawn_web_dom::{anim, canvas, css, dom, events, forms, image_decode, layout, layout_api, selection, style};`), so every `crate::dom` / `crate::style` / `crate::layout` path in the remaining modules is unchanged. The one Page-level unit test among them (`page_canvas_wiring_exposes_the_hub`) moved to `engine/crates/jawn-web/src/page_wiring_tests.rs`; `LayoutBindings` and the `*_json` layout-api helpers became public because `dom_bindings` (still in `jawn-web`) calls them through the crate root. `scripts/build_web.pl --if-stale` watches the new crate and `t/2166` / `a4_host_boundary_audit.rs` fall back to `jawn-web-dom/src` for the audited surfaces.
+- **Slice 3 (`jawn-web-net`, 2026-12-29, job 00000669):** the network, storage and policy layer moved to `engine/crates/jawn-web-net` — `storage`, `net` (+`net/content_encoding`), `cache`, `http2`, `policy`, `trust`, `csp`, `xhr`, `websocket`, `url_api`, `download`, `history`, `webauthn`, `cache_storage`, `service_worker`, `spawn`, `console`, `console_log`, `update`, `routes`, `routes_generated`. `jawn-web/src/lib.rs` re-exports them at the crate root (`pub use jawn_web_net::{...}`); `scripts/engine_route_catalog.pl` writes `routes_generated.rs` into the new crate. `jawnjs_backend` stayed in `jawn-web` because it is feature-gated on `jawnjs` and re-exported from a `#[cfg(feature = "jawnjs")]` module. The Page-level unit tests of the moved modules live in `engine/crates/jawn-web-host/src/page_wiring_tests.rs` (they build `jawn_web::Page` and touch its private fields).
+- **Slice 4 (`jawn-web-dom`, 2026-12-29, job 00000686):** the ten-module strongly connected component of the document layer moved to `engine/crates/jawn-web-dom` — `dom`, `events`, `selection`, `css`, `style`, `layout`, `layout_api`, `anim`, `canvas`, `forms`, `image_decode` (+`image_decode/vp8`, `image_decode/vp8_tables`). Those modules call each other in every direction, so they are one crate rather than ten; it depends on `jawn-web-core`, `jawn-web-text`, `jawn-web-net` and `jawn-ui` (no cycle). `jawn-web/src/lib.rs` re-exports them at the crate root (`pub use jawn_web_dom::{anim, canvas, css, dom, events, forms, image_decode, layout, layout_api, selection, style};`), so every `crate::dom` / `crate::style` / `crate::layout` path in the remaining modules is unchanged. The one Page-level unit test among them (`page_canvas_wiring_exposes_the_hub`) moved to `engine/crates/jawn-web-host/src/page_wiring_tests.rs`; `LayoutBindings` and the `*_json` layout-api helpers became public because `dom_bindings` (still in `jawn-web`) calls them through the crate root. `scripts/build_web.pl --if-stale` watches the new crate and `t/2166` / `a4_host_boundary_audit.rs` fall back to `jawn-web-dom/src` for the audited surfaces.
 - **Slice 5 (`jawn-web-a11y`, 2026-12-29, job 00000694):** the accessibility tree and the live AT-SPI bridge moved to `engine/crates/jawn-web-a11y` — `accessibility`, `atspi_bridge`; they depend only on `jawn-web-dom` (no cycle). `jawn-web/src/lib.rs` re-exports them at the crate root (`pub use jawn_web_a11y::{accessibility, atspi_bridge};`), so every `crate::accessibility` / `crate::atspi_bridge` path in the remaining modules is unchanged. `scripts/build_web.pl --if-stale` watches the new crate; `t/2285-jawn-web-a11y-crate.t` pins it.
-- **Slice 5b (`jawn-web-shims`, 2026-12-29, job 00000694):** the timer/animation-frame queue with the house `Date` clock and the WebGL core shim moved to `engine/crates/jawn-web-shims` — `timers`, `webgl`; the crate depends on `jawn-web-core`, `jawn-web-dom` and `jawn-ui` and re-exports the core/dom modules its files name. The inherent `Page` timer methods stay in `engine/crates/jawn-web/src/page_timers.rs` (the page can only impl `Page` in its own crate). `jawn-web/src/lib.rs` re-exports both modules at the crate root (`pub use jawn_web_shims::{timers, webgl};`), so every `crate::timers` / `crate::webgl` path is unchanged. `scripts/build_web.pl --if-stale` watches the new crate; `t/2286-jawn-web-shims-crate.t` pins it.
+- **Slice 5b (`jawn-web-shims`, 2026-12-29, job 00000694):** the timer/animation-frame queue with the house `Date` clock and the WebGL core shim moved to `engine/crates/jawn-web-shims` — `timers`, `webgl`; the crate depends on `jawn-web-core`, `jawn-web-dom` and `jawn-ui` and re-exports the core/dom modules its files name. The inherent `Page` timer methods stay in `engine/crates/jawn-web-host/src/page_timers.rs` (the page can only impl `Page` in its own crate). `jawn-web/src/lib.rs` re-exports both modules at the crate root (`pub use jawn_web_shims::{timers, webgl};`), so every `crate::timers` / `crate::webgl` path is unchanged. `scripts/build_web.pl --if-stale` watches the new crate; `t/2286-jawn-web-shims-crate.t` pins it.
 - **Slice 5c (`jawn-web-host`, 2026-12-29, job 00000694):** the permission prompt queue, Manager route bridge, backend selection/capability reporting and the feature-gated `jawnjs` runtime adapter moved to `engine/crates/jawn-web-host` — `permissions`, `route_bridge`, `backend`, `jawnjs_backend`. The crate depends on `jawn-web-core`, `jawn-web-net`, `jawn-web-shims` and optional `jawnjs`; `jawn-web` forwards its `jawnjs` feature to it. `jawn-web/src/lib.rs` re-exports the modules at the crate root (`pub use jawn_web_host::{backend, permissions, route_bridge};` plus the `jawnjs_backend` under the feature), so every `crate::permissions` / `crate::route_bridge` / `crate::backend` path is unchanged. `scripts/build_web.pl --if-stale` watches the new crate; `t/2287-jawn-web-host-crate.t` pins it.
+- **Slice 5d (`jawn-web-host` Page spine, 2026-12-29, job 00000694):** the live `Page` (`lib.rs`) and the remaining Page-bound modules moved into `engine/crates/jawn-web-host` — `dom_bindings` (with its nested `jquery`), `dynamic_assets`, `scripts`, `modules`, `measure`, `page_timers`, `ipc`, `process`, `sandbox`, `content_process` — together with their Page-level tests (`page_wiring_tests`, `leaf_page_tests`). The Page spine and process layer are one strongly connected component (`Page` owns `SandboxBridge`/`SandboxProfile` and `content_process` holds a `Page`), so they live in the host crate rather than a separate process crate. `jawn-web/src/lib.rs` is now a thin facade (`pub use jawn_web_host::*;`) preserving the whole public API and keeping `src/bin/`, `examples/` and `tests/`; its features forward to the host crate (`wayland`, `x11`, `jawnjs`, `native-tls`). `scripts/jquery_api_inventory.pl` follows the moved `jquery.rs`.
 
 ### Engine crate split for video and audio, and engine version numbers (2026-12-28, job 00000663)
 

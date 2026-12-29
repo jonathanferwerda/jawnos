@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/jquery.rs engine/crates/jawn-web/tests/a48_native_jquery.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md t/2168-jawn-web-a48-next-five.t
+# tests-for: engine/crates/jawn-web-host/src/jquery.rs engine/crates/jawn-web/tests/a48_native_jquery.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md t/2168-jawn-web-a48-next-five.t
 # covers:    A4.8 follow-up five slices: native jQuery plugin hooks/support,
 #            pushStack/prevObject/collection promise, holdReady/readyException,
 #            the A4.8 exit checks (idle timers, route bridge, offline network)
@@ -13,7 +13,8 @@ use Test::More;
 use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
-my $jquery = "$root/engine/crates/jawn-web/src/jquery.rs";
+my $host = "$root/engine/crates/jawn-web-host";
+my $jquery = "$root/engine/crates/jawn-web-host/src/jquery.rs";
 my $rust_test = "$root/engine/crates/jawn-web/tests/a48_native_jquery.rs";
 my $roadmap = "$root/docs/compositor-backed-engine.md";
 my $compat = "$root/docs/engine-a-compatibility.md";

@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web-dom/src/style.rs engine/crates/jawn-web-dom/src/layout.rs engine/crates/jawn-web-dom/src/layout_api.rs engine/crates/jawn-web-dom/src/dom.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web-text/src/html.rs engine/crates/jawn-web/src/dynamic_assets.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md engine/crates/jawn-web-text/src/lib.rs
+# tests-for: engine/crates/jawn-web-dom/src/style.rs engine/crates/jawn-web-dom/src/layout.rs engine/crates/jawn-web-dom/src/layout_api.rs engine/crates/jawn-web-dom/src/dom.rs engine/crates/jawn-web-host/src/dom_bindings.rs engine/crates/jawn-web-text/src/html.rs engine/crates/jawn-web-host/src/dynamic_assets.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md engine/crates/jawn-web-text/src/lib.rs
 # covers:    A3 scroll offsets and overflow: per-element scrollLeft/scrollTop
 #            state, scroll shifting and scrollWidth/scrollHeight metrics, the
 #            DOM shim scroll accessors, and overflow: clip distinct from hidden
@@ -16,6 +16,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $host = "$root/engine/crates/jawn-web-host";
 my $domdir = "$root/engine/crates/jawn-web-dom";
 my $jtext = "$root/engine/crates/jawn-web-text";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
@@ -38,13 +39,13 @@ like(read_file("$domdir/src/layout_api.rs"), qr/pub fn scroll_metrics_json/,
 	'the layout API exposes scrollWidth/scrollHeight');
 like(read_file("$domdir/src/layout_api.rs"), qr/pub fn clamped_scroll/,
 	'and clamps scroll offsets to the extent');
-like(read_file("$crate/src/dom_bindings.rs"), qr/get scrollLeft\(\)/,
+like(read_file("$host/src/dom_bindings.rs"), qr/get scrollLeft\(\)/,
 	'the DOM shim exposes scrollLeft');
-like(read_file("$crate/src/dom_bindings.rs"), qr/get scrollWidth\(\)/,
+like(read_file("$host/src/dom_bindings.rs"), qr/get scrollWidth\(\)/,
 	'and scrollWidth/scrollHeight');
-like(read_file("$crate/src/dom_bindings.rs"), qr/scrollTo: function/,
+like(read_file("$host/src/dom_bindings.rs"), qr/scrollTo: function/,
 	'with scrollTo and scrollBy helpers');
-like(read_file("$crate/src/dom_bindings.rs"), qr/__jawn_dom_set_scroll/,
+like(read_file("$host/src/dom_bindings.rs"), qr/__jawn_dom_set_scroll/,
 	'backed by the scroll host functions');
 like(read_file("$domdir/src/layout.rs"),
 	qr/scroll_offset_shifts_clipped_children_and_clamps/,

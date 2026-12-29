@@ -214,7 +214,7 @@ my @rel = map {
 		&& $_ !~ m{^public/js/numeral\.min\.js$}
 } @rel;
 
-my $supported_file = "$root/engine/crates/jawn-web/src/jquery.rs";
+my $supported_file = "$root/engine/crates/jawn-web-host/src/jquery.rs";
 my %supported;
 if (open my $fh, '<', $supported_file) {
 	local $/;

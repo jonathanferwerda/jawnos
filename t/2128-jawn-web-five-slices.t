@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web-core/src/pins.rs engine/crates/jawn-web-net/src/storage.rs engine/crates/jawn-web-net/src/net.rs engine/crates/jawn-web-net/src/websocket.rs engine/crates/jawn-web-dom/src/canvas.rs engine/crates/jawn-web/src/modules.rs engine/crates/jawn-web-net/src/trust.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web-core/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-core/src/pins.rs engine/crates/jawn-web-net/src/storage.rs engine/crates/jawn-web-net/src/net.rs engine/crates/jawn-web-net/src/websocket.rs engine/crates/jawn-web-dom/src/canvas.rs engine/crates/jawn-web-host/src/modules.rs engine/crates/jawn-web-net/src/trust.rs engine/crates/jawn-web-host/src/lib.rs engine/crates/jawn-web-core/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five jawn-web slices built from the B baseline: SameSite and
 #            third-party cookie policy, fetch Headers/request headers, Canvas
 #            2D affine transforms, literal dynamic import() and certificate
@@ -15,6 +15,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $host = "$root/engine/crates/jawn-web-host";
 my $domdir = "$root/engine/crates/jawn-web-dom";
 my $netdir = "$root/engine/crates/jawn-web-net";
 my $core = "$root/engine/crates/jawn-web-core";
@@ -70,13 +71,13 @@ like($acceptance, qr/Canvas 2D affine transforms landed 2026-12-24/,
 	'and the acceptance plan records them');
 
 # Slice 4: literal dynamic import().
-like(read_file("$crate/src/modules.rs"), qr/fn lower_dynamic_imports\b/,
+like(read_file("$host/src/modules.rs"), qr/fn lower_dynamic_imports\b/,
 	'modules lowers dynamic import calls');
-like(read_file("$crate/src/modules.rs"), qr/__jawn_import\(/,
+like(read_file("$host/src/modules.rs"), qr/__jawn_import\(/,
 	'to the preloaded promise helper');
-like(read_file("$crate/src/modules.rs"), qr/__JAWN_DEPS__/,
+like(read_file("$host/src/modules.rs"), qr/__JAWN_DEPS__/,
 	'with a specifier-to-resolved-URL map in the module prelude');
-like(read_file("$crate/src/modules.rs"), qr/Promise\.reject\(new Error\(/,
+like(read_file("$host/src/modules.rs"), qr/Promise\.reject\(new Error\(/,
 	'and runtime specifiers reject instead of escaping');
 like($design, qr/dynamic `import\(\)` landed 2026-12-24/,
 	'the design note records dynamic import');
@@ -94,7 +95,7 @@ like(read_file("$netdir/src/trust.rs"), qr/pub fn verify_certificate\b/,
 	'the trust policy verifies certificates against pins');
 like(read_file("$netdir/src/net.rs"), qr/pub fn with_pins\b/,
 	'and the native-tls transport accepts a pin set');
-like(read_file("$crate/src/lib.rs"), qr/pub use pins::\{/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/pub use pins::\{/,
 	'the pin types are re-exported by the crate');
 like($design, qr/certificate pins landed 2026-12-24/,
 	'the design note records certificate pins');

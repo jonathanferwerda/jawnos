@@ -211,7 +211,7 @@ time.
 templates; vendored libraries skipped) and found 14,485 `$()`/`jQuery()`
 selector calls in 308 files. Method rows below are the highest-count regex
 hits; `implemented` is read from `JQUERY_SUPPORTED_API` in
-`engine/crates/jawn-web/src/jquery.rs` (103 used rows implemented, 0 needed).
+`engine/crates/jawn-web-host/src/jquery.rs` (103 used rows implemented, 0 needed).
 
 | Row | Matches / files | Status |
 | --- | --- | --- |
@@ -253,7 +253,7 @@ implemented, `$.getJSON` 59 / 27 implemented, `$.grep` 55 / 31 implemented,
 `$.map` 26 / 16 implemented, `$.contains` 11 / 8 implemented, `$.Deferred` 4 / 4
 implemented, `$.when` 2 / 1 implemented, `$.parseHTML` 1 / 1 implemented.
 
-**First native slice landed 2026-12-24:** `engine/crates/jawn-web/src/jquery.rs`
+**First native slice landed 2026-12-24:** `engine/crates/jawn-web-host/src/jquery.rs`
 adds native `__jawn_jquery_select`, `filter`, `matches_any`, `closest`,
 `children`, `parents` and `contains` host functions over `Dom`, and
 `JQUERY_SHIM_JS` exposes `$`/`jQuery` (version `jawnos-native-1`): selection,
@@ -325,7 +325,7 @@ assignment target evaluation before the RHS, named function expression
 self-binding, `String.prototype.concat` and generic array-like
 `Array.prototype.push` (`engine/crates/jawnjs/src/runtime.rs`);
 `document.implementation.createHTMLDocument` in the DOM shim
-(`engine/crates/jawn-web/src/dom_bindings.rs`); and `measured` in
+(`engine/crates/jawn-web-host/src/dom_bindings.rs`); and `measured` in
 `measure_jquery`. Tests:
 `lookahead_assertions_and_escaped_classes`,
 `assignment_evaluates_target_before_right_hand_side`,
@@ -1126,7 +1126,7 @@ measurement remain the manual A4.7/A4.5 box step.
 
 ## 7. A4.1/A4.3 dynamic first-party scripts and stylesheets landed 2026-12-24
 
-`engine/crates/jawn-web/src/dynamic_assets.rs` adds `DynamicAssetState`,
+`engine/crates/jawn-web-host/src/dynamic_assets.rs` adds `DynamicAssetState`,
 `DynamicAssetReport`, `AssetFailure`, `MAX_DYNAMIC_PASSES` and
 `MAX_DYNAMIC_STYLE_BYTES`. `Page::pump_dynamic_assets` (also run by
 `Page::run_page` and `Page::pump_page`) scans the live DOM for `<script>`,
@@ -4089,7 +4089,7 @@ open on job 00000418.
 ### A6 site-isolation process switch landed 2026-12-27 (job 00000318)
 
 - **A6.3 site-isolation process switch (job 00000318):** `WindowContentHost::navigate(url, html,
-  now_ms)` in `engine/crates/jawn-web/src/content_process.rs` routes a window through
+  now_ms)` in `engine/crates/jawn-web-host/src/content_process.rs` routes a window through
   `ProcessHost::navigate_view`. A same-site document is sent to the live guest as a `Navigate`; a
   cross-site URL switches the window to a content process for the new site, shuts the old guest
   down, clears `last_pixels` (no rendered frame, DOM or JS state crosses the origin boundary),

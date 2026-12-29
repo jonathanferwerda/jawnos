@@ -1,26 +1,49 @@
-//! The JavaScript/host wiring layer of `jawn-web`.
+//! The Page host spine of JawnOS's own web engine (A).
 //!
-//! The permission prompt queue (`permissions`), the Manager route bridge
-//! (`route_bridge`), backend selection and capability reporting (`backend`) and
-//! the `jawnjs` runtime adapter (`jawnjs_backend`, feature-gated) live here so
-//! an edit recompiles that layer instead of the whole `jawn-web` crate.
-//! `jawn-web` re-exports the modules and items at its crate root, so every
-//! `crate::permissions`, `crate::route_bridge` and `crate::backend` path is
-//! unchanged.
+//! `jawn-web` parses HTML and CSS, resolves a small cascade, lays out blocks
+//! and inline text, and paints into the `jawn-ui` retained scene so the B
+//! hosts (Wayland, Android, CPU/wgpu targets) can present it. The parsed page
+//! is a live DOM (`dom.rs`) with mutation records, event dispatch
+//! (`events.rs`), focus and forms basics (`forms.rs`), and a revision-keyed
+//! `SceneCache`; page `<script>` elements run through the neutral `JsRuntime`
+//! seam; the default build compiles in no JavaScript backend yet. A page owns
+//! its origin-scoped storage (`storage.rs`: cookies, localStorage and
+//! sessionStorage) with a durable profile file (`storage.rs` `Profile`), fetch
+//! policy/transport with an HTTP cache (`net.rs`,
+//! `cache.rs`), `XMLHttpRequest` with queued async streaming (`xhr.rs`) and the
+//! WebSocket client (`websocket.rs`; the optional `native-tls` feature adds
+//! HTTPS and `wss://`), an accessibility tree (`accessibility.rs`), a
+//! download manager (`download.rs`), an origin-scoped IndexedDB core
+//! (`indexeddb.rs`), Cache Storage (`cache_storage.rs`), a Canvas 2D core
+//! rasterizer and JS shim (`canvas.rs`), a default-deny service-worker guard
+//! (`service_worker.rs`), a WebAuthn credential core (`webauthn.rs`), an HTML
+//! media element core (`media.rs`), a WebAudio graph core (`audio.rs`) and a
+//! transport trust policy (`trust.rs`). Images,
+//! media and full form-control layout are later
+//! slices while the legacy engines stay the fallback.
 
 pub mod backend;
+mod content_process;
+mod dom_bindings;
+mod dynamic_assets;
 #[cfg(feature = "jawnjs")]
 pub mod jawnjs_backend;
+mod ipc;
+mod measure;
+mod modules;
+mod process;
+mod sandbox;
+mod scripts;
+mod page_timers;
 pub mod permissions;
 pub mod route_bridge;
+#[cfg(test)]
+mod page_wiring_tests;
+#[cfg(test)]
+mod leaf_page_tests;
 
-// The moved modules name the runtime seam, storage/route policy and the timer
-// clock through `crate::...`; re-export those sibling modules so the paths are
-// unchanged after the split.
-pub use jawn_web_core::{hardening, pins, runtime};
-pub use jawn_web_net::policy::{self, PagePolicy, PageTrust};
-pub use jawn_web_net::{routes, storage};
-pub use jawn_web_shims::timers;
+mod exports;
+mod page;
 
-#[cfg(feature = "jawnjs")]
-pub use jawnjs_backend::JawnJsRuntime;
+pub use exports::*;
+pub use page::{ASYNC_POLL_MS, DATE_COMPAT_JS, Page, ProfileBundleCounts, SceneCache, render_html};

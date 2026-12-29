@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/process.rs engine/crates/jawn-web/src/ipc.rs engine/crates/jawn-web/src/content_process.rs engine/crates/jawn-web-host/src/permissions.rs engine/crates/jawn-web-net/src/update.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-host/src/process.rs engine/crates/jawn-web-host/src/ipc.rs engine/crates/jawn-web-host/src/content_process.rs engine/crates/jawn-web-host/src/permissions.rs engine/crates/jawn-web-net/src/update.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A6 jawn-web slices: crash relaunch after cooldown,
 #            isolated-origin process isolation, content-process navigation
 #            and document rendering, permission decision persistence and
@@ -21,7 +21,7 @@ my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 
 # Slice 1: crash relaunch.
-my $process = read_file("$crate/src/process.rs");
+my $process = read_file("$host/src/process.rs");
 like($process, qr/pub fn relaunch_crashed\b/, 'the host relaunches a crashed process');
 like($process, qr/restart_due\(id, now_ms\)/, 'honouring the restart cooldown');
 like($process, qr/ProcessError::RestartLimitReached/, 'and the restart budget');
@@ -36,8 +36,8 @@ like($design, qr/isolated-origin process isolation landed 2026-12-24/, 'the desi
 like($acceptance, qr/isolated-origin process isolation landed 2026-12-24/, 'and the acceptance plan records it');
 
 # Slice 3: content-process navigation and rendering.
-my $ipc = read_file("$crate/src/ipc.rs");
-my $content = read_file("$crate/src/content_process.rs");
+my $ipc = read_file("$host/src/ipc.rs");
+my $content = read_file("$host/src/content_process.rs");
 like($ipc, qr/Navigate \{\s*window_id: u64,\s*url: String,\s*html: String,/, 'the IPC carries a navigate message');
 like($ipc, qr/"navigate" => Ok\(IpcMessage::Navigate/, 'and decodes it');
 like($content, qr/pub fn document_url\b/, 'the session records the document URL');

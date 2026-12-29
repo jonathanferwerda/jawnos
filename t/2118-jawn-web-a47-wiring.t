@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web-host/src/backend.rs engine/crates/jawn-web-host/src/jawnjs_backend.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/Cargo.toml engine/crates/jawn-web/src/bin/jawn_web.rs engine/crates/jawn-web/tests/a47_jawnjs_wiring.rs desktop/jawnos_desktop/engine.py desktop/tests/test_jawn_web_runtime.py docs/compositor-backed-engine.md docs/engine-a-compatibility.md docs/webengine-interface.md
+# tests-for: engine/crates/jawn-web-host/src/backend.rs engine/crates/jawn-web-host/src/jawnjs_backend.rs engine/crates/jawn-web-host/src/lib.rs engine/crates/jawn-web/Cargo.toml engine/crates/jawn-web/src/bin/jawn_web.rs engine/crates/jawn-web/tests/a47_jawnjs_wiring.rs desktop/jawnos_desktop/engine.py desktop/tests/test_jawn_web_runtime.py docs/compositor-backed-engine.md docs/engine-a-compatibility.md docs/webengine-interface.md
 # covers:    A4.7 backend wiring: the JsRuntime backend registry/selection and
 #            capability JSON, the jawnjs JsRuntime adapter behind its feature,
 #            the host binary --runtime/--capabilities flags, the engine.py
@@ -17,10 +17,11 @@ use Test::More;
 use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
+my $host = "$root/engine/crates/jawn-web-host";
 my $manifest = "$root/engine/Cargo.toml";
 my $backend_rs = "$root/engine/crates/jawn-web-host/src/backend.rs";
 my $adapter_rs = "$root/engine/crates/jawn-web-host/src/jawnjs_backend.rs";
-my $lib_rs = "$root/engine/crates/jawn-web/src/lib.rs";
+my $lib_rs = "$root/engine/crates/jawn-web-host/src/lib.rs";
 my $cargo_toml = "$root/engine/crates/jawn-web/Cargo.toml";
 my $bin_rs = "$root/engine/crates/jawn-web/src/bin/jawn_web.rs";
 my $wiring_test = "$root/engine/crates/jawn-web/tests/a47_jawnjs_wiring.rs";
@@ -59,13 +60,13 @@ for my $needle (
     like($adapter, qr/\Q$needle\E/, "jawnjs adapter implements $needle");
 }
 
-my $lib = read_file($lib_rs);
-like($lib, qr/jawn_web_host::\{[^}]*\bbackend\b/s, 'lib.rs re-exports the host backend module');
-like($lib, qr/#\[cfg\(feature = "jawnjs"\)\]\s*\npub use jawn_web_host::jawnjs_backend;/,
+my $lib = join('', map { read_file("$root/engine/crates/jawn-web-host/src/$_") } qw(lib.rs page.rs exports.rs));
+like($lib, qr/^pub mod backend;$/m, 'lib.rs declares the backend module');
+like($lib, qr/#\[cfg\(feature = "jawnjs"\)\]\s*\npub mod jawnjs_backend;/,
     'the jawnjs adapter is feature-gated');
 like($lib, qr/pub use backend::\{/, 'lib.rs re-exports the backend API');
 like($lib, qr/select_runtime/, 'select_runtime is exported');
-like($lib, qr/#\[cfg\(feature = "jawnjs"\)\]\s*\npub use jawnjs_backend::JawnJsRuntime;/,
+like($lib, qr/#\[cfg\(feature = "jawnjs"\)\]\s*\npub use (?:crate::)?jawnjs_backend::JawnJsRuntime;/,
     'JawnJsRuntime is exported under its feature');
 
 my $toml = read_file($cargo_toml);

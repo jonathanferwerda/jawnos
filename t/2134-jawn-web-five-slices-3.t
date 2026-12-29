@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web-a11y/src/accessibility.rs engine/crates/jawn-web-leaf/src/audio.rs engine/crates/jawn-web-net/src/trust.rs engine/crates/jawn-web-net/src/net.rs engine/crates/jawn-web-dom/src/canvas.rs engine/crates/jawn-web/src/modules.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-a11y/src/accessibility.rs engine/crates/jawn-web-leaf/src/audio.rs engine/crates/jawn-web-net/src/trust.rs engine/crates/jawn-web-net/src/net.rs engine/crates/jawn-web-dom/src/canvas.rs engine/crates/jawn-web-host/src/modules.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five jawn-web slices: A9 accessibility keyboard focus navigation,
 #            A7 audio scheduled automation, A5 custom root store, A7 canvas
 #            gradients and clipping, and A4.1 module live bindings. The crate
@@ -15,6 +15,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $host = "$root/engine/crates/jawn-web-host";
 my $domdir = "$root/engine/crates/jawn-web-dom";
 my $leaf = "$root/engine/crates/jawn-web-leaf";
 my $netdir = "$root/engine/crates/jawn-web-net";
@@ -78,7 +79,7 @@ like($acceptance, qr/A7 canvas gradients and clipping landed 2026-12-24/,
 	'and the acceptance plan records it');
 
 # Slice 5: A4.1 module live bindings.
-my $modules = read_file("$crate/src/modules.rs");
+my $modules = read_file("$host/src/modules.rs");
 like($modules, qr/Object\.defineProperty\(__exports/, 'exports are defined as live getters');
 like($modules, qr/fn rewrite_bindings\b/, 'imported bindings are rewritten to registry reads');
 like($modules, qr/__JAWN_DEPS__\[id\] \|\| id/, 'specifiers resolve through the dependency map');

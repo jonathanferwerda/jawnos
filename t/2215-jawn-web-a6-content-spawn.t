@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/process.rs engine/crates/jawn-web/src/content_process.rs engine/crates/jawn-web/src/ipc.rs engine/crates/jawn-web/src/bin/jawn_web.rs engine/crates/jawn-web/tests/a6_content_spawn.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-host/src/process.rs engine/crates/jawn-web-host/src/content_process.rs engine/crates/jawn-web-host/src/ipc.rs engine/crates/jawn-web/src/bin/jawn_web.rs engine/crates/jawn-web/tests/a6_content_spawn.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    A6.1 headless content-process spawn/IPC lifecycle. The host
 #            ProcessHost/ProcessLaunch -> SpawnedContentProcess path spawns the
 #            real `jawn-web --content-process --ipc-stdio` binary, completes the
@@ -20,10 +20,11 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $host = "$root/engine/crates/jawn-web-host";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
-my $process = read_file("$crate/src/process.rs");
-my $content_process = read_file("$crate/src/content_process.rs");
+my $process = read_file("$host/src/process.rs");
+my $content_process = read_file("$host/src/content_process.rs");
 my $host_bin = read_file("$crate/src/bin/jawn_web.rs");
 my $spawn_test = "$crate/tests/a6_content_spawn.rs";
 

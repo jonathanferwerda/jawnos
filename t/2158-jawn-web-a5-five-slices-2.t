@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web-net/src/net.rs engine/crates/jawn-web-net/src/cache.rs engine/crates/jawn-web-net/src/download.rs engine/crates/jawn-web-net/src/websocket.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/tests/a5_five_slices_2.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-net/src/net.rs engine/crates/jawn-web-net/src/cache.rs engine/crates/jawn-web-net/src/download.rs engine/crates/jawn-web-net/src/websocket.rs engine/crates/jawn-web-host/src/lib.rs engine/crates/jawn-web/tests/a5_five_slices_2.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A5 slices (2): Referrer-Policy and the Referer header,
 #            Retry-After origin cooldowns, HTTP Range partial/resumable
 #            downloads, cache stale-while-revalidate/stale-if-error, and the
@@ -16,6 +16,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $host = "$root/engine/crates/jawn-web-host";
 my $netdir = "$root/engine/crates/jawn-web-net";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");

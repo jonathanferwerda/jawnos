@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnjs/src/ast.rs engine/crates/jawnjs/src/lexer.rs engine/crates/jawnjs/src/parser.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawn-web-dom/src/canvas.rs engine/crates/jawn-web-dom/src/style.rs engine/crates/jawn-web-text/src/encoding.rs engine/crates/jawn-web/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md engine/crates/jawn-web-text/src/lib.rs
+# tests-for: engine/crates/jawnjs/src/ast.rs engine/crates/jawnjs/src/lexer.rs engine/crates/jawnjs/src/parser.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawn-web-dom/src/canvas.rs engine/crates/jawn-web-dom/src/style.rs engine/crates/jawn-web-text/src/encoding.rs engine/crates/jawn-web-host/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md engine/crates/jawn-web-text/src/lib.rs
 # covers:    five jawn-web slices: A4.6 jawnjs switch, A4.6 jawnjs for...in
 #            and for...of, A7 canvas 2D fillText/measureText, A5 web
 #            encodings (atob/btoa, TextEncoder/TextDecoder) and A3 hsl()/hsla()
@@ -17,6 +17,7 @@ use File::Slurp qw(read_file);
 my $root = abs_path("$FindBin::Bin/..");
 my $jawnjs = "$root/engine/crates/jawnjs";
 my $crate = "$root/engine/crates/jawn-web";
+my $host = "$root/engine/crates/jawn-web-host";
 my $domdir = "$root/engine/crates/jawn-web-dom";
 my $jtext = "$root/engine/crates/jawn-web-text";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
@@ -82,7 +83,7 @@ like($encoding, qr/pub fn text_encode\b/, 'TextEncoder support is present');
 like($encoding, qr/pub fn text_decode\b/, 'TextDecoder support is present');
 like($encoding, qr/globalThis\.TextEncoder = TextEncoder/, 'the shim installs TextEncoder');
 like($encoding, qr/globalThis\.btoa = function/, 'and btoa');
-my $lib = read_file("$crate/src/lib.rs");
+my $lib = join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs));
 like($lib, qr/jawn_web_text::\{[^}]*\bencoding\b/, 'the encoding module is wired in from jawn-web-text');
 like($lib, qr/install_encoding_host_functions/, 'and installed on the page paths');
 like($design, qr/A5 web encodings \(`atob`\/`btoa`, `TextEncoder`\/`TextDecoder`\) landed 2026-12-24/,

@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web-net/src/routes.rs engine/crates/jawn-web-net/src/routes_generated.rs engine/crates/jawn-web-host/src/route_bridge.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web/Cargo.toml scripts/engine_route_catalog.pl scripts/engine_route_bridge.pl docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-net/src/routes.rs engine/crates/jawn-web-net/src/routes_generated.rs engine/crates/jawn-web-host/src/route_bridge.rs engine/crates/jawn-web-host/src/dom_bindings.rs engine/crates/jawn-web/Cargo.toml scripts/engine_route_catalog.pl scripts/engine_route_bridge.pl docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    the typed route bridge: the generated app.do route catalogue, the
 #            Rust RouteBridge/LineRouteTransport over the JsRuntime seam host
 #            function, and the Manager-side line bridge with --resolve.
@@ -42,13 +42,13 @@ like(read_file("$host/src/route_bridge.rs"), qr/globalThis\.jawnos\.route = rout
 	'that exposes jawnos.route on the global');
 like(read_file("$host/src/route_bridge.rs"), qr/pub fn install/,
 	'the route bridge installs on any JsRuntime backend');
-like(read_file("$crate/src/lib.rs"), qr/pub fn run_scripts_with_routes/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/pub fn run_scripts_with_routes/,
 	'Page can install storage and routes before its scripts');
-like(read_file("$crate/src/lib.rs"), qr/pub fn run_scripts_for_url_with_dom/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/pub fn run_scripts_for_url_with_dom/,
 	'Page can install DOM/window bindings for page scripts');
-like(read_file("$crate/src/dom_bindings.rs"), qr/pub const DOM_SHIM_JS/,
+like(read_file("$host/src/dom_bindings.rs"), qr/pub const DOM_SHIM_JS/,
 	'the DOM shim builds document/window over host functions');
-like(read_file("$crate/src/dom_bindings.rs"), qr/globalThis\.document = document/,
+like(read_file("$host/src/dom_bindings.rs"), qr/globalThis\.document = document/,
 	'and binds document on the global');
 ok(!-e "$crate/examples/route_page.rs",
 	'the SpiderMonkey route_page example is gone');

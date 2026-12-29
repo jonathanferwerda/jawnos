@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnjs/src/regex.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web/examples/measure_jquery.rs engine/crates/jawn-web/tests/a48_native_jquery.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md t/2167-jawn-web-a48-external-jquery.t
+# tests-for: engine/crates/jawnjs/src/regex.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawn-web-host/src/dom_bindings.rs engine/crates/jawn-web/examples/measure_jquery.rs engine/crates/jawn-web/tests/a48_native_jquery.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md t/2167-jawn-web-a48-external-jquery.t
 # covers:    A4.8.2 external jQuery 3.6.1 under jawnjs: RegExp lookahead and
 #            hex/control escapes, assignment evaluation order, named function
 #            expression self-binding, String.prototype.concat, generic
@@ -14,10 +14,11 @@ use Test::More;
 use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
+my $host = "$root/engine/crates/jawn-web-host";
 my $manifest = "$root/engine/Cargo.toml";
 my $regex = "$root/engine/crates/jawnjs/src/regex.rs";
 my $runtime = "$root/engine/crates/jawnjs/src/runtime.rs";
-my $dom = "$root/engine/crates/jawn-web/src/dom_bindings.rs";
+my $dom = "$root/engine/crates/jawn-web-host/src/dom_bindings.rs";
 my $example = "$root/engine/crates/jawn-web/examples/measure_jquery.rs";
 my $rust_test = "$root/engine/crates/jawn-web/tests/a48_native_jquery.rs";
 my $roadmap = "$root/docs/compositor-backed-engine.md";

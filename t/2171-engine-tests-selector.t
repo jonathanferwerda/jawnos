@@ -14,6 +14,7 @@ use FindBin;
 use Test::More;
 
 my $root  = abs_path("$FindBin::Bin/..");
+my $host = "$root/engine/crates/jawn-web-host";
 my $script = "$root/scripts/engine_tests.pl";
 
 sub run_script {
@@ -48,7 +49,7 @@ subtest 'a changed src module narrows to a lib filter, nested paths keep modules
 };
 
 subtest 'manifest, lib root and deleted files run the whole crate' => sub {
-	for my $path ('engine/crates/jawn-web/src/lib.rs', 'engine/crates/jawn-web/src/gone.rs') {
+	for my $path ('engine/crates/jawn-web-host/src/lib.rs', 'engine/crates/jawn-web/src/gone.rs') {
 		my ($code, $out) = run_script('--files', $path);
 		is($code, 0, "$path exits 0");
 		like($out, qr/jawn-web\s+whole crate/, "$path runs the crate whole");
@@ -112,15 +113,15 @@ subtest 'a manifest change still runs the dependent whole' => sub {
 subtest 'six or more units in one crate collapse into one whole-crate run' => sub {
 	my ($code, $out) = run_script(
 		'--files',
-		'engine/crates/jawn-web/src/dom_bindings.rs',
-		'engine/crates/jawn-web/src/ipc.rs',
-		'engine/crates/jawn-web/src/modules.rs',
-		'engine/crates/jawn-web/src/dynamic_assets.rs',
-		'engine/crates/jawn-web/src/process.rs',
-		'engine/crates/jawn-web/src/scripts.rs',
+		'engine/crates/jawn-web-host/src/dom_bindings.rs',
+		'engine/crates/jawn-web-host/src/ipc.rs',
+		'engine/crates/jawn-web-host/src/modules.rs',
+		'engine/crates/jawn-web-host/src/dynamic_assets.rs',
+		'engine/crates/jawn-web-host/src/process.rs',
+		'engine/crates/jawn-web-host/src/scripts.rs',
 	);
 	is($code, 0, 'exits 0');
-	like($out, qr/jawn-web\s+whole crate/, 'collapses to the crate');
+	like($out, qr/jawn-web-host\s+whole crate/, 'collapses to the crate');
 	unlike($out, qr/--lib dom_bindings/, 'no per-module filters remain');
 };
 

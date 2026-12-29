@@ -1,4 +1,4 @@
-# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-web/ engine/crates/jawn-web-a11y/ engine/crates/jawn-web-shims/ engine/crates/jawn-web-host/ engine/crates/jawn-web-leaf/ engine/crates/jawn-web-text/src/font.rs engine/crates/jawn-web/tests/a3_font_stack.rs engine/crates/jawn-web-core/src/runtime.rs engine/crates/jawn-web-net/src/policy.rs engine/crates/jawn-web-core/src/rejections.rs engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web/src/modules.rs engine/crates/jawn-web-shims/src/timers.rs engine/crates/jawn-web/src/process.rs engine/crates/jawn-web-host/src/permissions.rs engine/crates/jawn-web-net/src/storage.rs engine/crates/jawn-web-net/src/net.rs engine/crates/jawn-web-net/src/websocket.rs engine/crates/jawn-web-net/src/xhr.rs engine/crates/jawn-web-net/src/cache.rs docs/compositor-backed-engine.md docs/webengine-interface.md docs/engine-a-compatibility.md engine/crates/jawn-web-text/src/lib.rs engine/crates/jawn-web-text/src/html.rs engine/crates/jawn-web-text/src/bidi.rs engine/crates/jawn-web-text/src/text.rs engine/crates/jawn-web-text/src/encoding.rs engine/crates/jawn-web-text/
+# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-web/ engine/crates/jawn-web-a11y/ engine/crates/jawn-web-shims/ engine/crates/jawn-web-host/ engine/crates/jawn-web-leaf/ engine/crates/jawn-web-text/src/font.rs engine/crates/jawn-web/tests/a3_font_stack.rs engine/crates/jawn-web-core/src/runtime.rs engine/crates/jawn-web-net/src/policy.rs engine/crates/jawn-web-core/src/rejections.rs engine/crates/jawn-web-host/src/scripts.rs engine/crates/jawn-web-host/src/modules.rs engine/crates/jawn-web-shims/src/timers.rs engine/crates/jawn-web-host/src/process.rs engine/crates/jawn-web-host/src/permissions.rs engine/crates/jawn-web-net/src/storage.rs engine/crates/jawn-web-net/src/net.rs engine/crates/jawn-web-net/src/websocket.rs engine/crates/jawn-web-net/src/xhr.rs engine/crates/jawn-web-net/src/cache.rs docs/compositor-backed-engine.md docs/webengine-interface.md docs/engine-a-compatibility.md engine/crates/jawn-web-text/src/lib.rs engine/crates/jawn-web-text/src/html.rs engine/crates/jawn-web-text/src/bidi.rs engine/crates/jawn-web-text/src/text.rs engine/crates/jawn-web-text/src/encoding.rs engine/crates/jawn-web-text/
 # covers:    A is JawnOS's own jawn-web engine: the first slice parses HTML and
 #            CSS, resolves a small cascade, lays out blocks and inline text and
 #            paints through the jawn-ui scene; the docs no longer reject building
@@ -29,9 +29,9 @@ like(read_file($manifest), qr/"crates\/jawn-web"/,
 	'jawn-web is a Cargo workspace member');
 like(read_file("$crate/Cargo.toml"), qr/^name = "jawn-web"$/m,
 	'the crate manifest names jawn-web');
-like(read_file("$crate/src/lib.rs"), qr/pub struct Page/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/pub struct Page/,
 	'the public API exposes a parsed page');
-like(read_file("$crate/src/lib.rs"), qr/pub fn render_html/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/pub fn render_html/,
 	'and a parse-render convenience');
 like(read_file("$jtext/src/html.rs"), qr/pub fn parse/,
 	'the HTML tokenizer/tree builder is present');
@@ -50,7 +50,7 @@ like(read_file("$crate/src/bin/jawn_web.rs"), qr/Page::parse/,
 	'a staged host binary parses a page');
 like(read_file("$crate/src/bin/jawn_web.rs"), qr/WaylandWindow::open/,
 	'and can present it in a Wayland toplevel');
-like(read_file("$crate/Cargo.toml"), qr/^wayland = \["jawn-ui\/wayland"\]$/m,
+like(read_file("$crate/Cargo.toml"), qr/^wayland = \["jawn-ui\/wayland", "jawn-web-host\/wayland"\]$/m,
 	'the wayland feature opts into the jawn-ui adapter');
 like(read_file("$crate/Cargo.toml"), qr/name = "jawn-web"[\s\S]*required-features = \["wayland"\]/,
 	'the host bin is gated on wayland');
@@ -60,7 +60,7 @@ like(read_file("$core/src/runtime.rs"), qr/pub trait JsRuntime/,
 	'the neutral JavaScript runtime seam is present');
 like(read_file("$core/src/runtime.rs"), qr/pub struct NullRuntime/,
 	'and a dependency-free default backend');
-like(read_file("$crate/src/lib.rs"), qr/pub fn run_scripts/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/pub fn run_scripts/,
 	'pages evaluate scripts through the seam');
 like(read_file("$crate/Cargo.toml"), qr/^jawnjs = \["dep:jawnjs", "jawn-web-host\/jawnjs"\]$/m,
 	'the jawnjs backend is an opt-in feature');
@@ -87,7 +87,7 @@ like(read_file("$domdir/src/forms.rs"), qr/pub fn form_data/,
 	'forms collect successful control data');
 like(read_file("$domdir/src/forms.rs"), qr/pub fn submit_form/,
 	'and validate, dispatch and submit');
-like(read_file("$crate/src/lib.rs"), qr/pub dom: Dom/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/pub dom: Dom/,
 	'the page owns the live DOM');
 like(read_file("$domdir/src/style.rs"), qr/pub enum FlexDirection/,
 	'flexbox style properties are modelled');
@@ -110,13 +110,13 @@ like(read_file("$domdir/src/forms.rs"), qr/pub fn focus/,
 	'focus dispatches focus and blur');
 like(read_file("$domdir/src/forms.rs"), qr/pub fn is_disabled/,
 	'forms handle disabled fieldsets');
-like(read_file("$crate/src/lib.rs"), qr/pub struct SceneCache/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/pub struct SceneCache/,
 	'the page scene cache consumes invalidation');
 like(read_file("$netdir/src/storage.rs"), qr/pub struct CookieJar/,
 	'the cookie jar is present');
 like(read_file("$netdir/src/storage.rs"), qr/pub struct Storage/,
 	'and origin-scoped Web Storage');
-like(read_file("$crate/src/lib.rs"), qr/pub fn run_scripts_for_url/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/pub fn run_scripts_for_url/,
 	'pages install storage host functions before scripts');
 like(read_file("$netdir/src/storage.rs"), qr/pub struct Profile/,
 	'a durable profile persists cookies and local storage');
@@ -128,7 +128,7 @@ like(read_file("$netdir/src/net.rs"), qr/pub trait Transport/,
 	'the transport seam is present');
 like(read_file("$netdir/src/net.rs"), qr/pub fn resolve_url/,
 	'and URLs resolve against a page');
-like(read_file("$crate/src/lib.rs"), qr/pub network: Network/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/pub network: Network/,
 	'the page owns a network');
 like(read_file("$domdir/src/css.rs"), qr/pub enum Combinator/,
 	'selector combinators are modelled');
@@ -144,7 +144,7 @@ like(read_file("$netdir/src/websocket.rs"), qr/pub fn accept_key/,
 	'with RFC 6455 handshake support');
 like(read_file("$netdir/src/xhr.rs"), qr/pub struct XhrHub/,
 	'XHR instances are managed per page');
-like(read_file("$crate/src/lib.rs"), qr/pub xhr: XhrHub/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/pub xhr: XhrHub/,
 	'and the page owns the XHR hub');
 like(read_file("$domdir/src/css.rs"), qr/pub enum PseudoClass/,
 	'pseudo-class selectors are modelled');
@@ -196,9 +196,9 @@ like(read_file("$netdir/src/websocket.rs"), qr/pub fn handshake_request_with_hea
 	'handshakes carry page Origin and Cookie headers');
 like(read_file("$netdir/src/websocket.rs"), qr/fn handshake_headers_carry_page_origin_and_cookies/,
 	'and a test covers them');
-like(read_file("$crate/src/dom_bindings.rs"), qr/__jawn_dom_set_value/,
+like(read_file("$host/src/dom_bindings.rs"), qr/__jawn_dom_set_value/,
 	'DOM bindings expose form state values');
-like(read_file("$crate/src/dom_bindings.rs"), qr/fn form_state_and_focus_host_functions_update_the_dom/,
+like(read_file("$host/src/dom_bindings.rs"), qr/fn form_state_and_focus_host_functions_update_the_dom/,
 	'and focus is bound with a test');
 like(read_file("$jtext/src/html.rs"), qr/fn textarea_and_title_are_rcdata_and_decode_entities/,
 	'textarea and title parse as RCDATA with a test');
@@ -216,7 +216,7 @@ like(read_file("$netdir/src/cache_storage.rs"), qr/pub struct CacheStorage/,
 	'the Cache Storage core store is present');
 like(read_file("$netdir/src/cache_storage.rs"), qr/pub const JAWNOS_CACHES_SHIM_JS/,
 	'with host functions and a JS shim');
-like(read_file("$crate/src/lib.rs"), qr/pub fn install_cache_storage_host_functions/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/pub fn install_cache_storage_host_functions/,
 	'and page Cache Storage wiring');
 like(read_file("$domdir/src/canvas.rs"), qr/pub struct Canvas2D/,
 	'the Canvas 2D core rasterizer is present');
@@ -230,27 +230,27 @@ like(read_file("$netdir/src/webauthn.rs"), qr/pub struct WebAuthn/,
 	'the WebAuthn credential core is present');
 like(read_file("$netdir/src/webauthn.rs"), qr/pub fn authenticate/,
 	'with assertions and a signature counter');
-like(read_file("$crate/src/lib.rs"), qr/pub fn install_webauthn_host_functions/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/pub fn install_webauthn_host_functions/,
 	'and page WebAuthn wiring');
 like(read_file("$leaf/src/media.rs"), qr/pub struct MediaElement/,
 	'the media element core is present');
 like(read_file("$leaf/src/media.rs"), qr/pub struct MediaHub/,
 	'with a media hub and host functions');
-like(read_file("$crate/src/lib.rs"), qr/pub fn install_media_host_functions/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/pub fn install_media_host_functions/,
 	'and page media wiring');
 like(read_file("$leaf/src/audio.rs"), qr/pub struct AudioContext/,
 	'the WebAudio graph core is present');
 like(read_file("$leaf/src/audio.rs"), qr/pub enum Waveform/,
 	'with oscillator waveforms and gain');
-like(read_file("$crate/src/lib.rs"), qr/pub fn install_web_audio_host_functions/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/pub fn install_web_audio_host_functions/,
 	'and page WebAudio wiring');
 like(read_file("$domdir/src/canvas.rs"), qr/pub struct CanvasHub/,
 	'the JS canvas hub is present');
 like(read_file("$domdir/src/canvas.rs"), qr/pub const JAWNOS_CANVAS_SHIM_JS/,
 	'with host functions and a JS shim');
-like(read_file("$crate/src/lib.rs"), qr/pub fn install_canvas_host_functions/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/pub fn install_canvas_host_functions/,
 	'and page canvas wiring');
-like(read_file("$crate/src/lib.rs"), qr/pub fn pump_async/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/pub fn pump_async/,
 	'the page has an async host-loop pump');
 like(read_file("$netdir/src/trust.rs"), qr/pub struct TrustPolicy/,
 	'the transport trust policy is present');
@@ -276,7 +276,7 @@ like(read_file("$domdir/src/forms.rs"), qr/pub fn insert_text/,
 	'editable controls insert text at the selection');
 like(read_file("$domdir/src/forms.rs"), qr/pub fn composition_start/,
 	'and keep an IME composition preedit buffer');
-like(read_file("$crate/src/lib.rs"), qr/pub fn save_profile/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/pub fn save_profile/,
 	'pages expose profile save and load helpers');
 like(read_file("$domdir/src/css.rs"), qr/pub struct AnPlusB/,
 	'the an+b selector microsyntax is present');
@@ -288,31 +288,31 @@ like(read_file("$a11ydir/src/accessibility.rs"), qr/pub fn build_accessibility_t
 	'the accessibility tree is built from the live DOM');
 like(read_file("$a11ydir/src/accessibility.rs"), qr/pub enum Role/,
 	'with roles and accessible names');
-like(read_file("$crate/src/lib.rs"), qr/pub fn accessibility_tree/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/pub fn accessibility_tree/,
 	'and a page accessibility helper');
 like(read_file("$netdir/src/download.rs"), qr/pub struct DownloadManager/,
 	'the download manager is present');
 like(read_file("$netdir/src/download.rs"), qr/pub fn sanitize_filename/,
 	'with safe filename handling');
-like(read_file("$crate/src/lib.rs"), qr/pub fn download_url/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/pub fn download_url/,
 	'and a page download helper');
 like(read_file("$leaf/src/indexeddb.rs"), qr/pub struct IndexedDb/,
 	'the IndexedDB core store is present');
 like(read_file("$leaf/src/indexeddb.rs"), qr/pub const INDEXEDDB_SHIM_JS/,
 	'with host functions and a JS shim');
-like(read_file("$crate/src/lib.rs"), qr/pub fn install_indexeddb_host_functions/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/pub fn install_indexeddb_host_functions/,
 	'and page IndexedDB wiring');
 like(read_file("$netdir/src/policy.rs"), qr/pub struct PagePolicy/,
 	'the house page policy is present');
 like(read_file("$netdir/src/policy.rs"), qr/pub struct ScriptPolicy/,
 	'with a script policy');
-like(read_file("$crate/src/scripts.rs"), qr/pub fn collect_script_specs/,
+like(read_file("$host/src/scripts.rs"), qr/pub fn collect_script_specs/,
 	'the script lifecycle module collects specs');
-like(read_file("$crate/src/scripts.rs"), qr/pub struct ScriptReport/,
+like(read_file("$host/src/scripts.rs"), qr/pub struct ScriptReport/,
 	'and returns a per-script report');
 like(read_file("$shims/src/timers.rs"), qr/pub struct TimerQueue/,
 	'the timer and idle queue is present');
-like(read_file("$crate/src/dom_bindings.rs"), qr/__jawn_dom_dispatch_native/,
+like(read_file("$host/src/dom_bindings.rs"), qr/__jawn_dom_dispatch_native/,
 	'DOM bindings expose the event bridge');
 like(read_file("$netdir/src/storage.rs"), qr/pub struct CookiePolicy/,
 	'cookie policy is present');
@@ -320,39 +320,39 @@ like(read_file("$netdir/src/storage.rs"), qr/pub struct StoragePolicy/,
 	'and storage policy');
 like(read_file("$domdir/src/css.rs"), qr/HOUSE_STYLESHEET/,
 	'the house user stylesheet is present');
-like(read_file("$crate/src/process.rs"), qr/pub struct ProcessTable/,
+like(read_file("$host/src/process.rs"), qr/pub struct ProcessTable/,
 	'the content-process isolation model is present');
-like(read_file("$crate/src/process.rs"), qr/pub struct ProcessSupervisor/,
+like(read_file("$host/src/process.rs"), qr/pub struct ProcessSupervisor/,
 	'with crash restart supervision');
 like(read_file("$host/src/permissions.rs"), qr/pub struct PermissionBroker/,
 	'the permission broker is present');
 like(read_file("$core/src/rejections.rs"), qr/pub struct RejectionLog/,
 	'the unhandled-rejection log is present');
-like(read_file("$crate/src/modules.rs"), qr/pub fn transform_module/,
+like(read_file("$host/src/modules.rs"), qr/pub fn transform_module/,
 	'the ES module loader lowers static imports and exports');
-like(read_file("$crate/src/modules.rs"), qr/pub fn run_entry_module/,
+like(read_file("$host/src/modules.rs"), qr/pub fn run_entry_module/,
 	'and evaluates a module graph');
-like(read_file("$crate/src/dom_bindings.rs"), qr/install_dom_host_functions_with_policy/,
+like(read_file("$host/src/dom_bindings.rs"), qr/install_dom_host_functions_with_policy/,
 	'DOM bindings gate inline handlers by the script policy');
 like(read_file("$netdir/src/service_worker.rs"), qr/pub struct ServiceWorkerGuard/,
 	'the service-worker guard is present');
 like(read_file("$netdir/src/service_worker.rs"), qr/pub const SERVICE_WORKER_SHIM_JS/,
 	'with a navigator.serviceWorker shim');
-like(read_file("$crate/src/lib.rs"), qr/pub fn install_service_worker_host_functions/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/pub fn install_service_worker_host_functions/,
 	'and page service-worker wiring');
 like(read_file("$leaf/src/indexeddb.rs"), qr/pub fn save_to_path/,
 	'IndexedDB persists to disk');
 like(read_file("$leaf/src/indexeddb.rs"), qr/pub fn load_from_path/,
 	'and loads back');
-like(read_file("$crate/src/lib.rs"), qr/pub fn save_indexeddb/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/pub fn save_indexeddb/,
 	'with page IndexedDB persistence helpers');
 like(read_file("$netdir/src/storage.rs"), qr/pub fn is_public_suffix/,
 	'public suffixes are refused as cookie domains');
-like(read_file("$crate/src/lib.rs"), qr/is_public_suffix,/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/is_public_suffix,/,
 	'and exported');
 like(read_file("$netdir/src/download.rs"), qr/pub fn save_to_path/,
 	'download history persists to disk');
-like(read_file("$crate/src/lib.rs"), qr/pub fn save_downloads/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/pub fn save_downloads/,
 	'with page download persistence helpers');
 
 my $doc = read_file("$root/docs/compositor-backed-engine.md");
@@ -1188,8 +1188,8 @@ SKIP: {
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
-	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawn-web --features native-tls 2>&1`;
-	is($? >> 8, 0, 'cargo test -p jawn-web --features native-tls passes')
+	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawn-web -p jawn-web-host --features native-tls 2>&1`;
+	is($? >> 8, 0, 'cargo test -p jawn-web -p jawn-web-host --features native-tls passes')
 		or diag($out);
 	like($out, qr/native_tls_transport_builds_and_reports_unreachable_https/,
 		'the TLS transport test ran');
@@ -1494,7 +1494,7 @@ like(read_file("$core/src/watchdog.rs"), qr/pub enum WatchdogStop/,
 	'and classifies watchdog stops');
 like(read_file("$netdir/src/policy.rs"), qr/max_script_time_ms/,
 	'the script policy carries watchdog time budgets');
-like(read_file("$crate/src/scripts.rs"), qr/WatchdogStop::TurnBudget/,
+like(read_file("$host/src/scripts.rs"), qr/WatchdogStop::TurnBudget/,
 	'and the script runner reports watchdog stops and turn skips');
 like(read_file("$core/src/runtime.rs"), qr/fn set_watchdog/,
 	'the runtime seam carries the watchdog budget hook');
@@ -1527,13 +1527,13 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A9 accessibility ARIA breadth landed 2026-12-23/,
 	'and records the accessibility ARIA breadth slice');
 # Dynamic first-party scripts and stylesheets slice.
-like(read_file("$crate/src/dynamic_assets.rs"), qr/pub struct DynamicAssetReport/,
+like(read_file("$host/src/dynamic_assets.rs"), qr/pub struct DynamicAssetReport/,
 	'the dynamic asset pump reports scripts and styles');
-like(read_file("$crate/src/dynamic_assets.rs"), qr/pub fn pump_dynamic_assets/,
+like(read_file("$host/src/dynamic_assets.rs"), qr/pub fn pump_dynamic_assets/,
 	'and Page can pump dynamic assets');
 like(read_file("$netdir/src/policy.rs"), qr/fn allows_dynamic_asset/,
 	'policy limits dynamic assets to the house origin');
-like(read_file("$crate/src/dom_bindings.rs"), qr/pub\(crate\) struct DomSlot/,
+like(read_file("$host/src/dom_bindings.rs"), qr/pub\(crate\) struct DomSlot/,
 	'and the DOM slot can be relinked for later turns');
 ok(-f "$crate/tests/a4_dynamic_assets.rs", 'the dynamic assets integration test exists');
 like($doc, qr/A4\.1\/A4\.3 dynamic first-party scripts and stylesheets landed 2026-12-24/,
@@ -1590,7 +1590,7 @@ like(read_file("$leaf/src/rtc.rs"), qr/pub struct RtcHub/,
 	'the RTC hub is present');
 like(read_file("$leaf/src/rtc.rs"), qr/pub const JAWNOS_RTC_SHIM_JS/,
 	'with RTCPeerConnection and capture shims');
-like(read_file("$crate/src/lib.rs"), qr/pub fn install_rtc_host_functions/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/pub fn install_rtc_host_functions/,
 	'and page RTC wiring');
 like($doc, qr/A7 RTC and capture core landed 2026-12-24/,
 	'and the design note records the RTC/capture slice');
@@ -1631,9 +1631,9 @@ like(read_file("$core/src/containment.rs"), qr/pub struct CrashLog/,
 	'the crash containment log exists');
 like(read_file("$core/src/containment.rs"), qr/pub fn contain\b/,
 	'and contains panics at the host boundary');
-like(read_file("$crate/src/measure.rs"), qr/pub fn measure_page/,
+like(read_file("$host/src/measure.rs"), qr/pub fn measure_page/,
 	'the per-machine measurement helper exists');
-like(read_file("$crate/src/measure.rs"), qr/pub struct Measurement/,
+like(read_file("$host/src/measure.rs"), qr/pub struct Measurement/,
 	'with the shared measurement shape');
 ok(-f "$crate/tests/a4_containment.rs", 'the containment integration test exists');
 like($doc, qr/A4\.5 crash containment and measurement helpers landed 2026-12-24/,
@@ -1658,7 +1658,7 @@ like(read_file("$netdir/src/history.rs"), qr/pub struct History\b/,
 	'the session history core is present');
 like(read_file("$netdir/src/history.rs"), qr/JAWNOS_HISTORY_SHIM_JS/,
 	'with a history/popstate JS shim');
-like(read_file("$crate/src/lib.rs"), qr/pub fn install_history_host_functions/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/pub fn install_history_host_functions/,
 	'and page history wiring');
 like($doc, qr/A4\.2 History API landed 2026-12-24/,
 	'and the design note records the history API');
@@ -1670,7 +1670,7 @@ like(read_file("$leaf/src/clipboard.rs"), qr/pub struct Clipboard/,
 	'the clipboard core is present');
 like(read_file("$leaf/src/clipboard.rs"), qr/JAWNOS_CLIPBOARD_SHIM_JS/,
 	'with a navigator.clipboard shim');
-like(read_file("$crate/src/lib.rs"), qr/pub fn install_clipboard_host_functions/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/pub fn install_clipboard_host_functions/,
 	'and page clipboard wiring');
 like($doc, qr/A5 Clipboard API landed 2026-12-24/,
 	'and the design note records the clipboard API');
@@ -1720,11 +1720,11 @@ like(read_file("$domdir/src/layout_api.rs"), qr/pub fn bounding_rect_json/,
 	'and the layout API answers bounding rects');
 like(read_file("$domdir/src/layout_api.rs"), qr/pub fn computed_style_json/,
 	'and computed styles');
-like(read_file("$crate/src/dom_bindings.rs"), qr/__jawn_dom_bounding_rect/,
+like(read_file("$host/src/dom_bindings.rs"), qr/__jawn_dom_bounding_rect/,
 	'the DOM shim exposes getBoundingClientRect');
-like(read_file("$crate/src/dom_bindings.rs"), qr/globalThis\.getComputedStyle/,
+like(read_file("$host/src/dom_bindings.rs"), qr/globalThis\.getComputedStyle/,
 	'and getComputedStyle');
-like(read_file("$crate/src/lib.rs"), qr/pub fn set_viewport/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/pub fn set_viewport/,
 	'and Page tracks the viewport');
 ok(-f "$crate/tests/a4_layout_api.rs", 'the layout API integration test exists');
 like($doc, qr/A4\.3 layout-visible API landed 2026-12-24/,
@@ -1733,9 +1733,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A4\.3 layout-visible API landed 2026-12-24/,
 	'and the acceptance plan records the layout-visible API');
 # HTMLImageElement size properties and computed visibility/opacity (job 00000519).
-like(read_file("$crate/src/dom_bindings.rs"), qr/__jawn_dom_image_info/,
+like(read_file("$host/src/dom_bindings.rs"), qr/__jawn_dom_image_info/,
 	'the DOM shim reports image natural size and complete');
-like(read_file("$crate/src/dom_bindings.rs"), qr/get naturalWidth\(\)/,
+like(read_file("$host/src/dom_bindings.rs"), qr/get naturalWidth\(\)/,
 	'and exposes HTMLImageElement naturalWidth');
 like(read_file("$domdir/src/layout_api.rs"), qr/\\"visibility\\":/,
 	'computed style reports visibility');
@@ -1800,23 +1800,23 @@ like(read_file("$domdir/src/canvas.rs"), qr/globalThis\.Path2D = Path2D/,
 	'jawn-web exposes Path2D for canvas rigs');
 like(read_file("$domdir/src/canvas.rs"), qr/__jawn_canvas_resize/,
 	'and resizes a DOM canvas backing in place');
-like(read_file("$crate/src/dom_bindings.rs"), qr/data-jawn-canvas/,
+like(read_file("$host/src/dom_bindings.rs"), qr/data-jawn-canvas/,
 	'document.createElement(canvas) wires getContext to the canvas hub');
 like(read_file("$domdir/src/layout.rs"), qr/render_scene_with_canvases/,
 	'layout paints canvas elements into the page scene');
 like(read_file("$domdir/src/layout.rs"), qr/render_scene_with_canvas_slots/,
 	'layout reports canvas placements for retained canvas-only frames');
-like(read_file("$crate/src/lib.rs"), qr/pub fn paint_frame/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/pub fn paint_frame/,
 	'the scene cache repaints canvas-only frames by damage without relayout');
-like(read_file("$crate/src/lib.rs"), qr/fn refresh_styles_inner/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/fn refresh_styles_inner/,
 	'the stylesheet parse is reused when its source did not change');
-like(read_file("$crate/src/lib.rs"), qr/fn pump_error_text/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/fn pump_error_text/,
 	'pump errors carry the JS call frames of the failed callback');
 like(read_file("$root/engine/crates/jawnjs/src/runtime.rs"), qr/fn error_stack/,
 	'jawnjs writes the calling function names into an error stack');
-like(read_file("$crate/src/lib.rs"), qr/fn handle_input_to_js/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/fn handle_input_to_js/,
 	'the host forwards pointer input to JS page listeners');
-like(read_file("$crate/src/lib.rs"), qr/install_canvas_host_functions\(runtime\)/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/install_canvas_host_functions\(runtime\)/,
 	'the full page run installs the canvas host functions');
 like(read_file("$root/docs/guide-characters.md"), qr/Jawn-web and the compositor/,
 	'and the guide doc records the jawn-web and compositor companion path');
@@ -1829,15 +1829,15 @@ like(read_file("$domdir/src/canvas.rs"), qr/__jawn_canvas_draw_image/,
 	'ctx.drawImage(Image) reaches the canvas hub');
 like(read_file("$domdir/src/canvas.rs"), qr/pub fn draw_image_data/,
 	'and Canvas2D blits decoded image data');
-like(read_file("$crate/src/lib.rs"), qr/pub const DATE_COMPAT_JS/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/pub const DATE_COMPAT_JS/,
 	'jawn-web shims local-time Date methods for jawnjs');
-like(read_file("$crate/src/lib.rs"), qr/pub fn pump_async_at\(\s*&mut self/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/pub fn pump_async_at\(\s*&mut self/,
 	'and the host pump keeps the DOM binding linked while timers run');
 like(read_file("$crate/tests/raster_image.rs"), qr/persona_canvas_paints_a_raster_rig_in_jawn_web/,
 	'a raster rig paints through persona_canvas under jawn-web');
-like(read_file("$crate/src/dom_bindings.rs"), qr/get ownerDocument\(\)/,
+like(read_file("$host/src/dom_bindings.rs"), qr/get ownerDocument\(\)/,
 	'jawn-web nodes expose ownerDocument for the persona canvas attach');
-like(read_file("$crate/src/dom_bindings.rs"), qr/getAttributeNS: function/,
+like(read_file("$host/src/dom_bindings.rs"), qr/getAttributeNS: function/,
 	'and getAttributeNS for SVG image/use hrefs');
 like(read_file("$domdir/src/image_decode.rs"), qr/13, 13,/,
 	'deflate distance codes 28 and 29 carry 13 extra bits');
@@ -1880,7 +1880,7 @@ like(read_file("$root/public/css/universal.css"), qr/pointer-events: none;/,
 like(read_file("$crate/src/bin/jawn_web.rs"),
 	qr/page\.set_viewport\(width as i32, height as i32\)/,
 	'the host sets the viewport before page scripts run');
-like(read_file("$crate/src/content_process.rs"),
+like(read_file("$host/src/content_process.rs"),
 	qr/page\.set_viewport\(width as i32, height as i32\)/,
 	'and the content process does too');
 like(read_file("$domdir/src/layout.rs"),
@@ -1924,7 +1924,7 @@ like(read_file("$domdir/src/layout.rs"),
 like(read_file("$domdir/src/layout.rs"),
 	qr/fn absolute_without_positioned_ancestor_uses_the_viewport/,
 	'an absolute box with no positioned ancestor anchors at the viewport');
-like(read_file("$crate/src/dom_bindings.rs"), qr/get offsetWidth\(\)/,
+like(read_file("$host/src/dom_bindings.rs"), qr/get offsetWidth\(\)/,
 	'the DOM shim exposes offsetWidth/offsetHeight for jQuery dimension helpers');
 
 # jawnjs shares function ASTs and reports heap stats (job 00000473).
@@ -1950,12 +1950,12 @@ like(read_file("$domdir/src/anim.rs"), qr/struct ActiveTransition/,
 like(read_file("$domdir/src/anim.rs"),
 	qr/fn css_transition_animates_changed_bottom_transform_and_opacity/,
 	'with a unit test for bottom/transform/opacity transitions');
-like(read_file("$crate/src/dom_bindings.rs"), qr/get nextSibling\(\)/,
+like(read_file("$host/src/dom_bindings.rs"), qr/get nextSibling\(\)/,
 	'the DOM shim exposes nextSibling/previousSibling for real jQuery .children()');
-like(read_file("$crate/src/dom_bindings.rs"),
+like(read_file("$host/src/dom_bindings.rs"),
 	qr/fn jawnjs_sibling_getters_follow_the_dom/,
 	'with a regression test for the sibling getters');
-like(read_file("$crate/src/scripts.rs"), qr/__jawn_set_ready_state\('interactive'\)/,
+like(read_file("$host/src/scripts.rs"), qr/__jawn_set_ready_state\('interactive'\)/,
 	'document.readyState advances to interactive then complete');
 like(read_file("$crate/tests/window_animations.rs"),
 	qr/fn real_dock_bottom_transition_renders_midway/,

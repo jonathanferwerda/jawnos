@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web-dom/src/selection.rs engine/crates/jawn-web-dom/src/dom.rs engine/crates/jawn-web-dom/src/forms.rs engine/crates/jawn-web-dom/src/events.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-dom/src/selection.rs engine/crates/jawn-web-dom/src/dom.rs engine/crates/jawn-web-dom/src/forms.rs engine/crates/jawn-web-dom/src/events.rs engine/crates/jawn-web-host/src/dom_bindings.rs engine/crates/jawn-web-host/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five jawn-web A2 slices 5: the DOM Range and Selection range API,
 #            contenteditable designMode/execCommand, form-control reflection
 #            with labels and stepUp/stepDown, node identity/comparison/
@@ -16,10 +16,11 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $host = "$root/engine/crates/jawn-web-host";
 my $domdir = "$root/engine/crates/jawn-web-dom";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
-my $bindings = read_file("$crate/src/dom_bindings.rs");
+my $bindings = read_file("$host/src/dom_bindings.rs");
 
 # Slice 1: DOM Range and Selection range API.
 like(read_file("$domdir/src/selection.rs"), qr/pub fn range_text\b/,

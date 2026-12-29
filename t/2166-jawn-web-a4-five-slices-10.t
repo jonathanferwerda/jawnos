@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnjs/src/ast.rs engine/crates/jawnjs/src/lexer.rs engine/crates/jawnjs/src/parser.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawnjs/examples/runtime_probe.rs engine/crates/jawn-web-core/src/hardening.rs engine/crates/jawn-web-host/src/jawnjs_backend.rs engine/crates/jawn-web/src/jquery.rs engine/crates/jawn-web/tests/a4_house_smoke.rs engine/crates/jawn-web/tests/a4_host_boundary_audit.rs t/2163-jawnjs-house-js.t docs/engine-a-compatibility.md docs/compositor-backed-engine.md
+# tests-for: engine/crates/jawnjs/src/ast.rs engine/crates/jawnjs/src/lexer.rs engine/crates/jawnjs/src/parser.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawnjs/examples/runtime_probe.rs engine/crates/jawn-web-core/src/hardening.rs engine/crates/jawn-web-host/src/jawnjs_backend.rs engine/crates/jawn-web-host/src/jquery.rs engine/crates/jawn-web/tests/a4_house_smoke.rs engine/crates/jawn-web/tests/a4_host_boundary_audit.rs t/2163-jawnjs-house-js.t docs/engine-a-compatibility.md docs/compositor-backed-engine.md
 # covers:    A4 next five slices 10: jawnjs async/await runtime and syntax breadth,
 #            Symbol/WeakMap/WeakSet/BigInt, the house parse/run smoke harness,
 #            and the A4.5 host-boundary audit for the newer host surfaces.
@@ -12,6 +12,7 @@ use Test::More;
 use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
+my $host = "$root/engine/crates/jawn-web-host";
 my $js = "$root/engine/crates/jawnjs/src";
 my $web = "$root/engine/crates/jawn-web";
 my $ast = read_file("$js/ast.rs");

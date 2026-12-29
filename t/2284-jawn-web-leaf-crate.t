@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web-leaf/ engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/src/leaf_page_tests.rs engine/crates/jawn-web/Cargo.toml engine/Cargo.toml engine/Cargo.lock scripts/build_web.pl docs/compositor-backed-engine.md docs/engine-a-compatibility.md docs/AGENTS-web.md
+# tests-for: engine/crates/jawn-web-leaf/ engine/crates/jawn-web-host/src/lib.rs engine/crates/jawn-web-host/src/leaf_page_tests.rs engine/crates/jawn-web/Cargo.toml engine/Cargo.toml engine/Cargo.lock scripts/build_web.pl docs/compositor-backed-engine.md docs/engine-a-compatibility.md docs/AGENTS-web.md
 # covers:    the jawn-web leaf crate split: WebAudio, media, WebRTC, clipboard
 #            and IndexedDB move to engine/crates/jawn-web-leaf, re-exported at
 #            the jawn-web crate root, with the Page-wiring tests kept in
@@ -14,20 +14,21 @@ use Test::More;
 
 my $root = abs_path("$FindBin::Bin/..");
 
+my $host = "$root/engine/crates/jawn-web-host";
 my $workspace = read_file("$root/engine/Cargo.toml");
 my $web = read_file("$root/engine/crates/jawn-web/Cargo.toml");
-my $web_lib = read_file("$root/engine/crates/jawn-web/src/lib.rs");
+my $web_lib = join('', map { read_file("$root/engine/crates/jawn-web-host/src/$_") } qw(lib.rs page.rs exports.rs));
 my $leaf = read_file("$root/engine/crates/jawn-web-leaf/Cargo.toml");
 my $leaf_lib = read_file("$root/engine/crates/jawn-web-leaf/src/lib.rs");
-my $page_tests = read_file("$root/engine/crates/jawn-web/src/leaf_page_tests.rs");
+my $page_tests = read_file("$root/engine/crates/jawn-web-host/src/leaf_page_tests.rs");
 my $build_web = read_file("$root/scripts/build_web.pl");
 my $engine_doc = read_file("$root/docs/compositor-backed-engine.md");
 my $compat_doc = read_file("$root/docs/engine-a-compatibility.md");
 my $agents_web = read_file("$root/docs/AGENTS-web.md");
 
 like($workspace, qr/"crates\/jawn-web-leaf"/, 'the workspace lists jawn-web-leaf');
-like($web, qr/jawn-web-leaf\s*=\s*\{\s*path\s*=\s*"\.\.\/jawn-web-leaf"/,
-    'jawn-web depends on its leaf crate');
+like(read_file("$host/Cargo.toml"), qr/jawn-web-leaf\s*=\s*\{\s*path\s*=\s*"\.\.\/jawn-web-leaf"/,
+    'the host crate depends on its leaf crate');
 like($leaf, qr/^name\s*=\s*"jawn-web-leaf"/m, 'the leaf crate is named');
 like($leaf, qr/jawn-web-core\s*=\s*\{\s*path\s*=\s*"\.\.\/jawn-web-core"/,
     'the leaf crate depends on jawn-web-core');

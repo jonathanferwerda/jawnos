@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web-core/src/pins.rs engine/crates/jawn-web-shims/src/timers.rs engine/crates/jawn-web-dom/src/dom.rs engine/crates/jawn-web-dom/src/events.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web-text/src/html.rs engine/crates/jawn-web-net/src/policy.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web-core/src/lib.rs engine/crates/jawn-web/tests/a4_five_slices.rs engine/crates/jawnjs/src/runtime.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-host/src/scripts.rs engine/crates/jawn-web-core/src/pins.rs engine/crates/jawn-web-shims/src/timers.rs engine/crates/jawn-web-dom/src/dom.rs engine/crates/jawn-web-dom/src/events.rs engine/crates/jawn-web-host/src/dom_bindings.rs engine/crates/jawn-web-text/src/html.rs engine/crates/jawn-web-net/src/policy.rs engine/crates/jawn-web-host/src/lib.rs engine/crates/jawn-web-core/src/lib.rs engine/crates/jawn-web/tests/a4_five_slices.rs engine/crates/jawnjs/src/runtime.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A4 slices: script Subresource Integrity, the animation frame
 #            pacer, the engine-to-JS focus/keyboard event bridge, the DOM node
 #            cap under PagePolicy, and the jawnjs built-ins/house-shim run.
@@ -15,6 +15,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $host = "$root/engine/crates/jawn-web-host";
 my $domdir = "$root/engine/crates/jawn-web-dom";
 my $netdir = "$root/engine/crates/jawn-web-net";
 my $jtext = "$root/engine/crates/jawn-web-text";
@@ -24,7 +25,7 @@ my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 
 # Slice 1: A4.1 Subresource Integrity.
-my $scripts = read_file("$crate/src/scripts.rs");
+my $scripts = read_file("$host/src/scripts.rs");
 like($scripts, qr/pub integrity: Option<String>/, 'script specs carry the integrity attribute');
 like($scripts, qr/pub struct IntegrityMetadata\b/, 'integrity metadata is parsed');
 like($scripts, qr/pub fn verify_subresource_integrity\b/, 'fetched bytes are verified');
@@ -33,7 +34,7 @@ like($scripts, qr/verify_subresource_integrity\(integrity, &response\.body\)/,
 	'external scripts are checked before evaluation');
 like($scripts, qr/"integrity", message/, 'a mismatch is contained under the integrity phase');
 like(read_file("$core/src/pins.rs"), qr/pub fn decode_base64\b/, 'base64 decoding is shared');
-like(read_file("$crate/src/lib.rs"), qr/verify_subresource_integrity/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/verify_subresource_integrity/,
 	'the integrity API is re-exported');
 
 # Slice 2: A4.2 frame pacer.
@@ -45,8 +46,8 @@ like($timers, qr/if !state\.pacer\.is_due\(now\)/, 'frames wait for the interval
 like($timers, qr/state\.pacer\.present\(now\)/, 'a presented frame is recorded');
 like($timers, qr/let frame_due = if state\.rafs\.is_empty\(\)/,
 	'next_deadline includes the paced frame deadline');
-like(read_file("$crate/src/page_timers.rs"), qr/pub fn next_frame_ms\b/, 'Page exposes the next frame deadline');
-like(read_file("$crate/src/lib.rs"), qr/FramePacer/, 'the pacer is re-exported');
+like(read_file("$host/src/page_timers.rs"), qr/pub fn next_frame_ms\b/, 'Page exposes the next frame deadline');
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/FramePacer/, 'the pacer is re-exported');
 
 # Slice 3: A4.3 engine event bridge.
 my $dom = read_file("$domdir/src/dom.rs");
@@ -54,13 +55,13 @@ like($dom, qr/pub fn begin_event_trace\b/, 'the DOM records dispatched events');
 like($dom, qr/pub fn take_event_trace\b/, 'and returns them in dispatch order');
 like(read_file("$domdir/src/events.rs"), qr/if let Some\(trace\) = &mut self\.event_trace/,
 	'dispatch_event appends to the trace');
-my $bindings = read_file("$crate/src/dom_bindings.rs");
+my $bindings = read_file("$host/src/dom_bindings.rs");
 like($bindings, qr/pub fn forward_event_to_js\b/, 'events forward to the JS shim');
 like($bindings, qr/__jawn_dom_dispatch_js/, 'without re-dispatching to Rust listeners');
 like($bindings, qr/pub fn focus_node\b/, 'Page::focus_node bridges blur/focus events');
 like($bindings, qr/pub fn key_down_to_js\b/, 'Page::key_down_to_js bridges key/input events');
 like($bindings, qr/pub fn click_to_js\b/, 'Page::click_to_js bridges click events');
-like(read_file("$crate/src/lib.rs"), qr/forward_event_to_js/, 'the forwarder is re-exported');
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/forward_event_to_js/, 'the forwarder is re-exported');
 
 # Slice 4: A4.4 DOM node cap.
 my $html = read_file("$jtext/src/html.rs");
@@ -75,10 +76,10 @@ like(read_file("$netdir/src/policy.rs"), qr/pub max_dom_nodes: usize/,
 	'PagePolicy carries the DOM node cap');
 like(read_file("$netdir/src/policy.rs"), qr/max_dom_nodes: 20_000/,
 	'with a tighter untrusted cap');
-like(read_file("$crate/src/lib.rs"), qr/self\.dom\.set_max_nodes\(policy\.max_dom_nodes\)/,
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/self\.dom\.set_max_nodes\(policy\.max_dom_nodes\)/,
 	'apply_policy applies the cap');
 like($bindings, qr/dom\.try_create_element\(&tag\)/, 'host createElement respects the cap');
-like(read_file("$crate/src/lib.rs"), qr/parse_with_limit/, 'the limited parser is re-exported');
+like(join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs)), qr/parse_with_limit/, 'the limited parser is re-exported');
 
 # Slice 5: A4.6 jawnjs shim built-ins and the all-shim run.
 my $jawnjs = read_file("$root/engine/crates/jawnjs/src/runtime.rs");

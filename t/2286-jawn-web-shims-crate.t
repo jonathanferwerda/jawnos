@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web-shims/ engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/src/page_timers.rs engine/crates/jawn-web/Cargo.toml engine/Cargo.toml engine/Cargo.lock scripts/build_web.pl docs/compositor-backed-engine.md docs/engine-a-compatibility.md docs/AGENTS-web.md t/2286-jawn-web-shims-crate.t
+# tests-for: engine/crates/jawn-web-shims/ engine/crates/jawn-web-host/src/lib.rs engine/crates/jawn-web-host/src/page_timers.rs engine/crates/jawn-web/Cargo.toml engine/Cargo.toml engine/Cargo.lock scripts/build_web.pl docs/compositor-backed-engine.md docs/engine-a-compatibility.md docs/AGENTS-web.md t/2286-jawn-web-shims-crate.t
 # covers:    the jawn-web shims crate split: the timer/animation-frame queue
 #            with the house clock and the WebGL core shim move to
 #            engine/crates/jawn-web-shims, re-exported at the jawn-web crate
@@ -15,20 +15,21 @@ use Test::More;
 
 my $root = abs_path("$FindBin::Bin/..");
 
+my $host = "$root/engine/crates/jawn-web-host";
 my $workspace = read_file("$root/engine/Cargo.toml");
 my $web = read_file("$root/engine/crates/jawn-web/Cargo.toml");
-my $web_lib = read_file("$root/engine/crates/jawn-web/src/lib.rs");
+my $web_lib = join('', map { read_file("$root/engine/crates/jawn-web-host/src/$_") } qw(lib.rs page.rs exports.rs));
 my $shims = read_file("$root/engine/crates/jawn-web-shims/Cargo.toml");
 my $shims_lib = read_file("$root/engine/crates/jawn-web-shims/src/lib.rs");
-my $page_timers = read_file("$root/engine/crates/jawn-web/src/page_timers.rs");
+my $page_timers = read_file("$root/engine/crates/jawn-web-host/src/page_timers.rs");
 my $build_web = read_file("$root/scripts/build_web.pl");
 my $engine_doc = read_file("$root/docs/compositor-backed-engine.md");
 my $compat_doc = read_file("$root/docs/engine-a-compatibility.md");
 my $agents_web = read_file("$root/docs/AGENTS-web.md");
 
 like($workspace, qr/"crates\/jawn-web-shims"/, 'the workspace lists jawn-web-shims');
-like($web, qr/jawn-web-shims\s*=\s*\{\s*path\s*=\s*"\.\.\/jawn-web-shims"/,
-    'jawn-web depends on its shims crate');
+like(read_file("$host/Cargo.toml"), qr/jawn-web-shims\s*=\s*\{\s*path\s*=\s*"\.\.\/jawn-web-shims"/,
+    'the host crate depends on its shims crate');
 like($shims, qr/^name\s*=\s*"jawn-web-shims"/m, 'the shims crate is named');
 like($shims, qr/jawn-web-core\s*=\s*\{\s*path\s*=\s*"\.\.\/jawn-web-core"/,
     'the shims crate depends on jawn-web-core');

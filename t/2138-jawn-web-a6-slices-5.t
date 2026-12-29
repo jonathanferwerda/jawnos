@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/process.rs engine/crates/jawn-web/src/content_process.rs engine/crates/jawn-web/src/sandbox.rs engine/crates/jawn-web-net/src/update.rs engine/crates/jawn-web/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-host/src/process.rs engine/crates/jawn-web-host/src/content_process.rs engine/crates/jawn-web-host/src/sandbox.rs engine/crates/jawn-web-net/src/update.rs engine/crates/jawn-web-host/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A6 jawn-web slices: cross-site navigation process switch,
 #            content-process surface/input frame replies, child health polling
 #            and exit crashes, the sandbox audit host bridge and update
@@ -15,13 +15,14 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $host = "$root/engine/crates/jawn-web-host";
 my $netdir = "$root/engine/crates/jawn-web-net";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
-my $lib = read_file("$crate/src/lib.rs");
+my $lib = join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs));
 
 # Slice 1: cross-site navigation and process switch.
-my $process = read_file("$crate/src/process.rs");
+my $process = read_file("$host/src/process.rs");
 like($process, qr/pub fn navigate_view\b/, 'the process routes can navigate a view');
 like($process, qr/pub struct ViewNavigation\b/, 'reporting the navigation outcome');
 like($process, qr/released: Option<ProcessId>/, 'and the released orphan process');
@@ -30,7 +31,7 @@ like($design, qr/cross-site navigation and process switch landed 2026-12-24/, 't
 like($acceptance, qr/cross-site navigation and process switch landed 2026-12-24/, 'and the acceptance plan records it');
 
 # Slice 2: content-process surface and input frames.
-my $content = read_file("$crate/src/content_process.rs");
+my $content = read_file("$host/src/content_process.rs");
 like($content, qr/pub struct SurfaceInfo\b/, 'host surface configurations are recorded');
 like($content, qr/pub fn frame_sequence\b/, 'with per-window frame numbering');
 like($content, qr/Some\(self\.next_frame\(window_id\)\)/, 'and input/action replies emit frames');
@@ -47,7 +48,7 @@ like($design, qr/child health polling and exit crashes landed 2026-12-24/, 'the 
 like($acceptance, qr/child health polling and exit crashes landed 2026-12-24/, 'and the acceptance plan records it');
 
 # Slice 4: sandbox audit host bridge.
-my $sandbox = read_file("$crate/src/sandbox.rs");
+my $sandbox = read_file("$host/src/sandbox.rs");
 like($sandbox, qr/pub struct SandboxBridge\b/, 'the sandbox bridge is present');
 like($sandbox, qr/JAWNOS_SANDBOX_SHIM_JS/, 'with a page shim');
 like($sandbox, qr/__jawn_sandbox_read/, 'and host functions');

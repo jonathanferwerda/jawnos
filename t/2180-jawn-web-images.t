@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web-dom/src/image_decode.rs engine/crates/jawn-web-dom/src/layout.rs engine/crates/jawn-web-dom/src/style.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/src/dynamic_assets.rs engine/crates/jawn-web/tests/icon_images.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-dom/src/image_decode.rs engine/crates/jawn-web-dom/src/layout.rs engine/crates/jawn-web-dom/src/style.rs engine/crates/jawn-web-host/src/lib.rs engine/crates/jawn-web-host/src/dynamic_assets.rs engine/crates/jawn-web/tests/icon_images.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    jawn-web same-origin <img src> image loading (job 00000475):
 #            load_image_source advertises the lossless WebP sidecar for
 #            icon-set .svg URLs, ImageCache preloads the document's img src
@@ -17,11 +17,12 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $host = "$root/engine/crates/jawn-web-host";
 my $domdir = "$root/engine/crates/jawn-web-dom";
-my $lib = read_file("$crate/src/lib.rs");
+my $lib = join('', map { read_file("$host/src/$_") } qw(lib.rs page.rs exports.rs));
 my $image = read_file("$domdir/src/image_decode.rs");
 my $layout = read_file("$domdir/src/layout.rs");
-my $dynamic = read_file("$crate/src/dynamic_assets.rs");
+my $dynamic = read_file("$host/src/dynamic_assets.rs");
 my $test = read_file("$crate/tests/icon_images.rs");
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");

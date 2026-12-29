@@ -1389,17 +1389,9 @@ name = "jawn-web"
 version = "0.1.0"
 dependencies = [
  "jawn-ui",
- "jawn-web-a11y",
- "jawn-web-core",
- "jawn-web-dom",
  "jawn-web-host",
- "jawn-web-leaf",
- "jawn-web-net",
- "jawn-web-shims",
- "jawn-web-text",
  "jawnjs",
  "libc",
- "native-tls",
 ]
 
 [[package]]
@@ -1435,10 +1427,17 @@ dependencies = [
 name = "jawn-web-host"
 version = "0.1.0"
 dependencies = [
+ "jawn-ui",
+ "jawn-web-a11y",
  "jawn-web-core",
+ "jawn-web-dom",
+ "jawn-web-leaf",
  "jawn-web-net",
  "jawn-web-shims",
+ "jawn-web-text",
  "jawnjs",
+ "libc",
+ "native-tls",
 ]
 
 [[package]]

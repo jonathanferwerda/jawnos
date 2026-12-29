@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/bin/jawn_web.rs engine/crates/jawn-web-host/src/backend.rs engine/crates/jawn-web/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/bin/jawn_web.rs engine/crates/jawn-web-host/src/backend.rs engine/crates/jawn-web-host/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    the A4.7 host script pump: the jawn-web Wayland/PPM host bin runs
 #            page scripts through the selected JsRuntime under the house
 #            PagePolicy (untrusted default, explicit first-party opt-in),
@@ -17,10 +17,11 @@ use Test::More;
 use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
+my $host = "$root/engine/crates/jawn-web-host";
 my $manifest = "$root/engine/Cargo.toml";
 my $bin_rs = "$root/engine/crates/jawn-web/src/bin/jawn_web.rs";
 my $backend_rs = "$root/engine/crates/jawn-web-host/src/backend.rs";
-my $lib_rs = "$root/engine/crates/jawn-web/src/lib.rs";
+my $lib_rs = "$root/engine/crates/jawn-web-host/src/lib.rs";
 my $engine_doc = "$root/docs/compositor-backed-engine.md";
 my $compat_doc = "$root/docs/engine-a-compatibility.md";
 
@@ -55,7 +56,7 @@ like($backend, qr/PagePolicy::untrusted/, 'the default selects the untrusted hou
 like($backend, qr/host_policy_defaults_to_untrusted_and_opts_into_first_party/,
     'the trust mapping is unit tested');
 
-my $lib = read_file($lib_rs);
+my $lib = join('', map { read_file("$root/engine/crates/jawn-web-host/src/$_") } qw(lib.rs page.rs exports.rs));
 like($lib, qr/host_page_policy/, 'lib.rs re-exports host_page_policy');
 
 my $audio_at = index($bin, "jawn-web: audio output:");

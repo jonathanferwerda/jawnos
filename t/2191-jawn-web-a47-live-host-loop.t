@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web-net/src/xhr.rs engine/crates/jawn-web-net/src/websocket.rs engine/crates/jawn-web/tests/a47_real_page.rs desktop/jawnos_desktop/jawn_web_shell.py desktop/jawnos_desktop/content_views.py desktop/tests/test_jawn_web_shell.py desktop/tests/test_content_views.py scripts/jawn_web_harness.pl docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-host/src/lib.rs engine/crates/jawn-web-net/src/xhr.rs engine/crates/jawn-web-net/src/websocket.rs engine/crates/jawn-web/tests/a47_real_page.rs desktop/jawnos_desktop/jawn_web_shell.py desktop/jawnos_desktop/content_views.py desktop/tests/test_jawn_web_shell.py desktop/tests/test_content_views.py scripts/jawn_web_harness.pl docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    job 00000335 — the A4.7 real Manager page exit's live host loop:
 #            pending XHR/WebSocket wakeups in next_wakeup_ms, the typed route
 #            bridge on both desktop launch paths, the live-loop real-page
@@ -14,7 +14,8 @@ use Test::More;
 use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
-my $lib = read_file("$root/engine/crates/jawn-web/src/lib.rs");
+my $host = "$root/engine/crates/jawn-web-host";
+my $lib = join('', map { read_file("$root/engine/crates/jawn-web-host/src/$_") } qw(lib.rs page.rs exports.rs));
 my $xhr = read_file("$root/engine/crates/jawn-web-net/src/xhr.rs");
 my $ws = read_file("$root/engine/crates/jawn-web-net/src/websocket.rs");
 my $real_page = read_file("$root/engine/crates/jawn-web/tests/a47_real_page.rs");

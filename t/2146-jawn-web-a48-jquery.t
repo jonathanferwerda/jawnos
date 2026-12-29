@@ -1,4 +1,4 @@
-# tests-for: scripts/jquery_api_inventory.pl scripts/jawn_web_harness.pl engine/crates/jawn-web/src/jquery.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web-net/src/policy.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/src/dynamic_assets.rs engine/crates/jawn-web/tests/a48_native_jquery.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md t/2146-jawn-web-a48-jquery.t
+# tests-for: scripts/jquery_api_inventory.pl scripts/jawn_web_harness.pl engine/crates/jawn-web-host/src/jquery.rs engine/crates/jawn-web-host/src/dom_bindings.rs engine/crates/jawn-web-net/src/policy.rs engine/crates/jawn-web-host/src/lib.rs engine/crates/jawn-web-host/src/dynamic_assets.rs engine/crates/jawn-web/tests/a48_native_jquery.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md t/2146-jawn-web-a48-jquery.t
 # covers:    A4.8 native jQuery-compatible core: the measured API inventory,
 #            the first native host+shim surface, the harness row and the docs.
 
@@ -13,9 +13,10 @@ use Test::More;
 use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
+my $host = "$root/engine/crates/jawn-web-host";
 my $script = "$root/scripts/jquery_api_inventory.pl";
-my $jquery = "$root/engine/crates/jawn-web/src/jquery.rs";
-my $dom_bindings = "$root/engine/crates/jawn-web/src/dom_bindings.rs";
+my $jquery = "$root/engine/crates/jawn-web-host/src/jquery.rs";
+my $dom_bindings = "$root/engine/crates/jawn-web-host/src/dom_bindings.rs";
 my $rust_test = "$root/engine/crates/jawn-web/tests/a48_native_jquery.rs";
 my $harness = "$root/scripts/jawn_web_harness.pl";
 my $doc = "$root/docs/compositor-backed-engine.md";
@@ -145,7 +146,7 @@ my $roadmap = read_file($doc);
 like($roadmap, qr/A4\.8 — jQuery as a first-class/, 'the roadmap has the A4.8 section');
 like($roadmap, qr/Option B native core/, 'the roadmap records the native core decision');
 like($roadmap, qr/Landed 2026-12-24 — A4\.8\.1/, 'the roadmap records the landed matrix/slice');
-like($roadmap, qr/engine\/crates\/jawn-web\/src\/jquery\.rs/, 'the roadmap names the core module');
+like($roadmap, qr/engine\/crates\/jawn-web-host\/src\/jquery\.rs/, 'the roadmap names the core module');
 like($roadmap, qr/A4\.8\.4 origin policy and capability report landed/, 'the roadmap records the A4.8.4 slice');
 like($roadmap, qr/A4\.8\.5 next five slices landed/, 'the roadmap records the A4.8.5 five-slice landing');
 like($roadmap, qr/JQueryPolicy/, 'the roadmap records the jQuery policy type');
@@ -153,7 +154,7 @@ my $policy_src = read_file("$root/engine/crates/jawn-web-net/src/policy.rs");
 like($policy_src, qr/pub struct JQueryPolicy/, 'JQueryPolicy lives in policy.rs');
 like($policy_src, qr/pub fn allows_origin/, 'the policy checks allowed origins');
 like($policy_src, qr/pub jquery: JQueryPolicy/, 'PagePolicy carries the jQuery policy');
-my $lib_src = read_file("$root/engine/crates/jawn-web/src/lib.rs");
+my $lib_src = join('', map { read_file("$root/engine/crates/jawn-web-host/src/$_") } qw(lib.rs page.rs exports.rs));
 like($lib_src, qr/pub fn jquery_enabled/, 'Page exposes the jQuery policy decision');
 like($lib_src, qr/pub fn jquery_capability_report/, 'Page exposes the capability report');
 like($lib_src, qr/JQueryPolicy/, 'lib re-exports JQueryPolicy');
