@@ -1254,7 +1254,7 @@ fn yuv_to_b(y: i32, u: i32) -> u8 {
     yuv_clip8(mult_hi(y, 19077) + mult_hi(u, 33050) - 17685)
 }
 
-pub(crate) fn decode_vp8(data: &[u8]) -> Result<ImageData, String> {
+pub fn decode_vp8(data: &[u8]) -> Result<ImageData, String> {
     if data.len() < 10 { return Err("VP8 frame is truncated".to_string()); }
     let b0 = data[0];
     if b0 & 1 != 0 { return Err("VP8 non-keyframe is not supported".to_string()); }

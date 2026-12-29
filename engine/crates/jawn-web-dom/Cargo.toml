@@ -1,0 +1,17 @@
+[package]
+name = "jawn-web-dom"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "DOM, style, layout and paint layer of the jawn-web engine: live DOM and mutation records, CSS selectors and cascade, computed style, block/inline/flex/grid layout, CSS animations, forms, canvas 2D and image decoding."
+publish = false
+
+[lib]
+name = "jawn_web_dom"
+path = "src/lib.rs"
+
+[dependencies]
+jawn-ui = { path = "../jawn-ui" }
+jawn-web-core = { path = "../jawn-web-core" }
+jawn-web-text = { path = "../jawn-web-text" }
+jawn-web-net = { path = "../jawn-web-net" }

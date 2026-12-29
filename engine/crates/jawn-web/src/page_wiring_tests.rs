@@ -356,3 +356,18 @@ fn run_scripts_for_url_installs_the_service_worker_guard() {
         script.contains("navigator") && script.contains("serviceWorker")
     }));
 }
+
+#[test]
+fn page_canvas_wiring_exposes_the_hub() {
+    let page = Page::parse("<canvas id=\"c\"></canvas>");
+    let id = page.canvases.create(4, 4);
+    assert_eq!(page.canvases.context(id).unwrap().canvas().width(), 4);
+    let mut runtime = RecordingRuntime::new();
+    page.install_canvas_host_functions(&mut runtime).unwrap();
+    assert_eq!(
+        runtime
+            .call_global("__jawn_canvas_size", &[(id as f64).into()])
+            .unwrap(),
+        JsValue::String("[4,4]".into())
+    );
+}

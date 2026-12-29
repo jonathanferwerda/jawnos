@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/webgl.rs engine/crates/jawn-web/src/image_decode.rs engine/crates/jawn-web-leaf/src/audio.rs engine/crates/jawn-web-leaf/src/rtc.rs engine/crates/jawn-web-leaf/src/media.rs engine/crates/jawn-web/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/webgl.rs engine/crates/jawn-web-dom/src/image_decode.rs engine/crates/jawn-web-leaf/src/audio.rs engine/crates/jawn-web-leaf/src/rtc.rs engine/crates/jawn-web-leaf/src/media.rs engine/crates/jawn-web/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A7 jawn-web slices: WebGL textures and sampling, GIF
 #            first-frame decode, WebAudio AudioBufferSource, RTC ICE
 #            candidate pairing/stats, and the media decode probe/video frame
@@ -15,6 +15,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $domdir = "$root/engine/crates/jawn-web-dom";
 my $leaf = "$root/engine/crates/jawn-web-leaf";
 my $lib = read_file("$crate/src/lib.rs");
 my $design = read_file("$root/docs/compositor-backed-engine.md");
@@ -39,7 +40,7 @@ like($acceptance, qr/A7 WebGL textures landed 2026-12-24/,
 	'and the acceptance plan records it');
 
 # Slice 2: A7 GIF first-frame decode.
-my $image = read_file("$crate/src/image_decode.rs");
+my $image = read_file("$domdir/src/image_decode.rs");
 like($image, qr/ImageFormat::Gif/, 'GIF is an image format');
 like($image, qr/fn decode_gif\b/, 'GIF frames decode');
 like($image, qr/fn gif_lzw_decode\b/, 'with an LZW decoder');

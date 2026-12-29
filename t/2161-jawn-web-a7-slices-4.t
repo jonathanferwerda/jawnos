@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/canvas.rs engine/crates/jawn-web-leaf/src/audio.rs engine/crates/jawn-web-leaf/src/media.rs engine/crates/jawn-web-leaf/src/rtc.rs engine/crates/jawn-web/src/webgl.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-dom/src/canvas.rs engine/crates/jawn-web-leaf/src/audio.rs engine/crates/jawn-web-leaf/src/media.rs engine/crates/jawn-web-leaf/src/rtc.rs engine/crates/jawn-web/src/webgl.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A7 jawn-web slices (fourth dedicated batch): Canvas2D line
 #            dash/offset state, WebAudio StereoPannerNode, media loop + default
 #            playback rate, RTCDataChannel reliability configuration, and
@@ -16,12 +16,13 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $domdir = "$root/engine/crates/jawn-web-dom";
 my $leaf = "$root/engine/crates/jawn-web-leaf";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 
 # Slice 1: A7 Canvas2D line dash pattern and offset.
-my $canvas = read_file("$crate/src/canvas.rs");
+my $canvas = read_file("$domdir/src/canvas.rs");
 like($canvas, qr/pub fn set_line_dash/, 'line dash segments are settable');
 like($canvas, qr/pub fn line_dash_offset/, 'line dash offset is settable/readable');
 like($canvas, qr/__jawn_canvas_set_line_dash/, 'the setLineDash host call is present');

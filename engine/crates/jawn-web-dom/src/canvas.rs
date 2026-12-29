@@ -21,10 +21,10 @@ use jawn_ui::{
     TextAlign, TextStyle, GLYPH_HEIGHT,
 };
 
-use crate::font::FontStack;
-use crate::runtime::{JsError, JsRuntime, JsValue};
+use jawn_web_text::font::FontStack;
+use jawn_web_core::runtime::{JsError, JsRuntime, JsValue};
 use crate::style::parse_color;
-use crate::text::{raster_text_image, stack_for_family, stack_text_width};
+use jawn_web_text::text::{raster_text_image, stack_for_family, stack_text_width};
 
 /// Canvas 2D `globalCompositeOperation` modes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2977,7 +2977,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_create",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let width = u32_arg(args.first(), "canvas width")?;
                 let height = u32_arg(args.get(1), "canvas height")?;
                 Ok(JsValue::Number(hub.create(width, height) as f64))
@@ -2986,7 +2986,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_fill_style",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let css = string_arg(args.get(1), "canvas fillStyle")?;
                 Ok(JsValue::Bool(hub.with_context(id, |ctx| ctx.set_fill_style(&css))?))
@@ -2995,7 +2995,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_stroke_style",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let css = string_arg(args.get(1), "canvas strokeStyle")?;
                 Ok(JsValue::Bool(
@@ -3006,7 +3006,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_line_width",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let width = number_arg(args.get(1), "canvas lineWidth")?;
                 hub.with_context(id, |ctx| {
@@ -3020,7 +3020,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_global_alpha",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let alpha = i32_arg(args.get(1), "canvas globalAlpha")?.clamp(0, 255) as u8;
                 hub.with_context(id, |ctx| ctx.set_global_alpha(alpha))?;
@@ -3030,7 +3030,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_line_cap",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let value = string_arg(args.get(1), "canvas lineCap")?;
                 Ok(JsValue::Bool(hub.with_context(id, |ctx| ctx.set_line_cap(&value))?))
@@ -3039,7 +3039,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_line_join",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let value = string_arg(args.get(1), "canvas lineJoin")?;
                 Ok(JsValue::Bool(hub.with_context(id, |ctx| ctx.set_line_join(&value))?))
@@ -3048,7 +3048,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_miter_limit",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let value = number_arg(args.get(1), "canvas miterLimit")?;
                 Ok(JsValue::Bool(hub.with_context(id, |ctx| ctx.set_miter_limit(value))?))
@@ -3057,7 +3057,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_composite",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let value = string_arg(args.get(1), "canvas globalCompositeOperation")?;
                 Ok(JsValue::Bool(hub.with_context(id, |ctx| ctx.set_composite_op(&value))?))
@@ -3066,7 +3066,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_shadow_blur",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let value = number_arg(args.get(1), "canvas shadowBlur")?;
                 Ok(JsValue::Bool(hub.with_context(id, |ctx| ctx.set_shadow_blur(value))?))
@@ -3075,7 +3075,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_shadow_color",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let value = string_arg(args.get(1), "canvas shadowColor")?;
                 Ok(JsValue::Bool(hub.with_context(id, |ctx| ctx.set_shadow_color(&value))?))
@@ -3084,7 +3084,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_shadow_offset_x",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let value = number_arg(args.get(1), "canvas shadowOffsetX")?;
                 Ok(JsValue::Bool(hub.with_context(id, |ctx| ctx.set_shadow_offset_x(value))?))
@@ -3093,7 +3093,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_shadow_offset_y",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let value = number_arg(args.get(1), "canvas shadowOffsetY")?;
                 Ok(JsValue::Bool(hub.with_context(id, |ctx| ctx.set_shadow_offset_y(value))?))
@@ -3102,7 +3102,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_create_pattern",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let source = id_arg(args.first())?;
                 let repetition = args
                     .get(1)
@@ -3117,7 +3117,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_fill_pattern",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let pattern = id_arg(args.get(1))?;
                 Ok(JsValue::Bool(hub.set_fill_pattern(id, pattern)?))
@@ -3126,7 +3126,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_round_rect",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let x = i32_arg(args.get(1), "canvas roundRect x")?;
                 let y = i32_arg(args.get(2), "canvas roundRect y")?;
@@ -3148,7 +3148,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_set_line_dash",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let segments = string_arg(args.get(1), "canvas lineDash")?;
                 let values: Vec<f64> = segments
@@ -3170,7 +3170,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_set_line_dash_offset",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let offset = match args.get(1) {
                     Some(JsValue::Number(value)) => *value,
@@ -3183,7 +3183,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_font",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let font = string_arg(args.get(1), "canvas font")?;
                 Ok(JsValue::Bool(hub.with_context(id, |ctx| ctx.set_font(&font))?))
@@ -3192,7 +3192,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_text_align",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let align = string_arg(args.get(1), "canvas textAlign")?;
                 Ok(JsValue::Bool(
@@ -3203,7 +3203,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_text_baseline",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let baseline = string_arg(args.get(1), "canvas textBaseline")?;
                 Ok(JsValue::Bool(
@@ -3214,7 +3214,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_fill_text",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let text = string_arg(args.get(1), "canvas fillText text")?;
                 let x = i32_arg(args.get(2), "canvas fillText x")?;
@@ -3226,7 +3226,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_stroke_text",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let text = string_arg(args.get(1), "canvas strokeText text")?;
                 let x = i32_arg(args.get(2), "canvas strokeText x")?;
@@ -3238,7 +3238,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_measure_text",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let text = string_arg(args.get(1), "canvas measureText text")?;
                 let width = hub.with_context(id, |ctx| ctx.measure_text(&text))?;
@@ -3248,7 +3248,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_get_image_data",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let x = i32_arg(args.get(1), "canvas getImageData x")?;
                 let y = i32_arg(args.get(2), "canvas getImageData y")?;
@@ -3265,7 +3265,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_put_image_data",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let x = i32_arg(args.get(1), "canvas putImageData x")?;
                 let y = i32_arg(args.get(2), "canvas putImageData y")?;
@@ -3305,7 +3305,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_draw_canvas",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let dest = id_arg(args.first())?;
                 let source = id_arg(args.get(1))?;
                 let sx = i32_arg(args.get(2), "canvas drawImage sx")?;
@@ -3323,7 +3323,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_translate",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let tx = number_arg(args.get(1), "canvas translate x")?;
                 let ty = number_arg(args.get(2), "canvas translate y")?;
@@ -3334,7 +3334,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_scale",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let sx = number_arg(args.get(1), "canvas scale x")?;
                 let sy = number_arg(args.get(2), "canvas scale y")?;
@@ -3345,7 +3345,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_rotate",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let radians = number_arg(args.get(1), "canvas rotate angle")?;
                 hub.with_context(id, |ctx| ctx.rotate(radians))?;
@@ -3355,7 +3355,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_transform",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let a = number_arg(args.get(1), "canvas transform a")?;
                 let b = number_arg(args.get(2), "canvas transform b")?;
@@ -3370,7 +3370,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_set_transform",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let a = number_arg(args.get(1), "canvas setTransform a")?;
                 let b = number_arg(args.get(2), "canvas setTransform b")?;
@@ -3385,7 +3385,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_reset_transform",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 hub.with_context(id, |ctx| ctx.reset_transform())?;
                 Ok(JsValue::Undefined)
@@ -3394,7 +3394,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_current_transform",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let matrix = hub.with_context(id, |ctx| ctx.current_transform())?;
                 Ok(JsValue::String(format!(
@@ -3406,7 +3406,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_fill_rect",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let (x, y, w, h) = rect_args(args)?;
                 hub.with_context(id, |ctx| ctx.fill_rect(x, y, w, h))?;
@@ -3416,7 +3416,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_clear_rect",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let (x, y, w, h) = rect_args(args)?;
                 hub.with_context(id, |ctx| ctx.clear_rect(x, y, w, h))?;
@@ -3426,7 +3426,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_stroke_rect",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let (x, y, w, h) = rect_args(args)?;
                 hub.with_context(id, |ctx| ctx.stroke_rect(x, y, w, h))?;
@@ -3436,7 +3436,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_begin_path",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 hub.with_context(id, |ctx| ctx.begin_path())?;
                 Ok(JsValue::Undefined)
@@ -3445,7 +3445,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_move_to",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let x = i32_arg(args.get(1), "canvas moveTo x")?;
                 let y = i32_arg(args.get(2), "canvas moveTo y")?;
@@ -3456,7 +3456,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_line_to",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let x = i32_arg(args.get(1), "canvas lineTo x")?;
                 let y = i32_arg(args.get(2), "canvas lineTo y")?;
@@ -3467,7 +3467,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_close_path",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 hub.with_context(id, |ctx| ctx.close_path())?;
                 Ok(JsValue::Undefined)
@@ -3476,7 +3476,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_fill",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let rule = args
                     .get(1)
@@ -3490,7 +3490,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_stroke",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 hub.with_context(id, |ctx| ctx.stroke())?;
                 Ok(JsValue::Undefined)
@@ -3499,7 +3499,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_rect",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let (x, y, w, h) = rect_args(args)?;
                 hub.with_context(id, |ctx| ctx.rect(x, y, w, h))?;
@@ -3509,7 +3509,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_quadratic_curve",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let cx = i32_arg(args.get(1), "canvas control x")?;
                 let cy = i32_arg(args.get(2), "canvas control y")?;
@@ -3522,7 +3522,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_bezier_curve",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let cx1 = i32_arg(args.get(1), "canvas control x1")?;
                 let cy1 = i32_arg(args.get(2), "canvas control y1")?;
@@ -3537,7 +3537,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_arc",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let cx = number_arg(args.get(1), "canvas arc cx")?;
                 let cy = number_arg(args.get(2), "canvas arc cy")?;
@@ -3552,7 +3552,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_ellipse",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let cx = number_arg(args.get(1), "canvas ellipse cx")?;
                 let cy = number_arg(args.get(2), "canvas ellipse cy")?;
@@ -3571,7 +3571,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_fill_linear_gradient",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let x0 = number_arg(args.get(1), "canvas gradient x0")?;
                 let y0 = number_arg(args.get(2), "canvas gradient y0")?;
@@ -3592,7 +3592,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_fill_radial_gradient",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let x0 = number_arg(args.get(1), "canvas gradient x0")?;
                 let y0 = number_arg(args.get(2), "canvas gradient y0")?;
@@ -3615,7 +3615,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_clip",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let rule = args
                     .get(1)
@@ -3629,7 +3629,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_clip_bounds",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let bounds = hub.with_context(id, |ctx| ctx.clip_bounds())?;
                 Ok(match bounds {
@@ -3643,7 +3643,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_save",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 hub.with_context(id, |ctx| ctx.save())?;
                 Ok(JsValue::Undefined)
@@ -3652,7 +3652,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_restore",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 Ok(JsValue::Bool(hub.with_context(id, |ctx| ctx.restore())?))
             })),
@@ -3660,7 +3660,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_pixel",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let x = i32_arg(args.get(1), "canvas pixel x")?;
                 let y = i32_arg(args.get(2), "canvas pixel y")?;
@@ -3682,7 +3682,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_size",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let size = hub.with_context(id, |ctx| {
                     (ctx.canvas().width(), ctx.canvas().height())
@@ -3693,7 +3693,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_resize",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let width = u32_arg(args.get(1), "canvas width")?;
                 let height = u32_arg(args.get(2), "canvas height")?;
@@ -3703,7 +3703,7 @@ impl CanvasHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_canvas_remove",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 Ok(JsValue::Bool(hub.remove(id)))
             })),
@@ -4572,7 +4572,7 @@ mod tests {
 
     #[test]
     fn canvas_transform_host_functions_cross_the_seam() {
-        use crate::runtime::test_support::RecordingRuntime;
+        use jawn_web_core::runtime::test_support::RecordingRuntime;
         let hub = CanvasHub::new();
         let mut runtime = RecordingRuntime::new();
         hub.install_host_functions(&mut runtime).unwrap();
@@ -4639,7 +4639,7 @@ mod tests {
 
     #[test]
     fn canvas_curves_arc_and_state_host_functions_cross_the_seam() {
-        use crate::runtime::test_support::RecordingRuntime;
+        use jawn_web_core::runtime::test_support::RecordingRuntime;
         let hub = CanvasHub::new();
         let mut runtime = RecordingRuntime::new();
         hub.install_host_functions(&mut runtime).unwrap();
@@ -4925,7 +4925,7 @@ mod tests {
 
     #[test]
     fn canvas_hub_host_functions_cross_the_runtime_seam() {
-        use crate::runtime::test_support::RecordingRuntime;
+        use jawn_web_core::runtime::test_support::RecordingRuntime;
         let hub = CanvasHub::new();
         let mut runtime = RecordingRuntime::new();
         hub.install_host_functions(&mut runtime).unwrap();
@@ -5037,22 +5037,6 @@ mod tests {
     }
 
     #[test]
-    fn page_canvas_wiring_exposes_the_hub() {
-        use crate::runtime::test_support::RecordingRuntime;
-        let page = crate::Page::parse("<canvas id=\"c\"></canvas>");
-        let id = page.canvases.create(4, 4);
-        assert_eq!(page.canvases.context(id).unwrap().canvas().width(), 4);
-        let mut runtime = RecordingRuntime::new();
-        page.install_canvas_host_functions(&mut runtime).unwrap();
-        assert_eq!(
-            runtime
-                .call_global("__jawn_canvas_size", &[(id as f64).into()])
-                .unwrap(),
-            JsValue::String("[4,4]".into())
-        );
-    }
-
-    #[test]
     fn canvas_gradients_paint_stops_and_radial_rings() {
         let mut linear = Canvas2D::new(16, 16);
         let mut gradient = Gradient::linear(0.0, 0.0, 16.0, 0.0);
@@ -5111,7 +5095,7 @@ mod tests {
 
     #[test]
     fn canvas_gradient_and_clip_host_functions_cross_the_seam() {
-        use crate::runtime::test_support::RecordingRuntime;
+        use jawn_web_core::runtime::test_support::RecordingRuntime;
         let hub = CanvasHub::new();
         let mut runtime = RecordingRuntime::new();
         hub.install_host_functions(&mut runtime).unwrap();
@@ -5265,7 +5249,7 @@ mod tests {
         // Job 00000605: ctx.font families resolve through the same catalog
         // DOM text uses; measuring and painting follow the real face when
         // one loads, and the bitmap font otherwise.
-        let Some(stack) = crate::text::stack_for_family("monospace") else {
+        let Some(stack) = jawn_web_text::text::stack_for_family("monospace") else {
             return;
         };
         let mut context = Canvas2D::new(40, 20);
@@ -5273,7 +5257,7 @@ mod tests {
         assert!(context.set_font("7px monospace"));
         assert_eq!(
             context.measure_text("A"),
-            crate::text::stack_text_width(&stack, "A", 1)
+            jawn_web_text::text::stack_text_width(&stack, "A", 1)
         );
         assert!(context.set_text_baseline("top"));
         context.fill_text("A", 0, 0);
@@ -5295,13 +5279,13 @@ mod tests {
         assert!(context.restore());
         assert_eq!(
             context.measure_text("A"),
-            crate::text::stack_text_width(&stack, "A", 1)
+            jawn_web_text::text::stack_text_width(&stack, "A", 1)
         );
     }
 
     #[test]
     fn canvas_text_host_functions_cross_the_seam() {
-        use crate::runtime::test_support::RecordingRuntime;
+        use jawn_web_core::runtime::test_support::RecordingRuntime;
         let hub = CanvasHub::new();
         let mut runtime = RecordingRuntime::new();
         hub.install_host_functions(&mut runtime).unwrap();
@@ -5387,7 +5371,7 @@ mod tests {
 
     #[test]
     fn canvas_image_data_host_functions_cross_the_seam() {
-        use crate::runtime::test_support::RecordingRuntime;
+        use jawn_web_core::runtime::test_support::RecordingRuntime;
         let hub = CanvasHub::new();
         let mut runtime = RecordingRuntime::new();
         hub.install_host_functions(&mut runtime).unwrap();
@@ -5504,7 +5488,7 @@ mod tests {
 
     #[test]
     fn canvas_stroke_text_and_ellipse_host_functions_cross_the_seam() {
-        use crate::runtime::test_support::RecordingRuntime;
+        use jawn_web_core::runtime::test_support::RecordingRuntime;
         let hub = CanvasHub::new();
         let mut runtime = RecordingRuntime::new();
         hub.install_host_functions(&mut runtime).unwrap();
@@ -5617,7 +5601,7 @@ mod tests {
 
     #[test]
     fn canvas_draw_image_and_create_image_data_cross_the_seam() {
-        use crate::runtime::test_support::RecordingRuntime;
+        use jawn_web_core::runtime::test_support::RecordingRuntime;
         let hub = CanvasHub::new();
         let mut runtime = RecordingRuntime::new();
         hub.install_host_functions(&mut runtime).unwrap();
@@ -5852,7 +5836,7 @@ mod tests {
 
     #[test]
     fn canvas_breadth_host_functions_cross_the_runtime_seam() {
-        use crate::runtime::test_support::RecordingRuntime;
+        use jawn_web_core::runtime::test_support::RecordingRuntime;
         let hub = CanvasHub::new();
         let mut runtime = RecordingRuntime::new();
         hub.install_host_functions(&mut runtime).unwrap();

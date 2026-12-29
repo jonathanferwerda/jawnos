@@ -87,7 +87,8 @@ for my $surface (@audited) {
     my $dir = -f "$web/src/$surface.rs" ? "$web/src"
         : -f "$root/engine/crates/jawn-web-text/src/$surface.rs" ? "$root/engine/crates/jawn-web-text/src"
         : -f "$root/engine/crates/jawn-web-net/src/$surface.rs" ? "$root/engine/crates/jawn-web-net/src"
-        : "$root/engine/crates/jawn-web-leaf/src";
+        : -f "$root/engine/crates/jawn-web-leaf/src/$surface.rs" ? "$root/engine/crates/jawn-web-leaf/src"
+        : "$root/engine/crates/jawn-web-dom/src";
     my $path = "$dir/$surface.rs";
     my $src = read_file($path);
     my $registrations = () = $src =~ /define_host_function\(/g;

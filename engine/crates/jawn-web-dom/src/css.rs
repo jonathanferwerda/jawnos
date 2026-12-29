@@ -17,7 +17,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::html::{Element, Node as HtmlNode};
+use jawn_web_text::html::{Element, Node as HtmlNode};
 
 /// One `property: value` declaration.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2267,7 +2267,7 @@ fn parse_attribute_selector(inner: &str) -> Option<AttributeSelector> {
     Some(AttributeSelector {
         name,
         operator,
-        value: Some(crate::html::decode_entities(value)),
+        value: Some(jawn_web_text::html::decode_entities(value)),
         case_insensitive,
     })
 }
@@ -2373,7 +2373,7 @@ mod tests {
         let empty = Selector::parse("div:empty").unwrap();
         assert!(empty.matches(&el("div", &[]), &[]));
         let mut filled = el("div", &[]);
-        filled.children.push(crate::html::Node::Text("x".into()));
+        filled.children.push(jawn_web_text::html::Node::Text("x".into()));
         assert!(!empty.matches(&filled, &[]));
 
         let not_hidden = Selector::parse("div:not(.hidden)").unwrap();

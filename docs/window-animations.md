@@ -7,11 +7,11 @@ Chromium.
 
 ## CSS animations
 
-- `engine/crates/jawn-web/src/css.rs` parses `@keyframes` (and
+- `engine/crates/jawn-web-dom/src/css.rs` parses `@keyframes` (and
   `@-webkit-keyframes`) into `StyleSheet.keyframes` (`Keyframe` offsets in
   basis points, `from`/`to`/percentage stops, comma lists), kept through
   `for_viewport`.
-- `engine/crates/jawn-web/src/style.rs` parses the `animation` shorthand
+- `engine/crates/jawn-web-dom/src/style.rs` parses the `animation` shorthand
   (`name duration timing-function delay iteration-count direction fill-mode
   play-state`) and its longhands into `ComputedStyle.animations` /
   `animation_count` (two slots, fixed point so `ComputedStyle` stays `Copy + Eq`).
@@ -26,7 +26,7 @@ Chromium.
 
 ## Animation timeline and painting
 
-- `engine/crates/jawn-web/src/anim.rs` owns `CssAnimations`: it discovers the
+- `engine/crates/jawn-web-dom/src/anim.rs` owns `CssAnimations`: it discovers the
   animations from the DOM snapshot + stylesheet (resolving stops against each
   element's custom properties), starts/restarts them when a class changes,
   tracks delay/iterations/direction/fill/play-state, samples keyframe intervals
@@ -84,7 +84,7 @@ values to the element's inline style on `requestAnimationFrame`.
 
 ## CSS transitions and the Manager dock
 
-- `engine/crates/jawn-web/src/style.rs` parses the `transition` shorthand
+- `engine/crates/jawn-web-dom/src/style.rs` parses the `transition` shorthand
   (`property duration timing-function delay`, comma lists, `cubic-bezier()`,
   `calc()` over custom properties, `none`) and the four longhands into
   `ComputedStyle.transitions` / `transition_count` (eight slots, `Copy + Eq`,
@@ -97,7 +97,7 @@ values to the element's inline style on `requestAnimationFrame`.
   `collect_animations` style walk and only advances running
   animations/transitions. The layout style cache (`layout::StyleCache`) reuses
   resolved styles for the same key.
-- `engine/crates/jawn-web/src/anim.rs` `CssAnimations::sync` compares each
+- `engine/crates/jawn-web-dom/src/anim.rs` `CssAnimations::sync` compares each
   transition-carrying element's base style with the previous sync and starts,
   retargets or drops a transition for a changed supported property. Overrides
   paint `bottom`/`top`/`left`/`right`, `transform` and `opacity` through

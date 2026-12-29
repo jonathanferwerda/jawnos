@@ -21,10 +21,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::canvas::CanvasHub;
-use crate::html::{Document, Node as HtmlNode};
-use crate::net::{Credentials, Network, RequestInit, RequestMode};
-use crate::runtime::{JsError, JsRuntime, JsValue};
-use crate::storage::CookieJar;
+use jawn_web_text::html::{Document, Node as HtmlNode};
+use jawn_web_net::net::{Credentials, Network, RequestInit, RequestMode};
+use jawn_web_core::runtime::{JsError, JsRuntime, JsValue};
+use jawn_web_net::storage::CookieJar;
 
 mod vp8;
 mod vp8_tables;
@@ -119,10 +119,10 @@ pub fn decode_data_url(input: &str) -> Result<ImageData, String> {
     let mime = parts.next().unwrap_or("").trim();
     let base64 = parts.any(|part| part.trim().eq_ignore_ascii_case("base64"));
     let bytes = if base64 {
-        crate::pins::decode_base64(payload)
+        jawn_web_core::pins::decode_base64(payload)
             .ok_or_else(|| "data URL has invalid base64".to_string())?
     } else {
-        crate::url_api::percent_decode_component(payload).into_bytes()
+        jawn_web_net::url_api::percent_decode_component(payload).into_bytes()
     };
     let mime = if mime.is_empty() { None } else { Some(mime) };
     decode_image(&bytes, mime)
@@ -256,7 +256,7 @@ impl ImageHub {
         let jar = cookies.clone();
         runtime.define_host_function(
             "__jawn_image_load",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let target = args
                     .first()
                     .and_then(JsValue::as_str)
@@ -277,7 +277,7 @@ impl ImageHub {
             let canvases = canvases.clone();
             runtime.define_host_function(
                 "__jawn_canvas_draw_image",
-                crate::hardening::guard_host(Box::new(move |args| {
+                jawn_web_core::hardening::guard_host(Box::new(move |args| {
                     let dest = u32_arg(args.first(), "canvas drawImage destination")?;
                     let image_id = u32_arg(args.get(1), "canvas drawImage image")?;
                     let sx = i32_arg(args.get(2), "canvas drawImage sx")?;
@@ -3295,7 +3295,7 @@ mod tests {
         assert_eq!(image.pixels[2], Color::rgba(0, 255, 0, 255));
         assert_eq!(image.pixels[3], Color::rgba(255, 255, 255, 255));
 
-        let url = format!("data:image/gif;base64,{}", crate::pins::base64_encode(&gif));
+        let url = format!("data:image/gif;base64,{}", jawn_web_core::pins::base64_encode(&gif));
         assert_eq!(decode_data_url(&url).unwrap(), decode_image(&gif, None).unwrap());
     }
 
@@ -3357,7 +3357,7 @@ mod tests {
         }
         let url = format!(
             "data:image/jpeg;base64,{}",
-            crate::pins::base64_encode(&jpeg)
+            jawn_web_core::pins::base64_encode(&jpeg)
         );
         assert_eq!(decode_data_url(&url).unwrap(), image);
         let big = build_minimal_jpeg(16, 16);
@@ -3396,7 +3396,7 @@ mod tests {
         assert_eq!(image.pixels[1], Color::rgba(255, 128, 0, 255));
         assert_eq!(image.pixels[4], Color::rgba(255, 128, 0, 255));
         assert_eq!(image.pixels[5], Color::rgba(255, 0, 0, 255));
-        let url = format!("data:image/webp;base64,{}", crate::pins::base64_encode(&webp));
+        let url = format!("data:image/webp;base64,{}", jawn_web_core::pins::base64_encode(&webp));
         assert_eq!(decode_data_url(&url).unwrap(), image);
         assert!(decode_image(&webp[..webp.len() - 3], None).is_err());
         let mut bad = Vec::from(&b"RIFF"[..]);
@@ -3412,7 +3412,7 @@ mod tests {
     fn data_url_decodes_png_and_rejects_bad_input() {
         let raw = vec![0, 9, 8, 7];
         let png = build_png(3, 1, 0, &raw, &[]);
-        let url = format!("data:image/png;base64,{}", crate::pins::base64_encode(&png));
+        let url = format!("data:image/png;base64,{}", jawn_web_core::pins::base64_encode(&png));
         let image = decode_data_url(&url).unwrap();
         assert_eq!(image.pixels[0], Color::rgba(9, 9, 9, 255));
         assert_eq!(image.pixels[2], Color::rgba(7, 7, 7, 255));
@@ -3478,7 +3478,7 @@ mod tests {
             stream.write_all(&body).unwrap();
             stream.flush().unwrap();
         });
-        let network = Network::with_transport(crate::net::TcpTransport::default());
+        let network = Network::with_transport(jawn_web_net::net::TcpTransport::default());
         let cookies = CookieJar::new();
         let page = format!("http://{addr}/manager");
         let image = load_image_source(&page, "/icons/sets/outline/trash.svg", &network, &cookies)
@@ -3577,10 +3577,10 @@ mod tests {
             }
         });
         let cache = ImageCache::new();
-        let network = Network::with_transport(crate::net::TcpTransport::default());
+        let network = Network::with_transport(jawn_web_net::net::TcpTransport::default());
         let cookies = CookieJar::new();
         let page = format!("http://{addr}/manager");
-        let document = crate::html::parse(
+        let document = jawn_web_text::html::parse(
             "<body><img src=\"/icons/sets/outline/trash.svg\"><img src=\"/icons/sets/outline/trash.svg\"><img src=\"/icons/sets/outline/missing.svg\"></body>",
         );
         assert_eq!(

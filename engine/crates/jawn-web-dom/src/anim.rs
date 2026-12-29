@@ -10,7 +10,7 @@
 
 use crate::css::{Keyframe, StyleSheet};
 use crate::dom::NodeId;
-use crate::html::{Document, Element, Node as HtmlNode};
+use jawn_web_text::html::{Document, Element, Node as HtmlNode};
 use crate::style::{
     compute_style, parse_transform_list, resolve_custom_properties, AnimationDirection,
     AnimationFill, AnimationPlayState, AnimationSpec, ComputedStyle, Length, TimingFunction,
@@ -916,7 +916,7 @@ fn collect_animations<'a>(
 mod tests {
     use super::*;
     use crate::css::StyleSheet;
-    use crate::html::{Element, Node as HtmlNode};
+    use jawn_web_text::html::{Element, Node as HtmlNode};
 
     fn document_with_style(css: &str, element: Element) -> (Document, StyleSheet) {
         let sheet = StyleSheet::parse(css);

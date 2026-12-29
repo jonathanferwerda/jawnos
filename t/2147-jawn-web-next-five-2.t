@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/css.rs engine/crates/jawn-web/src/dom.rs engine/crates/jawn-web/src/accessibility.rs engine/crates/jawn-web-leaf/src/indexeddb.rs engine/crates/jawn-web/src/style.rs engine/crates/jawn-web/src/layout.rs engine/crates/jawn-web/src/layout_api.rs engine/crates/jawn-web/src/events.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-dom/src/css.rs engine/crates/jawn-web-dom/src/dom.rs engine/crates/jawn-web/src/accessibility.rs engine/crates/jawn-web-leaf/src/indexeddb.rs engine/crates/jawn-web-dom/src/style.rs engine/crates/jawn-web-dom/src/layout.rs engine/crates/jawn-web-dom/src/layout_api.rs engine/crates/jawn-web-dom/src/events.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five jawn-web slices: CSS :has(+ …)/:has(~ …) sibling relative
 #            selectors, the AT-SPI host walker over accessibility handles,
 #            IndexedDB store key ranges and cursors, CSS calc() lengths, and
@@ -16,22 +16,23 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $domdir = "$root/engine/crates/jawn-web-dom";
 my $leaf = "$root/engine/crates/jawn-web-leaf";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 
 # Slice 1: CSS :has(+ x) / :has(~ x) sibling relative selectors.
-like(read_file("$crate/src/css.rs"), qr/pub enum HasCombinator\b/,
+like(read_file("$domdir/src/css.rs"), qr/pub enum HasCombinator\b/,
 	'the :has() combinator is modelled');
-like(read_file("$crate/src/css.rs"), qr/NextSibling/,
+like(read_file("$domdir/src/css.rs"), qr/NextSibling/,
 	'with next-sibling support');
-like(read_file("$crate/src/css.rs"), qr/SubsequentSibling/,
+like(read_file("$domdir/src/css.rs"), qr/SubsequentSibling/,
 	'and subsequent-sibling support');
-like(read_file("$crate/src/css.rs"), qr/fn has_sibling_matching\b/,
+like(read_file("$domdir/src/css.rs"), qr/fn has_sibling_matching\b/,
 	'against the parsed tree');
-like(read_file("$crate/src/dom.rs"), qr/fn has_sibling_matching\b/,
+like(read_file("$domdir/src/dom.rs"), qr/fn has_sibling_matching\b/,
 	'and the live DOM');
-like(read_file("$crate/src/css.rs"),
+like(read_file("$domdir/src/css.rs"),
 	qr/fn has_relative_sibling_selectors_match_next_and_following_siblings\b/,
 	'covered by the sibling selector test');
 like($design, qr/CSS `:has\(\+ …\)` and `:has\(~ …\)` sibling relative selectors landed/,
@@ -78,23 +79,23 @@ like($acceptance, qr/IndexedDB store key ranges and cursors landed 2026-12-24/,
 	'and the acceptance plan records it');
 
 # Slice 4: CSS calc() lengths.
-like(read_file("$crate/src/style.rs"), qr/Calc \{ px: i32, percent: i32 \}/,
+like(read_file("$domdir/src/style.rs"), qr/Calc \{ px: i32, percent: i32 \}/,
 	'the calc length variant is modelled');
-like(read_file("$crate/src/style.rs"), qr/fn parse_calc_length\b/,
+like(read_file("$domdir/src/style.rs"), qr/fn parse_calc_length\b/,
 	'with a calc() parser');
-like(read_file("$crate/src/style.rs"), qr/fn split_length_tokens\b/,
+like(read_file("$domdir/src/style.rs"), qr/fn split_length_tokens\b/,
 	'and shorthand token splitting that keeps calc groups');
-like(read_file("$crate/src/layout.rs"), qr/Length::Calc \{ px, percent \}/,
+like(read_file("$domdir/src/layout.rs"), qr/Length::Calc \{ px, percent \}/,
 	'layout resolves calc against the containing block');
-like(read_file("$crate/src/layout_api.rs"), qr/Length::Calc \{ px, percent \}/,
+like(read_file("$domdir/src/layout_api.rs"), qr/Length::Calc \{ px, percent \}/,
 	'and getComputedStyle reports it');
-like(read_file("$crate/src/style.rs"),
+like(read_file("$domdir/src/style.rs"),
 	qr/fn parses_calc_lengths_widths_and_margins\b/,
 	'covered by the calc parse test');
-like(read_file("$crate/src/layout.rs"),
+like(read_file("$domdir/src/layout.rs"),
 	qr/fn calc_width_and_margin_resolve_against_the_containing_block\b/,
 	'and the calc layout test');
-like(read_file("$crate/src/layout_api.rs"),
+like(read_file("$domdir/src/layout_api.rs"),
 	qr/fn computed_style_reports_calc_widths\b/,
 	'and the computed-style calc test');
 like($design, qr/CSS `calc\(\)` lengths landed 2026-12-24/,
@@ -103,15 +104,15 @@ like($acceptance, qr/CSS `calc\(\)` lengths landed 2026-12-24/,
 	'and the acceptance plan records it');
 
 # Slice 5: drag-and-drop DataTransfer and drag session.
-like(read_file("$crate/src/events.rs"), qr/pub struct DataTransfer\b/,
+like(read_file("$domdir/src/events.rs"), qr/pub struct DataTransfer\b/,
 	'DataTransfer is modelled');
-like(read_file("$crate/src/events.rs"), qr/pub fn set_data\b/,
+like(read_file("$domdir/src/events.rs"), qr/pub fn set_data\b/,
 	'with setData/getData/clearData');
-like(read_file("$crate/src/events.rs"), qr/pub struct DragSession\b/,
+like(read_file("$domdir/src/events.rs"), qr/pub struct DragSession\b/,
 	'the drag session is present');
-like(read_file("$crate/src/events.rs"), qr/pub fn with_data_transfer\b/,
+like(read_file("$domdir/src/events.rs"), qr/pub fn with_data_transfer\b/,
 	'events carry the data transfer');
-like(read_file("$crate/src/events.rs"),
+like(read_file("$domdir/src/events.rs"),
 	qr/fn drag_session_transfers_data_and_respects_acceptance\b/,
 	'covered by the drag session test');
 like($design, qr/drag-and-drop `DataTransfer` and drag session landed 2026-12-24/,

@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnjs/src/ast.rs engine/crates/jawnjs/src/lexer.rs engine/crates/jawnjs/src/parser.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawn-web/src/canvas.rs engine/crates/jawn-web/src/style.rs engine/crates/jawn-web-text/src/encoding.rs engine/crates/jawn-web/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md engine/crates/jawn-web-text/src/lib.rs
+# tests-for: engine/crates/jawnjs/src/ast.rs engine/crates/jawnjs/src/lexer.rs engine/crates/jawnjs/src/parser.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawn-web-dom/src/canvas.rs engine/crates/jawn-web-dom/src/style.rs engine/crates/jawn-web-text/src/encoding.rs engine/crates/jawn-web/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md engine/crates/jawn-web-text/src/lib.rs
 # covers:    five jawn-web slices: A4.6 jawnjs switch, A4.6 jawnjs for...in
 #            and for...of, A7 canvas 2D fillText/measureText, A5 web
 #            encodings (atob/btoa, TextEncoder/TextDecoder) and A3 hsl()/hsla()
@@ -17,6 +17,7 @@ use File::Slurp qw(read_file);
 my $root = abs_path("$FindBin::Bin/..");
 my $jawnjs = "$root/engine/crates/jawnjs";
 my $crate = "$root/engine/crates/jawn-web";
+my $domdir = "$root/engine/crates/jawn-web-dom";
 my $jtext = "$root/engine/crates/jawn-web-text";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
@@ -55,7 +56,7 @@ like($acceptance, qr/A4\.6 jawnjs `for\.\.\.in`\/`for\.\.\.of` loops landed 2026
 	'and the acceptance plan records it');
 
 # Slice 3: A7 canvas 2D text.
-my $canvas = read_file("$crate/src/canvas.rs");
+my $canvas = read_file("$domdir/src/canvas.rs");
 like($canvas, qr/pub fn fill_text\b/, 'canvas text painting is present');
 like($canvas, qr/pub fn measure_text\b/, 'canvas text measurement is present');
 like($canvas, qr/pub fn set_font\b/, 'the canvas font setter parses sizes');
@@ -90,7 +91,7 @@ like($acceptance, qr/A5 web encodings \(`atob`\/`btoa`, `TextEncoder`\/`TextDeco
 	'and the acceptance plan records it');
 
 # Slice 5: A3 CSS hsl and named colours.
-my $style = read_file("$crate/src/style.rs");
+my $style = read_file("$domdir/src/style.rs");
 like($style, qr/fn hsl_to_rgb\b/, 'hsl converts to rgb');
 like($style, qr/fn parse_hue\b/, 'hue units parse');
 like($style, qr/fn named_color\b/, 'the named colour table exists');

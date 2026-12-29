@@ -1188,10 +1188,10 @@ shims contain; `jawnjs` is the opt-in real-page backend.
 
 ## 10. A4.3 layout-visible API landed 2026-12-24
 
-`engine/crates/jawn-web/src/layout.rs` adds `BoxRecorder` and
+`engine/crates/jawn-web-dom/src/layout.rs` adds `BoxRecorder` and
 `layout_element_boxes` (the border box placed for each element, keyed by its
 element-index path, covering block, flex/grid, positioned/floated and
-inline-block boxes with relative-offset scoping). `engine/crates/jawn-web/src/layout_api.rs`
+inline-block boxes with relative-offset scoping). `engine/crates/jawn-web-dom/src/layout_api.rs`
 maps live DOM nodes to those paths and answers `getBoundingClientRect()`,
 `getClientRects()`, `clientWidth`/`clientHeight`, `window.innerWidth`/
 `innerHeight` and `getComputedStyle()` (the house CSS subset, viewport media
@@ -1294,7 +1294,7 @@ real-page backend; `jawnjs` remains opt-in and the next A4.6 work is running
 ## 14. A3 CSS/layout slices landed 2026-12-24
 
 **A3 grid track spans and explicit placement landed 2026-12-24:**
-`engine/crates/jawn-web/src/style.rs` parses `grid-column`/`grid-row`
+`engine/crates/jawn-web-dom/src/style.rs` parses `grid-column`/`grid-row`
 shorthands and their `-start`/`-end` longhands (1-based lines, negative lines,
 `span N` and `auto`) into `GridItemPlacement`; `src/layout.rs`
 (`place_grid_items`) places items from explicit lines and spans, auto-places
@@ -1305,7 +1305,7 @@ spanning them and grows implicit rows for row spans. Tests: the crate's
 `grid_auto_span_and_row_span_expand_tracks` and `t/2105-jawn-web-engine.t`.
 
 **A3 flex and grid align-self and order landed 2026-12-24:**
-`engine/crates/jawn-web/src/style.rs` parses `align-self` (`auto`/`stretch`/
+`engine/crates/jawn-web-dom/src/style.rs` parses `align-self` (`auto`/`stretch`/
 start/end/center) and `order` (clamped integer; neither inherited);
 `src/layout.rs` sorts flex and grid items by `order` (stable) and resolves each
 item's cross-axis alignment from `align-self` over `align-items` in flex rows,
@@ -1316,7 +1316,7 @@ flex columns and grid cells. Tests: the crate's
 `t/2105-jawn-web-engine.t`.
 
 **A3 text-align justify landed 2026-12-24:** `jawn-ui` `TextAlign` adds
-`Justify`; `engine/crates/jawn-web/src/style.rs` parses `text-align: justify`,
+`Justify`; `engine/crates/jawn-web-dom/src/style.rs` parses `text-align: justify`,
 `src/layout_api.rs` reports it and `src/layout.rs` distributes a wrapped line's
 free space across its collapsed spaces, leaving the final line left-aligned.
 Tests: `jawn-ui`'s `alignment_offsets_each_line_inside_bounds`, the crate's
@@ -1325,7 +1325,7 @@ Tests: `jawn-ui`'s `alignment_offsets_each_line_inside_bounds`, the crate's
 `t/2105-jawn-web-engine.t`.
 
 **A3 word-break and overflow-wrap landed 2026-12-24:**
-`engine/crates/jawn-web/src/style.rs` parses `word-break` and
+`engine/crates/jawn-web-dom/src/style.rs` parses `word-break` and
 `overflow-wrap`/`word-wrap` into the inherited `WordBreak` mode;
 `src/layout.rs` (`emit_broken_word`) hard-breaks overflowing `break-all` words
 and overlong `break-word` words while normal words wrap whole. Tests: the
@@ -1334,7 +1334,7 @@ crate's `parses_word_break_and_overflow_wrap_and_inherits`,
 `overflow_wrap_break_word_breaks_only_overlong_words` and
 `t/2105-jawn-web-engine.t`.
 
-**A3 visibility hidden landed 2026-12-24:** `engine/crates/jawn-web/src/style.rs`
+**A3 visibility hidden landed 2026-12-24:** `engine/crates/jawn-web-dom/src/style.rs`
 parses `visibility` (`visible`/`hidden`/`collapse`, inherited) and
 `src/layout.rs` keeps hidden boxes and text in layout while skipping their
 painting; a descendant with `visibility: visible` paints normally. Tests: the
@@ -1344,7 +1344,7 @@ crate's `parses_visibility_and_inherits_with_override`,
 `t/2105-jawn-web-engine.t`.
 
 **A3 `!important` cascade landed 2026-12-24:**
-`engine/crates/jawn-web/src/css.rs` keeps `Declaration.important` when a value
+`engine/crates/jawn-web-dom/src/css.rs` keeps `Declaration.important` when a value
 ends with `!important`; `src/style.rs` applies author and inline normal
 declarations before every `!important` one, with inline `!important` last.
 Tests: the crate's `parses_inline_declarations_and_important`,
@@ -1352,7 +1352,7 @@ Tests: the crate's `parses_inline_declarations_and_important`,
 `inline_important_beats_author_important` and
 `t/2131-jawn-web-a3-five-slices.t`.
 
-**A3 outline landed 2026-12-24:** `engine/crates/jawn-web/src/style.rs` parses
+**A3 outline landed 2026-12-24:** `engine/crates/jawn-web-dom/src/style.rs` parses
 `outline`, `outline-width`, `outline-style`, `outline-color` and
 `outline-offset` (medium 2px default); `src/layout.rs` paints the outline
 around the border box at its offset. Tests: the crate's
@@ -1360,7 +1360,7 @@ around the border box at its offset. Tests: the crate's
 `outline_paints_outside_the_border_box_at_its_offset` and
 `t/2131-jawn-web-a3-five-slices.t`.
 
-**A3 aspect-ratio landed 2026-12-24:** `engine/crates/jawn-web/src/style.rs`
+**A3 aspect-ratio landed 2026-12-24:** `engine/crates/jawn-web-dom/src/style.rs`
 parses `aspect-ratio` (`auto`, a positive number or `w / h`); `src/layout.rs`
 derives an auto height from the used width (the border box under
 `border-box`). Tests: the crate's `parses_aspect_ratio_and_auto`,
@@ -1368,7 +1368,7 @@ derives an auto height from the used width (the border box under
 `t/2131-jawn-web-a3-five-slices.t`.
 
 **A3 grid justify-items and justify-self landed 2026-12-24:**
-`engine/crates/jawn-web/src/style.rs` parses `justify-items`, `justify-self`
+`engine/crates/jawn-web-dom/src/style.rs` parses `justify-items`, `justify-self`
 and the `place-items`/`place-self` shorthands; `src/layout.rs` aligns grid
 items horizontally inside their cell (`stretch` fills, `start`/`center`/`end`
 offset, `justify-self` overrides the container). Tests: the crate's
@@ -1376,7 +1376,7 @@ offset, `justify-self` overrides the container). Tests: the crate's
 `grid_justify_items_and_justify_self_align_items_horizontally` and
 `t/2131-jawn-web-a3-five-slices.t`.
 
-**A3 relative font-size landed 2026-12-24:** `engine/crates/jawn-web/src/style.rs`
+**A3 relative font-size landed 2026-12-24:** `engine/crates/jawn-web-dom/src/style.rs`
 resolves `font-size` `em`/`rem`, a percentage of the parent scale,
 `larger`/`smaller`, the named sizes and `inherit`; pixels still divide by the
 7px glyph height. Tests: the crate's
@@ -1384,7 +1384,7 @@ resolves `font-size` `em`/`rem`, a percentage of the parent scale,
 `t/2131-jawn-web-a3-five-slices.t`.
 
 **A3 text-overflow ellipsis landed 2026-12-24:**
-`engine/crates/jawn-web/src/style.rs` adds `TextOverflow` (`clip`/`ellipsis`);
+`engine/crates/jawn-web-dom/src/style.rs` adds `TextOverflow` (`clip`/`ellipsis`);
 `src/layout.rs` trims an overflowing line to a trailing `…` when the block
 clips horizontally, keeping the truncated runs' style, and leaves `clip` (or
 an unclipped block) with the full text. Tests: the crate's
@@ -1395,7 +1395,7 @@ an unclipped block) with the full text. Tests: the crate's
 **A3 per-corner border-radius landed 2026-12-24:**
 `engine/crates/jawn-ui/src/shape.rs` (`rounded_rect_corners`) and
 `src/scene.rs` (`Node::rounded_corners`) paint per-corner radii;
-`engine/crates/jawn-web/src/style.rs` stores `border_radius` as
+`engine/crates/jawn-web-dom/src/style.rs` stores `border_radius` as
 `[top-left, top-right, bottom-right, bottom-left]`, parses the 1–4 value
 shorthand and the four longhands; `src/layout.rs` paints border and background
 with each corner's inner radius reduced by its adjacent border. Tests:
@@ -1404,7 +1404,7 @@ with each corner's inner radius reduced by its adjacent border. Tests:
 `t/2132-jawn-web-a3-five-slices-2.t`.
 
 **A3 separate overflow-x/overflow-y landed 2026-12-24:**
-`engine/crates/jawn-web/src/style.rs` splits `overflow` into
+`engine/crates/jawn-web-dom/src/style.rs` splits `overflow` into
 `overflow_x`/`overflow_y` (the shorthand sets both, the longhands set one);
 `src/layout.rs` clips per axis, keeps a declared height when the y axis clips,
 paints a vertical scrollbar only for y and a horizontal scrollbar for x
@@ -1414,7 +1414,7 @@ the pair in `getComputedStyle`. Tests: the crate's `parses_overflow`,
 `t/2132-jawn-web-a3-five-slices-2.t`.
 
 **A3 scroll offsets and scroll metrics landed 2026-12-24:**
-`engine/crates/jawn-web/src/dom.rs` stores per-element `(scrollLeft, scrollTop)`
+`engine/crates/jawn-web-dom/src/dom.rs` stores per-element `(scrollLeft, scrollTop)`
 (`scroll_offset`/`set_scroll_offset`, invalidating layout) and `to_document`
 bakes it into the snapshot `Element`; `src/layout.rs` shifts a scroll
 container's clipped children by the offset clamped to the scrollable extent,
@@ -1430,7 +1430,7 @@ the crate's `scroll_offset_shifts_clipped_children_and_clamps`,
 `t/2133-jawn-web-a3-scroll.t`.
 
 **A3 `overflow: clip` and two-value shorthand landed 2026-12-24:**
-`engine/crates/jawn-web/src/style.rs` adds `Overflow::Clip` (clips without
+`engine/crates/jawn-web-dom/src/style.rs` adds `Overflow::Clip` (clips without
 becoming a scroll container) distinct from `Hidden` (a scroll container with
 no scrollbar) and parses `overflow: <x> <y>`; `src/layout.rs` clips `Clip`
 axes, ignores scroll offsets there, still scrolls `Hidden` programmatically,
@@ -4288,13 +4288,13 @@ open on job 00000418.
 ## 63. CSS/template headless audit fixes 2026-12-28 (job 00000554)
 
 - **Headless audit:** `oracle_probe` rendered reduced pages built from `public/css` and template inline styles. Baseline boxes showed an absolutely positioned `inset: 0` overlay with no laid-out box, dropped `calc(25px + env(safe-area-inset-bottom, 0px))` padding, unsupported `color-mix(...)`, and a `display: contents` wrapper still generating a box.
-- **Fixes:** `engine/crates/jawn-web/src/style.rs` parses the `inset` shorthand (one to four sides, `auto`, lengths and percentages), substitutes known safe-area/titlebar/keyboard `env()` fallbacks before `var()`/`calc()` resolution, and parses srgb `color-mix()` with premultiplied alpha; `engine/crates/jawn-web/src/layout.rs` treats normal-flow `display: contents` elements as transparent wrappers and recurses into their children; `engine/crates/jawn-web/src/layout_api.rs` reports the computed `contents` display.
+- **Fixes:** `engine/crates/jawn-web-dom/src/style.rs` parses the `inset` shorthand (one to four sides, `auto`, lengths and percentages), substitutes known safe-area/titlebar/keyboard `env()` fallbacks before `var()`/`calc()` resolution, and parses srgb `color-mix()` with premultiplied alpha; `engine/crates/jawn-web-dom/src/layout.rs` treats normal-flow `display: contents` elements as transparent wrappers and recurses into their children; `engine/crates/jawn-web-dom/src/layout_api.rs` reports the computed `contents` display.
 - **Verification:** `cargo test -p jawn-web parses_inset_env_and_color_mix`; headless `oracle_probe` before/after reports `#inset` at `0,0 120x120`, `#envpad` height 43 versus 28, mixed background `#e3edff`, and no `#wrap` box while `#child` remains at `0,120 40x20`.
 
 ## 64. pointer-events hit testing landed 2026-12-28 (job 00000563)
 
 - **Why:** Manager CSS and templates use `pointer-events: none` on overlays, shims, rulers, close/effect layers and decorative SVG, with `auto`/`all` re-enabling interactive children. jawn-web parsed no property and hit testing could still choose a `none` box.
-- **Fix:** `engine/crates/jawn-web/src/style.rs` stores inherited `pointer_events`, parsing `none` versus `auto`, `all` and the SVG painted values; `engine/crates/jawn-web/src/layout.rs` records the computed flag on each `ElementBox`; `engine/crates/jawn-web/src/forms.rs` skips false boxes in `Dom::element_at_point`, so host pointer input and `elementsFromPoint` target the element below; `engine/crates/jawn-web/src/layout_api.rs` keeps root fallback boxes hit-testable.
+- **Fix:** `engine/crates/jawn-web-dom/src/style.rs` stores inherited `pointer_events`, parsing `none` versus `auto`, `all` and the SVG painted values; `engine/crates/jawn-web-dom/src/layout.rs` records the computed flag on each `ElementBox`; `engine/crates/jawn-web-dom/src/forms.rs` skips false boxes in `Dom::element_at_point`, so host pointer input and `elementsFromPoint` target the element below; `engine/crates/jawn-web-dom/src/layout_api.rs` keeps root fallback boxes hit-testable.
 - **Tests:** `style::tests::pointer_events_parse_and_inherit` and `forms::host_input_tests::pointer_events_none_overlay_passes_through_hit_test`; `cargo test -p jawn-web pointer_events` (2 focused tests passed). Follow-up to the CSS/template audit in job 00000554.
 ## 59. Real Manager page XHRs settle: isPlainObject, native toString, settle drain 2026-12-27 (job 00000483)
 

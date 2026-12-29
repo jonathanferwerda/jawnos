@@ -1390,6 +1390,7 @@ version = "0.1.0"
 dependencies = [
  "jawn-ui",
  "jawn-web-core",
+ "jawn-web-dom",
  "jawn-web-leaf",
  "jawn-web-net",
  "jawn-web-text",
@@ -1409,6 +1410,16 @@ dependencies = [
 [[package]]
 name = "jawn-web-core"
 version = "0.1.0"
+
+[[package]]
+name = "jawn-web-dom"
+version = "0.1.0"
+dependencies = [
+ "jawn-ui",
+ "jawn-web-core",
+ "jawn-web-net",
+ "jawn-web-text",
+]
 
 [[package]]
 name = "jawn-web-leaf"

@@ -19,12 +19,12 @@ use std::sync::Arc;
 use jawn_ui::{Color, FrameBuffer, ImageData, Node, Rect, Scene, TextAlign, GLYPH_HEIGHT};
 
 use crate::anim::AnimationOverrides;
-use crate::bidi::{self, Direction, UnicodeBidi};
+use jawn_web_text::bidi::{self, Direction, UnicodeBidi};
 use crate::canvas::CanvasHub;
 use crate::css::{PseudoElement, StyleSheet};
-use crate::html::{Document, Element, Node as HtmlNode};
+use jawn_web_text::html::{Document, Element, Node as HtmlNode};
 use crate::image_decode::ImageCache;
-use crate::text::{self, TextEngine, TextPiece};
+use jawn_web_text::text::{self, TextEngine, TextPiece};
 use crate::style::{
     compute_pseudo_style, compute_style, parse_color, AlignItems, BackgroundClip, BackgroundSize, BorderStyle, BoxSizing, Clear,
     ComputedStyle, ContentString, Display, Edges, FlexDirection, FlexWrap, FloatSide, GradientStop, GridAreas,
@@ -673,7 +673,7 @@ pub struct ElementBox {
 
 /// Records the border box layout actually placed for every element.
 #[derive(Default)]
-pub(crate) struct BoxRecorder {
+pub struct BoxRecorder {
     enabled: bool,
     boxes: RefCell<HashMap<usize, Rect>>,
     scopes: RefCell<Vec<Vec<(usize, Rect)>>>,
@@ -683,7 +683,7 @@ pub(crate) struct BoxRecorder {
 }
 
 impl BoxRecorder {
-    pub(crate) fn disabled() -> BoxRecorder {
+    pub fn disabled() -> BoxRecorder {
         BoxRecorder::default()
     }
 
@@ -697,7 +697,7 @@ impl BoxRecorder {
             pointer_events: RefCell::new(HashMap::new()),
         }
     }
-    pub(crate) fn record(&self, element: &Element, rect: Rect) {
+    pub fn record(&self, element: &Element, rect: Rect) {
         if !self.enabled {
             return;
         }
@@ -710,20 +710,20 @@ impl BoxRecorder {
         }
     }
 
-    pub(crate) fn begin_scope(&self) {
+    pub fn begin_scope(&self) {
         if self.enabled {
             self.scopes.borrow_mut().push(Vec::new());
         }
     }
 
-    pub(crate) fn end_scope(&self) -> Vec<(usize, Rect)> {
+    pub fn end_scope(&self) -> Vec<(usize, Rect)> {
         if !self.enabled {
             return Vec::new();
         }
         self.scopes.borrow_mut().pop().unwrap_or_default()
     }
 
-    pub(crate) fn merge(&self, items: Vec<(usize, Rect)>) {
+    pub fn merge(&self, items: Vec<(usize, Rect)>) {
         if !self.enabled {
             return;
         }
@@ -738,7 +738,7 @@ impl BoxRecorder {
         }
     }
 
-    pub(crate) fn record_transform(&self, element: &Element, transform: jawn_ui::Affine2D) {
+    pub fn record_transform(&self, element: &Element, transform: jawn_ui::Affine2D) {
         if !self.enabled {
             return;
         }
@@ -746,11 +746,11 @@ impl BoxRecorder {
         self.transforms.borrow_mut().insert(key, transform);
     }
 
-    pub(crate) fn finish_transforms(&self) -> HashMap<usize, jawn_ui::Affine2D> {
+    pub fn finish_transforms(&self) -> HashMap<usize, jawn_ui::Affine2D> {
         self.transforms.borrow().clone()
     }
 
-    pub(crate) fn merge_shifted(&self, items: Vec<(usize, Rect)>, dx: i32, dy: i32) {
+    pub fn merge_shifted(&self, items: Vec<(usize, Rect)>, dx: i32, dy: i32) {
         if !self.enabled || items.is_empty() {
             return;
         }
@@ -774,11 +774,11 @@ impl BoxRecorder {
         self.merge(shifted);
     }
 
-    pub(crate) fn finish(&self) -> HashMap<usize, Rect> {
+    pub fn finish(&self) -> HashMap<usize, Rect> {
         self.boxes.borrow().clone()
     }
 
-    pub(crate) fn record_scroll(&self, element: &Element, width: i32, height: i32) {
+    pub fn record_scroll(&self, element: &Element, width: i32, height: i32) {
         if !self.enabled {
             return;
         }
@@ -788,11 +788,11 @@ impl BoxRecorder {
             .insert(key, (width.max(0), height.max(0)));
     }
 
-    pub(crate) fn finish_scrolls(&self) -> HashMap<usize, (i32, i32)> {
+    pub fn finish_scrolls(&self) -> HashMap<usize, (i32, i32)> {
         self.scrolls.borrow().clone()
     }
 
-    pub(crate) fn record_pointer_events(&self, element: &Element, enabled: bool) {
+    pub fn record_pointer_events(&self, element: &Element, enabled: bool) {
         if !self.enabled {
             return;
         }
@@ -800,7 +800,7 @@ impl BoxRecorder {
         self.pointer_events.borrow_mut().insert(key, enabled);
     }
 
-    pub(crate) fn finish_pointer_events(&self) -> HashMap<usize, bool> {
+    pub fn finish_pointer_events(&self) -> HashMap<usize, bool> {
         self.pointer_events.borrow().clone()
     }
 }
@@ -1445,7 +1445,7 @@ fn resolve_length(length: Length, basis: i32) -> i32 {
 /// Like `resolve_length` but keeps a negative result: inset offsets (`top`,
 /// `right`, `bottom`, `left`) and transforms use negative values (the dock's
 /// `bottom: -77px` tuck).
-pub(crate) fn resolve_offset_length(length: Length, basis: i32) -> i32 {
+pub fn resolve_offset_length(length: Length, basis: i32) -> i32 {
     resolve_length_raw(length, basis)
         .clamp(i32::MIN as i64, i32::MAX as i64) as i32
 }
@@ -5836,7 +5836,7 @@ fn emit_broken_word(
 mod tests {
     use super::*;
     use crate::css::{PseudoElement, StyleSheet};
-    use crate::html::parse;
+    use jawn_web_text::html::parse;
 
     fn scene_text_nodes(scene: &Scene) -> Vec<(Rect, String, Color, i32)> {
         let mut out = Vec::new();
@@ -5848,9 +5848,9 @@ mod tests {
         out
     }
 
-    fn first_element_mut(nodes: &mut [crate::html::Node]) -> &mut crate::html::Element {
+    fn first_element_mut(nodes: &mut [jawn_web_text::html::Node]) -> &mut jawn_web_text::html::Element {
         for node in nodes {
-            if let crate::html::Node::Element(element) = node {
+            if let jawn_web_text::html::Node::Element(element) = node {
                 return element;
             }
         }
@@ -8007,7 +8007,7 @@ mod tests {
         bmp.extend_from_slice(&4u32.to_le_bytes());
         bmp.extend_from_slice(&[0u8; 16]);
         bmp.extend_from_slice(&[0, 0, 255, 0]);
-        let url = format!("data:image/bmp;base64,{}", crate::pins::base64_encode(&bmp));
+        let url = format!("data:image/bmp;base64,{}", jawn_web_core::pins::base64_encode(&bmp));
         let document = parse(&format!("<img width=\"4\" height=\"4\" src=\"{url}\">"));
         let frame = render_frame(&document, &StyleSheet::default(), 8, 8);
         assert_eq!(frame.pixel(2, 2), Color::rgba(255, 0, 0, 255));
@@ -8155,7 +8155,7 @@ mod tests {
              @supports (bogus: 1) { p { color: #ff0000; } }",
         );
         let style = compute_style(
-            &crate::html::Element::new("p"),
+            &jawn_web_text::html::Element::new("p"),
             &[],
             &ComputedStyle::initial(),
             &sheet,
@@ -8179,7 +8179,7 @@ mod tests {
         bmp.extend_from_slice(&4u32.to_le_bytes());
         bmp.extend_from_slice(&[0u8; 16]);
         bmp.extend_from_slice(&[0, 0, 255, 0]);
-        let url = format!("data:image/bmp;base64,{}", crate::pins::base64_encode(&bmp));
+        let url = format!("data:image/bmp;base64,{}", jawn_web_core::pins::base64_encode(&bmp));
         let document = parse("<div class=\"b\"></div>");
         let sheet = StyleSheet::parse(&format!(
             ".b {{ width: 4px; height: 4px; background-image: url(\"{url}\"); }}"
@@ -8204,7 +8204,7 @@ mod tests {
         bmp.extend_from_slice(&4u32.to_le_bytes());
         bmp.extend_from_slice(&[0u8; 16]);
         bmp.extend_from_slice(&[0, 0, 255, 0]);
-        let url = format!("data:image/bmp;base64,{}", crate::pins::base64_encode(&bmp));
+        let url = format!("data:image/bmp;base64,{}", jawn_web_core::pins::base64_encode(&bmp));
         let document = parse("<div class=\"b\"></div>");
 
         let sheet = StyleSheet::parse(&format!(
@@ -8365,8 +8365,8 @@ mod tests {
             .children
             .iter()
             .find_map(|node| match node {
-                crate::html::Node::Element(element) => Some(element.clone()),
-                crate::html::Node::Text(_) => None,
+                jawn_web_text::html::Node::Element(element) => Some(element.clone()),
+                jawn_web_text::html::Node::Text(_) => None,
             })
             .expect("element");
         let parent = ComputedStyle::initial();

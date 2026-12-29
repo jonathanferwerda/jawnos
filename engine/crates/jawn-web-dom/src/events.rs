@@ -15,7 +15,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::dom::{Dom, NodeId};
-use crate::runtime::{JsError, JsRuntime, JsValue};
+use jawn_web_core::runtime::{JsError, JsRuntime, JsValue};
 
 /// A handle returned by [`Dom::add_event_listener`].
 pub type ListenerId = u64;
@@ -796,11 +796,11 @@ pub const DRAG_DROP_SHIM_JS: &str = r#"
 
 /// One registered event listener.
 pub struct Listener {
-    pub(crate) node: NodeId,
-    pub(crate) kind: String,
-    pub(crate) capture: bool,
-    pub(crate) once: bool,
-    pub(crate) callback: Rc<RefCell<ListenerCallback>>,
+    pub node: NodeId,
+    pub kind: String,
+    pub capture: bool,
+    pub once: bool,
+    pub callback: Rc<RefCell<ListenerCallback>>,
 }
 
 type SnapshotEntry = (ListenerId, NodeId, bool, bool, Rc<RefCell<ListenerCallback>>);
@@ -1902,7 +1902,7 @@ mod tests {
 
     #[test]
     fn drag_hub_host_functions_and_shim_cross_the_runtime_seam() {
-        use crate::runtime::test_support::RecordingRuntime;
+        use jawn_web_core::runtime::test_support::RecordingRuntime;
         let hub = DragHub::new();
         let mut runtime = RecordingRuntime::new();
         hub.install_host_functions(&mut runtime).unwrap();

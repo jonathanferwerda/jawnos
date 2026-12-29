@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/accessibility.rs engine/crates/jawn-web-leaf/src/audio.rs engine/crates/jawn-web-net/src/trust.rs engine/crates/jawn-web-net/src/net.rs engine/crates/jawn-web/src/canvas.rs engine/crates/jawn-web/src/modules.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/accessibility.rs engine/crates/jawn-web-leaf/src/audio.rs engine/crates/jawn-web-net/src/trust.rs engine/crates/jawn-web-net/src/net.rs engine/crates/jawn-web-dom/src/canvas.rs engine/crates/jawn-web/src/modules.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five jawn-web slices: A9 accessibility keyboard focus navigation,
 #            A7 audio scheduled automation, A5 custom root store, A7 canvas
 #            gradients and clipping, and A4.1 module live bindings. The crate
@@ -15,6 +15,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $domdir = "$root/engine/crates/jawn-web-dom";
 my $leaf = "$root/engine/crates/jawn-web-leaf";
 my $netdir = "$root/engine/crates/jawn-web-net";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
@@ -63,7 +64,7 @@ like($acceptance, qr/A5 custom root store landed 2026-12-24/,
 	'and the acceptance plan records it');
 
 # Slice 4: A7 canvas gradients and clipping.
-my $canvas = read_file("$crate/src/canvas.rs");
+my $canvas = read_file("$domdir/src/canvas.rs");
 like($canvas, qr/pub struct Gradient\b/, 'canvas gradients are present');
 like($canvas, qr/pub fn set_fill_gradient\b/, 'and set the fill style');
 like($canvas, qr/pub fn clip_rect\b/, 'rectangular clipping is present');

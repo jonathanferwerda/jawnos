@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnjs/src/ast.rs engine/crates/jawnjs/src/parser.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawn-web/src/canvas.rs engine/crates/jawn-ui/src/text.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawnjs/src/ast.rs engine/crates/jawnjs/src/parser.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawn-web-dom/src/canvas.rs engine/crates/jawn-ui/src/text.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five slices: A4.6 jawnjs default, rest and destructuring
 #            parameters, A7 canvas drawImage/createImageData and A3 jawn-ui
 #            text word spacing. The crate tests (run by t/2105/t/2101) cover
@@ -15,6 +15,7 @@ use File::Slurp qw(read_file);
 my $root = abs_path("$FindBin::Bin/..");
 my $jawnjs = "$root/engine/crates/jawnjs";
 my $crate = "$root/engine/crates/jawn-web";
+my $domdir = "$root/engine/crates/jawn-web-dom";
 my $ui = "$root/engine/crates/jawn-ui";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
@@ -58,7 +59,7 @@ like($acceptance, qr/A4\.6 jawnjs destructuring parameters landed 2026-12-24/,
 	'and the acceptance plan records it');
 
 # Slice 4: A7 canvas drawImage and createImageData.
-my $canvas = read_file("$crate/src/canvas.rs");
+my $canvas = read_file("$domdir/src/canvas.rs");
 like($canvas, qr/pub fn draw_canvas\b/, 'canvas drawImage compositing is present');
 like($canvas, qr/drawImage: function/, 'the JS shim exposes drawImage');
 like($canvas, qr/createImageData: function/, 'and createImageData');

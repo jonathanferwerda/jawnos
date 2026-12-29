@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7789 - engine: jawn-web crate split slice 4 — jawn-web-dom (dom, events, selection, css, style, layout, layout_api, anim, canvas, forms, image_decode)
 - v0.1.7788 - clothesline clock gate stands down when elapsed-due within three hours
 - v0.1.7787 - clothesline clock gate is frame-aware: wake-anchored slots keep elapsed time
 - v0.1.7786 - clothesline: still-open starts in head; clock gate needs density

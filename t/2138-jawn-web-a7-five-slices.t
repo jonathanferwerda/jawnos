@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/image_decode.rs engine/crates/jawn-web/src/webgl.rs engine/crates/jawn-web-leaf/src/audio.rs engine/crates/jawn-web-leaf/src/media.rs engine/crates/jawn-web-leaf/src/rtc.rs engine/crates/jawn-web/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-dom/src/image_decode.rs engine/crates/jawn-web/src/webgl.rs engine/crates/jawn-web-leaf/src/audio.rs engine/crates/jawn-web-leaf/src/media.rs engine/crates/jawn-web-leaf/src/rtc.rs engine/crates/jawn-web/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A7 jawn-web slices: dependency-free image decoding (PNG/BMP
 #            and data URLs), the non-DOS WebGL core shim, WebAudio biquad
 #            filter and delay nodes, media text tracks/cues, and RTC
@@ -16,13 +16,14 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $domdir = "$root/engine/crates/jawn-web-dom";
 my $leaf = "$root/engine/crates/jawn-web-leaf";
 my $lib = read_file("$crate/src/lib.rs");
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 
 # Slice 1: A7 image decode.
-my $image = read_file("$crate/src/image_decode.rs");
+my $image = read_file("$domdir/src/image_decode.rs");
 like($image, qr/pub enum ImageFormat\b/, 'image formats are modelled');
 like($image, qr/pub fn decode_image\b/, 'images decode from bytes');
 like($image, qr/pub fn decode_data_url\b/, 'data URLs decode to ImageData');
@@ -31,7 +32,7 @@ like($image, qr/fn png_decodes_fixed_huffman_deflate_stream\b/,
 	'and a fixed-Huffman PNG test');
 like($image, qr/fn bmp_decodes_bottom_up_and_top_down_24_bit\b/,
 	'and a BMP test');
-like($lib, qr/^mod image_decode;$/m, 'lib.rs declares the image decode module');
+like($lib, qr/jawn_web_dom::\{[^}]*\bimage_decode\b/, 'jawn-web re-exports the image decode module from jawn-web-dom');
 like($design, qr/A7 image decode landed 2026-12-24/,
 	'the design note records image decode');
 like($acceptance, qr/A7 image decode landed 2026-12-24/,

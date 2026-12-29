@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/style.rs engine/crates/jawn-web/src/layout.rs engine/crates/jawn-web-text/src/text.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md t/2186-jawn-web-a3-css-breadth.t engine/crates/jawn-web-text/src/lib.rs
+# tests-for: engine/crates/jawn-web-dom/src/style.rs engine/crates/jawn-web-dom/src/layout.rs engine/crates/jawn-web-text/src/text.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md t/2186-jawn-web-a3-css-breadth.t engine/crates/jawn-web-text/src/lib.rs
 # covers:    A3 CSS breadth (job 00000303): object-fit/object-position on
 #            replaced elements, background-clip, tab-size and hyphens parsing
 #            and layout/paint behavior, with the tabs helper in text.rs and
@@ -14,8 +14,9 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
-my $style = read_file("$crate/src/style.rs");
-my $layout = read_file("$crate/src/layout.rs");
+my $domdir = "$root/engine/crates/jawn-web-dom";
+my $style = read_file("$domdir/src/style.rs");
+my $layout = read_file("$domdir/src/layout.rs");
 my $text = read_file("$root/engine/crates/jawn-web-text/src/text.rs");
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");

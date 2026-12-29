@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web/src/modules.rs engine/crates/jawn-web/src/forms.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web-net/src/csp.rs engine/crates/jawn-web/src/layout_api.rs engine/crates/jawn-web/tests/a4_five_slices_next.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web/src/modules.rs engine/crates/jawn-web-dom/src/forms.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web-net/src/csp.rs engine/crates/jawn-web-dom/src/layout_api.rs engine/crates/jawn-web/tests/a4_five_slices_next.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A4 slices: script failure line/column locations, multi-name
 #            module exports, form validation/submission JS bindings, report-only
 #            CSP violations and the document/window surface. The crate tests
@@ -15,6 +15,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $domdir = "$root/engine/crates/jawn-web-dom";
 my $netdir = "$root/engine/crates/jawn-web-net";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
@@ -46,7 +47,7 @@ like($acceptance, qr/A4\.1 module multi-name exports landed 2026-12-24/,
 	'and the acceptance plan records it');
 
 # Slice 3: A4.3 form validation and submission JS bindings.
-my $forms = read_file("$crate/src/forms.rs");
+my $forms = read_file("$domdir/src/forms.rs");
 my $bindings = read_file("$crate/src/dom_bindings.rs");
 like($forms, qr/pub fn validation_message\b/, 'Dom exposes validationMessage');
 like($forms, qr/pub fn script_submit_form\b/, 'and the script submit path');
@@ -80,7 +81,7 @@ like($acceptance, qr/A4\.4 report-only CSP violations landed 2026-12-24/,
 	'and the acceptance plan records it');
 
 # Slice 5: A4.3 document and window surface.
-my $layout_api = read_file("$crate/src/layout_api.rs");
+my $layout_api = read_file("$domdir/src/layout_api.rs");
 like($bindings, qr/__jawn_dom_visible/, 'visibility reaches the shim');
 like($bindings, qr/document, 'readyState'/, 'document.readyState is installed');
 like($bindings, qr/document, 'visibilityState'/, 'and visibilityState');
@@ -88,7 +89,7 @@ like($bindings, qr/document, 'cookie'/, 'and document.cookie');
 like($bindings, qr/globalThis\.addEventListener/, 'window listeners are installed');
 like($bindings, qr/globalThis\.screen =/, 'and screen');
 like($bindings, qr/globalThis\.scrollTo/, 'with window scrolling');
-like($layout_api, qr/pub\(crate\) fn visible_json\b/, 'layout bindings carry visibility');
+like($layout_api, qr/pub fn visible_json\b/, 'layout bindings carry visibility');
 like($integration, qr/fn document_visibility_and_window_surface_reach_page_scripts/,
 	'and an integration test');
 like($design, qr/A4\.3 document and window surface landed 2026-12-24/,

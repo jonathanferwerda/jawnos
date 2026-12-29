@@ -82,8 +82,8 @@ subtest 'reverse path dependencies narrow to the files that name the changed mod
 	my ($code, $out) = run_script('--files', 'engine/crates/jawn-ui/src/text.rs');
 	is($code, 0, 'exits 0');
 	like($out, qr/jawn-ui\s+--lib text\b/, 'jawn-ui narrows to its module');
-	like($out, qr/jawn-web\s+--lib canvas\b/, 'jawn-web runs only the modules that name jawn_ui text symbols');
-	like($out, qr/jawn-web\s+--lib layout\b/, 'layout names GLYPH_HEIGHT');
+	like($out, qr/jawn-web-dom\s+--lib canvas\b/, 'jawn-web-dom runs only the modules that name jawn_ui text symbols');
+	like($out, qr/jawn-web-dom\s+--lib layout\b/, 'layout names GLYPH_HEIGHT');
 	unlike($out, qr/jawn-web\s+whole crate/, 'and jawn-web is not dragged in whole');
 	unlike($out, qr/jawn-web-android/, 'jawn-web-android names none of it, so it is skipped');
 
@@ -112,16 +112,16 @@ subtest 'a manifest change still runs the dependent whole' => sub {
 subtest 'six or more units in one crate collapse into one whole-crate run' => sub {
 	my ($code, $out) = run_script(
 		'--files',
-		'engine/crates/jawn-web/src/canvas.rs',
 		'engine/crates/jawn-web/src/webgl.rs',
 		'engine/crates/jawn-web/src/ipc.rs',
-		'engine/crates/jawn-web/src/forms.rs',
-		'engine/crates/jawn-web/src/style.rs',
-		'engine/crates/jawn-web/src/layout.rs',
+		'engine/crates/jawn-web/src/modules.rs',
+		'engine/crates/jawn-web/src/permissions.rs',
+		'engine/crates/jawn-web/src/timers.rs',
+		'engine/crates/jawn-web/src/scripts.rs',
 	);
 	is($code, 0, 'exits 0');
 	like($out, qr/jawn-web\s+whole crate/, 'collapses to the crate');
-	unlike($out, qr/--lib canvas/, 'no per-module filters remain');
+	unlike($out, qr/--lib webgl/, 'no per-module filters remain');
 };
 
 subtest '--dry-run prints the cargo command; --json is machine-readable' => sub {

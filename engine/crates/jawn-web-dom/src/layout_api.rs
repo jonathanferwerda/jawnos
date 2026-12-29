@@ -14,7 +14,7 @@ use jawn_ui::{Color, TextAlign};
 
 use crate::css::StyleSheet;
 use crate::dom::{Dom, NodeId, DOCUMENT};
-use crate::html::{Document, Element, Node as HtmlNode};
+use jawn_web_text::html::{Document, Element, Node as HtmlNode};
 use crate::layout::{
     layout_element_boxes_with_filtered_animations_and_style_cache, resolve_offset_length,
     ElementBox,
@@ -26,7 +26,7 @@ use crate::style::{
 
 /// Shared style viewport + stylesheet snapshot the DOM bindings query.
 #[derive(Clone)]
-pub(crate) struct LayoutBindings {
+pub struct LayoutBindings {
     pub stylesheet: Arc<Mutex<StyleSheet>>,
     pub viewport: Arc<Mutex<(i32, i32)>>,
     /// View visibility (for `document.hidden`/`visibilityState`).
@@ -74,7 +74,7 @@ struct LayoutBoxCache {
 }
 
 impl LayoutBindings {
-    pub(crate) fn new(
+    pub fn new(
         stylesheet: Arc<Mutex<StyleSheet>>,
         viewport: Arc<Mutex<(i32, i32)>>,
         style_version: Arc<AtomicU64>,
@@ -94,7 +94,7 @@ impl LayoutBindings {
         }
     }
 
-    pub(crate) fn with_visible(
+    pub fn with_visible(
         mut self,
         visible: Arc<std::sync::atomic::AtomicBool>,
     ) -> LayoutBindings {
@@ -102,7 +102,7 @@ impl LayoutBindings {
         self
     }
 
-    pub(crate) fn with_animations(
+    pub fn with_animations(
         mut self,
         animations: Arc<Mutex<crate::anim::CssAnimations>>,
     ) -> LayoutBindings {
@@ -110,7 +110,7 @@ impl LayoutBindings {
         self
     }
 
-    pub(crate) fn with_images(
+    pub fn with_images(
         mut self,
         images: crate::image_decode::ImageCache,
     ) -> LayoutBindings {
@@ -118,7 +118,7 @@ impl LayoutBindings {
         self
     }
 
-    pub(crate) fn with_style_cache(
+    pub fn with_style_cache(
         mut self,
         cache: Arc<Mutex<crate::layout::StyleCache>>,
     ) -> LayoutBindings {
@@ -126,7 +126,7 @@ impl LayoutBindings {
         self
     }
 
-    pub(crate) fn with_base_style_generation(
+    pub fn with_base_style_generation(
         mut self,
         generation: Arc<AtomicU64>,
     ) -> LayoutBindings {
@@ -135,7 +135,7 @@ impl LayoutBindings {
     }
 
     /// Full layout passes run so far (test/diagnostic hook for the box cache).
-    pub(crate) fn layout_runs(&self) -> u64 {
+    pub fn layout_runs(&self) -> u64 {
         self.layout_runs.load(Ordering::Relaxed)
     }
 }
@@ -201,7 +201,7 @@ fn layout_boxes(dom: &Dom, layout: &LayoutBindings) -> Arc<Vec<ElementBox>> {
 
 /// `window.matchMedia(query)` result against the current viewport and media
 /// preferences (`prefers-reduced-motion`, desktop hover/pointer defaults).
-pub(crate) fn match_media_json(layout: &LayoutBindings, query: &str) -> String {
+pub fn match_media_json(layout: &LayoutBindings, query: &str) -> String {
     let (width, height) = lock_viewport(layout);
     let reduced = with_style(layout, |sheet| sheet.reduced_motion);
     let matches = crate::css::match_media_list(query, width, height, reduced, true, true, true)
@@ -209,7 +209,7 @@ pub(crate) fn match_media_json(layout: &LayoutBindings, query: &str) -> String {
     format!("{{\"matches\":{}}}", matches)
 }
 
-pub(crate) fn visible_json(layout: &LayoutBindings) -> String {
+pub fn visible_json(layout: &LayoutBindings) -> String {
     let visible = layout
         .visible
         .as_ref()
@@ -482,7 +482,7 @@ fn linear_text(linear: crate::style::LinearLength) -> String {
 
 /// The element-index path from the document root to `node`, matching the path
 /// layout keys (`ElementBox::path`).
-pub(crate) fn dom_node_path(dom: &Dom, node: NodeId) -> Option<Vec<usize>> {
+pub fn dom_node_path(dom: &Dom, node: NodeId) -> Option<Vec<usize>> {
     if node == DOCUMENT {
         return Some(Vec::new());
     }
@@ -608,7 +608,7 @@ fn containing_block_box(
 }
 
 /// `getComputedStyle(element)` as a JSON object of the house CSS subset.
-pub(crate) fn computed_style_json(dom: &Dom, layout: &LayoutBindings, node: NodeId) -> String {
+pub fn computed_style_json(dom: &Dom, layout: &LayoutBindings, node: NodeId) -> String {
     let Some(style) = computed_style_for(dom, layout, node) else {
         return "{}".to_string();
     };
@@ -746,7 +746,7 @@ pub(crate) fn computed_style_json(dom: &Dom, layout: &LayoutBindings, node: Node
 /// Page's image cache, keyed by the element's `src` attribute. A source the
 /// cache has not resolved yet reports `complete: false` and zero size; an
 /// empty `src` is complete (as in a browser).
-pub(crate) fn image_info_json(dom: &Dom, layout: &LayoutBindings, node: NodeId) -> String {
+pub fn image_info_json(dom: &Dom, layout: &LayoutBindings, node: NodeId) -> String {
     let src = dom.attr(node, "src").unwrap_or("").trim().to_string();
     let (mut width, mut height, mut known) = (0u32, 0u32, false);
     if !src.is_empty() {
@@ -804,7 +804,7 @@ fn bounding_rect_parts(dom: &Dom, layout: &LayoutBindings, node: NodeId) -> (i32
 }
 
 /// `element.getBoundingClientRect()` as JSON (border box laid out by jawn-web).
-pub(crate) fn bounding_rect_json(dom: &Dom, layout: &LayoutBindings, node: NodeId) -> String {
+pub fn bounding_rect_json(dom: &Dom, layout: &LayoutBindings, node: NodeId) -> String {
     let (x, y, width, height) = bounding_rect_parts(dom, layout, node);
     format!(
         "{{\"x\":{},\"y\":{},\"width\":{},\"height\":{},\"top\":{},\"left\":{},\"right\":{},\"bottom\":{}}}",
@@ -822,7 +822,7 @@ pub(crate) fn bounding_rect_json(dom: &Dom, layout: &LayoutBindings, node: NodeI
 /// `document.elementsFromPoint(x, y)` as a JSON array of node ids, innermost
 /// first. Uses the same depth/recency hit test as pointer input
 /// (`Dom::element_at_point`) and walks the hit element's ancestors.
-pub(crate) fn elements_from_point_json(
+pub fn elements_from_point_json(
     dom: &Dom,
     layout: &LayoutBindings,
     x: i32,
@@ -850,7 +850,7 @@ pub(crate) fn elements_from_point_json(
 
 /// `element.clientWidth`/`clientHeight` as JSON (padding box: border box
 /// minus borders, the layout jawn-web actually placed).
-pub(crate) fn client_metrics_json(dom: &Dom, layout: &LayoutBindings, node: NodeId) -> String {
+pub fn client_metrics_json(dom: &Dom, layout: &LayoutBindings, node: NodeId) -> String {
     // In a browser the root element is the scrolling element: its client box is
     // the viewport, not the laid-out html box. jQuery's $(window).height() reads
     // documentElement.clientHeight, which had sized the Manager's desk canvas
@@ -871,13 +871,13 @@ pub(crate) fn client_metrics_json(dom: &Dom, layout: &LayoutBindings, node: Node
 }
 
 /// `window.innerWidth`/`innerHeight` as JSON.
-pub(crate) fn viewport_json(layout: &LayoutBindings) -> String {
+pub fn viewport_json(layout: &LayoutBindings) -> String {
     let (width, height) = lock_viewport(layout);
     format!("{{\"width\":{},\"height\":{}}}", width, height)
 }
 
 /// `element.scrollWidth`/`scrollHeight` as JSON (scrollable content extent).
-pub(crate) fn scroll_metrics_json(dom: &Dom, layout: &LayoutBindings, node: NodeId) -> String {
+pub fn scroll_metrics_json(dom: &Dom, layout: &LayoutBindings, node: NodeId) -> String {
     let (width, height) = match element_box_for(dom, layout, node) {
         Some(element_box) => (element_box.scroll_width, element_box.scroll_height),
         None => (0, 0),
@@ -886,7 +886,7 @@ pub(crate) fn scroll_metrics_json(dom: &Dom, layout: &LayoutBindings, node: Node
 }
 
 /// Clamp a requested scroll offset to the element's scrollable extent.
-pub(crate) fn clamped_scroll(
+pub fn clamped_scroll(
     dom: &Dom,
     layout: &LayoutBindings,
     node: NodeId,

@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/modules.rs engine/crates/jawn-web-text/src/html.rs engine/crates/jawn-web/src/events.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web-net/src/storage.rs engine/crates/jawn-web/tests/a4_next_five_slices.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md engine/crates/jawn-web-text/src/lib.rs
+# tests-for: engine/crates/jawn-web/src/modules.rs engine/crates/jawn-web-text/src/html.rs engine/crates/jawn-web-dom/src/events.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web-net/src/storage.rs engine/crates/jawn-web/tests/a4_next_five_slices.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md engine/crates/jawn-web-text/src/lib.rs
 # covers:    five A4 slices: module namespace re-export (`export * as`),
 #            `<noscript>` raw text, the engine pointer/touch/wheel/IME event
 #            bridge, LRU storage eviction under the house policy and the DOM
@@ -15,6 +15,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $domdir = "$root/engine/crates/jawn-web-dom";
 my $netdir = "$root/engine/crates/jawn-web-net";
 my $jtext = "$root/engine/crates/jawn-web-text";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
@@ -47,7 +48,7 @@ like($acceptance, qr/A4\.1 `<noscript>` raw text landed 2026-12-24/,
 	'and the acceptance plan records it');
 
 # Slice 3: A4.3 pointer/touch/wheel/IME event bridge.
-my $events = read_file("$crate/src/events.rs");
+my $events = read_file("$domdir/src/events.rs");
 my $bindings = read_file("$crate/src/dom_bindings.rs");
 like($events, qr/pub fn pointer_event\b/, 'pointer events are modelled');
 like($events, qr/pub fn pointer_down\b/, 'pointer down/move/up/cancel exist');

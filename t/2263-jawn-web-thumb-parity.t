@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/style.rs engine/crates/jawn-web/src/layout.rs engine/crates/jawn-web/src/css.rs engine/crates/jawn-ui/src/scene.rs engine/crates/jawn-ui/src/shape.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-dom/src/style.rs engine/crates/jawn-web-dom/src/layout.rs engine/crates/jawn-web-dom/src/css.rs engine/crates/jawn-ui/src/scene.rs engine/crates/jawn-ui/src/shape.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    The fixed *_thumb scale renders in jawn-web as it does in Qt WebEngine
 #            and WebKitGTK on the table: calc() border-radius through the theme's
 #            nested --jawnos-corner, :where() selector lists kept whole, centred
@@ -13,9 +13,9 @@ use Test::More;
 use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
-my $style = read_file("$root/engine/crates/jawn-web/src/style.rs");
-my $layout = read_file("$root/engine/crates/jawn-web/src/layout.rs");
-my $css = read_file("$root/engine/crates/jawn-web/src/css.rs");
+my $style = read_file("$root/engine/crates/jawn-web-dom/src/style.rs");
+my $layout = read_file("$root/engine/crates/jawn-web-dom/src/layout.rs");
+my $css = read_file("$root/engine/crates/jawn-web-dom/src/css.rs");
 my $scene = read_file("$root/engine/crates/jawn-ui/src/scene.rs");
 my $shape = read_file("$root/engine/crates/jawn-ui/src/shape.rs");
 my $design = read_file("$root/docs/compositor-backed-engine.md");

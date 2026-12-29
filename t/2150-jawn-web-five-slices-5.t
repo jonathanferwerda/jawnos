@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnjs/src/ast.rs engine/crates/jawnjs/src/parser.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawn-web/src/canvas.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawnjs/src/ast.rs engine/crates/jawnjs/src/parser.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawn-web-dom/src/canvas.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five jawn-web slices: A4.6 jawnjs arrow functions, A4.6 jawnjs
 #            destructuring declarations/loop targets, A4.6 jawnjs spread in
 #            calls/arrays/objects, A7 canvas getImageData/putImageData and A7
@@ -16,6 +16,7 @@ use File::Slurp qw(read_file);
 my $root = abs_path("$FindBin::Bin/..");
 my $jawnjs = "$root/engine/crates/jawnjs";
 my $crate = "$root/engine/crates/jawn-web";
+my $domdir = "$root/engine/crates/jawn-web-dom";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 
@@ -63,7 +64,7 @@ like($acceptance, qr/A4\.6 jawnjs spread expansion landed 2026-12-24/,
 	'and the acceptance plan records it');
 
 # Slice 4: A7 canvas image data.
-my $canvas = read_file("$crate/src/canvas.rs");
+my $canvas = read_file("$domdir/src/canvas.rs");
 like($canvas, qr/pub fn image_region\b/, 'canvas regions can be read');
 like($canvas, qr/pub fn put_image_region\b/, 'and replaced');
 like($canvas, qr/pub fn get_image_data\b/, 'getImageData is present');

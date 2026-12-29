@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/css.rs engine/crates/jawn-web/src/style.rs engine/crates/jawn-web/tests/a4_house_css_caps.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-dom/src/css.rs engine/crates/jawn-web-dom/src/style.rs engine/crates/jawn-web/tests/a4_house_css_caps.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    A4.4 house CSS/display policy caps: the house user stylesheet's
 #            overflow cap, body font, tracking-pixel rules, the font-size
 #            floor, fixed-overlay downgrade and 1px tracking-pixel hiding,
@@ -14,9 +14,10 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $domdir = "$root/engine/crates/jawn-web-dom";
 my $manifest = "$root/engine/Cargo.toml";
-my $css = read_file("$crate/src/css.rs");
-my $style = read_file("$crate/src/style.rs");
+my $css = read_file("$domdir/src/css.rs");
+my $style = read_file("$domdir/src/style.rs");
 my $test = read_file("$crate/tests/a4_house_css_caps.rs");
 my $engine_doc = read_file("$root/docs/compositor-backed-engine.md");
 my $compat_doc = read_file("$root/docs/engine-a-compatibility.md");

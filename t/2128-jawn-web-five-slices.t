@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web-core/src/pins.rs engine/crates/jawn-web-net/src/storage.rs engine/crates/jawn-web-net/src/net.rs engine/crates/jawn-web-net/src/websocket.rs engine/crates/jawn-web/src/canvas.rs engine/crates/jawn-web/src/modules.rs engine/crates/jawn-web-net/src/trust.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web-core/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-core/src/pins.rs engine/crates/jawn-web-net/src/storage.rs engine/crates/jawn-web-net/src/net.rs engine/crates/jawn-web-net/src/websocket.rs engine/crates/jawn-web-dom/src/canvas.rs engine/crates/jawn-web/src/modules.rs engine/crates/jawn-web-net/src/trust.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web-core/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five jawn-web slices built from the B baseline: SameSite and
 #            third-party cookie policy, fetch Headers/request headers, Canvas
 #            2D affine transforms, literal dynamic import() and certificate
@@ -15,6 +15,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $domdir = "$root/engine/crates/jawn-web-dom";
 my $netdir = "$root/engine/crates/jawn-web-net";
 my $core = "$root/engine/crates/jawn-web-core";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
@@ -53,15 +54,15 @@ like($acceptance, qr/fetch `Headers` and request headers landed 2026-12-24/,
 	'and the acceptance plan records them');
 
 # Slice 3: Canvas 2D affine transforms.
-like(read_file("$crate/src/canvas.rs"), qr/struct Affine\b/,
+like(read_file("$domdir/src/canvas.rs"), qr/struct Affine\b/,
 	'Canvas 2D carries an affine transform');
-like(read_file("$crate/src/canvas.rs"), qr/pub fn translate\b/,
+like(read_file("$domdir/src/canvas.rs"), qr/pub fn translate\b/,
 	'with translate/scale/rotate/transform methods');
-like(read_file("$crate/src/canvas.rs"), qr/pub fn set_transform\b/,
+like(read_file("$domdir/src/canvas.rs"), qr/pub fn set_transform\b/,
 	'and setTransform/resetTransform');
-like(read_file("$crate/src/canvas.rs"), qr/__jawn_canvas_set_transform/,
+like(read_file("$domdir/src/canvas.rs"), qr/__jawn_canvas_set_transform/,
 	'exposed through the canvas host functions');
-like(read_file("$crate/src/canvas.rs"), qr/translate: function/,
+like(read_file("$domdir/src/canvas.rs"), qr/translate: function/,
 	'and the jawnosCanvas shim');
 like($design, qr/Canvas 2D affine transforms landed 2026-12-24/,
 	'the design note records canvas transforms');

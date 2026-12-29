@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/webgl.rs engine/crates/jawn-web-leaf/src/audio.rs engine/crates/jawn-web/src/image_decode.rs engine/crates/jawn-web-leaf/src/media.rs engine/crates/jawn-web-leaf/src/rtc.rs engine/crates/jawn-web/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/webgl.rs engine/crates/jawn-web-leaf/src/audio.rs engine/crates/jawn-web-dom/src/image_decode.rs engine/crates/jawn-web-leaf/src/media.rs engine/crates/jawn-web-leaf/src/rtc.rs engine/crates/jawn-web/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A7 jawn-web slices: WebGL depth/blend/cull state, WebAudio
 #            analyser and wave shaper, baseline JPEG decode, the
 #            MediaSource/SourceBuffer shim, and RTC binary data channels.
@@ -15,6 +15,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $domdir = "$root/engine/crates/jawn-web-dom";
 my $leaf = "$root/engine/crates/jawn-web-leaf";
 my $lib = read_file("$crate/src/lib.rs");
 my $design = read_file("$root/docs/compositor-backed-engine.md");
@@ -61,7 +62,7 @@ like($acceptance, qr/A7 WebAudio analyser and wave shaper landed 2026-12-24/,
 	'and the acceptance plan records it');
 
 # Slice 3: A7 baseline JPEG decode.
-my $image = read_file("$crate/src/image_decode.rs");
+my $image = read_file("$domdir/src/image_decode.rs");
 like($image, qr/ImageFormat::Jpeg/, 'JPEG is an image format');
 like($image, qr/fn decode_jpeg\b/, 'JPEG baseline scans decode');
 like($image, qr/fn jpeg_idct\b/, 'with an 8x8 IDCT');

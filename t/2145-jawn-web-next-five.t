@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/accessibility.rs engine/crates/jawn-web-leaf/src/indexeddb.rs engine/crates/jawn-web-net/src/webauthn.rs engine/crates/jawn-web/src/layout.rs engine/crates/jawn-web/src/css.rs engine/crates/jawn-web/src/dom.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/accessibility.rs engine/crates/jawn-web-leaf/src/indexeddb.rs engine/crates/jawn-web-net/src/webauthn.rs engine/crates/jawn-web-dom/src/layout.rs engine/crates/jawn-web-dom/src/css.rs engine/crates/jawn-web-dom/src/dom.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five jawn-web slices: the A9 AT-SPI and Android accessibility
 #            bridge, A5 IndexedDB secondary indexes and key ranges, A5 WebAuthn
 #            attestation object decoding and ES256 packed self-attestation,
@@ -17,6 +17,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $domdir = "$root/engine/crates/jawn-web-dom";
 my $leaf = "$root/engine/crates/jawn-web-leaf";
 my $netdir = "$root/engine/crates/jawn-web-net";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
@@ -79,12 +80,12 @@ like($acceptance, qr/WebAuthn attestation object and packed self-attestation lan
 	'and the acceptance plan records it');
 
 # Slice 4: A3 nested positioned ancestors and inline relative offsets.
-like(read_file("$crate/src/layout.rs"), qr/struct PositionedBlock\b/,
+like(read_file("$domdir/src/layout.rs"), qr/struct PositionedBlock\b/,
 	'the nearest positioned ancestor is tracked');
-like(read_file("$crate/src/layout.rs"),
+like(read_file("$domdir/src/layout.rs"),
 	qr/fn nested_positioned_ancestor_is_the_absolute_containing_block\b/,
 	'covered by the nested ancestor test');
-like(read_file("$crate/src/layout.rs"),
+like(read_file("$domdir/src/layout.rs"),
 	qr/fn inline_relative_offset_shifts_text_without_moving_the_line\b/,
 	'and the inline relative offset test');
 like($design, qr/nested positioned ancestors and inline relative offsets landed/,
@@ -93,19 +94,19 @@ like($acceptance, qr/nested positioned ancestors and inline relative offsets lan
 	'and the acceptance plan records it');
 
 # Slice 5: A2/A3 CSS :has(), :focus-within, :focus-visible, :placeholder-shown.
-like(read_file("$crate/src/css.rs"), qr/FocusWithin/,
+like(read_file("$domdir/src/css.rs"), qr/FocusWithin/,
 	'focus-within is modelled');
-like(read_file("$crate/src/css.rs"), qr/FocusVisible/,
+like(read_file("$domdir/src/css.rs"), qr/FocusVisible/,
 	'focus-visible is modelled');
-like(read_file("$crate/src/css.rs"), qr/PlaceholderShown/,
+like(read_file("$domdir/src/css.rs"), qr/PlaceholderShown/,
 	'placeholder-shown is modelled');
-like(read_file("$crate/src/css.rs"), qr/PseudoClass::Has \{/,
+like(read_file("$domdir/src/css.rs"), qr/PseudoClass::Has \{/,
 	'has() is parsed');
-like(read_file("$crate/src/css.rs"), qr/fn has_descendant_matching\b/,
+like(read_file("$domdir/src/css.rs"), qr/fn has_descendant_matching\b/,
 	'with descendant matching');
-like(read_file("$crate/src/dom.rs"), qr/fn is_focus_within\b/,
+like(read_file("$domdir/src/dom.rs"), qr/fn is_focus_within\b/,
 	'the live DOM answers focus-within');
-like(read_file("$crate/src/css.rs"),
+like(read_file("$domdir/src/css.rs"),
 	qr/fn parses_and_matches_has_focus_within_and_placeholder_shown\b/,
 	'covered by the selector tests');
 like($design, qr/CSS :has\(\), :focus-within, :focus-visible and :placeholder-shown/,

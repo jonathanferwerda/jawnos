@@ -2653,7 +2653,7 @@ fn match_pattern_atoms(atoms: &[PatternAtom], text: &[char]) -> bool {
 
 /// Shared constraint validation flags for a live control or a parsed-tree
 /// snapshot.
-pub(crate) fn control_validity_flags(
+pub fn control_validity_flags(
     tag: &str,
     kind: &str,
     value: &str,
@@ -2758,7 +2758,7 @@ pub(crate) fn control_validity_flags(
 /// Whether a control has a range (`min`/`max`) and its value sits within it:
 /// `Some(true)` in range, `Some(false)` out of range, `None` when no range
 /// applies (not a number/range input, no bound, empty or unparseable value).
-pub(crate) fn control_range_status(
+pub fn control_range_status(
     tag: &str,
     kind: &str,
     value: &str,
@@ -2780,7 +2780,7 @@ pub(crate) fn control_range_status(
 }
 
 /// Shared constraint validation for a live control or a parsed-tree snapshot.
-pub(crate) fn control_value_valid(
+pub fn control_value_valid(
     tag: &str,
     kind: &str,
     value: &str,
@@ -4711,7 +4711,7 @@ mod host_input_tests {
 
     #[test]
     fn host_input_clicks_focuses_types_and_composes() {
-        let document = crate::html::parse("<input id=\"name\" style=\"width: 40px; height: 12px;\">");
+        let document = jawn_web_text::html::parse("<input id=\"name\" style=\"width: 40px; height: 12px;\">");
         let sheet = StyleSheet::parse("");
         let boxes = layout_element_boxes(&document, &sheet, 100, 30);
         let input_box = boxes.iter().max_by_key(|b| b.path.len()).expect("input box");
@@ -4774,7 +4774,7 @@ mod host_input_tests {
     fn pointer_events_none_overlay_passes_through_hit_test() {
         let html = "<button id=\"b\" style=\"position:absolute;left:0;top:0;width:100px;height:100px;\">Go</button>\
 <div id=\"overlay\" class=\"off\" style=\"position:absolute;left:0;top:0;width:100px;height:100px;\"></div>";
-        let document = crate::html::parse(html);
+        let document = jawn_web_text::html::parse(html);
         let sheet = StyleSheet::parse(".off { pointer-events: none; }");
         let boxes = layout_element_boxes(&document, &sheet, 200, 200);
         let dom = Dom::parse(html);
@@ -4798,7 +4798,7 @@ mod host_input_tests {
     #[test]
     fn pointer_axis_dispatches_wheel_to_the_hit_element() {
         let html = "<div id='list' style='position:absolute;left:0;top:0;width:200px;height:200px;'><div id='apps' style='position:absolute;left:0;top:0;width:120px;height:120px;'>apps</div></div>";
-        let document = crate::html::parse(html);
+        let document = jawn_web_text::html::parse(html);
         let sheet = StyleSheet::parse("");
         let boxes = layout_element_boxes(&document, &sheet, 200, 200);
         let mut dom = Dom::parse(html);

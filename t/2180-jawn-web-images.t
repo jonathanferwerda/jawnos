@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/image_decode.rs engine/crates/jawn-web/src/layout.rs engine/crates/jawn-web/src/style.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/src/dynamic_assets.rs engine/crates/jawn-web/tests/icon_images.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-dom/src/image_decode.rs engine/crates/jawn-web-dom/src/layout.rs engine/crates/jawn-web-dom/src/style.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/src/dynamic_assets.rs engine/crates/jawn-web/tests/icon_images.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    jawn-web same-origin <img src> image loading (job 00000475):
 #            load_image_source advertises the lossless WebP sidecar for
 #            icon-set .svg URLs, ImageCache preloads the document's img src
@@ -17,9 +17,10 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $domdir = "$root/engine/crates/jawn-web-dom";
 my $lib = read_file("$crate/src/lib.rs");
-my $image = read_file("$crate/src/image_decode.rs");
-my $layout = read_file("$crate/src/layout.rs");
+my $image = read_file("$domdir/src/image_decode.rs");
+my $layout = read_file("$domdir/src/layout.rs");
 my $dynamic = read_file("$crate/src/dynamic_assets.rs");
 my $test = read_file("$crate/tests/icon_images.rs");
 my $design = read_file("$root/docs/compositor-backed-engine.md");
@@ -42,7 +43,7 @@ like($layout, qr/pub fn render_scene_with_canvas_slots_and_images\b/,
 	'and the canvas-slot renderer takes it too');
 like($layout, qr/fn img_src_and_background_paint_from_the_image_cache\b/,
 	'with an img/background cache paint test');
-like(read_file("$crate/src/style.rs"), qr/element\.tag != "img"/,
+like(read_file("$domdir/src/style.rs"), qr/element\.tag != "img"/,
 	'an img box has no grey UA background placeholder');
 like($lib, qr/pub image_cache: ImageCache/, 'Page owns the image cache');
 like($lib, qr/pub fn set_page_url\b/, 'Page remembers its URL for relative image srcs');

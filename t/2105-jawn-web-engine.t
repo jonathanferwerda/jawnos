@@ -16,6 +16,7 @@ use File::Slurp qw(read_file);
 my $root = abs_path("$FindBin::Bin/..");
 my $manifest = "$root/engine/Cargo.toml";
 my $crate = "$root/engine/crates/jawn-web";
+my $domdir = "$root/engine/crates/jawn-web-dom";
 my $netdir = "$root/engine/crates/jawn-web-net";
 my $jtext = "$root/engine/crates/jawn-web-text";
 my $core = "$root/engine/crates/jawn-web-core";
@@ -31,13 +32,13 @@ like(read_file("$crate/src/lib.rs"), qr/pub fn render_html/,
 	'and a parse-render convenience');
 like(read_file("$jtext/src/html.rs"), qr/pub fn parse/,
 	'the HTML tokenizer/tree builder is present');
-like(read_file("$crate/src/css.rs"), qr/pub struct StyleSheet/,
+like(read_file("$domdir/src/css.rs"), qr/pub struct StyleSheet/,
 	'the CSS parser and stylesheet are present');
-like(read_file("$crate/src/style.rs"), qr/pub struct ComputedStyle/,
+like(read_file("$domdir/src/style.rs"), qr/pub struct ComputedStyle/,
 	'style computation is present');
-like(read_file("$crate/src/layout.rs"), qr/pub fn render_scene/,
+like(read_file("$domdir/src/layout.rs"), qr/pub fn render_scene/,
 	'layout paints into the retained scene');
-like(read_file("$crate/src/layout.rs"),
+like(read_file("$domdir/src/layout.rs"),
 	qr/fn inline_text_wraps_within_the_block_width/,
 	'and carries a wrapping test');
 like(read_file("$crate/examples/render.rs"), qr/render_html/,
@@ -65,46 +66,46 @@ like(read_file($manifest), qr/\[profile\.release\][^\[]*incremental = true/s,
 ok(!-e "$crate/build.rs", 'there is no embedded-VM build script any more');
 ok(!-e "$crate/src/spidermonkey.rs", 'no SpiderMonkey runtime module remains');
 ok(!-e "$crate/c/spidermonkey_shim.cpp", 'no SpiderMonkey C shim remains');
-like(read_file("$crate/src/dom.rs"), qr/pub struct Dom/,
+like(read_file("$domdir/src/dom.rs"), qr/pub struct Dom/,
 	'the live DOM module is present');
-like(read_file("$crate/src/dom.rs"), qr/pub fn query_selector/,
+like(read_file("$domdir/src/dom.rs"), qr/pub fn query_selector/,
 	'with selector queries');
-like(read_file("$crate/src/dom.rs"), qr/pub fn append_child/,
+like(read_file("$domdir/src/dom.rs"), qr/pub fn append_child/,
 	'and tree mutation');
-like(read_file("$crate/src/dom.rs"), qr/pub struct Invalidation/,
+like(read_file("$domdir/src/dom.rs"), qr/pub struct Invalidation/,
 	'and style/layout invalidation flags');
-like(read_file("$crate/src/events.rs"), qr/pub fn dispatch_event/,
+like(read_file("$domdir/src/events.rs"), qr/pub fn dispatch_event/,
 	'event dispatch walks the DOM');
-like(read_file("$crate/src/events.rs"), qr/pub fn add_event_listener/,
+like(read_file("$domdir/src/events.rs"), qr/pub fn add_event_listener/,
 	'with capture and bubble listeners');
-like(read_file("$crate/src/events.rs"), qr/pub fn with_pointer/,
+like(read_file("$domdir/src/events.rs"), qr/pub fn with_pointer/,
 	'events carry mouse, wheel and pointer fields');
-like(read_file("$crate/src/forms.rs"), qr/pub fn form_data/,
+like(read_file("$domdir/src/forms.rs"), qr/pub fn form_data/,
 	'forms collect successful control data');
-like(read_file("$crate/src/forms.rs"), qr/pub fn submit_form/,
+like(read_file("$domdir/src/forms.rs"), qr/pub fn submit_form/,
 	'and validate, dispatch and submit');
 like(read_file("$crate/src/lib.rs"), qr/pub dom: Dom/,
 	'the page owns the live DOM');
-like(read_file("$crate/src/style.rs"), qr/pub enum FlexDirection/,
+like(read_file("$domdir/src/style.rs"), qr/pub enum FlexDirection/,
 	'flexbox style properties are modelled');
-like(read_file("$crate/src/layout.rs"), qr/fn layout_flex_row/,
+like(read_file("$domdir/src/layout.rs"), qr/fn layout_flex_row/,
 	'and row/column flex containers lay out');
 like(read_file("$jtext/src/bidi.rs"), qr/pub fn visual_runs/,
 	'the bidi seam resolves visual runs');
-like(read_file("$crate/src/style.rs"), qr/pub enum FloatSide/,
+like(read_file("$domdir/src/style.rs"), qr/pub enum FloatSide/,
 	'float and clear properties are modelled');
-like(read_file("$crate/src/layout.rs"),
+like(read_file("$domdir/src/layout.rs"),
 	qr/fn float_left_pushes_following_text_to_the_right/,
 	'and floats wrap inline content and clear blocks');
-like(read_file("$crate/src/dom.rs"), qr/pub fn inner_html/,
+like(read_file("$domdir/src/dom.rs"), qr/pub fn inner_html/,
 	'the DOM serializes inner HTML');
-like(read_file("$crate/src/dom.rs"), qr/pub fn take_mutations/,
+like(read_file("$domdir/src/dom.rs"), qr/pub fn take_mutations/,
 	'and records mutations');
-like(read_file("$crate/src/events.rs"), qr/pub fn stop_immediate_propagation/,
+like(read_file("$domdir/src/events.rs"), qr/pub fn stop_immediate_propagation/,
 	'event dispatch supports immediate stop');
-like(read_file("$crate/src/forms.rs"), qr/pub fn focus/,
+like(read_file("$domdir/src/forms.rs"), qr/pub fn focus/,
 	'focus dispatches focus and blur');
-like(read_file("$crate/src/forms.rs"), qr/pub fn is_disabled/,
+like(read_file("$domdir/src/forms.rs"), qr/pub fn is_disabled/,
 	'forms handle disabled fieldsets');
 like(read_file("$crate/src/lib.rs"), qr/pub struct SceneCache/,
 	'the page scene cache consumes invalidation');
@@ -126,13 +127,13 @@ like(read_file("$netdir/src/net.rs"), qr/pub fn resolve_url/,
 	'and URLs resolve against a page');
 like(read_file("$crate/src/lib.rs"), qr/pub network: Network/,
 	'the page owns a network');
-like(read_file("$crate/src/css.rs"), qr/pub enum Combinator/,
+like(read_file("$domdir/src/css.rs"), qr/pub enum Combinator/,
 	'selector combinators are modelled');
-like(read_file("$crate/src/css.rs"), qr/pub struct AttributeSelector/,
+like(read_file("$domdir/src/css.rs"), qr/pub struct AttributeSelector/,
 	'and attribute selectors');
-like(read_file("$crate/src/dom.rs"), qr/pub fn add_mutation_observer/,
+like(read_file("$domdir/src/dom.rs"), qr/pub fn add_mutation_observer/,
 	'the DOM has a mutation observer registry');
-like(read_file("$crate/src/dom.rs"), qr/pub fn flush_mutation_observers/,
+like(read_file("$domdir/src/dom.rs"), qr/pub fn flush_mutation_observers/,
 	'with batched delivery');
 like(read_file("$netdir/src/websocket.rs"), qr/pub struct WebSocket\b/,
 	'the WebSocket client is present');
@@ -142,13 +143,13 @@ like(read_file("$netdir/src/xhr.rs"), qr/pub struct XhrHub/,
 	'XHR instances are managed per page');
 like(read_file("$crate/src/lib.rs"), qr/pub xhr: XhrHub/,
 	'and the page owns the XHR hub');
-like(read_file("$crate/src/css.rs"), qr/pub enum PseudoClass/,
+like(read_file("$domdir/src/css.rs"), qr/pub enum PseudoClass/,
 	'pseudo-class selectors are modelled');
-like(read_file("$crate/src/dom.rs"), qr/fn bake_control_state/,
+like(read_file("$domdir/src/dom.rs"), qr/fn bake_control_state/,
 	'live form state bakes into the layout snapshot');
-like(read_file("$crate/src/style.rs"), qr/fn apply_form_control_ua/,
+like(read_file("$domdir/src/style.rs"), qr/fn apply_form_control_ua/,
 	'form controls get UA box defaults');
-like(read_file("$crate/src/layout.rs"), qr/fn control_label/,
+like(read_file("$domdir/src/layout.rs"), qr/fn control_label/,
 	'and paint their labels and boxes');
 like(read_file("$netdir/src/cache.rs"), qr/pub struct HttpCache/,
 	'the HTTP cache is present');
@@ -168,21 +169,21 @@ like(read_file("$netdir/src/net.rs"), qr/pub struct NativeTlsTransport/,
 	'the HTTPS transport is present');
 like(read_file("$netdir/src/websocket.rs"), qr/pub fn connect_tls/,
 	'and WebSocket has a wss connection');
-like(read_file("$crate/src/css.rs"), qr/pub fn matches_tree/,
+like(read_file("$domdir/src/css.rs"), qr/pub fn matches_tree/,
 	'selector matching resolves siblings in the parsed tree');
-like(read_file("$crate/src/forms.rs"), qr/pub fn selected_values/,
+like(read_file("$domdir/src/forms.rs"), qr/pub fn selected_values/,
 	'multiple selects expose all selected values');
-like(read_file("$crate/src/forms.rs"), qr/fn matches_pattern/,
+like(read_file("$domdir/src/forms.rs"), qr/fn matches_pattern/,
 	'pattern constraints validate text inputs');
-like(read_file("$crate/src/layout.rs"), qr/fn select_label/,
+like(read_file("$domdir/src/layout.rs"), qr/fn select_label/,
 	'and multiple select labels join');
-like(read_file("$crate/src/forms.rs"), qr/pub fn control_validity/,
+like(read_file("$domdir/src/forms.rs"), qr/pub fn control_validity/,
 	'controls expose constraint validity');
-like(read_file("$crate/src/forms.rs"), qr/pub fn tab_order/,
+like(read_file("$domdir/src/forms.rs"), qr/pub fn tab_order/,
 	'focus order follows tabindex');
-like(read_file("$crate/src/forms.rs"), qr/pub fn focus_next/,
+like(read_file("$domdir/src/forms.rs"), qr/pub fn focus_next/,
 	'and tab navigation moves focus');
-like(read_file("$crate/src/css.rs"), qr/fn tree_control_validity/,
+like(read_file("$domdir/src/css.rs"), qr/fn tree_control_validity/,
 	'parsed-tree selectors check validity');
 like(read_file("$netdir/src/websocket.rs"), qr/pub struct WebSocketHub/,
 	'the WebSocket event-loop hub is present');
@@ -214,13 +215,13 @@ like(read_file("$netdir/src/cache_storage.rs"), qr/pub const JAWNOS_CACHES_SHIM_
 	'with host functions and a JS shim');
 like(read_file("$crate/src/lib.rs"), qr/pub fn install_cache_storage_host_functions/,
 	'and page Cache Storage wiring');
-like(read_file("$crate/src/canvas.rs"), qr/pub struct Canvas2D/,
+like(read_file("$domdir/src/canvas.rs"), qr/pub struct Canvas2D/,
 	'the Canvas 2D core rasterizer is present');
-like(read_file("$crate/src/canvas.rs"), qr/pub fn fill_polygon/,
+like(read_file("$domdir/src/canvas.rs"), qr/pub fn fill_polygon/,
 	'with rectangle, line and polygon painting');
-like(read_file("$crate/src/css.rs"), qr/pub struct MediaQuery/,
+like(read_file("$domdir/src/css.rs"), qr/pub struct MediaQuery/,
 	'CSS media queries are modelled');
-like(read_file("$crate/src/css.rs"), qr/pub fn for_viewport/,
+like(read_file("$domdir/src/css.rs"), qr/pub fn for_viewport/,
 	'and the stylesheet filters rules for a viewport');
 like(read_file("$netdir/src/webauthn.rs"), qr/pub struct WebAuthn/,
 	'the WebAuthn credential core is present');
@@ -240,9 +241,9 @@ like(read_file("$leaf/src/audio.rs"), qr/pub enum Waveform/,
 	'with oscillator waveforms and gain');
 like(read_file("$crate/src/lib.rs"), qr/pub fn install_web_audio_host_functions/,
 	'and page WebAudio wiring');
-like(read_file("$crate/src/canvas.rs"), qr/pub struct CanvasHub/,
+like(read_file("$domdir/src/canvas.rs"), qr/pub struct CanvasHub/,
 	'the JS canvas hub is present');
-like(read_file("$crate/src/canvas.rs"), qr/pub const JAWNOS_CANVAS_SHIM_JS/,
+like(read_file("$domdir/src/canvas.rs"), qr/pub const JAWNOS_CANVAS_SHIM_JS/,
 	'with host functions and a JS shim');
 like(read_file("$crate/src/lib.rs"), qr/pub fn install_canvas_host_functions/,
 	'and page canvas wiring');
@@ -260,25 +261,25 @@ like(read_file("$netdir/src/cache.rs"), qr/pub fn save_to_path/,
 	'the cache persists to disk');
 like(read_file("$netdir/src/cache.rs"), qr/pub fn load_from_path/,
 	'and loads back');
-like(read_file("$crate/src/forms.rs"), qr/pub fn edit_value/,
+like(read_file("$domdir/src/forms.rs"), qr/pub fn edit_value/,
 	'user edits dispatch input events');
-like(read_file("$crate/src/forms.rs"), qr/pub fn commit_value/,
+like(read_file("$domdir/src/forms.rs"), qr/pub fn commit_value/,
 	'and commit change events');
-like(read_file("$crate/src/forms.rs"), qr/pub fn set_files/,
+like(read_file("$domdir/src/forms.rs"), qr/pub fn set_files/,
 	'file inputs store host-chosen names');
-like(read_file("$crate/src/layout.rs"), qr/Choose File/,
+like(read_file("$domdir/src/layout.rs"), qr/Choose File/,
 	'and paint a file placeholder');
-like(read_file("$crate/src/forms.rs"), qr/pub fn insert_text/,
+like(read_file("$domdir/src/forms.rs"), qr/pub fn insert_text/,
 	'editable controls insert text at the selection');
-like(read_file("$crate/src/forms.rs"), qr/pub fn composition_start/,
+like(read_file("$domdir/src/forms.rs"), qr/pub fn composition_start/,
 	'and keep an IME composition preedit buffer');
 like(read_file("$crate/src/lib.rs"), qr/pub fn save_profile/,
 	'pages expose profile save and load helpers');
-like(read_file("$crate/src/css.rs"), qr/pub struct AnPlusB/,
+like(read_file("$domdir/src/css.rs"), qr/pub struct AnPlusB/,
 	'the an+b selector microsyntax is present');
-like(read_file("$crate/src/css.rs"), qr/Is\(Vec<CompoundSelector>\)/,
+like(read_file("$domdir/src/css.rs"), qr/Is\(Vec<CompoundSelector>\)/,
 	'and :is()/:where() selector lists');
-like(read_file("$crate/src/dom.rs"), qr/fn type_position/,
+like(read_file("$domdir/src/dom.rs"), qr/fn type_position/,
 	'live DOM targets resolve of-type positions');
 like(read_file("$crate/src/accessibility.rs"), qr/pub fn build_accessibility_tree/,
 	'the accessibility tree is built from the live DOM');
@@ -314,7 +315,7 @@ like(read_file("$netdir/src/storage.rs"), qr/pub struct CookiePolicy/,
 	'cookie policy is present');
 like(read_file("$netdir/src/storage.rs"), qr/pub struct StoragePolicy/,
 	'and storage policy');
-like(read_file("$crate/src/css.rs"), qr/HOUSE_STYLESHEET/,
+like(read_file("$domdir/src/css.rs"), qr/HOUSE_STYLESHEET/,
 	'the house user stylesheet is present');
 like(read_file("$crate/src/process.rs"), qr/pub struct ProcessTable/,
 	'the content-process isolation model is present');
@@ -780,8 +781,8 @@ SKIP: {
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
-	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawn-web -p jawn-web-core -p jawn-web-text -p jawn-web-net -p jawn-web-leaf 2>&1`;
-	is($? >> 8, 0, 'cargo test -p jawn-web -p jawn-web-core -p jawn-web-text -p jawn-web-net -p jawn-web-leaf passes') or diag($out);
+	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawn-web -p jawn-web-core -p jawn-web-text -p jawn-web-net -p jawn-web-leaf -p jawn-web-dom 2>&1`;
+	is($? >> 8, 0, 'cargo test -p jawn-web -p jawn-web-core -p jawn-web-text -p jawn-web-net -p jawn-web-leaf -p jawn-web-dom passes') or diag($out);
 	like($out, qr/test result: ok\./, 'the jawn-web, jawn-web-core, jawn-web-text, jawn-web-net and jawn-web-leaf unit tests ran');
 	like($out, qr/inline_text_wraps_within_the_block_width/,
 		'the layout wrapping test ran');
@@ -1220,14 +1221,14 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/Grid layout landed 2026-12-23/,
 	'and records the grid slice');
-like(read_file("$crate/src/style.rs"), qr/fn apply_replaced_ua/,
+like(read_file("$domdir/src/style.rs"), qr/fn apply_replaced_ua/,
 	'replaced elements get UA boxes from their attributes');
-like(read_file("$crate/src/layout.rs"),
+like(read_file("$domdir/src/layout.rs"),
 	qr/fn replaced_elements_paint_boxes_from_attributes_and_alt_text/,
 	'and paint their boxes and alt text');
-like(read_file("$crate/src/style.rs"), qr/replaced_intrinsic_size/,
+like(read_file("$domdir/src/style.rs"), qr/replaced_intrinsic_size/,
 	'replaced elements keep their attribute aspect ratio');
-like(read_file("$crate/src/layout.rs"), qr/fn fit_alt_text/,
+like(read_file("$domdir/src/layout.rs"), qr/fn fit_alt_text/,
 	'and fit img alt text to the content box');
 like(read_file("$root/docs/compositor-backed-engine.md"),
 	qr/A3 replaced-element attribute ratio and alt-text fitting landed 2026-12-25/,
@@ -1238,9 +1239,9 @@ like(read_file("$root/docs/compositor-backed-engine.md"),
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 replaced elements landed 2026-12-23/,
 	'and the acceptance plan records it');
-like(read_file("$crate/src/style.rs"), qr/pub enum Position/,
+like(read_file("$domdir/src/style.rs"), qr/pub enum Position/,
 	'positioning and insets are modelled');
-like(read_file("$crate/src/layout.rs"),
+like(read_file("$domdir/src/layout.rs"),
 	qr/fn absolute_position_places_boxes_out_of_flow/,
 	'and relative/absolute positioning lays out');
 like(read_file("$root/docs/compositor-backed-engine.md"),
@@ -1277,9 +1278,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/WebSocket subprotocols and close reason landed 2026-12-23/,
 	'and records the WebSocket subprotocol slice');
 
- like(read_file("$crate/src/style.rs"), qr/pub enum BoxSizing/,
+ like(read_file("$domdir/src/style.rs"), qr/pub enum BoxSizing/,
 	'box-sizing and min/max-height are modelled');
-like(read_file("$crate/src/layout.rs"),
+like(read_file("$domdir/src/layout.rs"),
 	qr/fn border_box_width_includes_padding_and_border/,
 	'border-box widths and height limits lay out');
 like($doc, qr/A3 box-sizing and height limits landed 2026-12-23/,
@@ -1288,9 +1289,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 box-sizing and height limits landed 2026-12-23/,
 	'and the acceptance plan records sizing');
 
-like(read_file("$crate/src/style.rs"), qr/pub enum TextTransform/,
+like(read_file("$domdir/src/style.rs"), qr/pub enum TextTransform/,
 	'text-transform is modelled');
-like(read_file("$crate/src/layout.rs"), qr/fn apply_text_transform/,
+like(read_file("$domdir/src/layout.rs"), qr/fn apply_text_transform/,
 	'and applied to collected text');
 like($doc, qr/A3 text-transform landed 2026-12-23/,
 	'and the design note records text-transform');
@@ -1298,9 +1299,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 text-transform landed 2026-12-23/,
 	'and the acceptance plan records text-transform');
 
-like(read_file("$crate/src/style.rs"), qr/pub enum Overflow/,
+like(read_file("$domdir/src/style.rs"), qr/pub enum Overflow/,
 	'overflow is modelled');
-like(read_file("$crate/src/layout.rs"),
+like(read_file("$domdir/src/layout.rs"),
 	qr/fn overflow_hidden_clips_children_to_the_box/,
 	'and overflow hidden clips children');
 like($doc, qr/A3 overflow hidden clipping landed 2026-12-23/,
@@ -1309,7 +1310,7 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 overflow hidden clipping landed 2026-12-23/,
 	'and the acceptance plan records overflow clipping');
 
-like(read_file("$crate/src/layout.rs"),
+like(read_file("$domdir/src/layout.rs"),
 	qr/fn border_radius_rounds_background_and_border/,
 	'and border-radius rounds the box');
 like($doc, qr/A3 border-radius landed 2026-12-23/,
@@ -1317,9 +1318,9 @@ like($doc, qr/A3 border-radius landed 2026-12-23/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 border-radius landed 2026-12-23/,
 	'and the acceptance plan records border-radius');
-like(read_file("$crate/src/style.rs"), qr/pub enum BackgroundSize/,
+like(read_file("$domdir/src/style.rs"), qr/pub enum BackgroundSize/,
 	'background repeat, position and size are modelled');
-like(read_file("$crate/src/layout.rs"), qr/fn paint_background_image/,
+like(read_file("$domdir/src/layout.rs"), qr/fn paint_background_image/,
 	'and background images tile at the declared size and position');
 like($doc, qr/A3 background repeat, position and size landed 2026-12-25/,
 	'and the design note records background repeat/position/size');
@@ -1327,9 +1328,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 background repeat, position and size landed 2026-12-25/,
 	'and the acceptance plan records background repeat/position/size');
 
-like(read_file("$crate/src/style.rs"), qr/pub enum BorderStyle/,
+like(read_file("$domdir/src/style.rs"), qr/pub enum BorderStyle/,
 	'border-style is modelled');
-like(read_file("$crate/src/layout.rs"),
+like(read_file("$domdir/src/layout.rs"),
 	qr/fn border_style_draws_dashed_and_dotted_borders/,
 	'and dashed/dotted borders paint');
 like($doc, qr/A3 border-style landed 2026-12-23/,
@@ -1338,9 +1339,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 border-style landed 2026-12-23/,
 	'and the acceptance plan records border-style');
 
-like(read_file("$crate/src/style.rs"), qr/pub struct TextDecoration/,
+like(read_file("$domdir/src/style.rs"), qr/pub struct TextDecoration/,
 	'text-decoration is modelled');
-like(read_file("$crate/src/layout.rs"),
+like(read_file("$domdir/src/layout.rs"),
 	qr/fn text_decoration_paints_underline_line_through_and_overline/,
 	'and decoration rules paint with text');
 like($doc, qr/A3 text-decoration landed 2026-12-23/,
@@ -1348,9 +1349,9 @@ like($doc, qr/A3 text-decoration landed 2026-12-23/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 text-decoration landed 2026-12-23/,
 	'and the acceptance plan records text-decoration');
-like(read_file("$crate/src/style.rs"), qr/pub enum TextDecorationStyle/,
+like(read_file("$domdir/src/style.rs"), qr/pub enum TextDecorationStyle/,
 	'text-decoration style and colour are modelled');
-like(read_file("$crate/src/layout.rs"), qr/fn paint_decoration_line/,
+like(read_file("$domdir/src/layout.rs"), qr/fn paint_decoration_line/,
 	'and decoration lines paint the chosen style');
 like($doc, qr/A3 text-decoration styles landed 2026-12-25/,
 	'and the design note records decoration styles');
@@ -1358,9 +1359,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 text-decoration styles landed 2026-12-25/,
 	'and the acceptance plan records decoration styles');
 
-like(read_file("$crate/src/style.rs"), qr/pub enum WhiteSpace/,
+like(read_file("$domdir/src/style.rs"), qr/pub enum WhiteSpace/,
 	'white-space is modelled');
-like(read_file("$crate/src/layout.rs"),
+like(read_file("$domdir/src/layout.rs"),
 	qr/fn white_space_nowrap_keeps_text_on_one_line/,
 	'and nowrap keeps text on one line');
 like($doc, qr/A3 white-space nowrap landed 2026-12-23/,
@@ -1369,7 +1370,7 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 white-space nowrap landed 2026-12-23/,
 	'and the acceptance plan records white-space nowrap');
 
-like(read_file("$crate/src/layout.rs"),
+like(read_file("$domdir/src/layout.rs"),
 	qr/fn text_indent_shifts_the_first_line_only/,
 	'and text-indent shifts the first line');
 like($doc, qr/A3 text-indent landed 2026-12-23/,
@@ -1378,9 +1379,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 text-indent landed 2026-12-23/,
 	'and the acceptance plan records text-indent');
 
-like(read_file("$crate/src/style.rs"), qr/pub enum VerticalAlign/,
+like(read_file("$domdir/src/style.rs"), qr/pub enum VerticalAlign/,
 	'vertical-align is modelled');
-like(read_file("$crate/src/layout.rs"),
+like(read_file("$domdir/src/layout.rs"),
 	qr/fn vertical_align_positions_inline_blocks_on_the_line/,
 	'and inline blocks align vertically');
 like($doc, qr/A3 vertical-align landed 2026-12-23/,
@@ -1388,7 +1389,7 @@ like($doc, qr/A3 vertical-align landed 2026-12-23/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 vertical-align landed 2026-12-23/,
 	'and the acceptance plan records vertical-align');
-like(read_file("$crate/src/style.rs"), qr/Percent\(i32\)/,
+like(read_file("$domdir/src/style.rs"), qr/Percent\(i32\)/,
 	'vertical-align accepts length and percentage offsets');
 like($doc, qr/A3 vertical-align length and percentage offsets landed 2026-12-25/,
 	'and the design note records vertical-align offsets');
@@ -1396,9 +1397,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 vertical-align length and percentage offsets landed 2026-12-25/,
 	'and the acceptance plan records vertical-align offsets');
 
-like(read_file("$crate/src/style.rs"), qr/fn apply_ua_typography/,
+like(read_file("$domdir/src/style.rs"), qr/fn apply_ua_typography/,
 	'UA typography defaults are applied');
-like(read_file("$crate/src/layout.rs"),
+like(read_file("$domdir/src/layout.rs"),
 	qr/fn ua_typography_renders_heading_hr_and_list_indent/,
 	'and render with sizes, rules and indentation');
 like($doc, qr/A3 UA typography defaults landed 2026-12-23/,
@@ -1407,7 +1408,7 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 UA typography defaults landed 2026-12-23/,
 	'and the acceptance plan records UA typography');
 
-like(read_file("$crate/src/layout.rs"),
+like(read_file("$domdir/src/layout.rs"),
 	qr/fn adjacent_block_margins_collapse_to_the_larger/,
 	'and adjacent block margins collapse');
 like($doc, qr/A3 vertical margin collapsing landed 2026-12-23/,
@@ -1416,7 +1417,7 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 vertical margin collapsing landed 2026-12-23/,
 	'and the acceptance plan records margin collapsing');
 
-like(read_file("$crate/src/layout.rs"),
+like(read_file("$domdir/src/layout.rs"),
 	qr/fn white_space_pre_preserves_spaces_and_newlines/,
 	'and pre whitespace keeps spaces and line feeds');
 like($doc, qr/A3 white-space pre modes landed 2026-12-23/,
@@ -1425,7 +1426,7 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 white-space pre modes landed 2026-12-23/,
 	'and the acceptance plan records pre whitespace modes');
 
-like(read_file("$crate/src/layout.rs"),
+like(read_file("$domdir/src/layout.rs"),
 	qr/fn line_height_advances_wrapped_lines/,
 	'and line-height advances wrapped lines');
 like($doc, qr/A3 line-height landed 2026-12-23/,
@@ -1434,7 +1435,7 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 line-height landed 2026-12-23/,
 	'and the acceptance plan records line-height');
 
-like(read_file("$crate/src/layout.rs"),
+like(read_file("$domdir/src/layout.rs"),
 	qr/fn list_items_paint_bullet_and_decimal_markers/,
 	'and list items paint their markers');
 like($doc, qr/A3 list markers landed 2026-12-23/,
@@ -1443,7 +1444,7 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 list markers landed 2026-12-23/,
 	'and the acceptance plan records list markers');
 
-like(read_file("$crate/src/layout.rs"),
+like(read_file("$domdir/src/layout.rs"),
 	qr/fn overflow_auto_paints_a_vertical_scrollbar_when_content_overflows/,
 	'and overflow auto paints a scrollbar');
 like($doc, qr/A3 overflow scrollbars landed 2026-12-23/,
@@ -1452,7 +1453,7 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 overflow scrollbars landed 2026-12-23/,
 	'and the acceptance plan records overflow scrollbars');
 
-like(read_file("$crate/src/layout.rs"),
+like(read_file("$domdir/src/layout.rs"),
 	qr/fn opacity_blends_the_block_and_its_children/,
 	'and opacity blends a block and its children');
 like($doc, qr/A3 opacity landed 2026-12-23/,
@@ -1562,9 +1563,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A7 jawn-video\/jawn-audio JS shims and device sink landed 2026-12-24/,
 	'and the acceptance plan records the media shims and sink');
 # Canvas scene presentation slice.
-like(read_file("$crate/src/canvas.rs"), qr/pub fn image_data/,
+like(read_file("$domdir/src/canvas.rs"), qr/pub fn image_data/,
 	'canvas pixels convert to a scene image');
-like(read_file("$crate/src/canvas.rs"), qr/pub fn present\b/,
+like(read_file("$domdir/src/canvas.rs"), qr/pub fn present\b/,
 	'and the hub presents a canvas into a scene');
 like($doc, qr/A7 canvas scene presentation landed 2026-12-24/,
 	'and the design note records canvas scene presentation');
@@ -1606,7 +1607,7 @@ like(read_file("$netdir/src/console_log.rs"), qr/pub fn privacy_filter_text/,
 	'and ships a built-in privacy filter');
 like(read_file("$netdir/src/policy.rs"), qr/pub struct StylePolicy/,
 	'style caps are part of the page policy');
-like(read_file("$crate/src/css.rs"), qr/pub fn parse_limited/,
+like(read_file("$domdir/src/css.rs"), qr/pub fn parse_limited/,
 	'and the stylesheet parser honours byte/rule/declaration caps');
 like(read_file("$netdir/src/net.rs"), qr/fn set_max_response_bytes/,
 	'the network enforces the per-policy response body cap');
@@ -1698,11 +1699,11 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A7 WebAudio stereo and device sink landed 2026-12-24/,
 	'and the acceptance plan records WebAudio stereo/sink');
 # Canvas 2D curves and state stack slice.
-like(read_file("$crate/src/canvas.rs"), qr/pub fn quadratic_curve_to/,
+like(read_file("$domdir/src/canvas.rs"), qr/pub fn quadratic_curve_to/,
 	'Canvas 2D quadratic curves are present');
-like(read_file("$crate/src/canvas.rs"), qr/pub fn arc\b/,
+like(read_file("$domdir/src/canvas.rs"), qr/pub fn arc\b/,
 	'with arc support');
-like(read_file("$crate/src/canvas.rs"), qr/pub fn save\b/,
+like(read_file("$domdir/src/canvas.rs"), qr/pub fn save\b/,
 	'and a save/restore state stack');
 like($doc, qr/A7 Canvas 2D curves, arc and state stack landed 2026-12-24/,
 	'and the design note records Canvas 2D path/state breadth');
@@ -1710,11 +1711,11 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A7 Canvas 2D curves, arc and state stack landed 2026-12-24/,
 	'and the acceptance plan records Canvas 2D path/state breadth');
 # A4.3 layout-visible API slice.
-like(read_file("$crate/src/layout.rs"), qr/pub fn layout_element_boxes/,
+like(read_file("$domdir/src/layout.rs"), qr/pub fn layout_element_boxes/,
 	'layout records element border boxes');
-like(read_file("$crate/src/layout_api.rs"), qr/pub\(crate\) fn bounding_rect_json/,
+like(read_file("$domdir/src/layout_api.rs"), qr/pub fn bounding_rect_json/,
 	'and the layout API answers bounding rects');
-like(read_file("$crate/src/layout_api.rs"), qr/pub\(crate\) fn computed_style_json/,
+like(read_file("$domdir/src/layout_api.rs"), qr/pub fn computed_style_json/,
 	'and computed styles');
 like(read_file("$crate/src/dom_bindings.rs"), qr/__jawn_dom_bounding_rect/,
 	'the DOM shim exposes getBoundingClientRect');
@@ -1733,14 +1734,14 @@ like(read_file("$crate/src/dom_bindings.rs"), qr/__jawn_dom_image_info/,
 	'the DOM shim reports image natural size and complete');
 like(read_file("$crate/src/dom_bindings.rs"), qr/get naturalWidth\(\)/,
 	'and exposes HTMLImageElement naturalWidth');
-like(read_file("$crate/src/layout_api.rs"), qr/\\"visibility\\":/,
+like(read_file("$domdir/src/layout_api.rs"), qr/\\"visibility\\":/,
 	'computed style reports visibility');
-like(read_file("$crate/src/layout_api.rs"), qr/\\"opacity\\":/,
+like(read_file("$domdir/src/layout_api.rs"), qr/\\"opacity\\":/,
 	'and opacity');
 # A3 grid track spans and explicit placement slice.
-like(read_file("$crate/src/style.rs"), qr/pub enum GridLine/,
+like(read_file("$domdir/src/style.rs"), qr/pub enum GridLine/,
 	'grid item placement lines and spans are modelled');
-like(read_file("$crate/src/layout.rs"), qr/fn place_grid_items/,
+like(read_file("$domdir/src/layout.rs"), qr/fn place_grid_items/,
 	'and grid layout honours spans and explicit placement');
 like($doc, qr/A3 grid track spans and explicit placement landed 2026-12-24/,
 	'and the design note records the grid span slice');
@@ -1748,9 +1749,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 grid track spans and explicit placement landed 2026-12-24/,
 	'and the acceptance plan records the grid span slice');
 # A3 flex and grid align-self and order slice.
-like(read_file("$crate/src/style.rs"), qr/pub align_self: Option<AlignItems>/,
+like(read_file("$domdir/src/style.rs"), qr/pub align_self: Option<AlignItems>/,
 	'align-self and order are modelled in computed style');
-like(read_file("$crate/src/layout.rs"), qr/sort_by_key\(\|item\| item\.style\.order\)/,
+like(read_file("$domdir/src/layout.rs"), qr/sort_by_key\(\|item\| item\.style\.order\)/,
 	'and flex/grid layout sort items by order');
 like($doc, qr/A3 flex and grid align-self and order landed 2026-12-24/,
 	'and the design note records the align-self/order slice');
@@ -1760,9 +1761,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 # A3 text-align justify slice.
 like(read_file("$root/engine/crates/jawn-ui/src/text.rs"), qr/Justify,/,
 	'TextAlign models justify');
-like(read_file("$crate/src/style.rs"), qr/TextAlign::Justify/,
+like(read_file("$domdir/src/style.rs"), qr/TextAlign::Justify/,
 	'and the stylesheet parses text-align: justify');
-like(read_file("$crate/src/layout.rs"), qr/extra_per_space/,
+like(read_file("$domdir/src/layout.rs"), qr/extra_per_space/,
 	'and layout distributes free space across justified spaces');
 like($doc, qr/A3 text-align justify landed 2026-12-24/,
 	'and the design note records text-align justify');
@@ -1770,9 +1771,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 text-align justify landed 2026-12-24/,
 	'and the acceptance plan records text-align justify');
 # A3 word-break and overflow-wrap slice.
-like(read_file("$crate/src/style.rs"), qr/pub enum WordBreak/,
+like(read_file("$domdir/src/style.rs"), qr/pub enum WordBreak/,
 	'word-break and overflow-wrap are modelled');
-like(read_file("$crate/src/layout.rs"), qr/fn emit_broken_word/,
+like(read_file("$domdir/src/layout.rs"), qr/fn emit_broken_word/,
 	'and layout hard-breaks overlong words');
 like($doc, qr/A3 word-break and overflow-wrap landed 2026-12-24/,
 	'and the design note records word breaking');
@@ -1780,9 +1781,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 word-break and overflow-wrap landed 2026-12-24/,
 	'and the acceptance plan records word breaking');
 # A3 visibility hidden slice.
-like(read_file("$crate/src/style.rs"), qr/pub enum Visibility/,
+like(read_file("$domdir/src/style.rs"), qr/pub enum Visibility/,
 	'visibility is modelled in computed style');
-like(read_file("$crate/src/layout.rs"),
+like(read_file("$domdir/src/layout.rs"),
 	qr/visibility_hidden_keeps_layout_space_but_paints_nothing/,
 	'and hidden boxes keep layout space without painting');
 like($doc, qr/A3 visibility hidden landed 2026-12-24/,
@@ -1792,15 +1793,15 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	'and the acceptance plan records visibility hidden');
 
 # Guide companion on jawn-web: canvas element, Path2D and host pointer events.
-like(read_file("$crate/src/canvas.rs"), qr/globalThis\.Path2D = Path2D/,
+like(read_file("$domdir/src/canvas.rs"), qr/globalThis\.Path2D = Path2D/,
 	'jawn-web exposes Path2D for canvas rigs');
-like(read_file("$crate/src/canvas.rs"), qr/__jawn_canvas_resize/,
+like(read_file("$domdir/src/canvas.rs"), qr/__jawn_canvas_resize/,
 	'and resizes a DOM canvas backing in place');
 like(read_file("$crate/src/dom_bindings.rs"), qr/data-jawn-canvas/,
 	'document.createElement(canvas) wires getContext to the canvas hub');
-like(read_file("$crate/src/layout.rs"), qr/render_scene_with_canvases/,
+like(read_file("$domdir/src/layout.rs"), qr/render_scene_with_canvases/,
 	'layout paints canvas elements into the page scene');
-like(read_file("$crate/src/layout.rs"), qr/render_scene_with_canvas_slots/,
+like(read_file("$domdir/src/layout.rs"), qr/render_scene_with_canvas_slots/,
 	'layout reports canvas placements for retained canvas-only frames');
 like(read_file("$crate/src/lib.rs"), qr/pub fn paint_frame/,
 	'the scene cache repaints canvas-only frames by damage without relayout');
@@ -1817,13 +1818,13 @@ like(read_file("$crate/src/lib.rs"), qr/install_canvas_host_functions\(runtime\)
 like(read_file("$root/docs/guide-characters.md"), qr/Jawn-web and the compositor/,
 	'and the guide doc records the jawn-web and compositor companion path');
 # Raster Guide companion Image/decode (job 00000262).
-like(read_file("$crate/src/image_decode.rs"), qr/pub struct ImageHub/,
+like(read_file("$domdir/src/image_decode.rs"), qr/pub struct ImageHub/,
 	'jawn-web stores decoded image bitmaps behind Image');
-like(read_file("$crate/src/image_decode.rs"), qr/pub const IMAGE_SHIM_JS/,
+like(read_file("$domdir/src/image_decode.rs"), qr/pub const IMAGE_SHIM_JS/,
 	'and installs an Image constructor shim');
-like(read_file("$crate/src/canvas.rs"), qr/__jawn_canvas_draw_image/,
+like(read_file("$domdir/src/canvas.rs"), qr/__jawn_canvas_draw_image/,
 	'ctx.drawImage(Image) reaches the canvas hub');
-like(read_file("$crate/src/canvas.rs"), qr/pub fn draw_image_data/,
+like(read_file("$domdir/src/canvas.rs"), qr/pub fn draw_image_data/,
 	'and Canvas2D blits decoded image data');
 like(read_file("$crate/src/lib.rs"), qr/pub const DATE_COMPAT_JS/,
 	'jawn-web shims local-time Date methods for jawnjs');
@@ -1835,7 +1836,7 @@ like(read_file("$crate/src/dom_bindings.rs"), qr/get ownerDocument\(\)/,
 	'jawn-web nodes expose ownerDocument for the persona canvas attach');
 like(read_file("$crate/src/dom_bindings.rs"), qr/getAttributeNS: function/,
 	'and getAttributeNS for SVG image/use hrefs');
-like(read_file("$crate/src/image_decode.rs"), qr/13, 13,/,
+like(read_file("$domdir/src/image_decode.rs"), qr/13, 13,/,
 	'deflate distance codes 28 and 29 carry 13 extra bits');
 like(read_file("$crate/tests/guide_assets_png.rs"), qr/painted_guide_assets_decode/,
 	'the real painted Guide PNG assets decode in CI');
@@ -1866,9 +1867,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 
 # Real Manager page load: CSS recovery, viewport, canvas background and fixed
 # stretch (job 00000447).
-like(read_file("$crate/src/css.rs"), qr/bad-string token/,
+like(read_file("$domdir/src/css.rs"), qr/bad-string token/,
 	'CSS string scanning recovers at a newline like a browser bad-string');
-like(read_file("$crate/src/css.rs"),
+like(read_file("$domdir/src/css.rs"),
 	qr/fn unterminated_string_recovers_at_newline_and_keeps_later_rules/,
 	'with a regression test for an unterminated quote');
 like(read_file("$root/public/css/universal.css"), qr/pointer-events: none;/,
@@ -1879,10 +1880,10 @@ like(read_file("$crate/src/bin/jawn_web.rs"),
 like(read_file("$crate/src/content_process.rs"),
 	qr/page\.set_viewport\(width as i32, height as i32\)/,
 	'and the content process does too');
-like(read_file("$crate/src/layout.rs"),
+like(read_file("$domdir/src/layout.rs"),
 	qr/fn canvas_background\(document: &Document, sheet: &StyleSheet\)/,
 	'the canvas background propagates from html/body');
-like(read_file("$crate/src/layout.rs"),
+like(read_file("$domdir/src/layout.rs"),
 	qr/positioned_style\.width = Some\(Length::Px\(stretched\)\)/,
 	'fixed/absolute left+right stretches the box');
 like(read_file("$crate/src/bin/jawn_web.rs"), qr/--settle-ms/,
@@ -1892,7 +1893,7 @@ like(read_file("$root/engine/crates/jawnjs/src/runtime.rs"),
 	'jawnjs Object(x) is identity for objects so jQuery $(collection) works');
 
 # Manager desk canvas and xhr pump error (job 00000458).
-like(read_file("$crate/src/layout_api.rs"),
+like(read_file("$domdir/src/layout_api.rs"),
 	qr/dom\.parent\(node\) == Some\(DOCUMENT\)/,
 	'documentElement.clientHeight is the viewport like a browser');
 like(read_file("$root/engine/crates/jawnjs/src/runtime.rs"),
@@ -1907,17 +1908,17 @@ like(read_file("$crate/tests/a49_real_manager_js.rs"),
 like(read_file("$crate/tests/a4_layout_api.rs"),
 	qr/fn document_element_client_height_is_the_viewport/,
 	'and documentElement.clientHeight is pinned');
-like(read_file("$crate/src/layout.rs"),
+like(read_file("$domdir/src/layout.rs"),
 	qr/fn a_canvas_without_a_picture_shows_what_is_behind_it/,
 	'a canvas with no picture is transparent');
 
 # Full-bleed desk and printer canvases (job 00000468).
-like(read_file("$crate/src/layout.rs"), qr/fn inline_run_has_content/,
+like(read_file("$domdir/src/layout.rs"), qr/fn inline_run_has_content/,
 	'whitespace-only inline runs make no line box between blocks');
-like(read_file("$crate/src/layout.rs"),
+like(read_file("$domdir/src/layout.rs"),
 	qr/fn whitespace_between_blocks_makes_no_line_box/,
 	'with a regression test for the Manager template newlines');
-like(read_file("$crate/src/layout.rs"),
+like(read_file("$domdir/src/layout.rs"),
 	qr/fn absolute_without_positioned_ancestor_uses_the_viewport/,
 	'an absolute box with no positioned ancestor anchors at the viewport');
 like(read_file("$crate/src/dom_bindings.rs"), qr/get offsetWidth\(\)/,
@@ -1935,15 +1936,15 @@ like(read_file("$crate/src/bin/jawn_web.rs"), qr/JAWN_WEB_STATS/,
 	'the host prints heap stats when JAWN_WEB_STATS is set');
 
 # CSS transitions, signed insets and DOM siblings for the Manager dock (web1-dock).
-like(read_file("$crate/src/style.rs"), qr/pub enum TransitionProperty/,
+like(read_file("$domdir/src/style.rs"), qr/pub enum TransitionProperty/,
 	'style.rs parses transition properties into TransitionProperty');
-like(read_file("$crate/src/style.rs"), qr/pub fn parse_offset_length/,
+like(read_file("$domdir/src/style.rs"), qr/pub fn parse_offset_length/,
 	'a negative inset offset is kept instead of clamped to zero');
-like(read_file("$crate/src/layout.rs"), qr/fn resolve_offset_length/,
+like(read_file("$domdir/src/layout.rs"), qr/fn resolve_offset_length/,
 	'layout resolves a negative inset offset for the dock tuck');
-like(read_file("$crate/src/anim.rs"), qr/struct ActiveTransition/,
+like(read_file("$domdir/src/anim.rs"), qr/struct ActiveTransition/,
 	'anim.rs samples running CSS transitions');
-like(read_file("$crate/src/anim.rs"),
+like(read_file("$domdir/src/anim.rs"),
 	qr/fn css_transition_animates_changed_bottom_transform_and_opacity/,
 	'with a unit test for bottom/transform/opacity transitions');
 like(read_file("$crate/src/dom_bindings.rs"), qr/get nextSibling\(\)/,

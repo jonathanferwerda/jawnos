@@ -32,7 +32,7 @@ fn src_path(name: &str) -> PathBuf {
     // layer (xhr, net, storage, ...) and the browser-feature leaves (media,
     // audio, rtc, clipboard, indexeddb) live in sibling crates after the
     // 00000652 crate split.
-    for sibling in ["jawn-web-text", "jawn-web-net", "jawn-web-leaf"] {
+    for sibling in ["jawn-web-text", "jawn-web-net", "jawn-web-leaf", "jawn-web-dom"] {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../")
             .join(sibling)

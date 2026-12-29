@@ -14,7 +14,7 @@ use std::rc::Rc;
 use crate::css::{CompoundSelector, Selector, SelectorTarget};
 use crate::events::{Listener, ListenerId};
 use crate::forms::ElementState;
-use crate::html::{self, Document, Element, Node as HtmlNode};
+use jawn_web_text::html::{self, Document, Element, Node as HtmlNode};
 
 /// A stable handle to a DOM node (its index in the arena).
 pub type NodeId = usize;
@@ -289,45 +289,45 @@ impl MutationObserverInit {
 /// A mutation observer callback: the queued records and the live DOM.
 pub type ObserverCallback = Box<dyn FnMut(&[MutationRecord], &mut Dom)>;
 
-pub(crate) struct MutationObserver {
-    pub(crate) target: NodeId,
-    pub(crate) init: MutationObserverInit,
-    pub(crate) callback: Rc<RefCell<ObserverCallback>>,
-    pub(crate) pending: Vec<MutationRecord>,
+pub struct MutationObserver {
+    pub target: NodeId,
+    pub init: MutationObserverInit,
+    pub callback: Rc<RefCell<ObserverCallback>>,
+    pub pending: Vec<MutationRecord>,
 }
 
 /// The live document tree plus listeners, observers, form state and dirty flags.
 pub struct Dom {
-    pub(crate) nodes: Vec<DomNode>,
-    pub(crate) listeners: HashMap<ListenerId, Listener>,
-    pub(crate) next_listener_id: u64,
-    pub(crate) observers: HashMap<MutationObserverId, MutationObserver>,
-    pub(crate) next_observer_id: u64,
-    pub(crate) form_state: HashMap<NodeId, ElementState>,
+    pub nodes: Vec<DomNode>,
+    pub listeners: HashMap<ListenerId, Listener>,
+    pub next_listener_id: u64,
+    pub observers: HashMap<MutationObserverId, MutationObserver>,
+    pub next_observer_id: u64,
+    pub form_state: HashMap<NodeId, ElementState>,
     /// Stored `(scrollLeft, scrollTop)` per element, non-negative pixels.
-    pub(crate) scroll_state: HashMap<NodeId, (i32, i32)>,
-    pub(crate) pointer_captures: HashMap<u32, crate::events::PointerCapture>,
-    pub(crate) drag_anchor: Option<(NodeId, usize)>,
+    pub scroll_state: HashMap<NodeId, (i32, i32)>,
+    pub pointer_captures: HashMap<u32, crate::events::PointerCapture>,
+    pub drag_anchor: Option<(NodeId, usize)>,
     /// Target (and button code) of the currently pressed pointer button;
     /// `click` fires on release only when press and release hit the same
     /// node (job 00000660).
-    pub(crate) press_target: Option<(NodeId, i16)>,
+    pub press_target: Option<(NodeId, i16)>,
     /// Last completed click and when it landed, for `dblclick` synthesis.
-    pub(crate) last_click: Option<(NodeId, std::time::Instant)>,
-    pub(crate) active_element: Option<NodeId>,
-    pub(crate) mutations: Vec<MutationRecord>,
-    pub(crate) revision: u64,
+    pub last_click: Option<(NodeId, std::time::Instant)>,
+    pub active_element: Option<NodeId>,
+    pub mutations: Vec<MutationRecord>,
+    pub revision: u64,
     /// Bumped only when a mutation can change computed style (structure,
     /// attributes or text content's emptiness), not a plain text value update.
     /// The layout style cache keys on it so the 1 Hz clock text change reuses
     /// every element's computed style.
-    pub(crate) style_revision: u64,
-    pub(crate) invalidation: Invalidation,
-    pub(crate) event_trace: Option<Vec<(NodeId, crate::events::Event)>>,
-    pub(crate) document_selection: crate::selection::DocumentSelection,
-    pub(crate) design_mode: bool,
-    pub(crate) focused: bool,
-    pub(crate) max_nodes: usize,
+    pub style_revision: u64,
+    pub invalidation: Invalidation,
+    pub event_trace: Option<Vec<(NodeId, crate::events::Event)>>,
+    pub document_selection: crate::selection::DocumentSelection,
+    pub design_mode: bool,
+    pub focused: bool,
+    pub max_nodes: usize,
 }
 
 impl Default for Dom {
@@ -508,7 +508,7 @@ impl Dom {
         &self.mutations
     }
 
-    pub(crate) fn record(&mut self, record: MutationRecord) {
+    pub fn record(&mut self, record: MutationRecord) {
         let matching: Vec<MutationObserverId> = self
             .observers
             .iter()
@@ -642,7 +642,7 @@ impl Dom {
         called
     }
 
-    pub(crate) fn invalidate(&mut self, invalidation: Invalidation) {
+    pub fn invalidate(&mut self, invalidation: Invalidation) {
         if invalidation.style {
             self.style_revision = self.style_revision.saturating_add(1);
         }
@@ -656,14 +656,14 @@ impl Dom {
         self.style_revision
     }
 
-    pub(crate) fn invalidate_all(&mut self) {
+    pub fn invalidate_all(&mut self) {
         self.invalidate(Invalidation {
             style: true,
             layout: true,
         });
     }
 
-    pub(crate) fn invalidate_layout(&mut self) {
+    pub fn invalidate_layout(&mut self) {
         self.invalidate(Invalidation {
             style: false,
             layout: true,

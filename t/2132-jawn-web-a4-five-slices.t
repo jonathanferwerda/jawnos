@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web-core/src/pins.rs engine/crates/jawn-web/src/timers.rs engine/crates/jawn-web/src/dom.rs engine/crates/jawn-web/src/events.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web-text/src/html.rs engine/crates/jawn-web-net/src/policy.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web-core/src/lib.rs engine/crates/jawn-web/tests/a4_five_slices.rs engine/crates/jawnjs/src/runtime.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web-core/src/pins.rs engine/crates/jawn-web/src/timers.rs engine/crates/jawn-web-dom/src/dom.rs engine/crates/jawn-web-dom/src/events.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web-text/src/html.rs engine/crates/jawn-web-net/src/policy.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web-core/src/lib.rs engine/crates/jawn-web/tests/a4_five_slices.rs engine/crates/jawnjs/src/runtime.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A4 slices: script Subresource Integrity, the animation frame
 #            pacer, the engine-to-JS focus/keyboard event bridge, the DOM node
 #            cap under PagePolicy, and the jawnjs built-ins/house-shim run.
@@ -15,6 +15,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $domdir = "$root/engine/crates/jawn-web-dom";
 my $netdir = "$root/engine/crates/jawn-web-net";
 my $jtext = "$root/engine/crates/jawn-web-text";
 my $core = "$root/engine/crates/jawn-web-core";
@@ -47,10 +48,10 @@ like($timers, qr/pub fn next_frame_ms\b/, 'Page exposes the next frame deadline'
 like(read_file("$crate/src/lib.rs"), qr/FramePacer/, 'the pacer is re-exported');
 
 # Slice 3: A4.3 engine event bridge.
-my $dom = read_file("$crate/src/dom.rs");
+my $dom = read_file("$domdir/src/dom.rs");
 like($dom, qr/pub fn begin_event_trace\b/, 'the DOM records dispatched events');
 like($dom, qr/pub fn take_event_trace\b/, 'and returns them in dispatch order');
-like(read_file("$crate/src/events.rs"), qr/if let Some\(trace\) = &mut self\.event_trace/,
+like(read_file("$domdir/src/events.rs"), qr/if let Some\(trace\) = &mut self\.event_trace/,
 	'dispatch_event appends to the trace');
 my $bindings = read_file("$crate/src/dom_bindings.rs");
 like($bindings, qr/pub fn forward_event_to_js\b/, 'events forward to the JS shim');

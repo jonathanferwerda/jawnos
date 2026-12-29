@@ -6275,7 +6275,7 @@ mask the picture inside the rounded frame. Tests:
 
 ### A7 WebP lossless decode landed 2026-12-26 (job 00000336)
 
-`engine/crates/jawn-web/src/image_decode.rs` now decodes full VP8L lossless
+`engine/crates/jawn-web-dom/src/image_decode.rs` now decodes full VP8L lossless
 WebP: predictor, cross-colour, subtract-green and colour-indexing transforms
 (including palette delta coding and pixel bundling), LZ77 backward copies, the
 colour cache and meta Huffman groups, verified pixel-for-pixel against libwebp
@@ -6284,7 +6284,7 @@ on real encoder fixtures in `engine/crates/jawn-web/tests/fixtures/webp/`
 
 ### A7 WebP lossy VP8 decode landed 2026-12-26 (job 00000360)
 
-`engine/crates/jawn-web/src/image_decode/vp8.rs` decodes VP8 keyframe lossy
+`engine/crates/jawn-web-dom/src/image_decode/vp8.rs` decodes VP8 keyframe lossy
 WebP chunks: arithmetic partitions, headers, 4x4/8x8/16x16 intra prediction,
 inverse DCT/WHT, loop filter, libwebp fancy chroma upsampling and fixed-point
 YUV-to-RGB, with the RFC 6386 probability tables in `vp8_tables.rs`. Real
@@ -7228,6 +7228,7 @@ A same-day audit of the 2026-12-28 jawn-web landings (computed-style caching v0.
   crate.
 - **Next slices** (job 00000652): dom/style/layout, as the live claims on `jawn-web/src` free up.
 - **Slice 3 (`jawn-web-net`, 2026-12-29, job 00000669):** the network, storage and policy layer moved to `engine/crates/jawn-web-net` — `storage`, `net` (+`net/content_encoding`), `cache`, `http2`, `policy`, `trust`, `csp`, `xhr`, `websocket`, `url_api`, `download`, `history`, `webauthn`, `cache_storage`, `service_worker`, `spawn`, `console`, `console_log`, `update`, `routes`, `routes_generated`. `jawn-web/src/lib.rs` re-exports them at the crate root (`pub use jawn_web_net::{...}`); `scripts/engine_route_catalog.pl` writes `routes_generated.rs` into the new crate. `jawnjs_backend` stayed in `jawn-web` because it is feature-gated on `jawnjs` and re-exported from a `#[cfg(feature = "jawnjs")]` module. The Page-level unit tests of the moved modules live in `engine/crates/jawn-web/src/page_wiring_tests.rs` (they build `jawn_web::Page` and touch its private fields).
+- **Slice 4 (`jawn-web-dom`, 2026-12-29, job 00000686):** the ten-module strongly connected component of the document layer moved to `engine/crates/jawn-web-dom` — `dom`, `events`, `selection`, `css`, `style`, `layout`, `layout_api`, `anim`, `canvas`, `forms`, `image_decode` (+`image_decode/vp8`, `image_decode/vp8_tables`). Those modules call each other in every direction, so they are one crate rather than ten; it depends on `jawn-web-core`, `jawn-web-text`, `jawn-web-net` and `jawn-ui` (no cycle). `jawn-web/src/lib.rs` re-exports them at the crate root (`pub use jawn_web_dom::{anim, canvas, css, dom, events, forms, image_decode, layout, layout_api, selection, style};`), so every `crate::dom` / `crate::style` / `crate::layout` path in the remaining modules is unchanged. The one Page-level unit test among them (`page_canvas_wiring_exposes_the_hub`) moved to `engine/crates/jawn-web/src/page_wiring_tests.rs`; `LayoutBindings` and the `*_json` layout-api helpers became public because `dom_bindings` (still in `jawn-web`) calls them through the crate root. `scripts/build_web.pl --if-stale` watches the new crate and `t/2166` / `a4_host_boundary_audit.rs` fall back to `jawn-web-dom/src` for the audited surfaces.
 
 ### Engine crate split for video and audio, and engine version numbers (2026-12-28, job 00000663)
 

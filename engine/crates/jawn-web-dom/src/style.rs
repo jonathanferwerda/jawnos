@@ -11,9 +11,9 @@
 
 use jawn_ui::{Color, TextAlign, GLYPH_HEIGHT};
 
-use crate::bidi::{Direction, UnicodeBidi};
+use jawn_web_text::bidi::{Direction, UnicodeBidi};
 use crate::css::{parse_declarations, Declaration, PseudoElement, StyleSheet};
-use crate::html::Element;
+use jawn_web_text::html::Element;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Display {
@@ -818,7 +818,7 @@ fn resolve_env_functions(input: &str) -> String {
     out
 }
 
-pub(crate) fn resolve_custom_properties(value: &str, custom: &CustomProperties) -> String {
+pub fn resolve_custom_properties(value: &str, custom: &CustomProperties) -> String {
     // Shared expansion budget: the depth cap alone does not bound a
     // branching value such as `--a: var(--b) var(--b) ...` (96-byte custom
     // values can hold ~9 refs), whose substitution tree grows as
@@ -5766,7 +5766,7 @@ fn parse_edges(value: &str) -> Option<Edges> {
 mod tests {
     use super::*;
     use crate::css::StyleSheet;
-    use crate::html::Element;
+    use jawn_web_text::html::Element;
 
     fn el(tag: &str, attrs: &[(&str, &str)]) -> Element {
         let mut element = Element::new(tag);
