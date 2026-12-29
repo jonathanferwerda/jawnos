@@ -8,7 +8,7 @@
 //! to guess from arrival time.
 //!
 //! The loop is the clock peer's loop plus audio: one `CLOCK_PING` and its pong
-//! per 10 ms, the fitted [`ClockOffset`] fed to a [`LinearResampler`], and the
+//! per 10 ms, the fitted [`ClockOffset`] fed to a [`WindowedSincResampler`], and the
 //! frames the local clock advanced handed to an [`AudioBearer`]. Nothing here
 //! opens a device: the take is already on disk, which is the whole point of a
 //! take.
@@ -37,7 +37,7 @@ use std::time::{Duration, Instant};
 
 use crate::backends::BackendKind;
 use crate::bearing::{
-    audio_stream, AudioBearer, BearerError, LinearResampler, AUDIO_STREAM_BASE, AUDIO_STREAM_LAST,
+    audio_stream, AudioBearer, BearerError, WindowedSincResampler, AUDIO_STREAM_BASE, AUDIO_STREAM_LAST,
 };
 use crate::capture::{self, LiveSource};
 use crate::loopback::json_escape;
@@ -464,7 +464,7 @@ impl TakeSender {
                     // stamp, and the block's end becomes the next block's
                     // start. One extra input sample on each side is the linear
                     // interpolation's right edge.
-                    let mut resampler = LinearResampler::with_capacity(offset, count + 4);
+                    let mut resampler = WindowedSincResampler::with_capacity(offset, count + 4);
                     resampler.reset_to(self.local);
                     let look_end = (end + 2).min(self.take.len());
                     // `count + 4` covers the lookahead, so this cannot fail.
@@ -508,7 +508,7 @@ impl TakeSender {
 pub struct LiveSender {
     local: u64,
     estimate: Option<ClockOffset>,
-    resampler: Option<LinearResampler>,
+    resampler: Option<WindowedSincResampler>,
     out: Vec<i16>,
 }
 
@@ -579,7 +579,7 @@ impl LiveSender {
         }
         let resampler = self
             .resampler
-            .get_or_insert_with(|| LinearResampler::with_capacity(offset, PULL_MAX_FRAMES + 16));
+            .get_or_insert_with(|| WindowedSincResampler::with_capacity(offset, PULL_MAX_FRAMES + 16));
         resampler.reset_to(start);
         if resampler.push(input).is_err() {
             // The capacity covers one capped wake; this is a guard, not a path

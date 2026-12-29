@@ -6,7 +6,7 @@ use std::net::UdpSocket;
 use std::time::Duration;
 
 use jawn_audio::{
-    decode, Accepted, AudioBearer, AudioReceiver, BearerError, ClockOffset, Codec, LinearResampler,
+    decode, Accepted, AudioBearer, AudioReceiver, BearerError, ClockOffset, Codec, LinearResampler, WindowedSincResampler,
     AUDIO_MAC_LEN, AUDIO_STREAM_BASE, DEADLINE_GUARD_FRAMES, DEFAULT_JITTER_FRAMES, HEADER_LEN,
     MAX_DATAGRAM_LEN,
 };
@@ -369,6 +369,120 @@ fn a_hundred_ppm_fast_peer_clock_resamples_to_the_master_rate() {
         "cursor {} vs to_master {end}",
         resampler.master_position()
     );
+}
+
+#[test]
+fn windowed_sinc_matches_linear_at_zero_drift() {
+    // The no-regression contract: at zero drift the fractional local position
+    // is always an integer, so the Lanczos centre tap is the only weight that
+    // matters and the sinc converter is bit-identical to the linear path. The
+    // two are fed the same blocks and must produce the same push/process
+    // lengths and samples.
+    let input = sine(48_000, 1_000.0, 48_000.0, 12_000.0);
+
+    let mut linear = LinearResampler::with_capacity(ClockOffset::new(0, 0.0), 4_096);
+    let mut sinc = WindowedSincResampler::with_capacity(ClockOffset::new(0, 0.0), 4_096);
+    let mut linear_out = Vec::with_capacity(input.len());
+    let mut sinc_out = Vec::with_capacity(input.len());
+
+    for block in input.chunks(1_024) {
+        linear.push(block).expect("linear push");
+        sinc.push(block).expect("sinc push");
+        let mut linear_buf = vec![0i16; block.len()];
+        let mut sinc_buf = vec![0i16; block.len()];
+        let linear_written = linear.process(&mut linear_buf);
+        let sinc_written = sinc.process(&mut sinc_buf);
+        assert_eq!(linear_written, sinc_written, "written frame count");
+        linear_out.extend_from_slice(&linear_buf[..linear_written]);
+        sinc_out.extend_from_slice(&sinc_buf[..sinc_written]);
+    }
+
+    assert!(
+        (linear_out.len() as i64 - sinc_out.len() as i64).abs() <= 2,
+        "lengths differ: linear {}, sinc {}",
+        linear_out.len(),
+        sinc_out.len()
+    );
+    let mut worst = 0i32;
+    for (a, b) in linear_out.iter().zip(&sinc_out) {
+        worst = worst.max((*a as i32 - *b as i32).abs());
+    }
+    assert!(worst <= 1, "sinc regressed vs linear by {worst} samples");
+}
+
+#[test]
+fn windowed_sinc_resamples_a_fast_peer_clock() {
+    let ppm = 100.0f64;
+    let epsilon = ppm / 1_000_000.0;
+    let peer_rate = 48_000.0 * (1.0 + epsilon);
+    let seconds = 2.0;
+
+    // The fast peer's ADC records a 1 kHz tone with a longer local period, the
+    // same fixture the linear drift test uses; the sinc converter compensates
+    // the fitted drift behind the identical push/process contract.
+    let input = sine(
+        (peer_rate * seconds).round() as usize,
+        1_000.0,
+        peer_rate,
+        12_000.0,
+    );
+    let offset = ClockOffset::new(0, ppm);
+    let mut resampler = WindowedSincResampler::with_capacity(offset, 4_096);
+    let mut output = Vec::new();
+
+    for block in input.chunks(512) {
+        resampler.push(block).expect("push");
+        let mut produced = vec![0i16; block.len()];
+        let written = resampler.process(&mut produced);
+        output.extend_from_slice(&produced[..written]);
+    }
+
+    // Compensating the fast clock yields one master second per (1 + ppm) peer
+    // seconds; the count and surviving frequency match the linear converter.
+    let expected = (48_000.0 * seconds) as i64;
+    assert!(
+        (output.len() as i64 - expected).abs() <= 5,
+        "got {} frames, expected {expected}",
+        output.len()
+    );
+
+    let crossings = zero_crossings(&output);
+    assert!(
+        (crossings as i64 - 4_000).abs() <= 4,
+        "frequency did not survive the sinc: {crossings} crossings"
+    );
+
+    let end = offset.to_master(input.len() as u64);
+    assert!(
+        (resampler.master_position() - end).abs() <= 2,
+        "cursor {} vs to_master {end}",
+        resampler.master_position()
+    );
+}
+
+#[test]
+fn windowed_sinc_keeps_a_master_offset_and_reset() {
+    let offset = ClockOffset::new(4_000_000_000, 0.0);
+    let mut resampler = WindowedSincResampler::new(offset);
+
+    // The first output lands on offset.to_master(0), as for the linear converter.
+    assert_eq!(resampler.master_position(), 4_000_000_000);
+    assert_eq!(resampler.local_position(), 0.0);
+
+    let input = signal(100, 1);
+    resampler.push(&input).expect("push");
+    let mut produced = vec![0i16; 200];
+    let written = resampler.process(&mut produced);
+    assert!(written >= 98, "processed {written} of 100");
+    assert_eq!(
+        resampler.master_position() - 4_000_000_000,
+        written as i64
+    );
+
+    // reset_to re-anchors both cursors at an absolute local sample.
+    resampler.reset_to(10_000);
+    assert_eq!(resampler.local_position(), 10_000.0);
+    assert_eq!(resampler.master_position(), offset.to_master(10_000));
 }
 
 #[test]

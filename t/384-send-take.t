@@ -113,7 +113,7 @@ like( $sender, qr/pub fn block\(/, 'one block is planned and resampled at a time
 like( $sender, qr/offset\.to_master\(self\.local\)/, 'a block starts where the fit puts it' );
 like( $sender, qr/offset\.to_master\(end as u64\)/, 'a block ends where the fit puts the next one' );
 like( $sender, qr/None => \(self\.local,/, 'the local position is the pre-estimate stamp' );
-like( $sender, qr/LinearResampler::with_capacity/, 'the fitted drift drives the converter' );
+like( $sender, qr/WindowedSincResampler::with_capacity/, 'the fitted drift drives the converter' );
 like( $sender, qr/resampler\.reset_to\(self\.local\)/, 'the converter is anchored at the block' );
 like( $sender, qr/resampler\.push\(/, 'the take is pushed into the converter' );
 like( $sender, qr/resampler\.process\(/, 'the master-time output is produced' );

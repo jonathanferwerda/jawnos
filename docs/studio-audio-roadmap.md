@@ -1080,8 +1080,12 @@ with stream ids `0x1000`–`0x7FFF` reserved for audio. The receiver places each
 master position rather than its arrival, folds out-of-order and duplicate packets in, refuses one
 past its window instead of growing memory, and turns a gap into silence with the timeline advanced
 over it. The converter maps a peer's local samples to the master through the fitted offset and
-drift; it is linear interpolation for now, behind a `push`/`process` contract a windowed-sinc
-converter can replace. The tag now lives in one module (`auth.rs`), and `pull_at` conceals a tail
+drift. The first implementation was linear interpolation behind a `push`/`process` contract;
+a windowed-sinc (Lanczos-3) converter now replaces it behind that same contract
+(`WindowedSincResampler`, used by the peer sender), with the linear converter kept as the
+zero-drift and regression reference and unit tests pinning drift/offset conversion and parity.
+The two-machine ten-minute drift gate above is still a measured hardware run, not a unit-test
+result. The tag now lives in one module (`auth.rs`), and `pull_at` conceals a tail
 whose whole span ended a datagram before the caller's master position, so a sender that stops no
 longer stalls a block. No device opens in the bearer: wiring capture and the patchbay is P4.
 

@@ -61,7 +61,7 @@ pub use aec::EchoCanceller;
 pub use backends::{availability, Availability, BackendKind, RunReport};
 pub use bearing::{
     audio_stream, is_audio_stream, Accepted, AudioBearer, AudioReceiver, BearerError,
-    LinearResampler, PullReport, RecvCounters, SendCounters, AUDIO_MAC_LEN, AUDIO_STREAM_BASE,
+    LinearResampler, PullReport, RecvCounters, SendCounters, WindowedSincResampler, AUDIO_MAC_LEN, AUDIO_STREAM_BASE,
     AUDIO_STREAM_LAST, DEADLINE_GUARD_FRAMES, DEFAULT_JITTER_FRAMES, DEFAULT_RESAMPLER_CAPACITY,
     MAX_DATAGRAM_LEN, MAX_FRAMES_PER_DATAGRAM,
 };

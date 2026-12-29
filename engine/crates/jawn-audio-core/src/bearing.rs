@@ -1201,6 +1201,243 @@ impl LinearResampler {
     }
 }
 
+/// Half-width (in local samples) and number of lobes of the Lanczos kernel the
+/// [`WindowedSincResampler`] uses. Three lobes are the standard stop-band /
+/// latency trade: six taps per output, at most three samples of look-ahead.
+pub const SINC_RADIUS: usize = 3;
+
+/// Windowed-sinc (Lanczos-`a`) converter from a peer's local samples to the
+/// master clock.
+///
+/// This is the same streaming `push` / `process` contract, rate and position
+/// cursors as [`LinearResampler`] — `local_per_master`, `next_local` and
+/// `next_master` advance identically — but each output is the windowed-sinc
+/// weighted sum over a [`SINC_RADIUS`]-lobe neighbourhood instead of a two-tap
+/// linear blend (docs/studio-audio-roadmap.md §13 P3, "Peers on one clock").
+///
+/// The wider kernel keeps the last [`SINC_RADIUS`] consumed samples as history
+/// so a block boundary has the same taps as a contiguous stream. Missing taps
+/// at a stream's start or the live edge are skipped and the remaining weights
+/// renormalised, which keeps unity gain and the linear converter's low
+/// latency: an output is produced as soon as the two bracketing samples are
+/// available, never waiting for the full look-ahead. At an integer local
+/// position the sinc is one on the centre tap and zero at every other integer
+/// offset, so zero-drift conversion is bit-identical to the linear path.
+///
+/// `push` and `process` allocate nothing once the preallocated input budget is
+/// large enough for the caller's blocks; feed a block, process it, repeat.
+pub struct WindowedSincResampler {
+    offset: ClockOffset,
+    /// Local samples consumed per master sample.
+    local_per_master: f64,
+    /// Local samples not yet consumed; `pending_base` is pending[0]'s index.
+    pending: Vec<i16>,
+    pending_base: u64,
+    /// Consumed samples immediately before `pending[0]`, oldest to newest. The
+    /// last entry is the sample at `pending_base - 1` (the linear converter's
+    /// `previous`); capped at [`SINC_RADIUS`].
+    history: Vec<i16>,
+    /// Fractional local position of the next output sample.
+    next_local: f64,
+    /// Master position of the next output sample.
+    next_master: i64,
+}
+
+impl WindowedSincResampler {
+    /// A converter for `offset`, starting at local sample 0.
+    pub fn new(offset: ClockOffset) -> Self {
+        Self::with_capacity(offset, DEFAULT_RESAMPLER_CAPACITY)
+    }
+
+    /// A converter with room for `capacity` unprocessed input samples.
+    pub fn with_capacity(offset: ClockOffset, capacity: usize) -> Self {
+        let denominator = 1.0 - offset.drift_ppm / 1_000_000.0;
+        // A drift this large is not a clock; avoid a division blow-up and keep
+        // the converter finite. Real crystals are tens of ppm.
+        let local_per_master = if denominator.abs() < 1e-6 {
+            1.0
+        } else {
+            1.0 / denominator
+        };
+        WindowedSincResampler {
+            offset,
+            local_per_master,
+            pending: Vec::with_capacity(capacity.max(1)),
+            pending_base: 0,
+            history: Vec::with_capacity(SINC_RADIUS),
+            next_local: 0.0,
+            next_master: offset.to_master(0),
+        }
+    }
+
+    /// The offset this converter was built from.
+    pub fn offset(&self) -> ClockOffset {
+        self.offset
+    }
+
+    /// Local samples per master sample. `1.0` at zero drift; greater than one
+    /// when the local clock runs fast.
+    pub fn local_per_master(&self) -> f64 {
+        self.local_per_master
+    }
+
+    /// Master position of the next output sample, matching
+    /// [`ClockOffset::to_master`] at the current local position.
+    pub fn master_position(&self) -> i64 {
+        self.next_master
+    }
+
+    /// Fractional local position of the next output sample.
+    pub fn local_position(&self) -> f64 {
+        self.next_local
+    }
+
+    /// Start a new stream at absolute local sample `local_sample`.
+    pub fn reset_to(&mut self, local_sample: u64) {
+        self.pending.clear();
+        self.pending_base = local_sample;
+        self.history.clear();
+        self.next_local = local_sample as f64;
+        self.next_master = self.offset.to_master(local_sample);
+    }
+
+    /// Append the next contiguous local block. Returns `PendingFull` when the
+    /// block does not fit the preallocated budget; process first, or build the
+    /// converter with [`WindowedSincResampler::with_capacity`].
+    pub fn push(&mut self, input: &[i16]) -> Result<usize, BearerError> {
+        if input.is_empty() {
+            return Ok(0);
+        }
+        if self.pending.len() + input.len() > self.pending.capacity() {
+            return Err(BearerError::PendingFull);
+        }
+        self.pending.extend_from_slice(input);
+        Ok(input.len())
+    }
+
+    /// The stored sample at absolute local index `abs`: from the rolling
+    /// history before `pending_base`, or from the pending window at/after it.
+    /// `None` when the index is before the retained history or past the end of
+    /// the pending input.
+    fn sample_at(&self, abs: i64) -> Option<i16> {
+        let base = self.pending_base as i64;
+        if abs >= base {
+            let index = (abs - base) as usize;
+            return self.pending.get(index).copied();
+        }
+        let len = self.history.len() as i64;
+        let first = base - len;
+        if abs >= first && abs < base {
+            let index = (abs - first) as usize;
+            return self.history.get(index).copied();
+        }
+        None
+    }
+
+    /// Produce master-time samples into `out`, returning how many were written.
+    ///
+    /// The last input sample (and any fractional position past it) is carried
+    /// to the next call, so block boundaries are transparent.
+    pub fn process(&mut self, out: &mut [i16]) -> usize {
+        let mut written = 0usize;
+        let radius = SINC_RADIUS as i64;
+        while written < out.len() {
+            let relative = self.next_local - self.pending_base as f64;
+            let rel_floor = relative.floor();
+            // The linear converter's defensive edge guard: a position more
+            // than one sample before the pending window has no left
+            // neighbourhood.
+            if rel_floor < -1.0 {
+                break;
+            }
+            let pos = self.next_local;
+            let floor_abs = pos.floor() as i64;
+
+            // Same availability gate as the linear path: produce only when the
+            // two bracketing samples exist. Farther kernel taps may be absent
+            // at a stream start or the live edge; they are skipped and the
+            // remaining weights renormalised.
+            if self.sample_at(floor_abs).is_none()
+                || self.sample_at(floor_abs + 1).is_none()
+            {
+                break;
+            }
+
+            // Lanczos-`a` support is |pos - t| < a; the integer taps are
+            // floor(pos)-a+1 .. floor(pos)+a (2a taps).
+            let first_tap = floor_abs - radius + 1;
+            let last_tap = floor_abs + radius;
+            let mut sum = 0.0f64;
+            let mut weight_sum = 0.0f64;
+            let mut t = first_tap;
+            while t <= last_tap {
+                if let Some(sample) = self.sample_at(t) {
+                    let distance = pos - (t as f64);
+                    let weight = lanczos_weight(distance, SINC_RADIUS);
+                    if weight != 0.0 {
+                        sum += sample as f64 * weight;
+                        weight_sum += weight;
+                    }
+                }
+                t += 1;
+            }
+            // The two central weights are positive and present, so the sum is
+            // finite and non-zero; this only guards a degenerate position.
+            if weight_sum.abs() < 1e-12 {
+                break;
+            }
+            let value = sum / weight_sum;
+            out[written] =
+                value.round().clamp(i16::MIN as f64, i16::MAX as f64) as i16;
+            written += 1;
+            self.next_local += self.local_per_master;
+            self.next_master += 1;
+        }
+        self.drop_consumed();
+        written
+    }
+
+    /// Discard input the cursor has passed, retaining the last
+    /// [`SINC_RADIUS`] consumed samples as history for the next block's kernel.
+    fn drop_consumed(&mut self) {
+        let floor = self.next_local.floor();
+        if floor <= self.pending_base as f64 {
+            return;
+        }
+        let drop =
+            ((floor - self.pending_base as f64) as usize).min(self.pending.len());
+        if drop == 0 {
+            return;
+        }
+        self.history.extend_from_slice(&self.pending[..drop]);
+        self.pending.drain(..drop);
+        self.pending_base += drop as u64;
+        if self.history.len() > SINC_RADIUS {
+            let excess = self.history.len() - SINC_RADIUS;
+            self.history.drain(..excess);
+        }
+    }
+}
+
+/// The Lanczos windowed-sinc weight at `distance` from a tap:
+/// `sinc(d) * sinc(d / a)` for `|d| < a`, and zero at/beyond the support edge.
+/// `d` is the signed fractional distance; the kernel is symmetric.
+fn lanczos_weight(distance: f64, radius: usize) -> f64 {
+    let d = distance.abs();
+    if d < 1e-12 {
+        return 1.0;
+    }
+    let a = radius as f64;
+    if d >= a {
+        return 0.0;
+    }
+    let pi_d = std::f64::consts::PI * d;
+    let sinc_d = pi_d.sin() / pi_d;
+    let window_arg = std::f64::consts::PI / a * d; // pi * d / a
+    let sinc_da = window_arg.sin() / window_arg; // sinc(d / a)
+    sinc_d * sinc_da
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
