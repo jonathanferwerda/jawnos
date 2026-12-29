@@ -2407,6 +2407,17 @@ sub clothesline_routine_scan {
 	@completed = sort { $a->{'ms'} <=> $b->{'ms'} } @completed;
 	@recent_completed = sort { $a->{'ms'} <=> $b->{'ms'} } @recent_completed;
 	@started = sort { $a->{'ms'} <=> $b->{'ms'} } @started;
+	# Every start still open: the latest start per app with no stop or usual
+	# step at or after it. Unlike %open above this ignores the pause and
+	# the resting day, so a bed and a programming session both started
+	# before midnight and never stopped are still open at 1am; the caller
+	# applies its own window to the stamps kept here.
+	my %still_open;
+	foreach my $s (@started) { $still_open{$s->{'app'}} = $s->{'ms'}; }
+	foreach my $c (@recent_completed) {
+		delete $still_open{$c->{'app'}}
+			if defined $still_open{$c->{'app'}} && $c->{'ms'} >= $still_open{$c->{'app'}};
+	}
 
 	# The step at hand, and the run of the routine it belongs to. The routine
 	# keeps the day it began, so one that runs past midnight is still that day's
@@ -2707,7 +2718,7 @@ sub clothesline_routine_scan {
 	} : undef;
 	my @last_two = @recent_completed >= 2 ? map { $_->{'app'} } @recent_completed[-2, -1]
 		: @recent_completed ? ($recent_completed[-1]{'app'}) : ();
-	return { apps => $apps, sessions => \@sessions, current => $current, last => $last_any, last_two => \@last_two, done => \%done, done_ms => \%done_ms, start_app => $start_app, running => \%open, pause => $pause, day => $day, profile => $shape };
+	return { apps => $apps, sessions => \@sessions, current => $current, last => $last_any, last_two => \@last_two, done => \%done, done_ms => \%done_ms, start_app => $start_app, running => \%open, open => \%still_open, pause => $pause, day => $day, profile => $shape };
 }
 
 # The longest run of steps two sequences share in order, which is how alike two
@@ -3506,6 +3517,16 @@ sub clothesline_occurrence_head {
 		&& defined $scan->{'last'}{'app'} && length $scan->{'last'}{'app'}) {
 		$running_now{$scan->{'last'}{'app'}} = 1;
 	}
+	# Still-open starts from the scan (bed and programming both started
+	# before midnight and never stopped): in hand while they run, within
+	# twelve hours so a forgotten session does not hang forever.
+	if (ref $scan->{'open'} eq 'HASH') {
+		foreach my $app (keys %{$scan->{'open'}}) {
+			my $ms = $scan->{'open'}{$app};
+			$running_now{$app} = 1
+				if defined $app && length $app && defined $ms && $ms =~ /^\d+$/ && $ms >= $now - (12 * 3600000);
+		}
+	}
 	my $day_start = (ref $scan->{'day'} eq 'HASH' && defined $scan->{'day'}{'start'} && $scan->{'day'}{'start'} =~ /^\d+$/)
 		? (0 + $scan->{'day'}{'start'})
 		: (ref $scan->{'current'} eq 'HASH' && defined $scan->{'current'}{'start'} && $scan->{'current'}{'start'} =~ /^\d+$/)
@@ -3584,13 +3605,15 @@ sub clothesline_occurrence_head {
 				my $slot = $model->{'slots'}{$app}{$occ};
 				next unless ref $slot eq 'HASH' && $slot->{'days'} >= 2;
 				next unless ref $slot->{'clock'} eq 'ARRAY' && @{ $slot->{'clock'} } >= 6;
-				my $nearest = 1440;
+				my ($nearest, $near_count) = (1440, 0);
 				foreach my $cm (@{ $slot->{'clock'} }) {
 					my $d = abs($cm - $now_clock);
 					$d = 1440 - $d if $d > 720;
 					$nearest = $d if $d < $nearest;
+					$near_count++ if $d <= 90;
 				}
 				next if $nearest > 90;
+				next if $near_count * 4 < @{ $slot->{'clock'} };
 				my $med = &{$median}($slot->{'clock'});
 				next unless defined $med;
 				my $delta = ((($med - $now_clock) + 720) % 1440) - 720;
@@ -3634,15 +3657,19 @@ sub clothesline_occurrence_head {
 		# minutes of this clock time is not offered now, however its elapsed
 		# or gap frame reads - tea at twenty hundred hours does not come
 		# round again at one in the morning because its pooled gap elapsed.
-		# Six sightings are the least that may judge a clock time.
+		# Six sightings are the least that may judge a clock time, and at
+		# least a quarter of them must fall near now: one stray 00:23
+		# sighting does not make an all-day step a creature of the night.
 		if (!$all && defined $now_clock && ref $slot->{'clock'} eq 'ARRAY' && @{ $slot->{'clock'} } >= 6) {
-			my $nearest = 1440;
+			my ($nearest, $near_count) = (1440, 0);
 			foreach my $cm (@{ $slot->{'clock'} }) {
 				my $d = abs($cm - $now_clock);
 				$d = 1440 - $d if $d > 720;
 				$nearest = $d if $d < $nearest;
+				$near_count++ if $d <= 90;
 			}
 			next if $nearest > 90;
+			next if $near_count * 4 < @{ $slot->{'clock'} };
 		}
 		# P(this occurrence is kept | the previous one was): the unconditional
 		# rate would bury a cycling step's seventh time under its first's,

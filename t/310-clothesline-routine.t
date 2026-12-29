@@ -2264,6 +2264,23 @@ is(sprintf('%.4f', $early_rests->{'rests'}[0]{'stop_hour'}), sprintf('%.4f', $la
 	my @night_apps = map { $_->{'app'} } @{ $night_head->{'list'} };
 	ok(!(grep({ $_ eq 'evening_tea' } @night_apps)), 'an evening-only step is not offered at 1am');
 	ok((grep({ $_ eq 'night_water' } @night_apps)), 'a step seen at this hour still is');
+	# Density, not just proximity: an all-day step with one stray 1am
+	# sighting in eight days is not a night step, while a step seen at
+	# this hour most nights is.
+	my @broad_sessions;
+	for my $d (0 .. 7) {
+		my $bb = JawnOSTest::ts(2026, 12, $d + 1, 14, 0);
+		my $broad_at = $d < 7 ? 120 + 60 * $d : 970;
+		push @broad_sessions, { seq => [qw(wake_up broad_app night_pee)],
+			times => [ $bb, $bb + $broad_at * 60000, $bb + 970 * 60000 ], start => $bb };
+	}
+	my $bscan = { sessions => \@broad_sessions, apps => {}, done => {},
+		day => { start => JawnOSTest::ts(2026, 12, 11, 14, 0) }, current => {},
+		pause => 20 * 60 * 1000, running => {}, last => {}, last_two => [] };
+	my $bhead = subs::clothesline_occurrence_head($bscan, JawnOSTest::ts(2026, 12, 11, 14, 0) + 983 * 60000);
+	my @bapps = map { $_->{'app'} } @{ $bhead->{'list'} };
+	ok(!(grep({ $_ eq 'broad_app' } @bapps)), 'one stray night sighting in eight days does not make an all-day step nocturnal');
+	ok((grep({ $_ eq 'night_pee' } @bapps)), 'a step seen at this hour most nights still is');
 	# While resting the day is closed and done counts are empty: the next
 	# pee is the morning pee's slot, hours from every frame at 1am, so the
 	# head previews the next day whole instead - wake, pee, water in order.
@@ -2298,6 +2315,23 @@ is(sprintf('%.4f', $early_rests->{'rests'}[0]{'stop_hour'}), sprintf('%.4f', $la
 	my @nrun_apps = map { $_->{'app'} } @{ $nrun_head->{'list'} };
 	ok((grep({ $_ eq 'bed' } @nrun_apps)), 'and a running bed is in the night head while resting');
 	ok((grep({ $_ eq 'programming' } @nrun_apps)), 'as is a programming session started and not yet stopped');
+	# The scan keeps every still-open start, not only the latest: bed and
+	# programming both started before midnight and never stopped, while a
+	# started-and-stopped coffee is closed.
+	my $obase = JawnOSTest::ts(2026, 12, 28, 9, 0);
+	my $oscan2 = subs::clothesline_routine_scan([
+		row('bed', $obase + (14 * 3600 + 19 * 60 + 31) * 1000, 'start'),
+		row('programming', $obase + (14 * 3600 + 19 * 60 + 41) * 1000, 'start'),
+		row('coffee', $obase + 3600000, 'start'),
+		row('coffee', $obase + 7200000, 'stop'),
+	], $obase + 16 * 3600000, window_days => 60, session_days => 14);
+	ok($oscan2->{'open'}{'bed'}, 'a bed started before midnight and never stopped is still open');
+	ok($oscan2->{'open'}{'programming'}, 'and so is the programming started after it');
+	ok(!$oscan2->{'open'}{'coffee'}, 'a started-and-stopped coffee is not open');
+	my $orun_scan = { %{$rscan}, open => { bed => JawnOSTest::ts(2026, 12, 11, 14, 0) + 969 * 60000 } };
+	my $orun_head = subs::clothesline_occurrence_head($orun_scan, JawnOSTest::ts(2026, 12, 11, 14, 0) + 983 * 60000);
+	ok((grep({ $_->{'app'} eq 'bed' } @{ $orun_head->{'list'} })),
+		'a still-open bed is in the night head while resting');
 }
 
 done_testing();
