@@ -25,6 +25,13 @@ use strict;
 use warnings;
 use utf8;
 
+# Patched file text, diffs and warnings are arbitrary text (em dashes, CJK,
+# emoji). Give both output streams a UTF-8 layer so character strings are
+# encoded on the way out instead of warning "Wide character in print". JSON
+# printed to stdout uses the character encoder so it does not double-encode.
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
+
 use Cwd qw(abs_path getcwd);
 use File::Basename qw(basename dirname);
 use File::Path qw(make_path);
@@ -169,7 +176,7 @@ TXT
 sub fail {
 	my ($msg) = @_;
 	if ($json) {
-		print JSON::PP->new->utf8->canonical->encode({
+		print JSON::PP->new->canonical->encode({
 			ok => JSON::PP::false,
 			error => "$msg",
 			files => \@j_files,
@@ -1193,7 +1200,7 @@ sub json_file_entry {
 }
 
 sub emit_json_success {
-	print JSON::PP->new->utf8->canonical->encode({
+	print JSON::PP->new->canonical->encode({
 		ok => JSON::PP::true,
 		dry_run => $dry_run ? JSON::PP::true : JSON::PP::false,
 		files => \@j_files,

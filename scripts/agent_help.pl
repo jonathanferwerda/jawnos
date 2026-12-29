@@ -33,6 +33,12 @@ package agent_help;
 
 use strict;
 use warnings;
+
+# Help text, schema and test claims carry arbitrary Unicode (em dashes, CJK,
+# emoji). Give both output streams a UTF-8 layer so character strings are
+# encoded on the way out instead of warning "Wide character in print".
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
 no warnings 'once';
 
 use Cwd qw(abs_path);
@@ -974,7 +980,7 @@ TXT
 			print privacy_out($text);
 			return 0;
 		}
-		open my $fh, '>', 'qa/coding_night/agent-index.md' or die "agent_help: $!\n";
+		open my $fh, '>:encoding(UTF-8)', 'qa/coding_night/agent-index.md' or die "agent_help: $!\n";
 		print $fh $text;
 		close $fh;
 		print "wrote qa/coding_night/agent-index.md\n";

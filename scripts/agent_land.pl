@@ -83,6 +83,12 @@
 use strict;
 use warnings;
 
+# Landing progress and JSON carry arbitrary text (job titles, agent goals,
+# em dashes). Give both output streams a UTF-8 layer so character strings are
+# encoded on the way out instead of warning "Wide character in print".
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
+
 use Cwd qw(abs_path);
 use Fcntl qw(:flock);
 use File::Temp qw(tempfile);
@@ -703,7 +709,7 @@ sub release_worktree_claim {
 	return unless -f $helper;
 	my ($rc, $out) = capture($^X, $helper, 'release', '--worktree', $path, '--json');
 	return unless $rc == 0;
-	my $j = eval { JSON::PP->new->decode($out) };
+	my $j = eval { JSON::PP->new->utf8->decode($out) };
 	return unless ref $j eq 'HASH' && ref $j->{'released'} eq 'ARRAY' && @{ $j->{'released'} };
 	say_step('released claim ' . join(', ', @{ $j->{'released'} }));
 	return;
@@ -762,7 +768,7 @@ sub restart_and_verify {
 	while (time < $deadline) {
 		my ($src, $sout) = capture($^X, "$primary/scripts/restart.pl", '--status', '--json');
 		if ($src == 0) {
-			my $reply = eval { JSON::PP->new->decode($sout) };
+			my $reply = eval { JSON::PP->new->utf8->decode($sout) };
 			if (ref $reply eq 'HASH' && !$reply->{'pending'}) {
 				return (1, '') if version_ge($reply->{'version'}, $want);
 				last;

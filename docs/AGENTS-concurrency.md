@@ -401,7 +401,10 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   warnings from the board prints and keeps UTF-8 from being double-encoded.
   `perl scripts/utf8_output_audit.pl` checks `scripts/*.pl` for a `use utf8` wide
   literal printed without a layer and for UTF-8 bytes printed through a UTF-8 layer;
-  t/2289 pins the audit clean. `perl scripts/roadmap_slices.pl --job JOB_ID` imports a roadmap job's
+  t/2289 pins the audit clean. The rollout to the remaining text CLIs (job 00000754)
+  starts with `agent_help.pl`, `agent_land.pl`, `agent_timing_audit.pl` and
+  `agent_write.pl`: each carries the STDOUT/STDERR layer and turns any printed JSON
+  from a `->utf8` codec into character output. `perl scripts/roadmap_slices.pl --job JOB_ID` imports a roadmap job's
   source doc `### Slice N — title` sections as labelled `slice` children (idempotent; an
   unclaimed open child follows its source hash, a claimed child is left alone). The detail
   drawer's **Break into slices** asks the coding-assistant role through

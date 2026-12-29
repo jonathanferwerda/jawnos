@@ -28,6 +28,12 @@
 use strict;
 use warnings;
 
+# Job labels and DB/index paths are arbitrary text (em dashes, CJK, emoji).
+# Give both output streams a UTF-8 layer so character strings are encoded on
+# the way out instead of warning "Wide character in print".
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
+
 use Cwd qw(abs_path);
 use DBI;
 use FindBin ();
