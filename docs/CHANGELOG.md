@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7729 - jawn-web: default permessage-deflate offer and tested wss refusal
 - v0.1.7728 - jawn-web: promote display:contents children in flex/grid; percent heights are not stretch-auto (jobs 00000635, 00000495)
 - v0.1.7727 - land: read the queue from the ticket index in the coordinator, settle poll and warden
 - v0.1.7726 - mcp: a successful git commit run resets the survey budget (job 00000642)

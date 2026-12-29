@@ -665,6 +665,19 @@ is green; their builds are comparisons, not the base.
    offers permessage-deflate only from an explicit `extra`
    `Sec-WebSocket-Extensions` header; the desktop ws-proxy default offer and
    untrusted-page `wss://` support remain the documented follow-up.
+   **A5 WebSocket default permessage-deflate offer and wss refusal landed
+   2026-12-28 (job 00000639):** `handshake_extra_headers` now offers
+   `Sec-WebSocket-Extensions: permessage-deflate` on every hub page socket; a
+   server that declines omits the response extension and the socket stays
+   uncompressed. The desktop ws tunnel already forwards the extension header
+   and splices the raw socket (`jawn_web_shell.py`), so first-party compression
+   passes through the local proxy with no shell change. Direct `wss://` without
+   the optional `native-tls` feature is a clear, tested engine refusal
+   (`wss:// needs the native-tls feature`). Enabling native-tls in the
+   X11/Qt desktop build (`scripts/build_web.pl`, `src/bin/jawn_web.rs`), the
+   `docs/webengine-interface.md` tunnel/wss note and desktop-host proxy
+   verification remain with the desktop engine effort (job 00000537) and
+   deployment.
    **A5 trust policy landed 2026-12-23:** `src/trust.rs` records HSTS and
    upgrades HTTP targets, blocks mixed content from a secure context and
    answers secure-context checks; `Network` applies it to `fetch`.

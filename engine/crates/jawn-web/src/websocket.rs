@@ -1674,6 +1674,12 @@ fn handshake_extra_headers(
     if !offered.is_empty() {
         headers.insert("Sec-WebSocket-Protocol", &offered.join(", "));
     }
+    // The engine supports permessage-deflate (RSV1 framing plus
+    // compress/decompress); offer it on every hub page connection. The desktop
+    // ws tunnel copies this header upstream and splices the raw socket, so the
+    // offer reaches the Manager through the local proxy; a server that declines
+    // simply omits the response extension and the socket stays uncompressed.
+    headers.insert("Sec-WebSocket-Extensions", "permessage-deflate");
     headers
 }
 
@@ -3236,5 +3242,29 @@ mod tests {
         let sent_payload =
             decompress_permessage_deflate(&sent_frame.payload, MAX_MESSAGE_BYTES).unwrap();
         assert_eq!(sent_payload, outgoing);
+    }
+
+    #[test]
+    fn hub_handshake_offers_permessage_deflate_by_default() {
+        let headers = handshake_extra_headers(None, None, "ws://example.com/ws", 0, &[]);
+        assert_eq!(
+            headers.get("sec-websocket-extensions"),
+            Some("permessage-deflate"),
+            "hub page sockets offer permessage-deflate unless explicitly overridden"
+        );
+    }
+
+    #[cfg(not(feature = "native-tls"))]
+    #[test]
+    fn wss_without_native_tls_is_a_clear_refusal() {
+        let error = match connect_wss("wss://untrusted.example/socket", &HeaderMap::new()) {
+            Err(error) => error,
+            Ok(_) => panic!("a desktop build without native-tls refuses direct wss"),
+        };
+        let message = error.to_string().to_lowercase();
+        assert!(
+            message.contains("native-tls") || message.contains("wss") || message.contains("tls"),
+            "expected a clear unsupported-wss/native-tls refusal, got: {error}"
+        );
     }
 }
