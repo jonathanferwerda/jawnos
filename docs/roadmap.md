@@ -62,6 +62,7 @@ navigation applied at most every five seconds.
 |---|---|
 | Perl server | **kept** — no rewrite this season |
 | Full rewrite (Go or Rust) | **deferred**; revisit only on the triggers below |
+| Database engine and at-rest encryption | **jawnql planned — SQLite replaced behind an adapter** (`docs/jawnql.md`) |
 | Windows roadmap | **active** (`docs/platform-roadmap.md`) |
 | Native UI / engine | **B checkpoint now; A long-term** — Rust engine spine in `engine/crates/jawn-ui`; A is JawnOS's own `jawn-web` engine in `engine/crates/jawn-web`; language-neutral seam, see `docs/compositor-backed-engine.md` |
 | OS image (`desktop/mkosi`) | **built**; VM103 runs the installed image (install evidence above); further image work not this season |
@@ -89,6 +90,7 @@ this file; an existing task slug is skipped.
 | Whisper, ASR, streaming and partials | `docs/transcription-roadmap.md` | handoff points here for ASR |
 | Native Windows, platform seams, installers | `docs/platform-roadmap.md` | handoff keeps only the multi-user identity/tenancy plan and iOS |
 | Hub, tailnet, VPS, containers | `docs/infrastructure-roadmap.md` | handoff's tenancy/deployment model links here for the metal |
+| Database engine, at-rest encryption, local service and hybrid data placement | `docs/jawnql.md` | `docs/AGENTS-facts.md` owns the data model and sync facts; `docs/infrastructure-roadmap.md` owns the metal |
 | Perl vs Go, per-worker port reference | `docs/migration-roadmap.md` (paused) | this file keeps the active decision: Perl stays |
 | Prolog/logic engine | `docs/affect-roadmap.md` | Stage §10.7 still uses the hand-written decision table; it does not call the Datalog evaluator |
 | Persona, temperament and the Guide's character | `docs/personality-roadmap.md` | `docs/affect-roadmap.md` supplies feelings and prosody; this doc owns the character and its face |
@@ -107,6 +109,7 @@ this file; an existing task slug is skipped.
 | Doc | Status | Read it for |
 |---|---|---|
 | `docs/platform-roadmap.md` | **active** | Windows native install (current work) |
+| `docs/jawnql.md` | **active — roadmap posted 2026-12-29; S0–S10 open** | sealed jawnql engine replacing SQLite, per-machine `jawnqld` service, offline leaves (about a month back/forward), dynamic hub selection, concurrent MVCC writers and encrypted placement/chunks |
 | `docs/roadmap-slices.md` | **complete — 2026-12-24** | IDE Roadmap detail, slice tree, prompts and coding threads: all six phases landed |
 | `docs/agent-teams.md` | **active — Peasantry S1–S11 landed; runtime wake open (2026-12-25)** | dynamic leader/worker teams and the peasantry idle pool around a running agent, non-preemptive realtime messaging (tool-result piggyback plus idle wake, never a mid-turn interrupt), team roster, correlated mailboxes, mixed Zed-MCP + Coding runtime and worker lifecycle; the IDE Teams board adds workers and teams, drags/reassigns, removes idle workers and deletes empty teams over its illustrated village-green drawing; runtime idle wake/tee-fold open under job 00000031 / 00000258 |
 | `docs/desktop-wayland.md` | **under way** | the Sway desktop session for the table and laptop: decisions, session shape, native apps and windows, migration order |
