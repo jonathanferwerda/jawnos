@@ -5,6 +5,12 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7752 - studio: pin the repeat-capped ghost loop in the timeline zoom test (job 00000579)
+- docs: studio AI panel, arrangement regions and media generation (job 00000575)
+- studio: real media generation jobs importable as tracks, paid-confirm gated (job 00000578)
+- studio: native repeat/mute arrangement regions + companion bass_only (job 00000579)
+- studio: AI panel dock + Guide ask bridge with proposal cards (jobs 00000580, 00000645)
+- studio: proposed batches, confirm gate and server undo tokens for the AI command API (job 00000576)
 - v0.1.7751 - claim: inbox lists newest first and caps at 10 by default
 - v0.1.7750 - jawn-web: start menu opens on first click via shipped-panel fallback (job 00000661)
 - v0.1.7749 - engine: jawn-web crate split slice 1 — jawn-web-core (runtime, hardening, pins, watchdog, containment, rejections) (job 00000652)

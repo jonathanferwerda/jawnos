@@ -90,8 +90,8 @@ like($channel, qr/region_w = Math\.max\(2, studioTimelineWidth\(canvas, region\.
 like($channel, qr/var x = studioTimelineXAt\(canvas, take\.startTime\);/, 'a clip starts where the view puts it');
 like($channel, qr/var tw = Math\.max\(2, studioTimelineWidth\(canvas, take\.duration \|\| 0\)\);/,
 	'a clip is as wide as the view says');
-like($channel, qr/for \(var gx = x \+ tw; gx < w; gx \+= tw\)/,
-	'a looping take ghosts across the visible window');
+like($channel, qr/for \(var gx = x \+ tw; gx < Math\.min\(w, maxGx\); gx \+= tw\)/,
+	'a looping take ghosts across the visible window, capped at repeat_passes (job 00000579)');
 like($channel, qr/var b0 = Math\.max\(0, Math\.floor\(-x\)\);/, 'the waveform only paints peaks the window can show');
 like($channel, qr/var fx = studioTimelineXAt\(canvas, from\);/, 'crossfade shading starts on the view');
 like($channel, qr/var px = studioTimelineXAt\(canvas, mixer\['time'\]\['position'\]\);/, 'the lane playhead is on the view');
