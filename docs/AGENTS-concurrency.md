@@ -255,7 +255,9 @@ worktree and paths the way `jawnos_write` names them:
    Agents help topic is `perl/help/topics_apps.pl`; the permission map in `lib/JawnOS/Domain/Access.pm` keeps the
    claims routes under intelligence and the shared UI protocol rails under core. `perl scripts/agent_claim.pl list` is compact by default: only live claims, one
   line each (id, task, agent, age, goal, paths), narrowed by `--topic`, `--task` or `--paths`
-  and capped by `--limit` (default 25). `--within DURATION` (`30m`, `12h`, `2d` or seconds)
+  and capped by `--limit` (default 25). The agent slot shows the agent's human-readable
+  name when it has taken one (the raw id stays on the `--json` row, and `--topic` matches
+  the name too); the web Claims pane shows the name likewise, with the raw id as a tooltip. `--within DURATION` (`30m`, `12h`, `2d` or seconds)
   keeps claims updated inside that window independently of the TTL and lists matching
   stale claims compactly beside the live rows. `--verbose` (alias `--full`) prints the full board —
   claim details, stale claims, every worktree with its claim or `(no active claim)`, and the

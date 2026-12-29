@@ -789,4 +789,25 @@ git($repo, 'worktree', 'remove', '--force', $test_b);
 	}
 }
 
+# 17. A claim row shows its agent's human-readable name (when the agent has
+# taken one) instead of the bare agent id; the id stays on the JSON row.
+{
+	write_file("$claims/names.json", $JSON->encode({
+		'ada test' => { name => 'Ada Test', agent => 'agent-a', updated_at => time },
+	}));
+	($rc, $out) = claim_cmd($two, 'list');
+	is($rc, 0, 'list with a named agent');
+	my ($named_line) = grep { /00000001/ } split /\n/, $out;
+	like($named_line // '', qr/Ada Test/, 'the compact line shows the human name');
+	unlike($named_line // '', qr/agent-a/, 'and not the bare agent id');
+	($rc, $out) = claim_cmd($two, 'list', '--json');
+	my $nj = $JSON->decode($out);
+	my ($named) = grep { ($_->{'id'} // '') eq '00000001' } @{ $nj->{'claims'} };
+	is($named->{'name'} // '', 'Ada Test', 'the json row carries the name');
+	is($named->{'agent'} // '', 'agent-a', 'the json row still carries the bare agent id');
+	($rc, $out) = claim_cmd($two, 'list', '--topic', 'ada');
+	like($out, qr/Ada Test/, 'a topic search matches the human name');
+	unlink "$claims/names.json";
+}
+
 done_testing;

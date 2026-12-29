@@ -67,13 +67,13 @@ subs::preload($_) for qw(
 		ttl => 12 * 3600,
 		claims => [
 			{ id => '00000002', agent => 'other', task => 'docs', goal => 'write docs', paths => [ 'a.js', 'b.md' ], worktree => $wt, branch => 'agent/docs', updated => $now - 7200, started => $now - 9000 },
-			{ id => '00000001', agent => 'zed', task => 'live', goal => 'build chart', paths => [ 'a.js' ], worktree => $wt, branch => 'agent/live', updated => $now - 600, started => $now - 1200 },
+			{ id => '00000001', agent => 'zed', name => 'Ada Test', task => 'live', goal => 'build chart', paths => [ 'a.js' ], worktree => $wt, branch => 'agent/live', updated => $now - 600, started => $now - 1200 },
 		],
 		stale => [
 			{ id => '00000003', agent => 'old', task => 'gone', goal => 'old work', worktree => $wt, updated => $now - 13 * 3600, stale_reason => 'age 13h over ttl 12h' },
 		],
 		worktrees => [
-			{ path => $wt, branch => 'working', primary => 1, claim => '00000001', agent => 'zed', task => 'live' },
+			{ path => $wt, branch => 'working', primary => 1, claim => '00000001', agent => 'zed', name => 'Ada Test', task => 'live' },
 			{ path => '/tmp/other-wt', branch => 'agent/spare', claim => undef },
 		],
 		overlaps => [
@@ -122,6 +122,11 @@ ok(exists $board->{'jobs'}->[0]{'created_at'}, 'the board job carries created_at
 like($board->{'jobs'}->[0]{'created_at'}, qr/^\d+$/, 'created_at is an epoch number, defaulting to 0 when the fixture omits it');
 	ok(!exists $board->{'jobs'}->[0]{'prompt'}, 'the board does not carry the full prompt text');
 	is($board->{'overlaps'}->[0]->{'a_agent'}, 'zed', 'the overlap labels its first claim');
+	is($board->{'active'}->[0]->{'name'}, 'Ada Test', 'the active claim carries its agent human-readable name');
+	is($board->{'active'}->[0]->{'agent'}, 'zed', 'and still carries the bare agent id');
+	is($board->{'active'}->[1]->{'name'}, '', 'an unnamed agent claim carries no name');
+	is($board->{'overlaps'}->[0]->{'a_agent_name'}, 'Ada Test', 'the overlap labels its first claim by name');
+	is($board->{'worktrees'}->[0]->{'name'}, 'Ada Test', 'the worktree row carries the agent name');
 	is($board->{'counts'}->{'active'}, 2, 'the active count is carried');
 	is($board->{'counts'}->{'unclaimed'}, 1, 'a worktree with no claim is counted');
 	ok(length($board->{'signature'}) >= 16, 'the board carries a change signature');

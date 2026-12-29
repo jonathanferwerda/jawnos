@@ -742,6 +742,7 @@ my $_claim_view = sub {
 		my $row = {
 			id => $_claim_text->($c->{'id'}),
 			agent => $_claim_text->($c->{'agent'}),
+			name => $_claim_text->($c->{'name'}),
 			task => $_claim_text->($c->{'task'}),
 			goal => $_claim_text->($c->{'goal'}),
 			next => $_claim_text->($c->{'next'}),
@@ -785,8 +786,8 @@ my $_claim_view = sub {
 		push @overlaps, {
 			kind => $kind,
 			a => $a, b => $b,
-			a_agent => $ra->{'agent'} // '', a_task => $ra->{'task'} // '',
-			b_agent => $rb->{'agent'} // '', b_task => $rb->{'task'} // '',
+			a_agent => $ra->{'agent'} // '', a_agent_name => $ra->{'name'} // '', a_task => $ra->{'task'} // '',
+			b_agent => $rb->{'agent'} // '', b_agent_name => $rb->{'name'} // '', b_task => $rb->{'task'} // '',
 			paths => ref $o->{'paths'} eq 'ARRAY'
 				? [ map { $_claim_text->($_) } grep { defined && !ref } @{$o->{'paths'}} ] : [],
 			tasks => ref $o->{'tasks'} eq 'ARRAY'
@@ -802,6 +803,7 @@ my $_claim_view = sub {
 			primary => ($w->{'primary'} ? 1 : 0),
 			claim => $_claim_text->($w->{'claim'}),
 			agent => $_claim_text->($w->{'agent'}),
+			name => $_claim_text->($w->{'name'}),
 			task => $_claim_text->($w->{'task'}),
 		};
 	}

@@ -188,6 +188,39 @@ sub agent_names_ready {
 	return $AGENT_NAMES_LOADED;
 }
 
+# The human-readable name for each agent id in the registry, loaded once for
+# a board listing so a claim row can show the name instead of the raw
+# mcp:<client>/<scope> id. A checkout without the names module (or without a
+# registry) keeps the bare ids.
+sub agent_name_map {
+	my ($common) = @_;
+	my %by_agent;
+	if (agent_names_ready()) {
+		my $all = eval { subs::agent_name_load($common) };
+		if (ref $all eq 'HASH') {
+			for my $rec (values %$all) {
+				next unless ref $rec eq 'HASH';
+				my $a = $rec->{'agent'};
+				my $n = $rec->{'name'};
+				next unless defined $a && !ref $a && length "$a" && defined $n && !ref $n && length "$n";
+				$by_agent{"$a"} = "$n";
+			}
+		}
+	}
+	return \%by_agent;
+}
+
+# How a claim names its agent on the board: the human-readable name when the
+# agent has taken one, otherwise the bare agent id.
+sub claim_agent_label {
+	my ($c) = @_;
+	return '?' unless ref $c eq 'HASH';
+	my $n = $c->{'name'};
+	return "$n" if defined $n && !ref $n && length "$n";
+	my $a = $c->{'agent'};
+	return (defined $a && !ref $a && length "$a") ? "$a" : '?';
+}
+
 # Fallbacks used only when Domain/ClaimMessages.pm is not beside the script (a
 # bare fixture copy): the same three rules, kept tiny on purpose.
 sub _msg_agent_match {
@@ -1349,6 +1382,7 @@ sub worktree_rows {
 		my ($claim) = grep { norm_path($_->{'worktree'} // '') eq $row->{'path'} } @$active;
 		$row->{'claim'} = $claim ? $claim->{'id'}    : undef;
 		$row->{'agent'} = $claim ? $claim->{'agent'} : undef;
+		$row->{'name'}  = $claim ? $claim->{'name'}  : undef;
 		$row->{'goal'}  = $claim ? $claim->{'goal'}  : undef;
 		$row->{'task'}  = $claim ? $claim->{'task'}  : undef;
 	}
@@ -1404,7 +1438,7 @@ sub list_topic_match {
 	if (@$terms) {
 		my $hay = lc join(' ', grep { defined && length } map { defined $_ && !ref $_ ? "$_" : '' } (
 			$c->{'id'}, $c->{'task'}, $c->{'goal'}, $c->{'next'}, $c->{'note'},
-			$c->{'agent'}, $c->{'worktree'}, $c->{'branch'},
+			$c->{'agent'}, $c->{'name'}, $c->{'worktree'}, $c->{'branch'},
 			@{ (ref $c->{'paths'} eq 'ARRAY') ? $c->{'paths'} : [] },
 		));
 		for my $t (@$terms) {
@@ -1430,7 +1464,7 @@ sub compact_claim_line {
 	$flags .= ' [exclusive]' if $c->{'exclusive'};
 	my @careas = claim_areas_of($c);
 	$flags .= ' [areas: ' . join(',', @careas) . ']' if @careas;
-	return '  ' . ($c->{'id'} // '?') . '  ' . ($c->{'task'} // '?') . '  ' . ($c->{'agent'} // '?')
+	return '  ' . ($c->{'id'} // '?') . '  ' . ($c->{'task'} // '?') . '  ' . claim_agent_label($c)
 		. '  ' . age_text($c->{'age'} // 0) . ' ago' . $flags
 		. (defined $extra && length $extra ? $extra : '')
 		. (length $goal ? "  $goal" : '') . $ptxt;
@@ -1443,6 +1477,13 @@ sub cmd_list {
 	my @claims = sort {
 		($b->{'updated'} // 0) <=> ($a->{'updated'} // 0) || ($a->{'id'} // '') cmp ($b->{'id'} // '')
 	} read_claims($dir);
+	# Carry each agent's human-readable name on its claim row (when it has
+	# taken one) so every listing below shows the name, not the raw id.
+	my $by_agent = agent_name_map($common);
+	for my $c (@claims) {
+		my $n = $by_agent->{ $c->{'agent'} // '' };
+		$c->{'name'} = $n if defined $n && length $n;
+	}
 	my (@active, @stale);
 	my $now = time;
 	for my $c (@claims) {
@@ -1512,7 +1553,7 @@ sub cmd_list {
 		if (!@active) { print "  none\n" }
 		for my $c (@active) {
 			print '  ', $c->{'id'}, '  ', ($c->{'task'} // '?'), '  ',
-				age_text($c->{'age'}), ' ago  ', ($c->{'agent'} // '?'), "\n";
+				age_text($c->{'age'}), ' ago  ', claim_agent_label($c), "\n";
 			print "    goal: $c->{'goal'}\n" if length($c->{'goal'} // '');
 			print "    next: $c->{'next'}\n" if length($c->{'next'} // '');
 			print "    note: $c->{'note'}\n" if length($c->{'note'} // '');
@@ -1534,7 +1575,7 @@ sub cmd_list {
 		if (@stale) {
 			print "\nstale (" . scalar(@stale) . ', prune removes these):' . "\n";
 			for my $c (@stale) {
-				print '  ', $c->{'id'}, '  ', ($c->{'task'} // '?'), '  ', ($c->{'agent'} // '?'),
+				print '  ', $c->{'id'}, '  ', ($c->{'task'} // '?'), '  ', claim_agent_label($c),
 					'  - ', $c->{'stale_reason'}, "\n";
 			}
 		}
@@ -1542,8 +1583,9 @@ sub cmd_list {
 		for my $w (@worktrees) {
 			my $tag = $w->{'primary'} ? '*' : ' ';
 			my $br  = length($w->{'branch'} // '') ? " [$w->{'branch'}]" : '';
+			my $who_agent = length($w->{'name'} // '') ? $w->{'name'} : ($w->{'agent'} // '?');
 			my $who = defined $w->{'claim'}
-				? "  claim $w->{'claim'}  $w->{'agent'}  \"$w->{'goal'}\""
+				? "  claim $w->{'claim'}  $who_agent  \"$w->{'goal'}\""
 				: '  (no active claim)';
 			print "  $tag ", basename($w->{'path'}), "$br$who\n";
 		}
@@ -1555,8 +1597,8 @@ sub cmd_list {
 				my $b = $by{ $o->{'b'} } || {};
 				my @why = (@{ $o->{'paths'} || [] }, @{ $o->{'tasks'} || [] });
 				my $label = $o->{'kind'} eq 'hard' ? 'HARD  ' : $o->{'kind'} eq 'shared' ? 'SHARED' : $o->{'kind'} eq 'area' ? 'AREA  ' : $o->{'kind'} eq 'doc' ? 'DOC   ' : 'hot   ';
-				print "  $label  $o->{'a'} (" . ($a->{'agent'} // '?') . ' ' . ($a->{'task'} // '?') . ")"
-					. " ~ $o->{'b'} (" . ($b->{'agent'} // '?') . ' ' . ($b->{'task'} // '?') . "): "
+				print "  $label  $o->{'a'} (" . claim_agent_label($a) . ' ' . ($a->{'task'} // '?') . ")"
+					. " ~ $o->{'b'} (" . claim_agent_label($b) . ' ' . ($b->{'task'} // '?') . "): "
 					. join(', ', @why) . "\n";
 			}
 		}
