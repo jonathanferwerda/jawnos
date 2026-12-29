@@ -109,7 +109,7 @@ sub network_groups {
 		my $al = index($a, '127.') == 0 ? 1 : 0;
 		my $bl = index($b, '127.') == 0 ? 1 : 0;
 		$al <=> $bl
-			|| join('.', map { sprintf '%03d', $_ } split /[.\/]/, $a) cmp join('.', map { sprintf '%03d', $_ } split /[.\/]/, $b);
+			|| join('.', map { /^\d+$/ ? sprintf '%03d', $_ : $_ } split /[.\/]/, $a) cmp join('.', map { /^\d+$/ ? sprintf '%03d', $_ : $_ } split /[.\/]/, $b);
 	} @order;
 	return [ map { $groups{$_} } @sorted ];
 }

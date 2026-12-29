@@ -1054,6 +1054,7 @@ sub device_lister {
 		foreach my $a ( keys %{$d->{'address'}} ) {
 			foreach my $n ( @{$d->{'address'}->{$a}->{'neigh'}} ) {
 				$n->{'me'} = 'me' if length &neighbour_own_ip($d->{'address'}, $n);
+				$n->{'purpose'} //= '';
 				if ($load_type eq 'watch' && $n->{'purpose'} eq 'watch') {
 					if ($chip_id) {
 						if ($chip_id eq 'all') {

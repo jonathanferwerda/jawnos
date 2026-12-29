@@ -198,4 +198,60 @@ subs::preload($_) for qw(db_select db_query formatted_time
 	like $manager, qr/remote_machines => \$remote_machines/, 'and the route passes the orphans in';
 }
 
+# ------------------------------------------- unknown / non-IP network sort keys
+# A NIC with no usable address groups under the fallback CIDR 'unknown'; the sort
+# zero-padded every split part with %03d and warned "Argument isn't numeric" on
+# 'unknown' (and on IPv6/hex keys). Non-numeric parts now pass through unchanged.
+{
+	my $ng = [
+		{ uuid => 'ng-a', hostname => 'lan', address => encode_json({ eth0 => {
+			ip => '192.168.1.10', netmask => '255.255.255.0', neigh => [] } }) },
+		{ uuid => 'ng-b', hostname => 'mystery', address => encode_json({ eth1 => {} }) },
+	];
+	my @w;
+	local $SIG{__WARN__} = sub { push @w, $_[0] };
+	my $groups = eval { &subs::network_groups($ng) };
+	my $err = $@;
+	is($err, '', 'network_groups does not die on an address-less NIC');
+	is(ref $groups, 'ARRAY', 'network_groups returns groups');
+	ok((grep { ref $_ eq 'HASH' && ( $_->{'cidr'} // '' ) eq 'unknown' } @{$groups || []}),
+		'the NIC with no usable address forms an unknown network group');
+	ok(!grep({ /isn't numeric|uninitialized value/ } @w),
+		'unknown/non-IP CIDR sort keys emit no numeric/uninitialized warning: '
+		. ( @w ? join(' || ', @w) : 'none' ));
+}
+
+# --------------------------------------- a neighbour without a classified purpose
+# device_lister load_type dispatch compares $n->{purpose} eq $type; a neighbour
+# with no purpose warned "Use of uninitialized value in string eq". The neigh loop
+# now defaults purpose to ''; the printer load reaches that branch with a
+# purpose-less neighbour and must neither warn nor return it as a printer.
+{
+	my $dev_row = {
+		uuid => 'dp-1', hostname => 'printer-net', timestamp => time() * 1000,
+		address => encode_json({ eth0 => {
+			ip => '192.168.1.10', netmask => '255.255.255.0',
+			neigh => [ { ip => '192.168.1.109' } ],
+		} }),
+	};
+	my @dw;
+	local $SIG{__WARN__} = sub { push @dw, $_[0] };
+	local *subs::router_discover      = sub { return 1 };
+	local *subs::device_scan          = sub { return 1 };
+	local *subs::refresh_self_address = sub { return 0 };
+	local *subs::db_query = sub { return FakeRows->new([]) };
+	local *subs::db_select = sub {
+		my ($table) = @_;
+		return FakeRows->new([]) unless defined $table && $table eq 'devices';
+		return FakeRows->new([ $dev_row ]);
+	};
+	my $ok = eval { &subs::device_lister(0, 'printer'); 1 };
+	my $err = $@;
+	is($ok, 1, 'device_lister printer load survives a purpose-less neighbour: ' . ($err || ''));
+	ok(!grep({ /uninitialized value in string eq/ } @dw),
+		'undef neighbour purpose emits no string-eq warning: '
+		. ( grep({ /uninitialized|string eq|Device/ } @dw)
+			? join(' || ', grep { /uninitialized|string eq|Device/ } @dw) : 'none' ));
+}
+
 done_testing();
