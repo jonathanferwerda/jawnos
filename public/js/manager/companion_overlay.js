@@ -26,7 +26,6 @@ var thejawnOverlayLastMove = 0;
    escape chose. */
 var thejawnOverlayDisplacedFrom = null;
 var thejawnOverlayStateTimer = null;
-var thejawnOverlayManualUntil = 0;
 var thejawnOverlayStateKey = '';
 /* The move log: every automatic placement decision is recorded with its cause
    and the obstacles that drove it, so a companion that walks the screen while
@@ -297,12 +296,18 @@ function thejawnOverlayMetrics() {
    person earned them in), while ChooseSpot takes a ranked array. Put the
    manual #1 first (it outranks every earned area), then the areas in
    order; a missing or empty report falls back to the corners. */
-function thejawnOverlayLayoutSpots(layout, vw, vh, width, height, over) {
+/* The native manual spot (a drag-drop or the menu pin on the phone) arrives
+   in metrics as manualX/manualY/manualUntilMs/manualAtMs, in screen CSS
+   pixels. It is ranked against the page-reported manual spot by recency:
+   whichever the person chose most recently is #1, the other is #2. */
+function thejawnOverlayLayoutSpots(layout, vw, vh, width, height, over, nativeManual) {
 	var raw = layout && layout.spots;
 	var spots = [];
+	var pageManual = null;
 	if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
 		if (raw.manual && typeof raw.manual === 'object') {
-			spots.push({ left: raw.manual.left, top: raw.manual.top, count: 999 });
+			pageManual = { left: raw.manual.left, top: raw.manual.top, count: 999 };
+			spots.push(pageManual);
 		}
 		var areas = raw.areas || [];
 		for (var i = 0; i < areas.length; i++) {
@@ -312,7 +317,18 @@ function thejawnOverlayLayoutSpots(layout, vw, vh, width, height, over) {
 		}
 	}
 	else if (Array.isArray(raw)) {
-		spots = raw;
+		spots = raw.slice();
+	}
+	if (nativeManual && isFinite(thejawnOverlayNum(nativeManual.left, NaN))
+			&& isFinite(thejawnOverlayNum(nativeManual.top, NaN))) {
+		var nativeSpot = { left: nativeManual.left, top: nativeManual.top, count: 999 };
+		var pageAt = raw && thejawnOverlayNum(raw.at, 0) > 0 ? thejawnOverlayNum(raw.at, 0) : 0;
+		if (!pageManual || thejawnOverlayNum(nativeManual.at, 0) >= pageAt) {
+			spots.unshift(nativeSpot);
+		}
+		else {
+			spots.splice(1, 0, nativeSpot);
+		}
 	}
 	/* The spot he was displaced from is a usual spot too: if it still
 	   clears and nothing ranked above it does, it is where he belongs. */
@@ -371,10 +387,6 @@ function thejawnOverlayLayoutObstacles(layout) {
    the page's own space and the answer is translated back. */
 function thejawnOverlayAvoid(layout) {
 	if (!layout || typeof layout !== 'object') { return; }
-	if (Date.now() < thejawnOverlayManualUntil) {
-		thejawnOverlayNoteSkip('manual-until');
-		return;
-	}
 	var metrics = thejawnOverlayMetrics();
 	/* Mid-drag the native window is placing him: never move him out from
 	   under the person's finger, whatever window he is covering. */
@@ -407,6 +419,21 @@ function thejawnOverlayAvoid(layout) {
 	};
 	var obstacles = thejawnOverlayLayoutObstacles(layout);
 	var box = thejawnOverlayBox(current.left, current.top, width, height);
+	/* The native manual spot, when its hold is live: a drag-drop or menu pin
+	   made on the phone itself. Ranked into the spots below by recency
+	   against the page manual spot. */
+	var nativeManual = null;
+	if (thejawnOverlayNum(metrics.manualUntilMs, 0) > Date.now()) {
+		var manualX = thejawnOverlayNum(metrics.manualX, NaN);
+		var manualY = thejawnOverlayNum(metrics.manualY, NaN);
+		if (isFinite(manualX) && isFinite(manualY)) {
+			nativeManual = { x: manualX, y: manualY,
+				at: thejawnOverlayNum(metrics.manualAtMs, 0), left: manualX - ox, top: manualY - oy };
+		}
+	}
+	var atNativeManual = !!(nativeManual
+		&& Math.abs(thejawnOverlayNum(metrics.x, 0) - nativeManual.x) < 4
+		&& Math.abs(thejawnOverlayNum(metrics.y, 0) - nativeManual.y) < 4);
 	/* Hard cover (a window or a control) forces an escape; soft text or a
 	   picture only forces one when ChooseSpot has somewhere better to
 	   put him, and standing on his own soft-covered home is not a cover
@@ -419,7 +446,16 @@ function thejawnOverlayAvoid(layout) {
 		if (String(obstacles[i].kind || '').toLowerCase() === 'text') { softCovered = true; }
 		else { blocked = true; }
 	}
-	var spots = thejawnOverlayLayoutSpots(layout, vw, vh, width, height, over);
+	/* Standing on the native manual spot holds it - even over soft text,
+	   exactly as a page manual drop holds in-page. A window or control over
+	   it still forces the escape below, and the ranked list (native manual
+	   first when it is the newest choice) brings him back when it clears. */
+	if (!blocked && atNativeManual) {
+		thejawnOverlayDisplacedFrom = null;
+		thejawnOverlayNoteSkip('manual-home');
+		return;
+	}
+	var spots = thejawnOverlayLayoutSpots(layout, vw, vh, width, height, over, nativeManual);
 	/* Coming home is only for a face an escape displaced. A clear ranked
 	   spot is home whichever escape cell he parked on (the ranked list is
 	   spots #1-#3), and ChooseSpot already returns the first clear one;

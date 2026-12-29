@@ -1096,3 +1096,10 @@ The shared semantics, pinned by `t/777`, `t/1602` and
 - clickable controls are strict on every surface: any overlap past the
   margin takes the spot (the bow-depth graze tolerance remains for
   windows only, in-page).
+
+On the phone the native window owns drags, so its manual spot reaches
+the overlay page through `metrics()` (`manualX/manualY/manualUntilMs/
+manualAtMs` in `JawnCompanionOverlay`, jawnos-app repo): the newest of
+the native and page manual choices ranks #1, and standing on the native
+manual spot holds it even over soft text. An automatic escape never
+clears either pin.

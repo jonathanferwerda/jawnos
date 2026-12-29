@@ -172,7 +172,7 @@ if ($node && -x $node) {
 var fs = require('fs'), vm = require('vm');
 var file = process.argv[2];
 var sandbox = {
-	document: { readyState: 'loading', body: null, addEventListener: function () {} }
+	document: { readyState: 'loading', body: null, addEventListener: function () {}, querySelector: function () { return null; } }
 };
 sandbox.window = sandbox;
 vm.createContext(sandbox);
@@ -208,6 +208,37 @@ var pickBox = { left: pick.left, top: pick.top, right: pick.left + w, bottom: pi
 check(pick && pick.source !== 'spot'
 	&& !(pickBox.left < control.right && pickBox.right > control.left && pickBox.top < control.bottom && pickBox.bottom > control.top),
 	'with #1 covered and no #2, the escape cell clears the control: ' + JSON.stringify(pick));
+/* the native manual spot (dragged on the phone) ranks by recency against
+   the page #1: newest choice first, the other second */
+var ranked = sandbox.thejawnOverlayLayoutSpots(
+	{ spots: { manual: { left: 0, top: 700 }, areas: [{ left: 10, top: 10, count: 1 }], at: 1000 } },
+	vw, vh, w, h, null, { left: 320, top: 700, at: 2000 });
+check(ranked[0].left === 320 && ranked[1].left === 0,
+	'a newer native manual spot outranks the page #1: ' + JSON.stringify(ranked));
+ranked = sandbox.thejawnOverlayLayoutSpots(
+	{ spots: { manual: { left: 0, top: 700 }, areas: [], at: 3000 } },
+	vw, vh, w, h, null, { left: 320, top: 700, at: 2000 });
+check(ranked[0].left === 0 && ranked[1].left === 320,
+	'an older native manual spot ranks below a newer page #1: ' + JSON.stringify(ranked));
+/* Avoid holds the native manual spot while it is clear (soft text aside)
+   and escapes it only under a hard cover */
+var moves = [];
+sandbox.JawnCompanion = {
+	metrics: function () { return JSON.stringify({ x: 320, y: 700, width: w, height: h,
+		screenWidth: vw, screenHeight: vh, originX: 0, originY: 0, dragging: false,
+		manualUntilMs: Date.now() + 100000, manualAtMs: 2000, manualX: 320, manualY: 700 }); },
+	moveTo: function (x, y) { moves.push([x, y]); }
+};
+var manualLayout = { screen: { w: vw, h: vh },
+	spots: { manual: { left: 0, top: 700 }, areas: [], at: 1000 },
+	soft: [{ left: 300, top: 680, right: 390, bottom: 844 }], controls: [], windows: [] };
+sandbox.thejawnOverlayAvoid(manualLayout);
+check(moves.length === 0, 'standing on the native manual spot holds it over soft text: ' + JSON.stringify(moves));
+var coveredLayout = JSON.parse(JSON.stringify(manualLayout));
+coveredLayout.soft = [];
+coveredLayout.controls = [{ left: 300, top: 680, right: 390, bottom: 844 }];
+sandbox.thejawnOverlayAvoid(coveredLayout);
+check(moves.length === 1, 'a control over the native manual spot still forces an escape: ' + JSON.stringify(moves));
 if (bad.length) { console.log(bad.join('\n')); process.exit(1); }
 console.log('ok');
 JS
