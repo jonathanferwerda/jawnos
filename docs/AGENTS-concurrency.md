@@ -731,7 +731,11 @@ checkout and the master — the authority:
   forcing 1,200 tests - while a `t/lib` change, no picker, or an older picker without `--gate` still
   means the full suite, and a wave whose files no test observes skips the suite. It leaves
   `# suite: nightly` files out of the working selection; the nightly/promotion run passes `--nightly`
-  and covers them. The release promotion always runs its release tier over the delta, so the working gate is a scoped
+  and covers them. A markdown file still selects the tests whose `tests-for:` header names it,
+  except a test that also claims an engine source (`engine/...`) or an engine build script
+  (`scripts/build_engine.pl`, `scripts/build_video.pl`, `scripts/build_web.pl`): a docs edit must
+  not trigger an audio, video or web/UI cargo rebuild (the engine source path still selects it).
+  The release promotion always runs its release tier over the delta, so the working gate is a scoped
   integration gate and never the only gate on a release. The worktrees themselves are left to
   `worktree_gc`; a landed branch is recognized by the subject a rebase preserves.
 - **A rebase-needed ticket is refused before the suite.** `LandQueue::prescan_ticket` answers

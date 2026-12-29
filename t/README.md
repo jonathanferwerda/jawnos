@@ -125,6 +125,12 @@ that merely spells the project name `jawnos` is not selected for it. `covers:`
 is the human sentence shown by `--list-for PATH` and `--json`; a few older
 files have only `tests-for:`, so do not rely on `covers:` being present.
 
+A markdown file still selects the header tests that name it, but not a test
+whose header also claims an engine source (`engine/...`) or an engine build
+script (`scripts/build_engine.pl`, `scripts/build_video.pl`,
+`scripts/build_web.pl`): a docs edit never triggers an audio, video or web/UI
+cargo rebuild, while the engine source path itself still selects the test.
+
 `t/93-test-map.t` fails when a tracked test has no `tests-for:` header or a glob
 matches nothing; that is what keeps the map from rotting as files move.
 `scripts/tests_for.pl --gate` (the landing gate) narrows a registry or preload

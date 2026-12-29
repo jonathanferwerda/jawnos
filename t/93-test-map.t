@@ -477,4 +477,38 @@ subtest 'a claimed markdown file keeps its test; an unclaimed one is ignored' =>
 	unlike($out, qr/"full":1/, 'nor the full suite');
 };
 
+subtest 'a markdown claim skips tests that build an engine' => sub {
+	# A doc edit pins prose; it must not pay for a cargo rebuild of the
+	# audio, video or web/UI engines. Tests whose header also claims an
+	# engine source or an engine build script are left out of a .md claim;
+	# the engine source path itself still selects them.
+	my $doc = join('/', 'docs', 'compositor-backed' . '-engine.md');
+	my ($out, $rc) = run_tests_for('--files', $doc, '--gate', '--json');
+	is($rc, 0, 'the picker runs for the web engine doc');
+	unlike($out, qr/"full":1/, 'not the full suite');
+	like($out, qr/"tests":\[[^\]]*"t\/123-agents-map\.t"/,
+		'a light doc claimant still runs');
+	unlike($out, qr/"tests":\[[^\]]*"t\/2132-jawn-web-a4-five-slices\.t"/,
+		'the jawn-web cargo test is left out');
+	unlike($out, qr/"tests":\[[^\]]*"t\/2105-jawn-web-engine\.t"/,
+		'and the jawn-web engine test');
+	unlike($out, qr/"tests":\[[^\]]*"t\/2101-jawn-ui-engine\.t"/,
+		'and the jawn-ui engine test');
+
+	my $video = join('/', 'docs', 'video' . '-engine.md');
+	($out, $rc) = run_tests_for('--files', $video, '--gate', '--json');
+	is($rc, 0, 'the picker runs for the video engine doc');
+	unlike($out, qr/"tests":\[[^\]]*"t\/510-video-engine-build\.t"/,
+		'the video engine build script test is left out');
+	like($out, qr/"tests":\[[^\]]*"t\/530-video-remote-broadcast\.t"/,
+		'a light video doc claimant still runs');
+
+	# The engine source itself still selects its cargo test.
+	my $src = join('/', 'engine', 'crates', 'jawn-web', 'src', 'dynamic' . '_assets.rs');
+	($out, $rc) = run_tests_for('--files', $src, '--gate', '--json');
+	is($rc, 0, 'the picker runs for the engine source');
+	like($out, qr/"tests":\[[^\]]*"t\/2146-jawn-web-a48-jquery\.t"/,
+		'and the jawn-web test still runs for it');
+};
+
 done_testing();

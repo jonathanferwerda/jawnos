@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7706 - tests_for: a markdown claim never selects an engine-build test
 - v0.1.7705 - agent_write_mcp: cache claim note match metadata so the await poll is ~1% CPU
 - v0.1.7704 - Travel: place-derived home plate duty (auto start/stop on enter/leave)
 - Travel: named place to ground via OpenStreetMap boundary

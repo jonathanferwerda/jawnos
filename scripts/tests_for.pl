@@ -28,6 +28,10 @@
 # path segment, `**` across segments, `?` one character, a trailing `/` means
 # everything under that directory.
 #
+# A markdown file still selects the header tests that pin its content, except
+# tests whose header also claims an engine source or engine build script: a
+# docs edit must not trigger an audio, video or web/UI cargo build.
+#
 # --gate is the landing coordinator's (and warden's) mode, for the working
 # branch only. The promotion to main still runs the full suite, so the gate
 # trades breadth for minutes: a registry/map file (Domain/Loader.pm, the
@@ -443,6 +447,34 @@ sub header_tests_for_path {
 	return @{ header_hits_for($path) };
 }
 
+# A test that claims an engine source or an engine build script runs cargo
+# (audio, video or the web/UI hosts); a markdown claim must not drag that build
+# into a prose edit. The engine source path itself still selects the test.
+my @ENGINE_BUILD_SCRIPTS = qw(
+	scripts/build_engine.pl
+	scripts/build_video.pl
+	scripts/build_web.pl
+);
+my %engine_build_test;
+sub test_builds_engine {
+	my ($test) = @_;
+	return $engine_build_test{$test} if exists $engine_build_test{$test};
+	my $builds = 0;
+	for my $glob ( @{ $globs{$test} || [] } ) {
+		my $g = $glob;
+		$g =~ s{^\./}{};
+		if ( $g eq 'engine' || $g =~ m{^engine/} ) { $builds = 1; last }
+		for my $script (@ENGINE_BUILD_SCRIPTS) {
+			if ( $g !~ /[?*]/ ? $g eq $script : $script =~ glob_to_re($g) ) {
+				$builds = 1;
+				last;
+			}
+		}
+		last if $builds;
+	}
+	return $engine_build_test{$test} = $builds;
+}
+
 # A new split file (jt/jt_15_*.ino) is claimed by nobody yet, and used to
 # force the full suite. Its directory-mates are claimed by the firmware
 # tests; selecting those is the honest scope. Capped, and only for a small
@@ -654,7 +686,9 @@ for my $path (@changed) {
 		# `tests-for:` header names it pins its content (AGENTS.md, the baked
 		# protocols). Honor that explicit header claim; the body-mention tier
 		# stays off so a stray filename in prose cannot widen a docs change.
+		# A test that builds an engine is skipped: docs must not rebuild one.
 		my @claimed = ($path =~ /\.md$/) ? header_tests_for_path($path) : ();
+		@claimed = grep { !test_builds_engine($_) } @claimed if @claimed;
 		if (@claimed) {
 			$selected{$_} = 1 for @claimed;
 			$path_tests{$path} = \@claimed;
@@ -851,6 +885,8 @@ the test spelling the path out. A path neither names is looked up through
 scripts/agent_help.pl (the app it belongs to, then that app's tests). Anything
 still unclaimed runs the full suite. `# suite: nightly` tests are left out
 unless --nightly is given: the working landing gate is non-nightly, and the
-nightly/promotion run passes the flag.
+nightly/promotion run passes the flag. A markdown file still selects the
+tests whose `tests-for:` header names it, except tests that also claim an
+engine source or build script: docs never trigger an engine cargo rebuild.
 USAGE
 }
