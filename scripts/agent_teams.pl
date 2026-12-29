@@ -334,10 +334,13 @@ elsif ($cmd eq 'create') {
 	fail(1, $err) if $err;
 	my $reused = delete $r->{'reused'} ? 1 : 0;
 	my $lead_disp = (defined $r->{'leader'} && length $r->{'leader'}) ? $r->{'leader'} : '(none)';
-	emit({ team => $r, created => ($reused ? 0 : 1), existing => $reused },
+	my $alts = ref $r->{'alternatives'} eq 'ARRAY' ? $r->{'alternatives'} : [];
+	my $alts_txt = @$alts ? '; alternatives: ' . join(', ', @$alts) : '';
+	emit({ team => $r, created => ($reused ? 0 : 1), existing => $reused,
+			(@$alts ? (alternatives => $alts) : ()) },
 		$reused
 			? "team $r->{id} already exists leader=$lead_disp members=" . scalar(keys %{ $r->{'members'} || {} })
-			: "team $r->{id} created leader=$lead_disp members=" . scalar(keys %{ $r->{members} || {} }));
+			: "team $r->{id} created leader=$lead_disp members=" . scalar(keys %{ $r->{members} || {} }) . $alts_txt);
 }
 elsif ($cmd eq 'join') {
 	fail(2, '--id required') unless $id;

@@ -163,20 +163,19 @@ sub call {
 sub text { my ($m) = @_; return $m && $m->{result}{content}[0]{text} // '' }
 
 require "$root/lib/JawnOS/Domain/AgentTeams.pm";
-my $auto_tid = subs::agent_team_pick_name("$repo/.git");
-ok(length $auto_tid, 'the temp-board auto team name is predictable before create');
+my @name_pool = subs::agent_team_name_pool();
 
 my ($code, $msgs, $err) = run_mcp_steps($repo, {},
 	{ jsonrpc => '2.0', id => 1, method => 'tools/list' },
 	call(2, 'jawnos_team', {
-		action => 'create', leader => 'lead-1', root_job => '00000031',
+		action => 'create', id => '00000001', leader => 'lead-1', root_job => '00000031',
 		worktree => 'task', scope => 'teamscope01',
 	}),
 	call(3, 'jawnos_team', {
-		action => 'roster', id => $auto_tid, worktree => 'task', scope => 'teamscope01',
+		action => 'roster', id => '00000001', worktree => 'task', scope => 'teamscope01',
 	}),
 	call(4, 'jawnos_team', {
-		action => 'add', id => $auto_tid, member => 'worker-1', role => 'worker',
+		action => 'add', id => '00000001', member => 'worker-1', role => 'worker',
 		worktree => 'task', scope => 'teamscope01',
 	}),
 	call(5, 'jawnos_team', {
@@ -239,8 +238,7 @@ is($msgs->[1]{result}{isError}, 0, 'create succeeds through MCP') or diag($creat
 like($create_text, qr/"ok":true/, 'create returns a JSON ok payload');
 my ($tid) = ($create_text =~ /"id":"([^"]+)"/);
 ok(defined $tid && length $tid, 'create returns a team id') or diag($create_text);
-is($tid, $auto_tid, 'create without an id uses the task-relevant pool name');
-unlike($tid, qr/^\d+$/, 'the MCP create team id is a name, not a number');
+is($tid, '00000001', 'create with an explicit id uses that id');
 like($create_text, qr/lead-1/, 'create records the leader');
 
 my $roster = $msgs->[2]{result}{content}[0]{text} // '';
@@ -308,6 +306,29 @@ like($lead_self, qr/"leader":"[^"]*teamscope01"/, 'leader without member takes t
 
 my @team_files = glob("$repo/.git/agent-claims/teams/*.json");
 ok(@team_files >= 1, 'team roster persisted to the shared temp board');
+
+# An MCP create without an id names the team in the pool and returns a few
+# shuffled alternative names.
+my ($acode, $amsgs, $aerr) = run_mcp_steps($repo, {},
+	call(1, 'jawnos_team', {
+		action => 'create', leader => 'lead-auto', task => 'mcp-auto-name-demo',
+		worktree => 'task', scope => 'teamscope01',
+	}),
+);
+is($acode, 0, 'auto-named team MCP session exits 0') or diag("stderr: $aerr");
+my $auto_text = text($amsgs->[0]);
+is($amsgs->[0]{result}{isError}, 0, 'MCP create without an id succeeds') or diag($auto_text);
+my ($auto_id) = $auto_text =~ /"team":\{.*?"id":"([^"]+)"/;
+$auto_id = '' unless defined $auto_id;
+ok(length $auto_id, 'MCP create without an id returns a team name') or diag($auto_text);
+unlike($auto_id, qr/^\d+$/, 'the auto-named MCP team id is a name, not a number');
+ok((grep { $_ eq $auto_id } @name_pool), 'the auto-named MCP team id comes from the 200-name pool');
+my ($auto_alts_txt) = $auto_text =~ /"alternatives":\[([^\]]*)\]/;
+my @auto_alts = ($auto_alts_txt // '') =~ /"([^"]+)"/g;
+is(scalar(@auto_alts), 3, 'MCP create returns only three alternative names');
+is(scalar(keys %{ { map { lc($_) => 1 } @auto_alts } }), 3, 'the MCP alternative names are distinct');
+ok(!(grep { lc($_) eq lc($auto_id) } @auto_alts), 'the MCP alternatives exclude the chosen id');
+ok((grep { $_ eq ($auto_alts[0] // '') } @name_pool), 'the MCP alternatives come from the 200-name pool');
 
 my ($team_tool) = grep { ($_->{name} // '') eq 'jawnos_team' } @{ $msgs->[0]{result}{tools} || [] };
 my $action_enum = $team_tool->{inputSchema}{properties}{action}{enum} || [];

@@ -195,7 +195,7 @@ worktree and paths the way `jawnos_write` names them:
   (`mcp:<client>/<scope>`) and a house Coding thread (`coding-agent/<scope>`) are two
   identities on the same roster and mailbox; any other runtime (opencode, a third-party
   IDE) joins with `agent_teams.pl join --id <team>` and its own agent id (`--agent` or
-  `JAWNOS_AGENT`). A team can be named (`create --id web [--if-missing]`); a team created without an id takes a task-relevant name from the 200-name pool instead of a number, and an existing team that fits the work (same job chain, task or meaningful name words) is reused by default (`docs/agent-teams.md`). A team can start leaderless: an agent takes the lead with `leader` and the seat drops when it goes stale. A leader waits for helpers with `wait --joins N` (other live members excluding itself, bounded
+  `JAWNOS_AGENT`). A team can be named (`create --id web [--if-missing]`); a team created without an id takes a task-relevant name from the 200-name pool instead of a number and returns a few shuffled alternative names, and an existing team that fits the work (same job chain, task or meaningful name words) is reused by default (`docs/agent-teams.md`). A team can start leaderless: an agent takes the lead with `leader` and the seat drops when it goes stale. A leader waits for helpers with `wait --joins N` (other live members excluding itself, bounded
   like the mailbox wait). A leader grows the team from ready slices:
   the Coding `team` verb's `do:"start"` (or the `team` option on thread-start / routes
   92019 and 92021) starts the slice thread through the gate, adds its Coding worker to

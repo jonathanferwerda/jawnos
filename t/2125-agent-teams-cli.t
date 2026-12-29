@@ -57,6 +57,10 @@ ok($d && $d->{ok}, 'create ok') or diag($err);
 my $tid = $d && $d->{team}{id};
 ok($tid, 'team id returned') or diag(explain($d));
 unlike($tid, qr/^\d+$/, 'a CLI team without --id is named from the pool, not numbered');
+ok(ref $d->{alternatives} eq 'ARRAY', 'CLI create returns an alternatives array');
+is(scalar(@{ $d->{alternatives} || [] }), 3, 'CLI create gives only three alternative names');
+is(scalar(keys %{ { map { lc($_) => 1 } @{ $d->{alternatives} || [] } } }), 3, 'the CLI alternatives are distinct');
+ok(!(grep { lc($_) eq lc($tid) } @{ $d->{alternatives} || [] }), 'the CLI alternatives exclude the chosen id');
 
 ($rc, $d, $err) = run_cli('add', '--id', $tid, '--agent', 'worker-1', '--role', 'worker',
 	'--leader', 'lead-1', '--notify', '--from', 'owner-1', '--json');

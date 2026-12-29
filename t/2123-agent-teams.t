@@ -248,13 +248,23 @@ ok(!subs::claim_message_matches_agent($hm, 'worker-2'), 'ClaimMessages does not 
 	ok((grep { $_ eq 'data' } @{ $data->{themes} || [] }), 'the database task matches the data theme');
 	my $data_pick = $data->{recommended}[0] // '';
 	ok((grep { $_ eq $data_pick } @pool), 'the first recommendation comes from the pool');
-	my %dargs = (task => 'jawnql', title => 'sealed database engine replacing sqlite3', labels => ['database']);
+	my $data2 = subs::agent_team_name_suggestions($ncommon,
+		task => 'jawnql', title => 'sealed database engine replacing sqlite3', labels => ['database']);
+	isnt(join(',', @{ $data->{names} || [] }), join(',', @{ $data2->{names} || [] }),
+		'suggestions are reshuffled on each call');
+	my %dargs = (task => 'jawnql', title => 'sealed database engine replacing sqlite3', labels => ['database'], seed => 'db-task-seed');
 	my $picked = subs::agent_team_pick_name($ncommon, %dargs);
-	is($picked, $data_pick, 'the picked name is the first free recommendation');
+	my $seeded = subs::agent_team_name_suggestions($ncommon, %dargs);
+	is($picked, $seeded->{recommended}[0] // '', 'the picked name is the first free recommendation');
 
 	my ($named, $nerr) = subs::agent_team_create($ncommon, leader => 'lead-db', %dargs);
 	ok($named && !$nerr, 'a team without an id is created from the recommendation') or diag($nerr // '');
 	is($named->{id}, $picked, 'the new team takes the picked task-relevant name');
+	my $alts = $named->{'alternatives'};
+	is(ref $alts eq 'ARRAY' ? scalar(@$alts) : -1, 3, 'create returns only a few alternative names');
+	is(scalar(keys %{ { map { lc($_) => 1 } @{ $alts || [] } } }), 3, 'the alternative names are distinct');
+	ok(!(grep { lc($_) eq lc($named->{id}) } @{ $alts || [] }), 'the alternatives differ from the chosen name');
+	ok((grep { $_ eq ($alts->[0] // '') } @pool), 'the alternatives come from the 200-name pool');
 	my ($dupfit, $dferr) = subs::agent_team_create($ncommon, leader => 'lead-other', %dargs);
 	ok($dupfit && !$dferr, 'a second create for the same task answers') or diag($dferr // '');
 	is($dupfit->{id}, $named->{id}, 'create reuses the existing team that fits the task by default');

@@ -269,6 +269,14 @@ sub agent_team_name_pool {
 	return @names;
 }
 
+my $TEAM_NAME_ALT_COUNT = 3;
+my $TEAM_NAME_SEQ = 0;
+
+sub _team_name_random_seed {
+	$TEAM_NAME_SEQ++;
+	return sprintf('%d-%d-%d-%06d', time(), $$, $TEAM_NAME_SEQ, int(rand(1_000_000)));
+}
+
 sub _team_name_shuffle {
 	my ($seed, $items) = @_;
 	my @a = @{ ref $items eq 'ARRAY' ? $items : [] };
@@ -352,15 +360,15 @@ sub _team_name_taken_ids {
 }
 
 # 200 candidate names ordered for the work at hand: matching themes first (in
-# hit order, deterministic per-context shuffle inside each theme), the general
-# names next, then every remaining theme. recommended lists the first free
+# hit order, shuffled per call inside each theme unless a seed is passed), the
+# general names next, then every remaining theme. recommended lists the free
 # names (not already a team id) a new team may take.
 sub agent_team_name_suggestions {
 	my ($common, %o) = @_;
 	my $text = _team_name_context_text(\%o);
 	my $scores = _team_name_theme_hits($text);
 	my $seed = (defined $o{'seed'} && !ref $o{'seed'} && length "$o{'seed'}") ? "$o{'seed'}"
-		: (length $text ? $text : 'team-names');
+		: _team_name_random_seed();
 	my @themes = sort {
 		($scores->{$b} // 0) <=> ($scores->{$a} // 0) || $a cmp $b
 	} grep { ($scores->{$_} // 0) > 0 } keys %TEAM_NAME_THEMES;
@@ -535,6 +543,7 @@ sub agent_team_create {
 	return agent_team_with_lock($common, sub {
 		my $tdir = agent_team_teams_dir($common);
 		my $id = $a{'id'};
+		my ($sugg, $named_from_pool);
 		if (!defined $id || !length $id) {
 			# Use an existing team that fits the work by default; otherwise
 			# take the first free task-relevant name from the 200-name pool.
@@ -548,7 +557,10 @@ sub agent_team_create {
 					return ($fresh, '');
 				}
 			}
-			$id = agent_team_pick_name($common, %a);
+			$sugg = agent_team_name_suggestions($common, %a);
+			my $rec = $sugg->{'recommended'} || [];
+			$id = @$rec ? $rec->[0] : '';
+			$named_from_pool = 1 if defined $id && length $id;
 			$id = agent_team_next_numeric_id($tdir) unless defined $id && length $id;
 		}
 		return (undef, "invalid team id $id") unless agent_team_valid_id($id);
@@ -588,6 +600,11 @@ sub agent_team_create {
 			assignments => {},
 		};
 		agent_team_write_json_atomic($path, $roster);
+		if ($named_from_pool && ref $sugg eq 'HASH') {
+			my @alts = grep { lc($_) ne lc($id) } @{ $sugg->{'recommended'} || [] };
+			splice(@alts, $TEAM_NAME_ALT_COUNT) if @alts > $TEAM_NAME_ALT_COUNT;
+			$roster->{'alternatives'} = _team_name_shuffle(_team_name_random_seed(), \@alts);
+		}
 		return ($roster, '');
 	});
 }
