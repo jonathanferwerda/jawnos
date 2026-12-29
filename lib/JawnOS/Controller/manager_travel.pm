@@ -1064,4 +1064,56 @@ sub action_99002 {
 	});
 }
 
+# A named place's real ground: OpenStreetMap's boundary polygon(s) for a place
+# the person names, as plate areas, so a home plate can be made without
+# tracing its edge by hand. One Overpass query across the boundary-like tags
+# (boundary, park/nature reserve, forest/conservation landuse, wood/wetland)
+# with `out geom`; a seven-day cache holds the answer, the same pattern the
+# branch lookup uses. A place Overpass has no boundary for answers an empty
+# list and says so - it never falls back to a guessed circle.
+# POST /manager/travel/place_shape
+sub action_99003 {
+	my $c = shift;
+	my $name = &subs::travel_place_clean_name($c->param('name'));
+	return $c->render(json => { error => 'type a place name to find' }) unless length $name;
+	my $centre = &subs::travel_place_centre($c->param('lat'), $c->param('lon'));
+	if (!defined $centre && (defined $c->param('lat') || defined $c->param('lon'))) {
+		return $c->render(json => { error => 'that place is not valid' });
+	}
+	my $radius = &subs::travel_place_radius($c->param('radius'));
+	if (!defined $radius) {
+		return $c->render(json => { error => 'the radius is not valid' });
+	}
+	my $key = &subs::travel_place_cache_key($name, $centre, $radius);
+	my $week = 7 * 24 * 60 * 60 * 1000;
+	my $cached = eval { &subs::cache_get({ app => 'travel', context => 'travel_place_shape', subcontext => $key }) };
+	if (ref $cached eq 'HASH' && ref $cached->{'places'} eq 'ARRAY'
+		&& (($cached->{'at'} || 0) + 0) > &subs::rightNow() - $week) {
+		$c->render(json => { ok => 1, name => $name, places => $cached->{'places'}, cached => 1 });
+		return;
+	}
+	my $query = &subs::travel_place_query($name, $centre, $radius);
+	unless (length $query) {
+		$c->render(json => { error => 'that name cannot be searched' });
+		return;
+	}
+	my $ua = Mojo::UserAgent->new(connect_timeout => 4, inactivity_timeout => 30, request_timeout => 35);
+	my $res = eval { $ua->post('https://overpass-api.de/api/interpreter' => form => { data => $query })->result };
+	unless ($res && $res->is_success) {
+		$c->render(json => { error => 'the place lookup did not answer' });
+		return;
+	}
+	my $body = eval { $res->json } || {};
+	my $places = &subs::travel_place_parse($body);
+	eval { &subs::cache_set({ app => 'travel', context => 'travel_place_shape', subcontext => $key, warranty => '-7d' }, { at => &subs::rightNow(), places => $places }) };
+	my $exact = &subs::travel_place_exact($places, $name);
+	$c->render(json => {
+		ok => 1,
+		name => $name,
+		places => $places,
+		exact => (ref $exact eq 'ARRAY' ? scalar @{$exact} : 0),
+		none => (@{$places} ? 0 : 'no boundary was found for that place on OpenStreetMap'),
+	});
+}
+
 1;

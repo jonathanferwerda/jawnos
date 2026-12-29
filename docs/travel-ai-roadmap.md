@@ -1,7 +1,7 @@
 # Travel AI — an AI panel over the ground you are looking at
 
-> **Entry point:** `docs/roadmap.md`. **Status:** planned, 2026-12-28 (slice 1 landed, slice 2 building).
-> Nothing here is shipped beyond the saved looks yet.
+> **Entry point:** `docs/roadmap.md`. **Status:** planned, 2026-12-28 (slice 1 landed, slice 2 building, slice 3 queued).
+> Only the saved looks are shipped so far.
 >
 > **Not this season's critical path.** The season plan stays `docs/roadmap.md`.
 
@@ -170,21 +170,26 @@ enqueued.
 
 ### Slice 3 — Named place to ground (OpenStreetMap boundary lookup)
 
-- **Lookup:** `POST /manager/travel/place_shape` takes `name` (and optional `lat`, `lon`,
-  `radius`), runs one Overpass query for the name across boundary-like tags
-  (`boundary~"national_park|protected_area|nature_reserve|administrative"`, `leisure=park|nature_reserve|golf_course`,
-  `landuse~"forest|meadow|recreation_ground|conservation"`, `natural=wood|wetland`), `out geom`, and
-  returns candidates `{ name, tags, id, areas, bbox, centre }`. Reuse `plate_branch_escape` and the
-  `plate_branch_dedupe` idea; cache under `context => 'travel_place_shape'`, `warranty => '-7d'` (the
-  branches cache pattern). Bound the polygon: simplify to ≤ 200 points, reject rings under 3 points,
-  clamp radius to 1..50 km.
-- **Choosing one:** if several candidates come back, answer all of them with their area (m²) so the
-  person picks. A single exact-name match is the default.
-- **Areas -> plate:** `subs::plate_normalize` on `{ kind => 'area', areas => [...] }`.
-- **Tests:** `t/2272-travel-place-shape.t` — name cleaning, the query text shape (tag groups,
-  escaped name), Overpass JSON → polygons conversion against a fixture (way geometry list, relation
-  with members, multipolygon outer/inner dropped safely), the 200-point simplification cap, cache
-  key and warranty, route row.
+- **Domain:** new `lib/JawnOS/Domain/TravelPlace.pm`: `travel_place_clean_name` (trim, fold,
+  drop control characters, cap 80), `travel_place_radius` (1..50 km, default 20 km),
+  `travel_place_centre`, `travel_place_query` (four boundary-like tag groups — `boundary`,
+  `leisure~park|nature_reserve|golf_course`, `landuse~forest|meadow|recreation_ground|conservation`,
+  `natural~wood|wetland` — with `out geom` and an optional `around`), `travel_place_kind`,
+  `travel_place_close_ring` (valid points, closing repeat), `travel_place_simplify` (even stride
+  to ≤ 200 points, first point kept), `travel_place_area_m2` (planar shoelace about the first point),
+  `travel_place_parse` (way geometry is one ring; a relation's `outer` members are polygons and
+  `inner` rings are dropped — the plate model has no holes; nodes skipped; biggest area first,
+  capped at 20), `travel_place_exact` (case/space-insensitive name match) and
+  `travel_place_cache_key` (name|centre|radius). Registered in `lib/JawnOS/Domain/Loader.pm`.
+- **Route:** `POST /manager/travel/place_shape` (`action_99003`) takes `name` and optional `lat`,
+  `lon`, `radius`; validates the centre and radius, reads `cache_get` under
+  `context => 'travel_place_shape'` bought with `warranty => '-7d'` (the branches cache pattern),
+  else posts the query to Overpass, parses, caches, and answers
+  `{ ok, name, places, exact, none }` — an empty answer says no boundary was found, never a
+  guessed circle. Works out the whole boundary: it never invents one.
+- **Tests:** `t/2272-travel-place-shape.t` — name cleaning, radius/centre validation, query tag
+  groups and escaping, ring closing, 200-point cap, shoelace area, way/relation/node parse, inner
+  ring dropped, exact match, cache key, route row and controller contract, travel topic.
 
 Exit: "Warwick Conservation Area" returns its OSM boundary as polygon areas; no answer invents a
 boundary when Overpass has none (it says so).

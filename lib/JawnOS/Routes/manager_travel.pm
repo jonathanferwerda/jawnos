@@ -23,6 +23,7 @@ sub routes {
 	[99000, 'post', '/manager/travel/look', 'action_99000'],
 	[99001, 'get', '/manager/travel/look', 'action_99001'],
 	[99002, 'post', '/manager/travel/ask', 'action_99002'],
+	[99003, 'post', '/manager/travel/place_shape', 'action_99003'],
 	);
 }
 
