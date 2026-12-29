@@ -5560,6 +5560,11 @@ my $CLAIM_SCAN_AT :shared = 0;
 my %CLAIM_DELIVERED :shared;      # "$agent|$msg-id" => 1
 my %CLAIM_AGENT_LOADED :shared;
 my $CLAIM_LOCK :shared;
+my %CLAIM_MSG_META :shared;       # high message id => compact match metadata (no JSON decode per check)
+my %CLAIM_OWNER_CACHE :shared;    # claim id => "mtime:size\t<owner agent>"
+my %CLAIM_PENDING_CACHE :shared;  # agent => "sig\tgen\tat\tpending" (short-TTL poll answer)
+my $CLAIM_DELIVER_GEN :shared = 0;
+my $CLAIM_PENDING_TTL = 2;
 my %CLAIM_PULSED :shared;         # agent => last pulse epoch (throttled)
 
 # The pulse throttle: one board write per agent per window (default 20s; the
@@ -5672,6 +5677,68 @@ sub claim_messages_dir {
 	return "$GIT_COMMON/agent-claims/messages";
 }
 
+# Encode the recipient-match fields of a piggyback message into one string, so
+# a tool result or the 20ms wait-loop poll never re-decodes its JSON for every
+# agent it tests: priority, sender, direct target and the claim ids it names.
+# Numeric `to` is a claim id too, moved into the claim list the same way
+# claim_message_matches_agent treats it.
+sub claim_meta_encode {
+	my ($m) = @_;
+	my $pri = &subs::claim_message_priority($m);
+	my $from = (defined $m->{'from'} && !ref $m->{'from'}) ? "$m->{'from'}" : '';
+	my $to = (defined $m->{'to'} && !ref $m->{'to'}) ? "$m->{'to'}" : '';
+	my @agents = map { "$_" } grep { defined $_ && !ref $_ } @{ ref $m->{'to_agents'} eq 'ARRAY' ? $m->{'to_agents'} : [] };
+	my @claims = map { "$_" } grep { defined $_ && !ref $_ && /^\d+$/ } @{ ref $m->{'to_claims'} eq 'ARRAY' ? $m->{'to_claims'} : [] };
+	push @claims, $to if length $to && $to =~ /^\d+$/;
+	$to = '' if length $to && $to =~ /^\d+$/;
+	return join("\x1f", $pri, $from, $to, join("\x1e", @agents), join("\x1e", @claims));
+}
+
+# Resolve a claim id to its owner agent, cached against the claim file's mtime
+# and size. Called under $CLAIM_LOCK.
+sub claim_owner_cached {
+	my ($claims_dir, $cid) = @_;
+	return '' unless defined $claims_dir && length $claims_dir
+		&& defined $cid && $cid =~ /^\d+$/;
+	my $path = "$claims_dir/$cid.json";
+	my @st = stat($path);
+	return '' unless @st;
+	my $sig = "$st[9]:$st[7]";
+	my $c = $CLAIM_OWNER_CACHE{$cid};
+	if (defined $c) {
+		my ($csig, $owner) = split /\t/, $c, 2;
+		return defined $owner ? $owner : '' if defined $csig && $csig eq $sig;
+	}
+	my $owner = &subs::claim_message_claim_agent($claims_dir, $cid);
+	$owner = '' unless defined $owner;
+	$CLAIM_OWNER_CACHE{$cid} = "$sig\t$owner";
+	return $owner;
+}
+
+# The minimal message hash claim_message_matches_agent reads. Built from cached
+# metadata; the JSON is decoded only for a message that matched (to render its
+# text). Called under $CLAIM_LOCK.
+sub claim_high_probe {
+	my ($id, $claims_dir) = @_;
+	my $meta = $CLAIM_MSG_META{$id};
+	if (defined $meta && length $meta) {
+		my ($pri, $from, $to, $agents, $claims) = split /\x1f/, $meta, -1;
+		my @ta = (defined $agents && length $agents) ? split(/\x1e/, $agents, -1) : ();
+		if (defined $claims && length $claims) {
+			for my $cid (split /\x1e/, $claims, -1) {
+				next unless length $cid;
+				my $o = claim_owner_cached($claims_dir, $cid);
+				push @ta, $o if length $o;
+			}
+		}
+		return { 'priority' => $pri, 'from' => $from, 'to' => $to, 'to_agents' => \@ta };
+	}
+	my $v = $CLAIM_MSG_CACHE{$id};
+	return undef unless defined $v && length $v > 2 && substr($v, 0, 2) eq 'H:';
+	my $m = eval { $JSON->decode(substr($v, 2)) };
+	return ref $m eq 'HASH' ? $m : undef;
+}
+
 # Under $CLAIM_LOCK. Returns the cached high-priority message ids, reading the
 # messages dir only when it changed (or when its mtime is too fresh to trust a
 # same-second skip).
@@ -5704,6 +5771,7 @@ sub claim_scan_high {
 		my $m = eval { $JSON->decode($raw) };
 		if (ref $m eq 'HASH' && &subs::claim_message_is_piggyback($m)) {
 			$CLAIM_MSG_CACHE{$id} = 'H:' . $raw;
+			$CLAIM_MSG_META{$id} = claim_meta_encode($m);
 			push @CLAIM_HIGH_IDS, $id;
 		}
 		else {
@@ -5728,9 +5796,12 @@ sub claim_delivered_load {
 	my $path = claim_delivered_path($agent);
 	return unless length $path && -f $path;
 	my $have = &subs::claim_message_delivered_read($path);
+	my $added = 0;
 	for my $id (keys %$have) {
 		$CLAIM_DELIVERED{"$agent|$id"} = 1;
+		$added++;
 	}
+	$CLAIM_DELIVER_GEN++ if $added;
 }
 
 sub claim_delivered_save {
@@ -5738,6 +5809,7 @@ sub claim_delivered_save {
 	my $path = claim_delivered_path($agent);
 	return unless length $path && @ids;
 	&subs::claim_message_delivered_save($path, \@ids);
+	$CLAIM_DELIVER_GEN++;
 	return;
 }
 
@@ -5767,9 +5839,12 @@ sub claim_piggyback_result {
 		next unless exists $CLAIM_MSG_CACHE{$id};
 		my $v = $CLAIM_MSG_CACHE{$id};
 		next unless length $v > 2 && substr($v, 0, 2) eq 'H:';
-		my $m = eval { $JSON->decode(substr($v, 2)) };
-		next unless &subs::claim_message_matches_agent($m, $agent, (length $claims_dir ? { claims_dir => $claims_dir } : undef));
 		next if $CLAIM_DELIVERED{"$agent|$id"};
+		my $probe = claim_high_probe($id, $claims_dir);
+		next unless $probe;
+		next unless &subs::claim_message_matches_agent($probe, $agent, (length $claims_dir ? { claims_dir => $claims_dir } : undef));
+		my $m = eval { $JSON->decode(substr($v, 2)) };
+		next unless ref $m eq 'HASH';
 		push @deliver, [ $id, $m ];
 	}
 	if (@deliver) {
@@ -5802,20 +5877,34 @@ sub claim_pending_high_for {
 	}
 	my $pending = 0;
 	my $claims_hi_dir = defined $GIT_COMMON && length $GIT_COMMON ? "$GIT_COMMON/agent-claims" : '';
+	my @st = stat($dir);
+	my $sig = @st ? join(':', $st[1], $st[7], $st[9]) : '';
+	my $now = time();
 	lock($CLAIM_LOCK);
+	my $cached = $CLAIM_PENDING_CACHE{$agent};
+	if (defined $cached && length $cached) {
+		my ($csig, $cgen, $cat, $cpending) = split /\t/, $cached, -1;
+		if (defined $csig && $csig eq $sig && defined $cgen && $cgen == $CLAIM_DELIVER_GEN
+			&& defined $cat && $now - $cat < $CLAIM_PENDING_TTL) {
+			return $cpending ? 1 : 0;
+		}
+	}
 	claim_delivered_load($agent);
 	for my $id (claim_scan_high()) {
 		next unless exists $CLAIM_MSG_CACHE{$id};
 		# A note already delivered to this agent cannot still be pending; check
-		# before decoding so a 20ms wait-loop poll skips delivered messages cheaply.
+		# before building the probe so a 20ms wait-loop poll skips delivered
+		# messages cheaply, and read the meta instead of decoding JSON.
 		next if $CLAIM_DELIVERED{"$agent|$id"};
 		my $v = $CLAIM_MSG_CACHE{$id};
 		next unless length $v > 2 && substr($v, 0, 2) eq 'H:';
-		my $m = eval { $JSON->decode(substr($v, 2)) };
-		next unless &subs::claim_message_matches_agent($m, $agent, (length $claims_hi_dir ? { claims_dir => $claims_hi_dir } : undef));
+		my $probe = claim_high_probe($id, $claims_hi_dir);
+		next unless $probe;
+		next unless &subs::claim_message_matches_agent($probe, $agent, (length $claims_hi_dir ? { claims_dir => $claims_hi_dir } : undef));
 		$pending = 1;
 		last;
 	}
+	$CLAIM_PENDING_CACHE{$agent} = join("\t", $sig, $CLAIM_DELIVER_GEN, $now, $pending);
 	return $pending;
 }
 

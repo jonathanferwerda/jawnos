@@ -476,4 +476,49 @@ unlike($old_read, qr/stale high note/, 'an old high note is not piggybacked on a
 my $old_inbox = $m12->[1]{result}{content}[0]{text} // '';
 like($old_inbox, qr/stale high note/, 'inbox still shows the old note');
 
+# A high note addressed to a claim id resolves its owner on every tool result
+# (metadata-cached, not JSON-decoded), so the owner's thread gets it once and a
+# note for another agent's claim is left alone.
+is(git_in($repo, 'worktree', 'add', '-q', "$repo/.worktrees/ctask", '-b', 'agent/ctask'), 0, 'fixture worktree ctask');
+is(git_in($repo, 'worktree', 'add', '-q', "$repo/.worktrees/cother", '-b', 'agent/cother'), 0, 'fixture worktree cother');
+my ($rc13, $m13, $e13) = run_mcp_steps($repo,
+	call(1, 'jawnos_claim', {
+		action => 'claim', goal => 'claim target', task => 'ctarget', paths => [ 'lib/Ct.pm' ],
+		worktree => 'ctask', scope => 'pscopeD',
+	}),
+	call(2, 'jawnos_claim', {
+		action => 'claim', goal => 'other target', task => 'cother', paths => [ 'lib/Co.pm' ],
+		worktree => 'cother', scope => 'pscopeE',
+	}),
+);
+is($rc13, 0, 'claim-id session exits 0') or diag("stderr: $e13");
+my ($claim_d) = ($m13->[0]{result}{content}[0]{text} // '') =~ /claimed (\d+)/;
+my ($claim_e) = ($m13->[1]{result}{content}[0]{text} // '') =~ /claimed (\d+)/;
+ok($claim_d && $claim_e, 'two claims got ids') or diag(($m13->[0]{result}{content}[0]{text} // '(none)') . ' || ' . ($m13->[1]{result}{content}[0]{text} // '(none)'));
+my ($rc14, $m14, $e14) = run_mcp_steps($repo,
+	call(1, 'jawnos_claim', {
+		action => 'message', to => $claim_d, priority => 'high',
+		text => 'alpha-claim-note-only', scope => 'pscopeE',
+	}),
+	call(2, 'jawnos_claim', {
+		action => 'message', to => $claim_e, priority => 'high',
+		text => 'beta-claim-note-only', scope => 'pscopeD',
+	}),
+	call(3, 'jawnos_read', { path => 'README', scope => 'pscopeD' }),
+	call(4, 'jawnos_read', { path => 'README', scope => 'pscopeE' }),
+);
+is($rc14, 0, 'claim-id addressing exits 0') or diag("stderr: $e14");
+# The first tool result after the note arrives delivers it (here ping's own
+# scoped message call); the next one does not repeat it. The sent message's own
+# text is echoed by the message action, so only the [claim board] suffix is read.
+my $cid_d = $m14->[1]{result}{content}[0]{text} // '';
+$cid_d =~ s/\A.*\[claim board\]/[claim board]/s;
+like($cid_d, qr/alpha-claim-note-only/, 'a high note addressed to the claim id reaches its owner');
+unlike($cid_d, qr/beta-claim-note-only/, 'another claim owner\'s high note is not delivered here');
+my $cid_d2 = $m14->[2]{result}{content}[0]{text} // '';
+unlike($cid_d2, qr/alpha-claim-note-only/, 'the claim-addressed note is delivered once');
+my $cid_e = $m14->[3]{result}{content}[0]{text} // '';
+like($cid_e, qr/beta-claim-note-only/, 'the other claim owner receives its own note');
+unlike($cid_e, qr/alpha-claim-note-only/, 'and not the first owner\'s');
+
 done_testing;
