@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7713 - Travel: usual paths and one-time spots from recorded fixes
 - v0.1.7712 - upload: risk review dialog for risky uploads (Delete or Save)
 - v0.1.7711 - reading: use the desk cursor variable on a disabled button (trunk t/217 fix, job 00000624)
 - v0.1.7710 - land queue: priority triage - refusal memory, trunk-blocker escalation, blocker fixes land alone

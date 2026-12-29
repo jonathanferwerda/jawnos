@@ -1098,7 +1098,6 @@ sub action_99003 {
 		none => (@{$places} ? 0 : 'no boundary was found for that place on OpenStreetMap'),
 	});
 }
-
 # The lookup itself, shared by the find route and the plate route: a seven-day
 # cache under travel_place_shape, else one Overpass query. Returns
 # ($places, undef, $from_cache) or (undef, $error, 0).
@@ -1226,6 +1225,27 @@ sub action_99004 {
 		plate => $plate,
 		created => $created,
 	});
+}
+
+# The usual paths and one-time spots derived from the recorded fixes: the
+# ground walked on several days, the edges between its cells that were walked
+# several times, and the spots seen on exactly one day. The build is bounded
+# (90 days, 5000 fixes) and cached for a day; GET reads the summary, POST
+# rebuilds it.
+# GET /manager/travel/paths
+sub action_99006 {
+	my $c = shift;
+	my $summary = &subs::travel_paths_summary({ now => $c->param('now') });
+	$c->render(json => { ok => 1, paths => $summary });
+}
+
+# POST /manager/travel/paths
+sub action_99005 {
+	my $c = shift;
+	my $summary = &subs::travel_paths_summary({ now => $c->param('now') });
+	my $places = eval { &subs::travel_place_list() } || [];
+	my $named = &subs::travel_paths_named($summary, $places);
+	$c->render(json => { ok => 1, paths => $summary, named => $named });
 }
 
 1;

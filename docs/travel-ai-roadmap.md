@@ -223,21 +223,26 @@ starts the app while a fix well outside stops it — the existing navigation aut
 
 ### Slice 5 — Usual paths and one-time spots
 
-- **Read-only derivation:** from `continent` fixes (bounded window, e.g. last 90 days, moving fixes
-  only), bucket fixes into ~50 m grid cells, count distinct days per cell, and build edge counts
-  between consecutive cells of the same appointment/carrier track. A cell visited on ≥ 3 distinct
-  days and an edge traversed ≥ 3 times is "usual"; a cell with exactly one visit is "once".
-- **Cache:** one house-wide row `context => 'travel_paths'`, `warranty => '-1d'` (the predictor's
-  pattern), with `usual` cells/edges and `once` spots (bounded top N).
-- **Surface:** `GET/POST /manager/travel/paths` (POST rebuilds) and a line overlay in Travel drawn
-  under tracks; the panel's context (slice 2) reads the top usual cells named by the nearest
-  measured places and the recent one-time spots.
-- **Tests:** `t/2274-travel-paths.t` — cell bucketing, day counting across duplicate fixes, edge
-  repeat counting ignores jitter under the cell size, one-time spots exclude cells with ≥2 visits,
-  the overlay draws usual lines without breaking track drawing.
+- **Domain:** new `lib/JawnOS/Domain/TravelPaths.pm`: `travel_paths_cell` (~50 m grid cell about
+  the latitude), `travel_paths_day` (UTC day of an epoch-ms moment), `travel_paths_fixes` (bounded
+  read of the newest 5000 `continent` fixes in a 90-day window, with the session prefix before the
+  first `-` and the day), `travel_paths_build` (cells seen on ≥ 3 distinct days are usual, an edge
+  between consecutive fixes of one session walked ≥ 3 times and within 500 m is a usual edge, a
+  cell seen on exactly one day and in no usual edge is once; each carries days/crossings, and an
+  edge names both ends' centres so a line can be drawn), `travel_paths_summary` (fresh cache row
+  `context => 'travel_paths'`, `subcontext => 'house'`, `warranty => '-1d'`, else build and store)
+  and `travel_paths_named` (usual cells named by the nearest measured place within 2 km, else "an
+  unnamed spot visited N days"; the once count). Registered in `lib/JawnOS/Domain/Loader.pm`.
+- **Routes:** `GET /manager/travel/paths` (`action_99006`) reads the summary;
+  `POST /manager/travel/paths` (`action_99005`) rebuilds it and answers the named form.
+- **Tests:** `t/2274-travel-paths.t` — cell stability and range, day math, the usual/once split
+  (4-day walk usual, one spot once, two days neither, parked jitter once not usual, a 5 km jump
+  not an edge), bounded read, the cache row, named/unnamed places, route rows/controller, travel
+  topic.
 
 Exit: the house names the paths you take repeatedly and the spots you have visited once, and the
-AI panel can cite them when you ask.
+AI panel can cite them when you ask. Slice 5 adds the derivation and routes; the panel's context
+reads `usual`/`once` when slice 2+5 meet in the roadmap's follow-up.
 
 ### Slice 6 — Guide, voice and help coverage
 
