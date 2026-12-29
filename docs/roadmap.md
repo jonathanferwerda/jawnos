@@ -120,7 +120,7 @@ this file; an existing task slug is skipped.
 | `docs/transcription-roadmap.md` | **complete — 2026-11-27** | whisper roles, the shelved sherpa path, and the remaining operational work |
 | `docs/AGENTS-roadmap.md` | **active** | deferred operational items |
 | `docs/power-log.md` | **built — S1–S5 landed 2026-12-25** | 60s power samples with version stamp, tiered retention to 1y, WebUI presence, `/manager/power/history`, Process Monitor History, System card press |
-| `docs/travel-ai-roadmap.md` | **planned — 2026-12-28; slice 1 building** | Travel AI panel, saved looks (1y warranty, refreshed on relook), named-place plates from OSM boundaries and auto start/stop, usual paths and one-time spots; board job `00000613`+ |
+| `docs/travel-ai-roadmap.md` | **planned — 2026-12-28; slice 2 building** | Travel AI panel, saved looks (1y warranty, refreshed on relook), named-place plates from OSM boundaries and auto start/stop, usual paths and one-time spots; board job `00000613`+ |
 | `docs/migration-roadmap.md` | **paused** | per-worker port reference; §3 baseline is stale |
 | `docs/infrastructure-roadmap.md` | **active but off-path** | hub/VPS/tailnet move |
 | `docs/studio-audio-roadmap.md` | **under way** | the native audio engine and the house patchbay |

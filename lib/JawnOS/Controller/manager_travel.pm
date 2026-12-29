@@ -988,4 +988,80 @@ sub action_99001 {
 	$c->render(json => { ok => 1, looks => $looks });
 }
 
+# The facts the Travel AI panel is given about the ground on screen: the
+# measured maps and places inside the view, and the saved look for the same
+# cell. Names and counts only - the bounds the client sent name the box and
+# the tile cell, and are never put into the prompt text.
+sub travel_ai_facts {
+	my ($view) = @_;
+	my $maps = eval { decode_json &subs::setting_grabber({ app => 'travel', setting => 'maps' }) } || [];
+	my $hidden = eval { decode_json &subs::setting_grabber({ app => 'travel', setting => 'hidden_maps' }) } || [];
+	my %hide = map { $_ => 1 } @{ $hidden || [] };
+	my @in_maps;
+	foreach my $map ( @{ $maps || [] } ) {
+		next unless ref $map eq 'HASH';
+		next if $hide{ $map->{'uuid'} // '' };
+		&travel_map_home_plate($map);
+		my $bounds = &travel_map_bounds($map);
+		next unless $bounds;
+		my $inside = $bounds->{'nw'}{'lat'} >= $view->{'se'}{'lat'}
+			&& $bounds->{'se'}{'lat'} <= $view->{'nw'}{'lat'}
+			&& $bounds->{'se'}{'lon'} >= $view->{'nw'}{'lon'}
+			&& $bounds->{'nw'}{'lon'} <= $view->{'se'}{'lon'};
+		next unless $inside;
+		push @in_maps, {
+			name => ($map->{'name'} // $map->{'file'} // ''),
+			guessed => ($map->{'guessed'} ? 1 : 0),
+		};
+	}
+	my @in_places;
+	my $places = eval { &subs::travel_place_list() } || [];
+	foreach my $p ( @{ $places || [] } ) {
+		next unless ref $p eq 'HASH';
+		next unless &subs::travel_ai_view_has($view, $p->{'lat'}, $p->{'lon'});
+		push @in_places, { name => ($p->{'name'} // $p->{'app'} // ''), app => ($p->{'app'} // '') };
+	}
+	my $looks = eval { &subs::travel_look_list({ limit => 200 }) } || [];
+	my ($look) = grep { ref $_ eq 'HASH' && ($_->{'key'} // '') eq ($view->{'key'} // '') } @{ $looks || [] };
+	return {
+		view_key => $view->{'key'},
+		zoom => $view->{'z'},
+		provider => $view->{'provider'},
+		maps => \@in_maps,
+		places => \@in_places,
+		look => $look,
+	};
+}
+
+# The Travel AI panel: one question about the ground the Travel window is
+# showing. The facts about the view are gathered here and the model call runs
+# in a child (the Guide's pattern), so a slow answer never holds the worker.
+# POST /manager/travel/ask
+sub action_99002 {
+	my $c = shift;
+	my $view = &subs::travel_ai_view($c);
+	unless ($view) {
+		$c->render(json => { error => 'no view of the ground was given' });
+		return;
+	}
+	my $question = &subs::travel_ai_question($c->param('question'));
+	unless (length $question) {
+		$c->render(json => { error => 'ask a question about the map first' });
+		return;
+	}
+	my $facts = &travel_ai_facts($view);
+	&subs::render_in_subprocess($c, sub {
+		return &subs::travel_ai_ask($facts, $question);
+	}, sub {
+		my ($c, $r) = @_;
+		$r = {} unless ref $r eq 'HASH';
+		$c->render(json => {
+			answer => ($r->{'answer'} // ''),
+			error => $r->{'error'},
+			role => $r->{'role'},
+			context_used => ($r->{'context_used'} || {}),
+		});
+	});
+}
+
 1;

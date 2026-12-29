@@ -9,6 +9,7 @@
      07_libs.js - installing a view's library from the note that names it
      08_compass.js - the compass rose in the map's corner
      09_legend.js - the scale legend in the map's bottom left
+     10_ai_panel.js - the Travel AI panel: ask about the ground on screen
    /js/manager/bundle.js concatenates the index and these parts.
    [[/js-split]] */
 // One window per copy. A Travel desk may hold several Travel windows; each owns
@@ -523,7 +524,8 @@ function travelViewMenu(lat, lon, sx, sy, win) {
 		{ view: '3d', label: jawnosT('3D model') },
 		{ view: 'globe', label: jawnosT('Globe') },
 		{ view: 'basemap', label: jawnosT('House street map') },
-		{ view: 'world', label: jawnosT('Virtual world') }
+		{ view: 'world', label: jawnosT('Virtual world') },
+		{ view: 'ai', label: jawnosT('Ask about this ground') }
 	], function(i, row) {
 		$('<span class="travel_view_menu_row hover"></span>').attr('view', row.view)
 			.css({ display: 'block', padding: '4px', cursor: 'var(--jawnos-cursor-pointer, pointer)', 'border-radius': '5px' })
@@ -557,6 +559,7 @@ $(document).on('click', '.travel_view_menu_row', function() {
 	if (view == 'globe' && typeof travelGlobeOpen === 'function') { travelGlobeOpen(at.lat, at.lon, w); return; }
 	if (view == 'basemap' && typeof travelBasemapOpen === 'function') { travelBasemapOpen(at.lat, at.lon, w); }
 	if (view == 'world' && typeof travelWorldOpen === 'function') { travelWorldOpen(at.lat, at.lon, w); }
+	if (view == 'ai' && typeof travelAiOpen === 'function') { travelAiOpen(w); }
 });
 
 $(document).on('mousedown touchstart', function(e) {

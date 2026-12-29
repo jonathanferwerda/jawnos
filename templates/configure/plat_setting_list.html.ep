@@ -6,6 +6,7 @@
 		[ 'help_assistant',          'Help guide',           'chat' ],
 		[ 'eval_assistant',          'Evaluation',           'chat' ],
 		[ 'visual_assistant',        'Vision (reads images)', 'vision' ],
+		[ 'travel_assistant',        'Travel (map questions)', 'chat' ],
 		[ 'text_to_image_assistant', 'Image generation',     'image' ],
 		[ 'image_edit_assistant',    'Image editing',        'image-edit' ],
 		[ 'text_to_audio_assistant', 'Audio generation',     'audio-gen' ],

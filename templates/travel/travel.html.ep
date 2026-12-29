@@ -3,6 +3,7 @@
 		<img src="<%= &subs::icon_for('/images/decipherable/gear.png') %>" hint="Configure" class="little_thumb hover" id="travel_config_toggle" style="float:right;">
 		<div id="travel_config" status="<%= $settings->{'config_visible'} %>" style="<% if (($settings->{'config_visible'} // '') ne 'visible') { %>display:none;<% } else { %>display:flex;<% } %>flex-wrap:wrap;align-items:center;gap:4px 8px;padding:3px 30px 3px 3px;">
 			<button id="travel_home_plate" status="<%= $home_plate_enabled %>">Home Plate</button>
+			<button id="travel_ai_toggle" hint="<%= &subs::ui('Ask the Travel assistant about the ground on screen') %>"><%= &subs::ui('Travel AI') %></button>
 			<button id="travel_update">Update</button>
 			<img class="little_thumb hover travel_now" src="<%= &subs::icon_for('/images/decipherable/now.png') %>" hint="Now">
 			<img class="little_thumb hover" id="travel_guess_gap" status="<%= $settings->{'guess_enabled'} %>" hint="Guess the gaps" src="<%= &subs::icon_for('/images/make believe/hat.png') %>" style="<% if (($settings->{'guess_enabled'} // '') eq 'enabled') { %>background-color:#2e7d32;border-radius:6px;<% } %>">
@@ -144,6 +145,19 @@
 		</div>
 		<div id="travel_world_stage" style="position:relative;flex:1;min-height:0;background:#0b0d10;">
 			<div id="travel_world_note" style="display:none;position:absolute;inset:0;z-index:2;align-items:center;justify-content:center;padding:16px;text-align:center;color:#ddd;background:rgba(11,13,16,.85);font-size:13px;"></div>
+		</div>
+	</div>
+
+	<div id="travel_ai" style="display:none;position:absolute;inset:0;z-index:13;background:#111;flex-direction:column;">
+		<div style="flex:0 0 36px;display:flex;align-items:center;justify-content:space-between;padding:0 8px;background:rgba(255,255,255,.06);color:#fff;">
+			<span id="travel_ai_title" style="font-size:12px;"><%= &subs::ui('Travel AI') %></span>
+			<button id="travel_ai_close" hint="<%= &subs::ui('Close the Travel assistant') %>" style="font-size:18px;line-height:1;background:none;border:0;color:#fff;cursor:var(--jawnos-cursor-pointer, pointer);">✕</button>
+		</div>
+		<div id="travel_ai_log" style="flex:1;min-height:0;overflow:auto;padding:8px 10px;display:flex;flex-direction:column;gap:8px;"></div>
+		<div id="travel_ai_note" style="display:none;padding:3px 8px;font-size:11px;color:#ffd27a;background:#1b1b1b;border-top:1px solid #333;"></div>
+		<div id="travel_ai_bar" style="flex:0 0 auto;display:flex;gap:6px;padding:6px 8px;background:rgba(255,255,255,.06);border-top:1px solid #333;">
+			<input id="travel_ai_ask" type="text" placeholder="<%= &subs::ui('Ask about the map on screen: roads, water, usual paths, this place') %>" autocomplete="off" style="flex:1;min-width:0;font-size:13px;">
+			<button id="travel_ai_send" style="font-size:12px;"><%= &subs::ui('Ask') %></button>
 		</div>
 	</div>
 

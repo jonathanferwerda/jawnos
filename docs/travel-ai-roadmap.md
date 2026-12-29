@@ -1,7 +1,7 @@
 # Travel AI — an AI panel over the ground you are looking at
 
-> **Entry point:** `docs/roadmap.md`. **Status:** planned, 2026-12-28 (slice 1 building). Nothing
-> here is shipped yet.
+> **Entry point:** `docs/roadmap.md`. **Status:** planned, 2026-12-28 (slice 1 landed, slice 2 building).
+> Nothing here is shipped beyond the saved looks yet.
 >
 > **Not this season's critical path.** The season plan stays `docs/roadmap.md`.
 
@@ -139,28 +139,34 @@ warranty, a relook refreshes it, an expired row is not returned, and the travel 
 
 ### Slice 2 — Travel AI panel (ask about the map on screen)
 
-- **Panel:** an inline layer in `templates/travel/travel.html.ep` shaped like the existing
-  street/3D layers (title bar, close button, conversation list, input, model note), opened from the
-  toolbar and from a long-press menu entry in `travelViewMenu`. A new `travel/10_ai_panel.js` part
-  (index manifest in `travel.js`).
-- **Route:** `POST /manager/travel/ask` (`action_99002`) takes `question`, the view bounds/zoom and
-  the current look key; builds a bounded context block: the look (if live), measured map names in
-  view, measured place names in the box, place name (reverse geocode via
-  `subs::weather_reverse_geocode` when the provider answers), fix count and visit count, and a
-  summary of usual paths (slice 5) when present. Calls a new `travel_assistant` role (Configure →
-  Plat role list, `AI_ROLE_LABEL`, fallback pair), guarded by `guide_timing` like `/manager/help/ask`.
-  Answer shape `{ answer, look, context_used }`.
-- **Vision path (optional, off by default):** when the Vision role is set and the question asks
-  about a picture (a measured map on screen), send the cropped map bytes via `travel_map_box_bytes`
-  — never the raw fix list.
-- **Privacy:** the context builder sends names and counts only; coordinates stay out of the text.
-- **Tests:** `t/2271-travel-ai-ask.t` — route registered, context block carries names not
-  coordinates, unset role answers a plain "no Travel model is set", panel template has the input and
-  the close button, travel topic names the panel.
+- **Domain:** new `lib/JawnOS/Domain/TravelAi.pm`: `travel_ai_question` (trim, fold, cap at
+  1000), `travel_ai_trim` (answer cap 4000), `travel_ai_context` (the bounded block: VIEW in
+  words with the places in view, zoom and provider, the reverse-geocoded place name when one
+  comes back, MEASURED MAPS IN VIEW with guesses marked, PLACES IN VIEW, SAVED LOOK's
+  placed/fixes/visits counts, and honest "not derived yet" lines for usual paths and one-time
+  spots), `travel_ai_system_prompt` (never invent a street, water body or property name; admit
+  a gap), `travel_ai_ask` (asks the `travel_assistant` role, falls back to the Guide's model
+  when unset, a plain "no Travel model is set" error when nothing is configured). Raw
+  coordinates are never put in the context text: names and counts only. Registered in
+  `lib/JawnOS/Domain/Loader.pm` on its own `JawnOS::Domain::TravelAi` line.
+- **Route:** `POST /manager/travel/ask` (`action_99002`) takes `question`, the view bounds/zoom
+  and provider; `travel_ai_facts` gathers the measured maps in view (with `travel_map_bounds`
+  and hidden maps dropped), the measured places in view (`travel_place_list` +
+  `travel_ai_view_has`) and the saved look for the same cell (`travel_look_list`). The model
+  call runs in a child (`render_in_subprocess`), the Guide's pattern.
+- **Panel:** `templates/travel/travel.html.ep` carries the layer (`#travel_ai`, the same title
+  bar + close + stage shape as the other layers), opened from the toolbar's Travel AI button
+  and from `travelViewMenu`'s "Ask about this ground" entry. `travel/10_ai_panel.js` holds the
+  log, the input and the send; the index manifest names the part.
+- **Roles/help/docs:** `travel_assistant` row in `templates/configure/plat_setting_list.html.ep`
+  (Label "Travel (map questions)"); the travel topic in `perl/help/topics_people.pl` names the
+  panel, the privacy rule and the panel part.
+- **Tests:** `t/2271-travel-ai-ask.t`.
 
 Exit: pressing Travel AI in a Travel window opens the panel, a question about the view answers with
 the house's own facts about that ground (places, looks, fix counts) and never sends a raw coordinate
-as text.
+as text. Slice 2 is built and tested here; the model answer lands live after the branch is
+enqueued.
 
 ### Slice 3 — Named place to ground (OpenStreetMap boundary lookup)
 
