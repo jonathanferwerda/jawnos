@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7739 - downloads: the app release names 0.118.573 (jawnos-app-1571-0.118.573.apk)
 - v0.1.7738 - jawn-web: printers fall back to window width when #background is hidden (job 00000527)
 - v0.1.7737 - desktop: respawn jawn-web render host after abnormal exit (job 00000625)
 - v0.1.7736 - engine: incremental release profile so a jawn-web edit recompiles its own codegen (job 00000647)
