@@ -399,7 +399,7 @@ sub agent_peasant_take {
 
 # Return a worker from its team to the peasantry (or turn a parked record
 # idle again). Removing the team member uses the existing roster helper, which
-# transfers leadership when the worker was the leader.
+# drops the leader seat when the worker was the leader.
 sub agent_peasant_return {
 	my ($common, $agent, %a) = @_;
 	return (undef, 'agent required') unless agent_peasant_valid_agent($agent);

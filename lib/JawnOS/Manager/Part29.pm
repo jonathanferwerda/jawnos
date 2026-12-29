@@ -5892,9 +5892,12 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		my $as_self = ($do =~ /^(?:receive|wait|heartbeat|create|join|name)$/) ? 1 : 0;
 		push @argv, '--from', $agent if $as_from;
 		push @argv, '--agent', $agent if $as_self;
-		if ($do =~ /^(?:add|remove|leader|status)$/) {
+		if ($do =~ /^(?:add|remove|status)$/) {
 			return "refused: team $do wants a member" unless defined $member && length $member;
 			push @argv, '--agent', $member;
+		}
+		elsif ($do eq 'leader') {
+			push @argv, '--agent', (defined $member && length $member ? $member : $agent);
 		}
 		push @argv, '--id', "$action->{'id'}"
 			if defined $action->{'id'} && !ref $action->{'id'} && length "$action->{'id'}";

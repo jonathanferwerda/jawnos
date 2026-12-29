@@ -191,4 +191,20 @@ ok($d && !$d->{ready}, 'timed-out wait --joins is not ready');
 is($d->{joined}, 1, 'the joined helper is counted');
 is($d->{pending}, 1, 'the missing helper is pending');
 
+# leaderless create and taking the lead through the CLI
+($rc, $d, $err) = run_cli('create', '--id', 'db', '--json');
+is($rc, 0, 'leaderless create rc=0') or diag('stderr=' . $err);
+is($d->{team}{leader}, '', 'create without a leader makes a leaderless team');
+is_deeply($d->{team}{members}, {}, 'the leaderless team has no members');
+($rc, $d, $err) = run_cli('leader', '--id', 'db', '--agent', 'db-taker', '--json');
+is($rc, 0, 'leader take rc=0') or diag('stderr=' . $err);
+is($d->{team}{leader}, 'db-taker', 'leader sets the named agent');
+is($d->{team}{members}{'db-taker'}{role}, 'leader', 'the taker joins the roster as leader');
+{
+	local $ENV{'JAWNOS_AGENT'} = 'coding-agent/db-lead';
+	($rc, $d, $err) = run_cli('leader', '--id', 'db', '--json');
+	is($rc, 0, 'leader without --agent rc=0') or diag('stderr=' . $err);
+	is($d->{team}{leader}, 'coding-agent/db-lead', 'leader without --agent takes the lead as the acting agent');
+}
+
 done_testing();

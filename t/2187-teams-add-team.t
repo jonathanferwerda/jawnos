@@ -1,8 +1,9 @@
 # tests-for: lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm lib/JawnOS/Domain/AgentTeams.pm templates/apps/intelligence/claim_board.html.ep public/js/manager/ide_agent.js perl/help/topics_apps.pl
 # covers:    Peasantry S7 (board job 00000306, epic 00000276): Add team from
 #            the merged Teams pill - the domain create with an optional id,
-#            root job and task, duplicate/missing-leader refusals, the POST
-#            /claims/team/create route (action 92029) and the inline form/JS.
+#            root job and task, duplicate refusal, leaderless creation and
+#            taking the lead, the POST /claims/team/create route (action
+#            92029) and the inline form/JS.
 
 use strict;
 use warnings;
@@ -42,8 +43,14 @@ is($reuse->{'leader'}, 'lead-7', 'if_missing keeps the existing leader');
 ok($reuse->{'reused'}, 'the reused team says it was reused');
 
 my ($bad, $bad_err) = subs::agent_team_create($common, id => '00007702');
-ok(!$bad && $bad_err, 'a team without a leader is refused');
-like($bad_err // '', qr/leader/, 'the missing-leader refusal names the leader');
+ok(ref $bad eq 'HASH' && !$bad_err, 'a team without a leader is created leaderless') or diag($bad_err // '');
+is($bad->{'leader'}, '', 'the leaderless team has no leader');
+is_deeply($bad->{'members'}, {}, 'the leaderless team starts with an empty roster');
+my ($taken, $taken_err) = subs::agent_team_set_leader($common, '00007702', 'db-taker');
+ok(ref $taken eq 'HASH' && !$taken_err, 'an agent can take the lead on a leaderless team') or diag($taken_err // '');
+is($taken->{'leader'}, 'db-taker', 'the taker holds the leader seat');
+is($taken->{'members'}{'db-taker'}{'role'}, 'leader', 'the taker is added to the roster as leader');
+is($taken->{'members'}{'db-taker'}{'status'}, 'joined', 'the new leader member is joined');
 
 my $routes = read_file("$root/lib/JawnOS/Routes/manager_intelligence.pm");
 my $ctrl = read_file("$root/lib/JawnOS/Controller/manager_intelligence.pm");
@@ -55,13 +62,15 @@ like($routes, qr/\[92029, 'post', '\/manager\/intelligence\/claims\/team\/create
 like($ctrl, qr/sub action_92029\b/, 'the create-team action exists');
 like($ctrl, qr/&subs::agent_team_create\(\$common, %a\)/, 'the action calls the domain create');
 like($ctrl, qr/agent_claims => 'changed'/, 'creating a team nudges open boards');
+unlike($ctrl, qr/add team wants a leader/, 'the create action no longer requires a leader');
 like($board, qr/class="claim_team_add" data-claim-action="team-create"/, 'the Teams panel has the Add team form');
-like($board, qr/name="leader"[^\n]*required/, 'the form requires a leader');
+unlike($board, qr/name="leader"[^\n]*required/, 'the form does not require a leader');
 like($board, qr/name="root_job"/, 'the form offers a root job');
 like($board, qr/name="task"/, 'the form offers a task');
 like($js, qr/\/manager\/intelligence\/claims\/team\/create/, 'the JS posts to the create-team route');
 like($js, qr/claim_team_controls form/, 'the form submit is delegated');
-like($help, qr/Add team creates a team from a leader/, 'the IDE help topic describes Add team');
+unlike($js, qr/Add team wants a leader/, 'the form submit no longer refuses without a leader');
+like($help, qr/Add team creates a team with an optional leader/, 'the IDE help topic describes Add team');
 
 # The 3s board poll re-renders #ide_claims. A focused-only draft restore loses
 # the other filled Add team fields (leader/team/root_job/task) when focus moves

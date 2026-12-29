@@ -733,8 +733,9 @@ sub action_92027 {
 # POST /manager/intelligence/claims/team/create
 #
 # Create an empty team from the Teams board so it becomes a drag target. The
-# domain owns the id sequence and roster shape; this route only forwards the
-# form and nudges open board pages.
+# leader is optional: a team can start leaderless and an agent takes the lead
+# later. The domain owns the id sequence and roster shape; this route only
+# forwards the form and nudges open board pages.
 sub action_92029 {
 	my $c = shift;
 	return if _claims_team_forward($c, 'team_create');
@@ -749,11 +750,11 @@ sub action_92029 {
 	my $task     = _claims_team_trim($c->param('task'));
 	my $thread   = _claims_team_trim($c->param('thread'));
 	my $host     = _claims_team_trim($c->param('host'));
-	unless (length $leader) {
-		$c->render(json => { ok => 0, error => 'add team wants a leader' }, status => 400);
-		return;
+	my %a;
+	if (length $leader) {
+		$a{'leader'} = $leader;
+		$a{'agent'}  = $leader;
 	}
-	my %a = (leader => $leader, agent => $leader);
 	$a{'id'} = $id if length $id;
 	$a{'root_job'} = $root_job if length $root_job;
 	$a{'task'} = $task if length $task;

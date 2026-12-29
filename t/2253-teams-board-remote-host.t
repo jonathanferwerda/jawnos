@@ -103,11 +103,11 @@ my @calls;
 {
 	no warnings 'redefine';
 	local *subs::intelligence_claim_remote_host = sub { return 'devhost' };
-	local *subs::agent_host_forward = sub { return { ok => 0, error => 'add team wants a leader' } };
+	local *subs::agent_host_forward = sub { return { ok => 0, error => 'team id is invalid' } };
 	my $c = FakeController->new('leader=&team=web8');
 	is(Manager::_claims_team_forward($c, 'team_create'), 1, 'the refusal is still handled by the forward');
 	is($c->out->{'ok'}, 0, 'the refusal says not ok');
-	is($c->out->{'error'}, 'add team wants a leader', 'the peer refusal is passed through');
+	is($c->out->{'error'}, 'team id is invalid', 'the peer refusal is passed through');
 	is($c->status, 400, 'a refusal renders as 400');
 }
 
@@ -169,7 +169,7 @@ like($roadmap, qr/Teams-board actions travel the same signed relay rail/,
 # A refusal must answer once: rendering a second time aborts the response, so the
 # relayed peer request waits until its 10s inactivity timeout.
 like($ctrl_src,
-	qr/unless \(length \$leader\) \{\n\t\t\$c->render\(json => \{ ok => 0, error => 'add team wants a leader' \}, status => 400\);\n\t\treturn;\n\t\}/,
+	qr/if \(!\$roster \|\| \(defined \$err && length \$err\)\) \{\n\t\t\$c->render\(json => \{ ok => 0, error => \(\$err \|\| 'could not create the team'\) \}, status => 400\);\n\t\treturn;\n\t\}/,
 	'an add-team refusal returns after rendering once');
 like($ctrl_src,
 	qr/if \(!\$roster \|\| \(defined \$err && length \$err\)\) \{\n\t\t\$c->render\(json => \{ ok => 0, error => \(\$err \|\| 'could not delete the team'\) \}, status => 400\);\n\t\treturn;\n\t\}/,

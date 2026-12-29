@@ -540,6 +540,12 @@ subtest 'team coordinates leader/worker boards via agent_teams.pl' => sub {
 			qr/^refused: team start wants the team id in id/, 'start without a team id is refused');
 	}
 
+	my $leader_self = act({ action => 'team', do => 'leader', id => 'web' });
+	like($leader_self, qr/TEAM: leader --json --agent coding-agent/, 'leader without member runs as the Coding agent');
+	like($leader_self, qr/--id web/, 'leader passes the team id');
+	my $leader_member = act({ action => 'team', do => 'leader', id => 'web', member => 'lead-9' });
+	like($leader_member, qr/--agent lead-9/, 'leader with a member targets that member');
+
 	my $create_named = act({ action => 'team', do => 'create', id => 'web', if_missing => 1, leader => 'lead-web' });
 	like($create_named, qr/TEAM: create --json --agent \S+/, 'named create runs as the Coding agent');
 	like($create_named, qr/--id web/, 'create passes the explicit team id');

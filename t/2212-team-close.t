@@ -155,8 +155,8 @@ is_deeply(\@stale_gone, [ 'stale-lead', 'stale-worker' ], 'members unseen for ov
 my $sr = roster_of('stale-team');
 ok(!$sr->{'members'}{'stale-lead'} && !$sr->{'members'}{'stale-worker'}, 'stale members leave the roster');
 ok($sr->{'members'}{'fresh-worker'}, 'the freshly seen member stays');
-is($sr->{'leader'}, 'fresh-worker', 'leadership transfers to the remaining member');
-is($sr->{'members'}{'fresh-worker'}{'role'}, 'leader', 'the new leader has the leader role');
+is($sr->{'leader'}, '', 'the stale leader seat drops instead of transferring');
+is($sr->{'members'}{'fresh-worker'}{'role'}, 'worker', 'the remaining live member keeps the worker role');
 
 # ---- preflight, uncommitted work and stop-all -------------------------------
 {

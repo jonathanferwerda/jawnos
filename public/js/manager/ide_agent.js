@@ -2354,7 +2354,6 @@ $(document).on('submit', '#ide_claims .claim_team_controls form, #ide_claims .cl
 		if (v) { data[f.name] = v; }
 	});
 	if (action === 'team-create') {
-		if (!data.leader) { ideTeamNotice(pane, ideAgentT('Add team wants a leader.'), false); return; }
 		ideTeamAction('/manager/intelligence/claims/team/create', data, pane,
 			ideAgentT('Adding team…'), ideAgentT('Team added'), function () { form[0].reset(); });
 	} else if (action === 'peasant-register') {
@@ -2593,7 +2592,7 @@ function ideFieldSelector(el) {
 // pane HTML. The board already preserves search boxes and team prompt
 // textareas (searchHad / promptDrafts); this covers the rest - Add team, Add
 // worker, team assign, play/concurrency and feedback forms - so a re-render
-// cannot blank a sibling field the user already filled (e.g. required leader).
+// cannot blank a sibling field the user already filled (e.g. leader or task).
 // ideFieldSelector (landed with the focused-field draft work) gives a stable
 // per-control locator that survives the swap.
 function ideTeamFormDraftsCapture(target, activeEl) {

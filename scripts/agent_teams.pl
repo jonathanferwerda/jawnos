@@ -132,14 +132,14 @@ sub usage {
 	print <<'USAGE';
 agent_teams.pl - durable leader/worker teams on the claim/job board
 
-  create  [--leader A] [--id T] [--if-missing] [--root-job J] [--task T] [--agent A] [--json]
+  create  [--leader A] [--id T] [--if-missing] [--root-job J] [--task T] [--agent A] [--json]   # leader optional; none creates a leaderless team
   name    [--agent A] [--name NAME] [--json]   # give this agent a unique human-readable name, or list active names
   join    --id T [--agent A] [--role worker|leader] [--thread N] [--host H]
           [--notify|--no-notify] [--json]     # self-join an existing team (any runtime)
   add     --id T --agent A [--role worker|leader] [--thread N] [--host H]
           [--leader A] [--notify] [--json]
   remove  --id T --agent A [--json]
-  leader  --id T --agent A            # set member A as leader
+  leader  --id T [--agent A]            # make A (default: this agent) the leader; adds them if absent
   status  --id T --agent A --status S [--json]
   roster  --id T [--json]
   list    [--json]
@@ -313,18 +313,23 @@ if ($cmd eq 'name') {
 	}
 }
 elsif ($cmd eq 'create') {
-	my $leader = $opt{'leader'} // $opt{'from'} // $agent;
-	my ($r, $err) = subs::agent_team_create($common,
-		id => $id, leader => $leader, agent => $agent,
-		if_missing => $opt{'if_missing'},
+	my $actor = defined $opt{'agent'} && length $opt{'agent'} ? $opt{'agent'}
+		: defined $opt{'from'} && length $opt{'from'} ? $opt{'from'} : '';
+	my $leader = defined $opt{'leader'} && length $opt{'leader'} ? $opt{'leader'} : $actor;
+	my %cargs = (
+		id => $id, if_missing => $opt{'if_missing'},
 		root_job => $opt{'root-job'}, task => $opt{'task'},
 		thread => $opt{'thread'}, host => $opt{'host'});
+	$cargs{'leader'} = $leader if length $leader;
+	$cargs{'agent'}  = $actor  if length $actor;
+	my ($r, $err) = subs::agent_team_create($common, %cargs);
 	fail(1, $err) if $err;
 	my $reused = delete $r->{'reused'} ? 1 : 0;
+	my $lead_disp = (defined $r->{'leader'} && length $r->{'leader'}) ? $r->{'leader'} : '(none)';
 	emit({ team => $r, created => ($reused ? 0 : 1), existing => $reused },
 		$reused
-			? "team $r->{id} already exists leader=" . ($r->{'leader'} // '') . " members=" . scalar(keys %{ $r->{'members'} || {} })
-			: "team $r->{id} created leader=$leader members=" . scalar(keys %{ $r->{members} || {} }));
+			? "team $r->{id} already exists leader=$lead_disp members=" . scalar(keys %{ $r->{'members'} || {} })
+			: "team $r->{id} created leader=$lead_disp members=" . scalar(keys %{ $r->{members} || {} }));
 }
 elsif ($cmd eq 'join') {
 	fail(2, '--id required') unless $id;
@@ -402,10 +407,12 @@ elsif ($cmd eq 'remove') {
 	emit({ team => $r, notice => $notice }, "team $id member $opt{agent} removed" . ($notice ? " - $notice" : ''));
 }
 elsif ($cmd eq 'leader') {
-	fail(2, '--id and --agent required') unless $id && $opt{'agent'};
-	my ($r, $err) = subs::agent_team_set_leader($common, $id, $opt{'agent'});
+	fail(2, '--id required') unless $id;
+	my $who = defined $opt{'agent'} && length $opt{'agent'} ? $opt{'agent'} : $agent;
+	my ($r, $err) = subs::agent_team_set_leader($common, $id, $who,
+		thread => $opt{'thread'}, host => $opt{'host'});
 	fail(1, $err) if $err;
-	emit({ team => $r }, "team $id leader=$opt{agent}");
+	emit({ team => $r }, "team $id leader=$who");
 }
 elsif ($cmd eq 'status') {
 	fail(2, '--id, --agent and --status required') unless $id && $opt{'agent'} && $opt{'status'};

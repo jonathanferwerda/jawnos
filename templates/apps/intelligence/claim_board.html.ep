@@ -408,7 +408,7 @@ my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_to
 		<div class="claim_team_controls">
 			<form class="claim_team_add" data-claim-action="team-create">
 				<b><%= &subs::ui('Add team') %></b>
-				<input type="text" name="leader" placeholder="<%= &subs::ui('Leader agent') %>" required>
+				<input type="text" name="leader" placeholder="<%= &subs::ui('Leader agent') %>">
 				<input type="text" name="team" placeholder="<%= &subs::ui('Team id (optional)') %>">
 				<input type="text" name="root_job" placeholder="<%= &subs::ui('Root job (optional)') %>">
 				<input type="text" name="task" placeholder="<%= &subs::ui('Task (optional)') %>">

@@ -1314,7 +1314,7 @@ sub tool_list {
 		},
 		{
 			name => 'jawnos_team',
-			description => 'Durable leader/worker agent teams on the shared claim/job board (scripts/agent_teams.pl): dynamic roster, correlated assign/ack/result mailboxes, leases and wake. Actions: create (optional id and if_missing to reuse an existing team), join (any runtime - Zed MCP, opencode, Coding thread or third-party IDE - adds itself to an existing team and notifies the leader), add (with leader+notify for the dynamic "you are leader" join piggyback), remove, leader, status, roster, list, name (give this agent a unique human-readable name with name, or list active names and two recommended free names, one female and one male; names are used to address team and claim messages and show in the peasantry and team rosters), send, receive, wait (long-poll up to 600s, exempt from the survey budget, yields after the keep-warm slice for collection with jawnos_run {"job":...}; joins:N waits until N other agents have joined), ack, result, close, heartbeat, reap, peasant (op: register/park, await (park and bounded wait up to 1800s), list, take/conscript, return, heartbeat, reap, remove; register/await accept name), feedback (op add with text and optional kind and team id records a recommendation for the team system; op list reads them newest first, with optional kind, status and limit; op status sets open/addressed/dismissed for feedback_id with optional job link; op promote posts an ordinary board job labelled team-feedback for feedback_id, marks it addressed, and with queue:true also queues the job on the feedback team). Peasantry is the idle-worker pool merged into the Teams board; result/close returns a busy peasant to the pool. Team messages reuse the claim high/emergency piggyback and reach this thread at the next tool result; there is no mid-turn inject. Zed MCP and house Coding threads address the same roster via agent/thread/host. Pass worktree/cwd to target a checkout and scope on every call.',
+			description => 'Durable leader/worker agent teams on the shared claim/job board (scripts/agent_teams.pl): dynamic roster, correlated assign/ack/result mailboxes, leases and wake. Actions: create (optional id, if_missing to reuse an existing team, and an optional leader; omit leader for a leaderless team), join (any runtime - Zed MCP, opencode, Coding thread or third-party IDE - adds itself to an existing team and notifies the leader), add (with leader+notify for the dynamic "you are leader" join piggyback), remove, leader (make a member, or this agent when member is omitted, the leader; adds it to the roster if absent and a stale leader drops the seat), status, roster, list, name (give this agent a unique human-readable name with name, or list active names and two recommended free names, one female and one male; names are used to address team and claim messages and show in the peasantry and team rosters), send, receive, wait (long-poll up to 600s, exempt from the survey budget, yields after the keep-warm slice for collection with jawnos_run {"job":...}; joins:N waits until N other agents have joined), ack, result, close, heartbeat, reap, peasant (op: register/park, await (park and bounded wait up to 1800s), list, take/conscript, return, heartbeat, reap, remove; register/await accept name), feedback (op add with text and optional kind and team id records a recommendation for the team system; op list reads them newest first, with optional kind, status and limit; op status sets open/addressed/dismissed for feedback_id with optional job link; op promote posts an ordinary board job labelled team-feedback for feedback_id, marks it addressed, and with queue:true also queues the job on the feedback team). Peasantry is the idle-worker pool merged into the Teams board; result/close returns a busy peasant to the pool. Team messages reuse the claim high/emergency piggyback and reach this thread at the next tool result; there is no mid-turn inject. Zed MCP and house Coding threads address the same roster via agent/thread/host. Pass worktree/cwd to target a checkout and scope on every call.',
 			inputSchema => {
 				type => 'object',
 				properties => {
@@ -1338,7 +1338,7 @@ sub tool_list {
 					role => { type => 'string', description => 'add: worker or leader' },
 					thread => { type => 'string', description => 'add/create: worker thread id' },
 					host => { type => 'string', description => 'add/create: worker host' },
-					leader => { type => 'string', description => 'create/add: leader agent id to designate or promote' },
+					leader => { type => 'string', description => 'create/add/leader: leader agent id to designate or promote; leader without member takes the lead as this agent' },
 					notify => { type => 'boolean', description => 'add/join: post the high-priority "worker joined, you are leader" note to the leader (add opt-in; join on by default, notify:false suppresses it)' },
 					type => { type => 'string', description => 'send: message type, e.g. assign/note/ready/error (default note; assign creates a correlated assignment; pass job for the job-board slice)' },
 					priority => { type => 'string', description => 'send/reply: normal/high/emergency' },
@@ -5656,9 +5656,12 @@ sub call_team_tool {
 	push @argv, '--from', $self if $as_from;
 	push @argv, '--agent', $self if $as_self;
 
-	if ($do =~ /^(?:add|remove|leader|status)$/) {
+	if ($do =~ /^(?:add|remove|status)$/) {
 		return _bad_arg("team $do wants a member") unless defined $member && length $member;
 		push @argv, '--agent', $member;
+	}
+	elsif ($do eq 'leader') {
+		push @argv, '--agent', (defined $member && length $member ? $member : $self);
 	}
 	push @argv, '--id', $id if defined $id && length $id;
 

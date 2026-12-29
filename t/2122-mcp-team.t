@@ -220,6 +220,10 @@ my ($code, $msgs, $err) = run_mcp_steps($repo, {},
 		action => 'feedback', op => 'list', status => 'addressed',
 		worktree => 'task', scope => 'teamscope01',
 	}),
+	call(16, 'jawnos_team', {
+		action => 'leader', id => 'web',
+		worktree => 'task', scope => 'teamscope01',
+	}),
 );
 
 is($code, 0, 'team MCP session exits 0') or diag("stderr: $err");
@@ -292,6 +296,9 @@ my $fb_list2 = $msgs->[14]{result}{content}[0]{text} // '';
 is($msgs->[14]{result}{isError}, 0, 'addressed feedback list succeeds through MCP') or diag($fb_list2);
 like($fb_list2, qr/"count":2/, 'the addressed filter finds both triaged records');
 like($fb_list2, qr/Second recommendation for promotion/, 'the list includes the promoted recommendation');
+my $lead_self = $msgs->[15]{result}{content}[0]{text} // '';
+is($msgs->[15]{result}{isError}, 0, 'leader without member succeeds through MCP') or diag($lead_self);
+like($lead_self, qr/"leader":"[^"]*teamscope01"/, 'leader without member takes the lead as the MCP thread');
 
 my @team_files = glob("$repo/.git/agent-claims/teams/*.json");
 ok(@team_files >= 1, 'team roster persisted to the shared temp board');

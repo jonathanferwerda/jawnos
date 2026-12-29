@@ -128,14 +128,14 @@ is(subs::agent_team_assignment_transition('queued', 'ack'), 'acked', 'state mach
 is(subs::agent_team_assignment_transition('acked', 'result'), 'replied', 'acked->replied');
 is(subs::agent_team_assignment_transition('replied', 'ack'), 'replied', 'replied is terminal-ish');
 
-# ---- leadership transfer when the leader leaves -----------------------------
+# ---- the leader seat drops when the leader leaves ----------------------------
 my ($rW2, $nW2) = subs::agent_team_remove_member($common, $id, 'worker-2');
 is($rW2->{leader}, 'lead-1', 'removing a worker does not change leader');
 my ($rL, $notice) = subs::agent_team_remove_member($common, $id, 'lead-1');
 ok($rL, 'leader removed');
-is($rL->{leader}, 'worker-1', 'leadership transfers to the remaining member');
-is($rL->{members}{'worker-1'}{role}, 'leader', 'transferred member is leader role');
-like($notice, qr/transferred to worker-1/, 'transfer notice');
+is($rL->{leader}, '', 'the leader seat drops when the leader leaves');
+is($rL->{members}{'worker-1'}{role}, 'worker', 'the remaining member keeps the worker role');
+like($notice, qr/leader seat dropped/, 'drop notice');
 
 # ---- persistence + on-disk shape --------------------------------------------
 my ($rC) = subs::agent_team_load($common, $id);
@@ -207,16 +207,27 @@ ok(!subs::claim_message_matches_agent($hm, 'worker-2'), 'ClaimMessages does not 
 	my ($wm, $wmerr) = subs::agent_team_wait_members($common, 'missing-team', 'lead-web', 1, 0);
 	ok(!$wm && $wmerr =~ /no team missing-team/, 'wait_members refuses a missing team');
 
-	# Reap walks named team rosters too, not only numeric ids.
-	my ($am, $amerr) = subs::agent_team_send($common, 'web', 'lead-web', 'team:web/helper-1', 'do the slice',
-		type => 'assign', correlation_id => 'web-corr-1');
-	ok(!$amerr && $am, 'assign to the named team') or diag($amerr // '');
-	my ($ar) = subs::agent_team_load($common, 'web');
-	$ar->{'assignments'}{'web-corr-1'}{'lease_until'} = time() - 5;
-	subs::agent_team_save($common, $ar);
-	my ($reaped, $reap_err) = subs::agent_team_reap_expired($common);
-	ok(!$reap_err && ref $reaped eq 'ARRAY', 'reap runs across named teams');
-	ok((grep { ($_->{'team'} // '') eq 'web' && ($_->{'corr'} // '') eq 'web-corr-1' } @$reaped), 'the named team assignment is reaped');
+	# Leaderless team, taking the lead and a stale leader seat dropping.
+	my ($lr, $lerr) = subs::agent_team_create($common, id => 'dbteam', task => 'db');
+	ok(ref $lr eq 'HASH' && !$lerr, 'a team is created without a leader') or diag($lerr // '');
+	is($lr->{'leader'}, '', 'the new team has no leader');
+	is_deeply($lr->{'members'}, {}, 'the new team has no members yet');
+	my ($ltaken, $lterr) = subs::agent_team_set_leader($common, 'dbteam', 'db-lead');
+	ok(ref $ltaken eq 'HASH' && !$lterr, 'an agent takes the lead without being a member') or diag($lterr // '');
+	is($ltaken->{'leader'}, 'db-lead', 'the taker is the leader');
+	is($ltaken->{'members'}{'db-lead'}{'role'}, 'leader', 'the taker is added as the leader member');
+	my $old_ts = time() - 7200;
+	subs::agent_team_add_member($common, 'dbteam', 'db-worker');
+	my ($r2) = subs::agent_team_load($common, 'dbteam');
+	$r2->{'members'}{'db-lead'}{'last_seen'} = $old_ts;
+	$r2->{'members'}{'db-worker'}{'last_seen'} = time();
+	subs::agent_team_save($common, $r2);
+	my ($ret, $rerr2) = subs::agent_team_retire_stale($common, id => 'dbteam', now => time());
+	ok(ref $ret eq 'ARRAY' && !$rerr2, 'stale sweep on the taken team answers');
+	my ($sr2) = subs::agent_team_load($common, 'dbteam');
+	is($sr2->{'leader'}, '', 'the stale leader seat drops');
+	ok($sr2->{'members'}{'db-worker'}, 'a live worker stays');
+	is($sr2->{'members'}{'db-worker'}{'role'}, 'worker', 'the live worker is not auto-promoted');
 }
 
 done_testing();

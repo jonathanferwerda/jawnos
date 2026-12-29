@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7795 - teams: allow leaderless creation, let an agent take the lead, and drop the leader seat when stale
 - v0.1.7794 - docs: jawnql roadmap — sealed database engine, local service, offline leaves and concurrent writers
 - v0.1.7793 - engine: jawn-web crate split slice 5 — jawn-web-shims (timers, webgl)
 - v0.1.7792 - agent names: recommend a female/male pair; auto-park a named unteamed agent in the peasantry

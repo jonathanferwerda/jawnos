@@ -222,8 +222,11 @@ sub agent_team_save {
 
 sub agent_team_create {
 	my ($common, %a) = @_;
-	my $leader = $a{'leader'} // $a{'agent'} // '';
-	return (undef, 'leader/agent required') unless length $leader;
+	my $leader = (defined $a{'leader'} && !ref $a{'leader'}) ? "$a{'leader'}" : '';
+	$leader = (defined $a{'agent'} && !ref $a{'agent'}) ? "$a{'agent'}" : '' unless length $leader;
+	$leader =~ s/^\s+|\s+$//g;
+	# A team may be created with no leader (a leaderless board lane); an agent
+	# takes the lead later with agent_team_set_leader / the team leader verb.
 	return agent_team_with_lock($common, sub {
 		my $tdir = agent_team_teams_dir($common);
 		my $id = $a{'id'};
@@ -243,7 +246,17 @@ sub agent_team_create {
 			return (undef, "team $id already exists");
 		}
 		my $now = time();
-		my $lead_name = eval { &subs::agent_name_for($common, $leader) } // '';
+		my $lead_name = '';
+		$lead_name = eval { &subs::agent_name_for($common, $leader) } // '' if length $leader;
+		my $members = {};
+		if (length $leader) {
+			$members->{$leader} = {
+				agent => $leader, role => 'leader', status => 'joined',
+				thread => $a{'thread'} // undef, host => $a{'host'} // undef,
+				(defined $lead_name && length $lead_name ? (name => $lead_name) : ()),
+				last_seen => $now,
+			};
+		}
 		my $roster = {
 			id         => $id,
 			leader     => $leader,
@@ -253,14 +266,7 @@ sub agent_team_create {
 			created_at => $now,
 			updated_at => $now,
 			epoch      => 1,
-			members    => {
-				$leader => {
-					agent => $leader, role => 'leader', status => 'joined',
-					thread => $a{'thread'} // undef, host => $a{'host'} // undef,
-					(defined $lead_name && length $lead_name ? (name => $lead_name) : ()),
-					last_seen => $now,
-				},
-			},
+			members    => $members,
 			assignments => {},
 		};
 		agent_team_write_json_atomic($path, $roster);
@@ -422,16 +428,9 @@ sub agent_team_remove_member {
 		delete $roster->{'members'}{$agent};
 		my $notice = '';
 		if (($roster->{'leader'} // '') eq $agent) {
+			$roster->{'leader'} = '';
 			my @rest = sort keys %{ $roster->{'members'} };
-			if (@rest) {
-				my $new = $rest[0];
-				$roster->{'leader'} = $new;
-				$roster->{'members'}{$new}{'role'} = 'leader';
-				$notice = "leadership transferred to $new";
-			} else {
-				$roster->{'leader'} = '';
-				$notice = 'team has no members or leader';
-			}
+			$notice = @rest ? 'leader seat dropped' : 'team has no members or leader';
 		}
 		agent_team_save($common, $roster);
 		return ($roster, $notice);
@@ -445,9 +444,10 @@ sub agent_team_stale_secs { return 3600; }
 
 # Retire roster members whose last_seen is older than max_age (default one
 # hour) from the team (and from one team when id is given). A retired member
-# is removed from the roster; when the leader is retired leadership transfers
-# to the longest-seen remaining member, or clears when none remain. Returns
-# (\@retired, '') where each row is { team, agent, role, last_seen }.
+# is removed from the roster; when the leader itself goes stale the leader seat
+# drops (leader clears) like any other membership rather than being handed to
+# another member. Returns (\@retired, '') where each row is
+# { team, agent, role, last_seen }.
 sub agent_team_retire_stale {
 	my ($common, %o) = @_;
 	my $now = (defined $o{'now'} && !ref $o{'now'} && "$o{'now'}" =~ /^\d+$/)
@@ -495,17 +495,7 @@ sub agent_team_retire_stale {
 			}
 			my $lead = $roster->{'leader'} // '';
 			if (length $lead && !$roster->{'members'}{$lead}) {
-				my @rest = sort {
-					(int($roster->{'members'}{$b}{'last_seen'} || 0) <=> int($roster->{'members'}{$a}{'last_seen'} || 0))
-						|| ($a cmp $b)
-				} keys %{ $roster->{'members'} };
-				if (@rest) {
-					$roster->{'leader'} = $rest[0];
-					$roster->{'members'}{$rest[0]}{'role'} = 'leader';
-				}
-				else {
-					$roster->{'leader'} = '';
-				}
+				$roster->{'leader'} = '';
 			}
 			agent_team_save($common, $roster);
 		}
@@ -514,18 +504,32 @@ sub agent_team_retire_stale {
 }
 
 sub agent_team_set_leader {
-	my ($common, $id, $agent) = @_;
+	my ($common, $id, $agent, %a) = @_;
+	$agent = (defined $agent && !ref $agent) ? "$agent" : '';
+	$agent =~ s/^\s+|\s+$//g;
+	return (undef, 'agent required') unless length $agent;
 	return agent_team_with_lock($common, sub {
 		my ($roster, $err) = agent_team_load($common, $id);
 		return (undef, $err) if $err;
-		return (undef, "$agent is not in team $id") unless $roster->{'members'}{$agent};
+		my $now = time();
+		my $m = $roster->{'members'}{$agent};
+		unless (ref $m eq 'HASH') {
+			my $name = eval { &subs::agent_name_for($common, $agent) } // '';
+			$m = {
+				agent => $agent, role => 'leader', status => 'joined',
+				thread => $a{'thread'} // undef, host => $a{'host'} // undef,
+				(defined $name && length $name ? (name => $name) : ()),
+				last_seen => $now,
+			};
+			$roster->{'members'}{$agent} = $m;
+		}
 		my $old = $roster->{'leader'};
-		if (defined $old && length $old && $old ne $agent && $roster->{'members'}{$old}) {
+		if (defined $old && length $old && $old ne $agent && ref $roster->{'members'}{$old} eq 'HASH') {
 			$roster->{'members'}{$old}{'role'} = 'worker';
 		}
 		$roster->{'leader'} = $agent;
-		$roster->{'members'}{$agent}{'role'} = 'leader';
-		$roster->{'members'}{$agent}{'last_seen'} = time();
+		$m->{'role'} = 'leader';
+		$m->{'last_seen'} = $now;
 		agent_team_save($common, $roster);
 		return ($roster, '');
 	});
