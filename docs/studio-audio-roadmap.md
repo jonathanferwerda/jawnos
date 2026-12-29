@@ -1373,7 +1373,7 @@ it, and skips the loop check
 because nothing is capturing. An idle house therefore pays no monitor wakeups, and a video nobody
 sent the engine a command about is still heard.
 
-**Still owed:** delegation of a route to a peer machine's engine (P3). The per-machine `manage`
+**Delegation to a peer engine (P3/P5):** the control-plane routing decision landed 2026-12-29 (job 00000197; the job stays open for its distributed/UI tail). `audio_route_delegation` and `audio_delegation_target` in `Domain/Audio.pm` resolve each hardware sink to the local engine or a rostered peer, reusing the per-machine `manage` read (#196), the `remote_machines` roster and the uplink name/address match; the projected peer state (`delegated`, `local`, `peer_unknown`, `peer_unreachable`, `peer_manage_off`) is pinned by `t/362-audio-route-delegation.t`. Still open under the same job: the live session/uplink delegation send, the Sound-page peer-state badge and the two-engine verification. The per-machine `manage`
 switch landed 2026-12-27 (job 00000196): it is stored on each machine's own device row
 (signatorial/class, falling back to the legacy house-wide `all` row), the Sound page and the engine
 supervisor boot file read that local value, and `t/361-audio-managed-card.t` covers two machines

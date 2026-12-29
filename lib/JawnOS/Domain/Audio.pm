@@ -325,6 +325,141 @@ sub audio_uplink_for_device {
 	return _audio_uplink_choose($plan, $uplink, $key, $opts->{host}, $opts->{chip_id}, $opts->{name}, $opts->{machines});
 }
 
+# Route delegation to a peer engine (P5 still-owed, job 00000197). Roadmap §8
+# rule 2: only the clock master executes hardware routes; a sink the plan names
+# on another machine is delegated to that machine's engine so one graph touches
+# the UM2. This is the pure control-plane decision and the peer state the Sound
+# page projects. The live session/uplink delegation send and the page badge are
+# the two-engine/UI tail; the controller passes the roster and this host, and
+# t/362 pins the decision with the same fakes as the manage switch.
+sub audio_delegation_target {
+	my ($machine, $this_machine, $machines) = @_;
+	$machine = '' unless defined $machine && !ref $machine;
+	my $local = (!length $machine)
+		|| (defined $this_machine && !ref $this_machine && length $this_machine
+			&& lc($machine) eq lc($this_machine));
+	if ($local) {
+		return {
+			machine   => $machine,
+			delegated => 0,
+			local     => 1,
+			manage    => undef,
+			address   => undef,
+			state     => 'local',
+			reason    => length $machine
+				? 'this engine owns the route on ' . $machine
+				: 'the route names no remote machine',
+		};
+	}
+
+	# Resolve the named peer in the neighbour roster. The name/computer/ip match
+	# mirrors _audio_uplink_machine_ip; the inline scan also keeps "rostered but
+	# no address" distinct from "not in the house".
+	my ($node, $address);
+	if (ref $machines eq 'ARRAY') {
+		my $want = lc $machine;
+		foreach my $candidate (@$machines) {
+			next unless ref $candidate eq 'HASH';
+			my $name     = lc($candidate->{name}     // '');
+			my $computer = lc($candidate->{computer} // '');
+			next unless ($name && $name eq $want) || ($computer && $computer eq $want);
+			$node    = $candidate;
+			$address = $candidate->{ip} if defined $candidate->{ip} && length $candidate->{ip};
+			last;
+		}
+	}
+	unless ($node) {
+		return {
+			machine   => $machine,
+			delegated => 0,
+			local     => 0,
+			manage    => undef,
+			address   => undef,
+			state     => 'peer_unknown',
+			reason    => "$machine is not in the house roster",
+		};
+	}
+	unless (defined $address && length $address) {
+		return {
+			machine   => $machine,
+			delegated => 0,
+			local     => 0,
+			manage    => undef,
+			address   => undef,
+			state     => 'peer_unreachable',
+			reason    => "the roster names $machine but reports no dialable address",
+		};
+	}
+
+	# #196 per-machine manage: a peer runs an engine owning its devices only when
+	# its own switch is on (or it inherits the house-wide value). An explicit off
+	# hands that machine back even when the legacy house switch is on.
+	my $manage = eval { &audio_manage_read($machine) };
+	$manage = 0 unless defined $manage;
+	unless ($manage) {
+		return {
+			machine   => $machine,
+			delegated => 0,
+			local     => 0,
+			manage    => 0,
+			address   => $address,
+			state     => 'peer_manage_off',
+			reason    => "$machine has its Sound engine switched off",
+		};
+	}
+
+	return {
+		machine   => $machine,
+		delegated => 1,
+		local     => 0,
+		manage    => 1,
+		address   => $address,
+		state     => 'delegated',
+		reason    => "route delegated to $machine's engine",
+	};
+}
+
+sub audio_route_delegation {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $plan = $opts->{plan};
+	unless (ref $plan eq 'HASH') {
+		return { ok => 0, error => 'audio_route_delegation needs a plan hash', routes => [], peers => [] };
+	}
+	my $this_machine = $opts->{this_machine};
+	$this_machine = $opts->{host} if !defined $this_machine || ref $this_machine;
+	$this_machine = '' unless defined $this_machine && !ref $this_machine;
+	my $machines = $opts->{machines};
+	$machines = [] unless ref $machines eq 'ARRAY';
+
+	# The hardware outputs an engine executes are the plan's sinks (interface,
+	# speakers, zone). Captures are sources and mixes are buses; peer inputs are
+	# uplinked by the deck path (_audio_uplink_*), not delegated outputs.
+	my @routes;
+	my %peers;
+	my $sinks = ref $plan->{sinks} eq 'ARRAY' ? $plan->{sinks} : [];
+	foreach my $sink (@$sinks) {
+		next unless ref $sink eq 'HASH';
+		my $target = audio_delegation_target($sink->{machine}, $this_machine, $machines);
+		push @routes, {
+			sink_id => $sink->{id},
+			kind    => $sink->{kind},
+			channel => $sink->{channel},
+			%$target,
+		};
+		if (!$target->{local} && length($target->{machine} // '')) {
+			$peers{ $target->{machine} } = $target;
+		}
+	}
+
+	return {
+		ok           => 1,
+		this_machine => $this_machine,
+		routes       => \@routes,
+		peers        => [ map { $peers{$_} } sort keys %peers ],
+	};
+}
+
 # The backends the engine can open, and the default device for each. The
 # picker's pair is a fact about this machine: it is kept on this device's
 # settings row (the same way the other local facts are), with the supervisor's
