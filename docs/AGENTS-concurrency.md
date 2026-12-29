@@ -850,7 +850,13 @@ checkout and the master — the authority:
   ticket files
   instead of decoding the thousands-deep history (that scan was ~3 s of CPU per call and pinned a
   core during the pre-wave settle). `changed_files` is memoized per process, so the two
-  `select_wave` passes, `is_hot_ticket` and the scope no longer repeat the same `git diff`. A `land_status.pl` whose shell parent exited
+  `select_wave` passes, `is_hot_ticket` and the scope no longer repeat the same `git diff`. The
+  queue view's summary and the 30-second watcher tick read the same index (`land_queue_index_rows`
+  / `land_queue_build_from_index` in `Land.pm`): counts and totals from the rows and the live and
+  recent rows from only the few full tickets they name, with `started_at`/`finished_at` stored in
+  the index's trailing columns to order recent rows exactly (file mtime is the fallback for an older
+  index row). A missing or stale index, whose directory mtime moved, still falls back to the full
+  read, and the history drawer is a full read on demand. A `land_status.pl` whose shell parent exited
   (`getppid() == 1`: a poll loop that ended or was cut off) exits 2 at startup and on each `--wait`
   sleep instead of scanning the queue for a lost pipe.
 - **The warden rescues orphans, in the dead of night.** `scripts/land_warden.pl` (timer

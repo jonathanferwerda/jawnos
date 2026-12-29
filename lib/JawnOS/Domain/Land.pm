@@ -35,6 +35,7 @@ use IPC::Open3 qw(open3);
 use JSON::PP ();
 use Mojo::JSON qw(encode_json decode_json);
 use Symbol qw(gensym);
+use Time::HiRes ();
 
 my $HISTORY_PAGE   = 50;
 my $HISTORY_SPLICE = 1000;
@@ -122,6 +123,134 @@ sub land_queue_tickets {
 		($a->{'submitted_at'} // 0) <=> ($b->{'submitted_at'} // 0)
 			|| ($a->{'id'} // '') cmp ($b->{'id'} // '')
 	} @tickets ];
+}
+
+# The queue's summary index (scripts/land_lib.pl writes it beside the queue
+# directory): one line per ticket with the scalar fields a summary needs, so a
+# changed queue builds its counts/live/recent rows without decoding every
+# ticket. Trusted only while the header's directory mtime matches the directory
+# now; a missing or stale index falls back to the full read.
+sub land_queue_index_rows {
+	my ($dir) = @_;
+	return undef unless defined $dir && length $dir;
+	open(my $fh, '<:raw', "$dir.index") or return undef;
+	local $/;
+	my $text = <$fh>;
+	close $fh;
+	return undef unless defined $text && length $text;
+	my @lines = split /\n/, $text;
+	my $head = shift @lines;
+	my ($tag, $ver, $mtime, $count) = split /\t/, ($head // '');
+	return undef unless ($tag // '') eq 'landq' && ($ver // '') eq '2';
+	my @st = Time::HiRes::stat($dir);
+	my $now = @st ? sprintf('%.6f', $st[9]) : '0';
+	return undef unless ($mtime // '') eq $now;
+	my @rows;
+	for my $line (@lines) {
+		next unless length $line;
+		my @f = split /\t/, $line, -1;
+		next unless @f >= 6;
+		my $id = $f[0];
+		next unless length $id && $id =~ /^\d+$/;
+		my $branch = $f[3] // '';
+		$branch =~ s/\\([\\tnr])/$1 eq 't' ? "\t" : $1 eq 'n' ? "\n" : $1 eq 'r' ? "\r" : '\\'/ge;
+		push @rows, {
+			id           => $id,
+			state        => $f[1] // 'queued',
+			submitted_at => &land_queue_number($f[2]),
+			branch       => $branch,
+			mtime        => &land_queue_number($f[4]),
+			started_at   => &land_queue_number($f[6]),
+			finished_at  => &land_queue_number($f[7]),
+		};
+	}
+	return undef if defined $count && $count =~ /^\d+$/ && $count != @rows;
+	return \@rows;
+}
+
+sub land_queue_ticket_file {
+	my ($dir, $id) = @_;
+	return undef unless defined $dir && length $dir
+		&& defined $id && $id =~ /^\d+$/;
+	open(my $fh, '<:raw', "$dir/$id.json") or return undef;
+	local $/;
+	my $raw = <$fh>;
+	close $fh;
+	my $ticket = eval { decode_json($raw) };
+	$ticket = eval { JSON::PP->new->decode($raw) }
+		unless ref $ticket eq 'HASH';
+	return ref $ticket eq 'HASH' ? $ticket : undef;
+}
+
+# The summary rows from the index: counts and totals from every row, full live
+# tickets (there are only a few), and the recent finished rows from a window
+# ranked by the index timestamp and re-sorted by the full ticket's own times.
+sub land_queue_build_from_index {
+	my ($dir, $rows) = @_;
+	return undef unless ref $rows eq 'ARRAY';
+	my %counts = map { $_ => 0 } @STATES;
+	my $total = 0;
+	my (@live_rows, @terminal);
+	for my $row (@$rows) {
+		my $state = lc($row->{'state'} // 'queued');
+		$state = 'unknown' unless grep { $_ eq $state } @STATES;
+		$counts{$state}++;
+		$total++;
+		if ($state eq 'queued' || $state eq 'running') {
+			push @live_rows, $row;
+			next;
+		}
+		my $finished  = &land_queue_number($row->{'finished_at'});
+		my $started   = &land_queue_number($row->{'started_at'});
+		my $submitted = &land_queue_number($row->{'submitted_at'});
+		my $time = $finished || $started || $submitted
+			|| &land_queue_number($row->{'mtime'});
+		push @terminal, [ $time, $row->{'id'} // '', $row ];
+	}
+	my @live;
+	for my $row (sort {
+		($a->{'submitted_at'} <=> $b->{'submitted_at'})
+			|| (($a->{'id'} // '') cmp ($b->{'id'} // ''))
+	} @live_rows) {
+		my $ticket = &land_queue_ticket_file($dir, $row->{'id'}) or next;
+		my $lrow = &land_queue_ticket($ticket) or next;
+		push @live, $lrow;
+	}
+	my $position = 0;
+	$_->{'position'} = ++$position for @live;
+	my $window = $RECENT_LIMIT * 4;
+	@terminal = sort {
+		($b->[0] <=> $a->[0]) || ($b->[1] cmp $a->[1])
+	} @terminal;
+	@terminal = @terminal[0 .. $window - 1] if @terminal > $window;
+	my @recent_candidates;
+	for my $cand (@terminal) {
+		my $ticket = &land_queue_ticket_file($dir, $cand->[2]{'id'}) or next;
+		my $finished  = &land_queue_number($ticket->{'finished_at'});
+		my $started   = &land_queue_number($ticket->{'started_at'});
+		my $submitted = &land_queue_number($ticket->{'submitted_at'});
+		my $start = $started || $submitted;
+		my $time  = $finished || $start || 0;
+		push @recent_candidates,
+			[ $time, &land_queue_text($ticket->{'id'}), $ticket ];
+	}
+	@recent_candidates = sort {
+		($b->[0] <=> $a->[0]) || ($b->[1] cmp $a->[1])
+	} @recent_candidates;
+	splice @recent_candidates, $RECENT_LIMIT if @recent_candidates > $RECENT_LIMIT;
+	my @recent = map { &land_queue_ticket($_->[2]) } @recent_candidates;
+	return {
+		ok            => 1,
+		counts        => \%counts,
+		live          => \@live,
+		recent        => \@recent,
+		total         => $total,
+		history_total => $total,
+		generated_at  => time,
+		source        => 'local',
+		dir           => $dir,
+		summary_only  => 1,
+	};
 }
 
 # The queue directory on this checkout, or undef when this machine has none.
@@ -319,6 +448,13 @@ sub land_queue_build {
 		if ($summary_only) { $empty->{'summary_only'} = 1 }
 		else { $empty->{'history'} = [] }
 		return $empty;
+	}
+	if ($summary_only) {
+		my $index_rows = &land_queue_index_rows($dir);
+		if (ref $index_rows eq 'ARRAY') {
+			my $indexed = &land_queue_build_from_index($dir, $index_rows);
+			return $indexed if ref $indexed eq 'HASH';
+		}
 	}
 	my $tickets = &land_queue_tickets($dir);
 	return { ok => 0, error => 'the landing queue could not be read' }

@@ -734,7 +734,7 @@ sub read_ticket {
 # --branch` poll spent seconds of CPU and `--refused` rescanned the queue once
 # per printed ticket. The index beside the queue directory keeps one line per
 # ticket with only the scalar fields a lookup needs (id, state, submitted_at,
-# branch, worktree) plus the ticket file's mtime and size. Readers trust the
+# branch, started_at, finished_at) plus the ticket file's mtime and size. Readers trust the
 # index while the queue directory's mtime matches, re-stat the entries they
 # use, and reconcile (statting every ticket, re-reading only the changed ones)
 # when the directory moved; every write_ticket keeps it current. Directory
@@ -778,14 +778,16 @@ sub _idx_ticket_stat {
 }
 
 sub _idx_row_from_fields {
-	my ($id, $state, $submitted_at, $branch, $mtime, $size) = @_;
+	my ($id, $state, $submitted_at, $branch, $mtime, $size, $started_at, $finished_at) = @_;
 	return {
 		id           => defined $id && length $id ? "$id" : '',
 		state        => defined $state && length $state ? "$state" : 'queued',
-		submitted_at => (defined $submitted_at && "$submitted_at" =~ /^\d+$/) ? int($submitted_at) : 0,
+		submitted_at => (defined $submitted_at && "$submitted_at" =~ /^\d+(?:\.\d+)?$/) ? 0 + $submitted_at : 0,
 		branch       => defined $branch ? "$branch" : '',
 		mtime        => defined $mtime ? "$mtime" : '0',
 		size         => defined $size ? int($size) : -1,
+		started_at   => (defined $started_at && "$started_at" =~ /^\d+(?:\.\d+)?$/) ? 0 + $started_at : 0,
+		finished_at  => (defined $finished_at && "$finished_at" =~ /^\d+(?:\.\d+)?$/) ? 0 + $finished_at : 0,
 	};
 }
 
@@ -794,6 +796,7 @@ sub _idx_row_from_ticket {
 	return _idx_row_from_fields(
 		$t->{'id'}, $t->{'state'} // 'queued', $t->{'submitted_at'},
 		$t->{'branch'} // '', $mtime, $size,
+		$t->{'started_at'}, $t->{'finished_at'},
 	);
 }
 
@@ -805,7 +808,7 @@ sub _ticket_raw_summary {
 	my ($raw) = @_;
 	my %o;
 	return %o unless defined $raw && length $raw;
-	my %want = map { $_ => 1 } qw(id state submitted_at branch);
+	my %want = map { $_ => 1 } qw(id state submitted_at branch started_at finished_at);
 	my $len = length $raw;
 	my $i = index($raw, '{');
 	return %o if $i < 0;
@@ -896,6 +899,7 @@ sub _idx_parse {
 		next unless length $id && $id =~ /^\d+$/;
 		$rows{$id} = _idx_row_from_fields(
 			$id, $f[1], $f[2], _idx_unescape($f[3]), $f[4], $f[5],
+			$f[6], $f[7],
 		);
 	}
 	return { mtime => ($mtime // '0'), rows => \%rows };
@@ -922,7 +926,8 @@ sub _index_write {
 		push @out, join("\t",
 			$id, $r->{'state'}, ($r->{'submitted_at'} // 0),
 			_idx_escape($r->{'branch'}),
-			($r->{'mtime'} // '0'), ($r->{'size'} // -1));
+			($r->{'mtime'} // '0'), ($r->{'size'} // -1),
+			($r->{'started_at'} // 0), ($r->{'finished_at'} // 0));
 	}
 	my $tmp = "$path.$$.tmp";
 	open(my $fh, '>:raw', $tmp) or return 0;
@@ -982,6 +987,7 @@ sub ticket_index_rows {
 			$rows{$id} = _idx_row_from_fields(
 				$id, $f{'state'} // 'queued', $f{'submitted_at'},
 				$f{'branch'} // '', $mtime, $size,
+				$f{'started_at'}, $f{'finished_at'},
 			);
 			$changed = 1;
 		}
@@ -1043,7 +1049,8 @@ sub _ticket_row_refresh {
 	close $fh;
 	my %f = _ticket_raw_summary($raw);
 	return _idx_row_from_fields($id, $f{'state'} // 'queued', $f{'submitted_at'},
-		$f{'branch'} // '', $mtime, $size);
+		$f{'branch'} // '', $mtime, $size,
+		$f{'started_at'}, $f{'finished_at'});
 }
 
 # Every ticket's summary row, keyed by id.

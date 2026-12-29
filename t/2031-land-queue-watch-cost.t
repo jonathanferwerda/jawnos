@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# tests-for: lib/JawnOS/Domain/Land.pm
+# tests-for: lib/JawnOS/Domain/Land.pm scripts/land_lib.pl
 # covers:    the quick watcher keeps a quiet queue on the stamp
 #            fast-path, and a changed local queue builds only the summary
 #            rows (counts/live/recent), never decoding the full history cache.
@@ -179,6 +179,51 @@ like($out, qr/3 live, changed/, 'another new ticket reports changed');
 is($cache_read_calls, 0, 'the watcher leaves the full cache undecoded');
 ok(@build_opts > $build_count && $build_opts[-1]{summary}, 'and uses summary rows');
 is(scalar @NUDGES, 3, 'and nudges again');
+
+# A fresh summary index answers the summary build without decoding every
+# ticket: counts (and the total) come from the index, the live and recent rows
+# from the few full tickets they name, and the result matches the full build.
+{
+	require "$FindBin::Bin/../scripts/land_lib.pl";
+	my $iq = tempdir(CLEANUP => 1);
+	my $at = 1_700_000_000;
+	for my $n (1 .. 12) {
+		my $state = $n == 1 ? 'queued' : $n == 2 ? 'running'
+			: ($n % 2 ? 'landed' : 'refused');
+		my %t = (
+			id => sprintf('0000%04d', 2000 + $n), branch => "agent/i$n",
+			state => $state, submitted_at => $at + $n,
+			$state eq 'running' ? (pid => $$, started_at => $at + 100 + $n) : (),
+			($state eq 'queued' || $state eq 'running') ? ()
+				: (started_at => $at + 200 + $n, finished_at => $at + 300 + $n),
+		);
+		LandQueue::write_ticket($iq, \%t);
+	}
+	my $full = $real_build->($iq);
+	LandQueue::ticket_index_rows($iq);
+	my $rows = subs::land_queue_index_rows($iq);
+	ok(ref $rows eq 'ARRAY' && @$rows == 12,
+		'the queue index is read while its directory mtime matches');
+	my $indexed = $real_build->($iq, summary => 1);
+	is_deeply($indexed->{'counts'}, $full->{'counts'},
+		'the indexed summary counts match the full build');
+	is_deeply($indexed->{'live'}, $full->{'live'}, 'the indexed live rows match');
+	is_deeply($indexed->{'recent'}, $full->{'recent'}, 'the indexed recent rows match');
+	is($indexed->{'history_total'}, $full->{'history_total'}, 'and the total');
+	is(subs::land_queue_signature($indexed), subs::land_queue_signature($full),
+		'and the signature');
+	# Only the live and recent tickets are opened: corrupting the oldest finished
+	# ticket file leaves the summary counts and total from the index intact,
+	# where the full read would lose that ticket.
+	my $old = sprintf('0000%04d', 2003);
+	open(my $bad, '>', "$iq/$old.json") or die "write $iq/$old.json: $!";
+	print $bad '{not json';
+	close $bad;
+	my $after = $real_build->($iq, summary => 1);
+	is($after->{'counts'}{'landed'}, $indexed->{'counts'}{'landed'},
+		'the indexed summary counts the ticket the full read would lose');
+	is($after->{'total'}, 12, 'and keeps the total');
+}
 
 # The remote path also compares against the small stamp, not its full cache.
 $AUTHORITY = { ok => 1, local => 0, target => { signatorial => 'a' x 16 } };
