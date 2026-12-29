@@ -10,6 +10,14 @@
 > the §4 degradations until the desktop shell adapter lands. Ladybird stays deferred.
 > **D7 is amended accordingly** (`docs/platform-roadmap.md`): Qt default, WebKitGTK and
 > jawn-web opt-in and capability-gated, no other engine promised.
+>
+> **Naming (2026-12-28, job 649):** the own engine's display name is
+> **Jawnternet** (`engine.py` `DISPLAY_NAME`/`ENGINE_LABELS`, shown by both
+> panels and the build hint). `jawn-web` stays the canonical stored id
+> (`ENGINES`, saved settings, `--engine`, capability records, crate, staged
+> host path); `jawnternet` is an alias spelling normalized to it. A full
+> crate/binary/path rename was evaluated and deferred — see
+> `docs/AGENTS-web.md`.
 
 ## 1. Purpose
 

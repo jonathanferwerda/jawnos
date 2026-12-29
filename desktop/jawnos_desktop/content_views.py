@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Per-window content views for the JawnOS compositor session.
 
 The Manager page (the coordinator) keeps the desktop model, the taskbar and the
@@ -39,6 +40,7 @@ _ENGINE_ALIASES = {
     "jawn-web": ENGINE_JAWN_WEB,
     "jawn_web": ENGINE_JAWN_WEB,
     "jawnweb": ENGINE_JAWN_WEB,
+    "jawnternet": ENGINE_JAWN_WEB,
 }
 
 

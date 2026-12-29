@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """``jawnos-desktop --engine webkit`` -- the GTK dashboard and fallback view.
 
 A desktop port of the Android app's ``JawnDashboardActivity``: the same groups
@@ -373,10 +374,8 @@ class Dashboard(Gtk.Window):
         engine_title.get_style_context().add_class("dim")
         settings_card.pack_start(engine_title, False, True, 0)
         self.engine_combo = Gtk.ComboBoxText()
-        for label, value in (
-                ("Qt WebEngine", "qt"), ("WebKitGTK", "webkit"),
-                ("jawn-web (own engine)", "jawn-web")):
-            self.engine_combo.append(value, label)
+        for value in engines.ENGINES:
+            self.engine_combo.append(value, engines.engine_label(value))
         saved_engine = engines.normalize(self.settings.get("engine") or "")
         self.engine_combo.set_active_id(
             saved_engine if saved_engine in engines.ENGINES

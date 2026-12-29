@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """The Qt control panel: the desktop's supervisor in one window.
 
 This replaces the GTK dashboard's panel and keeps its look: a black ground, a
@@ -246,10 +247,8 @@ class ControlPanel(QDialog):
         self.engine_combo = QComboBox()
         self._running_engine = engines.normalize(
             self.actions.get("engine") or "qt")
-        for label, value in (
-                ("Qt WebEngine", "qt"), ("WebKitGTK", "webkit"),
-                ("jawn-web (own engine)", "jawn-web")):
-            self.engine_combo.addItem(label, value)
+        for value in engines.ENGINES:
+            self.engine_combo.addItem(engines.engine_label(value), value)
             ok, _reason = engines.available(value)
             if not ok:
                 try:

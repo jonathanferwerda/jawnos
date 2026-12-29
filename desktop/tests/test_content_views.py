@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Per-window content views: plan, solo URL, binding title and visibility.
 
 Runs without a compositor or Qt: the module is pure planning over the rows the
@@ -140,6 +141,10 @@ class EngineSelectionTests(unittest.TestCase):
             "jawn-web")
         self.assertEqual(
             content_views.view_engine({}, {"JAWNOS_CONTENT_VIEW_ENGINE": "jawn_web"}),
+            "jawn-web")
+        # The display name (job 649) is an alias spelling, stored as jawn-web.
+        self.assertEqual(
+            content_views.view_engine({}, {"JAWNOS_CONTENT_VIEW_ENGINE": "jawnternet"}),
             "jawn-web")
         self.assertTrue(content_views.jawn_web_enabled({}, env))
 

@@ -3,7 +3,8 @@
 Read this when a change is visible in the WebUI.
 
 - **Test the WebUI in the real desktop view.** The desktop launcher resolves the
-  view engine: **jawn-web** (the own engine) by default when its staged
+  view engine: **Jawnternet** (display name; technical id `jawn-web`, see the
+  engine-name note below) by default when its staged
   `perl/web/jawn-web` host answers `--capabilities`, else **Qt WebEngine
   (Chromium)** then WebKitGTK; a saved `qt`/`webkit` or `--engine qt` is the
   rollback. Whatever the launcher picked, the manager, Browse and the session
@@ -13,6 +14,20 @@ Read this when a change is visible in the WebUI.
   WebUI-visible, exercise it in the real JawnOS WebUI. A feature that depends on an engine detail
   (CSS `filter: url(#…)`, `canvas.toBlob`, `createImageBitmap`, WebCodecs, WebRTC) is not proven
   by headless Chromium alone — say so and check the real engine.
+- **Engine name (job 649, 2026-12-28).** The own engine's display name is
+  **Jawnternet**. `jawn-web` remains the technical id: the crate
+  (`engine/crates/jawn-web`), the staged host (`perl/web/jawn-web`), the saved
+  `engine`/`content_view_engine` setting values, the `--engine` flag, the
+  `JAWNOS_DESKTOP_ENGINE`/`JAWNOS_CONTENT_VIEW_ENGINE` spellings, and the
+  capability records (`kind: "jawn-web"`). `jawnternet` is accepted as an alias
+  spelling everywhere an engine name is normalized (launcher, both panels,
+  content views) and stored canonically as `jawn-web`, so no saved setting
+  changes meaning. A full crate/binary/path rename was evaluated and deferred
+  (~3000 files mention `jawn-web`, and paths/settings are persisted); it is a
+  separate change if ever wanted. The Android activity label
+  (`@string/jawn_native_web_label`, "JawnOS native web") lives in the external
+  `jawnos-app` tree, not this repo — renaming that string to Jawnternet is a
+  follow-up job linked to 649, not done here.
 - **Idle repaint pause.** The appointment poll and canvas printers pause while the
   JawnOS window is unfocused (`universal.js` `jawn_painting_resting`) and resume on
   focus or visibility (`jawn_rest_change`, which also runs the backdrop watchdog).

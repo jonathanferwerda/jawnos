@@ -10,7 +10,8 @@ Three engines, all hosted by this entry point (see
                                       # else Qt WebEngine, else WebKitGTK
     ./jawnos-desktop --engine qt      # Qt WebEngine (Chromium, full WebRTC)
     ./jawnos-desktop --engine webkit  # WebKitGTK (GTK shell; RTC is probed)
-    ./jawnos-desktop --engine jawn-web  # the own jawn-web engine (the flip)
+    ./jawnos-desktop --engine jawn-web  # Jawnternet, the own engine (the flip;
+                                      # ``jawnternet`` is an accepted alias)
     ./jawnos-desktop --power-saver    # let Chromium throttle a hidden view
 
 The battery takes the power-saver path by default: a laptop that is discharging
@@ -174,7 +175,7 @@ def choose_engine(requested, saved=None):
         raise ValueError(
             "the Ladybird engine is deferred: it cannot be embedded in the "
             "desktop yet (use qt or webkit)")
-    raise ValueError("unknown engine %r (use qt, webkit, jawn-web or auto)" % requested)
+    raise ValueError("unknown engine %r (use qt, webkit, jawnternet or auto)" % requested)
 
 
 def _drop_flag(args, flag):

@@ -5,6 +5,17 @@ this file, adds the release date and the version codes that are actually
 staged, and writes it back to the release. Keep the newest release at the top
 under a dated heading; older sections stay as history.
 
+## 2026-12-28 — the own engine is Jawnternet
+
+- **The own web engine gets its display name: Jawnternet (job 649).** Both
+  desktop panels now offer it as "Jawnternet" instead of "jawn-web (own
+  engine)", and `jawnternet` is accepted as an alias spelling of `jawn-web`
+  wherever an engine name is read (launcher `--engine`, the saved `engine`
+  setting, `JAWNOS_DESKTOP_ENGINE`, and the content-view engine). Nothing
+  stored changes meaning: the technical name `jawn-web` stays the canonical
+  id for settings, flags, the staged host and capability records, so a full
+  crate/binary rename remains a separate, deferred decision.
+
 ## 2026-12-28 — adaptive brightness in phone power profiles
 
 - **Each phone power profile carries an Adaptive brightness choice.** The app's

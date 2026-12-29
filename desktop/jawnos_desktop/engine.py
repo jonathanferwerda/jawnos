@@ -21,7 +21,8 @@ C++ application framework, not a widget), it is not packaged by the distros
 we ship on, and hosting it as an external window is deferred. The registry
 keeps the name reserved so the launcher can refuse it by name.
 
-The own ``jawn-web`` engine is the default when its staged
+The own ``jawn-web`` engine (display name **Jawnternet**, job 649) is the
+default when its staged
 ``perl/web/jawn-web`` host is present and answers ``--capabilities``; without
 that host ``auto`` falls back to the legacy chain Qt WebEngine then
 WebKitGTK, and a saved choice of ``qt`` or ``webkit`` (or ``--engine qt``)
@@ -37,6 +38,18 @@ import sys
 # launcher-only spelling, never a stored setting.
 ENGINES = ("qt", "webkit", "jawn-web")
 DEFERRED = ("ladybird",)
+# User-facing name (job 649, 2026-12-28): the own engine is presented as
+# "Jawnternet" in panel dropdowns, hints and docs. The technical name
+# ``jawn-web`` stays the canonical id everywhere a setting, flag, env var,
+# crate, binary or path is stored, so saved settings keep working;
+# ``jawnternet`` is accepted as an alias spelling of it. Renaming the
+# crate/binary/paths is a separate change, not done here.
+DISPLAY_NAME = "Jawnternet"
+ENGINE_LABELS = {
+    "qt": "Qt WebEngine",
+    "webkit": "WebKitGTK",
+    "jawn-web": DISPLAY_NAME,
+}
 # A11.3 default flip: the own jawn-web engine is verified for a saved choice
 # (the desktop adapter and its live host loop landed); the NOT_READY gate is
 # kept empty for any future engine offered before it is verified. Roll the
@@ -57,7 +70,7 @@ WEBKIT_HINT = (
     "  Fedora: sudo dnf install python3-gobject webkit2gtk4.1")
 
 JAWN_WEB_HINT = (
-    "The jawn-web engine host is not built.\n"
+    "The Jawnternet engine host is not built.\n"
     "  Run: perl scripts/build_web.pl   (stages perl/web/jawn-web)")
 
 
@@ -72,9 +85,14 @@ def normalize(name):
         return "qt"
     if name in ("gtk", "webkitgtk"):
         return "webkit"
-    if name in ("jawnweb", "jawn_web"):
+    if name in ("jawnweb", "jawn_web", "jawnternet"):
         return "jawn-web"
     return name
+
+
+def engine_label(name):
+    """The panel/docs label for an engine id (falls back to the spelling)."""
+    return ENGINE_LABELS.get(normalize(name), (name or "").strip())
 
 
 def qt_available():
