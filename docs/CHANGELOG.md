@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7885 - worktree_gc: delete a landed worktree's origin backup branch by putting --no-verify after the push subcommand (t/172)
 - v0.1.7884 - tidy: add the tidy skill; expire agent names after one hour with live-presence checks and add agent_teams.pl name prune [--force]
 - v0.1.7883 - jawn-web: live host pumps dynamic script chunks (pump_page loop), DOM replaceChild/createElementNS and jawnjs Array.prototype.sort/splice native properties (job 623 salvage; tests t/2267-t/2269)
 - v0.1.7882 - jawnql slice 3 part 1: jawnql-types minimal value model and jawnql-planner typed logical query IR (job 703 foundation; parent 703 stays open)

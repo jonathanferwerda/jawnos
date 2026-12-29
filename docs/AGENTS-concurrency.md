@@ -1186,7 +1186,7 @@ being listed here: an overlap on only prose is reported as `shares doc path` and
   and counts the landing moment as the newest fact about the worktree's age. A stamp for an older
   branch head does not hide a newer commit: the branch is ahead of what landed and stays `wip`. That is what makes it safe to
   run while someone is mid-task. It also deletes `origin/agent/*` backup branches whose work is on the
-  trunk, plus the matching local `publish/*` ref and the `origin/publish/*` downloads-publish refs (`--remote-only` for just the origin side), which is what keeps GitHub's branch list clean. Its own ref-deletion pushes pass `--no-verify` in those namespaces: deleting a ref ships no code, and the pre-push hook's full suite would stall the sweep per branch. A worktree
+  trunk, plus the matching local `publish/*` ref and the `origin/publish/*` downloads-publish refs (`--remote-only` for just the origin side), which is what keeps GitHub's branch list clean. Its own ref-deletion pushes run `git push --no-verify origin --delete <branch>` in those namespaces (also when removing a landed worktree's branch): deleting a ref ships no code, and the pre-push hook's full suite would stall the sweep per branch. A worktree
   whose directory is gone is reclaimed with `git worktree prune` (the sweep does that too).
 - **Leaked helpers are reaped hourly.** A runner or launcher that dies without cleaning up leaves
   its child reparented to init: a fake-cargo shell at 70% CPU, a fake_model server, a test binary in a

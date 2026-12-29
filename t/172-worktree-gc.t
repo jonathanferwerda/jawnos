@@ -407,4 +407,19 @@ subtest 'the sweep deletes landed publish branches locally and on origin' => sub
 	is($plu, 0, 'the unlanded local publish ref survives');
 };
 
+# --- a landed worktree branch is deleted on origin too ---------------------
+subtest 'removing a landed worktree deletes its origin backup branch' => sub {
+	my $name = 'agent/remote-wt';
+	git($primary, 'branch', $name, 'main');
+	my $wt = "$dir/wt-remote";
+	git($primary, 'worktree', 'add', '-q', $wt, $name);
+	my ($prc) = git($primary, 'push', '-q', 'origin', $name);
+	is($prc, 0, 'the backup branch is on origin') or diag('push failed');
+	my ($code, $out) = gc($primary, '--apply');
+	is($code, 0, 'the sweep exits cleanly') or diag($out);
+	like($out, qr/removed \Q$wt\E \[agent\/remote-wt\]/, 'the landed worktree is removed');
+	my ($orc) = git($origin, 'rev-parse', '--verify', "refs/heads/$name");
+	isnt($orc, 0, 'the origin backup branch is deleted');
+};
+
 done_testing();

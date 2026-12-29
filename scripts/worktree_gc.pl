@@ -351,12 +351,13 @@ for my $w ($opt{'remote-only'} ? () : @records) {
 		my ($brc, $bout) = git('branch', '-D', $branch);
 		say_line("        branch $branch not deleted: $bout") if $brc != 0;
 		if ($opt{'remote'}) {
-			my @push_args = ('push', 'origin', '--delete', $branch);
+			my @push_args = ('push');
 			# Deleting a ref ships no code, and the pre-push hook runs the
 			# full suite on every push - minutes per branch, which stalls
 			# this sweep. Only the agent/ and publish/ namespaces skip it;
 			# any other branch keeps the hook's main/testing protection.
-			unshift @push_args, '--no-verify' if $branch =~ m{^(?:agent|publish)/};
+			push @push_args, '--no-verify' if $branch =~ m{^(?:agent|publish)/};
+			push @push_args, 'origin', '--delete', $branch;
 			my ($rrc, $rout) = capture('git', @push_args);
 			say_line("        origin/$branch not deleted: $rout") if $rrc != 0;
 		}
