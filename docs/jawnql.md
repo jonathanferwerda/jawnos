@@ -82,8 +82,8 @@ A copy of `jawnos.db` or a backup reveals every table; only selected values are 
     owner go-ahead; it is not part of the jawnql critical path.
 
     **Slice 0b status (owner go-ahead 2026-12-29, job 700).** The house-key sealed-copy
-    stopgap is implemented behind the opt-in setting `misc/database_seal_stopgap`
-    (default off). `JawnOS::Database::Bootstrap::seal_backup_file` / `unseal_backup_file`
+    stopgap is implemented behind the setting `misc/database_seal_stopgap`
+    (enabled by default; 0/off/no opts out) and wired to the Doctor before-repair safety snapshot, sealing it to a managed backups/jawnos_*.enc rollback copy. `JawnOS::Database::Bootstrap::seal_backup_file` / `unseal_backup_file`
     seal a SQLite backup or export to the same openssl/PBKDF2 `.enc` layer the recovery
     snapshots use (`records_backup_now`, `openssl_file_crypt`, house key via
     `suds_grabber`), and the low-level `backup_database` copy is owner-only (`0600`);

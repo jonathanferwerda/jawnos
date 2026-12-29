@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: lib/JawnOS/Database/Bootstrap.pm lib/JawnOS/Domain/Key.pm
 # covers: jawnql slice 0b (owner-approved sealed-SQLite stopgap). A plaintext
 #         SQLite backup/copy is sealed to a house-key .enc artifact; the copied
@@ -99,7 +100,8 @@ like( $key_src, qr/suds_grabber/, 'wrapper resolves the house key via suds_grabb
 like( $key_src, qr/JawnOS::Database::Bootstrap::seal_backup_file/,
     'wrapper calls the Bootstrap seal primitive' );
 like( $key_src, qr/database_seal_stopgap/, 'stopgap is behind the database_seal_stopgap setting' );
-like( $key_src, qr/eq '1'/, 'stopgap defaults off unless explicitly enabled' );
+like( $key_src, qr/eq 'no'/, 'stopgap enabled by default; explicit 0/off/no opt-out accepted' );
+like( $key_src, qr/eq 'off'/, 'stopgap enabled by default; 0/off/no opts out' );
 
 my ($block) = $key_src =~ /(sub database_seal_copy_stopgap\s*\{.*?^\})/ms;
 ok( defined $block && length $block, 'seal wrapper block is present' );

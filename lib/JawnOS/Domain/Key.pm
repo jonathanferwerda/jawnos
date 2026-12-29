@@ -1188,7 +1188,12 @@ sub _hsl_to_hex {
 # is unsafe and is the native jawnql engine's job (slice 1/6/9). SQLite fallback.
 sub database_stopgap_enabled {
 	my $v = eval { &subs::setting_grabber({ app => 'misc', setting => 'database_seal_stopgap' }) };
-	return (defined $v && $v eq '1') ? 1 : 0;
+	# Owner go-ahead 2026-12-29: the copy-sealing stopgap ships enabled; an explicit
+	# '0'/'off'/'no' opts out. Unset/unreadable stays on; the seal wrapper itself falls
+	# back to leaving the plaintext copy when there is no house key or openssl.
+	return 0 if defined $v && length $v
+		&& ( $v eq '0' || $v eq 'off' || $v eq 'no' );
+	return 1;
 }
 
 # Seal one existing plaintext DB copy with the house key and shred the original.

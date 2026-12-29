@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # Doctor: inspect and repair the house database.
@@ -533,6 +534,18 @@ sub doctor_salvage {
 		return $out;
 	}
 	chmod 0600, $snapshot;
+	# jawnql slice 0b (owner-approved stopgap): the before-repair rollback copy is
+	# plaintext only long enough to seal it to a house-key .enc in backups/; the wrapper
+	# shreds the plaintext and returns the sealed path. Best-effort: off/no-key/failure
+	# leaves the plaintext snapshot and the existing tidy/manual rollback unchanged.
+	my $sealed_path = eval {
+		my $enc = &subs::backups_dir() . '/jawnos_' . &subs::rightNow() . '.enc';
+		&subs::database_seal_copy_stopgap($snapshot, $enc);
+	};
+	if ($sealed_path) {
+		$snapshot = $sealed_path;
+		$out->{'snapshot_sealed'} = 1;
+	}
 	$out->{'snapshot'} = $snapshot;
 
 	eval { $ndb->dbh->disconnect } if $ndb->dbh;
