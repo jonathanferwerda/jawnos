@@ -6458,6 +6458,25 @@ unsupported.
   `native web: loadHtml=1`, and no `native web: engine:` failure summary (0
   script failures). Tests: `cargo test -p jawn-web-android` (8 + 5 passed),
   `t/2133` (66 assertions), app `scripts/t/native-web.t` (39 assertions).
+
+### A8 dashboard web-engine selector landed 2026-12-28
+
+- **The person chooses the phone UI's engine (job 00000648, app build 1571 /
+  0.118.573):** the dashboard Open card (`JawnDashboardActivity`) gains a Web
+  engine dropdown under the JawnOS UI button - WebView/Chrome (the default)
+  or the own jawn-web engine (`JawnNativeWebActivity`). The choice persists
+  immediately in the `web_engine` pref (`JawnLauncher.getWebEngine`/
+  `setWebEngine`); the pure rules live in the app's `JawnWebEnginePref`
+  (absent/unknown values normalize to the WebView, labels centralized there)
+  with `JawnWebEnginePrefTest` in the app's `scripts/t/sensors.t` and the
+  `:app:testDebugUnitTest` suite. The JawnOS UI button opens the chosen
+  activity, and a bare `JawnWebViewActivity` launch (the home-screen icon)
+  forwards to `JawnNativeWebActivity` when the own engine is chosen and the
+  house is installed. URL-carrying and trusted launches stay in the WebView
+  (the native host loads the Manager root and would drop the destination),
+  as does first-run provisioning. The on-device parity check remains the
+  owner's: the default stays WebView until jawn-web parity is verified on the
+  handset.
 ### A6 content-process script execution landed 2026-12-26
 
 - **A6 content-process script execution landed 2026-12-26 (job 00000311):**

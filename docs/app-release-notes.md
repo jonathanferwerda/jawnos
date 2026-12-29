@@ -15,6 +15,14 @@ under a dated heading; older sections stay as history.
   stored changes meaning: the technical name `jawn-web` stays the canonical
   id for settings, flags, the staged host and capability records, so a full
   crate/binary rename remains a separate, deferred decision.
+## 2026-12-28 — web engine choice in the app dashboard
+
+- **Pick the engine that opens the JawnOS UI.** The dashboard's Open card gains
+  a Web engine dropdown (WebView/Chrome or the own jawn-web engine) under the
+  JawnOS UI button. The choice persists at once, defaults to the WebView, and
+  the JawnOS UI button plus the home-screen icon open the chosen engine;
+  launches carrying a destination (a notification tap, a deep link) stay in
+  the WebView, which can honour them. Build 1571 / 0.118.573.
 
 ## 2026-12-28 — adaptive brightness in phone power profiles
 
