@@ -1,0 +1,61 @@
+# tests-for: engine/crates/jawnql-cold engine/crates/jawnql-cold/src/lib.rs
+# covers:    jawnql slice 8b (job 714, docs/jawnql.md decision 15) part 1:
+#            columnar segments with dictionary/RLE/delta/bitpacked/plain
+#            encodings chosen by measured size, null bitmaps, zone maps
+#            with predicate pruning, column projection scans, the delta
+#            overlay (updates/tombstones), and segment bytes round-trip,
+#            plus the crate's unit tests.
+
+use strict;
+use warnings;
+
+use Cwd qw(abs_path);
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+
+my $root = abs_path("$FindBin::Bin/..");
+my $manifest = "$root/engine/Cargo.toml";
+my $crate = "$root/engine/crates/jawnql-cold";
+
+sub slurp {
+	my ($path) = @_;
+	open my $fh, '<', $path or die "read $path: $!\n";
+	local $/;
+	my $text = <$fh>;
+	close $fh;
+	return defined $text ? $text : '';
+}
+
+my $lib = slurp("$crate/src/lib.rs");
+my $cargo_toml = slurp("$crate/Cargo.toml");
+like($cargo_toml, qr/^name = "jawnql-cold"$/m, 'the crate manifest names jawnql-cold');
+like($lib, qr/pub struct ColumnarSegment/, 'columnar segment is public');
+like($lib, qr/pub enum Encoding \{/, 'encoding registry is defined');
+like($lib, qr/Dictionary,/, 'dictionary encoding is defined');
+like($lib, qr/Rle,/, 'RLE encoding is defined');
+like($lib, qr/Delta,/, 'delta encoding is defined');
+like($lib, qr/BitPacked,/, 'bitpacked encoding is defined');
+like($lib, qr/pub struct ZoneMap/, 'zone maps are public');
+like($lib, qr/COLD_INVALID_ROW/, 'invalid-row stable code is carried');
+like($lib, qr/COLD_CORRUPT_SEGMENT/, 'corrupt-segment stable code is carried');
+like($lib, qr/pub fn to_bytes\(/, 'segment serialization is public');
+like($lib, qr/pub fn from_bytes\(/, 'segment deserialization is public');
+like($lib, qr/pub struct ColdTable/, 'delta-overlay table is public');
+like($lib, qr/pub fn scan\(/, 'projection scan is public');
+like($lib, qr/zone map/i, 'zone-map pruning is documented');
+
+my $cargo = $ENV{'CARGO'} || '';
+if (!length $cargo) {
+	my $on_path = grep { -x "$_/cargo" } split /:/, ($ENV{'PATH'} || '');
+	$cargo = $on_path ? 'cargo'
+		: (-x "$ENV{'HOME'}/.cargo/bin/cargo" ? "$ENV{'HOME'}/.cargo/bin/cargo" : '');
+}
+SKIP: {
+	skip 'no cargo toolchain on this machine', 2 unless length $cargo;
+	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawnql-cold 2>&1`;
+	is($? >> 8, 0, 'cargo test --offline -p jawnql-cold passes') or diag($out);
+	like($out, qr/test result: ok\. \d+ passed/, 'the cold crate unit tests passed');
+}
+
+done_testing();

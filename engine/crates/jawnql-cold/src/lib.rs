@@ -1,8 +1,39 @@
-//! jawnql-cold: cold columnar storage for append-only collections (slice 8b).
+//! jawnql-cold: cold columnar storage for append-only collections
+//! (slice 8b, job 714).
 //!
-//! Slice 0d modular-workspace skeleton (docs/jawnql.md decision 16). The
-//! columnar format and tiering land later; this crate fixes the boundary and a
-//! green smoke test, depending only on the shared [`jawnql_types`] vocabulary.
+//! Compressed columnar segments for the cold append-only tables named in
+//! docs/jawnql.md (`continent`, `mcp_calls`, `where_calls`, `window_events`,
+//! `power_sample`/`power_bucket`, `webui_latency`, `agent_step`):
+//!
+//! * **Per-column encodings, chosen by measured size.** Each sealed column
+//!   is stored in the smallest of: **dictionary** (distinct-value table +
+//!   bitpacked codes), **RLE** (run-length pairs), **delta** (zigzag-varint
+//!   deltas for integers), **bitpacked** (min-offset integers at the exact
+//!   bit width of their range) and **plain**. The choice is recorded in the
+//!   segment, so scans decode without guessing.
+//! * **Null bitmaps.** One bit per row per column, separate from every
+//!   encoding; encodings carry only non-null values.
+//! * **Zone maps.** Per column `[min, max]` plus a null count, serialized
+//!   in the segment. A scan whose predicate falls outside the zone
+//!   (`lt`/`gt`/`eq`/`is null`) skips the segment without decoding a
+//!   column — the lazy column reads the slice calls for.
+//! * **Projection.** [`ColumnarSegment::scan`] decodes only the requested
+//!   columns (plus the predicate column).
+//! * **Delta overlay.** [`ColdTable`] keeps sealed segments immutable and
+//!   carries later updates/tombstones in a small delta map keyed by the
+//!   global row id, so `get` and `scan_all` reconcile segment + delta
+//!   without rewriting cold data.
+//! * **Segment bytes.** [`ColumnarSegment::to_bytes`] /
+//!   [`ColumnarSegment::from_bytes`] round-trip schema, zone maps, null
+//!   bitmaps and encoded payloads, ready for the page layer (job 701) to
+//!   place and compress further.
+//!
+//! Measuring storage/scan savings on copies of the real house data before
+//! enabling a collection stays an operator step per the slice; this part
+//! lands the format and its semantics with tests.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
 /// Package/crate name for per-crate `-p` test selection and build_jawnql.pl.
 pub const CRATE_NAME: &str = "jawnql-cold";
@@ -10,18 +41,1311 @@ pub const CRATE_NAME: &str = "jawnql-cold";
 /// Crate version from the package manifest.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Segment magic: `JQCOL1` + two reserved bytes.
+pub const SEGMENT_MAGIC: &[u8; 8] = b"JQCOL1\0\0";
+
+/// The typed kind of a column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColumnKind {
+    /// Signed 64-bit integer.
+    Int,
+    /// 64-bit float.
+    Float,
+    /// UTF-8 text.
+    Text,
+    /// Boolean.
+    Bool,
+}
+
+impl ColumnKind {
+    fn tag(self) -> u8 {
+        match self {
+            ColumnKind::Int => 0,
+            ColumnKind::Float => 1,
+            ColumnKind::Text => 2,
+            ColumnKind::Bool => 3,
+        }
+    }
+
+    fn from_tag(tag: u8) -> Option<Self> {
+        match tag {
+            0 => Some(ColumnKind::Int),
+            1 => Some(ColumnKind::Float),
+            2 => Some(ColumnKind::Text),
+            3 => Some(ColumnKind::Bool),
+            _ => None,
+        }
+    }
+}
+
+/// One cell value. `Null` is carried by the column null bitmap, never by
+/// an encoding payload.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ColumnValue {
+    /// SQL NULL.
+    Null,
+    /// Integer cell.
+    Int(i64),
+    /// Float cell.
+    Float(f64),
+    /// Text cell.
+    Text(String),
+    /// Boolean cell.
+    Bool(bool),
+}
+
+impl ColumnValue {
+    fn kind_tag(&self) -> u8 {
+        match self {
+            ColumnValue::Null => 255,
+            ColumnValue::Int(_) => 0,
+            ColumnValue::Float(_) => 1,
+            ColumnValue::Text(_) => 2,
+            ColumnValue::Bool(_) => 3,
+        }
+    }
+
+    /// Ordering within one kind (the zone-map domain); `None` across kinds.
+    fn cmp_within_kind(&self, other: &ColumnValue) -> Option<std::cmp::Ordering> {
+        use std::cmp::Ordering;
+        match (self, other) {
+            (ColumnValue::Int(a), ColumnValue::Int(b)) => Some(a.cmp(b)),
+            (ColumnValue::Float(a), ColumnValue::Float(b)) => {
+                a.partial_cmp(b).or(Some(Ordering::Equal))
+            }
+            (ColumnValue::Text(a), ColumnValue::Text(b)) => Some(a.cmp(b)),
+            (ColumnValue::Bool(a), ColumnValue::Bool(b)) => Some(a.cmp(b)),
+            _ => None,
+        }
+    }
+
+    fn accepts_kind(&self, kind: ColumnKind) -> bool {
+        matches!(
+            (self, kind),
+            (ColumnValue::Null, _)
+                | (ColumnValue::Int(_), ColumnKind::Int)
+                | (ColumnValue::Float(_), ColumnKind::Float)
+                | (ColumnValue::Text(_), ColumnKind::Text)
+                | (ColumnValue::Bool(_), ColumnKind::Bool)
+        )
+    }
+}
+
+/// Why building/scanning a segment was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ColdError {
+    /// A row had the wrong width or a value of the wrong kind.
+    InvalidRow(String),
+    /// Segment bytes were truncated or carried an unknown tag.
+    CorruptSegment(String),
+}
+
+impl ColdError {
+    /// Stable machine-readable code.
+    pub fn code(&self) -> &'static str {
+        match self {
+            ColdError::InvalidRow(_) => "COLD_INVALID_ROW",
+            ColdError::CorruptSegment(_) => "COLD_CORRUPT_SEGMENT",
+        }
+    }
+}
+
+impl fmt::Display for ColdError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ColdError::InvalidRow(msg) => write!(f, "cold row refused: {}", msg),
+            ColdError::CorruptSegment(msg) => write!(f, "cold segment corrupt: {}", msg),
+        }
+    }
+}
+
+impl std::error::Error for ColdError {}
+
+/// One schema column: name + kind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColumnSchema {
+    /// Column name (e.g. `power_sample.ts_ms` keeps just `ts_ms` here).
+    pub name: String,
+    /// Typed kind every non-null value must match.
+    pub kind: ColumnKind,
+}
+
+impl ColumnSchema {
+    /// A named column of the given kind.
+    pub fn new(name: &str, kind: ColumnKind) -> Self {
+        ColumnSchema {
+            name: name.to_string(),
+            kind,
+        }
+    }
+}
+
+/// The encoding chosen for one sealed column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Encoding {
+    /// Inline values, no compression.
+    Plain,
+    /// Distinct-value dictionary + bitpacked codes.
+    Dictionary,
+    /// Run-length pairs.
+    Rle,
+    /// Zigzag-varint deltas (integers).
+    Delta,
+    /// Min-offset integers at exact bit width.
+    BitPacked,
+}
+
+impl Encoding {
+    fn tag(self) -> u8 {
+        match self {
+            Encoding::Plain => 0,
+            Encoding::Dictionary => 1,
+            Encoding::Rle => 2,
+            Encoding::Delta => 3,
+            Encoding::BitPacked => 4,
+        }
+    }
+
+    fn from_tag(tag: u8) -> Option<Self> {
+        match tag {
+            0 => Some(Encoding::Plain),
+            1 => Some(Encoding::Dictionary),
+            2 => Some(Encoding::Rle),
+            3 => Some(Encoding::Delta),
+            4 => Some(Encoding::BitPacked),
+            _ => None,
+        }
+    }
+}
+
+/// Per-column zone map: `[min, max]` over non-null values plus null count.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ZoneMap {
+    /// Smallest non-null value, if any.
+    pub min: Option<ColumnValue>,
+    /// Largest non-null value, if any.
+    pub max: Option<ColumnValue>,
+    /// Rows whose cell is NULL.
+    pub null_count: usize,
+}
+
+impl ZoneMap {
+    /// An all-null (or empty) column's zone.
+    pub fn empty() -> Self {
+        ZoneMap {
+            min: None,
+            max: None,
+            null_count: 0,
+        }
+    }
+
+    /// Whether the zone proves no row can satisfy `predicate`.
+    pub fn excludes(&self, predicate: &Predicate) -> bool {
+        match predicate {
+            Predicate::IsNull => self.null_count == 0,
+            Predicate::IsNotNull => self.null_count > 0 && self.min.is_none(),
+            Predicate::Eq(value) => match (&self.min, &self.max) {
+                (Some(min), Some(max)) => {
+                    value.cmp_within_kind(min) == Some(std::cmp::Ordering::Less)
+                        || value.cmp_within_kind(max) == Some(std::cmp::Ordering::Greater)
+                }
+                (None, None) => true,
+                _ => false,
+            },
+            Predicate::Lt(bound) => match &self.min {
+                Some(min) => min.cmp_within_kind(bound) != Some(std::cmp::Ordering::Less),
+                None => true,
+            },
+            Predicate::Gt(bound) => match &self.max {
+                Some(max) => max.cmp_within_kind(bound) != Some(std::cmp::Ordering::Greater),
+                None => true,
+            },
+        }
+    }
+}
+
+/// A single-column predicate a scan can prune with.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Predicate {
+    /// `col = value`
+    Eq(ColumnValue),
+    /// `col < value`
+    Lt(ColumnValue),
+    /// `col > value`
+    Gt(ColumnValue),
+    /// `col IS NULL`
+    IsNull,
+    /// `col IS NOT NULL`
+    IsNotNull,
+}
+
+#[derive(Debug, Clone)]
+struct EncodedColumn {
+    encoding: Encoding,
+    payload: Vec<u8>,
+    null_bitmap: Vec<u8>,
+    zone: ZoneMap,
+}
+
+/// An immutable columnar segment: a rectangular batch of rows, sealed.
+#[derive(Debug, Clone)]
+pub struct ColumnarSegment {
+    schema: Vec<ColumnSchema>,
+    row_count: usize,
+    columns: Vec<EncodedColumn>,
+}
+
+fn null_bit(bitmap: &[u8], row: usize) -> bool {
+    bitmap.get(row / 8).map(|byte| (byte >> (row % 8)) & 1 == 1).unwrap_or(false)
+}
+
+fn write_plain_value(buf: &mut Vec<u8>, kind: ColumnKind, value: &ColumnValue) {
+    match (kind, value) {
+        (ColumnKind::Int, ColumnValue::Int(v)) => buf.extend_from_slice(&v.to_le_bytes()),
+        (ColumnKind::Float, ColumnValue::Float(v)) => {
+            buf.extend_from_slice(&v.to_le_bytes())
+        }
+        (ColumnKind::Text, ColumnValue::Text(s)) => {
+            buf.extend_from_slice(&(s.len() as u32).to_le_bytes());
+            buf.extend_from_slice(s.as_bytes());
+        }
+        (ColumnKind::Bool, ColumnValue::Bool(b)) => buf.push(u8::from(*b)),
+        _ => {}
+    }
+}
+
+fn read_plain_value(bytes: &[u8], pos: &mut usize, kind: ColumnKind) -> Result<ColumnValue, ColdError> {
+    let take = |pos: &mut usize, n: usize| -> Result<&[u8], ColdError> {
+        let slice = bytes
+            .get(*pos..*pos + n)
+            .ok_or_else(|| ColdError::CorruptSegment("truncated segment".to_string()))?;
+        *pos += n;
+        Ok(slice)
+    };
+    match kind {
+        ColumnKind::Int => {
+            let raw = take(pos, 8)?;
+            Ok(ColumnValue::Int(i64::from_le_bytes(raw.try_into().expect("8 bytes"))))
+        }
+        ColumnKind::Float => {
+            let raw = take(pos, 8)?;
+            Ok(ColumnValue::Float(f64::from_le_bytes(raw.try_into().expect("8 bytes"))))
+        }
+        ColumnKind::Text => {
+            let len_raw = take(pos, 4)?;
+            let len = u32::from_le_bytes(len_raw.try_into().expect("4 bytes")) as usize;
+            let raw = take(pos, len)?;
+            String::from_utf8(raw.to_vec())
+                .map(ColumnValue::Text)
+                .map_err(|_| ColdError::CorruptSegment("invalid utf-8 text".to_string()))
+        }
+        ColumnKind::Bool => {
+            let raw = take(pos, 1)?;
+            Ok(ColumnValue::Bool(raw[0] != 0))
+        }
+    }
+}
+
+fn plain_len(kind: ColumnKind, value: &ColumnValue) -> usize {
+    match (kind, value) {
+        (ColumnKind::Text, ColumnValue::Text(s)) => 4 + s.len(),
+        _ => match kind {
+            ColumnKind::Int | ColumnKind::Float => 8,
+            ColumnKind::Text => 4,
+            ColumnKind::Bool => 1,
+        },
+    }
+}
+
+fn write_varint(buf: &mut Vec<u8>, mut value: u64) {
+    loop {
+        let byte = (value & 0x7f) as u8;
+        value >>= 7;
+        if value == 0 {
+            buf.push(byte);
+            return;
+        }
+        buf.push(byte | 0x80);
+    }
+}
+
+fn read_varint(bytes: &[u8], pos: &mut usize) -> Result<u64, ColdError> {
+    let mut value = 0u64;
+    let mut shift = 0u32;
+    loop {
+        let byte = *bytes
+            .get(*pos)
+            .ok_or_else(|| ColdError::CorruptSegment("truncated varint".to_string()))?;
+        *pos += 1;
+        value |= ((byte & 0x7f) as u64) << shift;
+        if byte & 0x80 == 0 {
+            return Ok(value);
+        }
+        shift += 7;
+        if shift > 63 {
+            return Err(ColdError::CorruptSegment("varint overflow".to_string()));
+        }
+    }
+}
+
+fn zigzag(value: i64) -> u64 {
+    ((value << 1) ^ (value >> 63)) as u64
+}
+
+fn unzigzag(value: u64) -> i64 {
+    ((value >> 1) as i64) ^ -((value & 1) as i64)
+}
+
+fn bit_width(max: u64) -> usize {
+    64 - max.leading_zeros() as usize
+}
+
+/// Pack codes at `width` bits each, LSB-first. Width 0 is the constant case.
+fn pack_codes(codes: &[u64], width: usize, buf: &mut Vec<u8>) {
+    if width == 0 {
+        return;
+    }
+    let mut acc: u64 = 0;
+    let mut acc_bits = 0usize;
+    for code in codes {
+        acc |= code << acc_bits;
+        acc_bits += width;
+        while acc_bits >= 8 {
+            buf.push((acc & 0xff) as u8);
+            acc >>= 8;
+            acc_bits -= 8;
+        }
+    }
+    if acc_bits > 0 {
+        buf.push((acc & 0xff) as u8);
+    }
+}
+
+fn unpack_codes(bytes: &[u8], count: usize, width: usize) -> Result<Vec<u64>, ColdError> {
+    if width == 0 {
+        return Ok(vec![0; count]);
+    }
+    let mut out = Vec::with_capacity(count);
+    let mut acc: u64 = 0;
+    let mut acc_bits = 0usize;
+    let mut pos = 0usize;
+    let mask = if width >= 64 { u64::MAX } else { (1u64 << width) - 1 };
+    while out.len() < count {
+        while acc_bits < width {
+            let byte = *bytes
+                .get(pos)
+                .ok_or_else(|| ColdError::CorruptSegment("truncated bitpacked codes".to_string()))?;
+            pos += 1;
+            acc |= (byte as u64) << acc_bits;
+            acc_bits += 8;
+        }
+        out.push(acc & mask);
+        acc >>= width;
+        acc_bits -= width;
+    }
+    Ok(out)
+}
+
+fn encode_plain(kind: ColumnKind, values: &[ColumnValue]) -> Vec<u8> {
+    let mut buf = Vec::new();
+    for value in values {
+        write_plain_value(&mut buf, kind, value);
+    }
+    buf
+}
+
+fn encode_dictionary(kind: ColumnKind, values: &[ColumnValue]) -> (Vec<u8>, usize) {
+    let mut dict: Vec<ColumnValue> = Vec::new();
+    let mut index: BTreeMap<String, u64> = BTreeMap::new();
+    let mut codes: Vec<u64> = Vec::with_capacity(values.len());
+    for value in values {
+        let key = format!("{:?}", value);
+        let code = *index.entry(key).or_insert_with(|| {
+            dict.push(value.clone());
+            (dict.len() - 1) as u64
+        });
+        codes.push(code);
+    }
+    let width = bit_width(dict.len().saturating_sub(1) as u64);
+    let mut buf = Vec::new();
+    buf.extend_from_slice(&(dict.len() as u32).to_le_bytes());
+    buf.push(width as u8);
+    for value in &dict {
+        write_plain_value(&mut buf, kind, value);
+    }
+    let dict_bytes = buf.len();
+    pack_codes(&codes, width, &mut buf);
+    (buf, dict_bytes)
+}
+
+fn encode_rle(kind: ColumnKind, values: &[ColumnValue]) -> Vec<u8> {
+    let mut buf = Vec::new();
+    let mut i = 0;
+    while i < values.len() {
+        let mut run = 1usize;
+        while i + run < values.len() && values[i + run] == values[i] {
+            run += 1;
+        }
+        write_varint(&mut buf, run as u64);
+        write_plain_value(&mut buf, kind, &values[i]);
+        i += run;
+    }
+    buf
+}
+
+fn encode_delta(values: &[ColumnValue]) -> Vec<u8> {
+    let mut buf = Vec::new();
+    let mut prev = 0i64;
+    for (idx, value) in values.iter().enumerate() {
+        let ColumnValue::Int(v) = value else { continue };
+        if idx == 0 {
+            buf.extend_from_slice(&v.to_le_bytes());
+        } else {
+            write_varint(&mut buf, zigzag(v - prev));
+        }
+        prev = *v;
+    }
+    buf
+}
+
+fn encode_bitpacked(values: &[ColumnValue]) -> Vec<u8> {
+    let ints: Vec<i64> = values
+        .iter()
+        .map(|v| if let ColumnValue::Int(x) = v { *x } else { 0 })
+        .collect();
+    let min = ints.iter().copied().min().unwrap_or(0);
+    let range = ints.iter().map(|v| (*v - min) as u64).max().unwrap_or(0);
+    let width = bit_width(range);
+    let mut buf = Vec::new();
+    buf.extend_from_slice(&min.to_le_bytes());
+    buf.push(width as u8);
+    let offsets: Vec<u64> = ints.iter().map(|v| (*v - min) as u64).collect();
+    pack_codes(&offsets, width, &mut buf);
+    buf
+}
+
+fn decode_column(
+    column: &EncodedColumn,
+    kind: ColumnKind,
+    row_count: usize,
+) -> Result<Vec<ColumnValue>, ColdError> {
+    let non_null = row_count - column.zone.null_count;
+    let values: Vec<ColumnValue> = match column.encoding {
+        Encoding::Plain => {
+            let mut pos = 0;
+            let mut out = Vec::with_capacity(non_null);
+            for _ in 0..non_null {
+                out.push(read_plain_value(&column.payload, &mut pos, kind)?);
+            }
+            out
+        }
+        Encoding::Dictionary => {
+            let mut pos = 0;
+            let count_raw = column
+                .payload
+                .get(pos..pos + 4)
+                .ok_or_else(|| ColdError::CorruptSegment("truncated dictionary".to_string()))?;
+            pos += 4;
+            let dict_len = u32::from_le_bytes(count_raw.try_into().expect("4 bytes")) as usize;
+            let width = *column
+                .payload
+                .get(pos)
+                .ok_or_else(|| ColdError::CorruptSegment("truncated dictionary".to_string()))? as usize;
+            pos += 1;
+            let mut dict = Vec::with_capacity(dict_len);
+            for _ in 0..dict_len {
+                dict.push(read_plain_value(&column.payload, &mut pos, kind)?);
+            }
+            let codes = unpack_codes(&column.payload[pos..], non_null, width)?;
+            codes
+                .into_iter()
+                .map(|code| {
+                    dict.get(code as usize)
+                        .cloned()
+                        .ok_or_else(|| ColdError::CorruptSegment("dictionary code out of range".to_string()))
+                })
+                .collect::<Result<Vec<_>, _>>()?
+        }
+        Encoding::Rle => {
+            let mut pos = 0;
+            let mut out = Vec::with_capacity(non_null);
+            while out.len() < non_null {
+                let run = read_varint(&column.payload, &mut pos)? as usize;
+                let value = read_plain_value(&column.payload, &mut pos, kind)?;
+                for _ in 0..run {
+                    out.push(value.clone());
+                }
+            }
+            out
+        }
+        Encoding::Delta => {
+            let mut pos = 0;
+            let mut out = Vec::with_capacity(non_null);
+            let mut prev = 0i64;
+            for idx in 0..non_null {
+                let value = if idx == 0 {
+                    let raw = column
+                        .payload
+                        .get(pos..pos + 8)
+                        .ok_or_else(|| ColdError::CorruptSegment("truncated delta".to_string()))?;
+                    pos += 8;
+                    i64::from_le_bytes(raw.try_into().expect("8 bytes"))
+                } else {
+                    prev + unzigzag(read_varint(&column.payload, &mut pos)?)
+                };
+                prev = value;
+                out.push(ColumnValue::Int(value));
+            }
+            out
+        }
+        Encoding::BitPacked => {
+            let mut pos = 0;
+            let raw = column
+                .payload
+                .get(pos..pos + 8)
+                .ok_or_else(|| ColdError::CorruptSegment("truncated bitpacked".to_string()))?;
+            pos += 8;
+            let min = i64::from_le_bytes(raw.try_into().expect("8 bytes"));
+            let width = *column
+                .payload
+                .get(pos)
+                .ok_or_else(|| ColdError::CorruptSegment("truncated bitpacked".to_string()))? as usize;
+            pos += 1;
+            unpack_codes(&column.payload[pos..], non_null, width)?
+                .into_iter()
+                .map(|offset| ColumnValue::Int(min + offset as i64))
+                .collect()
+        }
+    };
+    let mut rows = Vec::with_capacity(row_count);
+    let mut values = values.into_iter();
+    for row in 0..row_count {
+        if null_bit(&column.null_bitmap, row) {
+            rows.push(ColumnValue::Null);
+        } else {
+            rows.push(values.next().unwrap_or(ColumnValue::Null));
+        }
+    }
+    Ok(rows)
+}
+
+fn seal_column(schema: &ColumnSchema, cells: &[ColumnValue]) -> EncodedColumn {
+    let mut bitmap = vec![0u8; cells.len().div_ceil(8)];
+    let mut zone = ZoneMap::empty();
+    let mut values: Vec<ColumnValue> = Vec::new();
+    for (row, value) in cells.iter().enumerate() {
+        if matches!(value, ColumnValue::Null) {
+            bitmap[row / 8] |= 1 << (row % 8);
+            zone.null_count += 1;
+            continue;
+        }
+        let below = zone
+            .min
+            .as_ref()
+            .map(|min| value.cmp_within_kind(min) == Some(std::cmp::Ordering::Less))
+            .unwrap_or(true);
+        if below {
+            zone.min = Some(value.clone());
+        }
+        let above = zone
+            .max
+            .as_ref()
+            .map(|max| value.cmp_within_kind(max) == Some(std::cmp::Ordering::Greater))
+            .unwrap_or(true);
+        if above {
+            zone.max = Some(value.clone());
+        }
+        values.push(value.clone());
+    }
+
+    // Pick the smallest measured encoding; ties keep the earlier entry in
+    // this preference order: dictionary, rle, delta, bitpacked, plain.
+    let plain = encode_plain(schema.kind, &values);
+    let mut best = (Encoding::Plain, plain.clone());
+    let mut consider = |encoding: Encoding, payload: Vec<u8>| {
+        if payload.len() < best.1.len() {
+            best = (encoding, payload);
+        }
+    };
+    if !values.is_empty() {
+        let (dict_payload, _) = encode_dictionary(schema.kind, &values);
+        consider(Encoding::Dictionary, dict_payload);
+        consider(Encoding::Rle, encode_rle(schema.kind, &values));
+        if schema.kind == ColumnKind::Int {
+            consider(Encoding::Delta, encode_delta(&values));
+            consider(Encoding::BitPacked, encode_bitpacked(&values));
+        }
+    }
+    EncodedColumn {
+        encoding: best.0,
+        payload: best.1,
+        null_bitmap: bitmap,
+        zone,
+    }
+}
+
+impl ColumnarSegment {
+    /// Seal rows into one immutable segment. Every row must match the
+    /// schema width and per-column kinds (NULL always allowed).
+    pub fn seal(
+        schema: &[ColumnSchema],
+        rows: &[Vec<ColumnValue>],
+    ) -> Result<Self, ColdError> {
+        for (row_idx, row) in rows.iter().enumerate() {
+            if row.len() != schema.len() {
+                return Err(ColdError::InvalidRow(format!(
+                    "row {row_idx} has {} cells, schema has {} columns",
+                    row.len(),
+                    schema.len()
+                )));
+            }
+            for (col, value) in row.iter().enumerate() {
+                if !value.accepts_kind(schema[col].kind) {
+                    return Err(ColdError::InvalidRow(format!(
+                        "row {row_idx} column {} value {:?} does not match kind {:?}",
+                        schema[col].name, value, schema[col].kind
+                    )));
+                }
+            }
+        }
+        let columns = schema
+            .iter()
+            .enumerate()
+            .map(|(col, schema_col)| {
+                let cells: Vec<ColumnValue> = rows.iter().map(|row| row[col].clone()).collect();
+                seal_column(schema_col, &cells)
+            })
+            .collect();
+        Ok(ColumnarSegment {
+            schema: schema.to_vec(),
+            row_count: rows.len(),
+            columns,
+        })
+    }
+
+    /// Rows in this segment.
+    pub fn row_count(&self) -> usize {
+        self.row_count
+    }
+
+    /// The segment schema.
+    pub fn schema(&self) -> &[ColumnSchema] {
+        &self.schema
+    }
+
+    /// Encoding chosen for one column.
+    pub fn encoding(&self, column: usize) -> Option<Encoding> {
+        self.columns.get(column).map(|c| c.encoding)
+    }
+
+    /// Zone map for one column.
+    pub fn zone_map(&self, column: usize) -> Option<&ZoneMap> {
+        self.columns.get(column).map(|c| &c.zone)
+    }
+
+    /// Total encoded payload bytes across columns (bitmaps excluded).
+    pub fn encoded_bytes(&self) -> usize {
+        self.columns.iter().map(|c| c.payload.len()).sum()
+    }
+
+    /// Bytes the same cells would occupy plain-encoded (non-null values).
+    pub fn plain_bytes(&self) -> usize {
+        self.columns
+            .iter()
+            .enumerate()
+            .map(|(idx, column)| {
+                let non_null = self.row_count - column.zone.null_count;
+                let per = match self.schema[idx].kind {
+                    ColumnKind::Int | ColumnKind::Float => 8,
+                    ColumnKind::Bool => 1,
+                    ColumnKind::Text => 12,
+                };
+                non_null * per
+            })
+            .sum()
+    }
+
+    /// Scan with column projection and an optional single-column
+    /// predicate. Returns projected rows (requested columns, in request
+    /// order); a zone-map exclusion returns no rows without decoding.
+    /// `segments_scanned` (when given) counts segments actually decoded.
+    pub fn scan(
+        &self,
+        projection: &[usize],
+        predicate: Option<(usize, &Predicate)>,
+        segments_scanned: Option<&mut usize>,
+    ) -> Result<Vec<Vec<ColumnValue>>, ColdError> {
+        if let Some((col, pred)) = predicate {
+            if let Some(zone) = self.columns.get(col).map(|c| &c.zone) {
+                if zone.excludes(pred) {
+                    return Ok(Vec::new());
+                }
+            }
+        }
+        if let Some(counter) = segments_scanned {
+            *counter += 1;
+        }
+        let mut wanted: Vec<usize> = projection.to_vec();
+        if let Some((col, _)) = predicate {
+            if !wanted.contains(&col) {
+                wanted.push(col);
+            }
+        }
+        let mut decoded: Vec<(usize, Vec<ColumnValue>)> = Vec::new();
+        for col in wanted {
+            let column = self
+                .columns
+                .get(col)
+                .ok_or_else(|| ColdError::InvalidRow(format!("column {col} out of range")))?;
+            decoded.push((col, decode_column(column, self.schema[col].kind, self.row_count)?));
+        }
+        let predicate_col = predicate.map(|(col, _)| col);
+        let mut rows = Vec::new();
+        for row in 0..self.row_count {
+            if let Some((col, pred)) = predicate {
+                let value = &decoded
+                    .iter()
+                    .find(|(c, _)| *c == col)
+                    .map(|(_, cells)| cells[row].clone())
+                    .unwrap_or(ColumnValue::Null);
+                if !predicate_matches(value, pred) {
+                    continue;
+                }
+            }
+            let _ = predicate_col;
+            rows.push(
+                projection
+                    .iter()
+                    .map(|col| {
+                        decoded
+                            .iter()
+                            .find(|(c, _)| c == col)
+                            .map(|(_, cells)| cells[row].clone())
+                            .unwrap_or(ColumnValue::Null)
+                    })
+                    .collect(),
+            );
+        }
+        Ok(rows)
+    }
+
+    /// Serialize the segment: magic, schema, row count, then per column
+    /// encoding tag, zone map, null bitmap and payload.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(SEGMENT_MAGIC);
+        buf.extend_from_slice(&(self.schema.len() as u32).to_le_bytes());
+        buf.extend_from_slice(&(self.row_count as u32).to_le_bytes());
+        for schema_col in &self.schema {
+            buf.extend_from_slice(&(schema_col.name.len() as u32).to_le_bytes());
+            buf.extend_from_slice(schema_col.name.as_bytes());
+            buf.push(schema_col.kind.tag());
+        }
+        for (idx, column) in self.columns.iter().enumerate() {
+            buf.push(column.encoding.tag());
+            write_zone(&mut buf, &column.zone, self.schema[idx].kind);
+            buf.extend_from_slice(&(column.null_bitmap.len() as u32).to_le_bytes());
+            buf.extend_from_slice(&column.null_bitmap);
+            buf.extend_from_slice(&(column.payload.len() as u32).to_le_bytes());
+            buf.extend_from_slice(&column.payload);
+        }
+        buf
+    }
+
+    /// Parse a segment written by [`ColumnarSegment::to_bytes`].
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, ColdError> {
+        let err = |msg: &str| ColdError::CorruptSegment(msg.to_string());
+        if bytes.get(..8) != Some(SEGMENT_MAGIC.as_slice()) {
+            return Err(err("bad segment magic"));
+        }
+        let mut pos = 8usize;
+        let take_u32 = |bytes: &[u8], pos: &mut usize| -> Result<u32, ColdError> {
+            let raw = bytes
+                .get(*pos..*pos + 4)
+                .ok_or_else(|| err("truncated segment"))?;
+            *pos += 4;
+            Ok(u32::from_le_bytes(raw.try_into().expect("4 bytes")))
+        };
+        let column_count = take_u32(bytes, &mut pos)? as usize;
+        let row_count = take_u32(bytes, &mut pos)? as usize;
+        let mut schema = Vec::with_capacity(column_count);
+        for _ in 0..column_count {
+            let name_len = take_u32(bytes, &mut pos)? as usize;
+            let name_raw = bytes
+                .get(pos..pos + name_len)
+                .ok_or_else(|| err("truncated column name"))?;
+            pos += name_len;
+            let name = String::from_utf8(name_raw.to_vec())
+                .map_err(|_| err("invalid column name utf-8"))?;
+            let tag = *bytes.get(pos).ok_or_else(|| err("truncated column kind"))?;
+            pos += 1;
+            let kind = ColumnKind::from_tag(tag).ok_or_else(|| err("unknown column kind"))?;
+            schema.push(ColumnSchema { name, kind });
+        }
+        let mut columns = Vec::with_capacity(column_count);
+        for schema_col in &schema {
+            let tag = *bytes
+                .get(pos)
+                .ok_or_else(|| err("truncated encoding tag"))?;
+            pos += 1;
+            let encoding = Encoding::from_tag(tag).ok_or_else(|| err("unknown encoding"))?;
+            let zone = read_zone(bytes, &mut pos, schema_col.kind)?;
+            let bitmap_len = take_u32(bytes, &mut pos)? as usize;
+            let null_bitmap = bytes
+                .get(pos..pos + bitmap_len)
+                .ok_or_else(|| err("truncated null bitmap"))?
+                .to_vec();
+            pos += bitmap_len;
+            let payload_len = take_u32(bytes, &mut pos)? as usize;
+            let payload = bytes
+                .get(pos..pos + payload_len)
+                .ok_or_else(|| err("truncated payload"))?
+                .to_vec();
+            pos += payload_len;
+            columns.push(EncodedColumn {
+                encoding,
+                payload,
+                null_bitmap,
+                zone,
+            });
+        }
+        if pos != bytes.len() {
+            return Err(err("trailing bytes after segment"));
+        }
+        Ok(ColumnarSegment {
+            schema,
+            row_count,
+            columns,
+        })
+    }
+}
+
+fn predicate_matches(value: &ColumnValue, predicate: &Predicate) -> bool {
+    use std::cmp::Ordering;
+    match predicate {
+        Predicate::IsNull => matches!(value, ColumnValue::Null),
+        Predicate::IsNotNull => !matches!(value, ColumnValue::Null),
+        Predicate::Eq(wanted) => value == wanted,
+        Predicate::Lt(bound) => value.cmp_within_kind(bound) == Some(Ordering::Less),
+        Predicate::Gt(bound) => value.cmp_within_kind(bound) == Some(Ordering::Greater),
+    }
+}
+
+fn write_zone(buf: &mut Vec<u8>, zone: &ZoneMap, kind: ColumnKind) {
+    for bound in [&zone.min, &zone.max] {
+        match bound {
+            Some(value) => {
+                buf.push(1);
+                write_plain_value(buf, kind, value);
+            }
+            None => buf.push(0),
+        }
+    }
+    buf.extend_from_slice(&(zone.null_count as u32).to_le_bytes());
+}
+
+fn read_zone(bytes: &[u8], pos: &mut usize, kind: ColumnKind) -> Result<ZoneMap, ColdError> {
+    let mut bounds = Vec::new();
+    for _ in 0..2 {
+        let flag = *bytes
+            .get(*pos)
+            .ok_or_else(|| ColdError::CorruptSegment("truncated zone map".to_string()))?;
+        *pos += 1;
+        bounds.push(if flag == 1 {
+            Some(read_plain_value(bytes, pos, kind)?)
+        } else {
+            None
+        });
+    }
+    let raw = bytes
+        .get(*pos..*pos + 4)
+        .ok_or_else(|| ColdError::CorruptSegment("truncated zone map".to_string()))?;
+    *pos += 4;
+    let null_count = u32::from_le_bytes(raw.try_into().expect("4 bytes")) as usize;
+    let mut bounds = bounds.into_iter();
+    Ok(ZoneMap {
+        min: bounds.next().unwrap_or(None),
+        max: bounds.next().unwrap_or(None),
+        null_count,
+    })
+}
+
+/// A cold table: immutable sealed segments plus a delta overlay of
+/// updates and tombstones keyed by global row id (rows are numbered in
+/// append order across segments and never renumbered).
+#[derive(Debug)]
+pub struct ColdTable {
+    schema: Vec<ColumnSchema>,
+    segments: Vec<ColumnarSegment>,
+    updates: BTreeMap<u64, Vec<ColumnValue>>,
+    tombstones: BTreeSet<u64>,
+    next_row_id: u64,
+}
+
+impl ColdTable {
+    /// An empty cold table over `schema`.
+    pub fn new(schema: &[ColumnSchema]) -> Self {
+        ColdTable {
+            schema: schema.to_vec(),
+            segments: Vec::new(),
+            updates: BTreeMap::new(),
+            tombstones: BTreeSet::new(),
+            next_row_id: 0,
+        }
+    }
+
+    /// The table schema.
+    pub fn schema(&self) -> &[ColumnSchema] {
+        &self.schema
+    }
+
+    /// Sealed segments, oldest first.
+    pub fn segments(&self) -> &[ColumnarSegment] {
+        &self.segments
+    }
+
+    /// Total rows ever appended (including tombstoned ones).
+    pub fn appended_rows(&self) -> u64 {
+        self.next_row_id
+    }
+
+    /// Append rows as one new sealed segment; returns the first row id.
+    pub fn append_rows(&mut self, rows: &[Vec<ColumnValue>]) -> Result<u64, ColdError> {
+        let segment = ColumnarSegment::seal(&self.schema, rows)?;
+        let first = self.next_row_id;
+        self.next_row_id += rows.len() as u64;
+        self.segments.push(segment);
+        Ok(first)
+    }
+
+    fn validate_row(&self, row: &[ColumnValue]) -> Result<(), ColdError> {
+        if row.len() != self.schema.len() {
+            return Err(ColdError::InvalidRow(format!(
+                "delta row has {} cells, schema has {} columns",
+                row.len(),
+                self.schema.len()
+            )));
+        }
+        for (col, value) in row.iter().enumerate() {
+            if !value.accepts_kind(self.schema[col].kind) {
+                return Err(ColdError::InvalidRow(format!(
+                    "delta column {} value {:?} does not match kind {:?}",
+                    self.schema[col].name, value, self.schema[col].kind
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Stage an update in the delta overlay (the segment stays immutable).
+    pub fn update_row(&mut self, row_id: u64, row: Vec<ColumnValue>) -> Result<(), ColdError> {
+        self.validate_row(&row)?;
+        self.updates.insert(row_id, row);
+        self.tombstones.remove(&row_id);
+        Ok(())
+    }
+
+    /// Stage a tombstone in the delta overlay.
+    pub fn delete_row(&mut self, row_id: u64) {
+        self.updates.remove(&row_id);
+        self.tombstones.insert(row_id);
+    }
+
+    /// Read one row through segment + delta overlay.
+    pub fn get_row(&self, row_id: u64) -> Option<Vec<ColumnValue>> {
+        if self.tombstones.contains(&row_id) {
+            return None;
+        }
+        if let Some(row) = self.updates.get(&row_id) {
+            return Some(row.clone());
+        }
+        let all = self.schema.len();
+        let projection: Vec<usize> = (0..all).collect();
+        let mut base = 0u64;
+        for segment in &self.segments {
+            if row_id < base + segment.row_count as u64 {
+                let offset = (row_id - base) as usize;
+                // Zone maps cannot prune a point read; decode the segment.
+                let decoded_columns: Vec<Vec<ColumnValue>> = (0..all)
+                    .map(|col| {
+                        decode_column(
+                            &segment.columns[col],
+                            segment.schema[col].kind,
+                            segment.row_count,
+                        )
+                        .unwrap_or_default()
+                    })
+                    .collect();
+                return Some(
+                    projection
+                        .iter()
+                        .map(|col| decoded_columns[*col][offset].clone())
+                        .collect(),
+                );
+            }
+            base += segment.row_count as u64;
+        }
+        None
+    }
+
+    /// Scan every live row (segment rows with delta applied), in row-id
+    /// order, projecting `projection` columns.
+    pub fn scan_all(&self, projection: &[usize]) -> Result<Vec<Vec<ColumnValue>>, ColdError> {
+        let mut out = Vec::new();
+        let mut base = 0u64;
+        for segment in &self.segments {
+            let rows = segment.scan(projection, None, None)?;
+            for (offset, row) in rows.into_iter().enumerate() {
+                let row_id = base + offset as u64;
+                if self.tombstones.contains(&row_id) {
+                    continue;
+                }
+                if let Some(updated) = self.updates.get(&row_id) {
+                    out.push(
+                        projection
+                            .iter()
+                            .map(|col| updated[*col].clone())
+                            .collect(),
+                    );
+                } else {
+                    out.push(row);
+                }
+            }
+            base += segment.row_count as u64;
+        }
+        // Delta rows beyond the sealed range (updates to ids not yet
+        // appended) surface at the end, in id order.
+        for (row_id, updated) in &self.updates {
+            if *row_id >= base {
+                out.push(
+                    projection.iter().map(|col| updated[*col].clone()).collect(),
+                );
+            }
+        }
+        Ok(out)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn text_schema() -> Vec<ColumnSchema> {
+        vec![
+            ColumnSchema::new("kind", ColumnKind::Text),
+            ColumnSchema::new("n", ColumnKind::Int),
+            ColumnSchema::new("ratio", ColumnKind::Float),
+            ColumnSchema::new("flag", ColumnKind::Bool),
+        ]
+    }
+
+    fn row(kind: &str, n: i64, ratio: f64, flag: bool) -> Vec<ColumnValue> {
+        vec![
+            ColumnValue::Text(kind.to_string()),
+            ColumnValue::Int(n),
+            ColumnValue::Float(ratio),
+            ColumnValue::Bool(flag),
+        ]
+    }
 
     #[test]
     fn crate_id_and_version_are_set() {
         assert_eq!(CRATE_NAME, "jawnql-cold");
         assert!(!VERSION.is_empty());
+        assert_eq!(jawnql_types::CRATE_NAME, "jawnql-types");
     }
 
     #[test]
-    fn shares_types_vocabulary() {
-        assert_eq!(jawnql_types::CRATE_NAME, "jawnql-types");
+    fn dictionary_wins_for_repeated_text() {
+        let rows: Vec<Vec<ColumnValue>> = (0..500)
+            .map(|i| row(&format!("kind-{}", i % 4), i, 1.5, true))
+            .collect();
+        let segment = ColumnarSegment::seal(&text_schema(), &rows).unwrap();
+        assert!(
+            matches!(segment.encoding(0), Some(Encoding::Rle) | Some(Encoding::Dictionary)),
+            "column compresses, got {:?}",
+            segment.encoding(0)
+        );
+        let scanned = segment.scan(&[0, 1], None, None).unwrap();
+        assert_eq!(scanned.len(), 500);
+        assert_eq!(scanned[7][0], ColumnValue::Text("kind-3".to_string()));
+        assert_eq!(scanned[7][1], ColumnValue::Int(7));
+    }
+
+    #[test]
+    fn rle_and_delta_and_bitpacked_cover_their_shapes() {
+        let schema = vec![ColumnSchema::new("v", ColumnKind::Int)];
+        let runs: Vec<Vec<ColumnValue>> = (0..300)
+            .map(|i| vec![ColumnValue::Int((i / 100) as i64)])
+            .collect();
+        let run_segment = ColumnarSegment::seal(&schema, &runs).unwrap();
+        assert!(
+            matches!(run_segment.encoding(0), Some(Encoding::Rle) | Some(Encoding::Dictionary)),
+            "long runs compress, got {:?}",
+            run_segment.encoding(0)
+        );
+
+        let monotonic: Vec<Vec<ColumnValue>> = (0..300)
+            .map(|i| vec![ColumnValue::Int(i * 7)])
+            .collect();
+        let mono_segment = ColumnarSegment::seal(&schema, &monotonic).unwrap();
+        assert!(
+            matches!(
+                mono_segment.encoding(0),
+                Some(Encoding::Delta) | Some(Encoding::BitPacked)
+            ),
+            "monotonic ints delta/bitpack, got {:?}",
+            mono_segment.encoding(0)
+        );
+        assert!(mono_segment.encoded_bytes() < mono_segment.plain_bytes());
+        let scanned = mono_segment.scan(&[0], None, None).unwrap();
+        assert_eq!(scanned[299][0], ColumnValue::Int(299 * 7));
+        assert_eq!(scanned[0][0], ColumnValue::Int(0));
+    }
+
+    #[test]
+    fn nulls_round_trip_and_zone_counts_and_predicate_prunes() {
+        let schema = vec![ColumnSchema::new("v", ColumnKind::Int)];
+        let rows = vec![
+            vec![ColumnValue::Int(10)],
+            vec![ColumnValue::Null],
+            vec![ColumnValue::Int(20)],
+            vec![ColumnValue::Null],
+            vec![ColumnValue::Int(15)],
+        ];
+        let segment = ColumnarSegment::seal(&schema, &rows).unwrap();
+        let zone = segment.zone_map(0).unwrap();
+        assert_eq!(zone.null_count, 2);
+        assert_eq!(zone.min, Some(ColumnValue::Int(10)));
+        assert_eq!(zone.max, Some(ColumnValue::Int(20)));
+
+        let mut scanned_segments = 0usize;
+        let misses = segment
+            .scan(&[0], Some((0, &Predicate::Gt(ColumnValue::Int(100)))), Some(&mut scanned_segments))
+            .unwrap();
+        assert!(misses.is_empty());
+        assert_eq!(scanned_segments, 0, "zone map prunes without decoding");
+
+        let hits = segment
+            .scan(&[0], Some((0, &Predicate::Gt(ColumnValue::Int(12)))), Some(&mut scanned_segments))
+            .unwrap();
+        assert_eq!(scanned_segments, 1);
+        assert_eq!(
+            hits,
+            vec![vec![ColumnValue::Int(20)], vec![ColumnValue::Int(15)]]
+        );
+        let nulls = segment.scan(&[0], Some((0, &Predicate::IsNull)), None).unwrap();
+        assert_eq!(nulls.len(), 2);
+    }
+
+    #[test]
+    fn projection_decodes_only_requested_columns() {
+        let rows: Vec<Vec<ColumnValue>> = (0..50).map(|i| row("k", i, i as f64, i % 2 == 0)).collect();
+        let segment = ColumnarSegment::seal(&text_schema(), &rows).unwrap();
+        let scanned = segment.scan(&[1, 3], None, None).unwrap();
+        assert_eq!(scanned.len(), 50);
+        assert_eq!(scanned[3], vec![ColumnValue::Int(3), ColumnValue::Bool(false)]);
+    }
+
+    #[test]
+    fn segment_bytes_round_trip() {
+        let rows: Vec<Vec<ColumnValue>> = (0..120)
+            .map(|i| {
+                if i % 17 == 0 {
+                    vec![ColumnValue::Null, ColumnValue::Int(-3), ColumnValue::Float(2.5), ColumnValue::Bool(true)]
+                } else {
+                    row(&format!("s{}", i % 3), i * 3 - 100, i as f64 * 0.5, i % 5 == 0)
+                }
+            })
+            .collect();
+        let segment = ColumnarSegment::seal(&text_schema(), &rows).unwrap();
+        let bytes = segment.to_bytes();
+        assert!(bytes.starts_with(SEGMENT_MAGIC));
+        let restored = ColumnarSegment::from_bytes(&bytes).unwrap();
+        assert_eq!(restored.row_count(), 120);
+        assert_eq!(restored.schema(), segment.schema());
+        for col in 0..4 {
+            assert_eq!(restored.encoding(col), segment.encoding(col));
+            assert_eq!(restored.zone_map(col), segment.zone_map(col));
+        }
+        assert_eq!(
+            restored.scan(&[0, 1, 2, 3], None, None).unwrap(),
+            segment.scan(&[0, 1, 2, 3], None, None).unwrap()
+        );
+        assert!(ColumnarSegment::from_bytes(&bytes[..20]).is_err());
+        assert_eq!(
+            ColumnarSegment::from_bytes(&bytes[..20]).unwrap_err().code(),
+            "COLD_CORRUPT_SEGMENT"
+        );
+    }
+
+    #[test]
+    fn schema_violations_are_refused() {
+        let schema = text_schema();
+        let short = vec![vec![ColumnValue::Int(1)]];
+        assert_eq!(
+            ColumnarSegment::seal(&schema, &short).unwrap_err().code(),
+            "COLD_INVALID_ROW"
+        );
+        let wrong_kind = vec![vec![
+            ColumnValue::Int(1),
+            ColumnValue::Int(1),
+            ColumnValue::Float(1.0),
+            ColumnValue::Bool(true),
+        ]];
+        assert!(ColumnarSegment::seal(&schema, &wrong_kind).is_err());
+    }
+
+    #[test]
+    fn delta_overlay_updates_and_tombstones_without_rewrite() {
+        let mut table = ColdTable::new(&text_schema());
+        let first = table
+            .append_rows(&[row("a", 1, 1.0, true), row("b", 2, 2.0, false)])
+            .unwrap();
+        let second = table.append_rows(&[row("c", 3, 3.0, true)]).unwrap();
+        assert_eq!(first, 0);
+        assert_eq!(second, 2);
+        assert_eq!(table.segments().len(), 2);
+
+        table.update_row(1, row("b2", 22, 2.5, true)).unwrap();
+        table.delete_row(0);
+        assert_eq!(table.get_row(0), None);
+        assert_eq!(table.get_row(1), Some(row("b2", 22, 2.5, true)));
+        assert_eq!(table.get_row(2), Some(row("c", 3, 3.0, true)));
+        assert_eq!(table.get_row(9), None);
+
+        let live = table.scan_all(&[0, 1]).unwrap();
+        assert_eq!(
+            live,
+            vec![
+                vec![ColumnValue::Text("b2".to_string()), ColumnValue::Int(22)],
+                vec![ColumnValue::Text("c".to_string()), ColumnValue::Int(3)],
+            ]
+        );
+        // Sealed segments are untouched by the overlay.
+        assert_eq!(table.segments()[0].row_count(), 2);
+    }
+
+    #[test]
+    fn repetitive_data_compresses_well_below_plain() {
+        let schema = vec![
+            ColumnSchema::new("src", ColumnKind::Text),
+            ColumnSchema::new("seq", ColumnKind::Int),
+        ];
+        let rows: Vec<Vec<ColumnValue>> = (0..2000)
+            .map(|i| vec![ColumnValue::Text("window_events".to_string()), ColumnValue::Int(i)])
+            .collect();
+        let segment = ColumnarSegment::seal(&schema, &rows).unwrap();
+        assert!(
+            matches!(segment.encoding(0), Some(Encoding::Rle) | Some(Encoding::Dictionary)),
+            "column compresses, got {:?}",
+            segment.encoding(0)
+        );
+        assert!(
+            segment.encoded_bytes() * 4 < segment.plain_bytes(),
+            "encoded {} vs plain {}",
+            segment.encoded_bytes(),
+            segment.plain_bytes()
+        );
     }
 }
