@@ -222,6 +222,15 @@ impl DesktopWindow {
         }
     }
 
+    fn set_cursor(&mut self, cursor: jawn_ui::Cursor) -> Result<(), String> {
+        match self {
+            #[cfg(feature = "wayland")]
+            DesktopWindow::Wayland(window) => window.set_cursor(cursor),
+            #[cfg(feature = "x11")]
+            DesktopWindow::X11(window) => window.set_cursor(cursor),
+        }
+    }
+
     fn width(&self) -> u32 {
         match self {
             #[cfg(feature = "wayland")]
@@ -1334,6 +1343,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut last_visible = visible;
     let mut retained = jawn_web::SceneCache::new();
     let mut frame = FrameBuffer::new(window.width(), window.height());
+    let mut last_cursor = jawn_ui::Cursor::Auto;
+    let mut pointer_at: Option<(i32, i32)> = None;
     retained.paint_frame(
         &mut page,
         window.width() as i32,
@@ -1406,20 +1417,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let events = window.take_input();
         if !events.is_empty() && visible {
             let (w, h) = (window.width() as i32, window.height() as i32);
-            let boxes = jawn_web::layout_element_boxes(
-                &page.document(),
-                &page.stylesheet,
-                w,
-                h,
-            );
+            let document = page.document();
+            let boxes = jawn_web::layout_element_boxes(&document, &page.stylesheet, w, h);
             let mut handled = false;
             for event in &events {
+                match event {
+                    jawn_ui::InputEvent::PointerMove { x, y }
+                    | jawn_ui::InputEvent::PointerButton { x, y, .. } => {
+                        pointer_at = Some((*x, *y));
+                    }
+                    _ => {}
+                }
                 if scriptable {
                     if let Some(rt) = js_runtime.as_mut() {
                         handled |= page.handle_input_to_js(&mut **rt, &boxes, event);
                     }
                 } else {
                     handled |= page.dom.handle_input(&boxes, event);
+                }
+            }
+            if let Some((px, py)) = pointer_at {
+                let cursor = page.cursor_at(&document, &boxes, w, h, px, py);
+                if cursor != last_cursor {
+                    let _ = window.set_cursor(cursor);
+                    last_cursor = cursor;
                 }
             }
             if handled || page.is_dirty() {

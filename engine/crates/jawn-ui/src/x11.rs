@@ -14,6 +14,7 @@ use std::ptr;
 use std::slice;
 use std::time::Duration;
 
+use crate::cursor::Cursor;
 use crate::input::{InputEvent, Key, Modifiers, PointerButton};
 use crate::pixel::FrameBuffer;
 
@@ -22,6 +23,7 @@ type Window = c_ulong;
 type Atom = c_ulong;
 type Visual = c_void;
 type GContext = *mut c_void;
+type XCursor = c_ulong;
 type XImage = c_void;
 type Xim = c_void;
 type Xic = c_void;
@@ -51,6 +53,20 @@ const STRUCTURE_NOTIFY_MASK: c_long = 1 << 17;
 const FOCUS_CHANGE_MASK: c_long = 1 << 21;
 
 const ZPIXMAP: c_int = 2;
+
+// X cursor font glyphs (X11/cursorfont.h).
+const XC_CROSSHAIR: c_uint = 34;
+const XC_FLEUR: c_uint = 52;
+const XC_HAND2: c_uint = 60;
+const XC_LEFT_PTR: c_uint = 68;
+const XC_PIRATE: c_uint = 88;
+const XC_QUESTION_ARROW: c_uint = 92;
+const XC_SB_H_DOUBLE_ARROW: c_uint = 108;
+const XC_SB_V_DOUBLE_ARROW: c_uint = 116;
+const XC_TOP_LEFT_CORNER: c_uint = 134;
+const XC_TOP_RIGHT_CORNER: c_uint = 136;
+const XC_WATCH: c_uint = 150;
+const XC_XTERM: c_uint = 152;
 
 // XIM input styles and lookup statuses.
 const XIM_PREEDIT_CALLBACKS: XIMStyle = 0x0002;
@@ -335,6 +351,9 @@ extern "C" {
     fn XFlush(display: *mut Display) -> c_int;
     fn XSync(display: *mut Display, discard: c_int) -> c_int;
     fn XInternAtom(display: *mut Display, name: *const c_char, only_if_exists: c_int) -> Atom;
+    fn XCreateFontCursor(display: *mut Display, shape: c_uint) -> XCursor;
+    fn XDefineCursor(display: *mut Display, window: Window, cursor: XCursor) -> c_int;
+    fn XFreeCursor(display: *mut Display, cursor: XCursor) -> c_int;
     fn XSetWMProtocols(
         display: *mut Display,
         window: Window,
@@ -398,6 +417,8 @@ pub struct X11Window {
     im: *mut Xim,
     ic: *mut Xic,
     ime: Option<Box<ImeState>>,
+    cursor: Cursor,
+    x_cursor: XCursor,
 }
 
 impl X11Window {
@@ -506,6 +527,8 @@ impl X11Window {
             im,
             ic,
             ime,
+            cursor: Cursor::Auto,
+            x_cursor: 0,
         })
     }
 
@@ -647,6 +670,27 @@ impl X11Window {
                 XFlush(self.display);
             }
         }
+        Ok(())
+    }
+
+    /// Show the CSS cursor shape on the window (an X cursor font glyph).
+    pub fn set_cursor(&mut self, cursor: Cursor) -> Result<(), String> {
+        if cursor == self.cursor && self.x_cursor != 0 {
+            return Ok(());
+        }
+        let shape = x11_font_cursor(cursor);
+        unsafe {
+            let handle = XCreateFontCursor(self.display, shape);
+            if handle != 0 {
+                XDefineCursor(self.display, self.window, handle);
+                if self.x_cursor != 0 {
+                    XFreeCursor(self.display, self.x_cursor);
+                }
+                self.x_cursor = handle;
+                XFlush(self.display);
+            }
+        }
+        self.cursor = cursor;
         Ok(())
     }
 
@@ -1001,10 +1045,34 @@ impl Drop for X11Window {
             if self.window != 0 {
                 XDestroyWindow(self.display, self.window);
             }
+            if self.x_cursor != 0 {
+                XFreeCursor(self.display, self.x_cursor);
+            }
             if !self.display.is_null() {
                 XCloseDisplay(self.display);
             }
         }
+    }
+}
+
+fn x11_font_cursor(cursor: Cursor) -> c_uint {
+    match cursor {
+        Cursor::Pointer | Cursor::Grab | Cursor::Grabbing => XC_HAND2,
+        Cursor::Text | Cursor::VerticalText => XC_XTERM,
+        Cursor::Crosshair | Cursor::Cell => XC_CROSSHAIR,
+        Cursor::Move | Cursor::AllScroll => XC_FLEUR,
+        Cursor::Wait | Cursor::Progress => XC_WATCH,
+        Cursor::Help => XC_QUESTION_ARROW,
+        Cursor::NotAllowed => XC_PIRATE,
+        Cursor::ColResize | Cursor::EResize | Cursor::WResize | Cursor::EwResize => {
+            XC_SB_H_DOUBLE_ARROW
+        }
+        Cursor::RowResize | Cursor::NResize | Cursor::SResize | Cursor::NsResize => {
+            XC_SB_V_DOUBLE_ARROW
+        }
+        Cursor::NeResize | Cursor::SwResize | Cursor::NeswResize => XC_TOP_RIGHT_CORNER,
+        Cursor::NwResize | Cursor::SeResize | Cursor::NwseResize => XC_TOP_LEFT_CORNER,
+        _ => XC_LEFT_PTR,
     }
 }
 

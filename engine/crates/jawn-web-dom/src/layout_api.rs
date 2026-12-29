@@ -10,7 +10,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use jawn_ui::{Color, TextAlign};
+use jawn_ui::{Color, Cursor, TextAlign};
 
 use crate::css::StyleSheet;
 use crate::dom::{Dom, NodeId, DOCUMENT};
@@ -607,6 +607,38 @@ fn containing_block_box(
     }
 }
 
+/// The computed CSS `cursor` of the topmost pointer-events box at viewport
+/// point `(x, y)`, resolved from the laid-out document snapshot and stylesheet.
+pub fn cursor_at_point(
+    document: &Document,
+    sheet: &StyleSheet,
+    boxes: &[ElementBox],
+    x: i32,
+    y: i32,
+) -> Option<Cursor> {
+    let mut best: Option<(usize, &[usize])> = None;
+    for b in boxes {
+        if !b.pointer_events || b.width <= 0 || b.height <= 0 {
+            continue;
+        }
+        if x < b.x || y < b.y || x >= b.x + b.width || y >= b.y + b.height {
+            continue;
+        }
+        if best.map_or(true, |(depth, _)| b.path.len() >= depth) {
+            best = Some((b.path.len(), b.path.as_slice()));
+        }
+    }
+    let (_, path) = best?;
+    let chain = element_chain(document, path)?;
+    let mut ancestors: Vec<&Element> = Vec::new();
+    let mut style = ComputedStyle::initial();
+    for element in chain {
+        style = compute_style(element, &ancestors, &style, sheet);
+        ancestors.push(element);
+    }
+    Some(style.cursor)
+}
+
 /// `getComputedStyle(element)` as a JSON object of the house CSS subset.
 pub fn computed_style_json(dom: &Dom, layout: &LayoutBindings, node: NodeId) -> String {
     let Some(style) = computed_style_for(dom, layout, node) else {
@@ -697,7 +729,7 @@ pub fn computed_style_json(dom: &Dom, layout: &LayoutBindings, node: NodeId) -> 
         custom.push('"');
     }
     format!(
-        "{{\"display\":\"{}\",\"position\":\"{}\",\"visibility\":\"{}\",\"opacity\":\"{}\",\"color\":\"{}\",\"backgroundColor\":\"{}\",\"fontSize\":\"{}px\",\"textAlign\":\"{}\",\"textDecoration\":\"{}\",\"textTransform\":\"{}\",\"whiteSpace\":\"{}\",\"marginTop\":\"{}px\",\"marginRight\":\"{}px\",\"marginBottom\":\"{}px\",\"marginLeft\":\"{}px\",\"paddingTop\":\"{}px\",\"paddingRight\":\"{}px\",\"paddingBottom\":\"{}px\",\"paddingLeft\":\"{}px\",\"borderTopWidth\":\"{}px\",\"borderRightWidth\":\"{}px\",\"borderBottomWidth\":\"{}px\",\"borderLeftWidth\":\"{}px\",\"borderColor\":\"{}\",\"borderStyle\":\"{}\",\"borderRadius\":\"{}px\",\"width\":\"{}\",\"height\":\"{}\",\"boxSizing\":\"{}\",\"overflow\":\"{}\",\"top\":\"{}\",\"right\":\"{}\",\"bottom\":\"{}\",\"left\":\"{}\",\"zIndex\":\"{}\",\"flexDirection\":\"{}\",\"flexWrap\":\"{}\",\"justifyContent\":\"{}\",\"alignItems\":\"{}\",\"rowGap\":\"{}px\",\"columnGap\":\"{}px\"{custom}}}",
+        "{{\"display\":\"{}\",\"position\":\"{}\",\"visibility\":\"{}\",\"opacity\":\"{}\",\"color\":\"{}\",\"backgroundColor\":\"{}\",\"fontSize\":\"{}px\",\"textAlign\":\"{}\",\"textDecoration\":\"{}\",\"textTransform\":\"{}\",\"whiteSpace\":\"{}\",\"marginTop\":\"{}px\",\"marginRight\":\"{}px\",\"marginBottom\":\"{}px\",\"marginLeft\":\"{}px\",\"paddingTop\":\"{}px\",\"paddingRight\":\"{}px\",\"paddingBottom\":\"{}px\",\"paddingLeft\":\"{}px\",\"borderTopWidth\":\"{}px\",\"borderRightWidth\":\"{}px\",\"borderBottomWidth\":\"{}px\",\"borderLeftWidth\":\"{}px\",\"borderColor\":\"{}\",\"borderStyle\":\"{}\",\"borderRadius\":\"{}px\",\"width\":\"{}\",\"height\":\"{}\",\"boxSizing\":\"{}\",\"overflow\":\"{}\",\"top\":\"{}\",\"right\":\"{}\",\"bottom\":\"{}\",\"left\":\"{}\",\"zIndex\":\"{}\",\"flexDirection\":\"{}\",\"flexWrap\":\"{}\",\"justifyContent\":\"{}\",\"alignItems\":\"{}\",\"rowGap\":\"{}px\",\"columnGap\":\"{}px\",\"cursor\":\"{}\"{custom}}}",
         display_name(style.display),
         position_name(style.position),
         visibility_name(style.visibility),
@@ -739,6 +771,7 @@ pub fn computed_style_json(dom: &Dom, layout: &LayoutBindings, node: NodeId) -> 
         align_name(style.align_items),
         style.row_gap,
         style.column_gap,
+        style.cursor.css_name(),
     )
 }
 
@@ -1167,5 +1200,27 @@ mod tests {
         let c = dom.get_element_by_id("c").unwrap();
         let layout = bindings("", 100, 100);
         assert_eq!(bounding_rect_parts(&dom, &layout, c), (0, 0, 50, 166));
+    }
+
+    #[test]
+    fn computed_style_reports_cursor_and_cursor_at_point_picks_the_pointer_events_box() {
+        let dom = Dom::parse(
+            "<div id=\"p\"><button id=\"b\">Go</button></div><div id=\"o\"></div>",
+        );
+        let button = dom.get_element_by_id("b").unwrap();
+        let css = "#p { position: fixed; left: 0; top: 0; width: 100px; height: 100px; cursor: default; } button { cursor: pointer; } #o { position: fixed; left: 0; top: 0; width: 100px; height: 100px; pointer-events: none; cursor: help; }";
+        let computed = computed_style_json(&dom, &bindings(css, 100, 100), button);
+        assert!(computed.contains("\"cursor\":\"pointer\""), "{computed}");
+
+        let document = dom.to_document();
+        let sheet = StyleSheet::parse(css);
+        let boxes = crate::layout::layout_element_boxes(&document, &sheet, 100, 100);
+        let b_box = boxes
+            .iter()
+            .find(|row| dom.element_at_path(&row.path) == Some(button))
+            .expect("button box");
+        let (cx, cy) = (b_box.x + b_box.width / 2, b_box.y + b_box.height / 2);
+        assert_eq!(cursor_at_point(&document, &sheet, &boxes, cx, cy), Some(Cursor::Pointer));
+        assert_eq!(cursor_at_point(&document, &sheet, &boxes, 99, 99), Some(Cursor::Default));
     }
 }

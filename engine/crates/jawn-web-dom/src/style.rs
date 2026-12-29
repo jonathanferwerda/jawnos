@@ -9,7 +9,7 @@
 //! shorthand), plus `float` and `clear`. Inheritance covers `color`,
 //! `font-size` (as a text scale) and `text-align`.
 
-use jawn_ui::{Color, TextAlign, GLYPH_HEIGHT};
+use jawn_ui::{Color, Cursor, TextAlign, GLYPH_HEIGHT};
 
 use jawn_web_text::bidi::{Direction, UnicodeBidi};
 use crate::css::{parse_declarations, Declaration, PseudoElement, StyleSheet};
@@ -1242,6 +1242,8 @@ pub struct ComputedStyle {
     pub visibility: Visibility,
     /// `pointer-events: none` skips hit testing unless a descendant re-enables it (inherited).
     pub pointer_events: bool,
+    /// CSS `cursor` shape (inherited); the host shows it for the element under the pointer.
+    pub cursor: Cursor,
     /// Line box height override (inherited).
     pub line_height: LineHeight,
     /// List item marker style (inherited).
@@ -1433,6 +1435,7 @@ impl ComputedStyle {
             word_break: WordBreak::Normal,
             visibility: Visibility::Visible,
             pointer_events: true,
+            cursor: Cursor::Auto,
             line_height: LineHeight::Normal,
             list_style: ListStyle::Disc,
             opacity: 100,
@@ -1546,6 +1549,7 @@ impl ComputedStyle {
             word_break: inherited.word_break,
             visibility: inherited.visibility,
             pointer_events: inherited.pointer_events,
+            cursor: inherited.cursor,
             line_height: inherited.line_height,
             list_style: inherited.list_style,
             opacity: 100,
@@ -1825,8 +1829,20 @@ fn compute_style_for(
         if declaration.property.starts_with("--") {
             continue;
         }
-        let value = resolve_custom_properties(&declaration.value, &style.custom);
-        apply_property(&mut style, &declaration.property, value.trim(), parent.font_scale);
+        let resolved = resolve_custom_properties(&declaration.value, &style.custom);
+        let value = resolved.trim();
+        if declaration.property.eq_ignore_ascii_case("cursor") {
+            let lower = value.to_ascii_lowercase();
+            if lower == "inherit" || lower == "unset" {
+                style.cursor = parent.cursor;
+                continue;
+            }
+            if lower == "initial" {
+                style.cursor = Cursor::Auto;
+                continue;
+            }
+        }
+        apply_property(&mut style, &declaration.property, value, parent.font_scale);
     }
     if !sheet.user_rules.is_empty() && style.font_scale < HOUSE_MIN_FONT_SCALE {
         style.font_scale = HOUSE_MIN_FONT_SCALE;
@@ -2060,6 +2076,29 @@ fn apply_inset_shorthand(style: &mut ComputedStyle, value: &str) {
         style.bottom = sides[2];
         style.left = sides[3];
     }
+}
+
+/// Parse a CSS `cursor` value: a comma-separated list of `url()` images with
+/// optional hotspots ending in one keyword. The keyword wins; the image URLs
+/// are not fetched yet, so `url('/cursors/pointer.png') 12 7, pointer` resolves
+/// to `pointer` and a list with no keyword keeps the inherited cursor.
+fn parse_cursor_value(value: &str) -> Option<Cursor> {
+    for part in value.split(',') {
+        let trimmed = part.trim();
+        if trimmed.is_empty() || trimmed.to_ascii_lowercase().starts_with("url(") {
+            continue;
+        }
+        let mut found = None;
+        for token in trimmed.split_whitespace() {
+            if let Some(cursor) = Cursor::from_keyword(token) {
+                found = Some(cursor);
+            }
+        }
+        if found.is_some() {
+            return found;
+        }
+    }
+    None
 }
 
 fn apply_property(style: &mut ComputedStyle, property: &str, value: &str, parent_font_scale: i32) {
@@ -2613,6 +2652,11 @@ fn apply_property(style: &mut ComputedStyle, property: &str, value: &str, parent
             "hidden" | "collapse" => style.visibility = Visibility::Hidden,
             _ => {}
         },
+        "cursor" => {
+            if let Some(cursor) = parse_cursor_value(value) {
+                style.cursor = cursor;
+            }
+        }
         "pointer-events" => match value.trim().to_ascii_lowercase().as_str() {
             "none" => style.pointer_events = false,
             "auto" | "all" | "visiblepainted" | "visiblefill" | "visiblestroke"
@@ -7788,5 +7832,44 @@ mod tests {
         let c = compute_style(&el("div", &[("class", "c")]), &[], &ComputedStyle::initial(), &sheet);
         assert!(c.transform.is_identity());
         assert_eq!(c.transform_origin, (Length::Percent(0), Length::Percent(0)));
+    }
+
+    #[test]
+    fn cursor_property_parses_keywords_urls_and_inherits() {
+        assert_eq!(parse_cursor_value("pointer"), Some(Cursor::Pointer));
+        assert_eq!(parse_cursor_value("POINTER"), Some(Cursor::Pointer));
+        assert_eq!(
+            parse_cursor_value("url('/cursors/sets/bold/32/pointer.png') 12 7, pointer"),
+            Some(Cursor::Pointer)
+        );
+        assert_eq!(parse_cursor_value("url('/x.png')"), None);
+        assert_eq!(parse_cursor_value("nonsense"), None);
+
+        let sheet = StyleSheet::parse(
+            "body { cursor: default; } \
+             button { cursor: var(--the-pointer, pointer); } \
+             .url { cursor: url('/c.png') 3 4, grab; } \
+             .text { cursor: text; } .inh { cursor: inherit; } .auto { cursor: initial; }",
+        );
+        let root = el("body", &[]);
+        let root_style = compute_style(&root, &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(root_style.cursor, Cursor::Default);
+        let button = compute_style(&el("button", &[]), &[&root], &root_style, &sheet);
+        assert_eq!(button.cursor, Cursor::Pointer, "the var fallback is the keyword");
+        let url = compute_style(&el("div", &[("class", "url")]), &[&root], &root_style, &sheet);
+        assert_eq!(url.cursor, Cursor::Grab, "a url list falls through to its keyword");
+        let text = compute_style(&el("div", &[("class", "text")]), &[&root], &root_style, &sheet);
+        assert_eq!(text.cursor, Cursor::Text);
+        let inherited = compute_style(&el("div", &[("class", "inh")]), &[&root], &text, &sheet);
+        assert_eq!(inherited.cursor, Cursor::Text, "inherit takes the parent cursor back");
+        let initial = compute_style(&el("div", &[("class", "auto")]), &[&root], &text, &sheet);
+        assert_eq!(initial.cursor, Cursor::Auto);
+        let child = compute_style(
+            &el("span", &[]),
+            &[&root, &el("div", &[("class", "text")])],
+            &text,
+            &sheet,
+        );
+        assert_eq!(child.cursor, Cursor::Text, "cursor inherits down the tree");
     }
 }

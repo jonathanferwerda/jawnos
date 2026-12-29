@@ -485,6 +485,22 @@ impl Page {
         self.dom.to_document()
     }
 
+    /// The CSS `cursor` at viewport point `(x, y)` for the document snapshot
+    /// and element boxes the host hit-tests with.
+    pub fn cursor_at(
+        &self,
+        document: &Document,
+        boxes: &[crate::layout::ElementBox],
+        width: i32,
+        height: i32,
+        x: i32,
+        y: i32,
+    ) -> jawn_ui::Cursor {
+        let sheet = self.filtered_stylesheet(width, height);
+        crate::layout_api::cursor_at_point(document, sheet.as_ref(), boxes, x, y)
+            .unwrap_or(jawn_ui::Cursor::Auto)
+    }
+
     /// Lay the page out into a retained scene for the given viewport size.
     pub fn scene(&self, width: i32, height: i32) -> Scene {
         self.set_viewport(width, height);
@@ -3317,5 +3333,24 @@ mod tests {
         // Forwards fill at scale .5 around the centre: 5..15.
         assert!(rect.contains("\"x\":5"), "{rect}");
         assert!(rect.contains("\"width\":10"), "{rect}");
+    }
+
+    #[test]
+    fn cursor_at_picks_the_css_cursor_of_the_box_under_the_point() {
+        let page = Page::parse(
+            "<style>#p { position: fixed; left: 0; top: 0; width: 100px; height: 100px; cursor: default; } #go { cursor: pointer; }</style>\
+             <div id=\"p\"><button id=\"go\">Go</button></div>",
+        );
+        let go = page.dom.get_element_by_id("go").unwrap();
+        let document = page.document();
+        let boxes = crate::layout::layout_element_boxes(&document, &page.stylesheet, 100, 100);
+        let row = boxes
+            .iter()
+            .find(|row| page.dom.element_at_path(&row.path) == Some(go))
+            .expect("button box");
+        let (x, y) = (row.x + row.width / 2, row.y + row.height / 2);
+        assert_eq!(page.cursor_at(&document, &boxes, 100, 100, x, y), jawn_ui::Cursor::Pointer);
+        assert_eq!(page.cursor_at(&document, &boxes, 100, 100, 50, 50), jawn_ui::Cursor::Default);
+        assert_eq!(page.cursor_at(&document, &boxes, 100, 100, 150, 150), jawn_ui::Cursor::Auto);
     }
 }

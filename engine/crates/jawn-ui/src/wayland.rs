@@ -29,6 +29,7 @@ use wayland_protocols::wp::text_input::zv3::client::{
 };
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 
+use crate::cursor::Cursor;
 use crate::geometry::Rect;
 use crate::host::Host;
 use crate::input::{
@@ -79,6 +80,13 @@ struct State {
     in_flight: bool,
     seat: Option<wl_seat::WlSeat>,
     pointer: Option<wl_pointer::WlPointer>,
+    pointer_serial: u32,
+    cursor: Cursor,
+    cursor_applied: Option<Cursor>,
+    cursor_surface: Option<wl_surface::WlSurface>,
+    cursor_buffer: Option<wl_buffer::WlBuffer>,
+    cursor_pool: Option<wl_shm_pool::WlShmPool>,
+    cursor_file: Option<File>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     touch: Option<wl_touch::WlTouch>,
     text_input_manager: Option<zwp_text_input_manager_v3::ZwpTextInputManagerV3>,
@@ -113,6 +121,13 @@ impl State {
             in_flight: false,
             seat: None,
             pointer: None,
+            pointer_serial: 0,
+            cursor: Cursor::Auto,
+            cursor_applied: None,
+            cursor_surface: None,
+            cursor_buffer: None,
+            cursor_pool: None,
+            cursor_file: None,
             keyboard: None,
             touch: None,
             text_input_manager: None,
@@ -204,6 +219,71 @@ impl State {
             text_input.commit();
         }
         true
+    }
+
+    /// Show the CSS cursor picture as a `wl_shm` cursor surface. The pointer
+    /// enter serial is what the protocol requires; before the first enter (or
+    /// after a leave) the chosen cursor is kept and applied on enter.
+    fn set_cursor(&mut self, cursor: Cursor, qh: &QueueHandle<State>) {
+        self.cursor = cursor;
+        self.cursor_applied = None;
+        self.apply_cursor(qh);
+    }
+
+    fn apply_cursor(&mut self, qh: &QueueHandle<State>) {
+        if self.pointer_serial == 0 || self.cursor_applied == Some(self.cursor) {
+            return;
+        }
+        let (Some(pointer), Some(compositor), Some(shm)) = (
+            self.pointer.clone(),
+            self.compositor.clone(),
+            self.shm.clone(),
+        ) else {
+            return;
+        };
+        let image = self.cursor.image();
+        let bytes = image.argb_bytes();
+        let Ok(mut file) = create_memfd(bytes.len()) else {
+            return;
+        };
+        if file.seek(SeekFrom::Start(0)).is_err()
+            || file.write_all(&bytes).is_err()
+            || file.flush().is_err()
+        {
+            return;
+        }
+        let pool = shm.create_pool(file.as_fd(), bytes.len() as i32, qh, ());
+        let buffer = pool.create_buffer(
+            0,
+            image.width as i32,
+            image.height as i32,
+            (image.width * 4) as i32,
+            wl_shm::Format::Argb8888,
+            qh,
+            (),
+        );
+        let surface = match self.cursor_surface.as_ref() {
+            Some(surface) => surface.clone(),
+            None => {
+                let surface = compositor.create_surface(qh, ());
+                self.cursor_surface = Some(surface.clone());
+                surface
+            }
+        };
+        surface.attach(Some(&buffer), 0, 0);
+        surface.damage(0, 0, image.width as i32, image.height as i32);
+        surface.commit();
+        pointer.set_cursor(self.pointer_serial, Some(&surface), image.hot_x, image.hot_y);
+        if let Some(old) = self.cursor_buffer.take() {
+            old.destroy();
+        }
+        if let Some(old) = self.cursor_pool.take() {
+            old.destroy();
+        }
+        self.cursor_buffer = Some(buffer);
+        self.cursor_pool = Some(pool);
+        self.cursor_file = Some(file);
+        self.cursor_applied = Some(self.cursor);
     }
 
     fn init_xdg(&mut self, qh: &QueueHandle<State>) {
@@ -298,6 +378,16 @@ impl WaylandWindow {
             surface.commit();
         }
         self.event_queue.dispatch_pending(&mut self.state)
+            .map_err(|e| e.to_string())?;
+        self.event_queue.flush().map_err(|e| e.to_string())
+    }
+
+    /// Set the pointer picture the compositor shows while it is over the surface.
+    pub fn set_cursor(&mut self, cursor: Cursor) -> Result<(), String> {
+        let qh = self.event_queue.handle();
+        self.state.set_cursor(cursor, &qh);
+        self.event_queue
+            .dispatch_pending(&mut self.state)
             .map_err(|e| e.to_string())?;
         self.event_queue.flush().map_err(|e| e.to_string())
     }
@@ -881,15 +971,25 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
         event: wl_pointer::Event,
         _: &(),
         _: &Connection,
-        _: &QueueHandle<Self>,
+        qh: &QueueHandle<Self>,
     ) {
         match event {
             wl_pointer::Event::Enter {
+                serial,
                 surface_x,
                 surface_y,
                 ..
+            } => {
+                state.pointer_serial = serial;
+                state.cursor_applied = None;
+                state.pointer_motion(surface_x, surface_y);
+                state.apply_cursor(qh);
             }
-            | wl_pointer::Event::Motion {
+            wl_pointer::Event::Leave { .. } => {
+                state.pointer_serial = 0;
+                state.cursor_applied = None;
+            }
+            wl_pointer::Event::Motion {
                 surface_x,
                 surface_y,
                 ..

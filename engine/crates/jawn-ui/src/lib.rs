@@ -14,6 +14,7 @@
 mod bridge;
 mod clock;
 mod coordinator;
+mod cursor;
 mod geometry;
 mod host;
 mod image;
@@ -45,6 +46,7 @@ pub use clock::{
     LocalTime,
 };
 pub use coordinator::{CoordinatorRow, CoordinatorScreen};
+pub use cursor::{Cursor, CursorImage};
 pub use geometry::{Affine2D, Point, Rect, Size};
 pub use host::Host;
 pub use image::{decode_base64, decode_rgba_base64, ImageData};
