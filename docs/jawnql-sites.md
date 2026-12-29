@@ -19,7 +19,9 @@ this is the list it works from, with an owner for each class.
 ## Method
 
 `scripts/jawnql_sites.pl` scans `perl/`, `lib/`, `scripts/`, `desktop/` and `cgi/` when present,
-skipping tests (`t/`, `tests/`), binary assets and the scanner itself. It records:
+skipping tests (`t/`, `tests/`), binary assets and the scanner itself; the migration tooling
+`scripts/jawnql_*.pl` is excluded because it is the new slice-0 tooling, not a legacy site to
+migrate. It records:
 
 - **Direct SQLite files** — a Perl/Python source file with one of:
   - `DBI` / `DBD::SQLite` (`use`/`require DBI`, `DBD::SQLite`, `DBI->connect`);
@@ -60,249 +62,225 @@ The 185 direct files break down as: 4 `perl/`, 129 `lib/`, 49 `scripts/` (44 `.p
 <!-- jawnql-sites:details:start -->
 ### Direct SQLite files (per file)
 
-The keyword inventory reproduces the roadmap baseline: 185 Perl/Python source files. A line marked with `(mention only)` carries the name in a comment.
+The keyword inventory reproduces the roadmap baseline: 185 Perl/Python source files. A file marked `(mention only)` carries the name in a comment; `scripts/jawnql_*.pl` is the migration tooling itself and is not counted.
 
-| Area | File | Kinds | Code lines |
-| --- | --- | --- | --- |
+| Area | File | Kinds | Direct code lines |
+| --- | --- | --- | ---: |
 | perl | perl/President.pl | mojo_sqlite | (mention only) |
-| perl | perl/subroutines.pl | mojo_sqlite | 46 |
-| perl | perl/teletype.pl | mojo_sqlite | 10 |
-| perl | perl/watch.pl | mojo_sqlite | 10 |
-| lib | lib/JawnOS/Controller/Root_misc.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/apps_misc.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/box_office_misc.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/crest_misc.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/download_program_misc.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/embedded_misc.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/file_open_misc.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/gate_misc.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/i18n_misc.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/js_misc.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/mail_misc.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/mail_ws.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/manager_box_office.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/manager_budget.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/manager_budget2.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/manager_clock.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/manager_configure.pm | mojo_sqlite | 44 |
-| lib | lib/JawnOS/Controller/manager_configure2.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/manager_configure3.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/manager_configure4.pm | mojo_sqlite, sqlite3_mention | 43 |
-| lib | lib/JawnOS/Controller/manager_configure5.pm | mojo_sqlite, mojo_sqlite_connect, sqlite3_cli, sqlite3_mention | 43, 100, 217 |
-| lib | lib/JawnOS/Controller/manager_crypto.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/manager_device.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/manager_embedded.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/manager_folders.pm | mojo_sqlite | 44 |
-| lib | lib/JawnOS/Controller/manager_folders2.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/manager_gallery.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/manager_help.pm | mojo_sqlite | 47 |
-| lib | lib/JawnOS/Controller/manager_mail.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/manager_mail2.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/manager_market.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/manager_market2.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/manager_misc.pm | mojo_sqlite | 44 |
-| lib | lib/JawnOS/Controller/manager_misc10.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/manager_misc11.pm | mojo_sqlite | 44 |
-| lib | lib/JawnOS/Controller/manager_misc12.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/manager_misc13.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/manager_misc14.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/manager_misc2.pm | mojo_sqlite | 44 |
-| lib | lib/JawnOS/Controller/manager_misc3.pm | mojo_sqlite | 44 |
-| lib | lib/JawnOS/Controller/manager_misc4.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/manager_misc5.pm | mojo_sqlite | 45 |
-| lib | lib/JawnOS/Controller/manager_misc6.pm | mojo_sqlite | 44 |
-| lib | lib/JawnOS/Controller/manager_misc7.pm | mojo_sqlite | 44 |
-| lib | lib/JawnOS/Controller/manager_misc8.pm | mojo_sqlite | 44 |
-| lib | lib/JawnOS/Controller/manager_misc9.pm | mojo_sqlite | 48 |
-| lib | lib/JawnOS/Controller/manager_people.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/manager_people2.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/manager_phone.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/manager_relational.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/manager_security.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/manager_security2.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/manager_security3.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/manager_store.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/manager_store2.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/manager_transaction.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/manager_transaction2.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/manager_travel.pm | mojo_sqlite | 44 |
-| lib | lib/JawnOS/Controller/manager_ui.pm | mojo_sqlite | 44 |
-| lib | lib/JawnOS/Controller/manager_watch.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/manager_ws.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/manifest_json_misc.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/mugshot_misc.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/observer_misc.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/passkey_misc.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/pay_misc.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/privacy_misc.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/public_view_misc.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/sesh_check.pm | mojo_sqlite, mojo_sqlite_connect | 43, 108, 121 |
-| lib | lib/JawnOS/Controller/store_misc.pm | mojo_sqlite | 44 |
-| lib | lib/JawnOS/Controller/teletype_misc.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Controller/watch_misc.pm | mojo_sqlite | 44 |
-| lib | lib/JawnOS/Database/Bootstrap.pm | dbi, sqlite3_mention | 152, 154, 179, 181 |
+| perl | perl/subroutines.pl | mojo_sqlite | 1 |
+| perl | perl/teletype.pl | mojo_sqlite | 1 |
+| perl | perl/watch.pl | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/Root_misc.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/apps_misc.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/box_office_misc.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/crest_misc.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/download_program_misc.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/embedded_misc.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/file_open_misc.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/gate_misc.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/i18n_misc.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/js_misc.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/mail_misc.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/mail_ws.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_box_office.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_budget.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_budget2.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_clock.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_configure.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_configure2.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_configure3.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_configure4.pm | mojo_sqlite, sqlite3_mention | 1 |
+| lib | lib/JawnOS/Controller/manager_configure5.pm | mojo_sqlite, mojo_sqlite_connect, sqlite3_cli, sqlite3_mention | 3 |
+| lib | lib/JawnOS/Controller/manager_crypto.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_device.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_embedded.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_folders.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_folders2.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_gallery.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_help.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_mail.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_mail2.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_market.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_market2.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_misc.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_misc10.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_misc11.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_misc12.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_misc13.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_misc14.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_misc2.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_misc3.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_misc4.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_misc5.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_misc6.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_misc7.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_misc8.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_misc9.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_people.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_people2.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_phone.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_relational.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_security.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_security2.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_security3.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_store.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_store2.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_transaction.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_transaction2.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_travel.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_ui.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_watch.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manager_ws.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/manifest_json_misc.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/mugshot_misc.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/observer_misc.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/passkey_misc.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/pay_misc.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/privacy_misc.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/public_view_misc.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/sesh_check.pm | mojo_sqlite, mojo_sqlite_connect | 3 |
+| lib | lib/JawnOS/Controller/store_misc.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/teletype_misc.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Controller/watch_misc.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Database/Bootstrap.pm | dbi, sqlite3_mention | 4 |
 | lib | lib/JawnOS/Domain/AgentTools.pm | dbi | (mention only) |
-| lib | lib/JawnOS/Domain/Backup.pm | mojo_sqlite, mojo_sqlite_connect, sqlite3_cli, sqlite3_mention | 29, 983, 1100 |
+| lib | lib/JawnOS/Domain/Backup.pm | mojo_sqlite, mojo_sqlite_connect, sqlite3_cli, sqlite3_mention | 3 |
 | lib | lib/JawnOS/Domain/Budget.pm | dbi | (mention only) |
-| lib | lib/JawnOS/Domain/CodeIndex.pm | dbi, sqlite3_mention | 707, 708, 797, 798, 1434, 1442 |
-| lib | lib/JawnOS/Domain/Doctor.pm | mojo_sqlite, mojo_sqlite_connect, sqlite3_cli, sqlite3_cli_check, sqlite3_mention | 32, 141, 427, 514, 553 |
-| lib | lib/JawnOS/Domain/EvaluationIndex.pm | dbi | 48, 49 |
+| lib | lib/JawnOS/Domain/CodeIndex.pm | dbi, sqlite3_mention | 6 |
+| lib | lib/JawnOS/Domain/Doctor.pm | mojo_sqlite, mojo_sqlite_connect, sqlite3_cli, sqlite3_cli_check, sqlite3_mention | 5 |
+| lib | lib/JawnOS/Domain/EvaluationIndex.pm | dbi | 2 |
 | lib | lib/JawnOS/Domain/Intelligence.pm | mojo_sqlite | (mention only) |
-| lib | lib/JawnOS/Domain/Key.pm | mojo_sqlite, mojo_sqlite_connect, sqlite3_mention | 29, 753 |
+| lib | lib/JawnOS/Domain/Key.pm | mojo_sqlite, mojo_sqlite_connect, sqlite3_mention | 2 |
 | lib | lib/JawnOS/Domain/MediaVoice.pm | mojo_sqlite | (mention only) |
-| lib | lib/JawnOS/Domain/MemoryIndex.pm | dbi | 438, 439 |
+| lib | lib/JawnOS/Domain/MemoryIndex.pm | dbi | 2 |
 | lib | lib/JawnOS/Domain/Migrations.pm | mojo_sqlite | (mention only) |
 | lib | lib/JawnOS/Domain/PowerLog.pm | mojo_sqlite | (mention only) |
-| lib | lib/JawnOS/Domain/PrivacyFilter.pm | dbi | 671, 672, 824, 825 |
+| lib | lib/JawnOS/Domain/PrivacyFilter.pm | dbi | 4 |
 | lib | lib/JawnOS/Domain/Query.pm | mojo_sqlite | (mention only) |
 | lib | lib/JawnOS/Domain/Recall.pm | mojo_sqlite | (mention only) |
-| lib | lib/JawnOS/Domain/Records2.pm | mojo_sqlite, mojo_sqlite_connect | 30, 70 |
+| lib | lib/JawnOS/Domain/Records2.pm | mojo_sqlite, mojo_sqlite_connect | 2 |
 | lib | lib/JawnOS/Domain/Semantic.pm | mojo_sqlite | (mention only) |
-| lib | lib/JawnOS/Manager.pm | mojo_sqlite | 95 |
-| lib | lib/JawnOS/Manager/Part01.pm | mojo_sqlite | 41 |
-| lib | lib/JawnOS/Manager/Part02.pm | mojo_sqlite | 41 |
-| lib | lib/JawnOS/Manager/Part03.pm | mojo_sqlite | 41 |
-| lib | lib/JawnOS/Manager/Part04.pm | mojo_sqlite | 42 |
-| lib | lib/JawnOS/Manager/Part05.pm | mojo_sqlite | 41 |
-| lib | lib/JawnOS/Manager/Part06.pm | mojo_sqlite | 43 |
-| lib | lib/JawnOS/Manager/Part07.pm | mojo_sqlite | 41 |
-| lib | lib/JawnOS/Manager/Part08.pm | mojo_sqlite | 41 |
-| lib | lib/JawnOS/Manager/Part09.pm | mojo_sqlite | 42 |
-| lib | lib/JawnOS/Manager/Part10.pm | mojo_sqlite | 41 |
-| lib | lib/JawnOS/Manager/Part11.pm | mojo_sqlite | 41 |
-| lib | lib/JawnOS/Manager/Part12.pm | mojo_sqlite | 41 |
-| lib | lib/JawnOS/Manager/Part13.pm | mojo_sqlite | 41 |
-| lib | lib/JawnOS/Manager/Part14.pm | mojo_sqlite | 41 |
-| lib | lib/JawnOS/Manager/Part15.pm | mojo_sqlite | 41 |
-| lib | lib/JawnOS/Manager/Part16.pm | mojo_sqlite | 42 |
-| lib | lib/JawnOS/Manager/Part17.pm | mojo_sqlite, mojo_sqlite_connect, sqlite3_cli | 41, 1055 |
-| lib | lib/JawnOS/Manager/Part18.pm | mojo_sqlite | 42 |
-| lib | lib/JawnOS/Manager/Part19.pm | mojo_sqlite | 41 |
-| lib | lib/JawnOS/Manager/Part20.pm | mojo_sqlite | 41 |
-| lib | lib/JawnOS/Manager/Part21.pm | mojo_sqlite | 42 |
-| lib | lib/JawnOS/Manager/Part22.pm | mojo_sqlite | 41 |
-| lib | lib/JawnOS/Manager/Part23.pm | mojo_sqlite | 41 |
-| lib | lib/JawnOS/Manager/Part24.pm | mojo_sqlite | 41 |
-| lib | lib/JawnOS/Manager/Part25.pm | mojo_sqlite | 41 |
-| lib | lib/JawnOS/Manager/Part26.pm | mojo_sqlite | 41 |
-| lib | lib/JawnOS/Manager/Part27.pm | mojo_sqlite | 41 |
-| lib | lib/JawnOS/Manager/Part28.pm | mojo_sqlite | 42 |
-| lib | lib/JawnOS/Manager/Part29.pm | dbi, mojo_sqlite | 43, 4681, 4682 |
-| lib | lib/JawnOS/Manager/Part30.pm | mojo_sqlite | 41 |
-| lib | lib/JawnOS/Manager/Part31.pm | mojo_sqlite | 42 |
-| lib | lib/JawnOS/Manager/Part32.pm | mojo_sqlite | 42 |
-| lib | lib/JawnOS/Manager/Part33.pm | mojo_sqlite | 41 |
-| lib | lib/JawnOS/Manager/Part34.pm | mojo_sqlite | 41 |
-| lib | lib/JawnOS/Manager/Part35.pm | mojo_sqlite | 42 |
-| lib | lib/JawnOS/Manager/Part36.pm | mojo_sqlite | 41 |
-| lib | lib/JawnOS/Manager/Part37.pm | mojo_sqlite | 41 |
-| lib | lib/JawnOS/Platform.pm | dbi, mojo_sqlite | 34, 37 |
-| scripts | scripts/accessibility_linux.pl | dbi | 222, 224 |
-| scripts | scripts/agent_timing_audit.pl | dbi | 32, 391, 620 |
-| scripts | scripts/agent_write_mcp.pl | dbi | 4989, 4992, 5271, 5278, 7173, 7176, 7933, 7964 |
-| scripts | scripts/alibaba_credits.py | python_sqlite, sqlite3_mention | 22, 127, 142 |
-| scripts | scripts/app_displayer.pl | mojo_sqlite | 12 |
-| scripts | scripts/appointments_time_repair.pl | mojo_sqlite, mojo_sqlite_connect, sqlite3_cli, sqlite3_mention | 156 |
-| scripts | scripts/cache_clean.pl | dbi | 33, 68 |
-| scripts | scripts/cards_spread_files.pl | dbi | 23, 48 |
-| scripts | scripts/coding_tools_audit.pl | dbi | 19, 42 |
-| scripts | scripts/coding_transcript_migrate.pl | dbi | 64, 148 |
-| scripts | scripts/data_plan_audit.pl | mojo_sqlite, mojo_sqlite_connect | 40, 94 |
-| scripts | scripts/data_questions_eval.pl | mojo_sqlite, mojo_sqlite_connect | 45, 112, 149 |
-| scripts | scripts/db_integrity.pl | dbi, sqlite3_mention | 30, 110 |
-| scripts | scripts/db_maintenance.pl | dbi, sqlite3_mention | 34, 99, 240 |
-| scripts | scripts/factory_seed.pl | mojo_sqlite, mojo_sqlite_connect, sqlite3_mention | 20, 167 |
-| scripts | scripts/find_fts_backfill.pl | dbi | 24, 65 |
-| scripts | scripts/gallery/seed/demo_extra_seed.py | python_sqlite, sqlite3_mention | 12, 20 |
-| scripts | scripts/gallery/seed/demo_seed.py | python_sqlite, sqlite3_mention | 22, 41 |
-| scripts | scripts/gallery/seed/gallery_seed.py | python_sqlite, sqlite3_mention | 14 |
-| scripts | scripts/gallery/seed/phone_seed.py | python_sqlite, sqlite3_mention | 24, 76 |
-| scripts | scripts/guide_audit.pl | dbi | 1176, 1178, 1214, 1216, 1260, 1262, 1266 |
-| scripts | scripts/guide_completion_audit.pl | dbi | 629, 634, 731 |
-| scripts | scripts/guide_learn_bench.pl | dbi | 946, 949 |
-| scripts | scripts/guide_legacy_audit.pl | mojo_sqlite, mojo_sqlite_connect | 31, 81 |
-| scripts | scripts/house_ca.pl | dbi | 350, 351 |
-| scripts | scripts/jawnos_deps.pl | dbi, mojo_sqlite, sqlite3_mention | 310 |
-| scripts | scripts/jawnos_setup.pl | dbi, mojo_sqlite, mojo_sqlite_connect, sqlite3_mention | 40, 259, 365, 367 |
-| scripts | scripts/ledger_retention.pl | dbi | 49, 240 |
-| scripts | scripts/media_digest_backfill.pl | dbi, sqlite3_mention | 27, 65 |
-| scripts | scripts/model_duplicates.pl | dbi | 39, 72 |
-| scripts | scripts/notifications_dedupe.pl | dbi | 22, 36 |
-| scripts | scripts/notifications_retention.pl | dbi, sqlite3_cli_check, sqlite3_mention | 57, 161, 204, 330 |
-| scripts | scripts/offline_check.pl | dbi | 446, 448, 453 |
-| scripts | scripts/persona_audit.pl | mojo_sqlite, mojo_sqlite_connect | 323, 336 |
-| scripts | scripts/power_log_retention.pl | dbi | 22, 49 |
-| scripts | scripts/privacy_filter.pl | dbi | 66, 67, 244, 245 |
-| scripts | scripts/relational_sc_clean.pl | dbi | 28, 55 |
-| scripts | scripts/remote_machine.pl | dbi | 57, 190 |
-| scripts | scripts/settings_audit.pl | mojo_sqlite, mojo_sqlite_connect | 83 |
-| scripts | scripts/settings_image_files.pl | dbi | 25, 54 |
-| scripts | scripts/settings_orphans.pl | dbi | 23, 52 |
-| scripts | scripts/settings_prune.pl | dbi, mojo_sqlite, mojo_sqlite_connect, sqlite3_cli_check, sqlite3_mention | 141, 142 |
-| scripts | scripts/settings_time_repair.pl | mojo_sqlite, mojo_sqlite_connect | 113 |
-| scripts | scripts/signatorial_audit.pl | dbi | 15, 34 |
-| scripts | scripts/termux_ledger.pl | dbi, mojo_sqlite, sqlite3_mention | 119, 123, 151 |
-| scripts | scripts/thumbs_hidden.pl | dbi, sqlite3_mention | 24, 139 |
-| scripts | scripts/where.pl | dbi | 1724, 1725, 1894, 1895 |
-| scripts | scripts/where_audit.pl | dbi | 25, 73 |
-| scripts | scripts/worktree_seed.pl | dbi, sqlite3_mention | 116, 118, 121 |
-| desktop | desktop/jawnos_desktop/core.py | python_sqlite, sqlite3_mention | 35, 425 |
-| desktop | desktop/jawnos_desktop/qt_shell.py | python_sqlite, sqlite3_mention | 46, 552 |
-| desktop | desktop/jawnos_desktop/widget.py | python_sqlite, sqlite3_mention | 31 |
+| lib | lib/JawnOS/Manager.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Manager/Part01.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Manager/Part02.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Manager/Part03.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Manager/Part04.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Manager/Part05.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Manager/Part06.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Manager/Part07.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Manager/Part08.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Manager/Part09.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Manager/Part10.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Manager/Part11.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Manager/Part12.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Manager/Part13.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Manager/Part14.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Manager/Part15.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Manager/Part16.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Manager/Part17.pm | mojo_sqlite, mojo_sqlite_connect, sqlite3_cli | 2 |
+| lib | lib/JawnOS/Manager/Part18.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Manager/Part19.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Manager/Part20.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Manager/Part21.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Manager/Part22.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Manager/Part23.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Manager/Part24.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Manager/Part25.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Manager/Part26.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Manager/Part27.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Manager/Part28.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Manager/Part29.pm | dbi, mojo_sqlite | 3 |
+| lib | lib/JawnOS/Manager/Part30.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Manager/Part31.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Manager/Part32.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Manager/Part33.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Manager/Part34.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Manager/Part35.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Manager/Part36.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Manager/Part37.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/Platform.pm | dbi, mojo_sqlite | 2 |
+| scripts | scripts/accessibility_linux.pl | dbi | 2 |
+| scripts | scripts/agent_timing_audit.pl | dbi | 3 |
+| scripts | scripts/agent_write_mcp.pl | dbi | 8 |
+| scripts | scripts/alibaba_credits.py | python_sqlite, sqlite3_mention | 3 |
+| scripts | scripts/app_displayer.pl | mojo_sqlite | 1 |
+| scripts | scripts/appointments_time_repair.pl | mojo_sqlite, mojo_sqlite_connect, sqlite3_cli, sqlite3_mention | 1 |
+| scripts | scripts/cache_clean.pl | dbi | 2 |
+| scripts | scripts/cards_spread_files.pl | dbi | 2 |
+| scripts | scripts/coding_tools_audit.pl | dbi | 2 |
+| scripts | scripts/coding_transcript_migrate.pl | dbi | 2 |
+| scripts | scripts/data_plan_audit.pl | mojo_sqlite, mojo_sqlite_connect | 2 |
+| scripts | scripts/data_questions_eval.pl | mojo_sqlite, mojo_sqlite_connect | 3 |
+| scripts | scripts/db_integrity.pl | dbi, sqlite3_mention | 2 |
+| scripts | scripts/db_maintenance.pl | dbi, sqlite3_mention | 3 |
+| scripts | scripts/factory_seed.pl | mojo_sqlite, mojo_sqlite_connect, sqlite3_mention | 2 |
+| scripts | scripts/find_fts_backfill.pl | dbi | 2 |
+| scripts | scripts/gallery/seed/demo_extra_seed.py | python_sqlite, sqlite3_mention | 2 |
+| scripts | scripts/gallery/seed/demo_seed.py | python_sqlite, sqlite3_mention | 2 |
+| scripts | scripts/gallery/seed/gallery_seed.py | python_sqlite, sqlite3_mention | 1 |
+| scripts | scripts/gallery/seed/phone_seed.py | python_sqlite, sqlite3_mention | 2 |
+| scripts | scripts/guide_audit.pl | dbi | 7 |
+| scripts | scripts/guide_completion_audit.pl | dbi | 3 |
+| scripts | scripts/guide_learn_bench.pl | dbi | 2 |
+| scripts | scripts/guide_legacy_audit.pl | mojo_sqlite, mojo_sqlite_connect | 2 |
+| scripts | scripts/house_ca.pl | dbi | 2 |
+| scripts | scripts/jawnos_deps.pl | dbi, mojo_sqlite, sqlite3_mention | 1 |
+| scripts | scripts/jawnos_setup.pl | dbi, mojo_sqlite, mojo_sqlite_connect, sqlite3_mention | 4 |
+| scripts | scripts/ledger_retention.pl | dbi | 2 |
+| scripts | scripts/media_digest_backfill.pl | dbi, sqlite3_mention | 2 |
+| scripts | scripts/model_duplicates.pl | dbi | 2 |
+| scripts | scripts/notifications_dedupe.pl | dbi | 2 |
+| scripts | scripts/notifications_retention.pl | dbi, sqlite3_cli_check, sqlite3_mention | 4 |
+| scripts | scripts/offline_check.pl | dbi | 3 |
+| scripts | scripts/persona_audit.pl | mojo_sqlite, mojo_sqlite_connect | 2 |
+| scripts | scripts/power_log_retention.pl | dbi | 2 |
+| scripts | scripts/privacy_filter.pl | dbi | 4 |
+| scripts | scripts/relational_sc_clean.pl | dbi | 2 |
+| scripts | scripts/remote_machine.pl | dbi | 2 |
+| scripts | scripts/settings_audit.pl | mojo_sqlite, mojo_sqlite_connect | 1 |
+| scripts | scripts/settings_image_files.pl | dbi | 2 |
+| scripts | scripts/settings_orphans.pl | dbi | 2 |
+| scripts | scripts/settings_prune.pl | dbi, mojo_sqlite, mojo_sqlite_connect, sqlite3_cli_check, sqlite3_mention | 2 |
+| scripts | scripts/settings_time_repair.pl | mojo_sqlite, mojo_sqlite_connect | 1 |
+| scripts | scripts/signatorial_audit.pl | dbi | 2 |
+| scripts | scripts/termux_ledger.pl | dbi, mojo_sqlite, sqlite3_mention | 5 |
+| scripts | scripts/thumbs_hidden.pl | dbi, sqlite3_mention | 2 |
+| scripts | scripts/where.pl | dbi | 4 |
+| scripts | scripts/where_audit.pl | dbi | 2 |
+| scripts | scripts/worktree_seed.pl | dbi, sqlite3_mention | 3 |
+| desktop | desktop/jawnos_desktop/core.py | python_sqlite, sqlite3_mention | 2 |
+| desktop | desktop/jawnos_desktop/qt_shell.py | python_sqlite, sqlite3_mention | 2 |
+| desktop | desktop/jawnos_desktop/widget.py | python_sqlite, sqlite3_mention | 1 |
 
-### `sqlite3` CLI sites (per site)
+### `sqlite3` CLI sites (per file)
 
-| Area | File | Line | Kind | Command |
-| --- | --- | ---: | --- | --- |
-| desktop | desktop/mkosi/mkosi.extra/usr/local/bin/jawnos-firstboot | 37 | sqlite3_cli | db_present "$1" && sqlite3 "$1" 'select count(*) from sync_jobs' >/dev/null 2>&1 |
-| desktop | desktop/mkosi/mkosi.extra/usr/local/bin/jawnos-install | 332 | sqlite3_cli | CURRENT=$(sqlite3 "$LIVE_DB" "select value from settings where app='misc' and setting='appearance_theme' and device='computer' limit 1;" 2>/dev/null \|\| true) |
-| desktop | desktop/mkosi/mkosi.extra/usr/local/bin/jawnos-theme | 185 | sqlite3_cli | sqlite3 "$DB" >/dev/null <<SQL |
-| lib | lib/JawnOS/Controller/manager_configure5.pm | 95 | sqlite3_cli | my $schema_dump = 'sqlite3 ' . &subs::shell_quote($old_db) . q{ .schema \| grep -vE 'sqlite_stat\|sqlite_sequence' > } . &subs::shell_quote($schema_file); |
-| lib | lib/JawnOS/Controller/manager_configure5.pm | 96 | sqlite3_cli | my $schema_load = 'sqlite3 ' . &subs::shell_quote($database) . ' < ' . &subs::shell_quote($schema_file); |
-| lib | lib/JawnOS/Controller/manager_configure5.pm | 135 | sqlite3_cli | my $backup_command = 'sqlite3 ' . &subs::shell_quote($database) . ' ' . &subs::shell_quote(".backup '$database.1.db'"); |
-| lib | lib/JawnOS/Controller/manager_configure5.pm | 204 | sqlite3_cli | my $check_command = 'sqlite3 ' . &subs::shell_quote($t_database) . ' ' . &subs::shell_quote('pragma integrity_check') . ' 2>&1'; |
-| lib | lib/JawnOS/Domain/Backup.pm | 969 | sqlite3_cli | my $tables_command = 'sqlite3 ' . &subs::shell_quote($database) . ' .tables'; |
-| lib | lib/JawnOS/Domain/Backup.pm | 976 | sqlite3_cli | my $schema_command = 'sqlite3 ' . &subs::shell_quote($database) . q{ .schema \| grep -vE 'sqlite_stat\|sqlite_sequence' > } . &subs::shell_quote($schema_file); |
-| lib | lib/JawnOS/Domain/Backup.pm | 979 | sqlite3_cli | my $import_command = 'sqlite3 ' . &subs::shell_quote($temporary_path) . ' < ' . &subs::shell_quote($schema_file); |
-| lib | lib/JawnOS/Domain/Backup.pm | 1098 | sqlite3_cli | my $backup_command = 'sqlite3 ' . &subs::shell_quote($database) . ' ' . &subs::shell_quote(".backup '$temporary_path'"); |
-| lib | lib/JawnOS/Domain/Doctor.pm | 55 | sqlite3_cli_check | my $tool = `command -v sqlite3 2>/dev/null`; |
-| lib | lib/JawnOS/Domain/Doctor.pm | 358 | sqlite3_cli | my $command = 'sqlite3 ' . &shell_quote($database) . ' ' . &shell_quote(".backup '" . $path . "'"); |
-| lib | lib/JawnOS/Domain/Doctor.pm | 410 | sqlite3_cli | my $dump = 'sqlite3 ' . &shell_quote($database) |
-| lib | lib/JawnOS/Domain/Doctor.pm | 420 | sqlite3_cli | my $import = 'sqlite3 ' . &shell_quote($newdb) . ' < ' . &shell_quote($schema_file); |
-| lib | lib/JawnOS/Domain/Doctor.pm | 548 | sqlite3_cli | my $replace = 'sqlite3 ' . &shell_quote($newdb) |
-| lib | lib/JawnOS/Domain/Name.pm | 563 | sqlite3_cli | my $tables_command = 'sqlite3 ' . &subs::shell_quote($database) . ' .tables'; |
-| lib | lib/JawnOS/Domain/Records.pm | 648 | sqlite3_cli | my $backup_command = 'sqlite3 ' . &subs::shell_quote($database) . ' ' . &subs::shell_quote(".backup '$tmp'"); |
-| lib | lib/JawnOS/Domain/Remote.pm | 2080 | sqlite3_cli | sqlite3 => [ 'sqlite3' ], |
-| lib | lib/JawnOS/Manager/Part17.pm | 1078 | sqlite3_cli | my $tables = `sqlite3 $temporary_file .tables`; |
-| scripts | scripts/app_migrate.pl | 80 | sqlite3_cli_path | my $SQLITE_REMOTE  = 'files/usr/bin/sqlite3'; |
-| scripts | scripts/app_migrate.pl | 618 | sqlite3_cli | my $sqlite3 = host_sqlite3(); |
-| scripts | scripts/app_migrate.pl | 873 | sqlite3_cli | my $sqlite3   = host_sqlite3(); |
-| scripts | scripts/app_migrate.pl | 1033 | sqlite3_cli | my $sqlite3 = eval { host_sqlite3() }; |
-| scripts | scripts/app_migrate.pl | 1055 | sqlite3_cli_helper | sub host_sqlite3 { |
-| scripts | scripts/appointments_time_repair.pl | 477 | sqlite3_cli | return (undef, 'sqlite3 is not available') unless $pid; |
-| scripts | scripts/appointments_time_repair.pl | 489 | sqlite3_cli | return (\@lines, $rc ? ('sqlite3 exited ' . $rc . (length $message ? ": $message" : '')) : undef); |
-| scripts | scripts/gallery/run.sh | 222 | sqlite3_cli | echo "guest appointments: $(sqlite3 jawnos/database/jawnos.db 'select count(*) from appointments')" |
-| scripts | scripts/gallery/run.sh | 223 | sqlite3_cli | echo "guest albums:       $(sqlite3 jawnos/database/jawnos.db "select count(distinct app) from appointments where app in ('t-watch','t-deck','studio','plein_air |
-| scripts | scripts/notifications_retention.pl | 198 | sqlite3_cli_check | my $tool = `command -v sqlite3 2>/dev/null`; |
-| scripts | scripts/settings_prune.pl | 68 | sqlite3_cli_check | my $tool = `command -v sqlite3 2>/dev/null`; |
-| scripts | scripts/tools/db-state.sh | 14 | sqlite3_cli | command -v sqlite3 >/dev/null 2>&1 \|\| { echo "sqlite3 not found" >&2; exit 1; } |
-| scripts | scripts/tools/heat-watch.sh | 56 | sqlite3_cli | job=$(sqlite3 -readonly "$DB" "select note from sync_jobs order by cast(updated as integer) desc limit 1;" 2>/dev/null) |
-| scripts | scripts/tools/sync-watch.sh | 31 | sqlite3_cli | command -v sqlite3 >/dev/null 2>&1 \|\| { echo "sqlite3 not found" >&2; exit 1; } |
-| scripts | scripts/tools/sync-watch.sh | 51 | sqlite3_cli | sqlite3 "$DBURI" "select direction,peer,state,phase,substr(note,1,40),cast(updated as integer) from sync_jobs order by cast(updated as integer) desc limit 8;" |
-| scripts | scripts/tools/sync-watch.sh | 54 | sqlite3_cli | pulls=$(sqlite3 "$DBURI" "select 'done=' \|\| ifnull(sum(state='done'),0) \|\| ' failed=' \|\| ifnull(sum(state='failed'),0) \|\| ' skipped=' \|\| ifnull(sum(state='skipp |
-| scripts | scripts/tools/sync-watch.sh | 55 | sqlite3_cli | latest=$(sqlite3 "$DBURI" "select peer \|\| ' ' \|\| state \|\| ' ' \|\| substr(note,1,28) from sync_jobs where direction='pull' order by cast(updated as integer) desc  |
-| scripts | scripts/tools/sync-watch.sh | 56 | sqlite3_cli | setstep=$(sqlite3 "$DBURI" "select json_extract(value,'$.state') \|\| ' ' \|\| json_extract(value,'$.current') \|\| '/' \|\| json_extract(value,'$.total') from sync_job |
-| scripts | scripts/tools/sync-watch.sh | 57 | sqlite3_cli | appts=$(sqlite3 "$DBURI" "select ifnull(max(cast(json_extract(value,'$.current') as integer)),0) from sync_jobs, json_each(steps) where direction='serve' and ca |
-| scripts | scripts/tools/sync-watch.sh | 58 | sqlite3_cli | phone=$(sqlite3 "$DBURI" "select state \|\| ' ' \|\| substr(note,1,28) from sync_jobs where direction='pull' and peer like 'phone%' order by cast(updated as integer |
-
-### Minion / queue databases
-
-| Area | File | Line | Line text |
+| Area | File | Sites | Kinds |
 | --- | --- | ---: | --- |
-| lib | lib/JawnOS/Domain/Archive.pm | 97 | $minion = Minion->new(SQLite => $dir . '/minion.db'); |
-| lib | lib/JawnOS/Domain/Coding.pm | 49 | # The coding queue is its own SQLite file, not the tree's minion.db. The master |
-| lib | lib/JawnOS/Domain/Coding.pm | 58 | $coding_minion = Minion->new(SQLite => $dir . '/coding-queue.db'); |
-| lib | lib/JawnOS/Domain/Coding.pm | 3612 | # A run whose job row vanished (the master wipes ~/.president/minion.db on |
+| lib | lib/JawnOS/Controller/manager_configure5.pm | 4 | sqlite3_cli x4 |
+| lib | lib/JawnOS/Domain/Backup.pm | 4 | sqlite3_cli x4 |
+| lib | lib/JawnOS/Domain/Doctor.pm | 5 | sqlite3_cli x4, sqlite3_cli_check x1 |
+| lib | lib/JawnOS/Domain/Name.pm | 1 | sqlite3_cli x1 |
+| lib | lib/JawnOS/Domain/Records.pm | 1 | sqlite3_cli x1 |
+| lib | lib/JawnOS/Domain/Remote.pm | 1 | sqlite3_cli x1 |
+| lib | lib/JawnOS/Manager/Part17.pm | 1 | sqlite3_cli x1 |
+| scripts | scripts/app_migrate.pl | 5 | sqlite3_cli x3, sqlite3_cli_helper x1, sqlite3_cli_path x1 |
+| scripts | scripts/appointments_time_repair.pl | 2 | sqlite3_cli x2 |
+| scripts | scripts/gallery/run.sh | 2 | sqlite3_cli x2 |
+| scripts | scripts/notifications_retention.pl | 1 | sqlite3_cli_check x1 |
+| scripts | scripts/settings_prune.pl | 1 | sqlite3_cli_check x1 |
+| scripts | scripts/tools/db-state.sh | 1 | sqlite3_cli x1 |
+| scripts | scripts/tools/heat-watch.sh | 1 | sqlite3_cli x1 |
+| scripts | scripts/tools/sync-watch.sh | 7 | sqlite3_cli x7 |
+| desktop | desktop/mkosi/mkosi.extra/usr/local/bin/jawnos-firstboot | 1 | sqlite3_cli x1 |
+| desktop | desktop/mkosi/mkosi.extra/usr/local/bin/jawnos-install | 1 | sqlite3_cli x1 |
+| desktop | desktop/mkosi/mkosi.extra/usr/local/bin/jawnos-theme | 1 | sqlite3_cli x1 |
+
+### Minion / queue databases (per file)
+
+| Area | File | Lines |
+| --- | --- | ---: |
+| lib | lib/JawnOS/Domain/Archive.pm | 1 |
+| lib | lib/JawnOS/Domain/Coding.pm | 3 |
 <!-- jawnql-sites:details:end -->
 
 ## Migration note (owner slices)
@@ -335,6 +313,7 @@ perl scripts/tests_for.pl --files scripts/jawnql_sites.pl docs/jawnql-sites.md -
 ```
 
 `--check-doc` exits 1 when the generated blocks above differ from the live scan; `t/jawnql-sites.t`
-also compares the live JSON with `t/fixtures/jawnql-sites.json`. After adding or removing a SQLite
+also compares the stable inventory projection (files, kinds, line and site counts, not line
+numbers) with `t/fixtures/jawnql-sites.json`. After adding or removing a SQLite
 call site, run `--update-doc docs/jawnql-sites.md --write-fixture t/fixtures/jawnql-sites.json` in
 the same change.

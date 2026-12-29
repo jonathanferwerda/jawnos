@@ -220,6 +220,7 @@ sub scan_tree {
 				my $rel = File::Spec->abs2rel($path, $dir);
 				$rel =~ s{\\}{/}g;
 				return if $rel eq 'jawnql_sites.pl';
+				return if $area eq 'scripts' && $rel =~ m{^jawnql_.*\.pl$};
 				return if $rel =~ m{(?:^|/)(?:\.git|node_modules|tests?|__pycache__|\.pio)(?:/|$)};
 				return if $rel =~ m{\.(?:db|sqlite|sqlite3)(?:-wal|-shm)?$}i;
 				return if ($rel =~ /\.([A-Za-z0-9]+)$/) && $SKIP_EXT{ lc $1 };
@@ -266,6 +267,7 @@ sub scan_tree {
 			my %file_kind_lines;
 			my %actual_kinds;
 			my %actual_direct;
+			my %actual_line_counts;
 			my @records;
 			my ($file_cli, $file_minion) = (0, 0);
 
@@ -312,6 +314,7 @@ sub scan_tree {
 				}
 				if (!$comment) {
 					$actual_kinds{$_} = 1 for @ukinds;
+					$actual_line_counts{$_}++ for @ukinds;
 					$actual_direct{$_} = 1 for grep { $DIRECT_KINDS{$_} } @ukinds;
 				}
 				$file_cli = 1 if $cli_kind;
@@ -383,6 +386,7 @@ sub scan_tree {
 				kinds      => \@fk,
 				actual_kinds => [ sort keys %actual_kinds ],
 				line_counts => \%file_kind_lines,
+				actual_line_counts => \%actual_line_counts,
 				lines      => \@records,
 			};
 		}
@@ -490,19 +494,14 @@ sub details_markdown {
 
 	$out .= "### Direct SQLite files (per file)\n\n";
 	$out .= "The keyword inventory reproduces the roadmap baseline: "
-		. scalar(@direct) . " Perl/Python source files. A line marked with "
-		. "`(mention only)` carries the name in a comment.\n\n";
-	$out .= "| Area | File | Kinds | Code lines |\n| --- | --- | --- | --- |\n";
+		. scalar(@direct) . " Perl/Python source files. A file marked "
+		. "`(mention only)` carries the name in a comment; `scripts/jawnql_*.pl` "
+		. "is the migration tooling itself and is not counted.\n\n";
+	$out .= "| Area | File | Kinds | Direct code lines |\n| --- | --- | --- | ---: |\n";
 	for my $f (sort { area_order($a->{area}) <=> area_order($b->{area}) || $a->{path} cmp $b->{path} } @direct) {
-		my @nums;
-		for my $rec (@{ $f->{lines} }) {
-			next if $rec->{comment};
-			my @rk = split /,/, $rec->{kind};
-			next unless grep { $DIRECT_KINDS{$_} } @rk;
-			push @nums, $rec->{line};
-		}
-		my $lines = @nums ? join(', ', @nums[0 .. ($#nums < 8 ? $#nums : 8)])
-			. (@nums > 9 ? ', ...' : '') : '(mention only)';
+		my $count = 0;
+		$count += ($f->{actual_line_counts}{$_} // 0) for grep { $DIRECT_KINDS{$_} } keys %{ $f->{actual_line_counts} || {} };
+		my $lines = $count ? $count : '(mention only)';
 		$out .= '| ' . join(' | ',
 			$f->{area},
 			md_escape($f->{path}),
@@ -511,26 +510,41 @@ sub details_markdown {
 		) . " |\n";
 	}
 
-	$out .= "\n### `sqlite3` CLI sites (per site)\n\n";
-	$out .= "| Area | File | Line | Kind | Command |\n| --- | --- | ---: | --- | --- |\n";
+	my %cli;
 	for my $c (@{ $inv->{cli} }) {
+		$cli{ $c->{path} }{area} = $c->{area};
+		$cli{ $c->{path} }{sites}++;
+		$cli{ $c->{path} }{kinds}{ $c->{kind} }++;
+	}
+	$out .= "\n### `sqlite3` CLI sites (per file)\n\n";
+	$out .= "| Area | File | Sites | Kinds |\n| --- | --- | ---: | --- |\n";
+	for my $path (sort {
+		area_order($cli{$a}{area}) <=> area_order($cli{$b}{area}) || $a cmp $b
+	} keys %cli) {
+		my $x = $cli{$path};
 		$out .= '| ' . join(' | ',
-			$c->{area},
-			md_escape($c->{path}),
-			$c->{line},
-			$c->{kind},
-			md_escape($c->{text}),
+			$x->{area},
+			md_escape($path),
+			$x->{sites},
+			join(', ', map { "$_ x$x->{kinds}{$_}" } sort keys %{ $x->{kinds} }),
 		) . " |\n";
 	}
 
-	$out .= "\n### Minion / queue databases\n\n";
-	$out .= "| Area | File | Line | Line text |\n| --- | --- | ---: | --- |\n";
+	my %minion;
 	for my $m (@{ $inv->{minion} }) {
+		$minion{ $m->{path} }{area} = $m->{area};
+		$minion{ $m->{path} }{lines}++;
+	}
+	$out .= "\n### Minion / queue databases (per file)\n\n";
+	$out .= "| Area | File | Lines |\n| --- | --- | ---: |\n";
+	for my $path (sort {
+		area_order($minion{$a}{area}) <=> area_order($minion{$b}{area}) || $a cmp $b
+	} keys %minion) {
+		my $x = $minion{$path};
 		$out .= '| ' . join(' | ',
-			$m->{area},
-			md_escape($m->{path}),
-			$m->{line},
-			md_escape($m->{text}),
+			$x->{area},
+			md_escape($path),
+			$x->{lines},
 		) . " |\n";
 	}
 

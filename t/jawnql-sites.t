@@ -43,6 +43,59 @@ sub slurp {
 	return $text;
 }
 
+# Line numbers shift whenever a file is edited upstream; the pinned fixture
+# compares the stable inventory (files, kinds, line counts and site counts).
+sub inventory_projection {
+	my ($inv) = @_;
+	my $s = $inv->{summary};
+	my %by_area;
+	for my $area (keys %{ $s->{by_area} }) {
+		my $a = $s->{by_area}{$area};
+		$by_area{$area} = {
+			direct_files        => $a->{direct_files},
+			actual_direct_files => $a->{actual_direct_files},
+			cli_sites           => $a->{cli_sites},
+			cli_files           => $a->{cli_files},
+			minion_files        => $a->{minion_files},
+			kinds               => $a->{kinds},
+		};
+	}
+	my %cli;
+	for my $c (@{ $inv->{cli} }) {
+		$cli{ $c->{path} }{area} = $c->{area};
+		$cli{ $c->{path} }{sites}++;
+		$cli{ $c->{path} }{kinds}{ $c->{kind} }++;
+	}
+	my %minion;
+	for my $m (@{ $inv->{minion} }) {
+		$minion{ $m->{path} }{area} = $m->{area};
+		$minion{ $m->{path} }{lines}++;
+	}
+	return {
+		roots          => $inv->{roots},
+		direct_total   => $s->{direct_total},
+		direct_by_area => $s->{direct_by_area},
+		cli_sites      => $s->{cli_sites},
+		cli_files      => $s->{cli_files},
+		minion_files   => $s->{minion_files},
+		kinds          => $s->{kinds},
+		by_area        => \%by_area,
+		files          => [ map { {
+			path               => $_->{path},
+			area               => $_->{area},
+			doc                => $_->{doc},
+			helper             => $_->{helper},
+			source             => $_->{source},
+			kinds              => $_->{kinds},
+			actual_kinds       => $_->{actual_kinds},
+			line_counts        => $_->{line_counts},
+			actual_line_counts => $_->{actual_line_counts},
+		} } @{ $inv->{files} } ],
+		cli    => \%cli,
+		minion => \%minion,
+	};
+}
+
 subtest 'classifies direct SQLite, CLI and Minion sites' => sub {
 	my $tmp = tempdir(CLEANUP => 1);
 	write_file("$tmp/perl/direct.pl", <<'PERL');
@@ -120,7 +173,7 @@ subtest 'live inventory is pinned to the doc and the fixture' => sub {
 
 	my $want = eval { JSON::PP->new->decode(slurp($fixture)) };
 	ok($want, 'fixture JSON decodes') or diag($@);
-	is_deeply($live, $want,
+	is_deeply(inventory_projection($live), inventory_projection($want),
 		't/fixtures/jawnql-sites.json matches the live scan (run perl scripts/jawnql_sites.pl --write-fixture t/fixtures/jawnql-sites.json)');
 
 	my ($dcode, $dout) = run_script('--check-doc', $doc);

@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7809 - jawnql call-site inventory: line-shift-proof pinning, exclude jawnql tooling Jawn-Job: 00000725
+- jawnql slice 0: SQLite call-site inventory (script, doc, test, fixture) — 185 direct files (4/129/49/3), 40 CLI sites, 2 Minion DBs Jawn-Job: 00000725
 - v0.1.7808 - docs_gate: accepted reasons for the windowed-sinc slice namers video/transcription/mobile/oboe docs cite bearing/sender/lib as cross-cutting reuse; the drift behavior is owned by studio-audio-roadmap P3 (updated). Jawn-Job: 00000195
 - studio-audio #195: windowed-sinc drift resampler Lanczos-3 WindowedSincResampler replaces linear interpolation behind the same push/process contract; bit-identical at zero drift, used by the peer sender, linear kept for regression tests. Adds parity/drift/offset tests, updates the t/384 source pin and the P3 roadmap note. Jawn-Job: 00000195
 - v0.1.7807 - engine_tests.pl: narrow sibling jawn-web crate module edits through re-export tables
