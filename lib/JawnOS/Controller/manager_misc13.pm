@@ -971,8 +971,15 @@ sub action_44852 {
 		$groups_for->('image', 'image-v1'),
 		$groups_for->('image-edit', 'v1'),
 	);
+	# The cached groups hold the capability guess, not the house NSFW models
+	# list: mark it fresh on every request so adding or removing a model in
+	# Configure -> Plat -> AI takes effect on the next open, like readiness.
+	my $nsfw_list = eval { &subs::ai_model_nsfw() } || [];
+	&subs::ai_model_nsfw_mark($image_groups, $nsfw_list);
+	my $chat_groups = $groups_for->('chat', 'chat-v1');
+	&subs::ai_model_nsfw_mark($chat_groups, $nsfw_list);
 	my @out = @{ $present->($image_groups, $image_default) };
-	my @text_out = @{ $present->($groups_for->('chat', 'chat-v1'), $guide_model) };
+	my @text_out = @{ $present->($chat_groups, $guide_model) };
 
 	$c->render(json => {
 		ok              => 1,

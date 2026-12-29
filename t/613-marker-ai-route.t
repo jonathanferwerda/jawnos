@@ -369,7 +369,7 @@ my $run_toolkit = sub {
 # --- the model picker's list --------------------------------------------------
 # The picker catalogue is cached for hours; these tests must not read or write
 # the live cache. Individual blocks below override the key/read/write behaviour.
-subs::preload($_) for qw(cache_get cache_set ai_catalogue_signature ai_model_catalogue ai_catalogue_available ai_role_models ai_model_caps_by_name ai_model_nsfw_allowed ai_text_to_image ui rightNow setting_grabber);
+subs::preload($_) for qw(cache_get cache_set ai_catalogue_signature ai_model_catalogue ai_catalogue_available ai_role_models ai_model_caps_by_name ai_model_nsfw ai_model_nsfw_allowed ai_text_to_image ui rightNow setting_grabber);
 {
 	local *subs::cache_get = sub { return undef };
 	local *subs::cache_set = sub { return 1 };
@@ -593,6 +593,34 @@ sub catalogue_sample {
 	is_deeply([ sort @{ $groups[1]->{'models'}->[0]->{'caps'} } ], [qw(image image-edit)], 'with both caps merged');
 	is($groups[2]->{'id'}, 'openai', 'the image-editing catalogue adds its own providers');
 	is($groups[2]->{'models'}->[0]->{'value'}, 'openai:gpt-image-1', 'with its editing models');
+}
+
+# --- the live NSFW list marks even cached groups on every request -------------
+{
+	no warnings 'redefine';
+	local *subs::ai_role_models = sub {
+		my ($role) = @_;
+		return $role eq 'text_to_image_assistant' ? ('@cf/leonardo/phoenix-1.0', '') : ('openai:gpt-image-1', '');
+	};
+	local *subs::ai_catalogue_signature = sub { return 'sig-nsfw' };
+	local *subs::ai_model_catalogue = sub { die 'a cached group must not probe the catalogue' };
+	local *subs::ai_model_nsfw = sub { return [ '@cf/leonardo/phoenix-1.0' ] };
+	local *subs::cache_get = sub {
+		return {
+			at => &subs::rightNow(), ttl => 6 * 60 * 60 * 1000,
+			groups => [
+				{ id => 'cloudflare', label => 'Cloudflare Workers AI', models => [
+					{ value => '@cf/leonardo/phoenix-1.0', name => 'phoenix', caps => [ 'image' ], paid => 0 },
+				] },
+			],
+		};
+	};
+	local *subs::cache_set = sub { return 1 };
+	local *subs::ai_catalogue_available = sub { return [ @{ $_[0] } ] };
+	local *subs::ui = sub { return $_[0] };
+	my $got = $run_models->();
+	my ($phoenix) = grep { $_->{'value'} eq '@cf/leonardo/phoenix-1.0' } @{ $got->{'groups'}->[0]->{'models'} || [] };
+	is_deeply($phoenix->{'caps'}, [ 'image', 'nsfw' ], 'a cached group gains the nsfw cap from the live NSFW list');
 }
 
 done_testing();
