@@ -1,4 +1,4 @@
-<div id="editor" class="editor_surface">
+<div id="editor" class="editor_surface" data-ai-model="<%= $ai_model_ready ? 'ready' : 'none' %>" data-ai-model-none="<%= &subs::ui('AI Model not selected') %>">
 	<div class="editor_head">
 		<select id="editor_article_picker" class="editor_article_picker" aria-label="<%= &subs::ui('Article') %>" hint="<%= &subs::ui('Article') %>">
 			<option value="none" <% if (!($current->{'uuid'} // '') || ($current->{'uuid'} // '') eq 'none') { %>selected<% } %>><%= &subs::ui('New article') %></option>

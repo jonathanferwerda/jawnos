@@ -750,6 +750,23 @@ function editorInsertTransfer(data, at, win) {
 
 // ---------------------------------------------------------------- AI block
 
+// Does the house have a writing model for the AI block? The render stamps it on
+// the surface (data-ai-model="ready"|"none"), so the block says so at once
+// instead of failing on the first Run.
+function editorAiModelReady(win) {
+	var w = editorWind(win);
+	var surface = w.length ? w.find('.editor_surface')[0] : (document.querySelector('.wind[app="editor"] .editor_surface') || null);
+	if (!surface) { return true; }
+	return surface.getAttribute('data-ai-model') !== 'none';
+}
+
+function editorAiModelNotice(win) {
+	var w = editorWind(win);
+	var surface = w.length ? w.find('.editor_surface')[0] : null;
+	var notice = surface ? surface.getAttribute('data-ai-model-none') : '';
+	return notice || editorT('AI Model not selected', 'AI Model not selected');
+}
+
 // An AI block is a prompt tag whose answer fills its own space. The saved
 // markup holds only the tag, the prompt as plain text and the answer's
 // paragraphs; the textarea and the Run button exist while a person is editing
@@ -773,6 +790,20 @@ function editorAiBlock(prompt) {
 	block.appendChild(head);
 	block.appendChild(output);
 	return block;
+}
+
+// A house with no writing model has nothing to answer with: the block says the
+// one line the person can act on, and does not pretend a run is possible.
+function editorAiNotice(block, win) {
+	if (!block) { return; }
+	var output = block.querySelector('.editor_ai_output');
+	if (!output) { return; }
+	output.textContent = '';
+	var p = document.createElement('p');
+	p.className = 'editor_ai_notice';
+	p.textContent = editorAiModelNotice(win);
+	output.appendChild(p);
+	block.classList.add('editor_ai_no_model');
 }
 
 // The prompt is a plain-text span in the stored article; clicking it (or the
@@ -861,6 +892,10 @@ function editorAiGenerate(block, win) {
 	if (block.classList.contains('editor_ai_busy')) { return; }
 	var w = editorWind(win || block);
 	var output = block.querySelector('.editor_ai_output');
+	if (!editorAiModelReady(w)) {
+		editorAiNotice(block, w);
+		return;
+	}
 	block.classList.add('editor_ai_busy');
 	if (output) { output.textContent = editorT('Thinking\u2026', 'Thinking\u2026'); }
 	$.ajax({
@@ -895,6 +930,7 @@ function editorAddAi(at, win) {
 	editorInsert(block, at, w);
 	editorDirty(w);
 	editorAiEdit(block);
+	if (!editorAiModelReady(w)) { editorAiNotice(block, w); }
 	if (st) { st.selected = block; }
 	return block;
 }
@@ -926,6 +962,12 @@ function editorAiRefresh(area) {
 			b.appendChild(out);
 		}
 		editorAiNeutralise(b);
+		if (!editorAiModelReady(editorWind(area))) {
+			var out_el = b.querySelector('.editor_ai_output');
+			// an article with an answer keeps its answer; only a block with nothing
+			// yet says why it has nothing
+			if (out_el && !out_el.children.length && !out_el.textContent.trim()) { editorAiNotice(b, editorWind(area)); }
+		}
 	}
 }
 

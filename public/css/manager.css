@@ -5292,6 +5292,8 @@ body.dark_theme .editor_button_primary { background: var(--accent-soft, var(--pa
 .editor_ai_output p { margin: 0 0 10px; max-width: 100%; }
 .editor_ai_output > :last-child { margin-bottom: 0; }
 .editor_ai_block.editor_ai_busy { opacity: .72; }
+.editor_ai_block.editor_ai_no_model { border-left-color: var(--line); }
+.editor_ai_notice { color: var(--ink-muted, #5b6169); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 13px; font-style: italic; }
 .editor_ai_block.editor_ai_busy .editor_ai_run::after { content: ' ...'; }
 .article_content .editor_ai_block { border-left: 4px solid var(--accent, #3b7ddd); padding: 8px 10px; background: var(--panel-2, var(--panel)); }
 .article_content .editor_ai_prompt_text { font-size: 12px; opacity: .75; margin-bottom: 6px; }

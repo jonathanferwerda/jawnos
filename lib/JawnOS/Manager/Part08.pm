@@ -286,12 +286,20 @@ sub editor_maker($c) {
 	# cannot carry a script into the editor or the homepage.
 	$current->{'content'} = &subs::article_html_clean($current->{'content'});
 
+	# The AI block says "AI Model not selected" when the house has no writing
+	# model to answer with: tell the page once, at render time, instead of
+	# letting the first Run fail. The Chat role answers first, the Guide's next.
+	my ($chat_ai) = &subs::ai_role_models('chatbot_model');
+	my ($guide_ai) = &subs::ai_role_models('help_assistant');
+	my $ai_model_ready = ((defined $chat_ai && length $chat_ai) || (defined $guide_ai && length $guide_ai)) ? 1 : 0;
+
 	my $contents = $c->render_to_string(
 		template => 'editor',
 		articles => $articles,
 		uuid => $uuid,
 		current => $current,
 		magazine_categories => $magazine_categories,
+		ai_model_ready => $ai_model_ready,
 		window_maker => $c->param('window_maker')
 	);
 	return $contents;

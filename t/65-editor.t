@@ -118,4 +118,24 @@ like($route, qr{/manager/editor/ai_generate}, 'the AI route is registered');
 like($ctl, qr/sub action_99990 \{/, 'the AI route has its action');
 like($ctl, qr/ai_chat_role\(\$role,/, 'the route asks the AI role for an answer');
 
+# --- no AI model selected -----------------------------------------------------
+like($template, qr/data-ai-model="<%= \$ai_model_ready \? 'ready' : 'none' %>"/,
+	'the editor surface says whether a writing model is selected');
+like($template, qr/data-ai-model-none="<%= &subs::ui\('AI Model not selected'\) %>"/,
+	'the surface carries the AI Model not selected words');
+my $part08 = read_file("$root/lib/JawnOS/Manager/Part08.pm");
+like($part08, qr/ai_model_ready => \$ai_model_ready/, 'the editor route tells the page whether a model is ready');
+like($part08, qr/ai_role_models\('chatbot_model'\)/, 'the route checks the Chat role');
+like($part08, qr/ai_role_models\('help_assistant'\)/, 'and the Guide role');
+like($js, qr/function editorAiModelReady\(/, 'the block asks the surface whether a model is ready');
+like($js, qr/function editorAiNotice\(/, 'an AI block with no model shows the notice');
+like($js, qr/AI Model not selected/, 'the notice names the missing model');
+like($js, qr/editorAiNotice\(block, w\)/, 'a run with no model shows the notice instead of posting');
+like($ctl, qr/error => 'AI Model not selected'/, 'the route answers AI Model not selected when no role has a model');
+like($ctl, qr/code => 'ai_model_none'/, 'and marks the answer with a code');
+like($ctl, qr/if \(!\(\(defined \$chat && length \$chat\) \|\| \(defined \$guide && length \$guide\)\)\)/,
+	'the route checks both roles before forking the call');
+like($css, qr/\.editor_ai_notice \{[^}]*var\(--ink-muted/s, 'the notice is a quiet theme line');
+like($help, qr/AI Model not selected/, 'the help topic names the AI Model not selected state');
+
 done_testing();

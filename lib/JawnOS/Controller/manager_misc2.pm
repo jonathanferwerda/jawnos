@@ -186,6 +186,13 @@ sub action_99990 {
 		return;
 	}
 	my ($chat) = &subs::ai_role_models('chatbot_model');
+	my ($guide) = &subs::ai_role_models('help_assistant');
+	# Neither of the house's writing roles has a model: say so in the words the
+	# block itself shows, instead of failing inside the call with a role name.
+	if (!((defined $chat && length $chat) || (defined $guide && length $guide))) {
+		$c->render(json => { ok => 0, code => 'ai_model_none', error => 'AI Model not selected' });
+		return;
+	}
 	my $role = (defined $chat && length $chat) ? 'chatbot_model' : 'help_assistant';
 	my $thinking = eval { &subs::ai_role_thinking_effective($role) } || '';
 	my @messages = (
@@ -199,7 +206,12 @@ sub action_99990 {
 		my ($c, $r) = @_;
 		$r ||= {};
 		if ($r->{'err'} || !length($r->{'text'} // '')) {
-			$c->render(json => { ok => 0, error => ($r->{'err'} || 'The AI did not answer.') });
+			my $err = $r->{'err'} || 'The AI did not answer.';
+			if ($err =~ /no \S+ model is set/i) {
+				$c->render(json => { ok => 0, code => 'ai_model_none', error => 'AI Model not selected' });
+				return;
+			}
+			$c->render(json => { ok => 0, error => $err });
 			return;
 		}
 		$c->render(json => { ok => 1, text => $r->{'text'}, role => $role });
