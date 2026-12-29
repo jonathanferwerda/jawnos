@@ -14,6 +14,7 @@
 <% my $team_feedback = (ref $b->{'team_feedback'} eq 'ARRAY') ? $b->{'team_feedback'} : []; %>
 <% my $counts = (ref $b->{'counts'} eq 'HASH') ? $b->{'counts'} : {}; %>
 <% my $eta_cal = (ref $b->{'eta_calibration'} eq 'HASH') ? $b->{'eta_calibration'} : {}; %>
+<% my %claims_by_job; for my $c (@{$active}) { next unless ref $c eq 'HASH'; my $jid = $c->{'job_id'} // ''; push @{ $claims_by_job{$jid} }, $c if length $jid; } %>
 <% my $ttl = (defined $b->{'ttl'} && $b->{'ttl'} =~ /^\d+$/) ? int($b->{'ttl'}) : 12 * 3600; %>
 <% my $dur = sub {
 	my ($s) = @_;
@@ -486,7 +487,23 @@ my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_to
 		   my @assigns = @{ (ref $t->{'assignments'} eq 'ARRAY') ? $t->{'assignments'} : [] };
 		   my @queue = @{ (ref $t->{'queue'} eq 'ARRAY') ? $t->{'queue'} : [] };
 		   my @mailbox = @{ (ref $t->{'mailbox'} eq 'ARRAY') ? $t->{'mailbox'} : [] };
-		   my $age = time() - int($t->{'updated_at'} || 0); $age = 0 if $age < 0; %>
+		   my $age = time() - int($t->{'updated_at'} || 0); $age = 0 if $age < 0;
+		   my %member_ids = map { (($_->{'agent'} // '') => 1) } grep { ref $_ eq 'HASH' } @members;
+		   my %member_names = map { my $a = ($_->{'agent'} // ''); my $n = ($_->{'name'} // ''); length $a ? ($a => (length $n ? $n : $a)) : () } grep { ref $_ eq 'HASH' } @members;
+		   my %team_job_ids;
+		   for my $jid (keys %claims_by_job) {
+			for my $c (@{ $claims_by_job{$jid} }) { $team_job_ids{$jid} = 1 if length($c->{'agent'} // '') && $member_ids{$c->{'agent'}}; }
+		   }
+		   for my $qe (@queue) { my $j = $qe->{'job'} // ''; $team_job_ids{$j} = 1 if length $j; }
+		   for my $a (@assigns) { my $j = $a->{'job'} // ''; $team_job_ids{$j} = 1 if length $j; }
+		   my $root_job = $t->{'root_job'} // '';
+		   $team_job_ids{$root_job} = 1 if @members && length $root_job && $prog_by{$root_job};
+		   my @working_jobs = sort {
+			my $sa = (lc($a->{'status'} // 'open') =~ /^(?:claimed|planning|building|testing)$/) ? 0 : (lc($a->{'status'} // 'open') eq 'open' ? 1 : 2);
+			my $sb = (lc($b->{'status'} // 'open') =~ /^(?:claimed|planning|building|testing)$/) ? 0 : (lc($b->{'status'} // 'open') eq 'open' ? 1 : 2);
+			($sa <=> $sb) || (($a->{'id'} // '') cmp ($b->{'id'} // ''))
+		   } grep { ref $_ eq 'HASH' } map { $prog_by{$_} } grep { $prog_by{$_} } keys %team_job_ids;
+		   my $team_job_count = scalar keys %team_job_ids; %>
 		<div class="claim_team" data-team-id="<%= $t->{'id'} %>">
 			<% my $play = (ref $t->{'play'} eq 'HASH') ? $t->{'play'} : {}; my $play_left = int($play->{'until'} || 0) - time(); $play_left = 0 if $play_left < 0; %>
 			<div class="claim_team_head"<% if ($play->{'active'}) { %> data-team-playing="1"<% } %>>
@@ -494,7 +511,7 @@ my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_to
 				<span class="claim_team_title"><b><%= $t->{'id'} %></b><span class="claim_team_leader"><%= &subs::ui('leader') %>: <%= $t->{'leader'} || '-' %></span></span>
 				<% if (length($t->{'root_job'} // '')) { %><span class="claim_chip"><%= &subs::ui('job') %> <%= $t->{'root_job'} %></span><% } %>
 				<% if (length($t->{'task'} // '')) { %><span class="claim_chip"><%= $t->{'task'} %></span><% } %>
-				<span class="claim_team_counts"><%= scalar @members %> <%= &subs::ui('agents') %> · <%= scalar @queue + scalar @assigns %> <%= &subs::ui('jobs') %> · <%= scalar @mailbox %> <%= &subs::ui('notes') %></span>
+				<span class="claim_team_counts"><%= scalar @members %> <%= &subs::ui('agents') %> · <%= $team_job_count %> <%= &subs::ui('jobs') %> · <%= scalar @mailbox %> <%= &subs::ui('notes') %></span>
 				<span class="claim_meta_right"><%= $dur->($age) %> <%= &subs::ui('since last update') %></span>
 				<% if (!@members) { %><button type="button" class="claim_team_delete" title="<%= &subs::ui('Delete empty team') %>" aria-label="<%= &subs::ui('Delete empty team') %>">×</button><% } %>
 				<% if (@members) { %><span class="claim_team_play_group"><input type="number" class="claim_team_concurrency" data-team-id="<%= $t->{'id'} %>" min="1" max="50" step="1" value="<%= int($play->{'concurrency'} || 1) || 1 %>" title="<%= &subs::ui('How many assigned jobs Play starts at once') %>" aria-label="<%= &subs::ui('Concurrency') %>"><input type="number" class="claim_team_play_minutes" data-team-id="<%= $t->{'id'} %>" min="1" max="1440" step="1" placeholder="<%= &subs::ui('Minutes') %>" title="<%= &subs::ui('Play continuously for these minutes (blank plays once)') %>" aria-label="<%= &subs::ui('Minutes') %>"><button type="button" class="claim_team_play" data-team-id="<%= $t->{'id'} %>" title="<%= &subs::ui('Send the assigned jobs to the coding agent') %>" aria-label="<%= &subs::ui('Play assigned jobs') %>"><%= &subs::ui('Play') %></button><% if ($play->{'active'}) { %><button type="button" class="claim_team_stop" data-team-id="<%= $t->{'id'} %>" title="<%= &subs::ui('Stop the continuous Play') %>" aria-label="<%= &subs::ui('Stop') %>"><%= &subs::ui('Stop') %></button><span class="claim_team_playing"><%= &subs::ui('playing') %> <%= $play_left > 0 ? $dur->($play_left) : '' %></span><% } %></span><% } %>
@@ -510,7 +527,7 @@ my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_to
 			<div class="claim_team_detail">
 			<div class="claim_team_detail_head">
 				<span class="claim_team_detail_title"><b><%= $t->{'id'} %></b> <span class="claim_team_leader"><%= &subs::ui('leader') %>: <%= $t->{'leader'} || '-' %></span></span>
-				<span class="claim_team_counts"><%= scalar @members %> <%= &subs::ui('agents') %> · <%= scalar @queue + scalar @assigns %> <%= &subs::ui('jobs') %> · <%= scalar @mailbox %> <%= &subs::ui('notes') %></span>
+				<span class="claim_team_counts"><%= scalar @members %> <%= &subs::ui('agents') %> · <%= $team_job_count %> <%= &subs::ui('jobs') %> · <%= scalar @mailbox %> <%= &subs::ui('notes') %></span>
 				<span class="claim_meta_right"><%= $dur->($age) %> <%= &subs::ui('since last update') %></span>
 				<button type="button" class="claim_team_detail_close" title="<%= &subs::ui('Close') %>" aria-label="<%= &subs::ui('Close') %>">✕</button>
 			</div>
@@ -568,8 +585,49 @@ my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_to
 					<button type="submit"><%= &subs::ui('Assign job') %></button>
 				</form>
 				<% } %>
-				<% if (!@queue && !@assigns) { %><p class="intelligence_empty"><%= &subs::ui('No jobs assigned to this team.') %></p><% } else { %>
+				<% if (!@working_jobs && !@queue && !@assigns) { %><p class="intelligence_empty"><%= &subs::ui('No jobs assigned to this team.') %></p><% } else { %>
 				<div class="claim_team_scroll">
+				<% if (@working_jobs) { %>
+				<div class="claim_team_subhead"><%= &subs::ui('Working on') %></div>
+				<div class="claim_team_working">
+					<% foreach my $wj (@working_jobs) {
+						my $wid = $wj->{'id'} // '';
+						my $wstatus = lc($wj->{'status'} // 'open');
+						my @wclaims = @{ $claims_by_job{$wid} || [] };
+						my (@wnames, %wseen);
+						for my $wc (@wclaims) {
+							my $wa = $wc->{'agent'} // '';
+							my $wl = length($wc->{'name'} // '') ? $wc->{'name'} : ($member_names{$wa} || $wa);
+							next unless length $wl && !$wseen{$wl}++;
+							push @wnames, $wl;
+						}
+						my $wcb = $wj->{'claimed_by'} // '';
+						if (length $wcb) {
+							my $wl = $member_names{$wcb} || $wcb;
+							push @wnames, $wl unless $wseen{$wl}++;
+						}
+						my $wstart = int($wj->{'claimed_at'} || 0);
+						for my $wc (@wclaims) {
+							my $ws = int($wc->{'started'} || 0);
+							$wstart = $ws if $ws > 0 && (!$wstart || $ws < $wstart);
+						}
+						$wstart = int($wj->{'thread_started_at'} || 0) if !$wstart;
+						$wstart = int($wj->{'updated_at'} || 0) if !$wstart && $wstatus ne 'open';
+						my $welapsed = $wstart > 0 ? time() - $wstart : 0;
+						$welapsed = 0 if $welapsed < 0;
+						my $weta = int($wj->{'eta_remaining_s'} || 0);
+						$weta = int($wj->{'eta_suggested_s'} || 0) || int($wj->{'estimate_s'} || 0) unless $weta > 0; %>
+					<div class="claim_team_working_row" data-job-id="<%= $wid %>" data-status="<%= $wstatus %>">
+						<span class="wb_id"><%= $wid %></span>
+						<span class="claim_job_status claim_job_status_<%= $wstatus %>"><%= $wstatus %></span>
+						<span class="claim_progress_title"><%= $wj->{'title'} %></span>
+						<% if ($welapsed > 0) { %><span class="claim_meta" hint="<%= &subs::ui('Time since the job was claimed or its agent started') %>"><%= &subs::ui('elapsed') %> <%= $dur->($welapsed) %></span><% } %>
+						<% if ($weta > 0) { %><span class="claim_path claim_eta_chip" hint="<%= &subs::ui('Time budget from the job estimate (calibrated when suggested)') %>"><%= &subs::ui('ETA') %> ~<%= &subs::claim_eta_text($weta) %></span><% } %>
+						<% if (@wnames) { %><span class="claim_meta claim_team_working_agents" hint="<%= &subs::ui('Agents working on this job') %>"><%= join(', ', @wnames) %></span><% } %>
+					</div>
+					<% } %>
+				</div>
+				<% } %>
 				<% if (@queue) { %>
 				<div class="claim_team_subhead"><%= &subs::ui('Assigned jobs') %></div>
 				<div class="claim_team_queue">

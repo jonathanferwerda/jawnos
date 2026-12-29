@@ -770,6 +770,7 @@ my $_claim_view = sub {
 			id => $_claim_text->($c->{'id'}),
 			agent => $_claim_text->($c->{'agent'}),
 			name => $_claim_text->($c->{'name'}),
+			job_id => $_claim_text->($c->{'job_id'}),
 			task => $_claim_text->($c->{'task'}),
 			goal => $_claim_text->($c->{'goal'}),
 			next => $_claim_text->($c->{'next'}),
@@ -868,6 +869,11 @@ my $_claim_view = sub {
 			host => $_claim_text->($j->{'host'}),
 			has_prompt => (length($j->{'prompt'} // '') ? 1 : 0),
 			created_at => int($j->{'created_at'} || 0),
+			claimed_at => int($j->{'claimed_at'} || 0),
+			completed_at => int($j->{'completed_at'} || 0),
+			updated_at => int($j->{'updated_at'} || 0),
+			thread_started_at => int($j->{'thread_started_at'} || 0),
+
 			estimate_s => (defined $j->{'estimate_s'} && $j->{'estimate_s'} =~ /^\d+$/ ? int($j->{'estimate_s'}) : 0),
 			actual_s => (defined $j->{'actual_s'} && $j->{'actual_s'} =~ /^\d+$/ ? int($j->{'actual_s'}) : 0),
 			eta_suggested_s => (defined $j->{'eta_suggested_s'} && $j->{'eta_suggested_s'} =~ /^\d+$/ ? int($j->{'eta_suggested_s'}) : 0),
@@ -915,6 +921,7 @@ my $_claim_view = sub {
 			push @assigns, {
 				corr => $_claim_text->($corr),
 				state => $_claim_text->($a->{'state'}),
+				job => $_claim_text->($a->{'job'}),
 				worker => $_claim_text->($a->{'worker'} // $a->{'last_worker'}),
 				attempts => int($a->{'attempts'} || 0),
 				lease_until => int($a->{'lease_until'} || 0),
