@@ -14,6 +14,7 @@ Manager page in the host window.
 import os
 import subprocess
 import sys
+import time
 
 from . import DESKTOP_DIR, companion, core, engine, single_instance
 
@@ -315,15 +316,38 @@ def run_desktop(shell, settings, args, control_listener=None,
 
     # If the host window closes with a tray, keep the panel/tray alive (like
     # the Qt and GTK shells); without a tray, quitting the view quits the app.
+    # An abnormal host exit (crash/killed) respawns the view instead of
+    # leaving the tray app alive with a dead child (job 00000625); repeated
+    # rapid deaths hit a crash-loop cap and surface the panel instead.
     def watch_view():
         proc = state.get("proc")
-        if proc is not None and proc.poll() is not None:
-            state["proc"] = None
+        if proc is None or proc.poll() is None:
+            return
+        rc = proc.poll()
+        state["proc"] = None
+        if state.get("closing"):
+            return
+        if rc == 0:
+            # Clean close: preserve the tray/panel semantics above.
             if state.get("tray") is None and not state.get("panel"):
                 quit_app()
             elif state.get("tray") is None:
                 # No tray: the panel is still the way back.
                 show_panel()
+            return
+        now = time.monotonic()
+        crashes = [t for t in state.get("crashes", []) if now - t < 60]
+        crashes.append(now)
+        state["crashes"] = crashes
+        if len(crashes) >= 5:
+            show_panel()
+            return
+        try:
+            with open(page_path, "w", encoding="utf-8") as handle:
+                handle.write(shell.injected_page())
+        except Exception:
+            pass
+        spawn_view()
 
     watch_timer = QTimer(app)
     watch_timer.timeout.connect(watch_view)

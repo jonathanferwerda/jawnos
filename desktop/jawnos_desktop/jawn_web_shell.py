@@ -1189,43 +1189,66 @@ class Shell:
         ]
 
     def run(self, html=None, timeout=None):
-        """Start the proxy, write the injected page, run the host, stop."""
+        """Start the proxy, write the injected page, run the host, stop.
+
+        With no timeout (the long-lived view), an abnormal host exit
+        respawns the view instead of returning to a dead session shell
+        (job 00000625); clean exits and KeyboardInterrupt return as
+        before, and five abnormal exits within a minute stop the loop
+        instead of crash-spinning against a broken host build.
+        """
         self.start_proxy()
         path = self.view_path()
         try:
-            with open(path, "w", encoding="utf-8") as handle:
-                handle.write(self.injected_page(html))
-            env = dict(os.environ)
-            if self.jawn_dir:
-                env.setdefault("JAWNOS_ROOT", self.jawn_dir)
-            proc = subprocess.Popen(self.host_argv() + [path], env=env)
-            if getattr(self, "place_window", True):
+            crashes = []
+            while True:
                 try:
-                    from . import compositor_ipc
-                    if compositor_ipc.available():
-                        settings = (self.settings if isinstance(self.settings, dict)
-                                    else core.load_settings())
-                        threading.Thread(
-                            target=place_desktop_window, args=(settings,),
-                            name="jawn-web-window-place", daemon=True).start()
+                    with open(path, "w", encoding="utf-8") as handle:
+                        handle.write(self.injected_page(html))
                 except Exception:
-                    pass
-            try:
-                return proc.wait(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                proc.terminate()
+                    if crashes:
+                        pass  # keep the last good page on a respawn
+                    else:
+                        raise
+                env = dict(os.environ)
+                if self.jawn_dir:
+                    env.setdefault("JAWNOS_ROOT", self.jawn_dir)
+                proc = subprocess.Popen(self.host_argv() + [path], env=env)
+                if getattr(self, "place_window", True):
+                    try:
+                        from . import compositor_ipc
+                        if compositor_ipc.available():
+                            settings = (self.settings if isinstance(self.settings, dict)
+                                        else core.load_settings())
+                            threading.Thread(
+                                target=place_desktop_window, args=(settings,),
+                                name="jawn-web-window-place", daemon=True).start()
+                    except Exception:
+                        pass
                 try:
-                    return proc.wait(timeout=5)
+                    rc = proc.wait(timeout=timeout)
                 except subprocess.TimeoutExpired:
-                    proc.kill()
-                    return proc.wait()
-            except KeyboardInterrupt:
-                proc.terminate()
-                try:
-                    return proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    return proc.wait()
+                    proc.terminate()
+                    try:
+                        rc = proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        rc = proc.wait()
+                except KeyboardInterrupt:
+                    proc.terminate()
+                    try:
+                        rc = proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        rc = proc.wait()
+                    return rc
+                if timeout is not None or rc == 0:
+                    return rc
+                now = time.monotonic()
+                crashes = [t for t in crashes if now - t < 60]
+                crashes.append(now)
+                if len(crashes) >= 5:
+                    return rc
         finally:
             try:
                 os.unlink(path)

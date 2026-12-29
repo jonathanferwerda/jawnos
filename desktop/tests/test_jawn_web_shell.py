@@ -428,6 +428,65 @@ class ShellAdapterTests(unittest.TestCase):
         self.assertEqual(fetched, ["https://example.test/"])
         self.assertEqual(seen.get("html"), "<p>remote</p>")
 
+    def test_shell_run_respawns_after_abnormal_host_exit(self):
+        # Job 00000625: a crashed render host must not leave the session
+        # shell alive with a dead view; a clean exit still returns.
+        def make_view():
+            view = shell.Shell("/bin/true", "jawnjs", "https://host:3000/manager")
+            view.place_window = False
+            view.start_proxy = lambda: None
+            view.stop_proxy = lambda: None
+            view.injected_page = lambda html=None: "<html>page</html>"
+            return view
+
+        def fake_popen_factory(codes, spawned):
+            def fake_popen(argv, env=None, **kwargs):
+                spawned.append(argv)
+                code = codes.pop(0)
+
+                class _Proc:
+                    def wait(self, timeout=None):
+                        if isinstance(code, BaseException):
+                            raise code
+                        return code
+
+                    def terminate(self):
+                        pass
+
+                    def kill(self):
+                        pass
+                return _Proc()
+            return fake_popen
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with unittest.mock.patch.object(shell.subprocess, "Popen",
+                                             side_effect=fake_popen_factory([-15, 0], [])), \
+                 unittest.mock.patch.object(shell, "state_dir", return_value=tmp):
+                spawned = []
+                fake = fake_popen_factory([-15, 0], spawned)
+                with unittest.mock.patch.object(shell.subprocess, "Popen", side_effect=fake):
+                    rc = make_view().run(timeout=None)
+                self.assertEqual(rc, 0)
+                self.assertEqual(len(spawned), 2, "abnormal exit respawned once")
+
+            # A bounded run (timeout given) never respawns.
+            spawned = []
+            with unittest.mock.patch.object(shell, "state_dir", return_value=tmp), \
+                 unittest.mock.patch.object(shell.subprocess, "Popen",
+                                             side_effect=fake_popen_factory([-15], spawned)):
+                rc = make_view().run(timeout=5)
+            self.assertEqual(rc, -15)
+            self.assertEqual(len(spawned), 1)
+
+            # Crash loop: five abnormal exits inside a minute stop the loop.
+            spawned = []
+            with unittest.mock.patch.object(shell, "state_dir", return_value=tmp), \
+                 unittest.mock.patch.object(shell.subprocess, "Popen",
+                                             side_effect=fake_popen_factory([-15] * 10, spawned)):
+                rc = make_view().run(timeout=None)
+            self.assertEqual(rc, -15)
+            self.assertEqual(len(spawned), 5)
+
     def test_main_routes_an_external_url_through_the_isolated_host(self):
         seen = {}
 
