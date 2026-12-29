@@ -280,6 +280,8 @@ like($loader, qr/JawnOS::Domain::Peasantry.*agent_peasant_lifecycle_tick|agent_p
 	my $p_big_rec = subs::agent_peasant_load($common, 'park-roadmap') || {};
 	is(($p_big_rec->{'status'} // ''), 'busy', 'the worker left the idle pool for its team');
 	is(($p_big_rec->{'team_id'} // ''), ($bt->{'id'} // ''), 'the peasant record points at its team');
+	unlike($bt->{'id'}, qr/^\d+$/, 'the auto-created team gets a name, not a number');
+	ok((grep { $_ eq $bt->{'id'} } subs::agent_team_name_pool()), 'the auto team id comes from the 200-name pool');
 
 	# A second ensure and a later sweep neither duplicate the team.
 	my ($again) = subs::agent_peasant_ensure_roadmap_team($common, 'park-roadmap', now => $t);
@@ -342,6 +344,41 @@ like($loader, qr/JawnOS::Domain::Peasantry.*agent_peasant_lifecycle_tick|agent_p
 	is(scalar($team_for_root->('92000004')), 0, 'a team with the slice task counts as associated');
 	my ($task_after) = subs::agent_team_load($common, 'task-team');
 	is(($task_after->{'leader'} // ''), 'park-task', 'the first idle worker leads a task-matched empty team');
+
+	# An existing team already assigned the roadmap job is reused instead of a new one.
+	$write_job->('92000008', title => 'Jawnql database engine', task => 'jawnql', labels => ['roadmap', 'database']);
+	for my $i (1..4) {
+		$write_job->(sprintf('920000%02d', 80 + $i), title => "Jawnql slice $i",
+			task => "jawnql-slice-$i", labels => ['slice'], parent_id => '92000008');
+	}
+	my ($db_team, $db_terr) = subs::agent_team_create($common, id => 'db', leader => 'db-lead');
+	ok(ref $db_team eq 'HASH', 'an existing db team is created') or diag($db_terr // '');
+	my ($db_rec) = subs::agent_team_load($common, 'db');
+	$db_rec->{'assignments'} = { 'jawnql-roadmap' => {
+		corr => 'jawnql-roadmap', state => 'queued', job => '92000081', worker => undef,
+		created_at => $t, updated_at => $t,
+	} };
+	subs::agent_team_save($common, $db_rec);
+	$write_claim_job->('91000019', 'park-db', '92000081', $t);
+	subs::agent_peasant_register($common, agent => 'park-db', ttl => 1800);
+	is(scalar($team_for_root->('92000008')), 0, 'an existing team assigned the roadmap job is reused, not duplicated');
+	my ($db_after) = subs::agent_team_load($common, 'db');
+	is(($db_after->{'leader'} // ''), 'db-lead', 'the existing db team keeps its leader');
+	ok($db_after->{'members'}{'park-db'}, 'the idle worker joins the existing db team');
+
+	# A team whose id names the roadmap's work is reused by word match too.
+	$write_job->('92000009', title => 'Database tools', task => 'tools-roadmap', labels => ['roadmap', 'database']);
+	for my $i (1..4) {
+		$write_job->(sprintf('920000%02d', 90 + $i), title => "Tools slice $i",
+			task => "tools-roadmap-slice-$i", labels => ['slice'], parent_id => '92000009');
+	}
+	my ($word_team, $word_terr) = subs::agent_team_create($common, id => 'database-wizards');
+	ok(ref $word_team eq 'HASH', 'a database-wizards team is created') or diag($word_terr // '');
+	$write_claim_job->('91000020', 'park-word', '92000091', $t);
+	subs::agent_peasant_register($common, agent => 'park-word', ttl => 1800);
+	is(scalar($team_for_root->('92000009')), 0, 'a team whose id names the work is reused by word match');
+	my ($word_after) = subs::agent_team_load($common, 'database-wizards');
+	is(($word_after->{'leader'} // ''), 'park-word', 'the first idle worker leads the empty matching team');
 
 	# A claim on the roadmap root itself is not a slice.
 	$write_job->('92000005', title => 'Root-claimee roadmap', task => 'root-roadmap', labels => ['roadmap']);

@@ -56,6 +56,7 @@ is($rc, 0, 'create rc=0') or diag('stderr=' . $err);
 ok($d && $d->{ok}, 'create ok') or diag($err);
 my $tid = $d && $d->{team}{id};
 ok($tid, 'team id returned') or diag(explain($d));
+unlike($tid, qr/^\d+$/, 'a CLI team without --id is named from the pool, not numbered');
 
 ($rc, $d, $err) = run_cli('add', '--id', $tid, '--agent', 'worker-1', '--role', 'worker',
 	'--leader', 'lead-1', '--notify', '--from', 'owner-1', '--json');
@@ -115,6 +116,8 @@ is(scalar @{ $d->{messages} }, 0, 'wait for an unmatched agent times out with no
 is($rc, 0, 'create team2 rc=0') or diag('stderr=' . $err);
 my $tid2 = $d->{team}{id};
 ok($tid2, 'team2 id');
+unlike($tid2, qr/^\d+$/, 'a second CLI team without --id also gets a name');
+isnt($tid2, $tid, 'the second unnamed team picks a different free name');
 run_cli('remove', '--id', $tid2, '--agent', 'tmp-lead', '--json');
 
 ($rc, $d, $err) = run_cli('add', '--id', $tid2, '--agent', 'worker-2',

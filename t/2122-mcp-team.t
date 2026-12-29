@@ -162,6 +162,10 @@ sub call {
 
 sub text { my ($m) = @_; return $m && $m->{result}{content}[0]{text} // '' }
 
+require "$root/lib/JawnOS/Domain/AgentTeams.pm";
+my $auto_tid = subs::agent_team_pick_name("$repo/.git");
+ok(length $auto_tid, 'the temp-board auto team name is predictable before create');
+
 my ($code, $msgs, $err) = run_mcp_steps($repo, {},
 	{ jsonrpc => '2.0', id => 1, method => 'tools/list' },
 	call(2, 'jawnos_team', {
@@ -169,10 +173,10 @@ my ($code, $msgs, $err) = run_mcp_steps($repo, {},
 		worktree => 'task', scope => 'teamscope01',
 	}),
 	call(3, 'jawnos_team', {
-		action => 'roster', id => '00000001', worktree => 'task', scope => 'teamscope01',
+		action => 'roster', id => $auto_tid, worktree => 'task', scope => 'teamscope01',
 	}),
 	call(4, 'jawnos_team', {
-		action => 'add', id => '00000001', member => 'worker-1', role => 'worker',
+		action => 'add', id => $auto_tid, member => 'worker-1', role => 'worker',
 		worktree => 'task', scope => 'teamscope01',
 	}),
 	call(5, 'jawnos_team', {
@@ -235,6 +239,8 @@ is($msgs->[1]{result}{isError}, 0, 'create succeeds through MCP') or diag($creat
 like($create_text, qr/"ok":true/, 'create returns a JSON ok payload');
 my ($tid) = ($create_text =~ /"id":"([^"]+)"/);
 ok(defined $tid && length $tid, 'create returns a team id') or diag($create_text);
+is($tid, $auto_tid, 'create without an id uses the task-relevant pool name');
+unlike($tid, qr/^\d+$/, 'the MCP create team id is a name, not a number');
 like($create_text, qr/lead-1/, 'create records the leader');
 
 my $roster = $msgs->[2]{result}{content}[0]{text} // '';

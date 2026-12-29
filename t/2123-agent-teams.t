@@ -43,6 +43,8 @@ my ($r, $err) = subs::agent_team_create($common,
 ok(!$err, 'team created') or diag("err=$err");
 my $id = $r->{id};
 ok($id, 'team has an id');
+unlike($id, qr/^\d+$/, 'a team created without an id gets a name, not a number');
+ok((grep { $_ eq $id } subs::agent_team_name_pool()), 'the auto-named team id comes from the 200-name pool');
 is($r->{leader}, 'lead-1', 'creator is leader');
 is($r->{members}{'lead-1'}{role}, 'leader', 'lead-1 rostered as leader');
 is($r->{root_job}, '00000032', 'root job linked');
@@ -228,6 +230,39 @@ ok(!subs::claim_message_matches_agent($hm, 'worker-2'), 'ClaimMessages does not 
 	is($sr2->{'leader'}, '', 'the stale leader seat drops');
 	ok($sr2->{'members'}{'db-worker'}, 'a live worker stays');
 	is($sr2->{'members'}{'db-worker'}{'role'}, 'worker', 'the live worker is not auto-promoted');
+}
+
+# ---- team names: 200 task-themed pool, suggestions and create-time reuse -----
+{
+	my @pool = subs::agent_team_name_pool();
+	is(scalar @pool, 200, 'the team name pool offers 200 names');
+	is(scalar(keys %{ { map { lc($_) => 1 } @pool } }), 200, 'the 200 team names are unique');
+	my @bad = grep { !subs::agent_team_valid_id($_) } @pool;
+	is_deeply(\@bad, [], 'every team name is a valid team id');
+
+	my $ncommon = tempdir(CLEANUP => 1);
+	make_path("$ncommon/agent-claims");
+	my $data = subs::agent_team_name_suggestions($ncommon,
+		task => 'jawnql', title => 'sealed database engine replacing sqlite3', labels => ['database']);
+	is(scalar @{ $data->{names} || [] }, 200, 'suggestions carry all 200 names');
+	ok((grep { $_ eq 'data' } @{ $data->{themes} || [] }), 'the database task matches the data theme');
+	my $data_pick = $data->{recommended}[0] // '';
+	ok((grep { $_ eq $data_pick } @pool), 'the first recommendation comes from the pool');
+	my %dargs = (task => 'jawnql', title => 'sealed database engine replacing sqlite3', labels => ['database']);
+	my $picked = subs::agent_team_pick_name($ncommon, %dargs);
+	is($picked, $data_pick, 'the picked name is the first free recommendation');
+
+	my ($named, $nerr) = subs::agent_team_create($ncommon, leader => 'lead-db', %dargs);
+	ok($named && !$nerr, 'a team without an id is created from the recommendation') or diag($nerr // '');
+	is($named->{id}, $picked, 'the new team takes the picked task-relevant name');
+	my ($dupfit, $dferr) = subs::agent_team_create($ncommon, leader => 'lead-other', %dargs);
+	ok($dupfit && !$dferr, 'a second create for the same task answers') or diag($dferr // '');
+	is($dupfit->{id}, $named->{id}, 'create reuses the existing team that fits the task by default');
+	ok($dupfit->{reused}, 'the reused team is marked reused');
+	my ($other, $oerr) = subs::agent_team_create($ncommon, leader => 'lead-audio', task => 'studio audio patchbay');
+	ok($other && !$oerr, 'a different task creates its own team') or diag($oerr // '');
+	isnt($other->{id}, $named->{id}, 'a different task does not reuse the database team');
+	unlike($other->{id}, qr/^\d+$/, 'the second auto-named team also takes a name');
 }
 
 done_testing();

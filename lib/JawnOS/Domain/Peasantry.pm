@@ -993,19 +993,59 @@ sub _peasant_roadmap_slice_count {
 	return $n;
 }
 
-# A team is associated with the roadmap work when its root_job, a queued job or
-# its task resolves to the same roadmap root (or the roadmap/slice task).
+# Meaningful words for team/roadmap association and naming: lowercase,
+# whitespace-free tokens with short synonyms (db -> database, ui -> interface).
+my %PEASANT_TOKEN_ALIAS = (
+	db => 'database', sql => 'database', sqlite => 'database', sqlite3 => 'database',
+	docs => 'documentation', doc => 'documentation', docx => 'documentation',
+	ui => 'interface', ux => 'interface', js => 'javascript',
+);
+my %PEASANT_TOKEN_STOP = map { $_ => 1 } qw(
+	the and for with from that this into onto your our all any not but are was were has have been will can may just only also than then them they its of in on at to by an as is or be do does
+	roadmap slice team teams job jobs task tasks open done status child parent work works item items
+	build line read write fix fixes add adds new old next
+);
+
+sub _peasant_work_tokens {
+	my ($text) = @_;
+	my %tok;
+	return \%tok unless defined $text && !ref $text && length "$text";
+	for my $w (split /[^A-Za-z0-9]+/, lc "$text") {
+		next unless length $w;
+		my $v = $PEASANT_TOKEN_ALIAS{$w};
+		$w = $v if defined $v;
+		$w =~ s/s$// if length($w) > 4 && !$PEASANT_TOKEN_ALIAS{$w};
+		next if length($w) < 3;
+		next if $PEASANT_TOKEN_STOP{$w};
+		$tok{$w} = 1;
+	}
+	return \%tok;
+}
+
+# A team is associated with the roadmap work when its root_job, a queued job,
+# an assignment job or its task resolves to the same roadmap root (or the
+# roadmap/slice task), or when the team's id/task shares a meaningful word with
+# the roadmap work (for example a db team for a database roadmap).
 sub _peasant_team_for_roadmap {
 	my ($common, $jobs, $root_id, $chain) = @_;
 	my $root = _peasant_job_pad($root_id);
 	return '' unless length $root;
 	my %chain = map { $_ => 1 } @{ ref $chain eq 'ARRAY' ? $chain : [] };
-	my %tasks;
+	my (%tasks, %tokens);
 	for my $id (keys %chain) {
 		my $j = ref $jobs eq 'HASH' ? $jobs->{$id} : undef;
 		next unless ref $j eq 'HASH';
 		my $t = defined $j->{'task'} && !ref $j->{'task'} ? "$j->{'task'}" : '';
 		$tasks{$t} = 1 if length $t;
+		my @bits;
+		for my $k (qw(task title labels paths)) {
+			my $v = $j->{$k};
+			next unless defined $v;
+			if (ref $v eq 'ARRAY') { push @bits, map { defined $_ && !ref $_ ? "$_" : () } @$v; }
+			elsif (!ref $v && length "$v") { push @bits, "$v"; }
+		}
+		my $tt = _peasant_work_tokens(join(' ', @bits));
+		$tokens{$_} = 1 for keys %$tt;
 	}
 	my $belongs = sub {
 		my ($jid) = @_;
@@ -1025,6 +1065,13 @@ sub _peasant_team_for_roadmap {
 			? "$roster->{'id'}" : ($name =~ s/\.json$//r);
 		my $rj = defined $roster->{'root_job'} && !ref $roster->{'root_job'} ? "$roster->{'root_job'}" : '';
 		return $tid if length $rj && $belongs->($rj);
+		if (ref $roster->{'assignments'} eq 'HASH') {
+			for my $as (values %{ $roster->{'assignments'} }) {
+				next unless ref $as eq 'HASH';
+				my $aj = defined $as->{'job'} && !ref $as->{'job'} ? "$as->{'job'}" : '';
+				return $tid if length $aj && $belongs->($aj);
+			}
+		}
 		if (ref $roster->{'queue'} eq 'ARRAY') {
 			for my $q (@{ $roster->{'queue'} }) {
 				my $qj = ref $q eq 'HASH' ? ($q->{'job'} // '') : $q;
@@ -1033,6 +1080,13 @@ sub _peasant_team_for_roadmap {
 		}
 		my $task = defined $roster->{'task'} && !ref $roster->{'task'} ? "$roster->{'task'}" : '';
 		return $tid if length $task && $tasks{$task};
+		if (%tokens) {
+			my $name_bits = defined $roster->{'name'} && !ref $roster->{'name'} ? "$roster->{'name'}" : '';
+			my $rt = _peasant_work_tokens(join(' ', $tid, $name_bits, $task));
+			for my $tk (keys %$rt) {
+				return $tid if $tokens{$tk};
+			}
+		}
 	}
 	return '';
 }
@@ -1091,13 +1145,34 @@ sub agent_peasant_ensure_roadmap_team {
 		my $roadmap = $jobs->{$root_id};
 		my $task = (ref $roadmap eq 'HASH' && defined $roadmap->{'task'} && !ref $roadmap->{'task'})
 			? "$roadmap->{'task'}" : '';
-		my %args = (root_job => $root_id);
+		my %args = (root_job => $root_id, chain_jobs => [ @{ $chain || [] } ]);
 		$args{'task'} = $task if length $task;
+		if (ref $roadmap eq 'HASH') {
+			my @bits;
+			for my $k (qw(task title labels paths)) {
+				my $v = $roadmap->{$k};
+				next unless defined $v;
+				if (ref $v eq 'ARRAY') { push @bits, map { defined $_ && !ref $_ ? "$_" : () } @$v; }
+				elsif (!ref $v && length "$v") { push @bits, "$v"; }
+			}
+			$args{'title'} = $roadmap->{'title'} if defined $roadmap->{'title'} && !ref $roadmap->{'title'};
+			$args{'labels'} = $roadmap->{'labels'} if ref $roadmap->{'labels'} eq 'ARRAY';
+			$args{'paths'} = $roadmap->{'paths'} if ref $roadmap->{'paths'} eq 'ARRAY';
+			my $ctx = join(' ', @bits);
+			$args{'name_context'} = $ctx if length $ctx;
+		}
 		my ($team, $err) = agent_team_create($common, %args);
 		return (undef, $err || 'could not create the roadmap team')
 			if $err || ref $team ne 'HASH';
 		$team_id = $team->{'id'} // '';
-		$made_team = 1;
+		if ($team->{'reused'}) {
+			my $members = ref $team->{'members'} eq 'HASH' ? $team->{'members'} : {};
+			$lead = defined $team->{'leader'} && !ref $team->{'leader'} ? "$team->{'leader'}" : '';
+			$has_leader = length($lead) ? 1 : 0;
+			$has_members = keys %$members ? 1 : 0;
+		} else {
+			$made_team = 1;
+		}
 	}
 	else {
 		my ($roster, $lerr) = agent_team_load($common, $team_id);

@@ -159,6 +159,311 @@ sub agent_team_valid_id {
 	return defined $id && $id =~ /^[A-Za-z0-9_.-]{1,64}$/ ? 1 : 0;
 }
 
+# ---- team names -------------------------------------------------------------
+# A fixed pool of 200 awesome-sounding team names (slug-safe: lowercase letters
+# and hyphens, so a name can be the team id and address team:<name>/<agent>).
+# Names are grouped by the work theme they suit and a new team is recommended
+# the first free name from the themes its task/title/labels/paths mention (then
+# the general names, then the rest). Auto-created teams use the name as their id
+# instead of a number.
+my %TEAM_NAME_THEMES = (
+	data => {
+		keywords => [qw(database db sql sqlite jawnql storage store schema query index record migration cache vault ledger persistence persist tuple column row shard)],
+		names => [qw(iron-vault ledger-lancer query-quill schema-scout shard-sprinter tuple-tiger index-imp vault-vanguard record-raptor column-comet)],
+	},
+	engine => {
+		keywords => [qw(engine runtime core compiler compile interpreter rust cargo wasm vm parser parse byte binary syntax kernel stack)],
+		names => [qw(rust-rocket core-comet parser-panther byte-bastion kernel-kraken stack-sentinel binary-blaze compiler-cobra runtime-rhino syntax-sable)],
+	},
+	web => {
+		keywords => [qw(web browser html css dom page template ui frontend javascript js script canvas layout render style)],
+		names => [qw(pixel-prowler dom-dynamo style-storm browser-banshee canvas-crusader layout-lancer render-ranger page-phantom script-scout web-wraith)],
+	},
+	compositor => {
+		keywords => [qw(compositor window surface wayland sway desktop shell session frame damage layer wm)],
+		names => [qw(glass-griffin frame-falcon surface-sphinx window-wisp wayland-walrus shadow-shrike scene-sabre layer-lark desktop-drake damage-dingo)],
+	},
+	audio => {
+		keywords => [qw(audio sound music studio voice speech whisper mic synth dsp patchbay reverb melody chord tempo pitch)],
+		names => [qw(sonic-siren brass-beacon echo-eagle wave-wyrm reverb-raven melody-mantis chord-chimera tempo-titan synth-swift pitch-phoenix)],
+	},
+	media => {
+		keywords => [qw(video camera image photo film stream scan ocr media lens shutter cinema focus)],
+		names => [qw(pixel-phoenix lens-lynx frame-fury focus-falcon shutter-shark stream-strider image-imp canvas-coyote cinema-comet scan-saber)],
+	},
+	network => {
+		keywords => [qw(network net tailnet hub ssh socket websocket relay sync mqtt mesh link host server api packet beacon)],
+		names => [qw(packet-panther node-nighthawk relay-raptor mesh-mammoth signal-stag socket-sprite beacon-brigade link-lantern hub-hydra pulse-pilot)],
+	},
+	security => {
+		keywords => [qw(security auth login ticket key crypto vault permission role access encrypt privacy guard cipher token lock)],
+		names => [qw(cipher-condor sentinel-saber key-keeper shield-shrike guardian-griffin phantom-phalanx lock-lynx ward-wyvern rune-ranger gate-golem)],
+	},
+	mobile => {
+		keywords => [qw(phone android app apk mobile sms call reception handset bluetooth ble dial ring)],
+		names => [qw(pocket-panther android-albatross handset-hawk signal-sprite dial-dragon ring-rhino mobile-mamba ble-banshee call-corsair text-templar)],
+	},
+	hardware => {
+		keywords => [qw(firmware esp32 lora ota hardware sensor device serial print printer gpio usb midi circuit silicon)],
+		names => [qw(iron-otter spark-sparrow circuit-coyote solder-sable silicon-stag lora-lantern ota-oracle sensor-siren device-drake serial-shrike)],
+	},
+	docs => {
+		keywords => [qw(docs doc readme spec guide help manual write story note roadmap plan atlas chapter)],
+		names => [qw(quill-quasar ink-ibex parchment-prowler scroll-sage tome-tiger pen-phoenix atlas-author margin-mantis chapter-chimera note-navigator)],
+	},
+	quality => {
+		keywords => [qw(test tests qa verify audit lint fix bug check coverage benchmark calibration trial proof gauge)],
+		names => [qw(proof-panther verify-viper audit-archer test-titan bug-bane check-cheetah proof-phoenix lint-lancer trial-tiger gauge-griffin)],
+	},
+	ai => {
+		keywords => [qw(ai agent guide model coding prompt llm assistant persona character affect logic prolog inference neural cognition)],
+		names => [qw(neural-nomad prompt-panther oracle-owl logic-lancer persona-phoenix mind-mantis agent-arc cognition-cobra muse-mammoth sage-sparrow)],
+	},
+	teams => {
+		keywords => [qw(job jobs queue claim peasant team land release build ci deploy script cron schedule monitor crew squad legion)],
+		names => [qw(crew-comet squad-sable legion-lark cohort-condor unit-unicorn rally-raptor vanguard-vixen squad-stallion team-tempest guild-golem)],
+	},
+	office => {
+		keywords => [qw(office writer spreadsheet presentation docx xlsx pdf market shopping chat mail email calendar contacts sheet receipt)],
+		names => [qw(ledger-lark market-mantis mail-marlin calendar-comet writer-wren sheet-shrike deck-drake receipt-raider chat-chameleon contact-coyote)],
+	},
+	home => {
+		keywords => [qw(house home room light lighting scene show stage playlist album appliance thermostat cue set fader lumen)],
+		names => [qw(lumen-lark stage-storm house-hydra room-raven light-lynx show-shrike cue-comet set-sage scene-sparrow fader-falcon)],
+	},
+	infra => {
+		keywords => [qw(install installer windows linux platform packaging upgrade migration update stable channel package rollout deploy)],
+		names => [qw(platform-phoenix install-ibis upgrade-urchin stable-stallion channel-chimera package-panther rollout-raptor deploy-dragon shell-shrike migrate-mammoth)],
+	},
+	design => {
+		keywords => [qw(design style theme icon layout color colour font typography asset label glyph palette hue prism)],
+		names => [qw(prism-panther palette-phoenix icon-impala glyph-griffin layout-lion hue-hydra font-falcon form-fox style-stag label-lynx)],
+	},
+	explore => {
+		keywords => [qw(research explore discover audit inspect probe survey measure baseline profile compass scout vista trace map)],
+		names => [qw(compass-cobra probe-pelican scout-sable survey-sphinx compass-condor vista-viper map-mantis glean-griffin trace-tiger measure-moth)],
+	},
+);
+my @TEAM_NAME_GENERAL = qw(
+	nova-nemesis zenith-zephyr apex-avenger crown-crusader titan-tempest
+	stellar-striker aurora-arbiter onyx-oracle vortex-viper nexus-nighthawk
+);
+
+my %TEAM_NAME_TOKEN_ALIAS = (
+	db => 'database', sql => 'database', sqlite => 'database', sqlite3 => 'database',
+	docs => 'documentation', doc => 'documentation', docx => 'documentation',
+	ui => 'interface', ux => 'interface',
+	js => 'javascript', web => 'web',
+);
+my %TEAM_NAME_STOPWORDS = map { $_ => 1 } qw(
+	the and for with from that this into onto your our all any not but are was were has have been will can may just only also than then them they its of in on at to by an as is or be do does
+	roadmap slice team teams job jobs task tasks open done status child parent work works item items
+	build line read write fix fixes add adds new old next
+);
+
+sub agent_team_name_pool {
+	my @names = @TEAM_NAME_GENERAL;
+	for my $theme (sort keys %TEAM_NAME_THEMES) {
+		push @names, @{ $TEAM_NAME_THEMES{$theme}{'names'} };
+	}
+	return @names;
+}
+
+sub _team_name_shuffle {
+	my ($seed, $items) = @_;
+	my @a = @{ ref $items eq 'ARRAY' ? $items : [] };
+	my $h = 2166136261;
+	for my $ch (split //, defined $seed ? "$seed" : '') {
+		$h ^= ord($ch);
+		$h = ($h * 16777619) & 0xFFFFFFFF;
+	}
+	$h ||= 0x9E3779B9;
+	for (my $i = $#a; $i > 0; $i--) {
+		$h ^= ($h << 13) & 0xFFFFFFFF;
+		$h ^= ($h >> 17);
+		$h ^= ($h << 5) & 0xFFFFFFFF;
+		$h &= 0xFFFFFFFF;
+		my $j = $h % ($i + 1);
+		@a[$i, $j] = @a[$j, $i];
+	}
+	return \@a;
+}
+
+sub _team_name_context_text {
+	my ($o) = @_;
+	$o = {} unless ref $o eq 'HASH';
+	my @bits;
+	for my $k (qw(context name_context task title goal labels paths theme note body)) {
+		my $v = $o->{$k};
+		next unless defined $v;
+		if (ref $v eq 'ARRAY') { push @bits, map { defined $_ && !ref $_ ? "$_" : () } @$v; }
+		elsif (!ref $v && length "$v") { push @bits, "$v"; }
+	}
+	return lc join(' ', @bits);
+}
+
+sub _team_name_tokens {
+	my ($text) = @_;
+	my %tok;
+	return \%tok unless defined $text && !ref $text && length "$text";
+	for my $w (split /[^A-Za-z0-9]+/, lc "$text") {
+		next unless length $w;
+		my $v = $TEAM_NAME_TOKEN_ALIAS{$w};
+		$w = $v if defined $v;
+		$w =~ s/s$// if length($w) > 4 && !$TEAM_NAME_TOKEN_ALIAS{$w};
+		next if length($w) < 3;
+		next if $TEAM_NAME_STOPWORDS{$w};
+		$tok{$w} = 1;
+	}
+	return \%tok;
+}
+
+sub _team_name_theme_hits {
+	my ($text) = @_;
+	my %score;
+	return \%score unless defined $text && length $text;
+	my %tok = map { $_ => 1 } split /[^A-Za-z0-9]+/, $text;
+	for my $theme (keys %TEAM_NAME_THEMES) {
+		my $n = 0;
+		for my $kw (@{ $TEAM_NAME_THEMES{$theme}{'keywords'} }) {
+			my $hit = length($kw) <= 3 ? ($tok{$kw} ? 1 : 0) : (index($text, $kw) >= 0 ? 1 : 0);
+			$n += $hit if $hit;
+		}
+		$score{$theme} = $n if $n > 0;
+	}
+	return \%score;
+}
+
+sub _team_name_taken_ids {
+	my ($common) = @_;
+	my %taken;
+	my $dir = agent_team_teams_dir($common);
+	return \%taken unless opendir(my $dh, $dir);
+	for my $name (readdir($dh)) {
+		next unless $name =~ /^([A-Za-z0-9_.-]+)[.]json$/;
+		my $id = $1;
+		my $roster = agent_team_read_json("$dir/$name");
+		$id = $roster->{'id'} if ref $roster eq 'HASH'
+			&& defined $roster->{'id'} && !ref $roster->{'id'} && length "$roster->{'id'}";
+		$taken{lc $id} = 1 if length $id;
+	}
+	closedir $dh;
+	return \%taken;
+}
+
+# 200 candidate names ordered for the work at hand: matching themes first (in
+# hit order, deterministic per-context shuffle inside each theme), the general
+# names next, then every remaining theme. recommended lists the first free
+# names (not already a team id) a new team may take.
+sub agent_team_name_suggestions {
+	my ($common, %o) = @_;
+	my $text = _team_name_context_text(\%o);
+	my $scores = _team_name_theme_hits($text);
+	my $seed = (defined $o{'seed'} && !ref $o{'seed'} && length "$o{'seed'}") ? "$o{'seed'}"
+		: (length $text ? $text : 'team-names');
+	my @themes = sort {
+		($scores->{$b} // 0) <=> ($scores->{$a} // 0) || $a cmp $b
+	} grep { ($scores->{$_} // 0) > 0 } keys %TEAM_NAME_THEMES;
+	my %seen;
+	my @ordered;
+	my $add = sub {
+		for my $n (@{ $_[0] }) {
+			next if $seen{lc $n}++;
+			push @ordered, $n;
+		}
+	};
+	for my $theme (@themes) {
+		$add->(_team_name_shuffle("$seed:$theme", $TEAM_NAME_THEMES{$theme}{'names'}));
+	}
+	$add->(_team_name_shuffle("$seed:general", \@TEAM_NAME_GENERAL));
+	for my $theme (sort keys %TEAM_NAME_THEMES) {
+		next if ($scores->{$theme} // 0) > 0;
+		$add->(_team_name_shuffle("$seed:$theme", $TEAM_NAME_THEMES{$theme}{'names'}));
+	}
+	my $taken = _team_name_taken_ids($common);
+	my @free = grep { !$taken->{lc $_} && agent_team_valid_id($_) } @ordered;
+	return {
+		names => \@ordered,
+		recommended => \@free,
+		themes => \@themes,
+		seed => $seed,
+	};
+}
+
+# Pick the first free recommended name for the work; '' when the pool is
+# exhausted (the caller then falls back to the next numeric id).
+sub agent_team_pick_name {
+	my ($common, %o) = @_;
+	my $sugg = agent_team_name_suggestions($common, %o);
+	my $rec = $sugg->{'recommended'} || [];
+	return @$rec ? $rec->[0] : '';
+}
+
+# Find an existing team that fits the work so create/auto-team reuses it by
+# default: the team works the same roadmap root or slice chain (as root_job, a
+# queued job or an assignment job), its task matches, or its id/name/task
+# shares a meaningful word with the requested task, title, labels or paths.
+sub agent_team_find_fit {
+	my ($common, %a) = @_;
+	my $root = agent_team_pad_id($a{'root_job'} // $a{'job'} // '');
+	my @chain = ($root);
+	if (ref $a{'chain_jobs'} eq 'ARRAY') {
+		push @chain, map { agent_team_pad_id($_) } @{ $a{'chain_jobs'} };
+	}
+	my %chain = map { $_ => 1 } grep { length $_ } @chain;
+	my $task = (defined $a{'task'} && !ref $a{'task'}) ? lc "$a{'task'}" : '';
+	$task =~ s/^\s+|\s+$//g;
+	my @ctx = ($a{'task'}, $a{'title'}, $a{'goal'}, $a{'labels'}, $a{'paths'}, $a{'name_context'}, $a{'context'});
+	my $text = _team_name_context_text({ context => [ map { ref $_ eq 'ARRAY' ? @$_ : $_ } grep { defined $_ } @ctx ] });
+	my $tokens = _team_name_tokens($text);
+	return undef unless %chain || length $task || keys %$tokens;
+	my $belongs = sub {
+		my ($jid) = @_;
+		my $p = agent_team_pad_id($jid);
+		return 0 unless length $p;
+		return 1 if %chain && $chain{$p};
+		return 0;
+	};
+	my $tdir = agent_team_teams_dir($common);
+	return undef unless opendir(my $dh, $tdir);
+	my @names = sort grep { /^[A-Za-z0-9_.-]+[.]json$/ } readdir($dh);
+	closedir $dh;
+	for my $name (@names) {
+		my $roster = agent_team_read_json("$tdir/$name");
+		next unless ref $roster eq 'HASH';
+		my $tid = (defined $roster->{'id'} && !ref $roster->{'id'} && length "$roster->{'id'}")
+			? "$roster->{'id'}" : ($name =~ s/[.]json$//r);
+		if (%chain) {
+			my $rj = defined $roster->{'root_job'} && !ref $roster->{'root_job'} ? "$roster->{'root_job'}" : '';
+			return $roster if length $rj && $belongs->($rj);
+			if (ref $roster->{'assignments'} eq 'HASH') {
+				for my $as (values %{ $roster->{'assignments'} }) {
+					next unless ref $as eq 'HASH';
+					my $aj = defined $as->{'job'} && !ref $as->{'job'} ? "$as->{'job'}" : '';
+					return $roster if length $aj && $belongs->($aj);
+				}
+			}
+			if (ref $roster->{'queue'} eq 'ARRAY') {
+				for my $q (@{ $roster->{'queue'} }) {
+					my $qj = ref $q eq 'HASH' ? ($q->{'job'} // '') : $q;
+					return $roster if defined $qj && !ref $qj && length "$qj" && $belongs->($qj);
+				}
+			}
+		}
+		my $rtask = defined $roster->{'task'} && !ref $roster->{'task'} ? lc "$roster->{'task'}" : '';
+		$rtask =~ s/^\s+|\s+$//g;
+		return $roster if length $task && length $rtask && $task eq $rtask;
+		if (keys %$tokens) {
+			my $name_bits = defined $roster->{'name'} && !ref $roster->{'name'} ? "$roster->{'name'}" : '';
+			my $rt = _team_name_tokens(join(' ', $tid, $name_bits, $rtask));
+			for my $tk (keys %$rt) {
+				return $roster if $tokens->{$tk};
+			}
+		}
+	}
+	return undef;
+}
+
 # ---- roster -----------------------------------------------------------------
 
 sub agent_team_load {
@@ -231,7 +536,20 @@ sub agent_team_create {
 		my $tdir = agent_team_teams_dir($common);
 		my $id = $a{'id'};
 		if (!defined $id || !length $id) {
-			$id = agent_team_next_numeric_id($tdir);
+			# Use an existing team that fits the work by default; otherwise
+			# take the first free task-relevant name from the 200-name pool.
+			my ($fit) = agent_team_find_fit($common, %a);
+			if (ref $fit eq 'HASH') {
+				my $fid = defined $fit->{'id'} && !ref $fit->{'id'} ? "$fit->{'id'}" : '';
+				if (length $fid) {
+					my ($fresh) = agent_team_load($common, $fid);
+					$fresh = $fit unless ref $fresh eq 'HASH';
+					$fresh->{'reused'} = JSON::PP::true;
+					return ($fresh, '');
+				}
+			}
+			$id = agent_team_pick_name($common, %a);
+			$id = agent_team_next_numeric_id($tdir) unless defined $id && length $id;
 		}
 		return (undef, "invalid team id $id") unless agent_team_valid_id($id);
 		my $path = "$tdir/$id.json";
