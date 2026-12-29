@@ -471,8 +471,8 @@ subs::power_idle_set({ enabled => 1, minutes => 10 });
 	is($phone_settings{'adaptive_brightness'}, 'yes', 'the profile adaptive choice reaches the bridge');
 	my @writes = grep { $_->[0] eq 'device.settings' && exists $_->[1]{'value'} } @phone_calls;
 	is_deeply([ map { $_->[1]{'name'} } @writes ],
-		[qw(brightness refresh_rate adaptive_brightness)],
-		'adaptive brightness is written after the brightness percentage');
+		[qw(refresh_rate adaptive_brightness)],
+		'adaptive On skips the fixed brightness level and writes refresh then adaptive last');
 	is($writes[-1][1]{'value'}, 'yes', 'and the last write turns adaptive brightness on');
 	*subs::device_setter = sub { 'computer' };
 }

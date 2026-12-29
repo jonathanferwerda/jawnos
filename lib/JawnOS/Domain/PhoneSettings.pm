@@ -198,12 +198,19 @@ sub phone_profile_apply {
 	# overrides the built-in default for this plan.
 	$want->{'adaptive_brightness'} = $adaptive
 		if defined $adaptive && $adaptive =~ /^(?:yes|no)$/;
+	# Adaptive brightness means Android owns the level. Writing the profile's
+	# fixed manual percentage in the same switch can be treated as an auto
+	# override and flash the panel; leave the level to the system. Manual
+	# profiles (adaptive no) keep the percentage write below.
+	delete $want->{'brightness'}
+		if ($want->{'adaptive_brightness'} // '') eq 'yes';
 	my %applied;
 	my @errors;
 	my $supported = 1;
 	my @names = sort grep { $_ ne 'adaptive_brightness' } keys %{$want};
-	# Adaptive brightness goes last: the app's brightness write switches the
-	# phone to manual mode, so the adaptive selection must be applied after it.
+	# Apply the final automatic/manual mode after the other display and radio
+	# writes; manual profiles write their level first, while auto profiles omit
+	# the fixed brightness level above.
 	push @names, 'adaptive_brightness' if exists $want->{'adaptive_brightness'};
 	foreach my $name (@names) {
 		my $value = $want->{$name};

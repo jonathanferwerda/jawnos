@@ -178,7 +178,12 @@ my $saver_state = 0;
 	ok($adaptive->{'ok'}, 'applying balanced with adaptive brightness succeeds');
 	is($settings{'adaptive_brightness'}, 'yes', 'the profile block adaptive selection is applied');
 	my @writes = grep { $_->[0] eq 'device.settings' && exists $_->[1]{'value'} } @calls;
-	is($writes[-1][1]{'name'}, 'adaptive_brightness', 'adaptive brightness is written after the brightness percentage');
+	my @write_names = map { $_->[1]{'name'} } @writes;
+	is_deeply(\@write_names, [qw(refresh_rate adaptive_brightness)],
+		'adaptive On skips the fixed brightness level and writes refresh then adaptive last');
+	ok(!(grep { $_ eq 'brightness' } @write_names),
+		'no manual brightness percentage is sent while Android adaptive brightness owns the screen');
+	is($write_names[-1], 'adaptive_brightness', 'adaptive brightness is still the final display write');
 
 	$saver_state = 0;
 	my $saved = subs::phone_profile_apply('saver');
