@@ -166,7 +166,10 @@ def jawn_web_host_argv(host, runtime, page_url, row, *, title="",
         "--width", str(size_w),
         "--height", str(size_h),
         "--content-view",
-        "--app-id", ident,
+        # The compositor binds page surfaces by the jawnos-window: app_id
+        # prefix (wm.c); a bare ident only matched via the title fallback
+        # (job 00000400). The Rust host strips/re-adds it idempotently.
+        "--app-id", PAGE_SURFACE_PREFIX + ident,
     ]
 
 

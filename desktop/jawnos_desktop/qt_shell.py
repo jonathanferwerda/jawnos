@@ -3204,7 +3204,11 @@ def main(argv=None):
     # places/stacks it, and the coordinator stops painting the DOM window.
     content_view_state = {"views": {}, "enabled": None, "timer": None,
                           "reports": {}, "coordinator_rows": [],
-                          "coordinator_retired": False}
+                          "coordinator_retired": False,
+                          # Rows the coordinator still wants, by ident: kept
+                          # across report retirement so a crashed host view
+                          # can respawn (job 00000400).
+                          "wanted_rows": {}, "respawn_times": {}}
 
     def content_views_enabled():
         cached = content_view_state.get("enabled")
@@ -3592,12 +3596,29 @@ def main(argv=None):
             proc = entry.get("proc")
             if proc is not None:
                 try:
-                    exited = proc.poll() is not None
+                    rc = proc.poll()
                 except Exception:
-                    exited = False
-                if exited:
+                    rc = None
+                if rc is not None:
+                    # Capture row/rc before close pops the report: an
+                    # abnormal host exit respawns the wanted row instead of
+                    # leaving the compositor with a dead surface that no
+                    # later sync reopens (job 00000400). Clean exits close.
+                    row = (content_view_state.get("wanted_rows") or {}).get(ident)
+                    if row is None:
+                        row = entry.get("row")
+                    engine_kind = entry.get("engine")
                     _content_view_close(ident)
                     closed_any = True
+                    if (rc != 0 and engine_kind == "jawn-web"
+                            and isinstance(row, dict)):
+                        now = time.monotonic()
+                        times = [t for t in (content_view_state.get("respawn_times") or {}).get(ident, [])
+                                 if now - t < 60]
+                        times.append(now)
+                        content_view_state.setdefault("respawn_times", {})[ident] = times
+                        if len(times) < 5:
+                            _content_view_open(row)
         if closed_any:
             try:
                 merged = _merged_page_rows()
@@ -3637,12 +3658,19 @@ def main(argv=None):
             return
         plan = content_views.plan(rows,
                                   list(content_view_state["views"].keys()))
+        wanted = content_view_state.setdefault("wanted_rows", {})
         for ident in plan["close"]:
+            wanted.pop(ident, None)
             _content_view_close(ident)
         for row in plan["open"]:
+            ident = str(row.get("id") or "").strip()
+            if ident:
+                wanted[ident] = dict(row)
             _content_view_open(row)
         for row in plan["update"]:
             ident = str(row.get("id") or "").strip()
+            if ident:
+                wanted[ident] = dict(row)
             entry = content_view_state["views"].get(ident)
             if entry is None:
                 _content_view_open(row)

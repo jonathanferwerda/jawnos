@@ -181,7 +181,7 @@ class JawnWebArgvTests(unittest.TestCase):
         self.assertEqual(argv[0], "/staged/jawn-web")
         self.assertEqual(argv[1], "host")
         self.assertIn("--content-view", argv)
-        self.assertEqual(argv[argv.index("--app-id") + 1], "window_10")
+        self.assertEqual(argv[argv.index("--app-id") + 1], "jawnos-window:window_10")
         self.assertEqual(argv[argv.index("--runtime") + 1], "jawnjs")
         self.assertIn("--first-party", argv)
         self.assertIn("--route-bridge", argv)
