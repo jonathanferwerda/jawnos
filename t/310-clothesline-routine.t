@@ -2216,6 +2216,22 @@ is(sprintf('%.4f', $early_rests->{'rests'}[0]{'stop_hour'}), sprintf('%.4f', $la
 		'a bedtime pill due within two hours, or overdue, is not trimmed by the night guard');
 	my $ng2 = subs::clothesline_night_guard([{ app => 'sleep' }], $ng_scan, $ng_now, {});
 	is_deeply($ng2, [], 'a bedtime pill with no due minute is still trimmed before the night hour');
+	# The horizon reads an occurrence row's elapsed minute, not its integer
+	# hour: a 3am median at 1am is an hour away, not the whole hour past 3.
+	my $hz_scan = { apps => { sleep => { hour => 3 } }, day => { start => $ng_start }, current => {}, running => {} };
+	my $hz = subs::clothesline_head_horizon(
+		[{ app => 'sleep', hour => 3, elapsed_min => 960 }, { app => 'sleep', hour => 3, elapsed_min => 1400 }],
+		$hz_scan, $ng_now, {}, 0, 0);
+	is(scalar @{$hz}, 1, 'the horizon keeps the occurrence due by its elapsed minute');
+	is($hz->[0]{'elapsed_min'}, 960, 'and trims the one hours past it');
+	# A daily step is not a periodic rhythm however its episodes gap: bed
+	# taken most days passes on recent days, a weekly step on rhythm evidence.
+	ok(subs::clothesline_rail_candidate_ok('bed', { cadence => 1, recent_days => 13, due => 1,
+		rhythm_cadence => 8, rhythm_episodes => 5, rhythm_regular => 1, rhythm_fresh => 1, rhythm_confidence => 0.75 }),
+		'a daily step is judged by its recent days, not its episode gaps');
+	ok(!subs::clothesline_rail_candidate_ok('weekly', { cadence => 7, recent_days => 2, due => 1,
+		rhythm_cadence => 7, rhythm_episodes => 5, rhythm_regular => 1, rhythm_fresh => 1, rhythm_confidence => 0.75 }),
+		'a weekly step still has to clear the rhythm confidence bar');
 }
 
 done_testing();

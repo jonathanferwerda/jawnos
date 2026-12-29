@@ -1031,7 +1031,13 @@ sub clothesline_head_horizon {
 				my $row = $daily->{'apps'}{$app};
 				my $hour = (ref $_ eq 'HASH' && defined $_->{'hour'} && $_->{'hour'} =~ /^\d+$/) ? (0 + $_->{'hour'})
 					: (ref $row eq 'HASH' ? $row->{'hour'} : undef);
-				if (!defined $hour || $hour !~ /^\d+$/) { $keep = 1; }
+				# An occurrence row knows its due minute since the day's start:
+				# the integer hour alone inflates it (a 3am median reads as
+				# the whole hour ahead), so the elapsed minute is the offset.
+				if (ref $_ eq 'HASH' && defined $_->{'elapsed_min'} && $_->{'elapsed_min'} =~ /^\d+$/) {
+					$keep = ((0 + $_->{'elapsed_min'}) * 60000) <= $elapsed + $horizon ? 1 : 0;
+				}
+				elsif (!defined $hour || $hour !~ /^\d+$/) { $keep = 1; }
 				else {
 					my $off = (($hour - $start_hour) % 24) * 3600000;
 					$keep = $off <= $elapsed + $horizon ? 1 : 0;
@@ -2223,8 +2229,13 @@ sub clothesline_rail_candidate_ok {
     my $cadence = defined $row->{'cadence'} ? (0 + $row->{'cadence'}) : 1;
     $cadence = 1 if $cadence < 1;
     my $rhythm_cadence = $row->{'rhythm_cadence'};
-    my $periodic = (defined $rhythm_cadence && $rhythm_cadence >= 5)
-        || ((!defined $rhythm_cadence || $rhythm_cadence == 0) && $cadence >= 5);
+    # Periodic means the step's own cadence is weekly or slower. A daily
+    # step whose episodes happen to gap eight days apart (bed, taken in
+    # bursts) is a daily habit, judged by the recent-days bar below, not
+    # by the rhythm confidence its episodes fail.
+    my $periodic = $cadence >= 5
+        && ((defined $rhythm_cadence && $rhythm_cadence >= 5)
+            || (!defined $rhythm_cadence || $rhythm_cadence == 0));
     if ($periodic) {
         return &clothesline_rail_periodic_ok($row);
     }

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7771 - clothesline filters: horizon by elapsed minute, periodic bar needs cadence>=5
 - v0.1.7770 - clothesline night guard: leave occurrence bedtime pills due within two hours
 - v0.1.7769 - agent names: offer 100 name ideas and recommend a free one
 - v0.1.7768 - clothesline anticipatory: occurrence-wave model replaces canonical-day head
