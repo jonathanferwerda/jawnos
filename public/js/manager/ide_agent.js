@@ -2692,6 +2692,23 @@ function ideClaimsRefresh(win) {
 			if (sig && sig === (target.attr('data-signature') || '')) { return; }
 			var searches = target.find('.claim_audit_search, .claim_filter_search');
 			var searchHad = [];
+			var scrollHad = [{ kind: 'pane', top: target[0].scrollTop, left: target[0].scrollLeft }];
+			target.find('.claim_team_detail, .claim_team_scroll').each(function () {
+				var node = $(this);
+				var team = node.closest('.claim_team');
+				var kind = node.hasClass('claim_team_detail') ? 'detail' : 'list';
+				var section = node.closest('.claim_team_section');
+				var list = section.hasClass('claim_team_section_agents') ? 'agents'
+					: section.hasClass('claim_team_section_jobs') ? 'jobs'
+					: section.hasClass('claim_team_section_mailbox') ? 'mailbox' : '';
+				scrollHad.push({
+					kind: kind,
+					team: team.attr('data-team-id') || '',
+					list: list,
+					top: this.scrollTop,
+					left: this.scrollLeft
+				});
+			});
 			searches.each(function () {
 				var key = $(this).attr('data-panel-filter-search') || 'audit';
 				var had = document.activeElement === this;
@@ -2782,6 +2799,23 @@ function ideClaimsRefresh(win) {
 						rel.focus();
 						try { rel.setSelectionRange(promptFocus.caret.start, promptFocus.caret.end); } catch (e) {}
 					}
+				}
+			}
+			for (var spi = 0; spi < scrollHad.length; spi++) {
+				var scroll = scrollHad[spi];
+				var scrollEl = null;
+				if (scroll.kind === 'pane') {
+					scrollEl = target[0];
+				} else {
+					var scrollTeam = target.find('.claim_team').filter(function () {
+						return ($(this).attr('data-team-id') || '') === scroll.team;
+					});
+					if (scroll.kind === 'detail') { scrollEl = scrollTeam.find('.claim_team_detail')[0]; }
+					else if (scroll.list) { scrollEl = scrollTeam.find('.claim_team_section_' + scroll.list + ' .claim_team_scroll')[0]; }
+				}
+				if (scrollEl) {
+					scrollEl.scrollTop = scroll.top;
+					scrollEl.scrollLeft = scroll.left;
 				}
 			}
 		},
