@@ -12,7 +12,7 @@
 #
 #   { id, branch, sha, base, worktree, box, agent, reason, submitted_at,
 #     state, attempts, not_before, pid, started_at, finished_at, result, jobs,
-#     task }
+#     task, priority, fixes_tests, blocker_fingerprint }
 #
 # `task` is the optional timing record: the caller's scope original time and
 # survey totals, the worktree claim snapshot at enqueue, an optional model
@@ -23,6 +23,12 @@
 # `jobs` names the claim-board job ids (scripts/agent_jobs.pl) the branch's
 # commits marked with a `Jawn-Job:` trailer: the coordinator completes them when
 # the ticket lands. A partial branch names none and completes none.
+#
+# `priority` is the enqueue triage declaration (normal | urgent | blocker,
+# land_enqueue.pl --priority), `fixes_tests` the failing tests a blocker
+# ticket claims to fix (--fixes-test), and `blocker_fingerprint` the stamp
+# the coordinator writes when it auto-detects a queued trunk-blocker fix.
+# The refusal ledger behind them is triage.json in the queue dir (below).
 #
 # state: queued -> running -> landed | refused | blocked | superseded
 # queued and running are live; the rest are terminal and never retried.
@@ -1647,6 +1653,376 @@ sub suite_failed_tests {
 		push @tests, $1 unless $seen{$1}++;
 	}
 	return @tests;
+}
+
+# --- refusal triage: the queue remembers why it refused ----------------------
+#
+# A suite refusal used to be a dead end: the ticket carried its why, but the
+# next ticket against the same red trunk paid a whole suite to learn it
+# again, and the one queued branch that fixed the trunk waited its FIFO turn
+# behind every doomed ticket. The ledger in triage.json (beside the tickets,
+# so tickets() never sees it) remembers each suite failure by a stable
+# fingerprint - class, first failing test, first assertion - across drains.
+# The second refusal of one fingerprint escalates it to a trunk blocker:
+# the coordinator then lands a queued fix alone and parks the rest instead
+# of refusing them one by one (see triage_blockers and select_wave in
+# land_coordinator.pl). A fingerprint with no failing test (a suite timeout
+# under load) is remembered but never escalates: load is not a trunk bug.
+
+sub triage_path {
+	my ($dir) = @_;
+	return "$dir/triage.json";
+}
+
+sub _triage_lock {
+	my ($dir) = @_;
+	open(my $fh, '>>', "$dir/triage.lock") or return undef;
+	$fh->autoflush(1);
+	flock($fh, LOCK_EX);
+	return $fh;
+}
+
+sub _triage_read {
+	my ($dir) = @_;
+	my $path = triage_path($dir);
+	return { blockers => {} } unless -f $path;
+	open(my $fh, '<', $path) or return { blockers => {} };
+	local $/;
+	my $text = <$fh>;
+	close $fh;
+	my $data = eval { json()->decode($text // '') };
+	return { blockers => {} } unless ref $data eq 'HASH' && ref $data->{'blockers'} eq 'HASH';
+	return $data;
+}
+
+sub _triage_write {
+	my ($dir, $data) = @_;
+	my $path = triage_path($dir);
+	my $tmp  = "$path.$$.tmp";
+	open(my $fh, '>', $tmp) or return 0;
+	print $fh json()->encode($data);
+	close $fh;
+	return rename($tmp, $path) ? 1 : 0;
+}
+
+# Repo paths a failure text names (the train prefix, quotes and trailing
+# punctuation stripped): a fix for a trunk failure touches one of these, or
+# a path the failing test claims in its tests-for header.
+sub triage_paths_in_text {
+	my ($text) = @_;
+	my %seen;
+	while (($text // '') =~ m{((?:templates|public|lib|perl|scripts|t|docs|database)/[A-Za-z0-9_./\-]+)}g) {
+		my $p = $1;
+		$p =~ s/[.\-]+$//;
+		next unless length $p;
+		$seen{$p} = 1;
+	}
+	return sort keys %seen;
+}
+
+# The paths a test's `# tests-for:` header claims, read from the tree at
+# $root (the trunk copy in the coordinator, a fixture in t/2280).
+sub tests_for_paths {
+	my ($root, $test) = @_;
+	return () unless defined $root && defined $test && length $test;
+	open(my $fh, '<', "$root/$test") or return ();
+	my @paths;
+	while (my $line = <$fh>) {
+		last unless $line =~ /^#/;
+		next unless $line =~ /^#\s*tests-for:\s*(.+)$/;
+		my $rest = $1;
+		$rest =~ s/\s+$//;
+		push @paths, grep { length } map { s/,$//r } split /\s+/, $rest;
+		last;
+	}
+	close $fh;
+	return @paths;
+}
+
+sub _triage_norm {
+	my ($text) = @_;
+	$text = '' unless defined $text;
+	$text =~ s/\s+/ /g;
+	$text =~ s/^\s+|\s+$//g;
+	$text =~ s/\.\.\.$//;
+	return $text;
+}
+
+# One fingerprint for a refusal: the reason class, the first failing test
+# and its first assertion. The same trunk failure reads the same from any
+# branch (the ticket id, the train path and the wave size never enter), and
+# a branch that adds a second failure of its own still fingerprints on the
+# trunk's first. Returns (fingerprint, {failing_tests, first, paths}).
+sub refusal_fingerprint {
+	my ($class, $why, $excerpt) = @_;
+	my $text = join("\n", grep { defined } ($excerpt, $why));
+	my $failures = suite_failures($excerpt // '');
+	my %test_seen;
+	my @failing;
+	for my $t (suite_failed_tests($text), map { $_->{'test'} } @$failures) {
+		next unless defined $t && length $t && !$test_seen{$t}++;
+		next if $t eq 'unknown test';
+		push @failing, $t;
+	}
+	@failing = sort @failing;
+	my $first = '';
+	if (@$failures && @{ $failures->[0]{'assertions'} }) {
+		$first = _triage_norm($failures->[0]{'assertions'}[0]{'description'});
+	}
+	if (!length $first && defined $why) {
+		($first) = $why =~ /not ok\s+\d+\s*(?:-\s*)?([^\n]+)/;
+		$first = _triage_norm($first);
+	}
+	$first = substr($first, 0, 120) if length $first > 120;
+	my $fp = @failing
+		? join('|', $class // 'suite', $failing[0], $first)
+		: join('|', $class // 'suite', 'no-failing-test', substr(_triage_norm($why), 0, 120));
+	my @paths = triage_paths_in_text($text);
+	return ($fp, {
+		failing_tests => \@failing, first => $first, paths => \@paths,
+	});
+}
+
+# Record one refusal in the ledger (the coordinator calls this for suite
+# refusals only - a rebase or hot refusal is a property of one branch, not
+# of the trunk). Returns {fingerprint, record, count, seen_before,
+# newly_escalated}; the caller broadcasts once on newly_escalated and stays
+# quiet on a repeat, instead of an emergency note per doomed ticket.
+sub triage_record_refusal {
+	my ($dir, %a) = @_;
+	return undef unless defined $dir && length $dir;
+	my $class = $a{'class'} // 'suite';
+	my ($fp, $info) = refusal_fingerprint($class, $a{'why'}, $a{'excerpt'});
+	my $at = $a{'at'} // time;
+	my $lock = _triage_lock($dir);
+	return undef unless $lock;
+	my $data = _triage_read($dir);
+	my $rec = $data->{'blockers'}{$fp};
+	my $count_before = $rec ? ($rec->{'count'} // 0) : 0;
+	if (!$rec) {
+		$rec = {
+			fingerprint => $fp, class => $class,
+			failing_tests => [@{$info->{'failing_tests'}}], first => $info->{'first'},
+			paths => [], count => 0, branches => {}, tickets => [],
+			first_at => $at, status => 'watching', escalations => 0,
+		};
+		$data->{'blockers'}{$fp} = $rec;
+	}
+	$rec->{'count'} = ($rec->{'count'} // 0) + 1;
+	$rec->{'last_at'} = $at;
+	my $branch = $a{'ticket'} ? ($a{'ticket'}{'branch'} // '') : '';
+	$rec->{'branches'}{$branch} = 1 if length $branch;
+	my $tid = $a{'ticket'} ? ($a{'ticket'}{'id'} // '') : '';
+	push @{ $rec->{'tickets'} }, $tid if length $tid;
+	@{ $rec->{'tickets'} } = @{ $rec->{'tickets'} }[ -50 .. -1 ]
+		if @{ $rec->{'tickets'} } > 50;
+	my %paths = map { $_ => 1 } @{ $rec->{'paths'} || [] };
+	$paths{$_} = 1 for @{ $info->{'paths'} }, @{ $info->{'failing_tests'} },
+		@{ $a{'paths'} || [] };
+	$rec->{'paths'} = [sort keys %paths];
+	$rec->{'class'} = $class;
+	@{ $rec->{'failing_tests'} } = @{ $info->{'failing_tests'} }
+		if @{ $info->{'failing_tests'} };
+	$rec->{'first'} = $info->{'first'} if length $info->{'first'};
+	$rec->{'sample'} = substr(_triage_norm($a{'why'}), 0, 300);
+	$rec->{'trunk_sha'} = $a{'trunk_sha'}
+		if defined $a{'trunk_sha'} && length $a{'trunk_sha'};
+	my $newly = 0;
+	if (@{ $info->{'failing_tests'} } && $rec->{'count'} >= 2
+		&& ($rec->{'status'} // '') ne 'blocked') {
+		$rec->{'status'} = 'blocked';
+		$rec->{'escalated_at'} = $at;
+		$rec->{'escalations'} = ($rec->{'escalations'} // 0) + 1;
+		delete $rec->{'resolved_at'};
+		delete $rec->{'resolved_by'};
+		$newly = 1;
+	}
+	_triage_write($dir, $data);
+	close $lock;
+	return {
+		fingerprint => $fp, count => $rec->{'count'},
+		seen_before => $count_before > 0 ? 1 : 0, newly_escalated => $newly,
+		record => { %$rec,
+			failing_tests => [@{$rec->{'failing_tests'} || []}],
+			paths => [@{$rec->{'paths'} || []}],
+			tickets => [@{$rec->{'tickets'} || []}] },
+	};
+}
+
+# Every ledger record, blocked first then newest refusal first; with
+# status => 'blocked' only the escalated trunk blockers.
+sub triage_records {
+	my ($dir, %opt) = @_;
+	my $data = _triage_read($dir);
+	my @recs = values %{ $data->{'blockers'} };
+	@recs = grep { ($_->{'status'} // '') eq $opt{'status'} } @recs
+		if defined $opt{'status'};
+	return [sort {
+		(($b->{'status'} // '') eq 'blocked') <=> (($a->{'status'} // '') eq 'blocked')
+		|| (($b->{'last_at'} // 0) <=> ($a->{'last_at'} // 0))
+		|| (($a->{'fingerprint'} // '') cmp ($b->{'fingerprint'} // ''))
+	} @recs];
+}
+
+sub triage_blockers {
+	my ($dir) = @_;
+	my $data = _triage_read($dir);
+	my @recs = grep { ($_->{'status'} // '') eq 'blocked' } values %{ $data->{'blockers'} };
+	return [sort {
+		(($a->{'escalated_at'} // $a->{'first_at'} // 0) <=> ($b->{'escalated_at'} // $b->{'first_at'} // 0))
+		|| (($a->{'fingerprint'} // '') cmp ($b->{'fingerprint'} // ''))
+	} @recs];
+}
+
+sub triage_clear {
+	my ($dir, $fps, %opt) = @_;
+	return () unless ref $fps eq 'ARRAY' && @$fps;
+	my $lock = _triage_lock($dir);
+	return () unless $lock;
+	my $data = _triage_read($dir);
+	my @cleared;
+	for my $fp (@$fps) {
+		my $rec = $data->{'blockers'}{$fp} or next;
+		next unless ($rec->{'status'} // '') eq 'blocked';
+		$rec->{'status'} = 'resolved';
+		$rec->{'resolved_at'} = $opt{'at'} // time;
+		$rec->{'resolved_by'} = $opt{'by'} if defined $opt{'by'};
+		push @cleared, $fp;
+	}
+	_triage_write($dir, $data) if @cleared;
+	close $lock;
+	return @cleared;
+}
+
+# Announce a parked queue at most once an hour per blocker: the drain loops
+# on a timer, and a parked queue is already everything the escalation said.
+sub triage_touch_park {
+	my ($dir, $fp, %opt) = @_;
+	my $lock = _triage_lock($dir);
+	return 0 unless $lock;
+	my $data = _triage_read($dir);
+	my $rec = $data->{'blockers'}{$fp};
+	my $announce = 0;
+	if ($rec) {
+		my $at = $opt{'at'} // time;
+		my $last = $rec->{'park_announced_at'} // 0;
+		if ($at - $last >= 3600) {
+			$rec->{'park_announced_at'} = $at;
+			_triage_write($dir, $data);
+			$announce = 1;
+		}
+	}
+	close $lock;
+	return $announce;
+}
+
+# The escalated blocker (if any) a ticket fixes: an explicit --fixes-test or
+# fingerprint match first, then its diff touching a path the failure named
+# or the failing test claims. A ticket may carry its changed files in
+# `changed_files` (tests, the coordinator's scan); otherwise they are read
+# from base..sha. Returns the fingerprint or undef.
+sub ticket_blocker_fix {
+	my ($root, $t, $blockers) = @_;
+	return undef unless ref $t eq 'HASH' && ref $blockers eq 'ARRAY' && @$blockers;
+	my %fix_tests = map { $_ => 1 } @{ $t->{'fixes_tests'} || [] };
+	my %fix_fps = map { $_ => 1 } @{ $t->{'fixes_fingerprints'} || [] };
+	$fix_fps{ $t->{'blocker_fingerprint'} } = 1
+		if defined $t->{'blocker_fingerprint'} && length $t->{'blocker_fingerprint'};
+	for my $b (@$blockers) {
+		return $b->{'fingerprint'} if $fix_fps{ $b->{'fingerprint'} };
+		return $b->{'fingerprint'}
+			if grep { $fix_tests{$_} } @{ $b->{'failing_tests'} || [] };
+	}
+	my @changed;
+	if (ref $t->{'changed_files'} eq 'ARRAY') {
+		@changed = @{ $t->{'changed_files'} };
+	}
+	elsif (defined $root && length $root) {
+		@changed = changed_files($root, $t->{'base'} // '', $t->{'sha'} // '');
+	}
+	return undef unless @changed;
+	my %changed = map { $_ => 1 } @changed;
+	for my $b (@$blockers) {
+		return $b->{'fingerprint'}
+			if grep { $changed{$_} } @{ $b->{'paths'} || [] }, @{ $b->{'failing_tests'} || [] };
+	}
+	return undef;
+}
+
+# 0 = fixes an escalated blocker (absolute priority, alone), 1 = declared
+# urgent/blocker, 2 = ordinary FIFO.
+sub triage_tier {
+	my ($t, $fixer_fp) = @_;
+	return 0 if defined $fixer_fp && length $fixer_fp;
+	my $p = ref $t eq 'HASH' ? ($t->{'priority'} // '') : '';
+	return 1 if $p eq 'blocker' || $p eq 'urgent';
+	return 2;
+}
+
+# FIFO within a tier, tiers ahead of it. $fixer_of maps ticket id to the
+# fingerprint it fixes (see ticket_blocker_fix).
+sub triage_order {
+	my ($queued, $fixer_of) = @_;
+	my %fix = ref $fixer_of eq 'HASH' ? %$fixer_of : ();
+	return [sort {
+		(triage_tier($a, $fix{ $a->{'id'} }) <=> triage_tier($b, $fix{ $b->{'id'} }))
+		|| (($a->{'submitted_at'} // 0) <=> ($b->{'submitted_at'} // 0))
+		|| (($a->{'id'} // '') cmp ($b->{'id'} // ''))
+	} @$queued];
+}
+
+# The ticket that gets the next wave when blockers are escalated: the oldest
+# blocker's queued fix, ahead of everything. A ticket declared
+# --priority blocker with no fingerprint match is taken at its word and
+# fixes the oldest blocker. Returns (ticket, blocker) or ().
+sub triage_fixer_ticket {
+	my ($queued, $blockers, $fixer_of) = @_;
+	my %fix = ref $fixer_of eq 'HASH' ? %$fixer_of : ();
+	return () unless ref $blockers eq 'ARRAY' && @$blockers && ref $queued eq 'ARRAY';
+	for my $b (@$blockers) {
+		my ($t) = grep { ($fix{ $_->{'id'} } // '') eq $b->{'fingerprint'} } @$queued;
+		return ($t, $b) if $t;
+	}
+	my ($declared) = grep { ($_->{'priority'} // '') eq 'blocker' } @$queued;
+	return ($declared, $blockers->[0]) if $declared;
+	return ();
+}
+
+# Blockers a landed ticket clears: the one it was stamped/chosen to fix, one
+# it declared, or one whose named paths its diff touched.
+sub triage_clear_for_landed {
+	my ($dir, $t, $changed) = @_;
+	my $blockers = triage_blockers($dir);
+	my @fps;
+	my %fix_tests = map { $_ => 1 } @{ $t->{'fixes_tests'} || [] };
+	my %changed = map { $_ => 1 } @{ $changed || [] };
+	for my $b (@$blockers) {
+		my $hit = ($t->{'blocker_fingerprint'} // '') eq $b->{'fingerprint'}
+			|| grep { $fix_tests{$_} } @{ $b->{'failing_tests'} || [] };
+		$hit ||= grep { $changed{$_} }
+			@{ $b->{'paths'} || [] }, @{ $b->{'failing_tests'} || [] };
+		push @fps, $b->{'fingerprint'} if $hit;
+	}
+	return triage_clear($dir, \@fps, by => $t->{'branch'} // $t->{'id'} // 'landed');
+}
+
+# A blocker whose paths moved on the trunk (a hand-land, a promoter, any
+# path around the coordinator) is stale: clear it so the queue resumes and
+# the next identical refusal re-escalates from memory instead.
+sub triage_prune_stale {
+	my ($root, $dir, $trunk_ref) = @_;
+	return () unless defined $root && length $root;
+	my @fps;
+	for my $b (@{ triage_blockers($dir) }) {
+		my $from = $b->{'trunk_sha'} // '';
+		next unless length $from;
+		my ($rc, $out) = run_cmd('git', '-C', $root, 'diff', '--name-only', "$from..$trunk_ref");
+		next if $rc != 0;
+		my %moved = map { $_ => 1 } grep { length } split /\n/, ($out // '');
+		push @fps, $b->{'fingerprint'}
+			if grep { $moved{$_} } @{ $b->{'paths'} || [] }, @{ $b->{'failing_tests'} || [] };
+	}
+	return triage_clear($dir, \@fps, by => 'trunk moved');
 }
 
 sub event {

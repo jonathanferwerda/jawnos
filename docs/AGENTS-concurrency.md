@@ -747,6 +747,27 @@ checkout and the master — the authority:
 - **One hot-file branch per wave.** The name maps (`Manager/Index.pm`, `Declarations.pm`,
   `Domain/Loader.pm`, the route rows) and the help/language tables are the conflict class; a second
   hot ticket waits for the next wave.
+- **Refusal triage: a red trunk is one blocker, not N bad branches.** Suite refusals are
+  remembered in `<git-common-dir>/land-queue/triage.json` by fingerprint
+  (`LandQueue::refusal_fingerprint`: class + first failing test + first assertion), across
+  drains — before triage the coordinator had no memory of why it refused, so every ticket
+  against a red trunk paid a suite and was refused for the trunk's own failure while the
+  queued branch that fixed the trunk waited its FIFO turn. The second refusal of one
+  fingerprint escalates it to a **trunk blocker** (one emergency broadcast naming what a
+  fix must touch; repeats are logged, not re-broadcast; a fingerprint with no failing test,
+  e.g. a suite timeout under load, never escalates). While a blocker is escalated, its
+  queued fix lands **alone, ahead of FIFO** — declared at enqueue
+  (`land_enqueue.pl --priority blocker --fixes-test t/217-cursor-sets.t`, repeated; naming
+  a test implies blocker) or auto-detected by the coordinator from the ticket's diff
+  (it touches a path the failure named or the failing test claims in `tests-for:`; the
+  detection is stamped as `blocker_fingerprint`/`priority` on the ticket) — and the rest
+  of the queue **parks** in `queued` instead of collecting false refusals. With no fix
+  queued the queue parks and the escalation says what to enqueue. `--priority urgent`
+  jumps ordinary tickets without a blocker. Landing the fix clears the blocker (the
+  record stays `resolved`); a blocker whose paths move on the trunk around the
+  coordinator is pruned stale at drain start, and one repeat refusal re-escalates from
+  memory. `land_status.pl --triage` lists the ledger (blockers first, queued fix,
+  refusal counts); the plain queue view flags a parked queue. Pinned by `t/2280`.
 - **A push failure is classified, and retried in place where it can be.** `LandQueue::push_failure_class`
   separates `trunk` (non-fast-forward), `guard` (`verify_change` or `help_audit`: refuse that ticket and
   keep draining), `network` (retry the push with backoff and no suite re-run) and `other` (treated as

@@ -21,6 +21,14 @@
 # branch cannot hold the rest. `--suite-scope full` makes every wave pay for the
 # whole suite; the promotion to main runs it in any case.
 #
+# Refusal triage (LandQueue triage_* in land_lib.pl): suite refusals are
+# remembered by fingerprint in the queue dir. One fingerprint refusing two
+# tickets is a trunk blocker, not two bad branches: a queued fix for it
+# (declared --priority blocker/--fixes-test at enqueue, or auto-detected
+# from its diff) lands ALONE, ahead of FIFO, and while it is outstanding
+# the rest of the queue parks in `queued` instead of paying suites to be
+# refused for the trunk's own failure. Landing the fix clears the blocker.
+#
 # Why a train: the suite is a couple of minutes and the trunk is one ref. Twelve
 # agents do not need twelve suites; they need two or three, and they need the
 # trunk to move only when the integrated tree is green.
@@ -141,6 +149,15 @@ logit('requeued dead running ticket(s): ' . join(', ', @reaped)) if @reaped;
 # drain is seen as hot. A failure is not fatal: run_wave fetches again.
 git_in($root, 'fetch', 'origin', '--quiet');
 
+# A trunk blocker whose paths moved on the trunk since it escalated (a
+# hand-land or promoter fix around this coordinator) is stale: clear it
+# before selection so a solved blocker cannot park the queue forever.
+{
+	my @cleared = LandQueue::triage_prune_stale($root, $dir, "origin/$opt{'trunk'}");
+	logit('triage: cleared trunk blocker(s) whose paths moved on the trunk: '
+		. join(', ', @cleared)) if @cleared;
+}
+
 my $split_left = 0;
 my $waves = 0;
 my $landed = 0;
@@ -211,10 +228,54 @@ sub select_wave {
 	my @queued = grep {
 		($_->{'state'} // '') eq 'queued' && LandQueue::due($_)
 	} @{ LandQueue::tickets($dir) };
+	return [] unless @queued;
 
+	# Triage first: an escalated trunk blocker owns the next wave. Its queued
+	# fix lands alone (absolute priority - no train-mates to split off when
+	# it goes red, no FIFO wait behind tickets that would only be refused
+	# for the trunk's own failure), and with no fix queued the wave is empty
+	# and the queue parks. Parked tickets stay `queued`; their agents see
+	# the escalation and land_status --triage says what unblocks them.
+	my $blockers = LandQueue::triage_blockers($dir);
+	if (@$blockers) {
+		my %fixer_of;
+		for my $t (@queued) {
+			my $fp = LandQueue::ticket_blocker_fix($root, $t, $blockers);
+			$fixer_of{ $t->{'id'} } = $fp if defined $fp;
+		}
+		my ($fixer, $blk) = LandQueue::triage_fixer_ticket(\@queued, $blockers, \%fixer_of);
+		if (!$fixer) {
+			my $b = $blockers->[0];
+			if (LandQueue::triage_touch_park($dir, $b->{'fingerprint'})) {
+				logit("triage: trunk blocker $b->{'fingerprint'} has no queued fix; "
+					. 'parking the queue instead of refusing tickets against a red trunk '
+					. '(land_status --triage)');
+				LandQueue::event($dir, {
+					event => 'triage_parked', fingerprint => $b->{'fingerprint'},
+				});
+			}
+			return [];
+		}
+		my $fp = $fixer_of{ $fixer->{'id'} } // $blk->{'fingerprint'};
+		if (($fixer->{'blocker_fingerprint'} // '') ne $fp
+			|| ($fixer->{'priority'} // '') ne 'blocker') {
+			# Stamp the detection so status, the waiters and the landing
+			# cleanup all see this ticket as the blocker's fix.
+			$fixer->{'blocker_fingerprint'} = $fp;
+			$fixer->{'priority'} = 'blocker';
+			LandQueue::write_ticket($dir, $fixer);
+		}
+		logit("triage: ticket $fixer->{'id'} $fixer->{'branch'} fixes trunk blocker $fp; "
+			. 'landing it alone, ahead of the queue');
+		return [$fixer];
+	}
+
+	# No escalated blocker: declared priorities jump FIFO (urgent/blocker
+	# tickets first), then the oldest tickets, one hot ticket per wave.
+	my $ordered = LandQueue::triage_order(\@queued, {});
 	my @pick;
 	my $hot = 0;
-	for my $t (@queued) {
+	for my $t (@$ordered) {
 		last if @pick >= $size;
 		if (LandQueue::is_hot_ticket($root, $t)) {
 			next if $hot;
@@ -543,7 +604,8 @@ sub run_wave {
 			return { result => 'red' };
 		}
 		for my $i (@integrated) {
-			refuse_ticket($dir, $i->{'ticket'}, 'suite', $tail, $sout);
+			refuse_ticket($dir, $i->{'ticket'}, 'suite', $tail, $sout,
+				{ trunk_sha => $wave_base });
 		}
 		cleanup_train($root, $tmp, $parent);
 		release($lock);
@@ -707,6 +769,15 @@ sub run_wave {
 	for my $i (@integrated) {
 		my $t = $i->{'ticket'};
 		my $wait = ($t->{'started_at'} // $finished) - ($t->{'submitted_at'} // $finished);
+		# A landed fix clears the trunk blocker it was chosen for (or whose
+		# paths it touched) before the queue selects again.
+		my @changed = LandQueue::changed_files($root, $t->{'base'}, $t->{'sha'});
+		my @cleared = LandQueue::triage_clear_for_landed($dir, $t, \@changed);
+		for my $fp (@cleared) {
+			logit("triage: $t->{'branch'} landed and cleared trunk blocker $fp");
+			LandQueue::broadcast_emergency($root, 'land_coordinator',
+				"trunk blocker cleared: $fp - fixed by $t->{'branch'} landing; the landing queue resumes");
+		}
 		mark_landed($dir, $t, $i->{'version'}, $i->{'subject'}, $i->{'tip'}, $wait, $finished);
 		complete_ticket_jobs($dir, $root, $t);
 		release_ticket_claim($t, 'landed');
@@ -1174,7 +1245,7 @@ sub mark_landed {
 }
 
 sub refuse_ticket {
-	my ($dir, $t, $class, $why, $excerpt) = @_;
+	my ($dir, $t, $class, $why, $excerpt, $extra) = @_;
 	$t->{'state'}       = ($class eq 'stale') ? 'superseded' : 'refused';
 	$t->{'pid'}         = 0;
 	$t->{'finished_at'} = time;
@@ -1192,7 +1263,42 @@ sub refuse_ticket {
 	$event{'excerpt'} = $excerpt if defined $excerpt && length $excerpt;
 	LandQueue::event($dir, \%event);
 	logit("refused $t->{'branch'} ($class): $why");
-	broadcast_refusal($t, $class, $why);
+	# Remember suite refusals by fingerprint. The first refusal of a new
+	# fingerprint broadcasts as before; the second escalates the trunk
+	# blocker and broadcasts that once, with what a fix must touch; repeats
+	# after that stay in the ledger and the log, not in every agent's inbox
+	# for the same red trunk.
+	my $triage;
+	if (($class // '') eq 'suite') {
+		my (undef, $info) = LandQueue::refusal_fingerprint($class, $why, $excerpt);
+		my @paths = (@{ $info->{'paths'} },
+			map { LandQueue::tests_for_paths($root, $_) } @{ $info->{'failing_tests'} });
+		$triage = LandQueue::triage_record_refusal($dir,
+			ticket => $t, class => $class, why => $why, excerpt => $excerpt,
+			trunk_sha => (ref $extra eq 'HASH' ? $extra->{'trunk_sha'} : undef),
+			paths => \@paths);
+		if ($triage) {
+			$t->{'result'}{'fingerprint'} = $triage->{'fingerprint'};
+			$t->{'result'}{'triage_count'} = $triage->{'count'};
+			LandQueue::write_ticket($dir, $t);
+			LandQueue::event($dir, {
+				event => 'triage_refusal', id => $t->{'id'}, branch => $t->{'branch'},
+				fingerprint => $triage->{'fingerprint'}, count => $triage->{'count'},
+				newly_escalated => $triage->{'newly_escalated'} ? 1 : 0,
+			});
+			logit("triage: $triage->{'fingerprint'} count $triage->{'count'}"
+				. ($triage->{'newly_escalated'} ? ' (new trunk blocker)' : ''));
+		}
+	}
+	if ($triage && $triage->{'newly_escalated'}) {
+		broadcast_blocker($triage->{'record'});
+	}
+	elsif ($triage && $triage->{'seen_before'}) {
+		logit("triage: duplicate trunk-blocker refusal for $t->{'branch'}; broadcast suppressed");
+	}
+	else {
+		broadcast_refusal($t, $class, $why);
+	}
 	# A ticket with nothing left to land is already on the trunk, so its
 	# worktree's claim goes too; a real refusal keeps the claim for the fix.
 	release_ticket_claim($t, 'already on the trunk') if ($class // '') eq 'nothing';
@@ -1215,6 +1321,31 @@ sub broadcast_refusal {
 	my $text = "landing refused for $branch ($class): $reason - fix needed before landing";
 	my $ok = LandQueue::broadcast_emergency($root, 'land_coordinator', $text);
 	logit("emergency broadcast failed for $branch ($class)") unless $ok;
+	return;
+}
+
+# The second refusal of one fingerprint is not another bad branch: say the
+# trunk is blocked, name what a fix must touch, and tell every agent the
+# queue now parks behind that fix instead of refusing against it. Once per
+# escalation - refuse_ticket suppresses repeats.
+sub broadcast_blocker {
+	my ($rec) = @_;
+	return unless ref $rec eq 'HASH';
+	my @branches = sort keys %{ $rec->{'branches'} || {} };
+	my @shown = @branches > 5 ? (@branches[0 .. 3], '...') : @branches;
+	my @paths = @{ $rec->{'paths'} || [] };
+	@paths = @paths[0 .. 7] if @paths > 8;
+	my $test = ($rec->{'failing_tests'} || [])->[0] // '';
+	my $text = 'TRUNK BLOCKER triaged: ' . ($rec->{'fingerprint'} // 'blocker')
+		. ' has refused ' . ($rec->{'count'} // 0) . ' landing(s)'
+		. (@shown ? ' (' . join(', ', @shown) . ')' : '')
+		. '; the landing queue parks behind its fix instead of refusing more tickets against a red trunk.'
+		. (@paths ? ' A fix touches: ' . join(', ', @paths) . '.' : '')
+		. (length $test
+			? " Enqueue the fix with: land_enqueue --priority blocker --fixes-test $test"
+			: '');
+	my $ok = LandQueue::broadcast_emergency($root, 'land_coordinator', $text);
+	logit('emergency broadcast failed for trunk blocker') unless $ok;
 	return;
 }
 

@@ -46,6 +46,14 @@
 # the primary, leaving its uncommitted work for promotion to meet later. It
 # is how a sandboxed agent - no terminal to export the env var in - lands a
 # thread whose person turned on auto-approve.
+#
+# Triage: --priority blocker (or urgent) and --fixes-test TEST (repeated)
+# declare this ticket the fix for a trunk blocker the coordinator has
+# triaged (land_status --triage). A declared blocker fix for an escalated
+# blocker lands alone, ahead of FIFO; urgent jumps ordinary tickets.
+# Naming a --fixes-test implies --priority blocker. The coordinator also
+# auto-detects an undeclared fix from its diff, so the flags are the
+# explicit way to claim the jump, not the only way to get it.
 
 use strict;
 use warnings;
@@ -86,6 +94,8 @@ GetOptions(
 	'no-kick'        => \$opt{'no_kick'},
 	'no-preflight'   => \$opt{'no_preflight'},
 	'allow-dirty'    => \$opt{'allow_dirty'},
+	'priority=s'     => \$opt{'priority'},
+	'fixes-test=s@'  => \$opt{'fixes_test'},
 	'job=s@'         => \$opt{'job'},
 	'task-scope=s'   => \$opt{'task_scope'},
 	'task-original=s' => \$opt{'task_original'},
@@ -112,6 +122,18 @@ finish(2, 'usage', '--wait and --json cannot be combined; wait without --json, '
 for my $job (@{ $opt{'job'} || [] }) {
 	finish(2, 'usage', "--job '$job' is not a claim-board job id")
 		unless defined $job && $job =~ /^\d+$/;
+}
+if (defined $opt{'priority'} && length $opt{'priority'}) {
+	finish(2, 'usage', '--priority must be normal, urgent or blocker')
+		unless $opt{'priority'} =~ /^(?:normal|urgent|blocker)$/;
+}
+for my $ft (@{ $opt{'fixes_test'} || [] }) {
+	finish(2, 'usage', "--fixes-test '$ft' is not a test path like t/217-cursor-sets.t")
+		unless defined $ft && $ft =~ m{^t/[A-Za-z0-9_.\-]+\.t$};
+}
+# Naming the test a ticket fixes is claiming blocker priority for it.
+if (@{ $opt{'fixes_test'} || [] } && !defined $opt{'priority'}) {
+	$opt{'priority'} = 'blocker';
 }
 validate_task_opts();
 
@@ -357,6 +379,8 @@ sub enqueue_on_authority {
 	push @fwd, '--json' if $opt{'json'};
 	push @fwd, '--no-preflight' if $opt{'no_preflight'};
 	push @fwd, '--allow-dirty' if $opt{'allow_dirty'};
+	push @fwd, '--priority', $opt{'priority'} if defined $opt{'priority'};
+	push @fwd, '--fixes-test', $_ for @{ $opt{'fixes_test'} || [] };
 	push @fwd, '--job', $_ for @{ $opt{'job'} || [] };
 	push @fwd, '--task-json', LandQueue::json()->encode($task)
 		if ref $task eq 'HASH' && %{ $task };
@@ -542,6 +566,10 @@ sub write_or_refresh {
 		$existing->{'box'}        = $w->{'box'} if defined $w->{'box'};
 		$existing->{'remote'}     = $w->{'remote'};
 		$existing->{'allow_dirty'} = $opt{'allow_dirty'} ? 1 : 0;
+		$existing->{'priority'} = $opt{'priority'}
+			if defined $opt{'priority'} && length $opt{'priority'};
+		$existing->{'fixes_tests'} = [dedup_strings(@{ $opt{'fixes_test'} || [] })]
+			if @{ $opt{'fixes_test'} || [] };
 		$existing->{'worktree'}   = $w->{'worktree'} if defined $w->{'worktree'};
 		$existing->{'jobs'}       = $w->{'jobs'} if defined $w->{'jobs'};
 		$existing->{'task'}       = $w->{'task'} if ref $w->{'task'} eq 'HASH' && %{ $w->{'task'} };
@@ -566,6 +594,8 @@ sub write_or_refresh {
 		worktree     => $w->{'worktree'},
 		remote       => $w->{'remote'} ? 1 : 0,
 		allow_dirty  => $opt{'allow_dirty'} ? 1 : 0,
+		priority     => $opt{'priority'} // 'normal',
+		fixes_tests  => [dedup_strings(@{ $opt{'fixes_test'} || [] })],
 		jobs         => $w->{'jobs'} || [],
 		( ref $w->{'task'} eq 'HASH' && %{ $w->{'task'} } ? ( task => $w->{'task'} ) : () ),
 		box          => $w->{'box'} // hostname(),
@@ -603,6 +633,12 @@ sub kick_coordinator {
 	my ($rc) = LandQueue::run_cmd('sudo', '-n', 'systemctl', '--no-block', 'start',
 		'jawnos-land-coordinator.service');
 	return $rc == 0 ? 1 : 0;
+}
+
+# Deduped, order-keeping list for ticket fields built from repeated flags.
+sub dedup_strings {
+	my %seen;
+	return grep { length && !$seen{$_}++ } @_;
 }
 
 sub agent_name {
@@ -684,6 +720,11 @@ land_enqueue.pl - put one committed branch in the landing queue
   --allow-dirty sets JAWNOS_ALLOW_DIRTY_PRIMARY=1 here and records it on the
   ticket: the coordinator lands it but does not fast-forward the primary over
   its uncommitted work (promotion meets that later).
+  --priority normal|urgent|blocker and --fixes-test TEST (repeated) are the
+  triage declaration (land_status --triage): a ticket fixing an escalated
+  trunk blocker lands alone, ahead of FIFO, and naming a --fixes-test sets
+  --priority blocker. urgent jumps ordinary tickets. Re-enqueueing keeps the
+  stored declaration unless the flags are passed again.
   Task timing (optional, from the landing caller): --task-scope, --task-original,
   --task-survey-turns, --task-survey-minutes, --task-survey-topups, --task-intent,
   --task-model, --task-provider, --task-tokens-in, --task-tokens-out,

@@ -9,6 +9,8 @@
 #   perl scripts/land_status.pl --stats          measured waits, suite times, red rate
 #   perl scripts/land_status.pl --stats --json   the same numbers as one JSON object
 #   perl scripts/land_status.pl --refused         every refused ticket, with its why
+#   perl scripts/land_status.pl --triage          the refusal ledger: trunk blockers,
+#                                                 what a fix must touch, its queued fix
 #   perl scripts/land_status.pl --refused --check exit 1 when one is waiting
 #   perl scripts/land_status.pl --all             every ticket, terminal ones included
 #   perl scripts/land_status.pl --json
@@ -41,6 +43,7 @@ GetOptions(
 	'stats'            => \$opt{'stats'},
 	'all'              => \$opt{'all'},
 	'refused'          => \$opt{'refused'},
+	'triage'           => \$opt{'triage'},
 	'check'            => \$opt{'check'},
 	'authority=s'      => \$opt{'authority'},
 	'authority-root=s' => \$opt{'authority_root'},
@@ -70,6 +73,7 @@ if ($opt{'authority'}) {
 	push @fwd, '--stats' if $opt{'stats'};
 	push @fwd, '--all' if $opt{'all'};
 	push @fwd, '--refused' if $opt{'refused'};
+	push @fwd, '--triage' if $opt{'triage'};
 	push @fwd, '--check' if $opt{'check'};
 
 	my ($lroot) = eval { LandQueue::repo() };
@@ -98,6 +102,11 @@ my $dir = LandQueue::queue_dir($common);
 
 if ($opt{'stats'}) {
 	stats($dir, $opt{'json'});
+	exit 0;
+}
+
+if ($opt{'triage'}) {
+	print_triage($dir, $opt{'json'});
 	exit 0;
 }
 
@@ -255,6 +264,26 @@ sub print_ticket {
 	print '  reason: ', ($t->{'reason'} // ''), "\n" if length($t->{'reason'} // '');
 	my @jobs = LandQueue::parse_job_ids(@{ $t->{'jobs'} || [] });
 	print '  jobs: ', join(', ', @jobs), "\n" if @jobs;
+	my $prio = $t->{'priority'} // '';
+	if (length $prio && $prio ne 'normal') {
+		print '  priority: ', $prio,
+			(@{ $t->{'fixes_tests'} || [] }
+				? ' (fixes ' . join(', ', @{ $t->{'fixes_tests'} }) . ')' : ''), "\n";
+	}
+	if (length($t->{'blocker_fingerprint'} // '')) {
+		print '  triage: fixes trunk blocker ', $t->{'blocker_fingerprint'}, "\n";
+	}
+	if (length($t->{'result'}{'fingerprint'} // '')) {
+		print '  triage: refusal fingerprint ', $t->{'result'}{'fingerprint'},
+			' (count ', ($t->{'result'}{'triage_count'} // '?'), ")\n";
+	}
+	if ($s eq 'queued' && ($t->{'priority'} // '') ne 'blocker') {
+		my ($blk) = @{ LandQueue::triage_blockers($dir) };
+		if ($blk) {
+			print '  triage: parked behind trunk blocker ', $blk->{'fingerprint'},
+				" - it lands when the blocker's fix lands (land_status --triage)\n";
+		}
+	}
 	print '  submitted: ', age($t->{'submitted_at'}), " ago\n";
 	if (ref $t->{'result'} eq 'HASH' && length($t->{'result'}{'message'} // '')) {
 		print '  result: ', $t->{'result'}{'message'}, "\n";
@@ -293,6 +322,14 @@ sub print_queue {
 	my ($dir) = @_;
 	my $c = LandQueue::counts($dir);
 	print 'queue: ', ($c->{'queued'} // 0), ' queued, ', ($c->{'running'} // 0), " running\n";
+	# A parked queue must say so in the plain queue view, not only in
+	# --triage: the next agent to enqueue is owed the reason up front.
+	my $blockers = LandQueue::triage_blockers($dir);
+	for my $b (@$blockers[0 .. ($#$blockers > 2 ? 2 : $#$blockers)]) {
+		print '  TRUNK BLOCKER triaged: ', $b->{'fingerprint'},
+			' (refused ', ($b->{'count'} // 0), '); queue parks behind its fix'
+			. " - land_status --triage\n";
+	}
 	my @live = LandQueue::live_rows($dir);
 	my $n = 0;
 	for my $row (@live) {
@@ -307,6 +344,58 @@ sub print_queue {
 		}
 	}
 	return unless @live;
+}
+
+# The refusal ledger behind the queue: every fingerprint the coordinator
+# remembers, blocked (escalated) first. A blocked record names the paths a
+# fix must touch and the queued ticket declared/stamped as its fix, so an
+# agent can adopt the blocker instead of queueing behind the park.
+sub print_triage {
+	my ($dir, $as_json) = @_;
+	my $records = LandQueue::triage_records($dir);
+	my @fixer;
+	my %fixer_branch;
+	for my $row (LandQueue::live_rows($dir)) {
+		my $t = LandQueue::ticket_by_id($dir, $row->{'id'}) or next;
+		push @fixer, $t;
+	}
+	for my $rec (@$records) {
+		my ($fix) = grep {
+			($_->{'blocker_fingerprint'} // '') eq $rec->{'fingerprint'}
+			|| grep { my $ft = $_;
+				grep { $_ eq $ft } @{ $rec->{'failing_tests'} || [] } }
+				@{ $_->{'fixes_tests'} || [] }
+		} @fixer;
+		$fixer_branch{ $rec->{'fingerprint'} } = $fix ? ($fix->{'branch'} // $fix->{'id'}) : undef;
+		$rec->{'queued_fix'} = $fixer_branch{ $rec->{'fingerprint'} };
+	}
+	if ($as_json) {
+		print JSON::PP->new->canonical->encode({
+			ok => 1, triage => $records,
+			blockers => LandQueue::triage_blockers($dir),
+		}), "\n";
+		return;
+	}
+	if (!@$records) {
+		print "no triaged refusals\n";
+		return;
+	}
+	for my $rec (@$records) {
+		my $state = $rec->{'status'} // 'watching';
+		print $state, '  ', $rec->{'fingerprint'}, "\n";
+		print '  refused ', ($rec->{'count'} // 0), ' landing(s): ',
+			join(', ', sort keys %{ $rec->{'branches'} || {} }), "\n";
+		print '  a fix touches: ', join(', ', @{ $rec->{'paths'} || [] }), "\n"
+			if @{ $rec->{'paths'} || [] };
+		print '  queued fix: ', $rec->{'queued_fix'}, " (lands alone, ahead of FIFO)\n"
+			if length($rec->{'queued_fix'} // '');
+		print '  resolved by ', $rec->{'resolved_by'}, "\n"
+			if ($state eq 'resolved' && length($rec->{'resolved_by'} // ''));
+		print '  enqueue a fix with: land_enqueue --priority blocker --fixes-test '
+			. ($rec->{'failing_tests'}[0] // 'TEST'), "\n"
+			if $state eq 'blocked' && !length($rec->{'queued_fix'} // '');
+	}
+	return;
 }
 
 sub stats {
