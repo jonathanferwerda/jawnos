@@ -1445,7 +1445,7 @@ fn resolve_length(length: Length, basis: i32) -> i32 {
 /// Like `resolve_length` but keeps a negative result: inset offsets (`top`,
 /// `right`, `bottom`, `left`) and transforms use negative values (the dock's
 /// `bottom: -77px` tuck).
-fn resolve_offset_length(length: Length, basis: i32) -> i32 {
+pub(crate) fn resolve_offset_length(length: Length, basis: i32) -> i32 {
     resolve_length_raw(length, basis)
         .clamp(i32::MIN as i64, i32::MAX as i64) as i32
 }

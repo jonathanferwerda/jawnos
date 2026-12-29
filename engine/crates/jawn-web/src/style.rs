@@ -2129,8 +2129,10 @@ fn apply_property(style: &mut ComputedStyle, property: &str, value: &str, parent
             let lower = value.to_ascii_lowercase();
             if lower == "auto" {
                 style.z_index = 0;
-            } else if let Ok(index) = value.parse::<i32>() {
-                style.z_index = index.clamp(-1000, 1000);
+            } else if let Ok(index) = value.parse::<i64>() {
+                // Manager windows stack at z-index 40000+; clamping to
+                // +-1000 ties them all in layout stacking order (job 00000491).
+                style.z_index = index.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
             }
         }
         "align-content" => match value.to_ascii_lowercase().as_str() {
@@ -2143,22 +2145,32 @@ fn apply_property(style: &mut ComputedStyle, property: &str, value: &str, parent
             _ => {}
         },
         "top" => {
-            if let Some(length) = parse_offset_length(value) {
+            // `auto` is a real value: it clears a cascaded offset instead of
+            // leaving the previous declaration in place (job 00000491).
+            if value.trim().eq_ignore_ascii_case("auto") {
+                style.top = None;
+            } else if let Some(length) = parse_offset_length(value) {
                 style.top = Some(length);
             }
         }
         "right" => {
-            if let Some(length) = parse_offset_length(value) {
+            if value.trim().eq_ignore_ascii_case("auto") {
+                style.right = None;
+            } else if let Some(length) = parse_offset_length(value) {
                 style.right = Some(length);
             }
         }
         "bottom" => {
-            if let Some(length) = parse_offset_length(value) {
+            if value.trim().eq_ignore_ascii_case("auto") {
+                style.bottom = None;
+            } else if let Some(length) = parse_offset_length(value) {
                 style.bottom = Some(length);
             }
         }
         "left" => {
-            if let Some(length) = parse_offset_length(value) {
+            if value.trim().eq_ignore_ascii_case("auto") {
+                style.left = None;
+            } else if let Some(length) = parse_offset_length(value) {
                 style.left = Some(length);
             }
         }
@@ -4962,7 +4974,22 @@ pub fn parse_offset_length(value: &str) -> Option<Length> {
         return None;
     }
     if let Some(percent) = value.strip_suffix('%') {
-        return percent.parse::<i32>().ok().map(Length::Percent);
+        // Fractional percentages (`12.5%`) round to the whole-percent
+        // granularity Length::Percent carries (job 00000491).
+        return percent
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|pct| pct.is_finite())
+            .map(|pct| Length::Percent(pct.round() as i32));
+    }
+    if lower.ends_with("px") && lower.len() > 2 {
+        if let Ok(px) = value[..value.len() - 2].trim().parse::<f64>() {
+            if px.is_finite() {
+                return Some(Length::Px(px.round() as i32));
+            }
+        }
+        return None;
     }
     parse_length(value).map(Length::Px)
 }

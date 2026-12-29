@@ -15,7 +15,10 @@ use jawn_ui::{Color, TextAlign};
 use crate::css::StyleSheet;
 use crate::dom::{Dom, NodeId, DOCUMENT};
 use crate::html::{Document, Element, Node as HtmlNode};
-use crate::layout::{layout_element_boxes_with_filtered_animations_and_style_cache, ElementBox};
+use crate::layout::{
+    layout_element_boxes_with_filtered_animations_and_style_cache, resolve_offset_length,
+    ElementBox,
+};
 use crate::style::{
     compute_style, AlignItems, BorderStyle, BoxSizing, ComputedStyle, Display, FlexDirection,
     FlexWrap, JustifyContent, Length, Overflow, Position, TextTransform, Visibility, WhiteSpace,
@@ -563,6 +566,47 @@ fn computed_style_for(
     Some(style)
 }
 
+/// Containing-block border box `(x, y, width, height)` for resolving a
+/// positioned element's percentage offsets and used `auto` offsets:
+/// the viewport for fixed, the nearest positioned ancestor for absolute,
+/// and the parent box otherwise (job 00000491).
+fn containing_block_box(
+    dom: &Dom,
+    layout: &LayoutBindings,
+    node: NodeId,
+    style: &ComputedStyle,
+) -> (i32, i32, i32, i32) {
+    let (vw, vh) = lock_viewport(layout);
+    let viewport = (0, 0, vw, vh);
+    match style.position {
+        Position::Fixed => viewport,
+        Position::Absolute => {
+            let mut current = dom.parent(node);
+            while let Some(parent) = current {
+                if parent == DOCUMENT {
+                    break;
+                }
+                let positioned = computed_style_for(dom, layout, parent)
+                    .map_or(false, |parent_style| parent_style.position != Position::Static);
+                if positioned {
+                    if let Some(b) = element_box_for(dom, layout, parent) {
+                        return (b.x, b.y, b.width, b.height);
+                    }
+                }
+                current = dom.parent(parent);
+            }
+            viewport
+        }
+        _ => match dom
+            .parent(node)
+            .and_then(|parent| element_box_for(dom, layout, parent))
+        {
+            Some(b) => (b.x, b.y, b.width, b.height),
+            None => viewport,
+        },
+    }
+}
+
 /// `getComputedStyle(element)` as a JSON object of the house CSS subset.
 pub(crate) fn computed_style_json(dom: &Dom, layout: &LayoutBindings, node: NodeId) -> String {
     let Some(style) = computed_style_for(dom, layout, node) else {
@@ -601,22 +645,37 @@ pub(crate) fn computed_style_json(dom: &Dom, layout: &LayoutBindings, node: Node
     } else {
         "auto".to_string()
     };
-    let top = style
-        .top
-        .map(length_text)
-        .unwrap_or_else(|| "auto".to_string());
-    let right = style
-        .right
-        .map(length_text)
-        .unwrap_or_else(|| "auto".to_string());
-    let bottom = style
-        .bottom
-        .map(length_text)
-        .unwrap_or_else(|| "auto".to_string());
-    let left = style
-        .left
-        .map(length_text)
-        .unwrap_or_else(|| "auto".to_string());
+    // Positioned elements report used offsets in px (job 00000491):
+    // percentage/calc offsets resolve against the containing block and
+    // `auto` sides take the laid-out box's used offset, matching browsers
+    // (Manager window restore parseFloats these). Static elements keep
+    // the declared text (browsers report `auto` there regardless).
+    let (top, right, bottom, left) = if style.position == Position::Static {
+        (
+            style.top.map(length_text).unwrap_or_else(|| "auto".to_string()),
+            style.right.map(length_text).unwrap_or_else(|| "auto".to_string()),
+            style.bottom.map(length_text).unwrap_or_else(|| "auto".to_string()),
+            style.left.map(length_text).unwrap_or_else(|| "auto".to_string()),
+        )
+    } else {
+        let (cbx, cby, cbw, cbh) = containing_block_box(dom, layout, node, &style);
+        let elbox = element_box_for(dom, layout, node);
+        let used_offset = |declared: Option<Length>, basis: i32, auto_used: Option<i32>| -> String {
+            match declared {
+                Some(length) => format!("{}px", resolve_offset_length(length, basis)),
+                None => match auto_used {
+                    Some(v) => format!("{v}px"),
+                    None => "auto".to_string(),
+                },
+            }
+        };
+        (
+            used_offset(style.top, cbh, elbox.as_ref().map(|b| b.y - cby)),
+            used_offset(style.right, cbw, elbox.as_ref().map(|b| cbx + cbw - (b.x + b.width))),
+            used_offset(style.bottom, cbh, elbox.as_ref().map(|b| cby + cbh - (b.y + b.height))),
+            used_offset(style.left, cbw, elbox.as_ref().map(|b| b.x - cbx)),
+        )
+    };
     let overflow = if style.overflow_x == style.overflow_y {
         overflow_name(style.overflow_x).to_string()
     } else {
@@ -1067,9 +1126,23 @@ mod tests {
         );
         let computed = computed_style_json(&dom, &layout, p);
         assert!(computed.contains("\"top\":\"85px\""), "{computed}");
-        assert!(computed.contains("\"left\":\"12%\""), "{computed}");
-        assert!(computed.contains("\"right\":\"auto\""), "{computed}");
+        assert!(computed.contains("\"left\":\"12px\""), "{computed}");
         assert!(computed.contains("\"zIndex\":\"7\""), "{computed}");
+
+        // Fractional offsets parse (rounded to Length granularity) and
+        // resolve against the viewport for a fixed box; z-index is not
+        // clamped at 1000 (Manager windows stack at 40000+).
+        let dom = Dom::parse("<div id=\"p\"></div>");
+        let p = dom.get_element_by_id("p").unwrap();
+        let layout = bindings(
+            "#p { position: fixed; top: 12.5%; left: 30.5px; z-index: 50000; }",
+            100,
+            40,
+        );
+        let computed = computed_style_json(&dom, &layout, p);
+        assert!(computed.contains("\"top\":\"5px\""), "{computed}");
+        assert!(computed.contains("\"left\":\"31px\""), "{computed}");
+        assert!(computed.contains("\"zIndex\":\"50000\""), "{computed}");
     }
 
     #[test]
