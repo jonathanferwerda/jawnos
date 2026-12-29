@@ -2286,6 +2286,18 @@ is(sprintf('%.4f', $early_rests->{'rests'}[0]{'stop_hour'}), sprintf('%.4f', $la
 	ok((grep({ $_ eq 'night_water' } @rest_apps)), 'and the night water with it');
 	ok(!(grep({ $_ eq 'wake_up' } @rest_apps)), 'but the morning wake is not previewed hours early');
 	ok(!(grep({ $_ eq 'evening_tea' } @rest_apps)), 'and neither is the evening tea');
+	# A started appointment is in hand, not a prediction: running apps are
+	# offered whatever their slot's clock or score, day or night.
+	my $run_scan = $oscan->({ wake_up => 1, pee => 1 });
+	$run_scan->{'running'} = { bed => 123 };
+	my $run_head = subs::clothesline_occurrence_head($run_scan, $today_start + 20 * 60000);
+	ok((grep({ $_->{'app'} eq 'bed' } @{ $run_head->{'list'} })),
+		'a running bed is in the morning head though its hour is tonight');
+	my $nrun_scan = { %{$rscan}, running => { bed => 456 }, last => { app => 'programming', type => 'start' } };
+	my $nrun_head = subs::clothesline_occurrence_head($nrun_scan, JawnOSTest::ts(2026, 12, 11, 14, 0) + 983 * 60000);
+	my @nrun_apps = map { $_->{'app'} } @{ $nrun_head->{'list'} };
+	ok((grep({ $_ eq 'bed' } @nrun_apps)), 'and a running bed is in the night head while resting');
+	ok((grep({ $_ eq 'programming' } @nrun_apps)), 'as is a programming session started and not yet stopped');
 }
 
 done_testing();

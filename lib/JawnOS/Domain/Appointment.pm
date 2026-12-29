@@ -3492,6 +3492,20 @@ sub clothesline_occurrence_head {
 	my $apps_row = ref $scan->{'apps'} eq 'HASH' ? $scan->{'apps'} : {};
 	my $done = ($all || ref $scan->{'done'} ne 'HASH') ? {} : $scan->{'done'};
 	my $running = ref $scan->{'running'} eq 'HASH' ? $scan->{'running'} : {};
+	# Apps started and not yet stopped are in the head while they run,
+	# whatever their slot's score or clock says: bed and programming at
+	# 1am are in hand, not predictions. The scan's open starts, its current
+	# running step, and a latest step that is a start (a bed started while
+	# the day already rests, which the scan does not count open) all count.
+	my %running_now;
+	$running_now{$_} = 1 for keys %{$running};
+	if (ref $scan->{'current'} eq 'HASH' && defined $scan->{'current'}{'running'} && length $scan->{'current'}{'running'}) {
+		$running_now{$scan->{'current'}{'running'}} = 1;
+	}
+	if (ref $scan->{'last'} eq 'HASH' && ($scan->{'last'}{'type'} || '') eq 'start'
+		&& defined $scan->{'last'}{'app'} && length $scan->{'last'}{'app'}) {
+		$running_now{$scan->{'last'}{'app'}} = 1;
+	}
 	my $day_start = (ref $scan->{'day'} eq 'HASH' && defined $scan->{'day'}{'start'} && $scan->{'day'}{'start'} =~ /^\d+$/)
 		? (0 + $scan->{'day'}{'start'})
 		: (ref $scan->{'current'} eq 'HASH' && defined $scan->{'current'}{'start'} && $scan->{'current'}{'start'} =~ /^\d+$/)
@@ -3541,6 +3555,21 @@ sub clothesline_occurrence_head {
 	elsif (ref $scan->{'last'} eq 'HASH' && defined $scan->{'last'}{'app'}) {
 		$last_app = $scan->{'last'}{'app'};
 	}
+	my $running_row = sub {
+		my ($app) = @_;
+		my $occ = ($done->{$app} || 0) + 1;
+		my $slot = $model->{'slots'}{$app}{$occ};
+		my $elapsed = $slot ? &{$median}($slot->{'elapsed'}) : undef;
+		my $clock = $slot ? &{$median}($slot->{'clock'}) : undef;
+		return {
+			app => $app, occ => $occ, score => 0.5, p => 0.5, pt => 0, kernel => 1,
+			sigma_min => 60, delta_min => 0, running => 1,
+			wave => ($slot ? &{$mode_wave}($slot->{'waves'}) : 0),
+			hour => (defined $clock ? int(($clock + 30) / 60) % 24 : undef),
+			elapsed_min => $elapsed, clock_min => $clock,
+			off => (defined $elapsed ? $elapsed * 60000 : undef),
+		};
+	};
 	# While resting (the day closed at sleep; no wake has opened the next),
 	# done counts are empty, so every next slot reads as a first occurrence
 	# and the morning routine would preview hours early. The night is its
@@ -3579,6 +3608,11 @@ sub clothesline_occurrence_head {
 				$best = $cand if !$best || $cand->{'score'} > $best->{'score'};
 			}
 			push @night, $best if $best;
+		}
+		my %have_night = map { $_->{'app'} => 1 } @night;
+		foreach my $app (sort keys %running_now) {
+			next if $have_night{$app};
+			push @night, &{$running_row}($app);
 		}
 		@night = sort { $b->{'score'} <=> $a->{'score'} || $a->{'delta_min'} <=> $b->{'delta_min'} || $a->{'app'} cmp $b->{'app'} } @night;
 		@night = @night[0 .. $limit - 1] if @night > $limit;
@@ -3723,6 +3757,15 @@ sub clothesline_occurrence_head {
 			wave => $wave, hour => $hour, elapsed_min => $elapsed, clock_min => $clock,
 			off => (defined $elapsed ? $elapsed * 60000 : undef), rhythm => 1,
 		};
+	}
+	# A running step the slots gated out (a clock far from its usual minute,
+	# a count the day has not reached) is still in hand: add it outright.
+	if (!$all) {
+		my %have_cand = map { $_->{'app'} => 1 } @cand;
+		foreach my $app (sort keys %running_now) {
+			next if $have_cand{$app};
+			push @cand, &{$running_row}($app);
+		}
 	}
 	my @out;
 	if ($all) {
