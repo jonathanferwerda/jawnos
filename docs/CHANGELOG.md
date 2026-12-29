@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7744 - MCP: jawnos_loiter job condition + 30-minute default; team assign carries job id
 - v0.1.7743 - jawn-web: wrap() keeps null host results null; call errors name the callee kind (job 00000420)
 - v0.1.7742 - downloads: the app release names 0.118.574 (jawnos-app-1572-0.118.574.apk)
 - v0.1.7741 - docs: dashboard web engine selector (job 00000648)

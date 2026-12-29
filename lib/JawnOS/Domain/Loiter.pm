@@ -315,4 +315,156 @@ sub loiter_landing_lookup {
 	return { id => $row->{'id'}, state => $row->{'state'}, branch => $row->{'branch'} };
 }
 
+# Normalise a job-board id: strip whitespace/leading '#' and leading zeros, and
+# pad a short numeric id to the board's 8 digits (an over-padded 000000050 names
+# 00000050). Returns '' for a non-id. Pure.
+sub loiter_job_pad {
+	my ($id) = @_;
+	return '' unless defined $id && !ref $id;
+	my $s = "$id";
+	$s =~ s/^\s+|\s+$//g;
+	$s =~ s/^#//;
+	return '' unless $s =~ /^\d{1,12}$/;
+	$s =~ s/^0+(?=\d)//;
+	$s = sprintf('%08d', $s) if length($s) < 8;
+	return $s;
+}
+
+# Parse a job status filter: one or more comma/space separated states (open,
+# claimed, planning, building, testing, done) or an alias (active, assigned,
+# in_progress, started, finished/complete/completed/terminal/closed, any/all).
+# An empty value uses $default. Returns { ok => 1, statuses => {...}, text =>
+# 'claimed,planning,building,testing' } or { ok => 0, error => ... }. Pure.
+sub loiter_job_status_spec {
+	my ($spec, $default) = @_;
+	my $s = defined $spec && !ref $spec ? lc "$spec" : '';
+	$s =~ s/^\s+|\s+$//g;
+	if (!length $s) {
+		my $d = defined $default && !ref $default ? lc "$default" : 'done';
+		$d =~ s/^\s+|\s+$//g;
+		$s = length $d ? $d : 'done';
+	}
+	my %known = map { $_ => 1 } qw(open claimed planning building testing done);
+	my %alias = (
+		active => 'open,claimed,planning,building,testing',
+		assigned => 'claimed,planning,building,testing',
+		in_progress => 'claimed,planning,building,testing',
+		started => 'planning,building,testing',
+		finished => 'done', complete => 'done', completed => 'done',
+		terminal => 'done', closed => 'done',
+	);
+	my %want;
+	for my $tok (split /[\s,]+/, $s) {
+		next unless length $tok;
+		if ($tok eq 'any' || $tok eq 'all') {
+			$want{$_} = 1 for keys %known;
+			next;
+		}
+		if (exists $alias{$tok}) {
+			$want{$_} = 1 for split /,/, $alias{$tok};
+			next;
+		}
+		return { ok => 0, error => "status must be open, claimed, planning, building, testing, done, active, assigned, in_progress or any (got '$tok')" }
+			unless $known{$tok};
+		$want{$tok} = 1;
+	}
+	return { ok => 0, error => 'status must name at least one status' } unless %want;
+	my @order = qw(open claimed planning building testing done);
+	return { ok => 1, statuses => \%want, text => join(',', grep { $want{$_} } @order) };
+}
+
+# Whether a job status matches a status filter hashref or a spec string. Pure.
+sub loiter_job_status_match {
+	my ($status, $want) = @_;
+	return 0 unless defined $status && !ref $status;
+	my $s = lc "$status";
+	$s =~ s/^\s+|\s+$//g;
+	$s = 'open' unless length $s;
+	if (ref $want eq 'HASH') {
+		return $want->{$s} ? 1 : 0;
+	}
+	my $spec = loiter_job_status_spec($want, 'done');
+	return 0 unless $spec->{'ok'};
+	return $spec->{'statuses'}{$s} ? 1 : 0;
+}
+
+# Read one job-board job by id, cached by the file's mtime and size. Returns
+# the decoded job hash or undef when the job is not there yet. Pure I/O.
+sub loiter_job_lookup {
+	my ($dir, $id, $cache) = @_;
+	return undef unless defined $dir && length $dir && -d $dir;
+	my $jid = loiter_job_pad($id);
+	return undef unless length $jid;
+	$cache = {} unless ref $cache eq 'HASH';
+	$cache->{'by_id'} = {} unless ref $cache->{'by_id'} eq 'HASH';
+	my $path = "$dir/$jid.json";
+	return undef unless -f $path;
+	my @st = Time::HiRes::stat($path);
+	return undef unless @st;
+	my $sig = sprintf('%.6f', $st[9]) . ':' . $st[7];
+	my $c = $cache->{'by_id'}{$jid};
+	if (ref $c eq 'HASH' && ($c->{'sig'} // '') eq $sig && ref $c->{'job'} eq 'HASH') {
+		return $c->{'job'};
+	}
+	my $j = loiter_read_json($path);
+	return undef unless ref $j eq 'HASH';
+	$cache->{'by_id'}{$jid} = { sig => $sig, job => $j };
+	return $j;
+}
+
+# Summaries of every job on the board, newest updated first, reconciled from
+# $cache->{'rows'} so a poll after one job write re-reads only the changed job.
+# The directory mtime guards a repeat scan. Pure I/O.
+sub loiter_job_scan {
+	my ($dir, $cache) = @_;
+	return [] unless defined $dir && length $dir && -d $dir;
+	$cache = {} unless ref $cache eq 'HASH';
+	$cache->{'rows'} = {} unless ref $cache->{'rows'} eq 'HASH';
+	my @dst = Time::HiRes::stat($dir);
+	return [] unless @dst;
+	my $dsig = sprintf('%.6f', $dst[9]);
+	if (defined $cache->{'dir_sig'} && $cache->{'dir_sig'} eq $dsig && ref $cache->{'list'} eq 'ARRAY') {
+		return $cache->{'list'};
+	}
+	my %rows;
+	if (opendir(my $dh, $dir)) {
+		my @names = grep { /^\d+\.json$/ } readdir($dh);
+		closedir $dh;
+		for my $name (@names) {
+			my ($fid) = $name =~ /^(\d+)\.json$/;
+			next unless defined $fid && length $fid;
+			my $path = "$dir/$name";
+			my @st = Time::HiRes::stat($path);
+			next unless @st;
+			my $sig = sprintf('%.6f', $st[9]) . ':' . $st[7];
+			my $prev = $cache->{'rows'}{$fid};
+			if (ref $prev eq 'HASH' && ($prev->{'sig'} // '') eq $sig) {
+				$rows{$fid} = $prev;
+				next;
+			}
+			my $j = loiter_read_json($path);
+			next unless ref $j eq 'HASH';
+			$rows{$fid} = {
+				sig => $sig,
+				id => (defined $j->{'id'} && !ref $j->{'id'} && length "$j->{'id'}" ? "$j->{'id'}" : $fid),
+				title => (defined $j->{'title'} && !ref $j->{'title'} ? "$j->{'title'}" : ''),
+				status => (defined $j->{'status'} && !ref $j->{'status'} && length "$j->{'status'}" ? lc "$j->{'status'}" : 'open'),
+				claimed_by => (defined $j->{'claimed_by'} && !ref $j->{'claimed_by'} ? "$j->{'claimed_by'}" : ''),
+				claim_id => (defined $j->{'claim_id'} && !ref $j->{'claim_id'} ? "$j->{'claim_id'}" : ''),
+				worktree => (defined $j->{'worktree'} && !ref $j->{'worktree'} ? "$j->{'worktree'}" : ''),
+				task => (defined $j->{'task'} && !ref $j->{'task'} ? "$j->{'task'}" : ''),
+				updated_at => (defined $j->{'updated_at'} && !ref $j->{'updated_at'} && "$j->{'updated_at'}" =~ /^\d+$/ ? int($j->{'updated_at'}) : 0),
+			};
+		}
+	}
+	$cache->{'rows'} = \%rows;
+	my @list = sort {
+		($b->{'updated_at'} // 0) <=> ($a->{'updated_at'} // 0)
+			|| (($b->{'id'} // '') cmp ($a->{'id'} // ''))
+	} values %rows;
+	$cache->{'dir_sig'} = $dsig;
+	$cache->{'list'} = \@list;
+	return $cache->{'list'};
+}
+
 1;

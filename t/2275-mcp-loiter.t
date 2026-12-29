@@ -148,6 +148,60 @@ is($refused->{reason} // '', 'the suite was red', 'and carries its refusal reaso
 is(subs::loiter_landing_lookup("$unit_tmp/no-queue", undef, 'agent/x', {}), undef,
 	'a missing queue has no ticket');
 
+# --- job board rules: ids, status specs, lookup and scan --------------------
+is(subs::loiter_job_pad('5'), '00000005', 'a short job id pads to eight digits');
+is(subs::loiter_job_pad('000000050'), '00000050', 'an over-padded job id normalizes');
+is(subs::loiter_job_pad('#647'), '00000647', 'a hashed job id normalizes');
+is(subs::loiter_job_pad('abc'), '', 'a non-numeric job id is refused');
+is(subs::loiter_job_pad(''), '', 'an empty job id is refused');
+my $jdef = subs::loiter_job_status_spec(undef, 'done');
+ok($jdef->{ok}, 'a default status spec parses');
+is($jdef->{text}, 'done', 'and defaults to the requested fallback');
+my $jasg = subs::loiter_job_status_spec('assigned');
+ok($jasg->{ok}, 'the assigned alias parses');
+is($jasg->{text}, 'claimed,planning,building,testing', 'as the in-progress states');
+my $jany = subs::loiter_job_status_spec('any');
+is($jany->{text}, 'open,claimed,planning,building,testing,done', 'any expands to every job state');
+my $jmulti = subs::loiter_job_status_spec('planning, done');
+is($jmulti->{text}, 'planning,done', 'a comma list narrows to those states');
+my $jbad = subs::loiter_job_status_spec('bogus');
+ok(!$jbad->{ok}, 'an unknown status is refused');
+like($jbad->{error} // '', qr/status must be/, 'and names the accepted states');
+ok(subs::loiter_job_status_match('claimed', 'assigned'), 'a claimed job matches assigned');
+ok(!subs::loiter_job_status_match('open', 'assigned'), 'an open job does not match assigned');
+ok(subs::loiter_job_status_match('done', 'finished'), 'finished is an alias for done');
+
+my $jobs_tmp = "$unit_tmp/jobs";
+make_path($jobs_tmp);
+put_file("$jobs_tmp/00000001.json", $J->encode({
+	id => '00000001', title => 'first job', status => 'claimed', claimed_by => 'worker-a',
+	claim_id => '00000001', worktree => '/tmp/wt-a', task => 'task-a', paths => [ 'lib/A.pm' ], updated_at => 100,
+}));
+put_file("$jobs_tmp/00000002.json", $J->encode({
+	id => '00000002', title => 'second job', status => 'open', updated_at => 200,
+}));
+put_file("$jobs_tmp/00000005.json", $J->encode({
+	id => '00000005', title => 'fifth job', status => 'done', claimed_by => 'worker-b', updated_at => 300,
+}));
+my $jc = {};
+my $jl = subs::loiter_job_lookup($jobs_tmp, '1', $jc);
+ok(ref $jl eq 'HASH', 'job lookup finds a padded id');
+is($jl->{title} // '', 'first job', 'and returns its title');
+is($jl->{status} // '', 'claimed', 'and its status');
+is(subs::loiter_job_lookup($jobs_tmp, '99', $jc), undef, 'a missing job lookup is undef');
+my $jrows = subs::loiter_job_scan($jobs_tmp, $jc);
+is(scalar(@$jrows), 3, 'job scan returns every job');
+is($jrows->[0]{id} // '', '00000005', 'sorted newest updated first');
+is($jrows->[0]{status} // '', 'done', 'with its status');
+is($jrows->[1]{id} // '', '00000002', 'then the next newest');
+select(undef, undef, undef, 0.02);
+put_file("$jobs_tmp/00000001.json", $J->encode({
+	id => '00000001', title => 'first job', status => 'done', claimed_by => 'worker-a', updated_at => 400,
+}));
+$jrows = subs::loiter_job_scan($jobs_tmp, $jc);
+is($jrows->[0]{id} // '', '00000001', 'a changed job reconciles to the top');
+is($jrows->[0]{status} // '', 'done', 'with its new status');
+
 # --- MCP server fixture -----------------------------------------------------
 my $git = '';
 for my $dir (split /:/, ($ENV{'PATH'} // '')) {
@@ -180,7 +234,9 @@ put_file("$mrepo/README", "fixture\n");
 put_file("$mrepo/lib/Thing.txt", "line one\n");
 copy_exe("$root/scripts/agent_write_mcp.pl", "$mrepo/scripts/agent_write_mcp.pl");
 copy_exe("$root/scripts/agent_claim.pl", "$mrepo/scripts/agent_claim.pl");
-for my $mod (qw(PrivacyFilter.pm ClaimMessages.pm McpSurvey.pm Loiter.pm ClaimPulse.pm)) {
+copy_exe("$root/scripts/agent_teams.pl", "$mrepo/scripts/agent_teams.pl");
+copy_exe("$root/scripts/agent_jobs.pl", "$mrepo/scripts/agent_jobs.pl");
+for my $mod (qw(PrivacyFilter.pm ClaimMessages.pm McpSurvey.pm Loiter.pm ClaimPulse.pm AgentTeams.pm AgentTeamsFeedback.pm AgentTeamsAssign.pm)) {
 	copy("$root/lib/JawnOS/Domain/$mod", "$mrepo/lib/JawnOS/Domain/$mod")
 		or die "copy $mod: $!";
 }
@@ -290,6 +346,25 @@ sub fork_writer {
 	return $pid;
 }
 
+sub mcp_loiter_start {
+	my ($s, $req_id, $args) = @_;
+	my $r = mcp_send($s, call($req_id, 'jawnos_loiter', $args));
+	my $t = text($r);
+	my ($job) = $t =~ /\(jawnos_loiter, job ([0-9a-fx]+)\)/;
+	return (defined $job ? $job : undef, $t, $r);
+}
+
+sub mcp_collect_job {
+	my ($s, $job, $base_id) = @_;
+	return '' unless defined $job && length $job;
+	for my $i (1 .. 60) {
+		my $r = mcp_send($s, call($base_id + $i, 'jawnos_run', { job => $job }));
+		my $t = text($r);
+		return $t unless $t =~ /still running/;
+	}
+	return '';
+}
+
 # --- the tool is advertised and refuses bad arguments -----------------------
 my $S = 'loiterscope01';
 my $s = mcp_start($mrepo, {});
@@ -297,16 +372,19 @@ my $list = mcp_send($s, { jsonrpc => '2.0', id => 1, method => 'tools/list' });
 my ($lt) = grep { ($_->{name} // '') eq 'jawnos_loiter' } @{ $list->{result}{tools} || [] };
 ok($lt, 'tools/list offers jawnos_loiter');
 like($lt->{description} // '', qr/landing/, 'the description names the landing condition');
+like($lt->{description} // '', qr/job assignment/, 'and the job assignment condition');
 like($lt->{description} // '', qr/survey budget/, 'and says the wait is exempt from the survey budget');
+like($lt->{description} // '', qr/default 1800/, 'and names the 30-minute default timeout');
 my $props = (ref $lt->{inputSchema} eq 'HASH' ? $lt->{inputSchema}{properties} : {}) || {};
 my @for_enum = @{ ($props->{for}{enum} || []) };
-is_deeply(\@for_enum, [ 'message', 'landing', 'file', 'time' ], 'the schema offers the four conditions');
-for my $k (qw(timeout agent from since_id path mode quiet branch id seconds duration at worktree cwd scope)) {
+is_deeply(\@for_enum, [ 'message', 'landing', 'file', 'time', 'job' ], 'the schema offers the five conditions');
+for my $k (qw(timeout agent from since_id path mode quiet branch id status seconds duration at worktree cwd scope)) {
 	ok($props->{$k}, "the schema offers $k");
 }
+like($props->{timeout}{description} // '', qr/default 1800/, 'the timeout schema says 30 minutes');
 my $bad = mcp_send($s, call(2, 'jawnos_loiter', { for => 'bogus', scope => $S }));
 ok($bad->{error}, 'an unknown for is a protocol error');
-like($bad->{error}{message} // '', qr/loiter wants for: message, landing, file or time/, 'and names the four conditions');
+like($bad->{error}{message} // '', qr/loiter wants for: message, landing, file, time or job/, 'and names the five conditions');
 my $nopath = mcp_send($s, call(3, 'jawnos_loiter', { for => 'file', scope => $S }));
 ok($nopath->{error}, 'a file condition without path is a protocol error');
 like($nopath->{error}{message} // '', qr/path/, 'and names path');
@@ -321,55 +399,60 @@ my ($s_code, $s_err) = mcp_close($s);
 is($s_code, 0, 'schema/value session exits 0') or diag("stderr: $s_err");
 
 # --- a file change, a quiet finish and a message wait -----------------------
-my $fs = mcp_start($mrepo, {});
-my $w1 = fork_writer(0.35, sub { put_file("$mrepo/lib/Drop.txt", "dropped\n"); });
-my $t0 = Time::HiRes::time();
-my $changed = mcp_send($fs, call(10, 'jawnos_loiter', {
+# Each wait is started as a yielded job before the writer runs, so the
+# condition is snapshotted before the change even when the box is busy.
+my $fs = mcp_start($mrepo, { JAWNOS_MCP_KEEP_WARM_SECONDS => '0.5' });
+my ($cj1, $cy1) = mcp_loiter_start($fs, 10, {
 	for => 'file', path => 'lib/Drop.txt', mode => 'changed', timeout => 8, scope => $S,
-}));
+});
+ok(defined $cj1 && length $cj1, 'the file change loiter yields a job id') or diag($cy1);
+my $w1 = fork_writer(0.2, sub { put_file("$mrepo/lib/Drop.txt", "dropped\n"); });
+my $t0 = Time::HiRes::time();
+my $changed_text = mcp_collect_job($fs, $cj1, 100);
 my $el_changed = Time::HiRes::time() - $t0;
 waitpid($w1, 0);
-is($changed->{result}{isError} // 1, 0, 'a file change condition succeeds') or diag(text($changed));
-like(text($changed), qr/loiter: file lib\/Drop\.txt changed after [\d.]+s/, 'a new file satisfies changed');
-like(text($changed), qr/size 8 bytes/, 'and reports its size');
+like($changed_text, qr/loiter: file lib\/Drop\.txt changed after [\d.]+s/, 'a new file satisfies changed') or diag($changed_text);
+like($changed_text, qr/size 8 bytes/, 'and reports its size');
 cmp_ok($el_changed, '<', 7, 'the call returned when the file appeared, not at the timeout');
 
-my $w2 = fork_writer(0.3, sub {
+my ($cj2, $cy2) = mcp_loiter_start($fs, 11, {
+	for => 'file', path => 'lib/Stream.txt', mode => 'finish', quiet => 1, timeout => 8, scope => $S,
+});
+ok(defined $cj2 && length $cj2, 'the file finish loiter yields a job id') or diag($cy2);
+my $w2 = fork_writer(0.2, sub {
 	put_file("$mrepo/lib/Stream.txt", "a\n");
 	select(undef, undef, undef, 0.25);
 	put_file("$mrepo/lib/Stream.txt", "a\nb\n");
 });
 my $t1 = Time::HiRes::time();
-my $finished = mcp_send($fs, call(11, 'jawnos_loiter', {
-	for => 'file', path => 'lib/Stream.txt', mode => 'finish', quiet => 1, timeout => 8, scope => $S,
-}));
+my $finished_text = mcp_collect_job($fs, $cj2, 200);
 my $el_finish = Time::HiRes::time() - $t1;
 waitpid($w2, 0);
-is($finished->{result}{isError} // 1, 0, 'a file finish condition succeeds') or diag(text($finished));
-like(text($finished), qr/loiter: file lib\/Stream\.txt finished after [\d.]+s/, 'a quiet file finishes');
-like(text($finished), qr/quiet 1s/, 'and names the quiet window');
+like($finished_text, qr/loiter: file lib\/Stream\.txt finished after [\d.]+s/, 'a quiet file finishes') or diag($finished_text);
+like($finished_text, qr/quiet 1s/, 'and names the quiet window');
 cmp_ok($el_finish, '>', 1.0, 'finish waited for the quiet window after the last write');
 
-my $w3 = fork_writer(0.3, sub {
+my ($mj, $my) = mcp_loiter_start($fs, 12, {
+	for => 'message', agent => 'loiter-peer', from => 'sender-agent', timeout => 8, scope => $S,
+});
+ok(defined $mj && length $mj, 'the message loiter yields a job id') or diag($my);
+my $w3 = fork_writer(0.2, sub {
 	chdir($mrepo) or exit 2;
 	system($^X, "$mrepo/scripts/agent_claim.pl", 'message',
 		'--to', 'loiter-peer', '--agent', 'other-agent', '--priority', 'normal', '--text', 'not for us');
 });
-my $w4 = fork_writer(0.6, sub {
+my $w4 = fork_writer(0.5, sub {
 	chdir($mrepo) or exit 2;
 	system($^X, "$mrepo/scripts/agent_claim.pl", 'message',
 		'--to', 'loiter-peer', '--agent', 'sender-agent', '--priority', 'normal', '--text', 'hello loiter');
 });
-my $msg = mcp_send($fs, call(12, 'jawnos_loiter', {
-	for => 'message', agent => 'loiter-peer', from => 'sender-agent', timeout => 8, scope => $S,
-}));
+my $msg_text = mcp_collect_job($fs, $mj, 300);
 waitpid($w3, 0);
 waitpid($w4, 0);
-is($msg->{result}{isError} // 1, 0, 'a message wait succeeds') or diag(text($msg));
-like(text($msg), qr/loiter: new message for loiter-peer after [\d.]+s:/, 'a new matching message is reported');
-like(text($msg), qr/from sender-agent/, 'with its sender');
-like(text($msg), qr/hello loiter/, 'and its text');
-unlike(text($msg), qr/not for us/, 'a message from a filtered sender does not wake the wait');
+like($msg_text, qr/loiter: new message for loiter-peer after [\d.]+s:/, 'a new matching message is reported') or diag($msg_text);
+like($msg_text, qr/from sender-agent/, 'with its sender');
+like($msg_text, qr/hello loiter/, 'and its text');
+unlike($msg_text, qr/not for us/, 'a message from a filtered sender does not wake the wait');
 my ($fs_code, $fs_err) = mcp_close($fs);
 is($fs_code, 0, 'file/message session exits 0') or diag("stderr: $fs_err");
 
@@ -462,6 +545,109 @@ like(text($ref), qr/reason: the suite failed/, 'carrying the refusal reason');
 like(text($ref), qr/excerpt:/, 'and the refusal excerpt');
 my ($ts_code, $ts_err) = mcp_close($ts);
 is($ts_code, 0, 'time/landing session exits 0') or diag("stderr: $ts_err");
+
+# --- job condition: board assignment, a specific id and a team assign --------
+my $jobsdir = "$mrepo/.git/agent-claims/jobs";
+make_path($jobsdir);
+my $jbs = mcp_start($mrepo, {});
+put_file("$jobsdir/00000001.json", $J->encode({
+	id => '00000001', title => 'job board slice', body => 'take it',
+	status => 'open', task => 'jobtask', labels => [ 'job' ], paths => [ 'lib/JobWork.py' ],
+	created_at => time(), updated_at => time(),
+}));
+my $jw1 = fork_writer(0.35, sub {
+	put_file("$jobsdir/00000001.json", $J->encode({
+		id => '00000001', title => 'job board slice', body => 'take it',
+		status => 'claimed', claimed_by => 'job-worker', claim_id => '00000001',
+		worktree => '/tmp/job-wt', branch => 'agent/job-worker', task => 'jobtask',
+		labels => [ 'job' ], paths => [ 'lib/JobWork.py' ],
+		created_at => time(), updated_at => time(),
+	}));
+});
+my $jgot = mcp_send($jbs, call(70, 'jawnos_loiter', {
+	for => 'job', agent => 'job-worker', timeout => 8, scope => $S,
+}));
+waitpid($jw1, 0);
+is($jgot->{result}{isError} // 1, 0, 'a job assignment wait succeeds') or diag(text($jgot));
+like(text($jgot), qr/loiter: job 00000001 assigned to job-worker after [\d.]+s \(job board slice\)/,
+	'a board job claimed by the agent wakes the wait');
+like(text($jgot), qr/title: job board slice/, 'returning the job title');
+like(text($jgot), qr/paths: lib\/JobWork\.py/, 'and its paths');
+like(text($jgot), qr/claimed_by: job-worker/, 'and the claim owner');
+
+put_file("$jobsdir/00000002.json", $J->encode({
+	id => '00000002', title => 'finish this slice', status => 'open', paths => [ 'lib/Done.py' ],
+	created_at => time(), updated_at => time(),
+}));
+my $jw2 = fork_writer(0.35, sub {
+	put_file("$jobsdir/00000002.json", $J->encode({
+		id => '00000002', title => 'finish this slice', status => 'done',
+		claimed_by => 'job-worker', completed_by => 'job-worker', paths => [ 'lib/Done.py' ],
+		created_at => time(), updated_at => time(),
+	}));
+});
+my $jdone = mcp_send($jbs, call(71, 'jawnos_loiter', {
+	for => 'job', id => '2', timeout => 8, scope => $S,
+}));
+waitpid($jw2, 0);
+is($jdone->{result}{isError} // 1, 0, 'a specific job status wait succeeds') or diag(text($jdone));
+like(text($jdone), qr/loiter: job 00000002 done after [\d.]+s \(finish this slice\)/,
+	'a short id is padded and the done state wakes');
+like(text($jdone), qr/title: finish this slice/, 'with the job title');
+like(text($jdone), qr/status: done/, 'and its state');
+my ($jbs_code, $jbs_err) = mcp_close($jbs);
+is($jbs_code, 0, 'job board session exits 0') or diag("stderr: $jbs_err");
+
+# Team assignment carrying a job id via jawnos_team send, collected by a yielded loiter.
+my $ls = mcp_start($mrepo, {});
+my $ws = mcp_start($mrepo, { JAWNOS_MCP_KEEP_WARM_SECONDS => '0.8' });
+my $tc = mcp_send($ls, call(80, 'jawnos_team', {
+	action => 'create', id => 'jobteam', leader => 'leader-1', scope => $S,
+}));
+is($tc->{result}{isError} // 1, 0, 'a team is created for job assignment') or diag(text($tc));
+my $ta = mcp_send($ls, call(81, 'jawnos_team', {
+	action => 'add', id => 'jobteam', member => 'team-worker', scope => $S,
+}));
+is($ta->{result}{isError} // 1, 0, 'the worker joins the team') or diag(text($ta));
+put_file("$jobsdir/00000003.json", $J->encode({
+	id => '00000003', title => 'team assigned slice', body => 'do the work',
+	status => 'open', paths => [ 'lib/TeamJob.py' ], created_at => time(), updated_at => time(),
+}));
+my $jyield = mcp_send($ws, call(82, 'jawnos_loiter', {
+	for => 'job', agent => 'team-worker', timeout => 8, scope => $S,
+}));
+my $ytext2 = text($jyield);
+like($ytext2, qr/still running after \d+s \(jawnos_loiter, job ([0-9a-fx]+)\)/, 'the job loiter yields before assignment')
+	or diag("yield answer: $ytext2");
+my ($jjob) = $ytext2 =~ /\(jawnos_loiter, job ([0-9a-fx]+)\)/;
+my $sent = mcp_send($ls, call(83, 'jawnos_team', {
+	action => 'send', id => 'jobteam', to => 'team:jobteam/team-worker', type => 'assign',
+	job => '00000003', text => 'please take this slice', agent => 'leader-1', scope => $S,
+}));
+is($sent->{result}{isError} // 1, 0, 'the leader sends a team assign with a job id') or diag(text($sent));
+like(text($sent), qr/"job"\s*:\s*"00000003"/, 'the sent team message carries the job id');
+my $jfinal = '';
+my $jpolls = 0;
+if (defined $jjob && length $jjob) {
+	for (1 .. 40) {
+		$jpolls++;
+		my $r = mcp_send($ws, call(84 + $jpolls, 'jawnos_run', { job => $jjob }));
+		my $t = text($r);
+		if ($t =~ /still running/) { next; }
+		$jfinal = $t;
+		last;
+	}
+}
+like($jfinal, qr/loiter: job 00000003 assigned to team-worker after [\d.]+s \(team assigned slice\)/,
+	'a team assign message carrying a job wakes the job loiter') or diag("final: $jfinal; yield: $ytext2");
+like($jfinal, qr/assigned by leader-1 team jobteam corr \S+ \(message #\d+\): please take this slice/,
+	'with the sender, team, correlation and note');
+like($jfinal, qr/next: take it with jawnos_jobs take id 00000003/,
+	'and the take instruction');
+my ($ls_code, $ls_err) = mcp_close($ls);
+is($ls_code, 0, 'leader session exits 0') or diag("stderr: $ls_err");
+my ($ws_code, $ws_err) = mcp_close($ws);
+is($ws_code, 0, 'worker session exits 0') or diag("stderr: $ws_err");
 
 # A long loiter yields a job id and jawnos_run collects the final result.
 my $ys = mcp_start($mrepo, { JAWNOS_MCP_KEEP_WARM_SECONDS => '0.4' });

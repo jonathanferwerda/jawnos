@@ -140,7 +140,7 @@ agent_teams.pl - durable leader/worker teams on the claim/job board
   status  --id T --agent A --status S [--json]
   roster  --id T [--json]
   list    [--json]
-  send    --id T --from A --to ADDR --text "..." [--type T] [--priority P]
+  send    --id T --from A --to ADDR --text "..." [--type T] [--priority P] [--job J]
           [--correlation-id C] [--reply-to R] [--reply-all] [--status ack|affirm|dismiss] [--json]
   reply   --id T --from A --reply-to MSGID --text "..." [--all]
           [--status ack|affirm|dismiss] [--priority P] [--to ADDR] [--json]
@@ -512,7 +512,8 @@ elsif ($cmd eq 'send' || $cmd eq 'reply' || $cmd eq 'ack' || $cmd eq 'result' ||
 	my ($m, $err) = subs::agent_team_send($common, $id, $from, $to, $text,
 		type => $type, priority => $opt{'priority'}, correlation_id => $corr, reply_to => $reply_to,
 		status => $opt{'status'}, reply_all => ($opt{'reply-all'} || $opt{'all'}) ? 1 : 0,
-		worktree => $root, branch => $branch);
+		worktree => $root, branch => $branch,
+		(defined $opt{'job'} && length $opt{'job'} && ($cmd eq 'send') ? (job => $opt{'job'}) : ()));
 	fail(1, $err) if $err;
 	my $returned;
 	if (($type eq 'result' || $type eq 'shutdown') && defined $from && length $from) {
