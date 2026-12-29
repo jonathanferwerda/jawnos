@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7808 - docs_gate: accepted reasons for the windowed-sinc slice namers video/transcription/mobile/oboe docs cite bearing/sender/lib as cross-cutting reuse; the drift behavior is owned by studio-audio-roadmap P3 (updated). Jawn-Job: 00000195
+- studio-audio #195: windowed-sinc drift resampler Lanczos-3 WindowedSincResampler replaces linear interpolation behind the same push/process contract; bit-identical at zero drift, used by the peer sender, linear kept for regression tests. Adds parity/drift/offset tests, updates the t/384 source pin and the P3 roadmap note. Jawn-Job: 00000195
 - v0.1.7807 - engine_tests.pl: narrow sibling jawn-web crate module edits through re-export tables
 - v0.1.7806 - Peasantry: auto-create a team for a wide roadmap slice
 - v0.1.7805 - reading: CID/ToUnicode PDF decode in the home extractor (follow-up 622)
