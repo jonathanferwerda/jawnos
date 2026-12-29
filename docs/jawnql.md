@@ -141,6 +141,21 @@ A copy of `jawnos.db` or a backup reveals every table; only selected values are 
     convert existing JSON columns), insert a Perl hash/JSON, query paths (`doc->'a.b'` /
     `doc_get(doc,'a.b')`), list keys/existence/array_each, update a path, and create path indexes like
     ordinary columns. JSON1 functions work over both legacy JSON text and native documents.
+23. **IR first; SQL is a compatibility front-end.** The engine core exposes a typed logical query
+    IR (Scan/IndexLookup/PathExtract/Join/Aggregate/Order/Limit/Insert/Update/Delete/Search and
+    expressions) plus a direct typed API. `JawnOS::DB` insert/update/delete bypass SQL entirely;
+    the SQL-subset parser lowers existing `db_query` strings and `sql` tool queries to the same IR;
+    `DataQuery`, Guide/voice retrieval and the service protocol emit IR directly. JDoc paths,
+    FTS/vector search and jawncode capabilities are native IR operators, not SQL-only constructs.
+24. **Jawncode runs natively in jawnql.** Jawncode is already a small compiled capability language
+    (`CapabilityLang.pm` reader/compiler/IR, `JawncodeVm.pm` closed term VM, `AgentTools.pm`
+    `jawncode_index`/`jawncode_index_fts`). jawnql gets a `jawnql-jawncode` crate that compiles
+    `.jawncode` sources to the same canonical IR, runs the closed condition/schedule VM natively,
+    stores the capability registry as native documents with FTS/vector/structured filters, and
+    lowers read capabilities/programs to the query IR in the service. The Guide and voice get one
+    fast service lookup plus compiled plan; permissions/confirm/surface gates and the closed
+    primitive allow-list remain enforced. Perl `CapabilityLang`/`JawncodeVm`/`jawncode_index`
+    remain the golden reference and thin compatibility clients until parity.
 
 ## Architecture
 
@@ -160,9 +175,13 @@ flowchart TB
 - **Storage core:** encrypted fixed pages + encrypted redo log, MVCC snapshots, copy-on-write or
   page-latch checkpointer, two authenticated superblocks, atomic crash recovery, online backup,
   integrity check/repair, compaction, DEK/K_house rekey.
-- **Query core:** catalog, typed/dynamic rows, B+tree indexes (composite, unique, partial,
-  expression, covering), planner, prepared statements, transactions and DDL/`ALTER TABLE`, views
-  and compatibility functions.
+- **Query core:** a typed logical query IR and direct typed API first; SQL is a corpus-driven
+  compatibility front-end lowering to the same IR. Catalog, typed/dynamic/JDoc rows, B+tree indexes
+  (composite, unique, partial, expression, covering), path indexes, FTS/vector/search operators,
+  prepared plans, transactions, DDL/`ALTER TABLE`, views and compatibility functions.
+- **Jawncode runtime:** `jawnql-jawncode` compiles `.jawncode` to the canonical capability IR, runs
+  the closed condition/schedule VM, owns the capability registry/index and lowers Guide/voice
+  capabilities and read programs to the query IR inside the service.
 - **Service:** `jawnqld` owns the file, writer sequencer, page cache and keys. Local clients use a
   Unix socket (named pipe on Windows) with a per-process token; the peer listener uses the existing
   signed peer TLS rail. A phone runs the same service in the foreground.
@@ -231,7 +250,7 @@ Workspace crates under `engine/crates/` (each with its own tests and a narrow in
 `jawnql-types`, `jawnql-codec`, `jawnql-crypto`, `jawnql-page`, `jawnql-wal`, `jawnql-storage`,
 `jawnql-txn`, `jawnql-sql-parser`, `jawnql-planner`, `jawnql-exec`, `jawnql-functions`,
 `jawnql-fts`, `jawnql-cold`, `jawnql-chunk`, `jawnql-repl`, `jawnql-service`, `jawnql-ffi`,
-`jawnql-cli`, `jawnql-bench`.
+`jawnql-cli`, `jawnql-bench`, `jawnql-jawncode`.
 
 - Cargo feature flags separate `service`, `fts`, `vector`, `chunk`, `cli`, `ffi` and test fixtures.
 - `scripts/build_jawnql.pl --if-stale` (same pattern as the other engines) builds only what changed;
@@ -276,6 +295,55 @@ decimal/string/bytes/uuid/time/array/object; sorted or interned keys with a per-
   database path/index layout; FlatBuffers/Cap'n Proto are schema-first and poorly suited to arbitrary
   dynamic fields. Keep Sereal only for explicit opaque Perl `BLOB` caches if useful and use
   CBOR/MessagePack at the wire/import boundary; JDoc is the canonical database format.
+
+### Query IR and front-ends (decision 23)
+
+`jawnql` is IR-first. A typed logical plan tree is the only thing the storage/planner/executor sees:
+
+- **Native typed API** — direct CRUD (`get`/`insert`/`update`/`delete`), typed filters, index lookups,
+  joins, aggregates, ordering and pagination; the fast path for `JawnOS::DB` and new code. The
+  struct/trait/plan representation is shared by Rust, the FFI/client and the service binary protocol.
+- **SQL front-end** — a corpus-driven parser for the existing SQLite-dialect queries lowers AST → IR;
+  prepared plans are cached; `DataQuery` plans, the Coding `sql` tool and legacy `db_query` strings
+  all go through this one front-end. No stored procedures or unneeded SQL features are added beyond
+  the extracted corpus; views/migrations compile to IR at load/plan time.
+- **Native operators** — JDoc path extraction, FTS/BM25, quantized vector search, Guide/voice
+  retrieval and jawncode capability lookup/execution are IR operators, so they bypass SQL parsing
+  and planner work entirely. `jawnql` service requests carry a binary plan, not a SQL string.
+- **Fast path** — `db_insert`/`db_update`/`db_delete` and simple lookups never parse SQL; complex
+  reads lower once and hit the plan cache; `sql` text is an edge input, not the engine's contract.
+
+This is both faster at runtime and quicker to build: the SQL corpus becomes a compatibility test
+surface instead of the definition of the engine, and the planner has typed operators for documents,
+search and jawncode from the start.
+
+### Native jawncode (decision 24)
+
+Jawncode already has a reader/compiler, compiled IR and a closed condition/schedule VM
+(`lib/JawnOS/Domain/CapabilityLang.pm`, `JawncodeVm.pm`, `JawncodeTick.pm`), with
+`lib/JawnOS/Domain/AgentTools.pm` keeping the machine-local `jawncode_index` and
+`jawncode_index_fts` tables and `scripts/jawncode_emit_registry.pl` emitting the static registries
+for `perl/gb/*.jawncode`. Today the Guide/voice compiles/looks up capabilities in Perl and searches
+the SQLite FTS mirror.
+
+`jawnql-jawncode` makes that native:
+
+- Rust reader/macro expander/compiler emits the **same canonical IR** and shares golden fixtures
+  with `capability_lang_golden_compile`; the closed term VM for `when`/`every` matches
+  `JawncodeVm.pm` tests. No arbitrary code runs in the engine: jawncode stays declarative/closed-
+  primitive, and permission/confirm/surface gates still live in the existing policy layer.
+- The capability registry (`jawncode_index`: name, words, desc, app, grp, surfaces, source hash,
+  compiled IR, examples) is stored as native JDoc/FTS/vector rows, kept current by the change feed
+  and the existing generated registry emitter; `jawncode_index_fts` becomes the jawnql FTS/vector
+  index. A Guide/voice lookup returns the best capability plus its compiled plan in one service
+  call, instead of Perl compile + SQLite FTS + executor round trips.
+- Read capabilities and `program` steps lower to query IR and execute in the service (with
+  fallback/optional/retry semantics); write capabilities still call the existing app actions/routes
+  through the closed allow-list and confirmation gate. `DataQuery`, Guide `find` and the voice
+  router use the same IR/retrieval path.
+- A leaf keeps the recent capability/index document set; the hub serves the full capability index
+  and deep lookups. Golden compile/VM parity and lookup latency/memory scorecard rows gate the
+  slice.
 
 ### SQLite comparison scorecard
 
@@ -355,7 +423,7 @@ Each slice is a child job labelled `slice`; estimates are person-weeks unless no
 | 2 | `jawnql-0d-modular-workspace` | 0 | Workspace crate skeleton, feature flags, `scripts/build_jawnql.pl --if-stale`, per-crate tests/CI and proof that a one-crate change builds only that crate and its dependents | 1–2 w |
 | 3 | `jawnql-1-storage-core` | 0, 2 | `jawnql-core`: encrypted 8 KiB pages + encrypted redo WAL, codec registry (none/lz4/zstd with >=12.5% threshold and incompressible detection), off-page large values, superblocks/atomic commit, crash recovery, snapshots, DEK/K_house wrap/rekey, `check`/`compact`/`backup`/`restore` CLI; crash-injection, tamper, zero-plaintext, compression and storage-budget tests | 5–7 w |
 | 4 | `jawnql-2-concurrency` | 3 | MVCC snapshots, concurrent transactions with row/index conflict detection, serializable option, encrypted group commit with `fdatasync`/adaptive batching, idle checkpointing, client retry API; multi-process stress, kill-9 recovery and write-throughput/power budgets | 4–6 w |
-| 5 | `jawnql-3-query-core` | 3, 4 | Catalog/DDL/`ALTER TABLE`, compact typed/dynamic rows, B+tree indexes (composite/unique/partial/expression, prefix-compressed keys), planner, direct CRUD API (bypasses SQL parsing for `JawnOS::DB` insert/update/delete), SQL parser subset + plan cache, `JawnOS::DB` adapter + SQL::Abstract; hot-query benchmark vs SQLite | 4–6 w |
+| 5 | `jawnql-3-query-core` | 3, 4 | Logical query IR (Scan/IndexLookup/PathExtract/Join/Aggregate/Order/Limit/CRUD/Search), typed query API used directly by JawnOS::DB, SQL parser lowered to the same IR; catalog/DDL/`ALTER TABLE`, compact typed/dynamic rows, B+tree indexes (composite/unique/partial/expression, prefix-compressed keys), planner, direct CRUD API (bypasses SQL parsing for `JawnOS::DB` insert/update/delete), SQL parser subset + plan cache, `JawnOS::DB` adapter + SQL::Abstract; hot-query benchmark vs SQLite | 4–6 w |
 | 6 | `jawnql-document-type` | 5 | Native `DOCUMENT` value using canonical binary JDoc (typed tags, interned/sorted keys, key dictionary, offset/skip partial path reads, inline small scalars, off-page compressed strings/blobs); simple path query/update/keys/array_each interface (simpler than MariaDB dynamic columns); typed path indexes (single/compound/unique/partial + array multi-key) used by planner; JSON1 compatibility over legacy text and documents; migrate existing JSON columns; malformed/oversized decode safety, differential JSON1 tests and scorecard storage/speed budgets | 3–5 w |
 | 7 | `jawnql-4-sql-breadth` | 5, 6 | Joins/subqueries/`IN`/`EXISTS`/`UNION`/aggregates/`GROUP BY`/`CASE`/`CAST`/`LIKE`/`GLOB`/`REGEXP`/`substr`/date+`strftime`/JSON1/CTEs/views/`rowid`; `sqlite_master`/`pragma_*` shims; typed schema migration (timestamps/numbers to native types, simplify cast expression indexes); live-schema import parity across DB tests | 5–7 w |
 | 8 | `jawnql-5-fts-vectors` | 5 | FTS inverted index (unicode61, `MATCH`, `bm25`, `optimize`, auto-maintenance replacing triggers, compressed delta-varint/block-max postings), migrate `notes_fts`/`appointments_fts`/`jawncode_index_fts`; then `code_index`/`memory_index`/`evaluation_index` DBs, scalar/int8 vector quantization + SIMD rerank and measured storage/speed budgets | 4–6 w |
@@ -364,16 +432,18 @@ Each slice is a child job labelled `slice`; estimates are person-weeks unless no
 | 11 | `jawnql-8-hybrid-placement-chunks` | 10 | Hub/member/leaf roles with dynamic hub selection (server first, then least-disconnecting mains machine last month); per-collection placement and compression policy; encrypted content-defined chunk store + dedupe + incompressible detection; per-collection/device-wrapped keys, rekey/revocation; bounded cache eviction; deferred maintenance on mains/charging | 4–6 w |
 | 12 | `jawnql-8b-cold-columnar` | 7, 8 | Compressed columnar segments for cold append-only collections (`continent`, `mcp_calls`, `where_calls`, `window_events`, `power_*` etc.) with dictionary/RLE/delta/bitpack encoding, zone maps and lazy column reads; measured storage reduction and scan-power budgets | 3–5 w |
 | 13 | `jawnql-11-guide-index` | 7, 8, 9, 10 | Native Guide/voice retrieval API over the real database: hybrid BM25 + quantized vectors + structured filters, pointers/excerpts then live-row read-back with visibility/privacy rules; migrate `Semantic.pm`/`SemanticIndex.pm`, `CodeIndex.pm`, `MemoryIndex.pm`, `notes_fts`; change-feed freshness, leaf recent index + hub deep lookups, measured lookup latency/memory | 4–6 w |
-| 14 | `jawnql-12-device-shun` | 9, 10, 11 | Configure → Dev **Report lost/stolen** action with house-wide reversible `shunned` state (paired-device + peer/signatorial identity, reason, actor, expiry); enforcement in peer TLS/auth, sync/replication, `jawnqld` connections, key-share release, hub queries/chunks, tickets/websockets; Clear shun with proof, `stolen` escalation to revoke/rotate, audit events, tests | 3–5 w |
-| 15 | `jawnql-9-integrate-callsites` | 7, 8, 9, 10, 13 | Replace `database_grabber` + direct SQLite/DBI callers via adapter/`DBD::JawnQL`; direct CRUD path for insert/update/delete; replace `sqlite3` CLI sites; migrate Minion queues and desktop Python readers; update scripts/tests; verify speed/power/storage budgets and scorecard | 4–6 w |
-| 16 | `jawnql-10-migrate-cutover` | 11, 12, 13, 14, 15 | SQLite importer with per-table row/hash verification; dual-read shadow mode; `database_engine=jawnql` opt-in; rollback; default cutover; verify compression/storage savings, scorecard and security shun/guide-index flows; remove runtime SQLite deps from installer/CI/Windows/Android/docs/help | 4–5 w |
+| 14 | `jawnql-13-jawncode` | 5, 6, 8, 9, 13 | Native jawncode in jawnql: Rust reader/macro/compiler emits canonical capability IR matching `capability_lang_golden_compile`, closed condition/schedule VM matches `JawncodeVm.pm`, capability registry stored as JDoc/FTS/vector rows kept by change feed, Guide/voice one-call lookup + compiled plan, read capabilities/programs lowered to query IR, write gates/policy preserved, golden parity + latency/memory budget | 3–5 w |
+| 15 | `jawnql-12-device-shun` | 9, 10, 11 | Configure → Dev **Report lost/stolen** action with house-wide reversible `shunned` state (paired-device + peer/signatorial identity, reason, actor, expiry); enforcement in peer TLS/auth, sync/replication, `jawnqld` connections, key-share release, hub queries/chunks, tickets/websockets; Clear shun with proof, `stolen` escalation to revoke/rotate, audit events, tests | 3–5 w |
+| 16 | `jawnql-9-integrate-callsites` | 7, 8, 9, 10, 13, 14 | Replace `database_grabber` + direct SQLite/DBI callers via adapter/`DBD::JawnQL`; direct CRUD path for insert/update/delete; replace `sqlite3` CLI sites; migrate Minion queues and desktop Python readers; update scripts/tests; verify speed/power/storage budgets and scorecard | 4–6 w |
+| 17 | `jawnql-10-migrate-cutover` | 11, 12, 13, 15, 16 | SQLite importer with per-table row/hash verification; dual-read shadow mode; `database_engine=jawnql` opt-in; rollback; default cutover; verify compression/storage savings, scorecard and security shun/guide-index flows; remove runtime SQLite deps from installer/CI/Windows/Android/docs/help | 4–5 w |
 
-Total: roughly **60–94 person-weeks** of implementation (~14–21 months for one senior engineer,
-10–13 months for a 2–3 person team before review/contingency). The optimization/modular-build,
-Guide-index/device-shun and native-document adjustments add about 14–21 person-weeks over the first
-estimate. Milestone order: spec/modular workspace/scorecard, sealed local store and service,
-concurrency alongside storage core, query/document type/FTS/Guide index, cold columnar,
-offline/hybrid/device shun, integration and cutover. `jawnql-0b` is not on the critical path.
+Total: roughly **63–99 person-weeks** of implementation (~15–22 months for one senior engineer,
+10–14 months for a 2–3 person team before review/contingency). The optimization/IR-first,
+Guide-index/device-shun, native-document and native-jawncode adjustments add about 17–26
+person-weeks over the first estimate. Milestone order: spec/modular workspace/scorecard, sealed
+local store and service, concurrency alongside storage core, query IR/document type/FTS/Guide
+index/jawncode, cold columnar, offline/hybrid/device shun, integration and cutover. `jawnql-0b` is
+not on the critical path.
 
 Each slice must also carry its slice of the budgets from slice 0 and record a scorecard row against
 SQLite; a slice is not done if it passes functionality but misses its speed, power, storage or
@@ -418,3 +488,12 @@ Guide/voice lookup gate.
   disk). Guard: versioned JDoc spec in `docs/jawnql-format.md`, canonical encoder tests/fuzzing,
   JSON1 differential corpus against SQLite, bounded decode limits, migration checks and a rule that
   Sereal/CBOR/MessagePack are wire/import/opaque-blob formats, not the canonical document store.
+- **IR/SQL front-end drift** (typed IR operators diverging from SQL semantics, SQL lowering bypassing
+  indexes or document paths). Guard: one IR for every front-end, differential corpus against SQLite,
+  planner tests for SQL-lowered and direct-API plans, plan/golden snapshots in the scorecard.
+- **Jawncode dual-compiler drift or policy bypass** (Rust compiler/VM diverging from
+  `CapabilityLang.pm`/`JawncodeVm.pm`, capability lookup bypassing permission/confirm/surface gates or
+  running arbitrary code). Guard: golden compile/VM fixtures shared by Perl and Rust, change-feed
+  freshness for the native registry, write actions routed through the existing closed allow-list and
+  confirmation gate, audit tests for surface/device restrictions and no arbitrary evaluation in
+  jawnql.
