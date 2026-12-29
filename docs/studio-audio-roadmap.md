@@ -1682,3 +1682,43 @@ Each of these is answerable in P0 and P1, before the expensive work. That is the
 3. A short baseline section with the numbers and the machine each came from.
 4. `cargo new engine --bin jawn-audio` and a null backend that runs in the suite, so P1 starts from a
    green test rather than a device.
+
+## 19. Studio AI panel and control API (job 00000575)
+
+The AI surface over everything above, in slices #576/#578/#579/#580 (gap #645):
+
+- **Control API (#576, `lib/JawnOS/Domain/StudioAI.pm`).** `GET /manager/studio/ai/state`
+  describes the schema (transport, `param.set`, synth, drums, `media.generate`) plus live
+  engine/song state; `POST /manager/studio/ai/command` validates a whole batch before any
+  apply, applies through the same engine paths the page uses, and returns per-op results, a
+  read-back and a reverse undo plan. `mode=propose` stores the cleaned batch under a server
+  token (`~/.president/studio_ai_pending`, one hour, one-shot); `mode=confirm` applies it,
+  `mode=reject` drops it, and `mode=undo` with the returned `undo_token` applies the stored
+  reverse ops. A batch that replaces the running plan (transport update/seek carrying
+  clips/synth_clips/drums) and any `media.generate` op are confirm-gated: without
+  `confirm=1` the answer is `needs_confirm` and nothing is applied.
+- **Ask bridge + panel (#580/#645).** `POST /manager/studio/ai/ask` mirrors Travel ask: the
+  Guide role answers with the song state and schema as context, and may end its reply with
+  `STUDIO_COMMANDS: [..]`; the server validates that batch and returns it as a proposal
+  token — chat alone never moves the engine. The dock (`templates/studio/ai_panel.html.ep`,
+  `public/js/manager/studio/25_ai.js`) shows tool cards with Apply/Reject and Undo (the
+  server token), a Configure popover whose auto-apply toggle defaults ON (remembered per
+  device) and whose model picker is the shared `jawnos_model_select` over the chat
+  catalogue, defaulting to the Guide model.
+- **Arrangement regions (#579).** A clip may carry `repeat_passes` (1..128, finite passes
+  when looping; absent keeps the legacy one-shot/infinite meaning) and `mute_windows`
+  (`[{start,end}]` silent spans from the clip start: beats for synth clips, seconds for
+  audio clips). They ride the saved take and the transport plan, are validated in Perl
+  (`studio_arrangement_fields`, the StudioAI domain check) and in the engine socket parser,
+  and are played natively: finite passes end, mute spans release and stay silent
+  (`engine/src/playback.rs`). So "loop it 4x, stop for 2 bars, loop again 4 more" is
+  `repeat_passes=8` with a mute window over the gap. `GET /manager/studio/companion` with
+  `bass_only=1` returns a bass line alone in a key (for example Eb major) ready to place.
+- **Media generation (#578).** `POST /manager/studio/ai/generate` starts a forked job
+  (`~/.president/studio_gen/<job>`, two-day sweep) around the existing
+  `subs::ai_text_to_media`; `GET .../generate/status` is polled; `POST .../generate/adopt`
+  copies the result into the studio drawer in the import shape, idempotently, so the page
+  adds it as an ordinary take. A paid model (`ai_model_paid`) answers `needs_confirm`
+  before any job forks, even with panel auto-apply on; provider failures surface verbatim
+  in the job status. Generation is not a batch op: `media.generate` in a command batch is
+  confirm-gated and then directed to the generate route.
