@@ -145,7 +145,7 @@ sub agent_team_queue_mark {
 		my $q = (ref $roster->{'queue'} eq 'ARRAY') ? $roster->{'queue'} : [];
 		for my $e (@$q) {
 			next unless ref $e eq 'HASH' && ($e->{'job'} // '') eq $jid;
-			for my $k (qw(state thread run error started_at)) {
+			for my $k (qw(state thread run error started_at worker corr)) {
 				$e->{$k} = $f{$k} if defined $f{$k};
 			}
 		}
@@ -153,6 +153,83 @@ sub agent_team_queue_mark {
 		agent_team_save($common, $roster);
 		return ({ ok => 1, team => $id, job => $jid }, '');
 	});
+}
+
+# Self-join job pickup: an agent told "join team db" takes the first queued job
+# waiting on that team as its assignment. Skip a job that is already done,
+# already has a thread, was claimed by someone else, or already has an open
+# assignment (including the agent's own: a second join does not stack one).
+# The assignment is an ordinary assign message (high, corr, job) and its queue
+# entry is marked state "assigned" so Play does not start a second thread for
+# it. Returns ({ ok => 1, picked => 0|1, job, corr, assignment }, '').
+sub agent_team_pickup_job {
+	my ($common, $id, $agent, %o) = @_;
+	$id = _assign_trim($id);
+	$agent = _assign_trim($agent);
+	return ({ ok => 1, picked => 0 }, '') unless length $id && length $agent;
+	my ($roster, $lerr) = agent_team_load($common, $id);
+	return ({ ok => 1, picked => 0 }, '') if $lerr || ref $roster ne 'HASH';
+	my $members = ref $roster->{'members'} eq 'HASH' ? $roster->{'members'} : {};
+	return ({ ok => 1, picked => 0 }, '') unless $members->{$agent};
+	my $as = ref $roster->{'assignments'} eq 'HASH' ? $roster->{'assignments'} : {};
+	for my $corr (keys %$as) {
+		my $a = $as->{$corr};
+		next unless ref $a eq 'HASH';
+		next unless (defined $a->{'worker'} && "$a->{'worker'}" eq $agent);
+		my $st = lc($a->{'state'} // 'queued');
+		next if $st eq 'replied' || $st eq 'error' || $st eq 'affirmed' || $st eq 'dismissed';
+		return ({ ok => 1, picked => 0, reason => 'worker has an open assignment',
+			corr => $corr, job => ($a->{'job'} // '') }, '');
+	}
+	my $q = ref $roster->{'queue'} eq 'ARRAY' ? $roster->{'queue'} : [];
+	my $jdir = agent_team_board_dir($common) . '/jobs';
+	my $jid = '';
+	for my $e (@$q) {
+		next unless ref $e eq 'HASH';
+		my $st = lc($e->{'state'} // 'queued');
+		next unless $st eq 'queued' || $st eq 'pending';
+		my $j = _assign_job_pad(_assign_trim($e->{'job'}));
+		next unless length $j;
+		my $open = 0;
+		for my $corr (keys %$as) {
+			my $a = $as->{$corr};
+			next unless ref $a eq 'HASH';
+			next unless ($a->{'job'} // '') eq $j;
+			my $ast = lc($a->{'state'} // 'queued');
+			next if $ast eq 'replied' || $ast eq 'error' || $ast eq 'affirmed' || $ast eq 'dismissed';
+			$open = 1;
+			last;
+		}
+		next if $open;
+		if (-d $jdir) {
+			my $jrow = -f "$jdir/$j.json" ? agent_team_read_json("$jdir/$j.json") : undef;
+			next unless ref $jrow eq 'HASH';
+			next unless lc($jrow->{'status'} // 'open') eq 'open';
+			next if length($jrow->{'thread'} // '');
+			my $cb = $jrow->{'claimed_by'} // '';
+			next if length $cb && $cb ne $agent;
+		}
+		$jid = $j;
+		last;
+	}
+	return ({ ok => 1, picked => 0 }, '') unless length $jid;
+	my $from = _assign_trim($o{'from'});
+	$from = $roster->{'leader'} // '' unless length $from;
+	$from = 'owner' unless length $from;
+	my ($res, $err) = agent_team_assign_job($common, $id,
+		from => $from, worker => $agent, job => $jid, text => 'picked up on joining the team');
+	if ($err || ref $res ne 'HASH') {
+		return ({ ok => 1, picked => 0, job => $jid, error => ($err || 'could not assign the picked job') }, '');
+	}
+	my $corr = $res->{'corr'} // $res->{'correlation_id'} // '';
+	eval { agent_team_queue_mark($common, $id, $jid,
+		state => 'assigned', worker => $agent, corr => $corr) };
+	return ({
+		ok => 1, picked => 1, team => $id, agent => $agent, job => $jid,
+		corr => $corr, correlation_id => $corr,
+		assignment => $res,
+		message => ($res->{'message'} || undef),
+	}, '');
 }
 
 # ---- continuous Play: the team's play window -------------------------------

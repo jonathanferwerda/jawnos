@@ -342,9 +342,12 @@ elsif ($cmd eq 'join') {
 		worktree => $root, branch => $branch);
 	fail(1, $err) if $err;
 	my $note = $res->{'notified'};
+	my $picked = ($res->{'picked'} && length($res->{'job'} // '')) ? "; picked up job $res->{'job'}" : '';
 	emit($res, "team $id member $who " . ($res->{'already'} ? 'already joined' : 'joined')
 		. ($note ? "; leader notified message $note->{id}" : '')
-		. ($res->{'notice'} ? "; $res->{'notice'}" : ''));
+		. ($res->{'notice'} ? "; $res->{'notice'}" : '')
+		. $picked
+		. ($res->{'pickup_error'} ? "; pickup: $res->{'pickup_error'}" : ''));
 }
 elsif ($cmd eq 'add') {
 	fail(2, '--id and --agent required') unless $id && $opt{'agent'};

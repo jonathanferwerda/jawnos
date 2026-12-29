@@ -156,6 +156,49 @@ PLAY_CONC: {
 	is($pzero->{concurrency}, 1, 'concurrency 0 falls back to 1');
 }
 
+# ---- self-join picks up the first queued job as an assignment ----------------
+write_json("$base/jobs/00000600.json", { id => '00000600', title => 'db job one', status => 'open' });
+write_json("$base/jobs/00000601.json", { id => '00000601', title => 'db job two', status => 'open' });
+subs::agent_team_create($common, id => 'db', leader => 'lead-db');
+subs::intelligence_claim_team_queue('db', '00000600', common => $common);
+subs::intelligence_claim_team_queue('db', '00000601', common => $common);
+my ($j_db, $j_db_err) = subs::agent_team_join($common, 'db', 'db-helper', host => 'box');
+ok(!$j_db_err && ref $j_db eq 'HASH', 'db-helper joins team db') or diag($j_db_err // '');
+is($j_db->{'picked'}, 1, 'the explicit join picks up a queued job');
+is($j_db->{'job'}, '00000600', 'the first queued job is picked');
+ok(length($j_db->{'corr'} // ''), 'the picked job carries a correlation');
+my ($db_roster) = subs::agent_team_load($common, 'db');
+my $db_as = $db_roster->{'assignments'}{$j_db->{'corr'}};
+ok(ref $db_as eq 'HASH', 'the picked job is an assignment on the team');
+is(($db_as->{'job'} // ''), '00000600', 'the assignment names the picked job');
+is(($db_as->{'worker'} // ''), 'db-helper', 'the assignment is for the joining agent');
+is(($db_roster->{'members'}{'db-helper'}{'status'} // ''), 'busy', 'the joining worker is busy');
+my ($db_q) = subs::agent_team_queue_list($common, 'db');
+is($db_q->[0]{state}, 'assigned', 'the picked queue entry is marked assigned');
+is($db_q->[1]{state}, 'queued', 'the next queue entry stays queued');
+my ($db_in) = subs::agent_team_receive($common, 'db', 'db-helper');
+my @db_assigns = grep { ($_->{'type'} // '') eq 'assign' && (($_->{'job'} // '') eq '00000600') } @{ $db_in || [] };
+ok(scalar(@db_assigns) >= 1, 'the joining worker gets a high assign note for the picked job');
+my ($j_db2, $j_db_err2) = subs::agent_team_join($common, 'db', 'db-helper', host => 'box');
+ok(!$j_db_err2 && !$j_db2->{'picked'}, 'a join while already assigned picks no second job');
+my ($j_db3, $j_db_err3) = subs::agent_team_join($common, 'db', 'db-helper2', host => 'box');
+ok(!$j_db_err3 && $j_db3->{'picked'}, 'a second helper picks up the next queued job') or diag($j_db_err3 // '');
+is($j_db3->{'job'}, '00000601', 'the second queued job is picked next');
+my @db_started;
+{
+	no warnings 'redefine';
+	local *subs::intelligence_claim_thread_start = sub {
+		my ($id, %o) = @_;
+		push @db_started, $id;
+		return { ok => 1, id => $id, conversation => 'slice-' . $id, host => 'local', run => 1, queued => 1 };
+	};
+	my $db_play = subs::intelligence_claim_team_play('db', common => $common);
+	is($db_play->{ok}, 1, 'play on db is ok');
+	is(scalar(@db_started), 0, 'Play starts no thread for jobs picked up on join');
+	my @db_skip = grep { ($_->{reason} // '') =~ /assigned/i } @{ $db_play->{skipped} || [] };
+	is(scalar(@db_skip), 2, 'Play reports both assigned jobs skipped');
+}
+
 # ---- the board payload shapes the queue and the job on assignments -----------
 my $board_probe = do {
 	# Shape a team from the roster the same way the board does.

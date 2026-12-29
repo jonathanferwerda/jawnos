@@ -26,6 +26,7 @@ chdir $root or die "cannot chdir to $root: $!";
 require JawnOS::Domain::Loader;
 require JawnOS::Domain::GuideCharacters;
 require JawnOS::Domain::AgentTeams;
+require JawnOS::Domain::AgentTeamsAssign;
 require JawnOS::Domain::Peasantry;
 
 local *subs::agent_peasant_resolve_model = sub {
@@ -387,6 +388,18 @@ like($loader, qr/JawnOS::Domain::Peasantry.*agent_peasant_lifecycle_tick|agent_p
 	my @sweep_team = $team_for_root->('92000007');
 	my ($swr) = @sweep_team ? subs::agent_team_load($common, $sweep_team[0]{'id'}) : (undef);
 	is(($swr->{'leader'} // ''), 'park-sweep', 'the sweep worker becomes the new team leader');
+
+	# An automatic roadmap join only joins the roster: the worker is already on
+	# its own claim, so a queued job on the team is not picked up.
+	subs::agent_team_queue_job($common, $bt2->{'id'}, '92000013');
+	$write_claim_job->('91000018', 'park-third', '92000013', $t);
+	subs::agent_peasant_register($common, agent => 'park-third', ttl => 1800);
+	my ($bq) = subs::agent_team_queue_list($common, $bt2->{'id'});
+	is(($bq->[0]{state} // ''), 'queued', 'an automatic peasant join leaves the queued job waiting');
+	my ($bt3) = subs::agent_team_load($common, $bt2->{'id'});
+	my @third_as = grep { ref $_ eq 'HASH' && ($_->{'worker'} // '') eq 'park-third' } values %{ $bt3->{'assignments'} || {} };
+	is(scalar(@third_as), 0, 'an automatic peasant join creates no assignment for the queued job');
+	is(($bt3->{'members'}{'park-third'}{'role'} // ''), 'worker', 'the automatic worker joins the roster');
 }
 
 done_testing();

@@ -2179,6 +2179,10 @@ sub intelligence_claim_team_play {
 	$call_opts{'team_prompt'} = $team_prompt if length $team_prompt;
 	for my $it (@jobs) {
 		my $jid = $it->{'job'};
+		if ($it->{'from_queue'} && $it->{'state'} eq 'assigned') {
+			push @skipped, { id => $jid, reason => 'assigned to a worker' };
+			next;
+		}
 		if (scalar(@started) >= $conc) {
 			push @skipped, { id => $jid, reason => "concurrency $conc reached" };
 			next;

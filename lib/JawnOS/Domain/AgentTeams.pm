@@ -409,14 +409,41 @@ sub agent_team_join {
 			if ($se) { $notice = $se; } else { $note = $m; }
 		}
 	}
-	return ({
+	# An explicit join ("join team db") picks up the first queued job waiting on
+	# the team as an assignment to this agent. Automatic peasantry roadmap joins
+	# go through agent_peasant_take, not here, and only join the roster because
+	# the worker is already on its own job.
+	my ($pickup, $pickup_err) = ({ ok => 1, picked => 0 }, '');
+	my $assign_lib = __FILE__;
+	$assign_lib =~ s{[^/]+$}{AgentTeamsAssign.pm};
+	require $assign_lib if !defined &agent_team_pickup_job && -f $assign_lib;
+	if (defined &agent_team_pickup_job) {
+		($pickup, $pickup_err) = eval { agent_team_pickup_job($common, $id, $agent,
+			(defined $a{'from'} && !ref $a{'from'} && length "$a{'from'}" ? (from => "$a{'from'}") : ())) };
+		$pickup_err = "$@" if $@ && !length($pickup_err // '');
+		$pickup = { ok => 1, picked => 0 } unless ref $pickup eq 'HASH';
+	}
+	my ($fresh) = eval { agent_team_load($common, $id) };
+	$roster = $fresh if ref $fresh eq 'HASH';
+	my %ans = (
 		team     => $roster,
 		member   => $agent,
 		added    => ($added ? 1 : 0),
 		already  => ($added ? 0 : 1),
 		notified => $note,
 		notice   => $notice,
-	}, '');
+		picked   => ($pickup->{'picked'} ? 1 : 0),
+	);
+	if ($pickup->{'picked'}) {
+		$ans{'job'} = $pickup->{'job'} // '';
+		$ans{'corr'} = $pickup->{'corr'} // '';
+		$ans{'correlation_id'} = $pickup->{'correlation_id'} // ($pickup->{'corr'} // '');
+		$ans{'assignment'} = $pickup->{'assignment'} if ref $pickup->{'assignment'} eq 'HASH';
+	}
+	elsif (length($pickup_err // '') || length($pickup->{'error'} // '')) {
+		$ans{'pickup_error'} = length($pickup_err // '') ? $pickup_err : $pickup->{'error'};
+	}
+	return (\%ans, '');
 }
 
 sub agent_team_remove_member {
