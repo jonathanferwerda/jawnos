@@ -375,6 +375,14 @@ pub struct Runtime {
     gc_requested: Option<Arc<AtomicBool>>,
     /// Number of ticks that observed a pending GC request.
     safepoint_hits: Option<Arc<AtomicUsize>>,
+    /// Roots held by suspended continuations (job 00000636 (c)): a pending
+    /// await/yield continuation holds its frame env and captured locals only
+    /// in opaque Rust state, so the collector traces these until it resumes.
+    /// Keyed by a token Arc created per suspension.
+    suspended_roots: Vec<(Arc<Mutex<()>>, Vec<Arc<Mutex<Env>>>, Vec<Value>)>,
+    /// Live thread controls whose queued tasks hold Values (job 00000636
+    /// (b)); installed by `SharedRuntime` so queued work is traced.
+    thread_controls: Option<Arc<Mutex<Vec<Arc<threads::ThreadControl>>>>>,
 }
 
 impl Default for Runtime {
@@ -439,6 +447,8 @@ impl Runtime {
             interrupt: None,
             gc_requested: None,
             safepoint_hits: None,
+            suspended_roots: Vec::new(),
+            thread_controls: None,
         };
         let global = rt.alloc(ObjKind::Global);
         rt.global_obj = global;
@@ -1009,6 +1019,28 @@ impl Runtime {
         }
         for id in &self.call_stack {
             objects.push(*id);
+        }
+        // Suspended async frames: their call envs live only inside the
+        // opaque CPS continuation (job 00000636 (c)).
+        for (_, root_envs, root_values) in &self.suspended_roots {
+            envs.extend(root_envs.iter().cloned());
+            for value in root_values {
+                if let Value::Obj(id) = value {
+                    objects.push(*id);
+                }
+            }
+        }
+        // Queued thread tasks and the last thread outcome hold Values that
+        // are otherwise unreachable from the heap (job 00000636 (b)).
+        if let Some(controls) = &self.thread_controls {
+            let controls = controls.lock().unwrap_or_else(|p| p.into_inner());
+            for control in controls.iter() {
+                for value in control.gc_root_values() {
+                    if let Value::Obj(id) = value {
+                        objects.push(id);
+                    }
+                }
+            }
         }
         loop {
             while let Some(id) = objects.pop() {
@@ -5891,6 +5923,39 @@ impl Runtime {
         Value::Obj(id)
     }
 
+    /// Append one captured heap id to a native closure's recorded captures
+    /// (job 00000636 (a)): results settled into `Promise.all` state live only
+    /// in Rust until the aggregate completes, so every pending handler
+    /// traces the values settled so far.
+    fn push_native_capture(&mut self, id: ObjId, value: &Value) {
+        let Value::Obj(child) = value else { return };
+        if id.0 >= self.heap.len() {
+            return;
+        }
+        let mut object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
+        if !object.native_captures.contains(child) {
+            object.native_captures.push(*child);
+        }
+    }
+
+    /// Wrap a suspension continuation so its frame envs and captured locals
+    /// stay GC roots while pending (job 00000636 (c)) and are dropped the
+    /// moment it resumes.
+    fn wrap_suspended_cont(
+        &mut self,
+        envs: Vec<Arc<Mutex<Env>>>,
+        values: Vec<Value>,
+        cont: SuspendCont,
+    ) -> SuspendCont {
+        let markr = Arc::new(Mutex::new(()));
+        self.suspended_roots.push((markr.clone(), envs, values));
+        Box::new(move |rt, result| {
+            let ptr = Arc::as_ptr(&markr) as usize;
+            rt.suspended_roots.retain(|(t, _, _)| Arc::as_ptr(t) as usize != ptr);
+            cont(rt, result)
+        })
+    }
+
     /// Clear the conservative-root flag on a native closure whose opaque state
     /// was consumed (an await reaction that has run).
     pub fn release_native_root(&mut self, id: ObjId) {
@@ -5944,15 +6009,19 @@ impl Runtime {
         index: usize,
         resolve: Value,
     ) -> Value {
+        let self_id: Arc<Mutex<Option<ObjId>>> = Arc::new(Mutex::new(None));
+        let self_id_in = self_id.clone();
+        let handlers = state.lock().unwrap_or_else(|p| p.into_inner()).handlers.clone();
+        let handlers_in = handlers.clone();
         let captures = vec![resolve.clone()];
-        self.native_closure_rooted("allFulfilled", &captures, move |rt, args, _this, _new| {
+        let handler = self.native_closure_rooted("allFulfilled", &captures, move |rt, args, _this, _new| {
             let value = args.first().cloned().unwrap_or(Value::Undefined);
             let finished = {
                 let mut current = state.lock().unwrap_or_else(|p| p.into_inner());
                 if current.done {
                     return Ok(Value::Undefined);
                 }
-                current.results[index] = value;
+                current.results[index] = value.clone();
                 current.remaining = current.remaining.saturating_sub(1);
                 if current.remaining == 0 {
                     current.done = true;
@@ -5961,6 +6030,9 @@ impl Runtime {
                     None
                 }
             };
+            // (job 00000636 (a)) Other pending handlers must trace this
+            // fulfilled value until the aggregate completes.
+            push_capture_to_all(rt, &handlers_in, &value);
             if let Some(results) = finished {
                 let array = rt.alloc(ObjKind::Array(results));
                 let _ = rt.call_value(
@@ -5969,9 +6041,20 @@ impl Runtime {
                     &[Value::Obj(array)],
                     false,
                 );
+                if let Some(my_id) = *self_id_in.lock().unwrap_or_else(|p| p.into_inner()) {
+                    rt.release_native_root(my_id);
+                }
+                for sibling in handlers_in.lock().unwrap_or_else(|p| p.into_inner()).iter() {
+                    rt.release_native_root(*sibling);
+                }
             }
             Ok(Value::Undefined)
-        })
+        });
+        if let Value::Obj(id) = handler {
+            *self_id.lock().unwrap_or_else(|p| p.into_inner()) = Some(id);
+            handlers.lock().unwrap_or_else(|p| p.into_inner()).push(id);
+        }
+        handler
     }
 
     fn all_settle_handler(
@@ -5981,8 +6064,12 @@ impl Runtime {
         fulfilled: bool,
         resolve: Value,
     ) -> Value {
+        let self_id: Arc<Mutex<Option<ObjId>>> = Arc::new(Mutex::new(None));
+        let self_id_in = self_id.clone();
+        let handlers = state.lock().unwrap_or_else(|p| p.into_inner()).handlers.clone();
+        let handlers_in = handlers.clone();
         let captures = vec![resolve.clone()];
-        self.native_closure_rooted("allSettled", &captures, move |rt, args, _this, _new| {
+        let handler = self.native_closure_rooted("allSettled", &captures, move |rt, args, _this, _new| {
             let value = args.first().cloned().unwrap_or(Value::Undefined);
             let entry = rt.alloc(ObjKind::Object);
             rt.set_prop(
@@ -5991,9 +6078,9 @@ impl Runtime {
                 Value::Str(if fulfilled { "fulfilled" } else { "rejected" }.to_string()),
             );
             if fulfilled {
-                rt.set_prop(entry, "value", value);
+                rt.set_prop(entry, "value", value.clone());
             } else {
-                rt.set_prop(entry, "reason", value);
+                rt.set_prop(entry, "reason", value.clone());
             }
             let finished = {
                 let mut current = state.lock().unwrap_or_else(|p| p.into_inner());
@@ -6009,6 +6096,8 @@ impl Runtime {
                     None
                 }
             };
+            push_capture_to_all(rt, &handlers_in, &Value::Obj(entry));
+            push_capture_to_all(rt, &handlers_in, &value);
             if let Some(results) = finished {
                 let array = rt.alloc(ObjKind::Array(results));
                 let _ = rt.call_value(
@@ -6017,9 +6106,20 @@ impl Runtime {
                     &[Value::Obj(array)],
                     false,
                 );
+                if let Some(my_id) = *self_id_in.lock().unwrap_or_else(|p| p.into_inner()) {
+                    rt.release_native_root(my_id);
+                }
+                for sibling in handlers_in.lock().unwrap_or_else(|p| p.into_inner()).iter() {
+                    rt.release_native_root(*sibling);
+                }
             }
             Ok(Value::Undefined)
-        })
+        });
+        if let Value::Obj(id) = handler {
+            *self_id.lock().unwrap_or_else(|p| p.into_inner()) = Some(id);
+            handlers.lock().unwrap_or_else(|p| p.into_inner()).push(id);
+        }
+        handler
     }
     fn regex_arg(&mut self, args: &[Value], fallback: &str) -> Result<Regex, Signal> {
         match args.first() {
@@ -8402,6 +8502,30 @@ struct AllState {
     remaining: usize,
     results: Vec<Value>,
     done: bool,
+    /// Handler object ids for this aggregate (job 00000636 (a)): each pending
+    /// handler records every settled result in its `native_captures`, so the
+    /// collector traces results that live only in this Rust state.
+    handlers: Arc<Mutex<Vec<ObjId>>>,
+}
+
+fn push_capture_to_all(rt: &mut Runtime, handlers: &Arc<Mutex<Vec<ObjId>>>, value: &Value) {
+    let ids = handlers.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    for id in ids {
+        rt.push_native_capture(id, value);
+    }
+}
+
+/// (job 00000636 (a)) A result settled before a later item's handler was
+/// created was never pushed to that handler; re-push every stored result to
+/// every handler once all handlers exist.
+fn backfill_all_captures(rt: &mut Runtime, state: &Arc<Mutex<AllState>>) {
+    let (handlers, results) = {
+        let current = state.lock().unwrap_or_else(|p| p.into_inner());
+        (current.handlers.clone(), current.results.clone())
+    };
+    for value in &results {
+        push_capture_to_all(rt, &handlers, value);
+    }
 }
 
 fn promise_iterable_elements(rt: &mut Runtime, value: &Value) -> Vec<Value> {
@@ -8460,6 +8584,7 @@ fn promise_all(
         remaining: count,
         results: vec![Value::Undefined; count],
         done: false,
+        handlers: Arc::new(Mutex::new(Vec::new())),
     }));
     for (index, item) in items.into_iter().enumerate() {
         if let Some(pid) = rt.is_promise(&item) {
@@ -8467,6 +8592,7 @@ fn promise_all(
             let state_err = state.clone();
             let reject = reject_fn.clone();
             let reject_captures = vec![reject.clone()];
+            let reject_handlers = state.lock().unwrap_or_else(|p| p.into_inner()).handlers.clone();
             let on_err = rt.native_closure_rooted("allRejected", &reject_captures, move |rt, args, _this, _new| {
                 let mut current = state_err.lock().unwrap_or_else(|p| p.into_inner());
                 if current.done {
@@ -8476,8 +8602,14 @@ fn promise_all(
                 let reason = args.first().cloned().unwrap_or(Value::Undefined);
                 drop(current);
                 let _ = rt.call_value(reject.clone(), Value::Undefined, &[reason], false);
+                for sibling in reject_handlers.lock().unwrap_or_else(|p| p.into_inner()).iter() {
+                    rt.release_native_root(*sibling);
+                }
                 Ok(Value::Undefined)
             });
+            if let Value::Obj(eid) = on_err {
+                state.lock().unwrap_or_else(|p| p.into_inner()).handlers.lock().unwrap_or_else(|p| p.into_inner()).push(eid);
+            }
             rt.attach_reaction(
                 pid,
                 Reaction {
@@ -8487,13 +8619,19 @@ fn promise_all(
                 },
             );
         } else {
-            let mut current = state.lock().unwrap_or_else(|p| p.into_inner());
-            if !current.done {
-                current.results[index] = item;
-                current.remaining = current.remaining.saturating_sub(1);
+            let stored = item.clone();
+            {
+                let mut current = state.lock().unwrap_or_else(|p| p.into_inner());
+                if !current.done {
+                    current.results[index] = item;
+                    current.remaining = current.remaining.saturating_sub(1);
+                }
             }
+            let handlers = state.lock().unwrap_or_else(|p| p.into_inner()).handlers.clone();
+            push_capture_to_all(rt, &handlers, &stored);
         }
     }
+    backfill_all_captures(rt, &state);
     let finished = {
         let mut current = state.lock().unwrap_or_else(|p| p.into_inner());
         if current.remaining == 0 && !current.done {
@@ -8560,6 +8698,7 @@ fn promise_all_settled(
         remaining: count,
         results: vec![Value::Undefined; count],
         done: false,
+        handlers: Arc::new(Mutex::new(Vec::new())),
     }));
     for (index, item) in items.into_iter().enumerate() {
         if let Some(pid) = rt.is_promise(&item) {
@@ -8576,14 +8715,20 @@ fn promise_all_settled(
         } else {
             let entry = rt.alloc(ObjKind::Object);
             rt.set_prop(entry, "status", Value::Str("fulfilled".to_string()));
-            rt.set_prop(entry, "value", item);
-            let mut current = state.lock().unwrap_or_else(|p| p.into_inner());
-            if !current.done {
-                current.results[index] = Value::Obj(entry);
-                current.remaining = current.remaining.saturating_sub(1);
+            rt.set_prop(entry, "value", item.clone());
+            {
+                let mut current = state.lock().unwrap_or_else(|p| p.into_inner());
+                if !current.done {
+                    current.results[index] = Value::Obj(entry);
+                    current.remaining = current.remaining.saturating_sub(1);
+                }
             }
+            let handlers = state.lock().unwrap_or_else(|p| p.into_inner()).handlers.clone();
+            push_capture_to_all(rt, &handlers, &Value::Obj(entry));
+            push_capture_to_all(rt, &handlers, &item);
         }
     }
+    backfill_all_captures(rt, &state);
     let finished = {
         let mut current = state.lock().unwrap_or_else(|p| p.into_inner());
         if current.remaining == 0 && !current.done {

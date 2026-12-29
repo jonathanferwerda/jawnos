@@ -85,6 +85,77 @@ fn reachable_closures_promises_and_bound_values_survive_collection() {
 }
 
 #[test]
+fn promise_all_result_survives_collection_before_aggregate_completes() {
+    // (job 00000636 (a)) A fulfilled entry settles into Promise.all's Rust
+    // state long before the aggregate resolves; with the source promise and
+    // every JS reference gone, only the handler captures keep it alive.
+    let mut rt = Runtime::new();
+    rt.eval(
+        "var resolvePending;\n\
+         var pending = new Promise(function (res) { resolvePending = res; });\n\
+         var obj = { label: 'agg' };\n\
+         var out = '';\n\
+         Promise.all([Promise.resolve(obj), pending]).then(function (vs) { out = vs[0].label + ':' + vs[1]; });\n\
+         obj = null;",
+    )
+    .unwrap();
+    rt.drain_jobs().unwrap(); // fulfilled handler records obj; aggregate still pending
+    for _ in 0..10 {
+        rt.eval("for (var j = 0; j < 200; j++) { ({ junk: j }); }").unwrap();
+        rt.collect_garbage();
+    }
+    rt.eval("resolvePending('done');").unwrap();
+    rt.drain_jobs().unwrap();
+    assert_eq!(rt.eval("out").unwrap(), Value::Str("agg:done".to_string()));
+
+    // allSettled: the entry object and its value ride the same captures.
+    let mut rt = Runtime::new();
+    rt.eval(
+        "var resolvePending2;\n\
+         var pending2 = new Promise(function (res) { resolvePending2 = res; });\n\
+         var obj2 = { label: 'settled' };\n\
+         var out2 = '';\n\
+         Promise.allSettled([Promise.resolve(obj2), pending2]).then(function (rs) { out2 = rs[0].status + ':' + rs[0].value.label + ':' + rs[1].status; });\n\
+         obj2 = null;",
+    )
+    .unwrap();
+    rt.drain_jobs().unwrap();
+    for _ in 0..10 {
+        rt.eval("for (var j = 0; j < 200; j++) { ({ junk: j }); }").unwrap();
+        rt.collect_garbage();
+    }
+    rt.eval("resolvePending2('x');").unwrap();
+    rt.drain_jobs().unwrap();
+    assert_eq!(
+        rt.eval("out2").unwrap(),
+        Value::Str("fulfilled:settled:fulfilled".to_string())
+    );
+}
+
+#[test]
+fn suspended_await_frame_locals_survive_collection() {
+    // (job 00000636 (c)) A frame-local object reachable only from a suspended
+    // async frame must survive GC + slot reuse while the await is pending.
+    let mut rt = Runtime::new();
+    rt.eval(
+        "var resolveGate;\n\
+         var gate = new Promise(function (res) { resolveGate = res; });\n\
+         var seen = '';\n\
+         async function run() { var local = { label: 'frame-local' }; await gate; return local.label; }\n\
+         run().then(function (v) { seen = v; });",
+    )
+    .unwrap();
+    rt.drain_jobs().unwrap();
+    for _ in 0..10 {
+        rt.eval("for (var j = 0; j < 200; j++) { ({ junk: j }); }").unwrap();
+        rt.collect_garbage();
+    }
+    rt.eval("resolveGate(null);").unwrap();
+    rt.drain_jobs().unwrap();
+    assert_eq!(rt.eval("seen").unwrap(), Value::Str("frame-local".to_string()));
+}
+
+#[test]
 fn generator_and_worker_api_still_survive_collection() {
     let mut rt = Runtime::new();
     rt.eval(

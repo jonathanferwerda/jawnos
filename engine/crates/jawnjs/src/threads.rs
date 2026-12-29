@@ -58,6 +58,31 @@ pub struct ThreadHandle {
     completion: Value,
 }
 
+impl ThreadControl {
+    /// Heap values this control's queued tasks and last outcome still hold
+    /// (job 00000636 (b)): GC roots for as long as the control is live.
+    pub(crate) fn gc_root_values(&self) -> Vec<Value> {
+        let mut values = Vec::new();
+        {
+            let queue = self.queue.lock().unwrap_or_else(|p| p.into_inner());
+            for task in &queue.tasks {
+                values.push(task.func.clone());
+                values.extend(task.args.iter().cloned());
+                if let Some(completion) = task.completion {
+                    values.push(Value::Obj(completion));
+                }
+            }
+        }
+        {
+            let last = self.last.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(Ok(value)) = &*last {
+                values.push(value.clone());
+            }
+        }
+        values
+    }
+}
+
 impl ThreadHandle {
     pub fn id(&self) -> u64 {
         self.control.id
@@ -189,6 +214,55 @@ mod turn_gc_policy_tests {
     }
 
     #[test]
+    fn queued_thread_task_values_survive_collection() {
+        // (job 00000636 (b)) Values held only by a queued ThreadTask /
+        // ThreadControl.last are GC roots via the registry collect_garbage
+        // consults.
+        let mut rt = Runtime::new();
+        rt.eval("function taskFn(a) { return a.label; } var taskArg = { label: 'queued' }; var lastObj = { label: 'last' }; var compObj = Promise.resolve(1);")
+            .unwrap();
+        let func = rt.eval("taskFn").unwrap();
+        let arg = rt.eval("taskArg").unwrap();
+        let last = rt.eval("lastObj").unwrap();
+        let completion = match rt.eval("compObj").unwrap() {
+            Value::Obj(id) => Some(id),
+            _ => None,
+        };
+        let control = Arc::new(ThreadControl {
+            id: 999,
+            shared: Weak::new(),
+            cancel: Arc::new(AtomicBool::new(false)),
+            queue: Mutex::new(TaskQueue {
+                tasks: VecDeque::from([ThreadTask {
+                    func: func.clone(),
+                    args: vec![arg.clone()],
+                    completion,
+                }]),
+                closing: false,
+            }),
+            cv: Condvar::new(),
+            done: AtomicBool::new(false),
+            last: Mutex::new(Some(Ok(last.clone()))),
+            joiner: Mutex::new(None),
+        });
+        rt.thread_controls = Some(Arc::new(Mutex::new(vec![control.clone()])));
+        rt.eval("taskFn = undefined; taskArg = undefined; lastObj = undefined; compObj = undefined;")
+            .unwrap();
+        for _ in 0..10 {
+            rt.eval("for (var j = 0; j < 200; j++) { ({ junk: j }); }").unwrap();
+            rt.collect_garbage();
+        }
+        let roots = control.gc_root_values();
+        assert!(roots.contains(&func), "func task value collected");
+        assert!(roots.contains(&arg), "arg task value collected");
+        assert!(roots.contains(&last), "last outcome value collected");
+        assert_eq!(
+            rt.call_value(func, Value::Undefined, &[arg], false).ok().unwrap(),
+            Value::Str("queued".to_string())
+        );
+    }
+
+    #[test]
     fn small_heap_uses_the_growth_floor() {
         // live=100 -> 10% is 10, floored to 4096; 1000 garbage, fresh: skip.
         assert!(!turn_gc_is_due(2_050, 1_100, 500_000, base(2_000, 100)));
@@ -208,7 +282,7 @@ struct SharedInner {
     turn_gc: Mutex<Option<TurnGcBaseline>>,
     panic_reports: Mutex<Vec<String>>,
     idle_threads: AtomicUsize,
-    controls: Mutex<Vec<Arc<ThreadControl>>>,
+    controls: Arc<Mutex<Vec<Arc<ThreadControl>>>>,
     threads_allowed: AtomicBool,
 }
 
@@ -337,7 +411,7 @@ impl SharedRuntime {
             turn_gc: Mutex::new(None),
             panic_reports: Mutex::new(Vec::new()),
             idle_threads: AtomicUsize::new(0),
-            controls: Mutex::new(Vec::new()),
+            controls: Arc::new(Mutex::new(Vec::new())),
             threads_allowed: AtomicBool::new(true),
         });
         {
@@ -817,6 +891,9 @@ impl Default for SharedRuntime {
 }
 
 fn install_thread_api(rt: &mut Runtime, shared: &Arc<SharedInner>) {
+    // (job 00000636 (b)) Queued thread-task Values are GC roots: let
+    // collect_garbage consult the live control registry.
+    rt.thread_controls = Some(shared.controls.clone());
     let allowed = shared.threads_allowed.load(Ordering::SeqCst);
     sync_thread_api(rt, shared, allowed);
 }

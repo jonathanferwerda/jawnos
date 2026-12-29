@@ -150,7 +150,7 @@ fn stmt_has_suspend(stmt: &Stmt) -> bool {
 
 // ----- expression continuations ----------------------------------------
 
-fn await_flow(rt: &mut Runtime, value: Value, cont: S<Value>) -> SuspendFlow {
+fn await_flow(rt: &mut Runtime, value: Value, env: Arc<Mutex<Env>>, cont: S<Value>) -> SuspendFlow {
     let pid = if let Some(pid) = rt.is_promise(&value) {
         pid
     } else {
@@ -160,10 +160,11 @@ fn await_flow(rt: &mut Runtime, value: Value, cont: S<Value>) -> SuspendFlow {
         pid
     };
     rt.mark_handled(pid);
-    SuspendFlow::Await(
-        pid,
-        Box::new(move |rt, result| call(&cont, rt, result)),
-    )
+    // (job 00000636 (c)) The frame env lives only in this opaque continuation
+    // while suspended; root it (via collect_garbage's suspended-env roots)
+    // until the continuation resumes.
+    let cont = rt.wrap_suspended_cont(vec![env], Vec::new(), Box::new(move |rt, result| call(&cont, rt, result)));
+    SuspendFlow::Await(pid, cont)
 }
 
 fn yield_flow(value: Value, cont: S<Value>) -> SuspendFlow {
@@ -290,12 +291,12 @@ fn yield_star_object_step(
         let cont2 = cont.clone();
         return SuspendFlow::Await(
             pid,
-            Box::new(move |rt, settled| match settled {
+            rt.wrap_suspended_cont(Vec::new(), vec![iterator.clone()], Box::new(move |rt, settled| match settled {
                 Err(sig) => call(&cont2, rt, Err(sig)),
                 Ok(resolved) => {
                     finish_yield_star_result(rt, &iterator2, resolved, outer_return, cont2.clone())
                 }
-            }),
+            })),
         );
     }
     finish_yield_star_result(rt, &iterator, result, outer_return, cont)
@@ -972,13 +973,14 @@ fn eval_expr_cps(
     match expr.clone() {
         Expr::Await(inner) => {
             let cont2 = cont.clone();
+            let env2 = env.clone();
             eval_expr_cps(
                 rt,
                 &inner,
                 &env,
                 sc(move |rt, result| match result {
                     Err(sig) => call(&cont2, rt, Err(sig)),
-                    Ok(value) => await_flow(rt, value, cont2.clone()),
+                    Ok(value) => await_flow(rt, value, env2.clone(), cont2.clone()),
                 }),
             )
         }
@@ -2110,7 +2112,7 @@ fn for_await_step(
         rt.mark_handled(pid);
         return SuspendFlow::Await(
             pid,
-            Box::new(move |rt, settled| match settled {
+            rt.wrap_suspended_cont(vec![env.clone()], vec![iterator.clone()], Box::new(move |rt, settled| match settled {
                 Err(sig) => call(&cont2, rt, Err(sig)),
                 Ok(resolved) => for_await_result_cps(
                     rt,
@@ -2121,7 +2123,7 @@ fn for_await_step(
                     cont2.clone(),
                     resolved,
                 ),
-            }),
+            })),
         );
     }
     for_await_result_cps(rt, iterator, target, body, env, cont, result)
@@ -2152,7 +2154,7 @@ fn for_await_result_cps(
         rt.mark_handled(pid);
         return SuspendFlow::Await(
             pid,
-            Box::new(move |rt, settled| match settled {
+            rt.wrap_suspended_cont(vec![env2.clone()], vec![iterator2.clone(), value.clone()], Box::new(move |rt, settled| match settled {
                 Err(sig) => call(&cont2, rt, Err(sig)),
                 Ok(resolved) => for_await_body_cps(
                     rt,
@@ -2163,7 +2165,7 @@ fn for_await_result_cps(
                     cont2.clone(),
                     resolved,
                 ),
-            }),
+            })),
         );
     }
     for_await_body_cps(rt, iterator, target, body, env, cont, value)
@@ -2229,7 +2231,7 @@ fn for_await_items_cps(
         rt.mark_handled(pid);
         return SuspendFlow::Await(
             pid,
-            Box::new(move |rt, settled| match settled {
+            rt.wrap_suspended_cont(vec![env2.clone()], items.iter().cloned().collect(), Box::new(move |rt, settled| match settled {
                 Err(sig) => call(&cont2, rt, Err(sig)),
                 Ok(resolved) => for_await_item_cps(
                     rt,
@@ -2241,7 +2243,7 @@ fn for_await_items_cps(
                     cont2.clone(),
                     resolved,
                 ),
-            }),
+            })),
         );
     }
     for_await_item_cps(rt, target, body, items, index, env, cont, item)
@@ -2311,11 +2313,11 @@ fn close_for_await(
         rt.mark_handled(pid);
         return SuspendFlow::Await(
             pid,
-            Box::new(move |rt, settled| match (completion, settled) {
+            rt.wrap_suspended_cont(Vec::new(), vec![iterator.clone()], Box::new(move |rt, settled| match (completion, settled) {
                 (Err(original), _) => call(&cont2, rt, Err(original)),
                 (Ok(_), Err(Signal::Throw(reason))) => call(&cont2, rt, Err(Signal::Throw(reason))),
                 (Ok(value), _) => call(&cont2, rt, Ok(value)),
-            }),
+            })),
         );
     }
     match completion {
