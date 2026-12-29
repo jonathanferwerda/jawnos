@@ -417,7 +417,13 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   `audio_gate.pl`, `black_images.pl`, `cache_clean.pl`, `cards_spread_files.pl`
   and `credits_detect.pl` (and adds `use utf8` to `agent_land.pl` so its em dash
   literal is a character, not raw bytes under the layer); `app_displayer.pl`
-  stays allowlisted because it prints only argv. `perl scripts/roadmap_slices.pl --job JOB_ID` imports a roadmap job's
+  stays allowlisted because it prints only argv. Batch 5 adds it to
+  `engine_clock_bridge.pl`, `engine_coordinator_bridge.pl`, `engine_route_bridge.pl`,
+  `engine_ui_bridge.pl`, `eta_refresh.pl`, `evaluation_correlation_audit.pl` and
+  `code_index.pl`; the bridges decode raw byte input with a separate utf8 codec and
+  send encoded bytes to raw sockets, `eta_refresh` prints stdout JSON as characters,
+  and `evaluation_correlation_audit` decodes Mojo::JSON bytes before printing.
+  `perl scripts/roadmap_slices.pl --job JOB_ID` imports a roadmap job's
   source doc `### Slice N — title` sections as labelled `slice` children (idempotent; an
   unclaimed open child follows its source hash, a claimed child is left alone). The detail
   drawer's **Break into slices** asks the coding-assistant role through

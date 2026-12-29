@@ -26,6 +26,10 @@ use IO::Select ();
 use JSON::PP ();
 use Time::HiRes ();
 
+# Bridge output is arbitrary Unicode; layer encodes character strings on the way out.
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
+
 $SIG{'PIPE'} = 'IGNORE';    # a vanished engine shows up as a write error, not a signal
 
 my %opt = (app => 'clock', width => 480, height => 320, interval_ms => 1000);
@@ -82,7 +86,8 @@ if (!defined $opt{'state_command'} && !subs::ui_protocol_local($opt{'app'})) {
 	require './perl/Manager.pl';
 }
 
-my $json = JSON::PP->new->canonical;
+my $json = JSON::PP->new->canonical;    # encoder for characters printed to STDOUT
+my $json_in = JSON::PP->new->utf8;       # decoder for raw byte input (pipe, stdin)
 my $revision = 0;
 my $last_signature;
 
@@ -92,7 +97,7 @@ sub read_raw_state {
 	my $raw = do { local $/; <$fh> };
 	close $fh;
 	return {} if !defined $raw || !length $raw;
-	my $decoded = eval { $json->decode($raw) };
+	my $decoded = eval { $json_in->decode($raw) };
 	return ref($decoded) eq 'HASH' ? $decoded : {};
 }
 
@@ -148,7 +153,7 @@ while (1) {
 	while ($buffer =~ s/^(.*?)\r?\n//) {
 		my $line = $1;
 		next if $line =~ /^\s*$/;
-		my $message = eval { $json->decode($line) };
+		my $message = eval { $json_in->decode($line) };
 		next if $@ || ref $message ne 'HASH';
 		my $type = defined $message->{'type'} ? $message->{'type'} : '';
 		if ($type eq 'hello') {

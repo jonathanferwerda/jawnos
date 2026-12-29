@@ -22,6 +22,10 @@ use Cwd qw(abs_path);
 use FindBin;
 use JSON::PP ();
 
+# Bridge output is arbitrary Unicode; layer encodes character strings on the way out.
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
+
 $SIG{'PIPE'} = 'IGNORE';
 
 my %opt;
@@ -60,7 +64,8 @@ if (!$opt{'resolve'}) {
 	require Mojo::Util;
 }
 
-my $json = JSON::PP->new->canonical;
+my $json = JSON::PP->new->canonical;    # encoder for characters printed to STDOUT
+my $json_in = JSON::PP->new->utf8;       # decoder for raw byte input (stdin)
 
 sub reply_ok {
 	my ($data) = @_;
@@ -168,7 +173,7 @@ sub dispatch_route {
 while (defined(my $line = <STDIN>)) {
 	$line =~ s/[\r\n]+$//;
 	next if $line =~ /^\s*$/;
-	my $message = eval { $json->decode($line) };
+	my $message = eval { $json_in->decode($line) };
 	if ($@ || ref $message ne 'HASH') {
 		reply_error('request must be a JSON object');
 		next;

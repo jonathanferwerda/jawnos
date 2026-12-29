@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7874 - CLI scripts batch 5: UTF-8 output layers for bridge, ETA and audit scripts
 - v0.1.7873 - jawnql slice 11 (part 1, job 716): hybrid BM25+vector retrieval in jawnql-fts with structured filters and visibility exclusions
 - v0.1.7872 - studio-audio #227: record raw UM2 loopback under P2 Gate raw loopback on the re-seated UM2 (hw:CODEC,0) passed 2026-12-29: 159/178/178 samples, precision 64, method unlinked, no xruns; manager engine was on PCH, not holding the UM2. Dated P2 note + honest condition recorded. Job stays open: full engine-stopped record/playback/four-track grid plus PCH to UM2 re-point/restart is the coordinated live-house tail; no completion trailer.
 - v0.1.7871 - jawnql slice 8 (part 1, job 708): jawnql-chunk content-defined chunking, dedupe store via codec threshold, envelope wraps and bounded placement cache

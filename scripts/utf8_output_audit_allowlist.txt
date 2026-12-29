@@ -5,14 +5,7 @@
 # (or sets ':raw' and prints encoded bytes). Burn the list down in batches.
 scripts/agent_subagent.pl
 scripts/app_displayer.pl
-scripts/code_index.pl
 scripts/docs_gate.pl
-scripts/engine_clock_bridge.pl
-scripts/engine_coordinator_bridge.pl
-scripts/engine_route_bridge.pl
-scripts/engine_ui_bridge.pl
-scripts/eta_refresh.pl
-scripts/evaluation_correlation_audit.pl
 scripts/gou_first_boot.pl
 scripts/gou_provision.pl
 scripts/guide_character_check.pl

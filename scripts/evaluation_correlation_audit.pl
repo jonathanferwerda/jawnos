@@ -12,7 +12,12 @@
 use strict;
 use warnings;
 use FindBin;
+use Encode qw(decode);
 use Mojo::JSON qw(decode_json encode_json);
+
+# CLI text is arbitrary Unicode; layer encodes character strings on the way out
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
 
 my $RECENT_MS = 45 * 86400000;
 my $MIN_SEEN = 2;
@@ -199,10 +204,10 @@ USAGE
 	}
 
 	if ($json) {
-		print encode_json({
+		print decode('UTF-8', encode_json({
 			days => $days, since => $since, generated_at => $now,
 			apps => \@reports,
-		}), "\n";
+		})), "\n";
 		return 0;
 	}
 	print "Evaluation correlation audit - $days days, read-only\n";

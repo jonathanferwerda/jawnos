@@ -22,6 +22,10 @@ use IO::Select ();
 use JSON::PP ();
 use Time::HiRes ();
 
+# Bridge output is arbitrary Unicode; layer encodes character strings on the way out.
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
+
 my %opt = (interval_ms => 5000);
 while (@ARGV) {
 	my $arg = shift @ARGV;
@@ -53,7 +57,8 @@ if (!defined $opt{state_command}) {
 	require './perl/Manager.pl';
 }
 
-my $json = JSON::PP->new->canonical;
+my $json = JSON::PP->new->canonical;    # encoder for characters printed to STDOUT
+my $json_in = JSON::PP->new->utf8;       # decoder for raw byte input (pipe, stdin)
 
 sub state_line {
 	if (defined $opt{state_command}) {
@@ -62,7 +67,7 @@ sub state_line {
 		local $/;
 		my $raw = <$fh>;
 		close $fh or return undef;
-		my $decoded = eval { $json->decode($raw) };
+		my $decoded = eval { $json_in->decode($raw) };
 		return undef if $@ || !defined $raw;
 		return $json->encode($decoded);
 	}
@@ -109,7 +114,7 @@ while (1) {
 	while ($buffer =~ s/^(.*?)\r?\n//) {
 		my $line = $1;
 		next if $line =~ /^\s*$/;
-		my $message = eval { $json->decode($line) };
+		my $message = eval { $json_in->decode($line) };
 		next if $@ || ref($message) ne 'HASH';
 		my $value  = defined $message->{'value'}  ? $message->{'value'}  : '';
 		my $target = defined $message->{'target'} ? $message->{'target'} : '';

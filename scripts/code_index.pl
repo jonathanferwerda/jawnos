@@ -23,6 +23,10 @@ use FindBin;
 use Getopt::Long qw(GetOptions);
 use JSON::PP ();
 
+# CLI text is arbitrary Unicode; layer encodes character strings on the way out
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
+
 my $root = "$FindBin::Bin/..";
 my ($build, $report, $query, $model, $paths, $limit, $help, $repo, $if_due, $build_timeout, $connect_timeout, $serve, $socket);
 GetOptions(

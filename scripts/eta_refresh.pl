@@ -33,6 +33,10 @@ use JSON::PP ();
 use POSIX ();
 use Symbol qw(gensym);
 
+# CLI text is arbitrary Unicode; layer encodes character strings on the way out
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
+
 my %opt = ( root => undef, agent => 'eta-refresh', dry_run => 0, json => 0,
 	report => 1, help => 0 );
 GetOptions(
@@ -50,6 +54,8 @@ fail(1, 'not in a git checkout (pass --root DIR)')
 	unless defined $root && length $root && -d $root;
 my $agent = length($opt{'agent'} // '') ? $opt{'agent'} : 'eta-refresh';
 my $JSON = JSON::PP->new->utf8;
+# stdout JSON must be characters so the output layer encodes it once
+my $JSON_OUT = JSON::PP->new->canonical;
 
 my ($lrc, $lout, $lerr) = run_jobs($root, 'list', '--all', '--json');
 fail(1, "could not read the job board (exit $lrc): " . (length($lout) ? $lout : $lerr)) if $lrc != 0;
@@ -181,7 +187,7 @@ my $summary = "eta_refresh: " . scalar(@refreshed) . " refreshed, " . scalar(@un
 	. ($opt{'dry_run'} ? ' (dry-run)' : '');
 
 if ($opt{'json'}) {
-	print $JSON->encode({
+	print $JSON_OUT->encode({
 		ok => (@failed ? JSON::PP::false : JSON::PP::true),
 		dry_run => ($opt{'dry_run'} ? JSON::PP::true : JSON::PP::false),
 		refreshed => \@refreshed, unchanged => \@unchanged,

@@ -22,9 +22,14 @@ use warnings;
 
 use IO::Select ();
 use IO::Socket::UNIX ();
+use Encode qw(encode);
 use JSON::PP ();
 use Socket ();
 use Time::HiRes ();
+
+# Bridge output is arbitrary Unicode; layer encodes character strings on the way out.
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
 
 $SIG{'PIPE'} = 'IGNORE';    # a vanished engine shows up as a write error, not a signal
 
@@ -57,7 +62,8 @@ while (@ARGV) {
 	}
 }
 
-my $json = JSON::PP->new->canonical;
+my $json = JSON::PP->new->canonical;    # encoder for characters printed to STDOUT
+my $json_in = JSON::PP->new->utf8;       # decoder for raw byte input (socket, pipe, stdin)
 
 sub trim {
 	my ($text) = @_;
@@ -101,7 +107,8 @@ sub ipc_request {
 		local $@;
 		eval {
 			$socket->autoflush(1);
-			print $socket $line, "\n";
+			# raw socket gets UTF-8 bytes; no layer on the socket handle
+			print $socket encode('UTF-8', $line), "\n";
 			$reply = <$socket>;
 			1;
 		} or do {
@@ -115,7 +122,7 @@ sub ipc_request {
 		note($line . ' got no reply after ' . $ms . 'ms');
 		return undef;
 	}
-	my $decoded = eval { $json->decode($reply) };
+	my $decoded = eval { $json_in->decode($reply) };
 	if ($@ || ref($decoded) ne 'HASH') {
 		note($line . ' reply was not JSON');
 		return undef;
@@ -130,7 +137,7 @@ sub state_line {
 		my $raw = do { local $/; <$fh> };
 		close $fh or return undef;
 		return undef if !defined $raw;
-		$decoded = eval { $json->decode($raw) };
+		$decoded = eval { $json_in->decode($raw) };
 		return undef if $@ || ref($decoded) ne 'HASH';
 	} else {
 		$decoded = ipc_request('list');
@@ -235,7 +242,7 @@ while (1) {
 	while ($buffer =~ s/^(.*?)\r?\n//) {
 		my $line = $1;
 		next if $line =~ /^\s*$/;
-		my $message = eval { $json->decode($line) };
+		my $message = eval { $json_in->decode($line) };
 		next if $@ || ref($message) ne 'HASH';
 		next if defined $message->{'type'} && $message->{'type'} ne 'action';
 		last if apply_action($message) == -1;
