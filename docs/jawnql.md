@@ -80,6 +80,34 @@ A copy of `jawnos.db` or a backup reveals every table; only selected values are 
     objects + dedupe + envelope keys make shared storage economical.
 12. **Stopgap is optional.** A sealed-SQLite slice is listed but does not start without explicit
     owner go-ahead; it is not part of the jawnql critical path.
+13. **Budgets first.** Slice 0 fixes measurable speed, power and storage budgets against copies of
+    the real data (`jawnos.db` ~346 MB, `code_index.db` ~247 MB, `memory_index.db` ~2.1 MB) and sets
+    them as CI/perf gates: hot query latency and write throughput at least SQLite parity, idle
+    wakeups/CPU not worse, storage below SQLite after compression, and memory bounded per device.
+14. **Compression policy is adaptive, not blanket.** Compress before encrypt with a codec registry
+    (`none`, `lz4`, `zstd` levels tuned per collection). Compress a page/value/WAL record only when
+    it saves at least ~12.5% and is not incompressible; keep tiny hot pages uncompressed, use a fast
+    codec for hot/warm pages, higher zstd levels for cold pages, overflow values, snapshots and
+    backups. Never compress media already compressed, never recompress unchanged data, and benchmark
+    CPU/IO/battery before enabling a codec per collection.
+15. **Compact, partly columnar layout.** Default 8 KiB pages (format supports other sizes), large
+    `LONGTEXT`/`BLOB` values stored off-page and lazily read, compact rows with NULL bitmap and
+    varints, prefix-compressed index keys, hot/cold column groups. Append-only cold collections get
+    optional compressed columnar segments with zone maps; vectors get scalar/int8 quantization and
+    SIMD rerank. Typed schema migration normalizes timestamps/numbers currently carried as
+    `VARCHAR` and shrinks the 23 expression-index casts.
+16. **Modular build.** Rust workspace split into small responsibility crates with feature flags;
+    `scripts/build_jawnql.pl --if-stale` builds only changed crates/components; per-crate tests and
+    CI jobs, shared target cache, no monolithic codegen. A Perl or app-only change must not rebuild
+    the engine; an FTS or service-only change must not rebuild the storage/query crates.
+17. **Power-aware runtime.** The service is event-driven (no per-query poll loops), uses group
+    commit with `fdatasync`/adaptive batching, runs checkpoints, compaction and backups when idle,
+    on mains power, or while charging, sizes the page cache by device class, keeps expensive
+    compression off the interactive write path, and coalesces sync on battery. Expose fsync count,
+    wakeups, cache hit rate, compression ratio and query percentiles in `jawnql status`.
+18. **Direct CRUD where possible.** `JawnOS::DB` `insert`/`update`/`delete` go straight to typed
+    engine operations rather than re-parsing generated SQL; raw `db_query` uses a prepared-statement
+    plan cache, streams rows and projects only requested columns.
 
 ## Architecture
 
@@ -117,6 +145,70 @@ flowchart TB
   `DBD::JawnQL` covers remaining DBI callers and scripts; `sqlite_master`/`pragma_*` are shimmed so
   introspection and migrations keep working.
 
+## Optimization and modular build rules
+
+### Speed
+
+- Direct CRUD API for the high-volume `db_insert`/`db_update`/`db_delete` calls; SQL parsing only
+  for raw statements, with a per-connection prepared-statement/plan cache.
+- Streaming results and column projection; never materialize whole rows or result sets when only a
+  few fields are needed. Keep large `LONGTEXT`/`BLOB` values off-page so hot row pages stay small.
+- Covering, partial and expression indexes matched by the planner; prefix-compressed index keys;
+  bloom/zone-map pruning for cold segments; aggregate/filter pushdown and `LIMIT` early stop.
+- Typed schema migration (timestamps as epoch integers, booleans/numbers typed, JSON/text kept as
+  compressed text) removes repeated `cast(... as integer)` work and simplifies the 23 expression
+  indexes; old rows and `CAST` stay compatible through the adapter.
+- Hardware-accelerated crypto and compression (AES-NI/ARMv8 crypto, zstd/lz4 SIMD), zero-copy/binary
+  local protocol, persistent client connections, batching and background checkpointing/compaction.
+
+### Power
+
+- Event-driven service and sync; no busy loops or extra polling timers. Group commit uses one
+  `fdatasync` per batch and adaptive batch size so many small writes do not cost one wakeup/fsync
+  each.
+- Expensive maintenance (high-level recompression, compaction, backups, full-text rebuilds) runs
+  when the machine is idle, on mains power or charging; the phone defers it until charging/Wi-Fi
+  and can defer non-essential sync while on battery.
+- Adaptive page cache and compression level by device class and battery state; lazy decode; never
+  block an interactive write on high-level compression or index rebuild.
+- `jawnql status` reports fsyncs, wakeups, CPU, cache hits, compression ratio, WAL size and query
+  percentiles so regressions are visible before they hurt battery.
+
+### Storage and compression
+
+| Data | Policy |
+|---|---|
+| Hot B-tree pages | `none` or `lz4` by measurement; compress only when savings >= ~12.5% |
+| Warm/cold pages | `zstd` level 1–2 with per-collection codec metadata |
+| Overflow `LONGTEXT`/`BLOB` | Compress off-page values (`zstd` 1–3); detect and store incompressible media raw |
+| Redo WAL | Fast `lz4`/`zstd` level 1 on batch records; bounded WAL, idle checkpoint |
+| Backups/snapshots | `zstd` higher level + content-defined chunk dedupe; encrypted |
+| Cold append-only tables | Optional compressed columnar segments (dictionary/RLE/delta/bitpack) + zone maps |
+| Vector indexes | Scalar/int8 quantization + SIMD rerank; full vectors only where needed |
+| FTS postings | Delta-varint/block-max compressed postings, BM25 block pruning |
+
+Default page size 8 KiB (tunable in the format), compact row format (NULL bitmap, varints, inline
+small values, off-page large values), prefix-compressed index keys and optional hot/cold column
+groups. Compression happens before encryption; page/value headers record the codec and original
+size; the file format carries a codec registry so a collection can change policy without a rewrite.
+
+### Modular workspace and build
+
+Workspace crates under `engine/crates/` (each with its own tests and a narrow interface):
+`jawnql-types`, `jawnql-codec`, `jawnql-crypto`, `jawnql-page`, `jawnql-wal`, `jawnql-storage`,
+`jawnql-txn`, `jawnql-sql-parser`, `jawnql-planner`, `jawnql-exec`, `jawnql-functions`,
+`jawnql-fts`, `jawnql-cold`, `jawnql-chunk`, `jawnql-repl`, `jawnql-service`, `jawnql-ffi`,
+`jawnql-cli`, `jawnql-bench`.
+
+- Cargo feature flags separate `service`, `fts`, `vector`, `chunk`, `cli`, `ffi` and test fixtures.
+- `scripts/build_jawnql.pl --if-stale` (same pattern as the other engines) builds only what changed;
+  use a shared target cache and `cargo check/test -p <crate>` in iteration and CI.
+- Keep SQL compatibility fixtures, wire protocol/ABI headers and format specs independent of engine
+  internals; avoid workspace-wide codegen/derive; the Perl/Python client and service protocol can
+  change without rebuilding unrelated crates.
+- Packaging ships separate artifacts per component and platform; an app-only landing does not
+  rebuild the engine, and an FTS or service-only landing does not rebuild storage/query.
+
 ## Roadmap slices (claims-board plan)
 
 Root job: **jawnql — sealed database engine replacing sqlite3** (`roadmap`, `task: jawnql`).
@@ -124,23 +216,29 @@ Each slice is a child job labelled `slice`; estimates are person-weeks unless no
 
 | Order | Slice | Depends on | Deliverable / done when | Est. |
 |---|---|---|---|---|
-| 0 | `jawnql-0-spec-corpus` | — | Extract every SQL statement/feature from code + tests into a corpus; differential harness green vs SQLite; format/crypto/MVCC spec in `docs/jawnql-format.md`; unsupported constructs assigned | 3–5 d |
+| 0 | `jawnql-0-spec-corpus` | — | Extract every SQL statement/feature from code + tests into a corpus; differential harness green vs SQLite; format/crypto/MVCC/compression spec in `docs/jawnql-format.md`; benchmark harness and speed/power/storage budgets measured on copies of the real 346 MB DB and 247 MB code index; unsupported constructs assigned | 4–6 d |
 | 1 | `jawnql-0b-seal-sqlite` *(optional, needs owner go-ahead)* | — | Sealed-at-rest for the current SQLite DB as an interim protective measure | 3–5 d |
-| 2 | `jawnql-1-storage-core` | 0 | `jawnql-core`: encrypted pages + redo WAL, superblocks/atomic commit, crash recovery, snapshots, DEK/K_house wrap/rekey, `check`/`compact`/`backup`/`restore` CLI; crash-injection, tamper and zero-plaintext tests | 4–6 w |
-| 3 | `jawnql-2-concurrency` | 1 | MVCC snapshots, concurrent transactions with row/index conflict detection, serializable option, encrypted group commit, client retry API; multi-process stress and kill-9 recovery | 4–6 w |
-| 4 | `jawnql-3-query-core` | 1, 2 | Catalog/DDL/`ALTER TABLE`, rows, B+tree indexes (composite/unique/partial/expression), planner, CRUD, SQL parser subset, `JawnOS::DB` adapter + SQL::Abstract; hot-query benchmark vs SQLite | 4–6 w |
-| 5 | `jawnql-4-sql-breadth` | 3 | Joins/subqueries/`IN`/`EXISTS`/`UNION`/aggregates/`GROUP BY`/`CASE`/`CAST`/`LIKE`/`GLOB`/`REGEXP`/`substr`/date+`strftime`/JSON1/CTEs/views/`rowid`; `sqlite_master`/`pragma_*` shims; live-schema import parity across DB tests | 4–6 w |
-| 6 | `jawnql-5-fts-vectors` | 3 | FTS inverted index (unicode61, `MATCH`, `bm25`, `optimize`, auto-maintenance replacing triggers), migrate `notes_fts`/`appointments_fts`/`jawncode_index_fts`; then `code_index`/`memory_index`/`evaluation_index` DBs and optional vector index | 3–5 w |
-| 7 | `jawnql-6-service` | 1, 2 | `jawnqld` service owning file/key/writer/page cache; local socket protocol + per-process token; embedded core for tests; foreground phone service; online backup/restore, doctor/verify, cross-platform locking and packaging | 3–5 w |
-| 8 | `jawnql-7-replication-offline` | 3, 7 | Change feed + peer sync over signed TLS; leaf recent window (about a month back/forward) + pins; durable outbox, idempotent replay, cursor pull; LWW with row revision/HLC; offline record, hub-unavailable behavior, conflict reporting | 4–6 w |
-| 9 | `jawnql-8-hybrid-placement-chunks` | 8 | Hub/member/leaf roles with dynamic hub selection (server first, then least-disconnecting mains machine last month); per-collection placement; encrypted chunked object store + dedupe; per-collection/device-wrapped keys, rekey/revocation; cache eviction | 4–6 w |
-| 10 | `jawnql-9-integrate-callsites` | 4, 5, 6, 7 | Replace `database_grabber` + direct SQLite/DBI callers via adapter/`DBD::JawnQL`; replace `sqlite3` CLI sites; migrate Minion queues and desktop Python readers; update scripts and tests | 4–6 w |
-| 11 | `jawnql-10-migrate-cutover` | 10 | SQLite importer with per-table row/hash verification; dual-read shadow mode; `database_engine=jawnql` opt-in; rollback; default cutover; remove runtime SQLite deps from installer/CI/Windows/Android/docs/help | 3–4 w |
+| 2 | `jawnql-0d-modular-workspace` | 0 | Workspace crate skeleton, feature flags, `scripts/build_jawnql.pl --if-stale`, per-crate tests/CI and proof that a one-crate change builds only that crate and its dependents | 1–2 w |
+| 3 | `jawnql-1-storage-core` | 0, 2 | `jawnql-core`: encrypted 8 KiB pages + encrypted redo WAL, codec registry (none/lz4/zstd with >=12.5% threshold and incompressible detection), off-page large values, superblocks/atomic commit, crash recovery, snapshots, DEK/K_house wrap/rekey, `check`/`compact`/`backup`/`restore` CLI; crash-injection, tamper, zero-plaintext, compression and storage-budget tests | 5–7 w |
+| 4 | `jawnql-2-concurrency` | 3 | MVCC snapshots, concurrent transactions with row/index conflict detection, serializable option, encrypted group commit with `fdatasync`/adaptive batching, idle checkpointing, client retry API; multi-process stress, kill-9 recovery and write-throughput/power budgets | 4–6 w |
+| 5 | `jawnql-3-query-core` | 3, 4 | Catalog/DDL/`ALTER TABLE`, compact typed/dynamic rows, B+tree indexes (composite/unique/partial/expression, prefix-compressed keys), planner, direct CRUD API (bypasses SQL parsing for `JawnOS::DB` insert/update/delete), SQL parser subset + plan cache, `JawnOS::DB` adapter + SQL::Abstract; hot-query benchmark vs SQLite | 4–6 w |
+| 6 | `jawnql-4-sql-breadth` | 5 | Joins/subqueries/`IN`/`EXISTS`/`UNION`/aggregates/`GROUP BY`/`CASE`/`CAST`/`LIKE`/`GLOB`/`REGEXP`/`substr`/date+`strftime`/JSON1/CTEs/views/`rowid`; `sqlite_master`/`pragma_*` shims; typed schema migration (timestamps/numbers to native types, simplify cast expression indexes); live-schema import parity across DB tests | 5–7 w |
+| 7 | `jawnql-5-fts-vectors` | 5 | FTS inverted index (unicode61, `MATCH`, `bm25`, `optimize`, auto-maintenance replacing triggers, compressed delta-varint/block-max postings), migrate `notes_fts`/`appointments_fts`/`jawncode_index_fts`; then `code_index`/`memory_index`/`evaluation_index` DBs, scalar/int8 vector quantization + SIMD rerank and measured storage/speed budgets | 4–6 w |
+| 8 | `jawnql-6-service` | 3, 4 | `jawnqld` service owning file/key/writer/page cache; binary streaming local protocol + per-process token; persistent connections and event-driven loop (no per-query polls); embedded core for tests; foreground phone service; adaptive cache by device class; online backup/restore, doctor/verify, `jawnql status` metrics, cross-platform locking/packaging | 3–5 w |
+| 9 | `jawnql-7-replication-offline` | 5, 8 | Change feed + peer sync over signed TLS; leaf recent window (about a month back/forward) + pins; durable compressed outbox, idempotent replay, cursor pull, batched/coalesced deltas and battery-aware sync; LWW with row revision/HLC; offline record, hub-unavailable behavior, conflict reporting | 4–6 w |
+| 10 | `jawnql-8-hybrid-placement-chunks` | 9 | Hub/member/leaf roles with dynamic hub selection (server first, then least-disconnecting mains machine last month); per-collection placement and compression policy; encrypted content-defined chunk store + dedupe + incompressible detection; per-collection/device-wrapped keys, rekey/revocation; bounded cache eviction; deferred maintenance on mains/charging | 4–6 w |
+| 11 | `jawnql-8b-cold-columnar` | 6, 7 | Compressed columnar segments for cold append-only collections (`continent`, `mcp_calls`, `where_calls`, `window_events`, `power_*` etc.) with dictionary/RLE/delta/bitpack encoding, zone maps and lazy column reads; measured storage reduction and scan-power budgets | 3–5 w |
+| 12 | `jawnql-9-integrate-callsites` | 6, 7, 8, 9 | Replace `database_grabber` + direct SQLite/DBI callers via adapter/`DBD::JawnQL`; direct CRUD path for insert/update/delete; replace `sqlite3` CLI sites; migrate Minion queues and desktop Python readers; update scripts/tests; verify speed/power/storage budgets | 4–6 w |
+| 13 | `jawnql-10-migrate-cutover` | 10, 11, 12 | SQLite importer with per-table row/hash verification; dual-read shadow mode; `database_engine=jawnql` opt-in; rollback; default cutover; verify compression/storage savings and budgets; remove runtime SQLite deps from installer/CI/Windows/Android/docs/help | 4–5 w |
 
-Total: roughly **44–69 person-weeks** of implementation (~10–15 months for one senior engineer,
-7–10 months for a 2–3 person team before review/contingency). Milestone order: sealed local store
-and service first, concurrency alongside storage core, then query/FTS, then offline/hybrid, then
-integration and cutover. `jawnql-0b` is not on the critical path.
+Total: roughly **50–78 person-weeks** of implementation (~12–18 months for one senior engineer,
+8–11 months for a 2–3 person team before review/contingency). The optimization/modular-build
+adjustments add about 6–9 person-weeks over the first estimate. Milestone order: spec/modular
+workspace, sealed local store and service, concurrency alongside storage core, then query/FTS,
+cold columnar, offline/hybrid, integration and cutover. `jawnql-0b` is not on the critical path.
+
+Each slice must also carry its slice of the budgets from slice 0; a slice is not done if it passes
+functionality but misses its speed, power or storage gate.
 
 ## Risks and guards
 
@@ -158,3 +256,10 @@ integration and cutover. `jawnql-0b` is not on the critical path.
   required for leaves; threshold/door unlock for cold archives is a follow-up decision.
 - **Engine maintenance**: SQLite is battle-tested. Guard: keep SQLite fallback until parity, land
   slices behind a setting, and keep the optional stopgap available.
+- **Compression CPU/power regression** (compressing tiny or incompressible pages, high zstd levels
+  on the interactive path, recompression churn). Guard: codec registry + >=12.5% savings threshold,
+  incompressible detection, per-collection policy, budget gates on CPU/fsync/wakeups/battery,
+  background-only high-level compression.
+- **Modular build erosion** (monolithic crate, workspace-wide codegen, feature flags leaking into
+  the format). Guard: crate boundary review in each slice, per-crate CI, incremental-build proof in
+  `jawnql-0d`, wire/format specs owned outside engine internals.

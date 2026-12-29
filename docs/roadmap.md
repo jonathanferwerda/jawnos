@@ -109,7 +109,7 @@ this file; an existing task slug is skipped.
 | Doc | Status | Read it for |
 |---|---|---|
 | `docs/platform-roadmap.md` | **active** | Windows native install (current work) |
-| `docs/jawnql.md` | **active — roadmap posted 2026-12-29; S0–S10 open** | sealed jawnql engine replacing SQLite, per-machine `jawnqld` service, offline leaves (about a month back/forward), dynamic hub selection, concurrent MVCC writers and encrypted placement/chunks |
+| `docs/jawnql.md` | **active — roadmap posted 2026-12-29; slices 0–10 + 0d/8b open** | sealed jawnql engine replacing SQLite, per-machine `jawnqld` service, offline leaves (about a month back/forward), dynamic hub selection, concurrent MVCC writers, adaptive compression, cold columnar storage and modular per-crate builds |
 | `docs/roadmap-slices.md` | **complete — 2026-12-24** | IDE Roadmap detail, slice tree, prompts and coding threads: all six phases landed |
 | `docs/agent-teams.md` | **active — Peasantry S1–S11 landed; runtime wake open (2026-12-25)** | dynamic leader/worker teams and the peasantry idle pool around a running agent, non-preemptive realtime messaging (tool-result piggyback plus idle wake, never a mid-turn interrupt), team roster, correlated mailboxes, mixed Zed-MCP + Coding runtime and worker lifecycle; the IDE Teams board adds workers and teams, drags/reassigns, removes idle workers and deletes empty teams over its illustrated village-green drawing; runtime idle wake/tee-fold open under job 00000031 / 00000258 |
 | `docs/desktop-wayland.md` | **under way** | the Sway desktop session for the table and laptop: decisions, session shape, native apps and windows, migration order |
