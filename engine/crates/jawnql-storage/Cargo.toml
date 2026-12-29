@@ -12,3 +12,7 @@ path = "src/lib.rs"
 
 [dependencies]
 jawnql-types = { path = "../jawnql-types" }
+jawnql-page = { path = "../jawnql-page" }
+jawnql-wal = { path = "../jawnql-wal" }
+jawnql-crypto = { path = "../jawnql-crypto" }
+jawnql-codec = { path = "../jawnql-codec" }
