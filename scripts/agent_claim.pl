@@ -41,10 +41,11 @@
 # claim from the same worktree refreshes that worktree's claim and updates the
 # fields passed. A claim is refused when its paths overlap a live claim of
 # another agent on a path that is not one of the hot files named in
-# docs/AGENTS-concurrency.md ("Hot files"); an overlap on only hot paths is
-# reported as hot and allowed. Doc and prose paths (docs/, *.md, AGENTS.md,
-# .agents/, LICENSE) are reported as doc and allowed too: the docs gate makes
-# many agents edit the same tracked doc in the same commit. A claim may mark
+# docs/AGENTS-concurrency.md ("Hot files") or a test file (t/); an overlap on
+# only hot or test paths is reported as hot and allowed. Doc and prose paths
+# (docs/, *.md, AGENTS.md, .agents/, LICENSE) are reported as doc and allowed
+# too: the docs gate makes many agents edit the same tracked doc in the same
+# commit. A claim may mark
 # its paths shared (--shared):
 # when both claims opted in, an overlap is reported as a shared co-edit and
 # allowed; one-sided --shared does not admit an overlap. A claim may also mark
@@ -221,12 +222,12 @@ my @HOT_PREFIX = (
 	'lib/JawnOS/Routes/',
 	'perl/help/topics_',
 );
+# Every test path (t/) is shared like a hot file: agents changing code update
+# tests beside it and a test-file rebase is cheap, so a test-file claim must
+# not stop another agent. The Manager map pins (t/54, t/58, t/91, t/11, t/99)
+# are included.
 my @HOT_TEST = (
-	qr{^t/54(?:[-.]|$)},
-	qr{^t/58(?:[-.]|$)},
-	qr{^t/91(?:[-.]|$)},
-	qr{^t/11(?:[-.]|$)},
-	qr{^t/99(?:[-.]|$)},
+	qr{^t(?:/|$)},
 );
 
 # Doc/prose paths are shared like hot files: the docs gate makes many agents
@@ -390,8 +391,9 @@ worktree must have an active claim carrying a live slice that is not done or
 held by another agent.
 --paths takes repo-relative files, directories or * globs; overlapping paths
 conflict unless they are only the hot files listed in
-docs/AGENTS-concurrency.md, or only doc/prose paths (docs/, *.md, AGENTS.md,
-.agents/, LICENSE; reported as a doc overlap and allowed), or both claims mark
+docs/AGENTS-concurrency.md or test files (t/; reported as a hot overlap and
+allowed), or only doc/prose paths (docs/, *.md, AGENTS.md, .agents/, LICENSE;
+reported as a doc overlap and allowed), or both claims mark
 their paths --shared (a recognized shared co-edit, reported as a shared
 overlap). One-sided --shared does not admit overlap. release removes the caller's
 own claim on this worktree (a scoped agent also owns a bare-label claim of its
@@ -417,7 +419,7 @@ heads-up a write calls: it lists every other worktree's active claim that
 overlaps --paths, with the claim id, so jawnos_write and jawnos_patch can say
 who else is working on the file; it never refuses and ignores the claim of
 --worktree (the writing worktree). A claim with --exclusive keeps its paths
-exclusive even where hot or doc paths would be reported and allowed: an
+exclusive even where hot, doc or test paths would be reported and allowed: an
 overlap with it is refused unless forced.
 USAGE
 	exit $code;

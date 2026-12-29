@@ -218,7 +218,7 @@ the linked slice for the claim. `--job N` links an explicit slice; `--no-job` sk
 before changing a file: the writing worktree must hold an active claim linked to a slice that
 is not done and not held by another agent (`.shots/` and gitignored files are exempt). `take`
 refuses another agent's active job unless `--force` is passed, and refuses a job whose code paths
-another live claim or another agent's in-progress job already covers (`kind: covered`; hot and prose
+another live claim or another agent's in-progress job already covers (`kind: covered`; hot, prose and test
 paths ignored, a stale claim with a gone worktree or expired pulse lease does not block, a shared
 co-edit claim does not cover when the taker's own claim is `--shared`, and a job whose recorded
 holder claim is gone or stale no longer covers) so the agent

@@ -1173,8 +1173,8 @@ sub tool_list {
 			description => 'Claim a task in the shared claim board before the first edit, or '
 				. 'release it when the work lands or the task is dropped. The board lives in the git '
 				. 'common dir so every worktree on this box sees it; a claim that overlaps another '
-				. 'agent\'s live claim on a non-hot, non-prose path is refused (exit 1, names the holder) '
-				. 'unless both claims pass shared (recognized co-editing); an overlap on only hot files or '
+				. 'agent\'s live claim on a non-hot, non-prose, non-test path is refused (exit 1, names the holder) '
+				. 'unless both claims pass shared (recognized co-editing); an overlap on only hot files, test files (t/) or '
 				. 'doc/prose paths (docs/, *.md, AGENTS.md, .agents/, LICENSE) is reported and allowed, '
 				. 'unless either claim is exclusive (overlap refused even when both pass shared). '
 				. 'When the checkout has scripts/agent_jobs.pl the claim also guards the slice on the job board: a matching slice already done or claimed by another agent/worktree/claim refuses (names the job id; force overrides), a matching open or own slice is linked, and when none matches a slice job is created and linked. Pass job to link an explicit slice. '
@@ -1182,7 +1182,7 @@ sub tool_list {
 				. 'for a new claim), paths (array of repo paths, directories or * globs, relative to the '
 				. 'worktree; worktree-prefixed paths such as .worktrees/<task>/lib/Foo.pm are accepted '
 				. 'and stripped), task (slug; defaults to the branch with agent/ removed), next (the step '
-				. 'you are on), note, job (explicit slice job id to link), exclusive (keep these paths exclusive: overlap refused even where hot/doc '
+				. 'you are on), note, job (explicit slice job id to link), exclusive (keep these paths exclusive: overlap refused even where hot/doc/test '
 				. 'would be allowed), shared (mark these paths as shared co-editing; another shared claim '
 				. 'may overlap), agent (defaults to this MCP label and thread scope), id (update a '
 				. 'claim), force (claim over a conflict and record the override), ttl (seconds; default '
@@ -1215,7 +1215,7 @@ sub tool_list {
 					agent => { type => 'string' },
 					id => { type => 'string' },
 					force => { type => 'boolean' },
-					exclusive => { type => 'boolean', description => 'Keep the claimed paths exclusive: overlap is refused even where hot/doc paths would be allowed, and even when both sides pass shared' },
+					exclusive => { type => 'boolean', description => 'Keep the claimed paths exclusive: overlap is refused even where hot/doc/test paths would be allowed, and even when both sides pass shared' },
 					ttl => { type => 'integer' },
 					worktree => { type => 'string', description => 'Task name under .worktrees/ (for example camera-shutter)' },
 					cwd => { type => 'string', description => 'Repo folder or worktree root the claim belongs to' },
@@ -1231,8 +1231,8 @@ sub tool_list {
 				. 'or paths, and capped by limit; within (30m, 12h, 2d) keeps claims updated inside '
 				. 'that window and lists matching stale claims compactly; verbose adds stale claims, '
 				. 'every worktree and the overlaps); check asks who holds overlapping paths or the same task '
-				. 'and returns an error result when a live claim overlaps a non-hot, non-prose path unless '
-				. 'both sides are shared; hot-file and doc/prose overlaps are reported and allowed; prune '
+				. 'and returns an error result when a live claim overlaps a non-hot, non-prose, non-test path unless '
+				. 'both sides are shared; hot-file, test-file and doc/prose overlaps are reported and allowed; prune '
 				. 'removes stale claims; inbox prints messages addressed to '
 				. 'this agent or this worktree\'s claims, all shows every message; high-priority and '
 				. 'emergency unread messages are also appended once to this agent\'s next jawnos tool result, '

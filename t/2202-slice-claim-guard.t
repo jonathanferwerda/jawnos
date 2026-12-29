@@ -373,6 +373,18 @@ is($rc, 0, 'hot path claim succeeds') or diag("$out$err");
 my $hot_job = JSON::PP->new->utf8->decode($out)->{job}{id};
 ($rc, $out, $err) = job_cmd($seven, 'take', '--id', $hot_job, '--agent', 'agent-g');
 is($rc, 0, 'take ignores a shared (hot) path claim') or diag("$out$err");
+# Test-file paths are shared too: a test claim does not cover a slice.
+($rc) = git_in($repo, 'worktree', 'add', '-q', "$repo/.worktrees/twelve", '-b', 'agent/twelve');
+is($rc, 0, 'worktree twelve');
+my $twelve = "$repo/.worktrees/twelve";
+($rc, $out, $err) = claim_cmd($twelve, 'claim', '--goal', 'testfile claim share',
+	'--paths', 't/2202-slice-claim-guard.t', '--task', 'testfile-claim-share', '--agent', 'agent-t');
+is($rc, 0, 'test path claim succeeds') or diag("$out$err");
+($rc, $out) = job_cmd($one, 'post', '--json', '--title', 'testfile claim job',
+	'--paths', 't/2202-slice-claim-guard.t', '--task', 'testfile-claim-job', '--agent', 'agent-g');
+my $test_job = JSON::PP->new->utf8->decode($out)->{job}{id};
+($rc, $out, $err) = job_cmd($seven, 'take', '--id', $test_job, '--agent', 'agent-g');
+is($rc, 0, 'take ignores a shared (test) path claim') or diag("$out$err");
 # A stale claim (worktree gone, expired pulse) does not cover a job.
 my $stale_id = sprintf('%08d', 900);
 put_file("$claims/$stale_id.json", JSON::PP->new->utf8->pretty->encode({

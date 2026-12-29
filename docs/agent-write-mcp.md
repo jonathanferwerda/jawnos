@@ -196,7 +196,7 @@ Tools:
   or `*` globs, relative to the worktree; worktree-prefixed paths such as
   `.worktrees/<task>/lib/Foo.pm` are accepted and stripped), `task`, `next`,
   `note`, `job` (explicit slice job id to link), `shared` (mark the paths for opt-in shared co-editing), `exclusive`
-  (keep these paths exclusive: overlap refused even where hot/doc would be allowed,
+  (keep these paths exclusive: overlap refused even where hot/doc/test would be allowed,
   and even when both sides pass `shared`), `agent`
   (default: this MCP label and the thread privacy scope, so two threads on the
   box do not read as one agent), `id`, `force`, `ttl` (seconds; default 12h),
@@ -215,10 +215,10 @@ Tools:
   so an open Claims pane refreshes at once. Wraps
   `scripts/agent_claim.pl`; a claim is keyed to the worktree, so pass
   `worktree`, `cwd` or worktree-prefixed paths when working in a worktree, or
-  it lands on the primary checkout. A non-hot, non-prose path overlap with another live
+  it lands on the primary checkout. A non-hot, non-prose, non-test path overlap with another live
   claim is refused (error result) and names the holder unless both claims pass
-  `shared` (recognized as a shared co-edit and allowed); a hot-file or doc/prose
-  overlap is reported and allowed unless either claim is `exclusive`. Re-running
+  `shared` (recognized as a shared co-edit and allowed); a hot-file, test-file (`t/`)
+  or doc/prose overlap is reported and allowed unless either claim is `exclusive`. Re-running
   `claim` in the same worktree refreshes it. When the checkout has `scripts/agent_jobs.pl`, a claim also
 guards the slice on the job board: it links or creates a slice job, refuses a slice already done or
 claimed by another agent/worktree/claim (error result, names the holder; `force` overrides), and
@@ -244,8 +244,8 @@ until the worktree claim links a live slice (`.shots/` and gitignored files exem
   overlaps, including `SHARED`), and `--json` gives the same shape (stale,
   worktrees and overlaps are empty unless verbose); `check`
   is the read-only question before touching a file and returns an error result
-  when a live claim overlaps a non-hot, non-prose path (unless both sides are
-  shared); hot-file and doc/prose overlaps are reported and allowed;
+  when a live claim overlaps a non-hot, non-prose, non-test path (unless both sides are
+  shared); hot-file, test-file and doc/prose overlaps are reported and allowed;
   `prune` removes stale claims; `inbox` prints messages addressed to this agent
   or this worktree's claims, and a recent high-priority or emergency unread note is
   also appended once to this agent's next jawnos tool result. Wraps

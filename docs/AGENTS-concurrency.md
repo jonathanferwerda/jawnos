@@ -90,7 +90,7 @@ worktree and paths the way `jawnos_write` names them:
   without `scripts/agent_claim.pl` keeps the warning-only behaviour. The claim-board `warn` lines
   below remain advisory for other agents' claims on the file.
 - **A conflict refuses.** `claim` refuses (exit 1, nothing written) when a live claim of another
-  agent overlaps a non-hot, non-prose path or claims the same task name. It names the other claim, its agent,
+  agent overlaps a non-hot, non-prose, non-test path or claims the same task name. It names the other claim, its agent,
   goal and worktree. Coordinate through the board, narrow `--paths`, use `--shared` when both
   agents are co-editing (below), leave the holder a `message`, or use `--force` — which claims
   anyway and records `override` with the ids it overrode. One claim per worktree: another agent
@@ -100,12 +100,15 @@ worktree and paths the way `jawnos_write` names them:
   `perl/help/topics_*` and the `t/54`, `t/58`, `t/91`, `t/11`, `t/99` pins) is reported as
   `shares hot path` and allowed: nearly every task touches them, and the wave rule already
   serializes them.
+- **Test files are shared too.** An overlap on only test paths (`t/`) is reported as `shares hot path`
+  and allowed, never refused: agents changing code update the tests beside it, and a test-file rebase
+  is cheap. `--exclusive` still refuses.
 - **Docs are shared too.** An overlap on only doc/prose paths (`docs/`, `*.md`, `AGENTS.md`,
   `.agents/`, `LICENSE`) is reported as `shares doc path` and allowed, never refused: the docs
   gate makes many agents update the same tracked doc in one commit, and prose rebases cheaply.
   `list --verbose` shows it as `DOC`. A claim that also overlaps a code path still refuses on that path.
 - **Exclusive when a rewrite must not share.** `claim --exclusive` marks the claim's paths
-  exclusive: an overlap with them is refused like a code conflict even where hot or doc paths
+  exclusive: an overlap with them is refused like a code conflict even where hot, doc or test paths
   would be allowed, and even when both sides pass `--shared`. `list --verbose` shows `exclusive: yes`,
   `check`/`warn` name the holder, and `--no-exclusive` turns it off on a refresh.
 - **Shared co-editing is opt-in.** A claim with `--shared` marks its paths for concurrent work;
@@ -234,8 +237,8 @@ worktree and paths the way `jawnos_write` names them:
   claim details, stale claims, every worktree with its claim or `(no active claim)`, and the
   overlaps between live claims. `--json` gives the same shape (stale, worktrees and overlaps
   are empty unless verbose). `check --paths a,b` (or `--task slug`) is the read-only question
-  before touching a file; it exits 1 when a live claim overlaps a non-hot, non-prose path, and
-  reports a hot or doc share without refusing.
+  before touching a file; it exits 1 when a live claim overlaps a non-hot, non-prose, non-test path, and
+  reports a hot, test or doc share without refusing.
 - **A claim goes stale** once its `updated` time is older than the TTL (`--ttl`, `JAWNOS_CLAIM_TTL`,
   default 12h), its worktree no longer exists (a landed worktree removed by the lander makes it
   stale at once), or its **pulse** stops for longer than its lease (`lib/JawnOS/Domain/ClaimPulse.pm`).
@@ -363,7 +366,7 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   this worktree's active claim, or to `--claim ID`, and becomes `claimed`. `take` refuses an active job
   already held by another agent/worktree/claim (exit 1, names the holder) unless `--force` is passed,
   and it refuses a job whose code paths another live claim or another agent's in-progress job already
-  covers (`kind: covered`, hot and prose paths ignored, stale claims with a gone worktree or expired
+  covers (`kind: covered`, hot, prose and test paths ignored, stale claims with a gone worktree or expired
   pulse lease do not block, a shared co-edit claim does not cover when the taker's own claim carries
   `--shared`, and a job whose recorded holder claim is gone or stale no longer covers) so the agent finds
   out before working, not after. `--force` takes it over,
@@ -1014,7 +1017,10 @@ rebase immediately before running the gate:
 - `lib/JawnOS/Manager/Index.pm`, `lib/JawnOS/Manager/Declarations.pm`
 - `lib/JawnOS/Domain/Loader.pm`, `lib/JawnOS/Routes/`
 - `perl/language.pl`, `perl/help/topics_*`
-- shared `.ep` partials, and the `t/54` / `t/58` / `t/91` / `t/11` / `t/99` pins
+- shared `.ep` partials, the `t/54` / `t/58` / `t/91` / `t/11` / `t/99` pins, and test files under `t/`
+
+Test files (`t/`) are shared like hot files: an overlap on only a test path is reported as
+`shares hot path` and allowed, unless the claim is `--exclusive`.
 
 Doc and prose paths (`docs/`, `*.md`, `AGENTS.md`, `.agents/`, `LICENSE`) are shared without
 being listed here: an overlap on only prose is reported as `shares doc path` and allowed.

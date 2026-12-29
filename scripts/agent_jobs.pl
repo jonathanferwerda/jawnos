@@ -220,7 +220,7 @@ calls guard, links or creates the slice, and agent_write.pl refuses a write
 until the worktree claim carries a live slice.
 
 take refuses (exit 1) a job whose code paths another live claim or another
-agent's in-progress job already covers (hot and prose paths are ignored, a
+agent's in-progress job already covers (hot, prose and test paths are ignored, a
 stale claim with a gone worktree or expired pulse lease does not block), so an
 agent learns before starting work instead of after. --force takes it anyway,
 names the displaced holders (one message each), and prints them.
@@ -387,12 +387,9 @@ sub take_path_shared {
 		'lib/JawnOS/Routes/',
 		'perl/help/topics_',
 	);
+	# Every test path is shared: a test-file claim does not cover a slice.
 	my @hot_test = (
-		qr{^t/54(?:[-.]|$)},
-		qr{^t/58(?:[-.]|$)},
-		qr{^t/91(?:[-.]|$)},
-		qr{^t/11(?:[-.]|$)},
-		qr{^t/99(?:[-.]|$)},
+		qr{^t(?:/|$)},
 	);
 	my @prose_prefix = ('docs/', '.agents/', '.shots/');
 	my @prose_exact  = ('docs', '.agents', '.shots', 'LICENSE');
@@ -465,7 +462,7 @@ sub reconcile_stale_jobs {
 
 # What already covers this job's paths before it is taken: another live claim
 # working on a shared code path, or another agent's in-progress job with a
-# shared code path. Hot and prose paths are ignored, the caller's own claim
+# shared code path. Hot, prose and test paths are ignored, the caller's own claim
 # and worktree are ignored, and a stale claim (gone worktree, expired pulse
 # lease, or over ttl) does not block. A claim that opted in to shared
 # co-editing does not cover either when the caller's own claim is shared, the

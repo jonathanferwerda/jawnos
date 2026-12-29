@@ -587,4 +587,44 @@ is(scalar(@{ $filtered->{'claims'} }), 1, 'json topic filter keeps one claim');
 	unlink "$claims/$_->{'id'}.json" for @wclaims;
 }
 
+# 19. Test-file paths are shared like hot files: overlap reported, never refused.
+my $test_a = "$repo/.worktrees/test-a";
+my $test_b = "$repo/.worktrees/test-b";
+($rc) = git($repo, 'worktree', 'add', '-q', $test_a, '-b', 'agent/test-a');
+is($rc, 0, 'fixture worktree test-a');
+($rc) = git($repo, 'worktree', 'add', '-q', $test_b, '-b', 'agent/test-b');
+is($rc, 0, 'fixture worktree test-b');
+($rc, $out) = claim_cmd($test_a, 'claim',
+	'--goal', 'test edit a', '--paths', 't/2111-agent-claim.t', '--agent', 'agent-t1');
+is($rc, 0, 'test claim succeeds');
+like($out, qr/claimed /, 'test claim prints its id');
+($rc, $out) = claim_cmd($test_b, 'claim',
+	'--goal', 'test edit b', '--paths', 't/*', '--agent', 'agent-t2');
+is($rc, 0, 'test overlap is allowed');
+like($out, qr/shares hot path/, 'test overlap is reported as shared');
+like($out, qr/2111-agent-claim/, 'test overlap names the shared test');
+($rc, $out) = claim_cmd($repo, 'check', '--paths', 't/2111-agent-claim.t');
+is($rc, 0, 'check allows a test-only overlap');
+like($out, qr/shares hot path/, 'check reports the test share');
+($rc, $out) = claim_cmd($repo, 'check', '--paths', 't/2111-agent-claim.t', '--json');
+is($rc, 0, 'check --json exits 0 on a test overlap');
+my $test_json = $JSON->decode($out);
+is(scalar(@{ $test_json->{'conflicts'} }), 0, 'json conflicts empty for a test overlap');
+ok(scalar(@{ $test_json->{'hot'} }) >= 1, 'json test overlaps listed as hot');
+($rc, $out) = claim_cmd($test_a, 'warn', '--paths', 't/fixtures/example.json', '--json');
+my $test_warn = $JSON->decode($out);
+is($test_warn->{'warnings'}[0]{'kind'}, 'hot', 'warn reports the test kind as hot');
+($rc, $out) = claim_cmd($test_a, 'release', '--agent', 'agent-t1');
+($rc, $out) = claim_cmd($test_b, 'release', '--agent', 'agent-t2');
+($rc, $out) = claim_cmd($test_a, 'claim',
+	'--goal', 'exclusive test edit', '--paths', 't/2111-agent-claim.t', '--agent', 'agent-t1', '--exclusive');
+is($rc, 0, 'exclusive test claim succeeds');
+($rc, $out) = claim_cmd($test_b, 'claim',
+	'--goal', 'test edit c', '--paths', 't/2111-agent-claim.t', '--agent', 'agent-t2');
+is($rc, 1, 'exclusive test claim still refuses');
+like($out, qr/exclusive: yes/, 'test refusal names exclusivity');
+($rc, $out) = claim_cmd($test_a, 'release', '--agent', 'agent-t1');
+git($repo, 'worktree', 'remove', '--force', $test_a);
+git($repo, 'worktree', 'remove', '--force', $test_b);
+
 done_testing;
