@@ -11,4 +11,7 @@ name = "jawnql_codec"
 path = "src/lib.rs"
 
 [dependencies]
+lz4_flex = "0.11"
+thiserror = "1"
+zstd = "0.13"
 jawnql-types = { path = "../jawnql-types" }

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7838 - jawnql slice 1: implement jawnql-crypto (AEAD/AAD, K_house HKDF, DEK wrap/rewrap) and jawnql-codec (none/lz4/zstd registry, 12.5% threshold, incompressible tracker, frame header) with tests
 - v0.1.7837 - network/device: fix unknown-CIDR sprintf and undef-purpose eq warnings (job 745)
 - v0.1.7836 - Reading: rebind reader listeners on the current window root after re-render (job 622 live check) The Reading window can be re-rendered after open; keep a _readingBound marker on the #reading root so readingInit() binds bookmark/notes/copy/close handlers on the live nodes.
 - v0.1.7835 - CLI scripts: UTF-8 output layers so wide characters never warn

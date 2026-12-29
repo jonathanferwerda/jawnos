@@ -11,4 +11,11 @@ name = "jawnql_crypto"
 path = "src/lib.rs"
 
 [dependencies]
+aes-gcm = "0.10"
+chacha20poly1305 = "0.10"
+getrandom = "0.2"
+hkdf = "0.12"
+sha2 = "0.10"
+thiserror = "1"
+zeroize = { version = "1", features = ["derive"] }
 jawnql-types = { path = "../jawnql-types" }

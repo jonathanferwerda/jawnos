@@ -340,6 +340,31 @@ this data is the evidence for enabling a codec per collection in slice 1+.
   compression `ms` and `mb_per_s` in the scorecard JSON; enabling a codec for a
   collection still requires the speed/power/storage scorecard row (decision 14/19).
 
+### 5.6 Encoded frame header and implementation (slice 1)
+
+`jawnql-codec` stores a compressed or raw payload with a 12-byte self-describing
+header followed by the stored bytes:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 1 | `codec_id` (0 none, 1 lz4, 2 zstd) |
+| 1 | 1 | `level` (i8; zstd 0 means default 1 hot/warm / 3 cold, else 1–22; lz4/none 0) |
+| 2 | 2 | `threshold_permille` (u16 LE; 125 for 12.5%) |
+| 4 | 4 | `original_len` (u32 LE) |
+| 8 | 4 | `stored_len` (u32 LE; must equal the payload bytes) |
+| 12 | `stored_len` | stored payload bytes (compressed when `codec_id != 0`) |
+
+The registry is `jawnql_codec::CodecRegistry::builtin()` (none, lz4, zstd level 1);
+`meets_threshold` is exact integer arithmetic
+(`compressed_len * 1000 <= original_len * (1000 - permille)`) and requires the
+payload to shrink. `choose_compression` applies the policy, the minimum block
+size, media/FTS rules and the incompressible tracker: an unknown
+(collection, class) is probed with LZ4 level 0, a missed threshold marks the class
+`Incompressible` (so later blocks skip compression until `reset`/policy change),
+and a block that misses the threshold at the policy codec is stored raw and marks
+the class incompressible. FTS postings and media without `compress_media` stay
+raw here; `lz4_flex` and `zstd` (bundled libzstd) are the codec dependencies.
+
 ## 6. Keys, DEK and K_house
 
 Key hierarchy (decision 1; key phases and threshold recovery are the separate decision in
@@ -376,6 +401,24 @@ house key (house-key root, 32 bytes)
   (`house_key_wrap`, `Domain/Tunnel.pm`) with the house path as recovery; Shamir
   threshold shares (`Domain/House2.pm`) protect cold archives. Those envelopes are
   scoped to slices 6/8 and reuse `AAD_wrap` with a domain label for the wrapper type.
+
+### 6.1 Implementation notes (crate `jawnql-crypto`, slice 1)
+
+`jawnql-crypto` implements suites 1 and 2 with RustCrypto `aes-gcm` and
+`chacha20poly1305` (`seal`/`open` return ciphertext || 16-byte tag; empty plaintext
+is valid; short ciphertexts and any authentication/AAD failure return
+`CryptoError::AadMismatch`/`ShortCiphertext`, never a cache miss). `KHouse::derive`
+computes the HKDF-SHA256 expansion above with `hkdf` + `sha2`; `FileDek::generate`,
+`FileUuid::random`, `random_nonce` and `seal_random` draw from `getrandom` (OS RNG).
+`wrap_dek`/`unwrap_dek` use a fresh random 12-byte nonce with the wrapped-DEK AAD and
+encode the 60-byte value as `nonce(12) || ciphertext(32) || tag(16)`
+(`WrappedDek::to_bytes`/`from_bytes`); `rewrap_dek` performs the K_house rotation
+with a new nonce and epoch without changing the DEK. `page_aad`, `superblock_aad`,
+`dek_wrap_aad`, `wal_record_aad` and `backup_aad` build exactly the byte layouts in
+§7 (verified byte-for-byte in the crate tests, including a known HKDF vector). Raw
+keys zeroize on drop and their `Debug` output is redacted. The crate has no file I/O
+or nonce table; callers own nonce uniqueness and storage.
+
 
 ## 7. AEAD and AAD map
 
