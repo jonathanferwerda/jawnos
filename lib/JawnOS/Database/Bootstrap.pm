@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package JawnOS::Database::Bootstrap;
 
 # The two ways a house gets its first database, in one place so the setup
@@ -22,6 +23,7 @@ use warnings;
 use Exporter 'import';
 our @EXPORT_OK = qw(
 	seed_from_factory build_from_schema backup_database
+	seal_backup_file unseal_backup_file
 	read_seed seed_cipher openssl_path
 );
 
@@ -185,8 +187,102 @@ sub backup_database {
 	my $ok = eval { $dbh->sqlite_backup_to_file($dest); 1 };
 	my $error = $@ || '';
 	eval { $dbh->disconnect };
+	# Plaintext backup copies stay owner-only, like the seed and schema DB.
+	eval { chmod 0600, $dest } if $ok;
 	return (1) if $ok && -e $dest;
 	return (0, $error || "the backup produced no file at $dest");
+}
+
+# --- sealed-SQLite stopgap (jawnql slice 0b, owner go-ahead 2026-12-29) ------
+# Runtime recovery snapshots already seal to backups/jawnos_<ms>.enc under the
+# house key (records_backup_now / openssl_file_crypt). These standalone file
+# primitives give the early/no-subs and low-level copy path the same seal: the
+# caller supplies the secret (the house key at runtime, the factory code for
+# the early seed), so this module never fetches a key itself. The raw openssl
+# enc -pbkdf2 layer is the one backup_open_sealed/openssl_file_crypt decrypt, so
+# a sealed copy restores with `openssl enc -d -<cipher> -pbkdf2`.
+our $STOPGAP_DEFAULT_CIPHER = 'aes-256-ctr';
+our %STOPGAP_CIPHER_ALLOWED = map { $_ => 1 } qw(
+	aes-256-ctr aes-192-ctr aes-128-ctr
+	aes-256-cbc aes-192-cbc aes-128-cbc
+);
+
+sub _stopgap_cipher {
+	my ($standard) = @_;
+	$standard = $STOPGAP_DEFAULT_CIPHER unless defined $standard && length $standard;
+	$standard =~ s/^-+//;
+	return $STOPGAP_CIPHER_ALLOWED{$standard} ? $standard : undef;
+}
+
+# Seal $in_path to $out_path with $secret. Returns (1) or (0, reason). With
+# $shred_in, the plaintext input is shredded (then unlinked as a fallback).
+sub seal_backup_file {
+	my ($in_path, $out_path, $secret, $standard, $shred_in) = @_;
+	return (0, "$in_path is missing") unless defined $in_path && -e $in_path;
+	return (0, 'no seal destination') unless defined $out_path && length $out_path;
+	return (0, 'no seal secret') unless defined $secret && length $secret;
+	my $cipher = _stopgap_cipher($standard);
+	return (0, "cipher not allowed: $standard") unless $cipher;
+	my $openssl = openssl_path();
+	return (0, 'openssl is not available') unless $openssl;
+
+	require File::Temp;
+	require File::Spec;
+	my ($pfh, $ppath) = File::Temp::tempfile('jawnos-seal-pass-XXXXXX',
+		DIR => File::Spec->tmpdir, UNLINK => 0);
+	return (0, "cannot write passphrase temp: $!") unless $pfh && defined $ppath;
+	binmode $pfh;
+	print {$pfh} $secret;
+	close $pfh;
+
+	# List form (no shell); the passphrase rides a 0600 temp file, never argv.
+	my $rc = system($openssl, 'enc', '-e', '-pbkdf2',
+		'-pass', 'file:' . $ppath, '-' . $cipher,
+		'-in', $in_path, '-out', $out_path);
+	unlink $ppath;
+	if ($rc != 0 || !-e $out_path || -s $out_path <= 0) {
+		unlink $out_path if -e $out_path;
+		return (0, 'openssl could not seal the backup');
+	}
+	eval { chmod 0600, $out_path };
+	if ($shred_in) {
+		system('shred', '-u', $in_path) if -e $in_path;
+		unlink $in_path if -e $in_path;
+	}
+	return (1);
+}
+
+# Unseal a seal_backup_file / openssl_file_crypt artifact to $out_path.
+# Returns (1) or (0, reason); a wrong key or cipher fails openssl.
+sub unseal_backup_file {
+	my ($in_path, $out_path, $secret, $standard) = @_;
+	return (0, "$in_path is missing") unless defined $in_path && -e $in_path;
+	return (0, 'no unseal destination') unless defined $out_path && length $out_path;
+	return (0, 'no unseal secret') unless defined $secret && length $secret;
+	my $cipher = _stopgap_cipher($standard);
+	return (0, "cipher not allowed: $standard") unless $cipher;
+	my $openssl = openssl_path();
+	return (0, 'openssl is not available') unless $openssl;
+
+	require File::Temp;
+	require File::Spec;
+	my ($pfh, $ppath) = File::Temp::tempfile('jawnos-seal-pass-XXXXXX',
+		DIR => File::Spec->tmpdir, UNLINK => 0);
+	return (0, "cannot write passphrase temp: $!") unless $pfh && defined $ppath;
+	binmode $pfh;
+	print {$pfh} $secret;
+	close $pfh;
+
+	my $rc = system($openssl, 'enc', '-d', '-pbkdf2',
+		'-pass', 'file:' . $ppath, '-' . $cipher,
+		'-in', $in_path, '-out', $out_path);
+	unlink $ppath;
+	if ($rc != 0 || !-e $out_path || -s $out_path <= 0) {
+		unlink $out_path if -e $out_path;
+		return (0, 'openssl could not unseal the backup (wrong key or cipher?)');
+	}
+	eval { chmod 0600, $out_path };
+	return (1);
 }
 
 1;

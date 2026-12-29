@@ -80,6 +80,23 @@ A copy of `jawnos.db` or a backup reveals every table; only selected values are 
     objects + dedupe + envelope keys make shared storage economical.
 12. **Stopgap is optional.** A sealed-SQLite slice is listed but does not start without explicit
     owner go-ahead; it is not part of the jawnql critical path.
+
+    **Slice 0b status (owner go-ahead 2026-12-29, job 700).** The house-key sealed-copy
+    stopgap is implemented behind the opt-in setting `misc/database_seal_stopgap`
+    (default off). `JawnOS::Database::Bootstrap::seal_backup_file` / `unseal_backup_file`
+    seal a SQLite backup or export to the same openssl/PBKDF2 `.enc` layer the recovery
+    snapshots use (`records_backup_now`, `openssl_file_crypt`, house key via
+    `suds_grabber`), and the low-level `backup_database` copy is owner-only (`0600`);
+    `subs::database_seal_copy_stopgap` supplies the house key and shreds the plaintext
+    copy when the setting is on. The scheduled `backups/jawnos_<ms>.enc` recovery
+    snapshots were already house-key sealed. The live WAL file is deliberately NOT
+    outer-encrypted in place: that is unsafe under a multi-process SQLite/WAL house and
+    is the native jawnql encrypted-pages engine (slice 1/6/9), with SQLite kept as the
+    fallback until cutover. `t/jawnql-sqlite-stopgap.t` proves a sealed copy has no SQLite
+    header, schema or row plaintext, the plaintext intermediate is removed, and the
+    artifact restores with the house/test key. The two new `subs` are registered in
+    `lib/JawnOS/Domain/Loader.pm` on the `JawnOS::Domain::Key` map (`t/91`); the house-key
+    wrapper itself lives in `lib/JawnOS/Domain/Key.pm`.
 13. **Budgets first.** Slice 0 fixes measurable speed, power and storage budgets against copies of
     the real data (`jawnos.db` ~346 MB, `code_index.db` ~247 MB, `memory_index.db` ~2.1 MB) and sets
     them as CI/perf gates: hot query latency and write throughput at least SQLite parity, idle

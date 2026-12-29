@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # Key: extracted from subroutines.pl (package subs). Loaded on
@@ -1175,6 +1176,51 @@ sub _hsl_to_hex {
 	elsif ($h < 300) { ($r, $g, $b) = ($x, 0, $c); }
 	else { ($r, $g, $b) = ($c, 0, $x); }
 	return sprintf('#%02X%02X%02X', map { int(($_ + $m) * 255 + 0.5) } ($r, $g, $b));
+}
+
+# jawnql slice 0b: optional sealed-SQLite stopgap (owner go-ahead 2026-12-29,
+# docs/jawnql.md decision 12). Scheduled recovery snapshots already seal to
+# backups/jawnos_<ms>.enc under the house key (records_backup_now). This is the
+# opt-in companion for a plaintext database COPY the low-level/setup/maintenance
+# path leaves behind (backup_database output, an export, a safety copy): seal it
+# to a house-key .enc and remove the plaintext. Default off; the live WAL file is
+# never sealed in place - outer encryption of an open multi-process SQLite file
+# is unsafe and is the native jawnql engine's job (slice 1/6/9). SQLite fallback.
+sub database_stopgap_enabled {
+	my $v = eval { &subs::setting_grabber({ app => 'misc', setting => 'database_seal_stopgap' }) };
+	return (defined $v && $v eq '1') ? 1 : 0;
+}
+
+# Seal one existing plaintext DB copy with the house key and shred the original.
+# Returns the sealed path, or undef when the stopgap is off, there is no house
+# key, the file is missing, or sealing fails. Never dies on the request path.
+sub database_seal_copy_stopgap {
+	my ($plain_path, $enc_path) = @_;
+	return undef unless &database_stopgap_enabled();
+	return undef unless defined $plain_path && length $plain_path && -e $plain_path;
+
+	my $secret = eval { &suds_grabber() };
+	unless (defined $secret && length $secret) {
+		&log_writer('database stopgap: no house key, copy left unsealed: ' . $plain_path);
+		return undef;
+	}
+
+	my $standard = eval { &subs::setting_grabber({ app => 'misc', setting => 'encryption_standard' }) }
+		|| 'aes-256-ctr';
+	$enc_path = $plain_path . '.enc' unless defined $enc_path && length $enc_path;
+
+	my ($ok, $reason) = eval {
+		require JawnOS::Database::Bootstrap;
+		JawnOS::Database::Bootstrap::seal_backup_file(
+			$plain_path, $enc_path, $secret, $standard, 1);
+	};
+	if ($ok) {
+		&log_writer('database stopgap: sealed plaintext copy to ' . $enc_path);
+		return $enc_path;
+	}
+	&log_writer('database stopgap: seal failed for ' . $plain_path . ': '
+		. ($reason || $@ || 'unknown error'));
+	return undef;
 }
 
 1;
