@@ -31,12 +31,13 @@ my @STUDIO_NOTES_SCALE_MINOR = (0, 2, 3, 5, 7, 8, 10);
 my @STUDIO_NOTES_KRUMHANSL_MAJOR = (6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88);
 my @STUDIO_NOTES_KRUMHANSL_MINOR = (6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17);
 
-# The analysis grid: 4 kHz mono, 1024-sample frames (256 ms) with no overlap.
-# 4 kHz keeps C2..C6's fundamentals and harmonics below Nyquist, the 1024 bin
-# FFT (3.9 Hz bins) separates neighbouring semitones, and 256 ms is shorter
-# than the notes a person sings or strums and holds.
+# The analysis grid: 4 kHz mono, 2048-sample frames (512 ms) with 1024-sample
+# hop (256 ms). The longer window gives 1.95 Hz bins so a low guitar note (G2
+# is 98 Hz, semitone 5.8 Hz) has its own spectral peak instead of leaking into
+# its semitone neighbours; the 256 ms hop keeps note timing useful.
 my $STUDIO_NOTES_RATE = 4000;
-my $STUDIO_NOTES_FRAME = 1024;
+my $STUDIO_NOTES_FRAME = 2048;
+my $STUDIO_NOTES_HOP = 1024;
 my $STUDIO_NOTES_MIN_MIDI = 36;
 my $STUDIO_NOTES_MAX_MIDI = 84;
 my $STUDIO_NOTES_GATE = 0.008;
@@ -362,7 +363,7 @@ sub studio_notes_analyze_reader {
 	$rate = $STUDIO_NOTES_RATE unless $rate && $rate > 0;
 	return undef unless ref $reader eq 'CODE';
 	my $frame = $STUDIO_NOTES_FRAME;
-	my $hop = $frame;
+	my $hop = $STUDIO_NOTES_HOP;
 	my $bin_hz = $rate / $frame;
 	my $plan = studio_notes_fft_plan($frame);
 	my $hann = studio_notes_hann($frame);
@@ -373,7 +374,8 @@ sub studio_notes_analyze_reader {
 	my $start_time = defined $opts->{start} ? $opts->{start} + 0 : 0;
 	my $gate = defined $opts->{gate} ? $opts->{gate} : $STUDIO_NOTES_GATE;
 
-	# Precompute the bin centre and harmonic weights for every note.
+	# Precompute the bin centres, harmonic weights and fundamental position for
+	# every note.
 	my @note_info;
 	for my $m ($STUDIO_NOTES_MIN_MIDI .. $STUDIO_NOTES_MAX_MIDI) {
 		my $f0 = studio_notes_midi_hz($m);
@@ -383,7 +385,7 @@ sub studio_notes_analyze_reader {
 			last if $f >= ($rate / 2 - $bin_hz);
 			push @bins, [ $f / $bin_hz, 1 / ($h ** 1.3), $h ];
 		}
-		push @note_info, { midi => $m, pc => $m % 12, bins => \@bins };
+		push @note_info, { midi => $m, pc => $m % 12, bins => \@bins, f0_pos => $f0 / $bin_hz };
 	}
 
 	my @chroma = (0) x 12;
@@ -407,97 +409,47 @@ sub studio_notes_analyze_reader {
 		$cur = undef;
 	};
 
+	my $raw = $reader->($frame);
+	$raw = [] unless ref $raw eq 'ARRAY';
+	my $block = [ @$raw ];
+	$block->[$_] = 0 for scalar(@$block) .. $frame - 1;
 	for (my $fi = 0; $fi < $max_frames; $fi++) {
-		my $block = $reader->($hop);
-		last unless ref $block eq 'ARRAY' && @$block;
-		my $n = scalar @$block;
-		$block->[$_] = 0 for $n .. $hop - 1;
+		last unless @$block;
 		$frames_done++;
 		my ($sum, $sum2) = (0, 0);
-		for my $i (0 .. $hop - 1) {
+		for my $i (0 .. $frame - 1) {
 			my $v = $block->[$i] + 0;
 			$sum += $v;
 			$sum2 += $v * $v;
 		}
-		my $mean = $sum / $hop;
-		my $energy = $sum2 / $hop - $mean * $mean;
+		my $mean = $sum / $frame;
+		my $energy = $sum2 / $frame - $mean * $mean;
 		my $rms = $energy > 0 ? sqrt($energy) : 0;
-		if ($rms < $gate) {
-			$close->();
-			next;
-		}
-		for my $i (0 .. $frame - 1) {
-			$re[$i] = ($block->[$i] - $mean) * $hann->[$i];
-			$im[$i] = 0;
-		}
-		studio_notes_fft($plan, \@re, \@im, $frame);
-		my $peak = 0;
-		$mag[0] = 0;
-		for my $k (1 .. $frame / 2 - 1) {
-			my $m = sqrt($re[$k] * $re[$k] + $im[$k] * $im[$k]);
-			$mag[$k] = $m;
-			$peak = $m if $m > $peak;
-		}
-		next if $peak <= 1e-9;
-
-		my @scores;
-		my @fund;
-		my $top_score = 0;
-		for my $ni (@note_info) {
-			my ($score, $h1) = (0, 0);
-			for my $b (@{ $ni->{bins} }) {
-				my ($pos, $weight, $harm) = @$b;
-				my $i0 = int($pos);
-				next if $i0 < 1 || $i0 >= $frame / 2 - 1;
-				my $frac = $pos - $i0;
-				my $mval = $mag[$i0] * (1 - $frac) + $mag[$i0 + 1] * $frac;
-				$h1 = $mval if $harm == 1;
-				$score += $mval * $weight;
+		if ($rms >= $gate) {
+			for my $i (0 .. $frame - 1) {
+				$re[$i] = ($block->[$i] - $mean) * $hann->[$i];
+				$im[$i] = 0;
 			}
-			$scores[$ni->{midi}] = $score;
-			$fund[$ni->{midi}] = $h1;
-			$top_score = $score if $score > $top_score;
+			studio_notes_fft($plan, \@re, \@im, $frame);
+			my $peak = 0;
+			$mag[0] = 0;
+			for my $k (1 .. $frame / 2 - 1) {
+				my $m = sqrt($re[$k] * $re[$k] + $im[$k] * $im[$k]);
+				$mag[$k] = $m;
+				$peak = $m if $m > $peak;
+			}
+			if ($peak > 1e-9) {
+				studio_notes_analyze_frame_notes($fi, \@mag, $peak, $rate, $frame, \@note_info, \@chroma, \@segments, \$cur, $close);
+			}
+			else { $close->(); }
 		}
-		my $thr = $top_score * 0.30;
-		my %best_pc;
-		for my $ni (@note_info) {
-			my $m = $ni->{midi};
-			next unless ($scores[$m] || 0) >= $thr;
-			next unless ($fund[$m] || 0) >= $peak * 0.10;
-			my $pc = $ni->{pc};
-			if (!$best_pc{$pc} || $scores[$m] > $scores[$best_pc{$pc}]) { $best_pc{$pc} = $m; }
-		}
-		my @top = sort { ($scores[$b] || 0) <=> ($scores[$a] || 0) } values %best_pc;
-		splice @top, 6 if @top > 6;
-		if (!@top) {
-			$close->();
-			next;
-		}
-		for my $m (@top) { $chroma[$m % 12] += ($scores[$m] || 0); }
-		my @notes = sort { $a <=> $b } @top;
-		my $bass = $notes[0];
-		my $phone = $top[0];
-		my $pc_top = $phone % 12;
-		my $dur = $hop / $rate;
-		my $frame_t = $fi * $dur;
-		my $conf = $top_score > 0 ? 1 - exp(-$top_score / (($peak * 3) || 1)) : 0;
-		my $merge = 0;
-		if ($cur && $cur->{pc} == $pc_top) {
-			my %have = map { $_ => 1 } @{ $cur->{notes} };
-			my $ov = grep { $have{$_} } @notes;
-			my $minlen = scalar(@notes) < scalar(@{ $cur->{notes} }) ? scalar(@notes) : scalar(@{ $cur->{notes} });
-			$merge = 1 if $ov >= ($minlen >= 3 ? 2 : 1);
-		}
-		if ($merge) {
-			$cur->{d} += $dur;
-			$cur->{conf} = $conf if $conf > $cur->{conf};
-			$cur->{bass} = $bass if $bass < ($cur->{bass} // 999);
-			if (scalar(@notes) >= scalar(@{ $cur->{notes} })) { $cur->{notes} = \@notes; }
-		}
-		else {
-			$close->();
-			$cur = { t => $frame_t, d => $dur, notes => \@notes, bass => $bass, conf => $conf, pc => $pc_top };
-		}
+		else { $close->(); }
+		my $next = $reader->($hop);
+		$next = [] unless ref $next eq 'ARRAY';
+		last unless @$next;
+		splice @$block, 0, $hop;
+		push @$block, @$next;
+		$block->[$_] = 0 for scalar(@$block) .. $frame - 1;
 	}
 	$close->();
 
@@ -521,6 +473,79 @@ sub studio_notes_analyze_reader {
 	};
 	studio_notes_chords($chart);
 	return $chart;
+}
+
+# One voiced frame: score the notes (each needs a local spectral peak at its
+# fundamental), collect the chord tones, merge the segment.
+sub studio_notes_analyze_frame_notes {
+	my ($fi, $mag, $peak, $rate, $frame, $note_info, $chroma, $segments, $cur_ref, $close) = @_;
+	my @scores;
+	my @fund;
+	my $top_score = 0;
+	for my $ni (@$note_info) {
+		my ($score, $h1) = (0, 0);
+		my $fpos = $ni->{f0_pos};
+		my $f0i = int($fpos);
+		my $peak_ok = 0;
+		if ($f0i >= 1 && $f0i + 1 < $frame / 2) {
+			my $a = $mag->[$f0i]; my $b = $mag->[$f0i + 1];
+			$peak_ok = 1 if ($a >= $mag->[$f0i - 1] && $a >= $b)
+				|| ($b >= $a && $b >= $mag->[$f0i + 2]);
+		}
+		if ($peak_ok) {
+			for my $b (@{ $ni->{bins} }) {
+				my ($pos, $weight, $harm) = @$b;
+				my $i0 = int($pos);
+				next if $i0 < 1 || $i0 >= $frame / 2 - 1;
+				my $frac = $pos - $i0;
+				my $mval = $mag->[$i0] * (1 - $frac) + $mag->[$i0 + 1] * $frac;
+				$h1 = $mval if $harm == 1;
+				$score += $mval * $weight;
+			}
+		}
+		$scores[$ni->{midi}] = $score;
+		$fund[$ni->{midi}] = $h1;
+		$top_score = $score if $score > $top_score;
+	}
+	return unless $top_score > 0;
+	my $thr = $top_score * 0.30;
+	my %best_pc;
+	my $low_midi;
+	for my $ni (@$note_info) {
+		my $m = $ni->{midi};
+		next unless ($scores[$m] || 0) >= $thr;
+		next unless ($fund[$m] || 0) >= $peak * 0.10;
+		$low_midi = $m if !defined $low_midi || $m < $low_midi;
+		my $pc = $ni->{pc};
+		if (!$best_pc{$pc} || $scores[$m] > $scores[$best_pc{$pc}]) { $best_pc{$pc} = $m; }
+	}
+	my @top = sort { ($scores[$b] || 0) <=> ($scores[$a] || 0) } values %best_pc;
+	splice @top, 6 if @top > 6;
+	if (!@top) { $close->(); return; }
+	for my $m (@top) { $chroma->[$m % 12] += ($scores[$m] || 0); }
+	my @notes = sort { $a <=> $b } @top;
+	my $bass = defined $low_midi ? $low_midi : $notes[0];
+	my $phone = $top[0];
+	my $pc_top = $phone % 12;
+	my $dur = $STUDIO_NOTES_HOP / $rate;
+	my $frame_t = $fi * $dur;
+	my $conf = $top_score > 0 ? 1 - exp(-$top_score / (($peak * 3) || 1)) : 0;
+	my $cur = $$cur_ref;
+	my $merge = 0;
+	if ($cur && $cur->{pc} == $pc_top) {
+		my %have = map { $_ => 1 } @{ $cur->{notes} };
+		my $ov = grep { $have{$_} } @notes;
+		my $maxlen = scalar(@notes) > scalar(@{ $cur->{notes} }) ? scalar(@notes) : scalar(@{ $cur->{notes} });
+		$merge = 1 if $maxlen > 0 && $ov * 5 >= $maxlen * 3;
+	}
+	if ($merge) {
+		$cur->{d} += $dur;
+		$cur->{conf} = $conf if $conf > $cur->{conf};
+	}
+	else {
+		$close->();
+		$$cur_ref = { t => $frame_t, d => $dur, notes => \@notes, bass => $bass, conf => $conf, pc => $pc_top };
+	}
 }
 
 # The most frequent notes across a chart's segments, for a compact AI summary.
@@ -736,6 +761,7 @@ sub studio_notes_chords {
 	my $cur;
 	for my $seg (@{ $chart->{segments} || [] }) {
 		next unless ref $seg eq 'HASH';
+		if (($seg->{d} || 0) < 0.35) { delete $seg->{chord}; next; }
 		my $chord = studio_notes_chord_detect($seg, { key => $key, bass => $seg->{bass} });
 		if ($chord) { $seg->{chord} = $chord; }
 		else { delete $seg->{chord}; }

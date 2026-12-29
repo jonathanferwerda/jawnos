@@ -98,7 +98,12 @@ back to the key's diatonic progression otherwise. `lib/JawnOS/Domain/StudioSheet
 quantizes the chart to bars and draws staff notation (grand staff, key/time signature,
 noteheads/stems/ledger lines, chord symbols), guitar chord diagrams and MusicXML;
 `GET|POST /manager/studio/sheet` returns them and the Studio Sheet dialog downloads SVG or
-MusicXML. Tests: `t/536-studio-note-chart.t`, `t/537-studio-chords-sheet.t`.
+MusicXML. The detector uses overlapping 2048-sample/4 kHz frames (256 ms hop), requires a
+local spectral peak at every note's fundamental (so a low guitar note does not leak into
+semitone ghosts), takes the bass from the lowest qualifying note before octave dedupe, and
+ignores sub-0.35 s chord transition blips; the chord/key calibration is pinned against
+realistic plucked-guitar and struck-piano fixtures (harmonics, decay, strum spread) in the
+tests. Tests: `t/536-studio-note-chart.t`, `t/537-studio-chords-sheet.t`.
 
 **The panel layout, as it was meant.** The four panels should *pack*: a panel claims the span it
 needs and the others reflow around it (CSS grid auto-flow with spans, or a masonry of columns),

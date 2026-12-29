@@ -29,7 +29,8 @@ var studioNoteChartMinor = [ 6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.9
 var studioNoteChartScaleMajor = [ 0, 2, 4, 5, 7, 9, 11 ];
 var studioNoteChartScaleMinor = [ 0, 2, 3, 5, 7, 8, 10 ];
 var studioNoteChartRate = 4000;
-var studioNoteChartFrame = 1024;
+var studioNoteChartFrame = 2048;
+var studioNoteChartHop = 1024;
 var studioNoteChartMinMidi = 36;
 var studioNoteChartMaxMidi = 84;
 var studioNoteChartGate = 0.008;
@@ -167,14 +168,14 @@ function studioNoteChartState(samples, rate, opts) {
 	var target = studioNoteChartRate;
 	var step = Math.max(1, Math.floor((rate || target) / target));
 	var outRate = (rate || target) / step;
-	var frame = studioNoteChartFrame, hop = frame;
+	var frame = studioNoteChartFrame, hop = studioNoteChartHop;
 	var maxSeconds = (opts.max_seconds === undefined) ? studioNoteChartMaxSeconds : Number(opts.max_seconds);
 	if (!(maxSeconds > 0)) { maxSeconds = studioNoteChartMaxSeconds; }
 	if (maxSeconds > studioNoteChartMaxSeconds) { maxSeconds = studioNoteChartMaxSeconds; }
 	var totalOut = Math.floor(samples.length / step) + (samples.length % step ? 1 : 0);
-	var frames = Math.ceil(totalOut / hop);
+	var frames = totalOut <= frame ? (totalOut > 0 ? 1 : 0) : Math.ceil((totalOut - frame) / hop) + 1;
 	if (frames < 1) { frames = 0; }
-	var maxFrames = Math.floor(maxSeconds * outRate / hop);
+	var maxFrames = Math.ceil(maxSeconds * outRate / hop);
 	if (frames > maxFrames) { frames = maxFrames; }
 	var plan = studioNoteChartPlan(frame);
 	var hann = new Float64Array(frame);
@@ -191,7 +192,7 @@ function studioNoteChartState(samples, rate, opts) {
 			if (f >= (outRate / 2 - binHz)) { break; }
 			bins.push([ f / binHz, 1 / Math.pow(h, 1.3), h ]);
 		}
-		notes.push({ midi: midi, pc: ((midi % 12) + 12) % 12, bins: bins });
+		notes.push({ midi: midi, pc: ((midi % 12) + 12) % 12, bins: bins, f0_pos: f0 / binHz });
 	}
 	return {
 		samples: samples, step: step, rate: outRate, originalRate: rate || target,
@@ -287,14 +288,22 @@ function studioNoteChartStep(state, limit) {
 		var list = state.notes;
 		for (var ni = 0; ni < list.length; ni++) {
 			var note = list[ni], score = 0, h1 = 0;
-			for (var b = 0; b < note.bins.length; b++) {
-				var bin = note.bins[b];
-				var i0 = Math.floor(bin[0]);
-				if (i0 < 1 || i0 >= half - 1) { continue; }
-				var frac = bin[0] - i0;
-				var mv = mag[i0] * (1 - frac) + mag[i0 + 1] * frac;
-				if (bin[2] === 1) { h1 = mv; }
-				score += mv * bin[1];
+			var f0i = Math.floor(note.f0_pos);
+			var peakOk = false;
+			if (f0i >= 1 && f0i + 1 < half) {
+				var pa = mag[f0i], pb = mag[f0i + 1];
+				peakOk = (pa >= mag[f0i - 1] && pa >= pb) || (pb >= pa && pb >= mag[f0i + 2]);
+			}
+			if (peakOk) {
+				for (var b = 0; b < note.bins.length; b++) {
+					var bin = note.bins[b];
+					var i0 = Math.floor(bin[0]);
+					if (i0 < 1 || i0 >= half - 1) { continue; }
+					var frac = bin[0] - i0;
+					var mv = mag[i0] * (1 - frac) + mag[i0 + 1] * frac;
+					if (bin[2] === 1) { h1 = mv; }
+					score += mv * bin[1];
+				}
 			}
 			scores[note.midi] = score;
 			fund[note.midi] = h1;
@@ -302,11 +311,13 @@ function studioNoteChartStep(state, limit) {
 		}
 		var thr = topScore * 0.30;
 		var bestPc = {};
+		var lowMidi = null;
 		for (ni = 0; ni < list.length; ni++) {
 			note = list[ni];
 			var midi = note.midi;
 			if (!(scores[midi] >= thr)) { continue; }
 			if (!(fund[midi] >= peak * 0.10)) { continue; }
+			if (lowMidi === null || midi < lowMidi) { lowMidi = midi; }
 			var pc = note.pc;
 			if (bestPc[pc] === undefined || scores[midi] > scores[bestPc[pc]]) { bestPc[pc] = midi; }
 		}
@@ -319,7 +330,7 @@ function studioNoteChartStep(state, limit) {
 		if (!top.length) { studioNoteChartClose(state); continue; }
 		for (i = 0; i < top.length; i++) { state.chroma[top[i] % 12] += scores[top[i]]; }
 		var notesOut = top.slice().sort(function (a, b) { return a - b; });
-		var bassMidi = notesOut[0];
+		var bassMidi = lowMidi !== null ? lowMidi : notesOut[0];
 		var phone = top[0];
 		var pcTop = phone % 12;
 		var conf = topScore > 0 ? 1 - Math.exp(-topScore / ((peak * 3) || 1)) : 0;
@@ -330,14 +341,12 @@ function studioNoteChartStep(state, limit) {
 			for (i = 0; i < cur.notes.length; i++) { have[cur.notes[i]] = true; }
 			var ov = 0;
 			for (i = 0; i < notesOut.length; i++) { if (have[notesOut[i]]) { ov++; } }
-			var minlen = Math.min(notesOut.length, cur.notes.length);
-			merge = ov >= (minlen >= 3 ? 2 : 1);
+			var maxlen = Math.max(notesOut.length, cur.notes.length);
+			merge = maxlen > 0 && ov * 5 >= maxlen * 3;
 		}
 		if (merge) {
 			cur.d += hopDur;
 			if (conf > cur.conf) { cur.conf = conf; }
-			if (bassMidi < cur.bass) { cur.bass = bassMidi; }
-			if (notesOut.length >= cur.notes.length) { cur.notes = notesOut; }
 		}
 		else {
 			studioNoteChartClose(state);
@@ -478,6 +487,7 @@ function studioNoteChartChords(chart) {
 	for (i = 0; i < segments.length; i++) {
 		var seg = segments[i];
 		if (!seg) { continue; }
+		if ((Number(seg.d) || 0) < 0.35) { delete seg.chord; continue; }
 		var chord = studioNoteChartChordDetect(seg, { key: chart.key, bass: seg.bass });
 		if (chord) { seg.chord = chord; } else { delete seg.chord; }
 		if (!chord) { continue; }

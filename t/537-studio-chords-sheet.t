@@ -24,6 +24,58 @@ sub chord_of {
 	return subs::studio_notes_chord_detect($notes, { bass => $bass });
 }
 
+my $REAL_RATE = 4000;
+
+sub realistic_pcm {
+	my ($kind, $midis, $dur) = @_;
+	my $n = int($REAL_RATE * $dur);
+	my @h = $kind eq 'guitar'
+		? ( 1.0, 0.72, 0.52, 0.38, 0.26, 0.18, 0.12, 0.08 )
+		: ( 1.0, 0.62, 0.35, 0.22, 0.14, 0.09, 0.06, 0.04 );
+	my $strum = $kind eq 'guitar' ? 0.018 : 0.004;
+	my $decay = $kind eq 'guitar' ? 1.8 : 1.1;
+	my @s = (0) x ($n + int($REAL_RATE * $strum * scalar(@$midis)) + 16);
+	my $i = 0;
+	for my $m (sort { $a <=> $b } @$midis) {
+		my $f0 = subs::studio_notes_midi_hz($m);
+		my $amp = 0.7 / (1 + 0.1 * $i);
+		my $off = int($REAL_RATE * $strum * $i);
+		$i++;
+		for my $hi (0 .. $#h) {
+			my $harm = $hi + 1;
+			my $f = $f0 * $harm;
+			last if $f > $REAL_RATE / 2 * 0.92;
+			my $a = $amp * $h[$hi];
+			for my $j (0 .. $n - 1) {
+				my $t = $j / $REAL_RATE;
+				$s[$off + $j] += $a * exp(-$harm * $decay * $t) * sin(2 * 3.141592653589793 * $f * $t);
+			}
+		}
+	}
+	my $peak = 0;
+	for my $v (@s) { my $a = abs($v); $peak = $a if $a > $peak; }
+	$peak ||= 1;
+	return join('', map {
+		my $x = $_ / $peak * 0.8;
+		$x = 1 if $x > 1;
+		$x = -1 if $x < -1;
+		pack('s<', int($x * 32767));
+	} @s);
+}
+
+sub pcm_wav {
+	my ($pcm) = @_;
+	my $fmt = pack('vvVVvv', 1, 1, $REAL_RATE, $REAL_RATE * 2, 2, 16);
+	return 'RIFF' . pack('V', 4 + 8 + 16 + 8 + length($pcm)) . 'WAVE'
+		. 'fmt ' . pack('V', 16) . $fmt
+		. 'data' . pack('V', length($pcm)) . $pcm;
+}
+
+sub realistic_wav {
+	my ($kind, $midis, $dur) = @_;
+	return pcm_wav(realistic_pcm($kind, $midis, $dur));
+}
+
 # ---- chord recognition -----------------------------------------------------
 my @cases = (
 	[ 'C major', [ 60, 64, 67 ], 60, 'C' ],
@@ -58,6 +110,35 @@ my $c_bass = chord_of({ notes => [ 57, 60, 64, 67 ], bass => 60 }, undef);
 is($c_bass->{symbol}, 'C6', 'the bass picks C6 over Am7 when C is in the bass');
 my $a_bass = chord_of({ notes => [ 57, 60, 64, 67 ], bass => 57 }, undef);
 is($a_bass->{symbol}, 'Am7', 'the bass picks Am7 when A is in the bass');
+
+# ---- realistic plucked-guitar and struck-piano fixtures --------------------
+# Harmonics, decay and strum spread across real voicings: this is where
+# spectral leakage and octave dedup used to corrupt the chord or the bass.
+my @real = (
+	[ 'guitar open G', 'guitar', [ 43, 47, 50, 55, 59, 67 ], 'G' ],
+	[ 'guitar F barre', 'guitar', [ 41, 48, 53, 57, 60, 65 ], 'F' ],
+	[ 'guitar open Em', 'guitar', [ 40, 47, 52, 55, 59, 64 ], 'Em' ],
+	[ 'guitar open Am', 'guitar', [ 45, 52, 57, 60, 64 ], 'Am' ],
+	[ 'guitar Cmaj7#11', 'guitar', [ 48, 52, 55, 59, 66 ], 'Cmaj7#11' ],
+	[ 'guitar E7#9', 'guitar', [ 40, 47, 52, 56, 62, 67 ], 'E7#9' ],
+	[ 'piano Cmaj7', 'piano', [ 48, 55, 59, 64 ], 'Cmaj7' ],
+	[ 'piano F#m7b5', 'piano', [ 42, 48, 52, 57 ], 'F#m7b5' ],
+	[ 'piano Dmaj9', 'piano', [ 38, 45, 54, 61, 64 ], 'Dmaj9' ],
+	[ 'piano C9', 'piano', [ 36, 46, 52, 55, 62, 64 ], 'C9' ],
+);
+for my $case (@real) {
+	my ($label, $kind, $midis, $want) = @$case;
+	my ($ch, $err) = subs::studio_notes_analyze_wav(realistic_wav($kind, $midis, 1.4), max_seconds => 20);
+	ok($ch, "$label realistic audio is analysed") or diag($err // '');
+	is($ch->{progression}[0], $want, "$label realistic chord is $want")
+		or diag('got: ' . join(' | ', @{ $ch->{progression} || [] }));
+}
+my $prog_pcm = realistic_pcm('guitar', [ 43, 47, 50, 55, 59, 67 ], 1.4)
+	. realistic_pcm('guitar', [ 41, 48, 53, 57, 60, 65 ], 1.4)
+	. realistic_pcm('guitar', [ 45, 52, 57, 60, 64 ], 1.4);
+my ($prog_chart) = subs::studio_notes_analyze_wav(pcm_wav($prog_pcm), max_seconds => 20);
+is_deeply($prog_chart->{progression}, [ 'G', 'F', 'Am' ],
+	'realistic guitar G-F-Am progression ignores transition blips');
 
 # ---- chart annotation, merge and progression-following companion -----------
 my $chart = {
@@ -191,7 +272,7 @@ is($sum_score->{bars}[0]{chord}{symbol}, 'Cmaj7', 'a summary sheet keeps its fir
 my $node = `command -v node 2>/dev/null`;
 chomp $node if defined $node;
 SKIP: {
-	skip 'node is not installed', 12 unless $node && -x $node;
+	skip 'node is not installed', 13 unless $node && -x $node;
 	my $harness = <<'JS';
 var fs = require('fs'), vm = require('vm');
 var code = fs.readFileSync(process.argv[2], 'utf8');
@@ -241,6 +322,30 @@ console.log('progression|' + (chart.progression || []).join(','));
 console.log('segments|' + chart.segments.length);
 var merged = sandbox.studioNoteChartMerge(null, chart, { take_key: '1:0', channel: 1, take: 0, start: 0 });
 console.log('merged|' + (merged.progression || []).join(','));
+function realistic(kind, midis, dur) {
+	var r = 4000, n = Math.floor(r * dur), out = new Float32Array(n);
+	var h = kind === 'guitar' ? [1,0.72,0.52,0.38,0.26,0.18,0.12,0.08] : [1,0.62,0.35,0.22,0.14,0.09,0.06,0.04];
+	var st = kind === 'guitar' ? 0.018 : 0.004, dec = kind === 'guitar' ? 1.8 : 1.1;
+	var i = 0;
+	midis.slice().sort(function (a, b) { return a - b; }).forEach(function (midi) {
+		var f0 = 440 * Math.pow(2, (midi - 69) / 12), amp = 0.7 / (1 + 0.1 * i);
+		var off = Math.floor(r * st * i); i++;
+		for (var hi = 0; hi < h.length; hi++) {
+			var harm = hi + 1, f = f0 * harm, a = amp * h[hi];
+			if (f > r / 2 * 0.92) { break; }
+			for (var j = 0; j < n && off + j < out.length; j++) {
+				out[off + j] += a * Math.exp(-harm * dec * j / r) * Math.sin(2 * Math.PI * f * j / r);
+			}
+		}
+	});
+	return out;
+}
+var rchart = sandbox.studioNoteChartAnalyzeSamples(join([
+	realistic('guitar', [43, 47, 50, 55, 59, 67], 1.4),
+	realistic('guitar', [41, 48, 53, 57, 60, 65], 1.4),
+	realistic('guitar', [45, 52, 57, 60, 64], 1.4)
+]), rate);
+console.log('realistic|' + (rchart.progression || []).join(','));
 JS
 	my ($hh, $hfile) = tempfile(SUFFIX => '.js', UNLINK => 1);
 	print $hh $harness;
@@ -263,6 +368,7 @@ JS
 	is($got{single}, 'null', 'JS chord mirror refuses a single note');
 	like($got{progression} // '', qr/Cmaj7.*F/, 'JS chart carries the Cmaj7 to F progression');
 	like($got{merged} // '', qr/Cmaj7.*F/, 'JS chart merge keeps the progression');
+	is($got{realistic} // '', 'G,F,Am', 'JS realistic guitar G-F-Am progression is right');
 }
 
 # ---- routes, controller, dialog, help and docs -----------------------------

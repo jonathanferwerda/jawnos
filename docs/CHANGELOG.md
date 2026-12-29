@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7708 - studio: tune chord detection on realistic guitar and piano audio
 - v0.1.7707 - engine: regenerate the route catalogue for the studio AI routes
 - v0.1.7706 - tests_for: a markdown claim never selects an engine-build test
 - v0.1.7705 - agent_write_mcp: cache claim note match metadata so the await poll is ~1% CPU
