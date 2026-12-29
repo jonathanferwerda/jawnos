@@ -706,6 +706,8 @@ my $_claim_view = sub {
 			note => $_claim_text->($c->{'note'}),
 			paths => ref $c->{'paths'} eq 'ARRAY'
 				? [ map { $_claim_text->($_) } grep { defined && !ref } @{$c->{'paths'}} ] : [],
+			areas => ref $c->{'areas'} eq 'ARRAY'
+				? [ map { $_claim_text->($_) } grep { defined && !ref } @{$c->{'areas'}} ] : [],
 			branch => $_claim_text->($c->{'branch'}),
 			worktree => $worktree,
 			started => $started,
@@ -732,7 +734,8 @@ my $_claim_view = sub {
 	my @overlaps;
 	for my $o ( @{ (ref $raw->{'overlaps'} eq 'ARRAY') ? $raw->{'overlaps'} : [] } ) {
 		next unless ref $o eq 'HASH';
-		my $kind = ($o->{'kind'} // '') eq 'hard' ? 'hard' : 'hot';
+		my $kind = ($o->{'kind'} // '');
+		$kind = 'hot' unless $kind =~ /^(?:hard|hot|shared|doc|area)$/;
 		my $a = $_claim_text->($o->{'a'});
 		my $b = $_claim_text->($o->{'b'});
 		my $ra = $by_id{$a} || {};

@@ -142,6 +142,29 @@ like($board->{'jobs'}->[0]{'created_at'}, qr/^\d+$/, 'created_at is an epoch num
 	is(scalar @{ $empty->{'jobs'} }, 0, 'an empty board has no jobs');
 	is($empty->{'counts'}->{'active'}, 0, 'and its count is zero');
 
+	# Per-file claim areas ride the row, and an area overlap keeps its kind
+	# instead of collapsing to a hot share; an unknown kind still reads hot.
+	my $area_raw = {
+		ttl => 12 * 3600,
+		claims => [
+			{ id => '00000001', agent => 'zed', task => 'live', goal => 'alpha area', paths => [ 'lib/BigFile.pm' ], areas => [ 'lib/BigFile.pm#alphaSym' ], worktree => $wt, updated => $now - 600, started => $now - 1200 },
+			{ id => '00000002', agent => 'other', task => 'docs', goal => 'beta area', paths => [ 'lib/BigFile.pm' ], areas => [ 'lib/BigFile.pm#betaSym' ], worktree => $wt, updated => $now - 700, started => $now - 1300 },
+		],
+		overlaps => [
+			{ kind => 'area', a => '00000001', b => '00000002', paths => [ 'lib/BigFile.pm areas alphaSym vs betaSym (disjoint)' ], tasks => [] },
+			{ kind => 'mystery', a => '00000001', b => '00000002', paths => [ 'lib/BigFile.pm' ], tasks => [] },
+		],
+	};
+	my $area_board = &subs::intelligence_claim_board(raw => $area_raw, now => $now, ttl => 12 * 3600);
+	is(scalar @{ $area_board->{'active'} }, 2, 'both area claims stay active');
+	is_deeply($area_board->{'active'}->[0]->{'areas'}, [ 'lib/BigFile.pm#alphaSym' ], 'the declared areas are carried on the row');
+	is($area_board->{'overlaps'}->[0]->{'kind'}, 'area', 'a disjoint-area overlap keeps its kind');
+	is($area_board->{'overlaps'}->[1]->{'kind'}, 'hot', 'an unknown overlap kind still reads as hot');
+	my $noarea_raw = { %$area_raw, claims => [ map { my %c = %$_; delete $c{'areas'}; \%c } @{ $area_raw->{'claims'} } ] };
+	my $noarea_board = &subs::intelligence_claim_board(raw => $noarea_raw, now => $now, ttl => 12 * 3600);
+	is_deeply($noarea_board->{'active'}->[0]->{'areas'}, [], 'a claim without areas carries an empty list');
+	isnt($noarea_board->{'signature'}, $area_board->{'signature'}, 'declaring areas changes the board signature');
+
 	# --- agent teams on the board ---
 	{
 		my $teams_raw = {

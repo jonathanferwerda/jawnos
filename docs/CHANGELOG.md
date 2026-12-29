@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7759 - claims board: show declared per-file areas in the web pane
 - v0.1.7758 - jawn-web canvas: transform-aware gradients, clip masks, fill rules, scaled strokes (job 00000659)
 - v0.1.7757 - desktop: respawn wanted compositor jawn-web views after abnormal exit (job 00000400)
 - v0.1.7756 - jawn-web input: mouse compatibility events, click on release, offsetX/Y (job 00000660)

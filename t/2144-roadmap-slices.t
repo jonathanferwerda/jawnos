@@ -143,6 +143,45 @@ like($board, qr/rollup => \$prog_rollup/, 'the panel passes the roll-up to the s
 	like($html // '', qr/claim_progress_menu_btn/, 'each row carries the job menu button');
 }
 
+# The Claims panel renders declared per-file areas: an areas line under the
+# paths, a disjoint-areas badge and banner (never a hot share), and the areas
+# in the pane search text.
+{
+	my $mt = Mojo::Template->new(vars => 1, namespace => 'ClaimAreasRenderTest');
+	{
+		no warnings 'redefine';
+		*ClaimAreasRenderTest::include = sub {
+			my ($name, @pairs) = @_;
+			my %stash = @pairs;
+			my $part = Mojo::Template->new(vars => 1, namespace => 'ClaimAreasRenderTest');
+			return $part->render(scalar read_file("$root/templates/$name.html.ep"), \%stash);
+		};
+	}
+	my $now = time;
+	my @claims = (
+		{ id => '00000001', agent => 'agent-a', task => 'alpha', goal => 'alpha area work', paths => [ 'lib/BigFile.pm' ], areas => [ 'lib/BigFile.pm#alphaSym' ], worktree => '/tmp/areaone', branch => 'agent/areaone', updated => $now - 60, started => $now - 120, age => 60, percent => '0.2' },
+		{ id => '00000002', agent => 'agent-b', task => 'beta', goal => 'beta area work', paths => [ 'lib/BigFile.pm' ], areas => [ 'lib/BigFile.pm#betaSym' ], worktree => '/tmp/areatwo', branch => 'agent/areatwo', updated => $now - 90, started => $now - 180, age => 90, percent => '0.3' },
+		{ id => '00000003', agent => 'agent-c', task => 'plain', goal => 'no areas here', paths => [ 'lib/Plain.pm' ], worktree => '/tmp/plainwt', branch => 'agent/plain', updated => $now - 30, started => $now - 60, age => 30, percent => '0.1' },
+	);
+	my $html = eval {
+		$mt->render(scalar read_file("$root/templates/apps/intelligence/claim_board.html.ep"), {
+			board => { ok => 1, active => \@claims, stale => [], overlaps => [
+				{ kind => 'area', a => '00000001', b => '00000002', a_agent => 'agent-a', a_task => 'alpha', b_agent => 'agent-b', b_task => 'beta', paths => [ 'lib/BigFile.pm areas alphaSym vs betaSym (disjoint)' ], tasks => [] },
+			], worktrees => [], teams => [], peasants => [], counts => {}, jobs => [], ttl => 3600 },
+		});
+	};
+	is($@, '', 'the claim board with claim areas renders');
+	like($html // '', qr/class="claim_paths claim_areas"/, 'an areas line is rendered under the paths');
+	is(scalar(() = ($html // '') =~ /claim_areas"/g), 2, 'only the two claims with areas get an areas line');
+	like($html // '', qr/lib\/BigFile\.pm#alphaSym/, 'the first declared area is shown');
+	like($html // '', qr/lib\/BigFile\.pm#betaSym/, 'the second declared area is shown');
+	like($html // '', qr/>Disjoint areas<\/span>/, 'the claim row badge names the disjoint areas');
+	like($html // '', qr/<b>Disjoint areas<\/b>/, 'the overlap banner names the disjoint areas');
+	unlike($html // '', qr/Hot share/, 'a disjoint-area pair is not badged as a hot share');
+	unlike($html // '', qr/Shared hot path/, 'a disjoint-area pair is not bannered as a hot share');
+	like($html // '', qr/data-search="[^"]*lib\/bigfile\.pm#alphasym/, 'the areas are in the pane search text');
+}
+
 like($ide, qr/id="ide_claim_detail"/, 'the IDE carries the detail drawer');
 like($ide, qr/id="ide_claim_detail"[^>]*hidden/, 'the drawer starts hidden');
 like($ide, qr/#ide_claim_detail \.claim_job_title/, 'the drawer has its own styles');
