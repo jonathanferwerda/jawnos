@@ -5,6 +5,9 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7876 - continue rebase after docs_gate_accepted.json + agent-index.md conflict resolution (job 700)
+- jawnql slice 0b: wire Doctor safety-snapshot house-key seal + enable stopgap by default (job 700); t/jawnql-sqlite-stopgap 21 PASS, doctor/tidy/bootstrap gate green.
+- jawnql slice 0b: house-key sealed DB copy/backup stopgap (job 700); gate PASS 42 files/2031 assertions, docs_gate pass; 700 left open pending owner enablement.
 - v0.1.7875 - jawnql slice 13 (part 1, job 723): jawnql-jawncode reader, defmacro expander, capability compiler and closed VM
 - v0.1.7874 - CLI scripts batch 5: UTF-8 output layers for bridge, ETA and audit scripts
 - v0.1.7873 - jawnql slice 11 (part 1, job 716): hybrid BM25+vector retrieval in jawnql-fts with structured filters and visibility exclusions
