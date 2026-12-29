@@ -120,6 +120,25 @@ is($head_calls, 3, 'and recomputes the head');
 is($daily_calls, 3, 'a press with reuse_head keeps the stored head');
 is($head_calls, 3, 'without rebuilding it');
 
+# The hung assembly carries the occurrence due minute onto the line items,
+# so the reach trim can keep a due pill in the next wave (sleep at 1am).
+{
+	local *subs::clothesline_head_build = sub {
+		return { head => [
+			{ app => 'programming', wave => 3 },
+			{ app => 'bed', wave => 3, delta_min => -90, elapsed_min => 100 },
+			{ app => 'sleep', wave => 4, delta_min => 60, elapsed_min => 170, hour => 3 },
+			{ app => 'far_future', wave => 5, delta_min => 400, elapsed_min => 900 },
+		], wave => 3, subwave => 3, list => [] };
+	};
+	$db->query(q{delete from settings where app = '__president' and setting = 'clothesline_meta'});
+	&subs::hang_to_dry();
+	my $hung = decode_json(&subs::clothesline_house_setting('__president', 'clothesline') || '[]');
+	my @hung_head = map { $_->{'app'} } grep { $_->{'head'} } @{$hung};
+	is_deeply(\@hung_head, [qw(programming bed sleep)],
+		'a due sleep in the next wave survives assembly and the reach trim');
+}
+
 # ---------------------------------------------------------------- the last step
 $db->query(q{delete from appointments where uuid like 'cadence-%'});
 $db->query(q{insert into appointments (app, uuid, type, timestamp, source, source_uuid, subtype) values (?,?,?,?,?,?,?)},

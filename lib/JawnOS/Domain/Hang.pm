@@ -753,6 +753,12 @@ sub hang_to_dry {
 			$item = { name => $app, app => $app, formatted_name => &format_name($app), colour => $aset->{'colour'}, dark_colour => $aset->{'dark_colour'} };
 		}
 		$item->{'wave'} = $row->{'wave'};
+		# Carry the occurrence row's due minute onto the hung item: the
+		# reach trim below reads it to keep a due pill in the next wave, and
+		# the tail item it reuses does not carry it on its own.
+		for my $k (qw(delta_min elapsed_min hour occ)) {
+			$item->{$k} = $row->{$k} if ref $row eq 'HASH' && defined $row->{$k};
+		}
 		push @head, $item;
 	}
 	if ($anticipatory->{'on'}) {
