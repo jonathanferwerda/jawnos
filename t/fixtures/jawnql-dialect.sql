@@ -1,0 +1,355 @@
+-- jawnql differential dialect fixture.
+--
+-- Every construct the SQL corpus (t/fixtures/jawnql-sql-corpus.json) finds in
+-- the house is exercised here against SQLite so scripts/jawnql_differential.pl
+-- can record canonical result types/values and compare a future jawnql engine
+-- against the same cases.
+--
+-- Directives (only when a statement is not already open):
+--   -- @case NAME      the next statement is a result case
+--   -- @error NAME     the next statement must fail
+--   -- @feature a,b    dialect features the next statement exercises
+--   -- @note TEXT      free commentary
+--
+-- Statements without a @case/@error marker are setup. All text is ASCII and
+-- deterministic; the oracle pins TZ=UTC before running.
+
+-- ---- schema shape: DDL surface -------------------------------------------
+-- @feature ddl,primary_key,autoincrement,not_null,unique_constraint,default_value
+CREATE TABLE probe (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  grp TEXT DEFAULT 'none',
+  score INTEGER,
+  note TEXT UNIQUE,
+  tag TEXT
+);
+
+-- @feature insert
+INSERT INTO probe (name, grp, score, note, tag) VALUES
+  ('alpha', 'a', 10, 'n1', 'x'),
+  ('Beta', 'a', 20, 'n2', 'y'),
+  ('gamma', 'b', 30, 'n3', 'x'),
+  ('delta', 'b', NULL, 'n4', NULL);
+
+-- @feature update
+UPDATE probe SET score = 15 WHERE name = 'alpha';
+
+-- @feature insert_select
+INSERT INTO probe (name, grp, score, note) SELECT 'extra', 'c', 40, 'n5';
+
+-- @feature ddl
+CREATE INDEX probe_grp_score ON probe (grp, score);
+
+-- @feature expression_index,ddl
+CREATE INDEX probe_lower_name ON probe (lower(name));
+
+-- @feature partial_index,ddl
+CREATE INDEX probe_high_score ON probe (score) WHERE score > 100;
+
+-- @feature view,ddl
+CREATE VIEW probe_view AS SELECT name, score FROM probe WHERE score IS NOT NULL;
+
+CREATE TABLE probe_log (id INTEGER PRIMARY KEY, name TEXT);
+
+-- @feature trigger,ddl
+CREATE TRIGGER probe_ai AFTER INSERT ON probe BEGIN INSERT INTO probe_log (name) VALUES (new.name); END;
+
+CREATE TABLE probe_copy (id INTEGER PRIMARY KEY, name TEXT);
+INSERT INTO probe_copy (id, name) VALUES (1, 'one'), (2, 'two');
+
+-- @feature alter_add_column
+ALTER TABLE probe_copy ADD COLUMN extra TEXT;
+
+CREATE TABLE probe_old (id INTEGER PRIMARY KEY, name TEXT);
+-- @feature alter_rename
+ALTER TABLE probe_old RENAME TO probe_renamed;
+
+CREATE TABLE probe_drop (id INTEGER PRIMARY KEY, name TEXT, junk TEXT);
+-- @feature alter_drop_column
+ALTER TABLE probe_drop DROP COLUMN junk;
+
+-- @feature without_rowid,ddl
+CREATE TABLE probe_wr (k TEXT PRIMARY KEY, v TEXT) WITHOUT ROWID;
+INSERT INTO probe_wr (k, v) VALUES ('k1', 'v1'), ('k2', 'v2');
+
+-- ---- FTS5 ------------------------------------------------------------------
+-- @feature fts5_ddl,virtual_table
+CREATE VIRTUAL TABLE probe_fts USING fts5(body);
+INSERT INTO probe_fts (body) VALUES ('the quick brown fox'), ('lazy dog sleeps');
+-- @feature fts_auxiliary,virtual_table
+CREATE VIRTUAL TABLE probe_fts_vocab USING fts5vocab(probe_fts, 'row');
+-- @feature fts_optimize
+INSERT INTO probe_fts (probe_fts) VALUES ('optimize');
+
+-- ---- JSON / JSON1 ---------------------------------------------------------
+CREATE TABLE probe_doc (id INTEGER PRIMARY KEY, doc TEXT);
+INSERT INTO probe_doc (id, doc) VALUES
+  (1, '{"a": {"b": [1, 2, 3]}, "k": "v", "flag": true}'),
+  (2, '{"a": {"b": [4]}, "k": "w"}');
+
+-- ---- transaction and savepoint --------------------------------------------
+-- @feature transaction,savepoint
+BEGIN;
+UPDATE probe SET score = 16 WHERE id = 1;
+SAVEPOINT sp1;
+UPDATE probe SET score = 99 WHERE id = 1;
+ROLLBACK TO sp1;
+RELEASE sp1;
+COMMIT;
+
+-- ---- ATTACH and maintenance -----------------------------------------------
+-- @feature attach
+ATTACH ':memory:' AS aux;
+CREATE TABLE aux.t (x);
+INSERT INTO aux.t VALUES (7);
+
+-- @feature vacuum
+VACUUM;
+
+-- @feature analyze
+ANALYZE;
+
+-- @feature reindex
+REINDEX;
+
+-- @feature pragma
+PRAGMA busy_timeout = 15000;
+
+-- ---- delete and delete-limit setup -----------------------------------------
+CREATE TABLE probe_del (id INTEGER PRIMARY KEY, score INTEGER);
+INSERT INTO probe_del (id, score) VALUES (1, 10), (2, 20), (3, 30);
+-- @feature delete,delete_limit
+DELETE FROM probe_del WHERE score > 0 LIMIT 1;
+
+-- ---- update-from setup -----------------------------------------------------
+-- @feature update_from
+UPDATE probe_copy SET name = p.name FROM probe p WHERE p.id = probe_copy.id;
+
+-- ---- cases -----------------------------------------------------------------
+
+-- @case select_order_limit
+-- @feature select,order_by,limit,offset
+SELECT name FROM probe ORDER BY id LIMIT 3 OFFSET 1;
+
+-- @case nulls_ordering
+-- @feature nulls_ordering,order_by
+SELECT name, score FROM probe ORDER BY score ASC NULLS LAST, id;
+
+-- @case types_affinity
+-- @feature ddl,primary_key,autoincrement,not_null,unique_constraint,default_value,select
+SELECT id, typeof(id), grp, typeof(grp), score, typeof(score), note FROM probe WHERE id = 1;
+
+-- @case cast_affinity
+-- @feature cast
+SELECT CAST('42' AS INTEGER) AS i, CAST('3.50' AS REAL) AS r, CAST(7 AS TEXT) AS t,
+       typeof(CAST('42' AS INTEGER)) AS ti, typeof(CAST('3.5' AS REAL)) AS tr;
+
+-- @case aggregate_group
+-- @feature aggregate,group_by,having,group_concat
+SELECT grp, count(*) AS n, sum(score) AS s, avg(score) AS a, min(score) AS mn, max(score) AS mx,
+       group_concat(name, '|') AS names
+FROM probe GROUP BY grp HAVING count(*) > 0 ORDER BY grp;
+
+-- @case distinct_case
+-- @feature distinct,case
+SELECT DISTINCT CASE WHEN score IS NULL THEN 'none' WHEN score >= 30 THEN 'high' ELSE 'low' END AS band
+FROM probe ORDER BY band;
+
+-- @case coalesce_nullif
+-- @feature coalesce_nullif
+SELECT coalesce(score, -1) AS c, ifnull(tag, '?') AS i, nullif(grp, 'a') AS n,
+       iif(score > 15, 'y', 'n') AS f
+FROM probe ORDER BY id;
+
+-- @case math_string
+-- @feature math_function,string_function,substr
+SELECT abs(-5) AS ab, round(3.14159, 2) AS ro, length('hello') AS le, upper('abc') AS up,
+       lower('ABC') AS lo, substr('abcdef', 2, 3) AS su, replace('a-b-c', '-', '_') AS re,
+       trim('  x  ') AS tr, instr('hello', 'll') AS ins, hex('AB') AS he, quote('a''b') AS qu,
+       printf('%04d', 7) AS pr, char(65) AS ch, unicode('A') AS uni;
+
+-- @case like_match
+-- @feature like
+SELECT name FROM probe WHERE name LIKE 'a%' OR name LIKE 'B%' ORDER BY name;
+
+-- @case like_escape
+-- @feature like,like_escape
+SELECT 'a%b' LIKE 'a!%b' ESCAPE '!' AS m, 'axb' LIKE 'a!%b' ESCAPE '!' AS n;
+
+-- @case in_between
+-- @feature in_list,between
+SELECT name FROM probe WHERE id IN (1, 3) AND score BETWEEN 5 AND 25 ORDER BY name;
+
+-- @case subquery_exists
+-- @feature subquery,exists_clause
+SELECT name FROM probe p
+WHERE EXISTS (SELECT 1 FROM probe q WHERE q.grp = p.grp AND q.score > p.score)
+ORDER BY name;
+
+-- @case join_union
+-- @feature join,union,view
+SELECT p.name AS name, v.score AS score FROM probe p LEFT JOIN probe_view v ON v.name = p.name
+WHERE p.id <= 2
+UNION ALL
+SELECT 'z' AS name, 0 AS score
+ORDER BY name, score;
+
+-- @case view_query
+-- @feature view
+SELECT name, score FROM probe_view ORDER BY name;
+
+-- @case cte_query
+-- @feature cte
+WITH totals AS (SELECT grp, count(*) AS n FROM probe GROUP BY grp)
+SELECT grp, n FROM totals ORDER BY grp;
+
+-- @case cte_recursive_query
+-- @feature cte_recursive,union
+WITH RECURSIVE nums(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM nums WHERE x < 4)
+SELECT sum(x) AS total FROM nums;
+
+-- @case json_extract_query
+-- @feature json1,json_path
+SELECT id, json_extract(doc, '$.a.b[0]') AS first, json_extract(doc, '$.k') AS k,
+       json_valid(doc) AS ok, json_type(doc, '$.flag') AS flagtype
+FROM probe_doc ORDER BY id;
+
+-- @case json_operator_query
+-- @feature json_operator,json1,json_path
+SELECT id, doc ->> '$.k' AS k, doc -> '$.a' AS a FROM probe_doc ORDER BY id;
+
+-- @case json_each_query
+-- @feature json1,json_path
+SELECT d.id AS id, e.key AS key, e.value AS value, e.type AS type
+FROM probe_doc d, json_each(d.doc, '$.a.b') e
+ORDER BY d.id, e.key;
+
+-- @case json_construct_query
+-- @feature json1
+SELECT json_object('a', 1, 'b', json_array(1, 2)) AS obj,
+       json_array_length('[1,2,3]') AS len,
+       json_set('{"a":1}', '$.a', 2) AS s,
+       json_group_array(name) AS names
+FROM probe WHERE grp = 'a';
+
+-- @case upsert_returning
+-- @feature upsert,returning
+INSERT INTO probe_copy (id, name) VALUES (1, 'one-updated')
+ON CONFLICT(id) DO UPDATE SET name = excluded.name
+RETURNING id, name;
+
+-- @case upsert_state
+-- @feature upsert
+SELECT id, name FROM probe_copy ORDER BY id;
+
+-- @case values_list
+-- @feature values_standalone
+VALUES (1, 'a'), (2, 'b');
+
+-- @case rowid_query
+-- @feature rowid,primary_key
+SELECT rowid, id, name FROM probe ORDER BY rowid LIMIT 2;
+
+-- @case sqlite_master_query
+-- @feature sqlite_master,ddl
+SELECT type, count(*) AS n FROM sqlite_master WHERE name LIKE 'probe%' GROUP BY type ORDER BY type;
+
+-- @case pragma_table_info_query
+-- @feature pragma_table_info,ddl
+SELECT cid, name, type, "notnull", pk FROM pragma_table_info('probe') ORDER BY cid;
+
+-- @case pragma_query
+-- @feature pragma
+PRAGMA busy_timeout;
+
+-- @case explain_query
+-- @feature explain
+EXPLAIN QUERY PLAN SELECT id FROM probe WHERE grp = 'a' ORDER BY score;
+
+-- @case fts_match_query
+-- @feature fts_match,fts5_ddl,virtual_table
+SELECT body FROM probe_fts WHERE probe_fts MATCH 'quick' ORDER BY rowid;
+
+-- @case fts_bm25_query
+-- @feature fts_bm25,fts_match
+SELECT body, round(bm25(probe_fts), 6) AS rank
+FROM probe_fts WHERE probe_fts MATCH 'lazy OR quick' ORDER BY rank, rowid;
+
+-- @case fts_snippet_query
+-- @feature fts_match,string_function
+SELECT snippet(probe_fts, 0, '[', ']', '...', 5) AS snip FROM probe_fts WHERE probe_fts MATCH 'dog';
+
+-- @case fts_vocab_query
+-- @feature fts_auxiliary,virtual_table
+SELECT term, doc, cnt FROM probe_fts_vocab ORDER BY term;
+
+-- @case fts_count_query
+-- @feature fts_optimize,fts5_ddl
+SELECT count(*) AS n FROM probe_fts;
+
+-- @case date_functions_query
+-- @feature date_function
+SELECT date('2026-01-02T03:04:05Z') AS d, time('2026-01-02 03:04:05') AS t,
+       datetime('2026-01-02', '+1 day') AS dt, julianday('2026-01-02') AS jd,
+       strftime('%Y-%m-%d %H:%M', '2026-01-02 03:04:05') AS sf,
+       unixepoch('2026-01-02T00:00:00Z') AS ue;
+
+-- @case date_localtime_query
+-- @feature date_localtime,date_function
+SELECT date('2026-01-02 03:04:05', 'utc') AS u, datetime('2026-01-02 03:04:05', 'localtime') AS l;
+
+-- @case transaction_state
+-- @feature transaction,savepoint
+SELECT score FROM probe WHERE id = 1;
+
+-- @case attach_query
+-- @feature attach
+SELECT x FROM aux.t;
+
+-- @case alter_add_column_query
+-- @feature alter_add_column,pragma_table_info
+SELECT name, type FROM pragma_table_info('probe_copy') ORDER BY cid;
+
+-- @case alter_rename_query
+-- @feature alter_rename,sqlite_master
+SELECT name FROM sqlite_master WHERE name = 'probe_renamed';
+
+-- @case alter_drop_column_query
+-- @feature alter_drop_column,pragma_table_info
+SELECT name FROM pragma_table_info('probe_drop') ORDER BY cid;
+
+-- @feature trigger,insert
+INSERT INTO probe (name, grp, score, note) VALUES ('triggered', 'c', 50, 'n6');
+
+-- @case trigger_query
+-- @feature trigger
+SELECT name FROM probe_log ORDER BY id;
+
+-- @case update_from_state
+-- @feature update_from
+SELECT id, name FROM probe_copy ORDER BY id;
+
+-- @case delete_limit_state
+-- @feature delete,delete_limit
+SELECT id, score FROM probe_del ORDER BY id;
+
+-- @case without_rowid_query
+-- @feature without_rowid
+SELECT k, v FROM probe_wr ORDER BY k;
+
+-- @case ddl_columns_after_alter
+-- @feature ddl,alter_add_column
+SELECT count(*) AS n FROM pragma_table_info('probe_copy');
+
+-- @case integrity_check_ok
+-- @feature integrity_check
+PRAGMA integrity_check;
+
+-- @error not_null_violation
+-- @feature not_null
+INSERT INTO probe (name, grp, score, note) VALUES (NULL, 'e', 1, 'n7');
+
+-- @error unique_violation
+-- @feature unique_constraint
+INSERT INTO probe (name, grp, score, note) VALUES ('dup', 'e', 1, 'n1');

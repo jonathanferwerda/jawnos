@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7818 - jawnql slice 0: SQL corpus, differential oracle and fixtures Jawn-Job: 728
 - v0.1.7817 - Team self-join picks up the first queued job; automatic join only joins the roster
 - v0.1.7816 - test(companion): update t/1625 bundle adjacency for placement core Jawn-Job: 680
 - refactor(companion): shared placement core + vector pin (job 680) Jawn-Job: 680

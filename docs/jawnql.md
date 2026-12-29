@@ -362,6 +362,34 @@ Fixtures use copies of the real-shaped schema and data (346 MB `jawnos.db`, 247 
 2.1 MB memory index) plus synthetic edge cases. Every slice's acceptance includes a scorecard row
 with no gate regression; the cutover gate compares the live house snapshot before/after migration.
 
+### SQL corpus and differential oracle (slice 0)
+
+- `scripts/jawnql_sql_corpus.pl` extracts every SQL string and helper-built statement shape from
+  `perl/`, `lib/`, `scripts/` and `t/` into `t/fixtures/jawnql-sql-corpus.json`: 6,530 statements
+  (6,156 literal, 374 dynamic) across 130 tables and 69 dialect features, plus the
+  `db_insert`/`db_update`/`db_delete` table/column shapes and the opaque helper calls whose table
+  is a variable. `--check` reports drift from the snapshot so the corpus can be refreshed with
+  `--write`;
+  `--unsupported` lists
+  constructs outside the slice-3/4 SQL target with each one's owner slice and job.
+- `scripts/jawnql_differential.pl` loads `database/schema.sql` into SQLite and runs 12 schema
+  introspection probes (95 tables, 183 indexes, 3 views, 6 FTS triggers, 1 partial and 23
+  expression indexes, `appointments` columns/indexes/plan) plus the 46 cases and 2 error-parity
+  cases in `t/fixtures/jawnql-dialect.sql` (JSON1 including `->`/`->>`, CTEs, upserts, RETURNING,
+  FTS5 MATCH/bm25/snippet/vocab, date functions, LIKE ESCAPE, transactions/savepoints, ALTER
+  variants, ATTACH, PRAGMA). Canonical `typeof`/value rows and hashes are recorded in
+  `t/fixtures/jawnql-differential.json`. `--check` compares the live SQLite run with the golden;
+  `--coverage` requires every corpus feature to be tagged by a fixture statement; a future jawnql
+  engine compares through `--engine jawnql --jawnql-cmd CMD` (one JSON line in, one out).
+- Unsupported constructs found in the wild and their owner slices (also in the corpus fixture's
+  `unsupported` array): FTS5/virtual tables/MATCH/bm25/aux/vocab and FTS sync triggers -> slice 5
+  `jawnql-5-fts-vectors`; JDoc `->`/`->>` path operators and paths -> slice 6b
+  `jawnql-document-type`; window functions, upsert, RETURNING, COLLATE, recursive CTEs, NULLS
+  FIRST/LAST, UPDATE FROM, DELETE LIMIT, standalone VALUES, ALTER RENAME/DROP COLUMN -> slice 4
+  `jawnql-4-sql-breadth`; connection PRAGMAs and ATTACH -> slice 6 `jawnql-6-service`;
+  transactions/savepoints -> slice 2 `jawnql-2-concurrency`; VACUUM/ANALYZE/REINDEX and
+  integrity_check -> slice 1 `jawnql-1-storage-core`.
+
 ### Guide and voice retrieval
 
 Today the Guide and voice touch four derived stores (`docs/memory-index.md`): `Semantic.pm` /
