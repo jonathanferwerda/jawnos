@@ -9,11 +9,17 @@ publish = false
 [lib]
 name = "jawnql_ffi"
 path = "src/lib.rs"
+# The rlib serves the Rust tests and downstream crates; the cdylib is what
+# the Perl/Python FFI loaders dlopen and the staticlib a fully static embed.
+# scripts/build_jawnql.pl stages the cdylib under perl/jawnql/ with its
+# .update sidecar.
+crate-type = ["lib", "cdylib", "staticlib"]
 
 [features]
 # The C ABI / shared library is an optional packaging component. The store
-# handle exports live in this crate's lib so tests exercise them as an rlib;
-# cdylib/staticlib + generated ABI headers land with the integration slice.
+# handle exports live in this crate's lib; cdylib/staticlib artifacts are
+# staged by scripts/build_jawnql.pl after a release build. The generated ABI
+# header lands with the DBD::JawnQL integration slice.
 ffi = []
 
 [dependencies]

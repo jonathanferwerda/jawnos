@@ -334,6 +334,11 @@ and size, the fresh skip, the stale restage and the no-artifact no-op with a fak
 **CLI version surface (2026-12-29, job 772, branch `agent/jawnql-cli-version`).** `jawnql --version`
 (`-V`, `version`) prints `jawnql <jawnql_types::BUILD_VERSION>` and exits 0, so the staged binary
 reports the same repository `VERSION` as its sidecar; pinned by a `jawnql-cli` unit test.
+**FFI artifact (2026-12-29, job 776, branch `agent/jawnql-ffi-artifact`).** `engine/crates/jawnql-ffi`
+builds `crate-type = ["lib", "cdylib", "staticlib"]`, so the staging build also produces
+`perl/jawnql/libjawnql_ffi.so` (mode 0644) with its own `.update` sidecar beside
+`perl/jawnql/jawnql`; the generated ABI header still lands with the DBD::JawnQL integration slice.
+`t/jawnql-ffi-artifact.t` pins the crate types and every no_mangle C ABI export.
 
 ### Native document type and dynamic columns
 
