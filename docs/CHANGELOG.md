@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7707 - engine: regenerate the route catalogue for the studio AI routes
 - v0.1.7706 - tests_for: a markdown claim never selects an engine-build test
 - v0.1.7705 - agent_write_mcp: cache claim note match metadata so the await poll is ~1% CPU
 - v0.1.7704 - Travel: place-derived home plate duty (auto start/stop on enter/leave)
@@ -14,6 +15,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-28
 
+- jawnjs: add Object.hasOwn, Array.prototype.toReversed, Object.groupBy
 - v0.1.7702 - studio: Guide capabilities for AI state/command + jawncode registry (1c)
 - v0.1.7701 - Travel: save looks (1y warranty, refreshed on relook) and the travel-ai roadmap
 - v0.1.7700 - jawn-web: render all Misc configure fonts natively
