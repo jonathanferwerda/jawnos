@@ -461,7 +461,13 @@ sub clothesline_night_guard {
 	return [ grep {
 		my $app = ref $_ eq 'HASH' ? $_->{'app'} : undef;
 		my $keep = 1;
-		if (defined $app && $bedtime->{$app} && !$running->{$app} && ($say->{$app} || '') ne 'include') { $keep = 0; }
+		# An occurrence row carries its own due minute: one due within two
+		# hours (or already overdue) is the night arriving, not an early
+		# bedtime pill, so the guard leaves it - the kernel already gated
+		# how near it may lead. Rows with no due minute (the sequence path)
+		# keep the modal-hour rule below.
+		my $due_soon = (ref $_ eq 'HASH' && defined $_->{'delta_min'} && $_->{'delta_min'} =~ /^-?\d+$/ && $_->{'delta_min'} <= 120) ? 1 : 0;
+		if (!$due_soon && defined $app && $bedtime->{$app} && !$running->{$app} && ($say->{$app} || '') ne 'include') { $keep = 0; }
 		$keep;
 	} @{$anticipated} ];
 }

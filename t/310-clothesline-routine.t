@@ -2199,6 +2199,23 @@ is(sprintf('%.4f', $early_rests->{'rests'}[0]{'stop_hour'}), sprintf('%.4f', $la
 	my $evening = subs::clothesline_occurrence_head($rscan, $today_start + 510 * 60000);
 	ok(grep({ $_->{'app'} eq 'cheap_rhythm' } @{ $evening->{'list'} }),
 		'a due monthly rhythm outside the training days is offered at its hour');
+	# The night guard reads the modal night hour, so at 1am it would trim a
+	# sleep pill the occurrence model has due within the hour. An occurrence
+	# row carries its due minute: due within two hours, or overdue, it is
+	# the night arriving, not an early bedtime pill.
+	my $ng_start = JawnOSTest::ts(2026, 12, 28, 9, 0);
+	my $ng_scan = { apps => { sleep => { hour => 2 }, bed => { hour => 1 }, coffee => { hour => 9 } },
+		day => { start => $ng_start }, current => {}, running => {} };
+	my $ng_now = $ng_start + 15 * 3600000;
+	my $ng = subs::clothesline_night_guard([
+		{ app => 'sleep', delta_min => 60 },
+		{ app => 'bed', delta_min => -30 },
+		{ app => 'coffee' },
+	], $ng_scan, $ng_now, {});
+	is_deeply([ map { $_->{'app'} } @{$ng} ], [qw(sleep bed coffee)],
+		'a bedtime pill due within two hours, or overdue, is not trimmed by the night guard');
+	my $ng2 = subs::clothesline_night_guard([{ app => 'sleep' }], $ng_scan, $ng_now, {});
+	is_deeply($ng2, [], 'a bedtime pill with no due minute is still trimmed before the night hour');
 }
 
 done_testing();
