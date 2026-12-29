@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/net.rs engine/crates/jawn-web/src/net/content_encoding.rs engine/crates/jawn-web/src/cache_storage.rs engine/crates/jawn-web/src/encoding.rs engine/crates/jawn-web/tests/a5_five_slices.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/net.rs engine/crates/jawn-web/src/net/content_encoding.rs engine/crates/jawn-web/src/cache_storage.rs engine/crates/jawn-web-text/src/encoding.rs engine/crates/jawn-web/tests/a5_five_slices.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md engine/crates/jawn-web-text/src/lib.rs
 # covers:    five A5 slices: gzip/deflate Content-Encoding decoding, fetch
 #            binary response bodies (arrayBuffer/blob), fetch request options
 #            with AbortController and navigator.sendBeacon, Cache Storage
@@ -16,6 +16,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $jtext = "$root/engine/crates/jawn-web-text";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 my $integration = read_file("$crate/tests/a5_five_slices.rs");
@@ -83,7 +84,7 @@ like($acceptance, qr/A5 Cache Storage persistence landed 2026-12-24/,
 	'and the acceptance plan records it');
 
 # Slice 5: windows-1252 and UTF-16 TextDecoder.
-my $enc = read_file("$crate/src/encoding.rs");
+my $enc = read_file("$jtext/src/encoding.rs");
 like($enc, qr/const WINDOWS_1252_C1: \[char; 32\]/, 'the windows-1252 C1 table exists');
 like($enc, qr/fn decode_windows_1252\b/, 'windows-1252 decoding is present');
 like($enc, qr/fn decode_utf16\b/, 'UTF-16 decoding is present');

@@ -26,7 +26,6 @@ mod accessibility;
 mod anim;
 mod atspi_bridge;
 mod audio;
-mod bidi;
 mod cache;
 mod cache_storage;
 mod canvas;
@@ -36,12 +35,10 @@ mod csp;
 mod css;
 mod dom;
 mod dom_bindings;
-mod encoding;
 mod download;
 mod dynamic_assets;
 mod events;
 mod forms;
-mod html;
 mod http2;
 mod image_decode;
 mod indexeddb;
@@ -72,8 +69,6 @@ mod service_worker;
 mod spawn;
 mod storage;
 mod style;
-pub mod font;
-mod text;
 mod timers;
 mod trust;
 mod update;
@@ -90,6 +85,10 @@ use jawn_ui::{FrameBuffer, Paint, Rect, Scene};
 // edit there recompiles only its own codegen); re-export the modules at the
 // crate root so every `crate::runtime`, `crate::pins` path is unchanged.
 pub use jawn_web_core::{containment, hardening, pins, rejections, runtime, watchdog};
+// The text layer (HTML tree, bidi, fonts, text engine, encoding) lives in
+// `jawn-web-text`; re-export it at the crate root so `crate::html`, `crate::text`
+// and `pub mod font` paths are unchanged.
+pub use jawn_web_text::{bidi, encoding, font, html, text};
 
 pub use bidi::{paragraph_direction, visual_runs, Direction, VisualRun};
 pub use cache::{CacheLookup, HttpCache};

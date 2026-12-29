@@ -1367,6 +1367,7 @@ version = "0.1.0"
 dependencies = [
  "jawn-ui",
  "jawn-web-core",
+ "jawn-web-text",
  "jawnjs",
  "libc",
  "native-tls",
@@ -1390,6 +1391,14 @@ version = "0.1.0"
 dependencies = [
  "jawn-web",
  "jawn-web-android",
+]
+
+[[package]]
+name = "jawn-web-text"
+version = "0.1.0"
+dependencies = [
+ "jawn-ui",
+ "jawn-web-core",
 ]
 
 [[package]]

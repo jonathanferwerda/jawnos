@@ -1,0 +1,15 @@
+[package]
+name = "jawn-web-text"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "Text layer of the jawn-web engine: HTML tree builder, bidi runs, font stack/rasterizer, text engine and encoding shims."
+publish = false
+
+[lib]
+name = "jawn_web_text"
+path = "src/lib.rs"
+
+[dependencies]
+jawn-ui = { path = "../jawn-ui" }
+jawn-web-core = { path = "../jawn-web-core" }

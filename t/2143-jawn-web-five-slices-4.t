@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnjs/src/ast.rs engine/crates/jawnjs/src/lexer.rs engine/crates/jawnjs/src/parser.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawn-web/src/canvas.rs engine/crates/jawn-web/src/style.rs engine/crates/jawn-web/src/encoding.rs engine/crates/jawn-web/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawnjs/src/ast.rs engine/crates/jawnjs/src/lexer.rs engine/crates/jawnjs/src/parser.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawn-web/src/canvas.rs engine/crates/jawn-web/src/style.rs engine/crates/jawn-web-text/src/encoding.rs engine/crates/jawn-web/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md engine/crates/jawn-web-text/src/lib.rs
 # covers:    five jawn-web slices: A4.6 jawnjs switch, A4.6 jawnjs for...in
 #            and for...of, A7 canvas 2D fillText/measureText, A5 web
 #            encodings (atob/btoa, TextEncoder/TextDecoder) and A3 hsl()/hsla()
@@ -17,6 +17,7 @@ use File::Slurp qw(read_file);
 my $root = abs_path("$FindBin::Bin/..");
 my $jawnjs = "$root/engine/crates/jawnjs";
 my $crate = "$root/engine/crates/jawn-web";
+my $jtext = "$root/engine/crates/jawn-web-text";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 
@@ -71,7 +72,7 @@ like($acceptance, qr/A7 canvas 2D text \(`fillText`\/`measureText`\) landed 2026
 	'and the acceptance plan records it');
 
 # Slice 4: A5 web encodings.
-my $encoding = read_file("$crate/src/encoding.rs");
+my $encoding = read_file("$jtext/src/encoding.rs");
 like($encoding, qr/pub fn base64_encode\b/, 'base64 encoding is present');
 like($encoding, qr/pub fn base64_decode\b/, 'and decoding');
 like($encoding, qr/pub fn btoa\b/, 'btoa is present');
@@ -81,7 +82,7 @@ like($encoding, qr/pub fn text_decode\b/, 'TextDecoder support is present');
 like($encoding, qr/globalThis\.TextEncoder = TextEncoder/, 'the shim installs TextEncoder');
 like($encoding, qr/globalThis\.btoa = function/, 'and btoa');
 my $lib = read_file("$crate/src/lib.rs");
-like($lib, qr/mod encoding;/, 'the encoding module is wired in');
+like($lib, qr/jawn_web_text::\{[^}]*\bencoding\b/, 'the encoding module is wired in from jawn-web-text');
 like($lib, qr/install_encoding_host_functions/, 'and installed on the page paths');
 like($design, qr/A5 web encodings \(`atob`\/`btoa`, `TextEncoder`\/`TextDecoder`\) landed 2026-12-24/,
 	'the design note records web encodings');

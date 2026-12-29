@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web-core/src/pins.rs engine/crates/jawn-web/src/timers.rs engine/crates/jawn-web/src/dom.rs engine/crates/jawn-web/src/events.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web/src/html.rs engine/crates/jawn-web/src/policy.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web-core/src/lib.rs engine/crates/jawn-web/tests/a4_five_slices.rs engine/crates/jawnjs/src/runtime.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web-core/src/pins.rs engine/crates/jawn-web/src/timers.rs engine/crates/jawn-web/src/dom.rs engine/crates/jawn-web/src/events.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web-text/src/html.rs engine/crates/jawn-web/src/policy.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web-core/src/lib.rs engine/crates/jawn-web/tests/a4_five_slices.rs engine/crates/jawnjs/src/runtime.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A4 slices: script Subresource Integrity, the animation frame
 #            pacer, the engine-to-JS focus/keyboard event bridge, the DOM node
 #            cap under PagePolicy, and the jawnjs built-ins/house-shim run.
@@ -15,6 +15,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $jtext = "$root/engine/crates/jawn-web-text";
 my $core = "$root/engine/crates/jawn-web-core";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
@@ -59,7 +60,7 @@ like($bindings, qr/pub fn click_to_js\b/, 'Page::click_to_js bridges click event
 like(read_file("$crate/src/lib.rs"), qr/forward_event_to_js/, 'the forwarder is re-exported');
 
 # Slice 4: A4.4 DOM node cap.
-my $html = read_file("$crate/src/html.rs");
+my $html = read_file("$jtext/src/html.rs");
 like($html, qr/pub const DEFAULT_MAX_NODES\b/, 'the parser has a default node cap');
 like($html, qr/pub fn parse_with_limit\b/, 'and a limited parser');
 like($html, qr/pub fn count_nodes\b/, 'node counting is shared');

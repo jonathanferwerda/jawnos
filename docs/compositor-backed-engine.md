@@ -5487,7 +5487,7 @@ compiled for Android.
 - **A3 text shaping metrics and glyph fallback landed 2026-12-24:**
   `engine/crates/jawn-ui/src/text.rs` adds `has_glyph` and paints a visible
   tofu box for unknown non-ASCII code points instead of `?`;
-  `engine/crates/jawn-web/src/text.rs` adds `ShapedGlyph` and
+  `engine/crates/jawn-web-text/src/text.rs` adds `ShapedGlyph` and
   `TextEngine::shape`/`has_glyph`/`glyph_advance` (per-glyph advances and
   fallback flags) and drives `width` from the shaped metrics. Tests:
   `unknown_glyphs_report_fallback_and_keep_metrics`,
@@ -5505,7 +5505,7 @@ compiled for Android.
   `scripts/agent_jobs.pl post` refuses a duplicate job with the same parent and
   normalized title (or an explicit `--task`) unless `--allow-duplicate` is
   passed, with tests in `t/2120-agent-jobs-board.t`.
-- **A3 real font stack landed 2026-12-25 (job 00000334):** `engine/crates/jawn-web/src/font.rs`
+- **A3 real font stack landed 2026-12-25 (job 00000334):** `engine/crates/jawn-web-text/src/font.rs`
   parses TrueType/sfnt in pure Rust (table directory, `head`/`hhea`/`maxp`/`hmtx`,
   `cmap` format 4 and 12, `loca`/`glyf`, composite glyphs and the `kern` format-0
   pair table) with no Cairo, Pango, HarfBuzz or FreeType. `glyf` quadratic
@@ -7216,6 +7216,7 @@ A same-day audit of the 2026-12-28 jawn-web landings (computed-style caching v0.
 ### jawn-web crate split, slice 1: `jawn-web-core` (2026-12-28, job 00000652)
 
 - **The bottom of the dependency graph is its own small crate.** `engine/crates/jawn-web-core` holds `runtime.rs` (`JsRuntime` seam, `JsValue`/`JsError`, `NullRuntime`, `test_support::RecordingRuntime`), `hardening.rs`, `pins.rs` (SHA-256/base64/pins), `watchdog.rs`, `containment.rs` and `rejections.rs`; no dependency beyond `std`. `jawn-web/src/lib.rs` re-exports them (`pub use jawn_web_core::{containment, hardening, pins, rejections, runtime, watchdog};`) so every `crate::runtime` / `crate::pins` path in the remaining modules is unchanged. `test_support` is now public (not `#[cfg(test)]`) because the dependent crate's unit tests use `RecordingRuntime`.
-- **Next slices** (job 00000652): dom/style/layout, net/storage and the leaf feature crates, as the four live claims on `jawn-web/src` free up.
+- **Slice 2 (`jawn-web-text`):** `html`, `bidi`, `font`, `text` and `encoding` moved to `engine/crates/jawn-web-text` (re-exported from `jawn-web/src/lib.rs`: `pub use jawn_web_text::{bidi, encoding, font, html, text};`); `encoding` calls `jawn_web_core::{runtime,hardening}` directly, `raster_text_image`/`stack_text_width` are public for `canvas.rs`, and `a4_host_boundary_audit.rs` also looks in the sibling `jawn-web-text/src` for its audited surfaces.
+- **Next slices** (job 00000652): dom/style/layout, net/storage and the leaf feature crates, as the live claims on `jawn-web/src` free up.
 
 

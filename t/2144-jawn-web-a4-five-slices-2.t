@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/modules.rs engine/crates/jawn-web/src/html.rs engine/crates/jawn-web/src/events.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web/src/storage.rs engine/crates/jawn-web/tests/a4_next_five_slices.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/modules.rs engine/crates/jawn-web-text/src/html.rs engine/crates/jawn-web/src/events.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web/src/storage.rs engine/crates/jawn-web/tests/a4_next_five_slices.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md engine/crates/jawn-web-text/src/lib.rs
 # covers:    five A4 slices: module namespace re-export (`export * as`),
 #            `<noscript>` raw text, the engine pointer/touch/wheel/IME event
 #            bridge, LRU storage eviction under the house policy and the DOM
@@ -15,6 +15,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $jtext = "$root/engine/crates/jawn-web-text";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 my $integration = read_file("$crate/tests/a4_next_five_slices.rs");
@@ -33,7 +34,7 @@ like($acceptance, qr/A4\.1 module namespace re-export landed 2026-12-24/,
 	'and the acceptance plan records it');
 
 # Slice 2: A4.1 <noscript> raw text.
-my $html = read_file("$crate/src/html.rs");
+my $html = read_file("$jtext/src/html.rs");
 like($html, qr/"noframes" \| "noscript"/, 'noscript is a raw-text element');
 like($html, qr/noscript_is_raw_text_when_scripting_is_enabled/,
 	'and markup inside noscript stays text');

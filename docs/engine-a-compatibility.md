@@ -2845,7 +2845,7 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
 - **A3 text shaping metrics and glyph fallback landed 2026-12-24:**
   `engine/crates/jawn-ui/src/text.rs` adds `has_glyph` and paints a visible
   tofu box for unknown non-ASCII code points instead of `?`;
-  `engine/crates/jawn-web/src/text.rs` adds `ShapedGlyph` and
+  `engine/crates/jawn-web-text/src/text.rs` adds `ShapedGlyph` and
   `TextEngine::shape`/`has_glyph`/`glyph_advance` (per-glyph advances and
   fallback flags) and drives `width` from the shaped metrics. Tests:
   `unknown_glyphs_report_fallback_and_keep_metrics`,
@@ -2863,7 +2863,7 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `scripts/agent_jobs.pl post` refuses a duplicate job with the same parent and
   normalized title (or an explicit `--task`) unless `--allow-duplicate` is
   passed, with tests in `t/2120-agent-jobs-board.t`.
-- **A3 real font stack landed 2026-12-25 (job 00000334):** `engine/crates/jawn-web/src/font.rs`
+- **A3 real font stack landed 2026-12-25 (job 00000334):** `engine/crates/jawn-web-text/src/font.rs`
   parses TrueType/sfnt in pure Rust (table directory, `head`/`hhea`/`maxp`/`hmtx`,
   `cmap` format 4 and 12, `loca`/`glyf`, composite glyphs and the `kern` format-0
   pair table) with no Cairo, Pango, HarfBuzz or FreeType. `glyf` quadratic

@@ -5,7 +5,7 @@
 //! `__jawn_btoa`/`__jawn_atob`/`__jawn_text_encode`/`__jawn_text_decode` host
 //! functions carry the work and `ENCODING_SHIM_JS` installs the globals.
 
-use crate::runtime::{JsError, JsRuntime, JsValue};
+use jawn_web_core::runtime::{JsError, JsRuntime, JsValue};
 
 const BASE64_ALPHABET: &[u8; 64] =
     b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -264,7 +264,7 @@ fn string_arg(value: Option<&JsValue>, what: &str) -> Result<String, JsError> {
 pub fn install_host_functions(runtime: &mut dyn JsRuntime) -> Result<(), JsError> {
     runtime.define_host_function(
         "__jawn_btoa",
-        crate::hardening::guard_host(Box::new(|args| {
+        jawn_web_core::hardening::guard_host(Box::new(|args| {
             let input = string_arg(args.first(), "btoa input")?;
             btoa(&input)
                 .map(|encoded| JsValue::String(encoded))
@@ -273,7 +273,7 @@ pub fn install_host_functions(runtime: &mut dyn JsRuntime) -> Result<(), JsError
     )?;
     runtime.define_host_function(
         "__jawn_atob",
-        crate::hardening::guard_host(Box::new(|args| {
+        jawn_web_core::hardening::guard_host(Box::new(|args| {
             let input = string_arg(args.first(), "atob input")?;
             atob(&input)
                 .map(|decoded| JsValue::String(decoded))
@@ -282,14 +282,14 @@ pub fn install_host_functions(runtime: &mut dyn JsRuntime) -> Result<(), JsError
     )?;
     runtime.define_host_function(
         "__jawn_text_encode",
-        crate::hardening::guard_host(Box::new(|args| {
+        jawn_web_core::hardening::guard_host(Box::new(|args| {
             let input = string_arg(args.first(), "TextEncoder input")?;
             Ok(JsValue::String(text_encode(&input)))
         })),
     )?;
     runtime.define_host_function(
         "__jawn_text_decode",
-        crate::hardening::guard_host(Box::new(|args| {
+        jawn_web_core::hardening::guard_host(Box::new(|args| {
             let codes = string_arg(args.first(), "TextDecoder bytes")?;
             let label = args
                 .get(1)
@@ -401,7 +401,7 @@ mod tests {
 
     #[test]
     fn encoding_host_functions_and_shim_cross_the_seam() {
-        use crate::runtime::test_support::RecordingRuntime;
+        use jawn_web_core::runtime::test_support::RecordingRuntime;
         let mut runtime = RecordingRuntime::new();
         install_host_functions(&mut runtime).unwrap();
         let shim = runtime

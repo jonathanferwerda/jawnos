@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/style.rs engine/crates/jawn-web/src/layout.rs engine/crates/jawn-web/src/layout_api.rs engine/crates/jawn-web/src/dom.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web/src/html.rs engine/crates/jawn-web/src/dynamic_assets.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/style.rs engine/crates/jawn-web/src/layout.rs engine/crates/jawn-web/src/layout_api.rs engine/crates/jawn-web/src/dom.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web-text/src/html.rs engine/crates/jawn-web/src/dynamic_assets.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md engine/crates/jawn-web-text/src/lib.rs
 # covers:    A3 scroll offsets and overflow: per-element scrollLeft/scrollTop
 #            state, scroll shifting and scrollWidth/scrollHeight metrics, the
 #            DOM shim scroll accessors, and overflow: clip distinct from hidden
@@ -16,11 +16,12 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $jtext = "$root/engine/crates/jawn-web-text";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 
 # Slice 1: scroll offsets and scroll metrics.
-like(read_file("$crate/src/html.rs"), qr/pub scroll_left: i32/,
+like(read_file("$jtext/src/html.rs"), qr/pub scroll_left: i32/,
 	'the layout snapshot element carries scroll_left');
 like(read_file("$crate/src/dom.rs"), qr/pub fn scroll_offset\b/,
 	'the DOM stores per-element scroll offsets');

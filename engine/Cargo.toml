@@ -70,7 +70,7 @@ jawn-drums = { path = "crates/jawn-drums" }
 # `cargo test --workspace` covers them and the engine binary links the voices
 # when they are wired.
 [workspace]
-members = ["crates/jawn-synth", "crates/jawn-drums", "crates/jawn-video", "crates/jawn-ui", "crates/jawn-web-core", "crates/jawn-web", "crates/jawn-web-android", "crates/jawn-web-measure", "crates/jawnjs"]
+members = ["crates/jawn-synth", "crates/jawn-drums", "crates/jawn-video", "crates/jawn-ui", "crates/jawn-web-core", "crates/jawn-web-text", "crates/jawn-web", "crates/jawn-web-android", "crates/jawn-web-measure", "crates/jawnjs"]
 
 # Every edit to the web engine is an ordinary build: keep codegen per-crate and
 # per-CGU so one changed file recompiles only its own crate and not the whole

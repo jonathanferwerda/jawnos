@@ -1,4 +1,4 @@
-# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-web/ engine/crates/jawn-web/src/font.rs engine/crates/jawn-web/tests/a3_font_stack.rs engine/crates/jawn-web-core/src/runtime.rs engine/crates/jawn-web/src/policy.rs engine/crates/jawn-web-core/src/rejections.rs engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web/src/modules.rs engine/crates/jawn-web/src/timers.rs engine/crates/jawn-web/src/process.rs engine/crates/jawn-web/src/permissions.rs engine/crates/jawn-web/src/storage.rs engine/crates/jawn-web/src/net.rs engine/crates/jawn-web/src/websocket.rs engine/crates/jawn-web/src/xhr.rs engine/crates/jawn-web/src/cache.rs docs/compositor-backed-engine.md docs/webengine-interface.md docs/engine-a-compatibility.md
+# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-web/ engine/crates/jawn-web-text/src/font.rs engine/crates/jawn-web/tests/a3_font_stack.rs engine/crates/jawn-web-core/src/runtime.rs engine/crates/jawn-web/src/policy.rs engine/crates/jawn-web-core/src/rejections.rs engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web/src/modules.rs engine/crates/jawn-web/src/timers.rs engine/crates/jawn-web/src/process.rs engine/crates/jawn-web/src/permissions.rs engine/crates/jawn-web/src/storage.rs engine/crates/jawn-web/src/net.rs engine/crates/jawn-web/src/websocket.rs engine/crates/jawn-web/src/xhr.rs engine/crates/jawn-web/src/cache.rs docs/compositor-backed-engine.md docs/webengine-interface.md docs/engine-a-compatibility.md engine/crates/jawn-web-text/src/lib.rs engine/crates/jawn-web-text/src/html.rs engine/crates/jawn-web-text/src/bidi.rs engine/crates/jawn-web-text/src/text.rs engine/crates/jawn-web-text/src/encoding.rs engine/crates/jawn-web-text/
 # covers:    A is JawnOS's own jawn-web engine: the first slice parses HTML and
 #            CSS, resolves a small cascade, lays out blocks and inline text and
 #            paints through the jawn-ui scene; the docs no longer reject building
@@ -16,6 +16,7 @@ use File::Slurp qw(read_file);
 my $root = abs_path("$FindBin::Bin/..");
 my $manifest = "$root/engine/Cargo.toml";
 my $crate = "$root/engine/crates/jawn-web";
+my $jtext = "$root/engine/crates/jawn-web-text";
 my $core = "$root/engine/crates/jawn-web-core";
 
 like(read_file($manifest), qr/"crates\/jawn-web"/,
@@ -26,7 +27,7 @@ like(read_file("$crate/src/lib.rs"), qr/pub struct Page/,
 	'the public API exposes a parsed page');
 like(read_file("$crate/src/lib.rs"), qr/pub fn render_html/,
 	'and a parse-render convenience');
-like(read_file("$crate/src/html.rs"), qr/pub fn parse/,
+like(read_file("$jtext/src/html.rs"), qr/pub fn parse/,
 	'the HTML tokenizer/tree builder is present');
 like(read_file("$crate/src/css.rs"), qr/pub struct StyleSheet/,
 	'the CSS parser and stylesheet are present');
@@ -86,7 +87,7 @@ like(read_file("$crate/src/style.rs"), qr/pub enum FlexDirection/,
 	'flexbox style properties are modelled');
 like(read_file("$crate/src/layout.rs"), qr/fn layout_flex_row/,
 	'and row/column flex containers lay out');
-like(read_file("$crate/src/bidi.rs"), qr/pub fn visual_runs/,
+like(read_file("$jtext/src/bidi.rs"), qr/pub fn visual_runs/,
 	'the bidi seam resolves visual runs');
 like(read_file("$crate/src/style.rs"), qr/pub enum FloatSide/,
 	'float and clear properties are modelled');
@@ -193,7 +194,7 @@ like(read_file("$crate/src/dom_bindings.rs"), qr/__jawn_dom_set_value/,
 	'DOM bindings expose form state values');
 like(read_file("$crate/src/dom_bindings.rs"), qr/fn form_state_and_focus_host_functions_update_the_dom/,
 	'and focus is bound with a test');
-like(read_file("$crate/src/html.rs"), qr/fn textarea_and_title_are_rcdata_and_decode_entities/,
+like(read_file("$jtext/src/html.rs"), qr/fn textarea_and_title_are_rcdata_and_decode_entities/,
 	'textarea and title parse as RCDATA with a test');
 like(read_file("$crate/src/xhr.rs"), qr/fn set_response_type/,
 	'XHR supports responseType');
@@ -777,9 +778,9 @@ SKIP: {
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
-	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawn-web -p jawn-web-core 2>&1`;
-	is($? >> 8, 0, 'cargo test -p jawn-web -p jawn-web-core passes') or diag($out);
-	like($out, qr/test result: ok\./, 'the jawn-web and jawn-web-core unit tests ran');
+	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawn-web -p jawn-web-core -p jawn-web-text 2>&1`;
+	is($? >> 8, 0, 'cargo test -p jawn-web -p jawn-web-core -p jawn-web-text passes') or diag($out);
+	like($out, qr/test result: ok\./, 'the jawn-web, jawn-web-core and jawn-web-text unit tests ran');
 	like($out, qr/inline_text_wraps_within_the_block_width/,
 		'the layout wrapping test ran');
 	like($out, qr/run_scripts_evaluates_in_order_and_drains_jobs/,
@@ -1253,14 +1254,14 @@ like($doc, qr/DOM classList, dataset, style and closest landed 2026-12-23/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/DOM classList, dataset, style and closest landed 2026-12-23/,
 	'and records the DOM classList/dataset/closest slice');
-like(read_file("$crate/src/html.rs"), qr/fn optional_end_tags_close_automatically/,
+like(read_file("$jtext/src/html.rs"), qr/fn optional_end_tags_close_automatically/,
 	'HTML optional end tags auto-close');
 like($doc, qr/HTML optional end tags landed 2026-12-23/,
 	'and the design note records the optional-end-tag slice');
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/HTML optional end tags landed 2026-12-23/,
 	'and the acceptance plan records it');
-like(read_file("$crate/src/html.rs"), qr/fn decodes_named_entities_breadth/,
+like(read_file("$jtext/src/html.rs"), qr/fn decodes_named_entities_breadth/,
 	'HTML decodes common named entities');
 like($doc, qr/HTML named entity breadth landed 2026-12-23/,
 	'and the design note records the entity slice');
@@ -1837,17 +1838,17 @@ like(read_file("$crate/src/image_decode.rs"), qr/13, 13,/,
 like(read_file("$crate/tests/guide_assets_png.rs"), qr/painted_guide_assets_decode/,
 	'the real painted Guide PNG assets decode in CI');
 
-like(read_file("$crate/src/font.rs"), qr/pub struct FontStack/,
+like(read_file("$jtext/src/font.rs"), qr/pub struct FontStack/,
 	'the real font stack is an ordered fallback chain');
-like(read_file("$crate/src/font.rs"), qr/pub fn rasterize_glyph/,
+like(read_file("$jtext/src/font.rs"), qr/pub fn rasterize_glyph/,
 	'glyf outlines rasterize with antialiasing');
-like(read_file("$crate/src/font.rs"), qr/fn format4_lookup/,
+like(read_file("$jtext/src/font.rs"), qr/fn format4_lookup/,
 	'cmap format 4 lookups are parsed');
-like(read_file("$crate/src/font.rs"), qr/fn parse_kern/,
+like(read_file("$jtext/src/font.rs"), qr/fn parse_kern/,
 	'the kern format-0 table shapes pair kerning');
-like(read_file("$crate/src/text.rs"), qr/pub struct FontTextEngine/,
+like(read_file("$jtext/src/text.rs"), qr/pub struct FontTextEngine/,
 	'the text seam has a real font engine');
-like(read_file("$crate/src/text.rs"), qr/pub fn text_node/,
+like(read_file("$jtext/src/text.rs"), qr/pub fn text_node/,
 	'layout paints real font images');
 like(read_file("$crate/tests/a3_font_stack.rs"),
 	qr/fn layout_page_widths_match_the_qt_reference/,

@@ -22,8 +22,16 @@ const AUDITED_SURFACES: &[&str] = &[
 ];
 
 fn src_path(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    let here = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("src")
+        .join(format!("{name}.rs"));
+    if here.exists() {
+        return here;
+    }
+    // The text layer (encoding, html, bidi, font, text) lives in the
+    // jawn-web-text sibling crate after the 00000652 crate split.
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../jawn-web-text/src")
         .join(format!("{name}.rs"))
 }
 
@@ -35,7 +43,7 @@ fn every_audited_surface_registers_guarded_host_functions() {
         let source = fs::read_to_string(src_path(surface))
             .unwrap_or_else(|error| panic!("read {surface}.rs: {error}"));
         let registrations = source.matches("define_host_function(").count();
-        let guards = source.matches("crate::hardening::guard_host(").count();
+        let guards = source.matches("::hardening::guard_host(").count();
         assert!(
             registrations > 0,
             "{surface}.rs registers no host functions (audited surface moved?)"

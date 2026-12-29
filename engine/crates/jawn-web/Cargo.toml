@@ -16,6 +16,8 @@ jawn-ui = { path = "../jawn-ui" }
 # containment, rejections) is its own small crate so an edit there recompiles it
 # instead of the whole engine crate.
 jawn-web-core = { path = "../jawn-web-core" }
+# The text layer (html, bidi, font, text, encoding) is its own crate too.
+jawn-web-text = { path = "../jawn-web-text" }
 jawnjs = { path = "../jawnjs", optional = true }
 native-tls = { version = "0.2", optional = true }
 
