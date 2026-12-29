@@ -544,7 +544,9 @@ The differential corpus (`t/fixtures/jawnql-sql-corpus.json`,
 `t/fixtures/jawnql-differential.json`, `t/fixtures/jawnql-dialect.sql`, owned by the
 slice 0 corpus work) and `scripts/jawnql_differential.pl` are the source of truth for
 dialect parity; `scripts/jawnql_scorecard.pl` consumes the corpus/differential summary
-for the correctness row.
+for the correctness row, and `--differential-cmd CMD` runs the oracle against a jawnql
+adapter and folds its `{total, passed, failed}` report into a `differential_oracle`
+gate.
 
 ## 12. JDoc document type encoding (decision 22)
 
@@ -745,8 +747,9 @@ ordering and error behavior compared against SQLite):
 
 The exact expected rows/hashes are recorded by the differential harness from SQLite on
 copies of the real schema; `scripts/jawnql_scorecard.pl --differential-json FILE` folds
-its summary into the scorecard correctness row, and slice 6b/4 add the DOCUMENT/JSON1
-cases to the same corpus rather than a separate harness.
+its summary into the scorecard correctness row (or `--differential-cmd CMD` runs the
+oracle live and folds the `{total, passed, failed}` report), and slice 6b/4 add the
+DOCUMENT/JSON1 cases to the same corpus rather than a separate harness.
 
 ## 14. Versioning and change control
 

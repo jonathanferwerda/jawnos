@@ -57,7 +57,7 @@ my (%opt, $opt_help);
 unless (GetOptionsFromArray(\@ARGV, \%opt,
 	'root=s', 'schema=s', 'dialect=s', 'golden=s', 'corpus=s',
 	'write-golden', 'check', 'coverage', 'json', 'engine=s', 'jawnql-cmd=s',
-	'verbose', 'help|h',
+	'report:s', 'verbose', 'help|h',
 )) {
 	print STDERR "jawnql_differential: bad arguments (see --help)\n";
 	exit 2;
@@ -71,6 +71,7 @@ usage: perl scripts/jawnql_differential.pl [OPTIONS]
   --write-golden          record the SQLite baseline golden fixture
   --coverage              require every corpus feature to be tagged in the fixture
   --json                  print the computed golden JSON
+  --report[=PATH]         write the jawnql-differential-report/1 summary to PATH (stdout without PATH)
   --engine sqlite|jawnql  engine for the dialect suite (default sqlite)
   --jawnql-cmd CMD        external jawnql engine adapter for --engine jawnql
   --root DIR              checkout root (default this checkout)
@@ -394,6 +395,79 @@ sub run_sqlite {
 
 # --- jawnql engine adapter ---------------------------------------------------
 
+sub emit_report {
+	my ($report, $where) = @_;
+	return unless defined $where;
+	my $json = JSON::PP->new->utf8->canonical->pretty->encode($report);
+	if (length $where) {
+		open(my $fh, '>:raw', $where) or die "jawnql_differential: report $where: $!\n";
+		print {$fh} $json;
+		close $fh;
+		return;
+	}
+	print $json;
+}
+
+sub sqlite_report {
+	my ($current, $stored) = @_;
+	my ($total, $passed) = (0, 0);
+	my %detail;
+	my $cases = $current->{'dialect'}{'cases'} || {};
+	my $stored_cases = ref $stored eq 'HASH' && ref $stored->{'dialect'}{'cases'} eq 'HASH'
+		? $stored->{'dialect'}{'cases'} : {};
+	my $dialect_changed = !ref $stored eq 'HASH'
+		|| (($stored->{'dialect_sha256'} // '') ne ($current->{'dialect_sha256'} // ''));
+	for my $name (sort keys %$cases) {
+		$total++;
+		my $want = $stored_cases->{$name};
+		if (ref $want eq 'HASH' && ($want->{'sha256'} // '') eq ($cases->{$name}{'sha256'} // '')) {
+			$passed++;
+			$detail{$name} = 'pass';
+		} else {
+			$detail{$name} = !ref $want eq 'HASH' ? 'no golden case' : 'result drift';
+		}
+	}
+	my $errs = $current->{'dialect'}{'errors'} || {};
+	my $stored_errs = ref $stored eq 'HASH' && ref $stored->{'dialect'}{'errors'} eq 'HASH'
+		? $stored->{'dialect'}{'errors'} : {};
+	for my $name (sort keys %$errs) {
+		$total++;
+		if (ref $stored_errs->{$name} eq 'HASH') {
+			$passed++;
+			$detail{"error:$name"} = 'pass';
+		} else {
+			$detail{"error:$name"} = 'no golden error case';
+		}
+	}
+	my $probes = $current->{'schema_probes'} || {};
+	my $stored_probes = ref $stored eq 'HASH' && ref $stored->{'schema_probes'} eq 'HASH'
+		? $stored->{'schema_probes'} : {};
+	my ($probes_total, $probes_passed) = (0, 0);
+	for my $name (sort keys %$probes) {
+		$probes_total++;
+		my $want = $stored_probes->{$name};
+		$probes_passed++ if ref $want eq 'HASH' && ($want->{'sha256'} // '') eq ($probes->{$name}{'sha256'} // '');
+	}
+	my $schema_matches = ref $stored eq 'HASH'
+		&& ($stored->{'schema_sha256'} // '') eq ($current->{'schema_sha256'} // '');
+	my $failed = $total - $passed;
+	my $status = ($failed == 0 && $schema_matches && !$dialect_changed) ? 'pass' : 'fail';
+	return {
+		'schema'               => 'jawnql-differential-report/1',
+		'engine'               => 'sqlite',
+		'status'               => $status,
+		'golden'               => (ref $stored eq 'HASH' ? JSON::PP::true : JSON::PP::false),
+		'total'                => $total,
+		'passed'               => $passed,
+		'failed'               => $failed,
+		'schema_matches'       => ($schema_matches ? JSON::PP::true : JSON::PP::false),
+		'dialect_matches'      => ($dialect_changed ? JSON::PP::false : JSON::PP::true),
+		'schema_probes_total'  => $probes_total,
+		'schema_probes_passed' => $probes_passed,
+		'cases'                => \%detail,
+	};
+}
+
 sub run_jawnql {
 	my ($cmd, $sql) = @_;
 	my @args = shellwords($cmd);
@@ -423,59 +497,99 @@ sub compare_jawnql {
 	die "jawnql_differential: no readable golden $golden_path (run --write-golden first)\n"
 		unless ref $golden eq 'HASH' && ref $golden->{'dialect'}{'cases'} eq 'HASH';
 	my $items = parse_fixture(slurp($dialect_path));
-	my (%cases, %errors, @mismatches, @setup_failures);
+	my (%seen_case, %seen_error, %detail, @mismatches, @setup_failures);
+	my ($total, $passed) = (0, 0);
 	my $gcase = $golden->{'dialect'}{'cases'};
 	my $gerr = $golden->{'dialect'}{'errors'} || {};
 	for my $it (@$items) {
 		my $res = run_jawnql($cmd, $it->{'sql'});
 		if ($it->{'kind'} eq 'setup') {
-			push @setup_failures, "setup\@$it->{'line'}: $res->{'error'}" if $res->{'error'};
+			if ($res->{'error'}) {
+				push @setup_failures, "setup\@$it->{'line'}: $res->{'error'}";
+				$total++;
+			}
 			next;
 		}
 		my $name = $it->{'name'};
+		$total++;
 		if ($it->{'kind'} eq 'case') {
+			$seen_case{$name} = 1;
 			my $want = $gcase->{$name};
-			unless ($want) { push @mismatches, "$name: no golden entry"; next }
+			unless ($want) {
+				push @mismatches, "$name: no golden entry";
+				$detail{$name} = 'no golden entry';
+				next;
+			}
 			if ($res->{'error'}) {
 				push @mismatches, "$name: jawnql errored: $res->{'error'}";
+				$detail{$name} = 'errored';
 				next;
 			}
 			my $got_sha = result_sha($res);
 			if ($got_sha ne $want->{'sha256'}) {
 				push @mismatches, "$name: result hash differs (sqlite " . substr($want->{'sha256'}, 0, 12)
-					. ", jawnql " . substr($got_sha, 0, 12) . ")";
+					. ", jawnql " . substr($got_sha, 0, 12) . ')';
+				$detail{$name} = 'result differs';
 			} else {
-				$cases{$name} = $got_sha;
+				$passed++;
+				$detail{$name} = 'pass';
 			}
-			print "  case $name: match\n" if $verbose;
+			print "  case $name: " . ($detail{$name} eq 'pass' ? 'match' : $detail{$name}) . "\n" if $verbose;
 		} else {
+			$seen_error{$name} = 1;
 			my $want = $gerr->{$name};
-			unless ($want) { push @mismatches, "$name: no golden error entry"; next }
-			if (!$res->{'error'}) {
-				push @mismatches, "$name: expected an error like SQLite";
+			unless ($want) {
+				push @mismatches, "$name: no golden error entry";
+				$detail{"error:$name"} = 'no golden entry';
 				next;
 			}
-			$errors{$name} = 'error';
+			if (!$res->{'error'}) {
+				push @mismatches, "$name: expected an error like SQLite";
+				$detail{"error:$name"} = 'expected error';
+				next;
+			}
+			$passed++;
+			$detail{"error:$name"} = 'pass';
 			print "  error $name: match\n" if $verbose;
 		}
 	}
 	for my $name (sort keys %$gcase) {
-		push @mismatches, "$name: missing from jawnql run" unless exists $cases{$name};
+		next if $seen_case{$name};
+		$total++;
+		push @mismatches, "$name: missing from jawnql run";
+		$detail{$name} = 'missing';
 	}
 	for my $name (sort keys %$gerr) {
-		push @mismatches, "$name: missing error parity from jawnql run" unless exists $errors{$name};
+		next if $seen_error{$name};
+		$total++;
+		push @mismatches, "$name: missing error parity from jawnql run";
+		$detail{"error:$name"} = 'missing';
 	}
+	my $failed = $total - $passed;
+	my $report = {
+		'schema'         => 'jawnql-differential-report/1',
+		'engine'         => 'jawnql',
+		'status'         => $failed ? 'fail' : 'pass',
+		'golden'         => $golden_path,
+		'dialect'        => $dialect_path,
+		'total'          => $total,
+		'passed'         => $passed,
+		'failed'         => $failed,
+		'mismatches'     => \@mismatches,
+		'setup_failures' => \@setup_failures,
+		'cases'          => \%detail,
+	};
 	if (@setup_failures) {
 		print STDERR "jawnql_differential: jawnql setup failures:\n  " . join("\n  ", @setup_failures) . "\n";
 	}
 	if (@mismatches) {
 		print STDERR "jawnql_differential: " . scalar(@mismatches) . " mismatches against SQLite golden:\n  "
 			. join("\n  ", @mismatches[0 .. ($#mismatches > 19 ? 19 : $#mismatches)]) . "\n";
-		return 1;
+		return (1, $report);
 	}
-	print "jawnql_differential: jawnql matches SQLite golden on " . scalar(keys %cases) . " cases and "
-		. scalar(keys %errors) . " error cases\n";
-	return 0;
+	print "jawnql_differential: jawnql matches SQLite golden on " . scalar(keys %{ $golden->{'dialect'}{'cases'} })
+		. ' cases and ' . scalar(keys %{ $golden->{'dialect'}{'errors'} || {} }) . " error cases\n";
+	return (0, $report);
 }
 
 # --- coverage ----------------------------------------------------------------
@@ -511,11 +625,19 @@ my $golden_path  = rooted($golden_rel);
 my $corpus_path  = rooted($corpus_rel);
 
 if ($engine eq 'jawnql') {
-	exit compare_jawnql($golden_path, $dialect_path, $jawnql_cmd);
+	my ($rc, $report) = compare_jawnql($golden_path, $dialect_path, $jawnql_cmd);
+	emit_report($report, $opt{'report'}) if defined $opt{'report'};
+	exit $rc;
 }
 
 my $golden = run_sqlite($schema_path, $dialect_path);
 my ($cov_ok, $missing, $extra) = check_coverage($corpus_path, $golden);
+
+if (defined $opt{'report'}) {
+	my $stored = -e $golden_path ? eval { JSON::PP->new->utf8->decode(slurp($golden_path)) } : undef;
+	emit_report(sqlite_report($golden, $stored), $opt{'report'});
+	if (!length($opt{'report'})) { exit 0 }
+}
 
 if ($opt{'coverage'}) {
 	if ($cov_ok) {

@@ -38,6 +38,8 @@
 #   --budgets FILE          budget fixture (default t/fixtures/jawnql-scorecard-budgets.json)
 #   --corpus FILE           SQL corpus (default t/fixtures/jawnql-sql-corpus.json)
 #   --differential-json F   differential oracle summary to fold into correctness
+#   --differential-cmd C   run scripts/jawnql_differential.pl against a jawnql adapter command
+#   --dialect FILE         differential fixture for --differential-cmd (default t/fixtures/jawnql-dialect.sql)
 #   --repeat N              timed runs per query (default 25)
 #   --writes N              synthetic probe rows (default 500)
 #   --slice LABEL           slice label for the markdown row (default "base")
@@ -65,6 +67,7 @@ use FindBin ();
 use Getopt::Long qw(GetOptions);
 use JSON::PP ();
 use Time::HiRes qw(time);
+use File::Temp ();
 
 our $SCHEMA = 'jawnql-scorecard/1';
 
@@ -113,6 +116,8 @@ usage: perl scripts/jawnql_scorecard.pl [options]
   --budgets FILE          budget fixture (default t/fixtures/jawnql-scorecard-budgets.json)
   --corpus FILE           SQL corpus (default t/fixtures/jawnql-sql-corpus.json)
   --differential-json F   differential oracle summary to fold into correctness
+  --differential-cmd C    run the differential oracle against this jawnql adapter command
+  --dialect FILE          differential fixture for --differential-cmd (default t/fixtures/jawnql-dialect.sql)
   --repeat N              timed runs per query (default 25)
   --writes N              synthetic probe rows (default 500)
   --slice LABEL           slice label for the markdown row (default "base")
@@ -314,6 +319,45 @@ sub compare_profile {
 	return { gates => \@gates, status => $status };
 }
 
+sub run_differential_oracle {
+	my ($root, $cmd, $dialect, $golden, $corpus) = @_;
+	my $oracle = File::Spec->catfile($root, 'scripts', 'jawnql_differential.pl');
+	for my $need ([$oracle, 'differential oracle script'], [$dialect, 'dialect fixture'], [$golden, 'differential golden']) {
+		next if defined $need->[0] && -f $need->[0];
+		return { status => 'fail', total => 0, passed => 0, failed => 1,
+			note => "missing $need->[1]: " . ($need->[0] // '(none)') };
+	}
+	my ($fh, $tmp) = File::Temp::tempfile('jawnql-diff-report-XXXXXX', TMPFILE => 1, UNLINK => 1);
+	close $fh if $fh;
+	my @cmd = ($^X, $oracle, '--root', $root, '--dialect', $dialect, '--golden', $golden,
+		'--corpus', $corpus, '--engine', 'jawnql', '--jawnql-cmd', $cmd, '--report', $tmp);
+	# Capture the oracle's stdout so the scorecard's own stdout stays pure JSON;
+	# its stderr (mismatch lines) still reaches the caller's diagnostic stream.
+	my $pid = open(my $oracle_out, '-|', @cmd);
+	my $exit = 127;
+	if ($pid) {
+		my $ignored = do { local $/; <$oracle_out> };
+		close $oracle_out;
+		$exit = $? >> 8;
+	}
+	my $data;
+	if (open(my $in, '<:raw', $tmp)) {
+		local $/;
+		my $raw = <$in>;
+		close $in;
+		$data = eval { JSON::PP->new->decode(defined $raw ? $raw : '') };
+	}
+	unlink $tmp;
+	unless (ref $data eq 'HASH') {
+		return { status => 'fail', total => 0, passed => 0, failed => 1, exit => $exit,
+			note => 'differential oracle produced no JSON report' };
+	}
+	my %out = %$data;
+	$out{'status'} = ($exit == 0 && ($data->{'status'} // '') eq 'pass') ? 'available' : 'fail';
+	$out{'exit'} = $exit;
+	return \%out;
+}
+
 sub corpus_summary {
 	my ($path) = @_;
 	if (!defined $path || !-f $path) {
@@ -427,13 +471,23 @@ sub aggregate_markdown_row {
 	my $diff_status = $report->{'correctness'}{'differential'}{'status'} // 'pending';
 	if ($diff_status eq 'available') {
 		my $ds = $report->{'correctness'}{'differential'};
-		$corr .= defined $ds->{'golden'}
-			? sprintf('; differential golden (%d dialect cases, %d probes)',
-				$ds->{'dialect_cases'} // 0, $ds->{'schema_probes'} // 0)
-			: '; differential available';
+		if (defined $ds->{'total'}) {
+			$corr .= sprintf('; differential oracle (%d/%d passed)',
+				$ds->{'passed'} // 0, $ds->{'total'} // 0);
+		}
+		elsif (defined $ds->{'golden'}) {
+			$corr .= sprintf('; differential golden (%d dialect cases, %d probes)',
+				$ds->{'dialect_cases'} // 0, $ds->{'schema_probes'} // 0);
+		}
+		else {
+			$corr .= '; differential available';
+		}
 	}
 	elsif ($diff_status eq 'fail') {
-		$corr .= '; differential fail';
+		my $ds = $report->{'correctness'}{'differential'} || {};
+		$corr .= defined $ds->{'total'}
+			? sprintf('; differential oracle fail (%d/%d passed)', $ds->{'passed'} // 0, $ds->{'total'} // 0)
+			: '; differential fail';
 	}
 	if (@jawnql) {
 		my @bad = grep { ($report->{'profiles'}{$_}{'compare'}{'status'} // '') ne 'pass' } @profiles;
@@ -558,6 +612,8 @@ sub main {
 		'budgets=s'       => \$opt{'budgets'},
 		'corpus=s'        => \$opt{'corpus'},
 		'differential-json=s' => \$opt{'differential_json'},
+		'differential-cmd=s'  => \$opt{'differential_cmd'},
+		'dialect=s'       => \$opt{'dialect'},
 		'repeat=i'        => \$opt{'repeat'},
 		'writes=i'        => \$opt{'writes'},
 		'slice=s'         => \$opt{'slice'},
@@ -583,6 +639,8 @@ sub main {
 		: File::Spec->catfile($root, 't', 'fixtures', 'jawnql-sql-corpus.json');
 	my $differential_path = defined $opt{'differential_json'} ? $opt{'differential_json'}
 		: File::Spec->catfile($root, 't', 'fixtures', 'jawnql-differential.json');
+	my $dialect_path = defined $opt{'dialect'} ? $opt{'dialect'}
+		: File::Spec->catfile($root, 't', 'fixtures', 'jawnql-dialect.sql');
 	my $doc_path = defined $opt{'doc'} ? $opt{'doc'}
 		: File::Spec->catfile($root, 'docs', 'jawnql-scorecard.md');
 
@@ -722,10 +780,25 @@ sub main {
 		corpus       => corpus_summary($corpus_path),
 		differential => differential_summary($differential_path),
 	};
-	if ($opt{'compare_sqlite'} && ($report{'correctness'}{'differential'}{'status'} // '') eq 'available') {
+	my $oracle_ran = 0;
+	if (defined $opt{'differential_cmd'} && length $opt{'differential_cmd'}) {
+		$oracle_ran = 1;
+		my $drep = run_differential_oracle($root, $opt{'differential_cmd'}, $dialect_path,
+			$differential_path, $corpus_path);
+		$report{'correctness'}{'differential'} = $drep;
+		$report{'differential_cmd'} = $opt{'differential_cmd'};
+		my $ok = ($drep->{'status'} // '') eq 'available';
+		push @gate_rows, {
+			name   => 'differential_oracle',
+			status => $ok ? 'pass' : 'fail',
+			detail => sprintf('differential oracle %d/%d passed (%d failed)',
+				$drep->{'passed'} // 0, $drep->{'total'} // 0, $drep->{'failed'} // 0),
+		};
+	}
+	if (!$oracle_ran && $opt{'compare_sqlite'} && ($report{'correctness'}{'differential'}{'status'} // '') eq 'available') {
 		# non-fatal record; parity gate is per query
 	}
-	elsif ($opt{'compare_sqlite'} && ($report{'correctness'}{'differential'}{'status'} // '') eq 'fail') {
+	elsif (!$oracle_ran && $opt{'compare_sqlite'} && ($report{'correctness'}{'differential'}{'status'} // '') eq 'fail') {
 		push @gate_rows, { name => 'differential_corpus', status => 'fail',
 			detail => 'differential report has failures' };
 	}

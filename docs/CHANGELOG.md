@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7825 - jawnql: differential oracle report and scorecard --differential-cmd wiring
 - v0.1.7824 - ui: every explicitly clickable control shows the pointer hand (CSS control rule + runtime clickable marker), not only buttons carrying the .hover class; Claims work-board cards get the hand too
 - v0.1.7823 - Team leader job watch: notify the leader of claimed, stale, closed or changed purview jobs
 - v0.1.7822 - Reading: reconcile help, reader and domain comment with the home PDF extractor (follow-up 727) Help says PDF text is extracted on the House and reflowed; drop dead client_extract pdfjs branch and never-set open field; header names JawnOS::PDF::Text. Jawn-Job: 00000727

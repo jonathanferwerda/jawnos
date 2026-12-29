@@ -381,6 +381,10 @@ with no gate regression; the cutover gate compares the live house snapshot befor
   `t/fixtures/jawnql-differential.json`. `--check` compares the live SQLite run with the golden;
   `--coverage` requires every corpus feature to be tagged by a fixture statement; a future jawnql
   engine compares through `--engine jawnql --jawnql-cmd CMD` (one JSON line in, one out).
+  `--report[=PATH]` writes the `jawnql-differential-report/1` summary
+  `{status, engine, total, passed, failed, ...}` for SQLite or jawnql, and
+  `scripts/jawnql_scorecard.pl --differential-cmd CMD` runs the oracle and folds that report into
+  the scorecard correctness cell and a `differential_oracle` gate.
 - Unsupported constructs found in the wild and their owner slices (also in the corpus fixture's
   `unsupported` array): FTS5/virtual tables/MATCH/bm25/aux/vocab and FTS sync triggers -> slice 5
   `jawnql-5-fts-vectors`; JDoc `->`/`->>` path operators and paths -> slice 6b

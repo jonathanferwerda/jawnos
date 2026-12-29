@@ -20,6 +20,9 @@ perl scripts/jawnql_scorecard.pl --compare-sqlite
 # machine-readable report, or the markdown row for this slice
 perl scripts/jawnql_scorecard.pl --compare-sqlite --json
 perl scripts/jawnql_scorecard.pl --compare-sqlite --slice 1 --record
+
+# gate the dialect differential against a jawnql adapter command
+perl scripts/jawnql_scorecard.pl --compare-sqlite --differential-cmd CMD --json
 ```
 
 `scripts/jawnql_scorecard.pl` measures each profile in
@@ -41,6 +44,15 @@ startup, storage, CPU, memory and fsync/wakeup bounds against SQLite. A gate reg
 exits 1. `--strict` (or `--require-jawnql`) makes a pending jawnql side a failure for
 slices whose engine must exist.
 
+`--differential-cmd CMD` runs the dialect differential oracle against a jawnql
+adapter command (with `--differential-json FILE` for the golden and `--dialect
+FILE`, default `t/fixtures/jawnql-dialect.sql`): the scorecard invokes
+`scripts/jawnql_differential.pl --engine jawnql --jawnql-cmd CMD --report FILE`,
+folds the `{total, passed, failed}` report into the correctness cell as
+`differential oracle (N/M passed)` and records a `differential_oracle` gate that
+fails on any case, error-parity or setup mismatch (exit 1). Without that flag the
+golden is reported statically.
+
 The SQL corpus and differential oracle belong to the slice 0 corpus work
 (`scripts/jawnql_sql_corpus.pl`, `scripts/jawnql_differential.pl`,
 `t/fixtures/jawnql-sql-corpus.json`, `t/fixtures/jawnql-differential.json`). The
@@ -50,8 +62,9 @@ correctness cell reads `corpus available (<N> statements, <M> unsupported assign
 It reads the differential golden `t/fixtures/jawnql-differential.json` by default (or
 `--differential-json FILE`), counting `dialect.cases`, `schema_probes` and `coverage`
 features and reporting `differential golden (...)`; a `{total, passed, failed}`
-comparison report is folded into the correctness gate too. Missing fixtures keep the
-cell `pending`.
+comparison report (written by `scripts/jawnql_differential.pl --report[=PATH]`, or
+produced by `--differential-cmd`) is folded into the correctness gate too. Missing
+fixtures keep the cell `pending`.
 
 ## What is measured
 

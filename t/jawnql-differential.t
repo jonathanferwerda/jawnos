@@ -154,6 +154,29 @@ like($g->{'sqlite_version'}, qr/^\d+\.\d+/, 'the SQLite version is recorded');
 # --- --check detects drift ---------------------------------------------------
 my $tmp = tempdir(CLEANUP => 1);
 
+# --- --report summary on the SQLite baseline --------------------------------
+{
+	my $rep = "$tmp/sqlite-report.json";
+	my ($rrc, $rout, $rerr) = run_differential('--report', $rep);
+	is($rrc, 0, '--report runs the SQLite baseline') or diag("$rout$rerr");
+	my $r = eval { JSON::PP->new->utf8->decode(slurp($rep)) };
+	is(ref $r, 'HASH', '--report writes a JSON report') or diag("$@");
+	is($r->{'schema'}, 'jawnql-differential-report/1', 'report schema');
+	is($r->{'engine'}, 'sqlite', 'report engine is sqlite');
+	is($r->{'status'}, 'pass', 'the SQLite baseline matches the golden');
+	is($r->{'total'}, 48, '48 dialect checks');
+	is($r->{'passed'}, 48, 'all passed');
+	is($r->{'failed'}, 0, 'none failed');
+	is($r->{'schema_matches'}, JSON::PP::true, 'schema matches the golden');
+	is($r->{'schema_probes_passed'}, 12, 'twelve schema probes passed');
+	is(scalar(keys %{ $r->{'cases'} || {} }), 48, 'every case has a verdict');
+
+	my ($src, $sout, $serr) = run_differential('--report');
+	is($src, 0, '--report without a path prints the report');
+	my $sr = eval { JSON::PP->new->utf8->decode($sout) };
+	is(ref $sr eq 'HASH' ? $sr->{'status'} : undef, 'pass', 'stdout report is the JSON summary');
+}
+
 {
 	my $d2 = "$tmp/modified-dialect.sql";
 	write_text($d2, slurp("$root/t/fixtures/jawnql-dialect.sql") . "\n-- \@case extra_case\nSELECT 1 AS extra;\n");
@@ -219,15 +242,25 @@ if ($sql =~ /^\s*SELECT 1 AS x\s*$/i) {
 }
 PERL
 {
+	my $good_report = "$tmp/good-report.json";
 	my ($arc, $aout, $aerr) = run_differential(
 		'--dialect', $mini_dialect,
 		'--golden', $mini_golden,
 		'--engine', 'jawnql',
 		'--jawnql-cmd', "$^X $good_adapter",
+		'--report', $good_report,
 		'--verbose',
 	);
 	is($arc, 0, 'a matching jawnql adapter passes the golden comparison') or diag("$aout$aerr");
 	like($aout, qr/matches SQLite golden on 1 cases and 1 error cases/, 'and reports the matched cases');
+	my $gr = eval { JSON::PP->new->utf8->decode(slurp($good_report)) };
+	is(ref $gr, 'HASH', 'the adapter comparison writes a report') or diag("$@");
+	is($gr->{'engine'}, 'jawnql', 'report engine is jawnql');
+	is($gr->{'status'}, 'pass', 'report status pass');
+	is($gr->{'total'}, 2, 'two checks (one case, one error parity)');
+	is($gr->{'passed'}, 2, 'both passed');
+	is($gr->{'failed'}, 0, 'none failed');
+	is_deeply($gr->{'mismatches'}, [], 'no mismatches listed');
 }
 
 my $bad_adapter = "$tmp/bad-adapter.pl";
@@ -240,15 +273,24 @@ my $line = <STDIN>;
 print JSON::PP->new->utf8->encode({ 'error' => 'not implemented' }), "\n";
 PERL
 {
+	my $bad_report = "$tmp/bad-report.json";
 	my ($arc, $aout, $aerr) = run_differential(
 		'--dialect', $mini_dialect,
 		'--golden', $mini_golden,
 		'--engine', 'jawnql',
 		'--jawnql-cmd', "$^X $bad_adapter",
+		'--report', $bad_report,
 	);
 	is($arc, 1, 'a mismatching jawnql adapter fails the comparison');
 	like($aerr, qr/mismatches against SQLite golden/, 'and names the mismatches');
 	like($aerr, qr/one: jawnql errored/, 'including the failing case');
+	my $br = eval { JSON::PP->new->utf8->decode(slurp($bad_report)) };
+	is(ref $br, 'HASH', 'the failing comparison writes a report') or diag("$@");
+	is($br->{'status'}, 'fail', 'report status fail');
+	is($br->{'total'}, 2, 'two checks');
+	is($br->{'passed'}, 1, 'the error-parity check still passed');
+	is($br->{'failed'}, 1, 'the case failed');
+	like($br->{'mismatches'}[0] // '', qr/one: jawnql errored/, 'the mismatch is recorded in the report');
 }
 
 done_testing();

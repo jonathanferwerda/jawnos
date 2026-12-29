@@ -431,5 +431,67 @@ MUTATE
 	my ($latency) = grep { $_->{'name'} eq 'query_latency' } @{ $r->{'profiles'}{'house'}{'compare'}{'gates'} };
 	is($latency->{'status'}, 'fail', 'latency budget gate fails');
 }
+# --- --differential-cmd wires the differential oracle into the scorecard -----
+{
+	my $mini_dialect = "$work/diff-dialect.sql";
+	spew($mini_dialect, "-- \@case one\nSELECT 1 AS x;\n\n-- \@error bad\nINSERT INTO nope VALUES (1);\n");
+	my $mini_golden = "$work/diff-golden.json";
+	my ($wout, $wexit) = run_cmd($^X, "$root/scripts/jawnql_differential.pl",
+		'--root', $root, '--schema', "$root/database/schema.sql",
+		'--dialect', $mini_dialect, '--golden', $mini_golden, '--write-golden');
+	is($wexit, 0, 'mini differential golden recorded for the scorecard test') or diag($wout);
+
+	my $good_diff = "$work/diff-good.pl";
+	spew($good_diff, <<'PERL');
+use strict;
+use warnings;
+use JSON::PP;
+local $/;
+my $req = JSON::PP->new->utf8->decode(<STDIN>);
+my $sql = $req->{'sql'} // '';
+if ($sql =~ /^\s*SELECT 1 AS x\s*$/i) {
+	print JSON::PP->new->utf8->encode({ columns => ['x'], rows => [[['integer', '1']]] }), "\n";
+} else {
+	print JSON::PP->new->utf8->encode({ error => 'no such table: nope' }), "\n";
+}
+PERL
+	my ($out, $exit) = run_cmd($^X, $scorecard,
+		'--only', 'house', '--db', "house=$db_path", '--fixtures', $queries_fixture,
+		'--budgets', $generous_file, @no_corpus,
+		'--differential-json', $mini_golden, '--dialect', $mini_dialect,
+		'--differential-cmd', "$^X $good_diff",
+		'--repeat', '1', '--writes', '5', '--slice', 'test-diff', '--json');
+	is($exit, 0, 'scorecard passes with a matching differential adapter') or diag($out);
+	my $r = eval { JSON::PP->new->decode($out) };
+	is($r->{'correctness'}{'differential'}{'status'}, 'available', 'differential report folded as available');
+	is($r->{'correctness'}{'differential'}{'total'}, 2, 'differential report total folded');
+	is($r->{'correctness'}{'differential'}{'passed'}, 2, 'differential report passed folded');
+	is($r->{'correctness'}{'differential'}{'failed'}, 0, 'differential report failed folded');
+	my ($gate) = grep { $_->{'name'} eq 'differential_oracle' } @{ $r->{'gate'}{'checks'} || [] };
+	ok($gate, 'a differential_oracle gate row is recorded');
+	is($gate->{'status'}, 'pass', 'the differential gate passes');
+
+	my $bad_diff = "$work/diff-bad.pl";
+	spew($bad_diff, <<'PERL');
+use strict;
+use warnings;
+use JSON::PP;
+local $/;
+<STDIN>;
+print JSON::PP->new->utf8->encode({ error => 'not implemented' }), "\n";
+PERL
+	my ($bout, $bexit) = run_cmd($^X, $scorecard,
+		'--only', 'house', '--db', "house=$db_path", '--fixtures', $queries_fixture,
+		'--budgets', $generous_file, @no_corpus,
+		'--differential-json', $mini_golden, '--dialect', $mini_dialect,
+		'--differential-cmd', "$^X $bad_diff",
+		'--repeat', '1', '--writes', '5', '--slice', 'test-diff-fail', '--json');
+	is($bexit, 1, 'scorecard fails on a mismatching differential adapter');
+	my $br = eval { JSON::PP->new->decode($bout) };
+	is($br->{'correctness'}{'differential'}{'status'}, 'fail', 'differential report folded as fail');
+	is($br->{'correctness'}{'differential'}{'failed'}, 1, 'one differential check failed');
+	my ($bgate) = grep { $_->{'name'} eq 'differential_oracle' } @{ $br->{'gate'}{'checks'} || [] };
+	is($bgate->{'status'}, 'fail', 'the differential gate fails');
+}
 
 done_testing();
