@@ -9,9 +9,10 @@ package subs;
 # names.lock (a separate lock, so a team or peasant write holding the board lock
 # can read or set a name without nesting the same lock).
 #
-# Active means the record was updated inside agent_name_active_secs() or the
-# agent still has a live board presence (a peasant record, a non-stale team
-# membership, or a recent claim). An inactive name may be claimed again.
+# Active means the record was updated inside agent_name_active_secs() (one
+# hour) or the agent still has a live board presence (a peasant with an
+# unexpired lease, a non-stale team membership, or a claim whose pulse is
+# inside its lease). An inactive name may be claimed again.
 # The active names are listed when an agent gets its privacy scope, so it can
 # pick a fresh one instead of duplicating another agent.
 
@@ -26,11 +27,11 @@ use JSON::PP ();
 my $DIR_NAME       = 'agent-claims';
 my $NAMES_FILE     = 'names.json';
 my $LOCK_NAME      = 'names.lock';
-my $ACTIVE_SECS    = 12 * 3600;
+my $ACTIVE_SECS    = 3600;
 my $MIN_NAME_LEN   = 3;
 my $MAX_NAME_LEN   = 40;
 my $MAX_RECORDS    = 512;
-my $CLAIM_ACTIVE   = 12 * 3600;
+my $CLAIM_ACTIVE   = 3600;
 
 my %RESERVED = map { $_ => 1 } qw(all leader team teams peasantry pool idle);
 
@@ -203,10 +204,20 @@ sub _read_json_file {
 	return ref $d eq 'HASH' ? $d : undef;
 }
 
-# Agents that still hold a live board record: a peasant in the pool, a team
-# member not done/lost and seen inside the stale window, or a claim updated
-# inside the active window. Names the board itself confirms are active even
-# when the name registry has not been touched for a while.
+# Parse a board epoch (seconds, tolerating milliseconds) as integer seconds.
+sub _name_epoch_secs {
+	my ($v) = @_;
+	return undef unless defined $v && !ref $v && "$v" =~ /^\d+(?:[.]\d+)?$/;
+	my $n = int($v);
+	$n = int($n / 1000) if $n > 1_000_000_000_000;
+	return $n;
+}
+
+# Agents that still hold a live board record: a peasant whose lease has not
+# expired, a team member not done/lost and seen inside the stale window, or a
+# claim updated inside the active window whose pulse is inside its lease.
+# Names the board itself confirms are active even when the name registry has
+# not been touched for a while.
 sub agent_name_board_presence {
 	my ($common, $now) = @_;
 	$now = time() unless defined $now && !ref $now && "$now" =~ /^\d+$/;
@@ -218,7 +229,18 @@ sub agent_name_board_presence {
 			my $p = _read_json_file("$pdir/$name");
 			next unless ref $p eq 'HASH';
 			my $a = $p->{'agent'};
-			$present{"$a"} = 1 if agent_name_valid_agent($a);
+			next unless agent_name_valid_agent($a);
+			my $st = lc($p->{'status'} // 'idle');
+			next if $st eq 'off_lease';
+			my $lease = _name_epoch_secs($p->{'lease_until'});
+			my $live;
+			if (defined $lease) {
+				$live = $lease > $now ? 1 : 0;
+			} else {
+				my $seen = _name_epoch_secs($p->{'last_seen'} // $p->{'updated_at'} // $p->{'parked_at'});
+				$live = (!defined $seen || ($now - $seen) <= $ACTIVE_SECS) ? 1 : 0;
+			}
+			$present{"$a"} = 1 if $live;
 		}
 		closedir $dh;
 	}
@@ -232,9 +254,8 @@ sub agent_name_board_presence {
 				next unless ref $m eq 'HASH' && agent_name_valid_agent($a);
 				my $st = lc($m->{'status'} // 'joined');
 				next if $st eq 'done' || $st eq 'lost';
-				my $seen = $m->{'last_seen'};
-				if (!defined $seen || !ref $seen || "$seen" !~ /^\d+(?:[.]\d+)?$/
-					|| ($now - int($seen)) <= 3600) {
+				my $seen = _name_epoch_secs($m->{'last_seen'});
+				if (!defined $seen || ($now - $seen) <= $ACTIVE_SECS) {
 					$present{"$a"} = 1;
 				}
 			}
@@ -247,10 +268,16 @@ sub agent_name_board_presence {
 			next unless ref $c eq 'HASH';
 			my $a = $c->{'agent'};
 			next unless agent_name_valid_agent($a);
-			my $u = $c->{'updated'} // $c->{'started'};
-			if (!defined $u || !ref $u || "$u" !~ /^\d+(?:[.]\d+)?$/
-				|| ($now - int($u)) <= $CLAIM_ACTIVE) {
-				$present{"$a"} = 1;
+			my $u = _name_epoch_secs($c->{'updated'} // $c->{'started'});
+			if (!defined $u || ($now - $u) <= $CLAIM_ACTIVE) {
+				my $live = 1;
+				my $pulse = _name_epoch_secs($c->{'pulse'});
+				if (defined $u && defined $pulse) {
+					my $lease = _name_epoch_secs($c->{'lease_ttl'});
+					$lease = $ACTIVE_SECS unless defined $lease && $lease > 0;
+					$live = 0 if ($now - $pulse) >= $lease;
+				}
+				$present{"$a"} = 1 if $live;
 			}
 		}
 		closedir $dh;
@@ -479,6 +506,35 @@ sub agent_name_set {
 		};
 	}
 	return wantarray ? ($out, $err) : $out;
+}
+
+# Remove name records that are no longer active. By default a record survives
+# while its agent is inside the active window or holds live board presence;
+# force => 1 ignores the updated_at grace and keeps only names with live board
+# presence, so a tidy sweep can clear agents that are gone. Returns
+# (removed_names, '').
+sub agent_name_prune {
+	my ($common, %o) = @_;
+	my $now = (defined $o{'now'} && !ref $o{'now'} && "$o{'now'}" =~ /^\d+$/) ? int($o{'now'}) : time();
+	my $force = $o{'force'} ? 1 : 0;
+	my $active_secs = (defined $o{'active_secs'} && !ref $o{'active_secs'} && "$o{'active_secs'}" =~ /^\d+$/)
+		? int($o{'active_secs'}) : $ACTIVE_SECS;
+	my $removed = agent_name_with_lock($common, sub {
+		my $all = agent_name_load($common);
+		my $present = agent_name_board_presence($common, $now);
+		my @gone;
+		for my $key (sort keys %$all) {
+			my $rec = $all->{$key};
+			next unless ref $rec eq 'HASH';
+			my $probe = $force ? { %$rec, updated_at => 0 } : $rec;
+			next if _agent_name_is_active($probe, $common, $now, $active_secs, $present);
+			push @gone, (defined $rec->{'name'} && length "$rec->{'name'}" ? "$rec->{'name'}" : $key);
+			delete $all->{$key};
+		}
+		agent_name_save($common, $all) if @gone;
+		return \@gone;
+	});
+	return (ref $removed eq 'ARRAY' ? $removed : [], '');
 }
 
 # The compact identity block an agent sees when it gets its privacy scope (or

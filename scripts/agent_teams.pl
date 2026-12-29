@@ -73,7 +73,7 @@ my %opt = (
 	character => undef, model => undef, 'model-reason' => undef, capabilities => undef,
 	note => undef, ttl => undef, 'reply-all' => 0, status => undef,
 	kind => undef, limit => undef, feedback => undef, job => undef, queue => 0, stale => undef,
-	name => undef,
+	name => undef, prune => 0, force => 0,
 );
 GetOptions(
 	'agent=s'          => \$opt{'agent'},
@@ -115,6 +115,8 @@ GetOptions(
 	'queue!'           => \$opt{'queue'},
 	'stale=i'          => \$opt{'stale'},
 	'name=s'           => \$opt{'name'},
+	'prune'            => \$opt{'prune'},
+	'force'            => \$opt{'force'},
 ) or usage(2);
 
 usage(0) if $opt{'help'};
@@ -141,7 +143,7 @@ sub usage {
 agent_teams.pl - durable leader/worker teams on the claim/job board
 
   create  [--leader A] [--id T] [--if-missing] [--root-job J] [--task T] [--agent A] [--json]   # leader optional; none creates a leaderless team
-  name    [--agent A] [--name NAME] [--json]   # give this agent a unique human-readable name, or list active names
+  name    [--agent A] [--name NAME] [--prune [--force]] [--json]   # give this agent a unique human-readable name, list active names, or prune inactive names
   join    --id T [--agent A] [--role worker|leader] [--thread N] [--host H]
           [--notify|--no-notify] [--json]     # self-join an existing team (any runtime)
   add     --id T --agent A [--role worker|leader] [--thread N] [--host H]
@@ -283,7 +285,16 @@ if ($cmd eq 'name') {
 		push @parts, "$m (male)" if defined $m && length $m;
 		return @parts ? 'recommended names: ' . join(', ', @parts) : '';
 	};
-	if (defined $want && !ref $want && length "$want") {
+	my $want_prune = $opt{'prune'} || (@ARGV && $ARGV[0] eq 'prune');
+	if ($want_prune) {
+		fail(2, 'name prune cannot be combined with --name') if defined $want && !ref $want && length "$want";
+		my ($removed, $err) = subs::agent_name_prune($common, force => ($opt{'force'} ? 1 : 0));
+		fail(1, $err) if $err;
+		my @gone = @{ ref $removed eq 'ARRAY' ? $removed : [] };
+		emit({ removed => \@gone, count => scalar(@gone) },
+			'pruned ' . scalar(@gone) . ' inactive name(s)' . (@gone ? ': ' . join(', ', @gone) : ''));
+	}
+	elsif (defined $want && !ref $want && length "$want") {
 		my ($rec, $err) = subs::agent_name_set($common, $who, "$want");
 		if ($err) {
 			my $rows = eval { subs::agent_name_list($common) } || [];

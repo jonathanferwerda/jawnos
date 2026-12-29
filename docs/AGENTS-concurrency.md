@@ -309,6 +309,14 @@ The board is advisory state for agents, not a gate: the pre-commit hook, the lan
 `VERSION` lock still enforce the rules they own. A thread that crashes leaves a claim that goes
 stale on its lease; nothing depends on a clean release.
 
+**House tidy.** A cleanup sweep (skill `tidy`) closes abandoned teams
+(`agent_teams.pl close-team`), reaps/removes expired peasants, prunes stale claims
+(`agent_claim.pl prune`) and inactive names (`agent_teams.pl name prune --force`; the name active
+window is one hour, `agent_name_active_secs()`, and live board presence means an unexpired peasant
+lease, a non-stale team member or a claim pulse inside its lease), stops stray tests/probes on
+this box and the phone/laptop/table over `remote_machine.pl ssh`, salvages real unlanded work
+through the landing queue, and sweeps landed worktrees with `worktree_gc.pl --trunk working --apply`.
+
 ### Persistent jobs: the agent whiteboard
 
 Claims are ephemeral and disappear when released; the job board keeps the backlog, caveats, risks,
