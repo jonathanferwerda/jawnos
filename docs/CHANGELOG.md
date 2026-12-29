@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7746 - ide: let the navbar row scroll horizontally on narrow/mobile windows
 - v0.1.7745 - downloads: the app release names 0.118.575 (jawnos-app-1573-0.118.575.apk)
 - v0.1.7744 - MCP: jawnos_loiter job condition + 30-minute default; team assign carries job id
 - v0.1.7743 - jawn-web: wrap() keeps null host results null; call errors name the callee kind (job 00000420)

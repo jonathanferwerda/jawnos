@@ -98,6 +98,8 @@ like($ide, qr{include 'apps/intelligence/claim_board'}, 'the claims pane reuses 
 like($ide, qr/data-signature=/, 'the pane carries the board signature for a no-flash first poll');
 like($ide, qr/\.ide_mode_loading\b/, 'the IDE styles the mode-switch loading pane');
 like($ide, qr/\.ide_mode_loading_spinner/, 'the loading pane has a spinner');
+like($ide, qr/#ide_navbar\s*\{[^}]*overflow-x:\s*(?:auto|scroll)\s*;/s, 'the navbar row scrolls sideways when the window is too narrow for its buttons');
+like($ide, qr/#ide_navbar\s*\{[^}]*overflow-y:\s*hidden\s*;/s, 'the scrolling navbar keeps the vertical axis clipped instead of showing a second bar');
 like($ide, qr/ideClaimsBoot/, 'the template boots the claims poll in claims mode');
 like($ide, qr/\.claim_progress_project/, 'the Progress project cards are styled');
 like($ide, qr/\.claim_progress_bar/, 'the Progress bars are styled');

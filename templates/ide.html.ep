@@ -28,6 +28,13 @@
 		padding: 0 10px;
 		background: var(--panel-2);
 		border-bottom: 1px solid var(--line);
+		/* The navbar is one non-wrapping line; when the fixed groups (tools, host
+		   picker, Files/Agent/Claims/Land) are wider than a narrow window, scroll the
+		   row sideways so the mode switch stays reachable instead of being clipped.
+		   overflow-y:hidden because overflow-x:auto forces the other axis to auto. */
+		overflow-x: auto;
+		overflow-y: hidden;
+		scrollbar-width: thin;
 	}
 	#ide_navbar .ide_tools { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
 	#ide_navbar .ide_icon {
