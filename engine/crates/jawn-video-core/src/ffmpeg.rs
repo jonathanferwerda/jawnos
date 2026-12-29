@@ -720,6 +720,117 @@ fn parse_frame_rate(value: &str) -> Option<FrameRate> {
     Some(FrameRate::new(numerator, denominator))
 }
 
+/// How a decoded preview frame lines up with the engine master clock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameClockAction {
+    /// Within one frame of the clock: present the frame.
+    Present,
+    /// More than one frame early (PTS ahead of the clock): hold it.
+    Wait,
+    /// More than one frame late (PTS behind the clock): skip to catch up.
+    Drop,
+}
+
+/// The decode-to-clock sync decision for one preview frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FrameClockSync {
+    pub action: FrameClockAction,
+    /// frame PTS minus master clock, ns; positive early/ahead, negative late/behind.
+    pub drift_ns: i64,
+    /// Whole frames late beyond the one-frame tolerance, when dropping.
+    pub late_frames: i64,
+    /// Whole frames early beyond the one-frame tolerance, when waiting.
+    pub early_frames: i64,
+}
+
+/// Align a decoded frame's timeline PTS to the engine master clock.
+///
+/// `frame_pts_ns` is the PTS `next_frame` derives from the decoded index;
+/// `clock_ns` is the engine master position on the same timeline; `frame_ns` is
+/// one frame's duration. The P7 acceptance seam is picture within one frame of
+/// the timeline: within +/- one frame the frame is presented; more than one
+/// frame early waits; more than one frame late is dropped so preview catches up
+/// instead of showing stale video. Pure: no ffmpeg child, surface or clock.
+pub fn frame_clock_sync(frame_pts_ns: i64, clock_ns: i64, frame_ns: i64) -> FrameClockSync {
+    let duration = frame_ns.max(1);
+    let drift = frame_pts_ns.saturating_sub(clock_ns);
+    if drift > duration {
+        let early = (drift / duration).max(1);
+        FrameClockSync { action: FrameClockAction::Wait, drift_ns: drift, late_frames: 0, early_frames: early }
+    } else if drift < -duration {
+        let behind = -drift;
+        let late = (behind / duration).max(1);
+        FrameClockSync { action: FrameClockAction::Drop, drift_ns: drift, late_frames: late, early_frames: 0 }
+    } else {
+        FrameClockSync { action: FrameClockAction::Present, drift_ns: drift, late_frames: 0, early_frames: 0 }
+    }
+}
+
+#[cfg(test)]
+mod clock_sync_tests {
+    use super::*;
+
+    // One 30 fps frame in nanoseconds.
+    const FPS30: i64 = 33_333_333;
+
+    #[test]
+    fn a_frame_on_the_clock_is_present() {
+        let s = frame_clock_sync(1_000_000_000, 1_000_000_000, FPS30);
+        assert_eq!(s.action, FrameClockAction::Present);
+        assert_eq!(s.drift_ns, 0);
+        assert_eq!(s.late_frames, 0);
+        assert_eq!(s.early_frames, 0);
+    }
+
+    #[test]
+    fn late_within_one_frame_still_presents() {
+        // 20 ms late at 30 fps is inside the 33.3 ms one-frame tolerance.
+        let s = frame_clock_sync(1_000_000_000, 1_020_000_000, FPS30);
+        assert_eq!(s.action, FrameClockAction::Present);
+        assert!(s.drift_ns < 0);
+    }
+
+    #[test]
+    fn early_within_one_frame_still_presents() {
+        let s = frame_clock_sync(1_020_000_000, 1_000_000_000, FPS30);
+        assert_eq!(s.action, FrameClockAction::Present);
+    }
+
+    #[test]
+    fn more_than_one_frame_late_drops_to_catch_up() {
+        // 100 ms late is about three 30 fps frames behind the engine clock.
+        let s = frame_clock_sync(1_000_000_000, 1_100_000_000, FPS30);
+        assert_eq!(s.action, FrameClockAction::Drop);
+        assert!(s.late_frames >= 2, "late_frames={}", s.late_frames);
+        assert_eq!(s.early_frames, 0);
+    }
+
+    #[test]
+    fn more_than_one_frame_early_waits() {
+        // PTS 200 ms ahead of the clock: the decoder is early; hold the frame.
+        let s = frame_clock_sync(1_200_000_000, 1_000_000_000, FPS30);
+        assert_eq!(s.action, FrameClockAction::Wait);
+        assert!(s.early_frames >= 2, "early_frames={}", s.early_frames);
+        assert_eq!(s.late_frames, 0);
+    }
+
+    #[test]
+    fn exactly_one_frame_off_is_the_tolerance_edge_and_presents() {
+        let late = frame_clock_sync(1_000_000_000 - FPS30, 1_000_000_000, FPS30);
+        assert_eq!(late.action, FrameClockAction::Present);
+        let early = frame_clock_sync(1_000_000_000 + FPS30, 1_000_000_000, FPS30);
+        assert_eq!(early.action, FrameClockAction::Present);
+    }
+
+    #[test]
+    fn a_zero_frame_duration_is_clamped_without_dividing_by_zero() {
+        // duration clamps to 1 ns; a late frame still classifies and divides by 1.
+        let s = frame_clock_sync(0, 100, 0);
+        assert_eq!(s.action, FrameClockAction::Drop);
+        assert_eq!(s.late_frames, 100);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

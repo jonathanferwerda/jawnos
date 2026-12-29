@@ -1584,6 +1584,8 @@ sleeps when it is unrouted, and the same bus reaches the watch without a second 
 
 ### P7 — Picture and general audio (open-ended, last)
 
+**Decode-to-clock sync seam landed 2026-12-29 (job 00000200; the job stays open for the live/preview tail).** `frame_clock_sync` in `engine/crates/jawn-video-core/src/ffmpeg.rs` aligns a decoded frame's timeline PTS to the engine master clock and decides `Present` / `Wait` / `Drop` within a one-frame tolerance — picture within one frame of the timeline: within +/- one frame the frame is presented, more than one frame early is held, more than one frame late is dropped so preview catches up instead of showing stale video. `clock_sync_tests` pins on-time, within-frame late/early, beyond-tolerance late drop / early wait, the exact one-frame edge and a zero-duration clamp (7 cargo tests green); the crate's existing `FrameRate`, derived-PTS, `decode_arguments` and ffprobe/argv infrastructure is reused. Still open under the same job: wiring the decision into the live decode/preview loop, native-surface/canvas presentation, the staged ffmpeg subprocess and `scripts/build_video.pl`, and the two-camera within-one-frame take via `engine/crates/jawn-audio-core/src/disk.rs` — those need cameras and the ffmpeg build/preview gate the UM2 audio loopback rig does not provide; no end-to-end camera result is claimed.
+
 The timeline gains video: ffmpeg decodes to the engine's clock, the preview is a native surface (or
 the canvas), renders go back through ffmpeg. Also the boring wins: format conversion, normalisation,
 a render queue, a level meter that is true. No codec is written here. Cueing and cue-list
