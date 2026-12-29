@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7880 - jawnql slice 2: WAL group-commit sequencer and idle/lazy checkpoint policy
 - v0.1.7879 - jawnql slice 3: SQLite-dialect SQL lexer, typed AST and corpus-driven parser
 - v0.1.7878 - desktop: ensure ibus/XIM env + ibus autostart in house session (#770) ime_setup.py: graphical-Linux XMODIFIERS/GTK_IM/QT_IM defaults + best-effort ibus-daemon autostart, opt-outs, injectable/never-raises. Wired __init__ env hook + jawnos-desktop launcher ensure_linux_ime(); 16 tests + webengine-interface doc. Live GUI/phone verify stays on #770.
 - v0.1.7877 - jawnql-ffi: build cdylib/staticlib so the FFI artifact is staged (job 776)

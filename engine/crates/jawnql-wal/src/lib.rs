@@ -10,6 +10,13 @@
 
 use std::fmt;
 
+pub mod group_commit;
+
+pub use group_commit::{
+    CheckpointMetrics, CheckpointPolicy, CheckpointReason, CheckpointState, CheckpointTracker,
+    GroupCommitBatch, GroupCommitMetrics, GroupCommitSequencer,
+};
+
 /// Package/crate name for per-crate `-p` test selection and build_jawnql.pl.
 pub const CRATE_NAME: &str = "jawnql-wal";
 /// Crate version from the package manifest.
