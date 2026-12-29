@@ -409,8 +409,11 @@ function thejawnCompanionFreeSpot(spot, o) {
 	for (i = 0; i < windows.length; i++) {
 		if (thejawnCompanionBlocking(box, windows[i], margin)) { return null; }
 	}
+	/* Controls are strict, unlike windows: the bow-depth graze tolerance
+	   above may let him stand over a window's foot, but any overlap with a
+	   clickable control (past its margin) means he is covering a button. */
 	for (i = 0; i < controls.length; i++) {
-		if (thejawnCompanionBlocking(box, controls[i], controlMargin)) { return null; }
+		if (thejawnCompanionOverlaps(box, controls[i], controlMargin)) { return null; }
 	}
 	var softHit = false;
 	for (i = 0; i < soft.length; i++) {

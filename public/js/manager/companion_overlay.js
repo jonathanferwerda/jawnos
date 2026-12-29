@@ -168,18 +168,26 @@ function thejawnOverlayPreparedSpots(spots, vw, vh, w, h, over) {
 }
 
 function thejawnOverlayScore(candidate, obstacles, current) {
-	var hit = 0, activeHit = false, clearance = 100000;
+	var hit = 0, activeHit = false, softHit = false, clearance = 100000;
 	for (var i = 0; i < obstacles.length; i++) {
 		var obstacle = obstacles[i] || {};
+		/* Soft text/pictures (kind "text") never count as a hit, exactly as
+		   in placement.py: they are the tier he may stand on when nothing
+		   hard-clear exists. Treating them as hard here made a #1 spot over
+		   text read as covered forever, so he never came home to it. */
+		var soft = String(obstacle.kind || '').toLowerCase() === 'text';
 		if (thejawnOverlayOverlaps(candidate, obstacle, 0)) {
-			hit += thejawnOverlayOverlapArea(candidate, obstacle)
-				* Math.max(1, thejawnOverlayNum(obstacle.weight, 1));
-			if (obstacle.active) { activeHit = true; }
+			if (soft) { softHit = true; }
+			else {
+				hit += thejawnOverlayOverlapArea(candidate, obstacle)
+					* Math.max(1, thejawnOverlayNum(obstacle.weight, 1));
+				if (obstacle.active) { activeHit = true; }
+			}
 		}
-		clearance = Math.min(clearance, thejawnOverlayGap(candidate, obstacle));
+		if (!soft) { clearance = Math.min(clearance, thejawnOverlayGap(candidate, obstacle)); }
 	}
 	var dx = candidate.left - current.left, dy = candidate.top - current.top;
-	return { hit: hit, active: activeHit, clearance: clearance, distance: Math.sqrt(dx * dx + dy * dy) };
+	return { hit: hit, active: activeHit, soft: softHit, clearance: clearance, distance: Math.sqrt(dx * dx + dy * dy) };
 }
 
 /* The first clear usual spot wins; otherwise the nearest clear cell, then the
@@ -195,15 +203,21 @@ function thejawnOverlayChooseSpot(current, spots, obstacles, vw, vh, w, h, over)
 		top: thejawnOverlayClamp(current && current.top, minTop, maxTop)
 	};
 	var usual = thejawnOverlayPreparedSpots(spots, vw, vh, w, h, o);
+	/* The first hard-clear ranked spot wins; a ranked spot that only covers
+	   text is kept as the soft fallback (still ahead of every grid cell),
+	   mirroring choose_spot in placement.py. */
+	var softSpot = null;
 	for (var i = 0; i < usual.length; i++) {
 		var spotBox = thejawnOverlayBox(usual[i].left, usual[i].top, w, h);
 		var spotScore = thejawnOverlayScore(spotBox, obstacles, current);
 		if (spotScore.hit === 0 && !spotScore.active) {
-			return { left: usual[i].left, top: usual[i].top, free: true, source: 'spot' };
+			var spotEntry = { left: usual[i].left, top: usual[i].top, free: !spotScore.soft, soft: !!spotScore.soft, source: 'spot' };
+			if (!spotScore.soft) { return spotEntry; }
+			if (!softSpot) { softSpot = spotEntry; }
 		}
 	}
 
-	var bestFree = null, bestQuiet = null, bestAny = null;
+	var bestFree = null, bestSoft = null, bestQuiet = null, bestAny = null;
 	var step = 24;
 	for (var left = minLeft; left <= maxLeft + 0.5; left += step) {
 		for (var top = minTop; top <= maxTop + 0.5; top += step) {
@@ -211,14 +225,22 @@ function thejawnOverlayChooseSpot(current, spots, obstacles, vw, vh, w, h, over)
 			var score = thejawnOverlayScore(candidate, obstacles, current);
 			var entry = {
 				left: left, top: top,
-				free: score.hit === 0 && !score.active,
+				free: score.hit === 0 && !score.active && !score.soft,
+				soft: !!score.soft,
 				clearance: score.clearance, distance: score.distance
 			};
+			var hardFree = score.hit === 0 && !score.active;
 			if (entry.free && (bestFree === null
 					|| entry.distance < bestFree.distance - 0.01
 					|| (Math.abs(entry.distance - bestFree.distance) <= 0.01
 						&& entry.clearance > bestFree.clearance))) {
 				bestFree = entry;
+			}
+			if (hardFree && (bestSoft === null
+					|| entry.distance < bestSoft.distance - 0.01
+					|| (Math.abs(entry.distance - bestSoft.distance) <= 0.01
+						&& entry.clearance > bestSoft.clearance))) {
+				bestSoft = entry;
 			}
 			var key = [score.hit, -score.clearance, score.distance];
 			if (!score.active) {
@@ -237,10 +259,29 @@ function thejawnOverlayChooseSpot(current, spots, obstacles, vw, vh, w, h, over)
 			}
 		}
 	}
-	var pick = bestFree || (bestQuiet && bestQuiet.entry) || (bestAny && bestAny.entry);
+	var pick = bestFree || softSpot || bestSoft || (bestQuiet && bestQuiet.entry) || (bestAny && bestAny.entry);
 	if (!pick) { return { left: current.left, top: current.top, free: false, source: 'current' }; }
-	pick.source = 'grid';
+	if (pick !== softSpot) { pick.source = 'grid'; }
 	return pick;
+}
+
+/* The first hard-clear ranked spot, soft text aside: the return-home
+   check. Unlike ChooseSpot (the escape landing, where a fully clear grid
+   cell beats a soft-covered spot), coming home takes a soft-covered #1
+   over staying on the escape cell - the same read as first_free_spot in
+   placement.py and AreaHome in the page companion. */
+function thejawnOverlayFirstFreeSpot(spots, obstacles, vw, vh, w, h, over) {
+	var o = thejawnOverlayOverPx(over);
+	var usual = thejawnOverlayPreparedSpots(spots, vw, vh, w, h, o);
+	var fallback = null;
+	for (var i = 0; i < usual.length; i++) {
+		var spotBox = thejawnOverlayBox(usual[i].left, usual[i].top, w, h);
+		var spotScore = thejawnOverlayScore(spotBox, obstacles || [], { left: usual[i].left, top: usual[i].top });
+		if (spotScore.hit !== 0 || spotScore.active) { continue; }
+		if (!spotScore.soft) { return { left: usual[i].left, top: usual[i].top, source: 'spot' }; }
+		if (!fallback) { fallback = { left: usual[i].left, top: usual[i].top, source: 'spot' }; }
+	}
+	return fallback;
 }
 
 /* --- the native window ------------------------------------------------- */
@@ -366,9 +407,17 @@ function thejawnOverlayAvoid(layout) {
 	};
 	var obstacles = thejawnOverlayLayoutObstacles(layout);
 	var box = thejawnOverlayBox(current.left, current.top, width, height);
+	/* Hard cover (a window or a control) forces an escape; soft text or a
+	   picture only forces one when ChooseSpot has somewhere better to
+	   put him, and standing on his own soft-covered home is not a cover
+	   at all. Text used to count as hard here, which fled text forever
+	   and never let a soft-covered #1 spot count as home. */
 	var blocked = false;
+	var softCovered = false;
 	for (var i = 0; i < obstacles.length; i++) {
-		if (thejawnOverlayOverlaps(box, obstacles[i], 2)) { blocked = true; break; }
+		if (!thejawnOverlayOverlaps(box, obstacles[i], 2)) { continue; }
+		if (String(obstacles[i].kind || '').toLowerCase() === 'text') { softCovered = true; }
+		else { blocked = true; }
 	}
 	var spots = thejawnOverlayLayoutSpots(layout, vw, vh, width, height, over);
 	/* Coming home is only for a face an escape displaced. A clear ranked
@@ -379,13 +428,13 @@ function thejawnOverlayAvoid(layout) {
 	   the window that pushed him off may have closed entirely. */
 	var atX = Math.round(thejawnOverlayNum(metrics.x, 0));
 	var atY = Math.round(thejawnOverlayNum(metrics.y, 0));
-	if (!blocked) {
+	if (!blocked && !softCovered) {
 		if (!thejawnOverlayDisplacedFrom) {
 			thejawnOverlayNoteSkip('steady');
 			return;
 		}
-		var home = thejawnOverlayChooseSpot(current, spots, obstacles, vw, vh, width, height, over);
-		if (!home || home.source !== 'spot') {
+		var home = thejawnOverlayFirstFreeSpot(spots, obstacles, vw, vh, width, height, over);
+		if (!home) {
 			thejawnOverlayNoteSkip('home-covered');
 			return;
 		}
@@ -428,6 +477,10 @@ function thejawnOverlayAvoid(layout) {
 	var targetX = Math.round(plan.left + ox);
 	var targetY = Math.round(plan.top + oy);
 	if (Math.abs(targetX - atX) < 4 && Math.abs(targetY - atY) < 4) {
+		/* Already at the chosen spot: a soft-covered home is home, so the
+		   displacement is over and the next soft report stays put instead
+		   of shuttling between home and the nearest soft grid cell. */
+		if (plan.source === 'spot') { thejawnOverlayDisplacedFrom = null; }
 		thejawnOverlayNoteSkip('at-target');
 		return;
 	}

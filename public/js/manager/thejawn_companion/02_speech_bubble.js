@@ -1110,7 +1110,7 @@ function thejawnCompanionAvoid() {
 	}
 	if (!blocked) {
 		for (i = 0; i < controls.length; i++) {
-			if (thejawnCompanionBlocking(me, controls[i], thejawnCompanionControlMargin)) { blocked = true; break; }
+			if (thejawnCompanionOverlaps(me, controls[i], thejawnCompanionControlMargin)) { blocked = true; break; }
 		}
 	}
 	var softCovered = false;
@@ -1135,22 +1135,27 @@ function thejawnCompanionAvoid() {
 	if (!blocked) {
 		/* A clear manual drop holds, even when a more-used spot is free. Once
 		   that drop is covered, the weekly ranking takes over: first, then
-		   second, then third, then staying out of the way. */
+		   second, then third, then staying out of the way. The pin itself is
+		   never deleted here: a covered pin is simply not free yet, and the
+		   ranking bringing him back (HomeTarget checks the pin first) is
+		   what returns him to #1 once it clears. Only a new drop, a tickle
+		   or the keyboard dodge replaces a pin. */
 		var plan = thejawnCompanionHomeTarget(thejawnCompanionManualSpot, thejawnCompanionAreas, geometry);
 		if (plan.manual) {
 			thejawnCompanionManualSpot = { left: plan.manual.left, top: plan.manual.top };
 		}
-		else if (thejawnCompanionManualSpot) {
-			thejawnCompanionManualSpot = null;
-			thejawnCompanionSave(el);
-		}
 		var target = plan.spot;
 		var moveReason = plan.manual ? 'manual-home' : 'home';
 		/* The person's own drop holds, even when it covers text or a picture.
-		   Only an automatic target gives way to a fully clear spot. */
+		   A ranked home that only covers text is still home: taking it beats
+		   staying parked on whatever grid cell an escape chose, so a soft
+		   target is never dropped here. The soft-cover branch below only
+		   steps him off text when he is standing on it somewhere that is
+		   not home itself. */
 		var manualHold = !!plan.manual;
-		if (!manualHold && target && target.soft && !softCovered) { target = null; }
-		if (!manualHold && softCovered && (!target || target.soft)) {
+		var atTarget = !!(target && isFinite(left) && isFinite(top)
+			&& Math.abs(target.left - left) < 2 && Math.abs(target.top - top) < 2);
+		if (!manualHold && softCovered && !atTarget && (!target || target.soft)) {
 			var clearSpot = thejawnCompanionAvoidSpot({
 				pos: { left: isFinite(left) ? left : g.vw - g.w - 16, top: isFinite(top) ? top : g.vh - g.h - g.bar - 16 },
 				w: g.w, h: g.h, vw: g.vw, vh: g.vh, limit: g.limit, bar: g.bar,
@@ -1171,13 +1176,11 @@ function thejawnCompanionAvoid() {
 		thejawnCompanionRelocate(el, target);
 		return true;
 	}
-	/* A window or a control pushed him off his manual drop: the pin ends
-	   and the ranking (which still holds a clear drop and the number 1
-	   position) takes over, so the spot comes back once the desk is clear. */
-	if (thejawnCompanionManualSpot) {
-		thejawnCompanionManualSpot = null;
-		thejawnCompanionSave(el);
-	}
+	/* A window or a control over his pin pushes him off it for now, but the
+	   pin survives as the manual spot (saved with every move): HomeTarget
+	   checks it first on every tick, so he comes straight back to #1 the
+	   moment the covering window or control is gone, however long that
+	   takes. Deleting it here was what left him parked on escape cells. */
 	/* Look before he steps. If a usual spot is clear he lands there directly:
 	   the nearest clear cell is only a way-station he would leave again on the
 	   next tick (he goes home whenever a usual spot is clear), so choosing it

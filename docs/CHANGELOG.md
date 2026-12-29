@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7773 - thejawn placement: one semantics across in-page, phone overlay and desktop widget
 - v0.1.7772 - clothesline head_keep: wave/due-aware selection, not a positional slice
 - v0.1.7771 - clothesline filters: horizon by elapsed minute, periodic bar needs cadence>=5
 - v0.1.7770 - clothesline night guard: leave occurrence bedtime pills due within two hours

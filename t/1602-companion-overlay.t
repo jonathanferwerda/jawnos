@@ -9,6 +9,7 @@ use warnings;
 use FindBin;
 use Test::More;
 use File::Slurp qw(read_file);
+use File::Temp qw(tempfile);
 use Mojo::Template;
 
 use lib "$FindBin::Bin/lib";
@@ -126,7 +127,7 @@ like($js, qr{addBoxes\(layout\.soft, 1, 'text'\)}, 'and steps off soft text when
 like($companion, qr{controls: thejawnVoiceLayoutBoxes\(pageObstacles\.controls\)}, 'the layout report carries the page controls');
 like($companion, qr{soft: thejawnVoiceLayoutBoxes\(pageObstacles\.soft\)}, 'and the page text boxes');
 like($js, qr{thejawnOverlayDisplacedFrom}, 'the overlay remembers the spot an escape pushed him from');
-like($js, qr{home\.source !== 'spot'}, 'the overlay only comes home to a ranked spot, never a grid cell');
+like($js, qr{thejawnOverlayFirstFreeSpot}, 'the overlay only comes home to a ranked spot, never a grid cell');
 like($js, qr{thejawnOverlayLayoutSpots}, 'the page spots report is normalised to the ranked list');
 like($js, qr{raw\.manual}, 'the manual number 1 spot outranks the earned areas');
 like($companion, qr{thejawnVoiceLayoutBroadcast}, 'window-move listeners feed one broadcaster');
@@ -162,5 +163,63 @@ like(read_file("$root/templates/manager.html.ep"), qr/thejawn_bubble_prev/, 'the
 like($companion, qr/function thejawnBubblePairs/, 'exchanges pair up for the previous-pair rows');
 like($companion, qr{function thejawnBubbleTapLine}, 'the last line wins only when newer than the last exchange');
 like($companion, qr{thejawnBubbleRememberLine\(r\.bubble\)}, 'every polled line is remembered for the next tap');
+
+# --- the pure placement port, driven in node like t/777 --------------------
+my $node = `command -v node 2>/dev/null`;
+chomp $node if defined $node;
+if ($node && -x $node) {
+	my $overlay_check = <<'JS';
+var fs = require('fs'), vm = require('vm');
+var file = process.argv[2];
+var sandbox = {
+	document: { readyState: 'loading', body: null, addEventListener: function () {} }
+};
+sandbox.window = sandbox;
+vm.createContext(sandbox);
+try {
+	vm.runInContext(fs.readFileSync(file, 'utf8'), sandbox, { filename: file });
+} catch (e) {
+	console.log('the overlay did not evaluate: ' + e.message);
+	process.exit(1);
+}
+var bad = [];
+function check(cond, msg) { if (!cond) { bad.push(msg); } }
+var vw = 390, vh = 844, w = 56, h = 67;
+var home = { left: 320, top: 700, count: 999 };
+var second = { left: 0, top: 700, count: 2 };
+var cur = { left: 0, top: 700 };
+var pick = sandbox.thejawnOverlayChooseSpot(cur, [home], [], vw, vh, w, h, null);
+check(pick && pick.left === 320 && pick.top === 700 && pick.source === 'spot' && pick.free === true,
+	'a clear #1 spot on the right is home: ' + JSON.stringify(pick));
+var softText = { left: 0, top: 0, right: 390, bottom: 844, kind: 'text', weight: 1 };
+pick = sandbox.thejawnOverlayChooseSpot(cur, [home], [softText], vw, vh, w, h, null);
+check(pick && pick.left === 320 && pick.top === 700 && pick.source === 'spot' && pick.soft === true && pick.free === false,
+	'a #1 spot over text is a soft home, not covered, when no hard-clear cell exists: ' + JSON.stringify(pick));
+var partialSoft = { left: 300, top: 680, right: 390, bottom: 844, kind: 'text', weight: 1 };
+var homePick = sandbox.thejawnOverlayFirstFreeSpot([home], [partialSoft], vw, vh, w, h, null);
+check(homePick && homePick.left === 320 && homePick.top === 700,
+	'return-home takes a soft-covered #1 over the escape cell: ' + JSON.stringify(homePick));
+var control = { left: 300, top: 680, right: 390, bottom: 844, kind: 'control', weight: 4 };
+pick = sandbox.thejawnOverlayChooseSpot(cur, [home, second], [control], vw, vh, w, h, null);
+check(pick && pick.left === 0 && pick.top === 700 && pick.source === 'spot',
+	'a control-covered #1 falls to the clear #2 spot: ' + JSON.stringify(pick));
+pick = sandbox.thejawnOverlayChooseSpot(cur, [home], [control], vw, vh, w, h, null);
+var pickBox = { left: pick.left, top: pick.top, right: pick.left + w, bottom: pick.top + h };
+check(pick && pick.source !== 'spot'
+	&& !(pickBox.left < control.right && pickBox.right > control.left && pickBox.top < control.bottom && pickBox.bottom > control.top),
+	'with #1 covered and no #2, the escape cell clears the control: ' + JSON.stringify(pick));
+if (bad.length) { console.log(bad.join('\n')); process.exit(1); }
+console.log('ok');
+JS
+	my ($ch, $checker) = tempfile(SUFFIX => '.js', UNLINK => 1);
+	print $ch $overlay_check;
+	close $ch;
+	my $out = `$node "$checker" "$root/public/js/manager/companion_overlay.js" 2>&1`;
+	is($? >> 8, 0, 'the overlay placement port keeps a soft #1 home and escapes controls to #2')
+		or diag($out);
+}
+else {
+	diag('node is not installed; the overlay placement checks are skipped');
+}
 
 done_testing();

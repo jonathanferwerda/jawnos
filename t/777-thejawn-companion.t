@@ -246,6 +246,9 @@ like($companion, qr/relocate_transition: el\.length/, 'the layout report carries
 like($companion, qr/character_transition: el\.length/, 'and the chosen character transition');
 like($companion_widget, qr/placement\.movement_line/, 'the native widget logs moves through the shared movement line');
 like($companion_widget, qr/thejawn layout %s/, 'layout changes that wake the avoidance pass are logged');
+like($companion_widget, qr/home_is_pin/, 'the widget return-home pass recognises a pin home');
+unlike($companion_widget, qr/if self\.displaced_from:\s*\n\s+spots = self\._layout_spots/, 'widget return-home is not gated on remembered displacement');
+like($companion_widget, qr/A soft step off text is a displacement/, 'a widget soft-text step records where he stood');
 like($companion, qr/^function thejawnCompanionAreasStored\s*\(/m, 'the stored usual spots are parsed');
 like($companion, qr/^function thejawnCompanionRememberArea\s*\(/m, 'a drop joins the three usual spots');
 like($companion, qr/^function thejawnCompanionAreaHome\s*\(/m, 'a clear usual spot is the way back');
@@ -264,6 +267,9 @@ like($companion, qr/var target = plan\.spot;/, 'the chooser supplies the target'
 like($companion, qr/^function thejawnCompanionHomeTarget\s*\(/m, 'the manual-versus-ranking chooser is top-level');
 like($companion, qr/thejawnCompanionManualSpot/, 'a clear manual drop is remembered');
 like($companion, qr/var plan = thejawnCompanionHomeTarget\(thejawnCompanionManualSpot, thejawnCompanionAreas, geometry\)/, 'the avoidance prefers the manual spot');
+unlike($companion, qr/target && target\.soft && !softCovered\) \{ target = null; \}/, 'a soft-covered home is no longer suppressed, stranding him on an escape cell');
+like($companion, qr/softCovered && !atTarget/, 'the soft step-off does not fire when he is already home');
+unlike($companion, qr/else if \(thejawnCompanionManualSpot\) \{\s*thejawnCompanionManualSpot = null;/, 'a covered pin is not deleted by the unblocked pass');
 like($companion, qr/^function thejawnCompanionPinFirst\s*\(/m, 'the menu can pin a number 1 position');
 like($companion, qr/for \(var d = 0; d < thejawnCompanionDropsMax; d\+\+\)/, 'a pin outranks a few hand drops');
 like($companion, qr/Set as number 1 position/, 'the status menu carries the pin row');
@@ -294,7 +300,7 @@ like($companion, qr/function thejawnCompanionShapeClassify/, 'the drawn shape is
 like($companion, qr/data\.poly = poly\.join\(';\'\)/, 'the look sends the drawn outline so the server can mask outside it');
 like($companion, qr/shape: state\.shape/, 'the look names the drawn shape to the server');
 like($companion, qr/backgroundPrinterRefresh/, 'the look repaints the wallpaper it may have lost while searching');
-like($companion, qr/A window or a control pushed him off his manual drop/, 'a covering window or control evicts a manual drop');
+like($companion, qr/pin survives as the manual spot/, 'a covering window or control no longer evicts a manual drop: the pin waits out the cover');
 unlike($companion, qr/A window or a control covering a manual spot does not evict him/, 'the avoid pass no longer holds a covered manual spot');
 like($companion, qr/var manualHold = !!plan\.manual;/, 'a person\'s drop holds over the soft preference');
 like($companion, qr/^function thejawnCompanionStepSpot\s*\(/m, 'the one-step landing helper is top-level');
@@ -649,6 +655,13 @@ var textUnderPoint = sandbox.thejawnCompanionFreeSpot({ left: 110, top: 110 }, {
 check(textUnderPoint && textUnderPoint.soft === true, 'a text-covered spot is soft, not taken');
 var clearPoint = sandbox.thejawnCompanionFreeSpot({ left: 110, top: 110 }, { w:72,h:86,vw:800,vh:600,limit:0,bar:40, windows:[] });
 check(clearPoint && clearPoint.soft === false, 'a spot with no obstacle is clear');
+/* controls are strict even where windows keep the bow graze: covering a
+   button by 10px still takes the spot, the same graze over a window does not */
+var grazeBox = { left: 300, top: 376, right: 372, bottom: 390 };
+check(sandbox.thejawnCompanionFreeSpot({ left: 300, top: 300 }, { w:72,h:86,vw:800,vh:600,limit:0,bar:40, controls:[grazeBox] }) === null,
+	'a control grazed by ten pixels still takes the spot');
+var grazeWin = sandbox.thejawnCompanionFreeSpot({ left: 300, top: 300 }, { w:72,h:86,vw:800,vh:600,limit:0,bar:40, windows:[grazeBox], margin: 8 });
+check(grazeWin && grazeWin.left === 300, 'the same graze over a window is still tolerated');
 /* The lifted search row is a control: the bubble picks a side clear of it. */
 var rowBox = { left: 8, top: 500, right: 792, bottom: 560 };
 var placed = sandbox.thejawnBubblePlacement({ left: 300, top: 180, w: 72, h: 86 }, 800, 600, 230, 110, [rowBox], []);

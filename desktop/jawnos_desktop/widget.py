@@ -6044,16 +6044,21 @@ class FloatingJawn:
             self.blocked_since = 0.0
             if self.manual_spot:
                 self.manual_obstacles = signature
-            # Coming home: an escape displaced him, and now a ranked spot
-            # (#1-#3, the manual pin if there was one, else the spots he
-            # earned) is clear again - glide back to the best clear one
-            # instead of staying parked on the escape's grid cell. This
-            # also runs with no obstacles at all: the window that pushed
-            # him off may have closed entirely. The file monitor forces
-            # this tick the moment the page reports the window gone, so
-            # the return lands on that same beat.
+            # Coming home: a ranked spot (#1-#3, the manual pin if there was
+            # one, else the spots he earned) is clear again - glide back to
+            # the best clear one instead of staying parked on an escape's
+            # grid cell. This is checked on every unblocked tick, not only
+            # when an in-memory displacement is remembered: a restart, an
+            # adaptive adopt or a soft-text step used to lose that memory
+            # and strand him on the escape cell for good. A deliberate
+            # drop is safe from this pass because the drop sets
+            # manual_spot, which _layout_spots ranks first, so home is
+            # where he already stands. This also runs with no obstacles
+            # at all: the window that pushed him off may have closed.
+            # The file monitor forces this tick the moment the page
+            # reports the window gone, so the return lands on that beat.
+            spots = self._layout_spots(sx, sy, vw, vh, width, height)
             if self.displaced_from:
-                spots = self._layout_spots(sx, sy, vw, vh, width, height)
                 entry = {"left": self.displaced_from[0],
                          "top": self.displaced_from[1],
                          "count": 999 if self.displaced_manual else 0}
@@ -6061,13 +6066,19 @@ class FloatingJawn:
                     spots.insert(0, entry)
                 else:
                     spots.append(entry)
-                # _layout_spots already puts a live manual pin first; after
-                # an escape manual_spot is cleared below, so re-add the pin
-                # he was pushed off as the top-ranked home when displaced
-                # from it (displaced_from holds that face position then).
+            if spots:
+                # _layout_spots already puts a live manual pin first
+                # (count 999/998); after an escape manual_spot is cleared,
+                # so the displaced pin re-added above is the top-ranked
+                # home when he was pushed off it.
+                pins = [(spot["left"], spot["top"]) for spot in spots
+                        if int(spot.get("count") or 0) >= 998]
                 home = placement.first_free_spot(
                     spots, obstacles, vw, vh, width, height, over=over)
                 if home:
+                    home_is_pin = any(
+                        abs(pin[0] - home["left"]) <= 2
+                        and abs(pin[1] - home["top"]) <= 2 for pin in pins)
                     target_left = int(round(home["left"] - alloc.x))
                     target_top = int(round(home["top"] - alloc.y))
                     target_left = max(-over["left"] - alloc.x,
@@ -6075,13 +6086,13 @@ class FloatingJawn:
                     target_top = max(-over["top"] - alloc.y,
                                      min(target_top, vh - self.face_h + over["bottom"] - alloc.y))
                     if abs(target_left - wx) < 4 and abs(target_top - wy) < 4:
-                        if self.displaced_manual:
+                        if home_is_pin:
                             self.manual_spot = (int(round(home["left"])),
                                                 int(round(home["top"])))
                         self.displaced_from = None
                         self.displaced_manual = False
                     elif time.time() - self.avoid_last_move >= 0.5:
-                        manual_home = bool(self.displaced_manual)
+                        manual_home = bool(home_is_pin)
                         self._log_move("home", target_left, target_top,
                                         obstacles=obstacles,
                                         extra={"manual": int(manual_home)})
@@ -6133,6 +6144,17 @@ class FloatingJawn:
                                         extra={"source": plan.get("source")})
                         self._glide_to(target_left, target_top)
                         self.avoid_last_move = time.time()
+                        # A soft step off text is a displacement like any
+                        # escape: remember where he stood so the return-home
+                        # pass above brings him back to a ranked spot once
+                        # it clears instead of stranding him on this cell.
+                        if not self.displaced_from:
+                            self.displaced_from = (int(round(current["left"])),
+                                                   int(round(current["top"])))
+                            self.displaced_manual = bool(
+                                self.manual_spot
+                                and abs(self.manual_spot[0] - current["left"]) <= 2
+                                and abs(self.manual_spot[1] - current["top"]) <= 2)
                         save_layout(int(round(plan["left"])),
                                     int(round(plan["top"])),
                                     self.spots, manual=False)

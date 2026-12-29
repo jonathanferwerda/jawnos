@@ -1075,3 +1075,24 @@ pycairo are available.
 ## Large-file splits (2026-12-26)
 
 `public/js/manager/thejawn_companion.js` is now an index plus `thejawn_companion/01_desk_presence.js`, `02_speech_bubble.js` and `03_menu_events.js`; its tests read the whole script with `js_source()`.
+
+## Placement parity across surfaces (2026-12-29)
+
+The floating face has three placement implementations that must read the
+same: the in-page companion (`thejawn_companion.js` + parts), the phone
+overlay (`companion_overlay.js`, in CSS pixels) and the desktop widget
+(`desktop/jawnos_desktop/placement.py` + `widget.py`, X11 and Wayland
+layer-shell share the one Python core; only the window move differs).
+The shared semantics, pinned by `t/777`, `t/1602` and
+`desktop/tests/test_placement.py` with the same scenarios:
+
+- a manual/#1 pin is never deleted by being covered - it is simply not
+  free while a window or control covers it, and the first clear ranked
+  spot (pin first) brings him home whenever the cover clears, on every
+  tick, with no in-memory displacement state to lose on restart;
+- text and pictures are the soft tier on every surface: they never count
+  as a cover for return-home (a soft-covered #1 is home), and an escape
+  landing prefers a fully clear cell, then the soft ranked spot;
+- clickable controls are strict on every surface: any overlap past the
+  margin takes the spot (the bow-depth graze tolerance remains for
+  windows only, in-page).

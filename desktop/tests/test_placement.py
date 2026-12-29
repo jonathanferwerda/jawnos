@@ -154,6 +154,19 @@ class PlacementTest(unittest.TestCase):
         self.assertFalse(placement.overlaps(
             placement.box(plan["left"], plan["top"], 100, 100), soft))
 
+    def test_choose_spot_control_over_number_one_picks_number_two(self):
+        # The shared phone/desktop story: #1 sits on the right under a
+        # clickable control, so the landing is the clear #2 spot (also on
+        # the right half) - never a grid cell on the opposite edge and
+        # never the covered #1.
+        control = dict(placement.box(600, 600, 200, 200), kind="control", weight=4)
+        spots = [{"left": 650, "top": 650, "count": 999},
+                 {"left": 650, "top": 100, "count": 2}]
+        plan = placement.choose_spot(
+            {"left": 0, "top": 600}, spots, [control], 800, 800, 100, 100)
+        self.assertEqual(plan["source"], "spot")
+        self.assertEqual((plan["left"], plan["top"]), (650.0, 100.0))
+
     def test_displaced_spot_is_a_home_candidate(self):
         # The spot an escape pushed him from, appended last, still wins
         # over staying on the escape's grid cell when it is the only
