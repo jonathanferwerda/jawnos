@@ -1,5 +1,5 @@
 # tests-for: scripts/land_lib.pl scripts/land_coordinator.pl scripts/land_enqueue.pl scripts/land_status.pl t/2280-land-triage.t
-# covers:    The landing queue remembers suite refusals by fingerprint. The second refusal of one fingerprint escalates a trunk blocker; a queued fix for it (declared or auto-detected) lands alone ahead of FIFO, and the rest of the queue parks instead of collecting false refusals. Landing the fix clears it, and a repeat refusal re-escalates from memory.
+# covers:    The landing queue remembers suite refusals by fingerprint. The second refusal of one fingerprint escalates a trunk blocker; a queued fix for it (declared or auto-detected) lands alone ahead of FIFO, and dependent tickets park instead of collecting false refusals while provably independent ones (gate suite excludes every failing test) bypass. Landing the fix clears it, and a repeat refusal re-escalates from memory.
 
 use strict;
 use warnings;
@@ -145,6 +145,29 @@ my $order = LandQueue::triage_order([
 is_deeply([map { $_->{'id'} } @$order], ['00000022', '00000021', '00000023'],
 	'urgent jumps the queue, ordinary tickets keep FIFO');
 
+# --- the bypass classifier: independence must be proven -------------------------
+# @blockers still holds the re-escalated t/217 record from above.
+{
+	my ($ok, $why) = LandQueue::triage_bypass_ok(['docs/note.md'], 'none', [], \@blockers, []);
+	ok($ok, 'a change no test observes bypasses the park') or diag($why);
+	($ok, $why) = LandQueue::triage_bypass_ok(['docs/note.md'], 'paths', ['t/000-other.t'], \@blockers, []);
+	ok($ok, 'a gate suite excluding every failing test bypasses') or diag($why);
+	($ok) = LandQueue::triage_bypass_ok(['docs/note.md'], 'paths', ['t/217-cursor-sets.t'], \@blockers, []);
+	ok(!$ok, 'a gate suite naming the failing test stays parked');
+	($ok) = LandQueue::triage_bypass_ok(['docs/note.md'], 'full', undef, \@blockers, []);
+	ok(!$ok, 'full scope stays parked: the failing test would run');
+	($ok, $why) = LandQueue::triage_bypass_ok(['templates/apps/reading.html.ep'], 'none', [], \@blockers, []);
+	ok(!$ok && $why eq 'touches blocker paths',
+		'touching a blocker path is dependent even when no suite would run');
+	($ok, $why) = LandQueue::triage_bypass_ok(['lib/Foo.pm'], 'paths', ['t/000-other.t'], \@blockers, ['lib/Foo.pm']);
+	ok(!$ok && $why eq 'claimed by a failing test on the trunk',
+		'a path the failing test claims on the trunk stays parked');
+	($ok) = LandQueue::triage_bypass_ok([], 'none', [], \@blockers, []);
+	ok(!$ok, 'no changed files proves nothing');
+	($ok) = LandQueue::triage_bypass_ok(['docs/note.md'], 'paths', undef, \@blockers, []);
+	ok(!$ok, 'a paths scope naming no tests proves nothing');
+}
+
 # --- enqueue flag validation ---------------------------------------------------
 
 for my $case (['--priority', 'bogus'], ['--fixes-test', 'not-a-test']) {
@@ -177,6 +200,27 @@ git('-C', $primary, 'push', 'origin', 'HEAD:main');
 my (undef, $main_sha) = git('-C', $primary, 'rev-parse', 'HEAD');
 $main_sha =~ s/\s+$//;
 
+# A stub gate picker for the bypass partition (the real one maps the real
+# tree): docs/note.md scopes to an unrelated test, everything else is full.
+make_path("$primary/scripts");
+write_file("$primary/scripts/tests_for.pl", <<'PICKER');
+#!/usr/bin/perl
+# fixture picker (--gate accepted, ignored)
+use strict; use warnings;
+for my $a (@ARGV) {
+	if ($a eq 'docs/note.md') { print "{\"tests\":[\"t/000-other.t\"],\"full\":0}\n"; exit 0; }
+}
+print "{\"tests\":[],\"full\":1}\n";
+PICKER
+make_path("$primary/t");
+write_file("$primary/t/217-cursor-sets.t",
+	"# tests-for: templates/apps/reading.html.ep\nuse strict;\n");
+git('-C', $primary, 'add', '-A');
+git('-C', $primary, 'commit', '-m', 'fixture picker and t/217 header');
+git('-C', $primary, 'push', 'origin', 'HEAD:main');
+(undef, $main_sha) = git('-C', $primary, 'rev-parse', 'HEAD');
+$main_sha =~ s/\s+$//;
+
 sub branch_with {
 	my ($name, $file, $content) = @_;
 	git('-C', $primary, 'checkout', '-b', $name, 'main');
@@ -195,6 +239,7 @@ my $sha_normal1 = branch_with('agent/normal1', 'normal1.txt', "n1\n");
 my $sha_fixer   = branch_with('agent/fixer', 'templates/apps/reading.html.ep', "fixed\n");
 my $sha_normal2 = branch_with('agent/normal2', 'normal2.txt', "n2\n");
 my $sha_decl    = branch_with('agent/declared', 'declared.txt', "d\n");
+my $sha_docs    = branch_with('agent/docs-only', 'docs/note.md', "docs\n");
 
 my $fq = LandQueue::queue_dir("$primary/.git");
 for my $n (1, 2) {
@@ -253,7 +298,23 @@ sub dry_run {
 		'parked tickets stay queued, not refused');
 }
 
-# A declared fix (the explicit flags) jumps the same way.
+# No queued fix, one independent ticket: the docs ticket bypasses the park
+# (its gate suite cannot run the failing test) while dependents stay parked.
+LandQueue::write_ticket($fq, ticket(id => '00000045', branch => 'agent/docs-only',
+	sha => $sha_docs, at => 3040));
+{
+	is_deeply([LandQueue::tests_for_paths_at($primary, 'origin/main', 't/217-cursor-sets.t')],
+		['templates/apps/reading.html.ep'],
+		'the failing test\'s trunk header is readable for the bypass guard');
+	my ($rc, $out) = dry_run();
+	is($rc, 0, 'bypass dry-run exits clean') or diag($out);
+	like($out, qr/would land: 00000045 agent\/docs-only/,
+		'the independent docs ticket lands while the blocker parks the rest');
+	unlike($out, qr/would land:.*normal/, 'dependent tickets are not in the bypass wave');
+	like($out, qr/bypassing the park/, 'and the drain logs the bypass');
+}
+
+# A declared fix (the explicit flags) jumps the same way, ahead of bypasses.
 LandQueue::write_ticket($fq, ticket(id => '00000044', branch => 'agent/declared',
 	sha => $sha_decl, at => 3030, priority => 'blocker',
 	fixes_tests => ['t/217-cursor-sets.t']));

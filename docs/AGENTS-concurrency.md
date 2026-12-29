@@ -762,7 +762,12 @@ checkout and the master — the authority:
   (it touches a path the failure named or the failing test claims in `tests-for:`; the
   detection is stamped as `blocker_fingerprint`/`priority` on the ticket) — and the rest
   of the queue **parks** in `queued` instead of collecting false refusals. With no fix
-  queued the queue parks and the escalation says what to enqueue. `--priority urgent`
+  queued, a ticket **bypasses** the park when independence is proven
+  (`LandQueue::triage_bypass_ok`): the coordinator's own gate picker scopes it to no tests
+  or to tests excluding every failing test (`LandQueue::suite_scope_for` on its paths),
+  and its diff touches neither the blocker's named paths nor a path a failing test claims
+  on the trunk (`LandQueue::tests_for_paths_at`). Full or unknown scope stays parked, and
+  a queued fixer still jumps bypasses — bypass never delays the unblock. `--priority urgent`
   jumps ordinary tickets without a blocker. Landing the fix clears the blocker (the
   record stays `resolved`); a blocker whose paths move on the trunk around the
   coordinator is pruned stale at drain start, and one repeat refusal re-escalates from

@@ -233,10 +233,12 @@ sub select_wave {
 	# Triage first: an escalated trunk blocker owns the next wave. Its queued
 	# fix lands alone (absolute priority - no train-mates to split off when
 	# it goes red, no FIFO wait behind tickets that would only be refused
-	# for the trunk's own failure), and with no fix queued the wave is empty
-	# and the queue parks. Parked tickets stay `queued`; their agents see
-	# the escalation and land_status --triage says what unblocks them.
+	# for the trunk's own failure). With no fix queued, tickets provably
+	# independent of the blocker (LandQueue::triage_bypass_ok: the gate
+	# picker scopes them away from every failing test) still land; the
+	# rest park in `queued`. Their agents see the escalation either way.
 	my $blockers = LandQueue::triage_blockers($dir);
+	my @candidates = @queued;
 	if (@$blockers) {
 		my %fixer_of;
 		for my $t (@queued) {
@@ -245,34 +247,62 @@ sub select_wave {
 		}
 		my ($fixer, $blk) = LandQueue::triage_fixer_ticket(\@queued, $blockers, \%fixer_of);
 		if (!$fixer) {
-			my $b = $blockers->[0];
-			if (LandQueue::triage_touch_park($dir, $b->{'fingerprint'})) {
-				logit("triage: trunk blocker $b->{'fingerprint'} has no queued fix; "
-					. 'parking the queue instead of refusing tickets against a red trunk '
-					. '(land_status --triage)');
-				LandQueue::event($dir, {
-					event => 'triage_parked', fingerprint => $b->{'fingerprint'},
-				});
+			# No queued fix: partition the queue. A ticket bypasses the park
+			# only on proof (triage_bypass_ok) that its wave's gate suite
+			# cannot run a failing test - the picker's selection for its
+			# paths on this tree, the paths the failure named, and what the
+			# failing tests claim on the trunk. The fixer, when one queues,
+			# still jumps everyone: bypass never delays the unblock.
+			my @guard;
+			for my $b (@$blockers) {
+				push @guard, LandQueue::tests_for_paths_at($root,
+					"origin/$opt{'trunk'}", $_) for @{ $b->{'failing_tests'} || [] };
 			}
-			return [];
+			my @bypass;
+			for my $t (@queued) {
+				my @changed = LandQueue::changed_files($root, $t->{'base'}, $t->{'sha'});
+				my ($scope, $scoped) = LandQueue::suite_scope_for($root, \@changed);
+				my ($ok) = LandQueue::triage_bypass_ok(\@changed, $scope, $scoped, $blockers, \@guard);
+				push @bypass, $t if $ok;
+			}
+			if (@bypass) {
+				logit('triage: trunk blocker has no queued fix; bypassing the park for '
+					. join(', ', map { "$_->{'id'} $_->{'branch'}" } @bypass)
+					. ' (their gate suite cannot run the failing test)');
+				@candidates = @bypass;
+			}
+			else {
+				my $b = $blockers->[0];
+				if (LandQueue::triage_touch_park($dir, $b->{'fingerprint'})) {
+					logit("triage: trunk blocker $b->{'fingerprint'} has no queued fix; "
+						. 'parking the queue instead of refusing tickets against a red trunk '
+						. '(land_status --triage)');
+					LandQueue::event($dir, {
+						event => 'triage_parked', fingerprint => $b->{'fingerprint'},
+					});
+				}
+				return [];
+			}
+		} else {
+			my $fp = $fixer_of{ $fixer->{'id'} } // $blk->{'fingerprint'};
+			if (($fixer->{'blocker_fingerprint'} // '') ne $fp
+				|| ($fixer->{'priority'} // '') ne 'blocker') {
+				# Stamp the detection so status, the waiters and the landing
+				# cleanup all see this ticket as the blocker's fix.
+				$fixer->{'blocker_fingerprint'} = $fp;
+				$fixer->{'priority'} = 'blocker';
+				LandQueue::write_ticket($dir, $fixer);
+			}
+			logit("triage: ticket $fixer->{'id'} $fixer->{'branch'} fixes trunk blocker $fp; "
+				. 'landing it alone, ahead of the queue');
+			return [$fixer];
 		}
-		my $fp = $fixer_of{ $fixer->{'id'} } // $blk->{'fingerprint'};
-		if (($fixer->{'blocker_fingerprint'} // '') ne $fp
-			|| ($fixer->{'priority'} // '') ne 'blocker') {
-			# Stamp the detection so status, the waiters and the landing
-			# cleanup all see this ticket as the blocker's fix.
-			$fixer->{'blocker_fingerprint'} = $fp;
-			$fixer->{'priority'} = 'blocker';
-			LandQueue::write_ticket($dir, $fixer);
-		}
-		logit("triage: ticket $fixer->{'id'} $fixer->{'branch'} fixes trunk blocker $fp; "
-			. 'landing it alone, ahead of the queue');
-		return [$fixer];
 	}
 
-	# No escalated blocker: declared priorities jump FIFO (urgent/blocker
-	# tickets first), then the oldest tickets, one hot ticket per wave.
-	my $ordered = LandQueue::triage_order(\@queued, {});
+	# No escalated blocker (or only bypass candidates under one): declared
+	# priorities jump FIFO (urgent/blocker tickets first), then the oldest
+	# tickets, one hot ticket per wave.
+	my $ordered = LandQueue::triage_order(\@candidates, {});
 	my @pick;
 	my $hot = 0;
 	for my $t (@$ordered) {

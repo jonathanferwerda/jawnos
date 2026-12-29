@@ -1722,12 +1722,10 @@ sub triage_paths_in_text {
 
 # The paths a test's `# tests-for:` header claims, read from the tree at
 # $root (the trunk copy in the coordinator, a fixture in t/2280).
-sub tests_for_paths {
-	my ($root, $test) = @_;
-	return () unless defined $root && defined $test && length $test;
-	open(my $fh, '<', "$root/$test") or return ();
+sub _tests_for_paths_in_lines {
+	my ($lines) = @_;
 	my @paths;
-	while (my $line = <$fh>) {
+	for my $line (@$lines) {
 		last unless $line =~ /^#/;
 		next unless $line =~ /^#\s*tests-for:\s*(.+)$/;
 		my $rest = $1;
@@ -1735,8 +1733,29 @@ sub tests_for_paths {
 		push @paths, grep { length } map { s/,$//r } split /\s+/, $rest;
 		last;
 	}
-	close $fh;
 	return @paths;
+}
+
+sub tests_for_paths {
+	my ($root, $test) = @_;
+	return () unless defined $root && defined $test && length $test;
+	open(my $fh, '<', "$root/$test") or return ();
+	my @lines = <$fh>;
+	close $fh;
+	return _tests_for_paths_in_lines(\@lines);
+}
+
+# The same header read from a git ref's tree (the trunk), for a checkout that
+# may lag the trunk: what the failing test claims there is what its suite
+# will run against a wave integrated there, not what an older tree says.
+sub tests_for_paths_at {
+	my ($root, $ref, $test) = @_;
+	return () unless defined $root && length $root && defined $ref && length $ref
+		&& defined $test && length $test;
+	my ($rc, $out) = run_cmd('git', '-C', $root, 'show', "$ref:$test");
+	return () if $rc != 0;
+	my @lines = split /\n/, ($out // '');
+	return _tests_for_paths_in_lines(\@lines);
 }
 
 sub _triage_norm {
@@ -1986,6 +2005,41 @@ sub triage_fixer_ticket {
 	my ($declared) = grep { ($_->{'priority'} // '') eq 'blocker' } @$queued;
 	return ($declared, $blockers->[0]) if $declared;
 	return ();
+}
+
+# Can a ticket bypass the park? Only on proof its landing wave will not run
+# any escalated blocker's failing test: the coordinator's own gate picker
+# (suite_scope_for) scopes it to no tests, or to tests excluding every
+# failing test - and the diff touches neither a blocker's named paths nor a
+# path a failing test claims on the trunk ($guard_paths, read there by the
+# caller). Full or unknown scope (no picker, a picker error, an old tree)
+# is dependent and stays parked: bypass is earned, never assumed.
+# Returns (ok, reason).
+sub triage_bypass_ok {
+	my ($changed, $scope, $scoped, $blockers, $guard_paths) = @_;
+	return (0, 'no changed files')
+		unless ref $changed eq 'ARRAY' && @$changed;
+	return (1, 'no active blocker')
+		unless ref $blockers eq 'ARRAY' && @$blockers;
+	my %changed = map { $_ => 1 } @$changed;
+	my %failing;
+	for my $b (@$blockers) {
+		return (0, 'touches blocker paths')
+			if grep { $changed{$_} } @{ $b->{'paths'} || [] }, @{ $b->{'failing_tests'} || [] };
+		$failing{$_} = 1 for @{ $b->{'failing_tests'} || [] };
+	}
+	return (0, 'claimed by a failing test on the trunk')
+		if ref $guard_paths eq 'ARRAY'
+			&& grep { $changed{$_} } @$guard_paths;
+	return (1, 'no test observes this change') if ($scope // '') eq 'none';
+	if (($scope // '') eq 'paths') {
+		return (0, 'gate scope named no tests')
+			unless ref $scoped eq 'ARRAY' && @$scoped;
+		return (0, 'gate suite includes a failing test')
+			if grep { $failing{$_} } @$scoped;
+		return (1, 'gate suite excludes every failing test');
+	}
+	return (0, 'suite scope is full or unknown');
 }
 
 # Blockers a landed ticket clears: the one it was stamped/chosen to fix, one

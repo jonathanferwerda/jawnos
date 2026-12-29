@@ -280,8 +280,8 @@ sub print_ticket {
 	if ($s eq 'queued' && ($t->{'priority'} // '') ne 'blocker') {
 		my ($blk) = @{ LandQueue::triage_blockers($dir) };
 		if ($blk) {
-			print '  triage: parked behind trunk blocker ', $blk->{'fingerprint'},
-				" - it lands when the blocker's fix lands (land_status --triage)\n";
+			print '  triage: behind trunk blocker ', $blk->{'fingerprint'},
+				"; dependent tickets park until its fix lands, independent ones bypass (land_status --triage)\n";
 		}
 	}
 	print '  submitted: ', age($t->{'submitted_at'}), " ago\n";
