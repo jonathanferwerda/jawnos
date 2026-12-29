@@ -1686,6 +1686,33 @@ sub coding_claim_agent {
 	return length $scope ? "coding-agent/$scope" : 'coding-agent';
 }
 
+# The thread's displayed title (the coding chat header and the rail row): the
+# thread agent's chosen name shortened to seven letters, then the thread title
+# ("George: Fix the build"). A thread whose agent has not taken a name keeps
+# the bare title.
+sub coding_agent_title {
+	my ($conversation, $title, $common) = @_;
+	$title = defined $title && !ref $title ? "$title" : '';
+	return '' unless length $title;
+	my $scope = eval { &coding_privacy_scope($conversation) } // '';
+	return $title unless defined $scope && !ref $scope && length $scope;
+	my $agent = "coding-agent/$scope";
+	if (!defined $common || ref $common || !length $common) {
+		$common = eval { &subs::claim_message_common_dir(&subs::coding_repo()) } // '';
+	}
+	return $title unless defined $common && length $common;
+	my $name = (defined &subs::agent_name_for) ? eval { &subs::agent_name_for($common, $agent) } : '';
+	$name = '' unless defined $name && !ref $name;
+	return $title unless length $name;
+	my $short = (defined &subs::shorthand_name) ? eval { &subs::shorthand_name($name, 7) } : '';
+	$short = '' unless defined $short && !ref $short;
+	return $title unless length $short;
+	# Already prefixed (a peer's row relayed through /manager/agents/list):
+	# never stack the name twice.
+	return $title if index($title, "$short: ") == 0;
+	return "$short: $title";
+}
+
 # The volatile identity line a Coding run (and its subagents, which share the
 # thread's scope) sees beside the clock: the thread's agent id, its chosen
 # human-readable name (or how to pick one), and the active names so it does not

@@ -97,6 +97,12 @@ The visible product, using today's run API.
   conversation worktree's lines added and removed (`+N −M`; `+0 −0` before
   any write), from `coding_run_view`'s `diff` (`coding_diff_tally`) and the
   push frame's `coding_diff`.
+- `[x]` The chat header title shows the thread's agent name shortened to
+  seven letters (`subs::shorthand_name($name, 7)`) then the thread title
+  (`George: Fix the build`) when the thread's agent has taken a name
+  (`coding_agent_title`, `lib/JawnOS/Domain/Coding.pm`, from the names
+  registry's `coding-agent/<scope>` entry), in `/manager/agents/list` and
+  `/manager/agents/thread`; an unnamed thread keeps the bare title.
 - `[x]` In agent mode, do not mount the floating `apps/coding_chat`; keep the
   floating panel for other apps (terminal) for now.
 - `[x]` Help topic (`perl/help/topics_apps.pl`, `ide`) updated in the same

@@ -355,10 +355,12 @@ sub action_37193 {
 				$state = $remote_state{'coding:' . $name} // 'none';
 			}
 		}
+		my $row_title = ($r->{'title'} || $r->{'name'} || '');
+		$row_title = &subs::coding_agent_title($name, $row_title) if $kind eq 'coding' && length $row_title;
 		push @out, {
 			kind => $kind,
 			name => $name,
-			title => ($r->{'title'} || $r->{'name'} || ''),
+			title => $row_title,
 			turns => ($r->{'turns'} || 0) + 0,
 			preview => ($r->{'preview'} || ''),
 			updated => ($r->{'updated'} || $r->{'created'} || 0),
@@ -520,8 +522,10 @@ sub action_37211 {
 		}
 	}
 	my ($row) = grep { ($_->{'kind'} || '') eq $kind && ($_->{'name'} || '') eq $name } @{ &agent_registry() };
+	my $thread_title = ($row ? ($row->{'title'} || '') : '');
+	$thread_title = &subs::coding_agent_title($name, $thread_title) if $kind eq 'coding' && length $thread_title;
 	my $config = $kind eq 'coding' ? &subs::coding_conversation_config($name) : undef;
-	$c->render(json => { kind => $kind, name => $name, title => ($row ? ($row->{'title'} || '') : ''), transcript => $turns, config => $config, defaults => &subs::coding_defaults_get() });
+	$c->render(json => { kind => $kind, name => $name, title => $thread_title, transcript => $turns, config => $config, defaults => &subs::coding_defaults_get() });
 }
 
 # A guide associate's turns, saved as it goes so the history list knows where

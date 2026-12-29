@@ -186,6 +186,13 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   the chat header carries the run number `#N` and, beside it, a running line
   tally (`+N −M` lines added and removed in the conversation worktree, from
   `coding_diff_tally`), so a run that has only read still shows `+0 −0`;
+  its title shows the thread's agent name shortened to seven letters
+  (`subs::shorthand_name($name, 7)`) then the thread title (`George: Fix
+  the build`) through `coding_agent_title` (`lib/JawnOS/Domain/Coding.pm`,
+  the names registry's `coding-agent/<scope>` entry) in both
+  `/manager/agents/list` and `/manager/agents/thread`, so the chat header,
+  the rail row and the Agents list agree; an unnamed thread keeps the bare
+  title;
   the machine picker rides the IDE toolbar beside the Files/Agent/Claims/Land
   switch, so every pill shows it (and the rail's New conversation button is the
   theme icon set add icon); its **Defaults** panel (navbar, beside Detach; an overlay under the button, model

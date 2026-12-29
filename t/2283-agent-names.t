@@ -343,6 +343,7 @@ SKIP: {
 	local $ENV{'JAWNOS_AGENT'};
 	delete $ENV{'JAWNOS_AGENT'};
 	eval { require "$root/lib/JawnOS/Domain/Coding.pm"; 1 } or diag("require Coding: $@");
+	eval { require "$root/lib/JawnOS/Domain/Format.pm"; 1 } or diag("require Format: $@");
 	my $cagent = 'coding-agent/cscope';
 	subs::agent_name_set($common, $cagent, 'Fable');
 	my $line = eval { subs::coding_agent_line('cscope', $common) } // '';
@@ -358,6 +359,18 @@ SKIP: {
 	like($unnamed, qr/Recommended names: "[^"]+" \(female\) or "[^"]+" \(male\)/,
 		'the unnamed Coding line recommends a female and a male name');
 	unlike($unnamed, qr/300 name ideas/, 'the unnamed Coding line no longer points at a 300-name idea list');
+
+	# The thread title shown in the chat header: the agent's shortened name
+	# (shorthand_name($name, 7)) then the thread title.
+	my $escope = subs::coding_privacy_scope('cscope');
+	subs::agent_name_set($common, "coding-agent/$escope", 'Franklin');
+	is(subs::coding_agent_title('cscope', 'Fix the build', $common), 'Frankli: Fix the build',
+		'the shown title is the shortened agent name then the thread title');
+	is(subs::coding_agent_title('cscope', 'Frankli: Fix the build', $common), 'Frankli: Fix the build',
+		'an already prefixed title is not prefixed twice');
+	is(subs::coding_agent_title('newscope', 'Fix the build', $common), 'Fix the build',
+		'an unnamed thread keeps its bare title');
+	is(subs::coding_agent_title('cscope', '', $common), '', 'an empty title stays empty');
 }
 
 # ---- MCP privacy scope names flow -------------------------------------------
