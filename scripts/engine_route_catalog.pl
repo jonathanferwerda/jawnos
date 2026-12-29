@@ -8,7 +8,7 @@
 #   perl scripts/engine_route_catalog.pl [--out FILE] [--check]
 #
 # --check compares the file that would be written with the checked-in one and
-# exits 1 on drift; the emitted file is engine/crates/jawn-web/src/routes_generated.rs.
+# exits 1 on drift; the emitted file is engine/crates/jawn-web-net/src/routes_generated.rs.
 use strict;
 use warnings;
 no warnings 'once';
@@ -18,7 +18,7 @@ use FindBin;
 use Getopt::Long qw(GetOptions);
 
 my $root = abs_path("$FindBin::Bin/..");
-my $default_out = "$root/engine/crates/jawn-web/src/routes_generated.rs";
+my $default_out = "$root/engine/crates/jawn-web-net/src/routes_generated.rs";
 my %opt = (out => $default_out);
 GetOptions(\%opt, 'out=s', 'check') or usage(2);
 

@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/modules.rs engine/crates/jawn-web-text/src/html.rs engine/crates/jawn-web/src/events.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web/src/storage.rs engine/crates/jawn-web/tests/a4_next_five_slices.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md engine/crates/jawn-web-text/src/lib.rs
+# tests-for: engine/crates/jawn-web/src/modules.rs engine/crates/jawn-web-text/src/html.rs engine/crates/jawn-web/src/events.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web-net/src/storage.rs engine/crates/jawn-web/tests/a4_next_five_slices.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md engine/crates/jawn-web-text/src/lib.rs
 # covers:    five A4 slices: module namespace re-export (`export * as`),
 #            `<noscript>` raw text, the engine pointer/touch/wheel/IME event
 #            bridge, LRU storage eviction under the house policy and the DOM
@@ -15,6 +15,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $netdir = "$root/engine/crates/jawn-web-net";
 my $jtext = "$root/engine/crates/jawn-web-text";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
@@ -65,7 +66,7 @@ like($acceptance, qr/A4\.3 pointer, touch, wheel and IME event bridge landed 202
 	'and the acceptance plan records it');
 
 # Slice 4: A4.4 storage eviction.
-my $storage = read_file("$crate/src/storage.rs");
+my $storage = read_file("$netdir/src/storage.rs");
 like($storage, qr/pub evict_on_quota: bool/, 'StoragePolicy carries eviction');
 like($storage, qr/pub fn with_eviction\b/, 'and exposes a builder');
 like($storage, qr/recency: BTreeMap/, 'last-use recency is tracked');

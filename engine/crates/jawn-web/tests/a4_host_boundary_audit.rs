@@ -28,8 +28,19 @@ fn src_path(name: &str) -> PathBuf {
     if here.exists() {
         return here;
     }
-    // The text layer (encoding, html, bidi, font, text) lives in the
-    // jawn-web-text sibling crate after the 00000652 crate split.
+    // The text layer (encoding, html, bidi, font, text) and the network/storage
+    // layer (xhr, net, storage, ...) live in the sibling jawn-web-text and
+    // jawn-web-net crates after the 00000652 crate split.
+    for sibling in ["jawn-web-text", "jawn-web-net"] {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../")
+            .join(sibling)
+            .join("src")
+            .join(format!("{name}.rs"));
+        if path.exists() {
+            return path;
+        }
+    }
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../jawn-web-text/src")
         .join(format!("{name}.rs"))

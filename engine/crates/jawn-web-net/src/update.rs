@@ -294,7 +294,7 @@ impl UpdateManifest {
                 return false;
             }
         }
-        hex_digest(&crate::pins::sha256(bytes)).eq_ignore_ascii_case(&self.sha256)
+        hex_digest(&jawn_web_core::pins::sha256(bytes)).eq_ignore_ascii_case(&self.sha256)
     }
 
     /// The one-line manifest form that `parse` reads back.
@@ -772,7 +772,7 @@ pub fn staged_host_manifest(
     let manifest = UpdateManifest {
         version,
         channel,
-        sha256: hex_digest(&crate::pins::sha256(&bytes)),
+        sha256: hex_digest(&jawn_web_core::pins::sha256(&bytes)),
         artifact,
         size_bytes: Some(bytes.len() as u64),
     };
@@ -916,7 +916,7 @@ mod tests {
     #[test]
     fn manifests_parse_validate_and_verify_artifact_digests() {
         let bytes = b"engine build bytes";
-        let hex: String = crate::pins::sha256(bytes)
+        let hex: String = jawn_web_core::pins::sha256(bytes)
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect();
@@ -960,7 +960,7 @@ mod tests {
     #[test]
     fn cadence_stages_a_matching_manifest_artifact_and_clears_it_on_activate() {
         let bytes = b"engine build bytes";
-        let hex: String = crate::pins::sha256(bytes)
+        let hex: String = jawn_web_core::pins::sha256(bytes)
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect();
@@ -1007,7 +1007,7 @@ mod tests {
     #[test]
     fn verified_activation_checks_the_staged_artifact_digest() {
         let bytes = b"engine binary bytes";
-        let hex: String = crate::pins::sha256(bytes)
+        let hex: String = jawn_web_core::pins::sha256(bytes)
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect();

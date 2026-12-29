@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/net.rs engine/crates/jawn-web/src/net/content_encoding.rs engine/crates/jawn-web/src/cache_storage.rs engine/crates/jawn-web-text/src/encoding.rs engine/crates/jawn-web/tests/a5_five_slices.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md engine/crates/jawn-web-text/src/lib.rs
+# tests-for: engine/crates/jawn-web-net/src/net.rs engine/crates/jawn-web/src/net/content_encoding.rs engine/crates/jawn-web-net/src/cache_storage.rs engine/crates/jawn-web-text/src/encoding.rs engine/crates/jawn-web/tests/a5_five_slices.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md engine/crates/jawn-web-text/src/lib.rs
 # covers:    five A5 slices: gzip/deflate Content-Encoding decoding, fetch
 #            binary response bodies (arrayBuffer/blob), fetch request options
 #            with AbortController and navigator.sendBeacon, Cache Storage
@@ -16,14 +16,15 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $netdir = "$root/engine/crates/jawn-web-net";
 my $jtext = "$root/engine/crates/jawn-web-text";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 my $integration = read_file("$crate/tests/a5_five_slices.rs");
 
 # Slice 1: HTTP content-encoding decoding.
-my $net = read_file("$crate/src/net.rs");
-my $encoding_body = read_file("$crate/src/net/content_encoding.rs");
+my $net = read_file("$netdir/src/net.rs");
+my $encoding_body = read_file("$netdir/src/net/content_encoding.rs");
 like($encoding_body, qr/pub fn decode_gzip\b/, 'gzip decoding is present');
 like($encoding_body, qr/pub fn decode_deflate\b/, 'deflate decoding is present');
 like($encoding_body, qr/pub fn inflate_raw\b/, 'the dependency-free inflater exists');
@@ -70,7 +71,7 @@ like($acceptance, qr/A5 fetch request options and AbortController landed 2026-12
 # Slice 4: navigator.sendBeacon and Cache Storage persistence.
 like($net, qr/nav\.sendBeacon = sendBeaconFn/, 'the shim installs sendBeacon');
 like($net, qr/__jawn_send_beacon/, 'over the send-beacon host function');
-my $storage = read_file("$crate/src/cache_storage.rs");
+my $storage = read_file("$netdir/src/cache_storage.rs");
 like($storage, qr/pub fn save_to_path\b/, 'Cache Storage saves to disk');
 like($storage, qr/pub fn load_from_path\b/, 'and loads back');
 like($storage, qr/CACHE_STORAGE_MAGIC: &\[u8\] = b"JWCS1"/, 'in a versioned format');

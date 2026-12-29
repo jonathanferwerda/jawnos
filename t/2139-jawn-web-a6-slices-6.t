@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/process.rs engine/crates/jawn-web/src/ipc.rs engine/crates/jawn-web/src/content_process.rs engine/crates/jawn-web/src/permissions.rs engine/crates/jawn-web/src/update.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/process.rs engine/crates/jawn-web/src/ipc.rs engine/crates/jawn-web/src/content_process.rs engine/crates/jawn-web/src/permissions.rs engine/crates/jawn-web-net/src/update.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A6 jawn-web slices: crash relaunch after cooldown,
 #            isolated-origin process isolation, content-process navigation
 #            and document rendering, permission decision persistence and
@@ -15,6 +15,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $netdir = "$root/engine/crates/jawn-web-net";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 
@@ -53,7 +54,7 @@ like($design, qr/permission decision persistence landed 2026-12-24/, 'the design
 like($acceptance, qr/permission decision persistence landed 2026-12-24/, 'and the acceptance plan records it');
 
 # Slice 5: update cadence state persistence.
-my $update = read_file("$crate/src/update.rs");
+my $update = read_file("$netdir/src/update.rs");
 like($update, qr/pub fn to_record\b/, 'update cadence state serialises to a record');
 like($update, qr/pub fn from_record\b/, 'and restores from one');
 like($update, qr/InvalidState/, 'refusing bad state records');

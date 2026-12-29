@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web-core/src/runtime.rs engine/crates/jawn-web/src/jawnjs_backend.rs engine/crates/jawn-web/src/console_log.rs engine/crates/jawn-web/src/storage.rs engine/crates/jawn-web/src/websocket.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawn-web/tests/a4_slices_seven.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-core/src/runtime.rs engine/crates/jawn-web/src/jawnjs_backend.rs engine/crates/jawn-web-net/src/console_log.rs engine/crates/jawn-web-net/src/storage.rs engine/crates/jawn-web-net/src/websocket.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawn-web/tests/a4_slices_seven.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A4 slices: seam global/property/receiver access, jawnjs heap
 #            and wall-clock budgets, jawnjs Array/String/Number/Math built-ins,
 #            the storage/cookie/WebSocket host boundary, and console privacy
@@ -15,6 +15,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $netdir = "$root/engine/crates/jawn-web-net";
 my $core = "$root/engine/crates/jawn-web-core";
 my $jawnjs = "$root/engine/crates/jawnjs";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
@@ -73,14 +74,14 @@ like($acceptance, qr/A4\.6 jawnjs built-in breadth landed 2026-12-24/,
 	'and the acceptance plan records it');
 
 # Slice 4: A4.5 storage/cookie/WebSocket host boundary.
-my $storage = read_file("$crate/src/storage.rs");
-my $websocket = read_file("$crate/src/websocket.rs");
-like($storage, qr/use crate::hardening::\{with_host_boundary, BoundaryError\}/,
+my $storage = read_file("$netdir/src/storage.rs");
+my $websocket = read_file("$netdir/src/websocket.rs");
+like($storage, qr/use (?:jawn_web_core|crate)::hardening::\{with_host_boundary, BoundaryError\}/,
 	'storage uses the shared host boundary');
 like($storage, qr/with_host_boundary\(args, 1, 1,/, 'storage host calls are arity-checked');
 like($storage, qr/storage_and_cookie_host_functions_validate_boundary_arguments/,
 	'with a unit test');
-like($websocket, qr/use crate::hardening::\{with_host_boundary, BoundaryError\}/,
+like($websocket, qr/use (?:jawn_web_core|crate)::hardening::\{with_host_boundary, BoundaryError\}/,
 	'websocket uses the shared host boundary');
 like($websocket, qr/with_host_boundary\(args, 1, 1,/, 'websocket host calls are arity-checked');
 like($websocket, qr/websocket_host_functions_validate_boundary_arguments/, 'with a unit test');
@@ -92,7 +93,7 @@ like($acceptance, qr/A4\.5 storage\/cookie\/WebSocket host boundary landed 2026-
 	'and the acceptance plan records it');
 
 # Slice 5: A4.4 console privacy filter URL/query breadth.
-my $console = read_file("$crate/src/console_log.rs");
+my $console = read_file("$netdir/src/console_log.rs");
 like($console, qr/fn redact_url_credentials\b/, 'URL userinfo is redacted');
 like($console, qr/fn redact_query_secrets\b/, 'query secrets are redacted');
 like($console, qr/privacy_filter_redacts_url_credentials_and_query_secret_tokens/,

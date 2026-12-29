@@ -12,11 +12,11 @@ use std::sync::Arc;
 
 use jawnjs::{JsError as JawnJsError, ObjId, SharedRuntime as JawnJs, Value as JawnValue};
 
-use crate::runtime::{
+use jawn_web_core::runtime::{
     HostFunction, JsConsoleLevel, JsConsoleLine, JsError, JsObject, JsRuntime, JsValue,
     RuntimeCapabilities,
 };
-use crate::watchdog::WatchdogBudget;
+use jawn_web_core::watchdog::WatchdogBudget;
 
 /// Mirrors `jawnjs`'s default per-eval instruction budget; used when the host
 /// watchdog leaves steps unlimited.

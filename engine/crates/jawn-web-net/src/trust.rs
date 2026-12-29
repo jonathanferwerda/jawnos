@@ -17,8 +17,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::net::HeaderMap;
-use crate::pins::{CertificatePin, CertificatePins, PinError};
-use crate::runtime::{JsError, JsRuntime, JsValue};
+use jawn_web_core::pins::{CertificatePin, CertificatePins, PinError};
+use jawn_web_core::runtime::{JsError, JsRuntime, JsValue};
 use crate::storage::{parse_origin, Origin};
 
 /// Longest HSTS lifetime accepted, in seconds (two years).
@@ -451,7 +451,7 @@ impl TrustPolicy {
         let page = page_url.to_string();
         runtime.define_host_function(
             "__jawn_trust_is_secure_context",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let target = args
                     .first()
                     .and_then(JsValue::as_str)
@@ -465,7 +465,7 @@ impl TrustPolicy {
         let page = page_url.to_string();
         runtime.define_host_function(
             "__jawn_trust_hsts_upgrade",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let target = args
                     .first()
                     .and_then(JsValue::as_str)
@@ -561,7 +561,7 @@ fn now_seconds() -> u64 {
 mod tests {
     use super::*;
     use crate::net::{HttpResponse, ScriptedTransport};
-    use crate::runtime::test_support::RecordingRuntime;
+    use jawn_web_core::runtime::test_support::RecordingRuntime;
     use crate::storage::CookieJar;
 
     fn hsts_headers(value: &str) -> HeaderMap {

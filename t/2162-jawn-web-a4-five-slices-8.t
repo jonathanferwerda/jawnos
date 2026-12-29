@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnjs/src/runtime.rs engine/crates/jawnjs/src/lexer.rs engine/crates/jawnjs/src/ast.rs engine/crates/jawnjs/src/parser.rs engine/crates/jawn-web/src/policy.rs engine/crates/jawn-web/src/modules.rs engine/crates/jawn-web/src/scripts.rs scripts/jawn_web_harness.pl docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawnjs/src/runtime.rs engine/crates/jawnjs/src/lexer.rs engine/crates/jawnjs/src/ast.rs engine/crates/jawnjs/src/parser.rs engine/crates/jawn-web-net/src/policy.rs engine/crates/jawn-web/src/modules.rs engine/crates/jawn-web/src/scripts.rs scripts/jawn_web_harness.pl docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    A4 tasks 51/54/55/57/60: jawnjs classes, typed arrays/DataView,
 #            heap budgets and mark/sweep, harness --run rows, and the module
 #            policy edge. Runs the crate unit tests for the new behavior.
@@ -20,7 +20,7 @@ my $runtime = read_file("$js/runtime.rs");
 my $lexer = read_file("$js/lexer.rs");
 my $ast = read_file("$js/ast.rs");
 my $parser = read_file("$js/parser.rs");
-my $policy = read_file("$web/policy.rs");
+my $policy = read_file("$root/engine/crates/jawn-web-net/src/policy.rs");
 my $modules = read_file("$web/modules.rs");
 my $scripts = read_file("$web/scripts.rs");
 my $harness = read_file("$root/scripts/jawn_web_harness.pl");

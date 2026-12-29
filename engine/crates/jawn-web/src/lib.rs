@@ -26,20 +26,14 @@ mod accessibility;
 mod anim;
 mod atspi_bridge;
 mod audio;
-mod cache;
-mod cache_storage;
 mod canvas;
-mod console_log;
 mod content_process;
-mod csp;
 mod css;
 mod dom;
 mod dom_bindings;
-mod download;
 mod dynamic_assets;
 mod events;
 mod forms;
-mod http2;
 mod image_decode;
 mod indexeddb;
 mod ipc;
@@ -48,34 +42,22 @@ mod layout_api;
 mod media;
 mod measure;
 mod modules;
-mod net;
-mod policy;
 mod permissions;
 mod process;
 mod route_bridge;
-mod routes;
 mod rtc;
 mod clipboard;
-mod console;
-mod history;
-mod url_api;
 mod backend;
 #[cfg(feature = "jawnjs")]
 mod jawnjs_backend;
 mod sandbox;
 mod scripts;
 mod selection;
-mod service_worker;
-mod spawn;
-mod storage;
 mod style;
 mod timers;
-mod trust;
-mod update;
-mod webauthn;
 mod webgl;
-mod websocket;
-mod xhr;
+#[cfg(test)]
+mod page_wiring_tests;
 
 use std::sync::{Arc, Mutex};
 
@@ -89,6 +71,9 @@ pub use jawn_web_core::{containment, hardening, pins, rejections, runtime, watch
 // `jawn-web-text`; re-export it at the crate root so `crate::html`, `crate::text`
 // and `pub mod font` paths are unchanged.
 pub use jawn_web_text::{bidi, encoding, font, html, text};
+// The network, storage and policy layer lives in `jawn-web-net`; re-export it
+// at the crate root so `crate::net`, `crate::storage`, ... paths are unchanged.
+pub use jawn_web_net::{cache, cache_storage, console, console_log, csp, download, history, http2, net, policy, routes, service_worker, spawn, storage, trust, update, url_api, webauthn, websocket, xhr};
 
 pub use bidi::{paragraph_direction, visual_runs, Direction, VisualRun};
 pub use cache::{CacheLookup, HttpCache};

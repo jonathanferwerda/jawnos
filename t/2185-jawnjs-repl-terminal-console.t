@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnjs/src/repl.rs engine/crates/jawnjs/src/lib.rs engine/crates/jawnjs/src/threads.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawnjs/examples/jawnjs_repl.rs engine/crates/jawnjs/examples/runtime_probe.rs engine/crates/jawnjs/tests/a410_repl.rs engine/crates/jawn-web-core/src/runtime.rs engine/crates/jawn-web/src/jawnjs_backend.rs engine/crates/jawn-web/src/backend.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web-core/src/lib.rs engine/crates/jawn-web/src/policy.rs engine/crates/jawn-web/src/console.rs engine/crates/jawn-web/src/bin/jawn_web_console.rs engine/crates/jawn-web/Cargo.toml engine/crates/jawn-web/tests/a410_console.rs scripts/build_web.pl lib/JawnOS/Manager/Part37.pm lib/JawnOS/Controller/manager_ws.pm lib/JawnOS/Controller/manager_misc9.pm lib/JawnOS/Controller/manager_misc9.pm public/js/manager/terminal.js public/js/manager/terminal/01_render_input.js public/js/manager/terminal/02_events.js public/js/manager/terminal/03_js_console.js public/js/chunks/console_router.js templates/terminal/body.html.ep templates/terminal/style.html.ep templates/terminal/terminal.html.ep templates/terminal/configure.html.ep perl/help/topics_web.pl docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawnjs/src/repl.rs engine/crates/jawnjs/src/lib.rs engine/crates/jawnjs/src/threads.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawnjs/examples/jawnjs_repl.rs engine/crates/jawnjs/examples/runtime_probe.rs engine/crates/jawnjs/tests/a410_repl.rs engine/crates/jawn-web-core/src/runtime.rs engine/crates/jawn-web/src/jawnjs_backend.rs engine/crates/jawn-web/src/backend.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web-core/src/lib.rs engine/crates/jawn-web-net/src/policy.rs engine/crates/jawn-web-net/src/console.rs engine/crates/jawn-web/src/bin/jawn_web_console.rs engine/crates/jawn-web/Cargo.toml engine/crates/jawn-web/tests/a410_console.rs scripts/build_web.pl lib/JawnOS/Manager/Part37.pm lib/JawnOS/Controller/manager_ws.pm lib/JawnOS/Controller/manager_misc9.pm lib/JawnOS/Controller/manager_misc9.pm public/js/manager/terminal.js public/js/manager/terminal/01_render_input.js public/js/manager/terminal/02_events.js public/js/manager/terminal/03_js_console.js public/js/chunks/console_router.js templates/terminal/body.html.ep templates/terminal/style.html.ep templates/terminal/terminal.html.ep templates/terminal/configure.html.ep perl/help/topics_web.pl docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    A4.10 jawnjs Terminal console REPL: the A4.10.1 REPL driver over a
 #            persistent runtime (incomplete continuation, inspected result,
 #            console drain/levels, interrupt, located errors), the A4.10.2
@@ -26,8 +26,8 @@ my $web_runtime = read_file("$root/engine/crates/jawn-web-core/src/runtime.rs");
 my $web_backend = read_file("$root/engine/crates/jawn-web/src/jawnjs_backend.rs");
 my $engine_backend = read_file("$root/engine/crates/jawn-web/src/backend.rs");
 my $web_lib = read_file("$root/engine/crates/jawn-web/src/lib.rs");
-my $web_policy = read_file("$root/engine/crates/jawn-web/src/policy.rs");
-my $web_console = read_file("$root/engine/crates/jawn-web/src/console.rs");
+my $web_policy = read_file("$root/engine/crates/jawn-web-net/src/policy.rs");
+my $web_console = read_file("$root/engine/crates/jawn-web-net/src/console.rs");
 my $web_bin = read_file("$root/engine/crates/jawn-web/src/bin/jawn_web_console.rs");
 my $web_cargo = read_file("$root/engine/crates/jawn-web/Cargo.toml");
 my $web_tests = read_file("$root/engine/crates/jawn-web/tests/a410_console.rs");
@@ -89,7 +89,7 @@ for my $needle (qw/struct Console struct ConsoleTurn struct ConsoleError fn eval
 }
 like($web_policy, qr/fn allows_console\(/, 'policy has allows_console');
 like($web_policy, qr/fn allows_console_for\(/, 'policy has allows_console_for');
-like($web_lib, qr/mod console;/, 'lib.rs declares the console module');
+like($web_lib, qr/jawn_web_net::\{[^}]*\bconsole\b/, 'lib.rs re-exports the console module from jawn-web-net');
 like($web_lib, qr/pub use console::\{Console, ConsoleError, ConsoleTurn\}/, 'lib.rs re-exports the console');
 like($web_lib, qr/fn console_eval\(/, 'Page has console_eval');
 like($web_bin, qr/select_runtime/, 'the console bin selects a runtime');

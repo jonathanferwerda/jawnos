@@ -366,7 +366,7 @@ impl ContentSecurityPolicy {
         }
         let hash_token = format!(
             "'sha256-{}'",
-            crate::pins::base64_encode(&crate::pins::sha256(code.as_bytes()))
+            jawn_web_core::pins::base64_encode(&jawn_web_core::pins::sha256(code.as_bytes()))
         );
         let nonce = nonce.map(str::trim).filter(|value| !value.is_empty());
         self.policies.iter().all(|policy| {
@@ -510,7 +510,7 @@ fn inline_sources_allow(sources: &[String], nonce: Option<&str>, code: &str) -> 
             return true;
         }
     }
-    let digest = crate::pins::base64_encode(&crate::pins::sha256(code.as_bytes()));
+    let digest = jawn_web_core::pins::base64_encode(&jawn_web_core::pins::sha256(code.as_bytes()));
     let wanted = format!("'sha256-{digest}'");
     sources.iter().any(|source| source == &wanted)
 }
@@ -802,7 +802,7 @@ fn default_port(scheme: &str) -> u16 {
 mod tests {
     use super::*;
     use crate::net::{HttpResponse, Network, RequestInit, ScriptedTransport};
-    use crate::runtime::test_support::RecordingRuntime;
+    use jawn_web_core::runtime::test_support::RecordingRuntime;
     use crate::storage::CookieJar;
 
     fn response(status: u16, body: &str) -> HttpResponse {
@@ -869,7 +869,7 @@ mod tests {
         assert!(!nonce_policy.allows_inline_script_with(None, "run()"));
 
         let code = "alert('hash')";
-        let digest = crate::pins::base64_encode(&crate::pins::sha256(code.as_bytes()));
+        let digest = jawn_web_core::pins::base64_encode(&jawn_web_core::pins::sha256(code.as_bytes()));
         let hash_policy =
             ContentSecurityPolicy::parse(&format!("script-src 'self' 'sha256-{digest}'"));
         assert!(hash_policy.allows_inline_script_with(None, code));
@@ -919,21 +919,6 @@ mod tests {
         assert_eq!(network.content_security_policy().len(), 1);
     }
 
-    #[test]
-    fn page_meta_csp_blocks_inline_scripts() {
-        use crate::Page;
-        let mut page = Page::parse(
-            "<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'self'\">\
-             <script>first()</script>",
-        );
-        assert_eq!(page.csp.len(), 1);
-        let mut runtime = RecordingRuntime::new();
-        page.run_scripts(&mut runtime).unwrap();
-        assert!(runtime.evals.is_empty(), "inline script blocked by CSP");
-        page.apply_csp_header("script-src 'self' 'unsafe-inline'");
-        page.run_scripts(&mut runtime).unwrap();
-        assert!(!runtime.evals.is_empty(), "unsafe-inline allows the script");
-    }
 
     #[test]
     fn report_only_policies_never_block_and_report_what_they_would_refuse() {
@@ -962,32 +947,6 @@ mod tests {
         assert_eq!(csp.len(), 2);
     }
 
-    #[test]
-    fn page_report_only_meta_records_violations_without_blocking_scripts() {
-        use crate::Page;
-        let page = Page::parse(
-            "<meta http-equiv=\"Content-Security-Policy-Report-Only\" \
-                 content=\"script-src 'self'\">\
-             <script>run()</script>",
-        );
-        assert!(page.csp.has_report_only());
-        let mut runtime = RecordingRuntime::new();
-        let report = page.run_page_scripts(
-            "https://app.test/page",
-            &mut runtime,
-            &crate::policy::ScriptPolicy::house(),
-            0,
-        );
-        assert!(report.failures.is_empty(), "{report:?}");
-        assert_eq!(report.executed, 1, "report-only never blocks");
-        let violations = page.csp_violations();
-        assert_eq!(violations.len(), 1, "{violations:?}");
-        assert_eq!(violations[0].directive, "script-src");
-        assert_eq!(violations[0].blocked_uri, "<inline>");
-        assert!(violations[0].line().contains("report-only csp violation"));
-        assert_eq!(page.take_csp_violations().len(), 1);
-        assert!(page.csp_violations().is_empty());
-    }
 
     #[test]
     fn report_log_is_bounded() {
@@ -1039,118 +998,7 @@ mod tests {
         assert_eq!(violation.to_report_json(), json);
     }
 
-    #[test]
-    fn page_delivers_report_only_violations_to_report_uri_and_report_to() {
-        use crate::Page;
-        let mut page = Page::parse("<p>hi</p>");
-        page.apply_csp_report_only_header(
-            "script-src 'self'; report-uri /csp; report-to group",
-        );
-        page.register_report_endpoint("group", "https://app.test/group");
-        page.csp_reports.record(CspViolation {
-            directive: "script-src".to_string(),
-            blocked_uri: "<inline>".to_string(),
-            document_uri: "https://app.test/page".to_string(),
-        });
-        let transport = ScriptedTransport::new(vec![Ok(response(200, "ok")), Ok(response(200, "ok"))]);
-        let requests = transport.requests();
-        page.network = Network::with_transport(transport);
-        let deliveries = page.deliver_csp_reports("https://app.test/page", 100);
-        assert_eq!(deliveries.len(), 2, "{deliveries:?}");
-        assert!(deliveries.iter().all(|delivery| delivery.ok));
-        assert_eq!(deliveries[0].url, "https://app.test/csp");
-        assert_eq!(deliveries[1].url, "https://app.test/group");
-        assert!(page.csp_violations().is_empty(), "the log drained");
-        assert_eq!(
-            page.csp_report_endpoints(),
-            vec!["/csp".to_string(), "https://app.test/group".to_string()]
-        );
-        let sent = requests.lock().unwrap();
-        assert_eq!(sent.len(), 2);
-        assert_eq!(sent[0].method, "POST");
-        assert_eq!(sent[0].url, "https://app.test/csp");
-        assert_eq!(
-            sent[0].headers.get("content-type"),
-            Some("application/csp-report")
-        );
-        let body = String::from_utf8_lossy(&sent[0].body);
-        assert!(body.contains("\"document-uri\":\"https://app.test/page\""), "{body}");
-        assert!(body.contains("\"blocked-uri\":\"<inline>\""), "{body}");
 
-        // With no configured endpoint the violations stay pending.
-        let mut pending = Page::parse("<p>hi</p>");
-        pending.csp_reports.record(CspViolation {
-            directive: "script-src".to_string(),
-            blocked_uri: "<inline>".to_string(),
-            document_uri: "https://app.test/page".to_string(),
-        });
-        assert!(pending.deliver_csp_reports("https://app.test/page", 100).is_empty());
-        assert_eq!(pending.csp_violations().len(), 1);
-    }
-
-    #[test]
-    fn parses_report_to_groups_and_enforcing_violations_are_reported() {
-        let groups = parse_report_to(
-            r#"[{"group":"csp","max_age":60,"endpoints":[{"url":"https://report.test/csp"},{"url":"/bad"}]},{"group":"empty","endpoints":[]}]"#,
-            1_000,
-        );
-        assert_eq!(groups.len(), 1);
-        assert_eq!(groups[0].name, "csp");
-        assert_eq!(groups[0].max_age, 60);
-        assert_eq!(groups[0].endpoints, vec!["https://report.test/csp"]);
-        assert_eq!(groups[0].expires_at, Some(1_060));
-        assert!(parse_report_to("not json", 1_000).is_empty());
-
-        use crate::Page;
-        let mut page = Page::parse("<p>hi</p>");
-        page.apply_csp_report_only_header("script-src 'self'; report-to grp");
-        let mut headers = crate::net::HeaderMap::new();
-        headers.insert(
-            "report-to",
-            r#"[{"group":"grp","max_age":60,"endpoints":[{"url":"https://app.test/report"}]}]"#,
-        );
-        let first = HttpResponse {
-            status: 200,
-            status_text: "OK".to_string(),
-            headers,
-            body: b"ok".to_vec(),
-            url: String::new(),
-            from_cache: false,
-        };
-        let mut delivery_headers = crate::net::HeaderMap::new();
-        delivery_headers.insert("access-control-allow-origin", "*");
-        let delivery = HttpResponse {
-            status: 200,
-            status_text: "OK".to_string(),
-            headers: delivery_headers,
-            body: Vec::new(),
-            url: String::new(),
-            from_cache: false,
-        };
-        let transport = ScriptedTransport::new(vec![Ok(first), Ok(delivery)]);
-        page.network = Network::with_transport(transport);
-        page.record_csp_enforcing_violation(
-            "script-src",
-            "<inline>",
-            "https://app.test/page",
-        );
-        page.network
-            .fetch(
-                "https://app.test/page",
-                "/api",
-                &RequestInit::default(),
-                &page.cookies,
-                100,
-            )
-            .unwrap();
-        let deliveries = page.deliver_csp_reports("https://app.test/page", 110);
-        assert_eq!(deliveries.len(), 1, "{deliveries:?}");
-        assert_eq!(deliveries[0].url, "https://app.test/report");
-        assert!(deliveries[0].ok);
-        let body = deliveries[0].violation.report_json("enforce");
-        assert!(body.contains("\"disposition\":\"enforce\""));
-        assert!(page.csp_enforcing_violations().is_empty());
-    }
 
     #[test]
     fn enforcing_connect_csp_violations_are_recorded() {

@@ -722,7 +722,7 @@ and confirm say "stop the coding agent now" in `perl/gb/app_actions.jawncode`,
 and the emitter wrote the new text into `t/fixtures/jawncode-app-actions.json`
 and `perl/gb/app_actions_generated.pl`, with the fallback row in
 `perl/gb/10_voice_actions_comms.pl` and the engine route catalog
-`engine/crates/jawn-web/src/routes_generated.rs` kept in step.
+`engine/crates/jawn-web-net/src/routes_generated.rs` kept in step.
 
 The same run emits the guide tools and the policy rows. The guide-tool source
 is the input too:

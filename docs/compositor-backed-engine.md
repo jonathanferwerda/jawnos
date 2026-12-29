@@ -3047,7 +3047,7 @@ loop with its measurements recorded. A4.9 is not an A4 v1 exit gate.
   `untrusted_page_has_no_spawn_or_threads`,
   `a_runtime_without_admission_refuses_spawn`.
 - **A4.9.3 host boundary across threads (job 00000267):**
-  `engine/crates/jawn-web/src/spawn.rs` adds `ThreadBoundary`,
+  `engine/crates/jawn-web-net/src/spawn.rs` adds `ThreadBoundary`,
   `HostThreadPolicy::{MainThreadOnly, ThreadSafe}` and `PostedHostCall`:
   main-thread-only host functions are refused off the page thread with a
   `SecurityError` before touching any raw pointer, thread-safe hosts run from
@@ -4792,7 +4792,7 @@ compiled for Android.
 ### A5 next five slices landed 2026-12-24
 
 - **A5 HTTP content-encoding decoding landed 2026-12-24:**
-  `engine/crates/jawn-web/src/net/content_encoding.rs` is a dependency-free
+  `engine/crates/jawn-web-net/src/net/content_encoding.rs` is a dependency-free
   gzip (RFC 1952, CRC-32 + ISIZE trailer) and deflate (zlib or raw, Adler-32)
   inflater; `Network::fetch` advertises `Accept-Encoding: gzip, deflate`
   (`ACCEPT_ENCODING`), decodes the body before the cache/page/download
@@ -7218,6 +7218,7 @@ A same-day audit of the 2026-12-28 jawn-web landings (computed-style caching v0.
 - **The bottom of the dependency graph is its own small crate.** `engine/crates/jawn-web-core` holds `runtime.rs` (`JsRuntime` seam, `JsValue`/`JsError`, `NullRuntime`, `test_support::RecordingRuntime`), `hardening.rs`, `pins.rs` (SHA-256/base64/pins), `watchdog.rs`, `containment.rs` and `rejections.rs`; no dependency beyond `std`. `jawn-web/src/lib.rs` re-exports them (`pub use jawn_web_core::{containment, hardening, pins, rejections, runtime, watchdog};`) so every `crate::runtime` / `crate::pins` path in the remaining modules is unchanged. `test_support` is now public (not `#[cfg(test)]`) because the dependent crate's unit tests use `RecordingRuntime`.
 - **Slice 2 (`jawn-web-text`):** `html`, `bidi`, `font`, `text` and `encoding` moved to `engine/crates/jawn-web-text` (re-exported from `jawn-web/src/lib.rs`: `pub use jawn_web_text::{bidi, encoding, font, html, text};`); `encoding` calls `jawn_web_core::{runtime,hardening}` directly, `raster_text_image`/`stack_text_width` are public for `canvas.rs`, and `a4_host_boundary_audit.rs` also looks in the sibling `jawn-web-text/src` for its audited surfaces.
 - **Next slices** (job 00000652): dom/style/layout, net/storage and the leaf feature crates, as the live claims on `jawn-web/src` free up.
+- **Slice 3 (`jawn-web-net`, 2026-12-29, job 00000669):** the network, storage and policy layer moved to `engine/crates/jawn-web-net` — `storage`, `net` (+`net/content_encoding`), `cache`, `http2`, `policy`, `trust`, `csp`, `xhr`, `websocket`, `url_api`, `download`, `history`, `webauthn`, `cache_storage`, `service_worker`, `spawn`, `console`, `console_log`, `update`, `routes`, `routes_generated`. `jawn-web/src/lib.rs` re-exports them at the crate root (`pub use jawn_web_net::{...}`); `scripts/engine_route_catalog.pl` writes `routes_generated.rs` into the new crate. `jawnjs_backend` stayed in `jawn-web` because it is feature-gated on `jawnjs` and re-exported from a `#[cfg(feature = "jawnjs")]` module. The Page-level unit tests of the moved modules live in `engine/crates/jawn-web/src/page_wiring_tests.rs` (they build `jawn_web::Page` and touch its private fields).
 
 ### Engine crate split for video and audio, and engine version numbers (2026-12-28, job 00000663)
 

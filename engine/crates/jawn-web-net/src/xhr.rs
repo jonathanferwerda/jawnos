@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::net::{Credentials, HeaderMap, HttpResponse, NetError, Network, RequestInit, is_forbidden_response_header};
-use crate::runtime::{JsError, JsRuntime, JsValue};
+use jawn_web_core::runtime::{JsError, JsRuntime, JsValue};
 use crate::storage::CookieJar;
 
 /// JavaScript that installs a synchronous or queued-async `XMLHttpRequest`
@@ -1064,12 +1064,12 @@ impl XhrHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_create",
-            crate::hardening::guard_host(Box::new(move |_args| Ok(JsValue::Number(hub.create() as f64)))),
+            jawn_web_core::hardening::guard_host(Box::new(move |_args| Ok(JsValue::Number(hub.create() as f64)))),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_open",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let method = string_arg(args.get(1), "XHR method")?;
                 let url = string_arg(args.get(2), "XHR URL")?;
@@ -1081,7 +1081,7 @@ impl XhrHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_set_header",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let name = string_arg(args.get(1), "XHR header name")?;
                 let value = string_arg(args.get(2), "XHR header value")?;
@@ -1093,7 +1093,7 @@ impl XhrHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_set_timeout",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let millis = args
                     .get(1)
@@ -1108,7 +1108,7 @@ impl XhrHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_set_with_credentials",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let enabled = args.get(1).and_then(JsValue::as_bool).unwrap_or(false);
                 hub.set_with_credentials(id, enabled)
@@ -1119,7 +1119,7 @@ impl XhrHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_send",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let body = args.get(1).and_then(JsValue::as_str).unwrap_or("");
                 let body = if body.is_empty() { None } else { Some(body) };
@@ -1131,7 +1131,7 @@ impl XhrHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_status",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 Ok(JsValue::Number(hub.status(id) as f64))
             })),
@@ -1139,7 +1139,7 @@ impl XhrHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_ready_state",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 Ok(JsValue::Number(hub.ready_state(id).code() as f64))
             })),
@@ -1147,7 +1147,7 @@ impl XhrHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_send_async",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let body = args.get(1).and_then(JsValue::as_str).unwrap_or("");
                 let body = if body.is_empty() { None } else { Some(body) };
@@ -1159,7 +1159,7 @@ impl XhrHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_set_handler",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let name = string_arg(args.get(1), "XHR handler name")?;
                 hub.set_handler(id, &name);
@@ -1169,7 +1169,7 @@ impl XhrHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_abort",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 hub.abort(id);
                 Ok(JsValue::Undefined)
@@ -1178,7 +1178,7 @@ impl XhrHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_status_text",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 Ok(JsValue::String(hub.status_text(id)))
             })),
@@ -1186,7 +1186,7 @@ impl XhrHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_response_text",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 Ok(JsValue::String(hub.response_text(id)))
             })),
@@ -1194,7 +1194,7 @@ impl XhrHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_response_b64",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let bytes = hub
                     .response_bytes(id)
@@ -1205,7 +1205,7 @@ impl XhrHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_set_response_type",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let kind = string_arg(args.get(1), "XHR responseType")?;
                 hub.set_response_type(id, &kind)
@@ -1216,7 +1216,7 @@ impl XhrHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_response_type",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 Ok(JsValue::String(hub.response_type(id)))
             })),
@@ -1224,7 +1224,7 @@ impl XhrHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_response_header",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let name = string_arg(args.get(1), "XHR header name")?;
                 Ok(match hub.response_header(id, &name) {
@@ -1236,7 +1236,7 @@ impl XhrHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_all_response_headers",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 Ok(JsValue::String(hub.all_response_headers(id)))
             })),
@@ -1244,7 +1244,7 @@ impl XhrHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_response_url",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 Ok(JsValue::String(hub.response_url(id)))
             })),
@@ -1252,7 +1252,7 @@ impl XhrHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_error",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 Ok(match hub.error(id) {
                     Some(error) => JsValue::String(error),
@@ -1263,7 +1263,7 @@ impl XhrHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_override_mime_type",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let mime = string_arg(args.get(1), "XHR MIME type")?;
                 hub.set_override_mime_type(id, &mime)
@@ -1274,7 +1274,7 @@ impl XhrHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_response_mime_type",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 Ok(match hub.response_mime_type(id) {
                     Some(mime) => JsValue::String(mime),
@@ -1343,7 +1343,7 @@ fn string_arg(value: Option<&JsValue>, what: &str) -> Result<String, JsError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runtime::test_support::RecordingRuntime;
+    use jawn_web_core::runtime::test_support::RecordingRuntime;
     use crate::net::{ScriptedTransport, HeaderMap as NetHeaderMap};
 
     fn response(status: u16, headers: &[(&str, &str)], body: &str) -> HttpResponse {
@@ -1463,7 +1463,7 @@ mod tests {
         runtime
             .define_host_function(
                 "xhr_probe",
-                crate::hardening::guard_host(Box::new(move |args| {
+                jawn_web_core::hardening::guard_host(Box::new(move |args| {
                     if let Some(event) = args.first().and_then(JsValue::as_str) {
                         captured.lock().unwrap().push(event.to_string());
                     }
@@ -1523,7 +1523,7 @@ mod tests {
         runtime
             .define_host_function(
                 "xhr_probe",
-                crate::hardening::guard_host(Box::new(move |args| {
+                jawn_web_core::hardening::guard_host(Box::new(move |args| {
                     if let Some(event) = args.first().and_then(JsValue::as_str) {
                         captured.lock().unwrap().push(event.to_string());
                     }
@@ -1558,7 +1558,7 @@ mod tests {
         runtime
             .define_host_function(
                 "xhr_boom",
-                crate::hardening::guard_host(Box::new(|_args| Err(JsError::new("boom")))),
+                jawn_web_core::hardening::guard_host(Box::new(|_args| Err(JsError::new("boom")))),
             )
             .unwrap();
         let events = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -1566,7 +1566,7 @@ mod tests {
         runtime
             .define_host_function(
                 "xhr_ok",
-                crate::hardening::guard_host(Box::new(move |args| {
+                jawn_web_core::hardening::guard_host(Box::new(move |args| {
                     if let Some(event) = args.first().and_then(JsValue::as_str) {
                         captured.lock().unwrap().push(event.to_string());
                     }
@@ -1605,7 +1605,7 @@ mod tests {
         runtime
             .define_host_function(
                 "xhr_probe",
-                crate::hardening::guard_host(Box::new(move |args| {
+                jawn_web_core::hardening::guard_host(Box::new(move |args| {
                     if let Some(event) = args.first().and_then(JsValue::as_str) {
                         captured.lock().unwrap().push(event.to_string());
                     }

@@ -1146,7 +1146,7 @@ prototype/`new` chain remain before the complete DOM shim runs on jawnjs;
 
 ## 8. A4.4 policy caps landed 2026-12-24
 
-`engine/crates/jawn-web/src/console_log.rs` adds `ConsoleLog`, `ConsoleEntry`,
+`engine/crates/jawn-web-net/src/console_log.rs` adds `ConsoleLog`, `ConsoleEntry`,
 `ConsoleLevel`, `PrivacyFilter` and `privacy_filter_text`: page `console.*`
 and captured script failures pass through the privacy filter (default scrubs
 secret key/values, bearer tokens and long tokens; the host can replace it),
@@ -2289,7 +2289,7 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
 ### A5 next five slices landed 2026-12-24
 
 - **A5 HTTP content-encoding decoding landed 2026-12-24:**
-  `net/content_encoding.rs` inflates gzip (CRC-32 + ISIZE) and deflate (zlib
+  `jawn-web-net/src/net/content_encoding.rs` inflates gzip (CRC-32 + ISIZE) and deflate (zlib
   or raw, Adler-32) dependency-free; `Network::fetch` advertises
   `Accept-Encoding: gzip, deflate`, decodes the body before the cache, page or
   download manager see it, drops `Content-Encoding`/`Content-Length`, refuses
@@ -3307,7 +3307,7 @@ settings/flag change. Tests:
   `JsRuntime` gains `inspect`, `take_console_entries` (with
   `JsConsoleLine`/`JsConsoleLevel`) and `interrupt_handle`, and `JsError` gains
   `line`/`column`/`incomplete`; `JawnJsRuntime` maps them over
-  `SharedRuntime`. `engine/crates/jawn-web/src/console.rs` drives a console
+  `SharedRuntime`. `engine/crates/jawn-web-net/src/console.rs` drives a console
   over any runtime (`Console`, `ConsoleTurn`, `ConsoleError`),
   `Page::console_eval` + `PagePolicy::allows_console_for` gate it to a
   first-party page on its http(s) origin, and the `jawn-web-console` binary

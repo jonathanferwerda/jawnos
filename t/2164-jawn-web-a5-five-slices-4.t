@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/service_worker.rs engine/crates/jawn-web/src/csp.rs engine/crates/jawn-web/src/net.rs engine/crates/jawn-web/src/storage.rs engine/crates/jawn-web/src/indexeddb.rs engine/crates/jawn-web/src/download.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web/tests/a5_five_slices_4.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-net/src/service_worker.rs engine/crates/jawn-web-net/src/csp.rs engine/crates/jawn-web-net/src/net.rs engine/crates/jawn-web-net/src/storage.rs engine/crates/jawn-web/src/indexeddb.rs engine/crates/jawn-web-net/src/download.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web/tests/a5_five_slices_4.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A5 slices (4): service worker script fetch/install/activate
 #            lifecycle and Service-Worker-Allowed, CSP Reporting API and
 #            enforcing violation reports, aggregate profile bundle and
@@ -17,15 +17,16 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $netdir = "$root/engine/crates/jawn-web-net";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 my $integration = read_file("$crate/tests/a5_five_slices_4.rs");
-my $service_worker = read_file("$crate/src/service_worker.rs");
-my $csp = read_file("$crate/src/csp.rs");
-my $net = read_file("$crate/src/net.rs");
-my $storage = read_file("$crate/src/storage.rs");
+my $service_worker = read_file("$netdir/src/service_worker.rs");
+my $csp = read_file("$netdir/src/csp.rs");
+my $net = read_file("$netdir/src/net.rs");
+my $storage = read_file("$netdir/src/storage.rs");
 my $indexeddb = read_file("$crate/src/indexeddb.rs");
-my $download = read_file("$crate/src/download.rs");
+my $download = read_file("$netdir/src/download.rs");
 my $lib = read_file("$crate/src/lib.rs");
 my $scripts = read_file("$crate/src/scripts.rs");
 

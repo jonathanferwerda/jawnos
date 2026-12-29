@@ -12,7 +12,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::net::resolve_url;
-use crate::runtime::{JsError, JsRuntime, JsValue};
+use jawn_web_core::runtime::{JsError, JsRuntime, JsValue};
 use crate::storage::origin_of;
 
 pub const MAX_HISTORY_ENTRIES: usize = 50;
@@ -303,7 +303,7 @@ impl History {
         let history = self.clone();
         runtime.define_host_function(
             "__jawn_history_push",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let state = string_arg(args.first(), "history state")?;
                 let title = string_arg(args.get(1), "history title")?;
                 let url = optional_string(args.get(2));
@@ -316,7 +316,7 @@ impl History {
         let history = self.clone();
         runtime.define_host_function(
             "__jawn_history_replace",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let state = string_arg(args.first(), "history state")?;
                 let title = string_arg(args.get(1), "history title")?;
                 let url = optional_string(args.get(2));
@@ -329,7 +329,7 @@ impl History {
         let history = self.clone();
         runtime.define_host_function(
             "__jawn_history_go",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let delta = args
                     .first()
                     .and_then(JsValue::as_f64)
@@ -345,7 +345,7 @@ impl History {
         let history = self.clone();
         runtime.define_host_function(
             "__jawn_history_state",
-            crate::hardening::guard_host(Box::new(move |_args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |_args| {
                 let state = history.lock();
                 Ok(JsValue::String(History::state_json(&state)))
             })),
@@ -484,8 +484,7 @@ fn optional_string(value: Option<&JsValue>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runtime::test_support::RecordingRuntime;
-    use crate::Page;
+    use jawn_web_core::runtime::test_support::RecordingRuntime;
 
     #[test]
     fn history_push_replace_back_forward_and_bounds() {
@@ -603,20 +602,4 @@ mod tests {
             .is_err());
     }
 
-    #[test]
-    fn page_history_wiring_exposes_the_history() {
-        let page = Page::parse("<p>hi</p>");
-        let mut runtime = RecordingRuntime::new();
-        page.install_history_host_functions("https://example.com/app", &mut runtime)
-            .unwrap();
-        assert_eq!(page.history.length(), 1);
-        runtime
-            .call_global(
-                "__jawn_history_push",
-                &["null".into(), "Next".into(), "next".into()],
-            )
-            .unwrap();
-        assert_eq!(page.history.length(), 2);
-        assert_eq!(page.history.current().url, "https://example.com/next");
-    }
 }

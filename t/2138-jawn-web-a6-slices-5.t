@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/process.rs engine/crates/jawn-web/src/content_process.rs engine/crates/jawn-web/src/sandbox.rs engine/crates/jawn-web/src/update.rs engine/crates/jawn-web/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/process.rs engine/crates/jawn-web/src/content_process.rs engine/crates/jawn-web/src/sandbox.rs engine/crates/jawn-web-net/src/update.rs engine/crates/jawn-web/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A6 jawn-web slices: cross-site navigation process switch,
 #            content-process surface/input frame replies, child health polling
 #            and exit crashes, the sandbox audit host bridge and update
@@ -15,6 +15,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $netdir = "$root/engine/crates/jawn-web-net";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 my $lib = read_file("$crate/src/lib.rs");
@@ -56,7 +57,7 @@ like($design, qr/sandbox audit host bridge landed 2026-12-24/, 'the design note 
 like($acceptance, qr/sandbox audit host bridge landed 2026-12-24/, 'and the acceptance plan records it');
 
 # Slice 5: update manifest staging and digest checks.
-my $update = read_file("$crate/src/update.rs");
+my $update = read_file("$netdir/src/update.rs");
 like($update, qr/pub struct UpdateManifest\b/, 'the update manifest is modelled');
 like($update, qr/pub fn verify_artifact\b/, 'with artifact digest checks');
 like($update, qr/pub fn record_manifest\b/, 'and manifest staging on the cadence');

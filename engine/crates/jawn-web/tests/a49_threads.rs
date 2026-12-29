@@ -1,4 +1,4 @@
-// tests-for: engine/crates/jawn-web/src/spawn.rs engine/crates/jawn-web/src/jawnjs_backend.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/src/policy.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web/src/route_bridge.rs engine/crates/jawn-web-core/src/runtime.rs engine/crates/jawn-web-core/src/watchdog.rs engine/crates/jawn-web-core/src/containment.rs engine/crates/jawn-web/tests/a49_threads.rs
+// tests-for: engine/crates/jawn-web-net/src/spawn.rs engine/crates/jawn-web/src/jawnjs_backend.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web-net/src/policy.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web/src/route_bridge.rs engine/crates/jawn-web-core/src/runtime.rs engine/crates/jawn-web-core/src/watchdog.rs engine/crates/jawn-web-core/src/containment.rs engine/crates/jawn-web/tests/a49_threads.rs
 // covers:    A4.9.2/A4.9.3/A4.9.4 through the jawn-web seam: first-party
 //            jawnjs pages get threads and jawnos.spawn, untrusted pages and
 //            policy-less runtimes are refused, and the threads capability is

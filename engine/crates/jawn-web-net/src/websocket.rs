@@ -18,9 +18,9 @@ use std::net::TcpStream;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::hardening::{with_host_boundary, BoundaryError};
+use jawn_web_core::hardening::{with_host_boundary, BoundaryError};
 use crate::net::{resolve_url, HeaderMap, HttpRequest, HttpResponse, NetError};
-use crate::runtime::{JsError, JsRuntime, JsValue};
+use jawn_web_core::runtime::{JsError, JsRuntime, JsValue};
 use crate::storage::{parse_origin, CookieJar};
 
 /// JavaScript that installs `globalThis.WebSocket` over the `__jawn_ws_*` host
@@ -2381,8 +2381,8 @@ impl WebSocketStream for MemoryStream {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runtime::test_support::RecordingRuntime;
-    use crate::runtime::JsValue;
+    use jawn_web_core::runtime::test_support::RecordingRuntime;
+    use jawn_web_core::runtime::JsValue;
     use std::net::TcpListener;
     use std::thread;
 
@@ -3121,7 +3121,7 @@ mod tests {
 
     #[test]
     fn websocket_host_functions_validate_boundary_arguments() {
-        use crate::hardening::{ReentrancyGuard, MAX_HOST_REENTRANCY_DEPTH};
+        use jawn_web_core::hardening::{ReentrancyGuard, MAX_HOST_REENTRANCY_DEPTH};
         let hub = WebSocketHub::new();
         let mut runtime = RecordingRuntime::new();
         hub.install_host_functions(&mut runtime).unwrap();

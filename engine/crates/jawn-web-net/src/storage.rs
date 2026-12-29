@@ -20,8 +20,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::hardening::{with_host_boundary, BoundaryError};
-use crate::runtime::{JsError, JsRuntime, JsValue};
+use jawn_web_core::hardening::{with_host_boundary, BoundaryError};
+use jawn_web_core::runtime::{JsError, JsRuntime, JsValue};
 
 /// Default per-origin, per-area Web Storage quota (5 MiB of key+value bytes).
 pub const DEFAULT_STORAGE_QUOTA_BYTES: usize = 5 * 1024 * 1024;
@@ -1934,7 +1934,7 @@ impl<'a> ProfileCursor<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runtime::test_support::RecordingRuntime;
+    use jawn_web_core::runtime::test_support::RecordingRuntime;
 
     const ORIGIN: &str = "https://example.com";
 
@@ -2741,7 +2741,7 @@ mod tests {
 
     #[test]
     fn storage_and_cookie_host_functions_validate_boundary_arguments() {
-        use crate::hardening::{ReentrancyGuard, MAX_HOST_REENTRANCY_DEPTH};
+        use jawn_web_core::hardening::{ReentrancyGuard, MAX_HOST_REENTRANCY_DEPTH};
         let storage = Storage::new();
         let jar = CookieJar::new();
         let mut runtime = RecordingRuntime::new();

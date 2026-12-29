@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web-core/src/pins.rs engine/crates/jawn-web/src/timers.rs engine/crates/jawn-web/src/dom.rs engine/crates/jawn-web/src/events.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web-text/src/html.rs engine/crates/jawn-web/src/policy.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web-core/src/lib.rs engine/crates/jawn-web/tests/a4_five_slices.rs engine/crates/jawnjs/src/runtime.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web-core/src/pins.rs engine/crates/jawn-web/src/timers.rs engine/crates/jawn-web/src/dom.rs engine/crates/jawn-web/src/events.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web-text/src/html.rs engine/crates/jawn-web-net/src/policy.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web-core/src/lib.rs engine/crates/jawn-web/tests/a4_five_slices.rs engine/crates/jawnjs/src/runtime.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A4 slices: script Subresource Integrity, the animation frame
 #            pacer, the engine-to-JS focus/keyboard event bridge, the DOM node
 #            cap under PagePolicy, and the jawnjs built-ins/house-shim run.
@@ -15,6 +15,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $netdir = "$root/engine/crates/jawn-web-net";
 my $jtext = "$root/engine/crates/jawn-web-text";
 my $core = "$root/engine/crates/jawn-web-core";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
@@ -68,9 +69,9 @@ like($html, qr/pub fn truncate_document\b/, 'and truncation is shared');
 like($dom, qr/pub fn set_max_nodes\b/, 'Dom can lower/trim its node cap');
 like($dom, qr/pub fn try_create_element\b/, 'creation is fallible under the cap');
 like($dom, qr/DOM node limit reached/, 'insertion and cloning refuse over-cap growth');
-like(read_file("$crate/src/policy.rs"), qr/pub max_dom_nodes: usize/,
+like(read_file("$netdir/src/policy.rs"), qr/pub max_dom_nodes: usize/,
 	'PagePolicy carries the DOM node cap');
-like(read_file("$crate/src/policy.rs"), qr/max_dom_nodes: 20_000/,
+like(read_file("$netdir/src/policy.rs"), qr/max_dom_nodes: 20_000/,
 	'with a tighter untrusted cap');
 like(read_file("$crate/src/lib.rs"), qr/self\.dom\.set_max_nodes\(policy\.max_dom_nodes\)/,
 	'apply_policy applies the cap');

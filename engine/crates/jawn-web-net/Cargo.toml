@@ -1,0 +1,24 @@
+[package]
+name = "jawn-web-net"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "Network, storage and policy layer of the jawn-web engine: fetch/HTTP cache, cookies and origins, CSP/trust, XHR, WebSocket, WebAuthn, Cache Storage, service-worker guard, URL/history/clipboard, spawn, routes."
+publish = false
+
+[lib]
+name = "jawn_web_net"
+path = "src/lib.rs"
+
+[dependencies]
+jawn-web-core = { path = "../jawn-web-core" }
+jawn-web-text = { path = "../jawn-web-text" }
+
+[features]
+# Link the system OpenSSL through native-tls for HTTPS and wss:// transports.
+# `jawn-web` forwards its own `native-tls` feature to this one.
+native-tls = ["dep:native-tls"]
+
+[dependencies.native-tls]
+version = "0.2"
+optional = true

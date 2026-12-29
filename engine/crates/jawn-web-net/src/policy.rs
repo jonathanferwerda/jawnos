@@ -7,7 +7,7 @@
 //! host shell sets those decisions.
 
 use crate::storage::{parse_origin, CookiePolicy, StoragePolicy};
-use crate::watchdog::WatchdogLimits;
+use jawn_web_core::watchdog::WatchdogLimits;
 
 /// Whether a page is one of the house's own screens or arbitrary web content.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

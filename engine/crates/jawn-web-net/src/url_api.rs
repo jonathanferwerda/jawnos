@@ -10,7 +10,7 @@
 use std::fmt;
 
 use crate::net::resolve_url;
-use crate::runtime::{JsError, JsRuntime, JsValue};
+use jawn_web_core::runtime::{JsError, JsRuntime, JsValue};
 use crate::storage::parse_origin;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -460,7 +460,7 @@ fn hex_value(byte: u8) -> Option<u8> {
 pub fn install_host_functions(runtime: &mut dyn JsRuntime) -> Result<(), JsError> {
     runtime.define_host_function(
         "__jawn_url_parse",
-        crate::hardening::guard_host(Box::new(move |args| {
+        jawn_web_core::hardening::guard_host(Box::new(move |args| {
             let base = args
                 .first()
                 .and_then(JsValue::as_str)
@@ -473,7 +473,7 @@ pub fn install_host_functions(runtime: &mut dyn JsRuntime) -> Result<(), JsError
     )?;
     runtime.define_host_function(
         "__jawn_url_build",
-        crate::hardening::guard_host(Box::new(move |args| {
+        jawn_web_core::hardening::guard_host(Box::new(move |args| {
             let protocol = string_arg(args.first(), "URL protocol")?;
             let hostname = string_arg(args.get(1), "URL hostname")?;
             let port = string_arg(args.get(2), "URL port")?;
@@ -487,14 +487,14 @@ pub fn install_host_functions(runtime: &mut dyn JsRuntime) -> Result<(), JsError
     )?;
     runtime.define_host_function(
         "__jawn_url_encode",
-        crate::hardening::guard_host(Box::new(move |args| {
+        jawn_web_core::hardening::guard_host(Box::new(move |args| {
             let text = string_arg(args.first(), "URL encode text")?;
             Ok(JsValue::String(percent_encode_component(&text)))
         })),
     )?;
     runtime.define_host_function(
         "__jawn_url_decode",
-        crate::hardening::guard_host(Box::new(move |args| {
+        jawn_web_core::hardening::guard_host(Box::new(move |args| {
             let text = string_arg(args.first(), "URL decode text")?;
             Ok(JsValue::String(percent_decode_component(&text)))
         })),
@@ -747,8 +747,7 @@ fn string_arg(value: Option<&JsValue>, what: &str) -> Result<String, JsError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runtime::test_support::RecordingRuntime;
-    use crate::Page;
+    use jawn_web_core::runtime::test_support::RecordingRuntime;
 
     #[test]
     fn url_parses_resolves_and_serializes_parts() {
@@ -888,14 +887,4 @@ mod tests {
             .is_err());
     }
 
-    #[test]
-    fn page_url_wiring_exposes_the_shim() {
-        let page = Page::parse("<p>hi</p>");
-        let mut runtime = RecordingRuntime::new();
-        page.install_url_host_functions(&mut runtime).unwrap();
-        assert!(runtime
-            .evals
-            .iter()
-            .any(|script| script.contains("URLSearchParams")));
-    }
 }

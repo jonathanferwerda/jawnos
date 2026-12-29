@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web-core/src/lib.rs engine/crates/jawn-web/src/events.rs engine/crates/jawn-web/src/csp.rs engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web/src/ipc.rs engine/crates/jawn-web/src/permissions.rs engine/crates/jawn-web/src/timers.rs engine/crates/jawn-web-core/src/pins.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web-core/src/lib.rs engine/crates/jawn-web/src/events.rs engine/crates/jawn-web-net/src/csp.rs engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web/src/ipc.rs engine/crates/jawn-web/src/permissions.rs engine/crates/jawn-web/src/timers.rs engine/crates/jawn-web-core/src/pins.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five more jawn-web slices: the Rust<->JS event field bridge,
 #            CSP script nonces and SHA-256 hashes, content-process IPC line
 #            framing, the permission prompt queue and the house clock/Date
@@ -15,6 +15,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $netdir = "$root/engine/crates/jawn-web-net";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 
@@ -35,9 +36,9 @@ like($acceptance, qr/DOM event fields cross the JS bridge landed 2026-12-24/,
 	'and the acceptance plan records it');
 
 # Slice 2: CSP nonces and hashes.
-like(read_file("$crate/src/csp.rs"), qr/pub fn allows_inline_script_with\b/,
+like(read_file("$netdir/src/csp.rs"), qr/pub fn allows_inline_script_with\b/,
 	'CSP answers per-script inline policy');
-like(read_file("$crate/src/csp.rs"), qr/'sha256-/,
+like(read_file("$netdir/src/csp.rs"), qr/'sha256-/,
 	'with nonce and SHA-256 hash sources');
 like(read_file("$crate/src/scripts.rs"), qr/pub nonce: Option<String>/,
 	'script specs carry the element nonce');

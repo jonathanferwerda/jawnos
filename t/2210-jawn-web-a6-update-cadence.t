@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/update.rs engine/crates/jawn-web/examples/jawn_web_update.rs engine/crates/jawn-web/tests/a6_update_cadence.rs scripts/build_web.pl docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-net/src/update.rs engine/crates/jawn-web/examples/jawn_web_update.rs engine/crates/jawn-web/tests/a6_update_cadence.rs scripts/build_web.pl docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    A6.4 update cadence: the staged host manifest sidecar written by
 #            build_web.pl, the update.rs verify/apply/rollback path, the
 #            jawn_web_update CLI and the digest/rollback integration test.
@@ -13,7 +13,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $build = read_file("$root/scripts/build_web.pl");
-my $update = read_file("$root/engine/crates/jawn-web/src/update.rs");
+my $update = read_file("$root/engine/crates/jawn-web-net/src/update.rs");
 my $example = "$root/engine/crates/jawn-web/examples/jawn_web_update.rs";
 my $test = "$root/engine/crates/jawn-web/tests/a6_update_cadence.rs";
 my $manifest = "$root/engine/Cargo.toml";

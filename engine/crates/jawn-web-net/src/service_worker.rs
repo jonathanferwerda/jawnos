@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::cache_storage::CacheStorage;
 use crate::net::{resolve_url, Credentials, Network, RequestInit, RequestMode, HttpResponse};
-use crate::runtime::{JsError, JsRuntime, JsValue};
+use jawn_web_core::runtime::{JsError, JsRuntime, JsValue};
 use crate::storage::{parse_origin, url_path, CookieJar, Origin};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -491,7 +491,7 @@ impl ServiceWorkerGuard {
         let page = page_url.to_string();
         runtime.define_host_function(
             "__jawn_sw_register",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let script = service_worker_string_arg(args.first(), "service worker script URL")?;
                 let scope = args
                     .get(1)
@@ -507,7 +507,7 @@ impl ServiceWorkerGuard {
         let page = page_url.to_string();
         runtime.define_host_function(
             "__jawn_sw_get_registration",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let scope = args.get(0).and_then(JsValue::as_str);
                 Ok(match guard.registration(&page, scope) {
                     Some(registration) => JsValue::String(registration_json(&registration)),
@@ -519,7 +519,7 @@ impl ServiceWorkerGuard {
         let page = page_url.to_string();
         runtime.define_host_function(
             "__jawn_sw_get_registrations",
-            crate::hardening::guard_host(Box::new(move |_args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |_args| {
                 let list = guard.registrations_for(&page);
                 Ok(JsValue::String(registrations_json(&list)))
             })),
@@ -528,7 +528,7 @@ impl ServiceWorkerGuard {
         let page = page_url.to_string();
         runtime.define_host_function(
             "__jawn_sw_unregister",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let scope = args.get(0).and_then(JsValue::as_str);
                 Ok(JsValue::Bool(guard.unregister(&page, scope)))
             })),
@@ -723,8 +723,7 @@ fn registrations_json(registrations: &[ServiceWorkerRegistration]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runtime::test_support::RecordingRuntime;
-    use crate::Page;
+    use jawn_web_core::runtime::test_support::RecordingRuntime;
 
     #[test]
     fn service_worker_guard_refuses_untrusted_origin_and_records_attempt() {
@@ -839,17 +838,6 @@ mod tests {
         assert!(guard.registrations().is_empty());
     }
 
-    #[test]
-    fn run_scripts_for_url_installs_the_service_worker_guard() {
-        let page = Page::parse("<script>var ok = !!navigator.serviceWorker;</script>");
-        page.service_workers.allow_origin("https://app.test");
-        let mut runtime = RecordingRuntime::new();
-        page.run_scripts_for_url("https://app.test/page", &mut runtime)
-            .unwrap();
-        assert!(runtime.evals.iter().any(|script| {
-            script.contains("navigator") && script.contains("serviceWorker")
-        }));
-    }
 
     #[test]
     fn service_worker_allowed_header_lifecycle_and_cache_fetch() {

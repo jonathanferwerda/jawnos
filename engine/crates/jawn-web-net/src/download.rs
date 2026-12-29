@@ -857,7 +857,6 @@ fn extension_for_content_type(content_type: &str) -> &'static str {
 mod tests {
     use super::*;
     use crate::net::{HeaderMap, Network, RequestInit, ScriptedTransport};
-    use crate::Page;
 
     fn response(url: &str, headers: &[(&str, &str)], body: &[u8]) -> HttpResponse {
         let mut map = HeaderMap::new();
@@ -986,67 +985,7 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
     }
 
-    #[test]
-    fn page_downloads_through_the_page_api() {
-        let mut page = Page::parse("<p>hi</p>");
-        let attachment = response(
-            "https://example.com/report.pdf",
-            &[("content-disposition", "attachment; filename=\"report.pdf\"")],
-            b"PDF",
-        );
-        page.network = Network::with_transport(ScriptedTransport::new(vec![Ok(attachment)]));
-        let id = page
-            .download_url("https://example.com/report.pdf", &RequestInit::default())
-            .unwrap();
-        let download = page.downloads.get(id).unwrap();
-        assert_eq!(download.filename, "report.pdf");
-        assert_eq!(download.bytes, b"PDF");
-        assert!(download.attachment);
-        assert_eq!(page.record_download(
-            "https://example.com/other.txt",
-            &response("https://example.com/other.txt", &[], b"x"),
-        ), id + 1);
-    }
 
-    #[test]
-    fn downloads_persist_to_disk_and_load_back() {
-        let manager = DownloadManager::new();
-        let attachment = response(
-            "https://example.com/report.pdf",
-            &[
-                ("content-disposition", "attachment; filename=\"report.pdf\""),
-                ("content-type", "application/pdf"),
-            ],
-            b"PDF-BYTES",
-        );
-        let inline = response(
-            "https://example.com/page.html",
-            &[("content-type", "text/html")],
-            b"<p>hi</p>",
-        );
-        let first = manager.record("https://example.com/report.pdf", &attachment);
-        let second = manager.record("https://example.com/page.html", &inline);
-        let path = temp_dir("history").join("downloads.bin");
-        assert_eq!(manager.save_to_path(&path).unwrap(), 2);
-        let loaded = DownloadManager::new();
-        assert_eq!(loaded.load_from_path(&path).unwrap(), 2);
-        assert_eq!(loaded.list(), manager.list());
-        assert_eq!(loaded.get(first).unwrap().bytes, b"PDF-BYTES");
-        assert!(loaded.get(first).unwrap().attachment);
-        assert!(!loaded.get(second).unwrap().attachment);
-        assert_eq!(
-            loaded.record("https://example.com/next.txt", &inline),
-            second + 1,
-            "ids continue after the loaded history"
-        );
-        let page = Page::parse("<p>hi</p>");
-        page.load_downloads(&path).unwrap();
-        assert_eq!(page.save_downloads(&path).unwrap(), 2);
-        let _ = std::fs::remove_file(&path);
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::remove_dir_all(parent);
-        }
-    }
 
     #[test]
     fn corrupt_download_files_are_rejected_without_touching_state() {

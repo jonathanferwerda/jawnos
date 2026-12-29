@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use crate::runtime::{JsError, JsRuntime, JsValue};
+use jawn_web_core::runtime::{JsError, JsRuntime, JsValue};
 use crate::storage::{origin_of, parse_origin, Origin};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -264,7 +264,7 @@ impl WebAuthn {
         let webauthn = self.clone();
         runtime.define_host_function(
             "__jawn_webauthn_register",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let rp_id = string_arg(args.first(), "WebAuthn relying party")?;
                 let challenge = string_arg(args.get(1), "WebAuthn challenge")?;
                 let user_handle = string_arg(args.get(2), "WebAuthn user handle")?;
@@ -279,7 +279,7 @@ impl WebAuthn {
         let page = page_url.to_string();
         runtime.define_host_function(
             "__jawn_webauthn_authenticate",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let credential_id = string_arg(args.first(), "WebAuthn credential id")?;
                 let challenge = string_arg(args.get(1), "WebAuthn challenge")?;
                 let assertion = webauthn
@@ -293,7 +293,7 @@ impl WebAuthn {
         let scope_origin = origin.to_string();
         runtime.define_host_function(
             "__jawn_webauthn_list",
-            crate::hardening::guard_host(Box::new(move |_args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |_args| {
                 let items: Vec<String> = webauthn
                     .credentials(&scope_origin)
                     .iter()
@@ -306,7 +306,7 @@ impl WebAuthn {
         let scope_origin = origin.to_string();
         runtime.define_host_function(
             "__jawn_webauthn_remove",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let credential_id = string_arg(args.first(), "WebAuthn credential id")?;
                 Ok(JsValue::Bool(
                     webauthn.remove(&scope_origin, &credential_id),
@@ -1573,7 +1573,7 @@ fn verify_es256(public_x: &U256, public_y: &U256, message: &[u8], r: &U256, s: &
     if p_mul(*public_y, *public_y) != rhs {
         return false;
     }
-    let digest = crate::pins::sha256(message);
+    let digest = jawn_web_core::pins::sha256(message);
     let z = n_reduce(u256_from_be(&digest));
     let w = n_inv(*s);
     let u1 = n_mul(z, w);
@@ -1807,8 +1807,7 @@ fn json_quote(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runtime::test_support::RecordingRuntime;
-    use crate::Page;
+    use jawn_web_core::runtime::test_support::RecordingRuntime;
 
     const PAGE: &str = "https://shop.example.com/checkout";
     const ORIGIN: &str = "https://shop.example.com";
@@ -1950,26 +1949,6 @@ mod tests {
             .is_err());
     }
 
-    #[test]
-    fn page_webauthn_wiring_uses_the_page_url() {
-        let page = Page::parse("<p>hi</p>");
-        let credential = page
-            .webauthn
-            .register(PAGE, "example.com", CHALLENGE, "dXNlcg")
-            .unwrap();
-        let mut runtime = RecordingRuntime::new();
-        page.install_webauthn_host_functions(PAGE, &mut runtime)
-            .unwrap();
-        assert_eq!(
-            runtime
-                .call_global("__jawn_webauthn_list", &[])
-                .unwrap(),
-            JsValue::String(format!("[\"{}\"]", credential.id))
-        );
-        assert!(page
-            .install_webauthn_host_functions("not a url", &mut runtime)
-            .is_err());
-    }
 
     #[test]
     fn navigator_credentials_shim_maps_create_get_and_platform_availability() {
@@ -2257,7 +2236,7 @@ mod tests {
     }
 
     fn sign_with_one(message: &[u8]) -> Vec<u8> {
-        let digest = crate::pins::sha256(message);
+        let digest = jawn_web_core::pins::sha256(message);
         let z = n_reduce(u256_from_be(&digest));
         let r = GX;
         let s = n_add(z, n_mul(r, ONE));

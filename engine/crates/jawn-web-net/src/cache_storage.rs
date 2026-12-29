@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::net::{HeaderMap, HttpResponse};
-use crate::runtime::{JsError, JsRuntime, JsValue};
+use jawn_web_core::runtime::{JsError, JsRuntime, JsValue};
 
 const CACHE_STORAGE_MAGIC: &[u8] = b"JWCS1";
 const MAX_CACHE_STORAGE_FILE_BYTES: usize = 64 * 1024 * 1024;
@@ -296,7 +296,7 @@ impl CacheStorage {
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_caches_open",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "cache name")?;
                 storage.open(&scope, &name);
                 Ok(JsValue::Undefined)
@@ -306,7 +306,7 @@ impl CacheStorage {
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_caches_has",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "cache name")?;
                 Ok(JsValue::Bool(storage.has(&scope, &name)))
             })),
@@ -315,7 +315,7 @@ impl CacheStorage {
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_caches_delete",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "cache name")?;
                 Ok(JsValue::Bool(storage.delete(&scope, &name)))
             })),
@@ -324,7 +324,7 @@ impl CacheStorage {
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_caches_keys",
-            crate::hardening::guard_host(Box::new(move |_args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |_args| {
                 Ok(JsValue::String(json_array(&storage.keys(&scope))))
             })),
         )?;
@@ -332,7 +332,7 @@ impl CacheStorage {
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_caches_put",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "cache name")?;
                 let url = string_arg(args.get(1), "cache request URL")?;
                 let status = args
@@ -365,7 +365,7 @@ impl CacheStorage {
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_caches_match_status",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "cache name")?;
                 let url = string_arg(args.get(1), "cache request URL")?;
                 let options = cache_options_arg(args, 2);
@@ -380,7 +380,7 @@ impl CacheStorage {
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_caches_match_body",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "cache name")?;
                 let url = string_arg(args.get(1), "cache request URL")?;
                 let options = cache_options_arg(args, 2);
@@ -398,7 +398,7 @@ impl CacheStorage {
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_caches_match_type",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "cache name")?;
                 let url = string_arg(args.get(1), "cache request URL")?;
                 let options = cache_options_arg(args, 2);
@@ -419,7 +419,7 @@ impl CacheStorage {
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_caches_delete_entry",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "cache name")?;
                 let url = string_arg(args.get(1), "cache request URL")?;
                 Ok(JsValue::Bool(storage.open(&scope, &name).delete(&url)))
@@ -429,7 +429,7 @@ impl CacheStorage {
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_caches_keys_in",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "cache name")?;
                 Ok(JsValue::String(json_array(
                     &storage.open(&scope, &name).keys(),
@@ -440,7 +440,7 @@ impl CacheStorage {
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_caches_clear_entries",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "cache name")?;
                 Ok(JsValue::Number(
                     storage.open(&scope, &name).clear() as f64
@@ -950,7 +950,6 @@ fn json_array(items: &[String]) -> String {
 mod tests {
     use super::*;
     use crate::net::HeaderMap as NetHeaderMap;
-    use crate::Page;
 
     fn response(status: u16, headers: &[(&str, &str)], body: &str) -> HttpResponse {
         let mut map = NetHeaderMap::new();
@@ -1055,7 +1054,7 @@ mod tests {
 
     #[test]
     fn cache_storage_host_functions_cross_the_runtime_seam() {
-        use crate::runtime::test_support::RecordingRuntime;
+        use jawn_web_core::runtime::test_support::RecordingRuntime;
         let storage = CacheStorage::new();
         let mut runtime = RecordingRuntime::new();
         storage
@@ -1151,45 +1150,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn page_cache_storage_round_trips_through_the_page_api() {
-        let page = Page::parse("<p>hi</p>");
-        let cache = page
-            .cache_storage
-            .open("https://example.com", "assets");
-        cache
-            .put(
-                "https://example.com/a.css",
-                &response(200, &[("content-type", "text/css")], "body{}"),
-            )
-            .unwrap();
-        assert_eq!(
-            String::from_utf8_lossy(
-                &page
-                    .cache_storage
-                    .open("https://example.com", "assets")
-                    .match_response("https://example.com/a.css")
-                    .unwrap()
-                    .body
-            ),
-            "body{}"
-        );
-        let mut runtime = crate::runtime::test_support::RecordingRuntime::new();
-        page.install_cache_storage_host_functions("https://example.com/page", &mut runtime)
-            .unwrap();
-        assert_eq!(
-            runtime
-                .call_global(
-                    "__jawn_caches_match_body",
-                    &["assets".into(), "https://example.com/a.css".into()],
-                )
-                .unwrap(),
-            JsValue::String("body{}".into())
-        );
-        assert!(page
-            .install_cache_storage_host_functions("not a url", &mut runtime)
-            .is_err());
-    }
 
     #[test]
     fn cache_storage_persists_to_disk_and_refuses_corrupt_files() {
@@ -1285,7 +1245,7 @@ mod tests {
             200
         );
 
-        let mut runtime = crate::runtime::test_support::RecordingRuntime::new();
+        let mut runtime = jawn_web_core::runtime::test_support::RecordingRuntime::new();
         storage
             .install_host_functions("https://app.test", &mut runtime)
             .unwrap();

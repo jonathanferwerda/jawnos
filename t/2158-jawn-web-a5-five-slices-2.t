@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/net.rs engine/crates/jawn-web/src/cache.rs engine/crates/jawn-web/src/download.rs engine/crates/jawn-web/src/websocket.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/tests/a5_five_slices_2.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-net/src/net.rs engine/crates/jawn-web-net/src/cache.rs engine/crates/jawn-web-net/src/download.rs engine/crates/jawn-web-net/src/websocket.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/tests/a5_five_slices_2.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A5 slices (2): Referrer-Policy and the Referer header,
 #            Retry-After origin cooldowns, HTTP Range partial/resumable
 #            downloads, cache stale-while-revalidate/stale-if-error, and the
@@ -16,12 +16,13 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $netdir = "$root/engine/crates/jawn-web-net";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 my $integration = read_file("$crate/tests/a5_five_slices_2.rs");
 
 # Slice 1: Referrer-Policy and the Referer header.
-my $net = read_file("$crate/src/net.rs");
+my $net = read_file("$netdir/src/net.rs");
 like($net, qr/pub enum ReferrerPolicy\b/, 'the referrer policy enum exists');
 like($net, qr/fn parse\(value: &str\) -> Option<ReferrerPolicy>/, 'tokens parse');
 like($net, qr/pub fn referer_for\b/, 'and the referer value is computed');
@@ -50,7 +51,7 @@ like($acceptance, qr/A5 `Retry-After` cooldowns landed 2026-12-24/,
 # Slice 3: HTTP Range partial and resumable downloads.
 like($net, qr/pub fn range_header\b/, 'Range headers are built');
 like($net, qr/pub fn parse_content_range\b/, 'and Content-Range parsed');
-my $download = read_file("$crate/src/download.rs");
+my $download = read_file("$netdir/src/download.rs");
 like($download, qr/pub fn resume_range\b/, 'a download reports its resume range');
 like($download, qr/pub fn append\b/, 'and merges a partial response');
 like($download, qr/enum DownloadResumeError\b/, 'with a typed resume error');
@@ -63,7 +64,7 @@ like($acceptance, qr/A5 HTTP Range partial and resumable downloads landed 2026-1
 	'and the acceptance plan records it');
 
 # Slice 4: cache stale-while-revalidate and stale-if-error.
-my $cache = read_file("$crate/src/cache.rs");
+my $cache = read_file("$netdir/src/cache.rs");
 like($cache, qr/Stale \{/, 'CacheLookup carries a stale variant');
 like($cache, qr/pub fn stale_for_error\b/, 'stale-if-error is served');
 like($cache, qr/stale_while_revalidate: Option<u64>/, 'the SWR window is parsed');
@@ -78,7 +79,7 @@ like($acceptance, qr/A5 cache `stale-while-revalidate` and `stale-if-error` land
 	'and the acceptance plan records it');
 
 # Slice 5: WebSocket send queue and bufferedAmount.
-my $ws = read_file("$crate/src/websocket.rs");
+my $ws = read_file("$netdir/src/websocket.rs");
 like($ws, qr/pub const MAX_QUEUED_SEND_BYTES\b/, 'the queue cap exists');
 like($ws, qr/QueueFull \{ queued: usize, limit: usize \}/, 'past it sends refuse');
 like($ws, qr/pub fn buffered_amount\b/, 'bufferedAmount is readable');

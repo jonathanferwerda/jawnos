@@ -7,7 +7,7 @@
 
 use std::fmt;
 
-use crate::runtime::{JsConsoleLine, JsError, JsRuntime, JsValue};
+use jawn_web_core::runtime::{JsConsoleLine, JsError, JsRuntime, JsValue};
 
 /// Default input cap for one pending multi-line statement.
 pub const DEFAULT_MAX_INPUT_BYTES: usize = 64 * 1024;

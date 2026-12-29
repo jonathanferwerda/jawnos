@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web-core/src/runtime.rs engine/crates/jawn-web/src/jawnjs_backend.rs engine/crates/jawn-web/src/websocket.rs engine/crates/jawn-web/src/timers.rs engine/crates/jawnjs/src/lib.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawn-web/tests/a4_slices_six.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-core/src/runtime.rs engine/crates/jawn-web/src/jawnjs_backend.rs engine/crates/jawn-web-net/src/websocket.rs engine/crates/jawn-web/src/timers.rs engine/crates/jawnjs/src/lib.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawn-web/tests/a4_slices_six.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A4 slices: JsError name/message/stack, automatic unhandled
 #            rejection tracking, WebSocket frame/message caps, the timer/clock
 #            host boundary and jawnjs Promise constructor/chaining/combinators.
@@ -15,6 +15,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $netdir = "$root/engine/crates/jawn-web-net";
 my $core = "$root/engine/crates/jawn-web-core";
 my $jawnjs = "$root/engine/crates/jawnjs";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
@@ -56,7 +57,7 @@ like($acceptance, qr/A4\.2 automatic unhandled-rejection tracking landed 2026-12
 	'and the acceptance plan records it');
 
 # Slice 3: A4.4 WebSocket frame/message caps.
-my $websocket = read_file("$crate/src/websocket.rs");
+my $websocket = read_file("$netdir/src/websocket.rs");
 like($websocket, qr/pub const MAX_FRAME_PAYLOAD_BYTES\b/, 'frames have a byte cap');
 like($websocket, qr/pub const MAX_MESSAGE_BYTES\b/, 'messages have a byte cap');
 like($websocket, qr/fn over_limit\b/, 'the assembler enforces its limit');

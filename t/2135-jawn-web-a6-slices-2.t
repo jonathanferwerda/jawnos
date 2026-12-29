@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/process.rs engine/crates/jawn-web/src/ipc.rs engine/crates/jawn-web/src/content_process.rs engine/crates/jawn-web/src/update.rs engine/crates/jawn-web/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/process.rs engine/crates/jawn-web/src/ipc.rs engine/crates/jawn-web/src/content_process.rs engine/crates/jawn-web-net/src/update.rs engine/crates/jawn-web/src/lib.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five more A6 jawn-web slices: the content-process session loop,
 #            IPC window ownership checks, sandbox path policy, crash
 #            stability/reasons and the update cadence/rollback model. The
@@ -15,6 +15,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $netdir = "$root/engine/crates/jawn-web-net";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 
@@ -75,15 +76,15 @@ like($acceptance, qr/crash stability and reasons landed 2026-12-24/,
 	'and the acceptance plan records it');
 
 # Slice 5: update cadence and rollback.
-like(read_file("$crate/src/update.rs"), qr/pub struct EngineVersion\b/,
+like(read_file("$netdir/src/update.rs"), qr/pub struct EngineVersion\b/,
 	'engine versions parse numerically');
-like(read_file("$crate/src/update.rs"), qr/pub struct UpdatePolicy\b/,
+like(read_file("$netdir/src/update.rs"), qr/pub struct UpdatePolicy\b/,
 	'update policies carry channel cadence');
-like(read_file("$crate/src/update.rs"), qr/pub struct UpdateCadence\b/,
+like(read_file("$netdir/src/update.rs"), qr/pub struct UpdateCadence\b/,
 	'and the cadence state machine is present');
-like(read_file("$crate/src/update.rs"), qr/pub fn record_startup_crash\b/,
+like(read_file("$netdir/src/update.rs"), qr/pub fn record_startup_crash\b/,
 	'with rollback after repeated startup crashes');
-like(read_file("$crate/src/update.rs"), qr/quarantined/,
+like(read_file("$netdir/src/update.rs"), qr/quarantined/,
 	'and a quarantined bad build');
 like(read_file("$crate/src/lib.rs"), qr/UpdateCadence, UpdateChannel, UpdateError, UpdatePolicy/,
 	'the update API is re-exported');

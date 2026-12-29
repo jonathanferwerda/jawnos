@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/webauthn.rs engine/crates/jawn-web/src/net.rs engine/crates/jawn-web/src/net/content_encoding.rs engine/crates/jawn-web/src/websocket.rs engine/crates/jawn-web/src/http2.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/tests/a5_remaining_2.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-net/src/webauthn.rs engine/crates/jawn-web-net/src/net.rs engine/crates/jawn-web/src/net/content_encoding.rs engine/crates/jawn-web-net/src/websocket.rs engine/crates/jawn-web-net/src/http2.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/tests/a5_remaining_2.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    A5 remaining two slices: WebAuthn x5c/fido-u2f/android-key/tpm
 #            attestation verification, trust roots, assertion signatures and
 #            counter rollback; fetch streaming, HTTP proxy absolute-form
@@ -15,14 +15,15 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $netdir = "$root/engine/crates/jawn-web-net";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 my $integration = read_file("$crate/tests/a5_remaining_2.rs");
-my $webauthn = read_file("$crate/src/webauthn.rs");
-my $net = read_file("$crate/src/net.rs");
-my $content_encoding = read_file("$crate/src/net/content_encoding.rs");
-my $websocket = read_file("$crate/src/websocket.rs");
-my $http2 = read_file("$crate/src/http2.rs");
+my $webauthn = read_file("$netdir/src/webauthn.rs");
+my $net = read_file("$netdir/src/net.rs");
+my $content_encoding = read_file("$netdir/src/net/content_encoding.rs");
+my $websocket = read_file("$netdir/src/websocket.rs");
+my $http2 = read_file("$netdir/src/http2.rs");
 my $lib = read_file("$crate/src/lib.rs");
 
 like($webauthn, qr/pub fn verify_packed_x5c\b/, 'packed x5c verification exists');

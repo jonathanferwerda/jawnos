@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7779 - engine: jawn-web crate split slice 3 — jawn-web-net (storage, net, cache, policy, trust, csp, xhr, websocket, url_api, download, history, webauthn, cache_storage, service_worker, spawn, console, http2, routes) (job 00000669)
 - v0.1.7778 - voice: floor the ALSA AEC capture reduction at 47 so the wake gate stays audible
 - v0.1.7777 - clothesline clock gate: slot never seen near this clock time is not offered
 - v0.1.7776 - thejawn overlay: consume the native manual spot from metrics

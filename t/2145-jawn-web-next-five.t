@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/accessibility.rs engine/crates/jawn-web/src/indexeddb.rs engine/crates/jawn-web/src/webauthn.rs engine/crates/jawn-web/src/layout.rs engine/crates/jawn-web/src/css.rs engine/crates/jawn-web/src/dom.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/accessibility.rs engine/crates/jawn-web/src/indexeddb.rs engine/crates/jawn-web-net/src/webauthn.rs engine/crates/jawn-web/src/layout.rs engine/crates/jawn-web/src/css.rs engine/crates/jawn-web/src/dom.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five jawn-web slices: the A9 AT-SPI and Android accessibility
 #            bridge, A5 IndexedDB secondary indexes and key ranges, A5 WebAuthn
 #            attestation object decoding and ES256 packed self-attestation,
@@ -17,6 +17,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $netdir = "$root/engine/crates/jawn-web-net";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 
@@ -58,17 +59,17 @@ like($acceptance, qr/IndexedDB secondary indexes and key ranges landed 2026-12-2
 	'and the acceptance plan records it');
 
 # Slice 3: A5 WebAuthn attestation and packed self-attestation.
-like(read_file("$crate/src/webauthn.rs"), qr/pub fn parse_attestation_object\b/,
+like(read_file("$netdir/src/webauthn.rs"), qr/pub fn parse_attestation_object\b/,
 	'attestation objects are parsed');
-like(read_file("$crate/src/webauthn.rs"), qr/pub fn parse_authenticator_data\b/,
+like(read_file("$netdir/src/webauthn.rs"), qr/pub fn parse_authenticator_data\b/,
 	'with authenticator data parsing');
-like(read_file("$crate/src/webauthn.rs"), qr/pub struct AttestationObject\b/,
+like(read_file("$netdir/src/webauthn.rs"), qr/pub struct AttestationObject\b/,
 	'and an AttestationObject model');
-like(read_file("$crate/src/webauthn.rs"), qr/pub fn verify_packed_self\b/,
+like(read_file("$netdir/src/webauthn.rs"), qr/pub fn verify_packed_self\b/,
 	'packed self-attestation verifies');
-like(read_file("$crate/src/webauthn.rs"), qr/fn verify_es256\b/,
+like(read_file("$netdir/src/webauthn.rs"), qr/fn verify_es256\b/,
 	'with an ES256 verifier');
-like(read_file("$crate/src/webauthn.rs"),
+like(read_file("$netdir/src/webauthn.rs"),
 	qr/fn es256_verifies_the_rfc6979_vector_and_rejects_tampering\b/,
 	'validated against the RFC 6979 vector');
 like($design, qr/WebAuthn attestation object and packed self-attestation landed/,

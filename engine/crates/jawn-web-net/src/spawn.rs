@@ -12,9 +12,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{JoinHandle, ThreadId};
 
-use crate::containment::CrashLog;
+use jawn_web_core::containment::CrashLog;
 use crate::policy::PagePolicy;
-use crate::runtime::{HostFunction, JsError, JsRuntime, JsValue};
+use jawn_web_core::runtime::{HostFunction, JsError, JsRuntime, JsValue};
 
 /// Whether a host function may run on a spawned thread.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,7 +190,7 @@ where
 {
     std::thread::Builder::new()
         .name(format!("jawn-web-{phase}"))
-        .spawn(move || match crate::containment::contain(phase, action) {
+        .spawn(move || match jawn_web_core::containment::contain(phase, action) {
             Ok(result) => result,
             Err(message) => {
                 log.record(phase, message.clone());
@@ -206,7 +206,7 @@ where
 mod tests {
     use super::*;
     use crate::policy::PagePolicy;
-    use crate::runtime::test_support::RecordingRuntime;
+    use jawn_web_core::runtime::test_support::RecordingRuntime;
 
     #[test]
     fn main_thread_only_host_is_refused_off_the_page_thread() {
@@ -291,7 +291,7 @@ mod tests {
 
     #[test]
     fn reentrancy_depth_is_per_thread() {
-        use crate::hardening::{host_call_depth, ReentrancyGuard};
+        use jawn_web_core::hardening::{host_call_depth, ReentrancyGuard};
         let guard = ReentrancyGuard::enter().unwrap();
         assert_eq!(host_call_depth(), 1);
         let depth = std::thread::spawn(|| {

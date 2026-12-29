@@ -18,6 +18,8 @@ jawn-ui = { path = "../jawn-ui" }
 jawn-web-core = { path = "../jawn-web-core" }
 # The text layer (html, bidi, font, text, encoding) is its own crate too.
 jawn-web-text = { path = "../jawn-web-text" }
+# The network/storage/policy layer is its own crate too.
+jawn-web-net = { path = "../jawn-web-net" }
 jawnjs = { path = "../jawnjs", optional = true }
 native-tls = { version = "0.2", optional = true }
 
@@ -32,7 +34,7 @@ x11 = ["jawn-ui/x11"]
 # Build the own dependency-free jawnjs runtime behind the JsRuntime seam.
 jawnjs = ["dep:jawnjs"]
 # Link the system OpenSSL through native-tls for HTTPS and wss:// transports.
-native-tls = ["dep:native-tls"]
+native-tls = ["dep:native-tls", "jawn-web-net/native-tls"]
 
 [[bin]]
 name = "jawn-web"

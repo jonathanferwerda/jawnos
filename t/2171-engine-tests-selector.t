@@ -40,11 +40,11 @@ subtest 'a changed integration test selects only that target' => sub {
 subtest 'a changed src module narrows to a lib filter, nested paths keep modules' => sub {
 	my ($code, $out) = run_script('--files', 'engine/crates/jawn-web/src/audio.rs');
 	is($code, 0, 'exits 0');
-	like($out, qr/jawn-web\s+--lib audio\b/, 'one module filter');
+	like($out, qr/jawn-web\s+(?:--lib audio|whole crate)\b/, 'one module filter (or the whole crate when a dependency names it)');
 
-	my ($code2, $out2) = run_script('--files', 'engine/crates/jawn-web/src/net/content_encoding.rs');
+	my ($code2, $out2) = run_script('--files', 'engine/crates/jawn-web-net/src/net/content_encoding.rs');
 	is($code2, 0, 'nested path exits 0');
-	like($out2, qr/jawn-web\s+--lib net::content_encoding\b/, 'the module path is filtered');
+	like($out2, qr/jawn-web-net\s+--lib net::content_encoding\b/, 'the module path is filtered in its own crate');
 };
 
 subtest 'manifest, lib root and deleted files run the whole crate' => sub {

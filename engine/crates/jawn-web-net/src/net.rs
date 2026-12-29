@@ -24,7 +24,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::cache::{CacheLookup, HttpCache};
 use crate::csp::{parse_report_to, ContentSecurityPolicy, CspReportLog, CspViolation, ReportToGroup};
-use crate::runtime::{JsError, JsRuntime, JsValue};
+use jawn_web_core::runtime::{JsError, JsRuntime, JsValue};
 use crate::storage::{parse_origin, CookieJar, Origin};
 use crate::trust::TrustPolicy;
 
@@ -1108,7 +1108,7 @@ impl Transport for ProxyTransport {
 pub struct NativeTlsTransport {
     pub timeout: Duration,
     connector: Option<native_tls::TlsConnector>,
-    pins: Option<crate::pins::CertificatePins>,
+    pins: Option<jawn_web_core::pins::CertificatePins>,
     root_store: Option<crate::trust::RootStore>,
 }
 
@@ -1187,7 +1187,7 @@ impl NativeTlsTransport {
 
     /// Require a pinned SHA-256 peer certificate digest for pinned hosts after
     /// the normal TLS chain check (unpinned hosts keep CA validation).
-    pub fn with_pins(mut self, pins: crate::pins::CertificatePins) -> NativeTlsTransport {
+    pub fn with_pins(mut self, pins: jawn_web_core::pins::CertificatePins) -> NativeTlsTransport {
         self.pins = Some(pins);
         self
     }
@@ -1501,7 +1501,7 @@ impl Network {
     /// HTTPS network whose TLS transport checks host certificate pins.
     #[cfg(feature = "native-tls")]
     pub fn with_native_tls_pins(
-        pins: crate::pins::CertificatePins,
+        pins: jawn_web_core::pins::CertificatePins,
     ) -> Result<Network, NetError> {
         Ok(Network::with_transport(
             NativeTlsTransport::new()?.with_pins(pins),
@@ -2060,7 +2060,7 @@ impl Network {
         let beacon_jar = cookies.clone();
         runtime.define_host_function(
             "__jawn_fetch",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let method = args.first().and_then(JsValue::as_str).unwrap_or("GET");
                 let target = args
                     .get(1)
@@ -2113,7 +2113,7 @@ impl Network {
         let network = self.clone();
         runtime.define_host_function(
             "__jawn_fetch_body",
-            crate::hardening::guard_host(Box::new(move |_args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |_args| {
                 Ok(JsValue::String(
                     network
                         .last_response()
@@ -2125,7 +2125,7 @@ impl Network {
         let network = self.clone();
         runtime.define_host_function(
             "__jawn_fetch_url",
-            crate::hardening::guard_host(Box::new(move |_args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |_args| {
                 Ok(JsValue::String(
                     network
                         .last_response()
@@ -2137,7 +2137,7 @@ impl Network {
         let network = self.clone();
         runtime.define_host_function(
             "__jawn_fetch_status",
-            crate::hardening::guard_host(Box::new(move |_args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |_args| {
                 Ok(JsValue::Number(
                     network
                         .last_response()
@@ -2149,7 +2149,7 @@ impl Network {
         let network = self.clone();
         runtime.define_host_function(
             "__jawn_fetch_header",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let name = args
                     .first()
                     .and_then(JsValue::as_str)
@@ -2171,7 +2171,7 @@ impl Network {
         let network = self.clone();
         runtime.define_host_function(
             "__jawn_fetch_status_text",
-            crate::hardening::guard_host(Box::new(move |_args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |_args| {
                 Ok(JsValue::String(
                     network
                         .last_response()
@@ -2183,7 +2183,7 @@ impl Network {
         let network = self.clone();
         runtime.define_host_function(
             "__jawn_fetch_header_lines",
-            crate::hardening::guard_host(Box::new(move |_args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |_args| {
                 let mut out = String::new();
                 if let Some(response) = network.last_response() {
                     for (name, value) in response.headers.iter() {
@@ -2205,7 +2205,7 @@ impl Network {
         let network = self.clone();
         runtime.define_host_function(
             "__jawn_send_beacon",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let target = args
                     .first()
                     .and_then(JsValue::as_str)
@@ -2226,11 +2226,11 @@ impl Network {
         let network = self.clone();
         runtime.define_host_function(
             "__jawn_fetch_body_b64",
-            crate::hardening::guard_host(Box::new(move |_args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |_args| {
                 Ok(JsValue::String(
                     network
                         .last_response()
-                        .map(|response| crate::encoding::base64_encode(&response.body))
+                        .map(|response| jawn_web_text::encoding::base64_encode(&response.body))
                         .unwrap_or_default(),
                 ))
             })),
@@ -2238,7 +2238,7 @@ impl Network {
         let network = self.clone();
         runtime.define_host_function(
             "__jawn_fetch_clear_headers",
-            crate::hardening::guard_host(Box::new(move |_args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |_args| {
                 network.clear_request_headers();
                 Ok(JsValue::Undefined)
             })),
@@ -2246,7 +2246,7 @@ impl Network {
         let network = self.clone();
         runtime.define_host_function(
             "__jawn_fetch_set_header",
-            crate::hardening::guard_host(Box::new(move |args| {
+            jawn_web_core::hardening::guard_host(Box::new(move |args| {
                 let name = args
                     .first()
                     .and_then(JsValue::as_str)
@@ -2549,7 +2549,7 @@ impl Transport for ScriptedTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runtime::test_support::RecordingRuntime;
+    use jawn_web_core::runtime::test_support::RecordingRuntime;
     use std::net::TcpListener;
     use std::thread;
 

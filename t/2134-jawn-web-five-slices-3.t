@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/accessibility.rs engine/crates/jawn-web/src/audio.rs engine/crates/jawn-web/src/trust.rs engine/crates/jawn-web/src/net.rs engine/crates/jawn-web/src/canvas.rs engine/crates/jawn-web/src/modules.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/accessibility.rs engine/crates/jawn-web/src/audio.rs engine/crates/jawn-web-net/src/trust.rs engine/crates/jawn-web-net/src/net.rs engine/crates/jawn-web/src/canvas.rs engine/crates/jawn-web/src/modules.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five jawn-web slices: A9 accessibility keyboard focus navigation,
 #            A7 audio scheduled automation, A5 custom root store, A7 canvas
 #            gradients and clipping, and A4.1 module live bindings. The crate
@@ -15,6 +15,7 @@ use File::Slurp qw(read_file);
 
 my $root = abs_path("$FindBin::Bin/..");
 my $crate = "$root/engine/crates/jawn-web";
+my $netdir = "$root/engine/crates/jawn-web-net";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 
@@ -47,8 +48,8 @@ like($acceptance, qr/A7 audio scheduled automation landed 2026-12-24/,
 	'and the acceptance plan records it');
 
 # Slice 3: A5 custom root store.
-my $trust = read_file("$crate/src/trust.rs");
-my $net = read_file("$crate/src/net.rs");
+my $trust = read_file("$netdir/src/trust.rs");
+my $net = read_file("$netdir/src/net.rs");
 like($trust, qr/pub struct RootStore\b/, 'the root store is present');
 like($trust, qr/pub fn add_pem\b/, 'PEM roots parse');
 like($trust, qr/replace_system_roots/, 'and can replace platform roots');
