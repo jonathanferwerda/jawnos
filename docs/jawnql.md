@@ -262,6 +262,16 @@ Workspace crates under `engine/crates/` (each with its own tests and a narrow in
   change without rebuilding unrelated crates.
 - Packaging ships separate artifacts per component and platform; an app-only landing does not
   rebuild the engine, and an FTS or service-only landing does not rebuild storage/query.
+- `scripts/build_jawnql.pl` stages every artifact a crate declares — a `[[bin]]` (or `src/main.rs`)
+  and a `cdylib`/`staticlib` `[lib]` — atomically under `perl/jawnql/` (gitignored, per machine,
+  like `perl/audio`, `perl/video`, `perl/web`), each with a `.update` sidecar
+  (`version=`, `channel=` from `JAWNQL_CHANNEL` default `working`, `sha256=`, `size=`,
+  `artifact=`) shaped like `build_web.pl`/`build_engine.pl`. `engine/crates/jawnql-types/build.rs`
+  stamps the repository `VERSION` into `jawnql_types::BUILD_VERSION` (rustc env
+  `JAWNQL_VERSION`), so a staged binary carries the same number as its sidecar. A bin gated by
+  `required-features` is left to its own slice; a component feature (`cli`/`ffi`/`service`) is
+  enabled for its staging build. `--if-stale` treats a staged artifact and sidecar at least as new
+  as every jawnql source as fresh.
 
 **Slice 0d status (2026-12-29, job 713, branch `agent/jawnql-slice0d` off v0.1.7807).**
 The modular workspace skeleton and incremental builder are implemented and landing through the
@@ -280,10 +290,10 @@ working queue:
   `--features <csv>`. An `--only` build runs from that crate's own manifest so its features apply
   unambiguously, and a machine without a Rust toolchain is an optional `skip`.
 - The post-pull git watcher (`lib/JawnOS/Domain/Git.pm`) runs
-  `scripts/build_jawnql.pl --if-stale` on any machine with cargo, between the installs and the
-  restart ask, so a device that pulls a jawnql crate change rebuilds it like the audio, video and
-  web engines; a successful run prints `built: jawnql ...` for the watcher log (`t/250`,
-  `t/jawnql-workspace.t`).
+  `scripts/build_jawnql.pl --if-stale` on any machine with cargo or an already-staged
+  `perl/jawnql/jawnql`, between the installs and the restart ask, so a device that pulls a jawnql
+  crate change rebuilds it like the audio, video and web engines; a successful run prints
+  `built: jawnql ...` for the watcher log (`t/250`, `t/jawnql-workspace.t`).
 - Incremental A-B proof (dev box): a full `--if-stale` run tested all 20 crates and wrote the
   stamp; an immediate re-run printed `fresh:` with no cargo invocation; after touching
   `jawnql-fts/src/lib.rs`, the next run printed only `Compiling jawnql-fts` (storage/page/types and
@@ -292,6 +302,17 @@ working queue:
   `engine/crates/jawnql-fts/Cargo.toml`. `t/jawnql-workspace.t` pins the members, features,
   `--check`, the fresh-skip and `-p`/`--only`/`--features` selection with a fake-cargo fixture, and
   `cargo test -p jawnql-types ... -p jawnql-jawncode` is green.
+
+**Artifact staging (2026-12-29, job 757, branch `agent/jawnql-build-stage`).** `scripts/build_jawnql.pl`
+now discovers each crate's artifacts from its manifest and stages them under `perl/jawnql/` with a
+`.update` sidecar (version, channel, sha256, size, artifact), atomic temp-file-and-rename like
+`build_web.pl`, and `jawnql-types/build.rs` stamps `VERSION` into `jawnql_types::BUILD_VERSION`.
+`--if-stale` stays fresh for a Perl/app-only pull, skips a staged artifact that is no older than
+the sources, and stages only what is stale; `--check` reports each declared artifact as `staged:`
+or `not staged:` without failing a clean checkout; `--build` stages instead of testing and a
+declared bin linked only by `--features` is skipped. The watcher gate is `(cargo present or
+perl/jawnql/jawnql already staged)`. `t/jawnql-build-artifacts.t` pins the staging, sidecar digest
+and size, the fresh skip, the stale restage and the no-artifact no-op with a fake-cargo fixture.
 
 ### Native document type and dynamic columns
 

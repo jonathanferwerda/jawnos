@@ -99,6 +99,9 @@ perl/sco/sco_helper
 # --- The web/UI engine hosts: built per machine by scripts/build_web.pl. ---
 /perl/web/
 /perl/ui/
+# --- The jawnql database engine artifacts and .update sidecars: staged per ---
+# --- machine by scripts/build_jawnql.pl (like perl/audio, video, web). ---
+/perl/jawnql/
 
 # Agent worktrees: one per task, never tracked (docs/AGENTS-concurrency.md).
 /.worktrees/

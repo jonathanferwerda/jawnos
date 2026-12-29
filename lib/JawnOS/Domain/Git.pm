@@ -431,9 +431,11 @@ sub git_watcher_check {
 	# The jawnql database engine is a per-machine Rust workspace build too: a
 	# pull that changes engine/crates/jawnql-* rebuilds it on every machine with
 	# cargo, so a device that pulled the new code does not keep the previous
-	# engine. --if-stale skips cargo when no jawnql source moved, and a machine
-	# without cargo skips cleanly inside build_jawnql.pl.
-	if ( $rust_cargo
+	# engine, and on a machine with a staged artifact (perl/jawnql) so a moved
+	# script or artifact is restaged. --if-stale skips cargo when no jawnql
+	# source moved and skips a staged artifact that is fresh; a machine without
+	# cargo skips cleanly inside build_jawnql.pl.
+	if ( ( $rust_cargo || -x './perl/jawnql/jawnql' )
 		&& -f './scripts/build_jawnql.pl' && -f './engine/Cargo.toml' ) {
 		$restage_engine->('jawnql engine', $^X, './scripts/build_jawnql.pl', '--if-stale');
 	}

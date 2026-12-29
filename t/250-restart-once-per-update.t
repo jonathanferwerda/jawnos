@@ -146,13 +146,14 @@ like($git, qr/-x '\.\/perl\/web\/jawn-web' \|\| -x '\.\/perl\/ui\/jawn-ui-host'.
 	'and only when a web or UI host is already staged');
 
 # The jawnql database engine is a per-machine Rust workspace build too: a pull
-# that changes engine/crates/jawnql-* rebuilds it wherever cargo is present.
+# that changes engine/crates/jawnql-* rebuilds it wherever cargo is present or
+# a staged artifact already exists under perl/jawnql.
 my $jawnql_at = index($git, "build_jawnql.pl', '--if-stale'");
 ok($jawnql_at >= 0, 'the watcher restages a stale jawnql engine');
 ok($jawnql_at > $installs_at && $jawnql_at < $ask_at,
 	'after the installs and before the restart');
-like($git, qr/\$rust_cargo\s*&& -f '\.\/scripts\/build_jawnql\.pl'.*?build_jawnql\.pl/s,
-	'and builds when cargo is present');
+like($git, qr/(?:rust_cargo \|\| -x '\.\/perl\/jawnql\/jawnql').*?build_jawnql\.pl/s,
+	'and builds when cargo is present or an artifact is already staged');
 
 # whisper.cpp's Vulkan build is external but still restaged when this machine
 # has built one (the marker exists) and the checkout is present.

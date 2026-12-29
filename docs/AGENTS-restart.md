@@ -99,6 +99,10 @@ The engines and helpers are build artifacts, staged per machine and tracked only
 changes `engine/` must rebuild `perl/audio/jawn-audio` (with `jawn-asr`/`jawn-speaker` when the sherpa
 libraries are staged beside it) and `perl/video/jawn-video`, or the restart boots the previous binary.
 The web/UI engine hosts (`perl/web/jawn-web`, `perl/ui/jawn-ui-host`) follow the same rule.
+The jawnql database engine stages each artifact its crates declare (a `[[bin]]`, a `cdylib` or a
+`staticlib`) under `perl/jawnql/` with a `.update` sidecar (version, channel, sha256, size,
+artifact) beside it, the same manifest shape as the web host; `VERSION` is stamped into
+`jawnql_types::BUILD_VERSION`, so a staged binary carries the number its sidecar names.
 
 - **The git watcher** runs `scripts/build_engine.pl --if-stale`, `scripts/build_video.pl
   --if-stale`, `scripts/build_jawnql.pl --if-stale`, `scripts/build_grep.pl --if-stale`,
@@ -107,9 +111,11 @@ The web/UI engine hosts (`perl/web/jawn-web`, `perl/ui/jawn-ui-host`) follow the
   `build-lock.sh --if-stale`, and `scripts/whisper_build.pl --if-stale` when this machine has a
   whisper Vulkan marker, after a pull, before its restart.
   The grep helper has no hardware gate and builds when cargo is present (or a helper is already
-  staged). The jawnql engine builds the same way on any machine with cargo; its build script
-  prints `built:`/`fresh:` for the watcher log, skips without a Rust toolchain and `--if-stale`
-  leaves a Perl/app-only pull alone. The SCO helper, the compositor pair and the web/UI hosts build only where a binary is
+  staged). The jawnql engine builds the same way on any machine with cargo or an already-staged
+  `perl/jawnql/jawnql`; its build script stages the declared artifacts with their `.update`
+  sidecars (`JAWNQL_CHANNEL` names the channel, default `working`), prints `built:`/`fresh:` for
+  the watcher log, skips without a Rust toolchain and `--if-stale` leaves a Perl/app-only pull
+  alone. The SCO helper, the compositor pair and the web/UI hosts build only where a binary is
   already staged, so a machine without BlueZ, wlroots or a Wayland host pays nothing. The audio
   build adopts a staged sherpa runtime beside the engine (as the video build adopts a staged
   LiteRT), so a changed engine does not leave an old `jawn-asr` or `jawn-speaker`. `--if-stale` is
