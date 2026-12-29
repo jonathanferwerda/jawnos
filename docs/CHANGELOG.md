@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7736 - engine: incremental release profile so a jawn-web edit recompiles its own codegen (job 00000647)
 - v0.1.7735 - jawn-web: getComputedStyle reports used px offsets and unclamped z-index (job 00000491)
 - v0.1.7734 - jawn-web: bound decoded ImageCache with LRU eviction (job 00000592)
 - v0.1.7733 - jawnjs GC: trace yield continuations and remove blanket generator/async roots (job 00000643)

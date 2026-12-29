@@ -56,6 +56,8 @@ like(read_file("$crate/src/lib.rs"), qr/pub fn run_scripts/,
 	'pages evaluate scripts through the seam');
 like(read_file("$crate/Cargo.toml"), qr/^jawnjs = \["dep:jawnjs"\]$/m,
 	'the jawnjs backend is an opt-in feature');
+like(read_file($manifest), qr/\[profile\.release\][^\[]*incremental = true/s,
+	'the release profile is incremental so a jawn-web edit recompiles only its own codegen');
 ok(!-e "$crate/build.rs", 'there is no embedded-VM build script any more');
 ok(!-e "$crate/src/spidermonkey.rs", 'no SpiderMonkey runtime module remains');
 ok(!-e "$crate/c/spidermonkey_shim.cpp", 'no SpiderMonkey C shim remains');

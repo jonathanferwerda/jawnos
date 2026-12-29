@@ -71,3 +71,10 @@ jawn-drums = { path = "crates/jawn-drums" }
 # when they are wired.
 [workspace]
 members = ["crates/jawn-synth", "crates/jawn-drums", "crates/jawn-video", "crates/jawn-ui", "crates/jawn-web", "crates/jawn-web-android", "crates/jawn-web-measure", "crates/jawnjs"]
+
+# Every edit to the web engine is an ordinary build: keep codegen per-crate and
+# per-CGU so one changed file recompiles only its own crate and not the whole
+# jawn-web graph. Plain `--release` otherwise turns incremental off, and an
+# edit to jawn-web costs a minute-plus rebuild.
+[profile.release]
+incremental = true
