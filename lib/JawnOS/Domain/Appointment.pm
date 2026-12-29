@@ -3665,7 +3665,12 @@ sub clothesline_occurrence_head {
 		# on a 6:30am wake its clock sightings sit hours away while its
 		# elapsed minute is spot on, so the gate leaves it to elapsed time.
 		my $clock_kept = !( &{$sigma_of}($slot->{'elapsed'}) < 0.7 * &{$sigma_of}($slot->{'clock'}) );
-		if ($clock_kept && !$all && defined $now_clock && ref $slot->{'clock'} eq 'ARRAY' && @{ $slot->{'clock'} } >= 6) {
+		# A one-off late day stands down the gate the other way: a lunch due
+		# by elapsed time within the last three hours is today's lunch,
+		# however far its clock sightings sit - tea at 1am is five hours
+		# overdue by elapsed and stays gated out.
+		my $elapsed_due = (defined $elapsed && defined $now_elapsed && ($elapsed - $now_elapsed) >= -180) ? 1 : 0;
+		if ($clock_kept && !$elapsed_due && !$all && defined $now_clock && ref $slot->{'clock'} eq 'ARRAY' && @{ $slot->{'clock'} } >= 6) {
 			my ($nearest, $near_count) = (1440, 0);
 			foreach my $cm (@{ $slot->{'clock'} }) {
 				my $d = abs($cm - $now_clock);

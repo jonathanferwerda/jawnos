@@ -2295,6 +2295,23 @@ is(sprintf('%.4f', $early_rests->{'rests'}[0]{'stop_hour'}), sprintf('%.4f', $la
 	my $whead = subs::clothesline_occurrence_head($wscan, $wake_base + 10 * 60000);
 	ok((grep({ $_->{'app'} eq 'pee' } @{ $whead->{'list'} })),
 		'a wake-anchored pee is offered after an early wake');
+	# A one-off late lunch: due by elapsed within the last three hours, it
+	# stands down the clock gate; hours further overdue it stays gated out.
+	my @lunch_sessions;
+	for my $d (1 .. 8) {
+		my $lb = JawnOSTest::ts(2026, 12, $d, 14, 0);
+		push @lunch_sessions, { seq => [qw(wake_up lunch_noon)],
+			times => [ $lb, $lb + 216 * 60000 ], start => $lb };
+	}
+	my $lscan = { sessions => \@lunch_sessions, apps => {}, done => {},
+		day => { start => JawnOSTest::ts(2026, 12, 11, 14, 0) }, current => {},
+		pause => 20 * 60 * 1000, running => {}, last => {}, last_two => [] };
+	my $late = subs::clothesline_occurrence_head($lscan, JawnOSTest::ts(2026, 12, 11, 14, 0) + 318 * 60000);
+	ok((grep({ $_->{'app'} eq 'lunch_noon' } @{ $late->{'list'} })),
+		'a lunch two hours late is still offered when it is due');
+	my $very_late = subs::clothesline_occurrence_head($lscan, JawnOSTest::ts(2026, 12, 11, 14, 0) + 600 * 60000);
+	ok(!(grep({ $_->{'app'} eq 'lunch_noon' } @{ $very_late->{'list'} })),
+		'but the same lunch hours overdue is gated out');
 	ok((grep({ $_ eq 'night_pee' } @bapps)), 'a step seen at this hour most nights still is');
 	# While resting the day is closed and done counts are empty: the next
 	# pee is the morning pee's slot, hours from every frame at 1am, so the
