@@ -2232,6 +2232,22 @@ is(sprintf('%.4f', $early_rests->{'rests'}[0]{'stop_hour'}), sprintf('%.4f', $la
 	ok(!subs::clothesline_rail_candidate_ok('weekly', { cadence => 7, recent_days => 2, due => 1,
 		rhythm_cadence => 7, rhythm_episodes => 5, rhythm_regular => 1, rhythm_fresh => 1, rhythm_confidence => 0.75 }),
 		'a weekly step still has to clear the rhythm confidence bar');
+	# The reach trim is wave-aware, not positional: a pill in the next wave
+	# due within two hours stays with the routine under way, a far one is
+	# still reach-trimmed, and the head's own order is kept.
+	my $hk = subs::clothesline_head_keep([
+		{ app => 'water', wave => 1 },
+		{ app => 'programming', wave => 2 },
+		{ app => 'bed', wave => 3, delta_min => -30 },
+		{ app => 'sleep', wave => 4, delta_min => 60 },
+		{ app => 'far_future', wave => 5, delta_min => 400 },
+	], 0, 2);
+	is_deeply([ map { $_->{'app'} } @{$hk} ], [qw(water programming bed sleep)],
+		'a due sleep in the next wave is not reach-trimmed');
+	my $hk2 = subs::clothesline_head_keep([
+		{ app => 'a', wave => 16 }, { app => 'b', wave => 16 }, { app => 'c', wave => 18 },
+	], 1, 16);
+	is_deeply([ map { $_->{'app'} } @{$hk2} ], [qw(a b)], 'the current wave still survives a short reach');
 }
 
 done_testing();

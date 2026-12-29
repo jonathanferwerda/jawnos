@@ -352,23 +352,37 @@ sub clothesline_head_reach {
 	return $stats->{'reach'} || 0;
 }
 
-# The reach trims the extra pills, not the routine under way: the current wave's
-# steps stay even when the self-test's reach is shorter, so a day the person is
-# partway through does not collapse to one pill. The reach still limits the next
-# routine and any promotion past it.
+# The reach trims the extra pills, not the routine under way: the current
+# wave's steps stay even when the self-test's reach is shorter, so a day the
+# person is partway through does not collapse to one pill. The reach still
+# limits the next routine and any promotion past it. Under way is the
+# current wave plus any pill due within two hours: an occurrence head is
+# scored, not wave-ordered, so a positional slice would cut a due sleep in
+# the next wave while keeping an early wave's leftover ahead of it. The
+# selection keeps the head's own order.
 sub clothesline_head_keep {
 	my ($head, $reach, $current_wave) = @_;
 	return $head unless ref $head eq 'ARRAY';
 	$reach = 0 unless defined $reach && $reach =~ /^\d+$/;
-	my $current = 0;
-	if (defined $current_wave && $current_wave =~ /^\d+$/) {
-		$current = scalar grep {
-			ref $_ eq 'HASH' && defined $_->{'wave'} && $_->{'wave'} =~ /^\d+$/ && $_->{'wave'} <= $current_wave
-		} @{$head};
+	my $has_current = (defined $current_wave && $current_wave =~ /^\d+$/) ? 1 : 0;
+	my @underway;
+	foreach my $i (0 .. $#{$head}) {
+		my $row = $head->[$i];
+		next unless ref $row eq 'HASH';
+		my $in_wave = ($has_current && defined $row->{'wave'} && $row->{'wave'} =~ /^\d+$/ && $row->{'wave'} <= $current_wave) ? 1 : 0;
+		my $due_soon = (defined $row->{'delta_min'} && $row->{'delta_min'} =~ /^-?\d+$/ && $row->{'delta_min'} <= 120) ? 1 : 0;
+		$underway[$i] = 1 if $in_wave || $due_soon;
 	}
+	my $current = scalar grep { $_ } @underway;
 	my $keep = $reach > $current ? $reach : $current;
 	return $head unless $keep > 0 && $keep < scalar @{$head};
-	return [ @{$head}[0 .. $keep - 1] ];
+	my $fill = $keep - $current;
+	my @out;
+	foreach my $i (0 .. $#{$head}) {
+		if ($underway[$i]) { push @out, $head->[$i]; }
+		elsif ($fill > 0) { push @out, $head->[$i]; $fill--; }
+	}
+	return \@out;
 }
 
 # Whether a hung head is newer than this machine's own copy of the day. The line
