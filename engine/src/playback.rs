@@ -536,6 +536,14 @@ pub struct TransportClip {
     pub pan: f32,
     /// Repeat every `duration` from `start` (a looping sample).
     pub looped: bool,
+    /// Finite pass count when `looped` (job 00000579): the clip sounds for
+    /// exactly this many passes from `start`, then is silent. `None` keeps
+    /// the legacy meaning (one-shot, or loops forever when `looped`).
+    pub repeat_passes: Option<u32>,
+    /// Silent spans in seconds from the clip's `start`, in arrangement
+    /// coordinates (not per pass): loop 4 passes, stop, loop again is
+    /// passes over the whole span with one window covering the gap.
+    pub mute_windows: Vec<(f64, f64)>,
     /// Half-crossfade length in frames at each edge, matching the browser's
     /// clip gain ramps. Zero is a hard edge.
     pub fade_in: u64,
@@ -613,6 +621,8 @@ impl TransportClip {
             gain,
             pan,
             looped,
+            repeat_passes: None,
+            mute_windows: Vec::new(),
             fade_in,
             fade_out,
             inserts,
@@ -643,6 +653,8 @@ impl TransportClip {
             gain,
             pan,
             looped: false,
+            repeat_passes: None,
+            mute_windows: Vec::new(),
             fade_in: 0,
             fade_out: 0,
             inserts,
@@ -689,7 +701,19 @@ impl TransportClip {
         if position < self.start {
             return None;
         }
-        let into = ((position - self.start) as u64) % self.duration;
+        let into_raw = (position - self.start) as u64;
+        if let Some(passes) = self.repeat_passes {
+            if into_raw >= self.duration.saturating_mul(passes as u64) {
+                return None;
+            }
+        }
+        if !self.mute_windows.is_empty() && self.rate > 0 {
+            let into_sec = into_raw as f64 / self.rate as f64;
+            if self.mute_windows.iter().any(|(s, e)| into_sec >= *s && into_sec < *e) {
+                return None;
+            }
+        }
+        let into = into_raw % self.duration;
         self.frame_at(self.offset + into)
     }
 
@@ -1685,7 +1709,13 @@ impl SynthClipRender {
 
         // A one-shot clip that has already reached its end leaves only a
         // release tail. Release the voices once, then render that tail.
-        if !self.clip.looped && raw >= length {
+        let past_end = (!self.clip.looped && raw >= length)
+            || (self.clip.looped
+                && self
+                    .clip
+                    .repeat_passes
+                    .is_some_and(|passes| raw >= length.saturating_mul(passes as i64)));
+        if past_end {
             if !self.finished {
                 self.synth.all_notes_off();
                 self.finished = true;
@@ -1714,6 +1744,11 @@ impl SynthClipRender {
         }
         let mut on_at = self.onsets.partition_point(|entry| entry.0 < local);
         let mut off_at = self.offsets.partition_point(|entry| entry.0 < local);
+        // Finite-pass counting and mute windows (job 00000579), both measured
+        // from the clip start in arrangement coordinates.
+        let fpb = frames_per_beat(bpm_bits, self.rate);
+        let mut pass: i64 = if self.clip.looped && raw >= 0 { raw / length } else { 0 };
+        let mut was_muted = false;
 
         let mut song = song_start as i64;
         let mut seg_start = 0usize;
@@ -1727,6 +1762,17 @@ impl SynthClipRender {
                 seg_start = frame;
                 releasing = false;
             }
+            let into_beats = (song - start) as f64 / fpb;
+            let muted = !self.clip.mute_windows.is_empty()
+                && self
+                    .clip
+                    .mute_windows
+                    .iter()
+                    .any(|(s, e)| into_beats >= *s && into_beats < *e);
+            if muted && !was_muted {
+                releasing = true;
+            }
+            was_muted = muted;
             // Offsets first, so a note that ends on the same frame another
             // begins releases before the retrigger.
             let off_due = off_at < self.offsets.len() && self.offsets[off_at].0 <= local;
@@ -1743,7 +1789,7 @@ impl SynthClipRender {
                 }
                 while on_at < self.onsets.len() && self.onsets[on_at].0 <= local {
                     let (at, note, velocity) = self.onsets[on_at];
-                    if at == local {
+                    if at == local && !muted {
                         self.synth.note_on(note, velocity);
                     }
                     on_at += 1;
@@ -1759,15 +1805,33 @@ impl SynthClipRender {
                 local = self.local_at(song, length);
                 on_at = self.onsets.partition_point(|entry| entry.0 < local);
                 off_at = self.offsets.partition_point(|entry| entry.0 < local);
+                pass = if self.clip.looped && song >= start {
+                    (song - start) / length
+                } else {
+                    0
+                };
+                was_muted = false;
                 if !self.clip.looped {
                     self.finished = song - start >= length;
                 }
                 releasing = true;
             } else if self.clip.looped && local >= length {
-                // The clip's own loop: a fresh pass starts on the next frame.
-                local -= length;
-                on_at = 0;
-                off_at = 0;
+                // The clip's own loop: a fresh pass starts on the next frame,
+                // unless the finite pass count is spent (job 00000579).
+                pass += 1;
+                let spent = self
+                    .clip
+                    .repeat_passes
+                    .is_some_and(|passes| pass >= passes as i64);
+                if spent {
+                    self.finished = true;
+                    on_at = self.onsets.len();
+                    off_at = self.offsets.len();
+                } else {
+                    local -= length;
+                    on_at = 0;
+                    off_at = 0;
+                }
                 releasing = true;
             } else if !self.clip.looped && local >= length && !self.finished {
                 self.finished = true;
@@ -1940,6 +2004,12 @@ pub struct SynthClip {
     pub beats: f64,
     /// Repeat from `start` every `beats`.
     pub looped: bool,
+    /// Finite pass count when `looped` (job 00000579); `None` is the legacy
+    /// one-shot / loop-forever meaning.
+    pub repeat_passes: Option<u32>,
+    /// Silent spans in beats from the clip's `start`, in arrangement
+    /// coordinates (not per pass).
+    pub mute_windows: Vec<(f64, f64)>,
     /// The Studio channel this clip follows, 1..=32, or `None` for the
     /// pre-master bus.
     pub channel: Option<usize>,
@@ -4962,6 +5032,8 @@ mod tests {
             // power pan puts all of a hard-left source in the left channel.
             pan: -1.0,
             looped,
+            repeat_passes: None,
+            mute_windows: Vec::new(),
             fade_in: 0,
             fade_out: 0,
             inserts: Vec::new(),
@@ -7020,6 +7092,8 @@ mod tests {
             start,
             beats,
             looped,
+            repeat_passes: None,
+            mute_windows: Vec::new(),
             channel: None,
             gain: 1.0,
             pan: 0.0,
@@ -7082,6 +7156,45 @@ mod tests {
                 .unwrap_or_else(|| panic!("loop pass {pass} never sounded"));
             assert!(onset <= 8, "pass {pass} landed at frame {onset}");
         }
+    }
+
+    #[test]
+    fn a_finite_pass_clip_stops_and_a_mute_window_silences_its_span() {
+        // Job 00000579: a 0.25-beat loop allowed exactly 2 passes sounds in
+        // the first two blocks and never in the third.
+        let mut clip = scheduled_clip(vec![scheduled_note(60, 0.0, 0.1, 0.9)], 0.0, 0.25, true);
+        clip.repeat_passes = Some(2);
+        let (_, mut source) = synth_clip_transport(vec![clip], 1_000);
+        for pass in 0..2 {
+            let out = block_once(&mut source, 1_000);
+            assert!(
+                first_audible(&left_channel(&out), 1e-6).is_some(),
+                "finite pass {pass} never sounded"
+            );
+        }
+        let third = block_once(&mut source, 1_000);
+        assert!(
+            left_channel(&third).iter().all(|s| s.abs() < 1e-9),
+            "a spent finite-pass clip sounded again"
+        );
+        // The same loop with beats 0.25..0.5 muted: the pass that starts at
+        // beat 0.25 is silent, the next one sounds.
+        let mut muted_clip =
+            scheduled_clip(vec![scheduled_note(60, 0.0, 0.1, 0.9)], 0.0, 0.25, true);
+        muted_clip.mute_windows = vec![(0.25, 0.5)];
+        let (_, mut source) = synth_clip_transport(vec![muted_clip], 1_000);
+        let first = block_once(&mut source, 1_000);
+        assert!(first_audible(&left_channel(&first), 1e-6).is_some(), "unmuted pass silent");
+        let second = block_once(&mut source, 1_000);
+        assert!(
+            left_channel(&second).iter().all(|s| s.abs() < 1e-9),
+            "muted pass sounded"
+        );
+        let third = block_once(&mut source, 1_000);
+        assert!(
+            first_audible(&left_channel(&third), 1e-6).is_some(),
+            "the unmuted pass after the window never sounded"
+        );
     }
 
     #[test]

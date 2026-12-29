@@ -333,11 +333,27 @@ function studioDrawChannel(ch) {
 			ctx.fillStyle = take.status == 'recording' ? 'rgba(220,0,0,0.55)' : (isVideo ? 'rgba(120,60,190,0.5)' : fill);
 			ctx.fillRect(x, 3, tw, h - 6);
 
-			// a looping take repeats across the rest of the song: ghost those passes
+			// a looping take repeats across the rest of the song: ghost those passes,
+			// capped at repeat_passes when the clip carries a finite count (job 00000579)
 			if (take.loop && take.duration > 0) {
 				ctx.save();
 				ctx.fillStyle = ghost;
-				for (var gx = x + tw; gx < w; gx += tw) { ctx.fillRect(gx, 3, tw, h - 6); }
+				var maxGx = take.repeat_passes ? x + tw * Math.max(1, Number(take.repeat_passes)) : w;
+				for (var gx = x + tw; gx < Math.min(w, maxGx); gx += tw) { ctx.fillRect(gx, 3, tw, h - 6); }
+				ctx.restore();
+			}
+			// Mute windows (job 00000579) shade the first pass where the clip is
+			// silent: seconds for audio takes, beats for note clips.
+			if (Array.isArray(take.mute_windows) && take.duration > 0 && tw > 0) {
+				var secPerUnit = take.note_clip ? (60 / ((typeof mixer !== 'undefined' && mixer['time'] && mixer['time']['bpm']) || 120)) : 1;
+				ctx.save();
+				ctx.fillStyle = 'rgba(0,0,0,0.45)';
+				take.mute_windows.forEach(function(mw) {
+					if (!mw || !(Number(mw.end) > Number(mw.start))) { return; }
+					var mx = x + (Number(mw.start) * secPerUnit / take.duration) * tw;
+					var mw2 = ((Number(mw.end) - Number(mw.start)) * secPerUnit / take.duration) * tw;
+					ctx.fillRect(mx, 3, Math.max(1, mw2), h - 6);
+				});
 				ctx.restore();
 			}
 

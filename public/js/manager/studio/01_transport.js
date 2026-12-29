@@ -620,6 +620,10 @@ function studioEngineClipPlan() {
 				gain: gain,
 				pan: pan,
 				loop: !!take.loop,
+				// Arrangement regions (job 00000579): finite passes + mute spans
+				// in seconds from the clip start; null keeps legacy looping.
+				repeat_passes: take.repeat_passes ? Number(take.repeat_passes) : null,
+				mute_windows: Array.isArray(take.mute_windows) ? take.mute_windows : null,
 				fade_in: fIn,
 				fade_out: fOut,
 				inserts: take.printed ? [] : inserts
@@ -802,6 +806,10 @@ function studioEngineSynthClipPlan() {
 				start: Math.max(0, take.startTime || 0),
 				beats: beats,
 				loop: take.loop ? 1 : 0,
+				// Arrangement regions (job 00000579): finite passes + mute spans
+				// in beats from the clip start; null keeps legacy looping.
+				repeat_passes: take.repeat_passes ? Number(take.repeat_passes) : null,
+				mute_windows: Array.isArray(take.mute_windows) ? take.mute_windows : null,
 				channel: Number(ch),
 				gain: gain,
 				pan: pan,

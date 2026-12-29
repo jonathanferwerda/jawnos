@@ -7567,6 +7567,8 @@ struct ClipRequest {
     gain: f32,
     pan: f32,
     looped: bool,
+    repeat_passes: Option<u32>,
+    mute_windows: Vec<(f64, f64)>,
     fade_in: u64,
     fade_out: u64,
     inserts: Vec<PlanInsert>,
@@ -7642,6 +7644,7 @@ fn parse_transport_clip_request(
         Some(Value::Num(value)) => *value != 0.0,
         _ => return Err("a transport clip \"loop\" must be true or false".to_string()),
     };
+    let (repeat_passes, mute_windows) = parse_arrangement(fields, "a transport clip")?;
     let inserts = match get(fields, "inserts") {
         None | Some(Value::Null) => Vec::new(),
         Some(Value::Arr(names)) => {
@@ -7723,6 +7726,8 @@ fn parse_transport_clip_request(
         gain,
         pan,
         looped,
+        repeat_passes,
+        mute_windows,
         inserts,
         channel,
         stream,
@@ -7734,6 +7739,55 @@ fn parse_transport_clip_request(
 /// that reads whole files and spawns ffmpeg, so it runs where the caller
 /// puts it -- the control thread for `update`/`bounce`, the start worker
 /// for an async `transport start`.
+/// Arrangement fields shared by audio and synth clips (job 00000579):
+/// repeat_passes (whole 1..=128) and mute_windows ([{start,end}] from the
+/// clip start; seconds for audio clips, beats for synth clips). Field-named
+/// refusals, like every other clip field.
+fn parse_arrangement(
+    fields: &Object,
+    label: &str,
+) -> Result<(Option<u32>, Vec<(f64, f64)>), String> {
+    let passes = match get(fields, "repeat_passes") {
+        None | Some(Value::Null) => None,
+        Some(Value::Num(value)) if value.is_finite() && value.fract() == 0.0 && *value >= 1.0 && *value <= 128.0 => {
+            Some(*value as u32)
+        }
+        _ => {
+            return Err(format!(
+                "{label}.repeat_passes must be a whole number from 1 to 128"
+            ))
+        }
+    };
+    let windows = match get(fields, "mute_windows") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Arr(entries)) => {
+            if entries.len() > 32 {
+                return Err(format!("{label}.mute_windows carries more than 32 windows"));
+            }
+            let mut out = Vec::with_capacity(entries.len());
+            for (slot, entry) in entries.iter().enumerate() {
+                let at = format!("{label}.mute_windows[{slot}]");
+                let wf = match entry {
+                    Value::Obj(wf) => wf,
+                    _ => return Err(format!("{at} must be an object with start and end")),
+                };
+                let start = match get(wf, "start") {
+                    Some(Value::Num(value)) if value.is_finite() && *value >= 0.0 => *value,
+                    _ => return Err(format!("{at}.start must be a finite number, not negative")),
+                };
+                let end = match get(wf, "end") {
+                    Some(Value::Num(value)) if value.is_finite() && *value > start => *value,
+                    _ => return Err(format!("{at}.end must be greater than its start")),
+                };
+                out.push((start, end));
+            }
+            out
+        }
+        _ => return Err(format!("{label}.mute_windows must be an array of start/end objects")),
+    };
+    Ok((passes, windows))
+}
+
 fn build_transport_clip(
     request: &ClipRequest,
     rate: u32,
@@ -7750,6 +7804,8 @@ fn build_transport_clip(
             request.inserts.clone(),
         );
         clip.channel = request.channel;
+        clip.repeat_passes = request.repeat_passes;
+        clip.mute_windows = request.mute_windows.clone();
         return Ok(clip);
     }
     let take = cache.decode(&request.path)?;
@@ -7774,6 +7830,8 @@ fn build_transport_clip(
         request.inserts.clone(),
     )?;
     clip.channel = request.channel;
+    clip.repeat_passes = request.repeat_passes;
+    clip.mute_windows = request.mute_windows.clone();
     Ok(clip)
 }
 
@@ -8456,6 +8514,7 @@ fn parse_synth_clips(value: Option<&Value>) -> Result<SynthClipsField, String> {
             Some(Value::Bool(value)) => *value,
             _ => return Err(format!("{label}.loop must be 0 or 1")),
         };
+        let (repeat_passes, mute_windows) = parse_arrangement(fields, &label)?;
         let channel = match get(fields, "channel") {
             None | Some(Value::Null) => None,
             Some(Value::Num(value))
@@ -8511,6 +8570,8 @@ fn parse_synth_clips(value: Option<&Value>) -> Result<SynthClipsField, String> {
             start,
             beats,
             looped,
+            repeat_passes,
+            mute_windows,
             channel,
             gain,
             pan,

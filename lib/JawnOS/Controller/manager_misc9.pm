@@ -2754,6 +2754,42 @@ sub action_44036 {
 # two crossfade lengths. The route checks the shape and the numbers; the engine
 # reads each file and is the authority on its rate and contents. An empty plan
 # keeps the click-only transport.
+# Arrangement fields on one clip (job 00000579): repeat_passes is the finite
+# pass count when loop is on (absent keeps the legacy one-shot/infinite
+# meaning); mute_windows are [{start,end}] silent spans measured from the
+# clip's own start (beats for a synth clip, seconds for an audio clip). They
+# ride the saved take and the transport plan unchanged, and the engine is the
+# final authority. Returns (error, hashref-of-clean-fields).
+sub studio_arrangement_fields {
+	my ($clip, $unit) = @_;
+	my %out;
+	if (defined $clip->{'repeat_passes'}) {
+		my $passes = &studio_transport_decimal($clip->{'repeat_passes'});
+		return ('"repeat_passes" must be a whole number from 1 to 128', undef)
+			unless defined $passes && $passes == int($passes) && $passes >= 1 && $passes <= 128;
+		$out{'repeat_passes'} = int($passes);
+	}
+	if (defined $clip->{'mute_windows'}) {
+		my $windows = $clip->{'mute_windows'};
+		return ('"mute_windows" must be an array of {start,end} objects', undef)
+			unless ref $windows eq 'ARRAY';
+		return ('a clip may carry at most 32 mute windows', undef) if @{$windows} > 32;
+		my @clean;
+		for my $i (0 .. $#{$windows}) {
+			my $w = $windows->[$i];
+			return ("mute_windows[$i] must be an object with start and end", undef)
+				unless ref $w eq 'HASH';
+			my $start = &studio_transport_decimal($w->{'start'});
+			my $end   = &studio_transport_decimal($w->{'end'});
+			return ("mute_windows[$i] needs finite start and end ($unit from the clip start), end greater than start", undef)
+				unless defined $start && defined $end && $start >= 0 && $end > $start;
+			push @clean, { start => $start, end => $end };
+		}
+		$out{'mute_windows'} = \@clean;
+	}
+	return (undef, \%out);
+}
+
 sub studio_transport_clips {
 	my ($c) = @_;
 
@@ -2799,6 +2835,10 @@ sub studio_transport_clips {
 		# A JSON boolean decodes to a blessed scalar, so truthiness is the
 		# only test that stays right; the engine accepts a number too.
 		$out{'loop'} = $loop ? 1 : 0 if defined $loop;
+
+		my ($arr_error, $arr_fields) = &studio_arrangement_fields($clip, 'seconds');
+		return ($arr_error, undef) if defined $arr_error;
+		$out{$_} = $arr_fields->{$_} for keys %{$arr_fields};
 
 		my $inserts = $clip->{'inserts'};
 		if (defined $inserts) {
@@ -3095,6 +3135,10 @@ sub studio_transport_synth_clips {
 				return ("$label loop must be 0 or 1", undef) unless defined $on;
 				$one{'loop'} = $on;
 			}
+
+			my ($arr_error, $arr_fields) = &studio_arrangement_fields($clip, 'beats');
+			return ($arr_error, undef) if defined $arr_error;
+			$one{$_} = $arr_fields->{$_} for keys %{$arr_fields};
 
 			if (defined $clip->{'channel'}) {
 				my $channel = $clip->{'channel'};

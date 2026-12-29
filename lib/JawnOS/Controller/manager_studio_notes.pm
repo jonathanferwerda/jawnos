@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package Manager;
 
 # manager_studio_notes: the note chart behind a recorded Studio take (job
@@ -407,6 +408,7 @@ sub action_44051 {
 # (patch, notes in beats, beats, start) for the note editor and `synth_clips`
 # for a running transport update. `bars`, `bpm`, `beats_per_bar`, `start`,
 # `key` ("A minor") or `tonic`/`mode` and `patch_json` may be passed over.
+# `bass_only=1` drops the chord pad, leaving the bass line alone (job 00000579).
 sub action_44052 {
 	my $c = shift;
 	my $uuid = $c->param('uuid');
@@ -450,6 +452,7 @@ sub action_44052 {
 	}
 	$opts{key} = $key if $key;
 	$opts{patch} = $patch if $patch;
+	$opts{bass_only} = 1 if ($c->param('bass_only') // '') =~ /^\s*(?:1|true|yes|on)\s*$/i;
 	my $companion = &subs::studio_notes_companion($chart, %opts);
 	my $clip = {
 		patch => $companion->{'patch'},

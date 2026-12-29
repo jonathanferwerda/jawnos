@@ -730,6 +730,9 @@ function studioSaver() {
 				uuid: take.note_clip ? null : take.uuid, startTime: take.startTime, offset: take.offset || 0,
 				duration: take.duration, encoding: take.encoding, src: take.note_clip ? null : take.src,
 				loop: take.loop ? 1 : 0,
+				// Arrangement regions (job 00000579), saved with the take.
+				repeat_passes: take.repeat_passes ? Number(take.repeat_passes) : null,
+				mute_windows: Array.isArray(take.mute_windows) ? take.mute_windows : null,
 				// A bounced take already carries its Out pedals; the reloaded
 				// take must keep skipping them on playback and export.
 				printed: take.printed ? 1 : 0,

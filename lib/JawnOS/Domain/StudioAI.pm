@@ -68,6 +68,7 @@ sub studio_ai_schema {
 					loop_end      => { type => 'num', min => 0, unit => 'seconds', note => 'when both are set, loop_end must be greater than loop_start' },
 				},
 				update_requires_one_of => [qw(clips sends master master_values drums synth_clips)],
+				note => 'A clips[] or synth_clips.clips[] entry may carry repeat_passes (whole passes from 1 to 128 when loop is on) and mute_windows ([{start,end}] silent spans from the clip start: seconds for clips, beats for synth_clips). GET /manager/studio/companion?key=Eb+major&bass_only=1 returns a synth bass clip in a key to place this way.',
 			},
 			'param.set' => {
 				desc   => 'Set one engine or insert parameter by dotted path for a take target (listen, master or input).',
@@ -103,6 +104,33 @@ sub studio_ai_err {
 }
 
 # Clean + range-check a transport command. Returns ($error, $clean).
+# Arrangement fields on one nested clip (job 00000579): the same ranges the
+# controller validators enforce, checked here so a batch is refused before
+# anything is applied. $unit names the mute_windows measure in the error.
+sub studio_ai_arrangement_error {
+	my ($clip, $unit) = @_;
+	return 'clip arrangement must be an object' unless ref $clip eq 'HASH';
+	if (exists $clip->{repeat_passes} && defined $clip->{repeat_passes}) {
+		my $passes = studio_ai_int($clip->{repeat_passes});
+		return 'repeat_passes must be a whole number from 1 to 128'
+			unless defined $passes && $passes >= 1 && $passes <= 128;
+	}
+	if (exists $clip->{mute_windows} && defined $clip->{mute_windows}) {
+		my $windows = $clip->{mute_windows};
+		return 'mute_windows must be an array of {start,end} objects' unless ref $windows eq 'ARRAY';
+		return 'a clip may carry at most 32 mute windows' if @{$windows} > 32;
+		for my $i (0 .. $#{$windows}) {
+			my $w = $windows->[$i];
+			return "mute_windows[$i] must be an object with start and end" unless ref $w eq 'HASH';
+			my $start = studio_ai_decimal($w->{start});
+			my $end   = studio_ai_decimal($w->{end});
+			return "mute_windows[$i] needs finite start and end ($unit from the clip start), end greater than start"
+				unless defined $start && defined $end && $start >= 0 && $end > $start;
+		}
+	}
+	return undef;
+}
+
 sub studio_ai_clean_transport {
 	my ($p) = @_;
 	return ('transport needs an action', undef) unless ref $p eq 'HASH';
@@ -156,9 +184,23 @@ sub studio_ai_clean_transport {
 			return ('update needs clips, sends, master, master_values, drums or synth_clips: the change for the running transport', undef);
 		}
 		# Pass the complex plan structures through; the controller's
-		# studio_transport_fields validates their nested shape and ranges.
+		# studio_transport_fields validates their nested shape and ranges, and
+		# the arrangement fields are range-checked here so a bad batch is
+		# refused before anything is applied.
 		for my $k (qw(clips sends master master_values drums synth_clips)) {
 			$c{$k} = $p->{$k} if exists $p->{$k};
+		}
+		if (ref $c{clips} eq 'ARRAY') {
+			for my $clip (@{ $c{clips} }) {
+				my $e = studio_ai_arrangement_error($clip, 'seconds');
+				return ($e, undef) if defined $e;
+			}
+		}
+		if (ref $c{synth_clips} eq 'HASH' && ref $c{synth_clips}{clips} eq 'ARRAY') {
+			for my $clip (@{ $c{synth_clips}{clips} }) {
+				my $e = studio_ai_arrangement_error($clip, 'beats');
+				return ($e, undef) if defined $e;
+			}
 		}
 	}
 	return (undef, \%c);

@@ -982,6 +982,8 @@ function studioLoad(uuid) {
 						uuid: vr['uuid'], startTime: startTime, offset: studioKnobNumber(vr['offset'], 0),
 						duration: duration, encoding: vr['encoding'], src: vr['src'], status: 'stop', track: el,
 						loop: vr['loop'] ? true : false,
+						repeat_passes: vr['repeat_passes'] ? Number(vr['repeat_passes']) : null,
+						mute_windows: Array.isArray(vr['mute_windows']) ? vr['mute_windows'] : null,
 						printed: vr['printed'] ? true : false,
 						video_printed: vr['video_printed'] ? true : false,
 						note_clip: vr['note_clip'] ? 1 : 0,

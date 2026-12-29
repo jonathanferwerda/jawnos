@@ -1234,7 +1234,11 @@ sub studio_notes_companion {
 			@uniq_iv = (0, 4, 7) unless @uniq_iv;
 			my $base = 48 + $root_pc;
 			my @pad_midi;
+			# bass_only (job 00000579): the caller wants the bass line alone for
+			# an arrangement region, with no chord pad above it.
+			my $bass_only = $opts{bass_only} ? 1 : 0;
 			for my $iv (@uniq_iv) {
+				next if $bass_only;
 				my $midi = $base + $iv;
 				$midi -= 12 if $midi > 72;
 				push @pad_midi, $midi;
