@@ -7009,9 +7009,21 @@ Tests: crate `image_decode`/`layout` tests, `tests/icon_images.rs`
   and content-process pump error lines: a new message logs at once and the same message at
   most once per 10 s with the number of repeats it stood for
   (`pump_error_log_throttle_keeps_a_new_message_and_aggregates_repeats`).
-- **Remaining:** the live-set growth to the cap (GC retention or the page's own state) is
-  still to be measured with the new numbers; this slice stops the log spam and makes the
-  next table run name the numbers.
+- **Resolved 2026-12-29 (jobs 00000740 / 00000764):** the live-set growth was the DOM
+  shim's `wrappers`/`listeners` caches. Every node ever wrapped (each wrapper carrying
+  dozens of closures) and its listeners stayed reachable from the global maps after the
+  node was removed or replaced, so the Manager desktop opening network -> p2p walked
+  into the 2,000,000-object cap (`heap_objects` at the cap, `heap_bytes` ~169 MB). At
+  the cap the near-cap turn GC ran a full mark/sweep on every pump turn (~85% CPU); the
+  host stopped servicing Wayland long enough for the compositor to close its connection
+  (`[wayland] Data too big for buffer (4088 + 20 > 4096)`, `error in client
+  communication (pid ...)`), the host exited with `Io error: Connection reset by peer`
+  and the shell respawned it. `DOM_SHIM_JS` `forgetSubtree`/`forgetChildren` now drop the
+  cached wrappers and listeners on `remove()`, `replaceChildren()`, `replaceWith()` and
+  `innerHTML`/`textContent` replacement (not on `removeChild`, so detach/re-attach keeps
+  identity and listeners), and the jQuery shim drops its `eventStore`/`dataStore`
+  entries through `__jawn_dom_forget_node`. Regression:
+  `dom_bindings::tests::removed_dom_nodes_drop_cached_wrappers_and_listeners`.
 
 ### jawnos-compositor + jawn-web: window identity/geometry and the video engine native picture landed 2026-12-27 (job 00000513 fixes 2-3)
 

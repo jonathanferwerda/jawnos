@@ -31,6 +31,39 @@ pub const DOM_SHIM_JS: &str = r#"
   var DOCUMENT = __jawn_dom_document();
   var wrappers = Object.create(null);
   var listeners = Object.create(null);
+  // DOM node wrappers and their listener lists are cached by node id so a node
+  // keeps one identity. A removed/replaced subtree must drop its cached entries
+  // or a long-lived page (the Manager desktop with the p2p panel) keeps every
+  // node it ever built reachable from here until the heap cap stalls the host
+  // (job 00000740).
+  function forgetSubtree(rootId) {
+    if (rootId === null || rootId === undefined || rootId === '') return;
+    var stack = [Number(rootId)];
+    var removed = Object.create(null);
+    while (stack.length) {
+      var n = stack.pop();
+      if (!isFinite(n) || n < 0) continue;
+      n = Math.floor(n);
+      if (removed[n]) continue;
+      removed[n] = true;
+      delete wrappers[n];
+      if (typeof globalThis !== 'undefined' && typeof globalThis.__jawn_dom_forget_node === 'function') {
+        try { globalThis.__jawn_dom_forget_node(n); } catch (e) {}
+      }
+      var kids = [];
+      try { kids = JSON.parse(String(__jawn_dom_children(n))); } catch (e) { kids = []; }
+      for (var i = 0; i < kids.length; i++) stack.push(kids[i]);
+    }
+    for (var key in listeners) {
+      var cut = key.indexOf(':');
+      if (cut > 0 && removed[Number(key.slice(0, cut))]) delete listeners[key];
+    }
+  }
+  function forgetChildren(id) {
+    var kids = [];
+    try { kids = JSON.parse(String(__jawn_dom_children(id))); } catch (e) { kids = []; }
+    for (var i = 0; i < kids.length; i++) forgetSubtree(kids[i]);
+  }
   // DOM nodes are host objects, not plain objects: real nodes sit on a Node
   // prototype whose constructor is not Object, so jQuery's isPlainObject(node)
   // is false and a deep jQuery.extend does not walk parentNode cycles
@@ -97,7 +130,7 @@ pub const DOM_SHIM_JS: &str = r#"
       },
       set nodeValue(value) { __jawn_dom_set_node_value(id, value === null ? '' : String(value)); },
       get textContent() { return String(__jawn_dom_text_content(id)); },
-      set textContent(value) { __jawn_dom_set_text_content(id, String(value)); },
+      set textContent(value) { forgetChildren(id); __jawn_dom_set_text_content(id, String(value)); },
       get text() { return String(__jawn_dom_text_content(id)); },
       set text(value) { __jawn_dom_set_text_content(id, String(value)); },
       get src() {
@@ -142,7 +175,7 @@ pub const DOM_SHIM_JS: &str = r#"
       get onerror() { return handlerFor(id, 'error'); },
       set onerror(fn) { setHandler(id, 'error', fn); },
       get innerHTML() { return String(__jawn_dom_inner_html(id)); },
-      set innerHTML(value) { __jawn_dom_set_inner_html(id, String(value)); },
+      set innerHTML(value) { forgetChildren(id); __jawn_dom_set_inner_html(id, String(value)); },
       get outerHTML() { return String(__jawn_dom_outer_html(id)); },
       getBoundingClientRect: function () {
         return JSON.parse(String(__jawn_dom_bounding_rect(id)));
@@ -334,7 +367,7 @@ pub const DOM_SHIM_JS: &str = r#"
         return child;
       },
       removeChild: function (child) { __jawn_dom_remove_child(id, child._id); return child; },
-      remove: function () { __jawn_dom_remove(id); },
+      remove: function () { forgetSubtree(id); __jawn_dom_remove(id); },
       prepend: function () {
         var first = Number(__jawn_dom_child(id, 0));
         var ref = first >= 0 ? first : -1;
@@ -354,6 +387,7 @@ pub const DOM_SHIM_JS: &str = r#"
         }
       },
       replaceChildren: function () {
+        forgetChildren(id);
         var kids = JSON.parse(String(__jawn_dom_children(id)));
         for (var i = 0; i < kids.length; i++) __jawn_dom_remove_child(id, kids[i]);
         this.append.apply(this, arguments);
@@ -391,6 +425,7 @@ pub const DOM_SHIM_JS: &str = r#"
             ? nodes[i]._id : __jawn_dom_create_text(String(nodes[i]));
           __jawn_dom_insert_before(parent, nodeId, ref);
         }
+        forgetSubtree(id);
         __jawn_dom_remove_child(parent, id);
       },
       insertAdjacentHTML: function (position, html) {
@@ -4277,6 +4312,43 @@ mod tests {
         assert_eq!(
             runtime.eval("window.location.pathname").unwrap(),
             JsValue::String("/manager".into())
+        );
+    }
+
+    #[cfg(feature = "jawnjs")]
+    #[test]
+    fn removed_dom_nodes_drop_cached_wrappers_and_listeners() {
+        use crate::Page;
+
+        let mut page = Page::parse(
+            r#"<div id="root"></div><script>
+                window.buildAndClear = function (n) {
+                  var root = document.getElementById('root');
+                  for (var i = 0; i < n; i++) {
+                    var d = document.createElement('div');
+                    var s = document.createElement('span');
+                    s.textContent = 'row ' + i;
+                    s.addEventListener('click', function () {});
+                    d.appendChild(s);
+                    root.appendChild(d);
+                    root.removeChild(d);
+                  }
+                };
+            </script>"#,
+        );
+        let mut runtime = crate::JawnJsRuntime::new().expect("jawnjs runtime");
+        let policy = crate::policy::PagePolicy::untrusted();
+        page.run_page("https://example.test/page", &mut runtime, &policy, 1000)
+            .unwrap();
+        runtime.eval("window.buildAndClear(50)").unwrap();
+        runtime.collect_garbage();
+        let baseline = runtime.heap_stats().0;
+        runtime.eval("window.buildAndClear(400)").unwrap();
+        runtime.collect_garbage();
+        let after = runtime.heap_stats().0;
+        assert!(
+            after <= baseline + 5_000,
+            "removed nodes must not retain DOM wrappers/listeners: baseline={baseline} after={after}"
         );
     }
 

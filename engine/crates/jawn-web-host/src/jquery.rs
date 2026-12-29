@@ -2499,6 +2499,13 @@ pub const JQUERY_SHIM_JS: &str = r#"
       for (var j = 0; j < kids.length; j++) cleanNodeEvents(kids[j], true);
     }
   }
+  // The DOM shim drops its wrapper/listener cache for a removed subtree; clear
+  // the jQuery data/event entries keyed by the same node id too so a removed
+  // node does not keep its handlers alive (job 00000740).
+  globalThis.__jawn_dom_forget_node = function (id) {
+    delete eventStore['n' + id];
+    delete dataStore['n' + id];
+  };
   function addEvents(collection, types, selector, data, fn, once) {
     if (types && typeof types === 'object' && !(types instanceof JQ)) {
       var map = types;
