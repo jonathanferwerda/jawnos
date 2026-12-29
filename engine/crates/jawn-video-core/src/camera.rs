@@ -31,7 +31,7 @@ const STOP_WAIT: Duration = Duration::from_millis(250);
 /// How many times `subscribe` retries a slot whose capture is shutting down.
 const STOP_RETRIES: u32 = 3;
 
-pub(crate) type OpenCapture = Arc<
+pub type OpenCapture = Arc<
     dyn Fn(&Path, u32, u32, FrameRate) -> Result<Box<dyn Source>, SourceError> + Send + Sync,
 >;
 
@@ -137,7 +137,7 @@ impl CameraHub {
         }))
     }
 
-    pub(crate) fn with_opener(open: OpenCapture) -> Self {
+    pub fn with_opener(open: OpenCapture) -> Self {
         Self {
             inner: Arc::new(HubInner {
                 slots: Mutex::new(BTreeMap::new()),

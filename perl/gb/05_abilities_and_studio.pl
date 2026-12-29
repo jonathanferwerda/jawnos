@@ -365,7 +365,7 @@ our $studio = {
 	# is the fixed chain after the mix. A control with `options` is a dropdown,
 	# a control with `typed` is a visible text field plus a datalist (the tempo
 	# sync divisions), and the rest are 0..100 sliders. Keep these names and
-	# their order in step with engine/src/effect.rs, or the palette offers a
+	# their order in step with engine/crates/jawn-audio-dsp/src/effect.rs, or the palette offers a
 	# pedal the engine ignores. stereowidener and stereo_panner are the two
 	# deliberate exceptions: both need the L/R pair the engine's mono insert
 	# chain does not hold, so the browser owns them.
@@ -451,7 +451,7 @@ our $studio = {
 		] },
 		# Browser only: a true panner needs the L/R pair the engine's mono insert
 		# chain does not hold, so `InsertKind::parse` refuses the name and a native
-		# take omits the pedal (engine/src/effect.rs).
+		# take omits the pedal (engine/crates/jawn-audio-dsp/src/effect.rs).
 		stereo_panner => { label => 'Stereo Panner', controls => [
 			{ control => 'rate', label => 'Rate' },
 			{ control => 'depth', label => 'Depth' },
@@ -459,7 +459,7 @@ our $studio = {
 			{ control => 'sync', label => 'Sync', typed => 1, options => [ @tempo_divisions ], hint => 'A note division, milliseconds, or off' }
 		] },
 		# Browser only: the native insert chain is mono, so there is no L/R pair
-		# to take a mid/side matrix from and engine/src/effect.rs has no kind for
+		# to take a mid/side matrix from and engine/crates/jawn-audio-dsp/src/effect.rs has no kind for
 		# it. A take omits the pedal instead of faking it.
 		stereowidener => { label => 'Stereo Widener', controls => [
 			{ control => 'width', label => 'Width' },

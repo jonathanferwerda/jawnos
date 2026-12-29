@@ -59,7 +59,7 @@ sub run_in {
 # check touch; a fake cargo supplies the rest.
 sub fixture {
 	my $dir = tempdir( CLEANUP => 1 );
-	make_path( "$dir/scripts", "$dir/engine/crates/jawn-video/src", "$dir/perl/video" );
+	make_path( "$dir/scripts", "$dir/engine/crates/jawn-video/src", "$dir/engine/crates/jawn-video-core/src", "$dir/perl/video" );
 	copy( $script, "$dir/scripts/build_video.pl" ) or die "copy: $!";
 	for my $path ( "$dir/engine/Cargo.toml", "$dir/engine/Cargo.lock" ) {
 		open( my $fh, '>', $path ) or die "$path: $!";
@@ -68,6 +68,9 @@ sub fixture {
 	open( my $src, '>', "$dir/engine/crates/jawn-video/src/lib.rs" ) or die $!;
 	print {$src} "// fixture\n";
 	close $src;
+	open( my $core, '>', "$dir/engine/crates/jawn-video-core/src/lib.rs" ) or die $!;
+	print {$core} "// core fixture\n";
+	close $core;
 	return $dir;
 }
 
@@ -235,13 +238,21 @@ sub features_of {
 	is( ( stat $out )[1], $first, 'and leaves the same binary in place' );
 
 	my $future = time + 30;
-	utime( $future, $future, "$dir/engine/crates/jawn-video/src/lib.rs" )
+	utime( $future, $future, "$dir/engine/crates/jawn-video-core/src/lib.rs" )
+		or die "utime: $!";
+	( $status, $stdout, $stderr ) = run_in( $dir, '--if-stale' );
+	is( $status, 0, '--if-stale builds after a core crate source changes' )
+		or diag( $stdout . $stderr );
+	like( $stdout, qr/^staged: /m, 'and reports the new build after a core change' );
+	isnt( ( stat $out )[1], $first, 'and stages a new binary for a core change' );
+	my $second = ( stat $out )[1];
+	utime( $future + 60, $future + 60, "$dir/engine/crates/jawn-video/src/lib.rs" )
 		or die "utime: $!";
 	( $status, $stdout, $stderr ) = run_in( $dir, '--if-stale' );
 	is( $status, 0, '--if-stale builds after a crate source changes' )
 		or diag( $stdout . $stderr );
 	like( $stdout, qr/^staged: /m, 'and reports the new build' );
-	isnt( ( stat $out )[1], $first, 'and stages a new binary' );
+	isnt( ( stat $out )[1], $second, 'and stages a new binary' );
 }
 
 # --- vision is opt-in and stages its LiteRT library -------------------------

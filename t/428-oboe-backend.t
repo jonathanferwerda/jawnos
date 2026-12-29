@@ -1,4 +1,4 @@
-# tests-for: engine/src/backends.rs engine/src/main.rs engine/src/lib.rs engine/src/oboe_device.rs engine/src/plan.rs engine/src/roundtrip.rs engine/Cargo.toml scripts/build_engine.pl
+# tests-for: engine/crates/jawn-audio-core/src/backends.rs engine/src/main.rs engine/src/lib.rs engine/src/oboe_device.rs engine/crates/jawn-audio-dsp/src/plan.rs engine/crates/jawn-audio-core/src/roundtrip.rs engine/Cargo.toml scripts/build_engine.pl
 # covers:    docs/studio-oboe-slice.md §2.8: the no-feature contract. `--backends --json`
 #            names all five backends and says `oboe:false` when the feature is off; the
 #            prose says why; `--backend oboe --run` exits 2 with the rebuild sentence;
@@ -172,7 +172,7 @@ SKIP: {
 		qr/^oboe\s*=\s*\{ version = "0\.6\.1", optional = true \}$/m,
 		'oboe is pinned and optional'
 	);
-	like( $toml, qr/^oboe\s*=\s*\["dep:oboe"\]$/m, 'the feature turns the dependency on' );
+	like( $toml, qr/^oboe\s*=\s*\["dep:oboe",\s*"jawn-audio-core\/oboe"\]$/m, 'the feature turns the dependency on' );
 	like( $toml, qr/^default\s*=\s*\[\]$/m, 'and the default build still carries no dependency' );
 
 	open( my $jni, '<', "$root/engine/src/oboe_device.rs" ) or die "oboe_device.rs: $!";
@@ -200,7 +200,7 @@ SKIP: {
 	like( $device, qr/\\"dropped_disk\\":\{\}/, 'report_json emits the disk split' );
 	# §9 item 3: the take can carry one Channel plan. The ABI is additive, the
 	# fixture is the engine's own bytes, and the report names what ran; the plan
-	# parser and the fixture DSP test are always compiled (`engine/src/plan.rs`).
+	# parser and the fixture DSP test are always compiled (`engine/crates/jawn-audio-dsp/src/plan.rs`).
 	like( $device, qr/extern "C" fn jawn_audio_start_plan/, 'the C ABI has a plan-carrying start' );
 	like( $device, qr/extern "C" fn jawn_audio_fixture_plan/, 'and the one fixture plan bytes' );
 	like( $device, qr/run_capture_plan/, 'the plan take shares the capture path' );
@@ -208,7 +208,7 @@ SKIP: {
 	like( $device, qr/use crate::plan::\{ChannelPlan, Strip\}/, 'the drain uses the plan strip' );
 	# Part 2's measurement and its report live in always-compiled code; the
 	# Oboe glue is the only part the Android target can compile-check.
-	open( my $trip, '<', "$root/engine/src/roundtrip.rs" ) or die "roundtrip.rs: $!";
+	open( my $trip, '<', "$root/engine/crates/jawn-audio-core/src/roundtrip.rs" ) or die "roundtrip.rs: $!";
 	my $probe = <$trip>;
 	close $trip;
 	like( $probe, qr/pub fn find_click/, 'the chirp detector is testable without Oboe' );

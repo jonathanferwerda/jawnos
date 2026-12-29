@@ -1318,10 +1318,27 @@ dependencies = [
  "alsa",
  "hmac",
  "jack",
+ "jawn-audio-core",
+ "jawn-audio-dsp",
  "jawn-drums",
  "jawn-synth",
  "oboe",
  "sha2",
+]
+
+[[package]]
+name = "jawn-audio-core"
+version = "0.1.0"
+dependencies = [
+ "hmac",
+ "sha2",
+]
+
+[[package]]
+name = "jawn-audio-dsp"
+version = "0.1.0"
+dependencies = [
+ "jawn-audio-core",
 ]
 
 [[package]]
@@ -1351,6 +1368,7 @@ dependencies = [
  "gstreamer-app",
  "gstreamer-pbutils",
  "gstreamer-video",
+ "jawn-video-core",
  "jpeg-decoder",
  "native-tls",
  "serde_json",
@@ -1360,6 +1378,10 @@ dependencies = [
  "tokio",
  "tokio-native-tls",
 ]
+
+[[package]]
+name = "jawn-video-core"
+version = "0.1.0"
 
 [[package]]
 name = "jawn-web"

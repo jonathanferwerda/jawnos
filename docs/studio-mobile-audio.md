@@ -67,7 +67,7 @@ State it plainly, because it decides the design:
 | Place | What it is | Where it is implemented |
 | --- | --- | --- |
 | The interface's gain knob | The only stage that improves signal-to-noise | Hardware, by hand |
-| The engine's strip gain | Mix and record level, after the ADC | `Channel::set("gain", …)` (`engine/src/effect.rs:756`, clamped to `MAX_GAIN = 4.0`) |
+| The engine's strip gain | Mix and record level, after the ADC | `Channel::set("gain", …)` (`engine/crates/jawn-audio-dsp/src/effect.rs:756`, clamped to `MAX_GAIN = 4.0`) |
 | The browser's trim | The same thing on the WebAudio path | `studioChannelEngine`'s `trim` (`public/js/manager/studio.js:243`) |
 | The phone's engine gain | The same strip, once M1 exists | The same `Channel`, no new control |
 
@@ -294,18 +294,18 @@ only the device and the lifecycle are Android's.
 
 | Engine module | Reused on the phone | Change |
 | --- | --- | --- |
-| `engine/src/effect.rs` | `Effect`, `InsertKind`, `Channel`, `ToneStack`, the inserts and their smoothing | None — the phone must accept the same names, or the pedal board lies (`docs/studio-effects.md`) |
-| `engine/src/graph.rs` | Strip gain and equal-power pan, mono into stereo | None |
-| `engine/src/mixer.rs` | Tracks and the lock-free `ParamQueue` | None; a phone may arm fewer tracks |
+| `engine/crates/jawn-audio-dsp/src/effect.rs` | `Effect`, `InsertKind`, `Channel`, `ToneStack`, the inserts and their smoothing | None — the phone must accept the same names, or the pedal board lies (`docs/studio-effects.md`) |
+| `engine/crates/jawn-audio-dsp/src/graph.rs` | Strip gain and equal-power pan, mono into stereo | None |
+| `engine/crates/jawn-audio-dsp/src/mixer.rs` | Tracks and the lock-free `ParamQueue` | None; a phone may arm fewer tracks |
 | `engine/src/listen.rs` | Input → strip → stereo monitor | None in the DSP; the stream shape changes |
-| `engine/src/disk.rs`, `wav.rs` | Local-first take, 16-bit WAV | Path is app-private storage |
-| `engine/src/proto.rs` | The 32-byte header, `pcm_s16`, `pcm_s24`, `pcm16k`, flags | Opus is named in the codec enum but **not implemented**; the encoder is a later slice |
-| `engine/src/session.rs` | Election, offset, drift alignment | None; the phone is a candidate, not a preferred master |
+| `engine/crates/jawn-audio-core/src/disk.rs`, `wav.rs` | Local-first take, 16-bit WAV | Path is app-private storage |
+| `engine/crates/jawn-audio-core/src/proto.rs` | The 32-byte header, `pcm_s16`, `pcm_s24`, `pcm16k`, flags | Opus is named in the codec enum but **not implemented**; the encoder is a later slice |
+| `engine/crates/jawn-audio-core/src/session.rs` | Election, offset, drift alignment | None; the phone is a candidate, not a preferred master |
 | `engine/src/socket.rs` | One JSON object per line on a local socket | Android has no `~/.president`; use `LocalSocket` or a loopback TCP port |
-| `engine/src/backends.rs` | `--backends` and `BackendKind` | Add an `oboe` backend honestly: a new key in `json()`/`prose()` and in `t/332` |
+| `engine/crates/jawn-audio-core/src/backends.rs` | `--backends` and `BackendKind` | Add an `oboe` backend honestly: a new key in `json()`/`prose()` and in `t/332` |
 | `engine/src/alsa_device.rs` | Not reused | It is the **model**: open, grant a period and buffer, read, write, count xruns |
 
-One structural caveat found in the tree: the `Device` trait (`engine/src/device.rs:17`) is
+One structural caveat found in the tree: the `Device` trait (`engine/crates/jawn-audio-core/src/device.rs:17`) is
 implemented only by `NullDevice`. The ALSA path is module-level `run_capture`,
 `run_playback`, `run_listen` functions, not a `Device` implementation. So "an Oboe backend
 behind the existing seam" is half true: the seam is declared and tested, but the first real
@@ -367,7 +367,7 @@ UDP, no Opus, no multi-track, no patchbay.
 | --- | --- |
 | `engine/Cargo.toml` | `oboe` optional dependency, `oboe` feature, `crate-type = ["lib", "cdylib"]` |
 | `engine/src/oboe_device.rs` (new) | The `Device`/duplex implementation: open, buffer, timestamp, xruns, monitor callback |
-| `engine/src/backends.rs` | `BackendKind::Oboe`, `Availability.oboe`, JSON and prose, tests |
+| `engine/crates/jawn-audio-core/src/backends.rs` | `BackendKind::Oboe`, `Availability.oboe`, JSON and prose, tests |
 | `engine/src/lib.rs` | `#[cfg(feature = "oboe")] pub mod oboe_device;` |
 | `engine/src/main.rs` | `--backend oboe` in parsing, usage and error text |
 | `engine/src/socket.rs` | A local-socket strategy for Android, or a loopback TCP bind |
@@ -449,7 +449,7 @@ trip is still open are in §6.
 ### M2 — The phone on the house clock (P3/P4 work, 2–3 weeks)
 
 The phone becomes a source on the master's engine. **This phase is blocked on P3's transport**
-— `engine/src/proto.rs` encodes a datagram, but there is no UDP transport in the tree yet.
+— `engine/crates/jawn-audio-core/src/proto.rs` encodes a datagram, but there is no UDP transport in the tree yet.
 
 **Done test:** guitar on the UM2 and voice on the phone in one session, ten minutes, both in
 time with the click on one take, each placed within ±1 sample on the master's timeline.
@@ -554,7 +554,7 @@ the engine's tone+delay fixture, and the sidecar's `plan` says which. The strip 
 thread, not the callback, and a mono take stays a mono WAV.
 
 Linux and the phone agree because they run the **same** code and the **same plan bytes**: the
-fixture string lives once in `engine/src/plan.rs` (`FIXTURE_PLAN`), the app asks the engine for it
+fixture string lives once in `engine/crates/jawn-audio-dsp/src/plan.rs` (`FIXTURE_PLAN`), the app asks the engine for it
 through `jawn_audio_fixture_plan`, and the always-compiled Linux test parses that exact string and
 asserts the 200 ms repeat is 0.50–0.80× the dry burst (measured 0.659 at 48 kHz). The on-device
 half is a live take whose sidecar says `"plan":"tone+delay"`; it is runnable now and is not claimed

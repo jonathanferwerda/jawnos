@@ -1120,7 +1120,7 @@ fn run() -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         Mode::Version => {
-            println!("jawn-audio {}", env!("CARGO_PKG_VERSION"));
+            println!("jawn-audio {}", jawn_audio::ENGINE_VERSION);
             Ok(ExitCode::SUCCESS)
         }
         Mode::Check => {
@@ -3541,7 +3541,7 @@ fn run_record(options: &Options) -> Result<ExitCode, String> {
 /// process is killed, where the per-block sizes still make it a valid WAV.
 ///
 /// The samples never go to disk on this thread. Every block is handed to a
-/// [`DiskWriter`], whose writer thread owns the WAV (docs: `engine/src/disk.rs`).
+/// [`DiskWriter`], whose writer thread owns the WAV (docs: `engine/crates/jawn-audio-core/src/disk.rs`).
 /// A track gets its **own** writer: a full queue on one track drops that track's
 /// block and cannot stall the other, and each writer counts its own drops.
 fn record_take(options: &Options, out: &str, device: &str) -> Result<TakeReport, String> {

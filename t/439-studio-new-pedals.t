@@ -1,4 +1,4 @@
-# tests-for: engine/src/effect.rs engine/src/effect/harmonizer.rs engine/src/effect/de_esser.rs engine/src/effect/modulator.rs engine/src/effect/pitch_shift.rs engine/src/effect/gate.rs engine/src/effect/slider.rs engine/src/effect/overdrive.rs engine/src/effect/wah.rs engine/src/effect/chorus.rs engine/src/effect/vibrato.rs engine/src/effect/autotune.rs public/js/manager/studio/08_effects.js lib/JawnOS/Audio/Plan.pm perl/gb/05_abilities_and_studio.pl lib/JawnOS/Controller/manager_misc9.pm perl/help/topics_apps.pl
+# tests-for: engine/crates/jawn-audio-dsp/src/effect.rs engine/crates/jawn-audio-dsp/src/effect/harmonizer.rs engine/crates/jawn-audio-dsp/src/effect/de_esser.rs engine/crates/jawn-audio-dsp/src/effect/modulator.rs engine/crates/jawn-audio-dsp/src/effect/pitch_shift.rs engine/crates/jawn-audio-dsp/src/effect/gate.rs engine/crates/jawn-audio-dsp/src/effect/slider.rs engine/crates/jawn-audio-dsp/src/effect/overdrive.rs engine/crates/jawn-audio-dsp/src/effect/wah.rs engine/crates/jawn-audio-dsp/src/effect/chorus.rs engine/crates/jawn-audio-dsp/src/effect/vibrato.rs engine/crates/jawn-audio-dsp/src/effect/autotune.rs public/js/manager/studio/08_effects.js lib/JawnOS/Audio/Plan.pm perl/gb/05_abilities_and_studio.pl lib/JawnOS/Controller/manager_misc9.pm perl/help/topics_apps.pl
 # covers:    The ten newer Studio pedals on all three sides. The Perl table
 #            (label, control order, dropdowns, the Sync field on the five LFOs,
 #            the palette and its knob colours), the native allowlist, the engine
@@ -17,12 +17,12 @@ use File::Slurp qw(read_file);
 use RepoSource qw(repo_root);
 
 my $root = repo_root();
-my $effect = read_file("$root/engine/src/effect.rs");
+my $effect = read_file("$root/engine/crates/jawn-audio-dsp/src/effect.rs");
 my $plan   = read_file("$root/lib/JawnOS/Audio/Plan.pm");
 my $studio = read_file("$root/perl/gb/05_abilities_and_studio.pl");
 my $take   = read_file("$root/lib/JawnOS/Controller/manager_misc9.pm");
 my $js     = read_file("$root/public/js/manager/studio/08_effects.js");
-my $pitch  = read_file("$root/engine/src/effect/pitch_shift.rs");
+my $pitch  = read_file("$root/engine/crates/jawn-audio-dsp/src/effect/pitch_shift.rs");
 my $help   = read_file("$root/perl/help/topics_apps.pl");
 my $doc    = read_file("$root/docs/studio-effects.md");
 my $audit  = read_file("$root/docs/pedal-audit.md");
@@ -148,7 +148,7 @@ unlike($plan, qr/^\s*sync\b/m, 'the plan never lists sync');
 
 # --- one engine module per pedal, each a real Effect ------------------------
 for my $p (@pedals) {
-	my $path = "$root/engine/src/effect/$p->{name}.rs";
+	my $path = "$root/engine/crates/jawn-audio-dsp/src/effect/$p->{name}.rs";
 	ok(-f $path, "$p->{name}.rs exists");
 	next unless -f $path;
 	my $src = read_file($path);

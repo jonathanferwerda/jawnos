@@ -761,7 +761,7 @@ function studioRebuildOutputs(ch) {
 
 // The pan stage is after the pedalboard. A `stereo_panner` insert is a
 // pass-through that hands its LFO here, exactly as the engine's insert hands
-// one to its channel pan (engine/src/effect/stereo_panner.rs, `Effect::pan_lfo`).
+// one to its channel pan (engine/crates/jawn-audio-dsp/src/effect/stereo_panner.rs, `Effect::pan_lfo`).
 // Precedence: the Out chain is the one heard at this stage, so its last enabled
 // panner wins; a channel with no enabled Out panner falls back to the In chain,
 // where the last enabled one wins the same way. A bypassed panner does not

@@ -1,7 +1,7 @@
 # Studio effects — the shared contract
 
 > One effect list, two implementations: the browser (`public/js/manager/studio.js`,
-> WebAudio) and the native engine (`engine/src/effect.rs`, Rust). The UI slider is
+> WebAudio) and the native engine (`engine/crates/jawn-audio-dsp/src/effect.rs`, Rust). The UI slider is
 > always `0..100`; each side maps it to its own natural units. A name or control
 > added on one side must be added on the other, or the pedal board will offer a
 > pedal the engine silently ignores.
@@ -65,11 +65,11 @@ at the extremes).
 `stereowidener` is a **browser-only** insert. A mid/side matrix needs an L/R
 pair, and the engine's insert chain is mono, so `InsertKind::parse` answers
 `None` for it; a native take or listen omits the pedal instead of faking a
-mono version (engine/src/effect.rs). The browser builds it with
+mono version (engine/crates/jawn-audio-dsp/src/effect.rs). The browser builds it with
 `studioEffectStereoWidener`.
 
 `loop` is **native and browser**. The engine builds a `Loop` insert with a
-three-minute mono buffer (`engine/src/effect/looper.rs`); the browser keeps its
+three-minute mono buffer (`engine/crates/jawn-audio-dsp/src/effect/looper.rs`); the browser keeps its
 own stereo worklet, because a WebAudio context can keep a stereo buffer. `bars`
 is a page field, not an engine knob: a whole number closes the loop on the bar
 grid at the song's tempo and signature, and blank/`off` records until the
@@ -88,7 +88,7 @@ menu also offers Overdub and Clear.
 `stereo_panner` is **native**, and it is not a mono insert on either side. The
 engine builds it as a transparent pass-through that carries an LFO
 configuration, and the channel applies that LFO at its own pan stage, where the
-L/R pair exists (`engine/src/effect/stereo_panner.rs`, `Effect::pan_lfo`). The
+L/R pair exists (`engine/crates/jawn-audio-dsp/src/effect/stereo_panner.rs`, `Effect::pan_lfo`). The
 browser mirrors this: `studioEffectStereoPanner` is a pass-through exposing
 `fx.panner`, and `studioPanLfoAll` applies the last enabled panner at the
 channel's pan stage after the chain (`c.playPan.pan`). The two sides share the
@@ -136,7 +136,7 @@ past 20 Hz is clamped there. The five newer LFOs sync the same way on their
 
 `tremolo` is a mono amplitude modulator. `depth` is the swing and `shape` is the
 shared index below; the gain is `1 - depth/2 + (depth/2) * lfo`, so full depth
-reaches silence at the trough. The engine is `engine/src/effect/tremolo.rs` and
+reaches silence at the trough. The engine is `engine/crates/jawn-audio-dsp/src/effect/tremolo.rs` and
 the browser is `studioEffectTremolo`; both hold the same rate/depth/shape band.
 The square shape keeps its edges (it is the pedal's hard switch), while knob
 moves are one-pole smoothed.
@@ -260,7 +260,7 @@ control names are `b32` … `b16k`. The three names the old three-knob master EQ
 used — `low`, `mid`, `high` — are **legacy aliases** for `b125`, `b1k` and
 `b8k`, so a song saved before the faders existed still loads and still moves
 the same part of the mix. The native engine builds `GraphicEq`
-(`engine/src/effect/graphic_eq.rs`); the browser builder is
+(`engine/crates/jawn-audio-dsp/src/effect/graphic_eq.rs`); the browser builder is
 `studioEffectGraphicEq` (`public/js/manager/studio/08_effects.js`), the same ten
 bands as ten peaking biquads.
 

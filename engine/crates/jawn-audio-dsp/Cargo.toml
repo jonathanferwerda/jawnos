@@ -1,0 +1,15 @@
+[package]
+name = "jawn-audio-dsp"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "The JawnOS audio DSP layer: the non-allocating block graph, insert chain and effects, mixer and plan."
+publish = false
+
+[lib]
+name = "jawn_audio_dsp"
+path = "src/lib.rs"
+
+[dependencies]
+# The parameter table, WAV helpers and format types the graph is built on.
+jawn-audio-core = { path = "../jawn-audio-core" }

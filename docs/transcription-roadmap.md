@@ -277,7 +277,7 @@ future model is evaluated, this is the shape to bring back, but whisper is the e
 - **Phone:** the BLE stream decodes to PCM and is pushed through the six `jawn_audio_pushed_*`
   exports (`engine/src/pushed.rs:392`); add the JNI declarations in `JawnAudioEngineJni.cpp` and
   the push in the BLE decode path. 8 kHz in, so a resample to 16 kHz is needed for sherpa —
-  `LinearResampler` exists (`engine/src/bearing.rs:965`).
+  `LinearResampler` exists (`engine/crates/jawn-audio-core/src/bearing.rs:965`).
 - **Laptop and Gou:** `SystemCapture` already captures a named PipeWire source through `parec`;
   the screened call's `jawn_call_in.monitor` is the source there.
 - Done when a pushed clip and the IVR monitor each produce partial lines in the log.

@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-video/src/sink.rs engine/crates/jawn-video/src/serve.rs engine/crates/jawn-video/src/lib.rs engine/crates/jawn-video/src/plan.rs engine/crates/jawn-video/src/effects/color.rs engine/crates/jawn-video/src/effects/optics.rs engine/crates/jawn-video/src/effects/spatial.rs engine/crates/jawn-video/src/effects/style.rs engine/crates/jawn-video/src/effects/time.rs engine/crates/jawn-video/src/retime.rs docs/video-engine.md perl/Music/04_music_websockets.pl public/js/manager/studio/21_video_engine.js templates/studio/markup.html.ep perl/help/topics_apps.pl
+# tests-for: engine/crates/jawn-video-core/src/sink.rs engine/crates/jawn-video/src/serve.rs engine/crates/jawn-video/src/lib.rs engine/crates/jawn-video-core/src/plan.rs engine/crates/jawn-video-core/src/effects/color.rs engine/crates/jawn-video-core/src/effects/optics.rs engine/crates/jawn-video-core/src/effects/spatial.rs engine/crates/jawn-video-core/src/effects/style.rs engine/crates/jawn-video-core/src/effects/time.rs engine/crates/jawn-video-core/src/retime.rs docs/video-engine.md perl/Music/04_music_websockets.pl public/js/manager/studio/21_video_engine.js templates/studio/markup.html.ep perl/help/topics_apps.pl
 # covers:    The program broadcast: BroadcastSink and its two viewers, the
 #            two-sink plan, studio_video_broadcast_port, the
 #            /manager/studio/video/program route and its auth gate, the markup
@@ -234,7 +234,7 @@ package main;
 }
 
 # --- the Rust sink and its serve wiring -------------------------------------
-my $sink_rs = slurp("$root/engine/crates/jawn-video/src/sink.rs");
+my $sink_rs = slurp("$root/engine/crates/jawn-video-core/src/sink.rs");
 like($sink_rs, qr/pub struct BroadcastSink/, 'BroadcastSink lives in sink.rs');
 like($sink_rs, qr/pub const BROADCAST_MAX_CLIENTS: usize = 16;/,
 	'it keeps at most sixteen viewers');
@@ -274,7 +274,9 @@ like($sink_rs, qr/pub fn format\(&self\) -> BroadcastFormat/,
 	'and reports the format it publishes');
 
 my $lib_rs = slurp("$root/engine/crates/jawn-video/src/lib.rs");
-like($lib_rs, qr/BroadcastSink,/, 'lib.rs re-exports BroadcastSink');
+like($lib_rs, qr/pub use jawn_video_core::\*;/, 'jawn-video re-exports the core crate');
+my $core_lib_rs = slurp("$root/engine/crates/jawn-video-core/src/lib.rs");
+like($core_lib_rs, qr/pub use sink::\{[^}]*BroadcastSink/s, 'the core crate re-exports BroadcastSink');
 
 my $docs = slurp("$root/docs/video-engine.md");
 like($docs, qr/\{"kind": "broadcast", "port": 0\}/, 'the docs list the broadcast sink');

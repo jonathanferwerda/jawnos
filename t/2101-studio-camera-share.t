@@ -1,4 +1,4 @@
-# tests-for: perl/Music/04_music_websockets.pl lib/JawnOS/Controller/manager_misc9.pm lib/JawnOS/AuthPolicy.pm public/js/manager/studio/22_video_switcher.js public/js/manager/studio/05_inputs.js perl/help/topics_apps.pl docs/video-engine.md engine/crates/jawn-video/src/camera_watch.rs engine/crates/jawn-video/src/serve.rs
+# tests-for: perl/Music/04_music_websockets.pl lib/JawnOS/Controller/manager_misc9.pm lib/JawnOS/AuthPolicy.pm public/js/manager/studio/22_video_switcher.js public/js/manager/studio/05_inputs.js perl/help/topics_apps.pl docs/video-engine.md engine/crates/jawn-video-core/src/camera_watch.rs engine/crates/jawn-video/src/serve.rs
 # covers:    cameras shared between machines: the peer camera websocket role on
 #            the provider's engine watch, the consumer proxy over the signed
 #            peer rail, the relayed camera list, the channel picker rows and

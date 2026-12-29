@@ -1,4 +1,4 @@
-# tests-for: perl/gb/05_abilities_and_studio.pl public/js/manager/studio/08_effects.js public/js/manager/studio/10_master.js engine/src/effect.rs t/352-stereo-widener.t
+# tests-for: perl/gb/05_abilities_and_studio.pl public/js/manager/studio/08_effects.js public/js/manager/studio/10_master.js engine/crates/jawn-audio-dsp/src/effect.rs t/352-stereo-widener.t
 # covers:    Stereo Widener is one effect in the browser's pedalboard and master
 #            rack and nothing in the native engine: the contract names it and its
 #            two controls, the palette offers it with the default drawn body, and
@@ -25,7 +25,7 @@ my $root   = repo_root();
 my $studio = read_file("$root/perl/gb/05_abilities_and_studio.pl");
 my $fx     = read_file("$root/public/js/manager/studio/08_effects.js");
 my $master = read_file("$root/public/js/manager/studio/10_master.js");
-my $engine = read_file("$root/engine/src/effect.rs");
+my $engine = read_file("$root/engine/crates/jawn-audio-dsp/src/effect.rs");
 
 # --- the contract: one effect, two controls ---------------------------------
 my ($effects) = $studio =~ /effects\s*=>\s*\{(.*?)\n\t\},\n\t#/s;

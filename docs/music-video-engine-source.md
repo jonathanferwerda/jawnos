@@ -26,7 +26,7 @@ overlay had nothing to follow. Slice 2 removed it for AVI, general MKV and MPG: 
 primary element, so the browser needs neither the container nor its codec. A browser-demuxable HEVC file still keeps
 its browser audio and the muted overlay (slice 1).
 
-The engine now carries both halves. `StreamAudio` (`engine/crates/jawn-video/src/sink.rs:1167-1180`) muxes the
+The engine now carries both halves. `StreamAudio` (`engine/crates/jawn-video-core/src/sink.rs:1167-1180`) muxes the
 source's first audio stream beside the pictures (AAC in fMP4, Opus in WebM), and the Music route announces the
 matching `mp4a.40.2` codec in its `stream` reply (`perl/Music/04_music_websockets.pl:456-489`). A silent source
 still gets a video-only stream. The engine still cannot read sealed bytes (slice 3).
@@ -40,7 +40,7 @@ Two checks must agree: what the browser decodes, and what the file is. Browser s
 `isTypeSupported` cannot see inside the file and must get the full MIME (a bare `avc1.42C01F` was refused where the
 full `video/mp4; codecs="…"` was accepted, `docs/video-engine.md:830-834`). Server side, an `ffprobe` reporting
 both streams (container, video codec, audio codec); today `FfmpegSource::probe` reads only `v:0`
-(`engine/crates/jawn-video/src/ffmpeg.rs:113-143`), enough to decode video and not to decide audio, so the gate
+(`engine/crates/jawn-video-core/src/ffmpeg.rs:113-143`), enough to decode video and not to decide audio, so the gate
 needs `-show_streams` (or an `a:0` probe).
 
 The rule: the browser owns the file only when it can open the container and decode the video codec; otherwise the
@@ -347,7 +347,7 @@ Remaining engine work:
 ## 10. Slice 2 client and library (landed)
 
 The engine's stream carries the sound as well as the picture (`StreamAudio`,
-`engine/crates/jawn-video/src/sink.rs:1167-1180`). The overlay is the primary element for the engine-audio path;
+`engine/crates/jawn-video-core/src/sink.rs:1167-1180`). The overlay is the primary element for the engine-audio path;
 the plan below is retained as the record of what landed.
 
 ### 10.1 Overlay primary (engine-audio path)

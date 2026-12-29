@@ -22,7 +22,8 @@
 # --if-stale is what a pull and a supervisor start may call: the staged binary
 # is a build artifact, and a tree that moved must not boot the previous engine.
 # It answers `fresh:` (exit 0) when the binary is at least as new as every file
-# that affects it (the workspace manifest and lock, and crates/jawn-video).
+# that affects it (the workspace manifest and lock, and crates/jawn-video and
+# crates/jawn-video-core).
 #
 # $ENV{CARGO} names the toolchain (default `cargo` on PATH), and
 # $ENV{CARGO_TARGET_DIR} is honoured so a test can build into a scratch folder.
@@ -76,7 +77,7 @@ sub newest_source_mtime {
 	my $newest = 0;
 	my @roots = grep { -e $_ }
 		( "$root/engine/Cargo.toml", "$root/engine/Cargo.lock",
-		  "$root/engine/crates/jawn-video" );
+		  "$root/engine/crates/jawn-video", "$root/engine/crates/jawn-video-core" );
 	foreach my $path (@roots) {
 		if ( -d $path ) {
 			File::Find::find(

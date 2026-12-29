@@ -363,8 +363,9 @@ SH
 	# establish a fresh baseline with both crates present, then touch each
 	# crate in turn.
 	utime( time - 100, time - 100, "$dir/engine/src/lib.rs" ) or die "utime: $!";
-	make_path( "$dir/engine/crates/jawn-synth/src", "$dir/engine/crates/jawn-drums/src" );
-	for my $crate ( qw(jawn-synth jawn-drums) ) {
+	make_path( "$dir/engine/crates/jawn-synth/src", "$dir/engine/crates/jawn-drums/src",
+		"$dir/engine/crates/jawn-audio-core/src", "$dir/engine/crates/jawn-audio-dsp/src" );
+	for my $crate ( qw(jawn-synth jawn-drums jawn-audio-core jawn-audio-dsp) ) {
 		open( my $cfh, '>', "$dir/engine/crates/$crate/src/lib.rs" ) or die $!;
 		print {$cfh} "pub fn fixture() {}\n";
 		close $cfh;
@@ -396,6 +397,17 @@ SH
 		or diag( $stdout . $stderr );
 	like( $stdout, qr/^built: /m, 'and reports the drums-triggered build' );
 	isnt( ( stat $out )[1], $first, 'and stages a new binary for the drums change' );
+
+	utime( time - 100, time - 100, "$dir/engine/crates/jawn-drums/src/lib.rs" )
+		or die "utime drums reset: $!";
+	$first = ( stat $out )[1];
+	utime( $future, $future, "$dir/engine/crates/jawn-audio-core/src/lib.rs" )
+		or die "utime audio-core: $!";
+	( $status, $stdout, $stderr ) = run_in( $dir, '--if-stale' );
+	is( $status, 0, '--if-stale builds after a jawn-audio-core source changes' )
+		or diag( $stdout . $stderr );
+	like( $stdout, qr/^built: /m, 'and reports the audio-core-triggered build' );
+	isnt( ( stat $out )[1], $first, 'and stages a new binary for the audio-core change' );
 }
 
 # --- a staged sherpa runtime keeps the recogniser and speaker rebuilt ------

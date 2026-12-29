@@ -141,6 +141,17 @@ What that buys, in order:
 4. **One audio stack** — Studio, the reception call, video timelines, zone playback and plain file
    work share the engine instead of three pipelines and a desktop mixer.
 
+### 1.1 Engine crates and version
+
+The audio engine is split into `engine/crates/jawn-audio-core` (protocol, auth,
+session, device/monitor seams, WAV format and backend table),
+`engine/crates/jawn-audio-dsp` (graph, effects, mixer, plan, reverb) and the
+root `jawn-audio` package (devices, playback, sockets, patchbay), which
+re-exports both at the crate root. Editing a small module rebuilds only its
+crate; `scripts/build_engine.pl --if-stale` watches both. The build stamps the
+repository `VERSION` into `ENGINE_VERSION` (`build.rs`), and
+`jawn-audio --version` prints `jawn-audio <version>`.
+
 ---
 
 ## 2. The house's audio, as it is
@@ -551,7 +562,7 @@ compressor gain), because a coefficient or a delay length that steps at a block 
 and a click printed into a take cannot be taken back out.
 
 `reverb2` is the one pedal that is not a filter: the impulse *is* the sound, so a Freeverb or a
-Schroeder network would be a different reverb and not a port. `Reverb` (`engine/src/reverb.rs`)
+Schroeder network would be a different reverb and not a port. `Reverb` (`engine/crates/jawn-audio-dsp/src/reverb.rs`)
 convolves the generated impulse itself, split so the strip adds no latency. The first 1024 taps run
 as a direct time-domain FIR on the samples that have just arrived; the remaining ~112 partitions run
 through an overlap-save partitioned FFT, whose 2048-point windows are the last two input blocks —
@@ -851,7 +862,7 @@ the first rung, so the interface machine leads, but a session of laptops still e
 than refusing to run. Preference: the interface, then the most inputs, then the node that started
 the session, then the smallest round trip, then the smallest node id — a tiebreak that exists only
 so every node computes the same answer. The choice is written into the session, so every node agrees
-on who is counting (`engine/src/session.rs`).
+on who is counting (`engine/crates/jawn-audio-core/src/session.rs`).
 
 **Everything records locally before it goes anywhere.** Each node writes its own take to disk as it
 records; the shared timeline is metadata, not the cargo. A master that dies mid-take then costs the
@@ -917,7 +928,7 @@ alignment (`engine/`), the build and staging script, and `t/332`.
 **The real devices (2026-11-19, 2026-11-20):** "the real device behind the same `Device` trait" is no
 longer owed. Two backends implement it: `engine/src/alsa_device.rs` opens `hw:N,0` for playback,
 capture or both, and the PipeWire backend plays out the node the system mix replaced instead of
-taking the card (`engine/src/pipewire_guard.rs`). The measured number is §2's: **2.71–2.79 ms round
+taking the card (`engine/crates/jawn-audio-core/src/pipewire_guard.rs`). The measured number is §2's: **2.71–2.79 ms round
 trip at 64/256** through the patch cable, repeating to within four samples. The PCM2902's 48-sample
 period is a solved fact, not a risk: a 64-frame block is filled across two USB frames.
 
@@ -1326,7 +1337,7 @@ audio comes through the sink's monitor as the `device` source, and a duplex plan
 input through its own `parec` stream — one `pipewire-alsa` process never plays one node and captures
 another. A playback that would fall back to the sink this pass captures is refused before it opens,
 with `system: "feedback"` and the sentence naming the link
-(`engine/src/pipewire_guard.rs`), so the supervisor hands the machine back instead of leaving a loop
+(`engine/crates/jawn-audio-core/src/pipewire_guard.rs`), so the supervisor hands the machine back instead of leaving a loop
 running. Sound's Apps pill lists only the apps that have a window open on this machine right now,
 refreshed while the pill is open. A local input may also name the capture node it listens to
 (Studio's input picker offers this machine's sources, minus a sink's own monitor), and the status

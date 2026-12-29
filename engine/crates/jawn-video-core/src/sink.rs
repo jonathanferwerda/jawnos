@@ -1139,7 +1139,7 @@ impl StreamFormat {
 /// the ceiling is plan-driven: Music's 1080p choice reaches the encoder at
 /// 1920x1080, its 4K/8K tiers reach it at 2160/4320, and a plan with no cap
 /// (Studio, Test, Gst) keeps the historical 1080 ceiling.
-pub(crate) const DEFAULT_STREAM_MAX_HEIGHT: u32 = 1080;
+pub const DEFAULT_STREAM_MAX_HEIGHT: u32 = 1080;
 
 /// Bytes a slow browser may fall behind before the sink disconnects it.
 const STREAM_MAX_PENDING_BYTES: usize = 8 << 20;
@@ -1185,7 +1185,7 @@ const STREAM_FRAGMENT_MILLIS: u128 = 50;
 ///
 /// Crate-visible so the [`hwaccel`] encode probe can reproduce the live `-g`
 /// value and prove the real option list works, not an approximation of it.
-pub(crate) fn stream_rate(fps: FrameRate) -> (String, u32) {
+pub fn stream_rate(fps: FrameRate) -> (String, u32) {
     let rate = format!("{}/{}", fps.numerator, fps.denominator);
     let numerator = u128::from(fps.numerator) * STREAM_GOP_MILLIS;
     let denominator = u128::from(fps.denominator) * 1000;
@@ -1323,7 +1323,7 @@ fn stream_scale_filter(width: u32, height: u32, max_height: u32) -> Option<Strin
 /// The width is part of the signature because level limits also depend on the
 /// frame's macroblock count, but today only the height and rate move the
 /// answer.
-pub(crate) fn h264_level_and_bitrate(
+pub fn h264_level_and_bitrate(
     _width: u32,
     height: u32,
     fps: FrameRate,
@@ -1371,7 +1371,7 @@ pub(crate) fn h264_level_and_bitrate(
 /// Muxer options (`-frag_duration`, `-movflags`) are deliberately absent: the
 /// probe writes to `-f null`, which has no such options, and they never reach
 /// an encoder.
-pub(crate) fn h264_encoder_options(
+pub fn h264_encoder_options(
     encoder: HwEncoder,
     width: u32,
     height: u32,
@@ -1912,7 +1912,7 @@ impl StreamSink {
     }
 
     /// Attach the ffmpeg audio filter chain for the muxed source sound.
-    pub(crate) fn set_audio_filter(&mut self, filter: Option<String>) {
+    pub fn set_audio_filter(&mut self, filter: Option<String>) {
         self.audio_filter = filter;
     }
 

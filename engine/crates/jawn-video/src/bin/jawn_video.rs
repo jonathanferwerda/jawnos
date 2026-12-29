@@ -31,7 +31,8 @@ use jawn_video::serve::{handle_line, Engine};
 
 /// The one-line usage string.
 const USAGE: &str = "usage: jawn-video --serve [--socket PATH] [--plan FILE]\n\
-                     jawn-video screen [--device /dev/video2] [--fps 15] [--region WxH+X+Y]";
+                     jawn-video screen [--device /dev/video2] [--fps 15] [--region WxH+X+Y]\n\
+                     jawn-video --version";
 
 /// How long a probe of an existing socket waits for its peer to answer. A live
 /// engine answers in microseconds; this only bounds a wedged one.
@@ -67,6 +68,10 @@ fn main() -> ExitCode {
 /// Everything `main` does, so errors are values rather than a panic.
 fn run() -> Result<(), String> {
     let options = Options::from_args(env::args().skip(1))?;
+    if options.version {
+        println!("jawn-video {}", jawn_video::ENGINE_VERSION);
+        return Ok(());
+    }
     if options.help {
         println!("{USAGE}");
         return Ok(());
@@ -93,6 +98,8 @@ fn run() -> Result<(), String> {
 struct Options {
     /// `--serve`: run the control socket.
     serve: bool,
+    /// `--version`: print the engine version and exit.
+    version: bool,
     /// `--help`: print usage and exit.
     help: bool,
     /// `--socket PATH`: override the default socket path.
@@ -136,6 +143,7 @@ impl Options {
     fn from_args<I: Iterator<Item = String>>(mut args: I) -> Result<Self, String> {
         let mut options = Self {
             serve: false,
+            version: false,
             help: false,
             socket: None,
             plan: None,
@@ -148,6 +156,7 @@ impl Options {
             match argument.as_str() {
                 "screen" => options.screen = true,
                 "--serve" => options.serve = true,
+                "--version" | "-V" => options.version = true,
                 "--device" => {
                     let value = args.next().ok_or("--device wants a path")?;
                     options.device = Some(PathBuf::from(value));

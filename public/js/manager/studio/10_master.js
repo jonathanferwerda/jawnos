@@ -17,7 +17,7 @@ if (typeof studioEl !== 'function') { var studioEl = function (id) { return docu
 
 // The rack holds the contract's five engine inserts plus the browser-only
 // Stereo Widener; a native take builds the five it can and leaves that slot
-// out (engine/src/effect.rs).
+// out (engine/crates/jawn-audio-dsp/src/effect.rs).
 var studioMasterOrder = [ 'master_comp', 'master_eq', 'master_stereowidener', 'master_reverb', 'master_maximizer', 'master_limiter' ];
 
 function studioMasterNames() {

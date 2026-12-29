@@ -7219,4 +7219,26 @@ A same-day audit of the 2026-12-28 jawn-web landings (computed-style caching v0.
 - **Slice 2 (`jawn-web-text`):** `html`, `bidi`, `font`, `text` and `encoding` moved to `engine/crates/jawn-web-text` (re-exported from `jawn-web/src/lib.rs`: `pub use jawn_web_text::{bidi, encoding, font, html, text};`); `encoding` calls `jawn_web_core::{runtime,hardening}` directly, `raster_text_image`/`stack_text_width` are public for `canvas.rs`, and `a4_host_boundary_audit.rs` also looks in the sibling `jawn-web-text/src` for its audited surfaces.
 - **Next slices** (job 00000652): dom/style/layout, net/storage and the leaf feature crates, as the live claims on `jawn-web/src` free up.
 
+### Engine crate split for video and audio, and engine version numbers (2026-12-28, job 00000663)
+
+- **jawn-video** re-exports `engine/crates/jawn-video-core` at its crate root: the
+  dependency-free frame graph (`lib.rs` types, `effects/`, `context`, `geometry`,
+  `timeline`, `source`, `sink`, `hwaccel`, `ffmpeg`, `camera`, `camera_watch`,
+  `publish`, `retime`, `screen`, `overlay`, `plan`, `mixer`). The root crate keeps
+  the opt-in `gst`, `remote`, `serve` and `vision` layers, so
+  `engine/crates/jawn-video/src/screen.rs` and
+  `engine/crates/jawn-video/src/effects/style.rs` moved to the core crate and every
+  `jawn_video::Frame` / `jawn_video::Source` path is unchanged.
+- **jawn-audio** re-exports `engine/crates/jawn-audio-core` (protocol, auth, session,
+  bearing, device/monitor seams, WAV format, backend table, `speaker_math`) and
+  `engine/crates/jawn-audio-dsp` (graph, effects, mixer, plan, reverb); the root
+  package keeps devices, playback, sockets and the patchbay.
+- **Version numbers:** both `build.rs` scripts stamp the repository `VERSION` into
+  `JAWNOS_ENGINE_VERSION`, the crates expose `ENGINE_VERSION`, and
+  `jawn-video --version` / `jawn-audio --version` print it. `scripts/build_engine.pl`
+  and `scripts/build_video.pl` watch the new crates for `--if-stale`;
+  `scripts/engine_tests.pl` narrows changes to the new crates; `t/187-desktop-engines.t`
+  and the other tests that read the moved files follow.
+
+
 

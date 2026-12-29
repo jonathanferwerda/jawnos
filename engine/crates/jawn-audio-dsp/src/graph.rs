@@ -47,7 +47,7 @@ impl Strip {
 /// The equal-power left and right gains for a pan position alone, without a
 /// strip gain. A channel applies its trim to the mono signal before the
 /// inserts, so the output needs the pan and not the gain a second time.
-pub(crate) fn pan_coefficients(pan: f32) -> (f32, f32) {
+pub fn pan_coefficients(pan: f32) -> (f32, f32) {
     // -1 -> 0 rad, 0 -> π/4, 1 -> π/2: an equal-power sweep.
     let angle = (pan.clamp(-1.0, 1.0) + 1.0) * FRAC_PI_4;
     (angle.cos(), angle.sin())
@@ -68,7 +68,7 @@ pub fn mix_mono_into_stereo(
 /// Add one mono block into an interleaved stereo bus with explicit left and
 /// right gains. The caller owns the gain split; [`mix_mono_into_stereo`] is the
 /// `Strip`-shaped wrapper.
-pub(crate) fn mix_mono_into_stereo_with_gains(
+pub fn mix_mono_into_stereo_with_gains(
     out: &mut [f32],
     input: &[f32],
     left_gain: f32,

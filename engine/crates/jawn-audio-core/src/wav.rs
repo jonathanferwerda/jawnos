@@ -98,7 +98,7 @@ pub fn to_i16(sample: f32) -> i16 {
 /// with the sign restored. `NaN` shapes to 0, exactly as [`to_i16`] has
 /// always quantised it. Exposed crate-wide so the take strip's wet path
 /// (`plan.rs`) can share the knee without sharing `to_i16`'s ×32767 scale.
-pub(crate) fn soft_knee(sample: f32) -> f32 {
+pub fn soft_knee(sample: f32) -> f32 {
     if sample.is_nan() {
         return 0.0;
     }

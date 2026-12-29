@@ -1,4 +1,4 @@
-# tests-for: engine/src/peer.rs engine/src/main.rs engine/src/lib.rs engine/src/auth.rs
+# tests-for: engine/src/peer.rs engine/src/main.rs engine/src/lib.rs engine/crates/jawn-audio-core/src/auth.rs
 # covers:    P3's first spike (docs/studio-audio-roadmap.md §10 and §13 P3): a
 #            clock-only UDP probe between two engines. A peer sends HELLO and
 #            the master answers WELCOME with a session id; a CLOCK_PING for that
@@ -21,7 +21,7 @@ use Test::More;
 my $root = abs_path("$FindBin::Bin/..");
 my $peer = read_file("$root/engine/src/peer.rs");
 my $main = read_file("$root/engine/src/main.rs");
-my $auth = read_file("$root/engine/src/auth.rs");
+my $auth = read_file("$root/engine/crates/jawn-audio-core/src/auth.rs");
 my $lib  = read_file("$root/engine/src/lib.rs");
 
 ok( length $peer, 'the clock peer module is found' );
@@ -31,7 +31,7 @@ ok( length $lib,  'the engine lib is found' );
 
 # --- the module is part of the crate ----------------------------------------
 like( $lib, qr/^pub mod peer;/m, 'the peer module is declared beside session and proto' );
-like( $lib, qr/^pub mod auth;/m, 'the shared tag module is declared' );
+like( $lib, qr/jawn_audio_core::\{[^}]*\bauth\b/s, 'the shared tag module is re-exported from the core crate' );
 like( $lib, qr/^pub use auth::\{/m, 'the shared tag API is re-exported from the crate root' );
 like( $lib, qr/^pub use peer::\{/m, 'the peer API is re-exported from the crate root' );
 

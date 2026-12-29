@@ -1,4 +1,4 @@
-# tests-for: engine/src/playback.rs engine/src/socket.rs engine/src/mixer.rs engine/crates/jawn-drums/ lib/JawnOS/Audio/Engine.pm lib/JawnOS/Controller/manager_misc9.pm public/js/manager/studio/01_transport.js public/js/manager/studio/11_drums.js
+# tests-for: engine/src/playback.rs engine/src/socket.rs engine/crates/jawn-audio-dsp/src/mixer.rs engine/crates/jawn-drums/ lib/JawnOS/Audio/Engine.pm lib/JawnOS/Controller/manager_misc9.pm public/js/manager/studio/01_transport.js public/js/manager/studio/11_drums.js
 # covers:    the Studio drum machine plays on the engine's clock instead of the
 #            browser's (docs/studio-audio-roadmap.md P5). The transport's plan
 #            carries a sixteenth-note chart: eight voice rows of velocities, the
@@ -31,7 +31,7 @@ my $root = abs_path("$FindBin::Bin/..");
 
 my $playback   = read_file("$root/engine/src/playback.rs");
 my $socket     = read_file("$root/engine/src/socket.rs");
-my $mixer      = read_file("$root/engine/src/mixer.rs");
+my $mixer      = read_file("$root/engine/crates/jawn-audio-dsp/src/mixer.rs");
 my $engine_pm  = read_file("$root/lib/JawnOS/Audio/Engine.pm");
 my $controller = read_file("$root/lib/JawnOS/Controller/manager_misc9.pm");
 my $transport  = read_file("$root/public/js/manager/studio/01_transport.js");

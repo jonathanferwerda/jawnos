@@ -14,6 +14,8 @@ use std::env;
 use std::path::{Path, PathBuf};
 
 fn main() {
+    emit_engine_version();
+
     // Off is the ordinary case: emit nothing, so the default build and the
     // offline suite are byte-for-byte what they were before this script.
     if env::var_os("CARGO_FEATURE_SHERPA").is_none() {
@@ -50,6 +52,23 @@ fn main() {
     println!("cargo:rustc-link-search=native={}", value.display());
     println!("cargo:rustc-link-lib=dylib=sherpa-onnx-c-api");
     println!("cargo:rustc-link-lib=dylib=onnxruntime");
+}
+
+/// Stamp the engine with the repository's `VERSION` so `--version` reports the
+/// house version number (the same one the web host's update manifest carries)
+/// rather than the Cargo crate version.
+fn emit_engine_version() {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let Some(path) = manifest.parent().map(|p| p.join("VERSION")) else {
+        return;
+    };
+    println!("cargo:rerun-if-changed={}", path.display());
+    if let Ok(text) = std::fs::read_to_string(&path) {
+        let version = text.trim();
+        if !version.is_empty() {
+            println!("cargo:rustc-env=JAWNOS_ENGINE_VERSION={version}");
+        }
+    }
 }
 
 /// `lib<name>.so`, a versioned `lib<name>.so.N`, or a dylib. Only the shared

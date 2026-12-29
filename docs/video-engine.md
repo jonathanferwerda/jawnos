@@ -78,6 +78,17 @@ Three boundaries keep it honest:
 
 ## 2. What exists today
 
+### 2.0 Engine crates and version
+
+The engine is split into `engine/crates/jawn-video-core` (the dependency-free
+frame graph: frames, effects, context, geometry, timeline, sources/sinks,
+camera, publishing, hardware encode and the tool-backed codecs) and
+`engine/crates/jawn-video`, which re-exports it at the crate root and keeps the
+opt-in `gst`, `remote`, `serve` and `vision` layers. Editing a core module
+rebuilds only the small crate; `scripts/build_video.pl --if-stale` watches both
+crates. The build stamps the repository `VERSION` into `ENGINE_VERSION`
+(`build.rs`), and `jawn-video --version` prints `jawn-video <version>`.
+
 ### 2.1 Studio records video as a browser take
 
 A Studio video take is not an engine take. The browser asks for the input,
@@ -141,19 +152,19 @@ The audio engine is the template for structure, not just tone:
 | --- | --- | --- |
 | Binary entry and modes | `engine/src/main.rs:555` | A future `jawn-video` binary takes the same shape: `--serve`, `--file`, `--plan`. |
 | One JSON line per control message | `engine/src/socket.rs:1757-1771` | New `video` command (`start`, `stop`, `status`, `param`) joins `record`, `play`, `patch`, `transport`, `monitor`. |
-| One client at a time, one process-wide take slot | `engine/src/socket.rs:29-36`, `engine/src/control.rs:1-12` | A video process owns its one render/broadcast; no second controller races it. |
-| Datagram header with a master sample position | `engine/src/proto.rs:12-18`, `engine/src/proto.rs:66-96` | Video frames need the same “place by timestamp, not arrival time” rule. |
-| Session election and clock alignment | `engine/src/session.rs:1-120` | Video follows the elected audio master; it does not elect its own. |
-| A plan of ordered inserts | `engine/src/plan.rs:43-115` | `VideoPlan` with `{ name, bypass, controls }` is the direct analogue. |
-| Insert names, controls and builders | `engine/src/effect.rs:97-126`, `engine/src/effect.rs:1291-1360`, `engine/src/effect.rs:1627-1757` | The `Effect`/`Pipeline` contract in `jawn-video` mirrors this. |
+| One client at a time, one process-wide take slot | `engine/src/socket.rs:29-36`, `engine/crates/jawn-audio-core/src/control.rs:1-12` | A video process owns its one render/broadcast; no second controller races it. |
+| Datagram header with a master sample position | `engine/crates/jawn-audio-core/src/proto.rs:12-18`, `engine/crates/jawn-audio-core/src/proto.rs:66-96` | Video frames need the same “place by timestamp, not arrival time” rule. |
+| Session election and clock alignment | `engine/crates/jawn-audio-core/src/session.rs:1-120` | Video follows the elected audio master; it does not elect its own. |
+| A plan of ordered inserts | `engine/crates/jawn-audio-dsp/src/plan.rs:43-115` | `VideoPlan` with `{ name, bypass, controls }` is the direct analogue. |
+| Insert names, controls and builders | `engine/crates/jawn-audio-dsp/src/effect.rs:97-126`, `engine/crates/jawn-audio-dsp/src/effect.rs:1291-1360`, `engine/crates/jawn-audio-dsp/src/effect.rs:1627-1757` | The `Effect`/`Pipeline` contract in `jawn-video` mirrors this. |
 | The house patchbay | `engine/src/patchbay.rs:319-530` | Video sources, buses and sinks become a smaller version of the same graph. |
 | Live monitor over loopback TCP | `engine/src/socket.rs:1776-1815` | The future video preview can reuse the “bind port 0, answer the granted port” shape. |
 | Build and staging are optional | `scripts/build_engine.pl:1-45` | Same rule: a machine with no Rust toolchain keeps the browser path. |
 | Supervisor starts and watches the engine | `perl/Audio.pl:1-40`; `lib/JawnOS/Audio/Engine.pm:1-40` | A video supervisor, if needed, follows this, not a web request spawning a daemon. |
 
 The network side already has a complete vocabulary: the 32-byte `JAWA` header
-(`engine/src/proto.rs:12-18`, `engine/src/proto.rs:82-96`), the signed bearer
-(`engine/src/bearing.rs:322`),
+(`engine/crates/jawn-audio-core/src/proto.rs:12-18`, `engine/crates/jawn-audio-core/src/proto.rs:82-96`), the signed bearer
+(`engine/crates/jawn-audio-core/src/bearing.rs:322`),
 the take/live senders (`engine/src/sender.rs:385`, `engine/src/sender.rs:508`)
 and the uplink (`engine/src/uplink.rs:747`). Video should not invent a second
 security or session model; it should carry frames on the same session facts.
@@ -221,7 +232,7 @@ Do not require acceleration. A machine with a CPU-only path must render
 headroom improvement, not a gate.
 
 **Implemented (2026-12-01).** The live stream asks a cached probe, never a guess
-(`engine/crates/jawn-video/src/hwaccel.rs`): a hardware H.264 encoder is used
+(`engine/crates/jawn-video-core/src/hwaccel.rs`): a hardware H.264 encoder is used
 only when its device node exists, `ffmpeg -hwaccels` lists the API, and a
 one-frame test encode succeeds. `auto` (the default) tries VA-API, then QSV,
 then NVENC, and falls back to `libx264`; `JAWN_VIDEO_HWACCEL=none|vaapi|qsv|nvenc`
@@ -459,7 +470,7 @@ pub trait Sink {
 }
 ```
 
-A `VideoPlan` mirrors `ChannelPlan` (`engine/src/plan.rs:72-115`):
+A `VideoPlan` mirrors `ChannelPlan` (`engine/crates/jawn-audio-dsp/src/plan.rs:72-115`):
 
 ```json
 {
@@ -509,8 +520,8 @@ ceiling.
 Audio is the master. Video follows.
 
 - The audio engine already carries the master's sample position in every
-  datagram (`engine/src/proto.rs:66-79`) and estimates the offset between a
-  local counter and the master (`engine/src/session.rs:86-123`).
+  datagram (`engine/crates/jawn-audio-core/src/proto.rs:66-79`) and estimates the offset between a
+  local counter and the master (`engine/crates/jawn-audio-core/src/session.rs:86-123`).
 - A video frame carries `pts` in nanoseconds. Convert to master samples with
   `pts * 48_000 / 1_000_000_000` (at 48 kHz, 1 ms = 48 samples).
 - A sink presents frame *n* when `master_sample >= frame_pts(n)`. If the
@@ -636,7 +647,7 @@ colour change no longer gaps the picture.
 ### 5.1 Mapping the audio insert pattern
 
 The audio contract is one list of names and controls, implemented twice
-(`docs/studio-effects.md:1-25`; `engine/src/effect.rs:1291-1360`). Video keeps
+(`docs/studio-effects.md:1-25`; `engine/crates/jawn-audio-dsp/src/effect.rs:1291-1360`). Video keeps
 the same shape:
 
 - A wire name (`grayscale`, `brightness`, `mirror`, …).
@@ -702,7 +713,7 @@ side owns it rather than faking it.
 | `trails` | bounded ring-buffer frame echoes | `count`, `decay`, `mix` | native |
 
 **The speed stage is not an insert.** `{"time":{"speed":50,"mode":"blend"}}`
-is a plan-level stage (`engine/crates/jawn-video/src/retime.rs`) that wraps a
+is a plan-level stage (`engine/crates/jawn-video-core/src/retime.rs`) that wraps a
 **silent** source in `RetimedSource`: output frame *i* is read from source
 position `i * speed / 100`, nearest or frame-blended, and re-stamped with an
 output `pts`. A source with an audio path is never wrapped, because moving its
@@ -719,7 +730,7 @@ browser fallback maps the modes onto the canvas compositor. A blend needs two
 pictures, which is why it is a switch transition rather than a per-source
 insert.
 
-The first three are implemented in `engine/crates/jawn-video/src/lib.rs`. The extended families live in `engine/crates/jawn-video/src/effects/` (`color`, `optics`, `spatial`, `style`, `time`); `plan.rs` registers every name above. `chroma_key` also has a `spill` control, and its `softness` is the edge feather.
+The first three are implemented in `engine/crates/jawn-video/src/lib.rs`. The extended families live in `engine/crates/jawn-video-core/src/effects/` (`color`, `optics`, `spatial`, `style`, `time`); `plan.rs` registers every name above. `chroma_key` also has a `spill` control, and its `softness` is the edge feather.
 `crossfade`, `wipe` and `freeze` are **timeline** effects: they need two frames
 or the previous one, so Phase 1 gives them a separate stage rather than
 mutable state hidden inside the stateless `Effect` trait. The browser fallback
@@ -1139,7 +1150,7 @@ path (slice 2), described below. The gate, the exact H.264 profile/level capabil
 `docs/music-video-engine-source.md`.
 
 **Slice 2 local source (landed).** The engine gives the sound as well as the picture: `StreamAudio`
-(`engine/crates/jawn-video/src/sink.rs:1167-1180`) muxes the source's first audio stream beside the pictures (AAC in
+(`engine/crates/jawn-video-core/src/sink.rs:1167-1180`) muxes the source's first audio stream beside the pictures (AAC in
 fMP4, Opus in WebM), and the route announces the matching `mp4a.40.2` codec in its `stream` reply
 (`perl/Music/04_music_websockets.pl:456-489`). The local MSE overlay is therefore the primary element for the
 engine-audio containers (AVI/general MKV/MPG): it is unmuted and routed through the Music volume/equalizer graph,

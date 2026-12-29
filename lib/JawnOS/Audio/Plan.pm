@@ -82,7 +82,7 @@ our $audio_plan_max_player_buffer = 2_000;
 # A source may carry a pedal board of its own: the effects the engine builds on
 # the source before any route, so a voice or a deck can be coloured without
 # owning a Studio track. The names are the engine's `InsertKind` vocabulary
-# (engine/src/effect.rs, docs/studio-effects.md); `stereowidener` is deliberately
+# (engine/crates/jawn-audio-dsp/src/effect.rs, docs/studio-effects.md); `stereowidener` is deliberately
 # absent because the native engine has no such effect, and the `master_` names
 # belong to the master rack rather than a source. Chain order is array order.
 #
@@ -96,7 +96,7 @@ our $audio_plan_max_player_buffer = 2_000;
 #
 # `stereowidener` is deliberately absent: a mid/side matrix needs an L/R pair the
 # engine's mono insert chain does not hold, so the browser owns it and the
-# engine's `InsertKind::parse` refuses the name (engine/src/effect.rs).
+# engine's `InsertKind::parse` refuses the name (engine/crates/jawn-audio-dsp/src/effect.rs).
 
 # `loop` is absent too: its Record/Play/Stop is the Studio socket's `loop`
 # command, and a source board has no loop transport to drive.

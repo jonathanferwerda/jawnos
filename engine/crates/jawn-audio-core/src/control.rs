@@ -17,13 +17,13 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread::JoinHandle;
 
 /// The service's view of the one take this process may run.
-pub(crate) struct Control {
-    pub(crate) stop: Option<Arc<AtomicBool>>,
-    pub(crate) handle: Option<JoinHandle<()>>,
-    pub(crate) status: String,
+pub struct Control {
+    pub stop: Option<Arc<AtomicBool>>,
+    pub handle: Option<JoinHandle<()>>,
+    pub status: String,
 }
 
-pub(crate) fn control() -> &'static Mutex<Control> {
+pub fn control() -> &'static Mutex<Control> {
     static CONTROL: OnceLock<Mutex<Control>> = OnceLock::new();
     CONTROL.get_or_init(|| {
         Mutex::new(Control {
@@ -34,18 +34,18 @@ pub(crate) fn control() -> &'static Mutex<Control> {
     })
 }
 
-pub(crate) fn lock_control() -> MutexGuard<'static, Control> {
+pub fn lock_control() -> MutexGuard<'static, Control> {
     control()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// One JSON object, matching the engine's existing status style.
-pub(crate) fn error_json(error: &str) -> String {
+pub fn error_json(error: &str) -> String {
     format!("{{\"ok\":false,\"error\":\"{}\"}}", json_escape(error))
 }
 
-pub(crate) fn json_escape(text: &str) -> String {
+pub fn json_escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for character in text.chars() {
         match character {
@@ -61,7 +61,7 @@ pub(crate) fn json_escape(text: &str) -> String {
     out
 }
 
-pub(crate) fn into_c_string(text: String) -> *mut c_char {
+pub fn into_c_string(text: String) -> *mut c_char {
     // `CString::new` fails only on an interior NUL, which JSON cannot carry.
     match CString::new(text) {
         Ok(text) => text.into_raw(),

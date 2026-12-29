@@ -10,7 +10,7 @@ if (typeof studioEl !== 'function') { var studioEl = function (id) { return docu
 // studioVideoEnginePlanExtras() is the hook the engine part merges into the plan:
 // it reads the live controls and writes only the stages that have an enabled op.
 //
-// Wire shape (engine/crates/jawn-video/src/plan.rs):
+// Wire shape (engine/crates/jawn-video-core/src/plan.rs):
 //   inserts: [ chroma_key {hue,tolerance,softness,min_sat,spill,fill_r,g,b} |
 //              lift_gamma_gain {lift,gamma,gain,temperature,tint} |
 //              duotone {shadow_r,g,b,highlight_r,g,b,mix} |

@@ -174,7 +174,7 @@ static HARDWARE_FAILED: AtomicBool = AtomicBool::new(false);
 
 /// Record that a hardware encoder failed at runtime: spawn refused or the
 /// encoder's write pipe broke. Called by the stream sink; crate-visible only.
-pub(crate) fn note_hardware_failure() {
+pub fn note_hardware_failure() {
     HARDWARE_FAILED.store(true, Ordering::SeqCst);
 }
 

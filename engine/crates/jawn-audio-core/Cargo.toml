@@ -1,0 +1,24 @@
+[package]
+name = "jawn-audio-core"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "The dependency-free base of jawn-audio: the datagram protocol, peer auth and clock session, device and monitor-bus seams, WAV disk format and backend availability."
+publish = false
+
+[lib]
+name = "jawn_audio_core"
+path = "src/lib.rs"
+
+[features]
+default = []
+# Reported by backends::availability; the root jawn-audio package forwards its
+# own device-backend features so the report matches what was compiled in.
+alsa = []
+jack = []
+oboe = []
+
+[dependencies]
+# Pure-Rust peer authentication; no device or C library dependency.
+hmac = "0.12"
+sha2 = "0.10"

@@ -165,7 +165,7 @@ the dependency is optional and the feature is off, so `cargo test --offline`
 still compiles no C/C++ at all. This is the reason the module is cfg-gated in
 §2.3 rather than conditionally linked.
 
-### 2.2 `engine/src/backends.rs`
+### 2.2 `engine/crates/jawn-audio-core/src/backends.rs`
 
 The contract change, in one file:
 
@@ -250,7 +250,7 @@ Implementation notes, all of them load-bearing:
   and `get_xrun_count()` (the AAudio names are the Java/C++ spellings). The
   granted values, not the requested ones, go in `OboeReport`.
 - The data callback never allocates, locks, or logs. It writes into a fixed ring
-  (`engine/src/monbus.rs`) and a `DiskWriter` (`engine/src/disk.rs`) owns the
+  (`engine/crates/jawn-audio-core/src/monbus.rs`) and a `DiskWriter` (`engine/crates/jawn-audio-core/src/disk.rs`) owns the
   WAV, exactly as `capture.rs` does on Linux.
 - A short read is padded with silence and counted; it is not retried.
 - A 48 kHz request that is not granted is reported, not silently resampled.
@@ -367,7 +367,7 @@ perl scripts/build_engine.pl --android [--ndk PATH] [--out-dir DIR]
 
 `t/428` is a **no-feature** contract test, so it is green on every machine:
 
-- `# tests-for: engine/src/backends.rs engine/src/main.rs engine/src/lib.rs engine/src/oboe_device.rs engine/Cargo.toml scripts/build_engine.pl`
+- `# tests-for: engine/crates/jawn-audio-core/src/backends.rs engine/src/main.rs engine/src/lib.rs engine/src/oboe_device.rs engine/Cargo.toml scripts/build_engine.pl`
 - `jawn-audio --backends --json` parses as JSON with exactly the five keys
   `alsa`, `pipewire`, `jack`, `oboe`, `null`; all booleans; `null` is `true`.
 - In a build with no features, `oboe` is `false`.
@@ -393,7 +393,7 @@ machine; §9 lists the on-device checks that stand in for it.
 
 ## 3. The `Device` trait caveat
 
-`engine/src/device.rs:17` declares `Device`, and `NullDevice` (`:30-94`) is the
+`engine/crates/jawn-audio-core/src/device.rs:17` declares `Device`, and `NullDevice` (`:30-94`) is the
 only implementation. The ALSA path never implemented it: `alsa_device.rs`
 exposes module-level `run_capture`, `run_playback` and `run_listen` free
 functions. So "an Oboe backend behind the existing seam" is only half true — the
@@ -609,7 +609,7 @@ The knobs are exactly the names `Channel::set_insert` takes (`tone.bass`,
 insert's knobs. `"name"` sets the report label; without one it is the chain
 (`tone+delay`) or `raw`.
 
-`engine/src/plan.rs` is the parser and the strip, always compiled (no Oboe, no
+`engine/crates/jawn-audio-dsp/src/plan.rs` is the parser and the strip, always compiled (no Oboe, no
 new dependency). The callback is unchanged: it still duplicates mono into the
 stereo ring. The drain thread builds the `Channel`, calls
 `Channel::prepare(rate, period)` once, and calls `process_mono` on each block
@@ -622,7 +622,7 @@ clamped and reported, but a mono take has no second channel to place it in.
 
 ### 11.2 How Linux and the phone agree (the stated tolerance)
 
-The fixture is one string, `engine/src/plan.rs::FIXTURE_PLAN`. The Linux test
+The fixture is one string, `engine/crates/jawn-audio-dsp/src/plan.rs::FIXTURE_PLAN`. The Linux test
 (`effect::tests::the_tone_then_delay_fixture_echoes_the_burst_at_200_ms`) parses
 that exact string, builds the same `Channel`, runs a 10 ms 1 kHz burst through
 it, and asserts:
@@ -656,7 +656,7 @@ passed** until that take is recorded.
 
 ### 11.4 The duplex probe — the measurement, then the button
 
-`engine/src/roundtrip.rs` (always compiled, Oboe-free) holds the measurement:
+`engine/crates/jawn-audio-core/src/roundtrip.rs` (always compiled, Oboe-free) holds the measurement:
 a 6 ms 1 kHz→5 kHz chirp, a normalized cross-correlation with a 0.35 floor, the
 `StreamStamp` extrapolation at the granted rate, and `measure` (the difference
 of the two streams' CLOCK_MONOTONIC times). Nine unit tests cover a clean click,
@@ -738,7 +738,7 @@ records no number until the sidecar carries it.
 device_out)` joins the C ABI; a negative id means the HAL's default, the same
 rule as `jawn_audio_start`. It returns the report JSON or the error JSON, and it
 blocks for the probe's ~1.5–3 s capture window. `RoundTripReport` and its
-`to_json` now live in `engine/src/roundtrip.rs` (always compiled), with
+`to_json` now live in `engine/crates/jawn-audio-core/src/roundtrip.rs` (always compiled), with
 `device_from_id` and three Linux unit tests: both numeric ids beside their
 labels, `round_trip_ms`/`round_trip_frames`, every granted shape (`sharing_*`,
 `performance_*`, `buffer_*`, `xruns_*`), and `-1` meaning default.

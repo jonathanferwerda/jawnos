@@ -18,8 +18,8 @@ package JawnOS::Audio::Gate;
 # so the constant part cancels and the spacing is what is measured.
 #
 # Nothing here starts a process, opens a device or reads a setting. PCM16 is
-# the one format the engine records (`engine/src/wav.rs`), mono or stereo is
-# the pair the transport takes back (`engine/src/wav_read.rs`), and every other
+# the one format the engine records (`engine/crates/jawn-audio-core/src/wav.rs`), mono or stereo is
+# the pair the transport takes back (`engine/crates/jawn-audio-core/src/wav_read.rs`), and every other
 # shape is a named refusal rather than a take read as noise.
 
 use strict;

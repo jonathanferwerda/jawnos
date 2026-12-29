@@ -18,7 +18,7 @@ reasons are specific:
   (`engine/src/patchbay.rs:77-84`).
 - The master rack's EQ is now **ten bands**: `master_eq` is the `GraphicEq`
   (32 / 64 / 125 / 250 / 500 Hz and 1 / 2 / 4 / 8 / 16 kHz, ±12 dB,
-  `engine/src/effect/graphic_eq.rs`; the browser mirrors it in
+  `engine/crates/jawn-audio-dsp/src/effect/graphic_eq.rs`; the browser mirrors it in
   `public/js/manager/studio/08_effects.js`). The first slice writes those ten
   bands; it does not need a second EQ just for automation.
 
@@ -34,7 +34,7 @@ engine change is needed.
 | The brief says | The tree has | What the design does |
 | --- | --- | --- |
 | A local mic is a `device` source | `device` is the machine's **system mix** (`engine/src/patchbay.rs:122`); a local capture channel is `input` (`:69`; `lib/JawnOS/Audio/Plan.pm:26`) | A local measurement mic is an `input` source with a `node` (a PipeWire source name). `device` is not a microphone. |
-| The master EQ has ten bands | `master_eq` is the ten-band `GraphicEq` (`engine/src/effect/graphic_eq.rs`), with the same ten controls in the browser (`public/js/manager/studio/08_effects.js`) | The automation writes those ten bands; no new EQ row is needed. The new part is the analyzer stage. |
+| The master EQ has ten bands | `master_eq` is the ten-band `GraphicEq` (`engine/crates/jawn-audio-dsp/src/effect/graphic_eq.rs`), with the same ten controls in the browser (`public/js/manager/studio/08_effects.js`) | The automation writes those ten bands; no new EQ row is needed. The new part is the analyzer stage. |
 | The mic is routed to an analyzer | `SourceRoute` is only `Bus` or `Sink` (`engine/src/patchbay.rs:77-84`); an unrouted source is skipped (`:1556`) | Add an analyzer tap: a source marked for measurement, with no bus or sink edge. |
 | The loop runs during master playback | The transport has no capture; only a take's live ring can be attached (`engine/src/playback.rs:1559-1569`) | The measurement path belongs in the transport, not the patchbay. This is the main new plumbing. |
 | A `mastering` plan section | `audio_plan_normalize` returns only `sources`, `buses`, `sinks`, `routes` and the `master` rack (`lib/JawnOS/Audio/Plan.pm`) | Put `mastering` in the **transport plan** and the song, not the house audio plan. The audio plan carries only the mic **source**. |
@@ -86,7 +86,7 @@ loop wrap or a song change breaks that; the design resets or freezes on each.
 | Source kinds (`input`, `player`, `peer`, `handset`, `device`) | `engine/src/patchbay.rs:69`; `lib/JawnOS/Audio/Plan.pm:26` |
 | A source's own gain, mute and insert chain | `engine/src/patchbay.rs:99-150`, `:1551-1598` |
 | A peer source's declared latency and read buffer | `engine/src/patchbay.rs:137-147`; `engine/src/uplink.rs:152-195` |
-| The master rack's order and knobs | `engine/src/mixer.rs:342-348`; `Mixer::set_master` `:558`; `Mixer::run_master` `:917-952` |
+| The master rack's order and knobs | `engine/crates/jawn-audio-dsp/src/mixer.rs:342-348`; `Mixer::set_master` `:558`; `Mixer::run_master` `:917-952` |
 | The transport's master rack and values | `TransportSource::master` / `master_values` (`engine/src/playback.rs:1376-1381`); `TransportPlan` (`:1264-1286`) |
 | The pre-master sum and the one mastering pass | `engine/src/playback.rs:2337-2483` |
 | The transport's only input edge (a take's live monitor) | `engine/src/playback.rs:1559-1569`; `run_transport` arguments (`engine/src/socket.rs:6625-6650`) |
@@ -98,7 +98,7 @@ loop wrap or a song change breaks that; the design resets or freezes on each.
 
 | Need | Where it would live | Today |
 | --- | --- | --- |
-| A ten-band correction EQ | Reuse the ten-band `master_eq` (`GraphicEq`) as the correction target; the new part is the analyzer stage, not an EQ. The rack is the fixed master order in `engine/src/mixer.rs`. |
+| A ten-band correction EQ | Reuse the ten-band `master_eq` (`GraphicEq`) as the correction target; the new part is the analyzer stage, not an EQ. The rack is the fixed master order in `engine/crates/jawn-audio-dsp/src/mixer.rs`. |
 | An analyzer route | `SourceRoute` in `engine/src/patchbay.rs:77-84` | Missing: only `Bus` and `Sink` exist. |
 | An analyzer source flag | `Source` (`engine/src/patchbay.rs:99-150`) and `_audio_plan_node` (`lib/JawnOS/Audio/Plan.pm:263-346`) | Missing. An unrouted source costs no ring and is skipped (`engine/src/patchbay.rs:1556`). |
 | A mic ring on the transport | `TransportSource` (`engine/src/playback.rs:1371-1395`), `run_transport` (`engine/src/socket.rs:6625-6650`) | Missing. The transport can only take a **take's** live ring. |
@@ -130,7 +130,7 @@ master EQ, so a measured curve and an applied curve are the same shape.
 | 9 | 8k | same | same | |
 | 10 | 16k | same | same | At 48 kHz this is below Nyquist; a 44.1 kHz session still works, but the top band is narrower. |
 
-Use the existing RBJ `peaking` helper (`engine/src/effect.rs:190-202`) and
+Use the existing RBJ `peaking` helper (`engine/crates/jawn-audio-dsp/src/effect.rs:190-202`) and
 `Biquad` (`:119-171`). A band bank is cheaper than an FFT: twenty biquads per
 block (ten for the mono mic, ten for the mono reference) plus twenty for the
 stereo correction, with no window, no frame latency and no bin-to-band
@@ -286,7 +286,7 @@ person already looks for the master (`templates/studio/markup.html.ep:293-301`;
 
 The ten-band auto EQ is drawn as ten narrow sliders in the same block, not as a
 sixth pedal. The rack is a fixed contract of five inserts
-(`engine/src/mixer.rs:342-348`; `docs/studio-effects.md:96-107`); making the
+(`engine/crates/jawn-audio-dsp/src/mixer.rs:342-348`; `docs/studio-effects.md:96-107`); making the
 auto EQ a sixth `InsertKind` would change the socket vocabulary, the browser
 mirror, the plan and the tests for a control loop that is not a pedal. If the
 house later wants a manual ten-band EQ as well, that is a separate contract
@@ -532,7 +532,7 @@ the browser slice is a mix-time tool, not an automation.
   reverse that.
 - Should the ten-band auto EQ be a `mastering` section or a sixth `InsertKind`?
   The section avoids changing the fixed five-insert contract
-  (`engine/src/mixer.rs:342-348`); the insert would make it a pedal and let the
+  (`engine/crates/jawn-audio-dsp/src/mixer.rs:342-348`); the insert would make it a pedal and let the
   existing `param` path move it.
 - Is the reference the **pre-master** bus or the **post-master** output? The
   pre-master is the brief's choice and works with the delta form; the

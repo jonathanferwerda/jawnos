@@ -287,7 +287,7 @@ fn transition<'a>(
 }
 
 /// Blend `current` over `anchor`; weight 0 is the anchor, 255 the current frame.
-pub(crate) fn blend_frames(anchor: &Frame, current: &Frame, weight: u8) -> Frame {
+pub fn blend_frames(anchor: &Frame, current: &Frame, weight: u8) -> Frame {
     blend_frames_mode(anchor, current, weight, BlendMode::Normal)
 }
 
@@ -357,7 +357,7 @@ impl BlendMode {
 }
 
 /// Blend `current` over `anchor` with one of the standard math modes.
-pub(crate) fn blend_frames_mode(
+pub fn blend_frames_mode(
     anchor: &Frame,
     current: &Frame,
     weight: u8,
@@ -404,7 +404,7 @@ fn blend_pixel(from: [u8; 4], to: [u8; 4], weight: u8) -> [u8; 4] {
 }
 
 /// Reveal `current` across a moving edge over `anchor`.
-pub(crate) fn wipe_frames(
+pub fn wipe_frames(
     anchor: &Frame,
     current: &Frame,
     direction: WipeDirection,

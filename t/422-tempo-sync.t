@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/studio/08_effects.js engine/src/effect.rs engine/src/effect/tremolo.rs engine/src/effect/flanger.rs
+# tests-for: public/js/manager/studio/08_effects.js engine/crates/jawn-audio-dsp/src/effect.rs engine/crates/jawn-audio-dsp/src/effect/tremolo.rs engine/crates/jawn-audio-dsp/src/effect/flanger.rs
 # covers:    Tempo-synced time controls. The division parser (n/d, whole notes,
 #            dotted, triplet, manual ms, off), the sync control on delay,
 #            flanger, tremolo and stereo_panner, the tremolo effect on both
@@ -24,9 +24,9 @@ my $markup = read_file("$root/templates/studio/markup.html.ep");
 my $style  = read_file("$root/templates/studio/style.html.ep");
 my $studio = read_file("$root/perl/gb/05_abilities_and_studio.pl");
 my $plan   = read_file("$root/lib/JawnOS/Audio/Plan.pm");
-my $effect = read_file("$root/engine/src/effect.rs");
-my $trem   = read_file("$root/engine/src/effect/tremolo.rs");
-my $flange = read_file("$root/engine/src/effect/flanger.rs");
+my $effect = read_file("$root/engine/crates/jawn-audio-dsp/src/effect.rs");
+my $trem   = read_file("$root/engine/crates/jawn-audio-dsp/src/effect/tremolo.rs");
+my $flange = read_file("$root/engine/crates/jawn-audio-dsp/src/effect/flanger.rs");
 my $docs   = read_file("$root/docs/studio-effects.md");
 
 # --- the page's parser ------------------------------------------------------

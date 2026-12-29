@@ -31,7 +31,7 @@ use crate::{BlendMode, Frame, WipeDirection};
 
 /// The three ways a switch can change the program.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TransitionKind {
+pub enum TransitionKind {
     /// Replace the program at the next frame.
     Cut,
     /// Blend the two sources over a fixed number of frames.
@@ -44,7 +44,7 @@ pub(crate) enum TransitionKind {
 
 impl TransitionKind {
     /// Parse the switch's `kind` string.
-    pub(crate) fn from_wire(name: &str) -> Option<Self> {
+    pub fn from_wire(name: &str) -> Option<Self> {
         match name {
             "cut" => Some(TransitionKind::Cut),
             "fade" => Some(TransitionKind::Fade),
@@ -55,7 +55,7 @@ impl TransitionKind {
     }
 
     /// The wire name a reply or status line writes.
-    pub(crate) const fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             TransitionKind::Cut => "cut",
             TransitionKind::Fade => "fade",
@@ -67,22 +67,22 @@ impl TransitionKind {
 
 /// A resolved transition: the duration is already in frames.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Transition {
+pub struct Transition {
     /// Which transition to run.
-    pub(crate) kind: TransitionKind,
+    pub kind: TransitionKind,
     /// Blended output frames; zero only for a cut.
-    pub(crate) frames: u64,
+    pub frames: u64,
     /// Which edge a wipe reveals from.
-    pub(crate) direction: WipeDirection,
+    pub direction: WipeDirection,
     /// Wipe edge softness in pixels; zero is a hard edge.
-    pub(crate) feather: u32,
+    pub feather: u32,
     /// Which mode a `Blend` transition uses; ignored by cut, fade and wipe.
-    pub(crate) mode: BlendMode,
+    pub mode: BlendMode,
 }
 
 impl Transition {
     /// Build a transition from its resolved parts.
-    pub(crate) fn new(
+    pub fn new(
         kind: TransitionKind,
         frames: u64,
         direction: WipeDirection,
@@ -98,13 +98,13 @@ impl Transition {
     }
 
     /// Choose the math mode a `Blend` transition uses, builder style.
-    pub(crate) fn with_mode(mut self, mode: BlendMode) -> Self {
+    pub fn with_mode(mut self, mode: BlendMode) -> Self {
         self.mode = mode;
         self
     }
 
     /// The immediate transition.
-    pub(crate) fn cut() -> Self {
+    pub fn cut() -> Self {
         Self::new(TransitionKind::Cut, 0, WipeDirection::Left, 0)
     }
 
@@ -133,11 +133,11 @@ impl Transition {
 }
 
 /// One frame of program output, after any transition blend.
-pub(crate) struct MixerFrame {
+pub struct MixerFrame {
     /// The frame to hand to geometry, effects, timeline and the sinks.
-    pub(crate) frame: Frame,
+    pub frame: Frame,
     /// True when this frame is the first of a new program.
-    pub(crate) program_changed: bool,
+    pub program_changed: bool,
 }
 
 /// One source in the graph, with the offset that keeps its `pts` on the
@@ -168,7 +168,7 @@ struct ActiveTransition {
 }
 
 /// The program and any switch that is taking effect.
-pub(crate) struct ProgramMixer {
+pub struct ProgramMixer {
     /// What is on air.
     program: ProgramSource,
     /// A cut waiting for the next frame.
@@ -185,13 +185,13 @@ pub(crate) struct ProgramMixer {
 
 impl ProgramMixer {
     /// Wrap one source as the program.
-    pub(crate) fn new(source: Box<dyn Source>) -> Self {
+    pub fn new(source: Box<dyn Source>) -> Self {
         let name = source.name().to_string();
         Self::with_name(source, name)
     }
 
     /// Wrap one source as the program under a caller's label.
-    pub(crate) fn with_name(source: Box<dyn Source>, name: String) -> Self {
+    pub fn with_name(source: Box<dyn Source>, name: String) -> Self {
         let info = source.describe();
         Self {
             program: ProgramSource {
@@ -209,12 +209,12 @@ impl ProgramMixer {
     }
 
     /// The program's wire name.
-    pub(crate) fn program_name(&self) -> &str {
+    pub fn program_name(&self) -> &str {
         &self.program.name
     }
 
     /// The program's declared shape.
-    pub(crate) fn program_info(&self) -> SourceInfo {
+    pub fn program_info(&self) -> SourceInfo {
         self.program.info
     }
 
@@ -222,12 +222,12 @@ impl ProgramMixer {
     ///
     /// The worker uses it to resume a rebuilt decoder at the position the
     /// program had reached.
-    pub(crate) fn last_program_pts(&self) -> Option<i64> {
+    pub fn last_program_pts(&self) -> Option<i64> {
         self.cursor
     }
 
     /// The running transition and how many frames it has left, if any.
-    pub(crate) fn transition_status(&self) -> Option<(TransitionKind, BlendMode, u64)> {
+    pub fn transition_status(&self) -> Option<(TransitionKind, BlendMode, u64)> {
         self.transition.as_ref().map(|active| {
             (
                 active.transition.kind,
@@ -238,7 +238,7 @@ impl ProgramMixer {
     }
 
     /// Queue a hard cut for the next frame, superseding any transition.
-    pub(crate) fn queue_cut(&mut self, target: Box<dyn Source>, name: String) {
+    pub fn queue_cut(&mut self, target: Box<dyn Source>, name: String) {
         let info = target.describe();
         self.transition = None;
         self.next_program = None;
@@ -252,7 +252,7 @@ impl ProgramMixer {
     }
 
     /// Start a fade or wipe, superseding any queued cut or transition.
-    pub(crate) fn begin_transition(
+    pub fn begin_transition(
         &mut self,
         target: Box<dyn Source>,
         name: String,
@@ -281,7 +281,7 @@ impl ProgramMixer {
     /// `next_frame` returns `None`, the queued source becomes the program and
     /// continues the timeline one frame after the last presented frame. A
     /// manual cut, a transition or a seek supersedes it.
-    pub(crate) fn queue_next(&mut self, target: Box<dyn Source>, name: String) {
+    pub fn queue_next(&mut self, target: Box<dyn Source>, name: String) {
         let info = target.describe();
         self.next_program = Some(ProgramSource {
             source: target,
@@ -300,7 +300,7 @@ impl ProgramMixer {
     /// (`offset = 0`, `reanchor = false`), so the next frame carries the
     /// source's own `pts` rather than continuing from the old cursor. The
     /// switch in flight belongs to the old position, so it is discarded.
-    pub(crate) fn seek_to(&mut self, pts_ns: i64) -> Result<(), crate::SourceError> {
+    pub fn seek_to(&mut self, pts_ns: i64) -> Result<(), crate::SourceError> {
         // Move the program first: a source that cannot seek leaves the queued
         // switch and the running transition exactly as they were.
         self.program.source.seek_to(pts_ns)?;
@@ -315,7 +315,7 @@ impl ProgramMixer {
 
     /// Pull the next program frame, applying a queued cut or running a
     /// transition. `Ok(None)` means the program ended.
-    pub(crate) fn next_frame(&mut self) -> Result<Option<MixerFrame>, crate::SourceError> {
+    pub fn next_frame(&mut self) -> Result<Option<MixerFrame>, crate::SourceError> {
         let mut changed = false;
         if let Some(mut target) = self.pending_cut.take() {
             target.reanchor = true;

@@ -135,7 +135,7 @@ like($js, qr/'shape_mask\.width': \[1, 100\]/, 'the mask width is a percentage')
 like($js, qr/else if \(k == 'file'\)/, 'the clamp keeps the LUT path as a string');
 
 # The engine contract: every insert name is one the Rust plan builds.
-my $rust = read_file("$root/engine/crates/jawn-video/src/plan.rs");
+my $rust = read_file("$root/engine/crates/jawn-video-core/src/plan.rs");
 for my $name (qw(lift_gamma_gain duotone lut bloom lens_distortion chromatic_aberration gaussian_blur kawase_blur motion_blur zoom_blur unsharp film_grain glitch crt pixelate halftone transform perspective shape_mask trails)) {
 	like($rust, qr/"\Q$name\E"/, "the engine plan knows the $name wire name");
 }

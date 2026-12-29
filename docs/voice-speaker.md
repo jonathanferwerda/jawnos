@@ -257,7 +257,9 @@ name a stranger, the person-keyed conversation, the prompt line and the two
 wiring points. The busy-room slice adds a stand-in diarizer and cases for the
 duration rule, below-threshold refusal, identity and cluster margins, the
 diarize-then-gate path and the `off` switch; the Rust cluster slicing is tested
-by the default `cargo test` (`speaker_math`). `t/voice-speaker-desk.t` covers the dictation path: the client's
+by the default `cargo test` (`speaker_math`) and now lives in
+`engine/crates/jawn-audio-core/src/speaker_math.rs` after the audio crate split.
+`t/voice-speaker.t` follows the moved paths. `t/voice-speaker-desk.t` covers the dictation path: the client's
 narrowed parameter, the prompt merge, the act action's clamp and the client
 forwarding. `t/health-voice.t` covers the Guide pill: the clip conversion, the
 route's enrol/forget/switch, its refusals and the two states it renders. The Rust

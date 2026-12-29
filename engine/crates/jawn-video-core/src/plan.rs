@@ -1,6 +1,6 @@
 //! A video plan: the ordered insert list, validated and repaired on read.
 //!
-//! The shape mirrors the audio plan's inserts (`engine/src/plan.rs`): a wire
+//! The shape mirrors the audio plan's inserts (`engine/crates/jawn-audio-dsp/src/plan.rs`): a wire
 //! name, a bypass flag, and a control map whose keys are the knobs the effect
 //! understands. The order of the list is the chain order, applied left to
 //! right; a bypassed insert stays in the list and in the plan's report but is

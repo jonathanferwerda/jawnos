@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# tests-for: desktop/jawnos_desktop/engine.py desktop/jawnos_desktop/gtk_shell.py desktop/jawnos_desktop/gtk_panel.py desktop/jawnos_desktop/qt_panel.py desktop/jawnos_desktop/qt_shell.py desktop/jawnos_desktop/bridge.py desktop/jawnos_desktop/core.py desktop/jawnos_desktop/trust.py public/js/manager/screening.js public/js/manager/screen_sources.js public/js/music.js public/js/manager/junderground/01_junderground_iife.js engine/crates/jawn-video/src/screen.rs engine/crates/jawn-video/src/bin/jawn_video.rs engine/crates/jawn-video/src/remote.rs engine/crates/jawn-video/src/remote_session.rs engine/crates/jawn-video/src/remote_chunk.rs engine/crates/jawn-video/src/remote_turn.rs engine/crates/jawn-video/src/serve.rs lib/JawnOS/Video/Engine.pm lib/JawnOS/Controller/manager_misc2.pm lib/JawnOS/Routes/manager_misc2.pm scripts/jawnos_deps.pl
+# tests-for: desktop/jawnos_desktop/engine.py desktop/jawnos_desktop/gtk_shell.py desktop/jawnos_desktop/gtk_panel.py desktop/jawnos_desktop/qt_panel.py desktop/jawnos_desktop/qt_shell.py desktop/jawnos_desktop/bridge.py desktop/jawnos_desktop/core.py desktop/jawnos_desktop/trust.py public/js/manager/screening.js public/js/manager/screen_sources.js public/js/music.js public/js/manager/junderground/01_junderground_iife.js engine/crates/jawn-video-core/src/screen.rs engine/crates/jawn-video/src/bin/jawn_video.rs engine/crates/jawn-video/src/remote.rs engine/crates/jawn-video/src/remote_session.rs engine/crates/jawn-video/src/remote_chunk.rs engine/crates/jawn-video/src/remote_turn.rs engine/crates/jawn-video/src/serve.rs lib/JawnOS/Video/Engine.pm lib/JawnOS/Controller/manager_misc2.pm lib/JawnOS/Routes/manager_misc2.pm scripts/jawnos_deps.pl
 # covers:    the desktop's engines: the engine registry (jawn-web default when
 #            its staged host answers, Qt then WebKitGTK the legacy fallback,
 #            webkit opt-in, the own jawn-web choice, ladybird deferred by name), the saved setting both
@@ -30,7 +30,7 @@ my $trust = read_file("$root/desktop/jawnos_desktop/trust.py");
 my $screening = read_file("$root/public/js/manager/screening.js");
 my $picker = read_file("$root/public/js/manager/screen_sources.js");
 my $jg = read_file("$root/public/js/manager/junderground/01_junderground_iife.js");
-my $screen_rs = read_file("$root/engine/crates/jawn-video/src/screen.rs");
+my $screen_rs = read_file("$root/engine/crates/jawn-video-core/src/screen.rs");
 my $video_bin = read_file("$root/engine/crates/jawn-video/src/bin/jawn_video.rs");
 my $deps = read_file("$root/scripts/jawnos_deps.pl");
 

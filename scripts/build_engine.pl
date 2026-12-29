@@ -19,7 +19,8 @@
 # build artifact, and a tree that moved must not boot the previous engine. It
 # answers `fresh:` (exit 0) when the binary is at least as new as every file
 # that affects the binary (Cargo.toml, Cargo.lock, build.rs, engine/src and
-# the path crates engine/crates/jawn-synth and jawn-drums it links), and
+# the path crates engine/crates/jawn-synth, jawn-drums, jawn-audio-core and
+# jawn-audio-dsp it links), and
 # otherwise builds exactly as a normal run does. tests do not affect the
 # binary and are not compared.
 #
@@ -172,7 +173,8 @@ sub newest_source_mtime {
 	my @roots = grep { -e $_ }
 		( "$root/engine/Cargo.toml", "$root/engine/Cargo.lock",
 		  "$root/engine/build.rs", "$root/engine/src",
-		  "$root/engine/crates/jawn-synth", "$root/engine/crates/jawn-drums" );
+		  "$root/engine/crates/jawn-synth", "$root/engine/crates/jawn-drums",
+		  "$root/engine/crates/jawn-audio-core", "$root/engine/crates/jawn-audio-dsp" );
 	foreach my $path (@roots) {
 		if ( -d $path ) {
 			File::Find::find(

@@ -1,4 +1,4 @@
-# tests-for: perl/Music/04_music_websockets.pl lib/JawnOS/Audio/Engine.pm public/js/music.js templates/apps/music/audio.html.ep templates/apps/music/music.html.ep engine/crates/jawn-video/src/serve.rs engine/src/stream_clip.rs engine/src/playback.rs engine/src/monbus.rs engine/src/socket.rs engine/src/lib.rs perl/help/topics_apps.pl
+# tests-for: perl/Music/04_music_websockets.pl lib/JawnOS/Audio/Engine.pm public/js/music.js templates/apps/music/audio.html.ep templates/apps/music/music.html.ep engine/crates/jawn-video/src/serve.rs engine/src/stream_clip.rs engine/src/playback.rs engine/crates/jawn-audio-core/src/monbus.rs engine/src/socket.rs engine/src/lib.rs perl/help/topics_apps.pl
 # covers:    The Music video Local audio path: Browser keeps the element's
 #            native A/V sync; Audio engine plays the track in jawnos-audio,
 #            whose transport is the master clock, with the stream carrying

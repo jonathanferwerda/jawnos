@@ -23,7 +23,7 @@
 #   crates/jawn-web/tests/a5_five_slices.rs      -> -p jawn-web --test a5_five_slices
 #   crates/jawn-web/src/audio.rs                 -> -p jawn-web --lib audio
 #   crates/jawn-web/src/net/content_encoding.rs  -> -p jawn-web --lib net::content_encoding
-#   engine/src/mixer.rs (the audio engine)       -> -p jawn-audio --lib mixer
+#   engine/crates/jawn-audio-dsp/src/mixer.rs (the audio engine)       -> -p jawn-audio --lib mixer
 #   Cargo.toml, Cargo.lock, build.rs, src/lib.rs, src/main.rs, src/bin/*,
 #   examples/*, a tests/ helper, a deleted file  -> the whole crate
 #

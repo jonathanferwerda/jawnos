@@ -150,7 +150,7 @@ like($fx, qr/^function studioEffectLimiter\(ctx, name\)/m, 'the limiter keeps it
 like($fx, qr/^function studioEffectMaximizer\(ctx, name\)/m, 'the maximizer keeps its builder signature');
 
 # --- the FMV tone stack stays honest ---------------------------------------
-like($fx, qr/ToneStack in\s*\n\/\/ engine\/src\/effect\.rs/, 'the tone stack names the engine model');
+like($fx, qr/ToneStack in\s*\n\/\/ engine\/crates\/jawn-audio-dsp\/src\/effect\.rs/, 'the tone stack names the engine model');
 like($fx, qr/exact interaction needs an AudioWorklet/,
 	'and says why the three biquads remain');
 

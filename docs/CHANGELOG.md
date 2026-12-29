@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7763 - engine: split jawn-video and jawn-audio into small crates and add engine version numbers
 - v0.1.7762 - ide: preserve claims board scroll during refresh
 - v0.1.7761 - claims: recognize junderground checkouts as sibling repos
 - v0.1.7760 - t/2166: the host-boundary audit looks in jawn-web-text for encoding after the crate split (job 00000652)

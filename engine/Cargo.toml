@@ -42,9 +42,9 @@ required-features = ["sherpa"]
 # (docs/studio-oboe-slice.md §2.1).
 [features]
 default = []
-alsa = ["dep:alsa"]
-jack = ["dep:jack"]
-oboe = ["dep:oboe"]
+alsa = ["dep:alsa", "jawn-audio-core/alsa"]
+jack = ["dep:jack", "jawn-audio-core/jack"]
+oboe = ["dep:oboe", "jawn-audio-core/oboe"]
 # Streaming ASR through the prebuilt sherpa-onnx C API. A flag, not a crate:
 # build.rs links `sherpa-onnx-c-api` and `onnxruntime` from
 # $SHERPA_ONNX_LIB_DIR, so the default build and its offline suite never need
@@ -52,6 +52,11 @@ oboe = ["dep:oboe"]
 sherpa = []
 
 [dependencies]
+# The dependency-free base (protocol, auth, session, WAV, backends) and the
+# DSP layer (graph, effects, mixer, plan, reverb) are their own small crates
+# so an edit there recompiles that crate instead of the whole engine.
+jawn-audio-core = { path = "crates/jawn-audio-core" }
+jawn-audio-dsp = { path = "crates/jawn-audio-dsp" }
 alsa = { version = "0.9", optional = true }
 jack = { version = "0.13", optional = true }
 oboe = { version = "0.6.1", optional = true }
@@ -70,7 +75,7 @@ jawn-drums = { path = "crates/jawn-drums" }
 # `cargo test --workspace` covers them and the engine binary links the voices
 # when they are wired.
 [workspace]
-members = ["crates/jawn-synth", "crates/jawn-drums", "crates/jawn-video", "crates/jawn-ui", "crates/jawn-web-core", "crates/jawn-web-text", "crates/jawn-web", "crates/jawn-web-android", "crates/jawn-web-measure", "crates/jawnjs"]
+members = ["crates/jawn-synth", "crates/jawn-drums", "crates/jawn-video", "crates/jawn-video-core", "crates/jawn-audio-core", "crates/jawn-audio-dsp", "crates/jawn-ui", "crates/jawn-web-core", "crates/jawn-web-text", "crates/jawn-web", "crates/jawn-web-android", "crates/jawn-web-measure", "crates/jawnjs"]
 
 # Every edit to the web engine is an ordinary build: keep codegen per-crate and
 # per-CGU so one changed file recompiles only its own crate and not the whole

@@ -13,45 +13,32 @@
 // The `jawn-asr` command line, model-file discovery and JSON output. Always
 // compiled: they need no C library, so the default suite tests them
 // (docs/engine-asr.md).
+// The dependency-free base (protocol, auth, session, device/monitor seams,
+// WAV format, backend table) and the DSP layer (graph, effects, mixer, plan,
+// reverb) live in their own small crates so an edit there recompiles that
+// crate instead of the whole engine. Re-exported at the crate root so every
+// `crate::proto` / `crate::graph` path below is unchanged.
+pub use jawn_audio_core::{
+    auth, backends, bearing, control, device, disk, monbus, params, pipewire_guard, proto,
+    roundtrip, session, speaker_math, wav, wav_read,
+};
+pub use jawn_audio_dsp::{effect, graph, mixer, plan, reverb};
+
 pub mod aec;
 pub mod asr_args;
-pub mod auth;
-pub mod backends;
-// The one take slot both the Oboe and the direct-USB backends arm; a process
-// runs one take, so the slot must be shared rather than duplicated.
-pub(crate) mod control;
-pub mod bearing;
 pub mod capture;
-pub mod device;
-pub mod disk;
-pub mod effect;
-pub mod graph;
 pub mod listen;
 pub mod loopback;
-pub mod mixer;
-pub mod monbus;
-pub mod params;
 pub mod peer;
-pub mod pipewire_guard;
-pub mod plan;
 pub mod playback;
-pub mod proto;
 // PCM the app pushes in for a BLE microphone (T-Watch/T-Deck). Always
 // compiled: it needs no device backend, only the bounded ring in this module.
 pub mod pushed;
-pub mod reverb;
-pub mod roundtrip;
 pub mod sender;
-pub mod session;
-// The pure comparison maths for a speaker match. Always compiled: it needs no
-// C library, so the default suite tests it (docs/voice-speaker.md).
-pub mod speaker_math;
 pub mod stream;
 pub mod stream_clip;
 pub mod uplink;
 pub mod usb_device;
-pub mod wav;
-pub mod wav_read;
 
 #[cfg(feature = "alsa")]
 pub mod alsa_device;
@@ -133,3 +120,11 @@ pub use uplink::{
 pub use wav::{to_i16, WavError, WavWriter, HEADER_LEN as WAV_HEADER_LEN};
 pub use usb_device::UsbReport;
 pub use wav_read::{read_wav, WavAudio, WavReadError};
+
+/// The engine build's version number: the repository `VERSION` at build time
+/// (the same number the web host's update manifest is stamped with), falling
+/// back to the crate version when no `VERSION` file was present.
+pub const ENGINE_VERSION: &str = match option_env!("JAWNOS_ENGINE_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};

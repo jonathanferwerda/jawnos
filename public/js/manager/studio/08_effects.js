@@ -157,9 +157,9 @@ function studioEffectNatural(kind, control, value) {
 
 // The one browser-only insert: the Stereo Widener needs an L/R pair the
 // engine's mono insert chain does not hold. A native take and a native listen
-// omit it rather than refusing the whole chain (engine/src/effect.rs). The
+// omit it rather than refusing the whole chain (engine/crates/jawn-audio-dsp/src/effect.rs). The
 // stereo panner is native: its insert hands the channel a pan LFO
-// (engine/src/effect/stereo_panner.rs). The Loop is native too, as a stateful
+// (engine/crates/jawn-audio-dsp/src/effect/stereo_panner.rs). The Loop is native too, as a stateful
 // `Loop` insert; its transport travels as the socket's `loop` command.
 function studioEffectBrowserOnly(name) {
 	var kind = studioEffectKind(name);
@@ -706,7 +706,7 @@ function studioNormalizeImpulse(data) {
 // The Fender 6G15 tank: two comb loops (the two springs) mixed, then two
 // Schroeder allpass sections for the spring's dispersion. The loop gain is the
 // model's RT60 over each line's own length, so the tail ends where the contract
-// says it does (engine/src/reverb.rs, tank_impulse).
+// says it does (engine/crates/jawn-audio-dsp/src/reverb.rs, tank_impulse).
 function studioSpringImpulse(ctx, shape) {
 	var rate = ctx.sampleRate;
 	var length = Math.max(1, Math.floor(rate * shape.seconds));
@@ -873,7 +873,7 @@ function studioEffectReverb(ctx, name) {
 // soft-clipped by the BBD input; the line's output is filtered at 6.8 kHz and
 // highpassed at 160 Hz, and the Color feedback returns through the same pair.
 // The expander, the clock's dark top end and the clock whine need an
-// AudioWorklet (engine/src/effect/flanger.rs is the reference); the node graph
+// AudioWorklet (engine/crates/jawn-audio-dsp/src/effect/flanger.rs is the reference); the node graph
 // keeps the compressor, the clip and the filtered feedback, which is the sound
 // the pedal is bought for. Dry is `1 - mix`: the old `1 - mix * 0.5` let the dry
 // signal ride over a fully wet setting.
@@ -930,7 +930,7 @@ function studioEffectFlanger(ctx, name) {
 		sweep.gain.value = span * 0.5;
 	};
 	// The manual knob maps to 0.05..5 Hz; a tempo-synced 1/16 at 120 BPM is
-	// 8 Hz, the engine's cap (engine/src/effect/flanger.rs).
+	// 8 Hz, the engine's cap (engine/crates/jawn-audio-dsp/src/effect/flanger.rs).
 	var applyRate = function (hz) { lfo.frequency.value = studioEffectClamp(hz, 0.05, 8); };
 	fx.natural['rate'] = applyRate;
 	fx.setters['rate'] = function (v) { applyRate(studioEffectNatural(fx.name, 'rate', v)); };
@@ -956,7 +956,7 @@ function studioEffectFlanger(ctx, name) {
 // from. The real pedal has one Speed knob; `depth`, `feedback` and `mix` are the
 // documented mods (docs/pedal-audit.md): depth sets the sweep span, feedback
 // returns the last stage to the first for resonance, and mix moves the fixed
-// blend. The engine is engine/src/effect/phaser.rs; the browser uses four
+// blend. The engine is engine/crates/jawn-audio-dsp/src/effect/phaser.rs; the browser uses four
 // `allpass` biquads staggered a little apart for a wider sweep, one LFO driving
 // every corner through a depth gain, and an internal dry/wet pair that feeds
 // `fx.wet` - never `fx.dry`, which is the shell's bypass path.
@@ -1041,7 +1041,7 @@ function studioEffectPhaser(ctx, name) {
 // is a two-pole lowpass at 4 kHz because the contract has no Filter control.
 // The curve is asymmetric (the two diodes are not matched) and carries the
 // diode's short exponential shoulder; the op-amp's gain-dependent bandwidth and
-// slew are the part a WaveShaper cannot model (engine/src/effect.rs is the
+// slew are the part a WaveShaper cannot model (engine/crates/jawn-audio-dsp/src/effect.rs is the
 // reference).
 var studioRatCurveCache = null;
 
@@ -1183,7 +1183,7 @@ var studioAmpCabinets = [
 
 // A short speaker impulse: two damped cone/box resonances, a one-pole highpass
 // and lowpass for the box, and one mic-distance reflection. It mirrors
-// engine/src/effect/amp.rs's design_cabinet; the four voices share the shape.
+// engine/crates/jawn-audio-dsp/src/effect/amp.rs's design_cabinet; the four voices share the shape.
 function studioCabinetImpulse(ctx, cab) {
 	var rate = ctx.sampleRate;
 	var length = Math.max(64, Math.round(rate * 0.0053));
@@ -1278,7 +1278,7 @@ function studioEffectAmp(ctx, name) {
 
 // ---- limiter / maximizer ---------------------------------------------------
 // The UREI 1176's FET detector, shared with the maximizer. The real detector is
-// an inline AudioWorkletProcessor (engine/src/effect/limiter.rs is the
+// an inline AudioWorkletProcessor (engine/crates/jawn-audio-dsp/src/effect/limiter.rs is the
 // algorithm): a fixed 20 us attack, a program-dependent release that blends a
 // fast and a slow time constant through a sustain memory, a soft 2.5 dB knee
 // above the ceiling, and a hard clamp on every sample. The synchronous builder
@@ -1487,7 +1487,7 @@ function studioEffectMaximizer(ctx, name) {
 }
 
 // ---- equalizer / compressor / delay / tone --------------------------------
-// The Baxandall bass/treble pair from engine/src/effect/equalizer.rs: one
+// The Baxandall bass/treble pair from engine/crates/jawn-audio-dsp/src/effect/equalizer.rs: one
 // coupled second-order section whose bass and treble corners share a feedback
 // loop, so each knob also reshapes the other arm's transition. The mid knob is
 // the separate RBJ bell. Flat settings return exact identity coefficients, so
@@ -1601,7 +1601,7 @@ function studioEffectEqualizer(ctx, name) {
 // release, knee); the tanh WaveShaper is the OTA's finite output swing, and the
 // dry/wet mix is the pedal's parallel blend. The extra slope the OTA's control
 // current adds at high level (the engine's SQUASH term) is the one part a
-// node-graph compressor cannot follow; engine/src/effect.rs is the reference.
+// node-graph compressor cannot follow; engine/crates/jawn-audio-dsp/src/effect.rs is the reference.
 function studioEffectCompressor(ctx, name) {
 	var fx = studioEffectShell(ctx, name || 'compressor');
 	var comp = ctx.createDynamicsCompressor();
@@ -1691,7 +1691,7 @@ function studioEffectDelay(ctx, name) {
 // ---- tremolo / stereo panner -----------------------------------------------
 // The Tremolo is a mono amplitude modulator: a `depth`-scaled LFO rides on the
 // gain between `1 - depth` and unity, with the shape index the engine shares
-// (0 sine, 1 triangle, 2 square). The engine is `engine/src/effect/tremolo.rs`;
+// (0 sine, 1 triangle, 2 square). The engine is `engine/crates/jawn-audio-dsp/src/effect/tremolo.rs`;
 // the two sides agree on the number bands and may differ only in the square's
 // edge smoothing. A tempo-synced `rate` is resolved to Hz before it arrives.
 function studioEffectTremolo(ctx, name) {
@@ -1731,7 +1731,7 @@ function studioEffectTremolo(ctx, name) {
 // does. Neither insert chain holds an L/R pair, so neither side pans inside it:
 // the insert is a pass-through carrying a configuration, and the channel's own
 // pan stage applies `depth * lfo` on top of the channel pan
-// (engine/src/effect/stereo_panner.rs, `Effect::pan_lfo`). The browser's pan
+// (engine/crates/jawn-audio-dsp/src/effect/stereo_panner.rs, `Effect::pan_lfo`). The browser's pan
 // stage is still a real `ctx.createStereoPanner()` node, built in
 // `studioChannelEngine`; it is not this insert's. The two sides share the
 // controls (`rate`, `depth`, `shape`) and the shape indexes: 0 sine, 1
@@ -1774,7 +1774,7 @@ function studioEffectStereoPanner(ctx, name) {
 
 // The channel strip's own three-band tone control. The exact passive FMV
 // network is a 5x5 nodal solve at the block edge in the engine (ToneStack in
-// engine/src/effect.rs), where the three pots load one another the way the
+// engine/crates/jawn-audio-dsp/src/effect.rs), where the three pots load one another the way the
 // circuit does. The browser keeps the three-biquad approximation below: the
 // exact interaction needs an AudioWorklet, which is the remaining mirror work
 // the pedal audit names.
@@ -1813,7 +1813,7 @@ function studioEffectTone(ctx, name) {
 // centred and finite at every Width, instead of becoming a phase-inverted pair
 // invented out of one channel. The engine's inserts are mono processors, so
 // there is no L/R pair to take a matrix from and a take omits this pedal
-// (engine/src/effect.rs); the browser is the only place it runs.
+// (engine/crates/jawn-audio-dsp/src/effect.rs); the browser is the only place it runs.
 function studioEffectStereoWidener(ctx, name) {
 	var fx = studioEffectShell(ctx, name || 'stereowidener');
 	// Up-mix a mono source to two equal channels; a stereo one passes through.
@@ -2007,7 +2007,7 @@ function studioAutotuneWindow(state) {
 // only the seam crossfades two copies. A triangular two-tap crossfade keeps
 // both copies audible all the time and, at the larger intervals, cancels the
 // shifted carrier (an octave would come out almost a semitone flat). This is
-// the model engine/src/effect/pitch_shift.rs uses, so -24..+24 semitones are
+// the model engine/crates/jawn-audio-dsp/src/effect/pitch_shift.rs uses, so -24..+24 semitones are
 // the same interval on both sides. The builder delays the dry leg by BASE so a
 // partial mix cannot comb.
 var STUDIO_PITCH_BASE_SECONDS = 0.04;
@@ -3334,7 +3334,7 @@ var studioEffectAliases = {
 	equalizer: 'equalizer',
 	tone: 'tone',
 	// Browser only: the engine's inserts are mono and have no mid/side
-	// matrix (engine/src/effect.rs), so only this side ever builds it.
+	// matrix (engine/crates/jawn-audio-dsp/src/effect.rs), so only this side ever builds it.
 	stereowidener: 'stereowidener',
 	tremolo: 'tremolo',
 	// Native as a pass-through: the browser's alias shares the name, and its

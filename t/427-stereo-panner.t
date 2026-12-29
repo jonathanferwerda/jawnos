@@ -1,4 +1,4 @@
-# tests-for: engine/src/effect.rs engine/src/effect/stereo_panner.rs engine/src/mixer.rs lib/JawnOS/Audio/Plan.pm
+# tests-for: engine/crates/jawn-audio-dsp/src/effect.rs engine/crates/jawn-audio-dsp/src/effect/stereo_panner.rs engine/crates/jawn-audio-dsp/src/mixer.rs lib/JawnOS/Audio/Plan.pm
 # covers:    Stereo Panner is a native insert: a pass-through effect that hands a
 #            rate/depth/shape LFO to the channel's pan stage, which applies it
 #            around the channel's own pan. Depth 0 is the plain pan exactly, the
@@ -16,9 +16,9 @@ use File::Slurp qw(read_file);
 use RepoSource qw(repo_root);
 
 my $root   = repo_root();
-my $effect = read_file("$root/engine/src/effect.rs");
-my $panner = read_file("$root/engine/src/effect/stereo_panner.rs");
-my $mixer  = read_file("$root/engine/src/mixer.rs");
+my $effect = read_file("$root/engine/crates/jawn-audio-dsp/src/effect.rs");
+my $panner = read_file("$root/engine/crates/jawn-audio-dsp/src/effect/stereo_panner.rs");
+my $mixer  = read_file("$root/engine/crates/jawn-audio-dsp/src/mixer.rs");
 my $plan   = read_file("$root/lib/JawnOS/Audio/Plan.pm");
 my $doc    = read_file("$root/docs/studio-effects.md");
 my $audit  = read_file("$root/docs/pedal-audit.md");
@@ -102,7 +102,7 @@ like($doc, qr/`stereowidener` is a \*\*browser-only\*\* insert/,
 like($doc, qr/It is \*\*not\*\* an engine\ncontrol/, 'sync remains UI-only');
 
 like($audit, qr/^\| `stereo_panner` \|/m, 'the pedal audit has a panner row');
-like($audit, qr/engine\/src\/effect\/stereo_panner\.rs/,
+like($audit, qr/jawn-audio-dsp\/src\/effect\/stereo_panner\.rs/,
 	'and names the native module');
 like($audit, qr/The panner is not an L\/R insert/,
 	'and says the pan point is the channel, not a stereo insert');

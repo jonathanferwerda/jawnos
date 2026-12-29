@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/VoicePrint.pm lib/JawnOS/Domain/People.pm lib/JawnOS/Domain/Ai.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Domain/Loader.pm database/schema.sql lib/JawnOS/Domain/Migrations.pm scripts/voice_speaker.pl scripts/build_engine.pl engine/src/bin/jawn_speaker.rs engine/src/speaker.rs engine/src/speaker_math.rs engine/src/lib.rs engine/Cargo.toml
+# tests-for: lib/JawnOS/Domain/VoicePrint.pm lib/JawnOS/Domain/People.pm lib/JawnOS/Domain/Ai.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Domain/Loader.pm database/schema.sql lib/JawnOS/Domain/Migrations.pm scripts/voice_speaker.pl scripts/build_engine.pl engine/src/bin/jawn_speaker.rs engine/src/speaker.rs engine/crates/jawn-audio-core/src/speaker_math.rs engine/src/lib.rs engine/Cargo.toml
 # covers:    Speaker identity: the embedder is a separate process, the profile
 #            is a sealed vector per person/microphone, and a match names a
 #            person only at or above the threshold. The conversation is keyed

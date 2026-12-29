@@ -1509,7 +1509,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		$opts = {} unless ref($opts) eq 'HASH';
 		$st->{'id'} = &subs::random_string_creator(20);
 		# The stream sink is fMP4: H.264 video, and the source file's audio muxed
-		# in as AAC when it has one (engine/crates/jawn-video/src/sink.rs). The
+		# in as AAC when it has one (engine/crates/jawn-video-core/src/sink.rs). The
 		# browser builds its SourceBuffer from the full MIME, so a silent source
 		# keeps the video-only type.
 		my $probe = $st->{'probe'} || {};

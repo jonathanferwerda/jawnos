@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/studio/10_master.js engine/src/effect/graphic_eq.rs
+# tests-for: public/js/manager/studio/10_master.js engine/crates/jawn-audio-dsp/src/effect/graphic_eq.rs
 # covers:    The master rack's ten-band graphic equaliser and the rack it lives
 #            in: the band map (32 Hz .. 16 kHz), the engine's GraphicEq and the
 #            legacy low/mid/high aliases, the optional vertical faders and dB
@@ -21,8 +21,8 @@ my $perl   = read_file("$root/perl/gb/05_abilities_and_studio.pl");
 my $markup = read_file("$root/templates/studio/markup.html.ep");
 my $style  = read_file("$root/templates/studio/style.html.ep");
 my $master = read_file("$root/public/js/manager/studio/10_master.js");
-my $engine = read_file("$root/engine/src/effect/graphic_eq.rs");
-my $effect = read_file("$root/engine/src/effect.rs");
+my $engine = read_file("$root/engine/crates/jawn-audio-dsp/src/effect/graphic_eq.rs");
+my $effect = read_file("$root/engine/crates/jawn-audio-dsp/src/effect.rs");
 
 # --- the band map -----------------------------------------------------------
 # docs/studio-effects.md, "Master rack": one fader per octave, -12..+12 dB.

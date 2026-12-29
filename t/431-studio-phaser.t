@@ -1,4 +1,4 @@
-# tests-for: engine/src/effect.rs engine/src/effect/phaser.rs public/js/manager/studio/08_effects.js public/js/manager/studio/15_house_patch.js perl/gb/05_abilities_and_studio.pl perl/help/topics_apps.pl lib/JawnOS/Audio/Plan.pm lib/JawnOS/Controller/manager_misc9.pm docs/studio-effects.md docs/pedal-audit.md t/431-studio-phaser.t
+# tests-for: engine/crates/jawn-audio-dsp/src/effect.rs engine/crates/jawn-audio-dsp/src/effect/phaser.rs public/js/manager/studio/08_effects.js public/js/manager/studio/15_house_patch.js perl/gb/05_abilities_and_studio.pl perl/help/topics_apps.pl lib/JawnOS/Audio/Plan.pm lib/JawnOS/Controller/manager_misc9.pm docs/studio-effects.md docs/pedal-audit.md t/431-studio-phaser.t
 # covers:    Phaser is one pedal on both sides of docs/studio-effects.md: the
 #            palette offers it, the browser builds it as four allpass biquads
 #            with an LFO, feedback and an internal dry/wet, and the engine parses
@@ -16,8 +16,8 @@ use File::Slurp qw(read_file);
 use RepoSource qw(repo_root);
 
 my $root   = repo_root();
-my $effect = read_file("$root/engine/src/effect.rs");
-my $module = read_file("$root/engine/src/effect/phaser.rs");
+my $effect = read_file("$root/engine/crates/jawn-audio-dsp/src/effect.rs");
+my $module = read_file("$root/engine/crates/jawn-audio-dsp/src/effect/phaser.rs");
 my $fx     = read_file("$root/public/js/manager/studio/08_effects.js");
 my $studio = read_file("$root/perl/gb/05_abilities_and_studio.pl");
 my $help   = read_file("$root/perl/help/topics_apps.pl");
@@ -121,7 +121,7 @@ like($doc, qr/phaser's Rate knob shares that `0\.05\.\.5 Hz` mapping/, 'and give
 
 like($audit, qr/^\| `phaser` \|/m, 'the pedal audit has a phaser row');
 like($audit, qr/MXR Phase 90/, 'and names the Phase 90');
-like($audit, qr/engine\/src\/effect\/phaser\.rs/, 'and its native module');
+like($audit, qr/jawn-audio-dsp\/src\/effect\/phaser\.rs/, 'and its native module');
 like($audit, qr/those three are the documented mods/, 'and calls depth/feedback/mix mods');
 
 like($help, qr/Every effect on the pedalboard is drawn in the theme/,

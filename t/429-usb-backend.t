@@ -1,4 +1,4 @@
-# tests-for: engine/src/usb_device.rs engine/src/lib.rs engine/src/oboe_device.rs engine/src/control.rs engine/src/plan.rs engine/src/listen.rs
+# tests-for: engine/src/usb_device.rs engine/src/lib.rs engine/src/oboe_device.rs engine/crates/jawn-audio-core/src/control.rs engine/crates/jawn-audio-dsp/src/plan.rs engine/src/listen.rs
 # covers:    the direct-USB (usbfs) backend: the kernel structs and ioctl numbers
 #            match arm64, the pure monitor/histogram/report helpers and their Rust
 #            unit tests run on a host with no phone, the shallow OUT depth and its
@@ -190,7 +190,7 @@ my $lib = do {
 };
 
 my $control = do {
-	open( my $fh, '<', "$root/engine/src/control.rs" ) or die "control.rs: $!";
+	open( my $fh, '<', "$root/engine/crates/jawn-audio-core/src/control.rs" ) or die "control.rs: $!";
 	local $/;
 	my $text = <$fh>;
 	close $fh;
@@ -327,12 +327,13 @@ like( $usb, qr/\\"dropped_disk\\":\{\}/, 'and the disk split' );
 # One control slot, and the USB take reuses the Oboe drain rather than copying
 # the strip/disk policy.
 like( $lib, qr/^pub mod usb_device;$/m, 'lib.rs exports the usb_device module' );
-like( $lib, qr/^pub\(crate\) mod control;$/m, 'and one shared control module' );
+like( $lib, qr/^pub use jawn_audio_core::\{$/m, 'lib.rs re-exports the core crate modules' );
+like( $lib, qr/jawn_audio_core::\{[^}]*\bcontrol\b/s, 'and the shared control module' );
 like( $usb, qr/use crate::control::\{/, 'the USB ABI locks the shared control slot' );
 like( $oboe, qr/use crate::control::\{/, 'the Oboe ABI locks the same slot' );
 unlike( $oboe, qr/^\s*struct Control\s*\{/m, 'the Oboe module no longer keeps a second slot' );
 like( $oboe, qr/^pub\(crate\) fn drain_ring\(/m, 'the Oboe drain is shared' );
 like( $usb, qr/crate::oboe_device::drain_ring/, 'and the USB take calls it' );
-like( $control, qr/pub\(crate\) struct Control/, 'the slot is defined once in control.rs' );
+like( $control, qr/pub struct Control/, 'the slot is defined once in control.rs' );
 
 done_testing();

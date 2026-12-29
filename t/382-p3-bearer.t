@@ -1,4 +1,4 @@
-# tests-for: engine/src/bearing.rs engine/src/auth.rs
+# tests-for: engine/crates/jawn-audio-core/src/bearing.rs engine/crates/jawn-audio-core/src/auth.rs
 # covers:    P3's audio bearer (docs/studio-audio-roadmap.md §10 and §13 P3): PCM16
 #            frames for one input travel in authenticated datagrams on the clock
 #            session, a bounded jitter buffer places them by master position and
@@ -18,8 +18,8 @@ use File::Slurp qw(read_file);
 use Test::More;
 
 my $root  = abs_path("$FindBin::Bin/..");
-my $bear  = read_file("$root/engine/src/bearing.rs");
-my $auth  = read_file("$root/engine/src/auth.rs");
+my $bear  = read_file("$root/engine/crates/jawn-audio-core/src/bearing.rs");
+my $auth  = read_file("$root/engine/crates/jawn-audio-core/src/auth.rs");
 my $lib   = read_file("$root/engine/src/lib.rs");
 my $peer  = read_file("$root/engine/src/peer.rs");
 my $tests = read_file("$root/engine/tests/bearing.rs");
@@ -31,8 +31,8 @@ ok( length $peer,  'the clock peer module is found' );
 ok( length $tests, 'the bearer integration test is found' );
 
 # --- the module is part of the crate ----------------------------------------
-like( $lib, qr/^pub mod bearing;/m, 'the bearer module is declared beside peer and proto' );
-like( $lib, qr/^pub mod auth;/m, 'the shared tag module is declared' );
+like( $lib, qr/jawn_audio_core::\{[^}]*\bbearing\b/s, 'the bearer module is re-exported from the core crate' );
+like( $lib, qr/jawn_audio_core::\{[^}]*\bauth\b/s, 'the shared tag module is re-exported from the core crate' );
 like( $lib, qr/^pub use bearing::\{/m, 'the bearer API is re-exported' );
 
 # --- the stream range cannot collide with the clock -------------------------

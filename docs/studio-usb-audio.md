@@ -157,7 +157,7 @@ counters.
 
 ### 3.1 The plan a take and its monitor share
 
-The plan is one JSON object, read by `engine/src/plan.rs`. It is additive: a
+The plan is one JSON object, read by `engine/crates/jawn-audio-dsp/src/plan.rs`. It is additive: a
 plan written before these keys parses exactly as it did.
 
 | key | meaning |

@@ -61,17 +61,21 @@ subtest 'manifest, lib root and deleted files run the whole crate' => sub {
 };
 
 subtest 'audio and video engines are addressed like jawn-web' => sub {
-	my ($code, $out) = run_script('--files', 'engine/src/mixer.rs');
-	is($code, 0, 'audio engine source exits 0');
-	like($out, qr/jawn-audio\s+--lib mixer\b/, 'the audio engine narrows to its module');
+	my ($code, $out) = run_script('--files', 'engine/crates/jawn-audio-dsp/src/mixer.rs');
+	is($code, 0, 'audio DSP source exits 0');
+	like($out, qr/jawn-audio-dsp\s+--lib mixer\b/, 'the audio DSP crate narrows to its module');
 
-	my ($code2, $out2) = run_script('--files', 'engine/crates/jawn-video/src/serve.rs');
-	is($code2, 0, 'video engine source exits 0');
-	like($out2, qr/jawn-video\s+--lib serve\b/, 'the video engine narrows to its module');
+	my ($code2, $out2) = run_script('--files', 'engine/crates/jawn-video-core/src/sink.rs');
+	is($code2, 0, 'video core source exits 0');
+	like($out2, qr/jawn-video-core\s+--lib sink\b/, 'the video core crate narrows to its module');
 
-	my ($code3, $out3) = run_script('--files', 'engine/crates/jawn-synth/src/synth.rs');
-	is($code3, 0, 'synth crate source exits 0');
-	like($out3, qr/jawn-synth\s+--lib synth\b/, 'the synth crate narrows to its module');
+	my ($code3, $out3) = run_script('--files', 'engine/crates/jawn-video/src/serve.rs');
+	is($code3, 0, 'video engine source exits 0');
+	like($out3, qr/jawn-video\s+--lib serve\b/, 'the video engine narrows to its module');
+
+	my ($code4, $out4) = run_script('--files', 'engine/crates/jawn-synth/src/synth.rs');
+	is($code4, 0, 'synth crate source exits 0');
+	like($out4, qr/jawn-synth\s+--lib synth\b/, 'the synth crate narrows to its module');
 };
 
 subtest 'reverse path dependencies narrow to the files that name the changed module' => sub {

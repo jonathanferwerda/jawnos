@@ -1,4 +1,4 @@
-# tests-for: perl/gb/05_abilities_and_studio.pl public/js/manager/studio.js public/js/manager/studio/01_transport.js public/js/manager/studio/06_controls.js public/js/manager/studio/08_effects.js public/js/manager/studio/09_pedals.js templates/studio/style.html.ep engine/src/effect.rs engine/src/effect/looper.rs engine/src/socket.rs engine/src/mixer.rs lib/JawnOS/Controller/manager_misc9.pm lib/JawnOS/Audio/Engine.pm docs/studio-effects.md docs/pedal-audit.md perl/help/topics_apps.pl t/450-studio-loop-pedal.t
+# tests-for: perl/gb/05_abilities_and_studio.pl public/js/manager/studio.js public/js/manager/studio/01_transport.js public/js/manager/studio/06_controls.js public/js/manager/studio/08_effects.js public/js/manager/studio/09_pedals.js templates/studio/style.html.ep engine/crates/jawn-audio-dsp/src/effect.rs engine/crates/jawn-audio-dsp/src/effect/looper.rs engine/src/socket.rs engine/crates/jawn-audio-dsp/src/mixer.rs lib/JawnOS/Controller/manager_misc9.pm lib/JawnOS/Audio/Engine.pm docs/studio-effects.md docs/pedal-audit.md perl/help/topics_apps.pl t/450-studio-loop-pedal.t
 # covers:    The Studio Loop pedal: one red effect in the Add list, `bars` (a
 #            typed whole-bar field) and `level` in the contract, native in the
 #            engine as a three-minute mono buffer and a browser counterpart as
@@ -31,10 +31,10 @@ my $main_js = read_file("$root/public/js/manager/studio.js");
 my $transport_js = read_file("$root/public/js/manager/studio/01_transport.js");
 my $controls_js = read_file("$root/public/js/manager/studio/06_controls.js");
 my $style  = read_file("$root/templates/studio/style.html.ep");
-my $engine = read_file("$root/engine/src/effect.rs");
-my $looper = read_file("$root/engine/src/effect/looper.rs");
+my $engine = read_file("$root/engine/crates/jawn-audio-dsp/src/effect.rs");
+my $looper = read_file("$root/engine/crates/jawn-audio-dsp/src/effect/looper.rs");
 my $socket = read_file("$root/engine/src/socket.rs");
-my $mixer = read_file("$root/engine/src/mixer.rs");
+my $mixer = read_file("$root/engine/crates/jawn-audio-dsp/src/mixer.rs");
 my $controller = read_file("$root/lib/JawnOS/Controller/manager_misc9.pm");
 my $engine_pm = read_file("$root/lib/JawnOS/Audio/Engine.pm");
 my $doc    = read_file("$root/docs/studio-effects.md");
@@ -137,7 +137,7 @@ like($mixer, qr/pub const LoopCommand: Self = Self::from_insert\(InsertKind::Loo
 	'the loop command has a packed parameter address');
 like($mixer, qr/pub const LoopLength: Self = Self::from_insert\(InsertKind::Loop, 1\);/,
 	'the loop length has a packed parameter address');
-ok(-f "$root/engine/src/effect/looper.rs", 'the looper module exists');
+ok(-f "$root/engine/crates/jawn-audio-dsp/src/effect/looper.rs", 'the looper module exists');
 like($looper, qr/^pub struct Loop \{/m, 'the module declares the Loop struct');
 like($looper, qr/^impl Effect for Loop \{/m, 'the Loop implements the insert trait');
 like($looper, qr/fn prepare\(&mut self, rate: u32/, 'it sizes its buffer in prepare');
@@ -163,7 +163,7 @@ like($doc, qr/three-minute mono buffer/, 'the contract says three minutes');
 like($doc, qr/`loop` command \(`record`, `finish`/, 'the contract names the command vocabulary');
 like($audit, qr/\| `loop` \| Not a circuit/, 'the audit names the loop');
 like($audit, qr/The \*\*loop is not a circuit\*\*/, 'the audit says what the loop is');
-like($audit, qr/engine\/src\/effect\/looper\.rs/, 'the audit names the native module');
+like($audit, qr/jawn-audio-dsp\/src\/effect\/looper\.rs/, 'the audit names the native module');
 like($help, qr/The Loop pedal in the Add list is the red one/, 'the help names the Loop');
 like($help, qr/Bars sets the length of the next loop/, 'the help explains Bars');
 like($help, qr/up to three minutes/, 'the help states the cap');

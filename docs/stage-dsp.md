@@ -251,3 +251,7 @@ owns its own mode through its preset map.
 | Sound's rack control | `public/js/manager/sound/01_patchbay.js` (`soundPatchMasterGroup`) |
 | Music master merge | `perl/Music/04_music_websockets.pl` (`music_video_audio_master_values`) |
 | Tests | `t/751-stage-dsp.t`, `t/752-stage-dsp-arming.t`, `t/754-stage-pin-driver.t`, `t/755-stage-receiver-dsp.t`, `t/334-audio-plan.t`, `t/344-audio-patchbay.t`; the older sound tests are `t/747-stage-engine-driver.t` |
+
+The audio DSP crate `engine/crates/jawn-audio-dsp` holds the effect/graph/mixer/plan/reverb
+layer after the 2026-12-28 engine split; `t/334-audio-plan.t` follows
+`engine/crates/jawn-audio-dsp/src/plan.rs`.

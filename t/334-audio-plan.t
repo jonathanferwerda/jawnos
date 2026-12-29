@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Audio/Plan.pm engine/src/session.rs engine/src/effect.rs
+# tests-for: lib/JawnOS/Audio/Plan.pm engine/crates/jawn-audio-core/src/session.rs engine/crates/jawn-audio-dsp/src/effect.rs
 # covers:    the saved audio plan (docs/studio-audio-roadmap.md §7): a default plan validates and
 #            arms the neutral Stage master rack, the read path drops what cannot exist and clamps
 #            gain/pan, a bus send chain survives while a cycle is refused, the master rack is
@@ -591,7 +591,7 @@ sub route {
 	# `master_*` kinds are the master rack's alone: a plan names a *source*
 	# insert and its own contract forbids a master prefix, so `MasterEq` is
 	# excluded by name rather than added to the plan.
-	my $engine = read_file("$root/engine/src/effect.rs");
+	my $engine = read_file("$root/engine/crates/jawn-audio-dsp/src/effect.rs");
 	my ($name_block) = $engine =~ /(pub const fn name\(self\).*?\n\s{4}\})/s;
 	# `Loop` is the Studio socket's command-driven insert. A source board has no
 	# loop transport, so the plan does not offer it there; the Studio take and

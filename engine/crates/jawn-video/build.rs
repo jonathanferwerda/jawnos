@@ -14,6 +14,8 @@ use std::env;
 use std::path::{Path, PathBuf};
 
 fn main() {
+    emit_engine_version();
+
     // Off is the ordinary case: emit nothing, so the default build and the
     // offline suite are byte-for-byte what they were before this script.
     if env::var_os("CARGO_FEATURE_VISION").is_none() {
@@ -48,6 +50,26 @@ fn main() {
         println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN");
     } else if target == "macos" || target == "ios" {
         println!("cargo:rustc-link-arg=-Wl,-rpath,@loader_path");
+    }
+}
+
+/// Stamp the engine with the repository's `VERSION` so `--version` reports the
+/// house version number (the same one the web host's update manifest carries)
+/// rather than the Cargo crate version.
+fn emit_engine_version() {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let version_path = manifest
+        .parent()
+        .and_then(|p| p.parent())
+        .and_then(|p| p.parent())
+        .map(|p| p.join("VERSION"));
+    let Some(path) = version_path else { return };
+    println!("cargo:rerun-if-changed={}", path.display());
+    if let Ok(text) = std::fs::read_to_string(&path) {
+        let version = text.trim();
+        if !version.is_empty() {
+            println!("cargo:rustc-env=JAWNOS_ENGINE_VERSION={version}");
+        }
     }
 }
 

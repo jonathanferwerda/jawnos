@@ -58,6 +58,10 @@ path = "src/bin/jawn_video.rs"
 required-features = ["serve"]
 
 [dependencies]
+# The frame graph and its tool-backed codecs live in their own small crate so
+# an edit there recompiles it instead of the whole engine; re-exported at
+# this crate's root.
+jawn-video-core = { path = "../jawn-video-core" }
 gstreamer = { version = "0.25", optional = true }
 gstreamer-app = { version = "0.25", optional = true }
 gstreamer-video = { version = "0.25", optional = true }

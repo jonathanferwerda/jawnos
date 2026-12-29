@@ -1,4 +1,4 @@
-# tests-for: perl/Music/04_music_websockets.pl lib/JawnOS/Video/Engine.pm public/js/manager/studio/05_inputs.js public/js/manager/studio/22_video_switcher.js engine/crates/jawn-video/src/camera_watch.rs engine/crates/jawn-video/src/camera.rs engine/crates/jawn-video/src/serve.rs docs/video-engine.md docs/vision-engine.md perl/help/topics_apps.pl
+# tests-for: perl/Music/04_music_websockets.pl lib/JawnOS/Video/Engine.pm public/js/manager/studio/05_inputs.js public/js/manager/studio/22_video_switcher.js engine/crates/jawn-video-core/src/camera_watch.rs engine/crates/jawn-video-core/src/camera.rs engine/crates/jawn-video/src/serve.rs docs/video-engine.md docs/vision-engine.md perl/help/topics_apps.pl
 # covers:    Studio's channel camera engine-first path: the manager websocket
 #            relay for engine camera watches, the engine client wrappers and
 #            the page's JVID canvas capture with the getUserMedia fallback and
