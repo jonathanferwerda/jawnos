@@ -1484,6 +1484,29 @@ class EngineTests(unittest.TestCase):
             daemon._stop_aec()
         self.assertIn(mock.call("hw:PCH,0", 61), set_level.call_args_list)
 
+    def test_a_capture_at_the_floor_is_not_lowered_deaf(self):
+        daemon = voice.Daemon()
+        daemon.settings = dict(voice.DEFAULTS)
+        daemon.settings["input"] = ""
+        daemon.engine = {"ok": True, "input": "", "aec": True,
+                         "aec_node": "jawn_voice_aec.monitor",
+                         "backend": "alsa", "device": "hw:PCH,0"}
+        daemon.resolved_input = "jawn_voice_aec.monitor"
+        with mock.patch.object(daemon.aec, "active", return_value=False), \
+                mock.patch.object(voice, "alsa_capture_level", return_value=47), \
+                mock.patch.object(voice, "alsa_capture_set") as set_level:
+            daemon._ensure_aec()
+            self.assertTrue(daemon.engine_aec)
+            set_level.assert_not_called()
+            self.assertIsNone(daemon.engine_mic_gain)
+        with mock.patch.object(daemon.aec, "active", return_value=False), \
+                mock.patch.object(voice, "alsa_capture_level", return_value=50), \
+                mock.patch.object(voice, "alsa_capture_set") as set_level:
+            daemon._engine_mic_lower("")
+            set_level.assert_called_once_with(
+                "hw:PCH,0", voice.ALSA_AEC_CAPTURE_FLOOR)
+            daemon._engine_mic_restore()
+
     def test_a_crashed_alsa_listener_restores_the_capture(self):
         daemon = voice.Daemon()
         os.makedirs(os.path.dirname(voice.engine_mic_state_path()),

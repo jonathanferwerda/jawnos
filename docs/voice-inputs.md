@@ -74,8 +74,10 @@ because an ALSA duplex plan hides the card's PipeWire capture node. While it run
 listener holds the engine's microphone source at 30% and restores it on stop, the
 same protection against clipping the captured echo; on an ALSA card, where there is
 no PipeWire source volume, it lowers the card's own `Capture` control by the same
-10.5 dB and restores it; the residual WebRTC stage does not lower the cleaned source
-a second time.
+10.5 dB and restores it, floored at index 47 so a card whose microphone already
+runs at that level (the laptop's built-in mic) is never driven lower and the
+wake gate stays audible; the residual WebRTC stage does not lower the cleaned
+source a second time.
 Because an engine restart or backend change unloads and recreates that private sink,
 the daemon confirms every few seconds that its capture stream is still on the node it
 opened (`pactl list source-outputs`): PulseAudio/PipeWire move an orphaned stream to

@@ -309,6 +309,10 @@ microphone. The manager is the referee (`lib/JawnOS/Domain/VoiceClaim.pm`,
   `_echo_active()` guard now keeps near-end speech reaching the helper. Regression:
   `EndpointTests.test_engine_aec_keeps_the_wake_gate_open_while_music_plays` in
   `desktop/tests/test_voice.py`.
+- The engine-AEC gain reduction on an ALSA card is floored at Capture index 47:
+  `desktop/jawnos_desktop/voice.py` (`ALSA_AEC_CAPTURE_FLOOR`) leaves a microphone
+  already at 47 untouched instead of driving it to 33 and deafening the gate;
+  `desktop/tests/test_voice.py` pins the floor.
 
 ## Next steps
 

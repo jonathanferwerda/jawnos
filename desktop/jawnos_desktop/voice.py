@@ -56,6 +56,11 @@ AEC_MIC_VOLUME = 30
 # The ALSA Capture control moves in 0.75 dB steps; 14 steps is 10.5 dB below
 # the current level, the same 30% amplitude the PipeWire source path uses.
 ALSA_AEC_CAPTURE_STEPS = 14
+# Never drive a card's Capture below this index. The laptop's built-in
+# microphone already runs at 47, so lowering it to 33 made the wake gate deaf
+# after the engine took the mic; 47 is the level the 61-start cards are
+# calibrated down to anyway.
+ALSA_AEC_CAPTURE_FLOOR = 47
 # The wake helper prints WAKE from its stdout a few frames after the audio that
 # crossed the cutoff was fed, and the current frame may already be under the
 # level gate; judge the event by whether unsuppressed audio reached the gate
@@ -2017,7 +2022,8 @@ class Daemon:
         original = alsa_capture_level(device)
         if original is None or original <= 0:
             return
-        target = max(0, original - ALSA_AEC_CAPTURE_STEPS)
+        target = max(ALSA_AEC_CAPTURE_FLOOR,
+                     original - ALSA_AEC_CAPTURE_STEPS)
         if target >= original:
             return
         self._write_engine_mic_state({"kind": "card", "device": device,
