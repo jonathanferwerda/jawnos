@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7719 - jawn-web: wire permessage-deflate frames and Blob sends (job 598)
 - v0.1.7718 - editor: AI block says "AI Model not selected" when no writing model is set
 - v0.1.7717 - land triage: independent tickets bypass a parked queue
 - v0.1.7716 - jawn-web audit fixes: style-cache invalidation, CSS expansion bounds, XIM decode, tunnel allowlist

@@ -57,12 +57,14 @@ fn websocket_caps_refuse_oversized_frames_and_messages() {
     let mut assembler = MessageAssembler::with_limit(8);
     let first = Frame {
         fin: false,
+        rsv1: false,
         opcode: OpCode::Text,
         payload: b"12345".to_vec(),
     };
     assert!(assembler.push(first).unwrap().is_none());
     let second = Frame {
         fin: true,
+        rsv1: false,
         opcode: OpCode::Continuation,
         payload: b"67890".to_vec(),
     };

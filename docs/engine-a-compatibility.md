@@ -651,6 +651,20 @@ is green; their builds are comparisons, not the base.
    `ArrayBuffer`/typed arrays as base64 binary frames, `ws.binaryType`
    (`blob`/`arraybuffer`) selects the message payload type, and incoming binary
    frames are delivered through a `binary` handler event.
+   **A5 WebSocket permessage-deflate framing and Blob sends landed
+   2026-12-28 (job 00000598):** the negotiated extension is wired into the
+   frame path in `src/websocket.rs`: outgoing Text/Binary frames compress and
+   set RSV1 (`send_frame`), incoming RSV1 frames are validated against the
+   negotiated extension (RSV1 on a control frame or without a negotiated
+   extension is a protocol error), the `MessageAssembler` decompresses complete
+   and fragmented messages before UTF-8/binary delivery, and the embedded
+   `WEBSOCKET_SHIM_JS` `WebSocket.send` reads a `Blob` via `arrayBuffer()` or
+   `FileReader` instead of stringifying it to `[object Blob]`; a `MemoryStream`
+   test feeds a compressed RSV1 server frame through a fully negotiated
+   handshake and round-trips an outgoing compressed frame. The hub still
+   offers permessage-deflate only from an explicit `extra`
+   `Sec-WebSocket-Extensions` header; the desktop ws-proxy default offer and
+   untrusted-page `wss://` support remain the documented follow-up.
    **A5 trust policy landed 2026-12-23:** `src/trust.rs` records HSTS and
    upgrades HTTP targets, blocks mixed content from a secure context and
    answers secure-context checks; `Network` applies it to `fetch`.

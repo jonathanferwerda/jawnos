@@ -165,6 +165,33 @@ pub const WEBSOCKET_SHIM_JS: &str = r#"
   WebSocket.CLOSING = 2;
   WebSocket.CLOSED = 3;
   WebSocket.prototype.send = function (data) {
+    if (typeof Blob !== "undefined" && data instanceof Blob) {
+      var ws = this;
+      var sendBuffer = function (buffer) {
+        __jawn_ws_send_binary(ws._id, encodeBase64(new Uint8Array(buffer)));
+      };
+      if (typeof data.arrayBuffer === "function") {
+        data.arrayBuffer().then(sendBuffer, function () {
+          __jawn_ws_send(ws._id, "");
+        });
+      } else if (typeof FileReader !== "undefined") {
+        var reader = new FileReader();
+        reader.onload = function () { sendBuffer(reader.result); };
+        reader.readAsArrayBuffer(data);
+      } else if (typeof data._jawnDataUrl === "string" || typeof data.dataUrl === "string") {
+        var dataUrl = data._jawnDataUrl || data.dataUrl;
+        var base64Marker = ";base64,";
+        var markerAt = dataUrl.indexOf(base64Marker);
+        if (markerAt >= 0) {
+          __jawn_ws_send_binary(this._id, dataUrl.slice(markerAt + base64Marker.length));
+        } else {
+          __jawn_ws_send(this._id, String(data));
+        }
+      } else {
+        __jawn_ws_send(this._id, String(data));
+      }
+      return;
+    }
     var bytes = binaryBytes(data);
     var size = 0;
     if (bytes) {
@@ -383,6 +410,7 @@ impl OpCode {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Frame {
     pub fin: bool,
+    pub rsv1: bool,
     pub opcode: OpCode,
     pub payload: Vec<u8>,
 }
@@ -394,6 +422,9 @@ impl Frame {
         let mut first = self.opcode.code() & 0x0f;
         if self.fin {
             first |= 0x80;
+        }
+        if self.rsv1 {
+            first |= 0x40;
         }
         out.push(first);
         let length = self.payload.len();
@@ -433,12 +464,16 @@ pub fn decode_frame(bytes: &[u8]) -> Result<Option<(Frame, usize)>, WebSocketErr
     }
     let first = bytes[0];
     let second = bytes[1];
-    if first & 0x70 != 0 {
+    // RSV2/RSV3 (0x30) are only defined for extensions this client never
+    // offers; RSV1 (0x40) is permessage-deflate and is validated against the
+    // negotiated extension by the connected WebSocket before assembly.
+    if first & 0x30 != 0 {
         return Err(WebSocketError::Protocol(
-            "reserved bits are set without a negotiated extension".to_string(),
+            "reserved RSV2/RSV3 bits are set for an unsupported extension".to_string(),
         ));
     }
     let fin = first & 0x80 != 0;
+    let rsv1 = first & 0x40 != 0;
     let opcode = OpCode::from_code(first & 0x0f)
         .ok_or_else(|| WebSocketError::Protocol(format!("unknown opcode {}", first & 0x0f)))?;
     let masked = second & 0x80 != 0;
@@ -510,6 +545,7 @@ pub fn decode_frame(bytes: &[u8]) -> Result<Option<(Frame, usize)>, WebSocketErr
     Ok(Some((
         Frame {
             fin,
+            rsv1,
             opcode,
             payload,
         },
@@ -545,6 +581,7 @@ impl WebSocketMessage {
 pub struct MessageAssembler {
     opcode: Option<OpCode>,
     data: Vec<u8>,
+    compressed: bool,
     max_message_bytes: usize,
 }
 
@@ -564,6 +601,7 @@ impl MessageAssembler {
         MessageAssembler {
             opcode: None,
             data: Vec::new(),
+            compressed: false,
             max_message_bytes: max_message_bytes.max(1),
         }
     }
@@ -575,6 +613,7 @@ impl MessageAssembler {
     fn over_limit(&mut self, total: usize) -> Result<(), WebSocketError> {
         if total > self.max_message_bytes {
             self.opcode = None;
+            self.compressed = false;
             self.data.clear();
             return Err(WebSocketError::Protocol(format!(
                 "message exceeds the {} byte limit",
@@ -590,12 +629,27 @@ impl MessageAssembler {
                 let opcode = self.opcode.ok_or_else(|| {
                     WebSocketError::Protocol("continuation without a started message".to_string())
                 })?;
+                if frame.rsv1 {
+                    self.opcode = None;
+                    self.compressed = false;
+                    self.data.clear();
+                    return Err(WebSocketError::Protocol(
+                        "RSV1 is only valid on the first frame of a WebSocket message".to_string(),
+                    ));
+                }
                 let total = self.data.len().saturating_add(frame.payload.len());
                 self.over_limit(total)?;
                 self.data.extend_from_slice(&frame.payload);
                 if frame.fin {
                     self.opcode = None;
+                    let compressed = self.compressed;
+                    self.compressed = false;
                     let data = std::mem::take(&mut self.data);
+                    let data = if compressed {
+                        decompress_permessage_deflate(&data, self.max_message_bytes)?
+                    } else {
+                        data
+                    };
                     Ok(Some(finish_message(opcode, data)?))
                 } else {
                     Ok(None)
@@ -608,10 +662,17 @@ impl MessageAssembler {
                     ));
                 }
                 self.over_limit(frame.payload.len())?;
+                let opcode = frame.opcode;
                 if frame.fin {
-                    Ok(Some(finish_message(frame.opcode, frame.payload)?))
+                    let data = if frame.rsv1 {
+                        decompress_permessage_deflate(&frame.payload, self.max_message_bytes)?
+                    } else {
+                        frame.payload
+                    };
+                    Ok(Some(finish_message(opcode, data)?))
                 } else {
-                    self.opcode = Some(frame.opcode);
+                    self.opcode = Some(opcode);
+                    self.compressed = frame.rsv1;
                     self.data = frame.payload;
                     Ok(None)
                 }
@@ -1236,6 +1297,27 @@ impl WebSocket {
         self.permessage_deflate.as_ref()
     }
 
+    /// Validate a data frame's RSV1 bit against the negotiated extension.
+    /// Control frames are never compressed and RSV1 without a negotiated
+    /// permessage-deflate extension is a protocol error. The assembler does
+    /// the actual decompression once a message is complete.
+    fn check_frame_extension(&self, frame: &Frame) -> Result<(), WebSocketError> {
+        if !frame.rsv1 {
+            return Ok(());
+        }
+        if frame.opcode.is_control() {
+            return Err(WebSocketError::Protocol(
+                "RSV1 is not valid on a WebSocket control frame".to_string(),
+            ));
+        }
+        if self.permessage_deflate.is_none() {
+            return Err(WebSocketError::Protocol(
+                "RSV1 set without a negotiated permessage-deflate extension".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn send_text(&mut self, text: &str) -> Result<(), WebSocketError> {
         self.send_frame(OpCode::Text, text.as_bytes().to_vec())
     }
@@ -1272,11 +1354,22 @@ impl WebSocket {
         {
             return Err(WebSocketError::Closed);
         }
-        let frame = Frame {
-            fin: true,
+        let (payload, compressed) = if self.permessage_deflate.is_some()
+            && matches!(opcode, OpCode::Text | OpCode::Binary)
+        {
+            match compress_permessage_deflate(&payload) {
+                Ok(compressed) => (compressed, true),
+                Err(_) => (payload, false),
+            }
+        } else {
+            (payload, false)
+        };
+        let mut frame = Frame {
+            fin: true, rsv1: false,
             opcode,
             payload,
         };
+        frame.rsv1 = compressed;
         let mask = random_mask_key();
         let wire = frame.encode(Some(mask));
         self.stream.write_all(&wire)?;
@@ -1294,6 +1387,7 @@ impl WebSocket {
         loop {
             if let Some((frame, used)) = decode_frame(&self.buffer)? {
                 self.buffer.drain(..used);
+                self.check_frame_extension(&frame)?;
                 match frame.opcode {
                     OpCode::Close => {
                         self.close_code = parse_close_code(&frame.payload);
@@ -1332,6 +1426,7 @@ impl WebSocket {
         loop {
             if let Some((frame, used)) = decode_frame(&self.buffer)? {
                 self.buffer.drain(..used);
+                self.check_frame_extension(&frame)?;
                 match frame.opcode {
                     OpCode::Close => {
                         self.close_code = parse_close_code(&frame.payload);
@@ -2302,13 +2397,13 @@ mod tests {
     #[test]
     fn web_socket_hub_pumps_open_message_and_close_events() {
         let text = Frame {
-            fin: true,
+            fin: true, rsv1: false,
             opcode: OpCode::Text,
             payload: b"hello ws".to_vec(),
         }
         .encode(None);
         let close = Frame {
-            fin: true,
+            fin: true, rsv1: false,
             opcode: OpCode::Close,
             payload: close_payload(1000, "bye"),
         }
@@ -2383,7 +2478,7 @@ mod tests {
 
         stream.feed(
             &Frame {
-                fin: true,
+                fin: true, rsv1: false,
                 opcode: OpCode::Close,
                 payload: close_payload(1000, ""),
             }
@@ -2540,7 +2635,7 @@ mod tests {
     #[test]
     fn frames_roundtrip_masked_unmasked_and_extended_lengths() {
         let small = Frame {
-            fin: true,
+            fin: true, rsv1: false,
             opcode: OpCode::Text,
             payload: b"hello".to_vec(),
         };
@@ -2552,7 +2647,7 @@ mod tests {
         assert_eq!(decode_frame(&wire[..5]).unwrap(), None);
 
         let medium = Frame {
-            fin: true,
+            fin: true, rsv1: false,
             opcode: OpCode::Binary,
             payload: vec![7u8; 200],
         };
@@ -2562,7 +2657,7 @@ mod tests {
         assert_eq!(decoded, medium);
 
         let large = Frame {
-            fin: true,
+            fin: true, rsv1: false,
             opcode: OpCode::Binary,
             payload: vec![9u8; 70_000],
         };
@@ -2589,7 +2684,7 @@ mod tests {
         assert_eq!(
             assembler
                 .push(Frame {
-                    fin: false,
+                    fin: false, rsv1: false,
                     opcode: OpCode::Text,
                     payload: b"hel".to_vec(),
                 })
@@ -2598,7 +2693,7 @@ mod tests {
         );
         let finished = assembler
             .push(Frame {
-                fin: true,
+                fin: true, rsv1: false,
                 opcode: OpCode::Continuation,
                 payload: b"lo".to_vec(),
             })
@@ -2606,7 +2701,7 @@ mod tests {
         assert_eq!(finished, Some(WebSocketMessage::Text("hello".to_string())));
         assert!(assembler
             .push(Frame {
-                fin: true,
+                fin: true, rsv1: false,
                 opcode: OpCode::Continuation,
                 payload: b"x".to_vec(),
             })
@@ -2634,7 +2729,7 @@ mod tests {
         assert_eq!(frame.payload, b"hi");
 
         let server_text = Frame {
-            fin: true,
+            fin: true, rsv1: false,
             opcode: OpCode::Text,
             payload: b"welcome".to_vec(),
         };
@@ -2642,7 +2737,7 @@ mod tests {
         // A ping first must be answered with a pong automatically.
         stream.feed(
             &Frame {
-                fin: true,
+                fin: true, rsv1: false,
                 opcode: OpCode::Ping,
                 payload: b"p".to_vec(),
             }
@@ -2659,7 +2754,7 @@ mod tests {
 
         stream.feed(
             &Frame {
-                fin: true,
+                fin: true, rsv1: false,
                 opcode: OpCode::Close,
                 payload: close_payload(1000, "bye"),
             }
@@ -2726,7 +2821,7 @@ mod tests {
                 frame_buffer.extend_from_slice(&buffer[..read]);
                 if let Some((frame, _)) = decode_frame(&frame_buffer).unwrap() {
                     let reply = Frame {
-                        fin: true,
+                        fin: true, rsv1: false,
                         opcode: frame.opcode,
                         payload: frame.payload,
                     };
@@ -2826,7 +2921,7 @@ mod tests {
             .into_bytes();
             incoming.extend_from_slice(
                 &Frame {
-                    fin: true,
+                    fin: true, rsv1: false,
                     opcode: OpCode::Close,
                     payload: close_payload(1000, "bye"),
                 }
@@ -2954,7 +3049,7 @@ mod tests {
 
         stream.feed(
             &Frame {
-                fin: true,
+                fin: true, rsv1: false,
                 opcode: OpCode::Binary,
                 payload: vec![200, 201],
             }
@@ -2987,13 +3082,13 @@ mod tests {
         let mut assembler = MessageAssembler::with_limit(8);
         assert_eq!(assembler.max_message_bytes(), 8);
         let first = Frame {
-            fin: false,
+            fin: false, rsv1: false,
             opcode: OpCode::Text,
             payload: b"12345".to_vec(),
         };
         assert!(assembler.push(first).unwrap().is_none());
         let second = Frame {
-            fin: true,
+            fin: true, rsv1: false,
             opcode: OpCode::Continuation,
             payload: b"67890".to_vec(),
         };
@@ -3001,14 +3096,14 @@ mod tests {
         assert!(error.to_string().contains("message exceeds"), "{error}");
         let mut single = MessageAssembler::with_limit(4);
         let frame = Frame {
-            fin: true,
+            fin: true, rsv1: false,
             opcode: OpCode::Binary,
             payload: b"12345".to_vec(),
         };
         assert!(single.push(frame).is_err());
         let mut ok = MessageAssembler::with_limit(8);
         let frame = Frame {
-            fin: true,
+            fin: true, rsv1: false,
             opcode: OpCode::Text,
             payload: b"12345678".to_vec(),
         };
@@ -3081,5 +3176,65 @@ mod tests {
         assert!(decompress_permessage_deflate(&[0xff, 0xff, 0xff], 100).is_err());
         assert!(compress_permessage_deflate(&vec![0u8; MAX_PERMESSAGE_DEFLATE_BYTES + 1])
             .is_err());
+    }
+
+    #[test]
+    fn permessage_deflate_compressed_frame_round_trips_through_memory_stream() {
+        let key = "dGhlIHNhbXBsZSBub25jZQ==";
+        let accept = accept_key(key);
+        let response = format!(
+            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Extensions: permessage-deflate\r\n\r\n"
+        );
+
+        let original = b"permessage-deflate server frame ".repeat(8);
+        let compressed = compress_permessage_deflate(&original).unwrap();
+        let server_frame = Frame {
+            fin: true,
+            rsv1: true,
+            opcode: OpCode::Binary,
+            payload: compressed,
+        }
+        .encode(None);
+
+        let stream = MemoryStream::new();
+        let mut incoming = response.into_bytes();
+        incoming.extend_from_slice(&server_frame);
+        stream.feed(&incoming);
+
+        let mut extra = HeaderMap::new();
+        extra.insert("sec-websocket-extensions", "permessage-deflate");
+        let mut client = WebSocket::handshake_with_key_and_headers(
+            Box::new(stream.clone()),
+            "ws://example.com/ws",
+            key,
+            &extra,
+        )
+        .unwrap();
+        assert!(
+            client.permessage_deflate().is_some(),
+            "permessage-deflate was negotiated"
+        );
+
+        let message = client.recv_message().unwrap().expect("a data message");
+        match message {
+            WebSocketMessage::Binary(data) => assert_eq!(data, original),
+            other => panic!("expected a binary message, got {other:?}"),
+        }
+
+        let request = String::from_utf8(stream.written()).unwrap();
+        assert!(
+            request.contains("Sec-WebSocket-Extensions: permessage-deflate"),
+            "client offered permessage-deflate: {request}"
+        );
+
+        // Once the extension is on, outgoing data is compressed and marked RSV1.
+        let outgoing = b"client compressed binary message ".repeat(8);
+        client.send_binary(&outgoing).unwrap();
+        let written = stream.written();
+        let (sent_frame, _) = decode_frame(&written).unwrap().unwrap();
+        assert!(sent_frame.rsv1, "outgoing data frame sets RSV1");
+        let sent_payload =
+            decompress_permessage_deflate(&sent_frame.payload, MAX_MESSAGE_BYTES).unwrap();
+        assert_eq!(sent_payload, outgoing);
     }
 }
