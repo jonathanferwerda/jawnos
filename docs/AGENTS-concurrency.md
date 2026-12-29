@@ -384,7 +384,9 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   repair and is left alone. A gateway machine (laptop/phone) fetches the board from the
   coding host over the signed rail (`claims_source`); that fetch allows 30s because the
   source board build over 700+ job files routinely takes several seconds — a tighter cap
-  made the laptop fall back to its empty local board. `perl scripts/roadmap_slices.pl --job JOB_ID` imports a roadmap job's
+  made the laptop fall back to its empty local board. The board signature digest encodes
+  its JSON as UTF-8 bytes first: md5 over a wide-character string died and took the whole
+  board down («could not be read») the moment a claim or job carried an em dash. `perl scripts/roadmap_slices.pl --job JOB_ID` imports a roadmap job's
   source doc `### Slice N — title` sections as labelled `slice` children (idempotent; an
   unclaimed open child follows its source hash, a claimed child is left alone). The detail
   drawer's **Break into slices** asks the coding-assistant role through

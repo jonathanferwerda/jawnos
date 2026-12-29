@@ -264,4 +264,26 @@ if ($ok_require) {
 	is($read->{'text'}, $fixed_title, 'cached message read repairs stored mojibake');
 }
 
+# --- the board build itself survives Unicode text ---------------------------
+# The signature digest used to die ("Wide character in subroutine entry")
+# on a character string, taking the whole board down with it.
+subs::preload(qw(intelligence_claim_board));
+my $built = eval {
+	&subs::intelligence_claim_board(raw => {
+		ok => 1, ttl => 43200, claims => [{
+			id => '00000001', agent => 'tester', task => 't', goal => $bad_title,
+			paths => [], worktree => $repo, started => $now, updated => $now,
+		}], jobs => [{
+			id => '00000002', title => $good_title, status => 'open', labels => [], paths => [],
+		}],
+	});
+};
+ok(!$@, 'board build does not die on wide characters') or diag($@);
+if ($built) {
+	is($built->{'ok'}, 1, 'built board is ok');
+	ok(length($built->{'signature'} // ''), 'built board carries a signature');
+	is($built->{'active'}[0]{'goal'}, $fixed_title, 'board goal text is repaired');
+	is($built->{'jobs'}[0]{'title'}, $good_title, 'board job title keeps its Unicode');
+}
+
 done_testing();

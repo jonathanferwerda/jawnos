@@ -1043,7 +1043,10 @@ my $_claim_view = sub {
 			by_label => \%by_label,
 		};
 	}
-	my $signature = md5_hex(JSON::PP->new->canonical->encode({
+	# utf8(1): the board text is Unicode; md5_hex dies on a character
+	# string carrying wide characters, which made the whole board
+	# unreadable the moment a claim or job carried an em dash.
+	my $signature = md5_hex(JSON::PP->new->utf8->canonical->encode({
 		ttl => $ttl,
 		active => [ map { $strip->($_) } @active ],
 		stale => [ map { $strip->($_) } @stale ],

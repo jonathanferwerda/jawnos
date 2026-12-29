@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7815 - UTF-8-encode the claim board signature JSON so md5 survives wide characters; a Unicode claim/job title no longer takes the whole board down. Jawn-Job: 00000731
 - v0.1.7814 - IDE: move the Land pill into the Claims subpill row
 - v0.1.7813 - Peasantry roadmap auto-team: later idle workers join the team as workers
 - v0.1.7812 - Raise claim-board relay fetch timeouts (request 30s) so laptop/phone gateways can read dev's board, whose build now routinely exceeds 4s. Jawn-Job: 00000731
