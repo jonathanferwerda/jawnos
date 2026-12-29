@@ -200,6 +200,11 @@ write_job_file($jobs_dir, '00000093', {
 });
 ($code, $out) = job_cmd($repo, 'list', '--json', '--status', 'open');
 is($code, 0, 'list works over legacy mojibake') or diag($out);
+unlike($out, qr/Wide character in print/, 'job list prints wide titles without a wide-character warning');
+my $hout;
+($code, $hout) = job_cmd($repo, 'list', '--status', 'open');
+is($code, 0, 'human job list works over wide text') or diag($hout);
+unlike($hout, qr/Wide character in print/, 'human job list prints wide titles without a wide-character warning');
 my ($legacy) = grep { $_->{'id'} eq '00000092' } @{ decode_json($out)->{'jobs'} };
 is($legacy->{'title'}, $fixed_title, 'list output repairs the stored mojibake');
 my ($legacy_ctrl) = grep { $_->{'id'} eq '00000093' } @{ decode_json($out)->{'jobs'} };
@@ -240,6 +245,7 @@ write_job_file("$claims_dir/messages", '00000088', {
 
 ($code, $out) = claim_cmd($repo, 'list', '--json', '--agent', 'tester');
 is($code, 0, 'claim list works over legacy mojibake') or diag($out);
+unlike($out, qr/Wide character in print/, 'claim list prints wide goals without a wide-character warning');
 my $board = decode_json($out);
 my @goals = map { $_->{'goal'} } grep { ref $_ eq 'HASH' }
 	@{ (ref $board->{'active'} eq 'ARRAY') ? $board->{'active'} : [] },

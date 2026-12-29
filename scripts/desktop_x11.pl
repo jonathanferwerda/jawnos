@@ -93,7 +93,7 @@ sub trim {
 
 sub say_json {
 	my ($value) = @_;
-	print JSON::PP->new->utf8->canonical->allow_nonref->encode($value), "\n";
+	print JSON::PP->new->canonical->allow_nonref->encode($value), "\n";
 }
 
 sub which {

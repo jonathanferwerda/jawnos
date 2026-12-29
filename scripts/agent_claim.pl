@@ -154,6 +154,15 @@ sub release_owner_ok {
 my $JSON     = JSON::PP->new->utf8->canonical->pretty;
 my $JSON_ONE = JSON::PP->new->utf8->canonical;
 
+# Claim goals, notes and messages are arbitrary text (em dashes, CJK, emoji).
+# Give both output streams a UTF-8 layer so a character string is encoded on
+# the way out instead of warning "Wide character in print". JSON written to
+# files stays $JSON/$JSON_ONE (UTF-8 bytes); JSON printed to stdout uses
+# $JSON_OUT, which returns characters for the layer to encode.
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
+my $JSON_OUT = JSON::PP->new->canonical;
+
 # The message rules (reply status, reply-all recipients, thread, agent-family
 # match, realtime push) live in Domain/ClaimMessages.pm, shared with the MCP
 # server and the Coding agent. The script loads the module on demand so it stays
@@ -727,7 +736,7 @@ sub cmd_repair_encoding {
 		$fix_dir->("$dir/messages", sub { write_message($dir, $_[0]) });
 	});
 	if ($opt{'json'}) {
-		print $JSON_ONE->encode({ ok => JSON::PP::true, files => $files + 0, strings => $strings + 0 }), "\n";
+		print $JSON_OUT->encode({ ok => JSON::PP::true, files => $files + 0, strings => $strings + 0 }), "\n";
 		return;
 	}
 	print "repaired encoding in $files file(s), $strings string(s)\n";
@@ -1146,7 +1155,7 @@ sub cmd_write_guard {
 	my $failed = sub {
 		my ($msg) = @_;
 		if ($opt{'json'}) {
-			print $JSON_ONE->encode({ ok => JSON::PP::false, error => $msg }), "\n";
+			print $JSON_OUT->encode({ ok => JSON::PP::false, error => $msg }), "\n";
 			exit 1;
 		}
 		fail(1, $msg);
@@ -1173,7 +1182,7 @@ sub cmd_write_guard {
 	$failed->("slice $job_id is still open; take it first: perl scripts/agent_jobs.pl take --id $job_id")
 		if $jst eq 'open';
 	if ($opt{'json'}) {
-		print $JSON_ONE->encode({ ok => JSON::PP::true,
+		print $JSON_OUT->encode({ ok => JSON::PP::true,
 			claim => { id => ($mine->{'id'} // ''), agent => ($mine->{'agent'} // ''),
 				task => ($mine->{'task'} // ''), job_id => $job_id },
 			job => $job }), "\n";
@@ -1424,7 +1433,7 @@ sub cmd_claim {
 	}
 
 	if ($opt{'json'}) {
-		print $JSON_ONE->encode({
+		print $JSON_OUT->encode({
 			ok     => $status eq 'ok' ? JSON::PP::true : JSON::PP::false,
 			claim  => $claim,
 			hot    => $hot,
@@ -1641,7 +1650,7 @@ sub cmd_list {
 	my @worktrees = $verbose ? worktree_rows(\@active) : ();
 
 	if ($opt{'json'}) {
-		print $JSON_ONE->encode({
+		print $JSON_OUT->encode({
 			dir       => $dir,
 			ttl       => $ttl,
 			now       => time,
@@ -1774,7 +1783,7 @@ sub cmd_check {
 	}
 
 	if ($opt{'json'}) {
-		print $JSON_ONE->encode({
+		print $JSON_OUT->encode({
 			ok        => @hard ? JSON::PP::false : JSON::PP::true,
 			conflicts => \@hard,
 			hot       => \@hot,
@@ -1854,7 +1863,7 @@ sub cmd_warn {
 		};
 	}
 	if ($opt{'json'}) {
-		print $JSON_ONE->encode({
+		print $JSON_OUT->encode({
 			ok => JSON::PP::true,
 			worktree => $wt,
 			paths => \@paths,
@@ -1930,7 +1939,7 @@ sub cmd_release {
 		}
 	});
 	if ($opt{'json'}) {
-		print $JSON_ONE->encode({ released => [ map { $_->{'id'} } @removed ] }), "\n";
+		print $JSON_OUT->encode({ released => [ map { $_->{'id'} } @removed ] }), "\n";
 		return;
 	}
 	if (!@removed) {
@@ -2041,7 +2050,7 @@ sub cmd_adopt {
 	});
 	for my $a (@adopted) {
 		if ($opt{'json'}) {
-			print $JSON_ONE->encode({ ok => 1, adopted => $a->{'id'}, task => $a->{'task'},
+			print $JSON_OUT->encode({ ok => 1, adopted => $a->{'id'}, task => $a->{'task'},
 				from => $a->{'from'}, agent => $a->{'agent'}, job_id => $a->{'job_id'},
 				notified => $a->{'notified'}, stale => $a->{'stale'}, job_warning => $a->{'job_warning'} }), chr(10);
 		} else {
@@ -2221,7 +2230,7 @@ sub _print_note {
 	my ($msg) = @_;
 	return unless ref $msg eq 'HASH';
 	if ($opt{'json'}) {
-		print $JSON_ONE->encode({ ok => JSON::PP::true, message => $msg }), "\n";
+		print $JSON_OUT->encode({ ok => JSON::PP::true, message => $msg }), "\n";
 		return;
 	}
 	print 'message ', $msg->{'id'}, '  ', $msg->{'from'}, ' -> ', $msg->{'to'}, "\n";
@@ -2244,7 +2253,7 @@ sub cmd_show {
 	my ($m) = grep { ($_->{'id'} // '') eq $id || ($_->{'id'} // '') eq $raw } @messages;
 	fail(1, "no message $id") unless $m;
 	if ($opt{'json'}) {
-		print $JSON_ONE->encode({ ok => JSON::PP::true, message => $m }), "\n";
+		print $JSON_OUT->encode({ ok => JSON::PP::true, message => $m }), "\n";
 		return;
 	}
 	_print_note($m);
@@ -2343,7 +2352,7 @@ sub cmd_inbox {
 	}
 	@selected = @selected[0 .. $limit - 1] if $limit > 0 && @selected > $limit;
 	if ($opt{'json'}) {
-		print $JSON_ONE->encode({
+		print $JSON_OUT->encode({
 			agent    => $agent,
 			total    => $total,
 			messages => \@selected,
@@ -2438,7 +2447,7 @@ sub cmd_pulse {
 		}
 	});
 	if ($opt{'json'}) {
-		print $JSON_ONE->encode({
+		print $JSON_OUT->encode({
 			ok => JSON::PP::true,
 			claims => \@touched,
 		}), "\n";
@@ -2513,7 +2522,7 @@ sub cmd_prune {
 		}
 	});
 	if ($opt{'json'}) {
-		print $JSON_ONE->encode({
+		print $JSON_OUT->encode({
 			pruned => [ map { { id => $_->{'id'}, reason => $_->{'stale_reason'},
 				(@{ $_->{'reopened_jobs'} || [] } ? (reopened_jobs => $_->{'reopened_jobs'}) : ()) } } @removed ],
 		}), "\n";

@@ -141,7 +141,7 @@ if (-e $agents && !$force) {
 	print "kept    $agents\n";
 }
 else {
-	open my $fh, '>', $agents or die "project_harness: cannot write $agents: $!\n";
+	open my $fh, '>:encoding(UTF-8)', $agents or die "project_harness: cannot write $agents: $!\n";
 	print $fh "# AGENTS.md — $label\n\n";
 	print $fh "Worked on by the JawnOS Coding agent as a plain project (registered in\n";
 	print $fh "the IDE with + Project on the files side, base ref `$base_ref`).\n\n";

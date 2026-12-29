@@ -34,6 +34,14 @@ use Getopt::Long qw(GetOptions);
 
 my $JSON = JSON::PP->new->utf8->canonical;
 
+# Team names and messages are arbitrary text (em dashes, CJK, emoji).
+# Give both output streams a UTF-8 layer so a character string is encoded on
+# the way out instead of warning "Wide character in print". JSON printed to
+# stdout uses $JSON_OUT, which returns characters for the layer to encode.
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
+my $JSON_OUT = JSON::PP->new->canonical;
+
 my $cmd = 'list';
 if (@ARGV && $ARGV[0] !~ /^-/) {
 	$cmd = shift @ARGV;
@@ -120,7 +128,7 @@ sub fail {
 	my ($code, $msg) = @_;
 	$msg =~ s/\n$//;
 	if ($opt{'json'}) {
-		print $JSON->encode({ ok => JSON::PP::false, error => $msg }), "\n";
+		print $JSON_OUT->encode({ ok => JSON::PP::false, error => $msg }), "\n";
 	} else {
 		print STDERR "agent_teams: $msg\n";
 	}
@@ -247,7 +255,7 @@ my $branch = current_branch();
 sub emit {
 	my ($payload, $text) = @_;
 	if ($opt{'json'}) {
-		print $JSON->encode({ ok => JSON::PP::true, %$payload }), "\n";
+		print $JSON_OUT->encode({ ok => JSON::PP::true, %$payload }), "\n";
 	} else {
 		print "$text\n";
 	}

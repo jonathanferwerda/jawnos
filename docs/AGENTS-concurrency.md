@@ -393,7 +393,15 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   source board build over 700+ job files routinely takes several seconds — a tighter cap
   made the laptop fall back to its empty local board. The board signature digest encodes
   its JSON as UTF-8 bytes first: md5 over a wide-character string died and took the whole
-  board down («could not be read») the moment a claim or job carried an em dash. `perl scripts/roadmap_slices.pl --job JOB_ID` imports a roadmap job's
+  board down («could not be read») the moment a claim or job carried an em dash. CLI
+  scripts that print this text give STDOUT/STDERR a UTF-8 layer
+  (`binmode(..., ':encoding(UTF-8)')`) and print character JSON through a non-utf8
+  encoder (`$JSON_OUT`) while keeping `->utf8` codecs for files and bytes; a script
+  that emits bytes instead sets `:raw`. That prevents `Wide character in print`
+  warnings from the board prints and keeps UTF-8 from being double-encoded.
+  `perl scripts/utf8_output_audit.pl` checks `scripts/*.pl` for a `use utf8` wide
+  literal printed without a layer and for UTF-8 bytes printed through a UTF-8 layer;
+  t/2289 pins the audit clean. `perl scripts/roadmap_slices.pl --job JOB_ID` imports a roadmap job's
   source doc `### Slice N — title` sections as labelled `slice` children (idempotent; an
   unclaimed open child follows its source hash, a claimed child is left alone). The detail
   drawer's **Break into slices** asks the coding-assistant role through

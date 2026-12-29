@@ -195,7 +195,7 @@ sub cmd_text {
 	my ($text, $opt) = @_;
 	my $r = analyze($text);
 	if ($opt->{'json'}) {
-		print JSON::PP->new->utf8->canonical->encode({
+		print JSON::PP->new->canonical->encode({
 			mode => 'text', text => $text, advisory => JSON::PP::true, %$r,
 		}), "\n";
 		return;
@@ -231,7 +231,7 @@ sub cmd_corpus {
 		labels => { map { $_ => ($seen{$_} || 0) } @LABELS },
 	};
 	if ($opt->{'json'}) {
-		print JSON::PP->new->utf8->canonical->encode({
+		print JSON::PP->new->canonical->encode({
 			mode => 'corpus', corpus => $file, advisory => JSON::PP::true,
 			boundary => ($doc->{'boundary'} // ''), entries => \@rows, summary => $summary,
 		}), "\n";
@@ -282,7 +282,7 @@ sub cmd_inventory {
 	}
 	my @missing = grep { !$present{$_} } @$required;
 	if ($opt->{'json'}) {
-		print JSON::PP->new->utf8->canonical->encode({
+		print JSON::PP->new->canonical->encode({
 			mode => 'inventory', inventory => $file,
 			required_moments => $required, missing_moments => \@missing,
 			moments => \@rows,

@@ -259,7 +259,7 @@ my $report = {
 };
 
 if ($opt{'json'}) {
-	print JSON::PP->new->utf8->canonical->encode($report), "\n";
+	print JSON::PP->new->canonical->encode($report), "\n";
 	exit(@violations ? 1 : 0);
 }
 
@@ -525,7 +525,7 @@ sub finish_errors {
 	my ($errors) = @_;
 	$errors = [ $errors ] unless ref $errors eq 'ARRAY';
 	if ($opt{'json'}) {
-		print JSON::PP->new->utf8->canonical->encode({ ok => JSON::PP::false, errors => $errors }), "\n";
+		print JSON::PP->new->canonical->encode({ ok => JSON::PP::false, errors => $errors }), "\n";
 	}
 	else {
 		print STDERR "charm_gate: error: $_\n" for @$errors;

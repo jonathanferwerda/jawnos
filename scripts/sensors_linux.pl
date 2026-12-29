@@ -77,7 +77,7 @@ sub trim {
 }
 
 sub json_encoder {
-	return JSON::PP->new->utf8->canonical->allow_nonref;
+	return JSON::PP->new->canonical->allow_nonref;
 }
 
 sub say_json {

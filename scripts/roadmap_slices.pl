@@ -60,6 +60,7 @@ my $agent = defined $opt{'agent'} && length $opt{'agent'} ? $opt{'agent'}
 	: (defined $ENV{'JAWNOS_AGENT'} && length $ENV{'JAWNOS_AGENT'} ? $ENV{'JAWNOS_AGENT'} : 'doc-slicer');
 
 my $JSON = JSON::PP->new->utf8;
+my $JSON_OUT = JSON::PP->new->canonical;
 binmode(STDOUT, ':encoding(UTF-8)');
 binmode(STDERR, ':encoding(UTF-8)');
 
@@ -187,7 +188,7 @@ for my $s (@slices) {
 }
 
 if ($opt{'json'}) {
-	print $JSON->encode({
+	print $JSON_OUT->encode({
 		ok      => (@failed ? JSON::PP::false : JSON::PP::true),
 		dry_run => ($opt{'dry_run'} ? JSON::PP::true : JSON::PP::false),
 		job     => $job_id,

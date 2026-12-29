@@ -43,6 +43,15 @@ my $LOCK_NAME     = '.lock';
 my $JSON     = JSON::PP->new->utf8->canonical->pretty;
 my $JSON_ONE = JSON::PP->new->utf8->canonical;
 
+# Job titles, bodies and paths are arbitrary text (em dashes, CJK, emoji).
+# Give both output streams a UTF-8 layer so a character string is encoded on
+# the way out instead of warning "Wide character in print". JSON written to
+# files stays $JSON/$JSON_ONE (UTF-8 bytes); JSON printed to stdout uses
+# $JSON_OUT, which returns characters for the layer to encode.
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
+my $JSON_OUT = JSON::PP->new->canonical;
+
 my $cmd = 'list';
 if (@ARGV && $ARGV[0] !~ /^-/) {
 	$cmd = shift @ARGV;
@@ -1134,7 +1143,7 @@ sub cmd_overlaps {
 		status => $status, limit => $limit, docs => ($opt{'docs'} ? 1 : 0), path => $path,
 	});
 	if ($opt{'json'}) {
-		print $JSON_ONE->encode({ ok => JSON::PP::true, dir => $jdir, status => $status,
+		print $JSON_OUT->encode({ ok => JSON::PP::true, dir => $jdir, status => $status,
 			count => scalar(@found), overlaps => \@found }), "\n";
 		return;
 	}
@@ -1638,7 +1647,7 @@ sub guard_matching_jobs {
 sub guard_emit {
 	my ($out, $code) = @_;
 	if ($opt{'json'}) {
-		print $JSON_ONE->encode($out), "\n";
+		print $JSON_OUT->encode($out), "\n";
 		exit $code;
 	}
 	print "refused: $out->{'reason'}\n";
@@ -1735,7 +1744,7 @@ sub cmd_guard {
 	);
 	$out{'reason'} = join('; ', map { $_->{'reason'} } @blockers) if @blockers;
 	if ($opt{'json'}) {
-		print $JSON_ONE->encode(\%out), "\n";
+		print $JSON_OUT->encode(\%out), "\n";
 		exit($action eq 'refuse' ? 1 : 0);
 	}
 	if ($action eq 'refuse') {
@@ -1872,7 +1881,7 @@ sub cmd_post {
 	});
 
 	if ($opt{'json'}) {
-		print $JSON_ONE->encode({ ok => JSON::PP::true, job => $job, similar => ($similar || []) }), "\n";
+		print $JSON_OUT->encode({ ok => JSON::PP::true, job => $job, similar => ($similar || []) }), "\n";
 		return;
 	}
 	print "posted job $job->{'id'}\n";
@@ -1910,7 +1919,7 @@ sub cmd_similar {
 	my $exclude = defined $opt{'exclude'} && length $opt{'exclude'} ? pad_id(trim_text($opt{'exclude'})) : '';
 	my @found = job_similar(\@pool, $probe, { exclude => $exclude, limit => $limit, min => $min });
 	if ($opt{'json'}) {
-		print $JSON_ONE->encode({ ok => JSON::PP::true, dir => $jdir, count => scalar(@found),
+		print $JSON_OUT->encode({ ok => JSON::PP::true, dir => $jdir, count => scalar(@found),
 			probe => $probe, similar => \@found }), "\n";
 		return;
 	}
@@ -1943,7 +1952,7 @@ sub cmd_list {
 	@selected = sort job_sort @selected;
 
 	if ($opt{'json'}) {
-		print $JSON_ONE->encode({
+		print $JSON_OUT->encode({
 			dir   => $jdir,
 			now   => time,
 			count => scalar(@selected),
@@ -2034,7 +2043,7 @@ sub cmd_take {
 			my $why = join('; ', map { $_->{'reason'} . ($_->{'worktree'} ? " in worktree $_->{'worktree'}" : '') } @cover);
 			if (!$opt{'force'}) {
 				if ($opt{'json'}) {
-					print $JSON_ONE->encode({ ok => JSON::PP::false, action => 'refuse',
+					print $JSON_OUT->encode({ ok => JSON::PP::false, action => 'refuse',
 						blockers => \@cover, reason => "job $id is already covered: $why" }), "\n";
 					exit 1;
 				}
@@ -2066,7 +2075,7 @@ sub cmd_take {
 	}
 
 	if ($opt{'json'}) {
-		print $JSON_ONE->encode({ ok => JSON::PP::true, job => $job, claim_id => $claim_id,
+		print $JSON_OUT->encode({ ok => JSON::PP::true, job => $job, claim_id => $claim_id,
 			displaced => (@displaced ? \@displaced : undef) }), "\n";
 		return;
 	}
@@ -2156,7 +2165,7 @@ sub cmd_status {
 	});
 
 	if ($opt{'json'}) {
-		print $JSON_ONE->encode({ ok => JSON::PP::true, job => $job, claim_id => $claim_id }), "\n";
+		print $JSON_OUT->encode({ ok => JSON::PP::true, job => $job, claim_id => $claim_id }), "\n";
 		return;
 	}
 	print "job $id  status -> $job->{'status'}  ", ($job->{'title'} // ''), "\n";
@@ -2231,7 +2240,7 @@ sub cmd_complete {
 	});
 
 	if ($opt{'json'}) {
-		print $JSON_ONE->encode({ ok => JSON::PP::true, job => $job, already_done => $already ? JSON::PP::true : JSON::PP::false,
+		print $JSON_OUT->encode({ ok => JSON::PP::true, job => $job, already_done => $already ? JSON::PP::true : JSON::PP::false,
 			auto_closed => \@auto_closed,
 			open_children => \@open_children,
 			related_open => \@related_open,
@@ -2260,7 +2269,7 @@ sub cmd_children {
 	fail(1, "no job $id") unless $job;
 	my @kids = child_jobs(\@jobs, $id);
 	if ($opt{'json'}) {
-		print $JSON_ONE->encode({ ok => JSON::PP::true, parent => $id, count => scalar(@kids), jobs => \@kids }), "\n";
+		print $JSON_OUT->encode({ ok => JSON::PP::true, parent => $id, count => scalar(@kids), jobs => \@kids }), "\n";
 		return;
 	}
 	print "children of $id  ", ($job->{'title'} // ''), "\n";
@@ -2296,7 +2305,7 @@ sub cmd_tree {
 		$cur = $p->{'parent_id'};
 	}
 	if ($opt{'json'}) {
-		print $JSON_ONE->encode({ ok => JSON::PP::true, id => $id, depth => $depth,
+		print $JSON_OUT->encode({ ok => JSON::PP::true, id => $id, depth => $depth,
 			ancestors => \@ancestors, job => $node }), "\n";
 		return;
 	}
@@ -2333,14 +2342,14 @@ sub cmd_eta {
 		my ($job) = grep { ($_->{'id'} // '') eq $id } @jobs;
 		fail(1, "no job $id") unless $job;
 		if ($opt{'json'}) {
-			print $JSON_ONE->encode({ ok => JSON::PP::true, job => eta_mini($job), calibration => $cal }), "\n";
+			print $JSON_OUT->encode({ ok => JSON::PP::true, job => eta_mini($job), calibration => $cal }), "\n";
 			return;
 		}
 		print_job($job);
 		return;
 	}
 	if ($opt{'json'}) {
-		print $JSON_ONE->encode({ ok => JSON::PP::true, calibration => $cal,
+		print $JSON_OUT->encode({ ok => JSON::PP::true, calibration => $cal,
 			jobs => [ map { eta_mini($_) } sort { ($a->{'id'} // '') cmp ($b->{'id'} // '') } @estimated ] }), "\n";
 		return;
 	}
@@ -2387,7 +2396,7 @@ sub cmd_repair_encoding {
 		}
 	});
 	if ($opt{'json'}) {
-		print $JSON_ONE->encode({ ok => JSON::PP::true, files => $files + 0, strings => $strings + 0 }), "\n";
+		print $JSON_OUT->encode({ ok => JSON::PP::true, files => $files + 0, strings => $strings + 0 }), "\n";
 		return;
 	}
 	print "repaired encoding in $files job file(s), $strings string(s)\n";
@@ -2483,7 +2492,7 @@ sub cmd_update {
 		}
 	});
 	if ($opt{'json'}) {
-		print $JSON_ONE->encode({ ok => JSON::PP::true, job => $job }), "\n";
+		print $JSON_OUT->encode({ ok => JSON::PP::true, job => $job }), "\n";
 		return;
 	}
 	print "updated job $id  ", ($job->{'title'} // ''), "\n";
@@ -2512,7 +2521,7 @@ sub cmd_link {
 		write_job($jdir, $job);
 	});
 	if ($opt{'json'}) {
-		print $JSON_ONE->encode({ ok => JSON::PP::true, job => $job }), "\n";
+		print $JSON_OUT->encode({ ok => JSON::PP::true, job => $job }), "\n";
 		return;
 	}
 	print "linked job $id to thread $thread", (length($job->{'host'} // '') ? " on $job->{'host'}" : ''), "\n";
@@ -2530,7 +2539,7 @@ sub cmd_gate {
 	fail(1, "no job $id") unless $job;
 	my $g = job_gate(\@jobs, $job);
 	if ($opt{'json'}) {
-		print $JSON_ONE->encode({ ok => JSON::PP::true, id => $id,
+		print $JSON_OUT->encode({ ok => JSON::PP::true, id => $id,
 			ready => ($g->{'ready'} ? JSON::PP::true : JSON::PP::false),
 			blockers => $g->{'blockers'} }), "\n";
 		return;
@@ -2579,7 +2588,7 @@ sub cmd_ready {
 		};
 	}
 	if ($opt{'json'}) {
-		print $JSON_ONE->encode({ ok => JSON::PP::true, parent => $parent, jobs => \@out }), "\n";
+		print $JSON_OUT->encode({ ok => JSON::PP::true, parent => $parent, jobs => \@out }), "\n";
 		return;
 	}
 	print "ready slices for $parent  ", ($p->{'title'} // ''), "\n";
@@ -2623,7 +2632,7 @@ sub cmd_vote {
 	});
 
 	if ($opt{'json'}) {
-		print $JSON_ONE->encode({ ok => JSON::PP::true, job => $job, vote => ($job->{'vote'} // 'none') }), "\n";
+		print $JSON_OUT->encode({ ok => JSON::PP::true, job => $job, vote => ($job->{'vote'} // 'none') }), "\n";
 		return;
 	}
 	print "job $id  vote -> ", ($job->{'vote'} // 'none'), '  ', ($job->{'title'} // ''), "\n";
@@ -2677,7 +2686,7 @@ sub cmd_delete {
 	@removed = ($id) unless @removed;
 
 	if ($opt{'json'}) {
-		print $JSON_ONE->encode({ ok => JSON::PP::true, deleted => $id, title => ($job->{'title'} // ''),
+		print $JSON_OUT->encode({ ok => JSON::PP::true, deleted => $id, title => ($job->{'title'} // ''),
 			deleted_ids => \@removed, count => scalar(@removed), tombstones => scalar(@removed) }), "\n";
 		return;
 	}

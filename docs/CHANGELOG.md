@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7835 - CLI scripts: UTF-8 output layers so wide characters never warn
 - v0.1.7834 - jawnql slice 1 (part 1): jawnql-page frame/payload format and jawnql-wal redo format
 - v0.1.7833 - studio-audio #197 partial: peer route delegation Domain/Audio.pm route decision + peer state via #196 manage read and house roster; Loader registered; t/362 and audio/loader gate green (16 files, 741 assertions). Slice stays open: live uplink send, Sound badge, two-engine run remain; no completion trailer. P5 doc updated.
 - v0.1.7832 - t/613: stub the NSFW models list in the model-list blocks The live NSFW marking added to /manager/marker/ai/models made the earlier hard-coded caps assertions fail when the house has mail/ai_model_nsfw set (as on this machine). Stub subs::ai_model_nsfw as empty in those blocks so the test is hermetic; the dedicated live-list block still covers the mark.
