@@ -325,6 +325,181 @@ sub audio_uplink_for_device {
 	return _audio_uplink_choose($plan, $uplink, $key, $opts->{host}, $opts->{chip_id}, $opts->{name}, $opts->{machines});
 }
 
+# --- P6 zones: amp/watch nodes as declared-latency mDNS sinks (job 00000198) --
+# Discovery reuses the house mDNS/DNS-SD browse (JawnOS::Platform::Mdns
+# parse_browse): the firmware advertises one more TXT key, audio, beside its
+# arm/coms/bestow keys. These are the pure manager-side classification and
+# zone-bus sink-state decisions over discovered records. The live browse/
+# publish wire, engine zone-bus playback with a stable amp buffer, and the
+# watch sleep/idle timing are the distributed/hardware tail (no amp or watch in
+# the loopback rig); t/2289 pins the decision with avahi fixtures.
+sub _audio_zone_num {
+	my (@vals) = @_;
+	foreach my $v (@vals) {
+		next unless defined $v && !ref $v;
+		my ($n) = $v =~ /(-?\d+(?:\.\d+)?)/;
+		return 0+$n if defined $n && length $n;
+	}
+	return undef;
+}
+
+# Normalize one parse_browse record into an audio zone node, or undef when it
+# carries no audio zone advertisement. TXT: audio flag, role/class (amp F,
+# watch E), latency/buffer ms, zone/bus, rate, ch, id, name.
+sub audio_mdns_zone_node {
+	my ($rec) = @_;
+	return undef unless ref $rec eq 'HASH';
+	my $f = ref $rec->{fields} eq 'HASH' ? $rec->{fields} : {};
+
+	my $role = lc($f->{role} // $f->{class} // $f->{kind} // '');
+	my $is_audio = exists $f->{audio}
+		|| ($role =~ /^(?:amp|watch|sink|zone|speaker|f|e)$/ ? 1 : 0);
+	return undef unless $is_audio;
+
+	my $class = 'sink';
+	if ($role =~ /watch|(?:^|[^a-z])e(?:$|[^a-z])/) { $class = 'watch'; }
+	elsif ($role =~ /amp|speaker|zone|(?:^|[^a-z])f(?:$|[^a-z])/) { $class = 'amp'; }
+	my $letter = lc($f->{class} // $f->{c} // '');
+	$class = 'watch' if $letter eq 'e';
+	$class = 'amp'   if $letter eq 'f';
+
+	my $latency = _audio_zone_num($f->{latency}, $f->{latency_ms}, $f->{buffer}, $f->{buffer_ms});
+	my $rate    = _audio_zone_num($f->{rate}, $f->{sample_rate}, $f->{sr}) || 48000;
+	my $ch      = _audio_zone_num($f->{ch}, $f->{channels}, $f->{chans}) || 2;
+	my $zone    = defined $f->{zone} ? $f->{zone} : ($f->{bus} // $f->{room} // '');
+	$zone = '' if ref $zone;
+	my $id   = $f->{id} // $f->{node} // $rec->{name} // $rec->{hostname} // '';
+	my $name = $f->{name} // $rec->{name} // $rec->{model} // $id;
+
+	return {
+		id         => "$id",
+		name       => "$name",
+		class      => $class,
+		zone       => "$zone",
+		ip         => $rec->{ip} // '',
+		port       => $rec->{port} // '',
+		hostname   => $rec->{hostname} // '',
+		service    => $rec->{service} // '',
+		latency_ms => $latency,
+		rate       => $rate,
+		channels   => $ch,
+	};
+}
+
+sub audio_mdns_zone_nodes {
+	my ($records) = @_;
+	return [] unless ref $records eq 'ARRAY';
+	my (@nodes, %seen);
+	foreach my $rec (@$records) {
+		my $node = audio_mdns_zone_node($rec);
+		next unless $node;
+		my $key = length $node->{id} ? $node->{id} : ($node->{hostname} . '|' . $node->{zone});
+		next if $seen{$key}++;
+		push @nodes, $node;
+	}
+	return \@nodes;
+}
+
+# Declared-latency placement and sink state for one zone node. $ctx: routed,
+# active, idle_ms, and the idle-zero/sleep thresholds. Unrouted or silent sinks
+# hold their buffer briefly, then report idle_zero and finally sleep so an idle
+# house pays no wakeups (P6 sleep / idle-to-zero).
+sub audio_zone_sink_state {
+	my ($node, $ctx) = @_;
+	$ctx = {} unless ref $ctx eq 'HASH';
+	return { ok => 0, state => 'unavailable', reason => 'no zone node' }
+		unless ref $node eq 'HASH';
+
+	my $latency = $node->{latency_ms};
+	my $has_addr = defined $node->{ip} && length $node->{ip}
+		&& defined $node->{port} && length $node->{port};
+	unless ($has_addr && defined $latency && $latency > 0) {
+		return {
+			ok     => 0,
+			node   => $node->{id},
+			class  => $node->{class},
+			zone   => $node->{zone},
+			state  => 'unavailable',
+			reason => !$has_addr
+				? 'zone node has no dialable address/port'
+				: 'zone node did not advertise a positive declared latency',
+		};
+	}
+
+	my $rate = $node->{rate} || 48000;
+	my $buffer_frames = int(($latency * $rate / 1000.0) + 0.5);
+	my $in_p6_range = ($latency >= 30 && $latency <= 80) ? 1 : 0;
+
+	my $routed = $ctx->{routed} ? 1 : 0;
+	my $active = $ctx->{active} ? 1 : 0;
+	my $idle_ms = _audio_zone_num($ctx->{idle_ms}) || 0;
+	my $idle_zero_after = _audio_zone_num($ctx->{idle_zero_after_ms}) || 10_000;
+	my $sleep_after     = _audio_zone_num($ctx->{sleep_after_ms})     || 600_000;
+
+	my $state;
+	if ($routed && $active) {
+		$state = 'active';
+	}
+	elsif ($idle_ms >= $sleep_after) {
+		$state = 'sleep';
+	}
+	elsif ($idle_ms >= $idle_zero_after) {
+		$state = 'idle_zero';
+	}
+	else {
+		$state = 'idle';
+	}
+
+	return {
+		ok              => 1,
+		node            => $node->{id},
+		name            => $node->{name},
+		class           => $node->{class},
+		zone            => $node->{zone},
+		address         => $node->{ip} . ':' . $node->{port},
+		latency_ms      => $latency,
+		rate            => $rate,
+		channels        => $node->{channels},
+		buffer_frames   => $buffer_frames,
+		buffer_in_range => $in_p6_range,
+		routed          => $routed,
+		state           => $state,
+	};
+}
+
+sub audio_zone_sinks {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $nodes = $opts->{nodes};
+	if (!ref $nodes && ref $opts->{records} eq 'ARRAY') {
+		$nodes = audio_mdns_zone_nodes($opts->{records});
+	}
+	$nodes = [] unless ref $nodes eq 'ARRAY';
+
+	my $ctx_by = ref $opts->{context} eq 'HASH' ? $opts->{context} : {};
+	my $default_ctx = {
+		routed             => $opts->{routed},
+		active             => $opts->{active},
+		idle_ms            => $opts->{idle_ms},
+		idle_zero_after_ms => $opts->{idle_zero_after_ms},
+		sleep_after_ms     => $opts->{sleep_after_ms},
+	};
+
+	my (@rows, %seen);
+	foreach my $node (@$nodes) {
+		next unless ref $node eq 'HASH';
+		my $key = length($node->{id} // '') ? $node->{id}
+			: ($node->{hostname} . '|' . $node->{zone});
+		next if $seen{$key}++;
+		my $ctx = $ctx_by->{$key};
+		$ctx = $ctx_by->{$node->{id}} if !ref $ctx && ref $node->{id} && length $node->{id};
+		$ctx = $default_ctx unless ref $ctx eq 'HASH';
+		push @rows, audio_zone_sink_state($node, $ctx);
+	}
+
+	return { ok => 1, count => scalar @rows, sinks => \@rows };
+}
+
 # Route delegation to a peer engine (P5 still-owed, job 00000197). Roadmap §8
 # rule 2: only the clock master executes hardware routes; a sink the plan names
 # on another machine is delegated to that machine's engine so one graph touches

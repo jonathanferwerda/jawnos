@@ -1573,6 +1573,8 @@ turning `manage` off returns the machine to today's behaviour with nothing stran
 
 ### P6 — Zones (2 weeks)
 
+**Manager-side discovery and zone state landed 2026-12-29 (job 00000198; the job stays open for its hardware/wire tail).** `audio_mdns_zone_node` / `audio_mdns_zone_nodes` in `Domain/Audio.pm` classify discovered `Platform::Mdns` avahi records into amp (F) and watch (E) audio nodes from the `audio` TXT key plus role/class, and `audio_zone_sink_state` / `audio_zone_sinks` project the declared-latency zone-bus sink: buffer frames from the advertised latency (the P6 amp range is 30–80 ms at 48 kHz), zone/address state, and the active / idle / idle-zero / sleep rule. `t/2289-audio-zone-sinks.t` pins TXT classification, printer skip, id dedup, buffer placement and the state transitions through avahi `-rtp` fixtures; discovery reuses the existing fixture-pinned `Platform::Mdns::parse_browse`. Still open under the same job: the live browse/publish wire, the engine (`engine/src/peer.rs` and the zone bus) playback with a stable amp buffer, and the watch sleep/idle timing on real hardware — no end-to-end amp/watch result is claimed without an ESP32+I2S node or the watch.
+
 Amp nodes (F) and the watch (E) as declared-latency sinks on their own bus, discovered over mDNS,
 with sleep and idle-to-zero. Scenes that address a zone are Stage's (`docs/stage-roadmap.md`); this
 phase supplies the sinks they recall.

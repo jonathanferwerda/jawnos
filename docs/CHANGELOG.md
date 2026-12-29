@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7846 - studio-audio #198 partial: mDNS zone sinks Audio.pm classifies mDNS amp/watch nodes (TXT audio/latency/zone) and projects declared-latency sink state; Loader registered; t/2289 + gate green (19 files, 1011 assertions). Slice open: live browse, amp playback, watch sleep need hardware; no trailer. P6 doc updated.
 - v0.1.7845 - downloads: the app release names 0.118.582 (jawnos-app-1580-0.118.582.apk)
 - v0.1.7844 - docs: record the jawn-web CSS cursor property and the Wayland/X11 cursor backends
 - jawn-web: build the CSS cursor property — inherited ComputedStyle cursor (keywords + url() list fallback), getComputedStyle cursor, Page::cursor_at over pointer-events hit boxes, and the window cursor on Wayland (wl_shm cursor surface) and X11 (cursor font glyph)
