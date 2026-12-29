@@ -40,6 +40,10 @@ like($lib, qr/pub struct QuantizedVector/, 'quantized vector is public');
 like($lib, qr/pub struct VectorIndex/, 'vector index is public');
 like($lib, qr/pub fn cosine\(/, 'cosine rerank scorer is public');
 like($lib, qr/rerank/i, 'quantized shortlist rerank is documented');
+like($lib, qr/pub fn serialize\(/, 'segment serialization is public');
+like($lib, qr/pub fn deserialize\(/, 'segment deserialization is public');
+like($lib, qr/FTS_CORRUPT_SEGMENT/, 'corrupt-segment stable code is carried');
+like($lib, qr/delta-varint/i, 'delta-varint posting encoding is documented');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

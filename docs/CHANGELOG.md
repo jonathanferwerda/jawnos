@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7855 - jawnql slice 5 (part 2, job 705): persisted delta-varint FTS posting segments with cross-checked load, plus implementation notes
 - v0.1.7854 - jawnql slice 1: storage crash-injection harness (WAL, checkpoint, superblock slots)
 - v0.1.7853 - CLI scripts batch 1: UTF-8 output layers for agent/MCP text scripts
 - v0.1.7852 - jawnql slice 4 (part 1, job 704): jawnql-functions SQLite scalar/aggregate/date/JSON1 library and jawnql-exec relational executor

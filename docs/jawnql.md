@@ -586,3 +586,34 @@ Guide/voice lookup gate.
   freshness for the native registry, write actions routed through the existing closed allow-list and
   confirmation gate, audit tests for surface/device restrictions and no arbitrary evaluation in
   jawnql.
+
+## Implementation notes — part landings (2026-12-29)
+
+The slices below landed as green part-1s through the landing queue on
+2026-12-29 (team 00000003, job 698); each job stays open until its
+storage/IR-backed remainder lands. Crate headers carry the detail.
+
+- **Slice 1 storage core (701):** page/WAL part 1 (`ef01116fa`),
+  crypto/codec (749, v0.1.7838), storage core (748, v0.1.7849). The FFI/CLI
+  half (750) is the remaining child.
+- **Slice 2 txn (702, v0.1.7839):** `jawnql-txn` — MVCC snapshot store,
+  first-committer-wins, serializable read-set validation, group commit
+  with one fsync per batch. Remaining: WAL-backed application of commits
+  and multi-process stress/crash tests with the storage slice.
+- **Slice 5 FTS (705, v0.1.7843 + part 2):** `jawnql-fts` — unicode61
+  tokenizer, positional inverted index, BM25, AND/OR/NOT/phrase/prefix
+  grammar, int8 quantized vectors with exact rerank, and persisted
+  delta-varint posting segments cross-checked on load (`FTS_CORRUPT_SEGMENT`).
+  Remaining: segment placement in the page layer and trigger-free
+  maintenance of the legacy FTS tables.
+- **Slice 8b cold (714, v0.1.7848):** `jawnql-cold` — columnar segments
+  (dictionary/RLE/delta/bitpacked/plain by measured size), null bitmaps,
+  zone maps with scan pruning, projection reads, delta overlay, segment
+  bytes round-trip. Remaining: measure on copies of the real collections
+  before enabling per collection.
+- **Slice 4 functions/exec (704, v0.1.7852):** `jawnql-functions` (SQLite
+  scalars/aggregates/CAST/LIKE/GLOB, unix-ms date/strftime with explicit
+  house offset, JSON1 subset) and `jawnql-exec` (scan/filter/project,
+  hash joins incl. LEFT, group-by, sort/limit; SQL three-valued logic).
+  Remaining: SQL lowering to the IR, CTEs/views and the
+  `sqlite_master`/`pragma` shims with the query-core slice (703).

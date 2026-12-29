@@ -67,6 +67,8 @@ pub enum FtsError {
     Parse(String),
     /// A phrase/prefix term tokenized to nothing.
     EmptyTerm,
+    /// Serialized segment bytes were truncated or failed cross-checks.
+    CorruptSegment(String),
 }
 
 impl FtsError {
@@ -75,6 +77,7 @@ impl FtsError {
         match self {
             FtsError::Parse(_) => "FTS_PARSE",
             FtsError::EmptyTerm => "FTS_EMPTY_TERM",
+            FtsError::CorruptSegment(_) => "FTS_CORRUPT_SEGMENT",
         }
     }
 }
@@ -84,6 +87,7 @@ impl fmt::Display for FtsError {
         match self {
             FtsError::Parse(msg) => write!(f, "fts parse error: {}", msg),
             FtsError::EmptyTerm => write!(f, "fts query term is empty after tokenization"),
+            FtsError::CorruptSegment(msg) => write!(f, "fts segment corrupt: {}", msg),
         }
     }
 }
@@ -538,6 +542,183 @@ impl FtsIndex {
         hits.truncate(limit.max(1));
         Ok(hits)
     }
+
+    /// Total postings across all terms.
+    pub fn posting_count(&self) -> usize {
+        self.postings.values().map(|list| list.len()).sum()
+    }
+
+    /// Serialize the index as a persisted segment (part 2): magic,
+    /// documents verbatim, then per-term postings delta-varint encoded
+    /// (doc-id deltas; position deltas within one document+field).
+    pub fn serialize(&self) -> Vec<u8> {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(b"JQFTS1\0\0");
+        buf.extend_from_slice(&(self.documents.len() as u32).to_le_bytes());
+        for (doc_id, fields) in &self.documents {
+            buf.extend_from_slice(&doc_id.to_le_bytes());
+            buf.extend_from_slice(&(fields.len() as u32).to_le_bytes());
+            for field in fields {
+                buf.extend_from_slice(&(field.len() as u32).to_le_bytes());
+                buf.extend_from_slice(field.as_bytes());
+            }
+        }
+        buf.extend_from_slice(&(self.postings.len() as u32).to_le_bytes());
+        for (term, list) in &self.postings {
+            buf.extend_from_slice(&(term.len() as u32).to_le_bytes());
+            buf.extend_from_slice(term.as_bytes());
+            let mut sorted: Vec<Posting> = list.clone();
+            sorted.sort();
+            buf.extend_from_slice(&(sorted.len() as u32).to_le_bytes());
+            let (mut prev_doc, mut prev_field, mut prev_pos) = (0u64, 0usize, 0usize);
+            for posting in &sorted {
+                write_varint(&mut buf, posting.doc_id - prev_doc);
+                write_varint(&mut buf, posting.field as u64);
+                let pos_code = if posting.doc_id == prev_doc && posting.field == prev_field {
+                    posting.position - prev_pos
+                } else {
+                    posting.position
+                };
+                write_varint(&mut buf, pos_code as u64);
+                prev_doc = posting.doc_id;
+                prev_field = posting.field;
+                prev_pos = posting.position;
+            }
+        }
+        buf
+    }
+
+    /// Parse a segment written by [`FtsIndex::serialize`]. The stored
+    /// postings are cross-checked against a rebuild from the stored
+    /// documents; any mismatch (or truncation) is
+    /// [`FtsError::CorruptSegment`].
+    pub fn deserialize(bytes: &[u8]) -> Result<Self, FtsError> {
+        let corrupt = |msg: &str| FtsError::CorruptSegment(msg.to_string());
+        if bytes.get(..8) != Some(&b"JQFTS1\0\0"[..]) {
+            return Err(corrupt("bad segment magic"));
+        }
+        let mut pos = 8usize;
+        let take_u32 = |bytes: &[u8], pos: &mut usize| -> Result<u32, FtsError> {
+            let raw = bytes
+                .get(*pos..*pos + 4)
+                .ok_or_else(|| corrupt("truncated segment"))?;
+            *pos += 4;
+            Ok(u32::from_le_bytes(raw.try_into().expect("4 bytes")))
+        };
+        let doc_count = take_u32(bytes, &mut pos)? as usize;
+        let mut documents: BTreeMap<DocId, Vec<String>> = BTreeMap::new();
+        for _ in 0..doc_count {
+            let raw_id = bytes
+                .get(pos..pos + 8)
+                .ok_or_else(|| corrupt("truncated document id"))?;
+            pos += 8;
+            let doc_id = u64::from_le_bytes(raw_id.try_into().expect("8 bytes"));
+            let field_count = take_u32(bytes, &mut pos)? as usize;
+            let mut fields = Vec::with_capacity(field_count);
+            for _ in 0..field_count {
+                let len = take_u32(bytes, &mut pos)? as usize;
+                let raw = bytes
+                    .get(pos..pos + len)
+                    .ok_or_else(|| corrupt("truncated field"))?;
+                pos += len;
+                fields.push(
+                    String::from_utf8(raw.to_vec())
+                        .map_err(|_| corrupt("invalid field utf-8"))?,
+                );
+            }
+            documents.insert(doc_id, fields);
+        }
+        let term_count = take_u32(bytes, &mut pos)? as usize;
+        let mut postings: BTreeMap<String, Vec<Posting>> = BTreeMap::new();
+        for _ in 0..term_count {
+            let len = take_u32(bytes, &mut pos)? as usize;
+            let raw_term = bytes
+                .get(pos..pos + len)
+                .ok_or_else(|| corrupt("truncated term"))?;
+            pos += len;
+            let term = String::from_utf8(raw_term.to_vec())
+                .map_err(|_| corrupt("invalid term utf-8"))?;
+            let count = take_u32(bytes, &mut pos)? as usize;
+            let mut list = Vec::with_capacity(count);
+            let (mut prev_doc, mut prev_field, mut prev_pos) = (0u64, 0usize, 0usize);
+            for _ in 0..count {
+                let doc_delta = read_varint(bytes, &mut pos)?;
+                let field = read_varint(bytes, &mut pos)? as usize;
+                let pos_code = read_varint(bytes, &mut pos)? as usize;
+                let doc_id = prev_doc + doc_delta;
+                let position = if doc_delta == 0 && field == prev_field {
+                    prev_pos + pos_code
+                } else {
+                    pos_code
+                };
+                if !documents.contains_key(&doc_id) {
+                    return Err(corrupt("posting for unknown document"));
+                }
+                list.push(Posting {
+                    doc_id,
+                    field,
+                    position,
+                });
+                prev_doc = doc_id;
+                prev_field = field;
+                prev_pos = position;
+            }
+            postings.insert(term, list);
+        }
+        if pos != bytes.len() {
+            return Err(corrupt("trailing bytes after segment"));
+        }
+        // Cross-check: a rebuild from the stored documents must produce
+        // exactly the stored postings (sorted).
+        let mut rebuilt = FtsIndex::new();
+        for (doc_id, fields) in &documents {
+            let refs: Vec<&str> = fields.iter().map(String::as_str).collect();
+            rebuilt.add_document(*doc_id, &refs);
+        }
+        let mut stored_sorted: BTreeMap<String, Vec<Posting>> = postings.clone();
+        for list in stored_sorted.values_mut() {
+            list.sort();
+        }
+        if stored_sorted != rebuilt.postings {
+            return Err(corrupt("postings do not match documents"));
+        }
+        Ok(FtsIndex {
+            documents,
+            postings,
+            doc_lengths: rebuilt.doc_lengths,
+        })
+    }
+}
+
+fn write_varint(buf: &mut Vec<u8>, mut value: u64) {
+    loop {
+        let byte = (value & 0x7f) as u8;
+        value >>= 7;
+        if value == 0 {
+            buf.push(byte);
+            return;
+        }
+        buf.push(byte | 0x80);
+    }
+}
+
+fn read_varint(bytes: &[u8], pos: &mut usize) -> Result<u64, FtsError> {
+    let mut value = 0u64;
+    let mut shift = 0u32;
+    loop {
+        let byte = *bytes
+            .get(*pos)
+            .ok_or_else(|| FtsError::CorruptSegment("truncated varint".to_string()))?;
+        *pos += 1;
+        value |= ((byte & 0x7f) as u64) << shift;
+        if byte & 0x80 == 0 {
+            return Ok(value);
+        }
+        shift += 7;
+        if shift > 63 {
+            return Err(FtsError::CorruptSegment("varint overflow".to_string()));
+        }
+    }
 }
 
 /// A per-vector int8 scalar quantization: code `c` reconstructs to
@@ -833,5 +1014,84 @@ mod tests {
         assert_eq!(cosine(&[1.0], &[1.0, 2.0]), 0.0);
         assert!((cosine(&[1.0, 0.0], &[1.0, 0.0]) - 1.0).abs() < 1e-12);
         assert!((cosine(&[1.0, 0.0], &[0.0, 1.0])).abs() < 1e-12);
+    }
+
+    #[test]
+    fn segment_round_trip_preserves_search_results() {
+        let mut index = FtsIndex::new();
+        index.add_document(7, &["the quick brown fox", "jumps over"]);
+        index.add_document(3, &["quick quick hare", "the fox"]);
+        index.add_text(9, "an unrelated tax report");
+        let postings_before = index.posting_count();
+        assert!(postings_before > 10);
+        let bytes = index.serialize();
+        let restored = FtsIndex::deserialize(&bytes).unwrap();
+        assert_eq!(restored.document_count(), 3);
+        assert_eq!(restored.posting_count(), postings_before);
+        for query in ["quick", "\"quick brown\"", "fox OR hare", "quick NOT hare"] {
+            let before: Vec<(DocId, i64)> = index
+                .search(query, 10)
+                .unwrap()
+                .iter()
+                .map(|h| (h.doc_id, (h.score * 1e9) as i64))
+                .collect();
+            let after: Vec<(DocId, i64)> = restored
+                .search(query, 10)
+                .unwrap()
+                .iter()
+                .map(|h| (h.doc_id, (h.score * 1e9) as i64))
+                .collect();
+            assert_eq!(before, after, "query {query}");
+        }
+    }
+
+    #[test]
+    fn segment_delta_postings_beat_naive_encoding() {
+        let mut index = FtsIndex::new();
+        let mut raw_text_bytes = 0usize;
+        for doc in 0..200u64 {
+            let text = format!("the quick brown fox doc{doc} jumps over the lazy dog {doc}");
+            raw_text_bytes += text.len();
+            index.add_text(doc, &text);
+        }
+        let segment = index.serialize();
+        // Naive postings would cost 24 bytes each (3 x u64); the delta
+        // section must keep the whole segment below raw text + naive.
+        let naive_postings = index.posting_count() * 24;
+        assert!(
+            segment.len() < raw_text_bytes + naive_postings,
+            "segment {} vs raw {} + naive {}",
+            segment.len(),
+            raw_text_bytes,
+            naive_postings
+        );
+        // The delta-varint posting payload is far below the naive
+        // 24-bytes-per-posting encoding the segment replaces.
+        assert!(segment.len() < raw_text_bytes + naive_postings / 2);
+    }
+
+    #[test]
+    fn segment_corruption_is_refused() {
+        let mut index = FtsIndex::new();
+        index.add_text(1, "hello brave new world");
+        let bytes = index.serialize();
+        assert_eq!(
+            FtsIndex::deserialize(&bytes[..20]).unwrap_err().code(),
+            "FTS_CORRUPT_SEGMENT"
+        );
+        let mut tampered = bytes.clone();
+        let last = tampered.len() - 1;
+        tampered[last] ^= 0xff;
+        // Tampering may still parse but must fail the cross-check, or be
+        // out of range; either way it is refused as corrupt.
+        match FtsIndex::deserialize(&tampered) {
+            Err(FtsError::CorruptSegment(_)) => {}
+            Ok(_) => panic!("tampered segment must not deserialize"),
+            Err(other) => panic!("expected corrupt-segment error, got {other:?}"),
+        }
+        assert_eq!(
+            FtsIndex::deserialize(b"not a segment").unwrap_err().code(),
+            "FTS_CORRUPT_SEGMENT"
+        );
     }
 }
