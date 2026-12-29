@@ -2248,6 +2248,22 @@ is(sprintf('%.4f', $early_rests->{'rests'}[0]{'stop_hour'}), sprintf('%.4f', $la
 		{ app => 'a', wave => 16 }, { app => 'b', wave => 16 }, { app => 'c', wave => 18 },
 	], 1, 16);
 	is_deeply([ map { $_->{'app'} } @{$hk2} ], [qw(a b)], 'the current wave still survives a short reach');
+	# Clock plausibility: an evening step is not offered at 1am however its
+	# gap reads, and a step seen at this hour is. Sessions are built in the
+	# suite's UTC frame; the house zone shifts samples and query alike.
+	my @night_sessions;
+	for my $d (1 .. 8) {
+		my $nb = JawnOSTest::ts(2026, 12, $d, 14, 0);
+		push @night_sessions, { seq => [qw(wake_up evening_tea night_water)],
+			times => [ $nb, $nb + 690 * 60000, $nb + 970 * 60000 ], start => $nb };
+	}
+	my $nscan = { sessions => \@night_sessions, apps => {}, done => {},
+		day => { start => JawnOSTest::ts(2026, 12, 11, 14, 0) }, current => {},
+		pause => 20 * 60 * 1000, running => {}, last => { app => 'wake_up' }, last_two => ['wake_up'] };
+	my $night_head = subs::clothesline_occurrence_head($nscan, JawnOSTest::ts(2026, 12, 11, 14, 0) + 983 * 60000);
+	my @night_apps = map { $_->{'app'} } @{ $night_head->{'list'} };
+	ok(!(grep({ $_ eq 'evening_tea' } @night_apps)), 'an evening-only step is not offered at 1am');
+	ok((grep({ $_ eq 'night_water' } @night_apps)), 'a step seen at this hour still is');
 }
 
 done_testing();

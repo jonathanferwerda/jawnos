@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7777 - clothesline clock gate: slot never seen near this clock time is not offered
 - v0.1.7776 - thejawn overlay: consume the native manual spot from metrics
 - v0.1.7775 - agent names: 300-name pool (200 new, 150 European names) and shuffled recommendations
 - v0.1.7774 - clothesline assembly: carry delta_min/elapsed_min/hour onto hung items

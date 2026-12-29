@@ -3550,6 +3550,20 @@ sub clothesline_occurrence_head {
 		my $elapsed = &{$median}($slot->{'elapsed'});
 		my $clock = &{$median}($slot->{'clock'});
 		next unless defined $elapsed || defined $clock;
+		# Clock plausibility: a slot that has never happened within ninety
+		# minutes of this clock time is not offered now, however its elapsed
+		# or gap frame reads - tea at twenty hundred hours does not come
+		# round again at one in the morning because its pooled gap elapsed.
+		# Six sightings are the least that may judge a clock time.
+		if (!$all && defined $now_clock && ref $slot->{'clock'} eq 'ARRAY' && @{ $slot->{'clock'} } >= 6) {
+			my $nearest = 1440;
+			foreach my $cm (@{ $slot->{'clock'} }) {
+				my $d = abs($cm - $now_clock);
+				$d = 1440 - $d if $d > 720;
+				$nearest = $d if $d < $nearest;
+			}
+			next if $nearest > 90;
+		}
 		# P(this occurrence is kept | the previous one was): the unconditional
 		# rate would bury a cycling step's seventh time under its first's,
 		# though a day that took it six times takes it a seventh nearly always.
