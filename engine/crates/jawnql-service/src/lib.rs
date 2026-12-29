@@ -1,11 +1,38 @@
-//! jawnql-service: the `jawnqld` local service, client authentication, key
-//! isolation and foreground phone operation.
+//! jawnql-service: the jawnqld service core — binary streaming protocol,
+//! per-process session auth and status metrics (slice 6 part 1, job 768;
+//! parent job 706).
 //!
-//! Slice 0d modular-workspace skeleton (docs/jawnql.md decision 16). The
-//! daemon, local client auth and key isolation land in slice 6; this crate
-//! fixes the service boundary, the `service` feature flag and a green smoke
-//! test. Depending only on [`jawnql_types`] means a service-only change does
-//! not rebuild the storage/query crates.
+//! Split from the parent slice so it can land disjoint from the FFI/CLI
+//! and Perl paths. The rules implemented here are the ones the daemon
+//! loop (a later part) must not re-decide:
+//!
+//! * **Framing.** Length-prefixed binary frames over a persistent stream:
+//!   `u32 payload_len | u8 opcode | u8 flags | u16 reserved | u32
+//!   request_id | payload`. Payloads are capped ([`MAX_PAYLOAD`]); the
+//!   incremental [`FrameDecoder`] tolerates arbitrary feed splits, which
+//!   is what a socket loop needs.
+//! * **Sessions and tokens.** `Hello` registers a *process* session and
+//!   issues a 128-bit token. Only a hash of the token is stored — never
+//!   the database DEK, which never leaves the key holder (later part);
+//!   every non-Hello request must present `(session_id, token)` and is
+//!   refused with `SVC_UNAUTHORIZED` otherwise. Token derivation is a
+//!   seeded splitmix64 for this part; the daemon seeds it from the OS
+//!   RNG and the comparison is against the stored hash only.
+//! * **Handler seam.** [`ServiceHandler`] is the embedded-mode boundary:
+//!   the storage-backed daemon (txn + storage crates) and the test
+//!   harness implement the same trait. Handler conflicts and errors come
+//!   back as `Error` frames, never as dropped connections.
+//! * **Status metrics.** [`StatusMetrics`] is the `jawnql status`
+//!   surface: commits, conflicts, queries, fsyncs, wakeups, cache
+//!   hits/misses, WAL bytes and query-latency percentiles, encoded as a
+//!   fixed counter sequence the Monitor page consumes.
+//!
+//! The socket accept loop, shared page cache ownership and the
+//! foreground phone service land in later parts of job 706, on top of
+//! this core.
+
+use std::collections::BTreeMap;
+use std::fmt;
 
 /// Package/crate name for per-crate `-p` test selection and build_jawnql.pl.
 pub const CRATE_NAME: &str = "jawnql-service";
@@ -13,18 +40,828 @@ pub const CRATE_NAME: &str = "jawnql-service";
 /// Crate version from the package manifest.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Largest accepted frame payload (16 MiB).
+pub const MAX_PAYLOAD: usize = 16 * 1024 * 1024;
+
+/// Session token length in bytes.
+pub const TOKEN_LEN: usize = 16;
+
+/// Protocol version offered in Hello.
+pub const PROTOCOL_VERSION: u16 = 1;
+
+/// Frame opcodes on the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Opcode {
+    /// Register a session; reply carries (session_id, token).
+    Hello = 1,
+    /// Re-authenticate an existing session.
+    Auth = 2,
+    /// Run a query payload through the handler.
+    Query = 3,
+    /// Commit a write payload through the handler.
+    Commit = 4,
+    /// Ask for status metrics.
+    Status = 5,
+    /// Successful result payload.
+    Result = 6,
+    /// Error payload: stable code string + message.
+    Error = 7,
+    /// Close the session.
+    Bye = 8,
+}
+
+impl Opcode {
+    fn from_tag(tag: u8) -> Option<Self> {
+        match tag {
+            1 => Some(Opcode::Hello),
+            2 => Some(Opcode::Auth),
+            3 => Some(Opcode::Query),
+            4 => Some(Opcode::Commit),
+            5 => Some(Opcode::Status),
+            6 => Some(Opcode::Result),
+            7 => Some(Opcode::Error),
+            8 => Some(Opcode::Bye),
+            _ => None,
+        }
+    }
+}
+
+/// Why a frame or request was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServiceError {
+    /// Payload length exceeded [`MAX_PAYLOAD`].
+    FrameTooLarge(usize),
+    /// Truncated or malformed frame bytes.
+    BadFrame(String),
+    /// Unknown opcode byte.
+    UnknownOpcode(u8),
+    /// Missing/stale session or wrong token.
+    Unauthorized,
+    /// The embedded handler refused (e.g. a write conflict).
+    Handler(String),
+}
+
+impl ServiceError {
+    /// Stable machine-readable code.
+    pub fn code(&self) -> &'static str {
+        match self {
+            ServiceError::FrameTooLarge(_) => "SVC_FRAME_TOO_LARGE",
+            ServiceError::BadFrame(_) => "SVC_BAD_FRAME",
+            ServiceError::UnknownOpcode(_) => "SVC_UNKNOWN_OPCODE",
+            ServiceError::Unauthorized => "SVC_UNAUTHORIZED",
+            ServiceError::Handler(_) => "SVC_HANDLER_ERROR",
+        }
+    }
+}
+
+impl fmt::Display for ServiceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ServiceError::FrameTooLarge(len) => write!(f, "frame payload {} exceeds cap", len),
+            ServiceError::BadFrame(msg) => write!(f, "bad frame: {}", msg),
+            ServiceError::UnknownOpcode(tag) => write!(f, "unknown opcode {}", tag),
+            ServiceError::Unauthorized => write!(f, "unauthorized: bad or missing session token"),
+            ServiceError::Handler(msg) => write!(f, "handler error: {}", msg),
+        }
+    }
+}
+
+impl std::error::Error for ServiceError {}
+
+/// One decoded frame.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Frame {
+    /// What the payload means.
+    pub opcode: Opcode,
+    /// Caller-chosen correlation id (echoed in the reply).
+    pub request_id: u32,
+    /// Reserved flags byte (0 in this part).
+    pub flags: u8,
+    /// Payload bytes.
+    pub payload: Vec<u8>,
+}
+
+impl Frame {
+    /// A frame with no flags.
+    pub fn new(opcode: Opcode, request_id: u32, payload: Vec<u8>) -> Self {
+        Frame {
+            opcode,
+            request_id,
+            flags: 0,
+            payload,
+        }
+    }
+
+    /// Encode to wire bytes.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut buf = Vec::with_capacity(12 + self.payload.len());
+        buf.extend_from_slice(&(self.payload.len() as u32).to_le_bytes());
+        buf.push(self.opcode as u8);
+        buf.push(self.flags);
+        buf.extend_from_slice(&0u16.to_le_bytes());
+        buf.extend_from_slice(&self.request_id.to_le_bytes());
+        buf.extend_from_slice(&self.payload);
+        buf
+    }
+
+    /// Decode exactly one frame from the front of `bytes`, returning it
+    /// and the consumed length. `Ok(None)` means more bytes are needed.
+    pub fn decode_prefix(bytes: &[u8]) -> Result<Option<(Frame, usize)>, ServiceError> {
+        if bytes.len() < 12 {
+            return Ok(None);
+        }
+        let payload_len = u32::from_le_bytes(bytes[0..4].try_into().expect("4 bytes")) as usize;
+        if payload_len > MAX_PAYLOAD {
+            return Err(ServiceError::FrameTooLarge(payload_len));
+        }
+        if bytes.len() < 12 + payload_len {
+            return Ok(None);
+        }
+        let opcode = Opcode::from_tag(bytes[4]).ok_or(ServiceError::UnknownOpcode(bytes[4]))?;
+        let flags = bytes[5];
+        let request_id = u32::from_le_bytes(bytes[8..12].try_into().expect("4 bytes"));
+        Ok(Some((
+            Frame {
+                opcode,
+                request_id,
+                flags,
+                payload: bytes[12..12 + payload_len].to_vec(),
+            },
+            12 + payload_len,
+        )))
+    }
+}
+
+/// Incremental frame decoder over a byte stream: feed arbitrary chunks,
+/// pull complete frames out.
+#[derive(Debug, Default)]
+pub struct FrameDecoder {
+    buffer: Vec<u8>,
+}
+
+impl FrameDecoder {
+    /// An empty decoder.
+    pub fn new() -> Self {
+        FrameDecoder::default()
+    }
+
+    /// Append stream bytes.
+    pub fn feed(&mut self, bytes: &[u8]) {
+        self.buffer.extend_from_slice(bytes);
+    }
+
+    /// Bytes currently buffered (a partial frame).
+    pub fn buffered(&self) -> usize {
+        self.buffer.len()
+    }
+
+    /// Pull the next complete frame, if one is buffered.
+    pub fn next_frame(&mut self) -> Result<Option<Frame>, ServiceError> {
+        match Frame::decode_prefix(&self.buffer)? {
+            Some((frame, consumed)) => {
+                self.buffer.drain(..consumed);
+                Ok(Some(frame))
+            }
+            None => Ok(None),
+        }
+    }
+}
+
+fn splitmix64(mut state: u64) -> u64 {
+    state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    let mut z = state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+fn token_hash(token: &[u8]) -> u64 {
+    let mut state = 0xcbf2_9ce4_8422_2325u64;
+    for byte in token {
+        state = splitmix64(state ^ *byte as u64);
+    }
+    state
+}
+
+/// One registered process session. Only the token *hash* is kept.
+#[derive(Debug, Clone)]
+pub struct Session {
+    /// Session id issued at Hello.
+    pub id: u64,
+    /// Client/process name from Hello.
+    pub client_name: String,
+    /// Stored hash of the issued token.
+    token_hash: u64,
+    /// Queries served on this session.
+    pub queries: u64,
+    /// Commits served on this session.
+    pub commits: u64,
+}
+
+/// The session registry: Hello issues, Auth/Query/Commit present.
+#[derive(Debug)]
+pub struct SessionRegistry {
+    sessions: BTreeMap<u64, Session>,
+    next_id: u64,
+    seed: u64,
+    issued: u64,
+}
+
+impl SessionRegistry {
+    /// A registry whose tokens derive from `seed` (the daemon passes OS
+    /// randomness here; tests pass a fixed seed).
+    pub fn with_seed(seed: u64) -> Self {
+        SessionRegistry {
+            sessions: BTreeMap::new(),
+            next_id: 1,
+            seed,
+            issued: 0,
+        }
+    }
+
+    /// Register a session from Hello; returns (session_id, token).
+    pub fn hello(&mut self, client_name: &str) -> (u64, [u8; TOKEN_LEN]) {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.issued += 1;
+        let mut token = [0u8; TOKEN_LEN];
+        let mut state = self.seed ^ id.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        for chunk in token.chunks_mut(8) {
+            state = splitmix64(state ^ self.issued);
+            chunk.copy_from_slice(&state.to_le_bytes()[..chunk.len()]);
+        }
+        let hash = token_hash(&token);
+        self.sessions.insert(
+            id,
+            Session {
+                id,
+                client_name: client_name.to_string(),
+                token_hash: hash,
+                queries: 0,
+                commits: 0,
+            },
+        );
+        (id, token)
+    }
+
+    /// Sessions currently registered.
+    pub fn len(&self) -> usize {
+        self.sessions.len()
+    }
+
+    /// Whether no session is registered.
+    pub fn is_empty(&self) -> bool {
+        self.sessions.is_empty()
+    }
+
+    /// Look a session up by id (metadata only; no token material).
+    pub fn session(&self, id: u64) -> Option<&Session> {
+        self.sessions.get(&id)
+    }
+
+    /// Verify a presented token for a session (hash comparison).
+    pub fn authenticate(&self, id: u64, token: &[u8]) -> bool {
+        self.sessions
+            .get(&id)
+            .map(|session| session.token_hash == token_hash(token))
+            .unwrap_or(false)
+    }
+
+    /// Count one served query/commit against a session.
+    pub fn record(&mut self, id: u64, commit: bool) {
+        if let Some(session) = self.sessions.get_mut(&id) {
+            if commit {
+                session.commits += 1;
+            } else {
+                session.queries += 1;
+            }
+        }
+    }
+
+    /// Drop a session (Bye/disconnect); false when it was absent.
+    pub fn close(&mut self, id: u64) -> bool {
+        self.sessions.remove(&id).is_some()
+    }
+}
+
+/// Counters-tense handler report merged into every Status reply.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct HandlerStatus {
+    /// WAL bytes currently held.
+    pub wal_bytes: u64,
+    /// Page-cache hits.
+    pub cache_hits: u64,
+    /// Page-cache misses.
+    pub cache_misses: u64,
+    /// Fsyncs the handler performed.
+    pub fsyncs: u64,
+    /// Wakeups (polling-avoidance accounting).
+    pub wakeups: u64,
+}
+
+/// The embedded-mode boundary between protocol and storage.
+pub trait ServiceHandler {
+    /// Run a read/query payload; bytes are opaque to the service core.
+    fn query(&mut self, payload: &[u8]) -> Result<Vec<u8>, ServiceError>;
+    /// Commit a write payload; returns the assigned commit id.
+    fn commit(&mut self, payload: &[u8]) -> Result<u64, ServiceError>;
+    /// Handler-side counters for Status.
+    fn handler_status(&self) -> HandlerStatus;
+}
+
+/// The `jawnql status` metrics surface.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct StatusMetrics {
+    /// Sessions currently registered.
+    pub sessions: u64,
+    /// Queries served.
+    pub queries: u64,
+    /// Commits applied.
+    pub commits: u64,
+    /// Commits refused (conflicts).
+    pub conflicts: u64,
+    /// Unauthorized requests refused.
+    pub auth_failures: u64,
+    /// Handler-reported counters.
+    pub handler: HandlerStatus,
+    /// Recent query latencies in milliseconds (ring of the last 1024).
+    pub latencies_ms: Vec<u64>,
+}
+
+impl StatusMetrics {
+    /// Approximate percentile of recorded query latencies (0 when none).
+    pub fn latency_percentile(&self, percentile: u32) -> u64 {
+        if self.latencies_ms.is_empty() {
+            return 0;
+        }
+        let mut sorted = self.latencies_ms.clone();
+        sorted.sort_unstable();
+        let rank = ((percentile.min(100) as usize) * (sorted.len() - 1)) / 100;
+        sorted[rank]
+    }
+
+    /// Encode as a fixed u64 counter sequence (the Status payload).
+    pub fn encode(&self) -> Vec<u8> {
+        let mut buf = Vec::new();
+        for value in [
+            self.sessions,
+            self.queries,
+            self.commits,
+            self.conflicts,
+            self.auth_failures,
+            self.handler.wal_bytes,
+            self.handler.cache_hits,
+            self.handler.cache_misses,
+            self.handler.fsyncs,
+            self.handler.wakeups,
+            self.latency_percentile(50),
+            self.latency_percentile(95),
+            self.latency_percentile(99),
+        ] {
+            buf.extend_from_slice(&value.to_le_bytes());
+        }
+        buf
+    }
+
+    /// Decode a Status payload written by [`StatusMetrics::encode`]
+    /// (latencies themselves are not carried; percentiles are decoded
+    /// into single-entry samples so re-encoding stays stable).
+    pub fn decode(bytes: &[u8]) -> Result<Self, ServiceError> {
+        if bytes.len() != 13 * 8 {
+            return Err(ServiceError::BadFrame(
+                "status payload has wrong length".to_string(),
+            ));
+        }
+        let mut values = [0u64; 13];
+        for (idx, chunk) in bytes.chunks_exact(8).enumerate() {
+            values[idx] = u64::from_le_bytes(chunk.try_into().expect("8 bytes"));
+        }
+        Ok(StatusMetrics {
+            sessions: values[0],
+            queries: values[1],
+            commits: values[2],
+            conflicts: values[3],
+            auth_failures: values[4],
+            handler: HandlerStatus {
+                wal_bytes: values[5],
+                cache_hits: values[6],
+                cache_misses: values[7],
+                fsyncs: values[8],
+                wakeups: values[9],
+            },
+            latencies_ms: vec![values[10], values[11], values[12]],
+        })
+    }
+}
+
+/// The service core: sessions + metrics around one handler.
+pub struct ServiceCore<H: ServiceHandler> {
+    handler: H,
+    registry: SessionRegistry,
+    queries: u64,
+    commits: u64,
+    conflicts: u64,
+    auth_failures: u64,
+    latencies_ms: Vec<u64>,
+}
+
+impl<H: ServiceHandler> ServiceCore<H> {
+    /// A core over `handler` with token seed `seed`.
+    pub fn new(handler: H, seed: u64) -> Self {
+        ServiceCore {
+            handler,
+            registry: SessionRegistry::with_seed(seed),
+            queries: 0,
+            commits: 0,
+            conflicts: 0,
+            auth_failures: 0,
+            latencies_ms: Vec::new(),
+        }
+    }
+
+    /// The session registry (metadata views).
+    pub fn registry(&self) -> &SessionRegistry {
+        &self.registry
+    }
+
+    /// Record one query latency sample (transport loop supplies timings).
+    pub fn record_latency(&mut self, ms: u64) {
+        self.latencies_ms.push(ms);
+        if self.latencies_ms.len() > 1024 {
+            self.latencies_ms.remove(0);
+        }
+    }
+
+    /// Current merged status snapshot.
+    pub fn status(&self) -> StatusMetrics {
+        StatusMetrics {
+            sessions: self.registry.len() as u64,
+            queries: self.queries,
+            commits: self.commits,
+            conflicts: self.conflicts,
+            auth_failures: self.auth_failures,
+            handler: self.handler.handler_status(),
+            latencies_ms: self.latencies_ms.clone(),
+        }
+    }
+
+    fn error_frame(&self, request_id: u32, error: &ServiceError) -> Frame {
+        let mut payload = Vec::new();
+        payload.extend_from_slice(error.code().as_bytes());
+        payload.push(0);
+        payload.extend_from_slice(error.to_string().as_bytes());
+        Frame::new(Opcode::Error, request_id, payload)
+    }
+
+    fn authenticated_payload(
+        &mut self,
+        frame: &Frame,
+    ) -> Result<(u64, Vec<u8>), ServiceError> {
+        let payload = &frame.payload;
+        if payload.len() < 8 + TOKEN_LEN {
+            self.auth_failures += 1;
+            return Err(ServiceError::Unauthorized);
+        }
+        let session_id = u64::from_le_bytes(payload[0..8].try_into().expect("8 bytes"));
+        let token = &payload[8..8 + TOKEN_LEN];
+        if !self.registry.authenticate(session_id, token) {
+            self.auth_failures += 1;
+            return Err(ServiceError::Unauthorized);
+        }
+        Ok((session_id, payload[8 + TOKEN_LEN..].to_vec()))
+    }
+
+    /// Handle one request frame, returning the reply frame.
+    pub fn handle(&mut self, frame: &Frame) -> Result<Frame, ServiceError> {
+        match frame.opcode {
+            Opcode::Hello => {
+                // Payload: u16 name_len | name | u16 protocol version.
+                if frame.payload.len() < 2 {
+                    return Err(ServiceError::BadFrame("short hello".to_string()));
+                }
+                let name_len =
+                    u16::from_le_bytes(frame.payload[0..2].try_into().expect("2 bytes")) as usize;
+                let name_bytes = frame
+                    .payload
+                    .get(2..2 + name_len)
+                    .ok_or_else(|| ServiceError::BadFrame("short hello name".to_string()))?;
+                let name = String::from_utf8_lossy(name_bytes).into_owned();
+                let (session_id, token) = self.registry.hello(&name);
+                let mut payload = Vec::new();
+                payload.extend_from_slice(&session_id.to_le_bytes());
+                payload.extend_from_slice(&token);
+                Ok(Frame::new(Opcode::Result, frame.request_id, payload))
+            }
+            Opcode::Auth => {
+                let (session_id, _) = self.authenticated_payload(frame)?;
+                let _ = session_id;
+                Ok(Frame::new(Opcode::Result, frame.request_id, vec![1]))
+            }
+            Opcode::Query => match self.authenticated_payload(frame) {
+                Ok((session_id, body)) => {
+                    self.registry.record(session_id, false);
+                    self.queries += 1;
+                    match self.handler.query(&body) {
+                        Ok(result) => Ok(Frame::new(Opcode::Result, frame.request_id, result)),
+                        Err(error) => Ok(self.error_frame(frame.request_id, &error)),
+                    }
+                }
+                Err(error) => Ok(self.error_frame(frame.request_id, &error)),
+            },
+            Opcode::Commit => match self.authenticated_payload(frame) {
+                Ok((session_id, body)) => match self.handler.commit(&body) {
+                    Ok(commit_id) => {
+                        self.registry.record(session_id, true);
+                        self.commits += 1;
+                        Ok(Frame::new(
+                            Opcode::Result,
+                            frame.request_id,
+                            commit_id.to_le_bytes().to_vec(),
+                        ))
+                    }
+                    Err(error) => {
+                        self.conflicts += 1;
+                        Ok(self.error_frame(frame.request_id, &error))
+                    }
+                },
+                Err(error) => Ok(self.error_frame(frame.request_id, &error)),
+            },
+            Opcode::Status => match self.authenticated_payload(frame) {
+                Ok(_) => Ok(Frame::new(
+                    Opcode::Result,
+                    frame.request_id,
+                    self.status().encode(),
+                )),
+                Err(error) => Ok(self.error_frame(frame.request_id, &error)),
+            },
+            Opcode::Bye => match self.authenticated_payload(frame) {
+                Ok((session_id, _)) => {
+                    self.registry.close(session_id);
+                    Ok(Frame::new(Opcode::Result, frame.request_id, Vec::new()))
+                }
+                Err(error) => Ok(self.error_frame(frame.request_id, &error)),
+            },
+            Opcode::Result | Opcode::Error => Err(ServiceError::BadFrame(
+                "result/error frames are replies, not requests".to_string(),
+            )),
+        }
+    }
+}
+
+/// Encode a Hello payload (client name + protocol version).
+pub fn encode_hello(client_name: &str) -> Vec<u8> {
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&(client_name.len() as u16).to_le_bytes());
+    payload.extend_from_slice(client_name.as_bytes());
+    payload.extend_from_slice(&PROTOCOL_VERSION.to_le_bytes());
+    payload
+}
+
+/// Prepend the (session_id, token) auth prefix to a request body.
+pub fn authenticated_body(session_id: u64, token: &[u8], body: &[u8]) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(8 + TOKEN_LEN + body.len());
+    payload.extend_from_slice(&session_id.to_le_bytes());
+    payload.extend_from_slice(&token[..TOKEN_LEN.min(token.len())]);
+    payload.resize(8 + TOKEN_LEN, 0);
+    payload.extend_from_slice(body);
+    payload
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(Default)]
+    struct StubHandler {
+        next_commit: u64,
+        fail_commits: bool,
+    }
+
+    impl ServiceHandler for StubHandler {
+        fn query(&mut self, payload: &[u8]) -> Result<Vec<u8>, ServiceError> {
+            let mut out = b"rows:".to_vec();
+            out.extend_from_slice(payload);
+            Ok(out)
+        }
+
+        fn commit(&mut self, _payload: &[u8]) -> Result<u64, ServiceError> {
+            if self.fail_commits {
+                return Err(ServiceError::Handler("TXN_WRITE_CONFLICT".to_string()));
+            }
+            self.next_commit += 1;
+            Ok(self.next_commit)
+        }
+
+        fn handler_status(&self) -> HandlerStatus {
+            HandlerStatus {
+                wal_bytes: 4096,
+                cache_hits: 10,
+                cache_misses: 2,
+                fsyncs: 3,
+                wakeups: 1,
+            }
+        }
+    }
+
+    fn hello(core: &mut ServiceCore<StubHandler>, request_id: u32) -> (u64, [u8; TOKEN_LEN]) {
+        let frame = Frame::new(Opcode::Hello, request_id, encode_hello("manager-1"));
+        let reply = core.handle(&frame).unwrap();
+        assert_eq!(reply.opcode, Opcode::Result);
+        assert_eq!(reply.request_id, request_id);
+        let session_id = u64::from_le_bytes(reply.payload[0..8].try_into().unwrap());
+        let mut token = [0u8; TOKEN_LEN];
+        token.copy_from_slice(&reply.payload[8..8 + TOKEN_LEN]);
+        (session_id, token)
+    }
 
     #[test]
     fn crate_id_and_version_are_set() {
         assert_eq!(CRATE_NAME, "jawnql-service");
         assert!(!VERSION.is_empty());
+        assert_eq!(jawnql_types::CRATE_NAME, "jawnql-types");
     }
 
     #[test]
-    fn shares_types_vocabulary() {
-        assert_eq!(jawnql_types::CRATE_NAME, "jawnql-types");
+    fn frame_round_trip_and_streaming_decoder() {
+        let frame = Frame::new(Opcode::Query, 42, b"select 1".to_vec());
+        let bytes = frame.encode();
+        assert_eq!(bytes.len(), 12 + 8);
+        let (decoded, consumed) = Frame::decode_prefix(&bytes).unwrap().unwrap();
+        assert_eq!(decoded, frame);
+        assert_eq!(consumed, bytes.len());
+
+        // Split feeds: nothing until the last chunk arrives.
+        let mut decoder = FrameDecoder::new();
+        decoder.feed(&bytes[..5]);
+        assert!(decoder.next_frame().unwrap().is_none());
+        decoder.feed(&bytes[5..13]);
+        assert!(decoder.next_frame().unwrap().is_none());
+        decoder.feed(&bytes[13..]);
+        assert_eq!(decoder.next_frame().unwrap(), Some(frame.clone()));
+        assert_eq!(decoder.buffered(), 0);
+
+        // Two frames in one feed come out in order.
+        let second = Frame::new(Opcode::Status, 43, Vec::new());
+        decoder.feed(&frame.encode());
+        decoder.feed(&second.encode());
+        assert_eq!(decoder.next_frame().unwrap(), Some(frame));
+        assert_eq!(decoder.next_frame().unwrap(), Some(second));
+    }
+
+    #[test]
+    fn oversize_and_unknown_opcode_are_refused() {
+        let mut header = Vec::new();
+        header.extend_from_slice(&((MAX_PAYLOAD + 1) as u32).to_le_bytes());
+        header.extend_from_slice(&[1, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            Frame::decode_prefix(&header).unwrap_err().code(),
+            "SVC_FRAME_TOO_LARGE"
+        );
+        let mut bad = Frame::new(Opcode::Query, 1, Vec::new()).encode();
+        bad[4] = 99;
+        assert_eq!(
+            Frame::decode_prefix(&bad).unwrap_err().code(),
+            "SVC_UNKNOWN_OPCODE"
+        );
+        assert!(Frame::decode_prefix(&bad[..6]).unwrap().is_none());
+    }
+
+    #[test]
+    fn hello_auth_query_commit_flow() {
+        let mut core = ServiceCore::new(StubHandler::default(), 0x5eed);
+        let (session, token) = hello(&mut core, 1);
+        assert!(core.registry().authenticate(session, &token));
+        assert!(!core.registry().authenticate(session, &[9u8; TOKEN_LEN]));
+        assert_eq!(core.registry().session(session).unwrap().client_name, "manager-1");
+
+        let query = Frame::new(
+            Opcode::Query,
+            2,
+            authenticated_body(session, &token, b"select 1"),
+        );
+        let reply = core.handle(&query).unwrap();
+        assert_eq!(reply.opcode, Opcode::Result);
+        assert_eq!(reply.payload, b"rows:select 1");
+
+        let commit = Frame::new(
+            Opcode::Commit,
+            3,
+            authenticated_body(session, &token, b"write"),
+        );
+        let reply = core.handle(&commit).unwrap();
+        assert_eq!(u64::from_le_bytes(reply.payload[..8].try_into().unwrap()), 1);
+
+        let status = Frame::new(
+            Opcode::Status,
+            4,
+            authenticated_body(session, &token, b""),
+        );
+        let reply = core.handle(&status).unwrap();
+        let metrics = StatusMetrics::decode(&reply.payload).unwrap();
+        assert_eq!(metrics.sessions, 1);
+        assert_eq!(metrics.queries, 1);
+        assert_eq!(metrics.commits, 1);
+        assert_eq!(metrics.handler.wal_bytes, 4096);
+        assert_eq!(metrics.handler.fsyncs, 3);
+    }
+
+    #[test]
+    fn wrong_token_and_handler_conflict_become_error_frames() {
+        let mut core = ServiceCore::new(
+            StubHandler {
+                next_commit: 0,
+                fail_commits: true,
+            },
+            7,
+        );
+        let (session, token) = hello(&mut core, 1);
+
+        let forged = Frame::new(
+            Opcode::Query,
+            2,
+            authenticated_body(session, &[0u8; TOKEN_LEN], b"select 1"),
+        );
+        let reply = core.handle(&forged).unwrap();
+        assert_eq!(reply.opcode, Opcode::Error);
+        assert!(String::from_utf8_lossy(&reply.payload).contains("SVC_UNAUTHORIZED"));
+        assert_eq!(core.status().auth_failures, 1);
+        assert_eq!(core.status().queries, 0);
+
+        let commit = Frame::new(
+            Opcode::Commit,
+            3,
+            authenticated_body(session, &token, b"write"),
+        );
+        let reply = core.handle(&commit).unwrap();
+        assert_eq!(reply.opcode, Opcode::Error);
+        assert!(String::from_utf8_lossy(&reply.payload).contains("SVC_HANDLER_ERROR"));
+        assert_eq!(core.status().conflicts, 1);
+        assert_eq!(core.status().commits, 0);
+    }
+
+    #[test]
+    fn bye_closes_the_session() {
+        let mut core = ServiceCore::new(StubHandler::default(), 3);
+        let (session, token) = hello(&mut core, 1);
+        assert_eq!(core.registry().len(), 1);
+        let bye = Frame::new(Opcode::Bye, 2, authenticated_body(session, &token, b""));
+        let reply = core.handle(&bye).unwrap();
+        assert_eq!(reply.opcode, Opcode::Result);
+        assert_eq!(core.registry().len(), 0);
+        assert!(!core.registry().authenticate(session, &token));
+
+        let query = Frame::new(
+            Opcode::Query,
+            3,
+            authenticated_body(session, &token, b"select 1"),
+        );
+        let reply = core.handle(&query).unwrap();
+        assert_eq!(reply.opcode, Opcode::Error);
+    }
+
+    #[test]
+    fn latency_percentiles_and_status_round_trip() {
+        let mut metrics = StatusMetrics {
+            sessions: 2,
+            queries: 100,
+            commits: 40,
+            conflicts: 1,
+            auth_failures: 0,
+            handler: HandlerStatus {
+                wal_bytes: 8192,
+                cache_hits: 90,
+                cache_misses: 10,
+                fsyncs: 40,
+                wakeups: 5,
+            },
+            latencies_ms: (1..=100).collect(),
+        };
+        assert_eq!(metrics.latency_percentile(50), 50);
+        assert_eq!(metrics.latency_percentile(95), 95);
+        assert_eq!(metrics.latency_percentile(99), 99);
+        assert_eq!(StatusMetrics::default().latency_percentile(50), 0);
+        let decoded = StatusMetrics::decode(&metrics.encode()).unwrap();
+        assert_eq!(decoded.queries, 100);
+        assert_eq!(decoded.handler.cache_hits, 90);
+        metrics.latencies_ms.clear();
+        assert_eq!(StatusMetrics::decode(&metrics.encode()).unwrap().latencies_ms, vec![0, 0, 0]);
+        assert_eq!(
+            StatusMetrics::decode(&[1, 2, 3]).unwrap_err().code(),
+            "SVC_BAD_FRAME"
+        );
+    }
+
+    #[test]
+    fn tokens_differ_per_session_and_seed() {
+        let mut a = SessionRegistry::with_seed(1);
+        let (id_a1, token_a1) = a.hello("one");
+        let (id_a2, token_a2) = a.hello("two");
+        assert_ne!(id_a1, id_a2);
+        assert_ne!(token_a1, token_a2);
+        let mut b = SessionRegistry::with_seed(2);
+        let (_, token_b1) = b.hello("one");
+        assert_ne!(token_a1, token_b1, "seed changes issued tokens");
+        assert!(a.authenticate(id_a1, &token_a1));
+        assert!(!a.authenticate(id_a1, &token_a2), "tokens are per-session");
     }
 }

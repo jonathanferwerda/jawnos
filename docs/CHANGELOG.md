@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7865 - jawnql slice 6 part 1 (job 768): jawnql-service protocol framing, session auth and status metrics core
 - v0.1.7864 - jawnql slice 7 part 1 (job 767): jawnql-repl change feed, outbox and LWW core
 - v0.1.7863 - jawnql slice 1: jawnql-ffi store handle exports and jawnql store CLI subcommands
 - v0.1.7862 - CLI scripts batch 3: audit allowance for decoded text and UTF-8 layers for report scripts
