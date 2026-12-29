@@ -81,9 +81,11 @@ like($hardening, qr/pub fn guard_host/, 'guard_host is the shared boundary wrapp
 like($hardening, qr/pub const MAX_HOST_ARGS/, 'guard_host bounds the argument count');
 my @audited = qw(xhr net canvas media audio rtc webauthn url_api trust indexeddb cache_storage service_worker history clipboard encoding);
 for my $surface (@audited) {
-    my $src = read_file("$web/src/$surface.rs");
+    # The text layer (encoding) lives in jawn-web-text after the 00000652 split.
+    my $path = ( -f "$web/src/$surface.rs" ? "$web/src" : "$root/engine/crates/jawn-web-text/src" ) . "/$surface.rs";
+    my $src = read_file($path);
     my $registrations = () = $src =~ /define_host_function\(/g;
-    my $guards = () = $src =~ /crate::hardening::guard_host\(/g;
+    my $guards = () = $src =~ /(?:crate|jawn_web_core)::hardening::guard_host\(/g;
     ok($registrations > 0, "$surface registers host functions");
     is($guards, $registrations, "$surface registers every host function through guard_host ($guards/$registrations)");
 }

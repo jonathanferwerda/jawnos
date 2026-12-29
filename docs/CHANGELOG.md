@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7760 - t/2166: the host-boundary audit looks in jawn-web-text for encoding after the crate split (job 00000652)
+- engine: jawn-web crate split slice 2 — jawn-web-text (html, bidi, font, text, encoding) (job 00000652)
 - v0.1.7759 - claims board: show declared per-file areas in the web pane
 - v0.1.7758 - jawn-web canvas: transform-aware gradients, clip masks, fill rules, scaled strokes (job 00000659)
 - v0.1.7757 - desktop: respawn wanted compositor jawn-web views after abnormal exit (job 00000400)
