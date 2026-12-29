@@ -373,7 +373,13 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   shown as **ETA remaining** on the Progress card and in the drawer) sums the suggested
   ETAs of its open leaf slices. `roadmap_slices.pl` forwards a slice section's own
   `Estimate:` line as `--estimate`. Read the calibration before estimating new work:
-  `perl scripts/agent_jobs.pl eta`.
+  `perl scripts/agent_jobs.pl eta`. The lander records actuals (it completes jobs through
+  `agent_jobs.pl complete`); nobody rewrites `estimate_s` with the factor folded in —
+  the ratio is the calibration signal. Each roadmap root's body opens with a dated
+  `ETA remaining:` snapshot line, kept current by the daily `eta_refresh` utility slot
+  (`scripts/eta_refresh.pl`): it rewrites the line only when values changed, and collects
+  totals that moved >20% plus slices whose label calibration diverges >2x from overall
+  into one report job (`eta-refresh-report`).
 - **Board text encoding:** titles, goals and message text are Unicode. The board scripts
   decode UTF-8 argv bytes before JSON-encoding, so an em dash is stored as an em dash
   (it was stored double-encoded as `â€”` when argv bytes were read as Latin-1, in either

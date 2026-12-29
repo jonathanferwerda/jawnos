@@ -158,6 +158,10 @@ our $timeouts = {
 	# removes them. The sweep keeps anything unfinished (see worktree_gc.pl), so
 	# it is safe on a machine where someone is mid-task.
 	'worktree_gc' => { interval => 24 * 60 * 60, toggle => 'on', timeout => 120, group => 'daily' },
+	# Keep each roadmap root's dated ETA total line current (see
+	# scripts/eta_refresh.pl). Daily, like the worktree sweep; a checkout
+	# whose board has no roadmap roots is a no-op.
+	'eta_refresh' => { interval => 24 * 60 * 60, toggle => 'on', timeout => 300, group => 'daily' },
 	# Build and test helpers whose launcher died: a fake-cargo shell, a
 	# fake_model server, a runner left standing in a deleted temp checkout. The
 	# sweep only touches an orphan (ppid 1) that is recorded in the process

@@ -1083,6 +1083,20 @@ sub utility_functions() {
 			return $summary;
 		};
 
+		# Keep every roadmap root's dated ETA total line current (see
+		# scripts/eta_refresh.pl). Daily like the worktree sweep; the
+		# script itself is a no-op on a checkout whose board has no
+		# estimated roadmap slices, and only writes when a total moved.
+		$gb::timeouts->{'eta_refresh'}->{'subroutine'} = sub {
+			my $repo = &subs::home('~/jawnos');
+			return undef unless -d "$repo/.git" && -f "$repo/scripts/eta_refresh.pl";
+			my $out = qx{cd "$repo" && $^X scripts/eta_refresh.pl --agent eta-refresh 2>&1};
+			my ($summary) = $out =~ /^(eta_refresh: .*)$/m;
+			return undef unless defined $summary;
+			return undef if $summary =~ /0 refreshed,\s*\d+ unchanged,\s*0 moved,\s*0 divergences/;
+			return $summary;
+		};
+
 		# Stop build/test helpers whose launcher died: an orphaned fake-cargo,
 		# fake_model or runner in a deleted temp checkout. The sweep is safe
 		# beside live work (it never touches the house or a process whose
