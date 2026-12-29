@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7754 - Auto-park spawned agents into the peasantry unless on a team
 - v0.1.7753 - claims: per-file areas so disjoint areas of one file do not refuse
 - v0.1.7752 - studio: pin the repeat-capped ghost loop in the timeline zoom test (job 00000579)
 - docs: studio AI panel, arrangement regions and media generation (job 00000575)

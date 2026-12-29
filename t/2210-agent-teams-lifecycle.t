@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: lib/JawnOS/Domain/Peasantry.pm lib/JawnOS/Domain/Loader.pm perl/utility_jobs.pl
 # covers:    Peasantry S12 (board job 00000374, epic 00000276/00000373): the
 #            claim-board watcher drives a throttled lifecycle sweep that reaps
@@ -167,5 +168,52 @@ my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 like($loader, qr/agent_peasant_lifecycle_tick/, 'Loader maps the lifecycle tick');
 like($loader, qr/JawnOS::Domain::Peasantry.*agent_peasant_lifecycle_tick|agent_peasant_lifecycle_tick.*JawnOS::Domain::Peasantry/s,
 	'the lifecycle tick is mapped to Peasantry.pm');
+
+# ---- auto-park: live unteamed claim agents join the peasantry -------------
+{
+	my $t = time();
+	my $board = "$common/agent-claims";
+	my $state_auto = "$common/lifecycle_autopark.json";
+
+	my $write_claim = sub {
+		my ($id, $agent, $pulse, $lease) = @_;
+		$lease //= 3600;
+		require JSON::PP;
+		my $path = "$board/$id.json";
+		open(my $fh, '>', $path) or die "claim $id: $!";
+		print $fh JSON::PP::encode_json({
+			id => $id, agent => $agent, task => 'auto-test', phase => 'working',
+			lease_ttl => $lease, pulse => $pulse, updated => $pulse, started => $pulse,
+		});
+		close $fh;
+	};
+
+	# live unteamed worker, a worker already on team web1, and a dead pulse
+	$write_claim->('91000001', 'park-live',   $t, 3600);
+	$write_claim->('91000002', 'worker-live', $t, 3600);
+	$write_claim->('91000003', 'park-stale',  $t - 7200, 3600);
+
+	my $auto = subs::agent_peasant_lifecycle_tick($common,
+		now => $t, state_path => $state_auto, agent => 'watch');
+	ok(ref $auto eq 'HASH' && $auto->{'ok'}, 'auto-park sweep ok')
+		or diag(($auto && $auto->{'error'}) // 'no answer');
+
+	ok(subs::agent_peasant_load($common, 'park-live'),
+		'a live unteamed claim agent is auto-parked in the peasantry');
+	ok(!subs::agent_peasant_load($common, 'worker-live'),
+		'an agent already on a team is not parked as a peasant');
+	ok(!subs::agent_peasant_load($common, 'park-stale'),
+		'a stale claim agent is not auto-parked');
+	is($auto->{'parked_count'}, 1, 'exactly one unteamed live agent was parked');
+
+	# idempotent: a later sweep refreshes the same peasant, no duplicate file
+	my $auto2 = subs::agent_peasant_lifecycle_tick($common,
+		now => $t + 61, state_path => $state_auto, agent => 'watch');
+	ok($auto2 && !$auto2->{'throttled'}, 'the later auto-park sweep runs');
+	is($auto2->{'parked_count'}, 1, 'the refresh sweep reports the same parked worker');
+	my ($rows) = subs::agent_peasant_list($common, agent => 'park-live');
+	$rows = [] unless ref $rows eq 'ARRAY';
+	is(scalar(@$rows), 1, 'auto-park is idempotent: one peasant record per agent');
+}
 
 done_testing();

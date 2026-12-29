@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 # Peasantry.pm - the idle-worker pool (the peasantry) for agent teams.
 #
@@ -785,6 +786,97 @@ sub agent_peasant_apply_model {
 # keeps the 5-second claim-board watcher from scanning the board every tick.
 # Seams (common, now, interval, state_path, state_read, state_write, reap_teams,
 # reap_peasants) make it testable on a temp board.
+# Epoch seconds from an int/float; board claim and pulse times are seconds,
+# but tolerate millisecond epochs (13 digits) as stored in the main DB.
+sub _peasant_epoch {
+	my ($v) = @_;
+	return undef unless defined $v && !ref $v && "$v" =~ /^\d+(?:\.\d+)?$/;
+	my $n = 0 + $v;
+	$n = int($n > 1e12 ? $n / 1000 : $n);
+	return $n > 0 ? $n : undef;
+}
+
+# A claim is live while its pulse/updated timestamp is inside its lease. A
+# clean release deletes the claim file; a crashed agent stops pulsing and the
+# stale lease ages it out.
+sub _peasant_claim_is_live {
+	my ($c, $now) = @_;
+	return 0 unless ref $c eq 'HASH';
+	my $updated = _peasant_epoch($c->{'updated'} // $c->{'started'});
+	my $pulse   = _peasant_epoch($c->{'pulse'});
+	$pulse = $updated unless defined $pulse;
+	return 0 unless defined $pulse;
+	$now = _peasant_now() unless defined $now && "$now" =~ /^\d+$/;
+	my $age = $now - $pulse;
+	$age = 0 if $age < 0;
+	my $lease = int($c->{'lease_ttl'} // 0);
+	$lease = 3600 if $lease <= 0;
+	return $age < $lease ? 1 : 0;
+}
+
+# Live claim records sit at the board root (agent-claims/*.json under the git
+# common dir); rosters, peasants, jobs and messages are in subdirectories.
+# Returns rows of {agent,id,claim}. A missing board or bad record yields none.
+sub _peasant_active_claim_agents {
+	my ($common, $now) = @_;
+	my $board = agent_team_board_dir($common);
+	opendir(my $dh, $board) or return ([], '');
+	my @names = sort grep { /\.json$/ } readdir($dh);
+	closedir $dh;
+	my @out;
+	for my $name (@names) {
+		my $c = agent_team_read_json("$board/$name");
+		next unless ref $c eq 'HASH';
+		my $agent = $c->{'agent'};
+		next unless agent_peasant_valid_agent($agent);
+		next unless defined $c->{'pulse'} || defined $c->{'lease_ttl'}
+			|| defined $c->{'task'} || defined $c->{'goal'}
+			|| defined $c->{'job_id'} || defined $c->{'phase'};
+		next unless _peasant_claim_is_live($c, $now);
+		my $id = (defined $c->{'id'} && length $c->{'id'}) ? $c->{'id'} : ($name =~ s/\.json$//r);
+		push @out, { agent => $agent, id => $id, claim => $c };
+	}
+	return (\@out, '');
+}
+
+# Idempotently park active unteamed agents. Team members and busy/reserved
+# peasants are left to the roster and take/move flows; register refuses those
+# too, so a racing conscript is never overwritten. Existing idle peasants are
+# refreshed (lease/parked_at) without clobbering note/character/model.
+sub _peasant_park_agents {
+	my ($common, $rows) = @_;
+	$rows = [] unless ref $rows eq 'ARRAY';
+	my @parked;
+	for my $row (@$rows) {
+		next unless ref $row eq 'HASH';
+		my $agent = $row->{'agent'};
+		next unless agent_peasant_valid_agent($agent);
+		next if length agent_peasant_team_for($common, $agent);
+		my $existing = agent_peasant_load($common, $agent);
+		if ($existing) {
+			my $st = $existing->{'status'} // 'idle';
+			next unless $st eq 'idle';
+		}
+		my %args = (agent => $agent);
+		if (!$existing) {
+			my $id = $row->{'id'} // '';
+			$args{'note'} = "auto-parked from claim $id" if length $id;
+		}
+		my ($rec, $err) = agent_peasant_register($common, %args);
+		push @parked, { agent => $agent, status => ($rec->{'status'} // 'idle'),
+			new => ($existing ? 0 : 1) } if $rec;
+	}
+	return (\@parked, '');
+}
+
+# Default sweep step: scan live claims and park their unteamed agents.
+sub _peasant_auto_park_active {
+	my ($common, $now) = @_;
+	$now = _peasant_now() unless defined $now && "$now" =~ /^\d+$/;
+	my ($rows) = _peasant_active_claim_agents($common, $now);
+	return _peasant_park_agents($common, $rows);
+}
+
 sub agent_peasant_lifecycle_tick {
 	my ($common, %o) = @_;
 	$common = (defined $common && !ref $common && length $common) ? "$common" : '';
@@ -868,6 +960,23 @@ sub agent_peasant_lifecycle_tick {
 		next unless ref $p eq 'HASH';
 		push @reaped, { kind => 'peasant', agent => ($p->{'agent'} // '') };
 	}
+
+	# Spawned MCP/Coding agents not on a team auto-park into the peasantry so
+	# they show on the Teams board. Team members and busy/reserved workers are
+	# skipped; register is idempotent and refreshes the lease while the claim
+	# pulses, and a dead claim stops refreshing so lease/reap removes it.
+	my $parked = [];
+	my $park_err = '';
+	my $park_ok = eval {
+		my ($rows, $err) = _peasant_auto_park_active($common, $now);
+		$parked = $rows if ref $rows eq 'ARRAY';
+		$park_err = defined $err ? "$err" : '';
+		1;
+	};
+	if (!$park_ok) {
+		$park_err = length($park_err) ? $park_err : "$@";
+		$park_err = 'auto-park failed' unless length $park_err;
+	}
 	# The team/mailbox TTL prune runs on its own daily cadence (default 1 day)
 	# so abandoned rosters and old team messages do not grow forever.
 	my $prune_interval = (defined $o{'prune_interval'} && !ref $o{'prune_interval'} && "$o{'prune_interval'}" =~ /^\d+$/)
@@ -890,6 +999,7 @@ sub agent_peasant_lifecycle_tick {
 		last => $now, agent => $who,
 		teams => scalar(@$team_reaped), peasants => scalar(@$peasant_reaped),
 		retired => scalar(@$retired),
+		parked => scalar(@$parked),
 	);
 	$new_state{'prune_last'} = $prune_last if $prune_last > 0;
 	$state_write->(\%new_state);
@@ -898,6 +1008,7 @@ sub agent_peasant_lifecycle_tick {
 	push @errors, "peasant: $peasant_err" if length $peasant_err;
 	push @errors, "retire: $retire_err" if length $retire_err;
 	push @errors, "prune: $prune_error" if defined $prune_error && length $prune_error;
+	push @errors, "park: $park_err" if length $park_err;
 	return {
 		ok => (@errors ? 0 : 1),
 		throttled => 0,
@@ -908,6 +1019,8 @@ sub agent_peasant_lifecycle_tick {
 		reaped => \@reaped,
 		retired => $retired,
 		retired_count => scalar(@$retired),
+		parked => $parked,
+		parked_count => scalar(@$parked),
 		(defined $pruned ? (pruned => $pruned) : ()),
 		(@errors ? (error => join('; ', @errors), errors => \@errors) : ()),
 	};
