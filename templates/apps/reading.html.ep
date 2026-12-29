@@ -4,7 +4,7 @@
 .reading_header { display:flex; align-items:center; gap:6px; padding:7px 8px; flex-wrap:wrap; background:#151519; border-bottom:1px solid #2a2a30; flex:0 0 auto; }
 .reading_title { font-size:14px; font-weight:600; margin-right:auto; }
 .reading_btn { font-size:13px; line-height:1; padding:8px 11px; border:1px solid #34343c; border-radius:8px; background:#1d1d23; color:#ddd; cursor:var(--jawnos-cursor-pointer, pointer); }
-.reading_btn:disabled { opacity:.4; cursor:default; }
+.reading_btn:disabled { opacity:.4; cursor:var(--jawnos-cursor-default, default); }
 .reading_select { font-size:13px; padding:7px 8px; border-radius:8px; border:1px solid #34343c; background:#101014; color:#eee; max-width:40vw; }
 .reading_body { flex:1 1 auto; min-height:0; overflow-y:auto; position:relative; -webkit-overflow-scrolling:touch; }
 #reading_shelf { padding:12px; display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:12px; }
