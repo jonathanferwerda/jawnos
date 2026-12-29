@@ -271,9 +271,12 @@ impl Page {
         Ok(report)
     }
 
-    /// Drive one host-loop turn: async XHR/WebSocket/timers/jobs, then the
-    /// dynamic script and stylesheet pass. This is the loop a live host calls;
-    /// a page whose script appends another `<script>` picks it up here.
+    /// Drive one host-loop turn: async XHR/WebSocket/timers/jobs, the
+    /// dynamic script and stylesheet pass, and any async turn that pass
+    /// started. This is the loop a live host calls; a page whose script appends
+    /// another `<script>` picks it up here, and a dynamic script that resolves
+    /// a promise (the lazy chunk mount's `onload`) or queues a timer has that
+    /// work drained before the host can go idle again.
     pub fn pump_page(
         &mut self,
         runtime: &mut dyn JsRuntime,
@@ -282,8 +285,20 @@ impl Page {
         chunk_bytes: usize,
         now: u64,
     ) -> Result<(usize, DynamicAssetReport), JsError> {
-        let async_events = self.pump_async_at(runtime, chunk_bytes, now)?;
-        let assets = self.pump_dynamic_assets(runtime, url, policy, now)?;
+        let mut async_events = 0usize;
+        let mut assets = DynamicAssetReport::default();
+        for _ in 0..MAX_DYNAMIC_PASSES {
+            async_events += self.pump_async_at(runtime, chunk_bytes, now)?;
+            let pass = self.pump_dynamic_assets(runtime, url, policy, now)?;
+            let touched = pass.scripts.executed > 0
+                || pass.styles_loaded > 0
+                || pass.styles_removed > 0
+                || !pass.failures.is_empty();
+            assets.absorb(pass);
+            if !touched {
+                break;
+            }
+        }
         Ok((async_events, assets))
     }
 
@@ -576,6 +591,28 @@ mod tests {
         let body = page.dom.body().unwrap();
         page.dom.append_child(body, node).unwrap();
         node
+    }
+
+    #[cfg(feature = "jawnjs")]
+    #[test]
+    fn pump_page_drains_async_work_started_by_a_dynamic_script() {
+        let mut page = Page::parse("<body></body>");
+        append_script(
+            &mut page,
+            &[],
+            "Promise.resolve().then(function () { window.pump_followed = 1; });",
+        );
+        let mut runtime = crate::select_runtime(Some("jawnjs")).unwrap();
+        let policy = ScriptPolicy::first_party();
+        let (_, report) = page
+            .pump_page(&mut *runtime, "https://jawnos.test/manager", &policy, 4096, 0)
+            .unwrap();
+        assert_eq!(report.scripts.executed, 1, "{report:?}");
+        assert_eq!(
+            runtime.eval("window.pump_followed").unwrap(),
+            crate::runtime::JsValue::Number(1.0),
+            "the promise queued by the dynamic script runs in the same host turn"
+        );
     }
 
     fn append_stylesheet(page: &mut Page, href: &str) -> NodeId {

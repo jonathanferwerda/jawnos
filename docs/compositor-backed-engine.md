@@ -6273,6 +6273,40 @@ larger than the box, and `jawn-ui`'s `Node::clip_radii` / `rounded_row_insets`
 mask the picture inside the rounded frame. Tests:
 `t/2263-jawn-web-thumb-parity.t` and the new crate unit tests.
 
+### jawn-web live host dynamic chunks landed 2026-12-29 (slice 00000623)
+
+The live `host` loop (`engine/crates/jawn-web/src/bin/jawn_web.rs`) and the
+isolated content process's `pump_document`
+(`engine/crates/jawn-web-host/src/content_process.rs`) now call `Page::pump_page`
+each JS turn. `pump_page` pumps async work, then dynamic scripts/stylesheets, and
+loops while dynamic assets touched the page so onload promises (lazy chunk
+mounts, `console_router.js`) and their timers drain before the host sleeps.
+This fixes console commands (`webuiDiag`, `webuiDom`, `startMenu`) and lazy app
+chunks on the live Manager page. Tests:
+`pump_page_drains_async_work_started_by_a_dynamic_script` and
+`t/2267-jawn-web-host-dynamic-chunks.t`.
+
+### jawn-web DOM replaceChild for the start menu landed 2026-12-29 (slice 00000623)
+
+The live check after the dynamic-chunk pump exposed the next start-menu blocker:
+`startMenuRender` calls jQuery's `replaceWith`, and external jQuery ends in
+`parent.replaceChild(e, this)`. `dom_bindings.rs` implemented `replaceWith`
+but not `replaceChild`, so the menu XHR callback threw `replaceChild is not
+a function` and never showed the panel. The DOM shim now implements
+`replaceChild(child, oldChild)` (expanding a DocumentFragment in order,
+inserting before the old child and removing it). Tests:
+`jawnjs_replace_child_swaps_in_a_fragment` and
+`t/2268-jawn-web-dom-replace-child.t`.
+
+**jawnjs Array.prototype.sort/splice properties and createElementNS landed 2026-12-29 (slice 00000623):** the same live check exposed two more page gaps:
+external jQuery's `uniqueSort` captures `Array.prototype.sort`/`splice` at load,
+and jawnjs only synthesized them in method-call position (`typeof [].sort` was
+undefined), so `startMenuSort` stopped on `sort is not a function`; both are now
+real native functions generic over array-like objects. The companion face also
+calls `document.createElementNS`, so the DOM shim now exposes it beside
+`createElement` with a `namespaceURI`. Tests:
+`t/2269-jawnjs-array-proto-sort.t`.
+
 ### A7 WebP lossless decode landed 2026-12-26 (job 00000336)
 
 `engine/crates/jawn-web-dom/src/image_decode.rs` now decodes full VP8L lossless

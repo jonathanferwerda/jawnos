@@ -367,6 +367,20 @@ pub const DOM_SHIM_JS: &str = r#"
         return child;
       },
       removeChild: function (child) { __jawn_dom_remove_child(id, child._id); return child; },
+      replaceChild: function (child, oldChild) {
+        var oldId = oldChild && oldChild._id !== undefined ? Number(oldChild._id) : -1;
+        if (oldId >= 0 && Number(__jawn_dom_parent(oldId)) === id) {
+          var nodes = expandNodes([child]);
+          for (var i = 0; i < nodes.length; i++) {
+            var nodeId = nodes[i] && nodes[i]._id !== undefined
+              ? nodes[i]._id : __jawn_dom_create_text(String(nodes[i]));
+            __jawn_dom_insert_before(id, nodeId, oldId);
+          }
+          forgetSubtree(oldId);
+          __jawn_dom_remove_child(id, oldId);
+        }
+        return oldChild;
+      },
       remove: function () { forgetSubtree(id); __jawn_dom_remove(id); },
       prepend: function () {
         var first = Number(__jawn_dom_child(id, 0));
@@ -1282,6 +1296,16 @@ pub const DOM_SHIM_JS: &str = r#"
 
   var document = wrap(DOCUMENT);
   document.createElement = function (tag) { return wrap(__jawn_dom_create_element(String(tag))); };
+  document.createElementNS = function (namespace, tag) {
+    var node = wrap(__jawn_dom_create_element(String(tag)));
+    try {
+      Object.defineProperty(node, 'namespaceURI', {
+        get: function () { return namespace === undefined || namespace === null ? null : String(namespace); },
+        enumerable: true
+      });
+    } catch (error) {}
+    return node;
+  };
   document.createRange = function () { return new Range(); };
   document.createTextNode = function (text) { return wrap(__jawn_dom_create_text(String(text))); };
   document.createComment = function (text) { return wrap(__jawn_dom_create_comment(String(text))); };
@@ -4214,7 +4238,9 @@ mod tests {
         let shim = runtime.evals[0].clone();
         assert!(shim.contains("insertAdjacentHTML"));
         assert!(shim.contains("createDocumentFragment"));
+        assert!(shim.contains("createElementNS"));
         assert!(shim.contains("replaceWith"));
+        assert!(shim.contains("replaceChild"));
         let p = dom.get_element_by_id("p").unwrap();
         runtime
             .call_global(
@@ -4252,6 +4278,40 @@ mod tests {
             .unwrap_err();
         assert!(error.message.contains("insertion position"), "{}", error.message);
         drop(guard);
+    }
+
+    #[cfg(feature = "jawnjs")]
+    #[test]
+    fn jawnjs_replace_child_swaps_in_a_fragment() {
+        use crate::Page;
+
+        let mut page = Page::parse(
+            "<div id=\"p\"><span id=\"old\">old</span></div>\
+             <script>\
+               var p = document.getElementById('p');\
+               var old = document.getElementById('old');\
+               var frag = document.createDocumentFragment();\
+               var b = document.createElement('b');\
+               b.id = 'new_b'; b.textContent = 'one';\
+               var c = document.createElement('i');\
+               c.id = 'new_c'; c.textContent = 'two';\
+               frag.appendChild(b);\
+               frag.appendChild(c);\
+               var returned = p.replaceChild(frag, old);\
+               globalThis.returnedOld = (returned === old);\
+               globalThis.fragmentChildren = frag.childNodes.length;\
+             </script>",
+        );
+        let mut runtime = crate::select_runtime(Some("jawnjs")).expect("jawnjs runtime");
+        page.run_scripts_for_url_with_dom("https://jawnos.test/manager", &mut *runtime)
+            .unwrap();
+        let p = page.dom.get_element_by_id("p").unwrap();
+        assert_eq!(
+            page.dom.inner_html(p),
+            "<b id=\"new_b\">one</b><i id=\"new_c\">two</i>"
+        );
+        assert_eq!(runtime.eval("returnedOld").unwrap(), crate::runtime::JsValue::Bool(true));
+        assert_eq!(runtime.eval("fragmentChildren").unwrap(), crate::runtime::JsValue::Number(0.0));
     }
 
     #[cfg(feature = "jawnjs")]

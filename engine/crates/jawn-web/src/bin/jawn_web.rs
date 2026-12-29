@@ -1357,6 +1357,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let deadline = seconds.map(|s| Instant::now() + Duration::from_secs_f32(s.max(0.0)));
     let content_refresh = Duration::from_millis(500);
+    let host_policy = jawn_web::host_page_policy(first_party);
     let mut pump_log = LogThrottle::new(10_000);
     while window.is_running() {
         let mut force_present = false;
@@ -1499,7 +1500,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(rt) = js_runtime.as_mut() {
                 let now_ms = unix_ms();
                 if pump_js {
-                    if let Err(error) = page.pump_async_at(&mut **rt, 1024, now_ms) {
+                    // The live page mounts its lazy chunks (and the console
+                    // router) as dynamic `<script>` elements; pump them each
+                    // turn, or their onload never fires and the mount waits
+                    // for ever. pump_page also drains the async turn that a
+                    // loaded script's onload/promise queues.
+                    let pumped = match url_arg.as_deref() {
+                        Some(url) => page
+                            .pump_page(&mut **rt, url, &host_policy.scripts, 1024, now_ms)
+                            .map(|(events, _)| events),
+                        None => page.pump_async_at(&mut **rt, 1024, now_ms),
+                    };
+                    if let Err(error) = pumped {
                         // A throwing timer/job is contained per turn; the host and
                         // compositor keep running (A4.1 watchdog/error containment).
                         // Repeated identical failures are throttled so a stuck page

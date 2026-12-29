@@ -661,13 +661,17 @@ impl ContentProcessSession {
     /// Run due timers, animation frames and async jobs for a window's page and
     /// re-render it when it changed; returns `(changed, next_wakeup_ms)`.
     fn pump_document(&mut self, window_id: u64, now_ms: u64) -> (bool, Option<u64>) {
+        let policy = self.policy.scripts.clone();
         let (Some(runtime), Some(document)) = (
             self.runtime.as_mut(),
             self.documents.get_mut(&window_id),
         ) else {
             return (false, None);
         };
-        let _ = document.page.pump_async_at(&mut **runtime, 1024, now_ms);
+        let url = document.url.clone();
+        let _ = document
+            .page
+            .pump_page(&mut **runtime, &url, &policy, 1024, now_ms);
         let dirty = document.page.is_dirty();
         if dirty {
             let invalidation = document.page.take_invalidation();

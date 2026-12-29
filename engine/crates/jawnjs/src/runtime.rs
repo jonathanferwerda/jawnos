@@ -577,10 +577,14 @@ impl Runtime {
         let array_join = rt.native_function(Some("join"), array_proto_join);
         let array_push = rt.native_function(Some("push"), array_proto_push);
         let array_slice = rt.native_function(Some("slice"), array_proto_slice);
+        let array_sort = rt.native_function(Some("sort"), array_proto_sort);
+        let array_splice = rt.native_function(Some("splice"), array_proto_splice);
         let array_indexof = rt.native_function(Some("indexOf"), array_proto_indexof);
         rt.set_prop(array_proto, "join", Value::Obj(array_join));
         rt.set_prop(array_proto, "push", Value::Obj(array_push));
         rt.set_prop(array_proto, "slice", Value::Obj(array_slice));
+        rt.set_prop(array_proto, "sort", Value::Obj(array_sort));
+        rt.set_prop(array_proto, "splice", Value::Obj(array_splice));
         rt.set_prop(array_proto, "indexOf", Value::Obj(array_indexof));
         let array_last_indexof = rt.native_function(Some("lastIndexOf"), array_proto_lastindexof);
         rt.set_prop(array_proto, "lastIndexOf", Value::Obj(array_last_indexof));
@@ -8431,6 +8435,123 @@ fn array_proto_indexof(
     Ok(Value::Num(position.map(|i| i as f64).unwrap_or(-1.0)))
 }
 
+fn sort_array_values(
+    rt: &mut Runtime,
+    elements: &mut Vec<Value>,
+    comparator: Value,
+) -> Result<(), Signal> {
+    if rt.is_function(&comparator) {
+        let mut sorted: Vec<Value> = Vec::with_capacity(elements.len());
+        for item in elements.drain(..) {
+            let mut pos = sorted.len();
+            while pos > 0 {
+                let order = rt.call_value(
+                    comparator.clone(),
+                    Value::Undefined,
+                    &[sorted[pos - 1].clone(), item.clone()],
+                    false,
+                )?;
+                if to_number(&order) > 0.0 {
+                    pos -= 1;
+                } else {
+                    break;
+                }
+            }
+            sorted.insert(pos, item);
+        }
+        *elements = sorted;
+    } else {
+        elements.sort_by(|a, b| to_string_value(a).cmp(&to_string_value(b)));
+    }
+    Ok(())
+}
+
+fn write_array_like(rt: &mut Runtime, this: &Value, elements: Vec<Value>) {
+    let Value::Obj(id) = this else {
+        return;
+    };
+    let mut object = rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
+    if let ObjKind::Array(existing) = &mut object.kind {
+        *existing = elements;
+        return;
+    }
+    let old_len = match object.props.get("length") {
+        Some(Value::Num(n)) if n.is_finite() && *n > 0.0 => *n as usize,
+        _ => 0,
+    };
+    for index in elements.len()..old_len {
+        object.props.remove(&index.to_string());
+    }
+    for (index, value) in elements.iter().enumerate() {
+        object.props.insert(index.to_string(), value.clone());
+    }
+    object
+        .props
+        .insert("length".to_string(), Value::Num(elements.len() as f64));
+}
+
+fn array_proto_sort(
+    rt: &mut Runtime,
+    args: &[Value],
+    this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let mut elements = match array_like_elements(rt, &this) {
+        Some(elements) => elements,
+        None => {
+            return Err(Signal::Throw(
+                rt.error_value("TypeError", "Array.prototype.sort requires an array"),
+            ))
+        }
+    };
+    let comparator = args.first().cloned().unwrap_or(Value::Undefined);
+    sort_array_values(rt, &mut elements, comparator)?;
+    write_array_like(rt, &this, elements);
+    Ok(this)
+}
+
+fn array_proto_splice(
+    rt: &mut Runtime,
+    args: &[Value],
+    this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let mut elements = match array_like_elements(rt, &this) {
+        Some(elements) => elements,
+        None => {
+            return Err(Signal::Throw(
+                rt.error_value("TypeError", "Array.prototype.splice requires an array"),
+            ))
+        }
+    };
+    let len = elements.len() as isize;
+    let start = args.first().map(to_number).unwrap_or(0.0) as isize;
+    let begin = if start < 0 {
+        (len + start).max(0) as usize
+    } else {
+        start.min(len) as usize
+    };
+    let delete_count = match args.get(1) {
+        Some(value) => {
+            let n = to_number(value);
+            if n.is_nan() {
+                0
+            } else {
+                n.max(0.0) as usize
+            }
+        }
+        None => elements.len().saturating_sub(begin),
+    }
+    .min(elements.len().saturating_sub(begin));
+    let removed: Vec<Value> = elements.drain(begin..begin + delete_count).collect();
+    for (offset, item) in args.iter().skip(2).cloned().enumerate() {
+        elements.insert(begin + offset, item);
+    }
+    write_array_like(rt, &this, elements);
+    let id = rt.alloc(ObjKind::Array(removed));
+    Ok(Value::Obj(id))
+}
+
 fn promise_constructor(
     rt: &mut Runtime,
     args: &[Value],
@@ -11327,6 +11448,23 @@ mod tests {
             .eval("var a=[1,2,3,4]; var r=a.splice(1,2,9); a.join(',') + '/' + r.join(',')")
             .unwrap();
         assert_eq!(spliced, Value::Str("1,9,4/2,3".to_string()));
+        assert_eq!(
+            rt.eval("typeof [].sort + ':' + typeof [].splice").unwrap(),
+            Value::Str("function:function".to_string()),
+            "sort and splice are real Array.prototype properties"
+        );
+        assert_eq!(
+            rt.eval("var like = { 0: 'b', 1: 'a', length: 2, sort: Array.prototype.sort }; like.sort(); like[0] + like[1]")
+                .unwrap(),
+            Value::Str("ab".to_string()),
+            "Array.prototype.sort is generic over array-like objects"
+        );
+        assert_eq!(
+            rt.eval("var like2 = { 0: 'a', 1: 'b', length: 2, splice: Array.prototype.splice }; like2.splice(0, 1).join('') + ':' + like2.length + ':' + like2[0]")
+                .unwrap(),
+            Value::Str("a:1:b".to_string()),
+            "Array.prototype.splice is generic over array-like objects"
+        );
         let shifted = rt
             .eval("var b=[2,3]; b.unshift(1); b.push(4); b.shift(); b.join(',')")
             .unwrap();

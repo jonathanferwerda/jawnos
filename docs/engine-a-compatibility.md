@@ -3387,6 +3387,38 @@ settings/flag change. Tests:
   `layout_places_replaced_elements_with_object_fit_and_position`,
   `selector_lists_keep_functional_pseudo_arguments_whole` and
   `rounded_clip_masks_an_image_corner`.
+- **jawn-web live host dynamic chunks landed 2026-12-29 (slice 00000623):**
+  the live `jawn-web host` loop (`engine/crates/jawn-web/src/bin/jawn_web.rs`)
+  and the isolated content process's `pump_document`
+  (`engine/crates/jawn-web-host/src/content_process.rs`) now call
+  `Page::pump_page` each JS turn instead of only `pump_async_at`. `pump_page`
+  pumps async work, then dynamic `<script>`/stylesheet assets, and loops again
+  while those assets touched the page so a loaded script's `onload` promise
+  (the lazy chunk mount and `console_router.js`) and its timers drain in the
+  same turn. Before this, dynamically injected scripts were never fetched in
+  the live host: the console router waited on an `onload` that never fired and
+  every later console command (`webuiDiag`, `webuiDom`, `startMenu`) was
+  dropped, so start menu toggles and live page diagnostics were silent on the
+  Manager page. Tests: `pump_page_drains_async_work_started_by_a_dynamic_script`
+  and `t/2267-jawn-web-host-dynamic-chunks.t`.
+- **jawn-web DOM replaceChild for the start menu landed 2026-12-29 (slice 00000623):**
+  the live check after the dynamic-chunk pump exposed the next start-menu
+  blocker: `startMenuRender` calls jQuery's `replaceWith`, and external jQuery
+  ends in `parent.replaceChild(e, this)`. `dom_bindings.rs` implemented
+  `replaceWith` but not `replaceChild`, so the menu XHR callback threw
+  `replaceChild is not a function` and never showed the panel. The DOM shim
+  now implements `replaceChild(child, oldChild)` (expanding a DocumentFragment
+  in order, inserting before the old child and removing it). Tests:
+  `jawnjs_replace_child_swaps_in_a_fragment` and
+  `t/2268-jawn-web-dom-replace-child.t`.
+- **jawnjs Array.prototype.sort/splice properties and createElementNS landed 2026-12-29 (slice 00000623):**
+  external jQuery's `uniqueSort` captures `Array.prototype.sort` and `splice`
+  at load, and jawnjs only synthesized them in method-call position
+  (`typeof [].sort` was undefined), so `startMenuSort` stopped on
+  `sort is not a function`. Both are now real native functions generic over
+  array-like objects. `document.createElementNS` is exposed beside
+  `createElement` with a `namespaceURI` for the companion face SVG. Tests:
+  `t/2269-jawnjs-array-proto-sort.t`.
 ## A9/A10/A11 exit and seam slices landed 2026-12-26 (jobs 00000326, 00000327, 00000329, 00000330, 00000333)
 
 - **A9.3 accessibility exit checks landed (job 00000326):** the A9 exit is
