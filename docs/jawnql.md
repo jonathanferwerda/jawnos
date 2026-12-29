@@ -513,6 +513,20 @@ with no gate regression; the cutover gate compares the live house snapshot befor
   query engine in slice 3). The `jawnqld` service, concurrent writer sequencer
   and SQL/query layer remain slices 6, 2 and 3 on top of this API.
 
+### Query core foundation (slice 3 part 1)
+
+- `engine/crates/jawnql-types`: canonical in-memory dynamic value model (`Value`
+  with Null/Bool/Int/Float/Text/Bytes/Array/Object tags, sorted-object
+  upsert/accessors and a compact `Row`), std-only with no new dependencies.
+- `engine/crates/jawnql-planner`: typed logical query IR vocabulary
+  (scan/index lookup/path extract/join/aggregate/order/limit/insert/update/
+  delete/search/expr), catalog/DDL/index metadata and typed plan builders; no
+  execution, storage or SQL parser lowering yet.
+- 13 crate tests green (`cargo test -p jawnql-types -p jawnql-planner`). The
+  on-disk JDoc binary layout, key dictionary/compression, NULL-bitmap/varint
+  and off-page row encoding land with the codec/page/storage crates; the
+  parent slice 703 stays open.
+
 ### Guide and voice retrieval
 
 Today the Guide and voice touch four derived stores (`docs/memory-index.md`): `Semantic.pm` /

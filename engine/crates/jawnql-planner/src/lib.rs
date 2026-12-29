@@ -2,14 +2,264 @@
 //!
 //! Slice 0d modular-workspace skeleton (docs/jawnql.md decisions 16 and 23).
 //! The planner works on the typed query IR shared with the SQL front-end; the
-//! real implementation lands with the query-core slice. This crate fixes the
-//! boundary and a green smoke test, depending only on [`jawnql_types`].
+//! real execution/storage integration lands with the query-core slice. This
+//! crate fixes the boundary and the dep-free plan/expr/catalog vocabulary plus
+//! small builders, depending only on [`jawnql_types`].
 
 /// Package/crate name for per-crate `-p` test selection and build_jawnql.pl.
 pub const CRATE_NAME: &str = "jawnql-planner";
 
 /// Crate version from the package manifest.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+use jawnql_types::Value;
+
+// ---------------------------------------------------------------------------
+// Typed logical query IR (query-core foundation, slice 703 / part 1).
+//
+// Decision 23: the typed logical plan tree is the only thing storage, planner
+// and executor see; the SQL subset and DataQuery lower to this same IR, direct
+// CRUD bypasses SQL, and JDoc/FTS/Guide/jawncode are native IR operators. This
+// module is data + constructors only: no execution, storage or parser lowering.
+// ---------------------------------------------------------------------------
+
+/// Binary operator in a scalar expression.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinOp {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    And,
+    Or,
+    Like,
+}
+
+/// Unary operator in a scalar expression.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnOp {
+    Not,
+    Neg,
+    IsNull,
+    IsNotNull,
+}
+
+/// Aggregate kind for an Aggregate expression / plan node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AggKind {
+    Count,
+    Sum,
+    Avg,
+    Min,
+    Max,
+}
+
+/// Native search operator family (FTS/BM25 or vector).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchKind {
+    Fts,
+    Vector,
+}
+
+/// Join kind for the Join plan node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JoinKind {
+    Inner,
+    Left,
+    Cross,
+}
+
+/// A scalar/row expression in the logical plan.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Expr {
+    Literal(Value),
+    Column(String),
+    /// `doc -> 'a.b'` JSON/JDoc path extraction (native operator, decisions 22/23).
+    PathExtract { doc: Box<Expr>, path: String },
+    Binary { op: BinOp, left: Box<Expr>, right: Box<Expr> },
+    Unary { op: UnOp, expr: Box<Expr> },
+    Aggregate { kind: AggKind, expr: Box<Expr> },
+    /// FTS/BM25 or vector search native operator (slice 5 / 11).
+    Search { kind: SearchKind, query: String },
+}
+
+/// One sort key in an ORDER BY.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OrderKey {
+    pub expr: Expr,
+    pub desc: bool,
+}
+
+/// Logical query plan node. Recursive via `Box<Plan>`; this is the IR only.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Plan {
+    Scan {
+        table: String,
+        columns: Vec<String>,
+    },
+    IndexLookup {
+        table: String,
+        index: String,
+        keys: Vec<Value>,
+    },
+    Filter {
+        input: Box<Plan>,
+        predicate: Expr,
+    },
+    Project {
+        input: Box<Plan>,
+        columns: Vec<Expr>,
+    },
+    PathExtract {
+        input: Box<Plan>,
+        path: String,
+        alias: String,
+    },
+    Join {
+        left: Box<Plan>,
+        right: Box<Plan>,
+        kind: JoinKind,
+        on: Expr,
+    },
+    Aggregate {
+        input: Box<Plan>,
+        group_by: Vec<Expr>,
+        aggs: Vec<Expr>,
+    },
+    Order {
+        input: Box<Plan>,
+        keys: Vec<OrderKey>,
+    },
+    Limit {
+        input: Box<Plan>,
+        limit: u64,
+        offset: u64,
+    },
+    Search {
+        input: Box<Plan>,
+        kind: SearchKind,
+        query: String,
+    },
+    Insert {
+        table: String,
+        columns: Vec<String>,
+        rows: Vec<Vec<Value>>,
+    },
+    Update {
+        table: String,
+        assignments: Vec<(String, Value)>,
+        predicate: Option<Expr>,
+    },
+    Delete {
+        table: String,
+        predicate: Option<Expr>,
+    },
+}
+
+/// Catalog column definition (DDL metadata).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ColumnDef {
+    pub name: String,
+    pub ty: String,
+    pub nullable: bool,
+}
+
+/// Catalog table definition.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TableDef {
+    pub name: String,
+    pub columns: Vec<ColumnDef>,
+}
+
+/// Index family for catalog metadata.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IndexKind {
+    BTree,
+    Unique,
+    Partial,
+    Expression,
+    FullText,
+    Vector,
+}
+
+/// Catalog index definition; `predicate` is the partial-index WHERE (text for now).
+#[derive(Debug, Clone, PartialEq)]
+pub struct IndexDef {
+    pub name: String,
+    pub table: String,
+    pub columns: Vec<String>,
+    pub kind: IndexKind,
+    pub predicate: Option<String>,
+}
+
+impl Expr {
+    pub fn col(name: &str) -> Expr {
+        Expr::Column(name.to_string())
+    }
+
+    pub fn lit(v: impl Into<Value>) -> Expr {
+        Expr::Literal(v.into())
+    }
+
+    pub fn path(doc: Expr, p: &str) -> Expr {
+        Expr::PathExtract {
+            doc: Box::new(doc),
+            path: p.to_string(),
+        }
+    }
+
+    pub fn eq(l: Expr, r: Expr) -> Expr {
+        Expr::Binary {
+            op: BinOp::Eq,
+            left: Box::new(l),
+            right: Box::new(r),
+        }
+    }
+}
+
+impl Plan {
+    pub fn scan(table: &str) -> Plan {
+        Plan::Scan {
+            table: table.to_string(),
+            columns: Vec::new(),
+        }
+    }
+
+    pub fn filter(self, predicate: Expr) -> Plan {
+        Plan::Filter {
+            input: Box::new(self),
+            predicate,
+        }
+    }
+
+    pub fn project(self, columns: Vec<Expr>) -> Plan {
+        Plan::Project {
+            input: Box::new(self),
+            columns,
+        }
+    }
+
+    pub fn order(self, keys: Vec<OrderKey>) -> Plan {
+        Plan::Order {
+            input: Box::new(self),
+            keys,
+        }
+    }
+
+    pub fn limit(self, n: u64) -> Plan {
+        Plan::Limit {
+            input: Box::new(self),
+            limit: n,
+            offset: 0,
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -24,5 +274,123 @@ mod tests {
     #[test]
     fn shares_types_vocabulary() {
         assert_eq!(jawnql_types::CRATE_NAME, "jawnql-types");
+    }
+}
+
+#[cfg(test)]
+mod ir_tests {
+    use super::*;
+    use jawnql_types::Value;
+
+    #[test]
+    fn select_scan_filter_order_limit_builds_nested_plan() {
+        let pred = Expr::eq(Expr::col("active"), Expr::lit(Value::Bool(true)));
+        let plan = Plan::scan("appointments")
+            .filter(pred)
+            .order(vec![OrderKey {
+                expr: Expr::col("id"),
+                desc: true,
+            }])
+            .limit(20);
+
+        // Limit -> Order -> Filter -> Scan nesting.
+        let limit = match &plan {
+            Plan::Limit { input, limit, offset } => {
+                assert_eq!(*limit, 20);
+                assert_eq!(*offset, 0);
+                input
+            }
+            other => panic!("expected Limit, got {other:?}"),
+        };
+        let order = &**limit;
+        let order_in = match order {
+            Plan::Order { input, keys } => {
+                assert_eq!(keys.len(), 1);
+                assert!(keys[0].desc);
+                input
+            }
+            other => panic!("expected Order, got {other:?}"),
+        };
+        let filter = &**order_in;
+        let scan_in = match filter {
+            Plan::Filter { input, predicate } => {
+                assert!(matches!(
+                    predicate,
+                    Expr::Binary { op: BinOp::Eq, .. }
+                ));
+                input
+            }
+            other => panic!("expected Filter, got {other:?}"),
+        };
+        match &**scan_in {
+            Plan::Scan { table, .. } => assert_eq!(table.as_str(), "appointments"),
+            other => panic!("expected Scan, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn insert_path_extract_and_search_variants() {
+        let ins = Plan::Insert {
+            table: "t".to_string(),
+            columns: vec!["a".to_string()],
+            rows: vec![vec![Value::Int(1)]],
+        };
+        match ins {
+            Plan::Insert { table, rows, .. } => {
+                assert_eq!(table, "t");
+                assert_eq!(rows.len(), 1);
+            }
+            other => panic!("expected Insert, got {other:?}"),
+        }
+
+        let pe = Expr::path(Expr::col("doc"), "a.b");
+        assert!(matches!(pe, Expr::PathExtract { path, .. } if path == "a.b"));
+
+        let search = Plan::Search {
+            input: Box::new(Plan::scan("docs")),
+            kind: SearchKind::Fts,
+            query: "needle".to_string(),
+        };
+        assert!(matches!(
+            search,
+            Plan::Search { kind: SearchKind::Fts, query, .. } if query == "needle"
+        ));
+    }
+
+    #[test]
+    fn catalog_defs_hold_metadata() {
+        let t = TableDef {
+            name: "t".to_string(),
+            columns: vec![ColumnDef {
+                name: "id".to_string(),
+                ty: "INTEGER".to_string(),
+                nullable: false,
+            }],
+        };
+        assert_eq!(t.columns[0].name, "id");
+        assert!(!t.columns[0].nullable);
+
+        let idx = IndexDef {
+            name: "i".to_string(),
+            table: "t".to_string(),
+            columns: vec!["a".to_string(), "b".to_string()],
+            kind: IndexKind::Unique,
+            predicate: None,
+        };
+        assert_eq!(idx.kind, IndexKind::Unique);
+        assert_eq!(idx.columns.len(), 2);
+    }
+
+    #[test]
+    fn object_literal_round_trips_through_expr() {
+        let v = Value::object_from(vec![("k".to_string(), Value::Int(5))]);
+        let e = Expr::lit(v);
+        match e {
+            Expr::Literal(Value::Object(o)) => {
+                assert_eq!(o[0].0, "k");
+                assert_eq!(o[0].1.as_i64(), Some(5));
+            }
+            other => panic!("expected object literal, got {other:?}"),
+        }
     }
 }
