@@ -3660,7 +3660,12 @@ sub clothesline_occurrence_head {
 		# Six sightings are the least that may judge a clock time, and at
 		# least a quarter of them must fall near now: one stray 00:23
 		# sighting does not make an all-day step a creature of the night.
-		if (!$all && defined $now_clock && ref $slot->{'clock'} eq 'ARRAY' && @{ $slot->{'clock'} } >= 6) {
+		# A slot kept by elapsed time since waking (its elapsed spread much
+		# tighter than its clock spread) is wake-anchored, not clock-kept:
+		# on a 6:30am wake its clock sightings sit hours away while its
+		# elapsed minute is spot on, so the gate leaves it to elapsed time.
+		my $clock_kept = !( &{$sigma_of}($slot->{'elapsed'}) < 0.7 * &{$sigma_of}($slot->{'clock'}) );
+		if ($clock_kept && !$all && defined $now_clock && ref $slot->{'clock'} eq 'ARRAY' && @{ $slot->{'clock'} } >= 6) {
 			my ($nearest, $near_count) = (1440, 0);
 			foreach my $cm (@{ $slot->{'clock'} }) {
 				my $d = abs($cm - $now_clock);

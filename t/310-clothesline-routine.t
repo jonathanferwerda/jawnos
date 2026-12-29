@@ -2280,6 +2280,21 @@ is(sprintf('%.4f', $early_rests->{'rests'}[0]{'stop_hour'}), sprintf('%.4f', $la
 	my $bhead = subs::clothesline_occurrence_head($bscan, JawnOSTest::ts(2026, 12, 11, 14, 0) + 983 * 60000);
 	my @bapps = map { $_->{'app'} } @{ $bhead->{'list'} };
 	ok(!(grep({ $_ eq 'broad_app' } @bapps)), 'one stray night sighting in eight days does not make an all-day step nocturnal');
+	# Wake-anchored slots keep elapsed time: pee always five minutes after
+	# waking, on wakes spread over three hours, is still offered ten
+	# minutes after a 6:30am wake though its clock sightings sit hours away.
+	my @wake_sessions;
+	for my $d (1 .. 7) {
+		my $wb = JawnOSTest::ts(2026, 12, $d, 12 + ($d % 4), 0);
+		push @wake_sessions, { seq => [qw(wake_up pee)], times => [ $wb, $wb + 5 * 60000 ], start => $wb };
+	}
+	my $wake_base = JawnOSTest::ts(2026, 12, 11, 11, 30);
+	my $wscan = { sessions => \@wake_sessions, apps => {}, done => { wake_up => 1 },
+		day => { start => $wake_base }, current => {}, pause => 20 * 60 * 1000,
+		running => {}, last => {}, last_two => [] };
+	my $whead = subs::clothesline_occurrence_head($wscan, $wake_base + 10 * 60000);
+	ok((grep({ $_->{'app'} eq 'pee' } @{ $whead->{'list'} })),
+		'a wake-anchored pee is offered after an early wake');
 	ok((grep({ $_ eq 'night_pee' } @bapps)), 'a step seen at this hour most nights still is');
 	# While resting the day is closed and done counts are empty: the next
 	# pee is the morning pee's slot, hours from every frame at 1am, so the
