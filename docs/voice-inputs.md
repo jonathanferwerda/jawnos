@@ -181,7 +181,11 @@ across slots instead of opening per slot, so the desktop's capture indicator doe
 not blink. A stream whose name begins with `jawn-voice` (this listener) or
 `jawn-audio` (the engine) is a house stream the chirp may share; any other
 capture — a call, a track — makes the chirp yield the microphone and close the
-broker for the pause. The trade: while `chirp_mesh` is on the capture stays open,
+broker for the pause. A recorder that dies on open instead (no microphone
+device, a bogus default source) is not reopened in a tight loop: the slot
+wait stops at the dead read, and the listener backs off between tries (5 s,
+growing to 60 s, logged at most every five minutes) until a healthy stream
+window resets it. The trade: while `chirp_mesh` is on the capture stays open,
 so the indicator is steady rather than absent; turning `chirp_mesh` off holds no
 device. The Network app's P2P tab, under the map, carries **Ultrasonic chirp
 mesh** for this machine, with **Listen for and send chirps**

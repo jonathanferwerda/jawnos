@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: lib/JawnOS/Domain/ChirpAudio.pm lib/JawnOS/Domain/Chirp.pm lib/JawnOS/Domain/ChirpTransport.pm perl/jobs.pl perl/President.pl templates/configure/device_lister/body.html.ep templates/configure/misc_setting_list.html.ep perl/help/topics_configure.pl docs/voice-inputs.md
 # covers:    The live edge of the ultrasonic mesh: the slot-paced tone profile, a
 #            capture scanner that finds a burst at an unknown offset, the house
@@ -308,6 +309,26 @@ pipe(my $dead_read, my $dead_write) or die "pipe: $!";
 close $dead_write;
 is(subs::chirp_audio_broker_read({ pid => 0, fh => $dead_read, rate => 8000 }, 100, 1, 0.2), undef,
 	'a closed stream reads as a dead broker so the caller reopens');
+
+# A slot wait draining a dead broker must stop at the dead read, not spin on
+# pipe EOF until the boundary: a recorder that dies on open (no microphone
+# device) otherwise burns a core for as long as listening is on.
+pipe(my $wait_dead_read, my $wait_dead_write) or die "pipe: $!";
+close $wait_dead_write;
+my $wait_dead = { pid => 0, fh => $wait_dead_read, rate => 8000 };
+my $wait_dead_started = time();
+is(subs::chirp_wait_slot(250, $wait_dead), 0,
+	'a slot wait on a dead recorder returns dead instead of spinning to the boundary');
+cmp_ok(time() - $wait_dead_started, '<=', 1, 'and does not burn the slot doing it');
+close $wait_dead_read;
+
+pipe(my $wait_live_read, my $wait_live_write) or die "pipe: $!";
+print {$wait_live_write} ("\0\0" x 16000);    # 2 s of PCM at 8 kHz; the pipe stays open
+my $wait_live = { pid => 0, fh => $wait_live_read, rate => 8000 };
+is(subs::chirp_wait_slot(250, $wait_live), 1,
+	'a slot wait on a live stream drains to the boundary and returns waited');
+close $wait_live_write;
+close $wait_live_read;
 SKIP: {
 	skip 'pipe capacity is a Linux fcntl', 1 unless $^O eq 'linux';
 	my $fake = "$dir/fake-recorder";
@@ -547,6 +568,10 @@ like($chirp_audio_src, qr/\$slot_wanted->\(\$slot, \\\@phases, \$settling\)/,
 	'a settling listener keeps every phase open');
 like($chirp_audio_src, qr/chirp_audio_broker_read\(\$broker, \$slice, 0, \$left\)/,
 	'the broker drains in real time instead of falling behind the slot clock');
+like($chirp_audio_src, qr/return 0 unless defined \$drained/,
+	'a slot wait on a dead recorder stops instead of spinning on pipe EOF');
+like($chirp_audio_src, qr/my \$broker_backoff = sub/,
+	'the listener backs off between tries on a recorder that keeps dying');
 like($chirp_audio_src, qr/read_ms => \$read_ms, scan_ms => \$scan_ms/,
 	'the listener reads the whole frame window, not only the scan window');
 like($chirp_audio_src, qr/open\(STDIN, '<', File::Spec->devnull\(\)\)/,

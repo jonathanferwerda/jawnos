@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # ChirpAudio: the live audio edge of the chirp mesh. The frame, the house clock
@@ -1160,7 +1161,8 @@ sub chirp_announce {
 
 # Sleep until the lead-in of the next slot boundary, keeping the supervisor's
 # lease. House time maps one-to-one onto wall time, so the wait is measured on
-# the wall clock that chirp_house_now reads.
+# the wall clock that chirp_house_now reads. Returns 1 once the boundary is
+# waited out, or 0 when the broker's recorder died under the wait.
 sub chirp_wait_slot {
 	my ($lead_ms, $broker) = @_;
 	$lead_ms = &chirp_capture_lead_ms() unless defined $lead_ms && $lead_ms =~ /^\d+$/;
@@ -1180,13 +1182,18 @@ sub chirp_wait_slot {
 			# reading stale audio and missed the burst.
 			my $slice = $left > 0.1 ? 100 : int($left * 1000);
 			$slice = 1 if $slice < 1;
-			&chirp_audio_broker_read($broker, $slice, 0, $left);
+			my $drained = &chirp_audio_broker_read($broker, $slice, 0, $left);
+			# A recorder that died on open (a bogus default source, a device
+			# that vanished) sits at pipe EOF, which reads back instantly
+			# forever: honour the dead read instead of burning the rest of
+			# the slot spinning on it. The caller closes and backs off.
+			return 0 unless defined $drained;
 		}
 		else {
 			select(undef, undef, undef, $left > 0.5 ? 0.5 : $left);
 		}
 	}
-	return;
+	return 1;
 }
 
 # The listener job. A machine with no recorder, no house key, or the chirp_mesh
@@ -1217,6 +1224,8 @@ sub chirp_listen_loop {
 	my %known;    # origin => { phase => int, at => wall time heard }
 	my %last_attempt;    # phase => wall time it was last listened to
 	my $busy_logged = 0;
+	my $broker_failures = 0;    # consecutive dead-recorder failures in this pass
+	my $broker_fail_logged_at = 0;
 	my $next_setting = time() + 60;
 	my $broker;
 	my $aligned = 0;
@@ -1242,6 +1251,18 @@ sub chirp_listen_loop {
 			$known{$sender} = { phase => $sender % $CHIRP_SEND_PERIOD, at => time() }
 				if defined $sender && $sender =~ /^\d+$/;
 		}
+	};
+	# A recorder that dies on open must not be reopened in a tight loop:
+	# pause between tries, growing to a minute, and say so in the log at
+	# most every five minutes. Any healthy stream window resets the count.
+	my $broker_backoff = sub {
+		$broker_failures++;
+		my $pause = $broker_failures >= 5 ? 60 : 5 * (2 ** ($broker_failures - 1));
+		if (time() - $broker_fail_logged_at >= 300) {
+			$broker_fail_logged_at = time();
+			eval { &subs::log_writer('chirp: capture recorder keeps dying; backing off ' . $pause . 's between tries') };
+		}
+		&chirp_idle($pause);
 	};
 	while (1) {
 		&subs::subprocessor_heartbeat();
@@ -1282,7 +1303,13 @@ sub chirp_listen_loop {
 				next;
 			}
 			unless ($aligned) {
-				&chirp_wait_slot($CHIRP_LISTEN_LEAD_MS, $broker);
+				unless (&chirp_wait_slot($CHIRP_LISTEN_LEAD_MS, $broker)) {
+					&chirp_audio_broker_close($broker);
+					$broker = undef;
+					$broker_backoff->();
+					next;
+				}
+				$broker_failures = 0;
 				$stream_house_ms = &chirp_house_now();
 				$aligned = 1;
 			}
@@ -1306,6 +1333,7 @@ sub chirp_listen_loop {
 				# Nothing due in this window; drain one slot so the stream clock
 				# moves on, then look again.
 				my $gap = $slot_ms;
+				my $drain_dead = 0;
 				while ($gap > 0) {
 					&subs::subprocessor_heartbeat();
 					my $chunk = $gap > 500 ? 500 : $gap;
@@ -1314,10 +1342,17 @@ sub chirp_listen_loop {
 						&chirp_audio_broker_close($broker);
 						$broker = undef;
 						$aligned = 0;
+						$drain_dead = 1;
 						last;
 					}
 					$stream_house_ms += $chunk;
 					$gap -= $chunk;
+				}
+				if ($drain_dead) {
+					$broker_backoff->();
+				}
+				else {
+					$broker_failures = 0;
 				}
 				next;
 			}
@@ -1343,8 +1378,10 @@ sub chirp_listen_loop {
 				&chirp_audio_broker_close($broker);
 				$broker = undef;
 				$aligned = 0;
+				$broker_backoff->();
 				next;
 			}
+			$broker_failures = 0;
 			my $slot = $pick_abs & 0xFFFF;
 			$last_attempt{$pick_phase} = time();
 			# Read the wider window: the scan looks at its first 400 ms for the
@@ -1353,12 +1390,15 @@ sub chirp_listen_loop {
 				slot => $slot, broker => $broker, read_ms => $read_ms, scan_ms => $scan_ms,
 			}) };
 			if (!ref $routed || (($routed->{'ok'} // 1) == 0 && ($routed->{'error'} // '') eq 'capture')) {
-				# A broker that died leaves the next slot to a fresh open.
+				# A broker that died leaves the next slot to a fresh open,
+				# after a pause: reopening at once is the spin this avoids.
 				&chirp_audio_broker_close($broker);
 				$broker = undef;
 				$aligned = 0;
+				$broker_backoff->();
 				next;
 			}
+			$broker_failures = 0;
 			$stream_house_ms += $read_ms;
 			$learn->($routed);
 			next;
