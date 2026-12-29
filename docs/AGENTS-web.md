@@ -25,9 +25,10 @@ Read this when a change is visible in the WebUI.
   changes meaning. A full crate/binary/path rename was evaluated and deferred
   (~3000 files mention `jawn-web`, and paths/settings are persisted); it is a
   separate change if ever wanted. The Android activity label
-  (`@string/jawn_native_web_label`, "JawnOS native web") lives in the external
-  `jawnos-app` tree, not this repo — renaming that string to Jawnternet is a
-  follow-up job linked to 649, not done here.
+  (`@string/jawn_native_web_label`) and the app dashboard dropdown label
+  read **Jawnternet** since build 1573 / 0.118.575 (job 653, in the external
+  `jawnos-app` tree); the stored `web_engine` pref value stays `jawn-web`,
+  with `jawnternet` accepted as an alias there too.
 - **Idle repaint pause.** The appointment poll and canvas printers pause while the
   JawnOS window is unfocused (`universal.js` `jawn_painting_resting`) and resume on
   focus or visibility (`jawn_rest_change`, which also runs the backdrop watchdog).

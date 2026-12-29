@@ -5,6 +5,15 @@ this file, adds the release date and the version codes that are actually
 staged, and writes it back to the release. Keep the newest release at the top
 under a dated heading; older sections stay as history.
 
+## 2026-12-28 — Jawnternet on Android too
+
+- **The phone presents the own engine as Jawnternet (job 653).** The
+  `JawnNativeWebActivity` label (`@string/jawn_native_web_label`) reads
+  "Jawnternet" instead of "JawnOS native web", and the dashboard engine
+  dropdown's own-engine label is "Jawnternet"; `jawnternet` is accepted as
+  an alias for the stored `jawn-web` pref value, which is unchanged. Build
+  1573 / 0.118.575.
+
 ## 2026-12-28 — the own engine is Jawnternet
 
 - **The own web engine gets its display name: Jawnternet (job 649).** Both
