@@ -1,11 +1,36 @@
-//! jawnql-jawncode: native jawncode compiler, closed condition/schedule VM and
-//! the capability registry/index (decision 24, slice 13).
+//! jawnql-jawncode: native jawncode compiler, closed condition/schedule
+//! VM and the capability registry shape (slice 13 part 1, job 723).
 //!
-//! Slice 0d modular-workspace skeleton (docs/jawnql.md decision 16). The
-//! compiler/golden-IR parity, closed VM and capability rows land in slice 13;
-//! this crate fixes the boundary and a green smoke test so the workspace
-//! already reserves the jawncode component. It depends only on the shared
-//! [`jawnql_types`] vocabulary.
+//! The Rust twin of the Perl capability language (`CapabilityLang.pm` +
+//! `JawncodeVm.pm`, docs/jawncode.md decision 24), in four layers:
+//!
+//! * **Reader.** S-expression parser for `.jawncode` sources: `;`
+//!   comments, strings with escapes, `:keywords`, `$variables`,
+//!   quasiquote (`` ` ``) and unquote (`,`).
+//! * **Macro expander.** `(defmacro (name params…) "desc" \`template)`
+//!   forms are collected first (a source may call a macro declared after
+//!   it; redefining a library macro is refused, matching the Perl
+//!   compiler). Calls expand by substituting unquotes with the caller's
+//!   raw argument nodes, then re-walking the expansion, depth-capped.
+//! * **Capability compiler.** `(define-capability (name) …)` forms
+//!   compile to [`CapabilityDef`] — the same contract rows the Perl
+//!   emitter writes ([`CapabilityDef::to_canonical`] is the shared IR
+//!   spelling the golden fixtures compare against). `does` clauses
+//!   compile app/tool calls with `$slot` arguments.
+//! * **Closed VM.** [`Vm`] executes compiled steps against a
+//!   [`CapabilityHost`] only through an explicit allow-list — no
+//!   arbitrary evaluation exists in this crate. Step combinators mirror
+//!   the Perl VM's control vocabulary: `seq`, `when` (fact conditions),
+//!   `optional`, `fallback`, `retry`. Conditions evaluate over a fact
+//!   map with `and`/`or`/`not` and comparisons.
+//!
+//! Full-corpus golden parity against `CapabilityLang.pm` over every
+//! `perl/gb/*.jawncode` file, and registry-as-JDoc/FTS rows maintained
+//! by the change feed, are the remaining acceptance steps of job 723;
+//! this part lands the reader/expander/compiler/VM those fixtures pin.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
 /// Package/crate name for per-crate `-p` test selection and build_jawnql.pl.
 pub const CRATE_NAME: &str = "jawnql-jawncode";
@@ -13,18 +38,1595 @@ pub const CRATE_NAME: &str = "jawnql-jawncode";
 /// Crate version from the package manifest.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Maximum macro expansion depth before the expander refuses.
+pub const MAX_EXPANSION_DEPTH: usize = 32;
+
+/// Why reading/compiling/running was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JawncodeError {
+    /// Source text did not parse.
+    Parse(String),
+    /// A macro name was defined twice.
+    DuplicateMacro(String),
+    /// Macro expansion exceeded the depth cap (runaway recursion).
+    ExpansionDepth,
+    /// A capability form was malformed.
+    BadCapability(String),
+    /// A condition form was malformed.
+    BadCondition(String),
+    /// A `$slot` had no value at run time.
+    MissingSlot(String),
+    /// The call is not on the VM allow-list (closed primitive gate).
+    NotAllowed(String),
+    /// The host refused the call.
+    Host(String),
+}
+
+impl JawncodeError {
+    /// Stable machine-readable code.
+    pub fn code(&self) -> &'static str {
+        match self {
+            JawncodeError::Parse(_) => "JC_PARSE",
+            JawncodeError::DuplicateMacro(_) => "JC_DUPLICATE_MACRO",
+            JawncodeError::ExpansionDepth => "JC_EXPANSION_DEPTH",
+            JawncodeError::BadCapability(_) => "JC_BAD_CAPABILITY",
+            JawncodeError::BadCondition(_) => "JC_BAD_CONDITION",
+            JawncodeError::MissingSlot(_) => "JC_MISSING_SLOT",
+            JawncodeError::NotAllowed(_) => "JC_NOT_ALLOWED",
+            JawncodeError::Host(_) => "JC_HOST_ERROR",
+        }
+    }
+}
+
+impl fmt::Display for JawncodeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            JawncodeError::Parse(msg) => write!(f, "jawncode parse: {}", msg),
+            JawncodeError::DuplicateMacro(name) => {
+                write!(f, "jawncode macro {} is already defined", name)
+            }
+            JawncodeError::ExpansionDepth => {
+                write!(f, "jawncode macro expansion exceeded depth cap")
+            }
+            JawncodeError::BadCapability(msg) => write!(f, "bad capability form: {}", msg),
+            JawncodeError::BadCondition(msg) => write!(f, "bad condition form: {}", msg),
+            JawncodeError::MissingSlot(name) => write!(f, "no value for slot ${}", name),
+            JawncodeError::NotAllowed(what) => write!(f, "not allowed by closed VM: {}", what),
+            JawncodeError::Host(msg) => write!(f, "capability host: {}", msg),
+        }
+    }
+}
+
+impl std::error::Error for JawncodeError {}
+
+/// One reader node.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Sexpr {
+    /// A bare atom: symbol, number, or `builtin`-style word.
+    Atom(String),
+    /// A `"…"` string literal (decoded).
+    Str(String),
+    /// A `:keyword` (stored without the colon).
+    Keyword(String),
+    /// A `$slot` variable (stored without the `$`).
+    Var(String),
+    /// A parenthesised list.
+    List(Vec<Sexpr>),
+    /// A quasiquoted form (macro template).
+    Quasiquote(Box<Sexpr>),
+    /// An unquoted splice inside a template.
+    Unquote(Box<Sexpr>),
+}
+
+impl Sexpr {
+    /// Canonical one-line spelling (the golden-compare form).
+    pub fn to_canonical(&self) -> String {
+        let mut out = String::new();
+        self.write_canonical(&mut out);
+        out
+    }
+
+    fn write_canonical(&self, out: &mut String) {
+        match self {
+            Sexpr::Atom(atom) => out.push_str(atom),
+            Sexpr::Str(text) => {
+                out.push('"');
+                for ch in text.chars() {
+                    match ch {
+                        '"' => out.push_str("\\\""),
+                        '\\' => out.push_str("\\\\"),
+                        '\n' => out.push_str("\\n"),
+                        ch => out.push(ch),
+                    }
+                }
+                out.push('"');
+            }
+            Sexpr::Keyword(keyword) => {
+                out.push(':');
+                out.push_str(keyword);
+            }
+            Sexpr::Var(name) => {
+                out.push('$');
+                out.push_str(name);
+            }
+            Sexpr::List(items) => {
+                out.push('(');
+                for (idx, item) in items.iter().enumerate() {
+                    if idx > 0 {
+                        out.push(' ');
+                    }
+                    item.write_canonical(out);
+                }
+                out.push(')');
+            }
+            Sexpr::Quasiquote(inner) => {
+                out.push('`');
+                inner.write_canonical(out);
+            }
+            Sexpr::Unquote(inner) => {
+                out.push(',');
+                inner.write_canonical(out);
+            }
+        }
+    }
+
+    /// The head symbol of a list form, if any.
+    pub fn head_symbol(&self) -> Option<&str> {
+        match self {
+            Sexpr::List(items) => match items.first() {
+                Some(Sexpr::Atom(atom)) => Some(atom.as_str()),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
+/// Parse a whole source text into top-level forms.
+pub fn parse_program(text: &str) -> Result<Vec<Sexpr>, JawncodeError> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut pos = 0usize;
+    let mut forms = Vec::new();
+    loop {
+        skip_layout(&chars, &mut pos);
+        if pos >= chars.len() {
+            break;
+        }
+        forms.push(parse_form(&chars, &mut pos)?);
+    }
+    Ok(forms)
+}
+
+fn skip_layout(chars: &[char], pos: &mut usize) {
+    loop {
+        while *pos < chars.len() && chars[*pos].is_whitespace() {
+            *pos += 1;
+        }
+        if *pos < chars.len() && chars[*pos] == ';' {
+            while *pos < chars.len() && chars[*pos] != '\n' {
+                *pos += 1;
+            }
+        } else {
+            return;
+        }
+    }
+}
+
+fn parse_form(chars: &[char], pos: &mut usize) -> Result<Sexpr, JawncodeError> {
+    skip_layout(chars, pos);
+    let Some(ch) = chars.get(*pos) else {
+        return Err(JawncodeError::Parse("unexpected end of input".to_string()));
+    };
+    match *ch {
+        '(' => {
+            *pos += 1;
+            let mut items = Vec::new();
+            loop {
+                skip_layout(chars, pos);
+                match chars.get(*pos) {
+                    Some(')') => {
+                        *pos += 1;
+                        return Ok(Sexpr::List(items));
+                    }
+                    Some(_) => items.push(parse_form(chars, pos)?),
+                    None => return Err(JawncodeError::Parse("unterminated list".to_string())),
+                }
+            }
+        }
+        ')' => Err(JawncodeError::Parse("unexpected ')'".to_string())),
+        '`' => {
+            *pos += 1;
+            Ok(Sexpr::Quasiquote(Box::new(parse_form(chars, pos)?)))
+        }
+        ',' => {
+            *pos += 1;
+            Ok(Sexpr::Unquote(Box::new(parse_form(chars, pos)?)))
+        }
+        '"' => {
+            *pos += 1;
+            let mut out = String::new();
+            loop {
+                match chars.get(*pos) {
+                    None => return Err(JawncodeError::Parse("unterminated string".to_string())),
+                    Some('"') => {
+                        *pos += 1;
+                        return Ok(Sexpr::Str(out));
+                    }
+                    Some('\\') => {
+                        *pos += 1;
+                        match chars.get(*pos) {
+                            Some('"') => out.push('"'),
+                            Some('\\') => out.push('\\'),
+                            Some('n') => out.push('\n'),
+                            Some('t') => out.push('\t'),
+                            Some(other) => {
+                                return Err(JawncodeError::Parse(format!(
+                                    "unsupported string escape \\{}",
+                                    other
+                                )))
+                            }
+                            None => {
+                                return Err(JawncodeError::Parse(
+                                    "unterminated string escape".to_string(),
+                                ))
+                            }
+                        }
+                        *pos += 1;
+                    }
+                    Some(other) => {
+                        out.push(*other);
+                        *pos += 1;
+                    }
+                }
+            }
+        }
+        _ => {
+            let start = *pos;
+            while *pos < chars.len()
+                && !chars[*pos].is_whitespace()
+                && !matches!(chars[*pos], '(' | ')' | ';' | '"' | '`' | ',')
+            {
+                *pos += 1;
+            }
+            if start == *pos {
+                return Err(JawncodeError::Parse(format!("unexpected char {}", ch)));
+            }
+            let atom: String = chars[start..*pos].iter().collect();
+            if let Some(keyword) = atom.strip_prefix(':') {
+                Ok(Sexpr::Keyword(keyword.to_string()))
+            } else if let Some(var) = atom.strip_prefix('$') {
+                Ok(Sexpr::Var(var.to_string()))
+            } else {
+                Ok(Sexpr::Atom(atom))
+            }
+        }
+    }
+}
+
+/// One collected macro definition.
+#[derive(Debug, Clone)]
+pub struct MacroDef {
+    /// Macro name.
+    pub name: String,
+    /// Parameter names in order.
+    pub params: Vec<String>,
+    /// One-line description (the string after the signature).
+    pub description: String,
+    /// The quasiquote template (stored unquoted).
+    pub template: Sexpr,
+}
+
+/// Collect `(defmacro …)` forms from a program; duplicates refuse.
+/// Non-macro forms pass through untouched in the returned list.
+pub fn collect_macros(forms: Vec<Sexpr>) -> Result<(Vec<Sexpr>, BTreeMap<String, MacroDef>), JawncodeError> {
+    let mut macros: BTreeMap<String, MacroDef> = BTreeMap::new();
+    let mut rest = Vec::new();
+    for form in forms {
+        if form.head_symbol() == Some("defmacro") {
+            let items = match &form {
+                Sexpr::List(items) => items,
+                _ => unreachable!(),
+            };
+            let signature = items.get(1).ok_or_else(|| {
+                JawncodeError::BadCapability("defmacro without signature".to_string())
+            })?;
+            let (name, params) = match signature {
+                Sexpr::List(parts) => {
+                    let name = match parts.first() {
+                        Some(Sexpr::Atom(atom)) => atom.clone(),
+                        _ => {
+                            return Err(JawncodeError::BadCapability(
+                                "defmacro signature needs a name".to_string(),
+                            ))
+                        }
+                    };
+                    let params = parts[1..]
+                        .iter()
+                        .map(|part| match part {
+                            Sexpr::Atom(atom) => Ok(atom.clone()),
+                            _ => Err(JawncodeError::BadCapability(
+                                "defmacro parameters must be atoms".to_string(),
+                            )),
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    (name, params)
+                }
+                _ => {
+                    return Err(JawncodeError::BadCapability(
+                        "defmacro signature must be a list".to_string(),
+                    ))
+                }
+            };
+            let description = match items.get(2) {
+                Some(Sexpr::Str(text)) => text.clone(),
+                _ => String::new(),
+            };
+            let template = match items.get(3) {
+                Some(Sexpr::Quasiquote(inner)) => (**inner).clone(),
+                Some(other) => other.clone(),
+                None => {
+                    return Err(JawncodeError::BadCapability(format!(
+                        "macro {} has no template",
+                        name
+                    )))
+                }
+            };
+            if macros.contains_key(&name) {
+                return Err(JawncodeError::DuplicateMacro(name));
+            }
+            macros.insert(
+                name.clone(),
+                MacroDef {
+                    name,
+                    params,
+                    description,
+                    template,
+                },
+            );
+        } else {
+            rest.push(form);
+        }
+    }
+    Ok((rest, macros))
+}
+
+fn substitute(template: &Sexpr, params: &[String], args: &[Sexpr]) -> Sexpr {
+    match template {
+        Sexpr::Unquote(inner) => match &**inner {
+            Sexpr::Atom(name) => {
+                if let Some(idx) = params.iter().position(|p| p == name) {
+                    args.get(idx).cloned().unwrap_or(Sexpr::Atom("nil".to_string()))
+                } else {
+                    template.clone()
+                }
+            }
+            _ => template.clone(),
+        },
+        Sexpr::List(items) => Sexpr::List(
+            items
+                .iter()
+                .map(|item| substitute(item, params, args))
+                .collect(),
+        ),
+        Sexpr::Quasiquote(inner) => {
+            Sexpr::Quasiquote(Box::new(substitute(inner, params, args)))
+        }
+        other => other.clone(),
+    }
+}
+
+/// Expand macro calls anywhere in a form tree (nested calls re-walk,
+/// so macros compose; the depth cap refuses runaway recursion).
+pub fn expand_macros(form: &Sexpr, macros: &BTreeMap<String, MacroDef>) -> Result<Sexpr, JawncodeError> {
+    expand_at(form, macros, 0)
+}
+
+fn expand_at(
+    form: &Sexpr,
+    macros: &BTreeMap<String, MacroDef>,
+    depth: usize,
+) -> Result<Sexpr, JawncodeError> {
+    if depth > MAX_EXPANSION_DEPTH {
+        return Err(JawncodeError::ExpansionDepth);
+    }
+    if let Sexpr::List(items) = form {
+        if let Some(Sexpr::Atom(head)) = items.first() {
+            if let Some(def) = macros.get(head) {
+                let args: Vec<Sexpr> = items[1..].to_vec();
+                if args.len() != def.params.len() {
+                    return Err(JawncodeError::BadCapability(format!(
+                        "macro {} takes {} argument(s), got {}",
+                        head,
+                        def.params.len(),
+                        args.len()
+                    )));
+                }
+                let expanded = substitute(&def.template, &def.params, &args);
+                return expand_at(&expanded, macros, depth + 1);
+            }
+        }
+        let mut out = Vec::with_capacity(items.len());
+        for item in items {
+            out.push(expand_at(item, macros, depth)?);
+        }
+        return Ok(Sexpr::List(out));
+    }
+    Ok(form.clone())
+}
+
+/// A literal value in a compiled call/condition.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CapValue {
+    /// Keyword (`:read` → Keyword("read")).
+    Keyword(String),
+    /// String.
+    Text(String),
+    /// Integer.
+    Int(i64),
+    /// Real.
+    Real(f64),
+    /// Bare atom (`builtin`, `nil`, …) kept as its spelling.
+    Atom(String),
+    /// List value (structured argument).
+    List(Vec<CapValue>),
+}
+
+impl CapValue {
+    /// Truthiness for conditions (false/0/empty/nil are false).
+    pub fn truthy(&self) -> bool {
+        match self {
+            CapValue::Atom(atom) => !matches!(atom.as_str(), "" | "nil" | "false" | "0"),
+            CapValue::Text(text) => !text.is_empty() && text != "0" && text != "false",
+            CapValue::Int(v) => *v != 0,
+            CapValue::Real(v) => *v != 0.0,
+            CapValue::Keyword(_) => true,
+            CapValue::List(items) => !items.is_empty(),
+        }
+    }
+
+    fn as_f64(&self) -> Option<f64> {
+        match self {
+            CapValue::Int(v) => Some(*v as f64),
+            CapValue::Real(v) => Some(*v),
+            CapValue::Text(text) => text.parse::<f64>().ok(),
+            CapValue::Atom(atom) => atom.parse::<f64>().ok(),
+            _ => None,
+        }
+    }
+
+    fn cmp_value(&self, other: &CapValue) -> Option<std::cmp::Ordering> {
+        if let (Some(a), Some(b)) = (self.as_f64(), other.as_f64()) {
+            return a.partial_cmp(&b).or(Some(std::cmp::Ordering::Equal));
+        }
+        let (a, b) = (self.as_text(), other.as_text());
+        match (a, b) {
+            (Some(a), Some(b)) => Some(a.cmp(&b)),
+            _ => None,
+        }
+    }
+
+    fn as_text(&self) -> Option<String> {
+        match self {
+            CapValue::Text(text) => Some(text.clone()),
+            CapValue::Atom(atom) => Some(atom.clone()),
+            CapValue::Keyword(keyword) => Some(keyword.clone()),
+            CapValue::Int(v) => Some(v.to_string()),
+            CapValue::Real(v) => Some(v.to_string()),
+            CapValue::List(_) => None,
+        }
+    }
+}
+
+/// An argument node in a compiled `does` call.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ArgExpr {
+    /// `$slot` reference, resolved at run time.
+    Var(String),
+    /// Literal value.
+    Literal(CapValue),
+}
+
+fn compile_arg(form: &Sexpr) -> Result<ArgExpr, JawncodeError> {
+    Ok(match form {
+        Sexpr::Var(name) => ArgExpr::Var(name.clone()),
+        Sexpr::Str(text) => ArgExpr::Literal(CapValue::Text(text.clone())),
+        Sexpr::Keyword(keyword) => ArgExpr::Literal(CapValue::Keyword(keyword.clone())),
+        Sexpr::Atom(atom) => {
+            if let Ok(int) = atom.parse::<i64>() {
+                ArgExpr::Literal(CapValue::Int(int))
+            } else if let Ok(real) = atom.parse::<f64>() {
+                ArgExpr::Literal(CapValue::Real(real))
+            } else {
+                ArgExpr::Literal(CapValue::Atom(atom.clone()))
+            }
+        }
+        Sexpr::List(_) => ArgExpr::Literal(CapValue::List(
+            form.to_canonical().split_whitespace().map(|p| CapValue::Atom(p.trim_matches(|c| c == '(' || c == ')').to_string())).collect(),
+        )),
+        other => {
+            return Err(JawncodeError::BadCapability(format!(
+                "unsupported argument form {}",
+                other.to_canonical()
+            )))
+        }
+    })
+}
+
+/// One declared slot of a capability.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Slot {
+    /// Slot name.
+    pub name: String,
+    /// Declared type word (`string`, `integer`, …).
+    pub slot_type: String,
+    /// Prose after the type.
+    pub prose: String,
+    /// Whether the slot is required.
+    pub required: bool,
+    /// Prose after `required`, when present.
+    pub required_prose: String,
+}
+
+/// The compiled `does` action of a capability.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Does {
+    /// `(app "app" "action" (slot arg)…)` — a Manager route call.
+    App {
+        /// Target app name.
+        app: String,
+        /// Target action name.
+        action: String,
+        /// Named arguments in declaration order.
+        args: Vec<(String, ArgExpr)>,
+    },
+    /// `(tool "name" (slot arg)…)` — a Guide/Coding verb call.
+    Tool {
+        /// Tool name.
+        name: String,
+        /// Named arguments in declaration order.
+        args: Vec<(String, ArgExpr)>,
+    },
+}
+
+/// The compiled capability contract (the shared IR row shape).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CapabilityDef {
+    /// Capability name.
+    pub name: String,
+    /// Voice words.
+    pub words: String,
+    /// Description prose.
+    pub desc: String,
+    /// Effect keyword (`read`/`write`), when declared.
+    pub effect: Option<String>,
+    /// Voice group keyword.
+    pub group: Option<String>,
+    /// Manager route path, when declared.
+    pub route: Option<String>,
+    /// HTTP method, when declared.
+    pub method: Option<String>,
+    /// Surfaces (`voice`, `guide`, …).
+    pub surfaces: Vec<String>,
+    /// Cost keyword (`fast`, …).
+    pub cost: Option<String>,
+    /// Scope keyword (`local`, …).
+    pub scope: Option<String>,
+    /// Confirmation prose for write capabilities, when required.
+    pub confirm: Option<String>,
+    /// Returns prose.
+    pub returns: String,
+    /// Example utterances.
+    pub answers: Vec<String>,
+    /// Declared slots.
+    pub slots: Vec<Slot>,
+    /// The compiled action.
+    pub does: Does,
+}
+
+impl CapabilityDef {
+    /// Whether running this capability should ask for confirmation
+    /// first (write effect or an explicit confirm clause).
+    pub fn requires_confirmation(&self) -> bool {
+        self.effect.as_deref() == Some("write") || self.confirm.is_some()
+    }
+
+    /// Canonical IR spelling: the define-capability form rebuilt in a
+    /// fixed clause order with single-space separators — the string the
+    /// Perl golden fixtures compare against.
+    pub fn to_canonical(&self) -> String {
+        let mut out = format!("(define-capability ({})", self.name);
+        let quoted = |text: &str| format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""));
+        if !self.words.is_empty() {
+            out.push_str(&format!(" (words {})", quoted(&self.words)));
+        }
+        if !self.desc.is_empty() {
+            out.push_str(&format!(" (desc {})", quoted(&self.desc)));
+        }
+        if let Some(effect) = &self.effect {
+            out.push_str(&format!(" (effect :{})", effect));
+        }
+        if let Some(group) = &self.group {
+            out.push_str(&format!(" (group :{})", group));
+        }
+        if let Some(route) = &self.route {
+            out.push_str(&format!(" (route {})", quoted(route)));
+        }
+        if let Some(method) = &self.method {
+            out.push_str(&format!(" (method {})", quoted(method)));
+        }
+        if !self.surfaces.is_empty() {
+            out.push_str(&format!(
+                " (surfaces{})",
+                self.surfaces.iter().map(|s| format!(" :{}", s)).collect::<String>()
+            ));
+        }
+        if !self.returns.is_empty() {
+            out.push_str(&format!(" (returns {})", quoted(&self.returns)));
+        }
+        if !self.answers.is_empty() {
+            out.push_str(&format!(
+                " (answers{})",
+                self.answers.iter().map(|a| format!(" {}", quoted(a))).collect::<String>()
+            ));
+        }
+        if let Some(cost) = &self.cost {
+            out.push_str(&format!(" (cost :{})", cost));
+        }
+        if let Some(scope) = &self.scope {
+            out.push_str(&format!(" (scope :{})", scope));
+        }
+        if let Some(confirm) = &self.confirm {
+            out.push_str(&format!(" (confirm {})", quoted(confirm)));
+        }
+        if !self.slots.is_empty() {
+            out.push_str(" (slots");
+            for slot in &self.slots {
+                out.push_str(&format!(" ({} {}", slot.name, slot.slot_type));
+                if !slot.prose.is_empty() {
+                    out.push_str(&format!(" {}", quoted(&slot.prose)));
+                }
+                if slot.required {
+                    out.push_str(" required");
+                    if !slot.required_prose.is_empty() {
+                        out.push_str(&format!(" {}", quoted(&slot.required_prose)));
+                    }
+                }
+                out.push(')');
+            }
+            out.push(')');
+        }
+        let arg_text = |args: &[(String, ArgExpr)]| -> String {
+            args.iter()
+                .map(|(name, arg)| match arg {
+                    ArgExpr::Var(var) => format!(" ({} ${})", name, var),
+                    ArgExpr::Literal(CapValue::Text(text)) => {
+                        format!(" ({} {})", name, quoted(text))
+                    }
+                    ArgExpr::Literal(CapValue::Int(v)) => format!(" ({} {})", name, v),
+                    ArgExpr::Literal(CapValue::Real(v)) => format!(" ({} {})", name, v),
+                    ArgExpr::Literal(CapValue::Keyword(k)) => format!(" ({} :{})", name, k),
+                    ArgExpr::Literal(CapValue::Atom(a)) => format!(" ({} {})", name, a),
+                    ArgExpr::Literal(CapValue::List(_)) => format!(" ({} ())", name),
+                })
+                .collect()
+        };
+        match &self.does {
+            Does::App { app, action, args } => {
+                out.push_str(&format!(
+                    " (does (app {} {}{})))",
+                    quoted(app),
+                    quoted(action),
+                    arg_text(args)
+                ));
+            }
+            Does::Tool { name, args } => {
+                out.push_str(&format!(
+                    " (does (tool {}{})))",
+                    quoted(name),
+                    arg_text(args)
+                ));
+            }
+        }
+        out
+    }
+}
+
+fn clause_string(items: &[Sexpr], idx: usize) -> Option<String> {
+    match items.get(idx) {
+        Some(Sexpr::Str(text)) => Some(text.clone()),
+        Some(Sexpr::Atom(atom)) => Some(atom.clone()),
+        _ => None,
+    }
+}
+
+fn clause_keyword(items: &[Sexpr], idx: usize) -> Option<String> {
+    match items.get(idx) {
+        Some(Sexpr::Keyword(keyword)) => Some(keyword.clone()),
+        Some(Sexpr::Atom(atom)) => Some(atom.clone()),
+        _ => None,
+    }
+}
+
+fn compile_args(items: &[Sexpr]) -> Result<Vec<(String, ArgExpr)>, JawncodeError> {
+    let mut args = Vec::new();
+    for item in items {
+        match item {
+            Sexpr::List(parts) if parts.len() == 2 => {
+                let name = match &parts[0] {
+                    Sexpr::Atom(atom) => atom.clone(),
+                    _ => {
+                        return Err(JawncodeError::BadCapability(
+                            "does argument needs a slot name".to_string(),
+                        ))
+                    }
+                };
+                args.push((name, compile_arg(&parts[1])?));
+            }
+            _ => {
+                return Err(JawncodeError::BadCapability(
+                    "does arguments are (slot value) pairs".to_string(),
+                ))
+            }
+        }
+    }
+    Ok(args)
+}
+
+fn compile_does(form: &Sexpr) -> Result<Does, JawncodeError> {
+    let bad = |msg: &str| JawncodeError::BadCapability(msg.to_string());
+    let Sexpr::List(items) = form else {
+        return Err(bad("does clause must be a list"));
+    };
+    // (does (app "x" "y" …)) / (does (tool "x" …))
+    let Some(Sexpr::List(call)) = items.get(1) else {
+        return Err(bad("does needs one call form"));
+    };
+    match call.first() {
+        Some(Sexpr::Atom(head)) if head == "app" => {
+            let app = clause_string(call, 1).ok_or_else(|| bad("app call needs an app name"))?;
+            let action =
+                clause_string(call, 2).ok_or_else(|| bad("app call needs an action"))?;
+            Ok(Does::App {
+                app,
+                action,
+                args: compile_args(&call[3..])?,
+            })
+        }
+        Some(Sexpr::Atom(head)) if head == "tool" => {
+            let name = clause_string(call, 1).ok_or_else(|| bad("tool call needs a name"))?;
+            Ok(Does::Tool {
+                name,
+                args: compile_args(&call[2..])?,
+            })
+        }
+        _ => Err(bad("does call must be (app …) or (tool …)")),
+    }
+}
+
+/// Compile one `(define-capability …)` form.
+pub fn compile_capability(form: &Sexpr) -> Result<CapabilityDef, JawncodeError> {
+    let bad = |msg: &str| JawncodeError::BadCapability(msg.to_string());
+    let Sexpr::List(items) = form else {
+        return Err(bad("capability form must be a list"));
+    };
+    if items.first().map(|f| f.to_canonical()) != Some("define-capability".to_string()) {
+        return Err(bad("form head must be define-capability"));
+    }
+    let name = match items.get(1) {
+        Some(Sexpr::List(parts)) => match parts.first() {
+            Some(Sexpr::Atom(atom)) => atom.clone(),
+            _ => return Err(bad("capability signature needs a name")),
+        },
+        _ => return Err(bad("capability signature must be a list")),
+    };
+    let mut def = CapabilityDef {
+        name,
+        words: String::new(),
+        desc: String::new(),
+        effect: None,
+        group: None,
+        route: None,
+        method: None,
+        surfaces: Vec::new(),
+        cost: None,
+        scope: None,
+        confirm: None,
+        returns: String::new(),
+        answers: Vec::new(),
+        slots: Vec::new(),
+        does: Does::Tool {
+            name: String::new(),
+            args: Vec::new(),
+        },
+    };
+    let mut saw_does = false;
+    for clause in &items[2..] {
+        let Sexpr::List(parts) = clause else {
+            return Err(bad("capability clauses must be lists"));
+        };
+        let head = match parts.first() {
+            Some(Sexpr::Atom(atom)) => atom.as_str(),
+            _ => return Err(bad("capability clause needs a head atom")),
+        };
+        match head {
+            "words" => def.words = clause_string(parts, 1).unwrap_or_default(),
+            "desc" => def.desc = clause_string(parts, 1).unwrap_or_default(),
+            "effect" => def.effect = clause_keyword(parts, 1),
+            "group" => def.group = clause_keyword(parts, 1),
+            "route" => def.route = clause_string(parts, 1),
+            "method" => def.method = clause_string(parts, 1),
+            "surfaces" => {
+                def.surfaces = parts[1..]
+                    .iter()
+                    .filter_map(|part| clause_keyword(&[part.clone()], 0))
+                    .collect();
+            }
+            "cost" => def.cost = clause_keyword(parts, 1),
+            "scope" => def.scope = clause_keyword(parts, 1),
+            "confirm" => def.confirm = clause_string(parts, 1),
+            "returns" => def.returns = clause_string(parts, 1).unwrap_or_default(),
+            "answers" => {
+                def.answers = parts[1..]
+                    .iter()
+                    .filter_map(|part| clause_string(&[part.clone()], 0))
+                    .collect();
+            }
+            "speech" => {
+                // Speech coderefs stay in code (the Perl row carries the
+                // marker only); nothing to compile here.
+            }
+            "slots" => {
+                for slot_form in &parts[1..] {
+                    let Sexpr::List(slot_parts) = slot_form else {
+                        return Err(bad("slot must be a list"));
+                    };
+                    let slot_name = match slot_parts.first() {
+                        Some(Sexpr::Atom(atom)) => atom.clone(),
+                        _ => return Err(bad("slot needs a name")),
+                    };
+                    let slot_type = clause_string(slot_parts, 1).unwrap_or_default();
+                    let mut prose = String::new();
+                    let mut required = false;
+                    let mut required_prose = String::new();
+                    let mut idx = 2usize;
+                    while idx < slot_parts.len() {
+                        match &slot_parts[idx] {
+                            Sexpr::Str(text) if !required => prose = text.clone(),
+                            Sexpr::Atom(atom) if atom == "required" => {
+                                required = true;
+                                if let Some(Sexpr::Str(text)) = slot_parts.get(idx + 1) {
+                                    required_prose = text.clone();
+                                    idx += 1;
+                                }
+                            }
+                            Sexpr::Str(text) => required_prose = text.clone(),
+                            _ => {}
+                        }
+                        idx += 1;
+                    }
+                    def.slots.push(Slot {
+                        name: slot_name,
+                        slot_type,
+                        prose,
+                        required,
+                        required_prose,
+                    });
+                }
+            }
+            "does" => {
+                def.does = compile_does(clause)?;
+                saw_does = true;
+            }
+            _ => {
+                return Err(JawncodeError::BadCapability(format!(
+                    "unknown capability clause {}",
+                    head
+                )))
+            }
+        }
+    }
+    if !saw_does {
+        return Err(bad("capability has no does clause"));
+    }
+    Ok(def)
+}
+
+/// Compile a whole program: collect macros first (calls may precede
+/// definitions), expand every form, then compile the capabilities.
+pub fn compile_program(text: &str) -> Result<Vec<CapabilityDef>, JawncodeError> {
+    let forms = parse_program(text)?;
+    let (rest, macros) = collect_macros(forms)?;
+    let mut defs = Vec::new();
+    for form in &rest {
+        let expanded = expand_macros(form, &macros)?;
+        if expanded.head_symbol() == Some("define-capability") {
+            defs.push(compile_capability(&expanded)?);
+        }
+    }
+    Ok(defs)
+}
+
+/// The closed step vocabulary the VM executes.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Step {
+    /// A compiled capability call (app or tool).
+    Call(Does),
+    /// Run steps in order; the last value wins.
+    Seq(Vec<Step>),
+    /// Run only when the condition holds.
+    When {
+        /// Fact condition (kept as a form for the VM).
+        cond: Sexpr,
+        /// Step to run when true.
+        then: Box<Step>,
+    },
+    /// Run, swallowing failure into Null.
+    Optional(Box<Step>),
+    /// Run primary; on failure run the fallback.
+    Fallback(Box<Step>, Box<Step>),
+    /// Retry up to `times` total attempts.
+    Retry {
+        /// Total attempts (≥1).
+        times: u32,
+        /// Step to attempt.
+        step: Box<Step>,
+    },
+}
+
+/// Compile a step form: seq/when/optional/fallback/retry wrap a
+/// `does`-shaped call (macro-expanded calls included).
+pub fn compile_step(form: &Sexpr, macros: &BTreeMap<String, MacroDef>) -> Result<Step, JawncodeError> {
+    let expanded = expand_macros(form, macros)?;
+    compile_expanded_step(&expanded)
+}
+
+fn compile_expanded_step(form: &Sexpr) -> Result<Step, JawncodeError> {
+    let bad = |msg: &str| JawncodeError::BadCapability(msg.to_string());
+    let Sexpr::List(items) = form else {
+        return Err(bad("step must be a list"));
+    };
+    match form.head_symbol() {
+        Some("seq") => {
+            let mut steps = Vec::new();
+            for item in &items[1..] {
+                steps.push(compile_expanded_step(item)?);
+            }
+            Ok(Step::Seq(steps))
+        }
+        Some("when") => {
+            if items.len() != 3 {
+                return Err(bad("when takes a condition and one step"));
+            }
+            Ok(Step::When {
+                cond: items[1].clone(),
+                then: Box::new(compile_expanded_step(&items[2])?),
+            })
+        }
+        Some("optional") => {
+            if items.len() != 2 {
+                return Err(bad("optional takes one step"));
+            }
+            Ok(Step::Optional(Box::new(compile_expanded_step(&items[1])?)))
+        }
+        Some("fallback") => {
+            if items.len() != 3 {
+                return Err(bad("fallback takes two steps"));
+            }
+            Ok(Step::Fallback(
+                Box::new(compile_expanded_step(&items[1])?),
+                Box::new(compile_expanded_step(&items[2])?),
+            ))
+        }
+        Some("retry") => {
+            if items.len() != 3 {
+                return Err(bad("retry takes a count and one step"));
+            }
+            let times = match &items[1] {
+                Sexpr::Atom(atom) => atom
+                    .parse::<u32>()
+                    .map_err(|_| bad("retry count must be a positive integer"))?,
+                _ => return Err(bad("retry count must be a positive integer")),
+            };
+            if times == 0 {
+                return Err(bad("retry count must be at least 1"));
+            }
+            Ok(Step::Retry {
+                times,
+                step: Box::new(compile_expanded_step(&items[2])?),
+            })
+        }
+        Some("app") | Some("tool") => {
+            // Reuse the does compiler(){app/tool …} by wrapping.
+            let wrapped = Sexpr::List(vec![
+                Sexpr::Atom("does".to_string()),
+                form.clone(),
+            ]);
+            Ok(Step::Call(compile_does(&wrapped)?))
+        }
+        other => Err(bad(&format!("unknown step head {:?}", other))),
+    }
+}
+
+/// The host boundary: the only way a step reaches the house.
+pub trait CapabilityHost {
+    /// Run an app action with resolved arguments.
+    fn app(
+        &mut self,
+        app: &str,
+        action: &str,
+        args: &[(String, CapValue)],
+    ) -> Result<CapValue, JawncodeError>;
+    /// Run a guide/coding tool with resolved arguments.
+    fn tool(
+        &mut self,
+        name: &str,
+        args: &[(String, CapValue)],
+    ) -> Result<CapValue, JawncodeError>;
+}
+
+/// The closed primitive gate: only listed (app, action) pairs and tool
+/// names may run. Anything else is JC_NOT_ALLOWED before the host sees it.
+#[derive(Debug, Clone, Default)]
+pub struct AllowList {
+    apps: BTreeSet<(String, String)>,
+    tools: BTreeSet<String>,
+}
+
+impl AllowList {
+    /// An empty (deny-all) allow-list.
+    pub fn new() -> Self {
+        AllowList::default()
+    }
+
+    /// Allow one app action.
+    pub fn allow_app(&mut self, app: &str, action: &str) {
+        self.apps.insert((app.to_string(), action.to_string()));
+    }
+
+    /// Allow one tool.
+    pub fn allow_tool(&mut self, name: &str) {
+        self.tools.insert(name.to_string());
+    }
+
+    /// Whether an (app, action) pair may run.
+    pub fn allows_app(&self, app: &str, action: &str) -> bool {
+        self.apps.contains(&(app.to_string(), action.to_string()))
+    }
+
+    /// Whether a tool may run.
+    pub fn allows_tool(&self, name: &str) -> bool {
+        self.tools.contains(name)
+    }
+}
+
+/// Evaluate a condition form over a fact map. Atoms name facts;
+/// `(and …)`/`(or …)`/`(not x)` combine; `(eq|ne|lt|le|gt|ge a b)`
+/// compare; any other list head is a bad condition. Missing facts are
+/// false, never an error (schedules poll facts that may not exist yet).
+pub fn eval_condition(
+    form: &Sexpr,
+    facts: &BTreeMap<String, CapValue>,
+) -> Result<bool, JawncodeError> {
+    match form {
+        Sexpr::Atom(name) => Ok(facts.get(name).map(|v| v.truthy()).unwrap_or(false)),
+        Sexpr::List(items) => {
+            let head = match items.first() {
+                Some(Sexpr::Atom(atom)) => atom.as_str(),
+                _ => return Err(JawncodeError::BadCondition("condition needs a head".into())),
+            };
+            match head {
+                "and" => {
+                    for item in &items[1..] {
+                        if !eval_condition(item, facts)? {
+                            return Ok(false);
+                        }
+                    }
+                    Ok(true)
+                }
+                "or" => {
+                    for item in &items[1..] {
+                        if eval_condition(item, facts)? {
+                            return Ok(true);
+                        }
+                    }
+                    Ok(false)
+                }
+                "not" => {
+                    if items.len() != 2 {
+                        return Err(JawncodeError::BadCondition("not takes one operand".into()));
+                    }
+                    Ok(!eval_condition(&items[1], facts)?)
+                }
+                "eq" | "ne" | "lt" | "le" | "gt" | "ge" => {
+                    if items.len() != 3 {
+                        return Err(JawncodeError::BadCondition(format!(
+                            "{} takes two operands",
+                            head
+                        )));
+                    }
+                    let a = condition_value(&items[1], facts)?;
+                    let b = condition_value(&items[2], facts)?;
+                    let ordering = a.cmp_value(&b);
+                    Ok(match head {
+                        "eq" => a == b,
+                        "ne" => a != b,
+                        "lt" => ordering == Some(std::cmp::Ordering::Less),
+                        "le" => matches!(
+                            ordering,
+                            Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
+                        ),
+                        "gt" => ordering == Some(std::cmp::Ordering::Greater),
+                        _ => matches!(
+                            ordering,
+                            Some(std::cmp::Ordering::Greater | std::cmp::Ordering::Equal)
+                        ),
+                    })
+                }
+                _ => Err(JawncodeError::BadCondition(format!(
+                    "unknown condition head {}",
+                    head
+                ))),
+            }
+        }
+        _ => Err(JawncodeError::BadCondition(
+            "condition must be a fact name or a list form".to_string(),
+        )),
+    }
+}
+
+fn condition_value(
+    form: &Sexpr,
+    facts: &BTreeMap<String, CapValue>,
+) -> Result<CapValue, JawncodeError> {
+    match form {
+        Sexpr::Atom(name) => {
+            if let Ok(int) = name.parse::<i64>() {
+                Ok(CapValue::Int(int))
+            } else if let Ok(real) = name.parse::<f64>() {
+                Ok(CapValue::Real(real))
+            } else {
+                Ok(facts
+                    .get(name)
+                    .cloned()
+                    .unwrap_or(CapValue::Atom("nil".to_string())))
+            }
+        }
+        Sexpr::Str(text) => Ok(CapValue::Text(text.clone())),
+        Sexpr::Keyword(k) => Ok(CapValue::Keyword(k.clone())),
+        Sexpr::Var(name) => Ok(facts
+            .get(name)
+            .cloned()
+            .ok_or_else(|| JawncodeError::MissingSlot(name.clone()))?),
+        other => Err(JawncodeError::BadCondition(format!(
+            "bad condition operand {}",
+            other.to_canonical()
+        ))),
+    }
+}
+
+/// The closed VM: executes [`Step`]s and capability `does` calls through
+/// a host, gated by an [`AllowList`].
+pub struct Vm<H: CapabilityHost> {
+    host: H,
+    allow: AllowList,
+}
+
+impl<H: CapabilityHost> Vm<H> {
+    /// A VM over `host` gated by `allow`.
+    pub fn new(host: H, allow: AllowList) -> Self {
+        Vm { host, allow }
+    }
+
+    /// The host (for test inspection / metrics reads).
+    pub fn host(&self) -> &H {
+        &self.host
+    }
+
+    fn resolve(arg: &ArgExpr, slots: &BTreeMap<String, CapValue>) -> Result<CapValue, JawncodeError> {
+        match arg {
+            ArgExpr::Var(name) => slots
+                .get(name)
+                .cloned()
+                .ok_or_else(|| JawncodeError::MissingSlot(name.clone())),
+            ArgExpr::Literal(value) => Ok(value.clone()),
+        }
+    }
+
+    /// Run one compiled `does` call with slot values.
+    pub fn run_does(
+        &mut self,
+        does: &Does,
+        slots: &BTreeMap<String, CapValue>,
+    ) -> Result<CapValue, JawncodeError> {
+        let mut resolved: Vec<(String, CapValue)> = Vec::new();
+        let (args, is_app) = match does {
+            Does::App { app, action, args } => {
+                if !self.allow.allows_app(app, action) {
+                    return Err(JawncodeError::NotAllowed(format!("app {}.{}", app, action)));
+                }
+                (args, Some((app.clone(), action.clone())))
+            }
+            Does::Tool { name, args } => {
+                if !self.allow.allows_tool(name) {
+                    return Err(JawncodeError::NotAllowed(format!("tool {}", name)));
+                }
+                (args, None)
+            }
+        };
+        for (name, arg) in args {
+            resolved.push((name.clone(), Self::resolve(arg, slots)?));
+        }
+        match (does, is_app) {
+            (Does::App { app, action, .. }, _) => self.host.app(app, action, &resolved),
+            (Does::Tool { name, .. }, _) => self.host.tool(name, &resolved),
+        }
+    }
+
+    /// Run a compiled capability end to end.
+    pub fn run_capability(
+        &mut self,
+        def: &CapabilityDef,
+        slots: &BTreeMap<String, CapValue>,
+    ) -> Result<CapValue, JawncodeError> {
+        self.run_does(&def.does, slots)
+    }
+
+    /// Execute a step tree. `when` conditions read `facts`; slot
+    /// references in calls read `slots`.
+    pub fn run_step(
+        &mut self,
+        step: &Step,
+        facts: &BTreeMap<String, CapValue>,
+        slots: &BTreeMap<String, CapValue>,
+    ) -> Result<CapValue, JawncodeError> {
+        match step {
+            Step::Call(does) => self.run_does(does, slots),
+            Step::Seq(steps) => {
+                let mut last = CapValue::Atom("nil".to_string());
+                for step in steps {
+                    last = self.run_step(step, facts, slots)?;
+                }
+                Ok(last)
+            }
+            Step::When { cond, then } => {
+                if eval_condition(cond, facts)? {
+                    self.run_step(then, facts, slots)
+                } else {
+                    Ok(CapValue::Atom("nil".to_string()))
+                }
+            }
+            Step::Optional(inner) => match self.run_step(inner, facts, slots) {
+                Ok(value) => Ok(value),
+                Err(_) => Ok(CapValue::Atom("nil".to_string())),
+            },
+            Step::Fallback(primary, fallback) => {
+                match self.run_step(primary, facts, slots) {
+                    Ok(value) => Ok(value),
+                    Err(_) => self.run_step(fallback, facts, slots),
+                }
+            }
+            Step::Retry { times, step } => {
+                let mut last_err: Option<JawncodeError> = None;
+                for _ in 0..*times {
+                    match self.run_step(step, facts, slots) {
+                        Ok(value) => return Ok(value),
+                        Err(error) => last_err = Some(error),
+                    }
+                }
+                Err(last_err.unwrap_or_else(|| JawncodeError::Host("retry exhausted".into())))
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const SAMPLE: &str = r#"
+; a comment line
+(define-capability (email_count)
+  (words "count the threads in one mail folder")
+  (desc "count the threads in one mail folder")
+  (effect :read)
+  (group :comms)
+  (route "/manager/mail/email/list")
+  (method "get")
+  (surfaces :voice :guide :associate :script)
+  (returns "the count, spoken")
+  (answers "can you count the threads in one mail folder?")
+  (cost :fast)
+  (scope :local)
+  (speech builtin)
+  (slots
+    (folder string "inbox, starred, drafts, sent, outbox, archive, trash or contacts" required "which folder")
+  )
+  (does (app "email" "count" (folder $folder)))
+)
+"#;
 
     #[test]
     fn crate_id_and_version_are_set() {
         assert_eq!(CRATE_NAME, "jawnql-jawncode");
         assert!(!VERSION.is_empty());
+        assert_eq!(jawnql_types::CRATE_NAME, "jawnql-types");
     }
 
     #[test]
-    fn shares_types_vocabulary() {
-        assert_eq!(jawnql_types::CRATE_NAME, "jawnql-types");
+    fn reader_handles_comments_strings_keywords_vars_and_quasiquote() {
+        let forms = parse_program(
+            "; lead comment\n(a \"x \\\"y\\\"\" :read $slot 42 -3 `(t ,arg)) ; trailing",
+        )
+        .unwrap();
+        assert_eq!(forms.len(), 1);
+        assert_eq!(
+            forms[0].to_canonical(),
+            "(a \"x \\\"y\\\"\" :read $slot 42 -3 `(t ,arg))"
+        );
+        assert!(parse_program("(unterminated").is_err());
+        assert!(parse_program("\"unterminated").is_err());
+        assert_eq!(parse_program("").unwrap().len(), 0);
+    }
+
+    #[test]
+    fn real_macros_file_parses_and_expands() {
+        let source = include_str!("../../../../perl/gb/macros.jawncode");
+        let forms = parse_program(source).unwrap();
+        let (rest, macros) = collect_macros(forms).unwrap();
+        assert!(rest.is_empty(), "the macros file is all definitions");
+        for expected in ["nudge-volume", "set-volume", "mute-here", "find-things", "open-window"] {
+            assert!(macros.contains_key(expected), "macro {expected} collected");
+        }
+        assert_eq!(macros["nudge-volume"].params, vec!["by".to_string()]);
+        assert!(macros["nudge-volume"].description.contains("volume"));
+
+        let call = parse_program("(nudge-volume -10)").unwrap();
+        let expanded = expand_macros(&call[0], &macros).unwrap();
+        assert_eq!(
+            expanded.to_canonical(),
+            "(app \"sound\" \"set_target\" (delta -10))"
+        );
+        let call = parse_program("(find-things \"garden\")").unwrap();
+        let expanded = expand_macros(&call[0], &macros).unwrap();
+        assert_eq!(expanded.to_canonical(), "(tool \"find\" (query \"garden\"))");
+    }
+
+    #[test]
+    fn duplicate_macro_is_refused_and_macros_compose() {
+        let source = "(defmacro (twice x) \"d\" `(inner ,x))\n\
+                      (defmacro (inner x) \"d\" `(tool \"t\" (v ,x)))";
+        let forms = parse_program(source).unwrap();
+        let (_, macros) = collect_macros(forms).unwrap();
+        let call = parse_program("(twice \"z\")").unwrap();
+        // `twice` expands to (inner "z"), which is itself a macro call.
+        let expanded = expand_macros(&call[0], &macros).unwrap();
+        assert_eq!(expanded.to_canonical(), "(tool \"t\" (v \"z\"))");
+
+        let dup = parse_program("(defmacro (m) \"d\" `(tool \"t\")) (defmacro (m) \"d\" `(tool \"u\"))")
+            .unwrap();
+        assert_eq!(
+            collect_macros(dup).unwrap_err().code(),
+            "JC_DUPLICATE_MACRO"
+        );
+    }
+
+    #[test]
+    fn compile_capability_extracts_the_contract() {
+        let defs = compile_program(SAMPLE).unwrap();
+        assert_eq!(defs.len(), 1);
+        let def = &defs[0];
+        assert_eq!(def.name, "email_count");
+        assert_eq!(def.effect.as_deref(), Some("read"));
+        assert_eq!(def.group.as_deref(), Some("comms"));
+        assert_eq!(def.route.as_deref(), Some("/manager/mail/email/list"));
+        assert_eq!(def.method.as_deref(), Some("get"));
+        assert_eq!(def.surfaces, vec!["voice", "guide", "associate", "script"]);
+        assert_eq!(def.cost.as_deref(), Some("fast"));
+        assert_eq!(def.scope.as_deref(), Some("local"));
+        assert!(!def.requires_confirmation());
+        assert_eq!(def.slots.len(), 1);
+        assert_eq!(def.slots[0].name, "folder");
+        assert_eq!(def.slots[0].slot_type, "string");
+        assert!(def.slots[0].required);
+        assert_eq!(def.slots[0].required_prose, "which folder");
+        match &def.does {
+            Does::App { app, action, args } => {
+                assert_eq!((app.as_str(), action.as_str()), ("email", "count"));
+                assert_eq!(args, &vec![("folder".to_string(), ArgExpr::Var("folder".to_string()))]);
+            }
+            _ => panic!("expected an app does"),
+        }
+    }
+
+    #[test]
+    fn canonical_ir_is_stable_and_round_trips() {
+        let defs = compile_program(SAMPLE).unwrap();
+        let canonical = defs[0].to_canonical();
+        assert!(canonical.starts_with("(define-capability (email_count)"));
+        assert!(canonical.contains("(effect :read)"));
+        assert!(canonical.contains("(does (app \"email\" \"count\" (folder $folder)))"));
+        // Recompiling the canonical form yields itself.
+        let recompiled = compile_program(&canonical).unwrap();
+        assert_eq!(recompiled[0].to_canonical(), canonical);
+    }
+
+    #[derive(Default)]
+    struct RecordingHost {
+        calls: Vec<String>,
+        failures_left: u32,
+    }
+
+    impl CapabilityHost for RecordingHost {
+        fn app(
+            &mut self,
+            app: &str,
+            action: &str,
+            args: &[(String, CapValue)],
+        ) -> Result<CapValue, JawncodeError> {
+            if self.failures_left > 0 {
+                self.failures_left -= 1;
+                return Err(JawncodeError::Host("flaky".to_string()));
+            }
+            let rendered: Vec<String> = args
+                .iter()
+                .map(|(name, value)| format!("{}={:?}", name, value))
+                .collect();
+            self.calls.push(format!("app {}.{}({})", app, action, rendered.join(",")));
+            Ok(CapValue::Int(7))
+        }
+
+        fn tool(
+            &mut self,
+            name: &str,
+            args: &[(String, CapValue)],
+        ) -> Result<CapValue, JawncodeError> {
+            let rendered: Vec<String> = args
+                .iter()
+                .map(|(name, value)| format!("{}={:?}", name, value))
+                .collect();
+            self.calls.push(format!("tool {}({})", name, rendered.join(",")));
+            Ok(CapValue::Text("done".to_string()))
+        }
+    }
+
+    fn allow_email() -> AllowList {
+        let mut allow = AllowList::new();
+        allow.allow_app("email", "count");
+        allow.allow_app("sound", "set_target");
+        allow.allow_tool("find");
+        allow
+    }
+
+    #[test]
+    fn vm_runs_capability_through_allow_list() {
+        let defs = compile_program(SAMPLE).unwrap();
+        let mut vm = Vm::new(RecordingHost::default(), allow_email());
+        let mut slots = BTreeMap::new();
+        slots.insert("folder".to_string(), CapValue::Text("inbox".to_string()));
+        let value = vm.run_capability(&defs[0], &slots).unwrap();
+        assert_eq!(value, CapValue::Int(7));
+        assert_eq!(vm.host().calls, vec!["app email.count(folder=Text(\"inbox\"))"]);
+
+        // Missing slot and disallowed call both refuse before the host.
+        let empty = BTreeMap::new();
+        assert_eq!(
+            vm.run_capability(&defs[0], &empty).unwrap_err().code(),
+            "JC_MISSING_SLOT"
+        );
+        let mut denied = Vm::new(RecordingHost::default(), AllowList::new());
+        assert_eq!(
+            denied.run_capability(&defs[0], &slots).unwrap_err().code(),
+            "JC_NOT_ALLOWED"
+        );
+        assert!(denied.host().calls.is_empty());
+    }
+
+    #[test]
+    fn vm_step_combinators_and_conditions() {
+        let macros = BTreeMap::new();
+        let mut vm = Vm::new(RecordingHost::default(), allow_email());
+        let facts: BTreeMap<String, CapValue> = [
+            ("morning".to_string(), CapValue::Atom("true".to_string())),
+            ("level".to_string(), CapValue::Int(30)),
+        ]
+        .into_iter()
+        .collect();
+        let slots: BTreeMap<String, CapValue> = BTreeMap::new();
+
+        let program = parse_program(
+            "(seq (when morning (app \"sound\" \"set_target\" (volume 40))) \
+                   (when (lt level 10) (app \"sound\" \"set_target\" (volume 99))) \
+                   (optional (tool \"find\" (query \"x\"))))",
+        )
+        .unwrap();
+        let step = compile_step(&program[0], &macros).unwrap();
+        let value = vm.run_step(&step, &facts, &slots).unwrap();
+        assert_eq!(value, CapValue::Text("done".to_string()));
+        assert_eq!(
+            vm.host().calls,
+            vec![
+                "app sound.set_target(volume=Int(40))",
+                "tool find(query=Text(\"x\"))",
+            ],
+            "the false when() branch never reaches the host"
+        );
+
+        // Fallback + retry against a flaky host.
+        let mut flaky = Vm::new(
+            RecordingHost {
+                calls: Vec::new(),
+                failures_left: 2,
+            },
+            allow_email(),
+        );
+        let retry_step = compile_step(
+            &parse_program("(retry 3 (app \"sound\" \"set_target\" (volume 1)))").unwrap()[0],
+            &macros,
+        )
+        .unwrap();
+        assert_eq!(
+            flaky.run_step(&retry_step, &facts, &slots).unwrap(),
+            CapValue::Int(7)
+        );
+        let fallback_step = compile_step(
+            &parse_program("(fallback (app \"sound\" \"set_target\" (volume 1)) (tool \"find\" (query \"fb\")))")
+                .unwrap()[0],
+            &macros,
+        )
+        .unwrap();
+        let mut dead = Vm::new(
+            RecordingHost {
+                calls: Vec::new(),
+                failures_left: 100,
+            },
+            allow_email(),
+        );
+        // Host app always fails here; the tool fallback also hits the
+        // flaky app path only for app calls, tool succeeds.
+        assert_eq!(
+            dead.run_step(&fallback_step, &facts, &slots).unwrap(),
+            CapValue::Text("done".to_string())
+        );
+    }
+
+    #[test]
+    fn condition_forms_evaluate_over_facts() {
+        let facts: BTreeMap<String, CapValue> = [
+            ("awake".to_string(), CapValue::Atom("true".to_string())),
+            ("hour".to_string(), CapValue::Int(9)),
+            ("place".to_string(), CapValue::Text("kitchen".to_string())),
+        ]
+        .into_iter()
+        .collect();
+        let eval = |source: &str| {
+            let form = parse_program(source).unwrap();
+            eval_condition(&form[0], &facts).unwrap()
+        };
+        assert!(eval("awake"));
+        assert!(!eval("asleep"));
+        assert!(eval("(and awake (lt hour 12))"));
+        assert!(!eval("(and awake (gt hour 12))"));
+        assert!(eval("(or asleep (eq place \"kitchen\"))"));
+        assert!(eval("(not asleep)"));
+        assert!(eval("(ge hour 9)"));
+        assert!(matches!(
+            eval_condition(&parse_program("(bogus hour)").unwrap()[0], &facts),
+            Err(JawncodeError::BadCondition(_))
+        ));
+    }
+
+    #[test]
+    fn write_capability_requires_confirmation() {
+        let source = "(define-capability (market_add_item) (words \"add\") (effect :write) (group :records) (does (app \"market\" \"add\" (name $name))))";
+        let defs = compile_program(source).unwrap();
+        assert!(defs[0].requires_confirmation());
+        assert_eq!(
+            defs[0].does,
+            Does::App {
+                app: "market".to_string(),
+                action: "add".to_string(),
+                args: vec![("name".to_string(), ArgExpr::Var("name".to_string()))],
+            }
+        );
     }
 }
