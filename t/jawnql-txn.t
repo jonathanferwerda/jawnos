@@ -1,8 +1,11 @@
-# tests-for: engine/crates/jawnql-txn engine/crates/jawnql-txn/src/lib.rs
-# covers:    jawnql slice 2 (job 702, docs/jawnql.md decisions 9 and 17) part 1:
-#            MVCC snapshot reads, first-committer-wins write conflicts, the
-#            serializable read-set validation option, tombstone deletes, and
-#            group commit (one fsync per batch, sequential total order), plus
+# tests-for: engine/crates/jawnql-txn engine/crates/jawnql-txn/src/lib.rs engine/crates/jawnql-txn/src/durable.rs engine/crates/jawnql-txn/Cargo.toml
+# covers:    jawnql slice 2 (job 702, docs/jawnql.md decisions 9 and 17):
+#            part 1 in-memory MVCC snapshot reads, first-committer-wins write
+#            conflicts, the serializable read-set validation option, tombstone
+#            deletes, and group commit (one fsync per batch, sequential total
+#            order); plus the WAL/storage-backed DurableTxnStore over
+#            jawnql-storage (one page per batch, recovery on open, lazy/idle
+#            checkpoint, commit_with_retry, torn-WAL and oversize handling) and
 #            the crate's unit tests.
 
 use strict;
@@ -41,6 +44,25 @@ like($lib, qr/pub fn flush</, 'group flush is public');
 like($lib, qr/pub struct CommitMetrics/, 'commit metrics are public');
 like($lib, qr/first-committer-wins/i, 'first-committer-wins policy is documented');
 like($lib, qr/one fsync.*per batch|exactly once/i, 'one fsync per batch policy is documented');
+
+my $durable = slurp("$crate/src/durable.rs");
+like($durable, qr/pub struct DurableTxnStore/, 'the durable WAL-backed store is public');
+like($durable, qr/pub fn open_or_create\(/, 'durable open/create recovers committed pages');
+like($durable, qr/pub fn commit_txn\(/, 'durable single-transaction commit is public');
+like($durable, qr/pub fn commit_with_retry/, 'the conflict retry API is public');
+like($durable, qr/pub fn maybe_checkpoint\(/, 'the idle checkpoint trigger is public');
+like($durable, qr/pub fn queue_commit\(/, 'queued group-commit submission is public');
+like($durable, qr/pub fn flush\(/, 'durable group flush is public');
+like($durable, qr/pub struct DurableMetrics/, 'durable fsync/batch/checkpoint metrics are public');
+like($durable, qr/pub struct DurableOptions/, 'durable batch/checkpoint options are public');
+like($durable, qr/TXN_BATCH_TOO_LARGE/, 'oversize batch has a stable code');
+like($durable, qr/fn torn_wal_tail_keeps_only_completed_batches/, 'torn WAL recovery is pinned by a test');
+like($durable, qr/one WAL append and one `fdatasync`|one `fdatasync` per batch/i,
+	'one encrypted WAL append and one fsync per batch is documented');
+like(slurp("$crate/Cargo.toml"), qr/^jawnql-storage = \{ path = "\.\.\/jawnql-storage" \}$/m,
+	'jawnql-txn depends on the encrypted storage layer');
+like(slurp("$crate/Cargo.toml"), qr/^jawnql-page = \{ path = "\.\.\/jawnql-page" \}$/m,
+	'jawnql-txn depends on the page frame layer');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

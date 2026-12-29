@@ -662,6 +662,20 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   first-committer-wins, serializable read-set validation, group commit
   with one fsync per batch. Remaining: WAL-backed application of commits
   and multi-process stress/crash tests with the storage slice.
+- **Slice 2 durable txn (702, branch `agent/jawnql-txn-wal`):**
+  `jawnql_txn::durable::DurableTxnStore` wires the MVCC policy to
+  `jawnql-storage`: one `BtreeLeaf` page per group-commit batch (cells in
+  commit order), one storage commit — one encrypted WAL append and one
+  `fdatasync` — per batch, commit ids resumed on open by replaying the
+  committed pages (storage recovery discards a torn WAL tail), lazy
+  checkpoint after N batches and idle checkpoint via `maybe_checkpoint(now_ms)`,
+  `commit_with_retry` for conflicts, `DurableMetrics` (commits, conflicts,
+  batches, fsyncs, checkpoints, recovered) and `DurableError::TooLarge` for a
+  write set that does not fit one page. Tests cover WAL-only reopen, a torn WAL
+  tail, in-batch conflict ordering with the bystander committing, serializable
+  retry, and lazy/idle checkpoint WAL recycling. Remaining for 702: the jawnql-wal
+  sequencer/idle-checkpoint child slice (job 777) wired into the durable
+  boundary, and the multi-process stress/kill-9 plus throughput/power scorecard.
 - **Slice 5 FTS (705, v0.1.7843 + part 2):** `jawnql-fts` — unicode61
   tokenizer, positional inverted index, BM25, AND/OR/NOT/phrase/prefix
   grammar, int8 quantized vectors with exact rerank, and persisted

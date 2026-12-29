@@ -29,10 +29,16 @@
 //! The store is value-generic and keeps versions in memory: the storage
 //! slice (job 701) persists each committed version through the page/WAL
 //! layer, and this crate is the pure policy half that slice and the
-//! multi-process stress tests drive.
+//! multi-process stress tests drive. [`durable::DurableTxnStore`] is the
+//! WAL/storage-backed integration: it persists every accepted commit through
+//! `jawnql-storage` (one page per group-commit batch, one WAL append and one
+//! `fdatasync` per batch), recovers the committed state from the store on
+//! open, checkpoints lazily on idle, and offers a retry helper.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
+
+pub mod durable;
 
 /// Package/crate name for per-crate `-p` test selection and build_jawnql.pl.
 pub const CRATE_NAME: &str = "jawnql-txn";
