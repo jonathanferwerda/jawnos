@@ -5,9 +5,9 @@ package subs;
 # Reading activity appointments. Book files are stored like gallery images: an
 # appointments row carries a JSON `file` array of entries ({f,type,label,info});
 # the shelf reads those rows and the reader reflows the extracted chapter text
-# instead of preserving the PDF's fixed layout. Both formats are extracted
-# server-side: EPUB with Archive::Zip + Mojo::DOM, PDF with the home
-# JawnOS::PDF::Text reader. The server also keeps the shelf, progress and
+# EPUB is extracted server-side with core IO::Uncompress::Unzip + Mojo::DOM
+# (the Android app's bundled Perl has no Archive::Zip). PDF text is read by the
+# home JawnOS::PDF::Text reader. The server also keeps the shelf, progress and
 # appointment records.
 
 use strict;
@@ -16,7 +16,6 @@ use utf8;
 use feature 'signatures';
 no warnings 'experimental::signatures';
 
-use Archive::Zip qw(:ERROR_CODES);
 use Mojo::DOM;
 use Mojo::JSON qw(decode_json encode_json);
 use Mojo::Util qw(url_unescape);
@@ -96,10 +95,32 @@ sub _reading_resolve_path {
 
 sub _reading_zip_member {
 	my ($zip, $full) = @_;
-	return undef unless ref $zip && defined $full && length $full;
-	my $c = $zip->contents($full);
+	return undef unless ref $zip eq 'HASH' && defined $full && length $full;
+	my $c = $zip->{$full};
 	return $c if defined $c && length $c;
 	return undef;
+}
+
+# Read every file member of a zip into memory with core IO::Uncompress::Unzip.
+# The Android app's bundled Perl has no Archive::Zip, so the Reading domain must
+# not require it at load time or when extracting an EPUB (EPUBs are small).
+sub _reading_zip_members {
+	my ($path) = @_;
+	my %members;
+	my $u = eval { require IO::Uncompress::Unzip; IO::Uncompress::Unzip->new($path) };
+	return undef unless $u;
+	do {
+		my $name = eval { my $i = $u->getHeaderInfo; $i && $i->{'Name'} } // '';
+		my $data = '';
+		while (1) {
+			my $buf = '';
+			my $n = eval { $u->read($buf, 65536) };
+			last if !defined $n || $n <= 0;
+			$data .= $buf;
+		}
+		if (length $name && $name !~ m{/$}) { $members{$name} = $data; }
+	} while (eval { $u->nextStream });
+	return \%members;
 }
 
 # Extract an EPUB: container.xml -> OPF metadata/manifest/spine, chapter titles
@@ -108,11 +129,10 @@ sub reading_extract_epub {
 	my ($path) = @_;
 	return { ok => 0, format => 'epub', error => 'no path' } unless defined $path && -e $path;
 
-	my $zip = Archive::Zip->new();
-	my $rc = $zip->read($path);
-	return { ok => 0, format => 'epub', error => "zip read failed ($rc)" } unless $rc == AZ_OK;
+	my $zip = _reading_zip_members($path);
+	return { ok => 0, format => 'epub', error => 'zip read failed' } unless $zip;
 
-	my $container = $zip->contents('META-INF/container.xml');
+	my $container = _reading_zip_member($zip, 'META-INF/container.xml');
 	my $opf_path;
 	if ($container && $container =~ /full-path\s*=\s*"([^"]+)"/) {
 		$opf_path = url_unescape($1);
@@ -121,7 +141,7 @@ sub reading_extract_epub {
 
 	my $opf_dir = dirname($opf_path);
 	$opf_dir = '' if !defined $opf_dir || $opf_dir eq '.';
-	my $opf = $zip->contents($opf_path);
+	my $opf = _reading_zip_member($zip, $opf_path);
 	return { ok => 0, format => 'epub', error => 'missing OPF' } unless defined $opf;
 
 	my $title      = _reading_opf_tag($opf, 'title');

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7860 - Reading: read EPUB zips with core IO::Uncompress::Unzip (no Archive::Zip) so Reading works on the Android app The app's bundled Perl has no Archive::Zip, so JawnOS::Domain::Reading failed to compile on the phone (shelf empty, open error). Swap the EPUB reader to core IO::Uncompress::Unzip; t/reading-domain.t pins it. Jawn-Job: 00000765
 - v0.1.7859 - jawnql storage fix: compact rewrites both superblock slots; open falls back to slot 1 when slot 0 boot envelope is torn
 - v0.1.7858 - studio-audio #200 partial: decode-to-clock sync jawn-video-core ffmpeg.rs: frame_clock_sync Present/Wait/Drop within one frame of the engine clock; 7 cargo tests green; decode/pts infra reused. Slice open: live preview loop, ffmpeg build, two-camera gate need cameras; no trailer. P7 doc updated.
 - v0.1.7857 - jawnql build: stage release artifacts and .update sidecars (job 757)

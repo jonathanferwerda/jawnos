@@ -1,6 +1,7 @@
 #!/usr/bin/perl
 # tests-for: lib/JawnOS/Domain/Reading.pm
-# covers:    book kind detection, EPUB metadata/spine/chapter extraction and the
+# covers:    book kind detection, EPUB metadata/spine/chapter extraction (with
+#            core IO::Uncompress::Unzip, no Archive::Zip dependency) and the
 #            server-side PDF dispatch (no pdf.js client-extract marker). The DB-backed shelf/progress/session
 #            subs mirror the gallery appointments file entries and are covered
 #            by the route/controller contract tests.
@@ -10,6 +11,7 @@ use warnings;
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
+use File::Slurp qw(read_file);
 use File::Temp qw(tempdir);
 use Archive::Zip qw(:ERROR_CODES);
 use RepoSource;
@@ -125,6 +127,12 @@ unlike($res->{chapters}[0]{html}, qr/<script/i, 'no script survives cleaning');
 
 my $disp = subs::reading_extract_book($epub);
 is($disp->{format}, 'epub', 'extract_book dispatches epub server-side');
+
+# The Android app's bundled Perl has no Archive::Zip; the EPUB reader must use
+# core IO modules and compile without it.
+my $reading_src = read_file($file);
+unlike($reading_src, qr/^\s*use\s+Archive::Zip\b/m, 'Reading.pm does not depend on Archive::Zip at load time');
+like($reading_src, qr/IO::Uncompress::Unzip/, 'Reading.pm reads EPUB zips with core IO::Uncompress::Unzip');
 
 my $pdf = subs::reading_extract_book('/nonexistent/book.pdf');
 is($pdf->{format}, 'pdf', 'pdf dispatch format');
