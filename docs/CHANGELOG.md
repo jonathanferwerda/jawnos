@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7854 - jawnql slice 1: storage crash-injection harness (WAL, checkpoint, superblock slots)
 - v0.1.7853 - CLI scripts batch 1: UTF-8 output layers for agent/MCP text scripts
 - v0.1.7852 - jawnql slice 4 (part 1, job 704): jawnql-functions SQLite scalar/aggregate/date/JSON1 library and jawnql-exec relational executor
 - v0.1.7851 - Team create: return three shuffled alternative names in CLI/MCP response and reshuffle suggestions per call

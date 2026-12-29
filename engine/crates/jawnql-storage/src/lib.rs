@@ -494,6 +494,21 @@ pub struct Store {
     policy: CompressionPolicy,
     tracker: IncompressibleTracker,
     file: File,
+    #[cfg(test)]
+    crash_at: Option<CrashPoint>,
+}
+
+/// Test-only crash-injection points over the storage write path. Set through
+/// the `crash_at` field in the crate's unit tests; production builds do not
+/// carry the field or the branches below it.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CrashPoint {
+    BeforeWalWrite,
+    AfterWalBytes(usize),
+    AfterCheckpointPages,
+    TornSuperblockSlot,
+    AfterSuperblockBeforeWalTruncate,
 }
 
 /// Result of a committed transaction.
@@ -903,6 +918,8 @@ impl Store {
             policy,
             tracker: IncompressibleTracker::new(),
             file,
+            #[cfg(test)]
+            crash_at: None,
         })
     }
 
@@ -1025,6 +1042,8 @@ impl Store {
             policy,
             tracker: IncompressibleTracker::new(),
             file,
+            #[cfg(test)]
+            crash_at: None,
         };
         store.pending_page_count = store.superblock.page_count.max(2);
         if let Some((records, _gen)) = recovered {
@@ -1040,7 +1059,15 @@ impl Store {
         let plan = plan_recovery(records)?;
         for txn in &plan.committed {
             for record in &txn.records {
+                // Frames at or below the superblock checkpoint_lsn are already
+                // persisted: never apply a record twice.
+                if record.lsn <= self.superblock.checkpoint_lsn {
+                    continue;
+                }
                 if let RecordPayload::PageImage { page_number, image, .. } = &record.payload {
+                    if *page_number + 1 > self.pending_page_count {
+                        self.pending_page_count = *page_number + 1;
+                    }
                     let encoded = EncodedFrame::from_bytes(image).map_err(map_codec)?;
                     let mut payload = encoded.decode().map_err(map_codec)?;
                     let header = PayloadHeader::decode(&payload)?;
@@ -1215,6 +1242,26 @@ impl Store {
         let commit = RecordPayload::Commit { txn_id, commit_seq, hlc: now_ms() };
         frames.extend_from_slice(&self.seal_record(commit_lsn, RecordType::Commit, &commit)?);
 
+        // Crash injection (cfg(test) only): fail before the WAL write, or append
+        // only a torn prefix of the batch and fail.
+        #[cfg(test)]
+        if let Some(point) = self.crash_at.take() {
+            match point {
+                CrashPoint::BeforeWalWrite => {
+                    return Err(StorageError::new("CRASH_INJECTED", "before WAL write"));
+                }
+                CrashPoint::AfterWalBytes(n) => {
+                    let cut = n.min(frames.len());
+                    let mut wal = OpenOptions::new().write(true).open(&self.wal_path)?;
+                    wal.seek(SeekFrom::End(0))?;
+                    wal.write_all(&frames[..cut])?;
+                    wal.sync_data()?;
+                    return Err(StorageError::new("CRASH_INJECTED", "torn WAL batch"));
+                }
+                _ => {}
+            }
+        }
+
         let mut wal = OpenOptions::new().write(true).open(&self.wal_path)?;
         wal.seek(SeekFrom::End(0))?;
         wal.write_all(&frames)?;
@@ -1255,6 +1302,13 @@ impl Store {
             )?;
         }
         self.file.sync_data()?;
+        // Crash injection: pages were written and synced but the superblock was
+        // never updated; recovery must replay the WAL onto the old superblock.
+        #[cfg(test)]
+        if self.crash_at == Some(CrashPoint::AfterCheckpointPages) {
+            self.crash_at = None;
+            return Err(StorageError::new("CRASH_INJECTED", "mid-checkpoint before superblock"));
+        }
         self.generation = new_generation;
         self.superblock.checkpoint_lsn = self.wal_lsn;
         self.superblock.page_count = self.pending_page_count;
@@ -1269,6 +1323,28 @@ impl Store {
             &self.wrapped_dek,
             &self.superblock,
         )?;
+        // Crash injection: tear the brand-new superblock slot, or stop after the
+        // superblock write before the WAL is truncated.
+        #[cfg(test)]
+        match self.crash_at.take() {
+            Some(CrashPoint::TornSuperblockSlot) => {
+                let slot: u64 = if new_generation % 2 == 1 { 0 } else { 1 };
+                let half = self.options.page_size / 2;
+                let garbage = vec![0xAAu8; half];
+                self.file.seek(SeekFrom::Start(
+                    slot * self.options.page_size as u64 + half as u64,
+                ))?;
+                self.file.write_all(&garbage)?;
+                return Err(StorageError::new("CRASH_INJECTED", "torn superblock slot"));
+            }
+            Some(CrashPoint::AfterSuperblockBeforeWalTruncate) => {
+                return Err(StorageError::new(
+                    "CRASH_INJECTED",
+                    "after superblock before WAL truncate",
+                ));
+            }
+            _ => {}
+        }
         self.file.sync_data()?;
         self.cache.clear();
         let wal = OpenOptions::new().write(true).open(&self.wal_path)?;
@@ -1984,6 +2060,148 @@ mod tests {
         // Updating a page outside the data range is refused.
         let err = store.update_page(99, PageType::Meta, &p2).unwrap_err();
         assert_eq!(err.code, "FORMAT");
+        drop(store);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn crash_before_wal_write_leaves_no_commit() {
+        let path = temp_path("crash-before-wal");
+        let payload = page_payload(PageType::BtreeLeaf, &[b"never-durable"], 0);
+        {
+            let mut store =
+                Store::create(&path, &house_key(), 0, StoreOptions::default()).unwrap();
+            store.put_page(PageType::BtreeLeaf, &payload).unwrap();
+            store.crash_at = Some(CrashPoint::BeforeWalWrite);
+            assert_eq!(
+                store.commit().err().unwrap().code,
+                "CRASH_INJECTED",
+                "the injected crash fires before the WAL write"
+            );
+            // Drop without checkpoint: equivalent to the process dying.
+        }
+        let store = Store::open(&path, &house_key()).unwrap();
+        assert_eq!(store.superblock().page_count, 2);
+        assert_eq!(store.superblock().last_commit_seq, 0);
+        assert_eq!(store.read_page(2).err().unwrap().code, "FORMAT");
+        assert!(store.check(false).ok);
+        drop(store);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn crash_partial_wal_batch_keeps_previous_commit() {
+        let path = temp_path("crash-wal-partial");
+        let good = page_payload(PageType::BtreeLeaf, &[b"first-commit"], 0);
+        let bad = page_payload(PageType::BtreeLeaf, &[b"second-commit"], 0);
+        {
+            let mut store =
+                Store::create(&path, &house_key(), 0, StoreOptions::default()).unwrap();
+            let page = store.put_page(PageType::BtreeLeaf, &good).unwrap();
+            store.commit().unwrap();
+            store.update_page(page, PageType::BtreeLeaf, &bad).unwrap();
+            store.crash_at = Some(CrashPoint::AfterWalBytes(40));
+            assert_eq!(
+                store.commit().err().unwrap().code,
+                "CRASH_INJECTED",
+                "the torn batch append fails"
+            );
+        }
+        let store = Store::open(&path, &house_key()).unwrap();
+        assert!(same_payload(&store.read_page(2).unwrap(), &good));
+        assert_eq!(store.superblock().last_commit_seq, 1);
+        assert!(store.check(false).ok);
+        drop(store);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn crash_mid_checkpoint_pages_recovers_from_wal() {
+        let path = temp_path("crash-checkpoint-pages");
+        let payload = page_payload(PageType::BtreeLeaf, &[b"mid-checkpoint-row"], 0);
+        {
+            let mut store =
+                Store::create(&path, &house_key(), 0, StoreOptions::default()).unwrap();
+            store.put_page(PageType::BtreeLeaf, &payload).unwrap();
+            store.commit().unwrap();
+            store.crash_at = Some(CrashPoint::AfterCheckpointPages);
+            assert_eq!(
+                store.checkpoint().err().unwrap().code,
+                "CRASH_INJECTED",
+                "the crash fires after the page writes, before the superblock"
+            );
+        }
+        let mut store = Store::open(&path, &house_key()).unwrap();
+        assert_eq!(store.superblock().last_commit_seq, 1);
+        assert_eq!(store.superblock().page_count, 3);
+        assert!(same_payload(&store.read_page(2).unwrap(), &payload));
+        assert!(store.check(false).ok);
+        store.checkpoint().unwrap();
+        drop(store);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn crash_torn_superblock_slot_falls_back_to_previous_generation() {
+        let path = temp_path("crash-torn-slot");
+        let first = page_payload(PageType::BtreeLeaf, &[b"generation-two"], 0);
+        let second = page_payload(PageType::BtreeLeaf, &[b"generation-three"], 0);
+        {
+            let mut store =
+                Store::create(&path, &house_key(), 0, StoreOptions::default()).unwrap();
+            let page = store.put_page(PageType::BtreeLeaf, &first).unwrap();
+            store.commit().unwrap();
+            store.checkpoint().unwrap();
+            store.update_page(page, PageType::BtreeLeaf, &second).unwrap();
+            store.commit().unwrap();
+            store.crash_at = Some(CrashPoint::TornSuperblockSlot);
+            assert_eq!(
+                store.checkpoint().err().unwrap().code,
+                "CRASH_INJECTED",
+                "the new superblock slot is torn"
+            );
+        }
+        let mut store = Store::open(&path, &house_key()).unwrap();
+        assert!(same_payload(&store.read_page(2).unwrap(), &second));
+        assert_eq!(store.superblock().last_commit_seq, 2);
+        assert!(store.check(false).ok);
+        store.checkpoint().unwrap();
+        drop(store);
+        let reopened = Store::open(&path, &house_key()).unwrap();
+        assert!(same_payload(&reopened.read_page(2).unwrap(), &second));
+        assert!(reopened.check(false).ok);
+        drop(reopened);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn crash_after_superblock_before_wal_truncate_replays_idempotently() {
+        let path = temp_path("crash-before-wal-truncate");
+        let payload = page_payload(PageType::BtreeLeaf, &[b"idempotent-replay"], 0);
+        {
+            let mut store =
+                Store::create(&path, &house_key(), 0, StoreOptions::default()).unwrap();
+            store.put_page(PageType::BtreeLeaf, &payload).unwrap();
+            store.commit().unwrap();
+            store.crash_at = Some(CrashPoint::AfterSuperblockBeforeWalTruncate);
+            assert_eq!(
+                store.checkpoint().err().unwrap().code,
+                "CRASH_INJECTED",
+                "the crash fires after the superblock write, before WAL truncation"
+            );
+        }
+        let wal_before = fs::metadata(wal_path_for(&path)).unwrap().len();
+        assert!(wal_before > WAL_HEADER_LEN as u64, "the WAL was not truncated");
+        let mut store = Store::open(&path, &house_key()).unwrap();
+        assert!(same_payload(&store.read_page(2).unwrap(), &payload));
+        assert_eq!(store.superblock().last_commit_seq, 1);
+        assert!(store.check(false).ok);
+        // A fresh checkpoint recycles the untruncated WAL.
+        store.checkpoint().unwrap();
+        assert_eq!(
+            fs::metadata(wal_path_for(&path)).unwrap().len(),
+            WAL_HEADER_LEN as u64
+        );
         drop(store);
         cleanup(&path);
     }

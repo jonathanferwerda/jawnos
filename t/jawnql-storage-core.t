@@ -55,6 +55,12 @@ like($lib, qr/fn plaintext_never_appears_in_file_or_wal/, 'the zero-plaintext te
 like($lib, qr/fn torn_wal_tail_keeps_the_last_durable_commit/, 'the torn-WAL recovery test exists');
 like($lib, qr/fn page_swap_between_numbers_fails_authentication/, 'the page-swap test exists');
 like($lib, qr/fn tamper_wrong_key_and_page_swap_are_detected/, 'the tamper/wrong-key test exists');
+like($lib, qr/fn crash_before_wal_write_leaves_no_commit/, 'the crash-before-WAL test exists');
+like($lib, qr/fn crash_partial_wal_batch_keeps_previous_commit/, 'the torn WAL batch test exists');
+like($lib, qr/fn crash_mid_checkpoint_pages_recovers_from_wal/, 'the mid-checkpoint crash test exists');
+like($lib, qr/fn crash_torn_superblock_slot_falls_back_to_previous_generation/, 'the torn superblock slot test exists');
+like($lib, qr/fn crash_after_superblock_before_wal_truncate_replays_idempotently/, 'the idempotent WAL replay test exists');
+like($lib, qr/enum CrashPoint/, 'the cfg(test) crash-point harness is defined');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {
@@ -66,7 +72,7 @@ SKIP: {
 	skip 'no cargo toolchain on this machine', 2 unless length $cargo;
 	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawnql-storage 2>&1`;
 	is($? >> 8, 0, 'cargo test -p jawnql-storage passes') or diag($out);
-	like($out, qr/test result: ok\. 12 passed/, 'the storage crate unit tests passed');
+	like($out, qr/test result: ok\. 17 passed/, 'the storage crate unit tests passed');
 }
 
 done_testing();
