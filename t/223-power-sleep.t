@@ -535,6 +535,7 @@ sub helper {
 	like($js, qr/#power_screen_timeout, #power_sleep_timeout, #power_lid_action, #power_button_action, #power_sleep_type/,
 		'editing any sleep control holds the card against the status poll');
 	like($js, qr/removeClass\('power_dirty'\)/, 'a saved sleep block clears its dirty mark');
+	like($js, qr/removeData\('picked'\)/, 'saving the active sleep profile releases the poll pin so a source change can follow the new plan');
 	like($js, qr/screen\.supported === 0/, 'an unsupported screen timer is never claimed');
 
 	require "$root/perl/help.pl";

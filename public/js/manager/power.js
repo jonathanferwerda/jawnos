@@ -594,6 +594,14 @@ function powerSleepSave(win) {
 		}
 		powerSleepReport(result, w);
 		powerPick(w, '#power_sleep_save').removeClass('power_dirty');
+		// The poll pin protects unsaved edits. Once the profile in effect is
+		// saved, release it so a cable/source change can move the card to the
+		// newly active profile; a deliberately chosen other profile stays put.
+		var activeSleepPlan = (powerStatusData && powerStatusData.sleep_plan) || '';
+		var savedSleepPlan = plan || '';
+		if (!savedSleepPlan || !activeSleepPlan || savedSleepPlan === activeSleepPlan) {
+			powerPick(w, '#power_sleep_plan').removeData('picked');
+		}
 		powerLoad(w);
 	}, 'json');
 }

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7827 - Fix phone adaptive brightness profile follow on plug Jawn-Job: 00000736
 - v0.1.7826 - Nightly ETA refresh (job 739): daily eta_refresh utility slot and scripts/eta_refresh.pl keep roadmap top-line ETA totals current; moves >20% and diverging slice calibrations go to one report job. Also classify the reading route in the access map (t/309 trunk breakage). Jawn-Job: 00000739
 - Nightly ETA refresh (job 739): daily eta_refresh utility slot and scripts/eta_refresh.pl keep roadmap top-line ETA totals current; moves >20% and diverging slice calibrations go to one report job. Jawn-Job: 00000739
 - v0.1.7825 - jawnql: differential oracle report and scorecard --differential-cmd wiring

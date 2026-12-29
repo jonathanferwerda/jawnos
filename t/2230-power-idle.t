@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# tests-for: lib/JawnOS/Domain/Power.pm lib/JawnOS/Domain/PowerLog.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_power.pm lib/JawnOS/Routes/manager_power.pm scripts/jawnos_power.pl scripts/jawnos_idle_x11.py templates/apps/power.html.ep public/js/manager/power.js perl/help/topics_apps.pl perl/jobs.pl perl/utility_jobs.pl
+# tests-for: lib/JawnOS/Domain/Power.pm lib/JawnOS/Domain/PhoneSettings.pm lib/JawnOS/Domain/PowerLog.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_power.pm lib/JawnOS/Routes/manager_power.pm scripts/jawnos_power.pl scripts/jawnos_idle_x11.py templates/apps/power.html.ep public/js/manager/power.js perl/help/topics_apps.pl perl/jobs.pl perl/utility_jobs.pl
 # covers:    The idle power saver: screen-off clock, temporary Power saver on a
 #            computer, Android Battery saver plus the house phone saver on a
 #            phone, wake restore, the X11 idle helper and the XFCE screen timer.
@@ -423,6 +423,57 @@ subs::power_idle_set({ enabled => 1, minutes => 10 });
 	my $state = subs::power_last_applied();
 	is($state->{'ok'}, 1, 'the tick dedupe can settle on it');
 	is($state->{'supported'}, 0, 'and the app still says not available');
+	*subs::device_setter = sub { 'computer' };
+}
+
+# ### A supported phone bridge applies the saved adaptive choice [4b]
+{
+	require "$root/lib/JawnOS/Domain/PhoneSettings.pm";
+	local $ENV{'JAWNOS_POWER_SYSFS'} = $empty_sys;
+	*subs::device_setter = sub { 'mobile' };
+	my %phone_settings = (
+		refresh_rate => 'standard',
+		brightness => 70,
+		adaptive_brightness => 'no',
+		dark_mode => 0,
+		battery_saver => 0,
+	);
+	my @phone_calls;
+	*subs::device_call = sub {
+		my ($method, $args) = @_;
+		push @phone_calls, [ $method, { %{ $args || {} } } ];
+		if ($method eq 'power.battery_saver') {
+			my $want = ($args && $args->{'enabled'}) ? 1 : 0;
+			$phone_settings{'battery_saver'} = $want;
+			return { ok => 1, supported => 1, battery_saver => $want, changed => 1 };
+		}
+		if ($method eq 'device.settings') {
+			my $name = ($args && defined $args->{'name'}) ? $args->{'name'} : '';
+			if ($name && exists $phone_settings{$name} && exists $args->{'value'}) {
+				$phone_settings{$name} = $args->{'value'};
+				return { ok => 1, supported => 1, name => $name, value => $args->{'value'} };
+			}
+			return { ok => 0, supported => 1, error => 'unsupported' };
+		}
+		return { ok => 0, supported => 0, error => 'unexpected call' };
+	};
+	write_file("$scratch/config.json", encode_json({
+		manage => 1,
+		auto => 1,
+		ac => { plan => 'balanced', limit => 100, boost => 0 },
+		battery => { plan => 'saver', limit => 70, boost => 0 },
+		sleep => { adaptive_brightness => 'no' },
+		profiles => { balanced => { adaptive_brightness => 'yes' } },
+	}));
+	my $answer = subs::power_apply_plan('ac', 'balanced', 100);
+	is($answer->{'ok'}, 1, 'a supported phone profile is applied');
+	is($answer->{'supported'}, 1, 'and the phone bridge is supported');
+	is($phone_settings{'adaptive_brightness'}, 'yes', 'the profile adaptive choice reaches the bridge');
+	my @writes = grep { $_->[0] eq 'device.settings' && exists $_->[1]{'value'} } @phone_calls;
+	is_deeply([ map { $_->[1]{'name'} } @writes ],
+		[qw(brightness refresh_rate adaptive_brightness)],
+		'adaptive brightness is written after the brightness percentage');
+	is($writes[-1][1]{'value'}, 'yes', 'and the last write turns adaptive brightness on');
 	*subs::device_setter = sub { 'computer' };
 }
 
