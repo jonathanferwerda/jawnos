@@ -11,6 +11,12 @@
 # the index; report and query write nothing.
 use strict;
 use warnings;
+
+# Evaluation text is arbitrary Unicode. Give both output streams a UTF-8
+# layer so character strings are encoded on the way out instead of warning
+# Wide character in print.
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
 use FindBin;
 use JSON::PP ();
 

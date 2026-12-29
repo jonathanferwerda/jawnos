@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# tests-for: scripts/utf8_output_audit.pl scripts/agent_jobs.pl scripts/agent_claim.pl scripts/agent_teams.pl scripts/project_harness.pl scripts/accessibility_linux.pl scripts/desktop_x11.pl scripts/sensors_linux.pl scripts/charm_gate.pl scripts/voice_charm_eval.pl scripts/roadmap_slices.pl
+# tests-for: scripts/utf8_output_audit.pl scripts/utf8_output_audit_allowlist.txt scripts/agent_jobs.pl scripts/agent_claim.pl scripts/agent_teams.pl scripts/project_harness.pl scripts/accessibility_linux.pl scripts/desktop_x11.pl scripts/sensors_linux.pl scripts/charm_gate.pl scripts/voice_charm_eval.pl scripts/roadmap_slices.pl
 # covers:    the UTF-8 output convention audit: scripts/*.pl stays clean,
 #            the audit catches a wide-literal print and a double-encoded
 #            JSON print, and the board scripts print wide text without
@@ -52,6 +52,9 @@ close $wf;
 open my $df, '>:encoding(UTF-8)', "$dir/scripts/double_encode.pl" or die "$!";
 print $df "use JSON::PP ();\nbinmode(STDOUT, ':encoding(UTF-8)');\nprint JSON::PP->new->utf8->canonical->encode({ t => 'x' }), \"\\n\";\n";
 close $df;
+open my $dcf, '>:encoding(UTF-8)', "$dir/scripts/decoded_text.pl" or die "$!";
+print $dcf "use JSON::PP ();\nmy \$d = JSON::PP->new->utf8->decode('{}');\nprint \"decoded\\n\";\n";
+close $dcf;
 ($code, $out, $err) = run_cmd($root, $^X, $audit, "--root=$dir", '--json');
 is($code, 1, 'the audit exits 1 on findings');
 my $report = eval { JSON::PP->new->utf8->decode($out) };
@@ -59,6 +62,19 @@ is(ref $report, 'HASH', 'the audit --json answer parses');
 my %kinds = map { $_->{'kind'} => 1 } @{ $report->{'findings'} || [] };
 ok($kinds{'wide-literal'}, 'the audit flags a wide literal printed without a layer');
 ok($kinds{'double-encode'}, 'the audit flags UTF-8 JSON bytes printed through a UTF-8 layer');
+ok($kinds{'decoded-text'}, 'the audit flags decoded text printed without a layer');
+
+# --- the allowlist suppresses only the decoded-text debt ---------------------
+open my $af, '>', "$dir/scripts/utf8_output_audit_allowlist.txt" or die "$!";
+print $af "# fixture allowlist\nscripts/decoded_text.pl\n";
+close $af;
+($code, $out, $err) = run_cmd($root, $^X, $audit, "--root=$dir", '--json');
+is($code, 1, 'the audit still exits 1 for wide-literal and double-encode');
+$report = eval { JSON::PP->new->utf8->decode($out) };
+%kinds = map { $_->{'kind'} => 1 } @{ $report->{'findings'} || [] };
+ok(!$kinds{'decoded-text'}, 'the allowlist hides an allowlisted decoded-text script');
+ok($kinds{'wide-literal'} && $kinds{'double-encode'},
+	'the allowlist leaves wide-literal and double-encode findings gated');
 
 # --- the board scripts print wide text without warning ----------------------
 my $board = tempdir(CLEANUP => 1);

@@ -22,6 +22,12 @@ use strict;
 use warnings;
 use utf8;
 
+# Record text is arbitrary Unicode. Give both output streams a UTF-8 layer so
+# character strings are encoded on the way out instead of warning
+# Wide character in print; $json_out already returns characters.
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
+
 use FindBin;
 use Getopt::Long qw(GetOptions);
 use JSON::PP ();

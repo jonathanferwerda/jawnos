@@ -16,7 +16,14 @@
 # rail calls; nothing here special-cases an app.
 use strict;
 use warnings;
+use Encode qw(decode);
 use FindBin;
+
+# Audit text is arbitrary Unicode (em dashes, CJK, emoji). Give both output
+# streams a UTF-8 layer; Mojo::JSON returns UTF-8 bytes, so decode its JSON
+# to characters before printing through the layer.
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
 
 my ($days, $json, $help, $replay, $replay_step, $show_hangs, $hangs_limit, $forecast_days) = (7, 0, 0, 0, 5, 0, 20, 0);
 for (my $i = 0; $i < @ARGV; $i++) {
@@ -587,7 +594,7 @@ my $out = {
 $out->{'replay'} = $replay_out if $replay_out;
 
 if ($json) {
-	print Mojo::JSON::encode_json($out), "\n";
+	print decode('UTF-8', Mojo::JSON::encode_json($out)), "\n";
 	$unzone->() if $unzone;
 	exit 0;
 }

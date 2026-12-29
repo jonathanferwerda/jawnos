@@ -16,6 +16,13 @@ use strict;
 use warnings;
 use FindBin;
 use Mojo::JSON qw(encode_json);
+use Encode qw(decode);
+
+# Timing report text is arbitrary Unicode. Give both output streams a UTF-8
+# layer; Mojo::JSON returns UTF-8 bytes, so decode its JSON to characters
+# before printing through the layer.
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
 
 sub main {
 	my (@argv) = @_;
@@ -90,7 +97,7 @@ USAGE
 		source => $source,
 	);
 	if ($json) {
-		print encode_json($report), "\n";
+		print decode('UTF-8', encode_json($report)), "\n";
 		return 0;
 	}
 	&subs::guide_timing_print($report);

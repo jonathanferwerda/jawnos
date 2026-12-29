@@ -30,6 +30,13 @@ use File::Spec ();
 use POSIX qw(strftime tzset);
 use Time::Local qw(timegm timelocal);
 require Mojo::JSON;
+use Encode qw(decode);
+
+# Audit text is arbitrary Unicode (em dashes, CJK, emoji). Give both output
+# streams a UTF-8 layer; Mojo::JSON returns UTF-8 bytes, so decode its JSON
+# to characters before printing through the layer.
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
 
 # Short words that carry no topic. Mirrors the stop list in
 # lib/JawnOS/Domain/Guide.pm (guide_rule_candidates) so a "repeat" here means
@@ -1439,10 +1446,10 @@ USAGE
 			? _guide_audit_db_mark($db_path, $mark, $fix_state, $note)
 			: (eval { &subs::guide_turn_audit_mark($mark, $fix_state, $note) } ? 1 : 0);
 		if ($json) {
-			print Mojo::JSON::encode_json({
+			print decode('UTF-8', Mojo::JSON::encode_json({
 				ok => $ok ? 1 : 0, uuid => $mark, state => $fix_state,
 				(defined $note && $fix_state ne 'open' ? (note => _guide_audit_fix_note($note)) : ()),
-			}), "\n";
+			})), "\n";
 		}
 		elsif ($ok) {
 			print 'marked ' . $mark . ' as ' . $fix_state;
@@ -1662,7 +1669,7 @@ USAGE
 	print STDERR "guide audit: the audit marker could not be saved\n" unless $marker_saved;
 
 	if ($json) {
-		print Mojo::JSON::encode_json($report), "\n";
+		print decode('UTF-8', Mojo::JSON::encode_json($report)), "\n";
 		return 0;
 	}
 

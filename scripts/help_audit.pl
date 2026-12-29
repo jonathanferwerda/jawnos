@@ -15,6 +15,12 @@
 # they are a to-do list, not a wall.
 use strict;
 use warnings;
+
+# Help audit text is arbitrary Unicode. Give both output streams a UTF-8 layer
+# so character strings are encoded on the way out instead of warning
+# Wide character in print.
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
 use FindBin;
 chdir "$FindBin::Bin/.." or die "cannot find the jawnos root: $!";
 require './perl/help.pl';

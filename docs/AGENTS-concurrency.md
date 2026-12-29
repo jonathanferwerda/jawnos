@@ -400,7 +400,9 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   that emits bytes instead sets `:raw`. That prevents `Wide character in print`
   warnings from the board prints and keeps UTF-8 from being double-encoded.
   `perl scripts/utf8_output_audit.pl` checks `scripts/*.pl` for a `use utf8` wide
-  literal printed without a layer and for UTF-8 bytes printed through a UTF-8 layer;
+  literal printed without a layer, for UTF-8 bytes printed through a UTF-8 layer,
+  and for decoded text printed without a layer; the decoded-text debt is tracked in
+  `scripts/utf8_output_audit_allowlist.txt` and burns down as the rollout lands.
   t/2289 pins the audit clean. The rollout to the remaining text CLIs (job 00000754)
   batch 1 covers `agent_help.pl`, `agent_land.pl`, `agent_timing_audit.pl` and
   `agent_write.pl`: each carries the STDOUT/STDERR layer and turns any printed JSON
@@ -408,7 +410,10 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   `coding_land_audit.pl`, `coding_rebase.pl`, `coding_tools_audit.pl`,
   `coding_transcript_migrate.pl`, `data_plan_audit.pl`, `data_questions_eval.pl`
   and `db_integrity.pl`, keeping the transcript/JSON file writes on their raw or
-  encoded handles. `perl scripts/roadmap_slices.pl --job JOB_ID` imports a roadmap job's
+  encoded handles. Batch 3 adds it to `clothesline_audit.pl`, `evaluation_index.pl`,
+  `guide_audit.pl`, `guide_completion_audit.pl`, `guide_timing.pl`, `help_audit.pl`
+  and `memory_index.pl`; the Mojo::JSON scripts decode the bytes to characters
+  before printing through the layer. `perl scripts/roadmap_slices.pl --job JOB_ID` imports a roadmap job's
   source doc `### Slice N — title` sections as labelled `slice` children (idempotent; an
   unclaimed open child follows its source hash, a claimed child is left alone). The detail
   drawer's **Break into slices** asks the coding-assistant role through

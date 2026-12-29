@@ -39,6 +39,7 @@ use JSON::PP ();
 my $opt = { json => 0 };
 for my $arg (@ARGV) {
 	if ($arg eq '--json') { $opt->{json} = 1 }
+	elsif ($arg eq '--no-allowlist') { $opt->{no_allowlist} = 1 }
 	elsif ($arg =~ /\A--root=(.+)\z/) { $opt->{root} = $1 }
 	elsif ($arg eq '--help' || $arg eq '-h') { usage() }
 	else { fail(2, "unknown argument '$arg'") }
@@ -46,13 +47,26 @@ for my $arg (@ARGV) {
 
 my $root = abs_path($opt->{root} // "$FindBin::Bin/..");
 fail(2, "no scripts/ folder under $root") unless defined $root && -d "$root/scripts";
+my %allow;
+my $allow_file = "$root/scripts/utf8_output_audit_allowlist.txt";
+if (!$opt->{no_allowlist} && -f $allow_file) {
+	open(my $af, '<', $allow_file) or fail(2, "cannot read $allow_file: $!");
+	while (my $line = <$af>) {
+		$line =~ s/#.*//;
+		$line =~ s/^\s+|\s+$//g;
+		$allow{$line} = 1 if length $line;
+	}
+	close $af;
+}
 my @findings;
 for my $path (sort glob("$root/scripts/*.pl")) {
 	my $rel = 'scripts/' . basename($path);
 	next if $rel eq 'scripts/utf8_output_audit.pl';
-	push @findings, scan_script($path, $rel);
+	my $f = scan_script($path, $rel);
+	push @findings, $f if defined $f;
+	my $d = scan_decoded($path, $rel);
+	push @findings, $d if defined $d && !$allow{$rel};
 }
-@findings = grep { defined } @findings;
 
 if ($opt->{json}) {
 	print JSON::PP->new->utf8->canonical->encode({
@@ -78,11 +92,14 @@ sub usage {
 	print <<'USAGE';
 utf8_output_audit.pl - UTF-8 output convention audit for scripts/*.pl
 
-  --json      print one JSON object ({ ok, scanned, findings })
-  --root DIR  audit another checkout's scripts/ (default this tree)
+  --json           print one JSON object ({ ok, scanned, findings })
+  --root DIR       audit another checkout's scripts/ (default this tree)
+  --no-allowlist   ignore scripts/utf8_output_audit_allowlist.txt (baseline)
 
-Findings: wide-literal (use utf8 wide text printed without a layer) and
-double-encode (UTF-8 layer plus printed pre-encoded UTF-8 bytes).
+Findings: wide-literal (use utf8 wide text printed without a layer),
+double-encode (UTF-8 layer plus printed pre-encoded UTF-8 bytes) and
+decoded-text (JSON/db/UTF-8 text decoded and printed without a layer; the
+allowlist tracks the remaining rollout debt, job 00000754).
 USAGE
 	exit 0;
 }
@@ -91,6 +108,36 @@ sub fail {
 	my ($code, $msg) = @_;
 	print STDERR "utf8_output_audit: $msg\n";
 	exit $code;
+}
+
+sub scan_decoded {
+	my ($path, $rel) = @_;
+	open(my $fh, '<', $path) or die "utf8_output_audit: cannot read $path: $!\n";
+	local $/;
+	my $src = <$fh>;
+	close $fh;
+	return unless defined $src;
+	my $std_layer = ($src =~ /binmode\s*\(?\s*(?:STDOUT|STDERR)[^;\n]*:encoding\s*\(\s*UTF-8/i
+		|| $src =~ /use\s+open[^;\n]*:std[^;\n]*:encoding\s*\(\s*UTF-8/i) ? 1 : 0;
+	my $std_raw   = ($src =~ /binmode\s*\(?\s*(?:STDOUT|STDERR)[^;\n]*:raw/i) ? 1 : 0;
+	return if $std_layer || $std_raw;
+	return unless $src =~ /\b(?:print|printf|say)\b/;
+	return unless $src =~ /\bdecode(?:_json|_utf8)?\s*\(|->\s*decode\s*\(|\butf8::decode\s*\(|\bdecode_json\b|\bMojo::JSON::decode\b|\bfrom_json\b/;
+	my $line = 0;
+	my $in_pod = 0;
+	for my $l (split /\n/, $src) {
+		$line++;
+		if ($l =~ /^=\w/) { $in_pod = 1; next }
+		if ($l =~ /^=cut\b/) { $in_pod = 0; next }
+		next if $in_pod;
+		my $code = $l;
+		$code =~ s/(?<!\S)#.*$//;
+		next unless $code =~ /\b(?:print|printf|say)\b/;
+		return { path => $rel, kind => 'decoded-text', line => $line,
+			detail => 'decoded text printed without a UTF-8 output layer' };
+	}
+	return { path => $rel, kind => 'decoded-text', line => 1,
+		detail => 'decoded text printed without a UTF-8 output layer' };
 }
 
 # Read one script and return at most one finding per kind.
