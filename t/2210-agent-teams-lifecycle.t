@@ -260,7 +260,7 @@ like($loader, qr/JawnOS::Domain::Peasantry.*agent_peasant_lifecycle_tick|agent_p
 	}
 
 	# Registering a live-claim worker on a slice of the four-slice roadmap
-	# creates one leaderless team for the roadmap and keeps the worker idle.
+	# creates one team for the roadmap led by that first worker.
 	$write_claim_job->('91000010', 'park-roadmap', '92000011', $t);
 	my ($p_big, $pe_big) = subs::agent_peasant_register($common, agent => 'park-roadmap', ttl => 1800);
 	ok(ref $p_big eq 'HASH' && !$pe_big, 'the roadmap worker parks in the peasantry') or diag($pe_big // '');
@@ -270,11 +270,14 @@ like($loader, qr/JawnOS::Domain::Peasantry.*agent_peasant_lifecycle_tick|agent_p
 	ok(ref $bt eq 'HASH', 'the auto team loads');
 	is($bt->{'root_job'}, '92000001', 'the auto team carries the roadmap root job');
 	is($bt->{'task'}, 'big-roadmap', 'the auto team carries the roadmap task');
-	is($bt->{'leader'} // '', '', 'the auto team starts leaderless');
-	is(scalar(keys %{ $bt->{'members'} || {} }), 0, 'the auto team starts with no members');
+	is(($bt->{'leader'} // ''), 'park-roadmap', 'the first idle worker becomes the team leader');
+	my $bm = $bt->{'members'}{'park-roadmap'};
+	ok(ref $bm eq 'HASH', 'the first worker is on the roster');
+	is(($bm->{'role'} // ''), 'leader', 'the first worker has the leader role');
 	is(($bt->{'created_by'} // ''), '', 'the auto team records no creator agent');
-	is((subs::agent_peasant_load($common, 'park-roadmap') || {})->{'status'}, 'idle',
-		'the worker stays idle in the peasantry');
+	my $p_big_rec = subs::agent_peasant_load($common, 'park-roadmap') || {};
+	is(($p_big_rec->{'status'} // ''), 'busy', 'the worker left the idle pool for its team');
+	is(($p_big_rec->{'team_id'} // ''), ($bt->{'id'} // ''), 'the peasant record points at its team');
 
 	# A second ensure and a later sweep neither duplicate the team.
 	my ($again) = subs::agent_peasant_ensure_roadmap_team($common, 'park-roadmap', now => $t);
@@ -304,6 +307,8 @@ like($loader, qr/JawnOS::Domain::Peasantry.*agent_peasant_lifecycle_tick|agent_p
 	$write_claim_job->('91000012', 'park-sibling', '92000031', $t);
 	subs::agent_peasant_register($common, agent => 'park-sibling', ttl => 1800);
 	is(scalar($team_for_root->('92000003')), 0, 'a sibling-slice team counts as associated with the roadmap');
+	my ($sib_after) = subs::agent_team_load($common, 'sibling-team');
+	is(($sib_after->{'leader'} // ''), 'park-sibling', 'the first idle worker leads an existing empty roadmap team');
 
 	# A team with the roadmap slice's task also counts as associated.
 	$write_job->('92000004', title => 'Task roadmap', task => 'task-roadmap', labels => ['roadmap']);
@@ -316,6 +321,8 @@ like($loader, qr/JawnOS::Domain::Peasantry.*agent_peasant_lifecycle_tick|agent_p
 	$write_claim_job->('91000013', 'park-task', '92000041', $t);
 	subs::agent_peasant_register($common, agent => 'park-task', ttl => 1800);
 	is(scalar($team_for_root->('92000004')), 0, 'a team with the slice task counts as associated');
+	my ($task_after) = subs::agent_team_load($common, 'task-team');
+	is(($task_after->{'leader'} // ''), 'park-task', 'the first idle worker leads a task-matched empty team');
 
 	# A claim on the roadmap root itself is not a slice.
 	$write_job->('92000005', title => 'Root-claimee roadmap', task => 'root-roadmap', labels => ['roadmap']);
@@ -360,6 +367,9 @@ like($loader, qr/JawnOS::Domain::Peasantry.*agent_peasant_lifecycle_tick|agent_p
 	ok($row && ($row->{'roadmap'} // '') eq '92000007', 'the created row names the roadmap');
 	ok($row && ($row->{'slice'} // '') eq '92000071', 'the created row names the slice');
 	is(scalar($team_for_root->('92000007')), 1, 'the sweep roadmap now has its team');
+	my @sweep_team = $team_for_root->('92000007');
+	my ($swr) = @sweep_team ? subs::agent_team_load($common, $sweep_team[0]{'id'}) : (undef);
+	is(($swr->{'leader'} // ''), 'park-sweep', 'the sweep worker becomes the new team leader');
 }
 
 done_testing();

@@ -184,6 +184,8 @@ sub agent_peasant_register {
 	# one pass after parking.
 	eval { agent_peasant_ensure_roadmap_team($common, $agent) }
 		unless $a{'no_roadmap_team'};
+	my $fresh = agent_peasant_load($common, $agent);
+	$rec = $fresh if $fresh;
 	return ($rec, '');
 }
 
@@ -1057,7 +1059,10 @@ sub _peasant_claim_job_for_agent {
 }
 
 # Ensure one idle peasant has a team for the wide roadmap its live claim slices.
-# Returns ({ created => 0|1, ... }, '') or (undef, $error).
+# The first idle worker there takes the leader seat: the worker that triggers a
+# new team is conscripted from the peasantry into it as leader, and an existing
+# empty leaderless team takes the waiting worker as leader the same way.
+# Returns ({ created => 0|1, led => 0|1, ... }, '') or (undef, $error).
 sub agent_peasant_ensure_roadmap_team {
 	my ($common, $agent, %o) = @_;
 	return ({ created => 0 }, '') unless agent_peasant_valid_agent($agent);
@@ -1077,23 +1082,46 @@ sub agent_peasant_ensure_roadmap_team {
 	my $slices = _peasant_roadmap_slice_count($jobs, $root_id);
 	return ({ created => 0 }, '') unless $slices > 3;
 	my $existing = _peasant_team_for_roadmap($common, $jobs, $root_id, $chain);
-	return ({ created => 0, team => $existing, roadmap => $root_id }, '')
-		if length $existing;
-	my $roadmap = $jobs->{$root_id};
-	my $task = (ref $roadmap eq 'HASH' && defined $roadmap->{'task'} && !ref $roadmap->{'task'})
-		? "$roadmap->{'task'}" : '';
-	my %args = (root_job => $root_id);
-	$args{'task'} = $task if length $task;
-	my ($team, $err) = agent_team_create($common, %args);
-	return (undef, $err || 'could not create the roadmap team')
-		if $err || ref $team ne 'HASH';
+	my $team_id = $existing;
+	my $made_team = 0;
+	unless (length $team_id) {
+		my $roadmap = $jobs->{$root_id};
+		my $task = (ref $roadmap eq 'HASH' && defined $roadmap->{'task'} && !ref $roadmap->{'task'})
+			? "$roadmap->{'task'}" : '';
+		my %args = (root_job => $root_id);
+		$args{'task'} = $task if length $task;
+		my ($team, $err) = agent_team_create($common, %args);
+		return (undef, $err || 'could not create the roadmap team')
+			if $err || ref $team ne 'HASH';
+		$team_id = $team->{'id'} // '';
+		$made_team = 1;
+	}
+	else {
+		my ($roster, $lerr) = agent_team_load($common, $team_id);
+		return ({ created => 0, team => $team_id, roadmap => $root_id }, '')
+			if $lerr || ref $roster ne 'HASH';
+		my $members = ref $roster->{'members'} eq 'HASH' ? $roster->{'members'} : {};
+		my $lead = defined $roster->{'leader'} && !ref $roster->{'leader'} ? "$roster->{'leader'}" : '';
+		# Another team already has a leader or members: this worker stays in the
+		# pool. An empty leaderless lane is the case where they are first there.
+		return ({ created => 0, team => $team_id, roadmap => $root_id }, '')
+			if length $lead || keys %$members;
+	}
+	my ($taken, $terr) = agent_peasant_take($common, $agent, $team_id,
+		leader => $agent, role => 'worker', notify => 0);
+	if ($terr || ref $taken ne 'HASH') {
+		my $why = $terr || 'could not add the worker as leader';
+		return (undef, $made_team ? "team $team_id created but $why" : $why);
+	}
 	return ({
-		created => 1,
-		team_id => ($team->{'id'} // ''),
-		team => $team,
+		created => ($made_team ? 1 : 0),
+		led => 1,
+		team_id => $team_id,
+		team => ($taken->{'team'} || undef),
 		roadmap => $root_id,
 		slice => $job_id,
 		slices => $slices,
+		leader => $agent,
 	}, '');
 }
 

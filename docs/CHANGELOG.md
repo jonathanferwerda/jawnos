@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7810 - Peasantry roadmap auto-team: the first idle worker becomes the team leader
 - v0.1.7809 - jawnql call-site inventory: line-shift-proof pinning, exclude jawnql tooling Jawn-Job: 00000725
 - jawnql slice 0: SQLite call-site inventory (script, doc, test, fixture) — 185 direct files (4/129/49/3), 40 CLI sites, 2 Minion DBs Jawn-Job: 00000725
 - v0.1.7808 - docs_gate: accepted reasons for the windowed-sinc slice namers video/transcription/mobile/oboe docs cite bearing/sender/lib as cross-cutting reuse; the drift behavior is owned by studio-audio-roadmap P3 (updated). Jawn-Job: 00000195
