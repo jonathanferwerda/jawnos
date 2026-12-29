@@ -376,7 +376,8 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   `perl scripts/agent_jobs.pl eta`.
 - **Board text encoding:** titles, goals and message text are Unicode. The board scripts
   decode UTF-8 argv bytes before JSON-encoding, so an em dash is stored as an em dash
-  (it was stored double-encoded as `â€”` when argv bytes were read as Latin-1). Reads
+  (it was stored double-encoded as `â€”` when argv bytes were read as Latin-1, in either
+  Latin-1 or cp1252 form). Reads
   repair any legacy mojibake in memory — board, inbox and notifications alike — and
   `repair-encoding` on `agent_jobs.pl` / `agent_claim.pl` rewrites the stored claim,
   job and message files clean. Correctly stored text never round-trips through the
