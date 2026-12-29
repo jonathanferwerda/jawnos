@@ -176,19 +176,34 @@ sub claim_message_matches_agent {
 	return 0;
 }
 
+# Claim-id -> owner agent, memoized against the claim file's mtime+size:
+# recipient matching asks for the owner once per (message, agent) test, and
+# neither the claim file nor its owner changes without rewriting that file.
+# Process-local like the read cache below; a rewritten claim file changes
+# the signature and re-reads. Bounded by a simple clear at the cap.
+my %CLAIM_MESSAGE_OWNER_CACHE;
 sub claim_message_claim_agent {
 	my ($claims_dir, $id) = @_;
 	return '' unless defined $claims_dir && length $claims_dir
 		&& defined $id && !ref $id && "$id" =~ /^\d+$/;
 	my $path = "$claims_dir/$id.json";
-	return '' unless -f $path;
+	my @st = stat($path);
+	return '' unless @st;
+	my $sig = "$st[9]:$st[7]";
+	my $ent = $CLAIM_MESSAGE_OWNER_CACHE{$path};
+	if (defined $ent) {
+		my ($s, $o) = split /\t/, $ent, 2;
+		return defined $o ? $o : '' if defined $s && $s eq $sig;
+	}
 	open(my $fh, '<', $path) or return '';
 	local $/;
 	my $raw = <$fh>;
 	close $fh;
 	my $c = eval { $JSON->decode($raw // '') };
-	return '' unless ref $c eq 'HASH' && defined $c->{'agent'} && !ref $c->{'agent'};
-	return "$c->{'agent'}";
+	my $owner = (ref $c eq 'HASH' && defined $c->{'agent'} && !ref $c->{'agent'}) ? "$c->{'agent'}" : '';
+	%CLAIM_MESSAGE_OWNER_CACHE = () if keys %CLAIM_MESSAGE_OWNER_CACHE >= 4096;
+	$CLAIM_MESSAGE_OWNER_CACHE{$path} = "$sig\t$owner";
+	return $owner;
 }
 
 # The thread a message belongs to: the reply chain's root id. A root note's
@@ -435,10 +450,42 @@ sub claim_message_suffix {
 	return "\n" . join("\n", @lines);
 }
 
+# Stat-keyed decode cache for repeated board scans (the Coding wake tick
+# every 5s, the team-wait mailbox scan every 1s): a message file is opened
+# and JSON-decoded once per (mtime,size) signature per process instead of
+# once per scan. Returns the cached hash itself — callers must not mutate
+# it (copy first if they need to annotate). Undecodable or vanished files
+# cache as undef under their signature like any other entry.
+my %CLAIM_MESSAGE_READ_CACHE;
+sub claim_message_read_cached {
+	my ($path) = @_;
+	return undef unless defined $path && !ref $path && length $path;
+	my @st = stat($path);
+	return undef unless @st;
+	my $sig = "$st[9]:$st[7]";
+	my $ent = $CLAIM_MESSAGE_READ_CACHE{$path};
+	return $ent->[1] if $ent && $ent->[0] eq $sig;
+	my $m;
+	if (open(my $fh, '<', $path)) {
+		local $/;
+		my $raw = <$fh>;
+		close $fh;
+		$m = eval { $JSON->decode($raw // '') };
+	}
+	$m = undef unless ref $m eq 'HASH';
+	%CLAIM_MESSAGE_READ_CACHE = () if keys %CLAIM_MESSAGE_READ_CACHE >= 4096;
+	$CLAIM_MESSAGE_READ_CACHE{$path} = [$sig, $m];
+	return $m;
+}
+
 # Read the messages dir and return the unread high-priority/emergency notes for
 # this agent that are not in the delivered hash. $opts->{'cache'} (a hash ref)
 # keeps parsed entries across calls, so a message file is opened once per run
-# or server process; normal-priority notes are cached as skipped.
+# or server process; normal-priority notes are cached as skipped. Piggyback
+# entries cache the DECODED hash (a legacy 'H:<json>' string entry is
+# decoded once and upgraded in place), so a repeated call in a long-lived
+# process does recipient matching only, never a JSON decode per note —
+# the same rule the MCP server applies to its wait-loop poll.
 sub claim_message_unread {
 	my ($opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -456,23 +503,35 @@ sub claim_message_unread {
 	my @out;
 	for my $id (@ids) {
 		my $entry = $cache->{$id};
-		if (!defined $entry) {
+		my $m;
+		if (ref $entry eq 'HASH') {
+			$m = $entry;
+		}
+		elsif (!defined $entry) {
 			open(my $fh, '<', "$dir/$id.json") or next;
 			local $/;
 			my $raw = <$fh>;
 			close $fh;
 			$raw = '' unless defined $raw;
-			my $m = eval { $JSON->decode($raw) };
-			$entry = (ref $m eq 'HASH' && &claim_message_is_piggyback($m)) ? 'H:' . $raw : 'N';
-			$cache->{$id} = $entry;
+			my $dm = eval { $JSON->decode($raw) };
+			if (ref $dm eq 'HASH' && &claim_message_is_piggyback($dm)) {
+				$cache->{$id} = $dm;
+				$m = $dm;
+			}
+			else {
+				$cache->{$id} = 'N';
+			}
 		}
-		next unless length $entry > 2 && substr($entry, 0, 2) eq 'H:';
-		my $m = eval { $JSON->decode(substr($entry, 2)) };
+		elsif (length $entry > 2 && substr($entry, 0, 2) eq 'H:') {
+			$m = eval { $JSON->decode(substr($entry, 2)) };
+			$cache->{$id} = $m if ref $m eq 'HASH';
+		}
 		next unless ref $m eq 'HASH';
-		$m->{'id'} = $id unless defined $m->{'id'} && length $m->{'id'};
-		next unless &claim_message_matches_agent($m, $agent, $mopt);
+		my $copy = { %$m };   # never hand out (or annotate) the cached hash
+		$copy->{'id'} = $id unless defined $copy->{'id'} && length $copy->{'id'};
+		next unless &claim_message_matches_agent($copy, $agent, $mopt);
 		next if $delivered->{$id};
-		push @out, $m;
+		push @out, $copy;
 	}
 	return \@out;
 }

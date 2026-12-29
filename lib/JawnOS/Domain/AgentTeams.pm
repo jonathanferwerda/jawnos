@@ -95,6 +95,27 @@ sub agent_team_read_json {
 	return ref $d eq 'HASH' ? $d : undef;
 }
 
+# Stat-keyed decode cache for repeated scans (the 1s team-wait mailbox
+# poll): a file is opened/decoded once per (mtime,size) signature per
+# process. Local copy of ClaimMessages' claim_message_read_cached — this
+# module stays standalone for the agent_teams.pl CLI, which loads no
+# ClaimMessages. Returns the cached hash; callers must not mutate it
+# (copy first if they need to annotate).
+my %AGENT_TEAM_READ_CACHE;
+sub agent_team_read_cached {
+	my ($path) = @_;
+	return undef unless defined $path && !ref $path && length $path;
+	my @st = stat($path);
+	return undef unless @st;
+	my $sig = "$st[9]:$st[7]";
+	my $ent = $AGENT_TEAM_READ_CACHE{$path};
+	return $ent->[1] if $ent && $ent->[0] eq $sig;
+	my $d = agent_team_read_json($path);
+	%AGENT_TEAM_READ_CACHE = () if keys %AGENT_TEAM_READ_CACHE >= 4096;
+	$AGENT_TEAM_READ_CACHE{$path} = [$sig, $d];
+	return $d;
+}
+
 sub agent_team_write_json_atomic {
 	my ($path, $data) = @_;
 	my $tmp = "$path.$$.tmp";
@@ -909,7 +930,11 @@ sub agent_team_scan_mail {
 	for my $name (@files) {
 		my ($mid) = $name =~ /^(\d+)\.json$/;
 		next if $mid + 0 <= $since + 0;
-		my $m = agent_team_read_json("$mdir/$name");
+		# Stat-keyed decode cache above: the wait loop rescans this directory
+		# every second, so an unchanged message file is decoded once per
+		# process, not once per scan. The hash is read-only here; results
+		# below are copies.
+		my $m = agent_team_read_cached("$mdir/$name");
 		next unless $m && ($m->{'team_id'} // '') eq $id;
 		next if defined $agent && length $agent && ($m->{'from'} // '') eq $agent && !$o{'include_sent'};
 		if (defined $agent && length $agent) {
@@ -925,7 +950,7 @@ sub agent_team_scan_mail {
 			}
 			next unless $hit;
 		}
-		push @out, $m;
+		push @out, { %$m };   # copy: $m is the shared decode-cache entry
 	}
 	@out = sort { ($a->{'time'}//0) <=> ($b->{'time'}//0) || ($a->{'id'}//'') cmp ($b->{'id'}//'') } @out;
 	return @out;

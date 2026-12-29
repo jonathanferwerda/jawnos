@@ -68,6 +68,9 @@ $MCP_SURVEY_MODULE = $ENV{'JAWNOS_MCP_SURVEY_MODULE'} if defined $ENV{'JAWNOS_MC
 my $MAX_READ = 60_000;
 my $MAX_GREP = 40_000;
 my $CLIENT_NAME :shared = '';
+# mcp_agent_label() memo (see its definition): keyed by the client name.
+my $AGENT_LABEL_CACHE :shared = '';
+my $AGENT_LABEL_FOR :shared = "\x00unset";
 # The launcher's JAWNOS_AGENT names the outer environment that spawned this
 # MCP server (a shell inside Zed, OpenCode, Command Code or the JawnOS Coding
 # agent, or an outer MCP server). It is an environment hint at most, never this
@@ -398,10 +401,23 @@ sub mcp_detect_environment {
 	return '';
 }
 
+# Memoized: the label depends only on the client name (set once at
+# initialize) and this process's environment/ancestry, neither of which
+# changes afterwards. Without the cache every call re-sorted %ENV and
+# re-read up to five ancestors' /proc cmdline+stat, and the wait-loop claim
+# poll called it every pass — for a client with no canonical name that
+# alone cost ~20% of a core for a handful of waiters. Keyed by the client
+# name so the initialize-time set still recomputes; a raced compute from
+# two threads stores the same value.
 sub mcp_agent_label {
-	my $env = mcp_env_canonical($CLIENT_NAME);
+	my $cn = defined $CLIENT_NAME ? "$CLIENT_NAME" : '';
+	return "$AGENT_LABEL_CACHE" if $AGENT_LABEL_FOR eq $cn && length $AGENT_LABEL_CACHE;
+	my $env = mcp_env_canonical($cn);
 	$env = mcp_detect_environment() unless length $env;
-	return length $env ? "mcp:$env" : 'mcp';
+	my $label = length $env ? "mcp:$env" : 'mcp';
+	$AGENT_LABEL_CACHE = $label;
+	$AGENT_LABEL_FOR = $cn;
+	return $label;
 }
 
 our $RUN_AGENT_LABEL;
@@ -4503,7 +4519,7 @@ sub spawn_bridge_call {
 			$diag =~ s/^\s+|\s+$//g;
 			return (undef, 'the model bridge stopped' . (length $diag ? ": $diag" : ''));
 		}
-		select(undef, undef, undef, 0.02);
+		select(undef, undef, undef, 0.1);   # 100ms: at 20ms a stat + WNOHANG waitpid per pass bought nothing against model latency; poll only to notice the response file / bridge death
 	}
 	my $decoded = eval { $JSON->decode($raw) };
 	if (ref $decoded eq 'HASH') {
@@ -7081,7 +7097,12 @@ sub ledger_writer_loop {
 		}
 		if (!@batch) {
 			last if $shut;
-			select(undef, undef, undef, 0.02);
+			# Idle sleep, not a cond_wait: Thread::Shared cond_timedwait
+			# returns at once on this Perl (measured: a lone waiter with a
+			# 5s timeout iterated ~500k times in 2s), so it would spin this
+			# thread at 100% of a core. 0.5s costs a lock+check twice a
+			# second and bounds drain/flush latency the same way.
+			select(undef, undef, undef, 0.5);
 			next;
 		}
 		my $db = mcp_ledger_db();
@@ -7243,9 +7264,11 @@ sub job_create {
 
 sub job_discard {
 	my ($id) = @_;
-	lock($JOBS_LOCK);
-	for my $k (qw(exists tool started scope worktree exempt done result error)) {
-		delete $JOBS{"$id:$k"};
+	{
+		lock($JOBS_LOCK);
+		for my $k (qw(exists tool started scope worktree exempt done result error)) {
+			delete $JOBS{"$id:$k"};
+		}
 	}
 }
 
@@ -7273,11 +7296,14 @@ sub job_finish {
 	my ($id, $result, $error) = @_;
 	my $rj = defined $result ? $JSON->encode($result) : '';
 	my $ej = defined $error ? $JSON->encode($error) : '';
-	lock($JOBS_LOCK);
-	return unless $JOBS{"$id:exists"};
-	$JOBS{"$id:result"} = $rj;
-	$JOBS{"$id:error"} = $ej;
-	$JOBS{"$id:done"} = 1;
+	{
+		lock($JOBS_LOCK);
+		if ($JOBS{"$id:exists"}) {
+			$JOBS{"$id:result"} = $rj;
+			$JOBS{"$id:error"} = $ej;
+			$JOBS{"$id:done"} = 1;
+		}
+	}
 }
 
 sub job_take {
@@ -7311,24 +7337,53 @@ sub job_running_text {
 		. "Each wait returns within ${sec}s so this agent takes a model turn and keeps its prompt cache warm. Reply with only that tool call; do not answer the user or stop while it runs.";
 }
 
+# Wait until job $id finishes, $deadline passes, or a high/emergency note is
+# pending for $scope. Returns 'done', 'claim', 'timeout' or 'gone' ('done'
+# is not consumed here; the caller job_take()s it). The waiter sleeps in
+# select() until the next claim recheck (0.5s) or the deadline, whichever
+# is sooner: at 50Hz per waiting thread the old poll (job_take lock +
+# claim_pending stat/lock every 20ms) was the idle CPU, and a Thread::Shared
+# condvar is not the fix on this Perl — measured, cond_timedwait on a shared
+# var returns at once here either way (measured: a lone waiter with a 5s
+# timeout iterated ~500k times in 2s, concurrent waiters the same), so a
+# condvar would spin instead of sleep. A 0.5s
+# completion lag is invisible against a 120s keep-warm slice (and the board
+# is an external file store no in-process signal could announce anyway;
+# 0.5s is likewise the fold latency bound for a high note, which still
+# piggybacks the slice-end result).
+sub job_wait_slice {
+	my ($id, $scope, $deadline) = @_;
+	my $claim_at = 0;
+	while (1) {
+		my $st = job_state($id);
+		return 'gone' unless $st;
+		return 'done' if $st->{'done'};
+		my $now = Time::HiRes::time();
+		if ($now >= $claim_at) {
+			$claim_at = $now + 0.5;
+			return 'claim' if claim_pending_high_for($scope);
+		}
+		my $left = $deadline - $now;
+		return 'timeout' if $left <= 0;
+		my $wait = $left < ($claim_at - $now) ? $left : ($claim_at - $now);
+		$wait = 0.001 if $wait < 0.001;
+		select(undef, undef, undef, $wait);
+	}
+}
+
 sub wait_job_tool {
 	my ($job, $scope) = @_;
 	my $slice = keep_warm_seconds();
 	my $deadline = Time::HiRes::time() + ($slice > 0 ? $slice : 0.05);
-	while (1) {
+	# A high/emergency note waits at this await boundary: job_wait_slice
+	# returns 'claim' so the leader can ack/cancel/keep-waiting instead of
+	# blocking the slice; the piggyback on the result below delivers it.
+	if (job_wait_slice($job, $scope, $deadline) eq 'done') {
 		my $taken = job_take($job);
 		if ($taken) {
 			return (undef, $taken->{error}) if $taken->{error};
 			return ($taken->{result}, undef);
 		}
-		my $st = job_state($job);
-		return (undef, { code => -32602, message => "unknown job: $job" }) unless $st;
-		# A high/emergency note waits at this await boundary: return early so
-		# the leader can ack/cancel/keep-waiting instead of blocking the slice.
-		last if claim_pending_high_for($scope);
-		my $left = $deadline - Time::HiRes::time();
-		last if $left <= 0;
-		select(undef, undef, undef, $left < 0.02 ? $left : 0.02);
 	}
 	my $st = job_state($job);
 	return (undef, { code => -32602, message => "unknown job: $job" }) unless $st;
@@ -7384,7 +7439,7 @@ sub answer_yielding_tool_call {
 		return answer_tool_call_sync($id, $name, $args);
 	}
 	my $deadline = $started + $slice;
-	while (1) {
+	if (job_wait_slice($job, $scope, $deadline) eq 'done') {
 		my $taken = job_take($job);
 		if ($taken) {
 			if ($taken->{error}) {
@@ -7396,10 +7451,6 @@ sub answer_yielding_tool_call {
 			thread_detach($inner);
 			return;
 		}
-		last if claim_pending_high_for(privacy_scope_arg($args));
-		my $left = $deadline - Time::HiRes::time();
-		last if $left <= 0;
-		select(undef, undef, undef, $left < 0.02 ? $left : 0.02);
 	}
 	respond({
 		jsonrpc => '2.0',

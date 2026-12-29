@@ -145,9 +145,14 @@ my $cache = {};
 my $first = subs::claim_message_unread({ messages_dir => $mdir, agent => 'agent-d', cache => $cache });
 is(scalar(@$first), 2, 'claim_message_unread selects the broadcasts for a fresh agent');
 ok(exists $cache->{'00000001'} && $cache->{'00000001'} eq 'N', 'a normal message is cached as skipped');
-ok(ref($cache->{'00000002'}) eq '' && $cache->{'00000002'} =~ /^H:/, 'a piggyback message is cached raw');
+ok(ref($cache->{'00000002'}) eq 'HASH' && $cache->{'00000002'}{'priority'} eq 'high', 'a piggyback message is cached decoded');
 my $cached = subs::claim_message_unread({ messages_dir => $mdir, agent => 'agent-d', cache => $cache });
 is(scalar(@$cached), 2, 'the cache keeps the same answer on the next scan');
+my $legacy_raw = do { open(my $lfh, '<', "$mdir/00000004.json") or die $!; local $/; <$lfh> };
+my $legacy = { '00000004' => 'H:' . $legacy_raw };
+my $upgraded = subs::claim_message_unread({ messages_dir => $mdir, agent => 'agent-d', cache => $legacy });
+is(scalar(@$upgraded), 2, 'a legacy raw cache entry still selects its note');
+ok(ref($legacy->{'00000004'}) eq 'HASH', 'and is upgraded in place to the decoded hash');
 
 # ---- the git common dir -----------------------------------------------------
 my $nonrepo = tempdir(CLEANUP => 1);

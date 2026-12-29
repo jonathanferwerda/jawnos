@@ -294,7 +294,21 @@ until the worktree claim links a live slice (`.shots/` and gitignored files exem
   are cached alongside its raw JSON so neither a tool result nor a wait-loop
   poll decodes JSON again, claim-owner lookups are cached against the claim
   file's mtime and size, and the await poll's per-agent answer is reused for
-  2 s (or until the messages dir or delivered set changes).
+  2 s (or until the messages dir or delivered set changes). The long waits
+  themselves (`job_wait_slice`, shared by the keep-warm slice and the job
+  collect) sleep until the next 0.5 s claim recheck or the slice deadline
+  instead of polling every 20 ms — job completion is noticed within that
+  cadence, invisible against a 120 s slice — `mcp_agent_label` is memoized
+  per client name (its %ENV/ancestry walk used to run on every poll pass
+  for a client with no canonical name), and the ledger writer idles in a
+  0.5 s sleep between queue checks (a Thread::Shared `cond_timedwait`
+  returns at once on this Perl, measured, so it cannot be the sleep).
+  Measured with five concurrent waiters and an unnamed client: ~22% of one
+  core before, ~0.7% after. The Coding agent's board scans share the
+  caching rules through `ClaimMessages.pm` (`claim_message_read_cached`,
+  decoded entries in `claim_message_unread`, memoized claim owners), and
+  the team mailbox scan keeps its own local copy (`agent_team_read_cached`)
+  so the `agent_teams.pl` CLI stays standalone.
   The Coding agent shares the same rules and sees the note on its next
   observation (its run identity is `coding-agent/<thread privacy scope>`).
 - `jawnos_jobs` — persistent agent job/issues whiteboard. Actions: `guard` (checks a proposed slice with `id`/`goal`/`title`, `body`, `paths`, `task`, `claim` and `force`: a matching done or other-holder job refuses, an open or own job returns `use`, no match answers `post`), `similar` (find duplicate jobs for `title`, `body`, `paths`, `labels` or `task` before posting; optional `status`, `all`, and `id` to exclude a job), `overlaps` (list every pair of jobs that shares code paths, a `depends_on` edge or an explicit `task` slug; optional `status`, `all`, `file` to narrow to one file and `docs` to include doc-only matches), `tree` (`id` required; the job and its nested slice tree, optional `depth` 0..8), `children` (`id` required; direct child slices), `ready` (`parent` required; child slices with ready/blocked state and blockers), `gate` (`id` required; checks `depends_on` and path overlaps), `list` (the default; active jobs — open and the in-progress phases — with `all`, `status`, `labels`, `id`, `parent` and `roots` filters), `post` (`title` required; optional `body`, `labels` array, `paths`, `task`, `parent` job id and `auto_close` boolean; the answer carries any similar jobs already on the board), `take` (`id`; links the job to this worktree's active claim or an explicit `claim` id; optional `status` planning, building or testing starts it in that phase; refuses another agent's active job unless `force`), `status` (`id` and `status` open, claimed, planning, building or testing; moves a job through its phases, and `open` reopens a done job), and `complete` (`id`; marks the job done and auto-closes explicit auto-close children). Run `guard` or `similar` before posting when the work may already be on the board, and check the `post` answer, so a duplicate is linked, taken or outweighed rather than posted twice. Post a job for any work you find or defer that needs completing — a bug, gap, caveat, risk, follow-up or feature, even one outside this task — with `parent` when it belongs to an existing job. `worktree`, `cwd`, `agent` and `scope` behave like the claim tools. Wraps `scripts/agent_jobs.pl`; job records live in `<git-common-dir>/agent-claims/jobs/`, persist after claim release, and output is privacy filtered.

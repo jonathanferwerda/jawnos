@@ -1964,7 +1964,10 @@ sub coding_message_wake_tick {
 	my (@woken, @skipped);
 	my $changed = 0;
 	for my $id (@ids) {
-		my $m = eval { &subs::agent_team_read_json("$mdir/$id.json") };
+		# Stat-keyed decode cache: this tick runs every 5s in the long-lived
+		# utility worker, so an unchanged message file is decoded once per
+		# process, not once per tick (the returned hash is read-only here).
+		my $m = &subs::claim_message_read_cached("$mdir/$id.json");
 		next unless ref $m eq 'HASH';
 		my $piggy = &subs::claim_message_is_piggyback($m);
 		next unless $piggy || %$standby;
