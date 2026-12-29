@@ -108,7 +108,7 @@ my ($short, $short_err) = subs::agent_name_set($common, 'short/agent', 'Al');
 ok(!$short && $short_err && $short_err =~ /3-40/, 'the short-name refusal states the 3-40 rule') or diag($short_err // 'none');
 is(subs::agent_name_valid('x' x 41), 0, 'a name over 40 characters is refused');
 
-# ---- suggestions: 300-name pool and the recommended free name ---------------
+# ---- suggestions: 300-name pool and two gender recommendations ----------------
 my $scommon = tempdir(CLEANUP => 1);
 make_path("$scommon/agent-claims");
 my $sugg0 = subs::agent_name_suggestions($scommon);
@@ -119,33 +119,42 @@ is_deeply(\@invalid_ideas, [], 'every name idea is a valid name');
 my %by_name = map { $_ => 1 } @{ $sugg0->{names} };
 ok($by_name{'Alejandro'} && $by_name{'Camille'} && $by_name{'Anja'} && $by_name{'Daan'},
 	'the pool carries Spanish, French, German and Dutch names');
+my $rec0_pair = $sugg0->{recommended} || {};
+my ($rec_f0, $rec_m0) = ($rec0_pair->{female} // '', $rec0_pair->{male} // '');
+ok(length $rec_f0 && length $rec_m0 && lc($rec_f0) ne lc($rec_m0),
+	'two recommendations are offered, one female and one male, and they differ');
+ok($by_name{$rec_f0} && $by_name{$rec_m0}, 'both recommended names come from the 300-name pool');
+ok(subs::agent_name_valid($rec_f0) && subs::agent_name_valid($rec_m0), 'both recommended names are valid');
 my $sugg_alpha = subs::agent_name_suggestions($scommon, seed => 'agent-alpha');
 my $sugg_beta = subs::agent_name_suggestions($scommon, seed => 'agent-beta');
-is($sugg_alpha->{recommended}, subs::agent_name_suggestions($scommon, seed => 'agent-alpha')->{recommended},
-	'the same seed recommends the same name');
+my $pair_alpha = join('|', map { $sugg_alpha->{recommended}{$_} // '' } qw(female male));
+is($pair_alpha, join('|', map { subs::agent_name_suggestions($scommon, seed => 'agent-alpha')->{recommended}{$_} // '' } qw(female male)),
+	'the same seed recommends the same pair');
 isnt(join(',', @{ $sugg_alpha->{names} }), join(',', @{ $sugg_beta->{names} }),
 	'different agents get a different shuffled order');
-is($sugg0->{recommended}, $sugg0->{names}[0], 'the recommendation is the first free name in the shuffled order');
-my $rec0 = $sugg0->{recommended};
-subs::agent_name_set($scommon, 'agent/a', $rec0);
+subs::agent_name_set($scommon, 'agent/a', $rec_f0);
 my $sugg1 = subs::agent_name_suggestions($scommon);
-isnt($sugg1->{recommended}, $rec0, 'the recommendation skips an active name');
-ok((grep { $_ eq $sugg1->{recommended} } @{ $sugg1->{names} }), 'the next recommendation is from the pool');
-my $rec_b = subs::agent_name_suggestions($scommon, seed => 'agent/b')->{recommended};
+isnt($sugg1->{recommended}{female}, $rec_f0, 'the female recommendation skips an active name');
+ok((grep { $_ eq $sugg1->{recommended}{male} } @{ $sugg1->{names} }), 'the male recommendation comes from the pool');
+my $sugg_b = subs::agent_name_suggestions($scommon, seed => 'agent/b');
+my ($rec_fb, $rec_mb) = ($sugg_b->{recommended}{female}, $sugg_b->{recommended}{male});
 my $sline = subs::agent_name_line($scommon, 'agent/b');
-like($sline, qr/recommended name: \Q$rec_b\E/, 'the identity line names the recommended free name');
-like($sline, qr/name ideas: /, 'the identity line when unnamed lists the name ideas');
-my ($set_rec, $set_err) = subs::agent_name_set($scommon, 'agent/c', $rec_b);
-ok($set_rec && !$set_err && ($set_rec->{name} // '') eq $rec_b, 'the recommended name can be taken');
-my %already = map { lc($_) => 1 } ($rec0, $rec_b);
+like($sline, qr/recommended names: \Q$rec_fb\E \(female\), \Q$rec_mb\E \(male\)/,
+	'the identity line names the female and male recommended names');
+unlike($sline, qr/name ideas: /, 'the identity line no longer dumps the 300-name idea list');
+my ($set_rec, $set_err) = subs::agent_name_set($scommon, 'agent/c', $rec_fb);
+ok($set_rec && !$set_err && ($set_rec->{name} // '') eq $rec_fb, 'a recommended name can be taken');
+my %already = map { lc($_) => 1 } ($rec_f0, $rec_fb);
 my $scount = 0;
 for my $nm (@{ $sugg0->{names} }) {
 	next if $already{ lc $nm }++;
-	subs::agent_name_set($scommon, 'pool/agent' . (++$scount), $nm);
+	subs::agent_name_set($scommon, 'pool/agent' . (++$scount), $nm, no_park => 1);
 }
 my $allsugg = subs::agent_name_suggestions($scommon);
-like($allsugg->{recommended} // '', qr/^[A-Za-z]+-\d+$/, 'a numbered variant is recommended when all 300 names are active');
-ok(subs::agent_name_valid($allsugg->{recommended}), 'the numbered recommendation is still a valid name');
+like($allsugg->{recommended}{female} // '', qr/^[A-Za-z]+-\d+$/, 'a numbered female variant is recommended when all 300 names are active');
+like($allsugg->{recommended}{male} // '', qr/^[A-Za-z]+-\d+$/, 'a numbered male variant is recommended when all 300 names are active');
+ok(subs::agent_name_valid($allsugg->{recommended}{female}) && subs::agent_name_valid($allsugg->{recommended}{male}),
+	'both numbered recommendations are still valid names');
 
 my ($r1, $e1) = subs::agent_name_set($common, 'mcp:zed/aaaa', 'Ada');
 ok($r1 && !$e1, 'Ada takes the name for the MCP agent') or diag($e1 // '');
@@ -165,7 +174,7 @@ is(subs::agent_name_resolve($common, 'Ada'), '', 'the old name is freed after a 
 is(subs::agent_name_for($common, 'mcp:zed/aaaa'), 'Augusta', 'the new name is stored');
 is(subs::agent_name_resolve($common, 'Augusta'), 'mcp:zed/aaaa', 'the new name resolves');
 
-my ($old, $oerr) = subs::agent_name_set($common, 'old/agent', 'Legacy', now => 1000);
+my ($old, $oerr) = subs::agent_name_set($common, 'old/agent', 'Legacy', now => 1000, no_park => 1);
 ok($old && !$oerr, 'an inactive agent can take a name in the past') or diag($oerr // '');
 my $taken_at = 1000 + subs::agent_name_active_secs() + 10;
 my ($new, $nerr) = subs::agent_name_set($common, 'new/agent', 'Legacy', now => $taken_at);
@@ -231,6 +240,26 @@ my ($back, $back_err) = subs::agent_peasant_return($common, 'coding-agent/dddd')
 ok($back && !$back_err, 'the named peasant returns to the pool') or diag($back_err // '');
 is($back->{peasant}{name}, 'Dovetail', 'the returned pool record keeps its name');
 
+# ---- naming parks an unteamed agent in the peasantry at once ----------------
+my $pcommon = tempdir(CLEANUP => 1);
+make_path("$pcommon/agent-claims");
+my ($pnr, $pne) = subs::agent_name_set($pcommon, 'mcp:zed/named1', 'Beryl');
+ok($pnr && !$pne, 'a named agent takes its name') or diag($pne // '');
+my $prec = subs::agent_peasant_load($pcommon, 'mcp:zed/named1');
+ok(ref $prec eq 'HASH' && ($prec->{status} // '') eq 'idle',
+	'a named unteamed agent is parked in the peasantry at once');
+is($prec->{name} // '', 'Beryl', 'the auto-parked peasant carries the agent name');
+my ($pt1, $pte1) = subs::agent_team_create($pcommon, id => 'parkteam', leader => 'mcp:zed/named2');
+ok($pt1 && !$pte1, 'team created for the naming auto-park check') or diag($pte1 // '');
+my ($ptn2, $ptne2) = subs::agent_name_set($pcommon, 'mcp:zed/named2', 'Caspian');
+ok($ptn2 && !$ptne2, 'a team leader takes a name') or diag($ptne2 // '');
+ok(!subs::agent_peasant_load($pcommon, 'mcp:zed/named2'),
+	'a named team member is not parked in the peasantry');
+subs::agent_name_set($pcommon, 'mcp:zed/named1', 'Beryl Renamed');
+my ($plist_park) = subs::agent_peasant_list($pcommon);
+is(scalar(grep { ($_->{agent} // '') eq 'mcp:zed/named1' } @$plist_park), 1,
+	'a rename keeps the named agent one pool record');
+
 # ---- CLI: name set/list/conflict, peasant register --name --------------------
 my ($rc, $out, $err) = run_cmd($root, { AGENT_TEAMS_COMMON => $common },
 	$^X, '-Ilib', "$root/scripts/agent_teams.pl", 'name',
@@ -248,10 +277,15 @@ ok((grep { ref $_ eq 'HASH' && ($_->{name} // '') eq 'Ember' } @{ $named->{names
 is($rc, 0, 'agent_teams.pl name show rc=0') or diag("stderr=$err out=$out");
 my $shown = eval { $JSON->decode($out) };
 is($shown->{name}, 'Ember', 'the CLI shows the agent current name');
-ok(ref $shown->{name_ideas} eq 'ARRAY' && scalar @{ $shown->{name_ideas} } == 300,
-	'the CLI name answer carries 300 name ideas');
-ok(defined $shown->{recommended_name} && length $shown->{recommended_name},
-	'the CLI name answer recommends a free name');
+my $shown_rec = (ref $shown eq 'HASH' && ref $shown->{recommended_names} eq 'HASH') ? $shown->{recommended_names} : {};
+ok(defined $shown_rec->{female} && length $shown_rec->{female}
+	&& defined $shown_rec->{male} && length $shown_rec->{male}
+	&& lc($shown_rec->{female}) ne lc($shown_rec->{male}),
+	'the CLI name answer recommends two names, one female and one male');
+ok(!exists $shown->{name_ideas}, 'the CLI name answer no longer carries 300 name ideas');
+my $cli_peasant = subs::agent_peasant_load($common, 'coding-agent/ffff');
+ok(ref $cli_peasant eq 'HASH' && ($cli_peasant->{status} // '') eq 'idle',
+	'the CLI name command parks the named agent in the peasantry at once');
 
 ($rc, $out, $err) = run_cmd($root, { AGENT_TEAMS_COMMON => $common },
 	$^X, '-Ilib', "$root/scripts/agent_teams.pl", 'name',
@@ -321,13 +355,14 @@ SKIP: {
 	like($unnamed, qr/no name yet/, 'an unnamed Coding thread is told it has no name');
 	like($unnamed, qr/"do":"name"/, 'the unnamed Coding line shows how to set the name');
 	like($unnamed, qr/Active names: /, 'the unnamed Coding line lists the active names');
-	like($unnamed, qr/Recommended name: "[^"]+"/, 'the unnamed Coding line recommends a free name');
-	like($unnamed, qr/300 name ideas/, 'the unnamed Coding line points at the 300-name idea list');
+	like($unnamed, qr/Recommended names: "[^"]+" \(female\) or "[^"]+" \(male\)/,
+		'the unnamed Coding line recommends a female and a male name');
+	unlike($unnamed, qr/300 name ideas/, 'the unnamed Coding line no longer points at a 300-name idea list');
 }
 
 # ---- MCP privacy scope names flow -------------------------------------------
 SKIP: {
-	skip 'git is required for the MCP fixture', 27 unless length $git;
+	skip 'git is required for the MCP fixture', 28 unless length $git;
 	my $tmp = tempdir(CLEANUP => 1);
 	my $repo = "$tmp/jawnos";
 	make_path("$repo/scripts", "$repo/lib/JawnOS/Domain");
@@ -339,7 +374,7 @@ SKIP: {
 		copy($pair->[0], $pair->[1]) or die "copy $pair->[0]: $!";
 		chmod(0755, $pair->[1]);
 	}
-	for my $mod (qw(AgentNames AgentTeams PrivacyFilter ClaimMessages McpSurvey)) {
+	for my $mod (qw(AgentNames AgentTeams Peasantry PrivacyFilter ClaimMessages McpSurvey)) {
 		copy("$root/lib/JawnOS/Domain/$mod.pm", "$repo/lib/JawnOS/Domain/$mod.pm")
 			or die "copy $mod.pm: $!";
 	}
@@ -424,29 +459,32 @@ SKIP: {
 	like($t1, qr/privacy scope: scopeflow01/, 'the scope is returned');
 	like($t1, qr/agent name: none yet/, 'an unnamed thread is told it has no name yet');
 	like($t1, qr/active names:/, 'the privacy scope answer lists the active names');
-	like($t1, qr/recommended name: [A-Za-z][A-Za-z-]*/, 'the privacy scope answer recommends a free name');
-	my ($t1_rec) = $t1 =~ /recommended name: (\S+)/;
-	my ($t1_ideas) = $t1 =~ /name ideas: ([^\n]+)/;
-	my @t1_list = defined $t1_ideas ? split /, /, $t1_ideas : ();
-	is(scalar @t1_list, 300, 'the privacy scope answer lists 300 name ideas');
-	ok(defined $t1_rec && (grep { $_ eq $t1_rec } @t1_list), 'the recommended name is in the ideas list');
+	like($t1, qr/recommended names: [A-Za-z][A-Za-z-]* \(female\), [A-Za-z][A-Za-z-]* \(male\)/,
+		'the privacy scope answer recommends a female and a male free name');
+	unlike($t1, qr/name ideas:/, 'the privacy scope answer no longer lists 300 name ideas');
+	my ($t1_agent) = $t1 =~ /agent id: (\S+)/;
+	my ($t1_f, $t1_m) = $t1 =~ /recommended names: ([A-Za-z][A-Za-z-]*) \(female\), ([A-Za-z][A-Za-z-]*) \(male\)/;
+	ok(defined $t1_f && defined $t1_m && lc($t1_f) ne lc($t1_m), 'the two recommendations differ');
 
 	my $t2 = $msgs[2]{result}{content}[0]{text} // '';
 	is($msgs[2]{result}{isError}, 0, 'setting the name succeeds') or diag($t2);
 	like($t2, qr/agent name: Ada/, 'the privacy scope answer shows the chosen name');
+	my $mcp_peasant = defined $t1_agent ? subs::agent_peasant_load("$repo/.git", $t1_agent) : undef;
+	ok(ref $mcp_peasant eq 'HASH' && ($mcp_peasant->{status} // '') eq 'idle' && ($mcp_peasant->{name} // '') eq 'Ada',
+		'the privacy scope naming parks the agent in the peasantry at once');
 
 	my $t3 = $msgs[3]{result}{content}[0]{text} // '';
 	is($msgs[3]{result}{isError}, 0, 'a second thread gets its scope');
 	like($t3, qr/Ada \(.+scopeflow01\)/, 'the active names include the first thread name and id');
-	my ($t3_rec) = $t3 =~ /recommended name: (\S+)/;
-	ok(defined $t3_rec && length $t3_rec && lc($t3_rec) ne 'ada', 'the recommendation skips the active name');
+	my ($t3_f) = $t3 =~ /recommended names: ([A-Za-z][A-Za-z-]*) \(female\)/;
+	ok(defined $t3_f && length $t3_f && lc($t3_f) ne 'ada', 'the female recommendation skips the active name');
 
 	my $t4 = $msgs[4]{result}{content}[0]{text} // '';
 	is($msgs[4]{result}{isError}, 1, 'a duplicate active name is refused with an error result');
 	like($t4, qr/already used/, 'the duplicate refusal says the name is used');
 	like($t4, qr/active names:.*Ada/, 'the duplicate refusal lists the active names');
-	my ($t4_rec) = $t4 =~ /recommended name: (\S+)/;
-	ok(defined $t4_rec && length $t4_rec && lc($t4_rec) ne 'ada', 'the duplicate refusal recommends a free name');
+	my ($t4_f) = $t4 =~ /recommended names: ([A-Za-z][A-Za-z-]*) \(female\)/;
+	ok(defined $t4_f && length $t4_f && lc($t4_f) ne 'ada', 'the duplicate refusal recommends a free pair');
 
 	my $t5 = $msgs[5]{result}{content}[0]{text} // '';
 	is($msgs[5]{result}{isError}, 0, 'a fresh name succeeds after the refusal') or diag($t5);
@@ -456,11 +494,15 @@ SKIP: {
 	is($msgs[6]{result}{isError}, 0, 'jawnos_team name sets a name through MCP') or diag($t6);
 	like($t6, qr/"name":"Cedar"/, 'the team name action returns the stored name');
 	like($t6, qr/Cedar/, 'the team name action text names the agent');
-	like($t6, qr/"name_ideas":\[/, 'the team name answer carries the name ideas');
+	like($t6, qr/"recommended_names":\{/, 'the team name answer carries the recommended names');
 	my ($json6) = split /\n/, $t6, 2;
 	my $j6 = eval { JSON::PP->new->utf8->decode($json6) };
-	is(scalar @{ (ref $j6 eq 'HASH' ? ($j6->{name_ideas} || []) : []) }, 300,
-		'the team name answer carries 300 name ideas');
+	my $rn6 = (ref $j6 eq 'HASH' && ref $j6->{recommended_names} eq 'HASH') ? $j6->{recommended_names} : {};
+	ok(defined $rn6->{female} && length $rn6->{female}
+		&& defined $rn6->{male} && length $rn6->{male}
+		&& lc($rn6->{female}) ne lc($rn6->{male}),
+		'the team name answer recommends one female and one male name');
+	ok(!exists $j6->{name_ideas}, 'the team name answer no longer carries 300 name ideas');
 }
 
 done_testing();

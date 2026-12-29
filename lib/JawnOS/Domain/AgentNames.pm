@@ -73,6 +73,31 @@ my @NAME_POOL = qw(
 	Kostas Nikos Stavros Yannis Aoife Ciaran Eoin Niamh Padraig Siobhan
 );
 
+# Every pool name belongs to one gender so a new agent is recommended two
+# names, one female and one male, instead of a long idea list. The male names
+# are marked here; the rest of the pool is the female list, keeping the
+# public 300-name pool unchanged.
+my %NAME_MALE = map { $_ => 1 } qw(
+	Alejandro Alessandro Alfonso Alton Andres Andrzej Ansel Antoine
+	Archer Arlo Atlas August Baird Bartosz Bastian Bennett Bernd
+	Bjorn Bram Brin Cael Callum Cameron Carlo Carver Caspian Cedar
+	Ciaran Claude Conrad Cove Daan Davide Declan Diego Dieter
+	Dietrich Didier Dominic Duarte Eoin Ellis Emory Enrique Ernst
+	Esteban Etienne Everett Fabien Felipe Fen Finch Filippo Flynn
+	Francois Franklin Franz Gabor Gaston Gianni Gideon Gijs Giorgos
+	Giovanni Giuseppe Graham Gunnar Gunter Hale Hans Harrison Heath
+	Helmut Hendrik Henri Hero Hollis Idris Ignacio Istvan Ives Jacques
+	Jakub Javier Jean Jens Jeroen Jiri Joao Joaquin Joost Jorg Jorge
+	Jose Juan Jurgen Kael Karl Kees Kit Klaas Klaus Kostas Krzysztof
+	Lars Laszlo Laurent Leif Leonardo Linden Lior Luis Maarten Magnus
+	Manuel Marlow Milo Moss Nathaniel Niels Nils Nikos Nuno Ola Orin
+	Owen Padraig Pedro Phineas Pieter Piotr Quentin Sebastian Silas
+	Spencer Stavros Sven Theodore Thomas Tomasz Tor Vaclav Walter
+	Xavier Yannis Zachary
+);
+my @NAME_POOL_MALE   = grep { $NAME_MALE{$_} } @NAME_POOL;
+my @NAME_POOL_FEMALE = grep { !$NAME_MALE{$_} } @NAME_POOL;
+
 sub agent_name_active_secs { return $ACTIVE_SECS; }
 sub agent_name_max_len     { return $MAX_NAME_LEN; }
 
@@ -322,11 +347,12 @@ sub _name_shuffled {
 	return \@a;
 }
 
-# The 300-name pool plus the first name not held by an active agent (the
-# recommended one), in a shuffle seeded by the caller's agent id when given.
-# When every pool name is active, a fresh numbered variant is recommended.
-# Both come from the live registry, so the recommendation is always free to
-# take.
+# The 300-name pool (shuffled for callers that want variety) plus two
+# recommended free names, one female and one male, each in a shuffle seeded by
+# the caller's agent id when given so two threads rarely chase one name. When
+# a gender's list is exhausted, a fresh numbered variant of its first name is
+# recommended. Both come from the live registry, so the recommendations are
+# always free to take.
 sub agent_name_suggestions {
 	my ($common, %o) = @_;
 	my $rows = agent_name_list($common, %o);
@@ -334,22 +360,26 @@ sub agent_name_suggestions {
 		grep { ref $_ eq 'HASH' && defined $_->{'name'} && length "$_->{'name'}" } @$rows;
 	my $seed = (defined $o{'seed'} && !ref $o{'seed'} && length "$o{'seed'}") ? "$o{'seed'}" : 'agent-names';
 	my @names = @{ _name_shuffled($seed, \@NAME_POOL) };
-	my $recommended = '';
-	for my $n (@names) {
-		next if $active{ lc $n };
-		$recommended = $n;
-		last;
-	}
-	if (!length $recommended) {
-		my $base = @names ? $names[0] : 'Ada';
+	my @female = @{ _name_shuffled("$seed:female", \@NAME_POOL_FEMALE) };
+	my @male   = @{ _name_shuffled("$seed:male", \@NAME_POOL_MALE) };
+	my $pick = sub {
+		my ($list, $fallback) = @_;
+		for my $n (@$list) {
+			return $n unless $active{ lc $n };
+		}
+		my $base = @$list ? $list->[0] : $fallback;
 		for my $i (2 .. 999) {
 			my $cand = "$base-$i";
-			next if $active{ lc $cand };
-			$recommended = $cand;
-			last;
+			return $cand unless $active{ lc $cand };
 		}
-	}
-	return { names => [ @names ], recommended => $recommended };
+		return '';
+	};
+	my $rec_f = $pick->(\@female, 'Ada');
+	my $rec_m = $pick->(\@male, 'Ansel');
+	return {
+		names => [ @names ],
+		recommended => { female => $rec_f, male => $rec_m },
+	};
 }
 
 # Resolve a human name (case-insensitive) to the agent id that holds it.
@@ -397,7 +427,7 @@ sub agent_name_set {
 	my $active_secs = (defined $o{'active_secs'} && !ref $o{'active_secs'} && "$o{'active_secs'}" =~ /^\d+$/)
 		? int($o{'active_secs'}) : $ACTIVE_SECS;
 	my $key = lc $clean;
-	return agent_name_with_lock($common, sub {
+	my ($out, $err) = agent_name_with_lock($common, sub {
 		my $all = agent_name_load($common);
 		my $existing = $all->{$key};
 		my $taken_from = '';
@@ -435,10 +465,20 @@ sub agent_name_set {
 			}
 		}
 		agent_name_save($common, $all);
-		my $out = { %$rec };
-		$out->{'taken_from'} = $taken_from if length $taken_from;
-		return ($out, '');
+		my $saved = { %$rec };
+		$saved->{'taken_from'} = $taken_from if length $taken_from;
+		return ($saved, '');
 	});
+	if (!$err && ref $out eq 'HASH' && !$o{'no_park'}) {
+		# An agent that takes a name joins the peasantry immediately unless it
+		# is already on a team or already has a pool record. A failure here
+		# never fails the naming itself; the claim sweep still parks stragglers.
+		eval {
+			&subs::agent_peasant_park_named($common, "$agent")
+				if defined &subs::agent_peasant_park_named;
+		};
+	}
+	return wantarray ? ($out, $err) : $out;
 }
 
 # The compact identity block an agent sees when it gets its privacy scope (or
@@ -470,11 +510,11 @@ sub agent_name_line {
 		$so{'seed'} = (defined $o{'seed'} && !ref $o{'seed'} && length "$o{'seed'}") ? "$o{'seed'}"
 			: ((defined $agent && !ref $agent && length "$agent") ? "$agent" : 'agent-names');
 		my $sugg = agent_name_suggestions($common, %so);
-		if (ref $sugg eq 'HASH' && defined $sugg->{'recommended'} && length $sugg->{'recommended'}) {
-			push @lines, "recommended name: $sugg->{'recommended'}";
-			my @ideas = @{ (ref $sugg->{'names'} eq 'ARRAY') ? $sugg->{'names'} : [] };
-			push @lines, 'name ideas: ' . join(', ', @ideas) if @ideas;
-		}
+		my $rec = (ref $sugg eq 'HASH' && ref $sugg->{'recommended'} eq 'HASH') ? $sugg->{'recommended'} : {};
+		my @recommended;
+		push @recommended, "$rec->{'female'} (female)" if defined $rec->{'female'} && length $rec->{'female'};
+		push @recommended, "$rec->{'male'} (male)" if defined $rec->{'male'} && length $rec->{'male'};
+		push @lines, 'recommended names: ' . join(', ', @recommended) if @recommended;
 	}
 	push @lines, "active names: $active";
 	return join("\n", @lines);

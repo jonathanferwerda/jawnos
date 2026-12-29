@@ -85,7 +85,7 @@ sub _peasant_now { return time(); }
 sub _peasant_name_for {
 	my ($common, $agent, $want) = @_;
 	if (defined $want && !ref $want && length "$want") {
-		my ($rec, $err) = &subs::agent_name_set($common, $agent, "$want");
+		my ($rec, $err) = &subs::agent_name_set($common, $agent, "$want", no_park => 1);
 		return (undef, $err) if $err;
 		return ($rec->{'name'}, '');
 	}
@@ -177,6 +177,24 @@ sub agent_peasant_register {
 		agent_peasant_write($common, $rec);
 		return ($rec, '');
 	});
+}
+
+# Park a newly named agent in the idle pool unless it is already on a team or
+# has a peasant record. Called from agent_name_set (AgentNames.pm) as soon as a
+# name is taken, so an agent shows on the Teams board without waiting for a
+# claim; a team member is left to its roster and an existing record is kept
+# as it is. Errors are returned here and ignored by the caller so naming never
+# fails on the pool.
+sub agent_peasant_park_named {
+	my ($common, $agent, %a) = @_;
+	return (undef, 'agent required') unless agent_peasant_valid_agent($agent);
+	return (undef, 'board required') unless defined $common && !ref $common && length "$common";
+	my $existing = agent_peasant_load($common, $agent);
+	return ($existing, '') if $existing;
+	return (undef, '') if length agent_peasant_team_for($common, $agent);
+	my $note = (defined $a{'note'} && !ref $a{'note'} && length "$a{'note'}")
+		? "$a{'note'}" : 'auto-parked when named';
+	return agent_peasant_register($common, agent => $agent, note => $note);
 }
 
 sub agent_peasant_heartbeat {

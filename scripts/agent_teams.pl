@@ -257,16 +257,32 @@ my $id = $opt{'id'};
 
 if ($cmd eq 'name') {
 	fail(2, 'cannot load agent names (lib/JawnOS/Domain/AgentNames.pm)') unless defined &subs::agent_name_set;
+	my $peasant_lib = "$root/lib/JawnOS/Domain/Peasantry.pm";
+	require $peasant_lib if -f $peasant_lib && !defined &subs::agent_peasant_park_named;
 	my $who = defined $opt{'agent'} && length $opt{'agent'} ? $opt{'agent'} : default_agent();
 	my $want = $opt{'name'};
+	my $rec_pair = sub {
+		my ($sugg) = @_;
+		my $rec = (ref $sugg eq 'HASH' && ref $sugg->{'recommended'} eq 'HASH') ? $sugg->{'recommended'} : {};
+		my $f = (defined $rec->{'female'} && !ref $rec->{'female'}) ? "$rec->{'female'}" : '';
+		my $m = (defined $rec->{'male'} && !ref $rec->{'male'}) ? "$rec->{'male'}" : '';
+		return ($f, $m);
+	};
+	my $rec_text = sub {
+		my ($f, $m) = @_;
+		my @parts;
+		push @parts, "$f (female)" if defined $f && length $f;
+		push @parts, "$m (male)" if defined $m && length $m;
+		return @parts ? 'recommended names: ' . join(', ', @parts) : '';
+	};
 	if (defined $want && !ref $want && length "$want") {
 		my ($rec, $err) = subs::agent_name_set($common, $who, "$want");
 		if ($err) {
 			my $rows = eval { subs::agent_name_list($common) } || [];
 			my $active = @$rows ? join(', ', map { "$_->{'name'} ($_->{'agent'})" } @$rows) : '(none)';
 			my $sugg = eval { subs::agent_name_suggestions($common, seed => $who) } || {};
-			my $rec_name = defined $sugg->{'recommended'} && length $sugg->{'recommended'} ? "; recommended name: $sugg->{'recommended'}" : '';
-			fail(1, "$err; active names: $active$rec_name");
+			my $rec_txt = $rec_text->($rec_pair->($sugg));
+			fail(1, "$err; active names: $active" . (length $rec_txt ? "; $rec_txt" : ''));
 		}
 		my $rows = eval { subs::agent_name_list($common) } || [];
 		my @rows_out = map { { name => $_->{'name'}, agent => $_->{'agent'}, active => $_->{'active'} } } @$rows;
@@ -274,13 +290,12 @@ if ($cmd eq 'name') {
 		$rec_out->{'taken_from'} = $rec->{'taken_from'} if defined $rec->{'taken_from'};
 		my $active = @$rows ? join(', ', map { "$_->{'name'} ($_->{'agent'})" } @$rows) : '(none)';
 		my $sugg = eval { subs::agent_name_suggestions($common, seed => $who) } || {};
-		my @ideas = @{ (ref $sugg->{'names'} eq 'ARRAY') ? $sugg->{'names'} : [] };
-		my $rec_name = defined $sugg->{'recommended'} ? $sugg->{'recommended'} : '';
+		my ($rec_f, $rec_m) = $rec_pair->($sugg);
+		my $rec_txt = $rec_text->($rec_f, $rec_m);
 		emit({ agent => $who, name => $rec->{'name'}, record => $rec_out, names => \@rows_out,
-			recommended_name => $rec_name, name_ideas => [@ideas] },
+			recommended_names => { female => $rec_f, male => $rec_m } },
 			"agent $who name=$rec->{'name'}; active names: $active"
-			. (length $rec_name ? "; recommended name: $rec_name" : '')
-			. (@ideas ? '; name ideas: ' . join(', ', @ideas) : ''));
+			. (length $rec_txt ? "; $rec_txt" : ''));
 	}
 	else {
 		my $rec = eval { subs::agent_name_record($common, $who) };
@@ -289,13 +304,12 @@ if ($cmd eq 'name') {
 		my @rows_out = map { { name => $_->{'name'}, agent => $_->{'agent'}, active => $_->{'active'} } } @$rows;
 		my $active = @$rows ? join(', ', map { "$_->{'name'} ($_->{'agent'})" } @$rows) : '(none)';
 		my $sugg = eval { subs::agent_name_suggestions($common, seed => $who) } || {};
-		my @ideas = @{ (ref $sugg->{'names'} eq 'ARRAY') ? $sugg->{'names'} : [] };
-		my $rec_name = (ref $sugg eq 'HASH' && defined $sugg->{'recommended'}) ? $sugg->{'recommended'} : '';
+		my ($rec_f, $rec_m) = $rec_pair->($sugg);
+		my $rec_txt = $rec_text->($rec_f, $rec_m);
 		emit({ agent => $who, name => $mine, (ref $rec eq 'HASH' ? (record => { name => $mine, agent => ($rec->{'agent'} // $who) }) : ()), names => \@rows_out,
-			recommended_name => $rec_name, name_ideas => [@ideas] },
+			recommended_names => { female => $rec_f, male => $rec_m } },
 			"agent $who name=" . (length $mine ? $mine : '(none)') . "; active names: $active"
-			. (length $rec_name ? "; recommended name: $rec_name" : '')
-			. (@ideas ? '; name ideas: ' . join(', ', @ideas) : ''));
+			. (length $rec_txt ? "; $rec_txt" : ''));
 	}
 }
 elsif ($cmd eq 'create') {

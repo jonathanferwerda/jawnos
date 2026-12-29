@@ -1710,10 +1710,15 @@ sub coding_agent_line {
 		return "Agent identity: $agent; your name is \"$name\". Active names: $active. Other agents can address you by that name in team messages (team:<id>/<name> or to <name>) and claim messages.";
 	}
 	my $sugg = (defined &subs::agent_name_suggestions) ? eval { &subs::agent_name_suggestions($common, seed => $agent) } : undef;
-	my $rec = (ref $sugg eq 'HASH' && defined $sugg->{'recommended'}) ? "$sugg->{'recommended'}" : '';
-	my $tip = length $rec
-		? "Recommended name: \"$rec\" - set it with the team verb: {\"action\":\"team\",\"do\":\"name\",\"name\":\"$rec\"}; the team verb name without a name lists 300 name ideas and a recommendation."
-		: 'Ask the team verb name without a name for 300 name ideas and a recommendation.';
+	my $rec = (ref $sugg eq 'HASH' && ref $sugg->{'recommended'} eq 'HASH') ? $sugg->{'recommended'} : {};
+	my $rf = (defined $rec->{'female'} && !ref $rec->{'female'}) ? "$rec->{'female'}" : '';
+	my $rm = (defined $rec->{'male'} && !ref $rec->{'male'}) ? "$rec->{'male'}" : '';
+	my @parts;
+	push @parts, "\"$rf\" (female)" if length $rf;
+	push @parts, "\"$rm\" (male)" if length $rm;
+	my $tip = @parts
+		? 'Recommended names: ' . join(' or ', @parts) . ' - set one with the team verb: {"action":"team","do":"name","name":"<name>"}.'
+		: 'Ask the team verb name without a name for two recommended names, one female and one male.';
 	return "Agent identity: $agent; you have no name yet. Active names: $active. $tip Names are 3-40 letters, digits, spaces, . _ ' - and not in that list; other agents can then address you by that name.";
 }
 

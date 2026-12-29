@@ -72,6 +72,13 @@ $LOITER_MODULE = $ENV{'JAWNOS_LOITER_MODULE'} if defined $ENV{'JAWNOS_LOITER_MOD
 # messages. Required directly like the other pure core modules.
 my $AGENT_NAME_MODULE = "$REPO/lib/JawnOS/Domain/AgentNames.pm";
 $AGENT_NAME_MODULE = $ENV{'JAWNOS_AGENT_NAME_MODULE'} if defined $ENV{'JAWNOS_AGENT_NAME_MODULE'} && length $ENV{'JAWNOS_AGENT_NAME_MODULE'};
+# The peasantry helpers (AgentTeams.pm + Peasantry.pm): a named agent parks in
+# the idle pool at once unless it is on a team, so the Teams board shows it
+# without waiting for a claim. Loaded best-effort beside AgentNames.
+my $AGENT_TEAMS_MODULE = "$REPO/lib/JawnOS/Domain/AgentTeams.pm";
+$AGENT_TEAMS_MODULE = $ENV{'JAWNOS_AGENT_TEAMS_MODULE'} if defined $ENV{'JAWNOS_AGENT_TEAMS_MODULE'} && length $ENV{'JAWNOS_AGENT_TEAMS_MODULE'};
+my $PEASANT_MODULE = "$REPO/lib/JawnOS/Domain/Peasantry.pm";
+$PEASANT_MODULE = $ENV{'JAWNOS_PEASANT_MODULE'} if defined $ENV{'JAWNOS_PEASANT_MODULE'} && length $ENV{'JAWNOS_PEASANT_MODULE'};
 # jawnos_fetch runs in a child process (this script's --fetch-json mode), so
 # Mojo::UserAgent and its process-global IOLoop never live in the server and
 # concurrent fetches do not serialize on a lock.
@@ -1307,7 +1314,7 @@ sub tool_list {
 		},
 		{
 			name => 'jawnos_team',
-			description => 'Durable leader/worker agent teams on the shared claim/job board (scripts/agent_teams.pl): dynamic roster, correlated assign/ack/result mailboxes, leases and wake. Actions: create (optional id and if_missing to reuse an existing team), join (any runtime - Zed MCP, opencode, Coding thread or third-party IDE - adds itself to an existing team and notifies the leader), add (with leader+notify for the dynamic "you are leader" join piggyback), remove, leader, status, roster, list, name (give this agent a unique human-readable name with name, or list active names, 300 name ideas and a recommended free name; names are used to address team and claim messages and show in the peasantry and team rosters), send, receive, wait (long-poll up to 600s, exempt from the survey budget, yields after the keep-warm slice for collection with jawnos_run {"job":...}; joins:N waits until N other agents have joined), ack, result, close, heartbeat, reap, peasant (op: register/park, await (park and bounded wait up to 1800s), list, take/conscript, return, heartbeat, reap, remove; register/await accept name), feedback (op add with text and optional kind and team id records a recommendation for the team system; op list reads them newest first, with optional kind, status and limit; op status sets open/addressed/dismissed for feedback_id with optional job link; op promote posts an ordinary board job labelled team-feedback for feedback_id, marks it addressed, and with queue:true also queues the job on the feedback team). Peasantry is the idle-worker pool merged into the Teams board; result/close returns a busy peasant to the pool. Team messages reuse the claim high/emergency piggyback and reach this thread at the next tool result; there is no mid-turn inject. Zed MCP and house Coding threads address the same roster via agent/thread/host. Pass worktree/cwd to target a checkout and scope on every call.',
+			description => 'Durable leader/worker agent teams on the shared claim/job board (scripts/agent_teams.pl): dynamic roster, correlated assign/ack/result mailboxes, leases and wake. Actions: create (optional id and if_missing to reuse an existing team), join (any runtime - Zed MCP, opencode, Coding thread or third-party IDE - adds itself to an existing team and notifies the leader), add (with leader+notify for the dynamic "you are leader" join piggyback), remove, leader, status, roster, list, name (give this agent a unique human-readable name with name, or list active names and two recommended free names, one female and one male; names are used to address team and claim messages and show in the peasantry and team rosters), send, receive, wait (long-poll up to 600s, exempt from the survey budget, yields after the keep-warm slice for collection with jawnos_run {"job":...}; joins:N waits until N other agents have joined), ack, result, close, heartbeat, reap, peasant (op: register/park, await (park and bounded wait up to 1800s), list, take/conscript, return, heartbeat, reap, remove; register/await accept name), feedback (op add with text and optional kind and team id records a recommendation for the team system; op list reads them newest first, with optional kind, status and limit; op status sets open/addressed/dismissed for feedback_id with optional job link; op promote posts an ordinary board job labelled team-feedback for feedback_id, marks it addressed, and with queue:true also queues the job on the feedback team). Peasantry is the idle-worker pool merged into the Teams board; result/close returns a busy peasant to the pool. Team messages reuse the claim high/emergency piggyback and reach this thread at the next tool result; there is no mid-turn inject. Zed MCP and house Coding threads address the same roster via agent/thread/host. Pass worktree/cwd to target a checkout and scope on every call.',
 			inputSchema => {
 				type => 'object',
 				properties => {
@@ -1443,7 +1450,7 @@ sub tool_list {
 		},
 		{
 			name => 'jawnos_privacy_scope',
-			description => 'Set or mint the privacy scope for this agent thread: a unique identifier used only by this thread. Call it once at the start of a thread (omit id to have one minted); when the owner sends a new message (a new request or a go-ahead/continue), call it again with owner_continue true to relay that owner turn and top up the read cycle and the overall thread budget (one window per new message, up to the thread top-up cap), pass scope on every jawnos_* call, and include the scope id in any subagent brief so the child inherits the thread\'s sealed placeholder vault. Tokens never resolve across scopes. intent defaults to build (read/run tools are refused once the survey budget is spent until a write, patch, cat or claim); intent research declares a question-only thread that is counted but never refused. The answer lists the active agent names and, when the thread has no name, 300 name ideas with one recommended free name: use the recommended name (or another from the list) with name. Passing name again renames the thread.',
+			description => 'Set or mint the privacy scope for this agent thread: a unique identifier used only by this thread. Call it once at the start of a thread (omit id to have one minted); when the owner sends a new message (a new request or a go-ahead/continue), call it again with owner_continue true to relay that owner turn and top up the read cycle and the overall thread budget (one window per new message, up to the thread top-up cap), pass scope on every jawnos_* call, and include the scope id in any subagent brief so the child inherits the thread\'s sealed placeholder vault. Tokens never resolve across scopes. intent defaults to build (read/run tools are refused once the survey budget is spent until a write, patch, cat or claim); intent research declares a question-only thread that is counted but never refused. The answer lists the active agent names and, when the thread has no name, two recommended free names, one female and one male: use either with name. Passing name again renames the thread. Naming an agent not on a team registers it in the peasantry at once.',
 			inputSchema => {
 				type => 'object',
 				properties => {
@@ -5048,6 +5055,19 @@ sub agent_name_module_loaded {
 	return eval { require $AGENT_NAME_MODULE; 1 } ? 1 : 0;
 }
 
+# Best-effort load of the peasantry modules so agent_name_set can park a newly
+# named agent at once. Missing or broken modules never fail a name call: the
+# claim sweep still parks a straggler later.
+sub agent_peasant_module_loaded {
+	return 1 if defined &subs::agent_peasant_park_named && defined &subs::agent_team_board_dir;
+	if (!defined &subs::agent_team_board_dir && defined $AGENT_TEAMS_MODULE && length $AGENT_TEAMS_MODULE && -f $AGENT_TEAMS_MODULE) {
+		eval { require $AGENT_TEAMS_MODULE; 1 };
+	}
+	return 0 unless defined &subs::agent_team_board_dir;
+	return 0 unless defined $PEASANT_MODULE && length $PEASANT_MODULE && -f $PEASANT_MODULE;
+	return eval { require $PEASANT_MODULE; 1 } ? 1 : 0;
+}
+
 sub call_privacy_scope_tool {
 	my ($args) = @_;
 	my $e = check_keys($args, qw(id intent owner_continue name));
@@ -5111,6 +5131,7 @@ sub call_privacy_scope_tool {
 	my $expires = (ref $status eq 'HASH' ? ($status->{'expires'} // 0) : 0);
 	my ($name_note, $name_err) = ('', '');
 	if (defined $GIT_COMMON && length $GIT_COMMON && agent_name_module_loaded()) {
+		agent_peasant_module_loaded();
 		my $agent = claim_default_agent($scope);
 		my $my_name = '';
 		if (defined $name) {
@@ -5135,11 +5156,11 @@ sub call_privacy_scope_tool {
 		$name_note .= "active names: " . (@bits ? join(', ', @bits) : '(none)') . "\n";
 		if (length $name_err || !length $my_name) {
 			my $sugg = eval { &subs::agent_name_suggestions($GIT_COMMON, seed => $agent) };
-			if (ref $sugg eq 'HASH' && defined $sugg->{'recommended'} && length $sugg->{'recommended'}) {
-				$name_note .= "recommended name: $sugg->{'recommended'}\n";
-				my @ideas = @{ (ref $sugg->{'names'} eq 'ARRAY') ? $sugg->{'names'} : [] };
-				$name_note .= 'name ideas: ' . join(', ', @ideas) . "\n" if @ideas;
-			}
+			my $rec = (ref $sugg eq 'HASH' && ref $sugg->{'recommended'} eq 'HASH') ? $sugg->{'recommended'} : {};
+			my @recs;
+			push @recs, "$rec->{'female'} (female)" if defined $rec->{'female'} && !ref $rec->{'female'} && length "$rec->{'female'}";
+			push @recs, "$rec->{'male'} (male)" if defined $rec->{'male'} && !ref $rec->{'male'} && length "$rec->{'male'}";
+			$name_note .= 'recommended names: ' . join(', ', @recs) . "\n" if @recs;
 		}
 		$name_note .= "others can address you by name \"$my_name\" in team and claim messages\n" if length $my_name;
 	}

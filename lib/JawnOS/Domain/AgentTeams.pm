@@ -183,7 +183,7 @@ sub agent_team_load {
 sub _team_name_for {
 	my ($common, $agent, $want) = @_;
 	if (defined $want && !ref $want && length "$want") {
-		my ($rec, $err) = &subs::agent_name_set($common, $agent, "$want");
+		my ($rec, $err) = &subs::agent_name_set($common, $agent, "$want", no_park => 1);
 		return ('', $err) if $err;
 		return ($rec->{'name'}, '');
 	}
