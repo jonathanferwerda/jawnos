@@ -250,6 +250,44 @@ mod jawnjs_core {
     }
 
     #[test]
+    fn native_jquery_widget_stubs_and_appended_scripts_run() {
+        // (job 00000662) windowMaker calls .resizable()/.draggable()/
+        // .droppable() before showing a window: under the native shim those
+        // must exist, record ui-* classes + widget data, and scripts in
+        // appended markup must execute like real jQuery domManip.
+        let html = r#"<html><body><div id="win" class="wind"></div><div id="host"></div><script>
+  var win = $('#win');
+  win.draggable({ handle: '.top_navbar' });
+  globalThis.__drag_live = !!win.data('ui-draggable');
+  globalThis.__drag_class = win.hasClass('ui-draggable');
+  win.resizable({});
+  win.droppable({ accept: '.wind' });
+  globalThis.__widgets = [typeof $.fn.draggable, typeof $.fn.droppable, typeof $.fn.resizable].join(',');
+  $('#host').append('<div class="inner"><script>globalThis.__appended_ran = 41 + 1;<\/script></div>');
+  globalThis.__appended = globalThis.__appended_ran;
+  globalThis.__script_nodes = $('#host').find('script').length;
+  globalThis.__host_html = $('#host').html();
+  globalThis.__inner_count = $('#host .inner').length;
+</script></body></html>"#;
+        let mut page = Page::parse(html);
+        let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+        let policy = PagePolicy::first_party();
+        let report = page
+            .run_page("https://jawnos.test/manager", &mut *runtime, &policy, 100_000)
+            .expect("page runs");
+        assert!(report.ok(), "script failures: {:?}", report.failures);
+        assert_eq!(runtime.eval("globalThis.__drag_live").unwrap(), JsValue::Bool(true));
+        assert_eq!(runtime.eval("globalThis.__drag_class").unwrap(), JsValue::Bool(true));
+        assert_eq!(
+            runtime.eval("globalThis.__widgets").unwrap(),
+            JsValue::String("function,function,function".to_string())
+        );
+        assert_eq!(runtime.eval("globalThis.__appended").unwrap(), JsValue::Number(42.0), "host html: {:?}", runtime.eval("globalThis.__host_html").unwrap());
+        assert_eq!(runtime.eval("globalThis.__script_nodes").unwrap(), JsValue::Number(1.0));
+        assert_eq!(runtime.eval("globalThis.__inner_count").unwrap(), JsValue::Number(1.0));
+    }
+
+    #[test]
     fn jawnjs_runs_native_jquery_plugin_hooks_and_support() {
         let html = r#"<html><body><div id="box" style="height: 20px"></div>
 <script>

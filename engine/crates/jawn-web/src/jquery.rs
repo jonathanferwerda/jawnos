@@ -183,6 +183,10 @@ pub const JQUERY_SUPPORTED_API: &[&str] = &[
     "slideDown",
     "slideUp",
     "slideToggle",
+    // widgets (stubs: classes + stored options, no drag physics yet)
+    "draggable",
+    "droppable",
+    "resizable",
     // events
     "on",
     "off",
@@ -1905,6 +1909,7 @@ pub const JQUERY_SHIM_JS: &str = r#"
       if (!isNode(this[i])) continue;
       var next = typeof value === 'function' ? value.call(this[i], i, this[i].innerHTML) : value;
       this[i].innerHTML = next === null || next === undefined ? '' : String(next);
+      evalScripts(this[i]);
     }
     return this;
   };
@@ -1912,13 +1917,55 @@ pub const JQUERY_SHIM_JS: &str = r#"
     if (typeof content === 'function') return content.call(node, index, old);
     return content;
   }
+  // Widget stubs (job 00000662): window code calls .draggable()/.droppable()/
+  // .resizable() unguarded before showing a window, and checks the live
+  // widget back with .data('ui-draggable'). These record the ui-* class and
+  // widget data so that flow runs; actual drag physics is not implemented.
+  function widgetStub(name) {
+    return function (options) {
+      if (options === 'destroy') {
+        this.removeClass('ui-' + name);
+        this.removeData('ui-' + name);
+        return this;
+      }
+      if (typeof options === 'string') return this;
+      this.addClass('ui-' + name);
+      this.data('ui-' + name, { options: options || {} });
+      return this;
+    };
+  }
+  JQ.prototype.draggable = widgetStub('draggable');
+  JQ.prototype.droppable = widgetStub('droppable');
+  JQ.prototype.resizable = widgetStub('resizable');
+  // Real jQuery domManip evaluates <script> nodes in appended markup; the
+  // engine's innerHTML parse never does, so do it here (job 00000662) or
+  // per-app init scripts inside appointment windows stay dead.
+  function evalScripts(node) {
+    if (!isNode(node)) return;
+    var scripts = [];
+    if (node.tagName === 'SCRIPT') scripts.push(node);
+    if (node.querySelectorAll) {
+      var found = node.querySelectorAll('script');
+      for (var i = 0; i < found.length; i++) scripts.push(found[i]);
+    }
+    for (var j = 0; j < scripts.length; j++) {
+      var code = scripts[j].textContent;
+      if (!code || !String(code).trim()) continue;
+      try { new Function(String(code))(); }
+      catch (e) {
+        if (typeof __jawn_console === 'function') {
+          __jawn_console('error', 'appended script: ' + String(e && e.message || e));
+        }
+      }
+    }
+  }
   JQ.prototype.append = function (content) {
     for (var i = 0; i < this.length; i++) {
       if (!isNode(this[i])) continue;
       var items = toNodes(contentFor(this[i], content, i, this[i].innerHTML));
       for (var j = 0; j < items.length; j++) {
         var item = (this.length > 1 && isNode(items[j])) ? items[j].cloneNode(true) : items[j];
-        if (isNode(item)) this[i].appendChild(item);
+        if (isNode(item)) { this[i].appendChild(item); evalScripts(item); }
         else this[i].appendChild(g.document.createTextNode(String(item)));
       }
     }
@@ -1930,7 +1977,7 @@ pub const JQUERY_SHIM_JS: &str = r#"
       var items = toNodes(contentFor(this[i], content, i, this[i].innerHTML));
       for (var j = items.length - 1; j >= 0; j--) {
         var item = (this.length > 1 && isNode(items[j])) ? items[j].cloneNode(true) : items[j];
-        if (isNode(item)) this[i].insertBefore(item, this[i].firstChild);
+        if (isNode(item)) { this[i].insertBefore(item, this[i].firstChild); evalScripts(item); }
         else this[i].insertBefore(g.document.createTextNode(String(item)), this[i].firstChild);
       }
     }
@@ -1942,7 +1989,7 @@ pub const JQUERY_SHIM_JS: &str = r#"
       var items = toNodes(contentFor(this[i], content, i, this[i].outerHTML));
       for (var j = items.length - 1; j >= 0; j--) {
         var item = (i > 0 && isNode(items[j])) ? items[j].cloneNode(true) : items[j];
-        if (isNode(item)) this[i].after(item);
+        if (isNode(item)) { this[i].after(item); evalScripts(item); }
         else this[i].after(g.document.createTextNode(String(item)));
       }
     }
@@ -1954,7 +2001,7 @@ pub const JQUERY_SHIM_JS: &str = r#"
       var items = toNodes(contentFor(this[i], content, i, this[i].outerHTML));
       for (var j = 0; j < items.length; j++) {
         var item = (i > 0 && isNode(items[j])) ? items[j].cloneNode(true) : items[j];
-        if (isNode(item)) this[i].before(item);
+        if (isNode(item)) { this[i].before(item); evalScripts(item); }
         else this[i].before(g.document.createTextNode(String(item)));
       }
     }
