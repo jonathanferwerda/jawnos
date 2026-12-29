@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7850 - jawnql sites inventory: structural test and refreshed snapshot
 - v0.1.7849 - jawnql slice 1 (part 2): jawnql-storage core
 - jawnql slice 1 (part 2, wip): jawnql-storage core
 - v0.1.7848 - jawnql slice 8b (part 1, job 714): jawnql-cold columnar segments with dictionary/RLE/delta/bitpacked encodings, zone maps, projection scans and delta overlay

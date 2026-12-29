@@ -2744,6 +2744,35 @@
          "source" : 1
       },
       {
+         "actual_kinds" : [
+            "sqlite3_mention"
+         ],
+         "actual_line_counts" : {
+            "sqlite3_mention" : 1
+         },
+         "area" : "lib",
+         "doc" : 0,
+         "generated" : 0,
+         "help" : 0,
+         "helper" : 0,
+         "kinds" : [
+            "sqlite3_mention"
+         ],
+         "line_counts" : {
+            "sqlite3_mention" : 1
+         },
+         "lines" : [
+            {
+               "comment" : 0,
+               "kind" : "sqlite3_mention",
+               "line" : 253,
+               "text" : "db => 'database', sql => 'database', sqlite => 'database', sqlite3 => 'database',"
+            }
+         ],
+         "path" : "lib/JawnOS/Domain/AgentTeams.pm",
+         "source" : 1
+      },
+      {
          "actual_kinds" : [],
          "actual_line_counts" : {},
          "area" : "lib",
@@ -3418,6 +3447,35 @@
             }
          ],
          "path" : "lib/JawnOS/Domain/Note.pm",
+         "source" : 1
+      },
+      {
+         "actual_kinds" : [
+            "sqlite3_mention"
+         ],
+         "actual_line_counts" : {
+            "sqlite3_mention" : 1
+         },
+         "area" : "lib",
+         "doc" : 0,
+         "generated" : 0,
+         "help" : 0,
+         "helper" : 0,
+         "kinds" : [
+            "sqlite3_mention"
+         ],
+         "line_counts" : {
+            "sqlite3_mention" : 1
+         },
+         "lines" : [
+            {
+               "comment" : 0,
+               "kind" : "sqlite3_mention",
+               "line" : 999,
+               "text" : "db => 'database', sql => 'database', sqlite => 'database', sqlite3 => 'database',"
+            }
+         ],
+         "path" : "lib/JawnOS/Domain/Peasantry.pm",
          "source" : 1
       },
       {
@@ -7756,10 +7814,10 @@
                "mojo_sqlite_connect" : 7,
                "sqlite3_cli" : 7,
                "sqlite3_cli_check" : 1,
-               "sqlite3_mention" : 9
+               "sqlite3_mention" : 11
             },
             "minion_files" : 2,
-            "site_files" : 135
+            "site_files" : 137
          },
          "perl" : {
             "actual_direct_files" : 3,
@@ -7779,7 +7837,7 @@
             "cli_files" : 8,
             "cli_sites" : 20,
             "direct_files" : 49,
-            "files_scanned" : 318,
+            "files_scanned" : 321,
             "kinds" : {
                "dbi" : 37,
                "mojo_sqlite" : 13,
@@ -7804,7 +7862,7 @@
          "scripts" : 49
       },
       "direct_total" : 185,
-      "files_scanned" : 1219,
+      "files_scanned" : 1222,
       "kinds" : {
          "dbi" : {
             "files" : 46,
@@ -7843,13 +7901,13 @@
             "lines" : 1
          },
          "sqlite3_mention" : {
-            "files" : 40,
-            "lines" : 80
+            "files" : 42,
+            "lines" : 82
          }
       },
       "minion_files" : 2,
       "sanctioned_helper" : "lib/JawnOS/Domain/Key.pm (subs::database_grabber)",
-      "site_files" : 208
+      "site_files" : 210
    },
    "tool" : "scripts/jawnql_sites.pl"
 }

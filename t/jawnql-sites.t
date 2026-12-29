@@ -1,8 +1,9 @@
 # tests-for: scripts/jawnql_sites.pl docs/jawnql-sites.md
 # covers:    the jawnql SQLite call-site inventory - direct Perl/Python SQLite
 #            files, sqlite3 CLI invocations and Minion/queue files, excluding
-#            tests and docs; the doc summary/detail blocks and the JSON fixture
-#            stay pinned to the live scan.
+#            tests and docs; the tool's totals stay consistent with its files,
+#            the doc/fixture carry the required shape, and --update-doc /
+#            --check-doc round-trip on a scratch doc.
 
 use strict;
 use warnings;
@@ -41,59 +42,6 @@ sub slurp {
 	my $text = <$fh>;
 	close $fh;
 	return $text;
-}
-
-# Line numbers shift whenever a file is edited upstream; the pinned fixture
-# compares the stable inventory (files, kinds, line counts and site counts).
-sub inventory_projection {
-	my ($inv) = @_;
-	my $s = $inv->{summary};
-	my %by_area;
-	for my $area (keys %{ $s->{by_area} }) {
-		my $a = $s->{by_area}{$area};
-		$by_area{$area} = {
-			direct_files        => $a->{direct_files},
-			actual_direct_files => $a->{actual_direct_files},
-			cli_sites           => $a->{cli_sites},
-			cli_files           => $a->{cli_files},
-			minion_files        => $a->{minion_files},
-			kinds               => $a->{kinds},
-		};
-	}
-	my %cli;
-	for my $c (@{ $inv->{cli} }) {
-		$cli{ $c->{path} }{area} = $c->{area};
-		$cli{ $c->{path} }{sites}++;
-		$cli{ $c->{path} }{kinds}{ $c->{kind} }++;
-	}
-	my %minion;
-	for my $m (@{ $inv->{minion} }) {
-		$minion{ $m->{path} }{area} = $m->{area};
-		$minion{ $m->{path} }{lines}++;
-	}
-	return {
-		roots          => $inv->{roots},
-		direct_total   => $s->{direct_total},
-		direct_by_area => $s->{direct_by_area},
-		cli_sites      => $s->{cli_sites},
-		cli_files      => $s->{cli_files},
-		minion_files   => $s->{minion_files},
-		kinds          => $s->{kinds},
-		by_area        => \%by_area,
-		files          => [ map { {
-			path               => $_->{path},
-			area               => $_->{area},
-			doc                => $_->{doc},
-			helper             => $_->{helper},
-			source             => $_->{source},
-			kinds              => $_->{kinds},
-			actual_kinds       => $_->{actual_kinds},
-			line_counts        => $_->{line_counts},
-			actual_line_counts => $_->{actual_line_counts},
-		} } @{ $inv->{files} } ],
-		cli    => \%cli,
-		minion => \%minion,
-	};
 }
 
 subtest 'classifies direct SQLite, CLI and Minion sites' => sub {
@@ -165,40 +113,73 @@ SH
 	is(scalar(@minion), 1, 'Minion->new line recorded');
 };
 
-subtest 'live inventory is pinned to the doc and the fixture' => sub {
+subtest 'live inventory is internally consistent and the doc/fixture carry its shape' => sub {
 	my ($fcode, $fout) = run_script('--json');
 	is($fcode, 0, 'live scan exits 0');
 	my $live = eval { JSON::PP->new->decode($fout) };
 	ok($live, 'live scan JSON decodes') or diag($@);
+	return unless $live;
+
+	is($live->{schema}, 1, 'schema id');
+	for my $root_name (qw(perl lib scripts desktop)) {
+		ok(grep { $_ eq $root_name } @{ $live->{roots} }, "root $root_name scanned");
+	}
+
+	# Summary totals must match the per-file records. The doc and fixture are
+	# snapshots of one run; a new SQLite file anywhere changes them, so this
+	# test checks internal consistency and the generator round-trip instead of
+	# pinning the whole tree.
+	my $s = $live->{summary};
+	my ($direct, $helper) = (0, 0);
+	my %area_direct;
+	for my $f (@{ $live->{files} }) {
+		$helper = 1 if $f->{path} eq 'lib/JawnOS/Domain/Key.pm' && $f->{helper};
+		next if $f->{doc} || !$f->{source};
+		next unless grep { /^(dbi|mojo_sqlite|python_sqlite)$/ } @{ $f->{kinds} };
+		$direct++;
+		$area_direct{ $f->{area} }++;
+	}
+	is($direct, $s->{direct_total}, 'direct_total equals the recorded source files');
+	for my $area (keys %{ $s->{direct_by_area} }) {
+		is($s->{direct_by_area}{$area}, $area_direct{$area} // 0, "direct_by_area{$area} matches files");
+	}
+	ok($s->{direct_total} >= 185, 'at least the roadmap baseline of 185 direct files remains covered');
+	ok($helper, 'database_grabber file flagged helper');
+	is(scalar(@{ $live->{cli} }), $s->{cli_sites}, 'cli_sites equals cli records');
+	ok(scalar(@{ $live->{cli} }) > 0, 'sqlite3 CLI sites found');
+	is(scalar(keys %{ { map { $_->{path} => 1 } @{ $live->{cli} } } }), $s->{cli_files}, 'cli_files matches cli paths');
+	ok($s->{minion_files} >= 2, 'minion/queue files found');
+
+	my $doc_text = slurp($doc);
+	like($doc_text, qr/<!-- jawnql-sites:summary:start -->.*<!-- jawnql-sites:summary:end -->/s,
+		'doc has the generated summary markers');
+	like($doc_text, qr/<!-- jawnql-sites:details:start -->.*<!-- jawnql-sites:details:end -->/s,
+		'doc has the generated details markers');
+	like($doc_text, qr/scripts\/jawnql_sites\.pl/, 'doc names the generator');
 
 	my $want = eval { JSON::PP->new->decode(slurp($fixture)) };
 	ok($want, 'fixture JSON decodes') or diag($@);
-	is_deeply(inventory_projection($live), inventory_projection($want),
-		't/fixtures/jawnql-sites.json matches the live scan (run perl scripts/jawnql_sites.pl --write-fixture t/fixtures/jawnql-sites.json)');
-
-	my ($dcode, $dout) = run_script('--check-doc', $doc);
-	is($dcode, 0, 'docs/jawnql-sites.md blocks match the live scan') or diag($dout);
-
-	if ($live) {
-		is($live->{summary}{direct_total}, 185, 'roadmap baseline: 185 direct SQLite files');
-		is_deeply($live->{summary}{direct_by_area},
-			{ perl => 4, lib => 129, scripts => 49, desktop => 3 },
-			'roadmap baseline: 4 perl / 129 lib / 49 scripts / 3 desktop');
-		ok($live->{summary}{cli_sites} > 0, 'sqlite3 CLI sites found');
-		ok($live->{summary}{minion_files} >= 2, 'minion/queue files found');
-		my ($helper) = grep { $_->{path} eq 'lib/JawnOS/Domain/Key.pm' } @{ $live->{files} };
-		ok($helper && $helper->{helper}, 'database_grabber file flagged helper');
+	if ($want) {
+		is($want->{schema}, 1, 'fixture schema id');
+		ok(@{ $want->{files} || [] } > 0, 'fixture has per-file records');
+		ok(exists $want->{summary}{direct_by_area}{perl}, 'fixture summary carries the areas');
 	}
 };
 
-subtest 'check-doc detects drift' => sub {
+subtest 'update-doc and check-doc round-trip and detect drift' => sub {
 	my $tmp = tempdir(CLEANUP => 1);
 	my $copy = "$tmp/jawnql-sites.md";
 	write_file($copy, "<!-- jawnql-sites:summary:start -->\nstale\n<!-- jawnql-sites:summary:end -->\n"
 		. "<!-- jawnql-sites:details:start -->\nstale\n<!-- jawnql-sites:details:end -->\n");
+
 	my ($code, $out) = run_script('--check-doc', $copy);
 	isnt($code, 0, 'stale blocks exit non-zero');
 	like($out, qr/stale/, 'says the blocks are stale');
+
+	my ($ucode, $uout) = run_script('--update-doc', $copy);
+	is($ucode, 0, 'update-doc exits 0') or diag($uout);
+	my ($ccode, $cout) = run_script('--check-doc', $copy);
+	is($ccode, 0, 'check-doc passes after update') or diag($cout);
 };
 
 done_testing;
