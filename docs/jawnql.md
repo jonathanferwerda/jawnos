@@ -132,6 +132,15 @@ A copy of `jawnos.db` or a backup reveals every table; only selected values are 
     websockets until cleared with proof; `stolen` offers permanent revocation and key rotation.
     Shunning cannot erase the device's offline copy, so the UI says so and the existing `device_forget`
     remains the destructive revoke.
+22. **Native document type (JDoc), not Sereal.** JSON stays a text edge format, but the engine stores
+    a canonical binary `DOCUMENT` value: typed tags, interned/sorted keys, offset/skip navigation for
+    partial path reads, inline small scalars, off-page compressed strings/blobs and path indexes.
+    Sereal is not the storage format (Perl-specific semantics and versions, whole-value decode, no
+    partial path/index story, extra Rust implementation coupling); CBOR/MessagePack are wire/import
+    formats; JSONB/BSON are reference points. The simple interface: declare `DOCUMENT` columns (or
+    convert existing JSON columns), insert a Perl hash/JSON, query paths (`doc->'a.b'` /
+    `doc_get(doc,'a.b')`), list keys/existence/array_each, update a path, and create path indexes like
+    ordinary columns. JSON1 functions work over both legacy JSON text and native documents.
 
 ## Architecture
 
@@ -233,6 +242,41 @@ Workspace crates under `engine/crates/` (each with its own tests and a narrow in
 - Packaging ships separate artifacts per component and platform; an app-only landing does not
   rebuild the engine, and an FTS or service-only landing does not rebuild storage/query.
 
+### Native document type and dynamic columns
+
+JSON is used across the schema (`appointments.data`, `options`, `measures`, `duties`, `formulas`,
+`taxes`, and the `steps_*` views over `json_extract`/`json_each`/`json_valid`). Today it is stored as
+`LONGTEXT`/`BLOB` text and encoded/decoded repeatedly in Perl. jawnql adds a first-class value type
+rather than asking callers to manage a serialized blob:
+
+- **JDoc on disk** — a canonical, versioned binary document layout: type tags for null/bool/int/float/
+decimal/string/bytes/uuid/time/array/object; sorted or interned keys with a per-page/per-collection
+  key dictionary; length-prefixed values and an offset table so the engine can skip to one path
+  without decoding the whole object; small scalars inline, large strings/blobs off-page, compressed
+  with the selected codec before page encryption. Canonical ordering makes hashing, equality and
+  deterministic indexing cheap and stable.
+- **Simple interface** — a `DOCUMENT` column stores a Perl hash/array or JSON text transparently;
+  existing JSON columns can be converted or read as before. Query a path (`doc->'field'`, array
+  `doc->'items'[0]`, or `doc_get(doc,'a.b')`), test existence, list keys, iterate arrays, and update
+  a path; no MariaDB-style `COLUMN_CREATE`/`COLUMN_GET`/`COLUMN_JSON` boilerplate and no manual
+  column-ID registry. Nested documents, arrays of objects and mixed scalar types are ordinary
+  values.
+- **Native path indexes** — expression/path indexes on `doc->'field'` (single, compound, unique,
+  partial) are stored as typed B-tree keys; the planner rewrites `json_extract`/path filters, ordering
+  and grouping to use them. A multi-key path index covers array elements; `json_each` streams
+  elements through the same decoded document cache.
+- **Compatibility** — JSON1 functions (`json_extract`, `json_each`, `json_valid`, `json_object`, ...)
+  operate over both legacy JSON text and native `DOCUMENT` values; the adapter returns JSON text to
+  old callers until a caller asks for the native value/hash. SQLite differential tests compare
+  values, types, ordering and error behaviour; views over `measures` keep working.
+- **Why not Sereal/BSON/CBOR** — Sereal is excellent for Perl-to-Perl opaque blobs and caches, but
+  it encodes Perl semantics/version details, requires decoding the whole value, has no partial-path
+  navigation or native index key, and would make a Rust engine implement Perl's serializer. BSON,
+  CBOR and MessagePack are portable but still whole-value encodings with repeated keys and no
+  database path/index layout; FlatBuffers/Cap'n Proto are schema-first and poorly suited to arbitrary
+  dynamic fields. Keep Sereal only for explicit opaque Perl `BLOB` caches if useful and use
+  CBOR/MessagePack at the wire/import boundary; JDoc is the canonical database format.
+
 ### SQLite comparison scorecard
 
 The measurement is a board-visible artifact from slice 0 onward. `scripts/jawnql_scorecard.pl` runs
@@ -312,23 +356,24 @@ Each slice is a child job labelled `slice`; estimates are person-weeks unless no
 | 3 | `jawnql-1-storage-core` | 0, 2 | `jawnql-core`: encrypted 8 KiB pages + encrypted redo WAL, codec registry (none/lz4/zstd with >=12.5% threshold and incompressible detection), off-page large values, superblocks/atomic commit, crash recovery, snapshots, DEK/K_house wrap/rekey, `check`/`compact`/`backup`/`restore` CLI; crash-injection, tamper, zero-plaintext, compression and storage-budget tests | 5–7 w |
 | 4 | `jawnql-2-concurrency` | 3 | MVCC snapshots, concurrent transactions with row/index conflict detection, serializable option, encrypted group commit with `fdatasync`/adaptive batching, idle checkpointing, client retry API; multi-process stress, kill-9 recovery and write-throughput/power budgets | 4–6 w |
 | 5 | `jawnql-3-query-core` | 3, 4 | Catalog/DDL/`ALTER TABLE`, compact typed/dynamic rows, B+tree indexes (composite/unique/partial/expression, prefix-compressed keys), planner, direct CRUD API (bypasses SQL parsing for `JawnOS::DB` insert/update/delete), SQL parser subset + plan cache, `JawnOS::DB` adapter + SQL::Abstract; hot-query benchmark vs SQLite | 4–6 w |
-| 6 | `jawnql-4-sql-breadth` | 5 | Joins/subqueries/`IN`/`EXISTS`/`UNION`/aggregates/`GROUP BY`/`CASE`/`CAST`/`LIKE`/`GLOB`/`REGEXP`/`substr`/date+`strftime`/JSON1/CTEs/views/`rowid`; `sqlite_master`/`pragma_*` shims; typed schema migration (timestamps/numbers to native types, simplify cast expression indexes); live-schema import parity across DB tests | 5–7 w |
-| 7 | `jawnql-5-fts-vectors` | 5 | FTS inverted index (unicode61, `MATCH`, `bm25`, `optimize`, auto-maintenance replacing triggers, compressed delta-varint/block-max postings), migrate `notes_fts`/`appointments_fts`/`jawncode_index_fts`; then `code_index`/`memory_index`/`evaluation_index` DBs, scalar/int8 vector quantization + SIMD rerank and measured storage/speed budgets | 4–6 w |
-| 8 | `jawnql-6-service` | 3, 4 | `jawnqld` service owning file/key/writer/page cache; binary streaming local protocol + per-process token; persistent connections and event-driven loop (no per-query polls); embedded core for tests; foreground phone service; adaptive cache by device class; online backup/restore, doctor/verify, `jawnql status` metrics, cross-platform locking/packaging | 3–5 w |
-| 9 | `jawnql-7-replication-offline` | 5, 8 | Change feed + peer sync over signed TLS; leaf recent window (about a month back/forward) + pins; durable compressed outbox, idempotent replay, cursor pull, batched/coalesced deltas and battery-aware sync; LWW with row revision/HLC; offline record, hub-unavailable behavior, conflict reporting | 4–6 w |
-| 10 | `jawnql-8-hybrid-placement-chunks` | 9 | Hub/member/leaf roles with dynamic hub selection (server first, then least-disconnecting mains machine last month); per-collection placement and compression policy; encrypted content-defined chunk store + dedupe + incompressible detection; per-collection/device-wrapped keys, rekey/revocation; bounded cache eviction; deferred maintenance on mains/charging | 4–6 w |
-| 11 | `jawnql-8b-cold-columnar` | 6, 7 | Compressed columnar segments for cold append-only collections (`continent`, `mcp_calls`, `where_calls`, `window_events`, `power_*` etc.) with dictionary/RLE/delta/bitpack encoding, zone maps and lazy column reads; measured storage reduction and scan-power budgets | 3–5 w |
-| 12 | `jawnql-11-guide-index` | 6, 7, 8, 9 | Native Guide/voice retrieval API over the real database: hybrid BM25 + quantized vectors + structured filters, pointers/excerpts then live-row read-back with visibility/privacy rules; migrate `Semantic.pm`/`SemanticIndex.pm`, `CodeIndex.pm`, `MemoryIndex.pm`, `notes_fts`; change-feed freshness, leaf recent index + hub deep lookups, measured lookup latency/memory | 4–6 w |
-| 13 | `jawnql-12-device-shun` | 8, 9, 10 | Configure → Dev **Report lost/stolen** action with house-wide reversible `shunned` state (paired-device + peer/signatorial identity, reason, actor, expiry); enforcement in peer TLS/auth, sync/replication, `jawnqld` connections, key-share release, hub queries/chunks, tickets/websockets; Clear shun with proof, `stolen` escalation to revoke/rotate, audit events, tests | 3–5 w |
-| 14 | `jawnql-9-integrate-callsites` | 6, 7, 8, 9, 12 | Replace `database_grabber` + direct SQLite/DBI callers via adapter/`DBD::JawnQL`; direct CRUD path for insert/update/delete; replace `sqlite3` CLI sites; migrate Minion queues and desktop Python readers; update scripts/tests; verify speed/power/storage budgets and scorecard | 4–6 w |
-| 15 | `jawnql-10-migrate-cutover` | 10, 11, 12, 13, 14 | SQLite importer with per-table row/hash verification; dual-read shadow mode; `database_engine=jawnql` opt-in; rollback; default cutover; verify compression/storage savings, scorecard and security shun/guide-index flows; remove runtime SQLite deps from installer/CI/Windows/Android/docs/help | 4–5 w |
+| 6 | `jawnql-document-type` | 5 | Native `DOCUMENT` value using canonical binary JDoc (typed tags, interned/sorted keys, key dictionary, offset/skip partial path reads, inline small scalars, off-page compressed strings/blobs); simple path query/update/keys/array_each interface (simpler than MariaDB dynamic columns); typed path indexes (single/compound/unique/partial + array multi-key) used by planner; JSON1 compatibility over legacy text and documents; migrate existing JSON columns; malformed/oversized decode safety, differential JSON1 tests and scorecard storage/speed budgets | 3–5 w |
+| 7 | `jawnql-4-sql-breadth` | 5, 6 | Joins/subqueries/`IN`/`EXISTS`/`UNION`/aggregates/`GROUP BY`/`CASE`/`CAST`/`LIKE`/`GLOB`/`REGEXP`/`substr`/date+`strftime`/JSON1/CTEs/views/`rowid`; `sqlite_master`/`pragma_*` shims; typed schema migration (timestamps/numbers to native types, simplify cast expression indexes); live-schema import parity across DB tests | 5–7 w |
+| 8 | `jawnql-5-fts-vectors` | 5 | FTS inverted index (unicode61, `MATCH`, `bm25`, `optimize`, auto-maintenance replacing triggers, compressed delta-varint/block-max postings), migrate `notes_fts`/`appointments_fts`/`jawncode_index_fts`; then `code_index`/`memory_index`/`evaluation_index` DBs, scalar/int8 vector quantization + SIMD rerank and measured storage/speed budgets | 4–6 w |
+| 9 | `jawnql-6-service` | 3, 4 | `jawnqld` service owning file/key/writer/page cache; binary streaming local protocol + per-process token; persistent connections and event-driven loop (no per-query polls); embedded core for tests; foreground phone service; adaptive cache by device class; online backup/restore, doctor/verify, `jawnql status` metrics, cross-platform locking/packaging | 3–5 w |
+| 10 | `jawnql-7-replication-offline` | 5, 9 | Change feed + peer sync over signed TLS; leaf recent window (about a month back/forward) + pins; durable compressed outbox, idempotent replay, cursor pull, batched/coalesced deltas and battery-aware sync; LWW with row revision/HLC; offline record, hub-unavailable behavior, conflict reporting | 4–6 w |
+| 11 | `jawnql-8-hybrid-placement-chunks` | 10 | Hub/member/leaf roles with dynamic hub selection (server first, then least-disconnecting mains machine last month); per-collection placement and compression policy; encrypted content-defined chunk store + dedupe + incompressible detection; per-collection/device-wrapped keys, rekey/revocation; bounded cache eviction; deferred maintenance on mains/charging | 4–6 w |
+| 12 | `jawnql-8b-cold-columnar` | 7, 8 | Compressed columnar segments for cold append-only collections (`continent`, `mcp_calls`, `where_calls`, `window_events`, `power_*` etc.) with dictionary/RLE/delta/bitpack encoding, zone maps and lazy column reads; measured storage reduction and scan-power budgets | 3–5 w |
+| 13 | `jawnql-11-guide-index` | 7, 8, 9, 10 | Native Guide/voice retrieval API over the real database: hybrid BM25 + quantized vectors + structured filters, pointers/excerpts then live-row read-back with visibility/privacy rules; migrate `Semantic.pm`/`SemanticIndex.pm`, `CodeIndex.pm`, `MemoryIndex.pm`, `notes_fts`; change-feed freshness, leaf recent index + hub deep lookups, measured lookup latency/memory | 4–6 w |
+| 14 | `jawnql-12-device-shun` | 9, 10, 11 | Configure → Dev **Report lost/stolen** action with house-wide reversible `shunned` state (paired-device + peer/signatorial identity, reason, actor, expiry); enforcement in peer TLS/auth, sync/replication, `jawnqld` connections, key-share release, hub queries/chunks, tickets/websockets; Clear shun with proof, `stolen` escalation to revoke/rotate, audit events, tests | 3–5 w |
+| 15 | `jawnql-9-integrate-callsites` | 7, 8, 9, 10, 13 | Replace `database_grabber` + direct SQLite/DBI callers via adapter/`DBD::JawnQL`; direct CRUD path for insert/update/delete; replace `sqlite3` CLI sites; migrate Minion queues and desktop Python readers; update scripts/tests; verify speed/power/storage budgets and scorecard | 4–6 w |
+| 16 | `jawnql-10-migrate-cutover` | 11, 12, 13, 14, 15 | SQLite importer with per-table row/hash verification; dual-read shadow mode; `database_engine=jawnql` opt-in; rollback; default cutover; verify compression/storage savings, scorecard and security shun/guide-index flows; remove runtime SQLite deps from installer/CI/Windows/Android/docs/help | 4–5 w |
 
-Total: roughly **57–89 person-weeks** of implementation (~13–20 months for one senior engineer,
-9–12 months for a 2–3 person team before review/contingency). The optimization/modular-build and
-Guide-index/device-shun adjustments add about 11–16 person-weeks over the first estimate. Milestone
-order: spec/modular workspace/scorecard, sealed local store and service, concurrency alongside
-storage core, then query/FTS/Guide index, cold columnar, offline/hybrid/device shun, integration and
-cutover. `jawnql-0b` is not on the critical path.
+Total: roughly **60–94 person-weeks** of implementation (~14–21 months for one senior engineer,
+10–13 months for a 2–3 person team before review/contingency). The optimization/modular-build,
+Guide-index/device-shun and native-document adjustments add about 14–21 person-weeks over the first
+estimate. Milestone order: spec/modular workspace/scorecard, sealed local store and service,
+concurrency alongside storage core, query/document type/FTS/Guide index, cold columnar,
+offline/hybrid/device shun, integration and cutover. `jawnql-0b` is not on the critical path.
 
 Each slice must also carry its slice of the budgets from slice 0 and record a scorecard row against
 SQLite; a slice is not done if it passes functionality but misses its speed, power, storage or
@@ -368,3 +413,8 @@ Guide/voice lookup gate.
   clear.
 - **Scorecard drift/noise**: fixed fixtures, repeated median runs and explicit thresholds; compare
   the live snapshot before/after cutover; a slice must record its row.
+- **Document format/JSON compatibility drift** (JDoc canonicalization/version skew, key-dictionary
+  mismatch, malformed/oversized documents, JSON1 type/ordering differences, Sereal temptation on
+  disk). Guard: versioned JDoc spec in `docs/jawnql-format.md`, canonical encoder tests/fuzzing,
+  JSON1 differential corpus against SQLite, bounded decode limits, migration checks and a rule that
+  Sereal/CBOR/MessagePack are wire/import/opaque-blob formats, not the canonical document store.

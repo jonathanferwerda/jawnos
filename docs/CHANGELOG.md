@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7799 - docs: jawnql native DOCUMENT type (JDoc) for JSON and dynamic columns
 - v0.1.7798 - docs: jawnql scorecard, Guide/voice retrieval and lost/stolen device shun
 - v0.1.7797 - engine: jawn-web crate split slice 5 — jawn-web-host (permissions, route_bridge, backend, jawnjs_backend)
 - v0.1.7796 - docs: jawnql optimization — adaptive compression, cold columnar storage, power budgets and modular crate builds
