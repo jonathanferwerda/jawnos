@@ -1,0 +1,496 @@
+#!/usr/bin/perl
+# tests-for: scripts/agent_write_mcp.pl lib/JawnOS/Domain/Loiter.pm lib/JawnOS/Domain/McpSurvey.pm lib/JawnOS/Domain/Loader.pm docs/agent-write-mcp.md
+# covers:    the MCP jawnos_loiter tool and the Domain/Loiter.pm rules: durations
+#            and absolute times parse as documented; landing ticket states are
+#            live or terminal and the queue index/fallback lookup picks the
+#            newest ticket for a branch; a file condition is changed, exists or
+#            finish (quiet) and its signature comparison holds; the server
+#            advertises jawnos_loiter with its schema, refuses bad arguments,
+#            waits for a file change, a file finish, a clock time, a new message
+#            and a landing verdict, returns message text and landing details,
+#            and yields with a job id that jawnos_run collects
+
+use strict;
+use warnings;
+use utf8;
+
+use Cwd qw(abs_path getcwd);
+use File::Copy qw(copy);
+use File::Path qw(make_path);
+use File::Temp qw(tempdir);
+use FindBin;
+use IO::Select;
+use JSON::PP ();
+use IPC::Open3 qw(open3);
+use Symbol qw(gensym);
+use Test::More;
+use Time::HiRes ();
+use Time::Local qw(timegm);
+
+my $root = abs_path("$FindBin::Bin/..");
+require "$root/lib/JawnOS/Domain/Loiter.pm";
+
+sub put_file {
+	my ($path, $content) = @_;
+	my $tmp = "$path.$$.tmp";
+	open(my $fh, '>:raw', $tmp) or die "open $tmp: $!";
+	print $fh $content;
+	close $fh;
+	rename($tmp, $path) or die "rename $tmp -> $path: $!";
+}
+
+# --- pure rules: durations, times, landing states and file conditions --------
+is(subs::loiter_parse_duration(30), 30, 'a bare number of seconds is a duration');
+is(subs::loiter_parse_duration('90s'), 90, 'a seconds suffix is honoured');
+is(subs::loiter_parse_duration('5m'), 300, 'a minutes suffix is honoured');
+is(subs::loiter_parse_duration('1h30m'), 5400, 'compound hours and minutes sum');
+is(subs::loiter_parse_duration('2d'), 172800, 'a days suffix is honoured');
+is(subs::loiter_parse_duration('bad'), undef, 'a bad duration is undef');
+is(subs::loiter_parse_duration(''), undef, 'an empty duration is undef');
+is(subs::loiter_parse_duration('-5'), undef, 'a negative duration is undef');
+
+my $z = subs::loiter_parse_at('2026-12-28T22:30:00Z');
+is($z->{ok}, 1, 'an ISO Z time parses');
+is($z->{is_local}, 0, 'an ISO Z time is not house-local');
+is($z->{epoch}, timegm(0, 30, 22, 28, 11, 2026), 'and is the UTC instant');
+my $off = subs::loiter_parse_at('2026-12-28T22:30:00-05:00');
+is($off->{ok}, 1, 'an ISO time with an offset parses');
+is($off->{epoch}, timegm(0, 30, 3, 29, 11, 2026), 'the offset is applied');
+my $ms = subs::loiter_parse_at('1767000000000');
+is($ms->{ok}, 1, 'epoch milliseconds parse');
+is($ms->{epoch}, 1767000000, 'and divide to seconds');
+my $local = subs::loiter_parse_at('2026-12-28 22:30');
+is($local->{ok}, 1, 'a house-local date-time parses');
+is($local->{is_local}, 1, 'and is marked house-local');
+is($local->{local}{hour}, 22, 'carrying its hour');
+is($local->{local}{minute}, 30, 'and its minute');
+my $tonly = subs::loiter_parse_at('22:30');
+is($tonly->{ok}, 1, 'a bare HH:MM parses');
+is($tonly->{time_only}, 1, 'as a time-only value');
+is(subs::loiter_parse_at('not-a-time')->{ok}, 0, 'a bad at value is refused');
+is(subs::loiter_parse_at('2026-13-40')->{ok}, 0, 'an impossible date is refused');
+
+is(subs::loiter_landing_terminal('landed'), 1, 'a landed ticket is terminal');
+is(subs::loiter_landing_terminal('refused'), 1, 'a refused ticket is terminal');
+is(subs::loiter_landing_terminal('blocked'), 1, 'a blocked ticket is terminal');
+is(subs::loiter_landing_terminal('superseded'), 1, 'a superseded ticket is terminal');
+is(subs::loiter_landing_terminal('queued'), 0, 'a queued ticket is live');
+is(subs::loiter_landing_terminal('running'), 0, 'a running ticket is live');
+is(subs::loiter_landing_terminal(undef), 0, 'an absent state is not terminal');
+
+my $a = { ino => 1, size => 10, mtime => 100.5 };
+my $b = { ino => 1, size => 11, mtime => 100.5 };
+is_deeply([ subs::loiter_file_done('changed', $a, $a, 200, 0, undef) ], [ 0, '' ], 'an unchanged file is not changed');
+is_deeply([ subs::loiter_file_done('changed', $a, $b, 200, 0, undef) ], [ 1, 'changed' ], 'a changed size is a change');
+is_deeply([ subs::loiter_file_done('changed', undef, $a, 200, 0, undef) ], [ 1, 'changed' ], 'a new file is a change');
+is_deeply([ subs::loiter_file_done('changed', $a, undef, 200, 0, undef) ], [ 1, 'removed' ], 'a removed file is a change');
+is_deeply([ subs::loiter_file_done('exists', undef, $a, 200, 0, undef) ], [ 1, 'exists' ], 'an existing file satisfies exists');
+is_deeply([ subs::loiter_file_done('exists', undef, undef, 200, 0, undef) ], [ 0, '' ], 'a missing file does not');
+is_deeply([ subs::loiter_file_done('finish', undef, undef, 200, 5, undef) ], [ 0, '' ], 'a missing file is not finished');
+is_deeply([ subs::loiter_file_done('finish', undef, { ino => 1, size => 5, mtime => 195 }, 200, 5, 195) ], [ 1, 'finished' ], 'a quiet file is finished');
+is_deeply([ subs::loiter_file_done('finish', undef, { ino => 1, size => 5, mtime => 198 }, 200, 5, 198) ], [ 0, '' ], 'a fresh write is not finished yet');
+
+my $unit_tmp = tempdir(CLEANUP => 1);
+put_file("$unit_tmp/one.txt", "one\n");
+my $sig = subs::loiter_file_signature("$unit_tmp/one.txt");
+ok(ref $sig eq 'HASH' && $sig->{size} == 4, 'a file signature reports its size');
+is(subs::loiter_file_signature("$unit_tmp/missing.txt"), undef, 'a missing file has no signature');
+
+# --- landing queue lookup: newest ticket per branch and index ---------------
+my $qdir = "$unit_tmp/land-queue";
+make_path($qdir);
+my $J = JSON::PP->new->canonical;
+put_file("$qdir/00000001.json", $J->encode({
+	id => '00000001', state => 'landed', branch => 'agent/x', submitted_at => 100,
+	result => { version => '1.0.0', message => 'old landing' },
+}));
+put_file("$qdir/00000002.json", $J->encode({
+	id => '00000002', state => 'queued', branch => 'agent/x', submitted_at => 200,
+}));
+put_file("$qdir/00000003.json", $J->encode({
+	id => '00000003', state => 'queued', branch => 'agent/idx', submitted_at => 150,
+}));
+my $qcache = {};
+my $newest = subs::loiter_landing_lookup($qdir, undef, 'agent/x', $qcache);
+is($newest->{id} // '', '00000002', 'branch lookup picks the newest ticket');
+is($newest->{state} // '', 'queued', 'with its live state');
+my $by_id = subs::loiter_landing_lookup($qdir, '1', undef, {});
+is($by_id->{id} // '', '00000001', 'id lookup pads a short id to eight digits');
+is($by_id->{state} // '', 'landed', 'and returns that ticket state');
+
+# A fresh summary index answers the branch lookup without decoding every file.
+my $dstamp = sprintf('%.6f', (Time::HiRes::stat($qdir))[9]);
+my @ilines = ("landq\t2\t$dstamp\t3");
+for my $id (qw(00000001 00000002 00000003)) {
+	my $t = subs::loiter_read_json("$qdir/$id.json");
+	my @st = Time::HiRes::stat("$qdir/$id.json");
+	my $br = $t->{branch} // '';
+	$br =~ s/\\/\\\\/g;
+	$br =~ s/\t/\\t/g;
+	push @ilines, join("\t", $id, ($t->{state} // 'queued'), ($t->{submitted_at} // 0),
+		$br, sprintf('%.6f', $st[9]), $st[7]);
+}
+put_file("$qdir.index", join("\n", @ilines) . "\n");
+my $idx = subs::loiter_landing_index($qdir);
+is($idx->{rows}{'00000003'}{state} // '', 'queued', 'the landing index parses its rows');
+my $from_idx = subs::loiter_landing_lookup($qdir, undef, 'agent/idx', {});
+is($from_idx->{id} // '', '00000003', 'a fresh index answers a branch lookup');
+
+# An in-place update is seen on the next poll even with a stale index.
+put_file("$qdir/00000002.json", $J->encode({
+	id => '00000002', state => 'refused', branch => 'agent/x', submitted_at => 200,
+	reason => 'the suite was red',
+	result => { message => 't/fake.t failed' },
+}));
+my $refused = subs::loiter_landing_lookup($qdir, undef, 'agent/x', $qcache);
+is($refused->{state} // '', 'refused', 'a changed ticket reconciles to its new state');
+is($refused->{reason} // '', 'the suite was red', 'and carries its refusal reason');
+is(subs::loiter_landing_lookup("$unit_tmp/no-queue", undef, 'agent/x', {}), undef,
+	'a missing queue has no ticket');
+
+# --- MCP server fixture -----------------------------------------------------
+my $git = '';
+for my $dir (split /:/, ($ENV{'PATH'} // '')) {
+	next unless length $dir;
+	if (-x "$dir/git") { $git = "$dir/git"; last; }
+}
+plan skip_all => 'git is required' unless length $git;
+
+my $tmp = tempdir(CLEANUP => 1);
+my $mrepo = "$tmp/jawnos";
+make_path("$mrepo/scripts", "$mrepo/lib/JawnOS/Domain");
+
+sub git_in {
+	my ($dir, @args) = @_;
+	my $old = getcwd();
+	chdir($dir) or die "chdir $dir: $!";
+	my $rc = system({ $git } $git, @args);
+	chdir($old);
+	return $rc >> 8;
+}
+
+sub copy_exe {
+	my ($src, $dst) = @_;
+	copy($src, $dst) or die "copy $src -> $dst: $!";
+	chmod(0755, $dst);
+}
+
+put_file("$mrepo/.gitignore", "/.worktrees/\n.shots/\n");
+put_file("$mrepo/README", "fixture\n");
+put_file("$mrepo/lib/Thing.txt", "line one\n");
+copy_exe("$root/scripts/agent_write_mcp.pl", "$mrepo/scripts/agent_write_mcp.pl");
+copy_exe("$root/scripts/agent_claim.pl", "$mrepo/scripts/agent_claim.pl");
+for my $mod (qw(PrivacyFilter.pm ClaimMessages.pm McpSurvey.pm Loiter.pm ClaimPulse.pm)) {
+	copy("$root/lib/JawnOS/Domain/$mod", "$mrepo/lib/JawnOS/Domain/$mod")
+		or die "copy $mod: $!";
+}
+is(git_in($mrepo, 'init', '-q'), 0, 'temp repo initialised');
+git_in($mrepo, 'config', 'user.email', 'loiter@example.invalid');
+git_in($mrepo, 'config', 'user.name', 'loiter test');
+git_in($mrepo, 'checkout', '-q', '-b', 'working');
+git_in($mrepo, 'add', '.');
+is(git_in($mrepo, 'commit', '-q', '-m', 'seed'), 0, 'seed commit');
+
+sub mcp_line { return JSON::PP->new->utf8->encode($_[0]) . "\n"; }
+
+sub mcp_start {
+	my ($cwd, $env) = @_;
+	$env = {} unless ref $env eq 'HASH';
+	my %want = (
+		JAWNOS_MCP_LOG_OFF => '1',
+		JAWNOS_WHERE_DB => undef,
+		JAWNOS_MCP_KEEP_WARM_SECONDS => '0',
+		JAWNOS_LOITER_POLL => '0.05',
+	);
+	$want{$_} = $env->{$_} for keys %$env;
+	my @saved;
+	for my $k (keys %want) {
+		push @saved, [ $k, defined $ENV{$k} ? $ENV{$k} : undef ];
+		if (defined $want{$k}) { $ENV{$k} = $want{$k} } else { delete $ENV{$k} }
+	}
+	my $old = getcwd();
+	chdir($cwd) or die "chdir $cwd: $!";
+	my $in;
+	my $out = gensym();
+	my $err = gensym();
+	my $pid = open3($in, $out, $err, $^X, "$cwd/scripts/agent_write_mcp.pl");
+	chdir($old);
+	for my $s (@saved) {
+		if (defined $s->[1]) { $ENV{$s->[0]} = $s->[1] } else { delete $ENV{$s->[0]} }
+	}
+	binmode($in, ':raw');
+	binmode($out, ':raw');
+	binmode($err, ':raw');
+	return { in => $in, out => $out, err => $err, pid => $pid, buf => '', se => '' };
+}
+
+sub mcp_send {
+	my ($s, $req) = @_;
+	my $line = mcp_line($req);
+	my $off = 0;
+	while ($off < length $line) {
+		my $n = syswrite($s->{'in'}, $line, length($line) - $off, $off);
+		die "write mcp request: $!" unless defined $n && $n > 0;
+		$off += $n;
+	}
+	my $sel = IO::Select->new($s->{'out'}, $s->{'err'});
+	while (index($s->{'buf'}, "\n") < 0) {
+		my @ready = $sel->can_read(25);
+		die 'timed out waiting for MCP response' unless @ready;
+		for my $fh (@ready) {
+			my $n = sysread($fh, my $chunk, 65536);
+			if (!defined $n || $n == 0) { $sel->remove($fh); next; }
+			if (fileno($fh) == fileno($s->{'out'})) { $s->{'buf'} .= $chunk; }
+			else { $s->{'se'} .= $chunk; }
+		}
+	}
+	my ($one, $rest) = split /\n/, $s->{'buf'}, 2;
+	$s->{'buf'} = defined $rest ? $rest : '';
+	my $msg = eval { JSON::PP->new->utf8->decode($one) };
+	return defined $msg ? $msg : { parse_error => $@ };
+}
+
+sub mcp_close {
+	my ($s) = @_;
+	close $s->{'in'};
+	my $sel = IO::Select->new($s->{'out'}, $s->{'err'});
+	my $deadline = Time::HiRes::time() + 10;
+	while ($sel->count && Time::HiRes::time() < $deadline) {
+		for my $fh ($sel->can_read(2)) {
+			my $n = sysread($fh, my $chunk, 65536);
+			if (!defined $n || $n == 0) { $sel->remove($fh); next; }
+			$s->{'se'} .= $chunk if fileno($fh) == fileno($s->{'err'});
+		}
+	}
+	waitpid($s->{'pid'}, 0);
+	return ($? >> 8, $s->{'se'});
+}
+
+sub call {
+	my ($id, $name, $args) = @_;
+	return {
+		jsonrpc => '2.0', id => $id, method => 'tools/call',
+		params => { name => $name, arguments => $args },
+	};
+}
+
+sub text { my ($m) = @_; return $m && ref $m eq 'HASH' ? ($m->{result}{content}[0]{text} // '') : '' }
+
+sub fork_writer {
+	my ($delay, $sub) = @_;
+	my $pid = fork();
+	die "fork: $!" unless defined $pid;
+	if (!$pid) {
+		open(STDOUT, '>', '/dev/null');
+		open(STDERR, '>', '/dev/null');
+		select(undef, undef, undef, $delay) if $delay;
+		eval { $sub->(); 1 } or warn "writer: $@";
+		exit(0);
+	}
+	return $pid;
+}
+
+# --- the tool is advertised and refuses bad arguments -----------------------
+my $S = 'loiterscope01';
+my $s = mcp_start($mrepo, {});
+my $list = mcp_send($s, { jsonrpc => '2.0', id => 1, method => 'tools/list' });
+my ($lt) = grep { ($_->{name} // '') eq 'jawnos_loiter' } @{ $list->{result}{tools} || [] };
+ok($lt, 'tools/list offers jawnos_loiter');
+like($lt->{description} // '', qr/landing/, 'the description names the landing condition');
+like($lt->{description} // '', qr/survey budget/, 'and says the wait is exempt from the survey budget');
+my $props = (ref $lt->{inputSchema} eq 'HASH' ? $lt->{inputSchema}{properties} : {}) || {};
+my @for_enum = @{ ($props->{for}{enum} || []) };
+is_deeply(\@for_enum, [ 'message', 'landing', 'file', 'time' ], 'the schema offers the four conditions');
+for my $k (qw(timeout agent from since_id path mode quiet branch id seconds duration at worktree cwd scope)) {
+	ok($props->{$k}, "the schema offers $k");
+}
+my $bad = mcp_send($s, call(2, 'jawnos_loiter', { for => 'bogus', scope => $S }));
+ok($bad->{error}, 'an unknown for is a protocol error');
+like($bad->{error}{message} // '', qr/loiter wants for: message, landing, file or time/, 'and names the four conditions');
+my $nopath = mcp_send($s, call(3, 'jawnos_loiter', { for => 'file', scope => $S }));
+ok($nopath->{error}, 'a file condition without path is a protocol error');
+like($nopath->{error}{message} // '', qr/path/, 'and names path');
+my $notime = mcp_send($s, call(4, 'jawnos_loiter', { for => 'time', scope => $S }));
+ok($notime->{error}, 'a time condition without a target is a protocol error');
+my $exists_now = mcp_send($s, call(5, 'jawnos_loiter', {
+	for => 'file', path => 'lib/Thing.txt', mode => 'exists', timeout => 5, scope => $S,
+}));
+is($exists_now->{result}{isError} // 1, 0, 'an existing file satisfies exists immediately') or diag(text($exists_now));
+like(text($exists_now), qr/loiter: file lib\/Thing\.txt exists after [\d.]+s/, 'and names the file and elapsed seconds');
+my ($s_code, $s_err) = mcp_close($s);
+is($s_code, 0, 'schema/value session exits 0') or diag("stderr: $s_err");
+
+# --- a file change, a quiet finish and a message wait -----------------------
+my $fs = mcp_start($mrepo, {});
+my $w1 = fork_writer(0.35, sub { put_file("$mrepo/lib/Drop.txt", "dropped\n"); });
+my $t0 = Time::HiRes::time();
+my $changed = mcp_send($fs, call(10, 'jawnos_loiter', {
+	for => 'file', path => 'lib/Drop.txt', mode => 'changed', timeout => 8, scope => $S,
+}));
+my $el_changed = Time::HiRes::time() - $t0;
+waitpid($w1, 0);
+is($changed->{result}{isError} // 1, 0, 'a file change condition succeeds') or diag(text($changed));
+like(text($changed), qr/loiter: file lib\/Drop\.txt changed after [\d.]+s/, 'a new file satisfies changed');
+like(text($changed), qr/size 8 bytes/, 'and reports its size');
+cmp_ok($el_changed, '<', 7, 'the call returned when the file appeared, not at the timeout');
+
+my $w2 = fork_writer(0.3, sub {
+	put_file("$mrepo/lib/Stream.txt", "a\n");
+	select(undef, undef, undef, 0.25);
+	put_file("$mrepo/lib/Stream.txt", "a\nb\n");
+});
+my $t1 = Time::HiRes::time();
+my $finished = mcp_send($fs, call(11, 'jawnos_loiter', {
+	for => 'file', path => 'lib/Stream.txt', mode => 'finish', quiet => 1, timeout => 8, scope => $S,
+}));
+my $el_finish = Time::HiRes::time() - $t1;
+waitpid($w2, 0);
+is($finished->{result}{isError} // 1, 0, 'a file finish condition succeeds') or diag(text($finished));
+like(text($finished), qr/loiter: file lib\/Stream\.txt finished after [\d.]+s/, 'a quiet file finishes');
+like(text($finished), qr/quiet 1s/, 'and names the quiet window');
+cmp_ok($el_finish, '>', 1.0, 'finish waited for the quiet window after the last write');
+
+my $w3 = fork_writer(0.3, sub {
+	chdir($mrepo) or exit 2;
+	system($^X, "$mrepo/scripts/agent_claim.pl", 'message',
+		'--to', 'loiter-peer', '--agent', 'other-agent', '--priority', 'normal', '--text', 'not for us');
+});
+my $w4 = fork_writer(0.6, sub {
+	chdir($mrepo) or exit 2;
+	system($^X, "$mrepo/scripts/agent_claim.pl", 'message',
+		'--to', 'loiter-peer', '--agent', 'sender-agent', '--priority', 'normal', '--text', 'hello loiter');
+});
+my $msg = mcp_send($fs, call(12, 'jawnos_loiter', {
+	for => 'message', agent => 'loiter-peer', from => 'sender-agent', timeout => 8, scope => $S,
+}));
+waitpid($w3, 0);
+waitpid($w4, 0);
+is($msg->{result}{isError} // 1, 0, 'a message wait succeeds') or diag(text($msg));
+like(text($msg), qr/loiter: new message for loiter-peer after [\d.]+s:/, 'a new matching message is reported');
+like(text($msg), qr/from sender-agent/, 'with its sender');
+like(text($msg), qr/hello loiter/, 'and its text');
+unlike(text($msg), qr/not for us/, 'a message from a filtered sender does not wake the wait');
+my ($fs_code, $fs_err) = mcp_close($fs);
+is($fs_code, 0, 'file/message session exits 0') or diag("stderr: $fs_err");
+
+# An unread high-priority note interrupts any other loiter early and rides the
+# normal one-time piggyback on the result.
+my $hs = mcp_start($mrepo, {});
+my $H = 'loiterhighscope';
+my $claim = mcp_send($hs, call(40, 'jawnos_claim', {
+	action => 'claim', goal => 'high interrupt test', task => 'loopertask',
+	paths => [ 'lib/Loop.py' ], scope => $H,
+}));
+is($claim->{result}{isError} // 1, 0, 'the high-interrupt session claims its task') or diag(text($claim));
+my $w7 = fork_writer(0.35, sub {
+	chdir($mrepo) or exit 2;
+	system($^X, "$mrepo/scripts/agent_claim.pl", 'message',
+		'--to', 'loopertask', '--agent', 'other-agent', '--priority', 'high', '--text', 'urgent note');
+});
+my $h0 = Time::HiRes::time();
+my $interrupted = mcp_send($hs, call(41, 'jawnos_loiter', {
+	for => 'file', path => 'lib/Never.txt', mode => 'exists', timeout => 8, scope => $H,
+}));
+my $el_high = Time::HiRes::time() - $h0;
+waitpid($w7, 0);
+is($interrupted->{result}{isError} // 1, 0, 'the interrupted loiter result is not an error') or diag(text($interrupted));
+like(text($interrupted), qr/loiter interrupted: unread high-priority\/emergency message/, 'a high note interrupts a file loiter');
+like(text($interrupted), qr/urgent note/, 'the piggyback carries the note text');
+cmp_ok($el_high, '<', 7, 'the interrupted loiter returned before its timeout');
+my ($hs_code, $hs_err) = mcp_close($hs);
+is($hs_code, 0, 'high-interrupt session exits 0') or diag("stderr: $hs_err");
+
+# --- a clock time, the landing verdict and a yielded wait -------------------
+my $ts = mcp_start($mrepo, {});
+my $tt0 = Time::HiRes::time();
+my $timed = mcp_send($ts, call(20, 'jawnos_loiter', {
+	for => 'time', seconds => 1, timeout => 8, scope => $S,
+}));
+my $el_time = Time::HiRes::time() - $tt0;
+is($timed->{result}{isError} // 1, 0, 'a time condition succeeds') or diag(text($timed));
+like(text($timed), qr/loiter: time reached after [\d.]+s/, 'a clock wait reports the time was reached');
+cmp_ok($el_time, '>=', 0.8, 'and waited for the time');
+my $timed_dur = mcp_send($ts, call(21, 'jawnos_loiter', {
+	for => 'time', duration => '0s', timeout => 8, scope => $S,
+}));
+is($timed_dur->{result}{isError} // 1, 0, 'a zero duration time condition succeeds') or diag(text($timed_dur));
+like(text($timed_dur), qr/loiter: time reached/, 'a duration is accepted for time');
+my $timed_at = mcp_send($ts, call(21, 'jawnos_loiter', {
+	for => 'time', at => '2000-01-01T00:00:00Z', timeout => 8, scope => $S,
+}));
+is($timed_at->{result}{isError} // 1, 0, 'a past at time condition succeeds') or diag(text($timed_at));
+like(text($timed_at), qr/loiter: time reached/, 'an ISO at time already passed is reached');
+
+my $q = "$mrepo/.git/land-queue";
+make_path($q);
+my $land_t0 = time();
+put_file("$q/00000001.json", $J->encode({
+	id => '00000001', state => 'queued', branch => 'working', submitted_at => $land_t0,
+	base => '0000000000000000000000000000000000000000', sha => '1111111111111111111111111111111111111111',
+}));
+my $w5 = fork_writer(0.4, sub {
+	put_file("$q/00000001.json", $J->encode({
+		id => '00000001', state => 'landed', branch => 'working', submitted_at => $land_t0,
+		base => '0000000000000000000000000000000000000000', sha => '1111111111111111111111111111111111111111',
+		result => { version => '9.9.9', message => 'landed in test' },
+	}));
+});
+my $landed = mcp_send($ts, call(22, 'jawnos_loiter', {
+	for => 'landing', timeout => 8, scope => $S,
+}));
+waitpid($w5, 0);
+is($landed->{result}{isError} // 1, 0, 'a landing wait succeeds') or diag(text($landed));
+like(text($landed), qr/loiter: landing landed for branch working \(ticket 00000001\) after [\d.]+s/,
+	'the landing verdict names the branch, state and ticket');
+like(text($landed), qr/version: 9\.9\.9/, 'and the landed version');
+like(text($landed), qr/result: landed in test/, 'and the landing result message');
+
+my $w6 = fork_writer(0.3, sub {
+	put_file("$q/00000002.json", $J->encode({
+		id => '00000002', state => 'refused', branch => 'agent/loiter-refused', submitted_at => time(),
+		reason => 'the suite failed', result => { message => 't/fake.t failed', excerpt => "not ok 1\nfailed\n" },
+	}));
+});
+my $ref = mcp_send($ts, call(23, 'jawnos_loiter', {
+	for => 'landing', branch => 'agent/loiter-refused', timeout => 8, scope => $S,
+}));
+waitpid($w6, 0);
+is($ref->{result}{isError} // 1, 0, 'a refused landing is reported') or diag(text($ref));
+like(text($ref), qr/loiter: landing refused for branch agent\/loiter-refused \(ticket 00000002\)/,
+	'a refused ticket is terminal and named');
+like(text($ref), qr/reason: the suite failed/, 'carrying the refusal reason');
+like(text($ref), qr/excerpt:/, 'and the refusal excerpt');
+my ($ts_code, $ts_err) = mcp_close($ts);
+is($ts_code, 0, 'time/landing session exits 0') or diag("stderr: $ts_err");
+
+# A long loiter yields a job id and jawnos_run collects the final result.
+my $ys = mcp_start($mrepo, { JAWNOS_MCP_KEEP_WARM_SECONDS => '0.4' });
+my $y0 = Time::HiRes::time();
+my $yielded = mcp_send($ys, call(30, 'jawnos_loiter', {
+	for => 'time', seconds => 2, timeout => 8, scope => 'yieldscope01',
+}));
+my $ytext = text($yielded);
+like($ytext, qr/still running after \d+s \(jawnos_loiter, job ([0-9a-fx]+)\)/, 'a long loiter yields with a job id')
+	or diag("yield answer: $ytext");
+my ($job) = $ytext =~ /\(jawnos_loiter, job ([0-9a-fx]+)\)/;
+ok(defined $job && length $job, 'the job id is parsed') or diag("yield answer: $ytext");
+my $final = '';
+my $polls = 0;
+if (defined $job && length $job) {
+	for (1 .. 30) {
+		$polls++;
+		my $r = mcp_send($ys, call(30 + $polls, 'jawnos_run', { job => $job }));
+		my $t = text($r);
+		if ($t =~ /still running/) { next; }
+		$final = $t;
+		last;
+	}
+}
+like($final, qr/loiter: time reached after [\d.]+s/, 'the yielded loiter job result is collected by jawnos_run')
+	or diag("final: $final; yield: $ytext");
+my $el_yield = Time::HiRes::time() - $y0;
+cmp_ok($el_yield, '>=', 1.5, 'the yielded wait lasted until its time');
+my ($ys_code, $ys_err) = mcp_close($ys);
+is($ys_code, 0, 'yield session exits 0') or diag("stderr: $ys_err");
+
+done_testing();

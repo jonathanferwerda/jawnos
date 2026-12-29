@@ -171,17 +171,27 @@ sub mcp_survey_team_wait {
 	return 0;
 }
 
+# A loiter wait: an agent hanging around for a new message, a landing verdict,
+# a file change or a clock time instead of ending its turn, not surveying the
+# tree. The whole jawnos_loiter call is idle time: no turn, no minutes, no
+# repeat refusal, and the server pauses the survey clock for its wall time.
+sub mcp_survey_loiter_wait {
+	my ($tool, $args) = @_;
+	return (defined $tool && !ref $tool && $tool eq 'jawnos_loiter') ? 1 : 0;
+}
+
 # A call that is exempt from the survey budget entirely: the landing tool
 # (shipping is not surveying), a test RUN (a suite's wall time and turn are
-# the work, not a look at the tree) and a team wait (idle time waiting for an
-# agent's message, not a look at the repo). Exempt calls are neither counted,
-# refused, repeat-tracked nor clocked: the server pauses the survey clock for
-# their wall time.
+# the work, not a look at the tree), a team wait and a loiter wait (idle time
+# waiting for an agent's message, a landing, a file or a clock time, not a look
+# at the repo). Exempt calls are neither counted, refused, repeat-tracked nor
+# clocked: the server pauses the survey clock for their wall time.
 sub mcp_survey_exempt_time {
 	my ($tool, $args) = @_;
 	return 0 unless defined $tool && !ref $tool && length $tool;
 	return 1 if $tool eq 'jawnos_land';
 	return 1 if &mcp_survey_team_wait($tool, $args);
+	return 1 if &mcp_survey_loiter_wait($tool, $args);
 	return 0 unless $tool eq 'jawnos_tests' && ref $args eq 'HASH' && $args->{'run'};
 	return 0 if "$args->{'run'}" eq '0' || "$args->{'run'}" eq 'false';
 	return 1;

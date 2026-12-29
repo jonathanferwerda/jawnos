@@ -230,6 +230,12 @@ is(subs::mcp_survey_tool_kind('jawnos_team', { action => 'peasant', op => 'await
 is(subs::mcp_survey_exempt_time('jawnos_team', { action => 'wait' }), 1, 'a team wait does not spend survey minutes');
 is(subs::mcp_survey_exempt_time('jawnos_team', { action => 'list' }), 0, 'a team list still does');
 is(subs::mcp_survey_repeat_key('jawnos_team', { action => 'wait', id => 'web' }), '', 'a team wait is not repeat-tracked');
+is(subs::mcp_survey_loiter_wait('jawnos_loiter', { for => 'message' }), 1, 'a loiter wait is a blocking wait');
+is(subs::mcp_survey_loiter_wait('jawnos_read', {}), 0, 'a read is not a loiter wait');
+is(subs::mcp_survey_exempt_time('jawnos_loiter', { for => 'time', seconds => 5 }), 1, 'loiter time is exempt from the survey clock');
+is(subs::mcp_survey_exempt_time('jawnos_loiter', { for => 'file', path => 'x' }), 1, 'loiter file time is exempt too');
+is(subs::mcp_survey_tool_kind('jawnos_loiter', { for => 'landing' }), 'none', 'loiter is exempt from the survey budget');
+is(subs::mcp_survey_repeat_key('jawnos_loiter', { for => 'time', seconds => 5 }), '', 'a loiter wait is not repeat-tracked');
 
 my $jp_true = JSON::PP::true;
 my $jp_false = JSON::PP::false;
@@ -513,7 +519,7 @@ for my $name (qw(agent_write_mcp.pl agent_claim.pl)) {
 	copy("$root/scripts/$name", "$repo/scripts/$name") or die "copy $name: $!";
 	chmod(0755, "$repo/scripts/$name");
 }
-for my $mod (qw(PrivacyFilter.pm ClaimMessages.pm McpSurvey.pm)) {
+for my $mod (qw(PrivacyFilter.pm ClaimMessages.pm McpSurvey.pm Loiter.pm)) {
 	copy("$root/lib/JawnOS/Domain/$mod", "$repo/lib/JawnOS/Domain/$mod") or die "copy $mod: $!";
 }
 
@@ -702,7 +708,8 @@ my ($c4, $m4, $e4) = run_mcp_steps($repo, {},
 	$read->(6, $S2, 5),
 	call(7, 'jawnos_land', { worktree => 'task', scope => $S2 }),
 	call(8, 'jawnos_tests', { cwd => "$repo/.worktrees/task", run => JSON::PP::true, scope => $S2 }),
-	$read->(9, $S2, 6),
+	call(9, 'jawnos_loiter', { for => 'file', path => 'lib/Thing.txt', mode => 'exists', scope => $S2 }),
+	$read->(10, $S2, 6),
 );
 is($c4, 0, 'exempt survey session exits 0') or diag("stderr: $e4");
 like(text($m4->[5]), qr/Survey budget spent: 5 turns/, 'the budget is spent after five reads');
@@ -710,8 +717,10 @@ like(text($m4->[6]), qr/no scripts\/land_enqueue\.pl/, 'jawnos_land is not refus
 unlike(text($m4->[6]), qr/survey budget spent/, 'and its answer does not mention the survey refusal');
 like(text($m4->[7]), qr/no tests_for\.pl/, 'a jawnos_tests run is not refused by a spent survey');
 unlike(text($m4->[7]), qr/survey budget spent/, 'and its answer does not mention the survey refusal either');
-like(text($m4->[8]), qr/^refused: survey budget spent/,
-	'the next read is still refused - neither exempt call reset the survey');
+like(text($m4->[8]), qr/loiter: file lib\/Thing\.txt exists/, 'a jawnos_loiter wait is not refused by a spent survey');
+unlike(text($m4->[8]), qr/survey budget spent/, 'and its answer does not mention the survey refusal');
+like(text($m4->[9]), qr/^refused: survey budget spent/,
+	'the next read is still refused - no exempt call reset the survey');
 
 # --- the same request is answered twice, then refused ------------------------
 my ($c2, $m2, $e2) = run_mcp_steps($repo, {},
@@ -824,7 +833,7 @@ for my $name (qw(agent_write_mcp.pl agent_write.pl)) {
 	copy("$root/scripts/$name", "$wrepo/scripts/$name") or die "copy $name: $!";
 	chmod(0755, "$wrepo/scripts/$name");
 }
-for my $mod (qw(PrivacyFilter.pm ClaimMessages.pm McpSurvey.pm)) {
+for my $mod (qw(PrivacyFilter.pm ClaimMessages.pm McpSurvey.pm Loiter.pm)) {
 	copy("$root/lib/JawnOS/Domain/$mod", "$wrepo/lib/JawnOS/Domain/$mod") or die "copy $mod: $!";
 }
 is(git_in($wrepo, 'init', '-q'), 0, 'write fixture repo initialised');
