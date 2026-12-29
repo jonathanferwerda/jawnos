@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7843 - jawnql slice 5 (part 1, job 705): jawnql-fts unicode61/BM25 inverted index and int8 quantized vector search
 - v0.1.7842 - Team names: task-relevant 200-name pool and reuse existing fitting teams instead of numeric ids
 - v0.1.7841 - jawn-web #732: clipPath-aware SVG rasterization for the WebP mirror
 - v0.1.7840 - jawnql: rebuild engine on pull in the git watcher The post-pull git watcher runs build_jawnql.pl --if-stale where cargo is present, like the audio/video/web engines; build_jawnql.pl logs built:/ fresh: for the watcher. Tests and docs updated. Jawn-Job: 753

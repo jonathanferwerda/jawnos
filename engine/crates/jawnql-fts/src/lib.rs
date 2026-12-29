@@ -1,16 +1,700 @@
-//! jawnql-fts: full-text (BM25) and quantized vector/search operators.
+//! jawnql-fts: full-text search (BM25) and quantized vector search
+//! (slice 5, job 705).
 //!
-//! Slice 0d modular-workspace skeleton (docs/jawnql.md decision 16). The
-//! FTS/vector indexes land in slice 5; this crate fixes the search boundary,
-//! the `fts`/`vector`/`fixtures` feature flags and a green smoke test. Depending
-//! only on [`jawnql_types`] means an FTS-only change rebuilds this crate (and
-//! its reverse dependents) without rebuilding storage or the query core.
+//! The search operators of the sealed engine (docs/jawnql.md decision 15):
+//!
+//! * **unicode61 tokenization.** [`tokenize`] folds case (Unicode lowercase)
+//!   and splits on anything that is not alphanumeric or `_`, the FTS5
+//!   unicode61 default vocabulary, so `Café` and `café` index identically
+//!   and punctuation never becomes a term.
+//! * **Inverted index with positions.** [`FtsIndex`] keeps, per term, the
+//!   (document, field, position) postings needed for BM25 scoring and for
+//!   exact phrase queries. Documents are multi-field (title, body, …);
+//!   positions restart per field so a phrase cannot reach across a field
+//!   boundary.
+//! * **BM25 ranking.** Standard Okapi BM25 with [`BM25_K1`] / [`BM25_B`],
+//!   exposed for the Guide/voice hybrid retrieval path (slice 11) to blend
+//!   with vector scores.
+//! * **Query grammar.** Juxtaposition and `AND` (the FTS5 default binary
+//!   operator), `OR`, binary `NOT`, `"exact phrase"` and `prefix*` terms.
+//! * **`optimize()`.** Rebuilds the postings from the stored documents —
+//!   the in-memory analogue of an FTS5 `optimize` rebuild: stale postings
+//!   from replaced/deleted documents are dropped and the index is left
+//!   exactly as a fresh build of the same documents would be.
+//! * **Quantized vectors.** [`QuantizedVector`] is a per-vector int8 scalar
+//!   quantization (min/max scale); [`VectorIndex::search`] scores by the
+//!   quantized codes, then reranks the shortlist with exact cosine against
+//!   the retained originals — small storage, exact top hits.
+//!
+//! Persistence (compressed delta-varint postings, automatic maintenance
+//! without the six legacy FTS triggers) lands when the storage slice
+//! (job 701) exposes its page layer to this crate; this part fixes the
+//! tokenizer, index, scoring and query semantics those segments must
+//! preserve, with tests pinning them.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
 /// Package/crate name for per-crate `-p` test selection and build_jawnql.pl.
 pub const CRATE_NAME: &str = "jawnql-fts";
 
 /// Crate version from the package manifest.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// BM25 term-frequency saturation.
+pub const BM25_K1: f64 = 1.2;
+/// BM25 document-length normalization weight.
+pub const BM25_B: f64 = 0.75;
+
+/// A document id in the index: the caller's row id (uuid/revision pairs are
+/// resolved by the service layer, slice 11).
+pub type DocId = u64;
+
+/// One ranked search result.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SearchHit {
+    /// The matching document.
+    pub doc_id: DocId,
+    /// BM25 score (higher is better); for vector search, the exact cosine
+    /// of the reranked hit in [-1, 1].
+    pub score: f64,
+}
+
+/// Why a query was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FtsError {
+    /// The query string did not parse.
+    Parse(String),
+    /// A phrase/prefix term tokenized to nothing.
+    EmptyTerm,
+}
+
+impl FtsError {
+    /// Stable machine-readable code.
+    pub fn code(&self) -> &'static str {
+        match self {
+            FtsError::Parse(_) => "FTS_PARSE",
+            FtsError::EmptyTerm => "FTS_EMPTY_TERM",
+        }
+    }
+}
+
+impl fmt::Display for FtsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            FtsError::Parse(msg) => write!(f, "fts parse error: {}", msg),
+            FtsError::EmptyTerm => write!(f, "fts query term is empty after tokenization"),
+        }
+    }
+}
+
+impl std::error::Error for FtsError {}
+
+/// unicode61-fold `text` into terms: Unicode lowercase, split on any char
+/// that is not alphanumeric or `_`.
+pub fn tokenize(text: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    for ch in text.chars() {
+        if ch.is_alphanumeric() || ch == '_' {
+            for folded in ch.to_lowercase() {
+                current.push(folded);
+            }
+        } else if !current.is_empty() {
+            tokens.push(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    tokens
+}
+
+/// A parsed MATCH-style query.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Query {
+    /// One folded term.
+    Term(String),
+    /// A term prefix (`term*`): matches any indexed term with this prefix.
+    Prefix(String),
+    /// Exact consecutive tokens within one field.
+    Phrase(Vec<String>),
+    /// Intersection.
+    And(Box<Query>, Box<Query>),
+    /// Union.
+    Or(Box<Query>, Box<Query>),
+    /// `left NOT right`: left minus right.
+    Not(Box<Query>, Box<Query>),
+}
+
+/// Parse a query string: `"…"` phrases, `term*` prefixes, binary
+/// `AND`/`OR`/`NOT` (case-insensitive operators), juxtaposition meaning
+/// `AND`. Precedence: `NOT` binds tightest after primaries, then `AND`,
+/// then `OR`, matching FTS5.
+pub fn parse_query(input: &str) -> Result<Query, FtsError> {
+    let tokens = lex_query(input)?;
+    let mut pos = 0usize;
+    let query = parse_or(&tokens, &mut pos)?;
+    if pos != tokens.len() {
+        return Err(FtsError::Parse("unexpected trailing tokens".to_string()));
+    }
+    Ok(query)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Lex {
+    Term(String),
+    Prefix(String),
+    Phrase(Vec<String>),
+    And,
+    Or,
+    Not,
+}
+
+fn lex_query(input: &str) -> Result<Vec<Lex>, FtsError> {
+    let mut out = Vec::new();
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch.is_whitespace() {
+            continue;
+        }
+        if ch == '"' {
+            let mut phrase = String::new();
+            let mut closed = false;
+            for inner in chars.by_ref() {
+                if inner == '"' {
+                    closed = true;
+                    break;
+                }
+                phrase.push(inner);
+            }
+            if !closed {
+                return Err(FtsError::Parse("unterminated phrase".to_string()));
+            }
+            let tokens = tokenize(&phrase);
+            if tokens.is_empty() {
+                return Err(FtsError::EmptyTerm);
+            }
+            out.push(Lex::Phrase(tokens));
+            continue;
+        }
+        if ch == '(' || ch == ')' {
+            return Err(FtsError::Parse(format!(
+                "parentheses are not supported in this query grammar: '{}'",
+                ch
+            )));
+        }
+        let mut word = String::new();
+        if ch.is_alphanumeric() || ch == '_' || ch == '*' {
+            word.push(ch);
+        } else {
+            continue;
+        }
+        while let Some(&next) = chars.peek() {
+            if next.is_alphanumeric() || next == '_' || next == '*' {
+                word.push(next);
+                chars.next();
+            } else {
+                break;
+            }
+        }
+        if word.ends_with('*') {
+            let stem = word.trim_end_matches('*');
+            let tokens = tokenize(stem);
+            match tokens.as_slice() {
+                [single] => out.push(Lex::Prefix(single.clone())),
+                _ => return Err(FtsError::EmptyTerm),
+            }
+            continue;
+        }
+        match word.to_ascii_uppercase().as_str() {
+            "AND" => out.push(Lex::And),
+            "OR" => out.push(Lex::Or),
+            "NOT" => out.push(Lex::Not),
+            _ => {
+                let tokens = tokenize(&word);
+                match tokens.as_slice() {
+                    [single] => out.push(Lex::Term(single.clone())),
+                    [] => return Err(FtsError::EmptyTerm),
+                    many => out.push(Lex::Phrase(many.to_vec())),
+                }
+            }
+        }
+    }
+    if out.is_empty() {
+        return Err(FtsError::EmptyTerm);
+    }
+    Ok(out)
+}
+
+fn parse_or(tokens: &[Lex], pos: &mut usize) -> Result<Query, FtsError> {
+    let mut left = parse_and(tokens, pos)?;
+    while matches!(tokens.get(*pos), Some(Lex::Or)) {
+        *pos += 1;
+        let right = parse_and(tokens, pos)?;
+        left = Query::Or(Box::new(left), Box::new(right));
+    }
+    Ok(left)
+}
+
+fn parse_and(tokens: &[Lex], pos: &mut usize) -> Result<Query, FtsError> {
+    let mut left = parse_not(tokens, pos)?;
+    loop {
+        match tokens.get(*pos) {
+            Some(Lex::And) => {
+                *pos += 1;
+                let right = parse_not(tokens, pos)?;
+                left = Query::And(Box::new(left), Box::new(right));
+            }
+            Some(Lex::Term(_)) | Some(Lex::Prefix(_)) | Some(Lex::Phrase(_)) => {
+                // Juxtaposition is AND (the FTS5 default operator).
+                let right = parse_not(tokens, pos)?;
+                left = Query::And(Box::new(left), Box::new(right));
+            }
+            _ => break,
+        }
+    }
+    Ok(left)
+}
+
+fn parse_not(tokens: &[Lex], pos: &mut usize) -> Result<Query, FtsError> {
+    let mut left = parse_primary(tokens, pos)?;
+    while matches!(tokens.get(*pos), Some(Lex::Not)) {
+        *pos += 1;
+        let right = parse_primary(tokens, pos)?;
+        left = Query::Not(Box::new(left), Box::new(right));
+    }
+    Ok(left)
+}
+
+fn parse_primary(tokens: &[Lex], pos: &mut usize) -> Result<Query, FtsError> {
+    match tokens.get(*pos) {
+        Some(Lex::Term(term)) => {
+            *pos += 1;
+            Ok(Query::Term(term.clone()))
+        }
+        Some(Lex::Prefix(stem)) => {
+            *pos += 1;
+            Ok(Query::Prefix(stem.clone()))
+        }
+        Some(Lex::Phrase(phrase)) => {
+            *pos += 1;
+            Ok(Query::Phrase(phrase.clone()))
+        }
+        Some(other) => Err(FtsError::Parse(format!(
+            "expected a term, found operator {:?}",
+            other
+        ))),
+        None => Err(FtsError::Parse("unexpected end of query".to_string())),
+    }
+}
+
+/// One posting: where a term occurs in a document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Posting {
+    doc_id: DocId,
+    field: usize,
+    position: usize,
+}
+
+/// The inverted index over multi-field documents.
+#[derive(Debug, Default)]
+pub struct FtsIndex {
+    /// doc -> its raw fields (the source of truth `optimize` rebuilds from).
+    documents: BTreeMap<DocId, Vec<String>>,
+    /// term -> sorted postings.
+    postings: BTreeMap<String, Vec<Posting>>,
+    /// doc -> total token count across fields (BM25 length norm).
+    doc_lengths: BTreeMap<DocId, usize>,
+}
+
+impl FtsIndex {
+    /// An empty index.
+    pub fn new() -> Self {
+        FtsIndex::default()
+    }
+
+    /// Documents currently indexed.
+    pub fn document_count(&self) -> usize {
+        self.documents.len()
+    }
+
+    /// Insert or replace a document's fields, retiring its old postings.
+    pub fn add_document(&mut self, doc_id: DocId, fields: &[&str]) {
+        self.remove_document(doc_id);
+        let owned: Vec<String> = fields.iter().map(|field| field.to_string()).collect();
+        let mut length = 0usize;
+        for (field_idx, text) in owned.iter().enumerate() {
+            for (position, term) in tokenize(text).into_iter().enumerate() {
+                length += 1;
+                self.postings.entry(term).or_default().push(Posting {
+                    doc_id,
+                    field: field_idx,
+                    position,
+                });
+            }
+        }
+        self.documents.insert(doc_id, owned);
+        self.doc_lengths.insert(doc_id, length);
+    }
+
+    /// Convenience for a single-field document.
+    pub fn add_text(&mut self, doc_id: DocId, text: &str) {
+        self.add_document(doc_id, &[text]);
+    }
+
+    /// Remove a document and all its postings. Returns false when absent.
+    pub fn remove_document(&mut self, doc_id: DocId) -> bool {
+        let Some(fields) = self.documents.remove(&doc_id) else {
+            return false;
+        };
+        self.doc_lengths.remove(&doc_id);
+        let terms: BTreeSet<String> = fields
+            .iter()
+            .flat_map(|text| tokenize(text))
+            .collect();
+        for term in terms {
+            if let Some(list) = self.postings.get_mut(&term) {
+                list.retain(|posting| posting.doc_id != doc_id);
+                if list.is_empty() {
+                    self.postings.remove(&term);
+                }
+            }
+        }
+        true
+    }
+
+    /// Rebuild postings from the stored documents: the part-1 `optimize`.
+    /// Semantics-preserving — search results are identical before and
+    /// after; stale entries from replaced documents cannot survive it.
+    pub fn optimize(&mut self) {
+        let documents: Vec<(DocId, Vec<String>)> =
+            self.documents.iter().map(|(id, f)| (*id, f.clone())).collect();
+        self.postings.clear();
+        self.doc_lengths.clear();
+        for (doc_id, fields) in documents {
+            let mut length = 0usize;
+            for (field_idx, text) in fields.iter().enumerate() {
+                for (position, term) in tokenize(text).into_iter().enumerate() {
+                    length += 1;
+                    self.postings.entry(term).or_default().push(Posting {
+                        doc_id,
+                        field: field_idx,
+                        position,
+                    });
+                }
+            }
+            self.doc_lengths.insert(doc_id, length);
+        }
+    }
+
+    fn term_docs(&self, term: &str) -> BTreeSet<DocId> {
+        self.postings
+            .get(term)
+            .map(|list| list.iter().map(|p| p.doc_id).collect())
+            .unwrap_or_default()
+    }
+
+    fn phrase_docs(&self, phrase: &[String]) -> BTreeSet<DocId> {
+        let Some(first) = phrase.first() else {
+            return BTreeSet::new();
+        };
+        let mut candidates = self.term_docs(first);
+        for term in &phrase[1..] {
+            candidates = candidates.intersection(&self.term_docs(term)).copied().collect();
+        }
+        candidates.retain(|doc_id| self.phrase_in_doc(*doc_id, phrase));
+        candidates
+    }
+
+    fn phrase_in_doc(&self, doc_id: DocId, phrase: &[String]) -> bool {
+        let Some(first_list) = self.postings.get(&phrase[0]) else {
+            return false;
+        };
+        'starts: for start in first_list.iter().filter(|p| p.doc_id == doc_id) {
+            for (offset, term) in phrase.iter().enumerate().skip(1) {
+                let wanted = Posting {
+                    doc_id,
+                    field: start.field,
+                    position: start.position + offset,
+                };
+                let hit = self
+                    .postings
+                    .get(term)
+                    .map(|list| list.binary_search(&wanted).is_ok())
+                    .unwrap_or(false);
+                if !hit {
+                    continue 'starts;
+                }
+            }
+            return true;
+        }
+        false
+    }
+
+    /// The set of documents a query matches (unscored, for boolean use).
+    pub fn matching_docs(&self, query: &Query) -> BTreeSet<DocId> {
+        match query {
+            Query::Term(term) => self.term_docs(term),
+            Query::Prefix(stem) => self
+                .postings
+                .range(stem.clone()..)
+                .take_while(|(term, _)| term.starts_with(stem.as_str()))
+                .flat_map(|(_, list)| list.iter().map(|p| p.doc_id))
+                .collect(),
+            Query::Phrase(phrase) => self.phrase_docs(phrase),
+            Query::And(left, right) => self
+                .matching_docs(left)
+                .intersection(&self.matching_docs(right))
+                .copied()
+                .collect(),
+            Query::Or(left, right) => self
+                .matching_docs(left)
+                .union(&self.matching_docs(right))
+                .copied()
+                .collect(),
+            Query::Not(left, right) => self
+                .matching_docs(left)
+                .difference(&self.matching_docs(right))
+                .copied()
+                .collect(),
+        }
+    }
+
+    fn collect_terms(query: &Query, positive: bool, terms: &mut Vec<String>) {
+        match query {
+            Query::Term(term) => {
+                if positive {
+                    terms.push(term.clone());
+                }
+            }
+            Query::Prefix(stem) => {
+                if positive {
+                    terms.push(stem.clone());
+                }
+            }
+            Query::Phrase(phrase) => {
+                if positive {
+                    terms.extend(phrase.iter().cloned());
+                }
+            }
+            Query::And(left, right) | Query::Or(left, right) => {
+                Self::collect_terms(left, positive, terms);
+                Self::collect_terms(right, positive, terms);
+            }
+            Query::Not(left, right) => {
+                Self::collect_terms(left, positive, terms);
+                Self::collect_terms(right, false, terms);
+            }
+        }
+    }
+
+    /// BM25 score of one document for the query's positive terms.
+    fn bm25(&self, doc_id: DocId, terms: &[String]) -> f64 {
+        let total_docs = self.documents.len() as f64;
+        if total_docs == 0.0 {
+            return 0.0;
+        }
+        let doc_len = *self.doc_lengths.get(&doc_id).unwrap_or(&0) as f64;
+        let total_len: usize = self.doc_lengths.values().sum();
+        let avgdl = total_len as f64 / total_docs;
+        let mut score = 0.0;
+        for term in terms {
+            let Some(list) = self.postings.get(term) else {
+                continue;
+            };
+            let freq = list.iter().filter(|p| p.doc_id == doc_id).count() as f64;
+            if freq == 0.0 {
+                continue;
+            }
+            let docs_with_term = self.term_docs(term).len() as f64;
+            let idf = ((total_docs - docs_with_term + 0.5) / (docs_with_term + 0.5) + 1.0).ln();
+            let denom = freq + BM25_K1 * (1.0 - BM25_B + BM25_B * doc_len / avgdl.max(1.0));
+            score += idf * (freq * (BM25_K1 + 1.0)) / denom;
+        }
+        score
+    }
+
+    /// Parse and run a MATCH-style query string, returning at most `limit`
+    /// hits ordered by BM25 score descending (doc id ascending on ties).
+    pub fn search(&self, query_str: &str, limit: usize) -> Result<Vec<SearchHit>, FtsError> {
+        let query = parse_query(query_str)?;
+        let docs = self.matching_docs(&query);
+        let mut terms = Vec::new();
+        Self::collect_terms(&query, true, &mut terms);
+        let mut hits: Vec<SearchHit> = docs
+            .into_iter()
+            .map(|doc_id| SearchHit {
+                doc_id,
+                score: self.bm25(doc_id, &terms),
+            })
+            .collect();
+        hits.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(a.doc_id.cmp(&b.doc_id))
+        });
+        hits.truncate(limit.max(1));
+        Ok(hits)
+    }
+}
+
+/// A per-vector int8 scalar quantization: code `c` reconstructs to
+/// `min + (c + 128) * step` (255 steps across [min, max]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct QuantizedVector {
+    /// Signed int8 codes, one per dimension.
+    pub codes: Vec<i8>,
+    /// Smallest original component.
+    pub min: f32,
+    /// `(max - min) / 255`, or 0 for a constant vector.
+    pub step: f32,
+}
+
+impl QuantizedVector {
+    /// Quantize a dense vector to int8 codes.
+    pub fn quantize(vector: &[f32]) -> Self {
+        let min = vector.iter().copied().fold(f32::INFINITY, f32::min);
+        let max = vector.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        let (min, max) = if vector.is_empty() {
+            (0.0, 0.0)
+        } else {
+            (min, max)
+        };
+        let step = if max > min { (max - min) / 255.0 } else { 0.0 };
+        let codes = vector
+            .iter()
+            .map(|value| {
+                if step == 0.0 {
+                    0i8
+                } else {
+                    (((value - min) / step).round() as i32 - 128).clamp(-128, 127) as i8
+                }
+            })
+            .collect();
+        QuantizedVector { codes, min, step }
+    }
+
+    /// Reconstruct approximate components.
+    pub fn dequantize(&self) -> Vec<f32> {
+        self.codes
+            .iter()
+            .map(|code| self.min + (*code as f32 + 128.0) * self.step)
+            .collect()
+    }
+
+    /// Bytes this vector occupies on disk (codes + min/step header).
+    pub fn encoded_len(&self) -> usize {
+        self.codes.len() + 8
+    }
+}
+
+/// Cosine similarity of two dense vectors (0 when either is zero-norm or
+/// the lengths differ).
+pub fn cosine(a: &[f32], b: &[f32]) -> f64 {
+    if a.len() != b.len() || a.is_empty() {
+        return 0.0;
+    }
+    let mut dot = 0f64;
+    let mut norm_a = 0f64;
+    let mut norm_b = 0f64;
+    for (x, y) in a.iter().zip(b.iter()) {
+        dot += *x as f64 * *y as f64;
+        norm_a += (*x as f64) * (*x as f64);
+        norm_b += (*y as f64) * (*y as f64);
+    }
+    if norm_a == 0.0 || norm_b == 0.0 {
+        0.0
+    } else {
+        dot / (norm_a.sqrt() * norm_b.sqrt())
+    }
+}
+
+/// In-memory quantized vector index. Originals are retained for the exact
+/// rerank; a persisted segment (slice 1 storage) would store only codes.
+#[derive(Debug, Default)]
+pub struct VectorIndex {
+    quantized: BTreeMap<DocId, QuantizedVector>,
+    originals: BTreeMap<DocId, Vec<f32>>,
+}
+
+/// How many quantized candidates are reranked exactly per requested hit.
+pub const RERANK_OVERSAMPLE: usize = 4;
+
+impl VectorIndex {
+    /// An empty index.
+    pub fn new() -> Self {
+        VectorIndex::default()
+    }
+
+    /// Insert or replace a vector.
+    pub fn add(&mut self, doc_id: DocId, vector: &[f32]) {
+        self.quantized
+            .insert(doc_id, QuantizedVector::quantize(vector));
+        self.originals.insert(doc_id, vector.to_vec());
+    }
+
+    /// Remove a vector; false when absent.
+    pub fn remove(&mut self, doc_id: DocId) -> bool {
+        let had_quantized = self.quantized.remove(&doc_id).is_some();
+        let had_original = self.originals.remove(&doc_id).is_some();
+        had_quantized && had_original
+    }
+
+    /// Vectors currently indexed.
+    pub fn len(&self) -> usize {
+        self.originals.len()
+    }
+
+    /// Whether the index is empty.
+    pub fn is_empty(&self) -> bool {
+        self.originals.is_empty()
+    }
+
+    /// Search by exact cosine over the quantized shortlist: score all
+    /// vectors against the quantized query, rerank the top
+    /// `limit * RERANK_OVERSAMPLE` exactly, return up to `limit` hits
+    /// scored by their exact cosine (descending, doc id on ties).
+    pub fn search(&self, query: &[f32], limit: usize) -> Vec<SearchHit> {
+        let limit = limit.max(1);
+        let quantized_query = QuantizedVector::quantize(query);
+        let query_approx = quantized_query.dequantize();
+        let mut scored: Vec<SearchHit> = self
+            .quantized
+            .iter()
+            .map(|(doc_id, codes)| SearchHit {
+                doc_id: *doc_id,
+                score: cosine(&query_approx, &codes.dequantize()),
+            })
+            .collect();
+        scored.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(a.doc_id.cmp(&b.doc_id))
+        });
+        scored.truncate(limit * RERANK_OVERSAMPLE);
+        let mut exact: Vec<SearchHit> = scored
+            .into_iter()
+            .map(|hit| SearchHit {
+                doc_id: hit.doc_id,
+                score: cosine(
+                    query,
+                    self.originals.get(&hit.doc_id).map(Vec::as_slice).unwrap_or(&[]),
+                ),
+            })
+            .collect();
+        exact.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(a.doc_id.cmp(&b.doc_id))
+        });
+        exact.truncate(limit);
+        exact
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -20,10 +704,134 @@ mod tests {
     fn crate_id_and_version_are_set() {
         assert_eq!(CRATE_NAME, "jawnql-fts");
         assert!(!VERSION.is_empty());
+        assert_eq!(jawnql_types::CRATE_NAME, "jawnql-types");
     }
 
     #[test]
-    fn shares_types_vocabulary() {
-        assert_eq!(jawnql_types::CRATE_NAME, "jawnql-types");
+    fn tokenizer_unicode61_folds_case_and_splits() {
+        assert_eq!(
+            tokenize("The Café's Über-Cool_2 FILE—9"),
+            vec!["the", "café", "s", "über", "cool_2", "file", "9"]
+        );
+        assert!(tokenize("… — …").is_empty());
+    }
+
+    #[test]
+    fn bm25_ranks_the_relevant_document_first() {
+        let mut index = FtsIndex::new();
+        index.add_text(1, "the quick brown fox jumps over the lazy dog");
+        index.add_text(2, "quick quick quick hare");
+        index.add_text(3, "a completely unrelated sentence about taxes");
+        let hits = index.search("quick", 10).unwrap();
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].doc_id, 2, "repeated term in a short doc wins BM25");
+        assert!(hits[0].score > hits[1].score);
+        assert_eq!(hits[1].doc_id, 1);
+    }
+
+    #[test]
+    fn phrase_requires_consecutive_tokens_in_one_field() {
+        let mut index = FtsIndex::new();
+        index.add_document(1, &["new york city", "big apple"]);
+        index.add_document(2, &["new", "york city"]);
+        index.add_document(3, &["york new city"]);
+        let hits = index.search("\"new york\"", 10).unwrap();
+        let ids: Vec<DocId> = hits.iter().map(|h| h.doc_id).collect();
+        assert_eq!(ids, vec![1], "phrase spans neither fields nor word order");
+    }
+
+    #[test]
+    fn boolean_and_or_not_and_prefix() {
+        let mut index = FtsIndex::new();
+        index.add_text(1, "alpha beta gamma");
+        index.add_text(2, "alpha delta");
+        index.add_text(3, "beta alphabet soup");
+        let ids = |q: &str| {
+            index
+                .search(q, 10)
+                .unwrap()
+                .iter()
+                .map(|h| h.doc_id)
+                .collect::<BTreeSet<_>>()
+        };
+        assert_eq!(ids("alpha beta"), BTreeSet::from([1])); // juxtaposition = AND
+        assert_eq!(ids("alpha OR delta"), BTreeSet::from([1, 2]));
+        assert_eq!(ids("alpha NOT beta"), BTreeSet::from([2]));
+        assert_eq!(ids("alph*"), BTreeSet::from([1, 2, 3])); // alpha + alphabet
+        assert_eq!(ids("alpha NOT gamma"), BTreeSet::from([2]));
+    }
+
+    #[test]
+    fn replace_and_delete_retire_postings_optimize_rebuilds() {
+        let mut index = FtsIndex::new();
+        index.add_text(1, "shared first version");
+        index.add_text(1, "shared second version");
+        index.add_text(2, "shared other doc");
+        assert!(index.search("first", 10).unwrap().is_empty());
+        assert_eq!(index.search("second", 10).unwrap().len(), 1);
+        index.optimize();
+        assert_eq!(index.search("shared", 10).unwrap().len(), 2);
+        assert!(index.remove_document(1));
+        assert!(!index.remove_document(1));
+        let hits = index.search("second", 10).unwrap();
+        assert!(hits.is_empty());
+        assert_eq!(index.document_count(), 1);
+    }
+
+    #[test]
+    fn bad_queries_are_refused_with_stable_codes() {
+        let mut index = FtsIndex::new();
+        index.add_text(1, "hello world");
+        assert_eq!(index.search("", 5).unwrap_err().code(), "FTS_EMPTY_TERM");
+        assert_eq!(
+            index.search("\"unterminated", 5).unwrap_err().code(),
+            "FTS_PARSE"
+        );
+        assert!(matches!(
+            index.search("hello AND", 5),
+            Err(FtsError::Parse(_))
+        ));
+    }
+
+    #[test]
+    fn quantization_round_trips_within_one_step() {
+        let vector = vec![-1.0f32, 0.25, 0.5, 3.75, 42.0];
+        let quantized = QuantizedVector::quantize(&vector);
+        assert_eq!(quantized.codes.len(), vector.len());
+        assert_eq!(quantized.encoded_len(), vector.len() + 8);
+        for (original, approx) in vector.iter().zip(quantized.dequantize().iter()) {
+            assert!(
+                (original - approx).abs() <= quantized.step * 0.51 + 1e-6,
+                "{original} vs {approx}"
+            );
+        }
+        let constant = QuantizedVector::quantize(&[2.0, 2.0]);
+        assert_eq!(constant.dequantize(), vec![2.0, 2.0]);
+    }
+
+    #[test]
+    fn vector_search_reranks_to_the_exact_nearest() {
+        let mut index = VectorIndex::new();
+        index.add(1, &[1.0, 0.0, 0.0]);
+        index.add(2, &[0.0, 1.0, 0.0]);
+        index.add(3, &[0.71, 0.71, 0.0]);
+        let hits = index.search(&[0.9, 0.1, 0.0], 2);
+        assert_eq!(hits[0].doc_id, 1);
+        assert!(
+            hits[0].score > 0.98,
+            "exact cosine after rerank: {}",
+            hits[0].score
+        );
+        assert_eq!(index.len(), 3);
+        assert!(index.remove(1));
+        assert_eq!(index.search(&[0.9, 0.1, 0.0], 1)[0].doc_id, 3);
+    }
+
+    #[test]
+    fn cosine_handles_zero_and_mismatched() {
+        assert_eq!(cosine(&[0.0, 0.0], &[1.0, 2.0]), 0.0);
+        assert_eq!(cosine(&[1.0], &[1.0, 2.0]), 0.0);
+        assert!((cosine(&[1.0, 0.0], &[1.0, 0.0]) - 1.0).abs() < 1e-12);
+        assert!((cosine(&[1.0, 0.0], &[0.0, 1.0])).abs() < 1e-12);
     }
 }
