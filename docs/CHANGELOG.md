@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7829 - Measure ETA actuals from first claim (preserved across re-takes) and exclude implausibly tiny calibration samples claimed at landing time. Jawn-Job: 00000742
 - v0.1.7828 - Marker AI: apply the live NSFW models list to cached model groups When /manager/marker/ai/models serves cached provider groups, mark the house NSFW list from Configure -> Plat -> AI -> NSFW models fresh on each request so the picker's NSFW filter updates on the next open; add t/613 coverage and the docs/AGENTS-facts.md NSFW facts.
 - v0.1.7827 - Fix phone adaptive brightness profile follow on plug Jawn-Job: 00000736
 - v0.1.7826 - Nightly ETA refresh (job 739): daily eta_refresh utility slot and scripts/eta_refresh.pl keep roadmap top-line ETA totals current; moves >20% and diverging slice calibrations go to one report job. Also classify the reading route in the access map (t/309 trunk breakage). Jawn-Job: 00000739

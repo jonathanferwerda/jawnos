@@ -1245,10 +1245,11 @@ sub duration_text {
 
 sub job_actual_s {
 	my ($j) = @_;
-	return int($j->{'actual_s'}) if defined $j->{'actual_s'} && !ref $j->{'actual_s'} && $j->{'actual_s'} =~ /^\d+$/ && $j->{'actual_s'} > 0;
 	my $done = int($j->{'completed_at'} || 0);
-	my $start = int($j->{'claimed_at'} || 0);
-	return ($done > $start && $start > 0) ? $done - $start : undef;
+	my $start = int($j->{'first_claimed_at'} || 0) || int($j->{'claimed_at'} || 0);
+	return $done - $start if $done > $start && $start > 0;
+	return int($j->{'actual_s'}) if defined $j->{'actual_s'} && !ref $j->{'actual_s'} && $j->{'actual_s'} =~ /^\d+$/ && $j->{'actual_s'} > 0;
+	return undef;
 }
 
 sub _eta_median {
@@ -1277,6 +1278,11 @@ sub eta_calibration {
 		my $act = job_actual_s($j);
 		next unless defined $act && $act > 0;
 		my $r = $act / $est;
+		# A claim taken moments before landing (adopted at the end of the
+		# work) makes claimed->completed near zero; that ratio is not a
+		# measurement of the estimate, and a few of them would drag the
+		# learned factor to nothing. Implausibly tiny ratios are skipped.
+		next if $r < 0.01;
 		push @ratios, $r;
 		my %seen_label;
 		for my $l (@{ (ref $j->{'labels'} eq 'ARRAY') ? $j->{'labels'} : [] }) {
@@ -2047,6 +2053,7 @@ sub cmd_take {
 		$job->{'status'}     = $phase;
 		$job->{'claimed_by'} = $agent;
 		$job->{'claimed_at'} = $job->{'claimed_at'} || $now;
+		$job->{'first_claimed_at'} = $job->{'first_claimed_at'} || $job->{'claimed_at'};
 		$job->{'updated_at'} = $now;
 		$job->{'worktree'}   = $root;
 		$job->{'branch'}     = $branch if length $branch;
@@ -2136,6 +2143,7 @@ sub cmd_status {
 			if (!defined $job->{'claimed_by'} || !length $job->{'claimed_by'}) {
 				$job->{'claimed_by'} = $agent;
 				$job->{'claimed_at'} = $job->{'claimed_at'} || $now;
+				$job->{'first_claimed_at'} = $job->{'first_claimed_at'} || $job->{'claimed_at'};
 				$job->{'worktree'}   = $root;
 				$job->{'branch'}     = $branch if length $branch;
 				my $found = find_worktree_claim($board, $root);

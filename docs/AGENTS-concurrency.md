@@ -365,7 +365,8 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   flagged slice tree.
 - **Estimates, actuals and calibration:** `post`/`update` accept `--estimate DURATION`
   (`2h`, `1w2d`, `5-7d`; a range takes its midpoint, an empty value on `update` clears it),
-  stored as `estimate_s`. Completing a job records `actual_s` (claimed to completed).
+  stored as `estimate_s`. Completing a job records `actual_s` (first claimed to completed;
+  a claim taken moments before landing measures near zero and is excluded from calibration).
   `eta [--id N]` reports the learned calibration — the median actual/estimate ratio over
   done jobs with both values, overall and per label — and each estimated job's suggested
   ETA: its estimate times the factor from its best-covered cohort (a label with at least

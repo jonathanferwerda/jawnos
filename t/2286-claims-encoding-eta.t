@@ -129,12 +129,13 @@ my $timed_id = $posted->{'job'}{'id'};
 is($code, 0, 'take sets the claim clock') or diag($out);
 my $timed = json_file("$jobs_dir/$timed_id.json");
 $timed->{'claimed_at'} = $now - 5400;
+$timed->{'first_claimed_at'} = $now - 20000;
 write_job_file($jobs_dir, $timed_id, $timed);
 ($code, $out) = job_cmd($repo, 'complete', '--json', '--agent', 'tester', '--id', $timed_id);
 is($code, 0, 'complete works') or diag($out);
 my $done_job = json_file("$jobs_dir/$timed_id.json");
-ok($done_job->{'actual_s'} >= 5400 && $done_job->{'actual_s'} < 5400 + 120,
-	'actual_s is claimed-to-completed seconds') or diag("actual_s=$done_job->{'actual_s'}");
+ok($done_job->{'actual_s'} >= 20000 && $done_job->{'actual_s'} < 20000 + 120,
+	'actual_s measures from the first claim, not a later re-take') or diag("actual_s=$done_job->{'actual_s'}");
 
 # --- calibration samples: ratios 2.0 and 1.5 beside the timed job (~0.75) --
 write_job_file($jobs_dir, '00000090', {
@@ -145,6 +146,14 @@ write_job_file($jobs_dir, '00000090', {
 write_job_file($jobs_dir, '00000091', {
 	title => 'sample three', labels => ['slice'], paths => [], status => 'done',
 	estimate_s => 7200, claimed_at => $now - 10800, completed_at => $now, created_at => $now - 12000,
+	created_by => 'tester',
+});
+
+# A poisoned sample: claimed moments before completing, ratio ~0.008.
+# It must not enter the calibration (or drag the factor toward zero).
+write_job_file($jobs_dir, '00000089', {
+	title => 'poison sample', labels => ['slice'], paths => [], status => 'done',
+	estimate_s => 7200, claimed_at => $now - 60, completed_at => $now, created_at => $now - 9000,
 	created_by => 'tester',
 });
 
@@ -159,26 +168,26 @@ my $slice_id = decode_json($out)->{'job'}{'id'};
 ($code, $out) = job_cmd($repo, 'eta', '--json');
 is($code, 0, 'eta --json works') or diag($out);
 my $eta = decode_json($out);
-is($eta->{'calibration'}{'samples'}, 3, 'calibration counts the three done samples');
-is($eta->{'calibration'}{'factor'}, 1.5, 'median actual/estimate is the learned factor');
-is($eta->{'calibration'}{'by_label'}{'slice'}{'factor'}, 1.5, 'per-label factor agrees');
+is($eta->{'calibration'}{'samples'}, 3, 'calibration counts the three done samples (poison excluded)');
+is($eta->{'calibration'}{'factor'}, 2, 'median actual/estimate is the learned factor');
+is($eta->{'calibration'}{'by_label'}{'slice'}{'factor'}, 2, 'per-label factor agrees');
 my ($slice_eta) = grep { $_->{'id'} eq $slice_id } @{ $eta->{'jobs'} };
-is($slice_eta->{'eta_suggested_s'}, 21600, 'suggested ETA is estimate times the factor');
+is($slice_eta->{'eta_suggested_s'}, 28800, 'suggested ETA is estimate times the factor');
 is($slice_eta->{'eta_factor_source'}, 'label:slice', 'factor source names the cohort');
 
 ($code, $out) = job_cmd($repo, 'eta', '--json', '--id', $roadmap_id);
 my $road_eta = decode_json($out);
-is($road_eta->{'job'}{'eta_remaining_s'}, 21600, 'roadmap remaining ETA sums its slices');
+is($road_eta->{'job'}{'eta_remaining_s'}, 28800, 'roadmap remaining ETA sums its slices');
 
 ($code, $out) = job_cmd($repo, 'list', '--json', '--status', 'all');
 my $list = decode_json($out);
-is($list->{'calibration'}{'factor'}, 1.5, 'list --json carries the calibration');
+is($list->{'calibration'}{'factor'}, 2, 'list --json carries the calibration');
 my ($listed_slice) = grep { $_->{'id'} eq $slice_id } @{ $list->{'jobs'} };
-is($listed_slice->{'eta_suggested_s'}, 21600, 'list jobs carry suggested ETAs');
+is($listed_slice->{'eta_suggested_s'}, 28800, 'list jobs carry suggested ETAs');
 
 ($code, $out) = job_cmd($repo, 'tree', '--json', '--id', $roadmap_id);
 my $tree = decode_json($out);
-is($tree->{'job'}{'eta_remaining_s'}, 21600, 'tree root carries the remaining ETA');
+is($tree->{'job'}{'eta_remaining_s'}, 28800, 'tree root carries the remaining ETA');
 
 # --- stored mojibake reads repaired; repair-encoding rewrites it -----------
 write_job_file($jobs_dir, '00000092', {
