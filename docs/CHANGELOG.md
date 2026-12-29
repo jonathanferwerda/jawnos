@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7742 - downloads: the app release names 0.118.574 (jawnos-app-1572-0.118.574.apk)
 - v0.1.7741 - docs: dashboard web engine selector (job 00000648)
 - v0.1.7740 - naming: call the own engine Jawnternet (job 649)
 - v0.1.7739 - downloads: the app release names 0.118.573 (jawnos-app-1571-0.118.573.apk)
