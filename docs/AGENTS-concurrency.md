@@ -381,7 +381,10 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   repair any legacy mojibake in memory — board, inbox and notifications alike — and
   `repair-encoding` on `agent_jobs.pl` / `agent_claim.pl` rewrites the stored claim,
   job and message files clean. Correctly stored text never round-trips through the
-  repair and is left alone. `perl scripts/roadmap_slices.pl --job JOB_ID` imports a roadmap job's
+  repair and is left alone. A gateway machine (laptop/phone) fetches the board from the
+  coding host over the signed rail (`claims_source`); that fetch allows 30s because the
+  source board build over 700+ job files routinely takes several seconds — a tighter cap
+  made the laptop fall back to its empty local board. `perl scripts/roadmap_slices.pl --job JOB_ID` imports a roadmap job's
   source doc `### Slice N — title` sections as labelled `slice` children (idempotent; an
   unclaimed open child follows its source hash, a claimed child is left alone). The detail
   drawer's **Break into slices** asks the coding-assistant role through

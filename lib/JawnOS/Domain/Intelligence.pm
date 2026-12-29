@@ -1189,8 +1189,11 @@ my $_claim_source_fetch = sub {
 		return $cache->{'board'} if $now - ($cache->{'at'} // 0) < $ttl;
 	}
 	my $reply = eval {
+		# The source board build (700+ job files) routinely takes several
+		# seconds; a 4s request cap made a laptop/phone gateway time out
+		# and fall back to its empty local board. Allow the build time.
 		&subs::agent_host_forward($host, 'get', '/manager/intelligence/claims_source', {}, {
-			connect_timeout => 2, inactivity_timeout => 3, request_timeout => 4,
+			connect_timeout => 5, inactivity_timeout => 15, request_timeout => 30,
 		})
 	};
 	my $board = (ref $reply eq 'HASH' && !($reply->{'error'} // '') && ref $reply->{'board'} eq 'HASH')

@@ -32,6 +32,7 @@ like($domain, qr/_claim_local_board/, 'the host choice checks whether this check
 like($domain, qr{/manager/agent/host/claims}, 'job-scoped claim actions relay over the host rail');
 like($domain, qr/store_host/, 'the host start records its signatorial for the gateway');
 like($loader, qr/\bintelligence_claim_remote_host\b/, 'the domain loader maps the remote host helper');
+like($domain, qr/request_timeout\s*=>\s*30/, 'the relayed board fetch allows the source board build time (it routinely exceeds 4s)');
 like($host_routes, qr{\[41221, 'post', '/manager/agent/host/claims', 'action_41221'\]}, 'the host claims route is registered as 41221');
 like($host_ctrl, qr/sub action_41221\b/, 'the peer host controller has the claims relay action');
 like($host_ctrl, qr/no_relay\s*=>\s*1/, 'the relayed action never bounces back to a peer');
