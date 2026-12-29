@@ -125,6 +125,13 @@ write_file("$dir/run.sh", $shell);
 	my $conf = read_file("$FindBin::Bin/../lib/JawnOS/Controller/manager_configure.pm");
 	like( $conf, qr/upload_family\(&subs::upload_head_bytes\(\$upload->\{'path'\}\)/, 'the attribute upload route classifies by the bytes too' );
 	like( $conf, qr/upload_risk\(\$filename, &subs::upload_head_bytes\(\$filename\)/, 'and inspects the filed copy for risk' );
+	my $dialog = read_file("$FindBin::Bin/../public/js/manager/dialog.js");
+	like( $dialog, qr/function jawnosUploadRiskReview\(risks, context\)/, 'a risky upload opens a review dialog' );
+	like( $dialog, qr/class="hover upload_risk_delete"/, 'which offers Delete' );
+	like( $dialog, qr/class="hover upload_risk_save"/, 'and Save' );
+	like( $dialog, qr/url: '\/manager\/delete_file'/, 'Delete removes the filed file through the delete route' );
+	like( $dialog, qr/url\.indexOf\('\/manager\/upload_file'\) === -1/, 'every upload response is checked for risk' );
+	like( $misc5, qr/returner->\{'risks'\}/, 'the upload route hands the page the risks it found' );
 }
 
 done_testing();

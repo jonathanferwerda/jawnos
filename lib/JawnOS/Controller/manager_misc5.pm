@@ -174,6 +174,7 @@ sub action_14764 {
 
 	my $upload_type;
 	my $linux_file;
+	my @risks;
 	my $resolution = &subs::setting_grabber({ app => 'misc', setting => 'photo_size' } ) || '1920x1080';
 	foreach my $u ( @uploads ) {
 		my $is_enc = 0;
@@ -248,6 +249,15 @@ sub action_14764 {
 		my $u_data = { server_time => &subs::rightNow(), ocr => $ocr, f => $filename, uuid => $new_uuid, type => $upload_type, mime => ($family->{'mime'} || ''), risk => $risk->{'level'}, scan => $risk->{'scan'} };
 		$u_data->{'scan_detail'} = $risk->{'scan_detail'} if $risk->{'scan_detail'} && $risk->{'scan'} eq 'infected';
 		$u_data->{'risk_reasons'} = $risk->{'reasons'} if $risk->{'reasons'} && @{$risk->{'reasons'}};
+		if (($risk->{'level'} // 'clean') ne 'clean') {
+			push @risks, {
+				uuid    => $new_uuid,
+				name    => $upload_name,
+				level   => $risk->{'level'},
+				reasons => $risk->{'reasons'} || [],
+				scan    => $risk->{'scan'},
+			};
+		}
 		# A picture remembers which way the phone was facing. The reading is
 		# written on the file's own record, the JSON this route puts in the
 		# appointment's `file`, because the direction belongs to the picture and
@@ -338,6 +348,9 @@ sub action_14764 {
 	# the files just written, so a caller (the chat's paperclip) can carry them
 	# on the message without asking again
 	$returner->{'file'} = $jfile;
+	# A risky upload is still filed, but the page asks the person whether to
+	# delete it or save it, with a brief reason from the inspection.
+	$returner->{'risks'} = \@risks if @risks;
 
 
 	$c->render(json => $returner);

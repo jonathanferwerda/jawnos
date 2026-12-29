@@ -157,6 +157,86 @@ $(document).on('click', '.office_notice_open_with', function() {
 	});
 });
 
+// A risky upload is still filed, but the person gets the last word: a short
+// note on why the file looks risky, with Delete and Save. Delete removes the
+// filed copy through the same delete route the appointment details use; Save
+// keeps it. The reasons and the file name are text, never markup.
+function jawnosUploadRiskReview(risks, context) {
+	if (!risks || !risks.length) { return; }
+	context = context || {};
+	var dialog = $('#alert_dialog');
+	if (!dialog.length) {
+		// a page without the shell: a browser question is the best we can do
+		var lines = [];
+		$.each(risks, function(i, r) { lines.push(String(r.name || '') + ': ' + (r.reasons || []).join('; ')); });
+		var ask = lines.join('\n') + '\n\n' + 'Delete the file? Cancel keeps it.';
+		if (typeof window.confirm === 'function' && window.confirm(ask) && typeof context.on_delete === 'function') { context.on_delete(); }
+		return;
+	}
+	var box = $('<div class="upload_risk_box"></div>');
+	box.append($('<h4></h4>').text(jawnosDialogT('This file may be risky')));
+	var list = $('<ul class="upload_risk_list"></ul>');
+	$.each(risks, function(i, r) {
+		var li = $('<li></li>');
+		li.append($('<span class="upload_risk_name"></span>').text(String(r.name || '')));
+		var why = (r.reasons && r.reasons.length) ? r.reasons.join('; ') : jawnosDialogT('looks risky');
+		li.append(document.createTextNode(' - ' + why));
+		list.append(li);
+	});
+	box.append(list);
+	box.append($('<button type="button" class="hover upload_risk_delete"></button>').text(jawnosDialogT('Delete')));
+	box.append(document.createTextNode(' '));
+	box.append($('<button type="button" class="hover upload_risk_save"></button>').text(jawnosDialogT('Save')));
+	jawnosAlert(box.html(), { title: jawnosDialogT('Risky file') });
+	// the names were escaped when built; the data rides on the content node
+	$('#alert').data('upload_risks', risks).data('upload_risk_context', context);
+}
+
+$(document).on('click', '.upload_risk_save', function() {
+	jawnosAlertClose();
+});
+
+$(document).on('click', '.upload_risk_delete', function() {
+	var content = $('#alert');
+	var risks = content.data('upload_risks') || [];
+	var context = content.data('upload_risk_context') || {};
+	if (typeof context.on_delete === 'function') {
+		context.on_delete(risks);
+	}
+	else {
+		$.each(risks, function(i, r) {
+			if (!r.uuid) { return; }
+			$.ajax({
+				url: '/manager/delete_file',
+				type: 'POST',
+				data: { app: context.app || '', app_uuid: context.uuid || '', file_uuid: r.uuid }
+			});
+		});
+	}
+	jawnosAlertClose();
+});
+
+// Every upload that comes back with a risk opens the review, so each caller -
+// camera, editor, office, mail, the attribute panels - gets the same dialog
+// without repeating it.
+$(document).ajaxSuccess(function(event, xhr, settings) {
+	var url = settings.url || '';
+	var r = xhr.responseJSON || {};
+	if (url.indexOf('/manager/configure/attribute_upload') !== -1 && $.isArray(r)) {
+		var flagged = $.grep(r, function(f) { return f && f.risk && f.risk !== 'clean'; });
+		if (!flagged.length) { return; }
+		var first = flagged[0];
+		var context = { app: first.app, uuid: first.app_uuid };
+		jawnosUploadRiskReview($.map(flagged, function(f) {
+			return { uuid: f.uuid, name: f.name || f.f, level: f.risk, reasons: f.risk_reasons || [], scan: f.scan };
+		}), context);
+		return;
+	}
+	if (url.indexOf('/manager/upload_file') === -1) { return; }
+	if (!r.risks || !r.risks.length) { return; }
+	jawnosUploadRiskReview(r.risks, { app: r.app, uuid: r.uuid });
+});
+
 // A question with an OK and a Cancel, in the Alert's own shell. The engine's
 // confirm() is a Qt, Android or OS box: it looks different on every machine and
 // is unreadable where the house forces a black ground. This one is the house
@@ -337,7 +417,7 @@ function jawnosAlertClose(run_cancel) {
 	var dialog = $('#alert_dialog');
 	var content = $('#alert');
 	$('#alert_message').text('');
-	content.html('').attr('hidden', 'hidden');
+	content.html('').attr('hidden', 'hidden').removeData('upload_risks').removeData('upload_risk_context');
 	if (dialog.length) {
 		dialog.hide().attr('hidden', 'hidden');
 	}

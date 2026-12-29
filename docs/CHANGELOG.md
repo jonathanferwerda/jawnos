@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-29
 
+- v0.1.7712 - upload: risk review dialog for risky uploads (Delete or Save)
 - v0.1.7711 - reading: use the desk cursor variable on a disabled button (trunk t/217 fix, job 00000624)
 - v0.1.7710 - land queue: priority triage - refusal memory, trunk-blocker escalation, blocker fixes land alone
 - v0.1.7708 - studio: tune chord detection on realistic guitar and piano audio
@@ -18,6 +19,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-28
 
+- upload: classify uploads by their real bytes and flag risky files (jobs 607, 608)
 - editor: pin no literal cursor keyword in the editor script and template (t/217)
 - editor: contain the surface and media in the window, theme the chrome, and add an AI prompt block
 - v0.1.7709 - jawn-web: event-driven content-child exit wait for idle host (job 00000582)

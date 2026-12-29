@@ -131,6 +131,7 @@ sub action_6704 {
 	my $att_files = &subs::db_select($attribute, undef, { uuid => $uuid, app => $app })->hashes->[0];
 	my $atf = eval { return decode_json $att_files->{'file'} } || [];
 	my (@uploaded_files,$linux_file,$upload_type);
+	my $appt_uuid = &subs::random_string_creator(20);
 	foreach my $u ( @uploads ) {
 
 		my $server_time = &subs::rightNow();
@@ -175,9 +176,10 @@ sub action_6704 {
 		if ($risk->{'level'} ne 'clean') {
 			$linux_file .= "\n" . $risk->{'level'} . ': ' . join('; ', @{$risk->{'reasons'} || []});
 		}
-		my $filing = { f => $filename, att => $attribute, att_uuid => $uuid, uuid => &subs::random_string_creator(18), type => $upload_type, mime => ($family->{'mime'} || ''), risk => $risk->{'level'}, scan => $risk->{'scan'}, server_time => &subs::rightNow() };
+		my $filing = { f => $filename, att => $attribute, att_uuid => $uuid, uuid => &subs::random_string_creator(18), type => $upload_type, mime => ($family->{'mime'} || ''), risk => $risk->{'level'}, scan => $risk->{'scan'}, app => $app, app_uuid => $appt_uuid, server_time => &subs::rightNow() };
 		$filing->{'risk_reasons'} = $risk->{'reasons'} if $risk->{'reasons'} && @{$risk->{'reasons'}};
 		$filing->{'scan_detail'} = $risk->{'scan_detail'} if $risk->{'scan_detail'} && $risk->{'scan'} eq 'infected';
+		$filing->{'name'} = $safe_name;
 		push @{$returner}, $filing;
 		push @{$atf}, $filing;
 
@@ -193,7 +195,7 @@ sub action_6704 {
 		notes => &subs::note_encrypter(&subs::session_suds($c),$linux_file),
 		type => $upload_type,
 		file => $jfile,
-		uuid => &subs::random_string_creator(20),
+		uuid => $appt_uuid,
 		duration => '1000'
 	};
 	&appointment_writer($c,$write);
