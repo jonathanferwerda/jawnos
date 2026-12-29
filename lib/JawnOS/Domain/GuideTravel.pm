@@ -419,10 +419,29 @@ sub _guide_travel_branches_cached {
 	return \@out;
 }
 
+# The Travel AI panel's own reads: the saved looks (TravelLook), the usual
+# paths and the one-time spots (TravelPaths). These are the same facts the
+# panel cites, so the Guide and the panel never disagree.
+sub _guide_travel_looks {
+	my $looks = eval { &subs::travel_look_list({ limit => 50 }) };
+	return (ref $looks eq 'ARRAY') ? $looks : [];
+}
+
+# Name a spot by the nearest measured place when one is close, else plainly.
+sub _guide_travel_spot_name {
+	my ($lat, $lon) = @_;
+	my $near = _guide_travel_nearest_place($lat, $lon);
+	if ($near && defined $near->{'metres'} && $near->{'metres'} <= 200) {
+		return _guide_travel_clean($near->{'place'}->{'name'});
+	}
+	return 'an unnamed spot';
+}
+
 # Answer one travel question. $args: mode (now, where_at, distance,
 # travelled, nearest, places, most_visited, place, route, trips, branches,
-# duties, counts, left_home), place, from, q/search, period, when, count,
-# timestamp, app, brand. Returns {ok, speech} or {ok => 0, error}.
+# duties, counts, left_home, looks, usual_paths, once), place, from, q/search,
+# period, when, count, timestamp, app, brand. Returns {ok, speech} or
+# {ok => 0, error}.
 sub guide_travel_answer {
 	my ($args) = @_;
 	$args = {} unless ref $args eq 'HASH';
@@ -446,12 +465,15 @@ sub guide_travel_answer {
 	$mode = 'duties' if $mode eq 'leave_duty' || $mode eq 'plates' || $mode eq 'home_plates';
 	$mode = 'counts' if $mode eq 'summary' || $mode eq 'status' || $mode eq 'totals';
 	$mode = 'left_home' if $mode eq 'leave' || $mode eq 'last_left' || $mode eq 'departure';
+	$mode = 'looks' if $mode eq 'look' || $mode eq 'saved_looks' || $mode eq 'saved_maps';
+	$mode = 'usual_paths' if $mode eq 'usual' || $mode eq 'paths' || $mode eq 'usual_cells';
+	$mode = 'once' if $mode eq 'one_time' || $mode eq 'once_spots' || $mode eq 'only_once';
 	$mode = 'now' unless length $mode;
 	return { ok => 0, error => 'Weather at a place is weather\'s, not travel\'s.' }
 		if $mode eq 'weather';
 	return { ok => 0, error => 'A person\'s visits are history\'s, not travel\'s.' }
 		if $mode eq 'person' || $mode eq 'history';
-	my %known = map { $_ => 1 } qw(now where_at distance travelled nearest places most_visited place route trips branches duties counts left_home);
+	my %known = map { $_ => 1 } qw(now where_at distance travelled nearest places most_visited place route trips branches duties counts left_home looks usual_paths once);
 	return { ok => 0, error => 'I could not read that travel question.' } unless $known{$mode};
 
 	my $count = _guide_travel_num($args->{'count'});
@@ -751,6 +773,61 @@ sub guide_travel_answer {
 		return { ok => 1, speech => 'Travel holds ' . scalar(@{$fixes}) . ' fixes ' . $label
 			. '; ' . scalar(@{$places}) . ' measured places; ' . $duty_total
 			. ' home-plate duties; ' . scalar(@{$trips}) . ' trips ' . $label . '.' };
+	}
+
+	# looks: the saved Travel looks (one cache row per tile cell, kept a year
+	# and refreshed on relook). An optional place narrows by the look's name.
+	if ($mode eq 'looks') {
+		my $looks = _guide_travel_looks();
+		if (length $place_arg) {
+			my $key = lc $place_arg;
+			@{$looks} = grep { index(lc(_guide_travel_clean($_->{'name'} // '')), $key) >= 0 } @{$looks};
+		}
+		return { ok => 1, speech => 'No saved Travel looks yet.' } unless @{$looks};
+		my @shown = @{$looks} > $count ? @{$looks}[0 .. $count - 1] : @{$looks};
+		my @spoken;
+		foreach my $look (@shown) {
+			my $name = _guide_travel_clean($look->{'name'} // '');
+			my $row = length $name ? $name : _guide_travel_clean($look->{'key'} // 'a looked cell');
+			$row .= ' (' . (0 + ($look->{'fixes'} || 0)) . ' fixes';
+			$row .= ', ' . (0 + ($look->{'visits'} || 0)) . ' visits' if $look->{'visits'};
+			$row .= ') ' . ($look->{'placed'} ? 'over measured ground' : 'unplaced');
+			push @spoken, $row;
+		}
+		my $speech = 'Saved looks (' . scalar(@{$looks}) . '): ' . join('; ', @spoken);
+		$speech .= '; and ' . (scalar(@{$looks}) - $count) . ' more' if @{$looks} > $count;
+		return { ok => 1, speech => $speech . '.' };
+	}
+
+	# usual_paths and once: the derived TravelPaths summary, named by the
+	# nearest measured place so a spoken answer never shows a raw coordinate.
+	if ($mode eq 'usual_paths' || $mode eq 'once') {
+		my $summary = eval { &subs::travel_paths_summary({ now => $now }) } || {};
+		$summary = {} unless ref $summary eq 'HASH';
+		if ($mode eq 'usual_paths') {
+			my $cells = ref $summary->{'usual_cells'} eq 'ARRAY' ? $summary->{'usual_cells'} : [];
+			return { ok => 1, speech => 'No usual paths are derived from the recorded fixes yet.' } unless @{$cells};
+			my @shown = @{$cells} > $count ? @{$cells}[0 .. $count - 1] : @{$cells};
+			my @spoken;
+			foreach my $c (@shown) {
+				next unless ref $c eq 'HASH';
+				push @spoken, _guide_travel_spot_name($c->{'lat'}, $c->{'lon'}) . ' (' . (0 + ($c->{'days'} || 0)) . ' days)';
+			}
+			my $speech = 'Usual paths (' . scalar(@{$cells}) . '): ' . join('; ', @spoken);
+			$speech .= '; and ' . (scalar(@{$cells}) - $count) . ' more' if @{$cells} > $count;
+			return { ok => 1, speech => $speech . '.' };
+		}
+		my $once = ref $summary->{'once'} eq 'ARRAY' ? $summary->{'once'} : [];
+		return { ok => 1, speech => 'No one-time spots are derived from the recorded fixes yet.' } unless @{$once};
+		my @shown = @{$once} > $count ? @{$once}[0 .. $count - 1] : @{$once};
+		my @spoken;
+		foreach my $spot (@shown) {
+			next unless ref $spot eq 'HASH';
+			push @spoken, _guide_travel_spot_name($spot->{'lat'}, $spot->{'lon'});
+		}
+		my $speech = 'One-time spots (' . scalar(@{$once}) . '): ' . join('; ', @spoken);
+		$speech .= '; and ' . (scalar(@{$once}) - $count) . ' more' if @{$once} > $count;
+		return { ok => 1, speech => $speech . '.' };
 	}
 
 	# left_home: the newest inside-to-outside crossing of the home plate in

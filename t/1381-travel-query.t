@@ -26,6 +26,7 @@ use Test::More;
 use File::Slurp qw(read_file);
 use File::Temp qw(tempfile);
 use Mojo::JSON qw(encode_json);
+use Sereal::Encoder qw(encode_sereal);
 use Mojo::SQLite;
 use Mojolicious;
 use Mojo::Transaction::HTTP;
@@ -140,6 +141,12 @@ sub fix {
 	$db->query('insert into continent (uuid, app, latitude, longitude, timestamp, server_time, type, signatorial) values (?,?,?,?,?,?,?,?)',
 		$uuid, $app, $lat, $lon, $at, $at, '', 'testsig');
 }
+# A saved Travel look (slice 1) for the Guide's saved-looks read: one cache row
+# in the travel_look context, kept a year ahead and keyed by the tile cell.
+$db->query('insert into cache (app, context, subcontext, device, server_time, warranty, data) values (?,?,?,?,?,?,?)',
+	'travel', 'travel_look', 'z15:1:2', $device, $now, $now + 365 * 86400 * 1000,
+	encode_sereal({ key => 'z15:1:2', name => 'Home ground', nw => { lat => 42.98, lon => -82.41 },
+		se => { lat => 42.96, lon => -82.39 }, z => 15, provider => 'osm', placed => 1, fixes => 8, visits => 2, at => $now }));
 # Today: home, then testing, then testings, then home again, ten minutes apart.
 fix('trip-home-1-a',    'home',    '42.9700', '-82.4000', ts(2026, 11, 7, 8, 0));
 fix('trip-home-1-b',    'home',    '42.9700', '-82.4000', ts(2026, 11, 7, 8, 10));
@@ -333,7 +340,23 @@ my @reads = (
 	[ 'Departure alias?', qa({ mode => 'departure' }), qr/You last left home on/ ],
 	[ 'Left_home with a timestamp?', qa({ mode => 'left_home', timestamp => $now }), qr/last left home/ ],
 	[ 'Left_home, shouted mode.', qa({ mode => ' LEFT_HOME ' }), qr/You last left home on/ ],
-	# edges (148-156)
+	# looks (148-153)
+	[ 'Saved looks?', qa({ mode => 'looks' }), qr/Saved looks \(1\): Home ground/ ],
+	[ 'Look alias?', qa({ mode => 'look' }), qr/Saved looks \(1\)/ ],
+	[ 'Saved maps alias?', qa({ mode => 'saved_maps' }), qr/Saved looks \(1\)/ ],
+	[ 'Looks matching temp?', qa({ mode => 'looks', place => 'home' }), qr/Saved looks \(1\): Home ground/ ],
+	[ 'Looks matching nothing?', qa({ mode => 'looks', place => 'zzznope' }), qr/No saved Travel looks yet\./ ],
+	[ 'Looks, shouted mode.', qa({ mode => ' LOOKS ' }), qr/Saved looks \(1\)/ ],
+	# usual_paths and once (154-161)
+	[ 'Usual paths?', qa({ mode => 'usual_paths' }), qr/Usual paths \(1\): Testing \(3 days\)\./ ],
+	[ 'Usual alias?', qa({ mode => 'usual' }), qr/Usual paths/ ],
+	[ 'Paths alias?', qa({ mode => 'paths' }), qr/Usual paths/ ],
+	[ 'Usual paths, shouted mode.', qa({ mode => ' USUAL_PATHS ' }), qr/Usual paths/ ],
+	[ 'One-time spots?', qa({ mode => 'once' }), qr/One-time spots \(3\): Home; Testings; Testingser\./ ],
+	[ 'One-time alias?', qa({ mode => 'one_time' }), qr/One-time spots/ ],
+	[ 'Once spots alias?', qa({ mode => 'only_once' }), qr/One-time spots/ ],
+	[ 'Once, shouted mode.', qa({ mode => ' ONCE ' }), qr/One-time spots/ ],
+	# edges (162-170)
 	[ 'A mode nobody asked for.', qa({ mode => 'teleport' }), qr/could not read that travel question/ ],
 	[ 'Weather is not a travel read.', qa({ mode => 'weather' }), qr/Weather at a place is weather/ ],
 	[ 'A person is not a travel read.', qa({ mode => 'person' }), qr/person.*visits are history|visits are history/ ],
@@ -347,7 +370,7 @@ my @reads = (
 
 # One entry above asks for a place through the mode filter; the empty-place
 # statements below carry the asks directly, as the mode would.
-is(scalar @reads, 156, 'the hundred and fifty-six travel read statements are present (counted with commands below)');
+is(scalar @reads, 170, 'the hundred and seventy travel read statements are present (counted with commands below)');
 
 foreach my $vector (@reads) {
 	my ($question, $args, $expect) = @{$vector};
@@ -430,7 +453,7 @@ sub command {
 	command('stop music leaving home please');
 }
 
-is(scalar(@reads) + scalar(@commands), 173, 'a hundred and seventy-three travel statements in all');
+is(scalar(@reads) + scalar(@commands), 187, 'a hundred and eighty-seven travel statements in all');
 
 # ------------------------------------------------------------ declaration and wiring
 my ($tool) = grep { ($_->{'name'} // '') eq 'travel_query' } @gb::guide_tools;

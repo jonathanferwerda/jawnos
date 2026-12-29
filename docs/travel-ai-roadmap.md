@@ -246,15 +246,19 @@ reads `usual`/`once` when slice 2+5 meet in the roadmap's follow-up.
 
 ### Slice 6 — Guide, voice and help coverage
 
-- **Guide tool:** extend `travel_query` (`perl/gb/guide_tools.jawncode` + regenerated registry) with
-  modes `looks` (recent saved looks, optionally filtered by `place`), `usual_paths`, and `once` (the
-  one-time spots); keep the read-only contract and the decline rules unchanged.
-- **Voice/capability:** no new voice verb unless the panel earns one; the Guide opens the Travel AI
-  panel through the existing travel open action instead of adding a second map opener.
-- **Help:** update the Travel topic (panel, looks, named-place plates, usual paths), the Explain
-  topic if any new Configure role row appears (`travel_assistant`), and `docs/AGENTS-*` if a
-  permanent note is warranted.
-- **Tests:** extend the travel query test (`t/1381-travel-query.t`) and the jawncode registry guard.
+- **Guide tool:** `travel_query` (`perl/gb/guide_tools.jawncode`, regenerated into
+  `perl/gb/guide_tools_generated.pl`) gains three read modes: `looks` (the saved Travel looks,
+  optionally narrowed by `place`), `usual_paths` (the derived usual cells named by the nearest
+  measured place, else unnamed) and `once` (the one-time spots). The read-only contract and the
+  decline rules (weather, a person's visits) are unchanged; the runtime fallback in
+  `perl/gb/03_engines_and_tools.pl` stays in step with the generated desc.
+- **Domain:** `lib/JawnOS/Domain/GuideTravel.pm` gains `_guide_travel_looks`,
+  `_guide_travel_spot_name` (nearest measured place within 200 m, else "an unnamed spot") and the
+  three mode branches reading `travel_look_list` and `travel_paths_summary`. Registered in
+  `lib/JawnOS/Domain/Loader.pm` on its existing `GuideTravel` line.
+- **Help:** the travel topic names the Guide's saved-looks, usual-paths and one-time-spots reads.
+- **Tests:** `t/1381-travel-query.t` extended with the new modes; the jawncode guard
+  (`scripts/jawncode_emit_registry.pl --guard`) and `t/628`, `t/639` stay green.
 
 Exit: "what places have I only been to once?", "where do I usually walk?" and "what maps have I
 saved?" answer from the Guide with the same facts the panel shows, and the travel help topic
