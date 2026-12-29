@@ -10,10 +10,19 @@ publish = false
 name = "jawnql_cli"
 path = "src/lib.rs"
 
+[[bin]]
+name = "jawnql"
+path = "src/main.rs"
+
 [features]
-# The command-line tool is an optional component; the skeleton declares the
-# flag and the binary/arg parsing lands with the storage/ops slices.
+# The command-line tool is an optional packaging component; the flag stays for
+# build_jawnql.pl/CI selection. The store subcommands are implemented in the lib
+# so unit and integration tests exercise them without the binary as well.
 cli = []
 
 [dependencies]
 jawnql-types = { path = "../jawnql-types" }
+jawnql-storage = { path = "../jawnql-storage" }
+
+[dev-dependencies]
+jawnql-page = { path = "../jawnql-page" }

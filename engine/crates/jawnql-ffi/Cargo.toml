@@ -11,10 +11,12 @@ name = "jawnql_ffi"
 path = "src/lib.rs"
 
 [features]
-# The C ABI / shared library is an optional packaging component. The skeleton
-# builds an rlib; cdylib/staticlib + generated ABI headers land with the
-# integration slice (docs/jawnql.md decision 16).
+# The C ABI / shared library is an optional packaging component. The store
+# handle exports live in this crate's lib so tests exercise them as an rlib;
+# cdylib/staticlib + generated ABI headers land with the integration slice.
 ffi = []
 
 [dependencies]
 jawnql-types = { path = "../jawnql-types" }
+jawnql-page = { path = "../jawnql-page" }
+jawnql-storage = { path = "../jawnql-storage" }
