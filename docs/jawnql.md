@@ -89,13 +89,17 @@ A copy of `jawnos.db` or a backup reveals every table; only selected values are 
     it saves at least ~12.5% and is not incompressible; keep tiny hot pages uncompressed, use a fast
     codec for hot/warm pages, higher zstd levels for cold pages, overflow values, snapshots and
     backups. Never compress media already compressed, never recompress unchanged data, and benchmark
-    CPU/IO/battery before enabling a codec per collection.
+    CPU/IO/battery before enabling a codec per collection. Start every collection at `none` and enable
+    `lz4`/`zstd` only after its measured ratio and CPU/battery cost; try zstd dictionaries only after
+    measuring real JSON/text blocks. Keep SQLite as the fallback until parity and leave erasure
+    coding out for the 5-machine house (placement + dedupe + compression covers the saving).
 15. **Compact, partly columnar layout.** Default 8 KiB pages (format supports other sizes), large
     `LONGTEXT`/`BLOB` values stored off-page and lazily read, compact rows with NULL bitmap and
     varints, prefix-compressed index keys, hot/cold column groups. Append-only cold collections get
     optional compressed columnar segments with zone maps; vectors get scalar/int8 quantization and
-    SIMD rerank. Typed schema migration normalizes timestamps/numbers currently carried as
-    `VARCHAR` and shrinks the 23 expression-index casts.
+    SIMD rerank. Typed schema migration starts at import and normalizes timestamps/numbers currently
+    carried as `VARCHAR`, shrinking the 23 expression-index casts before the Guide index depends on
+    it.
 16. **Modular build.** Rust workspace split into small responsibility crates with feature flags;
     `scripts/build_jawnql.pl --if-stale` builds only changed crates/components; per-crate tests and
     CI jobs, shared target cache, no monolithic codegen. A Perl or app-only change must not rebuild
@@ -108,6 +112,26 @@ A copy of `jawnos.db` or a backup reveals every table; only selected values are 
 18. **Direct CRUD where possible.** `JawnOS::DB` `insert`/`update`/`delete` go straight to typed
     engine operations rather than re-parsing generated SQL; raw `db_query` uses a prepared-statement
     plan cache, streams rows and projects only requested columns.
+19. **SQLite comparison scorecard at every slice.** Slice 0 adds `scripts/jawnql_scorecard.pl`,
+    fixed fixtures and `docs/jawnql-scorecard.md`. Every slice runs the same scorecard against SQLite
+    on copies of the real-shaped data and records: result/hash parity, query latency p50/p95, write
+    throughput, storage bytes and compression ratio, PSS/RSS, CPU/wakeups/fsyncs, FTS/vector/guide
+    search latency and memory. A regression beyond the slice's gate fails the slice; the scorecard
+    is a required artifact along the way, not a one-time benchmark.
+20. **Guide and voice retrieval on the real database.** The Guide and voice lookup path gets a
+    native jawnql retrieval API (hybrid FTS/BM25 + quantized vectors + structured filters) over the
+    real row store: indexes hold pointers/excerpts, then read the live row back through the normal
+    visibility rules so stale vectors cannot name hidden, deleted, private or sealed records. It
+    replaces the separate `Semantic.pm`/`SemanticIndex.pm`, `MemoryIndex.pm`, `CodeIndex.pm` and
+    `notes_fts` lookups, is maintained by the change feed, and on a leaf uses a recent local index
+    with deep lookups served by the hub.
+21. **Lost/stolen device shun in Dev Configure.** Configure's Dev device list can report a device
+    lost or stolen, putting its database/machine identity into a reversible `shunned` state keyed by
+    paired-device and peer/signatorial identity with reason, actor and expiry. The house shuns it
+    from sync/replication, peer TLS/auth, key-share release, hub queries/chunks, tickets and
+    websockets until cleared with proof; `stolen` offers permanent revocation and key rotation.
+    Shunning cannot erase the device's offline copy, so the UI says so and the existing `device_forget`
+    remains the destructive revoke.
 
 ## Architecture
 
@@ -209,6 +233,72 @@ Workspace crates under `engine/crates/` (each with its own tests and a narrow in
 - Packaging ships separate artifacts per component and platform; an app-only landing does not
   rebuild the engine, and an FTS or service-only landing does not rebuild storage/query.
 
+### SQLite comparison scorecard
+
+The measurement is a board-visible artifact from slice 0 onward. `scripts/jawnql_scorecard.pl` runs
+the same corpus and fixture against SQLite and jawnql (`--compare-sqlite`) and records a row per
+slice in `docs/jawnql-scorecard.md`:
+
+- correctness: row hashes/counts, error parity, differential corpus result;
+- speed: hot query p50/p95, write throughput, scan and lookup latency, FTS/vector/Guide search
+  latency, startup and service IPC overhead;
+- storage: bytes on disk, compression ratio per collection, WAL/backup size, index footprint;
+- power: CPU time, fsync count, wakeups, network bytes and sync duration per slice;
+- memory: PSS/RSS per process and cache size by device class.
+
+Fixtures use copies of the real-shaped schema and data (346 MB `jawnos.db`, 247 MB code index,
+2.1 MB memory index) plus synthetic edge cases. Every slice's acceptance includes a scorecard row
+with no gate regression; the cutover gate compares the live house snapshot before/after migration.
+
+### Guide and voice retrieval
+
+Today the Guide and voice touch four derived stores (`docs/memory-index.md`): `Semantic.pm` /
+`SemanticIndex.pm` (`run/semantic_index.json` for help/app actions), `CodeIndex.pm`
+(`run/code_index.db`), `MemoryIndex.pm` (`run/memory_index.db`) and `notes_fts` in the main DB.
+Each has its own build/query and staleness rules.
+
+`jawnql` exposes one retrieval layer beside the query engine:
+
+- index collections live in jawnql (FTS postings + quantized vectors + metadata/pointer rows) and
+  are maintained by the change feed; the Guide/voice asks the service, not separate SQLite files;
+- a hybrid lookup accepts structured filters (uuid, app, type, time, visibility) plus lexical and
+  semantic terms, returns ranked pointers/excerpts/scores, and then reads the real live row back
+  through the normal visibility rules — private apps, sealed notes and tombstones stay excluded;
+- deep lookups may be served by the hub; a leaf keeps only the recent local index and asks the hub
+  for older matches; `Semantic`/`SemanticIndex`, `CodeIndex`, `MemoryIndex` and `notes_fts` call
+  paths become thin clients of this API with the same privacy/visibility contract;
+- lookups become simpler and cheaper for the Guide/voice: one indexed request instead of parsing
+  and scanning, cached plan results, quantized rerank, and no second full copy of record text.
+
+### Lost/stolen device shun
+
+Configure → Dev (`templates/configure/device_lister.html.ep`,
+`public/js/manager/configure/02_remote_devices.js`, `manager_configure*.pm`) lists the house's
+devices and machines. Each device card gets **Report lost** / **Report stolen**, with a note and an
+optional temporary expiry, writing a house-wide `shunned` record (keyed by paired-device uuid and
+peer/signatorial/machine identity, with reason, actor, time and state).
+
+- `shunned` is reversible: **Clear shun** after proving the device (biometric/security confirm)
+  restores sync and lets the device reconcile by the normal LWW/revision merge.
+- Every authority enforces it: peer TLS/signed requests, `jawnqld` peer connections, sync push and
+  pull, chunk/query serving, key-share release, tickets and websockets. A shunned identity cannot
+  push rows, pull rows/chunks, query the hub or take a hub role.
+- `stolen` offers escalation to permanent revocation (`device_forget` / `person_revoke`) and
+  collection/house-key rotation; `lost` keeps the pairing and keys for an easy return.
+- Honest limit shown in the UI: shunning stops the House from serving or accepting the device, but
+  cannot erase the local offline copy it already holds. Device/collection keys and local device
+  encryption are the protection for that copy.
+- Every shun/clear/escalation is a security audit event; a device cannot clear its own shun.
+
+### Compression and measurement recommendations
+
+- Enable compression per collection only after measuring its ratio and CPU/battery cost; start at
+  `none`, use `lz4`/`zstd` level 1–2 where it pays, and consider zstd dictionaries only after
+  measuring real JSON/text blocks.
+- Keep typed schema normalization at import and land it before the Guide index depends on it.
+- Keep SQLite as the fallback path until parity; leave erasure coding out of the 5-machine house.
+- Keep the optional sealed-SQLite stopgap off unless the owner explicitly approves it.
+
 ## Roadmap slices (claims-board plan)
 
 Root job: **jawnql — sealed database engine replacing sqlite3** (`roadmap`, `task: jawnql`).
@@ -216,7 +306,7 @@ Each slice is a child job labelled `slice`; estimates are person-weeks unless no
 
 | Order | Slice | Depends on | Deliverable / done when | Est. |
 |---|---|---|---|---|
-| 0 | `jawnql-0-spec-corpus` | — | Extract every SQL statement/feature from code + tests into a corpus; differential harness green vs SQLite; format/crypto/MVCC/compression spec in `docs/jawnql-format.md`; benchmark harness and speed/power/storage budgets measured on copies of the real 346 MB DB and 247 MB code index; unsupported constructs assigned | 4–6 d |
+| 0 | `jawnql-0-spec-corpus` | — | Extract every SQL statement/feature from code + tests into a corpus; differential harness green vs SQLite; format/crypto/MVCC/compression spec in `docs/jawnql-format.md`; `scripts/jawnql_scorecard.pl` + `docs/jawnql-scorecard.md` with speed/power/storage budgets measured on copies of the real 346 MB DB and 247 MB code index; unsupported constructs assigned | 5–7 d |
 | 1 | `jawnql-0b-seal-sqlite` *(optional, needs owner go-ahead)* | — | Sealed-at-rest for the current SQLite DB as an interim protective measure | 3–5 d |
 | 2 | `jawnql-0d-modular-workspace` | 0 | Workspace crate skeleton, feature flags, `scripts/build_jawnql.pl --if-stale`, per-crate tests/CI and proof that a one-crate change builds only that crate and its dependents | 1–2 w |
 | 3 | `jawnql-1-storage-core` | 0, 2 | `jawnql-core`: encrypted 8 KiB pages + encrypted redo WAL, codec registry (none/lz4/zstd with >=12.5% threshold and incompressible detection), off-page large values, superblocks/atomic commit, crash recovery, snapshots, DEK/K_house wrap/rekey, `check`/`compact`/`backup`/`restore` CLI; crash-injection, tamper, zero-plaintext, compression and storage-budget tests | 5–7 w |
@@ -228,17 +318,21 @@ Each slice is a child job labelled `slice`; estimates are person-weeks unless no
 | 9 | `jawnql-7-replication-offline` | 5, 8 | Change feed + peer sync over signed TLS; leaf recent window (about a month back/forward) + pins; durable compressed outbox, idempotent replay, cursor pull, batched/coalesced deltas and battery-aware sync; LWW with row revision/HLC; offline record, hub-unavailable behavior, conflict reporting | 4–6 w |
 | 10 | `jawnql-8-hybrid-placement-chunks` | 9 | Hub/member/leaf roles with dynamic hub selection (server first, then least-disconnecting mains machine last month); per-collection placement and compression policy; encrypted content-defined chunk store + dedupe + incompressible detection; per-collection/device-wrapped keys, rekey/revocation; bounded cache eviction; deferred maintenance on mains/charging | 4–6 w |
 | 11 | `jawnql-8b-cold-columnar` | 6, 7 | Compressed columnar segments for cold append-only collections (`continent`, `mcp_calls`, `where_calls`, `window_events`, `power_*` etc.) with dictionary/RLE/delta/bitpack encoding, zone maps and lazy column reads; measured storage reduction and scan-power budgets | 3–5 w |
-| 12 | `jawnql-9-integrate-callsites` | 6, 7, 8, 9 | Replace `database_grabber` + direct SQLite/DBI callers via adapter/`DBD::JawnQL`; direct CRUD path for insert/update/delete; replace `sqlite3` CLI sites; migrate Minion queues and desktop Python readers; update scripts/tests; verify speed/power/storage budgets | 4–6 w |
-| 13 | `jawnql-10-migrate-cutover` | 10, 11, 12 | SQLite importer with per-table row/hash verification; dual-read shadow mode; `database_engine=jawnql` opt-in; rollback; default cutover; verify compression/storage savings and budgets; remove runtime SQLite deps from installer/CI/Windows/Android/docs/help | 4–5 w |
+| 12 | `jawnql-11-guide-index` | 6, 7, 8, 9 | Native Guide/voice retrieval API over the real database: hybrid BM25 + quantized vectors + structured filters, pointers/excerpts then live-row read-back with visibility/privacy rules; migrate `Semantic.pm`/`SemanticIndex.pm`, `CodeIndex.pm`, `MemoryIndex.pm`, `notes_fts`; change-feed freshness, leaf recent index + hub deep lookups, measured lookup latency/memory | 4–6 w |
+| 13 | `jawnql-12-device-shun` | 8, 9, 10 | Configure → Dev **Report lost/stolen** action with house-wide reversible `shunned` state (paired-device + peer/signatorial identity, reason, actor, expiry); enforcement in peer TLS/auth, sync/replication, `jawnqld` connections, key-share release, hub queries/chunks, tickets/websockets; Clear shun with proof, `stolen` escalation to revoke/rotate, audit events, tests | 3–5 w |
+| 14 | `jawnql-9-integrate-callsites` | 6, 7, 8, 9, 12 | Replace `database_grabber` + direct SQLite/DBI callers via adapter/`DBD::JawnQL`; direct CRUD path for insert/update/delete; replace `sqlite3` CLI sites; migrate Minion queues and desktop Python readers; update scripts/tests; verify speed/power/storage budgets and scorecard | 4–6 w |
+| 15 | `jawnql-10-migrate-cutover` | 10, 11, 12, 13, 14 | SQLite importer with per-table row/hash verification; dual-read shadow mode; `database_engine=jawnql` opt-in; rollback; default cutover; verify compression/storage savings, scorecard and security shun/guide-index flows; remove runtime SQLite deps from installer/CI/Windows/Android/docs/help | 4–5 w |
 
-Total: roughly **50–78 person-weeks** of implementation (~12–18 months for one senior engineer,
-8–11 months for a 2–3 person team before review/contingency). The optimization/modular-build
-adjustments add about 6–9 person-weeks over the first estimate. Milestone order: spec/modular
-workspace, sealed local store and service, concurrency alongside storage core, then query/FTS,
-cold columnar, offline/hybrid, integration and cutover. `jawnql-0b` is not on the critical path.
+Total: roughly **57–89 person-weeks** of implementation (~13–20 months for one senior engineer,
+9–12 months for a 2–3 person team before review/contingency). The optimization/modular-build and
+Guide-index/device-shun adjustments add about 11–16 person-weeks over the first estimate. Milestone
+order: spec/modular workspace/scorecard, sealed local store and service, concurrency alongside
+storage core, then query/FTS/Guide index, cold columnar, offline/hybrid/device shun, integration and
+cutover. `jawnql-0b` is not on the critical path.
 
-Each slice must also carry its slice of the budgets from slice 0; a slice is not done if it passes
-functionality but misses its speed, power or storage gate.
+Each slice must also carry its slice of the budgets from slice 0 and record a scorecard row against
+SQLite; a slice is not done if it passes functionality but misses its speed, power, storage or
+Guide/voice lookup gate.
 
 ## Risks and guards
 
@@ -263,3 +357,14 @@ functionality but misses its speed, power or storage gate.
 - **Modular build erosion** (monolithic crate, workspace-wide codegen, feature flags leaking into
   the format). Guard: crate boundary review in each slice, per-crate CI, incremental-build proof in
   `jawnql-0d`, wire/format specs owned outside engine internals.
+- **Guide/voice index staleness or privacy leakage** (stale vectors naming deleted/hidden/private
+  or sealed records, duplicate plaintext copies). Guard: pointers/excerpts only, live-row read-back
+  through normal visibility rules, change-feed freshness, same private/sealed exclusions and
+  privacy tests as `docs/memory-index.md`, plus lookup latency/memory scorecard rows.
+- **Lost/stolen device still holds its local copy and keys**: shunning the House identity cannot
+  erase the offline device. Guard: explain the limit in the UI; `stolen` offers revoke + key/collection
+  rotation, `lost` keeps the pairing for return; Clear shun requires proof; all actions audited; tests
+  cover rejected sync/pull/push/chunk/query/key-share/websocket paths and the reconciliation after
+  clear.
+- **Scorecard drift/noise**: fixed fixtures, repeated median runs and explicit thresholds; compare
+  the live snapshot before/after cutover; a slice must record its row.
