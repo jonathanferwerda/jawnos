@@ -1312,7 +1312,7 @@ sub tool_list {
 				type => 'object',
 				properties => {
 					action => { type => 'string', enum => ['create','join','add','remove','leader','status','roster','list','name','send','reply','receive','wait','ack','result','close','heartbeat','reap','peasant','feedback'], description => 'team subcommand; list is the default; join adds the acting agent to an existing team; name sets or lists human-readable agent names (name field); reply answers a message in the team mailbox (reply_to, reply_all, status); peasant wraps the idle-worker pool; feedback records or lists recommendations for the team system' },
-					name => { type => 'string', description => 'name action/peasant/add: a human-readable name (1-40 letters, digits, spaces, . _ \' -) unique among active agents; on the name action this gives the acting agent that name, and with no name it lists the active names' },
+					name => { type => 'string', description => 'name action/peasant/add: a human-readable name (3-40 letters, digits, spaces, . _ \' -) unique among active agents; on the name action this gives the acting agent that name, and with no name it lists the active names' },
 					op => { type => 'string', description => 'peasant: register/park, await (park and bounded wait), list, take/conscript, return/yield, heartbeat/ping, reap, remove/dismiss' },
 					character => { type => 'string', description => 'peasant register/await: character id for the work profile and model resolver' },
 					model => { type => 'string', description => 'peasant register/await: requested model; the character resolver names a fallback reason when unreachable' },
@@ -1450,7 +1450,7 @@ sub tool_list {
 					id => { type => 'string', description => 'A unique id for this agent thread (4-120 chars of letters, digits, . _ : -); omit to mint a random one' },
 					intent => { type => 'string', description => 'build (default): read/run tools are refused after the survey budget is spent until a write, patch, cat or claim; research: a question-only thread with no build asked for, reads are never refused but still counted' },
 					owner_continue => { type => 'boolean', description => 'Set true only on a new owner message (a new request or a go-ahead/continue): records the owner turn, reopens the read cycle immediately without waiting for the idle gap, and extends the overall thread budget by one window (Turns per run / Minutes per run) up to the thread top-up cap. Lifetime totals still carry, so once the top-ups are spent a thread needs a fresh one. Not a general reset; a scratch, claim or spawn action never sets it.' },
-					name => { type => 'string', description => 'A human-readable name for this agent thread (1-40 characters starting with a letter, using letters, digits, spaces, . _ \' - ( )), unique among active agents. Call without name first to see the active names, then pass one; it is refused when another active agent holds it, naming the active names so you can pick another. Other agents can address team and claim messages to your name; it shows in the peasantry and team rosters.' },
+					name => { type => 'string', description => 'A human-readable name for this agent thread (3-40 characters starting with a letter, using letters, digits, spaces, . _ \' - ( )), unique among active agents. Call without name first to see the active names, then pass one; it is refused when another active agent holds it, naming the active names so you can pick another. Other agents can address team and claim messages to your name; it shows in the peasantry and team rosters.' },
 				},
 				additionalProperties => JSON::PP::false(),
 			},
@@ -5130,7 +5130,7 @@ sub call_privacy_scope_tool {
 			$name_note .= "agent name: $my_name\n";
 		}
 		else {
-			$name_note .= "agent name: none yet - choose a unique human-readable name (1-40 letters, digits, spaces, . _ ' -) not in the active names below and call jawnos_privacy_scope again with name: \"...\"\n";
+			$name_note .= "agent name: none yet - choose a unique human-readable name (3-40 letters, digits, spaces, . _ ' -) not in the active names below and call jawnos_privacy_scope again with name: \"...\"\n";
 		}
 		$name_note .= "active names: " . (@bits ? join(', ', @bits) : '(none)') . "\n";
 		$name_note .= "others can address you by name \"$my_name\" in team and claim messages\n" if length $my_name;

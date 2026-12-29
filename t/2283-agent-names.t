@@ -101,6 +101,11 @@ is(subs::agent_name_valid('bad/name'), 0, 'a slash is refused');
 is(subs::agent_name_valid('bad:name'), 0, 'a colon is refused');
 is(subs::agent_name_valid('bad,name'), 0, 'a comma is refused');
 is(subs::agent_name_valid('9lives'), 0, 'a name starts with a letter');
+is(subs::agent_name_valid('Al'), 0, 'a two-character name is refused');
+is(subs::agent_name_clean(' Al '), undef, 'a short name is refused after trimming');
+is(subs::agent_name_valid('Ada'), 1, 'a three-character name is valid');
+my ($short, $short_err) = subs::agent_name_set($common, 'short/agent', 'Al');
+ok(!$short && $short_err && $short_err =~ /3-40/, 'the short-name refusal states the 3-40 rule') or diag($short_err // 'none');
 is(subs::agent_name_valid('x' x 41), 0, 'a name over 40 characters is refused');
 
 my ($r1, $e1) = subs::agent_name_set($common, 'mcp:zed/aaaa', 'Ada');

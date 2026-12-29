@@ -27,6 +27,7 @@ my $DIR_NAME       = 'agent-claims';
 my $NAMES_FILE     = 'names.json';
 my $LOCK_NAME      = 'names.lock';
 my $ACTIVE_SECS    = 12 * 3600;
+my $MIN_NAME_LEN   = 3;
 my $MAX_NAME_LEN   = 40;
 my $MAX_RECORDS    = 512;
 my $CLAIM_ACTIVE   = 12 * 3600;
@@ -43,7 +44,7 @@ sub agent_name_reserved {
 }
 
 # Trim and collapse whitespace, then accept a human-readable name: it starts
-# with a letter and is 1-40 letters, digits, spaces, . _ ' - ( ) only. A slash,
+# with a letter and is 3-40 letters, digits, spaces, . _ ' - ( ) only. A slash,
 # colon, comma or hash is refused so a name never looks like a team address,
 # member address or id list.
 sub agent_name_valid {
@@ -58,7 +59,7 @@ sub agent_name_clean {
 	my $s = "$name";
 	$s =~ s/^\s+|\s+$//g;
 	$s =~ s/\s+/ /g;
-	return undef if !length $s || length($s) > $MAX_NAME_LEN;
+	return undef if length($s) < $MIN_NAME_LEN || length($s) > $MAX_NAME_LEN;
 	return undef if $s =~ /[\x00-\x1f\x7f]/;
 	return undef unless $s =~ /^[A-Za-z](?:[A-Za-z0-9 ._'()-]|[\x80-\xFF])*$/;
 	return undef if $RESERVED{ lc $s };
@@ -292,7 +293,7 @@ sub agent_name_set {
 		my $raw = defined $name && !ref $name ? "$name" : '';
 		$raw =~ s/^\s+|\s+$//g;
 		return (undef, 'name is reserved') if length $raw && $RESERVED{ lc $raw };
-		return (undef, "name must be 1-$MAX_NAME_LEN characters starting with a letter, using letters, digits, spaces, . _ ' - ( )");
+		return (undef, "name must be $MIN_NAME_LEN-$MAX_NAME_LEN characters starting with a letter, using letters, digits, spaces, . _ ' - ( )");
 	}
 	my $now = (defined $o{'now'} && !ref $o{'now'} && "$o{'now'}" =~ /^\d+$/) ? int($o{'now'}) : time();
 	my $active_secs = (defined $o{'active_secs'} && !ref $o{'active_secs'} && "$o{'active_secs'}" =~ /^\d+$/)
@@ -366,7 +367,7 @@ sub agent_name_line {
 		push @lines, "agent name: $my_name";
 	}
 	else {
-		push @lines, "agent name: none yet - choose a unique human-readable name (1-$MAX_NAME_LEN letters, digits, spaces, . _ ' -) not in the active names below";
+		push @lines, "agent name: none yet - choose a unique human-readable name ($MIN_NAME_LEN-$MAX_NAME_LEN letters, digits, spaces, . _ ' -) not in the active names below";
 	}
 	push @lines, "active names: $active";
 	return join("\n", @lines);

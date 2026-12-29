@@ -1709,7 +1709,7 @@ sub coding_agent_line {
 	if (length $name) {
 		return "Agent identity: $agent; your name is \"$name\". Active names: $active. Other agents can address you by that name in team messages (team:<id>/<name> or to <name>) and claim messages.";
 	}
-	return "Agent identity: $agent; you have no name yet. Active names: $active. Pick a unique human-readable name (1-40 letters, digits, spaces, . _ ' -) not in that list and set it with the team verb: {\"action\":\"team\",\"do\":\"name\",\"name\":\"<name>\"}; other agents can then address you by that name.";
+	return "Agent identity: $agent; you have no name yet. Active names: $active. Pick a unique human-readable name (3-40 letters, digits, spaces, . _ ' -) not in that list and set it with the team verb: {\"action\":\"team\",\"do\":\"name\",\"name\":\"<name>\"}; other agents can then address you by that name.";
 }
 
 # Read the shared board's messages for unread high-priority or emergency notes
