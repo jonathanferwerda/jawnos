@@ -450,11 +450,27 @@ plans by name with the Perl search contract (weights, surface/app
 filters, limit) and a one-call `lookup_best` returning the best
 capability plus its compiled plan; `to_fts_fields()`/`search_text()` are
 the serialization helpers for the slice 5/6 wiring. Remaining under job
-00000723: wiring that store/search into the slice 5/6 service and FTS crates
-(kept current by the change feed and
-`scripts/jawncode_emit_registry.pl`), read capabilities/programs lowering
-to query IR, and the Guide/voice one-call
-best-capability-plus-plan lookup at the service boundary (coordinated with their owners). No `Jawn-Job:` trailer lands until
+00000723 (exact remainder, outside the `jawnql-jawncode` crate —
+coordinated shared claims, not edited by slice 13): (1) service/store
+wiring — `CapabilityRegistry` rows + plans served from
+`engine/crates/jawnql-service` (George Michael), kept current by the
+change feed and `scripts/jawncode_emit_registry.pl`; (2) FTS/vector
+rows derived from `CapabilityIndexRow::to_fts_fields()`/`search_text()`
+in `engine/crates/jawnql-fts` (Julia, slice 5), so `jawncode_index_fts`
+becomes the native index; (3) read capabilities and `program` steps
+lowered to query IR and executed in the service with
+fallback/optional/retry (query/service owners); (4) the Guide/voice
+one-call best-capability-plus-plan lookup at the service boundary
+(`AgentTools.pm`/`Guide.pm` call sites, slice 11 owners). The
+in-process `lookup_best` over the whole emitted registry (339 rows)
+measured ~55-67 ms/lookup in a debug build on this host
+(`whole_registry_lookup_best_returns_plan`); folded-field caching in
+the scorer belongs to the wiring remainder, and the release/service
+latency+memory bench cell stays pending slices 5/6 (see the slice-13
+row in `docs/jawnql-scorecard.md`). Write gates/confirm/surface policy
+stay in the Perl policy layer — the crate carries
+`requires_confirmation` and the closed allow-list only, no arbitrary
+evaluation. No `Jawn-Job:` trailer lands until
 that acceptance is met.
 
 ### SQLite comparison scorecard

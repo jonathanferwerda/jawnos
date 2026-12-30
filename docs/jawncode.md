@@ -771,7 +771,10 @@ JSON text) and `search_text()` (the vector/FTS input text). Pinned by
 lowercase + alphanumeric tokenization; the unicode61 mirror folds
 diacritics at the service layer. Wiring the store/search into
 `jawnql-service` (lookup opcode) and `jawnql-fts` is coordinated with
-their owners and not done in this crate.
+their owners and not done in this crate; the exact remainder is
+named in `docs/jawnql.md` decision 24. The one-call lookup over the
+whole emitted registry (339 rows) is pinned by
+`whole_registry_lookup_best_returns_plan` in the crate tests.
 
 The same pipeline is pinned separately by
 `scripts/jawncode_emit_registry.pl`: the checked-in

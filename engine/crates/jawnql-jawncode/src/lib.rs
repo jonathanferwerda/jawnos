@@ -30,10 +30,14 @@
 //! `when`/`every` compile and the schedule VM are at parity with
 //! `JawncodeVm.pm` (`vm_fixture_matches_shared_canonical` /
 //! `vm_cases_match_shared_expectations`), and the whole emitted registry
-//! compiles through [`compile_registry`]. Remaining acceptance steps of
-//! job 723: storing/searching the registry rows (slices 5/6), read
-//! capabilities/programs lowering to query IR, and the Guide/voice
-//! one-call lookup at the service boundary.
+//! compiles through [`compile_registry`], and the in-process
+//! [`CapabilityRegistry`] stores rows + compiled plans with the Perl
+//! search contract and the one-call [`CapabilityRegistry::lookup_best`].
+//! Remaining acceptance steps of job 723 live outside this crate:
+//! wiring the registry store/search into the slice 5/6 service and
+//! FTS crates (change-feed freshness plus the emitted-registry
+//! emitter), read capabilities/programs lowering to query IR, and
+//! the Guide/voice one-call lookup at the service boundary.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -3170,6 +3174,40 @@ mod tests {
             assert!(row.ir.starts_with("(define-capability"));
             assert_eq!(row.source_hash.len(), 64);
         }
+    }
+
+    #[test]
+    fn whole_registry_lookup_best_returns_plan() {
+        // The one-call lookup over the real emitted registry: the
+        // returned plan is the compiled IR of the returned row, and
+        // a nonsense query misses. The timing print is the slice-13
+        // lookup number the scorecard prose records; the service
+        // bench cell stays pending the slice 5/6 wiring.
+        let sources: [&str; 4] = [
+            include_str!("../../../../perl/gb/app_actions.jawncode"),
+            include_str!("../../../../perl/gb/guide_tools.jawncode"),
+            include_str!("../../../../perl/gb/coding_tools.jawncode"),
+            include_str!("../../../../perl/gb/capability_policy.jawncode"),
+        ];
+        let registry = CapabilityRegistry::from_sources(&sources).unwrap();
+        assert!(registry.len() > 100, "registry holds {} capabilities", registry.len());
+        let first = registry.rows()[0].name.clone();
+        let hit = registry.lookup_best(&first, None).expect("exact name lookup hits");
+        assert_eq!(hit.plan.name, hit.row.name);
+        assert_eq!(hit.plan.to_canonical(), hit.row.ir);
+        assert!(registry.lookup_best("qqzxvkjw", None).is_none());
+        let reps = 50;
+        let start = std::time::Instant::now();
+        for _ in 0..reps {
+            assert!(registry.lookup_best(&first, None).is_some());
+        }
+        let per_us = start.elapsed().as_micros() / reps;
+        eprintln!(
+            "jawnql-jawncode lookup_best over {} rows: {} us/lookup (debug)",
+            registry.len(),
+            per_us
+        );
+        assert!(per_us < 100_000, "lookup_best stays interactive: {per_us} us/lookup");
     }
 
     fn registry_fixture() -> CapabilityRegistry {

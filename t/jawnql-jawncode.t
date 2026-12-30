@@ -101,6 +101,7 @@ like($lib, qr/pub fn lookup_best\(/, 'the one-call lookup is public');
 like($lib, qr/pub fn to_fts_fields\(/, 'the FTS field serializer is public');
 like($lib, qr/pub fn search_text\(/, 'the search-text serializer is public');
 like($lib, qr/registry_cases_match_shared_expectations/, 'the registry cases are exercised in Rust');
+like($lib, qr/whole_registry_lookup_best_returns_plan/, 'the whole-registry one-call lookup is exercised in Rust');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {
