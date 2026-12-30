@@ -204,7 +204,7 @@ agent_jobs.pl - persistent jobs/issues on the shared claim board
   perl scripts/agent_jobs.pl gate --id N [--json]
   perl scripts/agent_jobs.pl ready --parent JOB_ID [--json]
   perl scripts/agent_jobs.pl update --id N [--title TEXT] [--task SLUG] [--body TEXT]
-                                    [--paths a,b]
+                                    [--parent JOB_ID|--parent none] [--paths a,b]
                                     [--acceptance TEXT] [--verify COMMAND]
                                     [--source-ref REF] [--order N] [--depends-on IDS]
                                     [--generated-by NAME] [--source-hash HASH]
@@ -232,7 +232,20 @@ similar ranks existing jobs against a probe (the same title, body, paths, labels
 and task slug a post would carry) by shared paths, title words, task slug and
 labels; the same check runs on every post and prints near-duplicates as a
 warning so an agent can link, take or outweigh an existing job instead of
-posting a second one. --no-similar skips that warning.
+posting a second one. --no-similar skips that warning. A post with no
+--parent that strongly matches an active job (score >= 80 with shared
+code paths and a substantive title overlap (a same/contained long
+title, or 4+ shared title words; the same task slug, generic title
+words and short contained titles alone do not count) is refused instead, naming
+that job: repost with --parent to nest the new work under it (or under its
+parent), take the existing job, or pass --allow-duplicate for a genuinely
+new top-level job. A title or body that names its owning job -- "(parent
+job 00000723)", "(job 00000703)", "(702)" -- sets that parent automatically
+when no --parent is given.
+
+update --parent JOB_ID reparents a job (refused for itself or a descendant);
+--parent none clears the parent, so a slice orphaned as a top-level job can
+be nested under its roadmap or slice afterwards.
 
 overlaps lists every pair of jobs that collide: shared code paths (doc-only
 matches are hidden unless --docs), a direct depends_on between them, or the
@@ -1805,9 +1818,27 @@ sub cmd_post {
 	fail(2, "thread name '$thread' must use letters, digits, _ or -") unless !length($thread) || thread_name_ok($thread);
 	my $host = defined $opt{'host'} ? trim_text($opt{'host'}) : '';
 
-	my ($job, $similar);
+	my ($job, $similar, $inferred_parent);
 	with_lock($board, sub {
 		my @jobs = read_jobs($jdir);
+		if (!defined $parent) {
+			# Agents routinely write the owning slice into the title --
+			# "jawnql slice 13 ... (parent job 00000723)", "slice 3 (job
+			# 00000703): ...", "slice 2 (702) WAL child" -- and then post
+			# top-level anyway. Honour an explicit reference that resolves
+			# to an existing job instead of orphaning the new slice.
+			my %by_id = map { ($_->{'id'} // '') => $_ } grep { ref $_ eq 'HASH' } @jobs;
+			for my $text ($title, $body) {
+				my $cand;
+				if ($text =~ /parent\s+job\s*#?0*(\d{1,12})/i) { $cand = $1; }
+				elsif ($text =~ /\(\s*job\s*#?0*(\d{1,12})\s*\)/i) { $cand = $1; }
+				elsif ($text =~ /\bjob\s*#?0*(\d{5,12})\b/i) { $cand = $1; }
+				elsif ($text =~ /\(\s*0*(\d{3,5})\s*\)/) { $cand = $1; }
+				next unless defined $cand && length $cand;
+				my $pid = pad_id($cand);
+				if ($by_id{$pid}) { $parent = $pid; $inferred_parent = $pid; last; }
+			}
+		}
 		if (defined $parent) {
 			my ($parent_job) = grep { ($_->{'id'} // '') eq $parent } @jobs;
 			fail(1, "no parent job $parent") unless $parent_job;
@@ -1842,6 +1873,31 @@ sub cmd_post {
 				title => $title, body => $body, paths => \@paths, labels => \@labels, task => $task,
 			}, { exclude => $my_id, min => 25, limit => 5 });
 			$similar = \@near if @near;
+			if (!defined $parent && !$opt{'allow_duplicate'}) {
+				# Same task alone (+80) is not enough: a branch posts many
+				# sibling jobs under one task slug, generic title words
+				# (team/feedback, jawnql/slice) inflate the rest, and a
+				# short title contained in another ("hot path work" in
+				# "hot path worker") is not a duplicate. A sub-slice
+				# reposted top-level shares code paths with its parent
+				# AND its title substantively, or repeats the title.
+				my ($strong) = grep {
+					my $why = join('; ', @{ $_->{'why'} || [] });
+					my ($words) = $why =~ /(\d+) title words/; $words ||= 0;
+					my $shorter = length($title) < length($_->{'title'} // '') ? length($title) : length($_->{'title'} // '');
+					my $title_signal = ($why =~ /same title/ && $shorter >= 20)
+						|| ($why =~ /title contains/ && $shorter >= 20)
+						|| $words >= 4;
+					($_->{'score'} // 0) >= 80 && ($_->{'status'} // 'open') ne 'done'
+						&& (($why =~ /paths/ && $title_signal) || ($why =~ /same title/ && $shorter >= 20))
+				} @near;
+				if ($strong) {
+					my $nest = length($strong->{'parent_id'} // '') ? $strong->{'parent_id'} : $strong->{'id'};
+					fail(1, "job $strong->{'id'} ('$strong->{'title'}') already covers this work (similar score $strong->{'score'}: "
+						. join('; ', @{ $strong->{'why'} || [] })
+						. "); repost with --parent $nest to nest it there, take that job instead, or pass --allow-duplicate for a genuinely new top-level job");
+				}
+			}
 		}
 		my $now  = time;
 		$job = {
@@ -1884,7 +1940,7 @@ sub cmd_post {
 		print $JSON_OUT->encode({ ok => JSON::PP::true, job => $job, similar => ($similar || []) }), "\n";
 		return;
 	}
-	print "posted job $job->{'id'}\n";
+	print "posted job $job->{'id'}" . (defined $inferred_parent ? " under parent $inferred_parent (named in the title)" : '') . "\n";
 	print_job($job);
 	if ($similar && @{$similar}) {
 		print "similar jobs already on the board (take or link one instead, or pass --allow-duplicate if this is new):\n";
@@ -2440,6 +2496,24 @@ sub cmd_update {
 			}
 			$job->{'task'} = $task;
 			$changed = 1;
+		}
+		if (defined $opt{'parent'}) {
+			my $p = trim_text($opt{'parent'});
+			if ($p eq 'none' || $p eq '-' || $p eq '0') {
+				delete $job->{'parent_id'};
+				delete $job->{'auto_close_with_parent'};
+				$changed = 1;
+			}
+			else {
+				my $pid = pad_id($p);
+				fail(2, "update --parent wants a job id or 'none'") unless $pid =~ /^\d+$/;
+				fail(2, 'a job cannot be its own parent') if $pid eq $id;
+				fail(1, "no parent job $pid") unless grep { ($_->{'id'} // '') eq $pid } @jobs;
+				fail(1, "job $pid is a descendant of $id; refusing the cycle")
+					if job_is_ancestor(\@jobs, $job, (grep { ($_->{'id'} // '') eq $pid } @jobs)[0]);
+				$job->{'parent_id'} = $pid;
+				$changed = 1;
+			}
 		}
 		if (defined $opt{'body'}) {
 			my $body = trim_text($opt{'body'});

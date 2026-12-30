@@ -242,9 +242,9 @@ worktree and paths the way `jawnos_write` names them:
   25 seconds. While a wave is in its suite, `run_tests_fork.pl` writes its finished/total counter to the coordinator's
   progress file, the coordinator mirrors it to `<git-common-dir>/land-queue.progress`, and the watcher overlays it on the
   running ticket; when only that counter moved it pushes `land_queue_progress` over the websocket and the Land panel
-  updates the row's Tests done/total in place without fetching the summary. A machine with no local claims also asks the
-  coding agent's host (its `agent_host_default` or saved conversation host, the dev box) directly over the signed host
-  rail at `GET /manager/intelligence/claims_source`, so the chart finds the board even before a relay arrives. The board reader and relay are in
+  updates the row's Tests done/total in place without fetching the summary. A machine whose coding host is another machine (its `agent_host_default` or saved conversation host, the dev box for a laptop) asks that host
+  directly over the signed host
+  rail at `GET /manager/intelligence/claims_source` on every live read, and that board wins even when the local checkout holds claims of its own: the coding host owns the claim files, so a laptop pane follows dev instead of freezing on a stale local board. The relayed snapshot, then the local board, are only fallbacks when the host does not answer. The board reader and relay are in
    `lib/JawnOS/Domain/Intelligence.pm`; the routes are `lib/JawnOS/Controller/manager_intelligence.pm` and
    `lib/JawnOS/Routes/manager_intelligence.pm`; the watcher is the `intelligence_claim_watch` slot in
    `perl/gb/01_state_and_defaults.pl` (which also carries the `land_queue_watch` five-second landing slot) attached by
@@ -342,7 +342,7 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   words, task slug and labels with the reason for each hit. `post` runs the same check on
   its own probe and prints a **similar jobs already on the board** warning (the JSON answer
   carries the list under `similar`); `--no-similar` skips it. Use it to link, take or
-  outweigh an existing job instead of posting a second one.
+  outweigh an existing job instead of posting a second one. A post that names its owning job in the title or body (`(parent job 00000723)`, `(job 00000703)`, `(702)`) takes that job as its parent when no `--parent` is given, so a sub-slice an agent found mid-work nests under its slice instead of landing as a top-level project. A post with no parent that strongly matches an active job (score >= 80 with shared code paths and a substantive title overlap, or the same long title) is refused naming that job: repost with `--parent` to nest under it, take it, or pass `--allow-duplicate` for a genuinely new top-level job. `update --parent JOB_ID` reparents a job afterwards (`--parent none` clears it; a cycle is refused), so an orphaned slice can be nested under its roadmap afterwards.
 - **Overlap report:** `overlaps [--status active|all|...] [--all] [--file FILE] [--docs] [--limit N] [--json]`
   lists every pair of jobs that collide: shared code paths (`--docs` also shows doc-only
   matches), a direct `depends_on` edge between them, or the same explicit task slug.
@@ -355,7 +355,9 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   jobs with no parent, and `--json` returns machine form. The default active list hides
   completed jobs; it does not delete them. The IDE's Claims pane renders the board as a **Progress**
   report: one card per project (a root job with children, or a roadmap root), with its slice tree
-  rolled up into done, in progress and open counts and a bar. Pressing a project or slice opens
+  rolled up into done, in progress and open counts and a bar. Projects stand in job-number order
+  by default (the Sort row's Job # chip; Priority, Newest and Oldest remain explicit choices), so a
+  project's place never moves because its vote, priority label or dates changed. Pressing a project or slice opens
   `GET /manager/intelligence/claims/job` (action `92015`) in a
   detail drawer beside the polled board; the drawer shows the full body, `acceptance`, `verify`
   commands, `paths`, `source_ref`, `order`, `depends_on`, linked `thread` and the nested slice

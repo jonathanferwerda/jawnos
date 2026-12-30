@@ -620,12 +620,38 @@ ok(!grep({ $_->{id} eq $sim_id } @{ $sim_ex->{similar} }), 'exclude drops the na
 is($rc, 2, 'similar without a probe is a usage error');
 ($rc, $out) = job_cmd($repo, 'post', '--title', 'camera shutter timeout fix again',
 	'--paths', 'public/js/camera.js', '--agent', 'sim-b');
-is($rc, 0, 'a near-duplicate post still succeeds');
-like($out, qr/similar jobs already on the board/, 'post warns about near-duplicate jobs');
+is($rc, 1, 'a strong near-duplicate posted top-level is refused');
+like($out, qr/job $sim_id/, 'the refusal names the covering job');
+like($out, qr/--parent $sim_id/, 'and says to nest under it (or --allow-duplicate)');
+($rc, $out) = job_cmd($repo, 'post', '--json', '--title', 'camera shutter timeout fix again',
+	'--paths', 'public/js/camera.js', '--agent', 'sim-b', '--parent', $sim_id);
+is($rc, 0, 'the same post nested under the covering job succeeds');
+is($JSON->decode($out)->{job}{parent_id}, $sim_id, 'with the parent recorded');
 ($rc, $out) = job_cmd($repo, 'post', '--title', 'camera shutter timeout fix it again',
 	'--paths', 'public/js/camera.js', '--agent', 'sim-b', '--no-similar');
 is($rc, 0, '--no-similar skips the warning');
 unlike($out, qr/similar jobs already on the board/, 'the warning is skipped with --no-similar');
+
+# 25b. A title naming its owning job sets the parent; update --parent reparents.
+($rc, $out) = job_cmd($repo, 'post', '--json', '--agent', 'sim-c',
+	'--title', "shutter child slice (parent job $sim_id)");
+is($rc, 0, 'a post naming its parent job in the title succeeds');
+my $child = $JSON->decode($out)->{job};
+is($child->{parent_id}, $sim_id, 'the named parent is recorded without --parent');
+($rc, $out) = job_cmd($repo, 'post', '--json', '--agent', 'sim-c',
+	'--title', 'orphan slice job for reparenting', '--task', 'orphan-reparent');
+is($rc, 0, 'an unrelated top-level post still succeeds');
+my $orphan_id = $JSON->decode($out)->{job}{id};
+($rc, $out) = job_cmd($repo, 'update', '--id', $orphan_id, '--parent', $sim_id);
+is($rc, 0, 'update --parent reparents the orphan');
+($rc, $out) = job_cmd($repo, 'list', '--id', $orphan_id, '--json');
+is($JSON->decode($out)->{jobs}[0]{parent_id}, $sim_id, 'the new parent is on the board');
+($rc, $out) = job_cmd($repo, 'update', '--id', $sim_id, '--parent', $orphan_id);
+is($rc, 1, 'update --parent refuses a cycle');
+($rc, $out) = job_cmd($repo, 'update', '--id', $orphan_id, '--parent', 'none');
+is($rc, 0, 'update --parent none clears the parent');
+($rc, $out) = job_cmd($repo, 'list', '--id', $orphan_id, '--json');
+ok(!length($JSON->decode($out)->{jobs}[0]{parent_id} // ''), 'the parent is cleared');
 
 # 26. Overlaps report: shared code paths, dependencies and task slugs.
 ($rc, $out) = job_cmd($repo, 'post', '--json', '--agent', 'ov-a',

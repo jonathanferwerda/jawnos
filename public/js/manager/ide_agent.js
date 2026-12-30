@@ -1833,7 +1833,7 @@ function ideClaimsStop() {
 // (idePanelFiltersApply), which the poll calls beside ideAuditApply.
 var idePanelFilter = {
 	claims:   { q: '', status: 'all', sort: 'priority' },
-	progress: { q: '', status: 'all', priority: 'all', sort: 'priority' }
+	progress: { q: '', status: 'all', priority: 'all', sort: 'job' }
 };
 
 function idePanelState(which) {
@@ -1886,6 +1886,11 @@ function idePanelSortCmp(sort) {
 		var ia = $(a).attr('data-sort-id') || '';
 		var ib = $(b).attr('data-sort-id') || '';
 		var icmp = ia < ib ? -1 : (ia > ib ? 1 : 0);
+		if (sort === 'job') {
+			var na = parseInt(ia, 10), nb = parseInt(ib, 10);
+			if (!isNaN(na) && !isNaN(nb) && na !== nb) { return na - nb; }
+			return icmp;
+		}
 		if (sort === 'newest') { return (db - da) || (pb - pa) || icmp; }
 		if (sort === 'oldest') { return (da - db) || (pb - pa) || icmp; }
 		return (pb - pa) || (db - da) || icmp;

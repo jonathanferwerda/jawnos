@@ -175,14 +175,10 @@ foreach my $pj ( @prog_roots ) {
 	my ($d, $a, $o, $t) = $prog_rollup->($pj);
 	push @prog_projects, { %$pj, '__done' => $d, '__active' => $a, '__open' => $o, '__total' => $t, '__done_all' => ($t > 0 && $d == $t) ? 1 : 0, '__group' => ($t > 0 && $d == $t) ? 'done' : (($a > 0 || $d > 0) ? 'active' : 'open') };
 }
-@prog_projects = sort {
-	my $qa = $job_priority->($a); my $qb = $job_priority->($b);
-	my $pa = $qa ? 30 + $qa->{'rank'} : (($a->{'vote'} // '') eq 'up' ? 2 : ($a->{'vote'} // '') eq 'down' ? 0 : 1);
-	my $pb = $qb ? 30 + $qb->{'rank'} : (($b->{'vote'} // '') eq 'up' ? 2 : ($b->{'vote'} // '') eq 'down' ? 0 : 1);
-	($pb <=> $pa)
-		|| (($b->{'created_at'} // 0) <=> ($a->{'created_at'} // 0))
-		|| ($a->{'id'} cmp $b->{'id'})
-} @prog_projects;
+# Default order is job number: a project's place never moves because its
+# vote, priority label or dates changed. The Sort chips offer Priority,
+# Newest and Oldest as explicit alternatives (the browser re-sorts).
+@prog_projects = sort { ($a->{'id'} <=> $b->{'id'}) || ($a->{'id'} cmp $b->{'id'}) } @prog_projects;
 my @prog_singles = grep {
 	ref $_ eq 'HASH' && length($_->{'id'} // '')
 		&& !@{ $prog_kids{$_->{'id'}} || [] }
@@ -331,7 +327,8 @@ my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_to
 			</div>
 			<div class="claim_audit_filter_row claim_audit_sort_row" role="group" aria-label="<%= &subs::ui('Sort jobs') %>">
 				<span class="claim_audit_filter_label"><%= &subs::ui('Sort') %></span>
-				<button type="button" class="claim_audit_chip is_active" data-panel-filter-sort="priority" data-panel-filter-for="progress" aria-pressed="true"><%= &subs::ui('Priority') %></button>
+				<button type="button" class="claim_audit_chip is_active" data-panel-filter-sort="job" data-panel-filter-for="progress" aria-pressed="true"><%= &subs::ui('Job #') %></button>
+				<button type="button" class="claim_audit_chip" data-panel-filter-sort="priority" data-panel-filter-for="progress" aria-pressed="false"><%= &subs::ui('Priority') %></button>
 				<button type="button" class="claim_audit_chip" data-panel-filter-sort="newest" data-panel-filter-for="progress" aria-pressed="false"><%= &subs::ui('Newest') %></button>
 				<button type="button" class="claim_audit_chip" data-panel-filter-sort="oldest" data-panel-filter-for="progress" aria-pressed="false"><%= &subs::ui('Oldest') %></button>
 			</div>

@@ -1151,13 +1151,14 @@ sub intelligence_claim_remote_host {
 	return $forced if length $forced;
 	my $repo = (ref $opts{'repo'} eq 'HASH') ? $opts{'repo'} : $_claim_repo->();
 	return '' unless $repo;
-	return '' if $_claim_local_board->($repo);
 	my $me = eval { &subs::agent_host_sig() } || '';
-	my @cands;
-	my $coding = $_claim_coding_host->();
-	push @cands, $coding if length $coding;
-	push @cands, $opts{'host'} if defined $opts{'host'} && !ref $opts{'host'} && length $opts{'host'};
-	for my $h ( @cands ) {
+	my $opts_host = (defined $opts{'host'} && !ref $opts{'host'} && length $opts{'host'}) ? $opts{'host'} : '';
+	# A remote coding host owns the job files even when this checkout has
+	# local claim files of its own: the board the panes draw (and therefore
+	# every job action from them) follows the machine the coding work runs
+	# on, e.g. dev for a laptop. Only with no remote coding host does a
+	# local board keep its actions local.
+	for my $h (($_claim_coding_host->()), $opts_host) {
 		$h = $_claim_text->($h);
 		next unless length $h;
 		next if lc($h) eq 'local';
@@ -1217,11 +1218,16 @@ my $_claim_source_fetch = sub {
 	return $board;
 };
 
-# Prefer the local checkout when it has claims; otherwise look to the coding
-# agent's host, then the last board relayed here. That keeps a laptop or phone
-# current without asking it to carry the repo. prefer_cache asks for the last
-# relayed board first so a pane's first paint on a machine with no checkout does
-# not wait on the coding host; its own poll still brings the live board.
+# Prefer the board of the coding host the panes are pointed at: when the
+# coding agent runs on another machine (a laptop whose coding box is dev),
+# that machine owns the claim files, so its board wins even when this
+# checkout happens to hold local claims of its own. (The old rule returned
+# the local board whenever it had any active/stale claim, which pinned a
+# laptop with a stale local claim file to a board that never changed.)
+# With no remote coding host, prefer the local checkout, then the last
+# relayed board. prefer_cache asks for the last relayed board first so a
+# pane's first paint does not wait on the coding host; its own 3s poll
+# still brings the live board.
 my $_claim_live = sub {
 	my ($local, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -1230,20 +1236,29 @@ my $_claim_live = sub {
 	my $local_has = ($local->{'ok'}
 		&& ((ref $local->{'active'} eq 'ARRAY' && @{ $local->{'active'} })
 			|| (ref $local->{'stale'} eq 'ARRAY' && @{ $local->{'stale'} }))) ? 1 : 0;
-	return $local if $local_has;
-	if ($opts->{'prefer_cache'}) {
-		my $cached = $_claim_remote_read->($path);
-		my $cboard = $cached ? $cached->{'board'} : undef;
-		if (ref $cboard eq 'HASH' && ($cboard->{'ok'} // 1)) {
-			return { %{$cboard}, remote => 1, source => ($cached->{'source'} // '') };
-		}
-	}
 	my $host = defined $opts->{'host'} ? $_claim_text->($opts->{'host'}) : $_claim_coding_host->();
 	if (length $host) {
+		if ($opts->{'prefer_cache'}) {
+			my $cached = $_claim_remote_read->($path);
+			my $cboard = $cached ? $cached->{'board'} : undef;
+			if (ref $cboard eq 'HASH' && ($cboard->{'ok'} // 1)) {
+				return { %{$cboard}, remote => 1, source => ($cached->{'source'} // '') };
+			}
+		}
 		my $fetched = ref $opts->{'fetch'} eq 'CODE'
 			? $opts->{'fetch'}->($host)
 			: $_claim_source_fetch->($host, $path);
 		return { %{$fetched}, remote => 1, source => $host } if ref $fetched eq 'HASH';
+	}
+	else {
+		return $local if $local_has;
+		if ($opts->{'prefer_cache'}) {
+			my $cached = $_claim_remote_read->($path);
+			my $cboard = $cached ? $cached->{'board'} : undef;
+			if (ref $cboard eq 'HASH' && ($cboard->{'ok'} // 1)) {
+				return { %{$cboard}, remote => 1, source => ($cached->{'source'} // '') };
+			}
+		}
 	}
 	my $remote = $_claim_remote_read->($path);
 	my $board = $remote ? $remote->{'board'} : undef;

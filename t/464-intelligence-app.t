@@ -996,8 +996,9 @@ like($board->{'jobs'}->[0]{'created_at'}, qr/^\d+$/, 'created_at is an epoch num
 			raw => { ttl => 3600, claims => [ { id => '00000031', agent => 'local', task => 'here', worktree => $local, updated => $now - 60 } ] },
 			now => $now, ttl => 3600,
 			fetch => sub { push @asked, $_[0]; return $fetched });
-		is(scalar @asked, 0, 'a checkout with its own claims does not ask the coding host');
-		is($mine->{'active'}->[0]->{'id'}, '00000031', 'and keeps its own board');
+		is_deeply(\@asked, ['sig-devbox'], 'a checkout with its own claims still asks the remote coding host (dev owns the board)');
+		is($mine->{'active'}->[0]->{'id'}, '00000030', 'and shows the coding host board, not the stale local one');
+		is($mine->{'source'}, 'sig-devbox', 'naming the coding host');
 	}
 
 	my $state_path = "$dir/watch.json";
