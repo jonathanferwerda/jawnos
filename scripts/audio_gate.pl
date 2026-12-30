@@ -331,6 +331,7 @@ else {
 		beats_per_bar => $bpb,
 		expected      => $expected,
 		strict_count  => 0,
+		settle        => 1,
 		channel       => 0,
 	);
 	$report->{clicks} = {
@@ -451,6 +452,7 @@ my $four = {
 				beats_per_bar => $bpb,
 				expected      => $expected,
 				strict_count  => 0,
+				settle        => 1,
 				channel       => 0,
 			);
 			push @{ $four->{analyses} }, {

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7967 - studio P4 gate: align accent/regular click onsets and settle the start-edge click
 - v0.1.7966 - docs(jawnql): slice4 close-down handoff — normalizer v0.1.7918, shared seams/claims, remainder + blocked windows (job 00000704 open)
 - v0.1.7965 - jawnql slice 6b seam 4a (child 00000825): DataQuery JSON1/path helpers data_query_json_path/extract/type/valid/each/object/array + Loader/t/667 tests + docs 12.7; differential JSON1 corpus remainder noted.
 - v0.1.7964 - docs: Studio live smoke on the box with the UM2 - partial results (job 00000828)

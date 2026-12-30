@@ -133,6 +133,46 @@ my $left_silent = gate_analyse($right, channel => 0, bpm => 120, expected => 3);
 ok(!$left_silent->{passed}, 'the silent left channel has no onsets');
 like($left_silent->{reason}, qr/no click onset/, 'and says why');
 
+# --- engine clicks: the 1100 Hz accent and 900 Hz regular beat ---------------
+# The P4 gate's parched-back take has accented and regular tones; an energy
+# envelope places them 17-18 samples apart, which is a detector artifact, not
+# a timing error. The amplitude crossing of each click's own peak must agree.
+sub tone_samples {
+	my ($rate, $hz, $level) = @_;
+	my $len = int($rate * 0.020 + 0.5);
+	my $last = $len - 1;
+	my @out;
+	for my $i (0 .. $last) {
+		my $t = $i / $rate;
+		push @out, sin(2 * 3.14159265358979 * $hz * $t)
+			* sin(3.14159265358979 * $i / $last) * $level;
+	}
+	return \@out;
+}
+my ($accent_tone, $regular_tone) = (tone_samples(48_000, 1100, 1.0), tone_samples(48_000, 900, 0.72));
+my $tone_start = 4000;
+my $tone_total = $tone_start + 5 * 24_000 + 2000;
+my @tone = (0) x $tone_total;
+for my $beat (0 .. 4) {
+	my $at = $tone_start + $beat * 24_000;
+	my @src = $beat % 4 == 0 ? @$accent_tone : @$regular_tone;
+	for my $i (0 .. $#src) { $tone[$at + $i] += $src[$i] * 0.45; }
+}
+my @pcm = map { my $v = int($_ * 32768 + ($_ >= 0 ? 0.5 : -0.5)); $v > 32767 ? 32767 : $v < -32768 ? -32768 : $v } @tone;
+{
+	my $data = pack('v*', map { $_ & 0xFFFF } @pcm);
+	my $size = length $data;
+	my $header = pack('A4 V A4 A4 V v v V V v v A4 V',
+		'RIFF', 36 + $size, 'WAVE', 'fmt ', 16, 1, 1, 48_000,
+		48_000 * 2, 2, 16, 'data', $size);
+	open my $fh, '>:raw', "$dir/tones.wav" or die "cannot write tones.wav: $!";
+	print $fh $header, $data;
+	close $fh;
+}
+my $tone_pass = gate_analyse("$dir/tones.wav", bpm => 120, beats_per_bar => 4, expected => 5, settle => 1);
+ok($tone_pass->{passed}, 'the accented and regular engine tones align on the grid');
+cmp_ok($tone_pass->{max_delta}, '<=', 1, 'the accent is within one sample of the regular grid');
+
 # --- the card parser -------------------------------------------------------
 my $cards = put_file("$dir/cards", <<'CARDS');
  0 [Webcam         ]: USB-Audio - HD Pro Webcam C920

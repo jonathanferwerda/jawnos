@@ -57,6 +57,12 @@ our $gate_envelope_seconds = 0.002;
 our $gate_signal_floor     = 0.0002;
 our $gate_coarse_fraction  = 0.02;
 our $gate_fine_fraction    = 0.05;
+# The onset itself is the first raw sample at this fraction of each click's own
+# sample peak (the energy envelope only locates the click region). This keeps
+# the 900 Hz regular and 1100 Hz accented engine tones within one sample.
+our $gate_amplitude_fraction = 0.02;
+# How far back from the coarse envelope crossing the first carrier sample can sit.
+our $gate_onset_lookback_seconds = 0.004;
 our $gate_min_gap_seconds  = 0.05;
 our $gate_local_span_seconds = 0.05;
 
@@ -290,20 +296,40 @@ sub gate_find_onsets {
 			next;
 		}
 
-		# The click's own peak is within the next few milliseconds. Reading it
-		# locally is what removes the accent/regular level difference.
+		# The click's own sample peak is within the next few milliseconds, and
+		# its onset is the first sample over a small fraction of that peak.
+		# This is the amplitude crossing, not the energy-envelope crossing: on a
+		# patched-back UM2 take the 96-sample energy window sits differently on
+		# the 900 Hz regular and 1100 Hz accented tones and moved the onset by
+		# up to 18 samples between them, while the raw carrier crosses the same
+		# fraction of the click's own peak within one sample for both. The
+		# lookback reaches back from the coarse envelope crossing to the first
+		# carrier sample above the threshold.
 		my $end = $index + $local_span;
 		$end = $count if $end > $count;
-		my $local = 0;
-		for my $probe ($index .. $end - 1) {
-			$local = $envelope->[$probe] if $envelope->[$probe] > $local;
+		my $lookback = $opts->{lookback_samples};
+		$lookback = int($rate * $gate_onset_lookback_seconds)
+			unless defined $lookback && $lookback > 0;
+		my $region_start = $index - $lookback;
+		$region_start = 0 if $region_start < 0;
+		my $amplitude_fraction = $opts->{amplitude_fraction};
+		$amplitude_fraction = $gate_amplitude_fraction
+			unless defined $amplitude_fraction && $amplitude_fraction > 0;
+		my $sample_peak = 0;
+		for my $probe ($region_start .. $end - 1) {
+			my $value = abs $samples->[$probe];
+			$sample_peak = $value if $value > $sample_peak;
 		}
-		my $fine = $local * $fine_fraction;
-
+		my $threshold = $sample_peak * $amplitude_fraction;
 		my $onset = $index;
-		my $probe = $index;
-		$probe++ while $probe < $end && $envelope->[$probe] < $fine;
-		$onset = $probe if $probe < $end;
+		if ($threshold > 0) {
+			for my $probe ($region_start .. $end - 1) {
+				if (abs($samples->[$probe]) >= $threshold) {
+					$onset = $probe;
+					last;
+				}
+			}
+		}
 
 		push @onsets, $onset;
 		$index = $onset + $min_gap;
