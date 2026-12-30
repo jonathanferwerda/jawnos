@@ -17,6 +17,7 @@
 		<span class="coding_chat_title" style="flex:1;font-weight:bold;opacity:.85;"><%= $l %></span>
 		<span class="coding_chat_run" hint="Run number" style="font-size:11px;opacity:.5;font-variant-numeric:tabular-nums;white-space:nowrap;">#—</span>
 		<span class="coding_chat_diff" hint="Lines added and removed in this thread" style="font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap;opacity:.75;"></span>
+		<span class="coding_chat_agent" hint="The agent's name" style="font-size:11px;font-weight:600;opacity:.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:160px;"></span>
 		<span class="coding_chat_new hover" hint="Open another coding agent, with its own thread" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:16px;font-weight:bold;line-height:1;opacity:.6;padding:0 3px;">+</span>
 		<span class="coding_fixes_toggle hover" hint="Errors caught in the tree's log, and fixes staged for your word" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:12px;opacity:.6;">fixes <b class="coding_fixes_count" data-reading="coding.fixes.count">0</b></span>
 		<button type="button" class="coding_chat_stop hover" hint="Stop now" style="display:none;font:inherit;font-size:12px;padding:2px 7px;border-radius:5px;border:1px solid var(--line);background:transparent;color:inherit;opacity:.7;cursor:var(--jawnos-cursor-pointer, pointer);">stop</button>

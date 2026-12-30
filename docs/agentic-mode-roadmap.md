@@ -281,9 +281,13 @@ Tools:
   (Configure → Plat → Coding → Minutes per run, 30 minutes by default, capped at 240) whose
   time left rides the same instruction, with tools and model calls clipped to it, subagents
   inheriting the deadline and a wait for the person's yes pausing the clock; with Guard or Off one
-  `terminal` call may chain a whole survey, so several reads cost one turn. A
-  write task also has a survey budget: six read-only turns earn a warning and
-  twelve refuse a read-only reply (a shell survey included); a changed write to a
+  `terminal` call may chain a whole survey, so several reads cost one turn. A progress write
+  (a changed tracked or new file, bump, commit or land) resets the cycle's turns and wall clock,
+  with a lifetime cap four times the cycle (240 turns / 120 minutes): the MCP thread's cycle
+  rule, so a long job that keeps writing is not cut off mid-work. A write task also has a survey
+  budget: 40 percent of Turns per run earns a warning (24 by default) and Turns per run
+  refuses a read-only reply (60 by default; the same 40%/hard numbers as the MCP thread), and
+  past a spent cycle a look is refused while a write resets it; a changed write to a
   tracked or new file (a worktree new file included), bump or commit resets it (a scratch/checkpoint write, a no-op, a
   refused write or a write-scope subagent does not), and a write of identical
   content reports `no change` and does not reset it; the MCP thread follows the same

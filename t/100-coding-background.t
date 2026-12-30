@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: lib/JawnOS/Domain/Coding.pm perl/Coding.pl lib/JawnOS/Controller/manager_misc11.pm lib/JawnOS/Routes/manager_misc11.pm jawn public/js/manager/coding.js public/js/manager/coding/ public/js/manager/agents.js public/js/chunks/assistant/01_conversation.js public/js/manager/windows/01_storage.js templates/apps/coding_chat.html.ep
 # covers:    the Coding agent as a background process - its own queue, the run
 #           record the panel reattaches to, the master that leaves it alone on a
@@ -566,7 +567,7 @@ like(module_source('lib/JawnOS/Domain/Coding.pm'), qr/num_predict => 16384/,
 	}, undef, undef, 1);
 	is($state->{'state'}, 'failed', 'a run that uses its whole turn budget fails loudly');
 	like($state->{'error'} // '', qr/turn budget/, 'and says the budget ran out');
-	is($calls, 1, 'it still took the turn it had');
+	is($calls, 4, 'it took the one look it had, then refused further looks and stopped after three');
 }
 
 # --- a cache-evicting tool makes the run re-warm its own prefix ---------------

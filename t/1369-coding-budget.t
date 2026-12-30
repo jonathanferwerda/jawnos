@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: lib/JawnOS/Domain/Coding.pm lib/JawnOS/Domain/Coding2.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Manager/Part29.pm perl/help.pl perl/help/code_02_runtime.pl perl/help/topics_configure.pl templates/apps/ide_agent.html.ep templates/apps/coding_chat.html.ep templates/configure/plat_setting_list.html.ep public/js/manager/coding.js public/js/manager/ide_agent.js perl/help/topics_apps.pl
 # covers:    The coding run's turn budget is visible to the model, the shell can
 #           carry a whole survey in Guard/Off, a long thread compacts itself
@@ -52,6 +53,30 @@ like(&subs::coding_turn_note(126, 250), qr/Do not survey further/,
 is(&subs::coding_turn_note(0, 250), '', 'no turn is no note');
 is(&subs::coding_turn_note(3, 0), '', 'no budget is no note');
 
+like(&subs::coding_turn_note(61, 60), qr/turn budget for this cycle is spent/,
+	'a spent turn cycle says so and asks for a write');
+like(&subs::coding_turn_note(1, 60, 61, 240), qr/Run total: 61 of 240 turns\./,
+	'the note names the run total against the lifetime cap');
+like(&subs::coding_wall_note(120, 1800, 3600, 7200), qr/Run total: 60m of 120m left\./,
+	'the wall note names the lifetime time left');
+is(&subs::coding_run_turn_lifetime(), 240, 'the lifetime turn cap is four times the cycle');
+is(&subs::coding_run_wall_lifetime_seconds(), 120 * 60, 'the lifetime wall cap is four times the cycle');
+like(&subs::coding_wall_lifetime_stop_text(7200), qr/120-minute lifetime wall-clock budget across writes/,
+	'a spent lifetime says it is across writes');
+like(&subs::coding_turn_lifetime_stop_text(240), qr/240-turn lifetime budget across writes/,
+	'a spent lifetime turn cap says so too');
+like(&subs::coding_cycle_refusal(61, 60, 0, 1800), qr/^refused: the 60-turn budget for this cycle is spent/,
+	'the cycle refusal names the spent turn budget');
+like(&subs::coding_cycle_refusal(5, 60, 0, 1800), qr/^refused: the 30-minute wall-clock budget for this cycle is spent/,
+	'and the spent wall budget');
+is(&subs::coding_action_cycle_ok({ action => 'write', path => 'lib/x.pl' }), 1, 'a write is allowed past the cycle');
+is(&subs::coding_action_cycle_ok({ action => 'patch', path => 'lib/x.pl' }), 1, 'a patch is allowed past the cycle');
+is(&subs::coding_action_cycle_ok({ action => 'read', path => 'lib/x.pl' }), 0, 'a read is refused past the cycle');
+is(&subs::coding_action_cycle_ok({ action => 'test' }), 1, 'a test is exempt past the cycle');
+is(&subs::coding_action_cycle_ok({ action => 'say', text => 'done' }), 1, 'a final answer is allowed past the cycle');
+is(&subs::coding_action_cycle_ok({ action => 'write', path => '.shots/AGENT-CHECKPOINT.md' }), 0,
+	'a scratch/checkpoint write does not reset or pass the cycle');
+
 # --- the configured budget is capped at 300 ----------------------------------
 {
 	local *subs::setting_grabber = sub { '999' };
@@ -63,7 +88,11 @@ is(&subs::coding_turn_note(3, 0), '', 'no budget is no note');
 }
 
 # --- the wall-clock budget: note, setting, stop wording ----------------------
-is(&subs::coding_wall_note(0, 1800), '', 'no time left is no note');
+# --- the wall-clock budget: note, setting, stop wording ----------------------
+like(&subs::coding_wall_note(0, 1800), qr/time budget for this cycle is spent/,
+	'no time left says the cycle budget is spent and to write');
+like(&subs::coding_wall_note(0, 1800), qr/a changed write resets the turn and time budget/,
+	'and names what resets it');
 is(&subs::coding_wall_note(300, 0), '', 'no wall budget is no note');
 like(&subs::coding_wall_note(1700, 1800), qr/Time left in this run: 29m of 30m\./,
 	'the note names the time left and the budget');
@@ -121,13 +150,20 @@ like($coding, qr/coding_compact_wanted\(\$prior\)/,
 	'the run job asks whether the thread should compact first');
 like($coding, qr/action\s+=> \{ action => 'compact' \}/,
 	'and the compaction is a step the person can see');
-like($coding, qr/coding_turn_note\(\$tries, \$turn_max\)/,
-	'every run call carries the turn note');
-like($coding, qr/coding_turn_note\(\$turns, \$child_turns\)/,
+like($coding, qr/coding_turn_note\(\$cycle_turns, \$turn_max, \$tries, \$turn_lifetime\)/,
+	'every run call carries the cycle turn note and the run total');
+like($coding, qr/coding_turn_note\(\$child_cycle_turns, \$child_turns, \$turns, \$child_turn_lifetime\)/,
 	'and a subagent call carries its own');
 like($coding, qr/coding_run_wall_seconds\(\)/, 'the run job reads the wall-clock budget');
-like($coding, qr/coding_wall_note\(\$wall_left->\(\), \$wall_budget\)/, 'every run call carries the time-left note');
+like($coding, qr/coding_wall_note\(\$wall_left->\(\), \$wall_budget, \$wall_lifetime_left->\(\), \$wall_lifetime\)/, 'every run call carries the time-left note and the lifetime left');
 like($coding, qr/coding_wall_note\(\$child_wall_left->\(\), \$child_wall_budget\)/, 'and every subagent call carries it too');
+like($coding, qr/coding_action_progress\(\$action, \$obs\)\s*\)\s*\{\s*\n\s*my \$used = \$wall_budget - \$wall_left->\(\);/, 'a progress write folds the cycle time into the lifetime and resets the cycle');
+like($coding, qr/\$cycle_turns = 0;/, 'and resets the cycle turn count');
+like($coding, qr/\$wall_lifetime_left->\(\) <= 0/, 'the loop checks the lifetime wall cap');
+like($coding, qr/\$tries >= \$turn_lifetime/, 'and the lifetime turn cap');
+like($coding, qr/coding_action_cycle_ok\(\$action\)/, 'a spent cycle refuses looks through the cycle-ok predicate');
+like($coding, qr/coding_cycle_refusal\(\$cycle_turns, \$turn_max/, 'and names the spent budget');
+like($coding, qr/\$child_cycle_turns = 0;/, 'a write child resets its cycle on a progress write too');
 like($coding, qr/wall_stop_now/, 'the loop has a wall-clock stop helper');
 like($coding, qr/'stop_reason'\}\s*=\s*'wall clock'/, 'a spent wall clock is recorded on the run');
 like($coding, qr/wall_deadline => \$wall_deadline->\(\)/, 'tool calls carry the run deadline');
@@ -225,6 +261,38 @@ unlike(source('templates/apps/coding_chat.html.ep'), qr/placeholder="[^"]*\/comp
 	'and the placeholder itself stays short');
 like(source('templates/configure/plat_setting_list.html.ep'), qr/max="300"/,
 	'Plat offers at most 300 turns');
+
+# --- the thread agent's name beside the diff tally and on the claim board ---
+is(&subs::coding_agent_name(''), '', 'no conversation is no agent name');
+like(source('templates/apps/ide_agent.html.ep'), qr/class="ide_agent_chat_agent"/,
+	'the IDE header carries the agent name beside the diff tally');
+like(source('templates/apps/coding_chat.html.ep'), qr/class="coding_chat_agent"/,
+	'the floating chat header carries it too');
+like(source('public/js/manager/coding.js'), qr/function codingChatAgentNameShow\b/,
+	'one helper paints the agent name');
+like(source('public/js/manager/ide_agent.js'), qr/codingChatAgentNameShow\(p, \(r && r\.agent_name\)/,
+	'the thread reply paints it');
+like(source('lib/JawnOS/Controller/manager_misc11.pm'),
+	qr/agent_name => \(\$kind eq 'coding' \? &subs::coding_agent_name\(\$name\)/,
+	'the thread route carries the agent name');
+like(source('lib/JawnOS/Domain/Coding.pm'),
+	qr/agent_name\s+=> &coding_agent_name\(\$state->\{'conversation'\} \/\/ ''\)/,
+	'the run view carries it too');
+{
+	require File::Temp;
+	my $dir = File::Temp::tempdir(CLEANUP => 1);
+	open(my $fh, '>:raw', "$dir/names.json") or die $!;
+	print $fh '{"maeve":{"agent":"mcp:zed/abc123","name":"Maeve"}}';
+	close $fh;
+	my $board = &subs::intelligence_claim_board(
+		raw => { claims => [ { id => '00000001', agent => 'mcp:zed/abc123', task => 't', updated => time() } ],
+			overlaps => [], worktrees => [], jobs => [], teams => [], peasants => [] },
+		dir => $dir, now => time(), ttl => 3600,
+	);
+	my $row = $board->{'active'}[0] || {};
+	is($row->{'name'}, 'Maeve', 'the claim board shows the agent name instead of the uuid');
+	is($row->{'agent'}, 'mcp:zed/abc123', 'and keeps the agent id for the tooltip');
+}
 
 my $help = source('perl/help/topics_apps.pl');
 like($help, qr/typing \/compact in the composer/,

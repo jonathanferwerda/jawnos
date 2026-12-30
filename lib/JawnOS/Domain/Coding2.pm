@@ -876,6 +876,10 @@ sub coding_run_subagent {
 				$child_keep_thinking, { run => $opt->{'run'}, why => $why, privacy_scope => $opt->{'privacy_scope'} });
 		};
 		my $turns = 0;
+		# The child's own cycle count and lifetime turn cap across progress resets,
+		# the same shape as the run loop (MCP survey parity).
+		my $child_cycle_turns = 0;
+		my $child_turn_lifetime = $child_turns * $subs::coding_budget_lifetime_mult;
 		my $child_parse_fail_streak = 0;
 		my $child_force_no_thinking = 0;
 		my $last_act;
@@ -894,7 +898,8 @@ sub coding_run_subagent {
 		my ($batch_bounced, $batch_seen) = (0, 0);
 		my $parent = $opt->{'parent_pid'} || 0;
 		my $child_last_thinking;
-		while ($turns++ < $child_turns) {
+		while ($turns++ < $child_turn_lifetime) {
+			$child_cycle_turns++;
 			# A child outlives nothing: if the process that started it is gone,
 			# it must not keep writing to the tree for a run nobody is watching.
 			die "the parent process is gone\n" if $parent && !kill(0, $parent);
@@ -933,7 +938,7 @@ sub coding_run_subagent {
 				$opt->{'model'}, $opt->{'fallback'},
 				[ { role => 'system', content => $system },
 				  { role => 'user', content => $child_call_win->{'text'} },
-				  { role => 'user', content => $child_survey_prefix . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, cat, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $child_turns) . "\n" . &coding_wall_note($child_wall_left->(), $child_wall_budget) . "\n" . &coding_time_line() . (length $child_agent_line ? "\n" . $child_agent_line : '') } ],
+				  { role => 'user', content => $child_survey_prefix . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, cat, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($child_cycle_turns, $child_turns, $turns, $child_turn_lifetime) . "\n" . &coding_wall_note($child_wall_left->(), $child_wall_budget) . "\n" . &coding_time_line() . (length $child_agent_line ? "\n" . $child_agent_line : '') } ],
 				$child_thinking, 'coding_assistant', &subs::coding_wall_model_opt({ run => $opt->{'run'}, json => 1, cache_note => $child_cache_note, privacy_scope => $opt->{'privacy_scope'} }, $child_wall_deadline)
 			);
 			my $text = &subs::ai_parts_text($parts, 'text');
@@ -950,7 +955,7 @@ sub coding_run_subagent {
 					$opt->{'model'}, $opt->{'fallback'},
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $retry_win->{'text'} },
-					  { role => 'user', content => $child_survey_prefix . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, cat, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $child_turns) . "\n" . &coding_wall_note($child_wall_left->(), $child_wall_budget) . "\n" . &coding_time_line() . (length $child_agent_line ? "\n" . $child_agent_line : '') } ],
+					  { role => 'user', content => $child_survey_prefix . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, cat, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($child_cycle_turns, $child_turns, $turns, $child_turn_lifetime) . "\n" . &coding_wall_note($child_wall_left->(), $child_wall_budget) . "\n" . &coding_time_line() . (length $child_agent_line ? "\n" . $child_agent_line : '') } ],
 					'', 'coding_assistant', &subs::coding_wall_model_opt({ run => $opt->{'run'}, json => 1, num_predict => 16384, cache_note => 'subagent retry (thinking off, raised output)', privacy_scope => $opt->{'privacy_scope'} }, $child_wall_deadline)
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
@@ -981,7 +986,7 @@ sub coding_run_subagent {
 					$opt->{'model'}, $opt->{'fallback'},
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $retry_win->{'text'} },
-					  { role => 'user', content => $child_survey_prefix . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, cat, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $child_turns) . "\n" . &coding_wall_note($child_wall_left->(), $child_wall_budget) . "\n" . &coding_time_line() . (length $child_agent_line ? "\n" . $child_agent_line : '') } ],
+					  { role => 'user', content => $child_survey_prefix . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, cat, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($child_cycle_turns, $child_turns, $turns, $child_turn_lifetime) . "\n" . &coding_wall_note($child_wall_left->(), $child_wall_budget) . "\n" . &coding_time_line() . (length $child_agent_line ? "\n" . $child_agent_line : '') } ],
 					'', 'coding_assistant', &subs::coding_wall_model_opt({ run => $opt->{'run'}, json => 1, num_predict => 16384, cache_note => 'subagent retry (thinking off, raised output)', privacy_scope => $opt->{'privacy_scope'} }, $child_wall_deadline)
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
@@ -1027,8 +1032,18 @@ sub coding_run_subagent {
 				&& &coding_action_read_only($act)) {
 				$child_survey_refused = "refused: the survey budget is spent ($child_read_streak turns without a write). Read-only actions are closed for this task; write or patch with what you have, or reply done and say what is still missing.";
 			}
-			my $bounce = length $child_survey_refused ? '' : &coding_batch_bounce($act, 1, $batch_bounced, $batch_seen);
-			if (length $child_survey_refused) {
+			# A spent cycle refuses looks in a write child too; a progress write
+			# resets the cycle (below), a final answer and test/land still run.
+			my $child_budget_refused = '';
+			if ($scope eq 'write' && $child_cycle_turns > $child_turns
+				&& !&subs::coding_action_cycle_ok($act)) {
+				$child_budget_refused = &subs::coding_cycle_refusal($child_cycle_turns, $child_turns, $child_wall_left->(), $child_wall_budget);
+			}
+			my $bounce = (length $child_survey_refused || length $child_budget_refused) ? '' : &coding_batch_bounce($act, 1, $batch_bounced, $batch_seen);
+			if (length $child_budget_refused) {
+				$obs = $child_budget_refused;
+			}
+			elsif (length $child_survey_refused) {
 				$obs = $child_survey_refused;
 			}
 			elsif (length $bounce) {
@@ -1127,14 +1142,21 @@ sub coding_run_subagent {
 			push @lines, 'OBSERVATION: ' . (defined $obs ? $obs : '');
 			my $child_digest = &coding_reasoning_digest($reasoning);
 			push @lines, 'NOTE: ' . $child_digest if length $child_digest;
-			$child_read_streak = &coding_survey_streak($child_read_streak, $act, length $child_survey_refused ? 1 : 0, $obs)
+			$child_read_streak = &coding_survey_streak($child_read_streak, $act, (length $child_survey_refused || length $child_budget_refused) ? 1 : 0, $obs)
 				if $scope eq 'write';
+			# A progress write in a write child resets its cycle turns, the same
+			# rule the parent run and the MCP thread follow.
+			if ($scope eq 'write' && !length $child_budget_refused && !length $child_survey_refused
+				&& (defined $obs ? $obs : '') !~ /^refused:/ && &subs::coding_action_progress($act, $obs)) {
+				$child_cycle_turns = 0;
+			}
 			# A test run or a landing is exempt from the child's turn and
 			# wall-clock budget: free its turn and add the time it took back.
 			if (!ref $act->{'actions'} && ($verb eq 'test' || $verb eq 'land')
 				&& (defined $obs ? $obs : '') !~ /^refused:/) {
 				$child_wall_extra += (Time::HiRes::time() - $child_action_t0);
 				$turns-- if $turns > 0;
+				$child_cycle_turns-- if $child_cycle_turns > 0;
 			}
 			$last_act = $act;
 		}
@@ -2801,6 +2823,10 @@ sub coding_run_job {
 	# Wall-clock seconds spent in a test run or a landing (exempt from the run's
 	# budget: finishing the work is not surveying). Added back by $wall_left.
 	my $wall_exempt = 0;
+	# Seconds folded from finished cycles on a progress write, and the lifetime
+	# cap across write resets (four times the cycle, the MCP thread's ceiling).
+	my $wall_spent = 0;
+	my $wall_lifetime = &subs::coding_run_wall_lifetime_seconds();
 	# Wall-clock seconds refunded for team waits in this run, capped by
 	# coding_wait_refund so a waiting leader cannot hold the run open forever.
 	my $wait_exempt = 0;
@@ -2838,8 +2864,13 @@ sub coding_run_job {
 	my $wall_left = sub {
 		return $wall_budget - ((time() - $wall_start) - $wall_paused - $wall_exempt);
 	};
+	my $wall_lifetime_left = sub {
+		my $used = $wall_budget - $wall_left->();
+		my $left = $wall_lifetime - ($wall_spent + ($used > 0 ? $used : 0));
+		return $left > 0 ? $left : 0;
+	};
 	my $wall_deadline = sub {
-		my $left = $wall_left->();
+		my $left = $wall_lifetime_left->();
 		return time() + ($left > 0 ? $left : 0);
 	};
 	my $wall_pause = sub {
@@ -2852,13 +2883,13 @@ sub coding_run_job {
 		return wantarray ? @out : $out[0];
 	};
 	my $wall_stop_now = sub {
-		my ($steps_ref) = @_;
+		my ($steps_ref, $text) = @_;
 		$state->{'steps'} = $steps_ref if ref $steps_ref eq 'ARRAY';
 		$state->{'stop_reason'} = 'wall clock';
 		$state->{'updated'} = &subs::rightNow();
 		&coding_run_state_save($id, $state);
 		&coding_run_push($id, $conversation, $state);
-		return &subs::coding_wall_stop_text($wall_budget);
+		return defined $text && length $text ? $text : &subs::coding_wall_stop_text($wall_budget);
 	};
 	my $wall_model_opt = sub {
 		return &subs::coding_wall_model_opt($_[0], $wall_deadline->());
@@ -3018,6 +3049,11 @@ sub coding_run_job {
 		}
 		my $master = $ENV{JAWNOS_MASTER_PID} || 0;
 		my $tries = 0;
+		# The cycle's own turn count (reset by a progress write, like the MCP
+		# survey cycle) and the lifetime cap across resets.
+		my $cycle_turns = 0;
+		my $turn_lifetime = &subs::coding_run_turn_lifetime();
+		my $cycle_refused_streak = 0;
 		# Consecutive turns that only read (or checked) since the last write.
 		# Past the survey budget the instruction says to write, and a read-only
 		# reply is refused rather than executed.
@@ -3106,12 +3142,24 @@ sub coding_run_job {
 				});
 			};
 		}
-		while ($tries++ < $turn_max) {
+		while (1) {
 			# The master owns this process. If it was SIGKILLed, there is
 			# nobody left to report to; stop between steps rather than keep
 			# changing the tree for a house that is gone.
 			if ($master && !kill(0, $master)) { $error = 'the master that owns this worker is gone'; last; }
-			if ($wall_left->() <= 0) { $error = $wall_stop_now->(\@steps); last; }
+			# The lifetime cap across write resets (four times the cycle, the
+			# MCP thread's ceiling): a spent lifetime ends the run; a spent
+			# cycle only closes reads and lets a changed write reset it.
+			if ($wall_lifetime_left->() <= 0) {
+				$error = $wall_stop_now->(\@steps, &subs::coding_wall_lifetime_stop_text($wall_lifetime));
+				last;
+			}
+			if ($tries >= $turn_lifetime) {
+				$error = &subs::coding_turn_lifetime_stop_text($turn_lifetime);
+				last;
+			}
+			$tries++;
+			$cycle_turns++;
 			$claim_pulse->('turn');
 			if (&coding_run_cancel_requested($id)) { $final = 'Stopped at your request.'; last; }
 			my $fresh = &coding_run_state_load($id);
@@ -3253,7 +3301,7 @@ sub coding_run_job {
 				$model, $fallback,
 				[ { role => 'system', content => $system },
 				  { role => 'user', content => $call_win->{'text'} },
-				  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, cat, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_wall_note($wall_left->(), $wall_budget) . "\n" . &coding_time_line() . (length $agent_line ? "\n" . $agent_line : '') } ],
+				  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, cat, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($cycle_turns, $turn_max, $tries, $turn_lifetime) . "\n" . &coding_wall_note($wall_left->(), $wall_budget, $wall_lifetime_left->(), $wall_lifetime) . "\n" . &coding_time_line() . (length $agent_line ? "\n" . $agent_line : '') } ],
 				$turn_thinking, 'coding_assistant', $wall_model_opt->({ on_delta => $sink, run => $id, json => 1, cache_note => $cache_note, privacy_scope => $privacy_scope })
 			);
 			my $text = &subs::ai_parts_text($parts, 'text');
@@ -3276,7 +3324,7 @@ sub coding_run_job {
 					$model, $fallback,
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $retry_win->{'text'} },
-					  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, cat, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_wall_note($wall_left->(), $wall_budget) . "\n" . &coding_time_line() . (length $agent_line ? "\n" . $agent_line : '') } ],
+					  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, cat, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($cycle_turns, $turn_max, $tries, $turn_lifetime) . "\n" . &coding_wall_note($wall_left->(), $wall_budget, $wall_lifetime_left->(), $wall_lifetime) . "\n" . &coding_time_line() . (length $agent_line ? "\n" . $agent_line : '') } ],
 					'', 'coding_assistant', $wall_model_opt->({ on_delta => $sink, run => $id, json => 1, num_predict => 16384, cache_note => 'retry (thinking off, raised output)', privacy_scope => $privacy_scope })
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
@@ -3337,7 +3385,7 @@ sub coding_run_job {
 					$model, $fallback,
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $retry_win->{'text'} },
-					  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, cat, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_wall_note($wall_left->(), $wall_budget) . "\n" . &coding_time_line() . (length $agent_line ? "\n" . $agent_line : '') } ],
+					  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, cat, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($cycle_turns, $turn_max, $tries, $turn_lifetime) . "\n" . &coding_wall_note($wall_left->(), $wall_budget, $wall_lifetime_left->(), $wall_lifetime) . "\n" . &coding_time_line() . (length $agent_line ? "\n" . $agent_line : '') } ],
 					'', 'coding_assistant', $wall_model_opt->({ on_delta => $sink, run => $id, json => 1, num_predict => 16384, cache_note => 'retry (thinking off, raised output)', privacy_scope => $privacy_scope })
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
@@ -3388,10 +3436,13 @@ sub coding_run_job {
 			$error = '';
 			$parse_fail_streak = 0;
 			$force_no_thinking = 0;
-			# No new action starts once the wall clock is spent; a final say/done
-			# still carries the answer.
+			# Past the cycle budget a write-phase run may only write (which resets
+			# the cycle), answer or take an exempt test/land/wait; a look is
+			# refused below the way the MCP thread's hard survey limit refuses
+			# reads. A non-write task stops at its cycle as before.
 			my $verb_wall = $action->{'action'} // '';
-			if ($wall_left->() <= 0 && $verb_wall ne 'say' && $verb_wall ne 'done') {
+			my $cycle_spent = ($wall_left->() <= 0 || $cycle_turns > $turn_max) ? 1 : 0;
+			if ($cycle_spent && $phase ne 'write' && $verb_wall ne 'say' && $verb_wall ne 'done') {
 				$error = $wall_stop_now->(\@steps);
 				last;
 			}
@@ -3435,6 +3486,12 @@ sub coding_run_job {
 				&& &coding_action_read_only($action)) {
 				$survey_refused = "refused: the survey budget is spent ($read_streak turns without a write). Read-only actions (including terminal) are closed for this task; write or patch with what you have, or reply done and say what is still missing.";
 			}
+			# A spent cycle refuses looks the way the MCP hard limit does; a
+			# progress write, a final answer and an exempt test/land/wait still run.
+			my $budget_refused = '';
+			if (!$gated && $phase eq 'write' && $cycle_spent && !&subs::coding_action_cycle_ok($action)) {
+				$budget_refused = &subs::coding_cycle_refusal($cycle_turns, $turn_max, $wall_left->(), $wall_budget);
+			}
 			my $refused_step_verb = '';
 			my $stopped_verb = '';
 			if ($gated) {
@@ -3445,6 +3502,7 @@ sub coding_run_job {
 				$state->{'updated'} = &subs::rightNow();
 			}
 			if ($gated) { }
+			elsif (length $budget_refused) { $obs = $budget_refused; }
 			elsif (length $survey_refused) { $obs = $survey_refused; }
 			elsif (($action->{'action'} // '') eq 'agent') {
 				my @tasks = &coding_action_tasks($action);
@@ -3787,6 +3845,7 @@ sub coding_run_job {
 					$wall_exempt += $elapsed;
 				}
 				$tries-- if $tries > 0;
+				$cycle_turns-- if $cycle_turns > 0;
 			}
 			# One step per batch item and per child, so a batch reads as the
 			# parallel work it was; the reasoning belongs to the turn, so only
@@ -3835,9 +3894,33 @@ sub coding_run_job {
 			# The survey streak: a progress turn resets it, a read-only turn
 			# advances it, and a refused turn or a check (run/test/a non-read
 			# terminal) leaves it alone — none of those looked any further.
-			my $refused_turn = ($gated || length $survey_refused
+			my $refused_turn = ($gated || length $budget_refused || length $survey_refused
 				|| (defined $obs && $obs =~ /^refused:/)) ? 1 : 0;
 			$read_streak = &coding_survey_streak($read_streak, $action, $refused_turn, $obs);
+			# A progress write (a changed tracked or new file, bump, commit or
+			# land) resets the cycle's turns and clock, folding the cycle's
+			# elapsed time into the lifetime total: the same rule the MCP
+			# thread uses on a changed write, so a job that keeps writing is
+			# not cut off mid-work. Refused, no-op, rolled-back and scratch
+			# writes do not count.
+			if ($phase eq 'write' && !$refused_turn && &subs::coding_action_progress($action, $obs)) {
+				my $used = $wall_budget - $wall_left->();
+				$wall_spent += $used if $used > 0;
+				$wall_start = time();
+				$wall_paused = 0;
+				$wall_exempt = 0;
+				$wait_exempt = 0;
+				$cycle_turns = 0;
+				$cycle_refused_streak = 0;
+			}
+			# A spent cycle refuses looks; three in a row are a loop, so the
+			# run stops instead of paying for more of the same.
+			if (length $budget_refused && ++$cycle_refused_streak >= 3) {
+				$error = $cycle_turns > $turn_max
+					? "the run used its $turn_max-turn budget without finishing; the worktree may hold a partial change"
+					: &subs::coding_wall_stop_text($wall_budget);
+				last;
+			}
 			push @lines, 'ACTION: ' . encode_json($action);
 			push @lines, 'OBSERVATION: ' . (defined $obs ? $obs : '');
 			# Carry one line of the reasoning forward: it is the plan the
@@ -3925,12 +4008,12 @@ sub coding_run_job {
 		# A run that used its whole budget without a final answer is not a
 		# success: say so, or the panel would show the last step as if the work
 		# had finished cleanly.
-		if (!length $final && !length $error && $wall_left->() <= 0) {
-			$error = &subs::coding_wall_stop_text($wall_budget);
+		if (!length $final && !length $error && $wall_lifetime_left->() <= 0) {
+			$error = &subs::coding_wall_lifetime_stop_text($wall_lifetime);
 			$state->{'stop_reason'} = 'wall clock';
 		}
-		if (!length $final && !length $error && $tries > $turn_max) {
-			$error = "the run used its $turn_max-turn budget without finishing; the worktree may hold a partial change";
+		if (!length $final && !length $error && $tries >= $turn_lifetime) {
+			$error = &subs::coding_turn_lifetime_stop_text($turn_lifetime);
 		}
 		# The transcript is the next turn's memory, so it must not say "done"
 		# for a run that failed. Put the reason in the record instead. The ask is

@@ -1252,6 +1252,7 @@ function ideAgentSelect(name, host, title) {
 		var p = ideAgentPanel();
 		if (!p.length || (p.attr('conversation') || '') !== name) { return; }
 		if (r && r.title) { ideAgentTitleShow(r.title, name); }
+		if (typeof codingChatAgentNameShow === 'function') { codingChatAgentNameShow(p, (r && r.agent_name) || ''); }
 		if (r && r.config) {
 			// A thread reply may carry the new-conversation defaults at the
 			// top level rather than nested in config; fold them in either way

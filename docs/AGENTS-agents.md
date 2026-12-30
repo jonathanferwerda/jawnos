@@ -89,19 +89,27 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   at 240): the instruction beside each turn names the time left and past half tells the agent
   to write and finish, every tool and model call is clipped to the remaining time (the `run`
   verb gets a 600-second timeout of its own), subagents inherit the deadline, waiting for a
-  person's yes pauses the clock, and a run that spends the clock stops with `stop_reason`
+  person's yes pauses the clock, and a run that spends its lifetime stops with `stop_reason`
   `wall clock` and says the worktree may hold a partial change. Running tests (`test`) and
   landing (`land`) are exempt from the turn and wall-clock budgets: their turn is free and
   their wall time is added back, so a long suite or a landing queue wait does not spend the
   budget or stop the run.
-  A write task also has a **survey budget**: after six turns that only read, the
-  instruction says to stop surveying; after twelve, a read-only reply (including a shell survey) is refused. Only
+  **Progress parity with the MCP thread.** The cycle budget is Turns per run and Minutes per run,
+  and a progress write — a changed tracked or new file, bump, commit or land — resets the cycle's
+  turns and wall clock, folding the cycle's time into a lifetime total capped at four times the
+  cycle (240 turns and 120 minutes by default, like the MCP thread's lifetime ceiling). Past a
+  spent cycle (write tasks only) a look is refused and only a write/patch/cat write, bump,
+  commit, land, `say`/`done`, `test` and a wait run; three refused looks in a row end the run. The
+  run total (`Run total: N of M turns`, `Run total: Nm of Mm left`) rides every turn's instruction.
+  A write task also has a **survey budget**: after the soft limit (40 percent of Turns per run, 24
+  by default, like the MCP soft line) the instruction says to stop surveying; at Turns per run
+  (60 by default, the MCP hard line) a read-only reply (including a shell survey) is refused. Only
   read-only turns advance it — checks (`run`/`test`, a build-shaped `terminal`) and refused turns leave it
   where it was, and two survey refusals in a row end the run. A changed write to a
   tracked or new file (including a new file in a worktree, alone or in a batch),
   bump or commit resets it; a scratch/checkpoint write (`.shots/`), a
   no-op, a refused or rolled-back write or a write-scope subagent does not. The soft/hard limits are per conversation (`coding_survey_soft_`/`coding_survey_hard_`,
-  else the mail app's, else 6/12). A subagent has the same budget (see `agent`), and
+  else the mail app's, else 40% of Turns per run / Turns per run). A subagent has the same budget (see `agent`), and
   its own turn and time budget: it defaults to the run's 60 turns (up to 300)
   and the `agent` child gets the read-only investigation verbs (`list`, `read`,
   `grep`, `git`, `tests_for`, `test`, `locate`, `help`, `semantic`, `run`). A

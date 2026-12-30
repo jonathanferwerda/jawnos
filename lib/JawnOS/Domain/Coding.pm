@@ -107,20 +107,43 @@ sub coding_run_wall_seconds {
 	return &coding_run_minutes_setting() * 60;
 }
 
+# The lifetime caps across progress resets, mirroring the MCP thread's survey
+# budget (McpSurvey): a changed write resets the cycle's turns and wall clock,
+# and the lifetime cap is four times the cycle (Turns per run and Minutes per
+# run), so a long job that keeps writing is not cut off mid-work while a run
+# that never finishes still stops. Pure settings reads.
+our $coding_budget_lifetime_mult = 4;
+
+sub coding_run_turn_lifetime {
+	return &coding_run_turn_max() * $coding_budget_lifetime_mult;
+}
+
+sub coding_run_wall_lifetime_seconds {
+	return &coding_run_wall_seconds() * $coding_budget_lifetime_mult;
+}
+
 # The instruction beside the history names the turn and its budget. A model
 # cannot manage a budget it cannot see: past the halfway mark it is told to
 # write with what it has and finish, rather than survey the tree for another
 # turn. Pure, so the wording is tested without a run.
 sub coding_turn_note {
-	my ($turn, $turn_max) = @_;
+	my ($turn, $turn_max, $total, $total_max) = @_;
 	$turn = (defined $turn && "$turn" =~ /^\d+$/) ? $turn + 0 : 0;
 	$turn_max = (defined $turn_max && "$turn_max" =~ /^\d+$/) ? $turn_max + 0 : 0;
 	return '' unless $turn > 0 && $turn_max > 0;
 	my $note = "Turn $turn of $turn_max.";
-	if ($turn * 2 > $turn_max) {
+	if ($turn > $turn_max) {
+		$note .= " The turn budget for this cycle is spent: write or patch with what"
+			. " you have now; a changed write resets the turn and time budget, reads"
+			. " are closed until then.";
+	}
+	elsif ($turn * 2 > $turn_max) {
 		$note .= " You are past half the turn budget: write what you have now"
 			. " (patch, test, bump, commit, land). Do not survey further; if"
 			. " something is still missing, say what it is and stop.";
+	}
+	if (defined $total && "$total" =~ /^\d+$/ && defined $total_max && "$total_max" =~ /^\d+$/ && $total_max > 0) {
+		$note .= " Run total: $total of $total_max turns.";
 	}
 	return $note;
 }
@@ -129,18 +152,33 @@ sub coding_turn_note {
 # cannot manage a deadline it cannot see either: it always knows the time left,
 # and past half the time budget it is told to write and finish this run.
 sub coding_wall_note {
-	my ($left, $budget) = @_;
+	my ($left, $budget, $total_left, $total_budget) = @_;
 	$left = (defined $left && "$left" =~ /^-?\d+(?:\.\d+)?$/) ? $left + 0 : 0;
 	$budget = (defined $budget && "$budget" =~ /^\d+$/) ? $budget + 0 : 0;
 	return '' unless $budget > 0;
-	return '' if $left <= 0;
-	my $left_m = int(($left + 59) / 60);
-	$left_m = 1 if $left_m < 1;
 	my $budget_m = int(($budget + 59) / 60);
-	my $note = "Time left in this run: ${left_m}m of ${budget_m}m.";
-	if ($left * 2 <= $budget) {
-		$note .= " You are past half the time budget: write what you have now"
-			. " and finish this run; do not survey further.";
+	my $note;
+	if ($left <= 0) {
+		$note = "Time left in this run: 0m of ${budget_m}m."
+			. " The time budget for this cycle is spent: write or patch with what"
+			. " you have now; a changed write resets the turn and time budget, reads"
+			. " are closed until then.";
+	}
+	else {
+		my $left_m = int(($left + 59) / 60);
+		$left_m = 1 if $left_m < 1;
+		$note = "Time left in this run: ${left_m}m of ${budget_m}m.";
+		if ($left * 2 <= $budget) {
+			$note .= " You are past half the time budget: write what you have now"
+				. " and finish this run; do not survey further.";
+		}
+	}
+	if (defined $total_left && "$total_left" =~ /^-?\d+(?:\.\d+)?$/
+		&& defined $total_budget && "$total_budget" =~ /^\d+$/ && $total_budget > 0) {
+		my $tl = int(($total_left + 59) / 60);
+		$tl = 0 if $tl < 0;
+		my $tb = int(($total_budget + 59) / 60);
+		$note .= " Run total: ${tl}m of ${tb}m left.";
 	}
 	return $note;
 }
@@ -154,6 +192,57 @@ sub coding_wall_stop_text {
 	my $m = int(($seconds + 59) / 60);
 	$m = 1 if $m < 1;
 	return "the run used its ${m}-minute wall-clock budget without finishing; the worktree may hold a partial change";
+}
+
+# What a run that spent its lifetime wall-clock cap across write resets says.
+sub coding_wall_lifetime_stop_text {
+	my ($seconds) = @_;
+	$seconds = (defined $seconds && "$seconds" =~ /^\d+$/ && $seconds > 0)
+		? $seconds + 0 : &coding_run_wall_lifetime_seconds();
+	my $m = int(($seconds + 59) / 60);
+	$m = 1 if $m < 1;
+	return "the run used its ${m}-minute lifetime wall-clock budget across writes without finishing; the worktree may hold a partial change";
+}
+
+# What a run that spent its lifetime turn cap across write resets says.
+sub coding_turn_lifetime_stop_text {
+	my ($turns) = @_;
+	$turns = (defined $turns && "$turns" =~ /^\d+$/ && $turns > 0)
+		? $turns + 0 : &coding_run_turn_lifetime();
+	return "the run used its $turns-turn lifetime budget across writes without finishing; the worktree may hold a partial change";
+}
+
+# The refusal when the cycle budget is spent (turns or wall) and the model asks
+# for a look instead of a write: the MCP thread's hard survey refusal, worded
+# for the Coding run. Write/patch/cat write, bump, commit, land, say, done,
+# test and a wait are still allowed (coding_action_cycle_ok). Pure.
+sub coding_cycle_refusal {
+	my ($turns, $turn_max, $left, $budget) = @_;
+	$turns = (defined $turns && "$turns" =~ /^\d+$/) ? $turns + 0 : 0;
+	$turn_max = (defined $turn_max && "$turn_max" =~ /^\d+$/) ? $turn_max + 0 : 0;
+	$budget = (defined $budget && "$budget" =~ /^\d+$/) ? $budget + 0 : 0;
+	my $why = $turn_max > 0 && $turns > $turn_max
+		? "the $turn_max-turn budget"
+		: "the " . (int(($budget + 59) / 60) || 1) . "-minute wall-clock budget";
+	return "refused: $why for this cycle is spent. Read-only actions (including terminal)"
+		. " are closed until you write a changed tracked or new file; write or patch with"
+		. " what you have, or reply done and say what is still missing.";
+}
+
+# An action still allowed when the run's cycle budget is spent: a progress write
+# (which resets the cycle), a final answer, or an exempt test/land/wait. The
+# MCP thread's hard survey limit likewise refuses reads but lets a changed write
+# reset the cycle. Pure.
+sub coding_action_cycle_ok {
+	my ($action) = @_;
+	return 0 unless ref $action eq 'HASH';
+	return 1 if &coding_action_progress($action, undef);
+	my $verb = $action->{'action'} // '';
+	$verb = '' if ref $verb;
+	return 1 if $verb eq 'say' || $verb eq 'done' || $verb eq 'goodbye';
+	return 1 if $verb eq 'test' || $verb eq 'land';
+	return 1 if &coding_action_wait($action);
+	return 0;
 }
 
 # Clip a model call's timeouts to the run's remaining wall budget. The role
@@ -243,12 +332,19 @@ sub coding_survey_limits {
 		};
 		my $soft_v = $pick->('coding_survey_soft_', 'coding_survey_soft');
 		my $hard_v = $pick->('coding_survey_hard_', 'coding_survey_hard');
-		$soft = defined $soft_v ? $soft_v : 6;
-		$hard = defined $hard_v ? $hard_v : 12;
+		# Defaults follow the MCP thread's survey budget (40 percent soft, hard
+		# at Turns per run): a coding run that has not written after that many
+		# reads is told to write, on the same numbers as the Zed MCP thread.
+		my $turn_max = &coding_run_turn_max();
+		my $soft_d = int($turn_max * 2 / 5);
+		$soft_d = 1 if $soft_d < 1;
+		my $hard_d = $turn_max;
+		$soft = defined $soft_v ? $soft_v : $soft_d;
+		$hard = defined $hard_v ? $hard_v : $hard_d;
 		$soft = 0 if $soft < 0;
-		$soft = 30 if $soft > 30;
+		$soft = 120 if $soft > 120;
 		$hard = $soft + 1 if $hard <= $soft;
-		$hard = 60 if $hard > 60;
+		$hard = 300 if $hard > 300;
 		1;
 	};
 	return (6, 12) unless $ok;
@@ -1728,6 +1824,22 @@ sub coding_agent_title {
 	# never stack the name twice.
 	return $title if index($title, "$short: ") == 0;
 	return "$short: $title";
+}
+
+# The thread agent's chosen human name (full), or '' when it has none yet. The
+# chat header beside the diff tally and the thread route carry it so a person
+# sees the agent by name rather than its privacy-scope id.
+sub coding_agent_name {
+	my ($conversation, $common) = @_;
+	my $scope = eval { &coding_privacy_scope($conversation) } // '';
+	return '' unless defined $scope && !ref $scope && length $scope;
+	my $agent = "coding-agent/$scope";
+	if (!defined $common || ref $common || !length $common) {
+		$common = eval { &subs::claim_message_common_dir(&subs::coding_repo()) } // '';
+	}
+	return '' unless defined $common && length $common;
+	my $name = (defined &subs::agent_name_for) ? eval { &subs::agent_name_for($common, $agent) } : '';
+	return defined $name && !ref $name ? "$name" : '';
 }
 
 # The volatile identity line a Coding run (and its subagents, which share the
@@ -3643,6 +3755,7 @@ sub coding_run_view {
 		cancel       => ($state->{'cancel'} // 0) ? 1 : 0,
 		worker       => &coding_worker_alive(),
 		diff         => &coding_diff_tally($state->{'worktree'} // ''),
+		agent_name   => &coding_agent_name($state->{'conversation'} // ''),
 	};
 	# The run's own spend and the thread's lifetime spend, both priced from the
 	# balance readings, sit beside the token counts: the line says what this run

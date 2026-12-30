@@ -319,6 +319,18 @@ function codingChatDiffShow(panel, diff) {
 	box.attr('title', hint).attr('hint', hint);
 }
 
+// The thread agent's chosen name beside the diff tally: the name the agent took
+// on the shared board, so the header reads who is working, not its privcy-scope id.
+function codingChatAgentNameShow(panel, name) {
+	if (!panel || !panel.length) { return; }
+	var box = panel.find('.coding_chat_agent, .ide_agent_chat_agent');
+	if (!box.length) { return; }
+	var label = String(name || '');
+	box.text(label);
+	var hint = label ? codingT('Agent name') + ': ' + label : codingT("The agent's name");
+	box.attr('title', hint).attr('hint', hint);
+}
+
 function codingChatSend(mount) {
 	var panel = codingChatPanel(mount);
 	var input = panel.find('.coding_chat_input');
@@ -452,6 +464,7 @@ function codingChatPollApply(mount, run, r) {
 	else if (run) { panel.data('coding_run', run); }
 	codingChatRunNumber(panel, r.run || run);
 	if (r.diff) { codingChatDiffShow(panel, r.diff); }
+	if (typeof codingChatAgentNameShow === 'function') { codingChatAgentNameShow(panel, r.agent_name || ''); }
 	var steps = r.steps || [];
 	// The poll asks from the step it already holds; the answer is that tail and
 	// where it starts, so a long run is not re-drawn or re-sent every second.
@@ -563,6 +576,7 @@ function codingChatReattach(panel) {
 			if (!isFinite(total) || total < start + steps.length) { total = start + steps.length; }
 			codingChatAccessApply(p, r.access);
 			if (r.diff) { codingChatDiffShow(p, r.diff); }
+			if (typeof codingChatAgentNameShow === 'function') { codingChatAgentNameShow(p, r.agent_name || ''); }
 			// the run's own clock and tokens are part of what a re-opened panel
 			// shows; a conversation that never ran keeps an empty line
 			if (typeof codingChatStatsShow === 'function') {

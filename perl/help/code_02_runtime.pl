@@ -3028,7 +3028,11 @@ TXT
   names the one you are on and the budget. You also have a wall-clock time
   budget, and the instruction names the time left. Read narrowly (offset and
   limit), patch, check, run the scoped tests, bump, commit and land. Past half the
-  budget, write with what you have and finish; do not survey further. If the
+  budget, write with what you have and finish; do not survey further. A progress
+  write (a changed tracked or new file, bump, commit or land) resets the turn and
+  time budget, and the run total in the instruction names the lifetime cap across
+  writes (four times the cycle). Past a spent cycle only a write, a final answer
+  and an exempt test/land/wait run; a look is refused. If the
   budget runs out, say so; never claim the work finished. Running tests (test)
   and landing (land) are exempt from the turn and wall-clock budget, so a long
   suite or a landing queue wait does not spend the budget or stop the run.

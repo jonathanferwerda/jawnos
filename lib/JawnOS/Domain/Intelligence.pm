@@ -721,7 +721,8 @@ my $_claim_remote_write = sub {
 # from the claim's own timestamps against the current clock, so the cached
 # board still reads correctly between changes.
 my $_claim_view = sub {
-	my ($raw, $now, $ttl) = @_;
+	my ($raw, $now, $ttl, $nmap) = @_;
+	$nmap = {} unless ref $nmap eq 'HASH';
 	$raw = {} unless ref $raw eq 'HASH';
 	$ttl = (defined $raw->{'ttl'} && $raw->{'ttl'} =~ /^\d+$/) ? int($raw->{'ttl'}) : $ttl;
 	my @all;
@@ -769,7 +770,15 @@ my $_claim_view = sub {
 		my $row = {
 			id => $_claim_text->($c->{'id'}),
 			agent => $_claim_text->($c->{'agent'}),
-			name => $_claim_text->($c->{'name'}),
+			name => do {
+				# Show the agent's chosen human name (names.json) rather than
+				# its mcp:zed/<uuid> or coding-agent/<uuid> id when the claim
+				# itself carries no name.
+				my $given = $_claim_text->($c->{'name'});
+				my $agent_id = $_claim_text->($c->{'agent'});
+				(!length $given && length $agent_id && defined $nmap->{$agent_id})
+					? $_claim_text->($nmap->{$agent_id}) : $given;
+			},
 			job_id => $_claim_text->($c->{'job_id'}),
 			task => $_claim_text->($c->{'task'}),
 			goal => $_claim_text->($c->{'goal'}),
@@ -2764,7 +2773,12 @@ sub intelligence_claim_board {
 	my $ttl = $_claim_ttl->($opts{'ttl'});
 	my $board;
 	if (ref $opts{'raw'} eq 'HASH') {
-		$board = $_claim_view->($opts{'raw'}, $now, $ttl);
+		my $rdir = (defined $opts{'dir'} && length $opts{'dir'}) ? $opts{'dir'} : '';
+		if (!length $rdir) {
+			my $rrepo = $_claim_repo->();
+			$rdir = (ref $rrepo eq 'HASH' && defined $rrepo->{'dir'}) ? $rrepo->{'dir'} : '';
+		}
+		$board = $_claim_view->($opts{'raw'}, $now, $ttl, $_agent_names_run->($rdir));
 	}
 	else {
 		my $repo = $_claim_repo->();
@@ -2817,7 +2831,7 @@ sub intelligence_claim_board {
 					expires => $expires, worktrees => \@wts,
 				};
 			}
-			$board = $_claim_view->($raw, $now, $ttl);
+			$board = $_claim_view->($raw, $now, $ttl, $_agent_names_run->($dir));
 		}
 	}
 	return $_claim_live->($board, \%opts) if $opts{'live'};

@@ -525,7 +525,7 @@ sub action_37211 {
 	my $thread_title = ($row ? ($row->{'title'} || '') : '');
 	$thread_title = &subs::coding_agent_title($name, $thread_title) if $kind eq 'coding' && length $thread_title;
 	my $config = $kind eq 'coding' ? &subs::coding_conversation_config($name) : undef;
-	$c->render(json => { kind => $kind, name => $name, title => $thread_title, transcript => $turns, config => $config, defaults => &subs::coding_defaults_get() });
+	$c->render(json => { kind => $kind, name => $name, title => $thread_title, agent_name => ($kind eq 'coding' ? &subs::coding_agent_name($name) : ''), transcript => $turns, config => $config, defaults => &subs::coding_defaults_get() });
 }
 
 # A guide associate's turns, saved as it goes so the history list knows where
