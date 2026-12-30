@@ -3657,21 +3657,24 @@ enum ClockDecision {
 
 /// Decide one frame against the audio engine's master sample.
 ///
-/// `target` is the frame's `pts` in master samples (a negative preroll clamps
-/// to zero), `master` is the audio engine's current position and `frame_samples`
-/// is the frame's own length. The master may sit anywhere from the target to one
-/// frame past it and the frame is still on time; later than that it is too old
-/// to show. The behind condition uses a zero slack, so any deficit holds and the
-/// poll interval bounds the overshoot.
+/// Delegates to the P7 decode-to-clock seam
+/// ([`crate::ffmpeg::frame_clock_sync`]): a frame within one frame length of
+/// the master is presented, more than one frame early waits (Hold), and more
+/// than one frame late is dropped so the preview catches up instead of showing
+/// stale video. The seam is unit-agnostic, so this passes master samples
+/// directly, keeping the one-frame boundary exact. `target` is the frame's
+/// `pts` in master samples (a negative preroll clamps to zero), `master` is the
+/// audio engine's current position and `frame_samples` is the frame's own
+/// length.
 fn clock_decision(target: i64, master: u64, frame_samples: u64) -> ClockDecision {
-    let target = target.max(0) as u64;
-    let window_end = target.saturating_add(frame_samples);
-    if master < target {
-        ClockDecision::Hold
-    } else if master > window_end {
-        ClockDecision::Drop
-    } else {
-        ClockDecision::Present
+    let target = target.max(0) as i64;
+    let frame = frame_samples.max(1) as i64;
+    let master = master.min(i64::MAX as u64) as i64;
+    let sync = crate::ffmpeg::frame_clock_sync(target, master, frame);
+    match sync.action {
+        crate::ffmpeg::FrameClockAction::Present => ClockDecision::Present,
+        crate::ffmpeg::FrameClockAction::Wait => ClockDecision::Hold,
+        crate::ffmpeg::FrameClockAction::Drop => ClockDecision::Drop,
     }
 }
 
@@ -6935,14 +6938,59 @@ mod tests {
 
     #[test]
     fn the_master_clock_holds_presents_and_drops() {
-        // A frame that targets sample 1000 and lasts 100 samples.
-        assert_eq!(clock_decision(1000, 999, 100), ClockDecision::Hold);
+        // A frame targeting sample 1000 lasting 100 samples at 48 kHz. Within
+        // one frame duration either side (the P7 clock seam's +/-1 frame
+        // tolerance) it presents; more than one frame early it holds and more
+        // than one frame late it drops.
+        assert_eq!(clock_decision(1000, 999, 100), ClockDecision::Present, "one sample early still presents");
+        assert_eq!(clock_decision(1000, 900, 100), ClockDecision::Present, "exactly one frame early presents");
+        assert_eq!(clock_decision(1000, 899, 100), ClockDecision::Hold, "more than one frame early holds");
         assert_eq!(clock_decision(1000, 1000, 100), ClockDecision::Present);
         assert_eq!(clock_decision(1000, 1050, 100), ClockDecision::Present);
-        assert_eq!(clock_decision(1000, 1100, 100), ClockDecision::Present);
-        assert_eq!(clock_decision(1000, 1101, 100), ClockDecision::Drop);
+        assert_eq!(clock_decision(1000, 1100, 100), ClockDecision::Present, "exactly one frame late presents");
+        assert_eq!(clock_decision(1000, 1101, 100), ClockDecision::Drop, "more than one frame late drops");
         // A negative preroll clamps its target to zero.
         assert_eq!(clock_decision(-500, 0, 100), ClockDecision::Present);
+    }
+
+    #[test]
+    fn a_two_source_test_pattern_program_presents_each_frame_within_one_frame_of_the_master() {
+        // Two test-pattern sources on one 30 fps timeline at 48 kHz: cam1 is
+        // the program for frames 0..=2 and cam2 takes over at frame 3 (a switch
+        // on the engine clock). Each source's frame presents anywhere from one
+        // frame early to one frame late against the master, holds only when it
+        // is more than a frame ahead, and drops only when it is more than a
+        // frame behind -- the decision the live preview loop now makes through
+        // the P7 clock seam.
+        let frame = 1_600u64; // one frame at 30 fps
+        let program: [(&str, u64); 6] = [
+            ("cam1", 1001),
+            ("cam1", 1002),
+            ("cam1", 1003),
+            ("cam2", 2004),
+            ("cam2", 2005),
+            ("cam2", 2006),
+        ];
+        for (index, (cam, target_frame)) in program.iter().enumerate() {
+            let target = (*target_frame as i64) * frame as i64;
+            for delta in [0i64, frame as i64, -(frame as i64)] {
+                assert_eq!(
+                    clock_decision(target, (target + delta) as u64, frame),
+                    ClockDecision::Present,
+                    "{cam} frame {index}: master off by {delta} samples should present"
+                );
+            }
+            assert_eq!(
+                clock_decision(target, (target - frame as i64 - 1) as u64, frame),
+                ClockDecision::Hold,
+                "{cam} frame {index} more than a frame early holds"
+            );
+            assert_eq!(
+                clock_decision(target, (target + frame as i64 + 1) as u64, frame),
+                ClockDecision::Drop,
+                "{cam} frame {index} more than a frame late drops"
+            );
+        }
     }
 
     #[test]
