@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8089 - automatic build from 422c3e047c
 - v0.1.8088 - jawnql slice 6b remainder: JSON column migration and JDoc coercion (job 00000867)
 - v0.1.8087 - downloads: the app release names 0.118.602 (jawnos-app-1600-0.118.602.apk)
 - v0.1.8086 - jawnql slice 5: AVX2+FMA SIMD cosine for the quantized vector index (job 00000881) Adds runtime-dispatched x86_64 AVX2+FMA cosine kernels in jawnql-fts/src/simd.rs and routes VectorIndex::search shortlist scoring and exact rerank through them; scalar cosine stays the parity reference. Tests pin parity and ranking. Partial slice 5 increment; trigger-free maintenance and index-DB migration remain.
