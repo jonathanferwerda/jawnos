@@ -170,10 +170,12 @@ is($? >> 8, 0, 'fake server saw Hello/Auth/Status/Backup/Restore/Bye and exited'
     $backend->reset({ all => 1 });
     is($backend->stats->{enqueued_jobs}, 0, 'reset(all) clears the store');
 
-    my $refused = eval { Minion::Backend::JawnQL->new(embedded => 0, db => {}); 1 } ? 0 : 1;
+    # DB-backed mode opens the local jawnqld Queue=11 socket; a missing daemon
+    # is a transport refusal rather than a silent fallback.
+    my $refused = eval { Minion::Backend::JawnQL->new(embedded => 0, socket => '/nonexistent/jawnqld.sock'); 1 } ? 0 : 1;
     my $refusal = $@;
-    ok($refused, 'DB-backed mode is refused until the JawnOS::DB seam lands');
-    like($refusal, qr/DB-backed mode waits/, 'the refusal names the seam it waits on');
+    ok($refused, 'DB-backed mode refuses to start without a reachable jawnqld');
+    like($refusal, qr/SVC_TRANSPORT: cannot connect to jawnqld/, 'the refusal names the transport seam');
 }
 
 done_testing();

@@ -90,11 +90,30 @@ sub archive_scaffolder {
 	return { enabled => 1, dir => $root, created => \@created, existing => \@existing, failed => \@failed };
 }
 
+# The queue handle: SQLite by default; the jawnql backend is selected with the
+# misc/minion_backend setting (value "jawnql") or JAWNOS_MINION_BACKEND, over
+# the local jawnqld Queue=11 socket (misc/minion_jawnql_socket /
+# JAWNQL_SOCKET, else the daemon default). See docs/jawnql.md (slice 9).
 sub minion_grabber {
 	unless ($minion) {
+		my $engine = eval { &setting_grabber({ app => 'misc', setting => 'minion_backend' }) };
+		$engine = $ENV{'JAWNOS_MINION_BACKEND'}
+			if (!defined $engine || !length "$engine") && defined $ENV{'JAWNOS_MINION_BACKEND'};
+		$engine = lc(defined $engine ? "$engine" : '');
 		my $dir = &home('~/.president');
 		mkdir $dir unless -d $dir;
-		$minion = Minion->new(SQLite => $dir . '/minion.db');
+		if ($engine eq 'jawnql') {
+			eval { require Minion::Backend::JawnQL };
+			my $socket = eval { &setting_grabber({ app => 'misc', setting => 'minion_jawnql_socket' }) };
+			$socket = $ENV{'JAWNQL_SOCKET'}
+				if (!defined $socket || !length "$socket") && defined $ENV{'JAWNQL_SOCKET'};
+			$minion = (defined $socket && length "$socket")
+				? Minion->new(JawnQL => socket => "$socket")
+				: Minion->new(JawnQL => db => 'jawnql');
+		}
+		else {
+			$minion = Minion->new(SQLite => $dir . '/minion.db');
+		}
 		# every process registers the same list, so a job can only be enqueued
 		# under a name the worker also knows
 		my $tasks = &minion_task_list();

@@ -239,6 +239,10 @@ Before any default cutover, run the rollback drill (full procedure in `docs/jawn
 
 The exact opt-in setting key and read-dispatch path are finalised with the query/storage cutover; this section is updated in the same change. See `docs/jawnql.md` (slice 10, job 00000710).
 
+## Minion queue opt-in (jawnql backend, slice 9, job 00000888)
+
+Minion queues stay on SQLite (`~/.president/minion.db`) by default. To use the jawnql backend, set the setting `misc/minion_backend` to `jawnql` (or `JAWNOS_MINION_BACKEND=jawnql` for one process): `Archive.pm minion_grabber` then builds `Minion::Backend::JawnQL` in DB-backed mode over the local `jawnqld` Queue=11 socket. The socket is `misc/minion_jawnql_socket` or `JAWNQL_SOCKET`, else the daemon default (`$XDG_RUNTIME_DIR/jawnqld.sock`, else `~/.president/jawnqld.sock`). The DB-backed backend covers enqueue/dequeue/finish/fail/remove through the Queue opcode; `list_jobs`, `stats` and `retry_job` return `SVC_UNSUPPORTED` until their Queue bodies land (`docs/jawnql.md`, slice 9).
+
 ## First run
 
 From the `jawnos` directory:

@@ -1,23 +1,27 @@
 package Minion::Backend::JawnQL;
 
 # Minion::Backend::JawnQL - Minion backend over the JawnOS::DB seam
-# (jawnql slice 9, job 709 child 813).
+# (jawnql slice 9, job 709 child 813; DB-backed half job 00000888).
 #
-# Skeleton scope, honestly bounded:
-#
-# * Embedded mode (default): the full core queue lifecycle in memory —
-#   enqueue, dequeue (delay/priority/queue/task/parent gating with the
-#   same semantics as Minion::Backend::SQLite), finish/fail with
-#   auto-retry, retry_job, remove_job, list_jobs, stats, reset, a
-#   repair subset (expired inactive jobs dropped; active jobs whose
-#   worker is gone failed), trivial worker registration and locks.
-#   This mode exists so the backend contract is testable today.
-# * DB-backed mode: waits on Fran's JawnOS::DB adapter seam (slice 3)
-#   and George's service queue opcodes (slice 6 part 5). Passing
-#   C<db => $obj> without C<embedded => 1> is refused loudly instead
-#   of pretending persistence. The house switch in
-#   Archive.pm minion_grabber (SQLite -> JawnQL) is a later shared
-#   claim once both sides land; nothing here edits it.
+# * Embedded mode (`embedded => 1`, the default with no socket/db option): the
+#   full core queue lifecycle in memory — enqueue, dequeue (delay/priority/queue/
+#   task/parent gating with the same semantics as Minion::Backend::SQLite),
+#   finish/fail with auto-retry, retry_job, remove_job, list_jobs, stats, reset,
+#   a reap subset (expired inactive jobs dropped; active jobs whose worker is
+#   gone failed), trivial worker registration and locks. This mode exists so
+#   the backend contract is testable today.
+# * DB-backed mode (`socket => PATH`, or `db => ...` without `embedded => 1`):
+#   speaks the jawnqld local socket protocol (`docs/jawnql-service.md`, the
+#   owner-only 0600 Unix socket / named pipe) with the Queue=11 opcode from
+#   jawnql-service part 5: Hello session/token, then Enqueue `[1]`, Dequeue
+#   `[2]`, Assistant `[3]` and Finish `[4]` bodies (u16 length-prefixed UTF-8
+#   strings, u32 length-prefixed args/result bytes, little-endian). A job handed
+#   out carries `args` (JSON decoded) and `retries` = attempts already used
+#   (`attempts - 1`); `attempts` enables the service's own retry budget.
+#   Boundary of the v1 Queue opcode: list_jobs/stats/retry_job have no body yet
+#   and are refused with SVC_UNSUPPORTED; worker and lock registries, note
+#   merging, reset and reap stay per-process in memory (the service records
+#   worker heartbeats through Assistant, which dequeue sends).
 # * Schedules (schedule/dispatch) are not implemented: dispatch_schedules
 #   returns [] so a worker loop built on this backend stays alive, and
 #   schedule() keeps the base class's not-implemented error.
@@ -34,24 +38,279 @@ use warnings;
 use Mojo::Base 'Minion::Backend';
 use Time::HiRes ();
 use Carp qw(croak);
+use Encode ();
+use JSON::PP ();
+
+# jawnqld frame opcodes (docs/jawnql-service.md).
+my $OP_HELLO  = 1;
+my $OP_RESULT = 6;
+my $OP_ERROR  = 7;
+my $OP_BYE    = 8;
+my $OP_QUEUE  = 11;
+my $QUEUE_ENQUEUE   = 1;
+my $QUEUE_DEQUEUE   = 2;
+my $QUEUE_ASSISTANT = 3;
+my $QUEUE_FINISH    = 4;
+my $MAX_PAYLOAD     = 16 * 1024 * 1024;
+my $PROTOCOL_VERSION = 1;
 
 has store           => sub { {} };
 has workers         => sub { {} };
 has locks           => sub { {} };
 has dequeue_interval => 0.5;
 has embedded        => 1;
+has socket          => undef;
+has timeout         => 5;
 
 sub new {
-    my $self = shift->SUPER::new(@_);
+    my $class = shift;
     my %opts = @_;
-    if (exists $opts{db} && !$self->embedded) {
-        croak 'Minion::Backend::JawnQL: DB-backed mode waits on the JawnOS::DB '
-            . 'adapter seam (Fran, slice 3) and the service queue opcodes '
-            . '(George, slice 6); use embedded mode until they land';
+    my $embedded = $opts{embedded};
+    if (!defined $embedded) {
+        $embedded = (!defined $opts{socket} && !exists $opts{db}) ? 1 : 0;
     }
-    $self->store->{jobs} ||= {};
-    $self->store->{seq}  ||= 0;
+    my $self = $class->SUPER::new(%opts, embedded => $embedded ? 1 : 0);
+    if (!$self->embedded) {
+        my $db = $opts{db};
+        if (!defined $self->socket && ref $db eq 'HASH' && defined $db->{socket}) {
+            $self->socket($db->{socket});
+        }
+        $self->_db_open;
+    }
+    else {
+        $self->store->{jobs} ||= {};
+        $self->store->{seq}  ||= 0;
+    }
     return $self;
+}
+
+sub _db_backed { return defined $_[0]->{qj} ? 1 : 0 }
+
+sub _db_socket_path {
+    my ($self) = @_;
+    my $s = $self->socket;
+    return $s if defined $s && length $s;
+    my $run = $ENV{XDG_RUNTIME_DIR};
+    return (defined $run && length $run)
+        ? "$run/jawnqld.sock" : (($ENV{HOME} // '') . '/.president/jawnqld.sock');
+}
+
+sub _db_str16 {
+    my ($text) = @_;
+    $text = '' unless defined $text;
+    my $b = utf8::is_utf8($text) ? Encode::encode('UTF-8', $text) : $text;
+    return pack('v', length $b) . $b;
+}
+
+sub _db_bytes32 {
+    my ($bytes) = @_;
+    $bytes = '' unless defined $bytes;
+    $bytes = Encode::encode('UTF-8', $bytes) if utf8::is_utf8($bytes);
+    return pack('V', length $bytes) . $bytes;
+}
+
+sub _db_take_u16 {
+    my ($buf, $pos) = @_;
+    croak 'SVC_FRAME_TOO_LARGE: truncated u16' if $$pos + 2 > length $$buf;
+    my $n = unpack('v', substr($$buf, $$pos, 2));
+    $$pos += 2;
+    croak 'SVC_FRAME_TOO_LARGE: truncated string' if $$pos + $n > length $$buf;
+    my $s = substr($$buf, $$pos, $n);
+    $$pos += $n;
+    return $s;
+}
+
+sub _db_take_u32bytes {
+    my ($buf, $pos) = @_;
+    croak 'SVC_FRAME_TOO_LARGE: truncated u32' if $$pos + 4 > length $$buf;
+    my $n = unpack('V', substr($$buf, $$pos, 4));
+    $$pos += 4;
+    croak 'SVC_FRAME_TOO_LARGE: truncated bytes' if $$pos + $n > length $$buf;
+    my $s = substr($$buf, $$pos, $n);
+    $$pos += $n;
+    return $s;
+}
+
+sub _db_open {
+    my ($self) = @_;
+    require IO::Socket::UNIX;
+    require IO::Select;
+    require Socket;
+    my $path = $self->_db_socket_path;
+    my $fh = IO::Socket::UNIX->new(Type => Socket::SOCK_STREAM(), Peer => $path);
+    croak "SVC_TRANSPORT: cannot connect to jawnqld at $path: $!" unless $fh;
+    binmode $fh;
+    $self->{qj} = { fh => $fh, request_id => 0, session_id => 0, token => '', socket => $path };
+    my $name = 'jawnos-minion';
+    my $reply = $self->_db_request($OP_HELLO,
+        _db_str16($name) . pack('v', $PROTOCOL_VERSION));
+    croak 'SVC_BAD_FRAME: jawnqld hello reply is too short'
+        if !defined $reply || length($reply) < 24;
+    my ($sid) = unpack('Q<', substr($reply, 0, 8));
+    $self->{qj}{session_id} = $sid;
+    $self->{qj}{token}      = substr($reply, 8, 16);
+    return 1;
+}
+
+sub _db_write_all {
+    my ($self, $bytes) = @_;
+    my $fh = $self->{qj}{fh};
+    my $off = 0;
+    while ($off < length $bytes) {
+        my $n = syswrite($fh, $bytes, length($bytes) - $off, $off);
+        croak "SVC_TRANSPORT: jawnqld write failed: $!" unless defined $n && $n > 0;
+        $off += $n;
+    }
+    return 1;
+}
+
+sub _db_read_exact {
+    my ($self, $len) = @_;
+    my $fh = $self->{qj}{fh};
+    my $deadline = Time::HiRes::time() + ($self->timeout || 5);
+    my $buf = '';
+    while (length($buf) < $len) {
+        my $left = $deadline - Time::HiRes::time();
+        croak "SVC_TRANSPORT: jawnqld timed out at $self->{qj}{socket}" if $left <= 0;
+        my $sel = IO::Select->new($fh);
+        croak "SVC_TRANSPORT: jawnqld timed out at $self->{qj}{socket}"
+            unless $sel->can_read($left);
+        my $chunk = '';
+        my $n = sysread($fh, $chunk, $len - length($buf));
+        croak 'SVC_TRANSPORT: jawnqld closed the connection'
+            unless defined $n && $n > 0;
+        $buf .= $chunk;
+    }
+    return $buf;
+}
+
+# One request frame and its Result payload; an Error frame is raised as
+# "SVC_*: message" (the service error frame the caller can match).
+sub _db_request {
+    my ($self, $opcode, $payload) = @_;
+    my $qj = $self->{qj};
+    my $rid = ++$qj->{request_id};
+    $payload = '' unless defined $payload;
+    croak 'SVC_FRAME_TOO_LARGE: request exceeds the 16 MiB cap'
+        if length($payload) > $MAX_PAYLOAD;
+    $self->_db_write_all(pack('V C C v V', length($payload), $opcode, 0, 0, $rid) . $payload);
+    my $head = $self->_db_read_exact(12);
+    my ($len, $rop, $flags, $reserved, $rrid) = unpack('V C C v V', $head);
+    croak 'SVC_FRAME_TOO_LARGE: reply exceeds 16 MiB' if $len > $MAX_PAYLOAD;
+    my $body = $len ? $self->_db_read_exact($len) : '';
+    if ($rop == $OP_ERROR) {
+        my ($code, $message) = split /\0/, $body, 2;
+        $code = 'SVC_HANDLER_ERROR' unless defined $code && length $code;
+        croak length($message // '') ? "$code: $message" : $code;
+    }
+    croak "SVC_BAD_FRAME: unexpected reply opcode $rop" unless $rop == $OP_RESULT;
+    return $body;
+}
+
+sub _db_queue {
+    my ($self, $body) = @_;
+    my $qj = $self->{qj};
+    $qj->{token} = '' unless defined $qj->{token};
+    return $self->_db_request($OP_QUEUE,
+        pack('Q<', $qj->{session_id}) . $qj->{token} . $body);
+}
+
+sub _db_enqueue {
+    my ($self, $task, $args, $options) = @_;
+    $args = [] unless defined $args;
+    $options ||= {};
+    my $queue = $options->{queue} // 'default';
+    my $attempts = $options->{attempts} // 1;
+    $attempts = 1 if !defined $attempts || $attempts < 1;
+    $attempts = 65535 if $attempts > 65535;
+    my $json = JSON::PP->new->utf8->canonical->allow_nonref->encode($args);
+    my $reply = $self->_db_queue(pack('C', $QUEUE_ENQUEUE)
+        . _db_str16($queue) . _db_str16($task)
+        . _db_bytes32($json) . pack('v', $attempts));
+    croak 'SVC_BAD_FRAME: enqueue reply is too short'
+        if !defined $reply || length($reply) < 8;
+    my ($id) = unpack('Q<', substr($reply, 0, 8));
+    return $id;
+}
+
+sub _db_dequeue_once {
+    my ($self, $worker_id, $queue) = @_;
+    my $reply = $self->_db_queue(pack('C', $QUEUE_DEQUEUE) . _db_str16($queue));
+    croak 'SVC_BAD_FRAME: dequeue reply is empty'
+        if !defined $reply || length($reply) < 1;
+    my $present = unpack('C', substr($reply, 0, 1));
+    return undef unless $present;
+    croak 'SVC_BAD_FRAME: dequeue job record is too short' if length($reply) < 21;
+    my ($id) = unpack('Q<', substr($reply, 1, 8));
+    my $pos = 9;
+    my $q = _db_take_u16(\$reply, \$pos);
+    my $task = _db_take_u16(\$reply, \$pos);
+    my $args_bytes = _db_take_u32bytes(\$reply, \$pos);
+    my $retries = unpack('v', substr($reply, $pos, 2));
+    $pos += 2;
+    my $attempts = unpack('v', substr($reply, $pos, 2));
+    my $args = eval { JSON::PP->new->utf8->allow_nonref->decode($args_bytes) };
+    $args = [] unless ref $args eq 'ARRAY';
+    # Worker heartbeat for the queue (Assistant=3): the service records the
+    # worker/queue/state row; the v1 opcode has no worker on Dequeue itself.
+    if (defined $worker_id) {
+        my $wid = "$worker_id";
+        eval {
+            $self->_db_queue(pack('C', $QUEUE_ASSISTANT)
+                . _db_str16($wid) . _db_str16($q) . _db_str16('active'));
+        };
+    }
+    return {
+        id      => $id,
+        args    => $args,
+        retries => $attempts > 0 ? $attempts - 1 : 0,
+        task    => $task,
+    };
+}
+
+sub _db_dequeue {
+    my ($self, $worker_id, $wait, $options) = @_;
+    $wait //= 0;
+    $options ||= {};
+    my $queues = $options->{queues} || ['default'];
+    return undef unless @$queues;
+    my $try = sub {
+        foreach my $queue (@$queues) {
+            my $job = $self->_db_dequeue_once($worker_id, $queue);
+            return $job if $job;
+        }
+        return undef;
+    };
+    my $job = $try->();
+    return $job if $job;
+    my $interval = $self->dequeue_interval || 0.5;
+    my $end = Time::HiRes::time() + $wait;
+    while (1) {
+        my $remaining = $end - Time::HiRes::time();
+        last if $remaining <= 0;
+        my $sleep = $interval < $remaining ? $interval : $remaining;
+        Time::HiRes::sleep($sleep);
+        $job = $try->();
+        return $job if $job;
+    }
+    return $try->();
+}
+
+sub _db_finish {
+    my ($self, $ok, $id, $retries, $result) = @_;
+    my $bytes = '';
+    if (defined $result) {
+        $bytes = eval { JSON::PP->new->utf8->canonical->allow_nonref->encode($result) };
+        $bytes = '' unless defined $bytes;
+    }
+    my $reply = $self->_db_queue(pack('C', $QUEUE_FINISH)
+        . pack('Q<', $id) . pack('C', $ok ? 1 : 0) . _db_bytes32($bytes));
+    return (defined $reply && length($reply) && unpack('C', substr($reply, 0, 1))) ? 1 : 0;
+}
+
+sub _db_unsupported {
+    my ($self, $what) = @_;
+    croak "SVC_UNSUPPORTED: the jawnqld Queue=11 opcode has no $what body yet";
 }
 
 sub _now { return int(Time::HiRes::time()) }
@@ -62,6 +321,7 @@ sub _jobs { return $_[0]->store->{jobs} }
 
 sub enqueue {
     my ($self, $task, $args, $options) = @_;
+    return $self->_db_enqueue($task, $args, $options) if $self->_db_backed;
     $args    = []  unless defined $args;
     $options = {}  unless defined $options;
     my $now = _now();
@@ -147,6 +407,7 @@ sub _try {
 
 sub dequeue {
     my ($self, $id, $wait, $options) = @_;
+    return $self->_db_dequeue($id, $wait, $options) if $self->_db_backed;
     $wait //= 0;
     my $job = $self->_try($id, $options);
     return $job if $job;
@@ -175,11 +436,20 @@ sub _update {
     return $fail ? $self->auto_retry_job($id, $retries, $job->{attempts}) : 1;
 }
 
-sub finish_job { my $self = shift; return $self->_update(0, @_) }
-sub fail_job   { my $self = shift; return $self->_update(1, @_) }
+sub finish_job {
+    my $self = shift;
+    return $self->_db_finish(1, @_) if $self->_db_backed;
+    return $self->_update(0, @_);
+}
+sub fail_job {
+    my $self = shift;
+    return $self->_db_finish(0, @_) if $self->_db_backed;
+    return $self->_update(1, @_);
+}
 
 sub retry_job {
     my ($self, $id, $retries, $options) = @_;
+    $self->_db_unsupported('retry_job') if $self->_db_backed;
     $options ||= {};
     my $job = $self->_jobs->{$id};
     return 0 unless $job && $job->{retries} == $retries;
@@ -199,6 +469,7 @@ sub retry_job {
 
 sub remove_job {
     my ($self, $id) = @_;
+    return $self->_db_finish(1, $id, 0, undef) if $self->_db_backed;
     return delete $self->_jobs->{$id} ? 1 : 0;
 }
 
@@ -206,6 +477,7 @@ sub remove_job {
 
 sub list_jobs {
     my ($self, $offset, $limit, $options) = @_;
+    $self->_db_unsupported('list_jobs') if $self->_db_backed;
     $offset  //= 0;
     $limit   //= 10;
     $options ||= {};
@@ -287,6 +559,7 @@ sub list_jobs {
 
 sub stats {
     my ($self) = @_;
+    $self->_db_unsupported('stats') if $self->_db_backed;
     my $now  = _now();
     my $jobs = $self->_jobs;
     my %stats = (
@@ -328,6 +601,7 @@ sub stats {
 sub reset {
     my ($self, $options) = @_;
     $options ||= {};
+    $self->_db_unsupported('reset(all)') if $self->_db_backed && $options->{all};
     if ($options->{all}) {
         $self->store->{jobs} = {};
         $self->store->{seq}  = 0;
