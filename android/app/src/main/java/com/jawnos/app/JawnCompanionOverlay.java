@@ -6707,12 +6707,21 @@ public final class JawnCompanionOverlay {
                 stopImePoll();
                 stopBubblePoll();
                 web.onPause();
+                // pauseTimers is process-wide, which is what we want here: the
+                // manager page and the overlay both stop while the screen is
+                // off. A playing track keeps its page awake.
+                if (!JawnWebViewActivity.mediaActive) { web.pauseTimers(); }
             }
             else if (Intent.ACTION_SCREEN_ON.equals(action)
                     || Intent.ACTION_USER_PRESENT.equals(action)) {
                 if (screenOn) { return; }
                 screenOn = true;
                 web.onResume();
+                // Do not resume the process-wide timers while a live manager
+                // activity is backgrounded: its own onResume does that.
+                if (managerPage == null || JawnWebViewActivity.pageResumed) {
+                    web.resumeTimers();
+                }
                 if (web.getVisibility() == View.VISIBLE) {
                     startImePoll();
                     startBubblePoll();

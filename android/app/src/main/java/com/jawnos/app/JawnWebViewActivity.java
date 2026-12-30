@@ -106,6 +106,13 @@ public class JawnWebViewActivity extends Activity {
     // WebView (and the music) running while it is in the background.
     private volatile boolean mediaPlaying = false;
     private boolean isResumed = false;
+    /** Process-wide view of whether the manager page is resumed, so the
+        companion overlay's screen-on handler does not resume the WebView
+        timers (a global state) while this activity is in the background. */
+    static volatile boolean pageResumed = false;
+    /** Whether a track is playing in this activity: the overlay's screen-off
+        handler skips pauseTimers then, so the music page stays awake. */
+    static volatile boolean mediaActive = false;
     private PermissionRequest pendingPermission;
     private ValueCallback<Uri[]> pendingFile;
     private GeolocationPermissions.Callback pendingGeo;
@@ -147,6 +154,10 @@ public class JawnWebViewActivity extends Activity {
         @Override public void run() {
             if (isResumed || mediaPlaying) return;
             if (web != null) {
+                // Waive the renderer while the view is invisible so Chromium
+                // lowers its priority in the background (the flag has no
+                // effect on a visible view, and playback keeps it unwaived).
+                try { web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, true); } catch (Throwable ignored) { }
                 web.onPause();
                 web.pauseTimers();
             }
@@ -228,6 +239,11 @@ public class JawnWebViewActivity extends Activity {
         s.setGeolocationEnabled(false);
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
+        // Keep this view's renderer at the bound priority. `false` means the
+        // renderer is not waived when the view is invisible, so audio/video
+        // that is meant to continue in the background keeps its process. It is
+        // the default policy, but stating it here makes the intent explicit.
+        web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, false);
 
         web.setBackgroundColor(Color.BLACK);
         web.setWebViewClient(new HouseClient());
@@ -689,6 +705,7 @@ public class JawnWebViewActivity extends Activity {
         @android.webkit.JavascriptInterface
         public void playing(final boolean playing) {
             mediaPlaying = playing;
+            mediaActive = playing;
             if (!playing && !isResumed) {
                 runOnUiThread(() -> {
                     if (!isResumed && web != null) {
@@ -1506,6 +1523,7 @@ public class JawnWebViewActivity extends Activity {
     protected void onResume() {
         super.onResume();
         isResumed = true;
+        pageResumed = true;
         immersive();
         if (nfc != null) nfc.onResume();
         if (contacts != null) contacts.onResume();
@@ -1518,6 +1536,9 @@ public class JawnWebViewActivity extends Activity {
             web.removeCallbacks(pauseWebView);
             web.resumeTimers();
             web.onResume();
+            // Visible again: the renderer stays at bound priority (the waived
+            // flag only matters while the view is not visible).
+            try { web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, false); } catch (Throwable ignored) { }
             setPageVisible(true);
             // Catch one update check up at once (timers were paused while
             // away), then keep the native 30s poll armed.
@@ -1532,6 +1553,7 @@ public class JawnWebViewActivity extends Activity {
 
     protected void onPause() {
         isResumed = false;
+        pageResumed = false;
         // The WebView's timers pause below; the native Handler does not, so
         // cancel the 30s update poll here (onResume re-arms it).
         updatePollHandler.removeCallbacks(updatePoll);
@@ -1689,6 +1711,17 @@ public class JawnWebViewActivity extends Activity {
 
     private void backOut() {
         super.onBackPressed();
+    }
+
+    /** Backgrounded or under pressure: let Chromium drop caches and decoders it
+     *  does not need (a hint; the page's state is untouched). */
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_UI_HIDDEN && web != null) {
+            try { web.freeMemory(); } catch (Throwable ignored) { }
+        }
     }
 
     /** The house, on any of its names, keeps navigation in the app. */
