@@ -1,0 +1,179 @@
+# tests-for: lib/DBD/JawnQL.pm lib/Minion/Backend/JawnQL.pm
+# covers:    jawnql slice 9 (job 709 child 813) skeleton: DBD::JawnQL
+#            framing/Hello/Auth/Status/Backup/Restore/SVC_* errors over
+#            a fake jawnqld socket speaking the pinned wire format, and
+#            Minion::Backend::JawnQL embedded-mode queue lifecycle
+#            (enqueue/dequeue/finish/fail/retry/list/stats/reset) plus
+#            the refused DB-backed mode. SQL bodies and DB-backed
+#            storage wait on the query-core opcodes and Fran's adapter.
+
+use strict;
+use warnings;
+
+use Cwd qw(abs_path);
+use FindBin;
+use File::Temp qw(tempdir);
+use IO::Socket::UNIX ();
+use POSIX ();
+use Socket qw(SOCK_STREAM);
+use Test::More;
+
+my $root = abs_path("$FindBin::Bin/..");
+unshift @INC, "$root/lib";
+
+require DBI;
+require Minion;
+require Minion::Job;
+require Minion::Backend::JawnQL;
+
+# --- fake jawnqld: speaks the service wire format independently --------
+# frame: u32 payload_len | u8 opcode | u8 flags | u16 reserved |
+#        u32 request_id | payload (little-endian)
+my $dir = tempdir(CLEANUP => 1);
+my $sock_path = "$dir/jawnqld.sock";
+my $server = IO::Socket::UNIX->new(
+    Type => SOCK_STREAM, Local => $sock_path, Listen => 1,
+) or die "fake server listen: $!";
+my $pid = fork();
+die "fork: $!" unless defined $pid;
+if ($pid == 0) {
+    my $conn = $server->accept or POSIX::_exit(1);
+    my $token = '0123456789abcdef';
+    my $session = 42;
+    my $read_exact = sub {
+        my ($n) = @_;
+        my $buf = '';
+        while (length($buf) < $n) {
+            my $chunk = '';
+            my $got = sysread($conn, $chunk, $n - length $buf);
+            POSIX::_exit(1) unless defined $got && $got > 0;
+            $buf .= $chunk;
+        }
+        return $buf;
+    };
+    my $send = sub {
+        my ($opcode, $id, $payload) = @_;
+        print $conn pack('V C C v V', length $payload, $opcode, 0, 0, $id) . $payload;
+        $conn->flush;
+    };
+    my $take_path = sub {
+        my ($body) = @_;
+        my ($len) = unpack('v', substr($body, 0, 2));
+        return substr($body, 2, $len);
+    };
+    while (1) {
+        my $head = eval { $read_exact->(12) } or last;
+        my ($len, $opcode, $flags, $reserved, $id) = unpack('V C C v V', $head);
+        my $payload = $len ? $read_exact->($len) : '';
+        if ($opcode == 1) {    # Hello
+            my ($nlen) = unpack('v', substr($payload, 0, 2));
+            my $name = substr($payload, 2, $nlen);
+            my ($ver) = unpack('v', substr($payload, 2 + $nlen, 2));
+            $send->(6, $id, pack('Q<', $session) . $token)
+                if $name eq 'test-client' && $ver == 1;
+        }
+        elsif ($opcode == 2) {    # Auth
+            my ($sid, $tok) = unpack('Q< a16', $payload);
+            $send->(6, $id, "\1") if $sid == $session && $tok eq $token;
+        }
+        elsif ($opcode == 5) {    # Status: 13 u64 counters
+            $send->(6, $id, pack('Q<13', 1, 2, 3, 0, 0, 100, 5, 2, 7, 9, 11, 22, 33));
+        }
+        elsif ($opcode == 9) {    # Backup
+            my $dest = $take_path->(substr($payload, 24));
+            if ($dest eq 'bad') {
+                $send->(7, $id, "SVC_HANDLER_ERROR\0boom");
+            }
+            else {
+                $send->(6, $id, "backup-ok:$dest");
+            }
+        }
+        elsif ($opcode == 10) {   # Restore
+            $send->(6, $id, 'restore-ok');
+        }
+        elsif ($opcode == 8) {    # Bye
+            $send->(6, $id, '');
+            last;
+        }
+        else {
+            $send->(7, $id, "SVC_UNSUPPORTED\0nope");
+        }
+    }
+    POSIX::_exit(0);
+}
+$server->close;
+
+# --- DBD::JawnQL client ---------------------------------------------------
+my $dbh = DBI->connect("dbi:JawnQL:socket=$sock_path;name=test-client", '', '', {
+    RaiseError => 0, PrintError => 0,
+});
+ok($dbh, 'DBD::JawnQL connects and completes Hello') or diag($DBI::errstr);
+is($dbh->ping, 1, 'ping is an Auth round-trip');
+my $status = $dbh->func('jawnql_status');
+is($status->{sessions}, 1, 'status decodes the counter sequence');
+is($status->{wal_bytes}, 100, 'status counter order matches the service');
+is($status->{p95_ms}, 22, 'status percentiles decode');
+is($dbh->func('dest.db', 'jawnql_backup'), 'backup-ok:dest.db', 'backup round-trips its report');
+is($dbh->func('src.db', 'dst.db', 'jawnql_restore'), 'restore-ok', 'restore round-trips');
+my $ok = eval { $dbh->func('bad', 'jawnql_backup'); 1 };
+ok(!$ok && $@ =~ /SVC_HANDLER_ERROR: boom/, 'SVC_* error frames surface code and message')
+    or diag($@);
+my $do_ok = $dbh->do('delete from jobs');
+ok(!defined $do_ok && ($dbh->errstr // '') =~ /SVC_UNSUPPORTED/,
+    'do() fails SVC_UNSUPPORTED until IR bodies land')
+    or diag($dbh->errstr // '');
+$dbh->disconnect;
+waitpid($pid, 0);
+is($? >> 8, 0, 'fake server saw Hello/Auth/Status/Backup/Restore/Bye and exited');
+
+# --- Minion backend, embedded mode ---------------------------------------
+{
+    my $minion  = Minion->new(JawnQL => embedded => 1);
+    my $backend = $minion->backend;
+    my @seen;
+    $minion->add_task(echo => sub { my ($job, @args) = @_; push @seen, \@args; return 'done'; });
+
+    my $id = $minion->enqueue('echo', [42], { attempts => 2 });
+    ok($id, 'embedded backend enqueues');
+    my $info = $backend->dequeue(1, 0.5);
+    ok($info, 'embedded backend dequeues');
+    is($info->{id}, $id, 'dequeued job is the enqueued one');
+    my $job = Minion::Job->new(minion => $minion, %{$info});
+    # execute+finish in-process: Minion::Job->perform forks, and an
+    # embedded store is per-process by definition.
+    $job->execute;
+    $job->finish('done');
+    is_deeply(\@seen, [[42]], 'the task ran with its args');
+    my $stats = $backend->stats;
+    is($stats->{finished_jobs}, 1, 'stats count the finished job');
+    is($stats->{enqueued_jobs}, 1, 'stats count enqueued jobs');
+
+    my $list = $backend->list_jobs(0, 10, { states => ['finished'] });
+    is($list->{total}, 1, 'list_jobs filters by state');
+    is($list->{jobs}[0]{result}, 'done', 'list_jobs carries the result');
+
+    # Parent gating: a lax child releases after its parent fails, a
+    # strict child does not.
+    my $parent = $backend->enqueue('echo', [], {});
+    my $strict = $backend->enqueue('echo', [], { parents => [$parent], lax => 0 });
+    my $lax    = $backend->enqueue('echo', [], { parents => [$parent], lax => 1 });
+    my $pjob   = $backend->dequeue(99, 0, { id => $parent });
+    $backend->fail_job($pjob->{id}, $pjob->{retries}, 'nope');
+    my $got    = $backend->dequeue(99, 0, {});
+    is($got && $got->{id}, $lax, 'lax child dequeues after parent failure, strict waits');
+    ok($backend->remove_job($strict), 'remove_job drops the blocked child');
+
+    # Delayed jobs wait their delay out.
+    my $delayed = $backend->enqueue('echo', [], { delay => 60 });
+    my $early   = $backend->dequeue(99, 0, { id => $delayed });
+    ok(!defined $early, 'delayed job is not handed out early');
+    $backend->reset({ all => 1 });
+    is($backend->stats->{enqueued_jobs}, 0, 'reset(all) clears the store');
+
+    my $refused = eval { Minion::Backend::JawnQL->new(embedded => 0, db => {}); 1 } ? 0 : 1;
+    my $refusal = $@;
+    ok($refused, 'DB-backed mode is refused until the JawnOS::DB seam lands');
+    like($refusal, qr/DB-backed mode waits/, 'the refusal names the seam it waits on');
+}
+
+done_testing();

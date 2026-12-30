@@ -806,6 +806,33 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   `Domain/Key.pm`) and the FFI/service side (George Michael, slice 6);
   direct-CRUD routing in `JawnOS::DB` likewise. Coordination opened
   2026-12-29; until it lands the scripts lane is done.
+- **Slice 9 driver skeleton (709 child 813, 2026-12-29):** `DBD::JawnQL`
+  (`lib/DBD/JawnQL.pm`) speaks the jawnqld local socket protocol (not
+  FFI, per George Michael #1250): framing, Hello/Auth sessions, Ping,
+  Status decode (13 u64 counters), Backup/Restore bodies, `SVC_*`
+  error mapping, Bye on disconnect; `do`/`prepare` fail
+  `SVC_UNSUPPORTED` until the query-core IR bodies land. Handle
+  plumbing inherits `DBI::DBD::SqlEngine` (the DBD::Mem pattern —
+  standalone pure-Perl `_new_drh`/`_new_dbh` handle creation crashes
+  this stack's DBI XS), private state lives in the tied handle hash,
+  and the private service methods are reached via
+  `$dbh->func('jawnql_status')` / `func($dest,'jawnql_backup')` /
+  `func($src,$dest,'jawnql_restore')` (DBI func takes the method name
+  last; direct dispatch does not reach the implementor class after
+  rebless). `Minion::Backend::JawnQL`
+  (`lib/Minion/Backend/JawnQL.pm`) implements the core queue lifecycle
+  in embedded in-memory mode with SQLite-backend semantics
+  (enqueue/dequeue gating incl. parents+delay+expiry, finish/fail
+  with auto-retry, retry/list/stats/reset, worker+lock registries,
+  note merging); DB-backed mode is refused loudly until Fran's
+  `JawnOS::DB` adapter seam (shared-claim coordination opened
+  2026-12-29) and George's service queue opcodes (proposed
+  Enqueue/Dequeue/Assistant typed bodies + binary IR query body;
+  his slice-6 part 5 claim is the other half). Tests:
+  `t/jawnql-dbd-skeleton.t` (fake socket server speaking the pinned
+  wire format independently + embedded backend round-trip).
+  No-trailer landing; 709 and 813 stay open for the DB-backed half
+  and the Archive.pm `minion_grabber` switch.
 - **Slice 4 functions/exec (704, v0.1.7852):** `jawnql-functions` (SQLite
   scalars/aggregates/CAST/LIKE/GLOB, unix-ms date/strftime with explicit
   house offset, JSON1 subset) and `jawnql-exec` (scan/filter/project,
