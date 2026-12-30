@@ -800,8 +800,8 @@ sub action_99991 {
 	my $now = &subs::rightNow();
 	my $days = $c->param('expires_days');
 	my $expires_at;
-	$expires_at = $now + int($days) * 86400000
-		if defined $days && $days =~ /^\d+$/ && $days > 0;
+	$expires_at = $now + int($1) * 86400000
+		if defined $days && $days =~ /^(\d+)d?$/ && $1 > 0;
 	my $person_uuid = $c->session('person_uuid') || '';
 	my $person_name = '';
 	if (length $person_uuid) {

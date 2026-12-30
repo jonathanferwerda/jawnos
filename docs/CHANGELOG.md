@@ -5,6 +5,9 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7978 - device shun: expiry option values carry a day suffix so the cadence scrape stays exact
+- agent index: regenerate after jawnql slice 12 shun UI and help
+- jawnql slice 12: lost/stolen device shun UI, actions and help
 - v0.1.7977 - Goodbye before return; tidy releases all stale claims; completed jobs never reopened
 - v0.1.7976 - jawnql slice 10 seam: typed import normalizer adapter (job 838)
 - v0.1.7975 - jawnql: gate every crate's cargo tests like web/video/audio
