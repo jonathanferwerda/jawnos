@@ -722,3 +722,47 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   hash joins incl. LEFT, group-by, sort/limit; SQL three-valued logic).
   Remaining: SQL lowering to the IR, CTEs/views and the
   `sqlite_master`/`pragma` shims with the query-core slice (703).
+
+**Slice 6 service part 2 (2026-12-29, job 706, branch `agent/jawnql-service`).**
+Building on the part 1 protocol/session/status core in `jawnql-service`, this
+part adds:
+
+- the local transport (`engine/crates/jawnql-service/src/transport.rs`): the
+  `serve_connection` frame loop over any `Read + Write` stream, an owner-only
+  (0600) Unix-domain-socket listener (`UnixServer`/`LocalServer`, stale socket
+  removed, a live socket refused), and a synchronous `Client` (Hello token,
+  Query, Commit, Status, Bye); a Windows named pipe uses the same
+  `LocalStream` seam and reports `SVC_PLATFORM_UNSUPPORTED` until packaging;
+- the embedded-mode handlers (`src/embedded.rs`): `DurableHandler` over
+  `jawnql_txn::durable::DurableTxnStore` (Get/Put/Delete bodies, commit ids,
+  durability across reopen) and the in-memory `MemoryHandler` for tests;
+- the power-aware runtime policy (`src/policy.rs`, decision 17): `DeviceClass`
+  (server/member/leaf) and `PowerState` (mains/charging/battery percent),
+  adaptive `page_cache_bytes` (512/128/32 MiB by class, halving/quartering/
+  eighths on battery, floored at 1 MiB), maintenance and interactive
+  compression gated to mains/charging, and a byte-bounded LRU `PageCache` /
+  `AdaptiveCache`;
+- the ops surface (`src/ops.rs`): `KeyHolder` (redacted `Debug`; the house key
+  is never serialised into a status or error payload), the cross-platform
+  exclusive `<db>.lock` (`DbLock`: `create_new`, `SVC_DB_LOCKED` when held by a
+  live pid, a lock left by a killed daemon is reclaimed),
+  `doctor`/`verify`, online `backup`/`restore`, and the `jawnql status`
+  text/JSON renderers; `StatusMetrics` now carries explicit
+  `p50_ms`/`p95_ms`/`p99_ms`;
+- the foreground `jawnqld` daemon (`src/main.rs`, the bin gated by the
+  `service` feature, which is the crate's default): takes the database lock,
+  opens the durable store with the held key, binds the socket, resolves the
+  cache policy and serves connections with an OS-seeded session registry;
+- the `jawnql status --socket PATH`, `jawnql doctor` and `jawnql verify` CLI
+  commands (`engine/crates/jawnql-cli/src/ops.rs`).
+
+Tests: 24 `jawnql-service` lib tests, 2 `jawnqld` bin tests and 3 daemon
+integration tests (framing/session flow, durable put/get/delete across reopen,
+Unix socket round trip and owner-only socket, bad-token remote error,
+LRU/adaptive cache policy, lock exclusivity and stale-lock reclamation,
+doctor/backup/restore round trip, status renderers, a live daemon serving a
+session and refusing a second daemon), plus the `jawnql-cli` ops tests (live
+socket status, doctor/verify JSON, corrupt store) are green;
+`t/jawnql-service.t` and `t/jawnql-storage-cli.t` pin the new surfaces. Remaining for slice 6: sharing the adaptive page cache inside the
+daemon loop, a phone foreground-service wrapper, backup/restore over the
+service protocol, and Windows named-pipe packaging.

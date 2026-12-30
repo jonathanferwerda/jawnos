@@ -1,0 +1,529 @@
+//! Embedded-mode service: the same [`ServiceHandler`] seam the socket daemon
+//! uses, backed either by the durable MVCC store (the real embedded core for
+//! tests and single-process tools) or by an in-memory map.
+//!
+//! Body format for the opaque `Query`/`Commit` payloads (little-endian):
+//!
+//! * `Get`    `[1][u16 name_len][table][u16 key_len][key]`
+//! * `Put`    `[2][u16 name_len][table][u16 key_len][key][u32 value_len][value]`
+//! * `Delete` `[3][u16 name_len][table][u16 key_len][key]`
+//!
+//! A `Get` reply is `[u8 present][u32 value_len][value]` (an absent row is
+//! present=0 with a zero length). A `Put`/`Delete` reply is the assigned
+//! commit id, which [`ServiceCore`](crate::ServiceCore) frames itself.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::Path;
+
+use jawnql_txn::durable::{DurableError, DurableOptions, DurableTxnStore};
+use jawnql_txn::{CommitId, Isolation};
+
+use crate::{HandlerStatus, ServiceError, ServiceHandler, MAX_PAYLOAD};
+
+/// Body tag for a read.
+pub const OP_GET: u8 = 1;
+/// Body tag for an upsert.
+pub const OP_PUT: u8 = 2;
+/// Body tag for a tombstone delete.
+pub const OP_DELETE: u8 = 3;
+
+/// One decoded service body.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Request {
+    /// Read one row.
+    Get {
+        /// Row table.
+        table: String,
+        /// Row key inside the table.
+        key: String,
+    },
+    /// Insert or replace one row.
+    Put {
+        /// Row table.
+        table: String,
+        /// Row key inside the table.
+        key: String,
+        /// Row value bytes.
+        value: Vec<u8>,
+    },
+    /// Delete one row.
+    Delete {
+        /// Row table.
+        table: String,
+        /// Row key inside the table.
+        key: String,
+    },
+}
+
+fn bad(msg: impl Into<String>) -> ServiceError {
+    ServiceError::BadFrame(msg.into())
+}
+
+fn push_name(out: &mut Vec<u8>, name: &str) -> Result<(), ServiceError> {
+    let len = u16::try_from(name.len()).map_err(|_| bad("name too long for body"))?;
+    out.extend_from_slice(&len.to_le_bytes());
+    out.extend_from_slice(name.as_bytes());
+    Ok(())
+}
+
+fn push_value(out: &mut Vec<u8>, value: &[u8]) -> Result<(), ServiceError> {
+    let len = u32::try_from(value.len()).map_err(|_| bad("value too long for body"))?;
+    if out.len() + 4 + value.len() > MAX_PAYLOAD {
+        return Err(bad("body exceeds payload cap"));
+    }
+    out.extend_from_slice(&len.to_le_bytes());
+    out.extend_from_slice(value);
+    Ok(())
+}
+
+/// Encode a `Get` body.
+pub fn encode_get(table: &str, key: &str) -> Vec<u8> {
+    let mut out = vec![OP_GET];
+    let _ = push_name(&mut out, table);
+    let _ = push_name(&mut out, key);
+    out
+}
+
+/// Encode a `Put` body.
+pub fn encode_put(table: &str, key: &str, value: &[u8]) -> Vec<u8> {
+    let mut out = vec![OP_PUT];
+    let _ = push_name(&mut out, table);
+    let _ = push_name(&mut out, key);
+    let _ = push_value(&mut out, value);
+    out
+}
+
+/// Encode a `Delete` body.
+pub fn encode_delete(table: &str, key: &str) -> Vec<u8> {
+    let mut out = vec![OP_DELETE];
+    let _ = push_name(&mut out, table);
+    let _ = push_name(&mut out, key);
+    out
+}
+
+struct Cursor<'a> {
+    buf: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Cursor<'a> {
+    fn take(&mut self, n: usize) -> Result<&'a [u8], ServiceError> {
+        if self.at + n > self.buf.len() {
+            return Err(bad("truncated body"));
+        }
+        let slice = &self.buf[self.at..self.at + n];
+        self.at += n;
+        Ok(slice)
+    }
+
+    fn u16(&mut self) -> Result<u16, ServiceError> {
+        let b = self.take(2)?;
+        Ok(u16::from_le_bytes([b[0], b[1]]))
+    }
+
+    fn u32(&mut self) -> Result<u32, ServiceError> {
+        let b = self.take(4)?;
+        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+
+    fn name(&mut self) -> Result<String, ServiceError> {
+        let len = self.u16()? as usize;
+        let bytes = self.take(len)?;
+        String::from_utf8(bytes.to_vec()).map_err(|_| bad("row name is not utf-8"))
+    }
+
+    fn value(&mut self) -> Result<Vec<u8>, ServiceError> {
+        let len = self.u32()? as usize;
+        if len > MAX_PAYLOAD {
+            return Err(bad("value length exceeds payload cap"));
+        }
+        Ok(self.take(len)?.to_vec())
+    }
+
+    fn finished(&self) -> bool {
+        self.at == self.buf.len()
+    }
+}
+
+/// Decode one service body. Trailing bytes are refused so a version skew is
+/// an error rather than a silently ignored field.
+pub fn decode_request(payload: &[u8]) -> Result<Request, ServiceError> {
+    let mut cur = Cursor { buf: payload, at: 0 };
+    let tag = cur.take(1)?[0];
+    let request = match tag {
+        OP_GET => {
+            let table = cur.name()?;
+            let key = cur.name()?;
+            Request::Get { table, key }
+        }
+        OP_PUT => {
+            let table = cur.name()?;
+            let key = cur.name()?;
+            let value = cur.value()?;
+            Request::Put { table, key, value }
+        }
+        OP_DELETE => {
+            let table = cur.name()?;
+            let key = cur.name()?;
+            Request::Delete { table, key }
+        }
+        other => return Err(bad(format!("unknown body opcode {other}"))),
+    };
+    if !cur.finished() {
+        return Err(bad("trailing bytes after body"));
+    }
+    Ok(request)
+}
+
+/// Encode a `Get` reply: present flag, length and value bytes.
+pub fn encode_value(value: Option<&[u8]>) -> Vec<u8> {
+    let mut out = vec![if value.is_some() { 1 } else { 0 }];
+    let bytes = value.unwrap_or(&[]);
+    out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+    out.extend_from_slice(bytes);
+    out
+}
+
+/// Decode a `Get` reply.
+pub fn decode_value(payload: &[u8]) -> Result<Option<Vec<u8>>, ServiceError> {
+    let mut cur = Cursor { buf: payload, at: 0 };
+    let present = cur.take(1)?[0];
+    let len = cur.u32()? as usize;
+    if len > MAX_PAYLOAD {
+        return Err(bad("reply length exceeds payload cap"));
+    }
+    let bytes = cur.take(len)?;
+    if !cur.finished() {
+        return Err(bad("trailing bytes after reply"));
+    }
+    match present {
+        0 => Ok(None),
+        1 => Ok(Some(bytes.to_vec())),
+        other => Err(bad(format!("bad present flag {other}"))),
+    }
+}
+
+/// Map a durable error into the handler error the service core frames.
+pub fn map_durable(error: DurableError) -> ServiceError {
+    ServiceError::Handler(format!("{}: {}", error.code(), error))
+}
+
+/// An in-memory embedded handler: same wire bodies, no disk, for tests and
+/// the simulator.
+#[derive(Debug, Default)]
+pub struct MemoryHandler {
+    rows: BTreeMap<(String, String), Vec<u8>>,
+    next_commit: u64,
+}
+
+impl MemoryHandler {
+    /// An empty handler.
+    pub fn new() -> Self {
+        MemoryHandler::default()
+    }
+
+    /// Rows currently stored.
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// Whether no row is stored.
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    /// Read one row directly (tests).
+    pub fn row(&self, table: &str, key: &str) -> Option<&Vec<u8>> {
+        self.rows.get(&(table.to_string(), key.to_string()))
+    }
+}
+
+impl ServiceHandler for MemoryHandler {
+    fn query(&mut self, payload: &[u8]) -> Result<Vec<u8>, ServiceError> {
+        match decode_request(payload)? {
+            Request::Get { table, key } => {
+                let value = self.rows.get(&(table, key)).map(|v| v.as_slice());
+                Ok(encode_value(value))
+            }
+            _ => Err(bad("a query body must be a get")),
+        }
+    }
+
+    fn commit(&mut self, payload: &[u8]) -> Result<u64, ServiceError> {
+        match decode_request(payload)? {
+            Request::Put { table, key, value } => {
+                self.rows.insert((table, key), value);
+            }
+            Request::Delete { table, key } => {
+                self.rows.remove(&(table, key));
+            }
+            _ => return Err(bad("a commit body must be a put or delete")),
+        }
+        self.next_commit += 1;
+        Ok(self.next_commit)
+    }
+
+    fn handler_status(&self) -> HandlerStatus {
+        let wal_bytes: u64 = self.rows.values().map(|v| v.len() as u64).sum();
+        HandlerStatus {
+            wal_bytes,
+            cache_hits: 0,
+            cache_misses: 0,
+            fsyncs: 0,
+            wakeups: 0,
+        }
+    }
+}
+
+/// The storage-backed embedded handler: the durable MVCC store behind the
+/// same service bodies. A daemon and an embedded tool construct the same
+/// [`ServiceCore<DurableHandler>`](crate::ServiceCore).
+pub struct DurableHandler {
+    store: DurableTxnStore,
+    queries: u64,
+    commits: u64,
+}
+
+impl fmt::Debug for DurableHandler {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DurableHandler")
+            .field("queries", &self.queries)
+            .field("commits", &self.commits)
+            .finish()
+    }
+}
+
+impl DurableHandler {
+    /// Open or create the encrypted database at `path` with the house key.
+    pub fn open(
+        path: &Path,
+        house_key: &[u8; 32],
+        options: DurableOptions,
+    ) -> Result<Self, DurableError> {
+        Ok(DurableHandler {
+            store: DurableTxnStore::open_or_create(path, house_key, options)?,
+            queries: 0,
+            commits: 0,
+        })
+    }
+
+    /// Open or create with [`DurableOptions::default`].
+    pub fn open_default(path: &Path, house_key: &[u8; 32]) -> Result<Self, DurableError> {
+        Self::open(path, house_key, DurableOptions::default())
+    }
+
+    /// The underlying durable store (read-only).
+    pub fn store(&self) -> &DurableTxnStore {
+        &self.store
+    }
+
+    /// The underlying durable store (mutable).
+    pub fn store_mut(&mut self) -> &mut DurableTxnStore {
+        &mut self.store
+    }
+
+    /// Consume the handler and return the store.
+    pub fn into_store(self) -> DurableTxnStore {
+        self.store
+    }
+
+    /// Requests served on this handler.
+    pub fn queries(&self) -> u64 {
+        self.queries
+    }
+
+    /// Commits applied on this handler.
+    pub fn commits(&self) -> u64 {
+        self.commits
+    }
+
+    /// Flush dirty pages and recycle the WAL.
+    pub fn checkpoint(&mut self) -> Result<(), DurableError> {
+        self.store.checkpoint()
+    }
+
+    /// Idle checkpoint trigger (decision 17): checkpoint only when the last
+    /// commit is stale and dirty batches exist.
+    pub fn maybe_checkpoint(&mut self, now_ms: u64) -> Result<bool, DurableError> {
+        self.store.maybe_checkpoint(now_ms)
+    }
+}
+
+impl ServiceHandler for DurableHandler {
+    fn query(&mut self, payload: &[u8]) -> Result<Vec<u8>, ServiceError> {
+        match decode_request(payload)? {
+            Request::Get { table, key } => {
+                let mut txn = self.store.begin(Isolation::Snapshot);
+                let value = self.store.get(&mut txn, &table, &key);
+                self.queries += 1;
+                Ok(encode_value(value.as_deref()))
+            }
+            _ => Err(bad("a query body must be a get")),
+        }
+    }
+
+    fn commit(&mut self, payload: &[u8]) -> Result<u64, ServiceError> {
+        let (table, key, value) = match decode_request(payload)? {
+            Request::Put { table, key, value } => (table, key, Some(value)),
+            Request::Delete { table, key } => (table, key, None),
+            _ => return Err(bad("a commit body must be a put or delete")),
+        };
+        let mut txn = self.store.begin(Isolation::Snapshot);
+        match value {
+            Some(value) => self.store.put(&mut txn, &table, &key, value),
+            None => self.store.delete(&mut txn, &table, &key),
+        }
+        let id: CommitId = self.store.commit_txn(txn).map_err(map_durable)?;
+        self.commits += 1;
+        Ok(id)
+    }
+
+    fn handler_status(&self) -> HandlerStatus {
+        let metrics = self.store.metrics();
+        HandlerStatus {
+            wal_bytes: 0,
+            cache_hits: 0,
+            cache_misses: 0,
+            fsyncs: metrics.fsyncs,
+            wakeups: metrics.batches,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        authenticated_body, encode_hello, Frame, Opcode, ServiceCore, TOKEN_LEN,
+    };
+    use std::fs;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    fn temp_path(tag: &str) -> std::path::PathBuf {
+        static COUNTER: AtomicU32 = AtomicU32::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+        std::env::temp_dir().join(format!(
+            "jawnql-service-{tag}-{}-{n}.jql",
+            std::process::id()
+        ))
+    }
+
+    fn hello<H: ServiceHandler>(core: &mut ServiceCore<H>) -> (u64, [u8; TOKEN_LEN]) {
+        let reply = core
+            .handle(&Frame::new(Opcode::Hello, 1, encode_hello("test")))
+            .unwrap();
+        let session = u64::from_le_bytes(reply.payload[0..8].try_into().unwrap());
+        let mut token = [0u8; TOKEN_LEN];
+        token.copy_from_slice(&reply.payload[8..8 + TOKEN_LEN]);
+        (session, token)
+    }
+
+    #[test]
+    fn bodies_round_trip_and_reject_malformed() {
+        let get = encode_get("people", "p1");
+        assert_eq!(
+            decode_request(&get).unwrap(),
+            Request::Get { table: "people".into(), key: "p1".into() }
+        );
+        let put = encode_put("people", "p1", b"name");
+        assert_eq!(
+            decode_request(&put).unwrap(),
+            Request::Put { table: "people".into(), key: "p1".into(), value: b"name".to_vec() }
+        );
+        let del = encode_delete("people", "p1");
+        assert_eq!(
+            decode_request(&del).unwrap(),
+            Request::Delete { table: "people".into(), key: "p1".into() }
+        );
+        assert_eq!(decode_request(&[9]).unwrap_err().code(), "SVC_BAD_FRAME");
+        assert_eq!(decode_request(&get[..get.len() - 1]).unwrap_err().code(), "SVC_BAD_FRAME");
+        let mut trailing = get.clone();
+        trailing.push(0);
+        assert!(decode_request(&trailing).is_err());
+
+        let reply = encode_value(Some(b"v"));
+        assert_eq!(decode_value(&reply).unwrap(), Some(b"v".to_vec()));
+        assert_eq!(decode_value(&encode_value(None)).unwrap(), None);
+        assert!(decode_value(&reply[..reply.len() - 1]).is_err());
+    }
+
+    #[test]
+    fn memory_handler_serves_put_get_delete_through_the_core() {
+        let mut core = ServiceCore::new(MemoryHandler::new(), 11);
+        let (session, token) = hello(&mut core);
+
+        let put = Frame::new(
+            Opcode::Commit,
+            2,
+            authenticated_body(session, &token, &encode_put("people", "p1", b"ada")),
+        );
+        let reply = core.handle(&put).unwrap();
+        assert_eq!(reply.opcode, Opcode::Result);
+        assert_eq!(u64::from_le_bytes(reply.payload[..8].try_into().unwrap()), 1);
+
+        let get = Frame::new(
+            Opcode::Query,
+            3,
+            authenticated_body(session, &token, &encode_get("people", "p1")),
+        );
+        let reply = core.handle(&get).unwrap();
+        assert_eq!(decode_value(&reply.payload).unwrap(), Some(b"ada".to_vec()));
+
+        let del = Frame::new(
+            Opcode::Commit,
+            4,
+            authenticated_body(session, &token, &encode_delete("people", "p1")),
+        );
+        assert_eq!(core.handle(&del).unwrap().opcode, Opcode::Result);
+
+        let reply = core.handle(&get).unwrap();
+        assert_eq!(decode_value(&reply.payload).unwrap(), None);
+        assert_eq!(core.status().queries, 2);
+        assert_eq!(core.status().commits, 2);
+    }
+
+    #[test]
+    fn durable_handler_persists_commits_across_reopen() {
+        let path = temp_path("durable");
+        let key = [7u8; 32];
+        {
+            let mut core = ServiceCore::new(DurableHandler::open_default(&path, &key).unwrap(), 21);
+            let (session, token) = hello(&mut core);
+            let put = Frame::new(
+                Opcode::Commit,
+                2,
+                authenticated_body(session, &token, &encode_put("people", "p1", b"ada")),
+            );
+            let reply = core.handle(&put).unwrap();
+            assert_eq!(reply.opcode, Opcode::Result);
+            assert_eq!(u64::from_le_bytes(reply.payload[..8].try_into().unwrap()), 1);
+            let put2 = Frame::new(
+                Opcode::Commit,
+                3,
+                authenticated_body(session, &token, &encode_put("people", "p2", b"grace")),
+            );
+            assert_eq!(core.handle(&put2).unwrap().opcode, Opcode::Result);
+        }
+        let mut core = ServiceCore::new(DurableHandler::open_default(&path, &key).unwrap(), 22);
+        let (session, token) = hello(&mut core);
+        let get = Frame::new(
+            Opcode::Query,
+            4,
+            authenticated_body(session, &token, &encode_get("people", "p1")),
+        );
+        let reply = core.handle(&get).unwrap();
+        assert_eq!(decode_value(&reply.payload).unwrap(), Some(b"ada".to_vec()));
+        let get2 = Frame::new(
+            Opcode::Query,
+            5,
+            authenticated_body(session, &token, &encode_get("people", "p2")),
+        );
+        let reply = core.handle(&get2).unwrap();
+        assert_eq!(decode_value(&reply.payload).unwrap(), Some(b"grace".to_vec()));
+
+        let status = core.status();
+        assert_eq!(status.handler.fsyncs, 0, "fresh open replays without a new fsync");
+        let _ = fs::remove_file(&path);
+    }
+}

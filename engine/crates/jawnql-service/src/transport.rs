@@ -1,0 +1,638 @@
+//! Local transport for jawnqld (slice 6 part 2, job 706): the persistent
+//! framing loop over a local stream, the Unix-domain-socket listener and
+//! client, and the platform seam (a Windows named pipe is the same
+//! `LocalStream` contract and reports `SVC_PLATFORM_UNSUPPORTED` until the
+//! Windows packaging part).
+//!
+//! Every connection speaks the frame protocol from the crate root: the
+//! client sends `Hello` to get a per-process token, then authenticated
+//! `Query`/`Commit`/`Status` frames; the server owns one [`ServiceCore`] over
+//! the shared handler, so all connections hit the same writer and page cache.
+//! The socket is created owner-only (0600) and a stale socket file left by a
+//! dead daemon is removed before binding; a live daemon makes bind refuse.
+
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+
+use crate::{
+    authenticated_body, encode_hello, Frame, FrameDecoder, Opcode, ServiceCore, ServiceError,
+    ServiceHandler, StatusMetrics, TOKEN_LEN,
+};
+
+/// Why a local connection could not be bound, opened or used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TransportError {
+    /// No local transport on this platform yet (Windows named pipe).
+    UnsupportedPlatform(String),
+    /// The socket/file operation failed.
+    Io(String),
+    /// The server answered with an `Error` frame.
+    Remote(String),
+}
+
+impl TransportError {
+    /// Stable machine-readable code.
+    pub fn code(&self) -> &'static str {
+        match self {
+            TransportError::UnsupportedPlatform(_) => "SVC_PLATFORM_UNSUPPORTED",
+            TransportError::Io(_) => "SVC_TRANSPORT_IO",
+            TransportError::Remote(_) => "SVC_REMOTE_ERROR",
+        }
+    }
+}
+
+impl std::fmt::Display for TransportError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TransportError::UnsupportedPlatform(msg) => write!(f, "unsupported platform: {msg}"),
+            TransportError::Io(msg) => write!(f, "transport: {msg}"),
+            TransportError::Remote(msg) => write!(f, "remote error: {msg}"),
+        }
+    }
+}
+
+impl std::error::Error for TransportError {}
+
+fn io_err(error: io::Error) -> TransportError {
+    TransportError::Io(error.to_string())
+}
+
+/// Serve frames on one connected stream until EOF. Returns how many request
+/// frames were answered. A malformed/oversize frame is answered with an
+/// `Error` frame and ends the connection; per-request handler and auth errors
+/// travel as `Error` frames and leave the connection open.
+pub fn serve_connection<S: Read + Write, H: ServiceHandler>(
+    mut stream: S,
+    core: &mut ServiceCore<H>,
+) -> Result<u64, TransportError> {
+    let mut decoder = FrameDecoder::new();
+    let mut chunk = [0u8; 8192];
+    let mut served = 0u64;
+    loop {
+        let n = match stream.read(&mut chunk) {
+            Ok(0) => return Ok(served),
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(io_err(e)),
+        };
+        decoder.feed(&chunk[..n]);
+        loop {
+            match decoder.next_frame() {
+                Ok(Some(frame)) => {
+                    let reply = match core.handle(&frame) {
+                        Ok(reply) => reply,
+                        Err(error) => core.error_frame(frame.request_id, &error),
+                    };
+                    stream.write_all(&reply.encode()).map_err(io_err)?;
+                    stream.flush().map_err(io_err)?;
+                    served += 1;
+                }
+                Ok(None) => break,
+                Err(error) => {
+                    let reply = core.error_frame(0, &error);
+                    let _ = stream.write_all(&reply.encode());
+                    let _ = stream.flush();
+                    return Err(TransportError::Io(error.to_string()));
+                }
+            }
+        }
+    }
+}
+
+/// Split an `Error` frame payload into (code, message).
+pub fn split_error(payload: &[u8]) -> (String, String) {
+    match payload.iter().position(|b| *b == 0) {
+        Some(at) => (
+            String::from_utf8_lossy(&payload[..at]).into_owned(),
+            String::from_utf8_lossy(&payload[at + 1..]).into_owned(),
+        ),
+        None => (
+            String::from_utf8_lossy(payload).into_owned(),
+            String::new(),
+        ),
+    }
+}
+
+/// Synchronous local client over any stream: one request at a time, replies
+/// matched by request id.
+pub struct Client<S: Read + Write> {
+    stream: S,
+    decoder: FrameDecoder,
+    next_request_id: u32,
+}
+
+impl<S: Read + Write> Client<S> {
+    /// Wrap a connected stream.
+    pub fn new(stream: S) -> Self {
+        Client {
+            stream,
+            decoder: FrameDecoder::new(),
+            next_request_id: 1,
+        }
+    }
+
+    /// The underlying stream.
+    pub fn stream(&self) -> &S {
+        &self.stream
+    }
+
+    /// Consume the client and return the stream.
+    pub fn into_stream(self) -> S {
+        self.stream
+    }
+
+    fn read_frame(&mut self) -> Result<Frame, TransportError> {
+        loop {
+            match self.decoder.next_frame() {
+                Ok(Some(frame)) => return Ok(frame),
+                Ok(None) => {}
+                Err(error) => return Err(TransportError::Io(error.to_string())),
+            }
+            let mut chunk = [0u8; 4096];
+            let n = self.stream.read(&mut chunk).map_err(io_err)?;
+            if n == 0 {
+                return Err(TransportError::Io(
+                    "connection closed before a reply arrived".to_string(),
+                ));
+            }
+            self.decoder.feed(&chunk[..n]);
+        }
+    }
+
+    /// Send one frame and wait for its reply.
+    pub fn send(
+        &mut self,
+        opcode: Opcode,
+        payload: Vec<u8>,
+    ) -> Result<(u32, Frame), TransportError> {
+        let request_id = self.next_request_id;
+        self.next_request_id = self.next_request_id.wrapping_add(1).max(1);
+        let frame = Frame::new(opcode, request_id, payload);
+        self.stream.write_all(&frame.encode()).map_err(io_err)?;
+        self.stream.flush().map_err(io_err)?;
+        let reply = self.read_frame()?;
+        if reply.request_id != request_id {
+            return Err(TransportError::Io(format!(
+                "reply id {} does not match request {}",
+                reply.request_id, request_id
+            )));
+        }
+        Ok((request_id, reply))
+    }
+
+    fn expect_result(reply: Frame) -> Result<Frame, TransportError> {
+        match reply.opcode {
+            Opcode::Result => Ok(reply),
+            Opcode::Error => {
+                let (code, message) = split_error(&reply.payload);
+                Err(TransportError::Remote(if message.is_empty() {
+                    code
+                } else {
+                    format!("{code}: {message}")
+                }))
+            }
+            other => Err(TransportError::Io(format!(
+                "unexpected reply opcode {:?}",
+                other
+            ))),
+        }
+    }
+
+    /// Register a process session; returns (session_id, token).
+    pub fn hello(&mut self, client_name: &str) -> Result<(u64, [u8; TOKEN_LEN]), TransportError> {
+        let (_, reply) = self.send(Opcode::Hello, encode_hello(client_name))?;
+        let reply = Self::expect_result(reply)?;
+        if reply.payload.len() != 8 + TOKEN_LEN {
+            return Err(TransportError::Io(
+                "hello reply has the wrong length".to_string(),
+            ));
+        }
+        let session = u64::from_le_bytes(reply.payload[0..8].try_into().expect("8 bytes"));
+        let mut token = [0u8; TOKEN_LEN];
+        token.copy_from_slice(&reply.payload[8..8 + TOKEN_LEN]);
+        Ok((session, token))
+    }
+
+    /// Run an authenticated query body.
+    pub fn query(
+        &mut self,
+        session: u64,
+        token: &[u8],
+        body: &[u8],
+    ) -> Result<Vec<u8>, TransportError> {
+        let (_, reply) = self.send(Opcode::Query, authenticated_body(session, token, body))?;
+        Ok(Self::expect_result(reply)?.payload)
+    }
+
+    /// Run an authenticated commit body; returns the assigned commit id.
+    pub fn commit(
+        &mut self,
+        session: u64,
+        token: &[u8],
+        body: &[u8],
+    ) -> Result<u64, TransportError> {
+        let (_, reply) = self.send(Opcode::Commit, authenticated_body(session, token, body))?;
+        let payload = Self::expect_result(reply)?.payload;
+        if payload.len() < 8 {
+            return Err(TransportError::Io("commit reply is short".to_string()));
+        }
+        Ok(u64::from_le_bytes(payload[0..8].try_into().expect("8 bytes")))
+    }
+
+    /// Ask for status metrics.
+    pub fn status(
+        &mut self,
+        session: u64,
+        token: &[u8],
+    ) -> Result<StatusMetrics, TransportError> {
+        let (_, reply) = self.send(Opcode::Status, authenticated_body(session, token, &[]))?;
+        let payload = Self::expect_result(reply)?.payload;
+        StatusMetrics::decode(&payload).map_err(|e| TransportError::Io(e.to_string()))
+    }
+
+    /// Close the session.
+    pub fn bye(&mut self, session: u64, token: &[u8]) -> Result<(), TransportError> {
+        let (_, reply) = self.send(Opcode::Bye, authenticated_body(session, token, &[]))?;
+        Self::expect_result(reply)?;
+        Ok(())
+    }
+}
+
+/// A seed from the OS for session tokens (time, pid and a stack address mixed
+/// with splitmix64). The daemon calls this once at start; tests pass a fixed
+/// seed so token values are reproducible.
+pub fn os_seed() -> u64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    fn mix(mut z: u64) -> u64 {
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let pid = std::process::id() as u64;
+    let local = 0u8;
+    let addr = &local as *const u8 as usize as u64;
+    mix(nanos ^ mix(pid) ^ mix(addr))
+}
+
+#[cfg(unix)]
+pub mod unix {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::{UnixListener, UnixStream};
+
+    /// A bound Unix-domain-socket listener. The socket is owner-only (0600)
+    /// and removed on drop.
+    #[derive(Debug)]
+    pub struct UnixServer {
+        listener: UnixListener,
+        path: PathBuf,
+    }
+
+    impl UnixServer {
+        /// Bind `path`, removing a stale socket from a dead daemon first. A
+        /// socket a live daemon answers on is refused, never stolen.
+        pub fn bind(path: &Path) -> Result<Self, TransportError> {
+            if let Some(parent) = path.parent() {
+                if !parent.as_os_str().is_empty() {
+                    fs::create_dir_all(parent).map_err(io_err)?;
+                }
+            }
+            if path.exists() {
+                match UnixStream::connect(path) {
+                    Ok(_) => {
+                        return Err(TransportError::Io(format!(
+                            "socket {} is already in use",
+                            path.display()
+                        )));
+                    }
+                    Err(_) => {
+                        let _ = fs::remove_file(path);
+                    }
+                }
+            }
+            let listener = UnixListener::bind(path).map_err(io_err)?;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(io_err)?;
+            Ok(UnixServer {
+                listener,
+                path: path.to_path_buf(),
+            })
+        }
+
+        /// The socket path.
+        pub fn path(&self) -> &Path {
+            &self.path
+        }
+
+        /// Block until one client connects.
+        pub fn accept(&self) -> Result<UnixStream, TransportError> {
+            self.listener.accept().map(|(stream, _)| stream).map_err(io_err)
+        }
+
+        /// Serve connections forever (one at a time over the shared core).
+        pub fn serve<H: ServiceHandler>(&self, core: &mut ServiceCore<H>) -> Result<(), TransportError> {
+            loop {
+                let stream = self.accept()?;
+                let _ = serve_connection(stream, core);
+            }
+        }
+
+        /// Serve `connections` connections then return (tests and ops).
+        pub fn serve_n<H: ServiceHandler>(
+            &self,
+            core: &mut ServiceCore<H>,
+            connections: usize,
+        ) -> Result<(), TransportError> {
+            for _ in 0..connections {
+                let stream = self.accept()?;
+                let _ = serve_connection(stream, core);
+            }
+            Ok(())
+        }
+    }
+
+    impl Drop for UnixServer {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+
+    /// Connect a local client to a daemon socket.
+    pub fn connect(path: &Path) -> Result<Client<UnixStream>, TransportError> {
+        let stream = UnixStream::connect(path).map_err(io_err)?;
+        Ok(Client::new(stream))
+    }
+}
+
+#[cfg(unix)]
+pub use unix::UnixServer;
+
+/// The connected local stream on this platform.
+#[cfg(unix)]
+pub type LocalStream = std::os::unix::net::UnixStream;
+
+/// A stream placeholder on platforms without the local socket yet.
+#[cfg(not(unix))]
+#[derive(Debug)]
+pub struct UnsupportedStream;
+
+#[cfg(not(unix))]
+impl Read for UnsupportedStream {
+    fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "no local jawnqld transport on this platform",
+        ))
+    }
+}
+
+#[cfg(not(unix))]
+impl Write for UnsupportedStream {
+    fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "no local jawnqld transport on this platform",
+        ))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The connected local stream on this platform.
+#[cfg(not(unix))]
+pub type LocalStream = UnsupportedStream;
+
+/// A platform-neutral listener. On Unix this is the Unix-domain socket; on
+/// other platforms `bind` reports `SVC_PLATFORM_UNSUPPORTED` until the named
+/// pipe transport lands.
+#[cfg(unix)]
+#[derive(Debug)]
+pub enum LocalServer {
+    /// Unix-domain socket.
+    Unix(unix::UnixServer),
+}
+
+#[cfg(unix)]
+impl LocalServer {
+    /// Bind the local endpoint, removing a stale socket first.
+    pub fn bind(path: &Path) -> Result<Self, TransportError> {
+        Ok(LocalServer::Unix(unix::UnixServer::bind(path)?))
+    }
+
+    /// The endpoint path.
+    pub fn path(&self) -> &Path {
+        match self {
+            LocalServer::Unix(server) => server.path(),
+        }
+    }
+
+    /// Block until one client connects.
+    pub fn accept(&self) -> Result<LocalStream, TransportError> {
+        match self {
+            LocalServer::Unix(server) => server.accept(),
+        }
+    }
+
+    /// Serve connections forever over the shared core.
+    pub fn serve<H: ServiceHandler>(&self, core: &mut ServiceCore<H>) -> Result<(), TransportError> {
+        match self {
+            LocalServer::Unix(server) => server.serve(core),
+        }
+    }
+
+    /// Serve `connections` connections then return.
+    pub fn serve_n<H: ServiceHandler>(
+        &self,
+        core: &mut ServiceCore<H>,
+        connections: usize,
+    ) -> Result<(), TransportError> {
+        match self {
+            LocalServer::Unix(server) => server.serve_n(core, connections),
+        }
+    }
+}
+
+#[cfg(unix)]
+/// Connect a local client to the daemon endpoint.
+pub fn connect(path: &Path) -> Result<Client<LocalStream>, TransportError> {
+    unix::connect(path)
+}
+
+#[cfg(not(unix))]
+#[derive(Debug)]
+pub enum LocalServer {
+    /// No local transport implemented on this platform yet.
+    Unsupported,
+}
+
+#[cfg(not(unix))]
+impl LocalServer {
+    /// Not implemented on this platform yet.
+    pub fn bind(_path: &Path) -> Result<Self, TransportError> {
+        Err(TransportError::UnsupportedPlatform(
+            "jawnqld local transport is a Unix socket; Windows named-pipe packaging is a later part"
+                .to_string(),
+        ))
+    }
+
+    /// No endpoint.
+    pub fn path(&self) -> &Path {
+        Path::new("")
+    }
+
+    /// Not implemented on this platform yet.
+    pub fn accept(&self) -> Result<LocalStream, TransportError> {
+        Err(TransportError::UnsupportedPlatform(
+            "jawnqld local transport is a Unix socket; Windows named-pipe packaging is a later part"
+                .to_string(),
+        ))
+    }
+
+    /// Not implemented on this platform yet.
+    pub fn serve<H: ServiceHandler>(&self, _core: &mut ServiceCore<H>) -> Result<(), TransportError> {
+        self.accept().map(|_| ())
+    }
+
+    /// Not implemented on this platform yet.
+    pub fn serve_n<H: ServiceHandler>(
+        &self,
+        _core: &mut ServiceCore<H>,
+        _connections: usize,
+    ) -> Result<(), TransportError> {
+        self.accept().map(|_| ())
+    }
+}
+
+#[cfg(not(unix))]
+/// Not implemented on this platform yet.
+pub fn connect(_path: &Path) -> Result<Client<LocalStream>, TransportError> {
+    Err(TransportError::UnsupportedPlatform(
+        "jawnqld local transport is a Unix socket; Windows named-pipe packaging is a later part"
+            .to_string(),
+    ))
+}
+
+/// ServiceError used by the loop when a stream is truncated; kept here so
+/// callers see the same error type as the frame codec.
+pub fn transport_service_error(error: &TransportError) -> ServiceError {
+    ServiceError::Transport(error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::embedded::{encode_get, encode_put, MemoryHandler};
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[cfg(unix)]
+    fn temp_socket(tag: &str) -> PathBuf {
+        static COUNTER: AtomicU32 = AtomicU32::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        std::env::temp_dir().join(format!(
+            "jawnql-service-{tag}-{}-{n}-{nanos}.sock",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn os_seed_varies_between_calls() {
+        let a = os_seed();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        let b = os_seed();
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn split_error_reads_code_and_message() {
+        assert_eq!(
+            split_error(b"SVC_UNAUTHORIZED\0bad token"),
+            ("SVC_UNAUTHORIZED".to_string(), "bad token".to_string())
+        );
+        assert_eq!(
+            split_error(b"SVC_BAD_FRAME"),
+            ("SVC_BAD_FRAME".to_string(), String::new())
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_socket_round_trip_serves_query_commit_and_status() {
+        let path = temp_socket("roundtrip");
+        {
+            let first = LocalServer::bind(&path).unwrap();
+            let metadata = std::fs::metadata(&path).unwrap();
+            assert_eq!(metadata.permissions().mode() & 0o777, 0o600, "socket is owner-only");
+            // A second bind while the first is live is refused.
+            assert!(LocalServer::bind(&path).is_err());
+            drop(first);
+        }
+        let server = LocalServer::bind(&path).unwrap();
+
+        let handle = std::thread::spawn(move || {
+            let mut core = ServiceCore::new(MemoryHandler::new(), 99);
+            server.serve_n(&mut core, 1).unwrap();
+            core.status()
+        });
+
+        let mut client = connect(&path).unwrap();
+        let (session, token) = client.hello("manager-1").unwrap();
+        let cid = client
+            .commit(session, &token, &encode_put("people", "p1", b"ada"))
+            .unwrap();
+        assert_eq!(cid, 1);
+        let value = client
+            .query(session, &token, &encode_get("people", "p1"))
+            .unwrap();
+        assert_eq!(
+            crate::embedded::decode_value(&value).unwrap(),
+            Some(b"ada".to_vec())
+        );
+        let status = client.status(session, &token).unwrap();
+        assert_eq!(status.sessions, 1);
+        assert_eq!(status.queries, 1);
+        assert_eq!(status.commits, 1);
+        client.bye(session, &token).unwrap();
+        drop(client);
+
+        let status = handle.join().unwrap();
+        assert_eq!(status.queries, 1);
+        assert_eq!(status.commits, 1);
+        assert_eq!(status.sessions, 0, "bye closed the session");
+        assert!(!path.exists(), "the listener removed its socket on drop");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_client_sees_remote_error_for_a_bad_token() {
+        let path = temp_socket("bad-token");
+        let server = LocalServer::bind(&path).unwrap();
+        let handle = std::thread::spawn(move || {
+            let mut core = ServiceCore::new(MemoryHandler::new(), 5);
+            server.serve_n(&mut core, 1).unwrap();
+            core.status()
+        });
+        let mut client = connect(&path).unwrap();
+        let (session, _token) = client.hello("intruder").unwrap();
+        let err = client
+            .query(session, &[0u8; TOKEN_LEN], &encode_get("people", "p1"))
+            .unwrap_err();
+        assert_eq!(err.code(), "SVC_REMOTE_ERROR");
+        assert!(err.to_string().contains("SVC_UNAUTHORIZED"));
+        drop(client);
+        let status = handle.join().unwrap();
+        assert_eq!(status.auth_failures, 1);
+    }
+}

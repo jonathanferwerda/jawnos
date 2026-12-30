@@ -2,7 +2,8 @@
 # covers:    jawnql slice 1 (job 750, parent 701): the `jawnql store` admin
 #            subcommands (check/compact/backup/restore/rekey) over the
 #            jawnql-storage core API, their help/usage/error handling and the
-#            end-to-end binary roundtrip test.
+#            end-to-end binary roundtrip test; slice 6 part 2 (job 706):
+#            the `jawnql status` / `doctor` / `verify` ops commands.
 
 use strict;
 use warnings;
@@ -17,6 +18,7 @@ my $src    = "$crate/src/store.rs";
 my $lib    = "$crate/src/lib.rs";
 my $main   = "$crate/src/main.rs";
 my $args   = "$crate/src/cli_args.rs";
+my $ops_src = "$crate/src/ops.rs";
 my $cargo_toml = "$crate/Cargo.toml";
 my $test   = "$crate/tests/store_cli.rs";
 
@@ -29,7 +31,7 @@ sub slurp {
 	return defined $text ? $text : '';
 }
 
-for my $file ($src, $lib, $main, $args, $test) {
+for my $file ($src, $lib, $main, $args, $ops_src, $test) {
 	ok(-f $file, "jawnql-cli file exists: " . ($file =~ s{^\Q$root/\E}{}r));
 }
 
@@ -44,6 +46,16 @@ like($manifest, qr/^cli\s*=\s*\[\s*\]/m, 'cli feature flag kept');
 like($main_text, qr/jawnql_cli::main_entry/, 'main runs the library entry point');
 
 like($lib_text, qr/\"store\"\s*=>\s*store::dispatch|store::dispatch/, 'top level dispatches store');
+like($lib_text, qr/\"status\"\s*=>\s*ops::dispatch_status/, 'top level dispatches status');
+like($lib_text, qr/\"doctor\"\s*=>\s*ops::dispatch_doctor/, 'top level dispatches doctor');
+like($lib_text, qr/\"verify\"\s*=>\s*ops::dispatch_doctor/, 'top level dispatches verify');
+like($manifest, qr/jawnql-service\s*=\s*\{\s*path\s*=\s*"\.\.\/jawnql-service"/, 'wraps the service crate');
+my $ops_text = slurp($ops_src);
+like($ops_text, qr/transport::connect\(/, 'status connects to the daemon socket');
+like($ops_text, qr/service_ops::doctor\(/, 'doctor runs the service ops check');
+like($ops_text, qr/KeyHolder::from_hex|KeyHolder::load_file/, 'doctor loads the house key holder');
+like($ops_text, qr/status_json|status_text/, 'status renders the service metrics');
+like($ops_text, qr/--socket/, 'status documents --socket');
 for my $sub (qw(check compact backup restore rekey)) {
 	like($store, qr/\"\Q$sub\E\"\s*=>\s*cmd_/,
 		"store subcommand $sub is dispatched");

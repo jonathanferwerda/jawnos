@@ -23,6 +23,7 @@ cli = []
 [dependencies]
 jawnql-types = { path = "../jawnql-types" }
 jawnql-storage = { path = "../jawnql-storage" }
+jawnql-service = { path = "../jawnql-service" }
 
 [dev-dependencies]
 jawnql-page = { path = "../jawnql-page" }

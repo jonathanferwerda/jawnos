@@ -3,7 +3,10 @@
 #            binary framing with incremental decoding, per-process session
 #            tokens stored as hashes only, the ServiceHandler embedded-mode
 #            seam, error frames for auth/handler refusals, and the status
-#            metrics surface, plus the crate's unit tests.
+#            metrics surface; part 2 (job 706): the jawnqld Unix-socket
+#            transport and client, the durable embedded handler, the
+#            adaptive page-cache policy, key holder / database lock /
+#            doctor-verify / backup-restore ops, plus the crate's tests.
 
 use strict;
 use warnings;
@@ -28,6 +31,13 @@ sub slurp {
 
 my $lib = slurp("$crate/src/lib.rs");
 my $cargo_toml = slurp("$crate/Cargo.toml");
+my $embedded = slurp("$crate/src/embedded.rs");
+my $ops = slurp("$crate/src/ops.rs");
+my $policy = slurp("$crate/src/policy.rs");
+my $transport = slurp("$crate/src/transport.rs");
+my $main = slurp("$crate/src/main.rs");
+my $daemon_test = "$crate/tests/daemon_cli.rs";
+ok(-f $daemon_test, 'the daemon integration test exists');
 like($cargo_toml, qr/^name = "jawnql-service"$/m, 'the crate manifest names jawnql-service');
 like($lib, qr/pub enum Opcode/, 'wire opcodes are defined');
 like($lib, qr/pub struct Frame \{/, 'frame type is public');
@@ -42,6 +52,53 @@ like($lib, qr/pub trait ServiceHandler/, 'embedded-mode handler seam is public')
 like($lib, qr/pub struct StatusMetrics/, 'status metrics surface is public');
 like($lib, qr/pub fn handle\(/, 'request handling is public');
 like($lib, qr/never leaves the key holder|never the database DEK/, 'key isolation is documented');
+
+like($lib, qr/pub mod transport/, 'transport module is wired');
+like($lib, qr/pub mod embedded/, 'embedded handler module is wired');
+like($lib, qr/pub mod ops/, 'ops module is wired');
+like($lib, qr/pub mod policy/, 'policy module is wired');
+like($lib, qr/ServiceError::Transport/, 'transport error variant is carried');
+like($lib, qr/pub fn error_frame\(/, 'the transport can frame protocol errors');
+like($lib, qr/pub p50_ms: u64/, 'status carries explicit p50/p95/p99 fields');
+
+like($cargo_toml, qr/^default\s*=\s*\["service"\]/m, 'service is the default feature');
+like($cargo_toml, qr/service\s*=\s*\["dep:jawnql-storage",\s*"dep:jawnql-txn"\]/, 'service gates the storage/txn deps');
+like($cargo_toml, qr/^\[\[bin\]\]\s*\nname\s*=\s*"jawnqld"/m, 'declares the jawnqld bin');
+like($cargo_toml, qr/required-features\s*=\s*\["service"\]/, 'the daemon bin is gated by the service feature');
+
+like($transport, qr/pub fn serve_connection/, 'serve loop is public');
+like($transport, qr/pub struct Client</, 'local client is public');
+like($transport, qr/pub enum LocalServer/, 'platform-neutral listener exists');
+like($transport, qr/SVC_PLATFORM_UNSUPPORTED/, 'unsupported platform code is stable');
+like($transport, qr/UnixServer/, 'Unix socket listener is present');
+like($transport, qr/0o600/, 'the socket is owner-only');
+
+like($embedded, qr/pub struct DurableHandler/, 'durable embedded handler is public');
+like($embedded, qr/pub struct MemoryHandler/, 'in-memory handler is public');
+like($embedded, qr/impl ServiceHandler for DurableHandler/, 'the durable store speaks the service seam');
+like($embedded, qr/pub fn encode_get/, 'body codec helpers are public');
+
+like($policy, qr/pub struct PageCache/, 'bounded page cache is public');
+like($policy, qr/pub struct AdaptiveCache/, 'adaptive cache is public');
+like($policy, qr/pub enum DeviceClass/, 'device class policy exists');
+like($policy, qr/pub enum PowerState/, 'power state policy exists');
+like($policy, qr/pub fn page_cache_bytes/, 'page cache sizing is a pure function');
+
+like($ops, qr/pub struct KeyHolder/, 'key holder is public');
+like($ops, qr/KeyHolder\(<redacted>\)/, 'key holder debug output is redacted');
+like($ops, qr/never serialises it/, 'key isolation is documented in ops');
+like($ops, qr/pub struct DbLock/, 'database lock is public');
+like($ops, qr/SVC_DB_LOCKED/, 'locked database code is stable');
+like($ops, qr/pid_is_alive/, 'a stale lock from a dead pid is reclaimed');
+like($ops, qr/pub fn doctor/, 'doctor is public');
+like($ops, qr/pub fn verify/, 'verify is public');
+like($ops, qr/pub fn backup/, 'online backup is public');
+like($ops, qr/pub fn restore/, 'restore is public');
+like($ops, qr/pub fn status_json/, 'status json renderer is public');
+
+like($main, qr/jawnqld/, 'daemon entry names jawnqld');
+like($main, qr/DbLock::acquire/, 'the daemon takes the exclusive database lock');
+like($main, qr/LocalServer::bind/, 'the daemon binds the local socket');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

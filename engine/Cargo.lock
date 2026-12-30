@@ -1624,6 +1624,7 @@ name = "jawnql-cli"
 version = "0.1.0"
 dependencies = [
  "jawnql-page",
+ "jawnql-service",
  "jawnql-storage",
  "jawnql-types",
 ]
@@ -1722,6 +1723,9 @@ dependencies = [
 name = "jawnql-service"
 version = "0.1.0"
 dependencies = [
+ "jawnql-page",
+ "jawnql-storage",
+ "jawnql-txn",
  "jawnql-types",
 ]
 

@@ -27,12 +27,24 @@
 //!   hits/misses, WAL bytes and query-latency percentiles, encoded as a
 //!   fixed counter sequence the Monitor page consumes.
 //!
-//! The socket accept loop, shared page cache ownership and the
-//! foreground phone service land in later parts of job 706, on top of
-//! this core.
+//! Part 2 adds the local transport ([`transport`]: Unix socket accept loop,
+//! client, and the platform seam), the embedded durable handler
+//! ([`embedded`]), the power-aware adaptive page cache policy ([`policy`])
+//! and the ops surface ([`ops`]: key holder, cross-platform database lock,
+//! doctor/verify, online backup/restore and status renderers), behind the
+//! `service` feature (enabled by default).
 
 use std::collections::BTreeMap;
 use std::fmt;
+
+#[cfg(feature = "service")]
+pub mod embedded;
+#[cfg(feature = "service")]
+pub mod ops;
+#[cfg(feature = "service")]
+pub mod policy;
+#[cfg(feature = "service")]
+pub mod transport;
 
 /// Package/crate name for per-crate `-p` test selection and build_jawnql.pl.
 pub const CRATE_NAME: &str = "jawnql-service";
@@ -99,6 +111,8 @@ pub enum ServiceError {
     Unauthorized,
     /// The embedded handler refused (e.g. a write conflict).
     Handler(String),
+    /// The local transport could not read or write.
+    Transport(String),
 }
 
 impl ServiceError {
@@ -110,6 +124,7 @@ impl ServiceError {
             ServiceError::UnknownOpcode(_) => "SVC_UNKNOWN_OPCODE",
             ServiceError::Unauthorized => "SVC_UNAUTHORIZED",
             ServiceError::Handler(_) => "SVC_HANDLER_ERROR",
+            ServiceError::Transport(_) => "SVC_TRANSPORT",
         }
     }
 }
@@ -122,6 +137,7 @@ impl fmt::Display for ServiceError {
             ServiceError::UnknownOpcode(tag) => write!(f, "unknown opcode {}", tag),
             ServiceError::Unauthorized => write!(f, "unauthorized: bad or missing session token"),
             ServiceError::Handler(msg) => write!(f, "handler error: {}", msg),
+            ServiceError::Transport(msg) => write!(f, "transport: {}", msg),
         }
     }
 }
@@ -386,18 +402,36 @@ pub struct StatusMetrics {
     pub handler: HandlerStatus,
     /// Recent query latencies in milliseconds (ring of the last 1024).
     pub latencies_ms: Vec<u64>,
+    /// p50 query latency in milliseconds.
+    pub p50_ms: u64,
+    /// p95 query latency in milliseconds.
+    pub p95_ms: u64,
+    /// p99 query latency in milliseconds.
+    pub p99_ms: u64,
 }
 
 impl StatusMetrics {
     /// Approximate percentile of recorded query latencies (0 when none).
     pub fn latency_percentile(&self, percentile: u32) -> u64 {
-        if self.latencies_ms.is_empty() {
+        Self::percentile_of(&self.latencies_ms, percentile)
+    }
+
+    fn percentile_of(samples: &[u64], percentile: u32) -> u64 {
+        if samples.is_empty() {
             return 0;
         }
-        let mut sorted = self.latencies_ms.clone();
+        let mut sorted = samples.to_vec();
         sorted.sort_unstable();
         let rank = ((percentile.min(100) as usize) * (sorted.len() - 1)) / 100;
         sorted[rank]
+    }
+
+    fn encoded_percentile(&self, percentile: u32, stored: u64) -> u64 {
+        if self.latencies_ms.is_empty() {
+            stored
+        } else {
+            self.latency_percentile(percentile)
+        }
     }
 
     /// Encode as a fixed u64 counter sequence (the Status payload).
@@ -414,9 +448,9 @@ impl StatusMetrics {
             self.handler.cache_misses,
             self.handler.fsyncs,
             self.handler.wakeups,
-            self.latency_percentile(50),
-            self.latency_percentile(95),
-            self.latency_percentile(99),
+            self.encoded_percentile(50, self.p50_ms),
+            self.encoded_percentile(95, self.p95_ms),
+            self.encoded_percentile(99, self.p99_ms),
         ] {
             buf.extend_from_slice(&value.to_le_bytes());
         }
@@ -424,8 +458,8 @@ impl StatusMetrics {
     }
 
     /// Decode a Status payload written by [`StatusMetrics::encode`]
-    /// (latencies themselves are not carried; percentiles are decoded
-    /// into single-entry samples so re-encoding stays stable).
+    /// (latencies themselves are not carried; the three percentiles are
+    /// decoded into `p50_ms`/`p95_ms`/`p99_ms` so re-encoding stays stable).
     pub fn decode(bytes: &[u8]) -> Result<Self, ServiceError> {
         if bytes.len() != 13 * 8 {
             return Err(ServiceError::BadFrame(
@@ -449,7 +483,10 @@ impl StatusMetrics {
                 fsyncs: values[8],
                 wakeups: values[9],
             },
-            latencies_ms: vec![values[10], values[11], values[12]],
+            latencies_ms: Vec::new(),
+            p50_ms: values[10],
+            p95_ms: values[11],
+            p99_ms: values[12],
         })
     }
 }
@@ -502,10 +539,14 @@ impl<H: ServiceHandler> ServiceCore<H> {
             auth_failures: self.auth_failures,
             handler: self.handler.handler_status(),
             latencies_ms: self.latencies_ms.clone(),
+            p50_ms: StatusMetrics::percentile_of(&self.latencies_ms, 50),
+            p95_ms: StatusMetrics::percentile_of(&self.latencies_ms, 95),
+            p99_ms: StatusMetrics::percentile_of(&self.latencies_ms, 99),
         }
     }
 
-    fn error_frame(&self, request_id: u32, error: &ServiceError) -> Frame {
+    /// Build an `Error` reply frame (used by the transport loop too).
+    pub fn error_frame(&self, request_id: u32, error: &ServiceError) -> Frame {
         let mut payload = Vec::new();
         payload.extend_from_slice(error.code().as_bytes());
         payload.push(0);
@@ -835,6 +876,9 @@ mod tests {
                 wakeups: 5,
             },
             latencies_ms: (1..=100).collect(),
+            p50_ms: 0,
+            p95_ms: 0,
+            p99_ms: 0,
         };
         assert_eq!(metrics.latency_percentile(50), 50);
         assert_eq!(metrics.latency_percentile(95), 95);
@@ -844,7 +888,11 @@ mod tests {
         assert_eq!(decoded.queries, 100);
         assert_eq!(decoded.handler.cache_hits, 90);
         metrics.latencies_ms.clear();
-        assert_eq!(StatusMetrics::decode(&metrics.encode()).unwrap().latencies_ms, vec![0, 0, 0]);
+        let decoded = StatusMetrics::decode(&metrics.encode()).unwrap();
+        assert_eq!(decoded.p50_ms, 0);
+        assert_eq!(decoded.p95_ms, 0);
+        assert_eq!(decoded.p99_ms, 0);
+        assert!(decoded.latencies_ms.is_empty());
         assert_eq!(
             StatusMetrics::decode(&[1, 2, 3]).unwrap_err().code(),
             "SVC_BAD_FRAME"

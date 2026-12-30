@@ -10,11 +10,22 @@ publish = false
 name = "jawnql_service"
 path = "src/lib.rs"
 
+[[bin]]
+name = "jawnqld"
+path = "src/main.rs"
+required-features = ["service"]
+
 [features]
-# The local jawnqld daemon is an optional component so embedded/leaf builds can
-# exclude the service stack (docs/jawnql.md decision 16). The skeleton declares
-# the flag; the real server/auth deps are gated here in the service slice.
-service = []
+# The local jawnqld daemon and its storage-backed embedded handler are the
+# service stack (docs/jawnql.md decision 16); enabled by default and excluded
+# with --no-default-features for a protocol-core-only build.
+default = ["service"]
+service = ["dep:jawnql-storage", "dep:jawnql-txn"]
 
 [dependencies]
 jawnql-types = { path = "../jawnql-types" }
+jawnql-storage = { path = "../jawnql-storage", optional = true }
+jawnql-txn = { path = "../jawnql-txn", optional = true }
+
+[dev-dependencies]
+jawnql-page = { path = "../jawnql-page" }

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7888 - jawnql slice 6 part 2: jawnqld daemon, embedded handler, adaptive cache, ops tools - jawnql-service: Unix-socket transport (owner-only, stale socket reclaimed),   Client, embedded DurableHandler + MemoryHandler, device-class/battery   adaptive page-cache policy, KeyHolder + exclusive DbLock (stale lock   reclaimed), doctor/verify, backup/restore, status p50/p95/p99, jawnqld bin. - jawnql-cli: status --socket, doctor, verify. - tests updated; docs/jawnql.md slice status. Jawn-Job: 783
 - v0.1.7887 - jawnql slice 13: shared golden parity for the emitted jawncode vocabulary
 
 ## 2026-12-29

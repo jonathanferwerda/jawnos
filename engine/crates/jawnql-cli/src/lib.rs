@@ -9,6 +9,7 @@
 //! report the same number.
 
 pub mod cli_args;
+pub mod ops;
 pub mod store;
 
 pub use store::{Outcome, USAGE};
@@ -31,8 +32,15 @@ pub fn run(args: &[String]) -> Outcome {
             stdout: format!("jawnql {}\n", jawnql_types::BUILD_VERSION),
             stderr: String::new(),
         },
-        "-h" | "--help" | "help" => Outcome { code: 0, stdout: USAGE.to_string(), stderr: String::new() },
+        "-h" | "--help" | "help" => Outcome {
+            code: 0,
+            stdout: format!("{USAGE}\n{}", ops::USAGE),
+            stderr: String::new(),
+        },
         "store" => store::dispatch(&args[1..]),
+        "status" => ops::dispatch_status(&args[1..]),
+        "doctor" => ops::dispatch_doctor(&args[1..], false),
+        "verify" => ops::dispatch_doctor(&args[1..], true),
         other => Outcome {
             code: 2,
             stdout: String::new(),

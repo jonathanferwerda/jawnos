@@ -1,0 +1,148 @@
+//! End-to-end tests for the foreground `jawnqld` daemon binary: start it on a
+//! temp database and socket, connect as a local client (commit, query,
+//! status), confirm the exclusive database lock refuses a second daemon, and
+//! check the version/help surface.
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
+
+use jawnql_service::embedded::{decode_value, encode_get, encode_put};
+use jawnql_service::ops::lock_path;
+use jawnql_service::transport;
+
+fn temp_dir(tag: &str) -> PathBuf {
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+    let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!(
+        "jawnql-daemon-{tag}-{}-{n}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn wait_for_socket(child: &mut Child, socket: &std::path::Path) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !socket.exists() {
+        if let Ok(Some(status)) = child.try_wait() {
+            panic!("jawnqld exited before binding {}: {status:?}", socket.display());
+        }
+        if Instant::now() >= deadline {
+            panic!("jawnqld did not bind {} in time", socket.display());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn daemon_serves_a_session_and_holds_the_database_lock() {
+    let dir = temp_dir("serve");
+    let db = dir.join("house.jawnql");
+    let sock = dir.join("jawnqld.sock");
+    let key_hex = "44".repeat(32);
+    let bin = env!("CARGO_BIN_EXE_jawnqld");
+
+    let mut child = Command::new(bin)
+        .arg("--db")
+        .arg(&db)
+        .arg("--key-hex")
+        .arg(&key_hex)
+        .arg("--socket")
+        .arg(&sock)
+        .arg("--device-class")
+        .arg("leaf")
+        .arg("--json")
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn jawnqld");
+    wait_for_socket(&mut child, &sock);
+
+    let lock = lock_path(&db);
+    assert!(lock.exists(), "the daemon holds {}", lock.display());
+    let owner = fs::read_to_string(&lock).unwrap();
+    assert_eq!(owner.trim(), child.id().to_string(), "lock records the daemon pid");
+
+    let mut client = transport::connect(&sock).expect("connect to jawnqld");
+    let (session, token) = client.hello("integration").expect("hello");
+    let commit = client
+        .commit(session, &token, &encode_put("people", "p1", b"ada"))
+        .expect("commit");
+    assert_eq!(commit, 1);
+    let value = client
+        .query(session, &token, &encode_get("people", "p1"))
+        .expect("query");
+    assert_eq!(decode_value(&value).unwrap(), Some(b"ada".to_vec()));
+    let status = client.status(session, &token).expect("status");
+    assert_eq!(status.sessions, 1);
+    assert_eq!(status.commits, 1);
+    assert_eq!(status.queries, 1);
+    client.bye(session, &token).unwrap();
+    drop(client);
+
+    let second = Command::new(bin)
+        .arg("--db")
+        .arg(&db)
+        .arg("--key-hex")
+        .arg(&key_hex)
+        .arg("--socket")
+        .arg(dir.join("second.sock"))
+        .output()
+        .expect("run second jawnqld");
+    assert!(!second.status.success(), "a second daemon on the same db must be refused");
+    let stderr = String::from_utf8_lossy(&second.stderr);
+    assert!(stderr.contains("SVC_DB_LOCKED"), "stderr was: {stderr}");
+    assert!(!dir.join("second.sock").exists(), "the second daemon did not bind");
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn version_and_help_surface() {
+    let bin = env!("CARGO_BIN_EXE_jawnqld");
+    let version = Command::new(bin).arg("--version").output().expect("run jawnqld");
+    assert!(version.status.success());
+    let text = String::from_utf8_lossy(&version.stdout);
+    assert!(text.starts_with("jawnqld "), "version output: {text}");
+
+    let help = Command::new(bin).arg("--help").output().expect("run jawnqld");
+    assert!(help.status.success());
+    let text = String::from_utf8_lossy(&help.stdout);
+    assert!(text.contains("--device-class"), "help names the device class flag");
+    assert!(text.contains("SVC_DB_LOCKED"), "help names the lock refusal");
+}
+
+#[test]
+fn a_stale_lock_does_not_strand_the_daemon() {
+    let dir = temp_dir("stale");
+    let db = dir.join("house.jawnql");
+    let sock = dir.join("jawnqld.sock");
+    let key_hex = "55".repeat(32);
+    let bin = env!("CARGO_BIN_EXE_jawnqld");
+    fs::write(lock_path(&db), "4294967295\n").unwrap();
+
+    let mut child = Command::new(bin)
+        .arg("--db")
+        .arg(&db)
+        .arg("--key-hex")
+        .arg(&key_hex)
+        .arg("--socket")
+        .arg(&sock)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn jawnqld");
+    wait_for_socket(&mut child, &sock);
+    let mut client = transport::connect(&sock).expect("connect");
+    let (session, token) = client.hello("stale-test").expect("hello");
+    let _ = client.status(session, &token).expect("status");
+    drop(client);
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = fs::remove_dir_all(&dir);
+}
