@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8111 - automatic build from 6356072a99
 - v0.1.8110 - jawn-web A4.11: host-granted getUserMedia capture shim
 - v0.1.8109 - downloads: the app release names 0.118.607 (jawnos-app-1605-0.118.607.apk)
 - v0.1.8108 - automatic build from 077c18e32b
