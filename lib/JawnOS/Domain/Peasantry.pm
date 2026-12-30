@@ -136,6 +136,29 @@ sub agent_peasant_team_for {
 	return '';
 }
 
+# Team whose leader seat the agent holds (or where its roster role is leader),
+# '' when it leads no team. A team leader belongs to its team and is never an
+# idle worker in the pool.
+sub _peasant_leader_team {
+	my ($common, $agent) = @_;
+	return '' unless agent_peasant_valid_agent($agent);
+	my $tdir = agent_team_teams_dir($common);
+	opendir(my $dh, $tdir) or return '';
+	my @names = sort grep { /^[A-Za-z0-9_.-]+\.json$/ } readdir($dh);
+	closedir $dh;
+	for my $name (@names) {
+		my $roster = agent_team_read_json("$tdir/$name");
+		next unless ref $roster eq 'HASH';
+		my $tid = (defined $roster->{'id'} && !ref $roster->{'id'} && length "$roster->{'id'}")
+			? "$roster->{'id'}" : ($name =~ s/\.json$//r);
+		my $lead = (defined $roster->{'leader'} && !ref $roster->{'leader'}) ? "$roster->{'leader'}" : '';
+		return $tid if length $lead && $lead eq "$agent";
+		my $m = (ref $roster->{'members'} eq 'HASH') ? $roster->{'members'}{$agent} : undef;
+		return $tid if ref $m eq 'HASH' && (($m->{'role'} // '') eq 'leader');
+	}
+	return '';
+}
+
 sub agent_peasant_register {
 	my ($common, %a) = @_;
 	my $agent = $a{'agent'};
@@ -143,6 +166,17 @@ sub agent_peasant_register {
 	my ($rec, $err) = agent_team_with_lock($common, sub {
 		my $now = _peasant_now();
 		my $existing = agent_peasant_load($common, $agent);
+		my $leads = _peasant_leader_team($common, $agent);
+		if (length $leads) {
+			if ($existing) {
+				$existing->{'status'} = 'busy';
+				$existing->{'team_id'} = $leads;
+				$existing->{'last_seen'} = $now;
+				delete @{$existing}{qw(reserved_at reserved_by reserved_until loitering loiter_since)};
+				agent_peasant_write($common, $existing);
+			}
+			return (undef, "agent $agent leads team $leads; a team leader is not parked in the peasantry");
+		}
 		if ($existing) {
 			my $status = $existing->{'status'} // 'idle';
 			if ($status ne 'idle') {
@@ -195,10 +229,41 @@ sub agent_peasant_register {
 # claim; a team member is left to its roster and an existing record is kept
 # as it is. Errors are returned here and ignored by the caller so naming never
 # fails on the pool.
+# Keep a team member out of the idle pool: an existing pool record is marked
+# busy on the team (never idle, reserved or loitering) so it is not listed as
+# an available worker and cannot be conscripted. A team leader's record is held
+# the same way when the leader seat is set. No record is created when the agent
+# has none. Takes the board lock itself; returns the updated record or undef.
+sub agent_peasant_hold_in_team {
+	my ($common, $agent, $team) = @_;
+	return undef unless agent_peasant_valid_agent($agent);
+	$team = defined $team && !ref $team ? "$team" : '';
+	$team =~ s/^\s+|\s+$//g;
+	return undef unless length $team;
+	my ($rec) = agent_team_with_lock($common, sub {
+		my $r = agent_peasant_load($common, $agent);
+		return (undef, '') unless $r;
+		my $now = _peasant_now();
+		$r->{'status'}    = 'busy';
+		$r->{'team_id'}   = $team;
+		$r->{'joined_at'} = $now unless defined $r->{'joined_at'} && !ref $r->{'joined_at'} && length $r->{'joined_at'};
+		$r->{'last_seen'} = $now;
+		delete @{$r}{qw(reserved_at reserved_by reserved_until loitering loiter_since)};
+		agent_peasant_write($common, $r);
+		return ($r, '');
+	});
+	return $rec;
+}
+
 sub agent_peasant_park_named {
 	my ($common, $agent, %a) = @_;
 	return (undef, 'agent required') unless agent_peasant_valid_agent($agent);
 	return (undef, 'board required') unless defined $common && !ref $common && length "$common";
+	my $leads = _peasant_leader_team($common, $agent);
+	if (length $leads) {
+		agent_peasant_hold_in_team($common, $agent, $leads);
+		return (undef, '');
+	}
 	my $existing = agent_peasant_load($common, $agent);
 	if ($existing) {
 		# A rename after the given name should show on the pool record too.
@@ -223,6 +288,15 @@ sub agent_peasant_heartbeat {
 		return (undef, "no peasant $agent") unless $rec;
 		my $now = _peasant_now();
 		if (($rec->{'status'} // '') eq 'idle') {
+			my $leads = _peasant_leader_team($common, $agent);
+			if (length $leads) {
+				$rec->{'status'} = 'busy';
+				$rec->{'team_id'} = $leads;
+				$rec->{'last_seen'} = $now;
+				delete @{$rec}{qw(reserved_at reserved_by reserved_until loitering loiter_since)};
+				agent_peasant_write($common, $rec);
+				return (undef, "agent $agent leads team $leads; a team leader is not in the idle pool");
+			}
 			my $parked = int($rec->{'parked_at'} || $now);
 			my $cap = $parked + $MAX_LEASE;
 			return (undef, "peasant $agent lease expired (max ${MAX_LEASE}s)")
@@ -257,6 +331,7 @@ sub agent_peasant_list {
 			next if defined $want_status && length $want_status && ($rec->{'status'} // '') ne $want_status;
 			next if defined $want_team && length $want_team && ($rec->{'team_id'} // '') ne $want_team;
 			next if defined $want_agent && length $want_agent && ($rec->{'agent'} // '') ne $want_agent;
+			next if length _peasant_leader_team($common, $rec->{'agent'});
 			push @rows, $rec;
 		}
 		@rows = sort {
@@ -344,6 +419,8 @@ sub agent_peasant_take {
 	my $actor = (defined $a{'from'} && length $a{'from'}) ? $a{'from'} : 'owner';
 
 	my ($rec, $err) = agent_team_with_lock($common, sub {
+		my $leads = _peasant_leader_team($common, $agent);
+		return (undef, "agent $agent leads team $leads; a team leader cannot be conscripted") if length $leads;
 		my $r = agent_peasant_load($common, $agent);
 		return (undef, "no peasant $agent") unless $r;
 		my $status = $r->{'status'} // 'idle';
@@ -789,6 +866,8 @@ sub _peasant_new_mail {
 sub agent_peasant_await {
 	my ($common, $agent, %a) = @_;
 	return (undef, 'agent required') unless agent_peasant_valid_agent($agent);
+	my $await_leads = _peasant_leader_team($common, $agent);
+	return (undef, "agent $agent leads team $await_leads; a team leader is not parked in the peasantry") if length $await_leads;
 	my $wait = (defined $a{'wait'} && !ref $a{'wait'} && "$a{'wait'}" =~ /^\d+$/) ? int($a{'wait'}) : 300;
 	$wait = $MAX_LEASE if $wait > $MAX_LEASE;
 	$wait = 0 if $wait < 0;
@@ -1711,6 +1790,8 @@ sub _peasant_member_mark {
 sub agent_peasant_loiter_mark {
 	my ($common, $agent, %a) = @_;
 	return (undef, 'agent required') unless agent_peasant_valid_agent($agent);
+	my $loiter_leads = _peasant_leader_team($common, $agent);
+	return (undef, "agent $agent leads team $loiter_leads; a team leader does not loiter in the peasantry") if length $loiter_leads;
 	my ($rec, $err) = agent_team_with_lock($common, sub {
 		my $r = agent_peasant_load($common, $agent);
 		return (undef, "no peasant $agent") unless $r;

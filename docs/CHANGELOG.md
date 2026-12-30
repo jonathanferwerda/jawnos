@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8124 - Keep team leaders out of the peasantry idle pool A roster write that makes an agent a leader or member now holds an existing pool record busy on the team (agent_peasant_hold_in_team), so a leader is never idle, listed or conscriptable by another team. take, register, await, loiter and heartbeat refuse team leaders; the pool list and Teams board omit them. Tests: t/2296, t/464. Jawn-Job: 00000902
 - v0.1.8123 - prefork autoscale: idle supervisor caches parent start, skips idle /proc and busy-dir scans (job 00000895)
 - v0.1.8122 - jawnql slice 3: storage path-index scan for planner PathIndexLookup (job 00000898) Adds jawnql-exec::path_scan (StoragePathLookup, select_pages over path_index_lookup/range/scan, scan_documents with residual eval, scan_match from match_path_index) and planner slice3_index_coverage_acceptance tests (composite/unique/partial/expression, prefix, equality/range/order/covering). Jawn-Job: 00000898
 - v0.1.8121 - downloads: the app release names 0.118.610 (jawnos-app-1608-0.118.610.apk)

@@ -270,6 +270,21 @@ like($board->{'jobs'}->[0]{'created_at'}, qr/^\d+$/, 'created_at is an epoch num
 		is($pboard->{'counts'}->{'peasants'}, 1, 'the peasant count is carried');
 		my $pmoved = { %$praw, peasants => [ { %{ $praw->{'peasants'}->[0] }, status => 'reserved' } ] };
 		isnt(&subs::intelligence_claim_board(raw => $pmoved, now => $now, ttl => 100)->{'signature'}, $pboard->{'signature'}, 'a peasantry change changes the signature');
+		my $pleaders = &subs::intelligence_claim_board(raw => {
+			ttl => 100,
+			teams => [ { id => 'leadteam', leader => 'lead-x', members => {
+				'lead-x' => { agent => 'lead-x', role => 'leader' },
+				'worker-x' => { agent => 'worker-x', role => 'worker' },
+			} } ],
+			peasants => [
+				{ agent => 'lead-x', status => 'idle' },
+				{ agent => 'worker-x', status => 'busy' },
+				{ agent => 'peasant-1', status => 'idle' },
+			],
+		}, now => $now, ttl => 100);
+		is(scalar @{ $pleaders->{'peasants'} }, 2, 'a team leader is not shown in the peasantry pool');
+		is(scalar(grep { ($_->{'agent'} // '') eq 'lead-x' } @{ $pleaders->{'peasants'} }), 0, 'the leader token is absent from the commons');
+		is($pleaders->{'counts'}->{'peasants'}, 2, 'the peasant count excludes team leaders');
 	}
 
 	my $phases = &subs::intelligence_claim_board(raw => { ttl => 100, jobs => [

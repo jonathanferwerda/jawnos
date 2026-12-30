@@ -533,6 +533,22 @@ sub agent_team_save {
 	return agent_team_write_json_atomic($path, $roster);
 }
 
+# Keep a team member's pool record off the idle pool when a roster write puts
+# the agent on a team (leader seat, add, join). Peasantry.pm owns the pool
+# rules; load it on demand so AgentTeams.pm stays standalone for the CLI and
+# tests. A pool failure never fails the roster write.
+sub _team_hold_pool_record {
+	my ($common, $agent, $team) = @_;
+	return unless defined $agent && !ref $agent && length $agent;
+	return unless defined $team && !ref $team && length $team;
+	my $plib = __FILE__;
+	$plib =~ s{[^/]+$}{Peasantry.pm};
+	require $plib if !defined &agent_peasant_hold_in_team && -f $plib;
+	return unless defined &agent_peasant_hold_in_team;
+	eval { &agent_peasant_hold_in_team($common, "$agent", "$team") };
+	return;
+}
+
 sub agent_team_create {
 	my ($common, %a) = @_;
 	my $leader = (defined $a{'leader'} && !ref $a{'leader'}) ? "$a{'leader'}" : '';
@@ -540,7 +556,7 @@ sub agent_team_create {
 	$leader =~ s/^\s+|\s+$//g;
 	# A team may be created with no leader (a leaderless board lane); an agent
 	# takes the lead later with agent_team_set_leader / the team leader verb.
-	return agent_team_with_lock($common, sub {
+	my ($roster, $err) = agent_team_with_lock($common, sub {
 		my $tdir = agent_team_teams_dir($common);
 		my $id = $a{'id'};
 		my ($sugg, $named_from_pool);
@@ -611,6 +627,13 @@ sub agent_team_create {
 		}
 		return ($roster, '');
 	});
+	return (undef, $err) if $err;
+	if (ref $roster eq 'HASH' && !$roster->{'reused'}) {
+		my $lead = (defined $roster->{'leader'} && !ref $roster->{'leader'}) ? "$roster->{'leader'}" : '';
+		my $tid  = (defined $roster->{'id'} && !ref $roster->{'id'}) ? "$roster->{'id'}" : '';
+		_team_hold_pool_record($common, $lead, $tid) if length $lead && length $tid;
+	}
+	return ($roster, '');
 }
 
 # Remove an empty team from the Teams board. A team with members is refused so a
@@ -636,7 +659,7 @@ sub agent_team_delete {
 sub agent_team_add_member {
 	my ($common, $id, $agent, %a) = @_;
 	return (undef, 'agent required') unless defined $agent && length $agent;
-	return agent_team_with_lock($common, sub {
+	my ($roster, $err) = agent_team_with_lock($common, sub {
 		my ($roster, $err) = agent_team_load($common, $id);
 		return (undef, $err) if $err;
 		my $now = time();
@@ -669,6 +692,9 @@ sub agent_team_add_member {
 		agent_team_save($common, $roster);
 		return ($roster, '');
 	});
+	return (undef, $err) if $err;
+	_team_hold_pool_record($common, $agent, $id) if ref $roster eq 'HASH';
+	return ($roster, '');
 }
 
 # Text of the high-priority "worker joined; you are the leader" note. Shared
@@ -731,6 +757,7 @@ sub agent_team_join {
 		return ($r, '', $is_new);
 	});
 	return (undef, $err) if $err;
+	_team_hold_pool_record($common, $agent, $id) if ref $roster eq 'HASH';
 	my $notify = exists $a{'notify'} ? ($a{'notify'} ? 1 : 0) : 1;
 	my $lead = $roster->{'leader'} // '';
 	my ($note, $notice) = (undef, '');
@@ -874,7 +901,8 @@ sub agent_team_set_leader {
 	$agent = (defined $agent && !ref $agent) ? "$agent" : '';
 	$agent =~ s/^\s+|\s+$//g;
 	return (undef, 'agent required') unless length $agent;
-	return agent_team_with_lock($common, sub {
+	my $old_leader = '';
+	my ($roster, $err) = agent_team_with_lock($common, sub {
 		my ($roster, $err) = agent_team_load($common, $id);
 		return (undef, $err) if $err;
 		my $now = time();
@@ -895,12 +923,19 @@ sub agent_team_set_leader {
 		if (defined $old && length $old && $old ne $agent && ref $roster->{'members'}{$old} eq 'HASH') {
 			$roster->{'members'}{$old}{'role'} = 'worker';
 		}
+		$old_leader = "$old" if defined $old && !ref $old && length $old && $old ne $agent;
 		$roster->{'leader'} = $agent;
 		$m->{'role'} = 'leader';
 		$m->{'last_seen'} = $now;
 		agent_team_save($common, $roster);
 		return ($roster, '');
 	});
+	return (undef, $err) if $err;
+	if (ref $roster eq 'HASH') {
+		_team_hold_pool_record($common, $agent, $id);
+		_team_hold_pool_record($common, $old_leader, $id) if length $old_leader;
+	}
+	return ($roster, '');
 }
 
 sub agent_team_set_member_status {

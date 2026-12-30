@@ -899,17 +899,22 @@ my $_claim_view = sub {
 	@done_jobs = @done_jobs[0 .. 39] if @done_jobs > 40;
 	@jobs = (@active_jobs, @done_jobs);
 	my @teams;
+	my %team_leaders;
 	for my $t ( @{ (ref $raw->{'teams'} eq 'ARRAY') ? $raw->{'teams'} : [] } ) {
 		next unless ref $t eq 'HASH';
 		my $tid = $_claim_text->($t->{'id'});
 		next unless length $tid;
+		my $tlead = $_claim_text->($t->{'leader'});
+		$team_leaders{$tlead} = 1 if length $tlead;
 		my @members;
 		my $mem = (ref $t->{'members'} eq 'HASH') ? $t->{'members'} : {};
 		for my $agent ( sort keys %$mem ) {
 			my $m = $mem->{$agent};
 			next unless ref $m eq 'HASH';
+			my $magent = $_claim_text->($m->{'agent'} // $agent);
+			$team_leaders{$magent} = 1 if length $magent && (($_claim_text->($m->{'role'}) // '') eq 'leader');
 			push @members, {
-				agent => $_claim_text->($m->{'agent'} // $agent),
+				agent => $magent,
 				name => $_claim_text->($m->{'name'}),
 				role => $_claim_text->($m->{'role'}),
 				status => $_claim_text->($m->{'status'}),
@@ -989,6 +994,7 @@ my $_claim_view = sub {
 		next unless ref $p eq 'HASH';
 		my $agent = $_claim_text->($p->{'agent'});
 		next unless length $agent;
+		next if $team_leaders{$agent};
 		push @peasants, {
 			agent => $agent,
 			name => $_claim_text->($p->{'name'}),
