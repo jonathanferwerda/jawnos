@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# tests-for: lib/JawnOS/Domain/Sync.pm lib/JawnOS/Domain/Backup.pm lib/JawnOS/Manager/Part09.pm lib/JawnOS/Manager/Part17.pm lib/JawnOS/Domain/Loader.pm
+# tests-for: lib/JawnOS/Domain/Sync.pm lib/JawnOS/Domain/Backup.pm lib/JawnOS/Manager/Part09.pm lib/JawnOS/Manager/Part17.pm lib/JawnOS/Domain/Loader.pm public/js/manager/websocket.js public/js/manager/websocket/01_message_handler.js public/css/manager.css
 # covers:    the sync rail's OfflineState (synced/offline/pending/conflict) is derived in the jawnql leaf's UI vocabulary from the saved hub's reachability, backed-off peers (pending changes) and durable conflict records, conflicts win over offline/pending, and the state is surfaced in the backup serve message and the Manager sync/merge parts.
 
 use strict;
@@ -138,5 +138,24 @@ like( $part17, qr/sync_offline_state_html/, 'the merge path shows the state in t
 like( $part17, qr/'offline state: ' \. \$ostate->\{'code'\}/, 'the merge path records the state as a job step' );
 my $loader = read_file('lib/JawnOS/Domain/Loader.pm');
 like( $loader, qr/JawnOS::Domain::Sync' for qw\([^)]*\bsync_offline_state sync_offline_state_html\b/s, 'the domain loader maps both new subs to Sync.pm' );
+
+# The WebUI sync panel styles and renders the badge: manager.css colours the
+# four data-state codes, the websocket scripts pull the badge out of the
+# server's yellow message for the expanded panel and keep the dot's
+# data-offline-state in step.
+my $css = read_file('public/css/manager.css');
+like( $css, qr/\.sync_offline_state\s*\{/, 'manager.css styles the OfflineState badge' );
+for my $state (qw(synced offline pending conflict)) {
+	like( $css, qr/\.sync_offline_state\[data-state="$state"\]/, "manager.css colours the $state state" );
+}
+my $ws = read_file('public/js/manager/websocket.js');
+like( $ws, qr/function syncOfflineStateBadge\(/, 'the sync panel reads the badge out of the yellow message' );
+like( $ws, qr/function syncOfflineStateCode\(/, 'the sync panel reads the stable state code' );
+like( $ws, qr/var badge = syncOfflineStateBadge\(yellowCurrent\)/, 'the expanded panel takes the badge from the latest yellow message' );
+like( $ws, qr/info\.html\(steps \+ now \+ badge \+ recent\)/, 'the expanded panel shows the badge beside the steps and history' );
+like( $ws, qr/class="sync_offline_state" data-state=/, 'the badge keeps the server class and data-state' );
+my $handler = read_file('public/js/manager/websocket/01_message_handler.js');
+like( $handler, qr/syncOfflineStateCode\(yellowCurrent\)/, 'the message handler reads the state code from the yellow message' );
+like( $handler, qr/attr\('data-offline-state', offline_state\)/, 'the dot carries the current offline state' );
 
 done_testing();

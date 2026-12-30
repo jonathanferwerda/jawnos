@@ -717,6 +717,10 @@ function wsMessageDispatch(raw) {
 			// painting the word "close" into the panel.
 			if (data['yellow'] !== 'close') {
 				yellowCurrent = data['yellow'];
+				// Keep the dot's current OfflineState (synced/offline/pending/conflict)
+				// in step with the badge the server painted into the message.
+				var offline_state = syncOfflineStateCode(yellowCurrent);
+				if (offline_state) { $('#yellow_dot').attr('data-offline-state', offline_state); }
 			}
 			yellowDone = (data['close'] == 'yes');
 			var incoming = data['state'] || (yellowDone ? 'done' : 'running');

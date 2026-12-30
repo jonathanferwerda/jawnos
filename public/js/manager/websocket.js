@@ -1079,12 +1079,33 @@ function startYellowPoll() {
 	}, 1500);
 }
 
+var YELLOW_OFFLINE_STATE_RE = /<div class="sync_offline_state" data-state="([a-z]+)">([\s\S]*?)<\/div>/;
+
+// The sync rail's OfflineState badge (synced/offline/pending/conflict) rides
+// inside the server's yellow sync message (subs::sync_offline_state_html);
+// pull it out so the expanded panel can show it beside the history and the
+// collapsed dot keeps it inline.
+function syncOfflineStateBadge(html) {
+	var m = YELLOW_OFFLINE_STATE_RE.exec(html || '');
+	return m ? '<div class="sync_offline_state" data-state="' + m[1] + '">' + m[2] + '</div>' : '';
+}
+
+function syncOfflineStateCode(html) {
+	var m = YELLOW_OFFLINE_STATE_RE.exec(html || '');
+	return m ? m[1] : '';
+}
+
+function syncOfflineStateStrip(html) {
+	return (html || '').replace(YELLOW_OFFLINE_STATE_RE, '');
+}
+
 function renderYellowPanel(load) {
 	var info = $('#yellow_dot').find('.dot_info');
 	info.addClass('sync_expanded');
 	var running = (yellowJob && yellowJob.state === 'running') || !yellowDone;
 	var label = running ? 'Now' : 'Last';
-	var text = yellowCurrent;
+	var text = syncOfflineStateStrip(yellowCurrent);
+	var badge = syncOfflineStateBadge(yellowCurrent);
 	if (yellowJob && yellowJob.state === 'running') {
 		var peer = syncEscape(yellowJob.peer || 'peer');
 		text = (yellowJob.direction === 'pull' ? 'pulling from ' : 'serving ') + peer
@@ -1101,7 +1122,7 @@ function renderYellowPanel(load) {
 	}
 	var recent = '<div class="sync_recent"><div class="sync_recent_title">Recent syncs</div>'
 		+ (yellowHistoryHtml || '<div class="sync_empty">loading…</div>') + '</div>';
-	info.html(steps + now + recent);
+	info.html(steps + now + badge + recent);
 	if (load && !yellowHistoryLoading) {
 		yellowHistoryLoading = true;
 		$.getJSON('/manager/sync_history', function(data) {

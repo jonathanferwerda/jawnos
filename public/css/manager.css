@@ -7461,3 +7461,38 @@ body[data-assist-motion="on"] *::after {
 	scroll-behavior: auto !important;
 }
 body[data-assist-motion="on"] .jawnos_emerge_ghost { display: none !important; }
+
+
+/* The sync rail's OfflineState badge (synced/offline/pending/conflict).
+   subs::sync_offline_state_html() sends <div class="sync_offline_state"
+   data-state="...">label</div> inside the yellow sync message; the panel
+   shows it in the collapsed dot and the expanded view. */
+.sync_offline_state {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	margin: 4px 0 2px;
+	padding: 2px 9px;
+	border-radius: 999px;
+	border: 1px solid var(--line, rgba(128,128,128,.35));
+	background: var(--panel, rgba(255,255,255,.12));
+	font-size: 12px;
+	line-height: 1.45;
+	white-space: normal;
+}
+.sync_offline_state::before {
+	content: '';
+	flex: 0 0 auto;
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: currentColor;
+}
+.sync_offline_state[data-state="synced"] { color: #1c9b4a; border-color: rgba(28,155,74,.5); }
+.sync_offline_state[data-state="offline"] { color: #6b7280; border-color: rgba(107,114,128,.5); }
+.sync_offline_state[data-state="pending"] { color: #b7791f; border-color: rgba(183,121,31,.5); }
+.sync_offline_state[data-state="conflict"] {
+	color: #d23b3b;
+	border-color: rgba(210,59,59,.55);
+	background: rgba(210,59,59,.12);
+}
