@@ -425,6 +425,120 @@ sub notes_fts_search ($terms, $opts = {}) {
 	return [ map { $_->{'uuid'} } @{$rows} ];
 }
 
+# ---- trigger-free legacy FTS maintenance (jawnql slice 5 scaffold) ----------
+# The live external-content FTS5 tables are still trigger-maintained by default.
+# Key.pm's db_insert/db_update/db_delete seam is not wired to these helpers yet;
+# this is the callable maintenance/old-row/merge path for the coordinated DAL
+# shared claim, backfill tooling and tests. It issues the same external-content
+# delete+reinsert SQL the legacy triggers used, without owning SQL triggers.
+my %LEGACY_FTS = (
+    notes        => { fts => 'notes_fts',        cols => [qw(text app)] },
+    appointments => { fts => 'appointments_fts', cols => [qw(app file notes)] },
+);
+
+sub legacy_fts_config {
+    my ($table) = @_;
+    return unless defined $table;
+    my $c = $LEGACY_FTS{$table} or return;
+    return { table => $table, fts => $c->{fts}, cols => [ @{$c->{cols}} ] };
+}
+
+sub legacy_fts_available {
+    my ($table) = @_;
+    my $c = &legacy_fts_config($table) or return 0;
+    my $has = eval {
+        my $q = &subs::db_query(
+            "select 1 from sqlite_master where type = 'table' and name = ?",
+            $c->{fts}
+        );
+        $q ? $q->hashes->[0] : undef;
+    };
+    return $has ? 1 : 0;
+}
+
+sub legacy_fts_old_rows {
+    my ($table, $where) = @_;
+    my $c = &legacy_fts_config($table) or return [];
+    return [] unless ref $where eq 'HASH' && %$where;
+    my (@w, @bind);
+    foreach my $k (sort keys %$where) {
+        next unless $k =~ /^[A-Za-z_][A-Za-z0-9_]*$/;
+        my $v = $where->{$k};
+        if (!defined $v) { push @w, "$k is null"; }
+        else { push @w, "$k = ?"; push @bind, $v; }
+    }
+    return [] unless @w;
+    my $select_cols = join(', ', 'rowid AS _fts_rowid', @{$c->{cols}});
+    my $sql = qq{SELECT $select_cols FROM $table WHERE } . join(' AND ', @w);
+    my $rows = eval { &subs::db_raw($sql, @bind) };
+    return ref $rows eq 'ARRAY' ? $rows : [];
+}
+
+sub legacy_fts_index_row {
+    my ($table, $row) = @_;
+    my $c = &legacy_fts_config($table) or return 0;
+    return 0 unless ref $row eq 'HASH' && defined $row->{_fts_rowid};
+    my $fts = $c->{fts};
+    my $cols = join(', ', @{$c->{cols}});
+    my $n = scalar @{$c->{cols}};
+    my $sql = qq{INSERT INTO $fts(rowid, $cols) VALUES (?, } . join(',', ('?') x $n) . qq{)};
+    my @bind = ($row->{_fts_rowid}, map { $row->{$_} } @{$c->{cols}});
+    my $ok = eval { &subs::db_query($sql, @bind); 1 };
+    return $ok ? 1 : 0;
+}
+
+sub legacy_fts_delete_row {
+    my ($table, $row) = @_;
+    my $c = &legacy_fts_config($table) or return 0;
+    return 0 unless ref $row eq 'HASH' && defined $row->{_fts_rowid};
+    my $fts = $c->{fts};
+    my $cols = join(', ', @{$c->{cols}});
+    my $n = scalar @{$c->{cols}};
+    my $sql = qq{INSERT INTO $fts($fts, rowid, $cols) VALUES ('delete', ?, } . join(',', ('?') x $n) . qq{)};
+    my @bind = ($row->{_fts_rowid}, map { $row->{$_} } @{$c->{cols}});
+    my $ok = eval { &subs::db_query($sql, @bind); 1 };
+    return $ok ? 1 : 0;
+}
+
+sub legacy_fts_maintain {
+    my ($op, $table, $args) = @_;
+    $args = {} unless ref $args eq 'HASH';
+    my $c = &legacy_fts_config($table) or return 0;
+    return 0 unless &legacy_fts_available($table);
+
+    if ($op eq 'insert') {
+        my $row = ref $args->{row} eq 'HASH' ? $args->{row} : {};
+        $row->{_fts_rowid} = $args->{rowid} if defined $args->{rowid} && !defined $row->{_fts_rowid};
+        return &legacy_fts_index_row($table, $row);
+    }
+
+    my $old = $args->{old_rows};
+    if (($op eq 'update' || $op eq 'delete') && !(ref $old eq 'ARRAY' && @$old)) {
+        $old = &legacy_fts_old_rows($table, $args->{where});
+    }
+    $old = [] unless ref $old eq 'ARRAY';
+
+    if ($op eq 'delete') {
+        my $ok = 1;
+        for my $r (@$old) { $ok = 0 unless &legacy_fts_delete_row($table, $r); }
+        return $ok;
+    }
+
+    if ($op eq 'update') {
+        my $data = ref $args->{data} eq 'HASH' ? $args->{data} : {};
+        my $ok = 1;
+        for my $old_row (@$old) {
+            my %new = (%$old_row, %$data);
+            $new{_fts_rowid} = $old_row->{_fts_rowid};
+            $ok = 0 unless &legacy_fts_delete_row($table, $old_row);
+            $ok = 0 unless &legacy_fts_index_row($table, \%new);
+        }
+        return $ok;
+    }
+
+    return 0;
+}
+
 # The number beside each chip, over the same rows the list shows. The total is
 # the All chip; a draft counts toward the total and toward no category.
 sub notes_category_counts ($rows) {

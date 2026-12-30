@@ -28,11 +28,12 @@ my $store = (defined $ENV{'JAWNOS_STORE_DIR'} && length $ENV{'JAWNOS_STORE_DIR'}
 	? $ENV{'JAWNOS_STORE_DIR'}
 	: "$FindBin::Bin/..";
 my $db_path = "$store/database/jawnos.db";
-my ($check, $rebuild, $quiet, $help) = (0, 0, 0, 0);
+my ($check, $rebuild, $quiet, $help, $trigger_free) = (0, 0, 0, 0, 0);
 GetOptions(
 	'db=s'    => \$db_path,
 	'check'   => \$check,
 	'rebuild' => \$rebuild,
+	'trigger-free' => \$trigger_free,
 	'quiet'   => \$quiet,
 	'help|h'  => \$help,
 ) or exit 2;
@@ -123,7 +124,7 @@ if ($check) {
 		push @problem, 'the appointments_fts table is missing';
 	}
 	else {
-		my @missing = $missing_triggers->();
+		my @missing = $trigger_free ? () : $missing_triggers->();
 		push @problem, 'missing trigger(s): ' . join(', ', @missing) if @missing;
 		my $content = $content_rows->();
 		push @problem, "the index is empty while appointments has $content row(s) with text"
@@ -145,6 +146,7 @@ if ($rebuild || ($content && !$built)) {
 	$built = $index_built->();
 }
 
+if ($trigger_free) { $dbh->do(qq{DROP TRIGGER IF EXISTS $_}) for @TRIGGER; }
 unless ($quiet) {
 	my $verb = $did_rebuild ? 'rebuilt' : 'already built';
 	my $state = $built ? 'the index has entries' : 'the index is empty';

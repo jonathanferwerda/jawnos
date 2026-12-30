@@ -1883,7 +1883,7 @@ FROM scored},
 					eval { &subs::db_query($trigger); 1 }
 						or &subs::say_it('find_fts trigger failed: ' . ($@ || 'unknown error'));
 				}
-				my $built = eval { &subs::setting_grabber({ app => '__president', setting => 'find_fts_ready' }) };
+				my $legacy_fts_trigger_free = $ENV{JAWNOS_FTS_TRIGGER_FREE}; $legacy_fts_trigger_free = eval { &subs::setting_grabber({ app => '__president', setting => 'legacy_fts_trigger_free' }) } unless $legacy_fts_trigger_free; if ($legacy_fts_trigger_free) { for my $t (qw(appointments_fts_ai appointments_fts_ad appointments_fts_au)) { eval { &subs::db_query(qq{DROP TRIGGER IF EXISTS $t}); 1 } or &subs::say_it(qq{appointments_fts trigger drop failed: } . ($@ || 'unknown error')); } } my $built = eval { &subs::setting_grabber({ app => '__president', setting => 'find_fts_ready' }) };
 				unless ($built) {
 					my $ok = eval { &subs::db_query(q{insert into appointments_fts(appointments_fts) values('rebuild')}); 1 };
 					if ($ok) {
@@ -1919,7 +1919,7 @@ FROM scored},
 					eval { &subs::db_query($trigger); 1 }
 					or &subs::say_it('notes_fts trigger failed: ' . ($@ || 'unknown error'));
 				}
-				my $built = eval { &subs::setting_grabber({ app => '__president', setting => 'notes_fts_ready' }) };
+				my $legacy_fts_trigger_free = $ENV{JAWNOS_FTS_TRIGGER_FREE}; $legacy_fts_trigger_free = eval { &subs::setting_grabber({ app => '__president', setting => 'legacy_fts_trigger_free' }) } unless $legacy_fts_trigger_free; if ($legacy_fts_trigger_free) { for my $t (qw(notes_fts_ai notes_fts_ad notes_fts_au)) { eval { &subs::db_query(qq{DROP TRIGGER IF EXISTS $t}); 1 } or &subs::say_it(qq{notes_fts trigger drop failed: } . ($@ || 'unknown error')); } } my $built = eval { &subs::setting_grabber({ app => '__president', setting => 'notes_fts_ready' }) };
 				unless ($built) {
 					my $ok = eval { &subs::db_query(q{insert into notes_fts(notes_fts) values('rebuild')}); 1 };
 					if ($ok) {

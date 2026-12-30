@@ -734,9 +734,18 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   delta-varint posting segments cross-checked on load (`FTS_CORRUPT_SEGMENT`).
   The page-layer bridge places one serialized segment per encrypted,
   WAL/checkpointed data page (`segment_store.rs`, round-trip tested).
-  Remaining: multi-page overflow and segment-id/page mapping, then
-  trigger-free maintenance of the legacy FTS tables (`notes_fts`,
-  `appointments_fts`, `jawncode_index_fts`) and the index DBs.
+  The trigger-free maintenance scaffold is tested but default-off:
+  `Notes.pm` exposes old-row selection plus external-content delete/reinsert
+  and merged update helpers; `JAWNOS_FTS_TRIGGER_FREE` /
+  `legacy_fts_trigger_free` gates the migration trigger drops, and
+  `find_fts_backfill.pl --trigger-free` rebuilds the appointments index then
+  drops its triggers (the migration gate covers notes too). Live triggers
+  stay on until the coordinated `Key.pm` db_insert/update/delete shared claim
+  (storage/query slice 3) and `schema.sql` shared claim (query-core slice 4)
+  land; `jawncode_index_fts` remains with the AgentTools/jawncode slice.
+  Remaining: DAL/schema switch, multi-page overflow and segment-id/page
+  mapping, native change-feed/service FTS maintenance, the
+  Code/Memory/Evaluation index DBs, and the slice-5 scorecard row.
 - **Slice 8b cold (714, v0.1.7848):** `jawnql-cold` — columnar segments
   (dictionary/RLE/delta/bitpacked/plain by measured size), null bitmaps,
   zone maps with scan pruning, projection reads, delta overlay, segment
