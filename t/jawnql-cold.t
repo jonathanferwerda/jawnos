@@ -44,6 +44,25 @@ like($lib, qr/pub fn from_bytes\(/, 'segment deserialization is public');
 like($lib, qr/pub struct ColdTable/, 'delta-overlay table is public');
 like($lib, qr/pub fn scan\(/, 'projection scan is public');
 like($lib, qr/zone map/i, 'zone-map pruning is documented');
+like($lib, qr/fn projection_decodes_only_requested_columns/, 'a crate test pins lazy column projection');
+like($lib, qr/fn delta_overlay_updates_and_tombstones_without_rewrite/, 'a crate test pins the delta/tombstone overlay');
+like($lib, qr/fn nulls_round_trip_and_zone_counts_and_predicate_prunes/, 'a crate test pins zone-map pruning');
+
+# The reproducible cold profile (job 00000884): scripts/jawnql_bench.pl
+# exports the append-only collections from a read-only copy, runs the crate
+# measure example and prints jawnql-cold-profile/1.
+my $bench = slurp("$root/scripts/jawnql_bench.pl");
+my $scorecard = slurp("$root/docs/jawnql-scorecard.md");
+my $doc = slurp("$root/docs/jawnql.md");
+like($bench, qr/sub cold_profile\b/, 'the bench defines the cold columnar profile');
+like($bench, qr/'cold-profile!' => /, 'the bench CLI exposes --cold-profile');
+like($bench, qr/jawnql-cold-profile\/1/, 'the cold profile names its schema');
+like($bench, qr/'--example', 'measure'/, 'the profile runs the crate measure example');
+like($bench, qr/JQCOLDEXP1/, 'the exporter writes the JQCOLDEXP1 container');
+like($bench, qr/\[redacted\]/, 'house identity/credential column names are redacted in the encoding detail');
+like($scorecard, qr/jawnql-cold-profile\/1/, 'the scorecard records the reproducible cold profile');
+like($scorecard, qr/\| 8b \| /, 'the scorecard auto block carries the slice 8b row');
+like($doc, qr/--cold-profile/, 'docs/jawnql.md names the reproducible cold profile');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {
@@ -56,6 +75,29 @@ SKIP: {
 	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawnql-cold 2>&1`;
 	is($? >> 8, 0, 'cargo test --offline -p jawnql-cold passes') or diag($out);
 	like($out, qr/test result: ok\. \d+ passed/, 'the cold crate unit tests passed');
+}
+SKIP: {
+	skip 'no cargo toolchain or DBD::SQLite on this machine', 7
+		unless length $cargo && eval { require DBI; require DBD::SQLite; 1 };
+	require File::Temp;
+	require JSON::PP;
+	my $dir = File::Temp::tempdir(CLEANUP => 1);
+	my $db = "$dir/cold.tmp.db";
+	my $dbh = DBI->connect("dbi:SQLite:dbname=$db", '', '', { RaiseError => 1, PrintError => 0, AutoCommit => 1 });
+	$dbh->do('CREATE TABLE window_events (id INTEGER, app TEXT, event TEXT, ms REAL)');
+	my $ins = $dbh->prepare('INSERT INTO window_events VALUES (?,?,?,?)');
+	for my $i (1 .. 1200) { $ins->execute($i, 'app' . ($i % 3), 'focus', $i * 1.5) }
+	$dbh->disconnect;
+	my $out = `'$^X' '$root/scripts/jawnql_bench.pl' --db '$db' --cold-profile --cold-collections window_events --cold-rows 1200 --json 2>/dev/null`;
+	is($? >> 8, 0, 'the cold profile exits 0') or diag($out);
+	my $json = eval { JSON::PP->new->decode($out) };
+	is(ref $json eq 'HASH' ? $json->{'schema'} : undef, 'jawnql-cold-profile/1', 'the profile prints its schema');
+	is(ref $json eq 'HASH' ? $json->{'status'} : undef, 'ok', 'the profile measured the collection');
+	my $c = ref $json eq 'HASH' ? $json->{'collections'}{'window_events'} : undef;
+	is($c ? $c->{'rows'} : undef, 1200, 'the profile reports every exported row');
+	ok($c && $c->{'cold_over_plain'} > 0 && $c->{'cold_over_plain'} < 1, 'the columnar segment is smaller than the plain payload');
+	is($c ? $c->{'pruned_segments'} : undef, 0, 'the zone-map predicate prunes the segment with 0 decoded');
+	is($c ? $c->{'recommendation'} : undef, 'enable_candidate', 'a large, well-compressing collection is an enable candidate');
 }
 
 done_testing();

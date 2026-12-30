@@ -983,8 +983,14 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
 - **Slice 8b cold (714, v0.1.7848):** `jawnql-cold` — columnar segments
   (dictionary/RLE/delta/bitpacked/plain by measured size), null bitmaps,
   zone maps with scan pruning, projection reads, delta overlay, segment
-  bytes round-trip. Remaining: measure on copies of the real collections
-  before enabling per collection.
+  bytes round-trip. Measured on copies of the real append-only collections
+  (`docs/jawnql-scorecard.md` cold measurement, job 00000884) with the
+  reproducible `scripts/jawnql_bench.pl --db PATH --cold-profile` profile
+  (`jawnql-cold-profile/1`: cold/plain ratio, encodings, full/projected/pruned
+  scans, per-collection recommendation) and the slice 8b scorecard row
+  recorded; the query-compatible read path (projection, zone-map pruning,
+  delta/tombstone overlay) is pinned by the crate tests. Remaining: enabling
+  per collection after the typed schema/page compression work.
 - **Slice 8 chunk part 2 (708 child 798, 2026-12-29):** `jawnql-chunk` gains
   the hybrid-role policy layer above the part-1 chunk store — `NodeRole`
   assignment from measured facts (`assign_role`, decision 11),

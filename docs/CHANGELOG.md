@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8093 - jawnql slice 8b remainder: reproducible cold columnar bench profile and slice 8b scorecard row (job 00000884)
 - v0.1.8092 - jawn-ui x11: fall back to the ibus XIM when the session exports no XMODIFIERS
 - v0.1.8091 - jawnql-exec: storage-backed scan over a committed jawnql-storage table directory (jawnql slice 3, job 00000785)
 - v0.1.8090 - downloads: the app release names 0.118.603 (jawnos-app-1601-0.118.603.apk)

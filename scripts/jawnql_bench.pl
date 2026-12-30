@@ -61,6 +61,7 @@ use Time::HiRes qw(time);
 
 our $SCHEMA         = 'jawnql-bench/1';
 our $COMPRESS_SCHEMA = 'jawnql-compress-profile/1';
+our $COLD_SCHEMA    = 'jawnql-cold-profile/1';
 our $PROBE_TABLE    = 'jawnql_bench_probe';
 our $COMMIT_PROBE   = 'jawnql_bench_probe_commit';
 our $DEFAULT_REPEAT = 25;
@@ -968,6 +969,277 @@ sub compress_profile {
 	return $result;
 }
 
+# The cold columnar profile (slice 8b, job 00000884): the append-only
+# collections the operator measurement named, measured by the crate's own
+# `jawnql-cold` measure example on a read-only copy of the database. Nothing
+# is enabled live by this; it records storage ratio, chosen encodings,
+# projection scan and zone-map pruning as JSON (`jawnql-cold-profile/1`).
+my @COLD_DEFAULT_COLLECTIONS = qw(
+	window_events webui_latency power_bucket power_sample continent agent_step mcp_calls where_calls
+);
+
+# Column names whose encoding detail is never written out (house identity /
+# credential columns stay out of the scorecard; the aggregate bytes include
+# every column).
+my $COLD_SENSITIVE_COL = qr/(?:credential|secret|token|passw|signatorial|identity|pubkey|privkey|email|phone|mac|device|user|home|password)/i;
+
+sub cold_export_kind {
+	my ($declared) = @_;
+	my $t = uc(defined $declared ? $declared : '');
+	return 0 if $t =~ /INT/;
+	return 1 if $t =~ /REAL|FLOA|DOUB|NUM|DEC/;
+	return 2;
+}
+
+# Write the JQCOLDEXP1 export container that
+# engine/crates/jawnql-cold/examples/measure.rs reads: one table at a time,
+# its columns (name + kind), then per row a present byte and a tagged value
+# (0 Int i64, 1 Float f64, 2 Text UTF-8). Values are classified by their
+# stored text (`INTEGER` column or integer text -> Int, real text -> Float,
+# anything else -> Text), so numeric telemetry stored as TEXT stays Text as
+# it is in SQLite. The file lives only in the throwaway workdir.
+sub write_cold_export {
+	my ($dbh, $path, $names, $row_cap) = @_;
+	require Encode;
+	my @tables;
+	for my $name (@$names) {
+		my $q = '"' . ($name =~ s/"/""/gr) . '"';
+		my $count = eval { $dbh->selectrow_array("SELECT COUNT(*) FROM $q") };
+		next unless defined $count && $count > 0;
+		my $cols = $dbh->selectall_arrayref("PRAGMA table_info($q) ") || [];
+		my $sql = "SELECT * FROM $q";
+		$sql .= ' LIMIT ' . (0 + $row_cap) if $row_cap && $row_cap > 0;
+		my $rows = $dbh->selectall_arrayref($sql) || [];
+		push @tables, { name => $name, cols => $cols, rows => $rows };
+	}
+	open my $fh, '>:raw', $path or die "jawnql_bench: cannot write $path: $!\n";
+	print $fh 'JQCOLDEXP1', pack('V', scalar @tables);
+	for my $t (@tables) {
+		my @cols = @{ $t->{'cols'} };
+		my @kinds;
+		for my $i (0 .. $#cols) {
+			my $declared = cold_export_kind($cols[$i][2]);
+			my $kind = $declared;
+			if ($declared == 0 || $declared == 1) {
+				my ($all_int, $all_num) = (1, 1);
+				for my $row (@{ $t->{'rows'} }) {
+					my $v = $row->[$i];
+					next unless defined $v;
+					my $s = $v;
+					$all_int = 0 unless $s =~ /\A[-+]?(?:0|[1-9]\d{0,17})\z/;
+					$all_num = 0 unless $s =~ /\A[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?\z/;
+				}
+				$kind = $all_int ? 0 : ($all_num ? 1 : 2);
+			}
+			push @kinds, $kind;
+		}
+		my $name_bytes = Encode::encode('UTF-8', $t->{'name'});
+		print $fh pack('V', length $name_bytes), $name_bytes;
+		print $fh pack('V', scalar @cols);
+		for my $i (0 .. $#cols) {
+			my $b = Encode::encode('UTF-8', $cols[$i][1]);
+			print $fh pack('V', length $b), $b, pack('C', $kinds[$i]);
+		}
+		print $fh pack('Q<', scalar @{ $t->{'rows'} });
+		for my $row (@{ $t->{'rows'} }) {
+			for my $i (0 .. $#cols) {
+				my $v = $row->[$i];
+				if (!defined $v) { print $fh pack('C', 0); next }
+				my $kind = $kinds[$i];
+				if ($kind == 0) {
+					print $fh pack('C', 1), pack('C', 0), pack('q<', 0 + $v);
+					next;
+				}
+				if ($kind == 1) {
+					print $fh pack('C', 1), pack('C', 1), pack('d<', 0 + $v);
+					next;
+				}
+				my $s = $v;
+				$s = Encode::encode('UTF-8', $s) if utf8::is_utf8($s);
+				print $fh pack('C', 1), pack('C', 2), pack('V', length $s), $s;
+			}
+		}
+	}
+	close $fh;
+	return scalar @tables;
+}
+
+sub parse_cold_measure {
+	my ($text) = @_;
+	my %tables;
+	my $cur;
+	for my $line (split /\r?\n/, defined $text ? $text : '') {
+		if ($line =~ /^=== cold-measure: (.+) ===$/) {
+			$cur = $1;
+			$tables{$cur} ||= {};
+			next;
+		}
+		next unless defined $cur;
+		while ($line =~ /([A-Za-z_][A-Za-z0-9_]*)=(\S+)/g) {
+			$tables{$cur}{$1} = $2;
+		}
+	}
+	return \%tables;
+}
+
+sub cold_recommendation {
+	my ($c) = @_;
+	return 'do_not_enable' if ($c->{'rows'} // 0) < 1000;
+	return ($c->{'cold_over_plain'} // 1) <= 0.875 ? 'enable_candidate' : 'defer';
+}
+
+sub cold_collection_result {
+	my ($raw) = @_;
+	my %enc;
+	if (defined $raw->{'encodings'}) {
+		for my $pair (split /,/, $raw->{'encodings'}) {
+			my ($col, $enc) = split /:/, $pair, 2;
+			next unless defined $col && length $col && defined $enc && length $enc;
+			my $key = $col =~ $COLD_SENSITIVE_COL ? '[redacted]' : $col;
+			$enc{$key} = $enc;
+		}
+	}
+	my $c = {
+		rows                           => 0 + ($raw->{'rows'} // 0),
+		cols                           => 0 + ($raw->{'cols'} // 0),
+		null_cells                     => 0 + ($raw->{'null_cells'} // 0),
+		plain_payload_bytes            => 0 + ($raw->{'plain_payload_bytes'} // 0),
+		cold_payload_bytes             => 0 + ($raw->{'cold_payload_bytes'} // 0),
+		cold_over_plain                => 0 + ($raw->{'payload_cold_over_plain'} // 1),
+		saved_pct                      => 0 + ($raw->{'saved_pct'} // 0),
+		segment_serialized_bytes       => 0 + ($raw->{'segment_serialized_bytes'} // 0),
+		encodings                      => \%enc,
+		scan_full_ms                   => 0 + ($raw->{'scan_full_ms'} // 0),
+		scan_full_rows                 => 0 + ($raw->{'scan_full_rows'} // 0),
+		scan_full_segments             => 0 + ($raw->{'scan_full_segments'} // 0),
+		scan_projected_ms              => 0 + ($raw->{'scan_projected_ms'} // 0),
+		scan_projected_rows            => 0 + ($raw->{'scan_projected_rows'} // 0),
+		scan_projected_segments        => 0 + ($raw->{'scan_projected_segments'} // 0),
+		scan_pruned_ms                 => 0 + ($raw->{'scan_pruned_ms'} // 0),
+		pruned_via                     => $raw->{'pruned_via'} // 'none',
+		pruned_rows                    => 0 + ($raw->{'pruned_rows'} // 0),
+		pruned_segments                => 0 + ($raw->{'pruned_segments'} // 0),
+	};
+	$c->{'recommendation'} = cold_recommendation($c);
+	return $c;
+}
+
+sub cold_profile {
+	my (%args) = @_;
+	my $source = $args{'db'};
+	die "jawnql_bench: --db is required\n" unless defined $source && length $source;
+	$source = abs_path($source) if -e $source;
+	die "jawnql_bench: database not found: $source\n" unless -s $source;
+	my $label = defined $args{'label'} && length $args{'label'} ? $args{'label'} : basename($source);
+	my $row_cap = defined $args{'rows'} ? 0 + $args{'rows'} : 0;
+	my @wanted = ref $args{'collections'} eq 'ARRAY' && @{ $args{'collections'} }
+		? @{ $args{'collections'} } : @COLD_DEFAULT_COLLECTIONS;
+	my $result = {
+		schema             => $COLD_SCHEMA,
+		label              => $label,
+		source_db          => $source,
+		status             => 'ok',
+		threshold_permille => 125,
+		min_savings        => 0.125,
+		row_cap            => $row_cap,
+		collections        => {},
+		note               => 'debug/unoptimized measure example; absolute ms are conservative, projection savings and segments decoded are the robust signal; nothing is enabled live',
+	};
+	my $cargo = $args{'cargo'};
+	if (!defined $cargo || !length $cargo) {
+		$cargo = $ENV{'CARGO'};
+		$cargo = find_exe('cargo') if !defined $cargo || !length $cargo;
+		if ((!defined $cargo || !length $cargo) && defined $ENV{'HOME'}
+			&& -x File::Spec->catfile($ENV{'HOME'}, '.cargo', 'bin', 'cargo')) {
+			$cargo = File::Spec->catfile($ENV{'HOME'}, '.cargo', 'bin', 'cargo');
+		}
+	}
+	if (!defined $cargo || !length $cargo) {
+		$result->{'status'} = 'cargo_missing';
+		$result->{'note'} = 'no cargo toolchain; the cold measure example was not run';
+		return $result;
+	}
+	my $workdir = $args{'workdir'};
+	if (defined $workdir && length $workdir) { make_path($workdir) unless -d $workdir }
+	else { $workdir = tempdir('jawnql-cold-XXXXXX', TMPDIR => 1, CLEANUP => 1) }
+	my $copy = File::Spec->catfile($workdir, 'cold-' . safe_label($label) . '-' . $$ . '.db');
+	copy_database($source, $copy);
+	my $dbh = connect_db($copy);
+	my %exists = map { $_ => 1 } @{ $dbh->selectcol_arrayref("SELECT name FROM sqlite_master WHERE type='table'") || [] };
+	my @use = grep { $exists{$_} } @wanted;
+	my @missing = grep { !$exists{$_} } @wanted;
+	$result->{'missing_collections'} = \@missing;
+	if (!@use) {
+		$result->{'status'} = 'no_collections';
+		$result->{'note'} = 'none of the requested collections exist in this database';
+		eval { $dbh->disconnect };
+		unlink $copy unless $args{'keep'};
+		return $result;
+	}
+	my $export = File::Spec->catfile($workdir, 'cold-' . safe_label($label) . '-' . $$ . '.exp');
+	write_cold_export($dbh, $export, \@use, $row_cap);
+	eval { $dbh->disconnect };
+	my $root = repo_root();
+	my $manifest = File::Spec->catfile($root, 'engine', 'Cargo.toml');
+	my @cmd = ($cargo, 'run', '--offline', '--quiet', '--manifest-path', $manifest,
+		'-p', 'jawnql-cold', '--example', 'measure', '--', $export);
+	my $out = '';
+	my $pid = open my $fh, '-|', @cmd;
+	if (!defined $pid) {
+		$result->{'status'} = 'measure_failed';
+		$result->{'note'} = "cannot run cargo: $!";
+		unlink $export unless $args{'keep'};
+		unlink $copy unless $args{'keep'};
+		return $result;
+	}
+	{ local $/; $out = <$fh>; }
+	close $fh;
+	my $exit = $? >> 8;
+	unlink $export unless $args{'keep'};
+	unlink $copy, "$copy-wal", "$copy-shm" unless $args{'keep'};
+	my $parsed = parse_cold_measure($out);
+	if ($exit != 0 && !%$parsed) {
+		$result->{'status'} = 'measure_failed';
+		$result->{'error'} = substr(defined $out ? $out : '', 0, 400);
+		return $result;
+	}
+	for my $name (@use) {
+		next unless exists $parsed->{$name};
+		$result->{'collections'}{$name} = cold_collection_result($parsed->{$name});
+	}
+	my @measured = values %{ $result->{'collections'} };
+	my $over_threshold = scalar(grep { ($_->{'cold_over_plain'} // 1) <= 0.875 } @measured);
+	my $candidates = scalar(grep { ($_->{'recommendation'} // '') eq 'enable_candidate' } @measured);
+	$result->{'summary'} = {
+		collections_measured  => scalar @measured,
+		collections_threshold_met => $over_threshold,
+		enable_candidates     => $candidates,
+	};
+	return $result;
+}
+
+sub summary_cold_human {
+	my ($r) = @_;
+	my @lines;
+	push @lines, sprintf('cold columnar profile [%s] %s', $r->{'label'}, $r->{'source_db'});
+	if (($r->{'status'} // '') ne 'ok') {
+		push @lines, 'status: ' . $r->{'status'} . (defined $r->{'note'} ? ' - ' . $r->{'note'} : '');
+		return join("\n", @lines) . "\n";
+	}
+	for my $name (sort keys %{ $r->{'collections'} }) {
+		my $c = $r->{'collections'}{$name};
+		push @lines, sprintf('  %-16s rows=%-8s cold/plain=%.4f saved=%.1f%% scan full=%.2fms proj=%.2fms pruned=%.4fms (%d segs) -> %s',
+			$name, $c->{'rows'}, $c->{'cold_over_plain'}, $c->{'saved_pct'},
+			$c->{'scan_full_ms'}, $c->{'scan_projected_ms'}, $c->{'scan_pruned_ms'},
+			$c->{'pruned_segments'}, $c->{'recommendation'});
+	}
+	my $s = $r->{'summary'} || {};
+	push @lines, sprintf('collections: %d measured, %d meet >=12.5%% savings, %d enable candidates',
+		$s->{'collections_measured'} // 0, $s->{'collections_threshold_met'} // 0,
+		$s->{'enable_candidates'} // 0);
+	return join("\n", @lines) . "\n";
+}
+
 sub summary_compress_human {
 	my ($r) = @_;
 	my @lines;
@@ -1056,6 +1328,9 @@ usage: perl scripts/jawnql_bench.pl --db PATH [options]
   --compress-db-pages N pages sampled across the database (default 128)
   --compress-values N values sampled per overflow column (default 100)
   --compress-collections N collections measured (default 25)
+  --cold-profile         measure cold columnar segments on the append-only collections
+  --cold-collections A,B collections to measure (default window_events,webui_latency,power_bucket,power_sample,continent,agent_step,mcp_calls,where_calls)
+  --cold-rows N          export at most N rows per collection (0 = all rows)
   --help             this text
 USAGE
 	exit $code;
@@ -1071,6 +1346,7 @@ sub main {
 		no_writes => 0,
 		help      => 0,
 		compress_profile => 0,
+		cold_profile => 0,
 	);
 	GetOptions(
 		'db=s'        => \$opt{'db'},
@@ -1089,11 +1365,40 @@ sub main {
 		'compress-db-pages=i' => \$opt{'compress_db_pages'},
 		'compress-values=i' => \$opt{'compress_values'},
 		'compress-collections=i' => \$opt{'compress_collections'},
+		'cold-profile!' => \$opt{'cold_profile'},
+		'cold-collections=s' => \$opt{'cold_collections'},
+		'cold-rows=i' => \$opt{'cold_rows'},
 		'help|h'      => \$opt{'help'},
 	) or usage(2);
 	usage(0) if $opt{'help'};
 	usage(2) unless defined $opt{'db'} && length $opt{'db'};
 	usage(2) if @ARGV;
+
+	if ($opt{'cold_profile'}) {
+		my @colls = (defined $opt{'cold_collections'} && length $opt{'cold_collections'})
+			? grep { length $_ } split /,/, $opt{'cold_collections'} : ();
+		my $cold = eval {
+			cold_profile(
+				db          => $opt{'db'},
+				label       => $opt{'label'},
+				collections => \@colls,
+				rows        => $opt{'cold_rows'},
+				workdir     => $opt{'workdir'},
+				keep        => $opt{'keep'},
+			);
+		};
+		if ($@) {
+			print STDERR $@;
+			exit 2;
+		}
+		if ($opt{'json'}) {
+			print json_codec()->encode($cold), "\n";
+		}
+		else {
+			print summary_cold_human($cold);
+		}
+		exit 0;
+	}
 
 	if ($opt{'compress_profile'}) {
 		my $comp = eval {
