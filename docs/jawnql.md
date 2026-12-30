@@ -999,7 +999,11 @@ partial import, the normalizer hook), and the importer also verified the full
 209-object/94-table house schema loaded from `database/schema.sql` with zero
 mismatches. The public DataQuery typed-normalization function was not landed at
 this commit, so the default normalizer preserves SQLite's own storage classes
-with the declared column types and calls the hook when one is named.
+with the declared column types and calls the hook when one is named. The
+script sets a UTF-8 output layer on STDOUT/STDERR (`binmode ..., ':encoding(UTF-8)')`)
+and prints characters for `--json` (the `--report` file keeps the exact UTF-8
+bytes), so decoded text prints without wide-character warnings and the UTF-8
+output audit (`t/2289`) stays clean.
 
 **Slice 10 migration/cutover — engine row importer part 2 (2026-12-30, job 00000710;
 the job stays open).** `jawnql import-bundle --bundle DIR --db PATH [--verify-only]`

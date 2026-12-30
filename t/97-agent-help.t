@@ -56,7 +56,9 @@ require "$root/scripts/agent_help.pl";
 	# the ceiling carries those too. The sensor/accessibility tab adds its test
 	# and eleven routes, and the accessibility modes add their routes and tests,
 	# so the ceiling and count carry those too.
-	cmp_ok(length $text, '<', 16_000, 'the default brief stays small');
+	# The Sound patchbay zone control (job 00000807) added its zone-sink help
+	# and test name under Configure, so the ceiling carries 200 more characters.
+	cmp_ok(length $text, '<', 16_200, 'the default brief stays small');
 	# The count moves when a route lands. A branch made before that landing can
 	# show this red while the trunk is green; rebase on origin/working first.
 	like($text, qr/^routes \(178\)$/m, 'it counts every route');

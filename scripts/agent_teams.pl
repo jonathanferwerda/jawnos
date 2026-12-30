@@ -73,7 +73,7 @@ my %opt = (
 	character => undef, model => undef, 'model-reason' => undef, capabilities => undef,
 	note => undef, ttl => undef, 'reply-all' => 0, status => undef,
 	kind => undef, limit => undef, feedback => undef, job => undef, queue => 0, stale => undef,
-	name => undef, prune => 0, force => 0,
+	name => undef, prune => 0, force => 0, context => undef,
 );
 GetOptions(
 	'agent=s'          => \$opt{'agent'},
@@ -117,11 +117,12 @@ GetOptions(
 	'name=s'           => \$opt{'name'},
 	'prune'            => \$opt{'prune'},
 	'force'            => \$opt{'force'},
+	'context=i'        => \$opt{'context'},
 ) or usage(2);
 
 usage(0) if $opt{'help'};
 
-my @KNOWN = qw(name create join add remove leader status roster list send reply receive ack result close close-team wait heartbeat reap retire prune peasant feedback);
+my @KNOWN = qw(name create join add remove leader status roster list send reply receive ack result close close-team wait heartbeat reap retire prune peasant feedback lead-cycle leader-cycle cycle);
 unless (grep { $_ eq $cmd } @KNOWN) {
 	fail(2, "unknown command '$cmd' (want @KNOWN)");
 }
@@ -450,7 +451,16 @@ elsif ($cmd eq 'roster') {
 	my ($retired) = subs::agent_team_retire_stale($common, id => $id);
 	my ($r, $err) = subs::agent_team_load($common, $id);
 	fail(1, $err) if $err;
-	emit({ team => $r, retired => ($retired || []) }, "team $id leader=$r->{leader} members=" . join(',', sort keys %{ $r->{members} }));
+	my $assign_lib = "$root/lib/JawnOS/Domain/AgentTeamsAssign.pm";
+	require $assign_lib if -f $assign_lib && !defined &subs::agent_team_loitering_members;
+	my $peas_lib = "$root/lib/JawnOS/Domain/Peasantry.pm";
+	require $peas_lib if -f $peas_lib && !defined &subs::agent_peasant_load;
+	my ($loit) = eval { subs::agent_team_loitering_members($common, $id) };
+	my @loiter = map { $_->{'agent'} } @{ (ref $loit eq 'HASH' ? ($loit->{'loitering'} || []) : []) };
+	my $lead = (defined $r->{'leader'} && length $r->{'leader'}) ? $r->{'leader'} : '(none)';
+	emit({ team => $r, retired => ($retired || []), loitering => \@loiter },
+		"team $id leader=$lead members=" . join(',', sort keys %{ $r->{'members'} })
+		. (@loiter ? ' loitering=' . join(',', @loiter) : ''));
 }
 elsif ($cmd eq 'list') {
 	my $teams = subs::agent_team_list($common);
@@ -481,13 +491,36 @@ elsif ($cmd eq 'peasant') {
 			character => $opt{'character'}, model => $opt{'model'},
 			model_reason => $opt{'model_reason'}, capabilities => $opt{'capabilities'},
 			note => $opt{'note'}, ttl => $opt{'ttl'}, wait => $secs,
+			(defined $opt{'context'} ? (context_pct => $opt{'context'}) : ()),
 			(defined $opt{'name'} && length $opt{'name'} ? (name => $opt{'name'}) : ()));
 		fail(1, $err) if $err;
-		my $msg = $res->{'off_lease'}
+		my $msg = $res->{'stop'}
+			? "peasant $who stops loitering: " . ($res->{'reason'} // 'context full')
+			: $res->{'off_lease'}
 			? "peasant $who off lease: " . ($res->{'reason'} // 'lease_expired')
 			: $res->{'conscripted'} ? "peasant $who conscripted into team " . ($res->{'team_id'} // '?')
-			: "peasant $who awaiting work (waited " . ($res->{'waited'} // 0) . "s)";
+			: "peasant $who loitering (waited " . ($res->{'waited'} // 0) . "s)";
 		emit($res, $msg);
+	}
+	elsif ($op eq 'loiter') {
+		my $who = $opt{'agent'} // default_agent();
+		my ($res, $err) = subs::agent_peasant_loiter_mark($common, $who,
+			(defined $opt{'context'} ? (context_pct => $opt{'context'}) : ()));
+		fail(1, $err) if $err;
+		my $p = $res->{'peasant'} || {};
+		emit($res, 'peasant ' . (length($p->{'name'} // '') ? "$p->{'name'} ($p->{'agent'})" : $who)
+			. ' loitering' . ($res->{'team_id'} ? ' (team ' . $res->{'team_id'} . ')' : ''));
+	}
+	elsif ($op eq 'context' || $op eq 'loop') {
+		my $who = $opt{'agent'} // default_agent();
+		my ($res, $err) = subs::agent_peasant_loop_next($common, $who,
+			(defined $opt{'context'} ? (context_pct => $opt{'context'}) : ()),
+			(defined $opt{'thread'} && length $opt{'thread'} ? (conversation => $opt{'thread'}) : ()),
+			(defined $opt{'limit'} ? (limit => $opt{'limit'}) : ()));
+		fail(1, $err) if $err;
+		emit($res, "peasant $who context=" . (defined $res->{'context_pct'} ? $res->{'context_pct'} . '%' : 'unknown')
+			. ' limit=' . ($res->{'context_limit'} // 70) . '% loop=' . ($res->{'loop'} ? 'continue' : 'stop')
+			. (length($res->{'reason'} // '') ? " ($res->{'reason'})" : ''));
 	}
 	elsif ($op eq 'list') {
 		my ($rows, $err) = subs::agent_peasant_list($common,
@@ -499,6 +532,8 @@ elsif ($cmd eq 'peasant') {
 			push @bits, 'character=' . $r->{'character'} if defined $r->{'character'} && length $r->{'character'};
 			push @bits, 'model=' . $r->{'model'} if defined $r->{'model'} && length $r->{'model'};
 			push @bits, 'team=' . $r->{'team_id'} if defined $r->{'team_id'} && length $r->{'team_id'};
+			push @bits, 'loitering' if $r->{'loitering'};
+			push @bits, 'context=' . $r->{'context_pct'} . '%' if defined $r->{'context_pct'};
 			push @bits, 'lease_until=' . ($r->{'lease_until'} // 0);
 			push @lines, '  ' . join(' ', @bits);
 		}
@@ -574,7 +609,7 @@ elsif ($cmd eq 'peasant') {
 		emit({ peasant => $r }, "peasant $r->{agent} removed from the peasantry");
 	}
 	else {
-		fail(2, "unknown peasant command '$op' (want register, await, list, take, move, return, heartbeat, reap, remove)");
+		fail(2, "unknown peasant command '$op' (want register, await, loiter, context, list, take, move, return, heartbeat, reap, remove)");
 	}
 }
 elsif ($cmd eq 'send' || $cmd eq 'reply' || $cmd eq 'ack' || $cmd eq 'result' || $cmd eq 'close') {
@@ -764,6 +799,33 @@ elsif ($op eq 'list') {
 	else {
 		fail(2, "unknown feedback command '$op' (want add, list, status, promote)");
 	}
+}
+elsif ($cmd eq 'lead-cycle' || $cmd eq 'leader-cycle' || $cmd eq 'cycle') {
+	# The leader's cycle: find the team's ready slices, assign them to loitering
+	# members (one job per member), and say whether the lead should loiter and
+	# await messages. The lead repeats this cycle and waits for replies.
+	fail(2, '--id required') unless $id;
+	my $assign_lib = "$root/lib/JawnOS/Domain/AgentTeamsAssign.pm";
+	fail(2, "cannot load $assign_lib") unless -f $assign_lib;
+	require $assign_lib unless defined &subs::agent_team_leader_cycle;
+	my $peas_lib = "$root/lib/JawnOS/Domain/Peasantry.pm";
+	require $peas_lib if -f $peas_lib && !defined &subs::agent_peasant_load;
+	my %cy = ();
+	$cy{'from'} = $opt{'from'} if defined $opt{'from'} && length $opt{'from'};
+	$cy{'limit'} = $opt{'limit'} if defined $opt{'limit'} && "$opt{'limit'}" =~ /^\d+$/ && $opt{'limit'} > 0;
+	my ($res, $err) = subs::agent_team_leader_cycle($common, $id, %cy);
+	fail(1, $err) if $err;
+	my $n = $res->{'assigned_count'} // 0;
+	my @lines = map {
+		'  ' . ($_->{'worker'} // '?') . ' <- job ' . ($_->{'job'} // '?')
+			. ($_->{'ok'} ? '' : ' (failed: ' . ($_->{'error'} // '') . ')')
+	} @{ ref $res->{'assigned'} eq 'ARRAY' ? $res->{'assigned'} : [] };
+	my $txt = "team $id leader cycle: $n assigned"
+		. ', ' . ($res->{'loitering_count'} // 0) . ' loitering'
+		. ', ' . ($res->{'ready_count'} // 0) . ' ready slice(s) left'
+		. (@lines ? "\n" . join("\n", @lines) : '')
+		. ($res->{'awaiting'} ? '; loiter and await messages' : '');
+	emit($res, $txt);
 }
 
 exit 0;

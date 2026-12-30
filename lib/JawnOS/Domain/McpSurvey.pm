@@ -406,6 +406,7 @@ sub mcp_survey_intent {
 	my ($state) = @_;
 	my $i = ref $state eq 'HASH' ? ($state->{'intent'} // '') : '';
 	$i = '' if ref $i;
+	return 'leader' if $i eq 'leader';
 	return $i eq 'research' ? 'research' : 'build';
 }
 
@@ -430,7 +431,7 @@ sub mcp_survey_step {
 	$gap = &mcp_survey_num($gap, $mcp_survey_turn_gap, 0, undef);
 	if (defined $action && $action eq 'progress') {
 		$spent += ($now - $started) / 60 if $started > 0 && $now > $started;
-		return { turns => 0, started => 0, last => 0, intent => 'build', total => $total, spent => $spent, topups => $topups,
+		return { turns => 0, started => 0, last => 0, intent => ($intent eq 'leader' ? 'leader' : 'build'), total => $total, spent => $spent, topups => $topups,
 			grant_turns => 0, grant_minutes => 0, grants => $grants };
 	}
 	return { turns => $turns, started => $started, last => $last, intent => $intent, total => $total, spent => $spent, topups => $topups,
@@ -464,7 +465,7 @@ sub mcp_survey_owner_turn_reset {
 	my ($state, $now) = @_;
 	return $state unless ref $state eq 'HASH';
 	my $intent = &mcp_survey_intent($state);
-	return $state if $intent eq 'research';
+	return $state if $intent ne 'build';
 	my $started = &mcp_survey_num($state->{'started'}, 0, 0, undef);
 	my $turns   = &mcp_survey_num($state->{'turns'}, 0, 0, undef);
 	my $last    = &mcp_survey_num($state->{'last'}, 0, 0, undef);
@@ -500,7 +501,7 @@ sub mcp_survey_owner_grant {
 	my ($state, $now, $limits) = @_;
 	return $state unless ref $state eq 'HASH';
 	my $intent = &mcp_survey_intent($state);
-	return $state if $intent eq 'research';
+	return $state if $intent ne 'build';
 	my $l = &mcp_survey_limits($limits);
 	my $max_topups = $l->{'owner_topups_max'} // $mcp_survey_owner_topups;
 	my $started = &mcp_survey_num($state->{'started'}, 0, 0, undef);
@@ -625,6 +626,9 @@ sub mcp_survey_agent_grant {
 	if (&mcp_survey_intent($st) eq 'research') {
 		return { ok => 0, state => $state, error => 'research thread: reads are never refused, so no survey allowance is needed' };
 	}
+	if (&mcp_survey_intent($st) eq 'leader') {
+		return { ok => 0, state => $state, error => 'team leader: reads are exempt from the survey budget, so no survey allowance is needed' };
+	}
 	my $max = $l->{'agent_grants_max'} // $mcp_survey_agent_grants;
 	my $used = int(&mcp_survey_num($st->{'grants'}, 0, 0, undef));
 	my $gt = &mcp_survey_num($st->{'grant_turns'}, 0, 0, undef);
@@ -708,7 +712,8 @@ sub mcp_survey_lifetime_spent {
 sub mcp_survey_verdict {
 	my ($state, $limits, $now) = @_;
 	my $l = &mcp_survey_cycle_limits($state, $limits);
-	return 'research' if &mcp_survey_intent($state) eq 'research';
+	my $intent = &mcp_survey_intent($state);
+	return $intent if $intent eq 'research' || $intent eq 'leader';
 	my $turns = &mcp_survey_turns_used($state);
 	my $min = &mcp_survey_minutes_used($state, $now);
 	return 'hard' if $turns >= $l->{'turns_hard'} || $min >= $l->{'minutes_hard'};
@@ -733,6 +738,11 @@ sub mcp_survey_note {
 		return "Survey (research): $turns turns and " . sprintf('%.0f', $min)
 			. " min surveyed; no write is required on a research thread"
 			. " (a changed write to a tracked or new file still resets the cycle).";
+	}
+	if (&mcp_survey_intent($state) eq 'leader') {
+		return "Survey (leader): $turns turns and " . sprintf('%.0f', $min)
+			. " min surveyed; team leads are exempt from the survey budget"
+			. " - no write is required and reads stay open while you watch your team.";
 	}
 	my $v = &mcp_survey_verdict($state, $l, $now);
 	if ($v eq 'hard') {
@@ -847,6 +857,7 @@ sub mcp_survey_repeat_refusal {
 	my ($count, $tool, $intent) = @_;
 	$count = &mcp_survey_num($count, 0, 0, undef);
 	return '' if $count < 2;
+	return '' if defined $intent && !ref $intent && "$intent" eq 'leader';
 	my $what = defined $tool && !ref $tool && length $tool ? " ($tool)" : '';
 	my $ask = (defined $intent && !ref $intent && "$intent" eq 'research')
 		? 'change the request or stop and answer with what you have.'

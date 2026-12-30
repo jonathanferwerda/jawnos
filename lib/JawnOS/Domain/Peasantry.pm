@@ -383,7 +383,7 @@ sub agent_peasant_take {
 		$r->{'team_id'}   = $team;
 		$r->{'joined_at'} = $now;
 		$r->{'last_seen'} = $now;
-		delete @{$r}{qw(reserved_at reserved_by reserved_until)};
+		delete @{$r}{qw(reserved_at reserved_by reserved_until loitering loiter_since)};
 		agent_peasant_apply_model($r, role => 'coding_assistant')
 			if (defined $r->{'character'} && length $r->{'character'})
 				&& !(defined $r->{'model'} && length $r->{'model'});
@@ -447,6 +447,10 @@ sub agent_peasant_return {
 		$r->{'lease_ttl'}    = $ttl;
 		$r->{'lease_until'}  = $now + $ttl;
 		$r->{'last_seen'}    = $now;
+		# A worker returned after a completed job loiters in the pool for the
+		# next assignment, until its context is over the limit.
+		$r->{'loitering'}    = 1;
+		$r->{'loiter_since'} = $now;
 		_peasant_touch_name($common, $agent);
 		agent_peasant_write($common, $r);
 		return ({ peasant => $r, notice => $notice }, '');
@@ -634,6 +638,18 @@ sub agent_peasant_await {
 		return (undef, $err) if $err;
 		$rec = $r;
 	}
+	# A worker over the context limit stops loitering rather than waiting for
+	# another job; under it, it loiters here until a job is assigned.
+	my ($loop) = agent_peasant_loop_next($common, $agent,
+		(defined $a{'context_pct'} ? (context_pct => $a{'context_pct'}) : ()),
+		(defined $a{'conversation'} ? (conversation => $a{'conversation'}) : ()));
+	if (ref $loop eq 'HASH' && $loop->{'stop'}) {
+		$loop->{'waited'} = 0;
+		$loop->{'loitering'} = 0;
+		return ($loop, '');
+	}
+	eval { agent_peasant_loiter_mark($common, $agent,
+		(defined $loop->{'context_pct'} ? (context_pct => $loop->{'context_pct'}) : ())) };
 	my $now0 = _peasant_now();
 	my $parked = int($rec->{'parked_at'} || $now0);
 	my $cap = $parked + $MAX_LEASE;
@@ -692,6 +708,19 @@ sub agent_peasant_await {
 		$found = { peasant => $r, pending => 1, team_id => '' };
 	}
 	$found->{'waited'} = int(_peasant_now() - $now0) if ref $found eq 'HASH';
+	if (ref $found eq 'HASH') {
+		if ($found->{'pending'}) {
+			eval { agent_peasant_loiter_mark($common, $agent); $found->{'loitering'} = 1; };
+		}
+		elsif (!$found->{'off_lease'}) {
+			eval { agent_peasant_loiter_clear($common, $agent); $found->{'loitering'} = 0; };
+		}
+		$found->{'context_pct'} = $loop->{'context_pct'}
+			if ref $loop eq 'HASH' && defined $loop->{'context_pct'};
+		$found->{'context_limit'} = $loop->{'context_limit'}
+			if ref $loop eq 'HASH' && defined $loop->{'context_limit'};
+		$found->{'loop'} = $loop->{'loop'} if ref $loop eq 'HASH' && defined $loop->{'loop'};
+	}
 	return ($found, '');
 }
 
@@ -1471,6 +1500,148 @@ sub agent_peasant_lifecycle_tick {
 		(defined $pruned ? (pruned => $pruned) : ()),
 		(@errors ? (error => join('; ', @errors), errors => \@errors) : ()),
 	};
+}
+
+# ---- loiter loop and context gate ------------------------------------------
+# A peasant between jobs loiters in the pool awaiting an assignment. The loop
+# keeps going until the agent's context is more than 70% full: the worker then
+# stops loitering instead of taking another job. The threshold is a constant so
+# tests do not depend on a settings row.
+my $PEASANT_CONTEXT_MAX = 70;
+sub agent_peasant_context_max { return $PEASANT_CONTEXT_MAX; }
+
+# Mirror a loitering mark on the agent's team roster row (when it is still a
+# member) so the lead can recognise a loitering member. Takes the board lock
+# itself; callers must not hold it.
+sub _peasant_member_mark {
+	my ($common, $agent, %f) = @_;
+	my $team = agent_peasant_team_for($common, $agent);
+	return '' unless length $team;
+	agent_team_with_lock($common, sub {
+		my ($roster, $err) = agent_team_load($common, $team);
+		return unless ref $roster eq 'HASH' && ref $roster->{'members'} eq 'HASH';
+		my $m = $roster->{'members'}{$agent};
+		return unless ref $m eq 'HASH';
+		for my $k (keys %f) {
+			if (defined $f{$k}) { $m->{$k} = $f{$k} } else { delete $m->{$k} }
+		}
+		agent_team_save($common, $roster);
+	});
+	return $team;
+}
+
+# Mark a peasant as loitering: it is parked, will take a job if assigned, and
+# nothing else is owed to it. Mirrors the mark on its team roster row.
+sub agent_peasant_loiter_mark {
+	my ($common, $agent, %a) = @_;
+	return (undef, 'agent required') unless agent_peasant_valid_agent($agent);
+	my ($rec, $err) = agent_team_with_lock($common, sub {
+		my $r = agent_peasant_load($common, $agent);
+		return (undef, "no peasant $agent") unless $r;
+		my $now = _peasant_now();
+		$r->{'loitering'} = 1;
+		$r->{'loiter_since'} = $now unless defined $r->{'loiter_since'};
+		$r->{'last_seen'} = $now;
+		$r->{'context_pct'} = int($a{'context_pct'})
+			if defined $a{'context_pct'} && !ref $a{'context_pct'} && "$a{'context_pct'}" =~ /^\d+$/;
+		agent_peasant_write($common, $r);
+		return ($r, '');
+	});
+	return (undef, $err) if $err;
+	my $team = _peasant_member_mark($common, $agent, loitering => 1,
+		(defined $rec->{'loiter_since'} ? (loiter_since => $rec->{'loiter_since'}) : ()));
+	return ({ peasant => $rec, team_id => $team, loitering => 1 }, '');
+}
+
+sub agent_peasant_loiter_clear {
+	my ($common, $agent) = @_;
+	return (undef, 'agent required') unless agent_peasant_valid_agent($agent);
+	my ($rec, $err) = agent_team_with_lock($common, sub {
+		my $r = agent_peasant_load($common, $agent);
+		return (undef, "no peasant $agent") unless $r;
+		delete @{$r}{qw(loitering loiter_since)};
+		agent_peasant_write($common, $r);
+		return ($r, '');
+	});
+	return (undef, $err) if $err;
+	my $team = _peasant_member_mark($common, $agent, loitering => undef, loiter_since => undef);
+	return ({ peasant => $rec, team_id => $team, loitering => 0 }, '');
+}
+
+# The agent's context percentage: an explicit caller value, the last stored
+# value, or the coding conversation window estimate for its thread.
+sub _peasant_context_of {
+	my ($rec, %a) = @_;
+	my $pct;
+	if (defined $a{'context_pct'} && !ref $a{'context_pct'} && "$a{'context_pct'}" =~ /^\d+$/) {
+		$pct = int($a{'context_pct'});
+	}
+	elsif (ref $rec eq 'HASH' && defined $rec->{'context_pct'} && !ref $rec->{'context_pct'} && "$rec->{'context_pct'}" =~ /^\d+$/) {
+		$pct = int($rec->{'context_pct'});
+	}
+	else {
+		my $conv = (defined $a{'conversation'} && !ref $a{'conversation'} && length "$a{'conversation'}")
+			? "$a{'conversation'}"
+			: (ref $rec eq 'HASH' ? ($rec->{'thread'} // '') : '');
+		$conv = '' unless defined $conv && !ref $conv;
+		if (length $conv) {
+			my $ctx = eval { &subs::coding_conversation_context($conv) };
+			$pct = int($ctx->{'pct'}) if ref $ctx eq 'HASH' && defined $ctx->{'pct'};
+		}
+	}
+	return $pct;
+}
+
+# The loiter-loop gate: whether the worker may keep loitering for another job.
+# Over the context limit it stops (loop => 0, stop => 1) and its loitering mark
+# is cleared. Under it the loop continues (loop => 1).
+sub agent_peasant_loop_next {
+	my ($common, $agent, %a) = @_;
+	return (undef, 'agent required') unless agent_peasant_valid_agent($agent);
+	my $rec = agent_peasant_load($common, $agent);
+	my $pct = _peasant_context_of($rec, %a);
+	my $limit = defined $a{'limit'} && !ref $a{'limit'} && "$a{'limit'}" =~ /^\d+$/ ? int($a{'limit'}) : $PEASANT_CONTEXT_MAX;
+	my $stop = (defined $pct && $pct >= $limit) ? 1 : 0;
+	if (ref $rec eq 'HASH' && defined $pct && ($rec->{'context_pct'} // '') ne $pct) {
+		agent_team_with_lock($common, sub {
+			my $r = agent_peasant_load($common, $agent);
+			return unless $r;
+			$r->{'context_pct'} = $pct;
+			$r->{'context_at'} = _peasant_now();
+			agent_peasant_write($common, $r);
+		});
+	}
+	if ($stop) {
+		eval { agent_peasant_loiter_clear($common, $agent) };
+	}
+	return ({
+		ok => 1, agent => $agent,
+		context_pct => (defined $pct ? $pct : undef),
+		context_limit => $limit,
+		loop => ($stop ? 0 : 1), stop => $stop,
+		reason => ($stop ? "context $pct% is at or over ${limit}% full" : ''),
+	}, '');
+}
+
+# Is the agent loitering now? A loitering mark, a parked idle pool record with
+# a live lease, or a roster member marked loitering all count.
+sub agent_peasant_loitering {
+	my ($common, $agent, %a) = @_;
+	return 0 unless agent_peasant_valid_agent($agent);
+	my $rec = agent_peasant_load($common, $agent);
+	return 1 if ref $rec eq 'HASH' && $rec->{'loitering'};
+	if (ref $rec eq 'HASH' && ($rec->{'status'} // '') eq 'idle') {
+		my $now = _peasant_now();
+		my $until = int($rec->{'lease_until'} || 0);
+		return 1 if !$until || $until > $now;
+	}
+	my $team = agent_peasant_team_for($common, $agent);
+	if (length $team) {
+		my $roster = agent_team_read_json(agent_team_teams_dir($common) . "/$team.json");
+		my $m = (ref $roster eq 'HASH' && ref $roster->{'members'} eq 'HASH') ? $roster->{'members'}{$agent} : undef;
+		return 1 if ref $m eq 'HASH' && ($m->{'loitering'} || ($m->{'status'} // '') eq 'loitering');
+	}
+	return 0;
 }
 
 1;

@@ -4031,5 +4031,60 @@ sub coding_run_job {
 	return;
 }
 
+# Estimate a coding conversation's context usage against its model window. The
+# window is what the next run would send (the carried window plus the thread
+# turns after it and the task), sized against the model's own context via
+# coding_window_cap_for. Returns { conversation, model, used_chars, cap_chars,
+# pct } with pct = round(100 * used_chars / cap_chars), or undef when the
+# conversation has no model or the window cannot be sized. Tests can pass
+# config, carried, turns, system_chars and cap seams directly.
+sub coding_conversation_context {
+	my ($conversation, %o) = @_;
+	$conversation = '' unless defined $conversation && !ref $conversation;
+	$conversation =~ s/[^A-Za-z0-9_-]//g;
+	return undef unless length $conversation;
+	my $cfg = exists $o{'config'} ? $o{'config'} : eval { &subs::coding_conversation_config($conversation) };
+	$cfg = {} unless ref $cfg eq 'HASH';
+	my $model = defined $o{'model'} && !ref $o{'model'} ? "$o{'model'}"
+		: (defined $cfg->{'model'} && !ref $cfg->{'model'} ? "$cfg->{'model'}" : '');
+	return undef unless length $model;
+	my $carried = exists $o{'carried'} ? $o{'carried'} : eval { &subs::agent_store_window_load($conversation) };
+	$carried = undef unless ref $carried eq 'HASH';
+	my $turns = exists $o{'turns'} ? $o{'turns'} : eval { &Manager::coding_conversation_load($conversation) };
+	$turns = [] unless ref $turns eq 'ARRAY';
+	my $task = defined $o{'task'} && !ref $o{'task'} ? "$o{'task'}" : '';
+	my ($lines) = &coding_thread_lines($carried, $turns, $task);
+	$lines = [] unless ref $lines eq 'ARRAY';
+	my $used = 0;
+	$used += length($_) + 1 for grep { defined $_ && !ref $_ } @{$lines};
+	$used-- if $used > 0;
+	my $cap = defined $o{'cap'} && !ref $o{'cap'} && "$o{'cap'}" =~ /^\d+$/ ? int($o{'cap'}) : 0;
+	if ($cap <= 0) {
+		my $sys = exists $o{'system_chars'} && !ref $o{'system_chars'} && "$o{'system_chars'}" =~ /^\d+$/
+			? int($o{'system_chars'})
+			: length(eval { &Manager::coding_system_prompt($conversation, { phase => 'write' }) } // '');
+		$cap = eval { &coding_window_cap_for($model, $sys, (defined $cfg->{'thinking'} ? "$cfg->{'thinking'}" : '')) } || 0;
+	}
+	return undef unless $cap > 0;
+	my $pct = int(100 * $used / $cap + 0.5);
+	$pct = 100 if $pct > 100;
+	return {
+		conversation => $conversation,
+		model => $model,
+		used_chars => $used,
+		cap_chars => $cap,
+		pct => $pct,
+	};
+}
+
+# Whether a conversation's context is at or over the full threshold (default
+# 70%): { pct, limit, full, context }. No readable context is not full.
+sub coding_context_full {
+	my ($conversation, %o) = @_;
+	my $limit = defined $o{'limit'} && !ref $o{'limit'} && "$o{'limit'}" =~ /^\d+$/ ? int($o{'limit'}) : 70;
+	my $ctx = &coding_conversation_context($conversation, %o);
+	return { pct => undef, limit => $limit, full => 0, context => undef } unless ref $ctx eq 'HASH';
+	return { pct => $ctx->{'pct'}, limit => $limit, full => ($ctx->{'pct'} >= $limit ? 1 : 0), context => $ctx };
+}
 
 1;

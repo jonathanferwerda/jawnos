@@ -1,0 +1,288 @@
+# tests-for: lib/JawnOS/Domain/Peasantry.pm lib/JawnOS/Domain/AgentTeamsAssign.pm lib/JawnOS/Domain/Coding2.pm lib/JawnOS/Domain/Loader.pm scripts/agent_teams.pl docs/agent-teams.md perl/help/topics_apps.pl
+# covers:    The peasant loiter loop and the team leader cycle: a peasant loiters
+#            in the pool until a job is assigned, returns to loitering after a
+#            result, and stops the loop when its context is at or over 70% full;
+#            a leader finds the team's ready slices, assigns them to loitering
+#            members, and returns a completed member to the peasantry.
+#
+# suite: fresh-perl
+# The pool and team helpers take the shared board lock; run in a clean interpreter.
+
+use strict;
+use warnings;
+use utf8;
+
+use Cwd qw(abs_path);
+use File::Path qw(make_path);
+use File::Slurp qw(read_file);
+use File::Temp qw(tempdir);
+use FindBin;
+use JSON::PP ();
+use Test::More;
+
+my $root = abs_path("$FindBin::Bin/..");
+chdir $root or die "cannot chdir to $root: $!";
+use lib "$root/lib";
+require "$root/lib/JawnOS/Domain/AgentTeams.pm";
+require "$root/lib/JawnOS/Domain/AgentTeamsAssign.pm";
+require "$root/lib/JawnOS/Domain/Peasantry.pm";
+require "$root/lib/JawnOS/Domain/AgentNames.pm";
+require "$root/lib/JawnOS/Domain/ClaimMessages.pm";
+require "$root/lib/JawnOS/Domain/Coding.pm";
+require "$root/lib/JawnOS/Domain/Coding2.pm";
+
+my $JSON = JSON::PP->new->utf8->canonical;
+my $common = tempdir(CLEANUP => 1);
+my $base = "$common/agent-claims";
+make_path("$base/jobs");
+
+sub write_json {
+	my ($path, $data) = @_;
+	open(my $fh, '>:raw', $path) or die "cannot write $path: $!";
+	print $fh $JSON->encode($data);
+	close $fh;
+	return $path;
+}
+
+# A roadmap root with a ready slice, a blocked slice, a claimed slice, a done
+# slice, a non-slice child and an unrelated roadmap slice.
+write_json("$base/jobs/00000698.json", { id => '00000698', title => 'roadmap', status => 'open', labels => [ 'roadmap' ], task => 'loiter-roadmap' });
+write_json("$base/jobs/00000810.json", { id => '00000810', title => 'ready slice one', status => 'open', parent_id => '00000698', labels => [ 'slice' ], order => 1, paths => [ 'a.pm' ] });
+write_json("$base/jobs/00000811.json", { id => '00000811', title => 'blocked slice', status => 'open', parent_id => '00000698', labels => [ 'slice' ], order => 2, depends_on => [ '00000812' ] });
+write_json("$base/jobs/00000812.json", { id => '00000812', title => 'unfinished dependency', status => 'open', parent_id => '00000698', labels => [ 'slice' ], order => 3 });
+write_json("$base/jobs/00000813.json", { id => '00000813', title => 'claimed slice', status => 'claimed', claimed_by => 'someone-else', parent_id => '00000698', labels => [ 'slice' ], order => 4 });
+write_json("$base/jobs/00000814.json", { id => '00000814', title => 'done slice', status => 'done', parent_id => '00000698', labels => [ 'slice' ], order => 5 });
+write_json("$base/jobs/00000815.json", { id => '00000815', title => 'a caveat', status => 'open', parent_id => '00000698', labels => [ 'caveat' ] });
+write_json("$base/jobs/00000816.json", { id => '00000816', title => 'other roadmap slice', status => 'open', parent_id => '00000700', labels => [ 'slice' ] });
+write_json("$base/jobs/00000700.json", { id => '00000700', title => 'other roadmap', status => 'open', labels => [ 'roadmap' ], task => 'other' });
+# a second root to prove purview isolation
+write_json("$base/jobs/00000900.json", { id => '00000900', title => 'root two', status => 'open', labels => [ 'roadmap' ], task => 'second-roadmap' });
+write_json("$base/jobs/00000901.json", { id => '00000901', title => 'second slice', status => 'open', parent_id => '00000900', labels => [ 'slice' ], order => 1 });
+
+# ---- peasant loiter mark, clear and recognition ------------------------------
+my ($team, $terr) = subs::agent_team_create($common, id => 'loiter-team', leader => 'lead-loiter', root_job => '00000698');
+ok(ref $team eq 'HASH' && !$terr, 'loiter-team created') or diag($terr // '');
+my ($p1, $pe1) = subs::agent_peasant_register($common, agent => 'pea-1', name => 'Pea One');
+ok(ref $p1 eq 'HASH' && !$pe1, 'pea-1 parked in the peasantry') or diag($pe1 // '');
+my ($tk1, $te1) = subs::agent_peasant_take($common, 'pea-1', 'loiter-team', from => 'lead-loiter', notify => 0);
+ok(ref $tk1 eq 'HASH' && !$te1, 'pea-1 conscripted into loiter-team') or diag($te1 // '');
+
+my ($lm, $lme) = subs::agent_peasant_loiter_mark($common, 'pea-1');
+ok(ref $lm eq 'HASH' && !$lme && $lm->{'loitering'}, 'loiter mark answers loitering') or diag($lme // '');
+ok(subs::agent_peasant_loitering($common, 'pea-1'), 'agent_peasant_loitering sees the mark');
+my $pr = subs::agent_peasant_load($common, 'pea-1');
+ok($pr && $pr->{'loitering'} && $pr->{'loiter_since'}, 'pool record carries loitering and loiter_since');
+my ($roster) = subs::agent_team_load($common, 'loiter-team');
+ok($roster && $roster->{'members'}{'pea-1'}{'loitering'}, 'roster member row is marked loitering');
+my ($lrows, $lre) = subs::agent_team_loitering_members($common, 'loiter-team');
+ok(ref $lrows eq 'HASH' && !$lre, 'loitering members read ok') or diag($lre // '');
+is($lrows->{'count'}, 1, 'one member is loitering');
+is($lrows->{'loitering'}[0]{'agent'}, 'pea-1', 'the loitering member is pea-1');
+
+# a member with an open assignment is not loitering
+my ($as1, $ase1) = subs::agent_team_assign_job($common, 'loiter-team', from => 'lead-loiter', worker => 'pea-1', job => '00000810', text => 'work it');
+ok(ref $as1 eq 'HASH' && !$ase1, 'assign job to pea-1 ok') or diag($ase1 // '');
+my ($lrows2) = subs::agent_team_loitering_members($common, 'loiter-team');
+is($lrows2->{'count'}, 0, 'a member with an open assignment is not loitering');
+ok(!subs::agent_peasant_loitering($common, 'pea-1'), 'an assigned member is not loitering');
+
+# ---- the context gate: loop continues under 70%, stops at/over it -----------
+my ($nx0, $nxe0) = subs::agent_peasant_loop_next($common, 'pea-1', context_pct => 10);
+ok(ref $nx0 eq 'HASH' && !$nxe0, 'loop gate ok') or diag($nxe0 // '');
+is(subs::agent_peasant_context_max(), 70, 'the context limit is 70%');
+is($nx0->{'loop'}, 1, '10% context keeps looping');
+is($nx0->{'stop'}, 0, '10% context does not stop');
+is($nx0->{'context_limit'}, 70, 'the answer names the 70% limit');
+
+my ($nx1) = subs::agent_peasant_loop_next($common, 'pea-1', context_pct => 70);
+is($nx1->{'loop'}, 0, '70% context stops the loop');
+is($nx1->{'stop'}, 1, '70% context flags stop');
+like($nx1->{'reason'} // '', qr/70%/, 'stop reason names the threshold');
+my $pr2 = subs::agent_peasant_load($common, 'pea-1');
+is($pr2->{'context_pct'}, 70, 'the last context percentage is stored on the pool record');
+ok(!$pr2->{'loitering'}, 'stopping clears the loitering mark');
+
+my ($nx2) = subs::agent_peasant_loop_next($common, 'pea-1', context_pct => 69);
+is($nx2->{'loop'}, 1, '69% context keeps looping');
+
+# a stored percentage is reused when the caller does not pass one
+my ($nx3) = subs::agent_peasant_loop_next($common, 'pea-1', context_pct => 75);
+is($nx3->{'stop'}, 1, '75% context stops the loop');
+my ($nx4) = subs::agent_peasant_loop_next($common, 'pea-1');
+is($nx4->{'context_pct'}, 75, 'the stored percentage is read on the next check');
+is($nx4->{'stop'}, 1, 'the stored 75% still stops the loop');
+
+# ---- await loiters and the gate stops it ------------------------------------
+my ($p2) = subs::agent_peasant_register($common, agent => 'pea-2', name => 'Pea Two');
+my ($aw0, $aw0e) = subs::agent_peasant_await($common, 'pea-2', wait => 0, context_pct => 20);
+ok(ref $aw0 eq 'HASH' && !$aw0e, 'await with no assignment answers') or diag($aw0e // '');
+ok($aw0->{'pending'}, 'an unassigned peasant waits pending');
+ok($aw0->{'loitering'}, 'pending await is loitering');
+ok(subs::agent_peasant_load($common, 'pea-2')->{'loitering'}, 'the pool record is marked loitering');
+my ($aw1, $aw1e) = subs::agent_peasant_await($common, 'pea-2', wait => 0, context_pct => 80);
+ok(ref $aw1 eq 'HASH' && !$aw1e, 'await over the limit answers') or diag($aw1e // '');
+is($aw1->{'stop'}, 1, 'await over 70% context stops instead of waiting');
+is($aw1->{'waited'}, 0, 'the stopped await does not wait');
+ok(!subs::agent_peasant_load($common, 'pea-2')->{'loitering'}, 'stopped await clears the loitering mark');
+
+# a result that completes the job puts the worker back into the peasantry
+# (pea-1 is busy on loiter-team and its assigned job, 00000810, is marked done)
+write_json("$base/jobs/00000810.json", { id => '00000810', title => 'ready slice one', status => 'done', parent_id => '00000698', labels => [ 'slice' ], order => 1, paths => [ 'a.pm' ] });
+my $corr1 = $as1->{'corr'} // $as1->{'correlation_id'} // '';
+my ($up1, $upe1) = subs::agent_team_assignment_update($common, 'loiter-team', from => 'pea-1', corr => $corr1, action => 'result', text => 'landed');
+ok(ref $up1 eq 'HASH' && !$upe1, 'result update ok') or diag($upe1 // '');
+is($up1->{'state'}, 'replied', 'the assignment is replied');
+is($up1->{'job_complete'}, 1, 'the completed job is reported');
+is($up1->{'peasant_returned'}, 1, 'the worker is returned to the peasantry');
+my $pr3 = subs::agent_peasant_load($common, 'pea-1');
+ok($pr3 && ($pr3->{'status'} // '') eq 'idle', 'pea-1 is idle in the peasantry again');
+ok($pr3->{'loitering'}, 'a returned peasant loiters for the next job');
+my ($roster2) = subs::agent_team_load($common, 'loiter-team');
+ok(!$roster2->{'members'}{'pea-1'}, 'the returned worker left the team roster');
+
+# ---- a result on an unfinished job does not return the worker ----------------
+my ($p3) = subs::agent_peasant_register($common, agent => 'pea-3', name => 'Pea Three');
+subs::agent_peasant_take($common, 'pea-3', 'loiter-team', from => 'lead-loiter', notify => 0);
+write_json("$base/jobs/00000817.json", { id => '00000817', title => 'partial job', status => 'open', parent_id => '00000698', labels => [ 'slice' ], order => 6 });
+my ($as3) = subs::agent_team_assign_job($common, 'loiter-team', from => 'lead-loiter', worker => 'pea-3', job => '00000817', text => 'work');
+my $corr3 = $as3->{'corr'} // '';
+my ($up3) = subs::agent_team_assignment_update($common, 'loiter-team', from => 'pea-3', corr => $corr3, action => 'result', text => 'part one landed');
+ok(ref $up3 eq 'HASH', 'partial result update ok');
+ok(!$up3->{'job_complete'}, 'an unfinished job is not complete');
+ok(!$up3->{'peasant_returned'}, 'the worker stays on the team for an unfinished job');
+my ($r3) = subs::agent_team_load($common, 'loiter-team');
+ok($r3->{'members'}{'pea-3'}, 'pea-3 is still a member');
+
+# ---- team slices: only ready slices under the team's root --------------------
+my ($sl, $sle) = subs::agent_team_find_slices($common, 'loiter-team');
+ok(ref $sl eq 'HASH' && !$sle, 'find_slices ok') or diag($sle // '');
+my @ids = map { $_->{'id'} } @{ $sl->{'slices'} };
+ok(grep({ $_ eq '00000812' } @ids), 'the unfinished dependency slice is ready');
+ok(!grep({ $_ eq '00000811' } @ids), 'a blocked slice is excluded');
+ok(!grep({ $_ eq '00000813' } @ids), 'a claimed slice is excluded');
+ok(!grep({ $_ eq '00000814' } @ids), 'a done slice is excluded');
+ok(!grep({ $_ eq '00000815' } @ids), 'a non-slice caveat is excluded');
+ok(!grep({ $_ eq '00000816' } @ids), 'another roadmap slice is excluded');
+ok(!grep({ $_ eq '00000810' } @ids), 'a done job is excluded');
+
+# ---- the leader cycle assigns ready slices to loitering members --------------
+my ($p4) = subs::agent_peasant_register($common, agent => 'pea-4', name => 'Pea Four');
+subs::agent_peasant_take($common, 'pea-4', 'loiter-team', from => 'lead-loiter', notify => 0);
+subs::agent_peasant_loiter_mark($common, 'pea-4', context_pct => 30);
+my ($cy) = subs::agent_team_leader_cycle($common, 'loiter-team', from => 'lead-loiter');
+ok(ref $cy eq 'HASH', 'leader cycle answers');
+is($cy->{'from'}, 'lead-loiter', 'the cycle runs as the leader');
+is($cy->{'loitering_count'}, 1, 'the cycle sees one loitering member');
+ok($cy->{'assigned_count'} >= 1, 'the cycle assigned at least one ready slice');
+my ($first) = grep { $_->{'worker'} eq 'pea-4' } @{ $cy->{'assigned'} || [] };
+ok($first && $first->{'ok'}, 'pea-4 was assigned a slice');
+ok($first->{'job'} =~ /^000008(11|12|17)$/, 'pea-4 got a ready slice from the team purview');
+is($cy->{'awaiting'}, 0, 'an assigning cycle is not awaiting');
+ok(!subs::agent_peasant_load($common, 'pea-4')->{'loitering'}, 'an assigned member is no longer loitering');
+my ($r4) = subs::agent_team_load($common, 'loiter-team');
+my $as = $r4->{'assignments'};
+ok(grep({ ($_->{'worker'} // '') eq 'pea-4' && lc($_->{'state'} // '') eq 'queued' } values %$as), 'the assignment is recorded queued on the roster');
+
+# a cycle with no loitering member only reports waiting
+my ($cy2) = subs::agent_team_leader_cycle($common, 'loiter-team', from => 'lead-loiter');
+ok(ref $cy2 eq 'HASH', 'empty cycle answers');
+is($cy2->{'assigned_count'}, 0, 'no loitering member means no assignment');
+is($cy2->{'awaiting'}, 1, 'an empty cycle says loiter and await');
+is($cy2->{'wait'}, 1, 'wait is set for the leader loop');
+
+# ---- context estimate against the model window -------------------------------
+my $ctx = subs::coding_conversation_context('demo-conv',
+	config => { model => 'demo-model', thinking => '' },
+	turns => [ { role => 'user', content => ('x' x 1000) } ],
+	system_chars => 0, cap => 2042);
+ok(ref $ctx eq 'HASH', 'context estimate answers') or diag('undef');
+is($ctx->{'pct'}, 50, 'half the window reads 50%');
+is($ctx->{'used_chars'}, 1020, 'used chars count the thread lines');
+is($ctx->{'cap_chars'}, 2042, 'cap chars echo the seam');
+my $full = subs::coding_context_full('demo-conv',
+	config => { model => 'demo-model', thinking => '' },
+	turns => [ { role => 'user', content => ('x' x 1000) } ],
+	system_chars => 0, cap => 2042, limit => 50);
+ok($full->{'full'}, '50% context at a 50% limit is full');
+my $notfull = subs::coding_context_full('demo-conv',
+	config => { model => 'demo-model', thinking => '' },
+	turns => [ { role => 'user', content => ('x' x 1000) } ],
+	system_chars => 0, cap => 100000);
+ok(!$notfull->{'full'}, '1% context is not full');
+ok(!defined subs::coding_conversation_context('demo-conv', config => { model => '' }, cap => 100),
+	'a conversation with no model has no estimate');
+
+# ---- the CLI: peasant loiter/context and lead-cycle --------------------------
+my $cli = "$root/scripts/agent_teams.pl";
+my $cli_common = tempdir(CLEANUP => 1);
+make_path("$cli_common/agent-claims/jobs");
+sub cli {
+	my (@args) = @_;
+	local $ENV{'AGENT_TEAMS_COMMON'} = $cli_common;
+	my $cmd = "$^X '$cli' " . join(' ', map { "'" . s/'/'\\''/gr . "'" } @args) . ' 2>&1';
+	my $out = `$cmd`;
+	return ($out // '', $? >> 8);
+}
+write_json("$cli_common/agent-claims/jobs/00000698.json", { id => '00000698', title => 'cli roadmap', status => 'open', labels => [ 'roadmap' ] });
+write_json("$cli_common/agent-claims/jobs/00000910.json", { id => '00000910', title => 'cli ready slice', status => 'open', parent_id => '00000698', labels => [ 'slice' ], order => 1 });
+my ($c_team) = subs::agent_team_create($cli_common, id => 'cli-team', leader => 'cli-lead', root_job => '00000698');
+my ($c_p) = subs::agent_peasant_register($cli_common, agent => 'cli-pea', name => 'Cli Pea');
+subs::agent_peasant_take($cli_common, 'cli-pea', 'cli-team', from => 'cli-lead', notify => 0);
+
+my ($out_loit, $rc_loit) = cli('peasant', 'loiter', '--agent', 'cli-pea', '--json');
+is($rc_loit, 0, 'peasant loiter exits 0') or diag($out_loit);
+like($out_loit, qr/"loitering":1/, 'peasant loiter answers loitering');
+my ($out_ctx, $rc_ctx) = cli('peasant', 'context', '--agent', 'cli-pea', '--context', '75', '--json');
+is($rc_ctx, 0, 'peasant context exits 0') or diag($out_ctx);
+like($out_ctx, qr/"stop":1/, 'peasant context at 75% stops the loop');
+my ($out_loit2, $rc_loit2) = cli('peasant', 'loiter', '--agent', 'cli-pea', '--json');
+is($rc_loit2, 0, 'peasant loiter again exits 0') or diag($out_loit2);
+my ($out_ros, $rc_ros) = cli('roster', '--id', 'cli-team', '--json');
+is($rc_ros, 0, 'roster exits 0') or diag($out_ros);
+my ($out_cy, $rc_cy) = cli('lead-cycle', '--id', 'cli-team', '--json');
+is($rc_cy, 0, 'lead-cycle exits 0') or diag($out_cy);
+like($out_cy, qr/"assigned_count":1/, 'lead-cycle assigned the ready slice');
+
+# ---- Loader, docs and help pins ----------------------------------------------
+require "$root/lib/JawnOS/Domain/Loader.pm";
+for my $name (qw(agent_peasant_context_max agent_peasant_loiter_mark agent_peasant_loiter_clear
+	agent_peasant_loitering agent_peasant_loop_next agent_team_loitering_members
+	agent_team_find_slices agent_team_leader_cycle agent_team_agent_leads
+	coding_conversation_context coding_context_full)) {
+	ok(subs::provides($name), "Loader maps $name");
+}
+is(subs::agent_team_agent_leads($common, 'lead-loiter'), 'loiter-team', 'agent_team_agent_leads finds the team led by the agent');
+is(subs::agent_team_agent_leads($common, 'pea-1'), '', 'a non-leader leads no team');
+like(subs::coding_survey_note(5, 99_999, 99_999), qr/leader.*exempt/s, 'the Coding survey note tells a lead it is exempt');
+like(read_file("$root/lib/JawnOS/Domain/Coding.pm"), qr/agent_team_agent_leads/, 'the Coding survey limit exempts a team lead');
+my $docs = read_file("$root/docs/agent-teams.md");
+like($docs, qr/agent_team_leader_cycle/, 'docs name the leader cycle');
+like($docs, qr/agent_teams\.pl lead-cycle/, 'docs name the lead-cycle CLI');
+like($docs, qr/70%/, 'docs name the 70% context loop gate');
+like($docs, qr/agent_team_loitering_members/, 'docs name the loitering member read');
+my $help = read_file("$root/perl/help/topics_apps.pl");
+like($help, qr/loiter/i, 'the help topic mentions loitering');
+
+# ---- team leads are exempt from the survey budget ----------------------------
+require "$root/lib/JawnOS/Domain/McpSurvey.pm";
+my $lstate = { intent => 'leader', turns => 500, started => time() - 3600, last => time(), total => 500, spent => 600, topups => 0 };
+my $now = time();
+my $mlimits = subs::mcp_survey_limits({});
+is(subs::mcp_survey_intent($lstate), 'leader', 'leader intent is preserved');
+is(subs::mcp_survey_verdict($lstate, $mlimits, $now), 'leader', 'a leader verdict is exempt, not hard');
+is(subs::mcp_survey_refusal($lstate, $mlimits, $now), '', 'a leader is never refused a read');
+like(subs::mcp_survey_note($lstate, $mlimits, $now), qr/Survey \(leader\).*exempt/s, 'the leader note says exempt');
+is(subs::mcp_survey_repeat_refusal(5, 'jawnos_read', 'leader'), '', 'a leader is not refused for repeating a read');
+my $lstep = subs::mcp_survey_step($lstate, 'progress', $now);
+is($lstep->{'intent'}, 'leader', 'a leader keeps its intent after a progress step');
+my $lstep2 = subs::mcp_survey_step($lstate, 'read', $now, 60);
+is($lstep2->{'intent'}, 'leader', 'a leader keeps its intent across a read step');
+my $lgrant = subs::mcp_survey_agent_grant($lstate, $now, $mlimits, 1);
+ok(!$lgrant->{'ok'} && ($lgrant->{'error'} // '') =~ /leader/, 'a leader needs no survey allowance');
+my $mcp = read_file("$root/scripts/agent_write_mcp.pl");
+like($mcp, qr/mcp_team_leader_scope/, 'the server detects a team-leader scope');
+like($mcp, qr/status: leader/, 'the privacy scope reports status: leader');
+like($mcp, qr/mcp_survey_mark_leader/, 'the server marks a leader scope in the survey state');
+my $mcp_docs = read_file("$root/docs/agent-write-mcp.md");
+like($mcp_docs, qr/status: leader|team lead.*exempt|leader.*exempt.*survey/i, 'the MCP docs describe the leader exemption');
+done_testing();

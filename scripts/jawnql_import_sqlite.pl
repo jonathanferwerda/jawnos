@@ -42,6 +42,8 @@
 
 use strict;
 use warnings;
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
 use utf8;
 
 use Cwd qw(abs_path);
@@ -498,7 +500,9 @@ sub emit_report {
 	my $json = JSON::PP->new->utf8->canonical->encode($report) . "\n";
 	write_bytes($opt->{report}, $json) if defined $opt->{report} && length $opt->{report};
 	if ($opt->{json}) {
-		print STDOUT $json;
+		# STDOUT carries the UTF-8 layer, so print characters: the report file
+		# above keeps the exact UTF-8 bytes.
+		print STDOUT JSON::PP->new->canonical->encode($report) . "\n";
 		return;
 	}
 	if ($report->{ok}) {

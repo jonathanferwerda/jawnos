@@ -477,7 +477,10 @@ until the worktree claim links a live slice (`.shots/` and gitignored files exem
   Sets the active scope for this MCP process and returns the id, vault state,
   expiry and the survey budget line. Call it once at the start of each agent
   thread with a unique id, then pass that `scope` on every tool call and in every
-  subagent brief. The answer also carries the authoritative house time context
+  subagent brief. A thread whose agent holds the leader seat of a team roster
+  answers `status: leader (team lead - exempt from the survey budget; reads stay
+  open without a write)`: team leads do not write, so they stay available to the
+  writers. The answer also carries the authoritative house time context
   (`jawnos_time`'s line), so the thread starts with the current house clock and
   zone. It also carries the agent id, the thread's chosen name (or how to pick
   one) and the active names: call it without `name` first to get two recommended
@@ -619,7 +622,16 @@ refusal is a plain tool result (not a protocol error) and is instant, so looping
 stops paying. A thread declared `intent: "research"` on `jawnos_privacy_scope`
 is told `Survey (research): N turns and M min surveyed; no write is required`
 and is never refused, so a question-only thread keeps its budget from blocking
-it; the refusal names that declaration. `jawnos_privacy_scope` and `jawnos_time`
+it; the refusal names that declaration. A **team lead** is exempt from the survey
+budget as well: when the thread's agent holds the leader seat of any team roster
+(`mcp_team_leader_scope`), the survey state carries intent `leader`, the scope
+answer reports `status: leader`, and the scope line reads `survey: team leader
+(status: leader) - exempt from the survey budget`. A leader is never refused a
+read - not past the limits and not for repeating a request - and needs no
+`jawnos_survey` allowance; its turns and minutes are still reported for the
+record. A lead writes nothing and keeps watching the peasantry, the job board
+and its team mailbox while the writers work; leaving the leader seat reverts the
+scope to the normal budget. `jawnos_privacy_scope` and `jawnos_time`
 are neutral (neither counted nor resetting). A read/run call with no `scope` is
 not counted and never refused either: the budget is per thread scope, and one
 process-wide unscoped bucket would let every thread in the server process share

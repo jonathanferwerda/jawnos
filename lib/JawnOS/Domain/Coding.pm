@@ -190,6 +190,9 @@ sub coding_survey_note {
 	$soft = 0 if $soft < 0;
 	$hard = (defined $hard && "$hard" =~ /^\d+$/) ? $hard + 0 : $coding_survey_hard;
 	$hard = $soft + 1 if $hard <= $soft;
+	return 'Survey: team leader (status: leader) - exempt from the survey budget;'
+		. ' reads stay open without a write while you watch your team.'
+		if $hard >= 99_000;
 	return '' if $read_turns < $soft;
 	if ($read_turns >= $hard) {
 		return "Survey budget spent: $read_turns turns without a write. Read-only"
@@ -208,6 +211,20 @@ sub coding_survey_note {
 sub coding_survey_limits {
 	my ($conversation) = @_;
 	my ($soft, $hard) = (6, 12);
+	# A Coding thread whose agent holds a team leader seat is exempt from the
+	# survey budget: a lead writes nothing, it watches its team and answers the
+	# writers, so its read streak is never capped.
+	my $leads = eval {
+		my $scope = &coding_privacy_scope($conversation);
+		my $agent = &coding_claim_agent($scope);
+		my $common = &subs::claim_message_common_dir(
+			(defined $subs::coding_repo_override && length $subs::coding_repo_override)
+				? $subs::coding_repo_override : &subs::coding_repo());
+		length($agent || '') && length($common || '')
+			&& defined &subs::agent_team_agent_leads
+			&& length(&subs::agent_team_agent_leads($common, $agent));
+	};
+	return (99_999, 99_999) if $leads;
 	my $ok = eval {
 		my $name = &coding_conversation_key($conversation);
 		my $pick = sub {

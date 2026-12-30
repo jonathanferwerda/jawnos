@@ -65,6 +65,9 @@ sub agent_team_assign_job {
 	my ($m, $serr) = agent_team_send($common, $id, $from, "team:$id/$worker", $body,
 		type => 'assign', priority => 'high', correlation_id => $corr, job => $jid);
 	return (undef, $serr) if $serr;
+	# An assigned worker is on a job, not loitering: clear its loitering mark
+	# (pool record and roster row) so the lead does not see it as available.
+	eval { &subs::agent_peasant_loiter_clear($common, $worker) };
 	return ({
 		ok => 1,
 		team => $id,
@@ -321,6 +324,27 @@ sub agent_team_assignment_update {
 	my ($after) = agent_team_load($common, $id);
 	my $new = (ref $after eq 'HASH' && ref $after->{'assignments'} eq 'HASH')
 		? ($after->{'assignments'}{$corr}{'state'} // $st) : $st;
+	# A completed job returns the worker to the peasantry: when the result
+	# closes the job (or the caller marks it complete), the worker leaves the
+	# team and parks back in the pool, loitering for its next assignment.
+	my $returned;
+	my $completed = 0;
+	if ($action eq 'result') {
+		my $jid = _assign_job_pad(_assign_trim($a->{'job'}));
+		$completed = 1 if $o{'complete'} && "$o{'complete'}" ne '0';
+		if (!$completed && length $jid) {
+			my $jfile = agent_team_board_dir($common) . "/jobs/$jid.json";
+			my $jrow = -f $jfile ? agent_team_read_json($jfile) : undef;
+			$completed = 1 if ref $jrow eq 'HASH' && lc($jrow->{'status'} // 'open') eq 'done';
+		}
+		if ($completed) {
+			my $pr = eval { &subs::agent_peasant_load($common, $from) };
+			if (ref $pr eq 'HASH') {
+				my ($r2, $e2) = eval { &subs::agent_peasant_return($common, $from, team => $id) };
+				$returned = $r2 if ref $r2 eq 'HASH' && !$e2;
+			}
+		}
+	}
 	return ({
 		ok => 1,
 		team => $id,
@@ -329,6 +353,8 @@ sub agent_team_assignment_update {
 		action => $action,
 		state => $new,
 		message => $m,
+		($completed ? (job_complete => 1) : ()),
+		($returned ? (peasant_returned => 1, peasant => $returned->{'peasant'}) : ()),
 	}, '');
 }
 
@@ -640,6 +666,234 @@ sub agent_team_job_watch_tick {
 		teams => $teams_seen, events_count => scalar(@events), events => \@events, notified => \@notified,
 		(@errors ? (error => join('; ', @errors), errors => \@errors) : ()),
 	};
+}
+
+# ---- loitering members and the leader cycle --------------------------------
+# A team member is loitering when it has no open assignment and is waiting for
+# the next job: its roster row is marked loitering, or its peasant pool record
+# is loitering or parked idle with a live lease. The lead reads this to tell
+# which members are available for the next slice.
+
+sub _team_open_assignments {
+	my ($roster) = @_;
+	my %open;
+	my $as = ref $roster->{'assignments'} eq 'HASH' ? $roster->{'assignments'} : {};
+	for my $corr (sort keys %$as) {
+		my $a = $as->{$corr};
+		next unless ref $a eq 'HASH';
+		my $st = lc($a->{'state'} // 'queued');
+		next if $st eq 'replied' || $st eq 'error' || $st eq 'affirmed' || $st eq 'dismissed';
+		my $w = $a->{'worker'} // $a->{'last_worker'} // '';
+		next unless length $w;
+		push @{ $open{$w} }, { corr => $corr, job => ($a->{'job'} // ''), state => $st };
+	}
+	return \%open;
+}
+
+sub agent_team_loitering_members {
+	my ($common, $team, %o) = @_;
+	$team = _assign_trim($team);
+	return (undef, 'team id required') unless length $team;
+	my ($roster, $lerr) = agent_team_load($common, $team);
+	return (undef, $lerr || "no team $team") unless ref $roster eq 'HASH';
+	my $member = ref $roster->{'members'} eq 'HASH' ? $roster->{'members'} : {};
+	my $open = _team_open_assignments($roster);
+	my @rows;
+	for my $agent (sort keys %$member) {
+		my $m = $member->{$agent};
+		next unless ref $m eq 'HASH';
+		next if $open->{$agent} && @{ $open->{$agent} };
+		my $rec = eval { &subs::agent_peasant_load($common, $agent) };
+		my $p_loiter = 0;
+		if (ref $rec eq 'HASH') {
+			$p_loiter = 1 if $rec->{'loitering'};
+			my $st = $rec->{'status'} // 'idle';
+			my $until = int($rec->{'lease_until'} || 0);
+			$p_loiter = 1 if $st eq 'idle' && (!$until || $until > time());
+		}
+		my $r_loiter = ($m->{'loitering'} || lc($m->{'status'} // '') eq 'loitering') ? 1 : 0;
+		next unless $p_loiter || $r_loiter;
+		push @rows, {
+			agent => $agent,
+			(defined $m->{'name'} && length $m->{'name'} ? (name => $m->{'name'}) : ()),
+			role => ($m->{'role'} // 'worker'),
+			status => ($m->{'status'} // ''),
+			since => (ref $rec eq 'HASH' && defined $rec->{'loiter_since'}
+				? $rec->{'loiter_since'} : ($m->{'loiter_since'} // 0)),
+			(ref $rec eq 'HASH' && defined $rec->{'context_pct'}
+				? (context_pct => $rec->{'context_pct'}) : ()),
+		};
+	}
+	return ({ ok => 1, team => $team, loitering => \@rows, count => scalar @rows }, '');
+}
+
+sub _team_assign_jobs_load {
+	my ($common) = @_;
+	my $dir = agent_team_board_dir($common) . '/jobs';
+	my %jobs;
+	opendir(my $dh, $dir) or return \%jobs;
+	my @names = sort grep { /^\d+\.json$/ } readdir($dh);
+	closedir $dh;
+	for my $name (@names) {
+		my $j = agent_team_read_json("$dir/$name");
+		next unless ref $j eq 'HASH';
+		my $id = _assign_job_pad(_assign_trim($j->{'id'} // ($name =~ /^(\d+)\.json$/ ? $1 : '')));
+		$jobs{$id} = $j if length $id;
+	}
+	return \%jobs;
+}
+
+sub _team_job_chain {
+	my ($jobs, $id) = @_;
+	my $jid = _assign_job_pad(_assign_trim($id));
+	return undef unless length $jid;
+	my @chain;
+	my %seen;
+	while (length $jid && !$seen{$jid}++) {
+		my $j = $jobs->{$jid};
+		return undef unless ref $j eq 'HASH';
+		push @chain, $jid;
+		my $p = _assign_job_pad(_assign_trim($j->{'parent_id'}));
+		last unless length $p;
+		$jid = $p;
+	}
+	return \@chain;
+}
+
+# Ready slices related to the team: descendants of the team's root_job (or a
+# job with the team's task), open, unclaimed, every dependency done, and not
+# already queued or assigned on the team.
+sub agent_team_find_slices {
+	my ($common, $team, %o) = @_;
+	$team = _assign_trim($team);
+	return (undef, 'team id required') unless length $team;
+	my ($roster, $lerr) = agent_team_load($common, $team);
+	return (undef, $lerr || "no team $team") unless ref $roster eq 'HASH';
+	my $jobs = _team_assign_jobs_load($common);
+	my $root = _assign_job_pad(_assign_trim($roster->{'root_job'}));
+	my $task = _assign_trim($roster->{'task'});
+	my %busy;
+	my $as = ref $roster->{'assignments'} eq 'HASH' ? $roster->{'assignments'} : {};
+	for my $corr (keys %$as) {
+		my $a = $as->{$corr}; next unless ref $a eq 'HASH';
+		my $st = lc($a->{'state'} // 'queued');
+		next if $st eq 'replied' || $st eq 'error' || $st eq 'affirmed' || $st eq 'dismissed';
+		$busy{_assign_job_pad(_assign_trim($a->{'job'}))} = 1 if $a->{'job'};
+	}
+	for my $q (@{ ref $roster->{'queue'} eq 'ARRAY' ? $roster->{'queue'} : [] }) {
+		next unless ref $q eq 'HASH';
+		my $st = lc($q->{'state'} // 'queued');
+		next if $st eq 'done' || $st eq 'error';
+		$busy{_assign_job_pad(_assign_trim($q->{'job'}))} = 1 if $q->{'job'};
+	}
+	my @slices;
+	for my $id (sort keys %$jobs) {
+		my $j = $jobs->{$id};
+		next unless ref $j eq 'HASH';
+		next unless lc($j->{'status'} // 'open') eq 'open';
+		next if $j->{'claimed_by'} || $j->{'claim_id'};
+		next unless ref $j->{'labels'} eq 'ARRAY' && grep { $_ eq 'slice' } @{ $j->{'labels'} };
+		next if $busy{$id};
+		my $related = 0;
+		if (length $root) {
+			my $chain = _team_job_chain($jobs, $id);
+			$related = 1 if ref $chain eq 'ARRAY' && grep { $_ eq $root } @$chain;
+		}
+		if (!$related && length $task) {
+			my $jt = lc(_assign_trim($j->{'task'}));
+			$related = 1 if length $jt && $jt eq lc $task;
+		}
+		next unless $related;
+		my $ready = 1;
+		for my $d (@{ ref $j->{'depends_on'} eq 'ARRAY' ? $j->{'depends_on'} : [] }) {
+			my $dj = $jobs->{_assign_job_pad(_assign_trim($d))};
+			$ready = 0 if ref $dj eq 'HASH' && lc($dj->{'status'} // 'open') ne 'done';
+		}
+		next unless $ready;
+		push @slices, {
+			id => $id,
+			title => ($j->{'title'} // ''),
+			paths => (ref $j->{'paths'} eq 'ARRAY' ? $j->{'paths'} : []),
+			order => (defined $j->{'order'} && "$j->{'order'}" =~ /^-?\d+$/ ? int($j->{'order'}) : 0),
+			estimate => ($j->{'estimate'} // ''),
+			parent_id => ($j->{'parent_id'} // ''),
+		};
+	}
+	@slices = sort { ($a->{'order'} <=> $b->{'order'}) || ($a->{'id'} cmp $b->{'id'}) } @slices;
+	return ({ ok => 1, team => $team, slices => \@slices, count => scalar @slices,
+		root_job => $root, task => $task }, '');
+}
+
+# The leader's cycle: find the team's ready slices, assign them to loitering
+# members (one job per member, up to limit), and report whether the lead should
+# loiter and await messages. A member given a job stops being loitering.
+sub agent_team_leader_cycle {
+	my ($common, $team, %o) = @_;
+	$team = _assign_trim($team);
+	return (undef, 'team id required') unless length $team;
+	my ($roster, $lerr) = agent_team_load($common, $team);
+	return (undef, $lerr || "no team $team") unless ref $roster eq 'HASH';
+	my $from = _assign_trim($o{'from'});
+	$from = _assign_trim($roster->{'leader'}) unless length $from;
+	return (undef, 'team has no leader; pass from') unless length $from;
+	my ($loit) = eval { agent_team_loitering_members($common, $team) };
+	my @loiter = @{ (ref $loit eq 'HASH' ? ($loit->{'loitering'} || []) : []) };
+	my @workers = map { $_->{'agent'} } @loiter;
+	my ($found) = eval { agent_team_find_slices($common, $team) };
+	my @slices = @{ (ref $found eq 'HASH' ? ($found->{'slices'} || []) : []) };
+	my $limit = (defined $o{'limit'} && !ref $o{'limit'} && "$o{'limit'}" =~ /^\d+$/ && $o{'limit'} > 0)
+		? int($o{'limit'}) : 0;
+	my @assigned;
+	while (@workers && @slices) {
+		last if $limit && scalar(@assigned) >= $limit;
+		my $worker = shift @workers;
+		my $sl = shift @slices;
+		my $text = "Leader cycle: you own job $sl->{'id'} - $sl->{'title'}. "
+			. "Ack this assignment, work it in your worktree, report result; "
+			. "then return to loitering in the peasantry until your context is over 70% full.";
+		my ($res, $err) = agent_team_assign_job($common, $team,
+			from => $from, worker => $worker, job => $sl->{'id'}, text => $text);
+		if ($err || ref $res ne 'HASH') {
+			push @assigned, { worker => $worker, job => $sl->{'id'}, ok => 0,
+				error => ($err || 'could not assign the job') };
+			next;
+		}
+		eval { &subs::agent_peasant_loiter_clear($common, $worker) };
+		push @assigned, { worker => $worker, job => $sl->{'id'}, ok => 1,
+			corr => ($res->{'corr'} // ''), message => ($res->{'message'} // undef) };
+	}
+	my $ok_count = scalar grep { $_->{'ok'} } @assigned;
+	return ({
+		ok => 1, team => $team, from => $from,
+		assigned => \@assigned, assigned_count => $ok_count,
+		loitering => [ map { $_->{'agent'} } @loiter ],
+		loitering_count => scalar @loiter,
+		ready => [ map { $_->{'id'} } @slices ],
+		ready_count => scalar @slices,
+		awaiting => ($ok_count ? 0 : 1),
+		wait => ($ok_count ? 0 : 1),
+	}, '');
+}
+
+# The team id whose leader seat this agent holds, or '' when it leads none.
+# Used for the survey exemption: a team lead does not write, so its reads stay
+# open while it watches the peasantry and the job board for its team.
+sub agent_team_agent_leads {
+	my ($common, $agent) = @_;
+	$agent = _assign_trim($agent);
+	return '' unless length $agent;
+	my $dir = agent_team_teams_dir($common);
+	opendir(my $dh, $dir) or return '';
+	my @names = sort grep { /^[A-Za-z0-9_.-]+\.json$/ } readdir($dh);
+	closedir $dh;
+	for my $name (@names) {
+		my $roster = agent_team_read_json("$dir/$name");
+		next unless ref $roster eq 'HASH';
+		my $lead = $roster->{'leader'};
+		next unless defined $lead && !ref $lead && length "$lead";
+		return ($roster->{'id'} // ($name =~ s/\.json$//r)) if "$lead" eq $agent;
+	}
+	return '';
 }
 
 1;

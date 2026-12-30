@@ -5096,6 +5096,8 @@ sub call_privacy_scope_tool {
 	}
 	mcp_scope_started_touch($scope, Time::HiRes::time());
 	mcp_survey_declare($scope, $intent);
+	my $scope_leader = mcp_team_leader_scope($scope);
+	mcp_survey_mark_leader($scope, $scope_leader);
 	my $grant_note = '';
 	if ($owner_continue && mcp_survey_module_loaded()) {
 		my $gkey = $scope;
@@ -5165,6 +5167,7 @@ sub call_privacy_scope_tool {
 		}
 		$name_note .= "others can address you by name \"$my_name\" in team and claim messages\n" if length $my_name;
 	}
+	$name_note .= "status: leader (team lead - exempt from the survey budget; reads stay open without a write)\n" if $scope_leader;
 	my $text = "privacy scope: $scope\n"
 		. "Pass scope: $scope on every jawnos_* call in this agent thread, and include it in every subagent brief so the child inherits this thread.\n"
 		. $name_note
@@ -7366,7 +7369,7 @@ sub mcp_survey_state_get {
 		turns => (defined $t && $t =~ /^\d+$/) ? $t + 0 : 0,
 		started => (defined $s && $s =~ /^\d+(?:\.\d+)?$/) ? $s + 0 : 0,
 		last => (defined $l && $l =~ /^\d+(?:\.\d+)?$/) ? $l + 0 : 0,
-		intent => (defined $i && $i eq 'research') ? 'research' : 'build',
+		intent => (defined $i && ($i eq 'leader' || $i eq 'research')) ? "$i" : 'build',
 		total => (defined $tot && $tot =~ /^\d+$/) ? $tot + 0 : 0,
 		spent => (defined $sp && $sp =~ /^\d+(?:\.\d+)?$/) ? $sp + 0 : 0,
 		topups => (defined $top && $top =~ /^\d+$/) ? $top + 0 : 0,
@@ -7382,7 +7385,8 @@ sub mcp_survey_state_put {
 	my $turns = ($st->{'turns'} && $st->{'turns'} > 0) ? int($st->{'turns'}) : 0;
 	my $started = ($st->{'started'} && $st->{'started'} > 0) ? 0 + $st->{'started'} : 0;
 	my $last = ($st->{'last'} && $st->{'last'} > 0) ? 0 + $st->{'last'} : 0;
-	my $intent = (($st->{'intent'} // '') eq 'research') ? 'research' : 'build';
+	my $intent = (($st->{'intent'} // '') eq 'leader') ? 'leader'
+		: (($st->{'intent'} // '') eq 'research') ? 'research' : 'build';
 	my $total = ($st->{'total'} && $st->{'total'} > 0) ? int($st->{'total'}) : 0;
 	my $spent = ($st->{'spent'} && $st->{'spent'} > 0) ? 0 + $st->{'spent'} : 0;
 	my $topups = ($st->{'topups'} && $st->{'topups'} > 0) ? int($st->{'topups'}) : 0;
@@ -7410,6 +7414,52 @@ sub mcp_survey_declare {
 	return;
 }
 
+# True when the thread's agent holds the leader seat of any team roster: a
+# team lead is exempt from the survey budget and its status is leader.
+sub mcp_team_leader_scope {
+	my ($scope) = @_;
+	return 0 unless defined $GIT_COMMON && length $GIT_COMMON;
+	my $agent = claim_default_agent($scope);
+	return 0 unless defined $agent && length $agent;
+	my $dir = "$GIT_COMMON/agent-claims/teams";
+	return 0 unless -d $dir;
+	opendir(my $dh, $dir) or return 0;
+	my @names = sort grep { /^[A-Za-z0-9_.-]+\.json$/ } readdir($dh);
+	closedir $dh;
+	for my $name (@names) {
+		open(my $fh, '<', "$dir/$name") or next;
+		local $/;
+		my $raw = <$fh>;
+		close $fh;
+		my $t = eval { $JSON->decode($raw // '') };
+		next unless ref $t eq 'HASH';
+		my $lead = $t->{'leader'};
+		next unless defined $lead && !ref $lead && length "$lead";
+		return 1 if "$lead" eq "$agent";
+	}
+	return 0;
+}
+
+# Stamp or clear a scope's leader intent in the survey state.
+sub mcp_survey_mark_leader {
+	my ($scope, $is_leader) = @_;
+	return unless mcp_survey_module_loaded();
+	my $key = defined $scope && !ref $scope ? "$scope" : '';
+	return unless length $key;
+	my $st = mcp_survey_state_get($key);
+	my $cur = $st->{'intent'} // 'build';
+	if ($is_leader) {
+		return if $cur eq 'leader';
+		$st->{'intent'} = 'leader';
+		mcp_survey_state_put($key, $st);
+	}
+	elsif ($cur eq 'leader') {
+		$st->{'intent'} = 'build';
+		mcp_survey_state_put($key, $st);
+	}
+	return;
+}
+
 # The line jawnos_privacy_scope adds so a thread starts knowing its budget and
 # how to declare a question-only thread.
 sub mcp_survey_scope_line {
@@ -7420,6 +7470,9 @@ sub mcp_survey_scope_line {
 	my $st = mcp_survey_state_get($key);
 	my $intent = eval { subs::mcp_survey_intent($st) } // 'build';
 	$intent = 'build' unless defined $intent && length $intent;
+	return 'survey: team leader (status: leader) - exempt from the survey budget;'
+		. ' no write is required and reads stay open while you watch your team.'
+		if $intent eq 'leader';
 	my $allow = eval { subs::mcp_survey_lifetime_allowance($st, $limits) };
 	my $cap = (ref $allow eq 'HASH')
 		? $allow->{'turns_hard'} . ' turns / ' . $allow->{'minutes_hard'} . ' min'
@@ -7487,6 +7540,8 @@ sub mcp_survey_begin {
 		return $s;
 	}
 	my $st = mcp_survey_state_get($key);
+	mcp_survey_mark_leader($key, mcp_team_leader_scope($key));
+	$st = mcp_survey_state_get($key);
 	my $refusal = eval { subs::mcp_survey_refusal($st, $limits, $now) };
 	if (defined $refusal && length $refusal) {
 		# Hard close after a long build/publish or while the owner was away: an
