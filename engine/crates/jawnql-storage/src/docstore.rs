@@ -7,9 +7,15 @@
 //! value to the overflow placer: values over [`OVERFLOW_THRESHOLD`] bytes are
 //! placed as chained `DocStore` segment pages and referenced from the JDoc
 //! overflow table by an `OverflowRef` whose page is the segment's first page
-//! (offset 0, codec 0 = stored raw; the segment layer owns framing and
-//! checksums). The encoded root document itself is placed as one `DocStore`
-//! segment, so documents larger than a page chain the same way.
+//! (offset 0). Placed bytes run through the store compression policy
+//! (`choose_compression`, `Overflow` class): a compressible value is stored
+//! as its self-describing `EncodedFrame` bytes with the frame's codec id in
+//! the overflow entry (`stored_len` then covers the frame, `original_len`
+//! the value); `none`/incompressible values stay raw with codec id 0, so
+//! documents written before compression existed still resolve. The resolver
+//! decodes purely from the entry + frame metadata, independent of the
+//! reopening store's policy. The storage crate owns encryption, WAL,
+//! checkpoint and page framing; the segment layer owns checksums.
 //!
 //! [`Store::read_document`] / [`Store::document_path`] reopen the root
 //! segment and read through `Jdoc` offset navigation, resolving overflow
@@ -26,6 +32,7 @@
 use jawnql_codec::jdoc::{
     encode_document_with, EncodeOptions, Jdoc, JdocError, OverflowKind, OverflowRef,
 };
+use jawnql_codec::{choose_compression, CodecId, CollectionClass, EncodedFrame};
 use jawnql_page::PageType;
 use jawnql_types::Value;
 
@@ -64,15 +71,34 @@ impl Store {
                 if data.len() <= OVERFLOW_THRESHOLD {
                     return Ok(None);
                 }
+                // Compression policy for off-page values: the Overflow
+                // class under the store policy (threshold + incompressible
+                // detection included). None/incompressible stays raw.
+                let frame = choose_compression(
+                    &self.policy,
+                    CollectionClass::Overflow,
+                    data,
+                    0,
+                    &mut self.tracker,
+                )
+                .map_err(|e| {
+                    JdocError::Malformed(format!("doc_store overflow compression: {e}"))
+                })?;
+                let (stored, codec_id) = if frame.codec == CodecId::None {
+                    (data.to_vec(), 0u8)
+                } else {
+                    let codec_id = frame.codec.as_u8();
+                    (frame.to_bytes(), codec_id)
+                };
                 let placed = self
-                    .put_segment(PageType::DocStore, data)
+                    .put_segment(PageType::DocStore, &stored)
                     .map_err(|e| JdocError::Malformed(e.message.clone()))?;
                 Ok(Some(OverflowRef {
                     page: placed.page,
                     offset: 0,
                     stored_len: placed.len as u32,
                     original_len: data.len() as u32,
-                    codec_id: 0,
+                    codec_id,
                 }))
             },
         )
@@ -89,30 +115,57 @@ impl Store {
         reference: &OverflowRef,
     ) -> Result<Vec<u8>, JdocError> {
         let malformed = |msg: String| JdocError::Malformed(msg);
-        if reference.codec_id != 0 {
+        if reference.offset != 0 {
             return Err(malformed(format!(
-                "doc_store overflow codec {} is not supported by the storage resolver",
-                reference.codec_id
-            )));
-        }
-        if reference.offset != 0 || reference.stored_len != reference.original_len {
-            return Err(malformed(format!(
-                "doc_store overflow entry for page {} does not describe one whole segment value",
-                reference.page
+                "doc_store overflow entry for page {} has offset {} (segment values start at 0)",
+                reference.page, reference.offset
             )));
         }
         let (bytes, _pages) = self
             .read_segment_from(reference.page)
             .map_err(|e| malformed(format!("doc_store overflow page {}: {}", reference.page, e.message)))?;
-        if bytes.len() as u64 != reference.original_len as u64 {
+        if bytes.len() as u64 != reference.stored_len as u64 {
             return Err(malformed(format!(
-                "doc_store overflow page {} holds {} bytes, entry declares {}",
+                "doc_store overflow page {} holds {} stored bytes, entry declares {}",
                 reference.page,
                 bytes.len(),
+                reference.stored_len
+            )));
+        }
+        if reference.codec_id == 0 {
+            if bytes.len() as u64 != reference.original_len as u64 {
+                return Err(malformed(format!(
+                    "doc_store overflow page {} holds {} raw bytes, entry declares {} original",
+                    reference.page,
+                    bytes.len(),
+                    reference.original_len
+                )));
+            }
+            return Ok(bytes);
+        }
+        // Compressed placement: segment bytes are the self-describing
+        // EncodedFrame; decode from frame metadata, not store policy.
+        let frame = EncodedFrame::from_bytes(&bytes).map_err(|e| {
+            malformed(format!("doc_store overflow frame on page {}: {e}", reference.page))
+        })?;
+        if frame.codec.as_u8() != reference.codec_id || frame.original_len != reference.original_len {
+            return Err(malformed(format!(
+                "doc_store overflow frame metadata disagrees with entry for page {}",
+                reference.page
+            )));
+        }
+        let decoded = frame.decode().map_err(|e| {
+            malformed(format!("doc_store overflow decode on page {}: {e}", reference.page))
+        })?;
+        if decoded.len() as u64 != reference.original_len as u64 {
+            return Err(malformed(format!(
+                "doc_store overflow page {} decoded to {} bytes, entry declares {}",
+                reference.page,
+                decoded.len(),
                 reference.original_len
             )));
         }
-        Ok(bytes)
+        Ok(decoded)
     }
 
     /// Open the JDoc document whose root segment starts at `page`, resolving
@@ -298,6 +351,44 @@ mod tests {
             page
         };
         // WAL/checkpoint recovery: the document still reads after reopening.
+        let reopened = Store::open(&path, &key()).unwrap();
+        assert_eq!(reopened.read_document(page).unwrap(), doc);
+        assert_eq!(
+            reopened.document_path(page, "blob").unwrap(),
+            Some(Value::Text(big))
+        );
+        drop(reopened);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn overflow_compression_shrinks_and_round_trips() {
+        let path = temp_path("compress");
+        let big = "abc123 ".repeat(2000);
+        let doc = sample_doc(&big);
+        // codec_id 2 = zstd policy for this store.
+        let options = crate::StoreOptions { codec_id: 2, ..crate::StoreOptions::default() };
+        let page = {
+            let mut store = Store::create(&path, &key(), 0, options).unwrap();
+            let page = store.put_document(&doc).unwrap();
+            let (root_bytes, _pages) = store.read_segment_from(page).unwrap();
+            let open = Jdoc::open_default(&root_bytes).unwrap();
+            let overflow = open.overflow();
+            assert_eq!(overflow.len(), 1, "the big string went off-page");
+            assert_ne!(overflow[0].codec_id, 0, "compressible overflow is stored compressed");
+            assert!(
+                (overflow[0].stored_len as usize) < overflow[0].original_len as usize,
+                "stored {} < original {}",
+                overflow[0].stored_len,
+                overflow[0].original_len
+            );
+            assert_eq!(store.read_document(page).unwrap(), doc);
+            store.commit().unwrap();
+            store.checkpoint().unwrap();
+            page
+        };
+        // Reopen derives a no-compression policy; decoding follows the
+        // stored frame metadata, so the document still resolves.
         let reopened = Store::open(&path, &key()).unwrap();
         assert_eq!(reopened.read_document(page).unwrap(), doc);
         assert_eq!(

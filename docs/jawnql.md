@@ -1236,10 +1236,12 @@ and the outside-repo Android wrapper.
   `docs/jawnql-format.md` §12.7 records the API, the four §12.6 vectors,
   round-trip/malformed/limit tests and the fixture.
   Remaining under 00000719: planner-side selection over the storage path
-  index and `doc_store` overflow compression (storage DOCUMENT/doc_store
+  index (storage DOCUMENT/doc_store
   page wiring and the first storage path index landed in `jawnql-storage`
   `docstore.rs`: `put_document` with off-page strings/blobs over 512 bytes
-  as chained `DocStore` segments, `read_document`/`document_path` offset
+  as chained `DocStore` segments under the `Overflow` compression policy
+  (self-describing frames, codec id in the overflow entry; raw codec 0
+  otherwise), `read_document`/`document_path` offset
   reads with segment-chain overflow resolution, sorted
   `put_path_index`/`read_path_index` over `encode_index_key` keys), JSON column/view migration in `database/schema.sql`,
   `DataCatalog.pm` and DataQuery coercion (Pedro/704), the `JawnOS::DB` adapter

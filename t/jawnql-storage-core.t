@@ -79,6 +79,7 @@ like($lib, qr/fn commit_over_cache_limit_checkpoints_and_recycles_the_wal/, 'a t
 like($row, qr/pub fn encode_index_key/, 'the row codec exposes the order-preserving index-key encoder (job 00000795)');
 like($docstore, qr/pub fn put_document/, 'the doc_store wiring exposes put_document (job 00000719)');
 like($docstore, qr/pub fn put_path_index/, 'the first storage path index is built by put_path_index (job 00000719)');
+like($docstore, qr/choose_compression/, 'doc_store overflow placement applies the compression policy (job 00000719)');
 like($catalog, qr/pub fn put_catalog/, 'the persistent catalog is stored by put_catalog (job 00000795)');
 like($btree, qr/pub fn build_btree_index/, 'the B+tree index is built by build_btree_index (job 00000795)');
 like($btree, qr/pub fn btree_insert/, 'incremental B+tree insert without rebuild (job 00000795)');
@@ -96,7 +97,7 @@ SKIP: {
 	skip 'no cargo toolchain on this machine', 2 unless length $cargo;
 	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawnql-storage 2>&1`;
 	is($? >> 8, 0, 'cargo test -p jawnql-storage passes') or diag($out);
-	like($out, qr/test result: ok\. (?:41) passed/, 'the storage crate unit tests passed');
+	like($out, qr/test result: ok\. (?:42) passed/, 'the storage crate unit tests passed');
 }
 
 done_testing();

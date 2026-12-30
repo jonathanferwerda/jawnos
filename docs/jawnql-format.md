@@ -910,9 +910,11 @@ crypto, page or query crate is linked.
   chained `DocStore` segment pages, `read_document`/`document_path` resolve
   overflow through segment chains with offset path reads, and
   `put_path_index`/`read_path_index` build the first storage path index
-  (order-preserving `encode_index_key` keys, sorted entry segment). Still
-  remaining: planner-side index selection over that index, `doc_store`
-  overflow compression (stored raw, codec 0, today), migration of existing JSON columns
+  (order-preserving `encode_index_key` keys, sorted entry segment), and
+  off-page values run the store compression policy (`Overflow` class:
+  compressible values stored as self-describing frames with the codec id
+  in the overflow entry, others raw codec 0). Still
+  remaining: planner-side index selection over that index, migration of existing JSON columns
   and `steps_*` views (schema/DataCatalog/DataQuery - Pedro's seam), the
   `JawnOS::DB` adapter (Fran's seam) and the jawnql bench side of the scorecard
   row (the 6b SQLite baseline row is recorded in `docs/jawnql-scorecard.md`).
