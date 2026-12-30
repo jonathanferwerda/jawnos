@@ -8,6 +8,64 @@
 	</div>
 	<div id="device_listings">
 		<%= include 'configure/device_lister/join_house' %>
+		<% my %shun_by_pair = (); foreach my $rec ( @{ $device_shuns || [] } ) { my $pk = $rec->{'paired_uuid'} // ''; $shun_by_pair{$pk} = $rec if length $pk; } %>
+		<% my %person_name = map { (($_->{'uuid'} // '') => ($_->{'name'} // '')) } @{ $people || [] }; %>
+		<div class="device_card" id="device_shun_card">
+			<div class="device_head">
+				<span class="network_cidr"><%= &subs::ui('Lost or stolen devices') %></span>
+				<span class="device_when"><%= &subs::ui('house-wide · reversible until you revoke') %></span>
+				<span id="device_shun_status" class="device_when"></span>
+			</div>
+			<div class="device_when" style="padding:6px 10px;">
+				<%= &subs::ui('Reporting a device lost or stolen stops the house from serving or accepting it: sync, peer connections, keys and tickets. It cannot erase the local offline copy the device already holds; device and collection keys protect that copy.') %>
+			</div>
+			<% if (scalar @{ $paired_devices || [] }) { %>
+				<div class="cfg-scroll">
+				<table style="width:100%;">
+					<thead>
+						<tr><th><%= &subs::ui('Device') %></th><th><%= &subs::lang('person') %></th><th><%= &subs::ui('State') %></th><th><%= &subs::ui('Note / expiry') %></th><th><%= &subs::ui('Actions') %></th></tr>
+					</thead>
+					<tbody>
+					<% foreach my $d ( @{ $paired_devices } ) { %>
+						<% my $du = $d->{'uuid'} // ''; my $pu = $d->{'person_uuid'} // ''; my $shun = $shun_by_pair{$du}; my $st = $shun ? ($shun->{'state'} // '') : ''; %>
+						<tr class="paired_device_shun" uuid="<%= $du %>">
+							<td><b><%= $d->{'name'} || &subs::ui('Unnamed device') %></b><br><span class="device_when"><%= &subs::device_kind_label($d) %></span></td>
+							<td><%= $person_name{$pu} || &subs::lang('person.unassigned') %></td>
+							<td>
+								<% if ($st eq 'lost') { %><span class="pill" style="background:#b8860b;color:#fff"><%= &subs::ui('Lost') %></span>
+								<% } elsif ($st eq 'stolen') { %><span class="pill" style="background:#a33;color:#fff"><%= &subs::ui('Stolen') %></span>
+								<% } else { %><span class="pill"><%= &subs::ui('Active') %></span><% } %>
+								<% if ($shun) { %><br><span class="device_when"><%= $shun->{'reason'} // '' %><% if ($shun->{'expires_at'}) { %> · <%= &subs::ui('until') %> <span class="time" timestamp="<%= $shun->{'expires_at'} %>"></span><% } %></span><% } %>
+							</td>
+							<td>
+								<input type="text" class="device_shun_note" placeholder="<%= &subs::ui('note (optional)') %>" autocomplete="off" style="width:120px;">
+								<select class="device_shun_days" title="<%= &subs::ui('optional temporary expiry') %>">
+									<option value=""><%= &subs::ui('no expiry') %></option>
+									<option value="1"><%= &subs::ui('1 day') %></option>
+									<option value="7"><%= &subs::ui('7 days') %></option>
+									<option value="30"><%= &subs::ui('30 days') %></option>
+								</select>
+							</td>
+							<td>
+								<div class="device_actions">
+									<button class="device_shun_report" type="button" state="lost" uuid="<%= $du %>"><%= &subs::ui('Report lost') %></button>
+									<button class="device_shun_report" type="button" state="stolen" uuid="<%= $du %>"><%= &subs::ui('Report stolen') %></button>
+									<% if ($st) { %><button class="device_shun_clear" type="button" uuid="<%= $du %>"><%= &subs::ui('Clear shun') %></button><% } %>
+									<% if ($st eq 'stolen') { %>
+										<button class="device_shun_revoke" type="button" uuid="<%= $du %>"><%= &subs::ui('Revoke permanently') %></button>
+										<button class="device_shun_rotate_key" type="button"><%= &subs::ui('Rotate house key') %></button>
+									<% } %>
+								</div>
+							</td>
+						</tr>
+					<% } %>
+					</tbody>
+				</table>
+				</div>
+			<% } else { %>
+				<div class="device_when" style="padding:6px 10px;"><%= &subs::ui('No paired devices yet. A browser or app pairs itself the first time it signs in.') %></div>
+			<% } %>
+		</div>
 		<%# The mesh's own switch. It lives here because the Dev panel is where the
 		    machines are, and the value is a house setting: every machine's next
 		    settings pull carries it, and the reconnector reads it each pass. %>

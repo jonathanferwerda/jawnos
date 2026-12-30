@@ -471,12 +471,15 @@
 	// refusal was shown as a message and the revoke never ran. The store's
 	// payment gate has its own prompt, and WebAuthn has guarded_key below.
 	var guarded = /^\/manager\/security\//;
+	// The Dev panel's lost/stolen device shun and its clear/revoke escalation
+	// ask for the same fresh proof (security_action_open), so they replay too.
+	var guarded_configure = /^\/manager\/configure\/device_shun/;
 	var guarded_key = /^\/manager\/webauthn\/(register\/begin|register\/finish|remove)/;
 	$(document).ajaxSuccess(function (event, xhr, settings) {
 		var r = xhr.responseJSON || {};
 		if (!r.need_biometric || settings.security_retried) { return; }
 		var url = settings.url || '';
-		if (!guarded.test(url) && !guarded_key.test(url)) { return; }
+		if (!guarded.test(url) && !guarded_configure.test(url) && !guarded_key.test(url)) { return; }
 		confirmWith(function (grant) {
 			var tab = (typeof jawnosMediaTab === 'function' ? jawnosMediaTab() : '');
 			var body;

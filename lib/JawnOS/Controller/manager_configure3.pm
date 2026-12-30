@@ -743,4 +743,202 @@ sub action_17694 {
 	$c->render('json' => $amway);
 }
 
+# --- lost/stolen device shun (jawnql slice 12, job 00000791) ----------------
+# Strong identities for one device row: the paired uuid always, plus the peer
+# roster's signatorial/remote uuid/mac when a row names the same machine. The
+# device_shun record keys on these so every authority can match it.
+sub _device_shun_target {
+	my ($uuid) = @_;
+	$uuid = '' unless defined $uuid;
+	return {} unless length $uuid;
+	my $paired = &subs::db_select('paired_devices', undef, { uuid => $uuid })->hashes->[0];
+	my $rm = &subs::db_select('remote_machines', undef, { uuid => $uuid })->hashes->[0];
+	if (!$rm && $paired) {
+		my $name = $paired->{'name'} || '';
+		if (length $name) {
+			my $rows = &subs::db_select('remote_machines', undef, { hostname => $name })->hashes || [];
+			$rm = $rows->[0] if scalar @{$rows} == 1;
+		}
+	}
+	return {
+		paired => $paired,
+		remote => $rm,
+		paired_uuid => $paired ? ($paired->{'uuid'} // '') : '',
+		uuid => $uuid,
+		signatorial => $rm ? ($rm->{'signatorial'} // '') : '',
+		peer_uuid => $rm ? ($rm->{'uuid'} // '') : '',
+		machine_uuid => $rm ? ($rm->{'uuid'} // '') : '',
+		mac => $rm ? ($rm->{'mac'} // '') : '',
+		hostname => $rm ? ($rm->{'hostname'} // '') : ($paired ? ($paired->{'name'} // '') : ''),
+		fqdn => $rm ? ($rm->{'fqdn'} // '') : '',
+		ip => $rm ? ($rm->{'ip'} // '') : '',
+	};
+}
+
+# POST /manager/configure/device_shun
+# Report a device lost or stolen: writes a reversible, house-wide shun
+# (Device.pm device_shun_set) keyed by its paired uuid and any strong peer
+# identity, after the same fresh security proof device_revoke asks for.
+sub action_99991 {
+	my $c = shift;
+	unless ($c->session('authentication') eq 'approved' && $c->session('privilege') eq 'citizen') {
+		$c->render(json => { ok => 0, error => 'citizen only' });
+		return;
+	}
+	unless (&security_action_open($c)) {
+		$c->render(json => { ok => 0, error => 'confirm with your fingerprint first', need_biometric => 1 });
+		return;
+	}
+	my $uuid = $c->param('uuid') || '';
+	my $state = lc($c->param('state') || 'lost');
+	$state = 'lost' unless $state eq 'lost' || $state eq 'stolen';
+	my $t = &_device_shun_target($uuid);
+	unless ($t->{'paired_uuid'} || $t->{'signatorial'} || $t->{'peer_uuid'}) {
+		$c->render(json => { ok => 0, error => 'Which device should I mark ' . $state . '?' });
+		return;
+	}
+	my $now = &subs::rightNow();
+	my $days = $c->param('expires_days');
+	my $expires_at;
+	$expires_at = $now + int($days) * 86400000
+		if defined $days && $days =~ /^\d+$/ && $days > 0;
+	my $person_uuid = $c->session('person_uuid') || '';
+	my $person_name = '';
+	if (length $person_uuid) {
+		my $p = &subs::db_select('people', undef, { uuid => $person_uuid })->hashes->[0];
+		$person_name = $p->{'name'} if $p;
+	}
+	my $res = &subs::device_shun_set({
+		state => $state,
+		paired_uuid => $t->{'paired_uuid'} || $t->{'peer_uuid'} || $t->{'uuid'},
+		signatorial => $t->{'signatorial'},
+		peer_uuid => $t->{'peer_uuid'},
+		machine_uuid => $t->{'machine_uuid'},
+		mac => $t->{'mac'},
+		hostname => $t->{'hostname'},
+		fqdn => $t->{'fqdn'},
+		ip => $t->{'ip'},
+		reason => $c->param('note') || $c->param('reason') || '',
+		expires_at => $expires_at,
+		actor => $person_uuid,
+		actor_name => $person_name,
+		source => 'configure_dev',
+	});
+	my $rec = $res->{'record'} || {};
+	$c->render(json => {
+		ok => $res->{'ok'} ? 1 : 0,
+		error => $res->{'error'},
+		state => $res->{'state'},
+		revision => $res->{'revision'},
+		record => $rec,
+	});
+}
+
+# POST /manager/configure/device_shun_clear
+# Clear a lost/stolen shun after a fresh security proof and a signed-in person.
+# A shunned device cannot clear its own shun (Device.pm enforces it).
+sub action_99992 {
+	my $c = shift;
+	unless ($c->session('authentication') eq 'approved' && $c->session('privilege') eq 'citizen') {
+		$c->render(json => { ok => 0, error => 'citizen only' });
+		return;
+	}
+	unless (&security_action_open($c)) {
+		$c->render(json => { ok => 0, error => 'confirm with your fingerprint first', need_biometric => 1 });
+		return;
+	}
+	my $uuid = $c->param('uuid') || '';
+	my $t = &_device_shun_target($uuid);
+	my $person_uuid = $c->session('person_uuid') || '';
+	my $person_name = '';
+	if (length $person_uuid) {
+		my $p = &subs::db_select('people', undef, { uuid => $person_uuid })->hashes->[0];
+		$person_name = $p->{'name'} if $p;
+	}
+	my $res = &subs::device_shun_clear({
+		proof => 1,
+		actor_person => $person_uuid,
+		actor_name => $person_name,
+		actor_device_uuid => $c->session('device_uuid') || '',
+		paired_uuid => $t->{'paired_uuid'},
+		signatorial => $t->{'signatorial'},
+		uuid => $t->{'uuid'},
+		peer_uuid => $t->{'peer_uuid'},
+		machine_uuid => $t->{'machine_uuid'},
+		mac => $t->{'mac'},
+	});
+	$c->render(json => {
+		ok => $res->{'ok'} ? 1 : 0,
+		error => $res->{'error'},
+		cleared => $res->{'cleared'} ? 1 : 0,
+		record => $res->{'record'},
+	});
+}
+
+# POST /manager/configure/device_shun_revoke
+# A stolen device's escalation: permanently forget the device (device_forget,
+# the same destructive path Security's Revoke uses) and clear the shun row.
+# House-key rotation stays a deliberate Security action (Security -> rotate_key).
+sub action_99993 {
+	my $c = shift;
+	unless ($c->session('authentication') eq 'approved' && $c->session('privilege') eq 'citizen') {
+		$c->render(json => { ok => 0, error => 'citizen only' });
+		return;
+	}
+	unless (&security_action_open($c)) {
+		$c->render(json => { ok => 0, error => 'confirm with your fingerprint first', need_biometric => 1 });
+		return;
+	}
+	my $uuid = $c->param('uuid') || '';
+	my $t = &_device_shun_target($uuid);
+	my $shun;
+	for my $rec (@{ &subs::device_shun_list() }) {
+		my $idbag = { %{$rec}, (ref $rec->{'identities'} eq 'HASH' ? %{$rec->{'identities'}} : ()) };
+		my $keys = &subs::_device_shun_id_keys($idbag);
+		my $q = &subs::_device_shun_id_keys({
+			paired_uuid => $t->{'paired_uuid'}, signatorial => $t->{'signatorial'},
+			uuid => $t->{'uuid'}, peer_uuid => $t->{'peer_uuid'},
+			machine_uuid => $t->{'machine_uuid'}, mac => $t->{'mac'},
+		});
+		for my $k (keys %{$q}) { $shun = $rec if $keys->{$k}; }
+		last if $shun;
+	}
+	unless ($shun && ($shun->{'state'} // '') eq 'stolen') {
+		$c->render(json => { ok => 0, error => 'Report the device stolen first; a lost device keeps its pairing.' });
+		return;
+	}
+	my $ok = eval {
+		&subs::device_forget({
+			paired_uuid => $t->{'paired_uuid'} || $shun->{'paired_uuid'},
+			signatorial => $t->{'signatorial'} || $shun->{'signatorial'},
+			uuid => $t->{'peer_uuid'} || $t->{'uuid'},
+			mac => $t->{'mac'}, hostname => $t->{'hostname'},
+			fqdn => $t->{'fqdn'}, ip => $t->{'ip'},
+			source => 'device_shun_stolen',
+		});
+		1;
+	};
+	&subs::log_writer('device shun revoke: ' . $@) unless $ok;
+	my $person_uuid = $c->session('person_uuid') || '';
+	my $person_name = '';
+	if (length $person_uuid) {
+		my $p = &subs::db_select('people', undef, { uuid => $person_uuid })->hashes->[0];
+		$person_name = $p->{'name'} if $p;
+	}
+	my $cleared = &subs::device_shun_clear({
+		proof => 1, actor_person => $person_uuid, actor_name => $person_name,
+		actor_device_uuid => $c->session('device_uuid') || '',
+		paired_uuid => $t->{'paired_uuid'} || $shun->{'paired_uuid'},
+		signatorial => $t->{'signatorial'} || $shun->{'signatorial'},
+		uuid => $t->{'uuid'}, peer_uuid => $t->{'peer_uuid'},
+		machine_uuid => $t->{'machine_uuid'}, mac => $t->{'mac'},
+	});
+	$c->render(json => {
+		ok => $ok ? 1 : 0,
+		error => $ok ? undef : 'could not revoke that device',
+		cleared => ($cleared && $cleared->{'ok'}) ? 1 : 0,
+		key_rotation => 'House-key rotation is in Security (rotating the key re-seals the house).',
+	});
+}
+
 1;

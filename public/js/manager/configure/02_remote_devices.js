@@ -671,3 +671,98 @@ $(document).on('click', '.join_house_accept', function() {
 		complete: function() { button.prop('disabled', false); }
 	});
 });
+
+// Lost/stolen device shun (jawnql slice 12). Report lost/stolen needs the
+// fingerprint (security_action_open -> need_biometric, replayed globally);
+// Clear and Revoke ask for the same proof. A successful write re-fetches the
+// Dev listing so the row's state pill and buttons update.
+function deviceShunStatus(message) {
+	var s = $('#device_shun_status');
+	if (s.length) { s.text(message || ''); }
+}
+$(document).on('click', '.device_shun_report', function() {
+	var b = $(this);
+	var row = b.closest('.paired_device_shun');
+	var uuid = b.attr('uuid') || row.attr('uuid');
+	var state = b.attr('state') || 'lost';
+	var note = $.trim(row.find('.device_shun_note').val() || '');
+	var days = row.find('.device_shun_days').val() || '';
+	b.prop('disabled', true);
+	$.ajax({
+		url: '/manager/configure/device_shun',
+		type: 'POST',
+		data: { uuid: uuid, state: state, note: note, expires_days: days, timestamp: Date.now() },
+		dataType: 'json',
+		success: function(response) {
+			if (response && response.need_biometric) { b.prop('disabled', false); return; }
+			b.prop('disabled', false);
+			if (!response || !response.ok) {
+				deviceShunStatus((response && response.error) || 'Could not report that device.');
+				return;
+			}
+			deviceShunStatus(state === 'stolen' ? 'Marked stolen. Revoke permanently or rotate the house key if needed.' : 'Marked lost. Clear shun when it is back.');
+			setTimeout(function() { deviceLister(); }, 600);
+		},
+		error: function() { b.prop('disabled', false); deviceShunStatus('Could not report that device.'); }
+	});
+});
+$(document).on('click', '.device_shun_clear', function() {
+	var b = $(this);
+	var uuid = b.attr('uuid') || b.closest('.paired_device_shun').attr('uuid');
+	b.prop('disabled', true);
+	$.ajax({
+		url: '/manager/configure/device_shun_clear',
+		type: 'POST',
+		data: { uuid: uuid, timestamp: Date.now() },
+		dataType: 'json',
+		success: function(response) {
+			if (response && response.need_biometric) { b.prop('disabled', false); return; }
+			b.prop('disabled', false);
+			if (!response || !response.ok) {
+				deviceShunStatus((response && response.error) || 'Could not clear the shun.');
+				return;
+			}
+			deviceShunStatus('Shun cleared; the device can sync again.');
+			setTimeout(function() { deviceLister(); }, 600);
+		},
+		error: function() { b.prop('disabled', false); deviceShunStatus('Could not clear the shun.'); }
+	});
+});
+$(document).on('click', '.device_shun_revoke', function() {
+	var b = $(this);
+	var uuid = b.attr('uuid') || b.closest('.paired_device_shun').attr('uuid');
+	b.prop('disabled', true);
+	$.ajax({
+		url: '/manager/configure/device_shun_revoke',
+		type: 'POST',
+		data: { uuid: uuid, timestamp: Date.now() },
+		dataType: 'json',
+		success: function(response) {
+			if (response && response.need_biometric) { b.prop('disabled', false); return; }
+			b.prop('disabled', false);
+			if (!response || !response.ok) {
+				deviceShunStatus((response && response.error) || 'Could not revoke that device.');
+				return;
+			}
+			deviceShunStatus('Device revoked permanently. Rotate the house key if the device may have held house files.');
+			setTimeout(function() { deviceLister(); }, 600);
+		},
+		error: function() { b.prop('disabled', false); deviceShunStatus('Could not revoke that device.'); }
+	});
+});
+$(document).on('click', '.device_shun_rotate_key', function() {
+	var b = $(this);
+	b.prop('disabled', true);
+	$.ajax({
+		url: '/manager/security/rotate_key',
+		type: 'POST',
+		data: { timestamp: Date.now() },
+		dataType: 'json',
+		success: function(response) {
+			if (response && response.need_biometric) { b.prop('disabled', false); return; }
+			b.prop('disabled', false);
+			deviceShunStatus(response && response.ok ? 'House key rotated.' : ((response && response.error) || 'Could not rotate the house key.'));
+		},
+		error: function() { b.prop('disabled', false); deviceShunStatus('Could not rotate the house key.'); }
+	});
+});

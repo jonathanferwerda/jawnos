@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# tests-for: lib/JawnOS/Domain/Device.pm lib/JawnOS/Domain/Loader.pm
+# tests-for: lib/JawnOS/Domain/Device.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_configure3.pm lib/JawnOS/Controller/manager_configure.pm lib/JawnOS/Routes/manager_configure3.pm templates/configure/device_lister/body.html.ep templates/configure/device_lister.html.ep public/js/manager/configure/02_remote_devices.js public/js/manager/security/01_house_key.js perl/help/topics_configure.pl docs/jawnql.md
 # covers:    jawnql slice 12 / job 00000717 - the reversible lost/stolen device
 #            shun: report lost/stolen, strong-identity authority match, expiry,
 #            proof-to-clear, no self-clear, LWW row reuse, and the key difference
@@ -252,5 +252,107 @@ unlike($content, qr/\Q$SIG_OLD\E/, 'expired identity not exported');
 my @vals = grep { !/^#/ && /\S/ } split /\n/, $content;
 ok((grep { $_ eq $SIG_TMP } @vals), 'active signatorial is a bare one-per-line value');
 is($export->{'count'}, scalar @vals, 'export count matches non-comment lines');
+
+# --- Configure Dev lost/stolen actions, routes, template, JS and help --------
+# Job 00000791: the Dev panel's Report lost / Report stolen / Clear shun and
+# the stolen -> Revoke permanently / Rotate house key escalation, with the
+# fingerprint proof (security_action_open) and the honest offline-copy note.
+{
+    require Mojolicious;
+    require Mojo::Transaction::HTTP;
+    require "$FindBin::Bin/../lib/JawnOS/Controller/manager_configure3.pm";
+    push @{ $store{paired_devices} }, {
+        uuid => 'paired-ui-1', name => 'UI Phone', status => 'active',
+        person_uuid => 'person-1', kind => 'phone',
+    };
+    push @{ $store{people} }, { uuid => 'person-1', name => 'Garth', status => 'active' };
+
+    my $proof = 0;
+    my @forgotten;
+    no warnings 'redefine';
+    local *Manager::security_action_open = sub { return $proof ? 1 : 0 };
+    local *subs::device_forget = sub { push @forgotten, $_[0]; return 1 };
+
+    my $fake_app;
+    my @kept;
+    my $controller = sub {
+        my ($path, %q) = @_;
+        $fake_app ||= Mojolicious->new(quiet => 1, secrets => [ 'test-secret' ]);
+        my $tx = Mojo::Transaction::HTTP->new;
+        $tx->req->method('POST');
+        $tx->req->url->path($path);
+        $tx->req->url->query(\%q);
+        my $c = $fake_app->build_controller($tx);
+        $c->session(authentication => 'approved', privilege => 'citizen',
+            person_uuid => 'person-1', device_uuid => 'other-dev');
+        push @kept, $c, $tx;
+        return $c;
+    };
+
+    my $no_proof = $controller->('/manager/configure/device_shun', uuid => 'paired-ui-1', state => 'lost');
+    Manager::action_99991($no_proof);
+    my $np = $no_proof->tx->res->json || {};
+    ok(!$np->{'ok'} && $np->{'need_biometric'}, 'report lost asks for the fresh security proof');
+
+    $proof = 1;
+    my $lost = $controller->('/manager/configure/device_shun', uuid => 'paired-ui-1',
+        state => 'lost', note => 'left on the bus', expires_days => '7');
+    Manager::action_99991($lost);
+    my $lj = $lost->tx->res->json || {};
+    ok($lj->{'ok'} && $lj->{'state'} eq 'lost', 'report lost writes the shun record');
+    is($lj->{'record'}{'reason'}, 'left on the bus', 'the note is kept in the record');
+    ok(($lj->{'record'}{'expires_at'} || 0) > $NOW, 'the optional expiry is stored');
+    ok(subs::device_identity_shunned(paired_uuid => 'paired-ui-1'), 'the reported device is shunned by paired uuid');
+
+    my $cleared = $controller->('/manager/configure/device_shun_clear', uuid => 'paired-ui-1');
+    Manager::action_99992($cleared);
+    my $cj = $cleared->tx->res->json || {};
+    ok($cj->{'ok'} && $cj->{'cleared'}, 'clear shun restores the device after proof');
+    ok(!subs::device_identity_shunned(paired_uuid => 'paired-ui-1'), 'the cleared identity reconciles normally');
+
+    my $not_stolen = $controller->('/manager/configure/device_shun_revoke', uuid => 'paired-ui-1');
+    Manager::action_99993($not_stolen);
+    my $ns = $not_stolen->tx->res->json || {};
+    ok(!$ns->{'ok'}, 'revoking a device that was not reported stolen is refused');
+
+    $controller->('/manager/configure/device_shun', uuid => 'paired-ui-1', state => 'stolen');
+    my $stale = $controller->('/manager/configure/device_shun', uuid => 'paired-ui-1', state => 'stolen');
+    Manager::action_99991($stale);
+    my $rev = $controller->('/manager/configure/device_shun_revoke', uuid => 'paired-ui-1');
+    Manager::action_99993($rev);
+    my $rj = $rev->tx->res->json || {};
+    ok($rj->{'ok'}, 'stolen escalation revokes permanently after proof');
+    ok(scalar @forgotten == 1 && ($forgotten[0]{'paired_uuid'} // '') eq 'paired-ui-1',
+        'the escalation calls device_forget for the paired device');
+
+    my $root = root();
+    my $read = sub { my ($p) = @_; open(my $f, '<', $p) or die "read $p: $!"; local $/; return <$f>; };
+    my $routes = $read->("$root/lib/JawnOS/Routes/manager_configure3.pm");
+    like($routes, qr{\[99991, 'post', '/manager/configure/device_shun', 'action_99991'\]}, 'device_shun route row');
+    like($routes, qr{\[99992, 'post', '/manager/configure/device_shun_clear', 'action_99992'\]}, 'device_shun_clear route row');
+    like($routes, qr{\[99993, 'post', '/manager/configure/device_shun_revoke', 'action_99993'\]}, 'device_shun_revoke route row');
+
+    my $body = $read->("$root/templates/configure/device_lister/body.html.ep");
+    like($body, qr{id="device_shun_card"}, 'the Dev panel draws the lost/stolen card');
+    like($body, qr{ui\('Report lost'\)}, 'Report lost control');
+    like($body, qr{ui\('Report stolen'\)}, 'Report stolen control');
+    like($body, qr{ui\('Clear shun'\)}, 'Clear shun control');
+    like($body, qr{ui\('Revoke permanently'\)}, 'stolen escalation: Revoke permanently');
+    like($body, qr{ui\('Rotate house key'\)}, 'stolen escalation: Rotate house key');
+    like($body, qr{cannot erase the local offline copy}, 'honest offline-copy disclosure on screen');
+
+    my $js = $read->("$root/public/js/manager/configure/02_remote_devices.js");
+    like($js, qr{/manager/configure/device_shun'}, 'JS posts report lost/stolen');
+    like($js, qr{/manager/configure/device_shun_clear'}, 'JS posts clear shun');
+    like($js, qr{/manager/configure/device_shun_revoke'}, 'JS posts the stolen revoke escalation');
+    like($js, qr{/manager/security/rotate_key'}, 'JS posts the house-key rotation escalation');
+
+    my $house = $read->("$root/public/js/manager/security/01_house_key.js");
+    like($house, qr{var guarded_configure = /\^\\/manager\\/configure\\/device_shun/}, 'the fingerprint replay covers the configure shun routes');
+
+    my $help = $read->("$root/perl/help/topics_configure.pl");
+    like($help, qr{Lost or stolen devices, in the Dev panel}, 'Configure help explains the lost/stolen card');
+    like($help, qr{cannot erase the local offline copy}, 'help repeats the honest offline-copy limit');
+}
 
 done_testing();

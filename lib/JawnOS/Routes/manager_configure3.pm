@@ -27,6 +27,9 @@ sub routes {
 	[16761, 'post', '/manager/configure/stop_all_appointments', 'action_16761'],
 	[17661, 'post', '/manager/configure/app_measure_configuration_adder', 'action_17661'],
 	[17694, 'post', '/manager/configure/app_measure_configurator', 'action_17694'],
+	[99991, 'post', '/manager/configure/device_shun', 'action_99991'],
+	[99992, 'post', '/manager/configure/device_shun_clear', 'action_99992'],
+	[99993, 'post', '/manager/configure/device_shun_revoke', 'action_99993'],
 	);
 }
 

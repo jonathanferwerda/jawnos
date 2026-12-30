@@ -232,6 +232,11 @@ sub action_7789 {
 	my $remote_machines = &subs::remote_machine_orphans($devices);
 	my $ble_devices = &subs::ble_device_listing();
 	my $routers = &subs::router_list();
+	# Lost/stolen shun card: the paired devices with their active shun record
+	# (house-wide, keyed by paired uuid and any strong peer identity).
+	my $paired_devices = &subs::db_select('paired_devices', undef, { status => 'active' })->hashes || [];
+	my $device_shuns = &subs::device_shun_list();
+	my $paired_people = &subs::db_select('people', undef, { status => 'active' })->hashes || [];
 	my $ping = &subs::setting_grabber({ app => 'misc', setting => 'ping' });
 	# The queues are not read here: lpstat talks to cupsd and a machine with a
 	# network printer can take seconds to answer, which used to hold the whole
@@ -247,6 +252,9 @@ sub action_7789 {
 		remote_machines => $remote_machines,
 		ble_devices => $ble_devices,
 		routers => $routers,
+		paired_devices => $paired_devices,
+		device_shuns => $device_shuns,
+		people => $paired_people,
 		default_printer => $default_printer,
 		ping => $ping,
 		ping_scan => $ping_scan,

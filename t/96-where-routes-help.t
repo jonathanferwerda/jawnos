@@ -94,8 +94,8 @@ PL
 		'with the route the Guide answers on');
 	like($out, qr{^subs::evaluation_model_call\tlib/JawnOS/Domain/Ai2\.pm:\d+$}m,
 		'and the shared model wire');
-	like($out, qr{^actions_prompt\tperl/help\.pl:\d+$}m,
-		'and the rules in help.pl, not just the comments that mention it');
+	like($out, qr{^actions_prompt\tperl/help/code_02_runtime\.pl:\d+$}m,
+		'and the rules in the help rules file, not just the comments that mention it');
 
 	my ($ccode, $cout) = where('coding');
 	is($ccode, 0, 'the Coding agent resolves');
