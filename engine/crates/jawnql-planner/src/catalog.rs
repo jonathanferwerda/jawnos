@@ -9,7 +9,7 @@ use std::fmt;
 
 use jawnql_types::Value;
 
-use crate::{BinOp, ColumnDef, Expr, IndexDef, IndexKind, OrderKey, Plan, TableDef};
+use crate::{BinOp, ColumnDef, Expr, IndexDef, IndexKind, OrderKey, Plan, TableDef, UnOp};
 
 /// Why a catalog mutation was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -173,9 +173,9 @@ impl Catalog {
         Ok(())
     }
 
-    /// Choose an ordinary B-tree/unique index for a predicate, ORDER BY and
-    /// covering projection. Partial and expression indexes need a separate
-    /// implication/expression matcher before they can be selected safely.
+    /// Choose a B-tree/unique/partial/expression index for a predicate, ORDER
+    /// BY and covering projection. Partial indexes require a proved implied
+    /// predicate; expression keys support columns and document paths.
     pub fn select_index(
         &self,
         table: &str,
@@ -186,7 +186,16 @@ impl Catalog {
         let mut comparisons = Vec::new();
         collect_comparisons(predicate, &mut comparisons);
         self.indexes_for(table)
-            .filter(|index| matches!(index.kind, IndexKind::BTree | IndexKind::Unique))
+            .filter(|index| match index.kind {
+                IndexKind::BTree | IndexKind::Unique => true,
+                IndexKind::Partial => index
+                    .predicate
+                    .as_deref()
+                    .map(|text| partial_implied(text, predicate))
+                    .unwrap_or(false),
+                IndexKind::Expression => true,
+                IndexKind::FullText | IndexKind::Vector => false,
+            })
             .filter_map(|index| choose_index(index, &comparisons, order, covering))
             .max_by_key(|choice| {
                 (
@@ -253,21 +262,29 @@ pub struct IndexChoice {
 }
 
 impl IndexChoice {
-    /// Lower an equality-only choice to the existing IR. Range choices need a
-    /// range-capable plan variant and remain metadata-only for now.
+    /// Lower the matched equality prefix and optional range bounds to the IR.
+    /// The executor must still apply the original residual predicate.
+    pub fn to_plan(&self) -> Plan {
+        Plan::IndexLookup {
+            table: self.index.table.clone(),
+            index: self.index.name.clone(),
+            keys: self.equality_keys.clone(),
+            lower: self.lower.clone(),
+            lower_inclusive: self.lower_inclusive,
+            upper: self.upper.clone(),
+            upper_inclusive: self.upper_inclusive,
+        }
+    }
+
     pub fn equality_plan(&self) -> Option<Plan> {
         if self.range_column.is_some() {
             return None;
         }
-        Some(Plan::IndexLookup {
-            table: self.index.table.clone(),
-            index: self.index.name.clone(),
-            keys: self.equality_keys.clone(),
-        })
+        Some(self.to_plan())
     }
 }
 
-fn collect_comparisons(expr: &Expr, output: &mut Vec<(String, BinOp, Value)>) {
+fn collect_comparisons(expr: &Expr, output: &mut Vec<(Expr, BinOp, Value)>) {
     let Expr::Binary { op, left, right } = expr else {
         return;
     };
@@ -276,10 +293,10 @@ fn collect_comparisons(expr: &Expr, output: &mut Vec<(String, BinOp, Value)>) {
         collect_comparisons(right, output);
         return;
     }
-    if let (Expr::Column(column), Expr::Literal(value)) = (&**left, &**right) {
-        output.push((column.clone(), *op, value.clone()));
-    } else if let (Expr::Literal(value), Expr::Column(column)) = (&**left, &**right) {
-        output.push((column.clone(), reverse_comparison(*op), value.clone()));
+    if let (Some(key), Expr::Literal(value)) = (comparison_key(left), &**right) {
+        output.push((key, *op, value.clone()));
+    } else if let (Expr::Literal(value), Some(key)) = (&**left, comparison_key(right)) {
+        output.push((key, reverse_comparison(*op), value.clone()));
     }
 }
 
@@ -295,27 +312,39 @@ fn reverse_comparison(op: BinOp) -> BinOp {
 
 fn choose_index(
     index: &IndexDef,
-    comparisons: &[(String, BinOp, Value)],
+    comparisons: &[(Expr, BinOp, Value)],
     order: &[OrderKey],
     covering: &[String],
 ) -> Option<IndexChoice> {
-    let mut equality = BTreeMap::new();
-    for (column, op, value) in comparisons {
+    let mut equality: Vec<(Expr, Value)> = Vec::new();
+    for (key, op, value) in comparisons {
         if *op == BinOp::Eq {
-            if let Some(existing) = equality.get(column) {
+            if let Some((_, existing)) = equality
+                .iter()
+                .find(|(candidate, _)| candidate == key)
+            {
                 if existing != value {
                     return None;
                 }
             } else {
-                equality.insert(column.clone(), value.clone());
+                equality.push((key.clone(), value.clone()));
             }
         }
     }
 
+    let key_exprs = index
+        .columns
+        .iter()
+        .map(|column| index_key_expr(column))
+        .collect::<Option<Vec<_>>>()?;
+
     let mut equality_keys = Vec::new();
     let mut equality_prefix = 0;
-    for column in &index.columns {
-        let Some(value) = equality.get(column) else {
+    for key in &key_exprs {
+        let Some((_, value)) = equality
+            .iter()
+            .find(|(candidate, _)| candidate == key)
+        else {
             break;
         };
         equality_keys.push(value.clone());
@@ -329,8 +358,9 @@ fn choose_index(
     let mut upper_inclusive = false;
     if equality_prefix < index.columns.len() {
         let column = &index.columns[equality_prefix];
+        let key = &key_exprs[equality_prefix];
         for (candidate, op, value) in comparisons {
-            if candidate != column {
+            if candidate != key {
                 continue;
             }
             match op {
@@ -355,10 +385,7 @@ fn choose_index(
 
     let mut order_prefix = 0;
     while order_prefix < order.len() && equality_prefix + order_prefix < index.columns.len() {
-        let Expr::Column(column) = &order[order_prefix].expr else {
-            break;
-        };
-        if column != &index.columns[equality_prefix + order_prefix] {
+        if order[order_prefix].expr != key_exprs[equality_prefix + order_prefix] {
             break;
         }
         order_prefix += 1;
@@ -383,6 +410,143 @@ fn choose_index(
         order_prefix,
         covering: is_covering,
     })
+}
+
+fn comparison_key(expr: &Expr) -> Option<Expr> {
+    match expr {
+        Expr::Column(_) | Expr::PathExtract { .. } => Some(expr.clone()),
+        _ => None,
+    }
+}
+
+fn index_key_expr(column: &str) -> Option<Expr> {
+    if let Some((doc, path)) = column.split_once("->") {
+        let doc = doc.trim();
+        let path = path.trim().trim_matches('\'');
+        if doc.is_empty() || path.is_empty() {
+            return None;
+        }
+        return Some(Expr::PathExtract {
+            doc: Box::new(Expr::Column(doc.to_string())),
+            path: path.to_string(),
+        });
+    }
+    if !column.is_empty()
+        && column
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_')
+    {
+        return Some(Expr::Column(column.to_string()));
+    }
+    None
+}
+
+fn collect_null_tests(expr: &Expr, output: &mut Vec<(Expr, bool)>) {
+    match expr {
+        Expr::Binary {
+            op: BinOp::And,
+            left,
+            right,
+        } => {
+            collect_null_tests(left, output);
+            collect_null_tests(right, output);
+        }
+        Expr::Unary { op, expr }
+            if matches!(op, UnOp::IsNull | UnOp::IsNotNull) =>
+        {
+            if let Some(key) = comparison_key(expr) {
+                output.push((key, matches!(op, UnOp::IsNotNull)));
+            }
+        }
+        _ => {}
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum SimplePredicate {
+    IsNull(Expr),
+    IsNotNull(Expr),
+    Eq(Expr, Value),
+}
+
+fn partial_implied(text: &str, query: &Expr) -> bool {
+    let Some(simple) = parse_simple_predicate(text) else {
+        return false;
+    };
+    let mut comparisons = Vec::new();
+    collect_comparisons(query, &mut comparisons);
+    let mut null_tests = Vec::new();
+    collect_null_tests(query, &mut null_tests);
+    match simple {
+        SimplePredicate::IsNull(key) => null_tests
+            .iter()
+            .any(|(candidate, negated)| candidate == &key && !negated),
+        SimplePredicate::IsNotNull(key) => {
+            null_tests
+                .iter()
+                .any(|(candidate, negated)| candidate == &key && *negated)
+                || comparisons
+                    .iter()
+                    .any(|(candidate, _, value)| candidate == &key && !value.is_null())
+        }
+        SimplePredicate::Eq(key, value) => comparisons.iter().any(
+            |(candidate, op, candidate_value)| {
+                candidate == &key && *op == BinOp::Eq && candidate_value == &value
+            },
+        ),
+    }
+}
+
+fn parse_simple_predicate(text: &str) -> Option<SimplePredicate> {
+    let text = text.trim();
+    let upper = text.to_ascii_uppercase();
+    if upper.ends_with("IS NOT NULL") {
+        let column = text[..text.len() - "IS NOT NULL".len()].trim();
+        return Some(SimplePredicate::IsNotNull(index_key_expr(column)?));
+    }
+    if upper.ends_with("IS NULL") {
+        let column = text[..text.len() - "IS NULL".len()].trim();
+        return Some(SimplePredicate::IsNull(index_key_expr(column)?));
+    }
+
+    let mut parts = text.split('=');
+    let left = parts.next()?.trim();
+    let right = parts.next()?.trim();
+    if parts.next().is_some() || left.is_empty() || right.is_empty() {
+        return None;
+    }
+    if matches!(left.chars().last(), Some('<' | '>' | '!' | '='))
+        || right.starts_with('=')
+    {
+        return None;
+    }
+    Some(SimplePredicate::Eq(
+        index_key_expr(left)?,
+        parse_value_text(right)?,
+    ))
+}
+
+fn parse_value_text(text: &str) -> Option<Value> {
+    let text = text.trim();
+    if text.eq_ignore_ascii_case("null") {
+        return Some(Value::Null);
+    }
+    if text.eq_ignore_ascii_case("true") {
+        return Some(Value::Bool(true));
+    }
+    if text.eq_ignore_ascii_case("false") {
+        return Some(Value::Bool(false));
+    }
+    if text.len() >= 2 && text.starts_with('\'') && text.ends_with('\'') {
+        return Some(Value::Text(text[1..text.len() - 1].replace("''", "'")));
+    }
+    if let Ok(value) = text.parse::<i64>() {
+        return Some(Value::Int(value));
+    }
+    if let Ok(value) = text.parse::<f64>() {
+        return Some(Value::Float(value));
+    }
+    None
 }
 
 /// Prepared plans are reused only while the catalog generation is unchanged.
@@ -530,6 +694,14 @@ mod tests {
         assert_eq!(choice.order_prefix, 1);
         assert!(choice.covering);
         assert!(choice.equality_plan().is_none());
+        assert!(matches!(
+            choice.to_plan(),
+            Plan::IndexLookup {
+                lower: Some(Value::Int(2)),
+                lower_inclusive: false,
+                ..
+            }
+        ));
 
         let contradictory = Expr::Binary {
             op: BinOp::And,
@@ -539,6 +711,40 @@ mod tests {
         assert!(catalog
             .select_index("items", &contradictory, &[], &[])
             .is_none());
+    }
+
+    #[test]
+    fn partial_and_expression_indexes_require_matching_keys() {
+        let mut catalog = Catalog::new();
+        catalog.create_table(table()).unwrap();
+        let mut partial = index("items_a_partial", &["a"]);
+        partial.kind = IndexKind::Partial;
+        partial.predicate = Some("a IS NOT NULL".to_string());
+        catalog.create_index(partial).unwrap();
+
+        let predicate = Expr::eq(Expr::col("a"), Expr::lit(Value::Int(1)));
+        assert!(catalog
+            .select_index("items", &predicate, &[], &[])
+            .is_some());
+        let other = Expr::eq(Expr::col("b"), Expr::lit(Value::Int(1)));
+        assert!(catalog
+            .select_index("items", &other, &[], &[])
+            .is_none());
+
+        let mut catalog = Catalog::new();
+        catalog.create_table(table()).unwrap();
+        let mut expression = index("items_doc", &["doc->$.a"]);
+        expression.kind = IndexKind::Expression;
+        catalog.create_index(expression).unwrap();
+        let predicate = Expr::eq(
+            Expr::path(Expr::col("doc"), "$.a"),
+            Expr::lit(Value::Int(5)),
+        );
+        let choice = catalog
+            .select_index("items", &predicate, &[], &[])
+            .unwrap();
+        assert_eq!(choice.index.name, "items_doc");
+        assert_eq!(choice.equality_keys, vec![Value::Int(5)]);
     }
 
     #[test]

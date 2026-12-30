@@ -110,6 +110,10 @@ pub enum Plan {
         table: String,
         index: String,
         keys: Vec<Value>,
+        lower: Option<Value>,
+        lower_inclusive: bool,
+        upper: Option<Value>,
+        upper_inclusive: bool,
     },
     Filter {
         input: Box<Plan>,

@@ -630,9 +630,9 @@ with no gate regression; the cutover gate compares the live house snapshot befor
   upsert/accessors and a compact `Row`), std-only with no new dependencies.
 - `engine/crates/jawnql-planner`: typed logical query IR vocabulary
   (scan/index lookup/path extract/join/aggregate/order/limit/insert/update/
-  delete/search/expr), typed plan builders, plus an in-memory catalog/DDL registry,
-  ordinary B-tree/unique index selection and a generation-aware prepared-plan cache;
-  no persistence, execution or SQL parser lowering yet.
+  delete/search/expr), typed plan builders, an in-memory catalog/DDL registry,
+  range/partial/expression index selection and a generation-aware prepared-plan
+  cache; no persistence, execution or SQL parser lowering yet.
 - 13 crate tests green (`cargo test -p jawnql-types -p jawnql-planner`). The
   on-disk JDoc binary layout, key dictionary/compression, NULL-bitmap/varint
   and off-page row encoding land with the codec/page/storage crates; the
@@ -643,8 +643,13 @@ with no gate regression; the cutover gate compares the live house snapshot befor
   updates, ordinary B-tree/unique equality/range/order/covering selection and a
   `PlanCache` that recompiles when the catalog generation changes. The planner crate
   passes 17 unit tests and the scoped `t/jawnql-planner*`/`t/jawnql-workspace.t`
-  gates. Persistent catalog/DDL, partial/expression index selection, range-capable
-  IR lowering, storage-backed CRUD and the `JawnOS::DB` adapter remain.
+  gates. Persistent catalog/DDL, executor integration, broader SQL lowering,
+  storage-backed CRUD and the `JawnOS::DB` adapter remain.
+
+- **Slice 3 index-lowering increment (2026-12-30, job 00000785):** `Catalog::select_index`
+  now lowers range bounds into `Plan::IndexLookup`, proves simple partial-index
+  predicates and matches document-path expression keys. The planner crate passes
+  18 unit tests. SQL AST lowering and executor integration remain.
 
 ### Guide and voice retrieval
 
@@ -1227,18 +1232,21 @@ and the outside-repo Android wrapper.
   persisted directory segment validated against the catalog), B+tree indexes
   (composite/unique/partial/expression, prefix-compressed keys), planner
   equality/range/order/covering paths plus a prepared plan cache, storage-backed
+  `read_catalog_root` follows it after reopen), B+tree indexes
+  (composite/unique/partial/expression, prefix-compressed keys), executor integration
+  for planner equality/range/order/covering paths, storage-backed
   scan/insert/update/delete and the direct typed CRUD API, SQL AST to IR lowering
   (boundary with slice 4 / job 704), and the `JawnOS::DB` Perl adapter (boundary
   with slice 6 / job 706; proposed new `lib/JawnOS/DB.pm` rather than editing
   `Database/Bootstrap.pm`).
   Remaining for 703: persistent catalog/DDL/ALTER on the store, B+tree indexes
-  (composite/unique/partial/expression, prefix-compressed keys), partial/expression
-  and range-capable planner lowering, storage-backed scan/insert/update/delete and
-  the direct typed CRUD API, SQL AST to IR lowering (boundary with slice 4 / job
-  704), and the `JawnOS::DB` Perl adapter (boundary with slice 6 / job 706;
-  proposed new `lib/JawnOS/DB.pm` rather than editing `Database/Bootstrap.pm`).
-  The in-memory catalog, ordinary B-tree/unique selection and generation-aware
-  plan cache from job 00000785 are now present.
+  (composite/unique/partial/expression, prefix-compressed keys), executor integration
+  for the new planner plans, storage-backed scan/insert/update/delete and the direct
+  typed CRUD API, SQL AST to IR lowering (boundary with slice 4 / job 704), and the
+  `JawnOS::DB` Perl adapter (boundary with slice 6 / job 706; proposed new
+  `lib/JawnOS/DB.pm` rather than editing `Database/Bootstrap.pm`). The in-memory
+  catalog, range/partial/expression planner selection and generation-aware plan
+  cache from job 00000785 are now present.
 
 **Slice 10 migration/cutover — SQLite importer part 1 (2026-12-30, job 00000710;
 the job stays open for the engine/cutover tail).** `scripts/jawnql_import_sqlite.pl`
