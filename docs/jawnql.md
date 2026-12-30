@@ -662,7 +662,7 @@ with no gate regression; the cutover gate compares the live house snapshot befor
 - `engine/crates/jawnql-planner`: typed logical query IR vocabulary
   (scan/index lookup/path extract/join/aggregate/order/limit/insert/update/
   delete/search/expr), typed plan builders, an in-memory catalog/DDL registry,
-  range/partial/expression index selection, supported SQL DML lowering and a
+  range/partial/expression index selection, supported SQL DML/expression lowering and a
   generation-aware prepared-plan cache; no persistence or execution yet.
 - 13 crate tests green (`cargo test -p jawnql-types -p jawnql-planner`). The
   on-disk JDoc binary layout, key dictionary/compression, NULL-bitmap/varint
@@ -684,9 +684,10 @@ with no gate regression; the cutover gate compares the live house snapshot befor
 
 - **Slice 3 SQL lowering increment (2026-12-30, job 00000785):** `jawnql-planner::lowering`
   lowers supported SELECT/INSERT/UPDATE/DELETE AST and scalar expressions into the
-  typed IR, with explicit errors for unsupported shapes. The planner crate passes
-  21 unit tests and all four query-crate suites are green. Broader SQL expressions/DDL
-  and executor integration remain.
+  typed IR, with explicit errors for unsupported shapes. This increment adds MOD/||,
+  BETWEEN, IN, IS, CASE, CAST and scalar function calls. The planner crate passes
+  23 unit tests, all four query-crate suites and the workspace check are green.
+  DDL lowering and executor integration remain.
 
 ### Guide and voice retrieval
 
@@ -1280,17 +1281,18 @@ and the outside-repo Android wrapper.
   `read_catalog_root` follows it after reopen), B+tree indexes
   (composite/unique/partial/expression, prefix-compressed keys), executor integration
   for planner equality/range/order/covering paths, storage-backed
-  scan/insert/update/delete and the direct typed CRUD API, broader SQL AST to IR
-  lowering (boundary with slice 4 / job 704), and the `JawnOS::DB` Perl adapter (boundary
+  scan/insert/update/delete and the direct typed CRUD API, remaining SQL AST to IR
+  lowering (DDL and unsupported expression forms; boundary with slice 4 / job 704),
+  and the `JawnOS::DB` Perl adapter (boundary
   with slice 6 / job 706; proposed new `lib/JawnOS/DB.pm` rather than editing
   `Database/Bootstrap.pm`).
   Remaining for 703: persistent catalog/DDL/ALTER on the store, B+tree indexes
   (composite/unique/partial/expression, prefix-compressed keys), executor integration
   for the new planner plans, storage-backed scan/insert/update/delete and the direct
-  typed CRUD API, broader SQL expressions/DDL (boundary with slice 4 / job 704), and
+  typed CRUD API, DDL and remaining SQL expression forms (boundary with slice 4 / job 704), and
   the `JawnOS::DB` Perl adapter (boundary with slice 6 / job 706; proposed new
   `lib/JawnOS/DB.pm` rather than editing `Database/Bootstrap.pm`). The in-memory
-  catalog, range/partial/expression planner selection, supported SQL DML lowering
+  catalog, range/partial/expression planner selection, supported SQL DML/expression lowering
   and generation-aware plan cache from job 00000785 are now present.
 
 **Slice 10 migration/cutover — SQLite importer part 1 (2026-12-30, job 00000710;

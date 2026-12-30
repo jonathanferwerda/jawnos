@@ -40,9 +40,13 @@ pub enum BinOp {
     Sub,
     Mul,
     Div,
+    Mod,
+    Concat,
     And,
     Or,
     Like,
+    Glob,
+    Regexp,
 }
 
 /// Unary operator in a scalar expression.
@@ -91,6 +95,20 @@ pub enum Expr {
     Aggregate { kind: AggKind, expr: Box<Expr> },
     /// FTS/BM25 or vector search native operator (slice 5 / 11).
     Search { kind: SearchKind, query: String },
+    Case {
+        when: Box<Expr>,
+        then: Box<Expr>,
+        otherwise: Box<Expr>,
+    },
+    Cast {
+        expr: Box<Expr>,
+        type_name: String,
+    },
+    Function {
+        name: String,
+        args: Vec<Expr>,
+        distinct: bool,
+    },
 }
 
 /// One sort key in an ORDER BY.

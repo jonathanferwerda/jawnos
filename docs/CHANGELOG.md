@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8031 - jawnql-planner: broaden SQL expression lowering Slice 3 non-storage increment for assignment 00000785. Adds MOD, concatenation, BETWEEN, IN, IS, CASE, CAST and scalar function calls to the typed IR lowering, with explicit errors for unsupported forms. DDL lowering and executor integration remain.
 - v0.1.8030 - jawnql slice 7 remainder: signed-peer peer_envelope route to local jawnqld
 - v0.1.8029 - jawnql slice 13: wire Guide/AgentTools capability lookup to the service JawncodeIndex boundary (job 00000868)
 - v0.1.8028 - jawnql: native capability row change-feed importer (slice 13, job 00000786)

@@ -101,6 +101,8 @@ pub fn lower_expr(expr: &SqlExpr, source: &str, table: &str) -> Result<Expr, Low
                 BinaryOp::Sub => BinOp::Sub,
                 BinaryOp::Mul => BinOp::Mul,
                 BinaryOp::Div => BinOp::Div,
+                BinaryOp::Mod => BinOp::Mod,
+                BinaryOp::Concat => BinOp::Concat,
                 _ => return Err(unsupported("binary operator")),
             };
             Ok(Expr::Binary {
@@ -123,11 +125,16 @@ pub fn lower_expr(expr: &SqlExpr, source: &str, table: &str) -> Result<Expr, Low
             if escape.is_some() {
                 return Err(unsupported("LIKE ESCAPE"));
             }
-            if !matches!(op, jawnql_sql_parser::LikeOp::Like) {
-                return Err(unsupported("GLOB/REGEXP/MATCH lowering"));
-            }
+            let op = match op {
+                jawnql_sql_parser::LikeOp::Like => BinOp::Like,
+                jawnql_sql_parser::LikeOp::Glob => BinOp::Glob,
+                jawnql_sql_parser::LikeOp::Regexp => BinOp::Regexp,
+                jawnql_sql_parser::LikeOp::Match => {
+                    return Err(unsupported("MATCH lowering"));
+                }
+            };
             let comparison = Expr::Binary {
-                op: BinOp::Like,
+                op,
                 left: Box::new(lower_expr(expr, source, table)?),
                 right: Box::new(lower_expr(pattern, source, table)?),
             };
@@ -139,6 +146,123 @@ pub fn lower_expr(expr: &SqlExpr, source: &str, table: &str) -> Result<Expr, Low
             } else {
                 Ok(comparison)
             }
+        }
+        SqlExpr::Is { left, right, negated } => {
+            if matches!(&**right, SqlExpr::Literal(SqlLiteral::Null)) {
+                return Ok(Expr::Unary {
+                    op: if *negated { UnOp::IsNotNull } else { UnOp::IsNull },
+                    expr: Box::new(lower_expr(left, source, table)?),
+                });
+            }
+            Ok(Expr::Binary {
+                op: if *negated { BinOp::Ne } else { BinOp::Eq },
+                left: Box::new(lower_expr(left, source, table)?),
+                right: Box::new(lower_expr(right, source, table)?),
+            })
+        }
+        SqlExpr::Between { expr, low, high, negated } => {
+            let value = lower_expr(expr, source, table)?;
+            let low = lower_expr(low, source, table)?;
+            let high = lower_expr(high, source, table)?;
+            let between = Expr::Binary {
+                op: BinOp::And,
+                left: Box::new(Expr::Binary {
+                    op: BinOp::Ge,
+                    left: Box::new(value.clone()),
+                    right: Box::new(low),
+                }),
+                right: Box::new(Expr::Binary {
+                    op: BinOp::Le,
+                    left: Box::new(value),
+                    right: Box::new(high),
+                }),
+            };
+            if *negated {
+                Ok(Expr::Unary {
+                    op: UnOp::Not,
+                    expr: Box::new(between),
+                })
+            } else {
+                Ok(between)
+            }
+        }
+        SqlExpr::InList { expr, list, negated } => {
+            let value = lower_expr(expr, source, table)?;
+            let mut result: Option<Expr> = None;
+            for item in list {
+                let comparison = Expr::Binary {
+                    op: BinOp::Eq,
+                    left: Box::new(value.clone()),
+                    right: Box::new(lower_expr(item, source, table)?),
+                };
+                result = Some(match result {
+                    None => comparison,
+                    Some(previous) => Expr::Binary {
+                        op: BinOp::Or,
+                        left: Box::new(previous),
+                        right: Box::new(comparison),
+                    },
+                });
+            }
+            let result = result.unwrap_or(Expr::Literal(Value::Bool(false)));
+            if *negated {
+                Ok(Expr::Unary {
+                    op: UnOp::Not,
+                    expr: Box::new(result),
+                })
+            } else {
+                Ok(result)
+            }
+        }
+        SqlExpr::Case {
+            operand,
+            whens,
+            else_expr,
+        } => {
+            let operand = operand
+                .as_ref()
+                .map(|expr| lower_expr(expr, source, table))
+                .transpose()?;
+            let mut result = match else_expr {
+                Some(expr) => lower_expr(expr, source, table)?,
+                None => Expr::Literal(Value::Null),
+            };
+            for (when, then) in whens.iter().rev() {
+                let condition = match &operand {
+                    Some(operand) => {
+                        Expr::eq(operand.clone(), lower_expr(when, source, table)?)
+                    }
+                    None => lower_expr(when, source, table)?,
+                };
+                result = Expr::Case {
+                    when: Box::new(condition),
+                    then: Box::new(lower_expr(then, source, table)?),
+                    otherwise: Box::new(result),
+                };
+            }
+            Ok(result)
+        }
+        SqlExpr::Cast { expr, type_name } => Ok(Expr::Cast {
+            expr: Box::new(lower_expr(expr, source, table)?),
+            type_name: type_name.clone(),
+        }),
+        SqlExpr::Function(function) => {
+            let mut args = Vec::with_capacity(function.args.len());
+            for arg in &function.args {
+                match arg {
+                    jawnql_sql_parser::FunctionArg::Expr(expr) => {
+                        args.push(lower_expr(expr, source, table)?);
+                    }
+                    jawnql_sql_parser::FunctionArg::Star => {
+                        return Err(unsupported("function * arguments"));
+                    }
+                }
+            }
+            Ok(Expr::Function {
+                name: function.name.clone(),
+                args,
+                distinct: function.distinct,
+            })
         }
         _ => Err(unsupported("expression form")),
     }
@@ -396,8 +520,37 @@ mod tests {
     }
 
     #[test]
+    fn lowers_between_in_case_cast_and_functions() {
+        let statement = parse_statement(
+            "select case when a > 1 then 'yes' else 'no' end, cast(a as text), coalesce(a, 0) from items where a between 1 and 3 and a in (1, 2)",
+        )
+        .unwrap();
+        let plan = lower_statement(&statement).unwrap();
+        let Plan::Project { columns, .. } = plan else {
+            panic!("expected Project, got {plan:?}");
+        };
+        assert!(matches!(columns[0], Expr::Case { .. }));
+        assert!(matches!(columns[1], Expr::Cast { .. }));
+        assert!(matches!(columns[2], Expr::Function { .. }));
+    }
+
+    #[test]
+    fn lowers_mod_concat_and_in_list() {
+        let statement =
+            parse_statement("select a % 2, a || 'x' from items where a in (1, 2)").unwrap();
+        let plan = lower_statement(&statement).unwrap();
+        let Plan::Project { columns, input } = plan else {
+            panic!("expected Project, got {plan:?}");
+        };
+        assert!(matches!(columns[0], Expr::Binary { op: BinOp::Mod, .. }));
+        assert!(matches!(columns[1], Expr::Binary { op: BinOp::Concat, .. }));
+        assert!(matches!(*input, Plan::Filter { .. }));
+    }
+
+    #[test]
     fn unsupported_shapes_are_errors() {
-        let statement = parse_statement("select * from items where a in (1, 2)").unwrap();
+        let statement =
+            parse_statement("select * from items where exists (select 1 from items)").unwrap();
         assert!(lower_statement(&statement).is_err());
         let statement = parse_statement("select distinct a from items").unwrap();
         assert!(lower_statement(&statement).is_err());
