@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8170 - docs(a11.2): live-host measurements on dev box, box and laptop; phone gap (job 00000331)
+- docs(a11.2): record live-host measurements on dev box, box and laptop (job 00000331)
 - v0.1.8169 - utility controller (F3): caller-policy layer in jawn-utility
 - v0.1.8168 - jawnql slice 6: --auth-token-file local client authentication at Hello (job 00000783, partial)
 - v0.1.8167 - jawnql-sql-parser tests: pin the DDL/constraint battery AST shapes (jawnql slice 3, job 00000785)
