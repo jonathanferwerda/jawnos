@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use jawnql_service::foreground;
-use jawnql_service::ops::{DbLock, KeyHolder};
+use jawnql_service::ops::{self, DbLock, KeyHolder};
 use jawnql_service::policy::{AdaptiveCache, DeviceClass, PowerState};
 use jawnql_service::{transport, ServiceCore, VERSION};
 
@@ -24,6 +24,7 @@ usage:
           [--shun-file PATH] [--node NAME --sync-key-file PATH]
           [--json]
   jawnqld --version | --help
+  jawnqld status|health|doctor|verify|backup|restore ...   (see --help)
 
 The daemon takes the exclusive <db>.lock, opens the encrypted store with the
 house key, binds the local socket (owner-only, default
@@ -143,7 +144,7 @@ fn load_key(args: &Args) -> Result<KeyHolder, String> {
 fn run(args: &[String]) -> Result<String, (u8, String)> {
     let parsed = parse_args(args).map_err(|e| (2u8, format!("jawnqld: {e}\n\n{USAGE}")))?;
     if parsed.help {
-        return Ok(USAGE.to_string());
+        return Ok(format!("{USAGE}\n{}", ops::OPS_USAGE));
     }
     if parsed.version {
         return Ok(format!("jawnqld {VERSION}\n"));
@@ -255,6 +256,17 @@ fn run(args: &[String]) -> Result<String, (u8, String)> {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // An ops subcommand (status/health/doctor/verify/backup/restore) runs
+    // instead of the serve loop; anything else is parsed as serve flags.
+    if let Some(outcome) = ops::run_ops_command(&args) {
+        if !outcome.stdout.is_empty() {
+            print!("{}", outcome.stdout);
+        }
+        if !outcome.stderr.is_empty() {
+            eprint!("{}", outcome.stderr);
+        }
+        return ExitCode::from(outcome.code);
+    }
     match run(&args) {
         Ok(text) => {
             if !text.is_empty() {

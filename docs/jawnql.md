@@ -1034,9 +1034,15 @@ and decode its reports (a restore onto the live database path is refused with
 `engine/crates/jawnql-service/tests/ops_cli.rs` (live status/health and dead
 socket, online backup/restore round trip, offline doctor/verify and corrupt
 store, usage and help); `cargo test -p jawnql-service`,
-`engine_tests.pl --staged --run` and `t/jawnql-service.t` are green. Wiring
-the subcommand dispatch into the daemon entry (`main.rs`) stays with the
-slice 6 core worker.
+`engine_tests.pl --staged --run` and `t/jawnql-service.t` are green. The
+daemon entry (`engine/crates/jawnql-service/src/main.rs`) dispatches an ops
+subcommand before serve mode (`status`, `health`, `doctor`, `verify`, `backup`,
+`restore`) and appends `OPS_USAGE` to `jawnqld --help`; `tests/ops_cli.rs`
+also drives the spawned `jawnqld` binary. Remaining for slice 6: the `IrQuery`
+executor (awaiting the query-core plan codec), a runtime `Power` opcode for
+foreground power changes (the Android wrapper around `--state-file` is
+outside this repo), and the shared adaptive page cache (landed in the
+`v0.1.7979` seam).
 - **Slice 6b JDoc value/codec, planner path indexes, JSON1 dispatch and DataQuery helpers (719, branch `agent/jawnql-jdoc`, child jobs 815/823/825):**
   Landed in parts: `jawnql-types` native document value (`Decimal`/`Uuid`/`Time`,
   canonical decimal, the doc_get/doc_exists/doc_keys/doc_array_each/doc_set/doc_remove

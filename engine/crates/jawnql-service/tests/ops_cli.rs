@@ -318,3 +318,77 @@ fn ops_subcommands_have_usage_and_help() {
     assert_eq!(unexpected.code, 2);
     assert!(unexpected.stderr.contains("unexpected argument"), "stderr: {}", unexpected.stderr);
 }
+
+fn run_bin(items: &[&str]) -> std::process::Output {
+    let bin = env!("CARGO_BIN_EXE_jawnqld");
+    Command::new(bin).args(items).output().expect("run jawnqld")
+}
+
+#[test]
+fn ops_subcommands_run_through_the_jawnqld_binary() {
+    let help = run_bin(&["status", "--help"]);
+    assert!(help.status.success());
+    assert!(String::from_utf8_lossy(&help.stdout).contains("jawnqld status"));
+
+    let verify_help = run_bin(&["verify", "--help"]);
+    assert!(verify_help.status.success());
+    assert!(String::from_utf8_lossy(&verify_help.stdout).contains("usage:"));
+
+    let usage = run_bin(&["status"]);
+    assert_eq!(usage.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&usage.stderr).contains("--socket"));
+
+    let main_help = run_bin(&["--help"]);
+    assert!(main_help.status.success());
+    let text = String::from_utf8_lossy(&main_help.stdout);
+    assert!(text.contains("jawnqld status"), "help: {text}");
+    assert!(text.contains("jawnqld ops subcommands"), "help: {text}");
+
+    let key_hex = "12".repeat(32);
+    let daemon = Daemon::start("binary", &key_hex);
+    let status = run_bin(&["status", "--socket", &daemon.socket_str()]);
+    assert!(
+        status.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&status.stderr)
+    );
+    assert!(String::from_utf8_lossy(&status.stdout).contains("status: "));
+
+    let health = run_bin(&["health", "--socket", &daemon.socket_str(), "--json"]);
+    assert!(health.status.success());
+    assert!(String::from_utf8_lossy(&health.stdout).contains("\"ok\":true"));
+
+    let dead = daemon.dir.join("dead.sock").display().to_string();
+    let down = run_bin(&["health", "--socket", &dead]);
+    assert_eq!(down.status.code(), Some(1));
+
+    daemon.stop();
+
+    // doctor runs offline through the binary too.
+    let dir = temp_dir("binary-doctor");
+    let db = dir.join("house.jawnql");
+    {
+        let _store = jawnql_storage::Store::create(
+            &db,
+            &[0x12u8; 32],
+            0,
+            jawnql_storage::StoreOptions::default(),
+        )
+        .unwrap();
+    }
+    let doctor = run_bin(&[
+        "doctor",
+        "--db",
+        &db.display().to_string(),
+        "--key-hex",
+        &key_hex,
+        "--json",
+    ]);
+    assert!(
+        doctor.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&doctor.stderr)
+    );
+    assert!(String::from_utf8_lossy(&doctor.stdout).contains("\"ok\":true"));
+    let _ = fs::remove_dir_all(&dir);
+}
