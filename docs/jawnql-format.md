@@ -904,8 +904,15 @@ crypto, page or query crate is linked.
   limits, prefix/single-byte fuzz of malformed input, hash and JSON text, JSON text
   parsing, canonical index-key encoding/order and the SQLite JSON1 fixture) plus
   `t/jawnql-format.t` and `t/jawnql-jdoc.t`.
-- **Remaining for slice 6b (job 00000719).** Storage `DOCUMENT` column/page
-  integration and `doc_store` overflow wiring, migration of existing JSON columns
+- **Remaining for slice 6b (job 00000719).** The storage `DOCUMENT`/`doc_store`
+  page wiring landed in `jawnql-storage` (`docstore.rs`): `put_document`
+  encodes canonical JDoc with strings/blobs over 512 bytes placed off-page as
+  chained `DocStore` segment pages, `read_document`/`document_path` resolve
+  overflow through segment chains with offset path reads, and
+  `put_path_index`/`read_path_index` build the first storage path index
+  (order-preserving `encode_index_key` keys, sorted entry segment). Still
+  remaining: planner-side index selection over that index, `doc_store`
+  overflow compression (stored raw, codec 0, today), migration of existing JSON columns
   and `steps_*` views (schema/DataCatalog/DataQuery - Pedro's seam), the
   `JawnOS::DB` adapter (Fran's seam) and the jawnql bench side of the scorecard
   row (the 6b SQLite baseline row is recorded in `docs/jawnql-scorecard.md`).

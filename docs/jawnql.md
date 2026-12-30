@@ -1136,8 +1136,13 @@ and the outside-repo Android wrapper.
   the 6b SQLite baseline scorecard row in `docs/jawnql-scorecard.md` v0.1.7946;
   `docs/jawnql-format.md` §12.7 records the API, the four §12.6 vectors,
   round-trip/malformed/limit tests and the fixture.
-  Remaining under 00000719: storage DOCUMENT/doc_store page wiring and the first
-  storage path index (Fran/703), JSON column/view migration in `database/schema.sql`,
+  Remaining under 00000719: planner-side selection over the storage path
+  index and `doc_store` overflow compression (storage DOCUMENT/doc_store
+  page wiring and the first storage path index landed in `jawnql-storage`
+  `docstore.rs`: `put_document` with off-page strings/blobs over 512 bytes
+  as chained `DocStore` segments, `read_document`/`document_path` offset
+  reads with segment-chain overflow resolution, sorted
+  `put_path_index`/`read_path_index` over `encode_index_key` keys), JSON column/view migration in `database/schema.sql`,
   `DataCatalog.pm` and DataQuery coercion (Pedro/704), the `JawnOS::DB` adapter
   (Fran/703), and the jawnql bench side of the scorecard row. The JSON1 document
   differential cases landed 2026-12-29: `t/fixtures/jawnql-dialect.sql` now carries 53

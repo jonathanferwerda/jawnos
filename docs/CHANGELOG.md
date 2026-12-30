@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8009 - jawnql slice 6b storage: DOCUMENT/doc_store wiring and first storage path index (job 00000719 partial)
 - v0.1.8008 - jawnqld: power ops subcommand for runtime foreground power changes (job 00000783)
 - v0.1.8007 - jawnql-planner: add in-memory catalog and prepared plan cache Slice 3 non-storage increment for assignment 00000785. Adds validated in-memory DDL metadata, ordinary B-tree/unique index selection and catalog-generation-aware prepared plan caching. Persistent storage, partial/expression index selection, SQL lowering and the Perl adapter remain.
 - v0.1.8006 - app_build: link the primary checkout's build inputs into a worktree

@@ -40,6 +40,7 @@ use jawnql_wal::{
     DecodedRecord, RecordPayload, RecordType, WalError, WAL_MAGIC, WAL_VERSION,
 };
 
+pub mod docstore;
 pub mod row;
 pub mod segment;
 pub use jawnql_page::PageType;
