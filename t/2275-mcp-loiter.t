@@ -465,6 +465,24 @@ like($msg_text, qr/loiter: new message for loiter-peer after [\d.]+s:/, 'a new m
 like($msg_text, qr/from sender-agent/, 'with its sender');
 like($msg_text, qr/hello loiter/, 'and its text');
 unlike($msg_text, qr/not for us/, 'a message from a filtered sender does not wake the wait');
+# A leader/team message addressed to a loitering worker wakes its job-loiter
+# even when it is not an assign-with-job (a normal note here).
+my ($jj, $jy) = mcp_loiter_start($fs, 13, {
+	for => 'job', agent => 'loiter-peer', timeout => 8, scope => $S,
+});
+ok(defined $jj && length $jj, 'the job loiter yields a job id') or diag($jy);
+my $w8 = fork_writer(0.4, sub {
+	chdir($mrepo) or exit 2;
+	system($^X, "$mrepo/scripts/agent_claim.pl", 'message',
+		'--to', 'loiter-peer', '--agent', 'leader-x', '--priority', 'normal', '--text', 'leader note while loitering');
+});
+my $job_note_text = mcp_collect_job($fs, $jj, 400);
+waitpid($w8, 0);
+like($job_note_text, qr/loiter: new message for loiter-peer after [\d.]+s \(waiting for a job\)/,
+	'a normal leader note wakes the job-loiter') or diag($job_note_text);
+like($job_note_text, qr/from leader-x/, 'naming the leader');
+like($job_note_text, qr/leader note while loitering/, 'and carrying the message text');
+like($job_note_text, qr/next: read and act now/, 'telling the worker to act');
 my ($fs_code, $fs_err) = mcp_close($fs);
 is($fs_code, 0, 'file/message session exits 0') or diag("stderr: $fs_err");
 

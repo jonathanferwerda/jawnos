@@ -5785,14 +5785,14 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		my $do = $action->{'do'};
 		$do = 'list' unless defined $do && !ref $do && length "$do";
 		$do = lc "$do";
-		my @team_cmds = qw(create join add start remove leader status roster list name send reply receive wait ack result close heartbeat reap peasant feedback);
+		my @team_cmds = qw(create join add start remove leader status roster list name send reply receive wait ack result close heartbeat reap cycle peasant feedback);
 		return 'refused: team do must be one of ' . join(', ', @team_cmds)
 			unless grep { $_ eq $do } @team_cmds;
 		my $agent = &subs::coding_claim_agent($claim_scope);
 		if ($do eq 'peasant') {
 			my $op = lc(defined $action->{'op'} && !ref $action->{'op'} ? "$action->{'op'}" : 'list');
 			$op = 'list' unless length $op;
-			my @pops = qw(register park await park_and_wait list take conscript return yield heartbeat ping reap remove dismiss);
+			my @pops = qw(register park await park_and_wait loiter context loop list take conscript return yield heartbeat ping reap remove dismiss);
 			return 'refused: peasant op must be one of ' . join(', ', @pops)
 				unless grep { $_ eq $op } @pops;
 			my $member = $action->{'member'};
@@ -5801,7 +5801,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			my @pargv = ('peasant', $op, '--json');
 			my $target = (defined $member && length $member) ? $member : $agent;
 			push @pargv, '--agent', $target
-				if $op =~ /^(?:register|park|await|park_and_wait|heartbeat|ping|return|yield|remove|dismiss)$/;
+				if $op =~ /^(?:register|park|await|park_and_wait|loiter|context|loop|heartbeat|ping|return|yield|remove|dismiss)$/;
 			if ($op =~ /^(?:take|conscript)$/) {
 				return 'refused: peasant take wants member for the worker'
 					unless defined $member && length $member;
@@ -5813,12 +5813,16 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			my %pflag = (
 				character => 'character', model => 'model', model_reason => 'model-reason',
 				capabilities => 'capabilities', note => 'note', ttl => 'ttl', leader => 'leader',
-				name => 'name',
+				name => 'name', context => 'context', thread => 'thread',
 			);
 			for my $j (sort keys %pflag) {
 				my $v = $action->{$j};
 				next unless defined $v && !ref $v && length "$v";
 				push @pargv, "--$pflag{$j}", "$v";
+			}
+			if (($op eq 'context' || $op eq 'loop') && defined $action->{'limit'} && !ref $action->{'limit'}
+				&& "$action->{'limit'}" =~ /^\d+$/ && $action->{'limit'} > 0) {
+				push @pargv, '--limit', "$action->{'limit'}";
 			}
 			my $wait_secs = 0;
 			if ($op eq 'await' || $op eq 'park_and_wait') {
@@ -5918,7 +5922,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			my $out = &subs::coding_text_chars(encode_json($ans));
 			return length $out > 8000 ? substr($out, 0, 8000) . "\n... [trimmed]" : $out;
 		}
-		my @argv = ($do, '--json');
+		my @argv = ($do eq 'cycle' ? 'lead-cycle' : $do, '--json');
 		my $member = $action->{'member'};
 		$member = "$member" if defined $member && !ref $member && length "$member";
 		# Messaging/liveness run as the Coding agent (--from sender, --agent mailbox);
@@ -5937,6 +5941,10 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		}
 		push @argv, '--id', "$action->{'id'}"
 			if defined $action->{'id'} && !ref $action->{'id'} && length "$action->{'id'}";
+		if ($do eq 'cycle' && defined $action->{'limit'} && !ref $action->{'limit'}
+			&& "$action->{'limit'}" =~ /^\d+$/ && $action->{'limit'} > 0) {
+			push @argv, '--limit', "$action->{'limit'}";
+		}
 		my %team_flag = (
 			to => 'to', text => 'text', type => 'type', priority => 'priority',
 			correlation_id => 'correlation-id', reply_to => 'reply-to',

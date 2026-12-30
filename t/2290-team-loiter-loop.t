@@ -285,4 +285,37 @@ like($mcp, qr/status: leader/, 'the privacy scope reports status: leader');
 like($mcp, qr/mcp_survey_mark_leader/, 'the server marks a leader scope in the survey state');
 my $mcp_docs = read_file("$root/docs/agent-write-mcp.md");
 like($mcp_docs, qr/status: leader|team lead.*exempt|leader.*exempt.*survey/i, 'the MCP docs describe the leader exemption');
+
+# ---- a leader message wakes a loitering peasant (await) ---------------------
+my ($p5, $pe5) = subs::agent_peasant_register($common, agent => 'pea-5', name => 'Pea Five');
+make_path("$base/messages");
+write_json("$base/messages/00000001.json", { id => '00000001', from => 'lead-loiter', to => 'pea-5', type => 'note', priority => 'normal', text => 'status please', time => time() });
+write_json("$base/messages/00000002.json", { id => '00000002', from => 'lead-loiter', to => 'someone-else', type => 'note', priority => 'normal', text => 'not for pea-5', time => time() });
+write_json("$base/messages/00000003.json", { id => '00000003', from => 'pea-5', to => 'lead-loiter', type => 'note', priority => 'normal', text => 'my own note', time => time() });
+my ($aw2, $aw2e) = subs::agent_peasant_await($common, 'pea-5', wait => 1, since_id => 0, context_pct => 10);
+ok(ref $aw2 eq 'HASH' && !$aw2e, 'a message wakes the awaited peasant') or diag($aw2e // '');
+is($aw2->{'woken'}, 'message', 'the await reports a message wake');
+ok(ref $aw2->{'messages'} eq 'ARRAY' && @{$aw2->{'messages'}} == 1, 'exactly the addressed message is returned');
+is($aw2->{'messages'}[0]{'id'}, '00000001', 'the addressed message is #00000001') if ref $aw2->{'messages'} eq 'ARRAY';
+is($aw2->{'messages'}[0]{'text'}, 'status please', 'the message text is returned') if ref $aw2->{'messages'} eq 'ARRAY';
+ok($aw2->{'loitering'}, 'a message-woken peasant is still loitering');
+ok(subs::agent_peasant_loitering($common, 'pea-5'), 'and its loitering mark stays set');
+my ($aw3) = subs::agent_peasant_await($common, 'pea-5', wait => 0, since_id => 3, context_pct => 10);
+ok(!ref($aw3) || ($aw3->{'woken'} // '') ne 'message', 'a message at or before since_id does not wake the await');
+
+# ---- cycle and loiter are wired into the MCP and Coding team tools -----------
+my $mcp_src = read_file("$root/scripts/agent_write_mcp.pl");
+like($mcp_src, qr/'reap','cycle','peasant'/, 'the MCP jawnos_team action enum offers cycle');
+like($mcp_src, qr/\$do eq 'cycle' \? 'lead-cycle'/, 'the MCP team tool maps cycle to lead-cycle');
+like($mcp_src, qr/loiter\|context\|loop/, 'the MCP peasant ops accept loiter and context');
+like($mcp_src, qr/loiter: new message for/, 'the MCP job-loiter wakes on a new addressed message');
+my $part29_src = read_file("$root/lib/JawnOS/Manager/Part29.pm");
+like($part29_src, qr/heartbeat reap cycle peasant feedback/, 'the Coding team verb accepts cycle');
+like($part29_src, qr/\$do eq 'cycle' \? 'lead-cycle'/, 'the Coding team verb maps cycle to lead-cycle');
+like($part29_src, qr/loiter\|context\|loop/, 'the Coding peasant ops accept loiter and context');
+my $docs2 = read_file("$root/docs/agent-teams.md");
+like($docs2, qr/jawnos_team action:"cycle"|team do:"cycle"/, 'docs name the cycle verb');
+like($docs2, qr/without a job id/, 'docs name the message wake on job-loiter/await');
+like($mcp_docs, qr/`cycle`/, 'the MCP docs name the cycle action');
+like($mcp_docs, qr/without a job id ends the job-loiter/, 'the MCP docs name the job-loiter message wake');
 done_testing();

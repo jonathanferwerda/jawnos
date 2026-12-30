@@ -172,10 +172,13 @@ agent_teams.pl - durable leader/worker teams on the claim/job board
   feedback list [--id T] [--from A] [--kind K] [--status open|addressed|dismissed] [--limit N] [--json]
   feedback status --feedback ID --status open|addressed|dismissed [--from A] [--job J] [--json]
   feedback promote --feedback ID [--from A] [--queue] [--json]   # post a board job, mark addressed; --queue also queues it on the feedback's team
+  lead-cycle --id T [--from A] [--limit N] [--json]   # leader cycle: ready team slices -> loitering members; awaiting means loiter and wait
 
 Peasantry (idle pool, lease capped at 1800s):
   peasant register --agent A [--character C] [--model M] [--thread N] [--host H] [--ttl SECS] [--json]
-  peasant await    --agent A [--character C] [--model M] [--wait SECS] [--json]
+  peasant await    --agent A [--character C] [--model M] [--wait SECS] [--context PCT] [--json]
+  peasant loiter   --agent A [--context PCT] [--json]
+  peasant context  --agent A [--context PCT] [--limit PCT] [--json]
   peasant list     [--status S] [--id TEAM] [--agent A] [--json]
   peasant take     --agent A --id TEAM [--from ACTOR] [--leader L] [--no-notify] [--json]
   peasant move     --agent A --id TEAM|peasantry [--from ACTOR] [--leader L] [--no-notify] [--json]

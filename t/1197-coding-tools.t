@@ -607,6 +607,19 @@ subtest 'team coordinates leader/worker boards via agent_teams.pl' => sub {
 		qr/TEAM: feedback status --json --from coding-agent --feedback 00000003 --status open/,
 		'feedback status falls back to id and passes only the status');
 
+	my $cycle = act({ action => 'team', do => 'cycle', id => 'web' });
+	like($cycle, qr/TEAM: lead-cycle --json --id web/, 'cycle maps to lead-cycle with the team id');
+	unlike($cycle, qr/--from/, 'cycle leaves the leader as the roster leader');
+	my $cycle_lim = act({ action => 'team', do => 'cycle', id => 'web', limit => 2 });
+	like($cycle_lim, qr/--limit 2/, 'cycle passes the limit');
+	my $ploit = act({ action => 'team', do => 'peasant', op => 'loiter' });
+	like($ploit, qr/TEAM: peasant loiter --json --agent \S+/, 'peasant loiter runs as the Coding agent');
+	my $pconf = act({ action => 'team', do => 'peasant', op => 'context', context => 75, limit => 50 });
+	like($pconf, qr/TEAM: peasant context --json --agent \S+/, 'peasant context runs against the agent');
+	like($pconf, qr/--context 75/, 'peasant context passes the context percentage');
+	like($pconf, qr/--limit 50/, 'peasant context passes the limit');
+	my $pawait = act({ action => 'team', do => 'peasant', op => 'await', context => 30 });
+	like($pawait, qr/--context 30/, 'peasant await passes the context percentage');
 	like(act({ action => 'team', do => 'fly' }), qr/^refused: team do must be/,
 		'an unknown team action is refused');
 	like(act({ action => 'team', do => 'add', id => '00000007' }), qr/^refused: team add wants a member/,

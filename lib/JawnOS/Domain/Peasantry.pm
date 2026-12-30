@@ -626,6 +626,103 @@ sub agent_peasant_reap_expired {
 # One pass checks the pool record, the team roster and its assignments; the
 # loop sleeps between passes (no busy-poll) and never outlives the 30-minute
 # park ceiling. At the cap the record is off lease and removed.
+# New messages addressed to the peasant since its loiter began: the await's
+# message wake. A leader's note, reply or assign (with or without a job id)
+# ends the wait so the worker reads and acts instead of loitering past it.
+sub _peasant_mail_since {
+	my ($common, $given) = @_;
+	return int($given) if defined $given && !ref $given && "$given" =~ /^\d+$/;
+	my $since = 0;
+	my $mdir = agent_team_messages_dir($common);
+	if (defined $mdir && length $mdir && -d $mdir && opendir(my $dh, $mdir)) {
+		for my $n (readdir($dh)) {
+			$since = $1 + 0 if $n =~ /^(\d+)\.json$/ && ($1 + 0) > $since;
+		}
+		closedir $dh;
+	}
+	return $since;
+}
+
+sub _peasant_mail_for {
+	my ($common, $m, $agent) = @_;
+	return 0 unless ref $m eq 'HASH' && agent_peasant_valid_agent($agent);
+	my $prio = lc($m->{'priority'} // 'normal');
+	return 1 if $prio eq 'emergency';
+	for my $a (@{ ref $m->{'to_agents'} eq 'ARRAY' ? $m->{'to_agents'} : [] }) {
+		return 1 if defined $a && !ref $a && "$a" eq "$agent";
+	}
+	my $name = eval { &subs::agent_name_for($common, $agent) } // '';
+	$name = '' unless defined $name && !ref $name;
+	my @to;
+	push @to, $m->{'to'} if defined $m->{'to'} && !ref $m->{'to'};
+	for my $raw (@to) {
+		for my $t (split /,/, $raw) {
+			$t =~ s/^\s+|\s+$//g;
+			next unless length $t;
+			return 1 if $t eq 'all' || $t eq "$agent";
+			return 1 if length $name && lc($t) eq lc($name);
+			if ($t =~ m{^team:([A-Za-z0-9_.-]+)/(.+)$}) {
+				my ($tid, $who) = ($1, $2);
+				$who =~ s/^\s+|\s+$//g;
+				return 1 if $who eq "$agent";
+				return 1 if length $name && lc($who) eq lc($name);
+				my $roster = agent_team_read_json(agent_team_teams_dir($common) . "/$tid.json");
+				my $lead = ref $roster eq 'HASH' ? ($roster->{'leader'} // '') : '';
+				return 1 if length $lead && $lead eq "$agent" && $who eq 'leader';
+			}
+		}
+	}
+	if (defined $m->{'to'} && !ref $m->{'to'} && $m->{'to'} eq 'leader') {
+		my $team = agent_peasant_team_for($common, $agent);
+		if (length $team) {
+			my $roster = agent_team_read_json(agent_team_teams_dir($common) . "/$team.json");
+			my $lead = ref $roster eq 'HASH' ? ($roster->{'leader'} // '') : '';
+			return 1 if length $lead && $lead eq "$agent";
+		}
+	}
+	return 0;
+}
+
+# Scan the shared messages dir for new messages addressed to the agent. The
+# directory is stat-keyed so an unchanged board is not re-read; only files
+# newer than $since are decoded once. Returns an arrayref of message hashes.
+sub _peasant_new_mail {
+	my ($common, $agent, $since, $state) = @_;
+	return [] unless agent_peasant_valid_agent($agent);
+	$state = {} unless ref $state eq 'HASH';
+	my $mdir = agent_team_messages_dir($common);
+	return [] unless defined $mdir && length $mdir && -d $mdir;
+	my @st = stat($mdir);
+	my $sig = @st ? join(':', $st[1], $st[7], $st[9]) : '';
+	my $now = _peasant_now();
+	if (length $sig && defined $state->{'sig'} && $state->{'sig'} eq $sig
+		&& $state->{'scanned'} && $now < (($st[9] || 0) + 2)) {
+		return $state->{'pending'} || [];
+	}
+	$state->{'sig'} = $sig;
+	$state->{'scanned'} = 1;
+	opendir(my $dh, $mdir) or return [];
+	my @ids = sort { $a <=> $b } map { /^(\d+)\.json$/ ? $1 + 0 : () } readdir($dh);
+	closedir $dh;
+	my %seen = %{ ref $state->{'seen'} eq 'HASH' ? $state->{'seen'} : {} };
+	my @out;
+	my $base = $since + 0;
+	for my $mid (@ids) {
+		next if $mid <= $base;
+		next if $seen{$mid}++;
+		my $m = agent_team_read_json(sprintf('%s/%08d.json', $mdir, $mid));
+		next unless ref $m eq 'HASH';
+		$m->{'id'} = sprintf('%08d', $mid) unless defined $m->{'id'} && !ref $m->{'id'} && length "$m->{'id'}";
+		my $from = defined $m->{'from'} && !ref $m->{'from'} ? "$m->{'from'}" : '';
+		next if length $from && $from eq "$agent";
+		next unless _peasant_mail_for($common, $m, $agent);
+		push @out, $m;
+	}
+	$state->{'seen'} = \%seen;
+	$state->{'pending'} = \@out;
+	return \@out;
+}
+
 sub agent_peasant_await {
 	my ($common, $agent, %a) = @_;
 	return (undef, 'agent required') unless agent_peasant_valid_agent($agent);
@@ -655,6 +752,8 @@ sub agent_peasant_await {
 	my $cap = $parked + $MAX_LEASE;
 	my $deadline = $now0 + $wait;
 	$deadline = $cap if $cap < $deadline;
+	my $since = _peasant_mail_since($common, $a{'since_id'});
+	my $msg_state = {};
 	my $found;
 	while (1) {
 		my $r = agent_peasant_load($common, $agent);
@@ -694,6 +793,17 @@ sub agent_peasant_await {
 				last;
 			}
 		}
+		# A new team/leader message addressed to the worker wakes the await so
+		# it is never left loitering past an instruction (a note, a reply, an
+		# assign without a job id). The job wake above still wins when one is
+		# assigned.
+		my $mail = _peasant_new_mail($common, $agent, $since, $msg_state);
+		if (ref $mail eq 'ARRAY' && @$mail) {
+			my $roster_m = length $team_id ? agent_team_read_json(agent_team_teams_dir($common) . "/$team_id.json") : undef;
+			$found = { peasant => $r, team => $roster_m, team_id => $team_id, status => $status,
+				messages => $mail, woken => 'message', loitering => 1 };
+			last;
+		}
 		my $t = _peasant_now();
 		if ($t >= $cap || ($r->{'lease_until'} && int($r->{'lease_until'}) <= $t)) {
 			unlink agent_peasant_path($common, $agent);
@@ -710,6 +820,9 @@ sub agent_peasant_await {
 	$found->{'waited'} = int(_peasant_now() - $now0) if ref $found eq 'HASH';
 	if (ref $found eq 'HASH') {
 		if ($found->{'pending'}) {
+			eval { agent_peasant_loiter_mark($common, $agent); $found->{'loitering'} = 1; };
+		}
+		elsif (($found->{'woken'} // '') eq 'message') {
 			eval { agent_peasant_loiter_mark($common, $agent); $found->{'loitering'} = 1; };
 		}
 		elsif (!$found->{'off_lease'}) {
