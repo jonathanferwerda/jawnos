@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8034 - jawnql-service: lower read capability to query IR (slice 13, job 00000786)
 - v0.1.8033 - app: retire the old app sibling from agent_write; mobile_build dry-run test
 - v0.1.8032 - jawnql slice 6b storage: doc_store overflow compression policy (job 00000719 partial)
 - v0.1.8031 - jawnql-planner: broaden SQL expression lowering Slice 3 non-storage increment for assignment 00000785. Adds MOD, concatenation, BETWEEN, IN, IS, CASE, CAST and scalar function calls to the typed IR lowering, with explicit errors for unsupported forms. DDL lowering and executor integration remain.

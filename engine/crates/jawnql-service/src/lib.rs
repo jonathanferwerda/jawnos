@@ -40,6 +40,8 @@ use std::path::PathBuf;
 
 /// Native jawncode at the service boundary (slice 13).
 pub mod jawncode;
+/// Native jawncode read lowering to the query IR (slice 13).
+pub mod jawncode_ir;
 #[cfg(feature = "service")]
 pub mod embedded;
 #[cfg(feature = "service")]

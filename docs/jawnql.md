@@ -562,6 +562,17 @@ serve native rows through this importer. Additive only. Tests:
 progress (no completion trailer): remaining is read capability/program lowering
 to query IR and the Guide/AgentTools call-site wiring.
 
+**Slice 13 read lowering — `lower_capability_read` (2026-12-30, job 00000786,
+partial; branch `agent/jawnql-jawncode-ir`).**
+`engine/crates/jawnql-service/src/jawncode_ir.rs` lowers a read-capability
+lookup into the landed query-core IR (`jawnql-planner` is now an additive
+dependency of `jawnql-service`): `lower_capability_read(query, surface, app, limit)`
+builds `Plan::Limit -> Plan::Project(name, ir) -> [Plan::Filter(surfaces)] ->
+[Plan::Filter(app)] -> Plan::Search{ Fts } -> Plan::Scan(jawncode_index)`.
+Additive only; no storage or query-crate edits. Program-step lowering (the
+`Step` retry/optional/fallback wrapper) remains, as do the Guide/AgentTools
+call sites (00000027/00000868). Tests: `jawncode_ir::tests`.
+
 ### SQLite comparison scorecard
 
 The measurement is a board-visible artifact from slice 0 onward. `scripts/jawnql_scorecard.pl` runs
