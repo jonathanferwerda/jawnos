@@ -759,4 +759,55 @@ for my $cid ($croot, $cslice, $cgrand) {
 my $cafter = $JSON->decode($out);
 ok(!grep({ $_->{id} eq $croot || $_->{id} eq $cslice || $_->{id} eq $cgrand } @{ $cafter->{jobs} || [] }), 'the list has no cascade jobs');
 
+# 26. A stale Coding thread link on an open job is cleared on reconcile, so the
+# dead thread stops blocking sibling slices in the gate.
+($rc, $out) = job_cmd($repo, 'post', '--json', '--agent', 'stale-a',
+	'--title', 'stale thread open', '--paths', 'lib/StaleThread.pm');
+my $st_g = $JSON->decode($out)->{job};
+($rc, $out) = job_cmd($repo, 'post', '--json', '--agent', 'stale-a',
+	'--title', 'stale thread sibling', '--paths', 'lib/StaleThread.pm');
+my $st_h = $JSON->decode($out)->{job};
+($rc, $out) = job_cmd($repo, 'link', '--id', $st_g->{id},
+	'--thread', 'slice-00000900', '--host', 'dev', '--json');
+is($rc, 0, 'the open job is linked to a thread');
+($rc, $out) = job_cmd($repo, 'gate', '--id', $st_h->{id}, '--json');
+is($rc, 0, 'gate succeeds while a sibling carries a stale thread');
+is($JSON->decode($out)->{ready}, 1, 'a stale open thread no longer blocks a sibling slice');
+my $st_g_after = json_file("$jobs_dir/$st_g->{id}.json");
+ok(!defined $st_g_after->{thread}, 'the stale thread link is cleared');
+ok(!defined $st_g_after->{host}, 'the stale thread host is cleared');
+ok(!defined $st_g_after->{thread_started_at}, 'the stale thread start is cleared');
+is($st_g_after->{status}, 'open', 'the job stays open');
+ok($st_g_after->{thread_unlinked_at}, 'the reconcile stamps when the thread was unlinked');
+
+# 27. Reopening an in-progress job whose claim is gone clears its thread too.
+($rc, $out) = job_cmd($repo, 'post', '--json', '--agent', 'stale-b',
+	'--title', 'stale thread reopened', '--paths', 'lib/StaleReopen.pm');
+my $st_k = $JSON->decode($out)->{job};
+($rc, $out) = job_cmd($repo, 'link', '--id', $st_k->{id},
+	'--thread', 'slice-00000901', '--host', 'dev', '--json');
+is($rc, 0, 'the reopen job is linked to a thread');
+($rc, $out) = job_cmd($repo, 'status', '--id', $st_k->{id},
+	'--status', 'planning', '--agent', 'stale-b', '--json');
+is($rc, 0, 'the linked job starts planning');
+($rc, $out) = claim_cmd($repo, 'claim', '--goal', 'stale reopen claim',
+	'--paths', 'lib/StaleReopen.pm', '--task', 'stale-reopen', '--agent', 'stale-b', '--force', '--no-job');
+is($rc, 0, 'the reopen claim succeeds');
+my ($st_claim) = $out =~ /claimed (\d+)/;
+ok($st_claim, 'the reopen claim id is printed');
+($rc, $out) = job_cmd($repo, 'take', '--id', $st_k->{id}, '--claim', $st_claim,
+	'--status', 'building', '--agent', 'stale-b', '--json');
+is($rc, 0, 'the job is taken with a linked claim');
+my $st_k_taken = json_file("$jobs_dir/$st_k->{id}.json");
+is($st_k_taken->{thread}, 'slice-00000901', 'the job carries the thread while in progress');
+unlink "$claims_dir/$st_claim.json" or die "unlink claim $st_claim: $!";
+($rc, $out) = job_cmd($repo, 'gate', '--id', $st_k->{id}, '--json');
+is($rc, 0, 'gate succeeds after the claim vanished');
+my $st_k_after = json_file("$jobs_dir/$st_k->{id}.json");
+is($st_k_after->{status}, 'open', 'the stale in-progress job is reopened');
+ok(!defined $st_k_after->{thread}, 'reopening clears the linked thread');
+ok(!defined $st_k_after->{host}, 'reopening clears the linked host');
+ok(!defined $st_k_after->{claimed_by}, 'reopening clears the claimant');
+is($st_k_after->{reopened_from_claim}, $st_claim, 'reopening names the gone claim');
+
 done_testing;

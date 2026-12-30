@@ -80,7 +80,10 @@ worktree and paths the way `jawnos_write` names them:
   the Coding agent's `claim` and `job` verbs pass their conversation's thread. Linking or
   starting a slice records the coding thread's agent id (`coding-agent/<privacy scope>`) as the
   planning owner, so the thread's own claim is not refused as someone else's job. After the
-  claim is written, the linked slice is taken (`agent_jobs.pl take --claim`).
+  claim is written, the linked slice is taken (`agent_jobs.pl take --claim`). A stale `thread` never
+  holds the gate: `reconcile_stale_jobs` clears `thread`/`host` when a linked run's claim is gone
+  or stale (reopening the job) and unlinks an open job whose thread has no live claim, so a failed
+  Coding run cannot keep its paths blocked (job 00000859).
 - **Writes require a claimed slice.** `agent_write.pl`, `jawnos_write`, `jawnos_patch` and `jawnos_cat` run
   `agent_claim.pl write-guard` before changing a file: the writing worktree must hold an active
   claim whose linked slice is not done and not held by another agent/worktree/claim, otherwise the

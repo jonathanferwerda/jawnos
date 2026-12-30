@@ -534,41 +534,64 @@ sub take_claim_stale {
 
 # A job still in an in-progress phase whose linked claim is gone or stale (and
 # whose work has not landed, so status is not done) goes back to open, clearing
-# the holder fields for the next agent. A job carrying completion stamps is
-# finished work whose status never flipped: mark it done, never reopen it
-# (a leader handing out reopened completed jobs was the incident behind
-# goodbye-before-return). Caller holds the board lock.
+# the holder fields for the next agent. The linked Coding `thread` is cleared
+# with them: the run that held the claim ended or failed, and an open job
+# carrying a stale `thread` makes job_gate treat it as an active worker and
+# block every slice sharing its paths. An open job left with a `thread` and no
+# live claim backing it is unlinked the same way. A job carrying completion
+# stamps is finished work whose status never flipped: mark it done, never
+# reopen it (a leader handing out reopened completed jobs was the incident
+# behind goodbye-before-return). Caller holds the board lock.
 sub reconcile_stale_jobs_unlocked {
 	my ($board, $jdir, $jobs, $now) = @_;
 	$now = time unless defined $now;
-	my %live;
+	my (%live, %live_job);
 	for my $c (read_claims($board)) {
 		next if take_claim_stale($c);
 		my $cid = pad_id($c->{'id'} // '');
-		$live{$cid} = $c if length $cid;
+		next unless length $cid;
+		$live{$cid} = $c;
+		my $jid = pad_id($c->{'job_id'} // '');
+		$live_job{$jid} = 1 if length $jid;
 	}
 	my @reopened;
 	for my $job (@{$jobs || []}) {
 		next unless ref $job eq 'HASH';
 		my $st = lc($job->{'status'} // 'open');
-		next unless $st =~ /^(?:claimed|planning|building|testing)$/;
-		my $cid = pad_id($job->{'claim_id'} // '');
-		next unless length $cid;
-		next if $live{$cid};
-		my $completed = length($job->{'completed_at'} // '') || length($job->{'completed_by'} // '')
-			|| length($job->{'completed_claim_id'} // '');
-		if (!$completed) {
-			$job->{'status'} = 'open';
-			delete @{$job}{qw(claimed_by claimed_at claim_id worktree branch completed_by completed_at completed_claim_id auto_closed_by_job)};
-			$job->{'reopened_at'} = $now;
-			$job->{'reopened_from_claim'} = $cid;
+		if ($st =~ /^(?:claimed|planning|building|testing)$/) {
+			my $cid = pad_id($job->{'claim_id'} // '');
+			next unless length $cid;
+			next if $live{$cid};
+			my $completed = length($job->{'completed_at'} // '') || length($job->{'completed_by'} // '')
+				|| length($job->{'completed_claim_id'} // '');
+			if (!$completed) {
+				$job->{'status'} = 'open';
+				delete @{$job}{qw(claimed_by claimed_at claim_id worktree branch completed_by completed_at completed_claim_id auto_closed_by_job thread host thread_started_at)};
+				$job->{'reopened_at'} = $now;
+				$job->{'reopened_from_claim'} = $cid;
+			}
+			else {
+				$job->{'status'} = 'done';
+			}
+			$job->{'updated_at'} = $now;
+			write_job($jdir, $job);
+			push @reopened, $job unless $completed;
+			next;
 		}
-		else {
-			$job->{'status'} = 'done';
+		# An open job whose Coding thread link is not backed by a live claim is
+		# orphaned: its run ended or failed. Unlink it so job_gate stops treating
+		# the dead thread as an active worker on its paths.
+		if ($st eq 'open' && length($job->{'thread'} // '')) {
+			my $jid = pad_id($job->{'id'} // '');
+			my $cid = pad_id($job->{'claim_id'} // '');
+			next if length $cid && $live{$cid};
+			next if length $jid && $live_job{$jid};
+			delete @{$job}{qw(thread host thread_started_at)};
+			$job->{'thread_unlinked_at'} = $now;
+			$job->{'updated_at'} = $now;
+			write_job($jdir, $job);
+			push @reopened, $job;
 		}
-		$job->{'updated_at'} = $now;
-		write_job($jdir, $job);
-		push @reopened, $job unless $completed;
 	}
 	return @reopened;
 }
