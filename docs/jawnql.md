@@ -503,6 +503,22 @@ stay in the Perl policy layer — the crate carries
 evaluation. No `Jawn-Job:` trailer lands until
 that acceptance is met.
 
+**Slice 13 service boundary — `JawncodeIndex` (2026-12-30, job 00000786,
+partial; branch `agent/jawnql-jawncode-service`).**
+`engine/crates/jawnql-service/src/jawncode.rs` adds `JawncodeIndex`, the
+service-side wrapper over `jawnql_jawncode::CapabilityRegistry` (`jawnql-service`
+now depends on `jawnql-jawncode`): `from_sources`/`add_source`,
+`documents()`/`document(name)` expose `JawncodeIndexDocument` (name,
+`to_fts_fields()` FTS mirror fields, `search_text()`, compiled `ir`,
+`source_hash`) ready for the storage/change-feed wiring, and
+`lookup_best`/`search` are the Guide/voice one-call capability-plus-plan
+boundary. Additive only; no `engine/crates/jawnql-storage` edits. Tests:
+`jawncode::tests` (documents carry FTS fields and search text; one-call lookup
+returns the capability and plan; registry removal by name). Partial slice-13
+progress (no completion trailer): remaining is persisting the FTS/vector rows in
+`jawnql-fts`, the change-feed/emit importer, and read capability/program
+lowering to query IR.
+
 ### SQLite comparison scorecard
 
 The measurement is a board-visible artifact from slice 0 onward. `scripts/jawnql_scorecard.pl` runs
