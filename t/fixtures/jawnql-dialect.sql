@@ -88,6 +88,9 @@ INSERT INTO probe_doc (id, doc) VALUES
   (1, '{"a": {"b": [1, 2, 3]}, "k": "v", "flag": true}'),
   (2, '{"a": {"b": [4]}, "k": "w"}');
 
+CREATE TABLE probe_doc_bin (id INTEGER PRIMARY KEY, doc BLOB);
+INSERT INTO probe_doc_bin (id, doc) SELECT id, jsonb(doc) FROM probe_doc;
+
 -- ---- transaction and savepoint --------------------------------------------
 -- @feature transaction,savepoint
 BEGIN;
@@ -233,6 +236,69 @@ SELECT json_object('a', 1, 'b', json_array(1, 2)) AS obj,
        json_group_array(name) AS names
 FROM probe WHERE grp = 'a';
 
+-- @case json_mutation_query
+-- @feature json1,json_path
+SELECT json_set('{"a":1,"b":2}', '$.a', 9, '$.c', 3) AS doc_set,
+       json_insert('{"a":1}', '$.a', 9, '$.b', 2) AS doc_insert,
+       json_replace('{"a":1}', '$.a', 9, '$.b', 2) AS doc_replace,
+       json_remove('{"a":1,"b":2}', '$.a') AS doc_remove,
+       json_set('[1,2,3]', '$[1]', 20, '$[#]', 4) AS arr_set;
+
+-- @case json_patch_query
+-- @feature json1
+SELECT json_patch('{"a":1,"b":2}', '{"b":3,"c":4}') AS patched,
+       json_patch('{"a":1}', '{"a":null}') AS removed,
+       json_quote('a"b') AS quoted;
+
+-- @case json_valid_query
+-- @feature json1
+SELECT json_valid('{"a":1}') AS ok_obj, json_valid('[1,2]') AS ok_arr,
+       json_valid('{"a":') AS bad_missing, json_valid('not json') AS bad_text,
+       json_valid('{"a":1} trailing') AS bad_trailing, json_valid('') AS empty,
+       json_valid(NULL) AS null_arg, json_valid(' {"a":1} ') AS ws;
+
+-- @case json_nested_quoted_query
+-- @feature json1,json_path,json_operator
+SELECT json_extract('{"a.b": {"c d": [10, {"e": "x"}]}}', '$."a.b"."c d"[1].e') AS nested,
+       '{"a.b": {"c d": [10, 20]}}' -> '$."a.b"."c d"[1]' AS arrow,
+       '{"a.b": {"c d": [10, 20]}}' ->> '$."a.b"."c d"[1]' AS arrow_text,
+       typeof('{"a.b": {"c d": [10, 20]}}' -> '$."a.b"."c d"[1]') AS arrow_type,
+       typeof('{"a.b": {"c d": [10, 20]}}' ->> '$."a.b"."c d"[1]') AS arrow_text_type;
+
+-- @case json_type_length_query
+-- @feature json1,json_path
+SELECT json_array_length('[1,2,3]') AS array_len,
+       json_array_length('{"a":[1,2]}', '$.a') AS path_len,
+       json_array_length('{"a":1}', '$.z') AS missing_len,
+       json_type('{"a":null,"b":true,"c":false,"d":1,"e":1.5,"f":"s","g":[],"h":{}}', '$.a') AS t_null,
+       json_type('{"a":null,"b":true,"c":false,"d":1,"e":1.5,"f":"s","g":[],"h":{}}', '$.b') AS t_true,
+       json_type('{"a":null,"b":true,"c":false,"d":1,"e":1.5,"f":"s","g":[],"h":{}}', '$.c') AS t_false,
+       json_type('{"a":null,"b":true,"c":false,"d":1,"e":1.5,"f":"s","g":[],"h":{}}', '$.d') AS t_int,
+       json_type('{"a":null,"b":true,"c":false,"d":1,"e":1.5,"f":"s","g":[],"h":{}}', '$.e') AS t_real,
+       json_type('{"a":null,"b":true,"c":false,"d":1,"e":1.5,"f":"s","g":[],"h":{}}', '$.f') AS t_text,
+       json_type('{"a":null,"b":true,"c":false,"d":1,"e":1.5,"f":"s","g":[],"h":{}}', '$.g') AS t_array,
+       json_type('{"a":null,"b":true,"c":false,"d":1,"e":1.5,"f":"s","g":[],"h":{}}', '$.h') AS t_object,
+       json_type('{"a":1}', '$.z') AS t_missing,
+       json_type('[1]') AS t_root_array;
+
+-- @case json_group_query
+-- @feature json1
+SELECT json_group_array(name ORDER BY id) AS names,
+       json_group_object(name, score ORDER BY id) AS pairs,
+       json_group_array(tag ORDER BY id) AS tags
+FROM (SELECT 1 AS id, 'a' AS name, 10 AS score, NULL AS tag
+      UNION ALL SELECT 2, 'b', 20, 'x');
+
+-- @case json_doc_parity_query
+-- @feature json1,json_path,json_operator
+SELECT t.id AS id,
+       json_extract(t.doc, '$.a.b[0]') = json_extract(b.doc, '$.a.b[0]') AS same_extract,
+       json_type(t.doc, '$.a.b') = json_type(b.doc, '$.a.b') AS same_type,
+       json_array_length(t.doc, '$.a.b') = json_array_length(b.doc, '$.a.b') AS same_length,
+       (t.doc ->> '$.k') = (b.doc ->> '$.k') AS same_operator,
+       typeof(t.doc) AS text_type, typeof(b.doc) AS binary_type
+FROM probe_doc t JOIN probe_doc_bin b ON b.id = t.id ORDER BY t.id;
+
 -- @case upsert_returning
 -- @feature upsert,returning
 INSERT INTO probe_copy (id, name) VALUES (1, 'one-updated')
@@ -349,6 +415,18 @@ PRAGMA integrity_check;
 -- @error not_null_violation
 -- @feature not_null
 INSERT INTO probe (name, grp, score, note) VALUES (NULL, 'e', 1, 'n7');
+
+-- @error json_malformed_extract
+-- @feature json1,json_path
+SELECT json_extract('{"a":', '$.a');
+
+-- @error json_malformed_set
+-- @feature json1,json_path
+SELECT json_set('{bad}', '$.a', 1);
+
+-- @error json_bad_path
+-- @feature json1,json_path
+SELECT json_extract('{"a":1}', 'bad');
 
 -- @error unique_violation
 -- @feature unique_constraint

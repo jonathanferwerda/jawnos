@@ -17,11 +17,11 @@
          "setup@66"
       ],
       "analyze" : [
-         "setup@111"
+         "setup@114"
       ],
       "attach" : [
          "attach_query",
-         "setup@103"
+         "setup@106"
       ],
       "autoincrement" : [
          "setup@26",
@@ -71,11 +71,11 @@
       ],
       "delete" : [
          "delete_limit_state",
-         "setup@123"
+         "setup@126"
       ],
       "delete_limit" : [
          "delete_limit_state",
-         "setup@123"
+         "setup@126"
       ],
       "distinct" : [
          "distinct_case"
@@ -123,8 +123,8 @@
          "in_between"
       ],
       "insert" : [
-         "setup@323",
-         "setup@33"
+         "setup@33",
+         "setup@389"
       ],
       "insert_select" : [
          "setup@39"
@@ -136,18 +136,37 @@
          "join_union"
       ],
       "json1" : [
+         "json_bad_path",
          "json_construct_query",
+         "json_doc_parity_query",
          "json_each_query",
          "json_extract_query",
-         "json_operator_query"
+         "json_group_query",
+         "json_malformed_extract",
+         "json_malformed_set",
+         "json_mutation_query",
+         "json_nested_quoted_query",
+         "json_operator_query",
+         "json_patch_query",
+         "json_type_length_query",
+         "json_valid_query"
       ],
       "json_operator" : [
+         "json_doc_parity_query",
+         "json_nested_quoted_query",
          "json_operator_query"
       ],
       "json_path" : [
+         "json_bad_path",
+         "json_doc_parity_query",
          "json_each_query",
          "json_extract_query",
-         "json_operator_query"
+         "json_malformed_extract",
+         "json_malformed_set",
+         "json_mutation_query",
+         "json_nested_quoted_query",
+         "json_operator_query",
+         "json_type_length_query"
       ],
       "like" : [
          "like_escape",
@@ -182,7 +201,7 @@
       ],
       "pragma" : [
          "pragma_query",
-         "setup@117"
+         "setup@120"
       ],
       "pragma_table_info" : [
          "alter_add_column_query",
@@ -195,7 +214,7 @@
          "types_affinity"
       ],
       "reindex" : [
-         "setup@114"
+         "setup@117"
       ],
       "returning" : [
          "upsert_returning"
@@ -204,7 +223,7 @@
          "rowid_query"
       ],
       "savepoint" : [
-         "setup@93",
+         "setup@96",
          "transaction_state"
       ],
       "select" : [
@@ -226,11 +245,11 @@
          "math_string"
       ],
       "transaction" : [
-         "setup@93",
+         "setup@96",
          "transaction_state"
       ],
       "trigger" : [
-         "setup@323",
+         "setup@389",
          "setup@56",
          "trigger_query"
       ],
@@ -247,7 +266,7 @@
          "setup@36"
       ],
       "update_from" : [
-         "setup@127",
+         "setup@130",
          "update_from_state"
       ],
       "upsert" : [
@@ -255,7 +274,7 @@
          "upsert_state"
       ],
       "vacuum" : [
-         "setup@108"
+         "setup@111"
       ],
       "values_standalone" : [
          "values_list"
@@ -1204,6 +1223,86 @@
             ],
             "sha256" : "225708ded9acc7b5bbe91dc4a0a535e73de42314c20ec278524681354f63eda2"
          },
+         "json_doc_parity_query" : {
+            "columns" : [
+               "id",
+               "same_extract",
+               "same_type",
+               "same_length",
+               "same_operator",
+               "text_type",
+               "binary_type"
+            ],
+            "features" : [
+               "json1",
+               "json_path",
+               "json_operator"
+            ],
+            "row_count" : 2,
+            "rows" : [
+               [
+                  [
+                     "integer",
+                     "1"
+                  ],
+                  [
+                     "integer",
+                     "1"
+                  ],
+                  [
+                     "integer",
+                     "1"
+                  ],
+                  [
+                     "integer",
+                     "1"
+                  ],
+                  [
+                     "integer",
+                     "1"
+                  ],
+                  [
+                     "text",
+                     "text"
+                  ],
+                  [
+                     "text",
+                     "blob"
+                  ]
+               ],
+               [
+                  [
+                     "integer",
+                     "2"
+                  ],
+                  [
+                     "integer",
+                     "1"
+                  ],
+                  [
+                     "integer",
+                     "1"
+                  ],
+                  [
+                     "integer",
+                     "1"
+                  ],
+                  [
+                     "integer",
+                     "1"
+                  ],
+                  [
+                     "text",
+                     "text"
+                  ],
+                  [
+                     "text",
+                     "blob"
+                  ]
+               ]
+            ],
+            "sha256" : "75a056092e6831bb01e3c1437458b879fac20dca3a1c8742376dd94cc319cce5"
+         },
          "json_each_query" : {
             "columns" : [
                "id",
@@ -1353,6 +1452,113 @@
             ],
             "sha256" : "baf358e2d20387c627bb5602a607229321fc58ee59773bfae3ed4d5732a9e9bc"
          },
+         "json_group_query" : {
+            "columns" : [
+               "names",
+               "pairs",
+               "tags"
+            ],
+            "features" : [
+               "json1"
+            ],
+            "row_count" : 1,
+            "rows" : [
+               [
+                  [
+                     "text",
+                     "[\"a\",\"b\"]"
+                  ],
+                  [
+                     "text",
+                     "{\"a\":10,\"b\":20}"
+                  ],
+                  [
+                     "text",
+                     "[null,\"x\"]"
+                  ]
+               ]
+            ],
+            "sha256" : "b2ab72cc435e4697172b205fdc40a7a9c41e483c2016cb4dfb1f2a713dcc1032"
+         },
+         "json_mutation_query" : {
+            "columns" : [
+               "doc_set",
+               "doc_insert",
+               "doc_replace",
+               "doc_remove",
+               "arr_set"
+            ],
+            "features" : [
+               "json1",
+               "json_path"
+            ],
+            "row_count" : 1,
+            "rows" : [
+               [
+                  [
+                     "text",
+                     "{\"a\":9,\"b\":2,\"c\":3}"
+                  ],
+                  [
+                     "text",
+                     "{\"a\":1,\"b\":2}"
+                  ],
+                  [
+                     "text",
+                     "{\"a\":9}"
+                  ],
+                  [
+                     "text",
+                     "{\"b\":2}"
+                  ],
+                  [
+                     "text",
+                     "[1,20,3,4]"
+                  ]
+               ]
+            ],
+            "sha256" : "f0d62b43e5bdff7ec4a76faefd156f7ef09ceac47ad6eafc7cfcc1ec80e9c772"
+         },
+         "json_nested_quoted_query" : {
+            "columns" : [
+               "nested",
+               "arrow",
+               "arrow_text",
+               "arrow_type",
+               "arrow_text_type"
+            ],
+            "features" : [
+               "json1",
+               "json_path",
+               "json_operator"
+            ],
+            "row_count" : 1,
+            "rows" : [
+               [
+                  [
+                     "text",
+                     "x"
+                  ],
+                  [
+                     "text",
+                     "20"
+                  ],
+                  [
+                     "integer",
+                     "20"
+                  ],
+                  [
+                     "text",
+                     "text"
+                  ],
+                  [
+                     "text",
+                     "integer"
+                  ]
+               ]
+            ],
+            "sha256" : "f587d372bdc32b38f6807c68cc7cc28c0a20a48090f46a7a5354747d3abdea9c"
+         },
          "json_operator_query" : {
             "columns" : [
                "id",
@@ -1396,6 +1602,166 @@
                ]
             ],
             "sha256" : "220283781928c6b09addb046aed62e0a51bf82153fd34f245a335107be5ef271"
+         },
+         "json_patch_query" : {
+            "columns" : [
+               "patched",
+               "removed",
+               "quoted"
+            ],
+            "features" : [
+               "json1"
+            ],
+            "row_count" : 1,
+            "rows" : [
+               [
+                  [
+                     "text",
+                     "{\"a\":1,\"b\":3,\"c\":4}"
+                  ],
+                  [
+                     "text",
+                     "{}"
+                  ],
+                  [
+                     "text",
+                     "\"a\\\"b\""
+                  ]
+               ]
+            ],
+            "sha256" : "edc33a91e6b1eb9d5fc98aaaab60b58f37dc9a31306d5c6effb863df865a8fcb"
+         },
+         "json_type_length_query" : {
+            "columns" : [
+               "array_len",
+               "path_len",
+               "missing_len",
+               "t_null",
+               "t_true",
+               "t_false",
+               "t_int",
+               "t_real",
+               "t_text",
+               "t_array",
+               "t_object",
+               "t_missing",
+               "t_root_array"
+            ],
+            "features" : [
+               "json1",
+               "json_path"
+            ],
+            "row_count" : 1,
+            "rows" : [
+               [
+                  [
+                     "integer",
+                     "3"
+                  ],
+                  [
+                     "integer",
+                     "2"
+                  ],
+                  [
+                     "null",
+                     null
+                  ],
+                  [
+                     "text",
+                     "null"
+                  ],
+                  [
+                     "text",
+                     "true"
+                  ],
+                  [
+                     "text",
+                     "false"
+                  ],
+                  [
+                     "text",
+                     "integer"
+                  ],
+                  [
+                     "text",
+                     "real"
+                  ],
+                  [
+                     "text",
+                     "text"
+                  ],
+                  [
+                     "text",
+                     "array"
+                  ],
+                  [
+                     "text",
+                     "object"
+                  ],
+                  [
+                     "null",
+                     null
+                  ],
+                  [
+                     "text",
+                     "array"
+                  ]
+               ]
+            ],
+            "sha256" : "9432bb5bf5b12569319bb89c3a19237eafada212298a407e53f6fc10f07105d5"
+         },
+         "json_valid_query" : {
+            "columns" : [
+               "ok_obj",
+               "ok_arr",
+               "bad_missing",
+               "bad_text",
+               "bad_trailing",
+               "empty",
+               "null_arg",
+               "ws"
+            ],
+            "features" : [
+               "json1"
+            ],
+            "row_count" : 1,
+            "rows" : [
+               [
+                  [
+                     "integer",
+                     "1"
+                  ],
+                  [
+                     "integer",
+                     "1"
+                  ],
+                  [
+                     "integer",
+                     "0"
+                  ],
+                  [
+                     "integer",
+                     "0"
+                  ],
+                  [
+                     "integer",
+                     "0"
+                  ],
+                  [
+                     "integer",
+                     "0"
+                  ],
+                  [
+                     "null",
+                     null
+                  ],
+                  [
+                     "integer",
+                     "1"
+                  ]
+               ]
+            ],
+            "sha256" : "9b5946988d863747dd17d9cf320e4b22d05478e26f7a614ef14ac1af2e13eeb3"
          },
          "like_escape" : {
             "columns" : [
@@ -1865,7 +2231,7 @@
                   ],
                   [
                      "integer",
-                     "15"
+                     "16"
                   ]
                ],
                [
@@ -1889,7 +2255,7 @@
                   ]
                ]
             ],
-            "sha256" : "a2d4274c4b7d2ec15b71cd0cfc947b616a46113503eb3dfc75da33e5224e1c0f"
+            "sha256" : "2142db17d91288dca74e372d16e8ab00d6d7cf0af88bb40e219bd6aa064318d6"
          },
          "subquery_exists" : {
             "columns" : [
@@ -2212,6 +2578,30 @@
          }
       },
       "errors" : {
+         "json_bad_path" : {
+            "error" : 1,
+            "features" : [
+               "json1",
+               "json_path"
+            ],
+            "message" : "bad JSON path: 'bad'"
+         },
+         "json_malformed_extract" : {
+            "error" : 1,
+            "features" : [
+               "json1",
+               "json_path"
+            ],
+            "message" : "malformed JSON"
+         },
+         "json_malformed_set" : {
+            "error" : 1,
+            "features" : [
+               "json1",
+               "json_path"
+            ],
+            "message" : "malformed JSON"
+         },
          "not_null_violation" : {
             "error" : 1,
             "features" : [
@@ -2229,7 +2619,7 @@
       }
    },
    "dialect_file" : "t/fixtures/jawnql-dialect.sql",
-   "dialect_sha256" : "43ab4d2298057a593408c1cb067ae2b11d6ce258d3e558a878b597598d262e79",
+   "dialect_sha256" : "a30e8514638c97711611405df65cebf88b5a690e0f17561a82b002de528fa155",
    "generator" : "scripts/jawnql_differential.pl",
    "schema" : 1,
    "schema_file" : "database/schema.sql",

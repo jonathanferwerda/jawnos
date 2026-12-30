@@ -909,9 +909,14 @@ crypto, page or query crate is linked.
   and `steps_*` views (schema/DataCatalog/DataQuery - Pedro's seam), the
   `JawnOS::DB` adapter (Fran's seam) and the jawnql bench side of the scorecard
   row (the 6b SQLite baseline row is recorded in `docs/jawnql-scorecard.md`).
-  Additional JSON1 document differential cases in `t/fixtures/jawnql-dialect.sql` /
-  `t/fixtures/jawnql-differential.json` remain to extend the shared SQLite-verified
-  fixture `t/fixtures/jawnql-jdoc-json1.json`. Landed: the JDoc value/codec and
+  The JSON1 document differential cases landed 2026-12-29 in `t/fixtures/jawnql-dialect.sql` /
+  `t/fixtures/jawnql-differential.json` (53 cases, 5 error-parity cases): `json_set`/
+  `json_insert`/`json_replace`/`json_remove`/`json_patch`, `json_valid`, nested and
+  quoted-key `->`/`->>`, `json_type`/`json_array_length`,
+  `json_group_array`/`json_group_object`, and legacy JSON TEXT vs SQLite JSONB
+  binary-document parity, extending the shared SQLite-verified fixture
+  `t/fixtures/jawnql-jdoc-json1.json`; asserted by `t/jawnql-differential.t`. Landed: the
+  JDoc value/codec and
   `jawnql_types` path API, `jawnql_codec::jdoc_ops`, `jawnql_functions::json_doc`
   JSON1 dispatch, `jawnql_planner::path_index` and the DataQuery JSON1/path helper
   surface (`data_query_json_*`).

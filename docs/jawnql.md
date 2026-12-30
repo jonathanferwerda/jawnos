@@ -505,9 +505,12 @@ with no gate regression; the cutover gate compares the live house snapshot befor
   constructs outside the slice-3/4 SQL target with each one's owner slice and job.
 - `scripts/jawnql_differential.pl` loads `database/schema.sql` into SQLite and runs 12 schema
   introspection probes (95 tables, 183 indexes, 3 views, 6 FTS triggers, 1 partial and 23
-  expression indexes, `appointments` columns/indexes/plan) plus the 46 cases and 2 error-parity
-  cases in `t/fixtures/jawnql-dialect.sql` (JSON1 including `->`/`->>`, CTEs, upserts, RETURNING,
-  FTS5 MATCH/bm25/snippet/vocab, date functions, LIKE ESCAPE, transactions/savepoints, ALTER
+  expression indexes, `appointments` columns/indexes/plan) plus the 53 cases and 5 error-parity
+  cases in `t/fixtures/jawnql-dialect.sql` (JSON1 including `->`/`->>`, JSON TEXT vs SQLite
+  JSONB parity, `json_set`/`json_insert`/`json_replace`/`json_remove`/`json_patch`,
+  `json_valid`, `json_type`/`json_array_length`, nested/quoted keys,
+  `json_group_array`/`json_group_object`, CTEs, upserts, RETURNING, FTS5
+  MATCH/bm25/snippet/vocab, date functions, LIKE ESCAPE, transactions/savepoints, ALTER
   variants, ATTACH, PRAGMA). Canonical `typeof`/value rows and hashes are recorded in
   `t/fixtures/jawnql-differential.json`. `--check` compares the live SQLite run with the golden;
   `--coverage` requires every corpus feature to be tagged by a fixture statement; a future jawnql
@@ -1022,9 +1025,13 @@ adaptive page cache inside the daemon loop, the Android Java wrapper around
   Remaining under 00000719: storage DOCUMENT/doc_store page wiring and the first
   storage path index (Fran/703), JSON column/view migration in `database/schema.sql`,
   `DataCatalog.pm` and DataQuery coercion (Pedro/704), the `JawnOS::DB` adapter
-  (Fran/703), additional JSON1 document differential cases in
-  `t/fixtures/jawnql-dialect.sql` / `t/fixtures/jawnql-differential.json`, and the
-  jawnql bench side of the scorecard row.
+  (Fran/703), and the jawnql bench side of the scorecard row. The JSON1 document
+  differential cases landed 2026-12-29: `t/fixtures/jawnql-dialect.sql` now carries 53
+  cases and 5 error-parity cases (mutation, patch, validity, nested/quoted keys and
+  `->`/`->>`, type/length, group aggregates, and legacy JSON TEXT vs SQLite JSONB
+  binary-document parity), golden regenerated with
+  `scripts/jawnql_differential.pl --write-golden` and asserted by
+  `t/jawnql-differential.t`.
 - **Slice 3 storage rows/codec (703 part, branch `agent/jawnql-s3`, slice job 795):**
   `jawnql-storage` gains `row.rs`, the compact typed/dynamic row and value codec of
   decision 15: a varint column count, NULL bitmap, per-value tags for

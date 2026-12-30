@@ -65,8 +65,8 @@ is(ref $g, 'HASH', 'the computed golden is a JSON object') or diag("$@");
 
 is($g->{'schema_statements_ok'}, 198, 'the real schema loads all 198 statements');
 is(scalar(keys %{ $g->{'schema_probes'} }), 12, 'all 12 schema probes ran');
-is(scalar(keys %{ $g->{'dialect'}{'cases'} }), 46, 'all 46 dialect cases ran');
-is(scalar(keys %{ $g->{'dialect'}{'errors'} }), 2, 'both error-parity cases failed as expected');
+is(scalar(keys %{ $g->{'dialect'}{'cases'} }), 53, 'all 53 dialect cases ran');
+is(scalar(keys %{ $g->{'dialect'}{'errors'} }), 5, 'all 5 error-parity cases failed as expected');
 like($g->{'sqlite_version'}, qr/^\d+\.\d+/, 'the SQLite version is recorded');
 
 # schema probes cover the real schema shape
@@ -132,9 +132,59 @@ like($g->{'sqlite_version'}, qr/^\d+\.\d+/, 'the SQLite version is recorded');
 	is($cases->{'alter_drop_column_query'}{'row_count'}, 2, 'ALTER TABLE DROP COLUMN leaves two columns');
 	is_deeply($cases->{'integrity_check_ok'}{'rows'}[0][0], ['text', 'ok'], 'PRAGMA integrity_check answers ok');
 
+	my $mut = $cases->{'json_mutation_query'};
+	is_deeply($mut->{'rows'}[0][0], ['text', '{"a":9,"b":2,"c":3}'], 'json_set inserts a missing key and replaces one');
+	is_deeply($mut->{'rows'}[0][1], ['text', '{"a":1,"b":2}'], 'json_insert leaves an existing key and adds a new one');
+	is_deeply($mut->{'rows'}[0][2], ['text', '{"a":9}'], 'json_replace changes only an existing key');
+	is_deeply($mut->{'rows'}[0][3], ['text', '{"b":2}'], 'json_remove drops the named path');
+	is_deeply($mut->{'rows'}[0][4], ['text', '[1,20,3,4]'], 'json_set updates an array slot and appends with $[#]');
+
+	my $patch = $cases->{'json_patch_query'};
+	is_deeply($patch->{'rows'}[0][0], ['text', '{"a":1,"b":3,"c":4}'], 'json_patch merges an RFC 7396 patch');
+	is_deeply($patch->{'rows'}[0][1], ['text', '{}'], 'and a null patch member removes the key');
+	is_deeply($patch->{'rows'}[0][2], ['text', '"a\\"b"'], 'json_quote escapes a quoted string');
+
+	my $val = $cases->{'json_valid_query'};
+	is_deeply($val->{'rows'}[0][2], ['integer', '0'], 'json_valid refuses malformed JSON without raising');
+	is_deeply($val->{'rows'}[0][4], ['integer', '0'], 'json_valid refuses trailing garbage');
+	is_deeply($val->{'rows'}[0][6], ['null', undef], 'json_valid(NULL) is NULL');
+
+	my $nq = $cases->{'json_nested_quoted_query'};
+	is_deeply($nq->{'rows'}[0][0], ['text', 'x'], 'a quoted key path reaches a nested value');
+	is_deeply($nq->{'rows'}[0][1], ['text', '20'], '-> returns the nested number as JSON text');
+	is_deeply($nq->{'rows'}[0][2], ['integer', '20'], '->> returns the nested number as an integer');
+	is_deeply($nq->{'rows'}[0][3], ['text', 'text'], 'typeof of -> is text');
+	is_deeply($nq->{'rows'}[0][4], ['text', 'integer'], 'typeof of ->> is the value type');
+
+	my $tl = $cases->{'json_type_length_query'};
+	is_deeply($tl->{'rows'}[0][0], ['integer', '3'], 'json_array_length counts the array');
+	is_deeply($tl->{'rows'}[0][2], ['null', undef], 'json_array_length of a missing path is NULL');
+	is_deeply($tl->{'rows'}[0][3], ['text', 'null'], 'json_type names null');
+	is_deeply($tl->{'rows'}[0][6], ['text', 'integer'], 'json_type names integer');
+	is_deeply($tl->{'rows'}[0][7], ['text', 'real'], 'json_type names real');
+	is_deeply($tl->{'rows'}[0][9], ['text', 'array'], 'json_type names array');
+	is_deeply($tl->{'rows'}[0][11], ['null', undef], 'json_type of a missing path is NULL');
+
+	my $grp = $cases->{'json_group_query'};
+	is_deeply($grp->{'rows'}[0][0], ['text', '["a","b"]'], 'json_group_array follows the aggregate order');
+	is_deeply($grp->{'rows'}[0][1], ['text', '{"a":10,"b":20}'], 'json_group_object builds key/value pairs');
+	is_deeply($grp->{'rows'}[0][2], ['text', '[null,"x"]'], 'json_group_array keeps a NULL element as JSON null');
+
+	my $par = $cases->{'json_doc_parity_query'};
+	is($par->{'row_count'}, 2, 'legacy JSON text and JSONB document rows are compared');
+	is_deeply($par->{'rows'}[0][1], ['integer', '1'], 'json_extract agrees on text and binary documents');
+	is_deeply($par->{'rows'}[0][2], ['integer', '1'], 'json_type agrees on text and binary documents');
+	is_deeply($par->{'rows'}[0][3], ['integer', '1'], 'json_array_length agrees on text and binary documents');
+	is_deeply($par->{'rows'}[0][4], ['integer', '1'], '->> agrees on text and binary documents');
+	is_deeply($par->{'rows'}[0][5], ['text', 'text'], 'the legacy column stays TEXT');
+	is_deeply($par->{'rows'}[0][6], ['text', 'blob'], 'and the JSONB column stays BLOB');
+
 	my $errs = $g->{'dialect'}{'errors'};
 	like($errs->{'not_null_violation'}{'message'}, qr/NOT NULL constraint failed/, 'NOT NULL error parity');
 	like($errs->{'unique_violation'}{'message'}, qr/UNIQUE constraint failed/, 'UNIQUE error parity');
+	like($errs->{'json_malformed_extract'}{'message'}, qr/malformed JSON/, 'malformed JSON error parity for extraction');
+	like($errs->{'json_malformed_set'}{'message'}, qr/malformed JSON/, 'malformed JSON error parity for mutation');
+	like($errs->{'json_bad_path'}{'message'}, qr/bad JSON path/, 'bad JSON path error parity');
 }
 
 # coverage maps corpus features to fixture statements
@@ -164,12 +214,12 @@ my $tmp = tempdir(CLEANUP => 1);
 	is($r->{'schema'}, 'jawnql-differential-report/1', 'report schema');
 	is($r->{'engine'}, 'sqlite', 'report engine is sqlite');
 	is($r->{'status'}, 'pass', 'the SQLite baseline matches the golden');
-	is($r->{'total'}, 48, '48 dialect checks');
-	is($r->{'passed'}, 48, 'all passed');
+	is($r->{'total'}, 58, '58 dialect checks');
+	is($r->{'passed'}, 58, 'all passed');
 	is($r->{'failed'}, 0, 'none failed');
 	is($r->{'schema_matches'}, JSON::PP::true, 'schema matches the golden');
 	is($r->{'schema_probes_passed'}, 12, 'twelve schema probes passed');
-	is(scalar(keys %{ $r->{'cases'} || {} }), 48, 'every case has a verdict');
+	is(scalar(keys %{ $r->{'cases'} || {} }), 58, 'every case has a verdict');
 
 	my ($src, $sout, $serr) = run_differential('--report');
 	is($src, 0, '--report without a path prints the report');
