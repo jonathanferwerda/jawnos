@@ -59,6 +59,12 @@ our $utility_lock;
 # One message-learning pass at a time: a slow model read must not overlap the
 # next tick's pass over the same sealed profile.
 our $guide_learn_messages_running = 0;
+# Any job started by utility_runner stamped runtime fields (last_run, last_attempt,
+# last_effect, CPU, ...) on the adopted row. The controller checks this so a tick
+# that ran a job still writes those stamps back on the slower refresh even when it
+# shares its stored row hash with the runtime (after first adoption) and the copy
+# loop sees identical values.
+our $utility_runtime_changed = 0;
 # The master pid the launcher exported into this tree, or '-' for a tree started
 # by hand. Only the first tick names it (see utility_runner): two first ticks
 # with different master pids are two masters; the same one is a replay or a
@@ -263,6 +269,9 @@ sub utility_runner() {
 			&subs::cache_set({ app => '__president', context => 'remote_nudge', subcontext => 'pending' }, 0);
 			$log->info('remote sync: a peer announced new rows; running the pass now');
 		}
+		# The controller checks this so a tick that ran a job still writes its runtime
+		# stamps back on the slower refresh even when nothing else moved.
+		$utility_runtime_changed = 1;
 		$u->{'last_attempt'} = $now;
 		# The app's early-release reader must not mistake a running job for an
 		# idle tree: drop the marker before the work starts.
@@ -462,6 +471,17 @@ sub utility_functions() {
 	# A volatile-only change is still written at this cadence, so the panel's
 	# run times stay fresh without a settings write every five seconds.
 	our $utility_controls_refresh_ms = 60_000;
+	# The raw stored JSON and the tree it decoded to. An idle tick finds the stored
+	# string byte-for-byte what the last read returned and reuses the tree instead
+	# of parsing the whole multi-machine blob again: Mojo::JSON is pure Perl and
+	# the ~90KB blob (11 machine rows x ~34 jobs) measured 36ms of CPU to decode,
+	# every five seconds, when nothing in it had moved. Cleared when we write.
+	our $utility_controls_decoded_raw;
+	our $utility_controls_decoded;
+	# Set when a copied runtime value or migration differs from the stored row, so
+	# the periodic refresh still writes it; cleared once the stored string matches
+	# what we hold again.
+	our $utility_controls_pending;
 	# The last navigation toggle the worker stored, so it can name the change in
 	# the log (see the store below) - the other half of tracing a job that reads
 	# off with nobody touching it.
@@ -473,7 +493,22 @@ sub utility_functions() {
 		if ($db) {
 			my $signatorial = &subs::signatorial_designer();
 			my $real_device = &subs::device_setter();
-			my $controls = eval { return decode_json &subs::setting_grabber({ app => '__president', setting => 'utility_controller' }) } || {};
+			my $stored_controls = eval { return &subs::setting_grabber({ app => '__president', setting => 'utility_controller' }) };
+			my $redecoded = 0;
+			my $controls;
+			if (defined $stored_controls && defined $utility_controls_decoded_raw
+				&& $stored_controls eq $utility_controls_decoded_raw
+				&& ref $utility_controls_decoded eq 'HASH') {
+				# The stored blob is exactly the string we decoded last: reuse its tree
+				# instead of paying the JSON parse again on an idle tick.
+				$controls = $utility_controls_decoded;
+			}
+			else {
+				$controls = eval { return decode_json $stored_controls } || {};
+				$redecoded = 1;
+				$utility_controls_decoded = $controls;
+				$utility_controls_decoded_raw = $stored_controls;
+			}
 			my $dirty = 0;
 			if (scalar keys %{$controls} == 0) {
 				foreach my $dt ( ( $signatorial, @gb::device_types ) ) {
@@ -623,6 +658,7 @@ sub utility_functions() {
 			}
 			my $now = &subs::rightNow();
 			my $writable = $dirty ? 1 : 0;
+			my $changed = 0;
 			foreach my $t ( keys %{$controls->{$signatorial}} ) {
 				# private keys (__settings, __batch_groups) are not jobs
 				next if $t =~ /^__/;
@@ -635,6 +671,13 @@ sub utility_functions() {
 					my $effective = &subs::batch_interval($gb::timeouts, $t);
 					$effective = $gb::timeouts->{$t}->{'interval'} unless defined $effective && $effective > 0;
 					$effective = &subs::sync_update_interval_get($signatorial) if $t eq 'git_sync';
+					my $old_status = $controls->{$signatorial}->{$t}->{'status'};
+					my $was = $controls->{$signatorial}->{$t};
+					my $live = $gb::timeouts->{$t};
+					foreach my $field (qw(last_run last_attempt last_effect last_runtime last_runtimes runtime_avg last_cpu last_cpus cpu_avg lasted_run)) {
+						my ($left, $right) = ($was->{$field}, $live->{$field});
+						$changed = 1 if (defined $left ? 1 : 0) != (defined $right ? 1 : 0) || (defined $left && "$left" ne "$right");
+					}
 					if ($now - $gb::timeouts->{$t}->{'last_run'} > $effective * 5 * 1000) {
 						$controls->{$signatorial}->{$t}->{'status'} = 'bad';
 						$writable = 1;
@@ -643,6 +686,7 @@ sub utility_functions() {
 						$controls->{$signatorial}->{$t}->{'status'} = 'good';
 						$writable = 1;
 					}
+					$changed = 1 if ($old_status // '') ne ($controls->{$signatorial}->{$t}->{'status'} // '');
 					$controls->{$signatorial}->{$t}->{'last_run'} = $gb::timeouts->{$t}->{'last_run'};
 					$controls->{$signatorial}->{$t}->{'last_attempt'} = $gb::timeouts->{$t}->{'last_attempt'};
 					$controls->{$signatorial}->{$t}->{'last_effect'} = $gb::timeouts->{$t}->{'last_effect'};
@@ -659,17 +703,33 @@ sub utility_functions() {
 					$controls->{$signatorial}->{$t}->{'lasted_run'} = $gb::timeouts->{$t}->{'lasted_run'};
 				}
 				else {
+					$changed = 1 if defined $controls->{$signatorial}->{$t}->{'last_run'}
+						|| defined $controls->{$signatorial}->{$t}->{'status'};
 					$controls->{$signatorial}->{$t}->{'last_run'} = undef;
 					$controls->{$signatorial}->{$t}->{'status'} = undef;
 				}
 			}
+			$utility_controls_pending = 1 if $changed || $dirty || $utility_runtime_changed;
+			$utility_runtime_changed = 0;
 			if ($writable == 1) {
-				my $stable = &subs::utility_controller_fingerprint($controls);
 				my $saved_now = &subs::rightNow();
-				my $stable_changed = !defined $utility_controls_stable || $stable ne $utility_controls_stable;
 				my $refresh = $utility_controls_refresh_ms > 0 ? $utility_controls_refresh_ms : 60_000;
 				my $stale = !defined $utility_controls_saved_at || ($saved_now - $utility_controls_saved_at) >= $refresh;
-				if ($dirty || $stable_changed || $stale) {
+				# An idle tick with every slot unchanged used to fingerprint and re-encode
+				# the whole multi-machine tree every five seconds, only to find the stored
+				# JSON byte-for-byte what it already held. The decode is cached by its raw
+				# string above; touch the fingerprint and the encode only when something
+				# moved (a migration, a decoded change, a job that ran) or the refresh is
+				# due. Persist conditions and the refresh clock are unchanged.
+				my $maybe_changed = $dirty || $redecoded || $changed || $utility_controls_pending
+					|| !defined $utility_controls_stable;
+				my $stable = $utility_controls_stable;
+				my $stable_changed = 0;
+				if ($maybe_changed) {
+					$stable = &subs::utility_controller_fingerprint($controls);
+					$stable_changed = !defined $utility_controls_stable || $stable ne $utility_controls_stable;
+				}
+				if ($maybe_changed && ($dirty || $stable_changed || $stale)) {
 					my $jcontrols = encode_json $controls;
 					# Only persist + broadcast when something actually changed. This used
 					# to rewrite the setting and message every tab several times a minute
@@ -692,10 +752,19 @@ sub utility_functions() {
 							$utility_nav_seen{$signatorial} = $navnow;
 						}
 						$utility_controls_json = $jcontrols;
+						# The stored string is this row now; the next tick decodes it once and then
+						# reuses the tree while the stored text stays unchanged.
+						$utility_controls_decoded_raw = undef;
 						&subs::setting_setter({ app => '__president', setting => 'utility_controller', value => $jcontrols });
 						&Websocket::send('tab', { utility_controller => 'yes' });
 					}
 					$utility_controls_stable = $stable;
+					$utility_controls_saved_at = $saved_now;
+					$utility_controls_pending = 0;
+				}
+				elsif (!$maybe_changed && $stale) {
+					# Nothing changed since the last persist; keep the refresh clock moving
+					# so a later change still waits its cadence the way it always did.
 					$utility_controls_saved_at = $saved_now;
 				}
 			}

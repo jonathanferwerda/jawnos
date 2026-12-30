@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8101 - perf(utility): skip idle utility_controller decode, fingerprint and encode Cache the decoded utility_controller JSON tree by its raw stored string and skip the JSON::PP fingerprint and encode on an unchanged idle tick; copied runtime stamps, migrations, decoded changes and job runs still write on the same conditions (persisted bytes and timing unchanged). 36ms decode + 15ms fingerprint per 5s tick on dev measured before. docs/phone-idle-profile.md + t/2019-utility-run-cost.t. Jawn-Job: 00000882
 - v0.1.8100 - jawnql-exec: compile and apply planner INSERT plans to a storage table directory (jawnql slice 3, job 00000785)
 - v0.1.8099 - downloads: the app release names 0.118.605 (jawnos-app-1603-0.118.605.apk)
 - v0.1.8098 - automatic build from c104c57cfe

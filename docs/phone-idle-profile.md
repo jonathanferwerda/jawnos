@@ -27,6 +27,19 @@ and the utime/stime ticks in field 14/15 of `stat`.
 - **472** — `subprocessor_heartbeat` throttled 1s → 10s (shortest lease is 2m),
   and the 9 KB `utility_controller` settings row is fingerprinted so it is only
   rewritten when it changes instead of every 5s.
+- **Idle utility_controller tick (2026-12-30, job 882)** — the controller decoded,
+  fingerprinted and (stale) re-encoded the whole synced `utility_controller` JSON
+  on every 5s tick even when the stored string was byte-for-byte what it already
+  held. On dev the 89,420-byte `__president` blob (11 machine rows × ~34 jobs)
+  measured 36.3ms CPU for `Mojo::JSON::decode_json` and 15.5ms for the `JSON::PP`
+  canonical `utility_controller_fingerprint` per tick (~52ms every 5s).
+  `perl/utility_jobs.pl` now caches the decoded tree by its raw stored string and
+  skips the fingerprint and encode on an unchanged idle tick; a copied runtime
+  stamp, a migration, a decoded change or a job that ran gates the rest, so
+  persisted bytes and write timing stay identical to the uncached path. Measured
+  after: an unchanged idle tick does 0 decodes, 0 fingerprints, 0 encodes, 0
+  writes. `t/2019-utility-run-cost.t` mocks the controller step by step and pins
+  those call counts and the stored row; `t/17`, `t/183`, `t/2232` stay green.
 - **482** — appointments sync keeps the stored baseline even when it equals the
   peer summary and compares by total row count when no baseline exists, so the
   hub no longer reads the whole appointments table every cycle.

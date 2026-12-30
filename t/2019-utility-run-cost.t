@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: perl/utility_jobs.pl lib/JawnOS/Domain/Render.pm
 # covers:    every utility run records the CPU milliseconds it burned beside
 #            its wall time, and the tick line names each job that ran, so a
@@ -11,6 +12,7 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use File::Slurp qw(read_file);
+use Mojo::JSON ();
 use RepoSource;
 
 my $root = repo_root();
@@ -56,5 +58,124 @@ like($scheduler, qr/\$controls->\{\$signatorial\}->\{\$t\}->\{'last_cpu'\} = \$g
 	'the controller banks the CPU time in the stored row');
 like($scheduler, qr/\$controls->\{\$signatorial\}->\{\$t\}->\{'cpu_avg'\} = \$gb::timeouts->\{\$t\}->\{'cpu_avg'\}/,
 	'with the rolling average');
+
+# ---- an unchanged idle tick skips decode, fingerprint and encode -----------
+# The controller blob carries every machine's job row, so a house with a few
+# machines stores tens to hundreds of KB. Parsing it (Mojo::JSON is pure Perl),
+# fingerprinting the stable tree with JSON::PP canonical and re-encoding it was
+# measured at ~52ms of CPU on every five-second tick even when the stored string
+# was exactly what the controller already held. Cache the decoded tree by its raw
+# string and skip the fingerprint and encode unless something moved; the stored
+# bytes and persist conditions stay identical to the uncached path.
+{
+	require "$root/lib/JawnOS/Domain/Render.pm";
+
+	my ($ctl) = $scheduler =~ /(sub utility_controller\(\) \{.*?\n\t\})/s;
+	ok($ctl, 'utility_controller is still one sub');
+	SKIP: {
+		skip 'utility_controller did not extract', 19 unless $ctl;
+
+		my $pkg = 'JawnOS::Test::UtilityIdleTick';
+		our %COUNT;
+		{
+			no strict 'refs';
+			*{"${pkg}::decode_json"} = sub { $COUNT{'decode'}++; return Mojo::JSON::decode_json($_[0]); };
+			*{"${pkg}::encode_json"} = sub { $COUNT{'encode'}++; return Mojo::JSON::encode_json($_[0]); };
+			*{"${pkg}::utility_definer"} = sub { $COUNT{'definer'}++; };
+		}
+		my $decl = 'our ($utility_controls_json, $utility_controls_stable, $utility_controls_saved_at, $utility_controls_refresh_ms, $utility_controls_decoded_raw, $utility_controls_decoded, $utility_controls_pending, $utility_runtime_changed, %utility_nav_seen);';
+		my $compiled = eval "package $pkg; no warnings 'once'; $decl \$utility_controls_refresh_ms = 60_000; $ctl\n1;";
+		is($@, '', 'the extracted controller compiles under strict') or diag($@);
+		ok($compiled, 'and loads');
+		my $controller = $pkg->can('utility_controller');
+		ok($controller, 'the harness can call it');
+
+		my $clock = 1_700_000_000_000;
+		my $stored;
+		my $setter_n = 0;
+		{
+			no warnings 'redefine', 'once';
+			*subs::database_grabber = sub { return (1, 'test', 'sqlite'); };
+			*subs::signatorial_designer = sub { return 'sig'; };
+			*subs::device_setter = sub { return 'computer'; };
+			*subs::setting_grabber = sub { return $stored; };
+			*subs::setting_setter = sub { my ($a) = @_; $stored = $a->{'value'}; $setter_n++; return 1; };
+			*subs::rightNow = sub { return $clock; };
+			*subs::sync_update_interval_get = sub { return 0; };
+			*subs::batch_interval = sub { return undef; };
+			*subs::log_writer = sub { return; };
+			*Websocket::send = sub { return; };
+			my $real_fp = \&subs::utility_controller_fingerprint;
+			*subs::utility_controller_fingerprint = sub { $COUNT{'fp'}++; return $real_fp->(@_); };
+		}
+		$gb::timeouts = {
+			__settings => { last_change => 999 },
+			alpha => { toggle => 'on', interval => 60, last_run => $clock - 1000 },
+			beta => { toggle => 'off', interval => 60 },
+		};
+		@gb::device_types = ();
+		$gb::utility_defaults = {
+			alpha => { toggle => 'on', interval => 60 },
+			beta => { toggle => 'off', interval => 60 },
+		};
+		$gb::utility_adopted = 1;
+		$gb::utility_running = 1;
+		$stored = Mojo::JSON::encode_json({
+			sig => {
+				__settings => { last_change => 100 },
+				alpha => { toggle => 'on', interval => 60, status => 'good', last_run => $clock - 1000 },
+				beta => { toggle => 'off', interval => 60 },
+			},
+		});
+		my $tick = sub {
+			%COUNT = ();
+			my $before = $setter_n;
+			$controller->({});
+			return ($COUNT{'decode'} || 0, $COUNT{'fp'} || 0, $COUNT{'encode'} || 0, $setter_n - $before);
+		};
+
+		my @boot = $tick->();
+		is($boot[0], 1, 'the first tick decodes the stored blob once');
+		ok($boot[1] >= 1, 'and fingerprints it');
+		is($boot[3], 1, 'and persists the stamped row');
+
+		my @after = $tick->();
+		is($after[0], 1, 'the tick after a persist decodes the newly stored string once');
+		is($after[2], 0, 'and writes nothing when nothing changed');
+		is($after[3], 0, 'with no settings write');
+
+		my @idle = $tick->();
+		is_deeply(\@idle, [0, 0, 0, 0], 'an unchanged idle tick does no decode, fingerprint, encode or write');
+
+		$clock += 5000;
+		my $ran_at = $clock - 1000;
+		$gb::timeouts->{alpha}->{'last_run'} = $ran_at;
+		my @volatile = $tick->();
+		is($volatile[0], 0, 'a job that ran reuses the decoded tree');
+		ok($volatile[1] >= 1, 'still checks the stable fingerprint');
+		is($volatile[3], 0, 'and holds the volatile stamp for the slower refresh');
+
+		$clock += 60000;
+		my @stale = $tick->();
+		is($stale[3], 1, 'the refresh writes the ran job stamps');
+		my $persisted = Mojo::JSON::decode_json($stored);
+		is($persisted->{'sig'}->{'alpha'}->{'last_run'}, $ran_at, 'and the stored row carries the new last_run');
+
+		$tick->();
+		$clock += 60000;
+		my @quiet_stale = $tick->();
+		is($quiet_stale[2], 0, 'a refresh with no change does not encode');
+		is($quiet_stale[3], 0, 'and does not write the stored string');
+
+		# A peer edit arrives as a different stored string: it must be decoded and
+		# persisted as before even when nothing local changed.
+		my $blob = Mojo::JSON::decode_json($stored);
+		$blob->{'sig'}->{'beta'}->{'toggle'} = 'on';
+		$stored = Mojo::JSON::encode_json($blob);
+		my @peer = $tick->();
+		is($peer[0], 1, 'a changed stored string is decoded');
+		is($peer[3], 1, 'and its stable change is persisted');
+	}
+}
 
 done_testing();
