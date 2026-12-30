@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8072 - automatic build from abb86a09a4
 - v0.1.8071 - downloads: the app release names 0.118.597 (jawnos-app-1595-0.118.597.apk)
 - v0.1.8070 - automatic build from b4d4d78b23
 - v0.1.8069 - downloads: the app release names 0.118.596 (jawnos-app-1594-0.118.596.apk)
