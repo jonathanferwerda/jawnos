@@ -14,6 +14,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 use jawnql_types::Value;
 
+pub mod catalog;
 pub mod path_index;
 
 // ---------------------------------------------------------------------------

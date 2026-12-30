@@ -602,12 +602,21 @@ with no gate regression; the cutover gate compares the live house snapshot befor
   upsert/accessors and a compact `Row`), std-only with no new dependencies.
 - `engine/crates/jawnql-planner`: typed logical query IR vocabulary
   (scan/index lookup/path extract/join/aggregate/order/limit/insert/update/
-  delete/search/expr), catalog/DDL/index metadata and typed plan builders; no
-  execution, storage or SQL parser lowering yet.
+  delete/search/expr), typed plan builders, plus an in-memory catalog/DDL registry,
+  ordinary B-tree/unique index selection and a generation-aware prepared-plan cache;
+  no persistence, execution or SQL parser lowering yet.
 - 13 crate tests green (`cargo test -p jawnql-types -p jawnql-planner`). The
   on-disk JDoc binary layout, key dictionary/compression, NULL-bitmap/varint
   and off-page row encoding land with the codec/page/storage crates; the
   parent slice 703 stays open.
+
+- **Slice 3 query-core increment (2026-12-30, job 00000785):** `jawnql-planner::catalog`
+  adds validated in-memory table/index DDL, `ALTER TABLE ADD COLUMN`-style metadata
+  updates, ordinary B-tree/unique equality/range/order/covering selection and a
+  `PlanCache` that recompiles when the catalog generation changes. The planner crate
+  passes 17 unit tests and the scoped `t/jawnql-planner*`/`t/jawnql-workspace.t`
+  gates. Persistent catalog/DDL, partial/expression index selection, range-capable
+  IR lowering, storage-backed CRUD and the `JawnOS::DB` adapter remain.
 
 ### Guide and voice retrieval
 
@@ -1142,6 +1151,14 @@ cache landed in the `v0.1.7979` seam.
   (boundary with slice 4 / job 704), and the `JawnOS::DB` Perl adapter (boundary
   with slice 6 / job 706; proposed new `lib/JawnOS/DB.pm` rather than editing
   `Database/Bootstrap.pm`).
+  Remaining for 703: persistent catalog/DDL/ALTER on the store, B+tree indexes
+  (composite/unique/partial/expression, prefix-compressed keys), partial/expression
+  and range-capable planner lowering, storage-backed scan/insert/update/delete and
+  the direct typed CRUD API, SQL AST to IR lowering (boundary with slice 4 / job
+  704), and the `JawnOS::DB` Perl adapter (boundary with slice 6 / job 706;
+  proposed new `lib/JawnOS/DB.pm` rather than editing `Database/Bootstrap.pm`).
+  The in-memory catalog, ordinary B-tree/unique selection and generation-aware
+  plan cache from job 00000785 are now present.
 
 **Slice 10 migration/cutover — SQLite importer part 1 (2026-12-30, job 00000710;
 the job stays open for the engine/cutover tail).** `scripts/jawnql_import_sqlite.pl`
