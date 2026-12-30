@@ -4,14 +4,19 @@
 //! Slice 0d modular-workspace skeleton (docs/jawnql.md decisions 16 and 19).
 //! The cross-engine SQLite-vs-jawnql scorecard is driven by
 //! `scripts/jawnql_scorecard.pl` (slice 0); this Rust crate is the in-engine
-//! benchmark target later slices populate. It fixes the boundary and a green
-//! smoke test, depending only on [`jawnql_types`].
+//! benchmark target later slices populate. It fixes the boundary, a green
+//! smoke test and the slice 2 write-throughput/power-budget measurements
+//! ([`slice2`]).
 
 /// Package/crate name for per-crate `-p` test selection and build_jawnql.pl.
 pub const CRATE_NAME: &str = "jawnql-bench";
 
 /// Crate version from the package manifest.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Slice 2 (concurrent writers, decisions 9 and 17) write-throughput and
+/// power-budget measurements over the group-commit path.
+pub mod slice2;
 
 #[cfg(test)]
 mod tests {
