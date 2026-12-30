@@ -714,8 +714,20 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   write set that does not fit one page. Tests cover WAL-only reopen, a torn WAL
   tail, in-batch conflict ordering with the bystander committing, serializable
   retry, and lazy/idle checkpoint WAL recycling. Remaining for 702: the jawnql-wal
-  sequencer/idle-checkpoint child slice (job 777) wired into the durable
-  boundary, and the multi-process stress/kill-9 plus throughput/power scorecard.
+  sequencer/idle-checkpoint child slice (job 777) and the durable boundary
+  landed (v0.1.7880/v0.1.7881). Multi-process SIGKILL writer-generation and
+  WAL/checkpoint recovery tests plus the group-commit throughput/fsync gate
+  (2000 commits / 32 fsyncs, ~13.4k commits/s on a tmpfs debug build) landed
+  in `engine/crates/jawnql-txn` (`t/jawnql-txn.t`). Remainder for 702 is one
+  storage-slice crash edge: after a checkpoint recycles the WAL, reopening a
+  header-only WAL resets `wal_lsn` below the persisted `checkpoint_lsn`, so a
+  post-recovery WAL-only commit can be skipped on the next reopen
+  (`engine/crates/jawnql-storage/src/lib.rs:1103,1352,1390,1696`; owner Fran,
+  claim 00000021 / agent/jawnql-storage-fix, `t/jawnql-storage-core.t` #34,
+  emergency #00000805). The deterministic regression
+  `durable::tests::checkpoint_recycle_reopen_append_is_not_lost` is
+  `#[ignore]`d until the WAL LSN stays monotonic across recycle/reopen; the
+  WAL-only and checkpoint-recovery kill tests stay green.
 - **Slice 5 FTS (705, v0.1.7843 + part 2):** `jawnql-fts` — unicode61
   tokenizer, positional inverted index, BM25, AND/OR/NOT/phrase/prefix
   grammar, int8 quantized vectors with exact rerank, and persisted

@@ -281,6 +281,8 @@ core measurements (>= 12.5% codec threshold, zero-plaintext, crash/tamper/page
 swap recovery, repair/rekey, compact/backup/restore) are pinned by the crate
 tests and `t/jawnql-storage-core.t`.
 
+**Slice 2 (concurrent writers, job 00000702) — 2026-12-29.** MVCC snapshots, first-committer-wins, serializable validation and group commit (one encrypted WAL append + one `fdatasync` per batch) are landed in `jawnql-txn`/`jawnql-wal` and gated by the crate tests plus `t/jawnql-txn.t` and `t/jawnql-wal-group-commit.t`. Multi-process SIGKILL writer-generation and WAL/checkpoint recovery tests cross the real process boundary; the in-crate group-commit measurement on this host (tmpfs, debug) amortized 2000 commits into 32 fsyncs (~13.4k commits/s), and the one-fsync-per-batch and event-driven zero-idle-wakeup gates are asserted by the tests. The jawnql bench comparison cell stays pending until the slice-3 query engine lands (`jawnql bench`), as for slice 1. One storage-slice crash remainder: after a checkpoint recycles the WAL, reopening a header-only WAL resets `wal_lsn` below the persisted `checkpoint_lsn`, so a post-recovery WAL-only commit can be skipped on the next reopen (`engine/crates/jawnql-storage/src/lib.rs:1103,1352,1390,1696`; owner Fran, claim 00000021 / `agent/jawnql-storage-fix`, `t/jawnql-storage-core.t` #34, emergency #00000805). The deterministic regression `durable::tests::checkpoint_recycle_reopen_append_is_not_lost` is `#[ignore]`d until the WAL LSN stays monotonic across recycle/reopen; the WAL-only and checkpoint-recovery kill tests and the fsync/throughput gate are green with no scorecard regression.
+
 <!-- jawnql-scorecard:auto:start -->
 
 

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7904 - jawnql slice 2 (job 00000702): SIGKILL recovery stress + group-commit fsync gate; storage WAL-LSN remainder pinned ignored (Fran 00000021); docs note; gate green
 - v0.1.7903 - jawnql slice 13: structured when/every + schedule VM parity, whole-registry compile API
 - v0.1.7902 - MCP: pause the agent's assignment lease while it loiters
 - v0.1.7901 - jawnql slice 6b part 1: canonical JDoc value and codec (jawnql-types Value/path API, jawnql-codec jdoc module, docs 12.7, t/jawnql-jdoc.t). Remainder named in docs/jawnql.md for 00000719.

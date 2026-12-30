@@ -653,8 +653,12 @@ impl DurableTxnStore {
 mod tests {
     use super::*;
     use std::fs;
+    use std::io::{BufRead, BufReader, Write};
     use std::path::PathBuf;
+    use std::process::{Child, ChildStdout, Command, Stdio};
     use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
 
     static NEXT_DB: AtomicU64 = AtomicU64::new(1);
 
@@ -989,5 +993,449 @@ mod tests {
         let reopened = DurableTxnStore::open_or_create(&path, &key(), options).unwrap();
         assert_eq!(reopened.last_commit(), 20);
         assert_eq!(reopened.visible_at(20, "t", "w2-3"), Some(&value("v")));
+    }
+
+    // ===== Multi-process / kill-9 durable-boundary tests (slice 2, job 702) =====
+    //
+    // The in-process tests above simulate a torn WAL with `set_len`; these
+    // tests cross the real process boundary: a writer runs in a re-executed
+    // child process (the single-writer `jawnqld` stand-in, since the embedded
+    // store has no multi-writer file lock), the parent kills it with SIGKILL
+    // at WAL/checkpoint/superblock moments, and a fresh process reopens and
+    // recovers. The child re-runs this same test binary filtered to
+    // `jawnql_worker_dispatch`, which calls `process::exit` before the harness
+    // runs any parent test in the child.
+
+    /// Unique libtest filter for the re-exec worker entry point.
+    const WORKER_FILTER: &str = "jawnql_worker_dispatch";
+
+    fn parse_commit(line: &str) -> Option<u64> {
+        let rest = line.strip_prefix("COMMIT ")?;
+        rest.trim().parse::<u64>().ok()
+    }
+
+    /// Spawn the writer child. `rounds = None` runs until the parent kills it.
+    fn spawn_writer(
+        db: &std::path::Path,
+        rounds: Option<u64>,
+        lazy_checkpoint_batches: u64,
+        idle_checkpoint_ms: u64,
+    ) -> Child {
+        let exe = std::env::current_exe().expect("current test binary path");
+        let mut cmd = Command::new(exe);
+        cmd.arg(WORKER_FILTER)
+            .arg("--nocapture")
+            .env("JAWNQL_TXN_WORKER", "writer")
+            .env("JAWNQL_TXN_DB", db.as_os_str())
+            .env("JAWNQL_TXN_LAZY", lazy_checkpoint_batches.to_string())
+            .env("JAWNQL_TXN_IDLE", idle_checkpoint_ms.to_string())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit());
+        if let Some(r) = rounds {
+            cmd.env("JAWNQL_TXN_ROUNDS", r.to_string());
+        }
+        cmd.spawn().expect("spawn writer child process")
+    }
+
+    /// Move a child's piped stdout onto a reader thread that forwards lines
+    /// to a channel, so a chatty killed child can never block on a full pipe.
+    fn reader_thread(stdout: ChildStdout) -> mpsc::Receiver<String> {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let reader = BufReader::new(stdout);
+            for line in reader.lines().flatten() {
+                let _ = tx.send(line);
+            }
+        });
+        rx
+    }
+
+    /// Run an infinite writer child, wait until it has acknowledged at least
+    /// `min_markers` committed batches, then SIGKILL and reap it. Returns the
+    /// highest commit id the child printed before the kill.
+    fn kill_writer_after(
+        db: &std::path::Path,
+        min_markers: u64,
+        lazy_checkpoint_batches: u64,
+        idle_checkpoint_ms: u64,
+    ) -> u64 {
+        let mut child = spawn_writer(db, None, lazy_checkpoint_batches, idle_checkpoint_ms);
+        let stdout = child.stdout.take().expect("piped child stdout");
+        let rx = reader_thread(stdout);
+
+        let mut count = 0u64;
+        let mut highest = 0u64;
+        let deadline = Instant::now() + Duration::from_secs(120);
+        while count < min_markers {
+            let left = deadline
+                .checked_duration_since(Instant::now())
+                .unwrap_or(Duration::ZERO);
+            match rx.recv_timeout(left) {
+                Ok(line) => {
+                    if let Some(id) = parse_commit(&line) {
+                        count += 1;
+                        highest = id;
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    panic!(
+                        "timed out waiting for {min_markers} COMMIT markers, got {count} (highest {highest})"
+                    );
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    let _ = child.wait();
+                    panic!(
+                        "writer child exited before {min_markers} markers, got {count} (highest {highest})"
+                    );
+                }
+            }
+        }
+        let _ = child.kill(); // SIGKILL on Unix: real process death, no destructors.
+        let _ = child.wait().expect("reap killed writer");
+        highest
+    }
+
+    /// Run a finite writer child to clean exit and return its highest commit.
+    fn run_writer_clean(
+        db: &std::path::Path,
+        rounds: u64,
+        lazy_checkpoint_batches: u64,
+        idle_checkpoint_ms: u64,
+    ) -> u64 {
+        let mut child = spawn_writer(db, Some(rounds), lazy_checkpoint_batches, idle_checkpoint_ms);
+        let stdout = child.stdout.take().expect("piped child stdout");
+        let rx = reader_thread(stdout);
+
+        let mut highest = 0u64;
+        let deadline = Instant::now() + Duration::from_secs(120);
+        loop {
+            let left = deadline
+                .checked_duration_since(Instant::now())
+                .unwrap_or(Duration::ZERO);
+            match rx.recv_timeout(left) {
+                Ok(line) => {
+                    if let Some(id) = parse_commit(&line) {
+                        highest = id;
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    panic!("clean writer timed out after {rounds} rounds, highest {highest}");
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        let status = child.wait().expect("wait clean writer");
+        assert!(status.success(), "writer child exited {:?}", status.code());
+        highest
+    }
+
+    /// Child-process entry point. Runs the writer loop and exits the process.
+    fn worker_writer() -> i32 {
+        let db = match std::env::var("JAWNQL_TXN_DB") {
+            Ok(p) => PathBuf::from(p),
+            Err(_) => {
+                eprintln!("worker: missing JAWNQL_TXN_DB");
+                return 2;
+            }
+        };
+        let rounds = std::env::var("JAWNQL_TXN_ROUNDS")
+            .ok()
+            .and_then(|s| s.parse::<u64>().ok());
+        let lazy = std::env::var("JAWNQL_TXN_LAZY")
+            .ok()
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
+        let idle = std::env::var("JAWNQL_TXN_IDLE")
+            .ok()
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
+
+        let mut options = opts();
+        options.lazy_checkpoint_batches = lazy;
+        options.idle_checkpoint_ms = idle;
+
+        let mut store = match DurableTxnStore::open_or_create(&db, &key(), options) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("worker: open_or_create failed: {e}");
+                return 1;
+            }
+        };
+
+        let mut done = 0u64;
+        loop {
+            if let Some(r) = rounds {
+                if done >= r {
+                    break;
+                }
+            }
+            // Single writer process: the next commit id is last+1 and no
+            // conflict is possible, so the staged key can name its own id.
+            let next = store.last_commit() + 1;
+            let mut txn = store.begin(Isolation::Snapshot);
+            store.put(&mut txn, "stress", "counter", value(&next.to_string()));
+            store.put(
+                &mut txn,
+                "stress",
+                &format!("k{next}"),
+                value(&format!("v{next}")),
+            );
+            match store.commit_txn(txn) {
+                Ok(cid) => {
+                    if cid != next {
+                        eprintln!("worker: expected commit {next}, got {cid}");
+                        return 1;
+                    }
+                    println!("COMMIT {cid}");
+                    let _ = std::io::stdout().flush();
+                }
+                Err(e) => {
+                    eprintln!("worker: commit failed: {e}");
+                    return 1;
+                }
+            }
+            done += 1;
+        }
+        let _ = std::io::stdout().flush();
+        0
+    }
+
+    /// Re-exec dispatch test. In a normal `cargo test` run `JAWNQL_TXN_WORKER`
+    /// is unset and this is a no-op; spawned children run with the filter and
+    /// the env var, execute [`worker_writer`], and exit before the harness can
+    /// run any parent test in the child process.
+    #[test]
+    fn jawnql_worker_dispatch() {
+        let mode = match std::env::var("JAWNQL_TXN_WORKER") {
+            Ok(m) => m,
+            Err(_) => return,
+        };
+        let code = match mode.as_str() {
+            "writer" => worker_writer(),
+            other => {
+                eprintln!("jawnql worker: unknown mode {other}");
+                2
+            }
+        };
+        std::process::exit(code);
+    }
+
+    #[test]
+    fn kill_9_writer_is_recovered_by_a_fresh_process() {
+        let tmp = TempDb::new("kill9");
+        let path = tmp.db();
+
+        // Infinite WAL-only writer (no checkpoint): committed batches exist
+        // only in the encrypted redo log. SIGKILL after 8 acknowledged commits.
+        let acked = kill_writer_after(&path, 8, 0, 0);
+        assert!(acked >= 8, "acked {acked}");
+
+        // This test process is a fresh OS process relative to the killed child:
+        // open, run WAL/superblock recovery and replay committed pages.
+        let mut store = DurableTxnStore::open_or_create(&path, &key(), opts())
+            .expect("reopen after kill -9 recovers the durable WAL");
+        let lc = store.last_commit();
+        assert!(lc >= acked, "recovered last_commit {lc} must include acked {acked}");
+        assert_eq!(
+            store.metrics().recovered_commits,
+            lc,
+            "every committed batch replays into the MVCC map"
+        );
+        // The last recovered batch is whole: both writes of that batch landed.
+        assert_eq!(
+            store.visible_at(lc, "stress", "counter"),
+            Some(&value(&lc.to_string()))
+        );
+        assert_eq!(
+            store.visible_at(lc, "stress", &format!("k{lc}")),
+            Some(&value(&format!("v{lc}")))
+        );
+        // Every acknowledged prefix key survived the real kill.
+        for id in 1..=acked {
+            assert_eq!(
+                store.visible_at(lc, "stress", &format!("k{id}")),
+                Some(&value(&format!("v{id}"))),
+                "acknowledged k{id} survived kill -9"
+            );
+        }
+
+        // The recovered store keeps accepting writes and re-recovering.
+        let mut txn = store.begin(Isolation::Snapshot);
+        store.put(&mut txn, "stress", "after", value("ok"));
+        let nid = store.commit_txn(txn).expect("commit after recovery");
+        assert_eq!(nid, lc + 1);
+        drop(store);
+
+        let reopened = DurableTxnStore::open_or_create(&path, &key(), opts()).unwrap();
+        assert_eq!(reopened.last_commit(), nid);
+        assert_eq!(
+            reopened.visible_at(nid, "stress", "after"),
+            Some(&value("ok"))
+        );
+    }
+
+    #[test]
+    fn kill_9_during_checkpoints_and_writer_generations_recover_in_order() {
+        let tmp = TempDb::new("gens");
+        let path = tmp.db();
+
+        // Generation 1: a clean writer process commits 5 batches and exits.
+        let g1 = run_writer_clean(&path, 5, 0, 0);
+        assert_eq!(g1, 5);
+
+        // Generation 2: SIGKILL a WAL-only writer after 3 markers (resumes at 6).
+        let g2 = kill_writer_after(&path, 3, 0, 0);
+        assert!(g2 >= 8, "gen2 commits 6,7,8 before the kill: {g2}");
+
+        // Generations 3 and 4 checkpoint every batch (lazy=1), so real SIGKILLs
+        // land around WAL append, page checkpoint, dual superblock slot write
+        // and WAL truncate. Each child is killed and reaped before the next
+        // opens the same file (single-writer / future jawnqld model).
+        let g3 = kill_writer_after(&path, 4, 1, 0);
+        assert!(g3 > g2, "gen3 resumes after gen2: {g3} > {g2}");
+        let g4 = kill_writer_after(&path, 4, 1, 0);
+        assert!(g4 > g3, "gen4 resumes after gen3: {g4} > {g3}");
+
+        // Final fresh-process recovery across every kill and checkpoint.
+        let mut store = DurableTxnStore::open_or_create(&path, &key(), opts())
+            .expect("reopen after repeated kill -9 and checkpoint");
+        let lc = store.last_commit();
+        // 5 clean + at least 3 + 4 + 4 marker-acknowledged commits.
+        assert!(
+            lc >= 16,
+            "expected >=16 recovered commits, got {lc} (g1={g1} g2={g2} g3={g3} g4={g4})"
+        );
+
+        // The generation-1 prefix survives all later kills and WAL recycling.
+        for id in 1..=5u64 {
+            assert_eq!(
+                store.visible_at(lc, "stress", &format!("k{id}")),
+                Some(&value(&format!("v{id}"))),
+                "gen1 k{id} persists across kills/checkpoints"
+            );
+        }
+        // The last recovered batch is whole and the store remains writable.
+        assert_eq!(
+            store.visible_at(lc, "stress", "counter"),
+            Some(&value(&lc.to_string()))
+        );
+        assert_eq!(
+            store.visible_at(lc, "stress", &format!("k{lc}")),
+            Some(&value(&format!("v{lc}")))
+        );
+        // The killed generations recover into a consistent store with every
+        // acknowledged batch present. Appending a NEW batch after this recovery
+        // and reopening can lose it when a recycled WAL reset its LSN below the
+        // persisted checkpoint_lsn (a jawnql-storage defect); that end-to-end
+        // append/reopen durability is pinned by the ignored regression test
+        // `checkpoint_recycle_reopen_append_is_not_lost` below.
+    }
+
+    /// Slice-2 remainder (job 00000702): deterministic reproduction of the
+    /// post-checkpoint-recycle append loss found by the multi-process kill
+    /// stress. `checkpoint()` persists `checkpoint_lsn = wal_lsn` and truncates
+    /// the WAL to its header (`engine/crates/jawnql-storage/src/lib.rs:1352`,
+    /// `:1390`); reopening a header-only recycled WAL scans `last_lsn = 0`
+    /// (`:1696`,`:1715`) so `wal_lsn` resets while the superblock keeps the high
+    /// water mark. New appends then reuse low LSNs and recovery skips them as
+    /// already checkpointed (`record.lsn <= checkpoint_lsn`, `:1103`), losing a
+    /// cleanly committed batch on the next reopen. Blocked on the storage slice
+    /// owner (Fran, claim 00000021 / agent/jawnql-storage-fix; see
+    /// t/jawnql-storage-core.t #34 and emergency #00000805). Enable after storage
+    /// keeps the WAL LSN monotonic across recycle/reopen (persist the next LSN in
+    /// the WAL header, or initialise wal_lsn to max(checkpoint_lsn, scanned)).
+    #[test]
+    #[ignore = "blocked on jawnql-storage WAL LSN reset after checkpoint recycle/reopen (lib.rs:1103/1352/1390/1696); owner Fran claim 00000021 / storage-fix, t/jawnql-storage-core.t #34, job 00000702 remainder"]
+    fn checkpoint_recycle_reopen_append_is_not_lost() {
+        let tmp = TempDb::new("lsn-reset");
+        let path = tmp.db();
+        let key = key();
+
+        // Three committed batches, then a checkpoint: the WAL is recycled to
+        // its header and checkpoint_lsn is persisted at the high water mark.
+        let mut store = DurableTxnStore::open_or_create(&path, &key, opts()).unwrap();
+        for i in 0..3 {
+            let mut txn = store.begin(Isolation::Snapshot);
+            store.put(&mut txn, "t", &format!("k{i}"), value("v"));
+            store.commit_txn(txn).unwrap();
+        }
+        store.checkpoint().unwrap();
+        drop(store);
+
+        // Reopen the recycled store: recovery replays the checkpointed pages.
+        let mut store = DurableTxnStore::open_or_create(&path, &key, opts()).unwrap();
+        assert_eq!(store.last_commit(), 3);
+
+        // A new WAL-only commit reuses low LSNs after the reset; it is fsynced
+        // and the process closes cleanly (no checkpoint in this session).
+        let mut txn = store.begin(Isolation::Snapshot);
+        store.put(&mut txn, "t", "after", value("z"));
+        let nid = store.commit_txn(txn).unwrap();
+        assert_eq!(nid, 4);
+        drop(store);
+
+        // The next reopen must recover the new batch, not skip it as old WAL.
+        let reopened = DurableTxnStore::open_or_create(&path, &key, opts()).unwrap();
+        assert_eq!(
+            reopened.last_commit(),
+            nid,
+            "post-recovery append must survive reopen (recovered {})",
+            reopened.last_commit()
+        );
+        assert_eq!(
+            reopened.visible_at(nid, "t", "after"),
+            Some(&value("z"))
+        );
+    }
+
+    #[test]
+    fn group_commit_throughput_keeps_one_fsync_per_batch() {
+        let tmp = TempDb::new("throughput");
+        let path = tmp.db();
+        let mut store = DurableTxnStore::open_or_create(&path, &key(), opts()).unwrap();
+
+        // 2000 disjoint writers queued in waves of max_batch (64); each wave is
+        // one group-commit batch = one WAL append + one fdatasync.
+        let total = 2000u64;
+        let start = Instant::now();
+        let mut done = 0u64;
+        while done < total {
+            let mut queued = 0u64;
+            while queued < 64 && done < total {
+                let mut txn = store.begin(Isolation::Snapshot);
+                store.put(&mut txn, "bench", &format!("k{done}"), value("v"));
+                store.queue_commit(txn);
+                done += 1;
+                queued += 1;
+            }
+            let outcomes = store.flush().expect("group flush");
+            for (_, outcome) in outcomes {
+                outcome.expect("queued writer commits");
+            }
+        }
+        let elapsed = start.elapsed();
+        let m = store.metrics();
+
+        assert_eq!(m.commits, total, "all disjoint writers commit");
+        assert_eq!(m.fsyncs, m.batches, "one fdatasync per group-commit batch (decision 17)");
+        assert!(
+            m.batches < m.commits,
+            "group commit amortizes fsync: {} batches for {} commits",
+            m.batches,
+            m.commits
+        );
+        eprintln!(
+            "SCORECARD jawnql-txn durable group-commit: {total} commits in {:.3}s = {:.0} ops/s; {} batches, {} fsyncs, {} checkpoints, {} recovered",
+            elapsed.as_secs_f64(),
+            total as f64 / elapsed.as_secs_f64().max(f64::MIN_POSITIVE),
+            m.batches,
+            m.fsyncs,
+            m.checkpoints,
+            m.recovered_commits
+        );
     }
 }
