@@ -956,28 +956,26 @@ messages, not file bodies.
 ## Sibling checkouts and extra write roots
 
 The worktree-aware writer and the MCP read/grep resolver serve the jawnos
-primary and its `.worktrees/`, plus the sibling checkouts the house also works
-in: the Android app fork (`../jawnos-app/termux-app` with its
-`~/jawnos-app/worktrees/<task>` worktrees) and the website
-(`../jawnos-website`). Each sibling's own `git worktree list` roots are
-accepted, so an absolute path under one of those checkouts resolves instead of
-being refused as "outside the repo and its worktrees".
+primary and its `.worktrees/`, plus the sibling checkout the house also works
+in: the website (`../jawnos-website`). The Android app now lives at `android/`
+in this tree. Each sibling's own `git worktree list` roots are accepted, so an
+absolute path under one of those checkouts resolves instead of being refused as
+"outside the repo and its worktrees".
 
 Set `JAWNOS_EXTRA_ROOTS` to a colon-separated list of additional repo
-primaries to allow more checkouts; the two house siblings are added
-automatically when present. The same traversal (`..`), real-path/symlink,
-forbidden-path and primary-checkout checks apply to every root, and the jawnos
-primary stays read-only for agents. A sibling's primary checkout is read-only
-too (writes belong in its worktrees); its worktrees are writable like any
-jawnos worktree. Reads and greps use the same root list
-after the MCP server reconnects; write/patch calls go through the per-call
-writer subprocess.
+primaries to allow more checkouts; the website sibling is added automatically
+when present. The same traversal (`..`), real-path/symlink, forbidden-path and
+primary-checkout checks apply to every root, and the jawnos primary stays
+read-only for agents. A sibling's primary checkout is read-only too (writes
+belong in its worktrees); its worktrees are writable like any jawnos worktree.
+Reads and greps use the same root list after the MCP server reconnects;
+write/patch calls go through the per-call writer subprocess.
 
 A sibling worktree carries no `scripts/agent_claim.pl` or `agent_jobs.pl` of its
 own: `agent_claim.pl` falls back to the house `agent_jobs.pl` beside it, so a
-claim in `~/jawnos-app/worktrees/<task>` links a slice on that checkout's own
-board and the write guard passes. The Coding agent reaches the same sibling
-roots (`coding_sibling_roots`, `coding_root_for`: built-in `jawnos-app` and
-`jawnos-website` projects, app worktrees under `~/jawnos-app/worktrees`); its
-write/patch/cat guards, claim guard and touched-file keys use the resolved
-checkout root, and a sibling file is not run through the house verifier.
+claim in a website worktree links a slice on that checkout's own board and the
+write guard passes. The Coding agent reaches the same sibling roots
+(`coding_sibling_roots`, `coding_root_for`: built-in `jawnos-website` project
+and its worktrees); its write/patch/cat guards, claim guard and touched-file
+keys use the resolved checkout root, and a sibling file is not run through the
+house verifier.
