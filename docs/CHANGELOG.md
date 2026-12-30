@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8078 - automatic build from facde2399c
 - v0.1.8077 - jawnql slice 5: record the block-max BM25 + Notes.pm bridge increment in the scorecard (job 00000871) Adds the per-slice scorecard row for the landed jawnql-fts block-max BM25 pruning and Notes.pm $NOTES_FTS_BRIDGE retrieval hook (d123f6e91, v0.1.8037), pinned by t/jawnql-fts-bm25.t; the jawnql-vs-SQLite bench cell stays pending the slice 3/6 query+service engine, as for slices 1/2/5. Jawn-Job: 00000871
 - v0.1.8076 - downloads: the app release names 0.118.599 (jawnos-app-1597-0.118.599.apk)
 - v0.1.8075 - automatic build from 64de901094
