@@ -5,6 +5,29 @@ this file, adds the release date and the version codes that are actually
 staged, and writes it back to the release. Keep the newest release at the top
 under a dated heading; older sections stay as history.
 
+## 2026-12-30 — Android app speed and battery: idle polling, screen-off WebView and startup
+
+- **Background and screen-off work stops.** `JawnWebViewActivity` cancels its
+  30 s update poll on pause and re-arms it on resume; on pause/screen-off it
+  tells the page it is hidden (`visibilitychange`/`pagehide`), pauses the
+  WebView and its timers 150 ms later (skipped while a track plays), waives
+  the renderer while invisible and frees memory on `onTrimMemory`. The
+  companion overlay stops its bubble/IME polls on screen off, pauses/resumes
+  the WebView timers, and the log trimmer runs every 5 minutes. Build 1604 /
+  0.118.606.
+- **Startup and idle threads cost less.** `JawnApplication` moves the
+  log-level/silence prefs reads to one background `jawn-startup` thread and the
+  runtime link pass to the `jawnrt-sync` thread before the start gate;
+  `DeviceService` registers activity recognition on its background start
+  thread; bridge connection threads are daemon, named and idle out after 15 s
+  (was 60 s); the Dashboard reuses one poll thread instead of starting a
+  thread per 2 s tick.
+- **Baseline and method** are recorded in `docs/android-perf.md` (SM-S721W,
+  Android 17): foreground idle app 17.6% / WebView 7.5% of one core, background
+  HOME app 6.8% / WebView ~0.05%, app PSS 268 MB foreground / 172 MB
+  background, 113 threads; the largest wake cost is the scheduled-wake
+  wakelock (3h37m over 126 wakes), tracked as a follow-up.
+
 ## 2026-12-30 — clean-room BSD-2 app in the monorepo
 
 - **The Android app is clean-roomed and now lives at `android/` in the JawnOS tree.**

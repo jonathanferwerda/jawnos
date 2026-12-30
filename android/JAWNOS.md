@@ -37,8 +37,14 @@
 - **`JawnCompanionOverlay` stops its bubble and IME polls while the screen is
   off** (`screenOn`, read from `PowerManager` when the receiver starts and
   updated by the screen receiver); screen-on re-arms them only when the overlay
-  view is visible.
-- **`JawnLog` trims the log on a 5-minute beat (was 60s).**
+  view is visible. Its screen receiver also calls `pauseTimers()` on screen off
+  and `resumeTimers()` on screen on, except while a track plays or a
+  backgrounded manager activity holds its own pause
+  (`JawnWebViewActivity.pageResumed`/`mediaActive`).
+- **The main WebView lowers its renderer and drops caches in the background.**
+  `JawnWebViewActivity` sets `RENDERER_PRIORITY_BOUND` with the waived flag
+  while backgrounded (never while a track plays) and calls `onTrimMemory` →
+  `freeMemory()` once the UI is hidden. `JawnLog` trims the log on a 5-minute beat (was 60s).
 
 ## Moved into the jawnos monorepo (2026-12-30)
 

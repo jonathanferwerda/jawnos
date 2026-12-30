@@ -5,6 +5,11 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8105 - android perf: idle polling, screen-off WebView pause and startup off the main thread
+- android: renderer priority policy and trim hint in JawnWebViewActivity; overlay screen receiver pauses/resumes WebView timers
+- android: cancel the 30s update poll on pause, tell the page it is hidden on screen off, stop overlay polls when the screen is off
+- android perf slice 3: move app-start work off the main thread, trim idle bridge threads
+- docs(android): phone perf baseline, hotspot list and screen-off gap (job 00000879)
 - v0.1.8104 - automatic build from 2ca6e70b6e
 - v0.1.8103 - jawnql slice 6: keep the house key in a zeroizing HouseKey (job 00000783)
 - v0.1.8102 - jawnql slice 5: int8 quantized vector index codec and compact segment (job 00000881) QuantizedVector::to_bytes/from_bytes encode the int8 codec; VectorIndex::serialize/deserialize persist the codes-only segment and rebuild rerank vectors; encoded_size/f32_size measure the migration saving (under a third of f32). Tests pin round-trip, corruption refusal and the size ratio. Partial slice 5 increment; index-DB migration and scorecard row remain.
