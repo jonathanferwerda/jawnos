@@ -34,11 +34,14 @@
 //! Automatic maintenance without the six legacy FTS triggers lives in
 //! `maintenance` (`FtsTable`/`FtsChange`/`FtsMaintainer` apply the
 //! insert/delete/update operations those triggers performed).
+//! Migration of the machine-local index DBs' f32 vector rows to the compact
+//! quantized segment lives in `vector_migration`.
 
 pub mod jawncode_fts;
 pub mod maintenance;
 pub mod segment_store;
 pub mod simd;
+pub mod vector_migration;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;

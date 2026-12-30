@@ -1071,17 +1071,28 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   rerank vectors from the codes; `encoded_size`/`f32_size` give the
   migration measurement (crate test
   `vector_index_serialize_round_trips_compact_codes`, job 00000881).
-  The live triggers and default stay on until the
-  coordinated `schema.sql` trigger removal and flag flip with Pedro (slice 4);
+  `engine/crates/jawnql-fts/src/vector_migration.rs` adds the crate-side
+  migration of the three machine-local vector index DBs
+  (`run/code_index.db` chunk, `run/memory_index.db` chunk,
+  `run/evaluation_index.db` report): `VectorTable` names each DB, its table
+  and id column, `VectorRow` is the SQLite row shape (`doc_id`, `dim`,
+  `pack('f*')` little-endian vector BLOB), and `VectorMigrator` /
+  `migrate_vector_rows` decode valid rows into a `VectorIndex`, refuse a
+  malformed or mixed-dimension row (never truncate), skip a lexical-only
+  `dim = 0` chunk, and report `VectorMigrationReport` (vectors, dimension,
+  `f32_bytes`, `encoded_bytes`, ratio, saved percent, `meets_threshold` at
+  the decision-14 0.875 floor) for the compact `JQVI1` segment. Crate tests
+  pin the little-endian codec, refusal, lexical skip and a 20 x 128-d
+  segment under a third of the f32 bytes (`t/jawnql-fts-vector-migration.t`,
+  job 00000881). The Perl query paths (`CodeIndex.pm`, `MemoryIndex.pm`,
+  `EvaluationIndex.pm`) still read their own SQLite vectors; their call-site
+  switch to the native quantized index belongs to slice 11 (Guide/voice call
+  sites). The coordinated `schema.sql` trigger removal, guarded
+  drop/backfill and default switch landed with job 00000893 (the migration
+  persists the `legacy_fts_trigger_free` setting before dropping);
   `jawncode_index_fts` remains with the AgentTools/jawncode slice. Remaining:
-  the atomic schema/default/backfill switch, native change-feed/service FTS
-  maintenance, the
-  The coordinated `schema.sql` trigger removal, guarded drop/backfill and
-  default switch landed with job 00000893 (the migration persists the
-  `legacy_fts_trigger_free` setting before dropping); `jawncode_index_fts`
-  remains with the AgentTools/jawncode slice. Remaining: native
-  change-feed/service FTS maintenance, the
-  Code/Memory/Evaluation index DBs, and the slice-5 scorecard row.
+  native change-feed/service FTS maintenance and the slice-11 index
+  call-site switch.
 - **Slice 8b cold (714, v0.1.7848):** `jawnql-cold` — columnar segments
   (dictionary/RLE/delta/bitpacked/plain by measured size), null bitmaps,
   zone maps with scan pruning, projection reads, delta overlay, segment
