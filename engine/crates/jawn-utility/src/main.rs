@@ -12,10 +12,15 @@
 //! - `window`      — `{samples, new, limit?}` -> `{window, average}`
 //! - `apply-run`   — `{job, run:{started_ms, finished_ms, success, effect?,
 //!   runtime_ms, cpu_ms}}` -> the stamped job object
+//! - `policy`      — `{job, base_interval?, policy?, line?, due_ms?, period_ms?,
+//!   now?, nudge_ms?}` -> the caller-policy pace (`interval`), the gate
+//!   verdict (`gate_verdict`/`gate_hold_ms`), `clamp_due_ms` and
+//!   `nudge_due_ms`. `plan` also accepts an optional `policy` object.
 
 use jawn_utility::{
-    apply_run, encode_canonical, controls_fingerprint, plan, runtime_window,
-    stable_controls, JobPlan, RunUpdate,
+    apply_run, clamp_due_ms, controls_fingerprint, encode_canonical, gate_hold_ms,
+    gate_verdict, nudge_due_ms, perl_int, plan, plan_with_policy, policy_interval,
+    runtime_window, stable_controls, JobPlan, Policy, RunUpdate,
 };
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
@@ -48,6 +53,7 @@ fn num_or(n: f64, _v: &Value) -> Value {
 fn run_mode(mode: &str, input: &Value) -> Result<Value, String> {
     match mode {
         "plan" => run_plan(input),
+        "policy" => run_policy(input),
         "fingerprint" => {
             let controls = unwrap_controls(input);
             Ok(json!({
@@ -114,6 +120,43 @@ fn unwrap_controls(input: &Value) -> &Value {
         .unwrap_or(input)
 }
 
+fn run_policy(input: &Value) -> Result<Value, String> {
+    let obj: &Map<String, Value> = input
+        .as_object()
+        .ok_or_else(|| "policy needs an object".to_string())?;
+    let job = obj.get("job").and_then(Value::as_str).unwrap_or("");
+    let base = obj
+        .get("base_interval")
+        .or_else(|| obj.get("interval"))
+        .map(perl_int)
+        .unwrap_or(0);
+    let policy = obj.get("policy").map(Policy::from_value).unwrap_or_default();
+    let line = obj.get("line").and_then(Value::as_str);
+    let nudge = match (
+        obj.get("now").and_then(Value::as_i64),
+        obj.get("nudge_ms").and_then(Value::as_i64),
+    ) {
+        (Some(now), Some(stamp)) => nudge_due_ms(job, now, stamp),
+        _ => None,
+    };
+    let clamp = match (
+        obj.get("due_ms").and_then(Value::as_i64),
+        obj.get("now").and_then(Value::as_i64),
+        obj.get("period_ms").and_then(Value::as_i64),
+    ) {
+        (Some(due), Some(now), Some(period)) => Some(clamp_due_ms(due, now, period)),
+        _ => None,
+    };
+    Ok(json!({
+        "job": job,
+        "interval": policy_interval(job, base, &policy),
+        "gate_verdict": gate_verdict(job, line),
+        "gate_hold_ms": gate_hold_ms(job, line),
+        "nudge_due_ms": nudge,
+        "clamp_due_ms": clamp,
+    }))
+}
+
 fn run_plan(input: &Value) -> Result<Value, String> {
     let obj: &Map<String, Value> = input
         .as_object()
@@ -140,7 +183,13 @@ fn run_plan(input: &Value) -> Result<Value, String> {
                 .collect()
         })
     });
-    let plan = plan(&row, now, obj.get("pass_cap"), callable.as_ref());
+    let plan = match obj.get("policy") {
+        Some(policy_value) => {
+            let policy = Policy::from_value(policy_value);
+            plan_with_policy(&row, now, obj.get("pass_cap"), callable.as_ref(), Some(&policy))
+        }
+        None => plan(&row, now, obj.get("pass_cap"), callable.as_ref()),
+    };
     Ok(json!({
         "machine": machine,
         "now": now,

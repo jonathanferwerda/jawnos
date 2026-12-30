@@ -89,7 +89,83 @@
             "success" : true
          }
       },
+      "clamp" : {
+         "cases" : [
+            {
+               "due" : 100000,
+               "due_ms" : 500000
+            },
+            {
+               "due" : 120000,
+               "due_ms" : 120000
+            },
+            {
+               "due" : 160000,
+               "due_ms" : 160000
+            }
+         ],
+         "now_ms" : 100000,
+         "period_ms" : 60000
+      },
       "fingerprint" : "{\"sig1\":{\"__batch_groups\":[{\"id\":\"fast\",\"label\":\"Fast\",\"seconds\":120},{\"id\":\"slow\",\"label\":\"\",\"seconds\":0},{\"id\":\"fast\",\"label\":\"dup\",\"seconds\":999}],\"alpha\":{\"group\":\"fast\",\"interval\":60,\"toggle\":\"on\"},\"beta\":{\"interval\":30,\"toggle\":\"on\"},\"delta\":{\"interval\":0,\"toggle\":\"on\"},\"epsilon\":{\"interval\":45,\"toggle\":\"on\"},\"gamma\":{\"group\":\"slow\",\"interval\":10,\"toggle\":\"off\"}}}",
+      "gate" : {
+         "cases" : [
+            {
+               "hold_ms" : 0,
+               "job" : "land_queue_watch",
+               "line" : "land queue: not in view",
+               "refund" : true
+            },
+            {
+               "hold_ms" : 60000,
+               "job" : "land_queue_watch",
+               "line" : "land queue: not the coding box",
+               "refund" : true
+            },
+            {
+               "hold_ms" : 60000,
+               "job" : "land_queue_watch",
+               "line" : "land queue: not a computer or server",
+               "refund" : true
+            },
+            {
+               "hold_ms" : 0,
+               "job" : "land_queue_watch",
+               "line" : "land queue: ran 3 jobs",
+               "refund" : false
+            },
+            {
+               "hold_ms" : 0,
+               "job" : "land_queue_watch",
+               "line" : "land queue: not in view of the pane",
+               "refund" : false
+            },
+            {
+               "hold_ms" : 60000,
+               "job" : "intelligence_claim_watch",
+               "line" : "claim board: not a checkout",
+               "refund" : true
+            },
+            {
+               "hold_ms" : 0,
+               "job" : "intelligence_claim_watch",
+               "line" : "claim board: not in view",
+               "refund" : true
+            },
+            {
+               "hold_ms" : 0,
+               "job" : "intelligence_claim_watch",
+               "line" : "claim board: 2 new",
+               "refund" : false
+            },
+            {
+               "hold_ms" : 0,
+               "job" : "other",
+               "line" : "land queue: not in view",
+               "refund" : false
+            }
+         ]
+      },
       "jobs" : [
          {
             "anchor_ms" : 600000,
@@ -137,11 +213,181 @@
             "pool" : "slow"
          }
       ],
+      "nudge" : {
+         "cases" : [
+            {
+               "due_ms" : 1000000,
+               "job" : "remote_machine_sync",
+               "nudge_ms" : 900000
+            },
+            {
+               "due_ms" : null,
+               "job" : "remote_machine_sync",
+               "nudge_ms" : 870000
+            },
+            {
+               "due_ms" : null,
+               "job" : "remote_machine_sync",
+               "nudge_ms" : 0
+            },
+            {
+               "due_ms" : null,
+               "job" : "other",
+               "nudge_ms" : 990000
+            }
+         ],
+         "now_ms" : 1000000
+      },
       "pass_cap_default" : 2,
       "pass_cap_value" : 1,
       "pending" : [
          "epsilon"
       ],
+      "plan_policy" : {
+         "jobs" : [
+            {
+               "effective_seconds" : 480,
+               "interval_seconds" : 60,
+               "name" : "alpha"
+            },
+            {
+               "effective_seconds" : 300,
+               "interval_seconds" : 30,
+               "name" : "beta"
+            },
+            {
+               "effective_seconds" : 0,
+               "interval_seconds" : 0,
+               "name" : "delta"
+            },
+            {
+               "effective_seconds" : 300,
+               "interval_seconds" : 45,
+               "name" : "epsilon"
+            },
+            {
+               "effective_seconds" : 14400,
+               "interval_seconds" : 10,
+               "name" : "gamma"
+            }
+         ],
+         "pending" : [
+            "epsilon"
+         ],
+         "policy" : {
+            "navigation_pace_seconds" : 0,
+            "phone_saver" : true,
+            "remote_nudge_ms" : 0,
+            "sync_cadence_seconds" : 0
+         },
+         "selected" : [
+            "beta"
+         ]
+      },
+      "policy" : {
+         "cases" : [
+            {
+               "base_interval" : 900,
+               "expected_interval" : 30,
+               "job" : "git_sync",
+               "policy" : {
+                  "navigation_pace_seconds" : 0,
+                  "phone_saver" : false,
+                  "sync_cadence_seconds" : 30
+               }
+            },
+            {
+               "base_interval" : 900,
+               "expected_interval" : 900,
+               "job" : "git_sync",
+               "policy" : {
+                  "navigation_pace_seconds" : 0,
+                  "phone_saver" : false,
+                  "sync_cadence_seconds" : 0
+               }
+            },
+            {
+               "base_interval" : 240,
+               "expected_interval" : 60,
+               "job" : "navigation",
+               "policy" : {
+                  "navigation_pace_seconds" : 60,
+                  "phone_saver" : false,
+                  "sync_cadence_seconds" : 0
+               }
+            },
+            {
+               "base_interval" : 240,
+               "expected_interval" : 240,
+               "job" : "navigation",
+               "policy" : {
+                  "navigation_pace_seconds" : 600,
+                  "phone_saver" : false,
+                  "sync_cadence_seconds" : 0
+               }
+            },
+            {
+               "base_interval" : 240,
+               "expected_interval" : 60,
+               "job" : "navigation",
+               "policy" : {
+                  "navigation_pace_seconds" : 60,
+                  "phone_saver" : true,
+                  "sync_cadence_seconds" : 0
+               }
+            },
+            {
+               "base_interval" : 60,
+               "expected_interval" : 300,
+               "job" : "alpha",
+               "policy" : {
+                  "navigation_pace_seconds" : 0,
+                  "phone_saver" : true,
+                  "sync_cadence_seconds" : 0
+               }
+            },
+            {
+               "base_interval" : 120,
+               "expected_interval" : 480,
+               "job" : "alpha",
+               "policy" : {
+                  "navigation_pace_seconds" : 0,
+                  "phone_saver" : true,
+                  "sync_cadence_seconds" : 0
+               }
+            },
+            {
+               "base_interval" : 0,
+               "expected_interval" : 0,
+               "job" : "alpha",
+               "policy" : {
+                  "navigation_pace_seconds" : 0,
+                  "phone_saver" : true,
+                  "sync_cadence_seconds" : 0
+               }
+            },
+            {
+               "base_interval" : 3600,
+               "expected_interval" : 300,
+               "job" : "git_sync",
+               "policy" : {
+                  "navigation_pace_seconds" : 0,
+                  "phone_saver" : true,
+                  "sync_cadence_seconds" : 30
+               }
+            },
+            {
+               "base_interval" : 240,
+               "expected_interval" : -5,
+               "job" : "navigation",
+               "policy" : {
+                  "navigation_pace_seconds" : -5,
+                  "phone_saver" : false,
+                  "sync_cadence_seconds" : 0
+               }
+            }
+         ]
+      },
       "pools" : [
          {
             "id" : "fast",

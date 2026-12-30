@@ -333,10 +333,8 @@ pub struct Plan {
     pub pass_cap: i64,
 }
 
-/// `utility_runner`'s selection, minus the live-only overrides (the
-/// `git_sync` cadence, the navigation pace and the phone saver are
-/// caller policy layered on the interval before this pass in Perl; the
-/// pure model takes the row's own pace).
+/// `utility_runner`'s selection over the row's own pace: the pure model
+/// with no live caller-policy overrides (see `plan_with_policy`).
 ///
 /// Jobs are visited in sorted name order. A job is due when its
 /// effective pace is positive and the tick has reached its slot. Due
@@ -347,6 +345,21 @@ pub fn plan(
     now_ms: i64,
     pass_cap_raw: Option<&Value>,
     callable: Option<&HashSet<String>>,
+) -> Plan {
+    plan_with_policy(row, now_ms, pass_cap_raw, callable, None)
+}
+
+/// `utility_runner`'s selection with the live caller-policy overrides
+/// (`perl/utility_jobs.pl`: the `git_sync` cadence, the navigation pace,
+/// the phone saver and the `remote_machine_sync` peer nudge) layered on
+/// each job's resolved pace before the slot is computed. With `policy`
+/// `None` this is byte-identical to the pure `plan`.
+pub fn plan_with_policy(
+    row: &Value,
+    now_ms: i64,
+    pass_cap_raw: Option<&Value>,
+    callable: Option<&HashSet<String>>,
+    policy: Option<&Policy>,
 ) -> Plan {
     let pools = batch_pools(row);
     let pass_cap = pass_cap_value(pass_cap_raw);
@@ -365,18 +378,29 @@ pub fn plan(
             };
             let interval_seconds = field(job, "interval").map(perl_int).unwrap_or(0);
             let pool = batch_pool_of(row, name);
-            let effective_seconds = pool
+            let mut effective_seconds = pool
                 .as_ref()
                 .map(|p| p.seconds)
                 .unwrap_or(interval_seconds);
+            if let Some(pol) = policy {
+                effective_seconds = policy_interval(name, effective_seconds, pol);
+            }
             let anchor = anchor_ms(&obj[name]);
             // A non-positive pace never falls due; its displayed slot is
-            // now, where the runner simply skips it.
-            let due_ms = if effective_seconds > 0 {
-                slot_due_ms(effective_seconds, anchor, now_ms)
+            // now, where the runner simply skips it. The runner clamps a
+            // stored slot to now + period so a clock stepped backwards
+            // cannot park a job longer than its interval.
+            let mut due_ms = if effective_seconds > 0 {
+                let period = effective_seconds.saturating_mul(1000);
+                clamp_due_ms(slot_due_ms(effective_seconds, anchor, now_ms), now_ms, period)
             } else {
                 now_ms
             };
+            if let Some(pol) = policy {
+                if let Some(nudged) = nudge_due_ms(name, now_ms, pol.remote_nudge_ms) {
+                    due_ms = nudged;
+                }
+            }
             let due = effective_seconds > 0 && now_ms >= due_ms;
             let toggle_on =
                 field(job, "toggle").and_then(scalar_string).unwrap_or_default() == "on";
@@ -407,6 +431,151 @@ pub fn plan(
         selected,
         pending,
         pass_cap,
+    }
+}
+
+// ------------------------------------------------------------ caller policy
+
+/// `subs::utility_gate_verdict`'s slot hold: a verdict that names this
+/// machine (not `not in view`) holds the watcher's next slot this far out
+/// (`$utility_gate_hold_ms`).
+pub const GATE_HOLD_MS: i64 = 60 * 1000;
+
+/// `remote_machine_sync`'s peer-announce nudge window (`now - nudge <
+/// 120000`).
+pub const NUDGE_WINDOW_MS: i64 = 120 * 1000;
+
+/// The live caller-policy overrides the Perl runner layers on a job's pace
+/// before selection (`perl/utility_jobs.pl`, `utility_runner`). The pure
+/// `plan` takes none; a caller that has the live values passes them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Policy {
+    /// `subs::sync_update_interval_get()` — the Dev panel's check cadence
+    /// for `git_sync`; overrides the slot's pace when > 0.
+    pub sync_cadence_seconds: i64,
+    /// `subs::navigation_pace()` — a running appointment's requested pace;
+    /// moves `navigation` down to min(interval, pace) when positive.
+    pub navigation_pace_seconds: i64,
+    /// `subs::power_phone_saver_active()` — stretches every utility except
+    /// navigation by 4x with a 300 s floor while the screen has been off.
+    pub phone_saver: bool,
+    /// The `remote_nudge` cache stamp in epoch ms (0 = none).
+    pub remote_nudge_ms: i64,
+}
+
+impl Policy {
+    /// Read a policy object the way the JSON CLI receives it. Missing
+    /// fields are zero/false, and Perl truthiness applies to `phone_saver`.
+    pub fn from_value(v: &Value) -> Policy {
+        let Some(o) = as_obj(v) else {
+            return Policy::default();
+        };
+        let saver = match field(o, "phone_saver") {
+            Some(Value::Bool(b)) => *b,
+            Some(other) => {
+                let s = scalar_string(other).unwrap_or_default();
+                !(s.is_empty() || s == "0")
+            }
+            None => false,
+        };
+        Policy {
+            sync_cadence_seconds: field(o, "sync_cadence_seconds").map(perl_int).unwrap_or(0),
+            navigation_pace_seconds: field(o, "navigation_pace_seconds")
+                .map(perl_int)
+                .unwrap_or(0),
+            phone_saver: saver,
+            remote_nudge_ms: field(o, "remote_nudge_ms").map(perl_int).unwrap_or(0),
+        }
+    }
+}
+
+/// The caller-policy pace for one job, applied in the runner's order:
+/// `git_sync` takes the Dev panel's check cadence when > 0; `navigation`
+/// takes a smaller appointment pace when non-zero; then the phone saver
+/// stretches every job except navigation by 4x with a 300 s floor. A
+/// non-positive pace is left as it is (the runner skips the job).
+pub fn policy_interval(job: &str, base_interval_seconds: i64, policy: &Policy) -> i64 {
+    let mut interval = base_interval_seconds;
+    if job == "git_sync" && policy.sync_cadence_seconds > 0 {
+        interval = policy.sync_cadence_seconds;
+    }
+    if job == "navigation"
+        && interval > 0
+        && policy.navigation_pace_seconds != 0
+        && policy.navigation_pace_seconds < interval
+    {
+        interval = policy.navigation_pace_seconds;
+    }
+    if policy.phone_saver && job != "navigation" && interval > 0 {
+        interval = interval * 4;
+        if interval < 300 {
+            interval = 300;
+        }
+    }
+    interval
+}
+
+/// `subs::utility_gate_verdict`: a watcher tick that only returned its gate
+/// verdict did no work and gives its pass slot back. `line` is the job's
+/// returned effect; a missing or non-string line never refunds.
+pub fn gate_verdict(job: &str, line: Option<&str>) -> bool {
+    let Some(line) = line else {
+        return false;
+    };
+    if job == "land_queue_watch" {
+        return matches!(
+            line,
+            "land queue: not a computer or server"
+                | "land queue: not the coding box"
+                | "land queue: not in view"
+        );
+    }
+    if job == "intelligence_claim_watch" {
+        return matches!(
+            line,
+            "claim board: not a computer or server"
+                | "claim board: not the coding box"
+                | "claim board: not in view"
+                | "claim board: not a checkout"
+        );
+    }
+    false
+}
+
+/// The gate verdict's slot hold: 60 s when the verdict names this machine
+/// but not a pane (`... not in view` holds nothing), else 0.
+pub fn gate_hold_ms(job: &str, line: Option<&str>) -> i64 {
+    let Some(line) = line else {
+        return 0;
+    };
+    if !gate_verdict(job, Some(line)) || line.ends_with("not in view") {
+        0
+    } else {
+        GATE_HOLD_MS
+    }
+}
+
+/// A clock stepped backwards must not park a job longer than its interval:
+/// the runner clamps a stored slot `due` to `now + period`.
+pub fn clamp_due_ms(due_ms: i64, now_ms: i64, period_ms: i64) -> i64 {
+    let ceiling = now_ms.saturating_add(period_ms);
+    if due_ms > ceiling {
+        now_ms
+    } else {
+        due_ms
+    }
+}
+
+/// `remote_machine_sync`'s peer-announce nudge: a fresh `remote_nudge`
+/// stamp (`nudge != 0 && now - nudge < 120000`) moves the slot to `now`.
+pub fn nudge_due_ms(job: &str, now_ms: i64, nudge_ms: i64) -> Option<i64> {
+    if job == "remote_machine_sync"
+        && nudge_ms != 0
+        && now_ms.saturating_sub(nudge_ms) < NUDGE_WINDOW_MS
+    {
+        Some(now_ms)
+    } else {
+        None
     }
 }
 
@@ -804,5 +973,83 @@ mod tests {
         assert_eq!(pass_cap_value(Some(&json!(-3))), 2);
         assert_eq!(pass_cap_value(Some(&json!("4"))), 4);
         assert_eq!(pass_cap_value(Some(&json!(3))), 3);
+    }
+
+    #[test]
+    fn golden_policy_matches_perl() {
+        let g = golden();
+        let cases = g["expected"]["policy"]["cases"].as_array().unwrap();
+        for c in cases {
+            let job = c["job"].as_str().unwrap();
+            let base = c["base_interval"].as_i64().unwrap();
+            let policy = Policy::from_value(&c["policy"]);
+            assert_eq!(
+                policy_interval(job, base, &policy),
+                c["expected_interval"].as_i64().unwrap(),
+                "policy case {job} base {base}"
+            );
+        }
+    }
+
+    #[test]
+    fn golden_gate_matches_perl() {
+        let g = golden();
+        let cases = g["expected"]["gate"]["cases"].as_array().unwrap();
+        for c in cases {
+            let job = c["job"].as_str().unwrap();
+            let line = c["line"].as_str().unwrap();
+            assert_eq!(gate_verdict(job, Some(line)), c["refund"].as_bool().unwrap(), "gate {job} {line}");
+            assert_eq!(gate_hold_ms(job, Some(line)), c["hold_ms"].as_i64().unwrap(), "hold {job} {line}");
+        }
+        assert!(!gate_verdict("land_queue_watch", None));
+        assert_eq!(gate_hold_ms("land_queue_watch", None), 0);
+    }
+
+    #[test]
+    fn golden_clamp_and_nudge_match_perl() {
+        let g = golden();
+        let clamp = &g["expected"]["clamp"];
+        let now = clamp["now_ms"].as_i64().unwrap();
+        let period = clamp["period_ms"].as_i64().unwrap();
+        for c in clamp["cases"].as_array().unwrap() {
+            assert_eq!(
+                clamp_due_ms(c["due_ms"].as_i64().unwrap(), now, period),
+                c["due"].as_i64().unwrap()
+            );
+        }
+        let nudge = &g["expected"]["nudge"];
+        let now = nudge["now_ms"].as_i64().unwrap();
+        for c in nudge["cases"].as_array().unwrap() {
+            let job = c["job"].as_str().unwrap();
+            let stamp = c["nudge_ms"].as_i64().unwrap();
+            assert_eq!(
+                nudge_due_ms(job, now, stamp),
+                c["due_ms"].as_i64(),
+                "nudge {job} {stamp}"
+            );
+        }
+    }
+
+    #[test]
+    fn golden_plan_with_policy_matches_perl() {
+        let g = golden();
+        let controls = &g["controls"];
+        let row = &controls["sig1"];
+        let now = g["now"].as_i64().unwrap();
+        let cap = &g["pass_cap"];
+        let case = &g["expected"]["plan_policy"];
+        let policy = Policy::from_value(&case["policy"]);
+        let planned = plan_with_policy(row, now, Some(cap), None, Some(&policy));
+        for (i, exp) in case["jobs"].as_array().unwrap().iter().enumerate() {
+            let got = &planned.jobs[i];
+            assert_eq!(got.name, exp["name"].as_str().unwrap(), "job {i} name");
+            assert_eq!(got.interval_seconds, exp["interval_seconds"].as_i64().unwrap(), "job {i} interval");
+            assert_eq!(got.effective_seconds, exp["effective_seconds"].as_i64().unwrap(), "job {i} effective");
+        }
+        assert_eq!(planned.selected, vec![case["selected"][0].as_str().unwrap().to_string()]);
+        assert_eq!(planned.pending, vec![case["pending"][0].as_str().unwrap().to_string()]);
+        // No policy keeps the pure golden plan byte-identical.
+        let plain = plan(row, now, Some(cap), None);
+        assert_eq!(plain.selected, vec!["beta".to_string()]);
     }
 }

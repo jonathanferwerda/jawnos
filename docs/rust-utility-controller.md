@@ -62,3 +62,24 @@ row and the live callable set each tick, apply its stamps back, and let
 the caller-policy overrides (sync cadence, navigation pace, phone
 saver, gate verdicts) layer on the interval it resolves. Until then the
 Perl path is the only runtime.
+
+## Policy layer (F3)
+
+`src/lib.rs` carries the caller-policy overrides `perl/utility_jobs.pl`
+layers on a job's pace before selection, at parity with the runner:
+
+| Rust | Perl |
+|---|---|
+| `policy_interval(job, base_interval, &Policy)` | `utility_runner`'s `git_sync` check cadence (`subs::sync_update_interval_get`), `navigation` pace floor (`subs::navigation_pace`) and phone-saver 4x stretch (300 s floor, never navigation) |
+| `gate_verdict(job, line)` / `gate_hold_ms(job, line)` | `utility_gate_verdict` (`land_queue_watch`, `intelligence_claim_watch`): the pass-slot refund and the 60 s hold (`not in view` holds nothing) |
+| `clamp_due_ms(due_ms, now_ms, period_ms)` | the runner's clock-step-back clamp (`due = now` when `due > now + period`) |
+| `nudge_due_ms(job, now_ms, nudge_ms)` | `remote_machine_sync`'s peer-announce nudge (`nudge && now - nudge < 120000`) |
+| `plan_with_policy(row, now, cap, callable, Some(&Policy))` | the runner's selection with those overrides applied; `Policy.remote_nudge_ms` carries the `remote_nudge` stamp |
+
+`Policy::from_value` reads the JSON object the CLI takes. The
+`jawn-utility policy` mode answers `policy_interval`, `gate_verdict`,
+`gate_hold_ms`, `clamp_due_ms` and `nudge_due_ms`; `plan` accepts an
+optional `policy` object and stays byte-identical without one. Golden
+cases (`expected.policy`, `expected.gate`, `expected.clamp`,
+`expected.nudge`, `expected.plan_policy`) are re-derived from the live
+Perl logic in `t/2312-jawn-utility.t` and asserted by the crate tests.

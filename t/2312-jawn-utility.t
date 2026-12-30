@@ -80,4 +80,60 @@ for my $i (0 .. 2) {
 	is($average // undef, $expected->{'windows'}[$i]{'average'}, "window case $i average matches");
 }
 
+# The caller-policy layer (F3): re-derive its fixture cases with the pure
+# Perl runner logic in perl/utility_jobs.pl (utility_runner, utility_gate_verdict).
+my $perl_policy_interval = sub {
+	my ($job, $interval, $pol) = @_;
+	my $want = $pol->{'sync_cadence_seconds'} || 0;
+	$interval = $want if $job eq 'git_sync' && $want > 0;
+	my $pace = $pol->{'navigation_pace_seconds'} || 0;
+	$interval = $pace if $job eq 'navigation' && $interval > 0 && $pace && $pace < $interval;
+	if ($pol->{'phone_saver'} && $job ne 'navigation' && $interval > 0) {
+		$interval = $interval * 4;
+		$interval = 300 if $interval < 300;
+	}
+	return $interval;
+};
+foreach my $c (@{ $expected->{'policy'}{'cases'} }) {
+	is($perl_policy_interval->($c->{'job'}, $c->{'base_interval'}, $c->{'policy'}),
+		$c->{'expected_interval'}, "policy case $c->{'job'} base $c->{'base_interval'}");
+}
+my $gate_verdict = sub {
+	my ($job, $line) = @_;
+	return 0 unless defined $line && !ref $line;
+	return 1 if $job eq 'land_queue_watch'
+		&& $line =~ /^land queue: (?:not a computer or server|not the coding box|not in view)\z/;
+	return 1 if $job eq 'intelligence_claim_watch'
+		&& $line =~ /^claim board: (?:not a computer or server|not the coding box|not in view|not a checkout)\z/;
+	return 0;
+};
+foreach my $c (@{ $expected->{'gate'}{'cases'} }) {
+	my $refund = $gate_verdict->($c->{'job'}, $c->{'line'});
+	is($refund ? 1 : 0, $c->{'refund'} ? 1 : 0, "gate refund $c->{'job'}: $c->{'line'}");
+	my $hold = $refund ? ($c->{'line'} =~ /not in view\z/ ? 0 : 60000) : 0;
+	is($hold, $c->{'hold_ms'}, "gate hold $c->{'job'}: $c->{'line'}");
+}
+foreach my $c (@{ $expected->{'clamp'}{'cases'} }) {
+	my $due = $c->{'due_ms'};
+	my $now = $expected->{'clamp'}{'now_ms'};
+	my $period = $expected->{'clamp'}{'period_ms'};
+	$due = $now if $due > $now + $period;
+	is($due, $c->{'due'}, "clamp due $c->{'due_ms'}");
+}
+foreach my $c (@{ $expected->{'nudge'}{'cases'} }) {
+	my $now = $expected->{'nudge'}{'now_ms'};
+	my $nudge = $c->{'nudge_ms'};
+	my $got = ($c->{'job'} eq 'remote_machine_sync' && $nudge && $now - $nudge < 120000) ? $now : undef;
+	is($got // undef, $c->{'due_ms'}, "nudge $c->{'job'} $nudge");
+}
+my %eff = map { $_->{'name'} => $_->{'effective_seconds'} } @{ $expected->{'plan_policy'}{'jobs'} };
+foreach my $t (sort keys %{$row}) {
+	next if $t =~ /^__/;
+	next unless ref $row->{$t} eq 'HASH';
+	my $base = subs::batch_interval($row, $t);
+	$base = ($row->{$t}->{'interval'} || 0) unless defined $base;
+	my $want = $perl_policy_interval->($t, $base, $expected->{'plan_policy'}{'policy'});
+	is($eff{$t}, $want, "plan policy effective $t");
+}
+
 done_testing();
