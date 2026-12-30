@@ -49,6 +49,7 @@ my @expected = qw(
 	store_backup
 	store_restore
 	store_rekey
+	jawnql_ffi_service_status
 );
 my %expected = map { $_ => 1 } @expected;
 my %exported;

@@ -26,3 +26,4 @@ ffi = []
 jawnql-types = { path = "../jawnql-types" }
 jawnql-page = { path = "../jawnql-page" }
 jawnql-storage = { path = "../jawnql-storage" }
+jawnql-service = { path = "../jawnql-service" }

@@ -474,6 +474,53 @@ pub extern "C" fn store_rekey(
     })
 }
 
+/// Slice 6 service boundary: read a running `jawnqld`'s status over its
+/// local socket and return the rendered metrics (`json` nonzero for the
+/// JSON line, else the text block) as a C string (free with
+/// `storage_string_free`). The Perl/Python adapters can report status
+/// without opening the database file or the DEK.
+#[no_mangle]
+pub extern "C" fn jawnql_ffi_service_status(
+    socket_path: *const c_char,
+    client_name: *const c_char,
+    json: c_int,
+    out_json: *mut *mut c_char,
+) -> c_int {
+    ffi_run(|| {
+        if out_json.is_null() {
+            return Err(("INVALID_ARGUMENT", "out_json is null".to_string()));
+        }
+        let path = c_path(socket_path, "socket")?;
+        let name = if client_name.is_null() {
+            "jawnos-ffi".to_string()
+        } else {
+            unsafe { CStr::from_ptr(client_name) }
+                .to_str()
+                .map_err(|_| ("INVALID_ARGUMENT", "client name is not valid UTF-8".to_string()))?
+                .to_string()
+        };
+        let name = if name.is_empty() { "jawnos-ffi".to_string() } else { name };
+        let mut client = jawnql_service::transport::connect(&path)
+            .map_err(|e| ("SERVICE_CONNECT", format!("connect: {}: {}", e.code(), e)))?;
+        let (session, token) = client
+            .hello(&name)
+            .map_err(|e| ("SERVICE_AUTH", format!("hello: {}: {}", e.code(), e)))?;
+        let metrics = client
+            .status(session, &token)
+            .map_err(|e| ("SERVICE_STATUS", format!("status: {}: {}", e.code(), e)))?;
+        let _ = client.bye(session, &token);
+        let text = if json != 0 {
+            jawnql_service::ops::status_json(&metrics)
+        } else {
+            jawnql_service::ops::status_text(&metrics)
+        };
+        let c = CString::new(text)
+            .map_err(|_| ("FORMAT", "status text contained NUL".to_string()))?;
+        unsafe { ptr::write(out_json, c.into_raw()) };
+        Ok(())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -494,6 +541,25 @@ mod tests {
         let ptr = jawnql_ffi_version();
         let version = unsafe { CStr::from_ptr(ptr) }.to_str().expect("version utf8");
         assert_eq!(version, VERSION);
+    }
+
+    #[test]
+    fn service_status_reports_dead_socket_and_null_arguments() {
+        let sock = CString::new("/tmp/jawnql-ffi-no-such-socket").unwrap();
+        let mut out: *mut c_char = ptr::null_mut();
+        assert_eq!(
+            jawnql_ffi_service_status(sock.as_ptr(), ptr::null(), 1, &mut out),
+            FFI_ERROR
+        );
+        assert!(out.is_null());
+        let code = unsafe { CStr::from_ptr(storage_last_error_code()) }.to_str().unwrap();
+        assert_eq!(code, "SERVICE_CONNECT");
+        assert_eq!(
+            jawnql_ffi_service_status(sock.as_ptr(), ptr::null(), 1, ptr::null_mut()),
+            FFI_ERROR
+        );
+        let code = unsafe { CStr::from_ptr(storage_last_error_code()) }.to_str().unwrap();
+        assert_eq!(code, "INVALID_ARGUMENT");
     }
 
     #[test]

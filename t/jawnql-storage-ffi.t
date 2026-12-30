@@ -3,6 +3,9 @@
 #            exports over jawnql-storage (create/open/close, put/update/read
 #            page, commit, checkpoint, check JSON, compact, backup, restore,
 #            rekey) and the storage_last_error/storage_string_free contract.
+#            Slice 6 (job 706): the service boundary status export
+#            jawnql_ffi_service_status (connect/hello/status/bye over the
+#            daemon socket; no database file or DEK opened).
 
 use strict;
 use warnings;
@@ -34,6 +37,7 @@ my $manifest = slurp($cargo_toml);
 like($manifest, qr/^ffi\s*=\s*\[\s*\]/m, 'ffi feature flag kept');
 like($manifest, qr/jawnql-storage\s*=\s*\{\s*path\s*=\s*"\.\.\/jawnql-storage"/, 'depends on jawnql-storage');
 like($manifest, qr/jawnql-page\s*=\s*\{\s*path\s*=\s*"\.\.\/jawnql-page"/, 'depends on jawnql-page for PageType');
+like($manifest, qr/jawnql-service\s*=\s*\{\s*path\s*=\s*"\.\.\/jawnql-service"/, 'depends on jawnql-service for the daemon status boundary');
 
 my @symbols = qw(
 	jawnql_ffi_version
@@ -53,6 +57,7 @@ my @symbols = qw(
 	store_backup
 	store_restore
 	store_rekey
+	jawnql_ffi_service_status
 );
 for my $sym (@symbols) {
 	like($source, qr/#\[no_mangle\]\s*pub\s+(?:unsafe\s+)?extern\s+"C"\s+fn\s+\Q$sym\E\b/,
@@ -62,6 +67,8 @@ for my $sym (@symbols) {
 like($source, qr/catch_unwind/, 'panics are caught at the C boundary');
 like($source, qr/KEY_WRONG|storage_err/, 'storage error codes/messages are surfaced');
 like($source, qr/INVALID_ARGUMENT/, 'null/invalid arguments are rejected');
+like($source, qr/jawnql_service::transport::connect\(/, 'the service status export connects to the daemon socket');
+like($source, qr/status_json\(&metrics\)|status_text\(&metrics\)/, 'the service status export renders the service metrics');
 
 # Build and run the crate's own unit and integration tests when cargo is here.
 my $cargo = $ENV{'CARGO'} || '';

@@ -1073,6 +1073,19 @@ device class leaf, battery 10% and the 4 MiB cache) are green;
 adaptive page cache inside the daemon loop, the Android Java wrapper around
 `--state-file` (outside this repo), and Windows named-pipe packaging.
 
+**Slice 6 FFI service boundary (2026-12-30, job 00000706, branch `agent/jawnql-ffi-service-pins`).**
+The C ABI now exposes `jawnql_ffi_service_status(socket_path, client_name,
+json, out_json)`: it connects to a running `jawnqld` over the local socket,
+opens a session (`hello`), reads `status`, says `bye` and renders the
+metrics with `ops::status_json`/`status_text` (free with
+`storage_string_free`). The Perl/Python adapters can report service status
+without opening the database file or the DEK; errors surface through
+`storage_last_error*()` with `SERVICE_CONNECT`/`SERVICE_AUTH`/
+`SERVICE_STATUS` codes. `t/jawnql-storage-ffi.t` pins the symbol and the
+`jawnql-service` dependency; `cargo test -p jawnql-ffi` is 7 tests (5 lib,
+including dead-socket and null-argument refusals, + 2 integration). Backups,
+restores and doctor still go through `jawnql`/`jawnqld` commands.
+
 **Slice 6 service ops subcommands (2026-12-30, job 00000850, branch `agent/jawnql-slice6-ops`).**
 The `jawnqld` ops subcommands live in `engine/crates/jawnql-service/src/ops.rs`
 (`OPS_SUBCOMMANDS`, `OPS_USAGE`, `OpsOutcome`, `is_ops_subcommand`,
