@@ -534,7 +534,10 @@ sub take_claim_stale {
 
 # A job still in an in-progress phase whose linked claim is gone or stale (and
 # whose work has not landed, so status is not done) goes back to open, clearing
-# the holder fields for the next agent. Caller holds the board lock.
+# the holder fields for the next agent. A job carrying completion stamps is
+# finished work whose status never flipped: mark it done, never reopen it
+# (a leader handing out reopened completed jobs was the incident behind
+# goodbye-before-return). Caller holds the board lock.
 sub reconcile_stale_jobs_unlocked {
 	my ($board, $jdir, $jobs, $now) = @_;
 	$now = time unless defined $now;
@@ -552,13 +555,20 @@ sub reconcile_stale_jobs_unlocked {
 		my $cid = pad_id($job->{'claim_id'} // '');
 		next unless length $cid;
 		next if $live{$cid};
-		$job->{'status'} = 'open';
-		delete @{$job}{qw(claimed_by claimed_at claim_id worktree branch completed_by completed_at completed_claim_id auto_closed_by_job)};
+		my $completed = length($job->{'completed_at'} // '') || length($job->{'completed_by'} // '')
+			|| length($job->{'completed_claim_id'} // '');
+		if (!$completed) {
+			$job->{'status'} = 'open';
+			delete @{$job}{qw(claimed_by claimed_at claim_id worktree branch completed_by completed_at completed_claim_id auto_closed_by_job)};
+			$job->{'reopened_at'} = $now;
+			$job->{'reopened_from_claim'} = $cid;
+		}
+		else {
+			$job->{'status'} = 'done';
+		}
 		$job->{'updated_at'} = $now;
-		$job->{'reopened_at'} = $now;
-		$job->{'reopened_from_claim'} = $cid;
 		write_job($jdir, $job);
-		push @reopened, $job;
+		push @reopened, $job unless $completed;
 	}
 	return @reopened;
 }

@@ -305,7 +305,13 @@ sub agent_team_close {
 			}
 		}
 		# Any idle-pool record tied to this team returns to the pool idle so no
-		# busy peasant points at a closed team.
+		# busy peasant points at a closed team - except a member whose claim
+		# was KEPT above (live thread or dirty worktree): that agent has not
+		# said goodbye and is not returned, so its peasant record stays busy
+		# on the closed team for the lifecycle sweeps to retire once the
+		# thread ends, instead of loitering as available while still holding
+		# the claim (the stale-claim path that later resurrects its job).
+		my %kept_agent = map { $_->{'agent'} => 1 } grep { ref $_ eq 'HASH' && length($_->{'agent'} // '') } @kept;
 		my @peasants;
 		my $pdir = "$board/peasants";
 		if (-d $pdir && opendir(my $pdh, $pdir)) {
@@ -317,6 +323,10 @@ sub agent_team_close {
 				next unless ref $rec eq 'HASH';
 				next unless defined $rec->{'team_id'} && !ref $rec->{'team_id'} && "$rec->{'team_id'}" eq $id;
 				my $who = (defined $rec->{'agent'} && !ref $rec->{'agent'}) ? "$rec->{'agent'}" : '';
+				if (length $who && $kept_agent{$who}) {
+					push @peasants, { agent => $who, kept => 1 };
+					next;
+				}
 				$rec->{'status'} = 'idle';
 				delete @{$rec}{qw(team_id reserved_at reserved_by reserved_until)};
 				$rec->{'parked_at'} = $now;

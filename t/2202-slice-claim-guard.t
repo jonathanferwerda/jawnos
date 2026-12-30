@@ -511,6 +511,25 @@ put_file("$jobs/$sr_job.json", JSON::PP->new->utf8->pretty->encode($sr_done));
 put_file($sr_path, JSON::PP->new->utf8->pretty->encode($sr_data));
 job_cmd($repo, 'list', '--json', '--id', $sr_job);
 is(json_file("$jobs/$sr_job.json")->{'status'}, 'done', 'a landed job stays done when the claim is stale');
+# A completion-stamped job (finished, status never flipped) is marked done
+# by reconciliation, never reopened for a leader to hand out again.
+my $sr_comp = json_file("$jobs/$sr_job.json");
+$sr_comp->{'status'} = 'building';
+$sr_comp->{'claim_id'} = $sr_id;
+$sr_comp->{'claimed_by'} = 'agent-s';
+$sr_comp->{'completed_by'} = 'agent-s';
+$sr_comp->{'completed_at'} = time - 60;
+put_file("$jobs/$sr_job.json", JSON::PP->new->utf8->pretty->encode($sr_comp));
+job_cmd($repo, 'list', '--json', '--id', $sr_job);
+is(json_file("$jobs/$sr_job.json")->{'status'}, 'done', 'reconciliation marks a completion-stamped job done, not open');
+is(json_file("$jobs/$sr_job.json")->{'completed_by'}, 'agent-s', 'the completion stamps survive reconciliation');
+# Prune agrees: the same job under a fresh stale claim file is done, not reopened.
+$sr_comp->{'status'} = 'building';
+put_file("$jobs/$sr_job.json", JSON::PP->new->utf8->pretty->encode($sr_comp));
+put_file($sr_path, JSON::PP->new->utf8->pretty->encode($sr_data));
+($rc, $out, $err) = claim_cmd($repo, 'prune');
+is($rc, 0, 'prune runs with a completion-stamped stale job') or diag("$out$err");
+is(json_file("$jobs/$sr_job.json")->{'status'}, 'done', 'prune marks a completion-stamped job done, not open');
 
 # 13. Per-file claim areas: a disjoint area on the same file claims and takes
 # fine through the whole guard path; an overlapping area still refuses.

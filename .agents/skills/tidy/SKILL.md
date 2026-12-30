@@ -94,22 +94,47 @@ wait for the 30-day prune; the tidy sweep closes them now.
    `peasant list --json` shows each `agent` id; remove all stale entries (close-team parks
    them with a fresh lease, so reap alone will not clear them).
 
-3. **Prune stale claims and expire names without live board presence:**
+3. **Release EVERY stale claim on the board, then prune names with no live board presence:**
 
    ```sh
    perl scripts/agent_claim.pl prune --json
+   perl scripts/agent_claim.pl list --verbose
+   ```
+
+   `prune` removes every claim past its TTL, pulse lease or with a gone
+   worktree (reopening its unfinished linked job, and marking a
+   completion-stamped job done instead of reopening it). That is not the
+   end of the tidy: a claim can still read stale in `list --verbose`
+   (pulse expired, worktree gone, or holder returned without a goodbye)
+   while a raced pulse/lease keeps it off prune's first pass. Release
+   each remaining stale claim by id and re-run until both are clean:
+
+   ```sh
+   # for each stale claim id the verbose list shows:
+   perl scripts/agent_claim.pl release --id <claim-id> --force --json
+   perl scripts/agent_claim.pl prune --json    # loop until it prints nothing stale
+   perl scripts/agent_claim.pl list --verbose  # loop until no stale section remains
    perl scripts/agent_teams.pl name prune --force --json
    ```
 
-   `prune` removes claims already past their TTL/lease; a live-but-abandoned claim needs
-   `adopt --force` (then land or release) or `release --worktree PATH` (system path) — use the
-   owner's cleanup goal, not a blind delete of unlanded work. `name prune --force` keeps only
-   names whose agent still has live board presence (a live peasant, live team member, or
-   fresh claim), so it clears every other agent from the registry; omit `--force` to keep
-   names inside the one-hour grace window.
+   The tidy is not done while any stale claim remains on the board: a
+   lingering claim is what a later prune/reconcile reopens a job against,
+   and a leader then hands that job out again. Goodbye runs before an
+   agent returns in code (`agent_peasant_return`/`agent_peasant_remove`
+   release the agent's claims before parking/dropping it, and a team
+   close does not park a peasant whose claim was kept), so a return in
+   this sweep must never leave a claim behind either - check
+   `claims_released`/`claims_kept` in the close-team and peasant-return
+   answers above and release/adopt any kept claim whose work is landed
+   or superseded before moving on. `name prune --force` keeps only
+   names whose agent still has live board presence (a live peasant, live
+   team member, or fresh claim), so it clears every other agent from the
+   registry; omit `--force` to keep names inside the one-hour grace window.
 
 4. **Verify:** `agent_teams.pl list` has no stale teams; `peasant list` has only the current
-   agent (or none); `agent_claim.pl list` shows only claims you intend to keep; `name --json`
+   agent (or none); `agent_claim.pl list` shows only claims you intend to keep, and
+   `agent_claim.pl list --verbose` shows no stale claims at all (every stale claim was
+   released in step 3 - re-run its loop if any remain); `name --json`
    lists only live names.
 
 ## 4. Find real unlanded work

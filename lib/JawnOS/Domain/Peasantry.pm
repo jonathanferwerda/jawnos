@@ -258,6 +258,51 @@ sub agent_peasant_list {
 	});
 }
 
+# Goodbye before return: release every live claim held by an agent. An
+# agent that returns to the pool (or leaves it) while still holding a claim
+# leaves that claim to go stale on the board; the later prune/reconcile then
+# reopens its job and a leader can hand a finished slice out again. So the
+# return/remove paths below call this BEFORE parking or dropping the
+# peasant record - the claim half of agent_goodbye.pl, enforced in code so
+# no return path can skip it. Matching follows the claim board's owner rule
+# plus the scoped-prefix form (agent mcp:zed/<scope> holds claims as
+# mcp:zed/<scope>/... and under its registered name). Caller holds the board
+# lock when `locked` is set; otherwise the release takes it. Returns the
+# released rows ({id, agent, task}).
+sub _peasant_release_agent_claims {
+	my ($common, $agent, %o) = @_;
+	return [] unless agent_peasant_valid_agent($agent);
+	my $do = sub {
+		my $board = agent_team_board_dir($common);
+		my @released;
+		my $rec = agent_peasant_load($common, $agent);
+		my $name = (ref $rec eq 'HASH' && defined $rec->{'name'} && !ref $rec->{'name'}) ? "$rec->{'name'}" : '';
+		opendir(my $dh, $board) or return [];
+		my @names = sort grep { /^\d+[.]json$/ } readdir($dh);
+		closedir $dh;
+		for my $name_file (@names) {
+			my $path = "$board/$name_file";
+			my $c = agent_team_read_json($path);
+			next unless ref $c eq 'HASH';
+			my $cagent = (defined $c->{'agent'} && !ref $c->{'agent'}) ? "$c->{'agent'}" : '';
+			next unless length $cagent;
+			my $hit = ($cagent eq $agent || index($cagent, "$agent/") == 0);
+			$hit = 1 if length $name && $cagent eq $name;
+			next unless $hit;
+			my $cid = (defined $c->{'id'} && !ref $c->{'id'} && length $c->{'id'})
+				? "$c->{'id'}" : ($name_file =~ s/[.]json$//r);
+			if (unlink $path) {
+				push @released, {
+					id => $cid, agent => $cagent,
+					task => (defined $c->{'task'} && !ref $c->{'task'}) ? "$c->{'task'}" : '',
+				};
+			}
+		}
+		return \@released;
+	};
+	return $o{'locked'} ? ($do->() || []) : (agent_team_with_lock($common, $do) || []);
+}
+
 sub agent_peasant_remove {
 	my ($common, $agent) = @_;
 	return (undef, 'agent required') unless agent_peasant_valid_agent($agent);
@@ -269,7 +314,11 @@ sub agent_peasant_remove {
 			my $where = ($rec->{'team_id'} // '') ? " on team $rec->{team_id}" : '';
 			return (undef, "peasant $agent is $status$where; return it first");
 		}
+		# Goodbye before leaving the pool: an idle record can still hold a
+		# live claim (returned separately), and it must not outlive the agent.
+		my $released = _peasant_release_agent_claims($common, $agent, locked => 1);
 		unlink agent_peasant_path($common, $agent);
+		$rec->{'claims_released'} = $released;
 		return ($rec, '');
 	});
 }
@@ -452,8 +501,14 @@ sub agent_peasant_return {
 		$r->{'loitering'}    = 1;
 		$r->{'loiter_since'} = $now;
 		_peasant_touch_name($common, $agent);
+		# Goodbye before return: release the agent's live claims before it
+		# is parked idle/loitering, so no claim goes stale behind a returned
+		# worker for a later prune to reopen its (finished) job against.
+		# Every return path (CLI result, assignment update, move to the
+		# pool, the board) funnels through here, so none can skip it.
+		my $released = _peasant_release_agent_claims($common, $agent, locked => 1);
 		agent_peasant_write($common, $r);
-		return ({ peasant => $r, notice => $notice }, '');
+		return ({ peasant => $r, notice => $notice, claims_released => $released }, '');
 	});
 }
 

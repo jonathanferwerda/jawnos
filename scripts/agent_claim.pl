@@ -2460,8 +2460,10 @@ sub cmd_pulse {
 }
 
 # Put the unfinished job slice a stale claim held back to open so the next
-# agent can take it. A done job is landed and left alone. Caller holds the
-# board lock.
+# agent can take it. A done job is landed and left alone, and a job carrying
+# completion stamps (finished, but its status never flipped to done) is
+# marked done here instead of being reopened: reopening it is how a leader
+# later hands a completed job out again. Caller holds the board lock.
 sub reopen_claim_job {
 	my ($common, $c, $now) = @_;
 	return () unless defined $common && length $common && ref $c eq 'HASH';
@@ -2489,18 +2491,27 @@ sub reopen_claim_job {
 			|| (length $jid && length $job_id && $jid eq $job_id
 				&& (!length $jcid || $jcid eq $cid));
 		next unless $links;
-		$job->{'status'} = 'open';
-		delete @{$job}{qw(claimed_by claimed_at claim_id worktree branch completed_by completed_at completed_claim_id auto_closed_by_job)};
+		my $completed = length($job->{'completed_at'} // '') || length($job->{'completed_by'} // '')
+			|| length($job->{'completed_claim_id'} // '');
+		if (!$completed) {
+			$job->{'status'} = 'open';
+			delete @{$job}{qw(claimed_by claimed_at claim_id worktree branch completed_by completed_at completed_claim_id auto_closed_by_job)};
+		}
+		else {
+			$job->{'status'} = 'done';
+		}
 		$job->{'updated_at'} = $now;
-		$job->{'reopened_at'} = $now;
-		$job->{'reopened_from_claim'} = $cid if length $cid;
+		if (!$completed) {
+			$job->{'reopened_at'} = $now;
+			$job->{'reopened_from_claim'} = $cid if length $cid;
+		}
 		$job->{'id'} = $job_id if length $job_id;
 		my $tmp = "$path.$$.tmp";
 		open(my $wfh, '>', $tmp) or next;
 		print $wfh $JSON->encode($job);
 		close($wfh) or do { unlink $tmp; next };
 		unless (rename($tmp, $path)) { unlink $tmp; next }
-		push @reopened, { id => $job_id, title => ($job->{'title'} // '') };
+		push @reopened, { id => $job_id, title => ($job->{'title'} // '') } unless $completed;
 	}
 	return @reopened;
 }

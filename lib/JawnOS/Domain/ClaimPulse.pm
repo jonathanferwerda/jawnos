@@ -322,7 +322,9 @@ sub claim_pulse_row {
 # A stale claim no longer holds its linked job: an unfinished job slice (status
 # claimed, planning, building or testing) whose claim_id is this claim goes
 # back to open with its holder fields cleared, unless the work has landed (the
-# job is done). Caller holds the board lock.
+# job is done) or carries completion stamps (finished but never flipped to
+# done - marked done here, never reopened for a leader to hand out again).
+# Caller holds the board lock.
 sub claim_pulse_reopen_job {
 	my ($common, $claim, $now) = @_;
 	return () unless defined $common && length $common && ref $claim eq 'HASH';
@@ -351,14 +353,23 @@ sub claim_pulse_reopen_job {
 			|| (length $jid && length $job_id && $jid eq $job_id
 				&& (!length $jcid || $jcid eq $cid));
 		next unless $links;
-		$job->{'status'} = 'open';
-		delete @{$job}{qw(claimed_by claimed_at claim_id worktree branch completed_by completed_at completed_claim_id auto_closed_by_job)};
+		my $completed = length($job->{'completed_at'} // '') || length($job->{'completed_by'} // '')
+			|| length($job->{'completed_claim_id'} // '');
+		if (!$completed) {
+			$job->{'status'} = 'open';
+			delete @{$job}{qw(claimed_by claimed_at claim_id worktree branch completed_by completed_at completed_claim_id auto_closed_by_job)};
+		}
+		else {
+			$job->{'status'} = 'done';
+		}
 		$job->{'updated_at'} = $now;
-		$job->{'reopened_at'} = $now;
-		$job->{'reopened_from_claim'} = $cid if length $cid;
+		if (!$completed) {
+			$job->{'reopened_at'} = $now;
+			$job->{'reopened_from_claim'} = $cid if length $cid;
+		}
 		$job->{'id'} = $job_id if length $job_id;
 		next unless claim_pulse_write_claim($path, $job);
-		push @reopened, { id => $job_id, title => ($job->{'title'} // '') };
+		push @reopened, { id => $job_id, title => ($job->{'title'} // '') } unless $completed;
 	}
 	return @reopened;
 }

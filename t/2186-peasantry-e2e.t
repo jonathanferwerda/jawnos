@@ -142,9 +142,18 @@ ok(ref $res eq 'HASH' && !$rse, 'worker posts the result') or diag($rse // '');
 ($roster, $le) = subs::agent_team_load($common, $tid);
 is($roster->{'assignments'}{'e2e-corr-1'}{'state'}, 'replied', 'assignment is replied after the result');
 
+# Goodbye before return: a live claim held by the worker is released by
+# the return itself, before the worker is parked idle in the pool.
+my $ret_claim = "$common/agent-claims/00000999.json";
+subs::agent_team_write_json_atomic($ret_claim,
+	{ id => '00000999', agent => 'worker-e2e', task => 'e2e-slice', updated => time() });
+ok(-f $ret_claim, 'worker claim is on the board before the return');
 my ($ret, $rte) = subs::agent_peasant_return($common, 'worker-e2e', team => $tid);
 ok(ref $ret eq 'HASH' && !$rte, 'worker returns to the peasantry') or diag($rte // '');
 is($ret->{'peasant'}{'status'}, 'idle', 'worker is idle in the pool again');
+ok(!-f $ret_claim, 'the return releases the worker claim (goodbye before return)');
+is_deeply([ map { $_->{'id'} } @{ $ret->{'claims_released'} || [] } ], [ '00000999' ],
+	'the return reports the claim it released');
 is($ret->{'peasant'}{'character'}, 'squirrelly', 'character survives the return');
 is($ret->{'peasant'}{'model'}, 'local:deep', 'model binding survives the return');
 ($roster, $le) = subs::agent_team_load($common, $tid);

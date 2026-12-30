@@ -52,7 +52,11 @@ sub agent_team_assign_job {
 		my $j = -f $jfile ? agent_team_read_json($jfile) : undef;
 		return (undef, "no job $jid") unless ref $j eq 'HASH';
 		my $st = lc($j->{'status'} // 'open');
-		return (undef, "job $jid is done") if $st eq 'done';
+		# A completed job is never handed out: done status, or completion
+		# stamps left by a finish whose status never flipped (the stale-
+		# claim reopen path marks those done instead of reopening them).
+		return (undef, "job $jid is done") if $st eq 'done'
+			|| length($j->{'completed_at'} // '') || length($j->{'completed_by'} // '');
 	}
 	my $corr = _assign_trim($o{'correlation_id'} // $o{'corr'});
 	$corr = agent_team_correlation_id() unless length $corr;
@@ -104,7 +108,8 @@ sub agent_team_queue_job {
 			my $j = -f "$jdir/$jid.json" ? agent_team_read_json("$jdir/$jid.json") : undef;
 			return (undef, "no job $jid") unless ref $j eq 'HASH';
 			my $st = lc($j->{'status'} // 'open');
-			return (undef, "job $jid is done") if $st eq 'done';
+			return (undef, "job $jid is done") if $st eq 'done'
+				|| length($j->{'completed_at'} // '') || length($j->{'completed_by'} // '');
 		}
 		my $q = (ref $roster->{'queue'} eq 'ARRAY') ? $roster->{'queue'} : [];
 		my ($had) = grep { ref $_ eq 'HASH' && ($_->{'job'} // '') eq $jid } @$q;
@@ -209,6 +214,7 @@ sub agent_team_pickup_job {
 			my $jrow = -f "$jdir/$j.json" ? agent_team_read_json("$jdir/$j.json") : undef;
 			next unless ref $jrow eq 'HASH';
 			next unless lc($jrow->{'status'} // 'open') eq 'open';
+			next if length($jrow->{'completed_at'} // '') || length($jrow->{'completed_by'} // '');
 			next if length($jrow->{'thread'} // '');
 			my $cb = $jrow->{'claimed_by'} // '';
 			next if length $cb && $cb ne $agent;
@@ -791,6 +797,7 @@ sub agent_team_find_slices {
 		my $j = $jobs->{$id};
 		next unless ref $j eq 'HASH';
 		next unless lc($j->{'status'} // 'open') eq 'open';
+		next if length($j->{'completed_at'} // '') || length($j->{'completed_by'} // '');
 		next if $j->{'claimed_by'} || $j->{'claim_id'};
 		next unless ref $j->{'labels'} eq 'ARRAY' && grep { $_ eq 'slice' } @{ $j->{'labels'} };
 		next if $busy{$id};

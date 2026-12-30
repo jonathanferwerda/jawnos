@@ -284,7 +284,7 @@ worktree and paths the way `jawnos_write` names them:
   over lease M, `pulse_stale: 1`), and `prune` removes them (a 20 s throttle is
   `JAWNOS_CLAIM_PULSE_SECONDS`). When a stale claim is pruned or swept, or the job board sees a stale or
   missing linked claim, its unfinished linked job (claimed, planning, building or testing) goes back
-  to open unless it has landed (status done), clearing the holder fields. A claim written before the lease
+  to open unless it has landed (status done) or carries completion stamps (`completed_at`/`completed_by`/`completed_claim_id` — finished work whose status never flipped is marked done, never reopened), clearing the holder fields. A claim written before the lease
   existed (no `pulse`, no `lease_ttl`) keeps the TTL-only rule and shows no phase or lease on the
   board (not a working lease or 0 left). The live claim-board relay frame also
   carries `claim_leases` (id, agent, task, phase, pulse_age, lease_ttl, lease_remaining) so a team or
@@ -310,13 +310,21 @@ The board is advisory state for agents, not a gate: the pre-commit hook, the lan
 stale on its lease; nothing depends on a clean release.
 
 **House tidy.** A cleanup sweep (skill `tidy`) closes abandoned teams
-(`agent_teams.pl close-team`), reaps/removes expired peasants, prunes stale claims
-(`agent_claim.pl prune`) and inactive names (`agent_teams.pl name prune --force`; the name active
+(`agent_teams.pl close-team`), reaps/removes expired peasants, releases **every** stale claim
+on the board (`agent_claim.pl prune`, then `release --id N --force` for each claim
+`list --verbose` still shows stale, looped until prune reports nothing stale and the verbose
+list has no stale section — a claim left behind is what a later prune/reconcile reopens a
+job against) and inactive names (`agent_teams.pl name prune --force`; the name active
 window is one hour, `agent_name_active_secs()`, and live board presence means an unexpired peasant
 lease, a non-stale team member or a claim pulse inside its lease), stops stray tests/probes on
 this box and every House machine in `remote_machine.pl list` (hub, goujawn, laptop, table, phone,
 ...; report any unreachable peer) over `remote_machine.pl ssh`, salvages real unlanded work
 through the landing queue, and sweeps landed worktrees with `worktree_gc.pl --trunk working --apply`.
+Goodbye always runs before an agent returns: `agent_peasant_return` and `agent_peasant_remove`
+release the agent's live claims (`_peasant_release_agent_claims`, reported as `claims_released`)
+before parking it idle or dropping its pool record, and a team close does not park a peasant
+whose claim was kept — so no return path (CLI result, assignment update, move to the pool, board
+return) can leave a claim to go stale and reopen its finished job.
 
 ### Persistent jobs: the agent whiteboard
 

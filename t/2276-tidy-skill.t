@@ -36,6 +36,14 @@ like($skill, qr/name prune --force/,
 	'it prunes inactive names');
 like($skill, qr/agent_claim\.pl prune/,
 	'it prunes stale claims');
+like($skill, qr/release --id.*--force/s,
+	'it releases every remaining stale claim by id with --force until none remain');
+like($skill, qr/no stale claims at all|no stale section/s,
+	'it verifies the board has no stale claims left, not just a pruned pass');
+like($skill, qr/goodbye runs before an\s+agent returns/is,
+	'it requires goodbye (claim release) before an agent returns');
+like($skill, qr/agent_peasant_return.*agent_peasant_remove|agent_peasant_return.*release/s,
+	'it names the code return paths that release claims before parking an agent');
 like($skill, qr/worktree_gc\.pl --trunk working --apply/,
 	'it sweeps landed worktrees with worktree_gc');
 like($skill, qr/land_enqueue\.pl --trunk working --wait/,

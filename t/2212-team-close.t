@@ -202,13 +202,28 @@ is($sr->{'members'}{'fresh-worker'}{'role'}, 'worker', 'the remaining live membe
 	is($un->{'path'}, $wt, 'preflight names the dirty worktree');
 	ok((grep { $_ eq 'notes.txt' } @{ $un->{'files'} || [] }), 'preflight lists the uncommitted file');
 
-	my ($c1, $e1) = subs::agent_team_close($common, 'guarded', from => 'guard-lead');
+	# Peasant records tied to the team: the kept-claim worker (live thread +
+# dirty worktree) has not said goodbye, so close must not park it idle;
+# the released worker returns to the pool idle as before.
+make_path("$common/agent-claims/peasants");
+subs::agent_team_write_json_atomic("$common/agent-claims/peasants/guard-worker.json",
+	{ agent => 'guard-worker', team_id => 'guarded', status => 'busy' });
+subs::agent_team_write_json_atomic("$common/agent-claims/peasants/guard-dead.json",
+	{ agent => 'guard-dead', team_id => 'guarded', status => 'busy' });
+
+my ($c1, $e1) = subs::agent_team_close($common, 'guarded', from => 'guard-lead');
 	ok(ref $c1 eq 'HASH' && !$e1, 'close without the checkbox ok') or diag($e1 // '');
 	is(scalar(@{ $c1->{'threads_stopped'} || [] }), 0, 'no thread is stopped without the checkbox');
 	is(scalar(@cancelled), 0, 'coding_run_cancel is not called without the checkbox');
 	is(scalar(@{ $c1->{'claims_kept'} || [] }), 1, 'the active/dirty member claim is kept');
 	ok(-f $claim_w, 'the active/dirty claim stays on the board');
 	ok(!-f $claim_d, 'the inactive member claim is returned');
+my $pw = subs::agent_team_read_json("$common/agent-claims/peasants/guard-worker.json");
+is($pw->{'status'}, 'busy', 'a kept-claim peasant is not parked idle in the pool');
+my $pd = subs::agent_team_read_json("$common/agent-claims/peasants/guard-dead.json");
+is($pd->{'status'}, 'idle', 'a released-claim peasant returns idle');
+ok((grep { ($_->{'agent'} // '') eq 'guard-worker' && $_->{'kept'} } @{ $c1->{'peasants_released'} || [] }),
+	'close reports the kept peasant as not returned');
 
 	my ($gt2) = subs::agent_team_create($common, id => 'guarded2', leader => 'guard-lead');
 	subs::agent_team_add_member($common, 'guarded2', 'stop-worker', role => 'worker', thread => 'thread-live', host => 'box');
