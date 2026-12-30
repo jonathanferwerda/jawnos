@@ -5869,6 +5869,15 @@ compiled for Android.
   (`office/vendor/pdf.min.js` destructuring assignment;
   `office/vendor/pdf.worker.min.js` and `three.min.js` computed class member
   names).
+- **A4.14 jawnjs vendor bundle parse gaps closed 2026-12-30 (job 00000892):**
+  destructuring assignment expressions (`[a, b] = ...`, `({ a } = ...)`, elided
+  targets `[, a]`), computed class member names (`[expr]() {}`, `get [expr]()`,
+  static and instance fields) and the `**`/multiplicative precedence fix;
+  runtime execution covers destructuring assignment slots. `parse_corpus` now
+  reports 376/376 files parsing under the house/vendor budgets with 0 failed
+  and 0 excluded (no vendor exclusions); tests
+  `runtime::tests::{computed_class_member_names_are_evaluated_once,
+  destructuring_assignment_expressions_assign_slots}`.
 - **A4.6 jawnjs house WebUI full-page smoke expansion landed 2026-12-25
   (job 00000239):** `engine/crates/jawn-web/tests/a4_house_smoke.rs` parses 26
   representative scripts (form helpers `handlers.js`, `attributes.js`,

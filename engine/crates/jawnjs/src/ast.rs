@@ -124,10 +124,12 @@ pub enum AssignOp {
 }
 
 /// `++`/`--` update operators.
-/// A binding pattern for destructuring declarations and loops.
+    /// A binding pattern for destructuring declarations and loops.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Pattern {
     Ident(String),
+    /// An elided array slot: `[, a]` / `[a, , b]` (job 00000892).
+    Hole,
     /// A rest element in a pattern: `[...rest]`, `{ a, ...rest }`.
     Rest(Box<Pattern>),
     /// An element with a default: `[a = 1]`, `{ a = 1 }`.
@@ -286,6 +288,9 @@ pub enum ClassMethodKind {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClassMethod {
     pub name: String,
+    /// Computed member name `[expr]`: evaluated once when the class is defined
+    /// (job 00000892); `name` is then empty.
+    pub computed: Option<Expr>,
     pub kind: ClassMethodKind,
     pub is_static: bool,
     pub is_async: bool,
@@ -298,6 +303,9 @@ pub struct ClassMethod {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClassField {
     pub name: String,
+    /// Computed member name `[expr]`: evaluated once when the class is defined
+    /// (job 00000892); `name` is then empty.
+    pub computed: Option<Expr>,
     pub is_static: bool,
     pub init: Option<Expr>,
 }

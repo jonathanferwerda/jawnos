@@ -2620,6 +2620,30 @@ impl Runtime {
             .lock().unwrap_or_else(|p| p.into_inner())
             .vars
             .insert("__super_proto__".to_string(), super_proto.clone());
+        // Computed class member names are evaluated once, in the enclosing
+        // scope, when the class is defined (job 00000892).
+        let mut method_names: Vec<String> = Vec::with_capacity(methods.len());
+        for method in methods {
+            let key = match &method.computed {
+                Some(expr) => {
+                    let value = self.eval_expr(expr, env)?;
+                    to_property_key(&value)
+                }
+                None => method.name.clone(),
+            };
+            method_names.push(key);
+        }
+        let mut field_names: Vec<String> = Vec::with_capacity(fields.len());
+        for field in fields {
+            let key = match &field.computed {
+                Some(expr) => {
+                    let value = self.eval_expr(expr, env)?;
+                    to_property_key(&value)
+                }
+                None => field.name.clone(),
+            };
+            field_names.push(key);
+        }
         // A private brand per class evaluation isolates private fields, methods
         // and accessors (job 00000237).
         self.next_private_brand += 1;
@@ -2678,16 +2702,24 @@ impl Runtime {
             args: vec![Expr::This],
             new: false,
         })];
-        for field in fields.iter().filter(|field| !field.is_static) {
+        for (index, field) in fields.iter().enumerate() {
+            if field.is_static {
+                continue;
+            }
+            let field_name = &field_names[index];
             let mut value_expr = field
                 .init
                 .clone()
                 .unwrap_or_else(|| Expr::Ident("undefined".to_string()));
             rewrite_expr_private(&mut value_expr, &private_map);
-            let key = private_map
-                .get(&field.name)
-                .cloned()
-                .unwrap_or_else(|| field.name.clone());
+            let key = if field.computed.is_none() {
+                private_map
+                    .get(&field.name)
+                    .cloned()
+                    .unwrap_or_else(|| field_name.clone())
+            } else {
+                field_name.clone()
+            };
             let target = Expr::Member {
                 object: Box::new(Expr::This),
                 prop: MemberProp::Named(key),
@@ -2731,10 +2763,11 @@ impl Runtime {
         }
         self.set_prop(ctor_id, "prototype", Value::Obj(proto_id));
         self.set_prop(proto_id, "constructor", Value::Obj(ctor_id));
-        for method in methods {
+        for (index, method) in methods.iter().enumerate() {
             if method.kind == ClassMethodKind::Constructor {
                 continue;
             }
+            let method_name = &method_names[index];
             let mut method_body = method.body.clone();
             rewrite_stmts_private(&mut method_body, &private_map);
             let user = UserFn {
@@ -2747,27 +2780,27 @@ impl Runtime {
             };
             let fn_id = self.alloc(ObjKind::Function {
                 f: Func::User(user),
-                name: Some(method.name.clone()),
+                name: Some(method_name.clone()),
             });
-            if method.name.starts_with('#') {
+            if method.computed.is_none() && method_name.starts_with('#') {
                 let branch = self.private_brands.entry(brand).or_default();
                 match method.kind {
                     ClassMethodKind::Getter => {
                         branch
                             .accessors
-                            .entry(method.name.clone())
+                            .entry(method_name.clone())
                             .or_default()
                             .get = Some(fn_id);
                     }
                     ClassMethodKind::Setter => {
                         branch
                             .accessors
-                            .entry(method.name.clone())
+                            .entry(method_name.clone())
                             .or_default()
                             .set = Some(fn_id);
                     }
                     _ => {
-                        branch.props.insert(method.name.clone(), Value::Obj(fn_id));
+                        branch.props.insert(method_name.clone(), Value::Obj(fn_id));
                     }
                 }
                 continue;
@@ -2778,7 +2811,7 @@ impl Runtime {
                     self.heap[target.0]
                         .lock().unwrap_or_else(|p| p.into_inner())
                         .accessors
-                        .entry(method.name.clone())
+                        .entry(method_name.clone())
                         .or_default()
                         .get = Some(fn_id);
                 }
@@ -2786,16 +2819,20 @@ impl Runtime {
                     self.heap[target.0]
                         .lock().unwrap_or_else(|p| p.into_inner())
                         .accessors
-                        .entry(method.name.clone())
+                        .entry(method_name.clone())
                         .or_default()
                         .set = Some(fn_id);
                 }
                 _ => {
-                    self.set_prop(target, &method.name, Value::Obj(fn_id));
+                    self.set_prop(target, method_name, Value::Obj(fn_id));
                 }
             }
         }
-        for field in fields.iter().filter(|field| field.is_static) {
+        for (index, field) in fields.iter().enumerate() {
+            if !field.is_static {
+                continue;
+            }
+            let field_name = &field_names[index];
             let mut init = field.init.clone();
             if let Some(expr) = init.as_mut() {
                 rewrite_expr_private(expr, &private_map);
@@ -2804,13 +2841,17 @@ impl Runtime {
                 Some(expr) => self.eval_expr(expr, &class_env)?,
                 None => Value::Undefined,
             };
-            if let Some(key) = private_map.get(&field.name) {
+            if let Some(key) = if field.computed.is_none() {
+                private_map.get(&field.name)
+            } else {
+                None
+            } {
                 self.heap[ctor_id.0]
                     .lock().unwrap_or_else(|p| p.into_inner())
                     .private_props
                     .insert(key.clone(), value);
             } else {
-                self.set_prop(ctor_id, &field.name, value);
+                self.set_prop(ctor_id, field_name, value);
             }
         }
         env.lock().unwrap_or_else(|p| p.into_inner())
@@ -3312,6 +3353,7 @@ impl Runtime {
                 env.lock().unwrap_or_else(|p| p.into_inner()).vars.insert(name.clone(), value);
                 Ok(())
             }
+            Pattern::Hole => Ok(()),
             Pattern::Array(items) => {
                 let values = self.for_each_values(&value)?;
                 for (index, item) in items.iter().enumerate() {
@@ -3359,6 +3401,94 @@ impl Runtime {
                 self.bind_pattern(inner, bound, env)
             }
             Pattern::Rest(inner) => self.bind_pattern(inner, value, env),
+        }
+    }
+
+    /// Assign a value through a destructuring-assignment target expression
+    /// (`[a, b] = ...`, `({ a } = ...)`), supporting identifier and member
+    /// targets, nested array/object patterns, defaults and rest (job 00000892).
+    pub(crate) fn assign_destructure_expr(
+        &mut self,
+        target: &Expr,
+        value: Value,
+        env: &Arc<Mutex<Env>>,
+    ) -> Result<(), Signal> {
+        match target {
+            Expr::Ident(name) => {
+                self.assign_ident(env, name, value);
+                Ok(())
+            }
+            Expr::Member { object, prop } => {
+                let receiver = self.eval_expr(object, env)?;
+                let key = self.member_key(prop, env)?;
+                self.write_member(receiver, &key, value)
+            }
+            Expr::Assign {
+                op: AssignOp::Set,
+                target: inner,
+                value: default,
+            } => {
+                let bound = if matches!(value, Value::Undefined) {
+                    self.eval_expr(default, env)?
+                } else {
+                    value
+                };
+                self.assign_destructure_expr(inner, bound, env)
+            }
+            Expr::Array(items) => {
+                let values = self.for_each_values(&value)?;
+                for (index, item) in items.iter().enumerate() {
+                    if let Expr::Spread(inner) = item {
+                        let rest: Vec<Value> = values.iter().skip(index).cloned().collect();
+                        let rest_id = self.alloc(ObjKind::Array(rest));
+                        self.assign_destructure_expr(inner, Value::Obj(rest_id), env)?;
+                        break;
+                    }
+                    if matches!(item, Expr::Lit(Lit::Null)) {
+                        continue;
+                    }
+                    let item_value = values.get(index).cloned().unwrap_or(Value::Undefined);
+                    self.assign_destructure_expr(item, item_value, env)?;
+                }
+                Ok(())
+            }
+            Expr::Object(entries) => {
+                let mut consumed: Vec<String> = Vec::new();
+                for entry in entries {
+                    match entry {
+                        ObjectEntry::Spread(inner) => {
+                            let mut rest = self.alloc(ObjKind::Object);
+                            if let Value::Obj(source) = value {
+                                let keys = object_key_list(self, source, false);
+                                for k in keys {
+                                    if consumed.iter().any(|c| c == &k) {
+                                        continue;
+                                    }
+                                    let v = self.read_member(Value::Obj(source), &k)?;
+                                    self.set_prop(rest, &k, v);
+                                }
+                            }
+                            self.assign_destructure_expr(inner, Value::Obj(rest), env)?;
+                            break;
+                        }
+                        ObjectEntry::ComputedProperty(key_expr, item) => {
+                            let key_value = self.eval_expr(key_expr, env)?;
+                            let key = to_property_key(&key_value);
+                            consumed.push(key.clone());
+                            let member = self.read_member(value.clone(), &key)?;
+                            self.assign_destructure_expr(item, member, env)?;
+                        }
+                        ObjectEntry::Property(key, item) => {
+                            consumed.push(key.clone());
+                            let member = self.read_member(value.clone(), key)?;
+                            self.assign_destructure_expr(item, member, env)?;
+                        }
+                        _ => return Err(Signal::fatal("invalid assignment target")),
+                    }
+                }
+                Ok(())
+            }
+            _ => Err(Signal::fatal("invalid assignment target")),
         }
     }
 
@@ -3492,6 +3622,7 @@ impl Runtime {
     fn collect_pattern_names(pattern: &Pattern, names: &mut Vec<String>) {
         match pattern {
             Pattern::Ident(name) => names.push(name.clone()),
+            Pattern::Hole => {}
             Pattern::Rest(inner) | Pattern::Default(inner, _) => {
                 Self::collect_pattern_names(inner, names)
             }
@@ -4034,6 +4165,14 @@ impl Runtime {
                 }
             }
             Expr::Assign { op, target, value } => {
+                if matches!(target.as_ref(), Expr::Array(_) | Expr::Object(_)) {
+                    if *op != AssignOp::Set {
+                        return Err(Signal::fatal("invalid assignment target"));
+                    }
+                    let rhs = self.eval_expr(value, env)?;
+                    self.assign_destructure_expr(target, rhs.clone(), env)?;
+                    return Ok(rhs);
+                }
                 enum Slot<'a> {
                     Ident(&'a str),
                     Member(Value, String),
@@ -10543,6 +10682,7 @@ fn rewrite_params_private(params: &mut [Param], map: &BTreeMap<String, String>) 
 fn rewrite_pattern_private(pattern: &mut Pattern, map: &BTreeMap<String, String>) {
     match pattern {
         Pattern::Ident(_) => {}
+        Pattern::Hole => {}
         Pattern::Rest(inner) => rewrite_pattern_private(inner, map),
         Pattern::Default(inner, expr) => {
             rewrite_pattern_private(inner, map);
@@ -10956,6 +11096,40 @@ mod tests {
             )
             .unwrap();
         assert_eq!(result, Value::Str("1:6".to_string()));
+    }
+
+    #[test]
+    fn computed_class_member_names_are_evaluated_once() {
+        let mut rt = Runtime::new();
+        let result = rt
+            .eval(
+                "var k = 'dyn'; var set = 0; \
+                 class C { [k]() { return 1; } get [k + 'V']() { return 7; } \
+                           set [k + 'V'](x) { set = x; } \
+                           static [k + 'M']() { return 5; } \
+                           static [k + 'S'] = 9; [k + 'F'] = 3; } \
+                 var c = new C(); c.dynV = 4; k = 'changed'; \
+                 c.dyn() + ':' + c.dynV + ':' + set + ':' + C.dynM() + ':' + C.dynS \
+                   + ':' + c.dynF + ':' + typeof c.changed",
+            )
+            .unwrap();
+        assert_eq!(result, Value::Str("1:7:4:5:9:3:undefined".to_string()));
+    }
+
+    #[test]
+    fn destructuring_assignment_expressions_assign_slots() {
+        let mut rt = Runtime::new();
+        let result = rt
+            .eval(
+                "var a = 0, b = 0, c = 0, rest = [], o = {}; \
+                 [a, , b = 5, ...rest] = [2, 9, undefined, 4, 5]; \
+                 ({ x: o.x, y: c, ...o.rest } = { x: 1, y: 2, z: 3 }); \
+                 a + ':' + b + ':' + rest.join(',') + ':' + o.x + ':' + c + ':' + o.rest.z",
+            )
+            .unwrap();
+        assert_eq!(result, Value::Str("2:5:4,5:1:2:3".to_string()));
+        rt.eval("let [, t, s] = [1, 2, 3];").unwrap();
+        assert_eq!(rt.eval("t + s").unwrap(), Value::Num(5.0));
     }
 
     #[test]

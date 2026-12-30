@@ -691,7 +691,7 @@ impl Parser {
                 is_static = true;
             }
             let is_async = self.at_ident("async")
-                && (matches!(self.peek_at(1), Tok::Punct(p) if p == "*")
+                && (matches!(self.peek_at(1), Tok::Punct(p) if p == "*" || p == "[")
                     || (matches!(
                         self.peek_at(1),
                         Tok::Ident(_) | Tok::Kw(_) | Tok::Str(_) | Tok::Num(_)
@@ -705,11 +705,11 @@ impl Parser {
             let generator = self.eat_punct("*");
             let mut kind = ClassMethodKind::Method;
             if (self.at_ident("get") || self.at_ident("set"))
-                && matches!(
-                    self.peek_at(1),
-                    Tok::Ident(_) | Tok::Kw(_) | Tok::Str(_) | Tok::Num(_)
-                )
-                && matches!(self.peek_at(2), Tok::Punct(p) if p == "(")
+                && (matches!(self.peek_at(1), Tok::Punct(p) if p == "[")
+                    || (matches!(
+                        self.peek_at(1),
+                        Tok::Ident(_) | Tok::Kw(_) | Tok::Str(_) | Tok::Num(_)
+                    ) && matches!(self.peek_at(2), Tok::Punct(p) if p == "(")))
             {
                 let getter = self.at_ident("get");
                 self.bump();
@@ -719,15 +719,30 @@ impl Parser {
                     ClassMethodKind::Setter
                 };
             }
-            let name = self.property_name()?;
+            // Computed class member name: `[expr]() {}`, `get [expr]()` or
+            // `[expr] = value` (job 00000892). The expression is evaluated once
+            // when the class is defined, not per instance.
+            let (name, computed) = if self.at_punct("[") {
+                self.bump();
+                let expr = self.parse_assignment()?;
+                self.expect_punct("]")?;
+                (String::new(), Some(expr))
+            } else {
+                (self.property_name()?, None)
+            };
             if self.at_punct("(") {
                 let params = self.parse_params()?;
                 let body = self.parse_function_body(is_async, generator)?;
-                if name == "constructor" && !is_static && kind == ClassMethodKind::Method {
+                if name == "constructor"
+                    && computed.is_none()
+                    && !is_static
+                    && kind == ClassMethodKind::Method
+                {
                     kind = ClassMethodKind::Constructor;
                 }
                 methods.push(ClassMethod {
                     name,
+                    computed,
                     kind,
                     is_static,
                     is_async,
@@ -744,6 +759,7 @@ impl Parser {
                 self.skip_semicolon();
                 fields.push(ClassField {
                     name,
+                    computed,
                     is_static,
                     init,
                 });
@@ -832,7 +848,14 @@ impl Parser {
         }
         if self.eat_punct("[") {
             let mut items = Vec::new();
-            while !self.at_punct("]") {
+            loop {
+                if self.at_punct("]") {
+                    break;
+                }
+                if self.eat_punct(",") {
+                    items.push(Pattern::Hole);
+                    continue;
+                }
                 let mut item = self.parse_pattern()?;
                 if self.eat_punct("=") {
                     let default = self.parse_assignment()?;
@@ -1227,6 +1250,21 @@ impl Parser {
             None
         };
         if let Some(op) = op {
+            if matches!(left, Expr::Array(_) | Expr::Object(_)) {
+                // Destructuring assignment expression: `[a, b] = ...` or
+                // `({ a } = ...)` (job 00000892). Only plain assignment targets
+                // are valid; the runtime walks the pattern and assigns each slot.
+                if op != AssignOp::Set {
+                    return self.err("invalid assignment target");
+                }
+                self.bump();
+                let value = self.parse_assignment()?;
+                return Ok(Expr::Assign {
+                    op,
+                    target: Box::new(left),
+                    value: Box::new(value),
+                });
+            }
             if !matches!(left, Expr::Ident(_) | Expr::Member { .. } | Expr::OptionalMember { .. }) {
                 return self.err("invalid assignment target");
             }
@@ -1440,7 +1478,7 @@ impl Parser {
     }
 
     fn parse_multiplicative(&mut self) -> Result<Expr, JsError> {
-        let mut left = self.parse_unary()?;
+        let mut left = self.parse_exponent()?;
         loop {
             let op = if self.at_punct("*") {
                 BinOp::Mul
@@ -1452,19 +1490,9 @@ impl Parser {
                 break;
             };
             self.bump();
-            let right = self.parse_unary()?;
-            left = Expr::Binary {
-                op,
-                left: Box::new(left),
-                right: Box::new(right),
-            };
-        }
-        // `**` is right-associative and binds tighter than `*`/`/`/`%`.
-        if self.at_punct("**") {
-            self.bump();
             let right = self.parse_exponent()?;
             left = Expr::Binary {
-                op: BinOp::Exp,
+                op,
                 left: Box::new(left),
                 right: Box::new(right),
             };
@@ -1889,6 +1917,18 @@ impl Parser {
                 self.bump();
                 if self.at_punct("{") {
                     let object = self.parse_object()?;
+                    // Parenthesized object destructuring assignment
+                    // `({ a, b } = value)` (job 00000892).
+                    if self.at_punct("=") {
+                        self.bump();
+                        let value = self.parse_assignment()?;
+                        self.expect_punct(")")?;
+                        return Ok(Expr::Assign {
+                            op: AssignOp::Set,
+                            target: Box::new(object),
+                            value: Box::new(value),
+                        });
+                    }
                     self.expect_punct(")")?;
                     return Ok(object);
                 }
@@ -2089,6 +2129,7 @@ impl Parser {
 fn collect_pattern_names(pattern: &Pattern, out: &mut Vec<String>) {
     match pattern {
         Pattern::Ident(name) => out.push(name.clone()),
+        Pattern::Hole => {}
         Pattern::Rest(inner) | Pattern::Default(inner, _) => collect_pattern_names(inner, out),
         Pattern::Array(items) => {
             for item in items {

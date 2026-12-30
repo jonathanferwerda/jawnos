@@ -431,6 +431,16 @@ tokens); three bundles are documented exclusions reported by `parse_corpus`:
 `office/vendor/pdf.worker.min.js` and `three.min.js` (computed class member
 names).
 
+**Update 2026-12-30 (job 00000892):** destructuring assignment expressions
+(`[a, b] = ...`, `({ a } = ...)`, elided targets `[, a]`), computed class member
+names (`[expr]() {}`, `get [expr]()`, static and instance fields) and the
+`**`/multiplicative precedence fix are in the jawnjs parser, with runtime
+execution for destructuring assignment targets. `parse_corpus` now reports
+**376 of 376 files parse, 0 failed, 0 excluded**: all house files and every
+vendor bundle including `pdf.min.js`, `pdf.worker.min.js` and `three.min.js`
+parse under `ParseOptions::vendor_bundle()`; the tree had 364 files at the
+2026-12-25 sample.
+
 ## 3. A engine build and acceptance plan
 
 A is JawnOS's own `jawn-web` engine (`engine/crates/jawn-web`), built in Rust on

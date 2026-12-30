@@ -82,7 +82,7 @@ like($design_src, qr/\| Laptop \| jawnjs \|/, 'measurement table carries the lap
 like($design_src, qr/\| phone \| jawnjs \|/, 'measurement table carries the phone jawnjs row');
 my $acceptance_src = read_file($acceptance);
 like($acceptance_src, qr/A4\.6\/A4\.5 five slices landed 2026-12-25/, 'compat doc records the five slices');
-like($acceptance_src, qr/361 of 364 files/, 'compat doc records the updated corpus count');
+like($acceptance_src, qr/376 of\s+376 files parse, 0 failed, 0\s+excluded/, 'compat doc records the current corpus count');
 like($acceptance_src, qr/347 files, 347 parse, 0 fail/, 'compat doc keeps the house parse coverage');
 
 my $cargo = $ENV{CARGO} || '';

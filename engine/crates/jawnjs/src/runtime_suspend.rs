@@ -1365,7 +1365,30 @@ fn eval_expr_cps(
             }
             _ => call(&cont, rt, Err(Signal::fatal("invalid update target"))),
         },
-        Expr::Assign { op, target, value } => match *target {
+        Expr::Assign { op, target, value } => {
+            if matches!(target.as_ref(), Expr::Array(_) | Expr::Object(_)) {
+                if op != AssignOp::Set {
+                    return call(&cont, rt, Err(Signal::fatal("invalid assignment target")));
+                }
+                let target2 = target.clone();
+                let env2 = env.clone();
+                let cont2 = cont.clone();
+                eval_expr_cps(
+                    rt,
+                    &value,
+                    &env,
+                    sc::<Value, _>(move |rt, res| match res {
+                        Err(sig) => call(&cont2, rt, Err(sig)),
+                        Ok(rhs) => {
+                            let outcome = rt
+                                .assign_destructure_expr(&target2, rhs.clone(), &env2)
+                                .map(|_| rhs);
+                            call(&cont2, rt, outcome)
+                        }
+                    }),
+                )
+            } else {
+            match *target {
             Expr::Ident(name) => {
                 let current = if op == AssignOp::Set {
                     None
@@ -1428,7 +1451,9 @@ fn eval_expr_cps(
                 )
             }
             _ => call(&cont, rt, Err(Signal::fatal("invalid assignment target"))),
-        },
+            }
+            }
+        }
         other => {
             let result = rt.eval_expr(&other, &env);
             call(&cont, rt, result)

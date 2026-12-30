@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8119 - A4.14 jawnjs vendor bundle parse gaps: destructuring assignment expressions and computed class member names (job 00000892) Parser/runtime: destructuring assignment expressions, elided targets, computed class member names (methods/getters/setters/static+instance fields) evaluated once at class definition, **/multiplicative precedence fix. Corpus report now 376/376 files parse, 0 failed, 0 excluded; docs and t/2176 updated; cargo test -p jawnjs 107 lib tests pass. Jawn-Job: 00000892
 - v0.1.8118 - automatic build from 5ff6449e00
 - v0.1.8117 - docs(android): record before/after perf measurements for slices 2+3 (build 1605 / 0.118.607)
 - v0.1.8116 - jobs: slow loops sleep until the next due slot instead of polling every 5s
