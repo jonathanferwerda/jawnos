@@ -98,7 +98,10 @@ use crate::bearing::{
     audio_stream, is_audio_stream, Accepted, AudioReceiver, BearerError, PullReport, RecvCounters,
     DEFAULT_JITTER_FRAMES, MAX_DATAGRAM_LEN, PCM16K_MASTER_RATE,
 };
-use crate::peer::{Clock, ClockMaster, InstantClock, STREAM_CLOCK_HELLO, STREAM_CLOCK_PING};
+use crate::peer::{
+    decode_delegate, Clock, ClockMaster, InstantClock, CLOCK_SESSION, STREAM_CLOCK_HELLO,
+    STREAM_CLOCK_PING, STREAM_DELEGATE,
+};
 use crate::proto;
 use crate::monbus::Producer;
 
@@ -250,6 +253,10 @@ pub struct UplinkStatus {
     pub rejected: u64,
     /// One entry per peer source on this machine.
     pub sources: Vec<UplinkSourceStatus>,
+    /// The sink ids other machines' engines delegated to this one over the
+    /// authenticated session (P5, roadmap §8 rule 2): the peer's own plan
+    /// names them, and `status` reports each name once.
+    pub delegated: Vec<String>,
 }
 
 impl UplinkStatus {
@@ -286,13 +293,20 @@ impl UplinkStatus {
             .map(UplinkSourceStatus::json)
             .collect::<Vec<String>>()
             .join(",");
+        let delegated = self
+            .delegated
+            .iter()
+            .map(|sink| format!("\"{}\"", crate::loopback::json_escape(sink)))
+            .collect::<Vec<String>>()
+            .join(",");
         format!(
-            "{{\"state\":\"{}\",\"bind\":\"{}\",\"error\":\"{}\",\"sessions\":{},\"rejected\":{},\"sources\":[{}]}}",
+            "{{\"state\":\"{}\",\"bind\":\"{}\",\"error\":\"{}\",\"sessions\":{},\"rejected\":{},\"delegated\":[{}],\"sources\":[{}]}}",
             self.state,
             crate::loopback::json_escape(&self.bind),
             crate::loopback::json_escape(&self.error),
             self.sessions,
             self.rejected,
+            delegated,
             sources
         )
     }
@@ -896,6 +910,7 @@ fn run_uplink(
     let clock = InstantClock::new(rate);
     let mut master = ClockMaster::new(key);
     let mut rejected = 0u64;
+    let mut delegated: Vec<String> = Vec::new();
     let mut buffer = [0u8; MAX_DATAGRAM_LEN];
     let mut reply = [0u8; MAX_DATAGRAM_LEN];
     let bound = status
@@ -919,6 +934,7 @@ fn run_uplink(
                     &clock,
                     &mut sources,
                     &mut rejected,
+                    &mut delegated,
                     &mut reply,
                 ),
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
@@ -943,11 +959,11 @@ fn run_uplink(
             source.pump_to(head);
         }
 
-        publish(&status, &bound, master.issued(), rejected, &sources, "running");
+        publish(&status, &bound, master.issued(), rejected, &delegated, &sources, "running");
         thread::sleep(Duration::from_millis(PULL_INTERVAL_MS));
     }
 
-    publish(&status, "", master.issued(), rejected, &sources, "off");
+    publish(&status, "", master.issued(), rejected, &delegated, &sources, "off");
 }
 
 /// Publish one snapshot. The audio path never calls this; only the uplink
@@ -957,6 +973,7 @@ fn publish(
     bound: &str,
     sessions: u64,
     rejected: u64,
+    delegated: &[String],
     sources: &[UplinkSource],
     state: &'static str,
 ) {
@@ -968,11 +985,13 @@ fn publish(
         bind: bound.to_string(),
         sessions,
         rejected,
+        delegated: delegated.to_vec(),
         sources: sources.iter().map(UplinkSource::status).collect(),
         ..UplinkStatus::default()
     };
     if state == "off" {
         next.sources.clear();
+        next.delegated.clear();
     }
     *current = next;
 }
@@ -989,6 +1008,7 @@ fn dispatch(
     clock: &dyn Clock,
     sources: &mut [UplinkSource],
     rejected: &mut u64,
+    delegated: &mut Vec<String>,
     reply: &mut [u8],
 ) {
     let header = match proto::decode(datagram) {
@@ -1041,6 +1061,24 @@ fn dispatch(
                 // A second peer on a live stream, an unissued session, or a
                 // datagram that did not authenticate: dropped and counted.
                 Offer::Occupied | Offer::Refused(_) => *rejected += 1,
+            }
+        }
+        STREAM_DELEGATE => {
+            // A delegated route from another machine's engine (P5, roadmap §8
+            // rule 2): authenticated by the session key, like a clock frame.
+            // A one-shot delegation carries CLOCK_SESSION (the tag is the
+            // proof); a session id, when the sender did a handshake, must be
+            // one this master issued. The sink id is the peer's own plan name
+            // and is reported in `status` once.
+            match decode_delegate(datagram, key) {
+                Ok((header, sink))
+                    if header.session == CLOCK_SESSION || master.is_live(header.session) =>
+                {
+                    if !delegated.iter().any(|name| name == sink) {
+                        delegated.push(sink.to_string());
+                    }
+                }
+                _ => *rejected += 1,
             }
         }
         _ => *rejected += 1,

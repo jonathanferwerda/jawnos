@@ -601,7 +601,16 @@ mod tests {
         assert_eq!(sample(1), 0, "frame 0 right");
         assert_eq!(sample(2), to_i16(1.0), "frame 1 left");
         assert_eq!(sample(3), to_i16(-1.0), "frame 1 right");
-        let report = sender.counters().snapshot();
+        // recv_from can return before the sender thread has bumped its
+        // counters: wait briefly for them instead of racing the kernel.
+        let mut report = sender.counters().snapshot();
+        for _ in 0..200 {
+            if report.frames >= ZONE_DATAGRAM_FRAMES as u64 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            report = sender.counters().snapshot();
+        }
         assert_eq!(report.datagrams, 1);
         assert_eq!(report.frames, ZONE_DATAGRAM_FRAMES as u64);
         assert_eq!(report.errors, 0);
@@ -642,7 +651,15 @@ mod tests {
         // (0.5 + 0.25) / 2 = 0.375 of full scale.
         let expected = (0.375f32 * 32_767.0).round() as i16;
         assert!((sample - expected).abs() <= 1, "{sample} vs {expected}");
-        assert_eq!(sender.counters().snapshot().frames, ZONE_DATAGRAM_FRAMES as u64);
+        let mut sent = sender.counters().snapshot().frames;
+        for _ in 0..200 {
+            if sent >= ZONE_DATAGRAM_FRAMES as u64 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            sent = sender.counters().snapshot().frames;
+        }
+        assert_eq!(sent, ZONE_DATAGRAM_FRAMES as u64);
         drop(sender);
     }
 

@@ -45,6 +45,15 @@ pub const STREAM_CLOCK_PONG: u16 = 0xFF01;
 pub const STREAM_CLOCK_HELLO: u16 = 0xFF02;
 /// The master's answer to a HELLO: the fresh session id the peer must use.
 pub const STREAM_CLOCK_WELCOME: u16 = 0xFF03;
+/// The header `stream` id for a delegated route: the delegating machine tells
+/// the peer's engine that a sink its plan names is the peer's to execute (P5,
+/// roadmap §8 rule 2). One authenticated frame, not a stream: it rides the
+/// same UDP session the clock and the audio use.
+pub const STREAM_DELEGATE: u16 = 0xFF04;
+
+/// The longest UTF-8 sink id a delegation may name: the 32-byte header, the
+/// body and the 16-byte tag fit one small datagram.
+pub const DELEGATE_ID_MAX: usize = 40;
 
 /// The reserved "no session yet" value. A HELLO carries it; the master never
 /// issues it, so a ping with this session is always rejected.
@@ -389,6 +398,56 @@ fn decode_authenticated<'a>(
         return Err(ProbeError::BadMac);
     }
     Ok((header, body))
+}
+
+/// One delegated route: a DELEGATE frame whose body is the UTF-8 sink id the
+/// peer's plan names, authenticated by the session key like every clock frame.
+/// The session is the `CLOCK_SESSION` for a one-shot delegation (the tag is
+/// the proof) or a session the peer's master issued.
+pub fn encode_delegate(
+    key: &[u8; 32],
+    session: u32,
+    seq: u32,
+    sink: &str,
+) -> Result<Vec<u8>, ProbeError> {
+    let body = sink.as_bytes();
+    if body.is_empty() || body.len() > DELEGATE_ID_MAX || body.contains(&0) {
+        return Err(ProbeError::ShortPayload);
+    }
+    let header = Header {
+        codec: Codec::Pcm16,
+        flags: 0,
+        session,
+        stream: STREAM_DELEGATE,
+        channels: 0,
+        seq,
+        master_sample: 0,
+    };
+    let mut out = [0u8; 96];
+    let length = encode_authenticated(&mut out, key, &header, body)?;
+    Ok(out[..length].to_vec())
+}
+
+/// Read a DELEGATE frame, verifying its tag before returning the sink id.
+pub fn decode_delegate<'a>(datagram: &'a [u8], key: &[u8; 32]) -> Result<(Header, &'a str), ProbeError> {
+    let (header, offset) = proto::decode(datagram)?;
+    if header.stream != STREAM_DELEGATE {
+        return Err(ProbeError::NotClock(header.stream));
+    }
+    if datagram.len() < offset + MAC_LEN {
+        return Err(ProbeError::ShortPayload);
+    }
+    let body_end = datagram.len() - MAC_LEN;
+    let length = body_end.saturating_sub(offset);
+    if length == 0 || length > DELEGATE_ID_MAX {
+        return Err(ProbeError::ShortPayload);
+    }
+    let body = &datagram[offset..body_end];
+    if !tags_match(&mac_tag(key, &header, body), &datagram[body_end..]) {
+        return Err(ProbeError::BadMac);
+    }
+    let sink = std::str::from_utf8(body).map_err(|_| ProbeError::ShortPayload)?;
+    Ok((header, sink))
 }
 
 /// A decoded HELLO.
@@ -2404,5 +2463,33 @@ mod tests {
             "loopback drift {} ppm",
             estimate.drift_ppm
         );
+    }
+
+    #[test]
+    fn a_delegation_round_trips_and_refuses_a_wrong_key_or_a_long_sink() {
+        let key = [0x5Au8; 32];
+        let frame = encode_delegate(&key, CLOCK_SESSION, 7, "um2").expect("encode");
+        let (header, sink) = decode_delegate(&frame, &key).expect("decode");
+        assert_eq!(sink, "um2");
+        assert_eq!(header.stream, STREAM_DELEGATE);
+        assert_eq!(header.session, CLOCK_SESSION);
+        assert_eq!(header.seq, 7);
+        // The tag is the session key's: another key does not verify.
+        assert_eq!(
+            decode_delegate(&frame, &[0x5Bu8; 32]).err(),
+            Some(ProbeError::BadMac)
+        );
+        // A tampered body fails the tag too.
+        let mut tampered = frame.clone();
+        let last = tampered.len() - MAC_LEN - 1;
+        tampered[last] = b'3';
+        assert!(matches!(
+            decode_delegate(&tampered, &key),
+            Err(ProbeError::BadMac)
+        ));
+        // An empty or over-long sink id is refused before anything is sent.
+        assert!(encode_delegate(&key, 0, 0, "").is_err());
+        assert!(encode_delegate(&key, 0, 0, &"x".repeat(DELEGATE_ID_MAX + 1)).is_err());
+        assert!(encode_delegate(&key, 0, 0, &"x".repeat(DELEGATE_ID_MAX)).is_ok());
     }
 }

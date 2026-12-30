@@ -1246,3 +1246,65 @@ fn wait_for<F: Fn() -> bool>(predicate: F) {
     }
     panic!("the uplink did not reach the expected state in time");
 }
+
+#[test]
+fn a_delegated_route_rides_the_session_and_is_reported() {
+    let session_key = key(0x66);
+    let status = Arc::new(Mutex::new(UplinkStatus::idle()));
+    let (producer, _consumer) = monbus::new(monbus::MIN_FRAMES);
+    let config = UplinkConfig {
+        bind: "127.0.0.1:0".parse().expect("loopback"),
+        key: session_key,
+    };
+    let mut uplink = Uplink::start(
+        &config,
+        48_000,
+        Arc::clone(&status),
+        vec![UplinkSourceSpec {
+            index: 0,
+            id: "phone".to_string(),
+            producer,
+            latency_ms: 0.0,
+            buffer_ms: None,
+        }],
+    )
+    .expect("the uplink binds loopback");
+    let address = uplink.local_addr();
+    assert_ne!(address.port(), 0);
+
+    let client = peer_socket();
+    // A one-shot delegation is authenticated by the key alone.
+    let frame = jawn_audio::peer::encode_delegate(
+        &session_key,
+        jawn_audio::peer::CLOCK_SESSION,
+        1,
+        "um2",
+    )
+    .expect("encode");
+    client.send_to(&frame, address).expect("send");
+    // A delegation for a live session this master issued is accepted too.
+    let session = handshake_session(&client, address, &session_key, 2, None);
+    let live = jawn_audio::peer::encode_delegate(&session_key, session, 2, "speakers").expect("encode");
+    client.send_to(&live, address).expect("send");
+    // A wrong key is refused and counted.
+    let bad = jawn_audio::peer::encode_delegate(&key(0x77), jawn_audio::peer::CLOCK_SESSION, 3, "ghost")
+        .expect("encode");
+    client.send_to(&bad, address).expect("send");
+
+    wait_for(|| {
+        let guard = status.lock().expect("status");
+        guard.delegated.len() == 2 && guard.rejected >= 1
+    });
+    let snapshot = status.lock().expect("status").clone();
+    assert_eq!(
+        snapshot.delegated,
+        vec!["um2".to_string(), "speakers".to_string()],
+        "both delegations are reported, once each"
+    );
+    assert!(snapshot.json().contains("\"delegated\":[\"um2\",\"speakers\"]"));
+    // The same sink again is not repeated.
+    client.send_to(&frame, address).expect("send again");
+    std::thread::sleep(Duration::from_millis(80));
+    assert_eq!(status.lock().expect("status").delegated.len(), 2);
+    uplink.stop();
+}

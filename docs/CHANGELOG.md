@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7943 - studio P5 tail: live delegation send over the authenticated session + two-engine verification (job 00000800)
 - v0.1.7942 - docs(a11y): app provider/packaging trace + JNI mapping; accessibility-expand merged (job 00000812, web-a812)
 - v0.1.7941 - jawnql slice 6 part 7: Peer=13 opcode and peer envelope hook for jawnql-repl rail A - Opcode Peer=13 with raw JQPEER1 body; ServiceHandler::peer_envelope   default SVC_UNSUPPORTED; Client::peer_envelope; no jawnql-repl dependency   (opaque envelope, no SyncKey in the service; Perl signed-peer proxy is the   TLS edge). - docs/jawnql-service.md Peer opcode/body; docs/jawnql.md part 7 status;   tests updated. Rail A + split agreed with Dennis.
 - v0.1.7940 - studio slice 3: P4 automated gate run on goujawn UM2

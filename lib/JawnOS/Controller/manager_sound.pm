@@ -160,6 +160,14 @@ sub action_53030 {
 		$saved_plan = { ok => 0, error => 'the plan could not be saved' }
 			unless ref $saved_plan eq 'HASH';
 	}
+	# Delegated routes are sent to their peers' engines over the house's
+	# authenticated session (P5, job 00000800) as soon as the plan is saved: one
+	# `delegate` frame per delegated sink, and a peer that is unreachable is
+	# reported under `delegation.results` rather than failing the save.
+	if ($saved_plan && $saved_plan->{ok}) {
+		my $delegated = eval { &subs::audio_delegation_send() };
+		$saved_plan->{delegation} = $delegated if ref $delegated eq 'HASH';
+	}
 	if (defined $uplink) {
 		$saved_uplink = eval { &subs::audio_uplink_write($uplink) };
 		$saved_uplink = { ok => 0, error => 'the uplink could not be saved' }

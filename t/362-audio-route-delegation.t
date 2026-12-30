@@ -196,4 +196,53 @@ subs::audio_route_delegation_status({ plan => $plan, this_machine => 'laptop' })
 	is($live{gone}{state}, 'peer_unknown', 'the status helper reports an unknown peer');
 }
 
+# --- the live delegation send (P5 tail, job 00000800) -------------------------
+{
+	my @delegated = grep { $_->{delegated} } @{ $status->{routes} };
+	my $frames = subs::audio_delegation_frames({
+		status => $status,
+		key    => 'a' x 64,
+		port   => 7060,
+	});
+	is($frames->{count}, scalar @delegated, 'one frame per delegated route');
+	my ($first) = @{ $frames->{frames} };
+	my ($first_route) = @delegated;
+	my $expected_peer = $first_route->{address} =~ /:\d+\z/
+		? $first_route->{address}
+		: $first_route->{address} . ':7060';
+	is($first->{cmd}, 'delegate', 'a delegated route is a delegate command');
+	is($first->{sink}, $first_route->{sink_id}, 'the frame names the delegated sink');
+	is($first->{peer}, $expected_peer, 'the peer is its uplink address and the house port');
+	is($first->{key}, 'a' x 64, 'the house session key authenticates it');
+
+	my @sent;
+	my $sent_answer = subs::audio_delegation_send({
+		status  => $status,
+		key     => 'a' x 64,
+		port    => 7060,
+		command => sub { push @sent, $_[0]; return { ok => 1, bytes => 48 }; },
+	});
+	is($sent_answer->{sent}, scalar @delegated, 'the send commands every delegated route');
+	is($sent_answer->{ok}, 1, 'and reports ok when every peer answered');
+	is(scalar @sent, scalar @delegated, 'the command saw each frame');
+
+	my $refused = subs::audio_delegation_send({
+		status  => $status,
+		key     => 'a' x 64,
+		port    => 7060,
+		command => sub { return { ok => 0, error => 'network unreachable' }; },
+	});
+	is($refused->{ok}, 0, 'an unreachable peer is reported, not a crash');
+	is($refused->{sent}, scalar @delegated, 'and every route was still attempted');
+	is($refused->{results}[0]{answer}{error}, 'network unreachable',
+		'with the peer error under its sink');
+
+	my $none = subs::audio_delegation_frames({
+		status => { routes => [ { sink_id => 'self', delegated => 0, local => 1 } ] },
+		key    => 'a' x 64,
+		port   => 7060,
+	});
+	is($none->{count}, 0, 'a local sink sends no delegation');
+}
+
 done_testing();

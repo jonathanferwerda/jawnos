@@ -800,6 +800,77 @@ sub audio_route_delegation_status {
 	});
 }
 
+# The delegation frames to send for this machine's delegated routes (P5, job
+# 00000800): one `{"cmd":"delegate","peer":"host:port","sink":<id>,...}` per
+# delegated route, for the peer's uplink `host:port` and the house session key.
+# A peer that is in the roster but has no dialable address sends nothing, so
+# an unreachable peer is the frame the engine reports on, not a crash. The port
+# is the saved uplink's own port (the house listens on the same one) or the
+# engine's 7060 default.
+sub audio_delegation_frames {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $status = $opts->{status};
+	$status = audio_route_delegation_status($opts) unless ref $status eq 'HASH';
+	my $key = $opts->{key};
+	$key = audio_session_key_read() unless defined $key;
+	$key = '' unless defined $key && !ref $key;
+	my $port = $opts->{port};
+	if (!defined $port || $port !~ /\A\d+\z/ || $port < 1 || $port > 65535) {
+		my $uplink = audio_uplink_read();
+		($port) = defined $uplink && $uplink =~ /:(\d+)\z/ ? ($1) : (7060);
+	}
+	my @frames;
+	foreach my $route (@{ $status->{routes} || [] }) {
+		next unless ref $route eq 'HASH' && $route->{delegated};
+		my $address = $route->{address} // '';
+		next unless defined $address && !ref $address && length $address;
+		$address =~ s/\A.*\@//;
+		my $peer = $address =~ /:\d+\z/ ? $address : "$address:$port";
+		push @frames, {
+			cmd  => 'delegate',
+			peer => $peer,
+			sink => $route->{sink_id},
+			(length $key ? (key => $key) : ()),
+		};
+	}
+	return { ok => 1, frames => \@frames, count => scalar @frames };
+}
+
+# Send this machine's delegated routes to their peers over the engine's
+# authenticated UDP session: the engine's `delegate` command sends one DELEGATE
+# frame per route (`engine/src/peer.rs`), and the peer's uplink reports the
+# sink in its own `status` (`uplink.delegated`). `command` is the test seam;
+# without it the running engine is asked. A refusal from one peer does not
+# stop the others: every answer is returned under its sink id.
+sub audio_delegation_send {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $built = audio_delegation_frames($opts);
+	my $command = $opts->{command};
+	my (@results, $ok);
+	$ok = 1;
+	foreach my $frame (@{ $built->{frames} }) {
+		my $answer;
+		if (ref $command eq 'CODE') {
+			$answer = eval { $command->($frame) };
+		}
+		else {
+			require JawnOS::Audio::Engine;
+			$answer = eval { JawnOS::Audio::Engine::audio_engine_command($frame) };
+		}
+		$answer = { ok => 0, error => 'the engine did not answer' }
+			unless ref $answer eq 'HASH';
+		$ok = 0 unless $answer->{ok};
+		push @results, {
+			sink   => $frame->{sink},
+			peer   => $frame->{peer},
+			answer => $answer,
+		};
+	}
+	return { ok => ($ok ? 1 : 0), sent => scalar @results, results => \@results };
+}
+
 # The backends the engine can open, and the default device for each. The
 # picker's pair is a fact about this machine: it is kept on this device's
 # settings row (the same way the other local facts are), with the supervisor's

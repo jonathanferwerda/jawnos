@@ -2121,6 +2121,7 @@ impl Server {
             "play" => Action::Reply(self.play(&object)),
             "listen" => Action::Reply(self.listen(&object)),
             "patch" => Action::Reply(self.patch(&object)),
+            "delegate" => Action::Reply(self.delegate(&object)),
             "transport" => Action::Reply(self.transport_command(&object)),
             "bounce" => Action::Reply(self.bounce(&object)),
             "bounce_status" => Action::Reply(self.bounce_status(&object)),
@@ -3529,6 +3530,71 @@ fn listen(&mut self, object: &Object) -> String {
             });
         }
         format!("{{\"ok\":true,{}}}", self.gateway.fragment())
+    }
+
+    /// `{"cmd":"delegate","peer":"host:port","key":"<64 hex>","sink":"<id>"}`:
+    /// send one delegated route to a peer engine's uplink (P5, roadmap §8
+    /// rule 2). The frame is the authenticated DELEGATE stream (`peer.rs`),
+    /// proved by the house session key rather than by a clock handshake, so a
+    /// delegation needs no session kept and no device opened. The peer's
+    /// uplink reports the sink id in its own `status` (`uplink.delegated`); an
+    /// unreachable peer is the kernel's send error, never a blocked call.
+    fn delegate(&self, object: &Object) -> String {
+        let text = |key: &str| match get(object, key) {
+            Some(Value::Str(value)) => value.clone(),
+            _ => String::new(),
+        };
+        let peer = text("peer");
+        let sink = text("sink");
+        let key_text = text("key");
+        let address: std::net::SocketAddr = match peer.parse() {
+            Ok(address) => address,
+            Err(_) => {
+                return "{\"ok\":false,\"error\":\"delegate needs a peer host:port\"}".to_string()
+            }
+        };
+        let key = match jawn_audio::peer::parse_session_key(&key_text) {
+            Ok(key) => key,
+            Err(error) => {
+                return format!(
+                    "{{\"ok\":false,\"error\":\"{}\"}}",
+                    crate::loopback::json_escape(&error)
+                )
+            }
+        };
+        let frame = match jawn_audio::peer::encode_delegate(
+            &key,
+            jawn_audio::peer::CLOCK_SESSION,
+            0,
+            &sink,
+        ) {
+            Ok(frame) => frame,
+            Err(_) => {
+                return "{\"ok\":false,\"error\":\"a delegation names one sink id\"}"
+                    .to_string()
+            }
+        };
+        let socket = match std::net::UdpSocket::bind("0.0.0.0:0") {
+            Ok(socket) => socket,
+            Err(error) => {
+                return format!(
+                    "{{\"ok\":false,\"error\":\"{}\"}}",
+                    crate::loopback::json_escape(&error.to_string())
+                )
+            }
+        };
+        match socket.send_to(&frame, address) {
+            Ok(sent) => format!(
+                "{{\"ok\":true,\"peer\":\"{}\",\"sink\":\"{}\",\"bytes\":{}}}",
+                crate::loopback::json_escape(&peer),
+                crate::loopback::json_escape(&sink),
+                sent
+            ),
+            Err(error) => format!(
+                "{{\"ok\":false,\"error\":\"{}\"}}",
+                crate::loopback::json_escape(&error.to_string())
+            ),
+        }
     }
 
     /// `{"cmd":"patch","plan":{...}}`: run the house patchbay from the saved
