@@ -9,6 +9,7 @@
 //! report the same number.
 
 pub mod cli_args;
+pub mod import;
 pub mod ops;
 pub mod store;
 
@@ -38,6 +39,7 @@ pub fn run(args: &[String]) -> Outcome {
             stderr: String::new(),
         },
         "store" => store::dispatch(&args[1..]),
+        "import-bundle" => import::dispatch(&args[1..]),
         "status" => ops::dispatch_status(&args[1..]),
         "doctor" => ops::dispatch_doctor(&args[1..], false),
         "verify" => ops::dispatch_doctor(&args[1..], true),

@@ -1001,9 +1001,31 @@ mismatches. The public DataQuery typed-normalization function was not landed at
 this commit, so the default normalizer preserves SQLite's own storage classes
 with the declared column types and calls the hook when one is named.
 
-Remaining for 00000710: the jawnql engine row importer that consumes the bundle
-(query/storage cutover), the dual-read shadow comparison (`database_engine=jawnql`
-opt-in and mismatch reporting), a rollback drill, flipping the default, and removing
+**Slice 10 migration/cutover — engine row importer part 2 (2026-12-30, job 00000710;
+the job stays open).** `jawnql import-bundle --bundle DIR --db PATH [--verify-only]`
+in `jawnql-cli` (`src/import.rs`) consumes the bundle into the encrypted
+`jawnql-storage` store: page 2 is a `Catalog` pointer page, each table's rows are
+compact-codec encoded (`jawnql_storage::row::encode_row`) with typed
+`jawnql_types::Value`s and a 64-bit rowid where the manifest has one, and a record
+stream spans `BtreeLeaf` pages so a large row is never split wrongly. Catalog and
+table pages carry the payload header; the catalog itself is chunked across pages
+so a 94-table catalog fits. After import the store is reopened and every table's
+rows are decoded, rebuilt into the canonical typed line and hashed; count, row
+hash, rowid flag and columns must equal both the catalog and the bundle manifest,
+with mismatches named by table/field. `--verify-only` repeats that read-back. The
+canonical line and `%.17g` float formatting match the Perl importer (the
+integration test pins the exact Perl hash `3031812b...` for a row with a float,
+unicode, control characters and a blob), and an end-to-end
+`scripts/jawnql_import_sqlite.pl` -> `jawnql import-bundle` -> `--verify-only` run
+produced `ok` with 2 rows. Tests: cargo `jawnql-cli` 27 passed (6 new import tests
+including a 20 KB row spanning pages, WITHOUT ROWID, manifest tamper and count
+tamper); `t/jawnql-storage-cli.t` runs the crate tests.
+
+Remaining for 00000710: connecting the engine row importer to the query/exec IR
+(catalog/schema pages and row lookups in the daemon), applying Pedro's
+`data_catalog_normalized_type` hints as typed schema migration at import, the
+dual-read shadow comparison (`database_engine=jawnql` opt-in and mismatch
+reporting), a rollback drill, flipping the default, and removing
 DBD::SQLite/DBI/Mojo::SQLite/sqlite3 runtime dependencies from the installer, CI,
 Windows, Android, docs and help.
 

@@ -1627,6 +1627,8 @@ dependencies = [
  "jawnql-service",
  "jawnql-storage",
  "jawnql-types",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

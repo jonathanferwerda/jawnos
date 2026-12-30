@@ -111,7 +111,7 @@ fn hex_nibble(b: u8) -> Option<u8> {
     }
 }
 
-fn load_key(p: &Parsed, file_flag: &str, hex_flag: &str) -> Result<[u8; 32], String> {
+pub(crate) fn load_key(p: &Parsed, file_flag: &str, hex_flag: &str) -> Result<[u8; 32], String> {
     if let Some(hex) = p.flag(hex_flag) {
         return decode_hex(hex);
     }

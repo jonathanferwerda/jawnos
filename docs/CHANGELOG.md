@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7931 - jawnql slice 10 part 2: engine row importer for the SQLite bundle
 - v0.1.7930 - jawnql slice 6b seam 1 (child 00000815): planner path-index lowering/matching in jawnql-planner::path_index (PathIndexSpec, match/lower to Plan::PathIndexLookup, order/group, entries); docs 12.7; t/jawnql-planner-path-index.t.
 - v0.1.7929 - Sound Patchbay zone control: mDNS zone nodes list and add as a plan zone sink (job 00000807)
 - v0.1.7928 - docs(jawn-web): A8.1/web-a81 host re-verification + blocker evidence (job 00000320) Stable 1579/0.118.581 has no launchable JawnNativeWebActivity (.so libs present); loopback Manager boot worked on pilot 1576/0.118.578 (job 00000368). Unblock is external pilot/dev APK (00000797/app-packaging) plus :45545 endpoint follow-ups; blockers already filed, no duplicate. Docs-only; corr web-a81.
