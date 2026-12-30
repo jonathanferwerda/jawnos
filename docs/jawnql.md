@@ -953,6 +953,13 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   `$opts->{'bridge'}`: `notes_fts_search` asks the bridge first with
   `($terms, { limit => N })`, accepts a uuid arrayref, and falls through to
   the SQLite FTS5 path when it declines. `t/jawnql-fts-bm25.t` pins both.
+  `engine/crates/jawnql-fts/src/simd.rs` adds runtime-dispatched x86_64
+  AVX2+FMA cosine kernels (`simd::cosine`, `simd::dot`, `simd::backend()`
+  reporting `avx2+fma` or `scalar`); `VectorIndex::search` runs both the
+  int8-quantized shortlist scoring and the exact rerank through
+  `simd::cosine`, with the scalar `cosine` kept as the parity reference.
+  Crate tests pin parity across odd/short/long lengths and identical top-10
+  ranking (`cargo test -p jawnql-fts`; job 00000881).
   The live triggers and default stay on until the
   coordinated `schema.sql` trigger removal and flag flip with Pedro (slice 4);
   `jawncode_index_fts` remains with the AgentTools/jawncode slice. Remaining:

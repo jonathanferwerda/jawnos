@@ -24,7 +24,10 @@
 //! * **Quantized vectors.** [`QuantizedVector`] is a per-vector int8 scalar
 //!   quantization (min/max scale); [`VectorIndex::search`] scores by the
 //!   quantized codes, then reranks the shortlist with exact cosine against
-//!   the retained originals — small storage, exact top hits.
+//!   the retained originals — small storage, exact top hits. Both scoring
+//!   passes run through [`simd::cosine`], which dispatches to an x86_64
+//!   AVX2+FMA kernel at runtime and falls back to the scalar reference on
+//!   other hosts (the scalar [`cosine`] stays the parity reference).
 //!
 //! Persistence (compressed delta-varint postings, automatic maintenance
 //! without the six legacy FTS triggers) lands when the storage slice
@@ -34,6 +37,7 @@
 
 pub mod jawncode_fts;
 pub mod segment_store;
+pub mod simd;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -972,7 +976,7 @@ impl VectorIndex {
             .iter()
             .map(|(doc_id, codes)| SearchHit {
                 doc_id: *doc_id,
-                score: cosine(&query_approx, &codes.dequantize()),
+                score: simd::cosine(&query_approx, &codes.dequantize()),
             })
             .collect();
         scored.sort_by(|a, b| {
@@ -986,7 +990,7 @@ impl VectorIndex {
             .into_iter()
             .map(|hit| SearchHit {
                 doc_id: hit.doc_id,
-                score: cosine(
+                score: simd::cosine(
                     query,
                     self.originals.get(&hit.doc_id).map(Vec::as_slice).unwrap_or(&[]),
                 ),
@@ -1287,6 +1291,19 @@ impl RetrievalIndex {
 mod tests {
     use super::*;
 
+    struct Lcg(u64);
+
+    impl Lcg {
+        fn next_f32(&mut self) -> f32 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let unit = ((self.0 >> 40) as f32) / ((1u32 << 24) as f32);
+            unit * 2.0 - 1.0
+        }
+    }
+
     #[test]
     fn crate_id_and_version_are_set() {
         assert_eq!(CRATE_NAME, "jawnql-fts");
@@ -1420,6 +1437,68 @@ mod tests {
         assert_eq!(cosine(&[1.0], &[1.0, 2.0]), 0.0);
         assert!((cosine(&[1.0, 0.0], &[1.0, 0.0]) - 1.0).abs() < 1e-12);
         assert!((cosine(&[1.0, 0.0], &[0.0, 1.0])).abs() < 1e-12);
+    }
+
+    #[test]
+    fn simd_cosine_matches_scalar_on_many_lengths() {
+        let mut rng = Lcg(0x9e3779b97f4a7c15);
+        for &n in &[1usize, 2, 3, 4, 7, 8, 9, 15, 16, 17, 31, 32, 33, 64, 100, 257] {
+            let a: Vec<f32> = (0..n).map(|_| rng.next_f32()).collect();
+            let b: Vec<f32> = (0..n).map(|_| rng.next_f32()).collect();
+            let scalar = cosine(&a, &b);
+            let simd = simd::cosine(&a, &b);
+            assert!(
+                (scalar - simd).abs() < 1e-4,
+                "len {n}: scalar {scalar} vs simd {simd} ({})",
+                simd::backend()
+            );
+        }
+        assert!(matches!(simd::backend(), "avx2+fma" | "scalar"));
+    }
+
+    #[test]
+    fn simd_cosine_handles_zero_and_mismatched() {
+        assert_eq!(simd::cosine(&[0.0, 0.0], &[1.0, 2.0]), 0.0);
+        assert_eq!(simd::cosine(&[1.0], &[1.0, 2.0]), 0.0);
+        assert_eq!(simd::cosine(&[], &[]), 0.0);
+        assert!((simd::cosine(&[1.0, 0.0], &[1.0, 0.0]) - 1.0).abs() < 1e-12);
+        assert!((simd::cosine(&[1.0, 0.0], &[0.0, 1.0])).abs() < 1e-12);
+    }
+
+    #[test]
+    fn vector_search_uses_simd_and_matches_scalar_ranking() {
+        let mut rng = Lcg(0x2545f4914f6cdd1d);
+        let mut index = VectorIndex::new();
+        let mut originals: Vec<(DocId, Vec<f32>)> = Vec::new();
+        for doc in 1..=40u64 {
+            let vector: Vec<f32> = (0..24).map(|_| rng.next_f32()).collect();
+            index.add(doc, &vector);
+            originals.push((doc, vector));
+        }
+        let query: Vec<f32> = (0..24).map(|_| rng.next_f32()).collect();
+        // limit * RERANK_OVERSAMPLE covers every doc (10 * 4 >= 40), so the
+        // shortlist is the whole index and the exact rerank is the scalar
+        // top-10 over the same originals.
+        let hits = index.search(&query, 10);
+        let mut expected: Vec<(DocId, f64)> = originals
+            .iter()
+            .map(|(doc, vector)| (*doc, cosine(&query, vector)))
+            .collect();
+        expected.sort_by(|a, b| {
+            b.1.partial_cmp(&a.1)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(a.0.cmp(&b.0))
+        });
+        let expected_ids: Vec<DocId> = expected.iter().take(10).map(|(id, _)| *id).collect();
+        let got_ids: Vec<DocId> = hits.iter().map(|h| h.doc_id).collect();
+        assert_eq!(got_ids, expected_ids, "backend {}", simd::backend());
+        for (hit, (_, score)) in hits.iter().zip(expected.iter()) {
+            assert!(
+                (hit.score - score).abs() < 1e-4,
+                "doc {}: {} vs {}",
+                hit.doc_id, hit.score, score
+            );
+        }
     }
 
     #[test]

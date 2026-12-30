@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-fts/ engine/crates/jawnql-fts/src/lib.rs engine/crates/jawnql-fts/src/segment_store.rs engine/crates/jawnql-fts/src/jawncode_fts.rs
+# tests-for: engine/crates/jawnql-fts/ engine/crates/jawnql-fts/src/lib.rs engine/crates/jawnql-fts/src/segment_store.rs engine/crates/jawnql-fts/src/jawncode_fts.rs engine/crates/jawnql-fts/src/simd.rs
 # covers:    jawnql slice 5 (job 705) parts 1-2 + slice 11 part 1 (job 716) +
 #            the multi-page segment placement and segment-id/page map (job 842):
 #            storage page/WAL segment placement bridge (single-page fast path and
@@ -63,6 +63,15 @@ like($lib, qr/pub enum Visibility/, 'visibility classes are defined');
 like($lib, qr/Tombstoned,/, 'tombstoned exclusion class is defined');
 like($lib, qr/include_private/, 'private-inclusion gate is present');
 like($lib, qr/pub struct RetrievalHit/, 'retrieval hits with excerpts are public');
+
+my $simd_src = slurp("$crate/src/simd.rs");
+like($lib, qr/pub mod simd;/, 'the SIMD kernel module is public');
+like($lib, qr/simd::cosine\(/, 'the vector index uses the dispatched cosine');
+like($simd_src, qr/pub fn backend\(/, 'the SIMD backend is reported');
+like($simd_src, qr/pub fn cosine\(/, 'dispatched cosine is public');
+like($simd_src, qr/is_x86_feature_detected!/, 'AVX2+FMA is selected at runtime');
+like($simd_src, qr/_mm256_fmadd_ps/, 'the AVX2+FMA kernel is present');
+like($lib, qr/simd_cosine_matches_scalar_on_many_lengths/, 'SIMD parity test is exercised in Rust');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {
