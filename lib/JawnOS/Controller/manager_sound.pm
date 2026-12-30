@@ -1225,4 +1225,70 @@ sub sound_monitor_number {
 	return $value;
 }
 
+# GET /manager/sound/zones - the P6 audio zone nodes discovered over mDNS: an
+# amp (class F) or the watch (class E) with its declared latency, buffer and
+# state, plus whether the saved plan already names it as a zone sink. The
+# browse is short (3 s unless timeout names one) so a page load does not hang.
+sub action_53065 {
+	my $c = shift;
+	my $timeout = $c->param('timeout');
+	$timeout = 3 unless defined $timeout && $timeout =~ /\A\d+\z/ && $timeout > 0 && $timeout <= 15;
+	my $found = eval {
+		&subs::audio_zone_discover({ timeout => $timeout, routed => 1, active => 1 });
+	} || { ok => 0, error => 'the mDNS browse could not run', nodes => [], sinks => [] };
+	my $plan = eval { &subs::audio_plan_read() } || {};
+	my %saved = map { $_->{id} => 1 } grep { ($_->{kind} // '') eq 'zone' } @{ $plan->{sinks} || [] };
+	for my $row (@{ $found->{sinks} || [] }) {
+		$row->{in_plan} = $saved{ $row->{node} // '' } ? 1 : 0;
+	}
+	for my $node (@{ $found->{nodes} || [] }) {
+		$node->{in_plan} = $saved{ $node->{id} // '' } ? 1 : 0;
+	}
+	$found->{plan_buses} = [ map { $_->{id} } @{ $plan->{buses} || [] } ];
+	$found->{plan_zones} = [ map { $_->{id} } grep { ($_->{kind} // '') eq 'zone' } @{ $plan->{sinks} || [] } ];
+	$c->render(json => $found);
+}
+
+# POST /manager/sound/zone - add one discovered zone node (the `node` JSON the
+# browse returned) to the saved plan as a declared-latency `zone` sink with a
+# route from `bus`, and save it through the plan's own write path. Adding the
+# same node again replaces its sink in place and keeps one route per bus.
+sub action_53066 {
+	my $c = shift;
+	my $raw = $c->param('node');
+	my $bus = $c->param('bus');
+	my $node = ref $raw eq 'HASH' ? $raw : eval { decode_json($raw) };
+	unless (ref $node eq 'HASH') {
+		$c->render(json => { ok => 0, error => 'a zone node is needed' });
+		return;
+	}
+	my $entry = eval { &subs::audio_zone_plan_sink($node, $bus) };
+	$entry = { ok => 0, error => 'the zone node could not be placed' } unless ref $entry eq 'HASH';
+	unless ($entry->{ok}) {
+		$c->render(json => $entry);
+		return;
+	}
+	my $plan = eval { &subs::audio_plan_read() } || { sources => [], buses => [], sinks => [], routes => [] };
+	my $id = $entry->{sink}{id};
+	my $replaced = 0;
+	for my $i (0 .. $#{ $plan->{sinks} || [] }) {
+		if (($plan->{sinks}[$i]{id} // '') eq $id) {
+			$plan->{sinks}[$i] = $entry->{sink};
+			$replaced = 1;
+			last;
+		}
+	}
+	push @{ $plan->{sinks} }, $entry->{sink} unless $replaced;
+	if ($entry->{route}) {
+		my $have = grep {
+			($_->{from} // '') eq $entry->{route}{from} && ($_->{to} // '') eq $entry->{route}{to}
+		} @{ $plan->{routes} || [] };
+		push @{ $plan->{routes} }, $entry->{route} unless $have;
+	}
+	my $saved = eval { &subs::audio_plan_write($plan) };
+	$saved = { ok => 0, error => 'the plan could not be saved' } unless ref $saved eq 'HASH';
+	$saved->{zone} = $entry->{sink};
+	$c->render(json => $saved);
+}
+
 1;

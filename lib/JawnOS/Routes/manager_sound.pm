@@ -37,6 +37,8 @@ sub routes {
 		[53062, 'post', '/manager/sound/wake/spot',   'action_53062'],
 		[53063, 'post', '/manager/say/mute',          'action_53063'],
 		[53064, 'post', '/manager/sound/wake/claim',  'action_53064'],
+		[53065, 'get',  '/manager/sound/zones',  'action_53065'],
+		[53066, 'post', '/manager/sound/zone',   'action_53066'],
 	);
 }
 

@@ -619,6 +619,11 @@ function soundPatchRender(audio, win) {
 	soundPatchDeviceRender(w);
 	soundPatchUplinkRender(w);
 	soundPatchDelegationRender(soundAudio, w);
+	var zbus = soundPick(w, '#sound_zone_bus').empty();
+	$.each(st.plan.buses || [], function(i, bus) {
+		zbus.append($('<option></option>').attr('value', bus.id).text(bus.label || bus.id));
+	});
+	soundZoneRender(undefined, w);
 	var engine_now = (soundAudio && soundAudio.engine) || null;
 	if (engine_now && engine_now.levels) { soundPatchApplyLevels(engine_now.levels, w); }
 }
@@ -720,3 +725,94 @@ function soundPatchRouteAdd(from, to, win) {
 	plan.routes.push({ from: from, to: to, gain: 1, pan: 0, mute: 0, delay_ms: 0 });
 	soundPatchRender(undefined, w);
 }
+
+// P6 zones: the mDNS amp (F) and watch (E) nodes the house answers with. Find
+// zone nodes browses once; Add zone saves the node as a declared-latency `zone`
+// sink on the chosen bus through /manager/sound/zone, so the same declaration
+// reaches an amp or the watch.
+var soundZones = null;
+
+function soundZoneNote(text, win) { soundPick(win, '#sound_zone_note').text(text || ''); }
+
+function soundZoneRow(node, state, win) {
+	var row = $('<div class="sound_patch_node sound_zone_row"></div>');
+	row.append($('<span class="sound_patch_node_id"></span>').text(node.name || node.id || 'zone'));
+	row.append($('<span class="sound_patch_node_kind"></span>')
+		.text((node.class || 'zone') + (node.zone ? ' · ' + node.zone : '')));
+	var facts = ((state && state.latency_ms != null ? state.latency_ms : node.latency_ms) || 0) + ' ms';
+	if (state && state.buffer_frames) { facts += ' · ' + state.buffer_frames + ' frames'; }
+	if (state && state.state) { facts += ' · ' + state.state; }
+	row.append($('<span class="sound_patch_graph_node_facts"></span>').text(facts));
+	if ((state && state.in_plan) || node.in_plan) {
+		row.append($('<span class="sound_patch_node_kind"></span>').text(jawnosT('In plan')));
+	}
+	else {
+		var add = $('<button type="button" class="sound_zone_add"></button>').text(jawnosT('Add zone'));
+		add.data('zoneNode', node);
+		row.append(add);
+	}
+	return row;
+}
+
+function soundZoneRender(zones, win) {
+	var w = soundResolveWindow(win);
+	if (zones) { soundZones = zones; }
+	var box = soundPick(w, '#sound_patch_zones');
+	if (!box.length) { return; }
+	box.empty();
+	if (!soundZones) { return; }
+	var states = {};
+	$.each(soundZones.sinks || [], function(i, row) { states[row.node || ''] = row; });
+	$.each(soundZones.nodes || [], function(i, node) {
+		box.append(soundZoneRow(node, states[node.id || ''] || node, w));
+	});
+	if (!(soundZones.nodes || []).length) {
+		box.append($('<div class="sound_note"></div>')
+			.text(jawnosT('No amp or watch zone nodes answered over mDNS')));
+	}
+}
+
+function soundZoneScan(win) {
+	var w = soundResolveWindow(win);
+	soundZoneNote(jawnosT('Looking for zone nodes…'), w);
+	$.ajax({
+		url: '/manager/sound/zones',
+		type: 'GET',
+		cache: false,
+		success: function(found) {
+			found = found || {};
+			if (!found.ok) {
+				soundZoneNote(found.error || jawnosT('The zone browse failed'), w);
+				return;
+			}
+			soundZoneNote((found.count || 0) + ' ' + jawnosT('zone node(s)'), w);
+			soundZoneRender(found, w);
+		},
+		error: function() { soundZoneNote(jawnosT('The zone browse failed'), w); }
+	});
+}
+
+function soundZoneAdd(node, win) {
+	var w = soundResolveWindow(win);
+	if (!node) { return; }
+	var bus = soundPick(w, '#sound_zone_bus').val() || '';
+	$.ajax({
+		url: '/manager/sound/zone',
+		type: 'POST',
+		data: { node: JSON.stringify(node), bus: bus },
+		success: function(result) {
+			result = result || {};
+			if (!result.ok) {
+				soundZoneNote(result.error || jawnosT('The zone could not be saved'), w);
+				return;
+			}
+			soundZoneNote(jawnosT('Saved; the zone is in the plan'), w);
+			soundPatchLoad(w);
+			soundZoneScan(w);
+		},
+		error: function() { soundZoneNote(jawnosT('The zone could not be saved'), w); }
+	});
+}
+
+$(document).on('click', '#sound_zone_scan', function() { soundZoneScan(soundWind(this)); });
+$(document).on('click', '.sound_zone_add', function() { soundZoneAdd($(this).data('zoneNode'), soundWind(this)); });

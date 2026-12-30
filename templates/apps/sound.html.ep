@@ -148,6 +148,13 @@
 				<button type="button" id="sound_uplink_save" hint="<%= &subs::ui('Save the uplink and restart the engine') %>"><%= &subs::ui('Save uplink') %></button>
 				<span class="sound_level_now" id="sound_uplink_state"></span>
 			</div>
+			<div class="sound_patch_device">
+				<label for="sound_zone_bus"><%= &subs::ui('Zones') %></label>
+				<select id="sound_zone_bus" hint="<%= &subs::ui('The bus a zone node plays') %>"></select>
+				<button type="button" id="sound_zone_scan" hint="<%= &subs::ui('Browse the house for amp and watch zone nodes') %>"><%= &subs::ui('Find zone nodes') %></button>
+				<span class="sound_level_now" id="sound_zone_note"></span>
+			</div>
+			<div id="sound_patch_zones"></div>
 			<div class="sound_note" id="sound_patch_note"></div>
 			<div id="sound_patch_matrix"></div>
 			<div class="sound_patch_add">
