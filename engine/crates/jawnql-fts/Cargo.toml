@@ -21,3 +21,5 @@ fixtures = []
 
 [dependencies]
 jawnql-types = { path = "../jawnql-types" }
+jawnql-page = { path = "../jawnql-page" }
+jawnql-storage = { path = "../jawnql-storage" }

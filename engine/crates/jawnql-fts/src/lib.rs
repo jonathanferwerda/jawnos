@@ -32,6 +32,8 @@
 //! tokenizer, index, scoring and query semantics those segments must
 //! preserve, with tests pinning them.
 
+pub mod segment_store;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 

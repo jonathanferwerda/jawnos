@@ -709,8 +709,11 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   tokenizer, positional inverted index, BM25, AND/OR/NOT/phrase/prefix
   grammar, int8 quantized vectors with exact rerank, and persisted
   delta-varint posting segments cross-checked on load (`FTS_CORRUPT_SEGMENT`).
-  Remaining: segment placement in the page layer and trigger-free
-  maintenance of the legacy FTS tables.
+  The page-layer bridge places one serialized segment per encrypted,
+  WAL/checkpointed data page (`segment_store.rs`, round-trip tested).
+  Remaining: multi-page overflow and segment-id/page mapping, then
+  trigger-free maintenance of the legacy FTS tables (`notes_fts`,
+  `appointments_fts`, `jawncode_index_fts`) and the index DBs.
 - **Slice 8b cold (714, v0.1.7848):** `jawnql-cold` — columnar segments
   (dictionary/RLE/delta/bitpacked/plain by measured size), null bitmaps,
   zone maps with scan pruning, projection reads, delta overlay, segment
