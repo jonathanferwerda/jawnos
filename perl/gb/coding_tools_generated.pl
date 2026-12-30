@@ -190,6 +190,12 @@ our @coding_tools_generated = (
 		example => '{"action":"done","text":"..."}',
 		surfaces => [qw(coding watch)],
 	},
+	{
+		name => 'goodbye',
+		desc => 'close this thread out cleanly at sign-off (scripts/agent_goodbye.pl): release every live claim held by this agent, say goodbye to each team leader it sits under and to any "to" recipients (agent id, name or claim id), leave every team roster and the peasantry, and report what was done; optional message text and dry_run (report only, write nothing). Jobs are not completed - held slices are named for the leader to reassign. Use it as the last action of a run, after landing. The MCP twin is jawnos_goodbye',
+		example => '{"action":"goodbye","message":"signing off, claims released","to":"Bea"}',
+		surfaces => [qw(coding)],
+	},
 );
 
 1;

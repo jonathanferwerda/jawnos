@@ -555,6 +555,8 @@ our @coding_tools_fallback = (
 		desc => 'ask the person a multiple-choice question (one brief line, 2-4 options each a short key and a button label, and "recommend" naming the key you advise); set "recommend" to the best option: a standing rule, that recommendation or the oracle answers a routine question automatically and only an unsettled (or oracle-vetoed) question waits for the person; the run pauses until answered and the chosen key comes back' },
 	{ name => 'done', surfaces => [qw(coding watch)], example => '{"action":"done","text":"..."}',
 		desc => 'you have finished; say briefly what changed (and the new version)' },
+	{ name => 'goodbye', surfaces => [qw(coding)], example => '{"action":"goodbye","message":"signing off, claims released","to":"Bea"}',
+		desc => 'close this thread out cleanly at sign-off (scripts/agent_goodbye.pl): release every live claim held by this agent, say goodbye to each team leader it sits under and to any "to" recipients (agent id, name or claim id), leave every team roster and the peasantry, and report what was done; optional message text and dry_run (report only, write nothing). Jobs are not completed - held slices are named for the leader to reassign. Use it as the last action of a run, after landing. The MCP twin is jawnos_goodbye' },
 );
 
 # Build @coding_tools from the generated data when it is present, keeping these

@@ -3980,7 +3980,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		&& !ref $opt->{'wall_deadline'} && "$opt->{'wall_deadline'}" =~ /^\d+(?:\.\d+)?$/ && $opt->{'wall_deadline'} > 0)
 		? $opt->{'wall_deadline'} + 0 : undef;
 	if (defined $coding_tool_wall_deadline && $coding_tool_wall_deadline > 0
-		&& time() >= $coding_tool_wall_deadline && $a ne 'say' && $a ne 'done' && $a ne 'test' && $a ne 'land'
+		&& time() >= $coding_tool_wall_deadline && $a ne 'say' && $a ne 'done' && $a ne 'test' && $a ne 'land' && $a ne 'goodbye'
 		&& !&subs::coding_action_wait($action)) {
 		return 'refused: the run wall-clock budget is spent; no further tools run in this run.';
 	}
@@ -5562,6 +5562,32 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		}
 		local $ENV{'JAWNOS_AGENT'} = $agent;
 		my ($out) = $coding_tool_run->([ $^X, $script, @argv ], 30, $repo);
+		$out = defined $out ? &subs::coding_text_chars($out) : '';
+		if (length $out > 8000) { $out = substr($out, 0, 8000) . "\n... [trimmed]"; }
+		return $out =~ /\S/ ? $out : '(no output)';
+	}
+
+	if ($a eq 'goodbye') {
+		my $repo = coding_repo();
+		my $script = -f "$repo/scripts/agent_goodbye.pl" ? "$repo/scripts/agent_goodbye.pl"
+			: &subs::home('~/jawnos') . '/scripts/agent_goodbye.pl';
+		return '(no goodbye here: scripts/agent_goodbye.pl is only in the JawnOS checkout)'
+			unless -f $script;
+		my $agent = &subs::coding_claim_agent($claim_scope);
+		my @argv = ('--agent', $agent, '--json');
+		foreach my $k (qw(message to name)) {
+			my $v = $action->{$k};
+			next unless defined $v && !ref $v && length "$v";
+			$v = "$v";
+			$v =~ s/^\s+|\s+$//g;
+			next unless length $v;
+			return "refused: goodbye $k is too long" if length($v) > 4000;
+			push @argv, "--$k", $v;
+		}
+		push @argv, '--dry-run'
+			if defined $action->{'dry_run'} && !ref $action->{'dry_run'} && "$action->{'dry_run'}" ne '0';
+		local $ENV{'JAWNOS_AGENT'} = $agent;
+		my ($out) = $coding_tool_run->([ $^X, $script, @argv ], 120, $repo);
 		$out = defined $out ? &subs::coding_text_chars($out) : '';
 		if (length $out > 8000) { $out = substr($out, 0, 8000) . "\n... [trimmed]"; }
 		return $out =~ /\S/ ? $out : '(no output)';

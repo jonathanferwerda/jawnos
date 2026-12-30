@@ -211,6 +211,7 @@ sub mcp_survey_tool_kind {
 		return 'progress';
 	}
 	return 'none' if $tool eq 'jawnos_claim';
+	return 'none' if $tool eq 'jawnos_goodbye';
 	return 'none' if &mcp_survey_exempt_time($tool, $args);
 	return 'read';
 }

@@ -788,7 +788,7 @@ subtest 'the run record and the emitted registry' => sub {
 	like($coding, qr/command\s+=> &subs::coding_terminal_redact/, 'with the command masked');
 	like($coding, qr/confirmed => \$terminal_confirmed \? 1 : 0/, 'and whether a person said yes');
 
-	is(scalar @gb::coding_tools, 30, 'the coding-tool registry holds 30 rows');
+	is(scalar @gb::coding_tools, 31, 'the coding-tool registry holds 31 rows');
 
 	my $err = gensym;
 	my ($in, $out);

@@ -364,6 +364,17 @@ until the worktree claim links a live slice (`.shots/` and gitignored files exem
   detail; a timeout returns `loiter: ... after Ns` without an error so the agent
   can decide to wait again or stop. Never returns while a condition is
   pending — use it instead of ending the turn to wait.
+- `jawnos_goodbye` — close this agent thread out cleanly at sign-off, wrapping
+  `scripts/agent_goodbye.pl` (the same engine the Coding agent's `goodbye` verb
+  calls): release every live claim held by this agent, send a goodbye note to
+  each team leader it sits under and to any `to` recipients (agent id, human
+  name or claim id, comma-separated), leave every team roster and the
+  peasantry, and answer a JSON summary of what was done. Optional `message`,
+  `name`, `dry_run` (report the plan, write nothing), `worktree`/`cwd` and
+  `agent` override. Jobs are never completed by a goodbye — held slices are
+  named in the summary for the leader to reassign. Survey-neutral like
+  `jawnos_claim`. Call it as the last action of a thread, after landing work
+  (landing auto-releases landed claims).
 - `jawnos_run` — arguments `command` (required unless `job` is given), optional
   `cwd` (repo folder), `timeout` seconds (1..300, default 60), `job`, `scope`.
   Runs one shell command on the
@@ -816,6 +827,7 @@ the MCP tools (name the built-in tools exactly as your Zed version lists them;
               "jawnos_jobs": true,
               "jawnos_team": true,
               "jawnos_loiter": true,
+              "jawnos_goodbye": true,
               "jawnos_run": true,
               "jawnos_fetch": true,
               "spawn_agent": true,
@@ -855,6 +867,7 @@ Optionally allow the MCP tools explicitly through tool permissions:
         "mcp:jawnos-write:jawnos_jobs": { "default": "allow" },
         "mcp:jawnos-write:jawnos_team": { "default": "allow" },
         "mcp:jawnos-write:jawnos_loiter": { "default": "allow" },
+        "mcp:jawnos-write:jawnos_goodbye": { "default": "allow" },
         "mcp:jawnos-write:jawnos_run": { "default": "allow" },
         "mcp:jawnos-write:jawnos_fetch": { "default": "allow" },
         "mcp:jawnos-write:spawn_agent": { "default": "allow" },

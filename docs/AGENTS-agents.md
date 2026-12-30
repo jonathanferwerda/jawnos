@@ -242,6 +242,7 @@ the same change.
 | `learn` | edit `perl/gb/*.jawncode` and regenerate |
 | `land_enqueue` through `run` | `perl scripts/land_enqueue.pl --trunk working --wait` |
 | `push`, `restart` | not a verb: the queue, and `perl scripts/restart.pl` under the rules in `AGENTS.md` |
+| `goodbye` (clean thread sign-off: release claims, goodbye to leaders, leave teams/peasantry) | `jawnos_goodbye` MCP tool / `perl scripts/agent_goodbye.pl` |
 
 Not shared on purpose: web fetch/search, image and video generation, scheduling
 and the person's Search app. Those belong to the harness, Pen and the Guide; the

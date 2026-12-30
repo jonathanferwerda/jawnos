@@ -1409,6 +1409,30 @@ sub tool_list {
 			},
 		},
 		{
+			name => 'jawnos_goodbye',
+			description => 'Close this agent thread out cleanly at sign-off: release every live claim held by this agent, '
+				. 'say goodbye to each team leader it sits under (and to any "to" recipients), leave every team roster and '
+				. 'the peasantry, and report what was done. Jobs are NOT completed - held slices are named for the leader '
+				. 'to reassign. Use it as the last action of a thread, after landing work (landing auto-releases landed claims). '
+				. 'Arguments: message (optional goodbye text), to (optional comma-separated extra recipients: agent id, name or '
+				. 'claim id), agent (override acting agent id), name (display name), dry_run (report the plan, write nothing), '
+				. 'worktree or cwd (checkout the board belongs to), scope.',
+			inputSchema => {
+				type => 'object',
+				properties => {
+					message => { type => 'string', description => 'Goodbye text sent to team leaders and any "to" recipients.' },
+					to => { type => 'string', description => 'Optional comma-separated extra goodbye recipients (agent id, human name or claim id).' },
+					agent => { type => 'string', description => 'Override the acting agent id; defaults to this thread claim agent.' },
+					name => { type => 'string', description => 'Display name for the goodbye message (defaults to the agent id).' },
+					dry_run => { type => 'boolean', description => 'Report what would be released/left/notified, writing nothing.' },
+					worktree => { type => 'string', description => 'Task name under .worktrees/ (for claim resolution).' },
+					cwd => { type => 'string', description => 'Repo folder or worktree root the board belongs to.' },
+					scope => { type => 'string', description => 'Agent-thread privacy scope id from jawnos_privacy_scope; pass the same id on every call' },
+				},
+				additionalProperties => JSON::PP::false(),
+			},
+		},
+		{
 			name => 'spawn_agent',
 			description => 'Run a subagent that does one self-contained task with the jawnos tools '
 				. 'and returns its short summary. A subagent cannot see this thread: put exact paths, '
@@ -5870,6 +5894,50 @@ sub loiter_team_lease_ctx {
 # the lease clock stops while the agent waits instead of counting down and
 # letting the reaper requeue its slice mid-loiter. The wrapper pauses and
 # resumes around the wait body, keeping the remaining lease time.
+# --- jawnos_goodbye -----------------------------------------------------------
+# Clean thread sign-off: wraps scripts/agent_goodbye.pl (the same engine
+# the Coding agent's goodbye verb calls) - release own claims, goodbye to
+# team leaders and any extra recipients, leave team rosters and the
+# peasantry. Board writes, like jawnos_claim: never a survey read.
+sub call_goodbye_tool {
+	my ($args) = @_;
+	$args = {} unless ref $args eq 'HASH';
+	my $scope = privacy_scope_arg($args);
+	my $e = check_keys($args, qw(message to agent name dry_run worktree cwd scope));
+	return _bad_arg($e) if defined $e;
+
+	my ($root, $err) = claim_target($args, $scope);
+	return _bad_arg(privacy_filter_text($err, $scope)) if defined $err;
+	$root = real_path($REPO) || $REPO unless defined $root && length $root;
+	return _bad_arg('the target checkout is not readable') unless -d $root;
+	my $script = "$root/scripts/agent_goodbye.pl";
+	return _bad_arg('scripts/agent_goodbye.pl is not in this checkout')
+		unless -f $script;
+
+	my $self = defined $args->{'agent'} && is_str($args->{'agent'}) && length $args->{'agent'}
+		? privacy_restore_text("$args->{'agent'}", $scope)
+		: claim_default_agent($scope);
+	return _bad_arg('agent must be a non-empty string') unless is_str($self) && length $self;
+
+	my @argv = ($script, '--agent', $self, '--json');
+	foreach my $k (qw(message to name)) {
+		my $v = $args->{$k};
+		next unless defined $v && is_str($v) && length $v;
+		push @argv, "--$k", privacy_restore_text($v, $scope);
+	}
+	push @argv, '--dry-run' if $args->{'dry_run'} && "$args->{'dry_run'}" ne '0';
+
+	my ($code, $out, $eout, $timed) = run_cmd_capture($root, 120, $^X, @argv);
+	my $text = decode_text($out);
+	my $err_text = decode_text($eout);
+	$text .= (length($text) && length($err_text) ? "\n" : '') . $err_text if length $err_text;
+	$text = privacy_filter_text($text, $scope);
+	$text = clip_text($text, $MAX_OUT, 'goodbye output truncated');
+	$text = "(no output; exit $code)" if !length $text && ($code != 0 || $timed);
+	$text .= "\n(timed out)" if $timed;
+	return (tool_result($text, ($code == 0 && !$timed) ? 0 : 1), undef);
+}
+
 sub call_loiter_tool {
 	my ($args) = @_;
 	my ($common, $agent) = eval { loiter_team_lease_ctx($args) };
@@ -7759,6 +7827,7 @@ sub call_tool_direct {
 	return call_jobs_tool($args) if $name eq 'jawnos_jobs';
 	return call_team_tool($args) if $name eq 'jawnos_team';
 	return call_loiter_tool($args) if $name eq 'jawnos_loiter';
+	return call_goodbye_tool($args) if $name eq 'jawnos_goodbye';
 	return call_run_tool($args) if $name eq 'jawnos_run';
 	return call_spawn_agent_tool($args, $opts) if $name eq 'spawn_agent';
 	return (undef, { code => -32602, message => "unknown tool '$name'" })
@@ -8056,6 +8125,13 @@ sub mcp_call_summary {
 		$sum{'worktree'} = $wt if defined $wt;
 		my $timeout = $num->($args->{'timeout'});
 		$sum{'timeout'} = $timeout if defined $timeout;
+	}
+	elsif ($tool eq 'jawnos_goodbye') {
+		my $message = $str->($args->{'message'}, 500);
+		$sum{'message_bytes'} = length($message) if defined $message;
+		my $to = $str->($args->{'to'}, 200);
+		$sum{'to'} = $to if defined $to;
+		$sum{'dry_run'} = $args->{'dry_run'} ? 1 : 0 if exists $args->{'dry_run'};
 	}
 	elsif ($tool eq 'jawnos_claim' || $tool eq 'jawnos_claims' || $tool eq 'jawnos_jobs' || $tool eq 'jawnos_team') {
 		my $act = $str->($args->{'action'}, 20);
