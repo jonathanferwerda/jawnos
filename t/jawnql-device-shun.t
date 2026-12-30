@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# tests-for: lib/JawnOS/Domain/Device.pm lib/JawnOS/Domain/Crest.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_configure3.pm lib/JawnOS/Controller/manager_configure.pm lib/JawnOS/Routes/manager_configure3.pm templates/configure/device_lister/body.html.ep templates/configure/device_lister.html.ep public/js/manager/configure/02_remote_devices.js public/js/manager/security/01_house_key.js perl/help/topics_configure.pl docs/jawnql.md lib/JawnOS/Domain/Sync.pm lib/JawnOS/Domain/Backup.pm lib/JawnOS/Domain/Key.pm lib/JawnOS/Domain/House2.pm lib/JawnOS/Domain/Devicews.pm lib/JawnOS/Domain/Tunnel.pm
+# tests-for: lib/JawnOS/Domain/Device.pm lib/JawnOS/Domain/Crest.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc3.pm lib/JawnOS/Controller/manager_configure3.pm lib/JawnOS/Controller/manager_configure.pm lib/JawnOS/Routes/manager_configure3.pm templates/configure/device_lister/body.html.ep templates/configure/device_lister.html.ep public/js/manager/configure/02_remote_devices.js public/js/manager/security/01_house_key.js perl/help/topics_configure.pl docs/jawnql.md lib/JawnOS/Domain/Sync.pm lib/JawnOS/Domain/Backup.pm lib/JawnOS/Domain/Key.pm lib/JawnOS/Domain/House2.pm lib/JawnOS/Domain/Devicews.pm lib/JawnOS/Domain/Tunnel.pm
 # covers:    jawnql slice 12 / job 00000717 - the reversible lost/stolen device
 #            shun: report lost/stolen, strong-identity authority match, expiry,
 #            proof-to-clear, no self-clear, LWW row reuse, and the key difference
@@ -450,5 +450,94 @@ my ($after_ok, $after_why) = subs::house_key_share_release_add('req-2', 'paired-
 ok($after_why ne 'shunned', 'after clear key-share release passes the shun gate');
 my $ordered2 = subs::sync_peer_order($peers, {});
 is(scalar @$ordered2, 2, 'after clear the peer returns to the sync order');
+
+# --- HTTP handler early shun 403 (job 00000717 remainder) --------------------
+{
+    require Mojolicious;
+    require Mojo::Transaction::HTTP;
+    require "$FindBin::Bin/../lib/JawnOS/Controller/manager_misc3.pm";
+    my $sig_h = 'f' x 32;
+    push @{ $store{remote_machines} }, {
+        uuid => 'rm-handler', signatorial => $sig_h, pubkey => 'pk-handler',
+        mac => '00:11:22:33:44:55', hostname => 'HandlerPeer', privilege => 'citizen',
+    };
+    my $shun_h = subs::device_shun_set({
+        state => 'stolen', paired_uuid => 'paired-handler', signatorial => $sig_h,
+        peer_uuid => 'rm-handler', reason => 'handler gate test', actor => 'person-1',
+    });
+    ok($shun_h && $shun_h->{'ok'}, 'handler test peer shun recorded');
+    my $shun_s = subs::device_shun_set({
+        state => 'lost', paired_uuid => 'paired-handler-session', reason => 'session handler gate',
+    });
+    ok($shun_s && $shun_s->{'ok'}, 'handler test session shun recorded');
+
+    no warnings 'redefine';
+    local *subs::peer_verify = sub { return 1 };
+    local *subs::peer_allows = sub { return 1 };
+    local *subs::setting_grabber = sub { return 'no' };
+
+    my $fake_app;
+    my @kept;
+    my $controller = sub {
+        my ($path, %q) = @_;
+        my %session = %{ delete $q{'__session'} || {} };
+        $fake_app ||= Mojolicious->new(quiet => 1, secrets => [ 'test-secret' ]);
+        my $tx = Mojo::Transaction::HTTP->new;
+        $tx->req->method('GET');
+        $tx->req->url->path($path);
+        $tx->req->url->query(\%q);
+        my $c = $fake_app->build_controller($tx);
+        $c->session(%session) if keys %session;
+        push @kept, $c, $tx;
+        return $c;
+    };
+
+    my $c_vault = $controller->('/manager/vault_share', signatorial => $sig_h);
+    Manager::action_9883($c_vault);
+    is($c_vault->tx->res->code, 403, 'vault_share refuses a shunned peer with an early 403');
+    my $c_key = $controller->('/manager/key_push', signatorial => $sig_h);
+    Manager::action_9920($c_key);
+    is($c_key->tx->res->code, 403, 'key_push refuses a shunned peer with an early 403');
+
+    my @rails = (
+        [ '/manager/sync_rows', \&Manager::action_11014, 'sync_rows' ],
+        [ '/manager/sync_tombstones', \&Manager::action_11091, 'sync_tombstones' ],
+        [ '/manager/sync_buckets', \&Manager::action_11111, 'sync_buckets' ],
+    );
+    for my $r (@rails) {
+        my ($path, $fn, $name) = @$r;
+        my $c = $controller->($path, signatorial => $sig_h);
+        $fn->($c);
+        is($c->tx->res->code, 403, "$name refuses a shunned peer with an early 403");
+    }
+    for my $r (@rails) {
+        my ($path, $fn, $name) = @$r;
+        my $c = $controller->($path, __session => {
+            authentication => 'approved', privilege => 'citizen', source => 'device',
+            device_uuid => 'paired-handler-session', person_uuid => 'person-1',
+        });
+        $fn->($c);
+        is($c->tx->res->code, 403, "$name refuses a shunned session device with an early 403");
+    }
+    my $hl = join("\n", @logs);
+    like($hl, qr/vault_share refused: peer is shunned/, 'vault_share shun refusal logged');
+    like($hl, qr/key_push refused: peer is shunned/, 'key_push shun refusal logged');
+    like($hl, qr/sync_rows refused: peer is shunned/, 'sync_rows peer shun refusal logged');
+    like($hl, qr/sync_rows refused: device is shunned/, 'sync_rows session shun refusal logged');
+
+    subs::device_shun_clear({ proof => 1, actor_person => 'person-1', actor_name => 'Garth',
+        paired_uuid => 'paired-handler', signatorial => $sig_h });
+    my $c_vault_ok = $controller->('/manager/vault_share', signatorial => $sig_h);
+    Manager::action_9883($c_vault_ok);
+    my $vj = $c_vault_ok->tx->res->json || {};
+    ok(($c_vault_ok->tx->res->code || 0) != 403 && !$vj->{'ok'},
+        'cleared vault_share passes the shun gate to its sharing-off answer');
+    local *subs::suds_grabber = sub { return undef };
+    my $c_key_ok = $controller->('/manager/key_push', signatorial => $sig_h);
+    Manager::action_9920($c_key_ok);
+    my $kj = $c_key_ok->tx->res->json || {};
+    ok(($c_key_ok->tx->res->code || 0) != 403 && ($kj->{'error'} // '') eq 'no key here',
+        'cleared key_push passes the shun gate to its no-key answer');
+}
 
 done_testing();

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8027 - jawnql slice 12: early shun 403 in peer and sync HTTP handlers (job 00000717 partial)
 - v0.1.8026 - jawnql-planner: lower supported SQL AST to typed IR Slice 3 non-storage increment for assignment 00000785. Adds planner-owned lowering for supported SELECT/INSERT/UPDATE/DELETE statements and scalar expressions, with explicit errors for unsupported shapes. The only lockfile change is the planner -> sql-parser path dependency. Broader SQL expressions, DDL and executor integration remain.
 - v0.1.8025 - jawnql slice 3 storage: incremental B+tree insert and durable freelist (job 00000795 continued)
 - v0.1.8024 - jawnql slice 12: session-gate shun refusal and identity-key shun row reuse (job 00000717 partial)

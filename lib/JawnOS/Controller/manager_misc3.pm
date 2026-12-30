@@ -63,6 +63,27 @@ use IPC::Open2 qw(open2);
 
 our ($APP, $ws_live_window, $encoder, $decoder, $tuuid, $thread_uuid, $universal_splitter, $database, $sql, $remote_input_clipboard, $config_file, $config, $logfile, $log, $environment, $random_caching_string, $duty_file, $main_process, $device, $user_agent, %time_machine_guide_cache, @media_unlock_apps, %help_search_tables, %media_type_for_ext, %file_relay_down, @appointments, @results, %market_payment_family, @manager_bundle_files, $manager_bundle_cache, $js_minifier, %app_release_sha, %folders_desk_not_app, $jg_body, $remote_input_geometry_at, $remote_input_geometry_cache, %remote_input_ua, %remote_input_ws, %remote_input_rm, %remote_input_ws_failed, $public_ip_memo, $coding_protocols, $coding_protocols_mtime, $app_schema_done, $fingerprint_checked_at, $fingerprint_ok, %padlock_time_memo, %credential_browser_app, %app_gate_shadow_seen, $ws_server, %mailws_untrusted_rate);
 
+# A lost/stolen device shun is a reversible authority block: these peer/sync
+# handlers refuse a shunned peer or session device with an explicit early 403
+# before doing any work. The domain helpers also refuse (Key.pm, House2.pm,
+# Sync.pm); the route-level check names the shun in the log and keeps the
+# handler cheap. Device.pm owns the shun record and identity match keys.
+sub _peer_shunned {
+	my ($rm) = @_;
+	return 0 unless ref $rm eq 'HASH';
+	return &subs::device_identity_shunned(
+		signatorial => $rm->{'signatorial'}, uuid => $rm->{'uuid'},
+		peer_uuid => $rm->{'uuid'}, machine_uuid => $rm->{'uuid'},
+		mac => $rm->{'mac'}) ? 1 : 0;
+}
+sub _session_shunned {
+	my ($c) = @_;
+	my $du = eval { $c->session('device_uuid') } || '';
+	return 0 unless length $du;
+	return &subs::device_identity_shunned(
+		uuid => $du, paired_uuid => $du, peer_uuid => $du, machine_uuid => $du) ? 1 : 0;
+}
+
 # GET /manager/vault_share
 sub action_9883 {
 	my $c = shift;
@@ -74,6 +95,11 @@ sub action_9883 {
 	# the gate (a keyless machine has no session); peer_verify is its gate.
 	my $signatorial = $c->param('signatorial');
 	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
+	if (&_peer_shunned($rm)) {
+		&subs::log_writer('vault_share refused: peer is shunned');
+		$c->rendered(403);
+		return;
+	}
 	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) { $c->rendered(403); return; }
 	my $share = &subs::setting_grabber({ app => '__president', setting => 'vault_share' });
 	$share = 'yes' unless defined $share && length $share;
@@ -134,6 +160,11 @@ sub action_9920 {
 	# adopt), and this machine's own sealed files go to its queue.
 	my $signatorial = $c->param('signatorial');
 	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
+	if (&_peer_shunned($rm)) {
+		&subs::log_writer('key_push refused: peer is shunned');
+		$c->rendered(403);
+		return;
+	}
 	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) { $c->rendered(403); return; }
 	my $K = eval { &subs::suds_grabber() };
 	my $proved = $c->param('proved');
@@ -506,9 +537,20 @@ sub action_11014 {
 	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
 	# A visitor's ticket is not a house session: these rails carry the whole
 	# database, its deletion log and the backup confirmation. A signed peer stays.
-	unless ((($c->session('authentication') || '') eq 'approved'
-		&& !&subs::guest_browser_session($c->session('privilege'), $c->session('source')))
-		|| ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm))) {
+	my $session_ok = (($c->session('authentication') || '') eq 'approved'
+		&& !&subs::guest_browser_session($c->session('privilege'), $c->session('source')));
+	my $peer_ok = ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm)) ? 1 : 0;
+	unless ($session_ok || $peer_ok) {
+		$c->rendered(403);
+		return;
+	}
+	if ($peer_ok && &_peer_shunned($rm)) {
+		&subs::log_writer(($c->req->url->path || 'sync') . ' refused: peer is shunned');
+		$c->rendered(403);
+		return;
+	}
+	if ($session_ok && &_session_shunned($c)) {
+		&subs::log_writer(($c->req->url->path || 'sync') . ' refused: device is shunned');
 		$c->rendered(403);
 		return;
 	}
@@ -606,9 +648,20 @@ sub action_11091 {
 	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
 	# A visitor's ticket is not a house session: these rails carry the whole
 	# database, its deletion log and the backup confirmation. A signed peer stays.
-	unless ((($c->session('authentication') || '') eq 'approved'
-		&& !&subs::guest_browser_session($c->session('privilege'), $c->session('source')))
-		|| ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm))) {
+	my $session_ok = (($c->session('authentication') || '') eq 'approved'
+		&& !&subs::guest_browser_session($c->session('privilege'), $c->session('source')));
+	my $peer_ok = ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm)) ? 1 : 0;
+	unless ($session_ok || $peer_ok) {
+		$c->rendered(403);
+		return;
+	}
+	if ($peer_ok && &_peer_shunned($rm)) {
+		&subs::log_writer(($c->req->url->path || 'sync') . ' refused: peer is shunned');
+		$c->rendered(403);
+		return;
+	}
+	if ($session_ok && &_session_shunned($c)) {
+		&subs::log_writer(($c->req->url->path || 'sync') . ' refused: device is shunned');
 		$c->rendered(403);
 		return;
 	}
@@ -632,9 +685,20 @@ sub action_11111 {
 	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
 	# A visitor's ticket is not a house session: these rails carry the whole
 	# database, its deletion log and the backup confirmation. A signed peer stays.
-	unless ((($c->session('authentication') || '') eq 'approved'
-		&& !&subs::guest_browser_session($c->session('privilege'), $c->session('source')))
-		|| ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm))) {
+	my $session_ok = (($c->session('authentication') || '') eq 'approved'
+		&& !&subs::guest_browser_session($c->session('privilege'), $c->session('source')));
+	my $peer_ok = ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm)) ? 1 : 0;
+	unless ($session_ok || $peer_ok) {
+		$c->rendered(403);
+		return;
+	}
+	if ($peer_ok && &_peer_shunned($rm)) {
+		&subs::log_writer(($c->req->url->path || 'sync') . ' refused: peer is shunned');
+		$c->rendered(403);
+		return;
+	}
+	if ($session_ok && &_session_shunned($c)) {
+		&subs::log_writer(($c->req->url->path || 'sync') . ' refused: device is shunned');
 		$c->rendered(403);
 		return;
 	}
@@ -938,9 +1002,20 @@ sub action_11638 {
 	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
 	# A visitor's ticket is not a house session: these rails carry the whole
 	# database, its deletion log and the backup confirmation. A signed peer stays.
-	unless ((($c->session('authentication') || '') eq 'approved'
-		&& !&subs::guest_browser_session($c->session('privilege'), $c->session('source')))
-		|| ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm))) {
+	my $session_ok = (($c->session('authentication') || '') eq 'approved'
+		&& !&subs::guest_browser_session($c->session('privilege'), $c->session('source')));
+	my $peer_ok = ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm)) ? 1 : 0;
+	unless ($session_ok || $peer_ok) {
+		$c->rendered(403);
+		return;
+	}
+	if ($peer_ok && &_peer_shunned($rm)) {
+		&subs::log_writer(($c->req->url->path || 'sync') . ' refused: peer is shunned');
+		$c->rendered(403);
+		return;
+	}
+	if ($session_ok && &_session_shunned($c)) {
+		&subs::log_writer(($c->req->url->path || 'sync') . ' refused: device is shunned');
 		$c->rendered(403);
 		return;
 	}
