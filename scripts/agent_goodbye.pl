@@ -217,12 +217,18 @@ if (defined $opt{'to'} && length $opt{'to'}) {
 	elsif (ref $data eq 'HASH' && ref $data->{'peasants'} eq 'ARRAY') { @pool = @{ $data->{'peasants'} } }
 	my $found = grep { self_match($_) } @pool;
 	if ($found) {
-		$summary{'peasant_removed'} = 1;
 		if (!$dry_run) {
+			# A busy peasant must be returned to the pool before it can
+			# be removed; return first, then remove.
+			my ($rc1, $out1, $err1) = run_cmd('scripts/agent_teams.pl', 'peasant', 'return',
+				'--agent', $agent, '--json');
+			fail_step('peasant_return', $rc1, $out1, $err1) if $rc1;
 			my ($rc, $pout, $perr) = run_cmd('scripts/agent_teams.pl', 'peasant', 'remove',
 				'--agent', $agent, '--json');
-			fail_step('peasant_remove', $rc, $pout, $perr) if $rc;
+			if ($rc) { fail_step('peasant_remove', $rc, $pout, $perr) }
+			else { $summary{'peasant_removed'} = 1 }
 		}
+		else { $summary{'peasant_removed'} = 1 }
 	}
 }
 
