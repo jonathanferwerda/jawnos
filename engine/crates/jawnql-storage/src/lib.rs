@@ -1060,6 +1060,12 @@ impl Store {
             write_wal_header(&wal_path, best.suid, &wal_uuid, epoch, &wal_wrapped_dek)?;
             (wal_uuid, wal_dek, wal_wrapped_dek, 0, None)
         };
+        // A recycled (header-only) WAL scans to LSN 0, but the durable
+        // high-water mark is the checkpoint LSN: never let the append counter
+        // regress below it, or post-reopen frames reuse low LSNs that recovery
+        // then skips as already checkpointed (the recycle/reopen append loss,
+        // recovered 3 vs 4).
+        let wal_lsn = wal_lsn.max(best.superblock.checkpoint_lsn);
 
         let mut store = Self {
             path: path.to_path_buf(),

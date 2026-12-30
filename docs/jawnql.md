@@ -1006,3 +1006,20 @@ Remaining for 00000710: the jawnql engine row importer that consumes the bundle
 opt-in and mismatch reporting), a rollback drill, flipping the default, and removing
 DBD::SQLite/DBI/Mojo::SQLite/sqlite3 runtime dependencies from the installer, CI,
 Windows, Android, docs and help.
+
+- **Slice 2/3 WAL-LSN recycle fix (702 remainder, branch `agent/jawnql-wal`):**
+  `jawnql-storage` open now floors the reopened WAL append counter at
+  `max(scanned_lsn, superblock.checkpoint_lsn)`. After a checkpoint truncates the
+  WAL to its header and persists `checkpoint_lsn = wal_lsn`, a header-only reopen
+  scanned `wal_lsn = 0` below the persisted high-water mark; post-reopen frames
+  then reused low LSNs at or below `checkpoint_lsn`, and both recovery guards
+  (`record.lsn <= checkpoint_lsn` and the page-LSN idempotent guard) skipped them,
+  losing a cleanly committed post-recycle batch on the next reopen (the
+  `checkpoint_recycle_reopen_append_is_not_lost` regression, recovered 3 vs 4).
+  Dennis's ignored `jawnql-txn` test now passes under
+  `cargo test -p jawnql-txn checkpoint_recycle_reopen_append_is_not_lost -- --ignored`;
+  `cargo test -p jawnql-storage` is 25 passed and `t/jawnql-storage-core.t` is green.
+  No WAL format change: the persisted checkpoint LSN is already the durable
+  high-water. The permanent `#[ignore]` removal and the jawnql-txn / job 702 close
+  stay with the slice-2 owner (Dennis); the storage root cause is fixed in the
+  query-core lane (703).
