@@ -4449,6 +4449,28 @@ open on job 00000418.
 - **Verify:** `perl -Ilib -c scripts/webui_audit.pl`; `python3 -m unittest desktop.tests.test_jawn_web_shell`; `perl scripts/run_tests.pl t/2212-jawn-web-a11-live-measure.t t/2105-jawn-web-engine.t`.
 
 
+### A11.2 live-host measurement — dev box real Manager page (2026-12-30 18:39 EST, job 00000331, corr web-a112)
+
+- **Setup:** `jawn_web_shell.Shell` (`start_proxy` + `injected_page` + `host_argv` = `host --url http://127.0.0.1:<proxy>/manager --runtime jawnjs --first-party --route-bridge --window-id … --width 1024 --height 600`, 160,872-byte injected page from the live login session) ran the staged `engine/target/release/jawn-web` host on a private Xvfb X11 display, 15 s warm-up then two `sample_host` 8 s windows.
+- **Measured:** page scripts `16 executed, 0 skipped, 0 failures`; sample A **54.22% CPU of one core, PSS 574.6 MB, RSS 576.7 MB, 185.2 wakeups/s**; sample B **51.74% CPU, PSS 574.6 MB, RSS 576.8 MB, 466.4 wakeups/s**. The <800 MB PSS target holds; the <3% idle CPU target does **not** for the visible live Manager page (timers/companion work), like the laptop real-page 20–99% CPU / ~1.3 GB PSS in A4.7/A4.11.
+- **Frames / gaps:** presented frames were not counted on the X11 path (no `WAYLAND_DEBUG` commit count; the 2026-12-26 headless Wayland zero-commit row stays the idle-frames number). The box and laptop rows are recorded in the next section; the phone persistent native host remains a dated gap (still blocked on the dev/pilot APK, jobs 00000797, 00000812).
+
+
+### A11.2 live-host measurement — box and laptop, real Manager page (2026-12-30 18:40–18:46 EST, job 00000331, corr web-a112)
+
+- **Method (same harness on each machine):** `jawn_web_shell.Shell` (`start_proxy` + `injected_page` + `host_argv`: `host --url http://127.0.0.1:<proxy>/manager --runtime jawnjs --first-party --route-bridge --window-id jawnos-desktop --title JawnOS --width 1024 --height 600 <view.html>`) against the machine's own live login session, 18 s warm-up then two 10 s `sample_host` windows; presented frames = `wl_surface#N.commit` lines in `WAYLAND_DEBUG=1` stderr between sample start and end. `table` (v0.1.8140, staged `perl/web/jawn-web` Dec 30 16:01) ran under a private `jawnos-compositor --headless 1280x720` (`XDG_RUNTIME_DIR=/tmp/jwrt-*`); laptop `vivotop` (v0.1.8144, staged host Dec 30 15:28) under headless Sway 1.12 (`WLR_BACKENDS=headless WLR_RENDERER=pixman`, private runtime dir); Zed/XFCE and the live sessions were not touched.
+- **Fresh live host, real Manager page:**
+
+| Machine | Session | Page (scripts) | CPU of one core | PSS / RSS | Wakeups/s | `wl_surface.commit` in 10 s |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| `table` box | headless compositor | 352,136 B | 38.18% / 39.98% (earlier run 36.86% / 37.38%) | 206.3–206.5 / 207.4–209.3 MB | 89.0 / 65.0 (earlier 147.6 / 160.6) | 0 / 0 (2 before the windows) |
+| laptop `vivotop` | headless Sway | 169,538 B (16 scripts, 0 failures) | 56.96% / 51.10% (earlier 62.55% / 64.53%) | 655.5 / 631.1–658.5 MB | 175.1 / 227.0 (earlier 229.4 / 227.4) | 0 / 0 (2 before the windows) |
+
+- **Box live desktop view already running on the compositor session (pid 4439, `--window-id jawnos-desktop --width 1366 --height 738`, ~27 h uptime, v0.1.8140):** two 10 s samples gave **96.58% and 96.78% of one core, PSS 1005.8 MB / RSS 1008.7 MB, 102.8–177.3 wakeups/s** (both targets unmet). Same Manager page (352,136 B); the difference from the fresh 1024x600 run (38–40% / 206 MB) is recorded as observed, not explained (window size, long-lived timers/companions or accumulated heap are candidates); frames were not counted on the running process.
+- **Against the targets and the Qt baseline:** the <3% idle CPU target is **not met** for the visible live Manager page on any machine (38–54% dev box Xvfb, 51–65% laptop, 97% box long-lived view); the fresh hosts present **0 frames** in the idle sample windows (2 initial commits), so this is jawnjs/timer/companion work, not rendering. The <800 MB PSS target holds on the fresh views (206–656 MB) and fails on the box's 27-h desktop view (1005.8 MB). Baseline: Qt WebEngine box §1 renderer ~49% + app ~34% of one core idle; laptop 23–50% CPU / ~920 MB RSS (same-day Qt live tree 103.67% of one core / 875.9 MB PSS, 2026-12-26).
+- **Phone:** live jawn-web host row remains a dated gap — the persistent Android host is still blocked on the dev/pilot APK without `JawnNativeWebActivity` (jobs 00000797, 00000812); the A8.4 WebView baseline and `--peer phone` preload micro-benchmark are not this row.
+- **Verify:** `perl scripts/run_tests.pl t/2105-jawn-web-engine.t t/2212-jawn-web-a11-live-measure.t` (docs-only record).
+
 ### A9.2 app-side provider/packaging trace + JNI contract mapping (2026-12-29, job 00000812 / web-a812, parent 00000325; open remainder, no device pass)
 
 - **Corrected branch premise.** The stale app worktree `~/jawnos-app/worktrees/accessibility-expand` (`agent/accessibility-expand`, head `52a3e723`, builds 1474-1481 / app 0.118.475-481) is **already merged into app `jawnos`**: in that worktree `git rev-list --left-right --count jawnos...agent/accessibility-expand` = `184 0` (jawnos-only 184, branch-only 0); the assistant accessibility commits (`6edf28f8` context/action bridge, `855822ed` v0.118.481, `52a3e723` circle-to-look, `b0f87fce` locator-fixes merge) are reachable from `jawnos`, and the worktree was 184 behind. Per leader #00001605 the continuation uses a **fresh** app worktree from latest `jawnos` (`~/jawnos-app/worktrees/a11y-host-provider`, `agent/a11y-host-provider`, based on `b6d9511c` v0.118.582), not the merged 184-behind tip.
