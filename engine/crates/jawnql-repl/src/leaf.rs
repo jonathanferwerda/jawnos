@@ -14,7 +14,9 @@
 
 use std::collections::BTreeSet;
 
-use crate::{should_retain, ChangeFeed, ChangeKind, ChangeRecord, HlcClock, LeafWindow, Outbox};
+use crate::batch::BatchCodec;
+use crate::peer::{PeerMessageKind, PeerReply, PeerSync, SyncKey};
+use crate::{should_retain, ChangeFeed, ChangeKind, ChangeRecord, HlcClock, LeafWindow, Outbox, ReplError};
 
 /// Default sync cadence on mains power or while charging.
 pub const DEFAULT_MAINS_INTERVAL_MS: i64 = 15_000;
@@ -606,6 +608,251 @@ impl LeafReplica {
             false,
         )
     }
+
+    /// Apply a verified JQPEER1 reply returned by the peer rail: a PushAck
+    /// drains the matching outbox push (`PeerSync::handle_push_ack`), a
+    /// PullResponse observes its HLC stamps, applies to the local feed and
+    /// advances the hub cursor. Request kinds in a reply are a protocol error.
+    pub fn apply_reply(
+        &mut self,
+        sync: &mut PeerSync,
+        key: &SyncKey,
+        payload: &[u8],
+    ) -> Result<PeerReply, ReplError> {
+        let envelope = crate::peer::PeerEnvelope::decode(payload, key)?;
+        match envelope.kind {
+            PeerMessageKind::PushAck => {
+                let dropped = sync.handle_push_ack(&mut self.outbox, &envelope);
+                Ok(PeerReply::PushAck {
+                    batch_id: envelope.batch_id,
+                    dropped,
+                })
+            }
+            PeerMessageKind::PullResponse => {
+                for record in &envelope.records {
+                    let _ = self.clock.observe(&record.hlc, record.hlc.physical_ms);
+                }
+                let applied = sync.apply_pull_response(&mut self.feed, &envelope);
+                self.cursor = applied.cursor;
+                Ok(PeerReply::PullResponse { applied })
+            }
+            PeerMessageKind::Push | PeerMessageKind::Pull => Err(ReplError::BadBatch(
+                "peer reply carried a request message; requests are built by build_push/build_pull"
+                    .to_string(),
+            )),
+        }
+    }
+}
+
+/// Error code reported by [`LeafSync::tick`] when the transport cannot reach
+/// the hub (the push is reset and retried from the outbox on the next tick).
+pub const REPL_OFFLINE: &str = "REPL_OFFLINE";
+
+/// The transport seam for one leaf sync round trip: send the encoded JQPEER1
+/// request body to the hub and return the encoded JQPEER1 reply body. In the
+/// house this is the jawnqld `Client::peer_envelope` over the local owner-only
+/// socket (or the Perl signed-peer TLS proxy that fronts it); `Err` means the
+/// hub was unreachable.
+pub trait PeerTransport {
+    /// Send one request and return the reply body.
+    fn round_trip(&mut self, request: &[u8]) -> Result<Vec<u8>, String>;
+}
+
+impl<F> PeerTransport for F
+where
+    F: FnMut(&[u8]) -> Result<Vec<u8>, String>,
+{
+    fn round_trip(&mut self, request: &[u8]) -> Result<Vec<u8>, String> {
+        self(request)
+    }
+}
+
+/// The outcome of one [`LeafSync::tick`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeafTick {
+    /// The battery/network policy decision for this tick.
+    pub decision: SyncDecision,
+    /// Outbox records acknowledged (dropped) this tick.
+    pub pushed: usize,
+    /// Pulled records applied, superseded, replayed or conflicting this tick.
+    pub pulled: usize,
+    /// Whether the hub answered this tick.
+    pub hub_reachable: bool,
+    /// A transport failure (`REPL_OFFLINE`) or repl error code from this tick.
+    pub error: Option<String>,
+    /// The offline UI state after this tick.
+    pub state: OfflineState,
+}
+
+/// The leaf's sync driver: one [`LeafSync::tick`] asks the battery/network
+/// [`SyncPolicy`], pushes the outbox through a [`PeerTransport`], pulls the
+/// hub feed through the same rail and reports the [`OfflineState`] the app
+/// shows. The transport is the seam — the house passes the daemon
+/// `Client::peer_envelope` (or the Perl TLS proxy); a test passes a closure
+/// that answers with a [`crate::PeerSyncHandler::handle_request`] reply.
+pub struct LeafSync {
+    replica: LeafReplica,
+    sync: PeerSync,
+    key: SyncKey,
+    codec: BatchCodec,
+    hub: String,
+    policy: SyncPolicy,
+    hub_reachable: bool,
+}
+
+impl LeafSync {
+    /// A leaf sync driver for `replica` talking to `hub` with the shared
+    /// `key` and batch `codec`. It starts unreachable until a round trip
+    /// proves the hub answers.
+    pub fn new(
+        replica: LeafReplica,
+        hub: &str,
+        key: SyncKey,
+        codec: BatchCodec,
+        policy: SyncPolicy,
+    ) -> Self {
+        let sync = PeerSync::new(replica.node());
+        LeafSync {
+            replica,
+            sync,
+            key,
+            codec,
+            hub: hub.to_string(),
+            policy,
+            hub_reachable: false,
+        }
+    }
+
+    /// The leaf replica.
+    pub fn replica(&self) -> &LeafReplica {
+        &self.replica
+    }
+
+    /// The leaf replica, mutable (record offline changes, prune, pins).
+    pub fn replica_mut(&mut self) -> &mut LeafReplica {
+        &mut self.replica
+    }
+
+    /// The peer sync state machine.
+    pub fn sync(&self) -> &PeerSync {
+        &self.sync
+    }
+
+    /// The hub node name.
+    pub fn hub(&self) -> &str {
+        &self.hub
+    }
+
+    /// Whether the last round trip reached the hub.
+    pub fn hub_reachable(&self) -> bool {
+        self.hub_reachable
+    }
+
+    /// The offline UI state the app shows.
+    pub fn state(&self) -> OfflineState {
+        self.replica.state(self.hub_reachable)
+    }
+
+    /// Run one sync tick: apply `policy` to `energy` at `now_ms`, push the
+    /// outbox, pull the hub feed and return the decision, outcome and state.
+    /// A transport failure resets any in-flight push so the next tick retries
+    /// the same records (hub replay is idempotent).
+    pub fn tick<T: PeerTransport>(
+        &mut self,
+        energy: &DeviceEnergy,
+        now_ms: i64,
+        transport: &mut T,
+    ) -> LeafTick {
+        let decision = self.replica.decision(&self.policy, energy, now_ms);
+        let mut tick = LeafTick {
+            decision,
+            pushed: 0,
+            pulled: 0,
+            hub_reachable: self.hub_reachable,
+            error: None,
+            state: OfflineState::Synced,
+        };
+        if energy.network == NetworkState::Offline {
+            self.hub_reachable = false;
+            tick.hub_reachable = false;
+            tick.state = self.state();
+            return tick;
+        }
+        if !decision.should_sync {
+            tick.state = self.state();
+            return tick;
+        }
+        if decision.can_push && self.sync.in_flight().is_none() {
+            match self.sync.build_push(
+                self.replica.outbox(),
+                &self.key,
+                &self.hub,
+                decision.max_records,
+                decision.max_bytes,
+                &self.codec,
+                now_ms,
+            ) {
+                Ok(Some(bytes)) => match transport.round_trip(&bytes) {
+                    Ok(reply) => match self.replica.apply_reply(&mut self.sync, &self.key, &reply) {
+                        Ok(PeerReply::PushAck { dropped, .. }) => {
+                            self.hub_reachable = true;
+                            tick.pushed = dropped;
+                            self.replica.set_last_sync_ms(now_ms);
+                        }
+                        Ok(_) => {
+                            self.hub_reachable = true;
+                        }
+                        Err(err) => {
+                            self.hub_reachable = false;
+                            self.sync.reset_in_flight();
+                            tick.error = Some(err.code().to_string());
+                        }
+                    },
+                    Err(_) => {
+                        self.hub_reachable = false;
+                        self.sync.reset_in_flight();
+                        tick.error = Some(REPL_OFFLINE.to_string());
+                    }
+                },
+                Ok(None) => {}
+                Err(err) => {
+                    tick.error = Some(err.code().to_string());
+                }
+            }
+        }
+        if decision.can_pull && self.hub_reachable {
+            match self
+                .sync
+                .build_pull(&self.hub, self.replica.cursor(), &self.key, &self.codec)
+            {
+                Ok(bytes) => match transport.round_trip(&bytes) {
+                    Ok(reply) => match self.replica.apply_reply(&mut self.sync, &self.key, &reply) {
+                        Ok(PeerReply::PullResponse { applied }) => {
+                            self.hub_reachable = true;
+                            tick.pulled = applied.total();
+                            self.replica.set_last_sync_ms(now_ms);
+                        }
+                        Ok(_) => {
+                            self.hub_reachable = true;
+                        }
+                        Err(err) => {
+                            tick.error = Some(err.code().to_string());
+                        }
+                    },
+                    Err(_) => {
+                        self.hub_reachable = false;
+                        tick.error = Some(REPL_OFFLINE.to_string());
+                    }
+                },
+                Err(err) => {
+                    tick.error = Some(err.code().to_string());
+                }
+            }
+        }
+        tick.hub_reachable = self.hub_reachable;
+        tick.state = self.state();
+        tick
+    }
 }
 
 #[cfg(test)]
@@ -954,5 +1201,150 @@ mod tests {
         assert_eq!(hub_feed.get("appt-1").unwrap().payload, b"hub-v2");
         assert_eq!(hub_feed.conflicts().len(), 1);
         assert_eq!(hub_feed.conflicts()[0].rejected.payload, b"leaf-v2");
+    }
+
+    fn leaf_key() -> SyncKey {
+        SyncKey::from_secret(b"house peer credential")
+    }
+
+    #[test]
+    fn leaf_sync_pushes_drains_pulls_and_reports_synced() {
+        let key = leaf_key();
+        let codec = BatchCodec::fast();
+        let now = 1_700_000_000_000;
+        let mut hub = crate::PeerSyncHandler::new("hub", key.clone(), codec.clone());
+        hub.feed_mut().append(rec("hub-row", 1, now - 1000, "hub payload"));
+
+        let mut leaf = LeafReplica::with_default_window("phone");
+        leaf.record_offline("phone-row", ChangeKind::Upsert, b"leaf payload".to_vec(), now);
+        let mut driver = LeafSync::new(leaf, "hub", key, codec, SyncPolicy::default());
+        assert_eq!(
+            driver.state(),
+            OfflineState::Offline { pending: 1 },
+            "a driver starts unreachable, so the app shows offline with the saved change"
+        );
+
+        let energy = DeviceEnergy::mains();
+        let tick = {
+            let mut transport = |req: &[u8]| -> Result<Vec<u8>, String> {
+                Ok(hub.handle_request(req).unwrap())
+            };
+            driver.tick(&energy, now, &mut transport)
+        };
+        assert!(tick.hub_reachable, "the hub answered");
+        assert_eq!(tick.error, None);
+        assert_eq!(tick.pushed, 1, "the acknowledged push drained the outbox");
+        assert_eq!(driver.replica().outbox().pending(), 0);
+        assert_eq!(
+            hub.feed().get("phone-row").unwrap().payload,
+            b"leaf payload",
+            "the hub applied the pushed record"
+        );
+        assert!(tick.pulled >= 1, "the hub row came back on the pull");
+        assert_eq!(
+            driver.replica().feed().get("hub-row").unwrap().payload,
+            b"hub payload"
+        );
+        assert!(driver.replica().cursor() > 0, "the hub cursor moved");
+        assert_eq!(tick.state, OfflineState::Synced, "the app shows synced after the round trip");
+        assert_eq!(driver.sync().stats().pushes, 1);
+        assert_eq!(driver.sync().stats().pulls, 1);
+    }
+
+    #[test]
+    fn leaf_sync_offline_keeps_pending_and_retries_the_same_push() {
+        let key = leaf_key();
+        let codec = BatchCodec::fast();
+        let now = 1_700_000_000_000;
+        let mut hub = crate::PeerSyncHandler::new("hub", key.clone(), codec.clone());
+        let mut leaf = LeafReplica::with_default_window("phone");
+        leaf.record_offline("phone-row", ChangeKind::Upsert, b"v".to_vec(), now);
+        let mut driver = LeafSync::new(leaf, "hub", key, codec, SyncPolicy::default());
+        let energy = DeviceEnergy::mains();
+        let tick = {
+            let mut transport = |_req: &[u8]| -> Result<Vec<u8>, String> {
+                Err("hub unreachable".to_string())
+            };
+            driver.tick(&energy, now, &mut transport)
+        };
+        assert_eq!(tick.error.as_deref(), Some(REPL_OFFLINE));
+        assert!(!tick.hub_reachable);
+        assert_eq!(tick.pushed, 0);
+        assert_eq!(
+            tick.state,
+            OfflineState::Offline { pending: 1 },
+            "the change stays saved on this device"
+        );
+        assert!(
+            driver.sync().in_flight().is_none(),
+            "a failed push is reset so the next tick retries the same records"
+        );
+        assert_eq!(driver.replica().outbox().pending(), 1);
+        let tick = {
+            let mut transport = |req: &[u8]| -> Result<Vec<u8>, String> {
+                Ok(hub.handle_request(req).unwrap())
+            };
+            driver.tick(&energy, now + 1000, &mut transport)
+        };
+        assert_eq!(tick.error, None);
+        assert_eq!(tick.pushed, 1);
+        assert_eq!(tick.state, OfflineState::Synced);
+        assert_eq!(hub.feed().get("phone-row").unwrap().payload, b"v");
+    }
+
+    #[test]
+    fn leaf_sync_offline_network_skips_the_transport() {
+        let key = leaf_key();
+        let codec = BatchCodec::fast();
+        let now = 1_700_000_000_000;
+        let mut leaf = LeafReplica::with_default_window("phone");
+        leaf.record_offline("phone-row", ChangeKind::Upsert, b"v".to_vec(), now);
+        let mut driver = LeafSync::new(leaf, "hub", key, codec, SyncPolicy::default());
+        let energy = DeviceEnergy::battery(80, NetworkState::Offline);
+        let mut calls = 0;
+        let tick = {
+            let mut transport = |_req: &[u8]| -> Result<Vec<u8>, String> {
+                calls += 1;
+                Ok(Vec::new())
+            };
+            driver.tick(&energy, now, &mut transport)
+        };
+        assert_eq!(calls, 0, "no round trip with no network");
+        assert_eq!(tick.decision.reason, SyncReason::Offline);
+        assert_eq!(
+            tick.state,
+            OfflineState::Offline { pending: 1 },
+            "the change waits in the outbox"
+        );
+    }
+
+    #[test]
+    fn leaf_sync_surfaces_a_pulled_conflict() {
+        let key = leaf_key();
+        let codec = BatchCodec::fast();
+        let now = 1_700_000_000_000;
+        let mut hub = crate::PeerSyncHandler::new("hub", key.clone(), codec.clone());
+        hub.feed_mut().append(rec("appt-1", 1, now - 500, "hub-v1"));
+        let mut leaf = LeafReplica::with_default_window("phone");
+        leaf.record_offline("appt-1", ChangeKind::Upsert, b"leaf-v1".to_vec(), now);
+        let mut driver = LeafSync::new(leaf, "hub", key, codec, SyncPolicy::default());
+        let energy = DeviceEnergy::mains();
+        let tick = {
+            let mut transport = |req: &[u8]| -> Result<Vec<u8>, String> {
+                Ok(hub.handle_request(req).unwrap())
+            };
+            driver.tick(&energy, now, &mut transport)
+        };
+        assert_eq!(tick.error, None);
+        assert_eq!(tick.pushed, 1, "the divergent push was acknowledged");
+        assert_eq!(
+            tick.state,
+            OfflineState::Conflict {
+                pending: 0,
+                conflicts: 1
+            },
+            "the same-revision fork the pull brought back is shown as a conflict"
+        );
+        assert_eq!(driver.replica().feed().conflicts().len(), 1);
     }
 }

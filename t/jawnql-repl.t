@@ -72,6 +72,9 @@ like($leaf, qr/pub struct SyncPolicy/, 'battery-aware sync policy is public');
 like($leaf, qr/pub enum OfflineState/, 'offline UI states are public');
 like($leaf, qr/pub struct LeafReplica/, 'leaf replica is public');
 like($leaf, qr/last_sync_ms|pull_on_battery/, 'battery-aware decisions are modelled');
+like($leaf, qr/pub struct LeafSync/, 'the one-tick leaf sync driver is public');
+like($leaf, qr/pub trait PeerTransport/, 'the peer transport seam is public');
+like($leaf, qr/pub fn apply_reply\(/, 'the replica applies a verified peer reply and moves the cursor');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

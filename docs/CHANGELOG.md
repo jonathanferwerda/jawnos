@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7987 - jawnql slice 7 remainder: LeafSync one-tick push/pull driver leaf.rs: LeafSync::tick applies SyncPolicy, pushes and pulls through a PeerTransport seam, applies replies via LeafReplica::apply_reply (outbox drain, hub cursor) and returns LeafTick with OfflineState; REPL_OFFLINE resets a failed push. Exported in lib.rs; docs/jawnql.md updated. 4 new crate tests (36 green), t/jawnql-repl.t, engine_tests, tests_for PASS, docs_gate pass.
 - v0.1.7986 - jawnql slice 6 ops tools: jawnqld ops subcommands and tests (job 00000850)
 - v0.1.7985 - jawnql slice 2: write-throughput and power-budget bench measurements
 - v0.1.7984 - jawnql slice 7 remainder: surface OfflineState in the sync UI Sync.pm derives OfflineState (synced/offline/pending/conflict) from hub reachability, sync_backoff-braked peers and conflict records; the yellow panel shows it via sync_offline_state_html() in Backup.pm, Manager/Part09.pm and Part17.pm, with an 'offline state: <code>' job step. Loader maps both subs; docs/jawnql.md updated; t/2292-sync-offlinestate.t. Verify: tests_for --staged --run PASS; docs_gate pass. Jawn-Job: 00000849

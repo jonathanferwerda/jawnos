@@ -43,8 +43,10 @@
 //! * [`peer`] — HMAC-SHA256-signed [`PeerEnvelope`] push/ack/pull messages,
 //!   idempotent apply, ack-gated outbox drain and hub-unreachable retry.
 //! * [`leaf`] — battery/network-aware [`SyncPolicy`], the [`OfflineState`]
-//!   UI vocabulary and [`LeafReplica`] (offline record, coalesced outbox,
-//!   +/-1 month window with pins, safe replay). Legacy `server_time`/`ost`
+//!   UI vocabulary, [`LeafReplica`] (offline record, coalesced outbox,
+//!   +/-1 month window with pins, safe replay) and [`LeafSync`], the one-tick
+//!   push/pull driver over a [`PeerTransport`] seam (the jawnqld
+//!   `Client::peer_envelope` or the Perl TLS proxy). Legacy `server_time`/`ost`
 //!   rows merge through [`ChangeRecord::from_legacy`].
 
 pub mod batch;
@@ -56,10 +58,10 @@ pub use batch::{
     coalesce_records, decode_batch, encode_batch, encode_outbox_batch, BatchCodec, BATCH_MAGIC,
 };
 pub use leaf::{
-    offline_state, DeviceEnergy, LeafReplica, NetworkState, OfflineState, PowerState, SyncDecision,
-    SyncPolicy, SyncReason, DEFAULT_BATTERY_BATCH_RECORDS, DEFAULT_BATTERY_INTERVAL_MS,
-    DEFAULT_LOW_BATTERY_PERCENT, DEFAULT_MAINS_BATCH_RECORDS, DEFAULT_MAINS_INTERVAL_MS,
-    DEFAULT_MAX_BATCH_BYTES, DEFAULT_URGENT_PENDING,
+    offline_state, DeviceEnergy, LeafReplica, LeafSync, LeafTick, NetworkState, OfflineState,
+    PeerTransport, PowerState, SyncDecision, SyncPolicy, SyncReason, DEFAULT_BATTERY_BATCH_RECORDS,
+    DEFAULT_BATTERY_INTERVAL_MS, DEFAULT_LOW_BATTERY_PERCENT, DEFAULT_MAINS_BATCH_RECORDS,
+    DEFAULT_MAINS_INTERVAL_MS, DEFAULT_MAX_BATCH_BYTES, DEFAULT_URGENT_PENDING, REPL_OFFLINE,
 };
 pub use peer::{
     PeerEnvelope, PeerMessageKind, PeerReply, PeerSync, PeerSyncHandler, PushAck, SyncKey,
