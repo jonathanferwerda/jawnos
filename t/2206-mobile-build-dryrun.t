@@ -34,6 +34,7 @@ sub git_root {
 spew("$root/android/app/build.gradle",
 	"android {\n    defaultConfig {\n        versionCode 10\n        versionName \"1.2.3\"\n    }\n}\n");
 spew("$root/android/app/src/main/java/com/jawnos/app/Demo.java", "class Demo {}\n");
+spew("$root/android/app/src/main/assets/jawnrt.json", "{\"version\": \"1\"}\n");
 spew("$root/android/AGENTS.md", "app docs\n");
 system('git', 'init', '-q', '--bare', $origin) == 0 or die 'bare init failed';
 &git_root('init', '-q', '-b', 'working');
@@ -60,17 +61,19 @@ my ($hash1) = $out =~ /app source changed \(([0-9a-f]{64})\)/;
 like($out, qr/dry-run: skipping app version commit\/land\/publish/,
 	'and the dry run stops before build/land/publish');
 
-# A version bump alone must not change the app source hash (otherwise landing
-# the automatic bump would trigger another build forever).
+# A version bump and its regenerated jawnrt.json pin must not change the app
+# source hash (otherwise landing the automatic bump would trigger another
+# build forever).
 spew("$root/android/app/build.gradle",
 	"android {\n    defaultConfig {\n        versionCode 11\n        versionName \"1.2.4\"\n    }\n}\n");
-&git_root('add', 'android/app/build.gradle');
+spew("$root/android/app/src/main/assets/jawnrt.json", "{\"version\": \"2\"}\n");
+&git_root('add', 'android/app/build.gradle', 'android/app/src/main/assets/jawnrt.json');
 &git_root('commit', '-qm', 'bump-version');
 &git_root('push', '-q', 'origin', 'HEAD:working');
 ($rc, $out) = dry_run();
 is($rc, 0, 'the version bump dry-run exits 0') or diag($out);
 my ($hash2) = $out =~ /app source changed \(([0-9a-f]{64})\)/;
-is($hash2, $hash1, 'a versionCode/versionName change keeps the app source hash');
+is($hash2, $hash1, 'a versionCode/versionName change and its jawnrt.json pin keep the app source hash');
 
 # A real app source change does change it.
 spew("$root/android/app/src/main/java/com/jawnos/app/Demo.java", "class Demo { int x = 1; }\n");

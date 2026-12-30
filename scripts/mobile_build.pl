@@ -312,6 +312,10 @@ elsif ( -d "$root/android/app" && ( -d "$root/.git" || -f "$root/.git" ) ) {
 	}
 }
 
+# The app source hash ignores what the automatic version bump rewrites
+# (build.gradle's version lines and the generated assets/jawnrt.json engine
+# pin), plus docs and app scripts, so landing the bump does not retrigger
+# another build forever.
 sub app_source_hash {
 	my ($commit) = @_;
 	return '' unless defined $commit && length $commit;
@@ -320,7 +324,7 @@ sub app_source_hash {
 	return '' if $rc != 0;
 	$listing = join "\n", grep {
 		my ($p) = /\t(.+)$/ ? ($1) : ('');
-		$p !~ m{^android/(?:app/build\.gradle|scripts(?:/|\z)|AGENTS\.md|JAWNOS\.md|README\.md)\z};
+		$p !~ m{^android/(?:app/build\.gradle|app/src/main/assets/jawnrt\.json|scripts(?:/|\z)|AGENTS\.md|JAWNOS\.md|README\.md)\z};
 	} split /\n/, $listing;
 	my ($grc, $gradle) = capture('git', '-C', $root, 'show', "$commit:android/app/build.gradle");
 	$gradle = '' if $grc != 0;
