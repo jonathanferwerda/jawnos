@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8158 - automatic build from e5b181482d
 - v0.1.8157 - downloads: the app release names 0.118.623 (jawnos-app-1621-0.118.623.apk)
 - v0.1.8156 - automatic build from d3c2d3f849
 - v0.1.8155 - jawnos-session-select: accept XFCE's desktop entry from xsessions
