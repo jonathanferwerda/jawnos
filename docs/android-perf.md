@@ -279,26 +279,42 @@ P2 — conditional or inactive in this baseline:
     start BLE if enabled, tailnet supervise). Affects cold start only; the warm
     start above is 98 ms.
 
-## Before/after table (to fill when slices 2 and 3 land)
+## Before/after measurements (after slices 2 and 3)
 
-Re-run the same commands above (same 21×1 s loop, same meminfo/gfxinfo/
-batterystats reads) with the new build and append rows here. Record the
-installed versionCode/versionName and the measurement time with each row.
+Measured 2026-12-30 20:53–20:58 EST on the same USB SM-S721W with the installed
+release **versionCode 1605 / versionName 0.118.607** (the clean-room tree at
+v0.1.8105, slices 2 and 3 landed: background/screen-off pause, update-poll
+cancel, renderer/trim, startup off the main thread, daemon bridge threads).
+Method was the same as the baseline: `/proc/<pid>/stat` tick deltas over
+21 × 1 s (HZ=100, one tick/s = 1% of one core) after a 20 s settle in the
+foreground and 8 s after HOME; `dumpsys meminfo`, `/proc/<pid>/status`,
+`dumpsys alarm` and `dumpsys batterystats` for the rest. The first foreground
+pass right after `am start` caught startup settling (app avg 38%, one 1.81 s
+spike); the settled pass below is the comparable row.
 
-| Metric | Baseline 2026-12-30 (1583 / 0.118.585) | After slice 2 | After slice 3 |
-| --- | --- | --- | --- |
-| Foreground idle app 505 CPU avg / max | 17.6% / 30% | TO MEASURE | TO MEASURE |
-| Foreground idle WebView 719 CPU avg / max | 7.5% / 31% | TO MEASURE | TO MEASURE |
-| Background HOME app 505 CPU avg / max | 6.8% / 13% | TO MEASURE | TO MEASURE |
-| Background HOME WebView 719 CPU avg / max | 0.05% / 1% | TO MEASURE | TO MEASURE |
-| App PSS / RSS foreground | 268,068 / 318,581 kB | TO MEASURE | TO MEASURE |
-| WebView PSS / RSS foreground | 193,361 / 219,892 kB | TO MEASURE | TO MEASURE |
-| App threads | 113 | TO MEASURE | TO MEASURE |
-| Warm start TotalTime (from HOME) | 98 ms (HOT) | TO MEASURE | TO MEASURE |
-| `jawnos:scheduled-wake` wakelock (126 times at baseline) | 3h37m49s | TO MEASURE | TO MEASURE |
-| SCHEDULED_WAKE alarms | 126 | TO MEASURE | TO MEASURE |
-| Screen-off (job 00000565) | BLOCKED: secure lock credential | TO MEASURE | TO MEASURE |
-| Cold start | BLOCKED: read-only, no force-stop | TO MEASURE | TO MEASURE |
+| Metric | Baseline 2026-12-30 (1583 / 0.118.585) | After slices 2+3 (1605 / 0.118.607) |
+| --- | --- | --- |
+| Foreground idle app CPU avg / max | 17.6% / 30% | **8.7% / 15%** |
+| Foreground idle WebView CPU avg / max | 7.5% / 31% | **6.2% / 26%** |
+| Background HOME app CPU avg / max | 6.8% / 13% | **3.1–4.6% / 8–9%** (two passes) |
+| Background HOME WebView CPU avg / max | 0.05% / 1% | **0.05% / 1%** |
+| App PSS (foreground) | 268,068 kB | **244,804 kB** |
+| WebView PSS (foreground) | 193,361 kB | **165,063 kB** |
+| App PSS (background) | 172,140 kB | 180,924 kB |
+| App RSS (foreground) | 318,581 kB | 345,037 kB |
+| App threads | 113 | 108 (foreground) / 104 (background) |
+| Warm start TotalTime (from HOME) | 98 ms (HOT) | 94 ms (HOT) |
+| `jawnos:scheduled-wake` wakelock | 3h37m49s (126×) | still 3h37m49s (cumulative; P0 follow-up) |
+| SCHEDULED_WAKE alarms | 126 | still armed every ~4 min (P0 follow-up) |
+| Screen-off (job 00000565) | BLOCKED: secure lock credential | BLOCKED (same) |
+| Cold start | BLOCKED: read-only, no force-stop | BLOCKED (same) |
+
+Foreground app CPU roughly halved and background CPU dropped by ~30–55%; the
+warm start is unchanged within noise. The largest remaining background cost is
+the scheduled-wake/GPS path (hotspot 1) — a follow-up slice, not addressed
+here; screen-off and cold start still need an owner-credentialed window or a
+sanctioned test handset. The rendered WebUI/overlay pollers (hotspot 2) are the
+next target for the remaining foreground CPU.
 
 ## Caveats
 
