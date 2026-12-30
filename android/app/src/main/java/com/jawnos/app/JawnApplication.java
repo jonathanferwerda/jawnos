@@ -34,19 +34,24 @@ public class JawnApplication extends Application {
         // Set crash handler for the app
         JawnCrashUtils.setCrashHandler(this);
 
-        // Set log level for the app
-        setLogLevel();
-
         // A process start while the house is quiet must not undo the silence.
         JawnSilence.attach(this);
-        JawnSilence.ensure();
 
-        // M5: targetSdk 36 stops us exec'ing a file the app wrote into its
-        // data dir, so the runtime's executables arrive as native libraries.
-        // nativeLibraryDir moves on every APK update, so re-point the links
-        // here, before anything starts the tree. It is a no-op when the APK
-        // carries no runtime-bins.txt.
-        JawnRuntimeBins.ensure(this);
+        // The log level and the house's silence are prefs reads (the silence
+        // one may also touch AudioManager); do them on one background thread so
+        // the splash and the services are not held behind them. The runtime's
+        // prefix links are re-pointed on the same background start path in
+        // JawnRuntime.syncInBackground, which the tree's supervisor waits for
+        // (JawnRuntime.awaitForStart) before exec'ing perl; SessionService.spawn
+        // re-checks them right before the exec as a backstop.
+        Thread startup = new Thread(new Runnable() {
+            public void run() {
+                try { setLogLevel(); } catch (Throwable ignored) { }
+                try { JawnSilence.ensure(); } catch (Throwable ignored) { }
+            }
+        }, "jawn-startup");
+        startup.setDaemon(true);
+        startup.start();
 
         // The pin in assets/jawnrt.json is what an install should run, but the
         // installer only ever ran on first run. Compare it with the marker the

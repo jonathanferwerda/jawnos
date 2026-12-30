@@ -1,3 +1,27 @@
+## The start path and idle threads cost less (Android perf slice 3, 2026-12-30)
+
+- **No app-start work on the main thread.** `JawnApplication.onCreate` ran the
+  log-level prefs read, `JawnSilence.ensure` and the runtime prefix-link pass
+  (`JawnRuntimeBins.ensure`) on the main thread. The first two now run on one
+  background `jawn-startup` thread, and the link pass runs on the `jawnrt-sync`
+  thread before the start gate opens; `JawnRuntime.awaitForStart` already waits
+  for that gate before the supervisor execs perl, and `SessionService.spawn`
+  still re-points the links right before the exec as a backstop.
+- **Device service startup registration is off the main thread.**
+  `DeviceService.onCreate` asks Play Services for the activity-recognition
+  registration on the existing start thread, beside the audio recovery.
+- **Bridge connection threads are daemon, named and short-lived.**
+  `JawnBridgeClients` keeps the growing pool and 32-connection cap, but an idle
+  connection thread is dropped after 15s (was the cached pool's minute), named
+  `jawn-device-client-N` and daemon; `JawnBridgeClientsTest` pins the name and
+  the daemon flag.
+- **Backgrounded app views step back.** `JawnAppActivity.onPause` waives the
+  WebView renderer while the view is invisible unless media is playing (and
+  leaves the view paused only when no media plays, as the main view already
+  did), and `onTrimMemory` lets Chromium free memory once the UI is hidden.
+  The Dashboard's two-second status poll reuses one daemon thread instead of
+  starting a new one each tick.
+
 ## Moved into the jawnos monorepo (2026-12-30)
 
 - **The app tree now lives at `android/` in the jawnos repository.** The Android
@@ -511,7 +535,8 @@
   healthy (and it was the reason one sensor's reading surfaced under another
   sensor's key).
 - **The pool grows, the connections are capped.** `JawnBridgeClients` runs
-  connections on a cached pool and admits 32 at once; a connection over the
+  connections on a growing pool (daemon threads named `jawn-device-client-N`,
+  an idle one dropped after 15s) and admits 32 at once; a connection over the
   limit is closed immediately rather than queued, so its caller learns the
   bridge is full as fast as a timeout would tell it. `JawnBridgeClientsTest`
   pins both halves on a plain JVM - twelve parked connections all run, and a
@@ -1417,8 +1442,9 @@ Dependencies added: `androidx.health.connect:connect-client:1.1.0`, `org.jetbrai
   audio stream except `STREAM_VOICE_CALL` is at zero, the ringer is silent, and
   the interruption filter is `none` when the app holds DND access. The call
   stream is deliberately untouched: it is the Hands-Free link the receptionist's
-  IVR travels on. `JawnApplication` attaches and re-applies at every process
-  start, so a restart or an APK update cannot quietly undo it.
+  IVR travels on. `JawnApplication` attaches at every process start and
+  re-applies on its background start thread, so a restart or an APK update
+  cannot quietly undo it.
 - **The page pushes the state, and the last state survives a closed page.**
   `JawnPhoneBridge.setFacts` reads `silence` (top level or under `ivr`) and
   applies it; `window.JawnPhone.setSilence` is the immediate path the manager's

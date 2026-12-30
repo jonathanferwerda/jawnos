@@ -585,6 +585,9 @@ public class JawnAppActivity extends Activity {
         if (web != null) {
             web.resumeTimers();
             web.onResume();
+            // Visible again: the renderer stays at bound priority (the waived
+            // flag only matters while the view is not visible).
+            try { web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, false); } catch (Throwable ignored) { }
         }
         if (nfc != null) nfc.onResume();
         if (contacts != null) contacts.onResume();
@@ -596,13 +599,20 @@ public class JawnAppActivity extends Activity {
         super.onPause();
         isResumed = false;
         if (web != null) {
-            web.onPause();
-            // pauseTimers() is process-wide, so this also stops the manager
-            // view's timers. That is intended: onCreate()/onResume() call
-            // resumeTimers() again, which is what lets a page parse after a
-            // pause. Never pause while audio/video is playing - the track would
-            // stop; JawnMedia.playing(false) does it when the media ends.
-            if (!mediaPlaying) web.pauseTimers();
+            // Never pause while audio/video is playing - the track would stop;
+            // JawnMedia.playing(false) does it when the media ends. When it is
+            // not playing, also waive the renderer while the view is invisible
+            // so Chromium lowers its priority in the background (the flag has
+            // no effect on a visible view, and playback keeps it unwaived).
+            if (!mediaPlaying) {
+                try { web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, true); } catch (Throwable ignored) { }
+                web.onPause();
+                // pauseTimers() is process-wide, so this also stops the manager
+                // view's timers. That is intended: onCreate()/onResume() call
+                // resumeTimers() again, which is what lets a page parse after a
+                // pause.
+                web.pauseTimers();
+            }
         }
         if (nfc != null) nfc.onPause();
         if (contacts != null) contacts.onPause();
@@ -669,6 +679,17 @@ public class JawnAppActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         if (camera != null && camera.onActivityResult(requestCode, resultCode, data)) return;
         super.onActivityResult(requestCode, resultCode, data);
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        // Backgrounded or under pressure: let Chromium drop caches and
+        // decoders it does not need (a hint; the page's state is untouched).
+        if (level >= TRIM_MEMORY_UI_HIDDEN && web != null) {
+            try { web.freeMemory(); } catch (Throwable ignored) { }
+        }
     }
 
     @Override
@@ -743,6 +764,7 @@ public class JawnAppActivity extends Activity {
                             // running; stop them now, process-wide, the same
                             // way onPause() would have.
                             web.pauseTimers();
+                            try { web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, true); } catch (Throwable ignored) { }
                         }
                     }
                 });

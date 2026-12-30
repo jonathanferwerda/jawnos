@@ -1,8 +1,12 @@
 package com.jawnos.app;
 
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * The device bridge's connection threads.
@@ -20,16 +24,38 @@ import java.util.concurrent.Semaphore;
  * queued: a caller that gets no thread learns at once that the bridge is full,
  * which is the same answer a timeout gives it, only faster.
  *
+ * The threads are daemon, named ({@code jawn-device-client-N}) and an idle one
+ * goes away after {@link #IDLE_SECONDS} seconds, instead of the cached pool's
+ * default minute, so a burst of short-lived connections does not leave a pile
+ * of parked threads in a process dump (the app's thread count is a battery and
+ * memory cost).
+ *
  * No Android types here: {@code JawnBridgeClientsTest} drives it on a plain
  * JVM and pins that a busy or parked connection does not stop the next one.
  */
 final class JawnBridgeClients {
 
-    private final ExecutorService pool = Executors.newCachedThreadPool();
+    /** Seconds an unused connection thread waits for another connection. */
+    static final long IDLE_SECONDS = 15L;
+    /** Name prefix on every connection thread (a process dump shows it). */
+    static final String THREAD_PREFIX = "jawn-device-client-";
+
+    private final ExecutorService pool;
     private final Semaphore permits;
 
     JawnBridgeClients(int maxConnections) {
-        permits = new Semaphore(maxConnections > 0 ? maxConnections : 1);
+        int max = maxConnections > 0 ? maxConnections : 1;
+        permits = new Semaphore(max);
+        pool = new ThreadPoolExecutor(0, max, IDLE_SECONDS, TimeUnit.SECONDS,
+                new SynchronousQueue<Runnable>(), new ThreadFactory() {
+                    private final AtomicInteger next = new AtomicInteger(1);
+
+                    @Override public Thread newThread(Runnable run) {
+                        Thread t = new Thread(run, THREAD_PREFIX + next.getAndIncrement());
+                        t.setDaemon(true);
+                        return t;
+                    }
+                });
     }
 
     /**

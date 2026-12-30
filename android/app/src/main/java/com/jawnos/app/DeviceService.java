@@ -216,16 +216,18 @@ public class DeviceService extends Service {
         Log.i(LOG_TAG, "device bridge listening on 127.0.0.1:" + PORT);
         // Play Services keeps the activity registration, not this process. An
         // update or force-stop drops it while the pref still says registered;
-        // re-ask here, where every process start passes.
-        JawnActivityRecognition.ensure(this);
+        // re-ask on the start thread below, where every process start passes,
+        // instead of on the main thread.
         armSmsStoreBridge();
         // A service that died mid-call can leave the route on the gateway; clear
-        // it, and keep the phone's media off the gateway from now on.
+        // it, keep the phone's media off the gateway from now on, and re-ask
+        // the activity-recognition registration (all binder or file work).
         final Context app = getApplicationContext();
         new Thread(new Runnable() {
             @Override public void run() {
                 JawnIvrAudio.recoverIfStuck(app);
                 JawnIvrAudio.keepMediaLocal(app);
+                JawnActivityRecognition.ensure(app);
             }
         }, "jawn-audio-recover").start();
         try {

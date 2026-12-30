@@ -59,6 +59,14 @@ public class JawnDashboardActivity extends Activity {
     private static final int BUTTON_ON = 0xFF3A3A3A;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
+    /** One background thread for the status poll, reused every tick instead of
+     *  a new Thread per poll (the panel polls every two seconds while open). */
+    private final java.util.concurrent.ExecutorService poller =
+        java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "jawn-dash-poll");
+            t.setDaemon(true);
+            return t;
+        });
     private TextView jawnDot;
     private TextView bleDot;
     private TextView jawnState;
@@ -623,18 +631,25 @@ public class JawnDashboardActivity extends Activity {
         super.onPause();
     }
 
+    @Override
+    protected void onDestroy() {
+        ui.removeCallbacks(poll);
+        poller.shutdownNow();
+        super.onDestroy();
+    }
+
     /** Poll jawn and the BLE bridge off the UI thread while the panel is visible. */
     private final Runnable poll = new Runnable() {
         public void run() {
             if (!resumed) return;
-            new Thread(new Runnable() {
+            poller.execute(new Runnable() {
                 public void run() {
                     final boolean jawn = JawnLauncher.jawnIsUp(self);
                     final boolean ble = JawnLauncher.bleIsUp();
                     final boolean master = JawnLauncher.jawnMasterAlive(self);
                     ui.post(new Runnable() { public void run() { render(jawn, ble, master); } });
                 }
-            }).start();
+            });
             ui.postDelayed(this, 2000);
         }
     };

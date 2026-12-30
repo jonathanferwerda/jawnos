@@ -63,6 +63,26 @@ public class JawnBridgeClientsTest {
         }
     }
 
+    @Test public void connectionThreadsAreNamedAndDaemon() throws Exception {
+        JawnBridgeClients clients = new JawnBridgeClients(4);
+        final String[] name = new String[1];
+        final boolean[] daemon = new boolean[1];
+        CountDownLatch done = new CountDownLatch(1);
+        try {
+            assertTrue(clients.serve(() -> {
+                name[0] = Thread.currentThread().getName();
+                daemon[0] = Thread.currentThread().isDaemon();
+                done.countDown();
+            }));
+            assertTrue("the connection ran", done.await(10, TimeUnit.SECONDS));
+            assertTrue("a connection thread is daemon, not a process anchor", daemon[0]);
+            assertTrue("a connection thread is named (" + name[0] + ")",
+                    name[0] != null && name[0].startsWith(JawnBridgeClients.THREAD_PREFIX));
+        } finally {
+            clients.shutdown();
+        }
+    }
+
     private static void await(CountDownLatch latch) {
         try {
             latch.await(30, TimeUnit.SECONDS);

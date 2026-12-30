@@ -235,9 +235,21 @@ public final class JawnRuntime {
                 public void run() {
                     sSyncing = true;
                     try {
-                        sync(app, null);
-                    } catch (Throwable e) {
-                        JawnLog.append("runtime: pin check/update failed: " + e);
+                        boolean swapped = false;
+                        try {
+                            swapped = sync(app, null);
+                        } catch (Throwable e) {
+                            JawnLog.append("runtime: pin check/update failed: " + e);
+                        }
+                        // M5: the runtime's executables are links into
+                        // nativeLibraryDir, which moves on every APK update.
+                        // Re-point them once, off the main thread, before the
+                        // start gate opens; a swap above already did it. The
+                        // tree's supervisor waits for this gate (awaitForStart)
+                        // before it execs perl, so no tree starts on stale links.
+                        if (!swapped) {
+                            try { JawnRuntimeBins.ensure(app); } catch (Throwable ignored) { }
+                        }
                     } finally {
                         sSyncing = false;
                         sStartGate.countDown();
