@@ -715,7 +715,17 @@ to_canonical`) and the crate's `golden_fixture_matches_shared_canonical` test
 renders the same fixture in Rust; both must equal the `.canonical` lines.
 The Perl caller supplies `action_kind`/`tool_kind` as `capability_lang_
 golden_compile` does (effect inference stays a caller/policy decision); the
-Rust compiler records the declared effect. Remaining for slice 13: wiring
+Rust compiler records the declared effect. The real emitted registries are
+pinned the same way: `t/fixtures/jawnql-jawncode-emitted.canonical` holds
+the Perl canonical IR for the four checked-in `perl/gb` registries (343
+capabilities, compiled with the emitter's options) and the crate's
+`emitted_registry_matches_shared_canonical` requires `compile_registry`
+and `registry_index_rows` to match it line for line. When a source omits
+`(effect …)` the Rust compiler takes Perl's default (an `app`/`tool` body
+is a write without a kind callback, an atomic row is read); a declared
+effect stays authoritative. Its canonical spelling sorts slots, does and
+example arguments and verify variants/read_params by name as Perl's
+name-keyed IR does. Remaining for slice 13: wiring
 the registry store/search into the slice 5/6 service at the boundary
 (lookup opcode + FTS rows) and the Guide/voice one-call lookup there.
 

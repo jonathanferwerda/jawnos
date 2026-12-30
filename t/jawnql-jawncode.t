@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-jawncode/ engine/crates/jawnql-jawncode/src/lib.rs lib/JawnOS/Domain/CapabilityLang.pm lib/JawnOS/Domain/JawncodeVm.pm t/fixtures/jawnql-jawncode-golden.jawncode t/fixtures/jawnql-jawncode-golden.canonical t/fixtures/jawnql-jawncode-index.jawncode t/fixtures/jawnql-jawncode-index.jsonl t/fixtures/jawnql-jawncode-vm.jawncode t/fixtures/jawnql-jawncode-vm.canonical t/fixtures/jawnql-jawncode-vm-cases.txt t/fixtures/jawnql-jawncode-registry.jawncode t/fixtures/jawnql-jawncode-registry.txt
+# tests-for: engine/crates/jawnql-jawncode/ engine/crates/jawnql-jawncode/src/lib.rs lib/JawnOS/Domain/CapabilityLang.pm lib/JawnOS/Domain/JawncodeVm.pm perl/gb/app_actions.jawncode perl/gb/guide_tools.jawncode perl/gb/coding_tools.jawncode perl/gb/capability_policy.jawncode t/fixtures/jawnql-jawncode-golden.jawncode t/fixtures/jawnql-jawncode-golden.canonical t/fixtures/jawnql-jawncode-emitted.canonical t/fixtures/jawnql-jawncode-index.jawncode t/fixtures/jawnql-jawncode-index.jsonl t/fixtures/jawnql-jawncode-vm.jawncode t/fixtures/jawnql-jawncode-vm.canonical t/fixtures/jawnql-jawncode-vm-cases.txt t/fixtures/jawnql-jawncode-registry.jawncode t/fixtures/jawnql-jawncode-registry.txt
 # covers:    jawnql slice 13 (job 723) part 1: the s-expression reader
 #            (; comments, strings, :keywords, $vars, quasiquote), the
 #            defmacro expander (collected-first, duplicate refusal,
@@ -35,6 +35,15 @@
 #            t/fixtures/jawnql-jawncode-registry.{jawncode,txt} pins
 #            ranking, filters, FTS fields and the one-call lookup;
 #            service/FTS wiring waits on slices 5/6 (coordinated).
+#            Emitted-registry golden parity (part 6): the four checked-in
+#            perl/gb registries compile in Perl with the emitter's options
+#            and in Rust through compile_registry; both render
+#            t/fixtures/jawnql-jawncode-emitted.canonical line for line
+#            (343 capabilities). The crate test
+#            emitted_registry_matches_shared_canonical also pins the
+#            registry rows (IR and one sha256 source hash per file).
+#            Run with JAWNQL_JAWNCODE_WRITE_EMITTED=1 to regenerate that
+#            fixture after an intentional registry change.
 
 use strict;
 use warnings;
@@ -396,5 +405,52 @@ foreach my $line (split /\n/, slurp("$root/t/fixtures/jawnql-jawncode-vm-cases.t
 	}
 }
 ok($vm_cases_run >= 30, "the shared VM cases actually ran ($vm_cases_run)");
+
+# --- Emitted-registry golden parity: the four perl/gb registries ----------
+# The same four checked-in files compile_registry takes in the Rust crate;
+# the crate test emitted_registry_matches_shared_canonical compares
+# to_canonical line for line with t/fixtures/jawnql-jawncode-emitted.canonical.
+# Compile options mirror scripts/jawncode_emit_registry.pl: the app-action
+# source declares every effect and is compiled with a read-only action_kind,
+# while guide tools, coding tools and the policy source compile plain.
+my @emitted_files = (
+	{ path => 'perl/gb/app_actions.jawncode', action_kind => sub { 'read' } },
+	{ path => 'perl/gb/guide_tools.jawncode' },
+	{ path => 'perl/gb/coding_tools.jawncode' },
+	{ path => 'perl/gb/capability_policy.jawncode' },
+);
+my @emitted_lines;
+foreach my $file (@emitted_files) {
+	my $source = slurp("$root/$file->{path}");
+	my $compiled = subs::capability_lang_compile($source,
+		$file->{action_kind} ? (action_kind => $file->{action_kind}) : ());
+	is_deeply($compiled->{errors} || [], [], "the Perl compiler accepts $file->{path}")
+		or diag explain $compiled->{errors};
+	foreach my $cap (@{ $compiled->{capabilities} || [] }) {
+		push @emitted_lines, golden_canonical($cap);
+	}
+}
+ok(scalar @emitted_lines > 300, 'the emitted registries compiled ' . scalar(@emitted_lines) . ' capabilities');
+my $emitted_fixture = "$root/t/fixtures/jawnql-jawncode-emitted.canonical";
+if ($ENV{'JAWNQL_JAWNCODE_WRITE_EMITTED'}) {
+	open my $out, '>', $emitted_fixture or die "write $emitted_fixture: $!\n";
+	print $out join("\n", @emitted_lines), "\n";
+	close $out;
+}
+my $emitted_want = slurp($emitted_fixture);
+my $emitted_got = join("\n", @emitted_lines) . "\n";
+my $emitted_ok = is($emitted_got, $emitted_want,
+	'the Perl canonical IR over the four emitted registries matches the shared golden fixture');
+if (!$emitted_ok) {
+	my @want = split /\n/, $emitted_want;
+	for my $i (0 .. $#emitted_lines) {
+		next if defined $want[$i] && $want[$i] eq $emitted_lines[$i];
+		diag('first emitted-registry mismatch at line ' . ($i + 1)
+			. (defined $want[$i] ? '' : ' (fixture line missing)'));
+		diag('want: ' . substr($want[$i] // '', 0, 240));
+		diag('got:  ' . substr($emitted_lines[$i], 0, 240));
+		last;
+	}
+}
 
 done_testing();

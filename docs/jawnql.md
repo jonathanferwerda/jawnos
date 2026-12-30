@@ -455,7 +455,19 @@ registries). The registry row shape is also drafted natively:
 the `jawncode_index` JDoc row (`name`, `words`, `desc`, `app`, `grp`,
 `surfaces`, `source_hash`, compiled `ir`, `examples`), pinned by
 `t/fixtures/jawnql-jawncode-index.{jawncode,jsonl}` — the same fields the
-FTS/vector rows will derive from, once slices 5/6 land. The in-process
+FTS/vector rows will derive from, once slices 5/6 land. The real emitted
+registry is pinned too: `t/fixtures/jawnql-jawncode-emitted.canonical`
+holds the Perl compiler's canonical IR for the four checked-in `perl/gb`
+registries (343 capabilities, compiled with the emitter's own options in
+`t/jawnql-jawncode.t`), and the crate test
+`emitted_registry_matches_shared_canonical` requires `compile_registry`
+to render the same lines line for line, with `registry_index_rows`
+carrying that IR and one sha256 source hash per file. Reaching parity
+also made the Rust compiler mirror Perl's effect default when a source
+omits `(effect …)` (an `app`/`tool` body is a write without a kind
+callback, an atomic row is read), and its canonical spelling sorts
+slots, does arguments, verify variants/read_params and example arguments
+by name as Perl's name-keyed IR does. The in-process
 store/search is also landed: `CapabilityRegistry` keeps rows + compiled
 plans by name with the Perl search contract (weights, surface/app
 filters, limit) and a one-call `lookup_best` returning the best

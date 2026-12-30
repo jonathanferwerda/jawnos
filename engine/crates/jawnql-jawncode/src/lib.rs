@@ -784,7 +784,11 @@ impl CapabilityDef {
         }
         if !self.slots.is_empty() {
             out.push_str(" (slots");
-            for slot in &self.slots {
+            // Perl IR keeps slots keyed by name, so its canonical
+            // spelling is name-sorted whatever the source order.
+            let mut slots: Vec<&Slot> = self.slots.iter().collect();
+            slots.sort_by(|a, b| a.name.cmp(&b.name));
+            for slot in slots {
                 out.push_str(&format!(" ({} {}", slot.name, slot.slot_type));
                 if !slot.prose.is_empty() {
                     out.push_str(&format!(" {}", quoted(&slot.prose)));
@@ -800,7 +804,10 @@ impl CapabilityDef {
             out.push(')');
         }
         let arg_text = |args: &[(String, ArgExpr)]| -> String {
-            args.iter()
+            let mut sorted: Vec<&(String, ArgExpr)> = args.iter().collect();
+            sorted.sort_by(|a, b| a.0.cmp(&b.0));
+            sorted
+                .into_iter()
                 .map(|(name, arg)| match arg {
                     ArgExpr::Var(var) => format!(" ({} ${})", name, var),
                     ArgExpr::Literal(CapValue::Text(text)) => {
@@ -836,7 +843,9 @@ impl CapabilityDef {
                     text.push_str(&format!(" ({} {})", key, verify_value_text(value, quoted)));
                 }
             }
-            for (name, value) in &spec.read_params {
+            let mut read_params: Vec<&(String, String)> = spec.read_params.iter().collect();
+            read_params.sort_by(|a, b| a.0.cmp(&b.0));
+            for (name, value) in read_params {
                 text.push_str(&format!(" (read_param {} {})", name, quoted(value)));
             }
             text
@@ -848,7 +857,9 @@ impl CapabilityDef {
                 }
                 Verify::Variants { by, variants } => {
                     let mut text = format!(" (verify (by {})", quoted(by));
-                    for (value, spec) in variants {
+                    let mut sorted: Vec<&(String, VerifySpec)> = variants.iter().collect();
+                    sorted.sort_by(|a, b| a.0.cmp(&b.0));
+                    for (value, spec) in sorted {
                         text.push_str(&format!(
                             " (variant {}{})",
                             quoted(value),
@@ -937,7 +948,9 @@ impl CapabilityDef {
         }
         for example in &self.examples {
             let mut text = format!(" (example {}", quoted(&example.text));
-            for (name, value) in &example.args {
+            let mut sorted: Vec<&(String, CapValue)> = example.args.iter().collect();
+            sorted.sort_by(|a, b| a.0.cmp(&b.0));
+            for (name, value) in sorted {
                 text.push_str(&format!(" ({} {})", name, match value {
                     CapValue::Text(s) => quoted(s),
                     CapValue::Int(v) => v.to_string(),
@@ -2148,6 +2161,17 @@ pub fn compile_capability(form: &Sexpr) -> Result<CapabilityDef, JawncodeError> 
     if def.surfaces.is_empty() {
         def.surfaces = vec!["guide".to_string(), "associate".to_string(), "script".to_string()];
     }
+    // Perl's default effect when the emitter omits the clause: the
+    // least upper bound of the body's primitive defaults — `app` and
+    // `tool` are writes without a kind callback, and an atomic policy
+    // row (no body) is read. A declared effect stays authoritative;
+    // the emitter's app-action compile supplies its per-action kind.
+    if def.effect.is_none() {
+        def.effect = Some(match &def.does {
+            Does::None => "read".to_string(),
+            Does::App { .. } | Does::Tool { .. } => "write".to_string(),
+        });
+    }
     if !saw_does && def.route.is_none() && def.function.is_none() {
         return Err(bad("capability has no does clause"));
     }
@@ -2999,6 +3023,66 @@ mod tests {
         assert_eq!(remote.does, Does::None);
         let self_test = defs.iter().find(|d| d.name == "run_self_test").unwrap();
         assert_eq!(self_test.words.len(), 2);
+    }
+
+    #[test]
+    fn emitted_registry_matches_shared_canonical() {
+        // Slice 13 golden parity over the real emitted capability
+        // registry: the four checked-in perl/gb/*.jawncode files compile
+        // through compile_registry to the same canonical IR that
+        // CapabilityLang.pm renders (t/jawnql-jawncode.t), pinned line
+        // for line by t/fixtures/jawnql-jawncode-emitted.canonical. The
+        // registry rows encode that same IR with one sha256 per file.
+        let sources: [&str; 4] = [
+            include_str!("../../../../perl/gb/app_actions.jawncode"),
+            include_str!("../../../../perl/gb/guide_tools.jawncode"),
+            include_str!("../../../../perl/gb/coding_tools.jawncode"),
+            include_str!("../../../../perl/gb/capability_policy.jawncode"),
+        ];
+        let expected = include_str!("../../../../t/fixtures/jawnql-jawncode-emitted.canonical");
+        let lines: Vec<&str> = expected.lines().filter(|l| !l.trim().is_empty()).collect();
+        let defs = compile_registry(&sources).unwrap();
+        assert_eq!(defs.len(), lines.len(), "one canonical line per emitted capability");
+        let mut bad = Vec::new();
+        for (i, (def, line)) in defs.iter().zip(lines.iter()).enumerate() {
+            let got = def.to_canonical();
+            if got != *line {
+                let pos = got
+                    .chars()
+                    .zip(line.chars())
+                    .position(|(a, b)| a != b)
+                    .unwrap_or_else(|| got.chars().count().min(line.chars().count()));
+                let window = |s: &str| -> String {
+                    s.chars().skip(pos.saturating_sub(40)).take(200).collect()
+                };
+                bad.push(format!(
+                    "line {} ({}): at char {} want {:?} got {:?}",
+                    i + 1,
+                    def.name,
+                    pos,
+                    window(line),
+                    window(&got)
+                ));
+                if bad.len() >= 3 {
+                    break;
+                }
+            }
+        }
+        assert!(bad.is_empty(), "emitted canonical mismatches: {:?}", bad);
+        for def in defs.iter().step_by(37) {
+            let canonical = def.to_canonical();
+            let recompiled = compile_program(&canonical).unwrap();
+            assert_eq!(recompiled[0].to_canonical(), canonical, "{} round-trips", def.name);
+        }
+        let rows = registry_index_rows(&sources).unwrap();
+        assert_eq!(rows.len(), defs.len());
+        for (row, def) in rows.iter().zip(defs.iter()) {
+            assert_eq!(row.name, def.name);
+            assert_eq!(row.ir, def.to_canonical(), "{} row IR matches compile", def.name);
+            assert_eq!(row.source_hash.len(), 64, "sha256 hex");
+        }
+        let per_file_hashes: BTreeSet<&str> = rows.iter().map(|r| r.source_hash.as_str()).collect();
+        assert_eq!(per_file_hashes.len(), sources.len(), "one source hash per file");
     }
 
     #[test]

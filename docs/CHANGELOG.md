@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8001 - jawnql slice 13: golden parity fixtures for the emitted capability registry (job 00000787)
 - v0.1.8000 - docs gate: accept verify_change sibling include path
 - verify_change: include the checked file's own directory on @INC
 - app: move the Android app into android/ (clean-room, monorepo paths)
