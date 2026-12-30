@@ -266,9 +266,13 @@ our @machine_setting_apps = qw/music music_folder_toggle/;
 
 # Settings that belong to one machine even though their app is normally shared
 # by device class. The desktop companion's switch and size are the screen's own:
-# two computers can differ. Keyed by app and setting together, so the rest of
-# Health keeps the device-class scope it already had.
+# two computers can differ. The sound engine's device and card profile are too:
+# a picker choice on one computer must not point the other computer's engine at
+# a card it does not have. Keyed by app and setting together, so the rest of
+# Health and Sound keep the device-class scope they already had.
 our @machine_setting_pairs = (
+	[ 'sound', 'audio_engine_device' ],
+	[ 'sound', 'audio_engine_profile' ],
 	[ 'health', 'thejawn_companion' ],
 	[ 'health', 'thejawn_companion_size' ],
 	[ 'health', 'thejawn_companion_status' ],

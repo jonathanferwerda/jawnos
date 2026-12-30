@@ -60,17 +60,30 @@ our %STORE;
 {
 	package subs;
 	sub device_setter { return 'test-computer' }
+	# A machine-scoped setting is keyed by the signatorial; the real settings
+	# gate fills this in when a caller passes no device, and reads the legacy
+	# device-class row when the machine has no row yet.
+	sub setting_machine_device { return 'test-machine' }
 	sub setting_setter {
 		my ($settings) = @_;
+		my $device = $settings->{'device'};
+		$device = 'test-machine' if !defined $device || !length $device;
 		my $key = join '/', $settings->{'app'} // '', $settings->{'setting'} // '',
-			$settings->{'device'} // '';
+			$device;
 		$main::STORE{$key} = $settings->{'value'};
 		return;
 	}
 	sub setting_grabber {
 		my ($settings) = @_;
+		my $device = $settings->{'device'};
+		if (!defined $device || !length $device) {
+			my $mine = join '/', $settings->{'app'} // '', $settings->{'setting'} // '',
+				'test-machine';
+			return $main::STORE{$mine} if exists $main::STORE{$mine};
+			$device = 'test-computer';
+		}
 		my $key = join '/', $settings->{'app'} // '', $settings->{'setting'} // '',
-			$settings->{'device'} // '';
+			$device;
 		return $main::STORE{$key};
 	}
 }
@@ -793,10 +806,10 @@ CARDS
 			'alsa_card.usb-BEHRINGER_UMC_202HD_192k-00');
 		is($saved->{ok}, 1, 'a PipeWire profile saves');
 		is($saved->{profile}, 'pro-audio', 'and the answer names it');
-		is($STORE{'sound/audio_engine_profile/test-computer'},
+		is($STORE{'sound/audio_engine_profile/test-machine'},
 			'alsa_card.usb-BEHRINGER_UMC_202HD_192k-00|pro-audio',
-			'stored beside the pair on this device row');
-		is($STORE{'sound/audio_engine_device/test-computer'}, 'pipewire|default',
+			'stored beside the pair on this machine row');
+		is($STORE{'sound/audio_engine_device/test-machine'}, 'pipewire|default',
 			'while the pair stays plain PipeWire');
 		my $written = read_file($log);
 		like($written, qr/set-card-profile alsa_card\.usb-BEHRINGER_UMC_202HD_192k-00 pro-audio/,
@@ -817,13 +830,13 @@ CARDS
 			'alsa_card.usb-BEHRINGER_UMC_202HD_192k-00');
 		is($refused->{ok}, 0, 'a profile the card does not offer is refused');
 		like($refused->{error}, qr/not a profile this card offers/, 'and the refusal says so');
-		is($STORE{'sound/audio_engine_profile/test-computer'},
+		is($STORE{'sound/audio_engine_profile/test-machine'},
 			'alsa_card.usb-BEHRINGER_UMC_202HD_192k-00|pro-audio',
 			'and the stored profile is left alone');
 
 		my $plain = subs::audio_engine_device_write('pipewire', 'default');
 		is($plain->{ok}, 1, 'the plain PipeWire choice saves');
-		ok(!length($STORE{'sound/audio_engine_profile/test-computer'} // ''),
+		ok(!length($STORE{'sound/audio_engine_profile/test-machine'} // ''),
 			'and clears the saved profile');
 		is_deeply(subs::audio_engine_device_read(), { backend => 'pipewire', device => 'default' },
 			'so the pair reads back without one');

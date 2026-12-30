@@ -34,7 +34,11 @@ a reboot comes back routed. (2026-11-20: that copy is no longer under
 `~/.president` — it sits in `~/.local/state/jawnos/audio/`, which the boot wipe
 does not reach; see P1 and P5.) A machine with more than one interface picks the one
 the engine opens in the same section (**Engine device**), stored beside the plan
-in the startup file so the next spawn opens it. President starts the supervisor
+in the startup file so the next spawn opens it. The picker choice and its card
+profile are the machine's own settings rows (`sound/audio_engine_device`,
+`sound/audio_engine_profile`, keyed by the signatorial in
+`@gb::machine_setting_pairs`), never the shared `computer` class row: a sound
+card is local to one machine. President starts the supervisor
 when the engine binary is staged, so the switch needs no terminal work. What is
 still network work: another machine's engine is not driven yet (P3), so the switch applies to
 the engine on the server.
@@ -1451,6 +1455,22 @@ written first, the engine is quit, and the profile is retried for up to a second
 closes; the engine is then quit again so the respawn opens the new sink. A profile the card does not
 list is refused by name and nothing is saved. `t/242` pins the parser and the directive, `t/344` the
 picker, the save, the repoint and the refusal.
+
+**The engine device is machine-scoped (2026-12-29).** A laptop and the studio
+desktop are both device class `computer`, so `sound/audio_engine_device` used to
+live on the shared `computer` row and sync across the house. Job 00000227
+re-pointed the studio desktop to its UM2 (`alsa|hw:CODEC,0`); the class row
+reached the laptop (`vivotop`), whose supervisor respawned `jawn-audio` only to
+fail the patch with `cannot open hw:CODEC,0 ... No such device (19)` every 30s
+(the laptop's card is `hw:PCH,0`). `sound/audio_engine_device` and
+`sound/audio_engine_profile` are now in `@gb::machine_setting_pairs`
+(`perl/gb/01_state_and_defaults.pl`), and `Domain::Audio` passes no device
+argument when reading or writing them (`lib/JawnOS/Domain/Audio.pm`), so the
+settings gate keys them by the signatorial and keeps the old device-class row as
+the fallback for a machine that has never chosen. Each machine then picks its
+own card (`alsa|hw:PCH,0` on the laptop, `alsa|hw:CODEC,0` on the studio
+desktop). `t/2291-sound-engine-machine-scope.t` pins the scope, the fallback and
+the domain read/write.
 
 **ALSA on `table` is permanent (2026-11-23, decided).** `table` runs `alsa|hw:2,0` with
 `manage` on, because that is the path whose 64/256 buffer measured 2.71–2.79 ms; the Pro Audio run's

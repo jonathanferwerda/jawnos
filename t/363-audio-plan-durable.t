@@ -26,17 +26,30 @@ our %STORE;
 {
 	package subs;
 	sub device_setter { return 'test-computer' }
+	# A machine-scoped setting is keyed by the signatorial; the real settings
+	# gate fills this in when a caller passes no device, and reads the legacy
+	# device-class row when the machine has no row yet.
+	sub setting_machine_device { return 'test-machine' }
 	sub setting_setter {
 		my ($settings) = @_;
+		my $device = $settings->{'device'};
+		$device = 'test-machine' if !defined $device || !length $device;
 		my $key = join '/', $settings->{'app'} // '', $settings->{'setting'} // '',
-			$settings->{'device'} // '';
+			$device;
 		$main::STORE{$key} = $settings->{'value'};
 		return;
 	}
 	sub setting_grabber {
 		my ($settings) = @_;
+		my $device = $settings->{'device'};
+		if (!defined $device || !length $device) {
+			my $mine = join '/', $settings->{'app'} // '', $settings->{'setting'} // '',
+				'test-machine';
+			return $main::STORE{$mine} if exists $main::STORE{$mine};
+			$device = 'test-computer';
+		}
 		my $key = join '/', $settings->{'app'} // '', $settings->{'setting'} // '',
-			$settings->{'device'} // '';
+			$device;
 		return $main::STORE{$key};
 	}
 }
@@ -135,8 +148,8 @@ require JawnOS::Domain::Audio;
 		{ backend => 'pipewire', device => 'default' },
 		'the device-scoped settings row still answers with the pair'
 	);
-	is($STORE{'sound/audio_engine_device/test-computer'}, 'pipewire|default',
-		'and the pair is what the row holds');
+	is($STORE{'sound/audio_engine_device/test-machine'}, 'pipewire|default',
+		'and the pair is what the machine row holds');
 }
 
 # --- the manager rebuilds the boot file from the settings rows --------------
@@ -170,7 +183,7 @@ require JawnOS::Domain::Audio;
 	my $doc = JSON::PP::decode_json(read_file($ENV{JAWNOS_AUDIO_PLAN}));
 	ok(!exists $doc->{backend}, 'a machine that never chose pins no backend');
 	ok(!exists $doc->{device}, 'and no device, so the supervisor fallback decides');
-	ok(!exists $STORE{'sound/audio_engine_device/test-computer'},
+	ok(!exists $STORE{'sound/audio_engine_device/test-machine'},
 		'and the boot invents no pair row');
 }
 
@@ -185,8 +198,8 @@ require JawnOS::Domain::Audio;
 	is(subs::_audio_engine_device_setting_read(), undef,
 		'a machine upgrading from the old build has no pair row yet');
 	subs::audio_boot_file_write();
-	is($STORE{'sound/audio_engine_device/test-computer'}, 'pipewire|default',
-		'and the boot seeds it from the file so a later loss costs nothing');
+	is($STORE{'sound/audio_engine_device/test-machine'}, 'pipewire|default',
+		'and the boot seeds the machine row from the file so a later loss costs nothing');
 	my $doc = JSON::PP::decode_json(read_file($ENV{JAWNOS_AUDIO_PLAN}));
 	is($doc->{backend}, 'pipewire', 'the rebuilt file keeps the pair');
 	is($doc->{device}, 'default', 'both halves of it');

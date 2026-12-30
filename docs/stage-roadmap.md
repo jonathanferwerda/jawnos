@@ -717,7 +717,7 @@ force.
 
 | Store | Owner | Scope | Stage writes through | Notes |
 |---|---|---|---|---|
-| `sound/audio_plan` | Sound / `Domain::Audio` | house (`device => 'all'`) | `POST /manager/sound/plan`, live `POST /manager/sound/param` | The plan is one house document; the engine device is per-machine. |
+| `sound/audio_plan` | Sound / `Domain::Audio` | house (`device => 'all'`) | `POST /manager/sound/plan`, live `POST /manager/sound/param` | The plan is one house document; the engine device and card profile are per-machine (`sound/audio_engine_device`, `sound/audio_engine_profile` in `@gb::machine_setting_pairs`, keyed by signatorial). |
 | `sound/audio_manage` | Sound | house today; per-machine is still owed (audio roadmap P5) | `POST /manager/sound/manage` | Do not pretend a room scene can own only one machine's engine yet. |
 | `sound/sound_level`, `sound/sound_profile` | Sound / `Domain::Silence` | house (`device => 'all'`) | `POST /manager/sound/level`, `POST /manager/sound/profile` | Read through `sound_house_level`/`sound_level_for`; the policy gate wins. |
 | `music/mao` | Music | per-machine (`signatorial`) | `POST /music/remote_output`, `/music/remote_device` | A scene must name the machine whose stream output it changes. |

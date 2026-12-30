@@ -899,13 +899,15 @@ sub _audio_default_device {
 our $audio_engine_device_setting = 'audio_engine_device';
 our $audio_engine_profile_setting = 'audio_engine_profile';
 
-# The picker pair from this device's row, or undef. Stored as
-# `backend|device`, the same spelling the Sound page posts.
+# The picker pair from this machine's row, or undef. Stored as
+# `backend|device`, the same spelling the Sound page posts. No device argument:
+# the settings gate answers with the machine's own signatorial row
+# (@gb::machine_setting_pairs) and falls back to the legacy device-class row
+# for a machine that has not chosen yet - a sound card is local to the machine.
 sub _audio_engine_device_setting_read {
 	my $raw = &subs::setting_grabber({
 		app     => 'sound',
 		setting => $audio_engine_device_setting,
-		device  => &subs::device_setter(),
 	});
 	return undef unless defined $raw && length $raw;
 	my ($backend, $device) = split /\|/, $raw, 2;
@@ -967,7 +969,6 @@ sub _audio_engine_profile_read {
 	my $raw = &subs::setting_grabber({
 		app     => 'sound',
 		setting => $audio_engine_profile_setting,
-		device  => &subs::device_setter(),
 	});
 	return undef unless defined $raw && !ref $raw && length $raw;
 	my ($card, $profile) = split /\|/, $raw, 2;
@@ -984,7 +985,6 @@ sub _audio_engine_profile_write {
 	&subs::setting_setter({
 		app     => 'sound',
 		setting => $audio_engine_profile_setting,
-		device  => &subs::device_setter(),
 		value   => "$card|$profile",
 	});
 }
@@ -993,7 +993,6 @@ sub _audio_engine_profile_clear {
 	&subs::setting_setter({
 		app     => 'sound',
 		setting => $audio_engine_profile_setting,
-		device  => &subs::device_setter(),
 		value   => '',
 	});
 }
@@ -1467,7 +1466,7 @@ sub audio_plan_apply {
 # "device":"hw:1,0"}`, plus `"uplink":"host:port"` and `"session_key":"<hex>"`
 # while a peer source on this machine has a saved uplink. The setting on the
 # house row is the source of truth
-# for the plan, and this device's row for the picker pair; the file exists so a
+# for the plan, and this machine's row for the picker pair; the file exists so a
 # fresh engine can arm the saved plan and open the chosen interface without a
 # running manager to ask. It lives in the durable audio state dir, not beside
 # the socket: `~/.president` is wiped at boot and this file must survive a
@@ -1548,7 +1547,6 @@ sub audio_boot_file_write {
 			&subs::setting_setter({
 				app     => 'sound',
 				setting => $audio_engine_device_setting,
-				device  => &subs::device_setter(),
 				value   => "$backend|$device",
 			});
 		}
@@ -1560,7 +1558,7 @@ sub audio_boot_file_write {
 	);
 }
 
-# Choose the interface the engine opens. The pair is kept on this device's
+# Choose the interface the engine opens. The pair is kept on this machine's
 # settings row and written into the supervisor's startup file, so a restart
 # uses it and a lost file is rebuilt from the row; while the engine is up,
 # `quit` makes the supervisor restart it with the new choice (the supervisor
@@ -1604,7 +1602,6 @@ sub audio_engine_device_write {
 	&subs::setting_setter({
 		app     => 'sound',
 		setting => $audio_engine_device_setting,
-		device  => &subs::device_setter(),
 		value   => $backend . '|' . $device,
 	});
 	if ($chosen) {
