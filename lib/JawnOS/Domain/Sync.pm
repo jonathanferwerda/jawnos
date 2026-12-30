@@ -1937,4 +1937,75 @@ sub sync_jawnql_peer_envelope_local {
 	return (undef, $err);
 }
 
+# The leaf-originated half of the slice 7 Peer=13 rail (job 00000810): POST
+# one raw JQPEER1 envelope to a peer machine's signed-peer route
+# `/manager/jawnql/peer_envelope` over the signed peer rail and return the raw
+# reply envelope. `$peer` is a remote_machines row (or its signatorial). The
+# request is signed with peer_sign_request (X-Peer-* headers) and addressed
+# with `?signatorial=<this machine>`; the far Manager verifies the pinned peer
+# key and the Trusted rung, refuses a shunned identity (SVC_SHUNNED) and
+# proxies the opaque envelope to its local jawnqld Peer=13 handler. This side
+# never holds a SyncKey or the DEK. Returns ($reply_envelope_bytes, '') or
+# (undef, $error). Options: url (a manager base URL override, for tests),
+# signatorial (the caller's own signatorial; default signatorial_designer()), or
+# timeout (seconds, default 20).
+sub sync_jawnql_peer_envelope_send {
+	my ($peer, $envelope, %opt) = @_;
+	return (undef, 'an envelope is required')
+		unless defined $envelope && !ref $envelope && length $envelope;
+	my $rm = ref $peer eq 'HASH' ? $peer : undef;
+	if (!$rm && defined $peer && !ref $peer && length "$peer") {
+		$rm = &db_select('remote_machines', undef, { signatorial => "$peer" })->hashes->[0];
+	}
+	my $base = (defined $opt{'url'} && !ref $opt{'url'} && length "$opt{'url'}") ? "$opt{'url'}" : '';
+	my $verified = 0;
+	if (!length $base) {
+		return (undef, 'a peer machine is required') unless $rm;
+		$base = $rm->{'manager'};
+		$base = 'https://' . $rm->{'ip'} . ':' . ($rm->{'port'} || '45545')
+			unless defined $base && length $base;
+		if ($base =~ m{^https://}i) {
+			my ($secure, $ok) = &subs::peer_secure_url($rm, $base);
+			if ($ok) { $base = $secure; $verified = 1 }
+		}
+	}
+	$base =~ s{/+$}{};
+	my $me = (defined $opt{'signatorial'} && !ref $opt{'signatorial'} && length "$opt{'signatorial'}")
+		? "$opt{'signatorial'}" : (&subs::signatorial_designer() // '');
+	my $timeout = (defined $opt{'timeout'} && !ref $opt{'timeout'}
+		&& "$opt{'timeout'}" =~ /^\d+(?:\.\d+)?$/ && $opt{'timeout'} > 0) ? $opt{'timeout'} : 20;
+	require Mojo::UserAgent;
+	my $ua = Mojo::UserAgent->new;
+	$ua->max_response_size(0);
+	if ($base =~ m{^https://}i) {
+		$verified = 1 if &subs::peer_tls_verify($ua);
+	}
+	$ua->insecure(1) unless $verified;
+	$ua->on(start => sub { my ($u, $tx) = @_; &subs::peer_sign_request($tx->req) });
+	my $url = $base . '/manager/jawnql/peer_envelope?signatorial=' . url_escape($me);
+	my $tx = eval {
+		$ua->inactivity_timeout($timeout)
+			->post($url, { 'Content-Type' => 'application/octet-stream' }, $envelope)
+	};
+	return (undef, 'the peer did not answer') unless $tx;
+	my $res = eval { $tx->result };
+	return (undef, 'the peer did not answer') unless $res;
+	my $body = $res->body;
+	$body = '' unless defined $body;
+	if (!$res->is_success) {
+		my $code = $res->code // 0;
+		$body =~ s/^\s+|\s+$//g;
+		return (undef, $code == 403 ? 'peer refused the signed-peer gate (403)'
+			: length $body ? substr($body, 0, 400) : "peer returned HTTP $code");
+	}
+	# The route renders a shun refusal as a 200 text body (SVC_SHUNNED: ...); a
+	# real reply envelope is the raw JQPEER1 bytes, never that text.
+	if ($body =~ /^\s*SVC_[A-Z_]+(?::|\s|\z)/s) {
+		$body =~ s/^\s+|\s+$//g;
+		return (undef, substr($body, 0, 400));
+	}
+	return (undef, 'the peer returned an empty envelope') unless length $body;
+	return ($body, '');
+}
+
 1;

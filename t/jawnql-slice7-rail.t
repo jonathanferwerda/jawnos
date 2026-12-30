@@ -128,6 +128,8 @@ like( $sync, qr/\$code = 'offline'/, 'Sync.pm carries the offline vocabulary cod
 like( $sync, qr/\$code = 'pending'/, 'Sync.pm carries the pending vocabulary code' );
 like( $sync, qr/\$code = 'conflict'/, 'Sync.pm carries the conflict vocabulary code' );
 like( $sync, qr/sub sync_offline_state_html\b/, 'Sync.pm renders the panel badge' );
+like( $sync, qr/sub sync_jawnql_peer_envelope_send\b/, 'Sync.pm defines the outbound peer envelope sender' );
+like( $sync, qr{/manager/jawnql/peer_envelope}, 'the sender posts to the signed-peer route' );
 
 # 3. The slice 6/7 remainder notes stay current in docs/jawnql.md.
 my $doc = read_file('docs/jawnql.md');
@@ -140,6 +142,7 @@ like( $doc, qr/00000852/, 'docs record the durable segment storage landing' );
 like( $doc, qr/put_segment|segment API/, 'docs name the storage segment API' );
 like( $doc, qr/00000853/, 'docs record the OfflineState WebUI badge landing' );
 like( $doc, qr/00000854/, 'docs record this rail integration pin' );
+like( $doc, qr/sync_jawnql_peer_envelope_send/, 'docs record the outbound leaf peer envelope sender' );
 
 # 4. Run the crate tests in a per-worktree target dir so the pin exercises the
 #    real PeerEnvelope/LeafSync code without sharing a stale build cache.
