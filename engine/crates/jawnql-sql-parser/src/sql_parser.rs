@@ -1067,6 +1067,14 @@ impl Parser {
 		let mut columns = Vec::new();
 		loop {
 			let expr = self.parse_expr()?;
+			// A postfix COLLATE on an indexed column is metadata of the
+			// indexed column itself, not an expression wrapper: lift it into
+			// the collate field so CREATE INDEX and table PRIMARY KEY/UNIQUE
+			// constraints record it in the slot consumers inspect.
+			let (expr, collate) = match expr {
+				Expr::Collate { expr, collation } => (*expr, Some(collation)),
+				other => (other, None),
+			};
 			let direction = if self.eat_kw("ASC") {
 				Some(SortDirection::Asc)
 			} else if self.eat_kw("DESC") {
@@ -1074,7 +1082,7 @@ impl Parser {
 			} else {
 				None
 			};
-			columns.push(IndexedColumn { expr, collate: None, direction });
+			columns.push(IndexedColumn { expr, collate, direction });
 			if !self.eat_punct(',') {
 				break;
 			}
@@ -1084,7 +1092,7 @@ impl Parser {
 
 	fn parse_create_index(&mut self, unique: bool) -> Result<Statement, ParseError> {
 		let if_not_exists = self.parse_if_not_exists();
-		let name = self.parse_ident_strict()?;
+		let name = self.parse_table_name()?;
 		self.expect_kw("ON")?;
 		let table = self.parse_table_name()?;
 		self.expect_punct('(')?;

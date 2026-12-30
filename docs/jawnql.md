@@ -793,6 +793,22 @@ with no gate regression; the cutover gate compares the live house snapshot befor
   remaining expression forms (COLLATE, EXISTS/subqueries, row values,
   parameters) remain.
 
+- **Slice 3 parser DDL-constraint increment (2026-12-30, job 00000785):**
+  `jawnql-sql-parser` now records an indexed column's postfix `COLLATE` in
+  `IndexedColumn::collate` instead of wrapping the expression in
+  `Expr::Collate` — for `CREATE INDEX` and for table `PRIMARY KEY`/`UNIQUE`
+  constraints alike, including expression keys such as
+  `(lower(a) collate nocase desc)` — and accepts schema-qualified index
+  names in `CREATE INDEX` (`main.idx`, matching `DROP INDEX` and the
+  dotted `schema.]]CUSTOM_CB3970EC]]` spelling). Planner index lowering still
+  refuses `COLLATE`/`DESC` index metadata explicitly; recording it
+  faithfully in the AST is this increment, lowering it is a later
+  planner slice. The parser crate passes 5 dialect tests (2 new:
+  `indexed_column_collate_lands_in_the_collate_field`,
+  `schema_qualified_create_index_name_parses`) and the planner suite stays
+  green at 28. Unsupported DDL constraints in the planner catalog and the
+  remaining expression forms remain.
+
 - **Slice 3 bench remainder (2026-12-30, job 00000899):** `jawnql bench --db PATH --queries FILE
   --profile NAME --repeat N --writes N --json` (`engine/crates/jawnql-cli/src/bench.rs` ->
   `engine/crates/jawnql-bench/src/bench.rs`) emits the `jawnql-bench/1` document the scorecard

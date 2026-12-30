@@ -501,3 +501,109 @@ fn ast_shapes_for_representative_statements() {
 		other => panic!("expected begin, got {other:?}"),
 	}
 }
+
+#[test]
+fn indexed_column_collate_lands_in_the_collate_field() {
+	// SQLite grammar: indexed-column := expr [COLLATE name] [ASC|DESC].
+	// The collation is metadata of the indexed column, so it must arrive in
+	// IndexedColumn::collate (not wrapped around the expression) for CREATE
+	// INDEX and for table PRIMARY KEY/UNIQUE constraints alike.
+	let stmt = parse_statement(
+		"create unique index idx on t (a collate nocase desc, b asc) where a is not null",
+	)
+	.unwrap();
+	match stmt {
+		Statement::CreateIndex(i) => {
+			assert!(i.unique);
+			assert_eq!(i.columns.len(), 2);
+			assert_eq!(i.columns[0].collate.as_deref(), Some("nocase"));
+			assert_eq!(
+				i.columns[0].direction,
+				Some(jawnql_sql_parser::SortDirection::Desc)
+			);
+			assert!(matches!(
+				i.columns[0].expr,
+				jawnql_sql_parser::Expr::Column { .. }
+			));
+			assert_eq!(i.columns[1].collate, None);
+			assert_eq!(
+				i.columns[1].direction,
+				Some(jawnql_sql_parser::SortDirection::Asc)
+			);
+		}
+		other => panic!("expected create index, got {other:?}"),
+	}
+
+	let stmt = parse_statement(
+		"create table t (a int, b text, constraint uq unique (b collate nocase desc), primary key (a collate binary))",
+	)
+	.unwrap();
+	match stmt {
+		Statement::CreateTable(t) => {
+			assert_eq!(t.constraints.len(), 2);
+			match &t.constraints[0] {
+				jawnql_sql_parser::TableConstraint::Named { name, inner } => {
+					assert_eq!(name, "uq");
+					match &**inner {
+						jawnql_sql_parser::TableConstraint::Unique { columns } => {
+							assert_eq!(columns[0].collate.as_deref(), Some("nocase"));
+							assert_eq!(
+								columns[0].direction,
+								Some(jawnql_sql_parser::SortDirection::Desc)
+							);
+							assert!(matches!(
+								columns[0].expr,
+								jawnql_sql_parser::Expr::Column { .. }
+							));
+						}
+						other => panic!("expected unique constraint, got {other:?}"),
+					}
+				}
+				other => panic!("expected named constraint, got {other:?}"),
+			}
+			match &t.constraints[1] {
+				jawnql_sql_parser::TableConstraint::PrimaryKey { columns } => {
+					assert_eq!(columns[0].collate.as_deref(), Some("binary"));
+				}
+				other => panic!("expected primary key constraint, got {other:?}"),
+			}
+		}
+		other => panic!("expected create table, got {other:?}"),
+	}
+
+	// An expression indexed column keeps its expression; only the postfix
+	// COLLATE is lifted.
+	let stmt = parse_statement("create index idx on t (lower(a) collate nocase)").unwrap();
+	match stmt {
+		Statement::CreateIndex(i) => {
+			assert_eq!(i.columns[0].collate.as_deref(), Some("nocase"));
+			assert!(matches!(
+				i.columns[0].expr,
+				jawnql_sql_parser::Expr::Function(_)
+			));
+		}
+		other => panic!("expected create index, got {other:?}"),
+	}
+}
+
+#[test]
+fn schema_qualified_create_index_name_parses() {
+	let stmt = parse_statement("create index main.idx on t (a)").unwrap();
+	match stmt {
+		Statement::CreateIndex(i) => {
+			assert_eq!(i.name, "main.idx");
+			assert_eq!(i.table, "t");
+		}
+		other => panic!("expected create index, got {other:?}"),
+	}
+
+	let stmt = parse_statement("create unique index if not exists temp.idx on main.t (a)").unwrap();
+	match stmt {
+		Statement::CreateIndex(i) => {
+			assert!(i.unique && i.if_not_exists);
+			assert_eq!(i.name, "temp.idx");
+			assert_eq!(i.table, "main.t");
+		}
+		other => panic!("expected create index, got {other:?}"),
+	}
+}
