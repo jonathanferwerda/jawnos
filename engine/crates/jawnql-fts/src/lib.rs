@@ -900,6 +900,28 @@ impl QuantizedVector {
     pub fn encoded_len(&self) -> usize {
         self.codes.len() + 8
     }
+
+    /// Encode as bytes: little-endian `min` and `step` (4 bytes each) then
+    /// one signed byte per code — exactly [`encoded_len`](Self::encoded_len).
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.encoded_len());
+        out.extend_from_slice(&self.min.to_le_bytes());
+        out.extend_from_slice(&self.step.to_le_bytes());
+        out.extend(self.codes.iter().map(|code| *code as u8));
+        out
+    }
+
+    /// Decode the [`to_bytes`](Self::to_bytes) spelling; `None` when the
+    /// bytes are shorter than the 8-byte min/step header.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() < 8 {
+            return None;
+        }
+        let min = f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        let step = f32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+        let codes = bytes[8..].iter().map(|byte| *byte as i8).collect();
+        Some(QuantizedVector { codes, min, step })
+    }
 }
 
 /// Cosine similarity of two dense vectors (0 when either is zero-norm or
@@ -933,6 +955,10 @@ pub struct VectorIndex {
 
 /// How many quantized candidates are reranked exactly per requested hit.
 pub const RERANK_OVERSAMPLE: usize = 4;
+
+/// Magic and version of the compact int8 vector-index segment (slice 5,
+/// job 00000881).
+const VECTOR_SEGMENT_MAGIC: &[u8; 8] = b"JQVI1\0\0\0";
 
 impl VectorIndex {
     /// An empty index.
@@ -1005,6 +1031,85 @@ impl VectorIndex {
         });
         exact.truncate(limit);
         exact
+    }
+
+    /// Compact int8 segment encoding of the index: the magic, the entry
+    /// count, then per document (doc id, dimension, `QuantizedVector`
+    /// min/step header and codes). Originals are not stored — the codes are
+    /// the persisted form, about a quarter of the f32 size; a deserialized
+    /// index reconstructs its rerank vectors from the codes.
+    pub fn serialize(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(VECTOR_SEGMENT_MAGIC);
+        out.extend_from_slice(&(self.quantized.len() as u32).to_le_bytes());
+        for (doc_id, qv) in &self.quantized {
+            out.extend_from_slice(&doc_id.to_le_bytes());
+            out.extend_from_slice(&(qv.codes.len() as u32).to_le_bytes());
+            out.extend_from_slice(&qv.to_bytes());
+        }
+        out
+    }
+
+    /// Decode a [`serialize`](Self::serialize) segment. The rerank vectors
+    /// are reconstructed from the int8 codes (dequantized); a truncated or
+    /// mis-tagged segment is [`FtsError::CorruptSegment`].
+    pub fn deserialize(bytes: &[u8]) -> Result<Self, FtsError> {
+        if bytes.len() < 12 || &bytes[0..8] != VECTOR_SEGMENT_MAGIC {
+            return Err(FtsError::CorruptSegment(
+                "vector segment: bad magic or truncated header".to_string(),
+            ));
+        }
+        let count = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize;
+        let mut pos = 12usize;
+        let mut index = VectorIndex::new();
+        for _ in 0..count {
+            if pos + 12 > bytes.len() {
+                return Err(FtsError::CorruptSegment(
+                    "vector segment truncated in entry header".to_string(),
+                ));
+            }
+            let mut idb = [0u8; 8];
+            idb.copy_from_slice(&bytes[pos..pos + 8]);
+            let doc_id = u64::from_le_bytes(idb);
+            let mut db = [0u8; 4];
+            db.copy_from_slice(&bytes[pos + 8..pos + 12]);
+            let dim = u32::from_le_bytes(db) as usize;
+            pos += 12;
+            let need = dim + 8;
+            if pos + need > bytes.len() {
+                return Err(FtsError::CorruptSegment(
+                    "vector segment truncated in codes".to_string(),
+                ));
+            }
+            let qv = QuantizedVector::from_bytes(&bytes[pos..pos + need]).ok_or_else(|| {
+                FtsError::CorruptSegment("vector segment: bad quantized header".to_string())
+            })?;
+            pos += need;
+            if qv.codes.len() != dim {
+                return Err(FtsError::CorruptSegment(
+                    "vector segment: code count mismatch".to_string(),
+                ));
+            }
+            index.originals.insert(doc_id, qv.dequantize());
+            index.quantized.insert(doc_id, qv);
+        }
+        if pos != bytes.len() {
+            return Err(FtsError::CorruptSegment(
+                "vector segment has trailing bytes".to_string(),
+            ));
+        }
+        Ok(index)
+    }
+
+    /// Bytes of the compact int8 segment (the persisted form).
+    pub fn encoded_size(&self) -> usize {
+        self.serialize().len()
+    }
+
+    /// Bytes the retained f32 originals occupy — the size the compact
+    /// segment replaces in the migration measurement.
+    pub fn f32_size(&self) -> usize {
+        self.originals.values().map(|vector| vector.len() * 4).sum()
     }
 }
 
@@ -1500,6 +1605,89 @@ mod tests {
                 hit.doc_id, hit.score, score
             );
         }
+    }
+
+    #[test]
+    fn quantized_vector_bytes_round_trip() {
+        let vector = vec![-1.5f32, 0.25, 0.5, 3.75, 42.0];
+        let quantized = QuantizedVector::quantize(&vector);
+        let bytes = quantized.to_bytes();
+        assert_eq!(bytes.len(), quantized.encoded_len());
+        let decoded = QuantizedVector::from_bytes(&bytes).expect("decodes");
+        assert_eq!(decoded, quantized);
+        assert!(QuantizedVector::from_bytes(&bytes[..7]).is_none());
+        let constant = QuantizedVector::quantize(&[2.0, 2.0]);
+        assert_eq!(
+            QuantizedVector::from_bytes(&constant.to_bytes()),
+            Some(constant)
+        );
+    }
+
+    #[test]
+    fn vector_index_serialize_round_trips_compact_codes() {
+        let mut rng = Lcg(0x51ed270b9b1a7c15);
+        let mut index = VectorIndex::new();
+        for doc in 1..=20u64 {
+            let vector: Vec<f32> = (0..128).map(|_| rng.next_f32()).collect();
+            index.add(doc, &vector);
+        }
+        let bytes = index.serialize();
+        assert_eq!(bytes.len(), index.encoded_size());
+        // Codes-only int8 segment is well under the f32 originals.
+        assert!(
+            index.encoded_size() * 3 < index.f32_size(),
+            "encoded {} vs f32 {}",
+            index.encoded_size(),
+            index.f32_size()
+        );
+        let restored = VectorIndex::deserialize(&bytes).expect("round trip");
+        assert_eq!(restored.len(), index.len());
+        for doc in 1..=20u64 {
+            assert_eq!(
+                restored.quantized.get(&doc),
+                index.quantized.get(&doc),
+                "doc {doc} codes round trip"
+            );
+        }
+        let query: Vec<f32> = (0..128).map(|_| rng.next_f32()).collect();
+        let before = index.search(&query, 5);
+        let after = restored.search(&query, 5);
+        assert_eq!(after.len(), before.len());
+        assert_eq!(after[0].doc_id, before[0].doc_id);
+        for (a, b) in before.iter().zip(after.iter()) {
+            assert!(
+                (a.score - b.score).abs() < 0.05,
+                "doc {}: {} vs {}",
+                a.doc_id, a.score, b.score
+            );
+        }
+    }
+
+    #[test]
+    fn vector_index_deserialize_refuses_bad_segments() {
+        let mut index = VectorIndex::new();
+        index.add(1, &[1.0, 0.0, 0.0]);
+        let bytes = index.serialize();
+        assert!(matches!(
+            VectorIndex::deserialize(b"short"),
+            Err(FtsError::CorruptSegment(_))
+        ));
+        let mut bad = bytes.clone();
+        bad[0] = b'X';
+        assert!(matches!(
+            VectorIndex::deserialize(&bad),
+            Err(FtsError::CorruptSegment(_))
+        ));
+        assert!(matches!(
+            VectorIndex::deserialize(&bytes[..bytes.len() - 1]),
+            Err(FtsError::CorruptSegment(_))
+        ));
+        let mut trailing = bytes.clone();
+        trailing.push(0);
+        assert!(matches!(
+            VectorIndex::deserialize(&trailing),
+            Err(FtsError::CorruptSegment(_))
+        ));
     }
 
     #[test]

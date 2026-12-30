@@ -72,6 +72,12 @@ like($simd_src, qr/pub fn cosine\(/, 'dispatched cosine is public');
 like($simd_src, qr/is_x86_feature_detected!/, 'AVX2+FMA is selected at runtime');
 like($simd_src, qr/_mm256_fmadd_ps/, 'the AVX2+FMA kernel is present');
 like($lib, qr/simd_cosine_matches_scalar_on_many_lengths/, 'SIMD parity test is exercised in Rust');
+like($lib, qr/pub fn to_bytes\(/, 'quantized vector byte encoding is public');
+like($lib, qr/pub fn from_bytes\(/, 'quantized vector byte decoding is public');
+like($lib, qr/pub fn encoded_size\(/, 'the compact segment size is reported');
+like($lib, qr/pub fn f32_size\(/, 'the f32 originals size is reported for the measurement');
+like($lib, qr/vector_index_serialize_round_trips_compact_codes/, 'vector segment round trip is exercised in Rust');
+like($lib, qr/vector_index_deserialize_refuses_bad_segments/, 'bad vector segments are refused in Rust');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

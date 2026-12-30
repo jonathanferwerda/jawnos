@@ -997,6 +997,13 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   `$args->{'maintainer'}`: `legacy_fts_maintain` asks it first with
   `($op, $table, $args)` and skips the SQLite external-content path when it
   answers; `t/jawnql-fts-bm25.t` pins both.
+  `QuantizedVector::to_bytes`/`from_bytes` encode the int8 codec (min/step
+  header plus one code per dimension, `encoded_len` bytes);
+  `VectorIndex::serialize`/`deserialize` persist the compact codes-only
+  segment (magic `JQVI1`, doc id, dimension, header, codes) and rebuild the
+  rerank vectors from the codes; `encoded_size`/`f32_size` give the
+  migration measurement (crate test
+  `vector_index_serialize_round_trips_compact_codes`, job 00000881).
   The live triggers and default stay on until the
   coordinated `schema.sql` trigger removal and flag flip with Pedro (slice 4);
   `jawncode_index_fts` remains with the AgentTools/jawncode slice. Remaining:
