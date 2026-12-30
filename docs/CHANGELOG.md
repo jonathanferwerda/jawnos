@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8006 - app_build: link the primary checkout's build inputs into a worktree
 - v0.1.8005 - jawnql slice 13: tick cadence golden parity with JawncodeTick.pm (job 00000786)
 - v0.1.8004 - jobs: reconcile stale thread links so open slices stay unblocked
 - v0.1.8003 - jawnql slice 3 storage: order-preserving index-key codec in row.rs (job 00000795)

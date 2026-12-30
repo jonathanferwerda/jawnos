@@ -92,6 +92,10 @@ if ($index_only) {
 	exit(run_app_index($dir) ? 0 : 1);
 }
 
+# A worktree has no gitignored build inputs of its own: link the release key,
+# the Tailscale AAR and releases/native-bins from the primary checkout.
+sync_build_inputs($dir);
+
 # The APK a phone installs is always the signed release build. Build it
 # whenever this tree holds the key; --debug is the deliberate dev escape, and
 # it says out loud what the artifact cannot do.
@@ -337,6 +341,44 @@ sub ensure_embed_daemon {
 sub app_index_paths {
 	my ($repo) = @_;
 	return ("$repo/scripts/code_index.pl", "$repo/run/code_index.log");
+}
+
+# The primary checkout that owns this worktree's git common dir, or undef.
+sub primary_root {
+	my $common = `git -C "$root" rev-parse --git-common-dir 2>/dev/null`;
+	chomp $common if defined $common;
+	return undef unless defined $common && length $common;
+	$common = "$root/$common" unless $common =~ m{^(?:/|[A-Za-z]:)};
+	$common = abs_path($common) // $common;
+	return $common =~ m{^(.*)/\.git$} ? $1 : $root;
+}
+
+sub sync_build_inputs {
+	my ($app_dir) = @_;
+	my $primary = primary_root();
+	return unless defined $primary && length $primary;
+	my $app_abs = abs_path($app_dir) // $app_dir;
+	my $primary_app = abs_path("$primary/android") // "$primary/android";
+	if ($app_abs ne $primary_app) {
+		for my $rel ('keystore.properties', 'app/libs/libtailscale.aar') {
+			my $to = "$app_dir/$rel";
+			next if -e $to || -l $to;
+			my $from;
+			for my $cand ("$primary/android/$rel",
+				(($ENV{'HOME'} || '') . "/jawnos-app/termux-app/$rel")) {
+				if (-e $cand) { $from = $cand; last; }
+			}
+			next unless defined $from;
+			make_path(dirname($to));
+			symlink($from, $to) or print "app: could not link $to -> $from: $!\n";
+		}
+	}
+	my $native_to = "$root/releases/native-bins";
+	if (!-e $native_to && -d "$primary/releases/native-bins") {
+		make_path("$root/releases") unless -d "$root/releases";
+		symlink("$primary/releases/native-bins", $native_to)
+			or print "app: could not link $native_to: $!\n";
+	}
 }
 
 # --index-only: run it here, streaming its progress and its one-line result.

@@ -29,7 +29,9 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
   the `android/` tree carries `keystore.properties` (which names `.secrets/jawnos-release.jks`); before
   staging, the script compares the APK's certificate with that keystore and refuses anything else. A
   debug-signed APK is a valid APK and still cannot install over a release-signed app, so `--debug` is
-  only for developing against the app and says so. `--no-build` stops after the bump; `--no-engine`
+  only for developing against the app and says so. In a monorepo worktree, `app_build.pl` links
+  the gitignored `keystore.properties`, `app/libs/libtailscale.aar` and `releases/native-bins`
+  from the primary checkout before it decides on the release build. `--no-build` stops after the bump; `--no-engine`
   skips the Android engine rebuild for app-only iteration. `perl scripts/app_publish.pl
   --runtime-only` publishes the updated runtime manifest and engine part with no new APK, so an
   engine-only change reaches phones through the runtime part path. The `jawnos-mobile-build.timer`
