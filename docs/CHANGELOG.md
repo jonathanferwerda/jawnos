@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8106 - jawnql s11: Guide/voice retrieval via seam (job 00000889) Jawn-Job: 00000889
 - v0.1.8105 - android perf: idle polling, screen-off WebView pause and startup off the main thread
 - android: renderer priority policy and trim hint in JawnWebViewActivity; overlay screen receiver pauses/resumes WebView timers
 - android: cancel the 30s update poll on pause, tell the page it is hidden on screen off, stop overlay polls when the screen is off

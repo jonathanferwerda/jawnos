@@ -30,6 +30,10 @@ require './perl/help.pl';
 require JawnOS::Domain::Loader;
 require JawnOS::Domain::Guide;
 require JawnOS::Domain::Semantic;
+# Preload MemoryIndex so its real memory_index_query is defined before a
+# candidate block localizes it; otherwise the seam wrapper's autoload
+# would install the real query over the stub (job 00000889).
+require JawnOS::Domain::MemoryIndex;
 require JawnOS::Domain::VoiceFunnel;
 
 my $dir = tempdir(CLEANUP => 1);
@@ -506,6 +510,30 @@ my $dir = tempdir(CLEANUP => 1);
 	});
 	ok(!grep({ ($_->{'kind'} // '') eq 'record' } @{ $no_memory->{'candidates'} }),
 		'the memory candidates can be turned off');
+}
+
+# ---------------------------------------------------------------- candidates via the seam
+{
+	# Job 00000889: the resolver reads the semantic and memory indexes through
+	# the retrieval seam wrappers, not the raw queries. Stubbing only the
+	# wrappers must be enough to offer both an action and a record.
+	no warnings 'redefine';
+	local *subs::voice_funnel_scope = sub { return { ok => 0 } };
+	local *subs::semantic_index_retrieve = sub { return { ok => 1, pointers => [
+		{ app => 'budget', action => 'record_spend', action_kind => 'write', score => 0.88, kind => 'action' },
+	] } };
+	local *subs::guide_turn_action_fast = sub { return undef };
+	local *subs::memory_index_path = sub { return "$dir/candidates.db" };
+	local *subs::memory_index_retrieve = sub { return { ok => 1, pointers => [
+		{ app => 'notes', source => 'note', uuid => 'n9', title => 'Seam tile', when => 'December 03, 2026', score => 0.80 },
+	] } };
+	my $seam = subs::guide_contract_candidates('when did I last decide the seam tile', { limit => 6 });
+	ok($seam->{'ok'}, 'the resolver finds seam candidates');
+	my ($action) = grep { ($_->{'kind'} // '') eq 'action' } @{ $seam->{'candidates'} };
+	is($action->{'do'} // '', 'record_spend', 'the seam action pointer is offered');
+	is($action->{'action_kind'} // '', 'write', 'with its action kind through the seam');
+	my ($record) = grep { ($_->{'kind'} // '') eq 'record' } @{ $seam->{'candidates'} };
+	is($record->{'uuid'} // '', 'n9', 'the seam memory pointer is offered as a record');
 }
 
 # ---------------------------------------------------------------- the score band

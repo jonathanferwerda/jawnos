@@ -1064,13 +1064,15 @@ sub pen_room_sense_answer {
 	if ($sense eq 'semantic') {
 		return { ok => 0, text => 'The semantic index is unavailable: the help index is not built.', sense => $sense }
 			unless eval { -f &subs::semantic_index_path() };
-		my $r = eval { &subs::semantic_query($question, { limit => 5 }) };
+		# Through the retrieval seam (jawnql slice 11): pointers carry
+		# title, app and kind over semantic_query.
+		my $r = eval { &subs::semantic_index_retrieve($question, limit => 5) };
 		if (!(ref $r eq 'HASH' && $r->{'ok'})) {
 			my $why = (ref $r eq 'HASH' ? ($r->{'error'} // '') : '');
 			return { ok => 0, text => 'The semantic index is unavailable' . (length $why ? ': ' . $why : '') . '.', sense => $sense };
 		}
 		my @lines;
-		foreach my $m ( @{ $r->{'matches'} || [] } ) {
+		foreach my $m ( @{ $r->{'pointers'} || [] } ) {
 			next unless ref $m eq 'HASH';
 			my $title = $m->{'title'} // $m->{'id'} // '';
 			my $app = $m->{'app'} // '';
@@ -1082,15 +1084,16 @@ sub pen_room_sense_answer {
 	if ($sense eq 'code') {
 		return { ok => 0, text => 'The code index is unavailable: the code index is off or not built.', sense => $sense }
 			unless eval { &subs::code_index_enabled() && -f &subs::code_index_path() };
-		my $r = eval { &subs::code_index_query($question, {
-			limit => 6, origin => 'human', agent => 'pen',
-		}) };
+		# Through the retrieval seam: pointers are live-read back, so a
+		# chunk whose file has gone is dropped instead of named.
+		my $r = eval { &subs::code_index_retrieve($question,
+			limit => 6, origin => 'human', agent => 'pen') };
 		if (!(ref $r eq 'HASH' && $r->{'ok'})) {
 			my $why = (ref $r eq 'HASH' ? ($r->{'error'} // '') : '');
 			return { ok => 0, text => 'The code index is unavailable' . (length $why ? ': ' . $why : '') . '.', sense => $sense };
 		}
 		my @lines;
-		foreach my $m ( @{ $r->{'matches'} || [] } ) {
+		foreach my $m ( @{ $r->{'pointers'} || [] } ) {
 			next unless ref $m eq 'HASH';
 			push @lines, sprintf('%s:%s-%s  %s %s',
 				$m->{'path'} // '', $m->{'start'} // '', $m->{'end'} // '',

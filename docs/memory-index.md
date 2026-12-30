@@ -191,3 +191,23 @@ the three indexes, each with a live-readback wrapper:
 
 The pure item mappers (`*_retrieval_item`) are pinned by `t/2295-jawnql-retrieval-seam.t`;
 the native jawnql retrieval API replaces the queries behind the same pointers.
+
+Migrated Guide/voice call sites (slice 11 remainder, job 00000889):
+`semantic_scope` (Semantic.pm, used by the Guide and VoiceFunnel) reads
+`semantic_index_retrieve`; `guide_contract_candidates` (GuideContract.pm)
+reads the semantic and memory seams; `pen_room_sense_answer` (Sent.pm) reads
+the semantic and code seams, so a code chunk whose file is gone is dropped
+instead of named. The semantic seam item therefore also carries
+`action_kind` (the read/write intent guard) and falls back to the app as
+its topic when a match has no document id. Two readers deliberately stay
+off the seam: `code_index_context` needs the whole live range through
+`coding_read_range` (the seam excerpt is capped at 400 chars), and
+`Query.pm` `_records_note` already re-reads live rows through
+`notes_fts_search` plus its SQL tombstone/visibility filters; the Guide's
+semantic re-rank likewise embeds live ledger rows, not an index. Still on
+the raw queries, as the next migration step: `Manager::help_search`'s
+memory fallback (`lib/JawnOS/Manager/Part01.pm`) and the Manager code
+sense (`lib/JawnOS/Manager/Part29.pm`). The remaining service-side work
+is the native hybrid (BM25 + quantized vector) retrieval API behind
+these wrappers in `docs/jawnql.md` slice 11/13; the Perl pointers and
+their live read-back do not change when it lands.

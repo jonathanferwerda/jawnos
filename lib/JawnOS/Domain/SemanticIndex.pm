@@ -361,11 +361,13 @@ sub semantic_index_retrieval_item {
 	return undef unless ref $m eq 'HASH';
 	my $id = defined $m->{'id'} ? "$m->{'id'}" : '';
 	my $kind = (defined $m->{'kind'} && length $m->{'kind'}) ? "$m->{'kind'}" : 'doc';
-	my $topic = (defined $m->{'topic'} && length $m->{'topic'}) ? "$m->{'topic'}" : $id;
+	my $topic = (defined $m->{'topic'} && length $m->{'topic'}) ? "$m->{'topic'}"
+		: (length $id ? $id : (defined $m->{'app'} ? "$m->{'app'}" : ''));
 	return undef unless length $topic || length $id;
 	return {
 		index => 'semantic', pointer => (length $id ? $id : "$kind:$topic"), id => $id, kind => $kind,
 		topic => $topic, app => ($m->{'app'} // ''), action => ($m->{'action'} // ''),
+		action_kind => ($m->{'action_kind'} // ''),
 		title => ($m->{'title'} // $m->{'name'} // ''),
 		excerpt => ($m->{'excerpt'} // $m->{'text'} // ''),
 		score => 0 + ($m->{'score'} || 0),

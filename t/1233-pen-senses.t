@@ -182,11 +182,13 @@ my $SENSES = [
 	local *subs::code_index_enabled = sub { return 1 };
 	local *subs::code_index_path = sub { return __FILE__ };
 	local *subs::coding_consult = sub { return { ok => 1, text => 'the seek control is in Music' } };
-	local *subs::semantic_query = sub {
-		return { ok => 1, matches => [ { title => 'Music', app => 'music', kind => 'topic', score => 0.9 } ] };
+	# The senses read through the retrieval seam (job 00000889): stub the
+	# retrieve wrappers, not the raw index queries.
+	local *subs::semantic_index_retrieve = sub {
+		return { ok => 1, pointers => [ { title => 'Music', app => 'music', kind => 'topic', score => 0.9 } ] };
 	};
-	local *subs::code_index_query = sub {
-		return { ok => 1, matches => [ { path => 'lib/X.pm', start => 1, end => 9, kind => 'sub', name => 'foo', score => 0.8 } ] };
+	local *subs::code_index_retrieve = sub {
+		return { ok => 1, pointers => [ { path => 'lib/X.pm', start => 1, end => 9, kind => 'sub', name => 'foo', score => 0.8 } ] };
 	};
 
 	my $r = subs::pen_room_sense_answer('coding', 'how does seek work?');

@@ -1656,9 +1656,14 @@ sub semantic_scope {
 	$opts = {} unless ref $opts eq 'HASH';
 	# Ask for enough rows to find the app's own topic and the best matching
 	# action; the ranking itself is unchanged.
-	my $query = &semantic_query($text, { %{$opts}, limit => 24 });
-	return { ok => 0 } unless $query->{'ok'} && ref $query->{'matches'} eq 'ARRAY' && @{ $query->{'matches'} };
-	my @matches = @{ $query->{'matches'} };
+	# Through the retrieval seam (jawnql slice 11): semantic_index_retrieve
+	# wraps semantic_query in the pointer/excerpt shape, carrying id, kind,
+	# app, action and action_kind, so the ranking below is unchanged while
+	# the index sits behind one seam the native jawnql API replaces.
+	my $query = eval { &subs::semantic_index_retrieve($text, %{$opts}, limit => 24) };
+	return { ok => 0 } unless ref $query eq 'HASH' && $query->{'ok'}
+		&& ref $query->{'pointers'} eq 'ARRAY' && @{ $query->{'pointers'} };
+	my @matches = @{ $query->{'pointers'} };
 	my $threshold = defined $opts->{'threshold'} ? $opts->{'threshold'} : $SEMANTIC_THRESHOLD;
 	my $margin = defined $opts->{'margin'} ? $opts->{'margin'} : $SEMANTIC_MARGIN;
 	my $intent = &_semantic_intent($text);

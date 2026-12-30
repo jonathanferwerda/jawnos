@@ -535,6 +535,24 @@ the bridge arguments, the one-call hit shape and the local fallback; the
 remaining piece is the socket/FFI bridge that plugs the landed Rust
 `JawncodeIndex` into `jawncode_service_lookup_set` (service/FFI owners).
 
+**Slice 11 Guide/voice retrieval migration (2026-12-30, job 00000889).**
+The Perl Guide/voice retrieval call sites now read through the retrieval
+seam landed in job 00000872: `semantic_scope` (Semantic.pm — the shared
+Guide/VoiceFunnel path) via `semantic_index_retrieve`,
+`guide_contract_candidates` (GuideContract.pm) via the semantic and memory
+seams, and `pen_room_sense_answer` (Sent.pm) via the semantic and code
+seams, so memory/code pointers keep their live-row read-back (tombstoned,
+private-app, hidden and sealed records excluded; missing code files
+dropped). The semantic seam item carries `action_kind` for the read/write
+intent guard. `code_index_context` stays on `code_index_query` because
+it needs the whole live range, not the seam's capped excerpt;
+`Query.pm` notes already live-read via `notes_fts`. Remaining: the
+Manager-side raw sites (`help_search` memory fallback in Part01, code
+sense in Part29) and the native service-side hybrid BM25 + quantized
+vector retrieval behind the same pointer shape. Pinned by
+`t/2295-jawnql-retrieval-seam.t`, `t/1436-guide-contract.t`,
+`t/1233-pen-senses.t` and `t/1211-semantic-retrieval.t`.
+
 **Slice 13 FTS/vector persistence — `JawncodeFtsIndex` (2026-12-30, job 00000786,
 partial; branch `agent/jawnql-jawncode-fts`).**
 `engine/crates/jawnql-fts/src/jawncode_fts.rs` adds `JawncodeFtsIndex`, the

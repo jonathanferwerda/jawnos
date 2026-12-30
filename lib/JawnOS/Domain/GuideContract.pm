@@ -186,9 +186,11 @@ sub guide_contract_candidates {
 	# The help/app-action index. It already carries one document per declared
 	# action, with the write/read kind, so the same query can name an app and a
 	# do. A missing or stale index is silent.
-	my $sem = eval { &semantic_query($text, { limit => 8 }) };
-	if (ref $sem eq 'HASH' && $sem->{'ok'} && ref $sem->{'matches'} eq 'ARRAY') {
-		foreach my $row ( @{ $sem->{'matches'} } ) {
+	# Through the retrieval seam (jawnql slice 11): semantic_index_retrieve
+	# wraps semantic_query; pointers carry app, action and action_kind.
+	my $sem = eval { &subs::semantic_index_retrieve($text, limit => 8) };
+	if (ref $sem eq 'HASH' && $sem->{'ok'} && ref $sem->{'pointers'} eq 'ARRAY') {
+		foreach my $row ( @{ $sem->{'pointers'} } ) {
 			next unless ref $row eq 'HASH';
 			my $app = $row->{'app'} // '';
 			my $do = $row->{'action'} // '';
@@ -226,9 +228,9 @@ sub guide_contract_candidates {
 	if ($memory && $text =~ /\b(?:when|last|first|remember|decided?|talked?|said|note|meeting|receipt|bought|paid|where|who)\b/i) {
 		my $path = eval { &memory_index_path() };
 		if (defined $path && length $path && -f $path) {
-			my $mem = eval { &memory_index_query($text, { limit => 3 }) };
-			if (ref $mem eq 'HASH' && $mem->{'ok'} && ref $mem->{'matches'} eq 'ARRAY') {
-				foreach my $hit ( @{ $mem->{'matches'} } ) {
+			my $mem = eval { &subs::memory_index_retrieve($text, limit => 3) };
+			if (ref $mem eq 'HASH' && $mem->{'ok'} && ref $mem->{'pointers'} eq 'ARRAY') {
+				foreach my $hit ( @{ $mem->{'pointers'} } ) {
 					next unless ref $hit eq 'HASH';
 					# The index names a note or an appointment; that source is the kind
 					# the prompt should offer, so the model never has to infer it from
