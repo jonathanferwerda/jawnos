@@ -1290,26 +1290,75 @@ fn apply_preedit_draw(
     chars.into_iter().collect()
 }
 
-fn open_ime(
-    display: *mut Display,
-    window: Window,
-) -> (*mut Xim, *mut Xic, Option<Box<ImeState>>) {
-    unsafe {
-        // Load XMODIFIERS (for example @im=ibus). Without this XOpenIM uses
-        // Xlib's built-in local XIM and never reaches the session's input
-        // method server.
-        XSetLocaleModifiers(b"\0".as_ptr() as *const c_char);
+/// XIM modifiers naming the ibus bridge the house desktop runs; tried first
+/// when the session did not export XMODIFIERS.
+const DEFAULT_XMODIFIERS: &str = "@im=ibus";
+/// Xlib's built-in local XIM: the fallback when the configured bridge is not
+/// running, so typing still works (without compose/dead keys).
+const LOCAL_XMODIFIERS: &str = "@im=local";
+
+/// The modifier lists `XOpenIM` should try, in order. An empty string asks
+/// Xlib to read XMODIFIERS itself (the existing environment-driven path);
+/// when the session exported no XMODIFIERS, try the ibus bridge first and the
+/// built-in local XIM second. A session value always wins; if its server is
+/// missing, the second entry still leaves a working local input method.
+fn locale_modifier_candidates(xmodifiers: Option<&str>) -> Vec<&'static str> {
+    match xmodifiers.map(str::trim) {
+        Some(value) if !value.is_empty() => vec!["", LOCAL_XMODIFIERS],
+        _ => vec![DEFAULT_XMODIFIERS, ""],
     }
-    let res_name = CString::new("jawnos-desktop").unwrap();
-    let res_class = CString::new("JawnOS").unwrap();
-    let im = unsafe {
+}
+
+/// Apply one modifier list and open the input method on `display`.
+fn open_im(
+    display: *mut Display,
+    res_name: &CString,
+    res_class: &CString,
+    modifier_list: &str,
+) -> *mut Xim {
+    unsafe {
+        if modifier_list.is_empty() {
+            // Empty: Xlib reads XMODIFIERS (or selects the built-in local XIM
+            // when it is unset).
+            XSetLocaleModifiers(b"\0".as_ptr() as *const c_char);
+        } else {
+            match CString::new(modifier_list) {
+                Ok(modifiers) => {
+                    XSetLocaleModifiers(modifiers.as_ptr());
+                }
+                Err(_) => {
+                    XSetLocaleModifiers(b"\0".as_ptr() as *const c_char);
+                }
+            }
+        }
         XOpenIM(
             display,
             ptr::null_mut(),
             res_name.as_ptr() as *mut c_char,
             res_class.as_ptr() as *mut c_char,
         )
-    };
+    }
+}
+
+fn open_ime(
+    display: *mut Display,
+    window: Window,
+) -> (*mut Xim, *mut Xic, Option<Box<ImeState>>) {
+    let res_name = CString::new("jawnos-desktop").unwrap();
+    let res_class = CString::new("JawnOS").unwrap();
+    // Load XMODIFIERS (for example @im=ibus); without this XOpenIM never
+    // reaches the session's input method server. A session that exported no
+    // XMODIFIERS still gets the ibus bridge by name, and a dead server falls
+    // back to Xlib's built-in local XIM rather than leaving the window with
+    // no input method at all.
+    let xmodifiers = std::env::var("XMODIFIERS").ok();
+    let mut im = ptr::null_mut();
+    for modifier_list in locale_modifier_candidates(xmodifiers.as_deref()) {
+        im = open_im(display, &res_name, &res_class, modifier_list);
+        if !im.is_null() {
+            break;
+        }
+    }
     if im.is_null() {
         return (ptr::null_mut(), ptr::null_mut(), None);
     }
@@ -1481,6 +1530,25 @@ mod tests {
         assert_eq!(apply_preedit_draw("漢字", 1, 1, ""), "漢");
         assert_eq!(apply_preedit_draw("かな", 1, -1, ""), "か");
         assert_eq!(apply_preedit_draw("ab", 9, 0, "!"), "ab!");
+    }
+
+    #[test]
+    fn open_ime_tries_ibus_when_session_exports_no_xmodifiers() {
+        assert_eq!(locale_modifier_candidates(None), vec!["@im=ibus", ""]);
+        assert_eq!(locale_modifier_candidates(Some("")), vec!["@im=ibus", ""]);
+        assert_eq!(locale_modifier_candidates(Some("   ")), vec!["@im=ibus", ""]);
+    }
+
+    #[test]
+    fn open_ime_honors_a_session_xmodifiers_before_the_local_fallback() {
+        assert_eq!(
+            locale_modifier_candidates(Some("@im=fcitx")),
+            vec!["", "@im=local"]
+        );
+        assert_eq!(
+            locale_modifier_candidates(Some("@im=ibus")),
+            vec!["", "@im=local"]
+        );
     }
 
     #[test]

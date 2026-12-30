@@ -5829,6 +5829,20 @@ compiled for Android.
   0 failures). Tests: `t/2101-jawn-ui-engine.t`, `t/2109-web-engine-build.t`,
   `desktop/tests/test_jawn_web_shell.py`.
 
+- **X11 IME reaches the ibus bridge without session exports (job 00000770):**
+  `x11.rs` `open_ime` gives a graphical session that exported no `XMODIFIERS`
+  the ibus XIM bridge anyway: it tries `@im=ibus` first, then Xlib's built-in
+  local XIM; when the session does export a value it is tried first and
+  `@im=local` is the fallback if that server is not running. The house
+  launcher half (`ime_setup.py` env defaults + detached `ibus-daemon -drxR`)
+  landed in v0.1.7878; on the laptop `vivotop` the running `jawnos-desktop`
+  now carries `XMODIFIERS=@im=ibus`/`GTK_IM_MODULE=ibus`/`QT_IM_MODULE=ibus`,
+  `ibus-daemon -drxR`/`ibus-x11` run, and `xprop -root XIM_SERVERS` reports
+  `@server=ibus` on `:0`. Tests: `x11.rs`
+  `open_ime_tries_ibus_when_session_exports_no_xmodifiers` and
+  `open_ime_honors_a_session_xmodifiers_before_the_local_fallback`.
+  `docs/webengine-interface.md` carries the full note.
+
 ### A4.6/A4.5 five slices landed 2026-12-25
 
 - **A4.6 jawnjs ES modules landed 2026-12-25 (job 00000053):** the parser and
