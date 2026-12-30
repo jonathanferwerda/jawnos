@@ -995,19 +995,33 @@ device class leaf, battery 10% and the 4 MiB cache) are green;
 `t/jawnql-service.t` pins the new surface. Remaining for slice 6: sharing the
 adaptive page cache inside the daemon loop, the Android Java wrapper around
 `--state-file` (outside this repo), and Windows named-pipe packaging.
-- **Slice 6b JDoc value/codec (719, branch `agent/jawnql-jdoc`):**
-  `jawnql-types` grows the native document value (`Decimal`, `Uuid`, `Time`
-  variants, canonical decimal, doc_get/doc_exists/doc_keys/doc_array_each/
-  doc_set and the path parser) and `jawnql-codec::jdoc` implements canonical
-  JDoc v1 encode/decode, the interned sorted key table and overflow table,
-  offset-walking partial path reads, `JdocLimits` (`JDOC_MALFORMED`/
-  `JDOC_LIMIT`), SHA-256 canonical hash and the JSON text edge. The four
-  §12.6 vectors, every tag round-trip and malformed/limit fuzzing are pinned
-  by crate tests; `docs/jawnql-format.md` §12.7 records the API. Remaining
-  under 00000719: storage DOCUMENT/page wiring, path expression indexes in
-  the planner, JSON1 over native documents with SQLite differential parity,
-  JSON column/view migration, the JawnOS::DB adapter and the scorecard row
-  (with slices 3/4 and the owned paths there).
+- **Slice 6b JDoc value/codec, planner path indexes, JSON1 dispatch and DataQuery helpers (719, branch `agent/jawnql-jdoc`, child jobs 815/823/825):**
+  Landed in parts: `jawnql-types` native document value (`Decimal`/`Uuid`/`Time`,
+  canonical decimal, the doc_get/doc_exists/doc_keys/doc_array_each/doc_set/doc_remove
+  path API and doc_index_value/doc_compound_key/doc_multikey_values/doc_index_entries
+  index-key extraction, path parser); `jawnql-codec::jdoc` canonical JDoc v1
+  encode/decode (36-byte header, interned sorted key table and overflow table,
+  offset-walking partial path reads, `JdocLimits`/`JDOC_MALFORMED`/`JDOC_LIMIT`,
+  SHA-256 canonical hash, `to_json_text`, `OverflowRef`/`OverflowResolver`) and
+  `jdoc_ops` (`from_json_text`, `encode_index_key`, `compare_index_keys`, JSON1 value
+  helpers; SQLite 3.46.1 fixture `t/fixtures/jawnql-jdoc-json1.json`);
+  `jawnql-planner::path_index` (`PathIndexSpec` single/compound/unique/partial/
+  multi-key, predicate extraction, `match_path_index`, `lower_path_index` ->
+  `Plan::PathIndexLookup` + residual `Filter`, ORDER/GROUP matching) v0.1.7930;
+  `jawnql-functions::json_doc` JSON1 SQL dispatch over native JDoc BLOBs and legacy
+  text (`is_jdoc`, bridge, json_valid/type/extract/object/array/each, additive
+  `eval_scalar` branches) v0.1.7938; `JawnOS::Domain::DataQuery`
+  `data_query_json_path`/`extract_sql`/`type_sql`/`valid_sql`/`each_sql`/
+  `object_sql`/`array_sql` + `Domain/Loader.pm` + `t/667-data-query.t` v0.1.7965;
+  the 6b SQLite baseline scorecard row in `docs/jawnql-scorecard.md` v0.1.7946;
+  `docs/jawnql-format.md` §12.7 records the API, the four §12.6 vectors,
+  round-trip/malformed/limit tests and the fixture.
+  Remaining under 00000719: storage DOCUMENT/doc_store page wiring and the first
+  storage path index (Fran/703), JSON column/view migration in `database/schema.sql`,
+  `DataCatalog.pm` and DataQuery coercion (Pedro/704), the `JawnOS::DB` adapter
+  (Fran/703), additional JSON1 document differential cases in
+  `t/fixtures/jawnql-dialect.sql` / `t/fixtures/jawnql-differential.json`, and the
+  jawnql bench side of the scorecard row.
 - **Slice 3 storage rows/codec (703 part, branch `agent/jawnql-s3`, slice job 795):**
   `jawnql-storage` gains `row.rs`, the compact typed/dynamic row and value codec of
   decision 15: a varint column count, NULL bitmap, per-value tags for
