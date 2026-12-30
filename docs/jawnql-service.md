@@ -84,7 +84,7 @@ splits. Every reply echoes the request id.
 
 | Opcode | Value | Direction | Meaning |
 |---|---|---|---|
-| `Hello` | 1 | request | Register a process session; reply `u64 session_id | 16-byte token`. Body: `u16 name_len | name | u16 protocol_version` (currently 1). |
+| `Hello` | 1 | request | Register a process session; reply `u64 session_id | 16-byte token`. Body: `u16 name_len | name | u16 protocol_version`; a missing or different version is refused with `SVC_BAD_FRAME` before a session or token is issued (currently 1). |
 | `Auth` | 2 | request | Re-authenticate an existing session. |
 | `Query` | 3 | request | Read body (see below). |
 | `Commit` | 4 | request | Write body; reply `u64 commit id`. |

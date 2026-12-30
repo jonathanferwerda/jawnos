@@ -716,6 +716,18 @@ impl<H: ServiceHandler> ServiceCore<H> {
                     .get(2..2 + name_len)
                     .ok_or_else(|| ServiceError::BadFrame("short hello name".to_string()))?;
                 let name = String::from_utf8_lossy(name_bytes).into_owned();
+                // A client must speak this service's protocol version; the
+                // check runs before a session or token is issued.
+                let version_at = 2 + name_len;
+                let version_bytes = frame.payload.get(version_at..version_at + 2).ok_or_else(|| {
+                    ServiceError::BadFrame("hello missing protocol version".to_string())
+                })?;
+                let version = u16::from_le_bytes(version_bytes.try_into().expect("2 bytes"));
+                if version != PROTOCOL_VERSION {
+                    return Err(ServiceError::BadFrame(format!(
+                        "unsupported protocol version {version} (service speaks {PROTOCOL_VERSION})"
+                    )));
+                }
                 let (session_id, token) = self.registry.hello(&name);
                 let mut payload = Vec::new();
                 payload.extend_from_slice(&session_id.to_le_bytes());
@@ -1178,5 +1190,41 @@ mod tests {
         assert_ne!(token_a1, token_b1, "seed changes issued tokens");
         assert!(a.authenticate(id_a1, &token_a1));
         assert!(!a.authenticate(id_a1, &token_a2), "tokens are per-session");
+    }
+
+    #[test]
+    fn hello_requires_the_service_protocol_version() {
+        let mut core = ServiceCore::new(StubHandler::default(), 0x5eed);
+
+        // A client built for another protocol version is refused before a
+        // session or token is issued.
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&3u16.to_le_bytes());
+        payload.extend_from_slice(b"old");
+        payload.extend_from_slice(&(PROTOCOL_VERSION + 1).to_le_bytes());
+        let err = core
+            .handle(&Frame::new(Opcode::Hello, 1, payload))
+            .unwrap_err();
+        assert_eq!(err.code(), "SVC_BAD_FRAME");
+        assert!(err.to_string().contains("unsupported protocol version"), "{err}");
+        assert!(
+            core.registry().is_empty(),
+            "no session is registered for a refused hello"
+        );
+
+        // A hello with no version field is refused too.
+        let mut short = Vec::new();
+        short.extend_from_slice(&3u16.to_le_bytes());
+        short.extend_from_slice(b"old");
+        let err = core.handle(&Frame::new(Opcode::Hello, 2, short)).unwrap_err();
+        assert!(err.to_string().contains("missing protocol version"), "{err}");
+        assert!(core.registry().is_empty());
+
+        // The current protocol version is accepted.
+        let reply = core
+            .handle(&Frame::new(Opcode::Hello, 3, encode_hello("current")))
+            .unwrap();
+        assert_eq!(reply.opcode, Opcode::Result);
+        assert_eq!(core.registry().len(), 1);
     }
 }

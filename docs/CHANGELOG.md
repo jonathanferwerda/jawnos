@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7994 - jawnql slice 6: Hello handshake checks the service protocol version (job 00000783)
 - v0.1.7993 - jawnql slice 8: encrypted content-defined chunk store core
 - v0.1.7992 - jawnql slice 2: name the new txn stress/recovery tests in t/jawnql-txn.t
 - jawnql-txn: add slice 2 stress and recovery integration tests
