@@ -353,4 +353,46 @@ sub semantic_index_learned_count {
 	return ref $docs eq 'ARRAY' ? scalar @{$docs} : 0;
 }
 
+# One retrieval-seam item from a semantic query match (jawnql slice 11, job
+# 00000872): the document pointer, kind, title and live excerpt in the same
+# shape as the memory and code seams.
+sub semantic_index_retrieval_item {
+	my ($m) = @_;
+	return undef unless ref $m eq 'HASH';
+	my $id = defined $m->{'id'} ? "$m->{'id'}" : '';
+	my $kind = (defined $m->{'kind'} && length $m->{'kind'}) ? "$m->{'kind'}" : 'doc';
+	my $topic = (defined $m->{'topic'} && length $m->{'topic'}) ? "$m->{'topic'}" : $id;
+	return undef unless length $topic || length $id;
+	return {
+		index => 'semantic', pointer => (length $id ? $id : "$kind:$topic"), id => $id, kind => $kind,
+		topic => $topic, app => ($m->{'app'} // ''), action => ($m->{'action'} // ''),
+		title => ($m->{'title'} // $m->{'name'} // ''),
+		excerpt => ($m->{'excerpt'} // $m->{'text'} // ''),
+		score => 0 + ($m->{'score'} || 0),
+	};
+}
+
+# The Guide/voice retrieval seam (jawnql slice 11, job 00000872): pointers and
+# excerpts over semantic_query (Semantic.pm) in the memory/code seam shape.
+# The semantic corpus is help topics and app actions (no per-row private or
+# sealed store), so the match's own document hash is the live excerpt. The
+# native jawnql retrieval API replaces the query behind this seam.
+sub semantic_index_retrieve {
+	my ($text, %opts) = @_;
+	my $res = &subs::semantic_query($text, \%opts);
+	unless (ref $res eq 'HASH' && $res->{'ok'}) {
+		my $err = (ref $res eq 'HASH' && defined $res->{'error'}) ? "$res->{'error'}" : 'query failed';
+		return { ok => 0, index => 'semantic', error => $err };
+	}
+	my @pointers;
+	foreach my $m ( @{ $res->{'matches'} || [] } ) {
+		my $item = &semantic_index_retrieval_item($m);
+		push @pointers, $item if $item;
+	}
+	return {
+		ok => 1, index => 'semantic', backend => $res->{'backend'}, dim => $res->{'dim'},
+		pointers => \@pointers,
+	};
+}
+
 1;

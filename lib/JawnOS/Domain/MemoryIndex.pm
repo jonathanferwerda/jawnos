@@ -1284,4 +1284,45 @@ sub memory_index_tick {
 	return $ok;
 }
 
+# One retrieval-seam item from a memory query match (jawnql slice 11, job
+# 00000872): a stable pointer (`note:<uuid>` / `appointment:<uuid>`) plus the
+# live title and excerpt. memory_index_query already re-reads each record live
+# through memory_index_record_text, so tombstoned, private-app, hidden and
+# sealed/unreadable rows are excluded before a match reaches this seam.
+sub memory_index_retrieval_item {
+	my ($m) = @_;
+	return undef unless ref $m eq 'HASH';
+	my $source = defined $m->{'source'} ? "$m->{'source'}" : '';
+	my $uuid = defined $m->{'uuid'} ? "$m->{'uuid'}" : '';
+	return undef unless length $source && length $uuid;
+	return {
+		index => 'memory', pointer => "$source:$uuid",
+		source => $source, uuid => $uuid,
+		app => ($m->{'app'} // ''), ts => 0 + ($m->{'ts'} || 0),
+		title => ($m->{'title'} // ''), excerpt => ($m->{'excerpt'} // ''),
+		when => $m->{'when'}, score => 0 + ($m->{'score'} || 0),
+	};
+}
+
+# The Guide/voice retrieval seam (jawnql slice 11, job 00000872): a uniform
+# pointer/excerpt list over memory_index_query. The native jawnql retrieval API
+# replaces the query behind the same pointer shape.
+sub memory_index_retrieve {
+	my ($text, %opts) = @_;
+	my $res = &memory_index_query($text, \%opts);
+	unless (ref $res eq 'HASH' && $res->{'ok'}) {
+		my $err = (ref $res eq 'HASH' && defined $res->{'error'}) ? "$res->{'error'}" : 'query failed';
+		return { ok => 0, index => 'memory', error => $err };
+	}
+	my @pointers;
+	foreach my $m ( @{ $res->{'matches'} || [] } ) {
+		my $item = &memory_index_retrieval_item($m);
+		push @pointers, $item if $item;
+	}
+	return {
+		ok => 1, index => 'memory', model => $res->{'model'}, backend => $res->{'backend'},
+		degraded => ($res->{'degraded'} ? 1 : 0), pointers => \@pointers,
+	};
+}
+
 1;

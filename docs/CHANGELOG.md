@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8043 - jawnql slice 11: retrieval seam helper over the three indexes
 - v0.1.8042 - jawnql slice 6b storage: verify path-index lookups resolve to their documents (job 00000719 partial)
 - v0.1.8041 - downloads: the app release names 0.118.584 (jawnos-app-1582-0.118.584.apk)
 - v0.1.8040 - jawnql-planner: support ALTER TABLE RENAME TO Final minimal slice 3 increment for assignment 00000785. Catalog table renames now update dependent index metadata, and apply_ddl accepts RENAME TO alongside ADD COLUMN. Unsupported constraints and executor integration remain.

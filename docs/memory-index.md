@@ -171,3 +171,23 @@ rather than anecdotal.
   `--days`; it starts at the audit marker) before adding mail or chat to the corpus.
 - A `recall`-shaped prompt block that cites the record by app and date, once
   the model path is ready to choose between `find`, `records` and memory.
+
+## Retrieval seam (jawnql slice 11, job 00000872)
+
+The Guide/voice retrieval migration seam is one pointer/excerpt item shape across
+the three indexes, each with a live-readback wrapper:
+
+- `memory_index_retrieve($text, %opts)` (MemoryIndex.pm) wraps `memory_index_query`,
+  which re-reads each matched record live through `memory_index_record_text`, so
+  tombstoned, private-app, hidden and sealed/unreadable rows are excluded; each
+  item is `{ index => 'memory', pointer => 'note:<uuid>' | 'appointment:<uuid>',
+  title, excerpt, when, score }`.
+- `code_index_retrieve($text, %opts)` (CodeIndex.pm) wraps `code_index_query`:
+  a source chunk points at `path:start-end` and its lines are read back from the
+  live checkout (a missing file is dropped); a job/message chunk keeps its store
+  id `job#<id>` / `message#<id>` and is dropped when its record file is gone.
+- `semantic_index_retrieve($text, %opts)` (SemanticIndex.pm) wraps
+  `semantic_query` (Semantic.pm) over the help/app-action corpus.
+
+The pure item mappers (`*_retrieval_item`) are pinned by `t/2295-jawnql-retrieval-seam.t`;
+the native jawnql retrieval API replaces the queries behind the same pointers.

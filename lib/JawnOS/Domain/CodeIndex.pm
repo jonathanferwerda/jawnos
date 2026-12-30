@@ -2037,4 +2037,70 @@ sub _code_index_cosine {
 	return $dot / sqrt($na * $nb);
 }
 
+# One retrieval-seam item from a code query match (jawnql slice 11, job
+# 00000872): `path:start-end` for a source chunk; the store id for a job or
+# message chunk. Excerpt and live readback are filled by code_index_retrieve.
+sub code_index_retrieval_item {
+	my ($m) = @_;
+	return undef unless ref $m eq 'HASH';
+	my $id = defined $m->{'id'} ? "$m->{'id'}" : '';
+	my $path = defined $m->{'path'} ? "$m->{'path'}" : '';
+	my $kind = defined $m->{'kind'} ? "$m->{'kind'}" : '';
+	return undef unless length $id || length $path;
+	my $start = 0 + ($m->{'start'} || 0);
+	my $end = 0 + ($m->{'end'} || 0);
+	my $pointer = length $id ? $id : $path;
+	$pointer = "$path:$start-$end"
+		if $kind ne 'job' && $kind ne 'message' && length $path && $start > 0;
+	return {
+		index => 'code', pointer => $pointer, id => $id, path => $path,
+		name => ($m->{'name'} // ''), kind => $kind, start => $start, end => $end,
+		excerpt => ($m->{'excerpt'} // ''), score => 0 + ($m->{'score'} || 0),
+	};
+}
+
+# The Guide/Coding retrieval seam (jawnql slice 11, job 00000872): pointers and
+# live excerpts over code_index_query. A source chunk's lines are read back
+# from the live checkout and a missing file is dropped; a job or message chunk
+# whose store record is gone is dropped. Pass `repo` for a checkout other than
+# the current directory.
+sub code_index_retrieve {
+	my ($text, %opts) = @_;
+	my $res = &code_index_query($text, \%opts);
+	unless (ref $res eq 'HASH' && $res->{'ok'}) {
+		my $err = (ref $res eq 'HASH' && defined $res->{'error'}) ? "$res->{'error'}" : 'query failed';
+		return { ok => 0, index => 'code', error => $err };
+	}
+	my $repo = (defined $opts{'repo'} && !ref $opts{'repo'} && length $opts{'repo'}) ? $opts{'repo'} : '.';
+	my @pointers;
+	foreach my $m ( @{ $res->{'matches'} || [] } ) {
+		my $item = &code_index_retrieval_item($m);
+		next unless $item;
+		my $kind = $item->{'kind'} // '';
+		my $path = $item->{'path'} // '';
+		if ($kind eq 'job' || $kind eq 'message') {
+			next if length $path && $path =~ m{/} && !-f $path && !-f "$repo/$path";
+		}
+		elsif (length $path) {
+			my $live = "$repo/$path";
+			next unless -f $live;
+			if ($item->{'start'} > 0 && $item->{'end'} >= $item->{'start'}) {
+				my $ex = '';
+				eval {
+					open(my $fh, '<', $live) or die "open: $!";
+					my @lines = <$fh>;
+					close $fh;
+					my @slice = @lines[ $item->{'start'} - 1 .. $item->{'end'} - 1 ];
+					$ex = join('', grep { defined } @slice);
+					1;
+				};
+				$ex = substr($ex, 0, 400) if length $ex > 400;
+				$item->{'excerpt'} = $ex if length $ex;
+			}
+		}
+		push @pointers, $item;
+	}
+	return { ok => 1, index => 'code', model => $res->{'model'}, pointers => \@pointers };
+}
+
 1;
