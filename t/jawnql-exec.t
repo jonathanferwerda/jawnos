@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-exec/ engine/crates/jawnql-exec/src/lib.rs engine/crates/jawnql-exec/src/planner.rs engine/crates/jawnql-exec/Cargo.toml
+# tests-for: engine/crates/jawnql-exec/ engine/crates/jawnql-exec/src/lib.rs engine/crates/jawnql-exec/src/planner.rs engine/crates/jawnql-exec/src/store_scan.rs engine/crates/jawnql-exec/Cargo.toml
 # covers:    jawnql slice 4 (job 704, docs/jawnql.md) part 1 (executor):
 #            the logical Plan (scan/filter/project/hash join/group-by
 #            aggregate/sort/limit), Expr evaluation with SQL three-valued
@@ -46,6 +46,11 @@ like($lib, qr/EXEC_UNSUPPORTED_PLAN/, 'unsupported-plan stable code is carried')
 like($lib, qr/EXEC_UNKNOWN_COLUMN/, 'unknown-column stable code is carried');
 like($lib, qr/EXEC_UNKNOWN_INDEX/, 'unknown-index stable code is carried');
 like(slurp("$crate/src/planner.rs"), qr/pub fn compile_plan\(/, 'planner plan compilation is public');
+like($cargo_toml, qr/jawnql-storage/, 'exec depends on the storage crate');
+like($lib, qr/pub mod store_scan;/, 'the storage scan module is public');
+like($lib, qr/EXEC_UNSUPPORTED_VALUE/, 'unsupported-value stable code is carried');
+like(slurp("$crate/src/store_scan.rs"), qr/pub fn load_table\(/, 'storage table loading is public');
+like(slurp("$crate/src/store_scan.rs"), qr/pub fn execute_over_storage\(/, 'storage-backed execution is public');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

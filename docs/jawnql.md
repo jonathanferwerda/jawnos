@@ -717,6 +717,20 @@ with no gate regression; the cutover gate compares the live house snapshot befor
   including a parsed and lowered SQL SELECT executed end to end. Joins, aggregates,
   storage-backed scans/CRUD, direct typed CRUD and the `JawnOS::DB` adapter remain.
 
+- **Slice 3 storage-backed scan increment (2026-12-30, job 00000785):** `jawnql-exec::store_scan`
+  loads a committed `jawnql-storage` table directory (its storage `TableDef` and current
+  directory page) into the executor's in-memory table and runs a compiled planner plan
+  over it: `StorageSource`, `load_table` and `execute_over_storage`. Storage rows keep
+  their storage code on failure, NULL cells become SQL NULL, SQLite storage classes
+  convert directly (BOOLEAN as 1/0) and untyped JDoc values refused
+  (`EXEC_UNSUPPORTED_VALUE`). The bridge's `IS NOT NULL` now lowers to
+  `(expr IS NULL) = 0`, so NULL rows no longer satisfy it (the previous `<> 0`
+  yielded NULL there). `jawnql-exec` now depends on `jawnql-storage`; the crate
+  passes 13 unit tests, including reopening a committed encrypted store, lowering a SQL
+  SELECT, compiling it and executing it over the persisted rows. Page-backed cursors,
+  joins/aggregates/DML execution, storage-backed CRUD writes, direct typed CRUD and
+  the `JawnOS::DB` adapter remain.
+
 ### Guide and voice retrieval
 
 Today the Guide and voice touch four derived stores (`docs/memory-index.md`): `Semantic.pm` /

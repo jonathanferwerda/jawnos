@@ -345,7 +345,7 @@ fn compile_expr(expr: &PlanExpr, layout: &[Option<String>]) -> Result<Expr, Exec
                 PlanUnOp::IsNull => Ok(Expr::IsNull(Box::new(inner))),
                 PlanUnOp::IsNotNull => Ok(Expr::Binary(
                     Box::new(Expr::IsNull(Box::new(inner))),
-                    BinOp::Ne,
+                    BinOp::Eq,
                     Box::new(Expr::Literal(Value::Int(0))),
                 )),
             }
@@ -396,7 +396,7 @@ fn compile_expr(expr: &PlanExpr, layout: &[Option<String>]) -> Result<Expr, Exec
     }
 }
 
-fn convert_value(value: &PlanValue) -> Result<Value, ExecError> {
+pub(crate) fn convert_value(value: &PlanValue) -> Result<Value, ExecError> {
     match value {
         PlanValue::Null => Ok(Value::Null),
         // SQLite has no BOOLEAN storage class: TRUE/FALSE are 1/0.
@@ -405,8 +405,8 @@ fn convert_value(value: &PlanValue) -> Result<Value, ExecError> {
         PlanValue::Float(number) => Ok(Value::Real(*number)),
         PlanValue::Text(text) => Ok(Value::Text(text.clone())),
         PlanValue::Bytes(bytes) => Ok(Value::Blob(bytes.clone())),
-        other => Err(ExecError::UnsupportedPlan(format!(
-            "literal {other:?} has no SQLite storage class in the executor yet"
+        other => Err(ExecError::UnsupportedValue(format!(
+            "value {other:?} has no SQLite storage class in the executor yet"
         ))),
     }
 }
@@ -627,6 +627,14 @@ mod tests {
         let di = [Value::Int(4), t("di"), Value::Null, t("oslo")];
         assert_eq!(eval_expr(&compiled, &amy).unwrap(), Value::Int(1));
         assert_eq!(eval_expr(&compiled, &di).unwrap(), Value::Int(0));
+
+        let is_not_null = PlanExpr::Unary {
+            op: PlanUnOp::IsNotNull,
+            expr: Box::new(PlanExpr::col("age")),
+        };
+        let compiled_not_null = compile_expr(&is_not_null, &layout).unwrap();
+        assert_eq!(eval_expr(&compiled_not_null, &amy).unwrap(), Value::Int(1));
+        assert_eq!(eval_expr(&compiled_not_null, &di).unwrap(), Value::Int(0));
 
         let not_bool = PlanExpr::Unary {
             op: PlanUnOp::Not,

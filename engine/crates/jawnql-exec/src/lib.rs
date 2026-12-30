@@ -20,9 +20,11 @@
 //! * aggregates group with NULLs together and preserve first-seen group
 //!   order; `COUNT(*)` counts rows, `count(col)` counts non-nulls.
 //!
-//! Persistent execution over the storage slice (job 701) replaces the
-//! in-memory scan source with page-backed cursors; the plan/expression
-//! semantics and their tests carry over unchanged.
+//! Persistent execution over the storage slice (job 701) starts with
+//! [`store_scan`], which loads rows from a committed `jawnql-storage` table
+//! directory into an in-memory table; page-backed cursors replace the load
+//! later, and the plan/expression semantics and their tests carry over
+//! unchanged.
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -31,6 +33,7 @@ use std::fmt;
 use jawnql_functions::{
     cast_value, cmp_values, eval_aggregate, eval_scalar, values_equal, FuncError, Value,
 };
+use jawnql_storage::StorageError;
 
 /// Package/crate name for per-crate `-p` test selection and build_jawnql.pl.
 pub const CRATE_NAME: &str = "jawnql-exec";
@@ -39,6 +42,7 @@ pub const CRATE_NAME: &str = "jawnql-exec";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub mod planner;
+pub mod store_scan;
 
 /// Why execution was refused.
 #[derive(Debug, Clone, PartialEq)]
@@ -57,6 +61,10 @@ pub enum ExecError {
     UnknownColumn(String),
     /// An IndexLookup names an index the planner catalog does not have.
     UnknownIndex(String),
+    /// A storage-backed scan failed (code delegated).
+    Storage(StorageError),
+    /// A value has no SQLite storage class in the executor yet.
+    UnsupportedValue(String),
 }
 
 impl ExecError {
@@ -70,6 +78,8 @@ impl ExecError {
             ExecError::UnsupportedPlan(_) => "EXEC_UNSUPPORTED_PLAN",
             ExecError::UnknownColumn(_) => "EXEC_UNKNOWN_COLUMN",
             ExecError::UnknownIndex(_) => "EXEC_UNKNOWN_INDEX",
+            ExecError::Storage(inner) => inner.code,
+            ExecError::UnsupportedValue(_) => "EXEC_UNSUPPORTED_VALUE",
         }
     }
 }
@@ -84,6 +94,8 @@ impl fmt::Display for ExecError {
             ExecError::UnsupportedPlan(what) => write!(f, "unsupported planner plan: {}", what),
             ExecError::UnknownColumn(name) => write!(f, "no such column: {}", name),
             ExecError::UnknownIndex(name) => write!(f, "no such index: {}", name),
+            ExecError::Storage(inner) => write!(f, "{}", inner),
+            ExecError::UnsupportedValue(what) => write!(f, "unsupported value: {}", what),
         }
     }
 }

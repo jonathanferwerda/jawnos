@@ -1675,6 +1675,7 @@ dependencies = [
  "jawnql-functions",
  "jawnql-planner",
  "jawnql-sql-parser",
+ "jawnql-storage",
  "jawnql-types",
 ]
 

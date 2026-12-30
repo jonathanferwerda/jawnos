@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8091 - jawnql-exec: storage-backed scan over a committed jawnql-storage table directory (jawnql slice 3, job 00000785)
 - v0.1.8090 - downloads: the app release names 0.118.603 (jawnos-app-1601-0.118.603.apk)
 - v0.1.8089 - automatic build from 422c3e047c
 - v0.1.8088 - jawnql slice 6b remainder: JSON column migration and JDoc coercion (job 00000867)

@@ -14,6 +14,7 @@ path = "src/lib.rs"
 jawnql-types = { path = "../jawnql-types" }
 jawnql-functions = { path = "../jawnql-functions" }
 jawnql-planner = { path = "../jawnql-planner" }
+jawnql-storage = { path = "../jawnql-storage" }
 
 [dev-dependencies]
 jawnql-sql-parser = { path = "../jawnql-sql-parser" }
