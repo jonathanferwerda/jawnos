@@ -374,4 +374,31 @@ like(text($wmsgs->[7]), qr/\Arefused: survey budget spent/,
 	'the next read is still refused - a team wait neither resets nor spends the survey');
 
 
+# --- a tool pulse renews the agent's active team assignment lease -------------
+my $PS = 'pulsescope001';
+my ($pscode, $psmsgs, $pserr) = run_mcp_steps($repo, {},
+	call(1, 'jawnos_team', { action => 'create', id => 'pulseteam', task => 'pulse', scope => $PS }),
+);
+is($pscode, 0, 'pulse identity session exits 0') or diag("stderr: $pserr");
+my ($pagent) = text($psmsgs->[0]) =~ /"leader"\s*:\s*"([^"]+)"/;
+$pagent = '' unless defined $pagent;
+ok(length $pagent, 'the MCP team create reports the acting agent as leader') or diag(text($psmsgs->[0]));
+my $pcommon = "$repo/.git";
+subs::agent_team_add_member($pcommon, 'pulseteam', 'lead-pulse', role => 'worker');
+my ($pa2, $pae2) = subs::agent_team_send($pcommon, 'pulseteam', 'lead-pulse', "team:pulseteam/$pagent",
+	'pulse job', type => 'assign', priority => 'high');
+ok(!$pae2 && $pa2->{correlation_id}, 'pulse assignment sent') or diag("pae2=$pae2");
+my $pcorr = $pa2->{correlation_id};
+my ($pr0, $pre0) = subs::agent_team_load($pcommon, 'pulseteam');
+$pr0->{assignments}{$pcorr}{lease_until} = time() - 10;
+$pr0->{members}{$pagent}{last_seen} = time() - 500;
+subs::agent_team_save($pcommon, $pr0);
+my ($pcode2, $pmsgs2, $perr2) = run_mcp_steps($repo, {},
+	call(1, 'jawnos_claims', { action => 'list', scope => $PS }),
+);
+is($pcode2, 0, 'pulse tool call session exits 0') or diag("stderr: $perr2");
+my ($pr1, $pre1) = subs::agent_team_load($pcommon, 'pulseteam');
+cmp_ok($pr1->{assignments}{$pcorr}{lease_until}, '>', time(), 'an MCP tool pulse renews the active assignment lease');
+ok($pr1->{members}{$pagent}{last_seen} >= time() - 2, 'and refreshes the member last_seen');
+
 done_testing;

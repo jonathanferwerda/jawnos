@@ -271,7 +271,10 @@ until the worktree claim links a live slice (`.shots/` and gitignored files exem
   (JAWNOS_CLAIM_PULSE_SECONDS sets the 20 s throttle; 0 pulses each call).
   A wait for a yielded job (jawnos_run with a job id, or jawnos_tests run) pulses
   the job's own scope and worktree when the wait carries neither, so a long suite
-  keeps the claim's lease alive. `agent_claim.pl pulse --phase landing` keeps the same one-hour lease a queued landing uses, and a stale claim's unfinished linked job returns to open unless it has landed; stale_reason says `no pulse for N over lease M`.
+  keeps the claim's lease alive. The same pulse also renews the active team assignment leases
+  held by that agent (and its roster member last_seen) through `agent_team_extend_agent_leases`,
+  so a working agent is not reaped as a lost worker while its 300 s assignment lease counts down
+  mid-job. `agent_claim.pl pulse --phase landing` keeps the same one-hour lease a queued landing uses, and a stale claim's unfinished linked job returns to open unless it has landed; stale_reason says `no pulse for N over lease M`.
 
   High-priority and emergency delivery: after a tool result is built, the server
   appends at most one compact suffix (`[claim board] ...`, privacy filtered) for

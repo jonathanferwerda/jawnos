@@ -1461,6 +1461,74 @@ sub agent_team_wait_members {
 	}, '');
 }
 
+# Extend the active assignment leases an agent holds across every team roster:
+# the agent's tool pulse is the same sign of life as an assignment heartbeat, so
+# a worker editing or running checks is not reaped as lost while its 300 s lease
+# counts down mid-job. Only non-terminal assignments whose worker is this agent
+# (or its unscoped runtime base, e.g. mcp:zed vs mcp:zed/<scope>) are renewed; a
+# member's last_seen is refreshed too. The roster's own updated_at is left alone
+# so the board signature is not churned on every pulse. Takes the board lock;
+# callers must not already hold it. Returns { ok, extended, teams }.
+sub agent_team_extend_agent_leases {
+	my ($common, $agent, %o) = @_;
+	$agent = (defined $agent && !ref $agent) ? "$agent" : '';
+	$agent =~ s/^\s+|\s+$//g;
+	return { ok => 0, reason => 'agent required', extended => 0, teams => [] } unless length $agent;
+	my $now = (defined $o{'now'} && !ref $o{'now'} && "$o{'now'}" =~ /^\d+$/) ? int($o{'now'}) : time();
+	my $tdir = agent_team_teams_dir($common);
+	return { ok => 0, reason => 'no board', extended => 0, teams => [] } unless length $tdir && -d $tdir;
+	my $af = $agent =~ m{^([^/]+)/} ? $1 : $agent;
+	my $amatch = sub {
+		my ($w) = @_;
+		return 0 unless defined $w && !ref $w && length $w;
+		return 1 if $w eq $agent;
+		my $wf = $w =~ m{^([^/]+)/} ? $1 : $w;
+		return 0 unless $wf eq $af && ($wf =~ m{^mcp:} || $wf eq 'coding-agent');
+		return ($w !~ m{/} || $agent !~ m{/}) ? 1 : 0;
+	};
+	my ($extended, @teams) = (0);
+	my $ok = eval {
+		agent_team_with_lock($common, sub {
+			opendir(my $dh, $tdir) or return;
+			my @ids = sort map { /^([A-Za-z0-9_.-]+)\.json$/ ? $1 : () } readdir($dh);
+			closedir $dh;
+			my $ttl = agent_team_lease_ttl();
+			for my $tid (@ids) {
+				my ($roster, $err) = agent_team_load($common, $tid);
+				next if $err || !ref $roster;
+				my $dirty = 0;
+				my $hit = 0;
+				my $m = (ref $roster->{'members'} eq 'HASH') ? $roster->{'members'}{$agent} : undef;
+				if (ref $m eq 'HASH') {
+					$m->{'last_seen'} = $now;
+					$dirty = 1;
+				}
+				my $as = $roster->{'assignments'};
+				if (ref $as eq 'HASH') {
+					for my $corr (sort keys %$as) {
+						my $a = $as->{$corr};
+						next unless ref $a eq 'HASH';
+						next unless $amatch->($a->{'worker'});
+						my $st = $a->{'state'} // '';
+						next if $st eq 'replied' || $st eq 'error' || $st eq 'affirmed' || $st eq 'dismissed';
+						$a->{'lease_until'} = $now + $ttl;
+						$a->{'lease_ttl'} = $ttl unless defined $a->{'lease_ttl'} && "$a->{'lease_ttl'}" =~ /^\d+$/ && $a->{'lease_ttl'} > 0;
+						$dirty = 1;
+						$hit++;
+						$extended++;
+					}
+				}
+				next unless $dirty;
+				agent_team_save($common, $roster);
+				push @teams, { id => $tid, assignments => $hit, member => (ref $m eq 'HASH' ? 1 : 0) } if $hit || ref $m eq 'HASH';
+			}
+			1;
+		});
+	};
+	return { ok => 0, reason => "could not extend leases: $@", extended => 0, teams => [] } unless $ok;
+	return { ok => 1, extended => $extended, teams => \@teams };
+}
+
 sub agent_team_heartbeat {
 	my ($common, $id, $agent, %o) = @_;
 	return (undef, 'agent required') unless defined $agent && length $agent;

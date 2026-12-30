@@ -2916,6 +2916,16 @@ sub coding_run_job {
 					tool => (defined $what && length $what ? $what : 'coding')) };
 				$ok = ref $r eq 'HASH' && $r->{'ok'} ? 1 : 0;
 			}
+			# The same life sign extends the team assignments this Coding agent
+			# holds, so a worker in a long turn is not reaped as lost while its
+			# 300 s assignment lease counts down mid-job.
+			unless (defined &subs::agent_team_extend_agent_leases) {
+				eval { require "$claim_common/../lib/JawnOS/Domain/AgentTeams.pm"; 1 };
+			}
+			if (defined &subs::agent_team_extend_agent_leases) {
+				eval { &subs::agent_team_extend_agent_leases($claim_common, $claim_agent,
+					tool => (defined $what && length $what ? $what : 'coding')) };
+			}
 			return $ok;
 		};
 		# The prior thread tells us whether this is a first ask or a follow-up. A

@@ -171,4 +171,47 @@ my @notes2b = grep {
 } @$lin2;
 is(scalar(@notes2b), 1, 'no duplicate leader notification');
 
+# ---- claim/tool pulse renews the agent's active assignment leases -----------
+{
+	my $pe = new_team('lead-pulse');
+	subs::agent_team_add_member($common, $pe, 'pulse-worker', role => 'worker');
+	subs::agent_team_add_member($common, $pe, 'pulse-term', role => 'worker');
+	my ($pa, $pae) = subs::agent_team_send($common, $pe, 'lead-pulse', "team:$pe/pulse-worker",
+		'pulse slice', type => 'assign', priority => 'high');
+	ok(!$pae, 'pulse assign sent') or diag("pae=$pae");
+	my $pc = $pa->{correlation_id};
+	my ($tx, $txe) = subs::agent_team_send($common, $pe, 'lead-pulse', "team:$pe/pulse-term",
+		'terminal slice', type => 'assign', priority => 'high');
+	ok(!$txe, 'terminal assign sent') or diag("txe=$txe");
+	my $tc = $tx->{correlation_id};
+	expire_lease($pe, $pc);
+	expire_lease($pe, $tc);
+	my $rr = roster($pe);
+	$rr->{assignments}{$tc}{state} = 'replied';
+	$rr->{members}{'pulse-worker'}{last_seen} = time() - 500;
+	subs::agent_team_save($common, $rr);
+	my $ext = subs::agent_team_extend_agent_leases($common, 'pulse-worker', now => time());
+	ok($ext->{ok} && $ext->{extended} == 1, 'the pulse extends only this worker\'s active assignment lease')
+		or diag($JSON->encode($ext));
+	my $after = roster($pe);
+	cmp_ok($after->{assignments}{$pc}{lease_until}, '>', time(), 'the active assignment lease is renewed into the future');
+	ok($after->{members}{'pulse-worker'}{last_seen} >= time() - 2, 'the member last_seen is refreshed');
+	is($after->{assignments}{$tc}{state}, 'replied', 'a terminal assignment is left unchanged');
+	my $sc = 'mcp:zed/pulsescope';
+	subs::agent_team_add_member($common, $pe, $sc, role => 'worker');
+	my ($ma, $mae) = subs::agent_team_send($common, $pe, 'lead-pulse', "team:$pe/$sc",
+		'scoped slice', type => 'assign', priority => 'high');
+	ok(!$mae, 'scoped assign sent') or diag("mae=$mae");
+	my $mc = $ma->{correlation_id};
+	my $r2 = roster($pe);
+	$r2->{assignments}{$mc}{worker} = 'mcp:zed';
+	$r2->{assignments}{$mc}{lease_until} = time() - 5;
+	subs::agent_team_save($common, $r2);
+	my $ext2 = subs::agent_team_extend_agent_leases($common, $sc);
+	ok($ext2->{ok} && $ext2->{extended} == 1, 'a scoped mcp pulse extends a bare-label assignment lease')
+		or diag($JSON->encode($ext2));
+	my $r3 = roster($pe);
+	cmp_ok($r3->{assignments}{$mc}{lease_until}, '>', time(), 'the bare-label lease is renewed');
+}
+
 done_testing();

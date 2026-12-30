@@ -6502,13 +6502,25 @@ sub claim_pulse_this_thread {
 	unless (defined &subs::claim_pulse_touch) {
 		my $ok = eval { require $CLAIM_PULSE_MODULE; 1 };
 		$ok ||= eval { require "$REPO/lib/JawnOS/Domain/ClaimPulse.pm"; 1 };
-		return unless $ok && defined &subs::claim_pulse_touch;
 	}
 	my $board = "$GIT_COMMON/agent-claims";
 	return unless -d $board;
+	if (defined &subs::claim_pulse_touch) {
+		eval {
+			subs::claim_pulse_touch($GIT_COMMON, agent => $agent,
+				(length $wt ? (worktree => $wt) : ()), tool => $tool);
+		};
+	}
+	# The same pulse is this worker's sign of life on its team assignments: a
+	# working agent keeps its 300 s assignment lease alive instead of being
+	# reaped as lost and requeued mid-job. The team module loads lazily.
+	unless (defined &subs::agent_team_extend_agent_leases) {
+		eval { require $AGENT_TEAMS_MODULE; 1 }
+			if defined $AGENT_TEAMS_MODULE && length $AGENT_TEAMS_MODULE && -f $AGENT_TEAMS_MODULE;
+	}
 	eval {
-		subs::claim_pulse_touch($GIT_COMMON, agent => $agent,
-			(length $wt ? (worktree => $wt) : ()), tool => $tool);
+		subs::agent_team_extend_agent_leases($GIT_COMMON, $agent, tool => $tool)
+			if defined &subs::agent_team_extend_agent_leases;
 	};
 	return;
 }
