@@ -7,6 +7,7 @@ use strict;
 use warnings;
 no warnings qw(uninitialized once);
 use vars qw($log);
+use Time::HiRes ();
 
 # ---- add a worker when they are all busy --------------------------------
 # A worker serves one request at a time, and a model answer or a mail fetch can
@@ -54,6 +55,8 @@ sub prefork_autoscale {
 	$0 = 'jawn autoscale ' . $pool;
 	$SIG{$_} = 'DEFAULT' for qw/INT TERM HUP CHLD/;
 	my ($current, $high, $low) = ($min, 0, 0);
+	my $live = $current;
+	my %busy_state;
 	# A worker that has just finished still says the person is moving: the marker
 	# carries `start` while the request runs and `end` when it finishes, and an
 	# `end` inside this window counts as activity. Without it a burst of short
@@ -67,30 +70,19 @@ sub prefork_autoscale {
 		# Twice a second: a burst should be wider before the next request
 		# arrives, not a second later.
 		select(undef, undef, undef, 0.5);
-		last unless &prefork_parent_alive($parent, started => $started);
-		# The manager's own children are its workers plus this supervisor. Reading
-		# them every tick keeps `$current` in step with the pool a signal burst
-		# really produced; where the platform cannot tell (no /proc, a just-forked
-		# manager) fall back to the last target.
-		my $live = &prefork_live_workers($parent);
-		$live = $current unless defined $live;
+		# The manager's start time was read once before fork and cannot change
+		# while it is the same process; reparenting (getppid) catches a dead
+		# manager at once, so hand the cached start time instead of re-reading
+		# /proc/<parent>/stat on every half-second tick.
+		last unless &prefork_parent_alive($parent, started => $started, live_start => $started);
 		my $now = &subs::rightNow();
-		my $busy = 0;
-		if (opendir(my $dh, $dir)) {
-			foreach my $name ( grep { /^\d+$/ } readdir $dh ) {
-				my $pid = int($name);
-				my $file = "$dir/$name";
-				my $state = '';
-				if (open my $fh, '<', $file) { $state = <$fh> // ''; close $fh; }
-				my ($kind, $at) = $state =~ /^(start|end)\s+(\d+)/;
-				# a worker that died leaves its marker; an old finish is not
-				# activity, and neither is a marker from an older tree
-				unless (kill 0, $pid) { unlink $file; next; }
-				if ($kind eq 'start') { $busy++; next; }
-				if ($kind eq 'end' && $now - $at <= $recent_ms) { $busy++; next; }
-				unlink $file;
-			}
-			closedir $dh;
+		my $busy = &prefork_busy_count($dir, \%busy_state, $now, $recent_ms);
+		# The manager's children are only needed when the pool can grow (a
+		# worker is busy) or a shrink is due; an idle pool keeps its cached
+		# count instead of re-reading /proc/<parent>/task/<parent>/children.
+		if (&prefork_live_due($busy, $low, $live, $shrink_after)) {
+			my $counted = &prefork_live_workers($parent);
+			$live = defined $counted ? $counted : $current;
 		}
 		# A pool nobody can see is not a busy pool: `busy >= live` was also
 		# true for 0 >= 0, so an unreadable pool grew and logged every tick.
@@ -168,6 +160,54 @@ sub prefork_live_workers {
 	return undef unless defined $text;
 	my @children = grep { /^[0-9]+$/ } split /\s+/, $text;
 	return scalar grep { $_ != $$ } @children;
+}
+
+# Whether this tick needs the manager's real child count: a busy pool can grow
+# on this sample, and a quiet pool only needs the count when the shrink window
+# has run out (or no count is known yet). An idle tick between shrink checks
+# cannot change the outcome, so it skips the /proc children read.
+sub prefork_live_due {
+	my ($busy, $low, $live, $shrink_after) = @_;
+	return 1 if $busy > 0;
+	return 1 if !$live;
+	return $low >= $shrink_after - 1 ? 1 : 0;
+}
+
+# Count the busy markers in `$dir`. An empty folder is remembered by its
+# high-resolution stat signature: while it stays empty and unchanged nothing
+# can be busy, so the supervisor skips opendir/readdir twice a second; a new
+# marker changes the signature and a folder that holds entries is read every
+# tick (a worker's start/end rewrite changes file content, not the folder).
+sub prefork_busy_count {
+	my ($dir, $state, $now, $recent_ms) = @_;
+	$state = {} unless ref $state eq 'HASH';
+	my @st = Time::HiRes::stat($dir);
+	my $sig = @st ? join(':', @st[1, 7, 9, 10]) : 'gone';
+	if ($state->{'empty'} && defined $state->{'sig'} && $state->{'sig'} eq $sig) {
+		return 0;
+	}
+	$state->{'sig'} = $sig;
+	my $busy = 0;
+	my $entries = 0;
+	if (opendir(my $dh, $dir)) {
+		foreach my $name ( grep { /^\d+$/ } readdir $dh ) {
+			$entries++;
+			my $pid = int($name);
+			my $file = "$dir/$name";
+			my $text = '';
+			if (open my $fh, '<', $file) { $text = <$fh> // ''; close $fh; }
+			my ($kind, $at) = $text =~ /^(start|end)\s+(\d+)/;
+			# a worker that died leaves its marker; an old finish is not
+			# activity, and neither is a marker from an older tree
+			unless (kill 0, $pid) { $entries-- if unlink $file; next; }
+			if ($kind eq 'start') { $busy++; next; }
+			if ($kind eq 'end' && $now - $at <= $recent_ms) { $busy++; next; }
+			$entries-- if unlink $file;
+		}
+		closedir $dh;
+	}
+	$state->{'empty'} = $entries ? 0 : 1;
+	return $busy;
 }
 
 # ---- a manager that cannot be asked for zero workers -------------------------

@@ -13,6 +13,7 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use File::Slurp qw(read_file);
+use File::Temp qw(tempdir);
 use Mojo::JSON qw(decode_json encode_json);
 use RepoSource;
 
@@ -144,8 +145,11 @@ like( $autoscale, qr/\$0 = 'jawn autoscale ' \. \$pool;/, 'the supervisor names 
 # was alive because its PID had been handed to an unrelated process, and with
 # no children left to read (live = 0) the busy test `0 >= 0` grew a pool
 # nobody owned - twice a second, for nearly three hours.
-like( $autoscale, qr/last unless &prefork_parent_alive\(\$parent, started => \$started\)/,
+like( $autoscale, qr/last unless &prefork_parent_alive\(\$parent, started => \$started, live_start => \$started\)/,
 	'the supervisor retires when its manager is not the same process' );
+like( $autoscale, qr/live_start => \$started/, 'the supervisor hands the cached start time and does not re-read /proc/<parent>/stat' );
+like( $autoscale, qr/prefork_live_due/, 'an idle tick skips the children read' );
+like( $autoscale, qr/prefork_busy_count/, 'the busy marker scan is cached while the folder stays empty' );
 like( $autoscale, qr/if \(\$live && \$busy >= \$live\) \{ \$high\+\+ \}/,
 	'zero live workers is never read as a busy pool' );
 like( $autoscale, qr/if \(\$high >= \$grow_after && \$live && \$live < \$max\)/,
@@ -172,6 +176,38 @@ subtest 'the manager liveness check survives PID reuse' => sub {
 		like( $start, qr/^\d+$/, 'the start time is field 22 of the manager stat line' );
 		is( President::prefork_parent_start('99999999'), undef, 'a PID that is gone has no start time' );
 	}
+};
+
+subtest 'the idle supervisor skips reads that cannot change the outcome' => sub {
+	require Mojo::Server::Prefork;
+	require "$root/perl/President/prefork_autoscale.pl";
+	no warnings 'once';
+	my $pkg = 'President';
+	ok( !$pkg->can('prefork_live_due')->(0, 0, 3, 20), 'an idle tick before the shrink window skips the live read' );
+	ok( $pkg->can('prefork_live_due')->(1, 0, 3, 20), 'a busy pool reads the real count to grow' );
+	ok( $pkg->can('prefork_live_due')->(0, 19, 3, 20), 'the shrink boundary reads the real count' );
+	ok( $pkg->can('prefork_live_due')->(0, 0, 0, 20), 'an unknown live count is read' );
+	my $count = $pkg->can('prefork_busy_count');
+	my $tmp = tempdir(CLEANUP => 1);
+	my %state;
+	my $now = time() * 1000;
+	is( $count->($tmp, \%state, $now, 3000), 0, 'an empty folder has no busy workers' );
+	ok( $state{'empty'}, 'and is remembered as empty' );
+	open(my $fh, '>', "$tmp/$$") or die "marker: $!";
+	print $fh "start $now\n";
+	close $fh;
+	is( $count->($tmp, \%state, $now + 600, 3000), 1, 'a new marker is seen on the next tick' );
+	open($fh, '>', "$tmp/$$") or die "marker: $!";
+	print $fh 'end ' . ($now + 100) . "\n";
+	close $fh;
+	is( $count->($tmp, \%state, $now + 1200, 3000), 1, 'a recent end is still activity' );
+	is( $count->($tmp, \%state, $now + 5000, 3000), 0, 'an old end is not' );
+	ok( !-e "$tmp/$$", 'and the stale marker is removed' );
+	open($fh, '>', "$tmp/99999999") or die "marker: $!";
+	print $fh "start $now\n";
+	close $fh;
+	is( $count->($tmp, \%state, $now + 6000, 3000), 0, 'a dead worker marker is not busy' );
+	ok( !-e "$tmp/99999999", 'and is removed' );
 };
 
 my $calendar = read_file("$root/lib/JawnOS/Domain/Calendar.pm");

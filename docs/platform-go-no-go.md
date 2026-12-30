@@ -127,6 +127,14 @@ the test numbers (`t/227`, `t/230`, `t/240`, `t/242`-`t/246`) are in
   6,707 B, `<title>Gate</title>`); the Qt shell has not run against the portable
   tree yet.
 
+**Idle polling of the prefork autoscale supervisor (2026-12-30, job 00000895).**
+The supervisor's `fork()` site named in condition 1 is unchanged (still a raw
+fork for the Windows process layer to replace). Its 0.5 s loop now caches the
+manager start time captured before fork (no `/proc/<parent>/stat` re-read per
+tick), skips `/proc/<parent>/task/<parent>/children` when an idle pool cannot
+grow or shrink, and skips `opendir` on an unchanged empty busy-marker folder;
+the /proc-less fallback and the grow/shrink semantics are unchanged.
+
 ## What would stop it
 
 One row is left as a stop condition: **Q6**, if the minimum Windows version
