@@ -503,6 +503,18 @@ mod tests {
             ranged.iter().map(|e| e.page).collect::<Vec<_>>(),
             vec![docs[1], docs[2]]
         );
+        // Verification increment (719d): every lookup/range hit resolves
+        // back to the document whose field probes to that key.
+        for entry in &ranged {
+            let probed = store.document_field(entry.page, "name").unwrap();
+            assert_eq!(encode_index_key(&[probed]), entry.key);
+        }
+        for page in store.path_index_lookup(index_page, &key("gamma")).unwrap() {
+            assert_eq!(
+                store.document_field(page, "name").unwrap(),
+                Some(Value::Text("gamma".to_string()))
+            );
+        }
 
         // Dynamic fields over the stored documents themselves.
         assert_eq!(
