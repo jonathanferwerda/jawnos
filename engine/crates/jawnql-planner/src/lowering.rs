@@ -84,13 +84,16 @@ pub fn apply_ddl(catalog: &mut Catalog, statement: &SqlStatement) -> Result<(), 
                 })
                 .map_err(|error| unsupported(format!("catalog: {error}")))
         }
-        SqlStatement::AlterTable(alter) => {
-            let AlterAction::AddColumn(column) = &alter.action else {
-                return Err(unsupported("ALTER TABLE action other than ADD COLUMN"));
-            };
-            catalog
+        SqlStatement::AlterTable(alter) => match &alter.action {
+            AlterAction::AddColumn(column) => catalog
                 .add_column(&alter.table, lower_column_def(column)?)
-                .map_err(|error| unsupported(format!("catalog: {error}")))
+                .map_err(|error| unsupported(format!("catalog: {error}"))),
+            AlterAction::RenameTo(new) => catalog
+                .rename_table(&alter.table, new)
+                .map_err(|error| unsupported(format!("catalog: {error}"))),
+            _ => Err(unsupported(
+                "ALTER TABLE action other than ADD COLUMN/RENAME TO",
+            )),
         }
         SqlStatement::CreateIndex(create) => {
             if create.unique && create.where_clause.is_some() {
@@ -761,6 +764,21 @@ mod tests {
         assert!(catalog.table("items").is_none());
         assert!(catalog.index("items_a").is_none());
         assert!(catalog.index("items_b_partial").is_none());
+    }
+
+    #[test]
+    fn renames_tables_and_updates_index_metadata() {
+        let mut catalog = Catalog::new();
+        let create = parse_statement("create table items (a integer)").unwrap();
+        apply_ddl(&mut catalog, &create).unwrap();
+        let index = parse_statement("create index items_a on items(a)").unwrap();
+        apply_ddl(&mut catalog, &index).unwrap();
+
+        let rename = parse_statement("alter table items rename to items_new").unwrap();
+        apply_ddl(&mut catalog, &rename).unwrap();
+        assert!(catalog.table("items").is_none());
+        assert_eq!(catalog.table("items_new").unwrap().name, "items_new");
+        assert_eq!(catalog.index("items_a").unwrap().table, "items_new");
     }
 
     #[test]

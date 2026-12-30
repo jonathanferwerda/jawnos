@@ -699,9 +699,9 @@ with no gate regression; the cutover gate compares the live house snapshot befor
   typed IR, with explicit errors for unsupported shapes. This increment adds MOD/||,
   BETWEEN, IN, IS, CASE, CAST and scalar function calls. The planner crate passes
   23 unit tests, all four query-crate suites and the workspace check are green.
-  `apply_ddl` now handles CREATE TABLE, ALTER TABLE ADD COLUMN, CREATE INDEX
-  (including simple partial/expression keys) and DROP TABLE/INDEX; 25 planner
-  tests pass. Unsupported constraints and executor integration remain.
+  `apply_ddl` now handles CREATE TABLE, ALTER TABLE ADD COLUMN/RENAME TO,
+  CREATE INDEX (including simple partial/expression keys) and DROP TABLE/INDEX;
+  26 planner tests pass. Unsupported constraints and executor integration remain.
 
 ### Guide and voice retrieval
 

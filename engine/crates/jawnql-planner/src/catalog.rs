@@ -164,6 +164,30 @@ impl Catalog {
         Ok(())
     }
 
+    pub fn rename_table(&mut self, old: &str, new: &str) -> Result<(), CatalogError> {
+        if new.is_empty() {
+            return Err(CatalogError::InvalidTable(
+                "table name must be non-empty".to_string(),
+            ));
+        }
+        if self.tables.contains_key(new) {
+            return Err(CatalogError::DuplicateTable(new.to_string()));
+        }
+        let mut table = self
+            .tables
+            .remove(old)
+            .ok_or_else(|| CatalogError::UnknownTable(old.to_string()))?;
+        table.name = new.to_string();
+        self.tables.insert(new.to_string(), table);
+        for index in self.indexes.values_mut() {
+            if index.table == old {
+                index.table = new.to_string();
+            }
+        }
+        self.changed();
+        Ok(())
+    }
+
     pub fn drop_table(&mut self, name: &str) -> Result<(), CatalogError> {
         if self.tables.remove(name).is_none() {
             return Err(CatalogError::UnknownTable(name.to_string()));
