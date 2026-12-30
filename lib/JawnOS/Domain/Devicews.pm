@@ -54,6 +54,9 @@ sub device_ws_attach {
 	$data = {} unless ref $data eq 'HASH';
 	my $chip_id = $data->{'chip_id'} || '';
 	return undef unless length $chip_id;
+	my %ids;
+	$ids{$_} = $data->{$_} for grep { defined $data->{$_} && length $data->{$_} } qw(signatorial paired_uuid peer_uuid machine_uuid uuid mac);
+	return undef if %ids && &subs::device_identity_shunned(%ids);
 	my $entry = {
 		chip_id => $chip_id,
 		edt     => $data->{'edt'} || '',
@@ -334,6 +337,9 @@ sub device_ws_command {
 	$data = {} unless ref $data eq 'HASH';
 	my $chip_id = $data->{'chip_id'} || '';
 	return 0 unless length $chip_id;
+	my %ids;
+	$ids{$_} = $data->{$_} for grep { defined $data->{$_} && length $data->{$_} } qw(signatorial paired_uuid peer_uuid machine_uuid uuid mac);
+	return 0 if %ids && &subs::device_identity_shunned(%ids);
 	my $frame = &device_ws_command_frame($data);
 	my $conn = &device_ws_peer($chip_id);
 	if ($conn) {

@@ -563,6 +563,11 @@ sub house_key_share_requests_open {
 
 sub house_key_share_release_add {
 	my ($request_uuid, $device_uuid, $share_index, $wrapped) = @_;
+	# A shunned device cannot release a house-key share.
+	if (defined $device_uuid && length $device_uuid && &subs::device_identity_shunned(
+		uuid => $device_uuid, paired_uuid => $device_uuid, peer_uuid => $device_uuid, machine_uuid => $device_uuid)) {
+		return (0, 'shunned');
+	}
 	my $req = &house_key_share_request_open($request_uuid);
 	return (0, 'no request') unless $req;
 	return (0, 'no device') unless defined $device_uuid && length $device_uuid;
@@ -808,6 +813,15 @@ sub vault_pull_one {
 	$manager = 'https://' . $rm->{'ip'} . ':' . ($rm->{'port'} || '45545') unless $manager;
 	return unless $manager;
 	$gb::vault_pull_error = '';
+	# A shunned peer is refused before any TLS dial or seal exchange (peer-TLS gate).
+	if (&subs::device_identity_shunned(
+		signatorial => $rm->{'signatorial'}, uuid => $rm->{'uuid'},
+		peer_uuid => $rm->{'uuid'}, machine_uuid => $rm->{'uuid'}, mac => $rm->{'mac'})) {
+		my $who = ($rm->{'signatorial'} || '') ? substr($rm->{'signatorial'}, 0, 8) : ($rm->{'ip'} || '?');
+		$gb::vault_pull_error = 'house key refused: peer is shunned';
+		eval { &subs::log_writer('vault pull refused from ' . $who . ': peer is shunned') };
+		return;
+	}
 	my ($secure_manager, $verified) = &subs::peer_secure_url($rm, $manager);
 	# The answer is the house key itself, so the connection that carries it must
 	# be verified. A machine without the house CA, or a peer with no leaf on the

@@ -65,6 +65,12 @@ our %setting_memo;
 sub key_push_one {
 	my ($rm, $proved) = @_;
 	return unless $rm && $rm->{'signatorial'} && defined $proved && length $proved;
+	# A shunned identity cannot receive the house key (loss/stolen device shun).
+	if (&subs::device_identity_shunned(
+		signatorial => $rm->{'signatorial'}, uuid => $rm->{'uuid'},
+		peer_uuid => $rm->{'uuid'}, machine_uuid => $rm->{'uuid'}, mac => $rm->{'mac'})) {
+		return { ok => 0, already => 0, error => 'shunned' };
+	}
 	my $manager = $rm->{'manager'};
 	$manager = 'https://' . $rm->{'ip'} . ':' . ($rm->{'port'} || '45545') unless $manager;
 	return unless $manager;

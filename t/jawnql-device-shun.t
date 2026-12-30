@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# tests-for: lib/JawnOS/Domain/Device.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_configure3.pm lib/JawnOS/Controller/manager_configure.pm lib/JawnOS/Routes/manager_configure3.pm templates/configure/device_lister/body.html.ep templates/configure/device_lister.html.ep public/js/manager/configure/02_remote_devices.js public/js/manager/security/01_house_key.js perl/help/topics_configure.pl docs/jawnql.md
+# tests-for: lib/JawnOS/Domain/Device.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_configure3.pm lib/JawnOS/Controller/manager_configure.pm lib/JawnOS/Routes/manager_configure3.pm templates/configure/device_lister/body.html.ep templates/configure/device_lister.html.ep public/js/manager/configure/02_remote_devices.js public/js/manager/security/01_house_key.js perl/help/topics_configure.pl docs/jawnql.md lib/JawnOS/Domain/Sync.pm lib/JawnOS/Domain/Backup.pm lib/JawnOS/Domain/Key.pm lib/JawnOS/Domain/House2.pm lib/JawnOS/Domain/Devicews.pm lib/JawnOS/Domain/Tunnel.pm
 # covers:    jawnql slice 12 / job 00000717 - the reversible lost/stolen device
 #            shun: report lost/stolen, strong-identity authority match, expiry,
 #            proof-to-clear, no self-clear, LWW row reuse, and the key difference
@@ -17,6 +17,12 @@ use File::Temp qw(tempfile);
 use JawnOSTest;
 
 require(root() . '/lib/JawnOS/Domain/Device.pm');
+require(root() . '/lib/JawnOS/Domain/Sync.pm');
+require(root() . '/lib/JawnOS/Domain/Backup.pm');
+require(root() . '/lib/JawnOS/Domain/Key.pm');
+require(root() . '/lib/JawnOS/Domain/House2.pm');
+require(root() . '/lib/JawnOS/Domain/Devicews.pm');
+require(root() . '/lib/JawnOS/Domain/Tunnel.pm');
 
 package FakeRows;
 sub new    { my ($class, $rows) = @_; return bless { rows => $rows }, $class }
@@ -354,5 +360,62 @@ is($export->{'count'}, scalar @vals, 'export count matches non-comment lines');
     like($help, qr{Lost or stolen devices, in the Dev panel}, 'Configure help explains the lost/stolen card');
     like($help, qr{cannot erase the local offline copy}, 'help repeats the honest offline-copy limit');
 }
+
+# --- enforcement gates (job 00000840) ---------------------------------------
+# The active temporary shun ($SIG_TMP / paired-temp) must be refused by the
+# in-process sync, key-share, websocket, peer-TLS and hub-role gates.
+my $key_push = subs::key_push_one({ signatorial => $SIG_TMP, uuid => 'rm-temp', manager => 'https://peer.example' }, 'proved');
+ok(ref $key_push eq 'HASH' && !$key_push->{'ok'} && ($key_push->{'error'} // '') eq 'shunned',
+	'key_push_one refuses a shunned peer before dialling');
+my ($rel_ok, $rel_why) = subs::house_key_share_release_add('req-1', 'paired-temp', 1, 'blob');
+is($rel_ok, 0, 'house_key_share_release_add refuses a shunned device');
+is($rel_why, 'shunned', 'key-share refusal names the shun');
+{
+	local $gb::vault_pull_error = '';
+	my $pulled = subs::vault_pull_one({ signatorial => $SIG_TMP, manager => 'https://peer.example', uuid => 'rm-temp' }, 'seal');
+	ok(!defined $pulled, 'vault_pull_one refuses a shunned peer before TLS');
+	like($gb::vault_pull_error // '', qr/shunned/, 'peer-TLS refusal names the shun');
+}
+ok(!defined subs::device_ws_attach({ chip_id => 'chip-shun', signatorial => $SIG_TMP, edt => 'test' }),
+	'device_ws_attach refuses a shunned identity');
+is(subs::device_ws_command({ chip_id => 'chip-shun', signatorial => $SIG_TMP }), 0,
+	'device_ws_command refuses a shunned identity');
+ok(!defined subs::tunnel_peer_connect($SIG_TMP), 'tunnel_peer_connect refuses a shunned peer');
+ok(!defined subs::tunnel_peer_enrol($SIG_TMP), 'tunnel_peer_enrol refuses a shunned peer');
+my $peers = [
+	{ signatorial => $SIG_TMP, uuid => 'rm-temp', connection => 'active' },
+	{ signatorial => $SIG, uuid => $RM_UUID, connection => 'active' },
+];
+my $ordered = subs::sync_peer_order($peers, {});
+is(scalar @$ordered, 1, 'sync_peer_order drops the shunned peer');
+is($ordered->[0]{signatorial}, $SIG, 'the non-shunned peer stays in the sync order');
+# A saved hub that is shunned is released (hub-role refusal).
+push @{ $store{remote_machines} }, { uuid => 'rm-temp', signatorial => $SIG_TMP, connection => 'active' };
+my @hub_sets;
+{
+	local *subs::setting_grabber = sub {
+		my ($q) = @_;
+		return $SIG_TMP if ref $q eq 'HASH' && ($q->{'setting'} // '') eq 'sync_hub';
+		return '';
+	};
+	local *subs::setting_setter = sub { push @hub_sets, [ $_[0] ]; return 1 };
+	local *subs::cache_set = sub { return 1 };
+	my $kick = subs::sync_kick({ only_if_stalled => 0, no_nudge => 1 });
+	like($kick // '', qr/shunned hub released/, 'sync_kick releases a shunned saved hub');
+	ok((grep { ref $_->[0] eq 'HASH' && ($_->[0]->{'setting'} // '') eq 'sync_hub' && ($_->[0]->{'value'} // 'x') eq '' } @hub_sets),
+		'sync_hub setting cleared for the shunned hub');
+}
+# --- clear restores every gate -------------------------------------------------
+my $temp_clear = subs::device_shun_clear({
+	proof => 1, actor_person => 'person-1', actor_name => 'Garth',
+	paired_uuid => 'paired-temp', signatorial => $SIG_TMP,
+});
+ok($temp_clear && $temp_clear->{'ok'}, 'clear the temporary shun');
+ok(defined subs::device_ws_attach({ chip_id => 'chip-temp', signatorial => $SIG_TMP, edt => 'test' }),
+	'after clear the websocket attach is allowed again');
+my ($after_ok, $after_why) = subs::house_key_share_release_add('req-2', 'paired-temp', 1, 'blob');
+ok($after_why ne 'shunned', 'after clear key-share release passes the shun gate');
+my $ordered2 = subs::sync_peer_order($peers, {});
+is(scalar @$ordered2, 2, 'after clear the peer returns to the sync order');
 
 done_testing();

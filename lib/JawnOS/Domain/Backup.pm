@@ -754,6 +754,22 @@ sub backup_verify_retained {
 
 sub backup_now {
 	my $c = shift;
+	# A shunned identity cannot pull or receive this machine's replication snapshot.
+	my $caller_sig = eval { defined $c && ref $c ? ($c->param('signatorial') // '') : '' } // '';
+	if (length $caller_sig) {
+		my $rm = eval { &subs::db_select('remote_machines', undef, { signatorial => $caller_sig })->hashes->[0] };
+		my %ids = (signatorial => $caller_sig);
+		if ($rm) {
+			$ids{'uuid'} = $rm->{'uuid'};
+			$ids{'peer_uuid'} = $rm->{'uuid'};
+			$ids{'machine_uuid'} = $rm->{'uuid'};
+			$ids{'mac'} = $rm->{'mac'};
+		}
+		if (&subs::device_identity_shunned(%ids)) {
+			eval { &subs::log_writer('backup export refused: shunned ' . substr($caller_sig, 0, 8)) };
+			return { status => 'refused', reason => 'shunned' };
+		}
+	}
 	my $start_time = &subs::rightNow();
 	my $uuid = &subs::random_string_creator(25);
 	my $auuid = &subs::random_string_creator(12);

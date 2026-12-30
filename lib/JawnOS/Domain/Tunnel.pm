@@ -413,6 +413,7 @@ sub tunnel_port_mapper {
 sub tunnel_peer_connect {
 	my ($signatorial, $filename) = @_;
 	return unless $signatorial;
+	return undef if &subs::device_identity_shunned(signatorial => $signatorial);
 	# The hub reaches a tunnelled peer through the hub-side port the tunnel
 	# reserved (remote_device_connect rewrites the manager to that 127.0.0.1
 	# port); the peer's own address still rides in the tunnel's host, so the
@@ -463,6 +464,7 @@ sub tunnel_peer_connect {
 sub tunnel_peer_enrol {
 	my ($signatorial) = @_;
 	return unless $signatorial;
+	return undef if &subs::device_identity_shunned(signatorial => $signatorial);
 	my $tuns = &subs::tunnel_port_mapper({ signatorial => $signatorial });
 	my $dock = $tuns->{'PORT_DOCK'};
 	return unless $dock;

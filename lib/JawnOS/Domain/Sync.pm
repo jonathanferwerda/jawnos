@@ -729,12 +729,17 @@ sub sync_auto_hold {
 sub sync_peer_order {
 	my ($machines, $synced_at) = @_;
 	$synced_at ||= {};
+	my @allowed = grep {
+		!&subs::device_identity_shunned(
+			signatorial => $_->{'signatorial'}, uuid => $_->{'uuid'},
+			peer_uuid => $_->{'uuid'}, machine_uuid => $_->{'uuid'}, mac => $_->{'mac'})
+	} @{ $machines || [] };
 	return [
 		sort {
 			($synced_at->{$a->{'signatorial'} || ''} || 0)
 				<=> ($synced_at->{$b->{'signatorial'} || ''} || 0)
 				|| (($a->{'signatorial'} || '') cmp ($b->{'signatorial'} || ''))
-		} @{ $machines || [] }
+		} @allowed
 	];
 }
 
@@ -937,6 +942,7 @@ sub sync_kick {
 	my @held;
 	foreach my $rm ( @{$peers} ) {
 		next unless $rm->{'signatorial'};
+		next if &subs::device_identity_shunned(signatorial => $rm->{'signatorial'}, uuid => $rm->{'uuid'}, peer_uuid => $rm->{'uuid'}, machine_uuid => $rm->{'uuid'}, mac => $rm->{'mac'});
 		# A failing peer's backoff is a brake, not a bug: leave an inactive peer
 		# to the reconnector, and only drop the brake on one that is up.
 		next unless (($rm->{'connection'} || '') eq 'active');
@@ -955,7 +961,11 @@ sub sync_kick {
 	my $saved = &setting_grabber({ app => '__president', setting => 'sync_hub' }) || '';
 	if ($saved) {
 		my ($hub) = grep { ($_->{'signatorial'} || '') eq $saved } @{$peers};
-		if (!$hub || ($hub->{'connection'} || '') ne 'active') {
+		if ($hub && &subs::device_identity_shunned(signatorial => $hub->{'signatorial'}, uuid => $hub->{'uuid'}, peer_uuid => $hub->{'uuid'}, machine_uuid => $hub->{'uuid'}, mac => $hub->{'mac'})) {
+			&setting_setter({ app => '__president', setting => 'sync_hub', value => '' });
+			push @did, 'shunned hub released';
+		}
+		elsif (!$hub || ($hub->{'connection'} || '') ne 'active') {
 			&setting_setter({ app => '__president', setting => 'sync_hub', value => '' });
 			push @did, 'inactive hub released';
 		}
