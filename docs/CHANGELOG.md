@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7909 - docs: record the P0 laptop Studio audio row (job 00000801)
 - v0.1.7908 - jawnql slice 8b: cold columnar measurement + scorecard policy (job 714); measure.rs example and tests-for; gates green; trailer off, enablement deferred.
 - v0.1.7907 - jawnql slice 9 part 1: appointments_time_repair runs SQL through DBI, not the sqlite3 binary
 - v0.1.7906 - studio P6 zones: mDNS discovery wire and engine declared-latency zone sink (job 00000198)

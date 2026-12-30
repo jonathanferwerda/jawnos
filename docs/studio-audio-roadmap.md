@@ -1,8 +1,8 @@
 # Studio audio engine — a native engine and the house patchbay
 
-> **Entry point:** `docs/roadmap.md`. This plan is **under way**: P0's device half and P1–P3 are
-> answered and P4 is in the tree with its live gate outstanding. It is not on this season's critical
-> path.
+> **Entry point:** `docs/roadmap.md`. This plan is **under way**: P0's device half and its laptop
+> browser row and P1–P3 are answered and P4 is in the tree with its live gate outstanding. It is not
+> on this season's critical path.
 
 **Status:** measured and scaffolded, 2026-11-17. P0's device half is answered on `table` (§2): raw
 ALSA holds 64 frames for three minutes; PipeWire does not hold quantum 64. The P1 skeleton is in the
@@ -10,7 +10,9 @@ tree (`engine/`, `scripts/build_engine.pl`, `t/332`) with the datagram header, t
 path, the block graph, a null device, master election and clock alignment. The
 routing plan's shape and validation are `lib/JawnOS/Audio/Plan.pm` (`t/334`), and Studio reports the
 browser's own numbers through `window.studioAudioReport()` (`t/333`).
-**Still missing:** the laptop's browser numbers. The network phases are under way: P3's clock
+**Laptop browser row measured 2026-12-29** (P0 below): QtWebEngine 6.140.0 at 48 kHz on the built-in
+ALC256 through PipeWire 1.6.12 reports baseLatency 10.67 ms + outputLatency 40 ms = 50.67 ms output.
+**Still missing:** the P0 gate's exported take at P7. The network phases are under way: P3's clock
 measurement and session handshake are in, and P4's uplink, bearer and sender are in the tree with the
 live gate outstanding (§13).
 
@@ -897,7 +899,7 @@ that was streamed and never written is gone. That is why rung 3 is not optional.
 Each phase has one gate. A gate that fails is a finding, not a setback: it changes the phase after
 it.
 
-### P0 — Measure before building (2–3 days) — **device half measured on `table`; laptop pending**
+### P0 — Measure before building (2–3 days) — **measured on both machines (box device half; laptop browser row 2026-12-29)**
 
 Instrument what Studio does *now*, on the laptop and on `table` with the UM2 plugged in: capture-to-
 graph latency, output latency, `MediaRecorder` start error against the click, and take alignment on
@@ -914,11 +916,27 @@ PipeWire could not hold quantum 64. The instrumentation is in Studio
 (`window.studioAudioReport()`); the laptop's numbers are owed, and come from running the probe on the
 machine where Studio is used.
 
-**Still owed (2026-11-20):** the laptop's row, and with it the gate. P0 asks for a table for *both*
-machines and only `table` has one, so the phase is half measured, not passed. The measurement is the
-probe itself: open Studio on the laptop and run `window.studioAudioReport()` in its page console, then
-paste the row here. Nothing about a native engine's case rests on that row — it rests on §2 — but no
-one should read P0 as finished until it exists.
+**Laptop row (2026-12-29, measured on `vivotop` — ASUS Vivobook X1504ZA, HDA Intel PCH ALC256 Analog,
+card 0 device 0, through PipeWire 1.6.12 at 48 kHz).** `window.studioAudioReport()` in Studio on the
+laptop's `jawnos-desktop` page (QtWebEngine 6.140.0, X11; Linux x86_64):
+
+| field | value |
+|---|---|
+| state | running |
+| sampleRate | 48000 Hz |
+| sampleRateAsked | 0 (none asked; the device default) |
+| latencyHintAsked | interactive |
+| baseLatency | 0.010666666666666666 s (10.67 ms) |
+| outputLatency | 0.04 s (40 ms) |
+| output total | 50.67 ms (baseLatency + outputLatency) |
+| roundTrip | null (the acoustic meter was not run in this pass) |
+| recorderStartDelayMs | null (no take was recorded in this pass) |
+| capturedAt | 2026-12-29 20:17 EST (2026-12-30T01:17:07Z) |
+
+So the laptop's browser output path is a 10.67 ms render quantum plus 40 ms device output (50.67 ms)
+at 48 kHz on the built-in ALC256 through PipeWire, with no sample-rate request and the interactive
+latency hint. This closes the 2026-11-20 debt: P0's browser measurement now exists for both machines;
+what remains of the gate is the exported take at P7.
 
 ### P1 — The engine skeleton (1 week, spike) — **built; both real backends measured**
 
