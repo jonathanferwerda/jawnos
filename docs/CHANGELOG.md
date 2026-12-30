@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8107 - downloads: the app release names 0.118.606 (jawnos-app-1604-0.118.606.apk)
 - v0.1.8106 - jawnql s11: Guide/voice retrieval via seam (job 00000889) Jawn-Job: 00000889
 - v0.1.8105 - android perf: idle polling, screen-off WebView pause and startup off the main thread
 - android: renderer priority policy and trim hint in JawnWebViewActivity; overlay screen receiver pauses/resumes WebView timers
