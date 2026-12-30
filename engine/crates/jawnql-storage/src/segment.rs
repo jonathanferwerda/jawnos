@@ -123,6 +123,42 @@ impl Store {
 
     /// Stage `bytes` as an opaque segment across one or more chained pages in
     /// the current transaction; the caller commits. Every page uses `page_type`.
+    /// Return superseded segment pages to the freelist pool for reuse by
+    /// later segment allocations in this store. Callers release only pages
+    /// no longer referenced by the newest root/directory and already
+    /// committed; the pool is persisted through the superblock freelist
+    /// pointer at checkpoint and reloaded at open.
+    pub fn release_pages(&mut self, pages: &[u64]) {
+        for &page in pages {
+            if page >= 2 && !self.free_pages.contains(&page) {
+                self.free_pages.push(page);
+            }
+        }
+    }
+
+    /// Number of released pages currently available for reuse.
+    pub fn free_page_count(&self) -> usize {
+        self.free_pages.len()
+    }
+
+    fn alloc_segment_page(
+        &mut self,
+        page_type: PageType,
+        placeholder: &[u8],
+    ) -> Result<u64, StorageError> {
+        if let Some(page) = self.free_pages.pop() {
+            // A reused page may still sit in the cache under its old
+            // contents, and reads consult the cache before staged writes;
+            // evict it so the staged replacement is what reads back.
+            self.cache.remove(&page);
+            self.remove_read_cache(page);
+            self.update_page(page, page_type, placeholder)?;
+            Ok(page)
+        } else {
+            self.put_page(page_type, placeholder)
+        }
+    }
+
     pub fn put_segment(
         &mut self,
         page_type: PageType,
@@ -143,7 +179,7 @@ impl Store {
             .map_err(|e| StorageError::format(format!("segment page encode: {e}")))?;
         let mut pages = Vec::with_capacity(total);
         for _ in 0..total {
-            pages.push(self.put_page(page_type, &placeholder)?);
+            pages.push(self.alloc_segment_page(page_type, &placeholder)?);
         }
         if bytes.is_empty() {
             let cell = encode_chunk(0, 0, 1, 0, &[]);

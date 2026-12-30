@@ -171,6 +171,72 @@ impl Store {
         decode_leaf(&bytes)
     }
 
+    /// Incremental insert without a full rebuild: rewrite only the target
+    /// leaf (splitting it in half when it exceeds [`MAX_LEAF_ENTRIES`])
+    /// plus the root segment, release the superseded leaf/root pages to
+    /// the freelist, and return the new root page.
+    pub fn btree_insert(
+        &mut self,
+        root_page: u64,
+        entry: IndexEntry,
+    ) -> Result<u64, StorageError> {
+        let mut leaves = self.read_leaves(root_page)?;
+        let old_root_pages = self.read_segment_from(root_page)?.1;
+        if leaves.is_empty() {
+            // Release before allocating: nothing live points at the old
+            // root any more, and its pages may be reused immediately.
+            self.release_pages(&old_root_pages);
+            let leaf = self.put_segment(PageType::BtreeLeaf, &encode_leaf(std::slice::from_ref(&entry)))?;
+            leaves.push(LeafRef {
+                min_key: entry.key.clone(),
+                page: leaf.page,
+                entry_count: 1,
+            });
+            let root = self.put_segment(PageType::BtreeInternal, &encode_root(&leaves))?;
+            return Ok(root.page);
+        }
+        let idx = match leaves.partition_point(|leaf| leaf.min_key.as_slice() <= entry.key.as_slice()) {
+            0 => 0,
+            n => n - 1,
+        };
+        let old_leaf_page = leaves[idx].page;
+        let old_leaf_pages = self.read_segment_from(old_leaf_page)?.1;
+        let mut entries = self.read_leaf(old_leaf_page)?;
+        let at = entries.partition_point(|e| e.key.as_slice() <= entry.key.as_slice());
+        entries.insert(at, entry);
+        // Contents are decoded in memory now; release the superseded leaf
+        // and root pages before allocating their replacements so the
+        // allocator can safely reuse them.
+        self.release_pages(&old_leaf_pages);
+        self.release_pages(&old_root_pages);
+        if entries.len() <= MAX_LEAF_ENTRIES {
+            let placed = self.put_segment(PageType::BtreeLeaf, &encode_leaf(&entries))?;
+            leaves[idx] = LeafRef {
+                min_key: entries[0].key.clone(),
+                page: placed.page,
+                entry_count: entries.len() as u32,
+            };
+        } else {
+            let mid = entries.len() / 2;
+            let right = entries.split_off(mid);
+            let left_placed = self.put_segment(PageType::BtreeLeaf, &encode_leaf(&entries))?;
+            let right_placed = self.put_segment(PageType::BtreeLeaf, &encode_leaf(&right))?;
+            let right_ref = LeafRef {
+                min_key: right[0].key.clone(),
+                page: right_placed.page,
+                entry_count: right.len() as u32,
+            };
+            leaves[idx] = LeafRef {
+                min_key: entries[0].key.clone(),
+                page: left_placed.page,
+                entry_count: entries.len() as u32,
+            };
+            leaves.insert(idx + 1, right_ref);
+        }
+        let root = self.put_segment(PageType::BtreeInternal, &encode_root(&leaves))?;
+        Ok(root.page)
+    }
+
     /// Point lookup by key bytes: first matching row page, if any.
     pub fn btree_lookup(&self, root_page: u64, key: &[u8]) -> Result<Option<u64>, StorageError> {
         let leaves = self.read_leaves(root_page)?;
@@ -226,6 +292,32 @@ mod tests {
 
     fn int_key(v: i64) -> Vec<u8> {
         encode_index_key(&[Some(Value::Int(v))])
+    }
+
+    #[test]
+    fn incremental_insert_splits_and_survives_reopen() {
+        let path = temp_path("incremental");
+        let mut store = Store::create(&path, &[0x6B; 32], 0, crate::StoreOptions::default()).unwrap();
+        let mut root = store.build_btree_index(&[]).unwrap();
+        for v in 0..40i64 {
+            root = store.btree_insert(root, IndexEntry { key: int_key(v), row_page: 200 + v as u64 }).unwrap();
+        }
+        // Insert below every existing min key and a duplicate key.
+        root = store.btree_insert(root, IndexEntry { key: int_key(-5), row_page: 195 }).unwrap();
+        root = store.btree_insert(root, IndexEntry { key: int_key(7), row_page: 207 }).unwrap();
+        store.commit().unwrap();
+        for v in [0i64, 7, 20, 39] {
+            assert_eq!(store.btree_lookup(root, &int_key(v)).unwrap(), Some(200 + v as u64));
+        }
+        assert_eq!(store.btree_lookup(root, &int_key(-5)).unwrap(), Some(195));
+        let dup = store.btree_range(root, &int_key(7), &int_key(7)).unwrap();
+        assert_eq!(dup.len(), 2, "duplicate keys both survive insert");
+        store.checkpoint().unwrap();
+        drop(store);
+        let reopened = Store::open(&path, &[0x6B; 32]).unwrap();
+        assert_eq!(reopened.btree_lookup(root, &int_key(33)).unwrap(), Some(233));
+        drop(reopened);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]

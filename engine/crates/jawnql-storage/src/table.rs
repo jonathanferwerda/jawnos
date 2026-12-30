@@ -119,15 +119,20 @@ impl Store {
     }
 
     /// Insert a row: writes the row segment, appends its page to the
-    /// directory and returns `(row_page, new_dir_page)`.
+    /// directory and returns `(row_page, new_dir_page)`. The superseded
+    /// directory pages go to the freelist.
     pub fn table_insert(
         &mut self,
         table: &TableDef,
         dir_page: u64,
         row: &Row,
     ) -> Result<(u64, u64), StorageError> {
-        let row_page = self.put_row(table, row)?;
+        // Directory contents are decoded; release its pages before writing
+        // the row/directory so allocations may safely reuse them.
         let mut pages = self.read_directory(dir_page)?;
+        let old_dir_pages = self.read_segment_from(dir_page)?.1;
+        self.release_pages(&old_dir_pages);
+        let row_page = self.put_row(table, row)?;
         pages.push(row_page);
         let new_dir = self.write_directory(&pages)?;
         Ok((row_page, new_dir))
@@ -172,6 +177,11 @@ impl Store {
                     format!("row page {row_page} is not in table directory {dir_page}"),
                 )
             })?;
+        // Release superseded row/directory pages before allocating the
+        // replacements (contents already decoded above).
+        let old_dir_pages = self.read_segment_from(dir_page)?.1;
+        self.release_pages(&[row_page]);
+        self.release_pages(&old_dir_pages);
         let new_page = self.put_row(table, row)?;
         pages[at] = new_page;
         self.write_directory(&pages)
@@ -195,6 +205,7 @@ impl Store {
                 )
             })?;
         pages.remove(at);
+        self.release_pages(&self.read_segment_from(dir_page)?.1);
         self.write_directory(&pages)
     }
 }
@@ -229,6 +240,47 @@ mod tests {
             Some(Value::Int(id)),
             body.map(|b| Value::Text(b.to_string())),
         ]
+    }
+
+    #[test]
+    fn updates_reuse_freed_pages_without_growing_the_store() {
+        let path = temp_path("freelist");
+        let def = table_def();
+        let mut store = Store::create(&path, &[0x7A; 32], 0, crate::StoreOptions::default()).unwrap();
+        let dir = store.create_table_store().unwrap();
+        let (mut row_page, mut dir) = store.table_insert(&def, dir, &row(1, Some("v0"))).unwrap();
+        store.commit().unwrap();
+        let after_first = store.data_page_count();
+        for i in 1..20i64 {
+            dir = store.table_update(&def, dir, row_page, &row(1, Some(&format!("v{i}")))).unwrap();
+            row_page = store.table_scan(dir).unwrap().len().max(1) as u64 * 0 + store.read_directory(dir).unwrap()[0];
+            store.commit().unwrap();
+        }
+        assert_eq!(store.table_scan(dir).unwrap(), vec![row(1, Some("v19"))]);
+        assert!(
+            store.data_page_count() <= after_first + 4,
+            "updates reused freed pages instead of growing: {} vs {after_first}",
+            store.data_page_count()
+        );
+        store.checkpoint().unwrap();
+        // Durable freelist: a released page with no later allocation is
+        // persisted through the superblock pointer and reloads at open.
+        let placed = store.put_segment(jawnql_page::PageType::BtreeLeaf, b"junk").unwrap();
+        store.commit().unwrap();
+        store.release_pages(&placed.pages);
+        store.checkpoint().unwrap();
+        drop(store);
+        let reopened = Store::open(&path, &[0x7A; 32]).unwrap();
+        assert!(reopened.superblock().freelist_head_page != 0);
+        assert!(
+            reopened.free_page_count() >= placed.pages.len(),
+            "freelist pool reloads from the superblock pointer: {} freed, {} pooled",
+            placed.pages.len(),
+            reopened.free_page_count()
+        );
+        assert_eq!(reopened.table_scan(dir).unwrap(), vec![row(1, Some("v19"))]);
+        drop(reopened);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]

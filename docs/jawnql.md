@@ -1231,7 +1231,11 @@ and the outside-repo Android wrapper.
   `encode_index_key` keys and storage-backed table CRUD also landed:
   `btree.rs` sorted-leaf B+tree with internal root segment and
   lookup/range, `table.rs` row insert/get/scan/update/delete over a
-  persisted directory segment validated against the catalog), B+tree indexes
+  persisted directory segment validated against the catalog; incremental
+  `btree_insert` without rebuild (leaf split at 33) and a durable freelist
+  also landed: superseded row/index/directory pages return to a pool
+  `put_segment` reuses, persisted through the superblock
+  `freelist_head_page` segment at checkpoint), B+tree indexes
   (composite/unique/partial/expression, prefix-compressed keys), planner
   equality/range/order/covering paths plus a prepared plan cache, storage-backed
   `read_catalog_root` follows it after reopen), B+tree indexes

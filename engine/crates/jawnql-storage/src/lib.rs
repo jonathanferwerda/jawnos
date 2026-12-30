@@ -534,6 +534,9 @@ pub struct Store {
     generation: u64,
     wal_lsn: u64,
     pending_page_count: u64,
+    /// Released segment pages available for reuse (durable mirror: the
+    /// superblock `freelist_head_page` segment, rewritten at checkpoint).
+    free_pages: Vec<u64>,
     staged: BTreeMap<u64, PendingPage>,
     cache: BTreeMap<u64, PendingPage>,
     cache_limit_bytes: Cell<usize>,
@@ -1015,6 +1018,7 @@ impl Store {
             generation: 1,
             wal_lsn: 0,
             pending_page_count: 2,
+            free_pages: Vec::new(),
             staged: BTreeMap::new(),
             cache: BTreeMap::new(),
             cache_limit_bytes: Cell::new(options.cache_limit_bytes),
@@ -1144,6 +1148,7 @@ impl Store {
             generation: best.generation,
             wal_lsn,
             pending_page_count: 0,
+            free_pages: Vec::new(),
             staged: BTreeMap::new(),
             cache: BTreeMap::new(),
             cache_limit_bytes: Cell::new(options.cache_limit_bytes),
@@ -1161,6 +1166,16 @@ impl Store {
             crash_at: None,
         };
         store.pending_page_count = store.superblock.page_count.max(2);
+        // Reload the durable freelist pool recorded in the superblock.
+        if store.superblock.freelist_head_page != 0 {
+            if let Ok((bytes, _pages)) = store.read_segment_from(store.superblock.freelist_head_page) {
+                store.free_pages = bytes
+                    .chunks_exact(8)
+                    .map(|c| u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]))
+                    .filter(|&p| p >= 2)
+                    .collect();
+            }
+        }
         if let Some((records, _gen)) = recovered {
             store.apply_recovery(&records)?;
         }
@@ -1533,6 +1548,27 @@ impl Store {
 
     /// Flush cached pages, write the next superblock generation and recycle the WAL.
     pub fn checkpoint(&mut self) -> Result<CheckpointInfo, StorageError> {
+        // Persist the freelist pool as its own segment (allocated fresh so
+        // the pool itself is not consumed) and point the superblock at it;
+        // the flush loop below writes those pages before the slot lands.
+        if !self.free_pages.is_empty() {
+            let pool = std::mem::take(&mut self.free_pages);
+            let mut bytes = Vec::with_capacity(pool.len() * 8);
+            for page in &pool {
+                bytes.extend_from_slice(&page.to_le_bytes());
+            }
+            let placed = self.put_segment(jawnql_page::PageType::FreelistLeaf, &bytes)?;
+            // put_segment stages its pages; the flush loop below writes the
+            // cache, so move the freelist pages there before it runs.
+            for page in &placed.pages {
+                if let Some(pending) = self.staged.remove(page) {
+                    self.cache.insert(*page, pending);
+                }
+            }
+            self.superblock.freelist_head_page = placed.page;
+            self.superblock.freelist_page_count = pool.len() as u64;
+            self.free_pages = pool;
+        }
         let new_generation = self.generation + 1;
         let pages: Vec<(u64, PendingPage)> =
             self.cache.iter().map(|(k, v)| (*k, v.clone())).collect();
