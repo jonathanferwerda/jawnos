@@ -2507,6 +2507,66 @@ mod tests {
     }
 
     #[test]
+    fn checkpoint_recycle_reopen_append_is_not_lost() {
+        // Regression (job 00000811): checkpoint truncates the WAL to its
+        // header and persists checkpoint_lsn = wal_lsn. A header-only WAL
+        // scans to LSN 0 on reopen, so open must floor wal_lsn at
+        // max(scanned, checkpoint_lsn); otherwise post-reopen frames reuse
+        // LSNs at or below checkpoint_lsn and recovery skips them as
+        // already checkpointed, losing a cleanly committed batch.
+        let path = temp_path("lsn-reset");
+        let first = page_payload(PageType::BtreeLeaf, &[b"batch-1"], 0);
+        let page = {
+            let mut store =
+                Store::create(&path, &house_key(), 0, StoreOptions::default()).unwrap();
+            let page = store.put_page(PageType::BtreeLeaf, &first).unwrap();
+            store.commit().unwrap();
+            for cell in [&b"batch-2"[..], b"batch-3"] {
+                let payload = page_payload(PageType::BtreeLeaf, &[cell], 0);
+                store.update_page(page, PageType::BtreeLeaf, &payload).unwrap();
+                store.commit().unwrap();
+            }
+            let cp = store.checkpoint().unwrap();
+            assert!(cp.wal_recycled);
+            assert!(cp.lsn > 0, "checkpoint persists a non-zero high-water LSN");
+            assert_eq!(
+                fs::metadata(wal_path_for(&path)).unwrap().len(),
+                WAL_HEADER_LEN as u64,
+                "checkpoint recycled the WAL to its header"
+            );
+            assert_eq!(store.superblock().last_commit_seq, 3);
+            page
+        };
+        // Reopen the recycled store: the append counter is floored at the
+        // persisted checkpoint LSN, never reset below it.
+        let after = page_payload(PageType::BtreeLeaf, &[b"after-recycle"], 0);
+        let info = {
+            let mut store = Store::open(&path, &house_key()).unwrap();
+            let floor = store.superblock().checkpoint_lsn;
+            assert!(floor > 0);
+            assert_eq!(
+                store.last_lsn(),
+                floor,
+                "reopened wal_lsn must not regress below checkpoint_lsn"
+            );
+            store.update_page(page, PageType::BtreeLeaf, &after).unwrap();
+            let info = store.commit().unwrap();
+            assert!(info.lsn > floor, "new frames continue past the floor");
+            assert_eq!(info.commit_seq, 4);
+            info
+            // Drop without checkpoint: the new batch lives only in the WAL.
+        };
+        // The next reopen must recover the post-recycle batch, not skip it.
+        let reopened = Store::open(&path, &house_key()).unwrap();
+        assert!(same_payload(&reopened.read_page(page).unwrap(), &after));
+        assert_eq!(reopened.superblock().last_commit_seq, 4);
+        assert!(reopened.last_lsn() >= info.lsn);
+        assert!(reopened.check(false).ok);
+        drop(reopened);
+        cleanup(&path);
+    }
+
+    #[test]
     fn cache_stats_report_hits_misses_and_resize_evicts_clean_pages() {
         let path = temp_path("cache-stats");
         let payload = page_payload(PageType::BtreeLeaf, &[b"cache-row"], 0);

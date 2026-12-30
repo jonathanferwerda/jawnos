@@ -790,16 +790,14 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   landed (v0.1.7880/v0.1.7881). Multi-process SIGKILL writer-generation and
   WAL/checkpoint recovery tests plus the group-commit throughput/fsync gate
   (2000 commits / 32 fsyncs, ~13.4k commits/s on a tmpfs debug build) landed
-  in `engine/crates/jawnql-txn` (`t/jawnql-txn.t`). Remainder for 702 is one
-  storage-slice crash edge: after a checkpoint recycles the WAL, reopening a
-  header-only WAL resets `wal_lsn` below the persisted `checkpoint_lsn`, so a
-  post-recovery WAL-only commit can be skipped on the next reopen
-  (`engine/crates/jawnql-storage/src/lib.rs:1103,1352,1390,1696`; owner Fran,
-  claim 00000021 / agent/jawnql-storage-fix, `t/jawnql-storage-core.t` #34,
-  emergency #00000805). The deterministic regression
-  `durable::tests::checkpoint_recycle_reopen_append_is_not_lost` is
-  `#[ignore]`d until the WAL LSN stays monotonic across recycle/reopen; the
-  WAL-only and checkpoint-recovery kill tests stay green.
+  in `engine/crates/jawnql-txn` (`t/jawnql-txn.t`). The former storage-slice
+  remainder is closed (jobs 702/00000811): after a checkpoint recycles the
+  WAL, storage open floors `wal_lsn` at
+  `max(scanned_lsn, superblock.checkpoint_lsn)`, so a post-recovery WAL-only
+  commit is never skipped on the next reopen. The deterministic regressions
+  `checkpoint_recycle_reopen_append_is_not_lost` run un-ignored in both
+  `jawnql-txn` (`durable.rs`, v0.1.7933) and `jawnql-storage` (`lib.rs`,
+  job 00000811; `t/jawnql-storage-core.t` pins the name and the 30-test count).
 - **Slice 5 FTS (705, v0.1.7843 + part 2):** `jawnql-fts` — unicode61
   tokenizer, positional inverted index, BM25, AND/OR/NOT/phrase/prefix
   grammar, int8 quantized vectors with exact rerank, and persisted
@@ -1117,7 +1115,8 @@ outside this repo), and the shared adaptive page cache (landed in the
   (expected count and the tests-for header updated for the new file). The rebase
   onto v0.1.7904 covered the concurrent `jawnql-types` Value expansion
   (Decimal/Uuid/Time, v0.1.7901) in the row match; the WAL-LSN checkpoint-recycle
-  remainder stays the separate `#[ignore]`d jawnql-txn regression from slice 2.
+  remainder has since closed (jobs 702/00000811: storage floor + mirrored
+  regressions in jawnql-storage and jawnql-txn).
   Remaining for 703: persistent catalog/DDL/ALTER on the store, B+tree indexes
   (composite/unique/partial/expression, prefix-compressed keys), planner
   equality/range/order/covering paths plus a prepared plan cache, storage-backed
@@ -1199,13 +1198,12 @@ Windows, Android, docs and help.
   (`record.lsn <= checkpoint_lsn` and the page-LSN idempotent guard) skipped them,
   losing a cleanly committed post-recycle batch on the next reopen (the
   `checkpoint_recycle_reopen_append_is_not_lost` regression, recovered 3 vs 4).
-  Dennis's ignored `jawnql-txn` test now passes under
-  `cargo test -p jawnql-txn checkpoint_recycle_reopen_append_is_not_lost -- --ignored`;
-  `cargo test -p jawnql-storage` is 25 passed and `t/jawnql-storage-core.t` is green.
-  No WAL format change: the persisted checkpoint LSN is already the durable
-  high-water. The permanent `#[ignore]` removal and the jawnql-txn / job 702 close
-  stay with the slice-2 owner (Dennis); the storage root cause is fixed in the
-  query-core lane (703).
+  The `jawnql-txn` test was un-ignored in v0.1.7933, and job 00000811 adds
+  the mirror regression at the storage layer itself (`Store::open` floor,
+  WAL-only post-recycle commit recovered on the next reopen);
+  `cargo test -p jawnql-storage` is 30 passed and `t/jawnql-storage-core.t`
+  pins both. No WAL format change: the persisted checkpoint LSN is already
+  the durable high-water mark.
 **Slice 6 service part 5 (2026-12-29, job 706, branch `agent/jawnql-service`).**
 Typed service shapes for Minion and a binary IR query body:
 

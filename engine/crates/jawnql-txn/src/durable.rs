@@ -1328,26 +1328,23 @@ mod tests {
             Some(&value(&format!("v{lc}")))
         );
         // The killed generations recover into a consistent store with every
-        // acknowledged batch present. Appending a NEW batch after this recovery
-        // and reopening can lose it when a recycled WAL reset its LSN below the
-        // persisted checkpoint_lsn (a jawnql-storage defect); that end-to-end
-        // append/reopen durability is pinned by the ignored regression test
-        // `checkpoint_recycle_reopen_append_is_not_lost` below.
+        // acknowledged batch present. The end-to-end append/reopen durability
+        // after a checkpoint-recycled WAL reopen is pinned by
+        // `checkpoint_recycle_reopen_append_is_not_lost` below (and at the
+        // storage layer by the same-named jawnql-storage test, job 00000811).
     }
 
-    /// Slice-2 remainder (job 00000702): deterministic reproduction of the
-    /// post-checkpoint-recycle append loss found by the multi-process kill
-    /// stress. `checkpoint()` persists `checkpoint_lsn = wal_lsn` and truncates
-    /// the WAL to its header (`engine/crates/jawnql-storage/src/lib.rs:1352`,
-    /// `:1390`); reopening a header-only recycled WAL scans `last_lsn = 0`
-    /// (`:1696`,`:1715`) so `wal_lsn` resets while the superblock keeps the high
-    /// water mark. New appends then reuse low LSNs and recovery skips them as
-    /// already checkpointed (`record.lsn <= checkpoint_lsn`, `:1103`), losing a
-    /// cleanly committed batch on the next reopen. Blocked on the storage slice
-    /// owner (Fran, claim 00000021 / agent/jawnql-storage-fix; see
-    /// t/jawnql-storage-core.t #34 and emergency #00000805). Enable after storage
-    /// keeps the WAL LSN monotonic across recycle/reopen (persist the next LSN in
-    /// the WAL header, or initialise wal_lsn to max(checkpoint_lsn, scanned)).
+    /// Slice-2 remainder (job 00000702), closed by job 00000811: deterministic
+    /// regression for the post-checkpoint-recycle append loss found by the
+    /// multi-process kill stress. `checkpoint()` persists
+    /// `checkpoint_lsn = wal_lsn` and truncates the WAL to its header;
+    /// reopening a header-only recycled WAL scans `last_lsn = 0`, so storage
+    /// open floors `wal_lsn` at `max(scanned, checkpoint_lsn)`
+    /// (jawnql-storage, v0.1.7925). Without the floor, new appends reuse low
+    /// LSNs and recovery skips them as already checkpointed
+    /// (`record.lsn <= checkpoint_lsn`), losing a cleanly committed batch on
+    /// the next reopen. This test is un-ignored (v0.1.7933) and mirrored at
+    /// the storage layer by `checkpoint_recycle_reopen_append_is_not_lost`.
     #[test]
     fn checkpoint_recycle_reopen_append_is_not_lost() {
         let tmp = TempDb::new("lsn-reset");

@@ -70,6 +70,7 @@ like($lib, qr/pub fn set_cache_limit_bytes\(&self, limit_bytes: usize\)/, 'the c
 like($lib, qr/pub fn cache_stats\(&self\) -> CacheStats/, 'cache stats are exposed');
 like($lib, qr/fn cache_stats_report_hits_misses_and_resize_evicts_clean_pages/, 'a test pins stats, hits/misses and resize eviction');
 like($lib, qr/fn commit_over_cache_limit_checkpoints_and_recycles_the_wal/, 'a test pins checkpoint-on-over-cap');
+like($lib, qr/fn checkpoint_recycle_reopen_append_is_not_lost/, 'a test pins the WAL-LSN floor across checkpoint recycle/reopen (job 00000811)');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {
@@ -81,7 +82,7 @@ SKIP: {
 	skip 'no cargo toolchain on this machine', 2 unless length $cargo;
 	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawnql-storage 2>&1`;
 	is($? >> 8, 0, 'cargo test -p jawnql-storage passes') or diag($out);
-	like($out, qr/test result: ok\. (?:29) passed/, 'the storage crate unit tests passed');
+	like($out, qr/test result: ok\. (?:30) passed/, 'the storage crate unit tests passed');
 }
 
 done_testing();
