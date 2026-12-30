@@ -590,7 +590,7 @@ sub audio_delegation_target {
 		manage    => 1,
 		address   => $address,
 		state     => 'delegated',
-		reason    => "route delegated to $machine's engine",
+		reason    => "route delegated to ${machine}'s engine",
 	};
 }
 
@@ -633,6 +633,61 @@ sub audio_route_delegation {
 		routes       => \@routes,
 		peers        => [ map { $peers{$_} } sort keys %peers ],
 	};
+}
+
+# The neighbour roster for route delegation, read from remote_machines. Each
+# row contributes its host/computer names and its dialable address (LAN ip
+# first, then the tailnet address), matching the {name, computer, ip} shape
+# _audio_uplink_machine_ip dials from. Best-effort: a worker without the DB
+# reads an empty roster instead of failing the Sound status.
+sub audio_delegation_machines {
+	my $rows = eval { &subs::db_query('select * from remote_machines')->hashes };
+	my @rows = ref $rows eq 'ARRAY' ? @$rows : ();
+	my (@machines, %seen);
+	foreach my $row (@rows) {
+		next unless ref $row eq 'HASH';
+		my $ip = $row->{'ip'} || $row->{'tailnet_ip'} || $row->{'address'};
+		my @names = grep { defined $_ && !ref $_ && length } (
+			$row->{'name'}, $row->{'hostname'}, $row->{'computer'}, $row->{'fqdn'},
+		);
+		foreach my $name (@names) {
+			my $key = lc($name) . '|' . lc($ip // '');
+			next if $seen{$key}++;
+			push @machines, {
+				name     => $name,
+				computer => ($row->{'hostname'} // $name),
+				ip       => $ip,
+			};
+		}
+	}
+	return \@machines;
+}
+
+# The delegation for the saved house plan on this machine: the Sound page's
+# read. It resolves the plan, this host name and the neighbour roster when the
+# caller does not pass them, then delegates each hardware sink through
+# audio_route_delegation.
+sub audio_route_delegation_status {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $plan = $opts->{'plan'};
+	$plan = &audio_plan_read() unless ref $plan eq 'HASH';
+	my $this_machine = $opts->{'this_machine'};
+	if (!defined $this_machine || ref $this_machine) {
+		$this_machine = $opts->{'host'};
+	}
+	if (!defined $this_machine || ref $this_machine) {
+		require Sys::Hostname;
+		$this_machine = eval { Sys::Hostname::hostname() };
+	}
+	$this_machine = '' unless defined $this_machine && !ref $this_machine;
+	my $machines = $opts->{'machines'};
+	$machines = &audio_delegation_machines() unless ref $machines eq 'ARRAY';
+	return audio_route_delegation({
+		plan         => $plan,
+		this_machine => $this_machine,
+		machines     => $machines,
+	});
 }
 
 # The backends the engine can open, and the default device for each. The
@@ -885,6 +940,7 @@ sub audio_plan_status {
 		latency          => \%latency,
 		manage           => &audio_manage_read(),
 		uplink           => &audio_uplink_read(),
+		delegation       => (eval { &audio_route_delegation_status({ plan => $plan }) } || { ok => 0, error => 'delegation unavailable', routes => [], peers => [] }),
 		engine_available => $available,
 		engine           => $engine,
 		devices          => &audio_engine_devices(),

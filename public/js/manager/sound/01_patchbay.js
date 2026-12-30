@@ -539,6 +539,39 @@ function soundPatchPoll(win) {
 	}, 1000);
 }
 
+// The peer engines the plan delegates hardware sinks to, and each one's
+// state (delegated, engine off, unreachable, unknown) as the manager resolved
+// it from the house roster. Hidden when the plan names no remote machine.
+function soundPatchDelegationRender(audio, win) {
+	var w = soundResolveWindow(win);
+	var box = soundPick(w, '#sound_patch_peers');
+	if (!box.length) { return; }
+	var delegation = (audio && audio.delegation) || null;
+	var peers = (delegation && delegation.peers) || [];
+	if (!peers.length) {
+		box.attr('hidden', 'hidden');
+		soundPick(w, '#sound_patch_peer_state').text('');
+		return;
+	}
+	var labels = {
+		delegated: jawnosT('delegated'),
+		peer_manage_off: jawnosT('engine off'),
+		peer_unreachable: jawnosT('unreachable'),
+		peer_unknown: jawnosT('unknown')
+	};
+	var parts = [];
+	$.each(peers, function(i, peer) {
+		if (!peer || !peer.machine) { return; }
+		var state = peer.state || 'peer_unknown';
+		var text = peer.machine + ': ' + (labels[state] || state);
+		if (state === 'delegated' && peer.address) { text += ' (' + peer.address + ')'; }
+		parts.push(text);
+	});
+	if (!parts.length) { box.attr('hidden', 'hidden'); return; }
+	box.removeAttr('hidden');
+	soundPick(w, '#sound_patch_peer_state').text(jawnosT('Peer engines') + ': ' + parts.join(' \u00b7 '));
+}
+
 function soundPatchRender(audio, win) {
 	var w = soundResolveWindow(win);
 	var st = soundWindowFor(w);
@@ -585,6 +618,7 @@ function soundPatchRender(audio, win) {
 	soundPick(w, '#sound_engine_state').text(soundPatchEngineStateText());
 	soundPatchDeviceRender(w);
 	soundPatchUplinkRender(w);
+	soundPatchDelegationRender(soundAudio, w);
 	var engine_now = (soundAudio && soundAudio.engine) || null;
 	if (engine_now && engine_now.levels) { soundPatchApplyLevels(engine_now.levels, w); }
 }

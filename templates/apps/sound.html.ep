@@ -132,6 +132,9 @@
 				<label><input type="checkbox" id="sound_manage" hint="<%= &subs::ui('Let the audio engine own this machine\'s inputs and outputs') %>"> <%= &subs::ui('The engine owns this machine\'s audio') %></label>
 				<span class="sound_level_now" id="sound_engine_state" data-reading="sound.engine.state"></span>
 			</div>
+			<div class="sound_patch_manage" id="sound_patch_peers" hidden>
+				<span class="sound_level_now" id="sound_patch_peer_state"></span>
+			</div>
 
 			<div class="sound_patch_device">
 				<label for="sound_engine_device"><%= &subs::ui('Engine device') %></label>

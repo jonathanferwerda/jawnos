@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# tests-for: lib/JawnOS/Domain/Audio.pm
+# tests-for: lib/JawnOS/Domain/Audio.pm templates/apps/sound.html.ep public/js/manager/sound/01_patchbay.js
 # covers:    P5 route delegation to a peer engine (job 00000197). A hardware sink
 #            the plan names on a rostered, managed peer is delegated to that
 #            engine with its address and control-plane state; an unnamed sink
@@ -144,5 +144,56 @@ my $bad = subs::audio_route_delegation({ this_machine => 'laptop' });
 is($bad->{ok}, 0, 'a missing plan is an error result');
 is(scalar @{ $bad->{routes} }, 0, 'no routes on error');
 is(scalar @{ $bad->{peers} }, 0, 'no peers on error');
+
+# --- the status helper the Sound page reads --------------------------------
+my $status = subs::audio_route_delegation_status({
+	plan         => $plan,
+	this_machine => 'laptop',
+	machines     => $machines,
+});
+is($status->{ok}, 1, 'audio_route_delegation_status resolves the delegation');
+is(scalar @{ $status->{routes} }, 7, 'status helper projects every hardware sink');
+is(scalar @{ $status->{peers} }, 5, 'status helper projects the remote peers');
+
+sub _slurp {
+	my ($path) = @_;
+	open my $fh, '<', $path or die "read $path: $!\n";
+	local $/;
+	my $text = <$fh>;
+	close $fh;
+	return defined $text ? $text : '';
+}
+my $root = "$FindBin::Bin/..";
+like(_slurp("$root/templates/apps/sound.html.ep"), qr/id="sound_patch_peer_state"/,
+	'Sound page carries the peer-state slot');
+my $patch_js = _slurp("$root/public/js/manager/sound/01_patchbay.js");
+like($patch_js, qr/function soundPatchDelegationRender/,
+	'Sound patchbay renders the delegated peer state');
+like($patch_js, qr/soundPatchDelegationRender\(soundAudio, w\)/,
+	'the patch renderer calls the delegation renderer');
+like(_slurp("$root/lib/JawnOS/Domain/Audio.pm"), qr/sub audio_route_delegation_status/,
+	'Audio.pm exposes the status helper');
+
+subs::audio_route_delegation_status({ plan => $plan, this_machine => 'laptop' });
+
+# --- status helper with the saved plan and a host name ----------------------
+{
+	local *subs::audio_plan_read = sub { return $main::PLAN_FOR_STATUS };
+	our $PLAN_FOR_STATUS = $plan;
+	our @ROSTER_ROWS = (
+		{ hostname => 'studio', ip => '10.0.0.5' },
+		{ hostname => 'laptop', tailnet_ip => '10.0.0.9' },
+	);
+	local *subs::db_query = sub { return bless { hashes => [ @main::ROSTER_ROWS ] }, 'FakeRows' };
+	no warnings 'once';
+	*FakeRows::hashes = sub { return $_[0]->{'hashes'} };
+	my $live = subs::audio_route_delegation_status({ this_machine => 'laptop' });
+	is($live->{ok}, 1, 'the status helper resolves the saved plan without an explicit plan');
+	my %live;
+	$live{ $_->{sink_id} } = $_ for @{ $live->{routes} };
+	is($live{um2}{state}, 'delegated', 'the status helper delegates a rostered peer sink');
+	is($live{self}{state}, 'local', 'the status helper keeps this host local');
+	is($live{gone}{state}, 'peer_unknown', 'the status helper reports an unknown peer');
+}
 
 done_testing();
