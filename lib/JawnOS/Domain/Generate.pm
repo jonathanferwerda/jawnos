@@ -871,8 +871,21 @@ my $asset_revision_marker_path = sub {
 };
 
 my $asset_revision_marker_mtime = sub {
-	my @st = stat($asset_revision_marker_path->());
-	return $st[9] || 0;
+	my $path = $asset_revision_marker_path->();
+	my @st = stat($path);
+	return $st[9] if defined $path && length $path && -e $path && $st[9];
+	# A peer's checkout is updated by git, not by the lander's marker write:
+	# without the marker the revision would never refresh and an open page
+	# (the IDE window keeps its own styles) would never hear of the new
+	# stylesheet. VERSION moves with every landing, so its mtime stands in
+	# until the next marker write.
+	my $root = $ENV{'JAWNOS_ASSET_REVISION_ROOT'};
+	if (defined $root && length $root) {
+		my @vst = stat("$root/VERSION");
+		return $vst[9] if $vst[9];
+	}
+	my @vst = stat('VERSION');
+	return $vst[9] || 0;
 };
 
 # The human version shown in the System view (and available to the peer
