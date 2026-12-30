@@ -189,6 +189,18 @@ ok(ref $jl eq 'HASH', 'job lookup finds a padded id');
 is($jl->{title} // '', 'first job', 'and returns its title');
 is($jl->{status} // '', 'claimed', 'and its status');
 is(subs::loiter_job_lookup($jobs_tmp, '99', $jc), undef, 'a missing job lookup is undef');
+my $snap = subs::loiter_job_snapshot(
+	[
+		{ id => '00000001', status => 'claimed', claimed_by => 'worker-a' },
+		{ id => '00000002', status => 'open', claimed_by => '' },
+		{ id => '00000005', status => 'done', claimed_by => 'worker-a' },
+		{ id => '00000006', status => 'building', claimed_by => 'worker-b' },
+	], 'assigned', sub { $_[0] eq 'worker-a' }
+);
+is_deeply([ keys %$snap ], [ '00000001' ],
+	'job snapshot holds only the agent\'s already-assigned live jobs');
+my $jrows2 = subs::loiter_job_scan($jobs_tmp, $jc);
+is(scalar(@$jrows2), 3, 'job scan still returns every job after the snapshot call');
 my $jrows = subs::loiter_job_scan($jobs_tmp, $jc);
 is(scalar(@$jrows), 3, 'job scan returns every job');
 is($jrows->[0]{id} // '', '00000005', 'sorted newest updated first');
@@ -555,7 +567,7 @@ put_file("$jobsdir/00000001.json", $J->encode({
 	status => 'open', task => 'jobtask', labels => [ 'job' ], paths => [ 'lib/JobWork.py' ],
 	created_at => time(), updated_at => time(),
 }));
-my $jw1 = fork_writer(0.35, sub {
+my $jw1 = fork_writer(0.8, sub {
 	put_file("$jobsdir/00000001.json", $J->encode({
 		id => '00000001', title => 'job board slice', body => 'take it',
 		status => 'claimed', claimed_by => 'job-worker', claim_id => '00000001',
@@ -678,5 +690,61 @@ my $el_yield = Time::HiRes::time() - $y0;
 cmp_ok($el_yield, '>=', 1.5, 'the yielded wait lasted until its time');
 my ($ys_code, $ys_err) = mcp_close($ys);
 is($ys_code, 0, 'yield session exits 0') or diag("stderr: $ys_err");
+
+# An agent that already owns a claimed job does not get it back at 0s: loiter
+# for job waits for a new assignment and wakes when one appears.
+my $sns = mcp_start($mrepo, {});
+put_file("$jobsdir/00000010.json", $J->encode({
+	id => '00000010', title => 'current job', status => 'claimed', claimed_by => 'snap-worker',
+	created_at => time(), updated_at => time(),
+}));
+my $snw = fork_writer(0.8, sub {
+	put_file("$jobsdir/00000011.json", $J->encode({
+		id => '00000011', title => 'next job', status => 'claimed', claimed_by => 'snap-worker',
+		created_at => time(), updated_at => time(),
+	}));
+});
+my $sn_t0 = Time::HiRes::time();
+my $sngot = mcp_send($sns, call(90, 'jawnos_loiter', {
+	for => 'job', agent => 'snap-worker', timeout => 8, scope => $S,
+}));
+my $sn_el = Time::HiRes::time() - $sn_t0;
+waitpid($snw, 0);
+is($sngot->{result}{isError} // 1, 0, 'a job wait with an already-claimed job succeeds') or diag(text($sngot));
+like(text($sngot), qr/loiter: job 00000011 assigned to snap-worker after [\d.]+s \(next job\)/,
+	'a new assignment wakes the wait');
+unlike(text($sngot), qr/00000010/, 'the job the agent already owned is not returned');
+cmp_ok($sn_el, '>=', 0.25, 'the wait did not exit at 0s with the existing job');
+
+# A high/emergency note already pending before the wait starts rides the normal
+# piggyback and does not cut the wait short; only a new note interrupts it.
+my $HN = 'loiteroldnote1';
+my $cl = mcp_send($sns, call(92, 'jawnos_claim', {
+	action => 'claim', goal => 'old note wait', task => 'oldnotetask',
+	paths => [ 'lib/OldNote.py' ], force => JSON::PP::true, scope => $HN,
+}));
+is($cl->{result}{isError} // 1, 0, 'the old-note scope claims its task') or diag(text($cl));
+my $cid = '';
+for my $cf (glob("$mrepo/.git/agent-claims/*.json")) {
+	my ($n) = $cf =~ m{/(\d+)\.json$};
+	next unless defined $n;
+	my $c = eval { JSON::PP->new->decode(do { local (@ARGV, $/) = ($cf); <> }) };
+	next unless ref $c eq 'HASH';
+	my $ca = defined $c->{'agent'} ? "$c->{'agent'}" : '';
+	$cid = $n if length $ca && $ca =~ /\Q$HN\E$/;
+}
+put_file("$mrepo/.git/agent-claims/messages/00000090.json", $J->encode({
+	from => 'other-agent', to => $cid, priority => 'high', type => 'note',
+	time => time() - 120, text => 'old urgent note',
+}));
+my $hnt = mcp_send($sns, call(93, 'jawnos_loiter', {
+	for => 'time', seconds => 1, timeout => 5, scope => $HN,
+}));
+is($hnt->{result}{isError} // 1, 0, 'a wait with an old pending high note still completes') or diag(text($hnt));
+like(text($hnt), qr/loiter: time reached after [\d.]+s/, 'an already-pending high note does not end the wait early');
+unlike(text($hnt), qr/loiter interrupted/, 'the old note does not interrupt the wait');
+like(text($hnt), qr/old urgent note/, 'the old note still rides the normal result piggyback');
+my ($sns_code, $sns_err) = mcp_close($sns);
+is($sns_code, 0, 'snapshot/high-note session exits 0') or diag("stderr: $sns_err");
 
 done_testing();

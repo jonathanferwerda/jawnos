@@ -393,7 +393,7 @@ $DOMAIN_MODULE{$_} = 'JawnOS::Domain::McpSurvey' for qw(mcp_survey_num mcp_surve
 # The loiter wait rules (pure core Perl, Domain/Loiter.pm), required directly
 # by scripts/agent_write_mcp.pl like McpSurvey so the server never boots the
 # house.
-$DOMAIN_MODULE{$_} = 'JawnOS::Domain::Loiter' for qw(loiter_parse_duration loiter_parse_at loiter_landing_terminal loiter_file_signature loiter_file_sig_equal loiter_file_done loiter_idx_unescape loiter_read_json loiter_landing_index loiter_landing_lookup loiter_job_pad loiter_job_status_spec loiter_job_status_match loiter_job_lookup loiter_job_scan);
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::Loiter' for qw(loiter_parse_duration loiter_parse_at loiter_landing_terminal loiter_file_signature loiter_file_sig_equal loiter_file_done loiter_idx_unescape loiter_read_json loiter_landing_index loiter_landing_lookup loiter_job_pad loiter_job_status_spec loiter_job_status_match loiter_job_snapshot loiter_job_lookup loiter_job_scan);
 
 our $AUTOLOAD;
 sub AUTOLOAD {

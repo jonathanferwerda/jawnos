@@ -325,18 +325,22 @@ until the worktree claim links a live slice (`.shots/` and gitignored files exem
   `worktree` or `cwd` (the target checkout), `agent` (default this thread's
   claim agent). For `message`: wait for a new claim/team note addressed to this
   agent, optional `from` (sender) and `since_id` (only ids newer than this;
-  default is after the call starts); a high/emergency note also interrupts any
-  other loiter condition early and rides the normal one-time piggyback. For
+  default is after the call starts); a high/emergency note that arrives during
+  the wait also interrupts any other loiter condition early and rides the
+  normal one-time piggyback (a note already pending before the wait began is
+  left to the normal piggyback and does not end the wait). For
   `job`: with `id`, wait for that job-board job to reach `status` (default
   `done`); without `id`, wait for a job assigned to this agent — a new team
   `assign` message carrying a `job` id (as `jawnos_team send` with `type:
   assign` and `job` sends), or a board job whose `claimed_by` matches the agent
-  (default status `assigned`: claimed, planning, building or testing) — and
-  return the job id, title, status, paths, task/worktree and, for a team
-  assignment, the sender, team, correlation id and note so the agent can take
-  and ack it. `status` narrows both forms (`open`, `claimed`, `planning`,
-  `building`, `testing`, `done`, or aliases `active`, `assigned`,
-  `in_progress`, `any`). For
+  (default status `assigned`: claimed, planning, building or testing). A job the
+  agent already owned when the wait began is ignored: `loiter for job` never
+  returns the job the agent is already on at 0s, it waits the full timeout for a
+  new assignment. The wake returns the job id, title, status, paths,
+  task/worktree and, for a team assignment, the sender, team, correlation id
+  and note so the agent can take and ack it. `status` narrows both forms (`open`,
+  `claimed`, `planning`, `building`, `testing`, `done`, or aliases `active`,
+  `assigned`, `in_progress`, `any`). For
   `landing`: wait for the terminal verdict (`landed`, `refused`, `blocked` or
   `superseded`) of a ticket named by `branch` (default the target worktree's
   current branch) or `id`; the answer names the ticket, state, version and any
@@ -348,7 +352,9 @@ until the worktree claim links a live slice (`.shots/` and gitignored files exem
   8601 with Z/offset, or house-local `YYYY-MM-DD HH:MM`/`HH:MM`). A long loiter
   yields with a job id like any long call and is collected with `jawnos_run`
   `{"job":"..."}`; it is exempt from the survey budget and its clock (waiting is
-  not surveying). The result reports the elapsed seconds and the condition's
+  not surveying). The wait pauses the survey clock as it runs (including the
+  yielded job-poll slices), so loitering never counts against the survey
+  budget's clock or timeout. The result reports the elapsed seconds and the condition's
   detail; a timeout returns `loiter: ... after Ns` without an error so the agent
   can decide to wait again or stop. Never returns while a condition is
   pending — use it instead of ending the turn to wait.

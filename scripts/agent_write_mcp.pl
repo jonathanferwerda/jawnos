@@ -1372,11 +1372,11 @@ sub tool_list {
 				. 'jawnos_run {"job":"..."} like any long call. Arguments: for (required: message, landing, file, time or job), '
 				. 'timeout seconds (1..3600, default 1800), scope, worktree or cwd (target checkout), agent (default this '
 				. 'thread claim agent). message: waits for a new claim/team note addressed to the agent, optional from '
-				. '(sender) and since_id (only ids newer than this; default after the call starts); an unread '
-				. 'high/emergency note also interrupts any other loiter condition early. job: with id waits for that job-board job to reach '
+				. '(sender) and since_id (only ids newer than this; default after the call starts); a new '
+				. 'high/emergency note (arriving during the wait) also interrupts any other loiter condition early, while a note already pending is delivered by the normal result piggyback without ending the wait. job: with id waits for that job-board job to reach '
 				. 'status (default done); without id waits for a job assigned to this agent - a new team assign message carrying a '
 				. 'job id, or a board job claimed by the agent (status defaults to assigned: claimed, planning, building or '
-				. 'testing) - returning the job id, title, paths and assignment/correlation detail. landing: waits for a terminal ticket '
+				. 'testing). A job the agent already owned when the wait began is ignored, so loitering for a job never returns the job it is already on at 0s; only a new assignment wakes it. It returns the job id, title, paths and assignment/correlation detail. landing: waits for a terminal ticket '
 				. 'state (landed, refused, blocked or superseded) for branch (default the target worktree HEAD branch) or '
 				. 'ticket id, returning its state, version and refusal reason/excerpt. file: waits for path (inside the '
 				. 'repo or a worktree) with mode changed (default: appeared, removed or state/size/mtime changed since the '
@@ -5905,7 +5905,7 @@ sub call_loiter_tool {
 	my $high_interrupt = sub {
 		return '' if $for eq 'message';
 		return '' unless $is_default_agent;
-		return '' unless claim_pending_high_for($scope);
+		return '' unless claim_pending_high_for($scope, $t0);
 		return 'loiter interrupted: unread high-priority/emergency message after '
 			. $elapsed_text->() . "s (waiting for $for)";
 	};
@@ -6168,6 +6168,22 @@ sub call_loiter_tool {
 		return _bad_arg('loiter job needs a git checkout with the shared job board') unless length $common;
 		my $jobs_dir = "$common/agent-claims/jobs";
 		my $cache = {};
+		my $match_agent = sub {
+			my ($cb) = @_;
+			return defined &subs::claim_message_agent_match
+				? &subs::claim_message_agent_match($cb, $agent)
+				: ($cb eq $agent ? 1 : 0);
+		};
+		# Jobs the agent already owns when the wait begins are not a new
+		# assignment: without this snapshot a worker calling loiter for job while
+		# its own claim-linked job is still claimed woke at 0s with the job it was
+		# already running. Only a job that becomes the agent's after this point
+		# (or a new team assign message) wakes the wait.
+		my %already;
+		if (!length $job_id) {
+			my $pre_rows = subs::loiter_job_scan($jobs_dir, $cache);
+			$already{$_} = 1 for keys %{ subs::loiter_job_snapshot($pre_rows, $sspec->{'statuses'}, $match_agent) };
+		}
 		my $detail = sub {
 			my ($j) = @_;
 			my @l;
@@ -6297,13 +6313,11 @@ sub call_loiter_tool {
 				my $rows = subs::loiter_job_scan($jobs_dir, $cache);
 				my $match;
 				for my $row (@$rows) {
+					next if $already{$row->{'id'} // ''};
 					next unless subs::loiter_job_status_match($row->{'status'}, $sspec->{'statuses'});
 					my $cb = $row->{'claimed_by'} // '';
 					next unless length $cb;
-					my $ok = defined &subs::claim_message_agent_match
-						? &subs::claim_message_agent_match($cb, $agent)
-						: ($cb eq $agent ? 1 : 0);
-					next unless $ok;
+					next unless $match_agent->($cb);
 					$match = $row;
 					last;
 				}
@@ -6518,7 +6532,8 @@ sub claim_meta_encode {
 	my @claims = map { "$_" } grep { defined $_ && !ref $_ && /^\d+$/ } @{ ref $m->{'to_claims'} eq 'ARRAY' ? $m->{'to_claims'} : [] };
 	push @claims, $to if length $to && $to =~ /^\d+$/;
 	$to = '' if length $to && $to =~ /^\d+$/;
-	return join("\x1f", $pri, $from, $to, join("\x1e", @agents), join("\x1e", @claims));
+	my $time = (defined $m->{'time'} && !ref $m->{'time'} && "$m->{'time'}" =~ /^\d+(?:\.\d+)?$/) ? "$m->{'time'}" : '';
+	return join("\x1f", $pri, $from, $to, join("\x1e", @agents), join("\x1e", @claims), $time);
 }
 
 # Resolve a claim id to its owner agent, cached against the claim file's mtime
@@ -6549,7 +6564,7 @@ sub claim_high_probe {
 	my ($id, $claims_dir) = @_;
 	my $meta = $CLAIM_MSG_META{$id};
 	if (defined $meta && length $meta) {
-		my ($pri, $from, $to, $agents, $claims) = split /\x1f/, $meta, -1;
+		my ($pri, $from, $to, $agents, $claims, $time) = split /\x1f/, $meta, -1;
 		my @ta = (defined $agents && length $agents) ? split(/\x1e/, $agents, -1) : ();
 		if (defined $claims && length $claims) {
 			for my $cid (split /\x1e/, $claims, -1) {
@@ -6558,7 +6573,8 @@ sub claim_high_probe {
 				push @ta, $o if length $o;
 			}
 		}
-		return { 'priority' => $pri, 'from' => $from, 'to' => $to, 'to_agents' => \@ta };
+		return { 'priority' => $pri, 'from' => $from, 'to' => $to, 'to_agents' => \@ta,
+			(defined $time && length $time ? ('time' => $time) : ()) };
 	}
 	my $v = $CLAIM_MSG_CACHE{$id};
 	return undef unless defined $v && length $v > 2 && substr($v, 0, 2) eq 'H:';
@@ -6693,7 +6709,8 @@ sub claim_piggyback_result {
 # await boundary instead of blocking until the slice ends. It does not mark the
 # note delivered: the normal piggyback on the tool result delivers it once.
 sub claim_pending_high_for {
-	my ($scope) = @_;
+	my ($scope, $since) = @_;
+	my $since_n = (defined $since && !ref $since && "$since" =~ /^\d+(?:\.\d+)?$/ && $since > 0) ? 0 + $since : 0;
 	my $agent = claim_default_agent($scope);
 	return 0 unless length $agent;
 	my $dir = claim_messages_dir();
@@ -6708,7 +6725,7 @@ sub claim_pending_high_for {
 	my $sig = @st ? join(':', $st[1], $st[7], $st[9]) : '';
 	my $now = time();
 	lock($CLAIM_LOCK);
-	my $cached = $CLAIM_PENDING_CACHE{$agent};
+	my $cached = $since_n > 0 ? undef : $CLAIM_PENDING_CACHE{$agent};
 	if (defined $cached && length $cached) {
 		my ($csig, $cgen, $cat, $cpending) = split /\t/, $cached, -1;
 		if (defined $csig && $csig eq $sig && defined $cgen && $cgen == $CLAIM_DELIVER_GEN
@@ -6728,10 +6745,15 @@ sub claim_pending_high_for {
 		my $probe = claim_high_probe($id, $claims_hi_dir);
 		next unless $probe;
 		next unless &subs::claim_message_matches_agent($probe, $agent, (length $claims_hi_dir ? { claims_dir => $claims_hi_dir } : undef));
+		if ($since_n > 0 && defined $probe->{'time'} && !ref $probe->{'time'} && "$probe->{'time'}" =~ /^\d+(?:\.\d+)?$/) {
+			my $mt = 0 + $probe->{'time'};
+			$mt = $mt / 1000 if $mt > 1e12;
+			next if $mt <= $since_n - 1;
+		}
 		$pending = 1;
 		last;
 	}
-	$CLAIM_PENDING_CACHE{$agent} = join("\t", $sig, $CLAIM_DELIVER_GEN, $now, $pending);
+	$CLAIM_PENDING_CACHE{$agent} = join("\t", $sig, $CLAIM_DELIVER_GEN, $now, $pending) if $since_n <= 0;
 	return $pending;
 }
 
@@ -7567,7 +7589,16 @@ sub call_tool {
 		return (tool_result(privacy_filter_text($survey->{'refused'}, $scope), 0), undef);
 	}
 	my ($result, $error) = call_tool_direct($name, $args, $opts);
-	mcp_survey_clock_pause($args, $survey_key, Time::HiRes::time() - $call_t0) if $exempt_time;
+	if ($exempt_time) {
+		my $el = Time::HiRes::time() - $call_t0;
+		if (ref $opts eq 'HASH' && defined $opts->{'job'} && length "$opts->{'job'}") {
+			my $jst = job_state("$opts->{'job'}");
+			my $already_paused = ref $jst eq 'HASH' ? ($jst->{'paused'} || 0) : 0;
+			$el -= $already_paused;
+			$el = 0 if $el < 0;
+		}
+		mcp_survey_clock_pause($args, $survey_key, $el) if $el > 0;
+	}
 	$survey = mcp_survey_finish($survey, $result, $error);
 	return ($result, $error) if defined $error;
 	return (mcp_survey_annotate($result, $name, $survey), undef);
@@ -8261,7 +8292,7 @@ sub wait_job_tool {
 sub job_runner {
 	my ($job, $name, $args, $started) = @_;
 	my ($result, $error);
-	my $ok = eval { ($result, $error) = call_tool($name, $args); 1 };
+	my $ok = eval { ($result, $error) = call_tool($name, $args, { job => $job }); 1 };
 	my $fatal = $@;
 	my $ms = int((Time::HiRes::time() - $started) * 1000 + 0.5);
 	if (!$ok) {

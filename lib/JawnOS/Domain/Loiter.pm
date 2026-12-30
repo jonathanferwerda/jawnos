@@ -388,6 +388,28 @@ sub loiter_job_status_match {
 	return $spec->{'statuses'}{$s} ? 1 : 0;
 }
 
+# Ids of the board jobs that already count as assigned to the agent when an
+# assignment wait starts: the status fits the wait's filter and $match->(claimed_by)
+# says the row is the agent's. A wait checks this snapshot so it never returns
+# the job the agent is already on at 0s; only a job that becomes assigned after
+# the wait begins wakes it. Pure.
+sub loiter_job_snapshot {
+	my ($rows, $want, $match) = @_;
+	return {} unless ref $rows eq 'ARRAY' && ref $match eq 'CODE';
+	my %ids;
+	for my $r (@$rows) {
+		next unless ref $r eq 'HASH';
+		my $id = defined $r->{'id'} && !ref $r->{'id'} ? "$r->{'id'}" : '';
+		next unless length $id;
+		next unless &loiter_job_status_match($r->{'status'}, $want);
+		my $cb = defined $r->{'claimed_by'} && !ref $r->{'claimed_by'} ? "$r->{'claimed_by'}" : '';
+		next unless length $cb;
+		next unless $match->($cb);
+		$ids{$id} = 1;
+	}
+	return \%ids;
+}
+
 # Read one job-board job by id, cached by the file's mtime and size. Returns
 # the decoded job hash or undef when the job is not there yet. Pure I/O.
 sub loiter_job_lookup {

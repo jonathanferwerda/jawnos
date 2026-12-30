@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7890 - MCP: loiter for job ignores jobs the agent already owns and already-pending high notes; pause the survey clock as the wait runs
 - v0.1.7889 - jawnql slice 7 part 2: durable compressed replication, signed peer sync, battery-aware offline leaves jawnql-repl: compressed coalesced batches, durable feed log with torn-tail recovery, atomic compressed outbox, HMAC-signed peer push/pull with idempotent replay, battery/network SyncPolicy, OfflineState, LeafReplica window/pins, legacy server_time/ost merge. Docs updated. Jawn-Job: 00000707 Jawn-Job: 00000784
 - v0.1.7888 - jawnql slice 6 part 2: jawnqld daemon, embedded handler, adaptive cache, ops tools - jawnql-service: Unix-socket transport (owner-only, stale socket reclaimed),   Client, embedded DurableHandler + MemoryHandler, device-class/battery   adaptive page-cache policy, KeyHolder + exclusive DbLock (stale lock   reclaimed), doctor/verify, backup/restore, status p50/p95/p99, jawnqld bin. - jawnql-cli: status --socket, doctor, verify. - tests updated; docs/jawnql.md slice status. Jawn-Job: 783
 - v0.1.7887 - jawnql slice 13: shared golden parity for the emitted jawncode vocabulary
