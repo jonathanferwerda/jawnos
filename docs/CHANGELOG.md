@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7913 - jawnql slice 9 part 2: remaining scripts sqlite3 CLI sites through DBI
 - v0.1.7912 - docs(a8-3): record touch/IME/lifecycle/audio parity Jawn-Job: 00000322
 - v0.1.7911 - docs(jawn-web): A8.4 phone baseline transport, preload and WebView background measure (job 00000323) Laptop is the adb host for the USB SM-S721W; record jawn-web preload JSON, WebView HOME/background CPU+PSS+battery, and dated gaps for active-interaction and persistent jawn-web-host baselines (shared window 00000797). Docs-only; correlation web-a84.
 - v0.1.7910 - jawnql slice 3 storage: compact row/value codec and green storage gate Add jawnql-storage row.rs: NULL-bitmap/varint Value/Row encoding (decision 15), bounds-checked ROW_CORRUPT decode without panics, 6 unit tests; wire pub mod row. Update t/jawnql-storage-core.t tests-for and expected count to 24; record the storage part and remaining slice-3 boundaries in docs/jawnql.md. Verified: perl t/jawnql-storage-core.t (36/36); cargo test -p jawnql-storage 24 passed.

@@ -143,37 +143,9 @@
       {
          "area" : "scripts",
          "kind" : "sqlite3_cli_path",
-         "line" : 80,
+         "line" : 81,
          "path" : "scripts/app_migrate.pl",
          "text" : "my $SQLITE_REMOTE  = 'files/usr/bin/sqlite3';"
-      },
-      {
-         "area" : "scripts",
-         "kind" : "sqlite3_cli",
-         "line" : 618,
-         "path" : "scripts/app_migrate.pl",
-         "text" : "my $sqlite3 = host_sqlite3();"
-      },
-      {
-         "area" : "scripts",
-         "kind" : "sqlite3_cli",
-         "line" : 873,
-         "path" : "scripts/app_migrate.pl",
-         "text" : "my $sqlite3   = host_sqlite3();"
-      },
-      {
-         "area" : "scripts",
-         "kind" : "sqlite3_cli",
-         "line" : 1033,
-         "path" : "scripts/app_migrate.pl",
-         "text" : "my $sqlite3 = eval { host_sqlite3() };"
-      },
-      {
-         "area" : "scripts",
-         "kind" : "sqlite3_cli_helper",
-         "line" : 1055,
-         "path" : "scripts/app_migrate.pl",
-         "text" : "sub host_sqlite3 {"
       },
       {
          "area" : "scripts",
@@ -5292,25 +5264,25 @@
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 7225,
+               "line" : 7291,
                "text" : "my $have_dbi = eval { require DBI; 1 };"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 7228,
+               "line" : 7294,
                "text" : "DBI->connect(\"dbi:SQLite:dbname=$db\", '', '', {"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 7994,
+               "line" : 8060,
                "text" : "my $have_dbi = eval { require DBI; require POSIX; require Sys::Hostname; 1 };"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 8025,
+               "line" : 8091,
                "text" : "DBI->connect(\"dbi:SQLite:dbname=$db\", '', '', {"
             }
          ],
@@ -5393,16 +5365,14 @@
       },
       {
          "actual_kinds" : [
-            "sqlite3_cli",
-            "sqlite3_cli_helper",
+            "dbi",
             "sqlite3_cli_path",
             "sqlite3_mention"
          ],
          "actual_line_counts" : {
-            "sqlite3_cli" : 3,
-            "sqlite3_cli_helper" : 1,
+            "dbi" : 3,
             "sqlite3_cli_path" : 1,
-            "sqlite3_mention" : 11
+            "sqlite3_mention" : 1
          },
          "area" : "scripts",
          "doc" : 0,
@@ -5410,113 +5380,57 @@
          "help" : 0,
          "helper" : 0,
          "kinds" : [
-            "sqlite3_cli",
-            "sqlite3_cli_helper",
+            "dbi",
             "sqlite3_cli_path",
             "sqlite3_mention"
          ],
          "line_counts" : {
-            "sqlite3_cli" : 3,
-            "sqlite3_cli_helper" : 1,
+            "dbi" : 3,
             "sqlite3_cli_path" : 1,
-            "sqlite3_mention" : 11
+            "sqlite3_mention" : 3
          },
          "lines" : [
             {
                "comment" : 0,
+               "kind" : "dbi",
+               "line" : 69,
+               "text" : "use DBI;"
+            },
+            {
+               "comment" : 0,
                "kind" : "sqlite3_cli_path",
-               "line" : 80,
+               "line" : 81,
                "text" : "my $SQLITE_REMOTE  = 'files/usr/bin/sqlite3';"
             },
             {
                "comment" : 0,
-               "kind" : "sqlite3_cli",
-               "line" : 618,
-               "text" : "my $sqlite3 = host_sqlite3();"
+               "kind" : "dbi",
+               "line" : 620,
+               "text" : "DBI->connect(\"dbi:SQLite:dbname=$db\", '', '', {"
             },
             {
                "comment" : 0,
                "kind" : "sqlite3_mention",
-               "line" : 622,
-               "text" : "cmd        => [ $sqlite3, $db, 'PRAGMA wal_checkpoint(TRUNCATE);' ],"
+               "line" : 638,
+               "text" : "die \"app_migrate.pl: sqlite3 integrity_check failed: $int_err\\n\""
             },
             {
-               "comment" : 0,
-               "kind" : "sqlite3_mention",
-               "line" : 630,
-               "text" : "cmd        => [ $sqlite3, $db, 'PRAGMA integrity_check;' ],"
-            },
-            {
-               "comment" : 0,
-               "kind" : "sqlite3_mention",
-               "line" : 633,
-               "text" : "die \"app_migrate.pl: sqlite3 integrity_check failed:\\n\" . trim( $int->{err} ) . \"\\n\""
-            },
-            {
-               "comment" : 0,
-               "kind" : "sqlite3_mention",
-               "line" : 640,
-               "text" : "my $count = sqlite_one( $sqlite3, $db, 'SELECT count(*) FROM appointments;' );"
-            },
-            {
-               "comment" : 0,
-               "kind" : "sqlite3_cli",
-               "line" : 873,
-               "text" : "my $sqlite3   = host_sqlite3();"
-            },
-            {
-               "comment" : 0,
-               "kind" : "sqlite3_mention",
-               "line" : 874,
-               "text" : "my $want_count = sqlite_one( $sqlite3, $backup_db, 'SELECT count(*) FROM appointments;' );"
-            },
-            {
-               "comment" : 0,
-               "kind" : "sqlite3_cli",
-               "line" : 1033,
-               "text" : "my $sqlite3 = eval { host_sqlite3() };"
-            },
-            {
-               "comment" : 0,
-               "kind" : "sqlite3_mention",
-               "line" : 1034,
-               "text" : "return undef unless $sqlite3;"
-            },
-            {
-               "comment" : 0,
-               "kind" : "sqlite3_mention",
-               "line" : 1035,
-               "text" : "return sqlite_one( $sqlite3, $db, 'SELECT count(*) FROM appointments;' );"
-            },
-            {
-               "comment" : 0,
-               "kind" : "sqlite3_cli_helper",
-               "line" : 1055,
-               "text" : "sub host_sqlite3 {"
-            },
-            {
-               "comment" : 0,
-               "kind" : "sqlite3_mention",
-               "line" : 1058,
-               "text" : "return \"$d/sqlite3\" if -x \"$d/sqlite3\";"
-            },
-            {
-               "comment" : 0,
-               "kind" : "sqlite3_mention",
-               "line" : 1060,
-               "text" : "die \"app_migrate.pl: sqlite3 not found on PATH\\n\";"
-            },
-            {
-               "comment" : 0,
-               "kind" : "sqlite3_mention",
-               "line" : 1064,
-               "text" : "my ( $sqlite3, $db, $sql ) = @_;"
-            },
-            {
-               "comment" : 0,
+               "comment" : 1,
                "kind" : "sqlite3_mention",
                "line" : 1065,
-               "text" : "my $r = run_command( cmd => [ $sqlite3, $db, $sql ], allow_fail => 1 );"
+               "text" : "# the host sqlite3 binary is gone from the local paths above). Returns"
+            },
+            {
+               "comment" : 0,
+               "kind" : "dbi",
+               "line" : 1070,
+               "text" : "DBI->connect(\"dbi:SQLite:dbname=$db\", '', '', {"
+            },
+            {
+               "comment" : 1,
+               "kind" : "sqlite3_mention",
+               "line" : 1082,
+               "text" : "# app's bundled sqlite3 (files/usr/bin/sqlite3) is the only SQL executor"
             }
          ],
          "path" : "scripts/app_migrate.pl",
@@ -6589,12 +6503,10 @@
       },
       {
          "actual_kinds" : [
-            "dbi",
-            "sqlite3_mention"
+            "dbi"
          ],
          "actual_line_counts" : {
-            "dbi" : 2,
-            "sqlite3_mention" : 1
+            "dbi" : 2
          },
          "area" : "scripts",
          "doc" : 0,
@@ -6623,10 +6535,10 @@
                "text" : "my $dbh = DBI->connect(\"dbi:SQLite:dbname=$db_file\", '', '', {"
             },
             {
-               "comment" : 0,
+               "comment" : 1,
                "kind" : "sqlite3_mention",
                "line" : 74,
-               "text" : "if (!$ok) { system('sqlite3', $db_file, \".backup '$backup'\"); }"
+               "text" : "# Fallback without the sqlite3 binary (slice 9): VACUUM INTO writes"
             }
          ],
          "path" : "scripts/media_digest_backfill.pl",
@@ -7438,12 +7350,10 @@
       },
       {
          "actual_kinds" : [
-            "dbi",
-            "sqlite3_mention"
+            "dbi"
          ],
          "actual_line_counts" : {
-            "dbi" : 2,
-            "sqlite3_mention" : 1
+            "dbi" : 2
          },
          "area" : "scripts",
          "doc" : 0,
@@ -7472,10 +7382,10 @@
                "text" : "$dbh = DBI->connect(\"dbi:SQLite:dbname=$db_file\", '', '', {"
             },
             {
-               "comment" : 0,
+               "comment" : 1,
                "kind" : "sqlite3_mention",
                "line" : 148,
-               "text" : "if (!$ok) { system('sqlite3', $db_file, \".backup '$backup'\"); }"
+               "text" : "# Fallback without the sqlite3 binary (slice 9): VACUUM INTO writes"
             }
          ],
          "path" : "scripts/thumbs_hidden.pl",
@@ -7792,7 +7702,7 @@
    ],
    "schema" : 1,
    "summary" : {
-      "actual_direct_files" : 176,
+      "actual_direct_files" : 177,
       "by_area" : {
          "desktop" : {
             "actual_direct_files" : 3,
@@ -7840,19 +7750,18 @@
             "site_files" : 9
          },
          "scripts" : {
-            "actual_direct_files" : 50,
+            "actual_direct_files" : 51,
             "cli_files" : 7,
-            "cli_sites" : 18,
-            "direct_files" : 49,
+            "cli_sites" : 14,
+            "direct_files" : 50,
             "files_scanned" : 322,
             "kinds" : {
-               "dbi" : 38,
+               "dbi" : 39,
                "mojo_sqlite" : 13,
                "mojo_sqlite_connect" : 10,
                "python_sqlite" : 5,
-               "sqlite3_cli" : 5,
+               "sqlite3_cli" : 4,
                "sqlite3_cli_check" : 2,
-               "sqlite3_cli_helper" : 1,
                "sqlite3_cli_path" : 1,
                "sqlite3_mention" : 24
             },
@@ -7861,19 +7770,19 @@
          }
       },
       "cli_files" : 17,
-      "cli_sites" : 38,
+      "cli_sites" : 34,
       "direct_by_area" : {
          "desktop" : 3,
          "lib" : 129,
          "perl" : 4,
-         "scripts" : 49
+         "scripts" : 50
       },
-      "direct_total" : 185,
+      "direct_total" : 186,
       "files_scanned" : 1224,
       "kinds" : {
          "dbi" : {
-            "files" : 47,
-            "lines" : 126
+            "files" : 48,
+            "lines" : 129
          },
          "minion" : {
             "files" : 2,
@@ -7892,16 +7801,12 @@
             "lines" : 15
          },
          "sqlite3_cli" : {
-            "files" : 15,
-            "lines" : 33
+            "files" : 14,
+            "lines" : 30
          },
          "sqlite3_cli_check" : {
             "files" : 3,
             "lines" : 3
-         },
-         "sqlite3_cli_helper" : {
-            "files" : 1,
-            "lines" : 1
          },
          "sqlite3_cli_path" : {
             "files" : 1,
@@ -7909,7 +7814,7 @@
          },
          "sqlite3_mention" : {
             "files" : 43,
-            "lines" : 83
+            "lines" : 75
          }
       },
       "minion_files" : 2,

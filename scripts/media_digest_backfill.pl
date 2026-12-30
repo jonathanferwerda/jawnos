@@ -71,7 +71,9 @@ if ($apply && !$no_backup) {
 	my $stamp = time;
 	my $backup = ($ENV{'HOME'} || '.') . "/jawnos-media-digest-backfill-$stamp.db";
 	my $ok = eval { $dbh->sqlite_backup_to_file($backup); 1 };
-	if (!$ok) { system('sqlite3', $db_file, ".backup '$backup'"); }
+	# Fallback without the sqlite3 binary (slice 9): VACUUM INTO writes
+	# the same copy through this handle.
+	if (!$ok) { eval { $dbh->do('VACUUM INTO ' . $dbh->quote($backup)); 1 } }
 	die "could not take a database backup at $backup\n" unless -s $backup;
 	print "backup: $backup\n";
 }

@@ -757,6 +757,27 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   roster disconnect measurement (service slice 706), real per-device
   key wrapping/rekey against the service key holder, and enabling
   compression per collection after measuring real collections.
+- **Slice 9 scripts CLI sites (709 children 803 + 808, 2026-12-29):** the
+  `sqlite3` binary leaves the scripts lane — `appointments_time_repair.pl`
+  runs its ATTACH/plan/apply SQL through DBI (803, v0.1.7907);
+  `app_migrate.pl` checks its host-side backup copy (wal_checkpoint,
+  integrity_check, appointment counts) through DBI, and the `.backup`
+  fallbacks in `media_digest_backfill.pl`/`thumbs_hidden.pl` are
+  `VACUUM INTO` through the handle they already hold (808). Two CLI uses
+  stay, deliberately: VACUUM in `settings_prune.pl`/
+  `notifications_retention.pl` runs in a separate process because the
+  in-process routes returned success without shrinking the file on this
+  stack (measured on the phone/tablet; the in-code notes carry the
+  reason), and the on-phone sites in `app_migrate.pl` run under `run-as`
+  where the app's bundled `files/usr/bin/sqlite3` is the only SQL
+  executor the sandbox permits — replaced only when the jawnql phone
+  service gives the device a SQL endpoint. Inventory regenerated
+  (`docs/jawnql-sites.md`: CLI sites 40 -> 34 across 803+808). Blocked remainder for
+  709: Minion `minion.db`/`coding-queue.db` migration and `DBD::JawnQL`
+  need a shared claim with the adapter (Fran, `lib/JawnOS/Database` +
+  `Domain/Key.pm`) and the FFI/service side (George Michael, slice 6);
+  direct-CRUD routing in `JawnOS::DB` likewise. Coordination opened
+  2026-12-29; until it lands the scripts lane is done.
 - **Slice 4 functions/exec (704, v0.1.7852):** `jawnql-functions` (SQLite
   scalars/aggregates/CAST/LIKE/GLOB, unix-ms date/strftime with explicit
   house offset, JSON1 subset) and `jawnql-exec` (scan/filter/project,

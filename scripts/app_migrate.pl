@@ -66,6 +66,7 @@ use Digest::SHA qw(sha256_hex);
 use Symbol qw(gensym);
 use IPC::Open3 qw(open3);
 use POSIX qw(strftime);
+use DBI;
 
 my $root = abs_path("$FindBin::Bin/..");
 
@@ -615,29 +616,32 @@ sub backup_house {
 
 sub check_backup_database {
 	my $db = "$backup_dir/$DB_REMOTE";
-	my $sqlite3 = host_sqlite3();
+	my $dbh = eval {
+		DBI->connect("dbi:SQLite:dbname=$db", '', '', {
+			RaiseError => 1, PrintError => 0, sqlite_busy_timeout => 30000,
+		});
+	};
+	die "app_migrate.pl: cannot open the backup database: " . _db_err($@) . "\n" unless $dbh;
 
 	# Fold a copied WAL into the copy, so the single restored file is complete.
-	my $cp = run_command(
-		cmd        => [ $sqlite3, $db, 'PRAGMA wal_checkpoint(TRUNCATE);' ],
-		allow_fail => 1,
-	);
-	die "app_migrate.pl: wal_checkpoint on the backup failed:\n" . trim( $cp->{err} ) . "\n"
-		if $cp->{rc} != 0;
+	my $cp_ok = eval { $dbh->selectrow_array('PRAGMA wal_checkpoint(TRUNCATE)'); 1 };
+	if (!$cp_ok) {
+		my $err = _db_err($@);
+		eval { $dbh->disconnect };
+		die "app_migrate.pl: wal_checkpoint on the backup failed: $err\n";
+	}
+	my $result = eval { my ($v) = $dbh->selectrow_array('PRAGMA integrity_check'); $v };
+	my $int_err = _db_err($@);
+	my $count = eval { my ($v) = $dbh->selectrow_array('SELECT count(*) FROM appointments'); $v };
+	eval { $dbh->disconnect };
 	unlink "$db-wal", "$db-shm";
-
-	my $int = run_command(
-		cmd        => [ $sqlite3, $db, 'PRAGMA integrity_check;' ],
-		allow_fail => 1,
-	);
-	die "app_migrate.pl: sqlite3 integrity_check failed:\n" . trim( $int->{err} ) . "\n"
-		if $int->{rc} != 0;
-	my $result = trim( $int->{out} );
+	die "app_migrate.pl: sqlite3 integrity_check failed: $int_err\n"
+		if length $int_err && !defined $result;
+	$result = defined $result ? trim("$result") : '';
 	die "app_migrate.pl: backup database is not intact: $result\n"
 		unless $result eq 'ok';
 	print "  integrity_check: ok\n";
 
-	my $count = sqlite_one( $sqlite3, $db, 'SELECT count(*) FROM appointments;' );
 	die "app_migrate.pl: cannot count appointments in the backup\n"
 		unless defined $count;
 	print "  appointments before: $count\n";
@@ -870,8 +874,7 @@ sub restore_house {
 sub verify_restored_database {
 	my $backup_db = "$backup_dir/$DB_REMOTE";
 	my $want_sha  = sha256_file($backup_db);
-	my $sqlite3   = host_sqlite3();
-	my $want_count = sqlite_one( $sqlite3, $backup_db, 'SELECT count(*) FROM appointments;' );
+	my $want_count = db_one( $backup_db, 'SELECT count(*) FROM appointments' );
 
 	adb( args => [ 'shell', 'run-as', $PKG, 'rm', '-f', "$DB_REMOTE-wal", "$DB_REMOTE-shm" ] );
 
@@ -1030,9 +1033,7 @@ sub verify_after {
 sub backup_appointment_count {
 	my $db = "$backup_dir/$DB_REMOTE";
 	return undef unless -f $db;
-	my $sqlite3 = eval { host_sqlite3() };
-	return undef unless $sqlite3;
-	return sqlite_one( $sqlite3, $db, 'SELECT count(*) FROM appointments;' );
+	return db_one( $db, 'SELECT count(*) FROM appointments' );
 }
 
 sub print_summary {
@@ -1052,21 +1053,36 @@ sub print_summary {
 # ---------------------------------------------------------------------------
 # helpers
 
-sub host_sqlite3 {
-	my @dirs = split /:/, ( $ENV{PATH} || '' );
-	for my $d (@dirs) {
-		return "$d/sqlite3" if -x "$d/sqlite3";
-	}
-	die "app_migrate.pl: sqlite3 not found on PATH\n";
+sub _db_err {
+	my ($err) = @_;
+	$err = defined $err ? "$err" : '';
+	$err =~ s/\s+/ /g;
+	$err =~ s/^ | $//g;
+	return length $err ? $err : 'database error';
 }
 
-sub sqlite_one {
-	my ( $sqlite3, $db, $sql ) = @_;
-	my $r = run_command( cmd => [ $sqlite3, $db, $sql ], allow_fail => 1 );
-	return undef if $r->{rc} != 0;
-	my ($v) = $r->{out} =~ /^\s*(-?\d+)\s*$/m;
-	return defined $v ? $v + 0 : undef;
+# One numeric value from a local database file, through DBI (slice 9:
+# the host sqlite3 binary is gone from the local paths above). Returns
+# undef on any failure, the old sqlite_one contract.
+sub db_one {
+	my ( $db, $sql ) = @_;
+	my $dbh = eval {
+		DBI->connect("dbi:SQLite:dbname=$db", '', '', {
+			RaiseError => 1, PrintError => 0, sqlite_busy_timeout => 30000,
+		});
+	};
+	return undef unless $dbh;
+	my $v = eval { my ($x) = $dbh->selectrow_array($sql); $x };
+	eval { $dbh->disconnect };
+	return undef if $@ || !defined $v;
+	return $v =~ /^\s*(-?\d+)\s*$/ ? $1 + 0 : undef;
 }
+
+# The database ON the device is reached over adb under run-as, where the
+# app's bundled sqlite3 (files/usr/bin/sqlite3) is the only SQL executor
+# the sandbox permits — there is no host DBI across that boundary. These
+# remote sites stay on the bundled binary until the jawnql phone service
+# (slices 6/9) gives the device a SQL endpoint; not a host-side CLI use.
 
 sub remote_sqlite_one {
 	my ($sql) = @_;
