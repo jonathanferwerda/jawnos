@@ -1297,12 +1297,16 @@ Exact remainder and seams:
 - **IrQuery executor.** Envelope is `[u16 version=1][u32 plan_len][plan]`;
   awaiting Fran's plan/result codec and executor seam (requested in message
   #00001721); `DurableHandler::ir_query` returns `SVC_UNSUPPORTED` until then.
-- **Adaptive page cache in the daemon loop.** `AdaptiveCache` sizing policy is
-  in jawnql-service; the pages live in `jawnql_storage::Store::cache`. Awaiting
-  Fran's agreed hook (`StoreOptions.cache_limit_bytes` or
-  `set_cache_limit_bytes`, plus `cache_stats` hits/misses) under a shared
-  claim on `engine/crates/jawnql-storage`; then wire `HandlerStatus` hits/misses
-  and a checkpoint-on-over-cap policy.
+- **Adaptive page cache in the daemon loop — landed (job 00000839).** `AdaptiveCache` sizing policy
+  is in jawnql-service; the pages live in `jawnql_storage::Store`. Storage now
+  exposes `StoreOptions.cache_limit_bytes` (default 64 MiB),
+  `set_cache_limit_bytes`, `cache_limit_bytes` and `cache_stats` (capacity,
+  used/dirty bytes, page counts, hits, misses, evictions, over-cap
+  checkpoints). Commit checkpoints and recycles the WAL when dirty pages
+  exceed the limit (checkpoint-on-over-cap); clean reads are cached LRU and
+  evicted on resize. `DurableHandler` exposes `set_cache_limit_bytes`/
+  `cache_stats`, reports live hits/misses in `HandlerStatus`, and `jawnqld`
+  sets the limit from the adaptive policy (`policy.cache_bytes`) at start.
 - **Shun snapshot startup hook.** jawnqld accepts `--shun-file`; Garth's
   `device_shun_state_path()` default is `~/.local/state/jawnos/device_shun.list`;
   the manager-start / peer-proxy launch wiring (held Part17 + service launcher)

@@ -13,7 +13,8 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -131,18 +132,53 @@ fn map_codec(err: CodecError) -> StorageError {
     StorageError::format(err.to_string())
 }
 
+/// Default page-cache capacity in bytes (overridden by the adaptive policy in
+/// the daemon loop).
+pub const DEFAULT_CACHE_LIMIT_BYTES: usize = 64 * 1024 * 1024;
+
 /// Store options for a new database file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StoreOptions {
     pub page_size: usize,
     pub cipher_suite: u8,
     pub codec_id: u8,
+    /// Page-cache capacity in bytes (0 means unbounded; the daemon resizes it
+    /// from the adaptive policy).
+    pub cache_limit_bytes: usize,
 }
 
 impl Default for StoreOptions {
     fn default() -> Self {
-        Self { page_size: jawnql_page::DEFAULT_PAGE_SIZE, cipher_suite: 1, codec_id: 0 }
+        Self {
+            page_size: jawnql_page::DEFAULT_PAGE_SIZE,
+            cipher_suite: 1,
+            codec_id: 0,
+            cache_limit_bytes: DEFAULT_CACHE_LIMIT_BYTES,
+        }
     }
+}
+
+/// Live page-cache counters and capacity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CacheStats {
+    /// Configured cache limit in bytes (0 = unbounded).
+    pub limit_bytes: usize,
+    /// Bytes held by dirty (committed, not yet checkpointed) and clean pages.
+    pub used_bytes: usize,
+    /// Bytes held by dirty pages that must stay until the next checkpoint.
+    pub dirty_bytes: usize,
+    /// Total cached pages (dirty + clean).
+    pub pages: u64,
+    /// Dirty pages awaiting checkpoint.
+    pub dirty_pages: u64,
+    /// Cache hits (dirty or clean).
+    pub hits: u64,
+    /// Cache misses that read the file.
+    pub misses: u64,
+    /// Clean pages evicted by the LRU limit.
+    pub evictions: u64,
+    /// Commits that triggered a checkpoint because dirty pages exceeded the limit.
+    pub over_cap_checkpoints: u64,
 }
 
 impl StoreOptions {
@@ -493,6 +529,14 @@ pub struct Store {
     pending_page_count: u64,
     staged: BTreeMap<u64, PendingPage>,
     cache: BTreeMap<u64, PendingPage>,
+    cache_limit_bytes: Cell<usize>,
+    cache_hits: Cell<u64>,
+    cache_misses: Cell<u64>,
+    cache_evictions: Cell<u64>,
+    cache_over_cap_checkpoints: Cell<u64>,
+    read_cache: RefCell<BTreeMap<u64, (PageType, Vec<u8>)>>,
+    read_order: RefCell<VecDeque<u64>>,
+    read_used_bytes: Cell<usize>,
     policy: CompressionPolicy,
     tracker: IncompressibleTracker,
     file: File,
@@ -966,6 +1010,14 @@ impl Store {
             pending_page_count: 2,
             staged: BTreeMap::new(),
             cache: BTreeMap::new(),
+            cache_limit_bytes: Cell::new(options.cache_limit_bytes),
+            cache_hits: Cell::new(0),
+            cache_misses: Cell::new(0),
+            cache_evictions: Cell::new(0),
+            cache_over_cap_checkpoints: Cell::new(0),
+            read_cache: RefCell::new(BTreeMap::new()),
+            read_order: RefCell::new(VecDeque::new()),
+            read_used_bytes: Cell::new(0),
             policy,
             tracker: IncompressibleTracker::new(),
             file,
@@ -1011,6 +1063,7 @@ impl Store {
             page_size,
             cipher_suite: best.suid.id(),
             codec_id: 0,
+            cache_limit_bytes: DEFAULT_CACHE_LIMIT_BYTES,
         };
         let policy = options.policy()?;
         let wal_path = wal_path_for(path);
@@ -1086,6 +1139,14 @@ impl Store {
             pending_page_count: 0,
             staged: BTreeMap::new(),
             cache: BTreeMap::new(),
+            cache_limit_bytes: Cell::new(options.cache_limit_bytes),
+            cache_hits: Cell::new(0),
+            cache_misses: Cell::new(0),
+            cache_evictions: Cell::new(0),
+            cache_over_cap_checkpoints: Cell::new(0),
+            read_cache: RefCell::new(BTreeMap::new()),
+            read_order: RefCell::new(VecDeque::new()),
+            read_used_bytes: Cell::new(0),
             policy,
             tracker: IncompressibleTracker::new(),
             file,
@@ -1201,18 +1262,145 @@ impl Store {
                 self.pending_page_count
             )));
         }
-        if let Some(p) = self.cache.get(&page_number).or_else(|| self.staged.get(&page_number)) {
+        if let Some(p) = self.cache.get(&page_number) {
+            self.cache_hits.set(self.cache_hits.get() + 1);
             return Ok((p.page_type, p.payload.clone()));
         }
+        if let Some(p) = self.staged.get(&page_number) {
+            return Ok((p.page_type, p.payload.clone()));
+        }
+        if let Some(cached) = self.read_cache.borrow().get(&page_number) {
+            let out = (cached.0, cached.1.clone());
+            self.cache_hits.set(self.cache_hits.get() + 1);
+            self.touch_read_cache(page_number);
+            return Ok(out);
+        }
+        self.cache_misses.set(self.cache_misses.get() + 1);
         let mut file = File::open(&self.path)?;
-        read_page_frame(
+        let (page_type, payload) = read_page_frame(
             &mut file,
             self.suite,
             &self.file_uuid,
             &self.dek,
             self.options.page_size,
             page_number,
-        )
+        )?;
+        self.insert_read_cache(page_number, page_type.clone(), payload.clone());
+        Ok((page_type, payload))
+    }
+
+    fn dirty_cache_bytes(&self) -> usize {
+        self.cache.values().map(|p| p.payload.len()).sum()
+    }
+
+    fn remove_read_cache(&self, page_number: u64) {
+        if let Some((_, old)) = self.read_cache.borrow_mut().remove(&page_number) {
+            self.read_used_bytes
+                .set(self.read_used_bytes.get().saturating_sub(old.len()));
+            let mut order = self.read_order.borrow_mut();
+            if let Some(pos) = order.iter().position(|p| *p == page_number) {
+                order.remove(pos);
+            }
+        }
+    }
+
+    fn touch_read_cache(&self, page_number: u64) {
+        let mut order = self.read_order.borrow_mut();
+        if let Some(pos) = order.iter().position(|p| *p == page_number) {
+            order.remove(pos);
+        }
+        order.push_back(page_number);
+    }
+
+    fn insert_read_cache(&self, page_number: u64, page_type: PageType, payload: Vec<u8>) {
+        let limit = self.cache_limit_bytes.get();
+        let bytes = payload.len();
+        self.remove_read_cache(page_number);
+        if limit > 0 && bytes > limit {
+            return;
+        }
+        if limit > 0 {
+            let dirty = self.dirty_cache_bytes();
+            loop {
+                let used = dirty + self.read_used_bytes.get();
+                if used + bytes <= limit {
+                    break;
+                }
+                let oldest = {
+                    let mut order = self.read_order.borrow_mut();
+                    order.pop_front()
+                };
+                let Some(oldest) = oldest else { break };
+                if let Some((_, old)) = self.read_cache.borrow_mut().remove(&oldest) {
+                    self.read_used_bytes
+                        .set(self.read_used_bytes.get().saturating_sub(old.len()));
+                    self.cache_evictions.set(self.cache_evictions.get() + 1);
+                }
+            }
+            if dirty + self.read_used_bytes.get() + bytes > limit {
+                return;
+            }
+        }
+        self.read_cache
+            .borrow_mut()
+            .insert(page_number, (page_type, payload));
+        self.read_order.borrow_mut().push_back(page_number);
+        self.read_used_bytes
+            .set(self.read_used_bytes.get() + bytes);
+    }
+
+    fn clear_read_cache(&self) {
+        self.read_cache.borrow_mut().clear();
+        self.read_order.borrow_mut().clear();
+        self.read_used_bytes.set(0);
+    }
+
+    fn evict_clean_to_limit(&self) {
+        let limit = self.cache_limit_bytes.get();
+        if limit == 0 {
+            return;
+        }
+        let dirty = self.dirty_cache_bytes();
+        while dirty + self.read_used_bytes.get() > limit {
+            let oldest = {
+                let mut order = self.read_order.borrow_mut();
+                order.pop_front()
+            };
+            let Some(oldest) = oldest else { break };
+            if let Some((_, old)) = self.read_cache.borrow_mut().remove(&oldest) {
+                self.read_used_bytes
+                    .set(self.read_used_bytes.get().saturating_sub(old.len()));
+                self.cache_evictions.set(self.cache_evictions.get() + 1);
+            }
+        }
+    }
+
+    /// Configured page-cache limit in bytes (0 = unbounded).
+    pub fn cache_limit_bytes(&self) -> usize {
+        self.cache_limit_bytes.get()
+    }
+
+    /// Resize the page cache; clean pages are evicted LRU until the cache
+    /// fits. Dirty pages stay until the next checkpoint (see [`Self::cache_stats`]).
+    pub fn set_cache_limit_bytes(&self, limit_bytes: usize) {
+        self.cache_limit_bytes.set(limit_bytes);
+        self.evict_clean_to_limit();
+    }
+
+    /// Current cache capacity and hit/miss/eviction counters.
+    pub fn cache_stats(&self) -> CacheStats {
+        let dirty_bytes = self.dirty_cache_bytes();
+        CacheStats {
+            limit_bytes: self.cache_limit_bytes.get(),
+            used_bytes: dirty_bytes + self.read_used_bytes.get(),
+            dirty_bytes,
+            pages: (self.cache.len() + self.read_cache.borrow().len()) as u64,
+            dirty_pages: self.cache.len() as u64,
+            hits: self.cache_hits.get(),
+            misses: self.cache_misses.get(),
+            evictions: self.cache_evictions.get(),
+            over_cap_checkpoints: self.cache_over_cap_checkpoints.get(),
+        }
     }
 
     /// Read one decrypted page payload.
@@ -1318,12 +1506,21 @@ impl Store {
         self.superblock.last_commit_seq = commit_seq;
         self.superblock.page_count = self.pending_page_count;
         for (page_number, page_type, payload, lsn) in patched {
+            self.remove_read_cache(page_number);
             self.cache.insert(
                 page_number,
                 PendingPage { page_type, payload, lsn },
             );
         }
         self.staged.clear();
+        // Checkpoint-on-over-cap policy: dirty pages cannot be evicted safely
+        // (the file does not hold them yet), so flush and recycle the WAL.
+        let limit = self.cache_limit_bytes.get();
+        if limit > 0 && self.dirty_cache_bytes() > limit {
+            self.cache_over_cap_checkpoints
+                .set(self.cache_over_cap_checkpoints.get() + 1);
+            self.checkpoint()?;
+        }
         Ok(CommitInfo { lsn: commit_lsn, commit_seq, generation: self.generation })
     }
 
@@ -1394,6 +1591,7 @@ impl Store {
         }
         self.file.sync_data()?;
         self.cache.clear();
+        self.clear_read_cache();
         let wal = OpenOptions::new().write(true).open(&self.wal_path)?;
         wal.set_len(WAL_HEADER_LEN as u64)?;
         wal.sync_data()?;
@@ -2092,6 +2290,7 @@ mod tests {
             page_size: jawnql_page::DEFAULT_PAGE_SIZE,
             cipher_suite: 1,
             codec_id: 2, // zstd level 1 via the policy
+            cache_limit_bytes: DEFAULT_CACHE_LIMIT_BYTES,
         };
         let mut store = Store::create(&path, &house_key(), 0, options).unwrap();
         let page = store.put_page(PageType::BtreeLeaf, &payload).unwrap();
@@ -2300,6 +2499,61 @@ mod tests {
             fs::metadata(wal_path_for(&path)).unwrap().len(),
             WAL_HEADER_LEN as u64
         );
+        drop(store);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn cache_stats_report_hits_misses_and_resize_evicts_clean_pages() {
+        let path = temp_path("cache-stats");
+        let payload = page_payload(PageType::BtreeLeaf, &[b"cache-row"], 0);
+        let mut store = Store::create(&path, &house_key(), 0, StoreOptions::default()).unwrap();
+        store.put_page(PageType::BtreeLeaf, &payload).unwrap();
+        store.commit().unwrap();
+        store.checkpoint().unwrap();
+        let base = store.cache_stats();
+        assert_eq!(base.pages, 0, "checkpoint clears the page cache");
+        assert_eq!(base.limit_bytes, DEFAULT_CACHE_LIMIT_BYTES);
+
+        store.read_page(2).unwrap();
+        let after_miss = store.cache_stats();
+        assert_eq!(after_miss.misses, base.misses + 1, "a cold read is a miss");
+        assert_eq!(after_miss.pages, 1, "the read page is cached");
+        assert!(after_miss.used_bytes > 0);
+        store.read_page(2).unwrap();
+        let after_hit = store.cache_stats();
+        assert_eq!(after_hit.hits, base.hits + 1, "the second read is a hit");
+
+        store.set_cache_limit_bytes(8);
+        let shrunk = store.cache_stats();
+        assert_eq!(shrunk.limit_bytes, 8);
+        assert_eq!(shrunk.used_bytes, 0, "a smaller limit evicts clean pages");
+        assert!(shrunk.evictions > after_hit.evictions);
+        drop(store);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn commit_over_cache_limit_checkpoints_and_recycles_the_wal() {
+        let path = temp_path("cache-over-cap");
+        let payload = page_payload(PageType::BtreeLeaf, &[b"over-cap-row"], 0);
+        let options = StoreOptions { cache_limit_bytes: 8, ..StoreOptions::default() };
+        let mut store = Store::create(&path, &house_key(), 0, options).unwrap();
+        assert_eq!(store.cache_limit_bytes(), 8);
+        store.put_page(PageType::BtreeLeaf, &payload).unwrap();
+        let info = store.commit().unwrap();
+        let stats = store.cache_stats();
+        assert_eq!(stats.over_cap_checkpoints, 1, "commit checkpointed over the cap");
+        assert_eq!(stats.dirty_pages, 0, "dirty pages were flushed");
+        assert_eq!(stats.dirty_bytes, 0);
+        assert_eq!(info.generation, store.generation());
+        assert_eq!(
+            fs::metadata(wal_path_for(&path)).unwrap().len(),
+            WAL_HEADER_LEN as u64,
+            "the over-cap checkpoint recycled the WAL"
+        );
+        assert!(same_payload(&store.read_page(2).unwrap(), &payload));
+        assert!(store.check(false).ok);
         drop(store);
         cleanup(&path);
     }

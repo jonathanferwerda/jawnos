@@ -406,6 +406,18 @@ impl DurableHandler {
         self.store.checkpoint()
     }
 
+    /// Resize the live page cache (the daemon passes the adaptive policy's
+    /// `cache_bytes`; clean pages are evicted LRU, dirty pages checkpoint on
+    /// over-cap).
+    pub fn set_cache_limit_bytes(&self, limit_bytes: usize) {
+        self.store.storage().set_cache_limit_bytes(limit_bytes);
+    }
+
+    /// The live page-cache counters (hits/misses/evictions/capacity).
+    pub fn cache_stats(&self) -> jawnql_storage::CacheStats {
+        self.store.storage().cache_stats()
+    }
+
     /// Idle checkpoint trigger (decision 17): checkpoint only when the last
     /// commit is stale and dirty batches exist.
     pub fn maybe_checkpoint(&mut self, now_ms: u64) -> Result<bool, DurableError> {
@@ -607,10 +619,11 @@ impl ServiceHandler for DurableHandler {
 
     fn handler_status(&self) -> HandlerStatus {
         let metrics = self.store.metrics();
+        let cache = self.store.storage().cache_stats();
         HandlerStatus {
             wal_bytes: 0,
-            cache_hits: 0,
-            cache_misses: 0,
+            cache_hits: cache.hits,
+            cache_misses: cache.misses,
             fsyncs: metrics.fsyncs,
             wakeups: metrics.batches,
         }
@@ -855,6 +868,33 @@ mod tests {
 
         let status = core.status();
         assert_eq!(status.handler.fsyncs, 0, "fresh open replays without a new fsync");
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn handler_status_reports_live_cache_hits_and_resize() {
+        let path = temp_path("cache-status");
+        let key = [9u8; 32];
+        let mut handler = DurableHandler::open_default(&path, &key).unwrap();
+        handler.set_cache_limit_bytes(1024 * 1024);
+        assert_eq!(handler.cache_stats().limit_bytes, 1024 * 1024);
+        handler.commit(&encode_put("people", "p1", b"ada")).unwrap();
+        let base = handler.handler_status();
+        handler.store().storage().read_page(2).unwrap();
+        assert_eq!(
+            handler.handler_status().cache_hits,
+            base.cache_hits + 1,
+            "a committed page is a cache hit"
+        );
+        handler.checkpoint().unwrap();
+        handler.store().storage().read_page(2).unwrap();
+        let missed = handler.handler_status();
+        assert_eq!(missed.cache_misses, base.cache_misses + 1, "a disk read is a miss");
+        handler.store().storage().read_page(2).unwrap();
+        assert_eq!(handler.handler_status().cache_hits, missed.cache_hits + 1);
+        handler.set_cache_limit_bytes(16);
+        assert_eq!(handler.cache_stats().limit_bytes, 16);
+        assert_eq!(handler.cache_stats().used_bytes, 0, "resize evicted clean pages");
         let _ = fs::remove_file(&path);
     }
 }

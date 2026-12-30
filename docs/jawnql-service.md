@@ -166,6 +166,18 @@ holding a `SyncKey`, and answers `SVC_SHUNNED` before `peer_envelope` is
 called. The Perl signed-peer edge still calls `device_identity_shunned()`
 before proxying, so the shun holds at both boundaries.
 
+## Page cache
+
+The store's page cache is bounded by `StoreOptions.cache_limit_bytes` (default
+64 MiB) and resized at daemon start from the adaptive policy
+(`--device-class`/`--power`, see `policy.rs`): `Store::set_cache_limit_bytes`
+adjusts the capacity and evicts clean pages LRU. Dirty committed pages are
+never evicted; a commit whose dirty pages exceed the limit checkpoints and
+recycles the WAL (checkpoint-on-over-cap). `Store::cache_stats()` reports
+capacity, used/dirty bytes, page counts, hits, misses, evictions and over-cap
+checkpoints; `Status` `cache_hits`/`cache_misses` and `HandlerStatus` come from
+those live counters.
+
 ## Phone foreground-service state file
 
 A phone keeps `jawnqld` in an Android foreground service so the process

@@ -181,6 +181,13 @@ like($ops, qr/pub fn backup/, 'online backup is public');
 like($ops, qr/pub fn restore/, 'restore is public');
 like($ops, qr/pub fn status_json/, 'status json renderer is public');
 
+like($embedded, qr/fn set_cache_limit_bytes/, 'the durable handler resizes the live page cache');
+like($embedded, qr/fn cache_stats\(&self\)/, 'the durable handler exposes cache stats');
+like($embedded, qr/cache\.hits/, 'HandlerStatus reports real cache hits');
+like($embedded, qr/cache\.misses/, 'HandlerStatus reports real cache misses');
+like($embedded, qr/fn handler_status_reports_live_cache_hits_and_resize/, 'a test pins live cache hits/misses and resize');
+like($main, qr/set_cache_limit_bytes\(policy\.cache_bytes\)/, 'jawnqld wires the adaptive policy capacity into the store');
+
 like($main, qr/jawnqld/, 'daemon entry names jawnqld');
 like($main, qr/DbLock::acquire/, 'the daemon takes the exclusive database lock');
 like($main, qr/LocalServer::bind/, 'the daemon binds the local socket');

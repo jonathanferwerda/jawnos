@@ -63,6 +63,13 @@ like($lib, qr/fn crash_after_superblock_before_wal_truncate_replays_idempotently
 like($lib, qr/enum CrashPoint/, 'the cfg(test) crash-point harness is defined');
 like($lib, qr/fn torn_slot_zero_boot_envelope_falls_back_to_slot_one/, 'the torn slot-0 fallback test exists');
 like($lib, qr/fn probe_boot_page_size/, 'open probes slot 1 for page_size when slot 0 is torn');
+like($lib, qr/pub struct CacheStats/, 'CacheStats reports live cache counters');
+like($lib, qr/pub const DEFAULT_CACHE_LIMIT_BYTES/, 'the default cache limit is named');
+like($lib, qr/pub fn cache_limit_bytes\(&self\)/, 'the cache limit is readable');
+like($lib, qr/pub fn set_cache_limit_bytes\(&self, limit_bytes: usize\)/, 'the cache limit can be resized');
+like($lib, qr/pub fn cache_stats\(&self\) -> CacheStats/, 'cache stats are exposed');
+like($lib, qr/fn cache_stats_report_hits_misses_and_resize_evicts_clean_pages/, 'a test pins stats, hits/misses and resize eviction');
+like($lib, qr/fn commit_over_cache_limit_checkpoints_and_recycles_the_wal/, 'a test pins checkpoint-on-over-cap');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {
@@ -74,7 +81,7 @@ SKIP: {
 	skip 'no cargo toolchain on this machine', 2 unless length $cargo;
 	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawnql-storage 2>&1`;
 	is($? >> 8, 0, 'cargo test -p jawnql-storage passes') or diag($out);
-	like($out, qr/test result: ok\. 25 passed/, 'the storage crate unit tests passed');
+	like($out, qr/test result: ok\. 27 passed/, 'the storage crate unit tests passed');
 }
 
 done_testing();

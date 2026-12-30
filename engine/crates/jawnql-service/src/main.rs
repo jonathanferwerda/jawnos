@@ -159,6 +159,11 @@ fn run(args: &[String]) -> Result<String, (u8, String)> {
     let handler = key
         .open_durable(&db)
         .map_err(|e| (1u8, format!("jawnqld: open {}: {}: {}\n", db.display(), e.code(), e)))?;
+    // The adaptive cache policy is resolved now and re-resolved whenever the
+    // platform reports a power change (decision 17).
+    let cache = AdaptiveCache::new(parsed.device_class, parsed.power);
+    let policy = cache.policy();
+    handler.set_cache_limit_bytes(policy.cache_bytes);
     #[cfg(feature = "peer")]
     let handler = {
         use jawnql_service::peer::{load_sync_key, PeerHandler};
@@ -186,11 +191,6 @@ fn run(args: &[String]) -> Result<String, (u8, String)> {
     }
     let server = transport::LocalServer::bind(&socket)
         .map_err(|e| (1u8, format!("jawnqld: bind {}: {}: {}\n", socket.display(), e.code(), e)))?;
-
-    // The adaptive cache policy is resolved now and re-resolved whenever the
-    // platform reports a power change (decision 17).
-    let cache = AdaptiveCache::new(parsed.device_class, parsed.power);
-    let policy = cache.policy();
 
     // The phone foreground-service seam: write the state file an Android
     // wrapper reads for its notification (decision 8); the same policy drives
