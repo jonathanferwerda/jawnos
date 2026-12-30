@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-exec/ engine/crates/jawnql-exec/src/lib.rs engine/crates/jawnql-exec/Cargo.toml
+# tests-for: engine/crates/jawnql-exec/ engine/crates/jawnql-exec/src/lib.rs engine/crates/jawnql-exec/src/planner.rs engine/crates/jawnql-exec/Cargo.toml
 # covers:    jawnql slice 4 (job 704, docs/jawnql.md) part 1 (executor):
 #            the logical Plan (scan/filter/project/hash join/group-by
 #            aggregate/sort/limit), Expr evaluation with SQL three-valued
@@ -40,6 +40,12 @@ like($lib, qr/EXEC_COLUMN_OUT_OF_RANGE/, 'column-range stable code is carried');
 like($lib, qr/JoinType::Left/, 'left join is implemented');
 like($lib, qr/hash join/i, 'hash join is documented');
 like($lib, qr/three-valued/i, 'three-valued logic is documented');
+like($cargo_toml, qr/jawnql-planner/, 'exec depends on the planner crate');
+like($lib, qr/pub mod planner;/, 'the planner bridge module is public');
+like($lib, qr/EXEC_UNSUPPORTED_PLAN/, 'unsupported-plan stable code is carried');
+like($lib, qr/EXEC_UNKNOWN_COLUMN/, 'unknown-column stable code is carried');
+like($lib, qr/EXEC_UNKNOWN_INDEX/, 'unknown-index stable code is carried');
+like(slurp("$crate/src/planner.rs"), qr/pub fn compile_plan\(/, 'planner plan compilation is public');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

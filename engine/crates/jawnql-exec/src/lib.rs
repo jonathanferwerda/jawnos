@@ -38,6 +38,8 @@ pub const CRATE_NAME: &str = "jawnql-exec";
 /// Crate version from the package manifest.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+pub mod planner;
+
 /// Why execution was refused.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExecError {
@@ -49,6 +51,12 @@ pub enum ExecError {
     RaggedTable(String),
     /// A scalar/aggregate function refused (code delegated).
     Function(FuncError),
+    /// A planner plan node or expression the executor cannot compile yet.
+    UnsupportedPlan(String),
+    /// A column name is not in the compiled source layout.
+    UnknownColumn(String),
+    /// An IndexLookup names an index the planner catalog does not have.
+    UnknownIndex(String),
 }
 
 impl ExecError {
@@ -59,6 +67,9 @@ impl ExecError {
             ExecError::ColumnOutOfRange(_) => "EXEC_COLUMN_OUT_OF_RANGE",
             ExecError::RaggedTable(_) => "EXEC_RAGGED_TABLE",
             ExecError::Function(inner) => inner.code(),
+            ExecError::UnsupportedPlan(_) => "EXEC_UNSUPPORTED_PLAN",
+            ExecError::UnknownColumn(_) => "EXEC_UNKNOWN_COLUMN",
+            ExecError::UnknownIndex(_) => "EXEC_UNKNOWN_INDEX",
         }
     }
 }
@@ -70,6 +81,9 @@ impl fmt::Display for ExecError {
             ExecError::ColumnOutOfRange(idx) => write!(f, "column {} out of range", idx),
             ExecError::RaggedTable(msg) => write!(f, "ragged table: {}", msg),
             ExecError::Function(inner) => write!(f, "{}", inner),
+            ExecError::UnsupportedPlan(what) => write!(f, "unsupported planner plan: {}", what),
+            ExecError::UnknownColumn(name) => write!(f, "no such column: {}", name),
+            ExecError::UnknownIndex(name) => write!(f, "no such index: {}", name),
         }
     }
 }
@@ -173,6 +187,8 @@ pub enum Expr {
     },
     /// `expr IS NULL` (yields 1/0, never NULL).
     IsNull(Box<Expr>),
+    /// `NOT expr` (three-valued: NULL stays NULL).
+    Not(Box<Expr>),
     /// `CAST(expr AS type)`.
     Cast(Box<Expr>, String),
 }
@@ -317,6 +333,11 @@ pub fn eval_expr(expr: &Expr, row: &[Value]) -> Result<Value, ExecError> {
         Expr::Literal(value) => Ok(value.clone()),
         Expr::Column(idx) => column(row, *idx),
         Expr::IsNull(inner) => Ok(Value::Int(u8::from(eval_expr(inner, row)?.is_null()) as i64)),
+        Expr::Not(inner) => Ok(match eval_expr(inner, row)?.truthy() {
+            Some(true) => Value::Int(0),
+            Some(false) => Value::Int(1),
+            None => Value::Null,
+        }),
         Expr::Cast(inner, type_name) => {
             let value = eval_expr(inner, row)?;
             cast_value(&value, type_name).map_err(ExecError::Function)

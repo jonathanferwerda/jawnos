@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8081 - jawnql-exec: compile planner typed IR plans for execution (jawnql slice 3, job 00000785)
 - v0.1.8080 - jawnql slice 7 remainder: leaf-originated signed-peer Peer=13 envelope sender (job 00000810)
 - v0.1.8079 - downloads: the app release names 0.118.600 (jawnos-app-1598-0.118.600.apk)
 - v0.1.8078 - automatic build from facde2399c

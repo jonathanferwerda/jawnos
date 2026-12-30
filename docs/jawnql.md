@@ -703,6 +703,20 @@ with no gate regression; the cutover gate compares the live house snapshot befor
   CREATE INDEX (including simple partial/expression keys) and DROP TABLE/INDEX;
   26 planner tests pass. Unsupported constraints and executor integration remain.
 
+- **Slice 3 executor-bridge increment (2026-12-30, job 00000785):** `jawnql-exec::planner`
+  compiles a `jawnql-planner` typed IR plan into the executor's row plan against a
+  planner catalog: scan (with an optional column list), filter, project, order,
+  limit and index lookup (equality prefix plus range bounds as a residual predicate).
+  ORDER BY sorts the source rows before projecting when a key names a column the
+  projection drops. Column names resolve to row indexes, planner values convert to
+  SQLite storage classes (BOOLEAN as 1/0) and NOT, unary negation, IS NULL/IS NOT NULL,
+  CASE, CAST and scalar calls lower to executor expressions; joins, aggregates,
+  path/search operators and DML plans are refused explicitly
+  (`EXEC_UNSUPPORTED_PLAN`, `EXEC_UNKNOWN_COLUMN`, `EXEC_UNKNOWN_INDEX`).
+  `jawnql-exec` now depends on `jawnql-planner`; the crate passes 11 unit tests,
+  including a parsed and lowered SQL SELECT executed end to end. Joins, aggregates,
+  storage-backed scans/CRUD, direct typed CRUD and the `JawnOS::DB` adapter remain.
+
 ### Guide and voice retrieval
 
 Today the Guide and voice touch four derived stores (`docs/memory-index.md`): `Semantic.pm` /
@@ -1322,6 +1336,40 @@ and the outside-repo Android wrapper.
   jawnql-bench scorecard cell for docstore/path-index/B+tree. The in-memory catalog,
   range/partial/expression planner selection, supported SQL DML/expression lowering,
   catalog DDL lowering and generation-aware plan cache from job 00000785 are present.
+  Remaining for 703: planner-side selection over the storage path index
+  (the superblock `catalog_root_page` pointer wiring landed with the
+  catalog: `put_catalog` records its segment page there and
+  `read_catalog_root` follows it after reopen; B+tree indexes over
+  `encode_index_key` keys and storage-backed table CRUD also landed:
+  `btree.rs` sorted-leaf B+tree with internal root segment and
+  lookup/range, `table.rs` row insert/get/scan/update/delete over a
+  persisted directory segment validated against the catalog; incremental
+  `btree_insert` without rebuild (leaf split at 33) and a durable freelist
+  also landed: superseded row/index/directory pages return to a pool
+  `put_segment` reuses, persisted through the superblock
+  `freelist_head_page` segment at checkpoint), B+tree indexes
+  (composite/unique/partial/expression, prefix-compressed keys), planner
+  equality/range/order/covering paths plus a prepared plan cache, storage-backed
+  `read_catalog_root` follows it after reopen), B+tree indexes
+  (composite/unique/partial/expression, prefix-compressed keys), executor integration
+  for planner equality/range/order/covering paths, storage-backed
+  scan/insert/update/delete and the direct typed CRUD API, remaining SQL AST to IR
+  lowering (unsupported constraints/expression forms; boundary with slice 4 / job 704),
+  and the `JawnOS::DB` Perl adapter (boundary
+  with slice 6 / job 706; proposed new `lib/JawnOS/DB.pm` rather than editing
+  `Database/Bootstrap.pm`).
+  Remaining for 703: persistent catalog/DDL/ALTER on the store, B+tree indexes
+  (composite/unique/partial/expression, prefix-compressed keys), executor integration
+  for the new planner plans (the planner IR -> executor plan compiler now covers
+  scan/filter/project/order/limit/index lookup; joins, aggregates and DML remain),
+  storage-backed scan/insert/update/delete and the direct
+  typed CRUD API, unsupported DDL constraints and remaining SQL expression forms
+  (boundary with slice 4 / job 704), and
+  the `JawnOS::DB` Perl adapter (boundary with slice 6 / job 706; proposed new
+  `lib/JawnOS/DB.pm` rather than editing `Database/Bootstrap.pm`). The in-memory
+  catalog, range/partial/expression planner selection, supported SQL DML/expression
+  and catalog DDL lowering
+  and generation-aware plan cache from job 00000785 are now present.
 
 **Slice 10 migration/cutover — SQLite importer part 1 (2026-12-30, job 00000710;
 the job stays open for the engine/cutover tail).** `scripts/jawnql_import_sqlite.pl`
