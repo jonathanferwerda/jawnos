@@ -775,6 +775,24 @@ with no gate regression; the cutover gate compares the live house snapshot befor
   joins/aggregates execution, the `JawnOS::DB` adapter and the remaining typed CRUD
   surface remain.
 
+- **Slice 3 bitwise-expression increment (2026-12-30, job 00000785):** the remaining
+  SQLite bitwise expression forms lower and execute end to end: `&`, `|`, `<<`,
+  `>>` and unary `~` are planner `BinOp`/`UnOp` variants
+  (`jawnql-planner::lowering`), executor `BinOp`/`Expr::BitNot` operators
+  (`jawnql-exec`, compiled by the planner bridge) and expression/partial-index
+  predicate text. Operands CAST to INTEGER exactly as in SQLite (text prefixes
+  parse, reals truncate, blobs read through the numeric prefix), NULL
+  propagates, a negative shift count reverses direction, |shift| >= 64
+  saturates (0 shifting left, the sign bit shifting arithmetic right) and
+  left-shift overflow wraps. `X'...'` blob literals also lower (hex-decoded,
+  odd/non-hex refused as `PLAN_LOWER_INVALID_LITERAL`); `CURRENT_DATE`/
+  `CURRENT_TIME`/`CURRENT_TIMESTAMP` keyword literals stay explicit
+  unsupported errors because their value is fixed at execution time, not when
+  a plan is lowered. The planner crate passes 28 unit tests and the executor
+  25, and the workspace check is green. Unsupported DDL constraints and the
+  remaining expression forms (COLLATE, EXISTS/subqueries, row values,
+  parameters) remain.
+
 - **Slice 3 bench remainder (2026-12-30, job 00000899):** `jawnql bench --db PATH --queries FILE
   --profile NAME --repeat N --writes N --json` (`engine/crates/jawnql-cli/src/bench.rs` ->
   `engine/crates/jawnql-bench/src/bench.rs`) emits the `jawnql-bench/1` document the scorecard

@@ -42,6 +42,10 @@ pub enum BinOp {
     Div,
     Mod,
     Concat,
+    BitAnd,
+    BitOr,
+    ShiftLeft,
+    ShiftRight,
     And,
     Or,
     Like,
@@ -54,6 +58,7 @@ pub enum BinOp {
 pub enum UnOp {
     Not,
     Neg,
+    BitNot,
     IsNull,
     IsNotNull,
 }

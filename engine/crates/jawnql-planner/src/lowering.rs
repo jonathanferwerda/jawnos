@@ -216,6 +216,10 @@ fn expr_to_sql_text(expr: &SqlExpr) -> Result<String, LowerError> {
                 BinaryOp::Div => "/",
                 BinaryOp::Mod => "%",
                 BinaryOp::Concat => "||",
+                BinaryOp::BitAnd => "&",
+                BinaryOp::BitOr => "|",
+                BinaryOp::ShiftLeft => "<<",
+                BinaryOp::ShiftRight => ">>",
                 _ => return Err(unsupported("expression index/partial predicate operator")),
             };
             Ok(format!(
@@ -272,7 +276,10 @@ pub fn lower_expr(expr: &SqlExpr, source: &str, table: &str) -> Result<Expr, Low
                     expr: Box::new(inner),
                 }),
                 SqlUnaryOp::Pos => Ok(inner),
-                SqlUnaryOp::BitNot => Err(unsupported("bitwise NOT")),
+                SqlUnaryOp::BitNot => Ok(Expr::Unary {
+                    op: UnOp::BitNot,
+                    expr: Box::new(inner),
+                }),
             }
         }
         SqlExpr::Binary { left, op, right } => {
@@ -291,6 +298,10 @@ pub fn lower_expr(expr: &SqlExpr, source: &str, table: &str) -> Result<Expr, Low
                 BinaryOp::Div => BinOp::Div,
                 BinaryOp::Mod => BinOp::Mod,
                 BinaryOp::Concat => BinOp::Concat,
+                BinaryOp::BitAnd => BinOp::BitAnd,
+                BinaryOp::BitOr => BinOp::BitOr,
+                BinaryOp::ShiftLeft => BinOp::ShiftLeft,
+                BinaryOp::ShiftRight => BinOp::ShiftRight,
                 _ => return Err(unsupported("binary operator")),
             };
             Ok(Expr::Binary {
@@ -467,10 +478,21 @@ fn lower_literal(literal: &SqlLiteral) -> Result<Value, LowerError> {
             .map(Value::Float)
             .map_err(|_| LowerError::InvalidLiteral(format!("REAL {text:?}"))),
         SqlLiteral::String(text) => Ok(Value::Text(text.clone())),
-        SqlLiteral::Blob(_) | SqlLiteral::Keyword(_) => {
-            Err(unsupported("blob/keyword literal"))
-        }
+        SqlLiteral::Blob(hex) => Ok(Value::Bytes(decode_blob_literal(hex)?)),
+        SqlLiteral::Keyword(_) => Err(unsupported("keyword literal")),
     }
+}
+
+fn decode_blob_literal(hex: &str) -> Result<Vec<u8>, LowerError> {
+    let invalid = || LowerError::InvalidLiteral(format!("BLOB x'{hex}'"));
+    if hex.len() % 2 != 0 {
+        return Err(invalid());
+    }
+    let bytes = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).map_err(|_| invalid()))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(bytes)
 }
 
 fn literal_value(expr: &SqlExpr) -> Result<Value, LowerError> {
@@ -733,6 +755,44 @@ mod tests {
         assert!(matches!(columns[0], Expr::Binary { op: BinOp::Mod, .. }));
         assert!(matches!(columns[1], Expr::Binary { op: BinOp::Concat, .. }));
         assert!(matches!(*input, Plan::Filter { .. }));
+    }
+
+    #[test]
+    fn lowers_bitwise_operators_and_blob_literals() {
+        let statement = parse_statement(
+            "select claims & 3, claims | flags, claims << 2, claims >> 1, ~claims, x'0102ff' from items where claims & mask <> 0",
+        )
+        .unwrap();
+        let plan = lower_statement(&statement).unwrap();
+        let Plan::Project { columns, input } = plan else {
+            panic!("expected Project, got {plan:?}");
+        };
+        let binop = |expr: &Expr| match expr {
+            Expr::Binary { op, .. } => Some(*op),
+            _ => None,
+        };
+        assert_eq!(binop(&columns[0]), Some(BinOp::BitAnd));
+        assert_eq!(binop(&columns[1]), Some(BinOp::BitOr));
+        assert_eq!(binop(&columns[2]), Some(BinOp::ShiftLeft));
+        assert_eq!(binop(&columns[3]), Some(BinOp::ShiftRight));
+        assert!(matches!(
+            columns[4],
+            Expr::Unary { op: UnOp::BitNot, .. }
+        ));
+        assert_eq!(
+            columns[5],
+            Expr::Literal(Value::Bytes(vec![0x01, 0x02, 0xff]))
+        );
+        assert!(matches!(
+            *input,
+            Plan::Filter { .. }
+        ));
+
+        let bad_blob = parse_statement("select x'0g' from items").unwrap();
+        assert!(matches!(
+            lower_statement(&bad_blob),
+            Err(LowerError::InvalidLiteral(_))
+        ));
     }
 
     #[test]

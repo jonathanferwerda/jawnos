@@ -323,6 +323,10 @@ pub(crate) fn compile_expr(expr: &PlanExpr, layout: &[Option<String>]) -> Result
                 PlanBinOp::Div => BinOp::Div,
                 PlanBinOp::Mod => BinOp::Mod,
                 PlanBinOp::Concat => BinOp::Concat,
+                PlanBinOp::BitAnd => BinOp::BitAnd,
+                PlanBinOp::BitOr => BinOp::BitOr,
+                PlanBinOp::ShiftLeft => BinOp::ShiftLeft,
+                PlanBinOp::ShiftRight => BinOp::ShiftRight,
                 PlanBinOp::And => BinOp::And,
                 PlanBinOp::Or => BinOp::Or,
                 PlanBinOp::Like => BinOp::Like,
@@ -343,6 +347,7 @@ pub(crate) fn compile_expr(expr: &PlanExpr, layout: &[Option<String>]) -> Result
             let inner = compile_expr(expr, layout)?;
             match op {
                 PlanUnOp::Not => Ok(Expr::Not(Box::new(inner))),
+                PlanUnOp::BitNot => Ok(Expr::BitNot(Box::new(inner))),
                 PlanUnOp::Neg => Ok(Expr::Binary(
                     Box::new(Expr::Literal(Value::Int(0))),
                     BinOp::Sub,
@@ -591,6 +596,24 @@ mod tests {
         assert_eq!(compiled.columns, vec![Some("name".to_string())]);
         let rows = execute(&compiled.plan, &[users()]).unwrap();
         assert_eq!(rows, vec![vec![t("cy")], vec![t("amy")]]);
+    }
+
+    #[test]
+    fn compiles_lowered_sql_bitwise_select_and_executes_it() {
+        let statement = jawnql_sql_parser::parse_statement(
+            "select name, ~age, age & 18, age >> 1 from users where id & 1 = 1",
+        )
+        .unwrap();
+        let plan = jawnql_planner::lowering::lower_statement(&statement).unwrap();
+        let compiled = compile_plan(&plan, &catalog()).unwrap();
+        let rows = execute(&compiled.plan, &[users()]).unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                vec![t("amy"), Value::Int(-35), Value::Int(2), Value::Int(17)],
+                vec![t("cy"), Value::Int(-53), Value::Int(16), Value::Int(26)],
+            ]
+        );
     }
 
     #[test]

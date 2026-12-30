@@ -177,6 +177,14 @@ pub enum BinOp {
     Or,
     /// `||` text concatenation.
     Concat,
+    /// `&` (operands cast to INTEGER, NULL propagates).
+    BitAnd,
+    /// `|` (operands cast to INTEGER, NULL propagates).
+    BitOr,
+    /// `<<` (SQLite shift: negative count shifts right, |count| >= 64 saturates).
+    ShiftLeft,
+    /// `>>` arithmetic (SQLite shift: negative count shifts left).
+    ShiftRight,
     /// `x LIKE pattern` (left is the string, right the pattern).
     Like,
     /// `x GLOB pattern`.
@@ -207,6 +215,8 @@ pub enum Expr {
     IsNull(Box<Expr>),
     /// `NOT expr` (three-valued: NULL stays NULL).
     Not(Box<Expr>),
+    /// `~expr` (operand cast to INTEGER; NULL stays NULL).
+    BitNot(Box<Expr>),
     /// `CAST(expr AS type)`.
     Cast(Box<Expr>, String),
 }
@@ -296,6 +306,61 @@ fn column(row: &[Value], idx: usize) -> Result<Value, ExecError> {
         .ok_or(ExecError::ColumnOutOfRange(idx))
 }
 
+/// Cast one non-NULL operand the way SQLite casts bitwise/shift operands:
+/// through INTEGER (text prefixes parse, reals truncate, blobs read as 0-prefixed).
+fn int_operand(value: &Value) -> Result<i64, ExecError> {
+    match cast_value(value, "INTEGER").map_err(ExecError::Function)? {
+        Value::Int(number) => Ok(number),
+        other => Err(ExecError::UnsupportedValue(format!(
+            "bitwise operand {other:?} did not cast to INTEGER"
+        ))),
+    }
+}
+
+fn shift_value(value: i64, amount: i64, left: bool) -> i64 {
+    // SQLite: a negative shift count reverses direction; |count| >= 64
+    // saturates (0 shifting left, the sign bit shifting arithmetic right).
+    let (left, amount) = if amount < 0 {
+        (!left, amount.checked_neg())
+    } else {
+        (left, Some(amount))
+    };
+    match amount {
+        Some(count) if count < 64 => {
+            if left {
+                value.wrapping_shl(count as u32)
+            } else {
+                value.wrapping_shr(count as u32)
+            }
+        }
+        _ => {
+            if left {
+                0
+            } else if value < 0 {
+                -1
+            } else {
+                0
+            }
+        }
+    }
+}
+
+fn bitwise_binary(op: BinOp, left: &Value, right: &Value) -> Result<Value, ExecError> {
+    if left.is_null() || right.is_null() {
+        return Ok(Value::Null);
+    }
+    let a = int_operand(left)?;
+    let b = int_operand(right)?;
+    let result = match op {
+        BinOp::BitAnd => a & b,
+        BinOp::BitOr => a | b,
+        BinOp::ShiftLeft => shift_value(a, b, true),
+        BinOp::ShiftRight => shift_value(a, b, false),
+        _ => unreachable!("bitwise_binary called with non-bitwise op"),
+    };
+    Ok(Value::Int(result))
+}
+
 fn numeric_binary(
     op: BinOp,
     left: &Value,
@@ -356,6 +421,14 @@ pub fn eval_expr(expr: &Expr, row: &[Value]) -> Result<Value, ExecError> {
             Some(false) => Value::Int(1),
             None => Value::Null,
         }),
+        Expr::BitNot(inner) => {
+            let value = eval_expr(inner, row)?;
+            if value.is_null() {
+                Ok(Value::Null)
+            } else {
+                Ok(Value::Int(!int_operand(&value)?))
+            }
+        }
         Expr::Cast(inner, type_name) => {
             let value = eval_expr(inner, row)?;
             cast_value(&value, type_name).map_err(ExecError::Function)
@@ -438,6 +511,9 @@ pub fn eval_expr(expr: &Expr, row: &[Value]) -> Result<Value, ExecError> {
                     } else {
                         Ok(Value::Text(format!("{}{}", lv.to_text(), rv.to_text())))
                     }
+                }
+                BinOp::BitAnd | BinOp::BitOr | BinOp::ShiftLeft | BinOp::ShiftRight => {
+                    bitwise_binary(*op, &lv, &rv)
                 }
                 BinOp::Like => {
                     // x LIKE pattern: eval_scalar takes (pattern, string).
@@ -734,6 +810,43 @@ mod tests {
         assert_eq!(rows[3][2], t("junior"), "NULL condition takes ELSE");
         assert_eq!(rows[3][3], Value::Int(0), "FALSE AND NULL is FALSE");
         assert_eq!(rows[3][4], Value::Int(1), "TRUE OR NULL is TRUE");
+    }
+
+    #[test]
+    fn bitwise_and_shift_match_sqlite_cast_semantics() {
+        // Expected values are SQLite's (verified against sqlite3): operands
+        // CAST to INTEGER, NULL propagates, negative shifts reverse
+        // direction, |shift| >= 64 saturates and left overflow wraps.
+        let cases: Vec<(Expr, Value)> = vec![
+            (bin(lit(Value::Int(5)), BinOp::BitAnd, lit(Value::Int(3))), Value::Int(1)),
+            (bin(lit(Value::Int(5)), BinOp::BitOr, lit(Value::Int(3))), Value::Int(7)),
+            (Expr::BitNot(Box::new(lit(Value::Int(5)))), Value::Int(-6)),
+            (Expr::BitNot(Box::new(lit(Value::Int(-1)))), Value::Int(0)),
+            (bin(lit(Value::Int(1)), BinOp::ShiftLeft, lit(Value::Int(3))), Value::Int(8)),
+            (bin(lit(Value::Int(256)), BinOp::ShiftRight, lit(Value::Int(2))), Value::Int(64)),
+            (bin(lit(Value::Int(1)), BinOp::ShiftLeft, lit(Value::Int(63))), Value::Int(i64::MIN)),
+            (bin(lit(Value::Int(1)), BinOp::ShiftLeft, lit(Value::Int(64))), Value::Int(0)),
+            (bin(lit(Value::Int(8)), BinOp::ShiftRight, lit(Value::Int(64))), Value::Int(0)),
+            (bin(lit(Value::Int(-8)), BinOp::ShiftRight, lit(Value::Int(64))), Value::Int(-1)),
+            (bin(lit(Value::Int(1)), BinOp::ShiftLeft, lit(Value::Int(-1))), Value::Int(0)),
+            (bin(lit(Value::Int(8)), BinOp::ShiftRight, lit(Value::Int(-1))), Value::Int(16)),
+            (bin(lit(Value::Int(-8)), BinOp::ShiftRight, lit(Value::Int(1))), Value::Int(-4)),
+            (bin(lit(Value::Real(5.9)), BinOp::BitAnd, lit(Value::Int(3))), Value::Int(1)),
+            (bin(lit(t("5")), BinOp::BitAnd, lit(Value::Int(3))), Value::Int(1)),
+            (bin(lit(t("abc")), BinOp::BitAnd, lit(Value::Int(1))), Value::Int(0)),
+            (bin(lit(t("5abc")), BinOp::BitOr, lit(Value::Int(0))), Value::Int(5)),
+            (bin(lit(Value::Blob(vec![1, 2])), BinOp::BitAnd, lit(Value::Int(255))), Value::Int(0)),
+            (bin(lit(Value::Int(i64::MAX)), BinOp::ShiftLeft, lit(Value::Int(1))), Value::Int(-2)),
+            (bin(lit(Value::Int(20)), BinOp::ShiftRight, lit(Value::Real(2.9))), Value::Int(5)),
+            (bin(lit(Value::Null), BinOp::BitAnd, lit(Value::Int(1))), Value::Null),
+            (bin(lit(Value::Int(1)), BinOp::BitOr, lit(Value::Null)), Value::Null),
+            (Expr::BitNot(Box::new(lit(Value::Null))), Value::Null),
+            (bin(lit(Value::Int(8)), BinOp::ShiftLeft, lit(Value::Int(i64::MIN))), Value::Int(0)),
+            (bin(lit(Value::Int(-8)), BinOp::ShiftRight, lit(Value::Int(i64::MIN))), Value::Int(0)),
+        ];
+        for (expr, expected) in cases {
+            assert_eq!(eval_expr(&expr, &[]).unwrap(), expected, "{expr:?}");
+        }
     }
 
     #[test]

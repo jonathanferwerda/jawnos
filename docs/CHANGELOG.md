@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8160 - jawnql-planner/exec: bitwise expression forms and blob literals end to end (jawnql slice 3, job 00000785)
 - v0.1.8159 - downloads: the app release names 0.118.624 (jawnos-app-1622-0.118.624.apk)
 - v0.1.8158 - automatic build from e5b181482d
 - v0.1.8157 - downloads: the app release names 0.118.623 (jawnos-app-1621-0.118.623.apk)
