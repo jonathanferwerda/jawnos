@@ -28,12 +28,14 @@ my $store = (defined $ENV{'JAWNOS_STORE_DIR'} && length $ENV{'JAWNOS_STORE_DIR'}
 	? $ENV{'JAWNOS_STORE_DIR'}
 	: "$FindBin::Bin/..";
 my $db_path = "$store/database/jawnos.db";
-my ($check, $rebuild, $quiet, $help, $trigger_free) = (0, 0, 0, 0, 0);
+my ($check, $rebuild, $quiet, $help) = (0, 0, 0, 0);
+my $trigger_free = 1;   # trigger-free is the shipped default; --with-triggers rolls back
 GetOptions(
 	'db=s'    => \$db_path,
 	'check'   => \$check,
 	'rebuild' => \$rebuild,
-	'trigger-free' => \$trigger_free,
+	'trigger-free' => sub { $trigger_free = 1 },
+	'with-triggers' => sub { $trigger_free = 0 },
 	'quiet'   => \$quiet,
 	'help|h'  => \$help,
 ) or exit 2;
@@ -44,10 +46,13 @@ find_fts_backfill.pl - build or check the Guide find's appointments_fts index
 
   perl scripts/find_fts_backfill.pl [--db PATH] [--check] [--rebuild] [--quiet]
 
-  (no flags)  create the table/triggers if missing and fill an empty index
-  --check     write nothing; exit 1 if the table/trigger is missing or the
-              index is empty while appointments has text
+  (no flags)  create the index if missing, drop any legacy FTS triggers, and
+              fill an empty index (trigger-free is the default)
+  --check     write nothing; exit 1 if the index is missing, legacy triggers
+              remain, or the index is empty while appointments has text
   --rebuild   force a full rebuild even when the index already has rows
+  --trigger-free  explicit form of the default (accepted for old callers)
+  --with-triggers roll back to the legacy SQL triggers (no DAL default)
   --db PATH   the database to open (default: this tree's own database)
 USAGE
 	exit 0;
@@ -84,13 +89,12 @@ my $has_table = sub {
 	) ? 1 : 0;
 };
 
-my $missing_triggers = sub {
+my $present_triggers = sub {
 	my $have = $dbh->selectcol_arrayref(
 		"select name from sqlite_master where type = 'trigger' and name in (?,?,?)",
 		undef, @TRIGGER,
 	) || [];
-	my %have = map { $_ => 1 } @{$have};
-	return grep { !$have{$_} } @TRIGGER;
+	return sort @{$have};
 };
 
 # Rows that have a word for the index to hold. A row whose searched columns are
@@ -124,8 +128,15 @@ if ($check) {
 		push @problem, 'the appointments_fts table is missing';
 	}
 	else {
-		my @missing = $trigger_free ? () : $missing_triggers->();
-		push @problem, 'missing trigger(s): ' . join(', ', @missing) if @missing;
+		my @present = $present_triggers->();
+		if ($trigger_free) {
+			push @problem, 'legacy trigger(s) still present: ' . join(', ', @present) if @present;
+		}
+		else {
+			my %have = map { $_ => 1 } @present;
+			my @missing = grep { !$have{$_} } @TRIGGER;
+			push @problem, 'missing trigger(s): ' . join(', ', @missing) if @missing;
+		}
 		my $content = $content_rows->();
 		push @problem, "the index is empty while appointments has $content row(s) with text"
 			if $content && !$index_built->();
@@ -135,7 +146,13 @@ if ($check) {
 	exit(@problem ? 1 : 0);
 }
 
-$dbh->do($_) for @DDL;
+$dbh->do($DDL[0]);
+if ($trigger_free) {
+	$dbh->do(qq{DROP TRIGGER IF EXISTS $_}) for @TRIGGER;
+}
+else {
+	$dbh->do($DDL[$_]) for 1 .. $#DDL;
+}
 
 my $content = $content_rows->();
 my $built = $index_built->();
@@ -146,10 +163,10 @@ if ($rebuild || ($content && !$built)) {
 	$built = $index_built->();
 }
 
-if ($trigger_free) { $dbh->do(qq{DROP TRIGGER IF EXISTS $_}) for @TRIGGER; }
 unless ($quiet) {
 	my $verb = $did_rebuild ? 'rebuilt' : 'already built';
 	my $state = $built ? 'the index has entries' : 'the index is empty';
-	print "find_fts_backfill: $verb - $state, $content row(s) with text in appointments\n";
+	my $mode = $trigger_free ? 'trigger-free' : 'legacy triggers';
+	print "find_fts_backfill: $verb - $state, $content row(s) with text in appointments ($mode)\n";
 }
 exit 0;

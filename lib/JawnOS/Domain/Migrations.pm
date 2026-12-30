@@ -1864,6 +1864,27 @@ FROM scored},
 		# later release never rebuilds 100k rows; a failed rebuild leaves the
 		# marker unset for the next pass, and scripts/find_fts_backfill.pl can
 		# force it.
+		# The FTS trigger-free switch (jawnql slice 5, job 00000893): the DAL
+		# owns appointments_fts/notes_fts maintenance (Key.pm
+		# legacy_fts_maintain). An unset flag means trigger-free (the shipped
+		# default); an explicit 0/false JAWNOS_FTS_TRIGGER_FREE or __president
+		# setting is the legacy trigger rollback. Mirrors Key.pm's flag read.
+		my $fts_trigger_free = sub {
+			my $flag = $ENV{JAWNOS_FTS_TRIGGER_FREE};
+			$flag = eval { &subs::setting_grabber({ app => '__president', setting => 'legacy_fts_trigger_free' }) }
+				unless defined $flag && length $flag;
+			return 1 unless defined $flag && length $flag;
+			return $flag ? 1 : 0;
+		};
+		# The migration persists the trigger-free default as this machine's
+		# setting before the triggers are dropped, so Key.pm's DAL (whose own
+		# absent default is off in older builds) is on when the triggers go.
+		my $ensure_fts_dal_flag = sub {
+			return if defined $ENV{JAWNOS_FTS_TRIGGER_FREE} && length $ENV{JAWNOS_FTS_TRIGGER_FREE};
+			my $stored = eval { &subs::setting_grabber({ app => '__president', setting => 'legacy_fts_trigger_free' }) };
+			return if defined $stored && length $stored;
+			eval { &subs::setting_setter({ app => '__president', setting => 'legacy_fts_trigger_free', value => '1' }) };
+		};
 		if ($local && !$failed) {
 			my $fts_table = q{CREATE VIRTUAL TABLE IF NOT EXISTS appointments_fts USING fts5(app, file, notes, content='appointments', content_rowid='rowid')};
 			my @fts_trigger = (
@@ -1879,18 +1900,42 @@ FROM scored},
 				&subs::say_it('find_fts unavailable, staying on the LIKE scan: ' . ($@ || 'unknown error')) unless $fts_ready;
 			}
 			if ($fts_ready) {
-				foreach my $trigger (@fts_trigger) {
-					eval { &subs::db_query($trigger); 1 }
-						or &subs::say_it('find_fts trigger failed: ' . ($@ || 'unknown error'));
-				}
-				my $legacy_fts_trigger_free = $ENV{JAWNOS_FTS_TRIGGER_FREE}; $legacy_fts_trigger_free = eval { &subs::setting_grabber({ app => '__president', setting => 'legacy_fts_trigger_free' }) } unless $legacy_fts_trigger_free; if ($legacy_fts_trigger_free) { for my $t (qw(appointments_fts_ai appointments_fts_ad appointments_fts_au)) { eval { &subs::db_query(qq{DROP TRIGGER IF EXISTS $t}); 1 } or &subs::say_it(qq{appointments_fts trigger drop failed: } . ($@ || 'unknown error')); } } my $built = eval { &subs::setting_grabber({ app => '__president', setting => 'find_fts_ready' }) };
-				unless ($built) {
-					my $ok = eval { &subs::db_query(q{insert into appointments_fts(appointments_fts) values('rebuild')}); 1 };
-					if ($ok) {
-						&subs::setting_setter({ app => '__president', setting => 'find_fts_ready', value => '1' });
+				if ($fts_trigger_free->()) {
+					$ensure_fts_dal_flag->();
+					# Trigger-free default: the DAL (Key.pm legacy_fts_maintain) owns
+					# the index. Never create the triggers here; drop any left by
+					# an older house, then rebuild once so the index is exact
+					# before the first trigger-free write lands.
+					for my $t (qw(appointments_fts_ai appointments_fts_ad appointments_fts_au)) {
+						eval { &subs::db_query(qq{DROP TRIGGER IF EXISTS $t}); 1 }
+							or &subs::say_it(qq{appointments_fts trigger drop failed: } . ($@ || 'unknown error'));
 					}
-					else {
-						&subs::say_it('find_fts backfill failed: ' . ($@ || 'unknown error'));
+					my $switched = eval { &subs::setting_grabber({ app => '__president', setting => 'find_fts_trigger_free_ready' }) };
+					unless ($switched) {
+						my $ok = eval { &subs::db_query(q{insert into appointments_fts(appointments_fts) values('rebuild')}); 1 };
+						if ($ok) {
+							&subs::setting_setter({ app => '__president', setting => 'find_fts_ready', value => '1' });
+							&subs::setting_setter({ app => '__president', setting => 'find_fts_trigger_free_ready', value => '1' });
+						}
+						else {
+							&subs::say_it('find_fts backfill failed: ' . ($@ || 'unknown error'));
+						}
+					}
+				}
+				else {
+					foreach my $trigger (@fts_trigger) {
+						eval { &subs::db_query($trigger); 1 }
+							or &subs::say_it('find_fts trigger failed: ' . ($@ || 'unknown error'));
+					}
+					my $built = eval { &subs::setting_grabber({ app => '__president', setting => 'find_fts_ready' }) };
+					unless ($built) {
+						my $ok = eval { &subs::db_query(q{insert into appointments_fts(appointments_fts) values('rebuild')}); 1 };
+						if ($ok) {
+							&subs::setting_setter({ app => '__president', setting => 'find_fts_ready', value => '1' });
+						}
+						else {
+							&subs::say_it('find_fts backfill failed: ' . ($@ || 'unknown error'));
+						}
 					}
 				}
 			}
@@ -1915,18 +1960,39 @@ FROM scored},
 				&subs::say_it('notes_fts unavailable, staying on the LIKE scan: ' . ($@ || 'unknown error')) unless $notes_ready;
 			}
 			if ($notes_ready) {
-				foreach my $trigger (@notes_trigger) {
-					eval { &subs::db_query($trigger); 1 }
-					or &subs::say_it('notes_fts trigger failed: ' . ($@ || 'unknown error'));
-				}
-				my $legacy_fts_trigger_free = $ENV{JAWNOS_FTS_TRIGGER_FREE}; $legacy_fts_trigger_free = eval { &subs::setting_grabber({ app => '__president', setting => 'legacy_fts_trigger_free' }) } unless $legacy_fts_trigger_free; if ($legacy_fts_trigger_free) { for my $t (qw(notes_fts_ai notes_fts_ad notes_fts_au)) { eval { &subs::db_query(qq{DROP TRIGGER IF EXISTS $t}); 1 } or &subs::say_it(qq{notes_fts trigger drop failed: } . ($@ || 'unknown error')); } } my $built = eval { &subs::setting_grabber({ app => '__president', setting => 'notes_fts_ready' }) };
-				unless ($built) {
-					my $ok = eval { &subs::db_query(q{insert into notes_fts(notes_fts) values('rebuild')}); 1 };
-					if ($ok) {
-						&subs::setting_setter({ app => '__president', setting => 'notes_fts_ready', value => '1' });
+				if ($fts_trigger_free->()) {
+					$ensure_fts_dal_flag->();
+					# Trigger-free default, same switch as appointments above.
+					for my $t (qw(notes_fts_ai notes_fts_ad notes_fts_au)) {
+						eval { &subs::db_query(qq{DROP TRIGGER IF EXISTS $t}); 1 }
+							or &subs::say_it(qq{notes_fts trigger drop failed: } . ($@ || 'unknown error'));
 					}
-					else {
-						&subs::say_it('notes_fts backfill failed: ' . ($@ || 'unknown error'));
+					my $switched = eval { &subs::setting_grabber({ app => '__president', setting => 'notes_fts_trigger_free_ready' }) };
+					unless ($switched) {
+						my $ok = eval { &subs::db_query(q{insert into notes_fts(notes_fts) values('rebuild')}); 1 };
+						if ($ok) {
+							&subs::setting_setter({ app => '__president', setting => 'notes_fts_ready', value => '1' });
+							&subs::setting_setter({ app => '__president', setting => 'notes_fts_trigger_free_ready', value => '1' });
+						}
+						else {
+							&subs::say_it('notes_fts backfill failed: ' . ($@ || 'unknown error'));
+						}
+					}
+				}
+				else {
+					foreach my $trigger (@notes_trigger) {
+						eval { &subs::db_query($trigger); 1 }
+						or &subs::say_it('notes_fts trigger failed: ' . ($@ || 'unknown error'));
+					}
+					my $built = eval { &subs::setting_grabber({ app => '__president', setting => 'notes_fts_ready' }) };
+					unless ($built) {
+						my $ok = eval { &subs::db_query(q{insert into notes_fts(notes_fts) values('rebuild')}); 1 };
+						if ($ok) {
+							&subs::setting_setter({ app => '__president', setting => 'notes_fts_ready', value => '1' });
+						}
+						else {
+							&subs::say_it('notes_fts backfill failed: ' . ($@ || 'unknown error'));
+						}
 					}
 				}
 			}

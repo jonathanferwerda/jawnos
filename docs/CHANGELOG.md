@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8127 - jawnql slice 5: FTS trigger-free default — schema trigger removal, guarded drop, backfill
 - v0.1.8126 - downloads: the app release names 0.118.611 (jawnos-app-1609-0.118.611.apk)
 - v0.1.8125 - automatic build from ceccc97848
 - v0.1.8124 - Keep team leaders out of the peasantry idle pool A roster write that makes an agent a leader or member now holds an existing pool record busy on the team (agent_peasant_hold_in_team), so a leader is never idle, listed or conscriptable by another team. take, register, await, loiter and heartbeat refuse team leaders; the pool list and Teams board omit them. Tests: t/2296, t/464. Jawn-Job: 00000902

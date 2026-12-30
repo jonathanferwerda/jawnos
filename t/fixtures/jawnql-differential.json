@@ -4350,7 +4350,7 @@
             "type",
             "n"
          ],
-         "row_count" : 4,
+         "row_count" : 3,
          "rows" : [
             [
                [
@@ -4375,16 +4375,6 @@
             [
                [
                   "text",
-                  "trigger"
-               ],
-               [
-                  "integer",
-                  "6"
-               ]
-            ],
-            [
-               [
-                  "text",
                   "view"
                ],
                [
@@ -4393,7 +4383,7 @@
                ]
             ]
          ],
-         "sha256" : "14b5a1b94c544635a8546e11f9b23e46a77f931e5b4ab976ef2dbe84f6fda11b"
+         "sha256" : "ebcb8961ff652c88359beebcbd0d56ed376b1d17b31e18eb244a5479eacfb1e0"
       },
       "schema_partial_indexes" : {
          "columns" : [
@@ -4993,46 +4983,9 @@
          "columns" : [
             "name"
          ],
-         "row_count" : 6,
-         "rows" : [
-            [
-               [
-                  "text",
-                  "appointments_fts_ad"
-               ]
-            ],
-            [
-               [
-                  "text",
-                  "appointments_fts_ai"
-               ]
-            ],
-            [
-               [
-                  "text",
-                  "appointments_fts_au"
-               ]
-            ],
-            [
-               [
-                  "text",
-                  "notes_fts_ad"
-               ]
-            ],
-            [
-               [
-                  "text",
-                  "notes_fts_ai"
-               ]
-            ],
-            [
-               [
-                  "text",
-                  "notes_fts_au"
-               ]
-            ]
-         ],
-         "sha256" : "42a7b082f1e577095f4b399f8161b51009b4934fceec1cfc7dfdabf4b1e44702"
+         "row_count" : 0,
+         "rows" : [],
+         "sha256" : "15ec353d25bf9509caffd3293573f93bc7b9ff5d0d40554ddf41b55c31e7c2ba"
       },
       "schema_views" : {
          "columns" : [
@@ -5062,7 +5015,7 @@
          "sha256" : "de428c30d476d01b660777313d7834999ca7150f9fc770c6b7ac6ed34d6ad202"
       }
    },
-   "schema_sha256" : "d7ab9e69db47aade8d499628345afb268da9da29082565c5e387f902a2dc3ea9",
-   "schema_statements_ok" : 198,
+   "schema_sha256" : "fa0316dca648542e532270793eb119a3f274e282f787582b32675ab261329bb5",
+   "schema_statements_ok" : 192,
    "sqlite_version" : "3.46.1"
 }

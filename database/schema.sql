@@ -637,14 +637,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx1_appointments_timeofday on appointments_ti
 -- The Guide's find reads the appointments log by app, file and notes. A LIKE
 -- '%word%' over the whole 100k-row table is a scan; this external-content FTS5
 -- table indexes those three columns against appointments.rowid, so a search is
--- a MATCH ... bm25. The triggers keep the index in step with every write; the
--- migration builds it once for a database that predates it, and
--- scripts/find_fts_backfill.pl can check or force the build. Each trigger is on
--- one line because the schema reader splits statements on ";" + newline.
+-- a MATCH ... bm25. No SQL triggers: the write path keeps the index in step
+-- (legacy_fts_maintain from the DAL under legacy_fts_trigger_free, default
+-- on). The migration builds it once for a database that predates it and drops
+-- any old triggers; scripts/find_fts_backfill.pl can check or force the build.
 CREATE VIRTUAL TABLE IF NOT EXISTS appointments_fts USING fts5(app, file, notes, content='appointments', content_rowid='rowid');
-CREATE TRIGGER IF NOT EXISTS appointments_fts_ai AFTER INSERT ON appointments BEGIN INSERT INTO appointments_fts(rowid, app, file, notes) VALUES (new.rowid, new.app, new.file, new.notes); END;
-CREATE TRIGGER IF NOT EXISTS appointments_fts_ad AFTER DELETE ON appointments BEGIN INSERT INTO appointments_fts(appointments_fts, rowid, app, file, notes) VALUES ('delete', old.rowid, old.app, old.file, old.notes); END;
-CREATE TRIGGER IF NOT EXISTS appointments_fts_au AFTER UPDATE ON appointments BEGIN INSERT INTO appointments_fts(appointments_fts, rowid, app, file, notes) VALUES ('delete', old.rowid, old.app, old.file, old.notes); INSERT INTO appointments_fts(rowid, app, file, notes) VALUES (new.rowid, new.app, new.file, new.notes); END;
+-- The six external-content triggers above/below in older houses were removed by
+-- the trigger-free switch: the DAL (Key.pm legacy_fts_maintain) owns this index.
 CREATE INDEX idx1_ws on websockets (app,browser_tab_id);
 CREATE INDEX idx3_ws on websockets (app,browser_tab_id,remote_address);
 CREATE INDEX idx2_ws on websockets (browser_tab_id);
@@ -709,15 +708,13 @@ CREATE INDEX idx2_notes on notes (uuid);
 -- The Notes app's free-text search reads `notes` by text and app. A LIKE
 -- '%word%' cannot use an index and walks the table; this external-content FTS5
 -- table indexes text and app against notes.rowid, and the triggers keep it in
--- step with every write. `notes` has a uuid but no INTEGER PRIMARY KEY, so the
--- triggers key on rowid exactly as appointments' do. The migration builds it
+-- step with every write through the DAL (legacy_fts_maintain), not SQL
+-- triggers. `notes` has a uuid but no INTEGER PRIMARY KEY, so the write path
+-- keys on rowid exactly as appointments' does. The migration builds it
 -- once for a database that predates it; an engine without FTS5 has no table and
--- the callers keep the LIKE scan. Each trigger is on one line because the
--- schema reader splits statements on ";" + newline.
+-- the callers keep the LIKE scan.
 CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(text, app, content='notes', content_rowid='rowid');
-CREATE TRIGGER IF NOT EXISTS notes_fts_ai AFTER INSERT ON notes BEGIN INSERT INTO notes_fts(rowid, text, app) VALUES (new.rowid, new.text, new.app); END;
-CREATE TRIGGER IF NOT EXISTS notes_fts_ad AFTER DELETE ON notes BEGIN INSERT INTO notes_fts(notes_fts, rowid, text, app) VALUES ('delete', old.rowid, old.text, old.app); END;
-CREATE TRIGGER IF NOT EXISTS notes_fts_au AFTER UPDATE ON notes BEGIN INSERT INTO notes_fts(notes_fts, rowid, text, app) VALUES ('delete', old.rowid, old.text, old.app); INSERT INTO notes_fts(rowid, text, app) VALUES (new.rowid, new.text, new.app); END;
+-- No SQL triggers: the DAL (Key.pm legacy_fts_maintain) keeps this index in step.
 CREATE INDEX idx1_backups on backups (signatorial,recipient);
 CREATE INDEX idx1_mailbox on mailbox (contact);
 CREATE INDEX idx2_mailbox on mailbox (community,club,team,project,account,person);

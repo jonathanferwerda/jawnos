@@ -63,7 +63,7 @@ is($rc, 0, '--json succeeds');
 my $g = eval { JSON::PP->new->utf8->decode($out) };
 is(ref $g, 'HASH', 'the computed golden is a JSON object') or diag("$@");
 
-is($g->{'schema_statements_ok'}, 198, 'the real schema loads all 198 statements');
+is($g->{'schema_statements_ok'}, 192, 'the real schema loads all 192 statements (six FTS triggers removed)');
 is(scalar(keys %{ $g->{'schema_probes'} }), 12, 'all 12 schema probes ran');
 is(scalar(keys %{ $g->{'dialect'}{'cases'} }), 53, 'all 53 dialect cases ran');
 is(scalar(keys %{ $g->{'dialect'}{'errors'} }), 5, 'all 5 error-parity cases failed as expected');
@@ -75,7 +75,7 @@ like($g->{'sqlite_version'}, qr/^\d+\.\d+/, 'the SQLite version is recorded');
 	my %counts = map { $_->[0][1] => $_->[1][1] } @$objs;
 	ok(($counts{'table'} // 0) >= 90, 'the schema has the house tables (' . ($counts{'table'} // 0) . ')');
 	ok(($counts{'index'} // 0) >= 180, 'and its indexes (' . ($counts{'index'} // 0) . ')');
-	is($counts{'trigger'}, 6, 'and six triggers');
+	is(($counts{'trigger'} // 0), 0, 'and no legacy FTS triggers (the DAL maintains both indexes)');
 	is($counts{'view'}, 3, 'and three views');
 
 	my $cols = $g->{'schema_probes'}{'schema_appointments_columns'};

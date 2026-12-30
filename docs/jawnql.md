@@ -619,7 +619,7 @@ with no gate regression; the cutover gate compares the live house snapshot befor
   `--unsupported` lists
   constructs outside the slice-3/4 SQL target with each one's owner slice and job.
 - `scripts/jawnql_differential.pl` loads `database/schema.sql` into SQLite and runs 12 schema
-  introspection probes (95 tables, 183 indexes, 3 views, 6 FTS triggers, 1 partial and 23
+  introspection probes (95 tables, 183 indexes, 3 views, 0 FTS triggers, 1 partial and 23
   expression indexes, `appointments` columns/indexes/plan) plus the 53 cases and 5 error-parity
   cases in `t/fixtures/jawnql-dialect.sql` (JSON1 including `->`/`->>`, JSON TEXT vs SQLite
   JSONB parity, `json_set`/`json_insert`/`json_replace`/`json_remove`/`json_patch`,
@@ -993,15 +993,19 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   into chained, checksummed overflow chunks; `SegmentDirectory` persists the
   segment-id to page-list map in the reserved page 2 (reload and corruption
   checks tested).
-  The trigger-free maintenance scaffold is tested but default-off:
-  `Notes.pm` exposes old-row selection plus external-content delete/reinsert
-  and merged update helpers; `JAWNOS_FTS_TRIGGER_FREE` /
-  `legacy_fts_trigger_free` gates the migration trigger drops, and
-  `find_fts_backfill.pl --trigger-free` rebuilds the appointments index then
-  drops its triggers (the migration gate covers notes too). The `Key.pm` DAL hook is also landed default-off behind the same flag
-  (shared claim with Fran, slice 3): update/delete capture old FTS rows before
-  the content write, and insert/update/delete call `legacy_fts_maintain` only
-  after a successful write. Block-max BM25 pruning landed in `jawnql-fts`:
+  The trigger-free path is the shipped default (job 00000893): the six
+  legacy triggers are removed from `database/schema.sql`; the boot migration
+  drops any remnants and rebuilds each index once under a
+  `*_trigger_free_ready` marker, persisting `legacy_fts_trigger_free=1` for
+  that machine before the drop so the `Key.pm` DAL is on; an explicit 0
+  returns the migration to creating the triggers. `Notes.pm` exposes old-row
+  selection plus external-content delete/reinsert and merged update helpers;
+  `find_fts_backfill.pl` is trigger-free by default (`--trigger-free` still
+  accepted, `--with-triggers` rolls back). The `Key.pm` DAL hook (shared claim
+  with Fran, slice 3) maintains notes/appointments FTS through
+  `legacy_fts_maintain` when the flag is truthy: update/delete capture old FTS
+  rows before the content write, and insert/update/delete call
+  `legacy_fts_maintain` only after a successful write. Block-max BM25 pruning landed in `jawnql-fts`:
   `BM25_BLOCK_SIZE`/`BlockMax`, `FtsIndex::block_max(term)` and
   `search_block_max(query, limit)` return the same hits as `search` while
   skipping candidates whose block-max score ceiling cannot enter the top
@@ -1040,6 +1044,11 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   `jawncode_index_fts` remains with the AgentTools/jawncode slice. Remaining:
   the atomic schema/default/backfill switch, native change-feed/service FTS
   maintenance, the
+  The coordinated `schema.sql` trigger removal, guarded drop/backfill and
+  default switch landed with job 00000893 (the migration persists the
+  `legacy_fts_trigger_free` setting before dropping); `jawncode_index_fts`
+  remains with the AgentTools/jawncode slice. Remaining: native
+  change-feed/service FTS maintenance, the
   Code/Memory/Evaluation index DBs, and the slice-5 scorecard row.
 - **Slice 8b cold (714, v0.1.7848):** `jawnql-cold` — columnar segments
   (dictionary/RLE/delta/bitpacked/plain by measured size), null bitmaps,

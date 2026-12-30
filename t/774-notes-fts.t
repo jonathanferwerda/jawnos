@@ -23,6 +23,10 @@ use File::Slurp qw(read_file);
 
 my $root = root();
 
+# Exercise the trigger-free DAL maintenance path the shipped default uses
+# (legacy_fts_trigger_free: absent means on; explicit 0 rolls back to triggers).
+local $ENV{JAWNOS_FTS_TRIGGER_FREE} = '1';
+
 # ---- the schema and the migration agree -----------------------------------
 my $schema = read_file("$root/database/schema.sql");
 like(
@@ -31,16 +35,16 @@ like(
 	'schema.sql declares the external-content FTS5 index over text and app'
 );
 for my $suffix (qw(ai ad au)) {
-	like(
+	unlike(
 		$schema,
 		qr/^CREATE TRIGGER IF NOT EXISTS notes_fts_$suffix .*; END;$/m,
-		"schema.sql trigger notes_fts_$suffix is on one line"
+		"schema.sql carries no legacy notes_fts_$suffix trigger"
 	);
 }
-like(
+unlike(
 	$schema,
-	qr/notes_fts_au AFTER UPDATE ON notes .*INSERT INTO notes_fts\(notes_fts, rowid, text, app\) VALUES \('delete', old\.rowid, old\.text, old\.app\); INSERT INTO notes_fts\(rowid, text, app\) VALUES \(new\.rowid, new\.text, new\.app\); END;/,
-	'the update trigger deletes the old row and inserts the new one'
+	qr/CREATE TRIGGER IF NOT EXISTS notes_fts_au AFTER UPDATE ON notes/,
+	'the update trigger is gone from schema.sql (the DAL maintains notes_fts)'
 );
 
 my $migrations = read_file("$root/lib/JawnOS/Domain/Migrations.pm");
@@ -53,15 +57,27 @@ for my $suffix (qw(ai ad au)) {
 	like(
 		$migrations,
 		qr/CREATE TRIGGER IF NOT EXISTS notes_fts_$suffix [^\n]*; END\}/,
-		"the boot migration creates trigger notes_fts_$suffix on one line"
+		"the boot migration keeps trigger notes_fts_$suffix DDL for an explicit rollback"
 	);
 }
+like(
+	$migrations,
+	qr/DROP TRIGGER IF EXISTS \$t/,
+	'the trigger-free default drops any old notes_fts triggers'
+);
+like(
+	$migrations,
+	qr/notes_fts_ai notes_fts_ad notes_fts_au/,
+	'and names all three in the guarded drop list'
+);
 like(
 	$migrations,
 	qr/insert into notes_fts\(notes_fts\) values\('rebuild'\)/,
 	'and rebuilds existing rows'
 );
 like($migrations, qr/setting => 'notes_fts_ready'/, 'the first fill is guarded by its own marker');
+like($migrations, qr/notes_fts_trigger_free_ready/, 'and a one-time trigger-free switch marker');
+like($migrations, qr/legacy_fts_trigger_free/, 'gated by the legacy_fts_trigger_free switch (default on)');
 
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 like($loader, qr/notes_fts_available notes_fts_search/, 'both helpers are in the domain map');
@@ -80,9 +96,7 @@ $dbh->do(q{
 	)
 });
 $dbh->do(q{CREATE VIRTUAL TABLE notes_fts USING fts5(text, app, content='notes', content_rowid='rowid')});
-$dbh->do(q{CREATE TRIGGER notes_fts_ai AFTER INSERT ON notes BEGIN INSERT INTO notes_fts(rowid, text, app) VALUES (new.rowid, new.text, new.app); END});
-$dbh->do(q{CREATE TRIGGER notes_fts_ad AFTER DELETE ON notes BEGIN INSERT INTO notes_fts(notes_fts, rowid, text, app) VALUES ('delete', old.rowid, old.text, old.app); END});
-$dbh->do(q{CREATE TRIGGER notes_fts_au AFTER UPDATE ON notes BEGIN INSERT INTO notes_fts(notes_fts, rowid, text, app) VALUES ('delete', old.rowid, old.text, old.app); INSERT INTO notes_fts(rowid, text, app) VALUES (new.rowid, new.text, new.app); END});
+# No SQL triggers: the DAL maintains notes_fts (trigger-free default).
 
 my @NOTE = (
 	{ uuid => 'n1', app => 'notes', text => 'alpha launch notes',  ts => '1700000003000', ost => '' },
@@ -96,37 +110,7 @@ for my $r (@NOTE) {
 	$insert->execute($r->{'uuid'}, $r->{'ts'}, $r->{'ts'}, $r->{'app'}, $r->{'text'}, $r->{'ost'});
 }
 $insert->finish;
-
-sub indexed {
-	my ($term) = @_;
-	my $found = $dbh->selectcol_arrayref(
-		'select rowid from notes_fts where notes_fts match ? order by rowid',
-		undef, '"' . $term . '"'
-	) || [];
-	return $found;
-}
-sub uuids_for_rowids {
-	my ($ids) = @_;
-	return [ sort map { $dbh->selectrow_array('select uuid from notes where rowid = ?', undef, $_) } @{$ids} ];
-}
-
-# insert trigger
-is_deeply(uuids_for_rowids(indexed('launch')), ['n1'], 'insert trigger indexes a new row');
-is_deeply(uuids_for_rowids(indexed('work')), ['n2'], 'and indexes the app column too');
-
-# delete trigger
-$dbh->do(q{insert into notes (uuid, timestamp, server_time, app, text, ost) values ('n6','1700000006000','1700000006000','notes','ephemeral row','')});
-is_deeply(uuids_for_rowids(indexed('ephemeral')), ['n6'], 'the inserted row is indexed');
-$dbh->do(q{delete from notes where uuid = 'n6'});
-is_deeply(indexed('ephemeral'), [], 'delete trigger removes the row from the index');
-
-# update trigger
-$dbh->do(q{update notes set text = 'delta changed' where uuid = 'n3'});
-is_deeply(indexed('gamma'), [], 'update trigger removes the old text');
-is_deeply(uuids_for_rowids(indexed('delta')), ['n3'], 'and indexes the new text');
-$dbh->do(q{update notes set text = 'gamma garden plan' where uuid = 'n3'});
-is_deeply(uuids_for_rowids(indexed('gamma')), ['n3'], 'restoring the text restores the index');
-
+$dbh->do(q{INSERT INTO notes_fts(notes_fts) VALUES('rebuild')});
 $dbh->disconnect;
 ok(-s $db_file > 5000, 'the fixture database is a real file the app will open');
 
@@ -141,6 +125,43 @@ no warnings 'redefine';
 *subs::_voice_funnel_note_marker = sub { return 'deleting' };
 *subs::_voice_funnel_note_text = sub { my ($t) = @_; return defined $t ? $t : '' };
 *Manager::help_app_visible = sub { return 1 };
+
+sub indexed {
+	my ($term) = @_;
+	my $q = subs::db_query(
+		'select rowid from notes_fts where notes_fts match ? order by rowid',
+		'"' . $term . '"'
+	);
+	return [ map { $_->{'rowid'} } @{ ($q ? $q->hashes : []) } ];
+}
+sub uuids_for_rowids {
+	my ($ids) = @_;
+	my @uuids;
+	for my $id (sort @{$ids}) {
+		my $q = subs::db_query('select uuid from notes where rowid = ?', $id);
+		my $h = $q ? $q->hashes->[0] : undef;
+		push @uuids, $h->{'uuid'} if $h;
+	}
+	return [ sort @uuids ];
+}
+
+# ---- trigger-free rebuild and DAL maintenance (no SQL triggers) -----------
+is_deeply(uuids_for_rowids(indexed('launch')), ['n1'], 'the trigger-free rebuild indexed a row');
+is_deeply(uuids_for_rowids(indexed('work')), ['n2'], 'and indexed the app column too');
+
+ok(subs::db_insert('notes', {
+	uuid => 'n6', timestamp => '1700000006000', server_time => '1700000006000',
+	app => 'notes', text => 'ephemeral row', ost => '',
+}), 'the trigger-free DAL insert succeeds');
+is_deeply(uuids_for_rowids(indexed('ephemeral')), ['n6'], 'the DAL indexes the inserted row');
+ok(subs::db_delete('notes', { uuid => 'n6' }), 'the trigger-free DAL delete succeeds');
+is_deeply(indexed('ephemeral'), [], 'the DAL removes the deleted row from the index');
+
+ok(subs::db_update('notes', { text => 'delta changed' }, { uuid => 'n3' }), 'the trigger-free DAL update succeeds');
+is_deeply(indexed('gamma'), [], 'the DAL update removes the old text');
+is_deeply(uuids_for_rowids(indexed('delta')), ['n3'], 'and indexes the new text');
+ok(subs::db_update('notes', { text => 'gamma garden plan' }, { uuid => 'n3' }), 'the restore update succeeds');
+is_deeply(uuids_for_rowids(indexed('gamma')), ['n3'], 'restoring the text restores the index');
 
 # ---- availability and the MATCH/LIKE agreement ----------------------------
 is(subs::notes_fts_available(), 1, 'the index is detected');
