@@ -36,8 +36,9 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
   --runtime-only` publishes the updated runtime manifest and engine part with no new APK, so an
   engine-only change reaches phones through the runtime part path. The `jawnos-mobile-build.timer`
   (`scripts/mobile_build.pl`) runs this on the builder box every five minutes: an engine change
-  publishes the runtime part; the old separate app-repo auto-build is retired with the merge into
-  `android/`, and the monorepo APK auto-build slice is still open. After staging it
+  publishes the runtime part; a change under `android/` builds the signed APK from a worktree,
+  lands the version bump through the queue and publishes the APK (the version bump itself does not
+  retrigger a build). After staging it
   starts the app's semantic index refresh (`android/scripts/code_index.pl --build
   --if-due`) **in the background**, best effort: the app is now in this tree under `android/`, so
   landing follows the house queue and this is the step that keeps `android/run/code_index.db` on the

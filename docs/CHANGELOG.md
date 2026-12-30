@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8015 - mobile_build: build the android/ app from origin/working
 - v0.1.8014 - jawnql slice 3 storage: wire superblock catalog_root_page pointer (job 00000795 continued)
 - v0.1.8013 - privacy scope: give each thread a name automatically
 - v0.1.8012 - jawnql-service: service-boundary JawncodeIndex (slice 13, job 00000786)

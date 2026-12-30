@@ -53,8 +53,8 @@ part of the tree under `android/`:
 
 - engine changes build `libjawn_audio.so`/`libjawn_ui.so` and publish the
   `engine` runtime part + `jawnrt.json` with `app_publish.pl --runtime-only`;
-- the old separate-repo APK auto-build is retired with the merge; the monorepo
-  APK build/land slice is still open.
+- changes under `android/` build the signed APK from a worktree, land the version
+  bump through the queue and publish the APK; the bump does not retrigger a build.
 
 State and logs are in `~/.local/state/jawnos/mobile-build/`. Install it on the
 box with the Android SDK/NDK, Rust, `gh` and the app keystore:

@@ -211,9 +211,8 @@ if ( $opt{force_engine} || !defined $state->{'engine_hash'} || $state->{'engine_
 }
 
 # --- APK: the app under android/ --------------------------------------------
-# The app is now part of this tree, so it has no .git of its own; the retired
-# separate-repo flow below is skipped until the monorepo APK build/land slice
-# takes its place.
+# Legacy separate-repo checkout (kept for a hand-run --app-repo): the app is
+# normally part of this tree under android/, handled after this block.
 if ( -d "$app_repo/.git" ) {
 	my $branch = git_out( $app_repo, 'rev-parse', '--abbrev-ref', 'HEAD' ) // '';
 	my $dirty = git_out( $app_repo, 'status', '--porcelain' ) // '';
@@ -264,6 +263,69 @@ if ( -d "$app_repo/.git" ) {
 			}
 		}
 	}
+}
+elsif ( -d "$root/android/app" && ( -d "$root/.git" || -f "$root/.git" ) ) {
+	my $app_hash = app_source_hash($work_head);
+	if ( length $app_hash && ( $opt{force_app} || !defined $state->{'app_hash'}
+			|| $state->{'app_hash'} ne $app_hash ) ) {
+		log_line("app source changed ($app_hash); building an APK from $work_head");
+		if ( ensure_worktree($work_head) ) { write_state($state); exit 1 }
+		my $built = run_in( $tree, $^X, "$tree/scripts/app_build.pl", '--no-index' );
+		if ($built) { log_line('APK build failed'); write_state($state); exit 1 }
+		if ( $opt{dry_run} ) {
+			log_line('dry-run: skipping app version commit/land/publish');
+		}
+		else {
+			my $gradle = '';
+			if ( open( my $gf, '<', "$tree/android/app/build.gradle" ) ) {
+				local $/; $gradle = <$gf> // ''; close $gf;
+			}
+			my ($vn) = $gradle =~ /versionName\s+"([^"]+)"/;
+			$vn //= 'next';
+			my $want = substr($work_head, 0, 10);
+			my $branch = "agent/mobile-build-$want";
+			if ( system('git', '-C', $tree, 'checkout', '-q', '-B', $branch) != 0 ) {
+				log_line("could not create $branch"); write_state($state); exit 1;
+			}
+			system('git', '-C', $tree, 'add', 'android');
+			if ( system('git', '-C', $tree, 'commit', '-q',
+					'-m', "v$vn - automatic build from $want") != 0 ) {
+				log_line('app version bump commit failed'); write_state($state); exit 1;
+			}
+			if ( run_in($tree, $^X, "$tree/scripts/land_enqueue.pl", '--trunk', 'working', '--wait') ) {
+				log_line('app version bump landing failed'); write_state($state); exit 1;
+			}
+			system('git', '-C', $root, 'fetch', '-q', 'origin', 'working');
+			my $landed = git_out($root, 'rev-parse', 'origin/working');
+			if ( defined $landed && length $landed ) {
+				system('git', '-C', $tree, 'checkout', '-q', '--detach', '--force', $landed);
+			}
+			my $pub = run_in($tree, $^X, "$tree/scripts/app_publish.pl");
+			if ($pub) { log_line('APK publish failed'); write_state($state); exit 1 }
+			$state->{'app_hash'} = $app_hash;
+			$state->{'app_built_commit'} = $landed // $work_head;
+			$state->{'app_source_commit'} = $work_head;
+			$state->{'app_version'} = $vn;
+			write_state($state);
+			log_line("APK published v$vn for $want");
+		}
+	}
+}
+
+sub app_source_hash {
+	my ($commit) = @_;
+	return '' unless defined $commit && length $commit;
+	my @exclude = map { ":(exclude)$_" } qw(
+		android/app/build.gradle android/scripts android/AGENTS.md android/JAWNOS.md android/README.md
+	);
+	my ($rc, $listing) = capture('git', '-C', $root, 'ls-tree', '-r', '--full-tree',
+		$commit, '--', 'android', @exclude);
+	return '' if $rc != 0;
+	my ($grc, $gradle) = capture('git', '-C', $root, 'show', "$commit:android/app/build.gradle");
+	$gradle = '' if $grc != 0;
+	$gradle =~ s/^\s*versionCode\s+\d+.*$//mg;
+	$gradle =~ s/^\s*versionName\s+"[^"]*".*$//mg;
+	return sha256_hex($listing . "\0" . $gradle);
 }
 
 exit 0;
