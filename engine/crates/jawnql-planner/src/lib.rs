@@ -15,6 +15,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 use jawnql_types::Value;
 
 pub mod catalog;
+pub mod lowering;
 pub mod path_index;
 
 // ---------------------------------------------------------------------------
@@ -23,7 +24,7 @@ pub mod path_index;
 // Decision 23: the typed logical plan tree is the only thing storage, planner
 // and executor see; the SQL subset and DataQuery lower to this same IR, direct
 // CRUD bypasses SQL, and JDoc/FTS/Guide/jawncode are native IR operators. This
-// module is data + constructors only: no execution, storage or parser lowering.
+// module is data + constructors plus SQL AST lowering; no execution or storage.
 // ---------------------------------------------------------------------------
 
 /// Binary operator in a scalar expression.

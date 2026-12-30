@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-planner/ engine/crates/jawnql-planner/src/lib.rs engine/crates/jawnql-planner/src/catalog.rs engine/crates/jawnql-planner/src/path_index.rs engine/crates/jawnql-planner/Cargo.toml
+# tests-for: engine/crates/jawnql-planner/ engine/crates/jawnql-planner/src/lib.rs engine/crates/jawnql-planner/src/catalog.rs engine/crates/jawnql-planner/src/lowering.rs engine/crates/jawnql-planner/src/path_index.rs engine/crates/jawnql-planner/Cargo.toml
 # covers:    the jawnql query planner crate (expression/plan types in
 #            lib.rs, path-index lowering in path_index.rs), and the
 #            crate's unit tests. Like the web/video/audio engine
@@ -38,6 +38,7 @@ like($lib, qr/pub enum Expr \{/, 'the expression type is public');
 like($lib, qr/pub struct OrderKey \{/, 'the order key type is public');
 like($lib, qr/pub enum Plan \{/, 'the plan type is public');
 like($lib, qr/pub mod catalog;/, 'the catalog module is public');
+like($lib, qr/pub mod lowering;/, 'the SQL AST lowering module is public');
 like($lib, qr/pub mod path_index;/, 'the path-index module is public');
 
 my $cargo = $ENV{'CARGO'} || '';
