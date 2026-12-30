@@ -725,7 +725,13 @@ and `registry_index_rows` to match it line for line. When a source omits
 is a write without a kind callback, an atomic row is read); a declared
 effect stays authoritative. Its canonical spelling sorts slots, does and
 example arguments and verify variants/read_params by name as Perl's
-name-keyed IR does. Remaining for slice 13: wiring
+name-keyed IR does. The tick cadence layer (`tick_enabled`,
+`tick_cadence`, `tick_interval`, `tick_next`, `tick_due`) mirrors
+`JawncodeTick.pm`'s pure scheduler helpers and shares
+`t/fixtures/jawnql-jawncode-tick-cases.txt` (76 cases, generated from
+the Perl subs with mocked settings and a fixed clock); the impure cron
+entry point and its database readers stay with the Perl tick. Remaining
+for slice 13: wiring
 the registry store/search into the slice 5/6 service at the boundary
 (lookup opcode + FTS rows) and the Guide/voice one-call lookup there.
 

@@ -467,7 +467,11 @@ also made the Rust compiler mirror Perl's effect default when a source
 omits `(effect …)` (an `app`/`tool` body is a write without a kind
 callback, an atomic row is read), and its canonical spelling sorts
 slots, does arguments, verify variants/read_params and example arguments
-by name as Perl's name-keyed IR does. The in-process
+by name as Perl's name-keyed IR does. The tick cadence helpers
+(`tick_enabled`/`tick_cadence`/`tick_interval`/`tick_next`/`tick_due`)
+mirror the pure scheduler layer of `JawncodeTick.pm` and share
+`t/fixtures/jawnql-jawncode-tick-cases.txt` (76 cases, expectations from
+the Perl subs with mocked settings and a fixed clock). The in-process
 store/search is also landed: `CapabilityRegistry` keeps rows + compiled
 plans by name with the Perl search contract (weights, surface/app
 filters, limit) and a one-call `lookup_best` returning the best

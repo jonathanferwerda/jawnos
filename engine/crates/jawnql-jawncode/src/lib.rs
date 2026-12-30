@@ -2490,6 +2490,76 @@ pub fn vm_plan(defs: &[&CapabilityDef], ctx: &VmContext) -> Vec<String> {
     rows.into_iter().map(|r| r.name).collect()
 }
 
+/// Tick cadence setting app name (JawncodeTick.pm `$TICK_APP`).
+pub const TICK_SETTING_APP: &str = "__president";
+
+/// `jawncode_tick_enabled`'s reading of the setting value: `1`,
+/// `on`, `yes`, `true` or `enabled` (case-insensitive) is on; an
+/// absent, empty or other value is off.
+pub fn tick_enabled(value: Option<&str>) -> bool {
+    let Some(v) = value.filter(|v| !v.is_empty()) else { return false };
+    matches!(v.to_ascii_lowercase().as_str(), "1" | "on" | "yes" | "true" | "enabled")
+}
+
+/// `jawncode_tick_cadence`: the accepted cadence keywords, else `off`.
+pub fn tick_cadence(value: Option<&str>) -> &'static str {
+    match value {
+        Some("1m") => "1m",
+        Some("5m") => "5m",
+        Some("15m") => "15m",
+        Some("30m") => "30m",
+        Some("60m") => "60m",
+        _ => "off",
+    }
+}
+
+/// `jawncode_tick_interval`: the cadence's interval in milliseconds;
+/// 0 for `off` or an unknown cadence.
+pub fn tick_interval(cadence: &str) -> i64 {
+    match cadence {
+        "1m" => 60_000,
+        "5m" => 5 * 60_000,
+        "15m" => 15 * 60_000,
+        "30m" => 30 * 60_000,
+        "60m" => 60 * 60_000,
+        _ => 0,
+    }
+}
+
+/// `jawncode_tick_next`: the next tick instant in epoch milliseconds.
+/// 0 when the tick is off or has never run (a 0 last run counts as
+/// never, as in Perl).
+pub fn tick_next(enabled: bool, cadence: &str, last_run_ms: Option<i64>) -> i64 {
+    if !enabled {
+        return 0;
+    }
+    let interval = tick_interval(cadence);
+    if interval == 0 {
+        return 0;
+    }
+    match last_run_ms.filter(|last| *last != 0) {
+        Some(last) => last + interval,
+        None => 0,
+    }
+}
+
+/// `jawncode_tick_due`: true when the tick is enabled, the cadence is
+/// on, and either it has never run or `now_ms` has reached the last
+/// run plus the interval.
+pub fn tick_due(enabled: bool, cadence: &str, last_run_ms: Option<i64>, now_ms: i64) -> bool {
+    if !enabled {
+        return false;
+    }
+    let interval = tick_interval(cadence);
+    if interval == 0 {
+        return false;
+    }
+    match last_run_ms.filter(|last| *last != 0) {
+        None => true,
+        Some(last) => now_ms >= last + interval,
+    }
+}
+
 /// The closed step vocabulary the VM executes.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
@@ -3186,6 +3256,69 @@ mod tests {
             }
         }
         ctx
+    }
+
+    #[test]
+    fn tick_cases_match_shared_expectations() {
+        // Tick cadence parity with JawncodeTick.pm's pure scheduler
+        // helpers (enabled/cadence/interval/next/due); expectations are
+        // generated from the Perl subs in t/jawnql-jawncode.t.
+        let cases = include_str!("../../../../t/fixtures/jawnql-jawncode-tick-cases.txt");
+        let decode = |token: &str| -> Option<String> {
+            match token {
+                "-" => None,
+                "empty" => Some(String::new()),
+                other => Some(other.to_string()),
+            }
+        };
+        let mut ran = 0;
+        for line in cases.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+                continue;
+            }
+            ran += 1;
+            let kind = line.split_whitespace().next().unwrap_or("");
+            let fields: BTreeMap<String, String> = line
+                .split_whitespace()
+                .skip(1)
+                .filter_map(|t| t.split_once('=').map(|(k, v)| (k.to_string(), v.to_string())))
+                .collect();
+            let field = |k: &str| fields.get(k).map(String::as_str);
+            match kind {
+                "enabled" => {
+                    let got = tick_enabled(decode(field("value").unwrap_or("-")).as_deref());
+                    let want = field("expect").unwrap().parse::<i32>().unwrap();
+                    assert_eq!(got as i32, want, "{line}");
+                }
+                "cadence" => {
+                    let got = tick_cadence(decode(field("value").unwrap_or("-")).as_deref());
+                    assert_eq!(got, field("expect").unwrap(), "{line}");
+                }
+                "interval" => {
+                    let got = tick_interval(field("cadence").unwrap_or(""));
+                    let want = field("expect").unwrap().parse::<i64>().unwrap();
+                    assert_eq!(got, want, "{line}");
+                }
+                "next" => {
+                    let enabled = tick_enabled(decode(field("enabled").unwrap_or("-")).as_deref());
+                    let cadence = tick_cadence(decode(field("cadence").unwrap_or("-")).as_deref());
+                    let last = field("last").and_then(|v| v.parse::<i64>().ok());
+                    let want = field("expect").unwrap().parse::<i64>().unwrap();
+                    assert_eq!(tick_next(enabled, cadence, last), want, "{line}");
+                }
+                "due" => {
+                    let enabled = tick_enabled(decode(field("enabled").unwrap_or("-")).as_deref());
+                    let cadence = tick_cadence(decode(field("cadence").unwrap_or("-")).as_deref());
+                    let last = field("last").and_then(|v| v.parse::<i64>().ok());
+                    let now = field("now").unwrap().parse::<i64>().unwrap();
+                    let want = field("expect").unwrap().parse::<i32>().unwrap();
+                    assert_eq!(tick_due(enabled, cadence, last, now) as i32, want, "{line}");
+                }
+                other => panic!("unknown tick case kind {other}"),
+            }
+        }
+        assert!(ran >= 20, "the shared tick cases actually ran ({ran})");
     }
 
     #[test]

@@ -1,0 +1,81 @@
+; Tick cadence cases for slice 13 (job 786).
+; Format: enabled value=<s|empty|-> expect=0|1 ;
+; cadence value=<s|empty|-> expect=<c> ; interval cadence=<c> expect=<ms> ;
+; next enabled=<s> cadence=<c> last=<ms|-> expect=<ms> ;
+; due enabled=<s> cadence=<c> last=<ms|-> now=<ms> expect=0|1.
+enabled value=- expect=0
+enabled value=empty expect=0
+enabled value=1 expect=1
+enabled value=on expect=1
+enabled value=yes expect=1
+enabled value=true expect=1
+enabled value=enabled expect=1
+enabled value=ON expect=1
+enabled value=0 expect=0
+enabled value=off expect=0
+enabled value=2 expect=0
+cadence value=- expect=off
+cadence value=empty expect=off
+cadence value=1m expect=1m
+cadence value=5m expect=5m
+cadence value=15m expect=15m
+cadence value=30m expect=30m
+cadence value=60m expect=60m
+cadence value=7m expect=off
+cadence value=1M expect=off
+interval cadence=off expect=0
+interval cadence= expect=0
+interval cadence=1m expect=60000
+interval cadence=5m expect=300000
+interval cadence=15m expect=900000
+interval cadence=30m expect=1800000
+interval cadence=60m expect=3600000
+interval cadence=7m expect=0
+next enabled=1 cadence=1m last=- expect=0
+due enabled=1 cadence=1m last=- now=1798650000000 expect=1
+next enabled=1 cadence=1m last=0 expect=0
+due enabled=1 cadence=1m last=0 now=1798650000000 expect=1
+next enabled=1 cadence=1m last=1798650000000 expect=1798650060000
+due enabled=1 cadence=1m last=1798650000000 now=1798650000000 expect=0
+next enabled=1 cadence=1m last=1798647000000 expect=1798647060000
+due enabled=1 cadence=1m last=1798647000000 now=1798650000000 expect=1
+next enabled=1 cadence=5m last=- expect=0
+due enabled=1 cadence=5m last=- now=1798650000000 expect=1
+next enabled=1 cadence=5m last=0 expect=0
+due enabled=1 cadence=5m last=0 now=1798650000000 expect=1
+next enabled=1 cadence=5m last=1798650000000 expect=1798650300000
+due enabled=1 cadence=5m last=1798650000000 now=1798650000000 expect=0
+next enabled=1 cadence=5m last=1798647000000 expect=1798647300000
+due enabled=1 cadence=5m last=1798647000000 now=1798650000000 expect=1
+next enabled=1 cadence=off last=- expect=0
+due enabled=1 cadence=off last=- now=1798650000000 expect=0
+next enabled=1 cadence=off last=0 expect=0
+due enabled=1 cadence=off last=0 now=1798650000000 expect=0
+next enabled=1 cadence=off last=1798650000000 expect=0
+due enabled=1 cadence=off last=1798650000000 now=1798650000000 expect=0
+next enabled=1 cadence=off last=1798647000000 expect=0
+due enabled=1 cadence=off last=1798647000000 now=1798650000000 expect=0
+next enabled=off cadence=1m last=- expect=0
+due enabled=off cadence=1m last=- now=1798650000000 expect=0
+next enabled=off cadence=1m last=0 expect=0
+due enabled=off cadence=1m last=0 now=1798650000000 expect=0
+next enabled=off cadence=1m last=1798650000000 expect=0
+due enabled=off cadence=1m last=1798650000000 now=1798650000000 expect=0
+next enabled=off cadence=1m last=1798647000000 expect=0
+due enabled=off cadence=1m last=1798647000000 now=1798650000000 expect=0
+next enabled=off cadence=5m last=- expect=0
+due enabled=off cadence=5m last=- now=1798650000000 expect=0
+next enabled=off cadence=5m last=0 expect=0
+due enabled=off cadence=5m last=0 now=1798650000000 expect=0
+next enabled=off cadence=5m last=1798650000000 expect=0
+due enabled=off cadence=5m last=1798650000000 now=1798650000000 expect=0
+next enabled=off cadence=5m last=1798647000000 expect=0
+due enabled=off cadence=5m last=1798647000000 now=1798650000000 expect=0
+next enabled=off cadence=off last=- expect=0
+due enabled=off cadence=off last=- now=1798650000000 expect=0
+next enabled=off cadence=off last=0 expect=0
+due enabled=off cadence=off last=0 now=1798650000000 expect=0
+next enabled=off cadence=off last=1798650000000 expect=0
+due enabled=off cadence=off last=1798650000000 now=1798650000000 expect=0
+next enabled=off cadence=off last=1798647000000 expect=0
+due enabled=off cadence=off last=1798647000000 now=1798650000000 expect=0

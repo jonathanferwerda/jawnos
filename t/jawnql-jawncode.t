@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-jawncode/ engine/crates/jawnql-jawncode/src/lib.rs lib/JawnOS/Domain/CapabilityLang.pm lib/JawnOS/Domain/JawncodeVm.pm perl/gb/app_actions.jawncode perl/gb/guide_tools.jawncode perl/gb/coding_tools.jawncode perl/gb/capability_policy.jawncode t/fixtures/jawnql-jawncode-golden.jawncode t/fixtures/jawnql-jawncode-golden.canonical t/fixtures/jawnql-jawncode-emitted.canonical t/fixtures/jawnql-jawncode-index.jawncode t/fixtures/jawnql-jawncode-index.jsonl t/fixtures/jawnql-jawncode-vm.jawncode t/fixtures/jawnql-jawncode-vm.canonical t/fixtures/jawnql-jawncode-vm-cases.txt t/fixtures/jawnql-jawncode-registry.jawncode t/fixtures/jawnql-jawncode-registry.txt
+# tests-for: engine/crates/jawnql-jawncode/ engine/crates/jawnql-jawncode/src/lib.rs lib/JawnOS/Domain/CapabilityLang.pm lib/JawnOS/Domain/JawncodeVm.pm lib/JawnOS/Domain/JawncodeTick.pm perl/gb/app_actions.jawncode perl/gb/guide_tools.jawncode perl/gb/coding_tools.jawncode perl/gb/capability_policy.jawncode t/fixtures/jawnql-jawncode-golden.jawncode t/fixtures/jawnql-jawncode-golden.canonical t/fixtures/jawnql-jawncode-emitted.canonical t/fixtures/jawnql-jawncode-index.jawncode t/fixtures/jawnql-jawncode-index.jsonl t/fixtures/jawnql-jawncode-vm.jawncode t/fixtures/jawnql-jawncode-vm.canonical t/fixtures/jawnql-jawncode-vm-cases.txt t/fixtures/jawnql-jawncode-registry.jawncode t/fixtures/jawnql-jawncode-registry.txt t/fixtures/jawnql-jawncode-tick-cases.txt
 # covers:    jawnql slice 13 (job 723) part 1: the s-expression reader
 #            (; comments, strings, :keywords, $vars, quasiquote), the
 #            defmacro expander (collected-first, duplicate refusal,
@@ -44,6 +44,14 @@
 #            registry rows (IR and one sha256 source hash per file).
 #            Run with JAWNQL_JAWNCODE_WRITE_EMITTED=1 to regenerate that
 #            fixture after an intentional registry change.
+#            Tick cadence parity (part 7): tick_enabled/tick_cadence/
+#            tick_interval/tick_next/tick_due in the crate mirror the pure
+#            scheduler helpers in JawncodeTick.pm; expectations from the
+#            Perl subs (mocked settings and a fixed clock) are pinned in
+#            t/fixtures/jawnql-jawncode-tick-cases.txt and the crate test
+#            tick_cases_match_shared_expectations. Run with
+#            JAWNQL_JAWNCODE_WRITE_TICK=1 to regenerate after an intentional
+#            tick change.
 
 use strict;
 use warnings;
@@ -452,5 +460,83 @@ if (!$emitted_ok) {
 		last;
 	}
 }
+
+# --- Tick cadence golden parity: JawncodeTick.pm scheduler helpers --------
+# The Rust crate mirrors the pure cadence layer (tick_enabled/cadence/
+# interval/next/due); the cron entry point and the database readers stay
+# with the Perl tick. Expectations come from the Perl subs with a mocked
+# settings reader and a fixed rightNow, pinned in the shared cases file
+# (Rust: tick_cases_match_shared_expectations).
+eval {
+	subs::preload(qw(
+		jawncode_tick_enabled jawncode_tick_cadence jawncode_tick_interval
+		jawncode_tick_next jawncode_tick_due setting_grabber rightNow
+	));
+};
+my $tick_now = 1798650000000;
+my %tick_setting = (enabled => undef, cadence => undef, last => undef);
+my $tick_setting_grabber = sub {
+	my ($opt) = @_;
+	my $setting = ref $opt eq 'HASH' ? ($opt->{setting} // '') : '';
+	return $tick_setting{enabled} if $setting eq 'jawncode_tick_enabled';
+	return $tick_setting{cadence} if $setting eq 'jawncode_tick_cadence';
+	return $tick_setting{last} if $setting eq 'jawncode_tick_last';
+	return undef;
+};
+my $tick_right_now = sub { return $tick_now };
+my @tick_cases;
+{
+	local *subs::setting_grabber = $tick_setting_grabber;
+	local *subs::rightNow = $tick_right_now;
+	my $enc = sub {
+		my ($v) = @_;
+		return '-' unless defined $v;
+		return 'empty' if !ref $v && $v eq '';
+		return "$v";
+	};
+	foreach my $value (undef, '', '1', 'on', 'yes', 'true', 'enabled', 'ON', '0', 'off', '2') {
+		$tick_setting{enabled} = $value;
+		push @tick_cases, 'enabled value=' . $enc->($value)
+			. ' expect=' . (subs::jawncode_tick_enabled() ? 1 : 0);
+	}
+	foreach my $value (undef, '', '1m', '5m', '15m', '30m', '60m', '7m', '1M') {
+		$tick_setting{cadence} = $value;
+		push @tick_cases, 'cadence value=' . $enc->($value)
+			. ' expect=' . subs::jawncode_tick_cadence();
+	}
+	foreach my $cadence ('off', '', '1m', '5m', '15m', '30m', '60m', '7m') {
+		push @tick_cases, "interval cadence=$cadence expect=" . subs::jawncode_tick_interval($cadence);
+	}
+	foreach my $enabled ('1', 'off') {
+		foreach my $cadence ('1m', '5m', 'off') {
+			foreach my $last (undef, '0', '1798650000000', '1798647000000') {
+				$tick_setting{enabled} = $enabled;
+				$tick_setting{cadence} = $cadence;
+				$tick_setting{last} = $last;
+				my $last_tok = $enc->($last);
+				push @tick_cases, "next enabled=$enabled cadence=$cadence last=$last_tok expect="
+					. subs::jawncode_tick_next();
+				push @tick_cases, "due enabled=$enabled cadence=$cadence last=$last_tok now=$tick_now expect="
+					. (subs::jawncode_tick_due() ? 1 : 0);
+			}
+		}
+	}
+}
+my $tick_fixture = "$root/t/fixtures/jawnql-jawncode-tick-cases.txt";
+if ($ENV{'JAWNQL_JAWNCODE_WRITE_TICK'}) {
+	open my $out, '>', $tick_fixture or die "write $tick_fixture: $!\n";
+	print $out "; Tick cadence cases for slice 13 (job 786).\n";
+	print $out "; Format: enabled value=<s|empty|-> expect=0|1 ;\n";
+	print $out "; cadence value=<s|empty|-> expect=<c> ; interval cadence=<c> expect=<ms> ;\n";
+	print $out "; next enabled=<s> cadence=<c> last=<ms|-> expect=<ms> ;\n";
+	print $out "; due enabled=<s> cadence=<c> last=<ms|-> now=<ms> expect=0|1.\n";
+	print $out join("\n", @tick_cases), "\n";
+	close $out;
+}
+my @tick_want = grep { length $_ && !/^\s*(?:#|;)/ }
+	map { my $l = $_; $l =~ s/\r?\n\z//; $l } slurp($tick_fixture) =~ /.*/g;
+is_deeply(\@tick_want, \@tick_cases, 'the Perl tick helpers match the shared tick cases fixture');
+ok(scalar @tick_cases >= 20,
+	'the tick cases cover enabled, cadence, interval, next and due (' . scalar(@tick_cases) . ')');
 
 done_testing();
