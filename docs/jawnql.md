@@ -974,6 +974,16 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   `simd::cosine`, with the scalar `cosine` kept as the parity reference.
   Crate tests pin parity across odd/short/long lengths and identical top-10
   ranking (`cargo test -p jawnql-fts`; job 00000881).
+  `engine/crates/jawnql-fts/src/maintenance.rs` adds the native automatic
+  maintenance that replaces the six legacy triggers: `FtsTable`
+  (`notes_fts`/`appointments_fts`), `FtsChange` (insert/delete/update with
+  the trigger's old/new row shape) and `FtsMaintainer::apply`/`apply_all`
+  apply the same three operations to an `FtsIndex` without SQL triggers
+  (a wrong-width row is refused; `jawncode_index_fts` has no triggers and is
+  not in `FtsTable`). `Notes.pm` adds `$NOTES_FTS_MAINTAINER` /
+  `$args->{'maintainer'}`: `legacy_fts_maintain` asks it first with
+  `($op, $table, $args)` and skips the SQLite external-content path when it
+  answers; `t/jawnql-fts-bm25.t` pins both.
   The live triggers and default stay on until the
   coordinated `schema.sql` trigger removal and flag flip with Pedro (slice 4);
   `jawncode_index_fts` remains with the AgentTools/jawncode slice. Remaining:

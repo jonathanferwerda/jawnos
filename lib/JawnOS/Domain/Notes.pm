@@ -510,10 +510,20 @@ sub legacy_fts_delete_row {
     return $ok ? 1 : 0;
 }
 
+# Jawnql slice 5 native maintenance: $NOTES_FTS_MAINTAINER (or
+# $args->{'maintainer'}) is a code ref asked first with ($op, $table, $args);
+# a true return means the native index applied the change and the SQLite
+# external-content FTS path below is skipped.
+our $NOTES_FTS_MAINTAINER;
 sub legacy_fts_maintain {
     my ($op, $table, $args) = @_;
     $args = {} unless ref $args eq 'HASH';
     my $c = &legacy_fts_config($table) or return 0;
+    my $maintainer = ref $args->{'maintainer'} eq 'CODE' ? $args->{'maintainer'} : $NOTES_FTS_MAINTAINER;
+    if (ref $maintainer eq 'CODE') {
+        my $native = eval { $maintainer->($op, $table, $args) };
+        return 1 if $native;
+    }
     return 0 unless &legacy_fts_available($table);
 
     if ($op eq 'insert') {

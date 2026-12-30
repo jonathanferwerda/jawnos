@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8095 - jawnql slice 5: native FTS maintenance replacing the six triggers (job 00000881) Adds jawnql-fts/src/maintenance.rs (FtsTable/FtsChange/FtsMaintainer) mirroring the six notes_fts/appointments_fts triggers on the native FtsIndex, and Notes.pm $NOTES_FTS_MAINTAINER / $args->{maintainer} so legacy_fts_maintain asks the native path first. Partial slice 5 increment; schema switch and index-DB migration remain.
 - v0.1.8094 - automatic build from c59f50bbdc
 - v0.1.8093 - jawnql slice 8b remainder: reproducible cold columnar bench profile and slice 8b scorecard row (job 00000884)
 - v0.1.8092 - jawn-ui x11: fall back to the ibus XIM when the session exports no XMODIFIERS

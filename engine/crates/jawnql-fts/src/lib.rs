@@ -29,13 +29,14 @@
 //!   AVX2+FMA kernel at runtime and falls back to the scalar reference on
 //!   other hosts (the scalar [`cosine`] stays the parity reference).
 //!
-//! Persistence (compressed delta-varint postings, automatic maintenance
-//! without the six legacy FTS triggers) lands when the storage slice
-//! (job 701) exposes its page layer to this crate; this part fixes the
-//! tokenizer, index, scoring and query semantics those segments must
-//! preserve, with tests pinning them.
+//! Persistence (compressed delta-varint postings in the page layer) lives in
+//! `segment_store` (chained overflow chunks and the segment-id/page map).
+//! Automatic maintenance without the six legacy FTS triggers lives in
+//! `maintenance` (`FtsTable`/`FtsChange`/`FtsMaintainer` apply the
+//! insert/delete/update operations those triggers performed).
 
 pub mod jawncode_fts;
+pub mod maintenance;
 pub mod segment_store;
 pub mod simd;
 

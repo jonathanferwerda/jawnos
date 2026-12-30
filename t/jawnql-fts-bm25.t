@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-fts/src/lib.rs lib/JawnOS/Domain/Notes.pm
+# tests-for: engine/crates/jawnql-fts/src/lib.rs engine/crates/jawnql-fts/src/maintenance.rs lib/JawnOS/Domain/Notes.pm
 # covers:    jawnql slice 5 (job 705): block-max BM25 pruning in jawnql-fts
 #            (BM25_BLOCK_SIZE/BlockMax, FtsIndex::block_max and
 #            search_block_max matching search() and pruning candidates) and
@@ -27,6 +27,18 @@ sub slurp {
 
 my $fts = slurp($lib);
 my $notes_src = slurp($notes);
+my $maint_src = slurp("$root/engine/crates/jawnql-fts/src/maintenance.rs");
+
+like($fts, qr/pub mod maintenance;/, 'the native FTS maintenance module is public');
+like($maint_src, qr/pub enum FtsTable \{/, 'the maintained FTS tables are enumerated');
+like($maint_src, qr/pub enum FtsChange</, 'the row-change shape is public');
+like($maint_src, qr/pub struct FtsMaintainer \{/, 'the maintainer is public');
+like($maint_src, qr/pub fn apply\(/, 'a row change can be applied');
+like($maint_src, qr/notes_fts/, 'notes_fts trigger parity is named');
+like($maint_src, qr/appointments_fts/, 'appointments_fts trigger parity is named');
+like($maint_src, qr/fn maintenance_matches_triggers/, 'the crate test pins trigger parity');
+like($notes_src, qr/our \$NOTES_FTS_MAINTAINER;/, 'Notes.pm carries the native maintainer hook');
+like($notes_src, qr/\$args->\{'maintainer'\}/, 'the maintainer can be overridden per call');
 
 like($fts, qr/pub const BM25_BLOCK_SIZE/, 'the block-max block size is public');
 like($fts, qr/pub struct BlockMax \{/, 'the BlockMax summary type is public');
@@ -39,7 +51,7 @@ like($notes_src, qr/\$opts->\{'bridge'\}/, 'the bridge can be overridden per cal
 # The bridge answers notes_fts_search before the SQLite FTS5 path.
 unshift @INC, "$root/lib";
 require JawnOS::Domain::Loader;
-eval { subs::preload(qw(notes_fts_search notes_fts_available)) };
+eval { subs::preload(qw(notes_fts_search notes_fts_available legacy_fts_maintain legacy_fts_config)) };
 {
 	my @calls;
 	local $subs::NOTES_FTS_BRIDGE = sub {
@@ -70,6 +82,49 @@ eval { subs::preload(qw(notes_fts_search notes_fts_available)) };
 		bridge => sub { my ($terms, $opts) = @_; return [ 'opt-uuid' ]; },
 	});
 	is_deeply($hits, [ 'opt-uuid' ], 'a per-call bridge option wins over the package hook');
+}
+
+# The maintainer answers legacy_fts_maintain before the SQLite external-content path.
+{
+	local *subs::legacy_fts_config = sub {
+		return { table => 'notes', fts => 'notes_fts', cols => [ 'text', 'app' ] };
+	};
+	local *subs::legacy_fts_available = sub { die 'legacy availability should not be probed when the maintainer answers' };
+	my @calls;
+	local $subs::NOTES_FTS_MAINTAINER = sub {
+		my ($op, $table, $args) = @_;
+		push @calls, [ $op, $table ];
+		return 1;
+	};
+	my $ok = subs::legacy_fts_maintain('insert', 'notes', { row => { text => 'x', app => 'notes', _fts_rowid => 7 } });
+	is($ok, 1, 'the native maintainer handles legacy_fts_maintain first');
+	is_deeply(\@calls, [ [ 'insert', 'notes' ] ], 'the maintainer receives the op and table');
+}
+{
+	local *subs::legacy_fts_config = sub {
+		return { table => 'notes', fts => 'notes_fts', cols => [ 'text', 'app' ] };
+	};
+	local *subs::legacy_fts_available = sub { return 0 };
+	local $subs::NOTES_FTS_MAINTAINER = sub { return 0 };
+	my $ok = subs::legacy_fts_maintain('insert', 'notes', { row => { text => 'x', app => 'notes', _fts_rowid => 7 } });
+	is($ok, 0, 'a declining maintainer falls through to the legacy availability check');
+}
+{
+	local *subs::legacy_fts_config = sub {
+		return { table => 'notes', fts => 'notes_fts', cols => [ 'text', 'app' ] };
+	};
+	local *subs::legacy_fts_available = sub { die 'availability should not be probed' };
+	my @calls;
+	my $ok = subs::legacy_fts_maintain('delete', 'notes', {
+		old_rows => [ { _fts_rowid => 9, text => 'old', app => 'notes' } ],
+		maintainer => sub {
+			my ($op, $table, $args) = @_;
+			push @calls, [ $op, $table, $args->{old_rows}[0]{_fts_rowid} ];
+			return 1;
+		},
+	});
+	is($ok, 1, 'a per-call maintainer option wins over the package hook');
+	is_deeply(\@calls, [ [ 'delete', 'notes', 9 ] ], 'the per-call maintainer receives the change');
 }
 
 # Build and run the crate tests when cargo is here.
