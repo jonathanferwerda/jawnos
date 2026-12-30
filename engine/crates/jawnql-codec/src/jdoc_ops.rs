@@ -1284,4 +1284,61 @@ mod tests {
         assert_eq!(json_type_name(&Value::Time(5)), "integer");
         assert_eq!(json_type_name(&Value::Bytes(vec![1])), "blob");
     }
+
+    #[test]
+    fn doc_set_and_remove_roundtrip_preserves_canonical_hash_and_order() {
+        use crate::jdoc::{canonical_hash, Jdoc};
+        let original = object(vec![
+            ("a", Value::Int(1)),
+            ("items", Value::Array(vec![Value::Int(1), Value::Int(2)])),
+            ("z", Value::from("last")),
+        ]);
+        let original_bytes = encode_document(&original).unwrap();
+        let original_hash = canonical_hash(&original).unwrap();
+        let assert_roundtrip = |value: &Value| {
+            let bytes = encode_document(value).unwrap();
+            let view = Jdoc::open_default(&bytes).unwrap();
+            assert_eq!(&view.to_value(None).unwrap(), value);
+            assert_eq!(view.canonical_hash(), canonical_hash(value).unwrap());
+        };
+
+        // Path update: new nested key, changed scalar, appended array element.
+        let mut edited = original.clone();
+        edited.doc_set("$.c.d", Value::Int(2)).unwrap();
+        edited.doc_set("$.a", Value::Int(9)).unwrap();
+        edited.doc_set("$.items[2]", Value::Int(3)).unwrap();
+        assert_ne!(canonical_hash(&edited).unwrap(), original_hash);
+        assert_roundtrip(&edited);
+
+        // Removing the added key and restoring the changed value round-trips
+        // to the original bytes, canonical hash and key/order table.
+        let mut restored = edited.clone();
+        assert_eq!(
+            restored.doc_remove("$.c"),
+            Ok(Some(Value::object_from(vec![(
+                "d".to_string(),
+                Value::Int(2)
+            )])))
+        );
+        restored.doc_set("$.a", Value::Int(1)).unwrap();
+        assert_eq!(restored.doc_remove("$.items[2]"), Ok(Some(Value::Int(3))));
+        assert_eq!(restored, original);
+        assert_eq!(canonical_hash(&restored).unwrap(), original_hash);
+        assert_eq!(encode_document(&restored).unwrap(), original_bytes);
+
+        // Removing a key drops it from the key table and keeps sorted order.
+        let mut removed = original.clone();
+        assert_eq!(removed.doc_remove("$.z"), Ok(Some(Value::from("last"))));
+        let removed_bytes = encode_document(&removed).unwrap();
+        let view = Jdoc::open_default(&removed_bytes).unwrap();
+        assert!(!view.keys().iter().any(|key| *key == "z"));
+        assert_eq!(view.keys(), &["a", "items"][..]);
+        assert_roundtrip(&removed);
+
+        // Array element removal shifts later elements and round-trips.
+        let mut shifted = original.clone();
+        assert_eq!(shifted.doc_remove("$.items[0]"), Ok(Some(Value::Int(1))));
+        assert_eq!(shifted.doc_get("$.items[0]"), Some(&Value::Int(2)));
+        assert_roundtrip(&shifted);
+    }
 }
