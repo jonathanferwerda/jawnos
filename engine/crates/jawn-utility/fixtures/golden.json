@@ -1,0 +1,184 @@
+{
+   "controls" : {
+      "sig1" : {
+         "__batch_groups" : [
+            {
+               "id" : "fast",
+               "label" : "Fast",
+               "seconds" : 120
+            },
+            {
+               "id" : "slow",
+               "label" : "",
+               "seconds" : 0
+            },
+            {
+               "id" : "fast",
+               "label" : "dup",
+               "seconds" : 999
+            }
+         ],
+         "__settings" : {
+            "last_change" : 111
+         },
+         "alpha" : {
+            "group" : "fast",
+            "interval" : 60,
+            "last_attempt" : 590000,
+            "last_run" : 600000,
+            "toggle" : "on"
+         },
+         "beta" : {
+            "interval" : 30,
+            "last_attempt" : 120000,
+            "toggle" : "on"
+         },
+         "delta" : {
+            "interval" : 0,
+            "toggle" : "on"
+         },
+         "epsilon" : {
+            "interval" : 45,
+            "last_run" : 45000,
+            "toggle" : "on"
+         },
+         "gamma" : {
+            "group" : "slow",
+            "interval" : 10,
+            "toggle" : "off"
+         }
+      }
+   },
+   "expected" : {
+      "apply_run" : {
+         "input_job" : {
+            "interval" : 60,
+            "last_cpus" : [],
+            "last_effect" : "old",
+            "last_runtimes" : [
+               100,
+               200
+            ],
+            "toggle" : "on"
+         },
+         "job" : {
+            "cpu_avg" : 40,
+            "interval" : 60,
+            "last_attempt" : 1000000,
+            "last_cpu" : 40,
+            "last_cpus" : [
+               40
+            ],
+            "last_effect" : " did a thing now ",
+            "last_run" : 1000500,
+            "last_runtime" : 500,
+            "last_runtimes" : [
+               100,
+               200,
+               500
+            ],
+            "runtime_avg" : 267,
+            "toggle" : "on"
+         },
+         "run" : {
+            "cpu_ms" : 40,
+            "effect" : "  did   a thing\nnow ",
+            "finished_ms" : 1000500,
+            "runtime_ms" : 500,
+            "started_ms" : 1000000,
+            "success" : true
+         }
+      },
+      "fingerprint" : "{\"sig1\":{\"__batch_groups\":[{\"id\":\"fast\",\"label\":\"Fast\",\"seconds\":120},{\"id\":\"slow\",\"label\":\"\",\"seconds\":0},{\"id\":\"fast\",\"label\":\"dup\",\"seconds\":999}],\"alpha\":{\"group\":\"fast\",\"interval\":60,\"toggle\":\"on\"},\"beta\":{\"interval\":30,\"toggle\":\"on\"},\"delta\":{\"interval\":0,\"toggle\":\"on\"},\"epsilon\":{\"interval\":45,\"toggle\":\"on\"},\"gamma\":{\"group\":\"slow\",\"interval\":10,\"toggle\":\"off\"}}}",
+      "jobs" : [
+         {
+            "anchor_ms" : 600000,
+            "due" : false,
+            "due_ms" : 720000,
+            "effective_seconds" : 120,
+            "interval_seconds" : 60,
+            "name" : "alpha",
+            "pool" : "fast"
+         },
+         {
+            "anchor_ms" : 120000,
+            "due" : true,
+            "due_ms" : 150000,
+            "effective_seconds" : 30,
+            "interval_seconds" : 30,
+            "name" : "beta",
+            "pool" : null
+         },
+         {
+            "anchor_ms" : 0,
+            "due" : false,
+            "due_ms" : 660000,
+            "effective_seconds" : 0,
+            "interval_seconds" : 0,
+            "name" : "delta",
+            "pool" : null
+         },
+         {
+            "anchor_ms" : 45000,
+            "due" : true,
+            "due_ms" : 90000,
+            "effective_seconds" : 45,
+            "interval_seconds" : 45,
+            "name" : "epsilon",
+            "pool" : null
+         },
+         {
+            "anchor_ms" : 0,
+            "due" : true,
+            "due_ms" : 660000,
+            "effective_seconds" : 3600,
+            "interval_seconds" : 10,
+            "name" : "gamma",
+            "pool" : "slow"
+         }
+      ],
+      "pass_cap_default" : 2,
+      "pass_cap_value" : 1,
+      "pending" : [
+         "epsilon"
+      ],
+      "pools" : [
+         {
+            "id" : "fast",
+            "label" : "Fast",
+            "seconds" : 120
+         },
+         {
+            "id" : "slow",
+            "label" : "slow",
+            "seconds" : 3600
+         }
+      ],
+      "selected" : [
+         "beta"
+      ],
+      "windows" : [
+         {
+            "average" : 20000,
+            "window" : [
+               20000
+            ]
+         },
+         {
+            "average" : 3000,
+            "window" : [
+               2000,
+               3000,
+               4000
+            ]
+         },
+         {
+            "average" : null,
+            "window" : []
+         }
+      ]
+   },
+   "now" : 660000,
+   "pass_cap" : 1,
+   "provenance" : "generated from Perl subs (batch_pools, batch_interval, utility_runtime_window, utility_pass_cap_value, utility_controller_fingerprint) plus the utility_runner due/selection formula in perl/utility_jobs.pl; generator deleted after generation"
+}

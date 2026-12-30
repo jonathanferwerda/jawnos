@@ -1,0 +1,808 @@
+//! The JawnOS utility controller's schedule/control model, in pure Rust.
+//!
+//! This is slice E of the Perl -> Rust move (job 00000901): the model the
+//! Perl controller in `lib/JawnOS/Domain/Render.pm` (`batch_pools`,
+//! `batch_interval`, `utility_runtime_window`,
+//! `utility_controller_fingerprint`, `utility_pass_cap_value`) and the
+//! runner in `perl/utility_jobs.pl` (`utility_runner`) already implement.
+//! Nothing here is wired into the Perl runtime yet; the CLI in `main.rs`
+//! exists so the output can be diffed against the Perl for a fixture
+//! (`fixtures/golden.json` was generated from the Perl subs).
+//!
+//! Times are epoch milliseconds, the unit the stored stamps use. A job's
+//! pace is its batch pool's seconds when it names a pool, otherwise its
+//! own interval; slots align to the epoch grid, so a restart rebuilds the
+//! same next slot from `last_run`/`last_attempt`.
+
+use serde_json::{Map, Value};
+use std::collections::HashSet;
+
+// ---------------------------------------------------------------- scalars
+
+/// Perl-style numification: a JSON number is itself, a string contributes
+/// its leading numeric prefix (`"2m"` is 2, `"nope"` is 0), anything else
+/// is 0. This is the coercion every `$row->{...} || 0` in Perl performs.
+pub fn perl_num(v: &Value) -> f64 {
+    match v {
+        Value::Number(n) => n.as_f64().unwrap_or(0.0),
+        Value::String(s) => {
+            let s = s.trim_start();
+            let mut end = 0;
+            let bytes = s.as_bytes();
+            if end < bytes.len() && (bytes[end] == b'-' || bytes[end] == b'+') {
+                end += 1;
+            }
+            let mut seen_digit = false;
+            let mut seen_dot = false;
+            while end < bytes.len() {
+                let b = bytes[end];
+                if b.is_ascii_digit() {
+                    seen_digit = true;
+                } else if b == b'.' && !seen_dot {
+                    seen_dot = true;
+                } else {
+                    break;
+                }
+                end += 1;
+            }
+            if !seen_digit {
+                return 0.0;
+            }
+            // An exponent, when well formed, is part of Perl's number too.
+            if end < bytes.len() && (bytes[end] == b'e' || bytes[end] == b'E') {
+                let mut e = end + 1;
+                if e < bytes.len() && (bytes[e] == b'-' || bytes[e] == b'+') {
+                    e += 1;
+                }
+                let exp_start = e;
+                while e < bytes.len() && bytes[e].is_ascii_digit() {
+                    e += 1;
+                }
+                if e > exp_start {
+                    end = e;
+                }
+            }
+            s[..end].parse::<f64>().unwrap_or(0.0)
+        }
+        Value::Bool(b) => {
+            if *b {
+                1.0
+            } else {
+                0.0
+            }
+        }
+        _ => 0.0,
+    }
+}
+
+/// Perl `int()` on the numified value: truncation toward zero.
+pub fn perl_int(v: &Value) -> i64 {
+    perl_num(v) as i64
+}
+
+fn as_obj(v: &Value) -> Option<&Map<String, Value>> {
+    v.as_object()
+}
+
+fn field<'a>(obj: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
+    obj.get(key)
+}
+
+/// The value as the string Perl would see it in a regex, if it is a plain
+/// scalar at all. Numbers render the way Perl stringifies them for the
+/// values this blob carries (integers and short decimals).
+fn scalar_string(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Some(i.to_string())
+            } else if let Some(u) = n.as_u64() {
+                Some(u.to_string())
+            } else {
+                n.as_f64().map(|f| {
+                    if f.fract() == 0.0 && f.abs() < 9.007_199_254_740_992e15 {
+                        format!("{}", f as i64)
+                    } else {
+                        format!("{f}")
+                    }
+                })
+            }
+        }
+        Value::Bool(b) => Some(if *b { "1".to_string() } else { String::new() }),
+        _ => None,
+    }
+}
+
+fn digits_only(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// `^\d+(?:\.\d+)?$` — the shape the runtime-window filter accepts.
+fn window_number(v: &Value) -> Option<f64> {
+    let s = scalar_string(v)?;
+    let (int, frac_ok) = match s.split_once('.') {
+        Some((i, f)) => (i, !f.is_empty() && f.bytes().all(|b| b.is_ascii_digit())),
+        None => (s.as_str(), true),
+    };
+    if frac_ok && digits_only(int) {
+        s.parse::<f64>().ok()
+    } else {
+        None
+    }
+}
+
+fn int_value(n: i64) -> Value {
+    Value::Number(n.into())
+}
+
+fn num_value(f: f64) -> Value {
+    if f.fract() == 0.0 && f.abs() < 9.007_199_254_740_992e15 {
+        int_value(f as i64)
+    } else {
+        serde_json::Number::from_f64(f).map_or(Value::Null, Value::Number)
+    }
+}
+
+// ------------------------------------------------------------------- pools
+
+/// One batch pool: a group of utilities that wake together on one pace.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pool {
+    pub id: String,
+    pub label: String,
+    pub seconds: i64,
+}
+
+/// gb.pl's built-in pools (`perl/gb/01_state_and_defaults.pl`):
+/// `@batch_order` with each label/seconds. A stored row that has never
+/// been edited takes these.
+pub const GB_DEFAULT_POOLS: &[(&str, &str, i64)] = &[
+    ("navigation", "Navigation", 4 * 60),
+    ("fast", "Fast", 15 * 60),
+    ("slow", "Slow", 60 * 60),
+    ("daily", "Daily", 24 * 60 * 60),
+];
+
+fn gb_default(id: &str) -> Option<(&'static str, i64)> {
+    GB_DEFAULT_POOLS
+        .iter()
+        .find(|(gid, _, _)| *gid == id)
+        .map(|(_, label, seconds)| (*label, *seconds))
+}
+
+fn pool_seconds(raw: Option<&Value>, id: &str) -> i64 {
+    let seconds = raw.map(perl_int).unwrap_or(0);
+    if seconds > 0 {
+        seconds
+    } else {
+        gb_default(id).map(|(_, s)| s).unwrap_or(900)
+    }
+}
+
+fn trimmed(s: &str) -> String {
+    s.trim().to_string()
+}
+
+/// `subs::batch_pools`: the pools a stored machine row resolves to.
+///
+/// An array `__batch_groups` keeps the person's order (ids stripped to
+/// `[a-z0-9_]`, duplicates dropped, a non-positive pace replaced by the
+/// gb default for that id or 900, an empty label becomes the id). A hash
+/// map keeps sorted-key order with the gb label. An absent
+/// `__batch_groups` takes the gb defaults in `@batch_order`. Any other
+/// stored shape resolves to no pools.
+pub fn batch_pools(row: &Value) -> Vec<Pool> {
+    let stored = as_obj(row).and_then(|o| field(o, "__batch_groups"));
+    let mut pools: Vec<Pool> = Vec::new();
+    match stored {
+        Some(Value::Array(list)) => {
+            let mut seen: HashSet<String> = HashSet::new();
+            for pool in list {
+                let Some(p) = as_obj(pool) else { continue };
+                let raw_id = field(p, "id").and_then(scalar_string).unwrap_or_default();
+                let id: String = raw_id
+                    .chars()
+                    .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '_')
+                    .collect();
+                if id.is_empty() || !seen.insert(id.clone()) {
+                    continue;
+                }
+                let label_raw = field(p, "label").and_then(scalar_string).unwrap_or_default();
+                let mut label = trimmed(&label_raw);
+                if label.is_empty() {
+                    label = id.clone();
+                }
+                pools.push(Pool {
+                    seconds: pool_seconds(field(p, "seconds"), &id),
+                    id,
+                    label,
+                });
+            }
+        }
+        Some(Value::Object(map)) => {
+            let mut ids: Vec<&String> = map.keys().collect();
+            ids.sort();
+            for id in ids {
+                let label = gb_default(id)
+                    .map(|(l, _)| l.to_string())
+                    .unwrap_or_else(|| id.clone());
+                pools.push(Pool {
+                    seconds: pool_seconds(map.get(id), id),
+                    id: id.clone(),
+                    label,
+                });
+            }
+        }
+        None => {
+            for (id, label, seconds) in GB_DEFAULT_POOLS {
+                pools.push(Pool {
+                    id: id.to_string(),
+                    label: label.to_string(),
+                    seconds: *seconds,
+                });
+            }
+        }
+        Some(_) => {}
+    }
+    pools
+}
+
+/// `subs::batch_pool_of`: the pool a job belongs to, if it names one that
+/// exists. An empty or unknown group runs on the job's own interval.
+pub fn batch_pool_of(row: &Value, job: &str) -> Option<Pool> {
+    let obj = as_obj(row)?;
+    let job_obj = as_obj(obj.get(job)?)?;
+    let group = field(job_obj, "group")
+        .and_then(scalar_string)
+        .unwrap_or_default();
+    if group.is_empty() {
+        return None;
+    }
+    batch_pools(row).into_iter().find(|p| p.id == group)
+}
+
+/// `subs::batch_interval`: the pool's pace, or `None` when the job is in
+/// no pool (the caller then uses the job's own interval).
+pub fn batch_interval(row: &Value, job: &str) -> Option<i64> {
+    batch_pool_of(row, job).map(|p| p.seconds)
+}
+
+// ------------------------------------------------------------- pass sizing
+
+/// `subs::utility_pass_cap_value`: how many due jobs one tick may start.
+/// An absent, zero or non-numeric cap means the default of two — the
+/// runner once read an undefined cap as zero and started nothing.
+pub fn pass_cap_value(raw: Option<&Value>) -> i64 {
+    if let Some(v) = raw {
+        if let Some(s) = scalar_string(v) {
+            if digits_only(&s) {
+                if let Ok(n) = s.parse::<i64>() {
+                    if n > 0 {
+                        return n;
+                    }
+                }
+            }
+        }
+    }
+    2
+}
+
+// -------------------------------------------------------------- due slots
+
+/// The stamp a job's grid is anchored on: `last_run`, or `last_attempt`
+/// when the failing-job stamp is newer (a failed attempt is held to its
+/// interval, not retried every tick).
+pub fn anchor_ms(job: &Value) -> i64 {
+    let Some(o) = as_obj(job) else { return 0 };
+    let last_run = field(o, "last_run").map(perl_int).unwrap_or(0);
+    let last_attempt = field(o, "last_attempt").map(perl_int).unwrap_or(0);
+    last_attempt.max(last_run)
+}
+
+/// The next epoch-aligned slot after `anchor_ms` at `interval_seconds`:
+/// `(int(anchor/period)+1)*period`, or `now` when there is no anchor yet.
+pub fn slot_due_ms(interval_seconds: i64, anchor_ms: i64, now_ms: i64) -> i64 {
+    let period = interval_seconds.saturating_mul(1000);
+    if anchor_ms > 0 && period > 0 {
+        (anchor_ms / period + 1) * period
+    } else {
+        now_ms
+    }
+}
+
+/// One job's resolved pace and slot for this tick.
+#[derive(Debug, Clone, PartialEq)]
+pub struct JobPlan {
+    pub name: String,
+    pub pool: Option<String>,
+    pub interval_seconds: i64,
+    pub effective_seconds: i64,
+    pub anchor_ms: i64,
+    pub due_ms: i64,
+    pub due: bool,
+}
+
+/// The outcome of one pass over a machine row.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Plan {
+    pub pools: Vec<Pool>,
+    pub jobs: Vec<JobPlan>,
+    pub selected: Vec<String>,
+    pub pending: Vec<String>,
+    pub pass_cap: i64,
+}
+
+/// `utility_runner`'s selection, minus the live-only overrides (the
+/// `git_sync` cadence, the navigation pace and the phone saver are
+/// caller policy layered on the interval before this pass in Perl; the
+/// pure model takes the row's own pace).
+///
+/// Jobs are visited in sorted name order. A job is due when its
+/// effective pace is positive and the tick has reached its slot. Due
+/// jobs that are switched on and callable start in that order up to the
+/// pass cap; the rest stay pending for the next tick.
+pub fn plan(
+    row: &Value,
+    now_ms: i64,
+    pass_cap_raw: Option<&Value>,
+    callable: Option<&HashSet<String>>,
+) -> Plan {
+    let pools = batch_pools(row);
+    let pass_cap = pass_cap_value(pass_cap_raw);
+    let mut jobs = Vec::new();
+    let mut selected = Vec::new();
+    let mut pending = Vec::new();
+    if let Some(obj) = as_obj(row) {
+        let mut names: Vec<&String> = obj.keys().collect();
+        names.sort();
+        for name in names {
+            if name.starts_with("__") {
+                continue;
+            }
+            let Some(job) = as_obj(&obj[name]) else {
+                continue;
+            };
+            let interval_seconds = field(job, "interval").map(perl_int).unwrap_or(0);
+            let pool = batch_pool_of(row, name);
+            let effective_seconds = pool
+                .as_ref()
+                .map(|p| p.seconds)
+                .unwrap_or(interval_seconds);
+            let anchor = anchor_ms(&obj[name]);
+            // A non-positive pace never falls due; its displayed slot is
+            // now, where the runner simply skips it.
+            let due_ms = if effective_seconds > 0 {
+                slot_due_ms(effective_seconds, anchor, now_ms)
+            } else {
+                now_ms
+            };
+            let due = effective_seconds > 0 && now_ms >= due_ms;
+            let toggle_on =
+                field(job, "toggle").and_then(scalar_string).unwrap_or_default() == "on";
+            let is_callable = callable
+                .map(|set| set.contains(name))
+                .unwrap_or(true);
+            if due && toggle_on && is_callable {
+                if (selected.len() as i64) < pass_cap {
+                    selected.push(name.clone());
+                } else {
+                    pending.push(name.clone());
+                }
+            }
+            jobs.push(JobPlan {
+                name: name.clone(),
+                pool: pool.map(|p| p.id),
+                interval_seconds,
+                effective_seconds,
+                anchor_ms: anchor,
+                due_ms,
+                due,
+            });
+        }
+    }
+    Plan {
+        pools,
+        jobs,
+        selected,
+        pending,
+        pass_cap,
+    }
+}
+
+// --------------------------------------------------------- runtime stamps
+
+/// `subs::utility_runtime_window`: keep the last `limit` attempts (a
+/// timeout or a throw counts), and return the window with its average,
+/// `int(sum/n + 0.5)`. An absent history and a non-number add nothing,
+/// and an empty window has no average.
+pub fn runtime_window(
+    samples: Option<&Value>,
+    new: Option<&Value>,
+    limit_raw: Option<&Value>,
+) -> (Vec<f64>, Option<i64>) {
+    let limit = match limit_raw.and_then(scalar_string) {
+        Some(s) if digits_only(&s) => s.parse::<i64>().ok().filter(|n| *n > 0),
+        _ => None,
+    }
+    .unwrap_or(10) as usize;
+    let mut window: Vec<f64> = Vec::new();
+    if let Some(Value::Array(list)) = samples {
+        for item in list {
+            if let Some(n) = window_number(item) {
+                window.push(n);
+            }
+        }
+    }
+    if let Some(v) = new {
+        if let Some(n) = window_number(v) {
+            window.push(n);
+        }
+    }
+    while window.len() > limit {
+        window.remove(0);
+    }
+    let average = if window.is_empty() {
+        None
+    } else {
+        let sum: f64 = window.iter().sum();
+        Some((sum / window.len() as f64 + 0.5) as i64)
+    };
+    (window, average)
+}
+
+/// One finished attempt, as `utility_runner` measures it: the stamps it
+/// read around the call (epoch ms, CPU already rounded by the caller).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunUpdate {
+    pub started_ms: i64,
+    pub finished_ms: i64,
+    pub success: bool,
+    pub effect: Option<String>,
+    pub runtime_ms: i64,
+    pub cpu_ms: i64,
+}
+
+/// Collapse whitespace runs to one space and keep the first 200
+/// characters — the `last_effect` stamp the runner writes.
+fn effect_stamp(effect: &str) -> String {
+    let mut out = String::new();
+    let mut in_space = false;
+    for c in effect.chars() {
+        if c.is_whitespace() {
+            if !in_space {
+                out.push(' ');
+                in_space = true;
+            }
+        } else {
+            out.push(c);
+            in_space = false;
+        }
+    }
+    out.chars().take(200).collect()
+}
+
+/// Apply one finished attempt to a job row, exactly as the runner stamps
+/// it: `last_attempt` at the start, the runtime/CPU windows at their
+/// 10-entry limit with averages, and on success `last_run` at the finish
+/// plus the collapsed `last_effect` when the job returned a line.
+pub fn apply_run(job: &mut Value, run: &RunUpdate) {
+    let Some(obj) = as_obj_mut(job) else { return };
+    obj.insert("last_attempt".into(), int_value(run.started_ms));
+    let runtime = if run.runtime_ms >= 0 { run.runtime_ms } else { 0 };
+    let cpu = if run.cpu_ms >= 0 { run.cpu_ms } else { 0 };
+    obj.insert("last_runtime".into(), int_value(runtime));
+    obj.insert("last_cpu".into(), int_value(cpu));
+    let (rt_window, rt_avg) = runtime_window(
+        obj.get("last_runtimes").cloned().as_ref(),
+        Some(&int_value(runtime)),
+        None,
+    );
+    obj.insert(
+        "last_runtimes".into(),
+        Value::Array(rt_window.iter().map(|n| num_value(*n)).collect()),
+    );
+    obj.insert(
+        "runtime_avg".into(),
+        rt_avg.map(int_value).unwrap_or(Value::Null),
+    );
+    let (cpu_window, cpu_avg) = runtime_window(
+        obj.get("last_cpus").cloned().as_ref(),
+        Some(&int_value(cpu)),
+        None,
+    );
+    obj.insert(
+        "last_cpus".into(),
+        Value::Array(cpu_window.iter().map(|n| num_value(*n)).collect()),
+    );
+    obj.insert("cpu_avg".into(), cpu_avg.map(int_value).unwrap_or(Value::Null));
+    if run.success {
+        obj.insert("last_run".into(), int_value(run.finished_ms));
+        if let Some(effect) = &run.effect {
+            if !effect.is_empty() {
+                obj.insert("last_effect".into(), Value::String(effect_stamp(effect)));
+            }
+        }
+    }
+}
+
+fn as_obj_mut(v: &mut Value) -> Option<&mut Map<String, Value>> {
+    v.as_object_mut()
+}
+
+// -------------------------------------------------- fingerprint and encode
+
+/// The per-run stamps the fingerprint drops
+/// (`@UTILITY_CONTROLLER_VOLATILE` in Render.pm).
+pub const VOLATILE_FIELDS: &[&str] = &[
+    "last_run",
+    "last_attempt",
+    "last_runtime",
+    "last_runtimes",
+    "runtime_avg",
+    "last_cpu",
+    "last_cpus",
+    "cpu_avg",
+    "lasted_run",
+];
+
+/// The stable copy behind `utility_controller_fingerprint`: machine rows
+/// sorted, `__settings` dropped, volatile per-job stamps dropped. A
+/// non-object blob fingerprints as nothing (the empty string).
+pub fn stable_controls(controls: &Value) -> Value {
+    let mut stable = Map::new();
+    let Some(obj) = as_obj(controls) else {
+        return Value::Object(stable);
+    };
+    let mut machines: Vec<&String> = obj.keys().collect();
+    machines.sort();
+    for machine in machines {
+        let Some(row) = as_obj(&obj[machine]) else {
+            continue;
+        };
+        let mut out = Map::new();
+        let mut keys: Vec<&String> = row.keys().collect();
+        keys.sort();
+        for key in keys {
+            if key == "__settings" {
+                continue;
+            }
+            let v = &row[key];
+            if let Some(job) = as_obj(v) {
+                let mut kept = Map::new();
+                let mut jkeys: Vec<&String> = job.keys().collect();
+                jkeys.sort();
+                for jk in jkeys {
+                    if VOLATILE_FIELDS.contains(&jk.as_str()) {
+                        continue;
+                    }
+                    kept.insert(jk.clone(), job[jk].clone());
+                }
+                out.insert(key.clone(), Value::Object(kept));
+            } else {
+                out.insert(key.clone(), v.clone());
+            }
+        }
+        stable.insert(machine.clone(), Value::Object(out));
+    }
+    Value::Object(stable)
+}
+
+/// Canonical JSON: object keys sorted at every depth, no insignificant
+/// whitespace — the encoding `JSON::PP->canonical` produces for the
+/// fingerprint, so a Rust encode diffs equal to the Perl one.
+pub fn encode_canonical(v: &Value) -> String {
+    match v {
+        Value::Null => "null".to_string(),
+        Value::Bool(b) => {
+            if *b {
+                "true".to_string()
+            } else {
+                "false".to_string()
+            }
+        }
+        Value::Number(n) => n.to_string(),
+        Value::String(s) => serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into()),
+        Value::Array(list) => {
+            let parts: Vec<String> = list.iter().map(encode_canonical).collect();
+            format!("[{}]", parts.join(","))
+        }
+        Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            let parts: Vec<String> = keys
+                .iter()
+                .map(|k| {
+                    format!(
+                        "{}:{}",
+                        serde_json::to_string(k.as_str()).unwrap_or_default(),
+                        encode_canonical(&map[*k])
+                    )
+                })
+                .collect();
+            format!("{{{}}}", parts.join(","))
+        }
+    }
+}
+
+/// `subs::utility_controller_fingerprint`: the canonical encoding of the
+/// stable copy, or the empty string for a non-object blob.
+pub fn controls_fingerprint(controls: &Value) -> String {
+    if as_obj(controls).is_none() {
+        return String::new();
+    }
+    encode_canonical(&stable_controls(controls))
+}
+
+/// The canonical encoding of a whole controls blob, for a persist that
+/// diffs equal whichever side wrote it.
+pub fn encode_controls(controls: &Value) -> String {
+    encode_canonical(controls)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn golden() -> Value {
+        serde_json::from_str(include_str!("../fixtures/golden.json")).expect("golden fixture parses")
+    }
+
+    #[test]
+    fn golden_plan_matches_perl() {
+        let g = golden();
+        let controls = &g["controls"];
+        let row = &controls["sig1"];
+        let now = g["now"].as_i64().unwrap();
+        let cap = &g["pass_cap"];
+        let plan = plan(row, now, Some(cap), None);
+        let expected = &g["expected"];
+
+        let pools: Vec<Value> = plan
+            .pools
+            .iter()
+            .map(|p| json!({"id": p.id, "label": p.label, "seconds": p.seconds}))
+            .collect();
+        assert_eq!(Value::Array(pools), expected["pools"]);
+
+        let jobs: Vec<Value> = plan
+            .jobs
+            .iter()
+            .map(|j| {
+                json!({
+                    "name": j.name,
+                    "pool": j.pool,
+                    "interval_seconds": j.interval_seconds,
+                    "effective_seconds": j.effective_seconds,
+                    "anchor_ms": j.anchor_ms,
+                    "due_ms": j.due_ms,
+                    "due": j.due,
+                })
+            })
+            .collect();
+        assert_eq!(Value::Array(jobs), expected["jobs"]);
+        assert_eq!(
+            Value::Array(plan.selected.iter().map(|s| json!(s)).collect()),
+            expected["selected"]
+        );
+        assert_eq!(
+            Value::Array(plan.pending.iter().map(|s| json!(s)).collect()),
+            expected["pending"]
+        );
+        assert_eq!(plan.pass_cap, expected["pass_cap_value"].as_i64().unwrap());
+        assert_eq!(pass_cap_value(None), expected["pass_cap_default"].as_i64().unwrap());
+        assert_eq!(controls_fingerprint(controls), expected["fingerprint"].as_str().unwrap());
+    }
+
+    #[test]
+    fn golden_windows_match_perl() {
+        let g = golden();
+        let cases = g["expected"]["windows"].as_array().unwrap();
+        let inputs: [(Value, Value, Value); 3] = [
+            (json!([]), json!(20000), json!(10)),
+            (json!([1000, 2000, 3000]), json!(4000), json!(3)),
+            (json!("nonsense"), json!("x"), json!(0)),
+        ];
+        for (i, (samples, new, limit)) in inputs.iter().enumerate() {
+            let (window, average) = runtime_window(Some(samples), Some(new), Some(limit));
+            let got: Vec<Value> = window.iter().map(|n| num_value(*n)).collect();
+            assert_eq!(&got, cases[i]["window"].as_array().unwrap(), "window case {i}");
+            assert_eq!(
+                average.map(int_value),
+                match &cases[i]["average"] {
+                    Value::Null => None,
+                    v => Some(v.clone()),
+                },
+                "average case {i}"
+            );
+        }
+    }
+
+    #[test]
+    fn golden_apply_run_matches_perl() {
+        let g = golden();
+        let case = &g["expected"]["apply_run"];
+        let mut job = case["input_job"].clone();
+        let run = &case["run"];
+        apply_run(
+            &mut job,
+            &RunUpdate {
+                started_ms: run["started_ms"].as_i64().unwrap(),
+                finished_ms: run["finished_ms"].as_i64().unwrap(),
+                success: run["success"].as_bool().unwrap(),
+                effect: run["effect"].as_str().map(str::to_string),
+                runtime_ms: run["runtime_ms"].as_i64().unwrap(),
+                cpu_ms: run["cpu_ms"].as_i64().unwrap(),
+            },
+        );
+        assert_eq!(job, case["job"]);
+    }
+
+    #[test]
+    fn pool_resolution_edges() {
+        // Hash-map form: sorted ids, gb label, gb/default seconds.
+        let row = json!({"__batch_groups": {"zeta": 30, "fast": 0}});
+        let pools = batch_pools(&row);
+        assert_eq!(pools.len(), 2);
+        assert_eq!(pools[0].id, "fast");
+        assert_eq!(pools[0].seconds, 900);
+        assert_eq!(pools[1].label, "zeta");
+        // Absent groups: the gb defaults in @batch_order.
+        let pools = batch_pools(&json!({}));
+        assert_eq!(pools.len(), GB_DEFAULT_POOLS.len());
+        assert_eq!(pools[0].id, "navigation");
+        // Array form strips ids to [a-z0-9_] (so `Fast!` is `ast`, a
+        // different pool from `fast`) and drops exact duplicates.
+        let row = json!({"__batch_groups": [{"id": "Fast!", "seconds": 60}, {"id": "fast", "seconds": 61}, {"id": "fast", "seconds": 62}]});
+        let pools = batch_pools(&row);
+        assert_eq!(pools.len(), 2);
+        assert_eq!(pools[0].id, "ast");
+        assert_eq!(pools[1].id, "fast");
+        assert_eq!(pools[1].seconds, 61);
+    }
+
+    #[test]
+    fn fingerprint_ignores_run_stamps_only() {
+        let mut controls = json!({"m": {"__settings": {"last_change": 1},
+            "j": {"toggle": "on", "interval": 60, "status": "good", "last_run": 5}}});
+        let base = controls_fingerprint(&controls);
+        controls["m"]["j"]["last_run"] = json!(999);
+        controls["m"]["__settings"]["last_change"] = json!(999);
+        assert_eq!(controls_fingerprint(&controls), base);
+        controls["m"]["j"]["status"] = json!("bad");
+        assert_ne!(controls_fingerprint(&controls), base);
+        assert_eq!(controls_fingerprint(&json!([1, 2])), "");
+    }
+
+    #[test]
+    fn failed_attempt_anchors_but_does_not_stamp_last_run() {
+        let mut job = json!({"interval": 60});
+        apply_run(
+            &mut job,
+            &RunUpdate {
+                started_ms: 1000,
+                finished_ms: 1600,
+                success: false,
+                effect: Some("boom".into()),
+                runtime_ms: 600,
+                cpu_ms: -5,
+            },
+        );
+        assert_eq!(job["last_attempt"], json!(1000));
+        assert!(job.get("last_run").is_none());
+        assert!(job.get("last_effect").is_none());
+        assert_eq!(job["last_cpu"], json!(0));
+        assert_eq!(anchor_ms(&job), 1000);
+    }
+
+    #[test]
+    fn pass_cap_defaults_to_two() {
+        assert_eq!(pass_cap_value(None), 2);
+        assert_eq!(pass_cap_value(Some(&json!(0))), 2);
+        assert_eq!(pass_cap_value(Some(&json!("nope"))), 2);
+        assert_eq!(pass_cap_value(Some(&json!(-3))), 2);
+        assert_eq!(pass_cap_value(Some(&json!("4"))), 4);
+        assert_eq!(pass_cap_value(Some(&json!(3))), 3);
+    }
+}

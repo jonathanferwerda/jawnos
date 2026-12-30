@@ -1480,6 +1480,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "jawn-utility"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "jawn-video"
 version = "0.1.0"
 dependencies = [

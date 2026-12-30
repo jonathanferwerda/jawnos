@@ -1,0 +1,64 @@
+# Rust utility controller core (`jawn-utility`)
+
+**Status:** built 2026-12-30, slice E first slice (job 00000901, parent
+00000880). A pure-Rust crate at
+`engine/crates/jawn-utility/` (workspace member of `engine/Cargo.toml`)
+owning the utility schedule/control model. The Perl controller is
+unchanged and still authoritative at runtime; this slice is the built,
+tested Rust core ready for a later cutover slice. Nothing wires it into
+`perl/utility_jobs.pl` yet.
+
+## What it models
+
+Parity with the Perl implementation, function by function:
+
+| Rust | Perl |
+|---|---|
+| `batch_pools` / `batch_pool_of` / `batch_interval` | `lib/JawnOS/Domain/Render.pm` (incl. gb.pl's default pools: navigation 240s, fast 900s, slow 3600s, daily 86400s) |
+| `pass_cap_value` | `subs::utility_pass_cap_value` (absent/zero/non-numeric = 2) |
+| `anchor_ms` / `slot_due_ms` / `plan` | `perl/utility_jobs.pl` `utility_runner`: anchor is the newer of `last_run`/`last_attempt`; due is the next epoch-aligned slot `(int(anchor/period)+1)*period`, or now with no anchor; jobs visited in sorted name order, switched-on callable due jobs start up to the pass cap, the rest stay pending |
+| `runtime_window` | `subs::utility_runtime_window`: last 10 attempts (failures count), average `int(sum/n + 0.5)` |
+| `apply_run` | the runner's stamps: `last_attempt`, `last_runtime`/`last_cpu` with their windows and averages, `last_run` + whitespace-collapsed 200-char `last_effect` on success |
+| `stable_controls` / `controls_fingerprint` / `encode_canonical` | `subs::utility_controller_fingerprint`: canonical JSON (sorted keys) with `__settings` and the volatile per-run stamps dropped |
+
+The stored blob it parses is the `__president` `utility_controller`
+setting: machine rows keyed by signatorial, each holding job rows plus
+`__settings` and `__batch_groups` (a list of `{id, label, seconds}` or
+the older `{id => seconds}` map). Job rows are read through
+`serde_json::Value` with Perl-style numification, so a blob written by
+either side reads the same on the other.
+
+Deliberately not in the pure model (caller policy in Perl, to be layered
+at cutover): the `git_sync` cadence override, the navigation pace, the
+phone-saver stretch, gate-verdict slot refunds and peer nudges. `plan`
+takes the callable set as an argument because the stored blob carries no
+subroutines.
+
+## CLI and tests
+
+```sh
+# request JSON on stdin, response JSON on stdout
+engine/target/debug/jawn-utility plan        < request.json
+engine/target/debug/jawn-utility fingerprint < controls.json
+engine/target/debug/jawn-utility window      < window.json
+engine/target/debug/jawn-utility apply-run   < run.json
+engine/target/debug/jawn-utility encode      < blob.json
+```
+
+- `cargo test -p jawn-utility` (in `engine/`): unit tests plus the
+  golden fixture under `engine/crates/jawn-utility/fixtures/golden.json`,
+  generated from the Perl subs (`batch_pools`, `batch_interval`,
+  `utility_runtime_window`, `utility_pass_cap_value`,
+  `utility_controller_fingerprint`, and the runner's due/selection
+  formula). The plan, fingerprint, windows and apply-run stamps are
+  asserted against it byte for byte.
+- `t/2312-jawn-utility.t`: re-derives the fixture's expectations with
+  the live Perl subs, so drift on either side fails the Perl suite too.
+
+## Next
+
+A cutover slice wires the crate into the controller: feed it the stored
+row and the live callable set each tick, apply its stamps back, and let
+the caller-policy overrides (sync cadence, navigation pace, phone
+saver, gate verdicts) layer on the interval it resolves. Until then the
+Perl path is the only runtime.

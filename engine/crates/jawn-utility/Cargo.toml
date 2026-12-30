@@ -1,0 +1,18 @@
+[package]
+name = "jawn-utility"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "JawnOS utility controller core: batch pools, epoch-aligned due slots, pass selection, runtime windows and the controls fingerprint, at parity with the Perl controller"
+publish = false
+
+[lib]
+name = "jawn_utility"
+path = "src/lib.rs"
+
+[[bin]]
+name = "jawn-utility"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1"

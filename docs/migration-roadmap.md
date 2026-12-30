@@ -10,7 +10,8 @@ golden-master harness in §6.1 remains the gap if behaviour-level verification i
 > on the v0.1.4850 tree `Manager.pl` is 28 lines, with 1,238 routes, 1,112 test files, and ~199k
 > lines of client JS. Re-measure first.
 **Started:** 2026-10-23
-**Related:** `docs/AGENTS-notes.md` (data model), `AGENTS.md` (run/restart, rules)
+**Related:** `docs/AGENTS-notes.md` (data model), `AGENTS.md` (run/restart, rules),
+`docs/rust-utility-controller.md` (slice E: the Rust utility controller core crate, job 00000901)
 
 The goal of this document is to move JawnOS off Perl and onto a stack we can own, without
 stopping the house for a single day. It is a *sequenced* plan, not a rewrite brief. Every stage
