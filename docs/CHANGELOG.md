@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8137 - automatic build from 05fd520531
 - v0.1.8136 - code index: UTF-8-encode a wide chunk text before hashing
 - v0.1.8135 - downloads: the app release names 0.118.613 (jawnos-app-1611-0.118.613.apk)
 - v0.1.8134 - automatic build from b03fd6c393
