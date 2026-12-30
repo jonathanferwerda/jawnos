@@ -1349,7 +1349,6 @@ mod tests {
     /// keeps the WAL LSN monotonic across recycle/reopen (persist the next LSN in
     /// the WAL header, or initialise wal_lsn to max(checkpoint_lsn, scanned)).
     #[test]
-    #[ignore = "blocked on jawnql-storage WAL LSN reset after checkpoint recycle/reopen (lib.rs:1103/1352/1390/1696); owner Fran claim 00000021 / storage-fix, t/jawnql-storage-core.t #34, job 00000702 remainder"]
     fn checkpoint_recycle_reopen_append_is_not_lost() {
         let tmp = TempDb::new("lsn-reset");
         let path = tmp.db();

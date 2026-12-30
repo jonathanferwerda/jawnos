@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7933 - jawnql slice 2 (job 00000702): un-ignore WAL-LSN recovery regression; green after Fran storage fix v0.1.7925 checkpoint_recycle_reopen_append_is_not_lost passes: a header-only recycled-WAL reopen now uses the monotonic floor max(scan_lsn, checkpoint_lsn), so a post-checkpoint append is no longer skipped on recovery. Multi-process SIGKILL kill-9 + checkpoint-recovery generations and the group-commit one-fsync-per-batch stress all green (22 txn tests, 0 ignored). Jawn-Job: 00000702
 - v0.1.7932 - jawnql slice 6 part 6: Windows named-pipe transport and service contract doc - transport.rs windows module (CreateNamedPipeW, PipeServer/PipeStream,   LocalServer::Windows, pipe_name mapping, first-instance refusal); Windows   target check clean. - docs/jawnql-service.md contract (flags, framing/opcodes/bodies, lock,   foreground state-file + Android wrapper contract, admin CLI). - coordination sent to Fran/Dennis/Murphy/Daphne; tests/docs updated.
 - v0.1.7931 - jawnql slice 10 part 2: engine row importer for the SQLite bundle
 - v0.1.7930 - jawnql slice 6b seam 1 (child 00000815): planner path-index lowering/matching in jawnql-planner::path_index (PathIndexSpec, match/lower to Plan::PathIndexLookup, order/group, entries); docs 12.7; t/jawnql-planner-path-index.t.
