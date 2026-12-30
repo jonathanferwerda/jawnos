@@ -299,7 +299,7 @@ is_deeply($off->{'taxes'}, [], 'and has no breakdown');
 
 # --- the schema and the migration carry the new columns -------------------
 my $schema = read_file("$root/database/schema.sql");
-like($schema, qr/taxes LONGTEXT/, 'the schema carries the taxes snapshot');
+like($schema, qr/taxes DOCUMENT/, 'the schema carries the taxes DOCUMENT snapshot');
 like($schema, qr/tax_exemption VARCHAR\(255\)/, 'the schema carries the exemption id');
 my $migrations = read_file("$root/lib/JawnOS/Domain/Migrations.pm");
 like($migrations, qr/add column taxes LONGTEXT/, 'the migration adds the taxes snapshot');

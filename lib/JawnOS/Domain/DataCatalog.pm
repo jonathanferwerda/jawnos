@@ -135,6 +135,16 @@ my %DATA_CATALOG_DURATION_MS_COLUMN = map { $_ => 1 } qw(
 	duration duration_ms idle_ms latency_ms total_ms
 );
 
+# JSON document columns (jawnql decision 22). The live house schema still
+# declares them LONGTEXT (SQLite keeps JSON text there), while the schema seed
+# and the jawnql typed import declare them DOCUMENT. This curated map classifies
+# a live LONGTEXT column as the native document type, so the importer marks it
+# and the query IR knows JSON1/path reads apply. `data` is the whole record in
+# appointments/cache/warehouse; the others are the appointment's JSON fields.
+my %DATA_CATALOG_DOCUMENT_COLUMN = map { $_ => 1 } qw(
+	data measures options duties formulas taxes
+);
+
 # --- tables ------------------------------------------------------------------
 
 # The sorted tables and views in the live schema. `sqlite_%` is SQLite's own
@@ -355,31 +365,46 @@ sub data_catalog_column($table, $column) {
 	}
 	$unit = 'dollars' if $DATA_CATALOG_MONEY_COLUMN{$column};
 
+	my $native_type = &data_catalog_normalized_type($spec->{'type'}, $column);
 	return {
 		%$spec,
 		table   => $name,
 		privacy => $privacy,
 		time    => $time,
 		unit    => $unit,
-		native_type => &data_catalog_normalized_type($spec->{'type'}, $column),
+		native_type => $native_type,
+		document    => $native_type eq 'document' ? 1 : undef,
 	};
 }
 
 # The normalized native type for one column, for the typed import and query IR
 # (jawnql decision 15): the live schema stores timestamps/numbers as VARCHAR, but
 # the curated name maps say what the values really are. Semantic hints (epoch
-# instant, elapsed ms, decimal money) win; declared-type affinity is the fallback.
-# Pure metadata: reads no rows and changes no stored value.
+# instant, elapsed ms, decimal money) win; a declared DOCUMENT type or a JSON
+# document column name (decision 22) wins over affinity; declared-type affinity
+# is the fallback. Pure metadata: reads no rows and changes no stored value.
 # Public entry the SQLite importer calls per source column; no DB handle needed.
-# Returns a semantic category or SQLite affinity: epoch_ms/duration_ms/money, or
-# integer/real/numeric/text/blob. Storage mapping: epoch_ms/duration_ms/integer ->
-# INTEGER, money/real/numeric -> REAL (numeric text), text -> TEXT, blob -> BLOB.
+# Returns a semantic category or SQLite affinity: epoch_ms/duration_ms/money/document,
+# or integer/real/numeric/text/blob. Storage mapping: epoch_ms/duration_ms/integer ->
+# INTEGER, money/real/numeric -> REAL (numeric text), text -> TEXT, document ->
+# DOCUMENT (canonical JDoc; JSON text at the SQLite edge), blob -> BLOB.
 sub data_catalog_normalized_type($declared_type, $column_name) {
 	my $name = lc( defined $column_name ? $column_name : '' );
+	return 'document'    if &_data_catalog_is_document_type($declared_type);
 	return 'epoch_ms'    if $name && $DATA_CATALOG_EPOCH_MS_COLUMN{$name};
 	return 'duration_ms' if $name && $DATA_CATALOG_DURATION_MS_COLUMN{$name};
 	return 'money'       if $name && $DATA_CATALOG_MONEY_COLUMN{$name};
+	return 'document'    if $name && $DATA_CATALOG_DOCUMENT_COLUMN{$name};
 	return &_data_catalog_type_affinity($declared_type);
+}
+
+# Whether a declared type is the jawnql DOCUMENT type (decision 22; SQLite would
+# call its affinity NUMERIC, so this is checked before affinity).
+sub _data_catalog_is_document_type($declared_type) {
+	my $t = defined $declared_type ? uc($declared_type) : '';
+	$t =~ s/\([^)]*\)//g;
+	$t =~ s/\s+//g;
+	return $t eq 'DOCUMENT' ? 1 : 0;
 }
 
 # SQLite type affinity from a declared type name, in SQLite's rule order:
@@ -411,6 +436,11 @@ sub data_catalog_import_normalizer($table, $column, $declared, $storage, $value)
 	my $native = &data_catalog_normalized_type($declared, $column);
 	return { t => 'blob', v => unpack('H*', $value) } if $s eq 'blob';
 	return &_data_catalog_import_storage_cell($s, $value) if $native eq 'blob';
+	# A DOCUMENT cell keeps its storage class at the SQLite edge: JSON text stays
+	# text and a native JDoc blob stays blob. The jawnql row importer canonicalizes
+	# the text to JDoc for a document column; dropping or reshaping it here would
+	# break row parity with the source.
+	return &_data_catalog_import_storage_cell($s, $value) if $native eq 'document';
 	if ($native eq 'text') {
 		return { t => 'text', v => &_data_catalog_import_text_cell($s, $value) };
 	}

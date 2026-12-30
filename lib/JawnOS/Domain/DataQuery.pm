@@ -59,6 +59,8 @@ use feature 'signatures';
 no warnings 'experimental::signatures';
 
 use Time::Local qw(timegm);
+use JSON::PP ();
+use Encode ();
 
 our $DATA_QUERY_PROMPT_FACTS;
 
@@ -1103,6 +1105,197 @@ sub data_query_json_array_sql(@values) {
 		push @bind, $value;
 	}
 	return { ok => 1, sql => 'json_array(' . join(', ', ('?') x @bind) . ')', bind => \@bind };
+}
+
+# --- native JDoc document coercion (jawnql decision 22) ----------------------
+
+# A native DOCUMENT reaches Perl as canonical JDoc v1 bytes (stored in a BLOB),
+# while legacy JSON columns still carry JSON text. These helpers recognise and
+# coerce both forms so a Perl caller can read a document as data or JSON text
+# without knowing which form the engine handed it; no MariaDB COLUMN_* or
+# column-ID registry is involved. Off-page values need a document store, so a
+# read of one is refused rather than guessed.
+
+sub data_query_is_jdoc($value) {
+	return 0 unless defined $value && !ref $value && length($value) >= 36;
+	return 0 unless substr($value, 0, 2) eq 'JD';
+	return 0 unless ord(substr($value, 2, 1)) == 1;
+	return 0 unless ord(substr($value, 3, 1)) & 0x01;
+	return 0 unless unpack('V', substr($value, 4, 4)) == length($value);
+	return 1;
+}
+
+# Coerce a document value (Perl hash/array, JSON text or JDoc bytes) to a Perl
+# value: { ok, kind, value } or { ok => 0, error }.
+sub data_query_document_value($value) {
+	return { ok => 1, kind => 'null', value => undef } unless defined $value;
+	if (ref $value) {
+		return { ok => 1, kind => 'perl', value => $value }
+			if ref $value eq 'HASH' || ref $value eq 'ARRAY';
+		return _data_query_fail('a document value must be a hash, array, JSON text or JDoc bytes');
+	}
+	if (&data_query_is_jdoc($value)) {
+		my $decoded = _data_query_jdoc_decode($value);
+		return $decoded unless $decoded->{'ok'};
+		return { ok => 1, kind => 'jdoc', value => $decoded->{'value'} };
+	}
+	my $decoded = eval { JSON::PP->new->utf8->decode($value) };
+	return _data_query_fail('a document value is neither JDoc nor valid JSON text') if $@;
+	return { ok => 1, kind => 'json', value => $decoded };
+}
+
+# Coerce a document value to the legacy JSON text edge: { ok, kind, json }.
+sub data_query_document_json($value) {
+	my $doc = &data_query_document_value($value);
+	return $doc unless $doc->{'ok'};
+	my $json = eval { JSON::PP->new->utf8->canonical->allow_nonref->encode($doc->{'value'}) };
+	return _data_query_fail('the document value could not be encoded as JSON') unless defined $json;
+	return { ok => 1, kind => $doc->{'kind'}, json => $json };
+}
+
+# Decode canonical JDoc v1 bytes to a Perl value. Inline values are decoded;
+# off-page string/bytes references (0x86/0x87) need the document store and fail
+# with a named error.
+sub _data_query_jdoc_decode($bytes) {
+	my $len = length $bytes;
+	return _data_query_fail('not a JDoc document')
+		unless $len >= 36 && substr($bytes, 0, 2) eq 'JD';
+	return _data_query_fail('unsupported JDoc version')
+		unless ord(substr($bytes, 2, 1)) == 1;
+	return _data_query_fail('JDoc is not canonical')
+		unless ord(substr($bytes, 3, 1)) & 0x01;
+	return _data_query_fail('JDoc total_len does not match the bytes')
+		unless unpack('V', substr($bytes, 4, 4)) == $len;
+	my $root = unpack('V', substr($bytes, 8, 4));
+	my $key_count = unpack('V', substr($bytes, 12, 4));
+	my $keys_offset = unpack('V', substr($bytes, 16, 4));
+	return _data_query_fail('JDoc root offset is out of range')
+		if $root < 36 || $root >= $len;
+	my @keys;
+	if ($key_count) {
+		return _data_query_fail('JDoc key table is out of range')
+			if $keys_offset < 36 || $keys_offset + 4 + 4 * $key_count > $len;
+		return _data_query_fail('JDoc key count mismatch')
+			unless unpack('V', substr($bytes, $keys_offset, 4)) == $key_count;
+		my @offsets = unpack('V' . $key_count, substr($bytes, $keys_offset + 4, 4 * $key_count));
+		for my $offset (@offsets) {
+			my $at = $keys_offset + $offset;
+			return _data_query_fail('JDoc key entry is out of range') if $at + 2 > $len;
+			my $blen = unpack('v', substr($bytes, $at, 2));
+			return _data_query_fail('JDoc key entry is out of range') if $at + 2 + $blen > $len;
+			my $raw = substr($bytes, $at + 2, $blen);
+			my $key = eval { Encode::decode('UTF-8', $raw, Encode::FB_CROAK) };
+			return _data_query_fail('JDoc key is not valid UTF-8') unless defined $key;
+			push @keys, $key;
+		}
+	}
+	my $value = _data_query_jdoc_value($bytes, $root, \@keys, 0);
+	return $value unless $value->{'ok'};
+	return { ok => 1, value => $value->{'value'} };
+}
+
+sub _data_query_jdoc_value($bytes, $abs, $keys, $depth) {
+	return _data_query_fail('JDoc nesting is too deep') if $depth > 64;
+	my $len = length $bytes;
+	return _data_query_fail('JDoc value offset is out of range') if $abs < 0 || $abs >= $len;
+	my $tag = ord(substr($bytes, $abs, 1));
+	my $at = $abs + 1;
+	return { ok => 1, value => undef } if $tag == 0x00;
+	return { ok => 1, value => JSON::PP::false() } if $tag == 0x01;
+	return { ok => 1, value => JSON::PP::true() } if $tag == 0x02;
+	if ($tag == 0x03 || $tag == 0x09) {
+		my ($n) = _data_query_jdoc_varint($bytes, $at);
+		return _data_query_fail('truncated JDoc integer') unless defined $n;
+		return { ok => 1, value => ($n >> 1) ^ (-($n & 1)) };
+	}
+	if ($tag == 0x04) {
+		return _data_query_fail('truncated JDoc float') if $at + 8 > $len;
+		my $n = unpack('d<', substr($bytes, $at, 8));
+		my $inf = 9**9**9;
+		return _data_query_fail('JDoc float is not finite') if $n != $n || $n == $inf || $n == -$inf;
+		$n = 0 if $n == 0;
+		return { ok => 1, value => $n };
+	}
+	if ($tag == 0x05) {
+		return _data_query_fail('truncated JDoc decimal') if $at + 2 > $len;
+		my $scale = ord(substr($bytes, $at, 1));
+		my $sign = ord(substr($bytes, $at + 1, 1));
+		return _data_query_fail('bad JDoc decimal sign') if $sign > 1;
+		my ($mag) = _data_query_jdoc_varint($bytes, $at + 2);
+		return _data_query_fail('truncated JDoc decimal magnitude') unless defined $mag;
+		my $text = "$mag";
+		if ($scale > 0) {
+			$text = ('0' x ($scale + 1 - length($text))) . $text if length($text) <= $scale;
+			substr($text, length($text) - $scale, 0) = '.';
+		}
+		$text = '-' . $text if $sign && $text =~ /[1-9]/;
+		return { ok => 1, value => 0 + $text };
+	}
+	if ($tag == 0x06 || $tag == 0x07) {
+		my ($blen, $next) = _data_query_jdoc_varint($bytes, $at);
+		return _data_query_fail('truncated JDoc string') unless defined $blen;
+		return _data_query_fail('JDoc inline string is over the 65535-byte cap') if $blen > 65535;
+		return _data_query_fail('JDoc string is out of range') if $next + $blen > $len;
+		my $raw = substr($bytes, $next, $blen);
+		return { ok => 1, value => unpack('H*', $raw) } if $tag == 0x07;
+		my $str = eval { Encode::decode('UTF-8', $raw, Encode::FB_CROAK) };
+		return _data_query_fail('JDoc string is not valid UTF-8') unless defined $str;
+		return { ok => 1, value => $str };
+	}
+	if ($tag == 0x08) {
+		return _data_query_fail('truncated JDoc uuid') if $at + 16 > $len;
+		my $hex = unpack('H*', substr($bytes, $at, 16));
+		return { ok => 1, value =>
+			join('-', substr($hex, 0, 8), substr($hex, 8, 4), substr($hex, 12, 4), substr($hex, 16, 4), substr($hex, 20, 12)) };
+	}
+	if ($tag == 0x86 || $tag == 0x87) {
+		return _data_query_fail('off-page JDoc value requires a document store');
+	}
+	if ($tag == 0x0A || $tag == 0x0B) {
+		return _data_query_fail('truncated JDoc container') if $at + 8 > $len;
+		my $count = unpack('V', substr($bytes, $at, 4));
+		my $entries_at = unpack('V', substr($bytes, $at + 4, 4));
+		my $cap = $tag == 0x0A ? 1_000_000 : 100_000;
+		return _data_query_fail('JDoc container is over its limit') if $count > $cap;
+		return _data_query_fail('JDoc container entry table is out of range')
+			if $entries_at < 9 || $abs + $entries_at + ($tag == 0x0A ? 4 : 8) * $count > $len;
+		if ($tag == 0x0A) {
+			my @offsets = $count ? unpack('V' . $count, substr($bytes, $abs + $entries_at, 4 * $count)) : ();
+			my @values;
+			for my $offset (@offsets) {
+				my $item = _data_query_jdoc_value($bytes, $abs + $offset, $keys, $depth + 1);
+				return $item unless $item->{'ok'};
+				push @values, $item->{'value'};
+			}
+			return { ok => 1, value => \@values };
+		}
+		my %object;
+		for my $i (0 .. $count - 1) {
+			my ($key_index, $value_offset) = unpack('VV', substr($bytes, $abs + $entries_at + 8 * $i, 8));
+			return _data_query_fail('JDoc object key index is out of range') if $key_index >= @$keys;
+			my $item = _data_query_jdoc_value($bytes, $abs + $value_offset, $keys, $depth + 1);
+			return $item unless $item->{'ok'};
+			$object{$keys->[$key_index]} = $item->{'value'};
+		}
+		return { ok => 1, value => \%object };
+	}
+	return _data_query_fail(sprintf('unknown JDoc value tag 0x%02x', $tag));
+}
+
+# Minimal ULEB128 varint (canonical: no trailing zero byte).
+sub _data_query_jdoc_varint($bytes, $at) {
+	my $len = length $bytes;
+	my ($value, $shift, $i) = (0, 0, 0);
+	while (1) {
+		return () if $at + $i >= $len || $i > 9;
+		my $b = ord(substr($bytes, $at + $i, 1));
+		$value += ($b & 0x7F) * (2 ** $shift);
+		$shift += 7;
+		$i++;
+		next if $b & 0x80;
+		return () if $i > 1 && $b == 0;
+		return ($value, $at + $i);
+	}
 }
 
 1;

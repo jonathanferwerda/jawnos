@@ -78,4 +78,13 @@ my $indexes = $dbh->selectall_arrayref(
 );
 cmp_ok(scalar(@$indexes), '>', 0, 'the schema creates indexes');
 
+# The appointment JSON columns are declared DOCUMENT (jawnql decision 22):
+# SQLite stores JSON text in them, while the jawnql schema/import treats them
+# as canonical JDoc values.
+my %appt_type = map { $_->[1] => $_->[2] }
+	@{ $dbh->selectall_arrayref('PRAGMA table_info(appointments)') || [] };
+for my $col (qw(data formulas measures options duties taxes)) {
+	is($appt_type{$col}, 'DOCUMENT', "appointments.$col is a DOCUMENT column");
+}
+
 done_testing();

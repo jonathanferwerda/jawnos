@@ -1,7 +1,12 @@
+-- The JSON columns (data, formulas, measures, options, duties, taxes) are
+-- declared DOCUMENT (jawnql decision 22): a fresh SQLite box stores JSON text
+-- in them (NUMERIC affinity, no coercion of objects/arrays), while the jawnql
+-- schema and typed import treat them as canonical JDoc values. JSON1 functions
+-- and the steps_* views below work over both legacy JSON text and native JDoc.
 CREATE TABLE "appointments" (
 app VARCHAR(500),
 timestamp VARCHAR(25),
-data LONGTEXT,
+data DOCUMENT,
 type VARCHAR(500),
 account VARCHAR(500),
 amount VARCHAR(25),
@@ -19,7 +24,7 @@ item LONGTEXT,
 server_time VARCHAR(500),
 file LONGTEXT,
 device VARCHAR(255)
-, project VARCHAR(500), pos VARCHAR(25), club VARCHAR(500), warranty varchar(500), source VARCHAR(25), formulas LONGTEXT, position VARCHAR(25), toggle bool, uuid VARCHAR(255) unique, ticket_uuid VARCHAR(255) unique, browser_tab_id VARCHAR(500), seen VARCHAR(5), model LONGTEXT, option LONGTEXT, movement VARCHAR(25), aux VARCHAR(25), aux_description VARCHAR(500), state VARCHAR(25), has_tax VARCHAR(5), has_totes VARCHAR(5), ost VARCHAR(25), balance VARCHAR(25), measures LONGTEXT, manufacturer LONGTEXT, encryption_standard VARCHAR(25), options LONGTEXT, source_uuid VARCHAR(255), currency VARCHAR(10), stop_seen VARCHAR(5), stop_timestamp VARCHAR(255), duties LONGTEXT, next_duty VARCHAR(255), subtype VARCHAR(255), app_uuid VARCHAR(255), autostop VARCHAR(10), taxes LONGTEXT, tax_exemption VARCHAR(255), refund_of VARCHAR(255), refund_direction VARCHAR(10));
+, project VARCHAR(500), pos VARCHAR(25), club VARCHAR(500), warranty varchar(500), source VARCHAR(25), formulas DOCUMENT, position VARCHAR(25), toggle bool, uuid VARCHAR(255) unique, ticket_uuid VARCHAR(255) unique, browser_tab_id VARCHAR(500), seen VARCHAR(5), model LONGTEXT, option LONGTEXT, movement VARCHAR(25), aux VARCHAR(25), aux_description VARCHAR(500), state VARCHAR(25), has_tax VARCHAR(5), has_totes VARCHAR(5), ost VARCHAR(25), balance VARCHAR(25), measures DOCUMENT, manufacturer LONGTEXT, encryption_standard VARCHAR(25), options DOCUMENT, source_uuid VARCHAR(255), currency VARCHAR(10), stop_seen VARCHAR(5), stop_timestamp VARCHAR(255), duties DOCUMENT, next_duty VARCHAR(255), subtype VARCHAR(255), app_uuid VARCHAR(255), autostop VARCHAR(10), taxes DOCUMENT, tax_exemption VARCHAR(255), refund_of VARCHAR(255), refund_direction VARCHAR(10));
 CREATE TABLE "backups" (
 timestamp LONGTEXT,
 server_time LONGTEXT,
@@ -453,7 +458,8 @@ CREATE TABLE IF NOT EXISTS appointments_daily (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx1_appointments_daily on appointments_daily (day, app, type);
 -- The steps views answer "how many steps did I take" from the health readings
--- an app logs in appointments.measures (a JSON list; a reading carries steps and
+-- an app logs in appointments.measures (a DOCUMENT column holding a JSON list,
+-- JSON1 works over legacy JSON text and native JDoc (decision 22) and a reading carries steps and
 -- its own timestamp or ts, falling back to the row's timestamp). appointments_daily
 -- cannot sum a measure, and the typed engine cannot sum JSON, so these views are
 -- the typed sources. They are views, not tables, so there is nothing to refresh

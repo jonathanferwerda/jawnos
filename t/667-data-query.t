@@ -17,6 +17,7 @@ use utf8;
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
+use JSON::PP ();
 use JawnOSTest;
 
 # --------------------------------------------------------------- the fixture
@@ -459,5 +460,58 @@ is_deeply( [ map { $_->{'v'} } @$rows ], [ 10, 20 ], 'the json_each source strea
 my $object = &subs::data_query_json_object_sql( [ 'n', 'seven' ] );
 my $built = &subs::db_query('SELECT ' . $object->{'sql'} . ' AS v', @{ $object->{'bind'} })->hash;
 is( $built->{'v'}, '{"n":"seven"}', 'json_object builds a JSON object' );
+
+# --------------------------------------------------------------- JDoc document coercion
+# A native DOCUMENT reaches Perl as canonical JDoc v1 bytes (decision 22);
+# legacy JSON columns carry JSON text. The coercion helpers recognise both and
+# return perl data or the JSON text edge.
+ok( subs::provides('data_query_is_jdoc'), 'data_query_is_jdoc is in the domain map' );
+ok( subs::provides('data_query_document_value'), 'data_query_document_value is in the domain map' );
+ok( subs::provides('data_query_document_json'), 'data_query_document_json is in the domain map' );
+
+my $vectors_path = root() . '/t/fixtures/jawnql-jdoc-vectors.json';
+my $vectors_text = do {
+	open my $fh, '<', $vectors_path or die "read $vectors_path: $!";
+	local $/;
+	<$fh>;
+};
+my $vectors = JSON::PP->new->utf8->decode($vectors_text);
+my @vectors = @{ $vectors->{'vectors'} || [] };
+cmp_ok( scalar @vectors, '>=', 4, 'the JDoc vector fixture is readable' );
+for my $vec (@vectors) {
+	my $bytes = pack('H*', $vec->{'hex'});
+	is( &subs::data_query_is_jdoc($bytes), 1, "$vec->{'name'}: the JDoc header is recognized" );
+	my $value = &subs::data_query_document_value($bytes);
+	is( $value->{'ok'}, 1, "$vec->{'name'}: a JDoc document decodes" );
+	is( $value->{'kind'}, 'jdoc', "$vec->{'name'}: the decoded kind is jdoc" );
+	is( &subs::data_query_document_json($bytes)->{'json'}, $vec->{'json'},
+		"$vec->{'name'}: JDoc coerces to the canonical JSON text edge" );
+}
+
+ok( !&subs::data_query_is_jdoc('{"a":1}'), 'JSON text is not a native JDoc' );
+my $json_doc = &subs::data_query_document_json(q({"b": 1, "a": [2]}));
+is( $json_doc->{'kind'}, 'json', 'JSON text is classified as json' );
+is( $json_doc->{'json'}, '{"a":[2],"b":1}', 'JSON text is coerced to canonical JSON text' );
+my $perl_doc = &subs::data_query_document_json({ b => 1, a => [ 2 ] });
+is( $perl_doc->{'kind'}, 'perl', 'a Perl hash is classified as perl' );
+is( $perl_doc->{'json'}, '{"a":[2],"b":1}', 'a Perl hash coerces to canonical JSON text' );
+is( &subs::data_query_document_json(undef)->{'json'}, 'null', 'undef coerces to JSON null' );
+ok( !&subs::data_query_document_json('{bad')->{'ok'}, 'invalid JSON text is refused' );
+
+# A damaged header is not JDoc; an off-page value needs the document store.
+my $broken = 'JD' . "\x02" . substr(pack('H*', $vectors[0]->{'hex'}), 3);
+ok( !&subs::data_query_is_jdoc($broken), 'an unsupported JDoc version is not recognized' );
+my $offpage = 'JD' . "\x01\x01" . pack('V', 41) . pack('V', 36) . ("\0" x 24) . "\x86" . pack('V', 0);
+is( &subs::data_query_is_jdoc($offpage), 1, 'an off-page JDoc header is recognized' );
+like( &subs::data_query_document_value($offpage)->{'error'}, qr/off-page/,
+	'an off-page JDoc value is refused without a document store' );
+
+# A DOCUMENT-declared SQLite column still stores JSON text and reads through JSON1.
+&subs::db_query('drop table if exists dq_document_col');
+&subs::db_query('create table dq_document_col (id integer primary key, doc DOCUMENT)');
+&subs::db_query('insert into dq_document_col (doc) values (?)', '{"a":{"b":[10,20]}}');
+my $doc_extract = &subs::data_query_json_extract_sql('doc', 'a.b[0]');
+my $doc_hit = &subs::db_query('SELECT ' . $doc_extract->{'sql'} . ' AS v FROM dq_document_col')->hash;
+is( $doc_hit->{'v'}, 10, 'JSON1 reads a DOCUMENT-declared column on live SQLite' );
 
 done_testing();

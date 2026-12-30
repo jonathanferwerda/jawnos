@@ -122,7 +122,13 @@ is( &subs::data_catalog_normalized_type('VARCHAR(25)', 'timestamp'), 'epoch_ms',
 is( &subs::data_catalog_normalized_type('VARCHAR(25)', 'duration'), 'duration_ms', 'public importer entry: duration name -> duration_ms' );
 is( &subs::data_catalog_normalized_type('VARCHAR(25)', 'total'), 'money', 'public importer entry: money name -> money' );
 is( &subs::data_catalog_normalized_type('INTEGER', 'id'), 'integer', 'public importer entry: INTEGER -> integer affinity' );
-is( &subs::data_catalog_normalized_type('VARCHAR(255)', 'name'), 'text', 'public importer entry: plain VARCHAR -> text affinity' );
+is( &subs::data_catalog_normalized_type('VARCHAR(25)', 'name'), 'text', 'public importer entry: plain VARCHAR -> text affinity' );
+is( &subs::data_catalog_normalized_type('DOCUMENT', 'anything'), 'document', 'public importer entry: declared DOCUMENT -> document' );
+is( &subs::data_catalog_normalized_type('LONGTEXT', 'measures'), 'document', 'a live JSON column name classifies as document' );
+is( &subs::data_catalog_normalized_type('LONGTEXT', 'duties'), 'document', 'a live appointments JSON column classifies as document' );
+is( &subs::data_catalog_column('appointments', 'measures')->{'native_type'}, 'document', 'the catalogue reports a JSON column as native document' );
+is( &subs::data_catalog_column('appointments', 'measures')->{'document'}, 1, 'and marks it as a document column' );
+ok( !&subs::data_catalog_column('appointments', 'timestamp')->{'document'}, 'a non-document column carries no document hint' );
 
 # --------------------------------------------------------------- import normalizer
 # Decision 15 / job 00000838: the concrete public normalizer the SQLite importer
@@ -153,5 +159,11 @@ is_deeply( &subs::data_catalog_import_normalizer('appointments', 'timestamp', 'V
 	{ t => 'integer', v => '0' }, 'importer normalizer: negative zero canonicalizes to 0' );
 is_deeply( &subs::data_catalog_import_normalizer('appointments', 'total', 'VARCHAR(25)', 'text', 'abc'),
 	{ t => 'text', v => 'abc' }, 'importer normalizer: non-numeric money falls back to text' );
+is_deeply( &subs::data_catalog_import_normalizer('appointments', 'measures', 'DOCUMENT', 'text', '[{"steps":5}]'),
+	{ t => 'text', v => '[{"steps":5}]' }, 'importer normalizer: DOCUMENT JSON text keeps its storage class' );
+is_deeply( &subs::data_catalog_import_normalizer('appointments', 'data', 'LONGTEXT', 'text', '{"a":1}'),
+	{ t => 'text', v => '{"a":1}' }, 'importer normalizer: live JSON column text keeps its storage class' );
+is_deeply( &subs::data_catalog_import_normalizer('appointments', 'measures', 'DOCUMENT', 'blob', "\x4a\x44"),
+	{ t => 'blob', v => '4a44' }, 'importer normalizer: a native JDoc blob stays a blob' );
 
 done_testing();

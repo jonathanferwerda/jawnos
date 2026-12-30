@@ -918,10 +918,13 @@ crypto, page or query crate is linked.
   key prefix, `path_index_range` inclusive range, all in index order),
   and dynamic fields read directly off stored documents
   (`document_keys`/`document_field`/`document_has_field`, exact field
-  names with overflow resolution). Still
-  remaining: planner-side index selection over that index, migration of existing JSON columns
-  and `steps_*` views (schema/DataCatalog/DataQuery - Pedro's seam), the
-  `JawnOS::DB` adapter (Fran's seam) and the jawnql bench side of the scorecard
+  names with overflow resolution). The JSON column and `steps_*` view migration
+  landed: `database/schema.sql` declares the appointment JSON columns `DOCUMENT`,
+  `DataCatalog` classifies and normalizes them as `document`, and `DataQuery`
+  adds `data_query_is_jdoc`/`data_query_document_value`/
+  `data_query_document_json` JDoc coercion (job 00000867). Still
+  remaining: planner-side index selection over that index, the `JawnOS::DB`
+  adapter (Fran's seam) and the jawnql bench side of the scorecard
   row (the 6b SQLite baseline row is recorded in `docs/jawnql-scorecard.md`).
   The JSON1 document differential cases landed 2026-12-29 in `t/fixtures/jawnql-dialect.sql` /
   `t/fixtures/jawnql-differential.json` (53 cases, 5 error-parity cases): `json_set`/

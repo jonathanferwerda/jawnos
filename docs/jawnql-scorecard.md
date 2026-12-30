@@ -358,3 +358,14 @@ form). No service-crate edits; `engine/crates/jawnql-ffi` depends on
 trip, 2 `tests/store_ffi.rs`). No new perf row: the FFI boundary is an adapter
 over the measured service/storage paths; the release/service lookup bench cell
 remains pending as elsewhere.
+
+
+**Slice 6b JSON column migration and JDoc coercion (job 00000867) — 2026-12-30.** The
+appointment JSON columns (`data`, `formulas`, `measures`, `options`, `duties`, `taxes`)
+are declared `DOCUMENT` in `database/schema.sql`; `DataCatalog` classifies those names
+and a declared `DOCUMENT` type as `native_type => 'document'` (the import normalizer
+keeps the SQLite storage class so row parity holds), and `DataQuery` gains
+`data_query_is_jdoc`/`data_query_document_value`/`data_query_document_json` to coerce
+JDoc bytes, JSON text and Perl values. Pins: `t/12-schema.t`, `t/666-data-catalog.t`,
+`t/667-data-query.t`, `t/jawnql-import-sqlite.t`. No new measured jawnql row: the
+jawnql bench side of the slice 6b scorecard cell remains pending, as elsewhere.

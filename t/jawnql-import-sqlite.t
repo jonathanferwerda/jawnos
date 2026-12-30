@@ -289,10 +289,11 @@ my $typed_db = "$work/typed.db";
 	$dbh->do(q{CREATE TABLE typed_events (
 		id INTEGER PRIMARY KEY, timestamp VARCHAR(25), duration VARCHAR(25),
 		total VARCHAR(25), title TEXT, blank VARCHAR(25), junk VARCHAR(25),
-		raw_col BLOB)});
+		raw_col BLOB, measures LONGTEXT, data DOCUMENT)});
 	$dbh->do(q{INSERT INTO typed_events
-		(id, timestamp, duration, total, title, blank, junk, raw_col)
-		VALUES (1, '001700000000000', '250', '12.50', 'hello', '', 'abc', X'726177')});
+		(id, timestamp, duration, total, title, blank, junk, raw_col, measures, data)
+		VALUES (1, '001700000000000', '250', '12.50', 'hello', '', 'abc', X'726177',
+			'[{"steps":5}]', '{"a":1}')});
 	$dbh->do(q{INSERT INTO typed_events (id) VALUES (2)});
 	$dbh->disconnect;
 }
@@ -308,6 +309,8 @@ is($typed_cols{timestamp}->{native_type}, 'epoch_ms', 'manifest exposes the epoc
 is($typed_cols{duration}->{native_type}, 'duration_ms', 'manifest exposes the duration_ms native_type');
 is($typed_cols{total}->{native_type}, 'money', 'manifest exposes the money native_type');
 is($typed_cols{title}->{native_type}, 'text', 'manifest exposes the text native_type');
+is($typed_cols{measures}->{native_type}, 'document', 'manifest exposes the document native_type for a live JSON column');
+is($typed_cols{data}->{native_type}, 'document', 'manifest exposes the document native_type for a declared DOCUMENT column');
 my @typed_rows = map { $json->decode($_) } split /\n/, slurp_raw("$typed_bundle/" . $typed_manifest->{tables}->{typed_events}->{file});
 is_deeply($typed_rows[0]->{values}->{timestamp}, { t => 'integer', v => '1700000000000' },
 	'typed import: epoch_ms VARCHAR text becomes canonical integer');
@@ -323,6 +326,10 @@ is_deeply($typed_rows[0]->{values}->{junk}, { t => 'text', v => 'abc' },
 	'typed import: non-numeric text falls back to text');
 is_deeply($typed_rows[0]->{values}->{raw_col}, { t => 'blob', v => '726177' },
 	'typed import: blob stays lowercase hex');
+is_deeply($typed_rows[0]->{values}->{measures}, { t => 'text', v => '[{"steps":5}]' },
+	'typed import: document JSON text keeps its storage class at the SQLite edge');
+is_deeply($typed_rows[0]->{values}->{data}, { t => 'text', v => '{"a":1}' },
+	'typed import: declared DOCUMENT JSON text keeps its storage class');
 is_deeply($typed_rows[1]->{values}->{timestamp}, { t => 'null' },
 	'typed import: SQLite NULL stays null');
 is_deeply($typed_rows[1]->{values}->{total}, { t => 'null' },
