@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7900 - jawnql slice 8 part 2: chunk roles, dynamic hub selection, compression/envelope policy, maintenance gate
 - v0.1.7899 - studio: P7 general audio - format conversion, render queue and true-peak meter (job 00000201)
 - v0.1.7898 - teams: renew active assignment leases from the claim/tool pulse
 - v0.1.7897 - studio slice 7: Sound-page peer-engine delegation state and status helper

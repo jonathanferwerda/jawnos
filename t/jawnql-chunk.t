@@ -3,7 +3,11 @@
 #            chunking, seeded xxHash64 chunk ids, the dedupe chunk store
 #            with refcount GC, codec-threshold compression (incompressible
 #            chunks stay raw), envelope-key wraps, placement policy and
-#            the bounded LRU leaf cache, plus the crate's unit tests.
+#            the bounded LRU leaf cache; part 2 (job 798): node-role
+#            assignment, dynamic hub ranking/selection with fallback
+#            order, per-collection compression policies, per-device
+#            envelope add/revoke, and the deferred-maintenance gate,
+#            plus the crate's unit tests.
 
 use strict;
 use warnings;
@@ -42,6 +46,15 @@ like($lib, qr/pub struct EnvelopeWrap/, 'envelope wraps are public');
 like($lib, qr/pub struct PlacementPolicy/, 'placement policy is public');
 like($lib, qr/pub struct BoundedCache/, 'bounded leaf cache is public');
 like($lib, qr/content-defined/i, 'content-defined chunking is documented');
+like($lib, qr/pub enum NodeRole/, 'node roles are public');
+like($lib, qr/pub fn assign_role\(/, 'role assignment from measured facts is public');
+like($lib, qr/pub fn rank_hubs\(/, 'ordered hub fallback ranking is public');
+like($lib, qr/pub fn select_hub\(/, 'dynamic hub selection is public');
+like($lib, qr/disconnects_last_month/, 'hub selection consumes last-month disconnect counts');
+like($lib, qr/pub struct CompressionPolicies/, 'per-collection compression policies are public');
+like($lib, qr/pub fn store_blob_with\(/, 'per-collection compression stance reaches the store');
+like($lib, qr/pub fn revoke_envelope\(/, 'per-device envelope revocation is public');
+like($lib, qr/pub fn maintenance_decision\(/, 'deferred-maintenance gate is public');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

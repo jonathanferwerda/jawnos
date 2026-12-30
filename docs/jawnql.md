@@ -726,6 +726,21 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   zone maps with scan pruning, projection reads, delta overlay, segment
   bytes round-trip. Remaining: measure on copies of the real collections
   before enabling per collection.
+- **Slice 8 chunk part 2 (708 child 798, 2026-12-29):** `jawnql-chunk` gains
+  the hybrid-role policy layer above the part-1 chunk store — `NodeRole`
+  assignment from measured facts (`assign_role`, decision 11),
+  `rank_hubs`/`select_hub` dynamic hub selection with the full fallback
+  order (reachable server first, then least-disconnecting mains machines;
+  decision 7; the disconnect counts themselves are measured by the
+  roster/service layer), per-collection `CompressionPolicies` beside
+  `PlacementPolicy` with `ChunkStore::store_blob_with` (`Auto` past the
+  >=12.5% threshold, `Raw` never; decision 14), per-device envelope
+  add/revoke beside whole-set rotation, and `maintenance_decision`
+  gating deferred GC/compaction to idle-on-mains-or-charging
+  (decision 17). Remaining for 708: hub query/chunk serving and the
+  roster disconnect measurement (service slice 706), real per-device
+  key wrapping/rekey against the service key holder, and enabling
+  compression per collection after measuring real collections.
 - **Slice 4 functions/exec (704, v0.1.7852):** `jawnql-functions` (SQLite
   scalars/aggregates/CAST/LIKE/GLOB, unix-ms date/strftime with explicit
   house offset, JSON1 subset) and `jawnql-exec` (scan/filter/project,

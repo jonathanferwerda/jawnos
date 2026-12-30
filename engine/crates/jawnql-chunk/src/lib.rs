@@ -27,10 +27,21 @@
 //!   leaf runs locally: LRU eviction under a byte budget, so cold
 //!   collections live on the hub while the leaf keeps a bounded working
 //!   set (placement policy proper lands with the service slice).
+//! * **Roles + dynamic hub selection (part 2).** [`assign_role`] maps
+//!   measured node facts to a [`NodeRole`] (decision 11);
+//!   [`rank_hubs`]/[`select_hub`] order hub candidates the decision-7
+//!   way — a reachable server first, else reachable mains-powered
+//!   machines by fewest disconnects in the last month — returning the
+//!   full fallback order so a leaf syncs to whichever hub answers.
+//! * **Per-collection compression.** [`CompressionPolicies`] carries
+//!   per-collection `Auto`/`Raw` overrides beside [`PlacementPolicy`];
+//!   `Raw` collections skip the codec entirely (decision 14: start at
+//!   `none`, enable only after a measured ratio).
+//! * **Deferred maintenance.** [`maintenance_decision`] gates chunk
+//!   GC/compaction to idle time on mains or charging (decision 17).
 //!
-//! Hub/member/leaf role assignment and dynamic hub selection sit above
-//! this layer (service slice); this part fixes the chunk format, the
-//! dedupe store and the cache the roles move around.
+//! Hub query serving sits in the service slice; this crate supplies the
+//! role/hub ordering and the chunk store those roles move around.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
@@ -316,19 +327,35 @@ impl ChunkStore {
     /// Store a blob after content-defined chunking; returns its
     /// manifest. Identical chunks across calls are stored once.
     pub fn store_blob(&mut self, chunker: &Chunker, data: &[u8]) -> Result<Manifest, ChunkError> {
+        self.store_blob_with(chunker, data, Compression::Auto)
+    }
+
+    /// [`store_blob`](Self::store_blob) with an explicit per-collection
+    /// compression stance: `Raw` never offers a chunk to the codec, so
+    /// already-compressed media and unmeasured collections stay raw
+    /// (decision 14) instead of paying codec CPU for no saving.
+    pub fn store_blob_with(
+        &mut self,
+        chunker: &Chunker,
+        data: &[u8],
+        compression: Compression,
+    ) -> Result<Manifest, ChunkError> {
         let mut refs = Vec::new();
         for chunk in chunker.chunk(data) {
             let id = chunk_id(chunk);
             let entry = self.chunks.entry(id).or_insert_with(|| {
-                let compressed = jawnql_codec::compress_with(
-                    jawnql_codec::CodecId::Lz4,
-                    0,
-                    chunk,
-                )
-                .ok()
-                .filter(|encoded| {
-                    jawnql_codec::meets_threshold(chunk.len(), encoded.len(), 125)
-                });
+                let compressed = match compression {
+                    Compression::Auto => jawnql_codec::compress_with(
+                        jawnql_codec::CodecId::Lz4,
+                        0,
+                        chunk,
+                    )
+                    .ok()
+                    .filter(|encoded| {
+                        jawnql_codec::meets_threshold(chunk.len(), encoded.len(), 125)
+                    }),
+                    Compression::Raw => None,
+                };
                 match compressed {
                     Some(payload) => StoredChunk {
                         payload,
@@ -414,6 +441,34 @@ impl ChunkStore {
     /// bytes are untouched, only the DEK wraps change.
     pub fn rotate_envelopes(&mut self, wraps: Vec<EnvelopeWrap>) {
         self.envelopes = wraps;
+    }
+
+    /// Add (or replace) one device's DEK wrap without disturbing the
+    /// other wraps — enrolling a new device must not re-wrap the set.
+    pub fn add_envelope(&mut self, wrap: EnvelopeWrap) {
+        if let Some(existing) = self
+            .envelopes
+            .iter_mut()
+            .find(|w| w.device_id == wrap.device_id)
+        {
+            existing.wrapped_dek = wrap.wrapped_dek;
+        } else {
+            self.envelopes.push(wrap);
+        }
+    }
+
+    /// Revoke one device's DEK wrap (lost/stolen device): that device
+    /// can no longer unwrap the store DEK, chunk bytes untouched.
+    /// Returns true when a wrap was present.
+    pub fn revoke_envelope(&mut self, device_id: &str) -> bool {
+        let before = self.envelopes.len();
+        self.envelopes.retain(|w| w.device_id != device_id);
+        self.envelopes.len() != before
+    }
+
+    /// Whether a device currently holds a DEK wrap.
+    pub fn has_envelope(&self, device_id: &str) -> bool {
+        self.envelopes.iter().any(|w| w.device_id == device_id)
     }
 
     /// Current envelope wraps.
@@ -544,6 +599,225 @@ impl BoundedCache {
         self.order.retain(|existing| existing != id);
         self.order.push_back(*id);
         true
+    }
+}
+
+/// Per-collection compression stance (decision 14).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Compression {
+    /// Offer chunks to the codec; keep the compressed form only past
+    /// the >=12.5% savings threshold.
+    Auto,
+    /// Store chunks raw: never compress (already-compressed media,
+    /// tiny hot data, collections not yet measured).
+    Raw,
+}
+
+/// Per-collection compression overrides over a default (the
+/// compression twin of [`PlacementPolicy`]).
+#[derive(Debug, Clone)]
+pub struct CompressionPolicies {
+    default: Compression,
+    overrides: BTreeMap<String, Compression>,
+}
+
+impl CompressionPolicies {
+    /// Policies with the given default stance. Start every collection
+    /// at `Raw` (`Compression::Raw`) and enable `Auto` per collection
+    /// only after its measured ratio and CPU/battery cost (decision 14).
+    pub fn new(default: Compression) -> Self {
+        CompressionPolicies {
+            default,
+            overrides: BTreeMap::new(),
+        }
+    }
+
+    /// Override one collection's compression stance.
+    pub fn set(&mut self, collection: &str, compression: Compression) {
+        self.overrides.insert(collection.to_string(), compression);
+    }
+
+    /// Compression stance for a collection (override or default).
+    pub fn compression_for(&self, collection: &str) -> Compression {
+        self.overrides
+            .get(collection)
+            .copied()
+            .unwrap_or(self.default)
+    }
+}
+
+impl Default for CompressionPolicies {
+    fn default() -> Self {
+        CompressionPolicies::new(Compression::Auto)
+    }
+}
+
+/// The role a node plays in the hybrid design (decision 11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum NodeRole {
+    /// The designated always-on server.
+    Server,
+    /// Always-on hub: full history, indexes, media chunks, backups.
+    Hub,
+    /// Laptop/desktop: core data plus the working set.
+    Member,
+    /// Phone/battery device: core plus recent window plus outbox.
+    Leaf,
+}
+
+impl NodeRole {
+    /// Stable short name.
+    pub fn label(self) -> &'static str {
+        match self {
+            NodeRole::Server => "server",
+            NodeRole::Hub => "hub",
+            NodeRole::Member => "member",
+            NodeRole::Leaf => "leaf",
+        }
+    }
+
+    /// Always-on roles carry the full history and serve chunks.
+    pub fn is_always_on(self) -> bool {
+        matches!(self, NodeRole::Server | NodeRole::Hub)
+    }
+
+    /// Whether this role holds full history (not a recent window).
+    pub fn holds_full_history(self) -> bool {
+        matches!(self, NodeRole::Server | NodeRole::Hub)
+    }
+
+    /// Whether this role serves chunks to other nodes.
+    pub fn serves_chunks(self) -> bool {
+        matches!(self, NodeRole::Server | NodeRole::Hub)
+    }
+}
+
+/// Measured facts role assignment is decided from. The service/roster
+/// layer supplies them (device class, power source); this crate only
+/// maps facts to a role so the rule is testable without a house.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NodeFacts {
+    /// Designated server-class machine.
+    pub is_server: bool,
+    /// Always-on (does not sleep with its lid/user).
+    pub always_on: bool,
+    /// Currently mains-powered.
+    pub mains_powered: bool,
+    /// Battery-only phone-class device.
+    pub battery_only: bool,
+}
+
+/// Assign a node's role from its measured facts (decision 11):
+/// server first, then an always-on mains machine as hub, battery-only
+/// devices as leaves, everything else a member.
+pub fn assign_role(facts: &NodeFacts) -> NodeRole {
+    if facts.is_server {
+        NodeRole::Server
+    } else if facts.always_on && facts.mains_powered {
+        NodeRole::Hub
+    } else if facts.battery_only {
+        NodeRole::Leaf
+    } else {
+        NodeRole::Member
+    }
+}
+
+/// One hub candidate with the facts hub selection is measured from
+/// (decision 7). `disconnects_last_month` comes from the roster/usage
+/// layer; this crate consumes the count, it does not measure it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HubCandidate {
+    /// Device/machine identity.
+    pub device_id: String,
+    /// The candidate's assigned role.
+    pub role: NodeRole,
+    /// Whether the candidate is mains-powered.
+    pub mains_powered: bool,
+    /// Disconnects in the last month.
+    pub disconnects_last_month: u32,
+    /// Whether the candidate answers right now.
+    pub reachable: bool,
+}
+
+impl HubCandidate {
+    /// Selection tier (lower wins): server, hub, other mains-powered,
+    /// then anything else. A leaf never serves as a hub.
+    fn tier(&self) -> u8 {
+        match self.role {
+            NodeRole::Server => 0,
+            NodeRole::Hub => 1,
+            NodeRole::Leaf => 99,
+            NodeRole::Member => {
+                if self.mains_powered {
+                    2
+                } else {
+                    3
+                }
+            }
+        }
+    }
+}
+
+/// The ordered hub fallback list (decision 7): reachable servers
+/// first, then hubs, then other mains-powered machines, then the
+/// rest — each tier by fewest disconnects last month, ties by device
+/// id so the order is stable. Unreachable candidates are excluded: a
+/// leaf syncs to the first entry that answers, and records locally
+/// while the list is empty.
+pub fn rank_hubs(candidates: &[HubCandidate]) -> Vec<String> {
+    let mut eligible: Vec<&HubCandidate> = candidates
+        .iter()
+        .filter(|c| c.reachable && c.tier() < 99)
+        .collect();
+    eligible.sort_by(|a, b| {
+        (a.tier(), a.disconnects_last_month, &a.device_id)
+            .cmp(&(b.tier(), b.disconnects_last_month, &b.device_id))
+    });
+    let mut ranked: Vec<String> = Vec::with_capacity(eligible.len());
+    for c in eligible {
+        if !ranked.contains(&c.device_id) {
+            ranked.push(c.device_id.clone());
+        }
+    }
+    ranked
+}
+
+/// The chosen hub: the head of [`rank_hubs`], or `None` when no hub
+/// answers (the leaf records locally and syncs when one returns).
+pub fn select_hub(candidates: &[HubCandidate]) -> Option<String> {
+    rank_hubs(candidates).into_iter().next()
+}
+
+/// Power facts for the deferred-maintenance gate (decision 17).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PowerFacts {
+    /// On mains power.
+    pub on_mains: bool,
+    /// Battery is charging.
+    pub charging: bool,
+}
+
+/// Whether deferred maintenance (chunk GC, compaction) may run now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MaintenanceDecision {
+    /// Idle and powered: run it.
+    Run,
+    /// The node is busy; defer rather than steal interactive time.
+    DeferNotIdle,
+    /// Idle but on battery and not charging: defer to mains/charging.
+    DeferOnBattery,
+}
+
+/// Gate deferred maintenance to idle time on mains or while charging
+/// (decision 17: checkpoints, compaction and backups run when idle,
+/// on mains power, or while charging — never on a draining battery).
+pub fn maintenance_decision(facts: &PowerFacts, idle: bool) -> MaintenanceDecision {
+    if !idle {
+        MaintenanceDecision::DeferNotIdle
+    } else if facts.on_mains || facts.charging {
+        MaintenanceDecision::Run
+    } else {
+        MaintenanceDecision::DeferOnBattery
     }
 }
 
@@ -742,6 +1016,128 @@ mod tests {
         // Oversize entries are never cached and evict nothing.
         assert!(cache.put(chunk_id(b"huge"), 10_000).is_empty());
         assert_eq!(cache.len(), 2);
+    }
+
+    #[test]
+    fn roles_assign_from_facts() {
+        let facts = |is_server, always_on, mains_powered, battery_only| NodeFacts {
+            is_server,
+            always_on,
+            mains_powered,
+            battery_only,
+        };
+        assert_eq!(assign_role(&facts(true, false, false, false)), NodeRole::Server);
+        assert_eq!(assign_role(&facts(false, true, true, false)), NodeRole::Hub);
+        assert_eq!(assign_role(&facts(false, true, false, false)), NodeRole::Member);
+        assert_eq!(assign_role(&facts(false, false, false, true)), NodeRole::Leaf);
+        assert_eq!(assign_role(&facts(false, false, true, false)), NodeRole::Member);
+        assert!(NodeRole::Server.is_always_on() && NodeRole::Server.serves_chunks());
+        assert!(NodeRole::Hub.holds_full_history());
+        assert!(!NodeRole::Leaf.serves_chunks() && !NodeRole::Leaf.holds_full_history());
+        assert_eq!(NodeRole::Leaf.label(), "leaf");
+    }
+
+    #[test]
+    fn hub_selection_prefers_server_then_least_disconnecting_mains() {
+        let cand = |device_id: &str, role, mains_powered, d, reachable| HubCandidate {
+            device_id: device_id.to_string(),
+            role,
+            mains_powered,
+            disconnects_last_month: d,
+            reachable,
+        };
+        let candidates = vec![
+            cand("laptop", NodeRole::Member, true, 2, true),
+            cand("dev", NodeRole::Server, true, 9, true),
+            cand("box", NodeRole::Hub, true, 0, true),
+            cand("phone", NodeRole::Leaf, false, 0, true),
+            cand("old-server", NodeRole::Server, true, 0, false),
+            cand("desktop", NodeRole::Member, true, 5, true),
+            cand("tablet", NodeRole::Member, false, 1, true),
+        ];
+        // Server first even with more disconnects; unreachable server
+        // and leaves are out; mains members by disconnects; battery
+        // member last.
+        assert_eq!(
+            rank_hubs(&candidates),
+            vec!["dev", "box", "laptop", "desktop", "tablet"]
+        );
+        assert_eq!(select_hub(&candidates).as_deref(), Some("dev"));
+        // No server: the least-disconnecting mains machine wins.
+        let no_server: Vec<HubCandidate> = candidates
+            .into_iter()
+            .filter(|c| c.role != NodeRole::Server)
+            .collect();
+        assert_eq!(select_hub(&no_server).as_deref(), Some("box"));
+        // Nobody answers: no hub, the leaf records locally.
+        let down: Vec<HubCandidate> = no_server
+            .iter()
+            .map(|c| HubCandidate { reachable: false, ..c.clone() })
+            .collect();
+        assert_eq!(select_hub(&down), None);
+        assert!(rank_hubs(&down).is_empty());
+    }
+
+    #[test]
+    fn raw_compression_policy_stores_uncompressed() {
+        let chunker = Chunker::default_profile();
+        let mut policies = CompressionPolicies::new(Compression::Raw);
+        assert_eq!(policies.compression_for("anything"), Compression::Raw);
+        policies.set("measured-text", Compression::Auto);
+        assert_eq!(policies.compression_for("measured-text"), Compression::Auto);
+
+        let repetitive: Vec<u8> = b"the quick brown fox ".repeat(4096);
+        let mut store = ChunkStore::new();
+        let raw = store
+            .store_blob_with(&chunker, &repetitive, policies.compression_for("media"))
+            .unwrap();
+        assert!(
+            raw.chunks.iter().all(|c| c.incompressible),
+            "Raw stance never compresses, even past the threshold"
+        );
+        assert_eq!(store.read_blob(&raw).unwrap(), repetitive);
+        // A fresh store: dedupe would otherwise (correctly) keep the
+        // raw copies above.
+        let mut store = ChunkStore::new();
+        let auto = store
+            .store_blob_with(&chunker, &repetitive, policies.compression_for("measured-text"))
+            .unwrap();
+        assert!(
+            auto.chunks.iter().any(|c| !c.incompressible),
+            "Auto stance compresses repetitive content for measured collections"
+        );
+        assert_eq!(store.read_blob(&auto).unwrap(), repetitive);
+    }
+
+    #[test]
+    fn envelope_add_and_revoke_are_per_device() {
+        let mut store = ChunkStore::new();
+        store.add_envelope(EnvelopeWrap { device_id: "phone-1".into(), wrapped_dek: vec![1] });
+        store.add_envelope(EnvelopeWrap { device_id: "laptop-1".into(), wrapped_dek: vec![2] });
+        assert!(store.has_envelope("phone-1") && store.has_envelope("laptop-1"));
+        // Re-adding a device replaces only its wrap.
+        store.add_envelope(EnvelopeWrap { device_id: "phone-1".into(), wrapped_dek: vec![9, 9] });
+        assert_eq!(store.envelopes().len(), 2);
+        assert_eq!(store.envelopes()[0].wrapped_dek, vec![9, 9]);
+        // Revoking a lost device leaves the others wrapped.
+        assert!(store.revoke_envelope("phone-1"));
+        assert!(!store.has_envelope("phone-1") && store.has_envelope("laptop-1"));
+        assert!(!store.revoke_envelope("phone-1"), "second revoke finds nothing");
+    }
+
+    #[test]
+    fn maintenance_gates_to_idle_mains_or_charging() {
+        let facts = |on_mains, charging| PowerFacts { on_mains, charging };
+        assert_eq!(maintenance_decision(&facts(true, false), true), MaintenanceDecision::Run);
+        assert_eq!(maintenance_decision(&facts(false, true), true), MaintenanceDecision::Run);
+        assert_eq!(
+            maintenance_decision(&facts(false, false), true),
+            MaintenanceDecision::DeferOnBattery
+        );
+        assert_eq!(
+            maintenance_decision(&facts(true, true), false),
+            MaintenanceDecision::DeferNotIdle
+        );
     }
 
     #[test]
