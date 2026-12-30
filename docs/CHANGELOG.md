@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8103 - jawnql slice 6: keep the house key in a zeroizing HouseKey (job 00000783)
 - v0.1.8102 - jawnql slice 5: int8 quantized vector index codec and compact segment (job 00000881) QuantizedVector::to_bytes/from_bytes encode the int8 codec; VectorIndex::serialize/deserialize persist the codes-only segment and rebuild rerank vectors; encoded_size/f32_size measure the migration saving (under a third of f32). Tests pin round-trip, corruption refusal and the size ratio. Partial slice 5 increment; index-DB migration and scorecard row remain.
 - v0.1.8101 - perf(utility): skip idle utility_controller decode, fingerprint and encode Cache the decoded utility_controller JSON tree by its raw stored string and skip the JSON::PP fingerprint and encode on an unchanged idle tick; copied runtime stamps, migrations, decoded changes and job runs still write on the same conditions (persisted bytes and timing unchanged). 36ms decode + 15ms fingerprint per 5s tick on dev measured before. docs/phone-idle-profile.md + t/2019-utility-run-cost.t. Jawn-Job: 00000882
 - v0.1.8100 - jawnql-exec: compile and apply planner INSERT plans to a storage table directory (jawnql slice 3, job 00000785)

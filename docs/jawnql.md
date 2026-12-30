@@ -1323,6 +1323,19 @@ the new constructors and the daemon wiring. Partial slice-6 progress: no
 completion trailer; slice 6 stays open for the `IrQuery` executor and the
 outside-repo Android wrapper.
 
+**Slice 6 remainder — key-isolation hardening (2026-12-30, job 00000783,
+partial; branch `agent/jawnql-s6-keyiso`).** `KeyHolder` now holds the house
+key in a zeroizing `jawnql_crypto::HouseKey` (wiped on drop; `Debug` still
+`KeyHolder(<redacted>)`) instead of a raw `[u8; 32]`, and the transient
+key-file buffer and hex text are zeroized after parsing (new `zeroize`
+dependency). The redaction/key isolation contract is unchanged: only the
+crate-visible accessor exposes the bytes for `open_durable`; the key never
+enters a status, error or log payload. Tests:
+`ops::tests::key_holder_redacts_and_parses_bytes_or_hex` pins the non-echoing
+error and the one-`HouseKey` size; `t/jawnql-service.t` pins the zeroizing
+type and dependency. Partial slice-6 progress: no completion trailer; slice 6
+stays open for the `IrQuery` executor and the outside-repo Android wrapper.
+
 - **Slice 6b JDoc value/codec, planner path indexes, JSON1 dispatch and DataQuery helpers (719, branch `agent/jawnql-jdoc`, child jobs 815/823/825):**
   Landed in parts: `jawnql-types` native document value (`Decimal`/`Uuid`/`Time`,
   canonical decimal, the doc_get/doc_exists/doc_keys/doc_array_each/doc_set/doc_remove

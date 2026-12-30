@@ -24,8 +24,10 @@ jawnqld --version | --help
 - `--db PATH` — the encrypted database the daemon owns.
 - `--key-file PATH | --key-hex HEX` — the 32-byte house key (raw 32 bytes or
   64 hex characters). The daemon wraps it in a `KeyHolder` whose `Debug` is
-  `KeyHolder(<redacted>)`; the key never appears in a status, error or log
-  payload. Clients hold a per-process session token, not the key.
+  `KeyHolder(<redacted>)` over a zeroizing `jawnql_crypto::HouseKey` (wiped on
+  drop; transient key-file/hex buffers are zeroized after load); the key never
+  appears in a status, error or log payload. Clients hold a per-process
+  session token, not the key.
 - `--socket PATH` — local endpoint. Default: `$XDG_RUNTIME_DIR/jawnqld.sock`,
   else `~/.president/jawnqld.sock`.
 - `--device-class` — `server`/`hub`, `member`/`laptop`/`desktop` or

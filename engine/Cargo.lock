@@ -1753,6 +1753,7 @@ dependencies = [
  "jawnql-storage",
  "jawnql-txn",
  "jawnql-types",
+ "zeroize",
 ]
 
 [[package]]

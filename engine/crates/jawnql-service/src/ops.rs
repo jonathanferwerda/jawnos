@@ -8,9 +8,11 @@
 //! command to [`run_ops_command`] and fall through to serve mode otherwise.
 //!
 //! Key isolation (decision 2): [`KeyHolder`] holds the 32-byte house key for
-//! the service and never serialises it, never prints it in a `Debug`/`Display`
-//! and never puts it in a Status/Error payload — clients hold a per-process
-//! session token, not the database key.
+//! the service in a zeroizing [`jawnql_crypto::HouseKey`] (wiped on drop and
+//! redacted in `Debug`), never serialises it, never prints it in a
+//! `Debug`/`Display` and never puts it in a Status/Error payload — clients
+//! hold a per-process session token, not the database key. Transient key-file
+//! and hex buffers are zeroized after the key is loaded.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -19,20 +21,25 @@ use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
+use jawnql_crypto::HouseKey;
 use jawnql_storage::{BackupReport, CheckReport, RestoreReport, StorageError, Store};
+use zeroize::Zeroize;
 
 use crate::transport;
 use crate::StatusMetrics;
 
-/// The house key held inside the service. `Debug` redacts it.
+/// The house key held inside the service in a zeroizing
+/// [`jawnql_crypto::HouseKey`] (wiped on drop); `Debug` redacts it.
 pub struct KeyHolder {
-    house_key: [u8; 32],
+    house_key: HouseKey,
 }
 
 impl KeyHolder {
-    /// Wrap 32 raw key bytes.
-    pub fn from_bytes(house_key: [u8; 32]) -> Self {
-        KeyHolder { house_key }
+    /// Wrap 32 raw key bytes (the temporary array is wiped after the copy).
+    pub fn from_bytes(mut house_key: [u8; 32]) -> Self {
+        let holder = KeyHolder { house_key: HouseKey::from_bytes(house_key) };
+        house_key.zeroize();
+        holder
     }
 
     /// Parse 64 hex characters (whitespace trimmed).
@@ -53,26 +60,35 @@ impl KeyHolder {
                 .ok_or_else(|| "house key has a non-hex character".to_string())?;
             key[i] = (hi << 4) | lo;
         }
-        Ok(KeyHolder { house_key: key })
+        let holder = KeyHolder { house_key: HouseKey::from_bytes(key) };
+        key.zeroize();
+        Ok(holder)
     }
 
-    /// Read the house key from a file: 32 raw bytes or 64 hex characters.
+    /// Read the house key from a file: 32 raw bytes or 64 hex characters. The
+    /// file buffer and hex text are zeroized after the key is parsed.
     pub fn load_file(path: &Path) -> Result<Self, String> {
-        let bytes = fs::read(path)
+        let mut bytes = fs::read(path)
             .map_err(|e| format!("cannot read key file '{}': {e}", path.display()))?;
         if bytes.len() == 32 {
             let mut key = [0u8; 32];
             key.copy_from_slice(&bytes);
-            return Ok(KeyHolder { house_key: key });
+            bytes.zeroize();
+            let holder = Self::from_bytes(key);
+            key.zeroize();
+            return Ok(holder);
         }
-        let text = String::from_utf8_lossy(&bytes);
-        Self::from_hex(&text)
+        let mut text = String::from_utf8_lossy(&bytes).into_owned();
+        bytes.zeroize();
+        let out = Self::from_hex(&text);
+        text.zeroize();
+        out
     }
 
     /// The key bytes, crate-visible only (the service is the key holder; a
     /// client or status payload never receives them).
     pub(crate) fn house_key(&self) -> &[u8; 32] {
-        &self.house_key
+        self.house_key.as_bytes()
     }
 
     /// Open the durable embedded handler for `db` with the held key. The key
@@ -82,7 +98,7 @@ impl KeyHolder {
         &self,
         db: &Path,
     ) -> Result<crate::embedded::DurableHandler, jawnql_txn::durable::DurableError> {
-        crate::embedded::DurableHandler::open_default(db, self.house_key())
+        crate::embedded::DurableHandler::open_default(db, self.house_key.as_bytes())
     }
 }
 
@@ -954,6 +970,9 @@ mod tests {
         assert_eq!(from_hex.house_key()[31], 0xff);
         assert!(KeyHolder::from_hex("abcd").is_err());
         assert!(KeyHolder::from_hex(&"zz".repeat(32)).is_err());
+        let err = KeyHolder::from_hex(&"cd".repeat(31)).unwrap_err();
+        assert!(!err.contains("cdcd"), "key error must not echo the key text: {err}");
+        assert_eq!(std::mem::size_of::<KeyHolder>(), 32, "KeyHolder is one HouseKey");
 
         let dir = temp_dir("key");
         let raw = dir.join("raw.key");

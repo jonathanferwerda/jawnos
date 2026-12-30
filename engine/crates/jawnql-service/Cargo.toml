@@ -33,6 +33,7 @@ jawnql-storage = { path = "../jawnql-storage", optional = true }
 jawnql-txn = { path = "../jawnql-txn", optional = true }
 jawnql-repl = { path = "../jawnql-repl", optional = true }
 jawnql-crypto = { path = "../jawnql-crypto" }
+zeroize = "1"
 
 [dev-dependencies]
 jawnql-page = { path = "../jawnql-page" }
