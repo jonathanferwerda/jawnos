@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7922 - jawnql slice 13: in-process capability registry store/search + one-call lookup
 - v0.1.7921 - studio P6 zones: the watch as a zone sink without a second configuration (job 00000199)
 - v0.1.7920 - jawnql slice 5: trigger-free FTS maintenance scaffold
 - v0.1.7919 - asset revision: fall back to the VERSION mtime when the lander marker is absent A peer whose checkout is updated by git (not the lander's asset-revision write) cached code_revision with marker 0 and never refreshed it, so an open page never swapped a landed stylesheet or template; the bespoke IDE window kept the old sheet and its buttons never got the pointer hand. Fall back to the VERSION mtime; t/2285 pins it. Jawn-Job: 00000805

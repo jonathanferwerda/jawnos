@@ -1,0 +1,18 @@
+# Shared registry search cases for slice 13 (job 723).
+# Format: search q=<underscores|-> surface=<s|-> app=<s|-> expect=<name:score,...|-> ;
+# lookup q= surface= expect=<name> (best hit name; its plan must compile
+# to the row's ir and carry the same name) ;
+# fts cap=<name> expect=<name>|<words>|<desc>|<app>|<grp>|<surfaces json>.
+# Scores are hand-derived from _jawncode_row_score (AgentTools.pm);
+# q=- is the empty query (every row at score 0, name order).
+search q=count_mail_threads surface=- app=- expect=mailbox_count_threads:42,mailbox_read_thread:10
+search q=mailbox surface=- app=- expect=mailbox_count_threads:12,mailbox_read_thread:12
+search q=play_music surface=voice app=- expect=music_play_track:36
+search q=morning_lights surface=guide app=- expect=-
+search q=mail surface=- app=music expect=-
+search q=- surface=- app=- expect=lighting_morning_lights:0,mailbox_count_threads:0,mailbox_read_thread:0,music_play_track:0,remote_control:0
+lookup q=read_mail_thread_aloud surface=guide expect=mailbox_read_thread
+lookup q=play_music surface=voice expect=music_play_track
+lookup q=zzz_no_match surface=- expect=-
+fts cap=remote_control expect=remote_control|send a remote command|send a command to a peer machine||remote|["guide","associate","script"]
+fts cap=mailbox_count_threads expect=mailbox_count_threads|count the threads in one mail folder|count the threads in one mail folder|mailbox|comms|["voice","guide"]

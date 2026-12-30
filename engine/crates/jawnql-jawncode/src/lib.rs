@@ -1104,6 +1104,305 @@ impl CapabilityIndexRow {
     }
 }
 
+/// The FTS mirror fields of one registry row, mirroring the
+/// `jawncode_index_fts` columns (`name, words, desc, app, grp,
+/// surfaces`). `surfaces` is the compact JSON array text the SQLite
+/// mirror stores. The slice 5 FTS crate consumes these unchanged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FtsFields {
+    /// Capability name.
+    pub name: String,
+    /// Voice words text.
+    pub words: String,
+    /// Description text.
+    pub desc: String,
+    /// Owning app (empty for tool/atomic rows).
+    pub app: String,
+    /// Voice group.
+    pub grp: String,
+    /// Surfaces as compact JSON array text.
+    pub surfaces: String,
+}
+
+impl CapabilityIndexRow {
+    /// This row's FTS mirror fields.
+    pub fn to_fts_fields(&self) -> FtsFields {
+        let mut surfaces = String::new();
+        json_string_array_into(&self.surfaces, &mut surfaces);
+        FtsFields {
+            name: self.name.clone(),
+            words: self.words.clone(),
+            desc: self.desc.clone(),
+            app: self.app.clone(),
+            grp: self.grp.clone(),
+            surfaces,
+        }
+    }
+
+    /// The searchable text of the row (`name words desc app grp`,
+    /// space-joined): the input a future vector embedding derives
+    /// from, and the text the FTS tokenizer folds.
+    pub fn search_text(&self) -> String {
+        [self.name.as_str(), self.words.as_str(), self.desc.as_str(), self.app.as_str(), self.grp.as_str()]
+            .iter()
+            .filter(|part| !part.is_empty())
+            .copied()
+            .collect::<Vec<&str>>()
+            .join(" ")
+    }
+}
+
+fn fold_text(text: &str) -> String {
+    text.chars().flat_map(|c| c.to_lowercase()).collect()
+}
+
+fn fold_tokens(text: &str) -> Vec<String> {
+    fold_text(text)
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .map(|t| t.to_string())
+        .collect()
+}
+
+fn contains_at_boundary(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return false;
+    }
+    let mut start = 0;
+    while let Some(rel) = haystack[start..].find(needle) {
+        let i = start + rel;
+        let before_ok = i == 0 || !haystack[..i].chars().last().map(|c| c.is_alphanumeric()).unwrap_or(false);
+        let after_idx = i + needle.len();
+        let after_ok = after_idx >= haystack.len()
+            || !haystack[after_idx..].chars().next().map(|c| c.is_alphanumeric()).unwrap_or(false);
+        if before_ok && after_ok {
+            return true;
+        }
+        start = i + 1;
+    }
+    false
+}
+
+/// One row's match score, mirroring `_jawncode_row_score` in
+/// `AgentTools.pm`: exact name 12, name token 6, name substring 2,
+/// words token 5 (else substring 2), desc token 3 (else substring 1),
+/// app exact 4 (else word-boundary 2), group exact 2 (else boundary 1).
+/// Every term contributes. Folding is lowercase + alphanumeric
+/// tokenization; the unicode61 FTS mirror additionally folds
+/// diacritics at the service layer.
+fn registry_row_score(row: &CapabilityIndexRow, terms: &[String]) -> i64 {
+    let name = fold_text(&row.name);
+    let words = fold_text(&row.words);
+    let desc = fold_text(&row.desc);
+    let app = fold_text(&row.app);
+    let group = fold_text(&row.grp);
+    let name_tokens: BTreeSet<String> = fold_tokens(&row.name).into_iter().collect();
+    let word_tokens: BTreeSet<String> = fold_tokens(&row.words).into_iter().collect();
+    let desc_tokens: BTreeSet<String> = fold_tokens(&row.desc).into_iter().collect();
+    let mut score = 0i64;
+    for term in terms {
+        if term.is_empty() {
+            continue;
+        }
+        let mut hit = 0i64;
+        if name == *term {
+            hit += 12;
+        }
+        if name_tokens.contains(term) {
+            hit += 6;
+        }
+        if name != *term && name.contains(term.as_str()) {
+            hit += 2;
+        }
+        if word_tokens.contains(term) {
+            hit += 5;
+        } else if words.contains(term.as_str()) {
+            hit += 2;
+        }
+        if desc_tokens.contains(term) {
+            hit += 3;
+        } else if desc.contains(term.as_str()) {
+            hit += 1;
+        }
+        if app == *term {
+            hit += 4;
+        } else if contains_at_boundary(&app, term) {
+            hit += 2;
+        }
+        if group == *term {
+            hit += 2;
+        } else if contains_at_boundary(&group, term) {
+            hit += 1;
+        }
+        score += hit;
+    }
+    score
+}
+
+/// One search result: the registry row, its compiled plan, and the
+/// score that ranked it. This is the one-call lookup payload: the
+/// service returns the best hit's row plus `plan` without a second
+/// compile round trip.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RegistryHit {
+    /// Score against the query terms (0 for an empty query).
+    pub score: i64,
+    /// The matched registry row.
+    pub row: CapabilityIndexRow,
+    /// The compiled capability (the plan to execute).
+    pub plan: CapabilityDef,
+}
+
+/// The in-process capability registry: compiled capabilities keyed by
+/// name with their `jawncode_index` rows, kept current by upserts
+/// (the change feed replaces a row by name). Search mirrors the Perl
+/// `jawncode_index_search` contract (surface/app filters, score
+/// descending then name, limit clamped 1..=50, default 20); storage
+/// to JDoc/FTS happens through the row encoders when the slice 5/6
+/// service and FTS crates expose their APIs.
+#[derive(Debug, Default, Clone)]
+pub struct CapabilityRegistry {
+    entries: BTreeMap<String, (CapabilityIndexRow, CapabilityDef)>,
+}
+
+impl CapabilityRegistry {
+    /// An empty registry.
+    pub fn new() -> Self {
+        CapabilityRegistry { entries: BTreeMap::new() }
+    }
+
+    /// Build a registry from registry sources (see [`compile_registry`]),
+    /// hashing each capability's containing source text.
+    pub fn from_sources(sources: &[&str]) -> Result<Self, JawncodeError> {
+        let mut registry = CapabilityRegistry::new();
+        for source in sources {
+            registry.add_source(source)?;
+        }
+        Ok(registry)
+    }
+
+    /// Compile one source and upsert every capability it defines.
+    /// Returns how many were stored.
+    pub fn add_source(&mut self, source_text: &str) -> Result<usize, JawncodeError> {
+        let defs = compile_program(source_text)?;
+        let count = defs.len();
+        for def in defs {
+            self.insert(&def, source_text);
+        }
+        Ok(count)
+    }
+
+    /// Upsert one compiled capability under its name, encoding its
+    /// registry row from `source_text`.
+    pub fn insert(&mut self, def: &CapabilityDef, source_text: &str) {
+        let row = CapabilityIndexRow::from_definition(def, source_text);
+        self.entries.insert(def.name.clone(), (row, def.clone()));
+    }
+
+    /// Remove one capability by name; true when it was present.
+    pub fn remove(&mut self, name: &str) -> bool {
+        self.entries.remove(name).is_some()
+    }
+
+    /// The registry row for one name, when stored.
+    pub fn get(&self, name: &str) -> Option<&CapabilityIndexRow> {
+        self.entries.get(name).map(|(row, _)| row)
+    }
+
+    /// The compiled plan for one name, when stored.
+    pub fn plan(&self, name: &str) -> Option<&CapabilityDef> {
+        self.entries.get(name).map(|(_, def)| def)
+    }
+
+    /// How many capabilities are stored.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether the registry is empty.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// All rows, in name order.
+    pub fn rows(&self) -> Vec<&CapabilityIndexRow> {
+        self.entries.values().map(|(row, _)| row).collect()
+    }
+
+    /// Search by explicit terms, mirroring `jawncode_index_search`:
+    /// optional exact `surface` membership and `app` filters, score
+    /// descending then name ascending, `limit` clamped to 1..=50
+    /// (0 means the default 20). Rows scoring 0 are dropped when
+    /// terms are given; an empty term list returns every row at
+    /// score 0 in name order.
+    pub fn search_terms(
+        &self,
+        terms: &[&str],
+        surface: Option<&str>,
+        app: Option<&str>,
+        limit: usize,
+    ) -> Vec<RegistryHit> {
+        let folded: Vec<String> = terms
+            .iter()
+            .map(|t| fold_text(t).trim().to_string())
+            .filter(|t| !t.is_empty())
+            .collect();
+        let limit = if limit == 0 { 20 } else { limit.clamp(1, 50) };
+        let mut hits: Vec<RegistryHit> = Vec::new();
+        for (row, def) in self.entries.values() {
+            if let Some(surface) = surface {
+                if !row.surfaces.iter().any(|s| s == surface) {
+                    continue;
+                }
+            }
+            if let Some(app) = app {
+                if row.app != app {
+                    continue;
+                }
+            }
+            let score = if folded.is_empty() { 0 } else { registry_row_score(row, &folded) };
+            if !folded.is_empty() && score <= 0 {
+                continue;
+            }
+            hits.push(RegistryHit { score, row: row.clone(), plan: def.clone() });
+        }
+        hits.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.row.name.cmp(&b.row.name)));
+        hits.truncate(limit);
+        hits
+    }
+
+    /// Search by query text: the text is folded and tokenized on
+    /// non-alphanumeric boundaries, then ranked like `search_terms`.
+    pub fn search(
+        &self,
+        query: &str,
+        surface: Option<&str>,
+        app: Option<&str>,
+        limit: usize,
+    ) -> Vec<RegistryHit> {
+        let tokens = fold_tokens(query);
+        let refs: Vec<&str> = tokens.iter().map(|t| t.as_str()).collect();
+        self.search_terms(&refs, surface, app, limit)
+    }
+
+    /// The one-call lookup: the best capability for `query` on
+    /// `surface`, with its compiled plan attached, when anything
+    /// scores above zero.
+    pub fn lookup_best(&self, query: &str, surface: Option<&str>) -> Option<RegistryHit> {
+        self.search(query, surface, None, 1).into_iter().next()
+    }
+
+    /// Every row as a JSONL document (name order), the spelling the
+    /// change-feed importer and the fixtures share.
+    pub fn to_jsonl(&self) -> String {
+        self.entries
+            .values()
+            .map(|(row, _)| row.to_json_line())
+            .collect::<Vec<String>>()
+            .join("\n")
+    }
+}
+
 fn clause_string(items: &[Sexpr], idx: usize) -> Option<String> {
     match items.get(idx) {
         Some(Sexpr::Str(text)) => Some(text.clone()),
@@ -2871,6 +3170,103 @@ mod tests {
             assert!(row.ir.starts_with("(define-capability"));
             assert_eq!(row.source_hash.len(), 64);
         }
+    }
+
+    fn registry_fixture() -> CapabilityRegistry {
+        let source = include_str!("../../../../t/fixtures/jawnql-jawncode-registry.jawncode");
+        CapabilityRegistry::from_sources(&[source]).unwrap()
+    }
+
+    #[test]
+    fn registry_cases_match_shared_expectations() {
+        let cases = include_str!("../../../../t/fixtures/jawnql-jawncode-registry.txt");
+        let registry = registry_fixture();
+        assert_eq!(registry.len(), 5);
+        let mut ran = 0;
+        for line in cases.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            ran += 1;
+            let mut fields: BTreeMap<String, String> = BTreeMap::new();
+            for token in line.split_whitespace().skip(1) {
+                if let Some((k, v)) = token.split_once('=') {
+                    fields.insert(k.to_string(), v.to_string());
+                }
+            }
+            // The fts expect value contains spaces (words/desc text):
+            // it runs to the end of the line.
+            if line.starts_with("fts ") {
+                if let Some(pos) = line.find(" expect=") {
+                    fields.insert("expect".to_string(), line[pos + 8..].to_string());
+                }
+            }
+            let opt = |k: &str| fields.get(k).filter(|v| v.as_str() != "-").map(|v| v.as_str());
+            let query = opt("q").map(|q| q.replace('_', " ")).unwrap_or_default();
+            match line.split_whitespace().next().unwrap() {
+                "search" => {
+                    let hits = registry.search(&query, opt("surface"), opt("app"), 0);
+                    let got: Vec<String> =
+                        hits.iter().map(|h| format!("{}:{}", h.row.name, h.score)).collect();
+                    let want = fields["expect"].clone();
+                    let want = if want == "-" { Vec::new() } else { want.split(',').map(|s| s.to_string()).collect() };
+                    assert_eq!(got, want, "search line: {line}");
+                }
+                "lookup" => {
+                    let hit = registry.lookup_best(&query, opt("surface"));
+                    let want = &fields["expect"];
+                    if want == "-" {
+                        assert!(hit.is_none(), "lookup line: {line}");
+                    } else {
+                        let hit = hit.unwrap_or_else(|| panic!("lookup line: {line}"));
+                        assert_eq!(hit.row.name, *want, "lookup line: {line}");
+                        assert_eq!(hit.plan.name, *want, "lookup plan name: {line}");
+                        assert_eq!(hit.plan.to_canonical(), hit.row.ir, "lookup plan ir: {line}");
+                        assert!(hit.score > 0, "lookup scored: {line}");
+                    }
+                }
+                "fts" => {
+                    let row = registry.get(&fields["cap"]).unwrap();
+                    let fts = row.to_fts_fields();
+                    let got = format!(
+                        "{}|{}|{}|{}|{}|{}",
+                        fts.name, fts.words, fts.desc, fts.app, fts.grp, fts.surfaces
+                    );
+                    assert_eq!(got, fields["expect"], "fts line: {line}");
+                    assert!(row.search_text().contains(&row.words) || row.words.is_empty());
+                }
+                other => panic!("unknown registry case kind {other}"),
+            }
+        }
+        assert!(ran >= 10, "the shared registry cases actually ran ({ran})");
+    }
+
+    #[test]
+    fn registry_upsert_replace_remove_and_jsonl() {
+        let mut registry = CapabilityRegistry::new();
+        assert!(registry.is_empty());
+        let src = "(define-capability (demo_one) (words \"one\") (desc \"first\") (does (tool \"demo_one\")))";
+        assert_eq!(registry.add_source(src).unwrap(), 1);
+        assert_eq!(registry.get("demo_one").unwrap().desc, "first");
+        let edited = "(define-capability (demo_one) (words \"one\") (desc \"second\") (does (tool \"demo_one\")))";
+        registry.add_source(edited).unwrap();
+        assert_eq!(registry.len(), 1, "upsert by name replaces");
+        assert_eq!(registry.get("demo_one").unwrap().desc, "second");
+        assert_ne!(
+            registry.get("demo_one").unwrap().source_hash,
+            CapabilityIndexRow::from_definition(
+                &compile_program(src).unwrap()[0],
+                src
+            )
+            .source_hash
+        );
+        let jsonl = registry.to_jsonl();
+        assert_eq!(jsonl.lines().count(), 1);
+        assert!(jsonl.starts_with("{\"app\":\"\""));
+        assert!(registry.remove("demo_one"));
+        assert!(!registry.remove("demo_one"));
+        assert!(registry.lookup_best("one", None).is_none());
     }
 
     #[derive(Default)]

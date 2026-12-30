@@ -715,9 +715,9 @@ to_canonical`) and the crate's `golden_fixture_matches_shared_canonical` test
 renders the same fixture in Rust; both must equal the `.canonical` lines.
 The Perl caller supplies `action_kind`/`tool_kind` as `capability_lang_
 golden_compile` does (effect inference stays a caller/policy decision); the
-Rust compiler records the declared effect. Remaining for slice 13: storing/
-searching the registry rows below through the slice 5/6 crates and the
-Guide/voice one-call lookup.
+Rust compiler records the declared effect. Remaining for slice 13: wiring
+the registry store/search into the slice 5/6 service at the boundary
+(lookup opcode + FTS rows) and the Guide/voice one-call lookup there.
 
 Structured `when`/`every` and the schedule VM are at parity too:
 `Condition`/`Schedule` in the crate mirror `_cap_lang_condition` /
@@ -754,6 +754,24 @@ by `t/fixtures/jawnql-jawncode-index.{jawncode,jsonl}`. The
 `jawncode_index_fts` columns, so the FTS/vector rows derive from the
 same values once the slice 5/6 crates land; until then nothing in
 `jawnql-service` or `jawnql-fts` is touched.
+
+`CapabilityRegistry` is the in-process store behind that split: rows and
+their compiled plans keyed by name (upsert replaces, the change-feed
+shape), `search`/`search_terms` mirroring `jawncode_index_search`
+(surface/app filters, limit clamped 1–50 with default 20, score
+descending then name — weights from `_jawncode_row_score`: exact name 12,
+name token 6, name substring 2, words token 5 else substring 2, desc
+token 3 else 1, app exact 4 else boundary 2, group exact 2 else
+boundary 1), and `lookup_best(query, surface)` returning the best hit
+with its compiled plan in one call. Row serializers for the service
+boundary: `to_jdoc()`, `to_json_line()`/`CapabilityRegistry::to_jsonl()`,
+`to_fts_fields()` (the `jawncode_index_fts` columns, surfaces as compact
+JSON text) and `search_text()` (the vector/FTS input text). Pinned by
+`t/fixtures/jawnql-jawncode-registry.{jawncode,txt}`. Folding here is
+lowercase + alphanumeric tokenization; the unicode61 mirror folds
+diacritics at the service layer. Wiring the store/search into
+`jawnql-service` (lookup opcode) and `jawnql-fts` is coordinated with
+their owners and not done in this crate.
 
 The same pipeline is pinned separately by
 `scripts/jawncode_emit_registry.pl`: the checked-in

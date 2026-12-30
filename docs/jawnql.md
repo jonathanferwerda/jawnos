@@ -441,13 +441,17 @@ registries). The registry row shape is also drafted natively:
 the `jawncode_index` JDoc row (`name`, `words`, `desc`, `app`, `grp`,
 `surfaces`, `source_hash`, compiled `ir`, `examples`), pinned by
 `t/fixtures/jawnql-jawncode-index.{jawncode,jsonl}` — the same fields the
-FTS/vector rows will derive from, once slices 5/6 land. Remaining under job
-00000723: storing/searching those rows through the slice 5/6 service and FTS crates
+FTS/vector rows will derive from, once slices 5/6 land. The in-process
+store/search is also landed: `CapabilityRegistry` keeps rows + compiled
+plans by name with the Perl search contract (weights, surface/app
+filters, limit) and a one-call `lookup_best` returning the best
+capability plus its compiled plan; `to_fts_fields()`/`search_text()` are
+the serialization helpers for the slice 5/6 wiring. Remaining under job
+00000723: wiring that store/search into the slice 5/6 service and FTS crates
 (kept current by the change feed and
 `scripts/jawncode_emit_registry.pl`), read capabilities/programs lowering
 to query IR, and the Guide/voice one-call
-best-capability-plus-plan lookup (which needs the slice 5/6 service and FTS
-crates, coordinated with their owners). No `Jawn-Job:` trailer lands until
+best-capability-plus-plan lookup at the service boundary (coordinated with their owners). No `Jawn-Job:` trailer lands until
 that acceptance is met.
 
 ### SQLite comparison scorecard
