@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7896 - jawnql slice 13: draft the jawncode_index JDoc row encoder
 - v0.1.7895 - jawnql slice 6 part 4: phone foreground-service seam - foreground module: ForegroundState key=value state file with notification   text; ForegroundService atomic start/observe_power/stop driving the   AdaptiveCache policy (battery shrinks cache and defers maintenance). - PowerState::from_config/as_config shared daemon/state spelling. - jawnqld --state-file PATH writes the state for the Android wrapper. - tests and docs/jawnql.md updated. Jawn-Job: 783
 - v0.1.7894 - jawnql slice 5: storage page segment placement bridge
 - v0.1.7893 - Claim board: follow the remote coding host, Progress by job number, nest slice sub-jobs

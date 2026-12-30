@@ -1,0 +1,62 @@
+; Fixture for the jawncode_index JDoc row encoder (slice 13, job 723).
+; Forms are separated by a line containing only ";; ===". The crate test
+; compiles each chunk on its own, encodes its CapabilityIndexRow with
+; the trimmed chunk as the source text, and compares the JSONL line
+; with jawnql-jawncode-index.jsonl. The three forms mirror the golden
+; corpus shapes (app read with example, guide tool, atomic policy).
+(define-capability (mailbox_count_threads)
+  (words "count threads in a folder")
+  (desc "count threads in a folder")
+  (effect :read)
+  (group :comms)
+  (route "/manager/mailbox/count")
+  (method "get")
+  (surfaces :voice :guide :associate :script)
+  (applies :computer :server)
+  (returns "the count, spoken")
+  (answers "how many threads are in my inbox?")
+  (cost :fast)
+  (scope :local)
+  (permission :member)
+  (speech builtin)
+  (slots
+    (folder string "inbox, starred, drafts, sent, outbox, archive, trash or contacts" required "which folder")
+  )
+  (verify
+    (do "count")
+    (equals "$expected")
+    (miss "the count changed")
+  )
+  (does (app "mailbox" "count_threads" (folder $folder)))
+  (example "how many threads in my inbox?" (folder "inbox"))
+)
+;; ===
+(define-capability (measure)
+  (words "measure something")
+  (desc "measure something")
+  (effect :read)
+  (slots
+    (name string "what to measure")
+  )
+  (does (tool "measure" (name $name)))
+)
+;; ===
+(define-capability (remote_control)
+  (words "send a remote command")
+  (desc "send a command to a peer machine")
+  (effect :read)
+  (group :remote)
+  (route "/manager/remote/send")
+  (method "POST")
+  (function "remote_command_send")
+  (source "remote_control")
+  (returns "the peer answer")
+  (answers "send that to the office machine")
+  (cost :batch)
+  (scope :peer)
+  (permission :trusted)
+  (confirm "1")
+  (slots
+    (target string "the peer machine" required "which peer")
+  )
+)

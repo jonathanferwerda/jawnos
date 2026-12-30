@@ -430,11 +430,18 @@ golden corpus (`t/fixtures/jawnql-jawncode-golden.{jawncode,canonical}`) that
 the Rust compiler and `CapabilityLang.pm` both render to the same canonical IR
 (the full emitted-registry clause vocabulary, including `verify` variants and
 atomic policy forms; `t/jawnql-jawncode.t` + the crate unit tests pin both
-sides). Remaining under job 00000723: structured `when`/`every` condition and
+sides). The registry row shape is also drafted natively:
+`CapabilityIndexRow` in `jawnql-jawncode` encodes one compiled capability as
+the `jawncode_index` JDoc row (`name`, `words`, `desc`, `app`, `grp`,
+`surfaces`, `source_hash`, compiled `ir`, `examples`), pinned by
+`t/fixtures/jawnql-jawncode-index.{jawncode,jsonl}` — the same fields the
+FTS/vector rows will derive from, once slices 5/6 land. Remaining under job
+00000723: structured `when`/`every` condition and
 schedule parity against `JawncodeVm.pm` (`schedule_next`/`due`/`plan`),
-compiling the whole emitted registry in Rust at the service boundary, the
-capability registry stored as JDoc/FTS/vector rows kept current by the change
-feed and `scripts/jawncode_emit_registry.pl`, and the Guide/voice one-call
+compiling the whole emitted registry in Rust at the service boundary,
+storing/searching those rows through the slice 5/6 service and FTS crates
+(kept current by the change feed and
+`scripts/jawncode_emit_registry.pl`), and the Guide/voice one-call
 best-capability-plus-plan lookup (which needs the slice 5/6 service and FTS
 crates, coordinated with their owners). No `Jawn-Job:` trailer lands until
 that acceptance is met.

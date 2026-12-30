@@ -1698,6 +1698,7 @@ name = "jawnql-jawncode"
 version = "0.1.0"
 dependencies = [
  "jawnql-types",
+ "sha2",
 ]
 
 [[package]]

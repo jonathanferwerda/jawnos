@@ -718,7 +718,24 @@ golden_compile` does (effect inference stays a caller/policy decision); the
 Rust compiler records the declared effect. Remaining for slice 13: compiling
 the whole emitted corpus in Rust (needs the same caller kind maps at the
 service boundary), the structured `when`/`every` condition+schedule VM
-parity against `JawncodeVm.pm`, and the registry stored as JDoc rows.
+parity against `JawncodeVm.pm`, and storing/searching the registry rows
+below through the slice 5/6 crates.
+
+The registry row shape is `CapabilityIndexRow` in the same crate (the
+native twin of the `jawncode_index` compact row in `AgentTools.pm`):
+`name`, `words` (space-joined), `desc`, `app` (the `does` app-prim's app,
+empty for tool/atomic rows), `grp`, `surfaces`, `source_hash` (SHA-256 of
+the capability's source form text, as the Perl row hashes its spec
+source), `ir` (the canonical compiled form above), and `examples` (the
+example utterance texts; their slot args ride inside `ir`).
+`from_definition(def, source_text)` encodes a compiled capability;
+`to_jdoc()` is the typed document the service will store, and
+`to_json_line()` is the deterministic sorted-key JSONL spelling pinned
+by `t/fixtures/jawnql-jawncode-index.{jawncode,jsonl}`. The
+`name`/`words`/`desc`/`app`/`grp`/`surfaces` fields are exactly the
+`jawncode_index_fts` columns, so the FTS/vector rows derive from the
+same values once the slice 5/6 crates land; until then nothing in
+`jawnql-service` or `jawnql-fts` is touched.
 
 The same pipeline is pinned separately by
 `scripts/jawncode_emit_registry.pl`: the checked-in

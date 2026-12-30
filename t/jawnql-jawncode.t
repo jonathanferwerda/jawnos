@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-jawncode engine/crates/jawnql-jawncode/src/lib.rs lib/JawnOS/Domain/CapabilityLang.pm t/fixtures/jawnql-jawncode-golden.jawncode t/fixtures/jawnql-jawncode-golden.canonical
+# tests-for: engine/crates/jawnql-jawncode engine/crates/jawnql-jawncode/src/lib.rs lib/JawnOS/Domain/CapabilityLang.pm t/fixtures/jawnql-jawncode-golden.jawncode t/fixtures/jawnql-jawncode-golden.canonical t/fixtures/jawnql-jawncode-index.jawncode t/fixtures/jawnql-jawncode-index.jsonl
 # covers:    jawnql slice 13 (job 723) part 1: the s-expression reader
 #            (; comments, strings, :keywords, $vars, quasiquote), the
 #            defmacro expander (collected-first, duplicate refusal,
@@ -16,6 +16,12 @@
 #            capability_lang_golden_compile does; the Rust compiler
 #            records the declared effect, so the fixture declares one
 #            on every capability.
+#            Registry rows (part 3): CapabilityIndexRow encodes a compiled
+#            capability as the jawncode_index JDoc shape (name, words, desc,
+#            app, grp, surfaces, source hash, compiled IR, examples);
+#            t/fixtures/jawnql-jawncode-index.{jawncode,jsonl} pins the
+#            encoder in Rust. Storage/search wiring waits on the slice
+#            5/6 service and FTS crates.
 
 use strict;
 use warnings;
@@ -62,6 +68,13 @@ like($lib, qr/Does::None/, 'atomic (no-does) capability form is carried');
 like($lib, qr/fn compile_verify\(/, 'verify spec compiler is present');
 like($lib, qr/golden_fixture_matches_shared_canonical/, 'the shared golden fixture is exercised in Rust');
 like($lib, qr/jawnql-jawncode-golden\.jawncode/, 'the Rust test reads the shared fixture source');
+like($lib, qr/pub struct CapabilityIndexRow/, 'the registry row type is public');
+like($lib, qr/pub const INDEX_COLLECTION/, 'the registry collection name is public');
+like($lib, qr/pub fn from_definition\(/, 'the registry row encoder is public');
+like($lib, qr/pub fn to_jdoc\(/, 'the JDoc encoder is public');
+like($lib, qr/pub fn to_json_line\(/, 'the JSONL encoder is public');
+like($lib, qr/index_fixture_matches_shared_jsonl/, 'the index fixture is exercised in Rust');
+like($cargo_toml, qr/^sha2 = /m, 'the crate depends on sha2 for source hashes');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

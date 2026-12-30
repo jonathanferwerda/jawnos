@@ -887,6 +887,159 @@ impl CapabilityDef {
     }
 }
 
+/// Native collection the capability registry rows live in. The name
+/// matches the SQLite mirror (`jawncode_index` in `database/schema.sql`)
+/// so the change feed and the service name one collection everywhere.
+pub const INDEX_COLLECTION: &str = "jawncode_index";
+
+/// Registry row schema version, matching `$JAWNCODE_INDEX_SCHEMA` in
+/// `AgentTools.pm`. Bump it when a row field changes meaning; the
+/// change-feed importer refuses rows from other versions.
+pub const INDEX_SCHEMA_VERSION: u32 = 1;
+
+/// One capability-registry row in its native JDoc shape: the fields the
+/// Guide/voice lookup scores and filters on, plus the compiled IR the
+/// service executes. This is the draft row shape for slice 13; storing
+/// and searching these rows (FTS/vector) lands with the slice 5/6
+/// service and FTS crates, which consume `to_jdoc` unchanged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CapabilityIndexRow {
+    /// Capability name (the primary key, as in `jawncode_index`).
+    pub name: String,
+    /// Voice words as one space-joined text (the `words` column).
+    pub words: String,
+    /// Description prose (the `desc` column).
+    pub desc: String,
+    /// Owning app: the `does` app-prim's app, or empty for tool/atomic
+    /// capabilities (mirrors `_agent_tool_definition_app`).
+    pub app: String,
+    /// Voice group (`grp`, `group` being reserved in SQL).
+    pub grp: String,
+    /// Surfaces the capability is offered on.
+    pub surfaces: Vec<String>,
+    /// SHA-256 hex of the capability's source form text (mirrors
+    /// `sha256_hex($source)` in the Perl compact row). The caller owns
+    /// the exact source text (emitter output or change-feed spec), so
+    /// a source edit is visible as a hash change.
+    pub source_hash: String,
+    /// The compiled IR in canonical spelling (`to_canonical`).
+    pub ir: String,
+    /// Example utterance texts (their slot args ride inside `ir`).
+    pub examples: Vec<String>,
+}
+
+fn json_escape_into(text: &str, out: &mut String) {
+    out.push('"');
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+fn json_string_array_into(items: &[String], out: &mut String) {
+    out.push('[');
+    for (idx, item) in items.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        json_escape_into(item, out);
+    }
+    out.push(']');
+}
+
+impl CapabilityIndexRow {
+    /// Encode one compiled capability as a registry row. `source_text`
+    /// is that capability's source form text, hashed verbatim for
+    /// `source_hash`; `ir` is the canonical compiled form.
+    pub fn from_definition(def: &CapabilityDef, source_text: &str) -> Self {
+        use sha2::Digest;
+        let digest = sha2::Sha256::digest(source_text.as_bytes());
+        CapabilityIndexRow {
+            name: def.name.clone(),
+            words: def.words.join(" "),
+            desc: def.desc.clone(),
+            app: match &def.does {
+                Does::App { app, .. } => app.clone(),
+                Does::Tool { .. } | Does::None => String::new(),
+            },
+            grp: def.group.clone().unwrap_or_default(),
+            surfaces: def.surfaces.clone(),
+            source_hash: digest.iter().map(|b| format!("{:02x}", b)).collect(),
+            ir: def.to_canonical(),
+            examples: def.examples.iter().map(|e| e.text.clone()).collect(),
+        }
+    }
+
+    /// The row as a typed JDoc document (sorted keys, via
+    /// `jawnql_types::Value::object_from`). This is the value the
+    /// service stores; FTS/vector rows derive from the same fields
+    /// (`name`, `words`, `desc`, `app`, `grp`, `surfaces` mirror the
+    /// `jawncode_index_fts` columns).
+    pub fn to_jdoc(&self) -> jawnql_types::Value {
+        let texts = |items: &[String]| {
+            jawnql_types::Value::Array(
+                items.iter().map(|i| jawnql_types::Value::Text(i.clone())).collect(),
+            )
+        };
+        jawnql_types::Value::object_from(vec![
+            ("name".to_string(), jawnql_types::Value::Text(self.name.clone())),
+            ("words".to_string(), jawnql_types::Value::Text(self.words.clone())),
+            ("desc".to_string(), jawnql_types::Value::Text(self.desc.clone())),
+            ("app".to_string(), jawnql_types::Value::Text(self.app.clone())),
+            ("grp".to_string(), jawnql_types::Value::Text(self.grp.clone())),
+            ("surfaces".to_string(), texts(&self.surfaces)),
+            ("source_hash".to_string(), jawnql_types::Value::Text(self.source_hash.clone())),
+            ("ir".to_string(), jawnql_types::Value::Text(self.ir.clone())),
+            ("examples".to_string(), texts(&self.examples)),
+        ])
+    }
+
+    /// The row as one deterministic JSONL line: keys sorted
+    /// (`app`, `desc`, `examples`, `grp`, `ir`, `name`, `source_hash`,
+    /// `surfaces`, `words`), no spaces. This is the fixture/wire
+    /// spelling the golden tests compare; storage uses `to_jdoc`.
+    pub fn to_json_line(&self) -> String {
+        let mut out = String::from("{");
+        let field = |key: &str, out: &mut String, first: &mut bool| {
+            if !*first {
+                out.push(',');
+            }
+            *first = false;
+            json_escape_into(key, out);
+            out.push(':');
+        };
+        let mut first = true;
+        field("app", &mut out, &mut first);
+        json_escape_into(&self.app, &mut out);
+        field("desc", &mut out, &mut first);
+        json_escape_into(&self.desc, &mut out);
+        field("examples", &mut out, &mut first);
+        json_string_array_into(&self.examples, &mut out);
+        field("grp", &mut out, &mut first);
+        json_escape_into(&self.grp, &mut out);
+        field("ir", &mut out, &mut first);
+        json_escape_into(&self.ir, &mut out);
+        field("name", &mut out, &mut first);
+        json_escape_into(&self.name, &mut out);
+        field("source_hash", &mut out, &mut first);
+        json_escape_into(&self.source_hash, &mut out);
+        field("surfaces", &mut out, &mut first);
+        json_string_array_into(&self.surfaces, &mut out);
+        field("words", &mut out, &mut first);
+        json_escape_into(&self.words, &mut out);
+        out.push('}');
+        out
+    }
+}
+
 fn clause_string(items: &[Sexpr], idx: usize) -> Option<String> {
     match items.get(idx) {
         Some(Sexpr::Str(text)) => Some(text.clone()),
@@ -1779,6 +1932,57 @@ mod tests {
         assert_eq!(remote.does, Does::None);
         let self_test = defs.iter().find(|d| d.name == "run_self_test").unwrap();
         assert_eq!(self_test.words.len(), 2);
+    }
+
+    #[test]
+    fn index_fixture_matches_shared_jsonl() {
+        // Slice 13 registry rows: each chunk of the shared fixture is
+        // compiled alone and encoded with the trimmed chunk as its
+        // source text; the JSONL lines must match the fixture exactly.
+        let source = include_str!("../../../../t/fixtures/jawnql-jawncode-index.jawncode");
+        let expected = include_str!("../../../../t/fixtures/jawnql-jawncode-index.jsonl");
+        let lines: Vec<&str> = expected.lines().filter(|l| !l.trim().is_empty()).collect();
+        let chunks: Vec<&str> = source.split("\n;; ===\n").collect();
+        assert_eq!(chunks.len(), lines.len(), "one chunk per expected row");
+        assert_eq!(INDEX_COLLECTION, "jawncode_index");
+        assert_eq!(INDEX_SCHEMA_VERSION, 1);
+        for (chunk, line) in chunks.iter().zip(lines.iter()) {
+            let text = chunk.trim();
+            let defs = compile_program(text).unwrap();
+            assert_eq!(defs.len(), 1, "each fixture chunk is one capability");
+            let row = CapabilityIndexRow::from_definition(&defs[0], text);
+            assert_eq!(row.to_json_line(), *line);
+            assert_eq!(row.source_hash.len(), 64, "sha256 hex");
+            // The typed JDoc carries the same fields/values.
+            let doc = row.to_jdoc();
+            assert_eq!(doc.get_key("name"), Some(&jawnql_types::Value::Text(row.name.clone())));
+            assert_eq!(doc.get_key("app"), Some(&jawnql_types::Value::Text(row.app.clone())));
+            assert_eq!(doc.get_key("grp"), Some(&jawnql_types::Value::Text(row.grp.clone())));
+            assert_eq!(doc.get_key("ir"), Some(&jawnql_types::Value::Text(row.ir.clone())));
+            assert_eq!(
+                doc.get_key("source_hash"),
+                Some(&jawnql_types::Value::Text(row.source_hash.clone()))
+            );
+        }
+    }
+
+    #[test]
+    fn index_row_derivations_match_perl_compact_row() {
+        // app comes from the does app-prim only; a tool row's app is
+        // empty, an atomic policy row keeps its group, and editing the
+        // source text changes the hash (the change-feed signal).
+        let app_src = "(define-capability (demo_count) (words \"count\") (desc \"count\") (does (app \"mailbox\" \"count\")))";
+        let defs = compile_program(app_src).unwrap();
+        let row = CapabilityIndexRow::from_definition(&defs[0], app_src);
+        assert_eq!(row.app, "mailbox");
+        assert_eq!(row.grp, "records");
+        let edited = CapabilityIndexRow::from_definition(&defs[0], "(define-capability (demo_count))");
+        assert_ne!(row.source_hash, edited.source_hash);
+        let tool_src = "(define-capability (demo_find) (words \"find\") (desc \"find\") (does (tool \"find\")))";
+        let defs = compile_program(tool_src).unwrap();
+        let row = CapabilityIndexRow::from_definition(&defs[0], tool_src);
+        assert_eq!(row.app, "");
+        assert!(row.to_json_line().starts_with("{\"app\":\"\""));
     }
 
     #[derive(Default)]
