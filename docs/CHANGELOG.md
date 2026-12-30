@@ -5,6 +5,9 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8000 - docs gate: accept verify_change sibling include path
+- verify_change: include the checked file's own directory on @INC
+- app: move the Android app into android/ (clean-room, monorepo paths)
 - v0.1.7999 - jawnql-storage: pin WAL-LSN checkpoint-recycle floor with a storage regression (job 00000811)
 - v0.1.7998 - Slice gate: ignore shared doc/test/hot paths so parallel slices are not blocked; document narrow window paths and one active slice thread plus peasants job_gate now skips shared hot/prose/test path pairs (same take_path_shared rule take applies) while genuinely shared code paths still block. Docs record narrowing each job's --paths to its disjoint window and running one active slice thread with peasant workers on child jobs. Jawn-Job: 00000857
 - v0.1.7997 - Coding run budget resets on a progress write with a lifetime cap (MCP parity); agent name in the IDE header and claim board Jawn-Job: 856
