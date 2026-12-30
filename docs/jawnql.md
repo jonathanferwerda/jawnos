@@ -880,7 +880,7 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   Remaining: SQL lowering to the IR, CTEs/views and the
   `sqlite_master`/`pragma` shims with the query-core slice (703).
 
-  **Perl-side typed-normalization entry (2026-12-29, job 00000704 / jawnql-s4, branch `agent/jawnql-s4`).** Landed the catalog brain the SQLite importer (slice 10, job 00000710) calls instead of duplicating affinity rules: public `subs::data_catalog_normalized_type($declared_type,$column_name)` in `lib/JawnOS/Domain/DataCatalog.pm` (pure, no DB handle; returns `epoch_ms|duration_ms|money|integer|real|numeric|text|blob`; semantic epoch/duration/money name hints win over declared-type SQLite affinity from `_data_catalog_type_affinity`), exposed per live column as the additive `native_type` hint from `data_catalog_column`; the two subs are mapped in `lib/JawnOS/Domain/Loader.pm` (t/91 both directions). Storage mapping for the importer: epoch_ms/duration_ms/integer to INTEGER, money/real/numeric to REAL, text to TEXT, blob to BLOB. Tests: `t/666-data-catalog.t`, `t/91-domain-loader-qa.t`, `t/49-cross-package-subs.t`, `t/667-data-query.t`, `t/00-load.t`; 19 claiming files / 999 assertions green in the jawnql-s4 worktree. This is the import/catalog half only; slice 4 / job 00000704 is NOT complete and carries no Jawn-Job trailer. Remaining: engine-side SQL lowering to the query IR, CTEs/views, the actual `sqlite_master`/`pragma` shim execution in jawnql-planner/exec/functions and jawnql-storage with query-core slice 703 (Fran), the full join/subquery/IN/EXISTS/UNION/aggregate/JSON1/date breadth over legacy text and native documents, end-to-end live-schema/data import parity with typed normalization, and the jawnql-vs-SQLite scorecard row (`docs/jawnql-scorecard.md`).
+  **Perl-side typed-normalization entry (2026-12-29, job 00000704 / jawnql-s4, branch `agent/jawnql-s4`).** Landed the catalog brain the SQLite importer (slice 10, job 00000710) calls instead of duplicating affinity rules: public `subs::data_catalog_normalized_type($declared_type,$column_name)` in `lib/JawnOS/Domain/DataCatalog.pm` (pure, no DB handle; returns `epoch_ms|duration_ms|money|integer|real|numeric|text|blob`; semantic epoch/duration/money name hints win over declared-type SQLite affinity from `_data_catalog_type_affinity`), exposed per live column as the additive `native_type` hint from `data_catalog_column`; the two subs are mapped in `lib/JawnOS/Domain/Loader.pm` (t/91 both directions). Storage mapping for the importer: epoch_ms/duration_ms/integer to INTEGER, money/real/numeric to REAL, text to TEXT, blob to BLOB. Tests: `t/666-data-catalog.t`, `t/91-domain-loader-qa.t`, `t/49-cross-package-subs.t`, `t/667-data-query.t`, `t/00-load.t`; 19 claiming files / 999 assertions green in the jawnql-s4 worktree. This is the import/catalog half only; slice 4 / job 00000704 is NOT complete and carries no Jawn-Job trailer. Remaining: engine-side SQL lowering to the query IR, CTEs/views, the actual `sqlite_master`/`pragma` shim execution in jawnql-planner/exec/functions and jawnql-storage with query-core slice 703 (Fran), the full join/subquery/IN/EXISTS/UNION/aggregate/JSON1/date breadth over legacy text and native documents, end-to-end live-schema/data import parity with typed normalization, and the jawnql-vs-SQLite scorecard row (`docs/jawnql-scorecard.md`). Job 00000838 added the concrete public importer adapter `subs::data_catalog_import_normalizer($table,$column,$declared,$storage,$value)` in `DataCatalog.pm`: it applies `data_catalog_normalized_type` and returns typed `{t,v}` per the storage mapping (NULL stays null, empty string stays text, integer/real decimal text canonical, anything that does not fit falls back to the SQLite storage class), is mapped in `Loader.pm` (t/91 both directions), and the importer writes the additive `native_type` hint on every manifest column; tested in `t/666-data-catalog.t` and through `scripts/jawnql_import_sqlite.pl --normalizer subs::data_catalog_import_normalizer` in `t/jawnql-import-sqlite.t`.
 
 **Slice 6 service part 2 (2026-12-29, job 706, branch `agent/jawnql-service`).**
 Building on the part 1 protocol/session/status core in `jawnql-service`, this
@@ -1077,14 +1077,21 @@ recomputes the schema hash and every table's row count/hash, checks every bundle
 file's hash/count/hash and exits 1 naming any mismatch; `--tables` produces a
 partial bundle and `--normalizer Module::function` gives the typed-normalization
 entry point for DataQuery/DataCatalog hints (verify resolves the recorded
-normalizer automatically). `t/jawnql-import-sqlite.t` pins 69 assertions
+normalizer automatically); `--normalizer subs::data_catalog_import_normalizer`
+(job 00000838) applies the catalog's `data_catalog_normalized_type` mapping
+per cell, and every manifest column carries the additive `native_type` hint
+(epoch_ms/duration_ms/money/integer/real/numeric/text/blob) for the typed
+schema migration. `t/jawnql-import-sqlite.t` pins 89 assertions
 (storage classes, 64-bit integers, blobs, unicode, quoted names, WITHOUT ROWID,
-empty tables, batch paging, copy parity, source/bundle tampering, extra table,
-partial import, the normalizer hook), and the importer also verified the full
+empty tables, batch paging, copy parity, source/bundle tampering, extra tables,
+partial import, the generic normalizer hook, the catalog normalizer and
+`native_type` manifest hints), and the importer also verified the full
 209-object/94-table house schema loaded from `database/schema.sql` with zero
-mismatches. The public DataQuery typed-normalization function was not landed at
-this commit, so the default normalizer preserves SQLite's own storage classes
-with the declared column types and calls the hook when one is named. The
+mismatches. The default normalizer still preserves SQLite's own storage classes
+with the declared column types; naming the catalog normalizer applies the
+curated native types (NULL stays null, empty string stays text, canonical
+integer/real decimal text, non-fitting values fall back to their storage
+class). The
 script sets a UTF-8 output layer on STDOUT/STDERR (`binmode ..., ':encoding(UTF-8)')`)
 and prints characters for `--json` (the `--report` file keeps the exact UTF-8
 bytes), so decoded text prints without wide-character warnings and the UTF-8
@@ -1110,9 +1117,10 @@ produced `ok` with 2 rows. Tests: cargo `jawnql-cli` 27 passed (6 new import tes
 including a 20 KB row spanning pages, WITHOUT ROWID, manifest tamper and count
 tamper); `t/jawnql-storage-cli.t` runs the crate tests.
 
-Remaining for 00000710: connecting the engine row importer to the query/exec IR
-(catalog/schema pages and row lookups in the daemon), applying Pedro's
-`data_catalog_normalized_type` hints as typed schema migration at import, the
+Remaining for 00000710: the engine row importer consuming the manifest
+`native_type` hints into the catalog/typed schema, connecting the engine row
+importer to the query/exec IR (catalog/schema pages and row lookups in the
+daemon), the
 dual-read shadow comparison (`database_engine=jawnql` opt-in and mismatch
 reporting), a rollback drill, flipping the default, and removing
 DBD::SQLite/DBI/Mojo::SQLite/sqlite3 runtime dependencies from the installer, CI,

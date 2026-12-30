@@ -143,6 +143,11 @@ is($items->{rowid}, 1, 'items is a rowid table');
 is($items->{virtual}, 0, 'items is not virtual');
 is(-s "$bundle/$items->{file}" > 0, 1, 'items bundle file exists');
 is(scalar @{ $items->{columns} }, 8, 'items columns recorded');
+my %item_cols = map { $_->{name} => $_ } @{ $items->{columns} };
+is($item_cols{id}->{native_type}, 'integer', 'manifest column carries native_type (INTEGER)');
+is($item_cols{price}->{native_type}, 'money', 'manifest column carries native_type (money hint)');
+is($item_cols{name}->{native_type}, 'text', 'manifest column carries native_type (TEXT)');
+is($item_cols{blob_col}->{native_type}, 'blob', 'manifest column carries native_type (BLOB)');
 is($manifest->{tables}->{kv}->{rowid}, 0, 'kv is WITHOUT ROWID');
 is($manifest->{tables}->{empty_t}->{row_count}, 0, 'empty table has zero rows');
 is($manifest->{tables}->{empty_t}->{row_hash}, sha256_hex(''), 'empty table has the empty hash');
@@ -274,6 +279,56 @@ is_deeply($norm_rows[0]->{values}->{'v"q'}, { t => 'integer', v => '3' },
 	'the default typed value is kept for other cells');
 ($rc, $out, $err) = run_import('--verify', '--source', $copy, '--dest', $norm_bundle, '--json');
 is($rc, 0, 'verify resolves the recorded normalizer automatically') or diag("$out$err");
+
+# --- the concrete catalog typed normalizer --------------------------------
+
+my $typed_db = "$work/typed.db";
+{
+	my $dbh = DBI->connect("dbi:SQLite:dbname=$typed_db", '', '',
+		{ RaiseError => 1, PrintError => 0, AutoCommit => 1, sqlite_unicode => 1 });
+	$dbh->do(q{CREATE TABLE typed_events (
+		id INTEGER PRIMARY KEY, timestamp VARCHAR(25), duration VARCHAR(25),
+		total VARCHAR(25), title TEXT, blank VARCHAR(25), junk VARCHAR(25),
+		raw_col BLOB)});
+	$dbh->do(q{INSERT INTO typed_events
+		(id, timestamp, duration, total, title, blank, junk, raw_col)
+		VALUES (1, '001700000000000', '250', '12.50', 'hello', '', 'abc', X'726177')});
+	$dbh->do(q{INSERT INTO typed_events (id) VALUES (2)});
+	$dbh->disconnect;
+}
+my $typed_bundle = "$work/typed";
+($rc, $out, $err) = run_import('--source', $typed_db, '--dest', $typed_bundle,
+	'--normalizer', 'subs::data_catalog_import_normalizer', '--json');
+is($rc, 0, 'the catalog normalizer import exits 0') or diag("$out$err");
+my $typed_manifest = $json->decode(slurp_raw("$typed_bundle/manifest.json"));
+is($typed_manifest->{normalization}->{normalizer}, 'subs::data_catalog_import_normalizer',
+	'the catalog normalizer is recorded');
+my %typed_cols = map { $_->{name} => $_ } @{ $typed_manifest->{tables}->{typed_events}->{columns} };
+is($typed_cols{timestamp}->{native_type}, 'epoch_ms', 'manifest exposes the epoch_ms native_type');
+is($typed_cols{duration}->{native_type}, 'duration_ms', 'manifest exposes the duration_ms native_type');
+is($typed_cols{total}->{native_type}, 'money', 'manifest exposes the money native_type');
+is($typed_cols{title}->{native_type}, 'text', 'manifest exposes the text native_type');
+my @typed_rows = map { $json->decode($_) } split /\n/, slurp_raw("$typed_bundle/" . $typed_manifest->{tables}->{typed_events}->{file});
+is_deeply($typed_rows[0]->{values}->{timestamp}, { t => 'integer', v => '1700000000000' },
+	'typed import: epoch_ms VARCHAR text becomes canonical integer');
+is_deeply($typed_rows[0]->{values}->{duration}, { t => 'integer', v => '250' },
+	'typed import: duration_ms VARCHAR text becomes integer');
+is_deeply($typed_rows[0]->{values}->{total}, { t => 'real', v => '12.5' },
+	'typed import: money VARCHAR text becomes canonical real');
+is_deeply($typed_rows[0]->{values}->{title}, { t => 'text', v => 'hello' },
+	'typed import: text stays text');
+is_deeply($typed_rows[0]->{values}->{blank}, { t => 'text', v => '' },
+	'typed import: empty string stays empty text');
+is_deeply($typed_rows[0]->{values}->{junk}, { t => 'text', v => 'abc' },
+	'typed import: non-numeric text falls back to text');
+is_deeply($typed_rows[0]->{values}->{raw_col}, { t => 'blob', v => '726177' },
+	'typed import: blob stays lowercase hex');
+is_deeply($typed_rows[1]->{values}->{timestamp}, { t => 'null' },
+	'typed import: SQLite NULL stays null');
+is_deeply($typed_rows[1]->{values}->{total}, { t => 'null' },
+	'typed import: SQLite NULL money stays null');
+($rc, $out, $err) = run_import('--verify', '--source', $typed_db, '--dest', $typed_bundle, '--json');
+is($rc, 0, 'verify resolves the recorded catalog normalizer automatically') or diag("$out$err");
 
 # --- bad arguments ----------------------------------------------------------
 

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7976 - jawnql slice 10 seam: typed import normalizer adapter (job 838)
 - v0.1.7975 - jawnql: gate every crate's cargo tests like web/video/audio
 - v0.1.7974 - jawnql 6b: JSON1 document differential corpus cases - t/fixtures/jawnql-dialect.sql: json_set/insert/replace/remove/patch, json_valid, nested/quoted ->/->>, json_type/array_length, json_group_array/object, TEXT vs JSONB document parity, and 3 malformed/bad-path error cases (53 cases, 5 errors). - t/fixtures/jawnql-differential.json regenerated (--write-golden); t/jawnql-differential.t assertions; docs/jawnql-format.md 12.7 and docs/jawnql.md updated. Jawn-Job: 00000835
 - v0.1.7973 - jawnql slice 6 seam: PeerSyncHandler daemon wiring (rail A)

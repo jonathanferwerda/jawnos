@@ -396,4 +396,107 @@ sub _data_catalog_type_affinity($declared_type) {
 	return 'numeric';
 }
 
+# Apply a column's normalized native type to one SQLite cell for the migration
+# importer (--normalizer subs::data_catalog_import_normalizer). The storage
+# mapping (docs/jawnql.md decision 15): epoch_ms/duration_ms/integer -> INTEGER,
+# money/real/numeric -> REAL, text -> TEXT, blob -> BLOB. NULL stays null; an
+# empty string stays empty text (never coerced to zero); numeric text under an
+# integer/real native type becomes canonical decimal text; a value that does
+# not fit the target type falls back to its SQLite storage class. $table is
+# accepted for the importer hook signature and does not affect the type.
+sub data_catalog_import_normalizer($table, $column, $declared, $storage, $value) {
+	my $s = defined $storage && length $storage ? lc($storage) : 'null';
+	return { t => 'null' } if $s eq 'null' || !defined $value;
+
+	my $native = &data_catalog_normalized_type($declared, $column);
+	return { t => 'blob', v => unpack('H*', $value) } if $s eq 'blob';
+	return &_data_catalog_import_storage_cell($s, $value) if $native eq 'blob';
+	if ($native eq 'text') {
+		return { t => 'text', v => &_data_catalog_import_text_cell($s, $value) };
+	}
+	if ($native eq 'epoch_ms' || $native eq 'duration_ms' || $native eq 'integer') {
+		my $text = &_data_catalog_import_integer_text($s, $value);
+		return { t => 'integer', v => $text } if defined $text;
+	}
+	elsif ($native eq 'money' || $native eq 'real' || $native eq 'numeric') {
+		my $text = &_data_catalog_import_real_text($s, $value);
+		return { t => 'real', v => $text } if defined $text;
+	}
+	return &_data_catalog_import_storage_cell($s, $value);
+}
+
+# Keep the SQLite storage class when no native conversion applies.
+sub _data_catalog_import_storage_cell($storage, $value) {
+	return { t => 'null' } if $storage eq 'null' || !defined $value;
+	if ($storage eq 'integer') {
+		my $text = &_data_catalog_import_integer_text('integer', $value);
+		return { t => 'integer', v => defined $text ? $text : "$value" };
+	}
+	if ($storage eq 'real') {
+		my $text = &_data_catalog_import_real_text('real', $value);
+		return { t => 'real', v => defined $text ? $text : "$value" };
+	}
+	if ($storage eq 'blob') {
+		return { t => 'blob', v => unpack('H*', $value) };
+	}
+	return { t => 'text', v => "$value" };
+}
+
+# A numeric SQLite cell stringified for a TEXT native type.
+sub _data_catalog_import_text_cell($storage, $value) {
+	return "$value" unless $storage eq 'integer' || $storage eq 'real';
+	my $text = $storage eq 'integer'
+		? &_data_catalog_import_integer_text($storage, $value)
+		: &_data_catalog_import_real_text($storage, $value);
+	return defined $text ? $text : "$value";
+}
+
+# Canonical i64 decimal text from an integer cell or numeric text, or undef when
+# the value is not an in-range integer (never truncates a real).
+sub _data_catalog_import_integer_text($storage, $value) {
+	return undef unless defined $value;
+	my $text;
+	if ($storage eq 'integer') {
+		$text = "$value";
+	}
+	elsif ($storage eq 'text') {
+		$text = "$value";
+		$text =~ s/\A\s+//;
+		$text =~ s/\s+\z//;
+	}
+	else {
+		return undef;
+	}
+	my ($sign, $digits) = $text =~ /\A([+-]?)(\d+)\z/ or return undef;
+	$digits =~ s/\A0+(?=\d)//;
+	return '0' if $digits eq '0';
+	if ($sign eq '-') {
+		return undef if length($digits) > 19
+			|| (length($digits) == 19 && $digits gt '9223372036854775808');
+		return '-' . $digits;
+	}
+	return undef if length($digits) > 19
+		|| (length($digits) == 19 && $digits gt '9223372036854775807');
+	return $digits;
+}
+
+# Canonical f64 decimal text from a numeric cell or numeric text (the same
+# %.17g spelling as the importer's default real cell), or undef when not numeric.
+sub _data_catalog_import_real_text($storage, $value) {
+	return undef unless defined $value;
+	my $raw = "$value";
+	if ($storage eq 'text') {
+		$raw =~ s/\A\s+//;
+		$raw =~ s/\s+\z//;
+		return undef unless $raw =~ /\A[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\z/;
+	}
+	elsif ($storage ne 'integer' && $storage ne 'real') {
+		return undef;
+	}
+	my $text = sprintf('%.17g', $raw + 0);
+	return undef if $text =~ /\A[+-]?(?:inf|nan)\z/i;
+	$text = '0' if $text eq '-0';
+	return $text;
+}
+
 1;

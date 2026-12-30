@@ -23,8 +23,11 @@
 # keeps the SQLite storage class each cell actually held, rather than guessing
 # from a Perl scalar. An optional public normalizer may be named with
 # --normalizer Module::function; it is called per cell and returns the typed
-# value hashref (or undef for the default); otherwise the storage classes are
-# kept with the column's declared type in the manifest.
+# value hashref (or undef for the default). The concrete catalog normalizer
+# `subs::data_catalog_import_normalizer` applies each column's native_type
+# mapping (epoch_ms/duration_ms/integer -> integer, money/real/numeric -> real,
+# text -> text, blob -> blob); otherwise the storage classes are kept. Every
+# manifest column also carries its native_type from data_catalog_normalized_type.
 #
 # --verify re-reads the source database and recomputes the schema hash and every
 # table's row count and row hash, and checks the bundle files' hashes, counts
@@ -49,6 +52,9 @@ use utf8;
 use Cwd qw(abs_path);
 use FindBin;
 use lib "$FindBin::Bin/../lib";
+# The catalog's normalized native types name each column's typed migration
+# target and provide the concrete --normalizer subs::data_catalog_import_normalizer.
+require JawnOS::Domain::DataCatalog;
 use File::Path qw(make_path);
 use File::Spec;
 use Getopt::Long qw(GetOptionsFromArray);
@@ -69,7 +75,9 @@ usage: perl scripts/jawnql_import_sqlite.pl [OPTIONS]
   --batch N            source rows read per query (default 1000)
   --tables a,b         import only these tables (verify then checks them only)
   --normalizer SUB     optional Module::function($table,$column,$declared,
-                       $storage,$value) returning a typed value hashref
+                       $storage,$value) returning a typed value hashref;
+                       subs::data_catalog_import_normalizer applies the
+                       catalog's native types
   --report FILE        also write the JSON report to FILE
   --json               print the report as JSON on stdout
   --help               print this text
@@ -179,11 +187,13 @@ sub table_columns {
 	);
 	return [
 		map {
+			my $declared = defined $_->{type} ? $_->{type} : '';
 			{
 				name    => $_->{name},
-				type    => defined $_->{type} ? $_->{type} : '',
+				type    => $declared,
 				notnull => 0 + ($_->{notnull} || 0),
 				pk      => 0 + ($_->{pk} || 0),
+				native_type => &subs::data_catalog_normalized_type($declared, $_->{name}),
 			}
 		} @{ $rows || [] }
 	];
@@ -387,7 +397,7 @@ sub import_bundle {
 			storage_classes => [ qw(null integer real text blob) ],
 			normalizer      => defined $arg{normalizer_name} && length $arg{normalizer_name}
 				? $arg{normalizer_name} : 'sqlite-storage-class',
-			note            => 'typed value is {t,v}: null; integer/real as decimal strings; text as UTF-8; blob as lowercase hex',
+			note            => 'typed value is {t,v}: null; integer/real as decimal strings; text as UTF-8; blob as lowercase hex; columns carry native_type from data_catalog_normalized_type',
 		},
 	};
 	write_bytes("$dest/manifest.json", JSON::PP->new->utf8->canonical->pretty->encode($manifest));

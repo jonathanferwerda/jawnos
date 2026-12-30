@@ -124,4 +124,34 @@ is( &subs::data_catalog_normalized_type('VARCHAR(25)', 'total'), 'money', 'publi
 is( &subs::data_catalog_normalized_type('INTEGER', 'id'), 'integer', 'public importer entry: INTEGER -> integer affinity' );
 is( &subs::data_catalog_normalized_type('VARCHAR(255)', 'name'), 'text', 'public importer entry: plain VARCHAR -> text affinity' );
 
+# --------------------------------------------------------------- import normalizer
+# Decision 15 / job 00000838: the concrete public normalizer the SQLite importer
+# consumes through --normalizer applies the native type and returns a typed {t,v}.
+is_deeply( &subs::data_catalog_import_normalizer('appointments', 'timestamp', 'VARCHAR(25)', 'text', '001700000000000'),
+	{ t => 'integer', v => '1700000000000' }, 'importer normalizer: numeric text under epoch_ms -> canonical integer' );
+is_deeply( &subs::data_catalog_import_normalizer('appointments', 'duration', 'VARCHAR(25)', 'text', '250'),
+	{ t => 'integer', v => '250' }, 'importer normalizer: duration_ms -> integer' );
+is_deeply( &subs::data_catalog_import_normalizer('appointments', 'total', 'VARCHAR(25)', 'text', '12.50'),
+	{ t => 'real', v => '12.5' }, 'importer normalizer: money -> real canonical decimal' );
+is_deeply( &subs::data_catalog_import_normalizer('appointments', 'timestamp', 'VARCHAR(25)', 'text', ''),
+	{ t => 'text', v => '' }, 'importer normalizer: empty string stays empty text' );
+is_deeply( &subs::data_catalog_import_normalizer('appointments', 'timestamp', 'VARCHAR(25)', 'text', 'abc'),
+	{ t => 'text', v => 'abc' }, 'importer normalizer: non-numeric text falls back to text' );
+is_deeply( &subs::data_catalog_import_normalizer('appointments', 'timestamp', 'VARCHAR(25)', 'null', undef),
+	{ t => 'null' }, 'importer normalizer: SQLite NULL stays null' );
+is_deeply( &subs::data_catalog_import_normalizer('items', 'qty', 'INTEGER', 'integer', 42),
+	{ t => 'integer', v => '42' }, 'importer normalizer: integer cell stays canonical integer' );
+is_deeply( &subs::data_catalog_import_normalizer('items', 'price', 'REAL', 'real', 1.5),
+	{ t => 'real', v => '1.5' }, 'importer normalizer: real cell stays canonical real' );
+is_deeply( &subs::data_catalog_import_normalizer('mix', 'mix', 'DECIMAL(10,2)', 'text', '00123'),
+	{ t => 'real', v => '123' }, 'importer normalizer: numeric affinity -> real' );
+is_deeply( &subs::data_catalog_import_normalizer('items', 'blob_col', 'BLOB', 'blob', 'raw'),
+	{ t => 'blob', v => '726177' }, 'importer normalizer: blob stays lowercase hex' );
+is_deeply( &subs::data_catalog_import_normalizer('appointments', 'timestamp', 'VARCHAR(25)', 'text', '99999999999999999999'),
+	{ t => 'text', v => '99999999999999999999' }, 'importer normalizer: out-of-range integer falls back to text' );
+is_deeply( &subs::data_catalog_import_normalizer('appointments', 'timestamp', 'VARCHAR(25)', 'text', '-0'),
+	{ t => 'integer', v => '0' }, 'importer normalizer: negative zero canonicalizes to 0' );
+is_deeply( &subs::data_catalog_import_normalizer('appointments', 'total', 'VARCHAR(25)', 'text', 'abc'),
+	{ t => 'text', v => 'abc' }, 'importer normalizer: non-numeric money falls back to text' );
+
 done_testing();
