@@ -1197,7 +1197,11 @@ and the outside-repo Android wrapper.
   Remaining for 703: planner-side selection over the storage path index
   (the superblock `catalog_root_page` pointer wiring landed with the
   catalog: `put_catalog` records its segment page there and
-  `read_catalog_root` follows it after reopen), B+tree indexes
+  `read_catalog_root` follows it after reopen; B+tree indexes over
+  `encode_index_key` keys and storage-backed table CRUD also landed:
+  `btree.rs` sorted-leaf B+tree with internal root segment and
+  lookup/range, `table.rs` row insert/get/scan/update/delete over a
+  persisted directory segment validated against the catalog), B+tree indexes
   (composite/unique/partial/expression, prefix-compressed keys), planner
   equality/range/order/covering paths plus a prepared plan cache, storage-backed
   scan/insert/update/delete and the direct typed CRUD API, SQL AST to IR lowering

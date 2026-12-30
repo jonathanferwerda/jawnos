@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-storage/ engine/crates/jawnql-storage/src/lib.rs engine/crates/jawnql-storage/src/row.rs engine/crates/jawnql-storage/src/docstore.rs engine/crates/jawnql-storage/src/catalog.rs engine/crates/jawnql-storage/Cargo.toml engine/Cargo.lock
+# tests-for: engine/crates/jawnql-storage/ engine/crates/jawnql-storage/src/lib.rs engine/crates/jawnql-storage/src/row.rs engine/crates/jawnql-storage/src/docstore.rs engine/crates/jawnql-storage/src/catalog.rs engine/crates/jawnql-storage/src/btree.rs engine/crates/jawnql-storage/src/table.rs engine/crates/jawnql-storage/Cargo.toml engine/Cargo.lock
 # covers:    the jawnql storage core (slice 1, docs/jawnql-format.md 3, 5, 6,
 #            8, 10): boot envelope + dual superblock slots, encrypted page
 #            frames with codec-encoded payloads, encrypted redo WAL with crash
@@ -30,6 +30,8 @@ my $lib = slurp("$crate/src/lib.rs");
 my $row = slurp("$crate/src/row.rs");
 my $docstore = slurp("$crate/src/docstore.rs");
 my $catalog = slurp("$crate/src/catalog.rs");
+my $btree = slurp("$crate/src/btree.rs");
+my $table = slurp("$crate/src/table.rs");
 my $cargo_toml = slurp("$crate/Cargo.toml");
 like($cargo_toml, qr/^name = "jawnql-storage"$/m, 'the crate manifest names jawnql-storage');
 like($cargo_toml, qr/jawnql-crypto = \{ path = "\.\.\/jawnql-crypto" \}/, 'storage depends on jawnql-crypto');
@@ -77,6 +79,8 @@ like($row, qr/pub fn encode_index_key/, 'the row codec exposes the order-preserv
 like($docstore, qr/pub fn put_document/, 'the doc_store wiring exposes put_document (job 00000719)');
 like($docstore, qr/pub fn put_path_index/, 'the first storage path index is built by put_path_index (job 00000719)');
 like($catalog, qr/pub fn put_catalog/, 'the persistent catalog is stored by put_catalog (job 00000795)');
+like($btree, qr/pub fn build_btree_index/, 'the B+tree index is built by build_btree_index (job 00000795)');
+like($table, qr/pub fn table_insert/, 'storage-backed CRUD inserts rows (job 00000795)');
 like($lib, qr/fn checkpoint_recycle_reopen_append_is_not_lost/, 'a test pins the WAL-LSN floor across checkpoint recycle/reopen (job 00000811)');
 
 my $cargo = $ENV{'CARGO'} || '';
@@ -89,7 +93,7 @@ SKIP: {
 	skip 'no cargo toolchain on this machine', 2 unless length $cargo;
 	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawnql-storage 2>&1`;
 	is($? >> 8, 0, 'cargo test -p jawnql-storage passes') or diag($out);
-	like($out, qr/test result: ok\. (?:37) passed/, 'the storage crate unit tests passed');
+	like($out, qr/test result: ok\. (?:39) passed/, 'the storage crate unit tests passed');
 }
 
 done_testing();
