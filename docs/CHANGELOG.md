@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8118 - automatic build from 5ff6449e00
 - v0.1.8117 - docs(android): record before/after perf measurements for slices 2+3 (build 1605 / 0.118.607)
 - v0.1.8116 - jobs: slow loops sleep until the next due slot instead of polling every 5s
 - v0.1.8115 - downloads: the app release names 0.118.609 (jawnos-app-1607-0.118.609.apk)
