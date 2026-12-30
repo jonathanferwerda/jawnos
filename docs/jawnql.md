@@ -1284,44 +1284,44 @@ and the outside-repo Android wrapper.
   and epoch-millis time, length-prefixed nested values and u128 decimal magnitude,
   and bounds-checked `ROW_CORRUPT` errors on truncated or garbled input instead of
   panics; index keys reuse the same ordered encoding. 7 new row-codec tests;
-  `cargo test -p jawnql-storage` is 25 passed and `t/jawnql-storage-core.t` is green
+  `cargo test -p jawnql-storage` is 43 passed and `t/jawnql-storage-core.t` is green
   (expected count and the tests-for header updated for the new file). The rebase
   onto v0.1.7904 covered the concurrent `jawnql-types` Value expansion
   (Decimal/Uuid/Time, v0.1.7901) in the row match; the WAL-LSN checkpoint-recycle
   remainder has since closed (jobs 702/00000811: storage floor + mirrored
   regressions in jawnql-storage and jawnql-txn).
-  Remaining for 703: planner-side selection over the storage path index
-  (the superblock `catalog_root_page` pointer wiring landed with the
-  catalog: `put_catalog` records its segment page there and
-  `read_catalog_root` follows it after reopen; B+tree indexes over
-  `encode_index_key` keys and storage-backed table CRUD also landed:
-  `btree.rs` sorted-leaf B+tree with internal root segment and
-  lookup/range, `table.rs` row insert/get/scan/update/delete over a
-  persisted directory segment validated against the catalog; incremental
-  `btree_insert` without rebuild (leaf split at 33) and a durable freelist
-  also landed: superseded row/index/directory pages return to a pool
-  `put_segment` reuses, persisted through the superblock
-  `freelist_head_page` segment at checkpoint), B+tree indexes
-  (composite/unique/partial/expression, prefix-compressed keys), planner
-  equality/range/order/covering paths plus a prepared plan cache, storage-backed
-  `read_catalog_root` follows it after reopen), B+tree indexes
-  (composite/unique/partial/expression, prefix-compressed keys), executor integration
-  for planner equality/range/order/covering paths, storage-backed
-  scan/insert/update/delete and the direct typed CRUD API, remaining SQL AST to IR
-  lowering (unsupported constraints/expression forms; boundary with slice 4 / job 704),
-  and the `JawnOS::DB` Perl adapter (boundary
-  with slice 6 / job 706; proposed new `lib/JawnOS/DB.pm` rather than editing
-  `Database/Bootstrap.pm`).
-  Remaining for 703: persistent catalog/DDL/ALTER on the store, B+tree indexes
-  (composite/unique/partial/expression, prefix-compressed keys), executor integration
-  for the new planner plans, storage-backed scan/insert/update/delete and the direct
-  typed CRUD API, unsupported DDL constraints and remaining SQL expression forms
-  (boundary with slice 4 / job 704), and
-  the `JawnOS::DB` Perl adapter (boundary with slice 6 / job 706; proposed new
-  `lib/JawnOS/DB.pm` rather than editing `Database/Bootstrap.pm`). The in-memory
-  catalog, range/partial/expression planner selection, supported SQL DML/expression
-  and catalog DDL lowering
-  and generation-aware plan cache from job 00000785 are now present.
+  The rest of the slice-3 storage layer part landed on top of `row.rs` (all in
+  `engine/crates/jawnql-storage`, job 00000795):
+  - `row.rs` also has `encode_index_key`, the order-preserving index-key encoder
+    (scalar types memcmp-ordered; Decimal/Array/Object equality-only fallback).
+  - `catalog.rs`: persistent catalog/DDL storage side — `put_catalog`/`read_catalog`
+    over a `Catalog` segment, `create_table`/`drop_table`/`alter_add_column`
+    validation, and the superblock `catalog_root_page` pointer (`read_catalog_root`
+    follows it after reopen).
+  - `btree.rs`: B+tree indexes over `encode_index_key` keys — sorted-leaf leaves with
+    an internal root segment, `build_btree_index`, `btree_lookup`/`btree_range`, and
+    incremental `btree_insert` without rebuild (leaf split at `MAX_LEAF_ENTRIES` 32).
+  - `table.rs`: storage-backed CRUD (`table_insert`/`table_get`/`table_scan`/
+    `table_update`/`table_delete`) over compact rows in `BtreeLeaf` pages plus a
+    persisted row directory segment validated against the catalog `TableDef`.
+  - `segment.rs`/freelist: `release_pages` returns superseded row/index/directory
+    pages to a durable freelist persisted through the superblock
+    `freelist_head_page` segment at checkpoint, and `put_segment` reuses freed pages.
+  - `docstore.rs` (job 00000719) adds documents, off-page overflow and the persisted
+    path index (`put_document`/`put_path_index`/`path_index_lookup`/`path_index_scan`/
+    `path_index_range`).
+  Tests: `cargo test -p jawnql-storage` is 43 passed and `t/jawnql-storage-core.t`
+  pins the new modules (54 assertions).
+  Remaining for 703 (SQL/Perl boundaries): composite/unique/partial/expression
+  B+tree index keys and prefix-compressed keys; planner-side selection over the
+  storage path index; executor integration for the query IR and storage-backed
+  scan/insert/update/delete plus the direct typed CRUD API; remaining SQL AST to IR
+  lowering (unsupported constraints/expression forms; boundary with slice 4 / job
+  704); the `JawnOS::DB` Perl adapter (boundary with slice 6 / job 706; proposed new
+  `lib/JawnOS/DB.pm` rather than editing `Database/Bootstrap.pm`); and the
+  jawnql-bench scorecard cell for docstore/path-index/B+tree. The in-memory catalog,
+  range/partial/expression planner selection, supported SQL DML/expression lowering,
+  catalog DDL lowering and generation-aware plan cache from job 00000785 are present.
 
 **Slice 10 migration/cutover — SQLite importer part 1 (2026-12-30, job 00000710;
 the job stays open for the engine/cutover tail).** `scripts/jawnql_import_sqlite.pl`

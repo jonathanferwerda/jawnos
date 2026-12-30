@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8074 - jawnql slice 3 storage: record the storage layer part and remaining 703 boundaries in docs/jawnql.md (job 00000795 continued)
 - v0.1.8073 - downloads: the app release names 0.118.598 (jawnos-app-1596-0.118.598.apk)
 - v0.1.8072 - automatic build from abb86a09a4
 - v0.1.8071 - downloads: the app release names 0.118.597 (jawnos-app-1595-0.118.597.apk)
