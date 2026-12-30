@@ -928,6 +928,14 @@ is green; their builds are comparisons, not the base.
    createObjectStore/transaction, request callbacks and transaction oncomplete)
    with open-database/create-store/databases/stores host functions; JSON values
    round-trip in the async layer.
+   **A4.12 IndexedDB storage-policy gate landed 2026-12-30 (job 00000887):**
+   `indexeddb::IndexedDbPolicy` mirrors the house storage policy
+   (`allow_local` as `allow_persistent`, `allowed_origins`);
+   `Page::apply_policy` maps `StoragePolicy` onto it and `IndexedDb` refuses a
+   denied origin or an ephemeral/strict profile with `IndexedDbError::NotAllowed`
+   on every origin-taking call (including transaction begin/commit). The
+   asynchronous shim reports the refusal as a `SecurityError` request error
+   (`onerror`), so a storage-refused origin keeps the policy refusal.
    **A4.2 microtasks and rejection reporting landed 2026-12-23:**
    `TIMER_SHIM_JS` adds `queueMicrotask`; `src/rejections.rs` adds
    `RejectionLog`/`Rejection` (dedupe, counts, caps), `__jawn_promise_reject`
@@ -4491,3 +4499,10 @@ open on job 00000418.
 - **Shim shape:** `engine/crates/jawn-web-leaf/src/rtc.rs` exposes `navigator.mediaDevices.getUserMedia`/`getDisplayMedia` over the RTC capture seam: a granted origin resolves a MediaStream-shaped object (`getTracks`, `getAudioTracks`, `getVideoTracks`, `getTrackById`, `addTrack`, `removeTrack`) whose tracks carry the existing seam fields (`kind`, `label`, `enabled`, `muted`, `readyState`, `getSettings`, `getCapabilities`, `getFrame`, `stop`); an untrusted or denied origin rejects with `NotAllowedError`, and `{ video: true }` requests only video (`audio`/`video` default false when absent). The hub gained `CaptureGrant`, `set_capture_grant` and `install_host_functions_with_grant`.
 - **Measured row:** `perl scripts/jawn_web_harness.pl --json` reports `a7_get_user_media` `PASS` on `jawnjs` (`SHIM-NEEDED` on `none` by design); `cargo test -p jawn-web --features jawnjs --test a7_compat_harness` passes with the row page resolving `1:1:video:fake-camera:640x480`; `cargo test -p jawn-web --features jawnjs --test a7_get_user_media_grant` (3/3) covers the untrusted `NotAllowedError`, a first-party prompt answered Allow returning the seam-backed stream, and display capture.
 - **Tests:** `engine/crates/jawn-web/tests/a7_get_user_media_grant.rs`, `engine/crates/jawn-web/tests/a7_compat_harness.rs`, `t/2181-jawn-web-a7-testing-next5.t`, `t/2201-jawn-web-rebaseline.t`.
+
+
+### A4.12 asynchronous IndexedDB storage-policy gate (2026-12-30, job 00000887)
+
+- **Policy seam:** `indexeddb::IndexedDbPolicy` (`engine/crates/jawn-web-leaf/src/indexeddb.rs`) mirrors the house storage policy (`allow_local` as `allow_persistent`, `allowed_origins`); `Page::apply_policy` (`engine/crates/jawn-web-host/src/page.rs`) maps `StoragePolicy` onto it. `IndexedDb` checks the policy on every origin-taking call (open, databases, delete_database, store/index create/delete/list, put/add/get/delete/clear/keys/entries/count, ranges, and transaction begin/commit) and returns `IndexedDbError::NotAllowed` for a denied origin or a session-only (ephemeral/strict) profile.
+- **Async refusal:** `INDEXEDDB_SHIM_JS` reports a policy refusal as a `SecurityError` request error with the `indexeddb refused: <origin> storage is not allowed` message, so `indexedDB.open` on a storage-refused origin fires `onerror` (never `onsuccess`/`onupgradeneeded`) and creates no store.
+- **Tests:** `cargo test -p jawn-web-leaf indexeddb` (`indexeddb_policy_refuses_origins_and_ephemeral_profiles`) and `cargo test -p jawn-web --features jawnjs --test a4_12_async_indexeddb` (open -> createObjectStore -> put/get/delete in a transaction -> abort rollback; storage-refused origin refusal; allowlisted origin opens).

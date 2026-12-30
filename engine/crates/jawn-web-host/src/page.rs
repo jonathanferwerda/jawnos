@@ -839,6 +839,14 @@ impl Page {
     pub fn apply_policy(&mut self, policy: &PagePolicy) {
         self.cookies.set_policy(policy.cookies.clone());
         self.storage.set_policy(policy.storage.clone());
+        // IndexedDB is persistent storage (A4.12): the house storage policy
+        // gates it too, so an ephemeral/strict profile or an origin outside
+        // the allowlist keeps the policy refusal on both the sync helper and
+        // the asynchronous `indexedDB` shim.
+        self.indexeddb.set_policy(indexeddb::IndexedDbPolicy {
+            allow_persistent: policy.storage.allow_local,
+            allowed_origins: policy.storage.allowed_origins.clone(),
+        });
         self.timers.set_max_timers(policy.max_timers);
         self.dom.set_max_nodes(policy.max_dom_nodes);
         self.style_policy = policy.styles.clone();

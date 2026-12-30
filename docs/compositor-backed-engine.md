@@ -1673,7 +1673,7 @@ run is recorded in `docs/jawnos-compositor-handoff.md`.
   (`indexeddb_stores_records_per_origin_and_database`,
   `indexeddb_host_functions_cross_the_runtime_seam`,
   `page_indexeddb_round_trips_through_the_page_api`) and
-  `t/2105-jawn-web-engine.t`. The asynchronous `indexedDB` API shim remains.
+  `t/2105-jawn-web-engine.t`. The asynchronous `indexedDB` API shim landed in v0.1.7100 and has been gated by the house storage policy since A4.12 (2026-12-30, job 00000887).
 - **HTML optional end tags landed 2026-12-23:** `src/html.rs` auto-closes an
   open `p` when a block-level start tag begins and `li`, `dt`/`dd`, `option`,
   `optgroup`, `tr`, `td`/`th` and `thead`/`tbody`/`tfoot` when a sibling of
@@ -7394,3 +7394,10 @@ A same-day audit of the 2026-12-28 jawn-web landings (computed-style caching v0.
 
 - **Host grant seam:** `PermissionCaptureGrant` in `engine/crates/jawn-web-host/src/permissions.rs` makes the permission broker the per-origin capture grant (`getUserMedia` asks for `Microphone`/`Camera`, `getDisplayMedia` asks for `display-capture`, prompts queued through `request_with_prompt`); `Page::install_rtc_host_functions_for(url, runtime)` wires it in every page run path. The RTC shim in `engine/crates/jawn-web-leaf/src/rtc.rs` returns a MediaStream-shaped object (`getTracks`/`getVideoTracks`/`getAudioTracks`, track `kind`/`label`/`getSettings`/`getFrame`/`stop`) on a granted origin and rejects an untrusted origin with `NotAllowedError`.
 - **Measured row:** `perl scripts/jawn_web_harness.pl --json` reports `a7_get_user_media` PASS on jawnjs (SHIM-NEEDED on none); `cargo test -p jawn-web --features jawnjs --test a7_compat_harness` and `a7_get_user_media_grant` (3/3) pass. Details in `docs/engine-a-compatibility.md` ("A4.11 getUserMedia host grant").
+
+
+### A4.12 asynchronous IndexedDB storage-policy gate landed 2026-12-30 (job 00000887)
+
+- **Policy seam:** `indexeddb::IndexedDbPolicy` in `engine/crates/jawn-web-leaf/src/indexeddb.rs` mirrors the house storage policy (`allow_local` as `allow_persistent`, `allowed_origins`); `Page::apply_policy` maps `StoragePolicy` onto it, and `IndexedDb` refuses a denied origin or an ephemeral/strict profile with `IndexedDbError::NotAllowed` on every origin-taking call (open, databases, delete_database, store/index create/delete/list, put/add/get/delete/clear/keys/entries/count, ranges, transaction begin/commit).
+- **Async scope:** `INDEXEDDB_SHIM_JS` installs `globalThis.indexedDB` (`open`, `deleteDatabase`, `databases`) and `IDBRequest`/`IDBTransaction`/`IDBObjectStore`/`IDBIndex` callbacks (`onsuccess`/`onerror`/`onupgradeneeded`, transaction `oncomplete`/`onabort`) over the existing store; a policy refusal surfaces as a `SecurityError` request error (`onerror`), so a storage-refused origin keeps the policy refusal.
+- **Tests:** `indexeddb_policy_refuses_origins_and_ephemeral_profiles` (leaf) and `engine/crates/jawn-web/tests/a4_12_async_indexeddb.rs` (open -> create object store -> put/get/delete in a transaction -> abort rollback; storage-refused origin refusal; allowlisted origin opens).

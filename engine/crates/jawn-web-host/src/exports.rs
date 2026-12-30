@@ -95,7 +95,7 @@ pub use image_decode::{
     decode_data_url, decode_image, load_image_source, ImageCache, ImageFormat, ImageHub,
     IMAGE_ACCEPT, IMAGE_SHIM_JS, MAX_PAGE_IMAGES,
 };
-pub use indexeddb::{IndexedDb, IndexedDbError, StoreOptions, INDEXEDDB_SHIM_JS};
+pub use indexeddb::{IndexedDb, IndexedDbError, IndexedDbPolicy, StoreOptions, INDEXEDDB_SHIM_JS};
 pub use content_process::{
     decode_input_event, encode_input_event, parse_content_process_args,
     run_content_process_stdio, ChildStdio, ContentHostStep, ContentProcessConfig,

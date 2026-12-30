@@ -5,8 +5,12 @@
 //! stores JSON text), keys are validated and ordered, and a store may be
 //! configured to auto-generate keys. `add` refuses an existing key while `put`
 //! replaces it. Host functions (`__jawn_idb_*`) expose the core to page script
-//! and `INDEXEDDB_SHIM_JS` installs a small synchronous `jawnosIDB` helper;
-//! the full asynchronous `indexedDB` API shim follows.
+//! and `INDEXEDDB_SHIM_JS` installs a small synchronous `jawnosIDB` helper
+//! and the asynchronous `indexedDB` API shim (`open`/`deleteDatabase`,
+//! `IDBRequest`/`IDBTransaction`/`IDBObjectStore`/`IDBIndex` with
+//! `onsuccess`/`onerror`/`onupgradeneeded`). `IndexedDbPolicy` mirrors the
+//! house storage policy so a refused origin or an ephemeral profile keeps the
+//! policy refusal on both surfaces (A4.12).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -139,6 +143,7 @@ pub enum IndexedDbError {
     Constraint(String),
     TransactionNotFound(u64),
     TransactionAborted(u64),
+    NotAllowed(String),
 }
 
 impl fmt::Display for IndexedDbError {
@@ -172,6 +177,9 @@ impl fmt::Display for IndexedDbError {
             IndexedDbError::TransactionAborted(id) => {
                 write!(f, "indexeddb transaction was aborted: {id}")
             }
+            IndexedDbError::NotAllowed(origin) => {
+                write!(f, "indexeddb refused: {origin} storage is not allowed")
+            }
         }
     }
 }
@@ -192,12 +200,69 @@ struct Database {
     stores: BTreeMap<String, ObjectStore>,
 }
 
+/// IndexedDB's view of the house storage policy (A4.12): persistent storage
+/// is refused when the profile forbids local storage (ephemeral/strict), and
+/// an origin allowlist narrows which origins may hold databases. An empty
+/// `allowed_origins` admits every origin, mirroring `StoragePolicy`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IndexedDbPolicy {
+    pub allow_persistent: bool,
+    pub allowed_origins: Vec<String>,
+}
+
+impl Default for IndexedDbPolicy {
+    fn default() -> IndexedDbPolicy {
+        IndexedDbPolicy::permissive()
+    }
+}
+
+impl IndexedDbPolicy {
+    /// Every origin, persistent storage allowed.
+    pub fn permissive() -> IndexedDbPolicy {
+        IndexedDbPolicy {
+            allow_persistent: true,
+            allowed_origins: Vec::new(),
+        }
+    }
+
+    /// The house default: persistent storage, every origin until a profile
+    /// narrows it.
+    pub fn house() -> IndexedDbPolicy {
+        IndexedDbPolicy::permissive()
+    }
+
+    /// Session-only profiles (localStorage refused) refuse IndexedDB too.
+    pub fn ephemeral() -> IndexedDbPolicy {
+        IndexedDbPolicy {
+            allow_persistent: false,
+            allowed_origins: Vec::new(),
+        }
+    }
+
+    /// No persistent storage at all.
+    pub fn strict() -> IndexedDbPolicy {
+        IndexedDbPolicy::ephemeral()
+    }
+
+    pub fn allow_origin(mut self, origin: &str) -> IndexedDbPolicy {
+        self.allowed_origins.push(origin.to_string());
+        self
+    }
+
+    pub fn allows_origin(&self, origin: &str) -> bool {
+        self.allow_persistent
+            && (self.allowed_origins.is_empty()
+                || self.allowed_origins.iter().any(|allowed| allowed == origin))
+    }
+}
+
 /// Origin-scoped IndexedDB databases; clones share the same state.
 #[derive(Clone, Debug, Default)]
 pub struct IndexedDb {
     inner: Arc<Mutex<BTreeMap<String, BTreeMap<String, Database>>>>,
     transactions: Arc<Mutex<BTreeMap<u64, TransactionState>>>,
     next_tx: Arc<Mutex<u64>>,
+    policy: Arc<Mutex<IndexedDbPolicy>>,
 }
 
 #[derive(Debug, Clone)]
@@ -224,6 +289,27 @@ impl IndexedDb {
         self.transactions
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    /// The IndexedDB storage policy currently enforced.
+    pub fn policy(&self) -> IndexedDbPolicy {
+        self.policy
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone()
+    }
+
+    /// Set the storage policy IndexedDB enforces for every origin.
+    pub fn set_policy(&self, policy: IndexedDbPolicy) {
+        *self.policy.lock().unwrap_or_else(|poison| poison.into_inner()) = policy;
+    }
+
+    fn check_origin(&self, origin: &str) -> Result<(), IndexedDbError> {
+        if self.policy().allows_origin(origin) {
+            Ok(())
+        } else {
+            Err(IndexedDbError::NotAllowed(origin.to_string()))
+        }
     }
 
     /// Persist every origin's databases and records to `path` atomically (temp
@@ -281,6 +367,7 @@ impl IndexedDb {
         name: &str,
         stores: &[(&str, StoreOptions)],
     ) -> Result<(), IndexedDbError> {
+        self.check_origin(origin)?;
         let mut root = self.lock();
         let databases = root.entry(origin.to_string()).or_default();
         let database = databases.entry(name.to_string()).or_default();
@@ -301,6 +388,9 @@ impl IndexedDb {
 
     /// Delete `name` for `origin`; returns whether it existed.
     pub fn delete_database(&self, origin: &str, name: &str) -> bool {
+        if self.check_origin(origin).is_err() {
+            return false;
+        }
         let mut root = self.lock();
         let Some(databases) = root.get_mut(origin) else {
             return false;
@@ -314,6 +404,9 @@ impl IndexedDb {
 
     /// Database names for `origin`, sorted.
     pub fn databases(&self, origin: &str) -> Vec<String> {
+        if self.check_origin(origin).is_err() {
+            return Vec::new();
+        }
         self.lock()
             .get(origin)
             .map_or_else(Vec::new, |databases| databases.keys().cloned().collect())
@@ -326,6 +419,7 @@ impl IndexedDb {
         db: &str,
         store: &str,
     ) -> Result<bool, IndexedDbError> {
+        self.check_origin(origin)?;
         let mut root = self.lock();
         let database = root
             .get_mut(origin)
@@ -336,6 +430,7 @@ impl IndexedDb {
 
     /// Object-store names for a database, sorted.
     pub fn store_names(&self, origin: &str, db: &str) -> Result<Vec<String>, IndexedDbError> {
+        self.check_origin(origin)?;
         let root = self.lock();
         let database = root
             .get(origin)
@@ -378,6 +473,7 @@ impl IndexedDb {
         value: &str,
         reject_existing: bool,
     ) -> Result<String, IndexedDbError> {
+        self.check_origin(origin)?;
         let mut root = self.lock();
         let database = root
             .get_mut(origin)
@@ -393,6 +489,7 @@ impl IndexedDb {
         db: &str,
         stores: &[&str],
     ) -> Result<u64, IndexedDbError> {
+        self.check_origin(origin)?;
         let database = {
             let root = self.lock();
             root.get(origin)
@@ -553,6 +650,7 @@ impl IndexedDb {
         if tx.aborted {
             return Ok(false);
         }
+        self.check_origin(&tx.origin)?;
         let mut root = self.lock();
         root.entry(tx.origin)
             .or_default()
@@ -577,6 +675,7 @@ impl IndexedDb {
         store: &str,
         key: &str,
     ) -> Result<Option<String>, IndexedDbError> {
+        self.check_origin(origin)?;
         let root = self.lock();
         let store_ref = lookup(&root, origin, db, store)?;
         Ok(store_ref.records.get(key).cloned())
@@ -590,6 +689,7 @@ impl IndexedDb {
         store: &str,
         key: &str,
     ) -> Result<bool, IndexedDbError> {
+        self.check_origin(origin)?;
         let mut root = self.lock();
         let store_ref = lookup_mut(&mut root, origin, db, store)?;
         Ok(store_ref.records.remove(key).is_some())
@@ -597,6 +697,7 @@ impl IndexedDb {
 
     /// Remove every record in a store; returns the count removed.
     pub fn clear(&self, origin: &str, db: &str, store: &str) -> Result<usize, IndexedDbError> {
+        self.check_origin(origin)?;
         let mut root = self.lock();
         let store_ref = lookup_mut(&mut root, origin, db, store)?;
         let removed = store_ref.records.len();
@@ -611,6 +712,7 @@ impl IndexedDb {
         db: &str,
         store: &str,
     ) -> Result<Vec<String>, IndexedDbError> {
+        self.check_origin(origin)?;
         let root = self.lock();
         let store_ref = lookup(&root, origin, db, store)?;
         Ok(store_ref.records.keys().cloned().collect())
@@ -623,6 +725,7 @@ impl IndexedDb {
         db: &str,
         store: &str,
     ) -> Result<Vec<(String, String)>, IndexedDbError> {
+        self.check_origin(origin)?;
         let root = self.lock();
         let store_ref = lookup(&root, origin, db, store)?;
         Ok(store_ref
@@ -633,6 +736,7 @@ impl IndexedDb {
     }
 
     pub fn count(&self, origin: &str, db: &str, store: &str) -> Result<usize, IndexedDbError> {
+        self.check_origin(origin)?;
         let root = self.lock();
         let store_ref = lookup(&root, origin, db, store)?;
         Ok(store_ref.records.len())
@@ -646,6 +750,7 @@ impl IndexedDb {
         store: &str,
         range: &KeyRange,
     ) -> Result<Vec<(String, String)>, IndexedDbError> {
+        self.check_origin(origin)?;
         let root = self.lock();
         let store_ref = lookup(&root, origin, db, store)?;
         Ok(store_ref
@@ -690,6 +795,7 @@ impl IndexedDb {
         store: &str,
         key: &str,
     ) -> Result<Option<String>, IndexedDbError> {
+        self.check_origin(origin)?;
         let root = self.lock();
         let store_ref = lookup(&root, origin, db, store)?;
         Ok(store_ref
@@ -731,6 +837,7 @@ impl IndexedDb {
         if key_path.is_empty() || key_path.len() > MAX_KEY_BYTES {
             return Err(IndexedDbError::InvalidKey(key_path.to_string()));
         }
+        self.check_origin(origin)?;
         let mut root = self.lock();
         let store_ref = lookup_mut(&mut root, origin, db, store)?;
         if store_ref.indexes.contains_key(name) {
@@ -766,6 +873,7 @@ impl IndexedDb {
         store: &str,
         name: &str,
     ) -> Result<bool, IndexedDbError> {
+        self.check_origin(origin)?;
         let mut root = self.lock();
         let store_ref = lookup_mut(&mut root, origin, db, store)?;
         Ok(store_ref.indexes.remove(name).is_some())
@@ -778,6 +886,7 @@ impl IndexedDb {
         db: &str,
         store: &str,
     ) -> Result<Vec<IndexSpec>, IndexedDbError> {
+        self.check_origin(origin)?;
         let root = self.lock();
         let store_ref = lookup(&root, origin, db, store)?;
         Ok(store_ref.indexes.values().cloned().collect())
@@ -794,6 +903,7 @@ impl IndexedDb {
         index: &str,
         range: &KeyRange,
     ) -> Result<Vec<(String, String, String)>, IndexedDbError> {
+        self.check_origin(origin)?;
         let root = self.lock();
         let store_ref = lookup(&root, origin, db, store)?;
         let spec = index_spec(store_ref, index)?;
@@ -1456,7 +1566,10 @@ pub const INDEXEDDB_SHIM_JS: &str = r#"
         req.readyState = 'done';
         if (typeof req.onsuccess === 'function') req.onsuccess.call(req, { target: req });
       } catch (error) {
-        req.error = { name: error && error.name ? String(error.name) : 'Error', message: String(error && error.message || error) };
+        var message = String(error && error.message || error);
+        var name = /refused/i.test(message) ? 'SecurityError'
+          : (error && error.name ? String(error.name) : 'Error');
+        req.error = { name: name, message: message };
         req.readyState = 'done';
         if (typeof req.onerror === 'function') req.onerror.call(req, { target: req });
       }
@@ -3461,6 +3574,50 @@ mod tests {
         assert_eq!(
             db.get(ORIGIN, "app", "kv", "h").unwrap(),
             Some("9".to_string())
+        );
+    }
+
+    #[test]
+    fn indexeddb_policy_refuses_origins_and_ephemeral_profiles() {
+        let db = IndexedDb::new();
+        db.open(ORIGIN, "app", &[("kv", StoreOptions::new())])
+            .unwrap();
+        db.put(ORIGIN, "app", "kv", Some("k"), "v").unwrap();
+        assert!(db.open(ORIGIN, "app", &[]).is_ok());
+
+        db.set_policy(IndexedDbPolicy::house().allow_origin("https://allowed.test"));
+        assert!(matches!(
+            db.open(ORIGIN, "app", &[]),
+            Err(IndexedDbError::NotAllowed(_))
+        ));
+        assert!(matches!(
+            db.put(ORIGIN, "app", "kv", Some("k2"), "v2"),
+            Err(IndexedDbError::NotAllowed(_))
+        ));
+        assert!(matches!(
+            db.get(ORIGIN, "app", "kv", "k"),
+            Err(IndexedDbError::NotAllowed(_))
+        ));
+        assert!(matches!(
+            db.begin_transaction(ORIGIN, "app", &["kv"]),
+            Err(IndexedDbError::NotAllowed(_))
+        ));
+        assert!(db.databases(ORIGIN).is_empty());
+        assert!(!db.delete_database(ORIGIN, "app"));
+        assert!(db.open("https://allowed.test", "app", &[]).is_ok());
+
+        db.set_policy(IndexedDbPolicy::ephemeral());
+        assert_eq!(db.policy(), IndexedDbPolicy::strict());
+        assert!(matches!(
+            db.open("https://allowed.test", "app2", &[]),
+            Err(IndexedDbError::NotAllowed(_))
+        ));
+
+        db.set_policy(IndexedDbPolicy::default());
+        assert_eq!(db.policy(), IndexedDbPolicy::house());
+        assert_eq!(
+            db.get(ORIGIN, "app", "kv", "k").unwrap().as_deref(),
+            Some("v")
         );
     }
 }
