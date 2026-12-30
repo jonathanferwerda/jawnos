@@ -92,6 +92,8 @@ pub enum Opcode {
     Queue = 11,
     /// Binary IR query plan body.
     IrQuery = 12,
+    /// Opaque signed peer envelope (JQPEER1) proxied over the local socket.
+    Peer = 13,
 }
 
 impl Opcode {
@@ -109,6 +111,7 @@ impl Opcode {
             10 => Some(Opcode::Restore),
             11 => Some(Opcode::Queue),
             12 => Some(Opcode::IrQuery),
+            13 => Some(Opcode::Peer),
             _ => None,
         }
     }
@@ -437,6 +440,16 @@ pub trait ServiceHandler {
             "IR query is not supported by this handler".to_string(),
         ))
     }
+    /// Run one opaque signed peer envelope (JQPEER1 bytes) proxied from the
+    /// signed peer edge over the local socket. The service does not parse the
+    /// envelope or hold a SyncKey; handlers without replication refuse with
+    /// `SVC_UNSUPPORTED`.
+    fn peer_envelope(&mut self, payload: &[u8]) -> Result<Vec<u8>, ServiceError> {
+        let _ = payload;
+        Err(ServiceError::Unsupported(
+            "peer sync is not supported by this handler".to_string(),
+        ))
+    }
 }
 
 /// The `jawnql status` metrics surface.
@@ -740,6 +753,13 @@ impl<H: ServiceHandler> ServiceCore<H> {
                 },
                 Err(error) => Ok(self.error_frame(frame.request_id, &error)),
             },
+            Opcode::Peer => match self.authenticated_payload(frame) {
+                Ok((_, body)) => match self.handler.peer_envelope(&body) {
+                    Ok(reply) => Ok(Frame::new(Opcode::Result, frame.request_id, reply)),
+                    Err(error) => Ok(self.error_frame(frame.request_id, &error)),
+                },
+                Err(error) => Ok(self.error_frame(frame.request_id, &error)),
+            },
             Opcode::Result | Opcode::Error => Err(ServiceError::BadFrame(
                 "result/error frames are replies, not requests".to_string(),
             )),
@@ -901,6 +921,7 @@ mod tests {
         let op = Opcode::from_tag(9).unwrap();
         assert_eq!(op, Opcode::Backup);
         assert_eq!(Opcode::from_tag(10).unwrap(), Opcode::Restore);
+        assert_eq!(Opcode::from_tag(13).unwrap(), Opcode::Peer);
         let encoded = Frame::new(Opcode::Restore, 7, body).encode();
         let (decoded, _) = Frame::decode_prefix(&encoded).unwrap().unwrap();
         assert_eq!(decoded.opcode, Opcode::Restore);

@@ -87,6 +87,7 @@ splits. Every reply echoes the request id.
 | `Restore` | 10 | request | Restore a backup to a new database path. |
 | `Queue` | 11 | request | Typed Minion queue operation. |
 | `IrQuery` | 12 | request | Binary IR query plan envelope. |
+| `Peer` | 13 | request | Opaque signed peer envelope (`JQPEER1` bytes) proxied from the signed peer edge. |
 
 Every request except `Hello` prefixes its body with `u64 session_id` and the
 16-byte token. A missing or wrong token is `SVC_UNAUTHORIZED`; a handler
@@ -124,6 +125,15 @@ These bodies are after the auth prefix.
   (`encode_ir_body`/`decode_ir_body`). `DurableHandler` decodes the envelope
   and currently returns `SVC_UNSUPPORTED`; the query-core executor and plan
   codec are the remaining integration.
+- **Peer (`Peer` opcode):** the authenticated body is raw `JQPEER1` envelope
+  bytes and the reply is the raw peer response envelope. It is opaque to
+  `jawnql-service`: the service does not parse the envelope or hold a
+  `SyncKey`, and it is accepted only after the normal local session token on
+  the owner-only local socket/named pipe. The existing house signed peer
+  connection (signatorial / `remote_machine`, port 8022) is the cross-machine
+  TLS edge; the Perl sync/peer process proxies frames to each peer's local
+  `jawnqld` socket. No frame chunking in v1 (16 MiB payload cap; repl caps
+  batches and oversized feed/outbox data stays in the durable segments).
 
 ## Phone foreground-service state file
 

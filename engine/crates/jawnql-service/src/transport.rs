@@ -360,6 +360,21 @@ impl<S: Read + Write> Client<S> {
         )?;
         Ok(Self::expect_result(reply)?.payload)
     }
+
+    /// Send one opaque signed peer envelope (JQPEER1 bytes) over the local
+    /// socket; the Perl signed-peer proxy is the cross-machine TLS edge.
+    pub fn peer_envelope(
+        &mut self,
+        session: u64,
+        token: &[u8],
+        envelope: &[u8],
+    ) -> Result<Vec<u8>, TransportError> {
+        let (_, reply) = self.send(
+            Opcode::Peer,
+            authenticated_body(session, token, envelope),
+        )?;
+        Ok(Self::expect_result(reply)?.payload)
+    }
 }
 
 /// A seed from the OS for session tokens (time, pid and a stack address mixed

@@ -47,6 +47,7 @@ like($service_doc_text, qr/Windows.*named pipe|named pipe.*Windows/is, 'the cont
 like($service_doc_text, qr/Phone foreground-service state file/, 'the contract documents the phone foreground state file');
 like($service_doc_text, qr/Queue.*11|Queue.*opcode/is, 'the contract documents the Queue opcode');
 like($service_doc_text, qr/IrQuery/, 'the contract documents the IrQuery envelope');
+like($service_doc_text, qr/`Peer`.*13|Peer.*opcode/is, 'the contract documents the Peer opcode');
 like($service_doc_text, qr/state file.*atomic|atomic.*rename/is, 'the contract pins the atomic state-file write');
 like($cargo_toml, qr/^name = "jawnql-service"$/m, 'the crate manifest names jawnql-service');
 like($lib, qr/pub enum Opcode/, 'wire opcodes are defined');
@@ -71,6 +72,8 @@ like($lib, qr/pub mod foreground/, 'foreground-service module is wired');
 like($lib, qr/pub mod queue/, 'queue module is wired');
 like($lib, qr/Queue = 11/, 'Queue opcode is defined');
 like($lib, qr/IrQuery = 12/, 'IrQuery opcode is defined');
+like($lib, qr/Peer = 13/, 'Peer opcode is defined');
+like($lib, qr/fn peer_envelope\(&mut self/, 'handler seam has a peer envelope default');
 like($lib, qr/fn queue\(&mut self, payload: &\[u8\]\)/, 'handler seam has a queue default');
 like($lib, qr/fn ir_query\(&mut self, payload: &\[u8\]\)/, 'handler seam has an IR query default');
 like($lib, qr/pub fn handler_mut/, 'the core exposes its handler for embedded tools');
@@ -113,6 +116,7 @@ like($transport, qr/pub mod windows/, 'Windows named-pipe module exists');
 like($transport, qr/CreateNamedPipeW/, 'named-pipe server binding is implemented');
 like($transport, qr/pub fn pipe_name/, 'pipe name mapping is public');
 like($transport, qr/LocalServer::Windows/, 'Windows listener is a LocalServer variant');
+like($transport, qr/pub fn peer_envelope\(/, 'client sends a peer envelope');
 
 like($embedded, qr/pub struct DurableHandler/, 'durable embedded handler is public');
 like($embedded, qr/pub struct MemoryHandler/, 'in-memory handler is public');

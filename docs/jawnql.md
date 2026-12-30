@@ -1117,3 +1117,19 @@ the storage cache-policy hook), the Android Java wrapper around
 `--state-file`, and staging the `jawnqld` bin in the Windows/Android packaging
 slice (it is `required-features = ["service"]`, left by `build_jawnql.pl` to
 packaging).
+
+**Slice 6 service part 7 (2026-12-29, job 706, branch `agent/jawnql-service`).**
+Peer rail hook for jawnql-repl (rail A agreed with Dennis): `Opcode::Peer = 13`
+whose authenticated body is raw `JQPEER1` envelope bytes, plus
+`ServiceHandler::peer_envelope` (default `SVC_UNSUPPORTED`) and
+`Client::peer_envelope(session, token, envelope)`. The service treats the
+envelope as opaque and holds no `SyncKey`; the existing house signed peer
+connection (signatorial / `remote_machine`, port 8022) remains the
+cross-machine TLS edge and the Perl sync/peer process proxies frames to each
+peer's local 0600 `jawnqld` socket. No `jawnql-repl` dependency is added to
+`jawnql-service`; the `PeerSyncHandler` adapter (envelope <-> `PeerSync`)
+lives on the repl side under Dennis's claim. `docs/jawnql-service.md` records
+the Peer opcode and body. Remaining for slice 6 is unchanged: IrQuery
+executor (awaiting Fran), adaptive page cache in the daemon loop (storage
+cache-policy hook), Android Java wrapper around `--state-file`, and
+`jawnqld` bin staging in packaging.

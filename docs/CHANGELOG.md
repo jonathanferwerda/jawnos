@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7941 - jawnql slice 6 part 7: Peer=13 opcode and peer envelope hook for jawnql-repl rail A - Opcode Peer=13 with raw JQPEER1 body; ServiceHandler::peer_envelope   default SVC_UNSUPPORTED; Client::peer_envelope; no jawnql-repl dependency   (opaque envelope, no SyncKey in the service; Perl signed-peer proxy is the   TLS edge). - docs/jawnql-service.md Peer opcode/body; docs/jawnql.md part 7 status;   tests updated. Rail A + split agreed with Dennis.
 - v0.1.7940 - studio slice 3: P4 automated gate run on goujawn UM2
 - v0.1.7939 - jawnos_goodbye: clean thread sign-off for MCP and Coding agents
 - v0.1.7938 - jawnql slice 6b seam 2 (child 00000815): JSON1 SQL dispatch over native JDoc documents and legacy JSON text in jawnql-functions::json_doc (is_jdoc bridge, json_valid/type/extract/object/array/each, eval_scalar dispatch, SQLite fixture parity); docs 12.7; t/jawnql-functions-json1.t.

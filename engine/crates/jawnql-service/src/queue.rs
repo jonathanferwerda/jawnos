@@ -556,5 +556,6 @@ mod tests {
         let mut core = ServiceCore::new(H, 1);
         assert_eq!(core.handler_mut().queue(&[]).unwrap_err().code(), "SVC_UNSUPPORTED");
         assert_eq!(core.handler_mut().ir_query(&[]).unwrap_err().code(), "SVC_UNSUPPORTED");
+        assert_eq!(core.handler_mut().peer_envelope(&[]).unwrap_err().code(), "SVC_UNSUPPORTED");
     }
 }
