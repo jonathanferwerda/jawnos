@@ -49,9 +49,9 @@ invocation lines inside the five roots; the full mention list stays in the JSON 
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | perl | 96 | 4 | 0 | 4 | 0 | 0 | 0 |
 | lib | 641 | 129 | 9 | 122 | 0 | 17 | 2 |
-| scripts | 321 | 49 | 37 | 13 | 5 | 20 | 0 |
-| desktop | 164 | 3 | 0 | 0 | 3 | 3 | 0 |
-| **total** | **1222** | **185** | **46** | **139** | **8** | **40** | **2** |
+| scripts | 322 | 49 | 38 | 13 | 5 | 18 | 0 |
+| desktop | 165 | 3 | 0 | 0 | 3 | 3 | 0 |
+| **total** | **1224** | **185** | **47** | **139** | **8** | **38** | **2** |
 <!-- jawnql-sites:summary:end -->
 
 The 185 direct files break down as: 4 `perl/`, 129 `lib/`, 49 `scripts/` (44 `.pl` + 5 `.py`),
@@ -205,7 +205,7 @@ The keyword inventory reproduces the roadmap baseline: 185 Perl/Python source fi
 | scripts | scripts/agent_write_mcp.pl | dbi | 8 |
 | scripts | scripts/alibaba_credits.py | python_sqlite, sqlite3_mention | 3 |
 | scripts | scripts/app_displayer.pl | mojo_sqlite | 1 |
-| scripts | scripts/appointments_time_repair.pl | mojo_sqlite, mojo_sqlite_connect, sqlite3_cli, sqlite3_mention | 1 |
+| scripts | scripts/appointments_time_repair.pl | dbi, mojo_sqlite, mojo_sqlite_connect, sqlite3_mention | 2 |
 | scripts | scripts/cache_clean.pl | dbi | 2 |
 | scripts | scripts/cards_spread_files.pl | dbi | 2 |
 | scripts | scripts/coding_tools_audit.pl | dbi | 2 |
@@ -265,7 +265,6 @@ The keyword inventory reproduces the roadmap baseline: 185 Perl/Python source fi
 | lib | lib/JawnOS/Domain/Remote.pm | 1 | sqlite3_cli x1 |
 | lib | lib/JawnOS/Manager/Part17.pm | 1 | sqlite3_cli x1 |
 | scripts | scripts/app_migrate.pl | 5 | sqlite3_cli x3, sqlite3_cli_helper x1, sqlite3_cli_path x1 |
-| scripts | scripts/appointments_time_repair.pl | 2 | sqlite3_cli x2 |
 | scripts | scripts/gallery/run.sh | 2 | sqlite3_cli x2 |
 | scripts | scripts/notifications_retention.pl | 1 | sqlite3_cli_check x1 |
 | scripts | scripts/settings_prune.pl | 1 | sqlite3_cli_check x1 |

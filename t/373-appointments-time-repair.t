@@ -248,9 +248,9 @@ sub plan_for {
 }
 
 # --- the SQL path and the Perl plan make the same decision -------------------
-SKIP: {
-	my $version = `sqlite3 -version 2>&1`;
-	skip 'no sqlite3 command', 5 unless defined $version && $version =~ /^\d/ && $? == 0;
+{
+	# _sql_run is DBI now (slice 9 part 1): building the fixtures below
+	# needs no sqlite3 binary.
 	my $dir = tempdir(CLEANUP => 1);
 	my $live = "$dir/live.db";
 	my $snap = "$dir/snap.db";
@@ -264,6 +264,17 @@ SKIP: {
 	my ($after) = main::_sql_run($live, 'select uuid, data, server_time from appointments order by uuid;');
 	is_deeply($after, [ "u1\tsame\t100\n", "u2\tchanged\t500\n", "u3\tsame\t100\n" ],
 		'only the pure re-stamp moves; the changed row keeps its honest time');
+}
+
+# --- the SQL runner is DBI, not the sqlite3 binary (slice 9) -------------------
+{
+	open my $fh, '<', "$root/scripts/appointments_time_repair.pl" or die "read script: $!";
+	local $/;
+	my $src = <$fh>;
+	close $fh;
+	$src = defined $src ? $src : '';
+	unlike($src, qr/'sqlite3'/, 'no sqlite3 CLI invocation remains in the script');
+	like($src, qr/DBI->connect\("dbi:SQLite:dbname=/, 'the SQL runner connects through DBI');
 }
 
 done_testing();

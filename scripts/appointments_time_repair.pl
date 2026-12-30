@@ -35,9 +35,6 @@
 use strict;
 use warnings;
 use FindBin;
-use IPC::Open2;
-use IPC::Open3;
-use Symbol qw(gensym);
 require Mojo::JSON;
 chdir "$FindBin::Bin/.." or die "cannot find the jawnos root: $!";
 require './perl/subroutines.pl';
@@ -469,24 +466,45 @@ sub _sql_repair {
 	return 0;
 }
 
-	sub _sql_run {
+# Run a statement script through DBI (slice 9: no sqlite3 binary).
+# Statements come from appointments_time_sql's fixed templates, so a
+# plain semicolon split is safe; SELECT rows come back tab-joined on
+# the same handle that ran ATTACH/BEGIN, so changes() reads the UPDATE
+# it belongs to.
+sub _sql_run {
 	my ($db, $sql) = @_;
-	my ($out, $in);
-	my $err = gensym;
-	my $pid = eval { IPC::Open3::open3($in, $out, $err, 'sqlite3', '-batch', '-noheader', '-separator', "\t", $db) };
-	return (undef, 'sqlite3 is not available') unless $pid;
-	print $in $sql;
-	close $in;
-	my @lines = <$out>;
-	my @errors = <$err>;
-	close $out;
-	close $err;
-	waitpid($pid, 0);
-	my $rc = $? >> 8;
-	my $message = join('', @errors);
-	$message =~ s/\s+/ /g;
-	$message =~ s/^ //;
-	return (\@lines, $rc ? ('sqlite3 exited ' . $rc . (length $message ? ": $message" : '')) : undef);
+	my $dbh = eval {
+		DBI->connect("dbi:SQLite:dbname=$db", '', '', {
+			RaiseError => 1, PrintError => 0, sqlite_busy_timeout => 30000,
+		});
+	};
+	return (undef, 'could not open the database: ' . _sql_err($@)) unless $dbh;
+	my @lines;
+	my $err = eval {
+		foreach my $stmt (split /;/, $sql) {
+			$stmt =~ s/^\s+|\s+$//g;
+			next unless length $stmt;
+			my $sth = $dbh->prepare($stmt);
+			$sth->execute;
+			if ($sth->{NUM_OF_FIELDS}) {
+				while (my $row = $sth->fetchrow_arrayref) {
+					push @lines, join("\t", map { defined $_ ? $_ : '' } @{$row}) . "\n";
+				}
+			}
+			$sth->finish;
+		}
+		1;
+	} ? undef : _sql_err($@);
+	eval { $dbh->disconnect };
+	return ($err ? undef : \@lines, $err);
+}
+
+sub _sql_err {
+	my ($err) = @_;
+	$err = defined $err ? "$err" : '';
+	$err =~ s/\s+/ /g;
+	$err =~ s/^ | $//g;
+	return length $err ? $err : 'database error';
 }
 
 sub _live_rows {

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7907 - jawnql slice 9 part 1: appointments_time_repair runs SQL through DBI, not the sqlite3 binary
 - v0.1.7906 - studio P6 zones: mDNS discovery wire and engine declared-latency zone sink (job 00000198)
 - v0.1.7905 - studio slice 12: measure the remote-listener pipe latency spread and 30-minute A/V drift
 - v0.1.7904 - jawnql slice 2 (job 00000702): SIGKILL recovery stress + group-commit fsync gate; storage WAL-LSN remainder pinned ignored (Fran 00000021); docs note; gate green
