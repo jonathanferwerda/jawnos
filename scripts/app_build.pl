@@ -12,7 +12,7 @@
 #    with scripts/build_engine.pl --android into the app's jniLibs, so the APK
 #    ships this tree's engines rather than the last hand-staged ones;
 #    --no-engine skips that step,
-# 4. builds the signed release APK (the default whenever the app repo carries
+# 4. builds the signed release APK (the default whenever the android/ tree carries
 #    keystore.properties, which names the tree's .secrets/jawnos-release.jks),
 #    or a debug APK with --debug. --channel working builds the release-signed
 #    ":app:assembleWorking" variant instead, a second channel of the same
@@ -21,8 +21,8 @@
 #    the old build of that product so every peer's next app_release_sync
 #    carries it. The stable and working channels never replace each other,
 # 5. starts the app's semantic index refresh (scripts/code_index.pl --build
-#    --if-due) in the background, best effort: landing the app is a plain
-#    `git push fork jawnos` with no coordinator behind it, so this is the one
+#    --if-due) in the background, best effort: the app now lives in this tree
+#    under android/, so landing follows the house queue; this is still the index
 #    step every APK change takes. Detached because a release that changed source
 #    can embed for minutes on a shared machine and the APK is already staged; a
 #    stale index only warns the next query. --no-index skips it; --index-only
@@ -62,7 +62,7 @@ use HTTP::Tiny ();
 
 my $root = abs_path("$FindBin::Bin/..");
 my $home = $ENV{'HOME'};
-my $dir = "$home/jawnos-app/termux-app";
+my $dir = "$root/android";
 my $build = 1;
 my ($no_index, $index_only, $no_engine);
 my $release;    # undef means: decide from the key, below
@@ -264,9 +264,9 @@ if ($release) {
 }
 system('perl', "$root/scripts/app_release.pl", '--product', $channel, $apk) == 0 or die "app: app_release.pl failed\n";
 
-# The app's semantic index follows the source that was just built. Landing the
-# app is a plain `git push fork jawnos`, so no house coordinator refreshes
-# ~/jawnos-app/run/code_index.db after it; without this step the index stays on
+# The app's semantic index follows the source that was just built. The app
+# now lives in this tree under android/, so landing follows the house queue; this
+# keeps android/run/code_index.db on the tip. Without this step the index stays on
 # the previous tip until someone runs the build by hand (2026-12-16: it was one
 # commit behind at 883c051c). It starts in the background: the APK is already
 # staged, and a release that changed source can embed for minutes on a shared
@@ -331,7 +331,7 @@ sub ensure_embed_daemon {
 }
 
 # The app's own code index, on the tip this build came from: one canonical index
-# serves every checkout and worktree (~/jawnos-app/run/code_index.db). The child's
+# serves every checkout and worktree (android/run/code_index.db). The child's
 # --if-due makes a build with nothing new a one-second no-op, and its own lock
 # turns a second build into a skip instead of a second writer.
 sub app_index_paths {

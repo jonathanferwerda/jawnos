@@ -61,6 +61,7 @@ Plus `config.json(.example)`, `Makefile.PL`, `README.md`, `LICENSE`, `.gitignore
 | `releases/` | staged Android APKs (gitignored blob store; see App releases above) |
 | `lib/` | `JawnOS.pm` (the app), `JawnOS/Manager.pm` + `JawnOS/Manager/Part*.pm` (package `Manager`; parts lazy via `AUTOLOAD`), `JawnOS/Controller/*` (route actions), `JawnOS/Routes*` (the table), `JawnOS/Domain/*` (package `subs`, lazy via `Domain/Loader.pm`); on `@INC` via `use lib`/`prove -l` |
 | `database/` | `initial.enc`, `schema.sql` |
+| `android/` | Android host app: Gradle project (`app/`, `jawnos-shared/`), its `scripts/` locators, `AGENTS.md`, `JAWNOS.md`; `build/`, `.gradle/` and `run/` are generated |
 | `desktop/` | Linux app: `jawnos_desktop/`, `icons/`, `systemd/`, `wayland/`, entry points `jawnosctl` / `jawnos-desktop` (Qt WebEngine default, WebKitGTK opt-in) / `jawnos-qt` / `jawnos-bt-daemon` |
 | `docs/` | docs + `screenshots/`; **`AGENTS-notes.md`** (deep notes) |
 | `jp/` | only `alarmclock/` (index + `alarmclock_NN_*.ino` parts) |

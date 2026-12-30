@@ -1,0 +1,49 @@
+# From https://gist.github.com/iainconnor/8605514
+# with the addition of the /captures below.
+/captures
+
+# Built application files
+build/
+release/
+*.apk
+*.so
+.externalNativeBuild
+.cxx
+*.zip
+
+# Crashlytics configuations
+com_crashlytics_export_strings.xml
+
+# Local configuration file (sdk path, etc)
+local.properties
+
+# Gradle generated files
+.gradle/
+
+# Signing files
+.signing/
+
+# Intellij
+.idea/
+*.iml
+
+# OS-specific files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+.swp
+ehthumbs.db
+Thumbs.db
+
+# Tailscale Android AAR is a build input, not a source file
+app/libs/*.aar
+
+# JawnOS release signing (never commit a key)
+keystore.properties
+*.jks
+
+# Semantic code index (scripts/code_index.pl): machine-local SQLite, rebuilt
+# by --build/--if-due, never committed (mirrors ~/jawnos/run/)
+run/

@@ -48,13 +48,13 @@ which is the authority. Run it by hand with `perl scripts/db_integrity.pl` (or
 ## jawnos-mobile-build
 
 The automatic mobile builder runs every five minutes on the builder box and
-builds only when `origin/working` changed the Android engine inputs or the app
-repo (`~/jawnos-app/termux-app`) moved its `jawnos` branch:
+builds when `origin/working` changed the Android engine inputs; the app is now
+part of the tree under `android/`:
 
 - engine changes build `libjawn_audio.so`/`libjawn_ui.so` and publish the
   `engine` runtime part + `jawnrt.json` with `app_publish.pl --runtime-only`;
-- app repo changes build the signed APK, commit/push the app version bump, and
-  publish the APK + manifests + runtime archives.
+- the old separate-repo APK auto-build is retired with the merge; the monorepo
+  APK build/land slice is still open.
 
 State and logs are in `~/.local/state/jawnos/mobile-build/`. Install it on the
 box with the Android SDK/NDK, Rust, `gh` and the app keystore:

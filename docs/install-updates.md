@@ -73,7 +73,7 @@ The plan prints every build and publish step with its command and marks each
 perl scripts/install_update.pl --build --target android --yes \
     --runtime-prefix /tmp/rtp/prefix --core-prefix /tmp/rtp/coreprefix \
     --x86-prefix /tmp/rtp/x86prefix
-# ... commit and push the app repo, then:
+# ... commit and land android/, then:
 perl scripts/install_update.pl --publish --target android --yes
 
 # Windows: dispatch windows-release (builds the Setup.exe, remote agent
@@ -107,7 +107,7 @@ cannot share a prefix, so the x86_64 core step is skipped, not mis-packed, when
 `--x86-prefix` is absent. The runner builds the core, the three parts, the full
 archives, the native bins and
 finally the app, and updates `assets/jawnrt.json` from the new archives. Commit
-and push the app repo before `--publish`; `app_publish.pl` records
+and land `android/` before `--publish`; `app_publish.pl` records
 `sourceDirty` if you do not.
 
 ## The targets

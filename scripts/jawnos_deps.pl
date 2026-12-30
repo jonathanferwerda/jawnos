@@ -1695,7 +1695,7 @@ sub android_update {
 # (`android-36`), not a package id.
 sub app_pins {
 	my %pins;
-	my $app = $ENV{'JAWNOS_APP_DIR'} || (($ENV{'HOME'} || '') . '/jawnos-app/termux-app');
+	my $app = $ENV{'JAWNOS_APP_DIR'} || "$FindBin::Bin/../android";
 	if (open(my $props, '<', "$app/gradle.properties")) {
 		while (my $line = <$props>) {
 			$pins{'ndk'} = $1 if $line =~ /^\s*ndkVersion\s*=\s*(\S+)\s*$/;
@@ -1720,7 +1720,7 @@ sub app_pins {
 # be read, which means "do not prune build-tools": deleting the one the build
 # needs only makes gradle fetch it again at build time.
 sub agp_build_tools {
-	my $app = $ENV{'JAWNOS_APP_DIR'} || (($ENV{'HOME'} || '') . '/jawnos-app/termux-app');
+	my $app = $ENV{'JAWNOS_APP_DIR'} || "$FindBin::Bin/../android";
 	open(my $gradle, '<', "$app/build.gradle") or return undef;
 	local $/;
 	my $text = <$gradle>;

@@ -101,7 +101,7 @@ my @no_behaviour = (
 # reader should ask about, not a filing cabinet.
 my %owed = ();
 
-my @source = git_paths(qw(lib perl templates public desktop engine firmware installer jh jp jt jw packaging qa remote scripts training .github .zed Makefile.PL));
+my @source = git_paths(qw(lib perl templates public desktop android engine firmware installer jh jp jt jw packaging qa remote scripts training .github .zed Makefile.PL));
 ok(scalar(@source) > 500, 'the tracked source tree was read (' . scalar(@source) . ' files)');
 
 my @unclaimed = untested(@source);

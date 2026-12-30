@@ -44,7 +44,7 @@ my %CHANNEL = (
 	working => { product => 'working', prefix => 'jawnos-working', manifest => 'app_release-working.json' },
 );
 my ($repo, $tag, $apk, $dry_run, $channel) = ('jonathanferwerda/jawnos', 'releases', undef, 0, 'stable');
-my $app_repo = "$ENV{'HOME'}/jawnos-app/termux-app";
+my $app_repo = "$root/android";
 my $runtime_mode = 'missing';   # missing | force | off
 my $runtime_only = 0;
 
@@ -100,16 +100,16 @@ die "usage: app_publish.pl [--repo OWNER/NAME] [--tag TAG] [--apk FILE] [--dir D
 $runtime_mode = 'off' if $runtime_only && $runtime_mode ne 'force';
 my ($product, $prefix) = ($CHANNEL{$channel}{'product'}, $CHANNEL{$channel}{'prefix'});
 
-# The app source a build came from. The APK is a GPL-3.0-only Termux fork, so the
-# release has to name the corresponding source: the commit is recorded in
-# app_release.json and downloads.json, and GitHub serves that tree as
-# archive/<commit>.tar.gz. A dirty tree or a version mismatch is recorded and
-# reported rather than hidden; the binary cannot vouch for uncommitted source.
+# The app source a build came from. The app lives in this tree under android/,
+# so the release names the jawnos commit and archive; the source path is
+# recorded by the Android notice. A dirty android/ tree or a version mismatch
+# is recorded and reported rather than hidden; the binary cannot vouch for
+# uncommitted source.
 sub app_source {
 	return () unless defined $app_repo && -d $app_repo;
 	my $commit = `git -C "$app_repo" rev-parse HEAD 2>/dev/null`;
 	chomp $commit if defined $commit;
-	my $dirty = `git -C "$app_repo" status --porcelain 2>/dev/null`;
+	my $dirty = `git -C "$app_repo" status --porcelain -- . 2>/dev/null`;
 	my $version = '';
 	my $gradle = "$app_repo/app/build.gradle";
 	if (-f $gradle) {
@@ -145,12 +145,12 @@ if (!$runtime_only) {
 		filename      => $filename,
 		size          => $size + 0,
 		sha256        => $sha,
-		source        => 'https://github.com/jonathanferwerda/termux-app',
+		source        => 'https://github.com/jonathanferwerda/jawnos',
 		sourceCommit  => $source_commit,
 		sourceVersion => $source_version,
 		sourceDirty   => $source_dirty ? 1 : 0,
 		sourceArchive => $source_commit
-			? "https://github.com/jonathanferwerda/termux-app/archive/$source_commit.tar.gz"
+			? "https://github.com/jonathanferwerda/jawnos/archive/$source_commit.tar.gz"
 			: '',
 	});
 	push @jobs, {
@@ -349,11 +349,11 @@ sub update_downloads_json {
 			'size' => $j->{'size'} + 0,
 			'sha256' => $j->{'sha'},
 			'source' => $j->{'source_commit'}
-				? "https://github.com/jonathanferwerda/termux-app/tree/$j->{'source_commit'}"
-				: 'https://github.com/jonathanferwerda/termux-app',
+				? "https://github.com/jonathanferwerda/jawnos/tree/$j->{'source_commit'}/android"
+				: 'https://github.com/jonathanferwerda/jawnos/tree/main/android',
 			'sourceCommit' => $j->{'source_commit'} || '',
 			'sourceVersion' => $j->{'source_version'} || '',
-			'license' => 'GPL-3.0',
+			'license' => 'BSD-2-Clause',
 		},
 	};
 	my $encode = sub { encode_json($_[0]) };

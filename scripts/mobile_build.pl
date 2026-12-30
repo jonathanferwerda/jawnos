@@ -31,7 +31,7 @@ use JSON::PP ();
 
 my %opt = ( quiet => 0, dry_run => 0, force_engine => 0, force_app => 0 );
 my $root;
-my $app_repo = "$ENV{'HOME'}/jawnos-app/termux-app";
+my $app_repo;
 while ( defined(my $arg = shift @ARGV) ) {
 	if    ($arg eq '--root')         { $root = shift @ARGV; next; }
 	elsif ($arg eq '--app-repo')     { $app_repo = shift @ARGV; next; }
@@ -48,6 +48,7 @@ while ( defined(my $arg = shift @ARGV) ) {
 }
 $root = abs_path( defined $root && length $root ? $root : "$FindBin::Bin/.." );
 die "mobile_build.pl: no such tree: $root\n" unless -d "$root/.git" || -f "$root/.git";
+$app_repo //= "$root/android";
 
 my $state_base = ( defined $ENV{'XDG_STATE_HOME'} && length $ENV{'XDG_STATE_HOME'} )
 	? $ENV{'XDG_STATE_HOME'} : "$ENV{'HOME'}/.local/state";
@@ -209,7 +210,10 @@ if ( $opt{force_engine} || !defined $state->{'engine_hash'} || $state->{'engine_
 	log_line("engine part published for $work_head");
 }
 
-# --- APK: the app repo's jawnos branch --------------------------------------
+# --- APK: the app under android/ --------------------------------------------
+# The app is now part of this tree, so it has no .git of its own; the retired
+# separate-repo flow below is skipped until the monorepo APK build/land slice
+# takes its place.
 if ( -d "$app_repo/.git" ) {
 	my $branch = git_out( $app_repo, 'rev-parse', '--abbrev-ref', 'HEAD' ) // '';
 	my $dirty = git_out( $app_repo, 'status', '--porcelain' ) // '';

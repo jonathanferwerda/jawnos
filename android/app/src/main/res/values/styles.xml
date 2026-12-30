@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <style name="Theme.Termux" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">#000000</item>
+        <item name="android:colorPrimary">#FF000000</item>
+        <item name="android:windowBackground">@android:color/black</item>
+
+        <!-- Seen in buttons on left drawer: -->
+        <item name="android:colorAccent">#212121</item>
+        <item name="android:alertDialogTheme">@style/TermuxAlertDialogStyle</item>
+        <!-- Avoid action mode toolbar pushing down terminal content when
+             selecting text on pre-6.0 (non-floating toolbar). -->
+        <item name="android:windowActionModeOverlay">true</item>
+
+        <item name="android:windowTranslucentStatus">true</item>
+        <item name="android:windowTranslucentNavigation">true</item>
+
+        <!-- https://developer.android.com/training/tv/start/start.html#transition-color -->
+        <item name="android:windowAllowReturnTransitionOverlap">true</item>
+        <item name="android:windowAllowEnterTransitionOverlap">true</item>
+    </style>
+
+
+    <style name="TermuxAlertDialogStyle" parent="@android:style/Theme.Material.Light.Dialog.Alert">
+        <!-- Seen in buttons on alert dialog: -->
+        <item name="android:colorAccent">#212121</item>
+    </style>
+
+
+    <!-- Dashboard needs its own theme: Theme.Termux is a Light theme with a black
+         terminal windowBackground, so plain text views would draw black-on-black. -->
+    <style name="Theme.Termux.JawnDashboard" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">#000000</item>
+        <item name="android:windowBackground">#FF1E1E1E</item>
+        <item name="android:colorPrimary">#FF000000</item>
+    </style>
+
+
+    <!-- The ringing alarm is a full-screen, no-action-bar surface with its own
+         dark gradient; the activity also asks for show-when-locked and turn-
+         screen-on, so the two paths agree on older and newer Androids. -->
+    <style name="Theme.Termux.JawnLock" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:colorBackground">@android:color/black</item>
+        <item name="android:statusBarColor">@android:color/black</item>
+        <item name="android:navigationBarColor">@android:color/black</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+
+    <!-- The screening face: the in-call screen's own colours, full screen,
+         so a call the house is answering looks like a call and not a notice. -->
+    <style name="Theme.Termux.JawnScreening" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#FF0D1117</item>
+        <item name="android:colorBackground">#FF0D1117</item>
+        <item name="android:statusBarColor">#FF0D1117</item>
+        <item name="android:navigationBarColor">#FF0D1117</item>
+        <item name="android:colorAccent">#FF4A90D9</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+
+    <style name="Theme.Termux.JawnAlarm" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@drawable/clock_alarm_background</item>
+        <item name="android:colorBackground">@color/clock_alarm_bg_bottom</item>
+        <item name="android:colorPrimary">@color/clock_alarm_bg_bottom</item>
+        <item name="android:colorAccent">@color/clock_alarm_accent</item>
+        <item name="android:statusBarColor">@color/clock_alarm_bg_bottom</item>
+        <item name="android:navigationBarColor">@color/clock_alarm_bg_top</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+
+    <!-- The second display's face: a translucent, full-screen dark surface
+         over the monitor's own ground. The shared jawn_dream layout supplies
+         the near-opaque background; the window itself adds no chrome. -->
+    <style name="Theme.Termux.JawnDisplay" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:colorBackground">#FF0B0D0C</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
+
+</resources>

@@ -20,13 +20,13 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
   removes the stable APK. `--product working` (or `--channel working`) stages the working channel; the
   default is stable. It prints a note when a build does not out-number the staged one of its own
   product (devices would not see an update).
-- **Build the next one:** `perl scripts/app_build.pl` bumps the app repo's versionCode and the
+- **Build the next one:** `perl scripts/app_build.pl` bumps `android/app/build.gradle`'s versionCode and the
   versionName patch, rebuilds the Android engine libraries (`scripts/build_engine.pl --android`
   stages `libjawn_audio.so` and `libjawn_ui.so` into the app's `jniLibs`), packs them as the
   `engine` runtime part with `scripts/runtime_engine_part.pl`, builds the signed
   **release** APK and stages it — so the next release is always
   the current number + 1 (1294 staged; the next is 1295). The release variant is the default whenever
-  the app repo carries `keystore.properties` (which names `.secrets/jawnos-release.jks`); before
+  the `android/` tree carries `keystore.properties` (which names `.secrets/jawnos-release.jks`); before
   staging, the script compares the APK's certificate with that keystore and refuses anything else. A
   debug-signed APK is a valid APK and still cannot install over a release-signed app, so `--debug` is
   only for developing against the app and says so. `--no-build` stops after the bump; `--no-engine`
@@ -34,14 +34,14 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
   --runtime-only` publishes the updated runtime manifest and engine part with no new APK, so an
   engine-only change reaches phones through the runtime part path. The `jawnos-mobile-build.timer`
   (`scripts/mobile_build.pl`) runs this on the builder box every five minutes: an engine change
-  publishes the runtime part, and an app repo change builds, commits, pushes and publishes the
-  APK — no build command is needed when landing. After staging it
-  starts the app's semantic index refresh (`~/jawnos-app/termux-app/scripts/code_index.pl --build
-  --if-due`) **in the background**, best effort: landing the app is a plain `git push fork jawnos`
-  with no coordinator, so this is the step that keeps `~/jawnos-app/run/code_index.db` on the tip the
-  coding agents branch from. It is detached because a release that changed source can embed for
-  minutes on a shared machine and the APK is already staged; the run names the log
-  (`termux-app/run/code_index.log`), and the child skips in about a second when the indexed source is
+  publishes the runtime part; the old separate app-repo auto-build is retired with the merge into
+  `android/`, and the monorepo APK auto-build slice is still open. After staging it
+  starts the app's semantic index refresh (`android/scripts/code_index.pl --build
+  --if-due`) **in the background**, best effort: the app is now in this tree under `android/`, so
+  landing follows the house queue and this is the step that keeps `android/run/code_index.db` on the
+  tip the coding agents branch from. It is detached because a release that changed source can embed
+  for minutes on a shared machine and the APK is already staged; the run names the log
+  (`android/run/code_index.log`), and the child skips in about a second when the indexed source is
   unchanged (the version bump above is not indexed source). `--no-index` skips it; `--index-only`
   runs it in the foreground without bumping or building, for a by-hand `gradlew` build. Before
   either, it probes the embed endpoint (`JAWNOS_OLLAMA_URL`, then `JAWNOS_OLLAMA_EMBED_URL`, else the
@@ -77,7 +77,7 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
   for the optional parts such as `video`, `media`, `ocr`), and `app_publish.pl` uploads one when the
   GitHub release is missing it (or all of them with `--runtime`; `--no-runtime` skips). `releases/`
   holds the APK, those zips, and `native-bins` (the executables the app supplies as jniLibs).
-- **The app repo has its own guide:** `~/jawnos-app/termux-app/AGENTS.md` — every change to the APK
+- **The app tree has its own guide:** `android/AGENTS.md` — every change to the APK
   bumps `versionCode` and is published. Keep this section and that file in step.
 - **Who serves it:** every jawn serves `GET /manager/app_release` (JSON: versions + sha256 for both
   products) and `GET /manager/app_download?product=app` (the bytes; `product=working` serves the
@@ -87,8 +87,8 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
   `releases/`, asks each reachable peer and then GitHub's two manifests, and pulls the newest build of
   each channel in (temp → sha256 → rename). Every device ends up holding the newest of both and can
   serve them.
-- **Who installs it:** the Android app (`~/jawnos-app/termux-app`, branch `jawnos`, remote `fork`) reads
-  the staged APK and offers a one-tap "Update app". Bump `versionCode` in `app/build.gradle` per release.
+- **Who installs it:** the Android app (`android/` in this tree) reads
+  the staged APK and offers a one-tap "Update app". Bump `versionCode` in `android/app/build.gradle` per release.
   Its updater scans `jawnos-app-*` only, so a staged working APK never shows up as a stable update.
 - The whole path is "whoever has the newest is the authority" — no fixed server. The desktop app has no
   such store: it is a copy of `desktop/`, so it follows the code sync.

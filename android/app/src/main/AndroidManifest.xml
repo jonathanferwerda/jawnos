@@ -1,0 +1,1264 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:installLocation="internalOnly">
+
+    <uses-feature
+        android:name="android.hardware.touchscreen"
+        android:required="false" />
+    <uses-feature
+        android:name="android.software.leanback"
+        android:required="false" />
+
+    <!-- Jawn's own signature-level permission: the notification receiver accepts
+         a broadcast only from a caller that holds it. jawn's notification_sender
+         runs `am broadcast` as the app's own SessionService (the app UID), so
+         the app holds the permission itself; no other app can post a
+         trusted-looking notification. Deliberately not on JawnWakeReceiver,
+         which adb must still reach. -->
+    <permission
+        android:name="com.jawnos.app.permission.JAWN_INTERNAL"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="com.jawnos.app.permission.JAWN_INTERNAL" />
+
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- The Network app suggests a Wi-Fi network (API 29+) or opens the
+         Wi-Fi/VPN panel; it never claims a connection it did not make. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <!-- The Network app lists nearby networks and the SSID of the one in use
+         (JawnNetwork: getScanResults/getConnectionInfo). Apps targeting
+         Android 13+ need this for those APIs; neverForLocation is safe because
+         the app's place comes from the GPS service, not from Wi-Fi. -->
+    <uses-permission
+        android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation"
+        tools:targetApi="33" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- The Clock app's alarms are real alarm-clock alarms: exact while the
+         phone is idle, shown over the lock screen, and allowed to wake it. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <!-- targetSdk 34+: a specialUse foreground service needs its own grant. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- Android 14+: a MediaProjection may only be used while a
+         foreground service of type mediaProjection runs (the screen
+         capture behind circle-to-see; JawnCaptureService). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <!-- The media session's own type: JawnMediaBrowserService declares
+         mediaPlayback so a car or the Assistant can hold the session. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.READ_LOGS" />
+    <uses-permission android:name="android.permission.DUMP" />
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <uses-permission android:name="android.permission.NFC" />
+    <!-- UWB presence/range (JawnUwb). UWB_RANGING is the UWB service's own
+         grant; android.ranging (API 36+) asks for RANGING. The radio is
+         optional hardware, so a phone without it installs and every uwb.* verb
+         answers supported:false. -->
+    <uses-permission android:name="android.permission.UWB_RANGING" />
+    <uses-permission android:name="android.permission.RANGING" />
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <!-- An inbound MMS is a WAP push. The system grants this to the default sms
+         app on its own ("lost android:receive_wap_push: (fixing)"), but only when
+         it next resolves the default - and a reinstall drops the grant first, so
+         pushes that arrive in that window are dropped. Declare it instead. -->
+    <uses-permission android:name="android.permission.RECEIVE_WAP_PUSH" />
+    <uses-permission android:name="android.permission.RECEIVE_MMS" />
+    <uses-permission android:name="android.permission.SEND_RESPOND_VIA_MESSAGE" />
+    <uses-permission android:name="android.permission.READ_SMS" />
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+
+    <!-- Self-managed house calls (JawnConnectionService): the app carries its
+         own VoIP calls, and Telecom routes them like any other call. A normal
+         permission, granted at install; it does not make the house account the
+         phone's default - the person allows that once in Settings. -->
+    <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- The sensor bridge reads the step counter/detector (API 29+). -->
+    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
+    <!-- Health Connect grants are declared here and requested through its own
+         PermissionController; they are not ordinary runtime dialogs. The five
+         match the record types JawnHealth reads (Steps, HeartRate,
+         SleepSession, Distance, TotalCaloriesBurned). -->
+    <uses-permission android:name="android.permission.health.READ_STEPS" />
+    <uses-permission android:name="android.permission.health.READ_HEART_RATE" />
+    <uses-permission android:name="android.permission.health.READ_SLEEP" />
+    <uses-permission android:name="android.permission.health.READ_DISTANCE" />
+    <uses-permission android:name="android.permission.health.READ_TOTAL_CALORIES_BURNED" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- M2: the BLE bridge (JawnBleService) moved here from the API app. This
+         tree compiles against API 30, so BLUETOOTH_SCAN cannot carry
+         neverForLocation (API 31); it rides the location grant it already has. -->
+    <uses-permission android:name="android.permission.BLUETOOTH" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.WRITE_CONTACTS" />
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.READ_PHONE_NUMBERS" />
+
+    <!-- NFC is optional: the app still runs without it, and the native full
+         screen view falls back to no NFC (the web side checks window.JawnNFC). -->
+    <uses-feature
+        android:name="android.hardware.nfc"
+        android:required="false" />
+    <!-- The badge is host card emulation. A phone without HCE still installs
+         and simply cannot present the card (the reader half still works). -->
+    <uses-feature
+        android:name="android.hardware.nfc.hce"
+        android:required="false" />
+
+    <!-- Most phones have no UWB radio; the ranging bridge reports that honestly. -->
+    <uses-feature android:name="android.hardware.uwb" android:required="false" />
+
+    <!-- The view drives the page's getUserMedia/MediaRecorder, so the camera and
+         microphone are optional hardware the OS may not offer. -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <uses-feature android:name="android.hardware.fingerprint" android:required="false" />
+    <!-- Presence scanning is a bonus, never a requirement: a phone with no
+         Bluetooth LE radio installs and simply has no room-level presence. -->
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
+    <!-- A class-compliant interface (the UM2) is a Studio input, reached
+         through Android's own audio HAL in normal use. The Studio USB probe
+         also force-claims its audio interfaces for the P0 gate, so access is
+         asked for per device at run time with UsbManager.requestPermission
+         (never an install-time USB permission or a device_filter). Host mode
+         stays optional: a phone without OTG installs and simply has no USB
+         input to select. -->
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
+
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <!-- Before Android 14 Health Connect is a separate app; package
+             visibility keeps getSdkStatus able to see it. -->
+        <package android:name="com.google.android.apps.healthdata" />
+    </queries>
+
+    <application
+        android:name=".app.JawnApplication"
+        android:allowBackup="false"
+        android:banner="@drawable/banner"
+        android:extractNativeLibs="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/application_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="false"
+        android:theme="@style/Theme.Termux">
+
+        <activity
+            android:name=".app.activities.SettingsActivity"
+            android:exported="true"
+            android:label="@string/title_activity_termux_settings"
+            android:theme="@style/Theme.AppCompat.Light.DarkActionBar" />
+
+        <activity
+            android:name=".shared.activities.ReportActivity"
+            android:theme="@style/Theme.AppCompat.TermuxReportActivity"
+            android:documentLaunchMode="intoExisting"
+            />
+
+        <provider
+            android:name=".filepicker.JawnDocumentsProvider"
+            android:authorities="${TERMUX_PACKAGE_NAME}.documents"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${TERMUX_PACKAGE_NAME}.jawnupdates"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/jawn_file_paths" />
+        </provider>
+
+
+        <receiver android:name=".app.JawnBootReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- The system's answer to UsbManager.requestPermission for the generic
+             USB host bridge (JawnUsb). Exported=false: the PendingIntent runs as
+             this app, and the receiver names the device by id only. -->
+        <receiver android:name=".app.JawnUsbReceiver" android:exported="false" />
+
+        <!-- An APK update kills the process; the sticky VPN service is not
+             restarted for a package replace, so ask the tunnel back here.
+             MY_PACKAGE_REPLACED is a protected broadcast: only the system sends it. -->
+        <receiver android:name=".app.JawnUpdateReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Wake the host from outside the app (adb or an on-phone
+             automation). JawnWakeReceiver accepts only the shell UID and its
+             own; jawn is then started if it is down. -->
+        <receiver android:name=".app.JawnWakeReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="com.jawnos.app.JAWN_WAKE" />
+                <action android:name="com.jawnos.app.JAWN_PERMISSIONS" />
+                <action android:name="com.jawnos.app.JAWN_TAILNET" />
+                <action android:name="com.jawnos.app.JAWN_CHIRP" />
+                <action android:name="com.jawnos.app.JAWN_WAKE_WORD" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Posts jawn's notifications from the app, so the badge lands on the
+             app's own launcher icon (jawn's notification_sender broadcasts
+             com.jawnos.app.JAWN_NOTIFY here). -->
+        <receiver
+            android:name=".app.JawnNotifyReceiver"
+            android:exported="true"
+            android:permission="com.jawnos.app.permission.JAWN_INTERNAL">
+            <intent-filter>
+                <action android:name="com.jawnos.app.JAWN_NOTIFY" />
+                <action android:name="com.jawnos.app.JAWN_NOTIFY_PRUNE" />
+            </intent-filter>
+        </receiver>
+
+
+        <!-- The JawnOS keyboard as an Android input method. It is the plain
+             typing surface; the manager's dock keeps the field-aware extras
+             (time chips, units, conversions). Android requires the person to
+             enable it once in Settings; the dashboard's Keyboard card opens
+             that screen. -->
+        <service
+            android:name=".app.JawnImeService"
+            android:label="JawnOS Keyboard"
+            android:permission="android.permission.BIND_INPUT_METHOD"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data
+                android:name="android.view.im"
+                android:resource="@xml/method" />
+        </service>
+
+        <!-- The same vault, as Android's autofill service: it sees a form's
+             fields and web domain, so one dataset fills the username and
+             password together. Android requires the person to enable it once;
+             the dashboard's Keyboard card opens that screen. -->
+        <service
+            android:name=".app.JawnAutofillService"
+            android:label="JawnOS Autofill"
+            android:permission="android.permission.BIND_AUTOFILL_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.autofill.AutofillService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.autofill"
+                android:resource="@xml/autofill_service" />
+        </service>
+
+        <!-- The default-assistant role's face (ROLE_ASSISTANT): long-press
+             home / the gesture-nav hold lands here when JawnOS is chosen as
+             the digital assistant app; the session service below is what
+             makes the role attainable at all (system settings lists only
+             VoiceInteractionServices). Both only raise the companion
+             overlay's conversation; nothing listens here. -->
+        <service
+            android:name=".app.JawnAssistantService"
+            android:exported="true"
+            android:label="JawnOS"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <meta-data
+                android:name="android.voice_interaction"
+                android:resource="@xml/voice_interaction_service" />
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".app.JawnAssistantSessionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
+
+        <!-- The assistant settings gear's landing (voice_interaction
+             service xml's settingsActivity): opened by the system
+             settings app, so exported, and it lands on the dashboard. -->
+        <activity
+            android:name=".app.JawnAssistantSettingsActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- The house badge as a card: a custom non-payment AID (res/xml/jawn_aid.xml)
+             lets this phone be tapped on a reader. Payment AIDs are deliberately
+             not claimed - Android keeps routing those to the payment app the
+             person chose. -->
+        <service
+            android:name=".app.JawnHceService"
+            android:exported="true"
+            android:permission="android.permission.BIND_NFC_SERVICE">
+            <intent-filter>
+                <action android:name="android.nfc.cardemulation.action.HOST_APDU_SERVICE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.nfc.cardemulation.host_apdu_service"
+                android:resource="@xml/jawn_aid" />
+        </service>
+
+        <!-- The mediaProjection foreground service behind screen capture
+             (Android 14+ requirement; started only after consent). -->
+        <service
+            android:name=".app.JawnCaptureService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+
+        <!-- Quick Settings tile: circle-to-search over whatever app is
+             underneath. The user adds it to the QS panel once. -->
+        <!-- Quick Settings tile: the assistant's conversation, one tap from
+             the shade, without the WebUI. ACTIVE means the conversation last
+             reported the mic open (the flag is a pref, so a cold start is
+             right). -->
+        <service
+            android:name=".app.JawnListenTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_notify_chat"
+            android:label="Jawn listen"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.ACTIVE_TILE"
+                android:value="true" />
+        </service>
+
+        <!-- Quick Settings tile: the native JawnOS panel, with the status line
+             as its subtitle (API 29+). -->
+        <service
+            android:name=".app.JawnHouseTileService"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="JawnOS"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".app.JawnCircleTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_service_notification"
+            android:label="Jawn circle"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.ACTIVE_TILE"
+                android:value="true" />
+        </service>
+
+        <service
+            android:name=".app.JawnAssistantRecognitionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+            </intent-filter>
+        </service>
+
+        <activity
+            android:name=".app.JawnAssistantActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VOICE_COMMAND" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <!-- Circle to search: the full-screen surface the dashboard (and,
+             later, the assistant) launches; draws anywhere over the phone
+             and returns the circled box for a MediaProjection capture. -->
+        <activity
+            android:name=".app.JawnCircleActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- One clean tag read for the device bridge (nfc.reader_start): a
+             translucent, never-exported window that arms reader mode A/B/F/V
+             and finishes on the first tag. Separate from JawnNfcBridge, whose
+             WebView reader keeps working exactly as before. -->
+        <activity
+            android:name=".app.JawnNfcReaderActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- Screen-capture consent trampoline for JawnScreenCapture:
+             MediaProjection consent is an Activity flow, so this translucent
+             one hosts startActivityForResult and hands the answer back
+             in-process. configChanges keeps a rotation under the consent
+             dialog from recreating it and launching consent a second time. -->
+        <activity
+            android:name=".app.JawnCapturePermissionActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+
+        <!-- Credential Manager passkeys (auth.passkey_create / auth.passkey_get).
+             The system's credential selector is its own UI, but the call belongs
+             to an Activity, so this translucent one hosts it and hands the
+             WebAuthn response back in-process. Not exported: DeviceService is
+             the only caller, and configChanges keeps a rotation under the
+             selector from starting the flow a second time. -->
+        <activity
+            android:name=".app.JawnCredentialActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+
+        <!-- Playback-capture consent trampoline for JawnPlaybackCapture: the
+             same MediaProjection dialog, but its token is kept for the
+             audio.playback_capture verb instead of a screen frame. Started
+             from DeviceService, hence NEW_TASK in the activity. -->
+        <activity
+            android:name=".app.JawnPlaybackCaptureActivity"
+
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- The phone app's caller id: with the Call screening role granted,
+             Android hands each incoming call's number to this service (a plain
+             phone-state listener no longer gets it on Android 12+), and the
+             WebView bridge reads JawnPhoneState to stamp the call's appointment
+             with the caller's own app. It never blocks a call. -->
+        <service
+            android:name=".app.JawnCallScreeningService"
+            android:exported="true"
+            android:permission="android.permission.BIND_SCREENING_SERVICE">
+            <intent-filter>
+                <action android:name="android.telecom.CallScreeningService" />
+            </intent-filter>
+        </service>
+
+        <!-- The house's inbox when JawnOS is the default sms app: every
+             delivered text lands here first (it is logged; the house still
+             reads the message store its own way), and the compose faces answer
+             the system's send intents by opening the house. -->
+        <receiver
+            android:name=".app.JawnSmsReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.SMS_DELIVERED" />
+            </intent-filter>
+        </receiver>
+
+        <activity
+            android:name=".app.JawnComposeSmsActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SENDTO" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="sms" />
+                <data android:scheme="smsto" />
+                <data android:scheme="mms" />
+                <data android:scheme="mmsto" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="sms" />
+                <data android:scheme="smsto" />
+                <data android:scheme="mms" />
+                <data android:scheme="mmsto" />
+            </intent-filter>
+        </activity>
+
+        <!-- The delivered text itself. With the sms role Android hands it to the
+             default app alone, so JawnSmsDeliverReceiver writes it into the
+             message store (its own row, the way every sms app files its own),
+             leaves it in JawnPhoneState, and logs it. -->
+        <receiver
+            android:name=".app.JawnSmsDeliverReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.SMS_DELIVER" />
+            </intent-filter>
+        </receiver>
+
+        <!-- The same inbox when JawnOS is not the messages app. Android hands
+             SMS_DELIVER to the default app alone; every other app with
+             RECEIVE_SMS gets SMS_RECEIVED. The default app writes the row into
+             the shared store, so the receiver only asks the house to read it
+             (the store observer in DeviceService catches the same insert). -->
+        <receiver
+            android:name=".app.JawnSmsReceivedReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- The sms role's quick reply. Android will not grant the role without
+             it: the system log names it outright - "not qualified for
+             android.app.role.SMS due to missing RequiredComponent
+             RESPOND_VIA_MESSAGE (smsto) SEND_RESPOND_VIA_MESSAGE" - which is what
+             kept JawnOS out of the sms app list while everything else was in
+             place. A reply sent from the call screen's shade lands here. -->
+        <service
+            android:name=".app.JawnRespondViaMessageService"
+            android:exported="true"
+            android:permission="android.permission.SEND_RESPOND_VIA_MESSAGE">
+            <intent-filter>
+                <action android:name="android.intent.action.RESPOND_VIA_MESSAGE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="sms" />
+                <data android:scheme="smsto" />
+                <data android:scheme="mms" />
+                <data android:scheme="mmsto" />
+            </intent-filter>
+        </service>
+
+        <!-- The mms machinery (klinkerapps android-smsmms): an incoming mms is a
+             wap push the library's own receiver downloads, and its transaction
+             service is what a send rides. Mms only moves while JawnOS is the
+             default sms app. -->
+        <receiver
+            android:name="com.android.mms.transaction.PushReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_WAP_PUSH">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.WAP_PUSH_DELIVER" />
+                <data android:mimeType="application/vnd.wap.mms-message" />
+            </intent-filter>
+        </receiver>
+        <service
+            android:name="com.android.mms.transaction.TransactionService"
+            android:exported="false" />
+        <!-- The download half: the push receiver above stores the envelope and
+             broadcasts this action, and the subclass is what fetches the message
+             from the MMSC. The library's own class is abstract and its push does
+             not send REFRESH, so the old entry could never have run. -->
+        <!-- The push half: fetch what the library's own download cannot on
+             Android 14 (it registers its receiver without the exported flag). -->
+        <receiver
+            android:name=".app.JawnMmsPush"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_WAP_PUSH">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.WAP_PUSH_DELIVER" />
+                <data android:mimeType="application/vnd.wap.mms-message" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name=".app.JawnMmsReceiver"
+            android:exported="true"
+            android:permission="com.jawnos.app.permission.JAWN_INTERNAL">
+            <intent-filter>
+                <action android:name="com.klinker.android.messaging.MMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
+        <receiver android:name=".app.JawnMmsDownloadedReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="com.jawnos.mms.DOWNLOADED" />
+            </intent-filter>
+        </receiver>
+        <receiver android:name="com.klinker.android.send_message.MmsSentReceiver" android:exported="false" />
+        <receiver android:name="com.klinker.android.send_message.SentReceiver" android:exported="false" />
+        <receiver android:name="com.klinker.android.send_message.DeliveredReceiver" android:exported="false" />
+
+        <!-- The dialer role's face: dial intents open the house's Phone app,
+             and while JawnOS is the default phone app every call is bound to
+             the in-call service below, whose screen answers, declines and
+             hangs up. -->
+        <activity
+            android:name=".app.JawnDialerActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.DIAL" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.DIAL" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="tel" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.CALL" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="tel" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".app.JawnInCallActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@android:style/Theme.NoTitleBar.Fullscreen" />
+
+        <!-- The face of a call the house is screening when the screen is off
+             or the phone is locked: full screen, over the keyguard, woken and
+             kept lit, the same shape as the ringing alarm. Reached only from
+             the app's own notification and its in-call service. -->
+        <activity
+            android:name=".app.JawnScreeningActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|uiMode|keyboard|keyboardHidden|navigation"
+            android:enableOnBackInvokedCallback="false"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:showWhenLocked="true"
+            android:theme="@style/Theme.Termux.JawnScreening"
+            android:turnScreenOn="true"
+            tools:targetApi="27" />
+
+        <service
+            android:name=".app.JawnInCallService"
+            android:exported="true"
+            android:permission="android.permission.BIND_INCALL_SERVICE">
+            <meta-data
+                android:name="android.telecom.IN_CALL_SERVICE_UI"
+                android:value="true" />
+            <intent-filter>
+                <action android:name="android.telecom.InCallService" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </service>
+
+        <!-- The self-managed voice path: calls the house itself carries, kept
+             apart from the InCallService above so a carrier call and a house
+             call never share a code path. Telecom binds here for the house
+             phone account, and the calls reach the dialer, Bluetooth, the car
+             and the call log. The person allows the account once in Settings >
+             Calls > Calling accounts; nothing here takes it silently. -->
+        <service
+            android:name=".app.JawnConnectionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_TELECOM_CONNECTION_SERVICE">
+            <intent-filter>
+                <action android:name="android.telecom.ConnectionService" />
+            </intent-filter>
+        </service>
+
+        <activity
+            android:name=".app.JawnLogActivity"
+            android:exported="false"
+            android:label="@string/application_name" />
+
+        <activity
+            android:name=".app.JawnDashboardActivity"
+            android:theme="@style/Theme.Termux.JawnDashboard"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:label="@string/jawn_admin_label">
+            <!-- The administration panel. It is deliberately NOT the launcher:
+                 the app opens on the JawnOS view (the ticketed destination),
+                 and the panel is where a failed load lands and where the web
+                 start menu's admin gear goes - so returning to the app never
+                 drops the view. It stays launchable from inside the app. -->
+        </activity>
+
+        <!-- The activities below with a custom onBackPressed opt out of the
+             predictive-back dispatcher (the default at targetSdk 35+): with it
+             on, the system finishes the activity itself and onBackPressed is
+             never called, which silently broke Back in the JawnOS view (it
+             left the app instead of leaving a whole-glass window), the
+             single-app view, the browser, the home face, screening, the
+             ringing alarm and the lock face. -->
+        <activity
+            android:name=".app.JawnWebViewActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|keyboard|keyboardHidden|navigation"
+            android:windowSoftInputMode="stateAlwaysHidden|adjustResize"
+            android:enableOnBackInvokedCallback="false"
+            android:exported="false"
+            android:label="@string/jawn_ui_label"
+            android:launchMode="singleTask"
+            android:theme="@style/Theme.Termux.JawnDashboard" />
+
+        <!-- The app's launcher: the full screen JawnOS view, so returning to
+             the app lands on the ticketed destination, not the panel. The panel
+             is reached from the view's admin gear, or when the view cannot
+             load. -->
+        <activity-alias
+            android:name=".JawnUiLauncher"
+            android:exported="true"
+            android:label="@string/application_name"
+            android:targetActivity=".app.JawnWebViewActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity
+            android:name=".app.JawnBrowserActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|keyboard|keyboardHidden|navigation"
+            android:enableOnBackInvokedCallback="false"
+            android:exported="false"
+            android:label="@string/application_name"
+            android:process=":browser"
+            android:theme="@style/Theme.Termux.JawnDashboard" />
+
+        <activity
+            android:name=".app.JawnHomeActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|keyboard|keyboardHidden|navigation"
+            android:enableOnBackInvokedCallback="false"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/application_name"
+            android:launchMode="singleTask"
+            android:stateNotNeeded="true"
+            android:theme="@style/Theme.Termux.JawnDashboard"
+            android:windowSoftInputMode="stateAlwaysHidden|adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".app.JawnAppActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|keyboard|keyboardHidden|navigation"
+            android:enableOnBackInvokedCallback="false"
+            android:exported="false"
+            android:label="@string/application_name"
+            android:theme="@style/Theme.Termux.JawnDashboard" />
+
+        <!-- Share target for Budget statements: copies the shared file into
+             files/home/.jawn/share_inbox and opens the Budget app. -->
+        <activity
+            android:name=".app.JawnShareActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="JawnOS Budget"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="text/csv" />
+                <data android:mimeType="text/comma-separated-values" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="video/*" />
+                <data android:mimeType="application/octet-stream" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="text/csv" />
+                <data android:mimeType="text/comma-separated-values" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="video/*" />
+                <data android:mimeType="application/octet-stream" />
+            </intent-filter>
+        </activity>
+
+        <!-- Home-screen dashboard: header, status line, and the three doors
+             (Ask / Circle / Open). The receivers take only APPWIDGET_UPDATE in
+             their filter; a refresh is sent to them explicitly, by component,
+             from JawnWidgets (and by adb for a check). -->
+        <receiver
+            android:name=".app.JawnDashboardWidget"
+            android:exported="true"
+            android:label="JawnOS dashboard">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/jawn_dashboard_widget_info" />
+        </receiver>
+
+        <!-- The compact strip: Listen / Circle / Budget / Phone. Static, so it
+             has no update period. -->
+        <receiver
+            android:name=".app.JawnQuickWidget"
+            android:exported="true"
+            android:label="JawnOS quick">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/jawn_quick_widget_info" />
+        </receiver>
+
+        <receiver android:name=".app.JawnPrinterWidget" android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/jawn_printer_info" />
+        </receiver>
+
+        <!-- targetSdk 36: a service that calls startForeground must declare a type.
+             The printer server is a long-lived network listener, the same shape as
+             SessionService, so it claims dataSync. Without this the first print
+             request crashed the whole app process with
+             MissingForegroundServiceTypeException (the tablet, 2026-10-31). -->
+        <service
+            android:name=".app.JawnPrinterService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <receiver android:name=".shared.activities.ReportActivity$ReportActivityBroadcastReceiver" android:exported="false" />
+
+
+        <service
+            android:name=".app.JawnTailnetService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="jawnos-tailnet" />
+        </service>
+
+        <!-- The GPS-provider foreground service. It is the only writer of this
+             machine's place: every record it emits names provider=gps, which
+             the page's geolocation could not promise. -->
+        <service
+            android:name=".app.JawnLocationService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
+
+        <!-- The M1 device bridge's Activity half: BiometricPrompt is an Activity
+             flow, so the service starts this translucent one and takes the
+             answer back in-process. -->
+        <activity
+            android:name=".app.JawnBridgeAuthActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- Requests the device permissions the utilities need, in the app's own
+             name (M2: the API app used to own this screen). Opened from the
+             dashboard, and from the tree through the wake receiver's
+             JAWN_PERMISSIONS broadcast, so it is not exported. -->
+        <activity
+            android:name=".app.JawnPermissionsActivity"
+            android:exported="false"
+            android:label="JawnOS permissions"
+            android:theme="@style/Theme.Termux.JawnDashboard" />
+
+        <!-- Appliance mode's admin component. It is never provisioned by the
+             app: the owner runs `dpm set-device-owner` once from adb (see
+             JAWNOS.md). The meta-data names the policies the owner may use. -->
+        <receiver
+            android:name=".app.JawnDeviceAdminReceiver"
+            android:exported="true"
+            android:label="JawnOS device admin"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/jawn_device_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- The appliance face: full screen, entered only by the
+             device.owner_lock_task verb after it has confirmed this app is the
+             device owner. Not exported; the house releases it with
+             enter:false (or device.owner_remove). -->
+        <activity
+            android:name=".app.JawnKioskActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|uiMode|keyboard|keyboardHidden|navigation"
+            android:enableOnBackInvokedCallback="false"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:theme="@style/Theme.Termux.JawnLock"
+            tools:targetApi="27" />
+
+        <!-- The M2 supervisor: forks jawn itself (perl ./jawn) with one pipe into
+             ~/manager.log, keeps one master alive, and replaces Termux's login
+             session for the tree. Not exported. -->
+        <service
+            android:name=".app.SessionService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="jawnos-house-server" />
+        </service>
+
+        <!-- The BLE bridge (the retired API app's service moved in): loopback JSON on
+             127.0.0.1:45999, the v2 multi-link NUS daemon scripts/jawn-bt
+             speaks to. Not exported; loopback and the shared uid are the gate. -->
+        <service
+            android:name=".app.JawnBleService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+
+        <!-- Room-level presence: an always-on low-power LE scan that says "the
+             watch/band/tag is here" without a GPS fix. Its own connected-device
+             foreground service, independent of the NUS bridge above (no link is
+             touched when presence starts or stops). -->
+        <service
+            android:name=".app.JawnBlePresenceService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+
+        <!-- The CompanionDeviceManager chooser behind ble.associate. Only the
+             app's own bridge starts it, so it is not exported. Translucent: the
+             system chooser is the whole screen it shows. -->
+        <activity
+            android:name=".app.JawnCompanionActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- Android 12+ hands an associated watch/band/headset's appearance and
+             disappearance to this service; it only pings the house. Binding is
+             the system's, hence the platform permission. -->
+        <service
+            android:name=".app.JawnCompanionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_COMPANION_DEVICE_SERVICE">
+            <intent-filter>
+                <action android:name="android.companion.CompanionDeviceService" />
+            </intent-filter>
+        </service>
+
+        <!-- The M1 device bridge: loopback JSON for the termux-* commands the
+             app answers itself. Not exported; the token in $HOME/.jawn gates it. -->
+        <service
+            android:name=".app.DeviceService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse|microphone|camera">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="jawnos-device-bridge" />
+        </service>
+
+        <!-- The browsing face of JawnMedia: Android Auto, the Assistant and
+             the media resumption picker only see a session through a
+             MediaBrowserService. Exported because a browser is another app;
+             the root is empty and playback still needs the bridge's token. -->
+        <service
+            android:name=".app.JawnMediaBrowserService"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
+
+        <!-- The dock dream: a spare phone or tablet on a charger, in a stand
+             or in a dock becomes the house's ambient display. The person picks
+             it in Settings -> Display -> Screen saver; the system binds it with
+             BIND_DREAM_SERVICE, so it is exported and reachable no other way.
+             display.dream_status reports whether it is declared and chosen. -->
+        <service
+            android:name=".app.JawnDreamService"
+            android:exported="true"
+            android:label="@string/jawn_dream_label"
+            android:permission="android.permission.BIND_DREAM_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.dreams.DreamService" />
+            </intent-filter>
+        </service>
+
+        <!-- The Studio take's process anchor: a microphone (plus USB
+             connectedDevice) foreground service that owns the Rust Oboe engine.
+             Not exported; it starts from the app's own activity or dashboard.
+             stopWithTask=false keeps the take alive when the activity task is
+             swiped away. The microphone permission is checked before the
+             foreground type is claimed. -->
+        <service
+            android:name=".app.JawnAudioService"
+            android:exported="false"
+            android:foregroundServiceType="microphone|connectedDevice"
+            android:stopWithTask="false" />
+
+        <!-- The chirp's phone half: 48 kHz AudioRecord/AudioTrack on the
+             built-in microphone and speaker (no Oboe, no USB path). Started by
+             JawnWakeReceiver from the house, refused while a Studio USB take is
+             live, and stopped when the burst ends. op=listen keeps it on the
+             2-second slot clock (one window per slot) until op=stop; a busy
+             microphone pauses that loop instead of ending it. -->
+        <service
+            android:name=".app.JawnChirpService"
+            android:exported="false"
+            android:foregroundServiceType="microphone|mediaPlayback"
+            android:stopWithTask="false" />
+
+        <!-- The always-on wake word: a microphone foreground service running
+             the same microWakeWord gate the watch, deck and desktop use. The
+             house's Sound -> Voice controls start/stop it through JAWN_WAKE_WORD;
+             a wake hands the microphone to the companion overlay, and the
+             service pauses while that listening turn runs. -->
+        <service
+            android:name=".app.JawnWakeService"
+            android:exported="false"
+            android:foregroundServiceType="microphone"
+            android:stopWithTask="false" />
+
+        <!-- The native USB take's anchor: the holder owns the
+             UsbDeviceConnection and the engine reads its fd, so this service
+             never touches the engine. It only keeps the process foreground,
+             holds the wake lock, and asks the holder to end a still-live take
+             when it is destroyed. Separate from the HAL service so neither
+             take can tear down the other. -->
+        <service
+            android:name=".app.JawnUsbAudioService"
+            android:exported="false"
+            android:foregroundServiceType="microphone|connectedDevice"
+            android:stopWithTask="false" />
+
+        <!-- Screen-reading groundwork: captures the active window's node tree
+             for apps the Configure pill lists, keeps a short snapshot ring and
+             serves DeviceService accessibility.* probes. No ingestion/readers
+             are wired yet. -->
+        <service android:name=".app.JawnAccessibilityService"
+            android:label="JawnOS accessibility"
+            android:exported="true"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/jawn_accessibility" />
+        </service>
+
+        <!-- Reads the shade for termux-notification-list; connects only after
+             the person grants Notification access. -->
+        <service
+            android:name=".app.JawnNotificationListener"
+            android:exported="true"
+            android:label="JawnOS notifications"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- One short CPU wake per navigation interval, re-armed by the receiver.
+             It replaces the permanently held Termux wake lock. -->
+        <receiver
+            android:name=".app.JawnScheduledWakeReceiver"
+            android:exported="false" />
+
+        <!-- The saved-place wake hint: a geofence transition asks the location
+             service for one real GPS fix. It never records a place. -->
+        <receiver
+            android:name=".app.JawnGeofenceReceiver"
+            android:exported="false" />
+
+        <!-- Activity Recognition transitions (walk/cycle/still/vehicle). The
+             PendingIntent is handed to Play Services, so the receiver itself
+             stays unexported. -->
+        <receiver
+            android:name=".app.JawnActivityReceiver"
+            android:exported="false" />
+
+        <!-- Health Connect's permission screen. Grants are the platform's own,
+             not runtime permissions, so this one translucent page asks for
+             them and finishes. Reached only from DeviceService. -->
+        <activity
+            android:name=".app.JawnHealthActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- The second surface: display.present launches this onto a
+             USB-C/HDMI or dock display with ActivityOptions.setLaunchDisplayId.
+             It draws the dream's local clock and status - no WebView, no
+             network - and finishes when its display is unplugged. Not
+             exported; only the app's own bridge starts it. -->
+        <activity
+            android:name=".app.JawnDisplayActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|uiMode|keyboard|keyboardHidden|navigation"
+            android:enableOnBackInvokedCallback="false"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:label="@string/jawn_display_label"
+            android:launchMode="standard"
+            android:resizeableActivity="true"
+            android:theme="@style/Theme.Termux.JawnDisplay"
+            android:turnScreenOn="true"
+            tools:targetApi="27" />
+
+        <!-- The first native Manager screen pilot: the Rust engine's Clock
+             drawn into a SurfaceView through libjawn_ui.so. Exported so the
+             pilot can be opened with am start; the WebUI remains the normal app. -->
+        <activity
+            android:name=".app.JawnNativeClockActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|uiMode|keyboard|keyboardHidden|navigation"
+            android:enableOnBackInvokedCallback="false"
+            android:exported="true"
+            android:label="@string/jawn_native_clock_label"
+            android:launchMode="singleTask"
+            android:theme="@style/Theme.Termux.JawnDisplay"
+            android:turnScreenOn="true"
+            tools:targetApi="27" />
+
+        <!-- The A8 pilot: the Rust web engine's page view (jawn-web) in a
+             SurfaceView through libjawn_web_android.so, with the app's own
+             bridges, notifications, permissions, file chooser and Back.
+             Exported so the pilot can be opened with am start; the WebUI
+             remains the normal app. -->
+        <activity
+            android:name=".app.JawnNativeWebActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|uiMode|keyboard|keyboardHidden|navigation"
+            android:enableOnBackInvokedCallback="false"
+            android:exported="true"
+            android:label="@string/jawn_native_web_label"
+            android:launchMode="singleTask"
+            android:theme="@style/Theme.Termux.JawnDisplay"
+            android:turnScreenOn="true"
+            tools:targetApi="27" />
+
+        <!-- The ringing alarm's own face: full screen, over the keyguard,
+             woken and kept lit. Not exported - it is reached from the app's
+             own notification and content intents only. -->
+        <activity
+            android:name=".app.JawnClockAlarmActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|uiMode|keyboard|keyboardHidden|navigation"
+            android:enableOnBackInvokedCallback="false"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:label="@string/clock_alarm_default_label"
+            android:launchMode="singleTask"
+            android:resizeableActivity="true"
+            android:showWhenLocked="true"
+            android:theme="@style/Theme.Termux.JawnAlarm"
+            android:turnScreenOn="true"
+            tools:targetApi="27" />
+
+        <!-- The JawnOS lock screen face. Option A: drawn over the phone's own
+             keyguard, with the unlock handed straight to Android's credential
+             prompt, so there is one unlock rather than a second gate. Reached
+             only from the app's screen-on listener. -->
+        <activity
+            android:name=".app.JawnLockActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|uiMode|keyboard|keyboardHidden|navigation"
+            android:enableOnBackInvokedCallback="false"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:showWhenLocked="true"
+            android:theme="@style/Theme.Termux.JawnLock"
+            tools:targetApi="27" />
+
+        <!-- The Clock's exact wake and its lock-screen alarm notification.
+             jawn broadcasts to these actions; one is the AlarmManager wake
+             itself. Exported because jawn's process broadcasts from the
+             terminal side. -->
+        <receiver
+            android:name=".app.JawnClockReceiver"
+            android:exported="true"
+            android:permission="com.jawnos.app.permission.JAWN_INTERNAL">
+            <intent-filter>
+                <action android:name="com.jawnos.app.JAWN_CLOCK_SYNC" />
+                <action android:name="com.jawnos.app.JAWN_CLOCK_RING" />
+                <action android:name="com.jawnos.app.JAWN_CLOCK_DISMISSED" />
+                <action android:name="com.jawnos.app.JAWN_CLOCK_REJECT" />
+                <action android:name="com.jawnos.app.JAWN_CLOCK_TIMER" />
+                <action android:name="com.jawnos.app.JAWN_CLOCK_PREVIEW" />
+                <action android:name="com.jawnos.app.CLOCK_UPCOMING" />
+                <action android:name="com.jawnos.app.JAWN_CLOCK_SKIP" />
+                <action android:name="com.jawnos.app.JAWN_CLOCK_DISMISS" />
+                <action android:name="com.jawnos.app.JAWN_CLOCK_SNOOZE" />
+                <action android:name="com.jawnos.app.CLOCK_ALARM" />
+            </intent-filter>
+        </receiver>
+
+
+        <!-- This (or rather, value 2.1 or higher) is needed to make the Samsung Galaxy S8 mark the
+        app with "This app is optimized to run in full screen." -->
+        <meta-data
+            android:name="android.max_aspect"
+            android:value="10.0" />
+
+
+        <!-- https://developer.samsung.com/samsung-dex/modify-optimizing.html -->
+
+        <!-- Version < 3.0. DeX Mode and Screen Mirroring support -->
+        <meta-data
+            android:name="com.samsung.android.keepalive.density"
+            android:value="true" />
+
+        <!-- Version >= 3.0. DeX Dual Mode support -->
+        <meta-data
+            android:name="com.samsung.android.multidisplay.keep_process_alive"
+            android:value="true" />
+
+        <meta-data
+            android:name="com.sec.android.support.multiwindow"
+            android:value="true" />
+
+        <!-- Ask Play services to preload the OCR model instead of fetching it
+             on the first image.ocr call (JawnOcr). The model still comes from
+             Play services, never from this APK. -->
+        <meta-data
+            android:name="com.google.mlkit.vision.DEPENDENCIES"
+            android:value="ocr" />
+
+    </application>
+
+</manifest>

@@ -50,7 +50,7 @@ runtime archives carry their own licences (see 2.15).
 | 2.11 | jQuery UI Touch Punch 0.2.3 | https://github.com/furf/jquery-ui-touch-punch | **MIT** or **GPL-2.0** (dual) | `public/js/jquery.ui.touch-punch.min.js` |
 | 2.12 | numeral.js 2.0.6 | https://github.com/adamwdraper/Numeral-js | **MIT** | `public/js/numeral.min.js` |
 | 2.13 | Moment.js 2.29.4 | https://momentjs.com | **MIT** | `public/js/moment.js` |
-| 2.14 | JawnOS Android host app | https://github.com/jonathanferwerda/termux-app (fork of `termux/termux-app`) | **GPL-3.0-only** | `releases/jawnos-app-*.apk` (blob store) |
+| 2.14 | JawnOS Android host app | `android/` in this repository (https://github.com/jonathanferwerda/jawnos; clean-room rewrite of the old `termux-app` fork) | **BSD-2-Clause** (app source; bundled runtime binaries keep their own licences) | `android/`, `releases/jawnos-app-*.apk` (blob store) |
 | 2.15 | JawnOS runtime archives | built from `termux/termux-packages` recipes | **mixed** (GPL-3.0, GPL-2.0, LGPL-2.1+, MIT, BSD, Apache-2.0, Artistic-1.0, public domain) | `releases/jawnrt-*.zip` (blob store) |
 | 2.19 | js-dos 8.3.0 and emulators 8.2.1 (DOSBox in WebAssembly) | https://github.com/caiiiycuk/js-dos (tag `v8.3.0`); https://github.com/caiiiycuk/emulators (8.2.1) | **GPL-2.0** | `public/js/dos/` (bundled, unmodified) |
 | 2.20 | JSZip 3.10.1 | https://github.com/Stuk/jszip | **MIT** | `public/js/office/vendor/jszip.min.js` (bundled, unmodified) |
@@ -239,26 +239,31 @@ under `~/jawnos-fw/models/`:
   microWakeWord (https://github.com/kahrendt/microWakeWord), and the on-device runtime,
   TensorFlow Lite Micro (https://github.com/tensorflow/tflite-micro), are **Apache-2.0**.
 
-### 2.14 JawnOS Android host app (GPL-3.0-only)
+### 2.14 JawnOS Android host app (BSD-2-Clause)
 
-The APK is a fork of Termux's `termux-app` (base tag `v0.118.3`) and still contains
-code derived from it, so the **binary is GPL-3.0-only** even though `jawnos-shared`
-has been rewritten as BSD-2 and the app package was renamed. Three app source files
-still show 52–67% similarity to upstream (`JawnInstaller`, `UserAction`,
-`CrashUtils`) and six resource files are byte-identical. A BSD-2 relicense needs
-those rewritten and a clean-room review — it cannot be done by changing the label,
-because the upstream copyright holders' GPL-3.0-only grant still applies.
+The app now lives at `android/` in this repository. It began as a fork of Termux's
+`termux-app` (base tag `v0.118.3`); the last termux-derived app files
+(`JawnInstaller`, `CrashUtils`, `UserAction`) and six byte-identical resources were
+rewritten from scratch on 2026-12-30, and `jawnos-shared`'s Oracle
+GPLv2-with-Classpath filesystem classes were removed and replaced by
+`FileTypes`' direct `Os.stat`/`Os.lstat` checks. The app module is BSD-2-Clause;
+the APK still carries separate GPL-3.0/LGPL runtime executables as jniLibs (see
+2.1e and 2.29/2.30), whose notices remain in the APK.
 
-- Source: https://github.com/jonathanferwerda/termux-app (branch `jawnos`).
-  `scripts/app_publish.pl` records the exact commit a build came from in
+- Source: `android/` at https://github.com/jonathanferwerda/jawnos (`working`
+  branch). `scripts/app_publish.pl` records the exact commit a build came from in
   `releases/app_release.json` and `server/downloads.json` (`sourceCommit`), and a
   commit archive is available at
-  `https://github.com/jonathanferwerda/termux-app/archive/<sourceCommit>.tar.gz`.
-- Licence text: `app/src/main/assets/licenses/GPL-3.0.txt`, also inside the APK
-  under `assets/licenses/`.
-- Notices: `app/src/main/assets/licenses/NOTICE.md` lists the Apache-2.0
-  components (`terminal-view`, `terminal-emulator`, AndroidX, Guava, Markwon,
-  android-smsmms), the BSD-3-Clause `libtailscale`, and the runtime licences.
+  `https://github.com/jonathanferwerda/jawnos/archive/<sourceCommit>.tar.gz`.
+  Old GPL-3 APK releases remain at https://github.com/jonathanferwerda/termux-app
+  (branch `jawnos`).
+- Licence text: `android/app/src/main/assets/licenses/BSD-2-Clause.txt`,
+  `GPL-3.0.txt` and `Apache-2.0.txt`, also inside the APK under
+  `assets/licenses/`.
+- Notices: `android/app/src/main/assets/licenses/NOTICE.md` lists the Apache-2.0
+  components (AndroidX, Guava, Markwon, android-smsmms), the BSD-3-Clause
+  `libtailscale`, the bundled runtime binaries, and the download archive's
+  licences.
 
 ### 2.15 Runtime archives (mixed licences)
 
@@ -317,12 +322,12 @@ often mistaken for third-party material:
   the typefaces they were converted from are not named upstream. If you want to
   remove even that ambiguity, regenerate `Final_Frontier_28` from Montserrat
   (OFL-1.1); the other two are used only by the Unicode test screen.
-- `app/dev_keystore.jks` in the app repo is the **debug** signing key, not the
-  release key, and `app/build.gradle` uses it for the debug build. It is public
+- `android/app/dev_keystore.jks` is the **debug** signing key, not the release
+  key, and `android/app/build.gradle` uses it for the debug build. It is public
   by design; the release key is `.secrets/jawnos-release.jks` and stays
   gitignored.
-- Publishing from a dirty app tree still warns rather than refusing, so commit
-  `~/jawnos-app/termux-app` before a publish to keep `sourceCommit` exact.
+- Publishing from a dirty `android/` tree still warns rather than refusing, so
+  commit `android/` before a publish to keep `sourceCommit` exact.
 
 ---
 

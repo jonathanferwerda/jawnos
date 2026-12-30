@@ -169,7 +169,7 @@ manager log in the guest (`~/manager.log`).
 
 ## Android screenshots
 
-The Android app (`~/jawnos-app/termux-app`) runs the same tree on a phone. The
+The Android app (`android/` in the jawnos tree) runs the same tree on a phone. The
 capture host is the x86_64 emulator on the dev box:
 
 ```

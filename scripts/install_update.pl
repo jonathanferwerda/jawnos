@@ -38,7 +38,7 @@ use Digest::SHA ();
 use POSIX qw(strftime);
 
 my $root = abs_path("$FindBin::Bin/..");
-my $default_app = ($ENV{'JAWNOS_APP_DIR'} || '') || (($ENV{'HOME'} || '') . '/jawnos-app/termux-app');
+my $default_app = ($ENV{'JAWNOS_APP_DIR'} || '') || "$root/android";
 
 my %opt = (
 	'root'        => $root,

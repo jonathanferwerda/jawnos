@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<!DOCTYPE resources [
+    <!ENTITY TERMUX_PACKAGE_NAME "com.jawnos">
+    <!ENTITY TERMUX_APP_NAME "JawnOS">
+    <!ENTITY TERMUX_API_APP_NAME "JawnOS API">
+    <!ENTITY TERMUX_BOOT_APP_NAME "Termux:Boot">
+    <!ENTITY TERMUX_FLOAT_APP_NAME "Termux:Float">
+    <!ENTITY TERMUX_STYLING_APP_NAME "Termux:Styling">
+    <!ENTITY TERMUX_TASKER_APP_NAME "Termux:Tasker">
+    <!ENTITY TERMUX_WIDGET_APP_NAME "Termux:Widget">
+    ]>
+
+<resources>
+
+    <string name="application_name">&TERMUX_APP_NAME;</string>
+    <string name="jawn_ui_label">&TERMUX_APP_NAME; UI</string>
+    <string name="jawn_admin_label">&TERMUX_APP_NAME; admin</string>
+    <string name="shared_user_label">&TERMUX_APP_NAME; user</string>
+
+    <!-- JawnOS Clock alarm -->
+    <string name="clock_alarm_default_label">Alarm</string>
+    <string name="clock_alarm_dismiss">Dismiss</string>
+    <string name="clock_alarm_snooze">Snooze %1$d min</string>
+    <string name="clock_alarm_hint">Tap the logo or press volume down to snooze · Drag it to the top circle to dismiss</string>
+    <string name="clock_alarm_screen_description">Alarm ringing</string>
+    <string name="clock_alarm_handle_description">Snooze the alarm, or press volume down. Drag the logo to the top circle to dismiss.</string>
+    <string name="clock_alarm_target_description">Dismiss. Drop the logo here.</string>
+    <string name="clock_alarm_logo_description">JawnOS logo. Tap or press volume down to snooze, or drag it to the top circle to dismiss.</string>
+    <string name="clock_alarm_math_hint">Solve the problem below to snooze or dismiss</string>
+    <string name="clock_alarm_math_answer">Answer</string>
+    <string name="clock_alarm_math_prompt">%1$d × %2$d − %3$d = ?</string>
+    <string name="clock_alarm_math_correct">Correct - tap the logo to snooze or drag it to dismiss</string>
+    <string name="clock_alarm_math_correct_nfc_snooze">Correct - scan the NFC tag to snooze</string>
+    <string name="clock_alarm_math_correct_nfc_dismiss">Correct - scan the NFC tag to dismiss</string>
+    <string name="clock_alarm_math_wrong">Try again</string>
+    <string name="clock_alarm_nfc_hint">Scan the NFC tag to snooze</string>
+    <string name="clock_alarm_nfc_hint_dismiss">Scan the NFC tag to dismiss</string>
+    <string name="clock_alarm_nfc_checking">Checking tag…</string>
+    <string name="clock_alarm_nfc_rejected">That tag is not the one assigned to this alarm.</string>
+    <string name="clock_alarm_nfc_first">Solve the problem first</string>
+    <string name="clock_alarm_nfc_unavailable">NFC is off - turn it on to snooze or dismiss</string>
+    <string name="clock_alarm_nfc_unreadable">Could not read that tag - try again</string>
+    <string name="clock_alarm_fullscreen_permission">Allow over lock screen</string>
+    <string name="clock_alarm_overlay_permission">Allow the alarm screen</string>
+
+    <!-- The dock dream and the second-display surface. -->
+    <string name="jawn_dream_label">JawnOS house display</string>
+    <string name="jawn_display_label">JawnOS display</string>
+    <string name="jawn_native_clock_label">JawnOS native clock</string>
+    <string name="jawn_native_web_label">Jawnternet</string>
+    <string name="jawn_dream_brand">JawnOS</string>
+    <string name="jawn_display_dismiss">Tap to dismiss</string>
+
+    <!-- JawnOS accessibility service (screen reading groundwork) -->
+    <string name="jawn_accessibility_label">JawnOS accessibility</string>
+    <string name="jawn_accessibility_description">JawnOS reads the text of apps you configure for the Configure pill and on-device probes. Screen text is kept in a short local ring buffer and never logged.</string>
+
+    <!-- Termux RUN_COMMAND permission -->
+    <string name="permission_run_command_label">Run commands in &TERMUX_APP_NAME; environment</string>
+    <string name="permission_run_command_description">execute arbitrary commands within &TERMUX_APP_NAME;
+        environment and access files</string>
+
+    <!-- Termux Bootstrap Packages Installation -->
+    <string name="bootstrap_installer_body">Installing bootstrap packages…</string>
+    <string name="bootstrap_error_title">Unable to install bootstrap</string>
+    <string name="bootstrap_error_body">&TERMUX_APP_NAME; was unable to install the bootstrap packages.</string>
+    <string name="bootstrap_error_abort">Abort</string>
+    <string name="bootstrap_error_try_again">Try again</string>
+    <string name="bootstrap_error_not_primary_user_message">&TERMUX_APP_NAME; can only be run as the primary user.
+        \nBootstrap binaries compiled for &TERMUX_APP_NAME; have hardcoded $PREFIX path and cannot be installed
+        under any path other than %1$s.</string>
+
+    <!-- Termux RunCommandService -->
+    <string name="error_run_command_service_invalid_intent_action">Invalid intent action to RunCommandService: `%1$s`</string>
+    <string name="error_run_command_service_mandatory_extra_missing">Mandatory extra missing to RunCommandService: \"%1$s\"</string>
+    <string name="error_run_command_service_api_help">Visit %1$s for more info on RUN_COMMAND Intent usage.</string>
+
+    <!-- Termux Settings -->
+    <string name="title_activity_termux_settings">&TERMUX_APP_NAME; Settings</string>
+
+    <!-- About Preference -->
+    <string name="about_preference_title">About</string>
+
+    <!-- Donate Preference -->
+    <string name="donate_preference_title">Donate</string>
+
+
+    <!-- NFC host card emulation: the JawnOS house badge (JawnHceService).
+         Shown by Android in the tap-and-pay / other-services settings. -->
+    <string name="jawn_aid_description">JawnOS house badge</string>
+    <string name="jawn_aid_group">JawnOS</string>
+
+</resources>

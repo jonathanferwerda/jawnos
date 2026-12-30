@@ -25,7 +25,7 @@ uses this and here is where", not as a size budget.
 | phone | Android 17, SM-S721W, WebView 159.0.8154.107, JawnOS app 0.118.543 foreground | **measured 2026-12-23, foreground idle 30 s:** app process ~14.0% avg CPU (max 29%), WebView sandboxed process ~10.8% avg (max 41%) of one core; TOTAL PSS 323–327 MB app + 187 MB WebView sandbox; screen awake, USB powered | measured below; background/active/battery **TO MEASURE** |
 
 Phone baseline commands (run on the phone/adb host; replace `<pkg>` with the
-applicationId from `~/jawnos-app/termux-app/app/build.gradle`):
+applicationId from `android/app/build.gradle`):
 
 ```sh
 adb shell dumpsys meminfo <pkg>
@@ -210,7 +210,7 @@ skipped; counts are regex matches / files containing at least one match):
 | Fullscreen | `fullscreen` | 41 / 11 | `public/js/manager/gaze_tracking.js`, `public/js/manager/keyboard/03_editor_switcher.js` | Fullscreen video/pads; compositor and Android window flags. |
 | Drag and drop | `drag_drop` | 341 / 107 | `public/js/chunks/assistant.js`, `backgroundprinter.js` | In-page window dragging and file drop; pointer/touch mapping. |
 | contenteditable / IME | `ime_contenteditable` | 101 / 41 | `public/js/manager/chat/03_photos.js`, `public/js/manager/clock.js` | Text entry and IME. **Recorded 2026-12-25 (job 00000231):** the Android host IME probe runs on the phone through the Android preload runner: composition begin/update/commit (`ka` -> `か`), JS `compositionstart`/`compositionupdate`/`compositionend`/`input` delivered once each, no preedit left after commit. |
-| Android native bridges | — (app repo) | TO INVENTORY | `~/jawnos-app/termux-app` Java bridges: SMS, contacts, camera, location, audio, notifications | **Locked 2026-12-23:** reuse the existing Java JNI bridge classes through JNI/`ANativeWindow`, extending them only for new capabilities; do not rewrite them in the engine. |
+| Android native bridges | — (`android/`) | TO INVENTORY | `android/` Java bridges: SMS, contacts, camera, location, audio, notifications | **Locked 2026-12-23:** reuse the existing Java JNI bridge classes through JNI/`ANativeWindow`, extending them only for new capabilities; do not rewrite them in the engine. |
 
 **Reading of the matrix:** DOM/events, canvas 2D, WebSockets/fetch, storage and
 the house bridge are the non-negotiable core. Multimedia (RTC, capture, MSE,

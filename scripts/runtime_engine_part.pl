@@ -34,7 +34,7 @@ if (open(my $vf, '<', "$root/VERSION")) {
 	close $vf;
 	$version =~ s/\s+//g;
 }
-my $app_repo = "$ENV{'HOME'}/jawnos-app/termux-app";
+my $app_repo = "$root/android";
 my $so_dir;
 my $out;
 my $do_build = 0;

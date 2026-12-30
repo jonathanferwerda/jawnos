@@ -28,8 +28,10 @@ roadmap was deleted once this summary was in place.
   `termux-*` command anywhere in the tree. Every device command is answered by
   `DeviceService` on loopback `127.0.0.1:46000` with
   `$HOME/.jawn/device.token`; the API app is retired. The first-run wizard now
-  opens its browser through the same `open.url` method. The shared module is
-  BSD-2; the **app and APK remain GPL-3.0-only by decision** (2026-10-31).
+  opens its browser through the same `open.url` method. The shared and app
+  modules are BSD-2 after the 2026-12-30 clean-room rewrite; the app now lives
+  at `android/` in this tree and old GPL-3 APK source remains at
+  https://github.com/jonathanferwerda/termux-app.
 - **Runtime.** A clean install unpacks a pinned core archive into `$PREFIX` — no
   bootstrap, no `pkg`/`apt`/`dpkg`. At the exit the pins were
   `jawnrt-aarch64-0.1.1750.zip` (31,311,461 B, built `--no-bin`; was
@@ -192,7 +194,7 @@ Still to do:
   make the "keep existing vs keep new per setting" screen reachable on mobile
   (it is; verify) and consider the select-all shortcut above.
 
-## Native app (Android) — `~/jawnos-app/termux-app` (branch `jawnos`, remote `fork`)
+## Native app (Android) — `android/` in this tree
 
 **Every APK change bumps `versionCode` and is published** (`perl scripts/app_build.pl`
 then `perl scripts/app_publish.pl`). The staged and published build here is
@@ -1197,7 +1199,7 @@ state it is in. Handoff note written 2026-11-02 03:45.
   `public/js/manager/pen.js`, `public/js/manager/configure.js`,
   `public/js/mailbox.js`.
 - App release: `scripts/app_build.pl`, `scripts/app_release.pl`, `scripts/app_publish.pl`;
-  repo `~/jawnos-app/termux-app` (`jawnos` branch, `fork` remote).
+  app `android/` in this tree (old GPL-3 releases: `~/jawnos-app/termux-app`).
 - Probes/scratch: `.shots/` (gitignored), ticket in `.shots/ticket.txt`.
 - Ringtone: `phone_ringtone` (`lib/JawnOS/Manager/Part12.pm`) and the app's `JawnRinger`.
 - MMS: `subs::mms_list_check` (`lib/JawnOS/Domain/Sync.pm`),

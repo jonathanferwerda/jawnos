@@ -55,11 +55,10 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   six-step cap and the PDL decision.
 - **Coding** — `public/js/manager/coding.js`, `templates/apps/coding_chat.html.ep`. Edits the repo,
   compiles, bumps/commits/pushes, restarts. A conversation runs in its own worktree and lands
-  through `scripts/land_enqueue.pl`; the sibling checkouts `jawnos-app`
-  (`~/jawnos-app/termux-app`, worktrees in `~/jawnos-app/worktrees`) and
-  `jawnos-website` are built-in plain projects, reachable from a run whose Folder
-  is theirs or from an absolute path in one of their worktrees, with their
-  primary checkouts read-only like the jawnos one; a finished run records how many commits the worktree still
+  through `scripts/land_enqueue.pl`; the Android app now lives in `android/` in
+  this tree, and the sibling checkout `jawnos-website` is a built-in plain
+  project, reachable from a run whose Folder is theirs or from an absolute path
+  in one of its worktrees, with its primary checkout read-only like the jawnos one; a finished run records how many commits the worktree still
   holds, the panel offers **Queue the branch**, and `scripts/coding_land_audit.pl` reports any
   worktree left ahead of the trunk (read-only). A branch that conflicts with the trunk is refused
   by the enqueue preflight (`rebase`) before a ticket, so the agent rebases its own worktree with
