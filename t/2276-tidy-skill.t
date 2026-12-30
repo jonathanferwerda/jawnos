@@ -48,6 +48,12 @@ like($skill, qr/worktree_gc\.pl --trunk working --apply/,
 	'it sweeps landed worktrees with worktree_gc');
 like($skill, qr/land_enqueue\.pl --trunk working --wait/,
 	'it lands real unlanded work through the queue');
+like($skill, qr/land all delegated work/i,
+	'it requires the leader to land all delegated work before the tidy');
+like($skill, qr/close the team only after.*landed and accounted for/is,
+	'it orders team close after delegated work is landed and accounted for');
+like($skill, qr/keep or restore its claim/i,
+	'it keeps or restores a still-working agent claim until the landing verdict');
 like($skill, qr/tests_for\.pl --staged --run/,
 	'it runs the staged tests before landing');
 like($map, qr/`tidy`/,

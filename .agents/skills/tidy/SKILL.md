@@ -12,6 +12,16 @@ of finished worktrees.
 **Order matters:** stop stray work → expire board records → salvage real work → sweep
 worktrees → verify. Work in a worktree for any source write; claim the paths first.
 
+**Before the tidy: land all delegated work.** When a team leader calls close-down, every
+delegated assignment must be landed and accounted for before the team closes or the tidy
+runs: collect each worker's result/ack, check each job's board state, land every worker
+branch through the queue (`land_enqueue.pl --trunk working --wait`), and for anything
+that cannot land record the unlanded branch/worktree and the exact remainder on the job
+board. Close the team only after its delegated work is landed and accounted for, and
+run the tidy after that. Never close a team, release its in-flight claims or sweep its
+worktrees while a delegated slice is still working or mid-landing; if a worker is still
+in flight at close-down, keep or restore its claim and wait for the landing verdict.
+
 ## 1. Scope and time
 
 - Call the privacy-scope tool once for this thread (`jawnos_privacy_scope`, or the Coding

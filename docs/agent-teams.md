@@ -179,6 +179,15 @@
 - `scripts/agent_teams.pl`: `close-team --id T --from A [--text ...]` calls it (existing `close` stays the single shutdown message); the CLI `retire` command and the `roster` read retire stale members, and the board's Close team button confirms that the team is removed, its agents retired and their claims released. `POST /manager/intelligence/claims/team/close` (action 92034) forwards the board button; a Close team button on the team card confirms, shows the refusal inline and nudges `agent_claims changed`. `lib/JawnOS/Domain/Loader.pm` maps `agent_team_close`, `agent_team_retire_stale` and `agent_team_stale_secs` (t/91). Help topic and docs describe it.
 - `t/2212-team-close.t` (`# suite: fresh-perl`): domain close (team removed, members retired, one open assignment terminated, member claims released and unrelated kept, peasant returned, high shutdown note to the other members, reap after close is a no-op, refusals), CLI `close-team`, stale-member retirement and the lifecycle sweep, and route/controller/template/JS/help/Loader pins.
 
+**Leader close-down order — 2026-12-30.** A team leader calling close-down lands all of its
+team's delegated work before closing the team and running the tidy: collect every
+assignment's result, land every worker branch through the queue (or record the unlanded
+branch/worktree and exact remainder on the job board), and account for every assignment;
+close the team only after that work is landed and accounted for, then run the tidy sweep.
+If a worker is still in flight at close-down, keep or restore its claim and wait for the
+landing verdict instead of closing and sweeping. See skill `tidy` and
+`docs/AGENTS-concurrency.md` (House tidy).
+
 **Peasantry S13 (team and mailbox TTL/prune) — implemented 2026-12-26, board job `00000376` (roadmap `00000373`).**
 
 - `lib/JawnOS/Domain/AgentTeamsPrune.pm` (continuation of `AgentTeams.pm`): `agent_team_prune($common, now => ..., messages_days => 14, teams_days => 30, dead_grace => 3600, claim_ttl => 43200, dry_run => ...)` removes abandoned rosters (no live member in joined/ready/busy/acked/replied and no queued/acked assignment, older than teams_days), every claim or team message older than messages_days or past its own `warranty` (epoch seconds stamped at write; default 14 days), a targeted non-emergency note whose resolved recipients (claim ids, tasks, agents, live team members) are all dead after `dead_grace`, and delivered-id entries whose message file is gone (including messages pruned in the same pass); dry run reports the same counts without deleting. The answer carries `teams_removed`, `messages_removed`, `delivered_removed`, `teams[]`, `messages[]` and `delivered[]`.

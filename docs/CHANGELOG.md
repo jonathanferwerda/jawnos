@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7983 - tidy: leader lands all delegated work before team close and tidy
 - v0.1.7982 - jawnql slice 5 seam: FTS multi-page segment placement and segment-id/page map
 - v0.1.7981 - t/93: resolve every glob claim - trailing-slash crate dirs, moved-file headers
 - v0.1.7980 - jawnql slice 12 seam: shun enforcement gates (job 840)

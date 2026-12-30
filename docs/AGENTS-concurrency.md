@@ -326,6 +326,15 @@ before parking it idle or dropping its pool record, and a team close does not pa
 whose claim was kept — so no return path (CLI result, assignment update, move to the pool, board
 return) can leave a claim to go stale and reopen its finished job.
 
+**Close-down order.** A team leader lands every delegated assignment of its workers before
+closing the team and before the tidy runs: collect each result/ack, verify each job's
+board state, land each worker branch through the queue (or record the unlanded
+branch/worktree and exact remainder on the job board), and account for every assignment;
+close the team only after its delegated work is landed and accounted for, then run the
+tidy. Never release claims or sweep worktrees while delegated work is still in flight or
+mid-landing; a worker still working at close-down keeps or regains its claim until the
+landing verdict.
+
 ### Persistent jobs: the agent whiteboard
 
 Claims are ephemeral and disappear when released; the job board keeps the backlog, caveats, risks,
