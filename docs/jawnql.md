@@ -791,8 +791,11 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   tokenizer, positional inverted index, BM25, AND/OR/NOT/phrase/prefix
   grammar, int8 quantized vectors with exact rerank, and persisted
   delta-varint posting segments cross-checked on load (`FTS_CORRUPT_SEGMENT`).
-  The page-layer bridge places one serialized segment per encrypted,
-  WAL/checkpointed data page (`segment_store.rs`, round-trip tested).
+  The page-layer bridge places small segments one per encrypted, WAL/checkpointed
+  leaf page (`segment_store.rs`, one-page fast path) and splits larger segments
+  into chained, checksummed overflow chunks; `SegmentDirectory` persists the
+  segment-id to page-list map in the reserved page 2 (reload and corruption
+  checks tested).
   The trigger-free maintenance scaffold is tested but default-off:
   `Notes.pm` exposes old-row selection plus external-content delete/reinsert
   and merged update helpers; `JAWNOS_FTS_TRIGGER_FREE` /
@@ -804,8 +807,8 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   after a successful write. The live triggers and default stay on until the
   coordinated `schema.sql` trigger removal and flag flip with Pedro (slice 4);
   `jawncode_index_fts` remains with the AgentTools/jawncode slice. Remaining:
-  the atomic schema/default/backfill switch, multi-page overflow and segment-id/page
-  mapping, native change-feed/service FTS maintenance, the
+  the atomic schema/default/backfill switch, native change-feed/service FTS
+  maintenance, the
   Code/Memory/Evaluation index DBs, and the slice-5 scorecard row.
 - **Slice 8b cold (714, v0.1.7848):** `jawnql-cold` — columnar segments
   (dictionary/RLE/delta/bitpacked/plain by measured size), null bitmaps,

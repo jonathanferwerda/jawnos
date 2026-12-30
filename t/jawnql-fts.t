@@ -1,6 +1,8 @@
 # tests-for: engine/crates/jawnql-fts/ engine/crates/jawnql-fts/src/lib.rs engine/crates/jawnql-fts/src/segment_store.rs
-# covers:    jawnql slice 5 (job 705) parts 1-2 + slice 11 part 1 (job 716):
-#            storage page/WAL segment placement bridge (single-page cells),
+# covers:    jawnql slice 5 (job 705) parts 1-2 + slice 11 part 1 (job 716) +
+#            the multi-page segment placement and segment-id/page map (job 842):
+#            storage page/WAL segment placement bridge (single-page fast path and
+#            chained multi-page segments), the persisted SegmentDirectory map,
 #            unicode61 tokenization, the positional inverted index, BM25
 #            ranking, the MATCH query grammar (AND/OR/NOT/phrase/prefix),
 #            optimize rebuild, persisted delta-varint posting segments,
@@ -30,6 +32,14 @@ sub slurp {
 }
 
 my $lib = slurp("$crate/src/lib.rs");
+my $store_src = slurp("$crate/src/segment_store.rs");
+like($store_src, qr/pub struct SegmentDirectory/, 'the segment-id to page-list map is public');
+like($store_src, qr/pub fn pages\(/, 'the directory exposes the page list for a segment id');
+like($store_src, qr/pub fn read\(&self, store: &Store, segment_id: u64\)/, 'a segment resolves by id through the map');
+like($store_src, qr/CHUNK_MAGIC/, 'multi-page chunk placement is present');
+like($store_src, qr/checksum mismatch/, 'chunk checksums are validated on read');
+like($store_src, qr/FtsError::CorruptSegment/, 'segment corruption maps to FtsError::CorruptSegment');
+like($store_src, qr/DIR_ROOT_PAGE/, 'the segment directory persists in the reserved page');
 my $cargo_toml = slurp("$crate/Cargo.toml");
 like($cargo_toml, qr/^name = "jawnql-fts"$/m, 'the crate manifest names jawnql-fts');
 like($lib, qr/pub fn tokenize\(/, 'unicode61 tokenizer is public');
