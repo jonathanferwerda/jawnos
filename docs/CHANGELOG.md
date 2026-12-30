@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8167 - jawnql-sql-parser tests: pin the DDL/constraint battery AST shapes (jawnql slice 3, job 00000785)
 - v0.1.8166 - A4.13 form controls: paint placeholder text in empty input/textarea and document the layout/focus/IME increment (job 00000886, partial - focus ring/caret + host preedit remain)
 - v0.1.8165 - utility: build and stage the jawn-utility binary
 - v0.1.8164 - A8.1 device re-check: phone on app 1622/0.118.624 has JawnNativeWebActivity, but no adb transport or scriptable launch (app-uid am/monkey/settings refused; DeviceService accessibility off); record evidence and follow-up job 00000918

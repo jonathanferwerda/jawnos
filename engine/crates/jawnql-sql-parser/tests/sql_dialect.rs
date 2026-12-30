@@ -607,3 +607,203 @@ fn schema_qualified_create_index_name_parses() {
 		other => panic!("expected create index, got {other:?}"),
 	}
 }
+
+#[test]
+fn ddl_constraint_battery_shapes_are_pinned() {
+	use jawnql_sql_parser::{
+		ColumnConstraint, CreateTable, Expr, ForeignKeyAction, SortDirection, TableConstraint,
+	};
+
+	fn create_table(sql: &str) -> CreateTable {
+		match parse_statement(sql).unwrap() {
+			Statement::CreateTable(t) => t,
+			other => panic!("expected create table for {sql}, got {other:?}"),
+		}
+	}
+
+	// PRIMARY KEY direction, ON CONFLICT (either side of AUTOINCREMENT).
+	let t = create_table(
+		"create table t (a integer primary key desc on conflict replace autoincrement, b int primary key on conflict fail autoincrement)",
+	);
+	assert_eq!(
+		t.columns[0].constraints,
+		vec![ColumnConstraint::PrimaryKey {
+			direction: Some(SortDirection::Desc),
+			autoincrement: true,
+		}]
+	);
+	assert_eq!(
+		t.columns[1].constraints,
+		vec![ColumnConstraint::PrimaryKey {
+			direction: None,
+			autoincrement: true,
+		}]
+	);
+
+	// COLLATE is a column constraint; UNIQUE / NOT NULL accept ON CONFLICT.
+	let t = create_table(
+		"create table t (a text collate nocase unique on conflict ignore, b int not null on conflict abort)",
+	);
+	assert_eq!(
+		t.columns[0].constraints,
+		vec![
+			ColumnConstraint::Collate("nocase".to_string()),
+			ColumnConstraint::Unique,
+		]
+	);
+	assert_eq!(t.columns[1].constraints, vec![ColumnConstraint::NotNull]);
+
+	// DEFAULT forms: literal, signed number, parenthesised, CURRENT_* keyword.
+	let t = create_table(
+		"create table t (a text default 'x', b integer default -1, c real default (1.5), d text default current_timestamp, e int default (1 + 2))",
+	);
+	let defaults: Vec<&Expr> = t
+		.columns
+		.iter()
+		.map(|c| match &c.constraints[0] {
+			ColumnConstraint::Default(expr) => expr,
+			other => panic!("expected default, got {other:?}"),
+		})
+		.collect();
+	assert!(matches!(
+		defaults[0],
+		Expr::Literal(jawnql_sql_parser::Literal::String(s)) if s == "x"
+	));
+	assert!(matches!(
+		defaults[1],
+		Expr::Unary { op: jawnql_sql_parser::UnaryOp::Neg, .. }
+	));
+	assert!(matches!(
+		defaults[2],
+		Expr::Literal(jawnql_sql_parser::Literal::Real(s)) if s == "1.5"
+	));
+	assert!(matches!(
+		defaults[3],
+		Expr::Literal(jawnql_sql_parser::Literal::Keyword(s)) if s == "CURRENT_TIMESTAMP"
+	));
+	assert!(matches!(defaults[4], Expr::Binary { .. }));
+
+	// Column CHECK, named column constraint, GENERATED (both spellings).
+	let t = create_table(
+		"create table t (a int check (a > 0), b int constraint nn not null, c int generated always as (1 + 1) stored, d int as (a + 2) virtual)",
+	);
+	assert!(matches!(t.columns[0].constraints[0], ColumnConstraint::Check(_)));
+	assert!(matches!(
+		&t.columns[1].constraints[0],
+		ColumnConstraint::Named { name, inner } if name == "nn" && **inner == ColumnConstraint::NotNull
+	));
+	assert!(matches!(
+		&t.columns[2].constraints[0],
+		ColumnConstraint::Generated { stored: true, .. }
+	));
+	assert!(matches!(
+		&t.columns[3].constraints[0],
+		ColumnConstraint::Generated { stored: false, .. }
+	));
+
+	// REFERENCES: actions, MATCH, DEFERRABLE flavours all parse and the
+	// recorded actions survive.
+	let t = create_table(
+		"create table t (a int references other(id) on delete cascade on update set null, b int references other(id) match simple on delete set default not deferrable initially immediate)",
+	);
+	for (idx, (delete, update)) in [
+		(
+			Some(ForeignKeyAction::Cascade),
+			Some(ForeignKeyAction::SetNull),
+		),
+		(Some(ForeignKeyAction::SetDefault), None),
+	]
+	.iter()
+	.enumerate()
+	{
+		match &t.columns[idx].constraints[0] {
+			ColumnConstraint::References(r) => {
+				assert_eq!(r.table, "other");
+				assert_eq!(r.columns, vec!["id"]);
+				assert_eq!(&r.on_delete, delete);
+				assert_eq!(&r.on_update, update);
+			}
+			other => panic!("expected references, got {other:?}"),
+		}
+	}
+
+	// table FOREIGN KEY constraint with DEFERRABLE.
+	let t = create_table(
+		"create table t (a int, b int, foreign key (b) references other(id) on delete restrict deferrable initially deferred)",
+	);
+	match &t.constraints[0] {
+		TableConstraint::ForeignKey { columns, references } => {
+			assert_eq!(columns, &vec!["b"]);
+			assert_eq!(references.on_delete, Some(ForeignKeyAction::Restrict));
+		}
+		other => panic!("expected foreign key constraint, got {other:?}"),
+	}
+
+	// WITHOUT ROWID / STRICT in either order; TEMP + IF NOT EXISTS + types.
+	for sql in [
+		"create table t (a int, b text, primary key (a asc, b desc)) without rowid, strict",
+		"create table t (a int, b text, primary key (a asc, b desc)) strict, without rowid",
+	] {
+		let t = create_table(sql);
+		assert!(t.without_rowid && t.strict, "{sql}");
+		match &t.constraints[0] {
+			TableConstraint::PrimaryKey { columns } => {
+				assert_eq!(columns[0].direction, Some(SortDirection::Asc));
+				assert_eq!(columns[1].direction, Some(SortDirection::Desc));
+			}
+			other => panic!("expected primary key, got {other:?}"),
+		}
+	}
+	let t = create_table("create temp table if not exists t (a double precision primary key, b varchar(500) not null)");
+	assert!(t.temporary && t.if_not_exists);
+	assert_eq!(t.columns[0].type_name.as_deref(), Some("double precision"));
+	assert_eq!(t.columns[1].type_name.as_deref(), Some("varchar(500)"));
+
+	// Schema-qualified table name keeps the dotted spelling.
+	let t = create_table("create table main.t (a int)");
+	assert_eq!(t.name, "main.t");
+
+	// Expression indexed columns (parenthesised function, arithmetic).
+	for sql in [
+		"create index idx on t ((lower(a)))",
+		"create index idx on t (a + 1)",
+	] {
+		match parse_statement(sql).unwrap() {
+			Statement::CreateIndex(i) => assert_eq!(i.columns.len(), 1, "{sql}"),
+			other => panic!("expected create index, got {other:?}"),
+		}
+	}
+
+	// ALTER actions: rename column, drop column, schema-qualified add column.
+	match parse_statement("alter table t rename column a to b").unwrap() {
+		Statement::AlterTable(a) => assert_eq!(
+			a.action,
+			jawnql_sql_parser::AlterAction::RenameColumn {
+				old: "a".to_string(),
+				new: "b".to_string(),
+			}
+		),
+		other => panic!("expected alter, got {other:?}"),
+	}
+	match parse_statement("alter table t drop column b").unwrap() {
+		Statement::AlterTable(a) => {
+			assert_eq!(a.action, jawnql_sql_parser::AlterAction::DropColumn("b".to_string()))
+		}
+		other => panic!("expected alter, got {other:?}"),
+	}
+	match parse_statement("alter table main.t add column c text default 'x'").unwrap() {
+		Statement::AlterTable(a) => assert_eq!(a.table, "main.t"),
+		other => panic!("expected alter, got {other:?}"),
+	}
+
+	// DROP INDEX with a schema-qualified name.
+	match parse_statement("drop index main.idx").unwrap() {
+		Statement::Drop(d) => assert_eq!(d.names, vec!["main.idx"]),
+		other => panic!("expected drop, got {other:?}"),
+	}
+
+	// SQLite-invalid forms stay rejected: CHECK takes no ON CONFLICT clause,
+	// and indexed-column COLLATE must precede ASC/DESC.
+	assert!(parse_statement("create table t (a int check (a > 0) on conflict ignore)").is_err());
+	assert!(parse_statement("create table t (a int, unique (a desc collate nocase))").is_err());
+}

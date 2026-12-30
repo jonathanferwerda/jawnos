@@ -809,6 +809,23 @@ with no gate regression; the cutover gate compares the live house snapshot befor
   green at 28. Unsupported DDL constraints in the planner catalog and the
   remaining expression forms remain.
 
+- **Slice 3 parser DDL-constraint battery (2026-12-30, job 00000785):** the
+  dialect suite now pins the AST shapes for the DDL/constraint forms the
+  parser accepts — `PRIMARY KEY` direction with `ON CONFLICT` on either side
+  of `AUTOINCREMENT`, column `COLLATE`/`UNIQUE`/`NOT NULL` with
+  `ON CONFLICT`, the `DEFAULT` forms (literal, signed number,
+  parenthesised, `CURRENT_*` keyword), column `CHECK`, named column
+  constraints, `GENERATED ALWAYS AS ... STORED` and the `AS (...) VIRTUAL`
+  shorthand, `REFERENCES` with `ON DELETE`/`ON UPDATE` actions, `MATCH` and
+  `(NOT) DEFERRABLE`, table `FOREIGN KEY`, `WITHOUT ROWID`/`STRICT` in
+  either order, `TEMP ... IF NOT EXISTS` with multi-word and sized types,
+  schema-qualified table names, expression indexed columns, `ALTER
+  table` rename/drop/add column, and schema-qualified `DROP INDEX` — and
+  pins that SQLite-invalid neighbours stay rejected (`CHECK ... ON
+  CONFLICT`, indexed-column `COLLATE` after `ASC`/`DESC`). Tests only, no
+  grammar change: `ddl_constraint_battery_shapes_are_pinned` brings the
+  dialect suite to 6 tests.
+
 - **Slice 3 bench remainder (2026-12-30, job 00000899):** `jawnql bench --db PATH --queries FILE
   --profile NAME --repeat N --writes N --json` (`engine/crates/jawnql-cli/src/bench.rs` ->
   `engine/crates/jawnql-bench/src/bench.rs`) emits the `jawnql-bench/1` document the scorecard
