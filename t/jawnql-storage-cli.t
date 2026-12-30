@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-cli/ engine/crates/jawnql-cli/src/import.rs engine/crates/jawnql-cli/tests/import_bundle.rs
+# tests-for: engine/crates/jawnql-cli/ engine/crates/jawnql-cli/src/import.rs engine/crates/jawnql-cli/tests/import_bundle.rs engine/crates/jawnql-ffi/src/lib.rs
 # covers:    jawnql slice 1 (job 750, parent 701): the `jawnql store` admin
 #            subcommands (check/compact/backup/restore/rekey) over the
 #            jawnql-storage core API, their help/usage/error handling and the
@@ -58,6 +58,11 @@ like($ops_text, qr/service_ops::doctor\(/, 'doctor runs the service ops check');
 like($ops_text, qr/KeyHolder::from_hex|KeyHolder::load_file/, 'doctor loads the house key holder');
 like($ops_text, qr/status_json|status_text/, 'status renders the service metrics');
 like($ops_text, qr/--socket/, 'status documents --socket');
+my $ffi_lib = slurp("$root/engine/crates/jawnql-ffi/src/lib.rs");
+like($ffi_lib, qr/pub extern "C" fn jawnql_ffi_service_status/, 'the FFI boundary wraps the daemon status');
+like($ffi_lib, qr/pub extern "C" fn jawnql_ffi_service_backup/, 'the FFI boundary wraps the daemon backup');
+like($ffi_lib, qr/pub extern "C" fn jawnql_ffi_service_restore/, 'the FFI boundary wraps the daemon restore');
+like($ffi_lib, qr/pub extern "C" fn jawnql_ffi_doctor/, 'the FFI boundary wraps the offline doctor/verify');
 like($ops_text, qr/pub fn dispatch_backup/, 'backup command is public');
 like($ops_text, qr/pub fn dispatch_restore/, 'restore command is public');
 like($ops_text, qr/client\.backup\(/, 'backup calls the daemon client');

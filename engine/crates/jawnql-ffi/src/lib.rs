@@ -521,6 +521,151 @@ pub extern "C" fn jawnql_ffi_service_status(
     })
 }
 
+fn c_client_name(ptr: *const c_char) -> FfiResult<String> {
+    if ptr.is_null() {
+        return Ok("jawnos-ffi".to_string());
+    }
+    let name = unsafe { CStr::from_ptr(ptr) }
+        .to_str()
+        .map_err(|_| ("INVALID_ARGUMENT", "client name is not valid UTF-8".to_string()))?;
+    Ok(if name.is_empty() { "jawnos-ffi".to_string() } else { name.to_string() })
+}
+
+fn c_text(ptr: *const c_char, what: &'static str) -> FfiResult<String> {
+    if ptr.is_null() {
+        return Err(("INVALID_ARGUMENT", format!("{what} is null")));
+    }
+    let text = unsafe { CStr::from_ptr(ptr) }
+        .to_str()
+        .map_err(|_| ("INVALID_ARGUMENT", format!("{what} is not valid UTF-8")))?;
+    if text.is_empty() {
+        return Err(("INVALID_ARGUMENT", format!("{what} is empty")));
+    }
+    Ok(text.to_string())
+}
+
+fn doctor_report_json(r: &jawnql_service::ops::DoctorReport) -> String {
+    let failure = match &r.check.first_failure {
+        Some(f) => format!(
+            "{{\"code\":\"{}\",\"page\":{},\"message\":\"{}\"}}",
+            json_escape(f.code),
+            f.page.map(|p| p.to_string()).unwrap_or_else(|| "null".to_string()),
+            json_escape(&f.message)
+        ),
+        None => "null".to_string(),
+    };
+    format!(
+        "{{\"ok\":{},\"quick\":{},\"pages_checked\":{},\"superblock_generation\":{},\"lock_present\":{},\"first_failure\":{}}}\n",
+        r.check.ok, r.check.quick, r.check.pages_checked, r.check.superblock_generation, r.lock_present, failure
+    )
+}
+
+/// Slice 6: online backup through a running `jawnqld` socket. Returns
+/// `{"ok":true,"dest":…,"pages":…,"bytes":…,"snapshot_seq":…}` as a C
+/// string (free with `storage_string_free`). The daemon owns the store;
+/// nothing here opens the database file or the DEK.
+#[no_mangle]
+pub extern "C" fn jawnql_ffi_service_backup(
+    socket_path: *const c_char,
+    client_name: *const c_char,
+    dest: *const c_char,
+    out_json: *mut *mut c_char,
+) -> c_int {
+    ffi_run(|| {
+        if out_json.is_null() {
+            return Err(("INVALID_ARGUMENT", "out_json is null".to_string()));
+        }
+        let path = c_path(socket_path, "socket")?;
+        let name = c_client_name(client_name)?;
+        let dest = c_text(dest, "backup destination")?;
+        let mut client = jawnql_service::transport::connect(&path)
+            .map_err(|e| ("SERVICE_CONNECT", format!("connect: {}: {}", e.code(), e)))?;
+        let (session, token) = client
+            .hello(&name)
+            .map_err(|e| ("SERVICE_AUTH", format!("hello: {}: {}", e.code(), e)))?;
+        let report = client
+            .backup(session, &token, &dest)
+            .map_err(|e| ("SERVICE_BACKUP", format!("backup: {}: {}", e.code(), e)))?;
+        let _ = client.bye(session, &token);
+        let (pages, bytes, snapshot_seq) = jawnql_service::embedded::decode_backup_report(&report)
+            .map_err(|e| ("REPORT", format!("backup report: {e}")))?;
+        let text = format!(
+            "{{\"ok\":true,\"dest\":\"{}\",\"pages\":{},\"bytes\":{},\"snapshot_seq\":{}}}\n",
+            json_escape(&dest), pages, bytes, snapshot_seq
+        );
+        let c = CString::new(text).map_err(|_| ("FORMAT", "backup report contained NUL".to_string()))?;
+        unsafe { ptr::write(out_json, c.into_raw()) };
+        Ok(())
+    })
+}
+
+/// Slice 6: restore a backup into a new database path through the running
+/// `jawnqld`. Returns `{"ok":true,"src":…,"dest":…,"pages":…,"bytes":…,"verified":…}`.
+#[no_mangle]
+pub extern "C" fn jawnql_ffi_service_restore(
+    socket_path: *const c_char,
+    client_name: *const c_char,
+    src: *const c_char,
+    dest: *const c_char,
+    out_json: *mut *mut c_char,
+) -> c_int {
+    ffi_run(|| {
+        if out_json.is_null() {
+            return Err(("INVALID_ARGUMENT", "out_json is null".to_string()));
+        }
+        let path = c_path(socket_path, "socket")?;
+        let name = c_client_name(client_name)?;
+        let src = c_text(src, "backup source")?;
+        let dest = c_text(dest, "restore destination")?;
+        let mut client = jawnql_service::transport::connect(&path)
+            .map_err(|e| ("SERVICE_CONNECT", format!("connect: {}: {}", e.code(), e)))?;
+        let (session, token) = client
+            .hello(&name)
+            .map_err(|e| ("SERVICE_AUTH", format!("hello: {}: {}", e.code(), e)))?;
+        let report = client
+            .restore(session, &token, &src, &dest)
+            .map_err(|e| ("SERVICE_RESTORE", format!("restore: {}: {}", e.code(), e)))?;
+        let _ = client.bye(session, &token);
+        let (pages, bytes, verified) = jawnql_service::embedded::decode_restore_report(&report)
+            .map_err(|e| ("REPORT", format!("restore report: {e}")))?;
+        let text = format!(
+            "{{\"ok\":true,\"src\":\"{}\",\"dest\":\"{}\",\"pages\":{},\"bytes\":{},\"verified\":{}}}\n",
+            json_escape(&src), json_escape(&dest), pages, bytes, verified
+        );
+        let c = CString::new(text).map_err(|_| ("FORMAT", "restore report contained NUL".to_string()))?;
+        unsafe { ptr::write(out_json, c.into_raw()) };
+        Ok(())
+    })
+}
+
+/// Slice 6: offline integrity check of an encrypted store with the 32-byte
+/// house key (`quick` nonzero samples superblock-adjacent pages; 0 checks
+/// every page, the `verify` form). Returns the `jawnql doctor --json` body
+/// as a C string (free with `storage_string_free`).
+#[no_mangle]
+pub extern "C" fn jawnql_ffi_doctor(
+    db_path: *const c_char,
+    house_key: *const u8,
+    key_len: usize,
+    quick: c_int,
+    out_json: *mut *mut c_char,
+) -> c_int {
+    ffi_run(|| {
+        if out_json.is_null() {
+            return Err(("INVALID_ARGUMENT", "out_json is null".to_string()));
+        }
+        let db = c_path(db_path, "database")?;
+        let key = c_key(house_key, key_len)?;
+        let holder = jawnql_service::ops::KeyHolder::from_bytes(key);
+        let report = jawnql_service::ops::doctor(&db, &holder, quick != 0)
+            .map_err(|e| ("DOCTOR", format!("doctor: {}: {}", e.code, e.message)))?;
+        let c = CString::new(doctor_report_json(&report))
+            .map_err(|_| ("FORMAT", "doctor report contained NUL".to_string()))?;
+        unsafe { ptr::write(out_json, c.into_raw()) };
+        Ok(())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -541,6 +686,45 @@ mod tests {
         let ptr = jawnql_ffi_version();
         let version = unsafe { CStr::from_ptr(ptr) }.to_str().expect("version utf8");
         assert_eq!(version, VERSION);
+    }
+
+    #[test]
+    fn service_ops_report_null_and_dead_socket_errors() {
+        let sock = CString::new("/tmp/jawnql-ffi-no-such-socket-v2").unwrap();
+        let dest = CString::new("/tmp/jawnql-ffi-dest").unwrap();
+        let mut out: *mut c_char = ptr::null_mut();
+        assert_eq!(
+            jawnql_ffi_service_backup(sock.as_ptr(), ptr::null(), dest.as_ptr(), &mut out),
+            FFI_ERROR
+        );
+        assert!(out.is_null());
+        let code = unsafe { CStr::from_ptr(storage_last_error_code()) }.to_str().unwrap();
+        assert_eq!(code, "SERVICE_CONNECT");
+        assert_eq!(
+            jawnql_ffi_service_restore(sock.as_ptr(), ptr::null(), dest.as_ptr(), dest.as_ptr(), &mut out),
+            FFI_ERROR
+        );
+        assert!(out.is_null());
+        let code = unsafe { CStr::from_ptr(storage_last_error_code()) }.to_str().unwrap();
+        assert_eq!(code, "SERVICE_CONNECT");
+        assert_eq!(
+            jawnql_ffi_service_backup(sock.as_ptr(), ptr::null(), ptr::null(), &mut out),
+            FFI_ERROR
+        );
+        let code = unsafe { CStr::from_ptr(storage_last_error_code()) }.to_str().unwrap();
+        assert_eq!(code, "INVALID_ARGUMENT");
+        assert_eq!(
+            jawnql_ffi_doctor(ptr::null(), [0u8; 32].as_ptr(), 32, 1, &mut out),
+            FFI_ERROR
+        );
+        let code = unsafe { CStr::from_ptr(storage_last_error_code()) }.to_str().unwrap();
+        assert_eq!(code, "INVALID_ARGUMENT");
+        assert_eq!(
+            jawnql_ffi_doctor(dest.as_ptr(), ptr::null(), 32, 1, ptr::null_mut()),
+            FFI_ERROR
+        );
+        let code = unsafe { CStr::from_ptr(storage_last_error_code()) }.to_str().unwrap();
+        assert_eq!(code, "INVALID_ARGUMENT");
     }
 
     #[test]

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8019 - jawnql slice 6: FFI backup/restore/doctor wrappers over the jawnqld socket (job 00000864)
 - v0.1.8018 - jawnql-fts: native jawncode FTS/vector index (slice 13, job 00000786)
 - v0.1.8017 - jawnql slice 3 storage: B+tree index and storage-backed CRUD (job 00000795 continued)
 - v0.1.8016 - Give agents the dev toolchain in PATH and PERL5LIB

@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-service/ engine/crates/jawnql-service/src/lib.rs engine/crates/jawnql-service/src/peer.rs engine/crates/jawnql-service/src/jawncode.rs
+# tests-for: engine/crates/jawnql-service/ engine/crates/jawnql-service/src/lib.rs engine/crates/jawnql-service/src/peer.rs engine/crates/jawnql-ffi/src/lib.rs engine/crates/jawnql-ffi/Cargo.toml engine/crates/jawnql-service/src/jawncode.rs
 # covers:    jawnql slice 6 part 1 (job 768, child of 706): length-prefixed
 #            binary framing with incremental decoding, per-process session
 #            tokens stored as hashes only, the ServiceHandler embedded-mode
@@ -38,6 +38,15 @@ my $policy = slurp("$crate/src/policy.rs");
 my $peer = slurp("$crate/src/peer.rs");
 my $queue = slurp("$crate/src/queue.rs");
 my $shun = slurp("$crate/src/shun.rs");
+my $ffi_lib = slurp("$root/engine/crates/jawnql-ffi/src/lib.rs");
+my $ffi_manifest = slurp("$root/engine/crates/jawnql-ffi/Cargo.toml");
+like($ffi_manifest, qr/jawnql-service\s*=\s*\{\s*path\s*=\s*"\.\.\/jawnql-service"/, 'the FFI boundary depends on the service crate');
+like($ffi_lib, qr/pub extern "C" fn jawnql_ffi_service_status/, 'the FFI boundary exposes the daemon status');
+like($ffi_lib, qr/pub extern "C" fn jawnql_ffi_service_backup/, 'the FFI boundary exposes the daemon backup');
+like($ffi_lib, qr/pub extern "C" fn jawnql_ffi_service_restore/, 'the FFI boundary exposes the daemon restore');
+like($ffi_lib, qr/pub extern "C" fn jawnql_ffi_doctor/, 'the FFI boundary exposes the offline doctor check');
+like($ffi_lib, qr/decode_backup_report\(&report\)/, 'the FFI backup decodes the daemon report');
+like($ffi_lib, qr/decode_restore_report\(&report\)/, 'the FFI restore decodes the daemon report');
 my $transport = slurp("$crate/src/transport.rs");
 my $main = slurp("$crate/src/main.rs");
 my $daemon_test = "$crate/tests/daemon_cli.rs";

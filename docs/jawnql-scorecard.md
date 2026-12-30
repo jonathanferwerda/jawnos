@@ -339,3 +339,18 @@ tests and `t/jawnql-storage-core.t`.
   parity matters even for statements expected to fail.
 - This document, `docs/jawnql-format.md` and the fixtures are the single home for the
   measurement contract; slices link here instead of restating numbers.
+
+**Slice 6 service/FFI ops boundary (job 00000706 + 00000865) — 2026-12-30.** The
+C ABI now carries the daemon/ops boundary for the Perl/Python adapters:
+`jawnql_ffi_service_status` (status metrics over the socket),
+`jawnql_ffi_service_backup`/`jawnql_ffi_service_restore` (online daemon
+backup/restore with the decoded report JSON; a restore onto the live database
+path is still refused with `SVC_RESTORE_LIVE_DB`) and `jawnql_ffi_doctor`
+(offline integrity check with the 32-byte house key; `quick` 0 is the verify
+form). No service-crate edits; `engine/crates/jawnql-ffi` depends on
+`jawnql-service`. Pins: `t/jawnql-storage-ffi.t`, `t/jawnql-ffi-artifact.t`,
+`t/jawnql-service.t`, `t/jawnql-storage-cli.t`, and the crate tests (6 lib,
+`tests/service_ffi.rs` in-process `jawnqld` status/backup/restore/doctor round
+trip, 2 `tests/store_ffi.rs`). No new perf row: the FFI boundary is an adapter
+over the measured service/storage paths; the release/service lookup bench cell
+remains pending as elsewhere.

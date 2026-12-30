@@ -1101,18 +1101,29 @@ device class leaf, battery 10% and the 4 MiB cache) are green;
 adaptive page cache inside the daemon loop, the Android Java wrapper around
 `--state-file` (outside this repo), and Windows named-pipe packaging.
 
-**Slice 6 FFI service boundary (2026-12-30, job 00000706, branch `agent/jawnql-ffi-service-pins`).**
-The C ABI now exposes `jawnql_ffi_service_status(socket_path, client_name,
-json, out_json)`: it connects to a running `jawnqld` over the local socket,
-opens a session (`hello`), reads `status`, says `bye` and renders the
-metrics with `ops::status_json`/`status_text` (free with
-`storage_string_free`). The Perl/Python adapters can report service status
-without opening the database file or the DEK; errors surface through
+**Slice 6 FFI service boundary (2026-12-30, jobs 00000706 + 00000865, branch `agent/jawnql-ffi-ops-wrappers`).**
+The C ABI exposes the daemon/ops boundary for the Perl/Python adapters:
+`jawnql_ffi_service_status(socket_path, client_name, json, out_json)` connects to
+a running `jawnqld`, opens a session (`hello`), reads `status`, says `bye` and
+renders the metrics with `ops::status_json`/`status_text`;
+`jawnql_ffi_service_backup(socket_path, client_name, dest, out_json)` and
+`jawnql_ffi_service_restore(socket_path, client_name, src, dest, out_json)` ask
+the daemon for the online backup/restore and return its decoded report as JSON
+(`decode_backup_report`/`decode_restore_report`; a restore onto the live path
+still refuses with `SVC_RESTORE_LIVE_DB`); and
+`jawnql_ffi_doctor(db_path, house_key, key_len, quick, out_json)` runs the
+offline doctor check with the 32-byte house key (`quick` 0 checks every page,
+the `verify` form) and returns the `jawnql doctor --json` body. Results are
+freed with `storage_string_free`; errors surface through
 `storage_last_error*()` with `SERVICE_CONNECT`/`SERVICE_AUTH`/
-`SERVICE_STATUS` codes. `t/jawnql-storage-ffi.t` pins the symbol and the
-`jawnql-service` dependency; `cargo test -p jawnql-ffi` is 7 tests (5 lib,
-including dead-socket and null-argument refusals, + 2 integration). Backups,
-restores and doctor still go through `jawnql`/`jawnqld` commands.
+`SERVICE_STATUS`/`SERVICE_BACKUP`/`SERVICE_RESTORE`/`DOCTOR`/`REPORT`/
+`INVALID_ARGUMENT` codes. No service-crate edits. Pins:
+`t/jawnql-storage-ffi.t` (symbols, dependency, integration test file),
+`t/jawnql-ffi-artifact.t` export allowlist, `t/jawnql-service.t` and
+`t/jawnql-storage-cli.t` (the FFI boundary over the service/CLI), and the crate
+tests: 6 lib (dead-socket and null-argument refusals) + `tests/service_ffi.rs`
+(an in-process `jawnqld` `ServiceCore`+`DurableHandler` status/backup/restore/
+doctor round trip) + 2 `tests/store_ffi.rs`.
 
 **Slice 6 service ops subcommands (2026-12-30, job 00000850, branch `agent/jawnql-slice6-ops`).**
 The `jawnqld` ops subcommands live in `engine/crates/jawnql-service/src/ops.rs`

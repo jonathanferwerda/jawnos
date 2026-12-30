@@ -5,7 +5,10 @@
 #            rekey) and the storage_last_error/storage_string_free contract.
 #            Slice 6 (job 706): the service boundary status export
 #            jawnql_ffi_service_status (connect/hello/status/bye over the
-#            daemon socket; no database file or DEK opened).
+#            daemon socket; no database file or DEK opened) plus the online
+#            backup/restore and offline doctor wrappers
+#            (jawnql_ffi_service_backup/restore, jawnql_ffi_doctor), with a
+#            live in-process daemon round trip in tests/service_ffi.rs.
 
 use strict;
 use warnings;
@@ -31,6 +34,7 @@ sub slurp {
 
 ok(-f $src, 'jawnql-ffi src/lib.rs exists');
 ok(-f $test, 'jawnql-ffi store_ffi integration test exists');
+ok(-f "$crate/tests/service_ffi.rs", 'jawnql-ffi service_ffi integration test exists');
 my $source = slurp($src);
 my $manifest = slurp($cargo_toml);
 
@@ -58,6 +62,9 @@ my @symbols = qw(
 	store_restore
 	store_rekey
 	jawnql_ffi_service_status
+	jawnql_ffi_service_backup
+	jawnql_ffi_service_restore
+	jawnql_ffi_doctor
 );
 for my $sym (@symbols) {
 	like($source, qr/#\[no_mangle\]\s*pub\s+(?:unsafe\s+)?extern\s+"C"\s+fn\s+\Q$sym\E\b/,
