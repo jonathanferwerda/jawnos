@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8144 - automatic build from a8a22249e6
 - v0.1.8143 - jawnql slice 3 bench command + hot-query benchmark Add jawnql bench (sqlite copy reader, sample binding, parser->planner->exec query path, canonical JSON/SHA-256 parity, latency/writes/power/memory metrics) emitting jawnql-bench/1; explicit pending gaps for unsupported shapes and index-plan order, folded into pending gates by the scorecard. Record slice 3 row/prose; tests in jawnql-bench, t/jawnql-bench.t and t/jawnql-scorecard.t. Jawn-Job: 00000899
 - WIP jawnql bench command + hot-query benchmark (job 00000899, unpublished)
 - v0.1.8142 - downloads: the app release names 0.118.616 (jawnos-app-1614-0.118.616.apk)
