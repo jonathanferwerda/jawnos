@@ -25,7 +25,10 @@ model, builds an index, and scores a gold set.
   kind `job`), so a plain-words ask can surface an existing job instead of a
   duplicate, and one `message` chunk per claim-board message
   (`<git-common-dir>/agent-claims/messages/*.json`, virtual path `msg:<id>`,
-  kind `message`, read back with `agent_claim.pl show --id <id>`). `--paths`
+  kind `message`, read back with `agent_claim.pl show --id <id>`). A
+  JSON-decoded job or message body is a character string; the chunk text hash
+  UTF-8-encodes a wide string so a non-ASCII note does not stop a build.
+  `--paths`
   samples a subtree or file list and leaves the job and message chunks out, and
   `--limit N` caps by whole files, keeping any file that holds a gold
   target; `--report` carries the current chunk count.

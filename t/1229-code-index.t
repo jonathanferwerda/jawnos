@@ -203,6 +203,10 @@ cmp_ok(length($lw->[-1]{'text'}), '<=', 1600, 'a window chunk is capped at the e
 # --- the hash and the pure cosine -------------------------------------------
 is(subs::code_index_text_hash('abc'), subs::code_index_text_hash('abc'), 'the text hash is stable');
 isnt(subs::code_index_text_hash('abc'), subs::code_index_text_hash('abd'), 'and changes with the text');
+# A JSON-decoded claim-board message is a character string; Digest::SHA needs
+# bytes, so a wide string hashes as its UTF-8 bytes instead of dying.
+is(subs::code_index_text_hash("\x{2014}"), subs::code_index_text_hash("\xe2\x80\x94"),
+	'a wide character hashes as its UTF-8 bytes');
 is(subs::_code_index_cosine([1, 0], [1, 0]), 1, 'cosine of identical vectors is 1');
 is(subs::_code_index_cosine([1, 0], [0, 1]), 0, 'orthogonal vectors score 0');
 

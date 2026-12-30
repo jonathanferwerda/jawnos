@@ -121,7 +121,12 @@ sub code_index_prompt_enabled {
 
 sub code_index_text_hash {
 	my ($text) = @_;
-	return sha256_hex(defined $text ? $text : '');
+	my $t = defined $text ? "$text" : '';
+	# Digest::SHA takes bytes. A JSON-decoded claim-board job or message (and
+	# a wide query) arrives as characters, so encode it to UTF-8 first; a
+	# file read is already bytes and passes through unchanged.
+	utf8::encode($t) if utf8::is_utf8($t);
+	return sha256_hex($t);
 }
 
 # --- words ---------------------------------------------------------------
@@ -1621,7 +1626,7 @@ sub _code_index_embed_cached {
 	my (@out, @miss_idx, @miss_texts, @miss_key);
 	for my $i (0 .. $#{$texts}) {
 		my $raw = defined $texts->[$i] ? "$texts->[$i]" : '';
-		my $key = $m . "\x1f" . sha256_hex($raw);
+		my $key = $m . "\x1f" . &code_index_text_hash($raw);
 		my $hit = $CODE_INDEX_EMBED_CACHE{$key};
 		if (ref $hit eq 'HASH' && $hit->{'at'} > $now - $ttl
 			&& ref $hit->{'vector'} eq 'ARRAY') {
