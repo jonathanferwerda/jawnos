@@ -43,6 +43,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub mod planner;
 pub mod store_scan;
+pub mod store_write;
 
 /// Why execution was refused.
 #[derive(Debug, Clone, PartialEq)]
@@ -65,6 +66,8 @@ pub enum ExecError {
     Storage(StorageError),
     /// A value has no SQLite storage class in the executor yet.
     UnsupportedValue(String),
+    /// A write row does not match the table definition.
+    InvalidRow(String),
 }
 
 impl ExecError {
@@ -80,6 +83,7 @@ impl ExecError {
             ExecError::UnknownIndex(_) => "EXEC_UNKNOWN_INDEX",
             ExecError::Storage(inner) => inner.code,
             ExecError::UnsupportedValue(_) => "EXEC_UNSUPPORTED_VALUE",
+            ExecError::InvalidRow(_) => "EXEC_INVALID_ROW",
         }
     }
 }
@@ -96,6 +100,7 @@ impl fmt::Display for ExecError {
             ExecError::UnknownIndex(name) => write!(f, "no such index: {}", name),
             ExecError::Storage(inner) => write!(f, "{}", inner),
             ExecError::UnsupportedValue(what) => write!(f, "unsupported value: {}", what),
+            ExecError::InvalidRow(what) => write!(f, "invalid row: {}", what),
         }
     }
 }

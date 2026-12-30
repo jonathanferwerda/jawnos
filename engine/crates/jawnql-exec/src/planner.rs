@@ -96,6 +96,12 @@ pub fn compile_plan(plan: &PlanNode, catalog: &Catalog) -> Result<CompiledPlan, 
                 columns: inner.columns,
             })
         }
+        PlanNode::Insert { .. } | PlanNode::Update { .. } | PlanNode::Delete { .. } => {
+            Err(ExecError::UnsupportedPlan(format!(
+                "plan node {} is a write: use store_write::compile_insert for storage writes",
+                plan_node_name(plan)
+            )))
+        }
         other => Err(ExecError::UnsupportedPlan(format!(
             "plan node {} is not executable yet",
             plan_node_name(other)

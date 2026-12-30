@@ -728,7 +728,20 @@ with no gate regression; the cutover gate compares the live house snapshot befor
   yielded NULL there). `jawnql-exec` now depends on `jawnql-storage`; the crate
   passes 13 unit tests, including reopening a committed encrypted store, lowering a SQL
   SELECT, compiling it and executing it over the persisted rows. Page-backed cursors,
-  joins/aggregates/DML execution, storage-backed CRUD writes, direct typed CRUD and
+  joins/aggregates/DML execution, storage-backed UPDATE/DELETE, direct typed CRUD and
+  the `JawnOS::DB` adapter remain.
+
+- **Slice 3 storage-backed insert increment (2026-12-30, job 00000785):** `jawnql-exec::store_write`
+  compiles a planner INSERT plan against the planner catalog into storage rows
+  (`compile_insert`) and stages them into a committed `jawnql-storage` table directory
+  (`insert_rows`, `apply_insert`), returning the new directory page for the caller's
+  transaction; rows place by column name, omitted columns are SQL NULL (refused when
+  NOT NULL) and untyped JDoc values are refused (`EXEC_UNSUPPORTED_VALUE`), with
+  invalid rows refused as `EXEC_INVALID_ROW`. The read bridge refuses write plans and
+  points at `store_write`. The crate passes 15 unit tests, including inserting through
+  a parsed and lowered SQL INSERT and reading the rows back through the executor over a
+  reopened store. Page-backed cursors, joins/aggregates execution, storage-backed
+  UPDATE/DELETE (needs row pages from the storage directory), direct typed CRUD and
   the `JawnOS::DB` adapter remain.
 
 ### Guide and voice retrieval
