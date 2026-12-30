@@ -226,6 +226,19 @@ sudo cpanm --notest --force Mojolicious::Lite \
  WebService::Ollama
 ```
 
+## Database engine rollback (jawnql opt-in / slice 10)
+
+The jawnql encrypted engine is an opt-in shadow/cutover track. Through slice 10 the default and fallback remain SQLite, and the SQLite runtime (`DBD::SQLite`, `DBI`, `Mojo::SQLite`, `sqlite3`) is still installed on every platform; runtime removal is the last slice-10 step, after cutover and a passing rollback drill.
+
+Before any default cutover, run the rollback drill (full procedure in `docs/jawnql.md`, slice 10 dual-read section):
+
+1. Keep a sealed SQLite backup and a verified migration bundle (`perl scripts/jawnql_import_sqlite.pl --verify --dest DIR`); do not remove SQLite before the drill passes.
+2. Enable the `database_engine=jawnql` opt-in only for a shadow/non-default profile. The dual-read comparison (`scripts/jawnql_dualread.pl`, `t/jawnql-dualread.t`) reports per-query SQLite-vs-jawnql mismatches and skips the jawnql side until the importer/engine read path lands.
+3. Roll back by disabling the opt-in (engine selection returns to the SQLite default), restarting (`perl scripts/restart.pl`), and confirming the Manager and storage reads serve from SQLite with no data loss.
+4. Re-run the read workload / dual-read check on SQLite; retain the sealed `.enc` backup and the `jawnql-import-sqlite/1` bundle as recovery copies.
+
+The exact opt-in setting key and read-dispatch path are finalised with the query/storage cutover; this section is updated in the same change. See `docs/jawnql.md` (slice 10, job 00000710).
+
 ## First run
 
 From the `jawnos` directory:

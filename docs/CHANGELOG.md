@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7936 - docs(jawnql): slice10 dual-read shadow, mismatch report + rollback drill (job 00000710 remainder)
 - v0.1.7935 - Peasant loiter loop, team leader cycle, leader survey exemption and two trunk audit fixes
 - v0.1.7934 - docs(a11.2): record live-host measurement harness + per-machine gaps (job 00000331 partial, web-a112)
 - v0.1.7933 - jawnql slice 2 (job 00000702): un-ignore WAL-LSN recovery regression; green after Fran storage fix v0.1.7925 checkpoint_recycle_reopen_append_is_not_lost passes: a header-only recycled-WAL reopen now uses the monotonic floor max(scan_lsn, checkpoint_lsn), so a post-checkpoint append is no longer skipped on recovery. Multi-process SIGKILL kill-9 + checkpoint-recovery generations and the group-commit one-fsync-per-batch stress all green (22 txn tests, 0 ignored). Jawn-Job: 00000702
