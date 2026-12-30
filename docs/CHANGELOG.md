@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7938 - jawnql slice 6b seam 2 (child 00000815): JSON1 SQL dispatch over native JDoc documents and legacy JSON text in jawnql-functions::json_doc (is_jdoc bridge, json_valid/type/extract/object/array/each, eval_scalar dispatch, SQLite fixture parity); docs 12.7; t/jawnql-functions-json1.t.
 - v0.1.7937 - studio: P5 player bridge live tap, browser suppression and engine check (job 00000806)
 - v0.1.7936 - docs(jawnql): slice10 dual-read shadow, mismatch report + rollback drill (job 00000710 remainder)
 - v0.1.7935 - Peasant loiter loop, team leader cycle, leader survey exemption and two trunk audit fixes

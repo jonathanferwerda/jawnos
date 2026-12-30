@@ -43,6 +43,8 @@ pub const CRATE_NAME: &str = "jawnql-functions";
 /// Crate version from the package manifest.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+pub mod json_doc;
+
 /// A SQLite storage-class value.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
@@ -1175,6 +1177,9 @@ pub fn eval_scalar(name: &str, args: &[Value]) -> Result<Value, FuncError> {
         }
         "json_valid" => {
             arity(&name, args, 1, 1)?;
+            if json_doc::is_jdoc(&args[0]) {
+                return Ok(Value::Int(1));
+            }
             let valid = match &args[0] {
                 Value::Null => false,
                 Value::Text(text) => Json::parse(text).is_ok(),
@@ -1190,6 +1195,13 @@ pub fn eval_scalar(name: &str, args: &[Value]) -> Result<Value, FuncError> {
             if args[0].is_null() {
                 return Ok(Value::Null);
             }
+            if json_doc::is_jdoc(&args[0]) {
+                let path = match args.get(1) {
+                    Some(Value::Text(path)) => Some(path.as_str()),
+                    _ => None,
+                };
+                return json_doc::json_type_sql(&args[0], path);
+            }
             let doc = Json::parse(&args[0].to_text())?;
             let found = match args.get(1) {
                 Some(Value::Text(path)) => doc.extract_path(path),
@@ -1204,6 +1216,11 @@ pub fn eval_scalar(name: &str, args: &[Value]) -> Result<Value, FuncError> {
             arity(&name, args, 2, usize::MAX)?;
             if args[0].is_null() {
                 return Ok(Value::Null);
+            }
+            if json_doc::is_jdoc(&args[0]) {
+                let paths: Vec<String> = args[1..].iter().map(|arg| arg.to_text()).collect();
+                let refs: Vec<&str> = paths.iter().map(|path| path.as_str()).collect();
+                return json_doc::json_extract_sql(&args[0], &refs);
             }
             let doc = Json::parse(&args[0].to_text())?;
             // Multiple paths return a JSON array in SQLite; the common
@@ -1229,6 +1246,13 @@ pub fn eval_scalar(name: &str, args: &[Value]) -> Result<Value, FuncError> {
                     expected: "an even number of key/value arguments".to_string(),
                 });
             }
+            if args.iter().any(json_doc::is_jdoc) {
+                let mut pairs = Vec::new();
+                for pair in args.chunks(2) {
+                    pairs.push((pair[0].to_text(), pair[1].clone()));
+                }
+                return json_doc::json_object_sql(&pairs);
+            }
             let mut pairs = Vec::new();
             for pair in args.chunks(2) {
                 pairs.push((
@@ -1240,6 +1264,9 @@ pub fn eval_scalar(name: &str, args: &[Value]) -> Result<Value, FuncError> {
         }
         "json_array" => {
             arity(&name, args, 0, usize::MAX)?;
+            if args.iter().any(json_doc::is_jdoc) {
+                return json_doc::json_array_sql(args);
+            }
             let items = args.iter().map(json_from_value).collect();
             Ok(Value::Text(Json::Array(items).serialize()))
         }

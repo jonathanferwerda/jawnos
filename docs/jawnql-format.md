@@ -867,6 +867,22 @@ crypto, page or query crate is linked.
   metadata/validation, predicate extraction, single/compound/unique/partial/multi-key
   matching, residual filters, key entries and ORDER/GROUP matching; `t/jawnql-planner-path-index.t`
   pins the module.
+- **JSON1 SQL dispatch (`jawnql-functions::json_doc`).** A native DOCUMENT reaches the
+  SQL layer as a `BLOB` carrying canonical JDoc v1 bytes (row type tag `0x0A`);
+  legacy JSON text is `TEXT`. `is_jdoc` recognises a native document (`JD` magic,
+  version 1, valid header/tables) and `sql_to_document`/`document_to_blob`/
+  `document_to_json_text`/`doc_to_sql` bridge SQLite storage classes to/from the
+  canonical `Value`. `json_valid_sql`, `json_type_sql`, `json_extract_sql`
+  (single path returns the SQL value, containers as JSON text, JSON true/false as
+  1/0; several paths return a JSON array text; all-missing is NULL),
+  `json_object_sql`/`json_array_sql` (a native JDoc argument embeds as a document;
+  canonical sorted object keys) and `json_each_sql` (`JsonEachRow` key/value/
+  type/atom/fullkey/path rows) behave the same over native documents and legacy
+  JSON text. `eval_scalar` branches to the native helpers only when a JDoc `BLOB`
+  argument is present and keeps the existing legacy JSON1 path otherwise. The
+  sqlite3 3.46.1 expectations in `t/fixtures/jawnql-jdoc-json1.json` are asserted
+  over both input forms in the crate tests; `t/jawnql-functions-json1.t` pins the
+  module.
 - **Tests.** Crate tests in `jawnql-types` (value tags, decimal canonicalization, path
   parsing, `doc_get`/`doc_exists`/`doc_keys`/`doc_array_each`/`doc_set`/`doc_remove`,
   index-key extraction) and `jawnql-codec` (the four §12.6 vectors, every tag
@@ -876,15 +892,14 @@ crypto, page or query crate is linked.
   parsing, canonical index-key encoding/order and the SQLite JSON1 fixture) plus
   `t/jawnql-format.t` and `t/jawnql-jdoc.t`.
 - **Remaining for slice 6b (job 00000719).** Storage `DOCUMENT` column/page
-  integration and `doc_store` overflow wiring, JSON1 SQL dispatch in
-  `jawnql-functions` over native documents and legacy JSON text with SQLite
-  differential parity, migration of existing JSON columns and `steps_*` views
-  (schema/DataCatalog/DataQuery), the `JawnOS::DB` adapter and the scorecard
-  storage/speed row. The JDoc-side helpers (JSON text edge, index-key
-  extraction/encoding/ordering, JSON1 value helpers, set/remove round-trip) and the
-  planner path-index metadata/matching/lowering (`jawnql-planner::path_index`) have
-  landed; the storage/functions/schema paths are owned with slices 3/4 and are
-  coordinated before editing.
+  integration and `doc_store` overflow wiring, migration of existing JSON columns
+  and `steps_*` views (schema/DataCatalog/DataQuery), the `JawnOS::DB` adapter and
+  the scorecard storage/speed row. The JDoc-side helpers (JSON text edge,
+  index-key extraction/encoding/ordering, JSON1 value helpers, set/remove
+  round-trip), the planner path-index metadata/matching/lowering
+  (`jawnql-planner::path_index`) and the JSON1 SQL dispatch
+  (`jawnql-functions::json_doc`) have landed; the storage/schema paths are owned
+  with slices 3/4 and are coordinated before editing.
 
 ## 13. JSON/JSON1 differential fixture baseline
 
