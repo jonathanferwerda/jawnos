@@ -65,6 +65,17 @@ impl JawncodeIndex {
         self.registry.add_source(source_text)
     }
 
+    /// Apply a JSONL batch of native capability rows (the change feed / emit
+    /// importer): each row is parsed and upserted by name.
+    pub fn apply_jsonl(&mut self, text: &str) -> Result<usize, JawncodeError> {
+        self.registry.apply_jsonl(text)
+    }
+
+    /// Upsert one native row by name (the change feed replace).
+    pub fn apply_row(&mut self, row: CapabilityIndexRow) -> Result<(), JawncodeError> {
+        self.registry.apply_row(row)
+    }
+
     /// The wrapped registry.
     pub fn registry(&self) -> &CapabilityRegistry {
         &self.registry
@@ -144,6 +155,31 @@ mod tests {
   (example "how many threads in my inbox?" (folder "inbox"))
 )
 "#;
+
+    #[test]
+    fn change_feed_jsonl_upserts_native_rows() {
+        let seeded = JawncodeIndex::from_sources(&[SOURCE]).unwrap();
+        let line = seeded
+            .registry()
+            .get("mailbox_count_threads")
+            .unwrap()
+            .to_json_line();
+
+        let mut imported = JawncodeIndex::new();
+        assert_eq!(imported.apply_jsonl(&line).unwrap(), 1);
+        assert_eq!(imported.len(), 1);
+        assert_eq!(
+            imported.document("mailbox_count_threads").unwrap().name,
+            "mailbox_count_threads"
+        );
+        assert!(imported
+            .lookup_best("count threads in a folder", None)
+            .is_some());
+
+        // Applying the same row again replaces it in place.
+        assert_eq!(imported.apply_jsonl(&line).unwrap(), 1);
+        assert_eq!(imported.len(), 1);
+    }
 
     #[test]
     fn documents_carry_fts_fields_and_search_text() {

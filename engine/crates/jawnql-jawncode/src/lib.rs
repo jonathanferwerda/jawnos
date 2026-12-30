@@ -1121,6 +1121,173 @@ impl CapabilityIndexRow {
     }
 }
 
+fn json_skip_ws(chars: &[char], at: &mut usize) {
+    while matches!(chars.get(*at), Some(c) if c.is_whitespace()) {
+        *at += 1;
+    }
+}
+
+fn json_parse_string(chars: &[char], at: &mut usize) -> Result<String, JawncodeError> {
+    if chars.get(*at) != Some(&'"') {
+        return Err(JawncodeError::BadCapability(
+            "expected a json string".to_string(),
+        ));
+    }
+    *at += 1;
+    let mut out = String::new();
+    while let Some(&ch) = chars.get(*at) {
+        *at += 1;
+        match ch {
+            '"' => return Ok(out),
+            '\\' => {
+                let esc = *chars.get(*at).ok_or_else(|| {
+                    JawncodeError::BadCapability("truncated json escape".to_string())
+                })?;
+                *at += 1;
+                match esc {
+                    '"' => out.push('"'),
+                    '\\' => out.push('\\'),
+                    '/' => out.push('/'),
+                    'n' => out.push('\n'),
+                    'r' => out.push('\r'),
+                    't' => out.push('\t'),
+                    'b' => out.push('\u{0008}'),
+                    'f' => out.push('\u{000c}'),
+                    'u' => {
+                        let mut code = 0u32;
+                        for _ in 0..4 {
+                            let hex = *chars.get(*at).ok_or_else(|| {
+                                JawncodeError::BadCapability("truncated json unicode".to_string())
+                            })?;
+                            *at += 1;
+                            code = code * 16
+                                + hex.to_digit(16).ok_or_else(|| {
+                                    JawncodeError::BadCapability(
+                                        "bad json unicode escape".to_string(),
+                                    )
+                                })?;
+                        }
+                        out.push(char::from_u32(code).unwrap_or('\u{fffd}'));
+                    }
+                    other => {
+                        return Err(JawncodeError::BadCapability(format!(
+                            "unknown json escape \\{other}"
+                        )))
+                    }
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    Err(JawncodeError::BadCapability(
+        "unterminated json string".to_string(),
+    ))
+}
+
+fn json_parse_string_array(chars: &[char], at: &mut usize) -> Result<Vec<String>, JawncodeError> {
+    if chars.get(*at) != Some(&'[') {
+        return Err(JawncodeError::BadCapability(
+            "expected a json array".to_string(),
+        ));
+    }
+    *at += 1;
+    let mut out = Vec::new();
+    json_skip_ws(chars, at);
+    if chars.get(*at) == Some(&']') {
+        *at += 1;
+        return Ok(out);
+    }
+    loop {
+        json_skip_ws(chars, at);
+        out.push(json_parse_string(chars, at)?);
+        json_skip_ws(chars, at);
+        match chars.get(*at) {
+            Some(&',') => *at += 1,
+            Some(&']') => {
+                *at += 1;
+                return Ok(out);
+            }
+            _ => {
+                return Err(JawncodeError::BadCapability(
+                    "malformed json array".to_string(),
+                ))
+            }
+        }
+    }
+}
+
+impl CapabilityIndexRow {
+    /// Parse one native `jawncode_index` row from its JSONL line (the
+    /// inverse of [`CapabilityIndexRow::to_json_line`], the spelling the
+    /// emitter and change feed share).
+    pub fn from_json_line(line: &str) -> Result<Self, JawncodeError> {
+        let chars: Vec<char> = line.trim().chars().collect();
+        let mut at = 0usize;
+        json_skip_ws(&chars, &mut at);
+        if chars.get(at) != Some(&'{') {
+            return Err(JawncodeError::BadCapability(
+                "index row must be a json object".to_string(),
+            ));
+        }
+        at += 1;
+        let mut fields: BTreeMap<String, String> = BTreeMap::new();
+        let mut arrays: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        loop {
+            json_skip_ws(&chars, &mut at);
+            match chars.get(at) {
+                Some(&'}') => {
+                    at += 1;
+                    break;
+                }
+                Some(&',') => at += 1,
+                Some(&'"') => {
+                    let key = json_parse_string(&chars, &mut at)?;
+                    json_skip_ws(&chars, &mut at);
+                    if chars.get(at) != Some(&':') {
+                        return Err(JawncodeError::BadCapability(format!(
+                            "expected ':' after json key '{key}'"
+                        )));
+                    }
+                    at += 1;
+                    json_skip_ws(&chars, &mut at);
+                    if chars.get(at) == Some(&'[') {
+                        arrays.insert(key, json_parse_string_array(&chars, &mut at)?);
+                    } else {
+                        fields.insert(key, json_parse_string(&chars, &mut at)?);
+                    }
+                }
+                _ => {
+                    return Err(JawncodeError::BadCapability(
+                        "malformed json index row".to_string(),
+                    ))
+                }
+            }
+        }
+        json_skip_ws(&chars, &mut at);
+        if at != chars.len() {
+            return Err(JawncodeError::BadCapability(
+                "trailing content after json index row".to_string(),
+            ));
+        }
+        let take = |key: &str| -> Result<String, JawncodeError> {
+            fields.get(key).cloned().ok_or_else(|| {
+                JawncodeError::BadCapability(format!("index row missing '{key}'"))
+            })
+        };
+        Ok(CapabilityIndexRow {
+            name: take("name")?,
+            words: take("words")?,
+            desc: take("desc")?,
+            app: take("app")?,
+            grp: take("grp")?,
+            surfaces: arrays.get("surfaces").cloned().unwrap_or_default(),
+            source_hash: take("source_hash")?,
+            ir: take("ir")?,
+            examples: arrays.get("examples").cloned().unwrap_or_default(),
+        })
+    }
+}
+
 /// The FTS mirror fields of one registry row, mirroring the
 /// `jawncode_index_fts` columns (`name, words, desc, app, grp,
 /// surfaces`). `surfaces` is the compact JSON array text the SQLite
@@ -1449,6 +1616,41 @@ impl CapabilityRegistry {
             .map(|(row, _, _)| row.to_json_line())
             .collect::<Vec<String>>()
             .join("\n")
+    }
+
+    /// Upsert one native row by name (the change-feed replace): the plan is
+    /// rebuilt from the row's canonical `ir`, and the row itself (including
+    /// its `source_hash`) is stored verbatim.
+    pub fn apply_row(&mut self, row: CapabilityIndexRow) -> Result<(), JawncodeError> {
+        let def = compile_program(&row.ir)?
+            .into_iter()
+            .find(|def| def.name == row.name)
+            .ok_or_else(|| {
+                JawncodeError::BadCapability(format!(
+                    "row ir does not define capability '{}'",
+                    row.name
+                ))
+            })?;
+        let folded = FoldedRow::from_row(&row);
+        self.entries.insert(row.name.clone(), (row, def, folded));
+        Ok(())
+    }
+
+    /// Import a JSONL batch of native rows (the change feed / emitter
+    /// importer), upserting each row by name; returns how many were applied.
+    /// Blank lines are ignored.
+    pub fn apply_jsonl(&mut self, text: &str) -> Result<usize, JawncodeError> {
+        let mut applied = 0;
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            let row = CapabilityIndexRow::from_json_line(line)?;
+            self.apply_row(row)?;
+            applied += 1;
+        }
+        Ok(applied)
     }
 }
 
@@ -3554,6 +3756,46 @@ mod tests {
         assert!(registry.remove("demo_one"));
         assert!(!registry.remove("demo_one"));
         assert!(registry.lookup_best("one", None).is_none());
+    }
+
+    #[test]
+    fn jsonl_native_row_importer_round_trips_and_replaces_by_name() {
+        // Round-trip the emitter/change-feed spelling: a row encoded by
+        // to_json_line parses back to the same line, then apply_jsonl upserts it.
+        let src = "(define-capability (demo_one) (words \"one\") (desc \"first\") (does (tool \"demo_one\")))";
+        let mut source_registry = CapabilityRegistry::new();
+        source_registry.add_source(src).unwrap();
+        let row = source_registry.get("demo_one").unwrap();
+        let line = row.to_json_line();
+        assert_eq!(
+            CapabilityIndexRow::from_json_line(&line).unwrap().to_json_line(),
+            line
+        );
+        assert!(CapabilityIndexRow::from_json_line("not json").is_err());
+        assert!(CapabilityIndexRow::from_json_line("{\"name\":\"x\"}").is_err());
+
+        let mut imported = CapabilityRegistry::new();
+        assert_eq!(imported.apply_jsonl(&line).unwrap(), 1);
+        assert_eq!(imported.get("demo_one").unwrap().to_json_line(), line);
+        assert!(imported.plan("demo_one").is_some(), "the plan is rebuilt from the row ir");
+        assert!(imported.lookup_best("one", None).is_some());
+
+        // An edited native row replaces the capability by name in place.
+        let edited_src = "(define-capability (demo_one) (words \"one\") (desc \"second\") (does (tool \"demo_one\")))";
+        let mut edited_registry = CapabilityRegistry::new();
+        edited_registry.add_source(edited_src).unwrap();
+        let edited_line = edited_registry.get("demo_one").unwrap().to_json_line();
+        assert_eq!(imported.apply_jsonl(&edited_line).unwrap(), 1);
+        assert_eq!(imported.len(), 1, "apply_jsonl replaces by name");
+        assert_eq!(imported.get("demo_one").unwrap().desc, "second");
+
+        // Blank lines are ignored and a trailing newline is tolerated.
+        assert_eq!(
+            imported
+                .apply_jsonl(&format!("{edited_line}\n\n"))
+                .unwrap(),
+            1
+        );
     }
 
     fn reference_row_score(row: &CapabilityIndexRow, terms: &[String]) -> i64 {

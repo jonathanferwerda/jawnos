@@ -531,6 +531,21 @@ Additive only; no `engine/crates/jawnql-storage` edits. Tests:
 `jawncode_fts::tests` (upsert/replace by name, app filter, remove, vector
 ranking).
 
+**Slice 13 native-row importer — `from_json_line`/`apply_jsonl` (2026-12-30,
+job 00000786, partial; branch `agent/jawnql-jawncode-importer`).**
+`jawnql_jawncode::CapabilityIndexRow::from_json_line` parses the emitter/change-feed
+JSONL row spelling (the inverse of `to_json_line`, with JSON string/array and
+escape handling), and `CapabilityRegistry::apply_row`/`apply_jsonl` upsert
+native rows by name, rebuilding each plan from the row's canonical `ir` and
+storing the row (including `source_hash`) verbatim; `JawncodeIndex::apply_jsonl`/
+`apply_row` expose the same importer at the service boundary (`jawnql-service`).
+`scripts/jawncode_emit_registry.pl` remains the emitter; the change feed can
+serve native rows through this importer. Additive only. Tests:
+`tests::jsonl_native_row_importer_round_trips_and_replaces_by_name` and
+`jawncode::tests::change_feed_jsonl_upserts_native_rows`. Partial slice-13
+progress (no completion trailer): remaining is read capability/program lowering
+to query IR and the Guide/AgentTools call-site wiring.
+
 ### SQLite comparison scorecard
 
 The measurement is a board-visible artifact from slice 0 onward. `scripts/jawnql_scorecard.pl` runs
