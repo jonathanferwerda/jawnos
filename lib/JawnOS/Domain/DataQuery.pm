@@ -846,4 +846,263 @@ sub data_action_execute($action, %opts) {
 	};
 }
 
+# --- JSON1 / JSON path expressions (slice 6b seam 4a) ----------------------
+#
+# The JSON1-over-text side of the live SQLite read path: a caller names a
+# column (or table.column), a document path and a JSON1 operation, and these
+# helpers build one validated SQL fragment (or the json_each table source).
+# The Rust engine's jawnql-functions::json_doc implements the same SQLite
+# JSON1 semantics over native JDoc DOCUMENT blobs; this is the legacy JSON
+# text side. Every helper returns { ok => 1, sql => ..., bind => [...] }
+# (data_query_json_path returns { ok => 1, path => ... }), and a refusal is
+# { ok => 0, error => ... } with sql undef and an empty bind list.
+#
+# Paths: a.b, $.a.b[0], $."a.b", $["a.b"] and $.'a.b' all normalize to the
+# SQLite path spelling ($.a.b[0], $."a.b"); a non-identifier key is quoted
+# in the path and every path is emitted as a validated SQL string literal.
+
+sub _data_query_json_ident($name) {
+	return undef unless defined $name && !ref $name && length $name;
+	my @parts = split /\./, $name, -1;
+	return undef if @parts < 1 || @parts > 2;
+	for my $part (@parts) {
+		return undef unless $part =~ /\A[A-Za-z_][A-Za-z0-9_]*\z/;
+	}
+	return join('.', map { _data_query_quote($_) } @parts);
+}
+
+sub _data_query_json_simple_key($key) {
+	return defined $key && $key =~ /\A[A-Za-z_][A-Za-z0-9_]*\z/;
+}
+
+sub _data_query_json_escape_key($key) {
+	my $out = '';
+	for my $ch (split //, $key) {
+		if ($ch eq '"') { $out .= '\\"'; }
+		elsif ($ch eq '\\') { $out .= '\\\\'; }
+		elsif ($ch eq "\n") { $out .= '\\n'; }
+		elsif ($ch eq "\r") { $out .= '\\r'; }
+		elsif ($ch eq "\t") { $out .= '\\t'; }
+		elsif ($ch eq "\b") { $out .= '\\b'; }
+		elsif ($ch eq "\f") { $out .= '\\f'; }
+		elsif (ord($ch) < 0x20) { $out .= sprintf('\\u%04x', ord($ch)); }
+		else { $out .= $ch; }
+	}
+	return $out;
+}
+
+sub _data_query_json_literal($text) {
+	my $out = $text;
+	$out =~ s/'/''/g;
+	return "'" . $out . "'";
+}
+
+# Read a quoted key starting at $at (the opening quote); returns
+# (ok, key_or_error, next_position).
+sub _data_query_json_quoted($text, $at) {
+	my $quote = substr($text, $at, 1);
+	my $pos = $at + 1;
+	my $out = '';
+	my $len = length $text;
+	while ($pos < $len) {
+		my $ch = substr($text, $pos, 1);
+		if ($ch eq $quote) {
+			return (1, $out, $pos + 1);
+		}
+		if ($ch eq '\\') {
+			$pos++;
+			return (0, 'unterminated escape in quoted key', $pos) if $pos >= $len;
+			my $esc = substr($text, $pos, 1);
+			my %map = ('"' => '"', "'" => "'", '\\' => '\\', '/' => '/', 'n' => "\n", 'r' => "\r", 't' => "\t", 'b' => "\b", 'f' => "\f");
+			if (exists $map{$esc}) { $out .= $map{$esc}; }
+			elsif ($esc eq 'u') {
+				return (0, 'short \\u escape in quoted key', $pos) if $pos + 4 >= $len;
+				my $hex = substr($text, $pos + 1, 4);
+				return (0, 'bad \\u escape in quoted key', $pos) unless $hex =~ /\A[0-9A-Fa-f]{4}\z/;
+				$out .= chr(hex($hex));
+				$pos += 4;
+			}
+			else {
+				return (0, "unknown escape \\$esc in quoted key", $pos);
+			}
+			$pos++;
+			next;
+		}
+		$out .= $ch;
+		$pos++;
+	}
+	return (0, 'unterminated quoted key', $pos);
+}
+
+# Normalize a document path to the SQLite JSON path spelling ($.a.b[0]).
+sub data_query_json_path($path) {
+	return _data_query_fail('a JSON path needs a non-empty string')
+		if ref $path || !defined $path || !length $path;
+	my $text = $path;
+	my $len = length $text;
+	my $pos = 0;
+	my @segments;
+	$pos = 1 if substr($text, 0, 1) eq '$';
+	while ($pos < $len) {
+		my $ch = substr($text, $pos, 1);
+		if (!$pos && $path !~ /\A\$/) {
+			my $end = $pos;
+			$end++ while $end < $len && substr($text, $end, 1) ne '.' && substr($text, $end, 1) ne '[';
+			my $key = substr($text, $pos, $end - $pos);
+			return _data_query_fail("invalid JSON path '$path': empty key") unless length $key;
+			push @segments, [ 'key', $key ];
+			$pos = $end;
+			next;
+		}
+		if ($ch eq '.') {
+			$pos++;
+			return _data_query_fail("invalid JSON path '$path': trailing '.'") if $pos >= $len;
+			my $next = substr($text, $pos, 1);
+			if ($next eq '"' || $next eq "'") {
+				my ($ok, $key, $newpos) = _data_query_json_quoted($text, $pos);
+				return _data_query_fail("invalid JSON path '$path': $key") unless $ok;
+				push @segments, [ 'key', $key ];
+				$pos = $newpos;
+			}
+			elsif ($next eq '.' || $next eq '[') {
+				return _data_query_fail("invalid JSON path '$path': empty key");
+			}
+			else {
+				my $start = $pos;
+				$pos++ while $pos < $len && substr($text, $pos, 1) ne '.' && substr($text, $pos, 1) ne '[';
+				my $key = substr($text, $start, $pos - $start);
+				return _data_query_fail("invalid JSON path '$path': empty key") unless length $key;
+				push @segments, [ 'key', $key ];
+			}
+			next;
+		}
+		if ($ch eq '[') {
+			$pos++;
+			return _data_query_fail("invalid JSON path '$path': unterminated '['") if $pos >= $len;
+			my $next = substr($text, $pos, 1);
+			if ($next eq '"' || $next eq "'") {
+				my ($ok, $key, $newpos) = _data_query_json_quoted($text, $pos);
+				return _data_query_fail("invalid JSON path '$path': $key") unless $ok;
+				$pos = $newpos;
+				return _data_query_fail("invalid JSON path '$path': expected ']'")
+					unless $pos < $len && substr($text, $pos, 1) eq ']';
+				$pos++;
+				push @segments, [ 'key', $key ];
+			}
+			else {
+				my $start = $pos;
+				$pos++ while $pos < $len && substr($text, $pos, 1) ne ']';
+				return _data_query_fail("invalid JSON path '$path': unterminated '['") if $pos >= $len;
+				my $digits = substr($text, $start, $pos - $start);
+				return _data_query_fail("invalid JSON path '$path': bad array index '$digits'")
+					unless $digits =~ /\A\d+\z/;
+				$pos++;
+				push @segments, [ 'index', 0 + $digits ];
+			}
+			next;
+		}
+		return _data_query_fail("invalid JSON path '$path': unexpected '$ch'");
+	}
+	my $out = '$';
+	for my $seg (@segments) {
+		if ($seg->[0] eq 'index') {
+			$out .= '[' . $seg->[1] . ']';
+		}
+		elsif (_data_query_json_simple_key($seg->[1])) {
+			$out .= '.' . $seg->[1];
+		}
+		else {
+			$out .= '."' . _data_query_json_escape_key($seg->[1]) . '"';
+		}
+	}
+	return { ok => 1, path => $out };
+}
+
+# SQL expression for json_extract / ->> (text) / -> (json) over a column.
+sub data_query_json_extract_sql($column, $path, %opts) {
+	for my $key (sort keys %opts) {
+		return _data_query_fail("unknown JSON option '$key'")
+			unless $key eq 'text' || $key eq 'json';
+	}
+	return _data_query_fail('choose one of text or json, not both')
+		if ($opts{'text'} && $opts{'json'});
+	my $quoted = _data_query_json_ident($column);
+	return _data_query_fail('a JSON extract needs a valid column name') unless defined $quoted;
+	my $norm = data_query_json_path($path);
+	return $norm unless $norm->{'ok'};
+	my $literal = _data_query_json_literal($norm->{'path'});
+	my $sql = $opts{'text'} ? "($quoted ->> $literal)"
+		: $opts{'json'} ? "($quoted -> $literal)"
+		: "json_extract($quoted, $literal)";
+	return { ok => 1, sql => $sql, bind => [] };
+}
+
+sub data_query_json_type_sql($column, $path = undef) {
+	my $quoted = _data_query_json_ident($column);
+	return _data_query_fail('a JSON type needs a valid column name') unless defined $quoted;
+	if (defined $path) {
+		my $norm = data_query_json_path($path);
+		return $norm unless $norm->{'ok'};
+		return { ok => 1, sql => "json_type($quoted, " . _data_query_json_literal($norm->{'path'}) . ')' , bind => [] };
+	}
+	return { ok => 1, sql => "json_type($quoted)", bind => [] };
+}
+
+sub data_query_json_valid_sql($column) {
+	my $quoted = _data_query_json_ident($column);
+	return _data_query_fail('a JSON validity check needs a valid column name') unless defined $quoted;
+	return { ok => 1, sql => "json_valid($quoted)", bind => [] };
+}
+
+sub data_query_json_each_sql($column, $path = undef, %opts) {
+	for my $key (sort keys %opts) {
+		return _data_query_fail("unknown JSON option '$key'") unless $key eq 'alias';
+	}
+	my $quoted = _data_query_json_ident($column);
+	return _data_query_fail('json_each needs a valid column name') unless defined $quoted;
+	my $source;
+	if (defined $path) {
+		my $norm = data_query_json_path($path);
+		return $norm unless $norm->{'ok'};
+		$source = "json_each($quoted, " . _data_query_json_literal($norm->{'path'}) . ')';
+	}
+	else {
+		$source = "json_each($quoted)";
+	}
+	if (defined $opts{'alias'}) {
+		my $alias = $opts{'alias'};
+		return _data_query_fail('json_each alias must be a simple identifier')
+			if ref $alias || !defined $alias || $alias !~ /\A[A-Za-z_][A-Za-z0-9_]*\z/;
+		$source .= ' AS ' . _data_query_quote($alias);
+	}
+	return { ok => 1, sql => $source, bind => [] };
+}
+
+# json_object from [key, value] pairs; values are bound parameters.
+sub data_query_json_object_sql(@pairs) {
+	my (@fragments, @bind);
+	for my $pair (@pairs) {
+		return _data_query_fail('json_object pairs are [key, value] arrays')
+			unless ref $pair eq 'ARRAY' && @$pair == 2;
+		my ($key, $value) = @$pair;
+		return _data_query_fail('a json_object key must be a string')
+			if ref $key || !defined $key;
+		return _data_query_fail('a json_object value must be a scalar')
+			if ref $value;
+		push @fragments, _data_query_json_literal($key) . ', ?';
+		push @bind, $value;
+	}
+	return { ok => 1, sql => 'json_object(' . join(', ', @fragments) . ')', bind => \@bind };
+}
+
+# json_array from scalar values; values are bound parameters.
+sub data_query_json_array_sql(@values) {
+	my @bind;
+	for my $value (@values) {
+		return _data_query_fail('a json_array value must be a scalar') if ref $value;
+		push @bind, $value;
+	}
+	return { ok => 1, sql => 'json_array(' . join(', ', ('?') x @bind) . ')', bind => \@bind };
+}
+
 1;

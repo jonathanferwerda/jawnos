@@ -402,4 +402,62 @@ like( $facts, qr/appointments/, 'the block names the main tables' );
 like( $facts, qr/epoch ms/, 'the block carries the time hint' );
 is( &subs::data_query_prompt_facts(), $facts, 'the prompt facts are cached per process' );
 
+# --------------------------------------------------------------- JSON1 / path expressions
+ok( subs::provides('data_query_json_path'), 'data_query_json_path is in the domain map' );
+ok( subs::provides('data_query_json_extract_sql'), 'data_query_json_extract_sql is in the domain map' );
+ok( subs::provides('data_query_json_type_sql'), 'data_query_json_type_sql is in the domain map' );
+ok( subs::provides('data_query_json_valid_sql'), 'data_query_json_valid_sql is in the domain map' );
+ok( subs::provides('data_query_json_each_sql'), 'data_query_json_each_sql is in the domain map' );
+ok( subs::provides('data_query_json_object_sql'), 'data_query_json_object_sql is in the domain map' );
+ok( subs::provides('data_query_json_array_sql'), 'data_query_json_array_sql is in the domain map' );
+
+is( &subs::data_query_json_path('a.b[0]')->{'path'}, '$.a.b[0]', 'a bare path normalizes with a $ root' );
+is( &subs::data_query_json_path('$.a.b[0]')->{'path'}, '$.a.b[0]', 'a $ path stays as written' );
+is( &subs::data_query_json_path('$."a.b"')->{'path'}, '$."a.b"', 'a dotted quoted key stays quoted' );
+is( &subs::data_query_json_path('$["a.b"]')->{'path'}, '$."a.b"', 'a bracket-quoted key becomes the SQLite quoted form' );
+is( &subs::data_query_json_path(q{$.'a.b'})->{'path'}, '$."a.b"', 'a single-quoted key normalizes too' );
+is( &subs::data_query_json_path('$')->{'path'}, '$', 'the root path is $' );
+ok( !&subs::data_query_json_path('$.a.')->{'ok'}, 'a trailing dot is refused' );
+ok( !&subs::data_query_json_path('$[x]')->{'ok'}, 'a bad array index is refused' );
+ok( !&subs::data_query_json_path('$..b')->{'ok'}, 'an empty key is refused' );
+ok( !&subs::data_query_json_path('')->{'ok'}, 'an empty path is refused' );
+
+is( &subs::data_query_json_extract_sql('doc', '$.a.b[0]')->{'sql'}, q{json_extract("doc", '$.a.b[0]')}, 'json_extract expression' );
+is( &subs::data_query_json_extract_sql('d.doc', 'a', text => 1)->{'sql'}, q{("d"."doc" ->> '$.a')}, 'the text form uses ->>' );
+is( &subs::data_query_json_extract_sql('doc', 'a', json => 1)->{'sql'}, q{("doc" -> '$.a')}, 'the json form uses ->' );
+ok( !&subs::data_query_json_extract_sql('doc;drop', 'a')->{'ok'}, 'an invalid column identifier is refused' );
+ok( !&subs::data_query_json_extract_sql('doc', 'a', text => 1, json => 1)->{'ok'}, 'text and json together are refused' );
+ok( !&subs::data_query_json_extract_sql('doc', 'a', bogus => 1)->{'ok'}, 'an unknown option is refused' );
+is( &subs::data_query_json_type_sql('doc', '$.a')->{'sql'}, q{json_type("doc", '$.a')}, 'json_type with a path' );
+is( &subs::data_query_json_type_sql('doc')->{'sql'}, q{json_type("doc")}, 'json_type of the whole value' );
+is( &subs::data_query_json_valid_sql('doc')->{'sql'}, q{json_valid("doc")}, 'json_valid expression' );
+is( &subs::data_query_json_each_sql('doc', '$.a', alias => 'e')->{'sql'}, q{json_each("doc", '$.a') AS "e"}, 'json_each table source with alias' );
+is( &subs::data_query_json_each_sql('doc')->{'sql'}, q{json_each("doc")}, 'json_each over the whole column' );
+ok( !&subs::data_query_json_each_sql('doc', '$.a', alias => 'e x')->{'ok'}, 'a bad json_each alias is refused' );
+
+my $obj = &subs::data_query_json_object_sql( [ 'a', 1 ], [ 'b', 'x' ] );
+is( $obj->{'sql'}, q{json_object('a', ?, 'b', ?)}, 'json_object binds its values' );
+is_deeply( $obj->{'bind'}, [ 1, 'x' ], 'json_object bind values' );
+ok( !&subs::data_query_json_object_sql( ['only'] )->{'ok'}, 'a json_object pair must be [key, value]' );
+my $arr = &subs::data_query_json_array_sql( 1, 'two', undef );
+is( $arr->{'sql'}, q{json_array(?, ?, ?)}, 'json_array binds its values' );
+is_deeply( $arr->{'bind'}, [ 1, 'two', undef ], 'json_array bind values' );
+
+# Run the generated SQL against a live SQLite fixture row to check semantics.
+&subs::db_query('drop table if exists dq_documents');
+&subs::db_query('create table dq_documents (id integer primary key, doc text)');
+&subs::db_query('insert into dq_documents (doc) values (?)', '{"a":{"b":[10,20]},"flag":true,"k":"x"}');
+my $extract = &subs::data_query_json_extract_sql('doc', '$.a.b[1]');
+my $hit = &subs::db_query('SELECT ' . $extract->{'sql'} . ' AS v FROM dq_documents', @{ $extract->{'bind'} })->hashes;
+is( $hit->[0]{'v'}, 20, 'the json_extract expression reads a path from live SQLite' );
+my $text = &subs::data_query_json_extract_sql('doc', '$.k', text => 1);
+my $text_hit = &subs::db_query('SELECT ' . $text->{'sql'} . ' AS v FROM dq_documents', @{ $text->{'bind'} })->hash;
+is( $text_hit->{'v'}, 'x', 'the ->> text form reads a string' );
+my $each = &subs::data_query_json_each_sql('doc', '$.a.b');
+my $rows = &subs::db_query('SELECT e.value AS v FROM dq_documents d, ' . $each->{'sql'} . ' e ORDER BY e.key')->hashes;
+is_deeply( [ map { $_->{'v'} } @$rows ], [ 10, 20 ], 'the json_each source streams array elements' );
+my $object = &subs::data_query_json_object_sql( [ 'n', 'seven' ] );
+my $built = &subs::db_query('SELECT ' . $object->{'sql'} . ' AS v', @{ $object->{'bind'} })->hash;
+is( $built->{'v'}, '{"n":"seven"}', 'json_object builds a JSON object' );
+
 done_testing();

@@ -883,6 +883,19 @@ crypto, page or query crate is linked.
   sqlite3 3.46.1 expectations in `t/fixtures/jawnql-jdoc-json1.json` are asserted
   over both input forms in the crate tests; `t/jawnql-functions-json1.t` pins the
   module.
+- **DataQuery JSON1/path helpers (`JawnOS::Domain::DataQuery`).** The live-SQLite
+  JSON1-over-text surface (the counterpart of `jawnql-functions::json_doc` for
+  legacy JSON text): `data_query_json_path($path)` normalizes `a.b`, `$.a.b[0]`,
+  `$."a.b"`, `$["a.b"]` and `$.'a.b'` to the SQLite JSON path spelling
+  (`$.a.b[0]`, `$."a.b"`), refusing malformed paths; `data_query_json_extract_sql`
+  (`text => 1` uses `->>`, `json => 1` uses `->`, default `json_extract`),
+  `data_query_json_type_sql`, `data_query_json_valid_sql`,
+  `data_query_json_each_sql(..., alias => 'e')` and `data_query_json_object_sql` /
+  `data_query_json_array_sql` (bound scalar values) build the JSON1 SQL fragments.
+  Identifiers are validated and quoted, the path is a validated SQL string literal
+  and every helper returns `{ ok, sql, bind }` or `{ ok => 0, error }`; they are
+  registered in `Domain/Loader.pm` and tested in `t/667-data-query.t` (generated
+  SQL plus execution on a live SQLite JSON fixture row).
 - **Tests.** Crate tests in `jawnql-types` (value tags, decimal canonicalization, path
   parsing, `doc_get`/`doc_exists`/`doc_keys`/`doc_array_each`/`doc_set`/`doc_remove`,
   index-key extraction) and `jawnql-codec` (the four §12.6 vectors, every tag
@@ -893,13 +906,15 @@ crypto, page or query crate is linked.
   `t/jawnql-format.t` and `t/jawnql-jdoc.t`.
 - **Remaining for slice 6b (job 00000719).** Storage `DOCUMENT` column/page
   integration and `doc_store` overflow wiring, migration of existing JSON columns
-  and `steps_*` views (schema/DataCatalog/DataQuery), the `JawnOS::DB` adapter and
-  the scorecard storage/speed row. The JDoc-side helpers (JSON text edge,
-  index-key extraction/encoding/ordering, JSON1 value helpers, set/remove
-  round-trip), the planner path-index metadata/matching/lowering
-  (`jawnql-planner::path_index`) and the JSON1 SQL dispatch
-  (`jawnql-functions::json_doc`) have landed; the storage/schema paths are owned
-  with slices 3/4 and are coordinated before editing.
+  and `steps_*` views (schema/DataCatalog/DataQuery - Pedro's seam), the
+  `JawnOS::DB` adapter (Fran's seam) and the jawnql bench side of the scorecard
+  row (the 6b SQLite baseline row is recorded in `docs/jawnql-scorecard.md`).
+  Additional JSON1 document differential cases in `t/fixtures/jawnql-dialect.sql` /
+  `t/fixtures/jawnql-differential.json` remain to extend the shared SQLite-verified
+  fixture `t/fixtures/jawnql-jdoc-json1.json`. Landed: the JDoc value/codec and
+  `jawnql_types` path API, `jawnql_codec::jdoc_ops`, `jawnql_functions::json_doc`
+  JSON1 dispatch, `jawnql_planner::path_index` and the DataQuery JSON1/path helper
+  surface (`data_query_json_*`).
 
 ## 13. JSON/JSON1 differential fixture baseline
 
