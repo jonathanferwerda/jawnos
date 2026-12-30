@@ -1,6 +1,6 @@
 # jawnql on-disk format, crypto, MVCC, compression and JDoc
 
-**Status:** **slice 0 spec — 2026-12-29.** Normative for `jawnql-core`, `jawnql-page`,
+**Status:** **slice 0 spec — 2026-12-29, with the slice 6b JDoc codec implementation notes in §12.7.** Normative for `jawnql-core`, `jawnql-page`,
 `jawnql-codec`, `jawnql-crypto`, `jawnql-wal`, `jawnql-txn`, `jawnql-fts`, `jawnql-cold`
 and the `jawnql-types`/`jawnql-codec` document value. Implementation lands in slices 1–8b
 of `docs/jawnql.md` (decisions 1–3, 13–15, 19, 22).
@@ -748,6 +748,76 @@ Worked first vector: header magic `4a44`, version `01`, flags `01`; `total_len =
 37`, `root_offset = 0x24 = 36`, all counts 0; root `00` (null). In `{"a":1}` the root is an
 object (`0b`) with one key (key table entry `61` = `a`), entry `(key_index 0, value
 offset 0x11)` and value `03 02` (int zigzag 1 = 2).
+
+## 12.7 JDoc codec implementation (slice 6b)
+
+The canonical JDoc v1 value and codec are implemented in `engine/crates/jawnql-types`
+(the value vocabulary and simple path interface) and `engine/crates/jawnql-codec::jdoc`
+(the binary encoding, partial path reads, limits and canonical hash). Both are
+std-only apart from the codec's `sha2` dependency for the canonical hash; no storage,
+crypto, page or query crate is linked.
+
+- **Value model (`jawnql_types::Value`).** The in-memory value covers every JDoc tag:
+  `Null`, `Bool`, `Int(i64)`, `Float(f64)`, `Text(String)`, `Bytes(Vec<u8>)`,
+  `Array(Vec<Value>)`, `Object(Vec<(String, Value)>)` (sorted by raw UTF-8 key bytes),
+  `Decimal(Decimal)`, `Uuid([u8; 16])` and `Time(i64)`. `Decimal::canonical`/`new` apply
+  the §12.2 canonical rule (zero is scale 0/positive/magnitude 0; trailing decimal
+  zeros lower the scale).
+- **Simple path interface (`jawnql-types`).** `parse_path` accepts `$`, `$.a.b`, `a.b`,
+  `$.items[0]`, `$["a.b"]` and `$.'a.b'` (quoted keys with JSON-style escapes) and
+  returns `PathSegment::Key`/`PathSegment::Index` steps. On any `Value`,
+  `doc_get(path)`/`resolve_path` extract a value, `doc_exists(path)` tests presence (a
+  present null exists), `doc_keys()`/`doc_keys_at(path)` list an object's keys in
+  canonical order, `doc_array_each()`/`doc_array_each_at(path)` iterate an array, and
+  `doc_set(path, value)` updates or inserts a path (creating missing intermediate
+  objects/arrays, promoting a null intermediate, appending only at `len` and returning
+  `PathError::NotContainer`/`IndexOutOfRange` otherwise). This is the API `JawnOS::DB`
+  maps `doc_get(doc,'a.b')`/`doc->'a.b'` and path updates to; no MariaDB
+  `COLUMN_CREATE`/`COLUMN_GET`/`COLUMN_JSON` or column-ID registry is involved.
+- **Codec (`jawnql_codec::jdoc`).** `encode_document(value)` produces the canonical
+  bytes of §12.1–§12.6 (exactly the four §12.6 vectors, asserted in the crate tests and
+  `t/jawnql-jdoc.t`); `encode_document_with(value, &EncodeOptions, place_overflow)
+  offers every string/bytes value to a callback that may return an `OverflowRef` logic
+  entry (24-byte overflow table entry: page, offset, stored_len, original_len,
+  codec_id), writing an `0x86`/`0x87` tag and an overflow-table entry instead of the
+  bytes, and `EncodeOptions::key_dict_id` sets the header `key_dict_id` field. The
+  document-local key table is the interned, sorted dictionary for the document; a
+  shared per-page/collection key dictionary is referenced by a nonzero `key_dict_id`
+  and remains a storage-layer optimization that does not change the document-local
+  encoding.
+- **Decode and partial path reads.** `Jdoc::open(bytes, &limits)` validates the header,
+  key table (strictly ascending UTF-8 keys, contiguous entries, exact end) and overflow
+  table, and rejects unknown magic/version/flags, a missing canonical bit, a
+  `has_overflow` flag disagreeing with `overflow_count`, and `total_len`/`root_offset`
+  mismatches. `Jdoc::to_value(resolver)` decodes the whole document (canonical layout
+  checks: contiguous child records, canonical varints, canonical decimals, `-0.0` and
+  NaN/Inf floats rejected, strict key order, unknown tags `JDOC_MALFORMED`) and
+  `Jdoc::get_path(path, resolver)`/`get(segments, resolver)` walk only the offset/entry
+  tables along the path, decoding only the requested subtree and never resolving
+  unrelated off-page values. `OverflowResolver` (or a closure) resolves an off-page
+  entry only when a read needs it.
+- **Limits and errors.** `JdocLimits` defaults follow §12.4: 64 MiB document, depth 64,
+  100000 keys per object, 1000000 key-table entries, 65535 inline string/bytes bytes
+  (a configured `max_inline_len` is capped at 65535), 1000000 array elements, 1000000
+  total entries and 1000000 overflow entries. Exceeding a limit returns `JDOC_LIMIT`;
+  malformed bytes return `JDOC_MALFORMED`; decoders check every offset/count against the
+  document length before use and never allocate from an unchecked length.
+- **Canonical hash and JSON edge.** `Jdoc::canonical_hash()` and `canonical_hash(value)`
+  are SHA-256 over the full canonical JDoc bytes. `to_json_text(value)` renders the
+  legacy JSON text edge (decimals as JSON numbers, UUIDs as dashed hex strings, times
+  as epoch-millisecond integers, bytes as lowercase hex strings).
+- **Tests.** Crate tests in `jawnql-types` (value tags, decimal canonicalization, path
+  parsing, `doc_get`/`doc_exists`/`doc_keys`/`doc_array_each`/`doc_set`) and
+  `jawnql-codec` (the four §12.6 vectors, every tag round-trip, canonical key order and
+  duplicate rejection, partial path reads with resolver call counting, off-page
+  string/bytes and `key_dict_id`, encode/decode limits, prefix/single-byte fuzz of
+  malformed input, hash and JSON text) plus `t/jawnql-format.t` and `t/jawnql-jdoc.t`.
+- **Remaining for slice 6b (job 00000719).** Storage `DOCUMENT` column/page
+  integration, path expression indexes (single/compound/unique/partial and array
+  multi-key) matched by the planner, JSON1 functions over legacy text and native
+  documents with SQLite differential parity, migration of existing JSON columns and
+  `steps_*` views, the `JawnOS::DB` adapter and the scorecard storage/speed row. Those
+  paths are owned with slices 3/4 and are coordinated before editing.
 
 ## 13. JSON/JSON1 differential fixture baseline
 

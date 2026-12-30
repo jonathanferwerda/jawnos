@@ -24,6 +24,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod jdoc;
+
 use std::collections::HashMap;
 
 use thiserror::Error;

@@ -878,3 +878,16 @@ device class leaf, battery 10% and the 4 MiB cache) are green;
 `t/jawnql-service.t` pins the new surface. Remaining for slice 6: sharing the
 adaptive page cache inside the daemon loop, the Android Java wrapper around
 `--state-file` (outside this repo), and Windows named-pipe packaging.
+- **Slice 6b JDoc value/codec (719, branch `agent/jawnql-jdoc`):**
+  `jawnql-types` grows the native document value (`Decimal`, `Uuid`, `Time`
+  variants, canonical decimal, doc_get/doc_exists/doc_keys/doc_array_each/
+  doc_set and the path parser) and `jawnql-codec::jdoc` implements canonical
+  JDoc v1 encode/decode, the interned sorted key table and overflow table,
+  offset-walking partial path reads, `JdocLimits` (`JDOC_MALFORMED`/
+  `JDOC_LIMIT`), SHA-256 canonical hash and the JSON text edge. The four
+  §12.6 vectors, every tag round-trip and malformed/limit fuzzing are pinned
+  by crate tests; `docs/jawnql-format.md` §12.7 records the API. Remaining
+  under 00000719: storage DOCUMENT/page wiring, path expression indexes in
+  the planner, JSON1 over native documents with SQLite differential parity,
+  JSON column/view migration, the JawnOS::DB adapter and the scorecard row
+  (with slices 3/4 and the owned paths there).
