@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7916 - jawnql slice 10 part 1: SQLite importer bundle with typed rows and parity verify
 - v0.1.7915 - docs(a9.2): record Android a11y on-device status and host/provider gap (job 00000325 partial, web-a92)
 - v0.1.7914 - jawnql slice 6b part 2: JDoc-side helpers (from_json_text, path-index key extraction/encoding/ordering, JSON1 over documents with SQLite fixture, doc_remove round-trip); docs 12.7, crate tests, t/jawnql-jdoc.t. Remainder named in docs/jawnql-format.md 12.7.
 - v0.1.7913 - jawnql slice 9 part 2: remaining scripts sqlite3 CLI sites through DBI

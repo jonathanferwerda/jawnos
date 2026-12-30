@@ -1,0 +1,287 @@
+#!/usr/bin/perl
+# tests-for: scripts/jawnql_import_sqlite.pl
+# covers:    jawnql slice 10 (job 00000710): the SQLite importer writes the
+#            migration bundle (objects, schema SQL, typed row JSONL, manifest
+#            with per-table row count + row hash + file hash), preserves
+#            SQLite storage classes and 64-bit integers/blobs/unicode/nulls,
+#            handles quoted names, WITHOUT ROWID tables, empty tables and
+#            batch paging, proves parity on a copy and against the original,
+#            and --verify reports source and bundle tampering, missing tables
+#            and partial imports. The --normalizer hook is exercised too.
+
+use strict;
+use warnings;
+use utf8;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use DBI;
+use Digest::SHA qw(sha256_hex);
+use File::Copy qw(copy);
+use File::Path qw(make_path);
+use File::Temp qw(tempdir);
+use JSON::PP ();
+
+my $root = "$FindBin::Bin/..";
+my $script = "$root/scripts/jawnql_import_sqlite.pl";
+my $work = tempdir('jawnql-import-test-XXXXXX', TMPDIR => 1, CLEANUP => 1);
+my $json = JSON::PP->new->utf8;
+
+sub slurp_raw {
+	my ($path) = @_;
+	open my $fh, '<:raw', $path or return '';
+	local $/;
+	my $data = <$fh>;
+	close $fh;
+	return defined $data ? $data : '';
+}
+
+sub spew_raw {
+	my ($path, $data) = @_;
+	open my $fh, '>:raw', $path or die "write $path: $!";
+	print {$fh} $data;
+	close $fh;
+}
+
+my $seq = 0;
+sub run_import {
+	my (@args) = @_;
+	my $out = "$work/out.$$." . (++$seq);
+	my $err = "$out.err";
+	my $cmd = join(' ', map { my $a = $_; $a =~ s/'/'\\''/g; "'$a'" } ($^X, $script, @args));
+	my $rc = system("PERL5LIB='$work' $cmd > '$out' 2> '$err'") >> 8;
+	my $stdout = slurp_raw($out);
+	my $stderr = slurp_raw($err);
+	unlink $out, $err;
+	return ($rc, $stdout, $stderr);
+}
+
+# --- a source database with every storage class and odd shapes --------------
+
+my $src = "$work/source.db";
+{
+	my $dbh = DBI->connect("dbi:SQLite:dbname=$src", '', '',
+		{ RaiseError => 1, PrintError => 0, AutoCommit => 1, sqlite_unicode => 1 });
+	$dbh->do(q{CREATE TABLE items (
+		id INTEGER PRIMARY KEY, name TEXT, qty INTEGER, price REAL,
+		blob_col BLOB, note TEXT, opt REAL, big INTEGER)});
+	my $ins1 = $dbh->prepare(q{INSERT INTO items
+		(id, name, qty, price, blob_col, note, opt, big)
+		VALUES (?, ?, 42, 1.5, X'726177006279746573ff', '00123', NULL, 9223372036854775807)});
+	$ins1->execute(1, "caf\x{e9} \x{2615}");
+	$dbh->do(q{INSERT INTO items
+		(id, name, qty, price, blob_col, note, opt, big)
+		VALUES (2, 'plain', -7, -0.25, NULL, '', 2.5, -9223372036854775808)});
+	my $ins = $dbh->prepare(q{INSERT INTO items
+		(id, name, qty, price, blob_col, note, opt, big)
+		VALUES (?, ?, ?, ?, X'00ff', ?, ?, ?)});
+	for my $i (3 .. 30) {
+		$ins->execute($i, "row $i", $i, $i + 0.5,
+			($i % 2 ? '00123' : undef), ($i % 3 ? undef : 1.25), $i * 1_000_000);
+	}
+	$dbh->do(q{CREATE TABLE "odd name" ("col one" TEXT, "v""q" INTEGER)});
+	$dbh->do(q{INSERT INTO "odd name" VALUES ('hello', 3)});
+	$dbh->do(q{CREATE TABLE kv (k TEXT PRIMARY KEY, v BLOB) WITHOUT ROWID});
+	$dbh->do(q{INSERT INTO kv (k, v) VALUES ('a', X'deadbeef')});
+	$dbh->do(q{INSERT INTO kv (k, v) VALUES ('b', NULL)});
+	$dbh->do(q{CREATE TABLE empty_t (id INTEGER PRIMARY KEY, x TEXT)});
+	$dbh->do(q{CREATE INDEX idx_items_name ON items(name)});
+	$dbh->do(q{CREATE VIEW item_names AS SELECT id, name FROM items});
+	$dbh->do(q{CREATE TRIGGER items_ai AFTER INSERT ON items BEGIN SELECT 1; END});
+	$dbh->disconnect;
+}
+
+my $copy = "$work/copy.db";
+copy($src, $copy) or die "copy source: $!\n";
+my $bundle = "$work/bundle";
+
+# a normalizer hook module for the last subtest
+spew_raw("$work/MyNorm.pm", <<'PM');
+package MyNorm;
+use strict;
+use warnings;
+sub normalize {
+	my ($table, $column, $declared, $storage, $value) = @_;
+	return undef unless $table eq 'odd name' && $column eq 'col one';
+	return { t => 'text', v => 'N:' . (defined $value ? $value : '') };
+}
+1;
+PM
+
+# --- import the copy --------------------------------------------------------
+
+my ($rc, $out, $err) = run_import('--source', $copy, '--dest', $bundle, '--batch', '7', '--json');
+is($rc, 0, 'import exits 0 on the copy') or diag("$out$err");
+my $report = eval { $json->decode($out) };
+ok(ref $report eq 'HASH', 'import prints a JSON report') or diag($@);
+is($report->{schema}, 'jawnql-import-sqlite/1', 'report names the bundle schema');
+is($report->{mode}, 'import', 'report mode is import');
+is($report->{tables}, 4, 'four tables imported (items, odd name, kv, empty_t)');
+is($report->{rows}, 33, '33 rows imported');
+like($report->{schema_hash}, qr/\A[0-9a-f]{64}\z/, 'schema hash is sha256');
+
+my $manifest = $json->decode(slurp_raw("$bundle/manifest.json"));
+is($manifest->{schema}, 'jawnql-import-sqlite/1', 'manifest schema');
+is($manifest->{schema_hash}, $report->{schema_hash}, 'manifest carries the schema hash');
+is($manifest->{totals}->{tables}, 4, 'manifest totals tables');
+is($manifest->{totals}->{rows}, 33, 'manifest totals rows');
+is($manifest->{normalization}->{schema}, 'jawnql-import-typed/1', 'manifest records typed normalization');
+is($manifest->{normalization}->{normalizer}, 'sqlite-storage-class', 'default normalizer recorded');
+is($manifest->{partial}, 0, 'a full import is not partial');
+
+my $objects = $json->decode(slurp_raw("$bundle/objects.json"));
+my %kinds = map { $_->{type} => 1 } @$objects;
+ok($kinds{table} && $kinds{index} && $kinds{view} && $kinds{trigger}, 'objects include tables, index, view and trigger');
+like(slurp_raw("$bundle/schema.sql"), qr/CREATE TABLE items/, 'schema.sql carries the object SQL');
+like(slurp_raw("$bundle/schema.sql"), qr/CREATE VIEW item_names/, 'schema.sql carries the view');
+
+my $items = $manifest->{tables}->{items};
+is($items->{row_count}, 30, 'items row count');
+like($items->{row_hash}, qr/\A[0-9a-f]{64}\z/, 'items row hash is sha256');
+is($items->{rowid}, 1, 'items is a rowid table');
+is($items->{virtual}, 0, 'items is not virtual');
+is(-s "$bundle/$items->{file}" > 0, 1, 'items bundle file exists');
+is(scalar @{ $items->{columns} }, 8, 'items columns recorded');
+is($manifest->{tables}->{kv}->{rowid}, 0, 'kv is WITHOUT ROWID');
+is($manifest->{tables}->{empty_t}->{row_count}, 0, 'empty table has zero rows');
+is($manifest->{tables}->{empty_t}->{row_hash}, sha256_hex(''), 'empty table has the empty hash');
+ok(ref $manifest->{tables}->{'odd name'} eq 'HASH', 'quoted table name is preserved');
+
+# typed rows: storage classes, nulls, unicode, blobs, 64-bit integers
+my %items_by_rowid;
+open my $ifh, '<:raw', "$bundle/$items->{file}" or die "open items bundle: $!";
+while (my $line = <$ifh>) {
+	my $doc = $json->decode($line);
+	$items_by_rowid{$doc->{rowid}} = $doc->{values};
+}
+close $ifh;
+is(scalar keys %items_by_rowid, 30, 'items bundle has 30 typed rows');
+is($items_by_rowid{1}->{name}->{t}, 'text', 'unicode name is text');
+is($items_by_rowid{1}->{name}->{v}, "caf\x{e9} \x{2615}", 'unicode text survives the bundle');
+is_deeply($items_by_rowid{1}->{qty}, { t => 'integer', v => '42' }, 'integer keeps its storage class and value');
+is_deeply($items_by_rowid{1}->{price}, { t => 'real', v => '1.5' }, 'real keeps its storage class');
+is_deeply($items_by_rowid{1}->{blob_col}, { t => 'blob', v => '726177006279746573ff' }, 'blob is lowercase hex');
+is_deeply($items_by_rowid{1}->{note}, { t => 'text', v => '00123' }, 'numeric-looking text stays text');
+is_deeply($items_by_rowid{1}->{opt}, { t => 'null' }, 'NULL is typed null');
+is_deeply($items_by_rowid{1}->{big}, { t => 'integer', v => '9223372036854775807' }, '64-bit max integer is exact');
+is_deeply($items_by_rowid{2}->{big}, { t => 'integer', v => '-9223372036854775808' }, '64-bit min integer is exact');
+is_deeply($items_by_rowid{2}->{blob_col}, { t => 'null' }, 'missing blob is null');
+is_deeply($items_by_rowid{2}->{note}, { t => 'text', v => '' }, 'empty string is text, not null');
+is_deeply($items_by_rowid{2}->{price}, { t => 'real', v => '-0.25' }, 'negative real is exact');
+
+my %kv_docs;
+open my $kfh, '<:raw', "$bundle/$manifest->{tables}->{kv}->{file}" or die "open kv bundle: $!";
+while (my $line = <$kfh>) {
+	my $doc = $json->decode($line);
+	$kv_docs{ $doc->{values}->{k}->{v} } = $doc;
+}
+close $kfh;
+ok(!exists $kv_docs{a}->{rowid}, 'WITHOUT ROWID rows carry no rowid');
+is_deeply($kv_docs{a}->{values}->{v}, { t => 'blob', v => 'deadbeef' }, 'WITHOUT ROWID blob preserved');
+is_deeply($kv_docs{b}->{values}->{v}, { t => 'null' }, 'WITHOUT ROWID null preserved');
+
+# --- verify proves parity on the copy and against the original --------------
+
+($rc, $out, $err) = run_import('--verify', '--source', $copy, '--dest', $bundle, '--json');
+is($rc, 0, 'verify exits 0 on the copied source') or diag("$out$err");
+my $verify = eval { $json->decode($out) };
+is($verify->{ok}, 1, 'verify reports parity');
+is_deeply($verify->{problems}, [], 'verify has no problems');
+is($verify->{tables}, 4, 'verify checks four tables');
+
+($rc, $out, $err) = run_import('--verify', '--source', $src, '--dest', $bundle, '--json');
+is($rc, 0, 'the original source verifies against the copy bundle');
+
+# --- tampered source: row-hash mismatch names the table ---------------------
+
+{
+	my $dbh = DBI->connect("dbi:SQLite:dbname=$copy", '', '',
+		{ RaiseError => 1, PrintError => 0, AutoCommit => 1 });
+	$dbh->do('UPDATE items SET qty = 43 WHERE id = 1');
+	$dbh->disconnect;
+}
+($rc, $out, $err) = run_import('--verify', '--source', $copy, '--dest', $bundle, '--json');
+is($rc, 1, 'verify exits 1 after a source row changes');
+$verify = $json->decode($out);
+is($verify->{ok}, 0, 'verify reports failure');
+like(join("\n", @{ $verify->{problems} }), qr/table items source row_hash mismatch/, 'the changed table is named');
+{
+	my $dbh = DBI->connect("dbi:SQLite:dbname=$copy", '', '',
+		{ RaiseError => 1, PrintError => 0, AutoCommit => 1 });
+	$dbh->do('UPDATE items SET qty = 42 WHERE id = 1');
+	$dbh->disconnect;
+}
+($rc, $out, $err) = run_import('--verify', '--source', $copy, '--dest', $bundle, '--json');
+is($rc, 0, 'verify passes again after the row is restored');
+
+# --- an extra source table is reported on a full import ---------------------
+
+{
+	my $dbh = DBI->connect("dbi:SQLite:dbname=$copy", '', '',
+		{ RaiseError => 1, PrintError => 0, AutoCommit => 1 });
+	$dbh->do('CREATE TABLE extra_t (id INTEGER PRIMARY KEY)');
+	$dbh->disconnect;
+}
+($rc, $out, $err) = run_import('--verify', '--source', $copy, '--dest', $bundle, '--json');
+is($rc, 1, 'verify exits 1 when the source gains a table');
+$verify = $json->decode($out);
+like(join("\n", @{ $verify->{problems} }), qr/source table extra_t is missing from the manifest/,
+	'the extra table is named');
+{
+	my $dbh = DBI->connect("dbi:SQLite:dbname=$copy", '', '',
+		{ RaiseError => 1, PrintError => 0, AutoCommit => 1 });
+	$dbh->do('DROP TABLE extra_t');
+	$dbh->disconnect;
+}
+
+# --- tampered bundle file is caught -----------------------------------------
+
+my $items_path = "$bundle/$items->{file}";
+my $original_bundle = slurp_raw($items_path);
+spew_raw($items_path, $original_bundle . "{}\n");
+($rc, $out, $err) = run_import('--verify', '--source', $copy, '--dest', $bundle, '--json');
+is($rc, 1, 'verify exits 1 after a bundle file changes');
+$verify = $json->decode($out);
+like(join("\n", @{ $verify->{problems} }), qr/table items bundle file_sha256 mismatch/,
+	'the tampered bundle file is named');
+spew_raw($items_path, $original_bundle);
+
+# --- a partial --tables import verifies only what it imported ---------------
+
+my $partial = "$work/partial";
+($rc, $out, $err) = run_import('--source', $copy, '--dest', $partial, '--tables', 'items', '--json');
+is($rc, 0, 'a --tables import exits 0') or diag("$out$err");
+my $partial_manifest = $json->decode(slurp_raw("$partial/manifest.json"));
+is($partial_manifest->{partial}, 1, 'the partial bundle is marked partial');
+is($partial_manifest->{totals}->{tables}, 1, 'only the named table is imported');
+is($partial_manifest->{totals}->{rows}, 30, 'the named table rows are imported');
+($rc, $out, $err) = run_import('--verify', '--source', $copy, '--dest', $partial, '--json');
+is($rc, 0, 'the partial bundle verifies against the full source');
+
+# --- the typed normalizer hook ----------------------------------------------
+
+my $norm_bundle = "$work/norm";
+($rc, $out, $err) = run_import('--source', $copy, '--dest', $norm_bundle,
+	'--tables', 'odd name', '--normalizer', 'MyNorm::normalize', '--json');
+is($rc, 0, 'a --normalizer import exits 0') or diag("$out$err");
+my $norm_manifest = $json->decode(slurp_raw("$norm_bundle/manifest.json"));
+is($norm_manifest->{normalization}->{normalizer}, 'MyNorm::normalize', 'the normalizer is recorded');
+my @norm_rows = map { $json->decode($_) } split /\n/, slurp_raw("$norm_bundle/" . $norm_manifest->{tables}->{'odd name'}->{file});
+is_deeply($norm_rows[0]->{values}->{'col one'}, { t => 'text', v => 'N:hello' },
+	'the normalizer transformed the cell');
+is_deeply($norm_rows[0]->{values}->{'v"q'}, { t => 'integer', v => '3' },
+	'the default typed value is kept for other cells');
+($rc, $out, $err) = run_import('--verify', '--source', $copy, '--dest', $norm_bundle, '--json');
+is($rc, 0, 'verify resolves the recorded normalizer automatically') or diag("$out$err");
+
+# --- bad arguments ----------------------------------------------------------
+
+($rc, $out, $err) = run_import('--source', $copy, '--json');
+is($rc, 2, 'import without --dest exits 2');
+($rc, $out, $err) = run_import('--source', "$work/missing.db", '--dest', "$work/nope", '--json');
+is($rc, 2, 'a missing source exits 2');
+($rc, $out, $err) = run_import('--verify', '--source', $copy, '--dest', "$work/no-bundle", '--json');
+is($rc, 2, 'verify with no manifest exits 2');
+
+done_testing();

@@ -948,3 +948,31 @@ adaptive page cache inside the daemon loop, the Android Java wrapper around
   (boundary with slice 4 / job 704), and the `JawnOS::DB` Perl adapter (boundary
   with slice 6 / job 706; proposed new `lib/JawnOS/DB.pm` rather than editing
   `Database/Bootstrap.pm`).
+
+**Slice 10 migration/cutover — SQLite importer part 1 (2026-12-30, job 00000710;
+the job stays open for the engine/cutover tail).** `scripts/jawnql_import_sqlite.pl`
+exports a SQLite database into a verified migration bundle (`jawnql-import-sqlite/1`):
+`objects.json` and `schema.sql` for every `sqlite_master` object,
+`data/<table>.jsonl` with one canonical typed row per line (SQLite storage classes
+preserved: null; integer/real as exact decimal strings; blob as lowercase hex; text
+as UTF-8; ordered by rowid, or by primary-key/full-column order for WITHOUT ROWID
+tables), and `manifest.json` carrying the schema hash, column specs, per-table row
+count, SHA-256 row hash and file hash. `--verify` re-reads the source (copy) and
+recomputes the schema hash and every table's row count/hash, checks every bundle
+file's hash/count/hash and exits 1 naming any mismatch; `--tables` produces a
+partial bundle and `--normalizer Module::function` gives the typed-normalization
+entry point for DataQuery/DataCatalog hints (verify resolves the recorded
+normalizer automatically). `t/jawnql-import-sqlite.t` pins 69 assertions
+(storage classes, 64-bit integers, blobs, unicode, quoted names, WITHOUT ROWID,
+empty tables, batch paging, copy parity, source/bundle tampering, extra table,
+partial import, the normalizer hook), and the importer also verified the full
+209-object/94-table house schema loaded from `database/schema.sql` with zero
+mismatches. The public DataQuery typed-normalization function was not landed at
+this commit, so the default normalizer preserves SQLite's own storage classes
+with the declared column types and calls the hook when one is named.
+
+Remaining for 00000710: the jawnql engine row importer that consumes the bundle
+(query/storage cutover), the dual-read shadow comparison (`database_engine=jawnql`
+opt-in and mismatch reporting), a rollback drill, flipping the default, and removing
+DBD::SQLite/DBI/Mojo::SQLite/sqlite3 runtime dependencies from the installer, CI,
+Windows, Android, docs and help.
