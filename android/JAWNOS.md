@@ -5,6 +5,9 @@
   `android/run/code_index.db`; `scripts/app_build.pl` builds `$root/android`.
   The old `~/jawnos-app/termux-app` checkout stays archived for old GPL-3 releases.
 
+- **Build 1581 / 0.118.583 is the first clean-room BSD-2 build from `android/` in
+  this monorepo** (release notes: `docs/app-release-notes.md`).
+
 ## App clean-room rewrite (2026-12-30)
 
 - **The three remaining termux-derived app files are fresh implementations.**

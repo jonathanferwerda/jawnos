@@ -5,6 +5,18 @@ this file, adds the release date and the version codes that are actually
 staged, and writes it back to the release. Keep the newest release at the top
 under a dated heading; older sections stay as history.
 
+## 2026-12-30 — clean-room BSD-2 app in the monorepo
+
+- **The Android app is clean-roomed and now lives at `android/` in the JawnOS tree.**
+  `JawnInstaller`, `CrashUtils` and `UserAction` are fresh implementations (the
+  old termux-derived versions are gone), the six byte-identical resources are
+  replaced, and `jawnos-shared`'s Oracle GPLv2-with-Classpath filesystem classes
+  are removed in favour of direct `Os.stat`/`Os.lstat` checks. The app module is
+  now BSD-2-Clause; `GPL-3.0.txt` remains for the bundled piper/espeak runtime
+  binaries. The source for this build is
+  https://github.com/jonathanferwerda/jawnos (`android/`); old GPL-3 releases
+  stay at https://github.com/jonathanferwerda/termux-app. Build 1581 / 0.118.583.
+
 ## 2026-12-28 — Jawnternet on Android too
 
 - **The phone presents the own engine as Jawnternet (job 653).** The
