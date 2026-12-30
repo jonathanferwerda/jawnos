@@ -173,12 +173,13 @@ impl Catalog {
 }
 
 impl Store {
-    /// Persist `catalog` as a `Catalog` segment in the current transaction;
-    /// returns the segment's first page. The caller commits, and records
-    /// that page wherever the catalog pointer lives (superblock
-    /// `catalog_root_page` wiring belongs to the index/catalog-page layer).
+    /// Persist `catalog` as a `Catalog` segment in the current transaction
+    /// and record its first page in the superblock `catalog_root_page`
+    /// pointer (written out at the next checkpoint); returns the page.
+    /// The caller commits as usual.
     pub fn put_catalog(&mut self, catalog: &Catalog) -> Result<u64, StorageError> {
         let placed = self.put_segment(PageType::Catalog, &catalog.encode())?;
+        self.superblock.catalog_root_page = placed.page;
         Ok(placed.page)
     }
 
@@ -186,6 +187,20 @@ impl Store {
     pub fn read_catalog(&self, page: u64) -> Result<Catalog, StorageError> {
         let (bytes, _pages) = self.read_segment_from(page)?;
         Catalog::decode(&bytes)
+    }
+
+    /// Read the catalog recorded in the superblock `catalog_root_page`
+    /// pointer; `CATALOG_MISSING` when no catalog was ever persisted (or
+    /// the pointer has not been checkpointed yet in a fresh store).
+    pub fn read_catalog_root(&self) -> Result<Catalog, StorageError> {
+        let page = self.superblock.catalog_root_page;
+        if page == 0 {
+            return Err(catalog_error(
+                "CATALOG_MISSING",
+                "no catalog persisted yet (catalog_root_page is 0)".to_string(),
+            ));
+        }
+        self.read_catalog(page)
     }
 }
 
@@ -278,6 +293,33 @@ mod tests {
         assert_eq!(dropped.name, "notes");
         assert!(catalog.table("notes").is_none());
         assert_eq!(catalog.drop_table("notes").unwrap_err().code, "CATALOG_MISSING");
+    }
+
+    #[test]
+    fn catalog_root_pointer_persists_in_superblock() {
+        let path = temp_path("root-pointer");
+        let mut catalog = Catalog::default();
+        catalog
+            .create_table(TableDef {
+                name: "t".to_string(),
+                columns: vec![col("id", "INTEGER", false)],
+                root_page: 0,
+            })
+            .unwrap();
+        let page = {
+            let mut store = Store::create(&path, &[0x5C; 32], 0, crate::StoreOptions::default()).unwrap();
+            assert_eq!(store.read_catalog_root().unwrap_err().code, "CATALOG_MISSING");
+            let page = store.put_catalog(&catalog).unwrap();
+            assert_eq!(store.superblock().catalog_root_page, page);
+            store.commit().unwrap();
+            store.checkpoint().unwrap();
+            page
+        };
+        let reopened = Store::open(&path, &[0x5C; 32]).unwrap();
+        assert_eq!(reopened.superblock().catalog_root_page, page);
+        assert_eq!(reopened.read_catalog_root().unwrap(), catalog);
+        drop(reopened);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]

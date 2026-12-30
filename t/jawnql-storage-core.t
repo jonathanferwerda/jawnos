@@ -89,7 +89,7 @@ SKIP: {
 	skip 'no cargo toolchain on this machine', 2 unless length $cargo;
 	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawnql-storage 2>&1`;
 	is($? >> 8, 0, 'cargo test -p jawnql-storage passes') or diag($out);
-	like($out, qr/test result: ok\. (?:36) passed/, 'the storage crate unit tests passed');
+	like($out, qr/test result: ok\. (?:37) passed/, 'the storage crate unit tests passed');
 }
 
 done_testing();
