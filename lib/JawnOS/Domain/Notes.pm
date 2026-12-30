@@ -399,14 +399,24 @@ sub notes_fts_available {
 # predates the migration, or an engine without FTS5); [] means the index answered
 # with nothing. The caller keeps its own app/time/visibility/tombstone filters,
 # so this only narrows by text.
+#
+# Jawnql slice 5 native bridge: $NOTES_FTS_BRIDGE (or $opts->{'bridge'}) is a
+# code ref asked first with ($terms, { limit => N }); it returns an arrayref
+# of uuids, or undef to fall back to the SQLite FTS5 path below.
+our $NOTES_FTS_BRIDGE;
 sub notes_fts_search ($terms, $opts = {}) {
 	$opts = {} unless ref $opts eq 'HASH';
 	my @token = grep { length } split /\s+/, defined $terms ? $terms : '';
 	return [] unless @token;
-	return undef unless &notes_fts_available();
 	my $limit = $opts->{'limit'};
 	$limit = 80 unless defined $limit && $limit =~ /^\d+$/ && $limit > 0;
 	$limit = 300 if $limit > 300;
+	my $bridge = ref $opts->{'bridge'} eq 'CODE' ? $opts->{'bridge'} : $NOTES_FTS_BRIDGE;
+	if (ref $bridge eq 'CODE') {
+		my $native = eval { $bridge->($terms, { limit => $limit }) };
+		return $native if ref $native eq 'ARRAY';
+	}
+	return undef unless &notes_fts_available();
 	my @quoted = map { (my $t = $_) =~ s/"/""/g; '"' . $t . '"' } @token;
 	my $sql = 'select n.uuid from notes_fts f join notes n on n.rowid = f.rowid'
 		. ' where notes_fts match ? order by bm25(notes_fts) limit ' . $limit;

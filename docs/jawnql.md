@@ -929,7 +929,17 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   drops its triggers (the migration gate covers notes too). The `Key.pm` DAL hook is also landed default-off behind the same flag
   (shared claim with Fran, slice 3): update/delete capture old FTS rows before
   the content write, and insert/update/delete call `legacy_fts_maintain` only
-  after a successful write. The live triggers and default stay on until the
+  after a successful write. Block-max BM25 pruning landed in `jawnql-fts`:
+  `BM25_BLOCK_SIZE`/`BlockMax`, `FtsIndex::block_max(term)` and
+  `search_block_max(query, limit)` return the same hits as `search` while
+  skipping candidates whose block-max score ceiling cannot enter the top
+  `limit` (the crate test `block_max_bm25_matches_search_and_prunes` pins
+  parity and that pruning happened, across a segment round trip).
+  `Notes.pm` has the native retrieval hooks `$NOTES_FTS_BRIDGE` slash
+  `$opts->{'bridge'}`: `notes_fts_search` asks the bridge first with
+  `($terms, { limit => N })`, accepts a uuid arrayref, and falls through to
+  the SQLite FTS5 path when it declines. `t/jawnql-fts-bm25.t` pins both.
+  The live triggers and default stay on until the
   coordinated `schema.sql` trigger removal and flag flip with Pedro (slice 4);
   `jawncode_index_fts` remains with the AgentTools/jawncode slice. Remaining:
   the atomic schema/default/backfill switch, native change-feed/service FTS

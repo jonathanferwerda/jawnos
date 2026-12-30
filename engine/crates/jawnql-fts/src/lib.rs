@@ -296,6 +296,20 @@ fn parse_primary(tokens: &[Lex], pos: &mut usize) -> Result<Query, FtsError> {
     }
 }
 
+/// Posting block size for block-max BM25 pruning: blocks cover this many
+/// distinct documents of one term.
+pub const BM25_BLOCK_SIZE: usize = 8;
+
+/// One block's summary over a term's document postings: the highest doc id
+/// in the block and the largest term frequency of any document inside it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlockMax {
+    /// Highest document id covered by the block.
+    pub last_doc: DocId,
+    /// Largest per-document term frequency within the block.
+    pub max_tf: usize,
+}
+
 /// One posting: where a term occurs in a document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Posting {
@@ -544,6 +558,115 @@ impl FtsIndex {
         });
         hits.truncate(limit.max(1));
         Ok(hits)
+    }
+
+    /// Per-document term frequencies for `term`, in ascending doc order.
+    fn term_doc_tfs(&self, term: &str) -> Vec<(DocId, usize)> {
+        let Some(list) = self.postings.get(term) else {
+            return Vec::new();
+        };
+        let mut sorted: Vec<&Posting> = list.iter().collect();
+        sorted.sort();
+        let mut out: Vec<(DocId, usize)> = Vec::new();
+        for posting in sorted {
+            match out.last_mut() {
+                Some((doc, freq)) if *doc == posting.doc_id => *freq += 1,
+                _ => out.push((posting.doc_id, 1)),
+            }
+        }
+        out
+    }
+
+    /// Block-max summary of one term's postings: blocks of
+    /// [`BM25_BLOCK_SIZE`] distinct documents in doc order, each carrying
+    /// the highest doc id and the largest per-document term frequency.
+    pub fn block_max(&self, term: &str) -> Vec<BlockMax> {
+        let tfs = self.term_doc_tfs(term);
+        let mut blocks = Vec::new();
+        for chunk in tfs.chunks(BM25_BLOCK_SIZE) {
+            let last_doc = chunk.last().map(|(doc, _)| *doc).unwrap_or(0);
+            let max_tf = chunk.iter().map(|(_, tf)| *tf).max().unwrap_or(0);
+            blocks.push(BlockMax { last_doc, max_tf });
+        }
+        blocks
+    }
+
+    /// Block-max BM25 search: the same hits and ordering as
+    /// [`FtsIndex::search`], skipping candidate documents whose block-max
+    /// score ceiling cannot beat the current top-`limit` threshold. Returns
+    /// the hits and how many candidates were pruned.
+    pub fn search_block_max(&self, query_str: &str, limit: usize) -> Result<(Vec<SearchHit>, usize), FtsError> {
+        let query = parse_query(query_str)?;
+        let docs = self.matching_docs(&query);
+        let mut terms = Vec::new();
+        Self::collect_terms(&query, true, &mut terms);
+        let limit = limit.max(1);
+        let total_docs = self.documents.len() as f64;
+        if total_docs == 0.0 {
+            return Ok((Vec::new(), 0));
+        }
+        let total_len: usize = self.doc_lengths.values().sum();
+        let avgdl = (total_len as f64 / total_docs).max(1.0);
+        struct TermState {
+            idf: f64,
+            blocks: Vec<BlockMax>,
+            cursor: usize,
+        }
+        let mut states: Vec<TermState> = terms
+            .iter()
+            .filter_map(|term| {
+                let blocks = self.block_max(term);
+                if blocks.is_empty() {
+                    return None;
+                }
+                let docs_with_term = self.term_docs(term).len() as f64;
+                let idf = ((total_docs - docs_with_term + 0.5) / (docs_with_term + 0.5) + 1.0).ln();
+                Some(TermState { idf, blocks, cursor: 0 })
+            })
+            .collect();
+        let mut top: Vec<SearchHit> = Vec::new();
+        let mut pruned = 0usize;
+        // matching_docs is a BTreeSet, so candidates arrive in doc order and
+        // each term's block cursor only moves forward.
+        for doc_id in docs {
+            let doc_len = *self.doc_lengths.get(&doc_id).unwrap_or(&0) as f64;
+            let mut upper = 0.0;
+            for state in states.iter_mut() {
+                while state.cursor + 1 < state.blocks.len()
+                    && state.blocks[state.cursor].last_doc < doc_id
+                {
+                    state.cursor += 1;
+                }
+                let block = state.blocks[state.cursor];
+                if block.last_doc < doc_id {
+                    continue;
+                }
+                let max_tf = block.max_tf as f64;
+                let denom = max_tf + BM25_K1 * (1.0 - BM25_B + BM25_B * doc_len / avgdl);
+                upper += state.idf * (max_tf * (BM25_K1 + 1.0)) / denom;
+            }
+            if top.len() >= limit {
+                let worst = top[top.len() - 1];
+                // A tie goes to the lower doc id, matching search().
+                let can_beat = upper > worst.score
+                    || (upper == worst.score && doc_id < worst.doc_id);
+                if !can_beat {
+                    pruned += 1;
+                    continue;
+                }
+            }
+            let score = self.bm25(doc_id, &terms);
+            let hit = SearchHit { doc_id, score };
+            let pos = top
+                .iter()
+                .position(|h| score > h.score || (score == h.score && doc_id < h.doc_id))
+                .unwrap_or(top.len());
+            top.insert(pos, hit);
+            if top.len() > limit {
+                top.pop();
+            }
+        }
+        Ok((top, pruned))
     }
 
     /// Total postings across all terms.
@@ -1351,6 +1474,77 @@ mod tests {
         // The delta-varint posting payload is far below the naive
         // 24-bytes-per-posting encoding the segment replaces.
         assert!(segment.len() < raw_text_bytes + naive_postings / 2);
+    }
+
+    #[test]
+    fn block_max_bm25_matches_search_and_prunes() {
+        let mut index = FtsIndex::new();
+        // A corpus where rare terms repeat heavily and common terms are spread
+        // over many documents, so the top-k threshold lets blocks be skipped.
+        for doc in 1..=80u64 {
+            let mut text = String::from("common filler words here");
+            if doc % 5 == 0 {
+                text.push_str(" alpha alpha alpha");
+            }
+            if doc % 7 == 0 {
+                text.push_str(" beta beta");
+            }
+            if doc % 11 == 0 {
+                text.push_str(" gamma");
+            }
+            if doc % 13 == 0 {
+                text.push_str(" delta alpha");
+            }
+            index.add_text(doc, &text);
+        }
+        let blocks = index.block_max("alpha");
+        assert!(!blocks.is_empty(), "alpha has block summaries");
+        assert!(blocks.windows(2).all(|w| w[0].last_doc <= w[1].last_doc));
+        let tfs = index.term_doc_tfs("alpha");
+        for block in &blocks {
+            let in_block: Vec<usize> = tfs
+                .iter()
+                .filter(|(doc, _)| *doc <= block.last_doc)
+                .map(|(_, tf)| *tf)
+                .collect();
+            let max_seen = tfs
+                .iter()
+                .filter(|(doc, _)| {
+                    let prev = blocks
+                        .iter()
+                        .take_while(|b| b.last_doc < block.last_doc)
+                        .last()
+                        .map(|b| b.last_doc)
+                        .unwrap_or(0);
+                    *doc > prev && *doc <= block.last_doc
+                })
+                .map(|(_, tf)| *tf)
+                .max()
+                .unwrap_or(0);
+            assert!(block.max_tf >= max_seen, "block max is an upper bound");
+            assert!(!in_block.is_empty());
+        }
+        let mut total_pruned = 0usize;
+        for query in [
+            "alpha", "alpha beta", "alpha OR gamma", "alpha AND common",
+            "alpha NOT beta", "delta alpha", "common",
+        ] {
+            for limit in [1usize, 3, 10] {
+                let want = index.search(query, limit).unwrap();
+                let (got, pruned) = index.search_block_max(query, limit).unwrap();
+                assert_eq!(got, want, "block-max hits match search for {query:?} limit {limit}");
+                total_pruned += pruned;
+            }
+        }
+        assert!(total_pruned > 0, "block-max pruning skipped candidates ({total_pruned})");
+        // The same parity holds after a persisted segment round trip.
+        let bytes = index.serialize();
+        let reloaded = FtsIndex::deserialize(&bytes).unwrap();
+        for query in ["alpha", "alpha beta", "alpha OR gamma"] {
+            let want = reloaded.search(query, 3).unwrap();
+            let (got, _) = reloaded.search_block_max(query, 3).unwrap();
+            assert_eq!(got, want, "reloaded block-max hits match for {query:?}");
+        }
     }
 
     #[test]
