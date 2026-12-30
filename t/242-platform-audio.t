@@ -389,4 +389,43 @@ OUT
 		[ "$tools_dir/espeak", '-a70', '-v', 'en-us', 'hello' ], 'the default voice is en-us');
 }
 
+# --- the remote-listener pipe measurement (job 00000202) --------------------
+subtest 'the listener pipe measurement' => sub {
+	my $root = "$FindBin::Bin/..";
+	do "$root/perl/Music/01_remote_audio_receiver.pl";
+	do "$root/perl/Music/02_remote_audio_stream.pl";
+	ok(defined &Manager::music_listener_pipe_measure, 'the measurement harness is loaded');
+	ok(defined &Manager::music_rx_measure_lag, 'the lag helper is loaded');
+	ok(defined &Manager::music_rx_flush_due, 'the flush helper is loaded');
+	is(Manager::music_receiver_latency_ms({ type => 'audio' }), 30, 'audio pacat latency is 30 ms');
+	is(Manager::music_receiver_pipe_bytes({ type => 'audio' }), 8192, 'audio kernel pipe is 8 KiB');
+
+	my $zero = Manager::music_listener_pipe_measure({ drift_ppm => 0, type => 'audio', rate => 44100 });
+	is($zero->{ok}, 1, 'the zero-drift 30-minute run completes');
+	is(sprintf('%.2f', $zero->{fixed_floor_ms}), '76.44', 'audio floor is 30 ms pacat plus 46.44 ms pipe');
+	is($zero->{lag_max_ms}, 0, 'equal clocks report no lag');
+	is($zero->{flushes}, 0, 'equal clocks need no flush');
+
+	my $hundred = Manager::music_listener_pipe_measure({ drift_ppm => 100, type => 'audio', rate => 44100 });
+	is($hundred->{av_drift_ms}, 180, '100 ppm over 30 minutes drifts 180 ms');
+	is($hundred->{flushes}, 0, '180 ms stays under the 350 ms audio flush');
+	cmp_ok($hundred->{av_track_error_max_ms}, '<=', 2, 'the picture lead tracks the drift within 2 ms');
+	my $two = Manager::music_listener_pipe_measure({ drift_ppm => 200, type => 'audio', rate => 44100 });
+	is($two->{flushes}, 1, '200 ppm flushes once in 30 minutes');
+	is(scalar @{ $two->{flush_at_s} }, 1, 'one flush event is recorded');
+	cmp_ok($two->{flush_at_s}[0], '>=', 1700, 'the flush waits for the 350 ms threshold');
+	my $video = Manager::music_listener_pipe_measure({ drift_ppm => 100, type => 'video', rate => 44100 });
+	is(sprintf('%.2f', $video->{fixed_floor_ms}), '265.76', 'video floor is 80 ms pacat plus 185.76 ms pipe');
+	is($video->{flushes}, 0, 'the video pipe does not flush at 100 ppm');
+
+	my $st = { type => 'audio', codec => 'pcm' };
+	is(Manager::music_rx_flush_due($st, 40000, 400), 0, 'one report over 350 ms does not flush');
+	is(Manager::music_rx_flush_due($st, 42000, 400), 1, 'two consecutive reports flush');
+	my $lag = Manager::music_rx_measure_lag(
+		{ mark => { at => 1000, bytes => 0 }, rx_total => 0, sink_ms => 10, paused => 0 },
+		2000, 176.4);
+	is($lag->{mark_age_ms}, 1000, 'the lag helper reads the mark age');
+	is($lag->{lag_ms}, 1010, 'the lag helper adds the sink and the missing written audio');
+};
+
 done_testing();

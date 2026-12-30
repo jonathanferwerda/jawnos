@@ -1634,6 +1634,46 @@ What has to be answered before this becomes a phase rather than an investigation
   for exactly that reason. An engine path can only own machines that run one, so the pipe stays as
   the fallback and both paths must agree on the clock they claim to have.
 
+**Investigation note — listener latency and 30-minute A/V drift (2026-12-30, job 00000202).**
+Measured with `Manager::music_listener_pipe_measure` in `perl/Music/02_remote_audio_stream.pl`,
+which runs the receiver's own 2-second report and flush rule (`music_rx_measure_lag`,
+`music_rx_flush_due`) over a 30-minute 44.1 kHz stereo PCM stream with the sender and pacat
+clocks offset by 0-300 ppm. The fixed floor comes from the same helpers the live stream uses:
+pacat 30 ms (audio) or 80 ms (video), an 8 KiB or 32 KiB kernel pipe (46.44 ms / 185.76 ms at
+44.1 kHz stereo s16), and a 16 KiB / 64 KiB write cap (92.88 ms / 371.52 ms). No sound server
+is on the build box, so these are the pipe control loop's numbers, not a phone/laptop film run;
+the hardware sink latency (`music_receiver_sink_latency`) adds its live value on top.
+
+| path | fixed floor | total listener latency p50 / p95 | lag at 30 min (drift) | flushes |
+|---|---:|---:|---:|---|
+| audio, 0 ppm | 76.44 ms | 76 / 76 ms | 0 | 0 |
+| audio, 50 ppm | 76.44 ms | 121 / 161 ms | 90 ms | 0 |
+| audio, 100 ppm | 76.44 ms | 166 / 247 ms | 180 ms | 0 |
+| audio, 150 ppm | 76.44 ms | 211 / 332 ms | 270 ms | 0 |
+| audio, 200 ppm | 76.44 ms | 256 / 409 ms | 351 ms | 1 at 1756 s |
+| audio, 300 ppm | 76.44 ms | 339 / 419 ms | 352 ms | 3 (1172, 1478, 1784 s) |
+| audio 48 kHz, 100 ppm, 40 ms sink | 72.67 ms | 203 / 284 ms | 220 ms (180 drift + 40 sink) | 0 |
+| video, 100 ppm | 265.76 ms | 356 / 437 ms | 180 ms | 0 |
+| video, 200 ppm | 265.76 ms | 446 / 608 ms | 360 ms | 0 |
+
+The reported lag's spread is small at a steady clock (0 ms at 0 ppm) and grows linearly with
+the crystal difference: the two-strike flush (350 ms for audio, 1500 ms for video, max one per
+30 s, PCM only) fires at about 29 minutes at 200 ppm and every ~5 minutes at 300 ppm, each time
+restarting pacat (an audible join) and clearing the backlog. The browser's picture lead follows
+`lag_ms + rtt_ms` with a 20% slow average per report (`public/js/music.js`), so the residual
+A/V tracking error stayed within 0.9-2.8 ms across the 50-300 ppm runs - the pipe holds A/V
+offset to a few milliseconds *when the picture follows the reports*, but the listener's absolute
+audio latency is its 76 ms floor plus the sink and drifts to 180-360 ms over 30 minutes.
+
+The engine sink (P3 clock fit, measured 2026-11-21) pins the rate to 0.11 ppm with about three
+samples of model uncertainty over 10 minutes - roughly 0.2 ms (9 samples at 44.1 kHz) over 30
+minutes - and resamples every source to the master clock, so there is no accumulating lag or
+flush; its LAN monitoring gate is 15 ms (86-sample minimum RTT measured), and the UM2 loop is
+2.7 ms. The first question above therefore has an answer: **the pipe's flush heuristic already
+keeps A/V sync to a few ms, so the engine buys correctness (no drift backlog, no restart, a
+locked clock) and a far lower latency floor rather than a smaller A/V error.** Fan-out, decode
+format and the phone/fallback split remain open as listed below.
+
 Recorded as an investigation, not a commitment: it is P7's clock seam, and its answer depends on
 P3's drift work and P4's uplink being live first.
 

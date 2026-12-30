@@ -170,6 +170,48 @@ sub music_remote_write($st, $bytes) {
 	$st->{'stream'}->write($bytes);
 }
 
+# The receiver's lag measurement, split from the report so the investigation
+# harness runs the exact code the 2-second report uses (job 00000202). The
+# mark is the source's beacon; $bpm is bytes per millisecond for this stream.
+sub music_rx_measure_lag($st, $now, $bpm) {
+	my $lag_ms = 0;
+	my $waiting_ms = 0;
+	my $mark_age_ms = -1;
+	if ($st->{'mark'} && $bpm > 0) {
+		$mark_age_ms = $now - ($st->{'mark'}->{'at'} || $now);
+		my $stream = $st->{'stream'};
+		my $waiting_bytes = 0;
+		if ($stream) {
+			if (eval { $stream->can('bytes_waiting') }) { $waiting_bytes = $stream->bytes_waiting || 0; }
+			elsif (ref $stream eq 'HASH') { $waiting_bytes = $stream->{'bytes_waiting'} || 0; }
+		}
+		$waiting_ms = $waiting_bytes / $bpm;
+		if (!$st->{'paused'} && $mark_age_ms < 4000) {
+			my $written_ms = (($st->{'rx_total'} || 0) - ($st->{'mark'}->{'bytes'} || 0)) / $bpm;
+			my $lag = $mark_age_ms - $written_ms + ($st->{'sink_ms'} || 0) + $waiting_ms;
+			$lag_ms = int($lag + 0.5) if $lag > 0;
+		}
+	}
+	return { lag_ms => $lag_ms, waiting_ms => $waiting_ms, mark_age_ms => $mark_age_ms };
+}
+
+# Near-live flush: two consecutive reports above the type's threshold (350 ms
+# for audio, 1500 ms for video), at most one restart per 30 s. PCM restarts
+# pacat; Opus cannot, because a new ffmpeg needs the WebM header again.
+sub music_rx_flush_due($st, $now, $lag_ms) {
+	my $lag_flush = (($st->{'type'} || '') eq 'audio') ? 350 : 1500;
+	if ($lag_ms > $lag_flush && ($st->{'codec'} || 'pcm') ne 'opus') {
+		$st->{'lag_big'} = ($st->{'lag_big'} || 0) + 1;
+	}
+	else { delete $st->{'lag_big'}; }
+	if (($st->{'lag_big'} || 0) >= 2 && $now - ($st->{'flush_at'} || 0) > 30_000) {
+		$st->{'flush_at'} = $now;
+		$st->{'lag_big'} = 0;
+		return 1;
+	}
+	return 0;
+}
+
 # The receiving machine's half of the trace. The source reports what it sent;
 # this reports what actually arrived, so a gap can be attributed to the network,
 # to pacat, or to the source having dropped the frame itself.
@@ -188,41 +230,17 @@ sub music_rx_report_send($st) {
 	# plus what is still buffered (the pipe and the sink). A steady player reads
 	# its own buffer here; a starved or dropped stream reads more, which is the
 	# lag the picture has to wait for.
-	my $lag_ms = 0;
-	my $waiting_ms = 0;
-	# -1 means no beacon has been seen, which is not the same as a fresh one
-	my $mark_age_ms = -1;
 	my $bpm = &music_receiver_bytes_per_ms($st);
-	if ($st->{'mark'} && $bpm > 0) {
-		$mark_age_ms = $now - ($st->{'mark'}->{'at'} || $now);
-		$waiting_ms = ($st->{'stream'} ? ($st->{'stream'}->bytes_waiting || 0) : 0) / $bpm;
-		if (!$st->{'paused'} && $mark_age_ms < 4000) {
-			my $written_ms = (($st->{'rx_total'} || 0) - ($st->{'mark'}->{'bytes'} || 0)) / $bpm;
-			my $lag = $mark_age_ms - $written_ms + ($st->{'sink_ms'} || 0) + $waiting_ms;
-			$lag_ms = int($lag + 0.5) if $lag > 0;
-		}
-	}
+	my $measured = &music_rx_measure_lag($st, $now, $bpm);
+	my $lag_ms = $measured->{'lag_ms'};
+	my $waiting_ms = $measured->{'waiting_ms'};
+	my $mark_age_ms = $measured->{'mark_age_ms'};
 	# Near-live: a pipe that has filled with a burst stays filled, because pacat
 	# consumes exactly what arrives. When the lag says the player is running
 	# hundreds of milliseconds behind, throw the stale buffer away and let a
 	# fresh player start on the audio arriving now. PCM restarts pacat for this;
 	# Opus cannot, because a new ffmpeg would need the WebM header again.
-	my $flushed = 0;
-	# The lead is measured from this same report, so a steady pipe backlog is not
-	# a fault: the sender simply leads it. On a video that lead can answer a few
-	# hundred milliseconds, so only a stranded player is restarted there. An audio
-	# track has no lead to reduce it, and a few hundred milliseconds is plainly
-	# heard as an echo, so it is flushed much sooner.
-	my $lag_flush = (($st->{'type'} || '') eq 'audio') ? 350 : 1500;
-	if ($lag_ms > $lag_flush && ($st->{'codec'} || 'pcm') ne 'opus') {
-		$st->{'lag_big'} = ($st->{'lag_big'} || 0) + 1;
-	}
-	else { delete $st->{'lag_big'}; }
-	if (($st->{'lag_big'} || 0) >= 2 && $now - ($st->{'flush_at'} || 0) > 30_000) {
-		$st->{'flush_at'} = $now;
-		$st->{'lag_big'} = 0;
-		$flushed = 1;
-	}
+	my $flushed = &music_rx_flush_due($st, $now, $lag_ms);
 	my $d = {
 		type => 'rx_report',
 		t => $now,
@@ -265,6 +283,140 @@ sub music_rx_report_stop($st) {
 		Mojo::IOLoop->remove($st->{'rx_timer'});
 		delete $st->{'rx_timer'};
 	}
+}
+
+# Investigation harness for P7's "Remote listeners and the Music app" question
+# (job 00000202). Runs the receiver's own 2-second report and the flush rule
+# over a film ($opts->{'duration_s'}, default 1800 s = 30 minutes) with a clock
+# difference between the sender's playback and the receiver's pacat sink, and
+# reports the listener lag samples, their spread, the A/V drift and the flush
+# events. The fixed pipeline floor (pacat's latency plus the kernel pipe the
+# receiver shrinks) comes from the same helpers the live stream uses; no sound
+# server or device is opened.
+sub music_listener_pipe_measure {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $type = ($opts->{'type'} || 'audio') eq 'video' ? 'video' : 'audio';
+	my $rate = &music_stream_rate($opts->{'rate'} || 44100);
+	my $codec = ($opts->{'codec'} || 'pcm') eq 'opus' ? 'opus' : 'pcm';
+	my $duration_s = $opts->{'duration_s'} || 1800;
+	my $report_s = $opts->{'report_s'} || 2;
+	my $mark_s = $opts->{'mark_s'} || 2;
+	my $ppm = $opts->{'drift_ppm'} || 0;
+	my $sink_ms = $opts->{'sink_ms'} || 0;
+	my $rtt_ms = $opts->{'rtt_ms'} || 0;
+	my $pacat_ms = &music_receiver_latency_ms({ type => $type });
+	my $pipe_bytes = &music_receiver_pipe_bytes({ type => $type });
+	my $write_cap = &music_receiver_write_cap({ type => $type });
+	my $bpm = &music_receiver_bytes_per_ms({ rate => $rate, codec => $codec });
+	return { ok => 0, error => 'no bytes per millisecond for this stream' }
+		unless $bpm > 0;
+	my $pipe_ms = $pipe_bytes / $bpm;
+	my $cap_ms = $write_cap / $bpm;
+	my $fixed_floor_ms = $pacat_ms + $pipe_ms;
+	my $sender_bpm = $bpm * (1 + $ppm / 1_000_000);
+
+	my $st = {
+		type => $type, codec => $codec, rate => $rate, sink_ms => $sink_ms,
+		paused => 0, rx_total => 0, stream => { bytes_waiting => 0 },
+		mark => { at => 0, bytes => 0, seq => 1 }, starts => 0,
+	};
+	my (@lag_samples, @total_samples, @flush_times, @tracked_errors);
+	my ($sent, $accepted, $waiting, $drops, $starves) = (0, 0, 0, 0, 0);
+	my $now_ms = 0;
+	my $end_ms = $duration_s * 1000;
+	my $report_ms = $report_s * 1000;
+	my $mark_ms = $mark_s * 1000;
+	my $next_report = $report_ms;
+	# beacons and reports are independent timers: phase them apart as the
+	# browser's 2-second mark does, so the measurement sees a real mark age
+	my $next_mark = int($mark_ms / 2);
+	my $tracked;
+	my $step_ms = 10;
+	while ($now_ms < $end_ms) {
+		my $dt = $step_ms;
+		$dt = $end_ms - $now_ms if $now_ms + $dt > $end_ms;
+		my $incoming = $sender_bpm * $dt;
+		$sent += $incoming;
+		# music_remote_write drops a chunk when the measured queue is over the cap
+		if ($waiting > $write_cap) {
+			$drops++;
+		}
+		else {
+			$accepted += $incoming;
+			$waiting += $incoming;
+		}
+		my $drain = $bpm * $dt;
+		if ($waiting >= $drain) { $waiting -= $drain; }
+		else { $starves++; $waiting = 0; }
+		$now_ms += $dt;
+		if ($now_ms >= $next_mark) {
+			$st->{'mark'} = { at => $now_ms, bytes => $sent, seq => ($st->{'mark'}->{'seq'} || 0) + 1 };
+			$next_mark += $mark_ms;
+		}
+		if ($now_ms >= $next_report) {
+			$st->{'rx_total'} = $accepted;
+			$st->{'stream'}->{'bytes_waiting'} = $waiting;
+			my $m = &music_rx_measure_lag($st, $now_ms, $bpm);
+			my $lag = $m->{'lag_ms'};
+			push @lag_samples, $lag;
+			push @total_samples, int($fixed_floor_ms + $lag + 0.5);
+			# the browser's picture lead follows lag+rtt with the slow average
+			# public/js/music.js uses (20% per report, clamped to 150 ms)
+			my $target = $lag + $rtt_ms;
+			if (!defined $tracked) { $tracked = $target; }
+			else {
+				my $delta = $target - $tracked;
+				$delta = 150 if $delta > 150;
+				$delta = -150 if $delta < -150;
+				$tracked = $tracked + $delta * 0.2;
+			}
+			push @tracked_errors, abs($target - $tracked);
+			if (&music_rx_flush_due($st, $now_ms, $lag)) {
+				push @flush_times, $now_ms;
+				$st->{'starts'}++;
+				$waiting = 0;
+				$st->{'mark'} = { at => $now_ms, bytes => $sent, seq => ($st->{'mark'}->{'seq'} || 0) + 1 };
+				$tracked = undef;
+			}
+			$next_report += $report_ms;
+		}
+	}
+
+	my @sorted = sort { $a <=> $b } @lag_samples;
+	my @sorted_total = sort { $a <=> $b } @total_samples;
+	my @sorted_err = sort { $a <=> $b } @tracked_errors;
+	my $n = scalar @sorted;
+	my $pct = sub {
+		my ($arr, $p) = @_;
+		return 0 unless @$arr;
+		my $i = int($p * (@$arr - 1) + 0.5);
+		return $arr->[$i];
+	};
+	my $first = $n ? $lag_samples[0] : 0;
+	my $last = $n ? $lag_samples[-1] : 0;
+	return {
+		ok => 1, type => $type, rate => $rate, codec => $codec,
+		duration_s => $duration_s, drift_ppm => $ppm, sink_ms => $sink_ms, rtt_ms => $rtt_ms,
+		pacat_ms => $pacat_ms, pipe_bytes => $pipe_bytes,
+		pipe_ms => int($pipe_ms * 100 + 0.5) / 100,
+		write_cap_bytes => $write_cap, write_cap_ms => int($cap_ms * 100 + 0.5) / 100,
+		fixed_floor_ms => int($fixed_floor_ms * 100 + 0.5) / 100,
+		reports => $n, flushes => scalar @flush_times,
+		flush_at_s => [ map { int($_ / 1000 + 0.5) } @flush_times ],
+		lag_p50_ms => $pct->(\@sorted, 0.50), lag_p95_ms => $pct->(\@sorted, 0.95),
+		lag_max_ms => $n ? $sorted[-1] : 0, lag_min_ms => $n ? $sorted[0] : 0,
+		lag_spread_ms => $n ? $sorted[-1] - $sorted[0] : 0,
+		total_p50_ms => $pct->(\@sorted_total, 0.50), total_p95_ms => $pct->(\@sorted_total, 0.95),
+		total_max_ms => @sorted_total ? $sorted_total[-1] : 0,
+		total_spread_ms => @sorted_total ? $sorted_total[-1] - $sorted_total[0] : 0,
+		first_lag_ms => $first, last_lag_ms => $last,
+		av_drift_ms => $last - $first,
+		av_drift_ppm => $duration_s > 0 ? int((($last - $first) / ($duration_s * 1000)) * 1_000_000 + 0.5) : 0,
+		av_track_error_p95_ms => $pct->(\@sorted_err, 0.95),
+		av_track_error_max_ms => @sorted_err ? int($sorted_err[-1] * 10 + 0.5) / 10 : 0,
+		dropped_steps => $drops, starved_steps => $starves,
+	};
 }
 
 # --- the sending side --------------------------------------------------------
