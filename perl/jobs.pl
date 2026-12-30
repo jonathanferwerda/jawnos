@@ -191,7 +191,19 @@ sub job_slow_loops {
 			# let this resident's lease go stale while the next slot waits behind it.
 			&subs::subprocessor_heartbeat();
 		}
-		sleep 5;
+		# Sleep until the next slot falls due instead of polling every five
+		# seconds: the shortest every() above is ten seconds, so the old beat
+		# woke twice for every slot that ran. Still capped at ten seconds, so a
+		# clock step is noticed on the old cadence and the lease (25m, heartbeat
+		# throttled to 10s) is renewed just as often.
+		my $next_due;
+		foreach my $due_at ( values %due ) {
+			$next_due = $due_at if !defined $next_due || $due_at < $next_due;
+		}
+		my $wait = defined $next_due ? $next_due - time : 10;
+		$wait = 10 if $wait > 10;
+		$wait = 1 if $wait < 1;
+		sleep $wait;
 	}
 }
 

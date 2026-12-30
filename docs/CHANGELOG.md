@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8116 - jobs: slow loops sleep until the next due slot instead of polling every 5s
 - v0.1.8115 - downloads: the app release names 0.118.609 (jawnos-app-1607-0.118.609.apk)
 - v0.1.8114 - automatic build from e993cb3185
 - v0.1.8113 - downloads: the app release names 0.118.608 (jawnos-app-1606-0.118.608.apk)
