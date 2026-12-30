@@ -3564,6 +3564,175 @@ $(document).on('keydown', '#ide_claim_report', function (e) {
 	if (e.key === 'Escape') { e.preventDefault(); ideClaimReportClose($(this).closest('.wind')); }
 });
 
+// ---- Message running agents ------------------------------------------------
+// The Message overlay sits beside #ide_claims, outside the 3-second board swap,
+// like the report form. It reads the teams, agents and leaders from the board
+// markup when opened, posts through claims/message and shows the result inline.
+function ideClaimMessageBox(win) {
+	var w = ideWind(win);
+	if (!w.length) { w = ideFrontWindow(); }
+	var box = w.find('#ide_claim_message');
+	return box.length ? box : $('#ide_claim_message');
+}
+function ideClaimMessageStatus(box, text, isError) {
+	var st = box.find('.ide_claim_message_status');
+	if (!st.length) { return; }
+	st.text(text || '').toggleClass('is_error', !!isError).attr('hidden', !text);
+}
+function ideClaimMessageTargets(box) {
+	var pane = box.closest('.wind').find('#ide_claims');
+	if (!pane.length) { pane = $('#ide_claims'); }
+	var agentSel = box.find('select[name="agent"]');
+	var teamSel = box.find('select[name="team"]');
+	var agents = [], seenA = {}, teams = [], seenT = {};
+	var trim = function (s) { return String(s || '').replace(/^\s+|\s+$/g, ''); };
+	pane.find('.claim_team[data-team-id]').each(function () {
+		var card = $(this);
+		var id = trim(card.attr('data-team-id'));
+		if (!id || seenT[id]) { return; }
+		seenT[id] = 1;
+		var leader = '';
+		card.find('.claim_team_member[data-role="leader"]').each(function () {
+			if (!leader) { leader = trim($(this).attr('data-agent')); }
+		});
+		if (!leader) {
+			var lt = trim(card.find('.claim_team_leader').first().text());
+			var i = lt.indexOf(':');
+			leader = i >= 0 ? trim(lt.slice(i + 1)) : lt;
+			if (leader === '-') { leader = ''; }
+		}
+		teams.push({ id: id, leader: leader });
+		card.find('.claim_team_member').each(function () {
+			var m = $(this);
+			var a = trim(m.attr('data-agent'));
+			if (!a || seenA[a]) { return; }
+			seenA[a] = 1;
+			agents.push({ id: a, name: trim(m.find('.claim_team_member_head b').first().text()) });
+		});
+	});
+	pane.find('.claim_peasant_token').each(function () {
+		var p = $(this);
+		var a = trim(p.attr('data-agent'));
+		if (!a || seenA[a]) { return; }
+		seenA[a] = 1;
+		agents.push({ id: a, name: trim(p.find('.claim_peasant_head b').first().text()) });
+	});
+	var fill = function (sel, items, emptyLabel) {
+		if (!sel.length) { return; }
+		var cur = trim(sel.val());
+		sel.empty().append($('<option></option>').val('').text(emptyLabel));
+		$.each(items, function (i, it) {
+			sel.append($('<option></option>').val(it.value).text(it.label));
+		});
+		if (cur && sel.find('option').filter(function () { return $(this).val() === cur; }).length) { sel.val(cur); }
+	};
+	fill(agentSel, $.map(agents, function (a) {
+		return { value: a.id, label: (a.name && a.name !== a.id) ? (a.name + ' (' + a.id + ')') : a.id };
+	}), ideAgentT('Choose an agent'));
+	fill(teamSel, $.map(teams, function (t) {
+		return { value: t.id, label: t.leader ? (t.id + ' · ' + t.leader) : t.id };
+	}), ideAgentT('Choose a team'));
+}
+function ideClaimMessageSync(box) {
+	var target = box.find('input[name="target"]:checked').val() || 'all';
+	box.find('.ide_claim_message_target_field').each(function () {
+		var kinds = String($(this).attr('data-target-for') || '').split(/\s+/);
+		$(this).prop('hidden', kinds.indexOf(target) < 0);
+	});
+}
+function ideClaimMessageOpen(win) {
+	var box = ideClaimMessageBox(win);
+	if (!box.length) { return; }
+	box.removeAttr('hidden');
+	ideClaimMessageStatus(box, '', false);
+	ideClaimMessageTargets(box);
+	ideClaimMessageSync(box);
+	var text = box.find('textarea[name="text"]');
+	if (text.length) { text.trigger('focus'); }
+}
+function ideClaimMessageClose(win) {
+	var box = ideClaimMessageBox(win);
+	if (!box.length) { return; }
+	box.attr('hidden', true);
+	ideClaimMessageStatus(box, '', false);
+}
+function ideClaimMessageSubmit(form) {
+	form = $(form);
+	var box = form.closest('#ide_claim_message');
+	var target = form.find('input[name="target"]:checked').val() || 'all';
+	var text = String(form.find('textarea[name="text"]').val() || '').replace(/^\s+|\s+$/g, '');
+	if (!text) {
+		ideClaimMessageStatus(box, ideAgentT('A message is required.'), true);
+		form.find('textarea[name="text"]').trigger('focus');
+		return;
+	}
+	var agent = target === 'agent' ? (form.find('select[name="agent"]').val() || '') : '';
+	var team = (target === 'team' || target === 'leader') ? (form.find('select[name="team"]').val() || '') : '';
+	if (target === 'agent' && !agent) {
+		ideClaimMessageStatus(box, ideAgentT('Choose an agent to message.'), true);
+		return;
+	}
+	if ((target === 'team' || target === 'leader') && !team) {
+		ideClaimMessageStatus(box, ideAgentT('Choose a team to message.'), true);
+		return;
+	}
+	var data = {
+		target: target,
+		agent: agent,
+		team: team,
+		priority: form.find('select[name="priority"]').val() || 'normal',
+		text: text
+	};
+	var btn = form.find('.ide_claim_message_submit');
+	if (btn.prop('disabled')) { return; }
+	btn.prop('disabled', true);
+	ideClaimMessageStatus(box, ideAgentT('Sending…'), false);
+	$.ajax({
+		url: '/manager/intelligence/claims/message',
+		type: 'POST',
+		dataType: 'json',
+		data: data,
+		success: function (r) {
+			if (!r || !r.ok) {
+				ideClaimMessageStatus(box, (r && r.error) || ideAgentT('The message could not be sent.'), true);
+				return;
+			}
+			var win = form.closest('.wind');
+			form.find('textarea[name="text"]').val('');
+			form.find('select[name="priority"]').val('normal');
+			ideClaimMessageClose(win);
+			ideClaimAgentNote(ideAgentT('Sent the message to ') + (r.count || 0) + ' ' + ideAgentT('target(s)'));
+			ideClaimsNudge(win);
+		},
+		error: function (xhr) {
+			var r = xhr && xhr.responseJSON;
+			ideClaimMessageStatus(box, (r && r.error) || ideAgentT('The message could not be sent.'), true);
+		},
+		complete: function () { btn.prop('disabled', false); }
+	});
+}
+$(document).on('click', '#ide_claims .ide_claim_message_btn', function (e) {
+	e.preventDefault();
+	ideClaimMessageOpen($(this).closest('.wind'));
+});
+$(document).on('change', '#ide_claim_message input[name="target"]', function () {
+	ideClaimMessageSync($(this).closest('#ide_claim_message'));
+});
+$(document).on('click', '#ide_claim_message .ide_claim_message_close, #ide_claim_message .ide_claim_message_cancel', function (e) {
+	e.preventDefault();
+	ideClaimMessageClose($(this).closest('.wind'));
+});
+$(document).on('click', '#ide_claim_message', function (e) {
+	if (e.target === this) { ideClaimMessageClose($(this).closest('.wind')); }
+});
+$(document).on('submit', '#ide_claim_message form', function (e) {
+	e.preventDefault();
+	ideClaimMessageSubmit(this);
+});
+$(document).on('keydown', '#ide_claim_message', function (e) {
+	if (e.key === 'Escape') { e.preventDefault(); ideClaimMessageClose($(this).closest('.wind')); }
+});
+
 function ideClaimPlayTeam(team, pane, concurrency, minutes) {
 	team = String(team || '');
 	if (!team) { return; }

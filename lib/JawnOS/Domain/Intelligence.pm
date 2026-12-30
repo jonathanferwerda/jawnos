@@ -2135,6 +2135,143 @@ sub _claims_intel_common {
 	return defined $common ? $common : '';
 }
 
+# ---- Teams: a message from the person to running agents ---------------------
+# The Teams board's Message overlay sends one note from the person to every
+# running agent (target 'all'), one agent, one team or a team's leader, with a
+# priority (normal waits in the inbox; high and emergency piggyback on the
+# recipient's next tool result). Team, leader and member targets go through
+# the team mailbox so the board shows the note and the roster stays in step;
+# an agent with no team (a parked worker) gets a direct claim-board note.
+# 'all' sends to every team's members and to the parked workers not on a team.
+sub intelligence_claim_message_send {
+	my (%p) = @_;
+	my $common = '';
+	if (ref $p{'repo'} eq 'HASH' && defined $p{'repo'}->{'common'}) {
+		$common = "$p{'repo'}->{'common'}";
+	}
+	elsif (defined $p{'common'} && !ref $p{'common'}) {
+		$common = "$p{'common'}";
+	}
+	else {
+		$common = _claims_intel_common();
+	}
+	return { ok => 0, error => 'The claims board is not in a git checkout.' } unless length $common;
+	my $target = defined $p{'target'} && !ref $p{'target'} ? lc "$p{'target'}" : '';
+	$target =~ s/^\s+|\s+$//g;
+	$target = 'all' if $target eq '';
+	return { ok => 0, error => 'target must be all, agent, team or leader' }
+		unless $target eq 'all' || $target eq 'agent' || $target eq 'team' || $target eq 'leader';
+	my $text = defined $p{'text'} && !ref $p{'text'} ? "$p{'text'}" : '';
+	$text =~ s/^\s+|\s+$//g;
+	return { ok => 0, error => 'the message text is required' } unless length $text;
+	my $priority = defined $p{'priority'} && !ref $p{'priority'} ? lc "$p{'priority'}" : 'normal';
+	$priority =~ s/^\s+|\s+$//g;
+	$priority = 'normal' unless $priority eq 'normal' || $priority eq 'high' || $priority eq 'emergency';
+	my $from = (defined $p{'from'} && !ref $p{'from'} && length "$p{'from'}") ? "$p{'from'}" : 'owner';
+	my $agent = defined $p{'agent'} && !ref $p{'agent'} ? "$p{'agent'}" : '';
+	$agent =~ s/^\s+|\s+$//g;
+	my $team = defined $p{'team'} && !ref $p{'team'} ? "$p{'team'}" : '';
+	$team =~ s/^\s+|\s+$//g;
+	my $list = eval { &subs::agent_team_list($common) } || [];
+	my %roster;
+	my %team_of;
+	for my $row (@{ ref $list eq 'ARRAY' ? $list : [] }) {
+		my $tid = (ref $row eq 'HASH' && defined $row->{'id'}) ? "$row->{'id'}" : '';
+		next unless length $tid;
+		my ($r) = eval { &subs::agent_team_load($common, $tid) };
+		next unless ref $r eq 'HASH';
+		$roster{$tid} = $r;
+		if (defined $r->{'leader'} && length "$r->{'leader'}") { $team_of{"$r->{'leader'}"} ||= $tid; }
+		for my $m (keys %{ ref $r->{'members'} eq 'HASH' ? $r->{'members'} : {} }) { $team_of{$m} ||= $tid; }
+	}
+	my $send_mail = sub {
+		my ($tid, $to) = @_;
+		my ($m, $err) = eval {
+			&subs::agent_team_send($common, $tid, $from, $to, $text, type => 'note', priority => $priority)
+		};
+		$err = $@ unless defined $err && length $err;
+		return { ok => 0, error => (length($err // '') ? $err : 'the message could not be sent') }
+			if !ref $m || (defined $err && length $err);
+		return { ok => 1, id => ($m->{'id'} // ''), team => $tid, to => $to, to_agents => ($m->{'to_agents'} || []) };
+	};
+	my $send_direct = sub {
+		my (@agents) = grep { defined $_ && length $_ } @_;
+		my $to = @agents ? join(',', @agents) : 'all';
+		my $stored;
+		my $ok = eval {
+			&subs::agent_team_with_lock($common, sub {
+				my $mdir = &subs::agent_team_messages_dir($common);
+				my $mid = &subs::agent_team_next_numeric_id($mdir);
+				my $now = time();
+				my %m = (
+					id => $mid, from => $from, to => $to, text => $text,
+					priority => $priority, time => $now,
+					warranty => &subs::agent_team_message_warranty($now),
+					type => 'note',
+				);
+				$m{'to_agents'} = \@agents if @agents;
+				&subs::agent_team_write_json_atomic("$mdir/$mid.json", \%m);
+				$stored = \%m;
+			});
+			1;
+		};
+		return { ok => 0, error => ($@ || 'the message could not be sent') } unless $ok && ref $stored eq 'HASH';
+		eval { &subs::agent_team_push_message($common, $stored) };
+		return { ok => 1, id => $stored->{'id'}, team => '', to => $to, to_agents => ($stored->{'to_agents'} || []) };
+	};
+	my @sent;
+	if ($target eq 'team') {
+		return { ok => 0, error => 'choose a team to message' } unless length $team;
+		return { ok => 0, error => "no team $team" } unless $roster{$team};
+		my $r = $send_mail->($team, "team:$team");
+		return { ok => 0, error => $r->{'error'} } unless $r->{'ok'};
+		push @sent, $r;
+	}
+	elsif ($target eq 'leader') {
+		return { ok => 0, error => 'choose a team whose leader to message' } unless length $team;
+		return { ok => 0, error => "no team $team" } unless $roster{$team};
+		my $r = $send_mail->($team, 'leader');
+		return { ok => 0, error => $r->{'error'} } unless $r->{'ok'};
+		push @sent, $r;
+	}
+	elsif ($target eq 'agent') {
+		return { ok => 0, error => 'choose an agent to message' } unless length $agent;
+		my $tid = $team_of{$agent} // '';
+		my $r = length $tid ? $send_mail->($tid, "team:$tid/$agent") : $send_direct->($agent);
+		return { ok => 0, error => $r->{'error'} } unless $r->{'ok'};
+		push @sent, $r;
+	}
+	else {
+		for my $tid (sort keys %roster) {
+			my $r = $send_mail->($tid, 'all');
+			return { ok => 0, error => $r->{'error'} } unless $r->{'ok'};
+			push @sent, $r;
+		}
+		my $plist = eval { &subs::agent_peasant_list($common) } || [];
+		my @parked = grep { defined $_ && length $_ && !$team_of{$_} } map {
+			(ref $_ eq 'HASH' && defined $_->{'agent'}) ? "$_->{'agent'}" : ''
+		} @{ ref $plist eq 'ARRAY' ? $plist : [] };
+		my %seen_p;
+		@parked = grep { !$seen_p{$_}++ } @parked;
+		if (@parked) {
+			my $r = $send_direct->(@parked);
+			return { ok => 0, error => $r->{'error'} } unless $r->{'ok'};
+			push @sent, $r;
+		}
+		if (!@sent && $priority eq 'emergency') {
+			my $r = $send_direct->();
+			return { ok => 0, error => $r->{'error'} } unless $r->{'ok'};
+			push @sent, $r;
+		}
+		return { ok => 0, error => 'there are no running agents to message' } unless @sent;
+	}
+	return {
+		ok => 1, target => $target, priority => $priority,
+		count => scalar @sent, sent => \@sent,
+		message => ($sent[0] ? $sent[0]->{'id'} : ''),
+	};
+}
+
 # Queue an existing open job on a team (the context menu's Assign to team).
 sub intelligence_claim_team_queue {
 	my ($team, $job, %opts) = @_;

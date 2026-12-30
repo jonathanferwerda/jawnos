@@ -537,6 +537,7 @@ sub action_41221 {
 		feedback_status   => 'action_92043',
 		team_prompt       => 'action_92044',
 		team_close_check  => 'action_92045',
+		claim_message     => 'action_92046',
 	);
 	if (my $action = $team_ops{$op}) {
 		my $code = Manager->can($action);

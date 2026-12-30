@@ -2303,4 +2303,32 @@ sub action_92043 {
 	$c->render(json => { ok => 0, error => ($res->{'error'} // 'the feedback status could not be saved') }, status => 400);
 }
 
+# POST /manager/intelligence/claims/message
+#
+# Message running agents from the Teams board Message overlay: target all, one
+# agent, one team or a team's leader, with priority normal, high or emergency.
+# The domain sends through the team mailbox (or a direct claim note for an
+# agent with no team); high and emergency notes piggyback on the recipient's
+# next tool result.
+sub action_92046 {
+	my $c = shift;
+	return if _claims_team_forward($c, 'claim_message');
+	my %p = map { $_ => ($c->param($_) // '') } qw(target agent team text priority from);
+	my $res = eval { &subs::intelligence_claim_message_send(%p) }
+		|| { ok => 0, error => 'the message could not be sent' };
+	if ($res->{'ok'}) {
+		eval { &Websocket::send('server', { agent_claims => 'changed' }) };
+		$c->render(json => {
+			ok => 1,
+			target => $res->{'target'},
+			priority => $res->{'priority'},
+			count => $res->{'count'},
+			sent => $res->{'sent'},
+			message => $res->{'message'},
+		});
+		return;
+	}
+	$c->render(json => { ok => 0, error => ($res->{'error'} // 'the message could not be sent') }, status => 400);
+}
+
 1;
