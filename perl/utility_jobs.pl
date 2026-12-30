@@ -15,13 +15,15 @@ use warnings;
 no warnings qw(uninitialized once);
 
 use Mojo::IOLoop;
-use Mojo::JSON qw(decode_json encode_json);
+use Mojo::JSON qw(decode_json encode_json true false);
 use Mojo::Util qw(md5_sum);
 use File::Slurp qw(read_file write_file);
 use File::Path qw(make_path);
 use Fcntl qw(:flock F_GETFD F_SETFD FD_CLOEXEC);
 use Clone qw(clone);
 use Time::HiRes ();
+use IPC::Open3 qw(open3);
+use File::Temp qw(tempfile);
 
 # The environment the bodies read. On Unix the call site fills these before the
 # fork and the child inherits them; in a worker the job fills them from
@@ -111,6 +113,187 @@ sub utility_gate_verdict {
 	return 0;
 }
 
+# --- Rust utility core cutover seam (Slice F2) -------------------------------
+#
+# The pure-Rust core at engine/crates/jawn-utility owns the utility schedule
+# model (plan, due slots, pass cap, run stamps) at parity with the Perl code
+# below. It is opt-in: setting misc/utility_rust_core is truthy (with a
+# database) or JAWNOS_UTILITY_RUST is 1, on or yes. With the flag off, or the
+# binary missing or erroring, the Perl loop stays authoritative: nothing
+# changes and no job is stopped.
+our $utility_rust_noted;
+
+sub utility_rust_enabled {
+	my $env = $ENV{'JAWNOS_UTILITY_RUST'};
+	return 1 if defined $env && $env =~ /^(?:1|on|yes)\z/i;
+	my ($db) = eval { &subs::database_grabber() };
+	if ($db) {
+		my $val = eval { &subs::setting_grabber({ app => 'misc', setting => 'utility_rust_core' }) };
+		return 1 if defined $val && $val ne '' && $val !~ /^(?:0|off|no|false)\z/i;
+	}
+	return 0;
+}
+
+sub utility_rust_bin {
+	my $env = $ENV{'JAWNOS_UTILITY_BIN'};
+	return $env if defined $env && length $env;
+	foreach my $rel ('perl/jawn-utility/jawn-utility', 'engine/target/release/jawn-utility', 'engine/target/debug/jawn-utility') {
+		return $rel if -f $rel && -x $rel;
+	}
+	return undef;
+}
+
+# A JSON-safe copy of a stored row: the live %$gb::timeouts carries the job
+# CODE refs, which the blob never stores and the Rust core never sees.
+sub utility_rust_data {
+	my ($value) = @_;
+	if (ref $value eq 'HASH') {
+		my %out;
+		foreach my $k (keys %{$value}) {
+			next if $k eq 'subroutine';
+			my $v = $value->{$k};
+			next if ref $v eq 'CODE';
+			$out{$k} = &utility_rust_data($v);
+		}
+		return \%out;
+	}
+	if (ref $value eq 'ARRAY') {
+		return [ map { &utility_rust_data($_) } @{$value} ];
+	}
+	return $value;
+}
+
+# Copy the machine row with the caller-policy overrides the Perl loop layers
+# on the interval, so the Rust plan resolves the same pace: the git_sync
+# cadence, the navigation pace and the phone saver's stretch. A job whose
+# pace is overridden is lifted out of its batch pool (its own interval is
+# set and its group cleared) because the pure model reads the pool first.
+sub utility_rust_row {
+	my ($row, $policy) = @_;
+	$policy ||= {};
+	my $copy = &utility_rust_data($row);
+	my $phone_saver = $policy->{'phone_saver'} ? 1 : 0;
+	my $git_sync = $policy->{'git_sync_interval'} || 0;
+	my $nav_pace = $policy->{'navigation_pace'} || 0;
+	foreach my $t (sort keys %{$copy}) {
+		next if $t =~ /^__/;
+		my $u = $copy->{$t};
+		next unless ref $u eq 'HASH';
+		my $pool = &subs::batch_interval($copy, $t);
+		my $interval = defined $pool ? $pool : ($u->{'interval'} || 0);
+		if ($t eq 'git_sync' && $git_sync > 0) {
+			$interval = $git_sync;
+			$u->{'interval'} = $interval;
+			$u->{'group'} = '';
+		}
+		if ($t eq 'navigation' && $interval > 0 && $nav_pace > 0 && $nav_pace < $interval) {
+			$interval = $nav_pace;
+			$u->{'interval'} = $interval;
+			$u->{'group'} = '';
+		}
+		if ($phone_saver && $t ne 'navigation' && $interval > 0) {
+			$interval = $interval * 4;
+			$interval = 300 if $interval < 300;
+			$u->{'interval'} = $interval;
+			$u->{'group'} = '';
+		}
+	}
+	return $copy;
+}
+
+# Run one jawn-utility mode with JSON on stdin and decode its JSON stdout.
+# Any failure (missing file, a non-zero exit, bad output) returns undef so the
+# caller falls back to Perl; it never dies into the runner.
+sub utility_rust_call {
+	my ($mode, $request) = @_;
+	my $bin = &utility_rust_bin();
+	return undef unless defined $bin && length $bin && -f $bin;
+	my $json = eval { encode_json($request) };
+	return undef unless defined $json;
+	my ($out_text, $status, $pid);
+	my $ran = eval {
+		local $SIG{PIPE} = 'IGNORE';
+		my ($err_fh) = tempfile('jawn-utility-err-XXXXXX', TMPDIR => 1, UNLINK => 1);
+		$pid = open3(my $in, my $out, $err_fh, $bin, $mode);
+		print {$in} $json;
+		close $in;
+		$out_text = do { local $/; <$out> };
+		close $out;
+		$status = (waitpid($pid, 0) == $pid) ? $? : -1;
+		$pid = 0;
+		1;
+	};
+	if (!$ran) {
+		if ($pid) { eval { kill 'TERM', $pid }; eval { waitpid($pid, 0) }; }
+		return undef;
+	}
+	return undef unless defined $status && $status == 0;
+	my $decoded = eval { decode_json($out_text) };
+	return undef if $@ || !defined $decoded;
+	return $decoded;
+}
+
+sub utility_rust_note_fallback {
+	my ($why) = @_;
+	return if $utility_rust_noted;
+	$utility_rust_noted = 1;
+	my $line = 'utility rust core: ' . ($why || 'call') . ' failed or is missing; using the Perl schedule';
+	if ($log) { $log->info($line) } else { print STDERR "$line\n" }
+}
+
+# Ask the Rust core to plan this tick. Returns the decoded plan (jobs,
+# selected, pending) or undef to fall back to the Perl loop. Only the jobs
+# with a subroutine and toggle on are callable; plan takes the callable set
+# because the stored row carries no subroutines.
+sub utility_rust_plan {
+	my ($row, $pass_cap, $phone_saver) = @_;
+	return undef unless &utility_rust_enabled();
+	my $policy_row = &utility_rust_row($row, {
+		phone_saver => $phone_saver,
+		git_sync_interval => &subs::sync_update_interval_get(),
+		navigation_pace => &subs::navigation_pace(),
+	});
+	my @callable;
+	foreach my $t (sort keys %{$row}) {
+		next if $t =~ /^__/;
+		my $u = $row->{$t};
+		next unless ref $u eq 'HASH';
+		push @callable, $t if $u->{'subroutine'} && ($u->{'toggle'} // '') eq 'on';
+	}
+	my $response = &utility_rust_call('plan', {
+		controls => { self => $policy_row },
+		machine => 'self',
+		now => &subs::rightNow(),
+		pass_cap => $pass_cap,
+		callable => \@callable,
+	});
+	if (ref $response ne 'HASH' || ref $response->{'jobs'} ne 'ARRAY') {
+		&utility_rust_note_fallback('plan');
+		return undef;
+	}
+	return $response;
+}
+
+# Apply one finished run to a job row through the Rust core and copy its
+# stamps back into the Perl row. Returns 1 when the core stamped the job, 0
+# when it failed (the runner then keeps the Perl stamps).
+sub utility_rust_apply_run {
+	my ($u, $run) = @_;
+	my $stamped = &utility_rust_call('apply-run', {
+		job => &utility_rust_data($u),
+		run => $run,
+	});
+	if (ref $stamped ne 'HASH') {
+		&utility_rust_note_fallback('apply-run');
+		return 0;
+	}
+	foreach my $key (qw(last_attempt last_run last_runtime last_cpu last_runtimes last_cpus runtime_avg cpu_avg last_effect)) {
+		next unless exists $stamped->{$key};
+		$u->{$key} = $stamped->{$key};
+	}
+	return 1;
+}
+
 sub utility_runner() {
 	return if $gb::utility_functions_watcher == 0;
 	# Give the servers and the WebView their few seconds first: a tree that has
@@ -179,6 +362,18 @@ sub utility_runner() {
 	# Resolve the cap once: `$started >= undef` is true in Perl, so a
 	# missing or zero cap silently skipped every due job on every tick.
 	my $pass_cap = &subs::utility_pass_cap_value($utility_pass_cap);
+	# Optional cutover seam: let the Rust core plan this tick. When it is off
+	# or fails, these stay empty and the Perl loop plans exactly as before.
+	my %rust_jobs;
+	my %rust_selected;
+	my $rust_plan = &utility_rust_plan($gb::timeouts, $pass_cap, $phone_saver);
+	if ($rust_plan) {
+		foreach my $rj (@{$rust_plan->{'jobs'} || []}) {
+			next unless ref $rj eq 'HASH' && defined $rj->{'name'};
+			$rust_jobs{$rj->{'name'}} = $rj;
+		}
+		%rust_selected = map { $_ => 1 } @{$rust_plan->{'selected'} || []};
+	}
 	# A job's next slot only ever moves by its interval. The old check measured
 	# the interval from the last completion, so every run started its interval
 	# late by its own duration plus the tick: a five-minute job slipped about
@@ -223,6 +418,11 @@ sub utility_runner() {
 			$interval = $interval * 4;
 			$interval = 300 if $interval < 300;
 		}
+		# The Rust plan resolved the same overridden pace; take its interval
+		# when it planned this tick (effective_seconds carries the pool pace).
+		if ($rust_jobs{$t} && ($rust_jobs{$t}->{'effective_seconds'} || 0) > 0) {
+			$interval = $rust_jobs{$t}->{'effective_seconds'};
+		}
 		next if $interval <= 0;
 		# read per job: another job in this same pass may have run for minutes
 		my $now = &subs::rightNow();
@@ -231,11 +431,18 @@ sub utility_runner() {
 		if (!$slot || $slot->{'interval'} != $interval) {
 			# last_run advances only on success, so a persisted attempt stamp also
 			# holds a failing utility to its interval instead of retrying every tick
-			my $anchor = $u->{'last_run'} || 0;
-			$anchor = $u->{'last_attempt'} if ($u->{'last_attempt'} || 0) > $anchor;
+			my $due;
+			if ($rust_jobs{$t} && defined $rust_jobs{$t}->{'due_ms'}) {
+				$due = $rust_jobs{$t}->{'due_ms'};
+			}
+			else {
+				my $anchor = $u->{'last_run'} || 0;
+				$anchor = $u->{'last_attempt'} if ($u->{'last_attempt'} || 0) > $anchor;
+				$due = $anchor ? (int($anchor / $period) + 1) * $period : $now;
+			}
 			$slot = $utility_slots{$t} = {
 				interval => $interval,
-				due => $anchor ? (int($anchor / $period) + 1) * $period : $now,
+				due => $due,
 			};
 		}
 		# a clock stepped backwards must not park a job longer than its interval
@@ -258,6 +465,13 @@ sub utility_runner() {
 		$log->info('utility tick ' . $gb::utility_tick_n . ': ' . $t . ' due (interval ' . $interval . ', started ' . $started . ')') if $trace;
 		# This one stays due for the next tick, not this pass: the backlog is
 		# drained a couple of jobs at a time (see $utility_pass_cap).
+		if ($rust_plan && !$rust_selected{$t}) {
+			# The Rust plan named the jobs to start this tick (up to the cap) and
+			# the rest pending; a due job it left out waits for the next tick.
+			$pending = 1;
+			$next_due = $now if !defined $next_due || $now < $next_due;
+			next;
+		}
 		if ($started >= $pass_cap) {
 			$pending = 1;
 			$next_due = $now if !defined $next_due || $now < $next_due;
@@ -298,15 +512,31 @@ sub utility_runner() {
 		my $run_cpu = &utility_cpu_ms() - $cpu_started;
 		$run_cpu = 0 if $run_cpu < 0;
 		$run_cpu = int($run_cpu + 0.5);
-		$u->{'last_runtime'} = $run_elapsed >= 0 ? $run_elapsed : 0;
-		$u->{'last_cpu'} = $run_cpu;
+		# When the Rust core planned this tick, it stamps the finished run too:
+		# it reads the job object before the Perl stamps and copies the stamped
+		# fields back into $u. On any error the Perl stamps below stand.
+		my $rust_stamped = 0;
+		if ($rust_plan) {
+			$rust_stamped = &utility_rust_apply_run($u, {
+				started_ms => $now,
+				finished_ms => &subs::rightNow(),
+				success => ($success == 1 ? true : false),
+				effect => (defined $effect && !ref $effect ? $effect : undef),
+				runtime_ms => ($run_elapsed >= 0 ? $run_elapsed : 0),
+				cpu_ms => $run_cpu,
+			});
+		}
+		unless ($rust_stamped) {
+			$u->{'last_runtime'} = $run_elapsed >= 0 ? $run_elapsed : 0;
+			$u->{'last_cpu'} = $run_cpu;
+			my ($runtime_window, $runtime_average) = &subs::utility_runtime_window($u->{'last_runtimes'}, $u->{'last_runtime'}, 10);
+			$u->{'last_runtimes'} = $runtime_window;
+			$u->{'runtime_avg'} = $runtime_average;
+			my ($cpu_window, $cpu_average) = &subs::utility_runtime_window($u->{'last_cpus'}, $run_cpu, 10);
+			$u->{'last_cpus'} = $cpu_window;
+			$u->{'cpu_avg'} = $cpu_average;
+		}
 		$ran_jobs{$t} = $u->{'last_runtime'} . '/' . $run_cpu;
-		my ($runtime_window, $runtime_average) = &subs::utility_runtime_window($u->{'last_runtimes'}, $u->{'last_runtime'}, 10);
-		$u->{'last_runtimes'} = $runtime_window;
-		$u->{'runtime_avg'} = $runtime_average;
-		my ($cpu_window, $cpu_average) = &subs::utility_runtime_window($u->{'last_cpus'}, $run_cpu, 10);
-		$u->{'last_cpus'} = $cpu_window;
-		$u->{'cpu_avg'} = $cpu_average;
 		if ($run_error) {
 			if ($run_error eq "TIMEOUT_EXCEEDED\n") {
 				$log->error("Task '$t' took too long and was safely stopped.");
@@ -321,14 +551,14 @@ sub utility_runner() {
 		# clear the $@ it reads.)
 		eval { &subs::subprocessor_heartbeat(); };
 		if ($success == 1) {
-			$u->{'last_run'} = &subs::rightNow();
+			$u->{'last_run'} = &subs::rightNow() unless $rust_stamped;
 			# A job may return a short line saying what it did (or that it found
 			# nothing new) - the difference a running dot cannot show. Record it, so
 			# the panel can show it, and log the line.
 			if (defined $effect && !ref $effect && length $effect) {
 				$effect =~ s/\s+/ /g;
 				$effect = substr($effect, 0, 200);
-				$u->{'last_effect'} = $effect;
+				$u->{'last_effect'} = $effect unless $rust_stamped;
 				$log->info("utility $t: $effect");
 			}
 		}

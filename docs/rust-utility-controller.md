@@ -4,9 +4,8 @@
 00000880). A pure-Rust crate at
 `engine/crates/jawn-utility/` (workspace member of `engine/Cargo.toml`)
 owning the utility schedule/control model. The Perl controller is
-unchanged and still authoritative at runtime; this slice is the built,
-tested Rust core ready for a later cutover slice. Nothing wires it into
-`perl/utility_jobs.pl` yet.
+authoritative at runtime; the opt-in cutover seam (F2) below lets it consult
+this core behind a setting and fall back to Perl on any error.
 
 ## What it models
 
@@ -55,6 +54,33 @@ engine/target/debug/jawn-utility encode      < blob.json
 - `t/2312-jawn-utility.t`: re-derives the fixture's expectations with
   the live Perl subs, so drift on either side fails the Perl suite too.
 
+## Cutover seam (F2)
+
+`perl/utility_jobs.pl` consults this core behind an opt-in flag; the Perl
+path stays authoritative and byte-identical when the flag is off.
+
+- **Setting / env:** setting `misc/utility_rust_core` is truthy (read only
+  when a database is available), or `$ENV{JAWNOS_UTILITY_RUST}` is `1`, `on`
+  or `yes`.
+- **Binary resolution:** `$ENV{JAWNOS_UTILITY_BIN}`, else
+  `perl/jawn-utility/jawn-utility`, else `engine/target/release/jawn-utility`,
+  else `engine/target/debug/jawn-utility`.
+- **What runs:** each tick `utility_runner` builds a JSON-safe copy of the
+  machine row with the caller-policy overrides applied (`git_sync` cadence,
+  navigation pace, phone-saver stretch), calls `plan`, and uses its
+  `selected`/`pending` plus per-job `effective_seconds`/`due_ms` to drive the
+  same start decisions and update `%utility_slots` (the clock-step-back clamp
+  and `remote_machine_sync` nudge stay in Perl). After a job finishes it calls
+  `apply-run` and copies the stamped fields (`last_attempt`, `last_run`,
+  `last_runtime`, `last_cpu`, `last_runtimes`, `last_cpus`, `runtime_avg`,
+  `cpu_avg`, `last_effect`) back into the row.
+- **Fallback:** with the flag off, or on a missing/non-zero binary, bad JSON
+  or a `plan`/`apply-run` error, the runner logs once and runs the existing
+  Perl loop unchanged without stopping a job.
+
+`t/2314-utility-rust-cutover.t` pins the flag off/on paths with a stub binary
+and the missing/bad-binary fallback.
+
 ## Next
 
 A cutover slice wires the crate into the controller: feed it the stored
@@ -83,3 +109,6 @@ optional `policy` object and stays byte-identical without one. Golden
 cases (`expected.policy`, `expected.gate`, `expected.clamp`,
 `expected.nudge`, `expected.plan_policy`) are re-derived from the live
 Perl logic in `t/2312-jawn-utility.t` and asserted by the crate tests.
+F3 owns the crate's own refinements and F1 owns
+`scripts/build_jawn_utility.pl`. Gate-verdict slot refunds and peer nudges
+remain caller policy in Perl.

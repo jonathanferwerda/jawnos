@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8171 - utility: opt-in Rust cutover seam (Slice F2, job 00000912)
 - v0.1.8170 - docs(a11.2): live-host measurements on dev box, box and laptop; phone gap (job 00000331)
 - docs(a11.2): record live-host measurements on dev box, box and laptop (job 00000331)
 - v0.1.8169 - utility controller (F3): caller-policy layer in jawn-utility
