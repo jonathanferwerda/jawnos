@@ -14,6 +14,8 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 use jawnql_types::Value;
 
+pub mod path_index;
+
 // ---------------------------------------------------------------------------
 // Typed logical query IR (query-core foundation, slice 703 / part 1).
 //
@@ -145,6 +147,20 @@ pub enum Plan {
         input: Box<Plan>,
         kind: SearchKind,
         query: String,
+    },
+    /// Path-index lookup over a DOCUMENT column (slice 6b): equality keys for
+    /// the matched leading paths, optional range bounds on the next path, and
+    /// the index metadata flags. See [`path_index::lower_path_index`].
+    PathIndexLookup {
+        table: String,
+        index: String,
+        keys: Vec<Value>,
+        lower: Option<Value>,
+        lower_inclusive: bool,
+        upper: Option<Value>,
+        upper_inclusive: bool,
+        multi_key: bool,
+        unique: bool,
     },
     Insert {
         table: String,

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7930 - jawnql slice 6b seam 1 (child 00000815): planner path-index lowering/matching in jawnql-planner::path_index (PathIndexSpec, match/lower to Plan::PathIndexLookup, order/group, entries); docs 12.7; t/jawnql-planner-path-index.t.
 - v0.1.7929 - Sound Patchbay zone control: mDNS zone nodes list and add as a plan zone sink (job 00000807)
 - v0.1.7928 - docs(jawn-web): A8.1/web-a81 host re-verification + blocker evidence (job 00000320) Stable 1579/0.118.581 has no launchable JawnNativeWebActivity (.so libs present); loopback Manager boot worked on pilot 1576/0.118.578 (job 00000368). Unblock is external pilot/dev APK (00000797/app-packaging) plus :45545 endpoint follow-ups; blockers already filed, no duplicate. Docs-only; corr web-a81.
 - v0.1.7927 - jawnql slice 6 part 5: typed queue ops and IR query envelope - Queue=11 (enqueue/dequeue/assistant/finish) and IrQuery=12 opcodes, queue.rs   body codecs, ServiceHandler defaults (SVC_UNSUPPORTED), ServiceCore handler_mut. - DurableHandler persists Minion jobs in the encrypted store with retries;   MemoryQueue twin; Client typed helpers; IR body v1 envelope (executor awaits   the query core). Tests and docs/jawnql.md updated; seam sent to Daphne.

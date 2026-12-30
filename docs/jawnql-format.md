@@ -847,6 +847,26 @@ crypto, page or query crate is linked.
   nested key removal (the key drops out of the key table), array shift and restore
   back to identical bytes, canonical hash and key order, and the `jawnql-types` tests
   cover the same operations in memory.
+- **Planner path indexes (`jawnql-planner::path_index`).** `PathIndexSpec` is the
+  catalog metadata of a path-expression index over a DOCUMENT column: the ordered
+  `paths` (single or compound), `multi_key` (array multi-key, `json_each` semantics),
+  `unique`, and `partial: Option<PartialCondition>` (`Exists { column, path }` or
+  `Eq { column, path, value }`), with `validate()`, `index_kind()` (`Unique`/`Partial`/
+  `Expression`) and `to_index_def()` rendering it over the existing `IndexDef`;
+  `entries(document)` extracts the typed key entries through
+  `Value::doc_index_entries`. `extract_path_predicate` pulls `doc -> path <op> literal`
+  comparisons (both operand orders, Eq/Lt/Le/Gt/Ge) out of a predicate and
+  `conjuncts` splits AND; `match_path_index` chooses the best index whose partial
+  condition is implied by the query predicates by longest equality prefix with an
+  optional range bound on the next path, reporting the residual conjuncts;
+  `lower_path_index` builds `Plan::PathIndexLookup` (`keys`, `lower`/`upper` bounds,
+  inclusive flags, `multi_key`, `unique`) wrapped in a residual `Filter` (or `None`
+  for a full scan fallback). `match_order_index` matches an all-ascending or
+  all-descending ORDER BY path prefix (reverse scan) and `match_group_index` matches
+  a GROUP BY path prefix onto non-multi-key, non-partial indexes. Crate tests cover
+  metadata/validation, predicate extraction, single/compound/unique/partial/multi-key
+  matching, residual filters, key entries and ORDER/GROUP matching; `t/jawnql-planner-path-index.t`
+  pins the module.
 - **Tests.** Crate tests in `jawnql-types` (value tags, decimal canonicalization, path
   parsing, `doc_get`/`doc_exists`/`doc_keys`/`doc_array_each`/`doc_set`/`doc_remove`,
   index-key extraction) and `jawnql-codec` (the four §12.6 vectors, every tag
@@ -856,13 +876,15 @@ crypto, page or query crate is linked.
   parsing, canonical index-key encoding/order and the SQLite JSON1 fixture) plus
   `t/jawnql-format.t` and `t/jawnql-jdoc.t`.
 - **Remaining for slice 6b (job 00000719).** Storage `DOCUMENT` column/page
-  integration, path expression indexes (single/compound/unique/partial and array
-  multi-key) matched by the planner, JSON1 functions over legacy text and native
-  documents with SQLite differential parity, migration of existing JSON columns and
-  `steps_*` views, the `JawnOS::DB` adapter and the scorecard storage/speed row. The
-  JDoc-side helpers (JSON text edge, index-key extraction/encoding/ordering, JSON1
-  value helpers, set/remove round-trip) have landed; those paths are owned with
-  slices 3/4 and are coordinated before editing.
+  integration and `doc_store` overflow wiring, JSON1 SQL dispatch in
+  `jawnql-functions` over native documents and legacy JSON text with SQLite
+  differential parity, migration of existing JSON columns and `steps_*` views
+  (schema/DataCatalog/DataQuery), the `JawnOS::DB` adapter and the scorecard
+  storage/speed row. The JDoc-side helpers (JSON text edge, index-key
+  extraction/encoding/ordering, JSON1 value helpers, set/remove round-trip) and the
+  planner path-index metadata/matching/lowering (`jawnql-planner::path_index`) have
+  landed; the storage/functions/schema paths are owned with slices 3/4 and are
+  coordinated before editing.
 
 ## 13. JSON/JSON1 differential fixture baseline
 
