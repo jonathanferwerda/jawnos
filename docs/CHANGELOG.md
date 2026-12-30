@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8039 - coding: retire the old jawnos-app sibling project
 - v0.1.8038 - automatic build from fd9703566c
 - v0.1.8037 - jawnql slice 5: block-max BM25 pruning and the Notes native FTS bridge hook (job 00000705)
 - v0.1.8036 - jawnql slice 6b storage: path-index lookup/scan/range and dynamic field helpers (job 00000719 partial)

@@ -826,8 +826,8 @@ sub coding_path($rel) {
 	return undef if $rel =~ /[\x00-\x1f"`\\\$;(){}|&<>]/;
 	my $repo = &coding_repo();
 	my $repo_real = &coding_real_path($repo);
-	# The sibling checkouts the house also works in (jawnos-app, jawnos-website)
-	# and their worktrees are reachable too: an absolute path in one resolves to
+	# The sibling checkout the house also works in (jawnos-website) and its
+	# worktrees is reachable too: an absolute path in one resolves to
 	# its real path (not repo-relative); everything else outside the repo is
 	# still refused instead of being flattened into a folder under the repo.
 	my $sibling_root = '';

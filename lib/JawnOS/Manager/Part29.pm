@@ -3792,7 +3792,7 @@ sub coding_rel($rel) {
 
 # The key a touched path is recorded under: repo-relative for a file in the run's
 # own checkout (the commit pathspec expects that), the absolute real path for a
-# file in a sibling checkout (jawnos-app, jawnos-website) or one of its worktrees.
+# file in a sibling checkout (jawnos-website) or one of its worktrees.
 sub coding_touch_key($abs) {
 	return '' unless defined $abs && length $abs;
 	my $repo = coding_repo();
@@ -4024,7 +4024,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		my $repo_real = &subs::coding_real_path($repo_now);
 		return '' unless length $repo_real;
 		# The checkout root this path belongs to: the run's own repo, or a sibling
-		# checkout (jawnos-app, jawnos-website) or one of their worktrees.
+		# checkout (jawnos-website) or one of its worktrees.
 		my $root_real = length($abs // '') ? &subs::coding_root_for($abs) : $repo_real;
 		return '' unless length $root_real;
 		my $rel_root = length($abs // '') && $root_real ne $repo_real ? substr($abs, length($root_real)) : $rel;

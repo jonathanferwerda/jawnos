@@ -16,11 +16,8 @@ use File::Slurp qw(read_file);
 use RepoSource;
 
 my $root = repo_root();
-# The app fork sits beside this checkout. A task that edits the app keeps its
-# worktree under ~/jawnos-app/worktrees/<task>; prefer it while it exists, so
-# an unlanded app change is checked here, and fall back to the primary fork.
-my $app_dir = "$ENV{'HOME'}/jawnos-app/worktrees/power-phone-profiles";
-$app_dir = "$ENV{'HOME'}/jawnos-app/termux-app" unless -d $app_dir;
+# The Android app lives at android/ in this tree.
+my $app_dir = "$root/android";
 require "$root/lib/JawnOS/Domain/PhoneSettings.pm";
 
 no warnings 'redefine';

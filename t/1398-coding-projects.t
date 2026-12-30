@@ -203,18 +203,16 @@ subtest 'sibling checkouts are built-in projects and resolve as path roots' => s
 
 	my $list = &subs::coding_project_list();
 	my ($a) = grep { $_->{'name'} eq 'jawnos-app' } @{$list};
-	ok($a, 'the app checkout lists as a built-in project');
-	is($a->{'path'}, $app, 'at ~/jawnos-app/termux-app');
-	is($a->{'base_ref'}, 'jawnos', 'branching from its jawnos branch');
+	ok(!$a, 'the old jawnos-app checkout is no longer a built-in project');
 	my ($w) = grep { $_->{'name'} eq 'jawnos-website' } @{$list};
 	ok($w, 'the website lists as a built-in project');
 	is($w->{'base_ref'}, 'main', 'branching from main');
 
 	my @roots = &subs::coding_sibling_roots();
-	ok((grep { $_ eq $app } @roots), 'the app checkout is a sibling root');
-	ok((grep { $_ eq $site } @roots), 'and the website');
-	is(&subs::coding_root_for("$app/app/src/main/Java.java"), $app,
-		'a path in the app checkout resolves to the app root');
+	ok(!(grep { $_ eq $app } @roots), 'the old app checkout is not a sibling root');
+	ok((grep { $_ eq $site } @roots), 'the website is a sibling root');
+	is(&subs::coding_root_for("$site/app/src/main/Java.java"), $site,
+		'a path in the website checkout resolves to the website root');
 	is(&subs::coding_root_for("$home/jawnos/lib/Thing.pm"), "$home/jawnos",
 		'and a path in the run own repo resolves to that repo');
 };

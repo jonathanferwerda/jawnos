@@ -2302,13 +2302,12 @@ sub coding_project_default {
 		base_ref => 'origin/working', kind => 'jawnos', test_command => '' };
 }
 
-# The sibling checkouts the house also works in (the Android app fork and the
-# website). Each is a built-in plain project while its folder is there: the
-# app branches from its jawnos branch, the website from main.
+# The sibling checkout the house also works in (the website). It is a built-in
+# plain project while its folder is there, branching from main. The Android app
+# now lives at android/ in this tree.
 sub coding_project_siblings {
 	my @out;
 	for my $spec (
-		[ 'jawnos-app', 'JawnOS App', '~/jawnos-app/termux-app', 'jawnos' ],
 		[ 'jawnos-website', 'JawnOS Website', '~/jawnos-website', 'main' ],
 	) {
 		my ($name, $label, $path, $base) = @$spec;
@@ -2320,9 +2319,8 @@ sub coding_project_siblings {
 	return @out;
 }
 
-# Every sibling root a Coding path may name beyond the run's own repo: the app
-# checkout with its ~/jawnos-app/worktrees worktrees, and the website with its
-# own worktree list. Real paths, longest first.
+# Every sibling root a Coding path may name beyond the run's own repo: the
+# website with its own worktree list. Real paths, longest first.
 sub coding_sibling_roots {
 	my @roots;
 	my %seen;
@@ -2334,7 +2332,6 @@ sub coding_sibling_roots {
 		push @roots, $real unless $seen{$real}++;
 	};
 	for my $spec (
-		'~/jawnos-app/termux-app',
 		'~/jawnos-website',
 	) {
 		my $primary = &subs::home($spec);
@@ -2368,14 +2365,12 @@ sub coding_root_for {
 	return '';
 }
 
-# The sibling checkouts the house also works in (the Android app fork and the
-# website). Each is a built-in plain project while its folder is there: the
-# app branches from its jawnos branch and keeps its worktrees in
-# ~/jawnos-app/worktrees, the website from main.
+# The sibling checkout the house also works in (the website). It is a built-in
+# plain project while its folder is there, branching from main. The Android app
+# now lives at android/ in this tree.
 sub coding_project_siblings {
 	my @out;
 	for my $spec (
-		[ 'jawnos-app', 'JawnOS App', '~/jawnos-app/termux-app', 'jawnos' ],
 		[ 'jawnos-website', 'JawnOS Website', '~/jawnos-website', 'main' ],
 	) {
 		my ($name, $label, $path, $base) = @$spec;

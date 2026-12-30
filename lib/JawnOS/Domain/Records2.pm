@@ -537,8 +537,8 @@ sub coding_verify_text {
 	return '' unless defined $content && length $content;
 	my $repo = &error_watch_repo();
 	return '' unless -f "$repo/scripts/verify_change.pl";
-	# A file in a sibling checkout (jawnos-app, jawnos-website) or one of their
-	# worktrees is not governed by the house verifier: its own toolchain checks it.
+	# A file in a sibling checkout (jawnos-website) or one of its worktrees is
+	# not governed by the house verifier: its own toolchain checks it.
 	if (defined $abs && length $abs) {
 		my $repo_real = Cwd::abs_path($repo);
 		$repo_real = $repo unless defined $repo_real && length $repo_real;
