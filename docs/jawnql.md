@@ -809,7 +809,7 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   commit is never skipped on the next reopen. The deterministic regressions
   `checkpoint_recycle_reopen_append_is_not_lost` run un-ignored in both
   `jawnql-txn` (`durable.rs`, v0.1.7933) and `jawnql-storage` (`lib.rs`,
-  job 00000811; `t/jawnql-storage-core.t` pins the name and the 30-test count).
+  job 00000811; `t/jawnql-storage-core.t` pins the name and the test count).
 - **Slice 5 FTS (705, v0.1.7843 + part 2):** `jawnql-fts` — unicode61
   tokenizer, positional inverted index, BM25, AND/OR/NOT/phrase/prefix
   grammar, int8 quantized vectors with exact rerank, and persisted
@@ -1129,7 +1129,9 @@ cache landed in the `v0.1.7979` seam.
   (Decimal/Uuid/Time, v0.1.7901) in the row match; the WAL-LSN checkpoint-recycle
   remainder has since closed (jobs 702/00000811: storage floor + mirrored
   regressions in jawnql-storage and jawnql-txn).
-  Remaining for 703: persistent catalog/DDL/ALTER on the store, B+tree indexes
+  Remaining for 703: persistent catalog/DDL/ALTER on the store (the compact
+  row codec and the order-preserving `encode_index_key` in `row.rs` landed
+  with jobs 703/00000795; B+tree indexes using that key encoding remain), B+tree indexes
   (composite/unique/partial/expression, prefix-compressed keys), planner
   equality/range/order/covering paths plus a prepared plan cache, storage-backed
   scan/insert/update/delete and the direct typed CRUD API, SQL AST to IR lowering
@@ -1213,7 +1215,7 @@ Windows, Android, docs and help.
   The `jawnql-txn` test was un-ignored in v0.1.7933, and job 00000811 adds
   the mirror regression at the storage layer itself (`Store::open` floor,
   WAL-only post-recycle commit recovered on the next reopen);
-  `cargo test -p jawnql-storage` is 30 passed and `t/jawnql-storage-core.t`
+  `cargo test -p jawnql-storage` is 32 passed and `t/jawnql-storage-core.t`
   pins both. No WAL format change: the persisted checkpoint LSN is already
   the durable high-water mark.
 **Slice 6 service part 5 (2026-12-29, job 706, branch `agent/jawnql-service`).**

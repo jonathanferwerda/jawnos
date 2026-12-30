@@ -46,6 +46,77 @@ pub fn encode_row(row: &Row) -> Vec<u8> {
     out
 }
 
+/// Encode a composite index key whose **byte order is value order** for the
+/// scalar types (decision 15): B-tree pages can compare keys with a plain
+/// memcmp. Type-tag order is Null/`None` < Bool < Int < Float < Time < Text
+/// < Bytes < Uuid; within a type the payload is order-preserving (ints/times
+/// as sign-flipped big-endian, floats via the total-order bit transform,
+/// text/bytes with `0x00` escaped as `0x00 0xFF`
+/// and terminated by `0x00 0x00`).
+///
+/// Decimal, Array and Object have no cheap total order here, so they fall
+/// back to the tagged [`encode_value`] bytes after tag `0x80`: deterministic
+/// and equality-preserving (equal values encode equally, distinct tags keep
+/// cross-type keys unequal), but their relative order is encoding order,
+/// not numeric order. Keys are encode-only: they exist for comparison, not
+/// decoding; a shorter composite key that is a prefix of a longer one sorts
+/// first.
+pub fn encode_index_key(values: &[Option<Value>]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for value in values {
+        match value {
+            None => out.push(0x00),
+            Some(Value::Null) => out.push(0x00),
+            Some(Value::Bool(b)) => {
+                out.push(0x10);
+                out.push(*b as u8);
+            }
+            Some(Value::Int(i)) => {
+                out.push(0x20);
+                out.extend_from_slice(&((*i as u64) ^ 0x8000_0000_0000_0000).to_be_bytes());
+            }
+            Some(Value::Float(f)) => {
+                out.push(0x30);
+                let bits = f.to_bits();
+                let ordered = if bits & (1u64 << 63) != 0 { !bits } else { bits | (1u64 << 63) };
+                out.extend_from_slice(&ordered.to_be_bytes());
+            }
+            Some(Value::Time(ms)) => {
+                out.push(0x40);
+                out.extend_from_slice(&((*ms as u64) ^ 0x8000_0000_0000_0000).to_be_bytes());
+            }
+            Some(Value::Text(s)) => {
+                out.push(0x50);
+                encode_index_bytes(&mut out, s.as_bytes());
+            }
+            Some(Value::Bytes(b)) => {
+                out.push(0x60);
+                encode_index_bytes(&mut out, b);
+            }
+            Some(Value::Uuid(bytes)) => {
+                out.push(0x70);
+                out.extend_from_slice(bytes);
+            }
+            Some(other @ (Value::Decimal(_) | Value::Array(_) | Value::Object(_))) => {
+                out.push(0x80);
+                encode_value(&mut out, other);
+            }
+        }
+    }
+    out
+}
+
+fn encode_index_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
+    for &b in bytes {
+        if b == 0 {
+            out.extend_from_slice(&[0x00, 0xff]);
+        } else {
+            out.push(b);
+        }
+    }
+    out.extend_from_slice(&[0x00, 0x00]);
+}
+
 /// Decode a row produced by [`encode_row`]. Corrupt or truncated input returns
 /// a stable `ROW_CORRUPT` error rather than panicking.
 pub fn decode_row(buf: &[u8]) -> Result<Row, StorageError> {
@@ -294,7 +365,7 @@ fn unzigzag(z: u64) -> i64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{decode_row, encode_row, get_uvarint, put_uvarint, unzigzag, zigzag};
+    use super::{decode_row, encode_index_key, encode_row, get_uvarint, put_uvarint, unzigzag, zigzag};
     use jawnql_types::{Decimal, Row, Value};
 
     fn rt(row: Row) -> Row {
@@ -398,6 +469,73 @@ mod tests {
         assert_eq!(bytes, vec![0x02, 0x00, 0x02, 0x02, 0x02, 0x04]);
         let back = decode_row(&bytes).expect("decode");
         assert_eq!(back, row);
+    }
+
+    #[test]
+    fn index_key_byte_order_matches_scalar_value_order() {
+        // Each chain must encode in strictly increasing byte (memcmp) order.
+        let chains: Vec<Vec<Option<Value>>> = vec![
+            vec![None, Some(Value::Bool(false)), Some(Value::Bool(true))],
+            vec![
+                Some(Value::Int(i64::MIN)),
+                Some(Value::Int(-1)),
+                Some(Value::Int(0)),
+                Some(Value::Int(42)),
+                Some(Value::Int(i64::MAX)),
+            ],
+            vec![
+                Some(Value::Float(f64::NEG_INFINITY)),
+                Some(Value::Float(-2.5)),
+                Some(Value::Float(0.0)),
+                Some(Value::Float(1.5)),
+                Some(Value::Float(f64::INFINITY)),
+            ],
+            vec![
+                Some(Value::Text(String::new())),
+                Some(Value::Text("a".to_string())),
+                Some(Value::Text("a\u{0}b".to_string())),
+                Some(Value::Text("aa".to_string())),
+                Some(Value::Text("b".to_string())),
+            ],
+            vec![
+                Some(Value::Bytes(vec![])),
+                Some(Value::Bytes(vec![0])),
+                Some(Value::Bytes(vec![0, 0])),
+                Some(Value::Bytes(vec![1])),
+            ],
+            vec![Some(Value::Time(-5)), Some(Value::Time(0)), Some(Value::Time(5))],
+        ];
+        for chain in &chains {
+            let keys: Vec<Vec<u8>> = chain.iter().map(|v| encode_index_key(std::slice::from_ref(v))).collect();
+            for pair in keys.windows(2) {
+                assert!(pair[0] < pair[1], "keys out of order: {:?} !< {:?}", pair[0], pair[1]);
+            }
+        }
+        // Cross-type tag order: Null < Bool < Int < Float.
+        let ordered = [
+            encode_index_key(&[None]),
+            encode_index_key(&[Some(Value::Bool(true))]),
+            encode_index_key(&[Some(Value::Int(i64::MIN))]),
+            encode_index_key(&[Some(Value::Float(f64::NEG_INFINITY))]),
+        ];
+        for pair in ordered.windows(2) {
+            assert!(pair[0] < pair[1]);
+        }
+    }
+
+    #[test]
+    fn index_key_composite_prefix_and_equality() {
+        let a = vec![Some(Value::Int(1)), Some(Value::Text("x".to_string()))];
+        let b = vec![Some(Value::Int(1)), Some(Value::Text("y".to_string()))];
+        let prefix = vec![Some(Value::Int(1))];
+        assert_eq!(encode_index_key(&a), encode_index_key(&a), "equal keys encode equally");
+        assert!(encode_index_key(&a) < encode_index_key(&b));
+        assert!(encode_index_key(&prefix) < encode_index_key(&a), "a strict prefix sorts first");
+        // None and Some(Null) are the same key byte.
+        assert_eq!(encode_index_key(&[None]), encode_index_key(&[Some(Value::Null)]));
+        // Fallback types are deterministic even though not order-meaningful.
+        let d = vec![Some(Value::Decimal(Decimal::new(2, true, 12345)))];
+        assert_eq!(encode_index_key(&d), encode_index_key(&d));
     }
 
     #[test]

@@ -27,6 +27,7 @@ sub slurp {
 }
 
 my $lib = slurp("$crate/src/lib.rs");
+my $row = slurp("$crate/src/row.rs");
 my $cargo_toml = slurp("$crate/Cargo.toml");
 like($cargo_toml, qr/^name = "jawnql-storage"$/m, 'the crate manifest names jawnql-storage');
 like($cargo_toml, qr/jawnql-crypto = \{ path = "\.\.\/jawnql-crypto" \}/, 'storage depends on jawnql-crypto');
@@ -70,6 +71,7 @@ like($lib, qr/pub fn set_cache_limit_bytes\(&self, limit_bytes: usize\)/, 'the c
 like($lib, qr/pub fn cache_stats\(&self\) -> CacheStats/, 'cache stats are exposed');
 like($lib, qr/fn cache_stats_report_hits_misses_and_resize_evicts_clean_pages/, 'a test pins stats, hits/misses and resize eviction');
 like($lib, qr/fn commit_over_cache_limit_checkpoints_and_recycles_the_wal/, 'a test pins checkpoint-on-over-cap');
+like($row, qr/pub fn encode_index_key/, 'the row codec exposes the order-preserving index-key encoder (job 00000795)');
 like($lib, qr/fn checkpoint_recycle_reopen_append_is_not_lost/, 'a test pins the WAL-LSN floor across checkpoint recycle/reopen (job 00000811)');
 
 my $cargo = $ENV{'CARGO'} || '';
@@ -82,7 +84,7 @@ SKIP: {
 	skip 'no cargo toolchain on this machine', 2 unless length $cargo;
 	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawnql-storage 2>&1`;
 	is($? >> 8, 0, 'cargo test -p jawnql-storage passes') or diag($out);
-	like($out, qr/test result: ok\. (?:30) passed/, 'the storage crate unit tests passed');
+	like($out, qr/test result: ok\. (?:32) passed/, 'the storage crate unit tests passed');
 }
 
 done_testing();
