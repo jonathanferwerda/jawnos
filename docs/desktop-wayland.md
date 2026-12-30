@@ -377,9 +377,9 @@ restarts LightDM (`--no-restart`/`--dry-run` skip the system commands).
 `desktop/install.sh` links it into `~/.local/bin` (alongside the fuzzel
 desktop-entry override it copies into `~/.local/share/applications`). Session
 names: `jawnos-compositor` (the compositor entry), `sway` (`jawnos`, the Sway
-fallback) and `xfce`. It refuses a target whose
-`/usr/share/wayland-sessions/<id>.desktop` entry is missing unless `--force` is
-passed. System files it cannot write itself are written through `sudo`; the
+fallback) and `xfce`. It refuses a target whose `<id>.desktop` entry is
+missing from both `/usr/share/wayland-sessions` and `/usr/share/xsessions`
+(XFCE's `xfce.desktop` lives in xsessions) unless `--force` is passed. System files it cannot write itself are written through `sudo`; the
 desktop user's `~/.dmrc` stays owned by that user. Tests:
 `t/jawnos-compositor-session.t`.
 

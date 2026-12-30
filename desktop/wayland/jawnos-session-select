@@ -6,7 +6,7 @@ LightDM picks a session from three places: /etc/lightdm/lightdm.conf
 ~/.dmrc (Session=). Switching back from the compositor also needs the
 accounts-daemon cache refreshed before LightDM restarts, or LightDM can
 relaunch the previous session. This helper checks the target session's
-wayland-sessions desktop entry, sets all three, refreshes accounts-daemon
+wayland-sessions or xsessions desktop entry, sets all three, refreshes accounts-daemon
 and restarts LightDM.
 
     jawnos-session-select jawnos-compositor
@@ -156,14 +156,19 @@ def main(argv=None):
     parser.add_argument("--sessions-dir",
                         default=os.environ.get("JAWNOS_WAYLAND_SESSIONS_DIR",
                                                "/usr/share/wayland-sessions"),
-                        help="where LightDM finds <session>.desktop entries")
+                        help="where LightDM finds Wayland <session>.desktop entries")
+    parser.add_argument("--xsessions-dir",
+                        default=os.environ.get("JAWNOS_XSESSIONS_DIR",
+                                               "/usr/share/xsessions"),
+                        help="where LightDM finds X11 <session>.desktop entries")
     args = parser.parse_args(argv)
 
     target = SESSIONS[args.session]
-    entry = os.path.join(args.sessions_dir, target + ".desktop")
-    if not args.force and not os.path.isfile(entry):
-        print("jawnos-session-select: no session entry at %s; install it or pass --force"
-              % entry, file=sys.stderr)
+    entries = [os.path.join(args.sessions_dir, target + ".desktop"),
+               os.path.join(args.xsessions_dir, target + ".desktop")]
+    if not args.force and not any(os.path.isfile(entry) for entry in entries):
+        print("jawnos-session-select: no session entry at %s or %s; install it or pass --force"
+              % (entries[0], entries[1]), file=sys.stderr)
         return 1
     home = user_home(args.user)
     accounts_file = (args.accounts_file
