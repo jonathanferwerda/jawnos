@@ -117,9 +117,10 @@ public class JawnWebViewActivity extends Activity {
     private boolean pendingLocationStart = false;
     // Native update poll: ask the page every 30s to check /manager/health
     // for a new build (see pokeManagerHealthCheck). The Handler is not
-    // paused by onPause the way the WebView's timers are, and onResume pokes
-    // once more, so a build that landed while the app was away raises the
-    // page's press-to-update pill without reopening the app.
+    // paused by onPause the way the WebView's timers are, so onPause cancels
+    // it and onResume pokes once more and re-arms it: a build that landed
+    // while the app was away still raises the page's press-to-update pill
+    // without reopening the app, and nothing polls in the background.
     private final Handler updatePollHandler = new Handler(Looper.getMainLooper());
     private final Runnable updatePoll = new Runnable() {
         @Override public void run() {
@@ -137,6 +138,43 @@ public class JawnWebViewActivity extends Activity {
                 null);
         } catch (Throwable ignored) {
         }
+    }
+
+    /** Pause the WebView a beat after the hidden visibility event is queued
+     *  (the page gets to run its hidden handlers first). Checked again when the
+     *  beat fires so a quick resume is never undone. */
+    private final Runnable pauseWebView = new Runnable() {
+        @Override public void run() {
+            if (isResumed || mediaPlaying) return;
+            if (web != null) {
+                web.onPause();
+                web.pauseTimers();
+            }
+        }
+    };
+
+    /** Tell the page it is hidden/visible the way a browser would. The system
+     *  WebView never fires visibilitychange or pagehide when the screen turns
+     *  off, so the page's own visibility-driven pauses and its webui_visibility
+     *  presence never ran. Patch document.hidden/visibilityState once, then
+     *  dispatch the same events a tab switch does. Skip this while a track
+     *  plays: the page must stay awake to keep the audio. */
+    private void setPageVisible(boolean visible) {
+        if (web == null) return;
+        String js = "(function(){try{"
+            + "var d=document;"
+            + "if(!d.__jawnVisHooked){d.__jawnVisHooked=true;"
+            + "try{Object.defineProperty(d,'hidden',{configurable:true,get:function(){"
+            + "return d.__jawnNativeVisible===false;}});}catch(e){}"
+            + "try{Object.defineProperty(d,'visibilityState',{configurable:true,get:function(){"
+            + "return d.__jawnNativeVisible===false?'hidden':'visible';}});}catch(e){}}"
+            + "d.__jawnNativeVisible=" + (visible ? "true" : "false") + ";"
+            + "try{d.dispatchEvent(new Event('visibilitychange'));}catch(e){}"
+            + (visible
+                ? "try{window.dispatchEvent(new Event('pageshow'));}catch(e){}"
+                : "try{window.dispatchEvent(new Event('pagehide'));}catch(e){}")
+            + "}catch(e){}})();";
+        try { web.evaluateJavascript(js, null); } catch (Throwable ignored) { }
     }
     // A launch bumps this; only the newest waiter may load its URL. A superseded
     // wait must not replace a page the person has since opened.
@@ -654,8 +692,9 @@ public class JawnWebViewActivity extends Activity {
             if (!playing && !isResumed) {
                 runOnUiThread(() -> {
                     if (!isResumed && web != null) {
-                        web.onPause();
-                        web.pauseTimers();
+                        setPageVisible(false);
+                        web.removeCallbacks(pauseWebView);
+                        web.postDelayed(pauseWebView, 150L);
                     }
                 });
             }
@@ -1476,8 +1515,10 @@ public class JawnWebViewActivity extends Activity {
             // sockets when it becomes visible again (websocket.js wakes on
             // visibilitychange/focus/pageshow/resume), so a full reload here only
             // lost the open windows and flashed the splash on every wake.
+            web.removeCallbacks(pauseWebView);
             web.resumeTimers();
             web.onResume();
+            setPageVisible(true);
             // Catch one update check up at once (timers were paused while
             // away), then keep the native 30s poll armed.
             pokeManagerHealthCheck();
@@ -1491,6 +1532,9 @@ public class JawnWebViewActivity extends Activity {
 
     protected void onPause() {
         isResumed = false;
+        // The WebView's timers pause below; the native Handler does not, so
+        // cancel the 30s update poll here (onResume re-arms it).
+        updatePollHandler.removeCallbacks(updatePoll);
         JawnCompanionOverlay.onManagerFocus(this, false);
         if (nfc != null) nfc.onPause();
         if (contacts != null) contacts.onPause();
@@ -1504,10 +1548,14 @@ public class JawnWebViewActivity extends Activity {
             // the queue with it; the page releases this through JawnMedia when
             // playback really ends, and the timers stop then.
             if (!mediaPlaying) {
-                web.onPause();
-                // Stop the page's timers entirely while it is off-screen rather
-                // than letting the WebView keep them warm.
-                web.pauseTimers();
+                // The system WebView reports the page as visible until it is
+                // destroyed, even with the screen off; tell the page the way a
+                // browser would so its idle-pause and presence stop, then pause
+                // the WebView's timers entirely while it is off-screen rather
+                // than letting them stay warm.
+                setPageVisible(false);
+                web.removeCallbacks(pauseWebView);
+                web.postDelayed(pauseWebView, 150L);
             }
         }
         super.onPause();

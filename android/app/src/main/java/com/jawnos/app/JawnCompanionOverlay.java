@@ -100,6 +100,9 @@ public final class JawnCompanionOverlay {
     private static WebView web;
     private static WindowManager.LayoutParams params;
     private static ScreenReceiver screenReceiver;
+    /** Whether the display is on: the screen receiver pauses the overlay's own
+        polls while it is off and resumes them on screen on. */
+    private static boolean screenOn = true;
     private static WebView managerPage;
     private static int managerOriginX;
     private static int managerOriginY;
@@ -748,6 +751,7 @@ public final class JawnCompanionOverlay {
     }
 
     private static void startImePoll() {
+        if (!screenOn) { return; }
         lastPolledIme = -1;
         ui.removeCallbacks(imePoll);
         ui.postDelayed(imePoll, 800);
@@ -3317,6 +3321,7 @@ public final class JawnCompanionOverlay {
     /** The polled bubble row, on the WebUI's cadence. One fetch at a time; a
      *  failed fetch does not set the at-load baseline and retries in 10s. */
     private static void startBubblePoll() {
+        if (!screenOn) { return; }
         if (bubblePoll != null) { return; }
         final int generation = ++bubblePollGeneration;
         Runnable poll = new Runnable() {
@@ -6665,6 +6670,11 @@ public final class JawnCompanionOverlay {
 
     private static void startScreenReceiver(Context context) {
         if (screenReceiver != null) { return; }
+        try {
+            android.os.PowerManager pm =
+                (android.os.PowerManager) context.getSystemService(Context.POWER_SERVICE);
+            screenOn = pm == null || pm.isInteractive();
+        } catch (Throwable ignored) { screenOn = true; }
         ScreenReceiver receiver = new ScreenReceiver();
         IntentFilter filter = new IntentFilter();
         filter.addAction(Intent.ACTION_SCREEN_ON);
@@ -6689,9 +6699,25 @@ public final class JawnCompanionOverlay {
         @Override public void onReceive(Context context, Intent intent) {
             if (web == null) { return; }
             String action = intent == null ? "" : intent.getAction();
-            if (Intent.ACTION_SCREEN_OFF.equals(action)) { web.onPause(); }
+            if (Intent.ACTION_SCREEN_OFF.equals(action)) {
+                // Nothing the face polls can be seen with the screen off, and
+                // the Handler polls (the WebView's own timers are paused by the
+                // activity) otherwise keep waking the CPU all night.
+                screenOn = false;
+                stopImePoll();
+                stopBubblePoll();
+                web.onPause();
+            }
             else if (Intent.ACTION_SCREEN_ON.equals(action)
-                    || Intent.ACTION_USER_PRESENT.equals(action)) { web.onResume(); }
+                    || Intent.ACTION_USER_PRESENT.equals(action)) {
+                if (screenOn) { return; }
+                screenOn = true;
+                web.onResume();
+                if (web.getVisibility() == View.VISIBLE) {
+                    startImePoll();
+                    startBubblePoll();
+                }
+            }
         }
     }
 }

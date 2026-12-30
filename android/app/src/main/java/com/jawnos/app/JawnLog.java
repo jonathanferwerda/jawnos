@@ -19,7 +19,10 @@ public class JawnLog {
 
     private static final long CAP_BYTES = 20L * 1024 * 1024;
     private static final long KEEP_BYTES = 5L * 1024 * 1024;
-    private static final long CHECK_INTERVAL_MS = 60000L;
+    // Checking the file length is cheap, but a wake-up every minute adds up
+    // over a day in the background; the cap is 20 MB and the log grows by a
+    // few KB per event, so five minutes is still prompt.
+    private static final long CHECK_INTERVAL_MS = 5 * 60000L;
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static Runnable trimmer;

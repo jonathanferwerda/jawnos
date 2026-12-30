@@ -22,6 +22,24 @@
   The Dashboard's two-second status poll reuses one daemon thread instead of
   starting a new one each tick.
 
+## Battery: background polling and the screen-off WebView pause (2026-12-30)
+
+- **`JawnWebViewActivity` cancels the 30s `updatePollHandler` poll in
+  `onPause()`** and re-arms it in `onResume()`; it used to keep re-posting
+  through the background until `onDestroy`.
+- **The page is told it is hidden/visible on pause/resume.** The system WebView
+  never fires `visibilitychange`/`pagehide` on screen off, so `setPageVisible()`
+  patches `document.hidden`/`visibilityState` once and dispatches the events (a
+  synthetic `pagehide` on hidden, `pageshow` on visible); the WebView's own
+  pause and `pauseTimers()` follow 150 ms later so the page's hidden handlers
+  run first. Both are skipped while `JawnMedia.playing` is true, and the pause
+  runs when a track ends off-screen.
+- **`JawnCompanionOverlay` stops its bubble and IME polls while the screen is
+  off** (`screenOn`, read from `PowerManager` when the receiver starts and
+  updated by the screen receiver); screen-on re-arms them only when the overlay
+  view is visible.
+- **`JawnLog` trims the log on a 5-minute beat (was 60s).**
+
 ## Moved into the jawnos monorepo (2026-12-30)
 
 - **The app tree now lives at `android/` in the jawnos repository.** The Android
