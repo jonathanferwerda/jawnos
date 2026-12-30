@@ -842,8 +842,11 @@ crypto, page or query crate is linked.
 - **Path updates and removal (`Value::doc_set`/`Value::doc_remove`).** `doc_remove`
   drops an object key (canonical sorted order kept), removes an array element and
   shifts later elements down, returns the removed value or `None` for a missing path,
-  and refuses to remove the root; crate tests round-trip `doc_set`/`doc_remove` through
-  JDoc encode/decode and assert the canonical hash and ordering.
+  and refuses to remove the root; the `jdoc_ops` test
+  `doc_set_and_remove_roundtrip_preserves_canonical_hash_and_order` pins path set,
+  nested key removal (the key drops out of the key table), array shift and restore
+  back to identical bytes, canonical hash and key order, and the `jawnql-types` tests
+  cover the same operations in memory.
 - **Tests.** Crate tests in `jawnql-types` (value tags, decimal canonicalization, path
   parsing, `doc_get`/`doc_exists`/`doc_keys`/`doc_array_each`/`doc_set`/`doc_remove`,
   index-key extraction) and `jawnql-codec` (the four §12.6 vectors, every tag
