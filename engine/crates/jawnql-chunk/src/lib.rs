@@ -19,10 +19,12 @@
 //!   incompressible chunks (chunk-size random data) stay raw and are
 //!   flagged, exactly the per-collection policy hook the slice calls
 //!   for.
-//! * **Envelope keys.** A chunk-store-wide DEK is never stored beside
-//!   chunks: [`EnvelopeWrap`] records are `(device_id, wrapped_dek)`
-//!   pairs the key holder (service slice) mints and rotates; rotating
-//!   replaces the wrap set without touching chunk bytes.
+//! * **Envelope keys.** An encrypted store owns a random DEK and derives
+//!   its keyed-id key from it. [`EnvelopeWrap`] records are
+//!   `(device_id, wrapped_dek)` AEAD wraps under device/machine KEKs;
+//!   [`ChunkStore::seal_envelope`], [`ChunkStore::open_envelope`] and
+//!   [`ChunkStore::rekey_envelope`] implement enrollment, use and rotation,
+//!   while revocation removes one wrap without touching chunk bytes.
 //! * **Bounded leaf cache.** [`BoundedCache`] is the placement half a
 //!   leaf runs locally: LRU eviction under a byte budget, so cold
 //!   collections live on the hub while the leaf keeps a bounded working
@@ -43,6 +45,11 @@
 //! Hub query serving sits in the service slice; this crate supplies the
 //! role/hub ordering and the chunk store those roles move around.
 
+use hmac::{Hmac, Mac};
+use jawnql_crypto::{
+    open as aead_open, seal_random as aead_seal_random, CipherSuite, FileDek,
+};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 
@@ -60,8 +67,10 @@ pub type ChunkId = [u8; 16];
 pub enum ChunkError {
     /// A manifest referenced a chunk the store no longer holds.
     MissingChunk(ChunkId),
-    /// Stored payload failed its codec decode.
+    /// Stored payload failed its codec decode or authentication.
     CorruptChunk(String),
+    /// Key generation, wrapping or opening failed.
+    Crypto(String),
 }
 
 impl ChunkError {
@@ -70,6 +79,7 @@ impl ChunkError {
         match self {
             ChunkError::MissingChunk(_) => "CHUNK_MISSING",
             ChunkError::CorruptChunk(_) => "CHUNK_CORRUPT",
+            ChunkError::Crypto(_) => "CHUNK_CRYPTO",
         }
     }
 }
@@ -81,6 +91,7 @@ impl fmt::Display for ChunkError {
                 write!(f, "chunk {} missing from store", hex_id(id))
             }
             ChunkError::CorruptChunk(msg) => write!(f, "chunk corrupt: {}", msg),
+        ChunkError::Crypto(msg) => write!(f, "chunk crypto failed: {}", msg),
         }
     }
 }
@@ -176,6 +187,98 @@ pub fn chunk_id(data: &[u8]) -> ChunkId {
     id[..8].copy_from_slice(&xxhash64(0, data).to_le_bytes());
     id[8..].copy_from_slice(&xxhash64(1, data).to_le_bytes());
     id
+}
+
+const CHUNK_NONCE_LEN: usize = jawnql_crypto::NONCE_LEN;
+const CHUNK_TAG_LEN: usize = jawnql_crypto::TAG_LEN;
+const CHUNK_ID_KEY_DOMAIN: &[u8] = b"jawnql-chunk-id-key-v1";
+const CHUNK_ID_HMAC_DOMAIN: &[u8] = b"jawnql-chunk-id-v1";
+const CHUNK_AAD_DOMAIN: &[u8] = b"jawnql-chunk-v1";
+const ENVELOPE_AAD_DOMAIN: &[u8] = b"jawnql-envelope-v1";
+
+type HmacSha256 = Hmac<Sha256>;
+
+/// Keyed content address: HMAC-SHA256 truncated to the 16-byte chunk id.
+/// Unlike [`chunk_id`], this does not let someone who holds a chunk id test
+/// whether a known plaintext is present without the chunk-id key.
+pub fn keyed_chunk_id(key: &[u8; 32], data: &[u8]) -> ChunkId {
+    let mut mac = HmacSha256::new_from_slice(key).expect("32-byte HMAC key");
+    mac.update(CHUNK_ID_HMAC_DOMAIN);
+    mac.update(data);
+    let tag = mac.finalize().into_bytes();
+    let mut id = [0u8; 16];
+    id.copy_from_slice(&tag[..16]);
+    id
+}
+
+fn derive_id_key(dek: &FileDek) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(CHUNK_ID_KEY_DOMAIN);
+    hasher.update(dek.as_bytes());
+    let digest = hasher.finalize();
+    let mut key = [0u8; 32];
+    key.copy_from_slice(&digest[..32]);
+    key
+}
+
+fn chunk_aad(id: &ChunkId, plain_len: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(CHUNK_AAD_DOMAIN.len() + 16 + 8);
+    out.extend_from_slice(CHUNK_AAD_DOMAIN);
+    out.extend_from_slice(id);
+    out.extend_from_slice(&(plain_len as u64).to_le_bytes());
+    out
+}
+
+fn envelope_aad(device_id: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(ENVELOPE_AAD_DOMAIN.len() + device_id.len());
+    out.extend_from_slice(ENVELOPE_AAD_DOMAIN);
+    out.extend_from_slice(device_id.as_bytes());
+    out
+}
+
+fn seal_dek_to_device(
+    dek: &FileDek,
+    device_key: &DeviceKey,
+    device_id: &str,
+) -> Result<Vec<u8>, ChunkError> {
+    let aad = envelope_aad(device_id);
+    let (nonce, sealed) = aead_seal_random(
+        CipherSuite::Aes256Gcm,
+        device_key.as_bytes(),
+        dek.as_bytes(),
+        &aad,
+    )
+    .map_err(|e| ChunkError::Crypto(e.to_string()))?;
+    let mut wrapped = Vec::with_capacity(CHUNK_NONCE_LEN + sealed.len());
+    wrapped.extend_from_slice(&nonce);
+    wrapped.extend_from_slice(&sealed);
+    Ok(wrapped)
+}
+
+fn open_dek_from_device(
+    wrapped: &[u8],
+    device_key: &DeviceKey,
+    device_id: &str,
+) -> Result<FileDek, ChunkError> {
+    if wrapped.len() < CHUNK_NONCE_LEN + CHUNK_TAG_LEN {
+        return Err(ChunkError::Crypto("short envelope wrap".to_string()));
+    }
+    let nonce: [u8; CHUNK_NONCE_LEN] = wrapped[..CHUNK_NONCE_LEN]
+        .try_into()
+        .map_err(|_| ChunkError::Crypto("bad envelope nonce".to_string()))?;
+    let plain = aead_open(
+        CipherSuite::Aes256Gcm,
+        device_key.as_bytes(),
+        &nonce,
+        &wrapped[CHUNK_NONCE_LEN..],
+        &envelope_aad(device_id),
+    )
+    .map_err(|e| ChunkError::Crypto(e.to_string()))?;
+    let bytes: [u8; 32] = plain
+        .as_slice()
+        .try_into()
+        .map_err(|_| ChunkError::Crypto("wrapped DEK has the wrong length".to_string()))?;
+    Ok(FileDek::from_bytes(bytes))
 }
 
 // --- content-defined chunking (gear hash) ------------------------------
@@ -288,8 +391,45 @@ pub struct Manifest {
 struct StoredChunk {
     payload: Vec<u8>,
     compressed: bool,
+    encrypted: bool,
     plain_len: usize,
     refs: usize,
+}
+
+#[derive(Debug)]
+struct ChunkCipher {
+    dek: FileDek,
+    id_key: [u8; 32],
+}
+
+/// A device/machine key-encryption key used to wrap a chunk-store DEK.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DeviceKey([u8; 32]);
+
+impl DeviceKey {
+    /// Generate a random device/machine KEK.
+    pub fn generate() -> Result<Self, ChunkError> {
+        let mut bytes = [0u8; 32];
+        jawnql_crypto::fill_random(&mut bytes)
+            .map_err(|e| ChunkError::Crypto(e.to_string()))?;
+        Ok(Self(bytes))
+    }
+
+    /// Load an existing 32-byte device/machine key.
+    pub fn from_bytes(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+
+    /// Raw key bytes for the AEAD wrapper.
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+}
+
+impl fmt::Debug for DeviceKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("DeviceKey(redacted)")
+    }
 }
 
 /// One envelope-key wrap: a device's wrapped copy of the store DEK.
@@ -306,12 +446,33 @@ pub struct EnvelopeWrap {
 pub struct ChunkStore {
     chunks: BTreeMap<ChunkId, StoredChunk>,
     envelopes: Vec<EnvelopeWrap>,
+    cipher: Option<ChunkCipher>,
 }
 
 impl ChunkStore {
-    /// An empty store.
+    /// An empty, unencrypted store (unit tests and explicit raw mode).
     pub fn new() -> Self {
         ChunkStore::default()
+    }
+
+    /// An encrypted store using an existing chunk DEK. The DEK also derives
+    /// the separate keyed-chunk-id key.
+    pub fn with_dek(dek: FileDek) -> Self {
+        let id_key = derive_id_key(&dek);
+        let mut store = Self::new();
+        store.cipher = Some(ChunkCipher { dek, id_key });
+        store
+    }
+
+    /// Generate a chunk DEK and return an encrypted store.
+    pub fn generate_encrypted() -> Result<Self, ChunkError> {
+        let dek = FileDek::generate().map_err(|e| ChunkError::Crypto(e.to_string()))?;
+        Ok(Self::with_dek(dek))
+    }
+
+    /// Whether chunk payloads and keyed ids are encrypted/keyed.
+    pub fn is_encrypted(&self) -> bool {
+        self.cipher.is_some()
     }
 
     /// Chunks physically held (unique content).
@@ -342,41 +503,70 @@ impl ChunkStore {
     ) -> Result<Manifest, ChunkError> {
         let mut refs = Vec::new();
         for chunk in chunker.chunk(data) {
-            let id = chunk_id(chunk);
-            let entry = self.chunks.entry(id).or_insert_with(|| {
-                let compressed = match compression {
-                    Compression::Auto => jawnql_codec::compress_with(
-                        jawnql_codec::CodecId::Lz4,
-                        0,
-                        chunk,
+            let plain_id = chunk_id(chunk);
+            let id = match self.cipher.as_ref() {
+                Some(cipher) => keyed_chunk_id(&cipher.id_key, chunk),
+                None => plain_id,
+            };
+
+            if let Some(existing) = self.chunks.get_mut(&id) {
+                existing.refs += 1;
+                refs.push(ChunkRef {
+                    id,
+                    stored_len: existing.payload.len(),
+                    plain_len: existing.plain_len,
+                    incompressible: !existing.compressed,
+                });
+                continue;
+            }
+
+            let compressed = match compression {
+                Compression::Auto => jawnql_codec::compress_with(
+                    jawnql_codec::CodecId::Lz4,
+                    0,
+                    chunk,
+                )
+                .ok()
+                .filter(|encoded| {
+                    jawnql_codec::meets_threshold(chunk.len(), encoded.len(), 125)
+                }),
+                Compression::Raw => None,
+            };
+            let compressed_flag = compressed.is_some();
+            let inner = compressed.unwrap_or_else(|| chunk.to_vec());
+            let (payload, encrypted) = match self.cipher.as_ref() {
+                Some(cipher) => {
+                    let aad = chunk_aad(&id, chunk.len());
+                    let (nonce, sealed) = aead_seal_random(
+                        CipherSuite::Aes256Gcm,
+                        cipher.dek.as_bytes(),
+                        &inner,
+                        &aad,
                     )
-                    .ok()
-                    .filter(|encoded| {
-                        jawnql_codec::meets_threshold(chunk.len(), encoded.len(), 125)
-                    }),
-                    Compression::Raw => None,
-                };
-                match compressed {
-                    Some(payload) => StoredChunk {
-                        payload,
-                        compressed: true,
-                        plain_len: chunk.len(),
-                        refs: 0,
-                    },
-                    None => StoredChunk {
-                        payload: chunk.to_vec(),
-                        compressed: false,
-                        plain_len: chunk.len(),
-                        refs: 0,
-                    },
+                    .map_err(|e| ChunkError::Crypto(e.to_string()))?;
+                    let mut payload = Vec::with_capacity(CHUNK_NONCE_LEN + sealed.len());
+                    payload.extend_from_slice(&nonce);
+                    payload.extend_from_slice(&sealed);
+                    (payload, true)
                 }
-            });
-            entry.refs += 1;
+                None => (inner, false),
+            };
+            let stored_len = payload.len();
+            self.chunks.insert(
+                id,
+                StoredChunk {
+                    payload,
+                    compressed: compressed_flag,
+                    encrypted,
+                    plain_len: chunk.len(),
+                    refs: 1,
+                },
+            );
             refs.push(ChunkRef {
                 id,
-                stored_len: entry.payload.len(),
-                plain_len: entry.plain_len,
-                incompressible: !entry.compressed,
+                stored_len,
+                plain_len: chunk.len(),
+                incompressible: !compressed_flag,
             });
         }
         Ok(Manifest {
@@ -391,6 +581,7 @@ impl ChunkStore {
         let entry = self.chunks.entry(id).or_insert_with(|| StoredChunk {
             payload: data.to_vec(),
             compressed: false,
+            encrypted: false,
             plain_len: data.len(),
             refs: 0,
         });
@@ -406,7 +597,39 @@ impl ChunkStore {
                 .chunks
                 .get(&chunk_ref.id)
                 .ok_or(ChunkError::MissingChunk(chunk_ref.id))?;
-            if stored.compressed {
+            if stored.encrypted {
+                let cipher = self.cipher.as_ref().ok_or_else(|| {
+                    ChunkError::Crypto("encrypted chunk store is locked".to_string())
+                })?;
+                if stored.payload.len() < CHUNK_NONCE_LEN + CHUNK_TAG_LEN {
+                    return Err(ChunkError::CorruptChunk(
+                        "short encrypted chunk".to_string(),
+                    ));
+                }
+                let nonce: [u8; CHUNK_NONCE_LEN] = stored.payload[..CHUNK_NONCE_LEN]
+                    .try_into()
+                    .map_err(|_| ChunkError::CorruptChunk("bad chunk nonce".to_string()))?;
+                let aad = chunk_aad(&chunk_ref.id, stored.plain_len);
+                let decrypted = aead_open(
+                    CipherSuite::Aes256Gcm,
+                    cipher.dek.as_bytes(),
+                    &nonce,
+                    &stored.payload[CHUNK_NONCE_LEN..],
+                    &aad,
+                )
+                .map_err(|e| ChunkError::CorruptChunk(e.to_string()))?;
+                if stored.compressed {
+                    let decoded = jawnql_codec::decompress_with(
+                        jawnql_codec::CodecId::Lz4,
+                        &decrypted,
+                        stored.plain_len,
+                    )
+                    .map_err(|e| ChunkError::CorruptChunk(e.to_string()))?;
+                    out.extend_from_slice(&decoded);
+                } else {
+                    out.extend_from_slice(&decrypted);
+                }
+            } else if stored.compressed {
                 let decoded = jawnql_codec::decompress_with(
                     jawnql_codec::CodecId::Lz4,
                     &stored.payload,
@@ -441,6 +664,60 @@ impl ChunkStore {
     /// bytes are untouched, only the DEK wraps change.
     pub fn rotate_envelopes(&mut self, wraps: Vec<EnvelopeWrap>) {
         self.envelopes = wraps;
+    }
+
+    /// Wrap the current store DEK to a device/machine key and add it to
+    /// the envelope set. Enrolling one device never rewraps other devices.
+    pub fn seal_envelope(
+        &mut self,
+        device_id: &str,
+        device_key: &DeviceKey,
+    ) -> Result<(), ChunkError> {
+        let wrapped = {
+            let dek = &self
+                .cipher
+                .as_ref()
+                .ok_or_else(|| ChunkError::Crypto("encrypted store required".to_string()))?
+                .dek;
+            seal_dek_to_device(dek, device_key, device_id)?
+        };
+        self.add_envelope(EnvelopeWrap {
+            device_id: device_id.to_string(),
+            wrapped_dek: wrapped,
+        });
+        Ok(())
+    }
+
+    /// Unwrap one device's envelope and return the store DEK.
+    pub fn open_envelope(
+        &self,
+        device_id: &str,
+        device_key: &DeviceKey,
+    ) -> Result<FileDek, ChunkError> {
+        let wrap = self
+            .envelopes
+            .iter()
+            .find(|wrap| wrap.device_id == device_id)
+            .ok_or_else(|| ChunkError::Crypto(format!("no envelope for {}", device_id)))?;
+        open_dek_from_device(&wrap.wrapped_dek, device_key, device_id)
+    }
+
+    /// Re-key one device envelope: prove the old KEK, unwrap the stable
+    /// store DEK, and wrap it to the new KEK. Chunk bytes and other wraps
+    /// are untouched.
+    pub fn rekey_envelope(
+        &mut self,
+        device_id: &str,
+        old_key: &DeviceKey,
+        new_key: &DeviceKey,
+    ) -> Result<(), ChunkError> {
+        let dek = self.open_envelope(device_id, old_key)?;
+        let wrapped = seal_dek_to_device(&dek, new_key, device_id)?;
+        self.add_envelope(EnvelopeWrap {
+            device_id: device_id.to_string(),
+            wrapped_dek: wrapped,
+        });
+        Ok(())
     }
 
     /// Add (or replace) one device's DEK wrap without disturbing the
@@ -1138,6 +1415,112 @@ mod tests {
             maintenance_decision(&facts(true, true), false),
             MaintenanceDecision::DeferNotIdle
         );
+    }
+
+    #[test]
+    fn keyed_chunk_ids_are_stable_and_distinct_from_plain_ids() {
+        let key = [0x42u8; 32];
+        assert_eq!(keyed_chunk_id(&key, b"abc"), keyed_chunk_id(&key, b"abc"));
+        assert_ne!(keyed_chunk_id(&key, b"abc"), keyed_chunk_id(&key, b"abd"));
+        assert_ne!(
+            keyed_chunk_id(&key, b"abc"),
+            keyed_chunk_id(&[0x43u8; 32], b"abc")
+        );
+        assert_ne!(keyed_chunk_id(&key, b"abc"), chunk_id(b"abc"));
+    }
+
+    #[test]
+    fn encrypted_chunks_dedupe_round_trip_and_hide_plaintext() {
+        let chunker = Chunker::default_profile();
+        let mut store = ChunkStore::generate_encrypted().unwrap();
+        assert!(store.is_encrypted());
+        let data = b"encrypted chunk marker ".repeat(1_500);
+        let data = data.as_slice();
+
+        let first = store.store_blob(&chunker, data).unwrap();
+        let second = store.store_blob(&chunker, data).unwrap();
+        assert_eq!(
+            first.chunks.iter().map(|c| c.id).collect::<Vec<_>>(),
+            second.chunks.iter().map(|c| c.id).collect::<Vec<_>>(),
+            "same plaintext converges to the same keyed ids"
+        );
+        assert_eq!(store.stored_chunks(), first.chunks.len());
+        assert_eq!(store.read_blob(&first).unwrap(), data);
+        assert_eq!(store.read_blob(&second).unwrap(), data);
+
+        let id_key = store.cipher.as_ref().unwrap().id_key;
+        for (chunk, reference) in chunker.chunk(data).iter().zip(&first.chunks) {
+            assert_eq!(reference.id, keyed_chunk_id(&id_key, chunk));
+            assert_ne!(reference.id, chunk_id(chunk));
+        }
+        for stored in store.chunks.values() {
+            assert!(stored.encrypted);
+            assert!(
+                !stored
+                    .payload
+                    .windows(b"encrypted chunk marker".len())
+                    .any(|window| window == b"encrypted chunk marker"),
+                "ciphertext must not contain the plaintext marker"
+            );
+        }
+    }
+
+    #[test]
+    fn encrypted_compression_still_detects_incompressible_chunks() {
+        let chunker = Chunker::default_profile();
+        let mut store = ChunkStore::generate_encrypted().unwrap();
+
+        let repetitive: Vec<u8> = b"the quick brown fox ".repeat(4_096);
+        let compressed = store
+            .store_blob_with(&chunker, &repetitive, Compression::Auto)
+            .unwrap();
+        assert!(
+            compressed.chunks.iter().any(|c| !c.incompressible),
+            "compressible chunks are compressed before encryption"
+        );
+        assert_eq!(store.read_blob(&compressed).unwrap(), repetitive);
+
+        let random = data_with_pattern(64 * 1024);
+        let raw = store
+            .store_blob_with(&chunker, &random, Compression::Auto)
+            .unwrap();
+        assert!(
+            raw.chunks.iter().all(|c| c.incompressible),
+            "random chunks remain raw inside the encrypted envelope"
+        );
+        assert_eq!(store.read_blob(&raw).unwrap(), random);
+    }
+
+    #[test]
+    fn device_envelopes_wrap_rekey_and_revoke() {
+        let dek = FileDek::generate().unwrap();
+        let mut store = ChunkStore::with_dek(dek);
+        let phone = DeviceKey::generate().unwrap();
+        let laptop = DeviceKey::generate().unwrap();
+
+        store.seal_envelope("phone", &phone).unwrap();
+        store.seal_envelope("laptop", &laptop).unwrap();
+        let opened = store.open_envelope("phone", &phone).unwrap();
+        assert_eq!(
+            opened.as_bytes(),
+            store.cipher.as_ref().unwrap().dek.as_bytes()
+        );
+        assert!(store.open_envelope("phone", &laptop).is_err());
+
+        let new_phone = DeviceKey::generate().unwrap();
+        store
+            .rekey_envelope("phone", &phone, &new_phone)
+            .unwrap();
+        assert!(store.open_envelope("phone", &phone).is_err());
+        assert_eq!(
+            store.open_envelope("phone", &new_phone).unwrap().as_bytes(),
+            store.cipher.as_ref().unwrap().dek.as_bytes()
+        );
+        assert_eq!(store.envelopes().len(), 2);
+
+        assert!(store.revoke_envelope("phone"));
+        assert!(store.open_envelope("phone", &new_phone).is_err());
+        assert!(store.open_envelope("laptop", &laptop).is_ok());
     }
 
     #[test]

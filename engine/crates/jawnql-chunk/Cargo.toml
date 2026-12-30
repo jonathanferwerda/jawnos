@@ -18,3 +18,6 @@ chunk = []
 [dependencies]
 jawnql-types = { path = "../jawnql-types" }
 jawnql-codec = { path = "../jawnql-codec" }
+jawnql-crypto = { path = "../jawnql-crypto" }
+hmac = "0.12"
+sha2 = "0.10"

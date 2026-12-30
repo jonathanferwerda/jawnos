@@ -34,6 +34,7 @@ my $lib = slurp("$crate/src/lib.rs");
 my $cargo_toml = slurp("$crate/Cargo.toml");
 like($cargo_toml, qr/^name = "jawnql-chunk"$/m, 'the crate manifest names jawnql-chunk');
 like($cargo_toml, qr/jawnql-codec/, 'chunk depends on the codec crate');
+like($cargo_toml, qr/jawnql-crypto/, 'chunk depends on the crypto crate');
 like($lib, qr/pub fn xxhash64\(/, 'xxHash64 is public');
 like($lib, qr/pub fn chunk_id\(/, 'chunk id addressing is public');
 like($lib, qr/pub struct Chunker/, 'content-defined chunker is public');
@@ -55,6 +56,13 @@ like($lib, qr/pub struct CompressionPolicies/, 'per-collection compression polic
 like($lib, qr/pub fn store_blob_with\(/, 'per-collection compression stance reaches the store');
 like($lib, qr/pub fn revoke_envelope\(/, 'per-device envelope revocation is public');
 like($lib, qr/pub fn maintenance_decision\(/, 'deferred-maintenance gate is public');
+like($lib, qr/pub fn keyed_chunk_id\(/, 'keyed chunk ids are public');
+like($lib, qr/pub struct DeviceKey/, 'device/machine envelope KEK is public');
+like($lib, qr/pub fn generate_encrypted\(/, 'encrypted chunk stores are constructible');
+like($lib, qr/pub fn seal_envelope\(/, 'device envelope sealing is public');
+like($lib, qr/pub fn open_envelope\(/, 'device envelope opening is public');
+like($lib, qr/pub fn rekey_envelope\(/, 'per-device envelope rekey is public');
+like($lib, qr/CHUNK_CRYPTO/, 'crypto failures have a stable code');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

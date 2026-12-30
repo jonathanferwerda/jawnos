@@ -1617,8 +1617,11 @@ dependencies = [
 name = "jawnql-chunk"
 version = "0.1.0"
 dependencies = [
+ "hmac",
  "jawnql-codec",
+ "jawnql-crypto",
  "jawnql-types",
+ "sha2",
 ]
 
 [[package]]
