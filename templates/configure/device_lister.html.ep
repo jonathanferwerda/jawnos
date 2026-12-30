@@ -15,4 +15,4 @@
 <%# update_branch is this machine's branch choice, beside its update cadence %>
 <%= include 'configure/device_lister/body', topology => $topology, update_method => $update_method,
 	update_interval => $update_interval, update_branch => $update_branch, signatorial => $signatorial, default_printer => $default_printer,
-	coding_push_repo => $coding_push_repo, coding_app_push_repo => $coding_app_push_repo, paired_devices => $paired_devices, device_shuns => $device_shuns, people => $people %>
+	coding_push_repo => $coding_push_repo, coding_app_push_repo => $coding_app_push_repo, device_shuns => $device_shuns, people => $people %>

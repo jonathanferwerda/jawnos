@@ -373,12 +373,21 @@ is($export->{'count'}, scalar @vals, 'export count matches non-comment lines');
 
     my $body = $read->("$root/templates/configure/device_lister/body.html.ep");
     like($body, qr{id="device_shun_card"}, 'the Dev panel draws the lost/stolen card');
-    like($body, qr{ui\('Report lost'\)}, 'Report lost control');
-    like($body, qr{ui\('Report stolen'\)}, 'Report stolen control');
-    like($body, qr{ui\('Clear shun'\)}, 'Clear shun control');
+    like($body, qr{ui\('Clear shun'\)}, 'Clear shun control stays on the Dev shun list');
     like($body, qr{ui\('Revoke permanently'\)}, 'stolen escalation: Revoke permanently');
-    like($body, qr{ui\('Rotate house key'\)}, 'stolen escalation: Rotate house key');
+    unlike($body, qr{paired_devices}, 'the Dev panel no longer renders the huge paired browser list');
     like($body, qr{cannot erase the local offline copy}, 'honest offline-copy disclosure on screen');
+
+    my $net = $read->("$root/templates/apps/network.html.ep");
+    like($net, qr{network_remote_shun}, 'the Network Remote Machines list has report lost/stolen controls');
+    like($net, qr{ui\('Report lost'\)}, 'Report lost control on the remote machine row');
+    like($net, qr{ui\('Report stolen'\)}, 'Report stolen control on the remote machine row');
+    like($net, qr{network_remote_shun_clear}, 'Clear shun control shows when the machine is shunned');
+    like($net, qr{device_shun_list}, 'the remote list reads the active shun records');
+
+    my $netjs = $read->("$root/public/js/manager/network/02_tabs_bluetooth_remote.js");
+    like($netjs, qr{/manager/configure/device_shun'}, 'Network JS posts report lost/stolen');
+    like($netjs, qr{/manager/configure/device_shun_clear'}, 'Network JS posts clear shun');
 
     my $js = $read->("$root/public/js/manager/configure/02_remote_devices.js");
     like($js, qr{/manager/configure/device_shun'}, 'JS posts report lost/stolen');
@@ -390,7 +399,8 @@ is($export->{'count'}, scalar @vals, 'export count matches non-comment lines');
     like($house, qr{var guarded_configure = /\^\\/manager\\/configure\\/device_shun/}, 'the fingerprint replay covers the configure shun routes');
 
     my $help = $read->("$root/perl/help/topics_configure.pl");
-    like($help, qr{Lost or stolen devices, in the Dev panel}, 'Configure help explains the lost/stolen card');
+    like($help, qr{Lost or stolen devices}, 'Configure help explains the lost/stolen card');
+    like($help, qr{Network app}, 'Configure help points to the Network app Remote Machines list');
     like($help, qr{cannot erase the local offline copy}, 'help repeats the honest offline-copy limit');
 }
 

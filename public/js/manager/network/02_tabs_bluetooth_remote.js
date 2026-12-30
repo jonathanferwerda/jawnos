@@ -350,6 +350,61 @@ $(document).on('click', '.network_remote_toggle', function (e) {
 	networkRemoteControlOpen(this);
 });
 
+// Lost/stolen shun for a Remote Machine (jawnql slice 12, job 00000903): the
+// shun targets the machine's house database identity (remote_machines uuid /
+// signatorial / mac), never a browser cookie row. Report lost/stolen and Clear
+// shun post to the existing Device.pm-backed routes; a need_biometric reply is
+// replayed by the global security guard.
+$(document).on('click', '.network_remote_shun', function() {
+	var b = $(this);
+	var uuid = b.attr('uuid') || '';
+	var state = b.attr('state') || 'lost';
+	if (!uuid) { return; }
+	b.prop('disabled', true);
+	$.ajax({
+		url: '/manager/configure/device_shun',
+		type: 'POST',
+		data: { uuid: uuid, state: state, timestamp: Date.now() },
+		dataType: 'json',
+		success: function(response) {
+			b.prop('disabled', false);
+			if (response && response.need_biometric) { return; }
+			if (!response || !response.ok) {
+				b.prop('disabled', false);
+				return;
+			}
+			window.location.reload();
+		},
+		error: function() {
+			b.prop('disabled', false);
+		}
+	});
+});
+$(document).on('click', '.network_remote_shun_clear', function() {
+	var b = $(this);
+	var uuid = b.attr('uuid') || '';
+	if (!uuid) { return; }
+	b.prop('disabled', true);
+	$.ajax({
+		url: '/manager/configure/device_shun_clear',
+		type: 'POST',
+		data: { uuid: uuid, timestamp: Date.now() },
+		dataType: 'json',
+		success: function(response) {
+			b.prop('disabled', false);
+			if (response && response.need_biometric) { return; }
+			if (!response || !response.ok) {
+				b.prop('disabled', false);
+				return;
+			}
+			window.location.reload();
+		},
+		error: function() {
+			b.prop('disabled', false);
+		}
+	});
+});
+
 $(document).ready(function() {
 	networkTabWatch();
 });

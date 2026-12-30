@@ -11,6 +11,8 @@
 	&& ($_->{'hostname'} || '') ne 'me'
 } @{$remote_machines};
 <% my $jawnos_bluetooth = eval { &subs::ble_device_listing() } || []; %>
+<% my $remote_shuns = eval { &subs::device_shun_list() } || []; %>
+<% my %remote_shun_by_key = (); foreach my $rec ( @{ $remote_shuns } ) { my $idbag = { %{$rec}, (ref $rec->{'identities'} eq 'HASH' ? %{$rec->{'identities'}} : ()) }; my $keys = &subs::_device_shun_id_keys($idbag); foreach my $k (keys %{$keys}) { $remote_shun_by_key{$k} = $rec; } } %>
 <style>
 	.network_app { display:flex; flex-direction:column; gap:10px; width:100%; height:100%; min-width:0; padding:10px 12px 18px; box-sizing:border-box; overflow-y:auto; color:var(--ink); }
 	.network_bar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
@@ -462,6 +464,13 @@
 										<% } %>
 										<% if ($rm->{'uuid'} || $rm->{'signatorial'}) { %>
 											<button type="button" class="network_button network_remote_toggle" machine="<%= $rm->{'uuid'} || $rm->{'signatorial'} %>" aria-expanded="false" hint="<%= &subs::ui('Open Remote control on this machine') %>"><%= &subs::ui('Remote control') %><span class="network_remote_caret" aria-hidden="true">▾</span></button>
+										<% } %>
+										<% my $rm_ident = $rm->{'uuid'} || $rm->{'signatorial'} || ''; %>
+										<% if ($rm_ident) { %>
+											<% my $rm_shun = $remote_shun_by_key{$rm->{'uuid'} // ''} || $remote_shun_by_key{$rm->{'signatorial'} // ''} || (($rm->{'mac'} || '') ne '' ? $remote_shun_by_key{$rm->{'mac'}} : undef); %>
+											<button type="button" class="network_button network_remote_shun" state="lost" uuid="<%= $rm_ident %>" hint="<%= &subs::ui('Report this machine lost') %>"><%= &subs::ui('Report lost') %></button>
+											<button type="button" class="network_button network_remote_shun" state="stolen" uuid="<%= $rm_ident %>" hint="<%= &subs::ui('Report this machine stolen') %>"><%= &subs::ui('Report stolen') %></button>
+											<% if ($rm_shun) { %><button type="button" class="network_button network_remote_shun_clear" uuid="<%= $rm_ident %>" hint="<%= &subs::ui('Clear the shun') %>"><%= &subs::ui('Clear shun') %></button><% } %>
 										<% } %>
 									</td>
 								</tr>

@@ -232,9 +232,9 @@ sub action_7789 {
 	my $remote_machines = &subs::remote_machine_orphans($devices);
 	my $ble_devices = &subs::ble_device_listing();
 	my $routers = &subs::router_list();
-	# Lost/stolen shun card: the paired devices with their active shun record
-	# (house-wide, keyed by paired uuid and any strong peer identity).
-	my $paired_devices = &subs::db_select('paired_devices', undef, { status => 'active' })->hashes || [];
+	# Lost/stolen shun card: the active shun records only. Report lost / stolen
+	# lives on the Network app Remote Machines list, keyed by the machine's
+	# house database identity; the huge paired browser list is not rendered.
 	my $device_shuns = &subs::device_shun_list();
 	my $paired_people = &subs::db_select('people', undef, { status => 'active' })->hashes || [];
 	my $ping = &subs::setting_grabber({ app => 'misc', setting => 'ping' });
@@ -252,7 +252,6 @@ sub action_7789 {
 		remote_machines => $remote_machines,
 		ble_devices => $ble_devices,
 		routers => $routers,
-		paired_devices => $paired_devices,
 		device_shuns => $device_shuns,
 		people => $paired_people,
 		default_printer => $default_printer,
