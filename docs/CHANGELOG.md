@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7958 - jawnql slice7 part1: repl PeerSyncHandler rail-A adapter for Peer=13. handle_request maps JQPEER1 Push/Pull to signed Ack/Response behind peer_envelope; handle_peer_reply drains outbox / applies leaf feed. 32 repl tests green; no service edit; remainders in docs/jawnql.md.
 - v0.1.7957 - jawnql slice 13 close-out: verify landed jawnql-jawncode crate on trunk, add whole-registry lookup_best test, record scorecard row and name the exact cross-crate remainder
 - v0.1.7956 - studio AI panel epic 00000575 reconciled and closed: JSON::PP namespace fix in StudioAI.pm, docs section 19 status
 - v0.1.7955 - jawnql slice 0b closed by owner decision: the current SQLite jawnos.db stays plaintext; encryption starts when it becomes jawnql (native engine). Records the decision in docs/jawnql.md and marks the slice closed (job 00000700).

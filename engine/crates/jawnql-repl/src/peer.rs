@@ -500,6 +500,176 @@ fn apply_records(feed: &mut ChangeFeed, envelope: &PeerEnvelope) -> PushAck {
     ack
 }
 
+/// Default maximum records answered in one pull response when the daemon
+/// does not supply a limit. The service frame caps a payload at 16 MiB;
+/// the feed coalesces per uuid and oversized feed/outbox data stays in the
+/// durable segments, so v1 never chunks an envelope (rail A, slice 7).
+pub const DEFAULT_PULL_LIMIT: usize = 512;
+
+/// The local node's peer-replication handler: the transport-agnostic seam
+/// behind jawnqld's `ServiceHandler::peer_envelope` (opcode `Peer=13`,
+/// rail A).
+///
+/// jawnql-service is local-only (owner-only Unix socket / named pipe, Hello
+/// session token); the house signed peer connection (`remote_machine`
+/// signatorial, port 8022, key auth) is the cross-machine TLS edge and the
+/// Perl sync/peer process proxies raw frames to each peer's local jawnqld.
+/// The service forwards the opaque JQPEER1 request body to
+/// [`PeerSyncHandler::handle_request`] and returns its reply bytes; it never
+/// parses the envelope, sees the HMAC or holds the [`SyncKey`].
+///
+/// The handler owns the local [`PeerSync`] state machine, the hub
+/// [`ChangeFeed`] that inbound pushes apply to and pulls read from, and the
+/// signing key/codec. The initiating (leaf) side builds requests with
+/// [`PeerSync::build_push`] / [`PeerSync::build_pull`], sends the bytes over
+/// the rail (`Client::peer_envelope` in the daemon, or the Perl TLS proxy),
+/// and routes the reply through [`handle_peer_reply`].
+pub struct PeerSyncHandler {
+    sync: PeerSync,
+    feed: ChangeFeed,
+    key: SyncKey,
+    codec: BatchCodec,
+    pull_limit: usize,
+    pull_coalesce: bool,
+}
+
+impl PeerSyncHandler {
+    /// A handler for `node` over an empty in-memory feed. Durable feed/outbox
+    /// wiring onto the encrypted page layer is slice 7 part 2 (Fran).
+    pub fn new(node: &str, key: SyncKey, codec: BatchCodec) -> Self {
+        PeerSyncHandler {
+            sync: PeerSync::new(node),
+            feed: ChangeFeed::new(),
+            key,
+            codec,
+            pull_limit: DEFAULT_PULL_LIMIT,
+            pull_coalesce: true,
+        }
+    }
+
+    /// Override the pull response record limit and per-uuid coalescing.
+    pub fn with_pull(mut self, limit: usize, coalesce: bool) -> Self {
+        self.pull_limit = limit.max(1);
+        self.pull_coalesce = coalesce;
+        self
+    }
+
+    /// The replication state machine (node, stats, in-flight push).
+    pub fn sync(&self) -> &PeerSync {
+        &self.sync
+    }
+
+    /// Mutable access to the state machine (e.g. `reset_in_flight`).
+    pub fn sync_mut(&mut self) -> &mut PeerSync {
+        &mut self.sync
+    }
+
+    /// The local feed inbound peers apply to and pull from.
+    pub fn feed(&self) -> &ChangeFeed {
+        &self.feed
+    }
+
+    /// Mutable access to the local feed (tests and durable/page wiring).
+    pub fn feed_mut(&mut self) -> &mut ChangeFeed {
+        &mut self.feed
+    }
+
+    /// Process one inbound peer request payload (the raw body of an opcode
+    /// `Peer=13` frame) and return the signed reply payload (a PushAck or
+    /// PullResponse). A bad signature or truncated frame fails before any
+    /// record is applied (`REPL_BAD_SIGNATURE` / `REPL_BAD_BATCH`); a response
+    /// kind delivered as an inbound request is a protocol error.
+    ///
+    /// This is the exact byte-in/byte-out shape the daemon wires to
+    /// `ServiceHandler::peer_envelope`; the service maps the returned
+    /// [`ReplError`] into its frame error (`ServiceError`).
+    pub fn handle_request(&mut self, payload: &[u8]) -> Result<Vec<u8>, ReplError> {
+        let envelope = PeerEnvelope::decode(payload, &self.key)?;
+        match envelope.kind {
+            PeerMessageKind::Push => {
+                // Counts are recorded in the hub stats; the wire PushAck
+                // carries only the correlated batch id and node names.
+                let _counts = self.sync.apply_push(&mut self.feed, &envelope);
+                let ack = PeerEnvelope::push_ack(
+                    envelope.batch_id,
+                    self.sync.node(),
+                    &envelope.from,
+                );
+                ack.encode(&self.key, &self.codec)
+            }
+            PeerMessageKind::Pull => {
+                let (bytes, _cursor) = self.sync.respond_pull(
+                    &self.feed,
+                    &envelope,
+                    self.pull_limit,
+                    self.pull_coalesce,
+                    &self.key,
+                    &self.codec,
+                )?;
+                Ok(bytes)
+            }
+            PeerMessageKind::PushAck | PeerMessageKind::PullResponse => {
+                Err(ReplError::BadBatch(
+                    "peer request carried a response message; replies belong to handle_peer_reply"
+                        .to_string(),
+                ))
+            }
+        }
+    }
+}
+
+/// The outcome of processing a rail reply on the initiating (leaf) side.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PeerReply {
+    /// A PushAck matched the in-flight push and drained `dropped` outbox
+    /// records.
+    PushAck {
+        /// Correlated push batch id.
+        batch_id: u64,
+        /// Outbox records dropped after the acknowledgement.
+        dropped: usize,
+    },
+    /// A PullResponse was applied to the leaf feed; `applied` carries the
+    /// idempotent apply counts and the next pull cursor.
+    PullResponse {
+        /// Apply counts (applied/superseded/duplicates/conflicts + cursor).
+        applied: PushAck,
+    },
+}
+
+/// Verify, decode and route a raw JQPEER1 reply returned by the peer rail
+/// (the response body of `Client::peer_envelope`, or the Perl TLS proxy) on
+/// the initiating leaf: a PushAck drains the matching outbox push, a
+/// PullResponse applies to the leaf feed. A request kind in a reply is a
+/// protocol error. The request bytes come from [`PeerSync::build_push`] /
+/// [`PeerSync::build_pull`]; the actual send is the service/daemon seam.
+pub fn handle_peer_reply(
+    sync: &mut PeerSync,
+    outbox: &mut Outbox,
+    leaf_feed: &mut ChangeFeed,
+    key: &SyncKey,
+    payload: &[u8],
+) -> Result<PeerReply, ReplError> {
+    let envelope = PeerEnvelope::decode(payload, key)?;
+    match envelope.kind {
+        PeerMessageKind::PushAck => {
+            let dropped = sync.handle_push_ack(outbox, &envelope);
+            Ok(PeerReply::PushAck {
+                batch_id: envelope.batch_id,
+                dropped,
+            })
+        }
+        PeerMessageKind::PullResponse => {
+            let applied = sync.apply_pull_response(leaf_feed, &envelope);
+            Ok(PeerReply::PullResponse { applied })
+        }
+        PeerMessageKind::Push | PeerMessageKind::Pull => Err(ReplError::BadBatch(
+            "peer reply carried a request message; requests are built by build_push/build_pull"
+                .to_string(),
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -735,5 +905,146 @@ mod tests {
         let stale_ack = hub.apply_push(&mut hub_feed, &stale);
         assert_eq!(stale_ack.applied, 0);
         assert!(hub_feed.get("u1").is_none());
+    }
+
+    #[test]
+    fn handler_push_request_ack_round_trip_and_idempotent_replay() {
+        let key = key();
+        let codec = BatchCodec::fast();
+        let mut hub = PeerSyncHandler::new("hub", key.clone(), BatchCodec::fast());
+
+        let mut leaf = PeerSync::new("leaf-a");
+        let mut outbox = Outbox::new();
+        outbox.append(rec("u1", 1, 100, "v1"));
+        outbox.append(rec("u2", 1, 100, "x"));
+
+        let push_req = leaf
+            .build_push(&outbox, &key, "hub", 10, 1 << 20, &codec, 1000)
+            .unwrap()
+            .expect("a push is built");
+
+        let reply = hub.handle_request(&push_req).expect("hub answers push");
+        let reply_env = PeerEnvelope::decode(&reply, &key).unwrap();
+        assert_eq!(reply_env.kind, PeerMessageKind::PushAck);
+        assert_eq!(reply_env.from, "hub");
+        assert_eq!(reply_env.to, "leaf-a");
+        assert_eq!(hub.feed().len(), 2);
+        assert_eq!(hub.feed().get("u1").unwrap().payload, b"v1");
+
+        let mut leaf_feed = ChangeFeed::new();
+        let outcome =
+            handle_peer_reply(&mut leaf, &mut outbox, &mut leaf_feed, &key, &reply).unwrap();
+        match outcome {
+            PeerReply::PushAck { batch_id, dropped } => {
+                assert_eq!(batch_id, reply_env.batch_id);
+                assert_eq!(dropped, 2);
+            }
+            other => panic!("expected a push ack reply, got {:?}", other),
+        }
+        assert!(outbox.is_empty());
+        assert!(leaf.in_flight().is_none());
+
+        // Replaying the same signed push is idempotent on the hub.
+        let replay = hub.handle_request(&push_req).expect("hub answers replay");
+        let replay_env = PeerEnvelope::decode(&replay, &key).unwrap();
+        assert_eq!(replay_env.kind, PeerMessageKind::PushAck);
+        assert_eq!(hub.feed().len(), 2, "replay adds no rows");
+    }
+
+    #[test]
+    fn handler_pull_request_response_and_leaf_apply() {
+        let key = key();
+        let mut seeded = ChangeFeed::new();
+        seeded.append(rec("u1", 1, 100, "v1"));
+        seeded.append(rec("u1", 2, 200, "v2"));
+        seeded.append(rec("u2", 1, 150, "x"));
+        let mut hub = PeerSyncHandler::new("hub", key.clone(), BatchCodec::fast());
+        *hub.feed_mut() = seeded;
+
+        let mut leaf = PeerSync::new("leaf-a");
+        let mut outbox = Outbox::new();
+        let mut leaf_feed = ChangeFeed::new();
+
+        let pull_req = leaf
+            .build_pull("hub", 0, &key, &BatchCodec::fast())
+            .unwrap();
+        let reply = hub.handle_request(&pull_req).expect("hub answers pull");
+        let outcome =
+            handle_peer_reply(&mut leaf, &mut outbox, &mut leaf_feed, &key, &reply).unwrap();
+        let next_cursor = match outcome {
+            PeerReply::PullResponse { applied } => {
+                // Coalesced per uuid: u1 rev2 + u2 rev1 (u1 rev1 folded).
+                assert_eq!(applied.applied, 2);
+                assert_eq!(applied.cursor, 3);
+                applied.cursor
+            }
+            other => panic!("expected a pull response, got {:?}", other),
+        };
+        assert_eq!(leaf_feed.len(), 2);
+        assert_eq!(leaf_feed.get("u1").unwrap().payload, b"v2");
+        assert_eq!(leaf_feed.get("u2").unwrap().payload, b"x");
+
+        // Pulling from the returned cursor yields an empty response, not an error.
+        let pull_more = leaf
+            .build_pull("hub", next_cursor, &key, &BatchCodec::fast())
+            .unwrap();
+        let reply2 = hub.handle_request(&pull_more).expect("hub answers pull");
+        let outcome2 =
+            handle_peer_reply(&mut leaf, &mut outbox, &mut leaf_feed, &key, &reply2).unwrap();
+        match outcome2 {
+            PeerReply::PullResponse { applied } => {
+                assert_eq!(applied.applied, 0);
+                assert_eq!(applied.cursor, 3);
+            }
+            other => panic!("expected an empty pull response, got {:?}", other),
+        }
+        assert_eq!(leaf_feed.len(), 2);
+    }
+
+    #[test]
+    fn handler_rejects_bad_signature_wrong_key_and_misrouted_kinds() {
+        let key = key();
+        let codec = BatchCodec::fast();
+        let mut hub = PeerSyncHandler::new("hub", key.clone(), BatchCodec::fast());
+
+        // A correctly signed response kind delivered as an inbound request is
+        // a protocol error (acks/responses are replies, not requests).
+        let ack_as_request = PeerEnvelope::push_ack(1, "leaf-a", "hub")
+            .encode(&key, &codec)
+            .unwrap();
+        assert_eq!(
+            hub.handle_request(&ack_as_request).unwrap_err().code(),
+            "REPL_BAD_BATCH"
+        );
+
+        // Tampered request bytes fail HMAC verification before any apply.
+        let push = PeerEnvelope::push(1, "leaf-a", "hub", vec![rec("u1", 1, 100, "v1")]);
+        let mut tampered = push.encode(&key, &codec).unwrap();
+        let mid = tampered.len() / 2;
+        tampered[mid] ^= 0x01;
+        assert_eq!(
+            hub.handle_request(&tampered).unwrap_err().code(),
+            "REPL_BAD_SIGNATURE"
+        );
+
+        // An envelope signed with another key is likewise refused.
+        let wrong = SyncKey::from_secret(b"another credential");
+        let wrong_bytes = push.encode(&wrong, &codec).unwrap();
+        assert_eq!(
+            hub.handle_request(&wrong_bytes).unwrap_err().code(),
+            "REPL_BAD_SIGNATURE"
+        );
+
+        // A request kind arriving in a reply is a protocol error on the leaf.
+        let mut leaf = PeerSync::new("leaf-a");
+        let mut outbox = Outbox::new();
+        let mut leaf_feed = ChangeFeed::new();
+        let push_bytes = push.encode(&key, &codec).unwrap();
+        assert_eq!(
+            handle_peer_reply(&mut leaf, &mut outbox, &mut leaf_feed, &key, &push_bytes)
+                .unwrap_err()
+                .code(),
+            "REPL_BAD_BATCH"
+        );
     }
 }

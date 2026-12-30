@@ -62,7 +62,8 @@ pub use leaf::{
     DEFAULT_MAX_BATCH_BYTES, DEFAULT_URGENT_PENDING,
 };
 pub use peer::{
-    PeerEnvelope, PeerMessageKind, PeerSync, PushAck, SyncKey, SyncStats, PEER_MAGIC, SIGNATURE_LEN,
+    PeerEnvelope, PeerMessageKind, PeerReply, PeerSync, PeerSyncHandler, PushAck, SyncKey,
+    SyncStats, DEFAULT_PULL_LIMIT, PEER_MAGIC, SIGNATURE_LEN,
 };
 pub use store::{DurableFeed, DurableOutbox, FRAME_MAGIC};
 
