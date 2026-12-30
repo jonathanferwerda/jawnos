@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7964 - docs: Studio live smoke on the box with the UM2 - partial results (job 00000828)
 - v0.1.7963 - Team tool cycle verb, peasant loiter/context ops and message wake for loitering workers
 - v0.1.7962 - docs(jawnql): slice 6 close-down state, landed versions and exact remainder for job 706 - PeerSyncHandler adapter landed (jawnql-repl v0.1.7958) and its daemon   wiring seam; IrQuery executor and storage cache hook awaiting Fran; shun   snapshot helper landed v0.1.7961 with path/format; Android wrapper and bin   staging remain.
 - v0.1.7961 - jawnql s12: jawnqld shun-file snapshot export helper (job 00000717, partial)
