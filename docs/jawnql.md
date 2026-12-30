@@ -1017,6 +1017,25 @@ device class leaf, battery 10% and the 4 MiB cache) are green;
 `t/jawnql-service.t` pins the new surface. Remaining for slice 6: sharing the
 adaptive page cache inside the daemon loop, the Android Java wrapper around
 `--state-file` (outside this repo), and Windows named-pipe packaging.
+
+**Slice 6 service ops subcommands (2026-12-30, job 00000850, branch `agent/jawnql-slice6-ops`).**
+The `jawnqld` ops subcommands live in `engine/crates/jawnql-service/src/ops.rs`
+(`OPS_SUBCOMMANDS`, `OPS_USAGE`, `OpsOutcome`, `is_ops_subcommand`,
+`run_ops_command`): a daemon entry hands a `status`, `health`, `doctor`,
+`verify`, `backup` or `restore` argument list to `run_ops_command` and falls
+through to serve mode when it returns `None`. `status` and `health` connect to
+a running daemon socket, open a session and render the metrics (or a JSON
+health probe with `ok`/`socket`/counters; a dead socket exits 1); `doctor` and
+`verify` check an offline encrypted store with the house key (`--quick`, lock
+presence, first failure); `backup` and `restore` run online through the daemon
+and decode its reports (a restore onto the live database path is refused with
+`SVC_RESTORE_LIVE_DB`). Tests:
+`engine/crates/jawnql-service/tests/ops_cli.rs` (live status/health and dead
+socket, online backup/restore round trip, offline doctor/verify and corrupt
+store, usage and help); `cargo test -p jawnql-service`,
+`engine_tests.pl --staged --run` and `t/jawnql-service.t` are green. Wiring
+the subcommand dispatch into the daemon entry (`main.rs`) stays with the
+slice 6 core worker.
 - **Slice 6b JDoc value/codec, planner path indexes, JSON1 dispatch and DataQuery helpers (719, branch `agent/jawnql-jdoc`, child jobs 815/823/825):**
   Landed in parts: `jawnql-types` native document value (`Decimal`/`Uuid`/`Time`,
   canonical decimal, the doc_get/doc_exists/doc_keys/doc_array_each/doc_set/doc_remove

@@ -1,0 +1,320 @@
+//! End-to-end tests for the `jawnqld` ops subcommands (job 00000850):
+//! `status`/`health` against a live daemon socket, `backup`/`restore` online
+//! through the daemon, and offline `doctor`/`verify` with the house key.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
+
+use jawnql_service::ops::{is_ops_subcommand, run_ops_command, OpsOutcome};
+use jawnql_service::transport;
+
+fn temp_dir(tag: &str) -> PathBuf {
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+    let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!(
+        "jawnql-ops-{tag}-{}-{n}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn args(items: &[&str]) -> Vec<String> {
+    items.iter().map(|s| s.to_string()).collect()
+}
+
+fn run(items: &[&str]) -> OpsOutcome {
+    run_ops_command(&args(items)).expect("a jawnqld ops subcommand")
+}
+
+struct Daemon {
+    child: Child,
+    dir: PathBuf,
+    db: PathBuf,
+    socket: PathBuf,
+}
+
+impl Daemon {
+    fn start(tag: &str, key_hex: &str) -> Self {
+        let dir = temp_dir(tag);
+        let db = dir.join("house.jawnql");
+        let socket = dir.join("jawnqld.sock");
+        let bin = env!("CARGO_BIN_EXE_jawnqld");
+        let mut child = Command::new(bin)
+            .arg("--db")
+            .arg(&db)
+            .arg("--key-hex")
+            .arg(key_hex)
+            .arg("--socket")
+            .arg(&socket)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn jawnqld");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !socket.exists() {
+            if let Ok(Some(status)) = child.try_wait() {
+                panic!("jawnqld exited before binding {}: {status:?}", socket.display());
+            }
+            if Instant::now() >= deadline {
+                panic!("jawnqld did not bind {} in time", socket.display());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Daemon {
+            child,
+            dir,
+            db,
+            socket,
+        }
+    }
+
+    fn socket_str(&self) -> String {
+        self.socket.display().to_string()
+    }
+
+    fn stop(mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn put_one(socket: &Path, key: &str, value: &[u8]) {
+    use jawnql_service::embedded::encode_put;
+    let mut client = transport::connect(socket).expect("connect");
+    let (session, token) = client.hello("ops-test").expect("hello");
+    let commit = client
+        .commit(session, &token, &encode_put("people", key, value))
+        .expect("commit");
+    assert_eq!(commit, 1);
+    let _ = client.bye(session, &token);
+}
+
+#[test]
+fn status_and_health_report_a_live_daemon_and_a_dead_socket_fails() {
+    let key_hex = "44".repeat(32);
+    let daemon = Daemon::start("live", &key_hex);
+    put_one(&daemon.socket, "p1", b"ada");
+
+    let status = run(&["status", "--socket", &daemon.socket_str()]);
+    assert_eq!(status.code, 0, "stderr: {}", status.stderr);
+    assert!(status.stdout.contains("status: "), "stdout: {}", status.stdout);
+    assert!(status.stdout.contains("commits=1"), "stdout: {}", status.stdout);
+    assert!(status.stdout.contains("latency_ms:"), "stdout: {}", status.stdout);
+
+    let json = run(&["status", "--socket", &daemon.socket_str(), "--json"]);
+    assert_eq!(json.code, 0, "stderr: {}", json.stderr);
+    assert!(json.stdout.starts_with("{\"sessions\":"), "stdout: {}", json.stdout);
+    assert!(json.stdout.contains("\"commits\":1"), "stdout: {}", json.stdout);
+
+    let health = run(&["health", "--socket", &daemon.socket_str()]);
+    assert_eq!(health.code, 0, "stderr: {}", health.stderr);
+    assert!(health.stdout.starts_with("health: ok"), "stdout: {}", health.stdout);
+    assert!(health.stdout.contains("commits=1"), "stdout: {}", health.stdout);
+
+    let health_json = run(&["health", "--socket", &daemon.socket_str(), "--json"]);
+    assert_eq!(health_json.code, 0, "stderr: {}", health_json.stderr);
+    assert!(health_json.stdout.contains("\"ok\":true"), "stdout: {}", health_json.stdout);
+
+    let dead = daemon.dir.join("no-such.sock");
+    let dead_str = dead.display().to_string();
+    let dead_health = run(&["health", "--socket", &dead_str]);
+    assert_eq!(dead_health.code, 1);
+    assert!(dead_health.stderr.contains("health"), "stderr: {}", dead_health.stderr);
+
+    let dead_json = run(&["health", "--socket", &dead_str, "--json"]);
+    assert_eq!(dead_json.code, 1);
+    assert!(dead_json.stdout.contains("\"ok\":false"), "stdout: {}", dead_json.stdout);
+
+    let dead_status = run(&["status", "--socket", &dead_str]);
+    assert_eq!(dead_status.code, 1);
+    assert!(dead_status.stderr.contains("status"), "stderr: {}", dead_status.stderr);
+
+    daemon.stop();
+}
+
+#[test]
+fn backup_and_restore_round_trip_through_the_live_daemon() {
+    let key_hex = "33".repeat(32);
+    let daemon = Daemon::start("backup", &key_hex);
+    put_one(&daemon.socket, "p1", b"ada");
+
+    let backup_path = daemon.dir.join("backup.jawnql");
+    let restored = daemon.dir.join("restored.jawnql");
+    let backup_str = backup_path.display().to_string();
+    let restored_str = restored.display().to_string();
+
+    let backup = run(&[
+        "backup",
+        "--socket",
+        &daemon.socket_str(),
+        "--dest",
+        &backup_str,
+    ]);
+    assert_eq!(backup.code, 0, "stderr: {}", backup.stderr);
+    assert!(backup.stdout.starts_with("backup: ok"), "stdout: {}", backup.stdout);
+    assert!(backup_path.exists());
+
+    let backup_json_path = daemon.dir.join("backup-json.jawnql");
+    let backup_json_str = backup_json_path.display().to_string();
+    let backup_json = run(&[
+        "backup",
+        "--socket",
+        &daemon.socket_str(),
+        "--dest",
+        &backup_json_str,
+        "--json",
+    ]);
+    assert_eq!(backup_json.code, 0, "stderr: {}", backup_json.stderr);
+    assert!(backup_json_path.exists());
+    assert!(backup_json.stdout.contains("\"ok\":true"), "stdout: {}", backup_json.stdout);
+    assert!(backup_json.stdout.contains("\"snapshot_seq\":"), "stdout: {}", backup_json.stdout);
+
+    let restore = run(&[
+        "restore",
+        "--socket",
+        &daemon.socket_str(),
+        "--src",
+        &backup_str,
+        "--dest",
+        &restored_str,
+    ]);
+    assert_eq!(restore.code, 0, "stderr: {}", restore.stderr);
+    assert!(restore.stdout.starts_with("restore: ok"), "stdout: {}", restore.stdout);
+    assert!(restore.stdout.contains("verified=true"), "stdout: {}", restore.stdout);
+    assert!(restored.exists());
+
+    // The restored file opens offline with the same house key.
+    let doctor = run(&[
+        "doctor",
+        "--db",
+        &restored_str,
+        "--key-hex",
+        &key_hex,
+        "--json",
+    ]);
+    assert_eq!(doctor.code, 0, "stderr: {}", doctor.stderr);
+    assert!(doctor.stdout.contains("\"ok\":true"), "stdout: {}", doctor.stdout);
+
+    // Restoring over the live database path is refused by the daemon.
+    let live = run(&[
+        "restore",
+        "--socket",
+        &daemon.socket_str(),
+        "--src",
+        &backup_str,
+        "--dest",
+        &daemon.db.display().to_string(),
+    ]);
+    assert_eq!(live.code, 1);
+    assert!(live.stderr.contains("SVC_RESTORE_LIVE_DB"), "stderr: {}", live.stderr);
+
+    daemon.stop();
+}
+
+#[test]
+fn doctor_and_verify_check_an_offline_store() {
+    use jawnql_service::ops::lock_path;
+    use jawnql_storage::{Store, StoreOptions};
+
+    let dir = temp_dir("offline");
+    let db = dir.join("house.jawnql");
+    let key_hex = "11".repeat(32);
+    {
+        let _store = Store::create(&db, &[0x11u8; 32], 0, StoreOptions::default()).unwrap();
+    }
+    let db_str = db.display().to_string();
+
+    let doctor = run(&["doctor", "--db", &db_str, "--key-hex", &key_hex]);
+    assert_eq!(doctor.code, 0, "stderr: {}", doctor.stderr);
+    assert!(doctor.stdout.starts_with("doctor: ok"), "stdout: {}", doctor.stdout);
+    assert!(doctor.stdout.contains("locked=false"), "stdout: {}", doctor.stdout);
+
+    fs::write(lock_path(&db), "0\n").unwrap();
+    let locked = run(&[
+        "doctor", "--db", &db_str, "--key-hex", &key_hex, "--quick", "--json",
+    ]);
+    assert_eq!(locked.code, 0, "stderr: {}", locked.stderr);
+    assert!(locked.stdout.contains("\"quick\":true"), "stdout: {}", locked.stdout);
+    assert!(locked.stdout.contains("\"lock_present\":true"), "stdout: {}", locked.stdout);
+    fs::remove_file(lock_path(&db)).unwrap();
+
+    let verify = run(&["verify", "--db", &db_str, "--key-hex", &key_hex, "--json"]);
+    assert_eq!(verify.code, 0, "stderr: {}", verify.stderr);
+    assert!(verify.stdout.contains("\"quick\":false"), "stdout: {}", verify.stdout);
+    assert!(verify.stdout.contains("\"ok\":true"), "stdout: {}", verify.stdout);
+
+    // A corrupt file is reported as a failed doctor (exit 1).
+    fs::write(&db, b"not a jawnql store").unwrap();
+    let corrupt = run(&["doctor", "--db", &db_str, "--key-hex", &key_hex, "--json"]);
+    assert_eq!(corrupt.code, 1, "stdout: {} stderr: {}", corrupt.stdout, corrupt.stderr);
+    assert!(
+        corrupt.stdout.contains("\"ok\":false") || !corrupt.stderr.is_empty(),
+        "stdout: {} stderr: {}",
+        corrupt.stdout,
+        corrupt.stderr
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ops_subcommands_have_usage_and_help() {
+    assert!(is_ops_subcommand(&args(&["status", "--socket", "/tmp/x"])));
+    assert!(is_ops_subcommand(&args(&["health"])));
+    assert!(!is_ops_subcommand(&args(&["--db", "/tmp/x"])));
+    assert!(!is_ops_subcommand(&args(&[])));
+    assert!(run_ops_command(&args(&["--db", "/tmp/x"])).is_none());
+    assert!(run_ops_command(&args(&[])).is_none());
+
+    let help = run(&["status", "--help"]);
+    assert_eq!(help.code, 0);
+    assert!(help.stdout.contains("jawnqld status"));
+    assert!(help.stdout.contains("jawnqld health"));
+    assert!(help.stdout.contains("jawnqld doctor"));
+    assert!(help.stdout.contains("jawnqld verify"));
+    assert!(help.stdout.contains("jawnqld backup"));
+    assert!(help.stdout.contains("jawnqld restore"));
+
+    for name in ["status", "health", "doctor", "verify", "backup", "restore"] {
+        let out = run(&[name, "--help"]);
+        assert_eq!(out.code, 0, "{name} --help");
+        assert!(out.stdout.contains("usage:"), "{name}: {}", out.stdout);
+    }
+
+    let missing_socket = run(&["status"]);
+    assert_eq!(missing_socket.code, 2);
+    assert!(missing_socket.stderr.contains("--socket"), "stderr: {}", missing_socket.stderr);
+
+    let missing_dest = run(&["backup", "--socket", "/tmp/x.sock"]);
+    assert_eq!(missing_dest.code, 2);
+    assert!(missing_dest.stderr.contains("--dest"), "stderr: {}", missing_dest.stderr);
+
+    let missing_src = run(&["restore", "--socket", "/tmp/x.sock", "--dest", "/tmp/y"]);
+    assert_eq!(missing_src.code, 2);
+    assert!(missing_src.stderr.contains("--src"), "stderr: {}", missing_src.stderr);
+
+    let missing_db = run(&["doctor", "--key-hex", &"00".repeat(32)]);
+    assert_eq!(missing_db.code, 2);
+    assert!(missing_db.stderr.contains("--db"), "stderr: {}", missing_db.stderr);
+
+    let missing_key = run(&["doctor", "--db", "/tmp/x"]);
+    assert_eq!(missing_key.code, 2);
+    assert!(missing_key.stderr.contains("key"), "stderr: {}", missing_key.stderr);
+
+    let bad_key = run(&["verify", "--db", "/tmp/x", "--key-hex", "zz"]);
+    assert_eq!(bad_key.code, 2);
+    assert!(bad_key.stderr.contains("house key"), "stderr: {}", bad_key.stderr);
+
+    let unknown = run(&["health", "--socket", "/tmp/x.sock", "--bogus"]);
+    assert_eq!(unknown.code, 2);
+    assert!(unknown.stderr.contains("unknown option --bogus"), "stderr: {}", unknown.stderr);
+
+    let unexpected = run(&["doctor", "extra"]);
+    assert_eq!(unexpected.code, 2);
+    assert!(unexpected.stderr.contains("unexpected argument"), "stderr: {}", unexpected.stderr);
+}

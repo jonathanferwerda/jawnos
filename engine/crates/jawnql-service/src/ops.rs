@@ -2,11 +2,17 @@
 //! inside the service process, the cross-platform exclusive database lock,
 //! `doctor`/`verify`, online backup/restore and the `jawnql status` renderers.
 //!
+//! It also holds the `jawnqld` ops subcommands (job 00000850): a small parser
+//! and dispatcher ([`run_ops_command`]) for `status`, `health`, `doctor`,
+//! `verify`, `backup` and `restore`, so the daemon entry can hand an operator
+//! command to [`run_ops_command`] and fall through to serve mode otherwise.
+//!
 //! Key isolation (decision 2): [`KeyHolder`] holds the 32-byte house key for
 //! the service and never serialises it, never prints it in a `Debug`/`Display`
 //! and never puts it in a Status/Error payload — clients hold a per-process
 //! session token, not the database key.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fmt::Write as _;
 use std::fs::{self, OpenOptions};
@@ -15,6 +21,7 @@ use std::path::{Path, PathBuf};
 
 use jawnql_storage::{BackupReport, CheckReport, RestoreReport, StorageError, Store};
 
+use crate::transport;
 use crate::StatusMetrics;
 
 /// The house key held inside the service. `Debug` redacts it.
@@ -328,6 +335,494 @@ pub fn status_json(metrics: &StatusMetrics) -> String {
         metrics.p95_ms,
         metrics.p99_ms
     )
+}
+
+/// The `jawnqld` ops subcommands an operator can run (job 00000850): a live
+/// probe (`status`, `health`), an offline integrity check (`doctor`,
+/// `verify`) and the online backup/restore the daemon exposes over its socket
+/// (`backup`, `restore`).
+pub const OPS_SUBCOMMANDS: &[&str] = &[
+    "status", "health", "doctor", "verify", "backup", "restore",
+];
+
+/// Usage for the `jawnqld` ops subcommands (shared with the daemon entry).
+pub const OPS_USAGE: &str = "\
+jawnqld ops subcommands
+
+usage:
+  jawnqld status  --socket PATH [--client-name NAME] [--json]
+  jawnqld health  --socket PATH [--client-name NAME] [--json]
+  jawnqld doctor  --db PATH [--quick] [--json] [--key-file PATH | --key-hex HEX]
+  jawnqld verify  --db PATH [--json] [--key-file PATH | --key-hex HEX]
+  jawnqld backup  --socket PATH --dest PATH [--client-name NAME] [--json]
+  jawnqld restore --socket PATH --src PATH --dest PATH [--client-name NAME] [--json]
+
+status and health talk to a running jawnqld over its local socket; doctor and
+verify check an offline database with the house key; backup and restore run
+online through the daemon.
+";
+
+/// Exit code plus the captured output of one ops subcommand.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpsOutcome {
+    /// Process exit code: 0 on success, 1 on failure, 2 on a usage error.
+    pub code: u8,
+    /// Text for stdout (empty on a failure).
+    pub stdout: String,
+    /// Text for stderr (empty on success).
+    pub stderr: String,
+}
+
+impl OpsOutcome {
+    fn ok(stdout: String) -> Self {
+        OpsOutcome {
+            code: 0,
+            stdout,
+            stderr: String::new(),
+        }
+    }
+
+    fn fail(message: impl AsRef<str>) -> Self {
+        OpsOutcome {
+            code: 1,
+            stdout: String::new(),
+            stderr: format!("jawnqld: {}\n", message.as_ref()),
+        }
+    }
+
+    fn usage(message: impl AsRef<str>) -> Self {
+        OpsOutcome {
+            code: 2,
+            stdout: String::new(),
+            stderr: format!("jawnqld: {}\n\n{}", message.as_ref(), OPS_USAGE),
+        }
+    }
+}
+
+/// True when `args` names a `jawnqld` ops subcommand.
+pub fn is_ops_subcommand(args: &[String]) -> bool {
+    args.first()
+        .map(|first| OPS_SUBCOMMANDS.contains(&first.as_str()))
+        .unwrap_or(false)
+}
+
+/// Run one `jawnqld` ops subcommand (`status`, `health`, `doctor`, `verify`,
+/// `backup`, `restore`). Returns `None` when `args` does not start with an ops
+/// subcommand, so the daemon entry can fall through to serve mode.
+pub fn run_ops_command(args: &[String]) -> Option<OpsOutcome> {
+    let (name, rest) = args.split_first()?;
+    match name.as_str() {
+        "status" => Some(dispatch_status(rest)),
+        "health" => Some(dispatch_health(rest)),
+        "doctor" => Some(dispatch_doctor(rest, false)),
+        "verify" => Some(dispatch_doctor(rest, true)),
+        "backup" => Some(dispatch_backup(rest)),
+        "restore" => Some(dispatch_restore(rest)),
+        _ => None,
+    }
+}
+
+/// Parsed `--name VALUE` options and boolean switches of one subcommand.
+struct OpsFlags {
+    values: BTreeMap<String, String>,
+    switches: BTreeSet<String>,
+}
+
+impl OpsFlags {
+    fn value(&self, name: &str) -> Option<&str> {
+        self.values.get(name).map(String::as_str)
+    }
+
+    fn switch(&self, name: &str) -> bool {
+        self.switches.contains(name)
+    }
+
+    fn require(&self, name: &str) -> Result<&str, String> {
+        self.value(name)
+            .ok_or_else(|| format!("--{name} is required"))
+    }
+}
+
+fn parse_flags(
+    args: &[String],
+    value_flags: &[&str],
+    switch_flags: &[&str],
+) -> Result<OpsFlags, String> {
+    let mut flags = OpsFlags {
+        values: BTreeMap::new(),
+        switches: BTreeSet::new(),
+    };
+    let mut i = 0;
+    while i < args.len() {
+        let arg = &args[i];
+        if arg == "-h" || arg == "--help" || arg == "help" {
+            flags.switches.insert("help".to_string());
+        } else if let Some(rest) = arg.strip_prefix("--") {
+            let (name, inline) = match rest.split_once('=') {
+                Some((name, value)) => (name, Some(value.to_string())),
+                None => (rest, None),
+            };
+            if switch_flags.contains(&name) {
+                if inline.is_some() {
+                    return Err(format!("switch --{name} takes no value"));
+                }
+                flags.switches.insert(name.to_string());
+            } else if value_flags.contains(&name) {
+                let value = match inline {
+                    Some(value) => value,
+                    None => {
+                        i += 1;
+                        args.get(i)
+                            .cloned()
+                            .ok_or_else(|| format!("option --{name} needs a value"))?
+                    }
+                };
+                flags.values.insert(name.to_string(), value);
+            } else {
+                return Err(format!("unknown option --{name}"));
+            }
+        } else if arg.starts_with('-') && arg.len() > 1 {
+            return Err(format!("unknown option {arg}"));
+        } else {
+            return Err(format!("unexpected argument '{arg}'"));
+        }
+        i += 1;
+    }
+    Ok(flags)
+}
+
+fn json_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn load_key(flags: &OpsFlags) -> Result<KeyHolder, String> {
+    if let Some(hex) = flags.value("key-hex") {
+        return KeyHolder::from_hex(hex);
+    }
+    match flags.value("key-file") {
+        Some(path) => KeyHolder::load_file(Path::new(path)),
+        None => Err("a house key is required (--key-file PATH or --key-hex HEX)".to_string()),
+    }
+}
+
+struct SocketSession {
+    client: transport::Client<transport::LocalStream>,
+    session: u64,
+    token: [u8; crate::TOKEN_LEN],
+}
+
+impl SocketSession {
+    fn open(socket: &Path, client_name: &str, label: &str) -> Result<Self, String> {
+        let mut client = transport::connect(socket)
+            .map_err(|e| format!("{label} {}: {}: {}", socket.display(), e.code(), e))?;
+        let (session, token) = client
+            .hello(client_name)
+            .map_err(|e| format!("{label} hello: {}: {}", e.code(), e))?;
+        Ok(SocketSession {
+            client,
+            session,
+            token,
+        })
+    }
+
+    fn close(mut self) {
+        let _ = self.client.bye(self.session, &self.token);
+    }
+}
+
+/// `jawnqld status --socket PATH [--client-name NAME] [--json]` — ask a
+/// running daemon for its status metrics and render them.
+pub fn dispatch_status(args: &[String]) -> OpsOutcome {
+    let flags = match parse_flags(args, &["socket", "client-name"], &["json", "help"]) {
+        Ok(f) => f,
+        Err(e) => return OpsOutcome::usage(e),
+    };
+    if flags.switch("help") {
+        return OpsOutcome::ok(OPS_USAGE.to_string());
+    }
+    let socket = match flags.require("socket") {
+        Ok(value) => PathBuf::from(value),
+        Err(e) => return OpsOutcome::usage(e),
+    };
+    let client_name = flags.value("client-name").unwrap_or("jawnqld-ops");
+    let mut session = match SocketSession::open(&socket, client_name, "status") {
+        Ok(s) => s,
+        Err(e) => return OpsOutcome::fail(e),
+    };
+    let metrics = match session.client.status(session.session, &session.token) {
+        Ok(metrics) => metrics,
+        Err(e) => return OpsOutcome::fail(format!("status: {}: {}", e.code(), e)),
+    };
+    session.close();
+    if flags.switch("json") {
+        OpsOutcome::ok(status_json(&metrics))
+    } else {
+        OpsOutcome::ok(status_text(&metrics))
+    }
+}
+
+/// `jawnqld health --socket PATH [--client-name NAME] [--json]` — a liveness
+/// probe of a running daemon: connect, open a session and confirm a Status
+/// reply comes back. A dead socket exits 1 (`{"ok":false,...}` with `--json`).
+pub fn dispatch_health(args: &[String]) -> OpsOutcome {
+    let flags = match parse_flags(args, &["socket", "client-name"], &["json", "help"]) {
+        Ok(f) => f,
+        Err(e) => return OpsOutcome::usage(e),
+    };
+    if flags.switch("help") {
+        return OpsOutcome::ok(OPS_USAGE.to_string());
+    }
+    let socket = match flags.require("socket") {
+        Ok(value) => PathBuf::from(value),
+        Err(e) => return OpsOutcome::usage(e),
+    };
+    let client_name = flags.value("client-name").unwrap_or("jawnqld-ops");
+    let json = flags.switch("json");
+
+    let open = SocketSession::open(&socket, client_name, "health");
+    let mut session = match open {
+        Ok(s) => s,
+        Err(e) => return health_failure(&socket, json, &e),
+    };
+    let metrics = match session.client.status(session.session, &session.token) {
+        Ok(metrics) => metrics,
+        Err(e) => {
+            let message = format!("health: {}: {}", e.code(), e);
+            return health_failure(&socket, json, &message);
+        }
+    };
+    session.close();
+    if json {
+        OpsOutcome::ok(format!(
+            "{{\"ok\":true,\"socket\":\"{}\",\"sessions\":{},\"queries\":{},\"commits\":{},\"conflicts\":{},\"auth_failures\":{}}}\n",
+            json_escape(&socket.to_string_lossy()),
+            metrics.sessions,
+            metrics.queries,
+            metrics.commits,
+            metrics.conflicts,
+            metrics.auth_failures
+        ))
+    } else {
+        OpsOutcome::ok(format!(
+            "health: ok (socket={} sessions={} queries={} commits={} conflicts={})\n",
+            socket.display(),
+            metrics.sessions,
+            metrics.queries,
+            metrics.commits,
+            metrics.conflicts
+        ))
+    }
+}
+
+fn health_failure(socket: &Path, json: bool, message: &str) -> OpsOutcome {
+    if json {
+        OpsOutcome {
+            code: 1,
+            stdout: format!(
+                "{{\"ok\":false,\"socket\":\"{}\",\"error\":\"{}\"}}\n",
+                json_escape(&socket.to_string_lossy()),
+                json_escape(message)
+            ),
+            stderr: String::new(),
+        }
+    } else {
+        OpsOutcome::fail(message)
+    }
+}
+
+/// `jawnqld doctor --db PATH ... [--quick]` / `jawnqld verify --db PATH ...` —
+/// offline integrity check of the encrypted store with the house key plus
+/// whether a daemon lock file is present. `verify` always checks every page.
+pub fn dispatch_doctor(args: &[String], verify: bool) -> OpsOutcome {
+    let flags = match parse_flags(
+        args,
+        &["db", "key-file", "key-hex"],
+        &["json", "quick", "help"],
+    ) {
+        Ok(f) => f,
+        Err(e) => return OpsOutcome::usage(e),
+    };
+    if flags.switch("help") {
+        return OpsOutcome::ok(OPS_USAGE.to_string());
+    }
+    let db = match flags.require("db") {
+        Ok(value) => PathBuf::from(value),
+        Err(e) => return OpsOutcome::usage(e),
+    };
+    let key = match load_key(&flags) {
+        Ok(key) => key,
+        Err(e) => return OpsOutcome::usage(e),
+    };
+    let quick = !verify && flags.switch("quick");
+    let report = match doctor(&db, &key, quick) {
+        Ok(report) => report,
+        Err(e) => return OpsOutcome::fail(format!("{}: {}", e.code, e.message)),
+    };
+    let label = if verify { "verify" } else { "doctor" };
+    let code = if report.ok() { 0 } else { 1 };
+    if flags.switch("json") {
+        let failure_json = match &report.check.first_failure {
+            Some(f) => format!(
+                "{{\"code\":\"{}\",\"page\":{},\"message\":\"{}\"}}",
+                json_escape(f.code),
+                f.page.map(|p| p.to_string()).unwrap_or_else(|| "null".to_string()),
+                json_escape(&f.message)
+            ),
+            None => "null".to_string(),
+        };
+        let body = format!(
+            "{{\"ok\":{},\"quick\":{},\"pages_checked\":{},\"superblock_generation\":{},\"lock_present\":{},\"first_failure\":{}}}\n",
+            report.check.ok,
+            report.check.quick,
+            report.check.pages_checked,
+            report.check.superblock_generation,
+            report.lock_present,
+            failure_json
+        );
+        return OpsOutcome {
+            code,
+            stdout: body,
+            stderr: String::new(),
+        };
+    }
+    let mut out = format!(
+        "{}: {} (pages_checked={} generation={} quick={} locked={})\n",
+        label,
+        if report.ok() { "ok" } else { "failed" },
+        report.check.pages_checked,
+        report.check.superblock_generation,
+        report.check.quick,
+        report.lock_present
+    );
+    if let Some(f) = &report.check.first_failure {
+        let page = f.page.map(|p| p.to_string()).unwrap_or_else(|| "-".to_string());
+        let _ = writeln!(out, "  failure: {} page {}: {}", f.code, page, f.message);
+    }
+    OpsOutcome {
+        code,
+        stdout: out,
+        stderr: String::new(),
+    }
+}
+
+/// `jawnqld backup --socket PATH --dest PATH [--client-name NAME] [--json]` —
+/// an online backup requested from a running daemon.
+pub fn dispatch_backup(args: &[String]) -> OpsOutcome {
+    let flags = match parse_flags(args, &["socket", "dest", "client-name"], &["json", "help"]) {
+        Ok(f) => f,
+        Err(e) => return OpsOutcome::usage(e),
+    };
+    if flags.switch("help") {
+        return OpsOutcome::ok(OPS_USAGE.to_string());
+    }
+    let socket = match flags.require("socket") {
+        Ok(value) => PathBuf::from(value),
+        Err(e) => return OpsOutcome::usage(e),
+    };
+    let dest = match flags.require("dest") {
+        Ok(value) => value.to_string(),
+        Err(e) => return OpsOutcome::usage(e),
+    };
+    let client_name = flags.value("client-name").unwrap_or("jawnqld-ops");
+    let mut session = match SocketSession::open(&socket, client_name, "backup") {
+        Ok(s) => s,
+        Err(e) => return OpsOutcome::fail(e),
+    };
+    let report = match session.client.backup(session.session, &session.token, &dest) {
+        Ok(report) => report,
+        Err(e) => return OpsOutcome::fail(format!("backup: {}: {}", e.code(), e)),
+    };
+    session.close();
+    let (pages, bytes, snapshot_seq) = match crate::embedded::decode_backup_report(&report) {
+        Ok(values) => values,
+        Err(e) => return OpsOutcome::fail(format!("backup report: {}", e)),
+    };
+    if flags.switch("json") {
+        return OpsOutcome::ok(format!(
+            "{{\"ok\":true,\"dest\":\"{}\",\"pages\":{},\"bytes\":{},\"snapshot_seq\":{}}}\n",
+            json_escape(&dest),
+            pages,
+            bytes,
+            snapshot_seq
+        ));
+    }
+    OpsOutcome::ok(format!(
+        "backup: ok ({} pages, {} bytes, snapshot {} -> {})\n",
+        pages, bytes, snapshot_seq, dest
+    ))
+}
+
+/// `jawnqld restore --socket PATH --src PATH --dest PATH [--client-name NAME] [--json]`
+/// — restore a backup into a new database file through a running daemon.
+pub fn dispatch_restore(args: &[String]) -> OpsOutcome {
+    let flags = match parse_flags(
+        args,
+        &["socket", "src", "dest", "client-name"],
+        &["json", "help"],
+    ) {
+        Ok(f) => f,
+        Err(e) => return OpsOutcome::usage(e),
+    };
+    if flags.switch("help") {
+        return OpsOutcome::ok(OPS_USAGE.to_string());
+    }
+    let socket = match flags.require("socket") {
+        Ok(value) => PathBuf::from(value),
+        Err(e) => return OpsOutcome::usage(e),
+    };
+    let src = match flags.require("src") {
+        Ok(value) => value.to_string(),
+        Err(e) => return OpsOutcome::usage(e),
+    };
+    let dest = match flags.require("dest") {
+        Ok(value) => value.to_string(),
+        Err(e) => return OpsOutcome::usage(e),
+    };
+    let client_name = flags.value("client-name").unwrap_or("jawnqld-ops");
+    let mut session = match SocketSession::open(&socket, client_name, "restore") {
+        Ok(s) => s,
+        Err(e) => return OpsOutcome::fail(e),
+    };
+    let report = match session
+        .client
+        .restore(session.session, &session.token, &src, &dest)
+    {
+        Ok(report) => report,
+        Err(e) => return OpsOutcome::fail(format!("restore: {}: {}", e.code(), e)),
+    };
+    session.close();
+    let (pages, bytes, verified) = match crate::embedded::decode_restore_report(&report) {
+        Ok(values) => values,
+        Err(e) => return OpsOutcome::fail(format!("restore report: {}", e)),
+    };
+    if flags.switch("json") {
+        return OpsOutcome::ok(format!(
+            "{{\"ok\":true,\"src\":\"{}\",\"dest\":\"{}\",\"pages\":{},\"bytes\":{},\"verified\":{}}}\n",
+            json_escape(&src),
+            json_escape(&dest),
+            pages,
+            bytes,
+            verified
+        ));
+    }
+    OpsOutcome::ok(format!(
+        "restore: ok ({} pages, {} bytes, verified={} -> {})\n",
+        pages, bytes, verified, dest
+    ))
 }
 
 #[cfg(test)]
