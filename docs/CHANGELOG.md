@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7992 - jawnql slice 2: name the new txn stress/recovery tests in t/jawnql-txn.t
+- jawnql-txn: add slice 2 stress and recovery integration tests
 - v0.1.7991 - jawnql slice 7: t/jawnql-slice7-rail.t integration pin for the peer rail and OfflineState
 - v0.1.7990 - jawnql slice 6: wire ops subcommands into jawnqld (job 00000783)
 - v0.1.7989 - jawnql slice 7: durable feed/outbox segments in the encrypted storage page layer

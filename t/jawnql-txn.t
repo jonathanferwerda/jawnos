@@ -1,12 +1,14 @@
-# tests-for: engine/crates/jawnql-txn/ engine/crates/jawnql-txn/src/lib.rs engine/crates/jawnql-txn/src/durable.rs engine/crates/jawnql-txn/Cargo.toml
+# tests-for: engine/crates/jawnql-txn/ engine/crates/jawnql-txn/src/lib.rs engine/crates/jawnql-txn/src/durable.rs engine/crates/jawnql-txn/Cargo.toml engine/crates/jawnql-txn/tests/mvcc_group_commit.rs engine/crates/jawnql-txn/tests/durable_metrics_wakeup.rs engine/crates/jawnql-txn/tests/process_kill_recovery.rs
 # covers:    jawnql slice 2 (job 702, docs/jawnql.md decisions 9 and 17):
 #            part 1 in-memory MVCC snapshot reads, first-committer-wins write
 #            conflicts, the serializable read-set validation option, tombstone
 #            deletes, and group commit (one fsync per batch, sequential total
 #            order); plus the WAL/storage-backed DurableTxnStore over
 #            jawnql-storage (one page per batch, recovery on open, lazy/idle
-#            checkpoint, commit_with_retry, torn-WAL and oversize handling) and
-#            the crate's unit tests.
+#            checkpoint, commit_with_retry, torn-WAL and oversize handling),
+#            the crate's unit tests, and tests/ integration coverage for MVCC
+#            ordering, durable fsync/idle-wakeup metrics, and multi-process
+#            SIGKILL crash/recovery generations.
 
 use strict;
 use warnings;
