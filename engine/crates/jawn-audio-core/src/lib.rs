@@ -16,6 +16,7 @@ pub mod monbus;
 pub mod params;
 pub mod pipewire_guard;
 pub mod proto;
+pub mod render;
 pub mod roundtrip;
 pub mod session;
 pub mod speaker_math;

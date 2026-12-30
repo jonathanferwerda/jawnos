@@ -19,7 +19,7 @@
 // crate instead of the whole engine. Re-exported at the crate root so every
 // `crate::proto` / `crate::graph` path below is unchanged.
 pub use jawn_audio_core::{
-    auth, backends, bearing, control, device, disk, monbus, params, pipewire_guard, proto,
+    auth, backends, bearing, control, device, disk, monbus, params, pipewire_guard, proto, render,
     roundtrip, session, speaker_math, wav, wav_read,
 };
 pub use jawn_audio_dsp::{effect, graph, mixer, plan, reverb};
@@ -116,6 +116,11 @@ pub use stream::{
 pub use uplink::{
     Offer, Uplink, UplinkConfig, UplinkSource, UplinkSourceSpec, UplinkSourceStatus, UplinkStatus,
     PULL_BUFFER_FRAMES, PULL_BUFFER_MAX_MS, PULL_FRAMES, PULL_INTERVAL_MS,
+};
+pub use render::{
+    convert, decode_wav, encode_wav, measure_true_peak, normalise, render_job, Audio, Encoding,
+    Format, Normalise, NormaliseReport, PeakReport, RenderError, RenderJob, RenderQueue,
+    RenderReport, TruePeakMeter,
 };
 pub use wav::{to_i16, WavError, WavWriter, HEADER_LEN as WAV_HEADER_LEN};
 pub use usb_device::UsbReport;
