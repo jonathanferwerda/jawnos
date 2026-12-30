@@ -5158,6 +5158,17 @@ compiled for Android.
   swatch, progress/meter bars and multi-line textarea text. Tests:
   `range_color_progress_meter_and_textarea_paint` and
   `t/2159-jawn-web-next-five-4.t`.
+- **A4.13 form control layout increment landed 2026-12-30 (job 00000886):**
+  `jawn-web-dom` `layout.rs` now paints a control's `placeholder` when an
+  `input` (text-like types) or an empty `textarea` has no value, in a muted
+  #757575 colour, and includes it in the intrinsic width; a filled value still
+  paints in the control colour and non-text types (checkbox/radio/range/color/
+  file/buttons) paint no placeholder. The default UA box sizes
+  (`apply_form_control_ua`), Tab/Shift+Tab focus order and the IME composition
+  commit path were already pinned in `style.rs`/`forms.rs`. Test:
+  `form_controls_paint_placeholders_in_a_muted_colour`. Remaining for A4.13:
+  the UA focus ring/caret paint and host preedit end to end to the focused
+  control.
 
 ### A4 next five slices (2) landed 2026-12-24
 

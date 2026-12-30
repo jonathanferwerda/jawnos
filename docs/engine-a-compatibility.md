@@ -214,6 +214,15 @@ skipped; counts are regex matches / files containing at least one match):
 | contenteditable / IME | `ime_contenteditable` | 101 / 41 | `public/js/manager/chat/03_photos.js`, `public/js/manager/clock.js` | Text entry and IME. **Recorded 2026-12-25 (job 00000231):** the Android host IME probe runs on the phone through the Android preload runner: composition begin/update/commit (`ka` -> `か`), JS `compositionstart`/`compositionupdate`/`compositionend`/`input` delivered once each, no preedit left after commit. |
 | Android native bridges | — (`android/`) | TO INVENTORY | `android/` Java bridges: SMS, contacts, camera, location, audio, notifications | **Locked 2026-12-23:** reuse the existing Java JNI bridge classes through JNI/`ANativeWindow`, extending them only for new capabilities; do not rewrite them in the engine. |
 
+**Form control layout, focus and IME (A4.13, job 00000886, 2026-12-30):**
+`jawn-web-dom` lays out the default UA box sizes (`input` text/checkbox/radio/
+range/color/file, `textarea`, `select`, `button` in `style.rs`
+`apply_form_control_ua`), paints a muted `placeholder` in an empty text-like
+`input` or `textarea`, and pins Tab/Shift+Tab focus order plus
+`compositionstart`/`compositionupdate`/`compositionend` IME routing to the
+focused control in `forms.rs` tests. Still open: the UA focus ring/caret paint
+and the host preedit path end to end.
+
 **Reading of the matrix:** DOM/events, canvas 2D, WebSockets/fetch, storage and
 the house bridge are the non-negotiable core. Multimedia (RTC, capture, MSE,
 WebAudio, media elements) rides `jawn-video`/`jawn-audio` behind the seam. DOS

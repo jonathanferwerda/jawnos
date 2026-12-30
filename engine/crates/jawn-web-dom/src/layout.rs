@@ -510,6 +510,46 @@ fn select_label(select: &Element) -> Option<String> {
     )
 }
 
+/// Placeholder text an empty text-like `input` or `textarea` shows instead of
+/// a value: its `placeholder` attribute when present and non-empty.
+fn control_placeholder(element: &Element) -> Option<String> {
+    let text = element.attr("placeholder")?;
+    if text.is_empty() {
+        return None;
+    }
+    match element.tag.as_str() {
+        "input" => {
+            let kind = input_kind(element);
+            let text_like = !matches!(
+                kind.as_str(),
+                "checkbox"
+                    | "radio"
+                    | "hidden"
+                    | "range"
+                    | "color"
+                    | "file"
+                    | "submit"
+                    | "reset"
+                    | "button"
+                    | "image"
+            );
+            if text_like && element.attr("value").map_or(true, |value| value.is_empty()) {
+                Some(text.to_string())
+            } else {
+                None
+            }
+        }
+        "textarea" => {
+            if element.text_content().is_empty() {
+                Some(text.to_string())
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
 /// The text a form control paints inside its box (input value/label, select
 /// option); `None` for controls that paint their own children or a check mark.
 fn control_label(element: &Element) -> Option<String> {
@@ -536,6 +576,13 @@ fn control_label(element: &Element) -> Option<String> {
             })
         }
         "select" => select_label(element),
+        "textarea" => {
+            if element.text_content().is_empty() {
+                Some(String::new())
+            } else {
+                None
+            }
+        }
         "progress" | "meter" => Some(String::new()),
         "img" => element
             .attr("alt")
@@ -2385,6 +2432,13 @@ impl<'a> Layout<'a> {
         self.parent_height = definite_content_height;
         let mut children = Vec::new();
         let content_height = if let Some(mut label) = control_label(element) {
+            let mut placeholder = false;
+            if label.is_empty() {
+                if let Some(text) = control_placeholder(element) {
+                    label = text;
+                    placeholder = true;
+                }
+            }
             if element.tag == "img" {
                 label = fit_alt_text(&label, content_width, style.font_scale, style.font_family_css.as_str());
             }
@@ -2399,7 +2453,11 @@ impl<'a> Layout<'a> {
                     children.push(text::text_node(
                         Rect::new(content_x, content_y, width, scale * GLYPH_HEIGHT),
                         &label,
-                        style.color,
+                        if placeholder {
+                            Color::rgba(117, 117, 117, 255)
+                        } else {
+                            style.color
+                        },
                         scale,
                     ));
                 }
@@ -3422,8 +3480,11 @@ impl<'a> Layout<'a> {
             }
             return intrinsic_width;
         }
-        if element.tag == "input" || element.tag == "select" {
-            return control_label(element)
+        if element.tag == "input" || element.tag == "select" || element.tag == "textarea" {
+            let label = control_label(element)
+                .filter(|label| !label.is_empty())
+                .or_else(|| control_placeholder(element));
+            return label
                 .map(|label| collapsed_text_width(&label, style.font_scale, style.font_family_css.as_str()))
                 .unwrap_or(0);
         }
@@ -7297,6 +7358,45 @@ mod tests {
         let hidden_doc = parse("<input type=\"hidden\" value=\"secret\">");
         let scene = render_scene(&hidden_doc, &sheet, 40, 20);
         assert!(scene_text_nodes(&scene).is_empty());
+    }
+
+    #[test]
+    fn form_controls_paint_placeholders_in_a_muted_colour() {
+        let sheet = StyleSheet::parse("");
+        let muted = Color::rgba(117, 117, 117, 255);
+        let placeholder_doc = parse("<input placeholder=\"Your name\">");
+        let scene = render_scene(&placeholder_doc, &sheet, 140, 20);
+        let texts = scene_text_nodes(&scene);
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0].1, "Your name");
+        assert_eq!(texts[0].2, muted, "placeholder text is muted");
+        let frame = render_frame(&placeholder_doc, &sheet, 140, 20);
+        assert_eq!(frame.pixel(2, 2), Color::WHITE, "placeholder leaves the box white");
+
+        let filled_doc = parse("<input placeholder=\"Your name\" value=\"Ann\">");
+        let scene = render_scene(&filled_doc, &sheet, 140, 20);
+        let texts = scene_text_nodes(&scene);
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0].1, "Ann");
+        assert_eq!(texts[0].2, Color::BLACK, "a value paints in the control colour");
+
+        let textarea_doc = parse("<textarea placeholder=\"Note\"></textarea>");
+        let scene = render_scene(&textarea_doc, &sheet, 180, 40);
+        let texts = scene_text_nodes(&scene);
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0].1, "Note");
+        assert_eq!(texts[0].2, muted);
+
+        let filled_textarea = parse("<textarea placeholder=\"Note\">hello</textarea>");
+        let scene = render_scene(&filled_textarea, &sheet, 180, 40);
+        let texts = scene_text_nodes(&scene);
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0].1, "hello");
+        assert_eq!(texts[0].2, Color::BLACK);
+
+        let checkbox_doc = parse("<input type=\"checkbox\" placeholder=\"ignored\">");
+        let scene = render_scene(&checkbox_doc, &sheet, 20, 20);
+        assert!(scene_text_nodes(&scene).is_empty(), "checkbox paints no placeholder");
     }
 
     #[test]
