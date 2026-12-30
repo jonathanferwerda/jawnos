@@ -862,7 +862,7 @@ Remaining for full acceptance (not yet done; the avoided files need coordinated 
 - Enforcement in the authorities that live in the split-owned files: sync push/pull + replication and `jawnqld` peer connections (`lib/JawnOS/Domain/Sync.pm`, `Backup.pm` — Murphy, slice 7), key-share release and `lib/JawnOS/Database` (`Key.pm` / `lib/JawnOS/Database` — Fran, slice 3), and websocket/ticket/peer-TLS gates plus hub-role refusal — those chokepoints should call `device_identity_shunned()`; edit those files only via a coordinated shared claim. The Device/Crest record and authority query are ready for them.
 - Real-handset/peer verification of lost-return LWW reconciliation and stolen revoke/rotation, and the per-machine compatibility/measurement rows.
 
-**Follow-up (2026-12-29):** the `jawnqld` peer side landed `--shun-file` / `SVC_SHUNNED` enforcement (v0.1.7945, George Michael, slice 6 part 8; snapshot contract in the service notes below). The Perl bridge is `device_shun_export_file($path)` / `device_shun_state_path()` in `Device.pm`: active shun strong identities are exported one per line to `~/.local/state/jawnos/device_shun.list` (atomic temp+rename, `#` comments, case-insensitive), best-effort refreshed on every report-lost/stolen and clear so a full clear empties the snapshot; the DB / `device_identity_shunned()` stays the authority and a missing file is jawnqld fail-open. Remaining coordination: eager snapshot regeneration at manager start and passing `--shun-file` from the peer-proxy/jawnqld launch (startup lives in held Manager/Part17 + the service wrapper), plus the in-process Sync/Key/websocket gates via shared claim; real-device reconciliation is still open.
+**Follow-up (2026-12-29):** the `jawnqld` peer side landed `--shun-file` / `SVC_SHUNNED` enforcement (v0.1.7945, George Michael, slice 6 part 8; snapshot contract in the service notes below). The Perl bridge is `device_shun_export_file($path)` / `device_shun_state_path()` in `Device.pm`: active shun strong identities are exported one per line to `~/.local/state/jawnos/device_shun.list` (atomic temp+rename, `#` comments, case-insensitive), best-effort refreshed on every report-lost/stolen and clear so a full clear empties the snapshot; the DB / `device_identity_shunned()` stays the authority and a missing file is jawnqld fail-open. The startup hook landed in job 00000891: the Manager's per-worker boot hook (`lib/JawnOS/Manager.pm` `before_dispatch`, once per worker beside `database_tidy`/`update_database`) eagerly calls `device_shun_export_file()`, and `scripts/jawnqld_service.pl` is the launcher wrapper that eagerly regenerates the snapshot and execs `jawnqld --shun-file PATH` (a caller-supplied `--shun-file` is kept and used as the export target; the export is best-effort and a failed export still launches the daemon). The in-process Sync/Key/websocket gates landed in job 00000840 (next note); real-device reconciliation is still open.
 
 **Shun enforcement gates (job 00000840, branch `agent/jawnql-shun-gates`) — 2026-12-30.** The in-process authorities now call `device_identity_shunned()` with strong identity fields (signatorial/uuid/peer_uuid/machine_uuid/paired_uuid/mac): `lib/JawnOS/Domain/Key.pm` `key_push_one` refuses a shunned peer (`{ ok => 0, error => 'shunned' }`) before dialling; `House2.pm` `house_key_share_release_add` returns `(0, 'shunned')` for a shunned device and `vault_pull_one` refuses a shunned peer before the peer-TLS seal exchange; `Devicews.pm` `device_ws_attach`/`device_ws_command` refuse a shunned identity; `Tunnel.pm` `tunnel_peer_connect`/`tunnel_peer_enrol` refuse a shunned peer; `Sync.pm` `sync_peer_order` drops a shunned peer from the pull order and `sync_kick` releases a shunned saved `sync_hub` (hub-role refusal); `Backup.pm` `backup_now` refuses a shunned `signatorial` caller on the snapshot/replication export rail. A cleared shun allows activity again. `t/jawnql-device-shun.t` pins each refusal and the cleared case (69 assertions, `tests-for:` names all six domain modules). Exact remainder: the HTTP route handlers in `lib/JawnOS/Controller/manager_misc3.pm` (`action_9883` vault_share, `action_9920` key_push, `action_11014` sync_rows, `action_11091` sync_tombstones, `action_11111` sync_buckets) and the client-side `Manager::sync_rows_pull`/`sync_rows_batch` still rely on the domain helper gates; the handlers' explicit early 403 landed in the follow-up below, while the jawnql ticket/websocket route remains for a shared follow-up claim.
 
@@ -1833,10 +1833,17 @@ Exact remainder and seams:
   evicted on resize. `DurableHandler` exposes `set_cache_limit_bytes`/
   `cache_stats`, reports live hits/misses in `HandlerStatus`, and `jawnqld`
   sets the limit from the adaptive policy (`policy.cache_bytes`) at start.
-- **Shun snapshot startup hook.** jawnqld accepts `--shun-file`; Garth's
-  `device_shun_state_path()` default is `~/.local/state/jawnos/device_shun.list`;
-  the manager-start / peer-proxy launch wiring (held Part17 + service launcher)
-  is the remaining hook, to be done with Garth.
+- **Shun snapshot startup hook — landed (job 00000891).** jawnqld accepts
+  `--shun-file`; Garth's `device_shun_state_path()` default is
+  `~/.local/state/jawnos/device_shun.list`. The Manager's per-worker boot hook
+  (`lib/JawnOS/Manager.pm` `before_dispatch`, once per worker beside
+  `database_tidy`/`update_database`) eagerly calls `device_shun_export_file()`,
+  and `scripts/jawnqld_service.pl` is the launcher wrapper: it eagerly
+  regenerates the snapshot and execs `jawnqld` with `--shun-file PATH` (a
+  caller-supplied `--shun-file` is kept and used as the export target, never
+  duplicated; `--print-launch` prints the resolved argv as JSON for tests; the
+  export is best-effort and the daemon still launches if the snapshot cannot
+  be written). `t/jawnql-device-shun.t` pins both paths.
 - **Android foreground wrapper** around `--state-file` (contract in
   `docs/jawnql-service.md`; Java source outside this repo) and **`jawnqld`
   bin staging** in the Windows/Android packaging slice (it is

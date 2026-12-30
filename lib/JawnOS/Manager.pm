@@ -247,6 +247,10 @@ app->hook(before_dispatch => sub {
 		# laptop_*.enc, a stray .db) are discarded here, once per worker at boot
 		eval { &subs::database_tidy(); };
 		eval { &update_database({}); };
+		# Eager lost/stolen device-shun snapshot for jawnqld --shun-file: refresh it
+		# once per worker at boot so a peer connection is never judged against a
+		# stale snapshot (docs/jawnql.md "Shun snapshot startup hook").
+		eval { &subs::device_shun_export_file(); };
 	}
 });
 

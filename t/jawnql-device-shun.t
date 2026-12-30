@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# tests-for: lib/JawnOS/Domain/Device.pm lib/JawnOS/Domain/Crest.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc3.pm lib/JawnOS/Controller/manager_configure3.pm lib/JawnOS/Controller/manager_configure.pm lib/JawnOS/Routes/manager_configure3.pm templates/configure/device_lister/body.html.ep templates/configure/device_lister.html.ep public/js/manager/configure/02_remote_devices.js public/js/manager/security/01_house_key.js perl/help/topics_configure.pl docs/jawnql.md lib/JawnOS/Domain/Sync.pm lib/JawnOS/Domain/Backup.pm lib/JawnOS/Domain/Key.pm lib/JawnOS/Domain/House2.pm lib/JawnOS/Domain/Devicews.pm lib/JawnOS/Domain/Tunnel.pm
+# tests-for: lib/JawnOS/Domain/Device.pm lib/JawnOS/Domain/Crest.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc3.pm lib/JawnOS/Controller/manager_configure3.pm lib/JawnOS/Controller/manager_configure.pm lib/JawnOS/Routes/manager_configure3.pm templates/configure/device_lister/body.html.ep templates/configure/device_lister.html.ep public/js/manager/configure/02_remote_devices.js public/js/manager/security/01_house_key.js perl/help/topics_configure.pl docs/jawnql.md lib/JawnOS/Domain/Sync.pm lib/JawnOS/Domain/Backup.pm lib/JawnOS/Domain/Key.pm lib/JawnOS/Domain/House2.pm lib/JawnOS/Domain/Devicews.pm lib/JawnOS/Domain/Tunnel.pm lib/JawnOS/Manager.pm scripts/jawnqld_service.pl
 # covers:    jawnql slice 12 / job 00000717 - the reversible lost/stolen device
 #            shun: report lost/stolen, strong-identity authority match, expiry,
 #            proof-to-clear, no self-clear, LWW row reuse, and the key difference
@@ -13,7 +13,7 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use Mojo::JSON qw(decode_json encode_json);
-use File::Temp qw(tempfile);
+use File::Temp qw(tempfile tempdir);
 use JawnOSTest;
 
 require(root() . '/lib/JawnOS/Domain/Device.pm');
@@ -291,6 +291,69 @@ unlike($content, qr/\Q$SIG_OLD\E/, 'expired identity not exported');
 my @vals = grep { !/^#/ && /\S/ } split /\n/, $content;
 ok((grep { $_ eq $SIG_TMP } @vals), 'active signatorial is a bare one-per-line value');
 is($export->{'count'}, scalar @vals, 'export count matches non-comment lines');
+
+# --- jawnqld service launcher: eager export + --shun-file wiring (job 00000891)
+{
+    # The launcher must write the real snapshot; the file-scope stub above only
+    # captures the set/clear refreshes.
+    local *subs::device_shun_export_file = $real_export;
+    my $tmpdir = tempdir(CLEANUP => 1);
+    local $ENV{XDG_STATE_HOME} = $tmpdir;
+    local $ENV{JAWNQLD_BIN} = '/opt/jawnql/bin/jawnqld';
+    my $root = root();
+    {
+        local $@;
+        my $loaded = do "$root/scripts/jawnqld_service.pl";
+        ok($loaded, 'the jawnqld service launcher loads') or diag "load error: $@";
+    }
+    ok(defined &jawnqld_service_main, 'the launcher defines jawnqld_service_main');
+
+    my $out = '';
+    {
+        open(my $fh, '>', \$out) or die "capture: $!";
+        local *STDOUT = $fh;
+        jawnqld_service_main('--print-launch', '--db', '/tmp/jawnos-test.db',
+            '--key-file', '/tmp/jawnos-test.key', '--socket', '/tmp/jawnql-test.sock');
+    }
+    my $cmd = decode_json($out);
+    is($cmd->[0], '/opt/jawnql/bin/jawnqld', 'the launcher execs the configured jawnqld binary');
+    is_deeply([ @$cmd[-2, -1] ], [ '--shun-file', "$tmpdir/jawnos/device_shun.list" ],
+        'the jawnqld launch passes --shun-file with the Device.pm state path');
+    is(scalar(grep { $_ eq '--shun-file' } @$cmd), 1, '--shun-file is passed exactly once');
+    ok(-f "$tmpdir/jawnos/device_shun.list", 'the launcher eagerly wrote the shun snapshot at start');
+    my $snapshot = do {
+        open(my $rf, '<:encoding(UTF-8)', "$tmpdir/jawnos/device_shun.list") or die "read snapshot: $!";
+        local $/;
+        <$rf>;
+    };
+    like($snapshot // '', qr/\Q$SIG_TMP\E/, 'the eager snapshot carries the active unexpired shun');
+    unlike($snapshot // '', qr/\Q$SIG\E/, 'the eager snapshot leaves cleared identities out');
+
+    # A caller-supplied --shun-file is kept and used as the export target.
+    my $custom = "$tmpdir/custom-shun.list";
+    my $out2 = '';
+    {
+        open(my $fh, '>', \$out2) or die "capture: $!";
+        local *STDOUT = $fh;
+        jawnqld_service_main('--print-launch', '--db', '/tmp/jawnos-test.db',
+            '--key-file', '/tmp/jawnos-test.key', '--shun-file', $custom);
+    }
+    my $cmd2 = decode_json($out2);
+    is(scalar(grep { $_ eq '--shun-file' } @$cmd2), 1, 'a caller --shun-file is not duplicated');
+    is($cmd2->[-1], $custom, 'the caller --shun-file is the last argument');
+    ok(-f $custom, 'the caller --shun-file path is the eager export target');
+
+    # Manager boot hook: the per-worker once hook eagerly regenerates the snapshot.
+    my $manager = '';
+    {
+        open(my $mf, '<', "$root/lib/JawnOS/Manager.pm") or die "read Manager.pm: $!";
+        local $/;
+        $manager = <$mf>;
+        close $mf;
+    }
+    like($manager, qr/\$Manager::schema_checked\b.*?device_shun_export_file\b/s,
+        'manager start eagerly regenerates the device shun snapshot');
+}
 
 # --- Configure Dev lost/stolen actions, routes, template, JS and help --------
 # Job 00000791: the Dev panel's Report lost / Report stolen / Clear shun and

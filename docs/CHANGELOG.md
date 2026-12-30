@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8162 - jawnql s12: shun snapshot startup hook (manager boot export + jawnqld_service --shun-file launcher)
 - v0.1.8161 - jawnql slice 5: vector-index DB migration API and tests (job 00000881) Adds jawnql-fts/src/vector_migration.rs (VectorTable, VectorRow, VectorMigrator) migrating code/memory/evaluation index DB f32 vectors to the compact int8 segment with a storage report; crate tests plus t/jawnql-fts-vector-migration.t, docs and slice-5 scorecard row. Partial slice 5 increment; Perl call-site switch (slice 11) remains.
 - v0.1.8160 - jawnql-planner/exec: bitwise expression forms and blob literals end to end (jawnql slice 3, job 00000785)
 - v0.1.8159 - downloads: the app release names 0.118.624 (jawnos-app-1622-0.118.624.apk)
