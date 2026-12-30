@@ -15,9 +15,11 @@ The bill is generated text, not stored context. Four rules that move it:
 - **Cap the loop.** Plan → approve → execute; paste the failing lines instead of re-running a suite;
   `sed -n` a range instead of reading the file.
 - **Ask the locator, not the map.** `perl scripts/where.pl <name>` answers "where is this" in
-  one line — a Manager helper, a domain sub, a route action or path, a help topic, or a file (which
-  reports the topics covering it); `--topics` lists the help registry and `--tech <name>` prints the
-  tier-2 technical brief. Reading `Index.pm` or grepping nine parts costs ~20 KB for the same answer.
+  one line — a Manager helper, a domain sub, a route action or path, a help topic, a declaration in
+  the engine Rust, the jw/jt/jp firmware or the Android app under `android/` (Java/Kotlin/C++), or a
+  file (which reports the topics covering it); `--topics` lists the help registry and `--tech <name>`
+  prints the tier-2 technical brief. Reading `Index.pm` or grepping nine parts costs ~20 KB for the
+  same answer.
 
 ## Running the tests
 

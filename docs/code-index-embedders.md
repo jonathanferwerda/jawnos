@@ -17,7 +17,9 @@ model, builds an index, and scores a gold set.
 
 - **Host:** `dev`, local Ollama, CPU (no GPU).
 - **Corpus:** the coding surface from `@CODE_INDEX_DEFAULT` — `lib/`, `perl/`,
-  `scripts/`, `engine/` (Rust) and `public/js/` (vendor/build pruned) — plus
+  `scripts/`, `engine/` (Rust; the web, video, audio and jawnql crates),
+  `public/js/`, the firmware trees `jw/`, `jt/` and `jp/` (Arduino C++) and the
+  Android app `android/` (Java/Kotlin/C++), vendor/build pruned — plus
   one `job` chunk per claim-board job
   (`<git-common-dir>/agent-claims/jobs/*.json`, virtual path `job:<id>`,
   kind `job`), so a plain-words ask can surface an existing job instead of a
@@ -27,10 +29,13 @@ model, builds an index, and scores a gold set.
   samples a subtree or file list and leaves the job and message chunks out, and
   `--limit N` caps by whole files, keeping any file that holds a gold
   target; `--report` carries the current chunk count.
-- **Chunk text:** the shipped `code_index_chunk_file` (chunker 5) — one per
+- **Chunk text:** the shipped `code_index_chunk_file` (chunker 6) — one per
   top-level Perl `sub`, JS `function` (including `export`/arrow functions and
-  class methods), Rust `fn`/`struct`/`enum`/`trait`/`type`/`mod`, and Perl
-  `my $x = sub`; the end line follows brace depth with quoted strings and
+  class methods), Rust `fn`/`struct`/`enum`/`trait`/`type`/`mod`,
+  Java/Kotlin class/interface/enum/object/record and method (`fun`), a
+  C/C++/Arduino `#define`/class/struct/namespace/function, and Perl
+  `my $x = sub`; a type's body is still scanned so its member methods are
+  their own chunks; the end line follows brace depth with quoted strings and
   comments stripped, so a nested block does not cut a chunk. A
   header (`path kind name`; the line range lives in the row's
   columns, never in the embedded text, so a shift above a symbol does not

@@ -74,19 +74,75 @@ like($rsc->[0]{'text'}, qr/Pin the Rust spot/, 'and its doc comment');
 is($rsc->[1]{'name'}, 'RustThing', 'a Rust struct is a chunk');
 is($rsc->[1]{'kind'}, 'struct', 'with its struct kind');
 
+# Java, Kotlin, C++ and Arduino firmware: the Android app and the three
+# firmware trees join the surface, with members of a type as their own chunks.
+my $java = "package x;\n\n/** Pin the Java spot. */\npublic class JavaThing {\n\tpublic static int javaPinSpot(int a) {\n\t\treturn a;\n\t}\n}\n";
+my $jvc = subs::code_index_chunk_file('android/app/src/main/java/x/JavaThing.java', $java);
+is($jvc->[0]{'name'}, 'JavaThing', 'a Java class is a chunk');
+is($jvc->[0]{'kind'}, 'class', 'with its class kind');
+is($jvc->[0]{'end'}, 8, 'the class range closes on the last brace');
+my ($jm) = grep { ($_->{'name'} // '') eq 'javaPinSpot' } @$jvc;
+ok($jm && $jm->{'kind'} eq 'method', 'a method inside the class is its own chunk');
+is($jm->{'start'}, 5, 'the method starts on its declaration line') if $jm;
+is($jm->{'end'}, 7, 'and ends on its closing brace') if $jm;
+
+my $kt = "package x\n\nfun ktPinSpot(a: Int): Int { return a }\n\nfun ktExprSpot(a: Int) = a + 1\n";
+my $ktc = subs::code_index_chunk_file('android/app/src/main/kotlin/x/Thing.kt', $kt);
+is($ktc->[0]{'name'}, 'ktPinSpot', 'a Kotlin fun is a chunk');
+is($ktc->[0]{'kind'}, 'method', 'with its method kind');
+is($ktc->[1]{'name'}, 'ktExprSpot', 'an expression-body fun is a chunk');
+is($ktc->[1]{'end'}, 5, 'and stays on its one line');
+
+my $cpp = "struct CppThing {\n\tint value;\n};\n\nint cppPinSpot(int a) {\n\treturn a;\n}\n";
+my $cppc = subs::code_index_chunk_file('android/app/src/main/cpp/x.cpp', $cpp);
+is($cppc->[0]{'name'}, 'CppThing', 'a C++ struct is a chunk');
+is($cppc->[0]{'kind'}, 'class', 'with its class kind');
+ok((grep { ($_->{'name'} // '') eq 'cppPinSpot' && $_->{'kind'} eq 'function' } @$cppc),
+	'a C++ function is a chunk');
+
+my $ino = "#define FW_FLAG 1\n\nvoid fwPinSpot() {\n\t// body\n}\n";
+my $inoc = subs::code_index_chunk_file('jw/watch.ino', $ino);
+is($inoc->[0]{'name'}, 'FW_FLAG', 'a firmware #define is a chunk');
+is($inoc->[0]{'kind'}, 'define', 'with the define kind');
+is($inoc->[0]{'end'}, 1, 'and no body');
+ok((grep { ($_->{'name'} // '') eq 'fwPinSpot' && $_->{'kind'} eq 'function' } @$inoc),
+	'a firmware function is a chunk');
+
 # The default surface now includes the engine (Rust) and public/js, with
 # vendor/generated trees pruned so a plain-words ask can reach that code.
 {
 	my $tmp = tempdir(CLEANUP => 1);
 	my $js_dir = join('/', 'public', 'js');
-	make_path("$tmp/engine/src", "$tmp/$js_dir/manager", "$tmp/$js_dir/vendor");
+	make_path("$tmp/engine/src", "$tmp/$js_dir/manager", "$tmp/$js_dir/vendor",
+		"$tmp/engine/crates/jawnql-types/src", "$tmp/engine/crates/jawn-web/src",
+		"$tmp/engine/crates/jawn-video/src", "$tmp/engine/crates/jawn-audio-core/src",
+		"$tmp/jw", "$tmp/jt", "$tmp/jp/alarmclock",
+		"$tmp/android/app/src/main/java/x", "$tmp/android/app/build/generated");
 	write_file("$tmp/engine/src/x.rs", "pub fn rustPinSpot() {}\n");
+	write_file("$tmp/engine/crates/jawnql-types/src/x.rs", "pub fn jawnqlPinSpot() {}\n");
+	write_file("$tmp/engine/crates/jawn-web/src/x.rs", "pub fn webPinSpot() {}\n");
+	write_file("$tmp/engine/crates/jawn-video/src/x.rs", "pub fn videoPinSpot() {}\n");
+	write_file("$tmp/engine/crates/jawn-audio-core/src/x.rs", "pub fn audioPinSpot() {}\n");
+	write_file("$tmp/jw/watch.ino", "void watchPinSpot() {}\n");
+	write_file("$tmp/jt/panel.ino", "void panelPinSpot() {}\n");
+	write_file("$tmp/jp/alarmclock/clock.ino", "void clockPinSpot() {}\n");
+	write_file("$tmp/android/app/src/main/java/x/App.java", "public class AppPinSpot {\n}\n");
+	write_file("$tmp/android/app/build/generated/Gen.java", "public class GenPinSpot {\n}\n");
 	write_file("$tmp/$js_dir/manager/app.js", "function appPinSpot() { return 1; }\n");
 	write_file("$tmp/$js_dir/vendor/v.js", "function vendorPinSpot() { return 1; }\n");
 	write_file("$tmp/$js_dir/" . 'jquery-ui' . '.js', "function jqueryPinSpot() { return 1; }\n");
 	my $found = subs::code_index_chunks($tmp, undef);
 	my %names = map { ($_->{'name'} // '') => 1 } @$found;
 	ok($names{'rustPinSpot'}, 'the default surface indexes engine Rust');
+	ok($names{'jawnqlPinSpot'}, 'the jawnql engine crate is indexed');
+	ok($names{'webPinSpot'}, 'the web engine crate is indexed');
+	ok($names{'videoPinSpot'}, 'the video engine crate is indexed');
+	ok($names{'audioPinSpot'}, 'the audio engine crate is indexed');
+	ok($names{'watchPinSpot'}, 'the jw firmware watch is indexed');
+	ok($names{'panelPinSpot'}, 'the jt firmware panel is indexed');
+	ok($names{'clockPinSpot'}, 'the jp firmware alarm clock is indexed');
+	ok($names{'AppPinSpot'}, 'the Android app Java is indexed');
+	ok(!$names{'GenPinSpot'}, 'android build output stays out');
 	ok($names{'appPinSpot'}, 'and public/js app code');
 	ok(!$names{'vendorPinSpot'}, 'while vendor JS stays out');
 	ok(!$names{'jqueryPinSpot'}, 'and jquery stays out');

@@ -69,6 +69,26 @@ for my $name (qw(subs::path_name path_name)) {
 	like($out, qr{^\d+\tfn captures_wanted$}m, '--outline lists a Rust fn');
 }
 
+# --- the merged Android app: Java, Kotlin and C++ in android/ ----------------
+{
+	my ($code, $out) = where('JawnRuntime');
+	is($code, 0, 'a Java class in android/ resolves');
+	like($out, qr{^JawnRuntime\tandroid/app/src/main/java/com/jawnos/app/JawnRuntime\.java:\d+$}m,
+		'named with its file and line');
+	my ($jline) = $out =~ /JawnRuntime\.java:(\d+)/;
+	my @jsrc = split /\n/, read_file("$root/android/app/src/main/java/com/jawnos/app/JawnRuntime.java");
+	like($jsrc[$jline - 1], qr/\bclass\s+JawnRuntime\b/, 'the line is the declaration, not a mention');
+
+	($code, $out) = where('isSupported');
+	is($code, 0, 'a Java method in android/ resolves');
+	like($out, qr{^isSupported\tandroid/app/src/main/java/com/jawnos/app/JawnRuntime\.java:\d+$}m,
+		'named with its method line');
+
+	(undef, $out) = where('--outline', 'android/app/src/main/java/com/jawnos/app/JawnRuntime.java');
+	like($out, qr{^\d+\tclass JawnRuntime$}m, '--outline lists a Java class');
+	like($out, qr{^\d+\tmethod isSupported$}m, 'and a Java method');
+}
+
 # --- --terse keeps only file:line ------------------------------------------
 {
 	my ($code, $out) = where('--terse', 'path_name');

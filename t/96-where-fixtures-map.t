@@ -38,7 +38,12 @@ sub where {
 # --- a fixture: JS const declarations and generated-tree pruning -----------
 {
 	my $tmp = tempdir(CLEANUP => 1);
-	make_path("$tmp/public/js", "$tmp/jt", "$tmp/jw/.pio/build");
+	make_path("$tmp/public/js", "$tmp/jt", "$tmp/jw/.pio/build",
+		"$tmp/android/app/src/main/java/x", "$tmp/android/app/build/generated");
+	write_file("$tmp/android/app/src/main/java/x/Probe.java",
+		"public class ProbeJava {\n\tpublic static void probeJavaMethod() {\n\t}\n}\n");
+	write_file("$tmp/android/app/build/generated/Probe.java",
+		"public class ProbeJavaGenerated {\n}\n");
 	write_file("$tmp/public/js/app.js", <<'JS');
 function plainOne() {
 }
@@ -73,6 +78,12 @@ JS
 
 	($code) = where('--root', $tmp, 'probe_vendored');
 	is($code, 1, 'a vendored library is skipped');
+
+	(undef, $out) = where('--root', $tmp, 'probeJavaMethod');
+	like($out, qr{^probeJavaMethod\tandroid/app/src/main/java/x/Probe\.java:2$}m,
+		'a Java method in android/ is a declaration');
+	my ($jgen) = where('--root', $tmp, 'ProbeJavaGenerated');
+	is($jgen, 1, 'android build output is pruned');
 }
 
 # --- a named job row outranks the prose that spells it apart ----------------
@@ -165,7 +176,7 @@ PM
 {
 	my ($code, $out) = where('coding_prompt');
 	is($code, 0, 'a function in perl/ resolves');
-	like($out, qr{^coding_prompt\tperl/help\.pl:\d+$}m, 'to the file that defines it');
+	like($out, qr{^coding_prompt\tperl/help/code_02_runtime\.pl:\d+$}m, 'to the file that defines it');
 }
 
 # --- every lib/ subdirectory is in scope, not a list of remembered ones ---

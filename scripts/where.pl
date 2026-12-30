@@ -23,7 +23,8 @@
 # searched for as a sub across the parts, the rest of lib/, perl/ and scripts/,
 # then as a shareable tool in scripts/tools/ (the README catalog says what it
 # answers and how to run it), then as a help topic, then as a declaration in a
-# controller, a JavaScript file or a firmware sketch (jp/, jw/, jt/), then as a
+# controller, a JavaScript file, a firmware sketch (jp/, jw/, jt/) or the
+# Android app (android/: Java, Kotlin, C++), then as a
 # mention that prints the matching line itself (capped by --limit). A name of
 # several words is also matched where the source spells it apart with spaces or
 # hyphens, so a guess written with underscores finds the phrase in prose. A miss
@@ -80,7 +81,7 @@ my $log_enabled = 0;
 # Static tree data, filled on each lookup run (once per CLI call, once per
 # request in the serve worker so files created since the last call are seen).
 my (@manager_files, @domain_files, @controller_files, @route_files, @service_files);
-my (@tool_files, @js_files, @template_files, @embedded_files, @rust_files);
+my (@tool_files, @js_files, @template_files, @embedded_files, @rust_files, @android_files);
 my (@perl_extra_files, @perl_extra_mention, @mention_files);
 my (%tool_path, %tool_catalog, %mapped, %basename, %FILE_EXT, %helper_part, %domain_file, %agent_entry, %grep_cand);
 my $package_map;
@@ -316,6 +317,14 @@ sub catalog_cell {
 	dirs => [qw(engine src app)],
 	ext  => [qw(rs)],
 );
+# The Android app (android/ in this tree: Java, Kotlin and C++). Build output
+# (.gradle, build, .cxx, externalNativeBuild) is pruned in source_files; the
+# size cap keeps a generated blob out of a lookup without a name blacklist.
+@android_files = source_files(
+	dirs      => ['android'],
+	ext       => [qw(java kt kts c cc cpp h hpp)],
+	max_bytes => 524288,
+);
 
 # lib/, perl/ and scripts/ all sit outside the name maps, so a name defined in a
 # domain part, a service script or help.pl used to fall through to "no X in the
@@ -337,7 +346,7 @@ sub catalog_cell {
 @mention_files = (
 	@manager_files, @domain_files, @controller_files, @route_files,
 	@perl_extra_mention, @js_files, @template_files, @embedded_files,
-	@rust_files,
+	@rust_files, @android_files,
 );
 
 # A bare filename is a real query: `watch.pl` should answer with the file, not
@@ -348,7 +357,7 @@ sub catalog_cell {
 	my %seen;
 	for my $file (@manager_files, @domain_files, @controller_files, @route_files,
 		@perl_extra_files, @service_files, @js_files, @template_files, @embedded_files,
-		@rust_files)
+		@rust_files, @android_files)
 	{
 		next if $seen{$file}++;
 		my ($base) = $file =~ m{([^/]+)\z} or next;
@@ -358,7 +367,7 @@ sub catalog_cell {
 }
 # The extensions a bare filename may carry. A version string or a number is
 # not a file, so an unknown extension falls through to the symbol lookup.
-%FILE_EXT = map { $_ => 1 } qw(pm pl t js ep ino c h cc cpp hpp py rs);
+%FILE_EXT = map { $_ => 1 } qw(pm pl t js ep ino c h cc cpp hpp py rs java kt kts);
 
 # A Perl package name (`JawnOS::Audio::SystemMix`, or `Audio::Engine` for a
 # suffix) names a file, not a sub. Build the map lazily: most lookups never ask
@@ -466,7 +475,7 @@ sub source_files {
 				my $path = $File::Find::name;
 				if (-d $path) {
 					$File::Find::prune = 1
-						if $path =~ m{/(?:\.pio|build|__pycache__|node_modules|target)(?:/|\z)};
+						if $path =~ m{/(?:\.pio|\.gradle|\.cxx|build|externalNativeBuild|__pycache__|node_modules|target)(?:/|\z)};
 					return;
 				}
 				return unless -f $path;
@@ -747,7 +756,7 @@ sub lookup {
 	return $agent if $agent;
 
 	my @decl;
-	for my $file (@controller_files, @perl_extra_files, @js_files, @embedded_files) {
+	for my $file (@controller_files, @perl_extra_files, @js_files, @embedded_files, @android_files) {
 		next if $cand && !$cand->{$file};
 		my $line = find_definition($file, $name) or next;
 		push @decl, [ $file, $line ];
@@ -1490,6 +1499,17 @@ sub is_definition {
 		return 1 if $line =~ /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const|static(?:\s+mut)?)\s+$n\b/;
 		return 0;
 	}
+	if ($ext eq 'java') {
+		return 1 if $line =~ /^\s*(?:(?:public|private|protected|static|final|abstract|strictfp|sealed|non-sealed)\s+)*(?:<[^>]+>\s+)?(?:class|interface|enum|record)\s+$n\b/;
+		return 0 if $line =~ /^\s*(?:return|new|throw|if|for|while|switch|else|case|do|try|catch|assert|synchronized)\b/;
+		return 1 if $line =~ /^\s*(?:(?:public|private|protected|static|final|synchronized|native|abstract|strictfp|default)\s+)*(?:<[^>]+>\s+)?[\w.\[\]<>, ?]+?\s+$n\s*\(/;
+		return 1 if $line =~ /^\s*(?:public|private|protected)\s+$n\s*\(/;
+		return 0;
+	}
+	if ($ext eq 'kt' || $ext eq 'kts') {
+		return 1 if $line =~ /^\s*(?:(?:public|private|internal|protected|open|final|abstract|sealed|data|override|suspend|inline|enum|annotation)\s+)*(?:class|interface|object)\s+$n\b/;
+		return $line =~ /^\s*(?:(?:public|private|internal|protected|open|override|suspend|inline|operator|tailrec|infix|external)\s+)*fun\s+(?:<[^>]+>\s+)?(?:[A-Za-z_][\w.]*\.)?$n\s*\(/ ? 1 : 0;
+	}
 	if ($ext eq 'ino' || $ext eq 'c' || $ext eq 'cpp' || $ext eq 'cc'
 		|| $ext eq 'h' || $ext eq 'hpp')
 	{
@@ -1997,6 +2017,22 @@ sub outline_symbol {
 			return ( [ $1, $2 ] );
 		}
 		return ( [ 'const', $1 ] ) if $line =~ /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const|static)\s+(?:mut\s+)?([A-Za-z_]\w*)\b/;
+		return ();
+	}
+	if ($ext eq 'java') {
+		if ($line =~ /^\s*(?:(?:public|private|protected|static|final|abstract|strictfp|sealed|non-sealed)\s+)*(?:<[^>]+>\s+)?(class|interface|enum|record)\s+([A-Za-z_]\w*)\b/) {
+			return ( [ $1 eq 'record' ? 'class' : $1, $2 ] );
+		}
+		return () if $line =~ /^\s*(?:return|new|throw|if|for|while|switch|else|case|do|try|catch|assert|synchronized)\b/;
+		return ( [ 'method', $1 ] ) if $line =~ /^\s*(?:(?:public|private|protected|static|final|synchronized|native|abstract|strictfp|default)\s+)*(?:<[^>]+>\s+)?[\w.\[\]<>, ?]+?\s+([A-Za-z_]\w*)\s*\(/;
+		return ( [ 'method', $1 ] ) if $line =~ /^\s*(?:public|private|protected)\s+([A-Za-z_]\w*)\s*\(/;
+		return ();
+	}
+	if ($ext eq 'kt' || $ext eq 'kts') {
+		if ($line =~ /^\s*(?:(?:public|private|internal|protected|open|final|abstract|sealed|data|override|suspend|inline|enum|annotation)\s+)*(class|interface|object)\s+([A-Za-z_]\w*)\b/) {
+			return ( [ $1, $2 ] );
+		}
+		return ( [ 'fun', $1 ] ) if $line =~ /^\s*(?:(?:public|private|internal|protected|open|override|suspend|inline|operator|tailrec|infix|external)\s+)*fun\s+(?:<[^>]+>\s+)?(?:[A-Za-z_][\w.]*\.)?([A-Za-z_]\w*)\s*\(/;
 		return ();
 	}
 	if ($ext eq 'ino' || $ext eq 'c' || $ext eq 'cpp' || $ext eq 'cc'

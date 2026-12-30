@@ -194,7 +194,7 @@ knowing by name when a change moves one:
 | `63-js-parts.t` | a split browser script keeps its index and parts, and a lazy app's files, entry functions and toggle are mapped |
 | `91-domain-loader-qa.t` | `lib/JawnOS/Domain/Loader.pm` maps every domain sub |
 | `93-test-map.t` | every test declares its surface, every glob resolves, and the gate pins its registry/preload files |
-| `96-where.t` | the locator: helper, domain, route, JavaScript and firmware resolution, and its map-drift report |
+| `96-where.t` | the locator: helper, domain, route, JavaScript, firmware and Android app resolution, and its map-drift report |
 | `97-agent-help.t` | the generated technical brief (`agent_help.pl`) and the nightly agent index |
 | `98-js-parts-check.t` | `scripts/js_parts_check.pl` reconstructs a split script byte-identically |
 | `99-untested.t` | every tracked source file is claimed by a test, or named as debt |

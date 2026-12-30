@@ -29,7 +29,7 @@ our $CODE_INDEX_WINDOWS_MAX = 7;
 # Bumped when the chunk text changes shape. code_index_due and the report compare
 # it, so a new chunker re-chunks once (reusing the vectors it already has) instead
 # of being skipped forever on an unchanged tree.
-our $CODE_INDEX_CHUNKER = 5;
+our $CODE_INDEX_CHUNKER = 6;
 our $CODE_INDEX_LIMIT = 8;
 our $CODE_INDEX_WORDS_MAX = 80;
 # Vector/embedding and schema caches: a Coding turn can query the same text
@@ -55,16 +55,23 @@ our %CODE_INDEX_LOG_SEEN;
 # and the first A/B use this scope so both sides see the same corpus. It covers
 # lib/, the service scripts and the shared tools because a plain-words first ask
 # lands on the Manager parts and route controllers as often as on Domain, and
-# scripts/ is what the ask then runs. The engine (Rust) and the app's JavaScript
-# under public/js are part of the surface too: they are most of the recent
-# growth, and a plain-words first ask lands there as often as on Perl. Vendor
-# and generated trees are pruned in code_index_chunks.
+# scripts/ is what the ask then runs. The engine (Rust) — the web, video, audio
+# and jawnql crates under engine/ — and the app's JavaScript under public/js are
+# part of the surface too: they are most of the recent growth, and a plain-words
+# first ask lands there as often as on Perl. The firmware trees (jw watch, jt
+# panel, jp alarm clock) and the Android app (android/, Java/Kotlin/C++) join
+# them now that the app lives in this tree. Vendor and generated trees are
+# pruned in code_index_chunks.
 our @CODE_INDEX_DEFAULT = qw(
 	lib
 	perl
 	scripts
 	engine
 	public/js
+	jw
+	jt
+	jp
+	android
 );
 
 sub code_index_path {
@@ -279,6 +286,54 @@ sub code_index_chunk_file {
 				($name, $kind) = ($1, 'method');
 			}
 		}
+		elsif ($path =~ /\.java$/) {
+			if ($line =~ /^\s*(?:(?:public|private|protected|static|final|abstract|strictfp|sealed|non-sealed)\s+)*(?:<[^>]+>\s+)?(class|interface|enum|record)\s+([A-Za-z_]\w*)/) {
+				($name, $kind) = ($2, $1 eq 'record' ? 'class' : $1);
+			}
+			elsif ($line =~ /^\s*(?:(?:public|private|protected|static|final|synchronized|native|abstract|strictfp|default)\s+)*(?:<[^>]+>\s+)?([\w.\[\]<>, ?]+?)\s+([A-Za-z_]\w*)\s*\(/
+				&& $2 !~ /^(?:if|for|while|switch|catch|return|new|synchronized|assert|throw|throws|else|do|try|finally|instanceof|super|this)$/
+				&& $1 !~ /\b(?:return|new|throw)\b/) {
+				($name, $kind) = ($2, 'method');
+			}
+			elsif ($line =~ /^\s*(?:public|private|protected)\s+([A-Za-z_]\w*)\s*\(/) {
+				($name, $kind) = ($1, 'method');
+			}
+		}
+		elsif ($path =~ /\.kts?$/) {
+			if ($line =~ /^\s*(?:(?:public|private|internal|protected|open|final|abstract|sealed|data|override|suspend|inline|enum|annotation)\s+)*(class|interface|object)\s+([A-Za-z_]\w*)/) {
+				($name, $kind) = ($2, $1);
+			}
+			elsif ($line =~ /^\s*(?:(?:public|private|internal|protected|open|override|suspend|inline|operator|tailrec|infix|external)\s+)*fun\s+(?:<[^>]+>\s+)?(?:[A-Za-z_][\w.]*\.)?([A-Za-z_]\w*)\s*\(/) {
+				($name, $kind) = ($1, 'method');
+			}
+		}
+		elsif ($path =~ /\.(?:ino|c|cc|cpp|h|hpp)$/) {
+			if ($line =~ /^\s*#\s*define\s+([A-Za-z_]\w*)/) {
+				($name, $kind) = ($1, 'define');
+			}
+			elsif ($line =~ /^\s*(?:typedef\s+)?(?:class|struct|union|enum)\s+([A-Za-z_]\w*)/) {
+				($name, $kind) = ($1, 'class');
+			}
+			elsif ($line =~ /^\s*namespace\s+([A-Za-z_][\w:]*)/) {
+				($name, $kind) = ($1, 'namespace');
+			}
+			elsif ($line !~ /^\s*(?:if|for|while|switch|return|else|case|do)\b/
+				&& $line =~ /^\s*(?:[\w:<>*&\[\]]+\s+)+[*&]?\s*([A-Za-z_]\w*)\s*\([^;]*\)\s*(?:const\s*)?(?:\{|\z)/
+				&& $1 !~ /^(?:if|for|while|switch|catch|return|new|sizeof|else|case|do)$/) {
+				($name, $kind) = ($1, 'function');
+			}
+			elsif ($line =~ /^\s*([A-Za-z_]\w*)\s*\(/
+				&& $1 !~ /^(?:if|for|while|switch|catch|return|new|sizeof|else|case|do)$/) {
+				# The JNI house style puts the return type on the previous line.
+				my $prev = '';
+				for (my $k = $i - 1; $k >= $i - 2 && $k >= 0; $k--) {
+					next if $lines[$k] =~ /^\s*$/;
+					$prev = $lines[$k];
+					last;
+				}
+				($name, $kind) = ($1, 'function') if $prev =~ /\b(?:JNIEXPORT|JNICALL)\b/;
+			}
+		}
 		unless (defined $name) { $i++; next; }
 		my @doc;
 		my $d = $i - 1;
@@ -303,17 +358,44 @@ sub code_index_chunk_file {
 			}
 			$r--;
 		}
-		my $is_js = ($path =~ /\.(?:js|rs)$/) ? 1 : 0;
+		my $is_js = ($path =~ /\.(?:js|rs|java|kt|kts|c|cc|cpp|h|hpp|ino)$/) ? 1 : 0;
 		my $open = () = $line =~ /\{/g;
 		my $close = () = $line =~ /\}/g;
 		my $end = $i;
-		if (!$open) {
+		# A macro, a prototype (ends in ';') or a Kotlin expression body
+		# (`fun f() = expr`) has no brace block to match.
+		my $bodyless = $kind eq 'define'
+			|| $line =~ /;\s*(?:\/\/.*)?$/
+			|| ($path =~ /\.kts?$/ && (
+				$line =~ /\)\s*(?::\s*[^=]+)?=(?:\s|\z)/
+				|| ($kind =~ /^(?:class|interface|object)$/ && $line !~ /\{/)
+			));
+		if (!$open && $bodyless) {
+			$end = $i;
+		}
+		elsif (!$open) {
+			# A C/Java/Kotlin body may open its brace on a following line
+			# (a wrapped signature), or close on a top-level `}` line.
 			my $j = $i + 1;
-			while ($j < @lines) {
-				if ($lines[$j] =~ /^\}/) { $end = $j; last; }
-				$j++;
+			$j++ while $j < @lines && $lines[$j] =~ /^\s*$/;
+			if ($j < @lines && $lines[$j] =~ /\{/) {
+				my $depth = 0;
+				my $found = 0;
+				while ($j < @lines) {
+					$depth += &_code_index_brace_delta($lines[$j], $is_js);
+					if ($depth <= 0) { $end = $j; $found = 1; last; }
+					$j++;
+				}
+				$end = $j if !$found && $j < @lines;
 			}
-			$end = $j if $j < @lines;
+			else {
+				my $k = $i + 1;
+				while ($k < @lines) {
+					if ($lines[$k] =~ /^\}/) { $end = $k; last; }
+					$k++;
+				}
+				$end = $k if $k < @lines;
+			}
 		}
 		elsif ($open != $close) {
 			my $depth = &_code_index_brace_delta($line, $is_js);
@@ -397,7 +479,9 @@ sub code_index_chunk_file {
 				};
 			}
 		}
-		$i = $end + 1;
+		# Scan the body of a type or namespace: a member method is its own
+		# chunk, not hidden inside the type's range. A function skips its body.
+		$i = ($kind =~ /^(?:class|interface|enum|object|namespace)$/) ? $i + 1 : $end + 1;
 	}
 	return \@out;
 }
@@ -643,9 +727,9 @@ sub code_index_chunks {
 				return unless -f $File::Find::name;
 				my $rel = $File::Find::name;
 				$rel =~ s{^\Q$repo\E/+}{};
-				return if $rel =~ m{(?:^|/)(?:vendor|dos|target|node_modules|\.pio|build)(?:/|\z)};
+				return if $rel =~ m{(?:^|/)(?:vendor|dos|target|node_modules|\.pio|build|\.gradle|\.cxx|externalNativeBuild|__pycache__)(?:/|\z)};
 				return if $rel =~ m{^(?:public/js/)?(?:jquery|jquery-ui|jquery\.ui\.touch-punch|moment|numeral)\.js$};
-				return unless $rel =~ /\.(?:pm|pl|js|rs)$/;
+				return unless $rel =~ /\.(?:pm|pl|js|rs|java|kt|kts|c|cc|cpp|h|hpp|ino)$/;
 				push @found, $File::Find::name;
 			} }, $abs);
 			push @files, @found;

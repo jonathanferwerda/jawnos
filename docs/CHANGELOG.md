@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8129 - code index + where: cover the engine crates, jw/jt/jp firmware and android Java/Kotlin/C++
 - v0.1.8128 - jawnql slice 3 remainder: JawnOS::DB adapter over SQLite and the jawnql IR path (job 00000896)
 - v0.1.8127 - jawnql slice 5: FTS trigger-free default — schema trigger removal, guarded drop, backfill
 - v0.1.8126 - downloads: the app release names 0.118.611 (jawnos-app-1609-0.118.611.apk)
