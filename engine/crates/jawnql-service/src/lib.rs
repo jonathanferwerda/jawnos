@@ -17,7 +17,10 @@
 //!   the token is stored — never the database DEK, which never leaves the
 //!   key holder (later part). Every non-Hello request must present
 //!   `(session_id, token)` and is refused with `SVC_UNAUTHORIZED`
-//!   otherwise. Seeded splitmix64 derivation stays for deterministic tests
+//!   otherwise. When the core is given a local auth token
+//!   ([`ServiceCore::with_local_auth_token`]), `Hello` must also present
+//!   that token (appended after the protocol version) before any session
+//!   is issued. Seeded splitmix64 derivation stays for deterministic tests
 //!   through `SessionRegistry::with_seed`; the comparison is against the
 //!   stored hash only.
 //! * **Handler seam.** [`ServiceHandler`] is the embedded-mode boundary:
@@ -72,6 +75,10 @@ pub const MAX_PAYLOAD: usize = 16 * 1024 * 1024;
 
 /// Session token length in bytes.
 pub const TOKEN_LEN: usize = 16;
+
+/// Local client-auth token length in bytes (the `--auth-token-file`
+/// secret a client presents at `Hello` when the daemon requires one).
+pub const LOCAL_AUTH_TOKEN_LEN: usize = 32;
 
 /// Protocol version offered in Hello.
 pub const PROTOCOL_VERSION: u16 = 1;
@@ -657,6 +664,7 @@ pub struct ServiceCore<H: ServiceHandler> {
     shun: crate::shun::ShunIdentities,
     shun_file: Option<PathBuf>,
     foreground: Option<crate::foreground::ForegroundService>,
+    local_auth: Option<jawnql_crypto::HouseKey>,
 }
 
 impl<H: ServiceHandler> ServiceCore<H> {
@@ -683,6 +691,7 @@ impl<H: ServiceHandler> ServiceCore<H> {
             shun: crate::shun::ShunIdentities::empty(),
             shun_file: None,
             foreground: None,
+            local_auth: None,
         }
     }
 
@@ -696,6 +705,43 @@ impl<H: ServiceHandler> ServiceCore<H> {
         }
         self.shun_file = Some(path);
         self
+    }
+
+    /// Require a local auth token at `Hello`: only a client presenting
+    /// this exact token (appended after the protocol version in the
+    /// Hello body) is issued a session; anything else is refused with
+    /// `SVC_UNAUTHORIZED` before a session exists. The token is held in
+    /// a zeroizing `HouseKey` and never enters a status or error
+    /// payload. Without this call, `Hello` is unauthenticated as before
+    /// (the owner-only local socket is the only gate).
+    pub fn with_local_auth_token(mut self, mut token: [u8; LOCAL_AUTH_TOKEN_LEN]) -> Self {
+        use zeroize::Zeroize;
+        self.local_auth = Some(jawnql_crypto::HouseKey::from_bytes(token));
+        token.zeroize();
+        self
+    }
+
+    /// Whether `Hello` must present the local auth token. A presented
+    /// slice of the wrong length, or a mismatch, counts an auth failure.
+    fn check_local_auth(&mut self, presented: &[u8]) -> bool {
+        let Some(expected) = self.local_auth.as_ref() else {
+            return true;
+        };
+        let expected = expected.as_bytes();
+        if presented.len() != expected.len() {
+            self.auth_failures += 1;
+            return false;
+        }
+        // Constant-time equality over the fixed-length token.
+        let mut diff = 0u8;
+        for (a, b) in presented.iter().zip(expected.iter()) {
+            diff |= a ^ b;
+        }
+        if diff != 0 {
+            self.auth_failures += 1;
+            return false;
+        }
+        true
     }
 
     /// Attach the phone foreground controller so `Power` frames update the
@@ -857,6 +903,12 @@ impl<H: ServiceHandler> ServiceCore<H> {
                         "unsupported protocol version {version} (service speaks {PROTOCOL_VERSION})"
                     )));
                 }
+                // Local client authentication: when the core requires a
+                // token, it rides after the protocol version and no
+                // session is issued without it.
+                if !self.check_local_auth(&frame.payload[version_at + 2..]) {
+                    return Err(ServiceError::Unauthorized);
+                }
                 let (session_id, token) = self.registry.hello(&name);
                 let mut payload = Vec::new();
                 payload.extend_from_slice(&session_id.to_le_bytes());
@@ -979,6 +1031,18 @@ pub fn encode_hello(client_name: &str) -> Vec<u8> {
     payload.extend_from_slice(&(client_name.len() as u16).to_le_bytes());
     payload.extend_from_slice(client_name.as_bytes());
     payload.extend_from_slice(&PROTOCOL_VERSION.to_le_bytes());
+    payload
+}
+
+/// Encode a Hello payload presenting the local auth token a daemon
+/// configured with [`ServiceCore::with_local_auth_token`] requires: the
+/// plain [`encode_hello`] body plus the `LOCAL_AUTH_TOKEN_LEN`-byte token.
+pub fn encode_hello_with_local_auth(
+    client_name: &str,
+    token: &[u8; LOCAL_AUTH_TOKEN_LEN],
+) -> Vec<u8> {
+    let mut payload = encode_hello(client_name);
+    payload.extend_from_slice(token);
     payload
 }
 
@@ -1513,5 +1577,48 @@ mod tests {
             .unwrap();
         assert_eq!(reply.opcode, Opcode::Result);
         assert_eq!(core.registry().len(), 1);
+    }
+
+    #[test]
+    fn hello_requires_the_local_auth_token_when_configured() {
+        let token = [0x5au8; LOCAL_AUTH_TOKEN_LEN];
+        let mut core = ServiceCore::new(StubHandler::default(), 0x5eed)
+            .with_local_auth_token(token);
+
+        // No token at all: refused, no session issued, failure counted.
+        let err = core
+            .handle(&Frame::new(Opcode::Hello, 1, encode_hello("anon")))
+            .unwrap_err();
+        assert_eq!(err.code(), "SVC_UNAUTHORIZED");
+        assert!(core.registry().is_empty());
+        assert_eq!(core.status().auth_failures, 1);
+
+        // A wrong token of the right length is refused the same way.
+        let err = core
+            .handle(&Frame::new(
+                Opcode::Hello,
+                2,
+                encode_hello_with_local_auth("anon", &[0x6bu8; LOCAL_AUTH_TOKEN_LEN]),
+            ))
+            .unwrap_err();
+        assert_eq!(err.code(), "SVC_UNAUTHORIZED");
+        assert!(core.registry().is_empty());
+        assert_eq!(core.status().auth_failures, 2);
+
+        // The configured token is issued a session that authenticates.
+        let reply = core
+            .handle(&Frame::new(
+                Opcode::Hello,
+                3,
+                encode_hello_with_local_auth("manager-1", &token),
+            ))
+            .unwrap();
+        assert_eq!(reply.opcode, Opcode::Result);
+        assert_eq!(core.registry().len(), 1);
+        let session_id = u64::from_le_bytes(reply.payload[0..8].try_into().unwrap());
+        let mut session_token = [0u8; TOKEN_LEN];
+        session_token.copy_from_slice(&reply.payload[8..8 + TOKEN_LEN]);
+        assert!(core.registry().authenticate(session_id, &session_token));
+        assert_eq!(core.status().auth_failures, 2);
     }
 }

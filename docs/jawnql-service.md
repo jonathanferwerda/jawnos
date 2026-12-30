@@ -16,7 +16,7 @@ house key:
 jawnqld --db PATH --key-file PATH [--socket PATH]
         [--device-class server|member|leaf]
         [--power mains|charging|battery:<percent>]
-        [--state-file PATH] [--shun-file PATH]
+        [--state-file PATH] [--shun-file PATH] [--auth-token-file PATH]
         [--node NAME --sync-key-file PATH] [--json]
 jawnqld --version | --help
 ```
@@ -39,6 +39,11 @@ jawnqld --version | --help
 - `--shun-file PATH` — active shunned identity snapshot (see below); a
   `Peer` envelope naming a shunned `from`/`to` identity is refused with
   `SVC_SHUNNED` before the handler sees it.
+- `--auth-token-file PATH` — local client-auth token (32 raw bytes or 64
+  hex characters, the key-file spellings) clients must present at `Hello`
+  before a session is issued; see Local client authentication below.
+  Distinct from the house key: it gates session issue only and never
+  opens the database.
 - `--node NAME --sync-key-file PATH` — enable signed peer replication
   (rail A; must be given together). `--node` is this node's peer name; the
   key file holds 32 raw bytes, 64 hex characters, or a secret text hashed
@@ -86,7 +91,7 @@ splits. Every reply echoes the request id.
 
 | Opcode | Value | Direction | Meaning |
 |---|---|---|---|
-| `Hello` | 1 | request | Register a process session; reply `u64 session_id | 16-byte token`. Body: `u16 name_len | name | u16 protocol_version`; a missing or different version is refused with `SVC_BAD_FRAME` before a session or token is issued (currently 1). |
+| `Hello` | 1 | request | Register a process session; reply `u64 session_id | 16-byte token`. Body: `u16 name_len | name | u16 protocol_version` (+ the 32-byte local auth token when the daemon requires one, see below); a missing or different version is refused with `SVC_BAD_FRAME` before a session or token is issued (currently 1). |
 | `Auth` | 2 | request | Re-authenticate an existing session. |
 | `Query` | 3 | request | Read body (see below). |
 | `Commit` | 4 | request | Write body; reply `u64 commit id`. |
@@ -110,6 +115,22 @@ Session tokens are 128-bit and drawn from the OS CSPRNG
 (`SessionRegistry::with_os_entropy`); only a hash is stored and the client
 holds the token, never the key. `SessionRegistry::with_seed` keeps the seeded
 splitmix64 stream for deterministic tests.
+
+### Local client authentication (optional `--auth-token-file`)
+
+The owner-only socket/pipe is the default gate; a daemon started with
+`--auth-token-file PATH` additionally requires a local auth token at
+`Hello`. The token rides appended after the protocol version
+(`encode_hello_with_local_auth` / `Client::hello_with_local_auth`;
+32-byte token from a file holding 32 raw bytes or 64 hex characters,
+`ops::load_local_auth_token_file`). The core holds it in a zeroizing
+`HouseKey` (`ServiceCore::with_local_auth_token`), compares it in
+constant time and counts failures in `auth_failures`; a missing or
+wrong token is refused with `SVC_UNAUTHORIZED` before any session or
+session token is issued. Without `--auth-token-file` the `Hello` body
+is unchanged and older clients keep working. The `jawnqld` ops
+subcommands accept `--auth-token-file PATH` and present the same token
+(the `jawnql` CLI/library clients use `hello_with_local_auth`).
 
 ### Bodies
 
@@ -243,7 +264,9 @@ Wrapper contract:
 `jawnql` (`engine/crates/jawnql-cli`) is the client/admin tool:
 
 - `jawnql status --socket PATH [--json]` — connects, opens a session, prints
-  the metrics above.
+  the metrics above. Socket ops on `jawnqld` itself (`status`, `health`,
+  `power`, `backup`, `restore`) take `--auth-token-file PATH` when the
+  daemon was started with one.
 - `jawnql backup --socket PATH --dest PATH [--json]` and
   `jawnql restore --socket PATH --src PATH --dest PATH [--json]` — online
   backup/restore through the running daemon.

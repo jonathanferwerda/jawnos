@@ -21,6 +21,7 @@ usage:
   jawnqld --db PATH --key-file PATH [--socket PATH]
           [--device-class server|member|leaf] [--key-hex HEX]
           [--power mains|charging|battery:<percent>] [--state-file PATH]
+          [--auth-token-file PATH]
           [--shun-file PATH] [--node NAME --sync-key-file PATH]
           [--json]
   jawnqld --version | --help
@@ -32,7 +33,9 @@ $XDG_RUNTIME_DIR/jawnqld.sock or ~/.president/jawnqld.sock) and serves
 connections in the foreground until interrupted. A second daemon on the same
 database is refused with SVC_DB_LOCKED. --state-file writes the phone
 foreground-service state (running, pid, device class, power, cache size) for
-the Android wrapper to read for its notification.
+the Android wrapper to read for its notification. --auth-token-file
+(32 raw bytes or 64 hex) additionally requires clients to present that
+local token at Hello before a session is issued.
 ";
 
 struct Args {
@@ -43,6 +46,7 @@ struct Args {
     device_class: DeviceClass,
     power: PowerState,
     state_file: Option<PathBuf>,
+    auth_token_file: Option<PathBuf>,
     shun_file: Option<PathBuf>,
     node: Option<String>,
     sync_key_file: Option<PathBuf>,
@@ -78,6 +82,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         device_class: DeviceClass::Member,
         power: PowerState::Mains,
         state_file: None,
+        auth_token_file: None,
         shun_file: None,
         node: None,
         sync_key_file: None,
@@ -118,6 +123,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
                 }
                 "power" => out.power = parse_power(&value_for(name)?)?,
                 "state-file" => out.state_file = Some(PathBuf::from(value_for(name)?)),
+                "auth-token-file" => out.auth_token_file = Some(PathBuf::from(value_for(name)?)),
                 "shun-file" => out.shun_file = Some(PathBuf::from(value_for(name)?)),
                 "node" => out.node = Some(value_for(name)?),
                 "sync-key-file" => out.sync_key_file = Some(PathBuf::from(value_for(name)?)),
@@ -216,6 +222,11 @@ fn run(args: &[String]) -> Result<String, (u8, String)> {
     };
 
     let mut core = ServiceCore::with_os_entropy(handler);
+    if let Some(path) = &parsed.auth_token_file {
+        let token = ops::load_local_auth_token_file(path)
+            .map_err(|e| (2u8, format!("jawnqld: {e}\n")))?;
+        core = core.with_local_auth_token(token);
+    }
     if let Some(path) = &parsed.shun_file {
         core = core.with_shun_file(path);
     }
@@ -301,6 +312,8 @@ mod tests {
             "battery:15".to_string(),
             "--state-file".to_string(),
             "/tmp/jawnqld.state".to_string(),
+            "--auth-token-file".to_string(),
+            "/tmp/jawnqld-auth.token".to_string(),
             "--shun-file".to_string(),
             "/tmp/jawnql-shun.list".to_string(),
             "--node".to_string(),
@@ -315,6 +328,10 @@ mod tests {
         assert!(parsed.json);
         assert_eq!(parsed.socket, None);
         assert_eq!(parsed.state_file, Some(std::path::PathBuf::from("/tmp/jawnqld.state")));
+        assert_eq!(
+            parsed.auth_token_file,
+            Some(std::path::PathBuf::from("/tmp/jawnqld-auth.token"))
+        );
         assert_eq!(parsed.shun_file, Some(std::path::PathBuf::from("/tmp/jawnql-shun.list")));
         assert_eq!(parsed.node.as_deref(), Some("hub"));
         assert_eq!(

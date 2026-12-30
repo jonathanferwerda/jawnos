@@ -108,6 +108,53 @@ impl fmt::Debug for KeyHolder {
     }
 }
 
+/// Load a local client-auth token file: 32 raw bytes or 64 hex
+/// characters, the same spellings as the house key file. The two are
+/// distinct secrets: this token only gates `Hello` session issue, it
+/// never opens the database. File and hex buffers are zeroized after
+/// parsing, mirroring [`KeyHolder::load_file`].
+pub fn load_local_auth_token_file(
+    path: &Path,
+) -> Result<[u8; crate::LOCAL_AUTH_TOKEN_LEN], String> {
+    let mut bytes = fs::read(path).map_err(|e| {
+        format!("cannot read local auth token file '{}': {e}", path.display())
+    })?;
+    if bytes.len() == crate::LOCAL_AUTH_TOKEN_LEN {
+        let mut token = [0u8; crate::LOCAL_AUTH_TOKEN_LEN];
+        token.copy_from_slice(&bytes);
+        bytes.zeroize();
+        return Ok(token);
+    }
+    let mut text = String::from_utf8_lossy(&bytes).into_owned();
+    bytes.zeroize();
+    let trimmed_len = text.trim().len();
+    if trimmed_len != crate::LOCAL_AUTH_TOKEN_LEN * 2 {
+        text.zeroize();
+        return Err(format!(
+            "local auth token must be {} raw bytes or {} hex characters (got {})",
+            crate::LOCAL_AUTH_TOKEN_LEN,
+            crate::LOCAL_AUTH_TOKEN_LEN * 2,
+            trimmed_len
+        ));
+    }
+    let raw = text.trim().as_bytes();
+    let mut token = [0u8; crate::LOCAL_AUTH_TOKEN_LEN];
+    let mut parsed = Ok(());
+    for i in 0..crate::LOCAL_AUTH_TOKEN_LEN {
+        let hi = hex_nibble(raw[i * 2]);
+        let lo = hex_nibble(raw[i * 2 + 1]);
+        match (hi, lo) {
+            (Some(hi), Some(lo)) => token[i] = (hi << 4) | lo,
+            _ => {
+                parsed = Err("local auth token has a non-hex character".to_string());
+                break;
+            }
+        }
+    }
+    text.zeroize();
+    parsed.map(|()| token)
+}
+
 fn hex_nibble(b: u8) -> Option<u8> {
     match b {
         b'0'..=b'9' => Some(b - b'0'),
@@ -366,18 +413,20 @@ pub const OPS_USAGE: &str = "\
 jawnqld ops subcommands
 
 usage:
-  jawnqld status  --socket PATH [--client-name NAME] [--json]
-  jawnqld health  --socket PATH [--client-name NAME] [--json]
-  jawnqld power   --socket PATH --power SPEC [--client-name NAME] [--json]
+  jawnqld status  --socket PATH [--client-name NAME] [--auth-token-file PATH] [--json]
+  jawnqld health  --socket PATH [--client-name NAME] [--auth-token-file PATH] [--json]
+  jawnqld power   --socket PATH --power SPEC [--client-name NAME] [--auth-token-file PATH] [--json]
   jawnqld doctor  --db PATH [--quick] [--json] [--key-file PATH | --key-hex HEX]
   jawnqld verify  --db PATH [--json] [--key-file PATH | --key-hex HEX]
-  jawnqld backup  --socket PATH --dest PATH [--client-name NAME] [--json]
-  jawnqld restore --socket PATH --src PATH --dest PATH [--client-name NAME] [--json]
+  jawnqld backup  --socket PATH --dest PATH [--client-name NAME] [--auth-token-file PATH] [--json]
+  jawnqld restore --socket PATH --src PATH --dest PATH [--client-name NAME] [--auth-token-file PATH] [--json]
 
 status, health, power, backup and restore talk to a running jawnqld over its
 local socket; doctor and verify check an offline database with the house key.
 power reports a runtime power change (mains, charging or battery:<percent>) to
-the foreground controller.
+the foreground controller. --auth-token-file presents the local client-auth
+token (32 raw bytes or 64 hex) a daemon started with --auth-token-file
+requires at Hello.
 ";
 
 /// Exit code plus the captured output of one ops subcommand.
@@ -545,11 +594,19 @@ struct SocketSession {
 }
 
 impl SocketSession {
-    fn open(socket: &Path, client_name: &str, label: &str) -> Result<Self, String> {
+    fn open(
+        socket: &Path,
+        client_name: &str,
+        label: &str,
+        local_auth: Option<&[u8; crate::LOCAL_AUTH_TOKEN_LEN]>,
+    ) -> Result<Self, String> {
         let mut client = transport::connect(socket)
             .map_err(|e| format!("{label} {}: {}: {}", socket.display(), e.code(), e))?;
-        let (session, token) = client
-            .hello(client_name)
+        let hello = match local_auth {
+            Some(token) => client.hello_with_local_auth(client_name, token),
+            None => client.hello(client_name),
+        };
+        let (session, token) = hello
             .map_err(|e| format!("{label} hello: {}: {}", e.code(), e))?;
         Ok(SocketSession {
             client,
@@ -563,10 +620,20 @@ impl SocketSession {
     }
 }
 
+/// The optional `--auth-token-file` local-auth token for a socket op.
+fn flags_local_auth(
+    flags: &OpsFlags,
+) -> Result<Option<[u8; crate::LOCAL_AUTH_TOKEN_LEN]>, String> {
+    match flags.value("auth-token-file") {
+        Some(path) => load_local_auth_token_file(Path::new(path)).map(Some),
+        None => Ok(None),
+    }
+}
+
 /// `jawnqld status --socket PATH [--client-name NAME] [--json]` — ask a
 /// running daemon for its status metrics and render them.
 pub fn dispatch_status(args: &[String]) -> OpsOutcome {
-    let flags = match parse_flags(args, &["socket", "client-name"], &["json", "help"]) {
+    let flags = match parse_flags(args, &["socket", "client-name", "auth-token-file"], &["json", "help"]) {
         Ok(f) => f,
         Err(e) => return OpsOutcome::usage(e),
     };
@@ -577,8 +644,12 @@ pub fn dispatch_status(args: &[String]) -> OpsOutcome {
         Ok(value) => PathBuf::from(value),
         Err(e) => return OpsOutcome::usage(e),
     };
+    let local_auth = match flags_local_auth(&flags) {
+        Ok(token) => token,
+        Err(e) => return OpsOutcome::usage(e),
+    };
     let client_name = flags.value("client-name").unwrap_or("jawnqld-ops");
-    let mut session = match SocketSession::open(&socket, client_name, "status") {
+    let mut session = match SocketSession::open(&socket, client_name, "status", local_auth.as_ref()) {
         Ok(s) => s,
         Err(e) => return OpsOutcome::fail(e),
     };
@@ -601,7 +672,7 @@ pub fn dispatch_status(args: &[String]) -> OpsOutcome {
 /// fails when the daemon has no foreground controller (started without
 /// `--state-file`).
 pub fn dispatch_power(args: &[String]) -> OpsOutcome {
-    let flags = match parse_flags(args, &["socket", "client-name", "power"], &["json", "help"]) {
+    let flags = match parse_flags(args, &["socket", "client-name", "power", "auth-token-file"], &["json", "help"]) {
         Ok(f) => f,
         Err(e) => return OpsOutcome::usage(e),
     };
@@ -617,7 +688,11 @@ pub fn dispatch_power(args: &[String]) -> OpsOutcome {
         Err(e) => return OpsOutcome::usage(e),
     };
     let client_name = flags.value("client-name").unwrap_or("jawnqld-ops");
-    let mut session = match SocketSession::open(&socket, client_name, "power") {
+    let local_auth = match flags_local_auth(&flags) {
+        Ok(token) => token,
+        Err(e) => return OpsOutcome::usage(e),
+    };
+    let mut session = match SocketSession::open(&socket, client_name, "power", local_auth.as_ref()) {
         Ok(s) => s,
         Err(e) => return OpsOutcome::fail(e),
     };
@@ -651,7 +726,7 @@ pub fn dispatch_power(args: &[String]) -> OpsOutcome {
 /// probe of a running daemon: connect, open a session and confirm a Status
 /// reply comes back. A dead socket exits 1 (`{"ok":false,...}` with `--json`).
 pub fn dispatch_health(args: &[String]) -> OpsOutcome {
-    let flags = match parse_flags(args, &["socket", "client-name"], &["json", "help"]) {
+    let flags = match parse_flags(args, &["socket", "client-name", "auth-token-file"], &["json", "help"]) {
         Ok(f) => f,
         Err(e) => return OpsOutcome::usage(e),
     };
@@ -664,8 +739,12 @@ pub fn dispatch_health(args: &[String]) -> OpsOutcome {
     };
     let client_name = flags.value("client-name").unwrap_or("jawnqld-ops");
     let json = flags.switch("json");
+    let local_auth = match flags_local_auth(&flags) {
+        Ok(token) => token,
+        Err(e) => return health_failure(&socket, json, &e),
+    };
 
-    let open = SocketSession::open(&socket, client_name, "health");
+    let open = SocketSession::open(&socket, client_name, "health", local_auth.as_ref());
     let mut session = match open {
         Ok(s) => s,
         Err(e) => return health_failure(&socket, json, &e),
@@ -794,7 +873,7 @@ pub fn dispatch_doctor(args: &[String], verify: bool) -> OpsOutcome {
 /// `jawnqld backup --socket PATH --dest PATH [--client-name NAME] [--json]` —
 /// an online backup requested from a running daemon.
 pub fn dispatch_backup(args: &[String]) -> OpsOutcome {
-    let flags = match parse_flags(args, &["socket", "dest", "client-name"], &["json", "help"]) {
+    let flags = match parse_flags(args, &["socket", "dest", "client-name", "auth-token-file"], &["json", "help"]) {
         Ok(f) => f,
         Err(e) => return OpsOutcome::usage(e),
     };
@@ -810,7 +889,11 @@ pub fn dispatch_backup(args: &[String]) -> OpsOutcome {
         Err(e) => return OpsOutcome::usage(e),
     };
     let client_name = flags.value("client-name").unwrap_or("jawnqld-ops");
-    let mut session = match SocketSession::open(&socket, client_name, "backup") {
+    let local_auth = match flags_local_auth(&flags) {
+        Ok(token) => token,
+        Err(e) => return OpsOutcome::usage(e),
+    };
+    let mut session = match SocketSession::open(&socket, client_name, "backup", local_auth.as_ref()) {
         Ok(s) => s,
         Err(e) => return OpsOutcome::fail(e),
     };
@@ -843,7 +926,7 @@ pub fn dispatch_backup(args: &[String]) -> OpsOutcome {
 pub fn dispatch_restore(args: &[String]) -> OpsOutcome {
     let flags = match parse_flags(
         args,
-        &["socket", "src", "dest", "client-name"],
+        &["socket", "src", "dest", "client-name", "auth-token-file"],
         &["json", "help"],
     ) {
         Ok(f) => f,
@@ -865,7 +948,11 @@ pub fn dispatch_restore(args: &[String]) -> OpsOutcome {
         Err(e) => return OpsOutcome::usage(e),
     };
     let client_name = flags.value("client-name").unwrap_or("jawnqld-ops");
-    let mut session = match SocketSession::open(&socket, client_name, "restore") {
+    let local_auth = match flags_local_auth(&flags) {
+        Ok(token) => token,
+        Err(e) => return OpsOutcome::usage(e),
+    };
+    let mut session = match SocketSession::open(&socket, client_name, "restore", local_auth.as_ref()) {
         Ok(s) => s,
         Err(e) => return OpsOutcome::fail(e),
     };

@@ -62,6 +62,8 @@ like($service_doc_text, qr/`Peer`.*13|Peer.*opcode/is, 'the contract documents t
 like($service_doc_text, qr/SVC_SHUNNED/, 'the contract documents shun refusal');
 like($service_doc_text, qr/--shun-file/, 'the contract documents the shun snapshot file');
 like($service_doc_text, qr/--node/, 'the contract documents the peer node flag');
+like($service_doc_text, qr/--auth-token-file/, 'the contract documents the local auth token file');
+like($service_doc_text, qr/Local client authentication/, 'the contract documents local client authentication');
 like($service_doc_text, qr/--sync-key-file/, 'the contract documents the peer sync key flag');
 like($service_doc_text, qr/PeerSyncHandler/, 'the contract documents the PeerSyncHandler wiring');
 like($service_doc_text, qr/state file.*atomic|atomic.*rename/is, 'the contract pins the atomic state-file write');
@@ -81,6 +83,10 @@ like($lib, qr/pub trait ServiceHandler/, 'embedded-mode handler seam is public')
 like($lib, qr/pub struct StatusMetrics/, 'status metrics surface is public');
 like($lib, qr/pub fn handle\(/, 'request handling is public');
 like($lib, qr/never leaves the key holder|never the database DEK/, 'key isolation is documented');
+like($lib, qr/LOCAL_AUTH_TOKEN_LEN/, 'the local auth token length is defined');
+like($lib, qr/with_local_auth_token/, 'the core can require a local auth token');
+like($lib, qr/encode_hello_with_local_auth/, 'the authenticated hello body codec is public');
+like($lib, qr/hello_requires_the_local_auth_token_when_configured/, 'a test pins the local auth hello gate');
 
 like($lib, qr/pub mod transport/, 'transport module is wired');
 like($lib, qr/pub mod embedded/, 'embedded handler module is wired');
@@ -151,6 +157,7 @@ like($transport, qr/CreateNamedPipeW/, 'named-pipe server binding is implemented
 like($transport, qr/pub fn pipe_name/, 'pipe name mapping is public');
 like($transport, qr/LocalServer::Windows/, 'Windows listener is a LocalServer variant');
 like($transport, qr/pub fn peer_envelope\(/, 'client sends a peer envelope');
+like($transport, qr/hello_with_local_auth/, 'client can hello with the local auth token');
 like($transport, qr/fill_random/, 'os_seed prefers the OS CSPRNG');
 
 like($embedded, qr/pub struct DurableHandler/, 'durable embedded handler is public');
@@ -195,6 +202,8 @@ like($ops, qr/pub fn verify/, 'verify is public');
 like($ops, qr/pub fn backup/, 'online backup is public');
 like($ops, qr/pub fn restore/, 'restore is public');
 like($ops, qr/pub fn status_json/, 'status json renderer is public');
+like($ops, qr/load_local_auth_token_file/, 'the local auth token file loader is public');
+like($ops, qr/auth-token-file/, 'the ops subcommands accept an auth token file');
 
 like($embedded, qr/fn set_cache_limit_bytes/, 'the durable handler resizes the live page cache');
 like($embedded, qr/fn cache_stats\(&self\)/, 'the durable handler exposes cache stats');
@@ -207,6 +216,8 @@ like($main, qr/jawnqld/, 'daemon entry names jawnqld');
 like($main, qr/DbLock::acquire/, 'the daemon takes the exclusive database lock');
 like($main, qr/LocalServer::bind/, 'the daemon binds the local socket');
 like($main, qr/--state-file/, 'the daemon accepts a foreground state file');
+like($main, qr/--auth-token-file/, 'the daemon accepts a local auth token file');
+like($main, qr/with_local_auth_token/, 'the daemon wires the local auth token into the core');
 like($main, qr/--shun-file/, 'the daemon accepts a shun snapshot file');
 like($main, qr/--node/, 'the daemon accepts a peer node name');
 like($main, qr/--sync-key-file/, 'the daemon accepts a peer sync key file');

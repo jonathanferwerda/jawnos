@@ -200,7 +200,24 @@ impl<S: Read + Write> Client<S> {
 
     /// Register a process session; returns (session_id, token).
     pub fn hello(&mut self, client_name: &str) -> Result<(u64, [u8; TOKEN_LEN]), TransportError> {
-        let (_, reply) = self.send(Opcode::Hello, encode_hello(client_name))?;
+        self.hello_body(encode_hello(client_name))
+    }
+
+    /// Register a process session presenting the local auth token a
+    /// daemon configured with `ServiceCore::with_local_auth_token`
+    /// requires; returns (session_id, token). A daemon that does not
+    /// require one is refused by this client only if it rejects the
+    /// extended Hello, which the service core does not.
+    pub fn hello_with_local_auth(
+        &mut self,
+        client_name: &str,
+        token: &[u8; crate::LOCAL_AUTH_TOKEN_LEN],
+    ) -> Result<(u64, [u8; TOKEN_LEN]), TransportError> {
+        self.hello_body(crate::encode_hello_with_local_auth(client_name, token))
+    }
+
+    fn hello_body(&mut self, body: Vec<u8>) -> Result<(u64, [u8; TOKEN_LEN]), TransportError> {
+        let (_, reply) = self.send(Opcode::Hello, body)?;
         let reply = Self::expect_result(reply)?;
         if reply.payload.len() != 8 + TOKEN_LEN {
             return Err(TransportError::Io(

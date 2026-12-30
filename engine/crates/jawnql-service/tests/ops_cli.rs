@@ -47,6 +47,15 @@ impl Daemon {
     }
 
     fn start_with(tag: &str, key_hex: &str, with_state: bool) -> (Self, PathBuf) {
+        Self::start_with_extra(tag, key_hex, with_state, &[])
+    }
+
+    fn start_with_extra(
+        tag: &str,
+        key_hex: &str,
+        with_state: bool,
+        extra: &[&str],
+    ) -> (Self, PathBuf) {
         let dir = temp_dir(tag);
         let db = dir.join("house.jawnql");
         let socket = dir.join("jawnqld.sock");
@@ -64,6 +73,9 @@ impl Daemon {
                 .arg("leaf")
                 .arg("--state-file")
                 .arg(&state);
+        }
+        for arg in extra {
+            cmd.arg(arg);
         }
         let mut child = cmd
             .stdout(Stdio::null())
@@ -213,6 +225,78 @@ fn power_subcommand_reports_a_runtime_power_change() {
     assert!(state.maintenance_allowed);
 
     daemon.stop();
+}
+
+#[test]
+fn local_auth_token_gates_hello_and_ops_clients() {
+    let key_hex = "66".repeat(32);
+    let token_dir = temp_dir("local-auth-token");
+    let token_file = token_dir.join("auth.token");
+    fs::write(&token_file, "aa".repeat(32)).unwrap();
+    let token_str = token_file.display().to_string();
+    let wrong_file = token_dir.join("wrong.token");
+    fs::write(&wrong_file, "bb".repeat(32)).unwrap();
+    let wrong_str = wrong_file.display().to_string();
+
+    let (daemon, _state) =
+        Daemon::start_with_extra("local-auth", &key_hex, false, &["--auth-token-file", &token_str]);
+
+    // A plain Hello (no token) is refused before a session is issued.
+    let mut client = transport::connect(&daemon.socket).expect("connect");
+    let refused = client.hello("anon").expect_err("plain hello must be refused");
+    assert!(
+        refused.to_string().contains("SVC_UNAUTHORIZED"),
+        "refused: {refused}"
+    );
+
+    // Presenting the configured token registers a working session.
+    let token = [0xaau8; jawnql_service::LOCAL_AUTH_TOKEN_LEN];
+    let (session, session_token) = client
+        .hello_with_local_auth("manager-1", &token)
+        .expect("hello with the local auth token");
+    let metrics = client.status(session, &session_token).expect("status");
+    assert_eq!(metrics.auth_failures, 1);
+    let _ = client.bye(session, &session_token);
+    // The daemon serves one connection at a time: drop this client so
+    // the ops subcommands below get the accept loop.
+    drop(client);
+
+    // Ops clients without the token are refused; with it they succeed;
+    // with the wrong token file they are refused again.
+    let refused = run(&["status", "--socket", &daemon.socket_str()]);
+    assert_eq!(refused.code, 1);
+    assert!(
+        refused.stderr.contains("SVC_UNAUTHORIZED"),
+        "stderr: {}",
+        refused.stderr
+    );
+
+    let wrong = run(&[
+        "status",
+        "--socket",
+        &daemon.socket_str(),
+        "--auth-token-file",
+        &wrong_str,
+    ]);
+    assert_eq!(wrong.code, 1);
+    assert!(
+        wrong.stderr.contains("SVC_UNAUTHORIZED"),
+        "stderr: {}",
+        wrong.stderr
+    );
+
+    let ok = run(&[
+        "status",
+        "--socket",
+        &daemon.socket_str(),
+        "--auth-token-file",
+        &token_str,
+    ]);
+    assert_eq!(ok.code, 0, "stderr: {}", ok.stderr);
+    assert!(ok.stdout.contains("status: "), "stdout: {}", ok.stdout);
+
+    daemon.stop();
+    let _ = fs::remove_dir_all(&token_dir);
 }
 
 #[test]

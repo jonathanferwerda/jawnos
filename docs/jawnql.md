@@ -1454,6 +1454,26 @@ error and the one-`HouseKey` size; `t/jawnql-service.t` pins the zeroizing
 type and dependency. Partial slice-6 progress: no completion trailer; slice 6
 stays open for the `IrQuery` executor and the outside-repo Android wrapper.
 
+**Slice 6 remainder — local client authentication (2026-12-30, job 00000783,
+partial; branch `agent/jawnql-service-auth`).** `jawnqld --auth-token-file
+PATH` (32 raw bytes or 64 hex, `ops::load_local_auth_token_file`) makes the
+service core require that token at `Hello` (`ServiceCore::with_local_auth_token`,
+held in a zeroizing `HouseKey`, constant-time compare): the client appends
+it after the protocol version (`encode_hello_with_local_auth`,
+`Client::hello_with_local_auth`), and a missing or wrong token is refused
+with `SVC_UNAUTHORIZED` before any session is issued (failure counted in
+`auth_failures`). Without the flag the Hello body is unchanged, so existing
+clients keep working. The socket ops subcommands (`status`, `health`,
+`power`, `backup`, `restore`) accept `--auth-token-file PATH` and present
+the token through `SocketSession::open`. Tests: lib
+`hello_requires_the_local_auth_token_when_configured`, `tests/ops_cli.rs`
+`local_auth_token_gates_hello_and_ops_clients` (spawned daemon: plain and
+wrong-token ops refused, token ops succeed), a full `cargo test -p
+jawnql-service` pass and `t/jawnql-service.t` pins; contract in
+`docs/jawnql-service.md`. Partial slice-6 progress: no completion trailer;
+slice 6 stays open for the `IrQuery` executor and the outside-repo Android
+wrapper.
+
 - **Slice 6b JDoc value/codec, planner path indexes, JSON1 dispatch and DataQuery helpers (719, branch `agent/jawnql-jdoc`, child jobs 815/823/825):**
   Landed in parts: `jawnql-types` native document value (`Decimal`/`Uuid`/`Time`,
   canonical decimal, the doc_get/doc_exists/doc_keys/doc_array_each/doc_set/doc_remove
