@@ -1,0 +1,345 @@
+#!/usr/bin/perl
+# jawnql_dualread.pl - shadow dual-read comparison for jawnql slice 10.
+# tests-for: scripts/jawnql_dualread.pl
+#
+#   perl scripts/jawnql_dualread.pl --sqlite-db database/jawnos.db \
+#       --queries t/fixtures/jawnql-dualread-queries.sql --json
+#   perl scripts/jawnql_dualread.pl --sqlite-db copy.db \
+#       --engine jawnql --jawnql-cmd 'perl scripts/some_jawnql_adapter.pl' \
+#       --report /tmp/dualread.json
+#
+# Slice 10 keeps SQLite as the source of truth while the jawnql engine and the
+# database_engine=jawnql read dispatch land. The same read workload runs against
+# the SQLite copy and, when an engine adapter is enabled, the jawnql side; both
+# are canonicalised to column names plus [typeof, value] cells, hashed, and
+# reported per query as match / mismatch / error. This is the live-read shadow
+# companion to the fixed golden oracle in scripts/jawnql_differential.pl and
+# speaks the same one-JSON-line adapter wire:
+#   stdin  {"sql":"..."}
+#   stdout {"columns":[...],"rows":[[[type,value],...],...]}  or {"error":"..."}
+#
+# Gating: before the engine row importer + JawnOS::DB adapter / read dispatch
+# exist, the jawnql leg is reported skipped/pending rather than failing, so the
+# SQLite baseline and report stay green. --require-jawnql turns that pending
+# state into a hard failure for a future cutover CI gate.
+#
+# Exit: 0 baseline ok and jawnql matched or pending; 1 query error / jawnql
+#       mismatch / jawnql error / required-pending; 2 usage or db/fixture error.
+# Slice 10 disjoint shadow tool; writes neither store.
+use strict;
+use warnings;
+use utf8;
+
+binmode STDOUT, ':encoding(UTF-8)';
+binmode STDERR, ':encoding(UTF-8)';
+
+use FindBin;
+use lib "$FindBin::Bin/../lib";
+
+use Getopt::Long qw(GetOptionsFromArray);
+use JSON::PP ();
+use Digest::SHA qw(sha256_hex);
+use DBI;
+use IPC::Open2 qw(open2);
+use Text::ParseWords qw(shellwords);
+
+my %opt;
+my $ok = GetOptionsFromArray(\@ARGV, \%opt,
+	'sqlite-db=s', 'schema=s', 'queries=s',
+	'engine=s', 'jawnql-cmd=s', 'require-jawnql',
+	'json', 'report=s', 'verbose', 'help|h',
+);
+
+sub usage {
+	print <<'USAGE';
+usage: perl scripts/jawnql_dualread.pl [OPTIONS]
+
+  --sqlite-db PATH    SQLite database copy to read (default database/jawnos.db)
+  --schema PATH       schema.sql to load into a fresh/empty db (fixtures)
+  --queries FILE      read workload, ;-separated SELECT statements (default: SELECT 1)
+  --engine NAME       sqlite (default) or jawnql to enable the engine leg
+  --jawnql-cmd CMD    external jawnql adapter for --engine jawnql (JSON stdin/stdout)
+  --require-jawnql    fail if the jawnql leg is pending/unavailable (future cutover gate)
+  --json              print the report object as JSON
+  --report PATH       also write the JSON report to PATH
+  --verbose           print each query/status
+  -h, --help          this text
+
+Exit 0 = baseline ok and jawnql matched or pending; 1 = mismatch/error/required-pending;
+2 = usage or db/fixture error. Slice 10 disjoint shadow tool; writes neither store.
+USAGE
+}
+
+unless ($ok) {
+	print STDERR "jawnql_dualread: bad arguments (see --help)\n";
+	exit 2;
+}
+if ($opt{help}) {
+	usage();
+	exit 0;
+}
+
+my $db_path    = $opt{'sqlite-db'} // 'database/jawnos.db';
+my $schema     = $opt{'schema'};
+my $queries_f  = $opt{'queries'};
+my $engine     = lc($opt{'engine'} // 'sqlite');
+my $jawnql_cmd = $opt{'jawnql-cmd'};
+my $require_jq = $opt{'require-jawnql'} ? 1 : 0;
+my $as_json    = $opt{'json'} ? 1 : 0;
+my $verbose    = $opt{'verbose'} ? 1 : 0;
+my $json = JSON::PP->new->canonical->utf8;
+
+sub infer_type {
+	my ($v) = @_;
+	return 'null' unless defined $v;
+	return 'integer' if $v =~ /^-?\d+$/;
+	return 'real'    if $v =~ /^-?\d+\.\d+$/;
+	return 'text';
+}
+
+sub canon_cell {
+	my ($v) = @_;
+	return [ infer_type($v), $v ];
+}
+
+sub result_sha {
+	my ($res) = @_;
+	return sha256_hex($json->encode([ $res->{columns}, $res->{rows} ]));
+}
+
+sub split_queries {
+	my ($text) = @_;
+	my @out;
+	for my $chunk (split /;/, $text) {
+		my @lines;
+		for my $line (split /\n/, $chunk) {
+			next if $line =~ /^\s*--/;
+			push @lines, $line;
+		}
+		my $sql = join("\n", @lines);
+		$sql =~ s/^\s+|\s+$//g;
+		push @out, $sql if length $sql;
+	}
+	return @out;
+}
+
+sub load_queries {
+	my ($path) = @_;
+	return ('SELECT 1 AS ok') unless defined $path && length $path;
+	open my $fh, '<:encoding(UTF-8)', $path or die "cannot read queries $path: $!";
+	local $/;
+	my $text = <$fh>;
+	close $fh;
+	my @q = split_queries($text);
+	die "no read statements found in $path\n" unless @q;
+	return @q;
+}
+
+sub connect_sqlite {
+	my ($path, $schema_path) = @_;
+	my $fresh = (!-e $path) || (!-s $path);
+	my $dbh = DBI->connect("dbi:SQLite:dbname=$path", '', '', {
+		RaiseError => 0, PrintError => 0, AutoCommit => 1,
+	});
+	die "cannot open SQLite db '$path': $DBI::errstr\n" unless $dbh;
+	if (defined $schema_path && length $schema_path && $fresh) {
+		open my $sfh, '<:encoding(UTF-8)', $schema_path or die "cannot read schema $schema_path: $!";
+		local $/;
+		my $ddl = <$sfh>;
+		close $sfh;
+		$dbh->do($ddl) or die "schema load failed: " . $dbh->errstr . "\n";
+	}
+	return $dbh;
+}
+
+sub run_sqlite_query {
+	my ($dbh, $sql) = @_;
+	my $sth = $dbh->prepare($sql);
+	unless ($sth) {
+		return { error => $dbh->errstr // 'prepare failed' };
+	}
+	unless ($sth->execute) {
+		my $err = $sth->errstr // 'execute failed';
+		$sth->finish;
+		return { error => $err };
+	}
+	my $cols = $sth->{NAME} || [];
+	my $rows = [];
+	while (my $r = $sth->fetchrow_arrayref) {
+		push @$rows, [ map { canon_cell($_) } @$r ];
+	}
+	if ($sth->err) {
+		my $err = $sth->errstr;
+		$sth->finish;
+		return { error => $err };
+	}
+	$sth->finish;
+	return { columns => [ @$cols ], rows => $rows };
+}
+
+# Spawn the jawnql adapter once per query (same wire as jawnql_differential.pl).
+sub run_jawnql {
+	my ($cmd, $sql) = @_;
+	my @args = shellwords($cmd);
+	return { error => 'empty --jawnql-cmd' } unless @args;
+	my ($out, $in);
+	my $pid = eval { open2($out, $in, @args) };
+	return { error => "cannot start jawnql adapter: $@" } unless $pid;
+	my $res = eval {
+		print {$in} $json->encode({ sql => $sql }), "\n";
+		close $in;
+		local $/ = "\n";
+		my $line = <$out>;
+		close $out;
+		waitpid $pid, 0;
+		return { error => 'adapter returned no response' } unless defined $line && length $line;
+		my $decoded = eval { $json->decode($line) };
+		return { error => "bad adapter JSON: $@" } unless $decoded && ref $decoded eq 'HASH';
+		return $decoded; # {columns,rows} or {error}
+	};
+	if ($@) {
+		waitpid $pid, 0;
+		return { error => "jawnql adapter error: $@" };
+	}
+	return $res;
+}
+
+sub first_diff {
+	my ($a, $b) = @_;
+	my $ar = $a->{rows} || [];
+	my $br = $b->{rows} || [];
+	return 'row count ' . scalar(@$ar) . ' vs ' . scalar(@$br) if @$ar != @$br;
+	for my $r (0 .. $#$ar) {
+		my $ra = $ar->[$r] || [];
+		my $rb = $br->[$r] || [];
+		for my $c (0 .. $#$ra) {
+			my $x = $ra->[$c]; my $y = $rb->[$c];
+			my $tx = ref $x ? join('|', @$x) : defined $x ? $x : 'null';
+			my $ty = ref $y ? join('|', @$y) : defined $y ? $y : 'null';
+			return "row $r col $c: sqlite=[$tx] jawnql=[$ty]" if $tx ne $ty;
+		}
+	}
+	return 'canonical hash differs';
+}
+
+my @queries = eval { load_queries($queries_f) };
+if ($@) {
+	print STDERR "jawnql_dualread: $@";
+	exit 2;
+}
+
+my $dbh = eval { connect_sqlite($db_path, $schema) };
+if ($@) {
+	print STDERR "jawnql_dualread: $@";
+	exit 2;
+}
+
+my $jawnql_enabled = ($engine eq 'jawnql' && defined $jawnql_cmd && length $jawnql_cmd) ? 1 : 0;
+my $pending_reason;
+if ($engine ne 'jawnql') {
+	$pending_reason = "engine=$engine (database_engine=jawnql read dispatch not enabled; slice 10 remainder)";
+} elsif (!$jawnql_enabled) {
+	$pending_reason = 'engine=jawnql but no --jawnql-cmd adapter (JawnOS::DB/read path pending)';
+}
+
+my ($sqlite_ok, $sqlite_errors, $jq_ran, $jq_match, $jq_mismatch, $jq_errors, $jq_skipped) = (0) x 7;
+my @results;
+
+for my $i (0 .. $#queries) {
+	my $sql = $queries[$i];
+	my $rec = { id => $i + 1, sql => $sql, status => 'ok' };
+	my $lite = run_sqlite_query($dbh, $sql);
+	if (exists $lite->{error}) {
+		$sqlite_errors++;
+		$rec->{status} = 'sqlite_error';
+		$rec->{error}  = $lite->{error};
+		push @results, $rec;
+		print STDERR "jawnql_dualread: sqlite query $i error: $lite->{error}\n" if $verbose;
+		next;
+	}
+	$sqlite_ok++;
+	$rec->{sqlite_sha} = result_sha($lite);
+	$rec->{sqlite_rows} = scalar @{ $lite->{rows} };
+
+	if ($jawnql_enabled) {
+		$jq_ran++;
+		my $jq = run_jawnql($jawnql_cmd, $sql);
+		if (exists $jq->{error}) {
+			# SQLite succeeded, so an engine/adapter error is a reported mismatch, not parity.
+			$jq_errors++;
+			$rec->{status} = 'jawnql_error';
+			$rec->{jawnql_error} = $jq->{error};
+			$rec->{jawnql_sha} = undef;
+		} else {
+			my $jq_sha = result_sha($jq);
+			$rec->{jawnql_sha} = $jq_sha;
+			if ($jq_sha eq $rec->{sqlite_sha}) {
+				$jq_match++;
+				$rec->{status} = 'match';
+			} else {
+				$jq_mismatch++;
+				$rec->{status} = 'mismatch';
+				$rec->{first_diff} = first_diff($lite, $jq);
+			}
+		}
+	} else {
+		$jq_skipped++;
+		$rec->{status} = 'jawnql_pending';
+		$rec->{reason} = $pending_reason;
+	}
+	push @results, $rec;
+}
+
+$dbh->disconnect;
+
+my $leg_status = $jawnql_enabled ? 'ran' : ($require_jq ? 'required_unavailable' : 'skipped');
+my $report = {
+	tool => 'jawnql_dualread',
+	schema_version => 1,
+	generated_at => time(),
+	sqlite_db => $db_path,
+	engine => $engine,
+	opt_in => ($jawnql_enabled ? \1 : \0),
+	jawnql_leg => $leg_status,
+	pending_reason => $pending_reason,
+	summary => {
+		queries => scalar(@queries),
+		sqlite_ok => $sqlite_ok,
+		sqlite_errors => $sqlite_errors,
+		jawnql_ran => $jq_ran,
+		matched => $jq_match,
+		mismatched => $jq_mismatch,
+		jawnql_errors => $jq_errors,
+		jawnql_skipped => $jq_skipped,
+	},
+	results => \@results,
+};
+
+my $json_text = $json->encode($report);
+if (defined $opt{report} && length $opt{report}) {
+	open my $rfh, '>:encoding(UTF-8)', $opt{report} or die "cannot write report $opt{report}: $!";
+	print {$rfh} $json_text, "\n";
+	close $rfh;
+}
+
+unless ($as_json) {
+	print "jawnql dual-read: $sqlite_ok sqlite ok, $sqlite_errors errors; ";
+	if ($jawnql_enabled) {
+		print "jawnql $jq_match match / $jq_mismatch mismatch / $jq_errors error across $jq_ran\n";
+	} else {
+		print "jawnql leg $leg_status ($jq_skipped pending) - $pending_reason\n";
+	}
+	for my $rec (@results) {
+		next if $rec->{status} eq 'ok' || $rec->{status} eq 'match' || $rec->{status} eq 'jawnql_pending';
+		print "  [$rec->{id}] $rec->{status}: " . ($rec->{first_diff} || $rec->{error} || $rec->{jawnql_error} || '') . "\n";
+	}
+} else {
+	print $json_text, "\n";
+}
+
+my $drift = ($sqlite_errors || $jq_mismatch || $jq_errors) ? 1 : 0;
+if ($require_jq && !$jawnql_enabled) {
+	print STDERR "jawnql_dualread: --require-jawnql but the jawnql leg is unavailable: $pending_reason\n";
+	$drift = 1;
+}
+exit($drift ? 1 : 0);
