@@ -290,8 +290,9 @@ Workspace crates under `engine/crates/` (each with its own tests and a narrow in
   stamps the repository `VERSION` into `jawnql_types::BUILD_VERSION` (rustc env
   `JAWNQL_VERSION`), so a staged binary carries the same number as its sidecar; `jawnql --version`
   (also `-V`/`version`) prints `jawnql <BUILD_VERSION>`. A bin gated by
-  `required-features` is left to its own slice; a component feature (`cli`/`ffi`/`service`) is
-  enabled for its staging build. `--if-stale` treats a staged artifact and sidecar at least as new
+  `required-features` is staged when every required feature is a default feature of its crate
+  (`jawnqld` under `service`) and left to its own slice otherwise; a component feature
+  (`cli`/`ffi`/`service`) is enabled for its staging build. `--if-stale` treats a staged artifact and sidecar at least as new
   as every jawnql source as fresh.
 
 **Slice 0d status (2026-12-29, job 713, branch `agent/jawnql-slice0d` off v0.1.7807).**
@@ -1769,9 +1770,10 @@ jawnql-service`, `tests_for --staged --run`, `t/99-untested.t` and the docs
 gate. Remaining for slice 6: the IrQuery executor (awaiting Fran's query-core
 plan codec/exec), the shared adaptive page cache in the daemon loop (awaiting
 the storage cache-policy hook), the Android Java wrapper around
-`--state-file`, and staging the `jawnqld` bin in the Windows/Android packaging
-slice (it is `required-features = ["service"]`, left by `build_jawnql.pl` to
-packaging).
+`--state-file`, and the Windows/Android packaging around the staged `jawnqld`
+bin (it is `required-features = ["service"]`, a default feature of
+`jawnql-service`, so `build_jawnql.pl` stages it beside `jawnql`;
+`t/jawnql-daemon-smoke.t` starts the staged daemon and checks `jawnql status`).
 
 **Slice 6 service part 7 (2026-12-29, job 706, branch `agent/jawnql-service`).**
 Peer rail hook for jawnql-repl (rail A agreed with Dennis): `Opcode::Peer = 13`
@@ -1898,9 +1900,9 @@ Exact remainder and seams:
   export is best-effort and the daemon still launches if the snapshot cannot
   be written). `t/jawnql-device-shun.t` pins both paths.
 - **Android foreground wrapper** around `--state-file` (contract in
-  `docs/jawnql-service.md`; Java source outside this repo) and **`jawnqld`
-  bin staging** in the Windows/Android packaging slice (it is
-  `required-features = ["service"]`, left by `build_jawnql.pl` to packaging).
+  `docs/jawnql-service.md`; Java source outside this repo) and the Windows/Android packaging
+  around the staged `jawnqld` bin (`required-features = ["service"]`, a
+  default feature, so `build_jawnql.pl` stages it beside `jawnql`).
 
 ---
 

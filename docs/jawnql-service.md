@@ -71,11 +71,17 @@ Two platform transports share one byte-stream contract (`transport.rs`):
   Administrators) and the first-instance flag refuses a second daemon. The
   same `serve_connection` loop runs over the pipe.
 
-Packaging note: `jawnqld` is declared with `required-features = ["service"]`.
-`scripts/build_jawnql.pl` currently leaves required-features bins to their
-own packaging slice (`t/jawnql-build-artifacts.t` pins that), so the Windows
-and Android packaging slices either enable the service build for the bin or
-flip the declaration when `jawnqld` is staged beside `perl/jawnql/jawnql`.
+Packaging note: `jawnqld` is declared with `required-features = ["service"]`,
+a default feature of `jawnql-service`. `scripts/build_jawnql.pl` stages a
+required-features bin when every feature it needs is a default feature of its
+crate, so `jawnqld` is built with the component `service` feature and staged
+beside `perl/jawnql/jawnql` as `perl/jawnql/jawnqld` with its `.update`
+sidecar; a bin that needs a non-default optional feature is still left to its
+own packaging slice (`t/jawnql-build-artifacts.t` pins both).
+`t/jawnql-daemon-smoke.t` starts the staged `perl/jawnql/jawnqld` on a temp
+database, key file and socket, runs `perl/jawnql/jawnql status --socket ...
+--json` against it and checks a restart reclaims the socket and lock (skipped
+when the staged binaries are absent).
 
 ## Framing and opcodes
 

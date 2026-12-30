@@ -2,7 +2,9 @@
 # covers:    jawnql job 757 (docs/jawnql.md "Artifact staging"):
 #            scripts/build_jawnql.pl stages every [[bin]] / cdylib-staticlib [lib] a crate
 #            declares atomically under perl/jawnql/ with a .update sidecar (version, channel,
-#            sha256, size, artifact), leaves a required-features bin to its own slice, enables
+#            sha256, size, artifact), stages a required-features bin when its required
+#            features are all default features of the crate (jawnqld under `service`)
+#            and leaves a non-default optional bin to its own slice, enables
 #            the component feature for the staging build, keeps --if-stale fresh for a
 #            Perl/app-only change and for a staged artifact that is already newer than the
 #            sources, and let jawnql-types/build.rs stamp VERSION into BUILD_VERSION.
@@ -173,6 +175,7 @@ name = "jawnql_service"
 path = "src/lib.rs"
 
 [features]
+default = ["service"]
 service = []
 
 [[bin]]
@@ -182,6 +185,30 @@ required-features = ["service"]
 TOML
         files => {
             'src/lib.rs'  => "pub const CRATE_NAME: &str = \"jawnql-service\";\n",
+            'src/main.rs' => "fn main() {}\n",
+        },
+    },
+    'jawnql-optbin' => {
+        toml => <<'TOML',
+[package]
+name = "jawnql-optbin"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "jawnql_optbin"
+path = "src/lib.rs"
+
+[features]
+opt = []
+
+[[bin]]
+name = "jawnql-opt"
+path = "src/main.rs"
+required-features = ["opt"]
+TOML
+        files => {
+            'src/lib.rs'  => "pub const CRATE_NAME: &str = \"jawnql-optbin\";\n",
             'src/main.rs' => "fn main() {}\n",
         },
     },
@@ -246,6 +273,13 @@ if ( @ARGV && $ARGV[0] eq 'build' ) {
         print {$fh} "ELF fake ffi\n";
         close $fh;
     }
+    if ( $args =~ /jawnql-service/ ) {
+        my $f = "$out/jawnqld";
+        open my $fh, '>', $f or die "write $f: $!";
+        print {$fh} "#!/bin/sh\necho jawnqld fake\n";
+        close $fh;
+        chmod 0755, $f;
+    }
 }
 exit 0;
 PERL
@@ -270,9 +304,10 @@ my $ffi_out = "$dir/perl/jawnql/libjawnql_ffi.so";
 # --check before any build: both artifacts are declared but not staged.
 my ( $c0, $o0, $e0 ) = run_build('--check');
 is( $c0, 0, 'fixture --check exits 0 before staging' ) or diag $e0, $o0;
-like( $o0, qr/^artifacts: 2$/m, 'fixture --check counts the declared artifacts' );
-like( $o0, qr/^members: 4$/m, 'fixture --check counts the crates' );
+like( $o0, qr/^artifacts: 3$/m, 'fixture --check counts the declared artifacts' );
+like( $o0, qr/^members: 5$/m, 'fixture --check counts the crates' );
 like( $o0, qr/^not staged: .*\/perl\/jawnql\/jawnql$/m, 'the cli bin is reported not staged' );
+like( $o0, qr/^not staged: .*\/perl\/jawnql\/jawnqld$/m, 'the default-feature required bin is reported not staged' );
 like( $o0, qr/^not staged: .*\/perl\/jawnql\/libjawnql_ffi\.so$/m, 'the ffi cdylib is reported not staged' );
 unlike( $o0, qr/^staged:/m, 'nothing is reported staged yet' );
 
@@ -286,10 +321,12 @@ like( $log1, qr{cargo build --manifest-path \S*jawnql-cli/Cargo\.toml -j 4 --rel
     'staging builds the cli bin release with its component feature' );
 like( $log1, qr{cargo build --manifest-path \S*jawnql-ffi/Cargo\.toml -j 4 --release --features ffi},
     'staging builds the ffi cdylib release with its component feature' );
+like( $log1, qr{cargo build --manifest-path \S*jawnql-service/Cargo\.toml -j 4 --release --features service},
+    'staging builds the jawnqld bin release with its default service feature' );
 unlike( $log1, qr{cargo build --manifest-path \S*jawnql-types/Cargo\.toml},
     'a crate without artifacts is not staging-built' );
-unlike( $log1, qr{cargo build --manifest-path \S*jawnql-service/Cargo\.toml},
-    'a required-features bin is left to its own slice' );
+unlike( $log1, qr{cargo build --manifest-path \S*jawnql-optbin/Cargo\.toml},
+    'a non-default required-features bin is left to its own slice' );
 like( $o1, qr/^built: jawnql tests\+build /m, 'output reports the tests+build run' );
 like( $o1, qr/^built: .*\/perl\/jawnql\/jawnql$/m, 'output reports the staged cli binary' );
 like( $o1, qr/^update-manifest: .*\/perl\/jawnql\/jawnql\.update /m, 'output reports the cli sidecar' );
@@ -315,17 +352,27 @@ is( $ffi_side->{artifact}, 'libjawnql_ffi.so', 'the ffi sidecar names the librar
 is( $ffi_side->{sha256}, sha256_hex($ffi_bytes), 'the ffi sidecar sha256 matches' );
 is( $ffi_side->{size}, length($ffi_bytes), 'the ffi sidecar size matches' );
 
-ok( !-e "$dir/perl/jawnql/jawnqld", 'the required-features bin is not staged' );
+ok( !-e "$dir/perl/jawnql/jawnql-opt", 'a non-default required-features bin is not staged' );
+my $daemon_out = "$dir/perl/jawnql/jawnqld";
+ok( -f $daemon_out && -x $daemon_out, 'the jawnqld bin is staged and executable' );
+my $daemon_bytes = file_text($daemon_out);
+is( $daemon_bytes, "#!/bin/sh\necho jawnqld fake\n", 'the staged jawnqld is the built binary' );
+my $daemon_side = parse_sidecar("$daemon_out.update");
+is( $daemon_side->{version}, '0.9.42', 'the jawnqld sidecar carries the repository VERSION' );
+is( $daemon_side->{artifact}, 'jawnqld', 'the jawnqld sidecar names the daemon' );
+is( $daemon_side->{sha256}, sha256_hex($daemon_bytes), 'the jawnqld sidecar sha256 matches' );
+is( $daemon_side->{size}, length($daemon_bytes), 'the jawnqld sidecar size matches' );
 opendir( my $dh, "$dir/perl/jawnql" );
 my @staged = sort grep { !/^\.\.?$/ } readdir($dh);
 closedir $dh;
-is( join( ',', @staged ), 'jawnql,jawnql.update,libjawnql_ffi.so,libjawnql_ffi.so.update',
+is( join( ',', @staged ), 'jawnql,jawnql.update,jawnqld,jawnqld.update,libjawnql_ffi.so,libjawnql_ffi.so.update',
     'no staging temp files are left behind' );
 
 # --check after staging reports both artifacts staged.
 my ( $c1b, $o1b, $e1b ) = run_build('--check');
 is( $c1b, 0, 'fixture --check exits 0 after staging' );
 like( $o1b, qr/^staged: .*\/perl\/jawnql\/jawnql$/m, '--check reports the cli bin staged' );
+like( $o1b, qr/^staged: .*\/perl\/jawnql\/jawnqld$/m, '--check reports the jawnqld bin staged' );
 like( $o1b, qr/^staged: .*\/perl\/jawnql\/libjawnql_ffi\.so$/m, '--check reports the ffi cdylib staged' );
 
 # Immediate re-run: everything fresh, no cargo.

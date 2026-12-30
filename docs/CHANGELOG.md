@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8173 - jawnqld staging and daemon smoke test (job 00000911) build_jawnql.pl stages a required-features bin when its features are crate defaults (jawnqld under service) and passes the component feature; build-artifacts test updated. Adds t/jawnql-daemon-smoke.t: staged jawnqld on temp db/key/socket, jawnql status --socket --json, stop and restart reclaims socket/lock. Docs updated. Jawn-Job: 00000911
 - v0.1.8172 - Teams board: Message button next to Report to message running agents (all, individual, team, team leader) with priority; route claims/message (92046), domain intelligence_claim_message_send, help topic, docs, t/2247
 - v0.1.8171 - utility: opt-in Rust cutover seam (Slice F2, job 00000912)
 - v0.1.8170 - docs(a11.2): live-host measurements on dev box, box and laptop; phone gap (job 00000331)

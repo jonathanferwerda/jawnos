@@ -129,7 +129,7 @@ sub repo_version {
 # names. The field set is the house's small subset; no general TOML parser.
 sub read_crate_manifest {
     my ($name) = @_;
-    my $info = { package => '', bins => [], lib => undef, features => [] };
+    my $info = { package => '', bins => [], lib => undef, features => [], default_features => [] };
     open my $fh, '<', "$crates/$name/Cargo.toml" or return $info;
     my $section = '';
     my $bin     = undef;
@@ -140,7 +140,7 @@ sub read_crate_manifest {
         next unless length $line;
         if ( $line =~ /^\[\[([^\]]+)\]\]$/ ) {
             if ( $1 eq 'bin' ) {
-                $bin = { name => '', path => '', required => 0 };
+                $bin = { name => '', path => '', required => 0, required_features => [] };
                 push @{ $info->{bins} }, $bin;
                 $section = 'bin';
             }
@@ -164,7 +164,13 @@ sub read_crate_manifest {
         elsif ( $section eq 'bin' && $bin ) {
             $bin->{name} = $1 if $line =~ /^name\s*=\s*"([^"]+)"/;
             $bin->{path} = $1 if $line =~ /^path\s*=\s*"([^"]+)"/;
-            $bin->{required} = 1 if $line =~ /^required-features\s*=/;
+            if ( $line =~ /^required-features\s*=\s*\[([^\]]*)\]/ ) {
+                $bin->{required} = 1;
+                $bin->{required_features} = [ $1 =~ /"([^"]+)"/g ];
+            }
+            elsif ( $line =~ /^required-features\s*=/ ) {
+                $bin->{required} = 1;
+            }
         }
         elsif ( $section eq 'lib' && $lib ) {
             $lib->{name} = $1 if $line =~ /^name\s*=\s*"([^"]+)"/;
@@ -173,7 +179,12 @@ sub read_crate_manifest {
             }
         }
         elsif ( $section eq 'features' ) {
-            if ( $line =~ /^([A-Za-z0-9_-]+)\s*=/ ) { push @{ $info->{features} }, $1 }
+            if ( $line =~ /^default\s*=\s*\[([^\]]*)\]/ ) {
+                $info->{default_features} = [ $1 =~ /"([^"]+)"/g ];
+            }
+            elsif ( $line =~ /^([A-Za-z0-9_-]+)\s*=/ ) {
+                push @{ $info->{features} }, $1;
+            }
         }
     }
     close $fh;
@@ -196,8 +207,11 @@ sub static_lib_names {
 }
 
 # Every staged artifact the workspace declares: a [[bin]] (or src/main.rs) in a
-# crate, and a cdylib/staticlib [lib]. A bin that needs optional features is
-# skipped: an optional subcommand is packaged by its own slice, not every pull.
+# crate, and a cdylib/staticlib [lib]. A required-features bin is staged when
+# every feature it needs is a default feature of its crate (jawnqld is gated by
+# the default `service` feature); a bin that needs a non-default optional
+# feature is skipped: an optional subcommand is packaged by its own slice, not
+# every pull.
 sub declared_artifacts {
     my ($names) = @_;
     my @arts;
@@ -208,16 +222,21 @@ sub declared_artifacts {
         if ( !@bins && -f "$crates/$crate/src/main.rs" ) {
             push @bins, { name => $pkg, path => 'src/main.rs', required => 0 };
         }
+        my %default = map { $_ => 1 } @{ $info->{default_features} || [] };
         for my $bin (@bins) {
-            next if $bin->{required};
+            if ( $bin->{required} ) {
+                my @need = @{ $bin->{required_features} || [] };
+                next unless @need && !grep { !$default{$_} } @need;
+            }
             my $bin_name = length $bin->{name} ? $bin->{name} : $pkg;
             push @arts, {
-                crate => $crate,
-                kind  => 'bin',
-                label => $bin_name,
-                built => $bin_name . exe_suffix(),
-                out   => "$out_dir/$bin_name" . exe_suffix(),
-                mode  => 0755,
+                crate             => $crate,
+                kind              => 'bin',
+                label             => $bin_name,
+                built             => $bin_name . exe_suffix(),
+                out               => "$out_dir/$bin_name" . exe_suffix(),
+                mode              => 0755,
+                required_features => [ @{ $bin->{required_features} || [] } ],
             };
         }
         if ( $info->{lib} ) {
@@ -483,6 +502,15 @@ if ($run_build) {
         push @cmd, '--release' if !$opt_debug;
         my $feat = ( defined $features && length $features )
             ? $features : component_feature($crate);
+        if ( !defined $features || !length $features ) {
+            my @feats = defined $feat && length $feat ? ($feat) : ();
+            for my $art ( @{ $build->{arts} } ) {
+                for my $need ( @{ $art->{required_features} || [] } ) {
+                    push @feats, $need unless grep { $_ eq $need } @feats;
+                }
+            }
+            $feat = join(',', @feats) if @feats;
+        }
         push @cmd, '--features', $feat if defined $feat && length $feat;
         print "run: " . join(' ', @cmd) . "\n";
         my $rc = system(@cmd);
