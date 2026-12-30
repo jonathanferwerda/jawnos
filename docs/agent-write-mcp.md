@@ -360,7 +360,11 @@ until the worktree claim links a live slice (`.shots/` and gitignored files exem
   budget's clock or timeout, and it pauses the agent's active team assignment
   leases for the same span (`agent_team_lease_pause`/`agent_team_lease_resume`),
   preserving their remaining time so the reaper does not requeue a worker
-  mid-loiter. The result reports the elapsed seconds and the condition's
+  mid-loiter. The loiter also marks the agent's peasant record (and team
+  roster row) loitering for the duration — cleared when the wait ends — so
+  a busy-status peasant or leader still reads as loitering on the board
+  (the peasant list `loitering` bit and the roster `loitering=` list);
+  agents with no peasant record are unaffected. The result reports the elapsed seconds and the condition's
   detail; a timeout returns `loiter: ... after Ns` without an error so the agent
   can decide to wait again or stop. Never returns while a condition is
   pending — use it instead of ending the turn to wait.

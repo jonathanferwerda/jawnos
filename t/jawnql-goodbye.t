@@ -54,6 +54,8 @@ like($mcp, qr/call_goodbye_tool\(\$args\) if \$name eq 'jawnos_goodbye'/,
 	'the dispatch routes jawnos_goodbye');
 like($mcp, qr/Close this agent thread out cleanly/,
 	'the tool description states the sign-off contract');
+like($mcp, qr/agent_peasant_loiter_mark/,
+	'a loiter marks the peasant loitering on the board even at busy status');
 is(subs::mcp_survey_tool_kind('jawnos_goodbye', {}), 'none',
 	'jawnos_goodbye is survey-neutral like jawnos_claim');
 

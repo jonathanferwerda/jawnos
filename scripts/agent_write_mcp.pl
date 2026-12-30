@@ -5956,11 +5956,30 @@ sub call_loiter_tool {
 		my $r = eval { subs::agent_team_lease_pause($common, $agent, seconds => $timeout + 120) };
 		$paused = (ref $r eq 'HASH' && $r->{'ok'} && ($r->{'paused'} // 0) > 0) ? 1 : 0;
 	}
+	# Mark the peasant record (and roster row) loitering for the duration,
+	# so a busy-status peasant or leader still reads as loitering on the
+	# board (peasant list and roster both surface the mark). Agents with
+	# no peasant record are unaffected: the mark errors and is swallowed.
+	my $loiter_marked = 0;
+	if (defined $common && length $common && defined $agent && length $agent
+		&& -d "$common/agent-claims") {
+		unless (defined &subs::agent_peasant_loiter_mark) {
+			my $peas_lib = "$REPO/lib/JawnOS/Domain/Peasantry.pm";
+			eval { require $peas_lib; 1 } if -f $peas_lib;
+		}
+		if (defined &subs::agent_peasant_loiter_mark) {
+			my ($res) = eval { subs::agent_peasant_loiter_mark($common, $agent) };
+			$loiter_marked = 1 if ref $res eq 'HASH' && ($res->{'loitering'} // 0);
+		}
+	}
 	my @out;
 	my $died;
 	{
 		local $@;
 		eval { @out = call_loiter_tool_inner($args); 1 } or $died = $@;
+	}
+	if ($loiter_marked && defined &subs::agent_peasant_loiter_clear) {
+		eval { subs::agent_peasant_loiter_clear($common, $agent) };
 	}
 	if ($paused && defined &subs::agent_team_lease_resume) {
 		eval { subs::agent_team_lease_resume($common, $agent) };
