@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8132 - downloads: the app release names 0.118.612 (jawnos-app-1610-0.118.612.apk)
 - v0.1.8131 - Slice E: Rust utility controller core crate jawn-utility (job 00000901) Jawn-Job: 00000901
 - v0.1.8130 - automatic build from 0b829a78a7
 - v0.1.8129 - code index + where: cover the engine crates, jw/jt/jp firmware and android Java/Kotlin/C++
