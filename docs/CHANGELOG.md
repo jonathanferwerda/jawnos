@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7972 - Leaders name themselves; MCP answers carry agent name. AgentTeams create/set_leader honour name, CLI passes --name, annotate fronts answers with name + unnamed-leader nudge. Tests t/2283, docs. Jawn-Job: 00000833
 - v0.1.7971 - jawnql slice 13 seam: CapabilityRegistry folded-field scorer cache (job 834)
 - v0.1.7970 - jawnql slice 9: refresh the SQLite call-site inventory after part 3
 - v0.1.7969 - sound: engine device and card profile are machine settings - perl/gb/01_state_and_defaults.pl: add sound/audio_engine_device and sound/audio_engine_profile to @machine_setting_pairs. - lib/JawnOS/Domain/Audio.pm: read/write the engine device and profile with no device argument, keyed by signatorial with the legacy class fallback. - t/2291-sound-engine-machine-scope.t pins the scope; t/344, t/363 and docs updated. Jawn-Job: 00000832

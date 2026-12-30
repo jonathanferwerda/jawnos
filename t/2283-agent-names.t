@@ -221,6 +221,26 @@ is_deeply($m4->{to_agents}, ['someone-else'], 'an unknown token is kept as a dir
 my ($m5, $me5) = subs::agent_team_send($common, 'alpha', 'mcp:zed/aaaa', 'team:alpha/nobody', 'nobody');
 is_deeply($m5->{to_agents}, [], 'an unknown team member name sends to nobody');
 
+my ($lc1, $lce1) = subs::agent_team_create($common, id => 'beta', leader => 'mcp:zed/nmain', name => 'Elmer');
+ok($lc1 && !$lce1, 'a team created with a name for its leader succeeds') or diag($lce1 // '');
+is($lc1->{members}{'mcp:zed/nmain'}{name}, 'Elmer', 'the creating leader member carries the given name');
+is(subs::agent_name_for($common, 'mcp:zed/nmain'), 'Elmer', 'the given leader name is registered');
+
+my ($lc2, $lce2) = subs::agent_team_create($common, id => 'gamma', leader => 'mcp:zed/nlead');
+ok($lc2 && !$lce2, 'a team created by an unnamed leader succeeds') or diag($lce2 // '');
+is($lc2->{members}{'mcp:zed/nlead'}{name} // '', '', 'an unnamed leader has no member name yet');
+
+my ($ls1, $lse1) = subs::agent_team_set_leader($common, 'gamma', 'mcp:zed/nlead', name => 'Fern');
+ok($ls1 && !$lse1, 'set_leader with a name succeeds') or diag($lse1 // '');
+is($ls1->{members}{'mcp:zed/nlead'}{name}, 'Fern', 'set_leader stamps the given name on the leader member');
+
+my ($la1, $lae1) = subs::agent_team_add_member($common, 'gamma', 'mcp:zed/nback');
+ok($la1 && !$lae1, 'adding an unnamed member succeeds') or diag($lae1 // '');
+subs::agent_name_set($common, 'mcp:zed/nback', 'Gale');
+my ($ls2, $lse2) = subs::agent_team_set_leader($common, 'gamma', 'mcp:zed/nback');
+ok($ls2 && !$lse2, 'set_leader for a registered member succeeds') or diag($lse2 // '');
+is($ls2->{members}{'mcp:zed/nback'}{name}, 'Gale', 'set_leader backfills the registered name on an existing member');
+
 # ---- peasantry: names on the pool record and on conscription ----------------
 my ($pr, $pe) = subs::agent_peasant_register($common, agent => 'coding-agent/dddd', name => 'Dovetail');
 ok($pr && !$pe, 'a peasant registers with a human name') or diag($pe // '');
@@ -375,7 +395,7 @@ SKIP: {
 
 # ---- MCP privacy scope names flow -------------------------------------------
 SKIP: {
-	skip 'git is required for the MCP fixture', 28 unless length $git;
+	skip 'git is required for the MCP fixture', 37 unless length $git;
 	my $tmp = tempdir(CLEANUP => 1);
 	my $repo = "$tmp/jawnos";
 	make_path("$repo/scripts", "$repo/lib/JawnOS/Domain");
@@ -413,6 +433,18 @@ SKIP: {
 		  params => { name => 'jawnos_privacy_scope', arguments => { id => 'scopeflow02', name => 'Bramble' } } },
 		{ jsonrpc => '2.0', id => 7, method => 'tools/call',
 		  params => { name => 'jawnos_team', arguments => { action => 'name', name => 'Cedar', worktree => 'task', scope => 'scopeflow01' } } },
+		{ jsonrpc => '2.0', id => 8, method => 'tools/call',
+		  params => { name => 'jawnos_team', arguments => { action => 'create', worktree => 'task', scope => 'scopeflow03' } } },
+		{ jsonrpc => '2.0', id => 9, method => 'tools/call',
+		  params => { name => 'jawnos_privacy_scope', arguments => { id => 'scopeflow03', name => 'Harbor' } } },
+		{ jsonrpc => '2.0', id => 10, method => 'tools/call',
+		  params => { name => 'jawnos_team', arguments => { action => 'list', worktree => 'task', scope => 'scopeflow03' } } },
+		{ jsonrpc => '2.0', id => 11, method => 'tools/call',
+		  params => { name => 'jawnos_time', arguments => { scope => 'scopeflow03' } } },
+		{ jsonrpc => '2.0', id => 12, method => 'tools/call',
+		  params => { name => 'jawnos_team', arguments => { action => 'create', name => 'Juniper', worktree => 'task', scope => 'scopeflow04' } } },
+		{ jsonrpc => '2.0', id => 13, method => 'tools/call',
+		  params => { name => 'jawnos_time', arguments => { scope => 'scopeflow05' } } },
 	);
 	my @saved;
 	for my $k (qw(JAWNOS_MCP_LOG_OFF JAWNOS_WHERE_DB)) {
@@ -516,6 +548,33 @@ SKIP: {
 		&& lc($rn6->{female}) ne lc($rn6->{male}),
 		'the team name answer recommends one female and one male name');
 	ok(!exists $j6->{name_ideas}, 'the team name answer no longer carries 300 name ideas');
+
+	my $t7 = $msgs[7]{result}{content}[0]{text} // '';
+	is($msgs[7]{result}{isError}, 0, 'an unnamed thread can create a team as its leader') or diag($t7);
+	like($t7, qr/team leader name: none yet/, 'an unnamed team leader is nudged to give itself a name');
+	my $teams7 = subs::agent_team_list("$repo/.git") || [];
+	my ($tm7) = grep { ref $_ eq 'HASH' && defined $_->{leader} && $_->{leader} =~ m{/scopeflow03$} } @$teams7;
+	my $lead7 = $tm7 ? ($tm7->{leader} // '') : '';
+	my $raw7 = ($tm7 && defined $tm7->{id})
+		? eval { JSON::PP->new->utf8->decode(read_raw("$repo/.git/agent-claims/teams/$tm7->{id}.json")) } : undef;
+	is((ref $raw7 eq 'HASH' && ref $raw7->{members}{$lead7} eq 'HASH')
+		? ($raw7->{members}{$lead7}{name} // '') : '(missing)', '', 'the unnamed leader roster member carries no name');
+
+	my $t8 = $msgs[8]{result}{content}[0]{text} // '';
+	like($t8, qr/agent name: Harbor/, 'the team leader then gives itself a name');
+
+	my $t9 = $msgs[9]{result}{content}[0]{text} // '';
+	like($t9, qr/^Harbor: /m, 'a JSON tool answer carries the acting agent name on its footer');
+
+	my $t10 = $msgs[10]{result}{content}[0]{text} // '';
+	like($t10, qr/^Harbor: /, 'a plain-text tool answer is fronted with the acting agent name');
+
+	my $t11 = $msgs[11]{result}{content}[0]{text} // '';
+	like($t11, qr/"name":"Juniper"/, 'team create with name stamps the leader member name');
+	unlike($t11, qr/team leader name: none yet/, 'a leader created with a name gets no naming nudge');
+
+	my $t12 = $msgs[12]{result}{content}[0]{text} // '';
+	unlike($t12, qr/^Harbor: /, 'an unnamed thread answer carries no name prefix');
 }
 
 done_testing();

@@ -7818,21 +7818,61 @@ sub mcp_survey_drop {
 	return;
 }
 
-# Append the survey line to a read/run answer. The scope tool builds its own
-# line and a write/patch answer stays the exact JSON agent_write.pl printed.
+# The acting thread's chosen human name (AgentNames.pm) for one privacy
+# scope: '' when the scope has none or the registry is unavailable. Zed
+# builds MCP tool-call headers itself from the tool name alone, so the name
+# rides the tool result instead (see mcp_survey_annotate): the owner can see
+# which named agent ran every command.
+sub mcp_agent_name_for_scope {
+	my ($scope) = @_;
+	return '' unless defined $scope && !ref $scope && length "$scope";
+	return '' unless defined $GIT_COMMON && length $GIT_COMMON && agent_name_module_loaded();
+	my $agent = claim_default_agent("$scope");
+	return '' unless length $agent;
+	my $name = eval { &subs::agent_name_for($GIT_COMMON, $agent) } // '';
+	return (defined $name && !ref $name) ? "$name" : '';
+}
+
+# Annotate a read/run answer: prepend the acting agent's chosen name to a
+# plain-text answer (front the first line, where the tool block shows it),
+# front the appended survey note with it on a JSON answer, and nudge a team
+# leader who has not given itself a name. The scope tool builds its own
+# lines, and a write/patch answer stays the exact JSON agent_write.pl printed.
 sub mcp_survey_annotate {
-	my ($result, $name, $survey) = @_;
+	my ($result, $name, $survey, $args) = @_;
 	return $result unless ref $result eq 'HASH'
 		&& ref $result->{'content'} eq 'ARRAY'
 		&& ref $result->{'content'}[0] eq 'HASH';
 	return $result if $name eq 'jawnos_privacy_scope';
 	return $result unless ref $survey eq 'HASH';
+	return $result if defined $survey->{'kind'} && "$survey->{'kind'}" eq 'write';
 	my $note = $survey->{'note'};
-	return $result unless defined $note && !ref $note && length $note;
-	my $text = $result->{'content'}[0]{'text'};
-	$text = '' unless defined $text && !ref $text;
-	$text .= "\n" if length $text && $text !~ /\n$/;
-	$result->{'content'}[0]{'text'} = $text . $note . "\n";
+	$note = '' unless defined $note && !ref $note;
+	my $orig = $result->{'content'}[0]{'text'};
+	$orig = '' unless defined $orig && !ref $orig;
+	my $text = $orig;
+	my $scope = ref $args eq 'HASH' ? privacy_scope_arg($args) : '';
+	my $agent_name = length $scope ? mcp_agent_name_for_scope($scope) : '';
+	if (length $agent_name) {
+		if ($text =~ /^\s*[[{]/s) {
+			# Leader threads carry no survey note, so stamp the name on its own
+			# footer line there; JSON parsers already cope with the survey
+			# trailer on read answers.
+			$note = length $note ? "$agent_name: $note" : "$agent_name: agent";
+		}
+		elsif (length $text && $text !~ /^\Q$agent_name\E:/) {
+			$text =~ s/^/$agent_name: /;
+		}
+	}
+	if (!length $agent_name && $name eq 'jawnos_team' && length $scope
+		&& eval { mcp_team_leader_scope($scope) }) {
+		my $nudge = 'team leader name: none yet - give yourself a name with jawnos_privacy_scope (name: "...") so your team and the owner can address you by it.';
+		$note = length $note ? "$note\n$nudge" : $nudge;
+	}
+	return $result unless $text ne $orig || length $note;
+	$text .= "\n" if length $note && length $text && $text !~ /\n$/;
+	$text .= $note . "\n" if length $note;
+	$result->{'content'}[0]{'text'} = $text;
 	return $result;
 }
 
@@ -7868,7 +7908,7 @@ sub call_tool {
 	}
 	$survey = mcp_survey_finish($survey, $result, $error);
 	return ($result, $error) if defined $error;
-	return (mcp_survey_annotate($result, $name, $survey), undef);
+	return (mcp_survey_annotate($result, $name, $survey, $args), undef);
 }
 
 sub call_tool_direct {

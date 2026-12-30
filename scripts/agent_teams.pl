@@ -345,6 +345,7 @@ elsif ($cmd eq 'create') {
 		thread => $opt{'thread'}, host => $opt{'host'});
 	$cargs{'leader'} = $leader if length $leader;
 	$cargs{'agent'}  = $actor  if length $actor;
+	$cargs{'name'}   = $opt{'name'} if defined $opt{'name'} && length $opt{'name'};
 	my ($r, $err) = subs::agent_team_create($common, %cargs);
 	fail(1, $err) if $err;
 	my $reused = delete $r->{'reused'} ? 1 : 0;
@@ -365,6 +366,7 @@ elsif ($cmd eq 'join') {
 	my ($res, $err) = subs::agent_team_join($common, $id, $who,
 		role => $opt{'role'}, thread => $opt{'thread'}, host => $host,
 		status => $opt{'status'}, notify => $notify,
+		(defined $opt{'name'} && length $opt{'name'} ? (name => $opt{'name'}) : ()),
 		worktree => $root, branch => $branch);
 	fail(1, $err) if $err;
 	my $note = $res->{'notified'};
@@ -439,7 +441,8 @@ elsif ($cmd eq 'leader') {
 	fail(2, '--id required') unless $id;
 	my $who = defined $opt{'agent'} && length $opt{'agent'} ? $opt{'agent'} : $agent;
 	my ($r, $err) = subs::agent_team_set_leader($common, $id, $who,
-		thread => $opt{'thread'}, host => $opt{'host'});
+		thread => $opt{'thread'}, host => $opt{'host'},
+		(defined $opt{'name'} && length $opt{'name'} ? (name => $opt{'name'}) : ()));
 	fail(1, $err) if $err;
 	emit({ team => $r }, "team $id leader=$who");
 }

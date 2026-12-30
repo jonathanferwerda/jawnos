@@ -577,7 +577,11 @@ sub agent_team_create {
 		}
 		my $now = time();
 		my $lead_name = '';
-		$lead_name = eval { &subs::agent_name_for($common, $leader) } // '' if length $leader;
+		if (length $leader) {
+			my ($n, $nerr) = _team_name_for($common, $leader, $a{'name'});
+			return (undef, $nerr) if defined $nerr && length $nerr;
+			$lead_name = defined $n ? $n : '';
+		}
 		my $members = {};
 		if (length $leader) {
 			$members->{$leader} = {
@@ -874,17 +878,19 @@ sub agent_team_set_leader {
 		my ($roster, $err) = agent_team_load($common, $id);
 		return (undef, $err) if $err;
 		my $now = time();
+		my ($lname, $lnerr) = _team_name_for($common, $agent, $a{'name'});
+		return (undef, $lnerr) if defined $lnerr && length $lnerr;
 		my $m = $roster->{'members'}{$agent};
 		unless (ref $m eq 'HASH') {
-			my $name = eval { &subs::agent_name_for($common, $agent) } // '';
 			$m = {
 				agent => $agent, role => 'leader', status => 'joined',
 				thread => $a{'thread'} // undef, host => $a{'host'} // undef,
-				(defined $name && length $name ? (name => $name) : ()),
+				(defined $lname && length $lname ? (name => $lname) : ()),
 				last_seen => $now,
 			};
 			$roster->{'members'}{$agent} = $m;
 		}
+		$m->{'name'} = $lname if defined $lname && length $lname;
 		my $old = $roster->{'leader'};
 		if (defined $old && length $old && $old ne $agent && ref $roster->{'members'}{$old} eq 'HASH') {
 			$roster->{'members'}{$old}{'role'} = 'worker';
