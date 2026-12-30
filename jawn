@@ -89,6 +89,16 @@ BEGIN {
 	}
 }
 
+# A service unit, a GUI launch or an SSH-launched editor never sources the
+# shell, so the dev toolchain (cargo, java, the Android SDK/NDK, node, go,
+# cmake, ninja, ~/.local/bin and ~/perl5) is not on PATH. Seed it here so the
+# master, every worker and every agent shell they spawn inherit it - the same
+# reason the block above seeds local::lib.
+BEGIN {
+	require JawnOS::Platform::Toolchain;
+	JawnOS::Platform::Toolchain::augment_env(\%ENV);
+}
+
 use JawnOS::Platform::Runner;
 use IO::Select;
 use Fcntl qw/F_GETFD F_SETFD FD_CLOEXEC LOCK_EX LOCK_NB/;

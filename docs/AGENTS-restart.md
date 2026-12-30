@@ -6,6 +6,12 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
 
 - **Entry:** `./jawn` (master) → `President.pl` in a PTY → workers keyed by `$ENV{PURPOSE}`
   (`manager`, `websocket`, …) running `Manager.pl`, `Websocket.pl`.
+- **Agent toolchain environment:** `./jawn`, `perl/President.pl`, the test runners
+  (`scripts/run_tests.pl`, `scripts/run_tests_fork.pl`) and `scripts/agent_write_mcp.pl`
+  apply `lib/JawnOS/Platform/Toolchain.pm` to `PATH` and `PERL5LIB` — cargo, java and the
+  Android SDK/NDK, node, go, cmake, ninja, `~/.local/bin`, `~/perl5` — so a service unit,
+  a desktop launch or an SSH-launched editor starts agents with the same tools as a login
+  shell (the Coding agent's `run`/`terminal` verbs and the MCP `jawnos_run`).
 - **Log:** `~/manager.log`. **DB:** `./database/jawnos.db` (SQLite, WAL) — the live house
   DB; query that one, never another file that looks like a database.
 - **Restart:** `perl scripts/restart.pl --reason "v<version> - <summary>"` — it asks the master over

@@ -37,6 +37,14 @@ my $JSON = JSON::PP->new->utf8->canonical;
 # bounce every subagent turn).
 my $JSON_CHARS = JSON::PP->new->canonical;
 my $REPO = abs_path("$Bin/..");
+# The dev toolchain (cargo, java and the Android SDK/NDK, node, go, cmake,
+# ninja, ~/.local/bin and ~/perl5) lives under the user's home. A service unit
+# or an SSH-launched editor starts this server with a minimal PATH and no
+# local::lib, so seed the environment before any child script or jawnos_run
+# command is spawned. Pure core Perl (Platform/Toolchain.pm), required directly
+# like PrivacyFilter so the server never boots the house.
+my $TOOLCHAIN_MODULE = "$REPO/lib/JawnOS/Platform/Toolchain.pm";
+$TOOLCHAIN_MODULE = $ENV{'JAWNOS_TOOLCHAIN_MODULE'} if defined $ENV{'JAWNOS_TOOLCHAIN_MODULE'} && length $ENV{'JAWNOS_TOOLCHAIN_MODULE'};
 my $WRITE = "$Bin/agent_write.pl";
 my $MAX_LINE = 5 * 1024 * 1024;
 my $MAX_OUT = 50_000;
@@ -95,6 +103,11 @@ my $AGENT_LABEL_FOR :shared = "\x00unset";
 # environment for every child this server starts.
 my $AGENT_ENV_HINT :shared = defined $ENV{'JAWNOS_AGENT'} ? "$ENV{'JAWNOS_AGENT'}" : '';
 delete $ENV{'JAWNOS_AGENT'};
+# Put the dev toolchain on PATH and local::lib on PERL5LIB for this server and
+# every child (worker threads inherit %ENV from here, before any is created).
+if (-f $TOOLCHAIN_MODULE && eval { require $TOOLCHAIN_MODULE; 1 }) {
+	eval { JawnOS::Platform::Toolchain::augment_env(\%ENV); 1 };
+}
 # Per-server record of the names jawnos_where answered and the name greps
 # already bounced, so a bare-identifier grep is refused once until the locator
 # has answered it - the same rule the Coding agent's grep applies.

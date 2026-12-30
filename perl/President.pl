@@ -21,6 +21,15 @@ BEGIN {
 	unshift @INC, "$dir/../lib" if $dir && -d "$dir/../lib";
 }
 
+# A service unit, a GUI launch or an SSH-launched editor never sources the
+# shell, so the dev toolchain (cargo, java, the Android SDK/NDK, node, go,
+# cmake, ninja, ~/.local/bin and ~/perl5) is not on PATH. Seed it before the
+# modules and workers load so every agent shell the tree spawns inherits it.
+BEGIN {
+	require JawnOS::Platform::Toolchain;
+	JawnOS::Platform::Toolchain::augment_env(\%ENV);
+}
+
 print $0 ."\n";
 print Cwd::getcwd() . "\n";
 my $self = $$;

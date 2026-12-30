@@ -132,8 +132,8 @@ ok(!(grep { !defined $_->{'evidence'} || !length $_->{'evidence'} } @tls_entries
 ok(!(grep { defined $_->{'line'} } @tls_entries), 'none is pinned by line');
 my %tls_pin = map { (($_->{'path'} // '') . "\0" . $_->{'evidence'}) => 1 } @tls_entries;
 is(scalar keys %tls_pin, scalar @tls_entries, 'no two accepted insecure-TLS sites share a path and pin');
-is(scalar @{$allow}, 33, 'the allowlist carries thirty-three evidence-pinned entries');
-is($report->{'summary'}{'known'}, 35, 'thirty-five findings are known by evidence');
+is(scalar @{$allow}, 34, 'the allowlist carries thirty-four evidence-pinned entries');
+is($report->{'summary'}{'known'}, 36, 'thirty-six findings are known by evidence');
 
 # The run marks those thirty known (two entries each cover two findings).
 # The firmware no longer disables verification: each board pins the house CA

@@ -81,6 +81,17 @@ $ENV{'JAWNOS_WHERE_LOG_OFF'} = 1;
 # this checkout. Start every run with the git environment cleared.
 delete @ENV{qw(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR)};
 
+# A landing unit, a pre-push hook or an agent shell may start the suite with the
+# service manager's minimal PATH and no local::lib; the tests (cargo, engine
+# builds, Android, local::lib modules) need the dev toolchain. Seed it once so
+# the fork engine and every test child inherit it.
+{
+	my $toolchain = "$FindBin::Bin/../lib/JawnOS/Platform/Toolchain.pm";
+	if (-f $toolchain && eval { require $toolchain; 1 }) {
+		JawnOS::Platform::Toolchain::augment_env(\%ENV);
+	}
+}
+
 my ($jobs, $serial, $dry, $jobs_given, $prove, $nightly, $slots, $slots_given, $no_pool, $nice, $nice_given, $test_timeout, $test_timeout_given, $suite_timeout, $suite_timeout_given, $role, $role_given, $reserve, $reserve_given);
 my @pass;
 while (@ARGV) {

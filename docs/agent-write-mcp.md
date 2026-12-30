@@ -391,6 +391,11 @@ until the worktree claim links a live slice (`.shots/` and gitignored files exem
   by default; it starts at the audit marker) or `perl scripts/tests_for.pl ...`
   work without exposing raw private or
   censor-triggering text. Exit status is reported. Placeholders in the command are restored through the scope before it runs.
+  The server puts the dev toolchain on `PATH` for its children (cargo, java and
+  the Android SDK/NDK, node, go, cmake, ninja, `~/.local/bin`) and the user's
+  local::lib on `PERL5LIB` (`lib/JawnOS/Platform/Toolchain.pm`), so a command
+  run from an SSH-launched editor or a service unit finds the same tools as a
+  login shell.
   A command that invokes `git commit` is a progress candidate for the survey budget:
   a successful commit (exit 0, git not reporting nothing to commit) resets it
   like a changed write, while a `--dry-run`, `--help`, failed or

@@ -48,7 +48,11 @@ and no test runs at all - that is a provisioning gap, not a failure.
 `scripts/run_tests.pl` first runs `scripts/guide_test.pl --strict` against its own tree
 (an uncovered write action fails the landing gate before any test; a missing script is
 tolerated, and `--help`/`--dry-run` skip it), then uses `scripts/run_tests_fork.pl`, which boots
-`subroutines.pl` **once** and forks one child per test file. Under `prove`,
+`subroutines.pl` **once** and forks one child per test file. Both runners seed
+the dev toolchain (`lib/JawnOS/Platform/Toolchain.pm`: cargo, java and the
+Android SDK/NDK, node, go, cmake, ninja, `~/.local/bin`, `~/perl5`) into
+`PATH`/`PERL5LIB`, so a landing unit or pre-push hook with a minimal PATH still
+finds the tools its tests call. Under `prove`,
 every file starts a fresh Perl and re-loads the app (~0.5 s, ~50 s of CPU
 across the suite); the fork engine pays that once and the child inherits the
 loaded code copy-on-write. A test still gets its own process, temp sandbox and

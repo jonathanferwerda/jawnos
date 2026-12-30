@@ -196,5 +196,11 @@
 		"path": "lib/JawnOS/Manager/Part08.pm",
 		"evidence": "$remote->{'ua'}->insecure(1);",
 		"reason": "sync_peer_fetch tries each peer route over the verified agent first. Only a certificate-verify failure on the signed rail sets the agent lenient for the one retry, so a public manager wildcard or stale listener port does not dead-end the row stream; the request is signed by the peer key and the sealed batch is still authenticated. It mirrors remote_relay_request's fallback."
+	},
+	{
+		"id": "perl.eval.command",
+		"path": "lib/JawnOS/Domain/Audio.pm",
+		"evidence": "$answer = eval { $command->($frame) };",
+		"reason": "The sound engine's frame sink runs a CODE-reference hook: ref $command eq 'CODE' is checked immediately above, so this block eval catches a handler dying and never evaluates a string. No request text becomes Perl code; the audit's perl.eval.command rule matches the eval { $command shape as well as a string eval."
 	}
 ]

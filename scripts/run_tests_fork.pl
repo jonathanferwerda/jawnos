@@ -141,6 +141,17 @@ $ENV{JAWNOS_ROOT} = $root;
 # this checkout. Start every run with the git environment cleared.
 delete @ENV{qw(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR)};
 
+# The fork engine may be started directly (a landing unit, a pre-push hook) with
+# the service manager's minimal PATH; the tests need the dev toolchain
+# (cargo, java/Android, node, go, cmake, ninja) and local::lib on the
+# environment. Seed it before any test child starts.
+{
+	my $toolchain = "$FindBin::Bin/../lib/JawnOS/Platform/Toolchain.pm";
+	if (-f $toolchain && eval { require $toolchain; 1 }) {
+		JawnOS::Platform::Toolchain::augment_env(\%ENV);
+	}
+}
+
 # The box auto-updates: a git watcher pulls and restarts the app, sometimes while
 # a suite is mid-flight. One run that began on one commit and ended on another
 # still prints one summary, and that summary is then credited to whichever
