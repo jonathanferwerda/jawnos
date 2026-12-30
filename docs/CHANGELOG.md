@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8030 - jawnql slice 7 remainder: signed-peer peer_envelope route to local jawnqld
 - v0.1.8029 - jawnql slice 13: wire Guide/AgentTools capability lookup to the service JawncodeIndex boundary (job 00000868)
 - v0.1.8028 - jawnql: native capability row change-feed importer (slice 13, job 00000786)
 - v0.1.8027 - jawnql slice 12: early shun 403 in peer and sync HTTP handlers (job 00000717 partial)
