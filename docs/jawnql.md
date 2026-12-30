@@ -1507,6 +1507,30 @@ stays open for the `IrQuery` executor and the outside-repo Android wrapper.
   and catalog DDL lowering
   and generation-aware plan cache from job 00000785 are now present.
 
+  **Slice 3 remainder — JawnOS::DB adapter increment (2026-12-30, job 00000896).**
+  New `lib/JawnOS/DB.pm` (no edits to `Database/Bootstrap.pm`): mirrors the used
+  Mojo::SQLite/SQL::Abstract surface (`query`, `insert`, `update`, `delete`,
+  `select`, `dbh`/`db`/`sqlite`; results `hashes`/`arrays`/`hash`/`array`/`columns`/
+  `rows`/`last_insert_id`/`text`). SQLite remains the default engine;
+  `database_engine=jawnql` (or `engine => 'jawnql'`) is the explicit opt-in and an
+  unknown engine is refused. On the jawnql engine: `insert`/`update`/`delete` emit
+  direct typed CRUD plans (`insert` columns+rows, `update` assignments+predicate,
+  `delete` predicate) that bypass SQL generation and parsing;
+  `from($table)->select/where/order_by/limit/offset` builds the Scan/Filter/Project/
+  Order/Limit IR mirroring `engine/crates/jawnql-planner` Plan/Expr (equality,
+  IS NULL, IN, operator hashes and -and/-or lowered to Expr); raw SQL runs through
+  the SELECT corpus-subset parser and a per-connection prepared-plan cache keyed by
+  the SQL text (bind placeholders stay in the cached template and are instantiated
+  as Literals per call; `plan_cache_stats` and generation-aware `bump_generation`).
+  The IR executor is an injected `backend` seam (`run_ir($plan)`; optional
+  `raw_sql($sql,@binds)` for statements outside the subset) and the jawnql engine
+  refuses loudly without one instead of falling back to SQLite. The concrete
+  jawnql-service/FFI transport and the `database_grabber` engine-selection switch in
+  `lib/JawnOS/Domain/Key.pm` remain (coordinated with job 00000785). Tests: new
+  `t/jawnql-db-adapter.t` (69 assertions: SQLite default surface, jawnql opt-in,
+  direct CRUD IR, builder lowering, SQL-subset lowering, plan-cache hit/miss/
+  generation, backend error/no-backend refusal, raw_sql fallback, result defaults).
+
 **Slice 10 migration/cutover — SQLite importer part 1 (2026-12-30, job 00000710;
 the job stays open for the engine/cutover tail).** `scripts/jawnql_import_sqlite.pl`
 exports a SQLite database into a verified migration bundle (`jawnql-import-sqlite/1`):
