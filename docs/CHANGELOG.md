@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7902 - MCP: pause the agent's assignment lease while it loiters
 - v0.1.7901 - jawnql slice 6b part 1: canonical JDoc value and codec (jawnql-types Value/path API, jawnql-codec jdoc module, docs 12.7, t/jawnql-jdoc.t). Remainder named in docs/jawnql.md for 00000719.
 - v0.1.7900 - jawnql slice 8 part 2: chunk roles, dynamic hub selection, compression/envelope policy, maintenance gate
 - v0.1.7899 - studio: P7 general audio - format conversion, render queue and true-peak meter (job 00000201)

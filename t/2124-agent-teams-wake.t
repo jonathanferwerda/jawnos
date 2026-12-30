@@ -214,4 +214,45 @@ is(scalar(@notes2b), 1, 'no duplicate leader notification');
 	cmp_ok($r3->{assignments}{$mc}{lease_until}, '>', time(), 'the bare-label lease is renewed');
 }
 
+# ---- a loiter pauses the agent's active assignment lease --------------------
+{
+	my $le = new_team('lead-lease');
+	subs::agent_team_add_member($common, $le, 'lease-worker', role => 'worker');
+	my ($la, $lae) = subs::agent_team_send($common, $le, 'lead-lease', "team:$le/lease-worker",
+		'lease slice', type => 'assign', priority => 'high');
+	ok(!$lae, 'lease assign sent') or diag("lae=$lae");
+	my $lc = $la->{correlation_id};
+	my $lnow = time();
+	my $rr = roster($le);
+	$rr->{assignments}{$lc}{lease_until} = $lnow + 100;
+	subs::agent_team_save($common, $rr);
+	my $p = subs::agent_team_lease_pause($common, 'lease-worker', now => $lnow, seconds => 600);
+	ok($p->{ok} && $p->{paused} == 1, 'the loiter pause marks the active assignment') or diag($JSON->encode($p));
+	my $pr = roster($le);
+	is($pr->{assignments}{$lc}{lease_paused_at}, $lnow, 'the pause records when it started');
+	is($pr->{assignments}{$lc}{lease_pause_until}, $lnow + 600, 'and its ceiling');
+	my $ext = subs::agent_team_extend_agent_leases($common, 'lease-worker', now => $lnow + 50);
+	is($ext->{extended}, 0, 'the tool pulse leaves a paused assignment frozen');
+	is(roster($le)->{assignments}{$lc}{lease_until}, $lnow + 100, 'the frozen lease_until is unchanged');
+	$pr = roster($le);
+	$pr->{assignments}{$lc}{lease_paused_at} = time() - 100;
+	$pr->{assignments}{$lc}{lease_pause_until} = time() + 500;
+	$pr->{assignments}{$lc}{lease_until} = time() - 10;
+	subs::agent_team_save($common, $pr);
+	my ($reaped, $re) = subs::agent_team_reap_expired($common, id => $le, agent => 'reaper');
+	ok(!$re, 'reap while paused ok');
+	is(scalar(@$reaped), 0, 'a paused assignment is not reaped even with its lease past');
+	$pr = roster($le);
+	$pr->{assignments}{$lc}{lease_paused_at} = time() - 500;
+	$pr->{assignments}{$lc}{lease_pause_until} = time() + 500;
+	$pr->{assignments}{$lc}{lease_until} = time() - 400;
+	subs::agent_team_save($common, $pr);
+	my $rs = subs::agent_team_lease_resume($common, 'lease-worker', now => time());
+	ok($rs->{ok} && $rs->{resumed} == 1, 'resume clears the pause') or diag($JSON->encode($rs));
+	my $after = roster($le);
+	ok(!defined $after->{assignments}{$lc}{lease_paused_at}, 'pause fields are cleared on resume');
+	cmp_ok($after->{assignments}{$lc}{lease_until}, '>=', time() + 95, 'the remaining lease time is restored');
+	cmp_ok($after->{assignments}{$lc}{lease_until}, '<=', time() + 105, 'without adding the paused time');
+}
+
 done_testing();

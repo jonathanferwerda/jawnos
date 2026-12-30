@@ -357,7 +357,10 @@ until the worktree claim links a live slice (`.shots/` and gitignored files exem
   `{"job":"..."}`; it is exempt from the survey budget and its clock (waiting is
   not surveying). The wait pauses the survey clock as it runs (including the
   yielded job-poll slices), so loitering never counts against the survey
-  budget's clock or timeout. The result reports the elapsed seconds and the condition's
+  budget's clock or timeout, and it pauses the agent's active team assignment
+  leases for the same span (`agent_team_lease_pause`/`agent_team_lease_resume`),
+  preserving their remaining time so the reaper does not requeue a worker
+  mid-loiter. The result reports the elapsed seconds and the condition's
   detail; a timeout returns `loiter: ... after Ns` without an error so the agent
   can decide to wait again or stop. Never returns while a condition is
   pending — use it instead of ending the turn to wait.

@@ -218,6 +218,11 @@ The same pulse also renews the agent's active team assignment leases (`agent_tea
 and member `last_seen`, so a worker editing, running checks or sitting in a long turn is not reaped
 as a lost worker while the 300 s assignment lease counts down mid-job; terminal assignments
 (`replied`, `error`, `affirmed`, `dismissed`) and other workers' leases are left untouched.
+A `jawnos_loiter` wait pauses the agent's live assignment leases instead (`agent_team_lease_pause`
+marks `lease_paused_at`/`lease_pause_until`, `agent_team_lease_resume` restores the remaining time on
+exit): the pulse extension and the reaper leave a paused assignment alone, so the lease clock does
+not run down while the agent loiters; the ceiling bounds a crashed loiter and a requeue clears the
+pause fields.
 Claim release is owner-checked: an agent-facing release removes only the caller's own claim (and
 prefers it when a worktree holds several), and its refusal suggests `--agent <owner>`;
 `release --worktree PATH` is the lander/worktree_gc system path.

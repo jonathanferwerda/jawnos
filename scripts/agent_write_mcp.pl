@@ -5832,7 +5832,73 @@ sub loiter_messages_ready {
 	return eval { require $CLAIM_MESSAGE_MODULE; 1 } ? 1 : 0;
 }
 
+# Resolve the team board and the agent a loiter call waits for, so the loiter
+# wrapper can pause that agent's active assignment leases for the wait.
+sub loiter_team_lease_ctx {
+	my ($args) = @_;
+	return unless ref $args eq 'HASH';
+	my $scope = privacy_scope_arg($args);
+	my $agent = defined $args->{'agent'} && is_str($args->{'agent'})
+		? privacy_restore_text($args->{'agent'}, $scope)
+		: claim_default_agent($scope);
+	return unless defined $agent && !ref $agent && length $agent;
+	$agent =~ s/^\s+|\s+$//g;
+	return unless length $agent;
+	my $root = '';
+	if (defined $args->{'worktree'} && is_str($args->{'worktree'})) {
+		my $task = privacy_restore_text($args->{'worktree'}, $scope);
+		$task =~ s/^\s+|\s+$//g;
+		$task =~ s{^\.worktrees/}{};
+		$task =~ s{/+$}{};
+		$root = tests_worktree_root($task) if length $task;
+	}
+	elsif (defined $args->{'cwd'} && is_str($args->{'cwd'})) {
+		my ($r) = tests_resolve_cwd(privacy_restore_text($args->{'cwd'}, $scope));
+		$root = $r if defined $r;
+	}
+	$root = git_top(getcwd()) || $REPO unless defined $root && length $root;
+	my $common = length $root ? loiter_git_common($root) : '';
+	$common = $GIT_COMMON if !length $common && defined $GIT_COMMON && length $GIT_COMMON;
+	return unless defined $common && length $common;
+	return ($common, $agent);
+}
+
+# A loiter pauses the agent's active team assignment leases for its duration:
+# the lease clock stops while the agent waits instead of counting down and
+# letting the reaper requeue its slice mid-loiter. The wrapper pauses and
+# resumes around the wait body, keeping the remaining lease time.
 sub call_loiter_tool {
+	my ($args) = @_;
+	my ($common, $agent) = eval { loiter_team_lease_ctx($args) };
+	my $paused = 0;
+	unless (defined &subs::agent_team_lease_pause) {
+		eval { require $AGENT_TEAMS_MODULE; 1 }
+			if defined $AGENT_TEAMS_MODULE && length $AGENT_TEAMS_MODULE && -f $AGENT_TEAMS_MODULE;
+	}
+	if (defined $common && length $common && defined $agent && length $agent
+		&& -d "$common/agent-claims" && defined &subs::agent_team_lease_pause) {
+		my $timeout = $mcp_loiter_timeout_default;
+		if (ref $args eq 'HASH' && defined $args->{'timeout'} && !ref $args->{'timeout'} && "$args->{'timeout'}" =~ /^\d+$/) {
+			$timeout = int($args->{'timeout'});
+			$timeout = $mcp_loiter_timeout_max if $timeout > $mcp_loiter_timeout_max;
+		}
+		my $r = eval { subs::agent_team_lease_pause($common, $agent, seconds => $timeout + 120) };
+		$paused = (ref $r eq 'HASH' && $r->{'ok'} && ($r->{'paused'} // 0) > 0) ? 1 : 0;
+	}
+	my @out;
+	my $died;
+	{
+		local $@;
+		eval { @out = call_loiter_tool_inner($args); 1 } or $died = $@;
+	}
+	if ($paused && defined &subs::agent_team_lease_resume) {
+		eval { subs::agent_team_lease_resume($common, $agent) };
+	}
+	die $died if defined $died;
+	return @out;
+}
+
+sub call_loiter_tool_inner {
 	my ($args) = @_;
 	$args = {} unless ref $args eq 'HASH';
 	my $scope = privacy_scope_arg($args);

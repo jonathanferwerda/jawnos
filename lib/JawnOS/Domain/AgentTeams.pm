@@ -1511,6 +1511,10 @@ sub agent_team_extend_agent_leases {
 						next unless $amatch->($a->{'worker'});
 						my $st = $a->{'state'} // '';
 						next if $st eq 'replied' || $st eq 'error' || $st eq 'affirmed' || $st eq 'dismissed';
+						# An assignment paused by a loiter keeps its frozen remaining time;
+						# the pulse must not reset it to a full lease while the wait runs.
+						next if defined $a->{'lease_paused_at'} && defined $a->{'lease_pause_until'}
+							&& "$a->{'lease_pause_until'}" =~ /^\d+$/ && $a->{'lease_pause_until'} > $now;
 						$a->{'lease_until'} = $now + $ttl;
 						$a->{'lease_ttl'} = $ttl unless defined $a->{'lease_ttl'} && "$a->{'lease_ttl'}" =~ /^\d+$/ && $a->{'lease_ttl'} > 0;
 						$dirty = 1;
@@ -1527,6 +1531,136 @@ sub agent_team_extend_agent_leases {
 	};
 	return { ok => 0, reason => "could not extend leases: $@", extended => 0, teams => [] } unless $ok;
 	return { ok => 1, extended => $extended, teams => \@teams };
+}
+
+# Pause an agent's active assignment leases for a loiter (or any long wait):
+# marks each non-terminal assignment the agent holds with lease_paused_at and a
+# lease_pause_until ceiling, leaving lease_until frozen at its current value.
+# While the pause is live the reaper leaves the assignment alone and the tool
+# pulse does not renew it, so the 300 s lease pauses instead of counting down
+# and reaping the worker mid-loiter. The ceiling bounds a crashed loiter: once
+# lease_pause_until passes, a stale lease is reapable again. Returns
+# { ok, paused }.
+sub agent_team_lease_pause {
+	my ($common, $agent, %o) = @_;
+	$agent = (defined $agent && !ref $agent) ? "$agent" : '';
+	$agent =~ s/^\s+|\s+$//g;
+	return { ok => 0, reason => 'agent required', paused => 0 } unless length $agent;
+	my $now = (defined $o{'now'} && !ref $o{'now'} && "$o{'now'}" =~ /^\d+$/) ? int($o{'now'}) : time();
+	my $secs = (defined $o{'seconds'} && !ref $o{'seconds'} && "$o{'seconds'}" =~ /^\d+$/ && $o{'seconds'} > 0) ? int($o{'seconds'}) : 7200;
+	my $tdir = agent_team_teams_dir($common);
+	return { ok => 0, reason => 'no board', paused => 0 } unless length $tdir && -d $tdir;
+	my $af = $agent =~ m{^([^/]+)/} ? $1 : $agent;
+	my $amatch = sub {
+		my ($w) = @_;
+		return 0 unless defined $w && !ref $w && length $w;
+		return 1 if $w eq $agent;
+		my $wf = $w =~ m{^([^/]+)/} ? $1 : $w;
+		return 0 unless $wf eq $af && ($wf =~ m{^mcp:} || $wf eq 'coding-agent');
+		return ($w !~ m{/} || $agent !~ m{/}) ? 1 : 0;
+	};
+	my $paused = 0;
+	my $until = $now + $secs;
+	my $ok = eval {
+		agent_team_with_lock($common, sub {
+			opendir(my $dh, $tdir) or return;
+			my @ids = sort map { /^([A-Za-z0-9_.-]+)\.json$/ ? $1 : () } readdir($dh);
+			closedir $dh;
+			for my $tid (@ids) {
+				my ($roster, $err) = agent_team_load($common, $tid);
+				next if $err || !ref $roster;
+				my $as = $roster->{'assignments'};
+				next unless ref $as eq 'HASH';
+				my $dirty = 0;
+				for my $corr (sort keys %$as) {
+					my $a = $as->{$corr};
+					next unless ref $a eq 'HASH';
+					next unless $amatch->($a->{'worker'});
+					my $st = $a->{'state'} // '';
+					next if $st eq 'replied' || $st eq 'error' || $st eq 'affirmed' || $st eq 'dismissed';
+					if (defined $a->{'lease_paused_at'} && "$a->{'lease_paused_at'}" =~ /^\d+$/
+						&& defined $a->{'lease_pause_until'} && "$a->{'lease_pause_until'}" =~ /^\d+$/
+						&& $a->{'lease_pause_until'} > $now) {
+						if ($a->{'lease_pause_until'} < $until) {
+							$a->{'lease_pause_until'} = $until;
+							$dirty = 1;
+						}
+						$paused++;
+						next;
+					}
+					my $lu = (defined $a->{'lease_until'} && !ref $a->{'lease_until'} && "$a->{'lease_until'}" =~ /^\d+(?:\.\d+)?$/) ? 0 + $a->{'lease_until'} : 0;
+					next unless $lu > $now;
+					$a->{'lease_paused_at'} = $now;
+					$a->{'lease_pause_until'} = $until;
+					$dirty = 1;
+					$paused++;
+				}
+				agent_team_save($common, $roster) if $dirty;
+			}
+			1;
+		});
+	};
+	return { ok => 0, reason => "could not pause leases: $@", paused => 0 } unless $ok;
+	return { ok => 1, paused => $paused };
+}
+
+# Resume the paused assignment leases an agent holds when its loiter ends: each
+# paused assignment gets its remaining lease back (lease_until = now + how long
+# was left when it was paused) and the pause fields are cleared.
+sub agent_team_lease_resume {
+	my ($common, $agent, %o) = @_;
+	$agent = (defined $agent && !ref $agent) ? "$agent" : '';
+	$agent =~ s/^\s+|\s+$//g;
+	return { ok => 0, reason => 'agent required', resumed => 0 } unless length $agent;
+	my $now = (defined $o{'now'} && !ref $o{'now'} && "$o{'now'}" =~ /^\d+$/) ? int($o{'now'}) : time();
+	my $tdir = agent_team_teams_dir($common);
+	return { ok => 0, reason => 'no board', resumed => 0 } unless length $tdir && -d $tdir;
+	my $af = $agent =~ m{^([^/]+)/} ? $1 : $agent;
+	my $amatch = sub {
+		my ($w) = @_;
+		return 0 unless defined $w && !ref $w && length $w;
+		return 1 if $w eq $agent;
+		my $wf = $w =~ m{^([^/]+)/} ? $1 : $w;
+		return 0 unless $wf eq $af && ($wf =~ m{^mcp:} || $wf eq 'coding-agent');
+		return ($w !~ m{/} || $agent !~ m{/}) ? 1 : 0;
+	};
+	my $resumed = 0;
+	my $ok = eval {
+		agent_team_with_lock($common, sub {
+			opendir(my $dh, $tdir) or return;
+			my @ids = sort map { /^([A-Za-z0-9_.-]+)\.json$/ ? $1 : () } readdir($dh);
+			closedir $dh;
+			for my $tid (@ids) {
+				my ($roster, $err) = agent_team_load($common, $tid);
+				next if $err || !ref $roster;
+				my $as = $roster->{'assignments'};
+				next unless ref $as eq 'HASH';
+				my $dirty = 0;
+				for my $corr (sort keys %$as) {
+					my $a = $as->{$corr};
+					next unless ref $a eq 'HASH';
+					next unless $amatch->($a->{'worker'});
+					next unless defined $a->{'lease_paused_at'} && "$a->{'lease_paused_at'}" =~ /^\d+$/;
+					my $st = $a->{'state'} // '';
+					next if $st eq 'replied' || $st eq 'error' || $st eq 'affirmed' || $st eq 'dismissed';
+					my $paused_at = int($a->{'lease_paused_at'});
+					my $lu = (defined $a->{'lease_until'} && !ref $a->{'lease_until'} && "$a->{'lease_until'}" =~ /^\d+(?:\.\d+)?$/) ? 0 + $a->{'lease_until'} : 0;
+					my $rem = $lu > $paused_at ? $lu - $paused_at : 0;
+					if ($rem > 0) {
+						$a->{'lease_until'} = $now + $rem;
+						$a->{'lease_ttl'} = int($rem) unless defined $a->{'lease_ttl'} && "$a->{'lease_ttl'}" =~ /^\d+$/ && $a->{'lease_ttl'} > 0;
+					}
+					delete @{$a}{qw(lease_paused_at lease_pause_until)};
+					$dirty = 1;
+					$resumed++;
+				}
+				agent_team_save($common, $roster) if $dirty;
+			}
+			1;
+		});
+	};
+	return { ok => 0, reason => "could not resume leases: $@", resumed => 0 } unless $ok;
+	return { ok => 1, resumed => $resumed };
 }
 
 sub agent_team_heartbeat {
@@ -1579,6 +1713,8 @@ sub agent_team_reap_expired {
 				next if $state eq 'replied' || $state eq 'error' || $state eq 'affirmed' || $state eq 'dismissed';
 				my $worker = $a->{'worker'};
 				next unless defined $worker && length $worker;
+				next if defined $a->{'lease_paused_at'} && defined $a->{'lease_pause_until'}
+					&& "$a->{'lease_pause_until'}" =~ /^\d+$/ && $a->{'lease_pause_until'} > $now;
 				my $expired = 0;
 				if ($a->{'lease_until'} && $a->{'lease_until'} =~ /^\d+(?:\.\d+)?$/) {
 					next if $a->{'lease_until'} == 0;
@@ -1612,6 +1748,7 @@ sub agent_team_reap_expired {
 				$a->{'state'} = 'queued';
 				$a->{'attempts'} = ($a->{'attempts'} || 1) + 1;
 				$a->{'lease_until'} = 0;
+				delete @{$a}{qw(lease_paused_at lease_pause_until)};
 				$a->{'updated_at'} = $now;
 				$a->{'reap_count'} = ($a->{'reap_count'} || 0) + 1;
 				$a->{'last_notify_id'} = $mid;

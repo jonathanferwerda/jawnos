@@ -72,6 +72,8 @@ copy("$root/lib/JawnOS/Domain/ClaimMessages.pm", "$repo/lib/JawnOS/Domain/ClaimM
 	or die "copy ClaimMessages.pm: $!";
 copy("$root/lib/JawnOS/Domain/McpSurvey.pm", "$repo/lib/JawnOS/Domain/McpSurvey.pm")
 	or die "copy McpSurvey.pm: $!";
+copy("$root/lib/JawnOS/Domain/Loiter.pm", "$repo/lib/JawnOS/Domain/Loiter.pm")
+	or die "copy Loiter.pm: $!";
 copy("$root/lib/JawnOS/Domain/AgentTeams.pm", "$repo/lib/JawnOS/Domain/AgentTeams.pm")
 	or die "copy AgentTeams.pm: $!";
 copy("$root/lib/JawnOS/Domain/AgentTeamsFeedback.pm", "$repo/lib/JawnOS/Domain/AgentTeamsFeedback.pm")
@@ -400,5 +402,45 @@ is($pcode2, 0, 'pulse tool call session exits 0') or diag("stderr: $perr2");
 my ($pr1, $pre1) = subs::agent_team_load($pcommon, 'pulseteam');
 cmp_ok($pr1->{assignments}{$pcorr}{lease_until}, '>', time(), 'an MCP tool pulse renews the active assignment lease');
 ok($pr1->{members}{$pagent}{last_seen} >= time() - 2, 'and refreshes the member last_seen');
+
+# --- a loiter pauses the agent's active assignment lease ----------------------
+my $LS = 'loiterleasestop1';
+my ($lcode, $lmsgs, $lerr) = run_mcp_steps($repo, {},
+	call(1, 'jawnos_team', { action => 'create', id => 'loiterteam', task => 'loiter-lease', scope => $LS }),
+);
+is($lcode, 0, 'loiter lease session exits 0') or diag("stderr: $lerr");
+my ($lagent) = text($lmsgs->[0]) =~ /"leader"\s*:\s*"([^"]+)"/;
+$lagent = '' unless defined $lagent;
+ok(length $lagent, 'the loiter team leader is the acting agent') or diag(text($lmsgs->[0]));
+subs::agent_team_add_member($pcommon, 'loiterteam', 'lead-loiter', role => 'worker');
+my ($la, $lae) = subs::agent_team_send($pcommon, 'loiterteam', 'lead-loiter', "team:loiterteam/$lagent",
+	'loiter job', type => 'assign', priority => 'normal');
+ok(!$lae && $la->{correlation_id}, 'loiter assignment sent') or diag("lae=$lae");
+my $lcorr = $la->{correlation_id};
+my ($lr0) = subs::agent_team_load($pcommon, 'loiterteam');
+$lr0->{assignments}{$lcorr}{lease_until} = time() + 5;
+subs::agent_team_save($pcommon, $lr0);
+my $obs_file = "$tmp/loiter_pause_obs.txt";
+my $obs_pid = fork();
+if (defined $obs_pid && $obs_pid == 0) {
+	select(undef, undef, undef, 1.0);
+	my ($orr) = subs::agent_team_load($pcommon, 'loiterteam');
+	open(my $of, '>', $obs_file);
+	print $of (defined $orr->{assignments}{$lcorr}{lease_paused_at} ? $orr->{assignments}{$lcorr}{lease_paused_at} : 'none');
+	close $of;
+	exit 0;
+}
+my ($l2code, $l2msgs, $l2err) = run_mcp_steps($repo, { JAWNOS_MCP_KEEP_WARM_SECONDS => '0' },
+	call(1, 'jawnos_loiter', { for => 'time', seconds => 2, timeout => 6, scope => $LS }),
+);
+waitpid($obs_pid, 0) if defined $obs_pid && $obs_pid > 0;
+is($l2code, 0, 'loiter session exits 0') or diag("stderr: $l2err");
+like(text($l2msgs->[0]), qr/loiter: time reached/, 'the loiter completes');
+my $obs = '';
+if (-f $obs_file && open(my $ofh, '<', $obs_file)) { local $/; $obs = <$ofh>; close $ofh; }
+like($obs // '', qr/^\d+$/, 'the assignment lease is marked paused while the loiter runs') or diag("obs=$obs");
+my ($lr1) = subs::agent_team_load($pcommon, 'loiterteam');
+ok(!defined $lr1->{assignments}{$lcorr}{lease_paused_at}, 'the lease pause is cleared after the loiter');
+cmp_ok($lr1->{assignments}{$lcorr}{lease_until}, '>', time() + 200, 'the lease resumed with its remaining time, not run down');
 
 done_testing;
