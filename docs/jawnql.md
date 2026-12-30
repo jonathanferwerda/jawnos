@@ -1252,6 +1252,20 @@ without a foreground controller) plus the usage paths. Partial slice-6
 progress: no completion trailer; slice 6 stays open for the `IrQuery` executor
 and the outside-repo Android wrapper.
 
+**Slice 6 remainder — OS-random session tokens (2026-12-30, job 00000783,
+partial; branch `agent/jawnql-s6-remainder`).** `SessionRegistry::with_os_entropy()`
+draws each `Hello` session token from the OS CSPRNG through
+`jawnql_crypto::fill_random` (the seeded splitmix64 derivation stays for
+deterministic tests via `with_seed`, and is the OS-failure fallback), and
+`ServiceCore::with_os_entropy(handler)` is now what `jawnqld` builds;
+`transport::os_seed()` prefers 8 bytes from the CSPRNG and keeps the
+time/pid/address mix only as a fallback. Only the token hash is stored; the
+client still holds the per-process token, never the key. Tests: lib unit test
+`os_entropy_tokens_are_random_and_authenticate` and `t/jawnql-service.t` pins
+the new constructors and the daemon wiring. Partial slice-6 progress: no
+completion trailer; slice 6 stays open for the `IrQuery` executor and the
+outside-repo Android wrapper.
+
 - **Slice 6b JDoc value/codec, planner path indexes, JSON1 dispatch and DataQuery helpers (719, branch `agent/jawnql-jdoc`, child jobs 815/823/825):**
   Landed in parts: `jawnql-types` native document value (`Decimal`/`Uuid`/`Time`,
   canonical decimal, the doc_get/doc_exists/doc_keys/doc_array_each/doc_set/doc_remove

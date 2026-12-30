@@ -75,6 +75,8 @@ like($lib, qr/SVC_UNKNOWN_OPCODE/, 'unknown-opcode stable code is carried');
 like($lib, qr/pub struct FrameDecoder/, 'incremental decoder is public');
 like($lib, qr/pub struct SessionRegistry/, 'session registry is public');
 like($lib, qr/token_hash/, 'tokens are stored as hashes');
+like($lib, qr/with_os_entropy/, 'the session registry can draw OS-random tokens');
+like($lib, qr/fill_random/, 'session tokens come from the OS CSPRNG');
 like($lib, qr/pub trait ServiceHandler/, 'embedded-mode handler seam is public');
 like($lib, qr/pub struct StatusMetrics/, 'status metrics surface is public');
 like($lib, qr/pub fn handle\(/, 'request handling is public');
@@ -149,6 +151,7 @@ like($transport, qr/CreateNamedPipeW/, 'named-pipe server binding is implemented
 like($transport, qr/pub fn pipe_name/, 'pipe name mapping is public');
 like($transport, qr/LocalServer::Windows/, 'Windows listener is a LocalServer variant');
 like($transport, qr/pub fn peer_envelope\(/, 'client sends a peer envelope');
+like($transport, qr/fill_random/, 'os_seed prefers the OS CSPRNG');
 
 like($embedded, qr/pub struct DurableHandler/, 'durable embedded handler is public');
 like($embedded, qr/pub struct MemoryHandler/, 'in-memory handler is public');
@@ -207,6 +210,7 @@ like($main, qr/--sync-key-file/, 'the daemon accepts a peer sync key file');
 like($main, qr/PeerHandler::new/, 'the daemon wraps the durable handler with PeerHandler');
 like($main, qr/with_shun_file/, 'the daemon enforces the shun snapshot');
 like($main, qr/ForegroundService::new/, 'the daemon starts the foreground controller');
+like($main, qr/ServiceCore::with_os_entropy/, 'the daemon issues OS-random session tokens');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

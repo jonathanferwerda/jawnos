@@ -392,15 +392,24 @@ impl<S: Read + Write> Client<S> {
     }
 }
 
-/// A seed from the OS for session tokens (time, pid and a stack address mixed
-/// with splitmix64). The daemon calls this once at start; tests pass a fixed
-/// seed so token values are reproducible.
+/// A seed from the OS for session tokens: 8 bytes from the OS CSPRNG
+/// (`jawnql_crypto::fill_random`) when available, else time, pid and a stack
+/// address mixed with splitmix64. `SessionRegistry::with_os_entropy` draws
+/// each token from the CSPRNG directly; this is its fallback and the seed for
+/// deterministic tests (`with_seed`, reproducible token values).
 pub fn os_seed() -> u64 {
     use std::time::{SystemTime, UNIX_EPOCH};
     fn mix(mut z: u64) -> u64 {
         z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
         z ^ (z >> 31)
+    }
+    let mut seed = [0u8; 8];
+    if jawnql_crypto::fill_random(&mut seed).is_ok() {
+        let value = u64::from_le_bytes(seed);
+        if value != 0 {
+            return value;
+        }
     }
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)

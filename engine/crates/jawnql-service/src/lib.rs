@@ -12,12 +12,14 @@
 //!   incremental [`FrameDecoder`] tolerates arbitrary feed splits, which
 //!   is what a socket loop needs.
 //! * **Sessions and tokens.** `Hello` registers a *process* session and
-//!   issues a 128-bit token. Only a hash of the token is stored — never
-//!   the database DEK, which never leaves the key holder (later part);
-//!   every non-Hello request must present `(session_id, token)` and is
-//!   refused with `SVC_UNAUTHORIZED` otherwise. Token derivation is a
-//!   seeded splitmix64 for this part; the daemon seeds it from the OS
-//!   RNG and the comparison is against the stored hash only.
+//!   issues a 128-bit token drawn from the OS CSPRNG
+//!   (`jawnql_crypto::fill_random`) per session by default; only a hash of
+//!   the token is stored — never the database DEK, which never leaves the
+//!   key holder (later part). Every non-Hello request must present
+//!   `(session_id, token)` and is refused with `SVC_UNAUTHORIZED`
+//!   otherwise. Seeded splitmix64 derivation stays for deterministic tests
+//!   through `SessionRegistry::with_seed`; the comparison is against the
+//!   stored hash only.
 //! * **Handler seam.** [`ServiceHandler`] is the embedded-mode boundary:
 //!   the storage-backed daemon (txn + storage crates) and the test
 //!   harness implement the same trait. Handler conflicts and errors come
@@ -356,17 +358,32 @@ pub struct SessionRegistry {
     next_id: u64,
     seed: u64,
     issued: u64,
+    os_entropy: bool,
 }
 
 impl SessionRegistry {
-    /// A registry whose tokens derive from `seed` (the daemon passes OS
-    /// randomness here; tests pass a fixed seed).
+    /// A registry whose tokens derive deterministically from `seed` (tests
+    /// pass a fixed seed; the daemon builds [`SessionRegistry::with_os_entropy`]).
     pub fn with_seed(seed: u64) -> Self {
         SessionRegistry {
             sessions: BTreeMap::new(),
             next_id: 1,
             seed,
             issued: 0,
+            os_entropy: false,
+        }
+    }
+
+    /// A registry whose tokens are drawn from the OS CSPRNG
+    /// (`jawnql_crypto::fill_random`) per `Hello` — the daemon's real session
+    /// token source. `seed` stays only as the fallback if the OS source fails.
+    pub fn with_os_entropy() -> Self {
+        SessionRegistry {
+            sessions: BTreeMap::new(),
+            next_id: 1,
+            seed: crate::transport::os_seed(),
+            issued: 0,
+            os_entropy: true,
         }
     }
 
@@ -375,12 +392,7 @@ impl SessionRegistry {
         let id = self.next_id;
         self.next_id += 1;
         self.issued += 1;
-        let mut token = [0u8; TOKEN_LEN];
-        let mut state = self.seed ^ id.wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        for chunk in token.chunks_mut(8) {
-            state = splitmix64(state ^ self.issued);
-            chunk.copy_from_slice(&state.to_le_bytes()[..chunk.len()]);
-        }
+        let token = self.new_token(id);
         let hash = token_hash(&token);
         self.sessions.insert(
             id,
@@ -393,6 +405,24 @@ impl SessionRegistry {
             },
         );
         (id, token)
+    }
+
+    /// Draw one 128-bit session token: OS CSPRNG in entropy mode, the seeded
+    /// splitmix64 stream for deterministic tests (also the OS-failure fallback).
+    fn new_token(&self, id: u64) -> [u8; TOKEN_LEN] {
+        if self.os_entropy {
+            let mut token = [0u8; TOKEN_LEN];
+            if jawnql_crypto::fill_random(&mut token).is_ok() {
+                return token;
+            }
+        }
+        let mut token = [0u8; TOKEN_LEN];
+        let mut state = self.seed ^ id.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        for chunk in token.chunks_mut(8) {
+            state = splitmix64(state ^ self.issued);
+            chunk.copy_from_slice(&state.to_le_bytes()[..chunk.len()]);
+        }
+        token
     }
 
     /// Sessions currently registered.
@@ -630,11 +660,21 @@ pub struct ServiceCore<H: ServiceHandler> {
 }
 
 impl<H: ServiceHandler> ServiceCore<H> {
-    /// A core over `handler` with token seed `seed`.
+    /// A core over `handler` with deterministic token seed `seed` (tests).
     pub fn new(handler: H, seed: u64) -> Self {
+        ServiceCore::with_registry(handler, SessionRegistry::with_seed(seed))
+    }
+
+    /// The daemon's core: every `Hello` session token is drawn from the OS
+    /// CSPRNG (`SessionRegistry::with_os_entropy`), not the seeded stream.
+    pub fn with_os_entropy(handler: H) -> Self {
+        ServiceCore::with_registry(handler, SessionRegistry::with_os_entropy())
+    }
+
+    fn with_registry(handler: H, registry: SessionRegistry) -> Self {
         ServiceCore {
             handler,
-            registry: SessionRegistry::with_seed(seed),
+            registry,
             queries: 0,
             commits: 0,
             conflicts: 0,
@@ -1413,6 +1453,30 @@ mod tests {
         assert_ne!(token_a1, token_b1, "seed changes issued tokens");
         assert!(a.authenticate(id_a1, &token_a1));
         assert!(!a.authenticate(id_a1, &token_a2), "tokens are per-session");
+    }
+
+    #[test]
+    fn os_entropy_tokens_are_random_and_authenticate() {
+        let mut a = SessionRegistry::with_os_entropy();
+        let mut b = SessionRegistry::with_os_entropy();
+        let (id_a, token_a) = a.hello("manager-1");
+        let (id_b, token_b) = b.hello("manager-1");
+        assert_eq!(id_a, id_b, "both registries start at session 1");
+        assert_ne!(token_a, token_b, "OS entropy tokens differ per registry");
+        let mut seeded = SessionRegistry::with_seed(1);
+        let (_, seeded_token) = seeded.hello("manager-1");
+        assert_ne!(
+            token_a, seeded_token,
+            "OS entropy tokens are not the seeded splitmix64 stream"
+        );
+        assert!(a.authenticate(id_a, &token_a));
+        assert!(!a.authenticate(id_a, &token_b), "tokens are per-session");
+        let (_, stolen) = a.hello("manager-2");
+        assert_ne!(token_a, stolen, "tokens differ per session");
+
+        let mut core = ServiceCore::with_os_entropy(StubHandler::default());
+        let (session, token) = hello(&mut core, 1);
+        assert!(core.registry().authenticate(session, &token));
     }
 
     #[test]

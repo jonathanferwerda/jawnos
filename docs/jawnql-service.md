@@ -103,6 +103,12 @@ Every request except `Hello` prefixes its body with `u64 session_id` and the
 16-byte token. A missing or wrong token is `SVC_UNAUTHORIZED`; a handler
 failure is delivered as an `Error` frame without dropping the connection.
 
+Session tokens are 128-bit and drawn from the OS CSPRNG
+(`jawnql_crypto::fill_random`) per `Hello` in the daemon
+(`SessionRegistry::with_os_entropy`); only a hash is stored and the client
+holds the token, never the key. `SessionRegistry::with_seed` keeps the seeded
+splitmix64 stream for deterministic tests.
+
 ### Bodies
 
 These bodies are after the auth prefix.

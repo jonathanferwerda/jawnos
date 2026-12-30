@@ -215,7 +215,7 @@ fn run(args: &[String]) -> Result<String, (u8, String)> {
         None => None,
     };
 
-    let mut core = ServiceCore::new(handler, transport::os_seed());
+    let mut core = ServiceCore::with_os_entropy(handler);
     if let Some(path) = &parsed.shun_file {
         core = core.with_shun_file(path);
     }
