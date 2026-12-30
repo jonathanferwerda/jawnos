@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8085 - automatic build from 69415bde56
 - v0.1.8084 - jawnql slice 6: OS-random session tokens from the CSPRNG (job 00000783)
 - v0.1.8083 - downloads: the app release names 0.118.601 (jawnos-app-1599-0.118.601.apk)
 - v0.1.8082 - automatic build from ef64bb9d24
