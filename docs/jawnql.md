@@ -758,11 +758,13 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   and merged update helpers; `JAWNOS_FTS_TRIGGER_FREE` /
   `legacy_fts_trigger_free` gates the migration trigger drops, and
   `find_fts_backfill.pl --trigger-free` rebuilds the appointments index then
-  drops its triggers (the migration gate covers notes too). Live triggers
-  stay on until the coordinated `Key.pm` db_insert/update/delete shared claim
-  (storage/query slice 3) and `schema.sql` shared claim (query-core slice 4)
-  land; `jawncode_index_fts` remains with the AgentTools/jawncode slice.
-  Remaining: DAL/schema switch, multi-page overflow and segment-id/page
+  drops its triggers (the migration gate covers notes too). The `Key.pm` DAL hook is also landed default-off behind the same flag
+  (shared claim with Fran, slice 3): update/delete capture old FTS rows before
+  the content write, and insert/update/delete call `legacy_fts_maintain` only
+  after a successful write. The live triggers and default stay on until the
+  coordinated `schema.sql` trigger removal and flag flip with Pedro (slice 4);
+  `jawncode_index_fts` remains with the AgentTools/jawncode slice. Remaining:
+  the atomic schema/default/backfill switch, multi-page overflow and segment-id/page
   mapping, native change-feed/service FTS maintenance, the
   Code/Memory/Evaluation index DBs, and the slice-5 scorecard row.
 - **Slice 8b cold (714, v0.1.7848):** `jawnql-cold` — columnar segments

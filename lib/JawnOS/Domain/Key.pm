@@ -882,6 +882,17 @@ sub db_insert {
 		}
 		$count++;
 	}
+	if ($success) {
+		my $fts_free = $ENV{JAWNOS_FTS_TRIGGER_FREE};
+		$fts_free = eval { &subs::setting_grabber({ app => '__president', setting => 'legacy_fts_trigger_free' }) } unless $fts_free;
+		if ($fts_free && ($table // '') =~ /^(notes|appointments)$/) {
+			my $rowid = eval { $success->last_insert_id };
+			$rowid = eval { $db->dbh->last_insert_rowid } unless defined $rowid;
+			if (defined $rowid) {
+				eval { &subs::legacy_fts_maintain('insert', $table, { row => { %$data }, rowid => $rowid }) };
+			}
+		}
+	}
 	&db_cache_updater($table, $data);
 	return $success;
 }
@@ -1005,8 +1016,21 @@ sub db_update {
 	delete $data->{'source'} if ($table // '') eq 'appointments' && !defined $data->{'source'};
 	my ($db,$database,$sql) = &database_grabber();
 	$data->{'server_time'} = &subs::rightNow() unless $data->{'server_time'};
+	my $fts_old;
+	my $fts_free = $ENV{JAWNOS_FTS_TRIGGER_FREE};
+	$fts_free = eval { &subs::setting_grabber({ app => '__president', setting => 'legacy_fts_trigger_free' }) } unless $fts_free;
+	if ($fts_free && ref $params eq 'HASH' && ($table // '') =~ /^(notes|appointments)$/) {
+		$fts_old = eval { &subs::legacy_fts_old_rows($table, $params) };
+	}
 	&db_cache_updater($table, $params);
-	return $db->update($table, $data, $params) if $db;
+	if ($db) {
+		my $res = $db->update($table, $data, $params);
+		if (ref $fts_old eq 'ARRAY' && @$fts_old && $res && $res->can('rows') && $res->rows) {
+			eval { &subs::legacy_fts_maintain('update', $table, { old_rows => $fts_old, data => $data }) };
+		}
+		return $res;
+	}
+	return;
 }
 
 sub dbs_update {
@@ -1032,9 +1056,18 @@ sub db_delete {
 
 	my ($db,$database,$sql) = &database_grabber();
 	my ($lid,$success);
+	my $fts_old;
+	my $fts_free = $ENV{JAWNOS_FTS_TRIGGER_FREE};
+	$fts_free = eval { &subs::setting_grabber({ app => '__president', setting => 'legacy_fts_trigger_free' }) } unless $fts_free;
 	if ($db) {
 		if ($table && ref $params eq ref {}) {
+			if ($fts_free && ($table // '') =~ /^(notes|appointments)$/) {
+				$fts_old = eval { &subs::legacy_fts_old_rows($table, $params) };
+			}
 			$success = $db->delete($table, $params);
+			if (ref $fts_old eq 'ARRAY' && @$fts_old && $success) {
+				eval { &subs::legacy_fts_maintain('delete', $table, { old_rows => $fts_old }) };
+			}
 		}
 		else {
 		}
