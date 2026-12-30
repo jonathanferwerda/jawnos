@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8090 - downloads: the app release names 0.118.603 (jawnos-app-1601-0.118.603.apk)
 - v0.1.8089 - automatic build from 422c3e047c
 - v0.1.8088 - jawnql slice 6b remainder: JSON column migration and JDoc coercion (job 00000867)
 - v0.1.8087 - downloads: the app release names 0.118.602 (jawnos-app-1600-0.118.602.apk)
