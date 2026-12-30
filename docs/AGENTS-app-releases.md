@@ -38,7 +38,8 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
   (`scripts/mobile_build.pl`) runs this on the builder box every five minutes: an engine change
   publishes the runtime part; a change under `android/` builds the signed APK from a worktree,
   lands the version bump through the queue and publishes the APK (the version bump itself does not
-  retrigger a build). After staging it
+  retrigger a build: the app source hash ignores the versionCode/versionName lines, docs and app
+  scripts). After staging it
   starts the app's semantic index refresh (`android/scripts/code_index.pl --build
   --if-due`) **in the background**, best effort: the app is now in this tree under `android/`, so
   landing follows the house queue and this is the step that keeps `android/run/code_index.db` on the

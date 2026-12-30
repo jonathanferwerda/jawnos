@@ -279,13 +279,13 @@ my @primary_reals = ($primary_real);
 @wt_roots = grep { length } @wt_roots;
 push @wt_roots, $primary_real unless grep { $_ eq $primary_real } @wt_roots;
 
-# --- extra sibling checkouts (jawnos-app, jawnos-website) + their worktrees ---
+# --- extra sibling checkouts (jawnos-website) + their worktrees ---
 # JAWNOS_EXTRA_ROOTS is a colon-separated list of additional repo primaries;
 # the known house siblings below are added when present.
 {
     my $house = dirname($primary_real);
     my @extra = split /:/, ($ENV{JAWNOS_EXTRA_ROOTS} // '');
-    push @extra, "$house/jawnos-app/termux-app", "$house/jawnos-website"
+    push @extra, "$house/jawnos-website"
         if defined $house && length $house;
     my %seen_repo;
     for my $repo (@extra) {
@@ -418,11 +418,7 @@ sub resolve_target {
 		if ($root ne $primary_real) {
 			my $pname = basename($root);
 			$base_ref = 'HEAD';
-			if ($pname eq 'termux-app') {
-				$wt_hint = dirname($root) . '/worktrees/<task>';
-				$base_ref = 'jawnos';
-			}
-			elsif ($pname eq 'jawnos-website') { $base_ref = 'main'; }
+			if ($pname eq 'jawnos-website') { $base_ref = 'main'; }
 		}
 		return (undef, "$rel is in the primary checkout, which is read-only for agents at every access level - writes belong in a worktree. Make one from the repo root (git worktree add $wt_hint -b agent/<task> $base_ref), run the thread there, and write there instead. (.shots/ and gitignored files are exempt.)")
 			unless git_ignored($root, $rel);

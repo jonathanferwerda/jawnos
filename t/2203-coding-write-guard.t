@@ -270,22 +270,22 @@ like($out, qr/already done/, 'the refusal names the completed slice');
 my $c3 = claim_for($wt3);
 is(ref $c3 eq 'HASH' ? ($c3->{'job_id'} // '') : 'missing', '', 'the completed job was not linked to the worktree claim');
 
-# 8. a sibling checkout (jawnos-app) is reachable: its crafted worktree takes a
+# 8. a sibling checkout (jawnos-website) is reachable: its crafted worktree takes a
 # claim and a write, its primary checkout stays read-only, and the house
 # claim script links the slice for a checkout with no scripts/ of its own.
 {
 	my $home = "$tmp/sibhome";
-	my $app = "$home/jawnos-app/termux-app";
-	make_path($app, "$home/jawnos-app/worktrees", "$home/jawnos-website");
-	write_file("$app/.gitignore", "ignored.txt\n");
-	write_file("$app/app.txt", "one\n");
-	($rc) = git_in($app, 'init', '-q', '-b', 'jawnos');
-	git_in($app, 'config', 'user.email', 'sibling@test');
-	git_in($app, 'config', 'user.name', 'sibling test');
-	git_in($app, 'add', '.');
-	git_in($app, 'commit', '-q', '-m', 'seed');
-	my $swt = "$home/jawnos-app/worktrees/t1";
-	($rc) = git_in($app, 'worktree', 'add', '-q', $swt, '-b', 'agent/t1');
+	my $site = "$home/jawnos-website";
+	make_path($site, "$home/jawnos-website/worktrees");
+	write_file("$site/.gitignore", "ignored.txt\n");
+	write_file("$site/app.txt", "one\n");
+	($rc) = git_in($site, 'init', '-q', '-b', 'main');
+	git_in($site, 'config', 'user.email', 'sibling@test');
+	git_in($site, 'config', 'user.name', 'sibling test');
+	git_in($site, 'add', '.');
+	git_in($site, 'commit', '-q', '-m', 'seed');
+	my $swt = "$home/jawnos-website/worktrees/t1";
+	($rc) = git_in($site, 'worktree', 'add', '-q', $swt, '-b', 'agent/t1');
 	is($rc, 0, 'sibling worktree created');
 	local *subs::home = sub {
 		my ($p) = @_;
@@ -294,18 +294,18 @@ is(ref $c3 eq 'HASH' ? ($c3->{'job_id'} // '') : 'missing', '', 'the completed j
 		return $p;
 	};
 	$active_repo = $repo;
-	my $out = act({ action => 'write', path => "$app/app.txt",
+	my $out = act({ action => 'write', path => "$site/app.txt",
 		content => "two\n" });
 	like($out, qr/^refused: .*app\.txt is in the primary checkout/s,
 		'the sibling primary checkout is read-only');
-	is(read_file("$app/app.txt"), "one\n", 'the sibling primary stayed unchanged');
+	is(read_file("$site/app.txt"), "one\n", 'the sibling primary stayed unchanged');
 	$out = act({ action => 'write', path => "$swt/app.txt",
 		content => "two\n" });
 	like($out, qr/^refused: claim guard: no active claim/, 'a sibling worktree write needs a claim');
 	my ($crc) = sh($swt, $^X, "$repo/scripts/agent_claim.pl", 'claim',
 		'--goal', 'sibling work', '--paths', 'app.txt', '--agent', 'codingguard05');
 	is($crc, 0, 'claim in a sibling worktree links a slice through the house job board');
-	my $sc = claim_for($swt, "$app/.git");
+	my $sc = claim_for($swt, "$site/.git");
 	ok(ref $sc eq 'HASH' && length($sc->{'job_id'} // ''), 'the sibling claim carries a job_id');
 	$out = act({ action => 'write', path => "$swt/app.txt",
 		content => "two\n" });

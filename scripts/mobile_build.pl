@@ -315,12 +315,13 @@ elsif ( -d "$root/android/app" && ( -d "$root/.git" || -f "$root/.git" ) ) {
 sub app_source_hash {
 	my ($commit) = @_;
 	return '' unless defined $commit && length $commit;
-	my @exclude = map { ":(exclude)$_" } qw(
-		android/app/build.gradle android/scripts android/AGENTS.md android/JAWNOS.md android/README.md
-	);
 	my ($rc, $listing) = capture('git', '-C', $root, 'ls-tree', '-r', '--full-tree',
-		$commit, '--', 'android', @exclude);
+		$commit, '--', 'android');
 	return '' if $rc != 0;
+	$listing = join "\n", grep {
+		my ($p) = /\t(.+)$/ ? ($1) : ('');
+		$p !~ m{^android/(?:app/build\.gradle|scripts(?:/|\z)|AGENTS\.md|JAWNOS\.md|README\.md)\z};
+	} split /\n/, $listing;
 	my ($grc, $gradle) = capture('git', '-C', $root, 'show', "$commit:android/app/build.gradle");
 	$gradle = '' if $grc != 0;
 	$gradle =~ s/^\s*versionCode\s+\d+.*$//mg;
