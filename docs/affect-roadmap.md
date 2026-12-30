@@ -217,7 +217,9 @@ answer it for a shared microphone. The two cases need different work. This is a 
 settled decision; the privacy rule below has to be settled before any of it is built.
 
 **What is already true.** A watch or deck clip carries `chip_id`; `person_for_device`
-(`lib/JawnOS/Domain/Crest.pm:735`) turns it into the active `people` row. The voice turn writes
+(`lib/JawnOS/Domain/Crest.pm:735`) turns it into the active `people` row. A device in a
+lost/stolen shun is refused at the session gate (`Crest.pm` `device_active` consults
+`device_identity_shunned`) until a proved Clear shun (`docs/jawnql.md`). The voice turn writes
 that person into `guide_turn` (`lib/JawnOS/Domain/Ai.pm:2168`) and gives the persona their
 relation (`Ai.pm:2667`, `Domain/TheJawn.pm:268`: principal, household, trusted, guest). The
 conversation window is keyed by the device, not the person (`voice_conversation_for`,

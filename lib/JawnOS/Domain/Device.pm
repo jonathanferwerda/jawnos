@@ -605,15 +605,29 @@ sub device_shun_set {
         ip           => $opt->{'ip'},
     };
 
+    my $wanted_keys = &_device_shun_id_keys($idbag);
     my ($existing, $existing_row);
     for my $row (@{ &device_shun_rows() }) {
         my $rec = &_device_shun_decode_row($row) or next;
-        my $same = length($paired_uuid) && ($rec->{'paired_uuid'} // '') eq $paired_uuid;
-        $same ||= length($sig) && lc($rec->{'signatorial'} // '') eq lc($sig);
+        my $rec_bag = { %{$rec}, (ref $rec->{'identities'} eq 'HASH' ? %{$rec->{'identities'}} : ()) };
+        my $rec_keys = &_device_shun_id_keys($rec_bag);
+        my $same = 0;
+        for my $k (keys %{$wanted_keys}) { $same = 1 if $rec_keys->{$k}; }
         if ($same) { $existing = $rec; $existing_row = $row; last; }
     }
+    if ($existing) {
+        $paired_uuid = $existing->{'paired_uuid'} if !length($paired_uuid) && length($existing->{'paired_uuid'} // '');
+        $sig = $existing->{'signatorial'} if !length($sig) && length($existing->{'signatorial'} // '');
+        if (ref $existing->{'identities'} eq 'HASH') {
+            for my $k (keys %{$existing->{'identities'}}) {
+                my $v = $existing->{'identities'}->{$k};
+                next unless defined $v && length "$v";
+                $idbag->{$k} = $v unless defined $idbag->{$k} && length "$idbag->{$k}";
+            }
+        }
+    }
 
-    my $revision = ($existing && ($existing->{'revision'} || 0)) + 1;
+    my $revision = ($existing ? ($existing->{'revision'} || 0) : 0) + 1;
     my $created_at = ($existing && $existing->{'created_at'}) ? $existing->{'created_at'} : $now;
     my $rec = {
         state       => $state,

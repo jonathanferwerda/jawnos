@@ -8,7 +8,7 @@
 	</div>
 	<div id="device_listings">
 		<%= include 'configure/device_lister/join_house' %>
-		<% my %shun_by_pair = (); foreach my $rec ( @{ $device_shuns || [] } ) { my $pk = $rec->{'paired_uuid'} // ''; $shun_by_pair{$pk} = $rec if length $pk; } %>
+		<% my %shun_by_pair = (); foreach my $rec ( @{ $device_shuns || [] } ) { my $idbag = { %{$rec}, (ref $rec->{'identities'} eq 'HASH' ? %{$rec->{'identities'}} : ()) }; my $keys = &subs::_device_shun_id_keys($idbag); foreach my $k (keys %{$keys}) { $shun_by_pair{$k} = $rec; } } %>
 		<% my %person_name = map { (($_->{'uuid'} // '') => ($_->{'name'} // '')) } @{ $people || [] }; %>
 		<div class="device_card" id="device_shun_card">
 			<div class="device_head">

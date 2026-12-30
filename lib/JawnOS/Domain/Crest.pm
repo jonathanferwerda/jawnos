@@ -851,7 +851,16 @@ sub device_active {
 	my ($device_uuid) = @_;
 	return 0 unless defined $device_uuid && length $device_uuid;
 	my $d = eval { &db_query('select status from paired_devices where uuid = ?', $device_uuid)->hash };
-	return ($d && ($d->{'status'} || '') eq 'active') ? 1 : 0;
+	return 0 unless $d && ($d->{'status'} || '') eq 'active';
+	# A lost/stolen shun stops the device before its pairing changes: the row
+	# stays active for its return (Device.pm device_shun_set), but the session
+	# gate treats it as device-inactive until a proved Clear shun reconciles it.
+	if (&device_identity_shunned(
+		uuid => $device_uuid, paired_uuid => $device_uuid,
+		peer_uuid => $device_uuid, machine_uuid => $device_uuid)) {
+		return 0;
+	}
+	return 1;
 }
 
 # Whether a session may still be trusted: its person and its device are both

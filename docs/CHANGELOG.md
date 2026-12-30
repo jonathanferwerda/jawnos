@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8024 - jawnql slice 12: session-gate shun refusal and identity-key shun row reuse (job 00000717 partial)
 - v0.1.8023 - downloads: the app release names 0.118.583 (jawnos-app-1581-0.118.583.apk)
 - v0.1.8022 - jawnql-planner: lower range, partial and expression index keys Slice 3 non-storage increment for assignment 00000785. IndexLookup now carries range bounds; catalog selection proves simple partial predicates and matches document-path expression keys. SQL AST lowering and executor integration remain for a separate crate-boundary change.
 - v0.1.8021 - jawnql slice 7 remainder: Perl local jawnqld Peer=13 client

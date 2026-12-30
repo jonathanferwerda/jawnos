@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# tests-for: lib/JawnOS/Domain/Device.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_configure3.pm lib/JawnOS/Controller/manager_configure.pm lib/JawnOS/Routes/manager_configure3.pm templates/configure/device_lister/body.html.ep templates/configure/device_lister.html.ep public/js/manager/configure/02_remote_devices.js public/js/manager/security/01_house_key.js perl/help/topics_configure.pl docs/jawnql.md lib/JawnOS/Domain/Sync.pm lib/JawnOS/Domain/Backup.pm lib/JawnOS/Domain/Key.pm lib/JawnOS/Domain/House2.pm lib/JawnOS/Domain/Devicews.pm lib/JawnOS/Domain/Tunnel.pm
+# tests-for: lib/JawnOS/Domain/Device.pm lib/JawnOS/Domain/Crest.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_configure3.pm lib/JawnOS/Controller/manager_configure.pm lib/JawnOS/Routes/manager_configure3.pm templates/configure/device_lister/body.html.ep templates/configure/device_lister.html.ep public/js/manager/configure/02_remote_devices.js public/js/manager/security/01_house_key.js perl/help/topics_configure.pl docs/jawnql.md lib/JawnOS/Domain/Sync.pm lib/JawnOS/Domain/Backup.pm lib/JawnOS/Domain/Key.pm lib/JawnOS/Domain/House2.pm lib/JawnOS/Domain/Devicews.pm lib/JawnOS/Domain/Tunnel.pm
 # covers:    jawnql slice 12 / job 00000717 - the reversible lost/stolen device
 #            shun: report lost/stolen, strong-identity authority match, expiry,
 #            proof-to-clear, no self-clear, LWW row reuse, and the key difference
@@ -17,6 +17,7 @@ use File::Temp qw(tempfile);
 use JawnOSTest;
 
 require(root() . '/lib/JawnOS/Domain/Device.pm');
+require(root() . '/lib/JawnOS/Domain/Crest.pm');
 require(root() . '/lib/JawnOS/Domain/Sync.pm');
 require(root() . '/lib/JawnOS/Domain/Backup.pm');
 require(root() . '/lib/JawnOS/Domain/Key.pm');
@@ -27,6 +28,7 @@ require(root() . '/lib/JawnOS/Domain/Tunnel.pm');
 package FakeRows;
 sub new    { my ($class, $rows) = @_; return bless { rows => $rows }, $class }
 sub hashes { return $_[0]->{'rows'} }
+sub hash { my $rows = $_[0]->{'rows'}; return $rows && @$rows ? $rows->[0] : undef }
 
 package main;
 
@@ -57,6 +59,8 @@ my %store = (
           ip => '10.0.0.9', mac => 'aa:bb:cc:dd:ee:ff', privilege => 'citizen' },
     ],
 );
+
+push @{ $store{people} }, { uuid => 'person-1', name => 'Garth', status => 'active' };
 
 no warnings 'redefine';
 local *subs::db_select = sub {
@@ -111,13 +115,28 @@ local *subs::db_delete = sub {
     }
     return 1;
 };
-local *subs::db_query = sub { return FakeRows->new([]) };
+local *subs::db_query = sub {
+    my ($sql, @args) = @_;
+    if (($sql // '') =~ /select status from paired_devices where uuid = \?/) {
+        my @rows = grep { ($_->{'uuid'} // '') eq ($args[0] // '') } @{ $store{paired_devices} || [] };
+        return FakeRows->new([ map { { status => $_->{'status'} } } @rows ]);
+    }
+    if (($sql // '') =~ /select status from people where uuid = \?/) {
+        my @rows = grep { ($_->{'uuid'} // '') eq ($args[0] // '') } @{ $store{people} || [] };
+        return FakeRows->new([ map { { status => $_->{'status'} } } @rows ]);
+    }
+    return FakeRows->new([]);
+};
 local *subs::rightNow = sub { return $NOW };
 local *subs::log_writer = sub { push @logs, $_[0]; return 1 };
 local *subs::random_string_creator = sub { return 'fake-rand-' . (++$rand) };
 local *subs::house_key_share_revoke_device = sub { push @shares, $_[0]; return 1 };
 # set/clear refresh the jawnqld snapshot best-effort; capture instead of real file I/O.
 local *subs::device_shun_export_file = sub { push @exports, [@_]; return { ok => 1 }; };
+
+# --- session gate authority ---------------------------------------------------
+ok(subs::device_active($PAIRED), 'an unshunned active device is active to the session gate');
+ok(subs::session_principal_active('person-1', $PAIRED), 'an unshunned session is principal-active');
 
 # --- report lost -------------------------------------------------------------
 my $set = subs::device_shun_set({
@@ -162,6 +181,8 @@ ok(subs::device_identity_shunned(uuid => $RM_UUID), 'remote/machine uuid matches
 ok(!subs::device_identity_shunned(signatorial => $SIG2), 'an unrelated signatorial is not shunned');
 ok(!subs::device_identity_shunned(hostname => 'LostPhone'),
     'hostname alone is not a strong match (mutable/shared id)');
+ok(!subs::device_active($PAIRED), 'a shunned device is inactive to the session gate');
+ok(!subs::session_principal_active('person-1', $PAIRED), 'a session on a shunned device is refused');
 
 # --- stolen escalation reuses the row and bumps revision ----------------------
 my $stolen = subs::device_shun_set({
@@ -174,6 +195,16 @@ is(scalar @inserts, 1, 'no duplicate row: existing shun row reused (LWW)');
 is(scalar @updates, 1, 'the existing row is updated');
 my $hit_stolen = subs::device_identity_shunned(signatorial => $SIG);
 is($hit_stolen->{'state'}, 'stolen', 'authority now reports stolen');
+
+# a later report naming only another strong identity reuses the same row
+my $by_peer = subs::device_shun_set({
+    state => 'stolen', peer_uuid => $RM_UUID, reason => 'matched by machine uuid',
+});
+ok($by_peer->{'ok'}, 'report by a strong peer uuid accepts');
+is($by_peer->{'revision'}, 3, 'reuse by strong peer uuid bumps the same row');
+is($by_peer->{'paired_uuid'}, $PAIRED, 'existing paired uuid preserved when the later report names only the machine');
+is(scalar @inserts, 1, 'no second shun row for the same identity');
+is(scalar @updates, 2, 'the same row is updated again');
 
 # --- expiry -------------------------------------------------------------------
 push @{ $store{settings} }, {
@@ -215,6 +246,8 @@ my $cleared = subs::device_shun_clear({
 });
 ok($cleared && $cleared->{'ok'} && $cleared->{'cleared'}, 'clear with proof succeeds');
 is($cleared->{'record'}->{'state'}, 'cleared', 'record marked cleared');
+ok(subs::device_active($PAIRED), 'after clear the device is active to the session gate again');
+ok(subs::session_principal_active('person-1', $PAIRED), 'after clear the session is principal-active again');
 ok($cleared->{'record'}->{'cleared_at'} && $cleared->{'record'}->{'cleared_by'} eq 'person-1',
     'clear audit fields recorded');
 ok(!subs::device_identity_shunned(signatorial => $SIG),
@@ -228,7 +261,7 @@ like($joined, qr/device shun set: state=stolen/, 'stolen report audited');
 like($joined, qr/device shun clear/, 'clear audited');
 
 # --- jawnqld snapshot export (jawnql-service v0.1.7945 --shun-file) ----------
-is(scalar @exports, 3, 'every successful shun set/clear refreshes the snapshot');
+is(scalar @exports, 4, 'every successful shun set/clear refreshes the snapshot');
 
 is(subs::device_shun_state_path(),
     (($ENV{XDG_STATE_HOME} && length $ENV{XDG_STATE_HOME})
