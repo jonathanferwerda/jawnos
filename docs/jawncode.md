@@ -769,7 +769,12 @@ boundary: `to_jdoc()`, `to_json_line()`/`CapabilityRegistry::to_jsonl()`,
 JSON text) and `search_text()` (the vector/FTS input text). Pinned by
 `t/fixtures/jawnql-jawncode-registry.{jawncode,txt}`. Folding here is
 lowercase + alphanumeric tokenization; the unicode61 mirror folds
-diacritics at the service layer. Wiring the store/search into
+diacritics at the service layer. Each row's folded text and
+name/words/desc token sets are cached on insert and recomputed on an
+upsert by name (job 00000834), so search/lookup_best does not re-fold or
+rebuild tokens per query; crate tests pin the cached score to the
+refolding scorer and identical results before and after an upsert.
+Wiring the store/search into
 `jawnql-service` (lookup opcode) and `jawnql-fts` is coordinated with
 their owners and not done in this crate; the exact remainder is
 named in `docs/jawnql.md` decision 24. The one-call lookup over the

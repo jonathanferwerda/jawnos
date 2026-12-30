@@ -463,9 +463,12 @@ fallback/optional/retry (query/service owners); (4) the Guide/voice
 one-call best-capability-plus-plan lookup at the service boundary
 (`AgentTools.pm`/`Guide.pm` call sites, slice 11 owners). The
 in-process `lookup_best` over the whole emitted registry (339 rows)
-measured ~55-67 ms/lookup in a debug build on this host
-(`whole_registry_lookup_best_returns_plan`); folded-field caching in
-the scorer belongs to the wiring remainder, and the release/service
+measured ~55-67 ms/lookup in a debug build on this host before the
+folded-field cache; with per-row folded fields and token sets
+precomputed on insert and invalidated on upsert by name (job 00000834),
+the same lookup measures ~1.3 ms/lookup (debug, this host;
+`whole_registry_lookup_best_returns_plan`), and the crate tests pin
+identical scores before and after an upsert. The release/service
 latency+memory bench cell stays pending slices 5/6 (see the slice-13
 row in `docs/jawnql-scorecard.md`). Write gates/confirm/surface policy
 stay in the Perl policy layer — the crate carries

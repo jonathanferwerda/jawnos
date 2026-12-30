@@ -1187,6 +1187,36 @@ fn contains_at_boundary(haystack: &str, needle: &str) -> bool {
     false
 }
 
+/// One row's folded score fields, computed once when the row is
+/// upserted so search does not re-fold text or rebuild token sets on
+/// every query. The fields fold exactly like `fold_text`/`fold_tokens`.
+#[derive(Debug, Clone)]
+struct FoldedRow {
+    name: String,
+    words: String,
+    desc: String,
+    app: String,
+    group: String,
+    name_tokens: BTreeSet<String>,
+    word_tokens: BTreeSet<String>,
+    desc_tokens: BTreeSet<String>,
+}
+
+impl FoldedRow {
+    fn from_row(row: &CapabilityIndexRow) -> Self {
+        FoldedRow {
+            name: fold_text(&row.name),
+            words: fold_text(&row.words),
+            desc: fold_text(&row.desc),
+            app: fold_text(&row.app),
+            group: fold_text(&row.grp),
+            name_tokens: fold_tokens(&row.name).into_iter().collect(),
+            word_tokens: fold_tokens(&row.words).into_iter().collect(),
+            desc_tokens: fold_tokens(&row.desc).into_iter().collect(),
+        }
+    }
+}
+
 /// One row's match score, mirroring `_jawncode_row_score` in
 /// `AgentTools.pm`: exact name 12, name token 6, name substring 2,
 /// words token 5 (else substring 2), desc token 3 (else substring 1),
@@ -1194,48 +1224,49 @@ fn contains_at_boundary(haystack: &str, needle: &str) -> bool {
 /// Every term contributes. Folding is lowercase + alphanumeric
 /// tokenization; the unicode61 FTS mirror additionally folds
 /// diacritics at the service layer.
-fn registry_row_score(row: &CapabilityIndexRow, terms: &[String]) -> i64 {
-    let name = fold_text(&row.name);
-    let words = fold_text(&row.words);
-    let desc = fold_text(&row.desc);
-    let app = fold_text(&row.app);
-    let group = fold_text(&row.grp);
-    let name_tokens: BTreeSet<String> = fold_tokens(&row.name).into_iter().collect();
-    let word_tokens: BTreeSet<String> = fold_tokens(&row.words).into_iter().collect();
-    let desc_tokens: BTreeSet<String> = fold_tokens(&row.desc).into_iter().collect();
+fn registry_row_score(folded: &FoldedRow, terms: &[String]) -> i64 {
+    let name = folded.name.as_str();
+    let words = folded.words.as_str();
+    let desc = folded.desc.as_str();
+    let app = folded.app.as_str();
+    let group = folded.group.as_str();
+    let name_tokens = &folded.name_tokens;
+    let word_tokens = &folded.word_tokens;
+    let desc_tokens = &folded.desc_tokens;
     let mut score = 0i64;
     for term in terms {
         if term.is_empty() {
             continue;
         }
+        let term_text = term.as_str();
         let mut hit = 0i64;
-        if name == *term {
+        if name == term_text {
             hit += 12;
         }
-        if name_tokens.contains(term) {
+        if name_tokens.contains(term_text) {
             hit += 6;
         }
-        if name != *term && name.contains(term.as_str()) {
+        if name != term_text && name.contains(term_text) {
             hit += 2;
         }
-        if word_tokens.contains(term) {
+        if word_tokens.contains(term_text) {
             hit += 5;
-        } else if words.contains(term.as_str()) {
+        } else if words.contains(term_text) {
             hit += 2;
         }
-        if desc_tokens.contains(term) {
+        if desc_tokens.contains(term_text) {
             hit += 3;
-        } else if desc.contains(term.as_str()) {
+        } else if desc.contains(term_text) {
             hit += 1;
         }
-        if app == *term {
+        if app == term_text {
             hit += 4;
-        } else if contains_at_boundary(&app, term) {
+        } else if contains_at_boundary(app, term_text) {
             hit += 2;
         }
-        if group == *term {
+        if group == term_text {
             hit += 2;
-        } else if contains_at_boundary(&group, term) {
+        } else if contains_at_boundary(group, term_text) {
             hit += 1;
         }
         score += hit;
@@ -1266,7 +1297,7 @@ pub struct RegistryHit {
 /// service and FTS crates expose their APIs.
 #[derive(Debug, Default, Clone)]
 pub struct CapabilityRegistry {
-    entries: BTreeMap<String, (CapabilityIndexRow, CapabilityDef)>,
+    entries: BTreeMap<String, (CapabilityIndexRow, CapabilityDef, FoldedRow)>,
 }
 
 impl CapabilityRegistry {
@@ -1300,7 +1331,8 @@ impl CapabilityRegistry {
     /// registry row from `source_text`.
     pub fn insert(&mut self, def: &CapabilityDef, source_text: &str) {
         let row = CapabilityIndexRow::from_definition(def, source_text);
-        self.entries.insert(def.name.clone(), (row, def.clone()));
+        let folded = FoldedRow::from_row(&row);
+        self.entries.insert(def.name.clone(), (row, def.clone(), folded));
     }
 
     /// Remove one capability by name; true when it was present.
@@ -1310,12 +1342,12 @@ impl CapabilityRegistry {
 
     /// The registry row for one name, when stored.
     pub fn get(&self, name: &str) -> Option<&CapabilityIndexRow> {
-        self.entries.get(name).map(|(row, _)| row)
+        self.entries.get(name).map(|(row, _, _)| row)
     }
 
     /// The compiled plan for one name, when stored.
     pub fn plan(&self, name: &str) -> Option<&CapabilityDef> {
-        self.entries.get(name).map(|(_, def)| def)
+        self.entries.get(name).map(|(_, def, _)| def)
     }
 
     /// How many capabilities are stored.
@@ -1330,7 +1362,7 @@ impl CapabilityRegistry {
 
     /// All rows, in name order.
     pub fn rows(&self) -> Vec<&CapabilityIndexRow> {
-        self.entries.values().map(|(row, _)| row).collect()
+        self.entries.values().map(|(row, _, _)| row).collect()
     }
 
     /// Search by explicit terms, mirroring `jawncode_index_search`:
@@ -1353,7 +1385,7 @@ impl CapabilityRegistry {
             .collect();
         let limit = if limit == 0 { 20 } else { limit.clamp(1, 50) };
         let mut hits: Vec<RegistryHit> = Vec::new();
-        for (row, def) in self.entries.values() {
+        for (row, def, cached) in self.entries.values() {
             if let Some(surface) = surface {
                 if !row.surfaces.iter().any(|s| s == surface) {
                     continue;
@@ -1364,7 +1396,7 @@ impl CapabilityRegistry {
                     continue;
                 }
             }
-            let score = if folded.is_empty() { 0 } else { registry_row_score(row, &folded) };
+            let score = if folded.is_empty() { 0 } else { registry_row_score(cached, &folded) };
             if !folded.is_empty() && score <= 0 {
                 continue;
             }
@@ -1401,7 +1433,7 @@ impl CapabilityRegistry {
     pub fn to_jsonl(&self) -> String {
         self.entries
             .values()
-            .map(|(row, _)| row.to_json_line())
+            .map(|(row, _, _)| row.to_json_line())
             .collect::<Vec<String>>()
             .join("\n")
     }
@@ -3305,6 +3337,100 @@ mod tests {
         assert!(registry.remove("demo_one"));
         assert!(!registry.remove("demo_one"));
         assert!(registry.lookup_best("one", None).is_none());
+    }
+
+    fn reference_row_score(row: &CapabilityIndexRow, terms: &[String]) -> i64 {
+        let name = fold_text(&row.name);
+        let words = fold_text(&row.words);
+        let desc = fold_text(&row.desc);
+        let app = fold_text(&row.app);
+        let group = fold_text(&row.grp);
+        let name_tokens: BTreeSet<String> = fold_tokens(&row.name).into_iter().collect();
+        let word_tokens: BTreeSet<String> = fold_tokens(&row.words).into_iter().collect();
+        let desc_tokens: BTreeSet<String> = fold_tokens(&row.desc).into_iter().collect();
+        let mut score = 0i64;
+        for term in terms {
+            if term.is_empty() {
+                continue;
+            }
+            let mut hit = 0i64;
+            if name == *term {
+                hit += 12;
+            }
+            if name_tokens.contains(term) {
+                hit += 6;
+            }
+            if name != *term && name.contains(term.as_str()) {
+                hit += 2;
+            }
+            if word_tokens.contains(term) {
+                hit += 5;
+            } else if words.contains(term.as_str()) {
+                hit += 2;
+            }
+            if desc_tokens.contains(term) {
+                hit += 3;
+            } else if desc.contains(term.as_str()) {
+                hit += 1;
+            }
+            if app == *term {
+                hit += 4;
+            } else if contains_at_boundary(&app, term) {
+                hit += 2;
+            }
+            if group == *term {
+                hit += 2;
+            } else if contains_at_boundary(&group, term) {
+                hit += 1;
+            }
+            score += hit;
+        }
+        score
+    }
+
+    #[test]
+    fn folded_scorer_cache_matches_refolding_and_survives_upsert() {
+        let registry = registry_fixture();
+        let terms = ["mailbox", "count", "mail", "thread", "music", "play", "demo", "zzz"];
+        for row in registry.rows() {
+            let folded = FoldedRow::from_row(row);
+            for term in terms {
+                let term = vec![term.to_string()];
+                assert_eq!(
+                    registry_row_score(&folded, &term),
+                    reference_row_score(row, &term),
+                    "cached folded score matches refolding for {} / {}",
+                    row.name,
+                    term[0]
+                );
+            }
+        }
+        let queries = ["count threads", "play a music track", "morning lights", "zzz", ""];
+        let snapshot = |reg: &CapabilityRegistry| -> Vec<String> {
+            queries
+                .iter()
+                .map(|query| {
+                    reg.search(query, None, None, 0)
+                        .iter()
+                        .map(|hit| format!("{}:{}", hit.row.name, hit.score))
+                        .collect::<Vec<String>>()
+                        .join(",")
+                })
+                .collect()
+        };
+        let before = snapshot(&registry);
+        assert_eq!(before, snapshot(&registry), "repeated cached searches are identical");
+        assert_eq!(before, snapshot(&registry), "repeated cached lookups are identical");
+        let mut updated = registry.clone();
+        let edited = "(define-capability (mailbox_count_threads) (words \"alpha mailbox\") (desc \"alpha desc\") (does (app \"mailbox\" \"count_threads\")))";
+        updated.add_source(edited).unwrap();
+        assert!(updated.lookup_best("folder", None).is_none(), "replaced row's old words are gone");
+        let hit = updated.lookup_best("alpha", None).expect("upserted row is searchable");
+        assert_eq!(hit.row.name, "mailbox_count_threads");
+        assert_eq!(hit.plan.name, "mailbox_count_threads");
+        let first = updated.lookup_best("alpha", None);
+        let second = updated.lookup_best("alpha", None);
+        assert_eq!(first, second, "repeated lookups after upsert are identical");
     }
 
     #[derive(Default)]
