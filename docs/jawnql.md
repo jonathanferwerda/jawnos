@@ -519,6 +519,18 @@ progress (no completion trailer): remaining is persisting the FTS/vector rows in
 `jawnql-fts`, the change-feed/emit importer, and read capability/program
 lowering to query IR.
 
+**Slice 13 FTS/vector persistence — `JawncodeFtsIndex` (2026-12-30, job 00000786,
+partial; branch `agent/jawnql-jawncode-fts`).**
+`engine/crates/jawnql-fts/src/jawncode_fts.rs` adds `JawncodeFtsIndex`, the
+retrieval-backed index for native jawncode rows (`jawnql-fts` now depends on
+`jawnql-jawncode`): `upsert(row, vector)` indexes `to_fts_fields()` +
+`search_text()` under the capability name (uuid = name, doc_type `"jawncode"`,
+app = owning app, optional dense vector), `remove(name)` drops it from every
+modality, and `search`/`lookup_best` run the hybrid BM25+vector retrieval.
+Additive only; no `engine/crates/jawnql-storage` edits. Tests:
+`jawncode_fts::tests` (upsert/replace by name, app filter, remove, vector
+ranking).
+
 ### SQLite comparison scorecard
 
 The measurement is a board-visible artifact from slice 0 onward. `scripts/jawnql_scorecard.pl` runs

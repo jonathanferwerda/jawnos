@@ -32,6 +32,7 @@
 //! tokenizer, index, scoring and query semantics those segments must
 //! preserve, with tests pinning them.
 
+pub mod jawncode_fts;
 pub mod segment_store;
 
 use std::collections::{BTreeMap, BTreeSet};

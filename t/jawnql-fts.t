@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-fts/ engine/crates/jawnql-fts/src/lib.rs engine/crates/jawnql-fts/src/segment_store.rs
+# tests-for: engine/crates/jawnql-fts/ engine/crates/jawnql-fts/src/lib.rs engine/crates/jawnql-fts/src/segment_store.rs engine/crates/jawnql-fts/src/jawncode_fts.rs
 # covers:    jawnql slice 5 (job 705) parts 1-2 + slice 11 part 1 (job 716) +
 #            the multi-page segment placement and segment-id/page map (job 842):
 #            storage page/WAL segment placement bridge (single-page fast path and

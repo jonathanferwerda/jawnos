@@ -1690,6 +1690,7 @@ dependencies = [
 name = "jawnql-fts"
 version = "0.1.0"
 dependencies = [
+ "jawnql-jawncode",
  "jawnql-page",
  "jawnql-storage",
  "jawnql-types",
