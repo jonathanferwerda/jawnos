@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-exec engine/crates/jawnql-exec/src/lib.rs engine/crates/jawnql-exec/Cargo.toml
+# tests-for: engine/crates/jawnql-exec/ engine/crates/jawnql-exec/src/lib.rs engine/crates/jawnql-exec/Cargo.toml
 # covers:    jawnql slice 4 (job 704, docs/jawnql.md) part 1 (executor):
 #            the logical Plan (scan/filter/project/hash join/group-by
 #            aggregate/sort/limit), Expr evaluation with SQL three-valued

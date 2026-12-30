@@ -20,7 +20,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::ptr;
 
-use jawnql_storage::{Store, StoreOptions};
+use jawnql_storage::{Store, StoreOptions, DEFAULT_CACHE_LIMIT_BYTES};
 
 /// Package/crate name for per-crate `-p` test selection and build_jawnql.pl.
 pub const CRATE_NAME: &str = "jawnql-ffi";
@@ -224,6 +224,7 @@ pub extern "C" fn store_create(
             page_size: if page_size == 0 { 8192 } else { page_size },
             cipher_suite: if cipher_suite == 0 { 1 } else { cipher_suite },
             codec_id,
+            cache_limit_bytes: DEFAULT_CACHE_LIMIT_BYTES,
         };
         let store = Store::create(&path, &key, key_epoch, opts).map_err(storage_err)?;
         unsafe { ptr::write(out_handle, Box::into_raw(Box::new(StoreHandle { inner: store }))) };

@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-storage engine/crates/jawnql-storage/src/lib.rs engine/crates/jawnql-storage/src/row.rs engine/crates/jawnql-storage/Cargo.toml engine/Cargo.lock
+# tests-for: engine/crates/jawnql-storage/ engine/crates/jawnql-storage/src/lib.rs engine/crates/jawnql-storage/src/row.rs engine/crates/jawnql-storage/Cargo.toml engine/Cargo.lock
 # covers:    the jawnql storage core (slice 1, docs/jawnql-format.md 3, 5, 6,
 #            8, 10): boot envelope + dual superblock slots, encrypted page
 #            frames with codec-encoded payloads, encrypted redo WAL with crash

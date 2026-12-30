@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-ffi
+# tests-for: engine/crates/jawnql-ffi/
 # covers:    jawnql slice 1 (job 750, parent 701): the C ABI store handle
 #            exports over jawnql-storage (create/open/close, put/update/read
 #            page, commit, checkpoint, check JSON, compact, backup, restore,

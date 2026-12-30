@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-fts engine/crates/jawnql-fts/src/lib.rs engine/crates/jawnql-fts/src/segment_store.rs
+# tests-for: engine/crates/jawnql-fts/ engine/crates/jawnql-fts/src/lib.rs engine/crates/jawnql-fts/src/segment_store.rs
 # covers:    jawnql slice 5 (job 705) parts 1-2 + slice 11 part 1 (job 716):
 #            storage page/WAL segment placement bridge (single-page cells),
 #            unicode61 tokenization, the positional inverted index, BM25

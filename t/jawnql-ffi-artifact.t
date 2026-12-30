@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-ffi engine/crates/jawnql-ffi/Cargo.toml docs/jawnql.md
+# tests-for: engine/crates/jawnql-ffi/ engine/crates/jawnql-ffi/Cargo.toml docs/jawnql.md
 # covers:    jawnql job 776 (slice 1 packaging follow-up): jawnql-ffi builds the
 #            rlib, cdylib and staticlib (so scripts/build_jawnql.pl can stage
 #            perl/jawnql/libjawnql_ffi.so + its .update sidecar) and keeps every

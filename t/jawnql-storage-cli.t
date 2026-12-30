@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-cli engine/crates/jawnql-cli/src/import.rs engine/crates/jawnql-cli/tests/import_bundle.rs
+# tests-for: engine/crates/jawnql-cli/ engine/crates/jawnql-cli/src/import.rs engine/crates/jawnql-cli/tests/import_bundle.rs
 # covers:    jawnql slice 1 (job 750, parent 701): the `jawnql store` admin
 #            subcommands (check/compact/backup/restore/rekey) over the
 #            jawnql-storage core API, their help/usage/error handling and the

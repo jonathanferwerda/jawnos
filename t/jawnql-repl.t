@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-repl engine/crates/jawnql-repl/src/lib.rs engine/crates/jawnql-repl/src/batch.rs engine/crates/jawnql-repl/src/store.rs engine/crates/jawnql-repl/src/peer.rs engine/crates/jawnql-repl/src/leaf.rs
+# tests-for: engine/crates/jawnql-repl/ engine/crates/jawnql-repl/src/lib.rs engine/crates/jawnql-repl/src/batch.rs engine/crates/jawnql-repl/src/store.rs engine/crates/jawnql-repl/src/peer.rs engine/crates/jawnql-repl/src/leaf.rs
 # covers:    jawnql slice 7 (job 707): the change feed keyed by (uuid,
 #            revision) with HLC stamps, LWW merge that never resurrects
 #            tombstones, idempotent replay and same-revision conflict

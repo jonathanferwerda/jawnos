@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-cold engine/crates/jawnql-cold/src/lib.rs engine/crates/jawnql-cold/examples/measure.rs
+# tests-for: engine/crates/jawnql-cold/ engine/crates/jawnql-cold/src/lib.rs engine/crates/jawnql-cold/examples/measure.rs
 # covers:    jawnql slice 8b (job 714, docs/jawnql.md decision 15) part 1:
 #            columnar segments with dictionary/RLE/delta/bitpacked/plain
 #            encodings chosen by measured size, null bitmaps, zone maps

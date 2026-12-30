@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-page engine/crates/jawnql-page/src/lib.rs
+# tests-for: engine/crates/jawnql-page/ engine/crates/jawnql-page/src/lib.rs
 # covers:    the jawnql fixed-block page format (docs/jawnql-format.md 3.2,
 #            3.3, 4.1): 8 KiB frame header, 32-byte payload header, page-type
 #            registry, page AAD prefix and field order, cell pointer array and

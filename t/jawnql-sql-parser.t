@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-sql-parser
+# tests-for: engine/crates/jawnql-sql-parser/
 # covers:    jawnql slice 3 (job 774, parent 703): the std-only SQLite-dialect
 #            SQL front-end (lexer, typed AST, recursive-descent parser) driven
 #            by the slice-0 SQL corpus fixture t/fixtures/jawnql-sql-corpus.json;

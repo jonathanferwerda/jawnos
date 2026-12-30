@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-wal engine/crates/jawnql-wal/src/lib.rs
+# tests-for: engine/crates/jawnql-wal/ engine/crates/jawnql-wal/src/lib.rs
 # covers:    the jawnql redo WAL format (docs/jawnql-format.md 8.1-8.3):
 #            record frame header and AAD, record types, canonical TLV payloads,
 #            torn-tail scan, committed-transaction recovery planning, group

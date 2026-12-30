@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-functions engine/crates/jawnql-functions/src/lib.rs
+# tests-for: engine/crates/jawnql-functions/ engine/crates/jawnql-functions/src/lib.rs
 # covers:    jawnql slice 4 (job 704, docs/jawnql.md) part 1 (functions):
 #            SQLite storage-class values and ordering, scalar functions
 #            (coalesce/substr/like/glob/round/...), CAST prefix rules,

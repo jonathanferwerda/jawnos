@@ -504,7 +504,7 @@ subtest 'a markdown claim skips tests that build an engine' => sub {
 		'a light video doc claimant still runs');
 
 	# The engine source itself still selects its cargo test.
-	my $src = join('/', 'engine', 'crates', 'jawn-web', 'src', 'dynamic' . '_assets.rs');
+	my $src = join('/', 'engine', 'crates', 'jawn-web-host', 'src', 'dynamic' . '_assets.rs');
 	($out, $rc) = run_tests_for('--files', $src, '--gate', '--json');
 	is($rc, 0, 'the picker runs for the engine source');
 	like($out, qr/"tests":\[[^\]]*"t\/2146-jawn-web-a48-jquery\.t"/,

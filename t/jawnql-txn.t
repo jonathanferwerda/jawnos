@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-txn engine/crates/jawnql-txn/src/lib.rs engine/crates/jawnql-txn/src/durable.rs engine/crates/jawnql-txn/Cargo.toml
+# tests-for: engine/crates/jawnql-txn/ engine/crates/jawnql-txn/src/lib.rs engine/crates/jawnql-txn/src/durable.rs engine/crates/jawnql-txn/Cargo.toml
 # covers:    jawnql slice 2 (job 702, docs/jawnql.md decisions 9 and 17):
 #            part 1 in-memory MVCC snapshot reads, first-committer-wins write
 #            conflicts, the serializable read-set validation option, tombstone

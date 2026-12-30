@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-wal
+# tests-for: engine/crates/jawnql-wal/
 # covers:    jawnql slice 2 (job 777, parent 702): the pure WAL-side group-commit
 #            sequencer (batches by record count/bytes, one caller sync hook per
 #            batch, metrics) and the idle/lazy checkpoint policy (due(now,state),

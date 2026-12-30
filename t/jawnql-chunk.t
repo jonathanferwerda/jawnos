@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-chunk engine/crates/jawnql-chunk/src/lib.rs engine/crates/jawnql-chunk/Cargo.toml
+# tests-for: engine/crates/jawnql-chunk/ engine/crates/jawnql-chunk/src/lib.rs engine/crates/jawnql-chunk/Cargo.toml
 # covers:    jawnql slice 8 (job 708) part 1: content-defined gear-hash
 #            chunking, seeded xxHash64 chunk ids, the dedupe chunk store
 #            with refcount GC, codec-threshold compression (incompressible
