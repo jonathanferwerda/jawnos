@@ -78,25 +78,28 @@ A copy of `jawnos.db` or a backup reveals every table; only selected values are 
     Per-collection placement is `local`, `core-replicated`, `recent-window`, `hub-authority` or
     `cached`; large/cold collections live on the hub and are cached on leaves. Chunked encrypted
     objects + dedupe + envelope keys make shared storage economical.
-12. **Stopgap is optional.** A sealed-SQLite slice is listed but does not start without explicit
-    owner go-ahead; it is not part of the jawnql critical path.
+12. **Stopgap closed (owner decision 2026-12-29).** Slice 0b (job 700) is closed and was
+    never on the jawnql critical path. The owner decided the current SQLite `jawnos.db` does
+    not need at-rest encryption: the database is first encrypted when it becomes jawnql
+    (native encrypted pages, slices 1/6/9), with SQLite kept as the plaintext fallback until
+    cutover.
 
-    **Slice 0b status (owner go-ahead 2026-12-29, job 700).** The house-key sealed-copy
-    stopgap is implemented behind the setting `misc/database_seal_stopgap`
-    (enabled by default; 0/off/no opts out) and wired to the Doctor before-repair safety snapshot, sealing it to a managed backups/jawnos_*.enc rollback copy. `JawnOS::Database::Bootstrap::seal_backup_file` / `unseal_backup_file`
-    seal a SQLite backup or export to the same openssl/PBKDF2 `.enc` layer the recovery
-    snapshots use (`records_backup_now`, `openssl_file_crypt`, house key via
-    `suds_grabber`), and the low-level `backup_database` copy is owner-only (`0600`);
-    `subs::database_seal_copy_stopgap` supplies the house key and shreds the plaintext
-    copy when the setting is on. The scheduled `backups/jawnos_<ms>.enc` recovery
-    snapshots were already house-key sealed. The live WAL file is deliberately NOT
-    outer-encrypted in place: that is unsafe under a multi-process SQLite/WAL house and
-    is the native jawnql encrypted-pages engine (slice 1/6/9), with SQLite kept as the
-    fallback until cutover. `t/jawnql-sqlite-stopgap.t` proves a sealed copy has no SQLite
-    header, schema or row plaintext, the plaintext intermediate is removed, and the
-    artifact restores with the house/test key. The two new `subs` are registered in
-    `lib/JawnOS/Domain/Loader.pm` on the `JawnOS::Domain::Key` map (`t/91`); the house-key
-    wrapper itself lives in `lib/JawnOS/Domain/Key.pm`.
+    **Slice 0b history (closed 2026-12-29, job 700).** What landed earlier stays optional in
+    the tree behind the setting `misc/database_seal_stopgap` (0/off/no opts out; dormant for
+    the plan below): the house-key sealed-copy stopgap wired to the Doctor before-repair
+    safety snapshot (`backups/jawnos_*.enc`),
+    `JawnOS::Database::Bootstrap::seal_backup_file` / `unseal_backup_file` sealing a SQLite
+    backup or export to the same openssl/PBKDF2 `.enc` layer the recovery snapshots use
+    (`records_backup_now`, `openssl_file_crypt`, house key via `suds_grabber`), the
+    owner-only (`0600`) low-level `backup_database` copy,
+    `subs::database_seal_copy_stopgap` supplying the house key and shredding the plaintext
+    copy when the setting is on, and the already house-key sealed scheduled
+    `backups/jawnos_<ms>.enc` snapshots. The live WAL file was deliberately never
+    outer-encrypted in place (unsafe under a multi-process SQLite/WAL house) — that is the
+    native jawnql encrypted-pages engine. `t/jawnql-sqlite-stopgap.t` pins the sealed-copy
+    behavior; the two `subs` stay registered in `lib/JawnOS/Domain/Loader.pm` on the
+    `JawnOS::Domain::Key` map (`t/91`); the house-key wrapper lives in
+    `lib/JawnOS/Domain/Key.pm`.
 13. **Budgets first.** Slice 0 fixes measurable speed, power and storage budgets against copies of
     the real data (`jawnos.db` ~346 MB, `code_index.db` ~247 MB, `memory_index.db` ~2.1 MB) and sets
     them as CI/perf gates: hot query latency and write throughput at least SQLite parity, idle
@@ -619,7 +622,7 @@ Remaining for full acceptance (not yet done; the avoided files need coordinated 
   measuring real JSON/text blocks.
 - Keep typed schema normalization at import and land it before the Guide index depends on it.
 - Keep SQLite as the fallback path until parity; leave erasure coding out of the 5-machine house.
-- Keep the optional sealed-SQLite stopgap off unless the owner explicitly approves it.
+- The optional sealed-SQLite stopgap is closed (owner decision 2026-12-29): the current SQLite DB stays plaintext until it becomes jawnql; the stopgap code remains dormant behind its setting.
 
 ## Roadmap slices (claims-board plan)
 
@@ -629,7 +632,7 @@ Each slice is a child job labelled `slice`; estimates are person-weeks unless no
 | Order | Slice | Depends on | Deliverable / done when | Est. |
 |---|---|---|---|---|
 | 0 | `jawnql-0-spec-corpus` | — | Extract every SQL statement/feature from code + tests into a corpus; differential harness green vs SQLite; format/crypto/MVCC/compression spec in `docs/jawnql-format.md`; `scripts/jawnql_scorecard.pl` + `docs/jawnql-scorecard.md` with speed/power/storage budgets measured on copies of the real 346 MB DB and 247 MB code index; unsupported constructs assigned | 5–7 d |
-| 1 | `jawnql-0b-seal-sqlite` *(optional, needs owner go-ahead)* | — | Sealed-at-rest for the current SQLite DB as an interim protective measure | 3–5 d |
+| 1 | `jawnql-0b-seal-sqlite` *(closed 2026-12-29, owner decision; not taken)* | — | Not taken: the current SQLite DB stays plaintext; encryption starts when it becomes jawnql (slices 1/6/9) | — |
 | 2 | `jawnql-0d-modular-workspace` | 0 | Workspace crate skeleton, feature flags, `scripts/build_jawnql.pl --if-stale`, per-crate tests/CI and proof that a one-crate change builds only that crate and its dependents | 1–2 w |
 | 3 | `jawnql-1-storage-core` | 0, 2 | `jawnql-core`: encrypted 8 KiB pages + encrypted redo WAL, codec registry (none/lz4/zstd with >=12.5% threshold and incompressible detection), off-page large values, superblocks/atomic commit, crash recovery, snapshots, DEK/K_house wrap/rekey, `check`/`compact`/`backup`/`restore` CLI; crash-injection, tamper, zero-plaintext, compression and storage-budget tests | 5–7 w |
 | 4 | `jawnql-2-concurrency` | 3 | MVCC snapshots, concurrent transactions with row/index conflict detection, serializable option, encrypted group commit with `fdatasync`/adaptive batching, idle checkpointing, client retry API; multi-process stress, kill-9 recovery and write-throughput/power budgets | 4–6 w |
@@ -653,7 +656,7 @@ Guide-index/device-shun, native-document and native-jawncode adjustments add abo
 person-weeks over the first estimate. Milestone order: spec/modular workspace/scorecard, sealed
 local store and service, concurrency alongside storage core, query IR/document type/FTS/Guide
 index/jawncode, cold columnar, offline/hybrid/device shun, integration and cutover. `jawnql-0b` is
-not on the critical path.
+closed (owner decision 2026-12-29) and not on the critical path.
 
 Each slice must also carry its slice of the budgets from slice 0 and record a scorecard row against
 SQLite; a slice is not done if it passes functionality but misses its speed, power, storage or
@@ -674,7 +677,7 @@ Guide/voice lookup gate.
 - **Key custody**: a local wrapped key still opens that machine's copy. Device keys/OS keystore are
   required for leaves; threshold/door unlock for cold archives is a follow-up decision.
 - **Engine maintenance**: SQLite is battle-tested. Guard: keep SQLite fallback until parity, land
-  slices behind a setting, and keep the optional stopgap available.
+  slices behind a setting (the optional sealed-SQLite stopgap is closed by owner decision, 2026-12-29).
 - **Compression CPU/power regression** (compressing tiny or incompressible pages, high zstd levels
   on the interactive path, recompression churn). Guard: codec registry + >=12.5% savings threshold,
   incompressible detection, per-collection policy, budget gates on CPU/fsync/wakeups/battery,

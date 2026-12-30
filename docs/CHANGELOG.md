@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7955 - jawnql slice 0b closed by owner decision: the current SQLite jawnos.db stays plaintext; encryption starts when it becomes jawnql (native engine). Records the decision in docs/jawnql.md and marks the slice closed (job 00000700).
 - v0.1.7954 - studio P6 tail: hermetic live mDNS browse/publish wire host test (slice 00000817 partial)
 - v0.1.7953 - jawnql slice 5: default-off shared FTS DAL hook
 - v0.1.7952 - jawnql slice 9 part 3: DBD::JawnQL socket driver skeleton + Minion backend embedded mode
