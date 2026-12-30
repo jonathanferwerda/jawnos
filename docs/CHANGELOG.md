@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7948 - docs(jawnql): slice 11 retrieval call-site inventory + blocked-on-client remainder (job 00000716, no trailer)
 - v0.1.7947 - agent_goodbye: return busy peasant before removing; MCP loiter marks peasant loitering
 - agent_goodbye: return busy peasant before removing it
 - v0.1.7946 - jawnql slice 6b scorecard row (child 00000823): recorded the 6b SQLite baseline row in docs/jawnql-scorecard.md (house/code_index/memory_index, jawnql pending).
