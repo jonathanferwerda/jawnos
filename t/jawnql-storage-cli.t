@@ -49,6 +49,8 @@ like($lib_text, qr/\"store\"\s*=>\s*store::dispatch|store::dispatch/, 'top level
 like($lib_text, qr/\"status\"\s*=>\s*ops::dispatch_status/, 'top level dispatches status');
 like($lib_text, qr/\"doctor\"\s*=>\s*ops::dispatch_doctor/, 'top level dispatches doctor');
 like($lib_text, qr/\"verify\"\s*=>\s*ops::dispatch_doctor/, 'top level dispatches verify');
+like($lib_text, qr/\"backup\"\s*=>\s*ops::dispatch_backup/, 'top level dispatches online backup');
+like($lib_text, qr/\"restore\"\s*=>\s*ops::dispatch_restore/, 'top level dispatches online restore');
 like($manifest, qr/jawnql-service\s*=\s*\{\s*path\s*=\s*"\.\.\/jawnql-service"/, 'wraps the service crate');
 my $ops_text = slurp($ops_src);
 like($ops_text, qr/transport::connect\(/, 'status connects to the daemon socket');
@@ -56,6 +58,12 @@ like($ops_text, qr/service_ops::doctor\(/, 'doctor runs the service ops check');
 like($ops_text, qr/KeyHolder::from_hex|KeyHolder::load_file/, 'doctor loads the house key holder');
 like($ops_text, qr/status_json|status_text/, 'status renders the service metrics');
 like($ops_text, qr/--socket/, 'status documents --socket');
+like($ops_text, qr/pub fn dispatch_backup/, 'backup command is public');
+like($ops_text, qr/pub fn dispatch_restore/, 'restore command is public');
+like($ops_text, qr/client\.backup\(/, 'backup calls the daemon client');
+like($ops_text, qr/client\.restore\(/, 'restore calls the daemon client');
+like($ops_text, qr/decode_backup_report/, 'backup decodes the daemon report');
+like($ops_text, qr/decode_restore_report/, 'restore decodes the daemon report');
 for my $sub (qw(check compact backup restore rekey)) {
 	like($store, qr/\"\Q$sub\E\"\s*=>\s*cmd_/,
 		"store subcommand $sub is dispatched");

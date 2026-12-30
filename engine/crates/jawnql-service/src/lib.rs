@@ -80,6 +80,10 @@ pub enum Opcode {
     Error = 7,
     /// Close the session.
     Bye = 8,
+    /// Online backup of the live store to a destination path.
+    Backup = 9,
+    /// Restore a backup file to a new database path.
+    Restore = 10,
 }
 
 impl Opcode {
@@ -93,6 +97,8 @@ impl Opcode {
             6 => Some(Opcode::Result),
             7 => Some(Opcode::Error),
             8 => Some(Opcode::Bye),
+            9 => Some(Opcode::Backup),
+            10 => Some(Opcode::Restore),
             _ => None,
         }
     }
@@ -113,6 +119,8 @@ pub enum ServiceError {
     Handler(String),
     /// The local transport could not read or write.
     Transport(String),
+    /// The handler does not implement this operation.
+    Unsupported(String),
 }
 
 impl ServiceError {
@@ -125,6 +133,7 @@ impl ServiceError {
             ServiceError::Unauthorized => "SVC_UNAUTHORIZED",
             ServiceError::Handler(_) => "SVC_HANDLER_ERROR",
             ServiceError::Transport(_) => "SVC_TRANSPORT",
+            ServiceError::Unsupported(_) => "SVC_UNSUPPORTED",
         }
     }
 }
@@ -138,6 +147,7 @@ impl fmt::Display for ServiceError {
             ServiceError::Unauthorized => write!(f, "unauthorized: bad or missing session token"),
             ServiceError::Handler(msg) => write!(f, "handler error: {}", msg),
             ServiceError::Transport(msg) => write!(f, "transport: {}", msg),
+            ServiceError::Unsupported(msg) => write!(f, "unsupported: {}", msg),
         }
     }
 }
@@ -383,6 +393,24 @@ pub trait ServiceHandler {
     fn commit(&mut self, payload: &[u8]) -> Result<u64, ServiceError>;
     /// Handler-side counters for Status.
     fn handler_status(&self) -> HandlerStatus;
+    /// Online backup of the live store to `dest`; returns handler-defined
+    /// report bytes. Handlers without a backing store refuse with
+    /// `SVC_UNSUPPORTED`.
+    fn backup(&mut self, dest: &str) -> Result<Vec<u8>, ServiceError> {
+        let _ = dest;
+        Err(ServiceError::Unsupported(
+            "backup is not supported by this handler".to_string(),
+        ))
+    }
+    /// Restore `src` to a new database path `dest`; returns handler-defined
+    /// report bytes. Handlers without a backing store refuse with
+    /// `SVC_UNSUPPORTED`.
+    fn restore(&mut self, src: &str, dest: &str) -> Result<Vec<u8>, ServiceError> {
+        let _ = (src, dest);
+        Err(ServiceError::Unsupported(
+            "restore is not supported by this handler".to_string(),
+        ))
+    }
 }
 
 /// The `jawnql status` metrics surface.
@@ -642,6 +670,26 @@ impl<H: ServiceHandler> ServiceCore<H> {
                 }
                 Err(error) => Ok(self.error_frame(frame.request_id, &error)),
             },
+            Opcode::Backup => match self.authenticated_payload(frame) {
+                Ok((_, body)) => match decode_path_body(&body) {
+                    Ok(dest) => match self.handler.backup(&dest) {
+                        Ok(report) => Ok(Frame::new(Opcode::Result, frame.request_id, report)),
+                        Err(error) => Ok(self.error_frame(frame.request_id, &error)),
+                    },
+                    Err(error) => Ok(self.error_frame(frame.request_id, &error)),
+                },
+                Err(error) => Ok(self.error_frame(frame.request_id, &error)),
+            },
+            Opcode::Restore => match self.authenticated_payload(frame) {
+                Ok((_, body)) => match decode_restore_body(&body) {
+                    Ok((src, dest)) => match self.handler.restore(&src, &dest) {
+                        Ok(report) => Ok(Frame::new(Opcode::Result, frame.request_id, report)),
+                        Err(error) => Ok(self.error_frame(frame.request_id, &error)),
+                    },
+                    Err(error) => Ok(self.error_frame(frame.request_id, &error)),
+                },
+                Err(error) => Ok(self.error_frame(frame.request_id, &error)),
+            },
             Opcode::Result | Opcode::Error => Err(ServiceError::BadFrame(
                 "result/error frames are replies, not requests".to_string(),
             )),
@@ -656,6 +704,73 @@ pub fn encode_hello(client_name: &str) -> Vec<u8> {
     payload.extend_from_slice(client_name.as_bytes());
     payload.extend_from_slice(&PROTOCOL_VERSION.to_le_bytes());
     payload
+}
+
+fn push_path(out: &mut Vec<u8>, path: &str) -> Result<(), ServiceError> {
+    let len = u16::try_from(path.len())
+        .map_err(|_| ServiceError::BadFrame("path too long for body".to_string()))?;
+    if len == 0 {
+        return Err(ServiceError::BadFrame("empty path in body".to_string()));
+    }
+    out.extend_from_slice(&len.to_le_bytes());
+    out.extend_from_slice(path.as_bytes());
+    Ok(())
+}
+
+fn take_path(body: &[u8], at: &mut usize) -> Result<String, ServiceError> {
+    if body.len() < *at + 2 {
+        return Err(ServiceError::BadFrame("short path body".to_string()));
+    }
+    let len = u16::from_le_bytes([body[*at], body[*at + 1]]) as usize;
+    *at += 2;
+    if len == 0 || body.len() < *at + len {
+        return Err(ServiceError::BadFrame("short path in body".to_string()));
+    }
+    let text = std::str::from_utf8(&body[*at..*at + len])
+        .map_err(|_| ServiceError::BadFrame("path is not utf-8".to_string()))?
+        .to_string();
+    *at += len;
+    Ok(text)
+}
+
+/// Encode a Backup body: `u16 len | utf8 path`.
+pub fn encode_path_body(path: &str) -> Result<Vec<u8>, ServiceError> {
+    let mut out = Vec::new();
+    push_path(&mut out, path)?;
+    Ok(out)
+}
+
+/// Decode a Backup body.
+pub fn decode_path_body(body: &[u8]) -> Result<String, ServiceError> {
+    let mut at = 0usize;
+    let path = take_path(body, &mut at)?;
+    if at != body.len() {
+        return Err(ServiceError::BadFrame(
+            "trailing bytes after path".to_string(),
+        ));
+    }
+    Ok(path)
+}
+
+/// Encode a Restore body: `u16 src_len | src | u16 dest_len | dest`.
+pub fn encode_restore_body(src: &str, dest: &str) -> Result<Vec<u8>, ServiceError> {
+    let mut out = Vec::new();
+    push_path(&mut out, src)?;
+    push_path(&mut out, dest)?;
+    Ok(out)
+}
+
+/// Decode a Restore body.
+pub fn decode_restore_body(body: &[u8]) -> Result<(String, String), ServiceError> {
+    let mut at = 0usize;
+    let src = take_path(body, &mut at)?;
+    let dest = take_path(body, &mut at)?;
+    if at != body.len() {
+        return Err(ServiceError::BadFrame(
+            "trailing bytes after restore body".to_string(),
+        ));
+    }
+    Ok((src, dest))
 }
 
 /// Prepend the (session_id, token) auth prefix to a request body.
@@ -713,6 +828,32 @@ mod tests {
         let mut token = [0u8; TOKEN_LEN];
         token.copy_from_slice(&reply.payload[8..8 + TOKEN_LEN]);
         (session_id, token)
+    }
+
+    #[test]
+    fn backup_and_restore_bodies_round_trip() {
+        let body = encode_path_body("/tmp/house.jawnql").unwrap();
+        assert_eq!(decode_path_body(&body).unwrap(), "/tmp/house.jawnql");
+        assert!(encode_path_body("").is_err());
+        assert!(decode_path_body(&[]).is_err());
+        assert!(decode_path_body(&body[..body.len() - 1]).is_err());
+        let mut trailing = body.clone();
+        trailing.push(0);
+        assert!(decode_path_body(&trailing).is_err());
+
+        let body = encode_restore_body("/tmp/b.jawnql", "/tmp/r.jawnql").unwrap();
+        let (src, dest) = decode_restore_body(&body).unwrap();
+        assert_eq!(src, "/tmp/b.jawnql");
+        assert_eq!(dest, "/tmp/r.jawnql");
+        assert!(encode_restore_body("", "/tmp/r").is_err());
+        assert!(decode_restore_body(&body[..4]).is_err());
+
+        let op = Opcode::from_tag(9).unwrap();
+        assert_eq!(op, Opcode::Backup);
+        assert_eq!(Opcode::from_tag(10).unwrap(), Opcode::Restore);
+        let encoded = Frame::new(Opcode::Restore, 7, body).encode();
+        let (decoded, _) = Frame::decode_prefix(&encoded).unwrap().unwrap();
+        assert_eq!(decoded.opcode, Opcode::Restore);
     }
 
     #[test]

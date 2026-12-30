@@ -41,6 +41,8 @@ pub fn run(args: &[String]) -> Outcome {
         "status" => ops::dispatch_status(&args[1..]),
         "doctor" => ops::dispatch_doctor(&args[1..], false),
         "verify" => ops::dispatch_doctor(&args[1..], true),
+        "backup" => ops::dispatch_backup(&args[1..]),
+        "restore" => ops::dispatch_restore(&args[1..]),
         other => Outcome {
             code: 2,
             stdout: String::new(),

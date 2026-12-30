@@ -209,6 +209,55 @@ pub fn map_durable(error: DurableError) -> ServiceError {
     ServiceError::Handler(format!("{}: {}", error.code(), error))
 }
 
+fn map_storage(error: jawnql_storage::StorageError) -> ServiceError {
+    ServiceError::Handler(format!("{}: {}", error.code, error.message))
+}
+
+/// Encode a backup report: `[u64 pages][u64 bytes][u64 snapshot_seq]`.
+pub fn encode_backup_report(pages: u64, bytes: u64, snapshot_seq: u64) -> Vec<u8> {
+    let mut out = Vec::with_capacity(24);
+    for value in [pages, bytes, snapshot_seq] {
+        out.extend_from_slice(&value.to_le_bytes());
+    }
+    out
+}
+
+/// Decode a backup report.
+pub fn decode_backup_report(bytes: &[u8]) -> Result<(u64, u64, u64), ServiceError> {
+    if bytes.len() != 24 {
+        return Err(bad("backup report has wrong length"));
+    }
+    let mut values = [0u64; 3];
+    for (idx, chunk) in bytes.chunks_exact(8).enumerate() {
+        values[idx] = u64::from_le_bytes(chunk.try_into().expect("8 bytes"));
+    }
+    Ok((values[0], values[1], values[2]))
+}
+
+/// Encode a restore report: `[u64 pages][u64 bytes][u8 verified]`.
+pub fn encode_restore_report(pages: u64, bytes: u64, verified: bool) -> Vec<u8> {
+    let mut out = Vec::with_capacity(17);
+    out.extend_from_slice(&pages.to_le_bytes());
+    out.extend_from_slice(&bytes.to_le_bytes());
+    out.push(if verified { 1 } else { 0 });
+    out
+}
+
+/// Decode a restore report.
+pub fn decode_restore_report(bytes: &[u8]) -> Result<(u64, u64, bool), ServiceError> {
+    if bytes.len() != 17 {
+        return Err(bad("restore report has wrong length"));
+    }
+    let pages = u64::from_le_bytes(bytes[0..8].try_into().expect("8 bytes"));
+    let size = u64::from_le_bytes(bytes[8..16].try_into().expect("8 bytes"));
+    let verified = match bytes[16] {
+        0 => false,
+        1 => true,
+        other => return Err(bad(format!("bad verified flag {other}"))),
+    };
+    Ok((pages, size, verified))
+}
+
 /// An in-memory embedded handler: same wire bodies, no disk, for tests and
 /// the simulator.
 #[derive(Debug, Default)]
@@ -281,6 +330,7 @@ impl ServiceHandler for MemoryHandler {
 /// [`ServiceCore<DurableHandler>`](crate::ServiceCore).
 pub struct DurableHandler {
     store: DurableTxnStore,
+    house_key: [u8; 32],
     queries: u64,
     commits: u64,
 }
@@ -303,6 +353,7 @@ impl DurableHandler {
     ) -> Result<Self, DurableError> {
         Ok(DurableHandler {
             store: DurableTxnStore::open_or_create(path, house_key, options)?,
+            house_key: *house_key,
             queries: 0,
             commits: 0,
         })
@@ -388,6 +439,36 @@ impl ServiceHandler for DurableHandler {
             fsyncs: metrics.fsyncs,
             wakeups: metrics.batches,
         }
+    }
+
+    fn backup(&mut self, dest: &str) -> Result<Vec<u8>, ServiceError> {
+        let report = self
+            .store
+            .storage()
+            .backup(Path::new(dest))
+            .map_err(map_storage)?;
+        Ok(encode_backup_report(
+            report.pages,
+            report.bytes,
+            report.snapshot_seq,
+        ))
+    }
+
+    fn restore(&mut self, src: &str, dest: &str) -> Result<Vec<u8>, ServiceError> {
+        if Path::new(dest) == self.store.storage().path() {
+            return Err(ServiceError::Handler(
+                "SVC_RESTORE_LIVE_DB: restore to a new path; the live database is open"
+                    .to_string(),
+            ));
+        }
+        let report =
+            jawnql_storage::Store::restore(Path::new(src), Path::new(dest), &self.house_key)
+                .map_err(map_storage)?;
+        Ok(encode_restore_report(
+            report.pages,
+            report.bytes,
+            report.verified,
+        ))
     }
 }
 

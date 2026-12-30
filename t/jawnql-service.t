@@ -58,6 +58,13 @@ like($lib, qr/pub mod embedded/, 'embedded handler module is wired');
 like($lib, qr/pub mod ops/, 'ops module is wired');
 like($lib, qr/pub mod policy/, 'policy module is wired');
 like($lib, qr/ServiceError::Transport/, 'transport error variant is carried');
+like($lib, qr/Backup = 9/, 'Backup opcode is defined');
+like($lib, qr/Restore = 10/, 'Restore opcode is defined');
+like($lib, qr/SVC_UNSUPPORTED/, 'unsupported handler code is stable');
+like($lib, qr/pub fn encode_path_body/, 'Backup body codec is public');
+like($lib, qr/pub fn encode_restore_body/, 'Restore body codec is public');
+like($lib, qr/fn backup\(&mut self, dest: &str\)/, 'handler seam has a backup default');
+like($lib, qr/fn restore\(&mut self, src: &str, dest: &str\)/, 'handler seam has a restore default');
 like($lib, qr/pub fn error_frame\(/, 'the transport can frame protocol errors');
 like($lib, qr/pub p50_ms: u64/, 'status carries explicit p50/p95/p99 fields');
 
@@ -72,11 +79,18 @@ like($transport, qr/pub enum LocalServer/, 'platform-neutral listener exists');
 like($transport, qr/SVC_PLATFORM_UNSUPPORTED/, 'unsupported platform code is stable');
 like($transport, qr/UnixServer/, 'Unix socket listener is present');
 like($transport, qr/0o600/, 'the socket is owner-only');
+like($transport, qr/pub fn backup\(/, 'client requests an online backup');
+like($transport, qr/pub fn restore\(/, 'client requests an online restore');
 
 like($embedded, qr/pub struct DurableHandler/, 'durable embedded handler is public');
 like($embedded, qr/pub struct MemoryHandler/, 'in-memory handler is public');
 like($embedded, qr/impl ServiceHandler for DurableHandler/, 'the durable store speaks the service seam');
 like($embedded, qr/pub fn encode_get/, 'body codec helpers are public');
+like($embedded, qr/pub fn encode_backup_report/, 'backup report codec is public');
+like($embedded, qr/pub fn encode_restore_report/, 'restore report codec is public');
+like($embedded, qr/SVC_RESTORE_LIVE_DB/, 'live-database restore refusal is carried');
+like($embedded, qr/fn backup\(&mut self, dest: &str\)/, 'DurableHandler serves backups');
+like($embedded, qr/fn restore\(&mut self, src: &str, dest: &str\)/, 'DurableHandler serves restores');
 
 like($policy, qr/pub struct PageCache/, 'bounded page cache is public');
 like($policy, qr/pub struct AdaptiveCache/, 'adaptive cache is public');

@@ -256,6 +256,33 @@ impl<S: Read + Write> Client<S> {
         Self::expect_result(reply)?;
         Ok(())
     }
+
+    /// Ask the daemon for an online backup to `dest`; returns the report bytes.
+    pub fn backup(
+        &mut self,
+        session: u64,
+        token: &[u8],
+        dest: &str,
+    ) -> Result<Vec<u8>, TransportError> {
+        let body = crate::encode_path_body(dest).map_err(|e| TransportError::Io(e.to_string()))?;
+        let (_, reply) = self.send(Opcode::Backup, authenticated_body(session, token, &body))?;
+        Ok(Self::expect_result(reply)?.payload)
+    }
+
+    /// Ask the daemon to restore `src` into a new database path `dest`;
+    /// returns the report bytes.
+    pub fn restore(
+        &mut self,
+        session: u64,
+        token: &[u8],
+        src: &str,
+        dest: &str,
+    ) -> Result<Vec<u8>, TransportError> {
+        let body =
+            crate::encode_restore_body(src, dest).map_err(|e| TransportError::Io(e.to_string()))?;
+        let (_, reply) = self.send(Opcode::Restore, authenticated_body(session, token, &body))?;
+        Ok(Self::expect_result(reply)?.payload)
+    }
 }
 
 /// A seed from the OS for session tokens (time, pid and a stack address mixed
@@ -612,6 +639,75 @@ mod tests {
         assert_eq!(status.commits, 1);
         assert_eq!(status.sessions, 0, "bye closed the session");
         assert!(!path.exists(), "the listener removed its socket on drop");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_client_online_backup_and_restore() {
+        use crate::embedded::{
+            decode_backup_report, decode_restore_report, decode_value, encode_put, DurableHandler,
+        };
+        let dir = temp_socket("online-backup");
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("house.jawnql");
+        let sock = dir.join("jawnqld.sock");
+        let backup = dir.join("backup.jawnql");
+        let restored = dir.join("restored.jawnql");
+        let key = [6u8; 32];
+        let handler = DurableHandler::open_default(&db, &key).unwrap();
+        let server = LocalServer::bind(&sock).unwrap();
+        let handle = std::thread::spawn(move || {
+            let mut core = ServiceCore::new(handler, 17);
+            server.serve_n(&mut core, 1).unwrap();
+        });
+
+        let mut client = connect(&sock).unwrap();
+        let (session, token) = client.hello("backup-test").unwrap();
+        client
+            .commit(session, &token, &encode_put("people", "p1", b"ada"))
+            .unwrap();
+        let report = client
+            .backup(session, &token, backup.to_str().unwrap())
+            .unwrap();
+        let (pages, bytes, snapshot_seq) = decode_backup_report(&report).unwrap();
+        assert!(pages >= 2);
+        assert!(bytes > 0);
+        assert!(snapshot_seq >= 1);
+        assert!(backup.exists());
+
+        let report = client
+            .restore(
+                session,
+                &token,
+                backup.to_str().unwrap(),
+                restored.to_str().unwrap(),
+            )
+            .unwrap();
+        let (rpages, rbytes, verified) = decode_restore_report(&report).unwrap();
+        assert!(rpages >= 2);
+        assert!(rbytes > 0);
+        assert!(verified);
+        assert!(restored.exists());
+
+        let err = client
+            .restore(
+                session,
+                &token,
+                backup.to_str().unwrap(),
+                db.to_str().unwrap(),
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("SVC_RESTORE_LIVE_DB"), "err: {err}");
+        client.bye(session, &token).unwrap();
+        drop(client);
+        handle.join().unwrap();
+
+        let mut restored_handler = DurableHandler::open_default(&restored, &key).unwrap();
+        let value = restored_handler
+            .query(&crate::embedded::encode_get("people", "p1"))
+            .unwrap();
+        assert_eq!(decode_value(&value).unwrap(), Some(b"ada".to_vec()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(unix)]

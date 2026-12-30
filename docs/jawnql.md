@@ -800,3 +800,30 @@ service protocol, and Windows named-pipe packaging.
   `ost` merge). Remaining for 707: wire the envelope onto the service peer TLS
   rail (slice 6), place the log/outbox segments in the encrypted page layer
   (slice 1), and surface `OfflineState` in the app UI at cutover.
+
+**Slice 6 service part 3 (2026-12-29, job 706, branch `agent/jawnql-service`).**
+Online backup/restore over the service protocol:
+
+- `Opcode::Backup = 9` and `Opcode::Restore = 10` on the wire, plus
+  `encode_path_body`/`decode_path_body` and
+  `encode_restore_body`/`decode_restore_body` bodies and the `backup`/`restore`
+  default methods on the `ServiceHandler` seam (`SVC_UNSUPPORTED` for handlers
+  with no backing store).
+- `DurableHandler::backup` calls the storage layer's online `Store::backup`
+  (reads committed pages while the live store is open) and returns a 24-byte
+  `[pages][bytes][snapshot_seq]` report; `DurableHandler::restore` restores a
+  backup to a new database path with the handler's held key, returns a
+  `[pages][bytes][verified]` report, and refuses a restore onto the live
+  database path with `SVC_RESTORE_LIVE_DB`.
+- `Client::backup`/`Client::restore` and the `jawnql backup --socket PATH
+  --dest PATH` / `jawnql restore --socket PATH --src PATH --dest PATH` CLI
+  commands drive it through the running daemon.
+
+Tests: 26 `jawnql-service` lib tests (including the wire-body codec and a
+Unix-socket backup/restore round trip that reopens the restored file and
+reads the committed row), 2 `jawnqld` bin tests, 3 daemon integration tests
+and the `jawnql-cli` ops tests (including `dispatch_backup`/`dispatch_restore`
+over a live socket and the live-database refusal) are green; `t/jawnql-service.t`
+and `t/jawnql-storage-cli.t` pin the new surface. Remaining for slice 6:
+sharing the adaptive page cache inside the daemon loop, a phone
+foreground-service wrapper, and Windows named-pipe packaging.

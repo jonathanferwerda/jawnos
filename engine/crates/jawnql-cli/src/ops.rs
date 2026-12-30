@@ -32,6 +32,8 @@ usage:
   jawnql status         --socket PATH [--client-name NAME] [--json]
   jawnql doctor         --db PATH [--quick] [--json] [--key-file PATH | --key-hex HEX]
   jawnql verify         --db PATH [--json] [--key-file PATH | --key-hex HEX]
+  jawnql backup         --socket PATH --dest PATH [--client-name NAME] [--json]
+  jawnql restore        --socket PATH --src PATH --dest PATH [--client-name NAME] [--json]
 ";
 
 fn ok(stdout: String) -> Outcome {
@@ -111,6 +113,118 @@ pub fn dispatch_status(args: &[String]) -> Outcome {
         service_ops::status_text(&metrics)
     };
     ok(text)
+}
+
+fn open_session(
+    socket: &Path,
+    client_name: &str,
+    label: &str,
+) -> Result<(transport::Client<transport::LocalStream>, u64, [u8; jawnql_service::TOKEN_LEN]), Outcome> {
+    let mut client = transport::connect(socket)
+        .map_err(|e| fail(format!("{label} {}: {}: {}", socket.display(), e.code(), e)))?;
+    let (session, token) = client
+        .hello(client_name)
+        .map_err(|e| fail(format!("{label} hello: {}: {}", e.code(), e)))?;
+    Ok((client, session, token))
+}
+
+/// `jawnql backup --socket PATH --dest PATH [--json]` — an online backup
+/// requested from the running jawnqld.
+pub fn dispatch_backup(args: &[String]) -> Outcome {
+    let parsed = match parse(args, &["socket", "dest", "client-name"], &["json", "help"]) {
+        Ok(p) => p,
+        Err(e) => return usage(e),
+    };
+    if parsed.switch("help") {
+        return ok(USAGE.to_string());
+    }
+    let socket = match parsed.require_flag("socket") {
+        Ok(v) => PathBuf::from(v),
+        Err(e) => return usage(e),
+    };
+    let dest = match parsed.require_flag("dest") {
+        Ok(v) => v.to_string(),
+        Err(e) => return usage(e),
+    };
+    let client_name = parsed.flag("client-name").unwrap_or("jawnql-cli");
+    let (mut client, session, token) = match open_session(&socket, client_name, "backup") {
+        Ok(v) => v,
+        Err(out) => return out,
+    };
+    let report = match client.backup(session, &token, &dest) {
+        Ok(r) => r,
+        Err(e) => return fail(format!("backup: {}: {}", e.code(), e)),
+    };
+    let _ = client.bye(session, &token);
+    let (pages, bytes, snapshot_seq) = match jawnql_service::embedded::decode_backup_report(&report) {
+        Ok(v) => v,
+        Err(e) => return fail(format!("backup report: {}", e)),
+    };
+    if parsed.switch("json") {
+        return ok(format!(
+            "{{\"ok\":true,\"dest\":\"{}\",\"pages\":{},\"bytes\":{},\"snapshot_seq\":{}}}\n",
+            json_escape(&dest),
+            pages,
+            bytes,
+            snapshot_seq
+        ));
+    }
+    ok(format!(
+        "backup: ok ({} pages, {} bytes, snapshot {} -> {})\n",
+        pages, bytes, snapshot_seq, dest
+    ))
+}
+
+/// `jawnql restore --socket PATH --src PATH --dest PATH [--json]` — restore a
+/// backup into a new database file through the running jawnqld.
+pub fn dispatch_restore(args: &[String]) -> Outcome {
+    let parsed = match parse(args, &["socket", "src", "dest", "client-name"], &["json", "help"]) {
+        Ok(p) => p,
+        Err(e) => return usage(e),
+    };
+    if parsed.switch("help") {
+        return ok(USAGE.to_string());
+    }
+    let socket = match parsed.require_flag("socket") {
+        Ok(v) => PathBuf::from(v),
+        Err(e) => return usage(e),
+    };
+    let src = match parsed.require_flag("src") {
+        Ok(v) => v.to_string(),
+        Err(e) => return usage(e),
+    };
+    let dest = match parsed.require_flag("dest") {
+        Ok(v) => v.to_string(),
+        Err(e) => return usage(e),
+    };
+    let client_name = parsed.flag("client-name").unwrap_or("jawnql-cli");
+    let (mut client, session, token) = match open_session(&socket, client_name, "restore") {
+        Ok(v) => v,
+        Err(out) => return out,
+    };
+    let report = match client.restore(session, &token, &src, &dest) {
+        Ok(r) => r,
+        Err(e) => return fail(format!("restore: {}: {}", e.code(), e)),
+    };
+    let _ = client.bye(session, &token);
+    let (pages, bytes, verified) = match jawnql_service::embedded::decode_restore_report(&report) {
+        Ok(v) => v,
+        Err(e) => return fail(format!("restore report: {}", e)),
+    };
+    if parsed.switch("json") {
+        return ok(format!(
+            "{{\"ok\":true,\"src\":\"{}\",\"dest\":\"{}\",\"pages\":{},\"bytes\":{},\"verified\":{}}}\n",
+            json_escape(&src),
+            json_escape(&dest),
+            pages,
+            bytes,
+            verified
+        ));
+    }
+    ok(format!(
+        "restore: ok ({} pages, {} bytes, verified={} -> {})\n",
+        pages, bytes, verified, dest
+    ))
 }
 
 /// `jawnql doctor [--quick]` / `jawnql verify`.
@@ -305,6 +419,61 @@ mod tests {
         assert_eq!(out.code, 0, "stderr: {}", out.stderr);
         assert!(out.stdout.contains("status: sessions=1"));
         assert!(out.stdout.contains("latency_ms: p50=0"));
+        handle.join().unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn online_backup_and_restore_through_the_daemon_socket() {
+        use jawnql_service::embedded::DurableHandler;
+        use jawnql_service::{transport::LocalServer, ServiceCore};
+
+        let dir = temp_dir("backup");
+        let db = dir.join("house.jawnql");
+        let backup_path = dir.join("backup.jawnql");
+        let restored = dir.join("restored.jawnql");
+        let socket = dir.join("jawnqld.sock");
+        let handler = DurableHandler::open_default(&db, &[0x33u8; 32]).unwrap();
+        let server = LocalServer::bind(&socket).unwrap();
+        let handle = std::thread::spawn(move || {
+            let mut core = ServiceCore::new(handler, 5);
+            server.serve_n(&mut core, 3).unwrap();
+        });
+
+        let out = dispatch_backup(&[
+            "--socket".to_string(),
+            socket.display().to_string(),
+            "--dest".to_string(),
+            backup_path.display().to_string(),
+        ]);
+        assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+        assert!(out.stdout.contains("backup: ok"), "stdout: {}", out.stdout);
+        assert!(backup_path.exists());
+
+        let out = dispatch_restore(&[
+            "--socket".to_string(),
+            socket.display().to_string(),
+            "--src".to_string(),
+            backup_path.display().to_string(),
+            "--dest".to_string(),
+            restored.display().to_string(),
+        ]);
+        assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+        assert!(out.stdout.contains("restore: ok"), "stdout: {}", out.stdout);
+        assert!(out.stdout.contains("verified=true"));
+        assert!(restored.exists());
+
+        let out = dispatch_restore(&[
+            "--socket".to_string(),
+            socket.display().to_string(),
+            "--src".to_string(),
+            backup_path.display().to_string(),
+            "--dest".to_string(),
+            db.display().to_string(),
+        ]);
+        assert_eq!(out.code, 1);
+        assert!(out.stderr.contains("SVC_RESTORE_LIVE_DB"), "stderr: {}", out.stderr);
         handle.join().unwrap();
         let _ = fs::remove_dir_all(&dir);
     }
