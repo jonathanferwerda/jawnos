@@ -2560,6 +2560,101 @@ sub jawncode_index_snapshot {
 	return $snapshot;
 }
 
+# Slice 13 service boundary: the landed jawnql-service JawncodeIndex
+# (lookup_best/search + documents/FTS rows) is bridged in by a code ref
+# installed with jawncode_service_lookup_set. The Guide/voice call sites
+# (jawncode_index_search here and the one-call lookup_best below) prefer
+# that bridge and fall back to the local snapshot when it is absent, raises
+# or declines (returns undef). The callback receives
+# ($method, $query, $surface, $app, $limit) for 'search' and
+# ($method, $query, $surface, $app) for 'lookup_best', and returns a list
+# of hit hashes ({ row => {...}, plan => ... } or a bare row) or a single
+# hit hash, or undef to fall back.
+our $JAWNCODE_SERVICE_LOOKUP;
+
+sub jawncode_service_lookup_set {
+	my ($code) = @_;
+	$JAWNCODE_SERVICE_LOOKUP = ref $code eq 'CODE' ? $code : undef;
+	return ref $JAWNCODE_SERVICE_LOOKUP eq 'CODE' ? 1 : 0;
+}
+
+sub jawncode_service_lookup_get {
+	return ref $JAWNCODE_SERVICE_LOOKUP eq 'CODE' ? $JAWNCODE_SERVICE_LOOKUP : undef;
+}
+
+sub _jawncode_service_hit_row {
+	my ($hit) = @_;
+	return undef unless ref $hit eq 'HASH';
+	my $row = ref $hit->{'row'} eq 'HASH' ? $hit->{'row'} : $hit;
+	my $name = $row->{'name'} // '';
+	return undef if ref $name || !length $name;
+	my %out = %$row;
+	$out{'name'} = $name;
+	return { row => \%out, plan => $hit->{'plan'}, source => $hit->{'source'}, score => $hit->{'score'} };
+}
+
+# Fold a free-text query into the index's search terms.
+sub jawncode_index_terms {
+	my ($query) = @_;
+	$query = '' unless defined $query && !ref $query;
+	my (%seen, @terms);
+	foreach my $term ($jawncode_tokens->($query)) {
+		next if $seen{$term}++;
+		push @terms, $term;
+	}
+	return \@terms;
+}
+
+# The Guide/voice one-call lookup: the best capability for $query (on
+# $opts->{surface}/$opts->{app}) plus its compiled plan in one call,
+# mirroring JawncodeIndex::lookup_best. Prefers the service bridge; the
+# local search + get pair is the fallback (marked service => 0).
+sub jawncode_index_lookup_best {
+	my ($query, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $surface = (defined $opts->{'surface'} && !ref $opts->{'surface'} && length $opts->{'surface'})
+		? "$opts->{'surface'}" : '';
+	my $app = (defined $opts->{'app'} && !ref $opts->{'app'} && length $opts->{'app'})
+		? "$opts->{'app'}" : '';
+	my $text = defined $query && !ref $query ? "$query" : '';
+	my $service = ref $opts->{'service_lookup'} eq 'CODE'
+		? $opts->{'service_lookup'} : &jawncode_service_lookup_get();
+	if (ref $service eq 'CODE' && !$opts->{'no_service'}) {
+		my $hit = eval { $service->('lookup_best', $text, $surface, $app) };
+		my $norm = $hit ? &_jawncode_service_hit_row($hit) : undef;
+		if (ref $norm eq 'HASH') {
+			my $row = $norm->{'row'};
+			return {
+				name     => $row->{'name'},
+				row      => $row,
+				full     => undef,
+				compiled => $norm->{'plan'},
+				source   => $norm->{'source'},
+				score    => $norm->{'score'},
+				service  => 1,
+			};
+		}
+	}
+	my $rows = &jawncode_index_search(&jawncode_index_terms($text), {
+		(length $surface ? (surface => $surface) : ()),
+		(length $app ? (app => $app) : ()),
+		limit => 1,
+		no_service => 1,
+	});
+	return undef unless ref $rows eq 'ARRAY' && @$rows;
+	my $row = $rows->[0];
+	my $full = &jawncode_index_get($row->{'name'});
+	return {
+		name     => $row->{'name'},
+		row      => $row,
+		full     => $full,
+		compiled => ref $full eq 'HASH' ? $full->{'compiled'} : undef,
+		source   => ref $full eq 'HASH' ? $full->{'source'} : undef,
+		score    => $row->{'score'},
+		service  => 0,
+	};
+}
+
 # Search the snapshot. Terms are lowercase words; a surface and an app narrow the
 # rows before scoring. Best match first, at most limit (default 20, max 50). The
 # candidate names are the union of the FTS5 mirror's matches and the inverted
@@ -2586,6 +2681,25 @@ sub jawncode_index_search {
 	$surface = '' if !defined $surface || ref $surface;
 	my $app = $opts->{'app'};
 	$app = '' if !defined $app || ref $app;
+
+	# Slice 13 service boundary: prefer the native jawnql-service
+	# JawncodeIndex bridge when installed (the Guide/voice call sites
+	# arrive here); an absent or declining bridge falls back below.
+	my $service = ref $opts->{'service_lookup'} eq 'CODE'
+		? $opts->{'service_lookup'} : &jawncode_service_lookup_get();
+	if (ref $service eq 'CODE' && !$opts->{'no_service'}) {
+		my $native = eval {
+			$service->('search', (@terms ? join(' ', @terms) : ''), $surface, $app, $limit)
+		};
+		if (ref $native eq 'ARRAY') {
+			my @native_rows;
+			foreach my $hit (@$native) {
+				my $norm = &_jawncode_service_hit_row($hit);
+				push @native_rows, $norm->{'row'} if ref $norm eq 'HASH';
+			}
+			return \@native_rows;
+		}
+	}
 
 	my $snapshot = &jawncode_index_snapshot();
 	my $rows = $snapshot->{'rows'} || [];

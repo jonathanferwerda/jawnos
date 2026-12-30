@@ -519,6 +519,22 @@ progress (no completion trailer): remaining is persisting the FTS/vector rows in
 `jawnql-fts`, the change-feed/emit importer, and read capability/program
 lowering to query IR.
 
+**Slice 13 Guide/AgentTools lookup wiring (2026-12-30, job 00000868, branch
+`agent/jawnql-guide-jawncode-lookup`).** The Perl lookup call sites now prefer
+the service-boundary `JawncodeIndex` through a bridge installed with
+`subs::jawncode_service_lookup_set($code)`: `subs::jawncode_index_search` asks
+the bridge's `search` first and falls back to the local snapshot when the
+bridge is absent, declines or raises; `subs::jawncode_index_lookup_best($query,
+$opts)` is the Guide/voice one-call lookup returning the best capability plus
+its compiled plan (mirroring `JawncodeIndex::lookup_best`; `service => 1` for a
+bridge hit, `service => 0` for the local `search` + `get` fallback), keyed by
+`{}`surface/app; `subs::jawncode_index_terms($query)` folds the query with the
+index tokenizer. `lib/JawnOS/Domain/Guide.pm` exposes
+`subs::guide_capability_lookup($query, $opts)` as the Guide's lazy entry. `t/jawnql-jawncode.t` pins
+the bridge arguments, the one-call hit shape and the local fallback; the
+remaining piece is the socket/FFI bridge that plugs the landed Rust
+`JawncodeIndex` into `jawncode_service_lookup_set` (service/FFI owners).
+
 **Slice 13 FTS/vector persistence — `JawncodeFtsIndex` (2026-12-30, job 00000786,
 partial; branch `agent/jawnql-jawncode-fts`).**
 `engine/crates/jawnql-fts/src/jawncode_fts.rs` adds `JawncodeFtsIndex`, the

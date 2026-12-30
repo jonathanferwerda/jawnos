@@ -539,4 +539,72 @@ is_deeply(\@tick_want, \@tick_cases, 'the Perl tick helpers match the shared tic
 ok(scalar @tick_cases >= 20,
 	'the tick cases cover enabled, cadence, interval, next and due (' . scalar(@tick_cases) . ')');
 
+# --- Service-boundary capability lookup (slice 13) -------------------------
+# The Guide/AgentTools lookup call sites prefer the native jawnql-service
+# JawncodeIndex bridge when one is installed (jawncode_service_lookup_set),
+# falling back to the local snapshot; lookup_best returns the best
+# capability plus its compiled plan in one call.
+eval {
+	subs::preload(qw(
+		jawncode_service_lookup_set jawncode_service_lookup_get
+		jawncode_index_terms jawncode_index_lookup_best jawncode_index_search
+		jawncode_index_get guide_capability_lookup
+	));
+};
+is_deeply(subs::jawncode_index_terms('Count  threads, in a folder!'),
+	[ 'count', 'threads', 'in', 'a', 'folder' ], 'the query folds into the index terms');
+my @seen_hook;
+my $hook = sub {
+	my ($method, $query, $surface, $app, $limit) = @_;
+	push @seen_hook, [ $method, $query, $surface, $app, $limit ];
+	if ($method eq 'search') {
+		return [ { row => { name => 'mailbox_count_threads', words => 'count threads',
+			desc => 'count', app => 'mailbox', group => 'comms',
+			surfaces => ['voice', 'guide'], score => 42 }, plan => 'plan-a' } ];
+	}
+	return { row => { name => 'mailbox_count_threads', surfaces => ['voice', 'guide'] },
+		plan => { kind => 'capability' },
+		source => '(define-capability (mailbox_count_threads))', score => 42 };
+};
+ok(subs::jawncode_service_lookup_set($hook), 'the service lookup bridge can be installed');
+my $hits = subs::jawncode_index_search([ 'count' ], { surface => 'voice', limit => 5 });
+is(scalar(@$hits), 1, 'the wired search consults the service bridge');
+is($hits->[0]{name}, 'mailbox_count_threads', 'the bridge row is returned');
+is_deeply($seen_hook[0], [ 'search', 'count', 'voice', '', 5 ],
+	'the bridge receives the native search arguments');
+my $best = subs::jawncode_index_lookup_best('count threads', { surface => 'voice' });
+ok(ref $best eq 'HASH', 'the one-call lookup returns a hit');
+is($best->{name}, 'mailbox_count_threads', 'the one-call lookup picks the bridge capability');
+is($best->{service}, 1, 'the one-call lookup reports the service boundary');
+ok(ref $best->{compiled} eq 'HASH', 'the one-call lookup carries the compiled plan');
+is_deeply($seen_hook[1], [ 'lookup_best', 'count threads', 'voice', '', undef ],
+	'the bridge receives the native lookup_best arguments');
+subs::jawncode_service_lookup_set(undef);
+{
+	local *subs::jawncode_index_search = sub {
+		return [ { name => 'local_cap', words => 'local', desc => 'local', score => 9 } ];
+	};
+	local *subs::jawncode_index_get = sub {
+		my ($name) = @_;
+		return { name => $name, source => '(define-capability (local_cap))',
+			compiled => { kind => 'capability' } };
+	};
+	my $local = subs::jawncode_index_lookup_best('local words', { surface => 'guide' });
+	ok(ref $local eq 'HASH', 'the one-call lookup falls back to the local index');
+	is($local->{name}, 'local_cap', 'the local fallback returns the best row');
+	is($local->{service}, 0, 'the local fallback is marked local');
+	ok(ref $local->{compiled} eq 'HASH', 'the local fallback carries the compiled bundle');
+	ok(ref $local->{full} eq 'HASH', 'the local fallback loads the full definition in the same call');
+}
+ok(!subs::jawncode_service_lookup_get(), 'the service bridge is cleared');
+{
+	local *subs::jawncode_index_lookup_best = sub {
+		my ($q, $o) = @_;
+		return { name => 'guide_cap', query => $q, surface => $o->{surface} };
+	};
+	my $hit = subs::guide_capability_lookup('play music', { surface => 'voice' });
+	is(ref $hit eq 'HASH' ? $hit->{name} : undef, 'guide_cap',
+		'guide_capability_lookup calls the wired one-call lookup');
+}
+
 done_testing();

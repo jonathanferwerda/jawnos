@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8029 - jawnql slice 13: wire Guide/AgentTools capability lookup to the service JawncodeIndex boundary (job 00000868)
 - v0.1.8028 - jawnql: native capability row change-feed importer (slice 13, job 00000786)
 - v0.1.8027 - jawnql slice 12: early shun 403 in peer and sync HTTP handlers (job 00000717 partial)
 - v0.1.8026 - jawnql-planner: lower supported SQL AST to typed IR Slice 3 non-storage increment for assignment 00000785. Adds planner-owned lowering for supported SELECT/INSERT/UPDATE/DELETE statements and scalar expressions, with explicit errors for unsupported shapes. The only lockfile change is the planner -> sql-parser path dependency. Broader SQL expressions, DDL and executor integration remain.

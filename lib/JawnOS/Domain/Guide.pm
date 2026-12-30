@@ -2421,6 +2421,19 @@ my %GUIDE_TERMINAL_READ = map { $_ => 1 } qw(
 	security_query sound_query notifications_query stage_query ide_query power_query clock_query workspace_query
 );
 
+# The Guide/voice one-call capability lookup (slice 13): prefer the
+# jawnql-service JawncodeIndex bridge through AgentTools' loaded
+# jawncode_index_lookup_best (best capability plus compiled plan in one
+# call). An unloaded index is absent, never an error (the same rule as
+# help.pl's _jawncode_index_call).
+sub guide_capability_lookup {
+	my ($query, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	return undef unless eval { defined &subs::jawncode_index_lookup_best };
+	my $hit = eval { &subs::jawncode_index_lookup_best($query, $opts) };
+	return ref $hit eq 'HASH' ? $hit : undef;
+}
+
 sub guide_terminal_read {
 	my ($verb) = @_;
 	return 0 unless defined $verb && !ref $verb && length $verb;
