@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # Sync: extracted from subroutines.pl (package subs). Loaded on
@@ -473,6 +474,94 @@ sub sync_progress {
 		age => $updated ? int(($now - $updated) / 1000) : undef,
 	};
 }
+
+# The offline UI state of this machine on the sync rail, in the same vocabulary
+# as the jawnql leaf (`OfflineState`: synced/offline/pending/conflict), so the
+# app shows one meaning whether rows moved through jawnql or the signed peer
+# rail. Conflicts win over offline/pending so a fork is never hidden behind a
+# later successful sync; offline beats pending because nothing can move.
+#   hub_reachable - the saved hub (when one is set) is active and not shunned;
+#                   with no saved hub, any active unshunned peer can carry rows.
+#   pending       - active peers holding a sync_backoff brake: changes made here
+#                   are waiting for the next pull to take them.
+#   conflicts     - durable conflict records the rail has written (sync_log).
+sub sync_offline_state {
+	my ($opts) = @_;
+	$opts ||= {};
+	my $self = &subs::signatorial_designer();
+	my $peers = &db_select('remote_machines')->hashes || [];
+	my @live;
+	foreach my $rm ( @{$peers} ) {
+		next unless $rm->{'signatorial'};
+		next if $rm->{'signatorial'} eq $self;
+		next if &subs::device_identity_shunned(signatorial => $rm->{'signatorial'}, uuid => $rm->{'uuid'}, peer_uuid => $rm->{'uuid'}, machine_uuid => $rm->{'uuid'}, mac => $rm->{'mac'});
+		next unless (($rm->{'connection'} || '') eq 'active');
+		push @live, $rm;
+	}
+	my $hub = defined $opts->{'hub'} ? $opts->{'hub'} : (&setting_grabber({ app => '__president', setting => 'sync_hub' }) || '');
+	my $hub_reachable;
+	if (defined $hub && length $hub) {
+		$hub_reachable = (grep { ($_->{'signatorial'} || '') eq $hub } @live) ? 1 : 0;
+	}
+	else {
+		$hub_reachable = scalar @live ? 1 : 0;
+	}
+	$hub_reachable = $opts->{'hub_reachable'} ? 1 : 0 if exists $opts->{'hub_reachable'};
+	my $pending = 0;
+	foreach my $rm ( @live ) {
+		$pending++ if &sync_backoff_active($rm->{'signatorial'});
+	}
+	$pending = $opts->{'pending'} + 0 if defined $opts->{'pending'};
+	my $conflicts;
+	if (defined $opts->{'conflicts'}) {
+		$conflicts = $opts->{'conflicts'} + 0;
+	}
+	else {
+		my $row = &db_query(q{select count(*) as c from sync_log where scope = ?}, 'conflict')->hashes->[0] || {};
+		$conflicts = ($row->{'c'} || 0) + 0;
+	}
+	my ($code, $label);
+	if ($conflicts > 0) {
+		$code = 'conflict';
+		$label = $conflicts . ' conflict(s) to review — ' . $pending . ' change(s) waiting';
+	}
+	elsif (!$hub_reachable) {
+		$code = 'offline';
+		$label = $pending
+			? 'offline — ' . $pending . ' change(s) saved on this device'
+			: 'offline — no changes waiting';
+	}
+	elsif ($pending > 0) {
+		$code = 'pending';
+		$label = $pending . ' change(s) waiting to sync';
+	}
+	else {
+		$code = 'synced';
+		$label = 'all changes synced';
+	}
+	return {
+		code => $code,
+		label => $label,
+		pending => $pending,
+		conflicts => $conflicts,
+		hub_reachable => $hub_reachable ? 1 : 0,
+	};
+}
+
+# The Manager panel's one-line badge for the same state: the stable code rides
+# the element so CSS/JS can key on it and the human label is shown. The label
+# holds only numbers and words, and is still escaped for markup safety.
+sub sync_offline_state_html {
+	my ($state) = @_;
+	$state ||= &sync_offline_state();
+	my $label = $state->{'label'} || '';
+	$label =~ s/&/&amp;/g;
+	$label =~ s/</&lt;/g;
+	$label =~ s/>/&gt;/g;
+	$label =~ s/"/&quot;/g;
+	return '<div class="sync_offline_state" data-state="' . ($state->{'code'} || 'synced') . '">' . $label . '</div>';
+}
+
 {
 	package Jawn::SyncJob;
 	sub new { my ($class, $uuid) = @_; return bless { uuid => $uuid, done => 0 }, $class; }

@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package Manager;
 
 # Manager helpers, part 17 of 37. Moved out of Manager.pl so a
@@ -982,6 +983,15 @@ sub merge_finish {
 	# rewritten from the answer).
 	&Websocket::send('tab', { console => &Websocket::console_command('calculator') });
 	&subs::budget_live_push();
+	# Surface the sync rail's OfflineState (synced/offline/pending/conflict) in the
+	# panel's steps and last message once the merge work is done.
+	my $ostate = &subs::sync_offline_state();
+	if ($ctx->{'sync_job'}) {
+		&subs::sync_job_step($ctx->{'sync_job'}, 'state', { label => 'offline state: ' . $ostate->{'code'}, state => 'done', current => 1, total => 1 });
+	}
+	if ($auuid) {
+		&Websocket::send('tab', { yellow => '<h2>Merge finished</h2>' . &subs::sync_offline_state_html($ostate), uuid => $auuid, colour => $colour });
+	}
 }
 
 # Merge an encrypted snapshot: the full-migration / deep-gimme / v2 path. A normal

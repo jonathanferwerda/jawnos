@@ -542,7 +542,10 @@ sub sync_rows_pull {
 	}
 	&merge_finish($ctx);
 	if ($failed) {
+		my $ostate = &subs::sync_offline_state();
+		&subs::sync_job_step($job, 'state', { label => 'offline state: ' . $ostate->{'code'}, state => 'failed', current => 1, total => 1, note => $ostate->{'label'} });
 		&subs::sync_job_step($job, 'merge', { state => 'failed', note => $failed });
+		&Websocket::send('tab', { yellow => '<h2>Sync failed</h2>' . &subs::sync_offline_state_html($ostate), uuid => $auuid, colour => $colour, state => 'failed' }) if $auuid;
 		$sync->done('failed', $failed);
 		return 'failed';
 	}
@@ -625,8 +628,11 @@ sub sync_rows_pull {
 		}
 		&subs::sync_backoff_clear($remote_signatorial);
 	}
+	my $ostate = &subs::sync_offline_state();
+	&subs::sync_job_step($job, 'state', { label => 'offline state: ' . $ostate->{'code'}, state => 'done', current => 1, total => 1 });
 	&subs::sync_job_step($job, 'merge', { state => 'done', current => 1, total => 1 });
-	$sync->done('done', 'rows merged ' . &subs::data_size($wire));
+	&Websocket::send('tab', { yellow => '<h2>Sync complete</h2>' . &subs::sync_offline_state_html($ostate), uuid => $auuid, colour => $colour, state => 'done', progress => 100 }) if $auuid;
+	$sync->done('done', 'rows merged ' . &subs::data_size($wire) . ' — ' . $ostate->{'label'});
 	return 'done';
 }
 

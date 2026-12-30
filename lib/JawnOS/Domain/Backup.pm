@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # Backup: extracted from subroutines.pl (package subs). Loaded on
@@ -1097,7 +1098,7 @@ sub backup_now {
 				state => 'done', current => $row_total, total => $row_total
 			}) if $job;
 			&Websocket::send('tab', {
-				yellow => '<h2>Being synced by ' . ($rm->{'ip'} || $c->tx->remote_address) . '</h2>',
+				yellow => '<h2>Being synced by ' . ($rm->{'ip'} || $c->tx->remote_address) . '</h2>' . &subs::sync_offline_state_html(),
 				uuid => $auuid, colour => $colour,
 				progress => ($table_total > 0 ? int($table_n / $table_total * 100) : 0),
 				state => 'running'

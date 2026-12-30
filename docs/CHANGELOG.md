@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7984 - jawnql slice 7 remainder: surface OfflineState in the sync UI Sync.pm derives OfflineState (synced/offline/pending/conflict) from hub reachability, sync_backoff-braked peers and conflict records; the yellow panel shows it via sync_offline_state_html() in Backup.pm, Manager/Part09.pm and Part17.pm, with an 'offline state: <code>' job step. Loader maps both subs; docs/jawnql.md updated; t/2292-sync-offlinestate.t. Verify: tests_for --staged --run PASS; docs_gate pass. Jawn-Job: 00000849
 - v0.1.7983 - tidy: leader lands all delegated work before team close and tidy
 - v0.1.7982 - jawnql slice 5 seam: FTS multi-page segment placement and segment-id/page map
 - v0.1.7981 - t/93: resolve every glob claim - trailing-slash crate dirs, moved-file headers
