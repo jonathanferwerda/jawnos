@@ -12,7 +12,25 @@ use strict;
 use warnings;
 
 use Exporter 'import';
-our @EXPORT_OK = qw(available browse parse_browse publish_argv);
+our @EXPORT_OK = qw(available browse parse_browse publish_argv audio_record AUDIO_SERVICE);
+
+# The house's audio zone service and the TXT keys an amp (F) or the watch (E)
+# advertises (docs/studio-audio-roadmap.md §7, P6): `audio` marks the record as
+# an audio zone node, `class`/`role` names the class letter, and the rest are
+# the declared latency, zone bus, rate and channel count.
+our $AUDIO_SERVICE = '_jawn._tcp';
+
+# Whether one parse_browse record carries the audio zone advertisement: the
+# `audio` key, or a class/role the house's audio devices use. The classifier in
+# Domain/Audio uses this to skip a printer or a phone's other services.
+sub audio_record {
+	my ($rec) = @_;
+	return 0 unless ref $rec eq 'HASH';
+	my $fields = ref $rec->{fields} eq 'HASH' ? $rec->{fields} : {};
+	return 1 if exists $fields->{audio};
+	my $role = lc($fields->{role} // $fields->{class} // $fields->{kind} // '');
+	return $role =~ /^(?:amp|watch|sink|zone|speaker|f|e)$/ ? 1 : 0;
+}
 
 BEGIN {
 	require File::Basename;

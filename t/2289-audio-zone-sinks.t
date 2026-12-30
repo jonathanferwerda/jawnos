@@ -99,7 +99,7 @@ is($sink{amp1}{address}, '10.0.0.30:7060', 'amp sink address:port');
 is($sink{amp1}{zone}, 'house', 'amp sink on the house zone bus');
 
 is($sink{watch1}{state}, 'active', 'a routed, active watch sink is active');
-is($sink{watch1}{buffer_frames}, 3840, '80 ms watch latency -> 3840 frames');
+is($sink{watch1}{buffer_frames}, 1280, '80 ms at the watch 16 kHz -> 1280 frames');
 is($sink{watch1}{buffer_in_range}, 1, '80 ms is the top of the P6 range');
 
 # --- sleep / idle-to-zero state machine (pure, explicit idle durations) ------

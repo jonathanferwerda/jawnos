@@ -1694,7 +1694,7 @@ impl Server {
         for (index, target) in patchbay.wants_zone() {
             let (producer, consumer) = jawn_audio::monbus::new(jawn_audio::monbus::MIN_FRAMES);
             patchbay.attach_zone_output(index, Arc::new(producer));
-            match ZoneSender::start(target, consumer) {
+            match ZoneSender::start(target, consumer, self.config.rate) {
                 Ok(sender) => zones.push(sender),
                 Err(error) => eprintln!("jawn-audio: zone {index}: {error}"),
             }

@@ -351,10 +351,9 @@ sub audio_mdns_zone_node {
 	return undef unless ref $rec eq 'HASH';
 	my $f = ref $rec->{fields} eq 'HASH' ? $rec->{fields} : {};
 
+	require JawnOS::Platform::Mdns;
 	my $role = lc($f->{role} // $f->{class} // $f->{kind} // '');
-	my $is_audio = exists $f->{audio}
-		|| ($role =~ /^(?:amp|watch|sink|zone|speaker|f|e)$/ ? 1 : 0);
-	return undef unless $is_audio;
+	return undef unless JawnOS::Platform::Mdns::audio_record($rec);
 
 	my $class = 'sink';
 	if ($role =~ /watch|(?:^|[^a-z])e(?:$|[^a-z])/) { $class = 'watch'; }
@@ -363,9 +362,14 @@ sub audio_mdns_zone_node {
 	$class = 'watch' if $letter eq 'e';
 	$class = 'amp'   if $letter eq 'f';
 
+	# The watch (class E) plays 16 kHz mono WAV from FFat (jw_10_playback.ino);
+	# an amp (F) is 48 kHz stereo. A TXT that omits rate/ch lands on the
+	# device's own shape, so the same zone declaration reaches the watch with
+	# no second configuration.
+	my $watch   = $class eq 'watch';
 	my $latency = _audio_zone_num($f->{latency}, $f->{latency_ms}, $f->{buffer}, $f->{buffer_ms});
-	my $rate    = _audio_zone_num($f->{rate}, $f->{sample_rate}, $f->{sr}) || 48000;
-	my $ch      = _audio_zone_num($f->{ch}, $f->{channels}, $f->{chans}) || 2;
+	my $rate    = _audio_zone_num($f->{rate}, $f->{sample_rate}, $f->{sr}) || ($watch ? 16000 : 48000);
+	my $ch      = _audio_zone_num($f->{ch}, $f->{channels}, $f->{chans}) || ($watch ? 1 : 2);
 	my $zone    = defined $f->{zone} ? $f->{zone} : ($f->{bus} // $f->{room} // '');
 	$zone = '' if ref $zone;
 	my $id   = $f->{id} // $f->{node} // $rec->{name} // $rec->{hostname} // '';

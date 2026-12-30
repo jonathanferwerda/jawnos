@@ -201,7 +201,6 @@ struct ZoneDest {
     id: String,
     address: String,
     latency_ms: f64,
-    buffer_frames: usize,
     rate: u32,
     channels: usize,
 }
@@ -412,6 +411,10 @@ impl PatchSummary {
 pub struct Patchbay {
     /// The width the device actually granted, learned in [`Patchbay::prepared`].
     channels: usize,
+    /// The engine's sample rate, learned in [`Patchbay::prepared`]: a zone's
+    /// declared latency in ms becomes buffer frames at this rate (the bus is
+    /// placed here before any rate conversion to the node).
+    rate: u32,
     period: usize,
     sources: Vec<Source>,
     /// The master rack: two independent chains (one per side), in the house's
@@ -1158,6 +1161,7 @@ impl Patchbay {
         let route_count = strips.len();
         Ok(Patchbay {
             channels: config_channels,
+            rate: 0,
             period: 0,
             sources,
             master,
@@ -1292,7 +1296,6 @@ impl Patchbay {
                     id: dest.id.clone(),
                     address: dest.address.clone(),
                     latency_ms: dest.latency_ms,
-                    buffer_frames: dest.buffer_frames,
                     rate: dest.rate,
                     channels: dest.channels,
                     stream,
@@ -1313,7 +1316,8 @@ impl Patchbay {
         if index >= self.zone_producers.len() || index >= self.zone_placements.len() {
             return;
         }
-        self.zone_placements[index] = Some(ZonePlacement::new(dest.buffer_frames));
+        let engine_rate = if self.rate > 0 { self.rate } else { 48_000 };
+        self.zone_placements[index] = Some(ZonePlacement::new(buffer_frames(dest.latency_ms, engine_rate)));
         self.zone_producers[index] = Some(producer);
     }
 
@@ -1730,6 +1734,7 @@ impl Patchbay {
         }
         self.period = period;
         self.channels = channels;
+        self.rate = rate;
         // The device may grant fewer channels than the process was configured
         // for. A source on a channel that is gone is silent, exactly like one
         // the plan named for another machine.
@@ -1805,6 +1810,17 @@ impl Patchbay {
             *sink = vec![0.0; period.saturating_mul(2)];
         }
         self.zone_block = vec![0.0; period.saturating_mul(2)];
+        // A zone's declared latency is milliseconds, so its placement buffer
+        // is that many frames at the engine's rate, whatever rate the node
+        // itself plays at (the watch converts to 16 kHz after the placement).
+        for (index, dest) in self.zone_sinks.iter().enumerate() {
+            if let Some(dest) = dest {
+                if index < self.zone_placements.len() {
+                    self.zone_placements[index] =
+                        Some(ZonePlacement::new(buffer_frames(dest.latency_ms, rate)));
+                }
+            }
+        }
         self.mix = vec![0.0; period.saturating_mul(2)];
         self.voice_state = self
             .sources
@@ -2714,7 +2730,6 @@ fn zone_dest(id: &str, object: &Object) -> Option<ZoneDest> {
         id: id.to_string(),
         address,
         latency_ms,
-        buffer_frames: buffer_frames(latency_ms, rate),
         rate,
         channels,
     })
@@ -3800,7 +3815,9 @@ mod tests {
         let (index, target) = &wanted[0];
         assert_eq!(target.id, "amp");
         assert_eq!(target.address, "192.168.1.50:7060");
-        assert_eq!(target.buffer_frames, 2_400, "50 ms at 48 kHz");
+        assert_eq!(target.latency_ms, 50.0, "the declared latency");
+        assert_eq!(target.rate, 48_000, "the amp's declared rate");
+        assert_eq!(target.channels, 2, "the amp is stereo");
         assert_eq!(target.stream, jawn_audio::zone::ZONE_STREAM_BASE);
 
         patchbay.prepared(48_000, 16, 2).expect("prepare");
@@ -3839,6 +3856,52 @@ mod tests {
                 .iter()
                 .all(|sample| (*sample - bus).abs() < 1e-5),
             "every later frame is the bus exactly the declared latency behind"
+        );
+    }
+
+    #[test]
+    fn a_watch_sink_is_16k_mono_and_places_at_the_engine_rate() {
+        let mut patchbay = bay(
+            r#"{
+                "sources":[{"id":"in0","kind":"input","channel":0}],
+                "buses":[{"id":"house"}],
+                "sinks":[{"id":"watch1","kind":"zone","address":"192.168.1.60:7061","latency_ms":80,"rate":16000,"channels":1}],
+                "routes":[
+                    {"from":"in0","to":"house"},
+                    {"from":"house","to":"watch1"}
+                ]
+            }"#,
+        );
+        assert_eq!(patchbay.summary().bound_sinks, 1);
+        let wanted = patchbay.wants_zone();
+        assert_eq!(wanted.len(), 1);
+        let (index, target) = &wanted[0];
+        assert_eq!(target.rate, 16_000, "the watch's declared rate");
+        assert_eq!(target.channels, 1, "the watch is mono");
+
+        patchbay.prepared(48_000, 16, 2).expect("prepare");
+        let (producer, consumer) =
+            jawn_audio::monbus::MonitorBus::new(jawn_audio::monbus::MIN_FRAMES);
+        patchbay.attach_zone_output(*index, Arc::new(producer));
+        let input = [0.5f32; 32];
+        let mut output = [0.0f32; 32];
+        let mut heard: Vec<f32> = Vec::new();
+        let mut pop = vec![0.0f32; 32];
+        // 80 ms at the engine's 48 kHz is 3840 frames: 240 blocks of 16.
+        for _ in 0..240 {
+            patchbay.block_f32(&input, &mut output).expect("run");
+            let got = consumer.pop(&mut pop);
+            heard.extend_from_slice(&pop[..got * 2]);
+        }
+        assert!(
+            heard.iter().all(|sample| *sample == 0.0),
+            "the declared buffer is still warming"
+        );
+        patchbay.block_f32(&input, &mut output).expect("run");
+        let got = consumer.pop(&mut pop);
+        assert!(
+            got > 0 && pop[..got * 2].iter().any(|sample| sample.abs() > 1e-6),
+            "the bus arrives after the declared latency, at the engine rate"
         );
     }
 

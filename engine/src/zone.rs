@@ -111,8 +111,10 @@ pub struct ZoneTarget {
     pub id: String,
     pub address: String,
     pub latency_ms: f64,
-    pub buffer_frames: usize,
+    /// The rate the node plays at: the watch (class E) is 16 kHz; the engine
+    /// converts from its own rate before packetizing.
     pub rate: u32,
+    /// The node's channel count: 1 for the watch, 2 for an amp.
     pub channels: usize,
     pub stream: u16,
 }
@@ -180,6 +182,125 @@ impl ZonePlacement {
     }
 }
 
+/// The last step before the wire for a zone: the engine's block is stereo at
+/// the engine rate, while the node plays at its own declared rate and channel
+/// count (the watch, E class, is 16 kHz mono — `jw_10_playback.ino`). The
+/// placement still happens at the engine rate (a declared latency in ms is the
+/// same number of milliseconds at any rate); this converter is a box-averaged
+/// decimator (linear interpolation when the target is higher) that carries its
+/// fractional phase across blocks, so a long run keeps the rate exact: 48 kHz
+/// in gives 16 kHz out with three input frames per output frame and no drift.
+#[derive(Clone, Debug)]
+pub struct ZoneConverter {
+    from_rate: u32,
+    to_rate: u32,
+    to_channels: usize,
+    /// Pending interleaved stereo input frames at `from_rate`.
+    pending: Vec<f32>,
+    /// Fractional input-frame position of the next output frame.
+    position: f64,
+}
+
+impl ZoneConverter {
+    pub fn new(from_rate: u32, to_rate: u32, to_channels: usize) -> Self {
+        ZoneConverter {
+            from_rate: from_rate.max(1),
+            to_rate: to_rate.max(1),
+            to_channels: to_channels.clamp(1, 2),
+            pending: Vec::new(),
+            position: 0.0,
+        }
+    }
+
+    /// Convert one stereo block at the engine rate and append the result
+    /// (interleaved at `to_channels`, `to_rate`) to `out`.
+    pub fn convert(&mut self, block: &[f32], out: &mut Vec<f32>) {
+        self.pending.extend_from_slice(block);
+        let frames = self.pending.len() / 2;
+        if frames == 0 {
+            return;
+        }
+        if self.from_rate == self.to_rate {
+            for frame in 0..frames {
+                let left = self.pending[frame * 2];
+                let right = self.pending[frame * 2 + 1];
+                if self.to_channels == 1 {
+                    out.push((left + right) * 0.5);
+                } else {
+                    out.push(left);
+                    out.push(right);
+                }
+            }
+            self.pending.clear();
+            return;
+        }
+        let step = f64::from(self.from_rate) / f64::from(self.to_rate);
+        if step < 1.0 {
+            loop {
+                let start = self.position.floor() as usize;
+                if start + 1 >= frames {
+                    break;
+                }
+                let frac = (self.position - start as f64) as f32;
+                let left = self.pending[start * 2] * (1.0 - frac)
+                    + self.pending[(start + 1) * 2] * frac;
+                let right = self.pending[start * 2 + 1] * (1.0 - frac)
+                    + self.pending[(start + 1) * 2 + 1] * frac;
+                if self.to_channels == 1 {
+                    out.push((left + right) * 0.5);
+                } else {
+                    out.push(left);
+                    out.push(right);
+                }
+                self.position += step;
+            }
+        } else {
+            loop {
+                let start = self.position.floor() as usize;
+                let end = (self.position + step).ceil() as usize;
+                if end == 0 {
+                    break;
+                }
+                let last = end - 1;
+                if last >= frames {
+                    break;
+                }
+                let mut left = 0.0f32;
+                let mut right = 0.0f32;
+                let mut weight = 0.0f32;
+                for k in start..=last {
+                    let a = (k as f64).max(self.position);
+                    let b = ((k + 1) as f64).min(self.position + step);
+                    let w = b - a;
+                    if w <= 0.0 {
+                        continue;
+                    }
+                    left += self.pending[k * 2] * w as f32;
+                    right += self.pending[k * 2 + 1] * w as f32;
+                    weight += w as f32;
+                }
+                if weight > 0.0 {
+                    left /= weight;
+                    right /= weight;
+                }
+                if self.to_channels == 1 {
+                    out.push((left + right) * 0.5);
+                } else {
+                    out.push(left);
+                    out.push(right);
+                }
+                self.position += step;
+            }
+        }
+        let consumed = self.position.floor() as usize;
+        if consumed > 0 {
+            let drop = consumed.min(frames);
+            self.pending.drain(..drop * 2);
+            self.position -= drop as f64;
+        }
+    }
+}
+
 /// What a zone sender has done, for a status line and for tests.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ZoneReport {
@@ -218,10 +339,16 @@ pub struct ZoneSender {
 }
 
 impl ZoneSender {
-    /// Start sending `consumer`'s placed stereo blocks to `target`'s address.
-    /// An address the kernel rejects is a start error; a send that fails later
-    /// is counted and retried on the next datagram, never a stopped thread.
-    pub fn start(target: ZoneTarget, consumer: Consumer) -> Result<ZoneSender, String> {
+    /// Start sending `consumer`'s placed stereo blocks to `target`'s address,
+    /// converting from the engine's `engine_rate` to the node's declared rate
+    /// and channel count. An address the kernel rejects is a start error; a
+    /// send that fails later is counted and retried on the next datagram,
+    /// never a stopped thread.
+    pub fn start(
+        target: ZoneTarget,
+        consumer: Consumer,
+        engine_rate: u32,
+    ) -> Result<ZoneSender, String> {
         let address = parse_address(&target.address)?;
         let socket = UdpSocket::bind("0.0.0.0:0")
             .map_err(|error| format!("cannot open the zone socket: {error}"))?;
@@ -231,7 +358,17 @@ impl ZoneSender {
         let thread_counters = Arc::clone(&counters);
         let handle = thread::Builder::new()
             .name(format!("jawn-audio-zone-{}", target.id))
-            .spawn(move || run_zone_sender(target, address, socket, consumer, thread_stop, thread_counters))
+            .spawn(move || {
+                run_zone_sender(
+                    target,
+                    address,
+                    socket,
+                    consumer,
+                    engine_rate,
+                    thread_stop,
+                    thread_counters,
+                )
+            })
             .map_err(|error| format!("cannot start the zone sender thread: {error}"))?;
         Ok(ZoneSender {
             stop,
@@ -265,16 +402,25 @@ fn run_zone_sender(
     address: SocketAddr,
     socket: UdpSocket,
     consumer: Consumer,
+    engine_rate: u32,
     stop: Arc<AtomicBool>,
     counters: Arc<ZoneCounters>,
 ) {
     let channels = target.channels.clamp(1, 2);
-    let block_samples = ZONE_DATAGRAM_FRAMES * 2;
+    let engine_block = ZONE_DATAGRAM_FRAMES * 2;
+    let wire_block = ZONE_DATAGRAM_FRAMES * channels;
     let payload_len = ZONE_DATAGRAM_FRAMES * channels * 2;
-    let mut pop_buf = vec![0.0f32; block_samples];
-    let mut pending: Vec<f32> = Vec::with_capacity(block_samples * 2);
+    let mut pop_buf = vec![0.0f32; engine_block];
+    let mut converted: Vec<f32> = Vec::with_capacity(engine_block * 2);
+    let mut wire: Vec<f32> = Vec::with_capacity(wire_block * 2);
     let mut payload: Vec<u8> = Vec::with_capacity(payload_len);
     let mut datagram = vec![0u8; HEADER_LEN + payload_len];
+    let mut converter = ZoneConverter::new(engine_rate, target.rate, channels);
+    let codec = if target.rate == 16_000 {
+        Codec::Pcm16k
+    } else {
+        Codec::Pcm16
+    };
     let mut seq: u32 = 0;
     let mut master: u64 = 0;
 
@@ -285,22 +431,17 @@ fn run_zone_sender(
             thread::sleep(Duration::from_millis(1));
             continue;
         }
-        pending.extend_from_slice(&pop_buf[..got * 2]);
-        while pending.len() >= block_samples {
+        converted.clear();
+        converter.convert(&pop_buf[..got * 2], &mut converted);
+        wire.extend_from_slice(&converted);
+        while wire.len() >= wire_block {
             payload.clear();
-            if channels == 1 {
-                for frame in pending[..block_samples].chunks(2) {
-                    let mono = (frame[0] + frame[1]) * 0.5;
-                    payload.extend_from_slice(&to_i16(mono).to_le_bytes());
-                }
-            } else {
-                for sample in &pending[..block_samples] {
-                    payload.extend_from_slice(&to_i16(*sample).to_le_bytes());
-                }
+            for sample in &wire[..wire_block] {
+                payload.extend_from_slice(&to_i16(*sample).to_le_bytes());
             }
-            pending.drain(..block_samples);
+            wire.drain(..wire_block);
             let header = Header {
-                codec: Codec::Pcm16,
+                codec,
                 flags: 0,
                 session: 0,
                 stream: target.stream,
@@ -434,12 +575,11 @@ mod tests {
             id: "amp1".to_string(),
             address,
             latency_ms: 50.0,
-            buffer_frames: 2_400,
             rate: 48_000,
             channels: 2,
             stream: ZONE_STREAM_BASE,
         };
-        let sender = ZoneSender::start(target, consumer).expect("start sender");
+        let sender = ZoneSender::start(target, consumer, 48_000).expect("start sender");
         let block = ramp(0, ZONE_DATAGRAM_FRAMES);
         assert_eq!(producer.push(&block), 0, "the ring accepted the block");
         let mut buf = [0u8; 2048];
@@ -468,7 +608,7 @@ mod tests {
     }
 
     #[test]
-    fn a_mono_zone_gets_one_channel_of_the_sum() {
+    fn the_watch_gets_the_bus_resampled_to_16k_mono() {
         let socket = UdpSocket::bind("127.0.0.1:0").expect("bind receiver");
         socket
             .set_read_timeout(Some(Duration::from_secs(3)))
@@ -479,13 +619,14 @@ mod tests {
             id: "watch1".to_string(),
             address,
             latency_ms: 80.0,
-            buffer_frames: 3_840,
-            rate: 48_000,
+            rate: 16_000,
             channels: 1,
             stream: zone_stream(2).unwrap(),
         };
-        let sender = ZoneSender::start(target, consumer).expect("start sender");
-        let mut block = vec![0.5f32; ZONE_DATAGRAM_FRAMES * 2];
+        let sender = ZoneSender::start(target, consumer, 48_000).expect("start sender");
+        // Three engine frames per watch frame: 768 engine frames are 256
+        // watch frames, one datagram.
+        let mut block = vec![0.5f32; ZONE_DATAGRAM_FRAMES * 3 * 2];
         for frame in block.chunks_mut(2) {
             frame[1] = 0.25;
         }
@@ -493,6 +634,7 @@ mod tests {
         let mut buf = [0u8; 2048];
         let (len, _from) = socket.recv_from(&mut buf).expect("a datagram arrived");
         let (header, offset) = crate::decode(&buf[..len]).expect("header");
+        assert_eq!(header.codec, Codec::Pcm16k, "the watch feed is 16 kHz PCM");
         assert_eq!(header.channels, 1);
         assert_eq!(header.stream, zone_stream(2).unwrap());
         assert_eq!(len, HEADER_LEN + ZONE_DATAGRAM_FRAMES * 2);
@@ -500,7 +642,40 @@ mod tests {
         // (0.5 + 0.25) / 2 = 0.375 of full scale.
         let expected = (0.375f32 * 32_767.0).round() as i16;
         assert!((sample - expected).abs() <= 1, "{sample} vs {expected}");
+        assert_eq!(sender.counters().snapshot().frames, ZONE_DATAGRAM_FRAMES as u64);
         drop(sender);
+    }
+
+    #[test]
+    fn the_converter_decimates_48k_to_16k_without_drift() {
+        let mut converter = ZoneConverter::new(48_000, 16_000, 1);
+        let mut out: Vec<f32> = Vec::new();
+        let block = vec![0.25f32; 2 * 100];
+        for _ in 0..30 {
+            converter.convert(&block, &mut out);
+        }
+        // 3000 input frames are exactly 1000 output frames, even across
+        // blocks that are not a whole number of output frames.
+        assert_eq!(out.len(), 1000);
+        assert!(out.iter().all(|s| (*s - 0.25).abs() < 1e-6));
+    }
+
+    #[test]
+    fn the_converter_averages_across_the_step_window() {
+        let mut converter = ZoneConverter::new(48_000, 16_000, 1);
+        let mut out: Vec<f32> = Vec::new();
+        let mut block = Vec::new();
+        for frame in 0..60 {
+            let v = if frame % 2 == 0 { 0.0f32 } else { 1.0 };
+            block.push(v);
+            block.push(v);
+        }
+        converter.convert(&block, &mut out);
+        assert_eq!(out.len(), 20, "20 windows of 3 frames in 60 input frames");
+        for (i, v) in out.iter().enumerate() {
+            let want = if i % 2 == 0 { 1.0 / 3.0 } else { 2.0 / 3.0 };
+            assert!((*v - want).abs() < 1e-5, "frame {i}: {v} want {want}");
+        }
     }
 
     #[test]
@@ -510,12 +685,11 @@ mod tests {
             id: "amp1".to_string(),
             address: "127.0.0.1:9".to_string(),
             latency_ms: 50.0,
-            buffer_frames: 2_400,
             rate: 48_000,
             channels: 2,
             stream: ZONE_STREAM_BASE,
         };
-        let mut sender = ZoneSender::start(target, consumer).expect("start sender");
+        let mut sender = ZoneSender::start(target, consumer, 48_000).expect("start sender");
         let _ = producer;
         sender.stop();
         // A second stop is a no-op and the sender never panicked.

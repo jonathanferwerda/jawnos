@@ -192,7 +192,10 @@ and serve without `fork`/PTY/UNIX sockets, native Windows is a rewrite, and the 
   shapes and exposes parsers for fixtures. Windows has `ipconfig`/`Get-Net*` and `netstat -ano`
   (its backend is P3).
 - mDNS: `avahi-browse`/`avahi-publish-service` live in `lib/JawnOS/Platform/Mdns.pm`, called by
-  `Edt.pm` and `Network.pm`; Windows uses the DNS-SD/WinRT API in P3.
+  `Edt.pm` and `Network.pm`; Windows uses the DNS-SD/WinRT API in P3. The audio zone wire (P6,
+  `docs/studio-audio-roadmap.md`) uses the same module: `audio_record` and `$AUDIO_SERVICE`
+  (`_jawn._tcp`) recognise an amp (F) or the watch (E) TXT record for `Domain/Audio.pm`'s
+  `audio_zone_discover` and `audio_zone_publish_argv`.
 - Tailscale: the Windows service replaces the Linux `tailscale` binary; the
   interface filters need `Tailscale`. The in-app VPN controls
   (`Warehouse.pm:756+`, `scripts/jawnos_network.pl`) must call the platform CLI.

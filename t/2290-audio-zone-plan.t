@@ -46,7 +46,7 @@ is($found->{count}, 2, 'two audio zone nodes discovered');
 my %got = map { $_->{node} => $_ } @{ $found->{sinks} };
 is($got{amp1}{state}, 'active', 'the amp sink is active once routed');
 is($got{amp1}{buffer_frames}, 2400, '50 ms declared latency at 48 kHz');
-is($got{watch1}{buffer_frames}, 3840, '80 ms on the watch');
+is($got{watch1}{buffer_frames}, 1280, '80 ms at the watch 16 kHz -> 1280 frames');
 
 # --- the plan sink + its bus route ------------------------------------------
 my $entry = subs::audio_zone_plan_sink($amp, 'house');
@@ -118,6 +118,28 @@ is_deeply($txt,
 	'the amp TXT is what the classifier reads back');
 my $watch_txt = subs::audio_zone_txt($node{watch1});
 is($watch_txt->[1], 'role=watch', 'the watch advertises its own class');
+
+# --- the watch (class E) is the same bus, 16 kHz mono ------------------------
+my $watch_entry = subs::audio_zone_plan_sink($node{watch1}, 'house');
+is($watch_entry->{ok}, 1, 'the watch becomes a plan sink from the same declaration');
+is($watch_entry->{sink}{kind}, 'zone', 'the watch is a zone sink too');
+is($watch_entry->{sink}{rate}, 16000, 'the watch node defaults to its 16 kHz rate');
+is($watch_entry->{sink}{channels}, 1, 'and to mono, with no rate/ch in the TXT');
+is_deeply($watch_entry->{route},
+	{ from => 'house', to => 'watch1', gain => 1, pan => 0, mute => 0 },
+	'the same house bus reaches the watch with no second configuration');
+my $watch_plan = JawnOS::Audio::Plan::audio_plan_default();
+$watch_plan->{buses} = [ { id => 'house', label => 'House' } ];
+$watch_plan->{sinks} = [ $watch_entry->{sink} ];
+$watch_plan->{routes} = [ $watch_entry->{route} ];
+is(valid($watch_plan), 1, 'the watch zone sink validates in the same plan shape');
+is(subs::audio_zone_sink_state($node{watch1}, { routed => 0, idle_ms => 20_000 })->{state},
+	'idle_zero', 'an unrouted watch goes idle to zero');
+is(subs::audio_zone_sink_state($node{watch1}, { routed => 1, active => 1 })->{state},
+	'active', 'a routed active watch is active');
+is(JawnOS::Platform::Mdns::audio_record($records->[1]), 1, 'Mdns::audio_record accepts the watch TXT');
+is(JawnOS::Platform::Mdns::audio_record($records->[2]), 0,
+	'and skips a printer');
 
 my @argv = subs::audio_zone_publish_argv($amp);
 if (JawnOS::Platform::Mdns::available('publish')) {
