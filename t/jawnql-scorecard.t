@@ -455,7 +455,7 @@ if ($sql =~ /^\s*SELECT 1 AS x\s*$/i) {
 	print JSON::PP->new->utf8->encode({ error => 'no such table: nope' }), "\n";
 }
 PERL
-	my ($out, $exit) = run_cmd($^X, $scorecard, '--root', $work,
+	my ($out, $exit) = run_cmd($^X, $scorecard,
 		'--only', 'house', '--db', "house=$db_path", '--fixtures', $queries_fixture,
 		'--budgets', $generous_file, @no_corpus,
 		'--differential-json', $mini_golden, '--dialect', $mini_dialect,
@@ -480,7 +480,7 @@ local $/;
 <STDIN>;
 print JSON::PP->new->utf8->encode({ error => 'not implemented' }), "\n";
 PERL
-	my ($bout, $bexit) = run_cmd($^X, $scorecard, '--root', $work,
+	my ($bout, $bexit) = run_cmd($^X, $scorecard,
 		'--only', 'house', '--db', "house=$db_path", '--fixtures', $queries_fixture,
 		'--budgets', $generous_file, @no_corpus,
 		'--differential-json', $mini_golden, '--dialect', $mini_dialect,

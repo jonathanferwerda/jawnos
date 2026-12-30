@@ -775,6 +775,18 @@ with no gate regression; the cutover gate compares the live house snapshot befor
   joins/aggregates execution, the `JawnOS::DB` adapter and the remaining typed CRUD
   surface remain.
 
+- **Slice 3 bench remainder (2026-12-30, job 00000899):** `jawnql bench --db PATH --queries FILE
+  --profile NAME --repeat N --writes N --json` (`engine/crates/jawnql-cli/src/bench.rs` ->
+  `engine/crates/jawnql-bench/src/bench.rs`) emits the `jawnql-bench/1` document the scorecard
+  invokes. A std-only SQLite table-file reader (`engine/crates/jawnql-bench/src/sqlite.rs`) loads
+  the copy's fixture tables (projected columns, rowid aliases, overflow payloads) into typed
+  executor rows; samples bind `?` literals and supported query shapes run through
+  `jawnql-sql-parser` -> `jawnql-planner::lowering` -> `jawnql-exec` with SQLite-parity canonical
+  JSON + SHA-256 hashes. Unsupported shapes (aggregates, FTS virtual tables, unordered-LIMIT or
+  ORDER-BY-tie index-plan order, storage-backed writes/storage/startup) are explicit `pending`
+  gaps folded into pending gates by `scripts/jawnql_scorecard.pl` and recorded with measured
+  cells in `docs/jawnql-scorecard.md` slice 3 (13/21 supported query hashes match, 0 errors).
+
 ### Guide and voice retrieval
 
 Today the Guide and voice touch four derived stores (`docs/memory-index.md`): `Semantic.pm` /

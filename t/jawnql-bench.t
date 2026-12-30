@@ -1,4 +1,5 @@
-# tests-for: engine/crates/jawnql-bench/ engine/crates/jawnql-bench/src/lib.rs engine/crates/jawnql-bench/Cargo.toml
+#!/usr/bin/perl
+# tests-for: engine/crates/jawnql-bench/ engine/crates/jawnql-bench/src/lib.rs engine/crates/jawnql-bench/src/sqlite.rs engine/crates/jawnql-bench/src/bench.rs engine/crates/jawnql-bench/Cargo.toml engine/crates/jawnql-cli/src/bench.rs
 # covers:    the jawnql benchmark/measurement crate, and the crate's unit
 #            tests. Like the web/video/audio engine wrappers (t/2105,
 #            t/510, t/332), the cargo tests run here so they gate every

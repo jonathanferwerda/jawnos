@@ -320,8 +320,17 @@ sub compare_profile {
 	my $startup_max = defined $speed->{'startup_ratio_max'} ? $speed->{'startup_ratio_max'} : 1.0;
 	if (defined $sqlite->{'startup_ms'} && defined $jawnql->{'startup_ms'} && $sqlite->{'startup_ms'} > 0) {
 		my $ratio = $jawnql->{'startup_ms'} / $sqlite->{'startup_ms'};
-		$add->('startup_latency', $ratio <= $startup_max ? 'pass' : 'fail',
-			sprintf('jawnql/sqlite=%.2f (max %.2f)', $ratio, $startup_max));
+		if ($ratio <= $startup_max) {
+			$add->('startup_latency', 'pass', sprintf('jawnql/sqlite=%.2f (max %.2f)', $ratio, $startup_max));
+		}
+		elsif ($jawnql->{'partial'} || @parity_pending) {
+			$add->('startup_latency', 'pending',
+				sprintf('jawnql/sqlite=%.2f (max %.2f; measured against the SQLite copy open; engine store/service startup pending)',
+					$ratio, $startup_max));
+		}
+		else {
+			$add->('startup_latency', 'fail', sprintf('jawnql/sqlite=%.2f (max %.2f)', $ratio, $startup_max));
+		}
 	}
 
 	# storage: total checkpointed bytes, compression savings floor

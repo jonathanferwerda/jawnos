@@ -13,7 +13,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::Write as _;
 use std::path::PathBuf;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -255,10 +254,6 @@ fn order_info(sql: &str) -> OrderInfo {
     let mut tokens: Vec<(String, usize, usize)> = Vec::new();
     let chars: Vec<char> = sql.chars().collect();
     let mut i = 0usize;
-    let mut byte_pos = vec![0usize; chars.len() + 1];
-    for (idx, ch) in chars.iter().enumerate() {
-        byte_pos[idx + 1] = byte_pos[idx] + ch.len_utf8();
-    }
     let mut quote: Option<char> = None;
     while i < chars.len() {
         let ch = chars[i];
@@ -307,7 +302,6 @@ fn order_info(sql: &str) -> OrderInfo {
     }
     for window in tokens.windows(2) {
         if window[0].0 == "order" && window[1].0 == "by" {
-            let mut at = chars.len();
             let after = window[1].2;
             let mut j = after;
             while j < chars.len() && chars[j].is_whitespace() {
@@ -320,7 +314,6 @@ fn order_info(sql: &str) -> OrderInfo {
                 while j < chars.len() && chars[j] != close {
                     j += 1;
                 }
-                at = start;
                 let column: String = chars[start..j].iter().collect();
                 return OrderInfo { present: true, column: Some(column) };
             }
@@ -349,8 +342,6 @@ fn order_info(sql: &str) -> OrderInfo {
                 }
                 return OrderInfo { present: true, column: Some(first) };
             }
-            let _ = at;
-            let _ = byte_pos.len();
             return OrderInfo { present: true, column: None };
         }
     }
@@ -1133,9 +1124,6 @@ pub fn run_bench(opts: &BenchOptions) -> Result<String, String> {
                     map.insert("order_ties".to_string(), json!(true));
                 }
             }
-            if std::env::var_os("JAWNQL_BENCH_DEBUG_ROWS").is_some() {
-                map.insert("rows_preview".to_string(), json!(rows_canonical_json(&warm)));
-            }
         }
         query_results.insert(name, entry);
     }
@@ -1241,13 +1229,6 @@ pub fn summary_line(report_json: &str) -> String {
         correctness.get("queries_error").and_then(|v| v.as_u64()).unwrap_or(0),
         correctness.get("queries_skipped").and_then(|v| v.as_u64()).unwrap_or(0),
     )
-}
-
-#[allow(dead_code)]
-fn write_all(path: &std::path::Path, text: &str) -> Result<(), String> {
-    let mut file = fs::File::create(path).map_err(|e| format!("create: {e}"))?;
-    file.write_all(text.as_bytes()).map_err(|e| format!("write: {e}"))?;
-    Ok(())
 }
 
 #[cfg(test)]
