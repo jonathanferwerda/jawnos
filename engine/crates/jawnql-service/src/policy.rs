@@ -90,6 +90,34 @@ impl PowerState {
     pub fn on_external_power(&self) -> bool {
         matches!(self, PowerState::Mains | PowerState::Charging)
     }
+
+    /// Parse a `--power` value (`mains`/`ac`, `charging`, `battery` or
+    /// `battery:<percent>`).
+    pub fn from_config(text: &str) -> Result<Self, String> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "mains" | "ac" => Ok(PowerState::Mains),
+            "charging" => Ok(PowerState::Charging),
+            "battery" => Ok(PowerState::Battery(100)),
+            other => match other.strip_prefix("battery:") {
+                Some(percent) => percent
+                    .parse::<u8>()
+                    .map(|p| PowerState::Battery(p.min(100)))
+                    .map_err(|_| format!("battery percent must be 0-100 (got '{other}')")),
+                None => Err(format!(
+                    "unknown power state '{text}' (expected mains, charging or battery:<percent>)"
+                )),
+            },
+        }
+    }
+
+    /// Stable config text (round-trips through [`PowerState::from_config`]).
+    pub fn as_config(&self) -> String {
+        match self {
+            PowerState::Mains => "mains".to_string(),
+            PowerState::Charging => "charging".to_string(),
+            PowerState::Battery(percent) => format!("battery:{percent}"),
+        }
+    }
 }
 
 /// The resolved policy for one device class and power state.
@@ -396,6 +424,12 @@ mod tests {
         assert!(!policy_for(DeviceClass::Leaf, PowerState::Battery(90)).interactive_compression);
         assert_eq!(PowerState::Battery(30).percent(), Some(30));
         assert!(!PowerState::Battery(30).on_external_power());
+        assert_eq!(PowerState::from_config("ac").unwrap(), PowerState::Mains);
+        assert_eq!(PowerState::from_config("Charging").unwrap(), PowerState::Charging);
+        assert_eq!(PowerState::from_config("battery:40").unwrap(), PowerState::Battery(40));
+        assert_eq!(PowerState::Battery(40).as_config(), "battery:40");
+        assert_eq!(PowerState::Mains.as_config(), "mains");
+        assert!(PowerState::from_config("battery:abc").is_err());
     }
 
     #[test]

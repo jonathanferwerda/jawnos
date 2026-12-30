@@ -32,6 +32,7 @@ sub slurp {
 my $lib = slurp("$crate/src/lib.rs");
 my $cargo_toml = slurp("$crate/Cargo.toml");
 my $embedded = slurp("$crate/src/embedded.rs");
+my $foreground = slurp("$crate/src/foreground.rs");
 my $ops = slurp("$crate/src/ops.rs");
 my $policy = slurp("$crate/src/policy.rs");
 my $transport = slurp("$crate/src/transport.rs");
@@ -57,6 +58,13 @@ like($lib, qr/pub mod transport/, 'transport module is wired');
 like($lib, qr/pub mod embedded/, 'embedded handler module is wired');
 like($lib, qr/pub mod ops/, 'ops module is wired');
 like($lib, qr/pub mod policy/, 'policy module is wired');
+like($lib, qr/pub mod foreground/, 'foreground-service module is wired');
+like($foreground, qr/pub struct ForegroundService/, 'foreground controller is public');
+like($foreground, qr/pub struct ForegroundState/, 'foreground state is public');
+like($foreground, qr/pub fn read_state/, 'state file reader is public');
+like($foreground, qr/fn notification_text/, 'notification text is derived from state');
+like($foreground, qr/fn observe_power/, 'power observation drives the cache');
+like($foreground, qr/write_state_atomic/, 'state file is written atomically');
 like($lib, qr/ServiceError::Transport/, 'transport error variant is carried');
 like($lib, qr/Backup = 9/, 'Backup opcode is defined');
 like($lib, qr/Restore = 10/, 'Restore opcode is defined');
@@ -113,6 +121,8 @@ like($ops, qr/pub fn status_json/, 'status json renderer is public');
 like($main, qr/jawnqld/, 'daemon entry names jawnqld');
 like($main, qr/DbLock::acquire/, 'the daemon takes the exclusive database lock');
 like($main, qr/LocalServer::bind/, 'the daemon binds the local socket');
+like($main, qr/--state-file/, 'the daemon accepts a foreground state file');
+like($main, qr/ForegroundService::new/, 'the daemon starts the foreground controller');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

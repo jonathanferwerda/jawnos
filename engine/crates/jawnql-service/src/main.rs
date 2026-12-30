@@ -9,6 +9,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use jawnql_service::foreground;
 use jawnql_service::ops::{DbLock, KeyHolder};
 use jawnql_service::policy::{AdaptiveCache, DeviceClass, PowerState};
 use jawnql_service::{transport, ServiceCore, VERSION};
@@ -19,14 +20,16 @@ jawnqld — the local jawnql database service
 usage:
   jawnqld --db PATH --key-file PATH [--socket PATH]
           [--device-class server|member|leaf] [--key-hex HEX]
-          [--power mains|charging|battery:<percent>] [--json]
+          [--power mains|charging|battery:<percent>] [--state-file PATH] [--json]
   jawnqld --version | --help
 
 The daemon takes the exclusive <db>.lock, opens the encrypted store with the
 house key, binds the local socket (owner-only, default
 $XDG_RUNTIME_DIR/jawnqld.sock or ~/.president/jawnqld.sock) and serves
 connections in the foreground until interrupted. A second daemon on the same
-database is refused with SVC_DB_LOCKED.
+database is refused with SVC_DB_LOCKED. --state-file writes the phone
+foreground-service state (running, pid, device class, power, cache size) for
+the Android wrapper to read for its notification.
 ";
 
 struct Args {
@@ -36,6 +39,7 @@ struct Args {
     socket: Option<PathBuf>,
     device_class: DeviceClass,
     power: PowerState,
+    state_file: Option<PathBuf>,
     json: bool,
     help: bool,
     version: bool,
@@ -56,20 +60,7 @@ fn default_socket() -> PathBuf {
 }
 
 fn parse_power(text: &str) -> Result<PowerState, String> {
-    match text.trim().to_ascii_lowercase().as_str() {
-        "mains" | "ac" => Ok(PowerState::Mains),
-        "charging" => Ok(PowerState::Charging),
-        "battery" => Ok(PowerState::Battery(100)),
-        other => match other.strip_prefix("battery:") {
-            Some(percent) => percent
-                .parse::<u8>()
-                .map(|p| PowerState::Battery(p.min(100)))
-                .map_err(|_| format!("battery percent must be 0-100 (got '{other}')")),
-            None => Err(format!(
-                "unknown power state '{text}' (expected mains, charging or battery:<percent>)"
-            )),
-        },
-    }
+    PowerState::from_config(text)
 }
 
 fn parse_args(args: &[String]) -> Result<Args, String> {
@@ -80,6 +71,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         socket: None,
         device_class: DeviceClass::Member,
         power: PowerState::Mains,
+        state_file: None,
         json: false,
         help: false,
         version: false,
@@ -116,6 +108,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
                     out.device_class = DeviceClass::from_config(&value_for(name)?)?
                 }
                 "power" => out.power = parse_power(&value_for(name)?)?,
+                "state-file" => out.state_file = Some(PathBuf::from(value_for(name)?)),
                 other => return Err(format!("unknown option --{other}")),
             }
         } else {
@@ -163,6 +156,28 @@ fn run(args: &[String]) -> Result<String, (u8, String)> {
     let cache = AdaptiveCache::new(parsed.device_class, parsed.power);
     let policy = cache.policy();
 
+    // The phone foreground-service seam: write the state file an Android
+    // wrapper reads for its notification (decision 8); the same policy drives
+    // the cache size and maintenance gating (decision 17).
+    let mut foreground = match &parsed.state_file {
+        Some(path) => {
+            let mut service = foreground::ForegroundService::new(
+                path,
+                &db,
+                &socket,
+                parsed.device_class,
+                parsed.power,
+                std::process::id(),
+                foreground::now_ms(),
+            );
+            service
+                .start()
+                .map_err(|e| (1u8, format!("jawnqld: state file {}: {}", path.display(), e)))?;
+            Some(service)
+        }
+        None => None,
+    };
+
     let mut core = ServiceCore::new(handler, transport::os_seed());
     let ready = if parsed.json {
         format!(
@@ -191,9 +206,11 @@ fn run(args: &[String]) -> Result<String, (u8, String)> {
     eprint!("{ready}");
     // The lock lives for the whole serve loop.
     let _held = lock;
-    server
-        .serve(&mut core)
-        .map_err(|e| (1u8, format!("jawnqld: serve {}: {}\n", socket.display(), e)))?;
+    let served = server.serve(&mut core);
+    if let Some(service) = foreground.as_mut() {
+        let _ = service.stop();
+    }
+    served.map_err(|e| (1u8, format!("jawnqld: serve {}: {}\n", socket.display(), e)))?;
     Ok(String::new())
 }
 
@@ -228,6 +245,8 @@ mod tests {
             "phone".to_string(),
             "--power".to_string(),
             "battery:15".to_string(),
+            "--state-file".to_string(),
+            "/tmp/jawnqld.state".to_string(),
             "--json".to_string(),
         ];
         let parsed = parse_args(&args).unwrap();
@@ -235,6 +254,7 @@ mod tests {
         assert_eq!(parsed.power, PowerState::Battery(15));
         assert!(parsed.json);
         assert_eq!(parsed.socket, None);
+        assert_eq!(parsed.state_file, Some(std::path::PathBuf::from("/tmp/jawnqld.state")));
         let help = parse_args(&["--help".to_string()]).unwrap();
         assert!(help.help);
         assert_eq!(parse_power("mains").unwrap(), PowerState::Mains);

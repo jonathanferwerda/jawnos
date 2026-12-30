@@ -103,6 +103,58 @@ fn daemon_serves_a_session_and_holds_the_database_lock() {
 }
 
 #[test]
+fn daemon_writes_the_foreground_state_file() {
+    use jawnql_service::foreground::read_state;
+    use jawnql_service::policy::{DeviceClass, PowerState, MIB};
+
+    let dir = temp_dir("foreground");
+    let db = dir.join("house.jawnql");
+    let sock = dir.join("jawnqld.sock");
+    let state_path = dir.join("jawnqld.state");
+    let key_hex = "66".repeat(32);
+    let bin = env!("CARGO_BIN_EXE_jawnqld");
+
+    let mut child = Command::new(bin)
+        .arg("--db")
+        .arg(&db)
+        .arg("--key-hex")
+        .arg(&key_hex)
+        .arg("--socket")
+        .arg(&sock)
+        .arg("--device-class")
+        .arg("leaf")
+        .arg("--power")
+        .arg("battery:10")
+        .arg("--state-file")
+        .arg(&state_path)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn jawnqld");
+    wait_for_socket(&mut child, &sock);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !state_path.exists() && Instant::now() < deadline {
+        if let Ok(Some(status)) = child.try_wait() {
+            panic!("jawnqld exited before writing its state file: {status:?}");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let state = read_state(&state_path).expect("read the foreground state file");
+    assert!(state.running);
+    assert_eq!(state.pid, child.id());
+    assert_eq!(state.db, db.to_string_lossy());
+    assert_eq!(state.socket, sock.to_string_lossy());
+    assert_eq!(state.device_class, DeviceClass::Leaf);
+    assert_eq!(state.power, PowerState::Battery(10));
+    assert_eq!(state.cache_bytes, 4 * MIB);
+    assert!(!state.maintenance_allowed);
+    assert!(state.notification_text().contains("leaf"));
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn version_and_help_surface() {
     let bin = env!("CARGO_BIN_EXE_jawnqld");
     let version = Command::new(bin).arg("--version").output().expect("run jawnqld");

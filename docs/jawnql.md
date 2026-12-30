@@ -830,3 +830,29 @@ over a live socket and the live-database refusal) are green; `t/jawnql-service.t
 and `t/jawnql-storage-cli.t` pin the new surface. Remaining for slice 6:
 sharing the adaptive page cache inside the daemon loop, a phone
 foreground-service wrapper, and Windows named-pipe packaging.
+
+**Slice 6 service part 4 (2026-12-29, job 706, branch `agent/jawnql-service`).**
+Phone foreground-service seam (`engine/crates/jawnql-service/src/foreground.rs`,
+decisions 8 and 17):
+
+- `ForegroundState` is the line-oriented `key=value` state file (running, pid,
+  db, socket, device class, power state, resolved cache bytes, maintenance
+  allowance, updated_ms) with a `notification_text()` line for the Android
+  foreground notification; `ForegroundService` writes it atomically on start
+  and on every `observe_power`, resizes the `AdaptiveCache` to the new policy
+  (battery drop shrinks the cache and defers maintenance; mains/charging
+  allows it) and removes the file on stop.
+- `jawnqld --state-file PATH` starts the controller for the daemon
+  (`--device-class leaf --power battery:<pct>` on a phone) so a wrapper
+  outside this repository can read the state file for its notification; the
+  Android Java wrapper itself is not in this repo. `PowerState::from_config`/
+  `as_config` centralise the `mains`/`charging`/`battery:<percent>` spelling
+  shared by the daemon and the state file.
+
+Tests: 28 `jawnql-service` lib tests (state round-trip, atomic write/update/
+remove and the resized cache/policy), 2 `jawnqld` bin tests and 4 daemon
+integration tests (including a live daemon writing its state file with
+device class leaf, battery 10% and the 4 MiB cache) are green;
+`t/jawnql-service.t` pins the new surface. Remaining for slice 6: sharing the
+adaptive page cache inside the daemon loop, the Android Java wrapper around
+`--state-file` (outside this repo), and Windows named-pipe packaging.

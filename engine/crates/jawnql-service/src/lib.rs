@@ -40,6 +40,8 @@ use std::fmt;
 #[cfg(feature = "service")]
 pub mod embedded;
 #[cfg(feature = "service")]
+pub mod foreground;
+#[cfg(feature = "service")]
 pub mod ops;
 #[cfg(feature = "service")]
 pub mod policy;
