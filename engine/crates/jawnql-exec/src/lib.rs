@@ -41,6 +41,8 @@ pub const CRATE_NAME: &str = "jawnql-exec";
 /// Crate version from the package manifest.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+pub mod aggregate;
+pub mod join;
 pub mod path_scan;
 pub mod planner;
 pub mod store_scan;
@@ -61,6 +63,8 @@ pub enum ExecError {
     UnsupportedPlan(String),
     /// A column name is not in the compiled source layout.
     UnknownColumn(String),
+    /// A bare column name matches more than one joined source column.
+    AmbiguousColumn(String),
     /// An IndexLookup names an index the planner catalog does not have.
     UnknownIndex(String),
     /// A storage-backed scan failed (code delegated).
@@ -81,6 +85,7 @@ impl ExecError {
             ExecError::Function(inner) => inner.code(),
             ExecError::UnsupportedPlan(_) => "EXEC_UNSUPPORTED_PLAN",
             ExecError::UnknownColumn(_) => "EXEC_UNKNOWN_COLUMN",
+            ExecError::AmbiguousColumn(_) => "EXEC_AMBIGUOUS_COLUMN",
             ExecError::UnknownIndex(_) => "EXEC_UNKNOWN_INDEX",
             ExecError::Storage(inner) => inner.code,
             ExecError::UnsupportedValue(_) => "EXEC_UNSUPPORTED_VALUE",
@@ -98,6 +103,7 @@ impl fmt::Display for ExecError {
             ExecError::Function(inner) => write!(f, "{}", inner),
             ExecError::UnsupportedPlan(what) => write!(f, "unsupported planner plan: {}", what),
             ExecError::UnknownColumn(name) => write!(f, "no such column: {}", name),
+            ExecError::AmbiguousColumn(name) => write!(f, "ambiguous column name: {}", name),
             ExecError::UnknownIndex(name) => write!(f, "no such index: {}", name),
             ExecError::Storage(inner) => write!(f, "{}", inner),
             ExecError::UnsupportedValue(what) => write!(f, "unsupported value: {}", what),
@@ -231,6 +237,16 @@ pub struct AggSpec {
     pub column: Option<usize>,
 }
 
+/// One aggregate in an [`Plan::AggregateRows`] node whose argument is an
+/// arbitrary typed expression (None for COUNT(*), the row count).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AggArg {
+    /// Aggregate function name (`count`, `sum`, `avg`, `min`, `max`).
+    pub func: String,
+    /// Argument expression evaluated per member row, or None for COUNT(*).
+    pub arg: Option<Expr>,
+}
+
 /// Join kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JoinType {
@@ -281,6 +297,27 @@ pub enum Plan {
         group_by: Vec<usize>,
         /// Aggregate outputs after the group columns.
         aggregates: Vec<AggSpec>,
+    },
+    /// Nested-loop join with an arbitrary ON predicate over the
+    /// concatenated `[left..., right...]` row.
+    JoinLoop {
+        /// Left input.
+        left: Box<Plan>,
+        /// Right input.
+        right: Box<Plan>,
+        /// Inner or left join.
+        join_type: JoinType,
+        /// Join predicate (TRUE matches; NULL/0 does not).
+        predicate: Expr,
+    },
+    /// Group-by aggregation over typed group and argument expressions.
+    AggregateRows {
+        /// Input plan.
+        input: Box<Plan>,
+        /// Grouping expressions (output first, in order).
+        group_by: Vec<Expr>,
+        /// Aggregate outputs after the group expressions.
+        aggregates: Vec<AggArg>,
     },
     /// Stable sort; keys are (column, descending).
     Sort {
@@ -528,7 +565,7 @@ pub fn eval_expr(expr: &Expr, row: &[Value]) -> Result<Value, ExecError> {
 
 /// Join-key encoding: type-tagged, numeric-unifying (1 ≡ 1.0), with NULLs
 /// sharing one key (join equality still excludes NULL keys at match time).
-fn join_key(value: &Value) -> String {
+pub(crate) fn join_key(value: &Value) -> String {
     match value {
         Value::Null => "N;".to_string(),
         Value::Int(v) => format!("I{};", v),
@@ -630,6 +667,33 @@ fn execute_inner(
                 }
             }
             Ok((out, left_width + right_width))
+        }
+        Plan::JoinLoop {
+            left,
+            right,
+            join_type,
+            predicate,
+        } => {
+            let (left_rows, left_width) = execute_inner(left, tables)?;
+            let (right_rows, right_width) = execute_inner(right, tables)?;
+            let rows = join::nested_loop_join(
+                &left_rows,
+                &right_rows,
+                left_width,
+                right_width,
+                *join_type,
+                predicate,
+            )?;
+            Ok((rows, left_width + right_width))
+        }
+        Plan::AggregateRows {
+            input,
+            group_by,
+            aggregates,
+        } => {
+            let (rows, _) = execute_inner(input, tables)?;
+            let out = aggregate::aggregate_rows(&rows, group_by, aggregates)?;
+            Ok((out, group_by.len() + aggregates.len()))
         }
         Plan::Aggregate {
             input,

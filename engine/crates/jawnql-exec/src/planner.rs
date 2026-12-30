@@ -7,16 +7,29 @@
 //! literals to SQLite storage classes and turns planner nodes into executor
 //! nodes, refusing every unsupported node or expression explicitly rather
 //! than dropping a clause or its NULL semantics.
+//!
+//! Join and aggregate plans compile here too:
+//!
+//! * `Join` qualifies each side's columns with its source table (`table.col`,
+//!   or `table#2.col` for a self-join repetition), compiles the ON predicate
+//!   over the concatenated row and picks the equality hash join when the ON is
+//!   a simple cross-side equality, otherwise the nested-loop join.
+//! * `Aggregate` compiles each GROUP BY expression and aggregate argument as a
+//!   typed executor expression (`Plan::AggregateRows`), records them as
+//!   computed bindings so GROUP BY/HAVING/SELECT/ORDER expressions above the
+//!   node resolve to the aggregate output columns, and leaves HAVING as a
+//!   Filter over that output layout. DISTINCT aggregates and `total`/
+//!   `group_concat` stay explicitly refused.
 
 use jawnql_functions::Value;
 use jawnql_planner::catalog::Catalog;
 use jawnql_planner::{
-    BinOp as PlanBinOp, Expr as PlanExpr, OrderKey as PlanOrderKey, Plan as PlanNode,
-    UnOp as PlanUnOp,
+    AggKind, BinOp as PlanBinOp, Expr as PlanExpr, JoinKind as PlanJoinKind,
+    OrderKey as PlanOrderKey, Plan as PlanNode, UnOp as PlanUnOp,
 };
 use jawnql_types::Value as PlanValue;
 
-use crate::{BinOp, ExecError, Expr, Plan};
+use crate::{AggArg, BinOp, ExecError, Expr, JoinType, Plan};
 
 /// A compiled plan together with its output column names by position
 /// (`None` for a projected expression that has no column name).
@@ -26,8 +39,46 @@ pub struct CompiledPlan {
     pub columns: Vec<Option<String>>,
 }
 
-/// Compile one planner plan for execution against tables named by [`table`](Plan::Scan).
+/// Compile one planner plan for execution against tables named by [`PlanNode::Scan`].
 pub fn compile_plan(plan: &PlanNode, catalog: &Catalog) -> Result<CompiledPlan, ExecError> {
+    Ok(compile_node(plan, catalog)?.into_public())
+}
+
+/// Internal compilation result: the executor plan plus the scope its output
+/// rows expose (column names, precomputed aggregate/group expressions, and
+/// whether column names carry a join qualifier).
+struct CompiledNode {
+    plan: Plan,
+    columns: Vec<Option<String>>,
+    computed: Vec<(PlanExpr, usize)>,
+    qualified: bool,
+}
+
+impl CompiledNode {
+    fn scope(&self) -> Scope<'_> {
+        Scope {
+            columns: &self.columns,
+            computed: &self.computed,
+        }
+    }
+
+    fn into_public(self) -> CompiledPlan {
+        CompiledPlan {
+            plan: self.plan,
+            columns: self.columns,
+        }
+    }
+}
+
+/// What a node's output row layout offers to expressions above it.
+struct Scope<'a> {
+    columns: &'a [Option<String>],
+    /// Group and aggregate expressions computed by an Aggregate node, with
+    /// the output column index that holds their value.
+    computed: &'a [(PlanExpr, usize)],
+}
+
+fn compile_node(plan: &PlanNode, catalog: &Catalog) -> Result<CompiledNode, ExecError> {
     match plan {
         PlanNode::Scan { table, columns } => compile_scan(table, columns, catalog),
         PlanNode::IndexLookup {
@@ -49,51 +100,68 @@ pub fn compile_plan(plan: &PlanNode, catalog: &Catalog) -> Result<CompiledPlan, 
             catalog,
         ),
         PlanNode::Filter { input, predicate } => {
-            let inner = compile_plan(input, catalog)?;
-            let predicate = compile_expr(predicate, &inner.columns)?;
-            Ok(CompiledPlan {
+            let inner = compile_node(input, catalog)?;
+            let predicate = compile_expr_in(predicate, &inner.scope())?;
+            Ok(CompiledNode {
                 plan: Plan::Filter {
                     input: Box::new(inner.plan),
                     predicate,
                 },
                 columns: inner.columns,
+                computed: inner.computed,
+                qualified: inner.qualified,
             })
         }
         PlanNode::Project { input, columns } => {
-            let inner = compile_plan(input, catalog)?;
+            let inner = compile_node(input, catalog)?;
             let exprs = columns
                 .iter()
-                .map(|expr| compile_expr(expr, &inner.columns))
+                .map(|expr| compile_expr_in(expr, &inner.scope()))
                 .collect::<Result<Vec<_>, _>>()?;
             let names = columns.iter().map(output_name).collect();
-            Ok(CompiledPlan {
+            Ok(CompiledNode {
                 plan: Plan::Project {
                     input: Box::new(inner.plan),
                     exprs,
                 },
                 columns: names,
+                computed: Vec::new(),
+                qualified: false,
             })
         }
+        PlanNode::Join {
+            left,
+            right,
+            kind,
+            on,
+        } => compile_join(left, right, *kind, on, catalog),
+        PlanNode::Aggregate {
+            input,
+            group_by,
+            aggs,
+        } => compile_aggregate(input, group_by, aggs, catalog),
         PlanNode::Order { input, keys } => compile_order(input, keys, catalog),
         PlanNode::Limit {
             input,
             limit,
             offset,
         } => {
-            let inner = compile_plan(input, catalog)?;
+            let inner = compile_node(input, catalog)?;
             let count = usize::try_from(*limit).map_err(|_| {
                 ExecError::UnsupportedPlan("LIMIT exceeds the executable row count".to_string())
             })?;
             let offset = usize::try_from(*offset).map_err(|_| {
                 ExecError::UnsupportedPlan("OFFSET exceeds the executable row count".to_string())
             })?;
-            Ok(CompiledPlan {
+            Ok(CompiledNode {
                 plan: Plan::Limit {
                     input: Box::new(inner.plan),
                     count,
                     offset,
                 },
                 columns: inner.columns,
+                computed: inner.computed,
+                qualified: inner.qualified,
             })
         }
         PlanNode::Insert { .. } | PlanNode::Update { .. } | PlanNode::Delete { .. } => {
@@ -113,7 +181,7 @@ fn compile_scan(
     table: &str,
     columns: &[String],
     catalog: &Catalog,
-) -> Result<CompiledPlan, ExecError> {
+) -> Result<CompiledNode, ExecError> {
     let definition = catalog
         .table(table)
         .ok_or_else(|| ExecError::UnknownTable(table.to_string()))?;
@@ -124,25 +192,28 @@ fn compile_scan(
         .collect();
     let scan = Plan::Scan(table.to_string());
     if columns.is_empty() {
-        return Ok(CompiledPlan {
+        return Ok(CompiledNode {
             plan: scan,
             columns: layout,
+            computed: Vec::new(),
+            qualified: false,
         });
     }
     let mut exprs = Vec::with_capacity(columns.len());
     let mut names = Vec::with_capacity(columns.len());
     for name in columns {
-        let idx = find_column(&layout, name)
-            .ok_or_else(|| ExecError::UnknownColumn(name.clone()))?;
+        let idx = resolve_column(&layout, name)?;
         exprs.push(Expr::Column(idx));
         names.push(Some(name.clone()));
     }
-    Ok(CompiledPlan {
+    Ok(CompiledNode {
         plan: Plan::Project {
             input: Box::new(scan),
             exprs,
         },
         columns: names,
+        computed: Vec::new(),
+        qualified: false,
     })
 }
 
@@ -156,7 +227,7 @@ fn compile_index_lookup(
     upper: &Option<PlanValue>,
     upper_inclusive: bool,
     catalog: &Catalog,
-) -> Result<CompiledPlan, ExecError> {
+) -> Result<CompiledNode, ExecError> {
     let definition = catalog
         .table(table)
         .ok_or_else(|| ExecError::UnknownTable(table.to_string()))?;
@@ -234,9 +305,128 @@ fn compile_index_lookup(
         },
         None => scan,
     };
-    Ok(CompiledPlan {
+    Ok(CompiledNode {
         plan,
         columns: layout,
+        computed: Vec::new(),
+        qualified: false,
+    })
+}
+
+fn compile_join(
+    left: &PlanNode,
+    right: &PlanNode,
+    kind: PlanJoinKind,
+    on: &PlanExpr,
+    catalog: &Catalog,
+) -> Result<CompiledNode, ExecError> {
+    let mut left_node = compile_node(left, catalog)?;
+    let mut right_node = compile_node(right, catalog)?;
+    if !left_node.computed.is_empty() || !right_node.computed.is_empty() {
+        return Err(ExecError::UnsupportedPlan(
+            "join over an aggregate node".to_string(),
+        ));
+    }
+    let mut taken = used_prefixes(&left_node.columns);
+    qualify_source(left, &mut left_node, &mut taken)?;
+    qualify_source(right, &mut right_node, &mut taken)?;
+    let left_width = left_node.columns.len();
+    let right_width = right_node.columns.len();
+    let mut columns = left_node.columns.clone();
+    columns.extend(right_node.columns.iter().cloned());
+    let predicate = {
+        let scope = Scope {
+            columns: &columns,
+            computed: &[],
+        };
+        compile_expr_in(on, &scope)?
+    };
+    let join_type = match kind {
+        PlanJoinKind::Inner => JoinType::Inner,
+        PlanJoinKind::Left => JoinType::Left,
+        PlanJoinKind::Cross => JoinType::Inner,
+    };
+    let plan = match hash_join_keys(&predicate, left_width, right_width) {
+        Some((left_key, right_key)) => Plan::Join {
+            left: Box::new(left_node.plan),
+            right: Box::new(right_node.plan),
+            left_key,
+            right_key,
+            join_type,
+        },
+        None => Plan::JoinLoop {
+            left: Box::new(left_node.plan),
+            right: Box::new(right_node.plan),
+            join_type,
+            predicate,
+        },
+    };
+    Ok(CompiledNode {
+        plan,
+        columns,
+        computed: Vec::new(),
+        qualified: true,
+    })
+}
+
+fn compile_aggregate(
+    input: &PlanNode,
+    group_by: &[PlanExpr],
+    aggs: &[PlanExpr],
+    catalog: &Catalog,
+) -> Result<CompiledNode, ExecError> {
+    let inner = compile_node(input, catalog)?;
+    if !inner.computed.is_empty() {
+        return Err(ExecError::UnsupportedPlan(
+            "nested aggregate plan".to_string(),
+        ));
+    }
+    let mut group_exprs = Vec::with_capacity(group_by.len());
+    let mut columns = Vec::with_capacity(group_by.len() + aggs.len());
+    let mut computed = Vec::with_capacity(group_by.len() + aggs.len());
+    let mut aggregate_args = Vec::with_capacity(aggs.len());
+    {
+        let scope = inner.scope();
+        for (idx, expr) in group_by.iter().enumerate() {
+            if contains_plan_aggregate(expr) {
+                return Err(ExecError::UnsupportedPlan(
+                    "aggregate in GROUP BY".to_string(),
+                ));
+            }
+            group_exprs.push(compile_expr_in(expr, &scope)?);
+            columns.push(column_key(expr));
+            computed.push((expr.clone(), idx));
+        }
+        for (offset, expr) in aggs.iter().enumerate() {
+            let PlanExpr::Aggregate {
+                kind,
+                expr: argument,
+            } = expr
+            else {
+                return Err(ExecError::UnsupportedPlan(
+                    "Aggregate node output is not an aggregate expression".to_string(),
+                ));
+            };
+            let func = agg_kind_name(*kind);
+            let compiled_arg = compile_expr_in(argument, &scope)?;
+            aggregate_args.push(AggArg {
+                func: func.to_string(),
+                arg: Some(compiled_arg),
+            });
+            columns.push(None);
+            computed.push((expr.clone(), group_by.len() + offset));
+        }
+    }
+    let plan = Plan::AggregateRows {
+        input: Box::new(inner.plan),
+        group_by: group_exprs,
+        aggregates: aggregate_args,
+    };
+    Ok(CompiledNode {
+        plan,
+        columns,
+        computed,
+        qualified: false,
     })
 }
 
@@ -244,69 +434,125 @@ fn compile_order(
     input: &PlanNode,
     keys: &[PlanOrderKey],
     catalog: &Catalog,
-) -> Result<CompiledPlan, ExecError> {
+) -> Result<CompiledNode, ExecError> {
     // The planner lowers ORDER BY above Project and keeps the key's source
-    // column name. Sorting the source rows before projecting yields the same
+    // expression. Sorting the source rows before projecting yields the same
     // order and lets a key name a column the projection drops, as SQLite
     // allows; fall back to sorting the projected rows when a key cannot be
     // resolved from the source layout.
-    if let PlanNode::Project { input: source, columns } = input {
-        if let Ok(inner) = compile_plan(source, catalog) {
-            if let Ok(sort_keys) = resolve_sort_keys(keys, &inner.columns) {
-                let exprs = columns
-                    .iter()
-                    .map(|expr| compile_expr(expr, &inner.columns))
-                    .collect::<Result<Vec<_>, _>>()?;
-                let names = columns.iter().map(output_name).collect();
-                let sorted = Plan::Sort {
-                    input: Box::new(inner.plan),
-                    keys: sort_keys,
-                };
-                return Ok(CompiledPlan {
-                    plan: Plan::Project {
-                        input: Box::new(sorted),
-                        exprs,
-                    },
-                    columns: names,
-                });
+    if let PlanNode::Project {
+        input: source,
+        columns,
+    } = input
+    {
+        if let Ok(src) = compile_node(source, catalog) {
+            let project_exprs = columns
+                .iter()
+                .map(|expr| compile_expr_in(expr, &src.scope()))
+                .collect::<Result<Vec<_>, _>>();
+            if let Ok(exprs) = project_exprs {
+                if let Ok((sorted, _extra)) = sort_with_keys(src, keys) {
+                    let names = columns.iter().map(output_name).collect();
+                    return Ok(CompiledNode {
+                        plan: Plan::Project {
+                            input: Box::new(sorted),
+                            exprs,
+                        },
+                        columns: names,
+                        computed: Vec::new(),
+                        qualified: false,
+                    });
+                }
             }
         }
     }
-    let inner = compile_plan(input, catalog)?;
-    let sort_keys = resolve_sort_keys(keys, &inner.columns)?;
-    Ok(CompiledPlan {
-        plan: Plan::Sort {
-            input: Box::new(inner.plan),
-            keys: sort_keys,
-        },
-        columns: inner.columns,
+    let inner = compile_node(input, catalog)?;
+    let width = inner.columns.len();
+    let columns = inner.columns.clone();
+    let computed = inner.computed.clone();
+    let qualified = inner.qualified;
+    let (sorted, extra) = sort_with_keys(inner, keys)?;
+    let plan = if extra == 0 {
+        sorted
+    } else {
+        let exprs = (0..width).map(|idx| Expr::Column(idx)).collect();
+        Plan::Project {
+            input: Box::new(sorted),
+            exprs,
+        }
+    };
+    Ok(CompiledNode {
+        plan,
+        columns,
+        computed,
+        qualified,
     })
 }
 
-fn resolve_sort_keys(
+/// Sort `base` rows by `keys`. Keys that resolve to an output column (or a
+/// computed group/aggregate binding) sort directly; any other key expression
+/// is evaluated into appended columns before sorting, and the caller drops
+/// those extras.
+fn sort_with_keys(
+    base: CompiledNode,
     keys: &[PlanOrderKey],
-    layout: &[Option<String>],
-) -> Result<Vec<(usize, bool)>, ExecError> {
-    let mut resolved = Vec::with_capacity(keys.len());
-    for key in keys {
-        let PlanExpr::Column(name) = &key.expr else {
-            return Err(ExecError::UnsupportedPlan(
-                "ORDER BY expression that is not a column".to_string(),
-            ));
-        };
-        let idx =
-            find_column(layout, name).ok_or_else(|| ExecError::UnknownColumn(name.clone()))?;
-        resolved.push((idx, key.desc));
+) -> Result<(Plan, usize), ExecError> {
+    let width = base.columns.len();
+    let mut sort_keys = Vec::with_capacity(keys.len());
+    let mut extra_exprs: Vec<Expr> = Vec::new();
+    {
+        let scope = base.scope();
+        for key in keys {
+            if let Some(idx) = lookup_computed(&key.expr, scope.computed) {
+                sort_keys.push((idx, key.desc));
+                continue;
+            }
+            if let PlanExpr::Column(name) = &key.expr {
+                let idx = resolve_column(scope.columns, name)?;
+                sort_keys.push((idx, key.desc));
+                continue;
+            }
+            let expr = compile_expr_in(&key.expr, &scope)?;
+            sort_keys.push((width + extra_exprs.len(), key.desc));
+            extra_exprs.push(expr);
+        }
     }
-    Ok(resolved)
+    let extra = extra_exprs.len();
+    let sorted = if extra == 0 {
+        Plan::Sort {
+            input: Box::new(base.plan),
+            keys: sort_keys,
+        }
+    } else {
+        let mut exprs: Vec<Expr> = (0..width).map(|idx| Expr::Column(idx)).collect();
+        exprs.extend(extra_exprs);
+        Plan::Sort {
+            input: Box::new(Plan::Project {
+                input: Box::new(base.plan),
+                exprs,
+            }),
+            keys: sort_keys,
+        }
+    };
+    Ok((sorted, extra))
 }
 
 pub(crate) fn compile_expr(expr: &PlanExpr, layout: &[Option<String>]) -> Result<Expr, ExecError> {
+    let scope = Scope {
+        columns: layout,
+        computed: &[],
+    };
+    compile_expr_in(expr, &scope)
+}
+
+fn compile_expr_in(expr: &PlanExpr, scope: &Scope<'_>) -> Result<Expr, ExecError> {
+    if let Some(idx) = lookup_computed(expr, scope.computed) {
+        return Ok(Expr::Column(idx));
+    }
     match expr {
         PlanExpr::Literal(value) => Ok(Expr::Literal(convert_value(value)?)),
         PlanExpr::Column(name) => {
-            let idx = find_column(layout, name)
-                .ok_or_else(|| ExecError::UnknownColumn(name.clone()))?;
+            let idx = resolve_column(scope.columns, name)?;
             Ok(Expr::Column(idx))
         }
         PlanExpr::Binary { op, left, right } => {
@@ -338,13 +584,13 @@ pub(crate) fn compile_expr(expr: &PlanExpr, layout: &[Option<String>]) -> Result
                 }
             };
             Ok(Expr::Binary(
-                Box::new(compile_expr(left, layout)?),
+                Box::new(compile_expr_in(left, scope)?),
                 op,
-                Box::new(compile_expr(right, layout)?),
+                Box::new(compile_expr_in(right, scope)?),
             ))
         }
         PlanExpr::Unary { op, expr } => {
-            let inner = compile_expr(expr, layout)?;
+            let inner = compile_expr_in(expr, scope)?;
             match op {
                 PlanUnOp::Not => Ok(Expr::Not(Box::new(inner))),
                 PlanUnOp::BitNot => Ok(Expr::BitNot(Box::new(inner))),
@@ -366,12 +612,12 @@ pub(crate) fn compile_expr(expr: &PlanExpr, layout: &[Option<String>]) -> Result
             then,
             otherwise,
         } => Ok(Expr::Case {
-            when: Box::new(compile_expr(when, layout)?),
-            then: Box::new(compile_expr(then, layout)?),
-            otherwise: Box::new(compile_expr(otherwise, layout)?),
+            when: Box::new(compile_expr_in(when, scope)?),
+            then: Box::new(compile_expr_in(then, scope)?),
+            otherwise: Box::new(compile_expr_in(otherwise, scope)?),
         }),
         PlanExpr::Cast { expr, type_name } => Ok(Expr::Cast(
-            Box::new(compile_expr(expr, layout)?),
+            Box::new(compile_expr_in(expr, scope)?),
             type_name.clone(),
         )),
         PlanExpr::Function {
@@ -391,19 +637,136 @@ pub(crate) fn compile_expr(expr: &PlanExpr, layout: &[Option<String>]) -> Result
             }
             let args = args
                 .iter()
-                .map(|arg| compile_expr(arg, layout))
+                .map(|arg| compile_expr_in(arg, scope))
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(Expr::Func(name.clone(), args))
         }
-        PlanExpr::Aggregate { .. } => {
-            Err(ExecError::UnsupportedPlan("aggregate expression".to_string()))
-        }
+        PlanExpr::Aggregate { kind, .. } => Err(ExecError::UnsupportedPlan(format!(
+            "aggregate {} outside an Aggregate plan node",
+            agg_kind_name(*kind)
+        ))),
         PlanExpr::PathExtract { .. } => Err(ExecError::UnsupportedPlan(
             "document path extraction".to_string(),
         )),
         PlanExpr::Search { .. } => Err(ExecError::UnsupportedPlan(
             "search expression".to_string(),
         )),
+    }
+}
+
+fn lookup_computed(expr: &PlanExpr, computed: &[(PlanExpr, usize)]) -> Option<usize> {
+    computed
+        .iter()
+        .find(|(candidate, _)| candidate == expr)
+        .map(|(_, idx)| *idx)
+}
+
+fn contains_plan_aggregate(expr: &PlanExpr) -> bool {
+    match expr {
+        PlanExpr::Aggregate { .. } => true,
+        PlanExpr::PathExtract { doc, .. } => contains_plan_aggregate(doc),
+        PlanExpr::Binary { left, right, .. } => {
+            contains_plan_aggregate(left) || contains_plan_aggregate(right)
+        }
+        PlanExpr::Unary { expr, .. } => contains_plan_aggregate(expr),
+        PlanExpr::Case {
+            when,
+            then,
+            otherwise,
+        } => {
+            contains_plan_aggregate(when)
+                || contains_plan_aggregate(then)
+                || contains_plan_aggregate(otherwise)
+        }
+        PlanExpr::Cast { expr, .. } => contains_plan_aggregate(expr),
+        PlanExpr::Function { args, .. } => args.iter().any(contains_plan_aggregate),
+        PlanExpr::Literal(_) | PlanExpr::Column(_) | PlanExpr::Search { .. } => false,
+    }
+}
+
+fn agg_kind_name(kind: AggKind) -> &'static str {
+    match kind {
+        AggKind::Count => "count",
+        AggKind::Sum => "sum",
+        AggKind::Avg => "avg",
+        AggKind::Min => "min",
+        AggKind::Max => "max",
+    }
+}
+
+fn qualify_source(
+    node: &PlanNode,
+    compiled: &mut CompiledNode,
+    taken: &mut Vec<String>,
+) -> Result<(), ExecError> {
+    if compiled.qualified {
+        return Ok(());
+    }
+    let table = source_table_name(node).ok_or_else(|| {
+        ExecError::UnsupportedPlan("join input is not a table scan".to_string())
+    })?;
+    let prefix = next_qualifier(table, taken);
+    for column in &mut compiled.columns {
+        if let Some(name) = column {
+            *name = format!("{prefix}.{name}");
+        }
+    }
+    taken.push(prefix);
+    compiled.qualified = true;
+    Ok(())
+}
+
+fn source_table_name(node: &PlanNode) -> Option<&str> {
+    match node {
+        PlanNode::Scan { table, .. } => Some(table.as_str()),
+        PlanNode::IndexLookup { table, .. } => Some(table.as_str()),
+        PlanNode::Filter { input, .. } => source_table_name(input),
+        _ => None,
+    }
+}
+
+fn used_prefixes(columns: &[Option<String>]) -> Vec<String> {
+    let mut prefixes: Vec<String> = Vec::new();
+    for column in columns.iter().flatten() {
+        if let Some((prefix, _)) = column.split_once('.') {
+            if !prefixes.iter().any(|existing| existing == prefix) {
+                prefixes.push(prefix.to_string());
+            }
+        }
+    }
+    prefixes
+}
+
+fn next_qualifier(table: &str, taken: &[String]) -> String {
+    let repeats = format!("{table}#");
+    let occurrences = taken
+        .iter()
+        .filter(|prefix| *prefix == table || prefix.starts_with(&repeats))
+        .count();
+    if occurrences == 0 {
+        table.to_string()
+    } else {
+        format!("{table}#{}", occurrences + 1)
+    }
+}
+
+/// When the ON predicate is a plain cross-side column equality, use the
+/// executor's equality hash join; otherwise the nested-loop join evaluates
+/// the full predicate.
+fn hash_join_keys(predicate: &Expr, left_width: usize, right_width: usize) -> Option<(usize, usize)> {
+    let Expr::Binary(left, BinOp::Eq, right) = predicate else {
+        return None;
+    };
+    let (Expr::Column(a), Expr::Column(b)) = (&**left, &**right) else {
+        return None;
+    };
+    let right_range = left_width..left_width + right_width;
+    if *a < left_width && right_range.contains(b) {
+        Some((*a, b - left_width))
+    } else if *b < left_width && right_range.contains(a) {
+        Some((*b, a - left_width))
+    } else {
+        None
     }
 }
 
@@ -432,7 +795,7 @@ fn plain_index_column(
             "index {index} key {column:?} is an expression key, not a column"
         )));
     }
-    find_column(layout, column).ok_or_else(|| ExecError::UnknownColumn(column.to_string()))
+    resolve_column(layout, column)
 }
 
 fn combine_and(left: Option<Expr>, right: Expr) -> Expr {
@@ -444,13 +807,39 @@ fn combine_and(left: Option<Expr>, right: Expr) -> Expr {
 
 fn output_name(expr: &PlanExpr) -> Option<String> {
     match expr {
+        PlanExpr::Column(name) => Some(base_name(name).to_string()),
+        _ => None,
+    }
+}
+
+fn column_key(expr: &PlanExpr) -> Option<String> {
+    match expr {
         PlanExpr::Column(name) => Some(name.clone()),
         _ => None,
     }
 }
 
-fn find_column(layout: &[Option<String>], name: &str) -> Option<usize> {
-    layout.iter().position(|column| column.as_deref() == Some(name))
+fn base_name(name: &str) -> &str {
+    name.rsplit('.').next().unwrap_or(name)
+}
+
+fn resolve_column(layout: &[Option<String>], name: &str) -> Result<usize, ExecError> {
+    if let Some(idx) = layout.iter().position(|column| column.as_deref() == Some(name)) {
+        return Ok(idx);
+    }
+    if !name.contains('.') {
+        let mut matches = layout.iter().enumerate().filter_map(|(idx, column)| {
+            let column = column.as_deref()?;
+            let base = base_name(column);
+            (base == name).then_some(idx)
+        });
+        match (matches.next(), matches.next()) {
+            (Some(idx), None) => return Ok(idx),
+            (Some(_), Some(_)) => return Err(ExecError::AmbiguousColumn(name.to_string())),
+            _ => {}
+        }
+    }
+    Err(ExecError::UnknownColumn(name.to_string()))
 }
 
 fn is_aggregate_name(name: &str) -> bool {
@@ -544,6 +933,28 @@ mod tests {
             })
             .unwrap();
         catalog
+            .create_table(PlanTableDef {
+                name: "orders".to_string(),
+                columns: vec![
+                    PlanColumnDef {
+                        name: "oid".to_string(),
+                        ty: "INTEGER".to_string(),
+                        nullable: false,
+                    },
+                    PlanColumnDef {
+                        name: "user_id".to_string(),
+                        ty: "INTEGER".to_string(),
+                        nullable: true,
+                    },
+                    PlanColumnDef {
+                        name: "total".to_string(),
+                        ty: "INTEGER".to_string(),
+                        nullable: true,
+                    },
+                ],
+            })
+            .unwrap();
+        catalog
             .create_index(PlanIndexDef {
                 name: "items_ab".to_string(),
                 table: "items".to_string(),
@@ -583,6 +994,26 @@ mod tests {
             ],
         )
         .unwrap()
+    }
+
+    fn orders() -> Table {
+        Table::new(
+            "orders",
+            &["oid", "user_id", "total"],
+            vec![
+                vec![Value::Int(10), Value::Int(1), Value::Int(50)],
+                vec![Value::Int(11), Value::Int(1), Value::Real(25.0)],
+                vec![Value::Int(12), Value::Int(3), Value::Int(9)],
+            ],
+        )
+        .unwrap()
+    }
+
+    fn run(sql: &str, tables: &[Table]) -> Vec<Vec<Value>> {
+        let statement = jawnql_sql_parser::parse_statement(sql).unwrap();
+        let plan = jawnql_planner::lowering::lower_statement(&statement).unwrap();
+        let compiled = compile_plan(&plan, &catalog()).unwrap();
+        execute(&compiled.plan, tables).unwrap()
     }
 
     #[test]
@@ -695,15 +1126,155 @@ mod tests {
     }
 
     #[test]
+    fn compiles_inner_and_left_joins_through_the_planner() {
+        // Equality ON with an extra conjunct: the nested-loop join evaluates
+        // the whole predicate.
+        let inner = run(
+            "select u.name, o.total from users u join orders o on o.user_id = u.id and o.total >= 30 order by u.name",
+            &[users(), orders()],
+        );
+        assert_eq!(inner, vec![vec![t("amy"), Value::Int(50)]]);
+
+        // A simple cross-side equality takes the equality hash join; LEFT pads
+        // unmatched left rows with NULLs.
+        let left = run(
+            "select u.name, o.total from users u left join orders o on u.id = o.user_id order by u.id",
+            &[users(), orders()],
+        );
+        assert_eq!(
+            left,
+            vec![
+                vec![t("amy"), Value::Int(50)],
+                vec![t("amy"), Value::Real(25.0)],
+                vec![t("bo"), Value::Null],
+                vec![t("cy"), Value::Int(9)],
+                vec![t("di"), Value::Null],
+            ]
+        );
+    }
+
+    #[test]
+    fn self_join_qualifies_repeated_sources_and_refuses_ambiguity() {
+        let rows = run(
+            "select u.name, v.name from users u join users v on u.id = v.id where u.id = 1",
+            &[users()],
+        );
+        assert_eq!(rows, vec![vec![t("amy"), t("amy")]]);
+
+        let statement = jawnql_sql_parser::parse_statement(
+            "select name from users u join users v on u.id = v.id",
+        )
+        .unwrap();
+        let plan = jawnql_planner::lowering::lower_statement(&statement).unwrap();
+        let error = compile_plan(&plan, &catalog()).unwrap_err();
+        assert_eq!(error.code(), "EXEC_AMBIGUOUS_COLUMN");
+    }
+
+    #[test]
+    fn group_by_aggregates_count_sum_avg_min_max_execute() {
+        let rows = run(
+            "select city, count(*), sum(age), avg(age), min(age), max(age) from users group by city order by city",
+            &[users()],
+        );
+        assert_eq!(
+            rows,
+            vec![
+                vec![
+                    t("lyon"),
+                    Value::Int(2),
+                    Value::Int(51),
+                    Value::Real(25.5),
+                    Value::Int(17),
+                    Value::Int(34),
+                ],
+                vec![
+                    t("oslo"),
+                    Value::Int(2),
+                    Value::Int(52),
+                    Value::Real(52.0),
+                    Value::Int(52),
+                    Value::Int(52),
+                ],
+            ]
+        );
+    }
+
+    #[test]
+    fn having_filters_groups_by_aggregate_expressions() {
+        let rows = run(
+            "select city, sum(age) from users group by city having sum(age) > 51",
+            &[users()],
+        );
+        assert_eq!(rows, vec![vec![t("oslo"), Value::Int(52)]]);
+
+        let rows = run(
+            "select city, count(*) from users group by city having count(*) > 1 order by city",
+            &[users()],
+        );
+        assert_eq!(
+            rows,
+            vec![
+                vec![t("lyon"), Value::Int(2)],
+                vec![t("oslo"), Value::Int(2)],
+            ]
+        );
+
+        let rows = run(
+            "select city, count(*) from users group by city having count(*) > 2",
+            &[users()],
+        );
+        assert!(rows.is_empty());
+    }
+
+    #[test]
+    fn group_by_and_order_by_aliases_substitute_select_expressions() {
+        let rows = run(
+            "select age / 10 as bucket, count(*) as c from users group by bucket order by bucket",
+            &[users()],
+        );
+        assert_eq!(
+            rows,
+            vec![
+                vec![Value::Null, Value::Int(1)],
+                vec![Value::Int(1), Value::Int(1)],
+                vec![Value::Int(3), Value::Int(1)],
+                vec![Value::Int(5), Value::Int(1)],
+            ]
+        );
+    }
+
+    #[test]
+    fn aggregates_run_over_joined_rows_and_the_whole_table_group() {
+        let rows = run(
+            "select u.city, count(*) from users u join orders o on u.id = o.user_id group by u.city order by u.city",
+            &[users(), orders()],
+        );
+        assert_eq!(
+            rows,
+            vec![
+                vec![t("lyon"), Value::Int(2)],
+                vec![t("oslo"), Value::Int(1)],
+            ]
+        );
+
+        // No GROUP BY on an empty aggregate yields one row (count 0, sum NULL).
+        let rows = run(
+            "select count(*), sum(age) from users where id > 99",
+            &[users()],
+        );
+        assert_eq!(rows, vec![vec![Value::Int(0), Value::Null]]);
+    }
+
+    #[test]
     fn refuses_unsupported_plans_and_unknown_names() {
         let catalog = catalog();
-        let aggregate = PlanNode::Aggregate {
+        let path_extract = PlanNode::PathExtract {
             input: Box::new(PlanNode::scan("users")),
-            group_by: Vec::new(),
-            aggs: Vec::new(),
+            path: "a.b".to_string(),
+            alias: "ab".to_string(),
         };
         assert_eq!(
-            compile_plan(&aggregate, &catalog).unwrap_err().code(),
+            compile_plan(&path_extract, &catalog).unwrap_err().code(),
             "EXEC_UNSUPPORTED_PLAN"
         );
         let delete = PlanNode::Delete {
@@ -751,6 +1322,49 @@ mod tests {
         assert_eq!(
             compile_plan(&aggregate_fn, &catalog).unwrap_err().code(),
             "EXEC_UNSUPPORTED_PLAN"
+        );
+    }
+
+    #[test]
+    fn refuses_unsupported_join_and_aggregate_shapes() {
+        let catalog = catalog();
+        // RIGHT JOIN is refused at lowering.
+        let right_join = jawnql_sql_parser::parse_statement(
+            "select u.name from users u right join orders o on u.id = o.user_id",
+        )
+        .unwrap();
+        assert!(jawnql_planner::lowering::lower_statement(&right_join).is_err());
+
+        // DISTINCT aggregates and sum(*) are refused at lowering.
+        let distinct = jawnql_sql_parser::parse_statement(
+            "select count(distinct city) from users",
+        )
+        .unwrap();
+        assert!(jawnql_planner::lowering::lower_statement(&distinct).is_err());
+        let star_sum = jawnql_sql_parser::parse_statement("select sum(*) from users").unwrap();
+        assert!(jawnql_planner::lowering::lower_statement(&star_sum).is_err());
+
+        // An aggregate expression outside an Aggregate node is refused.
+        let direct = PlanNode::scan("users").project(vec![PlanExpr::Aggregate {
+            kind: AggKind::Count,
+            expr: Box::new(PlanExpr::lit(PlanValue::Int(1))),
+        }]);
+        assert_eq!(
+            compile_plan(&direct, &catalog).unwrap_err().code(),
+            "EXEC_UNSUPPORTED_PLAN"
+        );
+
+        // A non-aggregate column above a GROUP BY that does not group it is
+        // an unknown column in the aggregate output layout.
+        let ungrouped = PlanNode::Aggregate {
+            input: Box::new(PlanNode::scan("users")),
+            group_by: vec![PlanExpr::col("city")],
+            aggs: Vec::new(),
+        }
+        .project(vec![PlanExpr::col("age")]);
+        assert_eq!(
+            compile_plan(&ungrouped, &catalog).unwrap_err().code(),
+            "EXEC_UNKNOWN_COLUMN"
         );
     }
 }

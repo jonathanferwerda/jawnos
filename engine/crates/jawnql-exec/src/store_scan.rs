@@ -240,4 +240,108 @@ mod tests {
         .unwrap_err();
         assert_eq!(error.code(), "EXEC_UNSUPPORTED_VALUE");
     }
+
+    #[test]
+    fn joins_and_aggregates_over_persisted_rows() {
+        let path = temp_path("join");
+        let users_def = definition();
+        let orders_def = TableDef {
+            name: "orders".to_string(),
+            columns: vec![
+                ColumnDef {
+                    name: "oid".to_string(),
+                    type_name: "INTEGER".to_string(),
+                    nullable: false,
+                },
+                ColumnDef {
+                    name: "user_id".to_string(),
+                    type_name: "INTEGER".to_string(),
+                    nullable: true,
+                },
+                ColumnDef {
+                    name: "total".to_string(),
+                    type_name: "INTEGER".to_string(),
+                    nullable: true,
+                },
+            ],
+            root_page: 0,
+        };
+        let mut store = Store::create(&path, &KEY, 0, StoreOptions::default()).unwrap();
+        let mut users_dir = store.create_table_store().unwrap();
+        for (id, name, age) in [(1, "amy", Some(34)), (2, "bo", Some(17))] {
+            let (_page, next) = store
+                .table_insert(&users_def, users_dir, &row(id, name, age))
+                .unwrap();
+            users_dir = next;
+            store.commit().unwrap();
+        }
+        let mut orders_dir = store.create_table_store().unwrap();
+        for (oid, user_id, total) in [(10, 1, 50), (11, 1, 25), (12, 2, 9)] {
+            let order: Row = vec![
+                Some(PlanValue::Int(oid)),
+                Some(PlanValue::Int(user_id)),
+                Some(PlanValue::Int(total)),
+            ];
+            let (_page, next) = store
+                .table_insert(&orders_def, orders_dir, &order)
+                .unwrap();
+            orders_dir = next;
+            store.commit().unwrap();
+        }
+        drop(store);
+
+        let mut catalog = planner_catalog();
+        catalog
+            .create_table(PlanTableDef {
+                name: "orders".to_string(),
+                columns: vec![
+                    PlanColumnDef {
+                        name: "oid".to_string(),
+                        ty: "INTEGER".to_string(),
+                        nullable: false,
+                    },
+                    PlanColumnDef {
+                        name: "user_id".to_string(),
+                        ty: "INTEGER".to_string(),
+                        nullable: true,
+                    },
+                    PlanColumnDef {
+                        name: "total".to_string(),
+                        ty: "INTEGER".to_string(),
+                        nullable: true,
+                    },
+                ],
+            })
+            .unwrap();
+        let reopened = Store::open(&path, &KEY).unwrap();
+        let statement = jawnql_sql_parser::parse_statement(
+            "select u.name, count(*), sum(o.total) from users u left join orders o on u.id = o.user_id group by u.name order by u.name",
+        )
+        .unwrap();
+        let plan = jawnql_planner::lowering::lower_statement(&statement).unwrap();
+        let compiled = compile_plan(&plan, &catalog).unwrap();
+        let rows = execute_over_storage(
+            &compiled.plan,
+            &reopened,
+            &[
+                StorageSource {
+                    definition: &users_def,
+                    directory_page: users_dir,
+                },
+                StorageSource {
+                    definition: &orders_def,
+                    directory_page: orders_dir,
+                },
+            ],
+        )
+        .unwrap();
+        let text = |value: &str| Value::Text(value.to_string());
+        assert_eq!(
+            rows,
+            vec![
+                vec![text("amy"), Value::Int(2), Value::Int(75)],
+                vec![text("bo"), Value::Int(1), Value::Int(9)],
+            ]
+        );
+    }
 }

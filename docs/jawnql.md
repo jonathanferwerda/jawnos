@@ -839,6 +839,25 @@ with no gate regression; the cutover gate compares the live house snapshot befor
   gaps folded into pending gates by `scripts/jawnql_scorecard.pl` and recorded with measured
   cells in `docs/jawnql-scorecard.md` slice 3 (13/21 supported query hashes match, 0 errors).
 
+- **Slice 3 joins/aggregates execution increment (2026-12-30, job 00000897):**
+  `jawnql-planner::lowering` lowers INNER/LEFT joins (qualified columns carry their
+  table qualifier — `table#N` for a self-join repetition; RIGHT/FULL/NATURAL/USING
+  are explicit errors) and GROUP BY/HAVING plus COUNT/SUM/AVG/MIN/MAX calls into
+  `Expr::Aggregate` (COUNT(*) as `count(1)`, DISTINCT aggregates and `sum(*)`
+  refused; SELECT aliases substitute in GROUP BY/HAVING/ORDER BY).
+  `jawnql-exec::planner` compiles `Plan::Join` to the equality hash join when the ON
+  is a plain cross-side column equality and otherwise to `Plan::JoinLoop` (new
+  `join.rs` nested-loop join evaluating the typed ON predicate over the concatenated
+  row, LEFT padding unmatched left rows with NULLs); `Plan::Aggregate` compiles to
+  `Plan::AggregateRows` (new `aggregate.rs` evaluating group and aggregate argument
+  expressions per row, numeric-unifying grouping, first-seen group order) with
+  group/aggregate bindings resolving HAVING/SELECT/ORDER expressions and HAVING
+  lowered to a Filter over the aggregate output layout. ORDER BY arbitrary
+  expressions and aliases sort via appended key columns; an ambiguous bare join
+  column is refused as `EXEC_AMBIGUOUS_COLUMN`. The executor passes 38 tests and the
+  planner 33, including joins and grouped aggregates over persisted storage rows in
+  `t/jawnql-exec.t`.
+
 ### Guide and voice retrieval
 
 Today the Guide and voice touch four derived stores (`docs/memory-index.md`): `Semantic.pm` /

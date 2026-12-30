@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-exec/ engine/crates/jawnql-exec/src/lib.rs engine/crates/jawnql-exec/src/planner.rs engine/crates/jawnql-exec/src/store_scan.rs engine/crates/jawnql-exec/src/store_write.rs engine/crates/jawnql-exec/src/path_scan.rs engine/crates/jawnql-exec/Cargo.toml
+# tests-for: engine/crates/jawnql-exec/ engine/crates/jawnql-exec/src/lib.rs engine/crates/jawnql-exec/src/planner.rs engine/crates/jawnql-exec/src/store_scan.rs engine/crates/jawnql-exec/src/store_write.rs engine/crates/jawnql-exec/src/path_scan.rs engine/crates/jawnql-exec/src/join.rs engine/crates/jawnql-exec/src/aggregate.rs engine/crates/jawnql-exec/Cargo.toml
 # covers:    jawnql slice 4 (job 704, docs/jawnql.md) part 1 (executor):
 #            the logical Plan (scan/filter/project/hash join/group-by
 #            aggregate/sort/limit), Expr evaluation with SQL three-valued
@@ -76,6 +76,16 @@ like(slurp("$crate/src/store_write.rs"), qr/pub fn compile_delete\(/, 'DELETE pl
 like(slurp("$crate/src/store_write.rs"), qr/pub fn update_table\(/, 'direct typed UPDATE is public');
 like(slurp("$crate/src/store_write.rs"), qr/pub fn delete_from_table\(/, 'direct typed DELETE is public');
 like(slurp("$crate/src/store_write.rs"), qr/pub fn table_row_pages\(/, 'table row page listing is public');
+like($lib, qr/pub mod join;/, 'the nested-loop join module is public');
+like(slurp("$crate/src/join.rs"), qr/pub fn nested_loop_join\(/, 'nested-loop join execution is public');
+like($lib, qr/pub mod aggregate;/, 'the aggregate execution module is public');
+like(slurp("$crate/src/aggregate.rs"), qr/pub fn aggregate_rows\(/, 'expression group-by aggregate execution is public');
+like($lib, qr/AggregateRows/, 'expression-based group-by plan node is carried');
+like($lib, qr/JoinLoop/, 'nested-loop join plan node is carried');
+like($lib, qr/EXEC_AMBIGUOUS_COLUMN/, 'ambiguous-column stable code is carried');
+like($lib, qr/aggregates? (?:in|over|with)|AggregateRows/i, 'aggregate execution is documented');
+like(slurp("$crate/src/planner.rs"), qr/Plan::JoinLoop/, 'planner join plans compile to the nested-loop join');
+like(slurp("$crate/src/planner.rs"), qr/Plan::AggregateRows/, 'planner aggregate plans compile to expression aggregate execution');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

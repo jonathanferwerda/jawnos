@@ -1,0 +1,127 @@
+//! Expression-based group-by and aggregate execution (GROUP BY / HAVING).
+//!
+//! [`Plan::AggregateRows`](crate::Plan::AggregateRows) evaluates typed group
+//! expressions and aggregate argument expressions per input row, groups by the
+//! evaluated key (numeric-unifying `1` == `1.0`, NULLs grouped together, first
+//! seen group order) and feeds each group's argument values to
+//! [`jawnql_functions::eval_aggregate`]. HAVING lowers to a Filter over the
+//! aggregate output layout `[group values..., aggregate values...]`.
+
+use jawnql_functions::{eval_aggregate, Value};
+
+use crate::{eval_expr, join_key, AggArg, ExecError, Expr};
+
+/// Run a group-by aggregate plan node over in-memory rows.
+pub fn aggregate_rows(
+    rows: &[Vec<Value>],
+    group_by: &[Expr],
+    aggregates: &[AggArg],
+) -> Result<Vec<Vec<Value>>, ExecError> {
+    // (group key values, member row indexes) in first-seen group order.
+    let mut groups: Vec<(Vec<Value>, Vec<usize>)> = Vec::new();
+    for (row_idx, row) in rows.iter().enumerate() {
+        let mut key = Vec::with_capacity(group_by.len());
+        for expr in group_by {
+            key.push(eval_expr(expr, row)?);
+        }
+        let encoded: Vec<String> = key.iter().map(join_key).collect();
+        match groups
+            .iter_mut()
+            .find(|(existing, _)| existing.iter().map(join_key).collect::<Vec<_>>() == encoded)
+        {
+            Some((_, members)) => members.push(row_idx),
+            None => groups.push((key, vec![row_idx])),
+        }
+    }
+    if group_by.is_empty() && groups.is_empty() {
+        groups.push((Vec::new(), Vec::new()));
+    }
+    let mut out = Vec::with_capacity(groups.len());
+    for (key, members) in groups {
+        let mut out_row = key;
+        for spec in aggregates {
+            let value = match &spec.arg {
+                None => Value::Int(members.len() as i64),
+                Some(arg) => {
+                    let mut values = Vec::with_capacity(members.len());
+                    for &idx in &members {
+                        values.push(eval_expr(arg, &rows[idx])?);
+                    }
+                    eval_aggregate(&spec.func, &values).map_err(ExecError::Function)?
+                }
+            };
+            out_row.push(value);
+        }
+        out.push(out_row);
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::BinOp;
+
+    fn t(text: &str) -> Value {
+        Value::Text(text.to_string())
+    }
+
+    fn users() -> Vec<Vec<Value>> {
+        vec![
+            vec![Value::Int(1), t("amy"), Value::Int(34), t("lyon")],
+            vec![Value::Int(2), t("bo"), Value::Int(17), t("lyon")],
+            vec![Value::Int(3), t("cy"), Value::Int(52), t("oslo")],
+            vec![Value::Int(4), t("di"), Value::Null, t("oslo")],
+        ]
+    }
+
+    #[test]
+    fn group_by_expression_and_typed_aggregate_arguments() {
+        let plan_group = vec![Expr::Column(3)];
+        let specs = vec![
+            AggArg { func: "count".to_string(), arg: None },
+            AggArg { func: "sum".to_string(), arg: Some(Expr::Column(2)) },
+            AggArg { func: "avg".to_string(), arg: Some(Expr::Column(2)) },
+            AggArg { func: "min".to_string(), arg: Some(Expr::Column(2)) },
+            AggArg { func: "max".to_string(), arg: Some(Expr::Column(2)) },
+        ];
+        let rows = aggregate_rows(&users(), &plan_group, &specs).unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                vec![t("lyon"), Value::Int(2), Value::Int(51), Value::Real(25.5), Value::Int(17), Value::Int(34)],
+                vec![t("oslo"), Value::Int(2), Value::Int(52), Value::Real(52.0), Value::Int(52), Value::Int(52)],
+            ]
+        );
+    }
+
+    #[test]
+    fn count_star_counts_rows_and_expressions_evaluate_per_row() {
+        // count(age + 1) skips the NULL age row; sum(coalesce-like arg) uses the expression.
+        let specs = vec![
+            AggArg { func: "count".to_string(), arg: None },
+            AggArg {
+                func: "count".to_string(),
+                arg: Some(Expr::Binary(
+                    Box::new(Expr::Column(2)),
+                    BinOp::Add,
+                    Box::new(Expr::Literal(Value::Int(1))),
+                )),
+            },
+        ];
+        let rows = aggregate_rows(&users(), &[], &specs).unwrap();
+        assert_eq!(rows, vec![vec![Value::Int(4), Value::Int(3)]]);
+    }
+
+    #[test]
+    fn empty_input_yields_one_empty_group_row() {
+        let specs = vec![
+            AggArg { func: "count".to_string(), arg: None },
+            AggArg { func: "sum".to_string(), arg: Some(Expr::Column(2)) },
+        ];
+        let rows = aggregate_rows(&[], &[], &specs).unwrap();
+        assert_eq!(rows, vec![vec![Value::Int(0), Value::Null]]);
+        // With a GROUP BY there are no groups at all.
+        assert!(aggregate_rows(&[], &[Expr::Column(3)], &specs).unwrap().is_empty());
+    }
+}

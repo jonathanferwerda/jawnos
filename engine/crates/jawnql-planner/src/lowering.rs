@@ -8,14 +8,15 @@ use std::fmt;
 
 use jawnql_sql_parser::{
     AlterAction, BinaryOp, ColumnConstraint, ColumnDef as SqlColumnDef, DropKind, Expr as SqlExpr,
-    IndexedColumn, Insert as SqlInsert, Literal as SqlLiteral, SortDirection,
+    IndexedColumn, Insert as SqlInsert, JoinKind as SqlJoinKind, Literal as SqlLiteral, SortDirection,
     Statement as SqlStatement, Update as SqlUpdate, Delete as SqlDelete, Select as SqlSelect,
     SelectItem as SqlSelectItem, TableSource as SqlTableSource, UnaryOp as SqlUnaryOp,
 };
 use jawnql_types::Value;
 
 use crate::{
-    catalog::Catalog, BinOp, ColumnDef, Expr, IndexDef, IndexKind, OrderKey, Plan, TableDef, UnOp,
+    catalog::Catalog, AggKind, BinOp, ColumnDef, Expr, IndexDef, IndexKind, JoinKind, OrderKey, Plan,
+    TableDef, UnOp,
 };
 
 /// Why SQL AST lowering was refused.
@@ -252,20 +253,51 @@ fn literal_to_sql_text(literal: &SqlLiteral) -> Result<String, LowerError> {
 
 /// Lower a scalar expression in the context of one source table or alias.
 pub fn lower_expr(expr: &SqlExpr, source: &str, table: &str) -> Result<Expr, LowerError> {
+    let sources = [FromSource {
+        table: table.to_string(),
+        alias: source.to_string(),
+        prefix: table.to_string(),
+    }];
+    lower_expr_ctx(expr, &sources, false)
+}
+
+/// One FROM/join source: the SQL alias, its real table name and the
+/// canonical qualifier its joined columns carry (`table`, or `table#N` for a
+/// self-join repetition).
+#[derive(Debug, Clone, PartialEq)]
+struct FromSource {
+    table: String,
+    alias: String,
+    prefix: String,
+}
+
+fn lower_expr_ctx(
+    expr: &SqlExpr,
+    sources: &[FromSource],
+    joined: bool,
+) -> Result<Expr, LowerError> {
     match expr {
         SqlExpr::Literal(literal) => Ok(Expr::Literal(lower_literal(literal)?)),
-        SqlExpr::Column { table: qualifier, name } => {
-            if let Some(qualifier) = qualifier {
-                if qualifier != source && qualifier != table {
-                    return Err(unsupported(format!(
-                        "qualified column {qualifier}.{name} is outside the source"
-                    )));
+        SqlExpr::Column { table: qualifier, name } => match qualifier {
+            Some(qualifier) => {
+                let source = sources
+                    .iter()
+                    .find(|s| &s.alias == qualifier || &s.table == qualifier)
+                    .ok_or_else(|| {
+                        unsupported(format!(
+                            "qualified column {qualifier}.{name} is outside the source"
+                        ))
+                    })?;
+                if joined {
+                    Ok(Expr::Column(format!("{}.{}", source.prefix, name)))
+                } else {
+                    Ok(Expr::Column(name.clone()))
                 }
             }
-            Ok(Expr::Column(name.clone()))
-        }
+            None => Ok(Expr::Column(name.clone())),
+        },
         SqlExpr::Unary { op, expr } => {
-            let inner = lower_expr(expr, source, table)?;
+            let inner = lower_expr_ctx(expr, sources, joined)?;
             match op {
                 SqlUnaryOp::Not => Ok(Expr::Unary {
                     op: UnOp::Not,
@@ -306,13 +338,13 @@ pub fn lower_expr(expr: &SqlExpr, source: &str, table: &str) -> Result<Expr, Low
             };
             Ok(Expr::Binary {
                 op,
-                left: Box::new(lower_expr(left, source, table)?),
-                right: Box::new(lower_expr(right, source, table)?),
+                left: Box::new(lower_expr_ctx(left, sources, joined)?),
+                right: Box::new(lower_expr_ctx(right, sources, joined)?),
             })
         }
         SqlExpr::IsNull { expr, negated } => Ok(Expr::Unary {
             op: if *negated { UnOp::IsNotNull } else { UnOp::IsNull },
-            expr: Box::new(lower_expr(expr, source, table)?),
+            expr: Box::new(lower_expr_ctx(expr, sources, joined)?),
         }),
         SqlExpr::Like {
             expr,
@@ -334,8 +366,8 @@ pub fn lower_expr(expr: &SqlExpr, source: &str, table: &str) -> Result<Expr, Low
             };
             let comparison = Expr::Binary {
                 op,
-                left: Box::new(lower_expr(expr, source, table)?),
-                right: Box::new(lower_expr(pattern, source, table)?),
+                left: Box::new(lower_expr_ctx(expr, sources, joined)?),
+                right: Box::new(lower_expr_ctx(pattern, sources, joined)?),
             };
             if *negated {
                 Ok(Expr::Unary {
@@ -350,19 +382,19 @@ pub fn lower_expr(expr: &SqlExpr, source: &str, table: &str) -> Result<Expr, Low
             if matches!(&**right, SqlExpr::Literal(SqlLiteral::Null)) {
                 return Ok(Expr::Unary {
                     op: if *negated { UnOp::IsNotNull } else { UnOp::IsNull },
-                    expr: Box::new(lower_expr(left, source, table)?),
+                    expr: Box::new(lower_expr_ctx(left, sources, joined)?),
                 });
             }
             Ok(Expr::Binary {
                 op: if *negated { BinOp::Ne } else { BinOp::Eq },
-                left: Box::new(lower_expr(left, source, table)?),
-                right: Box::new(lower_expr(right, source, table)?),
+                left: Box::new(lower_expr_ctx(left, sources, joined)?),
+                right: Box::new(lower_expr_ctx(right, sources, joined)?),
             })
         }
         SqlExpr::Between { expr, low, high, negated } => {
-            let value = lower_expr(expr, source, table)?;
-            let low = lower_expr(low, source, table)?;
-            let high = lower_expr(high, source, table)?;
+            let value = lower_expr_ctx(expr, sources, joined)?;
+            let low = lower_expr_ctx(low, sources, joined)?;
+            let high = lower_expr_ctx(high, sources, joined)?;
             let between = Expr::Binary {
                 op: BinOp::And,
                 left: Box::new(Expr::Binary {
@@ -386,13 +418,13 @@ pub fn lower_expr(expr: &SqlExpr, source: &str, table: &str) -> Result<Expr, Low
             }
         }
         SqlExpr::InList { expr, list, negated } => {
-            let value = lower_expr(expr, source, table)?;
+            let value = lower_expr_ctx(expr, sources, joined)?;
             let mut result: Option<Expr> = None;
             for item in list {
                 let comparison = Expr::Binary {
                     op: BinOp::Eq,
                     left: Box::new(value.clone()),
-                    right: Box::new(lower_expr(item, source, table)?),
+                    right: Box::new(lower_expr_ctx(item, sources, joined)?),
                 };
                 result = Some(match result {
                     None => comparison,
@@ -420,37 +452,65 @@ pub fn lower_expr(expr: &SqlExpr, source: &str, table: &str) -> Result<Expr, Low
         } => {
             let operand = operand
                 .as_ref()
-                .map(|expr| lower_expr(expr, source, table))
+                .map(|expr| lower_expr_ctx(expr, sources, joined))
                 .transpose()?;
             let mut result = match else_expr {
-                Some(expr) => lower_expr(expr, source, table)?,
+                Some(expr) => lower_expr_ctx(expr, sources, joined)?,
                 None => Expr::Literal(Value::Null),
             };
             for (when, then) in whens.iter().rev() {
                 let condition = match &operand {
                     Some(operand) => {
-                        Expr::eq(operand.clone(), lower_expr(when, source, table)?)
+                        Expr::eq(operand.clone(), lower_expr_ctx(when, sources, joined)?)
                     }
-                    None => lower_expr(when, source, table)?,
+                    None => lower_expr_ctx(when, sources, joined)?,
                 };
                 result = Expr::Case {
                     when: Box::new(condition),
-                    then: Box::new(lower_expr(then, source, table)?),
+                    then: Box::new(lower_expr_ctx(then, sources, joined)?),
                     otherwise: Box::new(result),
                 };
             }
             Ok(result)
         }
         SqlExpr::Cast { expr, type_name } => Ok(Expr::Cast {
-            expr: Box::new(lower_expr(expr, source, table)?),
+            expr: Box::new(lower_expr_ctx(expr, sources, joined)?),
             type_name: type_name.clone(),
         }),
         SqlExpr::Function(function) => {
+            let lowered_name = function.name.to_ascii_lowercase();
+            if let Some(kind) = aggregate_kind(&lowered_name) {
+                if function.distinct {
+                    return Err(unsupported("DISTINCT aggregate function"));
+                }
+                let arg = match function.args.as_slice() {
+                    [jawnql_sql_parser::FunctionArg::Star] if kind == AggKind::Count => {
+                        // COUNT(*) counts rows; a non-null constant per row does that.
+                        Expr::Literal(Value::Int(1))
+                    }
+                    [jawnql_sql_parser::FunctionArg::Star] => {
+                        return Err(unsupported(format!("{} with *", function.name)));
+                    }
+                    [jawnql_sql_parser::FunctionArg::Expr(arg)] => {
+                        lower_expr_ctx(arg, sources, joined)?
+                    }
+                    _ => {
+                        return Err(unsupported(format!(
+                            "aggregate {} argument count",
+                            function.name
+                        )))
+                    }
+                };
+                return Ok(Expr::Aggregate {
+                    kind,
+                    expr: Box::new(arg),
+                });
+            }
             let mut args = Vec::with_capacity(function.args.len());
             for arg in &function.args {
                 match arg {
                     jawnql_sql_parser::FunctionArg::Expr(expr) => {
-                        args.push(lower_expr(expr, source, table)?);
+                        args.push(lower_expr_ctx(expr, sources, joined)?);
                     }
                     jawnql_sql_parser::FunctionArg::Star => {
                         return Err(unsupported("function * arguments"));
@@ -511,46 +571,185 @@ fn literal_u64(expr: &SqlExpr) -> Result<u64, LowerError> {
     }
 }
 
+fn aggregate_kind(name: &str) -> Option<AggKind> {
+    match name {
+        "count" => Some(AggKind::Count),
+        "sum" => Some(AggKind::Sum),
+        "avg" => Some(AggKind::Avg),
+        "min" => Some(AggKind::Min),
+        "max" => Some(AggKind::Max),
+        _ => None,
+    }
+}
+
+fn contains_aggregate(expr: &Expr) -> bool {
+    match expr {
+        Expr::Aggregate { .. } => true,
+        Expr::Binary { left, right, .. } => contains_aggregate(left) || contains_aggregate(right),
+        Expr::Unary { expr, .. } => contains_aggregate(expr),
+        Expr::Case {
+            when,
+            then,
+            otherwise,
+        } => contains_aggregate(when) || contains_aggregate(then) || contains_aggregate(otherwise),
+        Expr::Cast { expr, .. } => contains_aggregate(expr),
+        Expr::Function { args, .. } => args.iter().any(contains_aggregate),
+        Expr::PathExtract { doc, .. } => contains_aggregate(doc),
+        Expr::Literal(_) | Expr::Column(_) | Expr::Search { .. } => false,
+    }
+}
+
+fn collect_aggregates(expr: &Expr, out: &mut Vec<Expr>) {
+    match expr {
+        Expr::Aggregate { .. } => {
+            if !out.contains(expr) {
+                out.push(expr.clone());
+            }
+        }
+        Expr::Binary { left, right, .. } => {
+            collect_aggregates(left, out);
+            collect_aggregates(right, out);
+        }
+        Expr::Unary { expr, .. } => collect_aggregates(expr, out),
+        Expr::Case {
+            when,
+            then,
+            otherwise,
+        } => {
+            collect_aggregates(when, out);
+            collect_aggregates(then, out);
+            collect_aggregates(otherwise, out);
+        }
+        Expr::Cast { expr, .. } => collect_aggregates(expr, out),
+        Expr::Function { args, .. } => {
+            for arg in args {
+                collect_aggregates(arg, out);
+            }
+        }
+        Expr::PathExtract { .. } | Expr::Literal(_) | Expr::Column(_) | Expr::Search { .. } => {}
+    }
+}
+
+/// A SELECT alias substitutes for a bare column name in GROUP BY, HAVING and
+/// ORDER BY (SQLite resolves output aliases there), as long as it names a
+/// select item; otherwise the expression lowers normally.
+fn lower_clause_expr(
+    expr: &SqlExpr,
+    aliases: &[(String, Expr)],
+    sources: &[FromSource],
+    joined: bool,
+) -> Result<Expr, LowerError> {
+    if let SqlExpr::Column { table: None, name } = expr {
+        if let Some((_, lowered)) = aliases.iter().find(|(alias, _)| alias == name) {
+            return Ok(lowered.clone());
+        }
+    }
+    lower_expr_ctx(expr, sources, joined)
+}
+
+fn table_source(source: &SqlTableSource, clause: &str) -> Result<String, LowerError> {
+    match source {
+        SqlTableSource::Table { schema: None, name } => Ok(name.clone()),
+        SqlTableSource::Table { schema: Some(_), .. } => {
+            Err(unsupported(format!("schema-qualified tables in {clause}")))
+        }
+        _ => Err(unsupported(format!(
+            "subquery/table-function {clause} source"
+        ))),
+    }
+}
+
+fn push_source(
+    sources: &mut Vec<FromSource>,
+    table: String,
+    alias: Option<String>,
+) -> FromSource {
+    let alias = alias.unwrap_or_else(|| table.clone());
+    let occurrences = sources.iter().filter(|source| source.table == table).count();
+    let prefix = if occurrences == 0 {
+        table.clone()
+    } else {
+        format!("{table}#{}", occurrences + 1)
+    };
+    let source = FromSource {
+        table,
+        alias,
+        prefix,
+    };
+    sources.push(source.clone());
+    source
+}
+
 fn lower_select(select: &SqlSelect) -> Result<Plan, LowerError> {
     if select.with.is_some() || select.distinct || !select.compounds.is_empty() {
         return Err(unsupported("WITH/DISTINCT/compound SELECT"));
-    }
-    if !select.group_by.is_empty() || select.having.is_some() {
-        return Err(unsupported("GROUP BY/HAVING"));
     }
     if select.from.len() != 1 {
         return Err(unsupported("SELECT requires exactly one FROM source"));
     }
     let from = &select.from[0];
-    if !from.joins.is_empty() || from.indexed_by.is_some() {
-        return Err(unsupported("joins/INDEXED BY"));
+    if from.indexed_by.is_some() {
+        return Err(unsupported("INDEXED BY"));
     }
-    let (table, source) = match &from.source {
-        SqlTableSource::Table { schema, name } => {
-            if schema.is_some() {
-                return Err(unsupported("schema-qualified tables"));
-            }
-            (name.clone(), from.alias.clone().unwrap_or_else(|| name.clone()))
+    let base_table = table_source(&from.source, "FROM")?;
+    let mut sources = Vec::new();
+    let base = push_source(&mut sources, base_table, from.alias.clone());
+    let joined = !from.joins.is_empty();
+    let mut plan = Plan::scan(&base.table);
+    for join in &from.joins {
+        if join.natural || !join.using.is_empty() || join.indexed_by.is_some() {
+            return Err(unsupported("NATURAL/USING/INDEXED BY join"));
         }
-        _ => return Err(unsupported("subquery/table-function FROM source")),
-    };
+        let kind = match join.kind {
+            SqlJoinKind::Inner => JoinKind::Inner,
+            SqlJoinKind::Left | SqlJoinKind::LeftOuter => JoinKind::Left,
+            SqlJoinKind::Cross => JoinKind::Cross,
+            SqlJoinKind::Right | SqlJoinKind::Full => {
+                return Err(unsupported("RIGHT/FULL JOIN"));
+            }
+        };
+        let right_table = table_source(&join.source, "JOIN")?;
+        push_source(&mut sources, right_table.clone(), join.alias.clone());
+        let on = match &join.on {
+            Some(expr) => lower_expr_ctx(expr, &sources, true)?,
+            None if kind == JoinKind::Cross => Expr::Literal(Value::Bool(true)),
+            None => return Err(unsupported("JOIN without ON")),
+        };
+        plan = Plan::Join {
+            left: Box::new(plan),
+            right: Box::new(Plan::scan(&right_table)),
+            kind,
+            on,
+        };
+    }
+    if let Some(predicate) = &select.where_clause {
+        plan = plan.filter(lower_expr_ctx(predicate, &sources, joined)?);
+    }
 
     let mut project = Vec::new();
     let mut wildcard = false;
+    let mut aliases: Vec<(String, Expr)> = Vec::new();
     for item in &select.columns {
         match item {
             SqlSelectItem::Wildcard => wildcard = true,
             SqlSelectItem::TableWildcard(qualifier) => {
-                if qualifier != &source && qualifier != &table {
+                if joined {
+                    return Err(unsupported("qualified wildcard over a join"));
+                }
+                if qualifier != &base.alias && qualifier != &base.table {
                     return Err(unsupported("unknown table wildcard"));
                 }
                 wildcard = true;
             }
-            SqlSelectItem::Expr { expr, .. } => {
+            SqlSelectItem::Expr { expr, alias } => {
                 if wildcard {
                     return Err(unsupported("mixed wildcard and expression result columns"));
                 }
-                project.push(lower_expr(expr, &source, &table)?);
+                let lowered = lower_expr_ctx(expr, &sources, joined)?;
+                if let Some(alias) = alias {
+                    aliases.push((alias.clone(), lowered.clone()));
+                }
+                project.push(lowered);
             }
         }
     }
@@ -558,25 +757,55 @@ fn lower_select(select: &SqlSelect) -> Result<Plan, LowerError> {
         return Err(unsupported("mixed wildcard and expression result columns"));
     }
 
-    let mut plan = Plan::scan(&table);
-    if let Some(predicate) = &select.where_clause {
-        plan = plan.filter(lower_expr(predicate, &source, &table)?);
+    let mut group_by = Vec::with_capacity(select.group_by.len());
+    for expr in &select.group_by {
+        let lowered = lower_clause_expr(expr, &aliases, &sources, joined)?;
+        if contains_aggregate(&lowered) {
+            return Err(unsupported("aggregate in GROUP BY"));
+        }
+        group_by.push(lowered);
+    }
+    let having = select
+        .having
+        .as_ref()
+        .map(|expr| lower_clause_expr(expr, &aliases, &sources, joined))
+        .transpose()?;
+    let mut order_keys = Vec::with_capacity(select.order_by.len());
+    for order in &select.order_by {
+        if order.nulls.is_some() {
+            return Err(unsupported("ORDER BY NULLS FIRST/LAST"));
+        }
+        order_keys.push(OrderKey {
+            expr: lower_clause_expr(&order.expr, &aliases, &sources, joined)?,
+            desc: matches!(order.direction, Some(jawnql_sql_parser::SortDirection::Desc)),
+        });
+    }
+
+    let mut aggs = Vec::new();
+    for expr in &project {
+        collect_aggregates(expr, &mut aggs);
+    }
+    if let Some(predicate) = &having {
+        collect_aggregates(predicate, &mut aggs);
+    }
+    for key in &order_keys {
+        collect_aggregates(&key.expr, &mut aggs);
+    }
+    if !group_by.is_empty() || having.is_some() || !aggs.is_empty() {
+        plan = Plan::Aggregate {
+            input: Box::new(plan),
+            group_by,
+            aggs,
+        };
+        if let Some(predicate) = having {
+            plan = plan.filter(predicate);
+        }
     }
     if !project.is_empty() {
         plan = plan.project(project);
     }
-    if !select.order_by.is_empty() {
-        let mut keys = Vec::with_capacity(select.order_by.len());
-        for order in &select.order_by {
-            if order.nulls.is_some() {
-                return Err(unsupported("ORDER BY NULLS FIRST/LAST"));
-            }
-            keys.push(OrderKey {
-                expr: lower_expr(&order.expr, &source, &table)?,
-                desc: matches!(order.direction, Some(jawnql_sql_parser::SortDirection::Desc)),
-            });
-        }
-        plan = plan.order(keys);
+    if !order_keys.is_empty() {
+        plan = plan.order(order_keys);
     }
     if select.limit.is_some() {
         let limit = literal_u64(select.limit.as_ref().unwrap())?;
@@ -855,5 +1084,179 @@ mod tests {
         assert!(lower_statement(&statement).is_err());
         let statement = parse_statement("select distinct a from items").unwrap();
         assert!(lower_statement(&statement).is_err());
+    }
+
+    #[test]
+    fn lowers_inner_and_left_joins_with_qualified_columns() {
+        let statement = parse_statement(
+            "select u.name, o.total from users u join orders o on u.id = o.user_id and o.total >= 30",
+        )
+        .unwrap();
+        let plan = lower_statement(&statement).unwrap();
+        let Plan::Project { columns, input } = plan else {
+            panic!("expected Project, got {plan:?}");
+        };
+        assert_eq!(
+            columns,
+            vec![
+                Expr::Column("users.name".to_string()),
+                Expr::Column("orders.total".to_string()),
+            ]
+        );
+        let Plan::Join {
+            left,
+            right,
+            kind,
+            on,
+        } = *input
+        else {
+            panic!("expected Join");
+        };
+        assert_eq!(kind, JoinKind::Inner);
+        assert!(matches!(on, Expr::Binary { op: BinOp::And, .. }));
+        assert!(matches!(*left, Plan::Scan { .. }));
+        assert!(matches!(*right, Plan::Scan { .. }));
+
+        let left_join = parse_statement(
+            "select v.uuid, p.name from face_profile v left join people p on p.uuid = v.person_uuid",
+        )
+        .unwrap();
+        let plan = lower_statement(&left_join).unwrap();
+        let Plan::Project { columns, input } = plan else {
+            panic!("expected Project, got {plan:?}");
+        };
+        assert_eq!(
+            columns,
+            vec![
+                Expr::Column("face_profile.uuid".to_string()),
+                Expr::Column("people.name".to_string()),
+            ]
+        );
+        assert!(matches!(*input, Plan::Join { kind: JoinKind::Left, .. }));
+    }
+
+    #[test]
+    fn self_join_repetitions_get_distinct_qualifiers() {
+        let statement = parse_statement(
+            "select a.app, b.app from appointments a join appointments b on a.app = b.app",
+        )
+        .unwrap();
+        let plan = lower_statement(&statement).unwrap();
+        let Plan::Project { columns, input } = plan else {
+            panic!("expected Project, got {plan:?}");
+        };
+        assert_eq!(
+            columns,
+            vec![
+                Expr::Column("appointments.app".to_string()),
+                Expr::Column("appointments#2.app".to_string()),
+            ]
+        );
+        let Plan::Join { on, .. } = *input else {
+            panic!("expected Join");
+        };
+        assert_eq!(
+            on,
+            Expr::Binary {
+                op: BinOp::Eq,
+                left: Box::new(Expr::Column("appointments.app".to_string())),
+                right: Box::new(Expr::Column("appointments#2.app".to_string())),
+            }
+        );
+    }
+
+    #[test]
+    fn lowers_group_by_having_and_aggregate_functions() {
+        let statement = parse_statement(
+            "select city, count(*), sum(age) from users group by city having count(*) > 1 order by count(*) desc",
+        )
+        .unwrap();
+        let plan = lower_statement(&statement).unwrap();
+        let Plan::Order { keys, input } = plan else {
+            panic!("expected Order, got {plan:?}");
+        };
+        let count_star = Expr::Aggregate {
+            kind: AggKind::Count,
+            expr: Box::new(Expr::Literal(Value::Int(1))),
+        };
+        assert_eq!(keys[0].expr, count_star);
+        assert!(keys[0].desc);
+        let Plan::Project { columns, input } = *input else {
+            panic!("expected Project");
+        };
+        assert_eq!(columns[0], Expr::Column("city".to_string()));
+        assert_eq!(columns[1], count_star);
+        assert_eq!(
+            columns[2],
+            Expr::Aggregate {
+                kind: AggKind::Sum,
+                expr: Box::new(Expr::Column("age".to_string())),
+            }
+        );
+        let Plan::Filter { predicate, input } = *input else {
+            panic!("expected HAVING Filter");
+        };
+        assert_eq!(
+            predicate,
+            Expr::Binary {
+                op: BinOp::Gt,
+                left: Box::new(count_star),
+                right: Box::new(Expr::Literal(Value::Int(1))),
+            }
+        );
+        let Plan::Aggregate {
+            group_by, aggs, ..
+        } = *input
+        else {
+            panic!("expected Aggregate");
+        };
+        assert_eq!(group_by, vec![Expr::Column("city".to_string())]);
+        assert_eq!(aggs.len(), 2);
+    }
+
+    #[test]
+    fn group_by_and_order_by_aliases_substitute_select_expressions() {
+        let statement = parse_statement(
+            "select city as c, count(*) as n from users group by c order by n desc",
+        )
+        .unwrap();
+        let plan = lower_statement(&statement).unwrap();
+        let Plan::Order { keys, input } = plan else {
+            panic!("expected Order, got {plan:?}");
+        };
+        assert_eq!(
+            keys[0].expr,
+            Expr::Aggregate {
+                kind: AggKind::Count,
+                expr: Box::new(Expr::Literal(Value::Int(1))),
+            }
+        );
+        let Plan::Project { input, .. } = *input else {
+            panic!("expected Project");
+        };
+        assert!(matches!(
+            *input,
+            Plan::Aggregate { ref group_by, .. }
+                if group_by == &vec![Expr::Column("city".to_string())]
+        ));
+    }
+
+    #[test]
+    fn refuses_unsupported_join_and_aggregate_forms() {
+        for sql in [
+            "select u.name from users u right join orders o on u.id = o.user_id",
+            "select u.name from users u full join orders o on u.id = o.user_id",
+            "select u.name from users u join orders o using (id)",
+            "select count(distinct city) from users",
+            "select sum(*) from users",
+            "select city from users group by count(*)",
+            "select u.name from users u join orders o",
+        ] {
+            let statement = parse_statement(sql).unwrap();
+            assert!(
+                matches!(lower_statement(&statement), Err(LowerError::Unsupported(_))),
+                "{sql} should be refused"
+            );
+        }
     }
 }
