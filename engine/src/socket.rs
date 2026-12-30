@@ -1425,6 +1425,58 @@ fn chain_parameter(name: &str, has_insert: impl Fn(&str) -> bool) -> Result<Para
     Ok(parameter)
 }
 
+/// One routed `player` source's forwarder ring: the manager's `player push`
+/// command writes interleaved stereo `f32` frames into `producer`, and the
+/// patchbay pops the attached consumer every block on the engine clock.
+struct PlayerRing {
+    id: String,
+    producer: jawn_audio::monbus::Producer,
+}
+
+/// The ring frames for one `player` source: its declared read buffer at the
+/// engine rate, or the ring's one-window default when it declared none.
+fn player_ring_frames(buffer_ms: Option<f64>, rate: u32) -> usize {
+    let frames = match buffer_ms {
+        Some(ms) if ms > 0.0 => (ms / 1000.0 * f64::from(rate)).round() as usize,
+        _ => jawn_audio::monbus::MIN_FRAMES,
+    };
+    frames.max(jawn_audio::monbus::MIN_FRAMES)
+}
+
+/// Decode standard base64 (with or without padding, `+`/`-` and `/`/`_` both
+/// accepted) into bytes. A small self-contained decoder so a PCM push needs no
+/// dependency.
+fn decode_base64(text: &str) -> Result<Vec<u8>, String> {
+    fn value(byte: u8) -> Option<u8> {
+        match byte {
+            b'A'..=b'Z' => Some(byte - b'A'),
+            b'a'..=b'z' => Some(byte - b'a' + 26),
+            b'0'..=b'9' => Some(byte - b'0' + 52),
+            b'+' | b'-' => Some(62),
+            b'/' | b'_' => Some(63),
+            _ => None,
+        }
+    }
+    let mut out = Vec::with_capacity(text.len() * 3 / 4);
+    let mut acc: u32 = 0;
+    let mut bits: u32 = 0;
+    for byte in text.bytes() {
+        if matches!(byte, b'=' | b'\n' | b'\r' | b' ' | b'\t') {
+            continue;
+        }
+        let Some(v) = value(byte) else {
+            return Err(format!("not base64: byte 0x{byte:02x}"));
+        };
+        acc = (acc << 6) | u32::from(v);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((acc >> bits) & 0xFF) as u8);
+        }
+    }
+    Ok(out)
+}
+
 /// The loop command words, as the effect's `command` codes.
 fn loop_action_code(action: &str) -> Option<f32> {
     use jawn_audio::effect;
@@ -1700,6 +1752,19 @@ impl Server {
             }
         }
 
+        // Every routed `player` source on this machine gets one ring (P5). The
+        // manager's forwarder pushes a Studio app's PCM through the `player`
+        // command and the patchbay pops it on the engine clock, so the app's
+        // sound follows the patch rather than the browser's WebAudio graph. A
+        // player with no forwarder yet simply reads silence.
+        let mut players: Vec<PlayerRing> = Vec::new();
+        for (index, id, _lead_ms, buffer_ms) in patchbay.wants_player() {
+            let (producer, consumer) =
+                jawn_audio::monbus::new(player_ring_frames(buffer_ms, self.config.rate));
+            patchbay.attach_player(index, consumer);
+            players.push(PlayerRing { id, producer });
+        }
+
         let summary = patchbay.summary().clone();
         let params = patchbay.params();
         let source_params = patchbay.source_params();
@@ -1769,6 +1834,7 @@ impl Server {
                     uplink,
                     voice,
                     zones,
+                    players,
                     bus_ids,
                     tap,
                     alive,
@@ -2062,6 +2128,7 @@ impl Server {
             "monitor" => Action::Reply(self.monitor_command(&object)),
             "synth" => Action::Reply(self.synth_command(&object)),
             "drums" => Action::Reply(self.drums_command(&object)),
+            "player" => Action::Reply(self.player_command(&object)),
             "gateway" => Action::Reply(self.gateway_command(&object)),
             "unpatch" => Action::Reply(self.unpatch_line()),
             "param" => Action::Reply(self.param(&object)),
@@ -5350,6 +5417,82 @@ fn listen(&mut self, object: &Object) -> String {
             .as_ref()
             .map(TransportSession::is_playing)
             .unwrap_or(false)
+    }
+
+    /// `{"cmd":"player","action":"push","source":"synth","pcm":"<base64 f32le>"}`
+    /// and `{"cmd":"player","action":"silence","source":"synth"}`: the manager's
+    /// forwarder hands a Studio app's interleaved stereo `f32` PCM to a routed
+    /// `player` source's ring, which the patchbay pops on the engine clock. A
+    /// player source is a plan node, so this needs no transport: the app's
+    /// sound follows the patch while the song transport is stopped too. The
+    /// source must be one the running plan routes on this machine; PCM that is
+    /// not whole stereo frames is refused by name.
+    fn player_command(&mut self, object: &Object) -> String {
+        let action = match get(object, "action") {
+            Some(Value::Str(action)) => action.as_str(),
+            _ => return error_line("player needs \"action\": \"push\" or \"silence\""),
+        };
+        let source = match get(object, "source") {
+            Some(Value::Str(id)) => id.as_str(),
+            _ => return error_line("a player command needs \"source\": the plan's player id"),
+        };
+        let Some(session) = self.patch.as_mut() else {
+            return error_line("no patch is running; a player source is fed while the patch plays");
+        };
+        let Some(index) = session.players.iter().position(|ring| ring.id == source) else {
+            return error_line(&format!(
+                "no player source \"{source}\" is routed on this machine by the running plan"
+            ));
+        };
+        match action {
+            "push" => {
+                let raw = match get(object, "pcm") {
+                    Some(Value::Str(text)) => text,
+                    _ => {
+                        return error_line("a player push needs \"pcm\": base64 f32le stereo frames")
+                    }
+                };
+                let bytes = match decode_base64(raw) {
+                    Ok(bytes) => bytes,
+                    Err(error) => return error_line(&format!("player pcm: {error}")),
+                };
+                if bytes.is_empty() || bytes.len() % 8 != 0 {
+                    return error_line(
+                        "player pcm must be whole interleaved stereo f32 frames (8 bytes per frame)",
+                    );
+                }
+                let mut block = Vec::with_capacity(bytes.len() / 2);
+                for chunk in bytes.chunks_exact(4) {
+                    let value = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+                    block.push(if value.is_nan() { 0.0 } else { value });
+                }
+                let frames = block.len() / 2;
+                let ring = &session.players[index];
+                // A full ring drops the oldest frames, which the producer
+                // counts; report both the frames accepted and the running drop
+                // count so a forwarder can see a stall instead of hiding it.
+                let accepted = ring.producer.push(&block);
+                format!(
+                    "{{\"ok\":true,\"source\":\"{}\",\"frames\":{},\"accepted\":{},\"dropped\":{}}}",
+                    jawn_audio::loopback::json_escape(source),
+                    frames,
+                    accepted,
+                    ring.producer.dropped()
+                )
+            }
+            "silence" => {
+                // Push one block of silence rather than clearing the ring the
+                // audio thread is reading: the reader drains it and then sees
+                // the live edge, without a tear.
+                let silence = [0.0f32; 2 * 256];
+                session.players[index].producer.push(&silence);
+                format!(
+                    "{{\"ok\":true,\"source\":\"{}\",\"silenced\":true}}",
+                    jawn_audio::loopback::json_escape(source)
+                )
+            }
+            other => error_line(&format!("no such player action: {other}")),
+        }
     }
 
     /// `{"cmd":"synth","action":"patch","patch":{...}}`,
@@ -10417,6 +10560,10 @@ struct PatchSession {
     /// patch.
     #[allow(dead_code)]
     zones: Vec<ZoneSender>,
+    /// The routed `player` sources' forwarder rings (P5), one per routed player
+    /// on this machine. The manager pushes a Studio app's PCM through the
+    /// `player` command; the patchbay pops each consumer at the engine clock.
+    players: Vec<PlayerRing>,
     /// The plan's bus ids, in compile order: a bus take may name only one of
     /// these.
     bus_ids: Vec<String>,

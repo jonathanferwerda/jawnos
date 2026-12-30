@@ -627,6 +627,79 @@ function studioAttachSavedAppInputs() {
 	});
 }
 
+// The engine player forwarder (P5): the browser tap's half of the bridge.
+// A tap gain node on Studio's synth or drum bus is copied into interleaved
+// stereo f32 blocks and posted to /manager/studio/player, which hands them to
+// the engine's routed `player` source ring; the engine then mixes the app's
+// sound on its own clock through the plan's player source. The browser's own
+// WebAudio output stays as the fallback when no engine player is capturing.
+var studioPlayerTaps = {};
+var studioPlayerPostFrames = 2048; // ~43 ms at 48 kHz per forward block
+var studioPlayerB64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+function studioPlayerBase64(bytes) {
+	var out = '';
+	for (var i = 0; i < bytes.length; i += 3) {
+		var a = bytes[i];
+		var b = (i + 1 < bytes.length) ? bytes[i + 1] : 0;
+		var c = (i + 2 < bytes.length) ? bytes[i + 2] : 0;
+		var triple = (a << 16) | (b << 8) | c;
+		out += studioPlayerB64.charAt((triple >> 18) & 63);
+		out += studioPlayerB64.charAt((triple >> 12) & 63);
+		out += (i + 1 < bytes.length) ? studioPlayerB64.charAt((triple >> 6) & 63) : '=';
+		out += (i + 2 < bytes.length) ? studioPlayerB64.charAt(triple & 63) : '=';
+	}
+	return out;
+}
+
+function studioPlayerTapStop(kind) {
+	var tap = studioPlayerTaps[kind];
+	if (!tap) { return; }
+	studioPlayerTaps[kind] = null;
+	try { tap.node.disconnect(tap.processor); } catch (e) {}
+	try { tap.processor.disconnect(); } catch (e) {}
+	$.ajax({ url: '/manager/studio/player', type: 'POST', data: { action: 'silence', source: kind }, dataType: 'json' });
+}
+
+function studioPlayerTapStart(kind, node) {
+	if (typeof studioContext !== 'function' || !node) { return null; }
+	var ctx = studioContext();
+	if (!ctx || !ctx.createScriptProcessor) { return null; }
+	studioPlayerTapStop(kind);
+	var processor = ctx.createScriptProcessor(1024, 2, 2);
+	var pending = [];
+	var pendingFrames = 0;
+	processor.onaudioprocess = function (event) {
+		var left = event.inputBuffer.getChannelData(0);
+		var right = (event.inputBuffer.numberOfChannels > 1) ? event.inputBuffer.getChannelData(1) : left;
+		var block = new Float32Array(left.length * 2);
+		for (var i = 0; i < left.length; i++) { block[i * 2] = left[i]; block[i * 2 + 1] = right[i]; }
+		pending.push(block);
+		pendingFrames += left.length;
+		if (pendingFrames < studioPlayerPostFrames) { return; }
+		var joined = new Float32Array(pendingFrames * 2);
+		var at = 0;
+		for (var p = 0; p < pending.length; p++) { joined.set(pending[p], at); at += pending[p].length; }
+		pending = [];
+		pendingFrames = 0;
+		$.ajax({ url: '/manager/studio/player', type: 'POST',
+			data: { action: 'push', source: kind, pcm: studioPlayerBase64(new Uint8Array(joined.buffer)) }, dataType: 'json' });
+	};
+	try { node.connect(processor); } catch (e) { return null; }
+	try { processor.connect(ctx.destination); } catch (e) {}
+	studioPlayerTaps[kind] = { node: node, processor: processor };
+	return processor;
+}
+
+// Tap the synth/drum app bus when a channel is attached to it, so the routed
+// engine player source is fed while the app is live. Detach stops the tap.
+function studioPlayerTapChannel(ch, app) {
+	var c = (typeof studioChannelEngine === 'function') ? studioChannelEngine(ch) : null;
+	if (!c) { return; }
+	if (app == 'synth' && c.synthTap) { studioPlayerTapStart('synth', c.synthTap.node); }
+	else if (app == 'drums' && c.drumTap) { studioPlayerTapStart('drums', c.drumTap.node); }
+}
+
 function studioAttachAppInput(ch, plug) {
 	ch = String(ch);
 	if (!plug || !studioInputIsApp(plug)) { return null; }
@@ -680,6 +753,7 @@ function studioAttachAppInput(ch, plug) {
 	// them through the channel's tone stack and pedals like any other source.
 	var stream = (plug['app'] == 'synth') ? studioAttachSynth(ch) : studioAttachDrums(ch);
 	if (!stream) { mixer[ch].media.active = false; return null; }
+	if (typeof studioPlayerTapChannel === 'function') { studioPlayerTapChannel(ch, plug['app']); }
 	mixer[ch].media.active = true;
 	mixer[ch].media.in = stream;
 	mixer[ch].media.video = false;

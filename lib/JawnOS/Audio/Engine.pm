@@ -595,6 +595,26 @@ sub audio_engine_drums_close {
 	return audio_engine_command({ cmd => 'drums', action => 'close' });
 }
 
+# The player forwarder (P5): hand a Studio app's interleaved stereo f32 PCM to a
+# routed `player` source's ring, which the patchbay mixes on the engine clock.
+# The socket bounds the ring and refuses a source the running plan does not
+# route on this machine; the caller validates the base64 and its size first.
+sub audio_engine_player_push {
+	my ($source, $pcm) = @_;
+	return { ok => 0, error => 'a player push needs a source id' }
+		unless defined $source && !ref $source && length $source;
+	return { ok => 0, error => 'a player push needs base64 pcm' }
+		unless defined $pcm && !ref $pcm && length $pcm;
+	return audio_engine_command({ cmd => 'player', action => 'push', source => $source, pcm => $pcm });
+}
+
+sub audio_engine_player_silence {
+	my ($source) = @_;
+	return { ok => 0, error => 'a player silence needs a source id' }
+		unless defined $source && !ref $source && length $source;
+	return audio_engine_command({ cmd => 'player', action => 'silence', source => $source });
+}
+
 sub audio_engine_stop {
 	return audio_engine_command({ cmd => 'stop' });
 }

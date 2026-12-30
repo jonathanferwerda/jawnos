@@ -61,6 +61,7 @@ sub routes {
 	[44056, 'post', '/manager/studio/ai/generate', 'action_44056'],
 	[44057, 'get',  '/manager/studio/ai/generate/status', 'action_44057'],
 	[44058, 'post', '/manager/studio/ai/generate/adopt', 'action_44058'],
+	[44059, 'post', '/manager/studio/player', 'action_44059'],
 	[99979, 'get', '/manager/vision/status', 'action_99979'],
 	[99980, 'post', '/manager/vision/start', 'action_99980'],
 	[99981, 'post', '/manager/vision/stop', 'action_99981'],

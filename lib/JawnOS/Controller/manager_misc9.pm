@@ -2470,6 +2470,52 @@ sub action_44049 {
 # it as a proposal token; the ask itself applies nothing. The panel confirms
 # the token through /ai/command (auto-apply when its Configure toggle is on,
 # Apply button when off), and Reject drops it.
+# POST /manager/studio/player: the browser tap's half of the P5 player bridge.
+# The page sends interleaved stereo f32 little-endian samples as base64 for a
+# routed `player` source (`source` names the plan's player id); the engine's
+# patchbay pops the ring on its own clock. `action=silence` silences the source.
+sub action_44059 {
+	my $c = shift;
+	require JawnOS::Audio::Engine;
+
+	my $raw = eval { $c->req->json };
+	$raw = {} unless ref $raw eq 'HASH';
+	my $source = $raw->{source} // $c->param('source') // '';
+	my $action = $raw->{action} // $c->param('action') // 'push';
+	my $pcm = $raw->{pcm} // $c->param('pcm') // '';
+	unless (defined $source && !ref $source && $source =~ /\A[A-Za-z0-9_.-]{1,64}\z/) {
+		$c->render(json => { ok => 0, error => 'a player source id is 1-64 letters, digits, dot, dash or underscore' }, status => 400);
+		return;
+	}
+	if ($action eq 'silence') {
+		my $answer = eval { JawnOS::Audio::Engine::audio_engine_player_silence($source) };
+		$answer = { ok => 0, error => 'the engine did not answer' } unless ref $answer eq 'HASH';
+		$c->render(json => $answer);
+		return;
+	}
+	unless ($action eq 'push') {
+		$c->render(json => { ok => 0, error => 'a player action is push or silence' }, status => 400);
+		return;
+	}
+	unless (defined $pcm && !ref $pcm && length $pcm) {
+		$c->render(json => { ok => 0, error => 'a player push needs base64 f32le stereo pcm' }, status => 400);
+		return;
+	}
+	unless ($pcm =~ /\A[A-Za-z0-9+\/=_-]+\z/) {
+		$c->render(json => { ok => 0, error => 'player pcm is not base64' }, status => 400);
+		return;
+	}
+	# 48 kHz stereo f32 is 384 kB a second; a tap block is a few tens of ms.
+	# Cap the encoded body well above that and below a whole song.
+	if (length($pcm) > 2_000_000) {
+		$c->render(json => { ok => 0, error => 'the player pcm block is too large' }, status => 413);
+		return;
+	}
+	my $answer = eval { JawnOS::Audio::Engine::audio_engine_player_push($source, $pcm) };
+	$answer = { ok => 0, error => 'the engine did not answer' } unless ref $answer eq 'HASH';
+	$c->render(json => $answer);
+}
+
 sub action_44055 {
 	my $c = shift;
 	my $question = $c->param('question') // '';

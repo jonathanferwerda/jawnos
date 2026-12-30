@@ -1486,6 +1486,22 @@ needs: `lead_ms` (how far ahead of arrival the first frame is anchored; default 
 declares). `t/411` pins the compile, the stereo mix and the plan fields; the manager's forwarder and
 the browser tap are the next step.
 
+**The player wire landed (2026-12-29, job 00000806, partial; the live tap hook is next).** The
+inert `player` source is bound now: when a patch starts, `engine/src/socket.rs` creates one `monbus`
+ring per routed `player` (`wants_player`) and attaches its consumer (`patchbay.attach_player`), so
+the plan reports `player: "capturing"` and the patchbay pops the ring into that source's stereo
+block on the engine clock. A new `player` socket command (`action: "push"`, `source`, base64
+interleaved stereo f32 `pcm`; or `action: "silence"`) writes frames to the ring and answers
+`frames`/`accepted`/`dropped`; `audio_engine_player_push` / `audio_engine_player_silence` in
+`lib/JawnOS/Audio/Engine.pm` and `POST /manager/studio/player` (`action_44059`,
+`lib/JawnOS/Controller/manager_misc9.pm`) carry it from the page. The browser side
+(`public/js/manager/studio/05_inputs.js`) adds `studioPlayerTapStart`/`Stop`/`Channel`: a
+ScriptProcessor tap on the synth/drum bus copies interleaved stereo f32 blocks and posts them as
+base64 to `/manager/studio/player`. Still open under the job: hooking the tap into the live
+synth/drum play path and suppressing the browser WebAudio output while an engine player is
+capturing (the crates stay the transport app-bus renderer), and the live engine listening check —
+no live hearing result is claimed here. `t/2291` pins the wire, the forwarder and the route.
+
 **The voices are crates now (2026-11-24, in the tree; inert).** The synth and the drum machine
 are native Rust crates in the engine's workspace (`engine/crates/jawn-synth`,
 `engine/crates/jawn-drums`): pure Rust, no dependencies, no device, and no allocation in either
