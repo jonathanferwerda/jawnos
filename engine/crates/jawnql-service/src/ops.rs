@@ -338,11 +338,11 @@ pub fn status_json(metrics: &StatusMetrics) -> String {
 }
 
 /// The `jawnqld` ops subcommands an operator can run (job 00000850): a live
-/// probe (`status`, `health`), an offline integrity check (`doctor`,
+/// probe (`status`, `health`, `power`), an offline integrity check (`doctor`,
 /// `verify`) and the online backup/restore the daemon exposes over its socket
 /// (`backup`, `restore`).
 pub const OPS_SUBCOMMANDS: &[&str] = &[
-    "status", "health", "doctor", "verify", "backup", "restore",
+    "status", "health", "power", "doctor", "verify", "backup", "restore",
 ];
 
 /// Usage for the `jawnqld` ops subcommands (shared with the daemon entry).
@@ -352,14 +352,16 @@ jawnqld ops subcommands
 usage:
   jawnqld status  --socket PATH [--client-name NAME] [--json]
   jawnqld health  --socket PATH [--client-name NAME] [--json]
+  jawnqld power   --socket PATH --power SPEC [--client-name NAME] [--json]
   jawnqld doctor  --db PATH [--quick] [--json] [--key-file PATH | --key-hex HEX]
   jawnqld verify  --db PATH [--json] [--key-file PATH | --key-hex HEX]
   jawnqld backup  --socket PATH --dest PATH [--client-name NAME] [--json]
   jawnqld restore --socket PATH --src PATH --dest PATH [--client-name NAME] [--json]
 
-status and health talk to a running jawnqld over its local socket; doctor and
-verify check an offline database with the house key; backup and restore run
-online through the daemon.
+status, health, power, backup and restore talk to a running jawnqld over its
+local socket; doctor and verify check an offline database with the house key.
+power reports a runtime power change (mains, charging or battery:<percent>) to
+the foreground controller.
 ";
 
 /// Exit code plus the captured output of one ops subcommand.
@@ -406,14 +408,15 @@ pub fn is_ops_subcommand(args: &[String]) -> bool {
         .unwrap_or(false)
 }
 
-/// Run one `jawnqld` ops subcommand (`status`, `health`, `doctor`, `verify`,
-/// `backup`, `restore`). Returns `None` when `args` does not start with an ops
-/// subcommand, so the daemon entry can fall through to serve mode.
+/// Run one `jawnqld` ops subcommand (`status`, `health`, `power`, `doctor`,
+/// `verify`, `backup`, `restore`). Returns `None` when `args` does not start
+/// with an ops subcommand, so the daemon entry can fall through to serve mode.
 pub fn run_ops_command(args: &[String]) -> Option<OpsOutcome> {
     let (name, rest) = args.split_first()?;
     match name.as_str() {
         "status" => Some(dispatch_status(rest)),
         "health" => Some(dispatch_health(rest)),
+        "power" => Some(dispatch_power(rest)),
         "doctor" => Some(dispatch_doctor(rest, false)),
         "verify" => Some(dispatch_doctor(rest, true)),
         "backup" => Some(dispatch_backup(rest)),
@@ -572,6 +575,59 @@ pub fn dispatch_status(args: &[String]) -> OpsOutcome {
         OpsOutcome::ok(status_json(&metrics))
     } else {
         OpsOutcome::ok(status_text(&metrics))
+    }
+}
+
+/// `jawnqld power --socket PATH --power SPEC [--client-name NAME] [--json]` —
+/// report a runtime power change to a running daemon through the `Power`
+/// opcode: the foreground controller resizes the adaptive cache, sets the
+/// store cache limit and rewrites the state file. Prints the resolved policy;
+/// fails when the daemon has no foreground controller (started without
+/// `--state-file`).
+pub fn dispatch_power(args: &[String]) -> OpsOutcome {
+    let flags = match parse_flags(args, &["socket", "client-name", "power"], &["json", "help"]) {
+        Ok(f) => f,
+        Err(e) => return OpsOutcome::usage(e),
+    };
+    if flags.switch("help") {
+        return OpsOutcome::ok(OPS_USAGE.to_string());
+    }
+    let socket = match flags.require("socket") {
+        Ok(value) => PathBuf::from(value),
+        Err(e) => return OpsOutcome::usage(e),
+    };
+    let spec = match flags.require("power") {
+        Ok(value) => value.to_string(),
+        Err(e) => return OpsOutcome::usage(e),
+    };
+    let client_name = flags.value("client-name").unwrap_or("jawnqld-ops");
+    let mut session = match SocketSession::open(&socket, client_name, "power") {
+        Ok(s) => s,
+        Err(e) => return OpsOutcome::fail(e),
+    };
+    let policy = match session.client.power(session.session, &session.token, &spec) {
+        Ok(policy) => policy,
+        Err(e) => return OpsOutcome::fail(format!("power: {}: {}", e.code(), e)),
+    };
+    session.close();
+    if flags.switch("json") {
+        OpsOutcome::ok(format!(
+            "{{\"ok\":true,\"socket\":\"{}\",\"power\":\"{}\",\"cache_bytes\":{},\"maintenance_allowed\":{},\"interactive_compression\":{}}}\n",
+            json_escape(&socket.to_string_lossy()),
+            json_escape(&spec),
+            policy.cache_bytes,
+            policy.maintenance_allowed,
+            policy.interactive_compression
+        ))
+    } else {
+        OpsOutcome::ok(format!(
+            "power: ok (socket={} power={} cache_bytes={} maintenance={} interactive_compression={})\n",
+            socket.display(),
+            spec,
+            policy.cache_bytes,
+            if policy.maintenance_allowed { "allowed" } else { "deferred" },
+            if policy.interactive_compression { "on" } else { "off" }
+        ))
     }
 }
 

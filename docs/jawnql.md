@@ -1076,11 +1076,16 @@ adaptive page cache inside the daemon loop, the Android Java wrapper around
 **Slice 6 service ops subcommands (2026-12-30, job 00000850, branch `agent/jawnql-slice6-ops`).**
 The `jawnqld` ops subcommands live in `engine/crates/jawnql-service/src/ops.rs`
 (`OPS_SUBCOMMANDS`, `OPS_USAGE`, `OpsOutcome`, `is_ops_subcommand`,
-`run_ops_command`): a daemon entry hands a `status`, `health`, `doctor`,
-`verify`, `backup` or `restore` argument list to `run_ops_command` and falls
-through to serve mode when it returns `None`. `status` and `health` connect to
-a running daemon socket, open a session and render the metrics (or a JSON
-health probe with `ok`/`socket`/counters; a dead socket exits 1); `doctor` and
+`run_ops_command`): a daemon entry hands a `status`, `health`, `power`,
+`doctor`, `verify`, `backup` or `restore` argument list to `run_ops_command`
+and falls through to serve mode when it returns `None`. `status`, `health`
+and `power` connect to a running daemon socket and open a session: `status`
+and `health` render the metrics (or a JSON health probe with
+`ok`/`socket`/counters; a dead socket exits 1), and `power --power SPEC`
+reports a runtime power change through the `Power` opcode and prints the
+resolved policy (`cache_bytes`, `maintenance_allowed`,
+`interactive_compression`; a daemon without `--state-file` exits 1 with
+`SVC_UNSUPPORTED`); `doctor` and
 `verify` check an offline encrypted store with the house key (`--quick`, lock
 presence, first failure); `backup` and `restore` run online through the daemon
 and decode its reports (a restore onto the live database path is refused with
@@ -1090,13 +1095,26 @@ socket, online backup/restore round trip, offline doctor/verify and corrupt
 store, usage and help); `cargo test -p jawnql-service`,
 `engine_tests.pl --staged --run` and `t/jawnql-service.t` are green. The
 daemon entry (`engine/crates/jawnql-service/src/main.rs`) dispatches an ops
-subcommand before serve mode (`status`, `health`, `doctor`, `verify`, `backup`,
-`restore`) and appends `OPS_USAGE` to `jawnqld --help`; `tests/ops_cli.rs`
+subcommand before serve mode (`status`, `health`, `power`, `doctor`, `verify`,
+`backup`, `restore`) and appends `OPS_USAGE` to `jawnqld --help`; `tests/ops_cli.rs`
 also drives the spawned `jawnqld` binary. Remaining for slice 6: the `IrQuery`
 executor (awaiting the query-core plan codec) and the Android wrapper around
 `--state-file` (outside this repo); the runtime `Power` opcode for foreground
 power changes landed in job 00000855 (below), and the shared adaptive page
 cache landed in the `v0.1.7979` seam.
+
+**Slice 6 remainder — `jawnqld power` ops subcommand (job 00000783, partial;
+branch `agent/jawnql-service-remainder`).** The `jawnqld` ops subcommand set
+gained `power --socket PATH --power SPEC [--client-name NAME] [--json]`
+(`dispatch_power` in `ops.rs`), which sends the `Power` opcode to a running
+daemon and prints the resolved cache policy (cache bytes, maintenance and
+interactive-compression flags); a daemon started without `--state-file` is
+refused with `SVC_UNSUPPORTED`. `OPS_SUBCOMMANDS`/`OPS_USAGE`/`run_ops_command`
+updated and `tests/ops_cli.rs` drives it against a live daemon (with and
+without a foreground controller) plus the usage paths. Partial slice-6
+progress: no completion trailer; slice 6 stays open for the `IrQuery` executor
+and the outside-repo Android wrapper.
+
 - **Slice 6b JDoc value/codec, planner path indexes, JSON1 dispatch and DataQuery helpers (719, branch `agent/jawnql-jdoc`, child jobs 815/823/825):**
   Landed in parts: `jawnql-types` native document value (`Decimal`/`Uuid`/`Time`,
   canonical decimal, the doc_get/doc_exists/doc_keys/doc_array_each/doc_set/doc_remove

@@ -39,17 +39,33 @@ struct Daemon {
 
 impl Daemon {
     fn start(tag: &str, key_hex: &str) -> Self {
+        Self::start_with(tag, key_hex, false).0
+    }
+
+    fn start_with_state(tag: &str, key_hex: &str) -> (Self, PathBuf) {
+        Self::start_with(tag, key_hex, true)
+    }
+
+    fn start_with(tag: &str, key_hex: &str, with_state: bool) -> (Self, PathBuf) {
         let dir = temp_dir(tag);
         let db = dir.join("house.jawnql");
         let socket = dir.join("jawnqld.sock");
+        let state = dir.join("jawnqld.state");
         let bin = env!("CARGO_BIN_EXE_jawnqld");
-        let mut child = Command::new(bin)
-            .arg("--db")
+        let mut cmd = Command::new(bin);
+        cmd.arg("--db")
             .arg(&db)
             .arg("--key-hex")
             .arg(key_hex)
             .arg("--socket")
-            .arg(&socket)
+            .arg(&socket);
+        if with_state {
+            cmd.arg("--device-class")
+                .arg("leaf")
+                .arg("--state-file")
+                .arg(&state);
+        }
+        let mut child = cmd
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
@@ -64,12 +80,15 @@ impl Daemon {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        Daemon {
-            child,
-            dir,
-            db,
-            socket,
-        }
+        (
+            Daemon {
+                child,
+                dir,
+                db,
+                socket,
+            },
+            state,
+        )
     }
 
     fn socket_str(&self) -> String {
@@ -133,6 +152,65 @@ fn status_and_health_report_a_live_daemon_and_a_dead_socket_fails() {
     let dead_status = run(&["status", "--socket", &dead_str]);
     assert_eq!(dead_status.code, 1);
     assert!(dead_status.stderr.contains("status"), "stderr: {}", dead_status.stderr);
+
+    daemon.stop();
+}
+
+#[test]
+fn power_subcommand_reports_a_runtime_power_change() {
+    let key_hex = "55".repeat(32);
+
+    // A daemon started without --state-file has no foreground controller.
+    let plain = Daemon::start("power-none", &key_hex);
+    let refused = run(&[
+        "power",
+        "--socket",
+        &plain.socket_str(),
+        "--power",
+        "battery:10",
+    ]);
+    assert_eq!(refused.code, 1);
+    assert!(
+        refused.stderr.contains("SVC_UNSUPPORTED"),
+        "stderr: {}",
+        refused.stderr
+    );
+    plain.stop();
+
+    // With --state-file the daemon resizes the adaptive cache and rewrites the
+    // state file for the new power state.
+    let (daemon, state_path) = Daemon::start_with_state("power", &key_hex);
+    let power = run(&[
+        "power",
+        "--socket",
+        &daemon.socket_str(),
+        "--power",
+        "battery:10",
+    ]);
+    assert_eq!(power.code, 0, "stderr: {}", power.stderr);
+    assert!(power.stdout.starts_with("power: ok"), "stdout: {}", power.stdout);
+    assert!(power.stdout.contains("cache_bytes=4194304"), "stdout: {}", power.stdout);
+    assert!(power.stdout.contains("maintenance=deferred"), "stdout: {}", power.stdout);
+
+    let json = run(&[
+        "power",
+        "--socket",
+        &daemon.socket_str(),
+        "--power",
+        "mains",
+        "--json",
+    ]);
+    assert_eq!(json.code, 0, "stderr: {}", json.stderr);
+    assert!(json.stdout.contains("\"ok\":true"), "stdout: {}", json.stdout);
+    assert!(
+        json.stdout.contains("\"maintenance_allowed\":true"),
+        "stdout: {}",
+        json.stdout
+    );
+
+    let state = jawnql_service::foreground::read_state(&state_path).unwrap();
+    assert_eq!(state.power, jawnql_service::policy::PowerState::Mains);
+    assert!(state.maintenance_allowed);
 
     daemon.stop();
 }
@@ -266,6 +344,13 @@ fn doctor_and_verify_check_an_offline_store() {
 fn ops_subcommands_have_usage_and_help() {
     assert!(is_ops_subcommand(&args(&["status", "--socket", "/tmp/x"])));
     assert!(is_ops_subcommand(&args(&["health"])));
+    assert!(is_ops_subcommand(&args(&[
+        "power",
+        "--socket",
+        "/tmp/x",
+        "--power",
+        "mains"
+    ])));
     assert!(!is_ops_subcommand(&args(&["--db", "/tmp/x"])));
     assert!(!is_ops_subcommand(&args(&[])));
     assert!(run_ops_command(&args(&["--db", "/tmp/x"])).is_none());
@@ -275,12 +360,13 @@ fn ops_subcommands_have_usage_and_help() {
     assert_eq!(help.code, 0);
     assert!(help.stdout.contains("jawnqld status"));
     assert!(help.stdout.contains("jawnqld health"));
+    assert!(help.stdout.contains("jawnqld power"));
     assert!(help.stdout.contains("jawnqld doctor"));
     assert!(help.stdout.contains("jawnqld verify"));
     assert!(help.stdout.contains("jawnqld backup"));
     assert!(help.stdout.contains("jawnqld restore"));
 
-    for name in ["status", "health", "doctor", "verify", "backup", "restore"] {
+    for name in ["status", "health", "power", "doctor", "verify", "backup", "restore"] {
         let out = run(&[name, "--help"]);
         assert_eq!(out.code, 0, "{name} --help");
         assert!(out.stdout.contains("usage:"), "{name}: {}", out.stdout);
@@ -293,6 +379,10 @@ fn ops_subcommands_have_usage_and_help() {
     let missing_dest = run(&["backup", "--socket", "/tmp/x.sock"]);
     assert_eq!(missing_dest.code, 2);
     assert!(missing_dest.stderr.contains("--dest"), "stderr: {}", missing_dest.stderr);
+
+    let missing_power = run(&["power", "--socket", "/tmp/x.sock"]);
+    assert_eq!(missing_power.code, 2);
+    assert!(missing_power.stderr.contains("--power"), "stderr: {}", missing_power.stderr);
 
     let missing_src = run(&["restore", "--socket", "/tmp/x.sock", "--dest", "/tmp/y"]);
     assert_eq!(missing_src.code, 2);

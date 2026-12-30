@@ -222,9 +222,10 @@ Wrapper contract:
 3. Pass the current power state on start. For runtime power changes send the
    `Power` opcode (`jawnql` client `Client::power`) to the running daemon; the
    core resizes the adaptive cache, sets the store cache limit and rewrites the
-   state file without a restart. A wrapper that cannot send frames yet can
-   still restart the daemon with a new `--power` while the state file shows
-   `running=1`.
+   state file without a restart. The `jawnqld power --socket PATH --power SPEC`
+   ops subcommand sends the same frame for a shell wrapper. A wrapper that
+   cannot send frames yet can still restart the daemon with a new `--power`
+   while the state file shows `running=1`.
 4. Stop the daemon with the normal child-process stop; the state file is
    removed on a clean exit (a killed daemon leaves it, so prefer the pid in
    the file or the database lock to decide liveness).
