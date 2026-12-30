@@ -424,6 +424,21 @@ the SQLite FTS mirror.
   and deep lookups. Golden compile/VM parity and lookup latency/memory scorecard rows gate the
   slice.
 
+Landed for slice 13 so far (part 1 + golden parity): the Rust reader, defmacro
+expander, capability compiler and closed VM in `jawnql-jawncode`, and a shared
+golden corpus (`t/fixtures/jawnql-jawncode-golden.{jawncode,canonical}`) that
+the Rust compiler and `CapabilityLang.pm` both render to the same canonical IR
+(the full emitted-registry clause vocabulary, including `verify` variants and
+atomic policy forms; `t/jawnql-jawncode.t` + the crate unit tests pin both
+sides). Remaining under job 00000723: structured `when`/`every` condition and
+schedule parity against `JawncodeVm.pm` (`schedule_next`/`due`/`plan`),
+compiling the whole emitted registry in Rust at the service boundary, the
+capability registry stored as JDoc/FTS/vector rows kept current by the change
+feed and `scripts/jawncode_emit_registry.pl`, and the Guide/voice one-call
+best-capability-plus-plan lookup (which needs the slice 5/6 service and FTS
+crates, coordinated with their owners). No `Jawn-Job:` trailer lands until
+that acceptance is met.
+
 ### SQLite comparison scorecard
 
 The measurement is a board-visible artifact from slice 0 onward. `scripts/jawnql_scorecard.pl` runs

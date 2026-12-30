@@ -24,10 +24,13 @@
 //!   `optional`, `fallback`, `retry`. Conditions evaluate over a fact
 //!   map with `and`/`or`/`not` and comparisons.
 //!
-//! Full-corpus golden parity against `CapabilityLang.pm` over every
-//! `perl/gb/*.jawncode` file, and registry-as-JDoc/FTS rows maintained
-//! by the change feed, are the remaining acceptance steps of job 723;
-//! this part lands the reader/expander/compiler/VM those fixtures pin.
+//! Golden parity over the emitted-registry vocabulary is pinned by the
+//! shared corpus in `t/fixtures/jawnql-jawncode-golden.{jawncode,canonical}`
+//! (both compilers render it; see `t/jawnql-jawncode.t`). Remaining
+//! acceptance steps of job 723: compiling the whole emitted registry in
+//! Rust at the service boundary, structured `when`/`every`
+//! condition+schedule parity against `JawncodeVm.pm`, and the capability
+//! registry as JDoc/FTS rows maintained by the change feed.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -586,17 +589,82 @@ pub enum Does {
         /// Named arguments in declaration order.
         args: Vec<(String, ArgExpr)>,
     },
+    /// No `does` body: an atomic policy capability naming a route or a
+    /// function instead (mirrors the Perl compiler's `no_body` rule).
+    None,
+}
+
+/// One `(verify …)` scalar value: a quoted string, a number, or a bare
+/// atom. `exists` is normalised to 0/1 by the compiler, as in Perl.
+#[derive(Debug, Clone, PartialEq)]
+pub enum VerifyValue {
+    /// Quoted string value.
+    Text(String),
+    /// Integer value.
+    Int(i64),
+    /// Real value.
+    Real(f64),
+    /// Bare atom value.
+    Atom(String),
+}
+
+/// One plain verify spec: clauses in canonical key order when rendered,
+/// plus `(read_param name "value")` pairs.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct VerifySpec {
+    /// `(key value)` clauses (`do`, `field`, `equals`, `miss`, …).
+    pub clauses: Vec<(String, VerifyValue)>,
+    /// `(read_param name value)` argument pairs for the read-back call.
+    pub read_params: Vec<(String, String)>,
+}
+
+/// A write read-back spec: either one plain spec, or one spec per value
+/// of the parameter named by `(by …)`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Verify {
+    /// A single read-back spec.
+    Plain(VerifySpec),
+    /// Per-parameter variants selected by `by`.
+    Variants {
+        /// The selector parameter name.
+        by: String,
+        /// `(value, spec)` pairs in declaration order.
+        variants: Vec<(String, VerifySpec)>,
+    },
+}
+
+/// One grounded `(example "text" (slot value)…)` clause.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Example {
+    /// The example utterance.
+    pub text: String,
+    /// The slot values the utterance should produce, in order.
+    pub args: Vec<(String, CapValue)>,
 }
 
 /// The compiled capability contract (the shared IR row shape).
 #[derive(Debug, Clone, PartialEq)]
 pub struct CapabilityDef {
-    /// Capability name.
+    /// Capability name (hyphens normalised to underscores, as in Perl).
     pub name: String,
-    /// Voice words.
-    pub words: String,
+    /// Voice words (one string per `(words …)` argument).
+    pub words: Vec<String>,
     /// Description prose.
     pub desc: String,
+    /// Provenance source (`jawncode` unless a policy clause declares one).
+    pub source: String,
+    /// Atomic target function (policy capabilities), when declared.
+    pub function: Option<String>,
+    /// Permission rung keyword (policy capabilities), when declared.
+    pub permission: Option<String>,
+    /// Machine kinds this capability applies to (empty = unrestricted).
+    pub applies: Vec<String>,
+    /// Speech marker (presence only; the live speech is a coderef/host fn).
+    pub speech: Option<String>,
+    /// Declared write read-back spec, when present.
+    pub verify: Option<Verify>,
+    /// Grounded example utterances.
+    pub examples: Vec<Example>,
     /// Effect keyword (`read`/`write`), when declared.
     pub effect: Option<String>,
     /// Voice group keyword.
@@ -637,7 +705,10 @@ impl CapabilityDef {
         let mut out = format!("(define-capability ({})", self.name);
         let quoted = |text: &str| format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""));
         if !self.words.is_empty() {
-            out.push_str(&format!(" (words {})", quoted(&self.words)));
+            out.push_str(&format!(
+                " (words{})",
+                self.words.iter().map(|w| format!(" {}", quoted(w))).collect::<String>()
+            ));
         }
         if !self.desc.is_empty() {
             out.push_str(&format!(" (desc {})", quoted(&self.desc)));
@@ -654,10 +725,22 @@ impl CapabilityDef {
         if let Some(method) = &self.method {
             out.push_str(&format!(" (method {})", quoted(method)));
         }
+        if let Some(function) = &self.function {
+            out.push_str(&format!(" (function {})", quoted(function)));
+        }
+        if self.source != "jawncode" {
+            out.push_str(&format!(" (source {})", quoted(&self.source)));
+        }
         if !self.surfaces.is_empty() {
             out.push_str(&format!(
                 " (surfaces{})",
                 self.surfaces.iter().map(|s| format!(" :{}", s)).collect::<String>()
+            ));
+        }
+        if !self.applies.is_empty() {
+            out.push_str(&format!(
+                " (applies{})",
+                self.applies.iter().map(|a| format!(" :{}", a)).collect::<String>()
             ));
         }
         if !self.returns.is_empty() {
@@ -675,8 +758,18 @@ impl CapabilityDef {
         if let Some(scope) = &self.scope {
             out.push_str(&format!(" (scope :{})", scope));
         }
+        if let Some(permission) = &self.permission {
+            out.push_str(&format!(" (permission :{})", permission));
+        }
         if let Some(confirm) = &self.confirm {
             out.push_str(&format!(" (confirm {})", quoted(confirm)));
+        }
+        if let Some(speech) = &self.speech {
+            if speech.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !speech.is_empty() {
+                out.push_str(&format!(" (speech {})", speech));
+            } else {
+                out.push_str(&format!(" (speech {})", quoted(speech)));
+            }
         }
         if !self.slots.is_empty() {
             out.push_str(" (slots");
@@ -710,10 +803,56 @@ impl CapabilityDef {
                 })
                 .collect()
         };
+        // Verify clauses render in the Perl emitter's canonical key order
+        // (do app field target equals not_equals contains exists needs
+        // skip_if miss), then read_params in declaration order.
+        const VERIFY_KEYS: [&str; 11] = [
+            "do", "app", "field", "target", "equals", "not_equals", "contains", "exists",
+            "needs", "skip_if", "miss",
+        ];
+        fn verify_value_text(value: &VerifyValue, quoted: &dyn Fn(&str) -> String) -> String {
+            match value {
+                VerifyValue::Text(text) => quoted(text),
+                VerifyValue::Int(v) => v.to_string(),
+                VerifyValue::Real(v) => v.to_string(),
+                VerifyValue::Atom(atom) => atom.clone(),
+            }
+        }
+        fn verify_spec_text(spec: &VerifySpec, quoted: &dyn Fn(&str) -> String) -> String {
+            let mut text = String::new();
+            for key in VERIFY_KEYS {
+                if let Some((_, value)) = spec.clauses.iter().find(|(k, _)| k == key) {
+                    text.push_str(&format!(" ({} {})", key, verify_value_text(value, quoted)));
+                }
+            }
+            for (name, value) in &spec.read_params {
+                text.push_str(&format!(" (read_param {} {})", name, quoted(value)));
+            }
+            text
+        }
+        if let Some(verify) = &self.verify {
+            match verify {
+                Verify::Plain(spec) => {
+                    out.push_str(&format!(" (verify{})", verify_spec_text(spec, &quoted)));
+                }
+                Verify::Variants { by, variants } => {
+                    let mut text = format!(" (verify (by {})", quoted(by));
+                    for (value, spec) in variants {
+                        text.push_str(&format!(
+                            " (variant {}{})",
+                            quoted(value),
+                            verify_spec_text(spec, &quoted)
+                        ));
+                    }
+                    text.push(')');
+                    out.push_str(&text);
+                }
+            }
+        }
         match &self.does {
             Does::App { app, action, args } => {
                 out.push_str(&format!(
-                    " (does (app {} {}{})))",
+                    " (does (app {} {}{}))",
                     quoted(app),
                     quoted(action),
                     arg_text(args)
@@ -721,12 +860,29 @@ impl CapabilityDef {
             }
             Does::Tool { name, args } => {
                 out.push_str(&format!(
-                    " (does (tool {}{})))",
+                    " (does (tool {}{}))",
                     quoted(name),
                     arg_text(args)
                 ));
             }
+            Does::None => {}
         }
+        for example in &self.examples {
+            let mut text = format!(" (example {}", quoted(&example.text));
+            for (name, value) in &example.args {
+                text.push_str(&format!(" ({} {})", name, match value {
+                    CapValue::Text(s) => quoted(s),
+                    CapValue::Int(v) => v.to_string(),
+                    CapValue::Real(v) => v.to_string(),
+                    CapValue::Keyword(k) => format!(":{}", k),
+                    CapValue::Atom(a) => a.clone(),
+                    CapValue::List(_) => "()".to_string(),
+                }));
+            }
+            text.push(')');
+            out.push_str(&text);
+        }
+        out.push(')');
         out
     }
 }
@@ -803,6 +959,97 @@ fn compile_does(form: &Sexpr) -> Result<Does, JawncodeError> {
     }
 }
 
+fn verify_scalar(form: &Sexpr) -> Result<VerifyValue, JawncodeError> {
+    Ok(match form {
+        Sexpr::Str(text) => VerifyValue::Text(text.clone()),
+        Sexpr::Var(name) => VerifyValue::Text(format!("${}", name)),
+        Sexpr::Keyword(keyword) => VerifyValue::Atom(keyword.clone()),
+        Sexpr::Atom(atom) => {
+            if let Ok(int) = atom.parse::<i64>() {
+                VerifyValue::Int(int)
+            } else if let Ok(real) = atom.parse::<f64>() {
+                VerifyValue::Real(real)
+            } else {
+                VerifyValue::Atom(atom.clone())
+            }
+        }
+        other => {
+            return Err(JawncodeError::BadCapability(format!(
+                "unsupported verify value {}",
+                other.to_canonical()
+            )))
+        }
+    })
+}
+
+fn compile_verify_spec(clauses: &[Sexpr]) -> Result<VerifySpec, JawncodeError> {
+    let bad = |msg: &str| JawncodeError::BadCapability(msg.to_string());
+    let mut spec = VerifySpec::default();
+    for clause in clauses {
+        let Sexpr::List(parts) = clause else {
+            return Err(bad("verify clauses must be lists"));
+        };
+        let head = match parts.first() {
+            Some(Sexpr::Atom(atom)) => atom.as_str(),
+            _ => return Err(bad("verify clause needs a head atom")),
+        };
+        if head == "read_param" {
+            let name = match parts.get(1) {
+                Some(Sexpr::Atom(atom)) => atom.clone(),
+                _ => return Err(bad("read_param needs a name")),
+            };
+            let value = clause_string(parts, 2).ok_or_else(|| bad("read_param needs a value"))?;
+            spec.read_params.push((name, value));
+            continue;
+        }
+        let mut value = verify_scalar(
+            parts.get(1).ok_or_else(|| bad("verify clause needs a value"))?,
+        )?;
+        if head == "exists" {
+            value = match &value {
+                VerifyValue::Atom(atom) if atom == "true" || atom == "1" => VerifyValue::Int(1),
+                VerifyValue::Atom(atom) if atom == "false" || atom == "0" => VerifyValue::Int(0),
+                other => other.clone(),
+            };
+        }
+        spec.clauses.push((head.to_string(), value));
+    }
+    Ok(spec)
+}
+
+fn compile_verify(clause: &Sexpr) -> Result<Verify, JawncodeError> {
+    let bad = |msg: &str| JawncodeError::BadCapability(msg.to_string());
+    let Sexpr::List(parts) = clause else {
+        return Err(bad("verify clause must be a list"));
+    };
+    let mut by: Option<String> = None;
+    let mut variants: Vec<(String, VerifySpec)> = Vec::new();
+    let mut plain: Vec<Sexpr> = Vec::new();
+    for item in &parts[1..] {
+        match item.head_symbol() {
+            Some("by") => {
+                let Sexpr::List(sub) = item else { return Err(bad("bad verify by")) };
+                by = Some(clause_string(sub, 1).ok_or_else(|| bad("verify by needs a name"))?);
+            }
+            Some("variant") => {
+                let Sexpr::List(sub) = item else { return Err(bad("bad verify variant")) };
+                let key = clause_string(sub, 1)
+                    .ok_or_else(|| bad("verify variant needs a value"))?
+                    .to_lowercase();
+                variants.push((key, compile_verify_spec(&sub[2..])?));
+            }
+            _ => plain.push(item.clone()),
+        }
+    }
+    if let Some(by) = by {
+        if !plain.is_empty() {
+            return Err(bad("verify mixes plain clauses and variants"));
+        }
+        return Ok(Verify::Variants { by, variants });
+    }
+    Ok(Verify::Plain(compile_verify_spec(&plain)?))
+}
+
 /// Compile one `(define-capability …)` form.
 pub fn compile_capability(form: &Sexpr) -> Result<CapabilityDef, JawncodeError> {
     let bad = |msg: &str| JawncodeError::BadCapability(msg.to_string());
@@ -814,15 +1061,22 @@ pub fn compile_capability(form: &Sexpr) -> Result<CapabilityDef, JawncodeError> 
     }
     let name = match items.get(1) {
         Some(Sexpr::List(parts)) => match parts.first() {
-            Some(Sexpr::Atom(atom)) => atom.clone(),
+            Some(Sexpr::Atom(atom)) => atom.replace('-', "_"),
             _ => return Err(bad("capability signature needs a name")),
         },
         _ => return Err(bad("capability signature must be a list")),
     };
     let mut def = CapabilityDef {
         name,
-        words: String::new(),
+        words: Vec::new(),
         desc: String::new(),
+        source: "jawncode".to_string(),
+        function: None,
+        permission: None,
+        applies: Vec::new(),
+        speech: None,
+        verify: None,
+        examples: Vec::new(),
         effect: None,
         group: None,
         route: None,
@@ -834,10 +1088,7 @@ pub fn compile_capability(form: &Sexpr) -> Result<CapabilityDef, JawncodeError> 
         returns: String::new(),
         answers: Vec::new(),
         slots: Vec::new(),
-        does: Does::Tool {
-            name: String::new(),
-            args: Vec::new(),
-        },
+        does: Does::None,
     };
     let mut saw_does = false;
     for clause in &items[2..] {
@@ -849,12 +1100,30 @@ pub fn compile_capability(form: &Sexpr) -> Result<CapabilityDef, JawncodeError> 
             _ => return Err(bad("capability clause needs a head atom")),
         };
         match head {
-            "words" => def.words = clause_string(parts, 1).unwrap_or_default(),
+            "words" => {
+                def.words = parts[1..]
+                    .iter()
+                    .filter_map(|part| clause_string(&[part.clone()], 0))
+                    .collect();
+            }
             "desc" => def.desc = clause_string(parts, 1).unwrap_or_default(),
             "effect" => def.effect = clause_keyword(parts, 1),
             "group" => def.group = clause_keyword(parts, 1),
             "route" => def.route = clause_string(parts, 1),
-            "method" => def.method = clause_string(parts, 1),
+            "method" => def.method = clause_string(parts, 1).map(|m| m.to_lowercase()),
+            "function" => def.function = clause_string(parts, 1),
+            "source" => {
+                if let Some(source) = clause_string(parts, 1) {
+                    def.source = source;
+                }
+            }
+            "permission" => def.permission = clause_keyword(parts, 1),
+            "applies" => {
+                def.applies = parts[1..]
+                    .iter()
+                    .filter_map(|part| clause_keyword(&[part.clone()], 0))
+                    .collect();
+            }
             "surfaces" => {
                 def.surfaces = parts[1..]
                     .iter()
@@ -873,7 +1142,29 @@ pub fn compile_capability(form: &Sexpr) -> Result<CapabilityDef, JawncodeError> 
             }
             "speech" => {
                 // Speech coderefs stay in code (the Perl row carries the
-                // marker only); nothing to compile here.
+                // marker only); keep the marker text.
+                def.speech = clause_string(parts, 1);
+            }
+            "verify" => def.verify = Some(compile_verify(clause)?),
+            "example" => {
+                let text = clause_string(parts, 1).unwrap_or_default();
+                let mut args = Vec::new();
+                for item in &parts[2..] {
+                    let Sexpr::List(pair) = item else {
+                        return Err(bad("example arguments are (slot value) pairs"));
+                    };
+                    let slot = match pair.first() {
+                        Some(Sexpr::Atom(atom)) => atom.clone(),
+                        _ => return Err(bad("example argument needs a slot name")),
+                    };
+                    let value_form = pair.get(1).ok_or_else(|| bad("example argument needs a value"))?;
+                    let value = match compile_arg(value_form)? {
+                        ArgExpr::Literal(value) => value,
+                        ArgExpr::Var(name) => CapValue::Text(format!("${}", name)),
+                    };
+                    args.push((slot, value));
+                }
+                def.examples.push(Example { text, args });
             }
             "slots" => {
                 for slot_form in &parts[1..] {
@@ -925,7 +1216,16 @@ pub fn compile_capability(form: &Sexpr) -> Result<CapabilityDef, JawncodeError> 
             }
         }
     }
-    if !saw_does {
+    // Perl defaults for clauses the emitter omits: group `records`,
+    // surfaces guide/associate/script. An atomic capability (route or
+    // function, no does) is allowed, mirroring Perl's `no_body` rule.
+    if def.group.is_none() {
+        def.group = Some("records".to_string());
+    }
+    if def.surfaces.is_empty() {
+        def.surfaces = vec!["guide".to_string(), "associate".to_string(), "script".to_string()];
+    }
+    if !saw_does && def.route.is_none() && def.function.is_none() {
         return Err(bad("capability has no does clause"));
     }
     Ok(def)
@@ -1252,6 +1552,11 @@ impl<H: CapabilityHost> Vm<H> {
                 }
                 (args, None)
             }
+            Does::None => {
+                return Err(JawncodeError::BadCapability(
+                    "atomic capability has no does body to run".to_string(),
+                ))
+            }
         };
         for (name, arg) in args {
             resolved.push((name.clone(), Self::resolve(arg, slots)?));
@@ -1259,6 +1564,7 @@ impl<H: CapabilityHost> Vm<H> {
         match (does, is_app) {
             (Does::App { app, action, .. }, _) => self.host.app(app, action, &resolved),
             (Does::Tool { name, .. }, _) => self.host.tool(name, &resolved),
+            (Does::None, _) => unreachable!("Does::None refused above"),
         }
     }
 
@@ -1448,6 +1754,31 @@ mod tests {
         // Recompiling the canonical form yields itself.
         let recompiled = compile_program(&canonical).unwrap();
         assert_eq!(recompiled[0].to_canonical(), canonical);
+    }
+
+    #[test]
+    fn golden_fixture_matches_shared_canonical() {
+        // Slice 13 golden parity: the shared corpus the Perl compiler
+        // also renders (t/jawnql-jawncode.t). One canonical line per
+        // capability, in source order.
+        let source = include_str!("../../../../t/fixtures/jawnql-jawncode-golden.jawncode");
+        let expected = include_str!("../../../../t/fixtures/jawnql-jawncode-golden.canonical");
+        let lines: Vec<&str> = expected.lines().filter(|l| !l.trim().is_empty()).collect();
+        let defs = compile_program(source).unwrap();
+        assert_eq!(defs.len(), lines.len(), "one compiled capability per golden line");
+        for (def, line) in defs.iter().zip(lines.iter()) {
+            assert_eq!(def.to_canonical(), *line);
+            // The canonical form itself recompiles to itself, including
+            // the atomic policy capability with no does body.
+            let recompiled = compile_program(&def.to_canonical()).unwrap();
+            assert_eq!(recompiled[0].to_canonical(), *line);
+        }
+        let remote = defs.iter().find(|d| d.name == "remote_control").unwrap();
+        assert_eq!(remote.source, "remote_control");
+        assert_eq!(remote.function.as_deref(), Some("remote_command_send"));
+        assert_eq!(remote.does, Does::None);
+        let self_test = defs.iter().find(|d| d.name == "run_self_test").unwrap();
+        assert_eq!(self_test.words.len(), 2);
     }
 
     #[derive(Default)]

@@ -703,6 +703,23 @@ It also spot-checks `power/plan`, `sound/set_target` and `market/add_item`
 against `help::capability_contract`, and checks the emitted source round-trips
 through the reader (one form per entry).
 
+The Rust twin (`engine/crates/jawnql-jawncode`, slice 13) shares a golden
+corpus with this compiler: `t/fixtures/jawnql-jawncode-golden.jawncode` +
+`.canonical` cover the emitted-registry vocabulary — app/tool bodies,
+`source`/`function` atomic policy forms (no `does`), `permission`, `applies`,
+`speech` presence, plain and per-parameter `verify` (with `read_param`),
+`example` clauses, and the Perl defaults (group `records`, surfaces
+`guide/associate/script`, hyphen-to-underscore names). `t/jawnql-jawncode.t`
+renders the Perl IR in the Rust canonical spelling (`CapabilityDef::
+to_canonical`) and the crate's `golden_fixture_matches_shared_canonical` test
+renders the same fixture in Rust; both must equal the `.canonical` lines.
+The Perl caller supplies `action_kind`/`tool_kind` as `capability_lang_
+golden_compile` does (effect inference stays a caller/policy decision); the
+Rust compiler records the declared effect. Remaining for slice 13: compiling
+the whole emitted corpus in Rust (needs the same caller kind maps at the
+service boundary), the structured `when`/`every` condition+schedule VM
+parity against `JawncodeVm.pm`, and the registry stored as JDoc rows.
+
 The same pipeline is pinned separately by
 `scripts/jawncode_emit_registry.pl`: the checked-in
 `perl/gb/app_actions.jawncode` is the input. It compiles to the canonical

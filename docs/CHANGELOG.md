@@ -3,6 +3,10 @@
 Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 (`v<version> - ...`) mark the points where `VERSION` was bumped.
 
+## 2026-12-30
+
+- v0.1.7887 - jawnql slice 13: shared golden parity for the emitted jawncode vocabulary
+
 ## 2026-12-29
 
 - v0.1.7886 - tidy skill: cover every House machine from remote_machine.pl list (dev, hub, goujawn, laptop, table, phone, any peer) and report unreachable peers
