@@ -1830,6 +1830,8 @@ Each of these is answerable in P0 and P1, before the expensive work. That is the
 
 ## 19. Studio AI panel and control API (job 00000575)
 
+**Status 2026-12-29: the epic is complete.** Slices #576, #578, #579, #580 and the gap/child jobs #588, #603, #620, #645 and #651 are all landed on the working trunk and closed. The control API, the panel and ask bridge, arrangement regions, media generation, the note/chord charts and the sheet are in the tree, with `t/535`, `t/536`, `t/537`, `t/538`, `t/600` and `t/2281` green. Closing fix found while reconciling: `lib/JawnOS/Domain/StudioAI.pm` called bare `encode_json`/`decode_json`, which existed in `subs` only when another domain module (Feel.pm) happened to be loaded first; it now uses `use JSON::PP ()` with `JSON::PP::encode_json`/`decode_json`, so the pending tokens, the ask-bridge command line and the schema JSON work in any load order.
+
 The AI surface over everything above, in slices #576/#578/#579/#580 (gap #645):
 
 - **Control API (#576, `lib/JawnOS/Domain/StudioAI.pm`).** `GET /manager/studio/ai/state`

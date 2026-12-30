@@ -22,6 +22,11 @@ use strict;
 use warnings;
 no warnings 'once';
 use utf8;
+# The domain layer imports JSON::PP as a namespace, not into `subs`: another
+# domain module (Feel.pm) exports encode_json/decode_json into `subs`, and
+# relying on that made this file work only when that module happened to be
+# loaded (t/535 ran the pending tokens with no subs::encode_json at all).
+use JSON::PP ();
 
 # Finite JSON number, exponent allowed; mirrors studio_transport_decimal in the
 # controller so the domain layer does not depend on the request object.
@@ -461,7 +466,7 @@ sub studio_ai_pending_put {
 	require Digest::SHA;
 	my $token = 'stai_' . substr(Digest::SHA::sha256_hex(join(':', time, $$, rand, rand)), 0, 32);
 	my $data = { %{$payload}, created => time };
-	my $json = eval { encode_json($data) };
+	my $json = eval { JSON::PP::encode_json($data) };
 	return '' unless defined $json;
 	my $path = "$root/$token.json";
 	my $tmp  = "$path.$$.tmp";
@@ -482,7 +487,7 @@ sub studio_ai_pending_get {
 	return undef unless -f $path;
 	my $raw = '';
 	if (open(my $fh, '<', $path)) { local $/; $raw = <$fh> // ''; close $fh; }
-	my $data = eval { decode_json($raw) };
+	my $data = eval { JSON::PP::decode_json($raw) };
 	unless (ref $data eq 'HASH') { unlink $path; return undef; }
 	my $age = time - ($data->{created} // 0);
 	if ($age < 0 || $age > 3600) { unlink $path; return undef; }
@@ -530,7 +535,7 @@ sub studio_ai_extract_commands {
 	$rest =~ s/^```(?:json)?\s*//;
 	$rest =~ s/\s*```.*$//s;
 	$rest =~ s/^\s+|\s+$//g;
-	my $commands = eval { decode_json($rest) };
+	my $commands = eval { JSON::PP::decode_json($rest) };
 	return ($answer, undef, 'the proposed studio commands were not readable JSON') if $@ || ref $commands ne 'ARRAY';
 	return ($answer, $commands, undef);
 }
@@ -538,7 +543,7 @@ sub studio_ai_extract_commands {
 sub studio_ai_ask_system {
 	my ($state) = @_;
 	$state = {} unless ref $state eq 'HASH';
-	my $schema_json = eval { encode_json(&studio_ai_schema()) } // '{}';
+	my $schema_json = eval { JSON::PP::encode_json(&studio_ai_schema()) } // '{}';
 	my $t = ref $state->{transport} eq 'HASH' ? $state->{transport} : {};
 	my $tt = ref $t->{transport} eq 'HASH' ? $t->{transport} : {};
 	my $song = ref $state->{last_song} eq 'HASH' ? $state->{last_song} : {};
