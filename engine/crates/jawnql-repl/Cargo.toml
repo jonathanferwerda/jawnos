@@ -12,3 +12,7 @@ path = "src/lib.rs"
 
 [dependencies]
 jawnql-types = { path = "../jawnql-types" }
+jawnql-codec = { path = "../jawnql-codec" }
+# Peer sync envelopes are HMAC-SHA256 signed over the canonical batch bytes.
+hmac = "0.12"
+sha2 = "0.10"

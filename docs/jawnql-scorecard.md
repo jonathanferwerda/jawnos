@@ -283,10 +283,12 @@ tests and `t/jawnql-storage-core.t`.
 
 <!-- jawnql-scorecard:auto:start -->
 
+
 | Slice | Date | Engine | Correctness | Speed | Writes | Storage | Power | Memory | Gate |
 |---|---|---|---|---|---|---|---|---|---|
 | 0 | 2026-12-29T20:43:29Z | sqlite baseline (jawnql pending) | 21/21 query hashes, errors 0, corpus available (6530 statements, 24 unsupported assigned); differential golden (46 dialect cases, 12 probes) | p50<=4.842 ms, p95<=6.236 ms | insert 613561 ops/s | code_index 246.4 MB, house 346.2 MB, memory_index 2.1 MB, compression 27/27 >=12.5% | cpu 230 ms, ctx 0, disk 0.0 MB | peak RSS 38.0 MB | pending |
 | 1 | 2026-12-29T22:30:44Z | sqlite baseline (jawnql pending) | 21/21 query hashes, errors 0, corpus available (6530 statements, 24 unsupported assigned); differential golden (46 dialect cases, 12 probes) | p50<=6.596 ms, p95<=10.057 ms | insert 568951 ops/s | code_index 246.4 MB, house 348.3 MB, memory_index 2.1 MB | cpu 310 ms, ctx 0, disk 0.0 MB | peak RSS 20.7 MB | baseline |
+| 7 | 2026-12-30T00:16:50Z | sqlite baseline (jawnql pending) | 21/21 query hashes, errors 0, corpus available (6530 statements, 24 unsupported assigned); differential golden (46 dialect cases, 12 probes) | p50<=14.508 ms, p95<=21.196 ms | insert 308088 ops/s | code_index 246.4 MB, house 344.2 MB, memory_index 2.1 MB | cpu 430 ms, ctx 0, disk 0.0 MB | peak RSS 20.9 MB | pending |
 <!-- jawnql-scorecard:auto:end -->
 
 ## Gate policy and maintenance

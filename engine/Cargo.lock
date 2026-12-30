@@ -1716,7 +1716,10 @@ dependencies = [
 name = "jawnql-repl"
 version = "0.1.0"
 dependencies = [
+ "hmac",
+ "jawnql-codec",
  "jawnql-types",
+ "sha2",
 ]
 
 [[package]]

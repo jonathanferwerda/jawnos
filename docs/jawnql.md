@@ -766,3 +766,37 @@ socket status, doctor/verify JSON, corrupt store) are green;
 `t/jawnql-service.t` and `t/jawnql-storage-cli.t` pin the new surfaces. Remaining for slice 6: sharing the adaptive page cache inside the
 daemon loop, a phone foreground-service wrapper, backup/restore over the
 service protocol, and Windows named-pipe packaging.
+- **Slice 7 replication/offline (707, branch `agent/jawnql-s7`):** `jawnql-repl`
+  part 2 builds on the change feed/outbox/LWW core (part 1, v0.1.7864):
+  - `batch` — compressed batched and per-uuid coalesced deltas (`JQBAT1`: u32
+    count + `jawnql-codec` `EncodedFrame`; default fast LZ4 with the >=12.5%
+    savings threshold, raw when incompressible), `coalesce_records` keeping the
+    latest revision per uuid with tombstones, `Outbox::serialize_compressed`,
+    and outbox push batches bounded by records and bytes.
+  - `store` — `DurableFeed` append-only framed log (`JQREPL1`, per-frame FNV-1a
+    checksum, one `fdatasync` per batch, torn-tail truncation on open, atomic
+    rewrite and leaf prune) and `DurableOutbox` (atomic temp+rename compressed
+    queue).
+  - `peer` — HMAC-SHA256-signed `PeerEnvelope` (`JQPEER1`) Push/PushAck/Pull/
+    PullResponse; idempotent apply by `(uuid, revision)`, ack-gated outbox
+    drain, one in-flight push, `reset_in_flight` + retry when the hub is
+    unreachable, coalesced cursor pull and `SyncStats`. The transport is the
+    service's signed peer TLS rail; the envelope itself is authenticated.
+  - `leaf` — `SyncPolicy` battery/network decisions (mains/charging 15 s,
+    battery 5 min cadence, smaller battery batches, urgent push at 8 pending,
+    low-battery defer at <=20%, pulls deferred on battery+metered), `OfflineState`
+    (`synced`/`offline`/`pending`/`conflict` with stable codes and labels) and
+    `LeafReplica` (offline record with per-uuid revision + HLC, coalescing
+    outbox, +/-1 month window with pins, open/active rows, pending outbox rows
+    and retained tombstones, safe replay).
+  - Legacy `server_time`/`ost` rows merge through `ChangeRecord::from_legacy`: a
+    valid 13-digit `ost` is the effective write time (matching the Perl
+    merge), revision still beats a future phone clock, a stale row cannot
+    resurrect a tombstone and a same-revision fork is a conflict record.
+
+  Tests: 29 `jawnql-repl` crate tests and `t/jawnql-repl.t` (offline phone for
+  days with a durable compressed outbox and window prune, idempotent replay,
+  tampered-signature refusal, hub-unreachable retry, battery policy, legacy
+  `ost` merge). Remaining for 707: wire the envelope onto the service peer TLS
+  rail (slice 6), place the log/outbox segments in the encrypted page layer
+  (slice 1), and surface `OfflineState` in the app UI at cutover.

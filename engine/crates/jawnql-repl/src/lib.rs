@@ -30,6 +30,41 @@
 //!   binary segments (magic `JQREP1`) ready for the page layer (job 701)
 //!   to place; signed-TLS peer transport and UI offline states land with
 //!   the service slice (job 706/768).
+//!
+//! Slice 7 part 2 (job 707) adds the durable and peer-facing halves beside
+//! this core:
+//!
+//! * [`batch`] — compressed, batched and per-uuid coalesced deltas and the
+//!   compressed durable outbox segment (codec registry from `jawnql-codec`,
+//!   >=12.5% threshold, no high-level codec on the interactive path).
+//! * [`store`] — [`DurableFeed`] (append-only framed log with torn-tail
+//!   recovery and atomic compaction) and [`DurableOutbox`] (atomic compressed
+//!   queue file).
+//! * [`peer`] — HMAC-SHA256-signed [`PeerEnvelope`] push/ack/pull messages,
+//!   idempotent apply, ack-gated outbox drain and hub-unreachable retry.
+//! * [`leaf`] — battery/network-aware [`SyncPolicy`], the [`OfflineState`]
+//!   UI vocabulary and [`LeafReplica`] (offline record, coalesced outbox,
+//!   +/-1 month window with pins, safe replay). Legacy `server_time`/`ost`
+//!   rows merge through [`ChangeRecord::from_legacy`].
+
+pub mod batch;
+pub mod leaf;
+pub mod peer;
+pub mod store;
+
+pub use batch::{
+    coalesce_records, decode_batch, encode_batch, encode_outbox_batch, BatchCodec, BATCH_MAGIC,
+};
+pub use leaf::{
+    offline_state, DeviceEnergy, LeafReplica, NetworkState, OfflineState, PowerState, SyncDecision,
+    SyncPolicy, SyncReason, DEFAULT_BATTERY_BATCH_RECORDS, DEFAULT_BATTERY_INTERVAL_MS,
+    DEFAULT_LOW_BATTERY_PERCENT, DEFAULT_MAINS_BATCH_RECORDS, DEFAULT_MAINS_INTERVAL_MS,
+    DEFAULT_MAX_BATCH_BYTES, DEFAULT_URGENT_PENDING,
+};
+pub use peer::{
+    PeerEnvelope, PeerMessageKind, PeerSync, PushAck, SyncKey, SyncStats, PEER_MAGIC, SIGNATURE_LEN,
+};
+pub use store::{DurableFeed, DurableOutbox, FRAME_MAGIC};
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
@@ -153,6 +188,23 @@ pub struct ChangeRecord {
     pub origin_time_ms: i64,
 }
 
+/// Origin node name for records imported from a legacy `server_time`/`ost` row.
+pub const LEGACY_NODE: &str = "legacy";
+
+/// A legacy row stamp is a millisecond epoch only when it has 13 digits.
+pub fn is_13_digit_ms(value: i64) -> bool {
+    (1_000_000_000_000..10_000_000_000_000).contains(&value)
+}
+
+/// Effective write time for a legacy `server_time`/`ost` row: `ost` is the
+/// original write time (the Perl merge rewrites a bulk re-stamp back to its
+/// `ost`), so a valid 13-digit `ost` wins over `server_time`.
+pub fn legacy_effective_time_ms(server_time_ms: i64, ost_ms: Option<i64>) -> i64 {
+    ost_ms
+        .filter(|value| is_13_digit_ms(*value))
+        .unwrap_or(server_time_ms)
+}
+
 impl ChangeRecord {
     /// LWW ordering key: revision, then HLC, then origin time.
     pub fn lww_key(&self) -> (u64, &Hlc, i64) {
@@ -162,6 +214,34 @@ impl ChangeRecord {
     /// True when this record is a tombstone.
     pub fn is_delete(&self) -> bool {
         self.kind == ChangeKind::Delete
+    }
+
+    /// A change record for an existing `server_time`/`ost` row, so legacy
+    /// rows stay readable and mergeable with the new revision/HLC records.
+    /// The HLC physical stamp is the row's effective write time (a valid
+    /// 13-digit `ost`, else `server_time`) on the [`LEGACY_NODE`] tie-break
+    /// node; `server_time` is kept in `origin_time_ms`.
+    pub fn from_legacy(
+        uuid: &str,
+        revision: u64,
+        server_time_ms: i64,
+        ost_ms: Option<i64>,
+        kind: ChangeKind,
+        payload: Vec<u8>,
+    ) -> Self {
+        let physical_ms = legacy_effective_time_ms(server_time_ms, ost_ms);
+        ChangeRecord {
+            uuid: uuid.to_string(),
+            revision,
+            hlc: Hlc::new(physical_ms, 0, LEGACY_NODE),
+            kind,
+            payload: if kind == ChangeKind::Delete {
+                Vec::new()
+            } else {
+                payload
+            },
+            origin_time_ms: server_time_ms,
+        }
     }
 }
 
@@ -199,6 +279,12 @@ pub struct ConflictRecord {
 pub enum ReplError {
     /// Serialized bytes were truncated or carried an unknown tag.
     CorruptSegment(String),
+    /// A compressed/batched delta or peer message was malformed.
+    BadBatch(String),
+    /// A peer envelope failed its HMAC-SHA256 signature check.
+    BadSignature,
+    /// A durable log/outbox read or write failed.
+    Io(String),
 }
 
 impl ReplError {
@@ -206,6 +292,9 @@ impl ReplError {
     pub fn code(&self) -> &'static str {
         match self {
             ReplError::CorruptSegment(_) => "REPL_CORRUPT_SEGMENT",
+            ReplError::BadBatch(_) => "REPL_BAD_BATCH",
+            ReplError::BadSignature => "REPL_BAD_SIGNATURE",
+            ReplError::Io(_) => "REPL_IO",
         }
     }
 }
@@ -214,6 +303,9 @@ impl fmt::Display for ReplError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ReplError::CorruptSegment(msg) => write!(f, "replication segment corrupt: {}", msg),
+            ReplError::BadBatch(msg) => write!(f, "replication batch invalid: {}", msg),
+            ReplError::BadSignature => write!(f, "replication peer signature invalid"),
+            ReplError::Io(msg) => write!(f, "replication I/O failed: {}", msg),
         }
     }
 }
@@ -222,7 +314,7 @@ impl std::error::Error for ReplError {}
 
 /// The durable change feed: full history by (uuid, revision) in append
 /// order, with the LWW current view derived from it.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct ChangeFeed {
     /// (uuid, revision) -> record, plus its sequence number.
     by_key: BTreeMap<(String, u64), (u64, ChangeRecord)>,
@@ -268,6 +360,37 @@ impl ChangeFeed {
         self.current(uuid).filter(|record| !record.is_delete())
     }
 
+    /// All records in feed (append) order, including superseded records and
+    /// tombstones.
+    pub fn records(&self) -> Vec<ChangeRecord> {
+        self.sequence
+            .iter()
+            .filter_map(|key| self.by_key.get(key).map(|(_, record)| record.clone()))
+            .collect()
+    }
+
+    /// Highest revision seen for `uuid` (0 when the uuid is unknown).
+    pub fn max_revision(&self, uuid: &str) -> u64 {
+        self.by_key
+            .keys()
+            .filter(|(entry_uuid, _)| entry_uuid == uuid)
+            .map(|(_, revision)| *revision)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Conflicts recorded for one uuid, in arrival order.
+    pub fn conflicts_for(&self, uuid: &str) -> Vec<&ConflictRecord> {
+        self.conflicts.iter().filter(|c| c.uuid == uuid).collect()
+    }
+
+    /// A feed built by replaying `records` in order (sequence starts at 1).
+    pub fn from_records(records: &[ChangeRecord]) -> Self {
+        let mut feed = ChangeFeed::new();
+        feed.append_batch(records);
+        feed
+    }
+
     /// Append one record. See [`AppendOutcome`] for the four cases;
     /// replaying a record the hub already has is always safe.
     pub fn append(&mut self, record: ChangeRecord) -> AppendOutcome {
@@ -301,6 +424,23 @@ impl ChangeFeed {
         } else {
             AppendOutcome::Superseded
         }
+    }
+
+    /// Append a batch of records in order, returning each outcome.
+    pub fn append_batch(&mut self, records: &[ChangeRecord]) -> Vec<AppendOutcome> {
+        records
+            .iter()
+            .map(|record| self.append(record.clone()))
+            .collect()
+    }
+
+    /// Cursor pull coalesced per uuid: among the feed rows after `cursor`
+    /// only the latest `(revision, HLC)` record per uuid is returned
+    /// (tombstones included), while the cursor advances over every row
+    /// consumed. Callers keep pulling until the returned cursor stops moving.
+    pub fn pull_coalesced(&self, cursor: u64, limit: usize) -> (Vec<ChangeRecord>, u64) {
+        let (raw, next_cursor) = self.pull(cursor, limit);
+        (coalesce_records(&raw), next_cursor)
     }
 
     /// All records with sequence numbers after `cursor`, in feed order,
@@ -374,7 +514,7 @@ impl ChangeFeed {
 }
 
 /// The leaf outbox: offline changes awaiting push, coalesced per uuid.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Outbox {
     queue: VecDeque<ChangeRecord>,
 }
@@ -420,6 +560,35 @@ impl Outbox {
         for _ in 0..count.min(self.queue.len()) {
             self.queue.pop_front();
         }
+    }
+
+    /// Pending records in queue order.
+    pub fn records(&self) -> Vec<ChangeRecord> {
+        self.queue.iter().cloned().collect()
+    }
+
+    /// Highest pending revision for `uuid` (0 when none is pending).
+    pub fn max_revision(&self, uuid: &str) -> u64 {
+        self.queue
+            .iter()
+            .filter(|record| record.uuid == uuid)
+            .map(|record| record.revision)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Drop pending records a push acknowledgement covered: an entry is
+    /// removed when an acked record has the same uuid and its LWW key is at
+    /// least the pending one. A newer coalesced edit stays queued. Returns
+    /// how many pending records were dropped.
+    pub fn ack_records(&mut self, acked: &[ChangeRecord]) -> usize {
+        let before = self.queue.len();
+        self.queue.retain(|pending| {
+            !acked
+                .iter()
+                .any(|a| a.uuid == pending.uuid && a.lww_key() >= pending.lww_key())
+        });
+        before - self.queue.len()
     }
 
     /// Serialize the pending queue (durable across leaf restarts).
@@ -514,7 +683,7 @@ pub fn collect_retained(
         .collect()
 }
 
-fn write_record(buf: &mut Vec<u8>, record: &ChangeRecord) {
+pub(crate) fn write_record(buf: &mut Vec<u8>, record: &ChangeRecord) {
     buf.extend_from_slice(&(record.uuid.len() as u32).to_le_bytes());
     buf.extend_from_slice(record.uuid.as_bytes());
     buf.extend_from_slice(&record.revision.to_le_bytes());
@@ -531,7 +700,7 @@ fn write_record(buf: &mut Vec<u8>, record: &ChangeRecord) {
     buf.extend_from_slice(&record.origin_time_ms.to_le_bytes());
 }
 
-fn read_u32(bytes: &[u8], pos: &mut usize) -> Result<u32, ReplError> {
+pub(crate) fn read_u32(bytes: &[u8], pos: &mut usize) -> Result<u32, ReplError> {
     let raw = bytes
         .get(*pos..*pos + 4)
         .ok_or_else(|| ReplError::CorruptSegment("truncated segment".to_string()))?;
@@ -539,7 +708,7 @@ fn read_u32(bytes: &[u8], pos: &mut usize) -> Result<u32, ReplError> {
     Ok(u32::from_le_bytes(raw.try_into().expect("4 bytes")))
 }
 
-fn take_bytes<'a>(bytes: &'a [u8], pos: &mut usize, n: usize) -> Result<&'a [u8], ReplError> {
+pub(crate) fn take_bytes<'a>(bytes: &'a [u8], pos: &mut usize, n: usize) -> Result<&'a [u8], ReplError> {
     let slice = bytes
         .get(*pos..*pos + n)
         .ok_or_else(|| ReplError::CorruptSegment("truncated record".to_string()))?;
@@ -547,7 +716,7 @@ fn take_bytes<'a>(bytes: &'a [u8], pos: &mut usize, n: usize) -> Result<&'a [u8]
     Ok(slice)
 }
 
-fn read_record(bytes: &[u8], pos: &mut usize) -> Result<ChangeRecord, ReplError> {
+pub(crate) fn read_record(bytes: &[u8], pos: &mut usize) -> Result<ChangeRecord, ReplError> {
     let corrupt = |msg: &str| ReplError::CorruptSegment(msg.to_string());
     let uuid_len = read_u32(bytes, pos)? as usize;
     let uuid = String::from_utf8(take_bytes(bytes, pos, uuid_len)?.to_vec())
@@ -764,5 +933,72 @@ mod tests {
         let restored_outbox = Outbox::deserialize(&outbox.serialize()).unwrap();
         assert_eq!(restored_outbox.pending(), 1);
         assert_eq!(restored_outbox.peek_batch(1)[0].payload, b"pending");
+    }
+
+    #[test]
+    fn legacy_server_time_ost_rows_merge_and_never_resurrect() {
+        assert_eq!(
+            legacy_effective_time_ms(1_795_304_127_000, Some(1_700_000_000_000)),
+            1_700_000_000_000,
+            "a valid 13-digit ost is the original write time"
+        );
+        assert_eq!(
+            legacy_effective_time_ms(1_795_304_127_000, Some(123)),
+            1_795_304_127_000,
+            "a non-ms ost falls back to server_time"
+        );
+        let legacy = ChangeRecord::from_legacy(
+            "u1",
+            1,
+            1_795_304_127_000,
+            Some(1_700_000_000_000),
+            ChangeKind::Upsert,
+            b"legacy".to_vec(),
+        );
+        assert_eq!(legacy.hlc.physical_ms, 1_700_000_000_000);
+        assert_eq!(legacy.hlc.node, LEGACY_NODE);
+        assert_eq!(legacy.origin_time_ms, 1_795_304_127_000);
+
+        let mut feed = ChangeFeed::new();
+        assert_eq!(feed.append(legacy), AppendOutcome::Applied);
+        // A newer revision from an offline phone wins even with an older clock.
+        let offline = ChangeRecord {
+            hlc: Hlc::new(1_600_000_000_000, 0, "phone"),
+            origin_time_ms: 1_600_000_000_000,
+            ..rec("u1", 2, 0, "phone-edit")
+        };
+        assert_eq!(feed.append(offline), AppendOutcome::Applied);
+        assert_eq!(feed.get("u1").unwrap().payload, b"phone-edit");
+
+        // A tombstone at a newer revision is never resurrected by a stale
+        // legacy row replayed later.
+        feed.append(del("u1", 3, 0));
+        assert!(feed.get("u1").is_none());
+        let stale = ChangeRecord::from_legacy(
+            "u1",
+            1,
+            1_795_304_127_000,
+            None,
+            ChangeKind::Upsert,
+            b"legacy".to_vec(),
+        );
+        assert_ne!(feed.append(stale), AppendOutcome::Applied);
+        assert!(feed.get("u1").is_none());
+
+        // A same-revision legacy/phone fork is recorded as a conflict.
+        let mut fork_feed = ChangeFeed::new();
+        fork_feed.append(ChangeRecord::from_legacy(
+            "u2",
+            1,
+            1_700_000_000_000,
+            None,
+            ChangeKind::Upsert,
+            b"legacy".to_vec(),
+        ));
+        assert_eq!(
+            fork_feed.append(rec("u2", 1, 1_800_000_000_000, "phone")),
+            AppendOutcome::Conflict
+        );
+        assert_eq!(fork_feed.get("u2").unwrap().payload, b"legacy");
     }
 }
