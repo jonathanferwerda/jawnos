@@ -13,6 +13,7 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use Mojo::JSON qw(decode_json encode_json);
+use File::Temp qw(tempfile);
 use JawnOSTest;
 
 require(root() . '/lib/JawnOS/Domain/Device.pm');
@@ -32,7 +33,9 @@ my $RM_UUID = 'rm-uuid-1';
 my $NOW0   = 1_800_000_000_000;
 
 my $NOW = $NOW0;
-my (@inserts, @updates, @deletes, @shares, @logs);
+my (@inserts, @updates, @deletes, @shares, @logs, @exports);
+# Capture the real exporter before the mutation tests override it.
+my $real_export = \&subs::device_shun_export_file;
 my $rand = 0;
 
 my %store = (
@@ -107,6 +110,8 @@ local *subs::rightNow = sub { return $NOW };
 local *subs::log_writer = sub { push @logs, $_[0]; return 1 };
 local *subs::random_string_creator = sub { return 'fake-rand-' . (++$rand) };
 local *subs::house_key_share_revoke_device = sub { push @shares, $_[0]; return 1 };
+# set/clear refresh the jawnqld snapshot best-effort; capture instead of real file I/O.
+local *subs::device_shun_export_file = sub { push @exports, [@_]; return { ok => 1 }; };
 
 # --- report lost -------------------------------------------------------------
 my $set = subs::device_shun_set({
@@ -215,5 +220,37 @@ my $joined = join("\n", @logs);
 like($joined, qr/device shun set: state=lost/, 'lost report audited');
 like($joined, qr/device shun set: state=stolen/, 'stolen report audited');
 like($joined, qr/device shun clear/, 'clear audited');
+
+# --- jawnqld snapshot export (jawnql-service v0.1.7945 --shun-file) ----------
+is(scalar @exports, 3, 'every successful shun set/clear refreshes the snapshot');
+
+is(subs::device_shun_state_path(),
+    (($ENV{XDG_STATE_HOME} && length $ENV{XDG_STATE_HOME})
+        ? $ENV{XDG_STATE_HOME}
+        : ($ENV{HOME} . '/.local/state')) . '/jawnos/device_shun.list',
+    'default snapshot state path under XDG/state jawnos');
+{
+    local $ENV{XDG_STATE_HOME} = '/tmp/jawnos-xdg-test';
+    is(subs::device_shun_state_path(), '/tmp/jawnos-xdg-test/jawnos/device_shun.list',
+        'XDG_STATE_HOME overrides the state base');
+}
+
+my ($fh, $temp_path) = tempfile(UNLINK => 1);
+close $fh;
+my $export = $real_export->($temp_path);
+ok($export && $export->{'ok'}, 'real export writes the snapshot file') or diag explain $export;
+my $content = do {
+    open(my $rf, '<:encoding(UTF-8)', $temp_path) or die "read $temp_path: $!";
+    local $/;
+    <$rf>;
+};
+like($content, qr/^#/m, 'snapshot has a comment header');
+like($content, qr/\Q$SIG_TMP\E/, 'active unexpired shun signatorial exported');
+like($content, qr/paired-temp/, 'active paired uuid exported');
+unlike($content, qr/\Q$SIG\E/, 'cleared identity not exported');
+unlike($content, qr/\Q$SIG_OLD\E/, 'expired identity not exported');
+my @vals = grep { !/^#/ && /\S/ } split /\n/, $content;
+ok((grep { $_ eq $SIG_TMP } @vals), 'active signatorial is a bare one-per-line value');
+is($export->{'count'}, scalar @vals, 'export count matches non-comment lines');
 
 done_testing();

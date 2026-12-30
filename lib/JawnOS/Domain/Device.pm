@@ -652,6 +652,8 @@ sub device_shun_set {
         . ' actor=' . ($rec->{'actor_name'} || $rec->{'actor'} || '?')
         . ($rec->{'expires_at'} ? ' expires=' . $rec->{'expires_at'} : ''));
 
+    eval { &device_shun_export_file(); };
+
     return { ok => 1, state => $state, paired_uuid => $paired_uuid, revision => $revision, record => $rec };
 }
 
@@ -728,7 +730,78 @@ sub device_shun_clear {
         . ' by=' . ($opt->{'actor_name'} || $actor_person)
         . ' rev=' . $rec->{'revision'});
 
+    eval { &device_shun_export_file(); };
+
     return { ok => 1, cleared => 1, paired_uuid => $rec->{'paired_uuid'}, record => $rec };
+}
+
+# jawnqld peer enforcement (jawnql-service v0.1.7945+) reads a snapshot of
+# active shun identities from --shun-file and refuses a shunned peer with
+# SVC_SHUNNED before the handler runs. This is the Perl-side writer for that
+# file. The House authority stays the shunned settings rows and
+# device_identity_shunned(); the snapshot is a derived, best-effort cache:
+# a missing file is jawnqld fail-open (no shuns) and a write error is logged
+# but never propagates into a set/clear.
+sub device_shun_state_path {
+    my $base = $ENV{'XDG_STATE_HOME'};
+    if (!defined $base || !length $base) {
+        $base = ($ENV{'HOME'} // '') . '/.local/state';
+    }
+    $base =~ s{/+$}{};
+    return $base . '/jawnos/device_shun.list';
+}
+
+sub device_shun_export_file {
+    my ($path) = @_;
+    $path = &device_shun_state_path() unless defined $path && length $path;
+
+    my @fields = qw(signatorial paired_uuid peer_uuid machine_uuid uuid mac);
+    my (%seen, @values);
+    for my $rec (@{ &device_shun_list() || [] }) {
+        next unless ref $rec eq 'HASH';
+        my $bag = {
+            %{$rec},
+            (ref $rec->{'identities'} eq 'HASH' ? %{$rec->{'identities'}} : ()),
+        };
+        for my $f (@fields) {
+            my $v = $bag->{$f};
+            next unless defined $v;
+            $v = "$v";
+            $v =~ s/^\s+|\s+$//g;
+            next unless length $v;
+            next if $seen{ lc $v }++;
+            push @values, $v;
+        }
+    }
+
+    my $now = &subs::rightNow();
+    my $out = "# jawnos device shun snapshot (jawnql slice 12 / job 00000717)\n";
+    $out .= "# generated $now; one active strong identity per line; case-insensitive;\n";
+    $out .= "# consumed by jawnqld --shun-file (SVC_SHUNNED). Do not edit by hand.\n";
+    $out .= join("\n", @values) . "\n";
+
+    my ($ok, $err);
+    eval {
+        require File::Path;
+        my $dir = $path;
+        $dir =~ s{/[^/]*$}{};
+        File::Path::make_path($dir) if length $dir && !-d $dir;
+        my $tmp = "$path.tmp.$$";
+        open(my $fh, '>:encoding(UTF-8)', $tmp) or die "open $tmp: $!";
+        print {$fh} $out or die "write $tmp: $!";
+        close($fh) or die "close $tmp: $!";
+        rename($tmp, $path) or die "rename $tmp -> $path: $!";
+        $ok = 1;
+    };
+    if (!$ok || $@) {
+        $err = $@ ? "$@" : 'unknown export error';
+        &subs::log_writer('device shun export failed: ' . $err);
+        return { ok => 0, error => 'export failed', path => $path };
+    }
+
+    &subs::log_writer('device shun export: ' . scalar(@values)
+        . ' identit' . (@values == 1 ? 'y' : 'ies') . ' -> ' . $path);
+    return { ok => 1, path => $path, count => scalar(@values), bytes => length($out) };
 }
 
 # Forget one machine: its access, roster row (with a tombstone), target maps,

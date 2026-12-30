@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7961 - jawnql s12: jawnqld shun-file snapshot export helper (job 00000717, partial)
 - v0.1.7960 - test(jawn-web): DOM retention test aligns detach-preserve (job 00000764) Revert removeChild->forgetSubtree (detach/move keeps identity); permanent removal cleans via remove()/replaceChildren/innerHTML + jQuery forget_node. Heap test uses d.remove(); add detach-retains test; hold test guard. 3 remove tests pass; docs updated. Jawn-Job: 00000764
 - v0.1.7959 - docs(studio): P4 live-gate owner runbook + pending-owner flag (job 00000827, Slice 2, assign #00001754)
 - v0.1.7958 - jawnql slice7 part1: repl PeerSyncHandler rail-A adapter for Peer=13. handle_request maps JQPEER1 Push/Pull to signed Ack/Response behind peer_envelope; handle_peer_reply drains outbox / applies leaf feed. 32 repl tests green; no service edit; remainders in docs/jawnql.md.
