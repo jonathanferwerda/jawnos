@@ -127,4 +127,73 @@ is(subs::audio_zone_sink_state($no_addr, {})->{state},
 my $no_node = subs::audio_zone_sink_state(undef, {});
 is($no_node->{ok}, 0, 'no node is a structured error, not a crash');
 
+# --- live browse/publish process wire (hermetic stub Avahi, no daemon/hardware)
+# The $fixture above is exactly what `avahi-browse -rtp` prints. Run the real
+# Mdns tool path against stub avahi-browse / avahi-publish-service executables on
+# a private PATH so the live spawn/argv/parse wire is pinned without an Avahi
+# daemon, a LAN mDNS announcement or an ESP32/watch node. The real amp/watch
+# hardware run (sleep/idle timing, a room bus heard with a stable buffer) stays
+# the open P6 tail; no end-to-end hardware result is claimed (docs/studio-audio-roadmap.md P6).
+SKIP: {
+	skip 'the live avahi process wire is Linux-only', 11 unless $^O eq 'linux';
+
+	require File::Temp;
+	my $bin = File::Temp::tempdir('jawnos-mdns-wire-XXXX', CLEANUP => 1, TMPDIR => 1);
+
+	# fake avahi-browse: emit the same parsable fixture regardless of its argv
+	my $browse_out = "$bin/browse.out";
+	open(my $bfh, '>', $browse_out) or die "write $browse_out: $!";
+	print $bfh $fixture;
+	close($bfh);
+	my $browse = "$bin/avahi-browse";
+	open(my $sh, '>', $browse) or die "write $browse: $!";
+	print $sh "#!/bin/sh\n";
+	print $sh "DIR=\$(dirname \"\$0\")\n";
+	print $sh "cat \"\$DIR/browse.out\"\n";
+	close($sh);
+	chmod 0755, $browse;
+
+	# fake avahi-publish-service: record the argv it was launched with, then exit 0
+	my $pub = "$bin/avahi-publish-service";
+	open(my $ph, '>', $pub) or die "write $pub: $!";
+	print $ph "#!/bin/sh\n";
+	print $ph "DIR=\$(dirname \"\$0\")\n";
+	print $ph "printf '%s\\n' \"\$@\" > \"\$DIR/publish.argv\"\n";
+	print $ph "exit 0\n";
+	close($ph);
+	chmod 0755, $pub;
+
+	local $ENV{PATH} = "$bin:$ENV{PATH}";
+
+	is(JawnOS::Platform::Mdns::available('browse'), $browse,
+		'available(browse) resolves the stub avahi-browse on the private PATH');
+	is(JawnOS::Platform::Mdns::available('publish'), $pub,
+		'available(publish) resolves the stub avahi-publish-service on the private PATH');
+
+	# one live browse pass through the real spawn + timeout + parse wire
+	my $live = JawnOS::Platform::Mdns::browse('_jawn._tcp', timeout => 3);
+	is(scalar @$live, 3, 'live Mdns::browse spawns avahi-browse and parses the three fixture records');
+	my $live_nodes = subs::audio_mdns_zone_nodes($live);
+	is(scalar @$live_nodes, 2, 'the live browse pass feeds the same two amp/watch zone nodes');
+
+	# live publish wire: build the zone responder argv and actually spawn the stub
+	my @pub_argv = subs::audio_zone_publish_argv($amp);
+	ok(scalar @pub_argv > 0, 'audio_zone_publish_argv builds a responder argv for the amp node');
+	is($pub_argv[0], $pub, 'publish argv[0] is the stub avahi-publish-service');
+	my $rc = system(@pub_argv);
+	is($rc, 0, 'the publish responder argv runs against the stub avahi-publish-service');
+
+	my $argv_text = '';
+	if (open(my $afh, '<', "$bin/publish.argv")) {
+		local $/;
+		$argv_text = <$afh>;
+		close($afh);
+	}
+	like($argv_text, qr/_jawn\._tcp/, 'publish wire advertises the _jawn._tcp service');
+	like($argv_text, qr/audio=1/, 'publish wire carries the audio zone TXT flag');
+	like($argv_text, qr/zone=house/, 'publish wire carries the house zone bus');
+	like($argv_text, qr/(?:role=amp|class=F|class=amp|role=F)/,
+		'publish wire carries the amp role/class TXT the classifier reads');
+}
+
 done_testing();

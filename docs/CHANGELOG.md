@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7954 - studio P6 tail: hermetic live mDNS browse/publish wire host test (slice 00000817 partial)
 - v0.1.7953 - jawnql slice 5: default-off shared FTS DAL hook
 - v0.1.7952 - jawnql slice 9 part 3: DBD::JawnQL socket driver skeleton + Minion backend embedded mode
 - v0.1.7951 - docs(studio): P2 A/B listening-check worksheet + owner-listening flag (job 00000192, Slice 2, assign #00001693)
