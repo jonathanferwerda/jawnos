@@ -25,6 +25,7 @@
 #![forbid(unsafe_code)]
 
 pub mod jdoc;
+pub mod jdoc_ops;
 
 use std::collections::HashMap;
 

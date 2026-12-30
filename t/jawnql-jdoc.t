@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# tests-for: engine/crates/jawnql-types/src/lib.rs engine/crates/jawnql-codec/src/jdoc.rs engine/crates/jawnql-codec/Cargo.toml docs/jawnql-format.md
+# tests-for: engine/crates/jawnql-types/src/lib.rs engine/crates/jawnql-codec/src/jdoc.rs engine/crates/jawnql-codec/src/jdoc_ops.rs engine/crates/jawnql-codec/Cargo.toml docs/jawnql-format.md t/fixtures/jawnql-jdoc-json1.json
 # covers:    the slice 6b JDoc value/codec landing (job 00000719, docs/jawnql.md
 #            decisions 22/23, docs/jawnql-format.md section 12): the canonical
 #            JDoc v1 codec API in jawnql-codec::jdoc (header/tag constants,
@@ -139,6 +139,40 @@ like($types_text, qr/PathError::NotContainer/, 'non-container path steps error')
 like($types_text, qr/PathError::IndexOutOfRange/, 'array index past the end errors');
 like($types_text, qr/EMPTY_VALUES\.iter\(\)/, 'non-array iteration returns an empty iterator');
 
+# --- JDoc-side helpers: path-index keys, JSON1 over documents, removal ------
+
+like($types_text, qr/pub fn doc_index_value\(&self, path: &str\) -> Value/, 'doc_index_value extracts a single index key');
+like($types_text, qr/pub fn doc_compound_key\(/, 'doc_compound_key builds a compound key');
+like($types_text, qr/pub fn doc_multikey_values\(/, 'doc_multikey_values does array multi-key extraction');
+like($types_text, qr/pub fn doc_index_entries\(/, 'doc_index_entries builds single/compound/multi-key entries');
+like($types_text, qr/pub fn doc_remove\(/, 'doc_remove removes a key or array element');
+
+my $ops_text = slurp("$root/engine/crates/jawnql-codec/src/jdoc_ops.rs");
+like($codec_lib_text, qr/^pub mod jdoc_ops;$/m, 'jawnql-codec exposes the jdoc_ops module');
+like($ops_text, qr/pub fn from_json_text\(/, 'from_json_text parses the JSON text edge');
+like($ops_text, qr/pub fn from_json_text_with\(/, 'from_json_text_with takes limits');
+like($ops_text, qr/pub fn encode_index_key\(/, 'encode_index_key encodes typed index keys');
+like($ops_text, qr/pub fn compare_values\(/, 'compare_values gives canonical value ordering');
+like($ops_text, qr/pub fn compare_index_keys\(/, 'compare_index_keys orders compound keys');
+like($ops_text, qr/pub fn index_keys_equal\(/, 'index_keys_equal is canonical key equality');
+like($ops_text, qr/pub fn json_extract\(/, 'json_extract over documents');
+like($ops_text, qr/pub fn json_extract_many\(/, 'json_extract_many over documents');
+like($ops_text, qr/pub fn json_type\(/, 'json_type over documents');
+like($ops_text, qr/pub fn json_array_length\(/, 'json_array_length over documents');
+like($ops_text, qr/pub fn json_each\(/, 'json_each over documents');
+like($ops_text, qr/pub fn json_object\(/, 'json_object returns a canonical object');
+like($ops_text, qr/pub fn json_array\(/, 'json_array builds an array');
+like($ops_text, qr/pub fn json_valid_text\(/, 'json_valid_text validates legacy JSON text');
+like($ops_text, qr/pub fn json_type_name\(/, 'json_type_name names JSON types');
+like($ops_text, qr/pub struct JsonEachRow \{/, 'JsonEachRow carries key/value/type/atom/fullkey/path');
+like($ops_text, qr/out\.push\(0x0A\);/, 'an array/object index key embeds JDoc bytes under tag 0x0A');
+like($ops_text, qr/jawnql-jdoc-json1\.json/, 'the crate tests read the SQLite JSON1 fixture');
+my $json1 = slurp("$root/t/fixtures/jawnql-jdoc-json1.json");
+like($json1, qr/"schema": "jawnql-jdoc-json1\/1"/, 'JSON1 fixture has the schema tag');
+like($json1, qr/"each":/, 'JSON1 fixture records json_each rows');
+like($json1, qr/"extract":/, 'JSON1 fixture records json_extract cases');
+like($json1, qr/"valid":/, 'JSON1 fixture records json_valid cases');
+
 # --- the format doc records the implementation notes ------------------------
 
 like($doc_text, qr/## 12\.7 JDoc codec implementation \(slice 6b\)/, 'format doc has the slice 6b implementation notes');
@@ -148,5 +182,9 @@ like($doc_text, qr/doc_get\(path\)/, 'format doc names the simple path API');
 like($doc_text, qr/JdocLimits/, 'format doc names the decode limits');
 like($doc_text, qr/key_dict_id/, 'format doc explains key_dict_id');
 like($doc_text, qr/Remaining for slice 6b \(job 00000719\)/, 'format doc names the slice 6b remainder');
+like($doc_text, qr/JSON text edge \(`from_json_text`\)/, 'format doc records the JSON text edge');
+like($doc_text, qr/Path-index keys/, 'format doc records the path-index key helpers');
+like($doc_text, qr/JSON1 over documents/, 'format doc records the JSON1 helpers');
+like($doc_text, qr/jawnql-jdoc-json1\.json/, 'format doc names the JSON1 fixture');
 
 done_testing();

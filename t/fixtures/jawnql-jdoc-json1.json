@@ -1,0 +1,133 @@
+{
+  "schema": "jawnql-jdoc-json1/1",
+  "note": "SQLite JSON1 expectations over docs (json_extract, json_type, json_array_length, json_each, json_valid, json_object) checked against sqlite3 3.46.1 on 2026-12-29 and asserted by jawnql-codec jdoc_ops crate tests. Inputs are legacy JSON text parsed through from_json_text. json_each keys are Int for array indexes, Text for object keys and null for a scalar at the path; values are SQLite's value column (JSON true/false are integers 1/0, containers are their JSON text, null is SQL NULL); atom is null for null/array/object. Object rows are in the canonical sorted key order of the document (SQLite preserves insertion order in text; a single-key object is used where order would differ).",
+  "extract": [
+    { "json": "{\"a\":1,\"b\":[10,20]}", "path": "$.a", "expected": 1 },
+    { "json": "{\"a\":1,\"b\":[10,20]}", "path": "$.b[1]", "expected": 20 },
+    { "json": "{\"a\":{\"b\":{\"c\":\"x\"}}}", "path": "$.a.b.c", "expected": "x" },
+    { "json": "{\"a.b\":1}", "path": "$.\"a.b\"", "expected": 1 },
+    { "json": "{\"a\":true}", "path": "$.a", "expected": true },
+    { "json": "{\"a\":false}", "path": "$.a", "expected": false },
+    { "json": "{\"a\":null}", "path": "$.a", "expected": null },
+    { "json": "{\"a\":1.5}", "path": "$.a", "expected": 1.5 },
+    { "json": "{\"a\":\"s\"}", "path": "$.a", "expected": "s" },
+    { "json": "{\"a\":1}", "path": "$", "expected": { "a": 1 } },
+    { "json": "{\"a\":1}", "path": "$.z", "missing": true },
+    { "json": "{\"a\":1}", "path": "$.a.b", "missing": true },
+    { "json": "[1,2]", "path": "$[5]", "missing": true }
+  ],
+  "extract_many": [
+    { "json": "{\"a\":1,\"b\":2}", "paths": ["$.a", "$.b"], "expected": [1, 2] },
+    { "json": "{\"a\":1}", "paths": ["$.a", "$.z"], "expected": [1, null] },
+    { "json": "{\"a\":1}", "paths": ["$.z", "$.q"], "missing": true }
+  ],
+  "type": [
+    { "json": "{\"a\":1}", "path": "$.a", "expected": "integer" },
+    { "json": "{\"a\":1.5}", "path": "$.a", "expected": "real" },
+    { "json": "{\"a\":\"s\"}", "path": "$.a", "expected": "text" },
+    { "json": "{\"a\":null}", "path": "$.a", "expected": "null" },
+    { "json": "{\"a\":true}", "path": "$.a", "expected": "true" },
+    { "json": "{\"a\":false}", "path": "$.a", "expected": "false" },
+    { "json": "{\"a\":[]}", "path": "$.a", "expected": "array" },
+    { "json": "{\"a\":{}}", "path": "$.a", "expected": "object" },
+    { "json": "{\"a\":1}", "path": "$", "expected": "object" },
+    { "json": "{\"a\":1}", "path": "$.z", "missing": true }
+  ],
+  "array_length": [
+    { "json": "{\"a\":[1,2]}", "path": "$.a", "expected": 2 },
+    { "json": "{\"a\":1}", "path": "$.a", "expected": 0 },
+    { "json": "[1,2]", "path": "$", "expected": 2 },
+    { "json": "[1,2]", "path": "$.z", "missing": true }
+  ],
+  "each": [
+    {
+      "json": "{\"a\":1,\"b\":{\"c\":2}}",
+      "path": "$",
+      "rows": [
+        { "key": "a", "value": 1, "type": "integer", "atom": 1, "fullkey": "$.a", "path": "$" },
+        { "key": "b", "value": "{\"c\":2}", "type": "object", "atom": null, "fullkey": "$.b", "path": "$" }
+      ]
+    },
+    {
+      "json": "[10,\"x\",null]",
+      "path": "$",
+      "rows": [
+        { "key": 0, "value": 10, "type": "integer", "atom": 10, "fullkey": "$[0]", "path": "$" },
+        { "key": 1, "value": "x", "type": "text", "atom": "x", "fullkey": "$[1]", "path": "$" },
+        { "key": 2, "value": null, "type": "null", "atom": null, "fullkey": "$[2]", "path": "$" }
+      ]
+    },
+    {
+      "json": "[true,false]",
+      "path": "$",
+      "rows": [
+        { "key": 0, "value": 1, "type": "true", "atom": 1, "fullkey": "$[0]", "path": "$" },
+        { "key": 1, "value": 0, "type": "false", "atom": 0, "fullkey": "$[1]", "path": "$" }
+      ]
+    },
+    {
+      "json": "{\"a\":{\"b\":2}}",
+      "path": "$.a",
+      "rows": [
+        { "key": "b", "value": 2, "type": "integer", "atom": 2, "fullkey": "$.a.b", "path": "$.a" }
+      ]
+    },
+    {
+      "json": "{\"a\":{\"b\":[10,20]}}",
+      "path": "$.a.b[1]",
+      "rows": [
+        { "key": null, "value": 20, "type": "integer", "atom": 20, "fullkey": "$.a.b[1]", "path": "$.a.b[1]" }
+      ]
+    },
+    {
+      "json": "5",
+      "path": "$",
+      "rows": [
+        { "key": null, "value": 5, "type": "integer", "atom": 5, "fullkey": "$", "path": "$" }
+      ]
+    },
+    {
+      "json": "{\"a\":null}",
+      "path": "$",
+      "rows": [
+        { "key": "a", "value": null, "type": "null", "atom": null, "fullkey": "$.a", "path": "$" }
+      ]
+    },
+    {
+      "json": "{\"a.b\":1}",
+      "path": "$",
+      "rows": [
+        { "key": "a.b", "value": 1, "type": "integer", "atom": 1, "fullkey": "$.\"a.b\"", "path": "$" }
+      ]
+    },
+    {
+      "json": "{\"x y\":2}",
+      "path": "$",
+      "rows": [
+        { "key": "x y", "value": 2, "type": "integer", "atom": 2, "fullkey": "$.\"x y\"", "path": "$" }
+      ]
+    },
+    {
+      "json": "{\"ok\":3}",
+      "path": "$",
+      "rows": [
+        { "key": "ok", "value": 3, "type": "integer", "atom": 3, "fullkey": "$.ok", "path": "$" }
+      ]
+    }
+  ],
+  "valid": [
+    { "json": "{\"a\":1}", "expected": true },
+    { "json": "[1,2]", "expected": true },
+    { "json": "[1,2] ", "expected": true },
+    { "json": "", "expected": false },
+    { "json": "notjson", "expected": false },
+    { "json": "{\"a\":}", "expected": false },
+    { "json": "NaN", "expected": false },
+    { "json": "[1,]", "expected": false }
+  ],
+  "object": [
+    { "entries": [["a", 1], ["b", 2]], "expected": { "a": 1, "b": 2 } },
+    { "entries": [["b", 2], ["a", 1]], "expected": { "a": 1, "b": 2 } },
+    { "entries": [["a", null], ["b", "x"]], "expected": { "a": null, "b": "x" } }
+  ]
+}

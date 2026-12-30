@@ -331,6 +331,132 @@ impl Value {
         let segments = parse_path(path)?;
         set_at_path(self, &segments, value)
     }
+
+    // -----------------------------------------------------------------------
+    // Path-index key extraction (JDoc, decision 22; single, compound, unique,
+    // partial and array multi-key indexes). The planner owns index selection
+    // and predicate evaluation; these helpers produce the typed key entries an
+    // index stores for one document.
+    // -----------------------------------------------------------------------
+
+    /// Single-value path-index key: the value at `path`, or `Null` when the
+    /// path is missing (SQLite `json_extract` yields SQL NULL for a missing
+    /// path, which an index stores as the NULL key).
+    pub fn doc_index_value(&self, path: &str) -> Value {
+        self.doc_get(path).cloned().unwrap_or(Value::Null)
+    }
+
+    /// Compound path-index key: one key value per path in order, `Null` for a
+    /// missing path.
+    pub fn doc_compound_key(&self, paths: &[&str]) -> Vec<Value> {
+        paths
+            .iter()
+            .map(|path| self.doc_index_value(path))
+            .collect()
+    }
+
+    /// Array multi-key extraction (`json_each` semantics): the array's
+    /// elements when the path holds an array (one index entry per element),
+    /// the value itself for any other present value, and no entries for a
+    /// missing path.
+    pub fn doc_multikey_values(&self, path: &str) -> Vec<Value> {
+        match self.doc_get(path) {
+            None => Vec::new(),
+            Some(Value::Array(items)) => items.clone(),
+            Some(other) => vec![other.clone()],
+        }
+    }
+
+    /// Index entries for a path index: single, compound, unique and partial
+    /// indexes share this key extraction (unique and partial are planner/index
+    /// metadata over these entries). With `multi_key = false` this is one
+    /// compound key (`doc_compound_key`); with `multi_key = true` each path
+    /// that resolves to an array expands to one entry per element (a cartesian
+    /// product across a compound key, and a missing multi-key path yields no
+    /// entries).
+    pub fn doc_index_entries(&self, paths: &[&str], multi_key: bool) -> Vec<Vec<Value>> {
+        if paths.is_empty() {
+            return vec![Vec::new()];
+        }
+        if !multi_key {
+            return vec![self.doc_compound_key(paths)];
+        }
+        let mut entries: Vec<Vec<Value>> = vec![Vec::new()];
+        for path in paths {
+            let values = self.doc_multikey_values(path);
+            if values.is_empty() {
+                return Vec::new();
+            }
+            let mut next = Vec::with_capacity(entries.len() * values.len());
+            for entry in &entries {
+                for value in &values {
+                    let mut combined = entry.clone();
+                    combined.push(value.clone());
+                    next.push(combined);
+                }
+            }
+            entries = next;
+        }
+        entries
+    }
+
+    /// Remove the value at `path`: an object key is dropped from the canonical
+    /// sorted order, an array element is removed and later elements shift
+    /// down. Returns the removed value, or `None` when the path is missing.
+    /// Removing the document root is `PathError::Invalid`.
+    pub fn doc_remove(&mut self, path: &str) -> Result<Option<Value>, PathError> {
+        let segments = parse_path(path)?;
+        remove_at_path(self, &segments)
+    }
+}
+
+fn remove_at_path(value: &mut Value, segments: &[PathSegment]) -> Result<Option<Value>, PathError> {
+    if segments.is_empty() {
+        return Err(PathError::Invalid("cannot remove the document root".into()));
+    }
+    if segments.len() == 1 {
+        return Ok(match &segments[0] {
+            PathSegment::Key(key) => match value {
+                Value::Object(obj) => {
+                    match obj.binary_search_by(|(k, _)| k.as_str().cmp(key.as_str())) {
+                        Ok(i) => Some(obj.remove(i).1),
+                        Err(_) => None,
+                    }
+                }
+                _ => None,
+            },
+            PathSegment::Index(index) => match value {
+                Value::Array(arr) => {
+                    if *index < arr.len() {
+                        Some(arr.remove(*index))
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            },
+        });
+    }
+    match &segments[0] {
+        PathSegment::Key(key) => {
+            let Value::Object(obj) = value else {
+                return Ok(None);
+            };
+            match obj.binary_search_by(|(k, _)| k.as_str().cmp(key.as_str())) {
+                Ok(i) => remove_at_path(&mut obj[i].1, &segments[1..]),
+                Err(_) => Ok(None),
+            }
+        }
+        PathSegment::Index(index) => {
+            let Value::Array(arr) = value else {
+                return Ok(None);
+            };
+            match arr.get_mut(*index) {
+                Some(child) => remove_at_path(child, &segments[1..]),
+                None => Ok(None),
+            }
+        }
+    }
 }
 
 fn set_at_path(
@@ -930,5 +1056,88 @@ mod path_tests {
             doc.doc_set("items[", Value::Null),
             Err(PathError::Invalid(_))
         ));
+    }
+
+    #[test]
+    fn doc_index_keys_single_compound_and_multikey() {
+        let doc = sample();
+        // Single path: present value, missing path is the NULL key.
+        assert_eq!(doc.doc_index_value("items[0].name"), Value::from("one"));
+        assert_eq!(doc.doc_index_value("missing"), Value::Null);
+        // Compound key keeps path order and uses NULL for missing parts.
+        assert_eq!(
+            doc.doc_compound_key(&["items[1].id", "missing", "items[0].name"]),
+            vec![Value::Int(2), Value::Null, Value::from("one")]
+        );
+        // Multi-key extraction: array elements, scalar as one key, missing as none.
+        assert_eq!(
+            doc.doc_multikey_values("items"),
+            vec![
+                Value::object_from(vec![
+                    ("id".to_string(), Value::Int(1)),
+                    ("name".to_string(), Value::from("one")),
+                ]),
+                Value::object_from(vec![("id".to_string(), Value::Int(2))]),
+            ]
+        );
+        assert_eq!(
+            doc.doc_multikey_values("items[0].name"),
+            vec![Value::from("one")]
+        );
+        assert!(doc.doc_multikey_values("missing").is_empty());
+        // Non-multi-key entries: exactly one compound key.
+        assert_eq!(
+            doc.doc_index_entries(&["items[1].id"], false),
+            vec![vec![Value::Int(2)]]
+        );
+        // Multi-key entries: one entry per array element, compound paths expand
+        // by cartesian product across array-valued paths.
+        assert_eq!(
+            doc.doc_index_entries(&["items[0].id", "items[1].id"], true),
+            vec![vec![Value::Int(1), Value::Int(2)]]
+        );
+        let tagged = Value::object_from(vec![(
+            "tags".to_string(),
+            Value::Array(vec![Value::from("a"), Value::from("b")]),
+        )]);
+        assert_eq!(
+            tagged.doc_index_entries(&["tags"], true),
+            vec![vec![Value::from("a")], vec![Value::from("b")]]
+        );
+        // A missing multi-key path yields no entries for the whole compound key.
+        assert_eq!(
+            tagged.doc_index_entries(&["tags", "missing", "tags"], true),
+            Vec::<Vec<Value>>::new()
+        );
+        assert!(doc
+            .doc_index_entries(&["missing", "items"], true)
+            .is_empty());
+        assert_eq!(doc.doc_index_entries(&[], true), vec![Vec::<Value>::new()]);
+    }
+
+    #[test]
+    fn doc_remove_keeps_canonical_order_and_shifts_arrays() {
+        let mut doc = sample();
+        // Key removal from an object.
+        assert_eq!(doc.doc_remove("n"), Ok(Some(Value::Null)));
+        assert!(!doc.doc_exists("n"));
+        assert_eq!(doc.doc_remove("n"), Ok(None));
+        // Nested key removal and quoting for dotted keys.
+        assert_eq!(doc.doc_remove("$[\"a.b\"].c"), Ok(Some(Value::from("dot"))));
+        assert!(!doc.doc_exists("$[\"a.b\"].c"));
+        assert_eq!(doc.doc_keys_at("$[\"a.b\"]"), Some(Vec::<&str>::new()));
+        // Array element removal shifts later elements down.
+        assert_eq!(
+            doc.doc_remove("items[0].name"),
+            Ok(Some(Value::from("one")))
+        );
+        assert_eq!(doc.doc_remove("items[0]").map(|v| v.is_some()), Ok(true));
+        assert_eq!(doc.doc_array_each_at("items").count(), 1);
+        assert_eq!(doc.doc_get("items[0].id").and_then(|v| v.as_i64()), Some(2));
+        // Out-of-range or non-container paths remove nothing.
+        assert_eq!(doc.doc_remove("items[9]"), Ok(None));
+        assert_eq!(doc.doc_remove("items[0].id.deep"), Ok(None));
+        // Root removal is refused.
+        assert!(matches!(doc.doc_remove("$"), Err(PathError::Invalid(_))));
     }
 }

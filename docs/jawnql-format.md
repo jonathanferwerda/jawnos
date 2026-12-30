@@ -806,18 +806,60 @@ crypto, page or query crate is linked.
   are SHA-256 over the full canonical JDoc bytes. `to_json_text(value)` renders the
   legacy JSON text edge (decimals as JSON numbers, UUIDs as dashed hex strings, times
   as epoch-millisecond integers, bytes as lowercase hex strings).
+- **JSON text edge (`from_json_text`).** `from_json_text`/`from_json_text_with`
+  parse legacy JSON text into the canonical `Value` model: integers that fit `i64`
+  stay `Int`, fractions/exponents (and integers beyond `i64`) become `Float`, JSON
+  escapes including surrogate pairs decode, object keys canonicalize (sorted, duplicate
+  keys last-wins), and NaN/Infinity literals, leading zeros, trailing data and
+  unescaped control characters are `JDOC_MALFORMED`; `JdocLimits` depth/array/object/
+  entry limits return `JDOC_LIMIT`.
+- **Path-index keys (`jawnql_types` + `jawnql_codec::jdoc_ops`).**
+  `Value::doc_index_value(path)` is the single key value (`Null` for a missing path),
+  `doc_compound_key(paths)` builds a compound key in path order, `doc_multikey_values(path)`
+  is `json_each` array extraction (elements for an array, the value itself for another
+  present value, none for a missing path) and `doc_index_entries(paths, multi_key)`
+  produces the index entries (single, compound, unique/partial metadata, and cartesian
+  array multi-key expansion). `encode_index_key(values)` writes canonical typed key
+  bytes with the §4.1 tags (`0x00` null, `0x01` false, `0x02` true, `0x03` int zigzag,
+  `0x04` real LE, `0x05` decimal, `0x06` text, `0x07` blob, `0x08` uuid, `0x09` time,
+  `0x0A` embedded JDoc for an array/object key), normalizing `-0.0` and decimals;
+  `compare_values`/`compare_index_keys`/`index_keys_equal` give the canonical typed key
+  order (null < bool < numeric < text < bytes < uuid < time < array < object; int/float
+  compared exactly, `-0.0` equals `+0.0`) and equality.
+- **JSON1 over documents (`jawnql_codec::jdoc_ops`).** `json_extract`/`json_extract_many`,
+  `json_type`, `json_array_length`, `json_each` (`JsonEachRow`: `key`, `value`,
+  `type_name`, `atom`, `fullkey`, `path`), `json_object`/`json_array`,
+  `json_valid_text` and `json_type_name` reproduce SQLite JSON1 value semantics over a
+  native `Value` (and legacy JSON text via `from_json_text`): JSON true/false are
+  integers 1/0 in `value`/`atom` with `type` `true`/`false`, containers are their JSON
+  text, JSON null is SQL NULL, missing paths are SQL NULL/`None` for
+  `json_extract`/`json_type`/`json_array_length` and no `json_each` rows, and `fullkey`
+  uses `.key` for simple identifier keys and `."quoted"` otherwise. `json_object`
+  returns a canonical object (sorted keys, duplicate keys last-wins; SQLite's text
+  function keeps duplicate keys, handled by the functions slice/differential).
+  `t/fixtures/jawnql-jdoc-json1.json` holds the sqlite3 3.46.1-verified expectations
+  asserted by the crate tests.
+- **Path updates and removal (`Value::doc_set`/`Value::doc_remove`).** `doc_remove`
+  drops an object key (canonical sorted order kept), removes an array element and
+  shifts later elements down, returns the removed value or `None` for a missing path,
+  and refuses to remove the root; crate tests round-trip `doc_set`/`doc_remove` through
+  JDoc encode/decode and assert the canonical hash and ordering.
 - **Tests.** Crate tests in `jawnql-types` (value tags, decimal canonicalization, path
-  parsing, `doc_get`/`doc_exists`/`doc_keys`/`doc_array_each`/`doc_set`) and
-  `jawnql-codec` (the four §12.6 vectors, every tag round-trip, canonical key order and
-  duplicate rejection, partial path reads with resolver call counting, off-page
-  string/bytes and `key_dict_id`, encode/decode limits, prefix/single-byte fuzz of
-  malformed input, hash and JSON text) plus `t/jawnql-format.t` and `t/jawnql-jdoc.t`.
+  parsing, `doc_get`/`doc_exists`/`doc_keys`/`doc_array_each`/`doc_set`/`doc_remove`,
+  index-key extraction) and `jawnql-codec` (the four §12.6 vectors, every tag
+  round-trip, canonical key order and duplicate rejection, partial path reads with
+  resolver call counting, off-page string/bytes and `key_dict_id`, encode/decode
+  limits, prefix/single-byte fuzz of malformed input, hash and JSON text, JSON text
+  parsing, canonical index-key encoding/order and the SQLite JSON1 fixture) plus
+  `t/jawnql-format.t` and `t/jawnql-jdoc.t`.
 - **Remaining for slice 6b (job 00000719).** Storage `DOCUMENT` column/page
   integration, path expression indexes (single/compound/unique/partial and array
   multi-key) matched by the planner, JSON1 functions over legacy text and native
   documents with SQLite differential parity, migration of existing JSON columns and
-  `steps_*` views, the `JawnOS::DB` adapter and the scorecard storage/speed row. Those
-  paths are owned with slices 3/4 and are coordinated before editing.
+  `steps_*` views, the `JawnOS::DB` adapter and the scorecard storage/speed row. The
+  JDoc-side helpers (JSON text edge, index-key extraction/encoding/ordering, JSON1
+  value helpers, set/remove round-trip) have landed; those paths are owned with
+  slices 3/4 and are coordinated before editing.
 
 ## 13. JSON/JSON1 differential fixture baseline
 

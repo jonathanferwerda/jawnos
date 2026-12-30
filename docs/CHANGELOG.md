@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7914 - jawnql slice 6b part 2: JDoc-side helpers (from_json_text, path-index key extraction/encoding/ordering, JSON1 over documents with SQLite fixture, doc_remove round-trip); docs 12.7, crate tests, t/jawnql-jdoc.t. Remainder named in docs/jawnql-format.md 12.7.
 - v0.1.7913 - jawnql slice 9 part 2: remaining scripts sqlite3 CLI sites through DBI
 - v0.1.7912 - docs(a8-3): record touch/IME/lifecycle/audio parity Jawn-Job: 00000322
 - v0.1.7911 - docs(jawn-web): A8.4 phone baseline transport, preload and WebView background measure (job 00000323) Laptop is the adb host for the USB SM-S721W; record jawn-web preload JSON, WebView HOME/background CPU+PSS+battery, and dated gaps for active-interaction and persistent jawn-web-host baselines (shared window 00000797). Docs-only; correlation web-a84.
