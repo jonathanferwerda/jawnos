@@ -1818,4 +1818,123 @@ sub openssl_file_read {
 	return $data;
 }
 
+# The local half of the slice 7 Peer=13 rail (job 00000810): proxy one raw
+# JQPEER1 envelope to this machine's jawnqld over its owner-only local socket
+# and return the raw reply envelope. Speaks the jawnql-service stream protocol
+# (u32 le payload_len | u8 opcode | u8 flags | u16 reserved | u32 request_id |
+# payload): Hello (opcode 1) yields (u64 session_id, 16-byte token), and Peer
+# (opcode 13) authenticates with that prefix and carries the opaque envelope.
+# jawnqld enforces the session token and its shun snapshot before handing the
+# envelope to PeerSyncHandler; this side never holds a SyncKey or the DEK.
+# Returns ($reply_envelope_bytes, '') or (undef, $error). Options: socket,
+# client_name, timeout (seconds, default 5).
+sub sync_jawnql_peer_envelope_local {
+	my ($envelope, %opt) = @_;
+	return (undef, 'an envelope is required')
+		unless defined $envelope && !ref $envelope && length $envelope;
+	my $socket = (defined $opt{'socket'} && !ref $opt{'socket'} && length "$opt{'socket'}")
+		? "$opt{'socket'}" : '';
+	if (!length $socket) {
+		my $run = $ENV{'XDG_RUNTIME_DIR'};
+		$socket = (defined $run && length $run)
+			? "$run/jawnqld.sock" : (($ENV{'HOME'} // '') . '/.president/jawnqld.sock');
+	}
+	my $timeout = (defined $opt{'timeout'} && !ref $opt{'timeout'}
+		&& "$opt{'timeout'}" =~ /^\d+(?:\.\d+)?$/ && $opt{'timeout'} > 0) ? $opt{'timeout'} : 5;
+	my $client = (defined $opt{'client_name'} && !ref $opt{'client_name'} && length "$opt{'client_name'}")
+		? "$opt{'client_name'}" : 'jawnos-sync';
+	$client =~ s/[^A-Za-z0-9_.-]//g;
+	$client = 'jawnos-sync' unless length $client;
+	require IO::Socket::UNIX;
+	require IO::Select;
+	require Socket;
+	my $fh = IO::Socket::UNIX->new(Type => Socket::SOCK_STREAM(), Peer => $socket);
+	return (undef, "cannot connect to jawnqld at $socket: $!") unless $fh;
+	binmode $fh;
+	my $deadline = time() + $timeout;
+	my $write_all = sub {
+		my ($bytes) = @_;
+		my $off = 0;
+		while ($off < length $bytes) {
+			my $n = syswrite($fh, $bytes, length($bytes) - $off, $off);
+			return 0 unless defined $n && $n > 0;
+			$off += $n;
+		}
+		return 1;
+	};
+	my $read_exact = sub {
+		my ($len) = @_;
+		my $buf = '';
+		while (length($buf) < $len) {
+			my $left = $deadline - time();
+			return undef if $left < 0;
+			my $sel = IO::Select->new($fh);
+			return undef unless $sel->can_read($left > 0 ? $left : 0.01);
+			my $chunk = '';
+			my $n = sysread($fh, $chunk, $len - length($buf));
+			return undef unless defined $n && $n > 0;
+			$buf .= $chunk;
+		}
+		return $buf;
+	};
+	my $frame = sub {
+		my ($opcode, $req_id, $payload) = @_;
+		return pack('V', length $payload) . pack('C', $opcode) . pack('C', 0)
+			. pack('v', 0) . pack('V', $req_id) . $payload;
+	};
+	my $read_frame = sub {
+		my $head = $read_exact->(12);
+		return (undef, 'jawnqld closed the connection') unless defined $head;
+		my ($plen, $opcode) = unpack('VC', $head);
+		return (undef, 'jawnqld frame too large') if $plen > 16 * 1024 * 1024;
+		my $payload = $plen ? $read_exact->($plen) : '';
+		return (undef, 'jawnqld truncated a frame') unless defined $payload;
+		return ({ opcode => $opcode, payload => $payload }, '');
+	};
+	my $error_text = sub {
+		my ($payload) = @_;
+		my ($code, $msg) = split /\0/, $payload, 2;
+		$code = 'SVC_ERROR' unless defined $code && length $code;
+		return length($msg // '') ? "$code: $msg" : $code;
+	};
+	my $bye = sub {
+		return unless $fh;
+		eval { $write_all->($frame->(8, 3, $_[0])) if defined $_[0]; close $fh };
+		$fh = undef;
+	};
+	my $hello_payload = pack('v', length $client) . $client . pack('v', 1);
+	unless ($write_all->($frame->(1, 1, $hello_payload))) {
+		$bye->(undef);
+		return (undef, 'jawnqld write failed');
+	}
+	my ($hello, $herr) = $read_frame->();
+	unless ($hello) { $bye->(undef); return (undef, $herr || 'no hello reply') }
+	if ($hello->{'opcode'} == 7) {
+		my $e = $error_text->($hello->{'payload'});
+		$bye->(undef);
+		return (undef, $e);
+	}
+	if ($hello->{'opcode'} != 6 || length($hello->{'payload'}) < 24) {
+		$bye->(undef);
+		return (undef, 'jawnqld refused the hello');
+	}
+	my $auth = substr($hello->{'payload'}, 0, 24);
+	unless ($write_all->($frame->(13, 2, $auth . $envelope))) {
+		my $e = 'jawnqld write failed';
+		$bye->($auth);
+		return (undef, $e);
+	}
+	my ($reply, $rerr) = $read_frame->();
+	if ($reply && $reply->{'opcode'} == 6 && length $reply->{'payload'}) {
+		my $out = $reply->{'payload'};
+		$bye->($auth);
+		return ($out, '');
+	}
+	my $err = $reply
+		? ($reply->{'opcode'} == 7 ? $error_text->($reply->{'payload'}) : 'jawnqld returned no peer reply')
+		: ($rerr || 'no peer reply');
+	$bye->($auth);
+	return (undef, $err);
+}
+
 1;

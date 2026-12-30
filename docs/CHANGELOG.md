@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8021 - jawnql slice 7 remainder: Perl local jawnqld Peer=13 client
 - v0.1.8020 - clean-room BSD-2 app from android/
 - v0.1.8019 - jawnql slice 6: FFI backup/restore/doctor wrappers over the jawnqld socket (job 00000864)
 - v0.1.8018 - jawnql-fts: native jawncode FTS/vector index (slice 13, job 00000786)
