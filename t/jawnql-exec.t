@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-exec/ engine/crates/jawnql-exec/src/lib.rs engine/crates/jawnql-exec/src/planner.rs engine/crates/jawnql-exec/src/store_scan.rs engine/crates/jawnql-exec/src/store_write.rs engine/crates/jawnql-exec/Cargo.toml
+# tests-for: engine/crates/jawnql-exec/ engine/crates/jawnql-exec/src/lib.rs engine/crates/jawnql-exec/src/planner.rs engine/crates/jawnql-exec/src/store_scan.rs engine/crates/jawnql-exec/src/store_write.rs engine/crates/jawnql-exec/src/path_scan.rs engine/crates/jawnql-exec/Cargo.toml
 # covers:    jawnql slice 4 (job 704, docs/jawnql.md) part 1 (executor):
 #            the logical Plan (scan/filter/project/hash join/group-by
 #            aggregate/sort/limit), Expr evaluation with SQL three-valued
@@ -38,6 +38,22 @@ like($lib, qr/pub fn eval_expr\(/, 'expression evaluation is public');
 like($lib, qr/EXEC_UNKNOWN_TABLE/, 'unknown-table stable code is carried');
 like($lib, qr/EXEC_COLUMN_OUT_OF_RANGE/, 'column-range stable code is carried');
 like($lib, qr/JoinType::Left/, 'left join is implemented');
+
+my $path_scan = slurp("$crate/src/path_scan.rs");
+like($lib, qr/pub mod path_scan;/, 'the storage path-index scan module is public');
+like($path_scan, qr/pub struct StoragePathLookup \{/, 'the storage path lookup is public');
+like($path_scan, qr/pub fn select_pages\(/, 'path-index page selection is public');
+like($path_scan, qr/pub fn scan_documents\(/, 'document readback with residual filter is public');
+like($path_scan, qr/pub fn eval_residual\(/, 'residual predicate evaluation is public');
+like($path_scan, qr/pub fn scan_match\(/, 'the planner PathIndexMatch bridge is public');
+like($path_scan, qr/pub fn from_match\(/, 'a storage lookup builds from a planner match');
+like($path_scan, qr/scan_match_selects_from_planner_match_with_residual/, 'the crate test pins the planner match bridge');
+like($path_scan, qr/path_index_lookup/, 'exact storage path-index lookup is used');
+like($path_scan, qr/path_index_range/, 'storage path-index range scan is used');
+like($path_scan, qr/path_index_scan/, 'storage path-index whole scan is used');
+like($path_scan, qr/select_pages_uses_exact_lookup_and_dedupes/, 'the crate test pins lookup selection');
+like($path_scan, qr/scan_documents_applies_residual_filter/, 'the crate test pins residual filtering');
+like($path_scan, qr/select_pages_refuses_composite_and_pins_unique_coverage/, 'the crate test pins coverage refusal');
 like($lib, qr/hash join/i, 'hash join is documented');
 like($lib, qr/three-valued/i, 'three-valued logic is documented');
 like($cargo_toml, qr/jawnql-planner/, 'exec depends on the planner crate');

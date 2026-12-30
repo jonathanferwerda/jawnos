@@ -866,7 +866,18 @@ crypto, page or query crate is linked.
   a GROUP BY path prefix onto non-multi-key, non-partial indexes. Crate tests cover
   metadata/validation, predicate extraction, single/compound/unique/partial/multi-key
   matching, residual filters, key entries and ORDER/GROUP matching; `t/jawnql-planner-path-index.t`
-  pins the module.
+  pins the module. `slice3_index_coverage_acceptance` pins the 703 index-coverage
+  list (composite/unique/partial/expression metadata, leading-prefix matching,
+  equality/range/order/covering). The executor bridge is
+  `jawnql-exec::path_scan`: `StoragePathLookup::from_match` maps a
+  `PathIndexMatch` onto the persisted storage path index (`path_index_lookup`
+  exact, `path_index_range` inclusive/exclusive bounds, `path_index_scan` whole
+  index, pages deduped and `unique` capped), `scan_documents` reads the matched
+  documents back and applies the residual predicate (`eval_residual`: three-
+  valued path comparisons in both operand orders, AND/OR/NOT, IS NULL / IS NOT
+  NULL; other expressions refused), and `scan_match` is the one-call
+  `match_path_index` -> documents path; composite multi-key persisted lookups
+  are refused explicitly rather than scanned.
 - **JSON1 SQL dispatch (`jawnql-functions::json_doc`).** A native DOCUMENT reaches the
   SQL layer as a `BLOB` carrying canonical JDoc v1 bytes (row type tag `0x0A`);
   legacy JSON text is `TEXT`. `is_jdoc` recognises a native document (`JD` magic,

@@ -41,6 +41,7 @@ pub const CRATE_NAME: &str = "jawnql-exec";
 /// Crate version from the package manifest.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+pub mod path_scan;
 pub mod planner;
 pub mod store_scan;
 pub mod store_write;

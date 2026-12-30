@@ -735,6 +735,87 @@ mod tests {
     }
 
     #[test]
+    fn slice3_index_coverage_acceptance() {
+        // 703 acceptance index list: composite/unique/partial/expression
+        // metadata, prefix (leading-key) matching, equality/range/order/covering.
+        let composite = PathIndexSpec::compound("idx_comp", "t", "doc", &["a", "b"]);
+        let unique = PathIndexSpec::new("idx_u", "t", "doc", "a").with_unique(true);
+        let partial = PathIndexSpec::new("idx_p", "t", "doc", "a").with_partial(
+            PartialCondition::Exists {
+                column: "doc".to_string(),
+                path: "a".to_string(),
+            },
+        );
+        let expression = PathIndexSpec::new("idx_e", "t", "doc", "a");
+        assert_eq!(composite.index_kind(), IndexKind::Expression);
+        assert_eq!(unique.index_kind(), IndexKind::Unique);
+        assert_eq!(partial.index_kind(), IndexKind::Partial);
+        assert_eq!(expression.index_kind(), IndexKind::Expression);
+        assert_eq!(
+            composite.to_index_def().columns,
+            vec!["doc->a".to_string(), "doc->b".to_string()]
+        );
+        for spec in [&composite, &unique, &partial, &expression] {
+            assert!(spec.validate().is_ok());
+        }
+
+        // Equality and range on the single-path index.
+        let eq = Expr::Binary {
+            op: BinOp::Eq,
+            left: Box::new(path_col("a")),
+            right: Box::new(Expr::Literal(Value::Text("x".to_string()))),
+        };
+        let matched = match_path_index(&eq, "t", "doc", &[expression.clone()]).expect("equality matches");
+        assert_eq!(matched.keys.len(), 1);
+        assert!(matched.residual.is_none());
+        let range = Expr::Binary {
+            op: BinOp::Ge,
+            left: Box::new(path_col("a")),
+            right: Box::new(Expr::Literal(Value::Int(10))),
+        };
+        let matched = match_path_index(&range, "t", "doc", &[expression.clone()]).expect("range matches");
+        assert_eq!(matched.lower, Some(Value::Int(10)));
+        assert!(matched.lower_inclusive);
+
+        // Compound leading (prefix) key matches and a full composite key.
+        let eq_a = Expr::Binary {
+            op: BinOp::Eq,
+            left: Box::new(path_col("a")),
+            right: Box::new(Expr::Literal(Value::Int(1))),
+        };
+        let eq_b = Expr::Binary {
+            op: BinOp::Eq,
+            left: Box::new(path_col("b")),
+            right: Box::new(Expr::Literal(Value::Int(2))),
+        };
+        let both = Expr::Binary {
+            op: BinOp::And,
+            left: Box::new(eq_a.clone()),
+            right: Box::new(eq_b),
+        };
+        let matched = match_path_index(&both, "t", "doc", &[composite.clone()]).expect("compound matches");
+        assert_eq!(matched.keys.len(), 2);
+        assert!(matched.residual.is_none());
+        let leading = match_path_index(&eq_a, "t", "doc", &[composite.clone()]).expect("leading prefix matches");
+        assert_eq!(leading.keys.len(), 1);
+
+        // Order and covering (group) matches.
+        let order = vec![OrderKey {
+            expr: path_col("a"),
+            desc: false,
+        }];
+        let order_match = match_order_index(&order, "t", "doc", &[composite.clone()])
+            .expect("order matches");
+        assert_eq!(order_match.index, "idx_comp");
+        assert!(!order_match.reverse);
+        let group = vec![path_col("a")];
+        assert_eq!(
+            match_group_index(&group, "t", "doc", &[composite.clone()]),
+            Some("idx_comp".to_string())
+        );
+    }
+
+    #[test]
     fn metadata_validation_kind_and_index_def() {
         let spec = PathIndexSpec::new("idx_a", "appointments", "doc", "a.b");
         assert!(spec.validate().is_ok());

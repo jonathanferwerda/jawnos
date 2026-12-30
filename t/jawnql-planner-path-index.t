@@ -103,6 +103,7 @@ for my $test (
 	'entries_extract_multi_key_and_compound_keys',
 	'order_and_group_match_path_index_prefixes',
 	'longest_equality_prefix_wins_on_ties',
+	'slice3_index_coverage_acceptance',
 ) {
 	like($index_text, qr/fn \Q$test\E\(\)/, "planner crate test $test exists");
 }

@@ -1453,7 +1453,17 @@ stays open for the `IrQuery` executor and the outside-repo Android wrapper.
   jawnql-bench scorecard cell for docstore/path-index/B+tree. The in-memory catalog,
   range/partial/expression planner selection, supported SQL DML/expression lowering,
   catalog DDL lowering and generation-aware plan cache from job 00000785 are present.
-  Remaining for 703: planner-side selection over the storage path index
+  Landed (job 00000898): planner/executor path predicates select the persisted
+  storage path index through `jawnql-exec::path_scan` — `StoragePathLookup`
+  (`from_match`), `select_pages` (exact `path_index_lookup`, inclusive/exclusive
+  `path_index_range`, whole-index `path_index_scan`, page dedupe and unique),
+  `scan_documents` (live document readback plus the residual predicate via
+  `eval_residual`) and `scan_match`; crate tests pin lookup/range/residual and
+  explicit refusal of unsupported composite keys/residuals, and
+  `slice3_index_coverage_acceptance` in `jawnql-planner` pins
+  composite/unique/partial/expression metadata, leading-prefix matching and
+  equality/range/order/covering paths.
+  Remaining for 703:
   (the superblock `catalog_root_page` pointer wiring landed with the
   catalog: `put_catalog` records its segment page there and
   `read_catalog_root` follows it after reopen; B+tree indexes over

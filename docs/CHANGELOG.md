@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8122 - jawnql slice 3: storage path-index scan for planner PathIndexLookup (job 00000898) Adds jawnql-exec::path_scan (StoragePathLookup, select_pages over path_index_lookup/range/scan, scan_documents with residual eval, scan_match from match_path_index) and planner slice3_index_coverage_acceptance tests (composite/unique/partial/expression, prefix, equality/range/order/covering). Jawn-Job: 00000898
 - v0.1.8121 - downloads: the app release names 0.118.610 (jawnos-app-1608-0.118.610.apk)
 - v0.1.8120 - jawnql-exec: storage-backed UPDATE/DELETE and direct typed CRUD (jawnql slice 3, job 00000785)
 - v0.1.8119 - A4.14 jawnjs vendor bundle parse gaps: destructuring assignment expressions and computed class member names (job 00000892) Parser/runtime: destructuring assignment expressions, elided targets, computed class member names (methods/getters/setters/static+instance fields) evaluated once at class definition, **/multiplicative precedence fix. Corpus report now 376/376 files parse, 0 failed, 0 excluded; docs and t/2176 updated; cargo test -p jawnjs 107 lib tests pass. Jawn-Job: 00000892
