@@ -151,6 +151,16 @@ write_text('t/uses_helper.t', "use FixtureHelper;\n1;\n");
 ($code, $out) = verify();
 is($code, 0, 'a test file that uses a t/lib helper compiles') or diag($out);
 
+# 8c. a script that loads a module beside itself (use lib $FindBin::Bin, as the
+# android/scripts locators do) must compile from the temp copy a --range check
+# makes, where $FindBin::Bin is no longer the script's directory.
+write_text('android/scripts/Sibling.pm', "package Sibling;\n1;\n");
+write_text('android/scripts/tool.pl', "use FindBin ();\nuse lib \$FindBin::Bin;\nuse Sibling;\n1;\n");
+&git('git add -A');
+&git('git commit -qm sibling-tool');
+my $sibling_range = `cd "$repo" && perl scripts/verify_change.pl --quiet --range HEAD~1..HEAD 2>&1`;
+is($? >> 8, 0, 'a range check compiles a script that uses a sibling module') or diag($sibling_range);
+
 # 9. the guard runs without a shell. `command -v`, a null-device redirect and
 # `cd ... &&` are Unix shell idioms: cmd.exe rejects all three, which made every
 # check fail on Windows and the restart guard refuse every restart. Each command

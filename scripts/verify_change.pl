@@ -389,6 +389,11 @@ sub check {
 		# A .t copied to a temp file with `use Probe;` failed 473 times because
 		# qa/lib was the one include it did not get.
 		my @inc = ('-I' . "$root/lib", '-I' . "$root/t/lib", '-I' . "$root/qa/lib");
+		# A script that loads a module beside itself (use lib $FindBin::Bin, as
+		# the android/scripts locators do) loses FindBin in the temp copy a
+		# --range check compiles; give the compiler the file's own directory.
+		my ($file_dir) = $rel =~ m{^(.*)/[^/]+$};
+		push @inc, '-I' . "$root/$file_dir" if defined $file_dir && length $file_dir && -d "$root/$file_dir";
 		# A compile that exits 0 passed, whatever the captured text says. Some
 		# Perls lose the child's output through the open3 redirect - the table's
 		# /usr/bin/perl printed nothing and exited 0, so every file in --all read
