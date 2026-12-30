@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7995 - jawnql slice 7 remainder: PeerRail leaf adapter over the Peer=13 rail seam rail.rs: PeerEnvelopeCaller + PeerRail (PeerTransport) so LeafSync::tick drives JQPEER1 push/pull through jawnqld's Peer=13 opcode or the Perl TLS proxy; round_trip_peer routes replies via handle_peer_reply (REPL_IO send failure, REPL_BAD_BATCH misrouted). Drops unused good_len in store.rs. 3 new crate tests (40 green), tests_for PASS, docs_gate pass.
 - v0.1.7994 - jawnql slice 6: Hello handshake checks the service protocol version (job 00000783)
 - v0.1.7993 - jawnql slice 8: encrypted content-defined chunk store core
 - v0.1.7992 - jawnql slice 2: name the new txn stress/recovery tests in t/jawnql-txn.t

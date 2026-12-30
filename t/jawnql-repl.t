@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-repl/ engine/crates/jawnql-repl/src/lib.rs engine/crates/jawnql-repl/src/batch.rs engine/crates/jawnql-repl/src/store.rs engine/crates/jawnql-repl/src/peer.rs engine/crates/jawnql-repl/src/leaf.rs
+# tests-for: engine/crates/jawnql-repl/ engine/crates/jawnql-repl/src/lib.rs engine/crates/jawnql-repl/src/batch.rs engine/crates/jawnql-repl/src/store.rs engine/crates/jawnql-repl/src/peer.rs engine/crates/jawnql-repl/src/leaf.rs engine/crates/jawnql-repl/src/rail.rs
 # covers:    jawnql slice 7 (job 707): the change feed keyed by (uuid,
 #            revision) with HLC stamps, LWW merge that never resurrects
 #            tombstones, idempotent replay and same-revision conflict
@@ -37,6 +37,7 @@ my $cargo_toml = slurp("$crate/Cargo.toml");
 my $batch = slurp("$crate/src/batch.rs");
 my $store = slurp("$crate/src/store.rs");
 my $peer = slurp("$crate/src/peer.rs");
+my $rail = slurp("$crate/src/rail.rs");
 my $leaf = slurp("$crate/src/leaf.rs");
 like($cargo_toml, qr/^name = "jawnql-repl"$/m, 'the crate manifest names jawnql-repl');
 like($cargo_toml, qr/jawnql-codec/, 'the crate links the shared codec registry');
@@ -75,6 +76,10 @@ like($leaf, qr/last_sync_ms|pull_on_battery/, 'battery-aware decisions are model
 like($leaf, qr/pub struct LeafSync/, 'the one-tick leaf sync driver is public');
 like($leaf, qr/pub trait PeerTransport/, 'the peer transport seam is public');
 like($leaf, qr/pub fn apply_reply\(/, 'the replica applies a verified peer reply and moves the cursor');
+like($rail, qr/pub trait PeerEnvelopeCaller/, 'the peer rail send seam is public');
+like($rail, qr/pub struct PeerRail/, 'the peer rail transport adapter is public');
+like($rail, qr/impl<C: PeerEnvelopeCaller> PeerTransport for PeerRail/, 'the rail fills the LeafSync PeerTransport seam');
+like($rail, qr/pub fn round_trip_peer\(/, 'the rail routes a reply into the leaf');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

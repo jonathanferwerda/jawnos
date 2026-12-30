@@ -489,7 +489,6 @@ mod tests {
         assert!(!reopened.had_torn_tail());
 
         // A torn/corrupt tail segment: the committed prefix survives after reopen.
-        let good_len = reopened.bytes_on_disk();
         drop(reopened);
         {
             let mut store = Store::open(&path, &LOCAL_DURABLE_KEY).unwrap();

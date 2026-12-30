@@ -45,6 +45,8 @@
 //!   queue file).
 //! * [`peer`] — HMAC-SHA256-signed [`PeerEnvelope`] push/ack/pull messages,
 //!   idempotent apply, ack-gated outbox drain and hub-unreachable retry.
+//! * [`rail`] — [`PeerRail`]/[`PeerEnvelopeCaller`], the leaf-side send seam
+//!   bound to jawnqld's `Peer=13` opcode or the Perl signed-peer TLS proxy.
 //! * [`leaf`] — battery/network-aware [`SyncPolicy`], the [`OfflineState`]
 //!   UI vocabulary, [`LeafReplica`] (offline record, coalesced outbox,
 //!   +/-1 month window with pins, safe replay) and [`LeafSync`], the one-tick
@@ -55,6 +57,7 @@
 pub mod batch;
 pub mod leaf;
 pub mod peer;
+pub mod rail;
 pub mod store;
 
 pub use batch::{
@@ -70,6 +73,7 @@ pub use peer::{
     PeerEnvelope, PeerMessageKind, PeerReply, PeerSync, PeerSyncHandler, PushAck, SyncKey,
     SyncStats, DEFAULT_PULL_LIMIT, PEER_MAGIC, SIGNATURE_LEN,
 };
+pub use rail::{PeerEnvelopeCaller, PeerRail};
 pub use store::{DurableFeed, DurableOutbox, FRAME_MAGIC};
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
