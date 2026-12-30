@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7991 - jawnql slice 7: t/jawnql-slice7-rail.t integration pin for the peer rail and OfflineState
 - v0.1.7990 - jawnql slice 6: wire ops subcommands into jawnqld (job 00000783)
 - v0.1.7989 - jawnql slice 7: durable feed/outbox segments in the encrypted storage page layer
 - v0.1.7988 - jawnql slice 7 remainder: OfflineState badge in the WebUI sync panel manager.css styles .sync_offline_state data-states (synced/offline/pending/conflict); websocket.js pulls the badge out of the server's yellow message for the expanded panel (syncOfflineStateBadge/Code/Strip); 01_message_handler.js keeps the dot's data-offline-state in step. t/2292-sync-offlinestate.t pins CSS + JS. tests_for PASS (103 files), docs_gate pass. Jawn-Job: 00000853
