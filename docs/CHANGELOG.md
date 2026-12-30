@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7951 - docs(studio): P2 A/B listening-check worksheet + owner-listening flag (job 00000192, Slice 2, assign #00001693)
 - v0.1.7950 - studio: P7 clock seam wired into the live preview loop; two-source test-pattern preview test (job 00000200 partial)
 - v0.1.7949 - jawnql s10: shadow dual-read runner + deterministic test (job 00000710; jawnql leg gated pending adapter)
 - v0.1.7948 - docs(jawnql): slice 11 retrieval call-site inventory + blocked-on-client remainder (job 00000716, no trailer)
