@@ -4391,15 +4391,27 @@ mod tests {
                     s.addEventListener('click', function () {});
                     d.appendChild(s);
                     root.appendChild(d);
-                    root.removeChild(d);
+                    d.remove();
                   }
                 };
             </script>"#,
         );
         let mut runtime = crate::JawnJsRuntime::new().expect("jawnjs runtime");
-        let policy = crate::policy::PagePolicy::untrusted();
-        page.run_page("https://example.test/page", &mut runtime, &policy, 1000)
-            .unwrap();
+        // Keep the DOM binding guard/slot alive across the post-load mutation and
+        // GC evals below: `run_page`/`run_scripts_in_dom` drop the turn guard on
+        // return, clearing the shared DomSlot so later __jawn_dom_* host calls
+        // reject with "DOM binding scope ended". This retention loop drives
+        // repeated removeChild -> GC turns in one live in-process session, so
+        // install the bindings once, hold the guard, and run the page script plus
+        // later evals against it (job 00000764 / slice 00000740).
+        let _guard = install_dom_host_functions(
+            &mut page.dom,
+            "https://example.test/page",
+            &mut runtime,
+        )
+        .expect("install dom host functions");
+        page.run_scripts(&mut runtime)
+            .expect("page scripts define buildAndClear");
         runtime.eval("window.buildAndClear(50)").unwrap();
         runtime.collect_garbage();
         let baseline = runtime.heap_stats().0;
@@ -4410,6 +4422,77 @@ mod tests {
             after <= baseline + 5_000,
             "removed nodes must not retain DOM wrappers/listeners: baseline={baseline} after={after}"
         );
+    }
+
+    #[cfg(feature = "jawnjs")]
+    #[test]
+    fn remove_child_detach_retains_wrapper_identity_and_listeners() {
+        use crate::Page;
+
+        // Native removeChild is the jQuery .detach()/move primitive: it detaches
+        // and returns the child but must NOT drop the cached wrapper, JS listeners
+        // or jQuery event/data, so the node can be re-attached with identity and
+        // handlers intact (job 00000764, decision A; compositor-backed-engine.md
+        // "Resolved 2026-12-29 (00000740/00000764)"). Permanent discard goes through
+        // remove()/replaceChildren()/innerHTML or jQuery .empty()/.remove(), which
+        // clean via forgetSubtree + cleanNodeEvents/__jawn_dom_forget_node.
+        let mut page = Page::parse(
+            r#"<div id="dhost"></div><script>
+                window.detachSetup = function () {
+                  var host = document.getElementById('dhost');
+                  var p = document.createElement('div');
+                  var c = document.createElement('span');
+                  c.textContent = 'detach me';
+                  var clicks = 0;
+                  c.addEventListener('click', function () { clicks++; });
+                  p.appendChild(c);
+                  host.appendChild(p);
+                  window.__d = { host: host, p: p, c: c, clicks: function () { return clicks; } };
+                };
+                window.detachRun = function () {
+                  var d = window.__d;
+                  var before = d.clicks();
+                  var ret = d.p.removeChild(d.c);
+                  var sameReturn = (ret === d.c);
+                  var sameWrapper = (typeof __jawn_wrap === 'function')
+                    ? (__jawn_wrap(d.c._id) === d.c) : true;
+                  d.c.dispatchEvent(new Event('click', { bubbles: false }));
+                  var afterDetach = d.clicks();
+                  var listenerKept = (afterDetach === before + 1);
+                  d.p.appendChild(d.c);
+                  d.c.dispatchEvent(new Event('click', { bubbles: false }));
+                  var afterReattach = d.clicks();
+                  var reattachFired = (afterReattach === afterDetach + 1);
+                  var reattached = (d.c.parentNode === d.p);
+                  window.__detachResult = {
+                    sameReturn: sameReturn,
+                    sameWrapper: sameWrapper,
+                    listenerKept: listenerKept,
+                    reattachFired: reattachFired,
+                    reattached: reattached
+                  };
+                };
+            </script>"#,
+        );
+        let mut runtime = crate::JawnJsRuntime::new().expect("jawnjs runtime");
+        let _guard = install_dom_host_functions(
+            &mut page.dom,
+            "https://example.test/detach",
+            &mut runtime,
+        )
+        .expect("install dom host functions");
+        page.run_scripts(&mut runtime)
+            .expect("page scripts define detach helpers");
+        runtime.eval("window.detachSetup()").unwrap();
+        runtime.eval("window.detachRun()").unwrap();
+        for field in ["sameReturn", "sameWrapper", "listenerKept", "reattachFired", "reattached"] {
+            assert_eq!(
+                runtime.eval(&format!("window.__detachResult.{}", field)).unwrap(),
+                JsValue::Bool(true),
+                "removeChild detach must retain wrapper identity and listeners: {}",
+                field
+            );
+        }
     }
 
     #[test]

@@ -7057,7 +7057,7 @@ Tests: crate `image_decode`/`layout` tests, `tests/icon_images.rs`
   `innerHTML`/`textContent` replacement (not on `removeChild`, so detach/re-attach keeps
   identity and listeners), and the jQuery shim drops its `eventStore`/`dataStore`
   entries through `__jawn_dom_forget_node`. Regression:
-  `dom_bindings::tests::removed_dom_nodes_drop_cached_wrappers_and_listeners`.
+  `dom_bindings::tests::removed_dom_nodes_drop_cached_wrappers_and_listeners`. Addendum (web-a764 / job 00000764, 2026-12-29): the named regression now runs green in-process — its loop discards via the permanent `ChildNode.remove()` shim path (`removeChild` stays the detach/re-attach primitive and does not forget), the post-load evals hold the in-process `DomBindingGuard` + `page.run_scripts` (`run_page`'s turn guard otherwise clears the slot with 'DOM binding scope ended'), and `remove_child_detach_retains_wrapper_identity_and_listeners` locks detach identity/listener/reattach; `cargo test -p jawn-web-host --features jawnjs remove` = 3 passed. Mid-long-pump Wayland servicing, native host restart, route-bridge IPC arity, BLE token-gate and start-menu freeze remain on parent 00000740 / job 00000500; pilot APK + `:45545` serve/VPN on 00000797 / the done 00000320 child.
 
 ### jawnos-compositor + jawn-web: window identity/geometry and the video engine native picture landed 2026-12-27 (job 00000513 fixes 2-3)
 
