@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8041 - downloads: the app release names 0.118.584 (jawnos-app-1582-0.118.584.apk)
 - v0.1.8040 - jawnql-planner: support ALTER TABLE RENAME TO Final minimal slice 3 increment for assignment 00000785. Catalog table renames now update dependent index metadata, and apply_ddl accepts RENAME TO alongside ADD COLUMN. Unsupported constraints and executor integration remain.
 - v0.1.8039 - coding: retire the old jawnos-app sibling project
 - v0.1.8038 - automatic build from fd9703566c
