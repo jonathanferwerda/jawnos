@@ -1178,9 +1178,11 @@ and the outside-repo Android wrapper.
   (Decimal/Uuid/Time, v0.1.7901) in the row match; the WAL-LSN checkpoint-recycle
   remainder has since closed (jobs 702/00000811: storage floor + mirrored
   regressions in jawnql-storage and jawnql-txn).
-  Remaining for 703: persistent catalog/DDL/ALTER on the store (the compact
-  row codec and the order-preserving `encode_index_key` in `row.rs` landed
-  with jobs 703/00000795; B+tree indexes using that key encoding remain), B+tree indexes
+  Remaining for 703: planner-side selection over the storage path index
+  and the superblock `catalog_root_page` pointer wiring (the persistent
+  catalog/DDL storage side landed in `catalog.rs`: validated
+  create/drop/alter-add-column persisted as a `Catalog` segment;
+  SQL parsing of DDL stays with the slice-3 parser), B+tree indexes
   (composite/unique/partial/expression, prefix-compressed keys), planner
   equality/range/order/covering paths plus a prepared plan cache, storage-backed
   scan/insert/update/delete and the direct typed CRUD API, SQL AST to IR lowering

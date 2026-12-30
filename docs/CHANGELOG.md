@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8011 - jawnql slice 3 storage: persistent catalog/DDL storage side (job 00000795 continued)
 - v0.1.8010 - jawnql slice 6: FFI service status boundary export over the jawnqld socket (job 00000706)
 - v0.1.8009 - jawnql slice 6b storage: DOCUMENT/doc_store wiring and first storage path index (job 00000719 partial)
 - v0.1.8008 - jawnqld: power ops subcommand for runtime foreground power changes (job 00000783)
