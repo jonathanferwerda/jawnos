@@ -758,9 +758,22 @@ with no gate regression; the cutover gate compares the live house snapshot befor
   invalid rows refused as `EXEC_INVALID_ROW`. The read bridge refuses write plans and
   points at `store_write`. The crate passes 15 unit tests, including inserting through
   a parsed and lowered SQL INSERT and reading the rows back through the executor over a
-  reopened store. Page-backed cursors, joins/aggregates execution, storage-backed
-  UPDATE/DELETE (needs row pages from the storage directory), direct typed CRUD and
-  the `JawnOS::DB` adapter remain.
+  reopened store. Page-backed cursors, joins/aggregates execution, the `JawnOS::DB`
+  adapter and the remaining typed CRUD surface remain.
+
+- **Slice 3 storage-backed UPDATE/DELETE and direct typed CRUD increment (2026-12-30, job 00000785):**
+  `jawnql-exec::store_write` adds `compile_update`/`compile_delete` (planner plans,
+  literal assignments, optional predicate), `apply_update`/`apply_delete`, and the
+  direct typed API `update_table`/`delete_from_table` (column-name assignments and a
+  planner predicate, no SQL). Rows are matched through the table's current directory
+  row pages (`table_row_pages` mirrors the storage directory segment layout), updated
+  with `table_update` or removed with `table_delete`; assignments validate column names,
+  duplicates, NOT NULL and SQLite storage classes, and predicates resolve column names
+  against the storage definition. `insert_rows_with_pages` returns each inserted row
+  page for index building. The crate passes 18 unit tests, including SQL-lowered
+  UPDATE/DELETE over a committed store reopened afterwards. Page-backed cursors,
+  joins/aggregates execution, the `JawnOS::DB` adapter and the remaining typed CRUD
+  surface remain.
 
 ### Guide and voice retrieval
 

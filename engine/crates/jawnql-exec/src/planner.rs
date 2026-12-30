@@ -301,7 +301,7 @@ fn resolve_sort_keys(
     Ok(resolved)
 }
 
-fn compile_expr(expr: &PlanExpr, layout: &[Option<String>]) -> Result<Expr, ExecError> {
+pub(crate) fn compile_expr(expr: &PlanExpr, layout: &[Option<String>]) -> Result<Expr, ExecError> {
     match expr {
         PlanExpr::Literal(value) => Ok(Expr::Literal(convert_value(value)?)),
         PlanExpr::Column(name) => {

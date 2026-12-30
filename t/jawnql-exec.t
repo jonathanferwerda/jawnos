@@ -55,6 +55,11 @@ like($lib, qr/pub mod store_write;/, 'the storage write module is public');
 like($lib, qr/EXEC_INVALID_ROW/, 'invalid-row stable code is carried');
 like(slurp("$crate/src/store_write.rs"), qr/pub fn compile_insert\(/, 'INSERT plan compilation is public');
 like(slurp("$crate/src/store_write.rs"), qr/pub fn insert_rows\(/, 'storage row insertion is public');
+like(slurp("$crate/src/store_write.rs"), qr/pub fn compile_update\(/, 'UPDATE plan compilation is public');
+like(slurp("$crate/src/store_write.rs"), qr/pub fn compile_delete\(/, 'DELETE plan compilation is public');
+like(slurp("$crate/src/store_write.rs"), qr/pub fn update_table\(/, 'direct typed UPDATE is public');
+like(slurp("$crate/src/store_write.rs"), qr/pub fn delete_from_table\(/, 'direct typed DELETE is public');
+like(slurp("$crate/src/store_write.rs"), qr/pub fn table_row_pages\(/, 'table row page listing is public');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

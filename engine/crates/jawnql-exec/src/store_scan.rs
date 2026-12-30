@@ -55,7 +55,7 @@ pub fn execute_over_storage(
     crate::execute(plan, &tables)
 }
 
-fn convert_row(row: &Row) -> Result<Vec<Value>, ExecError> {
+pub(crate) fn convert_row(row: &Row) -> Result<Vec<Value>, ExecError> {
     let mut cells = Vec::with_capacity(row.len());
     for cell in row {
         cells.push(match cell {
