@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web-leaf/src/audio.rs engine/crates/jawn-web-leaf/src/media.rs engine/crates/jawn-web-leaf/src/rtc.rs engine/crates/jawn-web-shims/src/webgl.rs engine/crates/jawn-web/tests/a7_compat_harness.rs scripts/jawn_web_harness.pl docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-leaf/src/audio.rs engine/crates/jawn-web-leaf/src/media.rs engine/crates/jawn-web-leaf/src/rtc.rs engine/crates/jawn-web-shims/src/webgl.rs engine/crates/jawn-web/tests/a7_compat_harness.rs engine/crates/jawn-web/tests/a7_get_user_media_grant.rs engine/crates/jawn-web-host/src/permissions.rs engine/crates/jawn-web-host/src/page.rs scripts/jawn_web_harness.pl docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    five A7 jawn-web slices toward testing: WebAudio compressor /
 #            convolver / channel merge-split / spatial panner with a
 #            stereo-aware render, media default-rate JSON + cue rendering +
@@ -131,5 +131,26 @@ like($harness, qr/a7_webaudio/, 'the harness script reports the webaudio row');
 like($harness, qr/a7_matrix => run_cargo_test/, 'the harness script runs the A7 matrix test');
 like($design, qr/A7 compatibility harness landed 2026-12-25/, 'the design note records the harness');
 like($acceptance, qr/A7 compatibility harness runtime pages landed 2026-12-25/, 'and the acceptance plan records it');
+
+# Slice 6: A4.11 getUserMedia host grant (job 00000885).
+my $grant = read_file("$crate/tests/a7_get_user_media_grant.rs");
+like($grant, qr/fn untrusted_origin_get_user_media_rejects_not_allowed/,
+    'the host-grant test covers the untrusted NotAllowedError');
+like($grant, qr/fn first_party_prompt_grant_returns_a_media_stream_backed_by_the_capture_seam/,
+    'and the prompt-granted MediaStream backed by the capture seam');
+like($grant, qr/fn display_capture_asks_for_display_capture_and_stored_grant_returns_a_stream/,
+    'and display capture');
+like($rtc, qr/pub trait CaptureGrant/, 'the RTC leaf exposes the host capture grant seam');
+like($rtc, qr/install_host_functions_with_grant/, 'the hub installs with a host capture grant');
+like($rtc, qr/function mediaStream\(raw\)/, 'the shim returns a MediaStream-shaped object');
+like($rtc, qr/denied\.name = "NotAllowedError"/, 'a denied capture rejects with NotAllowedError');
+my $permissions = read_file("$root/engine/crates/jawn-web-host/src/permissions.rs");
+like($permissions, qr/pub struct PermissionCaptureGrant/, 'the permission broker owns the per-origin capture grant');
+like($permissions, qr/impl CaptureGrant for PermissionCaptureGrant/, 'and implements the RTC capture grant trait');
+my $page_rs = read_file("$root/engine/crates/jawn-web-host/src/page.rs");
+like($page_rs, qr/pub fn install_rtc_host_functions_for/, 'Page wires the host grant for a page URL');
+like($design, qr/A4\.11 getUserMedia host grant landed 2026-12-30/, 'the design note records the host grant');
+like($acceptance, qr/A4\.11 getUserMedia host grant \(2026-12-30, job 00000885\)/, 'and the acceptance doc records it');
+
 
 done_testing();

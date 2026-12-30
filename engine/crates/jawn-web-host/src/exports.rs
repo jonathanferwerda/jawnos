@@ -149,8 +149,9 @@ pub use routes::{
 };
 pub use policy::{JQueryPolicy, PagePolicy, PageTrust, ScriptPolicy, StylePolicy};
 pub use permissions::{
-    Permission, PermissionBroker, PermissionDecision, PermissionError, PermissionPolicy,
-    PermissionPrompt, PermissionRequest, DEFAULT_PROMPT_TIMEOUT_MS, JAWNOS_PERMISSIONS_SHIM_JS,
+    Permission, PermissionBroker, PermissionCaptureGrant, PermissionDecision, PermissionError,
+    PermissionPolicy, PermissionPrompt, PermissionRequest, DEFAULT_PROMPT_TIMEOUT_MS,
+    JAWNOS_PERMISSIONS_SHIM_JS,
 };
 pub use process::{
     enforce_sandbox_in_process, ChildHealth, ProcessError, ProcessHost, ProcessId, ProcessLaunch, ProcessPolicy,
@@ -169,9 +170,9 @@ pub use rejections::{
     MAX_REJECTION_ENTRIES, MAX_REJECTION_REASON_BYTES, MICROTASK_SHIM_JS,
 };
 pub use rtc::{
-    CaptureConstraints, CaptureFrame, CaptureKind, CaptureTrack, ConnectionState, DataChannelState,
-    DescriptionKind, IceCandidate, IceCandidatePair, IceState, RtcConnection, RtcDataChannel,
-    RtcError, RtcHub, RtcStats, SessionDescription, SignalingState, TrackKind,
+    CaptureConstraints, CaptureFrame, CaptureGrant, CaptureKind, CaptureTrack, ConnectionState,
+    DataChannelState, DescriptionKind, IceCandidate, IceCandidatePair, IceState, RtcConnection,
+    RtcDataChannel, RtcError, RtcHub, RtcStats, SessionDescription, SignalingState, TrackKind,
     JAWNOS_RTC_SHIM_JS, MAX_CAPTURE_FRAME_PIXELS, MAX_DATA_CHANNEL_MESSAGE_BYTES,
 };
 pub use encoding::{

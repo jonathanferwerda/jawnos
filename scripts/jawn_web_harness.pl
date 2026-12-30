@@ -30,8 +30,9 @@ my @BACKENDS = qw(jawnjs none);
 # FAIL, SHIM-NEEDED, UNKNOWN. `--run` executes the jawnjs rows and refines
 # their status from the real cargo result; without `--run` the table gives the
 # recorded decision from the last run on the dev box (2026-12-25, job
-# 00000327: every jawnjs row PASS except `a7_get_user_media`, a recorded
-# host-grant SHIM-NEEDED decision, and `none` rows are SHIM-NEEDED by design).
+# 00000327, job 00000885: every jawnjs row PASS — `a7_get_user_media` now
+# rides the host permission broker's per-origin capture grant — and `none`
+# rows are SHIM-NEEDED by design).
 my @rows = (
     { id => 'runtime_seam', area => 'A4.0 JsRuntime seam, capabilities, conformance corpus',
       verify => 'jawnjs conformance + t/2105',
@@ -90,9 +91,9 @@ my @rows = (
     { id => 'a7_rtc_datachannel', area => 'A7 RTC data channel shim (RTCPeerConnection/createDataChannel)',
       verify => 'cargo test -p jawn-web --features jawnjs --test a7_compat_harness',
       status => { jawnjs => 'PASS', none => 'SHIM-NEEDED' } },
-    { id => 'a7_get_user_media', area => 'A7 getUserMedia capture shim (host grant required)',
-      verify => 'cargo test -p jawn-web --features jawnjs --test a7_compat_harness',
-      status => { jawnjs => 'SHIM-NEEDED', none => 'SHIM-NEEDED' } },
+    { id => 'a7_get_user_media', area => 'A7 getUserMedia capture shim (host grant wired to the permission broker)',
+      verify => 'cargo test -p jawn-web --features jawnjs --test a7_compat_harness + a7_get_user_media_grant',
+      status => { jawnjs => 'PASS', none => 'SHIM-NEEDED' } },
     { id => 'a7_mse', area => 'A7 MediaSource shim (addSourceBuffer + appendBuffer)',
       verify => 'cargo test -p jawn-web --features jawnjs --test a7_compat_harness',
       status => { jawnjs => 'PASS', none => 'SHIM-NEEDED' } },

@@ -1170,6 +1170,30 @@ impl Page {
         self.rtc.install_host_functions(runtime)
     }
 
+    /// Register the page's RTC and capture host functions for `url` with the
+    /// host capture grant wired to the permission broker: `getUserMedia` asks
+    /// for Camera/Microphone and `getDisplayMedia` for DisplayCapture per
+    /// origin, so an untrusted origin rejects with `NotAllowedError` and a
+    /// granted origin gets a `MediaStream` backed by the capture seam.
+    pub fn install_rtc_host_functions_for(
+        &self,
+        url: &str,
+        runtime: &mut dyn JsRuntime,
+    ) -> Result<(), JsError> {
+        let origin = origin_of(url)
+            .ok_or_else(|| JsError::new(format!("invalid page URL: {url}")))?;
+        let grant = crate::permissions::PermissionCaptureGrant::new(
+            &origin,
+            self.permission_policy.clone(),
+            self.permissions.clone(),
+            self.clock.clone(),
+        );
+        self.rtc.install_host_functions_with_grant(
+            runtime,
+            Some(Arc::new(grant) as Arc<dyn crate::rtc::CaptureGrant>),
+        )
+    }
+
     /// Register the page's trust-policy host functions for `url`.
     pub fn install_trust_host_functions(
         &self,
@@ -1574,7 +1598,7 @@ impl Page {
         self.install_canvas_host_functions(runtime)?;
         self.install_image_host_functions(url, runtime)?;
         self.install_webgl_host_functions(runtime)?;
-        self.install_rtc_host_functions(runtime)?;
+        self.install_rtc_host_functions_for(url, runtime)?;
         self.install_trust_host_functions(url, runtime)?;
         self.install_history_host_functions(url, runtime)?;
         self.install_clipboard_host_functions(runtime)?;
@@ -1661,7 +1685,7 @@ impl Page {
         self.install_media_host_functions(runtime)?;
         self.install_web_audio_host_functions(runtime)?;
         self.install_webgl_host_functions(runtime)?;
-        self.install_rtc_host_functions(runtime)?;
+        self.install_rtc_host_functions_for(url, runtime)?;
         self.install_trust_host_functions(url, runtime)?;
         self.install_history_host_functions(url, runtime)?;
         self.install_clipboard_host_functions(runtime)?;
@@ -1924,7 +1948,7 @@ impl Page {
         self.install_canvas_host_functions(runtime)?;
         self.install_image_host_functions(url, runtime)?;
         self.install_webgl_host_functions(runtime)?;
-        self.install_rtc_host_functions(runtime)?;
+        self.install_rtc_host_functions_for(url, runtime)?;
         self.install_trust_host_functions(url, runtime)?;
         self.install_history_host_functions(url, runtime)?;
         self.install_clipboard_host_functions(runtime)?;
@@ -1957,7 +1981,7 @@ impl Page {
         self.install_canvas_host_functions(runtime)?;
         self.install_image_host_functions(url, runtime)?;
         self.install_webgl_host_functions(runtime)?;
-        self.install_rtc_host_functions(runtime)?;
+        self.install_rtc_host_functions_for(url, runtime)?;
         self.install_trust_host_functions(url, runtime)?;
         self.install_history_host_functions(url, runtime)?;
         self.install_clipboard_host_functions(runtime)?;
@@ -1989,7 +2013,7 @@ impl Page {
         self.install_canvas_host_functions(runtime)?;
         self.install_image_host_functions(url, runtime)?;
         self.install_webgl_host_functions(runtime)?;
-        self.install_rtc_host_functions(runtime)?;
+        self.install_rtc_host_functions_for(url, runtime)?;
         self.install_trust_host_functions(url, runtime)?;
         self.install_history_host_functions(url, runtime)?;
         self.install_clipboard_host_functions(runtime)?;

@@ -1061,6 +1061,18 @@ impl CaptureConstraints {
     }
 }
 
+/// Host capture grant consulted on each capture request: the per-origin
+/// permission decision behind `getUserMedia`/`getDisplayMedia`. A hub with a
+/// grant installed asks it for every capture; without one the page-level
+/// `allow_capture` flag decides.
+pub trait CaptureGrant: std::fmt::Debug + Send + Sync {
+    fn authorize(
+        &self,
+        kind: CaptureKind,
+        constraints: &CaptureConstraints,
+    ) -> Result<(), RtcError>;
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrackKind {
     Audio,
@@ -1110,6 +1122,7 @@ struct RtcHubState {
     next_track: u32,
     tracks: BTreeMap<u32, CaptureTrack>,
     capture_granted: bool,
+    grant: Option<Arc<dyn CaptureGrant>>,
     transport: Option<Box<dyn RtcTransport>>,
 }
 
@@ -1458,15 +1471,35 @@ impl RtcHub {
         self.lock().capture_granted
     }
 
+    /// Install (or clear) the host capture grant consulted on each capture.
+    pub fn set_capture_grant(&self, grant: Option<Arc<dyn CaptureGrant>>) {
+        self.lock().grant = grant;
+    }
+
+    /// Ask the page-level flag or the installed host capture grant whether a
+    /// capture of `kind` with `constraints` is allowed.
+    fn check_capture_grant(
+        &self,
+        kind: CaptureKind,
+        constraints: &CaptureConstraints,
+    ) -> Result<(), RtcError> {
+        if self.is_capture_allowed() {
+            return Ok(());
+        }
+        let grant = self.lock().grant.clone();
+        match grant {
+            Some(grant) => grant.authorize(kind, constraints),
+            None => Err(RtcError::CaptureDenied(kind.as_str().to_string())),
+        }
+    }
+
     /// Capture fake tracks after the host granted permission.
     pub fn capture(
         &self,
         kind: CaptureKind,
         constraints: &CaptureConstraints,
     ) -> Result<Vec<CaptureTrack>, RtcError> {
-        if !self.is_capture_allowed() {
-            return Err(RtcError::CaptureDenied(kind.as_str().to_string()));
-        }
+        self.check_capture_grant(kind, constraints)?;
         constraints.validate()?;
         let mut state = self.lock();
         let mut tracks = Vec::new();
@@ -1593,8 +1626,20 @@ impl RtcHub {
     }
 
     /// Register the `__jawn_rtc_*` host functions and evaluate
-    /// `JAWNOS_RTC_SHIM_JS`.
+    /// `JAWNOS_RTC_SHIM_JS`, with no host capture grant (the page-level
+    /// `allow_capture` flag decides capture).
     pub fn install_host_functions(&self, runtime: &mut dyn JsRuntime) -> Result<(), JsError> {
+        self.install_host_functions_with_grant(runtime, None)
+    }
+
+    /// Register the `__jawn_rtc_*` host functions and evaluate
+    /// `JAWNOS_RTC_SHIM_JS`, wiring a host capture grant per origin.
+    pub fn install_host_functions_with_grant(
+        &self,
+        runtime: &mut dyn JsRuntime,
+        grant: Option<Arc<dyn CaptureGrant>>,
+    ) -> Result<(), JsError> {
+        self.set_capture_grant(grant);
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_rtc_create",
@@ -1878,9 +1923,14 @@ impl RtcHub {
                     height,
                     frame_rate,
                 };
-                let tracks = hub
-                    .capture(kind, &constraints)
-                    .map_err(|error| JsError::new(error.to_string()))?;
+                let tracks = hub.capture(kind, &constraints).map_err(|error| {
+                    let message = error.to_string();
+                    if matches!(error, RtcError::CaptureDenied(_)) {
+                        JsError::with_name("NotAllowedError", message)
+                    } else {
+                        JsError::new(message)
+                    }
+                })?;
                 Ok(JsValue::String(tracks_json(&tracks)))
             })),
         )?;
@@ -2318,8 +2368,13 @@ pub const JAWNOS_RTC_SHIM_JS: &str = r#"
           label: item.label,
           enabled: !!item.enabled,
           muted: !!item.muted,
+          readyState: "live",
           _id: item.id,
-          stop: function () { __jawn_rtc_stop_track(item.id); this.enabled = false; },
+          stop: function () {
+            __jawn_rtc_stop_track(item.id);
+            this.enabled = false;
+            this.readyState = "ended";
+          },
           getSettings: function () {
             return {
               width: Number(item.width) || undefined,
@@ -2327,6 +2382,7 @@ pub const JAWNOS_RTC_SHIM_JS: &str = r#"
               frameRate: Number(item.frameRate) || undefined
             };
           },
+          getCapabilities: function () { return this.getSettings(); },
           getFrame: function (frameIndex) {
             return JSON.parse(String(__jawn_rtc_capture_frame(
               item.id, Number(frameIndex) || 0
@@ -2344,17 +2400,63 @@ pub const JAWNOS_RTC_SHIM_JS: &str = r#"
     }
     return out;
   }
+  function tracksOfKind(tracks, kind) {
+    var out = [];
+    for (var i = 0; i < tracks.length; i++) {
+      if (tracks[i].kind === kind) { out.push(tracks[i]); }
+    }
+    return out;
+  }
+  function mediaStream(raw) {
+    var tracks = wrapTracks(raw);
+    return {
+      id: tracks.length ? "stream-" + String(tracks[0]._id) : "stream-0",
+      active: true,
+      getTracks: function () {
+        var out = [];
+        for (var i = 0; i < tracks.length; i++) { out.push(tracks[i]); }
+        return out;
+      },
+      getAudioTracks: function () { return tracksOfKind(tracks, "audio"); },
+      getVideoTracks: function () { return tracksOfKind(tracks, "video"); },
+      getTrackById: function (id) {
+        for (var i = 0; i < tracks.length; i++) {
+          if (tracks[i].id === String(id)) { return tracks[i]; }
+        }
+        return null;
+      },
+      addTrack: function (track) {
+        if (track && typeof track === "object") { tracks.push(track); }
+      },
+      removeTrack: function (track) {
+        for (var i = 0; i < tracks.length; i++) {
+          if (tracks[i] === track) { tracks.splice(i, 1); return; }
+        }
+      }
+    };
+  }
   function capture(kind, constraints) {
     return promise(function () {
       var settings = constraints || {};
-      var audio = settings.audio === undefined ? true : !!settings.audio;
-      var video = settings.video === undefined ? true : !!settings.video;
+      var audio = settings.audio === undefined ? false : !!settings.audio;
+      var video = settings.video === undefined ? false : !!settings.video;
       var videoSettings = settings.video && typeof settings.video === "object" ? settings.video : {};
       var width = Number(videoSettings.width) || 640;
       var height = Number(videoSettings.height) || 480;
       var frameRate = Number(videoSettings.frameRate) || 30;
-      var raw = JSON.parse(String(__jawn_rtc_capture(kind, audio, video, width, height, frameRate)));
-      return wrapTracks(raw);
+      var raw;
+      try {
+        raw = JSON.parse(String(__jawn_rtc_capture(kind, audio, video, width, height, frameRate)));
+      } catch (error) {
+        var message = String(error && error.message ? error.message : error);
+        if (message.toLowerCase().indexOf("capture is denied") !== -1) {
+          var denied = new Error(message);
+          denied.name = "NotAllowedError";
+          throw denied;
+        }
+        throw error;
+      }
+      return mediaStream(raw);
     });
   }
   if (typeof globalThis.navigator === "undefined" || globalThis.navigator === null) {

@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use crate::rtc::{CaptureConstraints, CaptureGrant, CaptureKind, RtcError};
 use crate::runtime::{JsError, JsRuntime, JsValue};
 use crate::timers::HouseClock;
 
@@ -643,6 +644,88 @@ impl PermissionBroker {
         )?;
         runtime.eval(JAWNOS_PERMISSIONS_SHIM_JS)?;
         Ok(())
+    }
+}
+
+/// Per-origin host capture grant: the permission broker's decision behind
+/// `navigator.mediaDevices.getUserMedia` (Camera and Microphone) and
+/// `getDisplayMedia` (DisplayCapture). A `Prompt` is queued for the host
+/// dialog and treated as a refusal for this request until a person answers.
+#[derive(Debug)]
+pub struct PermissionCaptureGrant {
+    pub origin: String,
+    pub policy: PermissionPolicy,
+    pub broker: PermissionBroker,
+    pub clock: HouseClock,
+}
+
+impl PermissionCaptureGrant {
+    pub fn new(
+        origin: &str,
+        policy: PermissionPolicy,
+        broker: PermissionBroker,
+        clock: HouseClock,
+    ) -> PermissionCaptureGrant {
+        PermissionCaptureGrant {
+            origin: permission_origin(origin),
+            policy,
+            broker,
+            clock,
+        }
+    }
+
+    /// Resolve the capture permissions this request needs and record each
+    /// decision through the broker.
+    pub fn authorize_capture(
+        &self,
+        kind: CaptureKind,
+        constraints: &CaptureConstraints,
+    ) -> Result<(), RtcError> {
+        let mut required = Vec::new();
+        match kind {
+            CaptureKind::UserMedia => {
+                if constraints.audio {
+                    required.push(Permission::Microphone);
+                }
+                if constraints.video {
+                    required.push(Permission::Camera);
+                }
+            }
+            CaptureKind::DisplayMedia => {
+                if constraints.audio || constraints.video {
+                    required.push(Permission::DisplayCapture);
+                }
+            }
+        }
+        let now_ms = self.clock.now_ms();
+        let mut all_allowed = true;
+        for permission in required {
+            let decision = self.broker.request_with_prompt(
+                &self.origin,
+                permission,
+                &self.policy,
+                false,
+                now_ms,
+            );
+            if decision != PermissionDecision::Allow {
+                all_allowed = false;
+            }
+        }
+        if all_allowed {
+            Ok(())
+        } else {
+            Err(RtcError::CaptureDenied(kind.as_str().to_string()))
+        }
+    }
+}
+
+impl CaptureGrant for PermissionCaptureGrant {
+    fn authorize(
+        &self,
+        kind: CaptureKind,
+        constraints: &CaptureConstraints,
+    ) -> Result<(), RtcError> {
+        self.authorize_capture(kind, constraints)
     }
 }
 

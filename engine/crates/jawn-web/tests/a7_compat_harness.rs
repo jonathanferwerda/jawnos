@@ -11,7 +11,7 @@
 
 #![cfg(feature = "jawnjs")]
 
-use jawn_web::{select_runtime, JsValue, Page};
+use jawn_web::{select_runtime, JsValue, Page, Permission, PermissionDecision, PermissionPolicy};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(dead_code)]
@@ -60,8 +60,8 @@ pub const ORACLE_ROWS: &[OracleRow] = &[
     },
     OracleRow {
         id: "get_user_media",
-        oracle: "function",
-        expect: RowStatus::ShimNeeded,
+        oracle: "1:1:video:fake-camera:640x480",
+        expect: RowStatus::Pass,
     },
     OracleRow {
         id: "mse",
@@ -98,8 +98,20 @@ var ch = pc.createDataChannel('matrix', { ordered: true });
 globalThis.__a7 = ch.label + ':' + (typeof ch.send);
 </script></body></html>"#,
         "get_user_media" => r#"<html><body><script>
-globalThis.__a7 = (typeof navigator.mediaDevices.getUserMedia === 'function')
-  ? 'function' : 'missing';
+navigator.mediaDevices.getUserMedia({ video: true }).then(function (stream) {
+  var video = stream.getVideoTracks();
+  var track = video[0];
+  var settings = track ? track.getSettings() : {};
+  globalThis.__a7 = [
+    stream.getTracks().length,
+    video.length,
+    track ? track.kind : 'none',
+    track ? track.label : 'none',
+    settings.width + 'x' + settings.height
+  ].join(':');
+}).catch(function (error) {
+  globalThis.__a7 = 'error:' + (error && error.name ? error.name : String(error));
+});
 </script></body></html>"#,
         "mse" => r#"<html><body><script>
 var source = jawnosMediaSource.create();
@@ -122,21 +134,35 @@ globalThis.__a7 = (samples.length === 2 && typeof osc.start === 'function')
     }
 }
 
+/// The matrix page URL and the first-party capture grant the getUserMedia row
+/// asks the permission broker for.
+const ROW_URL: &str = "https://house.test/a7";
+const ROW_ORIGIN: &str = "https://house.test";
+
 /// Run one row's page on the jawnjs runtime with the A7 shims installed.
 fn run_row_page(id: &str) -> Result<String, String> {
     let html = row_html(id);
     if html.is_empty() {
         return Err(format!("unknown A7 row {id}"));
     }
-    let page = Page::parse(html);
+    let mut page = Page::parse(html);
     let mut runtime = select_runtime(Some("jawnjs"))
         .map_err(|error| format!("no jawnjs runtime: {}", error.message))?;
+    page.set_permission_policy(PermissionPolicy::first_party());
+    page.permissions
+        .decide(ROW_ORIGIN, Permission::Camera, PermissionDecision::Allow)
+        .map_err(|error| error.to_string())?;
+    page.permissions
+        .decide(ROW_ORIGIN, Permission::Microphone, PermissionDecision::Allow)
+        .map_err(|error| error.to_string())?;
     page.install_canvas_host_functions(&mut *runtime).map_err(|e| e.message)?;
     page.install_webgl_host_functions(&mut *runtime).map_err(|e| e.message)?;
-    page.install_rtc_host_functions(&mut *runtime).map_err(|e| e.message)?;
+    page.install_rtc_host_functions_for(ROW_URL, &mut *runtime)
+        .map_err(|e| e.message)?;
     page.install_media_host_functions(&mut *runtime).map_err(|e| e.message)?;
     page.install_web_audio_host_functions(&mut *runtime).map_err(|e| e.message)?;
     page.run_scripts(&mut *runtime).map_err(|e| e.message)?;
+    runtime.drain_jobs().map_err(|e| e.message)?;
     match runtime
         .eval("String(globalThis.__a7 === undefined ? 'undefined' : globalThis.__a7)")
         .map_err(|e| e.message)?
@@ -172,8 +198,8 @@ fn a7_compat_matrix_rows_report_pass_or_shim() {
         if row.id == "get_user_media" {
             assert_eq!(
                 status,
-                RowStatus::ShimNeeded,
-                "getUserMedia is a recorded shim/policy decision, not a bare pass"
+                RowStatus::Pass,
+                "getUserMedia is granted through the host grant and returns a MediaStream"
             );
         }
     }

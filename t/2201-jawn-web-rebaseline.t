@@ -61,8 +61,8 @@ like($hs, qr/jawnjs_runtime', area => '[^']+',\s*\n\s*verify => '[^']+',\s*\n\s*
     'jawnjs_runtime records PASS on jawnjs');
 like($hs, qr/real_manager_js', area => '[^']+',\s*\n\s*verify => '[^']+',\s*\n\s*status => \{ jawnjs => 'PASS', none => 'SHIM-NEEDED' \}/,
     'real_manager_js records PASS on jawnjs');
-like($hs, qr/a7_get_user_media', area => '[^']+',\s*\n\s*verify => '[^']+',\s*\n\s*status => \{ jawnjs => 'SHIM-NEEDED', none => 'SHIM-NEEDED' \}/,
-    'a7_get_user_media stays a recorded host-grant SHIM-NEEDED decision');
+like($hs, qr/a7_get_user_media', area => '[^']+',\s*\n\s*verify => '[^']+',\s*\n\s*status => \{ jawnjs => 'PASS', none => 'SHIM-NEEDED' \}/,
+    'a7_get_user_media records PASS on jawnjs through the host permission grant');
 
 my $list = `$^X "$harness" --list --machine dev 2>&1`;
 is($? >> 8, 0, 'harness --list exits 0');
