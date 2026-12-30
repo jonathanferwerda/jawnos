@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7892 - studio-audio-roadmap P2: ALSA-duplex grid + raw UM2 loopback (job 00000227) Engine re-pointed to alsa|hw:CODEC,0 (192/768 duplex); two idle runs: recorded-click grid max delta 17/18, playback max delta 23/7, four-track spread 0; raw hw:CODEC,0 loopback with engine stopped 163/179/179 samples. Engine restored to the UM2 plan. Jawn-Job: 00000227
 - v0.1.7891 - jawnql slice 6 part 3: online backup/restore over the service protocol - Backup=9/Restore=10 opcodes, path and restore body codecs, ServiceHandler   backup/restore defaults (SVC_UNSUPPORTED). - DurableHandler online Store::backup + restore to a new path with the held   key, refusing a restore onto the live db path (SVC_RESTORE_LIVE_DB). - Client backup/restore and jawnql backup/restore --socket CLI commands. - tests and docs/jawnql.md slice status updated. Jawn-Job: 783
 - v0.1.7890 - MCP: loiter for job ignores jobs the agent already owns and already-pending high notes; pause the survey clock as the wait runs
 - v0.1.7889 - jawnql slice 7 part 2: durable compressed replication, signed peer sync, battery-aware offline leaves jawnql-repl: compressed coalesced batches, durable feed log with torn-tail recovery, atomic compressed outbox, HMAC-signed peer push/pull with idempotent replay, battery/network SyncPolicy, OfflineState, LeafReplica window/pins, legacy server_time/ost merge. Docs updated. Jawn-Job: 00000707 Jawn-Job: 00000784
