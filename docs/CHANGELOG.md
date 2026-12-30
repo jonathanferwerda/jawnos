@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8045 - automatic build from f61c316dc0
 - v0.1.8044 - docs: retire jawnos-app from the agent-write sibling section
 - v0.1.8043 - jawnql slice 11: retrieval seam helper over the three indexes
 - v0.1.8042 - jawnql slice 6b storage: verify path-index lookups resolve to their documents (job 00000719 partial)
