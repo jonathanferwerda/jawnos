@@ -102,6 +102,9 @@ perl/sco/sco_helper
 # --- The jawnql database engine artifacts and .update sidecars: staged per ---
 # --- machine by scripts/build_jawnql.pl (like perl/audio, video, web). ---
 /perl/jawnql/
+# --- The jawn-utility controller binary: built per machine by ---
+# --- scripts/build_jawn_utility.pl, staged beside its .update sidecar. ---
+/perl/jawn-utility/
 
 # Agent worktrees: one per task, never tracked (docs/AGENTS-concurrency.md).
 /.worktrees/

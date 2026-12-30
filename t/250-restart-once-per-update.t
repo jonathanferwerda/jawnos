@@ -155,6 +155,16 @@ ok($jawnql_at > $installs_at && $jawnql_at < $ask_at,
 like($git, qr/(?:rust_cargo \|\| -x '\.\/perl\/jawnql\/jawnql').*?build_jawnql\.pl/s,
 	'and builds when cargo is present or an artifact is already staged');
 
+# The jawn-utility controller binary is a per-machine Rust build too: a pull
+# that changes engine/crates/jawn-utility restages it wherever cargo is present
+# or a staged binary already exists under perl/jawn-utility.
+my $utility_at = index($git, "build_jawn_utility.pl', '--if-stale'");
+ok($utility_at >= 0, 'the watcher restages a stale jawn-utility binary');
+ok($utility_at > $installs_at && $utility_at < $ask_at,
+	'after the installs and before the restart');
+like($git, qr/(?:rust_cargo \|\| -x '\.\/perl\/jawn-utility\/jawn-utility').*?build_jawn_utility\.pl/s,
+	'and builds when cargo is present or a utility binary is already staged');
+
 # whisper.cpp's Vulkan build is external but still restaged when this machine
 # has built one (the marker exists) and the checkout is present.
 my $whisper_at = index($git, "whisper_build.pl', '--if-stale'");

@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # Git: extracted from subroutines.pl (package subs). Loaded on
@@ -438,6 +439,15 @@ sub git_watcher_check {
 	if ( ( $rust_cargo || -x './perl/jawnql/jawnql' )
 		&& -f './scripts/build_jawnql.pl' && -f './engine/Cargo.toml' ) {
 		$restage_engine->('jawnql engine', $^X, './scripts/build_jawnql.pl', '--if-stale');
+	}
+	# The jawn-utility controller binary is a per-machine Rust build too: a
+	# pull that changes engine/crates/jawn-utility restages it where cargo is
+	# present or a staged binary already exists under perl/jawn-utility.
+	# --if-stale skips cargo when no source moved and a machine without cargo
+	# skips cleanly inside build_jawn_utility.pl.
+	if ( ( $rust_cargo || -x './perl/jawn-utility/jawn-utility' )
+		&& -f './scripts/build_jawn_utility.pl' && -f './engine/Cargo.toml' ) {
+		$restage_engine->('jawn-utility', $^X, './scripts/build_jawn_utility.pl', '--if-stale');
 	}
 	# whisper.cpp's Vulkan build lives outside the tree but is still a per-machine
 	# artifact: a machine that has built one restages it when the checkout or the

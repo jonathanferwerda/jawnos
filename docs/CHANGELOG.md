@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8165 - utility: build and stage the jawn-utility binary
 - v0.1.8164 - A8.1 device re-check: phone on app 1622/0.118.624 has JawnNativeWebActivity, but no adb transport or scriptable launch (app-uid am/monkey/settings refused; DeviceService accessibility off); record evidence and follow-up job 00000918
 - v0.1.8163 - jawnql-sql-parser: indexed-column COLLATE metadata and schema-qualified CREATE INDEX names (jawnql slice 3, job 00000785)
 - v0.1.8162 - jawnql s12: shun snapshot startup hook (manager boot export + jawnqld_service --shun-file launcher)

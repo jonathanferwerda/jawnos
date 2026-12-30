@@ -111,7 +111,8 @@ artifact) beside it, the same manifest shape as the web host; `VERSION` is stamp
 `jawnql_types::BUILD_VERSION`, so a staged binary carries the number its sidecar names.
 
 - **The git watcher** runs `scripts/build_engine.pl --if-stale`, `scripts/build_video.pl
-  --if-stale`, `scripts/build_jawnql.pl --if-stale`, `scripts/build_grep.pl --if-stale`,
+  --if-stale`, `scripts/build_jawnql.pl --if-stale`,
+  `scripts/build_jawn_utility.pl --if-stale`, `scripts/build_grep.pl --if-stale`,
   `scripts/build_web.pl --if-stale`,
   `scripts/build_sco.pl --if-stale`, the compositor's `build.sh --if-stale` /
   `build-lock.sh --if-stale`, and `scripts/whisper_build.pl --if-stale` when this machine has a
@@ -121,7 +122,11 @@ artifact) beside it, the same manifest shape as the web host; `VERSION` is stamp
   `perl/jawnql/jawnql`; its build script stages the declared artifacts with their `.update`
   sidecars (`JAWNQL_CHANNEL` names the channel, default `working`), prints `built:`/`fresh:` for
   the watcher log, skips without a Rust toolchain and `--if-stale` leaves a Perl/app-only pull
-  alone. The SCO helper, the compositor pair and the web/UI hosts build only where a binary is
+  alone. The jawn-utility controller binary stages `perl/jawn-utility/jawn-utility` with a
+  `.update` sidecar (version, channel, sha256, artifact, size; `JAWN_UTILITY_CHANNEL` names the
+  channel, default `working`), prints `built:`/`fresh:` for the watcher log, skips without a
+  Rust toolchain and builds on any machine with cargo or an already-staged binary. The SCO
+  helper, the compositor pair and the web/UI hosts build only where a binary is
   already staged, so a machine without BlueZ, wlroots or a Wayland host pays nothing. The audio
   build adopts a staged sherpa runtime beside the engine (as the video build adopts a staged
   LiteRT), so a changed engine does not leave an old `jawn-asr` or `jawn-speaker`. `--if-stale` is
