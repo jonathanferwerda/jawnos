@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-storage engine/crates/jawnql-storage/src/lib.rs engine/crates/jawnql-storage/Cargo.toml engine/Cargo.lock
+# tests-for: engine/crates/jawnql-storage engine/crates/jawnql-storage/src/lib.rs engine/crates/jawnql-storage/src/row.rs engine/crates/jawnql-storage/Cargo.toml engine/Cargo.lock
 # covers:    the jawnql storage core (slice 1, docs/jawnql-format.md 3, 5, 6,
 #            8, 10): boot envelope + dual superblock slots, encrypted page
 #            frames with codec-encoded payloads, encrypted redo WAL with crash
@@ -74,7 +74,7 @@ SKIP: {
 	skip 'no cargo toolchain on this machine', 2 unless length $cargo;
 	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawnql-storage 2>&1`;
 	is($? >> 8, 0, 'cargo test -p jawnql-storage passes') or diag($out);
-	like($out, qr/test result: ok\. 18 passed/, 'the storage crate unit tests passed');
+	like($out, qr/test result: ok\. 25 passed/, 'the storage crate unit tests passed');
 }
 
 done_testing();

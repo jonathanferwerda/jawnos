@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7910 - jawnql slice 3 storage: compact row/value codec and green storage gate Add jawnql-storage row.rs: NULL-bitmap/varint Value/Row encoding (decision 15), bounds-checked ROW_CORRUPT decode without panics, 6 unit tests; wire pub mod row. Update t/jawnql-storage-core.t tests-for and expected count to 24; record the storage part and remaining slice-3 boundaries in docs/jawnql.md. Verified: perl t/jawnql-storage-core.t (36/36); cargo test -p jawnql-storage 24 passed.
 - v0.1.7909 - docs: record the P0 laptop Studio audio row (job 00000801)
 - v0.1.7908 - jawnql slice 8b: cold columnar measurement + scorecard policy (job 714); measure.rs example and tests-for; gates green; trailer off, enablement deferred.
 - v0.1.7907 - jawnql slice 9 part 1: appointments_time_repair runs SQL through DBI, not the sqlite3 binary

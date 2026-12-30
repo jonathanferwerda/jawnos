@@ -907,3 +907,23 @@ adaptive page cache inside the daemon loop, the Android Java wrapper around
   the planner, JSON1 over native documents with SQLite differential parity,
   JSON column/view migration, the JawnOS::DB adapter and the scorecard row
   (with slices 3/4 and the owned paths there).
+- **Slice 3 storage rows/codec (703 part, branch `agent/jawnql-s3`, slice job 795):**
+  `jawnql-storage` gains `row.rs`, the compact typed/dynamic row and value codec of
+  decision 15: a varint column count, NULL bitmap, per-value tags for
+  Null/Bool/Int/Float/Text/Bytes/Array/Object plus the newer Decimal/Uuid/Time
+  variants (tags 8/9/10, matching `Value::tag`), zigzag varints for signed integers
+  and epoch-millis time, length-prefixed nested values and u128 decimal magnitude,
+  and bounds-checked `ROW_CORRUPT` errors on truncated or garbled input instead of
+  panics; index keys reuse the same ordered encoding. 7 new row-codec tests;
+  `cargo test -p jawnql-storage` is 25 passed and `t/jawnql-storage-core.t` is green
+  (expected count and the tests-for header updated for the new file). The rebase
+  onto v0.1.7904 covered the concurrent `jawnql-types` Value expansion
+  (Decimal/Uuid/Time, v0.1.7901) in the row match; the WAL-LSN checkpoint-recycle
+  remainder stays the separate `#[ignore]`d jawnql-txn regression from slice 2.
+  Remaining for 703: persistent catalog/DDL/ALTER on the store, B+tree indexes
+  (composite/unique/partial/expression, prefix-compressed keys), planner
+  equality/range/order/covering paths plus a prepared plan cache, storage-backed
+  scan/insert/update/delete and the direct typed CRUD API, SQL AST to IR lowering
+  (boundary with slice 4 / job 704), and the `JawnOS::DB` Perl adapter (boundary
+  with slice 6 / job 706; proposed new `lib/JawnOS/DB.pm` rather than editing
+  `Database/Bootstrap.pm`).

@@ -39,6 +39,8 @@ use jawnql_wal::{
     DecodedRecord, RecordPayload, RecordType, WalError, WAL_MAGIC, WAL_VERSION,
 };
 
+pub mod row;
+
 /// Package/crate name for per-crate `-p` test selection and build_jawnql.pl.
 pub const CRATE_NAME: &str = "jawnql-storage";
 /// Crate version from the package manifest.
