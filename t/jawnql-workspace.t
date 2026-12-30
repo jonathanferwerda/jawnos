@@ -81,6 +81,22 @@ for my $c (@CRATES) {
     like( $manifest, qr/"crates\/jawnql-\Q$c\E"/, "engine workspace members include jawnql-$c" );
 }
 
+# Every jawnql member's cargo tests gate landings the same way the web,
+# video and audio engines' do: a t/*.t wrapper selected by tests-for runs
+# the real '$cargo' test ... -p jawnql-<crate> (the fake-cargo pins in
+# this file and t/jawnql-build-artifacts.t do not count). A new crate
+# without a wrapper fails here instead of shipping untested.
+my @t_texts;
+for my $t_file ( sort glob("$root/t/*.t") ) {
+	next if $t_file =~ m{/(?:jawnql-workspace|jawnql-build-artifacts)\.t$};
+	push @t_texts, file_text($t_file);
+}
+my $all_t = join("\n", @t_texts);
+for my $c (@CRATES) {
+	like( $all_t, qr/\$cargo' test[^\n]*-p jawnql-\Q$c\E\b/,
+		"a t wrapper runs cargo test -p jawnql-$c" );
+}
+
 like( file_text("$root/engine/crates/jawnql-fts/Cargo.toml"),     qr/^fts\s*=/m,      'fts feature flag' );
 like( file_text("$root/engine/crates/jawnql-fts/Cargo.toml"),     qr/^vector\s*=/m,   'vector feature flag' );
 like( file_text("$root/engine/crates/jawnql-fts/Cargo.toml"),     qr/^fixtures\s*=/m, 'fixtures feature flag' );

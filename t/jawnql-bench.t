@@ -1,0 +1,48 @@
+# tests-for: engine/crates/jawnql-bench/ engine/crates/jawnql-bench/src/lib.rs engine/crates/jawnql-bench/Cargo.toml
+# covers:    the jawnql benchmark/measurement crate, and the crate's unit
+#            tests. Like the web/video/audio engine wrappers (t/2105,
+#            t/510, t/332), the cargo tests run here so they gate every
+#            landing that touches this crate; t/jawnql-workspace.t pins
+#            that every jawnql member has such a wrapper.
+
+use strict;
+use warnings;
+
+use Cwd qw(abs_path);
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+
+my $root = abs_path("$FindBin::Bin/..");
+my $manifest = "$root/engine/Cargo.toml";
+my $crate = "$root/engine/crates/jawnql-bench";
+
+sub slurp {
+	my ($path) = @_;
+	open my $fh, '<', $path or die "read $path: $!\n";
+	local $/;
+	my $text = <$fh>;
+	close $fh;
+	return defined $text ? $text : '';
+}
+
+my $lib = slurp("$crate/src/lib.rs");
+my $cargo_toml = slurp("$crate/Cargo.toml");
+like($cargo_toml, qr/^name = "jawnql-bench"$/m, 'the crate manifest names jawnql-bench');
+like($cargo_toml, qr/jawnql-types = \{ path = "\.\.\/jawnql-types" \}/, 'bench depends on jawnql-types');
+like($lib, qr/pub const CRATE_NAME: &str = "jawnql-bench";/, 'crate name constant is public');
+
+my $cargo = $ENV{'CARGO'} || '';
+if (!length $cargo) {
+	my $on_path = grep { -x "$_/cargo" } split /:/, ($ENV{'PATH'} || '');
+	$cargo = $on_path ? 'cargo'
+		: (-x "$ENV{'HOME'}/.cargo/bin/cargo" ? "$ENV{'HOME'}/.cargo/bin/cargo" : '');
+}
+SKIP: {
+	skip 'no cargo toolchain on this machine', 2 unless length $cargo;
+	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawnql-bench 2>&1`;
+	is($? >> 8, 0, 'cargo test --offline -p jawnql-bench passes') or diag($out);
+	like($out, qr/test result: ok\. \d+ passed/, 'the bench crate unit tests passed');
+}
+
+done_testing();

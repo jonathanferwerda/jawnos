@@ -324,6 +324,17 @@ working queue:
   `--check`, the fresh-skip and `-p`/`--only`/`--features` selection with a fake-cargo fixture, and
   `cargo test -p jawnql-types ... -p jawnql-jawncode` is green.
 
+**Cargo test gate parity (2026-12-29, job 00000841).** Every jawnql crate now gates landings the
+same way the web, video and audio engines do: a `t/*.t` wrapper selected by its `# tests-for:`
+header runs the real `cargo test --offline -p jawnql-<crate>` in the suite the landing queue runs
+(`scripts/run_tests.pl`, skipped only when no cargo toolchain is present). Before this, bench,
+codec, crypto, planner and types had no such wrapper and were only compiled as dependencies.
+`t/jawnql-bench.t`, `t/jawnql-codec.t`, `t/jawnql-crypto.t`, `t/jawnql-planner.t` and
+`t/jawnql-types.t` close that, and `t/jawnql-workspace.t` pins that every workspace member has a
+cargo-running wrapper (fake-cargo pins do not count), so a new crate cannot ship untested.
+`scripts/engine_tests.pl` remains the affected-only manual selector and `build_jawnql.pl`
+`--if-stale` the post-pull rebuild; neither replaces the suite gate.
+
 **Artifact staging (2026-12-29, job 757, branch `agent/jawnql-build-stage`).** `scripts/build_jawnql.pl`
 now discovers each crate's artifacts from its manifest and stages them under `perl/jawnql/` with a
 `.update` sidecar (version, channel, sha256, size, artifact), atomic temp-file-and-rename like

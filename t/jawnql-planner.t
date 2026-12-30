@@ -1,0 +1,55 @@
+# tests-for: engine/crates/jawnql-planner/ engine/crates/jawnql-planner/src/lib.rs engine/crates/jawnql-planner/src/path_index.rs engine/crates/jawnql-planner/Cargo.toml
+# covers:    the jawnql query planner crate (expression/plan types in
+#            lib.rs, path-index lowering in path_index.rs), and the
+#            crate's unit tests. Like the web/video/audio engine
+#            wrappers (t/2105, t/510, t/332), the cargo tests run here so
+#            they gate every landing that touches this crate;
+#            t/jawnql-workspace.t pins that every jawnql member has such
+#            a wrapper.
+#            (t/jawnql-planner-path-index.t additionally pins the
+#            path-index API surface in Perl terms; it does not run cargo.)
+
+use strict;
+use warnings;
+
+use Cwd qw(abs_path);
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+
+my $root = abs_path("$FindBin::Bin/..");
+my $manifest = "$root/engine/Cargo.toml";
+my $crate = "$root/engine/crates/jawnql-planner";
+
+sub slurp {
+	my ($path) = @_;
+	open my $fh, '<', $path or die "read $path: $!\n";
+	local $/;
+	my $text = <$fh>;
+	close $fh;
+	return defined $text ? $text : '';
+}
+
+my $lib = slurp("$crate/src/lib.rs");
+my $cargo_toml = slurp("$crate/Cargo.toml");
+like($cargo_toml, qr/^name = "jawnql-planner"$/m, 'the crate manifest names jawnql-planner');
+like($cargo_toml, qr/jawnql-types = \{ path = "\.\.\/jawnql-types" \}/, 'planner depends on jawnql-types');
+like($lib, qr/pub enum Expr \{/, 'the expression type is public');
+like($lib, qr/pub struct OrderKey \{/, 'the order key type is public');
+like($lib, qr/pub enum Plan \{/, 'the plan type is public');
+like($lib, qr/pub mod path_index;/, 'the path-index module is public');
+
+my $cargo = $ENV{'CARGO'} || '';
+if (!length $cargo) {
+	my $on_path = grep { -x "$_/cargo" } split /:/, ($ENV{'PATH'} || '');
+	$cargo = $on_path ? 'cargo'
+		: (-x "$ENV{'HOME'}/.cargo/bin/cargo" ? "$ENV{'HOME'}/.cargo/bin/cargo" : '');
+}
+SKIP: {
+	skip 'no cargo toolchain on this machine', 2 unless length $cargo;
+	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawnql-planner 2>&1`;
+	is($? >> 8, 0, 'cargo test --offline -p jawnql-planner passes') or diag($out);
+	like($out, qr/test result: ok\. \d+ passed/, 'the planner crate unit tests passed');
+}
+
+done_testing();
