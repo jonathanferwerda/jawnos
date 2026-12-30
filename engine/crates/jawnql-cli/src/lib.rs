@@ -8,6 +8,7 @@
 //! (`jawnql_types::BUILD_VERSION`) so a staged binary and its `.update` sidecar
 //! report the same number.
 
+pub mod bench;
 pub mod cli_args;
 pub mod import;
 pub mod ops;
@@ -35,10 +36,11 @@ pub fn run(args: &[String]) -> Outcome {
         },
         "-h" | "--help" | "help" => Outcome {
             code: 0,
-            stdout: format!("{USAGE}\n{}", ops::USAGE),
+            stdout: format!("{USAGE}\n{}{}", ops::USAGE, bench::USAGE),
             stderr: String::new(),
         },
         "store" => store::dispatch(&args[1..]),
+        "bench" => bench::dispatch(&args[1..]),
         "import-bundle" => import::dispatch(&args[1..]),
         "status" => ops::dispatch_status(&args[1..]),
         "doctor" => ops::dispatch_doctor(&args[1..], false),

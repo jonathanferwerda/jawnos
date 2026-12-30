@@ -228,7 +228,7 @@ subtest 'compression policy probe' => sub {
 
 my $baseline_json;
 {
-	my ($out, $exit) = run_cmd($^X, $scorecard,
+	my ($out, $exit) = run_cmd($^X, $scorecard, '--root', $work,
 		'--compare-sqlite', '--compression', '--compression-top', '10',
 		'--only', 'house', '--db', "house=$db_path",
 		'--fixtures', $queries_fixture, '--budgets', $budgets_fixture,
@@ -286,7 +286,7 @@ my $baseline_json;
 		coverage => { a => [], b => [] },
 		schema_statements_ok => 198,
 	}));
-	my ($out, $exit) = run_cmd($^X, $scorecard,
+	my ($out, $exit) = run_cmd($^X, $scorecard, '--root', $work,
 		'--only', 'house', '--db', "house=$db_path",
 		'--fixtures', $queries_fixture, '--budgets', $budgets_fixture,
 		'--corpus', $corpus_file, '--differential-json', $diff_file,
@@ -304,7 +304,7 @@ my $baseline_json;
 	is($diff->{'dialect_cases'}, 2, 'differential dialect cases counted');
 	is($diff->{'schema_probes'}, 2, 'differential schema probes counted');
 	is($diff->{'coverage_features'}, 2, 'differential coverage features counted');
-	my ($md, $mexit) = run_cmd($^X, $scorecard,
+	my ($md, $mexit) = run_cmd($^X, $scorecard, '--root', $work,
 		'--only', 'house', '--db', "house=$db_path",
 		'--fixtures', $queries_fixture, '--budgets', $budgets_fixture,
 		'--corpus', $corpus_file, '--differential-json', $diff_file,
@@ -316,7 +316,7 @@ my $baseline_json;
 
 # --strict turns the pending jawnql side into a failure.
 {
-	my ($out, $exit) = run_cmd($^X, $scorecard,
+	my ($out, $exit) = run_cmd($^X, $scorecard, '--root', $work,
 		'--compare-sqlite', '--strict', '--only', 'house', '--db', "house=$db_path",
 		'--fixtures', $queries_fixture, '--budgets', $budgets_fixture, @no_corpus,
 		'--repeat', '1', '--writes', '5', '--slice', '0', '--json');
@@ -330,7 +330,7 @@ my $baseline_json;
 	my $doc_copy = "$work/scorecard.md";
 	spew($doc_copy, slurp($scorecard_doc));
 	for my $run (1, 2) {
-		my ($out, $exit) = run_cmd($^X, $scorecard,
+		my ($out, $exit) = run_cmd($^X, $scorecard, '--root', $work,
 			'--only', 'house', '--db', "house=$db_path",
 			'--fixtures', $queries_fixture, '--budgets', $budgets_fixture, @no_corpus,
 			'--repeat', '1', '--writes', '5', '--slice', 'test-slice',
@@ -341,7 +341,7 @@ my $baseline_json;
 	my @rows = $doc_text =~ /^\| test-slice \|.*$/mg;
 	is(scalar(@rows), 1, 'recorded slice row appears exactly once');
 	like($rows[0], qr/sqlite baseline \(jawnql pending\)/, 'recorded row names the sqlite baseline');
-	my ($markdown, $mexit) = run_cmd($^X, $scorecard,
+	my ($markdown, $mexit) = run_cmd($^X, $scorecard, '--root', $work,
 		'--only', 'house', '--db', "house=$db_path",
 		'--fixtures', $queries_fixture, '--budgets', $budgets_fixture, @no_corpus,
 		'--repeat', '1', '--writes', '5', '--slice', 'base', '--markdown');
@@ -396,7 +396,7 @@ spew($generous_file, $json->encode($generous));
 
 my $fake_pass = write_fake_jawnql("$work/jawnql-pass", '');
 {
-	my ($out, $exit) = run_cmd($^X, $scorecard,
+	my ($out, $exit) = run_cmd($^X, $scorecard, '--root', $work,
 		'--compare-sqlite', '--jawnql-bin', $fake_pass, '--only', 'house',
 		'--db', "house=$db_path", '--fixtures', $queries_fixture,
 		'--budgets', $generous_file, @no_corpus, '--repeat', '1', '--writes', '5',
@@ -418,7 +418,7 @@ for my $q (values %{ $result->{'queries'} }) {
 $result->{'storage'}{'checkpointed_bytes'} *= 2;
 MUTATE
 {
-	my ($out, $exit) = run_cmd($^X, $scorecard,
+	my ($out, $exit) = run_cmd($^X, $scorecard, '--root', $work,
 		'--compare-sqlite', '--jawnql-bin', $fake_fail, '--only', 'house',
 		'--db', "house=$db_path", '--fixtures', $queries_fixture,
 		'--budgets', $budgets_fixture, @no_corpus, '--repeat', '1', '--writes', '5',
@@ -455,7 +455,7 @@ if ($sql =~ /^\s*SELECT 1 AS x\s*$/i) {
 	print JSON::PP->new->utf8->encode({ error => 'no such table: nope' }), "\n";
 }
 PERL
-	my ($out, $exit) = run_cmd($^X, $scorecard,
+	my ($out, $exit) = run_cmd($^X, $scorecard, '--root', $work,
 		'--only', 'house', '--db', "house=$db_path", '--fixtures', $queries_fixture,
 		'--budgets', $generous_file, @no_corpus,
 		'--differential-json', $mini_golden, '--dialect', $mini_dialect,
@@ -480,7 +480,7 @@ local $/;
 <STDIN>;
 print JSON::PP->new->utf8->encode({ error => 'not implemented' }), "\n";
 PERL
-	my ($bout, $bexit) = run_cmd($^X, $scorecard,
+	my ($bout, $bexit) = run_cmd($^X, $scorecard, '--root', $work,
 		'--only', 'house', '--db', "house=$db_path", '--fixtures', $queries_fixture,
 		'--budgets', $generous_file, @no_corpus,
 		'--differential-json', $mini_golden, '--dialect', $mini_dialect,

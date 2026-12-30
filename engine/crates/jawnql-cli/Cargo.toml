@@ -25,6 +25,7 @@ jawnql-types = { path = "../jawnql-types" }
 jawnql-storage = { path = "../jawnql-storage" }
 jawnql-service = { path = "../jawnql-service" }
 jawnql-page = { path = "../jawnql-page" }
+jawnql-bench = { path = "../jawnql-bench" }
 serde_json = "1"
 sha2 = "0.10"
 

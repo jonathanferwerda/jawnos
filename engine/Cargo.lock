@@ -1615,9 +1615,16 @@ version = "0.1.0"
 name = "jawnql-bench"
 version = "0.1.0"
 dependencies = [
+ "jawnql-exec",
+ "jawnql-functions",
+ "jawnql-planner",
+ "jawnql-sql-parser",
+ "jawnql-storage",
  "jawnql-txn",
  "jawnql-types",
  "jawnql-wal",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -1635,6 +1642,7 @@ dependencies = [
 name = "jawnql-cli"
 version = "0.1.0"
 dependencies = [
+ "jawnql-bench",
  "jawnql-page",
  "jawnql-service",
  "jawnql-storage",

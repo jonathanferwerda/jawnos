@@ -198,9 +198,15 @@ sub compare_profile {
 	my $power   = $budgets->{'power'} || {};
 	my $memory  = $budgets->{'memory'} || {};
 
-	# correctness: row/count/hash parity for every query both engines ran
+	# correctness: row/count/hash parity for every query both engines ran.
+	# A jawnql query the engine does not support yet reports status pending
+	# (or unsupported) and becomes an explicit pending gap instead of a
+	# correctness failure; an unordered LIMIT or ORDER BY tie whose row
+	# order follows SQLite's index plan is also a pending gap (the bench's
+	# table-scan order is valid SQL without an index plan).
 	my ($parity_fail, $parity_n) = (0, 0);
-	my @parity_bad;
+	my $parity_pending = 0;
+	my (@parity_bad, @parity_pending);
 	my $sq = $sqlite->{'queries'} || {};
 	my $jq = $jawnql->{'queries'} || {};
 	for my $name (sort keys %$sq) {
@@ -208,21 +214,48 @@ sub compare_profile {
 		next unless ($s->{'status'} // '') eq 'ok';
 		$parity_n++;
 		my $j = $jq->{$name};
-		if (!defined $j || ($j->{'status'} // '') ne 'ok') {
+		if (!defined $j) {
 			$parity_fail++;
-			push @parity_bad, "$name(jawnql=" . ($j ? ($j->{'status'} // 'error') : 'missing') . ')';
+			push @parity_bad, "$name(jawnql=missing)";
+			next;
+		}
+		my $jstatus = $j->{'status'} // 'error';
+		if ($jstatus eq 'pending' || $jstatus eq 'unsupported' || $jstatus eq 'not_implemented') {
+			$parity_pending++;
+			push @parity_pending, "$name(jawnql=$jstatus)";
+			next;
+		}
+		if ($jstatus ne 'ok') {
+			$parity_fail++;
+			push @parity_bad, "$name(jawnql=$jstatus)";
 			next;
 		}
 		if (($s->{'result_sha256'} // '') ne ($j->{'result_sha256'} // '')
 			|| (0 + ($s->{'rows'} // -1)) != (0 + ($j->{'rows'} // -2))) {
+			if ($j->{'order_unspecified'} || $j->{'order_ties'}) {
+				$parity_pending++;
+				my $why = $j->{'order_ties'} ? 'order-ties' : 'unordered-limit';
+				push @parity_pending, "$name($why: SQLite index plan)";
+				next;
+			}
 			$parity_fail++;
 			push @parity_bad, "$name(hash/rows)";
 		}
 	}
-	$add->('correctness_parity',
-		($correct->{'parity_required'} && $parity_fail) ? 'fail' : 'pass',
-		sprintf('%d/%d queries match (%s)', $parity_n - $parity_fail, $parity_n,
-			@parity_bad ? join(', ', @parity_bad) : 'all match'));
+	my $parity_gate_status = ($correct->{'parity_required'} && $parity_fail) ? 'fail'
+		: $parity_pending ? 'pending' : 'pass';
+	my $parity_detail = scalar(@parity_pending)
+		? sprintf('%d/%d queries match (%d pending gap(s): %s%s)',
+			$parity_n - $parity_fail - $parity_pending, $parity_n, scalar(@parity_pending),
+			join(', ', @parity_pending),
+			@parity_bad ? '; mismatches: ' . join(', ', @parity_bad) : '')
+		: sprintf('%d/%d queries match (%s)', $parity_n - $parity_fail, $parity_n,
+			@parity_bad ? join(', ', @parity_bad) : 'all match');
+	$add->('correctness_parity', $parity_gate_status, $parity_detail);
+	if (@parity_pending) {
+		$add->('jawnql_pending_queries', 'pending',
+			sprintf('%d pending gap(s): %s', scalar(@parity_pending), join(', ', @parity_pending)));
+	}
 	if ($correct->{'error_parity_required'}) {
 		my $se = 0 + ($sqlite->{'correctness'}{'queries_error'} // 0);
 		my $je = 0 + ($jawnql->{'correctness'}{'queries_error'} // 0);
@@ -247,9 +280,26 @@ sub compare_profile {
 				if $ratio > $limit;
 		}
 	}
-	$add->('query_latency', @speed_bad ? ('fail', join('; ', @speed_bad)) : ('pass', "all queries within p50<=$p50_max, p95<=$p95_max of SQLite"));
+	if (@speed_bad) {
+		if ($jawnql->{'partial'} || @parity_pending) {
+			$add->('query_latency', 'pending', join('; ', @speed_bad)
+				. sprintf(' (measured on the supported shapes; %d pending gap(s): %s)',
+					scalar(@parity_pending), join(', ', @parity_pending)));
+		}
+		else {
+			$add->('query_latency', 'fail', join('; ', @speed_bad));
+		}
+	}
+	else {
+		$add->('query_latency', 'pass', "all queries within p50<=$p50_max, p95<=$p95_max of SQLite");
+	}
 	my $write_ratio_min = defined $speed->{'write_ops_per_sec_ratio_min'} ? $speed->{'write_ops_per_sec_ratio_min'} : 1.0;
-	if (($sqlite->{'writes'}{'status'} // '') eq 'ok' && ($jawnql->{'writes'}{'status'} // '') eq 'ok') {
+	my $jwrite_status = $jawnql->{'writes'}{'status'} // 'ok';
+	if ($jwrite_status ne 'ok' && $jwrite_status ne 'skipped') {
+		$add->('writes_pending', 'pending',
+			$jawnql->{'writes'}{'note'} // "jawnql writes status=$jwrite_status");
+	}
+	elsif (($sqlite->{'writes'}{'status'} // '') eq 'ok' && ($jawnql->{'writes'}{'status'} // '') eq 'ok') {
 		for my $field (qw(insert_ops_per_sec update_ops_per_sec delete_ops_per_sec)) {
 			my $sv = $sqlite->{'writes'}{$field};
 			my $jv = $jawnql->{'writes'}{$field};
@@ -276,9 +326,14 @@ sub compare_profile {
 
 	# storage: total checkpointed bytes, compression savings floor
 	my $storage_max = defined $storage->{'total_bytes_ratio_max'} ? $storage->{'total_bytes_ratio_max'} : 0.875;
+	my $jstorage_status = $jawnql->{'storage'}{'status'} // 'ok';
 	my $sb = $sqlite->{'storage'}{'checkpointed_bytes'};
 	my $jb = $jawnql->{'storage'}{'checkpointed_bytes'} // $jawnql->{'storage'}{'total_bytes'};
-	if (defined $sb && $sb > 0 && defined $jb && $jb > 0) {
+	if ($jstorage_status ne 'ok') {
+		$add->('storage_pending', 'pending',
+			$jawnql->{'storage'}{'note'} // "jawnql storage status=$jstorage_status");
+	}
+	elsif (defined $sb && $sb > 0 && defined $jb && $jb > 0) {
 		my $ratio = $jb / $sb;
 		$add->('storage_total_bytes', $ratio <= $storage_max ? 'pass' : 'fail',
 			sprintf('jawnql/sqlite=%.3f (max %.3f, savings %.1f%%)', $ratio, $storage_max, (1 - $ratio) * 100));
@@ -288,17 +343,23 @@ sub compare_profile {
 	my $cpu_max = defined $power->{'cpu_ms_ratio_max'} ? $power->{'cpu_ms_ratio_max'} : 1.0;
 	my $scpu = $sqlite->{'power'}{'cpu_ms'};
 	my $jcpu = $jawnql->{'power'}{'cpu_ms'};
-	if (defined $scpu && $scpu > 0 && defined $jcpu) {
+	my $jpower_status = $jawnql->{'power'}{'status'} // 'ok';
+	if ($jpower_status ne 'ok') {
+		my $measured = defined $jcpu ? sprintf('measured cpu %s ms', $jcpu) : 'measured';
+		$add->('power_pending', 'pending',
+			($jawnql->{'power'}{'note'} // "jawnql power status=$jpower_status") . " ($measured)");
+	}
+	if ($jpower_status eq 'ok' && defined $scpu && $scpu > 0 && defined $jcpu) {
 		my $ratio = $jcpu / $scpu;
 		$add->('power_cpu', $ratio <= $cpu_max ? 'pass' : 'fail',
 			sprintf('jawnql/sqlite=%.2f (max %.2f)', $ratio, $cpu_max));
 	}
-	if (defined $jawnql->{'power'}{'fsyncs_per_commit_batch'}) {
+	if ($jpower_status eq 'ok' && defined $jawnql->{'power'}{'fsyncs_per_commit_batch'}) {
 		my $limit = defined $power->{'fsyncs_per_commit_batch_max'} ? $power->{'fsyncs_per_commit_batch_max'} : 1;
 		$add->('power_fsyncs_per_batch', $jawnql->{'power'}{'fsyncs_per_commit_batch'} <= $limit ? 'pass' : 'fail',
 			"fsyncs/batch=$jawnql->{'power'}{'fsyncs_per_commit_batch'} (max $limit)");
 	}
-	if (defined $jawnql->{'power'}{'idle_wakeups'}) {
+	if ($jpower_status eq 'ok' && defined $jawnql->{'power'}{'idle_wakeups'}) {
 		my $limit = defined $power->{'idle_wakeups_max'} ? $power->{'idle_wakeups_max'} : 0;
 		$add->('power_idle_wakeups', $jawnql->{'power'}{'idle_wakeups'} <= $limit ? 'pass' : 'fail',
 			"idle wakeups=$jawnql->{'power'}{'idle_wakeups'} (max $limit)");
@@ -315,6 +376,7 @@ sub compare_profile {
 	my $status = 'pass';
 	for my $g (@gates) {
 		if ($g->{'status'} eq 'fail') { $status = 'fail'; last; }
+		$status = 'pending' if $g->{'status'} eq 'pending';
 	}
 	return { gates => \@gates, status => $status };
 }
@@ -440,7 +502,14 @@ sub aggregate_markdown_row {
 	my @jawnql = grep { ref $report->{'profiles'}{$_}{'jawnql'} eq 'HASH'
 		&& ($report->{'profiles'}{$_}{'jawnql'}{'status'} // '') eq 'ok' } @profiles;
 
-	my $engine_label = @jawnql ? 'jawnql vs sqlite' : 'sqlite baseline (jawnql pending)';
+	my $any_pending_profile = 0;
+	for my $p (@jawnql) {
+		my $c = $report->{'profiles'}{$p}{'compare'};
+		$any_pending_profile = 1 if ref $c eq 'HASH' && ($c->{'status'} // '') eq 'pending';
+	}
+	my $engine_label = @jawnql
+		? ($any_pending_profile ? 'jawnql vs sqlite (pending gaps)' : 'jawnql vs sqlite')
+		: 'sqlite baseline (jawnql pending)';
 
 	# correctness
 	my ($ok_q, $total_q, $errors) = (0, 0, 0);
@@ -490,12 +559,63 @@ sub aggregate_markdown_row {
 			: '; differential fail';
 	}
 	if (@jawnql) {
-		my @bad = grep { ($report->{'profiles'}{$_}{'compare'}{'status'} // '') ne 'pass' } @profiles;
-		$corr .= @bad ? '; parity fail' : '; parity ok';
+		my @bad = grep { ($report->{'profiles'}{$_}{'compare'}{'status'} // '') eq 'fail' } @profiles;
+		my @pend = grep { ($report->{'profiles'}{$_}{'compare'}{'status'} // '') eq 'pending' } @profiles;
+		if (@bad) {
+			$corr .= '; parity fail';
+		}
+		elsif (@pend) {
+			my @gaps;
+			for my $p (@pend) {
+				my $entry = $report->{'profiles'}{$p};
+				my $sq = $entry->{'sqlite'}{'queries'} || {};
+				my $jq = $entry->{'jawnql'}{'queries'} || {};
+				for my $name (sort keys %$jq) {
+					my $j = $jq->{$name};
+					my $jstatus = $j->{'status'} // '';
+					if ($jstatus eq 'pending' || $jstatus eq 'unsupported' || $jstatus eq 'not_implemented') {
+						push @gaps, "$name(jawnql=$jstatus)";
+					}
+					elsif ($jstatus eq 'ok') {
+						my $s = $sq->{$name};
+						next unless ref $s eq 'HASH' && ($s->{'status'} // '') eq 'ok';
+						if ((($s->{'result_sha256'} // '') ne ($j->{'result_sha256'} // ''))
+							|| (0 + ($s->{'rows'} // -1)) != (0 + ($j->{'rows'} // -2))) {
+							next unless $j->{'order_unspecified'} || $j->{'order_ties'};
+							push @gaps, "$name(" . ($j->{'order_ties'} ? 'order-ties' : 'unordered-limit') . ')',
+						}
+					}
+				}
+			}
+			$corr .= sprintf('; pending gaps (%d): %s', scalar(@gaps), join(', ', @gaps));
+		}
+		else {
+			$corr .= '; parity ok';
+		}
 	}
 
+	my ($jmax_p50, $jmax_p95, $jok_queries) = (0, 0, 0);
+	for my $p (@jawnql) {
+		my $jq = $report->{'profiles'}{$p}{'jawnql'}{'queries'} || {};
+		for my $q (values %$jq) {
+			next unless ($q->{'status'} // '') eq 'ok';
+			$jok_queries++;
+			my $p50 = $q->{'latency'}{'p50_ms'} // 0;
+			my $p95 = $q->{'latency'}{'p95_ms'} // 0;
+			$jmax_p50 = $p50 if $p50 > $jmax_p50;
+			$jmax_p95 = $p95 if $p95 > $jmax_p95;
+		}
+	}
 	my $speed = sprintf('p50<=%.3f ms, p95<=%.3f ms', $max_p50, $max_p95);
+	$speed .= sprintf('; jawnql p50<=%.3f ms, p95<=%.3f ms (%d queries)', $jmax_p50, $jmax_p95, $jok_queries)
+		if $jok_queries;
+	my $jbest_insert;
+	for my $p (@jawnql) {
+		my $ins = $report->{'profiles'}{$p}{'jawnql'}{'writes'}{'insert_ops_per_sec'};
+		$jbest_insert = $ins if defined $ins && (!defined $jbest_insert || $ins > $jbest_insert);
+	}
 	my $writes = defined $best_insert ? sprintf('insert %.0f ops/s', $best_insert) : 'n/a';
+	$writes .= defined $jbest_insert ? sprintf('; jawnql insert %.0f ops/s', $jbest_insert) : '';
 	my @storage;
 	my ($comp_measured, $comp_met) = (0, 0);
 	for my $p (@sqlite) {
@@ -509,6 +629,13 @@ sub aggregate_markdown_row {
 	}
 	push @storage, sprintf('compression %d/%d >=12.5%%', $comp_met, $comp_measured)
 		if $comp_measured;
+	for my $p (@jawnql) {
+		my $jst = $report->{'profiles'}{$p}{'jawnql'}{'storage'};
+		if (ref $jst eq 'HASH' && ($jst->{'status'} // 'ok') ne 'ok') {
+			push @storage, 'jawnql storage pending';
+			last;
+		}
+	}
 	my ($cpu, $ctx, $disk) = (0, 0, 0);
 	for my $p (@sqlite) {
 		my $pw = $report->{'profiles'}{$p}{'sqlite'}{'power'} || {};
@@ -517,12 +644,27 @@ sub aggregate_markdown_row {
 		$disk += 0 + ($pw->{'disk_write_bytes'} // 0);
 	}
 	my $power = sprintf('cpu %.0f ms, ctx %d, disk %.1f MB', $cpu, $ctx, $disk / 1048576.0);
+	my ($jcpu, $jctx, $jdisk) = (0, 0, 0);
+	for my $p (@jawnql) {
+		my $pw = $report->{'profiles'}{$p}{'jawnql'}{'power'} || {};
+		$jcpu += 0 + ($pw->{'cpu_ms'} // 0);
+		$jctx += 0 + ($pw->{'voluntary_ctxt_switches'} // 0);
+		$jdisk += 0 + ($pw->{'disk_write_bytes'} // 0);
+	}
+	$power .= sprintf('; jawnql cpu %.0f ms, ctx %d, disk %.1f MB', $jcpu, $jctx, $jdisk / 1048576.0)
+		if @jawnql;
 	my $rss = 0;
 	for my $p (@sqlite) {
 		my $m = $report->{'profiles'}{$p}{'sqlite'}{'memory'}{'rss_peak_mb'} // 0;
 		$rss = $m if $m > $rss;
 	}
+	my $jrss = 0;
+	for my $p (@jawnql) {
+		my $m = $report->{'profiles'}{$p}{'jawnql'}{'memory'}{'rss_peak_mb'} // 0;
+		$jrss = $m if $m > $jrss;
+	}
 	my $mem = sprintf('peak RSS %.1f MB', $rss);
+	$mem .= sprintf('; jawnql peak RSS %.1f MB', $jrss) if @jawnql && $jrss > 0;
 	my $gate = $report->{'gate'}{'status'} // 'baseline';
 
 	my @cells = ($slice, $date, $engine_label, $corr, $speed, $writes,

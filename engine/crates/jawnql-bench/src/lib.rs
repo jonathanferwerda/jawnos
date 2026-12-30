@@ -18,6 +18,13 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// power-budget measurements over the group-commit path.
 pub mod slice2;
 
+/// Minimal read-only SQLite table-file reader used by the slice 3 `jawnql
+/// bench` command to load a database copy into the executor.
+pub mod sqlite;
+
+/// The slice 3 `jawnql bench` measurement engine (jawnql-bench/1 document).
+pub mod bench;
+
 #[cfg(test)]
 mod tests {
     use super::*;

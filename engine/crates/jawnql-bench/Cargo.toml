@@ -14,3 +14,10 @@ path = "src/lib.rs"
 jawnql-types = { path = "../jawnql-types" }
 jawnql-wal = { path = "../jawnql-wal" }
 jawnql-txn = { path = "../jawnql-txn" }
+jawnql-storage = { path = "../jawnql-storage" }
+jawnql-functions = { path = "../jawnql-functions" }
+jawnql-sql-parser = { path = "../jawnql-sql-parser" }
+jawnql-planner = { path = "../jawnql-planner" }
+jawnql-exec = { path = "../jawnql-exec" }
+serde_json = "1"
+sha2 = "0.10"
