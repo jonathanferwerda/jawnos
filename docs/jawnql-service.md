@@ -1,0 +1,183 @@
+# jawnqld service and phone foreground-service contract
+
+How the local `jawnqld` service owns the database, who talks to it, and what
+the Android foreground-service wrapper reads. The engine roadmap, decisions and
+slice status live in `docs/jawnql.md`; the on-disk format is in
+`docs/jawnql-format.md`.
+
+## Process shape
+
+`jawnqld` is the foreground daemon in `engine/crates/jawnql-service` (binary
+`jawnqld`, gated by the crate's `service` feature, enabled by default). One
+process owns one encrypted database file, its writer, its page cache and its
+house key:
+
+```
+jawnqld --db PATH --key-file PATH [--socket PATH]
+        [--device-class server|member|leaf]
+        [--power mains|charging|battery:<percent>]
+        [--state-file PATH] [--json]
+jawnqld --version | --help
+```
+
+- `--db PATH` — the encrypted database the daemon owns.
+- `--key-file PATH | --key-hex HEX` — the 32-byte house key (raw 32 bytes or
+  64 hex characters). The daemon wraps it in a `KeyHolder` whose `Debug` is
+  `KeyHolder(<redacted>)`; the key never appears in a status, error or log
+  payload. Clients hold a per-process session token, not the key.
+- `--socket PATH` — local endpoint. Default: `$XDG_RUNTIME_DIR/jawnqld.sock`,
+  else `~/.president/jawnqld.sock`.
+- `--device-class` — `server`/`hub`, `member`/`laptop`/`desktop` or
+  `leaf`/`phone`; sizes the adaptive page cache (512/128/32 MiB on mains,
+  halved below 50% battery, quartered below 20%, floored at 1 MiB) and gates
+  maintenance/interactive compression to mains or charging.
+- `--power` — `mains`/`ac`, `charging`, `battery` or `battery:<percent>`.
+- `--state-file PATH` — write the phone foreground-service state file below.
+- `--json` — readiness line as JSON on stderr.
+
+At start the daemon takes the exclusive `<db>.lock`, opens the encrypted
+store with the held key, binds the local endpoint, writes the ready line on
+stderr and serves the foreground until it is stopped. A second daemon on the
+same database is refused with `SVC_DB_LOCKED`; a lock file left by a killed
+daemon is reclaimed when its owner pid is no longer alive.
+
+## Local transport
+
+Two platform transports share one byte-stream contract (`transport.rs`):
+
+- **Unix (Linux, macOS, Android):** a Unix-domain socket created owner-only
+  (`0600`). A stale socket file left by a dead daemon is removed; a socket a
+  live daemon answers on is refused rather than stolen.
+- **Windows:** a byte-mode named pipe. A configured path that is not already
+  `\\.\pipe\...` maps to `\\.\pipe\jawnqld-<sanitized path>` (non-alphanumeric
+  characters become `-`), so a supervisor keeps passing the same socket path.
+  The pipe uses the default Windows pipe DACL (creator/owner, SYSTEM and
+  Administrators) and the first-instance flag refuses a second daemon. The
+  same `serve_connection` loop runs over the pipe.
+
+Packaging note: `jawnqld` is declared with `required-features = ["service"]`.
+`scripts/build_jawnql.pl` currently leaves required-features bins to their
+own packaging slice (`t/jawnql-build-artifacts.t` pins that), so the Windows
+and Android packaging slices either enable the service build for the bin or
+flip the declaration when `jawnqld` is staged beside `perl/jawnql/jawnql`.
+
+## Framing and opcodes
+
+A persistent stream carries length-prefixed binary frames:
+
+```
+u32 payload_len | u8 opcode | u8 flags | u16 reserved | u32 request_id | payload
+```
+
+All integers are little-endian. `payload_len` is capped at 16 MiB
+(`MAX_PAYLOAD`); the incremental `FrameDecoder` tolerates arbitrary read
+splits. Every reply echoes the request id.
+
+| Opcode | Value | Direction | Meaning |
+|---|---|---|---|
+| `Hello` | 1 | request | Register a process session; reply `u64 session_id | 16-byte token`. Body: `u16 name_len | name | u16 protocol_version` (currently 1). |
+| `Auth` | 2 | request | Re-authenticate an existing session. |
+| `Query` | 3 | request | Read body (see below). |
+| `Commit` | 4 | request | Write body; reply `u64 commit id`. |
+| `Status` | 5 | request | Reply 13 little-endian `u64` counters: sessions, queries, commits, conflicts, auth_failures, wal_bytes, cache_hits, cache_misses, fsyncs, wakeups, p50_ms, p95_ms, p99_ms. |
+| `Result` | 6 | reply | Success payload. |
+| `Error` | 7 | reply | Payload `code\0message`; codes include `SVC_FRAME_TOO_LARGE`, `SVC_BAD_FRAME`, `SVC_UNKNOWN_OPCODE`, `SVC_UNAUTHORIZED`, `SVC_HANDLER_ERROR`, `SVC_TRANSPORT`, `SVC_UNSUPPORTED`, `SVC_DB_LOCKED`, `SVC_RESTORE_LIVE_DB`, `SVC_PLATFORM_UNSUPPORTED`. |
+| `Bye` | 8 | request | Close the session. |
+| `Backup` | 9 | request | Online backup to a destination path. |
+| `Restore` | 10 | request | Restore a backup to a new database path. |
+| `Queue` | 11 | request | Typed Minion queue operation. |
+| `IrQuery` | 12 | request | Binary IR query plan envelope. |
+
+Every request except `Hello` prefixes its body with `u64 session_id` and the
+16-byte token. A missing or wrong token is `SVC_UNAUTHORIZED`; a handler
+failure is delivered as an `Error` frame without dropping the connection.
+
+### Bodies
+
+These bodies are after the auth prefix.
+
+- **Query / Commit (key-value bodies, `embedded.rs`):**
+  - `Get` `[1][u16 table_len][table][u16 key_len][key]` → reply
+    `[u8 present][u32 value_len][value]`.
+  - `Put` `[2][u16 table_len][table][u16 key_len][key][u32 value_len][value]`
+    → reply `u64 commit id`.
+  - `Delete` `[3][u16 table_len][table][u16 key_len][key]` → reply
+    `u64 commit id`.
+- **Backup (`Backup` opcode):** `[u16 path_len][utf8 path]` → report
+  `[u64 pages][u64 bytes][u64 snapshot_seq]`.
+- **Restore (`Restore` opcode):** `[u16 src_len][src][u16 dst_len][dst]` →
+  report `[u64 pages][u64 bytes][u8 verified]`. Restoring onto the live
+  database path is refused with `SVC_RESTORE_LIVE_DB`; restore to a new path.
+- **Queue (`Queue` opcode, `queue.rs`):** first byte is the op:
+  - Enqueue `[1][u16 queue][u16 task][u32 args][u16 retries]` → reply
+    `u64 job_id`.
+  - Dequeue `[2][u16 queue]` → `[u8 present]`; when 1, job record
+    `[u64 id][u16 queue][u16 task][u32 args][u16 retries][u16 attempts]`.
+  - Assistant `[3][u16 worker][u16 queue][u16 state]` → `[u8 1]` (worker
+    heartbeat/state record).
+  - Finish `[4][u64 id][u8 ok][u32 result]` → `[u8 1]`; `ok=1` removes the
+    job, `ok=0` requeues it while `attempts <= retries`, else removes it.
+  String fields are `u16` length-prefixed UTF-8; byte fields `u32`
+  length-prefixed. Jobs persist in the encrypted store (`minion_jobs`,
+  `minion_meta`, `minion_assistants`) so enqueued work survives a restart.
+- **IrQuery (`IrQuery` opcode):** `[u16 version=1][u32 plan_len][plan bytes]`
+  (`encode_ir_body`/`decode_ir_body`). `DurableHandler` decodes the envelope
+  and currently returns `SVC_UNSUPPORTED`; the query-core executor and plan
+  codec are the remaining integration.
+
+## Phone foreground-service state file
+
+A phone keeps `jawnqld` in an Android foreground service so the process
+survives Doze and the same local protocol serves every app there. The Android
+Java wrapper is outside this repository; this is the contract it uses.
+
+The daemon writes the state file atomically (temp file and rename) at start
+and on every power observation, and removes it on a clean stop:
+
+```
+running=1
+pid=<daemon pid>
+db=<database path>
+socket=<socket or pipe path>
+device_class=leaf
+power=battery:<percent>
+cache_bytes=<resolved page-cache bytes>
+maintenance_allowed=0|1
+updated_ms=<unix epoch milliseconds>
+```
+
+Fields are line-oriented `key=value`; extra lines are ignored, missing
+required fields are an error. `ForegroundState::notification_text()` renders
+one line for the notification, for example
+`JawnOS database (leaf, battery:10, cache 4 MiB, maintenance deferred)`.
+
+Wrapper contract:
+
+1. Start `jawnqld --db PATH --key-file PATH --socket PATH
+   --device-class leaf --power battery:<percent> --state-file PATH`.
+2. Watch the state file for the notification text (class, power, cache size,
+   maintenance). The daemon is the only writer; a missing file means the
+   daemon is not running.
+3. Pass the current power state on start. Runtime power changes are
+   `ForegroundService::observe_power` in the crate (the embedded/launcher API
+   used to resize the adaptive cache and rewrite the state file); a wrapper
+   that cannot call it yet reports a new `--power` by restarting the daemon
+   while the state file shows `running=1`. A local `Power` opcode for runtime
+   updates is a named remaining item in `docs/jawnql.md`.
+4. Stop the daemon with the normal child-process stop; the state file is
+   removed on a clean exit (a killed daemon leaves it, so prefer the pid in
+   the file or the database lock to decide liveness).
+
+## Admin commands
+
+`jawnql` (`engine/crates/jawnql-cli`) is the client/admin tool:
+
+- `jawnql status --socket PATH [--json]` — connects, opens a session, prints
+  the metrics above.
+- `jawnql backup --socket PATH --dest PATH [--json]` and
+  `jawnql restore --socket PATH --src PATH --dest PATH [--json]` — online
+  backup/restore through the running daemon.
+- `jawnql doctor --db PATH --key-file|--key-hex ... [--quick] [--json]` and
+  `jawnql verify --db PATH ...` — integrity check and lock-file presence.
+- `jawnql store check|compact|backup|restore|rekey` — offline storage
+  maintenance.

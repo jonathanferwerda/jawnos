@@ -475,16 +475,378 @@ pub mod unix {
 #[cfg(unix)]
 pub use unix::UnixServer;
 
+/// Windows named-pipe transport (same byte-stream framing as the Unix
+/// socket). A path that is not already `\\.\pipe\...` maps to
+/// `\\.\pipe\jawnqld-<sanitized path>`, so a supervisor on Windows can keep
+/// passing the configured socket path unchanged. The pipe uses the default
+/// Windows pipe DACL (creator/owner, SYSTEM and Administrators).
+#[cfg(windows)]
+pub mod windows {
+    use super::*;
+    use std::ffi::c_void;
+
+    type Handle = *mut c_void;
+    const INVALID_HANDLE_VALUE: Handle = -1isize as Handle;
+    const PIPE_ACCESS_DUPLEX: u32 = 0x0000_0003;
+    const FILE_FLAG_FIRST_PIPE_INSTANCE: u32 = 0x0008_0000;
+    const PIPE_TYPE_BYTE: u32 = 0x0000_0000;
+    const PIPE_READMODE_BYTE: u32 = 0x0000_0000;
+    const PIPE_WAIT: u32 = 0x0000_0000;
+    const PIPE_UNLIMITED_INSTANCES: u32 = 255;
+    const GENERIC_READ: u32 = 0x8000_0000;
+    const GENERIC_WRITE: u32 = 0x4000_0000;
+    const OPEN_EXISTING: u32 = 3;
+    const ERROR_PIPE_CONNECTED: u32 = 535;
+    const ERROR_BROKEN_PIPE: u32 = 109;
+    const ERROR_NO_DATA: u32 = 232;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateNamedPipeW(
+            name: *const u16,
+            open_mode: u32,
+            pipe_mode: u32,
+            max_instances: u32,
+            out_buffer: u32,
+            in_buffer: u32,
+            timeout: u32,
+            sa: *mut c_void,
+        ) -> Handle;
+        fn ConnectNamedPipe(handle: Handle, overlapped: *mut c_void) -> i32;
+        fn CreateFileW(
+            name: *const u16,
+            access: u32,
+            share: u32,
+            sa: *mut c_void,
+            disposition: u32,
+            flags: u32,
+            template: Handle,
+        ) -> Handle;
+        fn ReadFile(
+            handle: Handle,
+            buffer: *mut u8,
+            len: u32,
+            read: *mut u32,
+            overlapped: *mut c_void,
+        ) -> i32;
+        fn WriteFile(
+            handle: Handle,
+            buffer: *const u8,
+            len: u32,
+            written: *mut u32,
+            overlapped: *mut c_void,
+        ) -> i32;
+        fn CloseHandle(handle: Handle) -> i32;
+        fn GetLastError() -> u32;
+    }
+
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    /// Map a configured socket path (or an explicit `\\.\pipe\...` name) to
+    /// the Windows pipe name.
+    pub fn pipe_name(path: &Path) -> String {
+        let text = path.to_string_lossy();
+        if text.starts_with("\\\\.\\pipe\\") {
+            return text.into_owned();
+        }
+        let sanitized: String = text
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                    c
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        format!("\\\\.\\pipe\\jawnqld-{}", sanitized.trim_matches('-'))
+    }
+
+    fn create_pipe(name: &[u16], first: bool) -> Result<Handle, TransportError> {
+        let open_mode = PIPE_ACCESS_DUPLEX
+            | if first { FILE_FLAG_FIRST_PIPE_INSTANCE } else { 0 };
+        let handle = unsafe {
+            CreateNamedPipeW(
+                name.as_ptr(),
+                open_mode,
+                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                PIPE_UNLIMITED_INSTANCES,
+                64 * 1024,
+                64 * 1024,
+                0,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            let err = unsafe { GetLastError() };
+            return Err(TransportError::Io(format!(
+                "CreateNamedPipeW failed (error {err})"
+            )));
+        }
+        Ok(handle)
+    }
+
+    /// One connected named-pipe instance.
+    #[derive(Debug)]
+    pub struct PipeStream {
+        handle: Handle,
+    }
+
+    unsafe impl Send for PipeStream {}
+
+    impl PipeStream {
+        fn new(handle: Handle) -> Self {
+            PipeStream { handle }
+        }
+    }
+
+    impl Read for PipeStream {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if buf.is_empty() {
+                return Ok(0);
+            }
+            let len = buf.len().min(u32::MAX as usize) as u32;
+            let mut read = 0u32;
+            let ok = unsafe {
+                ReadFile(
+                    self.handle,
+                    buf.as_mut_ptr(),
+                    len,
+                    &mut read,
+                    std::ptr::null_mut(),
+                )
+            };
+            if ok != 0 {
+                return Ok(read as usize);
+            }
+            let err = unsafe { GetLastError() };
+            if err == ERROR_BROKEN_PIPE || err == ERROR_NO_DATA {
+                return Ok(0);
+            }
+            Err(io::Error::from_raw_os_error(err as i32))
+        }
+    }
+
+    impl Write for PipeStream {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if buf.is_empty() {
+                return Ok(0);
+            }
+            let len = buf.len().min(u32::MAX as usize) as u32;
+            let mut written = 0u32;
+            let ok = unsafe {
+                WriteFile(
+                    self.handle,
+                    buf.as_ptr(),
+                    len,
+                    &mut written,
+                    std::ptr::null_mut(),
+                )
+            };
+            if ok != 0 {
+                return Ok(written as usize);
+            }
+            let err = unsafe { GetLastError() };
+            Err(io::Error::from_raw_os_error(err as i32))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Drop for PipeStream {
+        fn drop(&mut self) {
+            unsafe {
+                CloseHandle(self.handle);
+            }
+        }
+    }
+
+    /// A named-pipe listener that hands out sequential connections.
+    #[derive(Debug)]
+    pub struct PipeServer {
+        path: PathBuf,
+        name: Vec<u16>,
+        pending: std::sync::Mutex<Option<usize>>,
+    }
+
+    impl PipeServer {
+        /// Bind the named pipe (first-instance flag refuses a second daemon).
+        pub fn bind(path: &Path) -> Result<Self, TransportError> {
+            let name = wide(&pipe_name(path));
+            let handle = create_pipe(&name, true)?;
+            Ok(PipeServer {
+                path: path.to_path_buf(),
+                name,
+                pending: std::sync::Mutex::new(Some(handle as usize)),
+            })
+        }
+
+        /// The configured path.
+        pub fn path(&self) -> &Path {
+            &self.path
+        }
+
+        /// Block until one client connects.
+        pub fn accept(&self) -> Result<PipeStream, TransportError> {
+            let mut pending = self
+                .pending
+                .lock()
+                .map_err(|_| TransportError::Io("pipe server lock poisoned".to_string()))?;
+            let handle = pending
+                .take()
+                .map(|h| h as Handle)
+                .ok_or_else(|| TransportError::Io("named pipe has no listening instance".to_string()))?;
+            let connected = unsafe { ConnectNamedPipe(handle, std::ptr::null_mut()) };
+            if connected == 0 {
+                let err = unsafe { GetLastError() };
+                if err != ERROR_PIPE_CONNECTED {
+                    unsafe {
+                        CloseHandle(handle);
+                    }
+                    return Err(TransportError::Io(format!(
+                        "ConnectNamedPipe failed (error {err})"
+                    )));
+                }
+            }
+            // Prepare the next listening instance for the next accept.
+            match create_pipe(&self.name, false) {
+                Ok(next) => *pending = Some(next as usize),
+                Err(_) => *pending = None,
+            }
+            Ok(PipeStream::new(handle))
+        }
+
+        /// Serve connections forever over the shared core.
+        pub fn serve<H: ServiceHandler>(&self, core: &mut ServiceCore<H>) -> Result<(), TransportError> {
+            loop {
+                let stream = self.accept()?;
+                let _ = serve_connection(stream, core);
+            }
+        }
+
+        /// Serve `connections` connections then return.
+        pub fn serve_n<H: ServiceHandler>(
+            &self,
+            core: &mut ServiceCore<H>,
+            connections: usize,
+        ) -> Result<(), TransportError> {
+            for _ in 0..connections {
+                let stream = self.accept()?;
+                let _ = serve_connection(stream, core);
+            }
+            Ok(())
+        }
+    }
+
+    impl Drop for PipeServer {
+        fn drop(&mut self) {
+            if let Ok(mut pending) = self.pending.lock() {
+                if let Some(h) = pending.take() {
+                    unsafe {
+                        CloseHandle(h as Handle);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Connect a local client to the daemon's named pipe.
+    pub fn connect(path: &Path) -> Result<Client<PipeStream>, TransportError> {
+        let name = wide(&pipe_name(path));
+        let handle = unsafe {
+            CreateFileW(
+                name.as_ptr(),
+                GENERIC_READ | GENERIC_WRITE,
+                0,
+                std::ptr::null_mut(),
+                OPEN_EXISTING,
+                0,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            let err = unsafe { GetLastError() };
+            return Err(TransportError::Io(format!(
+                "cannot connect to named pipe {} (error {err})",
+                pipe_name(path)
+            )));
+        }
+        Ok(Client::new(PipeStream::new(handle)))
+    }
+}
+
+#[cfg(windows)]
+/// The connected local stream on Windows.
+pub type LocalStream = windows::PipeStream;
+
+#[cfg(windows)]
+/// A Windows named-pipe listener.
+#[derive(Debug)]
+pub enum LocalServer {
+    /// Named pipe.
+    Windows(windows::PipeServer),
+}
+
+#[cfg(windows)]
+impl LocalServer {
+    /// Bind the named pipe.
+    pub fn bind(path: &Path) -> Result<Self, TransportError> {
+        Ok(LocalServer::Windows(windows::PipeServer::bind(path)?))
+    }
+
+    /// The configured path.
+    pub fn path(&self) -> &Path {
+        match self {
+            LocalServer::Windows(server) => server.path(),
+        }
+    }
+
+    /// Block until one client connects.
+    pub fn accept(&self) -> Result<LocalStream, TransportError> {
+        match self {
+            LocalServer::Windows(server) => server.accept(),
+        }
+    }
+
+    /// Serve connections forever over the shared core.
+    pub fn serve<H: ServiceHandler>(&self, core: &mut ServiceCore<H>) -> Result<(), TransportError> {
+        match self {
+            LocalServer::Windows(server) => server.serve(core),
+        }
+    }
+
+    /// Serve `connections` connections then return.
+    pub fn serve_n<H: ServiceHandler>(
+        &self,
+        core: &mut ServiceCore<H>,
+        connections: usize,
+    ) -> Result<(), TransportError> {
+        match self {
+            LocalServer::Windows(server) => server.serve_n(core, connections),
+        }
+    }
+}
+
+#[cfg(windows)]
+/// Connect a local client to the daemon's named pipe.
+pub fn connect(path: &Path) -> Result<Client<LocalStream>, TransportError> {
+    windows::connect(path)
+}
+
 /// The connected local stream on this platform.
 #[cfg(unix)]
 pub type LocalStream = std::os::unix::net::UnixStream;
 
-/// A stream placeholder on platforms without the local socket yet.
-#[cfg(not(unix))]
+/// A stream placeholder on platforms without a local transport yet.
+#[cfg(not(any(unix, windows)))]
 #[derive(Debug)]
 pub struct UnsupportedStream;
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 impl Read for UnsupportedStream {
     fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
         Err(io::Error::new(
@@ -494,7 +856,7 @@ impl Read for UnsupportedStream {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 impl Write for UnsupportedStream {
     fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
         Err(io::Error::new(
@@ -509,7 +871,7 @@ impl Write for UnsupportedStream {
 }
 
 /// The connected local stream on this platform.
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub type LocalStream = UnsupportedStream;
 
 /// A platform-neutral listener. On Unix this is the Unix-domain socket; on
@@ -568,14 +930,14 @@ pub fn connect(path: &Path) -> Result<Client<LocalStream>, TransportError> {
     unix::connect(path)
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 #[derive(Debug)]
 pub enum LocalServer {
     /// No local transport implemented on this platform yet.
     Unsupported,
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 impl LocalServer {
     /// Not implemented on this platform yet.
     pub fn bind(_path: &Path) -> Result<Self, TransportError> {
@@ -613,7 +975,7 @@ impl LocalServer {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 /// Not implemented on this platform yet.
 pub fn connect(_path: &Path) -> Result<Client<LocalStream>, TransportError> {
     Err(TransportError::UnsupportedPlatform(

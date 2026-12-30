@@ -1074,3 +1074,40 @@ socket protocol with these bodies rather than raw SQL. Remaining for slice 6:
 the query-core IR executor behind `IrQuery` (coordinated with Fran), sharing
 the adaptive page cache inside the daemon loop, the Android Java wrapper
 around `--state-file`, and Windows named-pipe packaging.
+
+**Slice 6 service part 6 (2026-12-29, job 706, branch `agent/jawnql-service`).**
+Windows named-pipe transport and the service contract doc:
+
+- `transport.rs` gains a `#[cfg(windows)]` named-pipe module
+  (`PipeStream` over Win32 `ReadFile`/`WriteFile`, `PipeServer` with
+  `CreateNamedPipeW`/`ConnectNamedPipe`, first-instance refusal and
+  sequential accepts, `LocalServer::Windows`, `connect`). A configured path
+  not already `\\.\pipe\...` maps to `\\.\pipe\jawnqld-<sanitized path>` so
+  supervisors keep one socket path; the pipe uses the default Windows pipe
+  DACL (creator/owner, SYSTEM/Administrators). The same `serve_connection`
+  frame loop runs over it; `cargo check --target x86_64-pc-windows-gnu
+  -p jawnql-service` is clean. Non-Unix/non-Windows platforms keep the
+  `SVC_PLATFORM_UNSUPPORTED` stub.
+- `docs/jawnql-service.md` is the service contract: daemon flags, `<db>.lock`
+  and stale-lock reclaim, frame header and every opcode/body (key-value,
+  Backup/Restore, Queue enqueue/dequeue/assistant/finish, IrQuery envelope),
+  the status counter sequence, the phone foreground state-file format and
+  Android wrapper contract (the Java wrapper is outside this repo), and the
+  admin CLI commands.
+
+Coordination sent: Fran (IrQuery plan/result codec + executor hook, and a
+shared claim for a `jawnql-storage` cache-cap/policy hook to wire the adaptive
+page cache into the daemon loop), Dennis (peer TLS rail / PeerEnvelope hook
+shape and any status/OfflineState field), Murphy (cutover/OfflineState needs
+from jawnqld and Queue body fit for Minion), Daphne (wire details for the DBD
+driver; no changes since the part 5 seam).
+
+Verified: `cargo test --offline -p jawnql-service -p jawnql-ffi` (33 lib + 2
+bin + 4 daemon integration), `cargo check --target x86_64-pc-windows-gnu -p
+jawnql-service`, `tests_for --staged --run`, `t/99-untested.t` and the docs
+gate. Remaining for slice 6: the IrQuery executor (awaiting Fran's query-core
+plan codec/exec), the shared adaptive page cache in the daemon loop (awaiting
+the storage cache-policy hook), the Android Java wrapper around
+`--state-file`, and staging the `jawnqld` bin in the Windows/Android packaging
+slice (it is `required-features = ["service"]`, left by `build_jawnql.pl` to
+packaging).
