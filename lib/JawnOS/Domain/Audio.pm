@@ -500,6 +500,112 @@ sub audio_zone_sinks {
 	return { ok => 1, count => scalar @rows, sinks => \@rows };
 }
 
+# The live browse wire (P6): one avahi/DNS-SD pass over the house's service
+# type, classified into zone nodes and projected into the declared-latency sink
+# rows. `records` is the test/fixture seam: when given, no browse runs and
+# `live` is 0.
+sub audio_zone_discover {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $service = defined $opts->{service} && !ref $opts->{service} && length $opts->{service}
+		? $opts->{service} : '_jawn._tcp';
+	my $live = 1;
+	my $records;
+	if (ref $opts->{records} eq 'ARRAY') {
+		$records = $opts->{records};
+		$live = 0;
+	}
+	else {
+		require JawnOS::Platform::Mdns;
+		$records = eval { JawnOS::Platform::Mdns::browse($service, timeout => $opts->{timeout}) } || [];
+	}
+	my $nodes = audio_mdns_zone_nodes($records);
+	my $summary = audio_zone_sinks({
+		nodes              => $nodes,
+		context            => $opts->{context},
+		routed             => $opts->{routed},
+		active             => $opts->{active},
+		idle_ms            => $opts->{idle_ms},
+		idle_zero_after_ms => $opts->{idle_zero_after_ms},
+		sleep_after_ms     => $opts->{sleep_after_ms},
+	});
+	return {
+		ok      => 1,
+		live    => $live,
+		service => $service,
+		nodes   => $nodes,
+		sinks   => $summary->{sinks},
+		count   => $summary->{count},
+	};
+}
+
+# The TXT records an amp/watch node advertises for mDNS: the `audio` flag and
+# role the discovery classifier reads, the declared latency and zone, and the
+# node's identity. It is what an ESP32 amp publishes beside its arm/coms/bestow
+# keys (jw/jw_07_house_audio.ino).
+sub audio_zone_txt {
+	my ($node) = @_;
+	return [] unless ref $node eq 'HASH';
+	my $class = ($node->{class} // '') eq 'watch' ? 'watch' : 'amp';
+	my @txt = (
+		'audio=1',
+		"role=$class",
+		'latency=' . (defined $node->{latency_ms} ? $node->{latency_ms} : 0),
+	);
+	push @txt, 'zone=' . $node->{zone} if defined $node->{zone} && length $node->{zone};
+	push @txt, 'rate=' . ($node->{rate} || 48_000);
+	push @txt, 'ch=' . ($node->{channels} || 2);
+	push @txt, 'id=' . $node->{id} if defined $node->{id} && length $node->{id};
+	push @txt, 'name=' . $node->{name} if defined $node->{name} && length $node->{name};
+	return \@txt;
+}
+
+# The argv that publishes a zone node's mDNS service (Platform::Mdns owns the
+# responder spelling). The caller owns the instance name and keeps the process
+# alive; a machine without avahi/dns-sd gets an empty list.
+sub audio_zone_publish_argv {
+	my ($node, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	return () unless ref $node eq 'HASH';
+	require JawnOS::Platform::Mdns;
+	my $service = defined $opts->{service} && !ref $opts->{service} && length $opts->{service}
+		? $opts->{service} : '_jawn._tcp';
+	my $instance = defined $opts->{instance} && !ref $opts->{instance} && length $opts->{instance}
+		? $opts->{instance} : ($node->{name} || $node->{id} || 'jawn-zone');
+	my $port = $opts->{port} || $node->{port} || 0;
+	return JawnOS::Platform::Mdns::publish_argv($service, $instance, $port, audio_zone_txt($node));
+}
+
+# A discovered zone node as a plan sink + its route from a room bus: the
+# declared-latency placement the engine binds (kind `zone`, the node's IPv4
+# endpoint, its declared latency/rate/channels) and one route edge from the
+# named bus. Returns a structured refusal when the node has no dialable
+# endpoint or no declared latency, so a half-discovered node never lands in
+# the plan.
+sub audio_zone_plan_sink {
+	my ($node, $bus) = @_;
+	my $state = audio_zone_sink_state($node, { routed => 1, active => 1 });
+	if (!$state->{ok}) {
+		return { ok => 0, error => $state->{reason} || 'the zone node is not placeable' };
+	}
+	$bus = '' unless defined $bus && !ref $bus;
+	my $sink = {
+		id         => $node->{id},
+		kind       => 'zone',
+		label      => $node->{name} || $node->{id},
+		machine    => '',
+		address    => $state->{address},
+		latency_ms => $state->{latency_ms},
+		rate       => $state->{rate},
+		channels   => $state->{channels} || 2,
+		channel    => 0,
+	};
+	my $route = length $bus
+		? { from => $bus, to => $node->{id}, gain => 1, pan => 0, mute => 0 }
+		: undef;
+	return { ok => 1, node => $node->{id}, sink => $sink, route => $route };
+}
+
 # Route delegation to a peer engine (P5 still-owed, job 00000197). Roadmap §8
 # rule 2: only the clock master executes hardware routes; a sink the plan names
 # on another machine is delegated to that machine's engine so one graph touches

@@ -57,6 +57,7 @@ use jawn_audio::mixer::{ParamName, ParamQueue};
 use jawn_audio::monbus::{Consumer, Producer};
 use jawn_audio::playback::StandaloneClick;
 use jawn_audio::{to_i16, Channel, Device, EffectChain, InsertKind, NullDevice, Param};
+use jawn_audio::zone::{buffer_frames, latency_ok, parse_address, zone_stream, ZonePlacement, ZoneTarget};
 
 use crate::backends::BackendKind;
 use crate::socket::{get, Object, Value};
@@ -189,6 +190,20 @@ pub struct StreamPlan {
 struct Sink {
     id: String,
     bound: bool,
+    /// A bound `zone` sink's declared destination: the amp/watch node's
+    /// endpoint and the latency its buffer declares (P6).
+    zone: Option<ZoneDest>,
+}
+
+/// A bound zone sink's declaration, before its plan index becomes a stream id.
+#[derive(Clone, Debug, PartialEq)]
+struct ZoneDest {
+    id: String,
+    address: String,
+    latency_ms: f64,
+    buffer_frames: usize,
+    rate: u32,
+    channels: usize,
 }
 
 /// One bus -> bus or bus -> sink send. A stereo send is a balance, not an
@@ -414,6 +429,19 @@ pub struct Patchbay {
     bus_routes: Vec<Vec<BusSend>>,
     /// Incoming sends per sink.
     sink_bus_routes: Vec<Vec<BusSend>>,
+    /// One entry per sink: the declared destination of a bound `zone` sink. A
+    /// zone sink plays on its node, not through this machine's device, so its
+    /// mixed block goes to a declared-latency placement and the node's ring
+    /// instead of the local output sum.
+    zone_sinks: Vec<Option<ZoneDest>>,
+    /// The node ring producer per sink, attached once the patch starts. `None`
+    /// for every sink that is not a routed zone or has no sender.
+    zone_producers: Vec<Option<Arc<Producer>>>,
+    /// The declared-latency placement per sink, built when the producer is
+    /// attached so the buffer is the zone's declared one, not the period.
+    zone_placements: Vec<Option<ZonePlacement>>,
+    /// One placed stereo block for the zone push, reused for every zone.
+    zone_block: Vec<f32>,
     /// The bus evaluation order: every bus after the buses feeding it.
     order: Vec<usize>,
     /// One strip per route, in plan order. `None` for a route that is muted
@@ -868,13 +896,25 @@ impl Patchbay {
             let on_this_machine = node_machine(entry).map_or(true, |host| {
                 host.eq_ignore_ascii_case(machine)
             });
-            let bound = matches!(kind.as_str(), "interface" | "speakers")
+            // A `zone` sink is a P6 amp/watch node: its endpoint and declared
+            // latency come from the plan (the manager fills them from the mDNS
+            // record). It is bound when this machine owns it and the node
+            // declares a dialable IPv4 address and a latency inside the shared
+            // sanity bound; the bus is placed and sent there, never mixed into
+            // this machine's device. Anything missing leaves it silent.
+            let zone = if kind == "zone" && on_this_machine {
+                zone_dest(&id, entry)
+            } else {
+                None
+            };
+            let bound = (matches!(kind.as_str(), "interface" | "speakers")
                 && channel == 0
-                && on_this_machine;
+                && on_this_machine)
+                || zone.is_some();
             if !bound {
                 silent.push(id.clone());
             }
-            sinks.push(Sink { id, bound });
+            sinks.push(Sink { id, bound, zone });
         }
 
         let mut bus_routes: Vec<Vec<BusSend>> = (0..buses.len()).map(|_| Vec::new()).collect();
@@ -1125,6 +1165,10 @@ impl Patchbay {
             bus_ids: buses,
             bus_routes,
             sink_bus_routes,
+            zone_sinks: sinks.iter().map(|sink| sink.zone.clone()).collect(),
+            zone_producers: (0..sink_count).map(|_| None).collect(),
+            zone_placements: (0..sink_count).map(|_| None).collect(),
+            zone_block: Vec::new(),
             order,
             strips,
             params: Arc::new(ParamQueue::new()),
@@ -1214,6 +1258,92 @@ impl Patchbay {
                 )
             })
             .collect()
+    }
+
+    /// Every routed `zone` sink on this machine, as (sink index, declared
+    /// destination). The caller makes one ring per entry, starts its sender and
+    /// attaches the ring's producer; the block places the bus by the declared
+    /// latency and pushes it. An unrouted zone costs no thread, no ring and no
+    /// datagram: a sleeping zone is simply unrouted (P6).
+    pub fn wants_zone(&self) -> Vec<(usize, ZoneTarget)> {
+        let mut found = Vec::new();
+        for (index, dest) in self.zone_sinks.iter().enumerate() {
+            let Some(dest) = dest.as_ref() else {
+                continue;
+            };
+            let routed = self
+                .sink_bus_routes
+                .get(index)
+                .map_or(false, |sends| !sends.is_empty())
+                || self.sources.iter().any(|source| {
+                    source.routes.iter().any(|route| {
+                        matches!(route, SourceRoute::Sink { index: sink, .. } if *sink == index)
+                    })
+                });
+            if !routed {
+                continue;
+            }
+            let Some(stream) = zone_stream(index) else {
+                continue;
+            };
+            found.push((
+                index,
+                ZoneTarget {
+                    id: dest.id.clone(),
+                    address: dest.address.clone(),
+                    latency_ms: dest.latency_ms,
+                    buffer_frames: dest.buffer_frames,
+                    rate: dest.rate,
+                    channels: dest.channels,
+                    stream,
+                },
+            ));
+        }
+        found
+    }
+
+    /// Attach the node's ring producer to sink `index` and build its
+    /// declared-latency placement. The placement is the zone's own buffer, not
+    /// the period, so attaching after `prepared` is safe.
+    #[cfg_attr(not(feature = "alsa"), allow(dead_code))]
+    pub fn attach_zone_output(&mut self, index: usize, producer: Arc<Producer>) {
+        let Some(dest) = self.zone_sinks.get(index).and_then(|dest| dest.as_ref()) else {
+            return;
+        };
+        if index >= self.zone_producers.len() || index >= self.zone_placements.len() {
+            return;
+        }
+        self.zone_placements[index] = Some(ZonePlacement::new(dest.buffer_frames));
+        self.zone_producers[index] = Some(producer);
+    }
+
+    /// Place each routed zone sink's mixed block by its declared latency and
+    /// hand it to the node's ring. The block runs on the audio thread: it only
+    /// touches the preallocated block and the lock-free ring, no lock and no
+    /// allocation.
+    fn push_zone_blocks(&mut self, stereo: usize) {
+        if stereo == 0 || self.zone_block.len() < stereo {
+            return;
+        }
+        for index in 0..self.zone_sinks.len() {
+            if self.zone_sinks[index].is_none() {
+                continue;
+            }
+            let Some(producer) = self.zone_producers[index].clone() else {
+                continue;
+            };
+            let Some(placement) = self.zone_placements[index].as_mut() else {
+                continue;
+            };
+            let Some(buffer) = self.sink_buffers.get(index) else {
+                continue;
+            };
+            if buffer.len() < stereo {
+                continue;
+            }
+            placement.place(&buffer[..stereo], &mut self.zone_block[..stereo]);
+            let _dropped = producer.push(&self.zone_block[..stereo]);
+        }
     }
 
     /// Every routed `player` source on this machine, as (index, id, declared
@@ -1674,6 +1804,7 @@ impl Patchbay {
         for sink in &mut self.sink_buffers {
             *sink = vec![0.0; period.saturating_mul(2)];
         }
+        self.zone_block = vec![0.0; period.saturating_mul(2)];
         self.mix = vec![0.0; period.saturating_mul(2)];
         self.voice_state = self
             .sources
@@ -2310,8 +2441,16 @@ impl Patchbay {
             }
         }
 
-        // Every sink sums into the one stereo pair the device plays.
-        for sink in &self.sink_buffers {
+        // A zone sink plays on its node, not on this machine: its mixed block
+        // enters the declared-latency placement and the node's ring, and it is
+        // left out of the local output sum below.
+        self.push_zone_blocks(stereo);
+
+        // Every local sink sums into the one stereo pair the device plays.
+        for (index, sink) in self.sink_buffers.iter().enumerate() {
+            if self.zone_sinks.get(index).map_or(false, |dest| dest.is_some()) {
+                continue;
+            }
             for (target, sample) in self.mix[..stereo].iter_mut().zip(&sink[..stereo]) {
                 *target += sample;
             }
@@ -2541,6 +2680,44 @@ fn resolve(
         return Ok(NodeRef::Sink(index));
     }
     Err(format!("the plan routes to or from {id}, which it does not declare"))
+}
+
+/// A bound `zone` sink's declaration from the plan: a dialable IPv4 `address`
+/// (or `ip` + `port`), a declared `latency_ms` inside the shared sanity bound,
+/// a `rate` and a channel count of 1 or 2. Anything missing or outside the rule
+/// is `None`, which leaves the sink silent and named.
+fn zone_dest(id: &str, object: &Object) -> Option<ZoneDest> {
+    let address = match text(object, "address") {
+        Some(address) => address,
+        None => {
+            let ip = text(object, "ip")?;
+            let port = text(object, "port")?;
+            format!("{ip}:{port}")
+        }
+    };
+    if parse_address(&address).is_err() {
+        return None;
+    }
+    let latency_ms = f64::from(number(object, "latency_ms").ok().flatten()?);
+    if !latency_ok(latency_ms) {
+        return None;
+    }
+    let rate = integer(object, "rate").ok().flatten().unwrap_or(48_000) as u32;
+    if !(8_000..=192_000).contains(&rate) {
+        return None;
+    }
+    let channels = integer(object, "channels").ok().flatten().unwrap_or(2);
+    if !(1..=2).contains(&channels) {
+        return None;
+    }
+    Some(ZoneDest {
+        id: id.to_string(),
+        address,
+        latency_ms,
+        buffer_frames: buffer_frames(latency_ms, rate),
+        rate,
+        channels,
+    })
 }
 
 fn list<'a>(object: &'a Object, key: &str) -> Result<&'a [Value], String> {
@@ -3560,6 +3737,109 @@ mod tests {
         );
         assert_eq!(patchbay.summary().bound_sinks, 0);
         assert!(patchbay.summary().silent.contains(&"amp".to_string()));
+    }
+
+    #[test]
+    fn a_zone_sink_without_a_dialable_address_or_latency_stays_silent() {
+        let patchbay = bay(
+            r#"{
+                "sources":[], "buses":[{"id":"house"}],
+                "sinks":[
+                    {"id":"noaddr","kind":"zone","latency_ms":50},
+                    {"id":"nolat","kind":"zone","address":"192.168.1.50:7060"},
+                    {"id":"badport","kind":"zone","address":"192.168.1.50:0","latency_ms":50},
+                    {"id":"badlat","kind":"zone","address":"192.168.1.50:7060","latency_ms":5000},
+                    {"id":"badrate","kind":"zone","address":"192.168.1.50:7060","latency_ms":50,"rate":1000},
+                    {"id":"badch","kind":"zone","address":"192.168.1.50:7060","latency_ms":50,"channels":4}
+                ],
+                "routes":[]
+            }"#,
+        );
+        assert_eq!(patchbay.summary().bound_sinks, 0);
+        for id in ["noaddr", "nolat", "badport", "badlat", "badrate", "badch"] {
+            assert!(
+                patchbay.summary().silent.contains(&id.to_string()),
+                "{id} is silent"
+            );
+        }
+        assert!(patchbay.wants_zone().is_empty());
+    }
+
+    #[test]
+    fn a_zone_sink_binds_but_an_unrouted_zone_asks_for_no_sender() {
+        let patchbay = bay(
+            r#"{
+                "sources":[], "buses":[{"id":"house"}],
+                "sinks":[{"id":"amp","kind":"zone","address":"192.168.1.50:7060","latency_ms":50}],
+                "routes":[]
+            }"#,
+        );
+        assert_eq!(patchbay.summary().bound_sinks, 1);
+        assert!(patchbay.summary().silent.is_empty());
+        assert!(
+            patchbay.wants_zone().is_empty(),
+            "a sleeping (unrouted) zone is simply unrouted"
+        );
+    }
+
+    #[test]
+    fn a_zone_sink_plays_the_bus_on_its_node_not_this_machine() {
+        let mut patchbay = bay(
+            r#"{
+                "sources":[{"id":"in0","kind":"input","channel":0}],
+                "buses":[{"id":"house"}],
+                "sinks":[{"id":"amp","kind":"zone","address":"192.168.1.50:7060","latency_ms":50,"rate":48000,"channels":2}],
+                "routes":[
+                    {"from":"in0","to":"house"},
+                    {"from":"house","to":"amp"}
+                ]
+            }"#,
+        );
+        let wanted = patchbay.wants_zone();
+        assert_eq!(wanted.len(), 1);
+        let (index, target) = &wanted[0];
+        assert_eq!(target.id, "amp");
+        assert_eq!(target.address, "192.168.1.50:7060");
+        assert_eq!(target.buffer_frames, 2_400, "50 ms at 48 kHz");
+        assert_eq!(target.stream, jawn_audio::zone::ZONE_STREAM_BASE);
+
+        patchbay.prepared(48_000, 16, 2).expect("prepare");
+        let (producer, consumer) =
+            jawn_audio::monbus::MonitorBus::new(jawn_audio::monbus::MIN_FRAMES);
+        patchbay.attach_zone_output(*index, Arc::new(producer));
+
+        let input = [0.5f32; 32];
+        let mut output = [0.0f32; 32];
+        let mut heard: Vec<f32> = Vec::new();
+        let mut pop = vec![0.0f32; 32];
+        let blocks = 151;
+        for _ in 0..blocks {
+            patchbay.block_f32(&input, &mut output).expect("run");
+            assert!(
+                output.iter().all(|sample| sample.abs() < 1e-6),
+                "the zone sink is not mixed into this machine's device"
+            );
+            let got = consumer.pop(&mut pop);
+            heard.extend_from_slice(&pop[..got * 2]);
+        }
+        let latency_frames = 2_400;
+        assert_eq!(heard.len(), blocks * 16 * 2);
+        assert!(
+            heard[..latency_frames * 2]
+                .iter()
+                .all(|sample| *sample == 0.0),
+            "the first declared-latency frames are the warm-up silence"
+        );
+        // A mono source at centre is equal-power pan (FRAC_1_SQRT_2 a side),
+        // and the stereo send to the zone is unity at centre: every later
+        // frame is that bus value exactly the declared latency behind.
+        let bus = 0.5 * std::f32::consts::FRAC_1_SQRT_2;
+        assert!(
+            heard[latency_frames * 2..]
+                .iter()
+                .all(|sample| (*sample - bus).abs() < 1e-5),
+            "every later frame is the bus exactly the declared latency behind"
+        );
     }
 
     #[test]

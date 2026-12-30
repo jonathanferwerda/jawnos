@@ -39,6 +39,7 @@ pub mod stream;
 pub mod stream_clip;
 pub mod uplink;
 pub mod usb_device;
+pub mod zone;
 
 #[cfg(feature = "alsa")]
 pub mod alsa_device;

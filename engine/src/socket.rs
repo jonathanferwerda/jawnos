@@ -119,6 +119,7 @@ use jawn_audio::playback::{
 use jawn_drums::{Kit, Performance, Player, Style, Voice};
 use jawn_synth::{Engine as SynthEngine, Envelope, FilterKind, Patch, Synth, Wave};
 use jawn_audio::uplink::{Uplink, UplinkConfig, UplinkSourceSpec, UplinkStatus};
+use jawn_audio::zone::ZoneSender;
 
 use crate::patchbay::{PatchLevels, PatchSummary, Patchbay};
 use jawn_audio::stream::{MonitorControl, MonitorTap};
@@ -1684,6 +1685,21 @@ impl Server {
             None
         };
 
+        // A routed `zone` sink (P6) is an amp/watch node the plan declared:
+        // one lock-free ring per zone, whose producer the block fills with the
+        // bus placed by its declared latency, and one sender thread that
+        // carries it to the node's UDP endpoint. A sender that cannot start
+        // names no zone: the patch keeps running and the sink stays silent.
+        let mut zones: Vec<ZoneSender> = Vec::new();
+        for (index, target) in patchbay.wants_zone() {
+            let (producer, consumer) = jawn_audio::monbus::new(jawn_audio::monbus::MIN_FRAMES);
+            patchbay.attach_zone_output(index, Arc::new(producer));
+            match ZoneSender::start(target, consumer) {
+                Ok(sender) => zones.push(sender),
+                Err(error) => eprintln!("jawn-audio: zone {index}: {error}"),
+            }
+        }
+
         let summary = patchbay.summary().clone();
         let params = patchbay.params();
         let source_params = patchbay.source_params();
@@ -1752,6 +1768,7 @@ impl Server {
                     handset,
                     uplink,
                     voice,
+                    zones,
                     bus_ids,
                     tap,
                     alive,
@@ -10395,6 +10412,11 @@ struct PatchSession {
     /// The echo-cancelled voice sink and its drain thread, when the plan has a
     /// local `voice` source. Stopped and joined with the patch.
     voice: Option<crate::voice::VoiceOutput>,
+    /// The zone sink senders (P6), one per routed bindable `zone` sink. Each
+    /// owns a ring consumer and a UDP thread; dropped and joined with the
+    /// patch.
+    #[allow(dead_code)]
+    zones: Vec<ZoneSender>,
     /// The plan's bus ids, in compile order: a bus take may name only one of
     /// these.
     bus_ids: Vec<String>,

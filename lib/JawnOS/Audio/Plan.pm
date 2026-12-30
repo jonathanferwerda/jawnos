@@ -385,6 +385,17 @@ sub audio_plan_on_this_machine {
 	return lc($machine) eq lc($host) ? 1 : 0;
 }
 
+# A zone sink's endpoint: an IPv4 dotted quad and a port, the same shape the
+# engine parses (`engine/src/zone.rs` `parse_address`). IPv4 only, like the
+# mDNS discovery rows, and the port must be non-zero: a sink without one stays
+# silent in the engine rather than dialling something else.
+sub audio_plan_zone_address_valid {
+	my ($address) = @_;
+	return 0 unless defined $address && !ref $address && length $address;
+	return $address =~ /\A(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d):(\d{1,5})\z/
+		&& $1 >= 1 && $1 <= 65535 ? 1 : 0;
+}
+
 # One source or sink entry, with the optional facts filled in. The identity
 # (`id` and `kind`) is the entry; a missing rate or channel count is an older
 # declaration, so it takes the default rather than removing the node.
@@ -412,6 +423,20 @@ sub _audio_plan_node {
 	$latency = $audio_plan_max_peer_latency
 		if $type eq 'source' && $kind eq 'peer'
 			&& $latency > $audio_plan_max_peer_latency;
+	$latency = $audio_plan_max_peer_latency
+		if $type eq 'sink' && $kind eq 'zone'
+			&& $latency > $audio_plan_max_peer_latency;
+	# A `zone` sink (P6) names the amp/watch node it feeds: the IPv4 endpoint
+	# the manager fills in from the mDNS record, so the engine can send the
+	# room bus there. Only a zone sink carries one; a malformed address is
+	# dropped here (the engine leaves a sink without one silent) and refused
+	# on the write path.
+	my $zone_address;
+	if ($type eq 'sink' && $kind eq 'zone') {
+		$zone_address = _audio_plan_text($entry->{address});
+		$zone_address = undef
+			unless defined $zone_address && audio_plan_zone_address_valid($zone_address);
+	}
 	# How far behind the clock the reader reads a stream of its own. A peer is
 	# read by the uplink and a player by the local audio input, so those two
 	# carry the field; anything shorter than one jitter window is raised to it
@@ -466,6 +491,7 @@ sub _audio_plan_node {
 		channel    => $channel,
 		node       => defined $node ? $node : '',
 		latency_ms => $latency,
+		(defined $zone_address ? (address => $zone_address) : ()),
 		(defined $buffer ? (buffer_ms => $buffer) : ()),
 		(defined $lead ? (lead_ms => $lead) : ()),
 		(defined $source_gain ? (gain => $source_gain) : ()),
@@ -662,6 +688,8 @@ sub _audio_plan_valid_node {
 		return 0 unless defined $number && $number >= 0;
 		return 0 if $type eq 'source' && $kind eq 'peer'
 			&& $number > $audio_plan_max_peer_latency;
+		return 0 if $type eq 'sink' && $kind eq 'zone'
+			&& $number > $audio_plan_max_peer_latency;
 	}
 	if (exists $entry->{buffer_ms}) {
 		my $number = _audio_plan_number($entry->{buffer_ms});
@@ -686,6 +714,16 @@ sub _audio_plan_valid_node {
 		if (length "$node") {
 			return 0 unless ($kind eq 'input' || $kind eq 'voice') && audio_plan_node_valid($node);
 		}
+	}
+	# The endpoint a `zone` sink sends the room bus to (P6). Only a zone sink
+	# dials one; anything else with an address is a writer's mistake. An empty
+	# address means "not filled in yet" and is valid.
+	if (exists $entry->{address}) {
+		return 0 unless $type eq 'sink' && $kind eq 'zone';
+		my $address = $entry->{address};
+		return 0 if ref $address;
+		$address = '' unless defined $address;
+		return 0 if length "$address" && !audio_plan_zone_address_valid($address);
 	}
 	# The source's own trim, before its inserts. A sink has no trim of its own.
 	if (exists $entry->{gain}) {
