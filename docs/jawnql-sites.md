@@ -48,13 +48,13 @@ invocation lines inside the five roots; the full mention list stays in the JSON 
 | Area | Scanned | Direct SQLite files | DBI / DBD::SQLite | Mojo::SQLite | Python sqlite3 | `sqlite3` CLI sites | Minion/queue |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | perl | 96 | 4 | 0 | 4 | 0 | 0 | 0 |
-| lib | 641 | 129 | 9 | 122 | 0 | 17 | 2 |
-| scripts | 322 | 50 | 39 | 13 | 5 | 14 | 0 |
+| lib | 643 | 130 | 10 | 122 | 0 | 17 | 3 |
+| scripts | 323 | 50 | 39 | 13 | 5 | 14 | 0 |
 | desktop | 165 | 3 | 0 | 0 | 3 | 3 | 0 |
-| **total** | **1224** | **186** | **48** | **139** | **8** | **34** | **2** |
+| **total** | **1227** | **187** | **49** | **139** | **8** | **34** | **3** |
 <!-- jawnql-sites:summary:end -->
 
-The 185 direct files break down as: 4 `perl/`, 129 `lib/`, 49 `scripts/` (44 `.pl` + 5 `.py`),
+The 187 direct files break down as: 4 `perl/`, 130 `lib/`, 50 `scripts/` (45 `.pl` + 5 `.py`),
 3 `desktop/`. Of the lib files, most only `use Mojo::SQLite` for types; the files that actually call
 `Mojo::SQLite->new` outside `database_grabber` are the direct-connection cases to move first.
 
@@ -63,7 +63,7 @@ The 185 direct files break down as: 4 `perl/`, 129 `lib/`, 49 `scripts/` (44 `.p
 <!-- jawnql-sites:details:start -->
 ### Direct SQLite files (per file)
 
-The keyword inventory reproduces the roadmap baseline: 186 Perl/Python source files. A file marked `(mention only)` carries the name in a comment; `scripts/jawnql_*.pl` is the migration tooling itself and is not counted.
+The keyword inventory reproduces the roadmap baseline: 187 Perl/Python source files. A file marked `(mention only)` carries the name in a comment; `scripts/jawnql_*.pl` is the migration tooling itself and is not counted.
 
 | Area | File | Kinds | Direct code lines |
 | --- | --- | --- | ---: |
@@ -71,6 +71,7 @@ The keyword inventory reproduces the roadmap baseline: 186 Perl/Python source fi
 | perl | perl/subroutines.pl | mojo_sqlite | 1 |
 | perl | perl/teletype.pl | mojo_sqlite | 1 |
 | perl | perl/watch.pl | mojo_sqlite | 1 |
+| lib | lib/DBD/JawnQL.pm | dbi | 3 |
 | lib | lib/JawnOS/Controller/Root_misc.pm | mojo_sqlite | 1 |
 | lib | lib/JawnOS/Controller/apps_misc.pm | mojo_sqlite | 1 |
 | lib | lib/JawnOS/Controller/box_office_misc.pm | mojo_sqlite | 1 |
@@ -282,6 +283,7 @@ The keyword inventory reproduces the roadmap baseline: 186 Perl/Python source fi
 | --- | --- | ---: |
 | lib | lib/JawnOS/Domain/Archive.pm | 1 |
 | lib | lib/JawnOS/Domain/Coding.pm | 3 |
+| lib | lib/Minion/Backend/JawnQL.pm | 1 |
 <!-- jawnql-sites:details:end -->
 
 ## Migration note (owner slices)
@@ -292,8 +294,8 @@ The keyword inventory reproduces the roadmap baseline: 186 Perl/Python source fi
 | Direct `Mojo::SQLite->new` in lib | 7 files | slice 9 (job 00000709) | Move `manager_configure5`, `sesh_check`, `Backup`, `Doctor`, `Records2`, `Manager/Part17` and the helper off direct opens onto the `JawnOS::DB`/`jawnqld` client; the backup/doctor rekey paths move to `jawnql backup`/`check` (slice 1 CLI, job 00000701). |
 | Direct Perl DBI / `DBD::SQLite` (lib + scripts) | 46 files | slice 9 (job 00000709) | Route through `DBD::JawnQL` / `JawnOS::DB`; scripts become thin clients of `jawnqld` or `jawnql` CLI. |
 | Python `sqlite3` (desktop 3, scripts 5) | 8 files | slice 9 (job 00000709) | Replace `sqlite3.connect(..., mode=ro)` in `desktop/jawnos_desktop/{core,qt_shell,widget}.py` with the read-only jawnql client/CLI; update the gallery seed scripts and `alibaba_credits.py`. |
-| `sqlite3` CLI invocations | 40 sites in 18 files | slice 9 (job 00000709) | `Backup`, `Doctor`, `Name`, `Records`, `Manager/Part17`, `manager_configure5` use `jawnql backup`/`dump`/`check`; `app_migrate.pl`, `appointments_time_repair.pl`, `notifications_retention.pl`, `settings_prune.pl` use the `jawnql` CLI; `desktop/mkosi` install/firstboot/theme and `scripts/tools/*.sh` call `jawnql`. |
-| Minion / queue SQLite files (`minion.db`, `coding-queue.db`) | 2 files (4 lines) | slice 9 (job 00000709) | Move `Minion` storage in `lib/JawnOS/Domain/Archive.pm:97` and `lib/JawnOS/Domain/Coding.pm:58` onto jawnql (decision 10 keeps SQLite as fallback until cutover). |
+| `sqlite3` CLI invocations | 34 sites in 17 files | slice 9 (job 00000709) | `Backup`, `Doctor`, `Name`, `Records`, `Manager/Part17`, `manager_configure5` use `jawnql backup`/`dump`/`check`; `app_migrate.pl`, `appointments_time_repair.pl`, `notifications_retention.pl`, `settings_prune.pl` use the `jawnql` CLI; `desktop/mkosi` install/firstboot/theme and `scripts/tools/*.sh` call `jawnql`. |
+| Minion / queue SQLite files (`minion.db`, `coding-queue.db`) | 3 files (5 lines) | slice 9 (job 00000709) | Move `Minion` storage in `lib/JawnOS/Domain/Archive.pm:97` and `lib/JawnOS/Domain/Coding.pm:58` onto jawnql (decision 10 keeps SQLite as fallback until cutover). |
 | SQLite runtime dependencies and installer/boot use | — | slice 10 (job 00000710) | After dual-read cutover, remove `DBD::SQLite`/`DBI`/`Mojo::SQLite`/`sqlite3` from installer, CI, Windows, Android, mkosi and docs. |
 | DB-related tests (`t/`, 465 files per `docs/jawnql.md`) | — | slices 4/9/10 (jobs 00000704, 00000709, 00000710) | Run the differential corpus against both engines, then flip the adapter; tests outside `t/` are excluded from this scan. |
 

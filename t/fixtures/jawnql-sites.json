@@ -452,6 +452,47 @@
       },
       {
          "actual_kinds" : [
+            "dbi"
+         ],
+         "actual_line_counts" : {
+            "dbi" : 3
+         },
+         "area" : "lib",
+         "doc" : 0,
+         "generated" : 0,
+         "help" : 0,
+         "helper" : 0,
+         "kinds" : [
+            "dbi"
+         ],
+         "line_counts" : {
+            "dbi" : 3
+         },
+         "lines" : [
+            {
+               "comment" : 0,
+               "kind" : "dbi",
+               "line" : 43,
+               "text" : "use DBI ();"
+            },
+            {
+               "comment" : 0,
+               "kind" : "dbi",
+               "line" : 44,
+               "text" : "use DBI::DBD::SqlEngine ();"
+            },
+            {
+               "comment" : 0,
+               "kind" : "dbi",
+               "line" : 434,
+               "text" : "my $dbh = DBI->connect('dbi:JawnQL:socket=/run/user/1000/jawnqld.sock',"
+            }
+         ],
+         "path" : "lib/DBD/JawnQL.pm",
+         "source" : 1
+      },
+      {
+         "actual_kinds" : [
             "mojo_sqlite"
          ],
          "actual_line_counts" : {
@@ -3011,7 +3052,7 @@
             {
                "comment" : 1,
                "kind" : "minion",
-               "line" : 3639,
+               "line" : 3656,
                "text" : "# A run whose job row vanished (the master wipes ~/.president/minion.db on"
             }
          ],
@@ -3251,13 +3292,13 @@
             {
                "comment" : 1,
                "kind" : "mojo_sqlite",
-               "line" : 927,
+               "line" : 938,
                "text" : "# without the Mojo::SQLite::Results object and its per-call finalize. The hot"
             },
             {
                "comment" : 1,
                "kind" : "mojo_sqlite",
-               "line" : 938,
+               "line" : 949,
                "text" : "# Mojo::SQLite tolerated a bind count that did not match the placeholders"
             }
          ],
@@ -3429,7 +3470,7 @@
             {
                "comment" : 0,
                "kind" : "sqlite3_mention",
-               "line" : 999,
+               "line" : 1141,
                "text" : "db => 'database', sql => 'database', sqlite => 'database', sqlite3 => 'database',"
             }
          ],
@@ -4874,6 +4915,35 @@
          "source" : 1
       },
       {
+         "actual_kinds" : [
+            "minion"
+         ],
+         "actual_line_counts" : {
+            "minion" : 1
+         },
+         "area" : "lib",
+         "doc" : 0,
+         "generated" : 0,
+         "help" : 0,
+         "helper" : 0,
+         "kinds" : [
+            "minion"
+         ],
+         "line_counts" : {
+            "minion" : 1
+         },
+         "lines" : [
+            {
+               "comment" : 0,
+               "kind" : "minion",
+               "line" : 457,
+               "text" : "my $minion  = Minion->new(JawnQL => embedded => 1);"
+            }
+         ],
+         "path" : "lib/Minion/Backend/JawnQL.pm",
+         "source" : 1
+      },
+      {
          "actual_kinds" : [],
          "actual_line_counts" : {},
          "area" : "perl",
@@ -5240,49 +5310,49 @@
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 4990,
+               "line" : 5018,
                "text" : "my $have_dbi = eval { require DBI; 1 };"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 4993,
+               "line" : 5021,
                "text" : "DBI->connect(\"dbi:SQLite:dbname=$db\", '', '', {"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 5272,
+               "line" : 5303,
                "text" : "return 0 unless eval { require DBI; 1 };"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 5279,
+               "line" : 5310,
                "text" : "DBI->connect(\"dbi:SQLite:dbname=$db\", '', '', {"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 7291,
+               "line" : 7428,
                "text" : "my $have_dbi = eval { require DBI; 1 };"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 7294,
+               "line" : 7431,
                "text" : "DBI->connect(\"dbi:SQLite:dbname=$db\", '', '', {"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 8060,
+               "line" : 8257,
                "text" : "my $have_dbi = eval { require DBI; require POSIX; require Sys::Hostname; 1 };"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 8091,
+               "line" : 8288,
                "text" : "DBI->connect(\"dbi:SQLite:dbname=$db\", '', '', {"
             }
          ],
@@ -5843,7 +5913,7 @@
             {
                "comment" : 0,
                "kind" : "sqlite3_mention",
-               "line" : 4,
+               "line" : 6,
                "text" : "\"lib/JawnOS/Domain/Doctor.pm\": \"Slice 0b adds a best-effort house-key openssl seal of the existing before-doctor safety snapshot in doctor_salvage via database_"
             }
          ],
@@ -5925,7 +5995,7 @@
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 65,
+               "line" : 66,
                "text" : "my $dbh = DBI->connect(\"dbi:SQLite:dbname=$db_path\", '', '', {"
             }
          ],
@@ -7689,9 +7759,15 @@
       },
       {
          "area" : "lib",
-         "line" : 3639,
+         "line" : 3656,
          "path" : "lib/JawnOS/Domain/Coding.pm",
          "text" : "# A run whose job row vanished (the master wipes ~/.president/minion.db on"
+      },
+      {
+         "area" : "lib",
+         "line" : 457,
+         "path" : "lib/Minion/Backend/JawnQL.pm",
+         "text" : "my $minion  = Minion->new(JawnQL => embedded => 1);"
       }
    ],
    "roots" : [
@@ -7702,7 +7778,7 @@
    ],
    "schema" : 1,
    "summary" : {
-      "actual_direct_files" : 177,
+      "actual_direct_files" : 178,
       "by_area" : {
          "desktop" : {
             "actual_direct_files" : 3,
@@ -7719,22 +7795,22 @@
             "site_files" : 6
          },
          "lib" : {
-            "actual_direct_files" : 120,
+            "actual_direct_files" : 121,
             "cli_files" : 7,
             "cli_sites" : 17,
-            "direct_files" : 129,
-            "files_scanned" : 641,
+            "direct_files" : 130,
+            "files_scanned" : 643,
             "kinds" : {
-               "dbi" : 9,
-               "minion" : 2,
+               "dbi" : 10,
+               "minion" : 3,
                "mojo_sqlite" : 122,
                "mojo_sqlite_connect" : 7,
                "sqlite3_cli" : 7,
                "sqlite3_cli_check" : 1,
                "sqlite3_mention" : 11
             },
-            "minion_files" : 2,
-            "site_files" : 137
+            "minion_files" : 3,
+            "site_files" : 139
          },
          "perl" : {
             "actual_direct_files" : 3,
@@ -7754,7 +7830,7 @@
             "cli_files" : 7,
             "cli_sites" : 14,
             "direct_files" : 50,
-            "files_scanned" : 322,
+            "files_scanned" : 323,
             "kinds" : {
                "dbi" : 39,
                "mojo_sqlite" : 13,
@@ -7773,20 +7849,20 @@
       "cli_sites" : 34,
       "direct_by_area" : {
          "desktop" : 3,
-         "lib" : 129,
+         "lib" : 130,
          "perl" : 4,
          "scripts" : 50
       },
-      "direct_total" : 186,
-      "files_scanned" : 1224,
+      "direct_total" : 187,
+      "files_scanned" : 1227,
       "kinds" : {
          "dbi" : {
-            "files" : 48,
-            "lines" : 129
+            "files" : 49,
+            "lines" : 132
          },
          "minion" : {
-            "files" : 2,
-            "lines" : 4
+            "files" : 3,
+            "lines" : 5
          },
          "mojo_sqlite" : {
             "files" : 139,
@@ -7817,9 +7893,9 @@
             "lines" : 75
          }
       },
-      "minion_files" : 2,
+      "minion_files" : 3,
       "sanctioned_helper" : "lib/JawnOS/Domain/Key.pm (subs::database_grabber)",
-      "site_files" : 211
+      "site_files" : 213
    },
    "tool" : "scripts/jawnql_sites.pl"
 }

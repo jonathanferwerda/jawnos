@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7970 - jawnql slice 9: refresh the SQLite call-site inventory after part 3
 - v0.1.7969 - sound: engine device and card profile are machine settings - perl/gb/01_state_and_defaults.pl: add sound/audio_engine_device and sound/audio_engine_profile to @machine_setting_pairs. - lib/JawnOS/Domain/Audio.pm: read/write the engine device and profile with no device argument, keyed by signatorial with the legacy class fallback. - t/2291-sound-engine-machine-scope.t pins the scope; t/344, t/363 and docs updated. Jawn-Job: 00000832
 - v0.1.7968 - docs(jawnql): slice 6b close-down state and remainder note (v0.1.7930/7938/7946/7965 landed; storage/schema/adapter/differential/bench remainder).
 - v0.1.7967 - studio P4 gate: align accent/regular click onsets and settle the start-edge click
