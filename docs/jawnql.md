@@ -1023,3 +1023,32 @@ Windows, Android, docs and help.
   high-water. The permanent `#[ignore]` removal and the jawnql-txn / job 702 close
   stay with the slice-2 owner (Dennis); the storage root cause is fixed in the
   query-core lane (703).
+**Slice 6 service part 5 (2026-12-29, job 706, branch `agent/jawnql-service`).**
+Typed service shapes for Minion and a binary IR query body:
+
+- `Opcode::Queue = 11` and `Opcode::IrQuery = 12` on the wire, plus
+  `ServiceHandler::queue`/`ir_query` defaults (`SVC_UNSUPPORTED` for handlers
+  without them). The `queue` module defines the bodies:
+  enqueue `[1][queue][task][args][retries]` -> `u64 id`, dequeue
+  `[2][queue]` -> present + job record, assistant `[3][worker][queue][state]`
+  (worker heartbeat/state record) -> ok, finish `[4][id][ok][result]` -> ok;
+  `encode_job`/`decode_job` and the id-list codec are public. `DurableHandler`
+  persists jobs in the encrypted store (`minion_jobs`, `minion_meta`,
+  `minion_assistants`) with first-committer-wins retries, so enqueued work
+  survives a daemon restart and failed jobs requeue while the retry budget
+  lasts; `MemoryQueue` is the embedded/test twin. The IR body is
+  `[u16 version=1][u32 plan_len][plan]` (`encode_ir_body`/`decode_ir_body`);
+  `DurableHandler::ir_query` decodes the envelope and reports
+  `SVC_UNSUPPORTED` until the query core (jawnql-planner/exec) supplies the
+  executor.
+- `Client` gains `queue`, `enqueue`, `dequeue`, `assistant`, `finish` and
+  `ir_query` over the socket.
+
+Tests: 33 `jawnql-service` lib tests (queue body round trips, memory queue
+retry semantics, durable queue across reopen, socket enqueue/dequeue/finish),
+2 `jawnqld` bin tests and 4 daemon integration tests are green;
+`t/jawnql-service.t` pins the new surface. DBD::JawnQL/Minion should speak the
+socket protocol with these bodies rather than raw SQL. Remaining for slice 6:
+the query-core IR executor behind `IrQuery` (coordinated with Fran), sharing
+the adaptive page cache inside the daemon loop, the Android Java wrapper
+around `--state-file`, and Windows named-pipe packaging.

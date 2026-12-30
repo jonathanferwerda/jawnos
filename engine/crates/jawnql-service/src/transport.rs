@@ -283,6 +283,83 @@ impl<S: Read + Write> Client<S> {
         let (_, reply) = self.send(Opcode::Restore, authenticated_body(session, token, &body))?;
         Ok(Self::expect_result(reply)?.payload)
     }
+
+    /// Run one typed Minion queue body (see `crate::queue`).
+    pub fn queue(
+        &mut self,
+        session: u64,
+        token: &[u8],
+        body: &[u8],
+    ) -> Result<Vec<u8>, TransportError> {
+        let (_, reply) = self.send(Opcode::Queue, authenticated_body(session, token, body))?;
+        Ok(Self::expect_result(reply)?.payload)
+    }
+
+    /// Enqueue one Minion job.
+    pub fn enqueue(
+        &mut self,
+        session: u64,
+        token: &[u8],
+        req: &crate::queue::EnqueueRequest,
+    ) -> Result<u64, TransportError> {
+        let reply = self.queue(session, token, &crate::queue::encode_enqueue(req))?;
+        crate::queue::decode_enqueue_reply(&reply).map_err(|e| TransportError::Io(e.to_string()))
+    }
+
+    /// Reserve the oldest pending Minion job from `queue`.
+    pub fn dequeue(
+        &mut self,
+        session: u64,
+        token: &[u8],
+        queue: &str,
+    ) -> Result<Option<crate::queue::Job>, TransportError> {
+        let reply = self.queue(session, token, &crate::queue::encode_dequeue(queue))?;
+        crate::queue::decode_dequeue_reply(&reply).map_err(|e| TransportError::Io(e.to_string()))
+    }
+
+    /// Record an assistant/worker heartbeat.
+    pub fn assistant(
+        &mut self,
+        session: u64,
+        token: &[u8],
+        req: &crate::queue::AssistantRequest,
+    ) -> Result<(), TransportError> {
+        let reply = self.queue(session, token, &crate::queue::encode_assistant(req))?;
+        if reply == crate::queue::ok_reply() {
+            Ok(())
+        } else {
+            Err(TransportError::Io("assistant reply was not ok".to_string()))
+        }
+    }
+
+    /// Finish a Minion job (ok removes it; failure requeues while retries last).
+    pub fn finish(
+        &mut self,
+        session: u64,
+        token: &[u8],
+        req: &crate::queue::FinishRequest,
+    ) -> Result<(), TransportError> {
+        let reply = self.queue(session, token, &crate::queue::encode_finish(req))?;
+        if reply == crate::queue::ok_reply() {
+            Ok(())
+        } else {
+            Err(TransportError::Io("finish reply was not ok".to_string()))
+        }
+    }
+
+    /// Run a binary IR query plan envelope.
+    pub fn ir_query(
+        &mut self,
+        session: u64,
+        token: &[u8],
+        plan_envelope: &[u8],
+    ) -> Result<Vec<u8>, TransportError> {
+        let (_, reply) = self.send(
+            Opcode::IrQuery,
+            authenticated_body(session, token, plan_envelope),
+        )?;
+        Ok(Self::expect_result(reply)?.payload)
+    }
 }
 
 /// A seed from the OS for session tokens (time, pid and a stack address mixed
@@ -707,6 +784,71 @@ mod tests {
             .query(&crate::embedded::encode_get("people", "p1"))
             .unwrap();
         assert_eq!(decode_value(&value).unwrap(), Some(b"ada".to_vec()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_client_queue_enqueue_dequeue_finish() {
+        use crate::embedded::DurableHandler;
+        use crate::queue::{AssistantRequest, EnqueueRequest, FinishRequest};
+
+        let dir = temp_socket("queue");
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("queue.jawnql");
+        let sock = dir.join("jawnqld.sock");
+        let handler = DurableHandler::open_default(&db, &[8u8; 32]).unwrap();
+        let server = LocalServer::bind(&sock).unwrap();
+        let handle = std::thread::spawn(move || {
+            let mut core = ServiceCore::new(handler, 23);
+            server.serve_n(&mut core, 1).unwrap();
+        });
+
+        let mut client = connect(&sock).unwrap();
+        let (session, token) = client.hello("minion").unwrap();
+        let id = client
+            .enqueue(
+                session,
+                &token,
+                &EnqueueRequest {
+                    queue: "minion".into(),
+                    task: "folders_copy".into(),
+                    args: b"[]".to_vec(),
+                    retries: 1,
+                },
+            )
+            .unwrap();
+        assert_eq!(id, 1);
+        client
+            .assistant(
+                session,
+                &token,
+                &AssistantRequest {
+                    worker: "w1".into(),
+                    queue: "minion".into(),
+                    state: "idle".into(),
+                },
+            )
+            .unwrap();
+        let job = client.dequeue(session, &token, "minion").unwrap().unwrap();
+        assert_eq!(job.id, 1);
+        assert_eq!(job.task, "folders_copy");
+        assert_eq!(job.attempts, 1);
+        client
+            .finish(
+                session,
+                &token,
+                &FinishRequest { id: 1, ok: true, result: b"done".to_vec() },
+            )
+            .unwrap();
+        assert!(client.dequeue(session, &token, "minion").unwrap().is_none());
+        let reply = client
+            .ir_query(session, &token, &crate::queue::encode_ir_body(b"plan").unwrap())
+            .unwrap_err();
+        assert!(reply.to_string().contains("SVC_UNSUPPORTED"), "err: {reply}");
+        client.bye(session, &token).unwrap();
+        drop(client);
+        handle.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

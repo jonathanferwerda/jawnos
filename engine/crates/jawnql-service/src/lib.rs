@@ -46,6 +46,8 @@ pub mod ops;
 #[cfg(feature = "service")]
 pub mod policy;
 #[cfg(feature = "service")]
+pub mod queue;
+#[cfg(feature = "service")]
 pub mod transport;
 
 /// Package/crate name for per-crate `-p` test selection and build_jawnql.pl.
@@ -86,6 +88,10 @@ pub enum Opcode {
     Backup = 9,
     /// Restore a backup file to a new database path.
     Restore = 10,
+    /// Typed Minion queue ops (enqueue/dequeue/assistant/finish).
+    Queue = 11,
+    /// Binary IR query plan body.
+    IrQuery = 12,
 }
 
 impl Opcode {
@@ -101,6 +107,8 @@ impl Opcode {
             8 => Some(Opcode::Bye),
             9 => Some(Opcode::Backup),
             10 => Some(Opcode::Restore),
+            11 => Some(Opcode::Queue),
+            12 => Some(Opcode::IrQuery),
             _ => None,
         }
     }
@@ -413,6 +421,22 @@ pub trait ServiceHandler {
             "restore is not supported by this handler".to_string(),
         ))
     }
+    /// Run one typed queue body (see [`crate::queue`]). Handlers without a
+    /// queue refuse with `SVC_UNSUPPORTED`.
+    fn queue(&mut self, payload: &[u8]) -> Result<Vec<u8>, ServiceError> {
+        let _ = payload;
+        Err(ServiceError::Unsupported(
+            "queue ops are not supported by this handler".to_string(),
+        ))
+    }
+    /// Run one binary IR query plan (decision 23). The planner/executor
+    /// owns the plan bytes; handlers without one refuse with `SVC_UNSUPPORTED`.
+    fn ir_query(&mut self, payload: &[u8]) -> Result<Vec<u8>, ServiceError> {
+        let _ = payload;
+        Err(ServiceError::Unsupported(
+            "IR query is not supported by this handler".to_string(),
+        ))
+    }
 }
 
 /// The `jawnql status` metrics surface.
@@ -549,6 +573,16 @@ impl<H: ServiceHandler> ServiceCore<H> {
     /// The session registry (metadata views).
     pub fn registry(&self) -> &SessionRegistry {
         &self.registry
+    }
+
+    /// The wrapped handler (read-only; tests and embedded tools).
+    pub fn handler(&self) -> &H {
+        &self.handler
+    }
+
+    /// The wrapped handler (mutable; embedded tools).
+    pub fn handler_mut(&mut self) -> &mut H {
+        &mut self.handler
     }
 
     /// Record one query latency sample (transport loop supplies timings).
@@ -688,6 +722,20 @@ impl<H: ServiceHandler> ServiceCore<H> {
                         Ok(report) => Ok(Frame::new(Opcode::Result, frame.request_id, report)),
                         Err(error) => Ok(self.error_frame(frame.request_id, &error)),
                     },
+                    Err(error) => Ok(self.error_frame(frame.request_id, &error)),
+                },
+                Err(error) => Ok(self.error_frame(frame.request_id, &error)),
+            },
+            Opcode::Queue => match self.authenticated_payload(frame) {
+                Ok((_, body)) => match self.handler.queue(&body) {
+                    Ok(reply) => Ok(Frame::new(Opcode::Result, frame.request_id, reply)),
+                    Err(error) => Ok(self.error_frame(frame.request_id, &error)),
+                },
+                Err(error) => Ok(self.error_frame(frame.request_id, &error)),
+            },
+            Opcode::IrQuery => match self.authenticated_payload(frame) {
+                Ok((_, body)) => match self.handler.ir_query(&body) {
+                    Ok(reply) => Ok(Frame::new(Opcode::Result, frame.request_id, reply)),
                     Err(error) => Ok(self.error_frame(frame.request_id, &error)),
                 },
                 Err(error) => Ok(self.error_frame(frame.request_id, &error)),

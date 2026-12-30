@@ -258,6 +258,18 @@ pub fn decode_restore_report(bytes: &[u8]) -> Result<(u64, u64, bool), ServiceEr
     Ok((pages, size, verified))
 }
 
+fn decode_seq(bytes: &[u8]) -> Option<u64> {
+    if bytes.len() == 8 {
+        Some(u64::from_le_bytes(bytes.try_into().ok()?))
+    } else {
+        None
+    }
+}
+
+const QUEUE_JOBS: &str = "minion_jobs";
+const QUEUE_META: &str = "minion_meta";
+const QUEUE_ASSISTANTS: &str = "minion_assistants";
+
 /// An in-memory embedded handler: same wire bodies, no disk, for tests and
 /// the simulator.
 #[derive(Debug, Default)]
@@ -401,6 +413,169 @@ impl DurableHandler {
     }
 }
 
+impl DurableHandler {
+    fn pending_key(queue: &str) -> String {
+        format!("pending:{queue}")
+    }
+
+    /// Enqueue one Minion job in the durable encrypted store.
+    pub fn enqueue_job(&mut self, req: &crate::queue::EnqueueRequest) -> Result<u64, ServiceError> {
+        let mut attempts = 0u32;
+        loop {
+            let mut txn = self.store.begin(Isolation::Snapshot);
+            let seq = self
+                .store
+                .get(&mut txn, QUEUE_META, "seq")
+                .and_then(|b| decode_seq(&b))
+                .unwrap_or(0);
+            let id = seq + 1;
+            self.store
+                .put(&mut txn, QUEUE_META, "seq", id.to_le_bytes().to_vec());
+            let job = crate::queue::Job {
+                id,
+                queue: req.queue.clone(),
+                task: req.task.clone(),
+                args: req.args.clone(),
+                retries: req.retries,
+                attempts: 0,
+            };
+            self.store.put(
+                &mut txn,
+                QUEUE_JOBS,
+                &id.to_string(),
+                crate::queue::encode_job(&job),
+            );
+            let key = Self::pending_key(&req.queue);
+            let mut pending = self
+                .store
+                .get(&mut txn, QUEUE_META, &key)
+                .map(|b| crate::queue::decode_id_list(&b))
+                .unwrap_or_default();
+            pending.push(id);
+            self.store
+                .put(&mut txn, QUEUE_META, &key, crate::queue::encode_id_list(&pending));
+            match self.store.commit_txn(txn) {
+                Ok(_) => return Ok(id),
+                Err(e) if e.is_conflict() && attempts < 8 => {
+                    attempts += 1;
+                    continue;
+                }
+                Err(e) => return Err(map_durable(e)),
+            }
+        }
+    }
+
+    /// Reserve the oldest pending job from `queue`.
+    pub fn dequeue_job(&mut self, queue: &str) -> Result<Option<crate::queue::Job>, ServiceError> {
+        let key = Self::pending_key(queue);
+        let mut attempts = 0u32;
+        loop {
+            let mut txn = self.store.begin(Isolation::Snapshot);
+            let mut pending = self
+                .store
+                .get(&mut txn, QUEUE_META, &key)
+                .map(|b| crate::queue::decode_id_list(&b))
+                .unwrap_or_default();
+            if pending.is_empty() {
+                return Ok(None);
+            }
+            let id = pending.remove(0);
+            let job_bytes = self.store.get(&mut txn, QUEUE_JOBS, &id.to_string());
+            let Some(job_bytes) = job_bytes else {
+                self.store
+                    .put(&mut txn, QUEUE_META, &key, crate::queue::encode_id_list(&pending));
+                match self.store.commit_txn(txn) {
+                    Ok(_) => continue,
+                    Err(e) if e.is_conflict() && attempts < 8 => {
+                        attempts += 1;
+                        continue;
+                    }
+                    Err(e) => return Err(map_durable(e)),
+                }
+            };
+            let mut job = crate::queue::decode_job(&job_bytes)?;
+            job.attempts = job.attempts.saturating_add(1);
+            self.store.put(
+                &mut txn,
+                QUEUE_JOBS,
+                &id.to_string(),
+                crate::queue::encode_job(&job),
+            );
+            self.store
+                .put(&mut txn, QUEUE_META, &key, crate::queue::encode_id_list(&pending));
+            match self.store.commit_txn(txn) {
+                Ok(_) => return Ok(Some(job)),
+                Err(e) if e.is_conflict() && attempts < 8 => {
+                    attempts += 1;
+                    continue;
+                }
+                Err(e) => return Err(map_durable(e)),
+            }
+        }
+    }
+
+    /// Record an assistant/worker heartbeat.
+    pub fn assistant_record(
+        &mut self,
+        req: &crate::queue::AssistantRequest,
+    ) -> Result<(), ServiceError> {
+        let mut attempts = 0u32;
+        loop {
+            let mut txn = self.store.begin(Isolation::Snapshot);
+            self.store.put(
+                &mut txn,
+                QUEUE_ASSISTANTS,
+                &req.worker,
+                crate::queue::encode_assistant(req),
+            );
+            match self.store.commit_txn(txn) {
+                Ok(_) => return Ok(()),
+                Err(e) if e.is_conflict() && attempts < 8 => {
+                    attempts += 1;
+                    continue;
+                }
+                Err(e) => return Err(map_durable(e)),
+            }
+        }
+    }
+
+    /// Acknowledge or fail a job (failure requeues while the retry budget lasts).
+    pub fn finish_job(&mut self, req: &crate::queue::FinishRequest) -> Result<(), ServiceError> {
+        let mut attempts = 0u32;
+        loop {
+            let mut txn = self.store.begin(Isolation::Snapshot);
+            let key = req.id.to_string();
+            let job_bytes = self.store.get(&mut txn, QUEUE_JOBS, &key);
+            let Some(job_bytes) = job_bytes else {
+                return Ok(());
+            };
+            let job = crate::queue::decode_job(&job_bytes)?;
+            if req.ok || job.attempts > job.retries {
+                self.store.delete(&mut txn, QUEUE_JOBS, &key);
+            } else {
+                // Keep the job record for the retry; only the pending list moves.
+                let pkey = Self::pending_key(&job.queue);
+                let mut pending = self
+                    .store
+                    .get(&mut txn, QUEUE_META, &pkey)
+                    .map(|b| crate::queue::decode_id_list(&b))
+                    .unwrap_or_default();
+                pending.push(job.id);
+                self.store
+                    .put(&mut txn, QUEUE_META, &pkey, crate::queue::encode_id_list(&pending));
+            }
+            match self.store.commit_txn(txn) {
+                Ok(_) => return Ok(()),
+                Err(e) if e.is_conflict() && attempts < 8 => {
+                    attempts += 1;
+                    continue;
+                }
+                Err(e) => return Err(map_durable(e)),
+            }
+        }
+    }
+}
+
 impl ServiceHandler for DurableHandler {
     fn query(&mut self, payload: &[u8]) -> Result<Vec<u8>, ServiceError> {
         match decode_request(payload)? {
@@ -468,6 +643,49 @@ impl ServiceHandler for DurableHandler {
             report.pages,
             report.bytes,
             report.verified,
+        ))
+    }
+
+    fn queue(&mut self, payload: &[u8]) -> Result<Vec<u8>, ServiceError> {
+        let op = payload
+            .first()
+            .copied()
+            .ok_or_else(|| bad("empty queue body"))?;
+        match op {
+            crate::queue::QUEUE_ENQUEUE => {
+                let req = crate::queue::decode_enqueue(payload)?;
+                let id = self.enqueue_job(&req)?;
+                Ok(crate::queue::encode_enqueue_reply(id))
+            }
+            crate::queue::QUEUE_DEQUEUE => {
+                let queue = crate::queue::decode_dequeue(payload)?;
+                let job = self.dequeue_job(&queue)?;
+                Ok(crate::queue::encode_dequeue_reply(job.as_ref()))
+            }
+            crate::queue::QUEUE_ASSISTANT => {
+                let req = crate::queue::decode_assistant(payload)?;
+                self.assistant_record(&req)?;
+                Ok(crate::queue::ok_reply())
+            }
+            crate::queue::QUEUE_FINISH => {
+                let req = crate::queue::decode_finish(payload)?;
+                self.finish_job(&req)?;
+                Ok(crate::queue::ok_reply())
+            }
+            other => Err(bad(format!("unknown queue op {other}"))),
+        }
+    }
+
+    fn ir_query(&mut self, payload: &[u8]) -> Result<Vec<u8>, ServiceError> {
+        let (version, plan) = crate::queue::decode_ir_body(payload)?;
+        if version != crate::queue::IR_BODY_VERSION {
+            return Err(ServiceError::Unsupported(format!(
+                "IR body version {version} is not supported"
+            )));
+        }
+        let _ = plan;
+        Err(ServiceError::Unsupported(
+            "IR query execution awaits the query core (jawnql-planner/exec)".to_string(),
         ))
     }
 }
@@ -562,6 +780,38 @@ mod tests {
         assert_eq!(decode_value(&reply.payload).unwrap(), None);
         assert_eq!(core.status().queries, 2);
         assert_eq!(core.status().commits, 2);
+    }
+
+    #[test]
+    fn durable_queue_survives_reopen_and_retries() {
+        let path = temp_path("queue");
+        let key = [9u8; 32];
+        let req = crate::queue::EnqueueRequest {
+            queue: "minion".into(),
+            task: "folders_copy".into(),
+            args: b"[]".to_vec(),
+            retries: 1,
+        };
+        {
+            let mut handler = DurableHandler::open_default(&path, &key).unwrap();
+            assert_eq!(handler.enqueue_job(&req).unwrap(), 1);
+            let job = handler.dequeue_job("minion").unwrap().unwrap();
+            assert_eq!(job.id, 1);
+            assert_eq!(job.attempts, 1);
+            handler
+                .finish_job(&crate::queue::FinishRequest {
+                    id: 1,
+                    ok: false,
+                    result: vec![],
+                })
+                .unwrap();
+        }
+        let mut handler = DurableHandler::open_default(&path, &key).unwrap();
+        let job = handler.dequeue_job("minion").unwrap().unwrap();
+        assert_eq!(job.id, 1);
+        assert_eq!(job.attempts, 2);
+        assert!(handler.dequeue_job("minion").unwrap().is_none());
+        let _ = fs::remove_file(&path);
     }
 
     #[test]
