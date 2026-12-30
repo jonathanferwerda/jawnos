@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7926 - docs(studio): P4 live-gate Slice 3 attempt - engine busy patching, human gate outstanding (job 00000193)
 - v0.1.7925 - jawnql-storage: floor reopened WAL LSN at checkpoint high-water (702 remainder) Header-only WAL reopen scanned wal_lsn=0 below persisted checkpoint_lsn; new frames reused old LSNs and recovery skipped them (recovered 3 vs 4). Set wal_lsn=max(scan_lsn, checkpoint_lsn). Dennis's ignored jawnql-txn regression passes via --ignored; storage 25 tests + t/jawnql-storage-core.t 36/36 green. jawnql-txn un-ignore / job 702 close stays with Dennis.
 - v0.1.7924 - jawnql s12: reversible lost/stolen device-shun record + authority (job 00000717, partial)
 - v0.1.7923 - studio: P5 player source bridge wire - engine ring, push/silence command, manager forwarder, browser tap helper (job 00000806 partial)
