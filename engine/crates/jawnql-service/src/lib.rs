@@ -36,6 +36,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::path::PathBuf;
 
 #[cfg(feature = "service")]
 pub mod embedded;
@@ -47,6 +48,8 @@ pub mod ops;
 pub mod policy;
 #[cfg(feature = "service")]
 pub mod queue;
+#[cfg(feature = "service")]
+pub mod shun;
 #[cfg(feature = "service")]
 pub mod transport;
 
@@ -134,6 +137,8 @@ pub enum ServiceError {
     Transport(String),
     /// The handler does not implement this operation.
     Unsupported(String),
+    /// The peer identity is shunned (lost/stolen device).
+    Shunned(String),
 }
 
 impl ServiceError {
@@ -147,6 +152,7 @@ impl ServiceError {
             ServiceError::Handler(_) => "SVC_HANDLER_ERROR",
             ServiceError::Transport(_) => "SVC_TRANSPORT",
             ServiceError::Unsupported(_) => "SVC_UNSUPPORTED",
+            ServiceError::Shunned(_) => "SVC_SHUNNED",
         }
     }
 }
@@ -161,6 +167,7 @@ impl fmt::Display for ServiceError {
             ServiceError::Handler(msg) => write!(f, "handler error: {}", msg),
             ServiceError::Transport(msg) => write!(f, "transport: {}", msg),
             ServiceError::Unsupported(msg) => write!(f, "unsupported: {}", msg),
+            ServiceError::Shunned(identity) => write!(f, "shunned: peer identity {} is shunned", identity),
         }
     }
 }
@@ -567,6 +574,8 @@ pub struct ServiceCore<H: ServiceHandler> {
     conflicts: u64,
     auth_failures: u64,
     latencies_ms: Vec<u64>,
+    shun: crate::shun::ShunIdentities,
+    shun_file: Option<PathBuf>,
 }
 
 impl<H: ServiceHandler> ServiceCore<H> {
@@ -580,7 +589,48 @@ impl<H: ServiceHandler> ServiceCore<H> {
             conflicts: 0,
             auth_failures: 0,
             latencies_ms: Vec::new(),
+            shun: crate::shun::ShunIdentities::empty(),
+            shun_file: None,
         }
+    }
+
+    /// Enforce the active shun snapshot at `path` on future Peer envelopes
+    /// (re-read on each Peer so the manager's snapshot is picked up without a
+    /// restart; a missing file is no shuns, a read error keeps the last set).
+    pub fn with_shun_file(mut self, path: impl Into<PathBuf>) -> Self {
+        let path = path.into();
+        if let Ok(shun) = crate::shun::ShunIdentities::load(&path) {
+            self.shun = shun;
+        }
+        self.shun_file = Some(path);
+        self
+    }
+
+    /// Replace the in-memory shun identities (embedded/test use).
+    pub fn set_shun(&mut self, shun: crate::shun::ShunIdentities) {
+        self.shun = shun;
+    }
+
+    /// Reload the configured shun snapshot now.
+    pub fn reload_shun(&mut self) -> Result<(), String> {
+        if let Some(path) = &self.shun_file {
+            self.shun = crate::shun::ShunIdentities::load(path)?;
+        }
+        Ok(())
+    }
+
+    fn check_shun(&mut self, envelope: &[u8]) -> Result<(), ServiceError> {
+        if let Some(path) = &self.shun_file {
+            if let Ok(shun) = crate::shun::ShunIdentities::load(path) {
+                self.shun = shun;
+            }
+        }
+        for identity in crate::shun::extract_peer_identities(envelope) {
+            if self.shun.is_shunned(&identity) {
+                return Err(ServiceError::Shunned(identity));
+            }
+        }
+        Ok(())
     }
 
     /// The session registry (metadata views).
@@ -754,9 +804,12 @@ impl<H: ServiceHandler> ServiceCore<H> {
                 Err(error) => Ok(self.error_frame(frame.request_id, &error)),
             },
             Opcode::Peer => match self.authenticated_payload(frame) {
-                Ok((_, body)) => match self.handler.peer_envelope(&body) {
-                    Ok(reply) => Ok(Frame::new(Opcode::Result, frame.request_id, reply)),
+                Ok((_, body)) => match self.check_shun(&body) {
                     Err(error) => Ok(self.error_frame(frame.request_id, &error)),
+                    Ok(()) => match self.handler.peer_envelope(&body) {
+                        Ok(reply) => Ok(Frame::new(Opcode::Result, frame.request_id, reply)),
+                        Err(error) => Ok(self.error_frame(frame.request_id, &error)),
+                    },
                 },
                 Err(error) => Ok(self.error_frame(frame.request_id, &error)),
             },

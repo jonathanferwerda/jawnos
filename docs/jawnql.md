@@ -1133,3 +1133,30 @@ the Peer opcode and body. Remaining for slice 6 is unchanged: IrQuery
 executor (awaiting Fran), adaptive page cache in the daemon loop (storage
 cache-policy hook), Android Java wrapper around `--state-file`, and
 `jawnqld` bin staging in packaging.
+
+**Slice 6 service part 8 (2026-12-29, job 706, branch `agent/jawnql-service`).**
+Shun enforcement in jawnqld peer connections (slice 12 remainder):
+
+- `shun.rs`: `ShunIdentities` snapshot (one strong identity per line;
+  signatorial/paired_uuid/peer_uuid/machine_uuid/mac/uuid; `key=value` and
+  `#` comments accepted; case-insensitive) and `extract_peer_identities`
+  reading `from`/`to` from the `JQPEER1` header without a `SyncKey`.
+- `ServiceCore` carries an optional `--shun-file` snapshot, re-reads it on
+  each `Peer` frame (missing file = no shuns, read error keeps the last set),
+  and refuses a shunned identity with `SVC_SHUNNED` before
+  `peer_envelope`. `jawnqld --shun-file PATH` wires it; the wrapper API
+  `ServiceCore::with_shun_file`/`set_shun`/`reload_shun` is public.
+- The authority stays Garth's `device_identity_shunned()` in
+  `lib/JawnOS/Domain/Device.pm`; the manager/peer proxy exports the active
+  snapshot file and still checks at the signed-peer edge (asked Garth to
+  confirm the export filename/format; no edits to his files from this part).
+  `docs/jawnql-service.md` documents the snapshot file and refusal.
+
+Tests: 35 `jawnql-service` lib tests (snapshot parsing, header extraction,
+ServiceCore refusal/allow/cleared snapshot), 2 `jawnqld` bin tests and 5
+daemon integration tests (including a live daemon with `--shun-file`
+refusing a shunned Peer envelope). `t/jawnql-service.t` updated. Remaining
+for slice 6: IrQuery executor (awaiting Fran's query core), adaptive page
+cache in the daemon loop (awaiting the storage cache-policy hook), Android
+Java wrapper around `--state-file`, `jawnqld` bin staging in packaging, and
+the Perl snapshot export filename from Garth.

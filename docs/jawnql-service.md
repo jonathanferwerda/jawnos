@@ -16,7 +16,7 @@ house key:
 jawnqld --db PATH --key-file PATH [--socket PATH]
         [--device-class server|member|leaf]
         [--power mains|charging|battery:<percent>]
-        [--state-file PATH] [--json]
+        [--state-file PATH] [--shun-file PATH] [--json]
 jawnqld --version | --help
 ```
 
@@ -33,6 +33,9 @@ jawnqld --version | --help
   maintenance/interactive compression to mains or charging.
 - `--power` — `mains`/`ac`, `charging`, `battery` or `battery:<percent>`.
 - `--state-file PATH` — write the phone foreground-service state file below.
+- `--shun-file PATH` — active shunned identity snapshot (see below); a
+  `Peer` envelope naming a shunned `from`/`to` identity is refused with
+  `SVC_SHUNNED` before the handler sees it.
 - `--json` — readiness line as JSON on stderr.
 
 At start the daemon takes the exclusive `<db>.lock`, opens the encrypted
@@ -81,7 +84,7 @@ splits. Every reply echoes the request id.
 | `Commit` | 4 | request | Write body; reply `u64 commit id`. |
 | `Status` | 5 | request | Reply 13 little-endian `u64` counters: sessions, queries, commits, conflicts, auth_failures, wal_bytes, cache_hits, cache_misses, fsyncs, wakeups, p50_ms, p95_ms, p99_ms. |
 | `Result` | 6 | reply | Success payload. |
-| `Error` | 7 | reply | Payload `code\0message`; codes include `SVC_FRAME_TOO_LARGE`, `SVC_BAD_FRAME`, `SVC_UNKNOWN_OPCODE`, `SVC_UNAUTHORIZED`, `SVC_HANDLER_ERROR`, `SVC_TRANSPORT`, `SVC_UNSUPPORTED`, `SVC_DB_LOCKED`, `SVC_RESTORE_LIVE_DB`, `SVC_PLATFORM_UNSUPPORTED`. |
+| `Error` | 7 | reply | Payload `code\0message`; codes include `SVC_FRAME_TOO_LARGE`, `SVC_BAD_FRAME`, `SVC_UNKNOWN_OPCODE`, `SVC_UNAUTHORIZED`, `SVC_HANDLER_ERROR`, `SVC_TRANSPORT`, `SVC_UNSUPPORTED`, `SVC_SHUNNED`, `SVC_DB_LOCKED`, `SVC_RESTORE_LIVE_DB`, `SVC_PLATFORM_UNSUPPORTED`. |
 | `Bye` | 8 | request | Close the session. |
 | `Backup` | 9 | request | Online backup to a destination path. |
 | `Restore` | 10 | request | Restore a backup to a new database path. |
@@ -134,6 +137,20 @@ These bodies are after the auth prefix.
   TLS edge; the Perl sync/peer process proxies frames to each peer's local
   `jawnqld` socket. No frame chunking in v1 (16 MiB payload cap; repl caps
   batches and oversized feed/outbox data stays in the durable segments).
+
+### Shun enforcement (lost/stolen device)
+
+The authority is `device_identity_shunned()` in `lib/JawnOS/Domain/Device.pm`
+(active `device_shun` settings rows for `lost`/`stolen`, not cleared, not
+expired). The manager/peer proxy exports the active strong identity keys
+(`signatorial`, `paired_uuid`, `peer_uuid`, `machine_uuid`, `mac`, `uuid`)
+to the snapshot file passed as `--shun-file`: one identity per line, optional
+`key=value`, `#` comments, case-insensitive. The service re-reads the file on
+each `Peer` frame (a missing file means no active shuns; a read error keeps
+the last snapshot), extracts `from`/`to` from the `JQPEER1` header without
+holding a `SyncKey`, and answers `SVC_SHUNNED` before `peer_envelope` is
+called. The Perl signed-peer edge still calls `device_identity_shunned()`
+before proxying, so the shun holds at both boundaries.
 
 ## Phone foreground-service state file
 

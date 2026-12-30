@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7945 - jawnql slice 6 part 8: shun enforcement in jawnqld peer connections - shun.rs: ShunIdentities snapshot parser and JQPEER1 from/to extraction   without a SyncKey. - ServiceCore --shun-file enforcement on Peer=13 (SVC_SHUNNED before   peer_envelope, snapshot re-read each frame); jawnqld --shun-file; docs and   tests updated. Authority stays Device.pm device_identity_shunned(); Garth   to confirm the exported snapshot path (no edits to his files).
 - v0.1.7944 - jawnql slice 5: scorecard remainder and FTS switch coordination note
 - v0.1.7943 - studio P5 tail: live delegation send over the authenticated session + two-engine verification (job 00000800)
 - v0.1.7942 - docs(a11y): app provider/packaging trace + JNI mapping; accessibility-expand merged (job 00000812, web-a812)

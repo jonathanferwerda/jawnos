@@ -20,7 +20,8 @@ jawnqld — the local jawnql database service
 usage:
   jawnqld --db PATH --key-file PATH [--socket PATH]
           [--device-class server|member|leaf] [--key-hex HEX]
-          [--power mains|charging|battery:<percent>] [--state-file PATH] [--json]
+          [--power mains|charging|battery:<percent>] [--state-file PATH]
+          [--shun-file PATH] [--json]
   jawnqld --version | --help
 
 The daemon takes the exclusive <db>.lock, opens the encrypted store with the
@@ -40,6 +41,7 @@ struct Args {
     device_class: DeviceClass,
     power: PowerState,
     state_file: Option<PathBuf>,
+    shun_file: Option<PathBuf>,
     json: bool,
     help: bool,
     version: bool,
@@ -72,6 +74,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         device_class: DeviceClass::Member,
         power: PowerState::Mains,
         state_file: None,
+        shun_file: None,
         json: false,
         help: false,
         version: false,
@@ -109,6 +112,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
                 }
                 "power" => out.power = parse_power(&value_for(name)?)?,
                 "state-file" => out.state_file = Some(PathBuf::from(value_for(name)?)),
+                "shun-file" => out.shun_file = Some(PathBuf::from(value_for(name)?)),
                 other => return Err(format!("unknown option --{other}")),
             }
         } else {
@@ -179,6 +183,9 @@ fn run(args: &[String]) -> Result<String, (u8, String)> {
     };
 
     let mut core = ServiceCore::new(handler, transport::os_seed());
+    if let Some(path) = &parsed.shun_file {
+        core = core.with_shun_file(path);
+    }
     let ready = if parsed.json {
         format!(
             "{{\"ok\":true,\"pid\":{},\"db\":\"{}\",\"socket\":\"{}\",\"device_class\":\"{}\",\"cache_bytes\":{},\"maintenance_allowed\":{},\"lock\":\"{}\"}}\n",
@@ -247,6 +254,8 @@ mod tests {
             "battery:15".to_string(),
             "--state-file".to_string(),
             "/tmp/jawnqld.state".to_string(),
+            "--shun-file".to_string(),
+            "/tmp/jawnql-shun.list".to_string(),
             "--json".to_string(),
         ];
         let parsed = parse_args(&args).unwrap();
@@ -255,6 +264,7 @@ mod tests {
         assert!(parsed.json);
         assert_eq!(parsed.socket, None);
         assert_eq!(parsed.state_file, Some(std::path::PathBuf::from("/tmp/jawnqld.state")));
+        assert_eq!(parsed.shun_file, Some(std::path::PathBuf::from("/tmp/jawnql-shun.list")));
         let help = parse_args(&["--help".to_string()]).unwrap();
         assert!(help.help);
         assert_eq!(parse_power("mains").unwrap(), PowerState::Mains);

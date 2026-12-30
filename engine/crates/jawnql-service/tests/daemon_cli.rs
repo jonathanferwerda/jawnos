@@ -154,6 +154,62 @@ fn daemon_writes_the_foreground_state_file() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+fn peer_envelope(from: &str, to: &str) -> Vec<u8> {
+    let mut out = b"JQPEER1\0".to_vec();
+    out.push(1);
+    out.extend_from_slice(&0u64.to_le_bytes());
+    out.extend_from_slice(&0u64.to_le_bytes());
+    for value in [from, to] {
+        out.extend_from_slice(&(value.len() as u32).to_le_bytes());
+        out.extend_from_slice(value.as_bytes());
+    }
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&[0u8; 32]);
+    out
+}
+
+#[test]
+fn daemon_rejects_a_shunned_peer_envelope() {
+    let dir = temp_dir("shun");
+    let db = dir.join("house.jawnql");
+    let sock = dir.join("jawnqld.sock");
+    let shun_file = dir.join("shun.list");
+    fs::write(&shun_file, "bad-peer\n").unwrap();
+    let key_hex = "77".repeat(32);
+    let bin = env!("CARGO_BIN_EXE_jawnqld");
+
+    let mut child = Command::new(bin)
+        .arg("--db")
+        .arg(&db)
+        .arg("--key-hex")
+        .arg(&key_hex)
+        .arg("--socket")
+        .arg(&sock)
+        .arg("--shun-file")
+        .arg(&shun_file)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn jawnqld");
+    wait_for_socket(&mut child, &sock);
+    let mut client = transport::connect(&sock).expect("connect");
+    let (session, token) = client.hello("proxy").expect("hello");
+
+    let bad = peer_envelope("BAD-PEER", "hub");
+    let err = client.peer_envelope(session, &token, &bad).unwrap_err();
+    assert!(err.to_string().contains("SVC_SHUNNED"), "err: {err}");
+
+    let good = peer_envelope("good-peer", "hub");
+    let err = client.peer_envelope(session, &token, &good).unwrap_err();
+    assert!(err.to_string().contains("SVC_UNSUPPORTED"), "err: {err}");
+
+    let _ = client.bye(session, &token);
+    drop(client);
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn version_and_help_surface() {
     let bin = env!("CARGO_BIN_EXE_jawnqld");
