@@ -550,6 +550,12 @@ fn control_placeholder(element: &Element) -> Option<String> {
     }
 }
 
+/// The caret position (character index) baked into a live layout snapshot
+/// for the focused text-entry control.
+fn control_caret(element: &Element) -> Option<usize> {
+    element.attr("data-jawnos-live-caret")?.trim().parse::<usize>().ok()
+}
+
 /// The text a form control paints inside its box (input value/label, select
 /// option); `None` for controls that paint their own children or a check mark.
 fn control_label(element: &Element) -> Option<String> {
@@ -2462,6 +2468,27 @@ impl<'a> Layout<'a> {
                     ));
                 }
                 height = scale * (GLYPH_HEIGHT + 1);
+            }
+            if paints {
+                if let Some(caret) = control_caret(element) {
+                    let scale = style.font_scale;
+                    let prefix: String = if placeholder {
+                        String::new()
+                    } else {
+                        label.chars().take(caret).collect()
+                    };
+                    let offset = if prefix.is_empty() {
+                        0
+                    } else {
+                        text::engine_for(style.font_family_css.as_str()).width(&prefix, scale)
+                    };
+                    let caret_x = (content_x + offset)
+                        .clamp(content_x, content_x + (content_width - 1).max(0));
+                    children.push(Node::fill(
+                        Rect::new(caret_x, content_y, 1, (scale * GLYPH_HEIGHT).max(1)),
+                        style.color,
+                    ));
+                }
             }
             height
         } else if style.display == Display::Flex {
@@ -7397,6 +7424,36 @@ mod tests {
         let checkbox_doc = parse("<input type=\"checkbox\" placeholder=\"ignored\">");
         let scene = render_scene(&checkbox_doc, &sheet, 20, 20);
         assert!(scene_text_nodes(&scene).is_empty(), "checkbox paints no placeholder");
+    }
+
+    #[test]
+    fn focused_control_paints_focus_ring_and_caret_from_live_dom() {
+        use crate::dom::Dom;
+        let mut dom = Dom::parse("<input id=\"f\">");
+        let f = dom.get_element_by_id("f").unwrap();
+        assert!(dom.focus(f));
+        let document = dom.to_document();
+        let sheet = StyleSheet::parse("input { margin: 4px; }");
+        let frame = render_frame(&document, &sheet, 160, 24);
+        let ring = Color::rgba(26, 115, 232, 255);
+        assert_eq!(frame.pixel(2, 2), ring, "focus ring wraps the border box");
+        // content starts at margin 4 + border 1 + padding 2 = 7
+        assert_eq!(frame.pixel(7, 7), Color::BLACK, "caret at the start of an empty field");
+        let scene = render_scene(&document, &sheet, 160, 24);
+        assert!(scene_text_nodes(&scene).is_empty());
+
+        let mut dom = Dom::parse("<div id=\"box\"><input id=\"f\"></div>");
+        let f = dom.get_element_by_id("f").unwrap();
+        assert!(dom.focus(f));
+        let document = dom.to_document();
+        let sheet = StyleSheet::parse(
+            "div { width: 200px; height: 40px; }\
+             div:focus-within { background: #00ff00; }\
+             input:focus-visible { background: #ff0000; }",
+        );
+        let frame = render_frame(&document, &sheet, 220, 60);
+        assert_eq!(frame.pixel(150, 5), Color::rgba(0, 255, 0, 255), "focus-within on the ancestor");
+        assert_eq!(frame.pixel(2, 2), Color::rgba(255, 0, 0, 255), "author :focus-visible rule wins over the UA box");
     }
 
     #[test]

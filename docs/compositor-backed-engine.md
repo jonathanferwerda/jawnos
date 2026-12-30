@@ -5166,9 +5166,18 @@ compiled for Android.
   file/buttons) paint no placeholder. The default UA box sizes
   (`apply_form_control_ua`), Tab/Shift+Tab focus order and the IME composition
   commit path were already pinned in `style.rs`/`forms.rs`. Test:
-  `form_controls_paint_placeholders_in_a_muted_colour`. Remaining for A4.13:
-  the UA focus ring/caret paint and host preedit end to end to the focused
-  control.
+  `form_controls_paint_placeholders_in_a_muted_colour`.
+- **A4.13 focus ring and caret landed 2026-12-30 (job 00000886 remainder):**
+  `Dom::to_document` bakes the live active element and caret position as
+  snapshot attributes (`data-jawnos-live-focus`/`-focus-within`/`-caret`) on
+  the element and its ancestors; `css.rs` `ElementTreeTarget` now resolves
+  `:focus`/`:focus-visible`/`:focus-within` from them, `style.rs`
+  `apply_form_control_ua` gives a focused `input`/`textarea`/`select`/`button`
+  the 2px #1a73e8 UA focus ring (an outline, overridable by author CSS) and
+  `layout.rs` `control_caret` paints a 1px caret bar at the selection start in
+  the focused control. Test:
+  `focused_control_paints_focus_ring_and_caret_from_live_dom`. Remaining for
+  A4.13: host preedit/commit end to end to the focused control.
 
 ### A4 next five slices (2) landed 2026-12-24
 

@@ -218,10 +218,12 @@ skipped; counts are regex matches / files containing at least one match):
 `jawn-web-dom` lays out the default UA box sizes (`input` text/checkbox/radio/
 range/color/file, `textarea`, `select`, `button` in `style.rs`
 `apply_form_control_ua`), paints a muted `placeholder` in an empty text-like
-`input` or `textarea`, and pins Tab/Shift+Tab focus order plus
-`compositionstart`/`compositionupdate`/`compositionend` IME routing to the
-focused control in `forms.rs` tests. Still open: the UA focus ring/caret paint
-and the host preedit path end to end.
+`input` or `textarea`, bakes the live active element/caret into the layout
+snapshot so `:focus`/`:focus-visible`/`:focus-within` resolve, draws a 2px
+#1a73e8 UA focus ring and a 1px caret in the focused control, and pins
+Tab/Shift+Tab focus order plus `compositionstart`/`compositionupdate`/
+`compositionend` IME routing to the focused control in `forms.rs` tests.
+Still open: the host preedit path end to end.
 
 **Reading of the matrix:** DOM/events, canvas 2D, WebSockets/fetch, storage and
 the house bridge are the non-negotiable core. Multimedia (RTC, capture, MSE,

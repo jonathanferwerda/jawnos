@@ -2023,6 +2023,15 @@ fn apply_form_control_ua(element: &Element, style: &mut ComputedStyle) {
         }
         _ => {}
     }
+    // A focused form control shows the UA focus ring (2px blue outline) unless
+    // the page cascade overrides it; the snapshot marks the live active element.
+    if matches!(element.tag.as_str(), "input" | "textarea" | "select" | "button")
+        && element.attr("data-jawnos-live-focus").is_some()
+    {
+        style.outline_style = BorderStyle::Solid;
+        style.outline_width = 2;
+        style.outline_color = Some(Color::rgba(26, 115, 232, 255));
+    }
 }
 
 fn parse_inset_shorthand(value: &str) -> Option<[Option<Length>; 4]> {

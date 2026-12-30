@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8176 - A4.13 form controls: resolve :focus/:focus-visible/:focus-within from the live DOM snapshot, paint a UA focus ring and a caret in the focused control (job 00000886 remainder; host preedit end to end still open)
 - v0.1.8175 - jawnql slice 3: JOIN (inner/left) and aggregate (GROUP BY/HAVING) execution through planner-to-executor lowering (job 00000897)
 - v0.1.8174 - engine: jawn-web A4.12 IndexedDB storage-policy gate Gate IndexedDb by the house storage policy through IndexedDbPolicy (Page::apply_policy maps StoragePolicy); a denied origin or ephemeral/strict profile returns IndexedDbError::NotAllowed and the async shim fires onerror with SecurityError. Adds a4_12_async_indexeddb.rs and t/2216 for open -> createObjectStore -> put/get/delete in a transaction -> abort rollback. Jawn-Job: 00000887
 - v0.1.8173 - jawnqld staging and daemon smoke test (job 00000911) build_jawnql.pl stages a required-features bin when its features are crate defaults (jawnqld under service) and passes the component feature; build-artifacts test updated. Adds t/jawnql-daemon-smoke.t: staged jawnqld on temp db/key/socket, jawnql status --socket --json, stop and restart reclaims socket/lock. Docs updated. Jawn-Job: 00000911

@@ -1730,6 +1730,29 @@ impl Dom {
                     element.scroll_top = scroll_top;
                     element.dom_node = child as u64;
                     self.bake_control_state(child, &mut element);
+                    // Live focus/selection markers for the layout snapshot:
+                    // `:focus-visible`/`:focus-within` matching, the UA focus
+                    // ring and the caret read these, keyed to the live DOM.
+                    if self.active_element == Some(child) {
+                        set_snapshot_attr(&mut element, "data-jawnos-live-focus", Some(""));
+                        if self.is_text_editable(child) {
+                            if let Some(selection) = self.selection(child) {
+                                set_snapshot_attr(
+                                    &mut element,
+                                    "data-jawnos-live-caret",
+                                    Some(&selection.start.to_string()),
+                                );
+                            }
+                        }
+                    } else if let Some(active) = self.active_element {
+                        if self.ancestors(active).iter().any(|&ancestor| ancestor == child) {
+                            set_snapshot_attr(
+                                &mut element,
+                                "data-jawnos-live-focus-within",
+                                Some(""),
+                            );
+                        }
+                    }
                     out.push(HtmlNode::Element(element));
                 }
                 NodeKind::Text(text) => out.push(HtmlNode::Text(text.clone())),

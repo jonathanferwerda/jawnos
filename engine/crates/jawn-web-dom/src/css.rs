@@ -756,6 +756,15 @@ impl SelectorTarget for ElementTreeTarget<'_> {
         self.element.attr(name)
     }
 
+    fn is_focused(&self) -> bool {
+        self.element.attr("data-jawnos-live-focus").is_some()
+    }
+
+    fn is_focus_within(&self) -> bool {
+        self.is_focused()
+            || self.element.attr("data-jawnos-live-focus-within").is_some()
+    }
+
     fn is_checked(&self) -> bool {
         self.element.attr("checked").is_some()
             || (self.element.tag == "option" && self.element.attr("selected").is_some())
