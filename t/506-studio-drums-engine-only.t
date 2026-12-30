@@ -48,8 +48,8 @@ like( $drums, qr/studioDom\('#studio_drums_sound option\[value="browser"\]'\)\.p
 	'the Browser option is locked when the engine exists' );
 
 # Every browser path is gated on there being no engine.
-like( $drums, qr/function studioDrumsPlay\(voice, when, velocity\) \{[\s\S]{0,200}?if \(studioDrumsEngineAvailable\(\)\) \{ return; \}/,
-	'a browser pad is impossible while an engine exists' );
+like( $drums, qr/function studioDrumsPlay\(voice, when, velocity\) \{[\s\S]{0,400}?if \(studioDrumsEngineAvailable\(\) && !\(typeof studioPlayerDrumsWanted === 'function' && studioPlayerDrumsWanted\(\)\)\) \{ return; \}/,
+	'a browser pad is impossible while an engine exists unless the player bridge carries it' );
 like( $drums, qr/function studioDrumsLiveRefused[\s\S]{0,200}?if \(studioDrumsEngineAvailable\(\)\) \{ studioDrumsLiveError\(message\); return; \}/,
 	'a refused live hit is surfaced, not re-voiced in the browser' );
 like( $drums, qr/function studioDrumsAuditionFallback\(voice, percent, message\) \{\s*\n\s*if \(studioDrumsEngineAvailable\(\)\) \{/,

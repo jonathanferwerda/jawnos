@@ -479,6 +479,7 @@ function studioDrumsBus() {
 		studioDrums.rec = ctx.createGain();
 		studioDrums.rec.gain.value = 0.9;
 		studioDrumsBuild(ctx);
+		if (typeof studioPlayerHookDrums === 'function') { studioPlayerHookDrums(); }
 	}
 	studioDrumsRouteSelection();
 	studioDrumsPatchDirect();
@@ -830,7 +831,9 @@ function studioDrumsRenderVoice(off, kit, name) {
 function studioDrumsPlay(voice, when, velocity) {
 	// With the engine present the kit is never sounded in the browser, so a pad
 	// that reaches here in spite of that stays silent rather than double-playing.
-	if (studioDrumsEngineAvailable()) { return; }
+	// The P5 player bridge is the exception: while the engine's player source is
+	// capturing, the browser kit renders the hit and Studio's tap forwards it.
+	if (studioDrumsEngineAvailable() && !(typeof studioPlayerDrumsWanted === 'function' && studioPlayerDrumsWanted())) { return; }
 	var ctx = studioDrums.ctx;
 	var buffer = studioDrums.buffers[voice];
 	if (!ctx || !buffer || !studioDrums.out) { return; }
@@ -1157,7 +1160,9 @@ function studioDrumsTrigger(voice, velocity, record) {
 	// transport stopped the engine's live kit is the kit's home, so a pad sounds
 	// on the UM2 rather than the browser's default sink; the browser buffer
 	// stands in only when the panel chose it or no engine is available.
-	if (studioDrums.sound === 'engine' && mixer && mixer['time'] && mixer['time']['engine_transport']) {
+	if (typeof studioPlayerDrumsWanted === 'function' && studioPlayerDrumsWanted()) {
+		studioDrumsPlay(voice, null, percent / 100);
+	} else if (studioDrums.sound === 'engine' && mixer && mixer['time'] && mixer['time']['engine_transport']) {
 		studioDrumsEngineHit(voice, percent);
 	} else if (studioDrumsEngineChosen() && studioDrumsLiveWanted()) {
 		studioDrumsLiveHit(voice, percent);

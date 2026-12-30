@@ -1,4 +1,4 @@
-# tests-for: engine/src/socket.rs lib/JawnOS/Audio/Engine.pm lib/JawnOS/Routes/manager_misc9.pm lib/JawnOS/Controller/manager_misc9.pm public/js/manager/studio/05_inputs.js engine/src/patchbay.rs docs/studio-audio-roadmap.md
+# tests-for: engine/src/socket.rs lib/JawnOS/Audio/Engine.pm lib/JawnOS/Routes/manager_misc9.pm lib/JawnOS/Controller/manager_misc9.pm public/js/manager/studio/05_inputs.js public/js/manager/studio.js public/js/manager/synth/01_engine.js public/js/manager/studio/11_drums.js engine/src/patchbay.rs docs/studio-audio-roadmap.md
 # covers:    P5 player source bridge (docs/studio-audio-roadmap.md, job 00000806):
 #            the patchbay's `player` source is bound to a monbus ring at patch
 #            start, the engine exposes a `player` push/silence command, the
@@ -21,6 +21,9 @@ my $engine  = read_file("$root/lib/JawnOS/Audio/Engine.pm");
 my $routes  = read_file("$root/lib/JawnOS/Routes/manager_misc9.pm");
 my $ctrl    = read_file("$root/lib/JawnOS/Controller/manager_misc9.pm");
 my $inputs  = read_file("$root/public/js/manager/studio/05_inputs.js");
+my $studio  = read_file("$root/public/js/manager/studio.js");
+my $synth   = read_file("$root/public/js/manager/synth/01_engine.js");
+my $drums   = read_file("$root/public/js/manager/studio/11_drums.js");
 my $doc     = read_file("$root/docs/studio-audio-roadmap.md");
 
 # --- the patchbay's player source is still the binding seam ------------------
@@ -69,6 +72,30 @@ like($inputs, qr/action: 'push', source: kind, pcm:/, 'sending the source id and
 
 # --- the roadmap records what landed and what is still open -----------------
 like($doc, qr/The player wire landed \(2026-12-29, job 00000806, partial/, 'the roadmap records the partial landing');
-like($doc, qr/Still open under the job: hooking the tap into the live/, 'and names what is still open');
+like($doc, qr/The live hook landed with the same change/, 'the roadmap records the live hook landing');
+
+# --- the live hooks and the suppression -------------------------------------
+like($inputs, qr/function studioPlayerSetActive\(kind, on\)/, 'the tap records active state per app');
+like($inputs, qr/jawnosSynth\.suppress\(on\)/, 'and suppresses the browser synth output while active');
+like($inputs, qr/function studioPlayerDrumsWanted\(/, 'the drum path asks whether the player carries it');
+like($inputs, qr/function studioPlayerHookSynth\(/, 'the synth graph hooks the tap');
+like($inputs, qr/function studioPlayerHookDrums\(/, 'the drum bus hooks the tap');
+like($inputs, qr/\.done\(function \(answer\) \{ studioPlayerSetActive\(kind, !!\(answer && answer\.ok\)\); \}\)/,
+	'an accepted push marks the app active');
+like($inputs, qr/studioPlayerSetActive\(kind, false\)/, 'a stopped tap restores the browser output');
+like($synth, qr/playerSuppress: false,/, 'the synth holds a player suppression flag');
+like($synth, qr/suppress: function \(on\) \{ S\.playerSuppress = !!on; engineSyncOutput\(\); \}/,
+	'the synth exports a suppress control');
+like($synth, qr/applyMute\(!S\.capture && \(\(S\.sound === 'engine' && S\.enginePlaying\) \|\| S\.playerSuppress\)\)/,
+	'the mute decision includes the player suppression');
+like($synth, qr/studioPlayerHookSynth\(\)/, 'the synth attach/init path hooks the tap');
+like($studio, qr/c\.synthTap = \{ node: node, gain: tap \};[\s\S]*?studioPlayerHookSynth\(\)/,
+	'the Studio channel attach hooks the synth tap');
+like($drums, qr/studioDrumsBuild\(ctx\);[\s\S]*?studioPlayerHookDrums\(\)/, 'the drum bus hooks the tap');
+like($drums, qr/studioDrumsEngineAvailable\(\) && !\(typeof studioPlayerDrumsWanted/, 'the browser kit renders while the player carries it');
+like($drums, qr/studioPlayerDrumsWanted\(\)\) \{\s*studioDrumsPlay\(voice, null, percent \/ 100\);\s*\}/,
+	'a pad hit goes through the browser tap while the player is active');
+like($doc, qr/The live tap hook and engine check landed|The live hook landed with the same change/, 'the roadmap records the live hook');
+like($doc, qr/Live\s*engine check \(2026-12-29, dev box/, 'and the live engine check result');
 
 done_testing();

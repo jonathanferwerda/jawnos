@@ -1499,10 +1499,21 @@ interleaved stereo f32 `pcm`; or `action: "silence"`) writes frames to the ring 
 `lib/JawnOS/Controller/manager_misc9.pm`) carry it from the page. The browser side
 (`public/js/manager/studio/05_inputs.js`) adds `studioPlayerTapStart`/`Stop`/`Channel`: a
 ScriptProcessor tap on the synth/drum bus copies interleaved stereo f32 blocks and posts them as
-base64 to `/manager/studio/player`. Still open under the job: hooking the tap into the live
-synth/drum play path and suppressing the browser WebAudio output while an engine player is
-capturing (the crates stay the transport app-bus renderer), and the live engine listening check —
-no live hearing result is claimed here. `t/2291` pins the wire, the forwarder and the route.
+base64 to `/manager/studio/player`. The live hook landed with the same change: `studioPlayerHookSynth()`
+starts the tap on `jawnosSynth.outputNode()` when the synth graph attaches, initialises or falls back
+to the browser, and `studioPlayerHookDrums()` starts it on `studioDrums.out` when the drum bus is
+built; while the engine's player ring accepts a push, `studioPlayerSetActive(kind, true)` mutes the
+browser synth output (`jawnosSynth.suppress`, keeping the voices rendering for the tap) and
+`studioPlayerDrumsWanted()` lets the browser kit render a hit through the tap instead of sending it
+to the transport/live kit, so a note or a hit is heard once, through the engine's player source on
+the engine clock. A refused push or a stop restores the browser output as the fallback. **Live
+engine check (2026-12-29, dev box, `engine/target/debug/jawn-audio --serve --backend null`, plan
+with a routed `player` source `synth`):** `patch` answered `player: "capturing"`; `player push` of
+a 512-frame 440 Hz stereo f32 block answered `ok, frames 512, accepted 512, dropped 0`; the patch
+status `levels.sources[0]` sampled 0.5 (the pushed amplitude) on the engine clock; an unknown
+source and malformed PCM were refused by name; `player silence` answered ok. The crates remain the
+transport app-bus renderer; this slice's player path carries the page-rendered synth/drum PCM.
+`t/2291` pins the wire, the forwarder, the route, the tap and the live hooks.
 
 **The voices are crates now (2026-11-24, in the tree; inert).** The synth and the drum machine
 are native Rust crates in the engine's workspace (`engine/crates/jawn-synth`,

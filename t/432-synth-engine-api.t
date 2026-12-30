@@ -126,8 +126,8 @@ like( $engine, qr/engineAllOff\(\);\s*\/\/ the browser take owns the live notes 
 	'turning capture on silences the engine once' );
 like( $engine, qr/applyMute\(false\);\s*\/\/ the take records post/, 'and makes the browser voices audible' );
 like( $engine, qr/else \{\s*engineSyncOutput\(\);\s*\}/, 'turning it off restores the normal Sound choice' );
-like( $engine, qr/applyMute\(!S\.capture && S\.sound === 'engine' && S\.enginePlaying\)/,
-	'every engine sync respects capture' );
+like( $engine, qr/applyMute\(!S\.capture && \(\(S\.sound === 'engine' && S\.enginePlaying\) \|\| S\.playerSuppress\)\)/,
+	'every engine sync respects capture and the player suppression' );
 like( $engine, qr/if \(S\.capture \|\| !engineLive\(\)\) \{ return; \}/,
 	'no live note reaches the engine while capturing' );
 my ($capture_body) = $engine =~ /function synthCapture\(on\) \{(.*?)\n\t\}/s;

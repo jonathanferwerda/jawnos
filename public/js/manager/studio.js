@@ -1050,6 +1050,7 @@ function studioAttachSynth(ch) {
 	tap.connect(c.live);
 	c.live.gain.value = 1;
 	c.synthTap = { node: node, gain: tap };
+	if (typeof studioPlayerHookSynth === 'function') { studioPlayerHookSynth(); }
 	// The channel is the live path now; the synth's own direct output would
 	// double it. Detach restores it (studioSynthPatchDirect).
 	studioSynthPatchDirect();

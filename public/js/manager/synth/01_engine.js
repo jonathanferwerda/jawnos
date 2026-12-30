@@ -152,6 +152,7 @@
 		engineWarned: false,
 		enginePoll: null,
 		muted: false,
+		playerSuppress: false,
 		capture: false   // a Studio take records the browser graph, not the engine
 	};
 
@@ -789,13 +790,14 @@
 	}
 
 	function engineSyncOutput() {
-		applyMute(!S.capture && S.sound === 'engine' && S.enginePlaying);
+		applyMute(!S.capture && ((S.sound === 'engine' && S.enginePlaying) || S.playerSuppress));
 	}
 
 	function engineFallback() {
 		S.enginePlaying = false;
 		S.enginePatchJson = null;
 		engineSyncOutput();
+		if (typeof studioPlayerHookSynth === 'function') { studioPlayerHookSynth(); }
 		if (!S.engineWarned) {
 			S.engineWarned = true;
 			console.warn('synth: the JawnOS engine did not take the synth; using the browser');
@@ -955,6 +957,10 @@
 		// silence the browser output while the engine renders the patch; the voices
 		// keep running, so voices() and the UI do not change
 		mute: function (on) { applyMute(!!on); },
+		// The P5 player bridge silence: mute the browser output while the engine's
+		// patchbay player source carries the app, keeping the voices rendering so
+		// the Studio tap can forward them.
+		suppress: function (on) { S.playerSuppress = !!on; engineSyncOutput(); },
 		noteOn: noteOn,
 		noteOff: noteOff,
 		allNotesOff: allNotesOff,
@@ -1251,6 +1257,7 @@
 		var Ctor = window.AudioContext || window.webkitAudioContext;
 		var ctx = (typeof studioAudio !== 'undefined' && studioAudio.ctx) ? studioAudio.ctx : (Ctor ? new Ctor() : null);
 		if (ctx) { window.jawnosSynth.attach(ctx, ctx.destination); }
+		if (typeof studioPlayerHookSynth === 'function') { studioPlayerHookSynth(); }
 	}
 
 	// The host a window open (or a restore) means: the one named, else the newest
@@ -1273,6 +1280,7 @@
 		var ctx = (typeof studioAudio !== 'undefined' && studioAudio.ctx) ? studioAudio.ctx : null;
 		if (!ctx) { if (!Ctor) { return null; } ctx = new Ctor(); }
 		jawnosSynth.attach(ctx, ctx.destination);
+		if (typeof studioPlayerHookSynth === 'function') { studioPlayerHookSynth(); }
 		synthBuildKeys();
 		synthBuildSeq();
 		synthPopulatePresets();

@@ -5471,12 +5471,12 @@ fn listen(&mut self, object: &Object) -> String {
                 // A full ring drops the oldest frames, which the producer
                 // counts; report both the frames accepted and the running drop
                 // count so a forwarder can see a stall instead of hiding it.
-                let accepted = ring.producer.push(&block);
+                let dropped_now = ring.producer.push(&block);
                 format!(
                     "{{\"ok\":true,\"source\":\"{}\",\"frames\":{},\"accepted\":{},\"dropped\":{}}}",
                     jawn_audio::loopback::json_escape(source),
                     frames,
-                    accepted,
+                    frames.saturating_sub(dropped_now),
                     ring.producer.dropped()
                 )
             }

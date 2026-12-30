@@ -634,6 +634,7 @@ function studioAttachSavedAppInputs() {
 // sound on its own clock through the plan's player source. The browser's own
 // WebAudio output stays as the fallback when no engine player is capturing.
 var studioPlayerTaps = {};
+var studioPlayerActive = { synth: false, drums: false };
 var studioPlayerPostFrames = 2048; // ~43 ms at 48 kHz per forward block
 var studioPlayerB64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
@@ -656,6 +657,7 @@ function studioPlayerTapStop(kind) {
 	var tap = studioPlayerTaps[kind];
 	if (!tap) { return; }
 	studioPlayerTaps[kind] = null;
+	studioPlayerSetActive(kind, false);
 	try { tap.node.disconnect(tap.processor); } catch (e) {}
 	try { tap.processor.disconnect(); } catch (e) {}
 	$.ajax({ url: '/manager/studio/player', type: 'POST', data: { action: 'silence', source: kind }, dataType: 'json' });
@@ -683,12 +685,45 @@ function studioPlayerTapStart(kind, node) {
 		pending = [];
 		pendingFrames = 0;
 		$.ajax({ url: '/manager/studio/player', type: 'POST',
-			data: { action: 'push', source: kind, pcm: studioPlayerBase64(new Uint8Array(joined.buffer)) }, dataType: 'json' });
+			data: { action: 'push', source: kind, pcm: studioPlayerBase64(new Uint8Array(joined.buffer)) }, dataType: 'json' })
+			.done(function (answer) { studioPlayerSetActive(kind, !!(answer && answer.ok)); });
 	};
 	try { node.connect(processor); } catch (e) { return null; }
 	try { processor.connect(ctx.destination); } catch (e) {}
 	studioPlayerTaps[kind] = { node: node, processor: processor };
 	return processor;
+}
+
+// When the engine's player ring accepts a push, the browser output is muted so
+// the app is heard once, through the engine's patchbay player source; a
+// refusal or a stop restores the browser graph as the fallback.
+function studioPlayerSetActive(kind, on) {
+	on = !!on;
+	if (studioPlayerActive[kind] === on) { return; }
+	studioPlayerActive[kind] = on;
+	if (kind === 'synth' && typeof jawnosSynth !== 'undefined' && jawnosSynth) {
+		if (typeof jawnosSynth.suppress === 'function') { jawnosSynth.suppress(on); }
+		else if (typeof jawnosSynth.mute === 'function') { jawnosSynth.mute(on); }
+	}
+}
+
+function studioPlayerDrumsWanted() { return !!studioPlayerActive.drums; }
+
+// Hook the live synth/drum outputs into the engine player tap. Called when the
+// synth graph attaches or its scene initialises, and when the drum bus is
+// built, so a note or a hit reaches the player ring on the live play path.
+function studioPlayerHookSynth() {
+	if (typeof jawnosSynth === 'undefined' || !jawnosSynth || typeof jawnosSynth.outputNode !== 'function') { return null; }
+	var node = jawnosSynth.outputNode();
+	if (!node) { return null; }
+	if (studioPlayerTaps.synth && studioPlayerTaps.synth.node === node) { return studioPlayerTaps.synth.processor; }
+	return studioPlayerTapStart('synth', node);
+}
+
+function studioPlayerHookDrums() {
+	if (typeof studioDrums === 'undefined' || !studioDrums || !studioDrums.out) { return null; }
+	if (studioPlayerTaps.drums && studioPlayerTaps.drums.node === studioDrums.out) { return studioPlayerTaps.drums.processor; }
+	return studioPlayerTapStart('drums', studioDrums.out);
 }
 
 // Tap the synth/drum app bus when a channel is attached to it, so the routed

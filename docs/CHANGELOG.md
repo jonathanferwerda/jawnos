@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7937 - studio: P5 player bridge live tap, browser suppression and engine check (job 00000806)
 - v0.1.7936 - docs(jawnql): slice10 dual-read shadow, mismatch report + rollback drill (job 00000710 remainder)
 - v0.1.7935 - Peasant loiter loop, team leader cycle, leader survey exemption and two trunk audit fixes
 - v0.1.7934 - docs(a11.2): record live-host measurement harness + per-machine gaps (job 00000331 partial, web-a112)
