@@ -913,7 +913,12 @@ crypto, page or query crate is linked.
   (order-preserving `encode_index_key` keys, sorted entry segment), and
   off-page values run the store compression policy (`Overflow` class:
   compressible values stored as self-describing frames with the codec id
-  in the overflow entry, others raw codec 0). Still
+  in the overflow entry, others raw codec 0). Persisted path indexes are
+  queryable storage-side (`path_index_lookup` exact key, `path_index_scan`
+  key prefix, `path_index_range` inclusive range, all in index order),
+  and dynamic fields read directly off stored documents
+  (`document_keys`/`document_field`/`document_has_field`, exact field
+  names with overflow resolution). Still
   remaining: planner-side index selection over that index, migration of existing JSON columns
   and `steps_*` views (schema/DataCatalog/DataQuery - Pedro's seam), the
   `JawnOS::DB` adapter (Fran's seam) and the jawnql bench side of the scorecard

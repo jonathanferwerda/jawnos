@@ -34,7 +34,7 @@ use jawnql_codec::jdoc::{
 };
 use jawnql_codec::{choose_compression, CodecId, CollectionClass, EncodedFrame};
 use jawnql_page::PageType;
-use jawnql_types::Value;
+use jawnql_types::{PathSegment, Value};
 
 use crate::row::encode_index_key;
 use crate::{StorageError, Store};
@@ -283,6 +283,82 @@ impl Store {
         }
         Ok(entries)
     }
+
+    /// Exact-key lookup over a persisted path index: document pages whose
+    /// indexed key equals `key` (in `encode_index_key` form), in index
+    /// (key) order. Planner-ready: the query layer passes its encoded
+    /// probe key and reads pages back through `read_document`.
+    pub fn path_index_lookup(
+        &self,
+        index_page: u64,
+        key: &[u8],
+    ) -> Result<Vec<u64>, StorageError> {
+        Ok(self
+            .read_path_index(index_page)?
+            .iter()
+            .filter(|e| e.key == key)
+            .map(|e| e.page)
+            .collect())
+    }
+
+    /// Prefix scan over a persisted path index: entries whose key bytes
+    /// start with `prefix` (e.g. a truncated `encode_index_key` probe for
+    /// prefix-compressed matching), in index order.
+    pub fn path_index_scan(
+        &self,
+        index_page: u64,
+        prefix: &[u8],
+    ) -> Result<Vec<PathIndexEntry>, StorageError> {
+        Ok(self
+            .read_path_index(index_page)?
+            .into_iter()
+            .filter(|e| e.key.starts_with(prefix))
+            .collect())
+    }
+
+    /// Inclusive key-range scan (`lo <= key <= hi`) over a persisted path
+    /// index, in index order.
+    pub fn path_index_range(
+        &self,
+        index_page: u64,
+        lo: &[u8],
+        hi: &[u8],
+    ) -> Result<Vec<PathIndexEntry>, StorageError> {
+        Ok(self
+            .read_path_index(index_page)?
+            .into_iter()
+            .filter(|e| e.key.as_slice() >= lo && e.key.as_slice() <= hi)
+            .collect())
+    }
+
+    /// The document's dynamic field names (the JDoc key table, sorted).
+    pub fn document_keys(&self, page: u64) -> Result<Vec<String>, StorageError> {
+        let (bytes, _pages) = self.read_segment_from(page)?;
+        let doc = Jdoc::open_default(&bytes).map_err(jdoc_storage_error)?;
+        Ok(doc.keys().iter().map(|k| k.to_string()).collect())
+    }
+
+    /// One dynamic field by exact field name (no path parsing: dots in
+    /// field names are literal), resolved through overflow if needed.
+    pub fn document_field(
+        &self,
+        page: u64,
+        field: &str,
+    ) -> Result<Option<Value>, StorageError> {
+        let (bytes, _pages) = self.read_segment_from(page)?;
+        let doc = Jdoc::open_default(&bytes).map_err(jdoc_storage_error)?;
+        let resolver = |reference: &OverflowRef| self.resolve_doc_overflow(reference);
+        doc.get(
+            &[PathSegment::Key(field.to_string())],
+            Some(&resolver),
+        )
+        .map_err(jdoc_storage_error)
+    }
+
+    /// Whether the document has a dynamic field with this exact name.
+    pub fn document_has_field(&self, page: u64, field: &str) -> Result<bool, StorageError> {
+        Ok(self.document_field(page, field)?.is_some())
+    }
 }
 
 #[cfg(test)]
@@ -396,6 +472,50 @@ mod tests {
             Some(Value::Text(big))
         );
         drop(reopened);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn path_index_lookup_scan_range_and_dynamic_fields() {
+        let path = temp_path("index-api");
+        let mut store = Store::create(&path, &key(), 0, crate::StoreOptions::default()).unwrap();
+        let mut docs = Vec::new();
+        for (name, n) in [("gamma", 3i64), ("alpha", 1), ("beta", 2)] {
+            let doc = Value::object_from(vec![
+                ("name".to_string(), Value::Text(name.to_string())),
+                ("n".to_string(), Value::Int(n)),
+            ]);
+            docs.push(store.put_document(&doc).unwrap());
+        }
+        store.commit().unwrap();
+        let pairs: Vec<(u64, &str)> = docs.iter().map(|&p| (p, "name")).collect();
+        let index_page = store.put_path_index(&pairs).unwrap();
+        store.commit().unwrap();
+
+        let key = |s: &str| encode_index_key(&[Some(Value::Text(s.to_string()))]);
+        assert_eq!(store.path_index_lookup(index_page, &key("beta")).unwrap(), vec![docs[2]]);
+        assert!(store.path_index_lookup(index_page, &key("delta")).unwrap().is_empty());
+        let prefix_hit = store.path_index_scan(index_page, &key("beta")[..3]).unwrap();
+        assert_eq!(prefix_hit.len(), 1);
+        assert_eq!(prefix_hit[0].page, docs[2]);
+        let ranged = store.path_index_range(index_page, &key("alpha"), &key("beta")).unwrap();
+        assert_eq!(
+            ranged.iter().map(|e| e.page).collect::<Vec<_>>(),
+            vec![docs[1], docs[2]]
+        );
+
+        // Dynamic fields over the stored documents themselves.
+        assert_eq!(
+            store.document_keys(docs[0]).unwrap(),
+            vec!["n".to_string(), "name".to_string()]
+        );
+        assert_eq!(
+            store.document_field(docs[0], "name").unwrap(),
+            Some(Value::Text("gamma".to_string()))
+        );
+        assert!(store.document_has_field(docs[0], "n").unwrap());
+        assert!(!store.document_has_field(docs[0], "missing").unwrap());
+        drop(store);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

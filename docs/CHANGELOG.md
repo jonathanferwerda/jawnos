@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8036 - jawnql slice 6b storage: path-index lookup/scan/range and dynamic field helpers (job 00000719 partial)
 - v0.1.8035 - jawnql-planner: apply supported DDL to catalog Slice 3 non-storage increment for assignment 00000785. Adds apply_ddl for CREATE TABLE, ALTER TABLE ADD COLUMN, CREATE INDEX (including simple partial/expression keys) and DROP TABLE/INDEX, with explicit errors for unsupported constraints. Persistence and executor integration remain.
 - v0.1.8034 - jawnql-service: lower read capability to query IR (slice 13, job 00000786)
 - v0.1.8033 - app: retire the old app sibling from agent_write; mobile_build dry-run test
