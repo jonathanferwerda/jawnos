@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-service engine/crates/jawnql-service/src/lib.rs
+# tests-for: engine/crates/jawnql-service engine/crates/jawnql-service/src/lib.rs engine/crates/jawnql-service/src/peer.rs
 # covers:    jawnql slice 6 part 1 (job 768, child of 706): length-prefixed
 #            binary framing with incremental decoding, per-process session
 #            tokens stored as hashes only, the ServiceHandler embedded-mode
@@ -35,6 +35,7 @@ my $embedded = slurp("$crate/src/embedded.rs");
 my $foreground = slurp("$crate/src/foreground.rs");
 my $ops = slurp("$crate/src/ops.rs");
 my $policy = slurp("$crate/src/policy.rs");
+my $peer = slurp("$crate/src/peer.rs");
 my $queue = slurp("$crate/src/queue.rs");
 my $shun = slurp("$crate/src/shun.rs");
 my $transport = slurp("$crate/src/transport.rs");
@@ -51,6 +52,9 @@ like($service_doc_text, qr/IrQuery/, 'the contract documents the IrQuery envelop
 like($service_doc_text, qr/`Peer`.*13|Peer.*opcode/is, 'the contract documents the Peer opcode');
 like($service_doc_text, qr/SVC_SHUNNED/, 'the contract documents shun refusal');
 like($service_doc_text, qr/--shun-file/, 'the contract documents the shun snapshot file');
+like($service_doc_text, qr/--node/, 'the contract documents the peer node flag');
+like($service_doc_text, qr/--sync-key-file/, 'the contract documents the peer sync key flag');
+like($service_doc_text, qr/PeerSyncHandler/, 'the contract documents the PeerSyncHandler wiring');
 like($service_doc_text, qr/state file.*atomic|atomic.*rename/is, 'the contract pins the atomic state-file write');
 like($cargo_toml, qr/^name = "jawnql-service"$/m, 'the crate manifest names jawnql-service');
 like($lib, qr/pub enum Opcode/, 'wire opcodes are defined');
@@ -103,8 +107,18 @@ like($lib, qr/fn restore\(&mut self, src: &str, dest: &str\)/, 'handler seam has
 like($lib, qr/pub fn error_frame\(/, 'the transport can frame protocol errors');
 like($lib, qr/pub p50_ms: u64/, 'status carries explicit p50/p95/p99 fields');
 
-like($cargo_toml, qr/^default\s*=\s*\["service"\]/m, 'service is the default feature');
+like($cargo_toml, qr/^default\s*=\s*\["service",\s*"peer"\]/m, 'service and peer are the default features');
 like($cargo_toml, qr/service\s*=\s*\["dep:jawnql-storage",\s*"dep:jawnql-txn"\]/, 'service gates the storage/txn deps');
+like($cargo_toml, qr/^peer\s*=\s*\["dep:jawnql-repl"\]/m, 'peer gates the repl dependency (service -> repl only)');
+like($cargo_toml, qr/jawnql-repl\s*=\s*\{[^}]*optional\s*=\s*true/, 'jawnql-repl is an optional dependency');
+ok(!(-f "$root/engine/crates/jawnql-repl/Cargo.toml" && slurp("$root/engine/crates/jawnql-repl/Cargo.toml") =~ /jawnql-service/), 'jawnql-repl never depends on jawnql-service');
+like($lib, qr/pub mod peer/, 'the peer module is exported behind the feature');
+like($peer, qr/pub struct PeerHandler/, 'PeerHandler wraps a ServiceHandler');
+like($peer, qr/fn peer_envelope/, 'PeerHandler handles the Peer opcode body');
+like($peer, qr/PeerSyncHandler::new/, 'PeerHandler delegates to jawnql_repl::PeerSyncHandler');
+like($peer, qr/fn map_repl_error/, 'ReplError maps to a service error');
+like($peer, qr/fn parse_sync_key/, 'sync key parsing accepts bytes, hex and secret');
+like($peer, qr/fn worker_handles_peer_opcode_through_service_core/, 'a test drives Peer=13 through ServiceCore');
 like($cargo_toml, qr/^\[\[bin\]\]\s*\nname\s*=\s*"jawnqld"/m, 'declares the jawnqld bin');
 like($cargo_toml, qr/required-features\s*=\s*\["service"\]/, 'the daemon bin is gated by the service feature');
 
@@ -172,6 +186,9 @@ like($main, qr/DbLock::acquire/, 'the daemon takes the exclusive database lock')
 like($main, qr/LocalServer::bind/, 'the daemon binds the local socket');
 like($main, qr/--state-file/, 'the daemon accepts a foreground state file');
 like($main, qr/--shun-file/, 'the daemon accepts a shun snapshot file');
+like($main, qr/--node/, 'the daemon accepts a peer node name');
+like($main, qr/--sync-key-file/, 'the daemon accepts a peer sync key file');
+like($main, qr/PeerHandler::new/, 'the daemon wraps the durable handler with PeerHandler');
 like($main, qr/with_shun_file/, 'the daemon enforces the shun snapshot');
 like($main, qr/ForegroundService::new/, 'the daemon starts the foreground controller');
 

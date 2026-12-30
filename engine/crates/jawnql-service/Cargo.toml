@@ -19,13 +19,17 @@ required-features = ["service"]
 # The local jawnqld daemon and its storage-backed embedded handler are the
 # service stack (docs/jawnql.md decision 16); enabled by default and excluded
 # with --no-default-features for a protocol-core-only build.
-default = ["service"]
+default = ["service", "peer"]
 service = ["dep:jawnql-storage", "dep:jawnql-txn"]
+# Optional signed peer replication wiring (service -> repl only; repl never
+# depends on service). Off with --no-default-features --features service.
+peer = ["dep:jawnql-repl"]
 
 [dependencies]
 jawnql-types = { path = "../jawnql-types" }
 jawnql-storage = { path = "../jawnql-storage", optional = true }
 jawnql-txn = { path = "../jawnql-txn", optional = true }
+jawnql-repl = { path = "../jawnql-repl", optional = true }
 
 [dev-dependencies]
 jawnql-page = { path = "../jawnql-page" }

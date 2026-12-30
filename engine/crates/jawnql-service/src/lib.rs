@@ -44,6 +44,8 @@ pub mod embedded;
 pub mod foreground;
 #[cfg(feature = "service")]
 pub mod ops;
+#[cfg(feature = "peer")]
+pub mod peer;
 #[cfg(feature = "service")]
 pub mod policy;
 #[cfg(feature = "service")]

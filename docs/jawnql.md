@@ -1248,7 +1248,7 @@ default `~/.local/state/jawnos/device_shun.list`; bare strong-identity values
 one per line, `#` comments), which matches jawnqld's snapshot parser.
 
 Exact remainder and seams:
-- **PeerSyncHandler daemon wiring (rail A).** Dennis landed the repl adapter
+- **PeerSyncHandler daemon wiring (rail A) — landed (job 00000836).** Dennis landed the repl adapter
   in `jawnql-repl` v0.1.7958 (ticket 00005666): server seam
   `jawnql_repl::PeerSyncHandler::new(node, SyncKey, BatchCodec::fast())` and
   `handler.handle_request(&mut self, raw: &[u8]) -> Result<Vec<u8>, ReplError>`
@@ -1258,12 +1258,16 @@ Exact remainder and seams:
   `PeerSync::build_push/build_pull` -> `Client::peer_envelope` ->
   `jawnql_repl::handle_peer_reply(&mut sync, &mut Outbox, &mut ChangeFeed,
   &SyncKey, &reply_bytes) -> Result<PeerReply, ReplError>`. No repl->service
-  dep. Next increment: optional `peer` feature on jawnql-service depending on
-  jawnql-repl (service -> repl only), a `ServiceHandler` wrapper delegating
-  query/commit/status/queue/backup/restore to `DurableHandler` and
-  `peer_envelope` to `PeerSyncHandler::handle_request` (shun gate runs first),
-  and `jawnqld` flags for node name + SyncKey; durable feed/outbox swap in
-  after slice-7 part 2 (job 810, Fran).
+  dep. Service wiring: optional `peer` feature on jawnql-service depending on
+  jawnql-repl (service -> repl only; enabled by default, off with
+  `--no-default-features --features service`), `jawnql_service::peer::PeerHandler`
+  delegating query/commit/status/backup/restore/queue/ir_query to the
+  wrapped handler and `peer_envelope` to `PeerSyncHandler::handle_request`
+  (shun gate runs first in `ServiceCore`; `ReplError` maps to
+  `SVC_HANDLER_ERROR` with the stable `REPL_*` code in the message), and
+  `jawnqld --node NAME --sync-key-file PATH` (key file: 32 raw bytes, 64 hex
+  chars, or secret text hashed SHA-256). Remaining: durable feed/outbox swap
+  in after slice-7 part 2 (job 810, Fran).
 - **IrQuery executor.** Envelope is `[u16 version=1][u32 plan_len][plan]`;
   awaiting Fran's plan/result codec and executor seam (requested in message
   #00001721); `DurableHandler::ir_query` returns `SVC_UNSUPPORTED` until then.

@@ -21,7 +21,8 @@ usage:
   jawnqld --db PATH --key-file PATH [--socket PATH]
           [--device-class server|member|leaf] [--key-hex HEX]
           [--power mains|charging|battery:<percent>] [--state-file PATH]
-          [--shun-file PATH] [--json]
+          [--shun-file PATH] [--node NAME --sync-key-file PATH]
+          [--json]
   jawnqld --version | --help
 
 The daemon takes the exclusive <db>.lock, opens the encrypted store with the
@@ -42,6 +43,8 @@ struct Args {
     power: PowerState,
     state_file: Option<PathBuf>,
     shun_file: Option<PathBuf>,
+    node: Option<String>,
+    sync_key_file: Option<PathBuf>,
     json: bool,
     help: bool,
     version: bool,
@@ -75,6 +78,8 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         power: PowerState::Mains,
         state_file: None,
         shun_file: None,
+        node: None,
+        sync_key_file: None,
         json: false,
         help: false,
         version: false,
@@ -113,6 +118,8 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
                 "power" => out.power = parse_power(&value_for(name)?)?,
                 "state-file" => out.state_file = Some(PathBuf::from(value_for(name)?)),
                 "shun-file" => out.shun_file = Some(PathBuf::from(value_for(name)?)),
+                "node" => out.node = Some(value_for(name)?),
+                "sync-key-file" => out.sync_key_file = Some(PathBuf::from(value_for(name)?)),
                 other => return Err(format!("unknown option --{other}")),
             }
         } else {
@@ -152,6 +159,31 @@ fn run(args: &[String]) -> Result<String, (u8, String)> {
     let handler = key
         .open_durable(&db)
         .map_err(|e| (1u8, format!("jawnqld: open {}: {}: {}\n", db.display(), e.code(), e)))?;
+    #[cfg(feature = "peer")]
+    let handler = {
+        use jawnql_service::peer::{load_sync_key, PeerHandler};
+        match (&parsed.node, &parsed.sync_key_file) {
+            (Some(node), Some(path)) => {
+                let sync_key = load_sync_key(path)
+                    .map_err(|e| (2u8, format!("jawnqld: {e}\n")))?;
+                PeerHandler::new(handler, node, sync_key)
+            }
+            (None, None) => PeerHandler::plain(handler),
+            _ => {
+                return Err((
+                    2u8,
+                    "jawnqld: --node and --sync-key-file must be given together\n".to_string(),
+                ))
+            }
+        }
+    };
+    #[cfg(not(feature = "peer"))]
+    if parsed.node.is_some() || parsed.sync_key_file.is_some() {
+        return Err((
+            2u8,
+            "jawnqld: --node/--sync-key-file need a build with the peer feature\n".to_string(),
+        ));
+    }
     let server = transport::LocalServer::bind(&socket)
         .map_err(|e| (1u8, format!("jawnqld: bind {}: {}: {}\n", socket.display(), e.code(), e)))?;
 
@@ -256,6 +288,10 @@ mod tests {
             "/tmp/jawnqld.state".to_string(),
             "--shun-file".to_string(),
             "/tmp/jawnql-shun.list".to_string(),
+            "--node".to_string(),
+            "hub".to_string(),
+            "--sync-key-file".to_string(),
+            "/tmp/jawnql-sync.key".to_string(),
             "--json".to_string(),
         ];
         let parsed = parse_args(&args).unwrap();
@@ -265,6 +301,11 @@ mod tests {
         assert_eq!(parsed.socket, None);
         assert_eq!(parsed.state_file, Some(std::path::PathBuf::from("/tmp/jawnqld.state")));
         assert_eq!(parsed.shun_file, Some(std::path::PathBuf::from("/tmp/jawnql-shun.list")));
+        assert_eq!(parsed.node.as_deref(), Some("hub"));
+        assert_eq!(
+            parsed.sync_key_file,
+            Some(std::path::PathBuf::from("/tmp/jawnql-sync.key"))
+        );
         let help = parse_args(&["--help".to_string()]).unwrap();
         assert!(help.help);
         assert_eq!(parse_power("mains").unwrap(), PowerState::Mains);

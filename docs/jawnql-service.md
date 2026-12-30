@@ -16,7 +16,8 @@ house key:
 jawnqld --db PATH --key-file PATH [--socket PATH]
         [--device-class server|member|leaf]
         [--power mains|charging|battery:<percent>]
-        [--state-file PATH] [--shun-file PATH] [--json]
+        [--state-file PATH] [--shun-file PATH]
+        [--node NAME --sync-key-file PATH] [--json]
 jawnqld --version | --help
 ```
 
@@ -36,6 +37,11 @@ jawnqld --version | --help
 - `--shun-file PATH` — active shunned identity snapshot (see below); a
   `Peer` envelope naming a shunned `from`/`to` identity is refused with
   `SVC_SHUNNED` before the handler sees it.
+- `--node NAME --sync-key-file PATH` — enable signed peer replication
+  (rail A; must be given together). `--node` is this node's peer name; the
+  key file holds 32 raw bytes, 64 hex characters, or a secret text hashed
+  with SHA-256 as the `SyncKey`. Without `--node` the `Peer` opcode stays
+  `SVC_UNSUPPORTED`.
 - `--json` — readiness line as JSON on stderr.
 
 At start the daemon takes the exclusive `<db>.lock`, opens the encrypted
@@ -129,14 +135,22 @@ These bodies are after the auth prefix.
   and currently returns `SVC_UNSUPPORTED`; the query-core executor and plan
   codec are the remaining integration.
 - **Peer (`Peer` opcode):** the authenticated body is raw `JQPEER1` envelope
-  bytes and the reply is the raw peer response envelope. It is opaque to
-  `jawnql-service`: the service does not parse the envelope or hold a
-  `SyncKey`, and it is accepted only after the normal local session token on
-  the owner-only local socket/named pipe. The existing house signed peer
-  connection (signatorial / `remote_machine`, port 8022) is the cross-machine
-  TLS edge; the Perl sync/peer process proxies frames to each peer's local
-  `jawnqld` socket. No frame chunking in v1 (16 MiB payload cap; repl caps
-  batches and oversized feed/outbox data stays in the durable segments).
+  bytes and the reply is the raw peer response envelope. The service core
+  does not parse the envelope; it enforces the local session token on the
+  owner-only local socket/named pipe and the shun snapshot first, then calls
+  the handler. Built with the optional `peer` feature (enabled by default;
+  `jawnql-service` depends on `jawnql-repl`, never the reverse), `jawnqld`
+  wraps its `DurableHandler` in `jawnql_service::peer::PeerHandler`:
+  query/commit/status/backup/restore/queue/ir_query delegate to the durable
+  handler and `peer_envelope` calls `jawnql_repl::PeerSyncHandler::handle_request`
+  (`PeerSyncHandler::new(node, key, BatchCodec::fast())`). A `ReplError` maps
+  to `SVC_HANDLER_ERROR` with its stable `REPL_*` code in the message
+  (`REPL_BAD_SIGNATURE`, `REPL_BAD_BATCH`, ...). A plain wrapper (no `--node`)
+  keeps `SVC_UNSUPPORTED`. The existing house signed peer connection
+  (signatorial / `remote_machine`, port 8022) is the cross-machine TLS edge;
+  the Perl sync/peer process proxies frames to each peer's local `jawnqld`
+  socket. No frame chunking in v1 (16 MiB payload cap; repl caps batches and
+  oversized feed/outbox data stays in the durable segments).
 
 ### Shun enforcement (lost/stolen device)
 
