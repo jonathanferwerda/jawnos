@@ -500,6 +500,13 @@ elsif ($cmd eq 'peasant') {
 			(defined $opt{'context'} ? (context_pct => $opt{'context'}) : ()),
 			(defined $opt{'name'} && length $opt{'name'} ? (name => $opt{'name'}) : ()));
 		fail(1, $err) if $err;
+		my $assign_lib = "$root/lib/JawnOS/Domain/AgentTeamsAssign.pm";
+		require $assign_lib if -f $assign_lib && !defined &subs::agent_team_waiting_reminder;
+		if (defined &subs::agent_team_waiting_reminder && ref $res eq 'HASH'
+			&& !$res->{'conscripted'} && !$res->{'stop'} && !$res->{'off_lease'}) {
+			my ($rem) = subs::agent_team_waiting_reminder($common, $who);
+			$res->{'waiting_reminder'} = $rem if ref $rem eq 'HASH';
+		}
 		my $msg = $res->{'stop'}
 			? "peasant $who stops loitering: " . ($res->{'reason'} // 'context full')
 			: $res->{'off_lease'}
@@ -513,6 +520,12 @@ elsif ($cmd eq 'peasant') {
 		my ($res, $err) = subs::agent_peasant_loiter_mark($common, $who,
 			(defined $opt{'context'} ? (context_pct => $opt{'context'}) : ()));
 		fail(1, $err) if $err;
+		my $assign_lib = "$root/lib/JawnOS/Domain/AgentTeamsAssign.pm";
+		require $assign_lib if -f $assign_lib && !defined &subs::agent_team_waiting_reminder;
+		if (defined &subs::agent_team_waiting_reminder) {
+			my ($rem) = subs::agent_team_waiting_reminder($common, $who);
+			$res->{'waiting_reminder'} = $rem if ref $rem eq 'HASH';
+		}
 		my $p = $res->{'peasant'} || {};
 		emit($res, 'peasant ' . (length($p->{'name'} // '') ? "$p->{'name'} ($p->{'agent'})" : $who)
 			. ' loitering' . ($res->{'team_id'} ? ' (team ' . $res->{'team_id'} . ')' : ''));

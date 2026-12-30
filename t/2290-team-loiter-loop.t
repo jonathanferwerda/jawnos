@@ -190,6 +190,75 @@ is($cy2->{'assigned_count'}, 0, 'no loitering member means no assignment');
 is($cy2->{'awaiting'}, 1, 'an empty cycle says loiter and await');
 is($cy2->{'wait'}, 1, 'wait is set for the leader loop');
 
+# ---- the lead status digest: what each agent is doing and who is loitering ---
+write_json("$base/jobs/00000850.json", { id => '00000850', title => 'status slice', status => 'building', paths => [ 'lib/Status.pm' ] });
+my ($stt) = subs::agent_team_create($common, id => 'status-team', leader => 'status-lead');
+ok(ref $stt eq 'HASH', 'status-team created') or diag($stt // '');
+subs::agent_team_add_member($common, 'status-team', 'status-busy', role => 'worker', name => 'Status Busy');
+subs::agent_team_add_member($common, 'status-team', 'status-idle', role => 'worker', name => 'Status Idle');
+subs::agent_peasant_register($common, agent => 'status-loop', name => 'Status Loop');
+subs::agent_peasant_take($common, 'status-loop', 'status-team', from => 'status-lead', notify => 0);
+subs::agent_team_add_member($common, 'status-team', 'status-loop', role => 'worker', name => 'Status Loop');
+subs::agent_peasant_loiter_mark($common, 'status-loop', context_pct => 40);
+my ($sbusy) = subs::agent_team_assign_job($common, 'status-team', from => 'status-lead', worker => 'status-busy', job => '00000850', text => 'work the status slice');
+ok(ref $sbusy eq 'HASH', 'status-busy assigned the status slice') or diag($sbusy // '');
+my $st_now = time();
+my ($st, $ste) = subs::agent_team_lead_status($common, 'status-team', agent => 'status-lead', now => $st_now + 125);
+ok(ref $st eq 'HASH' && !$ste, 'lead status answers') or diag($ste // '');
+is($st->{'team'}, 'status-team', 'lead status names the team');
+is($st->{'leader'}, 'status-lead', 'lead status names the leader');
+is($st->{'count'}, 3, 'lead status lists the three agents, not the lead');
+is($st->{'loitering_count'}, 1, 'lead status counts the one loitering agent');
+my ($lrow) = grep { $_->{'agent'} eq 'status-loop' } @{ $st->{'agents'} || [] };
+ok($lrow && $lrow->{'loitering'}, 'the loitering agent is marked loitering');
+ok($lrow->{'loitering_for'} >= 125 && $lrow->{'loitering_for'} <= 127, 'and its loitering duration is reported');
+is($lrow->{'loitering_text'}, '2m', 'the duration is formatted');
+is($lrow->{'context_pct'}, 40, 'and carries its context percentage');
+my ($brow) = grep { $_->{'agent'} eq 'status-busy' } @{ $st->{'agents'} || [] };
+ok($brow && @{ $brow->{'assignments'} || [] } == 1, 'the busy agent has one open assignment');
+is($brow->{'assignments'}[0]{'job'}, '00000850', 'naming its job');
+is($brow->{'assignments'}[0]{'state'}, 'queued', 'and its state');
+is($brow->{'assignments'}[0]{'title'}, 'status slice', 'and its title');
+my ($irow) = grep { $_->{'agent'} eq 'status-idle' } @{ $st->{'agents'} || [] };
+ok($irow && !$irow->{'loitering'} && !@{ $irow->{'assignments'} || [] }, 'the idle agent has no assignment and is not loitering');
+like($st->{'text'}, qr/team lead status: team status-team \(leader status-lead\): 3 agent\(s\)/, 'the text names the team and count');
+is($lrow->{'status'}, 'ready', 'the loitering member status is ready');
+like($st->{'text'}, qr/Status Loop \(status-loop\)/, 'the loitering row names the agent');
+like($st->{'text'}, qr/loitering for 2m \(context 40%\)/, 'the loitering row names the duration and context');
+like($st->{'text'}, qr/Status Busy \(status-busy\) \[busy\] job 00000850 queued \(status slice\)/, 'the busy row names its job');
+like($st->{'text'}, qr/Status Idle \(status-idle\) \[joined\] no job, waiting for one/, 'the idle row says it is waiting for a job');
+like($st->{'text'}, qr/loitering: Status Loop \(status-loop\) for 2m/, 'the text ends with the loitering summary');
+is($st->{'waiting_count'}, 2, 'the digest counts the two agents waiting for a job');
+like($st->{'text'}, qr/waiting for a job: Status Idle \(status-idle\), Status Loop \(status-loop\) \(loitering 2m\)/, 'and names every waiting agent');
+unlike($st->{'text'}, qr/^  status-lead/m, 'the lead itself is not listed as an agent');
+my ($self_st) = subs::agent_team_lead_status($common, 'status-team', now => $st_now + 125);
+is($self_st->{'count'}, 4, 'without an agent the digest includes the leader');
+my ($no_team_st, $no_team_err) = subs::agent_team_lead_status($common, '', agent => 'status-lead');
+ok(!defined $no_team_st && $no_team_err, 'lead status needs a team id');
+
+# ---- an idle team member reminds its leader it is waiting for a job ---------
+my ($rem1, $rem1e) = subs::agent_team_waiting_reminder($common, 'status-idle', now => $st_now, cooldown => 300);
+ok(ref $rem1 eq 'HASH' && !$rem1e, 'waiting reminder answers') or diag($rem1e // '');
+is($rem1->{'sent'}, 1, 'an idle member sends the leader a waiting reminder');
+my ($rm) = @{ $rem1->{'teams'} || [] };
+is($rm->{'team'}, 'status-team', 'for its team');
+is($rm->{'leader'}, 'status-lead', 'addressed to the leader');
+my @mails = subs::agent_team_scan_mail($common, 'status-team', 'status-lead');
+my ($wm) = grep { ($_->{'from'} // '') eq 'status-idle' } @mails;
+ok($wm, 'the leader has the reminder in its mailbox');
+is($wm->{'type'}, 'ready', 'as a ready note');
+like($wm->{'text'} // '', qr/Status Idle \(status-idle\) has no job and is waiting for a job on team status-team/, 'naming the agent and team');
+my ($rem2) = subs::agent_team_waiting_reminder($common, 'status-idle', now => $st_now + 10, cooldown => 300);
+is($rem2->{'sent'}, 0, 'a second reminder inside the cooldown is not sent');
+my ($rem3) = subs::agent_team_waiting_reminder($common, 'status-idle', now => $st_now + 301, cooldown => 300);
+is($rem3->{'sent'}, 1, 'a reminder after the cooldown is sent again');
+my ($rem_busy) = subs::agent_team_waiting_reminder($common, 'status-busy', now => $st_now);
+is($rem_busy->{'sent'}, 0, 'an agent with an open assignment does not remind');
+my ($rem_lead) = subs::agent_team_waiting_reminder($common, 'status-lead', now => $st_now);
+is($rem_lead->{'sent'}, 0, 'the leader does not remind itself');
+my ($rem_none) = subs::agent_team_waiting_reminder($common, 'not-on-a-team', now => $st_now);
+is($rem_none->{'sent'}, 0, 'an agent on no team does not remind');
+
 # ---- context estimate against the model window -------------------------------
 my $ctx = subs::coding_conversation_context('demo-conv',
 	config => { model => 'demo-model', thinking => '' },

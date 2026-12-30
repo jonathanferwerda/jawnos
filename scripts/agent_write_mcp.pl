@@ -642,11 +642,11 @@ sub refresh_wt_roots {
 	@roots = grep { length } @roots;
 	push @roots, $PRIMARY_REAL unless grep { $_ eq $PRIMARY_REAL } @roots;
 	
-    # extra sibling checkouts (jawnos-app, jawnos-website) + their worktrees
+    # extra sibling checkouts (jawnos-website) + their worktrees
     {
         my $house = dirname($PRIMARY_REAL);
         my @extra = split /:/, ($ENV{JAWNOS_EXTRA_ROOTS} // '');
-        push @extra, "$house/jawnos-app/termux-app", "$house/jawnos-website"
+        push @extra, "$house/jawnos-website"
             if defined $house && length $house;
         my %seen_repo;
         for my $repo (@extra) {
@@ -1328,7 +1328,7 @@ sub tool_list {
 		},
 		{
 			name => 'jawnos_team',
-			description => 'Durable leader/worker agent teams on the shared claim/job board (scripts/agent_teams.pl): dynamic roster, correlated assign/ack/result mailboxes, leases and wake. Actions: create (optional id, if_missing to reuse an existing team, and an optional leader; omit leader for a leaderless team), join (any runtime - Zed MCP, opencode, Coding thread or third-party IDE - adds itself to an existing team and notifies the leader), add (with leader+notify for the dynamic "you are leader" join piggyback), remove, leader (make a member, or this agent when member is omitted, the leader; adds it to the roster if absent and a stale leader drops the seat), status, roster, list, name (give this agent a unique human-readable name with name, or list active names and two recommended free names, one female and one male; names are used to address team and claim messages and show in the peasantry and team rosters), send, receive, wait (long-poll up to 600s, exempt from the survey budget, yields after the keep-warm slice for collection with jawnos_run {"job":...}; joins:N waits until N other agents have joined), ack, result, close, heartbeat, reap, cycle (run the leader cycle for a team: find its ready slices, assign one to each loitering member, clear their loitering mark and report awaiting so the lead loiters and awaits messages; id required, optional limit), peasant (op: register/park, await (park and bounded wait up to 1800s; a new team/leader message addressed to the worker wakes it), loiter, context/loop, list, take/conscript, return, heartbeat, reap, remove; register/await/loiter/context accept name and context), feedback (op add with text and optional kind and team id records a recommendation for the team system; op list reads them newest first, with optional kind, status and limit; op status sets open/addressed/dismissed for feedback_id with optional job link; op promote posts an ordinary board job labelled team-feedback for feedback_id, marks it addressed, and with queue:true also queues the job on the feedback team). Peasantry is the idle-worker pool merged into the Teams board; result/close returns a busy peasant to the pool. Team messages reuse the claim high/emergency piggyback and reach this thread at the next tool result; there is no mid-turn inject. Zed MCP and house Coding threads address the same roster via agent/thread/host. Pass worktree/cwd to target a checkout and scope on every call.',
+			description => 'Durable leader/worker agent teams on the shared claim/job board (scripts/agent_teams.pl): dynamic roster, correlated assign/ack/result mailboxes, leases and wake. Actions: create (optional id, if_missing to reuse an existing team, and an optional leader; omit leader for a leaderless team), join (any runtime - Zed MCP, opencode, Coding thread or third-party IDE - adds itself to an existing team and notifies the leader), add (with leader+notify for the dynamic "you are leader" join piggyback), remove, leader (make a member, or this agent when member is omitted, the leader; adds it to the roster if absent and a stale leader drops the seat), status, roster, list, name (give this agent a unique human-readable name with name, or list active names and two recommended free names, one female and one male; names are used to address team and claim messages and show in the peasantry and team rosters), send, receive, wait (long-poll up to 600s, exempt from the survey budget, yields after the keep-warm slice for collection with jawnos_run {"job":...}; joins:N waits until N other agents have joined), ack, result, close, heartbeat, reap, cycle (run the leader cycle for a team: find its ready slices, assign one to each loitering member, clear their loitering mark and report awaiting so the lead loiters and awaits messages; id required, optional limit), peasant (op: register/park, await (park and bounded wait up to 1800s; a new team/leader message addressed to the worker wakes it), loiter, context/loop, list, take/conscript, return, heartbeat, reap, remove; register/await/loiter/context accept name and context), feedback (op add with text and optional kind and team id records a recommendation for the team system; op list reads them newest first, with optional kind, status and limit; op status sets open/addressed/dismissed for feedback_id with optional job link; op promote posts an ordinary board job labelled team-feedback for feedback_id, marks it addressed, and with queue:true also queues the job on the feedback team). Peasantry is the idle-worker pool merged into the Teams board; result/close returns a busy peasant to the pool. Team messages reuse the claim high/emergency piggyback and reach this thread at the next tool result; there is no mid-turn inject. A team lead\'s blocking wait return or timeout appends the team status digest (what each agent is doing, who is loitering and for how long, who is waiting for a job); an idle team member with no job sends its leader a waiting reminder. Zed MCP and house Coding threads address the same roster via agent/thread/host. Pass worktree/cwd to target a checkout and scope on every call.',
 			inputSchema => {
 				type => 'object',
 				properties => {
@@ -1400,7 +1400,7 @@ sub tool_list {
 				. 'call), exists, or finish (exists and unchanged for quiet seconds, default 5). time: waits for seconds, '
 				. 'duration (90s, 5m, 1h30m) or at (epoch, ISO 8601 with Z/offset, or house-local YYYY-MM-DD HH:MM / HH:MM). '
 				. 'The result reports the elapsed seconds and condition detail; a timeout is a normal result naming the '
-				. 'condition. Prefer loitering over stopping while you wait.',
+				. 'condition. A team lead\'s loiter result appends the team status digest on every return or timeout (what each agent is doing, who is loitering and for how long, who is waiting for a job); a team member with no job reminds its team leader it is waiting for a job when its loiter ends. Prefer loitering over stopping while you wait.',
 			inputSchema => {
 				type => 'object',
 				properties => {
@@ -5605,6 +5605,59 @@ sub team_run {
 	return (tool_result($text, ($code == 0 && !$timed) ? 0 : 1), undef);
 }
 
+# --- team lead status on a loiter or team-wait return -----------------------
+# A team lead's loiter or team wait is a long sit over its agents. When the
+# wait returns or times out, append a short digest of the team (what each
+# agent is up to, who is loitering and for how long) so the lead sees the
+# team state at every wake instead of polling the roster. Best-effort: ''
+# when the agent leads no team or the team modules are absent.
+sub team_status_modules_ready {
+	return 1 if defined &subs::agent_team_agent_leads && defined &subs::agent_team_lead_status;
+	for my $mod (qw(AgentTeams.pm AgentTeamsAssign.pm)) {
+		my $p = "$REPO/lib/JawnOS/Domain/$mod";
+		eval { require $p; 1 } if -f $p;
+	}
+	return (defined &subs::agent_team_agent_leads && defined &subs::agent_team_lead_status) ? 1 : 0;
+}
+
+sub team_lead_status_text {
+	my ($common, $agent, $scope) = @_;
+	return '' unless defined $common && length $common && defined $agent && length $agent;
+	return '' unless -d "$common/agent-claims";
+	return '' unless team_status_modules_ready();
+	my $team = eval { subs::agent_team_agent_leads($common, $agent) };
+	$team = '' unless defined $team && !ref $team;
+	return '' unless length $team;
+	my ($st) = eval { subs::agent_team_lead_status($common, $team, agent => $agent) };
+	return '' unless ref $st eq 'HASH' && defined $st->{'text'} && length "$st->{'text'}";
+	my $text = "$st->{'text'}";
+	$text = privacy_filter_text($text, $scope) if defined $scope && length "$scope";
+	return $text;
+}
+
+sub append_team_lead_status {
+	my ($result, $common, $agent, $scope) = @_;
+	return $result unless ref $result eq 'HASH';
+	my $text = team_lead_status_text($common, $agent, $scope);
+	return $result unless length $text;
+	return $result unless ref $result->{'content'} eq 'ARRAY' && ref $result->{'content'}[0] eq 'HASH';
+	my $old = defined $result->{'content'}[0]{'text'} ? "$result->{'content'}[0]{'text'}" : '';
+	$result->{'content'}[0]{'text'} = length $old ? "$old\n\n$text" : $text;
+	return $result;
+}
+
+# A team member with no job reminds its team leader it is waiting for a job
+# when its loiter or wait ends: best-effort, cooldown inside the domain helper.
+sub team_member_waiting_reminder {
+	my ($common, $agent) = @_;
+	return unless defined $common && length $common && defined $agent && length $agent;
+	return unless -d "$common/agent-claims";
+	return unless team_status_modules_ready();
+	return unless defined &subs::agent_team_waiting_reminder;
+	eval { subs::agent_team_waiting_reminder($common, $agent) };
+	return;
+}
+
 # jawnos_team wraps scripts/agent_teams.pl. The MCP thread is one runtime on a
 # mixed Zed/Coding team: self is the MCP label+scope (the --from sender and the
 # mailbox/--agent identity), while add/remove/leader/status name a target
@@ -5684,7 +5737,13 @@ sub call_team_tool {
 			push @pargv, '--limit', "$args->{'limit'}";
 		}
 		push @pargv, '--notify' if $args->{'notify'} && "$args->{'notify'}" ne '0';
-		return team_run($root, $scope, @pargv);
+		my ($pres, $perr) = team_run($root, $scope, @pargv);
+		if ($op eq 'await' || $op eq 'park_and_wait') {
+			my $pcommon = loiter_git_common($root);
+			$pres = append_team_lead_status($pres, $pcommon, $self, $scope);
+			team_member_waiting_reminder($pcommon, $self);
+		}
+		return ($pres, $perr);
 	}
 
 	if ($do eq 'feedback') {
@@ -5771,7 +5830,13 @@ sub call_team_tool {
 	}
 	push @argv, '--if-missing' if $args->{'if_missing'} && "$args->{'if_missing'}" ne '0';
 
-	return team_run($root, $scope, @argv);
+	my ($tres, $terr) = team_run($root, $scope, @argv);
+	if ($do eq 'wait' || ($do eq 'receive' && exists $args->{'wait'})) {
+		my $tcommon = loiter_git_common($root);
+		$tres = append_team_lead_status($tres, $tcommon, $self, $scope);
+		team_member_waiting_reminder($tcommon, $self);
+	}
+	return ($tres, $terr);
 }
 
 # A claim belongs to a thread: the privacy scope id is the one per-thread
@@ -6029,6 +6094,11 @@ sub call_loiter_tool {
 		eval { subs::agent_team_lease_resume($common, $agent) };
 	}
 	die $died if defined $died;
+	if (@out) {
+		my $scope = privacy_scope_arg($args);
+		$out[0] = append_team_lead_status($out[0], $common, $agent, $scope);
+		team_member_waiting_reminder($common, $agent);
+	}
 	return @out;
 }
 

@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# tests-for: scripts/agent_write_mcp.pl lib/JawnOS/Domain/Loiter.pm lib/JawnOS/Domain/McpSurvey.pm lib/JawnOS/Domain/Loader.pm docs/agent-write-mcp.md
+# tests-for: scripts/agent_write_mcp.pl lib/JawnOS/Domain/Loiter.pm lib/JawnOS/Domain/McpSurvey.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/AgentTeamsAssign.pm docs/agent-write-mcp.md
 # covers:    the MCP jawnos_loiter tool and the Domain/Loiter.pm rules: durations
 #            and absolute times parse as documented; landing ticket states are
 #            live or terminal and the queue index/fallback lookup picks the
@@ -764,5 +764,96 @@ unlike(text($hnt), qr/loiter interrupted/, 'the old note does not interrupt the 
 like(text($hnt), qr/old urgent note/, 'the old note still rides the normal result piggyback');
 my ($sns_code, $sns_err) = mcp_close($sns);
 is($sns_code, 0, 'snapshot/high-note session exits 0') or diag("stderr: $sns_err");
+
+# --- a team lead's loiter and team wait return a status digest ----------------
+my $lss = mcp_start($mrepo, {});
+my $lteam = mcp_send($lss, call(300, 'jawnos_team', {
+	action => 'create', id => 'leadstatusteam', leader => 'lead-status', scope => $S,
+}));
+is($lteam->{result}{isError} // 1, 0, 'the lead status team is created') or diag(text($lteam));
+for my $m (qw(worker-waiting worker-busy worker-idle)) {
+	my $ad = mcp_send($lss, call(301, 'jawnos_team', {
+		action => 'add', id => 'leadstatusteam', member => $m, role => 'worker', scope => $S,
+	}));
+	is($ad->{result}{isError} // 1, 0, "$m joins the lead status team") or diag(text($ad));
+}
+put_file("$jobsdir/00000077.json", $J->encode({
+	id => '00000077', title => 'status slice', status => 'building', paths => [ 'lib/LeadStatus.pm' ],
+	created_at => time(), updated_at => time(),
+}));
+my $lroster_path = "$mrepo/.git/agent-claims/teams/leadstatusteam.json";
+my $lroster = $J->decode(do { local (@ARGV, $/) = ($lroster_path); <> });
+$lroster->{members}{'worker-waiting'}{name} = 'Waiting Worker';
+$lroster->{members}{'worker-waiting'}{status} = 'busy';
+$lroster->{members}{'worker-waiting'}{loitering} = 1;
+$lroster->{members}{'worker-waiting'}{loiter_since} = time() - 100;
+$lroster->{members}{'worker-busy'}{name} = 'Busy Worker';
+$lroster->{members}{'worker-busy'}{status} = 'busy';
+$lroster->{members}{'worker-idle'}{name} = 'Idle Worker';
+$lroster->{members}{'worker-idle'}{status} = 'ready';
+$lroster->{assignments}{'corrstatus1'} = {
+	corr => 'corrstatus1', state => 'acked', worker => 'worker-busy',
+	job => '00000077', created_at => time() - 30, updated_at => time() - 10,
+};
+put_file($lroster_path, $J->encode($lroster));
+my $lwait = mcp_send($lss, call(310, 'jawnos_loiter', {
+	for => 'time', seconds => 1, timeout => 6, agent => 'lead-status', scope => $S,
+}));
+my $lwtext = text($lwait);
+is($lwait->{result}{isError} // 1, 0, 'the lead loiter returns') or diag($lwtext);
+like($lwtext, qr/loiter: time reached after [\d.]+s/, 'the lead loiter reached its time');
+like($lwtext, qr/team lead status: team leadstatusteam \(leader lead-status\): 3 agent\(s\)/,
+	'a team lead loiter appends the team status digest') or diag($lwtext);
+like($lwtext, qr/Waiting Worker \(worker-waiting\) \[busy\] loitering for \d+s/,
+	'naming the loitering agent and its duration');
+like($lwtext, qr/Busy Worker \(worker-busy\) \[busy\] job 00000077 acked \(status slice\)/,
+	'naming the busy agent and its job');
+like($lwtext, qr/Idle Worker \(worker-idle\) \[ready\] no job, waiting for one/,
+	'naming the idle agent');
+like($lwtext, qr/loitering: Waiting Worker \(worker-waiting\) for \d+s/, 'and a loitering summary line');
+like($lwtext, qr/waiting for a job: Idle Worker \(worker-idle\), Waiting Worker \(worker-waiting\) \(loitering \d+s\)/,
+	'and a waiting-for-a-job summary line');
+unlike($lwtext, qr/^  lead-status/m, 'the lead itself is not listed as an agent');
+my $lto = mcp_send($lss, call(320, 'jawnos_loiter', {
+	for => 'time', seconds => 5, timeout => 1, agent => 'lead-status', scope => $S,
+}));
+my $ltotext = text($lto);
+is($lto->{result}{isError} // 1, 0, 'the lead timeout loiter returns') or diag($ltotext);
+like($ltotext, qr/loiter: time not reached after [\d.]+s \(timeout/, 'the lead loiter times out');
+like($ltotext, qr/team lead status: team leadstatusteam/, 'and still appends the team status digest on timeout');
+my $wnotlead = mcp_send($lss, call(330, 'jawnos_loiter', {
+	for => 'time', seconds => 1, timeout => 6, agent => 'worker-idle', scope => $S,
+}));
+like(text($wnotlead), qr/loiter: time reached/, 'a non-lead loiter returns');
+unlike(text($wnotlead), qr/team lead status:/, 'a non-lead loiter appends no team status digest');
+my $lmsgs = sub {
+	map { $J->decode(do { local (@ARGV, $/) = ($_); <> }) } glob("$mrepo/.git/agent-claims/messages/*.json");
+};
+my @wait_rem = grep { ($_->{from} // '') eq 'worker-idle' && ($_->{type} // '') eq 'ready' } $lmsgs->();
+is(scalar(@wait_rem), 1, 'an idle team member reminds the leader it is waiting for a job') or diag(scalar(@wait_rem));
+like($wait_rem[0]{text} // '', qr/Idle Worker \(worker-idle\) has no job and is waiting for a job on team leadstatusteam/,
+	'with the agent name, team and waiting text');
+my $wnotlead2 = mcp_send($lss, call(331, 'jawnos_loiter', {
+	for => 'time', seconds => 1, timeout => 6, agent => 'worker-idle', scope => $S,
+}));
+like(text($wnotlead2), qr/loiter: time reached/, 'the idle member loiters again');
+my @wait_rem2 = grep { ($_->{from} // '') eq 'worker-idle' && ($_->{type} // '') eq 'ready' } $lmsgs->();
+is(scalar(@wait_rem2), 1, 'a reminder inside the cooldown is not repeated');
+my $wbusy = mcp_send($lss, call(332, 'jawnos_loiter', {
+	for => 'time', seconds => 1, timeout => 6, agent => 'worker-busy', scope => $S,
+}));
+like(text($wbusy), qr/loiter: time reached/, 'the busy member loiters');
+my @busy_rem = grep { ($_->{from} // '') eq 'worker-busy' } $lmsgs->();
+is(scalar(@busy_rem), 0, 'a member with an open assignment sends no reminder');
+my $lswait = mcp_send($lss, call(340, 'jawnos_team', {
+	action => 'wait', id => 'leadstatusteam', agent => 'lead-status', wait => 1, scope => $S,
+}));
+my $lswtext = text($lswait);
+is($lswait->{result}{isError} // 1, 0, 'the lead team wait returns') or diag($lswtext);
+like($lswtext, qr/"messages"/, 'the team wait still answers the mailbox JSON');
+like($lswtext, qr/team lead status: team leadstatusteam/, 'a team lead wait appends the team status digest');
+like($lswtext, qr/waiting for a job on team leadstatusteam/, 'and the lead wait wakes with the waiting reminder');
+my ($lss_code, $lss_err) = mcp_close($lss);
+is($lss_code, 0, 'lead status session exits 0') or diag("stderr: $lss_err");
 
 done_testing();

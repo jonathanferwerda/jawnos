@@ -882,6 +882,234 @@ sub agent_team_leader_cycle {
 	}, '');
 }
 
+# The team lead's status digest: what each member is doing right now (its open
+# team assignment job and state, its roster status) and which members are
+# loitering and for how long. The MCP server appends the text to a team lead's
+# loiter or team-wait result when it returns or times out, so the lead sees
+# the team at every wake. Pure read.
+sub _team_lead_duration_text {
+	my ($sec) = @_;
+	return '0s' unless defined $sec && !ref $sec && $sec > 0;
+	$sec = int($sec);
+	return "${sec}s" if $sec < 120;
+	my $min = int($sec / 60);
+	return "${min}m" if $min < 60;
+	my $hr = int($min / 60);
+	return "${hr}h" . ($min % 60 ? sprintf('%02dm', $min % 60) : '') if $hr < 48;
+	return int($hr / 24) . 'd';
+}
+
+# Whether two agent ids name the same agent runtime (mcp:zed and its scoped
+# mcp:zed/<scope> form, coding-agent likewise). Pure.
+sub _team_agent_same {
+	my ($a, $b) = @_;
+	return 0 unless defined $a && !ref $a && defined $b && !ref $b && length $a && length $b;
+	return 1 if "$a" eq "$b";
+	my $af = $a =~ m{^([^/]+)/} ? $1 : $a;
+	my $bf = $b =~ m{^([^/]+)/} ? $1 : $b;
+	return 0 unless $af eq $bf && ($af =~ m{^mcp:} || $af eq 'coding-agent');
+	return ($a !~ m{/} || $b !~ m{/}) ? 1 : 0;
+}
+
+# Whether the agent holds a job: an open team assignment or a board job it
+# claimed and has not finished. An agent with either is on a job, not waiting.
+sub _team_agent_has_job {
+	my ($common, $agent, $open, $jobs) = @_;
+	return 1 if ref $open eq 'HASH' && $open->{$agent} && @{ $open->{$agent} };
+	$jobs = _team_assign_jobs_load($common) unless ref $jobs eq 'HASH';
+	for my $id (keys %$jobs) {
+		my $j = $jobs->{$id};
+		next unless ref $j eq 'HASH';
+		my $st = lc($j->{'status'} // 'open');
+		next if $st eq 'done';
+		next if length($j->{'completed_at'} // '') || length($j->{'completed_by'} // '');
+		my $cb = $j->{'claimed_by'} // '';
+		return 1 if _team_agent_same($cb, $agent);
+	}
+	return 0;
+}
+
+# A team member with no job reminds its team leader that it is waiting for a
+# job: a 'ready' team note to the leader for each team it belongs to (never
+# when it is the leader), at most once per cooldown seconds per team (recorded
+# on the member row as wait_reminded_at). No reminder goes out while the agent
+# holds an open team assignment or has claimed an unfinished board job. Takes
+# the board lock itself for the send and the cooldown write.
+sub agent_team_waiting_reminder {
+	my ($common, $agent, %o) = @_;
+	$agent = _assign_trim($agent);
+	return (undef, 'agent required') unless length $agent;
+	my $now = (defined $o{'now'} && !ref $o{'now'} && "$o{'now'}" =~ /^\d+$/) ? int($o{'now'}) : time();
+	my $cooldown = (defined $o{'cooldown'} && !ref $o{'cooldown'} && "$o{'cooldown'}" =~ /^\d+$/) ? int($o{'cooldown'}) : 300;
+	my $only = _assign_trim($o{'team'});
+	my $dir = agent_team_teams_dir($common);
+	opendir(my $dh, $dir) or return ({ ok => 1, agent => $agent, sent => 0, teams => [], reason => 'no team board' }, '');
+	my @names = sort grep { /^[A-Za-z0-9_.-]+\.json$/ } readdir($dh);
+	closedir $dh;
+	my $jobs = _team_assign_jobs_load($common);
+	my @sent;
+	for my $name (@names) {
+		my $roster = agent_team_read_json("$dir/$name");
+		next unless ref $roster eq 'HASH';
+		my $tid = (defined $roster->{'id'} && !ref $roster->{'id'} && length "$roster->{'id'}") ? "$roster->{'id'}" : ($name =~ s/\.json$//r);
+		next if length $only && $tid ne $only;
+		my $members = ref $roster->{'members'} eq 'HASH' ? $roster->{'members'} : {};
+		my $m = $members->{$agent};
+		next unless ref $m eq 'HASH';
+		my $leader = (defined $roster->{'leader'} && !ref $roster->{'leader'}) ? "$roster->{'leader'}" : '';
+		next unless length $leader;
+		next if $leader eq $agent;
+		my $open = _team_open_assignments($roster);
+		next if _team_agent_has_job($common, $agent, $open, $jobs);
+		my $last = int($m->{'wait_reminded_at'} || 0);
+		next if $cooldown > 0 && $last > 0 && ($now - $last) < $cooldown;
+		my $who = (defined $m->{'name'} && !ref $m->{'name'} && length "$m->{'name'}")
+			? "$m->{'name'} ($agent)" : $agent;
+		my $text = "$who has no job and is waiting for a job on team $tid. Run the leader cycle to assign a ready slice.";
+		my ($msg, $serr) = agent_team_send($common, $tid, $agent, 'leader', $text,
+			type => 'ready', priority => 'normal');
+		next unless ref $msg eq 'HASH' && !$serr;
+		agent_team_with_lock($common, sub {
+			my ($r, $e) = agent_team_load($common, $tid);
+			return unless ref $r eq 'HASH' && ref $r->{'members'} eq 'HASH' && ref $r->{'members'}{$agent} eq 'HASH';
+			$r->{'members'}{$agent}{'wait_reminded_at'} = $now;
+			agent_team_save($common, $r);
+		});
+		push @sent, {
+			team => $tid, leader => $leader,
+			message => $msg, message_id => ($msg->{'id'} // ''),
+			text => $text,
+		};
+	}
+	return ({
+		ok => 1, agent => $agent, sent => scalar(@sent), teams => \@sent,
+		(@sent ? () : (reason => 'no waiting reminder needed')),
+	}, '');
+}
+
+sub agent_team_lead_status {
+	my ($common, $team, %o) = @_;
+	$team = _assign_trim($team);
+	return (undef, 'team id required') unless length $team;
+	my ($roster, $lerr) = agent_team_load($common, $team);
+	return (undef, $lerr || "no team $team") unless ref $roster eq 'HASH';
+	my $now = (defined $o{'now'} && !ref $o{'now'} && "$o{'now'}" =~ /^\d+$/) ? int($o{'now'}) : time();
+	my $self = _assign_trim(defined $o{'agent'} ? $o{'agent'} : $o{'from'});
+	my $member = (ref $roster->{'members'} eq 'HASH') ? $roster->{'members'} : {};
+	my $open = _team_open_assignments($roster);
+	my $jobs = _team_assign_jobs_load($common);
+	my ($loit) = eval { agent_team_loitering_members($common, $team) };
+	my %loit_of;
+	for my $row (@{ (ref $loit eq 'HASH' ? ($loit->{'loitering'} || []) : []) }) {
+		next unless ref $row eq 'HASH' && defined $row->{'agent'} && !ref $row->{'agent'};
+		$loit_of{"$row->{'agent'}"} = $row;
+	}
+	my (@agents, @loitering, @waiting);
+	for my $agent (sort keys %$member) {
+		next if length $self && $agent eq $self;
+		my $m = $member->{$agent};
+		next unless ref $m eq 'HASH';
+		my @rows;
+		for my $a (@{ $open->{$agent} || [] }) {
+			my $jid = _assign_job_pad(_assign_trim($a->{'job'}));
+			my $j = length $jid && ref $jobs->{$jid} eq 'HASH' ? $jobs->{$jid} : undef;
+			push @rows, {
+				job => $jid,
+				state => ($a->{'state'} // 'queued'),
+				(defined $a->{'corr'} && length "$a->{'corr'}" ? (corr => "$a->{'corr'}") : ()),
+				($j ? (title => ($j->{'title'} // ''), job_status => ($j->{'status'} // '')) : ()),
+			};
+		}
+		my $lr = $loit_of{$agent};
+		my $since = $lr ? int($lr->{'since'} || 0) : 0;
+		my $for_s = ($lr && $since > 0 && $now >= $since) ? ($now - $since) : undef;
+		my $row = {
+			agent => $agent,
+			(defined $m->{'name'} && !ref $m->{'name'} && length "$m->{'name'}" ? (name => "$m->{'name'}") : ()),
+			role => ($m->{'role'} // 'worker'),
+			status => ($m->{'status'} // 'joined'),
+			assignments => \@rows,
+			last_seen => int($m->{'last_seen'} || 0),
+		};
+		if ($lr) {
+			$row->{'loitering'} = 1;
+			$row->{'loiter_since'} = $since if $since > 0;
+			$row->{'loitering_for'} = $for_s if defined $for_s;
+			$row->{'loitering_text'} = _team_lead_duration_text($for_s) if defined $for_s;
+			$row->{'context_pct'} = $lr->{'context_pct'} if defined $lr->{'context_pct'};
+			push @loitering, {
+				agent => $agent,
+				(defined $m->{'name'} && !ref $m->{'name'} && length "$m->{'name'}" ? (name => "$m->{'name'}") : ()),
+				(defined $for_s ? (seconds => $for_s, text => _team_lead_duration_text($for_s)) : ()),
+			};
+		}
+		if (!@{ $row->{'assignments'} }) {
+			$row->{'waiting_for_job'} = 1;
+			push @waiting, {
+				agent => $agent,
+				(defined $m->{'name'} && !ref $m->{'name'} && length "$m->{'name'}" ? (name => "$m->{'name'}") : ()),
+				loitering => ($lr ? 1 : 0),
+				(defined $for_s ? (seconds => $for_s, text => _team_lead_duration_text($for_s)) : ()),
+			};
+		}
+		push @agents, $row;
+	}
+	my $leader = (defined $roster->{'leader'} && !ref $roster->{'leader'}) ? "$roster->{'leader'}" : '';
+	my @lines;
+	push @lines, "team lead status: team $team"
+		. (length $leader ? " (leader $leader)" : '')
+		. ': ' . scalar(@agents) . ' agent(s)';
+	for my $r (@agents) {
+		my $who = (defined $r->{'name'} && length $r->{'name'}) ? "$r->{'name'} ($r->{'agent'})" : $r->{'agent'};
+		my @bits = ('[' . $r->{'status'} . ']');
+		if (@{ $r->{'assignments'} }) {
+			my @js = map {
+				'job ' . $_->{'job'} . ' ' . ($_->{'state'} // 'queued')
+					. (length($_->{'title'} // '') ? " ($_->{'title'})" : '')
+			} @{ $r->{'assignments'} };
+			push @bits, join('; ', @js);
+		}
+		if ($r->{'loitering'}) {
+			push @bits, 'loitering'
+				. (defined $r->{'loitering_text'} ? ' for ' . $r->{'loitering_text'} : ' (duration unknown)')
+				. (defined $r->{'context_pct'} ? ' (context ' . $r->{'context_pct'} . '%)' : '');
+		}
+		elsif (!@{ $r->{'assignments'} }) {
+			push @bits, 'no job, waiting for one';
+		}
+		if ($r->{'last_seen'}) {
+			push @bits, 'last seen ' . _team_lead_duration_text($now - $r->{'last_seen'}) . ' ago';
+		}
+		push @lines, '  ' . $who . ' ' . join(' ', @bits);
+	}
+	if (@loitering) {
+		push @lines, 'loitering: ' . join(', ', map {
+			my $w = (defined $_->{'name'} && length $_->{'name'}) ? "$_->{'name'} ($_->{'agent'})" : $_->{'agent'};
+			$w . (defined $_->{'text'} ? ' for ' . $_->{'text'} : '')
+		} @loitering);
+	}
+	else {
+		push @lines, 'loitering: none';
+	}
+	if (@waiting) {
+		push @lines, 'waiting for a job: ' . join(', ', map {
+			my $w = (defined $_->{'name'} && length $_->{'name'}) ? "$_->{'name'} ($_->{'agent'})" : $_->{'agent'};
+			$w . ($_->{'loitering'} && defined $_->{'text'} ? ' (loitering ' . $_->{'text'} . ')' : '')
+		} @waiting);
+	}
+	else {
+		push @lines, 'waiting for a job: none';
+	}
+	return ({
+		ok => 1, team => $team, leader => $leader,
+		agents => \@agents, count => scalar(@agents),
+		loitering => \@loitering, loitering_count => scalar(@loitering),
+		waiting_for_job => \@waiting, waiting_count => scalar(@waiting),
+		now => $now,
+		text => join("\n", @lines) . "\n",
+	}, '');
+}
+
 # The team id whose leader seat this agent holds, or '' when it leads none.
 # Used for the survey exemption: a team lead does not write, so its reads stay
 # open while it watches the peasantry and the job board for its team.
