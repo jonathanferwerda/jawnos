@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7989 - jawnql slice 7: durable feed/outbox segments in the encrypted storage page layer
 - v0.1.7988 - jawnql slice 7 remainder: OfflineState badge in the WebUI sync panel manager.css styles .sync_offline_state data-states (synced/offline/pending/conflict); websocket.js pulls the badge out of the server's yellow message for the expanded panel (syncOfflineStateBadge/Code/Strip); 01_message_handler.js keeps the dot's data-offline-state in step. t/2292-sync-offlinestate.t pins CSS + JS. tests_for PASS (103 files), docs_gate pass. Jawn-Job: 00000853
 - v0.1.7987 - jawnql slice 7 remainder: LeafSync one-tick push/pull driver leaf.rs: LeafSync::tick applies SyncPolicy, pushes and pulls through a PeerTransport seam, applies replies via LeafReplica::apply_reply (outbox drain, hub cursor) and returns LeafTick with OfflineState; REPL_OFFLINE resets a failed push. Exported in lib.rs; docs/jawnql.md updated. 4 new crate tests (36 green), t/jawnql-repl.t, engine_tests, tests_for PASS, docs_gate pass.
 - v0.1.7986 - jawnql slice 6 ops tools: jawnqld ops subcommands and tests (job 00000850)

@@ -13,6 +13,8 @@ path = "src/lib.rs"
 [dependencies]
 jawnql-types = { path = "../jawnql-types" }
 jawnql-codec = { path = "../jawnql-codec" }
+# Durable feed/outbox segments live in the encrypted page/WAL layer.
+jawnql-storage = { path = "../jawnql-storage" }
 # Peer sync envelopes are HMAC-SHA256 signed over the canonical batch bytes.
 hmac = "0.12"
 sha2 = "0.10"

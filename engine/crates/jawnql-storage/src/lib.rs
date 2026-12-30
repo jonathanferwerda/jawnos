@@ -32,7 +32,7 @@ use jawnql_crypto::{
 };
 use jawnql_page::{
     check_type_match, decode_frame, decode_payload, encode_frame, validate_page_size, PageError,
-    PageType, PayloadHeader, PAYLOAD_HEADER_LEN,
+    PayloadHeader, PAYLOAD_HEADER_LEN,
 };
 use jawnql_wal::{
     decode_frame as wal_decode_frame, decode_payload as wal_decode_payload,
@@ -41,6 +41,9 @@ use jawnql_wal::{
 };
 
 pub mod row;
+pub mod segment;
+pub use jawnql_page::PageType;
+pub use segment::PlacedSegment;
 
 /// Package/crate name for per-crate `-p` test selection and build_jawnql.pl.
 pub const CRATE_NAME: &str = "jawnql-storage";

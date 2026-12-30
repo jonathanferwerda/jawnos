@@ -27,9 +27,12 @@
 //!   active rows at any distance, so an offline phone holds exactly the
 //!   slice of the house store it can be asked about.
 //! * **Serialization.** Feed and outbox round-trip through compact
-//!   binary segments (magic `JQREP1`) ready for the page layer (job 701)
-//!   to place; signed-TLS peer transport and UI offline states land with
-//!   the service slice (job 706/768).
+//!   binary segments (magic `JQREP1`) and their durable files (`store.rs`) are
+//!   encrypted `jawnql-storage` databases: each committed batch/outbox is an
+//!   opaque segment in the encrypted page/WAL layer (`put_segment` /
+//!   `read_segment_from`), one WAL append and one `fdatasync` per batch.
+//!   Signed-TLS peer transport and UI offline states land with the service
+//!   slice (job 706/768).
 //!
 //! Slice 7 part 2 (job 707) adds the durable and peer-facing halves beside
 //! this core:

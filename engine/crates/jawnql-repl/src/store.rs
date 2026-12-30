@@ -1,41 +1,42 @@
-//! Durable replication state on disk (slice 7 part 2, job 707): the
-//! append-only change-feed log and the atomic compressed leaf outbox.
+//! Durable replication state in the encrypted page/WAL layer (slice 7 part 2,
+//! job 707): the append-only change-feed log and the atomic compressed leaf
+//! outbox, both placed through the `jawnql-storage` segment API.
 //!
-//! The feed log is a tiny framing over the compressed batch container:
-//! `JQREPL1\0` header, then frames `JQRF | u64 fnv1a(payload) | u32 len |
-//! payload`. Each append batch is one frame written and `fdatasync`ed once
-//! (group commit, decision 17). Opening the log replays every valid frame and
-//! truncates an incomplete/corrupt tail to the last valid offset, so a crash
+//! Each [`DurableFeed::append_batch`] encodes one compressed batch container
+//! (`JQBAT1`) and places it as an opaque segment in the encrypted store: one
+//! storage commit — one encrypted WAL append and one `fdatasync`
+//! (group commit, decision 17) — per batch. Opening replays every committed
+//! segment in page order; a segment that fails to decode is a torn tail and is
+//! dropped by rewriting the store with the committed records only, so a crash
 //! mid-append keeps every committed batch and loses only the torn one.
 //!
-//! The outbox file is the compressed batch container written atomically
-//! (temp file, `sync_all`, rename, parent directory sync), so a crash leaves
-//! either the previous queue or the new one, never a partial file.
+//! The outbox file is the compressed batch container written into a fresh
+//! encrypted store and swapped in atomically (temp store, checkpoint, rename,
+//! parent directory sync), so a crash leaves either the previous queue or the
+//! new one, never a partial file.
 
 use std::collections::BTreeSet;
-use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
+
+use jawnql_storage::{PageType, StorageError, Store, StoreOptions};
 
 use crate::batch::{decode_batch, encode_batch, BatchCodec};
 use crate::{should_retain, AppendOutcome, ChangeFeed, ChangeRecord, LeafWindow, Outbox, ReplError};
 
-/// Log file header magic: `JQREPL1` + NUL.
+/// Legacy clear log header magic from the slice 7 pre-storage format; the
+/// durable files are now encrypted `jawnql-storage` databases.
 pub const FRAME_MAGIC: &[u8; 8] = b"JQREPL1\0";
-/// Per-record frame magic.
-pub const RECORD_FRAME_MAGIC: &[u8; 4] = b"JQRF";
-const FRAME_HEADER_LEN: usize = 4 + 8 + 4;
 
-fn fnv1a64(bytes: &[u8]) -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in bytes {
-        hash ^= *byte as u64;
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    hash
-}
+/// Local default key for [`DurableFeed::open`]/[`DurableOutbox::open`] when a
+/// caller has no session key yet; callers with a house key use `open_keyed`.
+pub const LOCAL_DURABLE_KEY: [u8; 32] = *b"jawnql-repl-local-store-key-32bt";
 
 fn io_error(action: &str, path: &Path, err: std::io::Error) -> ReplError {
+    ReplError::Io(format!("{} {}: {}", action, path.display(), err))
+}
+
+fn store_error(action: &str, path: &Path, err: StorageError) -> ReplError {
     ReplError::Io(format!("{} {}: {}", action, path.display(), err))
 }
 
@@ -55,6 +56,12 @@ fn temp_path(path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+fn wal_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".jwal");
+    PathBuf::from(name)
+}
+
 fn sync_parent(path: &Path) {
     if let Some(parent) = path.parent() {
         if let Ok(dir) = File::open(parent) {
@@ -63,116 +70,130 @@ fn sync_parent(path: &Path) {
     }
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), ReplError> {
+/// Create a fresh encrypted store at `path` holding `payload` as one segment
+/// in one group-commit batch, flush it to the database page file (checkpoint)
+/// and reopen it. The caller swaps the temp store in atomically.
+fn write_fresh_store(
+    path: &Path,
+    house_key: &[u8; 32],
+    payload: &[u8],
+) -> Result<Store, ReplError> {
     ensure_parent(path)?;
     let tmp = temp_path(path);
-    {
-        let mut file = File::create(&tmp).map_err(|err| io_error("create", &tmp, err))?;
-        file.write_all(bytes)
-            .map_err(|err| io_error("write", &tmp, err))?;
-        file.sync_all().map_err(|err| io_error("sync", &tmp, err))?;
-    }
+    let mut store = Store::create(&tmp, house_key, 0, StoreOptions::default())
+        .map_err(|e| store_error("create", &tmp, e))?;
+    store
+        .put_segment(PageType::ChangeFeed, payload)
+        .map_err(|e| store_error("stage segment in", &tmp, e))?;
+    store
+        .commit()
+        .map_err(|e| store_error("commit", &tmp, e))?;
+    store
+        .checkpoint()
+        .map_err(|e| store_error("checkpoint", &tmp, e))?;
+    drop(store);
+    let _ = fs::remove_file(wal_path(&tmp));
+    let _ = fs::remove_file(wal_path(path));
     fs::rename(&tmp, path).map_err(|err| io_error("rename", &tmp, err))?;
     sync_parent(path);
-    Ok(())
+    Store::open(path, house_key).map_err(|e| store_error("open", path, e))
 }
 
-/// A crash-safe, compressed, append-only change-feed log. Every
-/// [`DurableFeed::append_batch`] is one compressed frame and one `fdatasync`.
-#[derive(Debug)]
+/// A crash-safe, compressed, append-only change-feed log in an encrypted
+/// `jawnql-storage` database. Every [`DurableFeed::append_batch`] is one
+/// segment, one encrypted WAL append and one `fdatasync`.
 pub struct DurableFeed {
     path: PathBuf,
-    file: File,
+    house_key: [u8; 32],
+    store: Store,
     feed: ChangeFeed,
     codec: BatchCodec,
-    valid_len: u64,
+    /// First page of each committed segment, in order.
+    segments: Vec<u64>,
+    /// Payload bytes of the committed segments.
+    bytes: u64,
     torn_tail: bool,
 }
 
 impl DurableFeed {
-    /// Open (or create) the feed log at `path` with the default fast codec.
+    /// Open (or create) the feed database at `path` with the default fast
+    /// codec and the local default key.
     pub fn open(path: impl Into<PathBuf>) -> Result<Self, ReplError> {
-        Self::open_with(path, BatchCodec::default())
+        Self::open_keyed(path, LOCAL_DURABLE_KEY, BatchCodec::default())
     }
 
-    /// Open (or create) the feed log with an explicit batch codec.
+    /// Open (or create) the feed database with an explicit batch codec and
+    /// the local default key.
     pub fn open_with(path: impl Into<PathBuf>, codec: BatchCodec) -> Result<Self, ReplError> {
+        Self::open_keyed(path, LOCAL_DURABLE_KEY, codec)
+    }
+
+    /// Open (or create) the feed database with the session house key and an
+    /// explicit batch codec.
+    pub fn open_keyed(
+        path: impl Into<PathBuf>,
+        house_key: [u8; 32],
+        codec: BatchCodec,
+    ) -> Result<Self, ReplError> {
         let path = path.into();
         ensure_parent(&path)?;
-        let mut file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .open(&path)
-            .map_err(|err| io_error("open", &path, err))?;
-        let mut data = Vec::new();
-        file.read_to_end(&mut data)
-            .map_err(|err| io_error("read", &path, err))?;
-        if data.is_empty() {
-            file.write_all(FRAME_MAGIC)
-                .map_err(|err| io_error("write header to", &path, err))?;
-            file.sync_all().map_err(|err| io_error("sync", &path, err))?;
-            return Ok(DurableFeed {
-                path,
-                file,
-                feed: ChangeFeed::new(),
-                codec,
-                valid_len: FRAME_MAGIC.len() as u64,
-                torn_tail: false,
-            });
-        }
-        if data.get(..FRAME_MAGIC.len()) != Some(FRAME_MAGIC.as_slice()) {
-            return Err(ReplError::Io(format!("{}: bad log header", path.display())));
-        }
+        let store = if path.exists() {
+            Store::open(&path, &house_key).map_err(|e| store_error("open", &path, e))?
+        } else {
+            Store::create(&path, &house_key, 0, StoreOptions::default())
+                .map_err(|e| store_error("create", &path, e))?
+        };
         let mut feed = ChangeFeed::new();
-        let mut pos = FRAME_MAGIC.len();
-        let mut valid_len = FRAME_MAGIC.len() as u64;
+        let mut segments = Vec::new();
+        let mut bytes = 0u64;
         let mut torn_tail = false;
-        while pos < data.len() {
-            let rest = &data[pos..];
-            if rest.len() < FRAME_HEADER_LEN || &rest[..4] != RECORD_FRAME_MAGIC.as_slice() {
-                torn_tail = true;
-                break;
-            }
-            let checksum = u64::from_le_bytes(rest[4..12].try_into().expect("8 bytes"));
-            let len = u32::from_le_bytes(rest[12..16].try_into().expect("4 bytes")) as usize;
-            let end = pos
-                .saturating_add(FRAME_HEADER_LEN)
-                .saturating_add(len);
-            if end > data.len() {
-                torn_tail = true;
-                break;
-            }
-            let payload = &data[pos + FRAME_HEADER_LEN..end];
-            if fnv1a64(payload) != checksum {
-                torn_tail = true;
-                break;
-            }
-            match decode_batch(payload) {
-                Ok(records) => {
-                    feed.append_batch(&records);
+        let page_count = store.data_page_count();
+        let mut page = 2u64;
+        while page < page_count {
+            match store.read_segment_from(page) {
+                Ok((segment_bytes, pages)) => {
+                    match decode_batch(&segment_bytes) {
+                        Ok(records) => {
+                            feed.append_batch(&records);
+                            segments.push(page);
+                            bytes += segment_bytes.len() as u64;
+                        }
+                        Err(_) => {
+                            torn_tail = true;
+                            break;
+                        }
+                    }
+                    let last = pages.iter().copied().max().unwrap_or(page);
+                    if last < page {
+                        torn_tail = true;
+                        break;
+                    }
+                    page = last + 1;
                 }
                 Err(_) => {
                     torn_tail = true;
                     break;
                 }
             }
-            pos = end;
-            valid_len = pos as u64;
         }
-        if torn_tail {
-            file.set_len(valid_len)
-                .map_err(|err| io_error("truncate torn tail of", &path, err))?;
-            file.sync_all().map_err(|err| io_error("sync", &path, err))?;
-        }
-        Ok(DurableFeed {
+        let mut durable = DurableFeed {
             path,
-            file,
+            house_key,
+            store,
             feed,
             codec,
-            valid_len,
+            segments,
+            bytes,
             torn_tail,
-        })
+        };
+        if torn_tail {
+            // Truncate the torn/unreadable tail by rewriting a fresh store
+            // with the committed records only; report the recovery.
+            let records = durable.feed.records();
+            durable.rewrite(&records)?;
+            durable.torn_tail = true;
+        }
+        Ok(durable)
     }
 
     /// Log file path.
@@ -190,14 +211,24 @@ impl DurableFeed {
         &self.codec
     }
 
-    /// True when opening found and truncated an incomplete/corrupt tail.
+    /// True when opening found and dropped an incomplete/corrupt tail.
     pub fn had_torn_tail(&self) -> bool {
         self.torn_tail
     }
 
-    /// Bytes of valid framed history on disk.
+    /// Bytes of valid compressed history on disk.
     pub fn bytes_on_disk(&self) -> u64 {
-        self.valid_len
+        self.bytes
+    }
+
+    /// The first page of every committed segment, in order.
+    pub fn segment_pages(&self) -> &[u64] {
+        &self.segments
+    }
+
+    /// The underlying encrypted store.
+    pub fn store(&self) -> &Store {
+        &self.store
     }
 
     /// Append one record durably (one fsync).
@@ -206,8 +237,9 @@ impl DurableFeed {
         Ok(outcomes.remove(0))
     }
 
-    /// Append a batch of records in order as one compressed, fsynced frame.
-    /// A batch that is entirely a replay (`Duplicate`) writes nothing.
+    /// Append a batch of records in order as one compressed segment in one
+    /// encrypted WAL append and one `fdatasync`. A batch that is entirely a
+    /// replay (`Duplicate`) writes nothing.
     pub fn append_batch(&mut self, records: &[ChangeRecord]) -> Result<Vec<AppendOutcome>, ReplError> {
         if records.is_empty() {
             return Ok(Vec::new());
@@ -220,49 +252,29 @@ impl DurableFeed {
             .any(|(_, outcome)| *outcome != AppendOutcome::Duplicate);
         if writes {
             let payload = encode_batch(records, &self.codec)?;
-            self.write_frame(&payload)?;
+            let placed = self
+                .store
+                .put_segment(PageType::ChangeFeed, &payload)
+                .map_err(|e| store_error("stage segment in", &self.path, e))?;
+            self.store
+                .commit()
+                .map_err(|e| store_error("commit", &self.path, e))?;
+            self.segments.push(placed.page);
+            self.bytes += payload.len() as u64;
         }
         self.feed = preview;
         Ok(outcomes)
     }
 
-    fn write_frame(&mut self, payload: &[u8]) -> Result<(), ReplError> {
-        let mut frame = Vec::with_capacity(FRAME_HEADER_LEN + payload.len());
-        frame.extend_from_slice(RECORD_FRAME_MAGIC);
-        frame.extend_from_slice(&fnv1a64(payload).to_le_bytes());
-        frame.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-        frame.extend_from_slice(payload);
-        self.file
-            .seek(SeekFrom::Start(self.valid_len))
-            .map_err(|err| io_error("seek", &self.path, err))?;
-        self.file
-            .write_all(&frame)
-            .map_err(|err| io_error("append", &self.path, err))?;
-        self.file
-            .sync_data()
-            .map_err(|err| io_error("sync", &self.path, err))?;
-        self.valid_len += frame.len() as u64;
-        Ok(())
-    }
-
-    /// Atomically rewrite the log with exactly `records` (compaction / leaf
-    /// pruning). The replacement is written to a temp file, synced and renamed.
+    /// Atomically replace the database with a fresh encrypted store holding
+    /// exactly `records` (compaction / leaf pruning).
     pub fn rewrite(&mut self, records: &[ChangeRecord]) -> Result<(), ReplError> {
         let payload = encode_batch(records, &self.codec)?;
-        let mut bytes = Vec::with_capacity(FRAME_MAGIC.len() + FRAME_HEADER_LEN + payload.len());
-        bytes.extend_from_slice(FRAME_MAGIC);
-        bytes.extend_from_slice(RECORD_FRAME_MAGIC);
-        bytes.extend_from_slice(&fnv1a64(&payload).to_le_bytes());
-        bytes.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-        bytes.extend_from_slice(&payload);
-        write_atomic(&self.path, &bytes)?;
-        self.file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&self.path)
-            .map_err(|err| io_error("open", &self.path, err))?;
+        let store = write_fresh_store(&self.path, &self.house_key, &payload)?;
+        self.store = store;
         self.feed = ChangeFeed::from_records(records);
-        self.valid_len = bytes.len() as u64;
+        self.segments = vec![2];
+        self.bytes = payload.len() as u64;
         self.torn_tail = false;
         Ok(())
     }
@@ -301,41 +313,59 @@ impl DurableFeed {
 }
 
 /// A durable compressed leaf outbox: the pending queue serialized into the
-/// compressed batch container and replaced atomically after every change.
+/// compressed batch container inside an encrypted `jawnql-storage` database
+/// and replaced atomically after every change.
 #[derive(Debug)]
 pub struct DurableOutbox {
     path: PathBuf,
+    house_key: [u8; 32],
     outbox: Outbox,
     codec: BatchCodec,
 }
 
 impl DurableOutbox {
-    /// Open (or create) the outbox file with the default fast codec.
+    /// Open (or create) the outbox database with the default fast codec and
+    /// the local default key.
     pub fn open(path: impl Into<PathBuf>) -> Result<Self, ReplError> {
-        Self::open_with(path, BatchCodec::default())
+        Self::open_keyed(path, LOCAL_DURABLE_KEY, BatchCodec::default())
     }
 
-    /// Open (or create) the outbox file with an explicit batch codec.
+    /// Open (or create) the outbox database with an explicit batch codec and
+    /// the local default key.
     pub fn open_with(path: impl Into<PathBuf>, codec: BatchCodec) -> Result<Self, ReplError> {
+        Self::open_keyed(path, LOCAL_DURABLE_KEY, codec)
+    }
+
+    /// Open (or create) the outbox database with the session house key and an
+    /// explicit batch codec.
+    pub fn open_keyed(
+        path: impl Into<PathBuf>,
+        house_key: [u8; 32],
+        codec: BatchCodec,
+    ) -> Result<Self, ReplError> {
         let path = path.into();
         let outbox = if path.exists() {
-            let bytes = fs::read(&path).map_err(|err| io_error("read", &path, err))?;
-            if bytes.is_empty() {
-                Outbox::new()
-            } else {
+            let store = Store::open(&path, &house_key).map_err(|e| store_error("open", &path, e))?;
+            if store.data_page_count() > 2 {
+                let (bytes, _pages) = store
+                    .read_segment_from(2)
+                    .map_err(|e| store_error("read segment from", &path, e))?;
                 Outbox::deserialize_compressed(&bytes)?
+            } else {
+                Outbox::new()
             }
         } else {
             Outbox::new()
         };
         Ok(DurableOutbox {
             path,
+            house_key,
             outbox,
             codec,
         })
     }
 
-    /// Outbox file path.
+    /// Outbox database path.
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -393,7 +423,8 @@ impl DurableOutbox {
 
     fn persist(&self, outbox: &Outbox) -> Result<(), ReplError> {
         let bytes = outbox.serialize_compressed(&self.codec)?;
-        write_atomic(&self.path, &bytes)
+        let _store = write_fresh_store(&self.path, &self.house_key, &bytes)?;
+        Ok(())
     }
 }
 
@@ -432,7 +463,7 @@ mod tests {
 
     #[test]
     fn durable_feed_survives_reopen_and_torn_tail() {
-        let (dir, path) = temp_path("feed-reopen", "feed.log");
+        let (dir, path) = temp_path("feed-reopen", "feed.jq");
         {
             let mut feed = DurableFeed::open_with(&path, BatchCodec::fast()).unwrap();
             assert_eq!(feed.append(rec("u1", 1, 100, &"a ".repeat(80))).unwrap(), AppendOutcome::Applied);
@@ -441,11 +472,15 @@ mod tests {
                 .unwrap();
             assert_eq!(outcomes, vec![AppendOutcome::Applied, AppendOutcome::Applied]);
             assert!(!feed.had_torn_tail());
+            assert_eq!(feed.segment_pages().len(), 2, "one segment per committed batch");
             // A pure replay writes no frame.
             let before = feed.bytes_on_disk();
             assert_eq!(feed.append(rec("u2", 1, 150, "x")).unwrap(), AppendOutcome::Duplicate);
             assert_eq!(feed.bytes_on_disk(), before);
         }
+        // The durable file is an encrypted jawnql-storage database.
+        let head = fs::read(&path).unwrap();
+        assert!(!head.starts_with(b"JQBAT1"), "no clear batch bytes on disk");
         let reopened = DurableFeed::open_with(&path, BatchCodec::fast()).unwrap();
         assert_eq!(reopened.feed().len(), 3);
         assert_eq!(reopened.feed().get("u1").unwrap().revision, 2);
@@ -453,17 +488,23 @@ mod tests {
         assert_eq!(reopened.feed().get("u2").unwrap().payload, b"x");
         assert!(!reopened.had_torn_tail());
 
-        // Append a torn frame tail: the committed prefix survives after reopen.
+        // A torn/corrupt tail segment: the committed prefix survives after reopen.
         let good_len = reopened.bytes_on_disk();
         drop(reopened);
         {
-            let mut file = OpenOptions::new().append(true).open(&path).unwrap();
-            file.write_all(b"JQRF\x00\x00\x00").unwrap();
+            let mut store = Store::open(&path, &LOCAL_DURABLE_KEY).unwrap();
+            store.put_segment(PageType::ChangeFeed, b"torn segment bytes").unwrap();
+            store.commit().unwrap();
         }
         let mut recovered = DurableFeed::open_with(&path, BatchCodec::fast()).unwrap();
         assert!(recovered.had_torn_tail());
         assert_eq!(recovered.feed().len(), 3);
-        assert_eq!(recovered.bytes_on_disk(), good_len, "torn tail truncated back");
+        assert_eq!(
+            recovered.segment_pages().len(),
+            1,
+            "torn tail dropped and committed records compacted into one segment"
+        );
+        assert!(recovered.bytes_on_disk() > 0);
         recovered.append(rec("u3", 1, 300, "after-recovery")).unwrap();
         drop(recovered);
         let again = DurableFeed::open_with(&path, BatchCodec::fast()).unwrap();
@@ -474,8 +515,22 @@ mod tests {
     }
 
     #[test]
+    fn durable_feed_requires_the_house_key() {
+        let (dir, path) = temp_path("feed-key", "feed.jq");
+        let key = [0x33u8; 32];
+        {
+            let mut feed = DurableFeed::open_keyed(&path, key, BatchCodec::fast()).unwrap();
+            feed.append(rec("u1", 1, 100, "secret-row")).unwrap();
+        }
+        assert!(DurableFeed::open_keyed(&path, [0x44u8; 32], BatchCodec::fast()).is_err());
+        let reopened = DurableFeed::open_keyed(&path, key, BatchCodec::fast()).unwrap();
+        assert_eq!(reopened.feed().get("u1").unwrap().payload, b"secret-row");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn durable_feed_prunes_to_leaf_window_with_pins_and_tombstones() {
-        let (dir, path) = temp_path("feed-prune", "feed.log");
+        let (dir, path) = temp_path("feed-prune", "feed.jq");
         let now = 1_800_000_000_000i64;
         let mut feed = DurableFeed::open_with(&path, BatchCodec::fast()).unwrap();
         feed.append(rec("old", 1, now - 45 * MS_PER_DAY, "old")).unwrap();
@@ -515,16 +570,21 @@ mod tests {
 
     #[test]
     fn durable_outbox_round_trip_compressed_and_ack() {
-        let (dir, path) = temp_path("outbox", "outbox.seg");
+        let (dir, path) = temp_path("outbox", "outbox.jq");
         {
             let mut outbox = DurableOutbox::open_with(&path, BatchCodec::fast()).unwrap();
             assert!(outbox.stage(rec("u1", 1, 100, &"first ".repeat(60))).unwrap());
             assert!(outbox.stage(rec("u1", 2, 200, &"second ".repeat(60))).unwrap());
             assert!(outbox.stage(rec("u2", 1, 150, "x")).unwrap());
             assert_eq!(outbox.pending(), 2, "per-uuid coalescing");
-            let bytes = fs::read(&path).unwrap();
+            // The persisted segment is the compressed batch container inside
+            // the encrypted store; there are no clear batch bytes in the file.
+            let store = Store::open(&path, &LOCAL_DURABLE_KEY).unwrap();
+            let (bytes, _pages) = store.read_segment_from(2).unwrap();
             assert_eq!(&bytes[..8], crate::BATCH_MAGIC.as_slice());
             assert_eq!(bytes[12], jawnql_codec::CodecId::Lz4.as_u8(), "outbox is compressed");
+            let raw = fs::read(&path).unwrap();
+            assert!(!raw.windows(4).any(|w| w == crate::BATCH_MAGIC));
         }
         let mut reopened = DurableOutbox::open_with(&path, BatchCodec::fast()).unwrap();
         assert_eq!(reopened.pending(), 2);
