@@ -1215,3 +1215,52 @@ the Perl snapshot export filename from Garth.
 Repl-side half of the Peer=13 rail (service part 7, v0.1.7941): `PeerSyncHandler` in `engine/crates/jawnql-repl/src/peer.rs` is the transport-agnostic seam behind `ServiceHandler::peer_envelope`. `handle_request(&[u8]) -> Result<Vec<u8>, ReplError>` verifies/decodes an inbound `JQPEER1` request with the local `SyncKey`, applies a Push to the hub `ChangeFeed` and returns the signed PushAck, answers a Pull via `respond_pull` (coalesced, `DEFAULT_PULL_LIMIT`), and refuses response kinds delivered as requests (`REPL_BAD_BATCH`); bad signature/truncation fails before any apply (`REPL_BAD_SIGNATURE`). The initiating leaf side gets `handle_peer_reply(&mut PeerSync, &mut Outbox, &mut ChangeFeed, &SyncKey, &[u8]) -> Result<PeerReply, ReplError>`: a PushAck drains the acked outbox push (`handle_push_ack`), a PullResponse applies to the leaf feed (`apply_pull_response`); request kinds in a reply are a protocol error. Requests are the existing `PeerSync::build_push` / `build_pull`; the send is the service/daemon seam (`Client::peer_envelope` over the local 0600 socket; the Perl signed-peer proxy is the port-8022 TLS edge), and George wires `PeerSyncHandler` into jawnqld handler selection. No `jawnql-service` dependency is added to `jawnql-repl` (byte-in/byte-out over existing repl types); a feature-gated in-repl `Client`/`ServiceHandler` bridge or a shared service module is the optional follow-up if George wants the literal impl in-crate. `cargo test -p jawnql-repl`: 32 passed, incl. push->ack->outbox-drain + idempotent replay, pull->coalesced response->leaf apply + empty-cursor resume, and bad-signature/wrong-key/misrouted-kind refusals.
 
 Job 00000810 stays open (no job trailer on this increment); remainders: (2) move the durable `DurableFeed`/`DurableOutbox` `JQREP1` segments (`jawnql-repl/src/store.rs`) onto the `jawnql-storage` encrypted page/WAL layer via its public API under a shared claim with Fran — do not edit storage unshared; agree the page/segment API first. (3) Surface `OfflineState` (synced/offline/pending/conflict; vocabulary in `jawnql-repl/src/leaf.rs`) in the Perl sync/backup and Manager UI at cutover with Murphy/slice 10 — `lib/JawnOS/Domain/Sync.pm`, `Backup.pm`, `lib/JawnOS/Manager/Part09.pm`, `Part17.pm` and Backup/Doctor/UI files stay untouched until Murphy replies (studio P4/P5); the Perl signed-peer proxy to the local Peer=13 socket is coordinated there too.
+
+**Slice 6 close-down state (2026-12-29, job 706, branch `agent/jawnql-service`).**
+All slice-6 service increments landed on the working trunk; job 706 stays
+open for the integrations below. Landed: v0.1.7888 (local transport, embedded
+DurableHandler, adaptive page-cache policy, KeyHolder/DbLock/doctor/verify/
+backup/restore/status p50-99, jawnqld bin), v0.1.7891 (online
+Backup/Restore), v0.1.7895 (phone foreground state-file + ForegroundService
+seam), v0.1.7927 (Queue=11 typed Minion ops + IrQuery=12 envelope), v0.1.7932
+(Windows named-pipe transport + `docs/jawnql-service.md`), v0.1.7941 (Peer=13
++ peer_envelope hook for rail A), v0.1.7945 (shun enforcement via
+`--shun-file`, `SVC_SHUNNED` on Peer=13). Garth's export helper landed
+v0.1.7961 (`device_shun_export_file($path)` / `device_shun_state_path()`,
+default `~/.local/state/jawnos/device_shun.list`; bare strong-identity values
+one per line, `#` comments), which matches jawnqld's snapshot parser.
+
+Exact remainder and seams:
+- **PeerSyncHandler daemon wiring (rail A).** Dennis landed the repl adapter
+  in `jawnql-repl` v0.1.7958 (ticket 00005666): server seam
+  `jawnql_repl::PeerSyncHandler::new(node, SyncKey, BatchCodec::fast())` and
+  `handler.handle_request(&mut self, raw: &[u8]) -> Result<Vec<u8>, ReplError>`
+  (verifies JQPEER1 HMAC, Push -> apply + PushAck, Pull -> respond_pull,
+  inbound PushAck/PullResponse = REPL_BAD_BATCH, bad HMAC = REPL_BAD_SIGNATURE;
+  `ReplError` maps to `ServiceError`); leaf seam
+  `PeerSync::build_push/build_pull` -> `Client::peer_envelope` ->
+  `jawnql_repl::handle_peer_reply(&mut sync, &mut Outbox, &mut ChangeFeed,
+  &SyncKey, &reply_bytes) -> Result<PeerReply, ReplError>`. No repl->service
+  dep. Next increment: optional `peer` feature on jawnql-service depending on
+  jawnql-repl (service -> repl only), a `ServiceHandler` wrapper delegating
+  query/commit/status/queue/backup/restore to `DurableHandler` and
+  `peer_envelope` to `PeerSyncHandler::handle_request` (shun gate runs first),
+  and `jawnqld` flags for node name + SyncKey; durable feed/outbox swap in
+  after slice-7 part 2 (job 810, Fran).
+- **IrQuery executor.** Envelope is `[u16 version=1][u32 plan_len][plan]`;
+  awaiting Fran's plan/result codec and executor seam (requested in message
+  #00001721); `DurableHandler::ir_query` returns `SVC_UNSUPPORTED` until then.
+- **Adaptive page cache in the daemon loop.** `AdaptiveCache` sizing policy is
+  in jawnql-service; the pages live in `jawnql_storage::Store::cache`. Awaiting
+  Fran's agreed hook (`StoreOptions.cache_limit_bytes` or
+  `set_cache_limit_bytes`, plus `cache_stats` hits/misses) under a shared
+  claim on `engine/crates/jawnql-storage`; then wire `HandlerStatus` hits/misses
+  and a checkpoint-on-over-cap policy.
+- **Shun snapshot startup hook.** jawnqld accepts `--shun-file`; Garth's
+  `device_shun_state_path()` default is `~/.local/state/jawnos/device_shun.list`;
+  the manager-start / peer-proxy launch wiring (held Part17 + service launcher)
+  is the remaining hook, to be done with Garth.
+- **Android foreground wrapper** around `--state-file` (contract in
+  `docs/jawnql-service.md`; Java source outside this repo) and **`jawnqld`
+  bin staging** in the Windows/Android packaging slice (it is
+  `required-features = ["service"]`, left by `build_jawnql.pl` to packaging).
