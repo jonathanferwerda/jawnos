@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8135 - downloads: the app release names 0.118.613 (jawnos-app-1611-0.118.613.apk)
 - v0.1.8134 - automatic build from b03fd6c393
 - v0.1.8133 - jawnql slice 12 follow-up: lost/stolen + Clear shun on the Network Remote Machines list, drop the paired browser list from Configure Dev (job 00000903)
 - v0.1.8132 - downloads: the app release names 0.118.612 (jawnos-app-1610-0.118.612.apk)
