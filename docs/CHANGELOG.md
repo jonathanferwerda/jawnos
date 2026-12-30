@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8099 - downloads: the app release names 0.118.605 (jawnos-app-1603-0.118.605.apk)
 - v0.1.8098 - automatic build from c104c57cfe
 - v0.1.8097 - perf(president): slow the utility heartbeat timer and skip the idle whisper probe (job 00000883)
 - v0.1.8096 - downloads: the app release names 0.118.604 (jawnos-app-1602-0.118.604.apk)
