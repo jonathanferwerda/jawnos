@@ -629,6 +629,10 @@ impl ServiceHandler for DurableHandler {
         }
     }
 
+    fn set_cache_limit(&self, limit_bytes: usize) {
+        self.set_cache_limit_bytes(limit_bytes);
+    }
+
     fn backup(&mut self, dest: &str) -> Result<Vec<u8>, ServiceError> {
         let report = self
             .store

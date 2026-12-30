@@ -361,6 +361,21 @@ impl<S: Read + Write> Client<S> {
         Ok(Self::expect_result(reply)?.payload)
     }
 
+    /// Report a power change to the running daemon; returns the resolved
+    /// cache policy after the foreground controller resized the adaptive cache
+    /// and rewrote its state file.
+    pub fn power(
+        &mut self,
+        session: u64,
+        token: &[u8],
+        spec: &str,
+    ) -> Result<crate::PowerPolicy, TransportError> {
+        let body = crate::encode_power_body(spec).map_err(|e| TransportError::Io(e.to_string()))?;
+        let (_, reply) = self.send(Opcode::Power, authenticated_body(session, token, &body))?;
+        let payload = Self::expect_result(reply)?.payload;
+        crate::PowerPolicy::decode(&payload).map_err(|e| TransportError::Io(e.to_string()))
+    }
+
     /// Send one opaque signed peer envelope (JQPEER1 bytes) over the local
     /// socket; the Perl signed-peer proxy is the cross-machine TLS edge.
     pub fn peer_envelope(
@@ -1249,5 +1264,48 @@ mod tests {
         drop(client);
         let status = handle.join().unwrap();
         assert_eq!(status.auth_failures, 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_client_power_updates_the_foreground_state_file() {
+        use crate::embedded::DurableHandler;
+        use crate::foreground::{read_state, ForegroundService};
+        use crate::policy::{DeviceClass, PowerState};
+
+        let dir = temp_socket("power");
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("power.jawnql");
+        let sock = dir.join("jawnqld.sock");
+        let state_path = dir.join("jawnqld.state");
+        let handler = DurableHandler::open_default(&db, &[4u8; 32]).unwrap();
+        let mut service = ForegroundService::new(
+            &state_path,
+            &db,
+            &sock,
+            DeviceClass::Leaf,
+            PowerState::Mains,
+            4242,
+            1000,
+        );
+        service.start().unwrap();
+        let server = LocalServer::bind(&sock).unwrap();
+        let handle = std::thread::spawn(move || {
+            let mut core = ServiceCore::new(handler, 31).with_foreground(service);
+            server.serve_n(&mut core, 1).unwrap();
+        });
+
+        let mut client = connect(&sock).unwrap();
+        let (session, token) = client.hello("power-test").unwrap();
+        let policy = client.power(session, &token, "battery:10").unwrap();
+        assert_eq!(policy.cache_bytes, 4 * 1024 * 1024);
+        assert!(!policy.maintenance_allowed);
+        let state = read_state(&state_path).unwrap();
+        assert_eq!(state.power, PowerState::Battery(10));
+        assert_eq!(state.cache_bytes as u64, policy.cache_bytes);
+        client.bye(session, &token).unwrap();
+        drop(client);
+        handle.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

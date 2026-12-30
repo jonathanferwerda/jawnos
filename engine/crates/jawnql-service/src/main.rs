@@ -196,7 +196,7 @@ fn run(args: &[String]) -> Result<String, (u8, String)> {
     // The phone foreground-service seam: write the state file an Android
     // wrapper reads for its notification (decision 8); the same policy drives
     // the cache size and maintenance gating (decision 17).
-    let mut foreground = match &parsed.state_file {
+    let foreground = match &parsed.state_file {
         Some(path) => {
             let mut service = foreground::ForegroundService::new(
                 path,
@@ -218,6 +218,9 @@ fn run(args: &[String]) -> Result<String, (u8, String)> {
     let mut core = ServiceCore::new(handler, transport::os_seed());
     if let Some(path) = &parsed.shun_file {
         core = core.with_shun_file(path);
+    }
+    if let Some(service) = foreground {
+        core = core.with_foreground(service);
     }
     let ready = if parsed.json {
         format!(
@@ -247,7 +250,7 @@ fn run(args: &[String]) -> Result<String, (u8, String)> {
     // The lock lives for the whole serve loop.
     let _held = lock;
     let served = server.serve(&mut core);
-    if let Some(service) = foreground.as_mut() {
+    if let Some(service) = core.foreground_mut() {
         let _ = service.stop();
     }
     served.map_err(|e| (1u8, format!("jawnqld: serve {}: {}\n", socket.display(), e)))?;

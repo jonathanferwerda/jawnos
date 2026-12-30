@@ -97,6 +97,7 @@ splits. Every reply echoes the request id.
 | `Queue` | 11 | request | Typed Minion queue operation. |
 | `IrQuery` | 12 | request | Binary IR query plan envelope. |
 | `Peer` | 13 | request | Opaque signed peer envelope (`JQPEER1` bytes) proxied from the signed peer edge. |
+| `Power` | 14 | request | Report a runtime power change to the foreground controller; reply `[u64 cache_bytes][u8 maintenance_allowed][u8 interactive_compression]`. Body: `[u16 spec_len][utf8 power spec]` (`mains`/`ac`, `charging`, `battery`, `battery:<percent>`), using the `--power` spelling. Refused with `SVC_UNSUPPORTED` when the daemon has no foreground controller (started without `--state-file`). |
 
 Every request except `Hello` prefixes its body with `u64 session_id` and the
 16-byte token. A missing or wrong token is `SVC_UNAUTHORIZED`; a handler
@@ -151,6 +152,13 @@ These bodies are after the auth prefix.
   the Perl sync/peer process proxies frames to each peer's local `jawnqld`
   socket. No frame chunking in v1 (16 MiB payload cap; repl caps batches and
   oversized feed/outbox data stays in the durable segments).
+- **Power (`Power` opcode):** `[u16 spec_len][utf8 power spec]` using the
+  `--power` spelling (`mains`/`ac`, `charging`, `battery`, `battery:<percent>`).
+  The core calls the foreground controller: resizes the adaptive cache,
+  rewrites the state file and sets the store cache limit, then replies
+  `[u64 cache_bytes][u8 maintenance_allowed][u8 interactive_compression]`.
+  With no foreground controller (no `--state-file`) the frame is refused with
+  `SVC_UNSUPPORTED`.
 
 ### Shun enforcement (lost/stolen device)
 
@@ -211,12 +219,12 @@ Wrapper contract:
 2. Watch the state file for the notification text (class, power, cache size,
    maintenance). The daemon is the only writer; a missing file means the
    daemon is not running.
-3. Pass the current power state on start. Runtime power changes are
-   `ForegroundService::observe_power` in the crate (the embedded/launcher API
-   used to resize the adaptive cache and rewrite the state file); a wrapper
-   that cannot call it yet reports a new `--power` by restarting the daemon
-   while the state file shows `running=1`. A local `Power` opcode for runtime
-   updates is a named remaining item in `docs/jawnql.md`.
+3. Pass the current power state on start. For runtime power changes send the
+   `Power` opcode (`jawnql` client `Client::power`) to the running daemon; the
+   core resizes the adaptive cache, sets the store cache limit and rewrites the
+   state file without a restart. A wrapper that cannot send frames yet can
+   still restart the daemon with a new `--power` while the state file shows
+   `running=1`.
 4. Stop the daemon with the normal child-process stop; the state file is
    removed on a clean exit (a killed daemon leaves it, so prefer the pid in
    the file or the database lock to decide liveness).

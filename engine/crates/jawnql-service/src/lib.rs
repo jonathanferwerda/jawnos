@@ -99,6 +99,8 @@ pub enum Opcode {
     IrQuery = 12,
     /// Opaque signed peer envelope (JQPEER1) proxied over the local socket.
     Peer = 13,
+    /// Runtime power report for the foreground controller.
+    Power = 14,
 }
 
 impl Opcode {
@@ -117,6 +119,7 @@ impl Opcode {
             11 => Some(Opcode::Queue),
             12 => Some(Opcode::IrQuery),
             13 => Some(Opcode::Peer),
+            14 => Some(Opcode::Power),
             _ => None,
         }
     }
@@ -175,6 +178,42 @@ impl fmt::Display for ServiceError {
 }
 
 impl std::error::Error for ServiceError {}
+
+/// Resolved cache policy returned by a `Power` frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PowerPolicy {
+    /// New page-cache capacity in bytes.
+    pub cache_bytes: u64,
+    /// Whether expensive maintenance is allowed now.
+    pub maintenance_allowed: bool,
+    /// Whether the interactive write path may spend CPU on compression.
+    pub interactive_compression: bool,
+}
+
+impl PowerPolicy {
+    /// Encode the reply: `u64 cache_bytes | u8 maintenance | u8 compression`.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(10);
+        out.extend_from_slice(&self.cache_bytes.to_le_bytes());
+        out.push(if self.maintenance_allowed { 1 } else { 0 });
+        out.push(if self.interactive_compression { 1 } else { 0 });
+        out
+    }
+
+    /// Decode a `Power` reply body.
+    pub fn decode(bytes: &[u8]) -> Result<Self, ServiceError> {
+        if bytes.len() != 10 {
+            return Err(ServiceError::BadFrame(
+                "power reply must be 10 bytes".to_string(),
+            ));
+        }
+        Ok(PowerPolicy {
+            cache_bytes: u64::from_le_bytes(bytes[0..8].try_into().expect("8 bytes")),
+            maintenance_allowed: bytes[8] != 0,
+            interactive_compression: bytes[9] != 0,
+        })
+    }
+}
 
 /// One decoded frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -415,6 +454,11 @@ pub trait ServiceHandler {
     fn commit(&mut self, payload: &[u8]) -> Result<u64, ServiceError>;
     /// Handler-side counters for Status.
     fn handler_status(&self) -> HandlerStatus;
+    /// Adopt a new page-cache capacity in bytes. Handlers with a bounded page
+    /// cache resize it; the default is a no-op (in-memory/test handlers).
+    fn set_cache_limit(&self, limit_bytes: usize) {
+        let _ = limit_bytes;
+    }
     /// Online backup of the live store to `dest`; returns handler-defined
     /// report bytes. Handlers without a backing store refuse with
     /// `SVC_UNSUPPORTED`.
@@ -578,6 +622,7 @@ pub struct ServiceCore<H: ServiceHandler> {
     latencies_ms: Vec<u64>,
     shun: crate::shun::ShunIdentities,
     shun_file: Option<PathBuf>,
+    foreground: Option<crate::foreground::ForegroundService>,
 }
 
 impl<H: ServiceHandler> ServiceCore<H> {
@@ -593,6 +638,7 @@ impl<H: ServiceHandler> ServiceCore<H> {
             latencies_ms: Vec::new(),
             shun: crate::shun::ShunIdentities::empty(),
             shun_file: None,
+            foreground: None,
         }
     }
 
@@ -606,6 +652,24 @@ impl<H: ServiceHandler> ServiceCore<H> {
         }
         self.shun_file = Some(path);
         self
+    }
+
+    /// Attach the phone foreground controller so `Power` frames update the
+    /// adaptive cache and the state file. Without one, `Power` is refused.
+    pub fn with_foreground(mut self, service: crate::foreground::ForegroundService) -> Self {
+        self.foreground = Some(service);
+        self
+    }
+
+    /// The attached foreground controller, when configured.
+    pub fn foreground(&self) -> Option<&crate::foreground::ForegroundService> {
+        self.foreground.as_ref()
+    }
+
+    /// The attached foreground controller (mutable; the daemon stops it after
+    /// the serve loop).
+    pub fn foreground_mut(&mut self) -> Option<&mut crate::foreground::ForegroundService> {
+        self.foreground.as_mut()
     }
 
     /// Replace the in-memory shun identities (embedded/test use).
@@ -699,6 +763,27 @@ impl<H: ServiceHandler> ServiceCore<H> {
             return Err(ServiceError::Unauthorized);
         }
         Ok((session_id, payload[8 + TOKEN_LEN..].to_vec()))
+    }
+
+    fn apply_power(&mut self, power: crate::policy::PowerState) -> Result<Vec<u8>, ServiceError> {
+        let policy = {
+            let service = self.foreground.as_mut().ok_or_else(|| {
+                ServiceError::Unsupported(
+                    "no foreground controller configured (start jawnqld with --state-file)"
+                        .to_string(),
+                )
+            })?;
+            service
+                .observe_power(power, crate::foreground::now_ms())
+                .map_err(ServiceError::Handler)?
+        };
+        self.handler.set_cache_limit(policy.cache_bytes);
+        Ok(PowerPolicy {
+            cache_bytes: policy.cache_bytes as u64,
+            maintenance_allowed: policy.maintenance_allowed,
+            interactive_compression: policy.interactive_compression,
+        }
+        .encode())
     }
 
     /// Handle one request frame, returning the reply frame.
@@ -827,6 +912,16 @@ impl<H: ServiceHandler> ServiceCore<H> {
                 },
                 Err(error) => Ok(self.error_frame(frame.request_id, &error)),
             },
+            Opcode::Power => match self.authenticated_payload(frame) {
+                Ok((_, body)) => match decode_power_body(&body) {
+                    Ok(power) => match self.apply_power(power) {
+                        Ok(reply) => Ok(Frame::new(Opcode::Result, frame.request_id, reply)),
+                        Err(error) => Ok(self.error_frame(frame.request_id, &error)),
+                    },
+                    Err(error) => Ok(self.error_frame(frame.request_id, &error)),
+                },
+                Err(error) => Ok(self.error_frame(frame.request_id, &error)),
+            },
             Opcode::Result | Opcode::Error => Err(ServiceError::BadFrame(
                 "result/error frames are replies, not requests".to_string(),
             )),
@@ -910,6 +1005,48 @@ pub fn decode_restore_body(body: &[u8]) -> Result<(String, String), ServiceError
     Ok((src, dest))
 }
 
+fn push_power_spec(out: &mut Vec<u8>, spec: &str) -> Result<(), ServiceError> {
+    let len = u16::try_from(spec.len())
+        .map_err(|_| ServiceError::BadFrame("power spec too long for body".to_string()))?;
+    if len == 0 {
+        return Err(ServiceError::BadFrame(
+            "empty power spec in body".to_string(),
+        ));
+    }
+    out.extend_from_slice(&len.to_le_bytes());
+    out.extend_from_slice(spec.as_bytes());
+    Ok(())
+}
+
+/// Encode a Power body: `u16 len | utf8 power spec` using the
+/// [`PowerState::from_config`](crate::policy::PowerState::from_config) spelling.
+pub fn encode_power_body(spec: &str) -> Result<Vec<u8>, ServiceError> {
+    let mut out = Vec::new();
+    push_power_spec(&mut out, spec)?;
+    Ok(out)
+}
+
+/// Decode a Power body into a [`PowerState`](crate::policy::PowerState).
+pub fn decode_power_body(body: &[u8]) -> Result<crate::policy::PowerState, ServiceError> {
+    if body.len() < 2 {
+        return Err(ServiceError::BadFrame("short power body".to_string()));
+    }
+    let len = u16::from_le_bytes([body[0], body[1]]) as usize;
+    if len == 0 || body.len() < 2 + len {
+        return Err(ServiceError::BadFrame(
+            "short power spec in body".to_string(),
+        ));
+    }
+    if body.len() != 2 + len {
+        return Err(ServiceError::BadFrame(
+            "trailing bytes after power spec".to_string(),
+        ));
+    }
+    let text = std::str::from_utf8(&body[2..2 + len])
+        .map_err(|_| ServiceError::BadFrame("power spec is not utf-8".to_string()))?;
+    crate::policy::PowerState::from_config(text).map_err(ServiceError::BadFrame)
+}
+
 /// Prepend the (session_id, token) auth prefix to a request body.
 pub fn authenticated_body(session_id: u64, token: &[u8], body: &[u8]) -> Vec<u8> {
     let mut payload = Vec::with_capacity(8 + TOKEN_LEN + body.len());
@@ -928,6 +1065,7 @@ mod tests {
     struct StubHandler {
         next_commit: u64,
         fail_commits: bool,
+        cache_limit: std::sync::atomic::AtomicUsize,
     }
 
     impl ServiceHandler for StubHandler {
@@ -953,6 +1091,11 @@ mod tests {
                 fsyncs: 3,
                 wakeups: 1,
             }
+        }
+
+        fn set_cache_limit(&self, limit_bytes: usize) {
+            self.cache_limit
+                .store(limit_bytes, std::sync::atomic::Ordering::SeqCst);
         }
     }
 
@@ -992,6 +1135,81 @@ mod tests {
         let encoded = Frame::new(Opcode::Restore, 7, body).encode();
         let (decoded, _) = Frame::decode_prefix(&encoded).unwrap().unwrap();
         assert_eq!(decoded.opcode, Opcode::Restore);
+    }
+
+    #[test]
+    fn power_body_round_trips_and_rejects_bad_spec() {
+        use crate::policy::PowerState;
+        let body = encode_power_body("battery:42").unwrap();
+        assert_eq!(decode_power_body(&body).unwrap(), PowerState::Battery(42));
+        assert_eq!(
+            decode_power_body(&encode_power_body("mains").unwrap()).unwrap(),
+            PowerState::Mains
+        );
+        assert!(encode_power_body("").is_err());
+        assert!(decode_power_body(&[]).is_err());
+        assert!(decode_power_body(&body[..body.len() - 1]).is_err());
+        let mut trailing = body.clone();
+        trailing.push(0);
+        assert!(decode_power_body(&trailing).is_err());
+        assert!(decode_power_body(&encode_power_body("bogus").unwrap()).is_err());
+        assert_eq!(Opcode::from_tag(14).unwrap(), Opcode::Power);
+    }
+
+    #[test]
+    fn power_frame_resizes_cache_and_refuses_without_foreground() {
+        use crate::foreground::{read_state, ForegroundService};
+        use crate::policy::{DeviceClass, PowerState};
+
+        // No foreground controller: defined SVC_UNSUPPORTED refusal.
+        let mut core = ServiceCore::new(StubHandler::default(), 7);
+        let (session_id, token) = hello(&mut core, 1);
+        let frame = Frame::new(
+            Opcode::Power,
+            2,
+            authenticated_body(session_id, &token, &encode_power_body("battery:10").unwrap()),
+        );
+        let reply = core.handle(&frame).unwrap();
+        assert_eq!(reply.opcode, Opcode::Error);
+        let (code, message) = crate::transport::split_error(&reply.payload);
+        assert_eq!(code, "SVC_UNSUPPORTED");
+        assert!(message.contains("foreground"));
+
+        // With a foreground controller: resizes the adaptive cache, rewrites the
+        // state file and updates the store cache limit.
+        let dir = std::env::temp_dir().join(format!("jawnql-power-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let state_path = dir.join("jawnqld.state");
+        let mut service = ForegroundService::new(
+            &state_path,
+            "/data/house.jawnql",
+            "/run/jawnqld.sock",
+            DeviceClass::Leaf,
+            PowerState::Mains,
+            777,
+            1000,
+        );
+        service.start().unwrap();
+        let mut core = ServiceCore::new(StubHandler::default(), 8).with_foreground(service);
+        let (session_id, token) = hello(&mut core, 1);
+        let frame = Frame::new(
+            Opcode::Power,
+            2,
+            authenticated_body(session_id, &token, &encode_power_body("battery:10").unwrap()),
+        );
+        let reply = core.handle(&frame).unwrap();
+        assert_eq!(reply.opcode, Opcode::Result);
+        let policy = PowerPolicy::decode(&reply.payload).unwrap();
+        assert_eq!(policy.cache_bytes, 4 * 1024 * 1024);
+        assert!(!policy.maintenance_allowed);
+        assert_eq!(
+            core.handler().cache_limit.load(std::sync::atomic::Ordering::SeqCst) as u64,
+            policy.cache_bytes
+        );
+        let state = read_state(&state_path).unwrap();
+        assert_eq!(state.power, PowerState::Battery(10));
+        assert_eq!(state.cache_bytes as u64, policy.cache_bytes);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1091,6 +1309,7 @@ mod tests {
             StubHandler {
                 next_commit: 0,
                 fail_commits: true,
+                ..Default::default()
             },
             7,
         );

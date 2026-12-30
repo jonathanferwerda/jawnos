@@ -1080,10 +1080,10 @@ daemon entry (`engine/crates/jawnql-service/src/main.rs`) dispatches an ops
 subcommand before serve mode (`status`, `health`, `doctor`, `verify`, `backup`,
 `restore`) and appends `OPS_USAGE` to `jawnqld --help`; `tests/ops_cli.rs`
 also drives the spawned `jawnqld` binary. Remaining for slice 6: the `IrQuery`
-executor (awaiting the query-core plan codec), a runtime `Power` opcode for
-foreground power changes (the Android wrapper around `--state-file` is
-outside this repo), and the shared adaptive page cache (landed in the
-`v0.1.7979` seam).
+executor (awaiting the query-core plan codec) and the Android wrapper around
+`--state-file` (outside this repo); the runtime `Power` opcode for foreground
+power changes landed in job 00000855 (below), and the shared adaptive page
+cache landed in the `v0.1.7979` seam.
 - **Slice 6b JDoc value/codec, planner path indexes, JSON1 dispatch and DataQuery helpers (719, branch `agent/jawnql-jdoc`, child jobs 815/823/825):**
   Landed in parts: `jawnql-types` native document value (`Decimal`/`Uuid`/`Time`,
   canonical decimal, the doc_get/doc_exists/doc_keys/doc_array_each/doc_set/doc_remove
@@ -1344,6 +1344,23 @@ seam), v0.1.7927 (Queue=11 typed Minion ops + IrQuery=12 envelope), v0.1.7932
 v0.1.7961 (`device_shun_export_file($path)` / `device_shun_state_path()`,
 default `~/.local/state/jawnos/device_shun.list`; bare strong-identity values
 one per line, `#` comments), which matches jawnqld's snapshot parser.
+
+**Slice 6 service — runtime `Power` opcode (job 00000855, branch
+`agent/jawnql-power-opcode`).** `Opcode::Power = 14` whose authenticated body
+is `[u16 spec_len][utf8 power spec]` (the `--power` / `PowerState::from_config`
+spelling: `mains`/`ac`, `charging`, `battery`, `battery:<percent>`). The core
+calls the attached foreground controller: it resizes the adaptive cache
+(`AdaptiveCache::observe_power`), rewrites the foreground state file and sets
+the durable handler's page-cache limit, then replies
+`[u64 cache_bytes][u8 maintenance_allowed][u8 interactive_compression]`
+(`PowerPolicy`). `Client::power(session, token, spec)` drives it over the local
+socket, and `jawnqld --state-file ...` attaches the controller with
+`ServiceCore::with_foreground`. With no foreground controller the frame is
+refused as `SVC_UNSUPPORTED` ("no foreground controller configured").
+`ServiceHandler::set_cache_limit` carries the store cache-limit update to the
+handler (`DurableHandler` resizes the live page cache; `PeerHandler`
+delegates). Tests: `cargo test -p jawnql-service` (body round-trip, core
+with/without foreground, and `Client::power` over a Unix socket).
 
 Exact remainder and seams:
 - **PeerSyncHandler daemon wiring (rail A) — landed (job 00000836).** Dennis landed the repl adapter

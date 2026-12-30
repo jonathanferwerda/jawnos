@@ -82,6 +82,10 @@ impl<H: ServiceHandler> ServiceHandler for PeerHandler<H> {
         self.inner.handler_status()
     }
 
+    fn set_cache_limit(&self, limit_bytes: usize) {
+        self.inner.set_cache_limit(limit_bytes);
+    }
+
     fn backup(&mut self, dest: &str) -> Result<Vec<u8>, ServiceError> {
         self.inner.backup(dest)
     }
