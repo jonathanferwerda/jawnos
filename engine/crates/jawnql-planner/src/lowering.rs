@@ -7,13 +7,16 @@
 use std::fmt;
 
 use jawnql_sql_parser::{
-    BinaryOp, Expr as SqlExpr, Insert as SqlInsert, Literal as SqlLiteral,
+    AlterAction, BinaryOp, ColumnConstraint, ColumnDef as SqlColumnDef, DropKind, Expr as SqlExpr,
+    IndexedColumn, Insert as SqlInsert, Literal as SqlLiteral, SortDirection,
     Statement as SqlStatement, Update as SqlUpdate, Delete as SqlDelete, Select as SqlSelect,
     SelectItem as SqlSelectItem, TableSource as SqlTableSource, UnaryOp as SqlUnaryOp,
 };
 use jawnql_types::Value;
 
-use crate::{BinOp, Expr, OrderKey, Plan, UnOp};
+use crate::{
+    catalog::Catalog, BinOp, ColumnDef, Expr, IndexDef, IndexKind, OrderKey, Plan, TableDef, UnOp,
+};
 
 /// Why SQL AST lowering was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,6 +58,188 @@ pub fn lower_statement(statement: &SqlStatement) -> Result<Plan, LowerError> {
         SqlStatement::Update(update) => lower_update(update),
         SqlStatement::Delete(delete) => lower_delete(delete),
         _ => Err(unsupported("only SELECT/INSERT/UPDATE/DELETE are supported")),
+    }
+}
+
+/// Apply supported DDL to the in-memory catalog. Persistence remains with the
+/// storage crate; unsupported constraints and actions are refused.
+pub fn apply_ddl(catalog: &mut Catalog, statement: &SqlStatement) -> Result<(), LowerError> {
+    match statement {
+        SqlStatement::CreateTable(create) => {
+            if create.temporary || create.without_rowid || create.strict || !create.constraints.is_empty() {
+                return Err(unsupported("TEMP/WITHOUT ROWID/STRICT/table constraints"));
+            }
+            if create.if_not_exists && catalog.table(&create.name).is_some() {
+                return Ok(());
+            }
+            let columns = create
+                .columns
+                .iter()
+                .map(lower_column_def)
+                .collect::<Result<Vec<_>, _>>()?;
+            catalog
+                .create_table(TableDef {
+                    name: create.name.clone(),
+                    columns,
+                })
+                .map_err(|error| unsupported(format!("catalog: {error}")))
+        }
+        SqlStatement::AlterTable(alter) => {
+            let AlterAction::AddColumn(column) = &alter.action else {
+                return Err(unsupported("ALTER TABLE action other than ADD COLUMN"));
+            };
+            catalog
+                .add_column(&alter.table, lower_column_def(column)?)
+                .map_err(|error| unsupported(format!("catalog: {error}")))
+        }
+        SqlStatement::CreateIndex(create) => {
+            if create.unique && create.where_clause.is_some() {
+                return Err(unsupported("UNIQUE partial index metadata"));
+            }
+            if create.if_not_exists && catalog.index(&create.name).is_some() {
+                return Ok(());
+            }
+            let mut expression = false;
+            let mut columns = Vec::with_capacity(create.columns.len());
+            for indexed in &create.columns {
+                let (key, is_expression) = lower_index_key(indexed)?;
+                expression |= is_expression;
+                columns.push(key);
+            }
+            let kind = if expression {
+                IndexKind::Expression
+            } else if create.where_clause.is_some() {
+                IndexKind::Partial
+            } else if create.unique {
+                IndexKind::Unique
+            } else {
+                IndexKind::BTree
+            };
+            let predicate = create
+                .where_clause
+                .as_ref()
+                .map(expr_to_sql_text)
+                .transpose()?;
+            catalog
+                .create_index(IndexDef {
+                    name: create.name.clone(),
+                    table: create.table.clone(),
+                    columns,
+                    kind,
+                    predicate,
+                })
+                .map_err(|error| unsupported(format!("catalog: {error}")))
+        }
+        SqlStatement::Drop(drop) => {
+            for name in &drop.names {
+                match drop.kind {
+                    DropKind::Table => {
+                        if drop.if_exists && catalog.table(name).is_none() {
+                            continue;
+                        }
+                        catalog
+                            .drop_table(name)
+                            .map_err(|error| unsupported(format!("catalog: {error}")))?;
+                    }
+                    DropKind::Index => {
+                        if drop.if_exists && catalog.index(name).is_none() {
+                            continue;
+                        }
+                        catalog
+                            .drop_index(name)
+                            .map_err(|error| unsupported(format!("catalog: {error}")))?;
+                    }
+                    _ => return Err(unsupported("DROP VIEW/TRIGGER")),
+                }
+            }
+            Ok(())
+        }
+        _ => Err(unsupported(
+            "only CREATE TABLE/ALTER TABLE ADD COLUMN/CREATE INDEX/DROP TABLE/INDEX are supported",
+        )),
+    }
+}
+
+fn lower_column_def(column: &SqlColumnDef) -> Result<ColumnDef, LowerError> {
+    let mut nullable = true;
+    for constraint in &column.constraints {
+        match constraint {
+            ColumnConstraint::NotNull => nullable = false,
+            ColumnConstraint::Null => nullable = true,
+            _ => return Err(unsupported("column constraint")),
+        }
+    }
+    Ok(ColumnDef {
+        name: column.name.clone(),
+        ty: column
+            .type_name
+            .clone()
+            .unwrap_or_else(|| "TEXT".to_string()),
+        nullable,
+    })
+}
+
+fn lower_index_key(indexed: &IndexedColumn) -> Result<(String, bool), LowerError> {
+    if indexed.collate.is_some()
+        || matches!(indexed.direction, Some(SortDirection::Desc))
+    {
+        return Err(unsupported("index COLLATE/DESC metadata"));
+    }
+    let is_expression = !matches!(indexed.expr, SqlExpr::Column { .. });
+    let key = match &indexed.expr {
+        SqlExpr::Column { name, .. } => name.clone(),
+        expr => expr_to_sql_text(expr)?,
+    };
+    Ok((key, is_expression))
+}
+
+fn expr_to_sql_text(expr: &SqlExpr) -> Result<String, LowerError> {
+    match expr {
+        SqlExpr::Column { name, .. } => Ok(name.clone()),
+        SqlExpr::Literal(literal) => literal_to_sql_text(literal),
+        SqlExpr::Binary { left, op, right } => {
+            let op = match op {
+                BinaryOp::Eq => "=",
+                BinaryOp::Ne => "<>",
+                BinaryOp::Lt => "<",
+                BinaryOp::Le => "<=",
+                BinaryOp::Gt => ">",
+                BinaryOp::Ge => ">=",
+                BinaryOp::And => "AND",
+                BinaryOp::Or => "OR",
+                BinaryOp::Add => "+",
+                BinaryOp::Sub => "-",
+                BinaryOp::Mul => "*",
+                BinaryOp::Div => "/",
+                BinaryOp::Mod => "%",
+                BinaryOp::Concat => "||",
+                _ => return Err(unsupported("expression index/partial predicate operator")),
+            };
+            Ok(format!(
+                "{} {} {}",
+                expr_to_sql_text(left)?,
+                op,
+                expr_to_sql_text(right)?
+            ))
+        }
+        SqlExpr::IsNull { expr, negated } => Ok(format!(
+            "{} IS {}NULL",
+            expr_to_sql_text(expr)?,
+            if *negated { "NOT " } else { "" }
+        )),
+        _ => Err(unsupported("expression index/partial predicate form")),
+    }
+}
+
+fn literal_to_sql_text(literal: &SqlLiteral) -> Result<String, LowerError> {
+    match literal {
+        SqlLiteral::Null => Ok("NULL".to_string()),
+        SqlLiteral::True => Ok("TRUE".to_string()),
+        SqlLiteral::False => Ok("FALSE".to_string()),
+        SqlLiteral::Integer(value) => Ok(value.to_string()),
+        SqlLiteral::Real(text) | SqlLiteral::Keyword(text) => Ok(text.clone()),
+        SqlLiteral::String(text) => Ok(format!("'{}'", text.replace('\'', "''"))),
+        SqlLiteral::Blob(text) => Ok(format!("X'{}'", text)),
     }
 }
 
@@ -545,6 +730,44 @@ mod tests {
         assert!(matches!(columns[0], Expr::Binary { op: BinOp::Mod, .. }));
         assert!(matches!(columns[1], Expr::Binary { op: BinOp::Concat, .. }));
         assert!(matches!(*input, Plan::Filter { .. }));
+    }
+
+    #[test]
+    fn applies_create_alter_index_and_drop_ddl() {
+        let mut catalog = Catalog::new();
+        let create = parse_statement("create table items (a integer not null, b text)").unwrap();
+        apply_ddl(&mut catalog, &create).unwrap();
+        assert!(catalog.table("items").is_some());
+
+        let alter = parse_statement("alter table items add column c real").unwrap();
+        apply_ddl(&mut catalog, &alter).unwrap();
+        assert_eq!(catalog.table("items").unwrap().columns.len(), 3);
+
+        let index = parse_statement("create unique index items_a on items(a)").unwrap();
+        apply_ddl(&mut catalog, &index).unwrap();
+        assert_eq!(catalog.index("items_a").unwrap().kind, IndexKind::Unique);
+
+        let partial =
+            parse_statement("create index items_b_partial on items(b) where b is not null")
+                .unwrap();
+        apply_ddl(&mut catalog, &partial).unwrap();
+        assert_eq!(
+            catalog.index("items_b_partial").unwrap().kind,
+            IndexKind::Partial
+        );
+
+        let drop = parse_statement("drop table items").unwrap();
+        apply_ddl(&mut catalog, &drop).unwrap();
+        assert!(catalog.table("items").is_none());
+        assert!(catalog.index("items_a").is_none());
+        assert!(catalog.index("items_b_partial").is_none());
+    }
+
+    #[test]
+    fn ddl_rejects_unsupported_constraints() {
+        let mut catalog = Catalog::new();
+        let statement = parse_statement("create table items (a integer primary key)").unwrap();
+        assert!(apply_ddl(&mut catalog, &statement).is_err());
     }
 
     #[test]
