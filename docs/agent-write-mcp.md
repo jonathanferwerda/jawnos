@@ -501,11 +501,12 @@ until the worktree claim links a live slice (`.shots/` and gitignored files exem
   open without a write)`: team leads do not write, so they stay available to the
   writers. The answer also carries the authoritative house time context
   (`jawnos_time`'s line), so the thread starts with the current house clock and
-  zone. It also carries the agent id, the thread's chosen name (or how to pick
-  one) and the active names: call it without `name` first to get two recommended
-  free names (one female, one male; shuffled per agent so recommendations
-  differ), then call again with `name` to take one of them or another valid
-  name. Naming an agent not on a team registers it in the peasantry at once,
+  zone. It also carries the agent id, the thread's name and the active names. Calling it
+  without `name` gives a new thread a name automatically: the first free suggested name
+  (the same female/male pool, shuffled per agent) is stored at once and the answer says
+  `agent name: <Name> (given; choose another with jawnos_privacy_scope name: "...")`.
+  The agent may then call again with `name` to choose one of the active-name-aware
+  suggestions or any other valid name, which frees the given name. Naming an agent not on a team registers it in the peasantry at once,
   so it appears on the Teams board without waiting for a claim. A name held by another
   active agent is refused with an error result that lists the active names; the
   same thread may rename itself, and an inactive name is taken over. The name is
@@ -657,7 +658,7 @@ process-wide unscoped bucket would let every thread in the server process share
 it (a new thread hit an exhausted budget before it declared its own scope). The
 answer says the call carried no scope and asks for `jawnos_privacy_scope`.
 
-**Agent name on every answer (2026-12-29, job `00000833`).** Zed builds an MCP tool-call header itself from the tool name (plus a single-string-argument preview); a server cannot change that header per thread, because one server process serves every thread and the tool `title` is not used for it. So `mcp_survey_annotate` fronts every read/run answer from a named thread with the acting agent's chosen name: `Name: …` at the start of the first line of a plain-text answer, or `Name: Survey…` fronting the survey footer of a JSON answer (a leader thread, whose footer is its `Survey (leader)` line, gets the same stamp). Write/patch/cat-write answers stay the exact JSON `agent_write.pl` printed, and an unnamed thread's answers are unchanged — except a team leader who has not given itself a name, whose `jawnos_team` answers carry a `team leader name: none yet` nudge to choose one with `jawnos_privacy_scope`. The owner therefore sees which named agent ran each command in the Zed tool block.
+**Agent name on every answer (2026-12-29, job `00000833`).** Zed builds an MCP tool-call header itself from the tool name (plus a single-string-argument preview); a server cannot change that header per thread, because one server process serves every thread and the tool `title` is not used for it. So `mcp_survey_annotate` fronts every read/run answer from a named thread with the acting agent's chosen name: `Name: …` at the start of the first line of a plain-text answer, or `Name: Survey…` fronting the survey footer of a JSON answer (a leader thread, whose footer is its `Survey (leader)` line, gets the same stamp). Write/patch/cat-write answers stay the exact JSON `agent_write.pl` printed, and an unnamed thread's answers are unchanged — except a team leader who has not given itself a name, whose `jawnos_team` answers carry a `team leader name: none yet` nudge to choose one with `jawnos_privacy_scope`. `jawnos_privacy_scope` now gives a scope a name automatically (the first free suggested name, parked in the peasantry) when it has none, and a later call with `name` chooses another, so a thread that calls it starts named; a thread that has not called it stays unnamed. The owner therefore sees which named agent ran each command in the Zed tool block.
 
 An interactive owner turn or a single long build, publish or run also reopens the cycle window: when at least the owner-turn idle gap (default 600 s) has elapsed since the previous tool call, `McpSurvey::mcp_survey_owner_turn_reset` folds the cycle's elapsed minutes into spent and clears the per-cycle turns and clock before the hard-refusal gate, so an owner go/continue message after a blocked or long-op thread is not kept locked. This is a time and idle boundary, not a write-progress reset: the lifetime total turns and spent minutes carry over (the overall runaway ceiling still holds), research and fresh/post-progress cycles are untouched, and a tight automated loop never idles this long, so scratch, claim or spawn activity cannot invoke it.
 

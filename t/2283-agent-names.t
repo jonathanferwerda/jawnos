@@ -502,27 +502,32 @@ SKIP: {
 	my $t1 = $msgs[1]{result}{content}[0]{text} // '';
 	is($msgs[1]{result}{isError}, 0, 'privacy scope without a name succeeds');
 	like($t1, qr/privacy scope: scopeflow01/, 'the scope is returned');
-	like($t1, qr/agent name: none yet/, 'an unnamed thread is told it has no name yet');
+	like($t1, qr/agent name: [A-Za-z][A-Za-z-]* \(given; choose another with jawnos_privacy_scope name:/,
+		'an unnamed thread is given a name automatically and told it may choose another');
+	unlike($t1, qr/agent name: none yet/, 'a fresh thread no longer starts unnamed');
 	like($t1, qr/active names:/, 'the privacy scope answer lists the active names');
-	like($t1, qr/recommended names: [A-Za-z][A-Za-z-]* \(female\), [A-Za-z][A-Za-z-]* \(male\)/,
-		'the privacy scope answer recommends a female and a male free name');
 	unlike($t1, qr/name ideas:/, 'the privacy scope answer no longer lists 300 name ideas');
 	my ($t1_agent) = $t1 =~ /agent id: (\S+)/;
-	my ($t1_f, $t1_m) = $t1 =~ /recommended names: ([A-Za-z][A-Za-z-]*) \(female\), ([A-Za-z][A-Za-z-]*) \(male\)/;
-	ok(defined $t1_f && defined $t1_m && lc($t1_f) ne lc($t1_m), 'the two recommendations differ');
+	my ($t1_given) = $t1 =~ /agent name: ([A-Za-z][A-Za-z-]*) \(given/;
+	ok(defined $t1_given && length $t1_given, 'the given name is reported');
+	like($t1, qr/\Q$t1_given\E \(.+scopeflow01\)/, 'the given name is active on the board');
 
 	my $t2 = $msgs[2]{result}{content}[0]{text} // '';
 	is($msgs[2]{result}{isError}, 0, 'setting the name succeeds') or diag($t2);
 	like($t2, qr/agent name: Ada/, 'the privacy scope answer shows the chosen name');
+	unlike($t2, qr/\(given;/, 'choosing a new name replaces the given one');
 	my $mcp_peasant = defined $t1_agent ? subs::agent_peasant_load("$repo/.git", $t1_agent) : undef;
-	ok(ref $mcp_peasant eq 'HASH' && ($mcp_peasant->{status} // '') eq 'idle' && ($mcp_peasant->{name} // '') eq 'Ada',
-		'the privacy scope naming parks the agent in the peasantry at once');
+	ok(ref $mcp_peasant eq 'HASH' && ($mcp_peasant->{status} // '') eq 'idle' && ($mcp_peasant->{name} // '') eq 'Cedar',
+		'the privacy scope naming parks the agent in the peasantry at once and a later rename updates it');
 
 	my $t3 = $msgs[3]{result}{content}[0]{text} // '';
 	is($msgs[3]{result}{isError}, 0, 'a second thread gets its scope');
 	like($t3, qr/Ada \(.+scopeflow01\)/, 'the active names include the first thread name and id');
-	my ($t3_f) = $t3 =~ /recommended names: ([A-Za-z][A-Za-z-]*) \(female\)/;
-	ok(defined $t3_f && length $t3_f && lc($t3_f) ne 'ada', 'the female recommendation skips the active name');
+	like($t3, qr/agent name: [A-Za-z][A-Za-z-]* \(given/, 'a second thread is also given a name');
+	my ($t3_given) = $t3 =~ /agent name: ([A-Za-z][A-Za-z-]*) \(given/;
+	ok(defined $t3_given && lc($t3_given) ne 'ada' && (!defined $t1_given || lc($t3_given) ne lc($t1_given)),
+		'the given name is free and differs from the names in use');
+	like($t3, qr/\Q$t3_given\E \(.+scopeflow02\)/, 'the second given name is active on the board');
 
 	my $t4 = $msgs[4]{result}{content}[0]{text} // '';
 	is($msgs[4]{result}{isError}, 1, 'a duplicate active name is refused with an error result');

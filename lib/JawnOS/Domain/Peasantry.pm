@@ -200,7 +200,15 @@ sub agent_peasant_park_named {
 	return (undef, 'agent required') unless agent_peasant_valid_agent($agent);
 	return (undef, 'board required') unless defined $common && !ref $common && length "$common";
 	my $existing = agent_peasant_load($common, $agent);
-	return ($existing, '') if $existing;
+	if ($existing) {
+		# A rename after the given name should show on the pool record too.
+		my $name = eval { &subs::agent_name_for($common, $agent) } // '';
+		if (defined $name && length $name && ($existing->{'name'} // '') ne $name) {
+			$existing->{'name'} = $name;
+			agent_peasant_write($common, $existing);
+		}
+		return ($existing, '');
+	}
 	return (undef, '') if length agent_peasant_team_for($common, $agent);
 	my $note = (defined $a{'note'} && !ref $a{'note'} && length "$a{'note'}")
 		? "$a{'note'}" : 'auto-parked when named';

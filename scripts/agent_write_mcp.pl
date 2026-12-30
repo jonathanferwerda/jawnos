@@ -5171,6 +5171,23 @@ sub call_privacy_scope_tool {
 			elsif (ref $rec eq 'HASH') { $my_name = $rec->{'name'} // ''; }
 		}
 		$my_name = eval { &subs::agent_name_for($GIT_COMMON, $agent) } // '' unless length $my_name;
+		my $name_given = 0;
+		if (!length $my_name && !length $name_err) {
+			# Every thread starts with a given name: take the first free suggestion
+			# now, so it is on the board and addressable at once; the agent may
+			# still choose another with a later name: call.
+			my $sugg = eval { &subs::agent_name_suggestions($GIT_COMMON, seed => $agent) };
+			my $rec = (ref $sugg eq 'HASH' && ref $sugg->{'recommended'} eq 'HASH') ? $sugg->{'recommended'} : {};
+			my $pick = (defined $rec->{'female'} && !ref $rec->{'female'} && length "$rec->{'female'}") ? $rec->{'female'}
+				: (defined $rec->{'male'} && !ref $rec->{'male'} && length "$rec->{'male'}") ? $rec->{'male'} : '';
+			if (length $pick) {
+				my ($grec, $gerr) = &subs::agent_name_set($GIT_COMMON, $agent, $pick);
+				if ((!defined $gerr || !length $gerr) && ref $grec eq 'HASH' && length($grec->{'name'} // '')) {
+					$my_name = $grec->{'name'};
+					$name_given = 1;
+				}
+			}
+		}
 		my $rows = eval { &subs::agent_name_list($GIT_COMMON) } || [];
 		my @bits = map { "$_->{'name'} ($_->{'agent'})" } grep { ref $_ eq 'HASH' } @$rows;
 		if (@bits > 30) { my $more = @bits - 30; @bits = @bits[0 .. 29]; push @bits, "+$more more"; }
@@ -5179,7 +5196,9 @@ sub call_privacy_scope_tool {
 			$name_note .= "agent name refused: $name_err\n";
 		}
 		elsif (length $my_name) {
-			$name_note .= "agent name: $my_name\n";
+			$name_note .= "agent name: $my_name"
+				. ($name_given ? ' (given; choose another with jawnos_privacy_scope name: "...")' : '')
+				. "\n";
 		}
 		else {
 			$name_note .= "agent name: none yet - choose a unique human-readable name (3-40 letters, digits, spaces, . _ ' -) not in the active names below and call jawnos_privacy_scope again with name: \"...\"\n";
