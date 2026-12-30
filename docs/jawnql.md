@@ -597,6 +597,21 @@ peer/signatorial/machine identity, with reason, actor, time and state).
   encryption are the protection for that copy.
 - Every shun/clear/escalation is a security audit event; a device cannot clear its own shun.
 
+**Slice 12 progress (2026-12-29, `agent/jawnql-s12`, job 00000717 — partial; the `Jawn-Job: 00000717` completion trailer is intentionally off until acceptance is met).**
+
+Landed and tested in this increment (worktree `jawnql-s12`, green `t/jawnql-device-shun.t` + the Device/Loader claiming set, 21 files / 929 assertions):
+
+- `lib/JawnOS/Domain/Device.pm`: a reversible, house-wide shun record stored as a synced settings row (`app=__president`, `setting=device_shun`, `device=<paired-uuid-or-signatorial>`) — `device_shun_set`, `device_shun_clear`, `device_shun_rows`, `device_shun_list`, the authority `device_identity_shunned`, and the `_device_shun_id_keys` / `_device_shun_decode_row` helpers. It is keyed by paired-device uuid plus strong peer/signatorial/remote-machine uuid and mac (hostname/ip are stored for forensics but are not blocking keys), carries reason, actor/actor name, source, created/updated time, optional `expires_at`, monotonic `revision` and `server_time` for the normal settings LWW merge, and states `lost` / `stolen` / `cleared`. Clear requires a fresh proof (`proof` from `security_action_open`) and a signed-in person, a shunned device cannot clear its own shun, and every set/clear writes a `log_writer` audit line. Shun is non-destructive: it keeps pairing and house keys (unlike `device_forget`), so `lost` returns on Clear; `stolen` only offers the existing revoke/key-rotation escalation.
+- `lib/JawnOS/Domain/Loader.pm`: the seven subs mapped to `JawnOS::Domain::Device` (t/91 map pin).
+- `t/jawnql-device-shun.t`: report lost/stolen, strong-identity match and non-match, expiry, proof-to-clear, no self-clear, LWW row reuse/revision, keeps pairing/keys/share, clear-and-reconcile, and audit events.
+
+Remaining for full acceptance (not yet done; the avoided files need coordinated shared claims per the assignment):
+
+- Configure → Dev routes/actions with the security confirmation (new `manager_configure*.pm` actions mirroring `action_38137` / `security_action_open`, plus `lib/JawnOS/Routes/manager_configure3.pm` rows), the `templates/configure/device_lister/body.html.ep` **Report lost / Report stolen / Clear shun** controls with the honest "the device's local offline copy cannot be erased" disclosure and the stolen → revoke/rotate escalation, and `public/js/manager/configure/02_remote_devices.js` handlers. The global `need_biometric` grant/replay in `public/js/manager/security/01_house_key.js` already supplies the proof, so call sites just POST.
+- Help topic in `perl/help/topics_configure.pl`.
+- Enforcement in the authorities that live in the split-owned files: sync push/pull + replication and `jawnqld` peer connections (`lib/JawnOS/Domain/Sync.pm`, `Backup.pm` — Murphy, slice 7), key-share release and `lib/JawnOS/Database` (`Key.pm` / `lib/JawnOS/Database` — Fran, slice 3), and websocket/ticket/peer-TLS gates plus hub-role refusal — those chokepoints should call `device_identity_shunned()`; edit those files only via a coordinated shared claim. The Device/Crest record and authority query are ready for them.
+- Real-handset/peer verification of lost-return LWW reconciliation and stolen revoke/rotation, and the per-machine compatibility/measurement rows.
+
 ### Compression and measurement recommendations
 
 - Enable compression per collection only after measuring its ratio and CPU/battery cost; start at

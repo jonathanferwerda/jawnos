@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7924 - jawnql s12: reversible lost/stolen device-shun record + authority (job 00000717, partial)
 - v0.1.7923 - studio: P5 player source bridge wire - engine ring, push/silence command, manager forwarder, browser tap helper (job 00000806 partial)
 - v0.1.7922 - jawnql slice 13: in-process capability registry store/search + one-call lookup
 - v0.1.7921 - studio P6 zones: the watch as a zone sink without a second configuration (job 00000199)

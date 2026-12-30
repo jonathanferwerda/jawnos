@@ -495,6 +495,242 @@ sub machine_name_for_ip {
 	return $ip;
 }
 
+# --- lost/stolen device shun (jawnql slice 12, job 00000717) -----------------
+# Reversible house-wide "do not serve this identity" flag. Unlike
+# device_forget (the destructive revoke), a shun keeps a lost device's pairing
+# and keys for its return, stops sync/peer/ticket/hub service for a lost or
+# stolen identity, and clears only with a fresh security proof. Stored as a
+# synced settings row (app __president, setting device_shun, device = paired
+# uuid) so it propagates and reconciles by the normal settings LWW/server_time
+# merge. Sync/jawnqld/key-share/websocket authorities call
+# device_identity_shunned(); the Configure/security controllers own routes.
+
+# Strong persistent identity keys only: signatorial, paired/remote/machine
+# uuid and mac. Hostname/ip are mutable and shared, so they are stored for
+# display/forensics but never used as the blocking match key.
+sub _device_shun_id_keys {
+    my ($bag) = @_;
+    my %k;
+    return \%k unless ref $bag eq 'HASH';
+    for my $v (
+        $bag->{'signatorial'}, $bag->{'uuid'}, $bag->{'paired_uuid'},
+        $bag->{'peer_uuid'}, $bag->{'machine_uuid'}, $bag->{'mac'},
+    ) {
+        next unless defined $v;
+        $v = "$v";
+        next unless length $v;
+        $k{ lc $v } = 1;
+    }
+    return \%k;
+}
+
+sub _device_shun_decode_row {
+    my ($row) = @_;
+    return undef unless ref $row eq 'HASH';
+    my $rec = eval { decode_json($row->{'value'} // '') };
+    return undef unless ref $rec eq 'HASH';
+    $rec->{'_server_time'} = $row->{'server_time'} if defined $row->{'server_time'};
+    $rec->{'_device'} = $row->{'device'} if defined $row->{'device'};
+    return $rec;
+}
+
+# Every device_shun settings row, newest server_time first.
+sub device_shun_rows {
+    my $rows = eval { &subs::db_select('settings', undef, {
+        app => '__president', setting => 'device_shun',
+    })->hashes } || [];
+    my @rows = grep { ref $_ eq 'HASH' } @{$rows};
+    @rows = sort { ($b->{'server_time'} || 0) <=> ($a->{'server_time'} || 0) } @rows;
+    return \@rows;
+}
+
+# Active shun records (state lost/stolen, not cleared, unexpired).
+sub device_shun_list {
+    my ($opt) = @_;
+    $opt = {} unless ref $opt eq 'HASH';
+    my $now = $opt->{'now'} || &subs::rightNow();
+    my @active;
+    for my $row (@{ &device_shun_rows() }) {
+        my $rec = &_device_shun_decode_row($row) or next;
+        my $state = $rec->{'state'} // '';
+        next unless $state eq 'lost' || $state eq 'stolen';
+        next if ($rec->{'cleared_at'} || 0) > 0;
+        my $exp = $rec->{'expires_at'};
+        next if defined $exp && "$exp" =~ /^\d+$/ && $exp > 0 && $now > $exp;
+        push @active, $rec;
+    }
+    return \@active;
+}
+
+# Authority: return the active shun record matching any supplied strong
+# identity (signatorial, uuid/paired_uuid/peer_uuid/machine_uuid, mac), or undef.
+sub device_identity_shunned {
+    my (%id) = @_;
+    my $q = &_device_shun_id_keys(\%id);
+    return undef unless %{$q};
+    for my $rec (@{ &device_shun_list() }) {
+        my $idbag = {
+            %{$rec},
+            (ref $rec->{'identities'} eq 'HASH' ? %{$rec->{'identities'}} : ()),
+        };
+        my $keys = &_device_shun_id_keys($idbag);
+        for my $k (keys %{$q}) {
+            return $rec if $keys->{$k};
+        }
+    }
+    return undef;
+}
+
+# Report a device lost or stolen. $opt: state, paired_uuid/signatorial/uuid and
+# peer/machine identity, hostname/fqdn/mac/ip, reason, actor/actor_name/source,
+# optional expires_at. Writes the reversible record + audit. Stolen only offers
+# revoke/rotation in the UI; this never destroys pairing or keys itself.
+sub device_shun_set {
+    my ($opt) = @_;
+    $opt = {} unless ref $opt eq 'HASH';
+    my $state = lc($opt->{'state'} // 'lost');
+    $state = 'lost' unless $state eq 'lost' || $state eq 'stolen';
+    my $now = &subs::rightNow();
+
+    my $paired_uuid = $opt->{'paired_uuid'} // $opt->{'uuid'} // '';
+    my $sig = $opt->{'signatorial'} // '';
+    my $idbag = {
+        paired_uuid  => $paired_uuid,
+        signatorial  => $sig,
+        peer_uuid    => $opt->{'peer_uuid'} // $opt->{'uuid'},
+        machine_uuid => $opt->{'machine_uuid'},
+        hostname     => $opt->{'hostname'},
+        fqdn         => $opt->{'fqdn'},
+        mac          => $opt->{'mac'},
+        ip           => $opt->{'ip'},
+    };
+
+    my ($existing, $existing_row);
+    for my $row (@{ &device_shun_rows() }) {
+        my $rec = &_device_shun_decode_row($row) or next;
+        my $same = length($paired_uuid) && ($rec->{'paired_uuid'} // '') eq $paired_uuid;
+        $same ||= length($sig) && lc($rec->{'signatorial'} // '') eq lc($sig);
+        if ($same) { $existing = $rec; $existing_row = $row; last; }
+    }
+
+    my $revision = ($existing && ($existing->{'revision'} || 0)) + 1;
+    my $created_at = ($existing && $existing->{'created_at'}) ? $existing->{'created_at'} : $now;
+    my $rec = {
+        state       => $state,
+        paired_uuid => $paired_uuid,
+        signatorial => $sig,
+        identities  => $idbag,
+        reason      => substr($opt->{'reason'} // $opt->{'note'} // '', 0, 500),
+        actor       => $opt->{'actor'} // '',
+        actor_name  => $opt->{'actor_name'} // '',
+        source      => $opt->{'source'} // 'configure',
+        expires_at  => $opt->{'expires_at'} || undef,
+        created_at  => $created_at,
+        updated_at  => $now,
+        revision    => $revision,
+    };
+    my $value = encode_json($rec);
+    my $device_key = length($paired_uuid)
+        ? $paired_uuid
+        : ($sig ? lc($sig) : &subs::random_string_creator(20));
+
+    if ($existing_row) {
+        &subs::db_update('settings',
+            { value => $value, server_time => $now, timestamp => $now },
+            { app => '__president', setting => 'device_shun', device => $existing_row->{'device'} });
+    } else {
+        &subs::db_insert('settings', {
+            app => '__president', setting => 'device_shun', device => $device_key,
+            value => $value, timestamp => $now, server_time => $now,
+        });
+    }
+
+    &subs::log_writer('device shun set: state=' . $state
+        . ' paired=' . substr("$paired_uuid", 0, 12)
+        . ' sig=' . substr(lc("$sig"), 0, 8)
+        . ' rev=' . $revision
+        . ' actor=' . ($rec->{'actor_name'} || $rec->{'actor'} || '?')
+        . ($rec->{'expires_at'} ? ' expires=' . $rec->{'expires_at'} : ''));
+
+    return { ok => 1, state => $state, paired_uuid => $paired_uuid, revision => $revision, record => $rec };
+}
+
+# Clear a shun after a fresh security proof. $opt: proof (controller sets this
+# only after security_action_open), actor_person/actor_name, actor_device_uuid,
+# and the device identities. A shunned device cannot clear its own shun.
+sub device_shun_clear {
+    my ($opt) = @_;
+    $opt = {} unless ref $opt eq 'HASH';
+    my $now = &subs::rightNow();
+
+    unless ($opt->{'proof'}) {
+        return { ok => 0, error => 'security confirmation required', need_biometric => 1 };
+    }
+    my $actor_person = $opt->{'actor_person'} // $opt->{'actor'} // '';
+    unless (length $actor_person) {
+        return { ok => 0, error => 'a signed-in person is required to clear a shun' };
+    }
+
+    my $q = &_device_shun_id_keys({
+        paired_uuid  => $opt->{'paired_uuid'},
+        signatorial  => $opt->{'signatorial'},
+        uuid         => $opt->{'uuid'},
+        peer_uuid    => $opt->{'peer_uuid'},
+        machine_uuid => $opt->{'machine_uuid'},
+        mac          => $opt->{'mac'},
+    });
+
+    my ($rec, $row);
+    for my $r (@{ &device_shun_rows() }) {
+        my $cand = &_device_shun_decode_row($r) or next;
+        next unless ($cand->{'state'} // '') =~ /^(lost|stolen)$/;
+        my $idbag = {
+            %{$cand},
+            (ref $cand->{'identities'} eq 'HASH' ? %{$cand->{'identities'}} : ()),
+        };
+        my $keys = &_device_shun_id_keys($idbag);
+        my $match = 0;
+        for my $k (keys %{$q}) {
+            if ($keys->{$k}) { $match = 1; last; }
+        }
+        if ($match) { $rec = $cand; $row = $r; last; }
+    }
+    unless ($rec && $row) {
+        return { ok => 0, error => 'no active shun for that device' };
+    }
+
+    my $self_uuid = $opt->{'actor_device_uuid'} // '';
+    if (length $self_uuid) {
+        my $idbag = {
+            %{$rec},
+            (ref $rec->{'identities'} eq 'HASH' ? %{$rec->{'identities'}} : ()),
+        };
+        my $keys = &_device_shun_id_keys($idbag);
+        if ($keys->{ lc $self_uuid }) {
+            return { ok => 0, error => 'a shunned device cannot clear its own shun' };
+        }
+    }
+
+    $rec->{'state'} = 'cleared';
+    $rec->{'cleared_at'} = $now;
+    $rec->{'cleared_by'} = $actor_person;
+    $rec->{'cleared_by_name'} = $opt->{'actor_name'} // '';
+    $rec->{'updated_at'} = $now;
+    $rec->{'revision'} = ($rec->{'revision'} || 0) + 1;
+
+    my $value = encode_json($rec);
+    &subs::db_update('settings',
+        { value => $value, server_time => $now, timestamp => $now },
+        { app => '__president', setting => 'device_shun', device => $row->{'device'} });
+
+    &subs::log_writer('device shun clear: paired=' . substr(($rec->{'paired_uuid'} // ''), 0, 12)
+        . ' sig=' . substr(lc($rec->{'signatorial'} // ''), 0, 8)
+        . ' by=' . ($opt->{'actor_name'} || $actor_person)
+        . ' rev=' . $rec->{'revision'});
+
+    return { ok => 1, cleared => 1, paired_uuid => $rec->{'paired_uuid'}, record => $rec };
+}
+
 # Forget one machine: its access, roster row (with a tombstone), target maps,
 # relay queue and terminal history, presence/mirror entries, peer cache,
 # pending requests and own app tickets. Appointments, notes, files and messages
