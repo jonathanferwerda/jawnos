@@ -804,3 +804,244 @@ sub house_key_password_seal {
 }
 
 1;
+
+# --- JawnQL dynamic hub selection (decisions 7 and 11) ----------------------
+# The engine crate ranks an explicit candidate list; the Perl side owns the
+# roster/usage adapter. Disconnect counts are measured elsewhere (roster/usage
+# or an injected callback) because the current schema has no monthly event
+# table. Ranking itself is deterministic and side-effect free.
+
+my $HUB_MONTH_MS = 30 * 24 * 60 * 60 * 1000;
+
+my $hub_truth = sub {
+    my ($value) = @_;
+    return 0 unless defined $value;
+    return 1 if $value =~ /\A(?:1|true|yes|on|reachable|active|connected)\z/i;
+    return 0;
+};
+
+my $hub_identity = sub {
+    my ($row) = @_;
+    return '' unless ref $row eq 'HASH';
+    for my $key (qw(signatorial device_id uuid hostname ip)) {
+        my $value = $row->{$key};
+        return "$value" if defined $value && !ref $value && length "$value";
+    }
+    return '';
+};
+
+my $hub_event_ms = sub {
+    my ($value) = @_;
+    return undef unless defined $value && !ref $value;
+    if ($value =~ /\A(\d{10,13})\z/) {
+        my $n = 0 + $1;
+        return $n > 9_999_999_999 ? $n : $n * 1000;
+    }
+    my $t = eval { Date::Parse::str2time("$value") };
+    return defined $t ? $t * 1000 : undef;
+};
+
+my $hub_tier = sub {
+    my ($candidate) = @_;
+    my $role = lc($candidate->{'role'} // '');
+    return 0 if $role eq 'server';
+    return 1 if $role eq 'hub';
+    return 99 if $role eq 'leaf';
+    return $hub_truth->($candidate->{'mains_powered'}) ? 2 : 3;
+};
+
+sub hub_rank_candidates {
+    my @candidates = ref $_[0] eq 'ARRAY' ? @{ $_[0] } : @_;
+    my @ranked;
+    for my $candidate (@candidates) {
+        next unless ref $candidate eq 'HASH';
+        next unless $hub_truth->($candidate->{'reachable'});
+        my $id = $hub_identity->($candidate);
+        $id = $candidate->{'device_id'} if !length $id && defined $candidate->{'device_id'};
+        next unless length $id;
+        my $tier = $hub_tier->($candidate);
+        next if $tier >= 99;
+        push @ranked, {
+            id    => $id,
+            tier  => $tier,
+            drops => int($candidate->{'disconnects_last_month'} // 0),
+        };
+    }
+    @ranked = sort {
+        $a->{'tier'} <=> $b->{'tier'}
+        || $a->{'drops'} <=> $b->{'drops'}
+        || $a->{'id'} cmp $b->{'id'}
+    } @ranked;
+
+    my @ids;
+    my %seen;
+    for my $row (@ranked) {
+        next if $seen{$row->{'id'}}++;
+        push @ids, $row->{'id'};
+    }
+    return \@ids;
+}
+
+sub hub_select_candidate {
+    my $ranked = hub_rank_candidates(@_);
+    return @{$ranked} ? $ranked->[0] : undef;
+}
+
+sub hub_disconnect_count {
+    my ($row, $opts) = @_;
+    return 0 unless ref $row eq 'HASH';
+    $opts ||= {};
+    my $id = $hub_identity->($row);
+
+    for my $key (qw(disconnects_last_month disconnects_30d disconnect_count disconnects)) {
+        my $value = $row->{$key};
+        return int($value) if defined $value && !ref $value && $value =~ /\A\d+\z/;
+    }
+
+    if (ref $opts->{'disconnects'} eq 'HASH' && length $id
+        && exists $opts->{'disconnects'}{$id}) {
+        return int($opts->{'disconnects'}{$id} // 0);
+    }
+    if (ref $opts->{'count_disconnects'} eq 'CODE') {
+        my $count = eval { $opts->{'count_disconnects'}->($row, $id) };
+        return int($count) if defined $count && $count =~ /\A-?\d+\z/;
+    }
+
+    my $events = $row->{'disconnect_events'};
+    $events = $row->{'connection_events'} if ref $events ne 'ARRAY';
+    $events = $row->{'events'} if ref $events ne 'ARRAY';
+    return 0 unless ref $events eq 'ARRAY';
+
+    my $now = defined $opts->{'now'} ? $opts->{'now'} : &subs::rightNow();
+    my $window = defined $opts->{'window_ms'} ? $opts->{'window_ms'} : $HUB_MONTH_MS;
+    my $cutoff = $now - $window;
+    my $count = 0;
+
+    for my $event (@{$events}) {
+        if (ref $event eq 'HASH') {
+            my $kind = lc(join ' ', grep { defined && length }
+                $event->{'type'}, $event->{'event'}, $event->{'kind'}, $event->{'reason'});
+            next if length $kind && $kind !~ /disconnect|offline|inactive|drop|gone|lost/;
+            my $at = $event->{'at'} // $event->{'time'} // $event->{'timestamp'}
+                  // $event->{'server_time'} // $event->{'ts'};
+            my $ms = $hub_event_ms->($at);
+            next if defined $ms && $ms < $cutoff;
+            $count++;
+        }
+        elsif (!ref $event && $event =~ /\A\d{10,13}\z/) {
+            my $ms = $hub_event_ms->($event);
+            next if defined $ms && $ms < $cutoff;
+            $count++;
+        }
+    }
+    return $count;
+}
+
+sub hub_candidate_from_roster {
+    my ($row, $opts) = @_;
+    return undef unless ref $row eq 'HASH';
+    $opts ||= {};
+
+    my $id = $hub_identity->($row);
+    return undef unless length $id;
+
+    my %input = %{$row};
+    if (ref $opts->{'facts'} eq 'HASH' && ref $opts->{'facts'}{$id} eq 'HASH') {
+        %input = (%input, %{ $opts->{'facts'}{$id} });
+    }
+    if (ref $opts->{'power'} eq 'HASH' && ref $opts->{'power'}{$id} eq 'HASH') {
+        $input{'power'} = $opts->{'power'}{$id};
+    }
+
+    my $facts = &subs::house_role_facts(\%input);
+    my $role = &subs::house_role_assign(\%input);
+    my $mains = defined $row->{'mains_powered'} ? $hub_truth->($row->{'mains_powered'})
+              : defined $row->{'on_mains'}      ? $hub_truth->($row->{'on_mains'})
+              : $facts->{'mains_powered'};
+
+    my $reachable;
+    if (defined $row->{'reachable'}) {
+        $reachable = $hub_truth->($row->{'reachable'});
+    }
+    elsif (ref $opts->{'reachable'} eq 'HASH' && exists $opts->{'reachable'}{$id}) {
+        $reachable = $hub_truth->($opts->{'reachable'}{$id});
+    }
+    elsif (ref $opts->{'reachable'} eq 'CODE') {
+        $reachable = $hub_truth->(eval { $opts->{'reachable'}->($row, $id) });
+    }
+    else {
+        my $connection = lc($row->{'connection'} // '');
+        my $status = lc($row->{'status'} // '');
+        my $down = $connection eq 'inactive' || $connection eq 'offline'
+            || $status eq 'inactive' || $status eq 'offline';
+        $reachable = !$down && (
+            $row->{'is_self'}
+            || $connection eq 'active'
+            || $status eq 'connected'
+        );
+        if (!$reachable && !$down && defined $row->{'server_time'} && $row->{'server_time'} =~ /\A\d+\z/) {
+            my $now = defined $opts->{'now'} ? $opts->{'now'} : &subs::rightNow();
+            my $fresh = $now - $row->{'server_time'} <= 15 * 60 * 1000;
+            $reachable = 1 if $fresh;
+        }
+    }
+
+    return {
+        device_id              => $id,
+        role                   => $role,
+        mains_powered          => $mains ? 1 : 0,
+        disconnects_last_month => hub_disconnect_count($row, $opts),
+        reachable              => $reachable ? 1 : 0,
+        row                    => $row,
+    };
+}
+
+sub hub_candidates_from_roster {
+    my ($opts) = @_;
+    $opts ||= {};
+
+    my @rows;
+    if (ref $opts->{'rows'} eq 'ARRAY') {
+        @rows = @{ $opts->{'rows'} };
+    }
+    else {
+        my $result = eval { &subs::db_select('remote_machines') };
+        @rows = $result ? eval { @{ $result->hashes } } : ();
+    }
+
+    if ($opts->{'include_self'} // 1) {
+        my $self = ref $opts->{'self'} eq 'HASH' ? $opts->{'self'} : {};
+        my $self_signatorial = eval { &subs::signatorial_designer() };
+        $self_signatorial = 'self' unless defined $self_signatorial && length $self_signatorial;
+        my $self_row = {
+            signatorial => $self_signatorial,
+            device      => eval { &subs::device_setter() } || 'computer',
+            connection  => 'active',
+            status      => 'connected',
+            reachable   => 1,
+            is_self     => 1,
+            local_facts => 1,
+            %{$self},
+        };
+        my $self_id = $hub_identity->($self_row);
+        my $duplicate = grep { $hub_identity->($_) eq $self_id } @rows;
+        unshift @rows, $self_row unless $duplicate;
+    }
+
+    my @candidates;
+    for my $row (@rows) {
+        next unless ref $row eq 'HASH';
+        my $candidate = hub_candidate_from_roster($row, $opts);
+        push @candidates, $candidate if ref $candidate eq 'HASH';
+    }
+    return \@candidates;
+}
+
+sub hub_select_dynamic {
+    my ($opts) = @_;
+    my $candidates = hub_candidates_from_roster($opts);
+    my $id = hub_select_candidate($candidates);
+    return undef unless defined $id;
+    my ($selected) = grep { $_->{'device_id'} eq $id } @{$candidates};
+    return $selected;
+}

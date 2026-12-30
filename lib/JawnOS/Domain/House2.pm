@@ -973,3 +973,102 @@ sub vault_pull_from_peer {
 }
 
 1;
+
+# --- JawnQL hybrid node roles (decision 11) ---------------------------------
+# The Rust jawnql-chunk policy has the same pure mapping for the engine; this
+# is the Perl domain side used by the house roster. Callers supply measured
+# facts (device class, power, always-on); this module only maps those facts to
+# the stable role names so the rule is testable without a live machine.
+
+my $house_role_truth = sub {
+    my ($value) = @_;
+    return 0 unless defined $value;
+    return 1 if $value =~ /\A(?:1|true|yes|on|y|mains|ac|charging|charged|plugged)\z/i;
+    return 0;
+};
+
+sub house_role_normalize {
+    my ($role) = @_;
+    $role = lc(defined $role ? "$role" : '');
+    return 'server' if $role =~ /\A(?:server|primary|hub-server)\z/;
+    return 'hub'    if $role =~ /\A(?:hub|always[-_]on[-_]mains)\z/;
+    return 'leaf'   if $role =~ /\A(?:leaf|phone|mobile|tablet|handset)\z/;
+    return 'member' if $role =~ /\A(?:member|computer|desktop|laptop|client)\z/;
+    return '';
+}
+
+sub house_role_facts {
+    my ($source) = @_;
+    my $f = ref $source eq 'HASH' ? { %{$source} } : {};
+
+    if ($house_role_truth->($f->{'local_facts'})) {
+        $f->{'device'} = &device_setter() if !defined $f->{'device'} || !length $f->{'device'};
+        if (ref $f->{'power'} ne 'HASH') {
+            my $battery = eval { &battery_sample() };
+            $f->{'power'} = $battery if ref $battery eq 'HASH';
+        }
+    }
+
+    my $device = lc(join ' ', grep { defined && length }
+        $f->{'device'}, $f->{'device_class'}, $f->{'kind'});
+    my $explicit_role = house_role_normalize($f->{'role'});
+
+    my $power = ref $f->{'power'} eq 'HASH' ? $f->{'power'}
+              : ref $f->{'battery'} eq 'HASH' ? $f->{'battery'}
+              : {};
+    my $power_source = lc(join ' ', grep { defined && length }
+        $f->{'power_source'}, $power->{'power_source'});
+    my $power_status = lc(join ' ', grep { defined && length }
+        $f->{'power_status'}, $power->{'status'});
+
+    my $is_server = $house_role_truth->($f->{'is_server'})
+        || $device eq 'server'
+        || $device =~ /(?:^|[_\s-])server(?:$|[_\s-])/
+        || $explicit_role eq 'server';
+    my $battery_only = $house_role_truth->($f->{'battery_only'})
+        || $device =~ /(?:mobile|phone|tablet|android|ios|handset)/
+        || $explicit_role eq 'leaf';
+    my $always_on = $house_role_truth->($f->{'always_on'})
+        || $explicit_role eq 'hub';
+    my $mains = $house_role_truth->($f->{'mains_powered'})
+        || $house_role_truth->($f->{'on_mains'})
+        || $house_role_truth->($f->{'mains'})
+        || $house_role_truth->($power->{'mains_powered'})
+        || $house_role_truth->($power->{'on_mains'})
+        || $house_role_truth->($power->{'ac'})
+        || $house_role_truth->($power->{'plugged'})
+        || $power_source =~ /(?:^|[_\s-])(?:ac|mains|line|charger|charging)(?:$|[_\s-])/
+        || $power_status =~ /\A(?:charging|charged|full|plugged)\z/;
+
+    # An explicit non-server role is a measured classification, not a hint to
+    # reclassify from the device string. Server remains first by decision 11.
+    if ($explicit_role eq 'hub') {
+        $always_on = 1;
+        $mains = 1;
+    }
+    elsif ($explicit_role eq 'leaf') {
+        $battery_only = 1;
+        $always_on = 0;
+    }
+    elsif ($explicit_role eq 'member' && !$is_server) {
+        $battery_only = 0;
+    }
+
+    return {
+        is_server      => $is_server ? 1 : 0,
+        always_on      => $always_on ? 1 : 0,
+        mains_powered  => $mains ? 1 : 0,
+        battery_only   => $battery_only ? 1 : 0,
+        device         => $device,
+        explicit_role  => $explicit_role,
+    };
+}
+
+sub house_role_assign {
+    my ($source) = @_;
+    my $facts = house_role_facts($source);
+    return 'server' if $facts->{'is_server'};
+    return 'hub'    if $facts->{'always_on'} && $facts->{'mains_powered'};
+    return 'leaf'   if $facts->{'battery_only'};
+    return 'member';
+}

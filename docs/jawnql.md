@@ -830,6 +830,24 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   roster disconnect measurement (service slice 706), real per-device
   key wrapping/rekey against the service key holder, and enabling
   compression per collection after measuring real collections.
+- **Slice 8 Perl role/hub adapter (708 child 848, 2026-12-30):** the Perl
+  domain side now mirrors the chunk policy. `Domain/House2.pm` provides
+  `house_role_normalize`, `house_role_facts` and `house_role_assign`
+  (server first, then always-on mains hub, battery-only leaf, otherwise
+  member); `Domain/Tunnel.pm` provides `hub_rank_candidates`,
+  `hub_select_candidate`, `hub_disconnect_count`,
+  `hub_candidate_from_roster`, `hub_candidates_from_roster` and
+  `hub_select_dynamic`. The ranking uses the same tier/order as the Rust
+  `rank_hubs` (reachable server, hub, mains member, other member; leaves
+  and unreachable rows excluded; ties by monthly disconnect count then
+  stable id). The roster adapter reads current `remote_machines`
+  connection/status/freshness, includes the local server as a candidate,
+  and accepts explicit `disconnects_last_month`, a usage map/callback, or
+  bounded disconnect event rows. The schema still has no monthly
+  disconnect-history table, so persistent count measurement remains with
+  the roster/service slice; this child does not edit `Sync.pm`, the
+  service or Rust crates. Tests: `t/jawnql-hybrid-roles.t` (29 assertions)
+  plus the claimed House2/Tunnel/Loader gate.
 - **Slice 9 scripts CLI sites (709 children 803 + 808, 2026-12-29):** the
   `sqlite3` binary leaves the scripts lane — `appointments_time_repair.pl`
   runs its ATTACH/plan/apply SQL through DBI (803, v0.1.7907);
