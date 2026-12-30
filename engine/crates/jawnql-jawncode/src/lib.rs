@@ -26,11 +26,14 @@
 //!
 //! Golden parity over the emitted-registry vocabulary is pinned by the
 //! shared corpus in `t/fixtures/jawnql-jawncode-golden.{jawncode,canonical}`
-//! (both compilers render it; see `t/jawnql-jawncode.t`). Remaining
-//! acceptance steps of job 723: compiling the whole emitted registry in
-//! Rust at the service boundary, structured `when`/`every`
-//! condition+schedule parity against `JawncodeVm.pm`, and the capability
-//! registry as JDoc/FTS rows maintained by the change feed.
+//! (both compilers render it; see `t/jawnql-jawncode.t`), structured
+//! `when`/`every` compile and the schedule VM are at parity with
+//! `JawncodeVm.pm` (`vm_fixture_matches_shared_canonical` /
+//! `vm_cases_match_shared_expectations`), and the whole emitted registry
+//! compiles through [`compile_registry`]. Remaining acceptance steps of
+//! job 723: storing/searching the registry rows (slices 5/6), read
+//! capabilities/programs lowering to query IR, and the Guide/voice
+//! one-call lookup at the service boundary.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -663,6 +666,10 @@ pub struct CapabilityDef {
     pub speech: Option<String>,
     /// Declared write read-back spec, when present.
     pub verify: Option<Verify>,
+    /// Structured `when` conditions (all must hold), when declared.
+    pub when: Option<Vec<Condition>>,
+    /// Structured `every` schedule, when declared.
+    pub schedule: Option<Schedule>,
     /// Grounded example utterances.
     pub examples: Vec<Example>,
     /// Effect keyword (`read`/`write`), when declared.
@@ -848,6 +855,63 @@ impl CapabilityDef {
                     out.push_str(&text);
                 }
             }
+        }
+        if let Some(conditions) = &self.when {
+            let mut text = String::from(" (when");
+            for condition in conditions {
+                text.push(' ');
+                match condition {
+                    Condition::Time { from, to } => text.push_str(&format!(
+                        "(time {} {})",
+                        quoted(&condition_minutes_text(*from)),
+                        quoted(&condition_minutes_text(*to))
+                    )),
+                    Condition::Days { days } => {
+                        text.push_str("(days");
+                        for day in days {
+                            text.push_str(&format!(" :{}", weekday_name(*day)));
+                        }
+                        text.push(')');
+                    }
+                    Condition::Date { date } => {
+                        text.push_str(&format!("(date {})", quoted(date)));
+                    }
+                    Condition::Place { place } => {
+                        text.push_str(&format!("(place :{})", place));
+                    }
+                    Condition::Setting { app, setting, on } => {
+                        text.push_str(&format!(
+                            "(setting {} {} :{})",
+                            quoted(app),
+                            quoted(setting),
+                            if *on { "on" } else { "off" }
+                        ));
+                    }
+                }
+            }
+            text.push(')');
+            out.push_str(&text);
+        }
+        if let Some(schedule) = &self.schedule {
+            let text = match schedule {
+                Schedule::Daily { at } => {
+                    format!(" (every (day {}))", quoted(&condition_minutes_text(*at)))
+                }
+                Schedule::Weekday { at } => {
+                    format!(" (every (weekday {}))", quoted(&condition_minutes_text(*at)))
+                }
+                Schedule::Interval { ms } => {
+                    if ms % 3_600_000 == 0 {
+                        format!(" (every (hours {}))", ms / 3_600_000)
+                    } else if ms % 60_000 == 0 {
+                        format!(" (every (minutes {}))", ms / 60_000)
+                    } else {
+                        format!(" (every (ms {}))", ms)
+                    }
+                }
+                Schedule::Once { at } => format!(" (every (at {}))", at),
+            };
+            out.push_str(&text);
         }
         match &self.does {
             Does::App { app, action, args } => {
@@ -1203,6 +1267,353 @@ fn compile_verify(clause: &Sexpr) -> Result<Verify, JawncodeError> {
     Ok(Verify::Plain(compile_verify_spec(&plain)?))
 }
 
+/// One structured `when` predicate. The vocabulary is closed, mirroring
+/// `_cap_lang_condition` in `CapabilityLang.pm`: anything else is refused
+/// at compile time, never widened at run time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Condition {
+    /// `(time "08:00" "10:00")` — half-open minute window; `from > to`
+    /// wraps past midnight.
+    Time {
+        /// Window start, minutes since midnight.
+        from: u32,
+        /// Window end (exclusive), minutes since midnight.
+        to: u32,
+    },
+    /// `(days :mon :tue)` — weekdays, Sunday = 0, sorted and deduped.
+    Days {
+        /// Weekday numbers 0 (Sun) .. 6 (Sat).
+        days: Vec<u8>,
+    },
+    /// `(date "2026-12-07")` — one calendar day, kept as written.
+    Date {
+        /// `YYYY-MM-DD` (validated against the calendar at compile).
+        date: String,
+    },
+    /// `(place :home)` — the caller's place, compared lower-cased.
+    Place {
+        /// `home` or `away`.
+        place: String,
+    },
+    /// `(setting "music" "enabled" :on)` — an app setting's on/off state.
+    Setting {
+        /// Owning app name.
+        app: String,
+        /// Setting name within the app.
+        setting: String,
+        /// Expected state.
+        on: bool,
+    },
+}
+
+fn condition_minutes_text(minutes: u32) -> String {
+    format!("{:02}:{:02}", minutes / 60, minutes % 60)
+}
+
+/// Weekday number (Sunday = 0) for a three-letter name, case-insensitive.
+fn weekday_number(name: &str) -> Option<u8> {
+    match name.to_ascii_lowercase().as_str() {
+        "sun" => Some(0),
+        "mon" => Some(1),
+        "tue" => Some(2),
+        "wed" => Some(3),
+        "thu" => Some(4),
+        "fri" => Some(5),
+        "sat" => Some(6),
+        _ => None,
+    }
+}
+
+/// Weekday three-letter name for a weekday number (Sunday = 0).
+fn weekday_name(day: u8) -> &'static str {
+    match day {
+        1 => "mon",
+        2 => "tue",
+        3 => "wed",
+        4 => "thu",
+        5 => "fri",
+        6 => "sat",
+        _ => "sun",
+    }
+}
+
+/// A scalar node's text for condition/schedule operands: strings, atoms
+/// and keywords carry their spelling; lists/vars do not (mirrors the
+/// Perl reader's `_cap_lang_atom`).
+fn operand_text(form: &Sexpr) -> Option<String> {
+    match form {
+        Sexpr::Str(text) => Some(text.clone()),
+        Sexpr::Atom(atom) => Some(atom.clone()),
+        Sexpr::Keyword(keyword) => Some(keyword.clone()),
+        _ => None,
+    }
+}
+
+/// `"HH:MM"` (1–2 digit hour) to minutes since midnight, or None.
+/// Mirrors `_cap_lang_minutes`: hour ≤ 23, minutes 00–59 exact width 2.
+fn parse_minutes_of_day(form: &Sexpr) -> Option<u32> {
+    let text = operand_text(form)?;
+    let (hour, minute) = text.split_once(':')?;
+    if hour.is_empty() || hour.len() > 2 || !hour.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    if minute.len() != 2 || !minute.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let hour: u32 = hour.parse().ok()?;
+    let minute: u32 = minute.parse().ok()?;
+    if hour > 23 || minute > 59 {
+        return None;
+    }
+    Some(hour * 60 + minute)
+}
+
+/// Days from civil date (Howard Hinnant's algorithm), proleptic Gregorian.
+fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = (y - era * 400) as i64;
+    let mp = if m > 2 { (m - 3) as i64 } else { (m + 9) as i64 };
+    let doy = (153 * mp + 2) / 5 + d as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+/// Civil date `(year, month, day)` for a day count since 1970-01-01.
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = (z - era * 146097) as i64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+fn parse_date_parts(text: &str) -> Option<(i64, u32, u32)> {
+    let mut parts = text.split('-');
+    let y: i64 = parts.next()?.parse().ok()?;
+    let m: u32 = parts.next()?.parse().ok()?;
+    let d: u32 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((y, m, d))
+}
+
+/// A `YYYY-MM-DD` string that names a real calendar day (the Perl
+/// round-trip through `timegm`/`gmtime`), as epoch ms at UTC midnight.
+fn date_string_to_ms(text: &str) -> Option<i64> {
+    if text.len() != 10 || text.as_bytes().get(4) != Some(&b'-') || text.as_bytes().get(7) != Some(&b'-') {
+        return None;
+    }
+    let (y, m, d) = parse_date_parts(text)?;
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    let days = days_from_civil(y, m, d);
+    if civil_from_days(days) != (y, m, d) {
+        return None;
+    }
+    Some(days * 86_400_000)
+}
+
+/// `(at …)` operand to epoch ms: a 10+ digit number, or an ISO-8601 UTC
+/// instant `YYYY-MM-DDTHH:MM(:SS)?Z?` naming a real moment. Mirrors
+/// `_cap_lang_instant_ms`.
+fn instant_to_ms(form: &Sexpr) -> Option<i64> {
+    let text = operand_text(form)?;
+    if text.len() >= 10 && text.bytes().all(|b| b.is_ascii_digit()) {
+        return text.parse::<i64>().ok();
+    }
+    let body = text.strip_suffix('Z').unwrap_or(&text);
+    let (date, time) = body.split_once('T')?;
+    let midnight = date_string_to_ms(date)?;
+    let mut fields = time.split(':');
+    let hour: i64 = fields.next()?.parse().ok()?;
+    let minute: i64 = fields.next()?.parse().ok()?;
+    let second: i64 = match fields.next() {
+        Some(s) => s.parse().ok()?,
+        None => 0,
+    };
+    if fields.next().is_some() || !(0..=23).contains(&hour) || !(0..=59).contains(&minute) || !(0..=59).contains(&second) {
+        return None;
+    }
+    // The time fields must be exactly two digits each, as in Perl.
+    let widths: Vec<usize> = time.split(':').map(|p| p.len()).collect();
+    if widths.iter().any(|w| *w != 2) {
+        return None;
+    }
+    Some(midnight + (hour * 3600 + minute * 60 + second) * 1000)
+}
+
+fn compile_condition(form: &Sexpr) -> Result<Condition, JawncodeError> {
+    let bad = |msg: &str| JawncodeError::BadCapability(msg.to_string());
+    let Sexpr::List(parts) = form else {
+        return Err(bad("bad_condition"));
+    };
+    let head = match parts.first() {
+        Some(Sexpr::Atom(atom)) => atom.as_str(),
+        _ => return Err(bad("bad_condition")),
+    };
+    let args = &parts[1..];
+    match head {
+        "time" => {
+            if args.len() != 2 {
+                return Err(bad("time_needs_two"));
+            }
+            let from = parse_minutes_of_day(&args[0]).ok_or_else(|| bad("bad_time"))?;
+            let to = parse_minutes_of_day(&args[1]).ok_or_else(|| bad("bad_time"))?;
+            if from == to {
+                return Err(bad("empty_time_window"));
+            }
+            Ok(Condition::Time { from, to })
+        }
+        "days" => {
+            if args.is_empty() {
+                return Err(bad("days_needs_one"));
+            }
+            let mut days: Vec<u8> = Vec::new();
+            for arg in args {
+                let name = operand_text(arg).ok_or_else(|| bad("bad_weekday"))?;
+                let day = weekday_number(&name).ok_or_else(|| bad("bad_weekday"))?;
+                if !days.contains(&day) {
+                    days.push(day);
+                }
+            }
+            days.sort_unstable();
+            Ok(Condition::Days { days })
+        }
+        "date" => {
+            if args.len() != 1 {
+                return Err(bad("date_needs_one"));
+            }
+            let text = operand_text(&args[0]).ok_or_else(|| bad("bad_date"))?;
+            if date_string_to_ms(&text).is_none() {
+                return Err(bad("bad_date"));
+            }
+            Ok(Condition::Date { date: text })
+        }
+        "place" => {
+            if args.len() != 1 {
+                return Err(bad("place_needs_one"));
+            }
+            let text = operand_text(&args[0]).ok_or_else(|| bad("bad_place"))?;
+            let place = text.to_ascii_lowercase();
+            if place != "home" && place != "away" {
+                return Err(bad("bad_place"));
+            }
+            Ok(Condition::Place { place })
+        }
+        "setting" => {
+            if args.len() != 3 {
+                return Err(bad("setting_needs_three"));
+            }
+            let app = operand_text(&args[0]).ok_or_else(|| bad("bad_setting"))?;
+            let setting = operand_text(&args[1]).ok_or_else(|| bad("bad_setting"))?;
+            if app.is_empty() || setting.is_empty() {
+                return Err(bad("bad_setting"));
+            }
+            let state = operand_text(&args[2]).ok_or_else(|| bad("bad_setting_state"))?;
+            let state = state.to_ascii_lowercase();
+            let on = match state.as_str() {
+                "on" | "true" | "1" => true,
+                "off" | "false" | "0" => false,
+                _ => return Err(bad("bad_setting_state")),
+            };
+            Ok(Condition::Setting { app, setting, on })
+        }
+        other => Err(bad(&format!("unknown_condition:{}", other))),
+    }
+}
+
+/// A compiled `every` schedule. Intervals carry milliseconds anchored
+/// at the Unix epoch; a one-off carries its instant in epoch ms.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Schedule {
+    /// `(every (day "09:00"))` — daily at a minute of day (UTC unless the
+    /// context supplies `schedule_offset_secs`).
+    Daily {
+        /// Minute of day, 0..1440.
+        at: u32,
+    },
+    /// `(every (weekday "10:00"))` — Monday..Friday at a minute of day.
+    Weekday {
+        /// Minute of day, 0..1440.
+        at: u32,
+    },
+    /// `(every (minutes 30))` / `(every (hours 2))` — a repeating span.
+    Interval {
+        /// Span in milliseconds (> 0).
+        ms: i64,
+    },
+    /// `(every (at "2026-12-07T09:20:00Z"))` — a one-off instant.
+    Once {
+        /// Epoch milliseconds.
+        at: i64,
+    },
+}
+
+fn compile_schedule(form: &Sexpr) -> Result<Schedule, JawncodeError> {
+    let bad = |msg: &str| JawncodeError::BadCapability(msg.to_string());
+    let Sexpr::List(parts) = form else {
+        return Err(bad("bad_schedule"));
+    };
+    let head = match parts.first() {
+        Some(Sexpr::Atom(atom)) => atom.as_str(),
+        _ => return Err(bad("bad_schedule")),
+    };
+    let args = &parts[1..];
+    match head {
+        "day" | "weekday" => {
+            if args.len() != 1 {
+                return Err(bad("schedule_needs_time"));
+            }
+            let at = parse_minutes_of_day(&args[0]).ok_or_else(|| bad("bad_time"))?;
+            Ok(if head == "day" { Schedule::Daily { at } } else { Schedule::Weekday { at } })
+        }
+        "minutes" | "hours" => {
+            if args.len() != 1 {
+                return Err(bad("interval_needs_count"));
+            }
+            let text = operand_text(&args[0]).ok_or_else(|| bad("bad_interval"))?;
+            if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(bad("bad_interval"));
+            }
+            let n: i64 = text.parse().map_err(|_| bad("bad_interval"))?;
+            if n <= 0 {
+                return Err(bad("bad_interval"));
+            }
+            let ms = if head == "minutes" { n * 60_000 } else { n * 3_600_000 };
+            Ok(Schedule::Interval { ms })
+        }
+        // Canonical-only head: the interval spelling `to_canonical`
+        // emits for spans neither whole minutes nor whole hours divide.
+        "ms" => {
+            if args.len() != 1 {
+                return Err(bad("interval_needs_count"));
+            }
+            let text = operand_text(&args[0]).ok_or_else(|| bad("bad_interval"))?;
+            let ms: i64 = text.parse().map_err(|_| bad("bad_interval"))?;
+            if ms <= 0 {
+                return Err(bad("bad_interval"));
+            }
+            Ok(Schedule::Interval { ms })
+        }
+        "at" => {
+            if args.len() != 1 {
+                return Err(bad("at_needs_instant"));
+            }
+            let at = instant_to_ms(&args[0]).ok_or_else(|| bad("bad_instant"))?;
+            Ok(Schedule::Once { at })
+        }
+        other => Err(bad(&format!("unknown_schedule:{}", other))),
+    }
+}
+
 /// Compile one `(define-capability …)` form.
 pub fn compile_capability(form: &Sexpr) -> Result<CapabilityDef, JawncodeError> {
     let bad = |msg: &str| JawncodeError::BadCapability(msg.to_string());
@@ -1229,6 +1640,8 @@ pub fn compile_capability(form: &Sexpr) -> Result<CapabilityDef, JawncodeError> 
         applies: Vec::new(),
         speech: None,
         verify: None,
+        when: None,
+        schedule: None,
         examples: Vec::new(),
         effect: None,
         group: None,
@@ -1299,6 +1712,28 @@ pub fn compile_capability(form: &Sexpr) -> Result<CapabilityDef, JawncodeError> 
                 def.speech = clause_string(parts, 1);
             }
             "verify" => def.verify = Some(compile_verify(clause)?),
+            "when" => {
+                if def.when.is_some() {
+                    return Err(bad("duplicate_when"));
+                }
+                if parts.len() < 2 {
+                    return Err(bad("empty_when"));
+                }
+                let mut conditions = Vec::new();
+                for item in &parts[1..] {
+                    conditions.push(compile_condition(item)?);
+                }
+                def.when = Some(conditions);
+            }
+            "every" => {
+                if def.schedule.is_some() {
+                    return Err(bad("duplicate_schedule"));
+                }
+                if parts.len() != 2 {
+                    return Err(bad("every_needs_schedule"));
+                }
+                def.schedule = Some(compile_schedule(&parts[1])?);
+            }
             "example" => {
                 let text = clause_string(parts, 1).unwrap_or_default();
                 let mut args = Vec::new();
@@ -1397,6 +1832,303 @@ pub fn compile_program(text: &str) -> Result<Vec<CapabilityDef>, JawncodeError> 
         }
     }
     Ok(defs)
+}
+
+/// Compile a whole registry from in-memory sources: each source is
+/// compiled on its own (its macros do not leak into the next file,
+/// matching the Perl emitter's per-file compile) and the capabilities
+/// concatenate in source order. This is the library entry the
+/// `jawnqld` service calls to build the capability registry;
+/// storing, allowing and running stay with the caller.
+pub fn compile_registry(sources: &[&str]) -> Result<Vec<CapabilityDef>, JawncodeError> {
+    let mut all = Vec::new();
+    for source in sources {
+        all.extend(compile_program(source)?);
+    }
+    Ok(all)
+}
+
+/// Compile a whole registry and encode its `jawncode_index` rows in the
+/// same pass. Each row's `source_hash` is the SHA-256 of the source
+/// text the capability was compiled from (the registry import unit is
+/// the file, as with the Perl emitter). Rows follow source order.
+pub fn registry_index_rows(sources: &[&str]) -> Result<Vec<CapabilityIndexRow>, JawncodeError> {
+    let mut rows = Vec::new();
+    for source in sources {
+        for def in compile_program(source)? {
+            rows.push(CapabilityIndexRow::from_definition(&def, source));
+        }
+    }
+    Ok(rows)
+}
+
+/// One app-setting value as the caller reports it. `Text` keeps the
+/// Perl truthiness rule (see `setting_on`): empty/`"0"` and the
+/// `0|no|off|false|disabled` spellings read off, anything else on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SettingValue {
+    /// Already a boolean.
+    Bool(bool),
+    /// A raw reported string, read with the Perl rule.
+    Text(String),
+}
+
+fn setting_value_on(value: &SettingValue) -> bool {
+    match value {
+        SettingValue::Bool(on) => *on,
+        SettingValue::Text(text) => {
+            if text.is_empty() || text == "0" {
+                return false;
+            }
+            !matches!(
+                text.to_ascii_lowercase().as_str(),
+                "0" | "no" | "off" | "false" | "disabled"
+            )
+        }
+    }
+}
+
+/// Caller-supplied VM context: every function here is pure and reads
+/// only this (mirrors the Perl VM's context hash). Times are epoch
+/// milliseconds; `minute` (0..1440), `weekday` (Sunday = 0) and `date`
+/// override the UTC reading of `now_ms`, which is how a caller applies
+/// the house zone; `schedule_offset_secs` (local minus UTC) makes a
+/// daily/weekday `at` a local wall time.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct VmContext {
+    /// Current instant, epoch ms. Without it the clock-derived
+    /// conditions (time/days/date) are false.
+    pub now_ms: Option<i64>,
+    /// Minute of day override (ignored unless < 1440).
+    pub minute: Option<u32>,
+    /// Weekday override, Sunday = 0.
+    pub weekday: Option<u32>,
+    /// Date override, `YYYY-MM-DD`.
+    pub date: Option<String>,
+    /// Caller's current place (`home`/`away`), compared lower-cased.
+    pub place: Option<String>,
+    /// App settings by `"app/setting"` key.
+    pub app_state: BTreeMap<String, SettingValue>,
+    /// When this record last ran, epoch ms (due check).
+    pub last_run_ms: Option<i64>,
+    /// Seconds local minus UTC for daily/weekday schedules.
+    pub schedule_offset_secs: i64,
+}
+
+struct VmClock {
+    minute: Option<u32>,
+    weekday: Option<u32>,
+    date: Option<String>,
+}
+
+fn vm_clock(ctx: &VmContext) -> VmClock {
+    let Some(now) = ctx.now_ms else {
+        // Perl: no `now`, no clock at all (overrides do not apply).
+        return VmClock { minute: None, weekday: None, date: None };
+    };
+    let sec = now / 1000;
+    let minute = match ctx.minute {
+        Some(m) if m < 1440 => Some(m),
+        _ => Some((sec.rem_euclid(86_400) / 60) as u32),
+    };
+    let day = sec.div_euclid(86_400);
+    let weekday = ctx.weekday.or(Some((day.rem_euclid(7) + 4) as u32 % 7));
+    let date = ctx.date.clone().or_else(|| {
+        let (y, m, d) = civil_from_days(day);
+        Some(if y >= 0 {
+            format!("{y:04}-{m:02}-{d:02}")
+        } else {
+            format!("-{:04}-{m:02}-{d:02}", -y)
+        })
+    });
+    VmClock { minute, weekday, date }
+}
+
+fn vm_setting_on(ctx: &VmContext, app: &str, setting: &str) -> bool {
+    if app.is_empty() || setting.is_empty() {
+        return false;
+    }
+    match ctx.app_state.get(&format!("{}/{}", app, setting)) {
+        Some(value) => setting_value_on(value),
+        None => false,
+    }
+}
+
+fn vm_condition_one(condition: &Condition, ctx: &VmContext, clock: &VmClock) -> bool {
+    match condition {
+        Condition::Time { from, to } => {
+            let Some(m) = clock.minute else { return false };
+            if from <= to {
+                m >= *from && m < *to
+            } else {
+                m >= *from || m < *to
+            }
+        }
+        Condition::Days { days } => match clock.weekday {
+            Some(wd) => days.iter().any(|d| *d as u32 == wd),
+            None => false,
+        },
+        Condition::Date { date } => match &clock.date {
+            Some(today) => today == date,
+            None => false,
+        },
+        Condition::Place { place } => match &ctx.place {
+            Some(p) => p.to_ascii_lowercase() == *place,
+            None => false,
+        },
+        Condition::Setting { app, setting, on } => {
+            vm_setting_on(ctx, app, setting) == *on
+        }
+    }
+}
+
+/// True when every `when` condition holds. An absent `when` is
+/// unconditional; an empty one holds vacuously (the compiler refuses
+/// to produce it, but a hand-built record is not fatal — mirroring
+/// `jawncode_vm_condition_ok`).
+pub fn vm_condition_ok(when: Option<&[Condition]>, ctx: &VmContext) -> bool {
+    let Some(conditions) = when else { return true };
+    let clock = vm_clock(ctx);
+    conditions.iter().all(|c| vm_condition_one(c, ctx, &clock))
+}
+
+fn vm_weekday_of_day(day: i64) -> u32 {
+    (day.rem_euclid(7) + 4) as u32 % 7
+}
+
+/// The next instant strictly after `now` (epoch ms), or None for a
+/// completed one-off / unknown shape. An interval is anchored at the
+/// Unix epoch, so it is stateless. Mirrors `jawncode_vm_schedule_next`.
+pub fn schedule_next(schedule: &Schedule, now_ms: i64, ctx: &VmContext) -> Option<i64> {
+    let off = ctx.schedule_offset_secs;
+    match schedule {
+        Schedule::Daily { at } | Schedule::Weekday { at } => {
+            if *at >= 1440 {
+                return None;
+            }
+            let is_weekday = matches!(schedule, Schedule::Weekday { .. });
+            let today = (now_ms / 1000 + off) / 86_400;
+            let span: i64 = if is_weekday { 7 } else { 1 };
+            for i in 0..=span {
+                let day = today + i;
+                if is_weekday {
+                    let wd = vm_weekday_of_day(day);
+                    if wd == 0 || wd == 6 {
+                        continue;
+                    }
+                }
+                let cand = (day * 86_400 + *at as i64 * 60 - off) * 1000;
+                if cand > now_ms {
+                    return Some(cand);
+                }
+            }
+            None
+        }
+        Schedule::Interval { ms } => {
+            if *ms <= 0 {
+                return None;
+            }
+            Some((now_ms / ms + 1) * ms)
+        }
+        Schedule::Once { at } => {
+            if *at > now_ms { Some(*at) } else { None }
+        }
+    }
+}
+
+/// The occurrence due now: today's time once it has passed. A weekday
+/// schedule has no occurrence on a weekend. Mirrors `_vm_latest`.
+fn latest_occurrence(schedule: &Schedule, now_ms: i64, ctx: &VmContext) -> Option<i64> {
+    let off = ctx.schedule_offset_secs;
+    match schedule {
+        Schedule::Daily { at } | Schedule::Weekday { at } => {
+            if *at >= 1440 {
+                return None;
+            }
+            let today = (now_ms / 1000 + off) / 86_400;
+            if matches!(schedule, Schedule::Weekday { .. }) {
+                let wd = vm_weekday_of_day(today);
+                if wd == 0 || wd == 6 {
+                    return None;
+                }
+            }
+            let cand = (today * 86_400 + *at as i64 * 60 - off) * 1000;
+            if cand <= now_ms { Some(cand) } else { None }
+        }
+        Schedule::Interval { ms } => {
+            if *ms <= 0 {
+                return None;
+            }
+            Some((now_ms / ms) * ms)
+        }
+        Schedule::Once { at } => {
+            if *at <= now_ms { Some(*at) } else { None }
+        }
+    }
+}
+
+/// Due: the condition holds, the capability has a schedule, its current
+/// occurrence has arrived, and that occurrence has not already run.
+/// Mirrors `jawncode_vm_due`.
+pub fn vm_due(def: &CapabilityDef, ctx: &VmContext) -> bool {
+    let Some(schedule) = &def.schedule else { return false };
+    if !vm_condition_ok(def.when.as_deref(), ctx) {
+        return false;
+    }
+    let Some(now) = ctx.now_ms else { return false };
+    let Some(latest) = latest_occurrence(schedule, now, ctx) else { return false };
+    if let Some(last) = ctx.last_run_ms {
+        if last >= latest {
+            return false;
+        }
+    }
+    true
+}
+
+fn schedule_kind_rank(schedule: &Schedule) -> u8 {
+    match schedule {
+        Schedule::Once { .. } => 0,
+        Schedule::Daily { .. } | Schedule::Weekday { .. } => 1,
+        Schedule::Interval { .. } => 2,
+    }
+}
+
+/// The due capability names, newest and most-specific first: latest
+/// occurrence descending, then more condition predicates, then schedule
+/// kind (once, daily/weekday, interval), then name. Deterministic.
+/// Mirrors `jawncode_vm_plan`.
+pub fn vm_plan(defs: &[&CapabilityDef], ctx: &VmContext) -> Vec<String> {
+    struct Row {
+        name: String,
+        latest: i64,
+        conds: usize,
+        rank: u8,
+    }
+    let mut rows: Vec<Row> = Vec::new();
+    for def in defs {
+        if def.name.is_empty() || !vm_due(def, ctx) {
+            continue;
+        }
+        let latest = def
+            .schedule
+            .as_ref()
+            .and_then(|s| ctx.now_ms.and_then(|now| latest_occurrence(s, now, ctx)))
+            .unwrap_or(0);
+        rows.push(Row {
+            name: def.name.clone(),
+            latest,
+            conds: def.when.as_ref().map(|w| w.len()).unwrap_or(0),
+            rank: def.schedule.as_ref().map(schedule_kind_rank).unwrap_or(3),
+        });
+    }
+    rows.sort_by(|a, b| {
+        b.latest
+            .cmp(&a.latest)
+            .then_with(|| b.conds.cmp(&a.conds))
+            .then_with(|| a.rank.cmp(&b.rank))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    rows.into_iter().map(|r| r.name).collect()
 }
 
 /// The closed step vocabulary the VM executes.
@@ -1983,6 +2715,162 @@ mod tests {
         let row = CapabilityIndexRow::from_definition(&defs[0], tool_src);
         assert_eq!(row.app, "");
         assert!(row.to_json_line().starts_with("{\"app\":\"\""));
+    }
+
+    fn vm_fixture_defs() -> Vec<CapabilityDef> {
+        let source = include_str!("../../../../t/fixtures/jawnql-jawncode-vm.jawncode");
+        compile_program(source).unwrap()
+    }
+
+    #[test]
+    fn vm_fixture_matches_shared_canonical() {
+        let expected = include_str!("../../../../t/fixtures/jawnql-jawncode-vm.canonical");
+        let lines: Vec<&str> = expected.lines().filter(|l| !l.trim().is_empty()).collect();
+        let defs = vm_fixture_defs();
+        assert_eq!(defs.len(), lines.len());
+        for (def, line) in defs.iter().zip(lines.iter()) {
+            assert_eq!(def.to_canonical(), *line);
+            let recompiled = compile_program(&def.to_canonical()).unwrap();
+            assert_eq!(recompiled[0].to_canonical(), *line, "canonical round-trips");
+        }
+        let morning = defs.iter().find(|d| d.name == "morning_light").unwrap();
+        assert_eq!(morning.when.as_ref().unwrap().len(), 3);
+        assert_eq!(morning.schedule, Some(Schedule::Daily { at: 540 }));
+        let plain = defs.iter().find(|d| d.name == "plain_cap").unwrap();
+        assert!(plain.when.is_none() && plain.schedule.is_none());
+    }
+
+    fn case_fields(line: &str) -> BTreeMap<String, String> {
+        line.split_whitespace()
+            .skip(1)
+            .filter_map(|token| token.split_once('=').map(|(k, v)| (k.to_string(), v.to_string())))
+            .collect()
+    }
+
+    fn case_context(fields: &BTreeMap<String, String>) -> VmContext {
+        let get = |k: &str| fields.get(k).filter(|v| v.as_str() != "-");
+        let mut ctx = VmContext {
+            now_ms: get("now").and_then(|v| v.parse().ok()),
+            minute: get("minute").and_then(|v| v.parse().ok()),
+            weekday: get("weekday").and_then(|v| v.parse().ok()),
+            date: get("date").cloned(),
+            place: get("place").cloned(),
+            last_run_ms: get("last").and_then(|v| v.parse().ok()),
+            schedule_offset_secs: fields.get("offset").and_then(|v| v.parse().ok()).unwrap_or(0),
+            ..Default::default()
+        };
+        if let Some(settings) = get("setting") {
+            for pair in settings.split(',') {
+                if let Some((k, v)) = pair.split_once('=') {
+                    ctx.app_state.insert(k.to_string(), SettingValue::Text(v.to_string()));
+                }
+            }
+        }
+        ctx
+    }
+
+    #[test]
+    fn vm_cases_match_shared_expectations() {
+        // Expectations were generated by the Perl VM (JawncodeVm.pm)
+        // over the same corpus; see jawnql-jawncode-vm-cases.txt.
+        let cases = include_str!("../../../../t/fixtures/jawnql-jawncode-vm-cases.txt");
+        let defs = vm_fixture_defs();
+        let by_name: BTreeMap<&str, &CapabilityDef> =
+            defs.iter().map(|d| (d.name.as_str(), d)).collect();
+        let mut ran = 0;
+        for line in cases.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            ran += 1;
+            let kind = line.split_whitespace().next().unwrap();
+            let fields = case_fields(line);
+            let ctx = case_context(&fields);
+            let expect = fields.get("expect").unwrap();
+            match kind {
+                "sched" => {
+                    let def = by_name[fields["cap"].as_str()];
+                    let got = schedule_next(def.schedule.as_ref().unwrap(), ctx.now_ms.unwrap(), &ctx);
+                    let want: Option<i64> = if expect == "-" { None } else { expect.parse().ok() };
+                    assert_eq!(got, want, "sched line: {line}");
+                }
+                "cond" => {
+                    let def = by_name[fields["cap"].as_str()];
+                    assert_eq!(
+                        vm_condition_ok(def.when.as_deref(), &ctx),
+                        expect == "1",
+                        "cond line: {line}"
+                    );
+                }
+                "due" => {
+                    let def = by_name[fields["cap"].as_str()];
+                    assert_eq!(vm_due(def, &ctx), expect == "1", "due line: {line}");
+                }
+                "plan" => {
+                    let refs: Vec<&CapabilityDef> = defs.iter().collect();
+                    let got = vm_plan(&refs, &ctx).join(",");
+                    let want = if expect == "-" { "" } else { expect.as_str() };
+                    assert_eq!(got, want, "plan line: {line}");
+                }
+                other => panic!("unknown case kind {other}"),
+            }
+        }
+        assert!(ran >= 30, "the shared cases actually ran ({ran})");
+    }
+
+    #[test]
+    fn vm_malformed_clauses_are_refused() {
+        let wrap = |clause: &str| {
+            format!(
+                "(define-capability (xx) (words \"xx\") (does (tool \"xx\")) {clause})"
+            )
+        };
+        for (clause, want) in [
+            ("(when)", "empty_when"),
+            ("(when (bogus))", "unknown_condition:bogus"),
+            ("(when (time \"25:00\" \"10:00\"))", "bad_time"),
+            ("(when (time \"09:00\" \"09:00\"))", "empty_time_window"),
+            ("(when (days :funday))", "bad_weekday"),
+            ("(when (place :work))", "bad_place"),
+            ("(when (date \"2026-02-30\"))", "bad_date"),
+            ("(when (setting \"a\" \"b\" :maybe))", "bad_setting_state"),
+            ("(every)", "every_needs_schedule"),
+            ("(every (fortnight 2))", "unknown_schedule:fortnight"),
+            ("(every (minutes 0))", "bad_interval"),
+            ("(every (day \"24:00\"))", "bad_time"),
+            ("(every (at \"2026-02-30T09:00:00Z\"))", "bad_instant"),
+        ] {
+            let err = compile_program(&wrap(clause)).unwrap_err();
+            assert!(err.to_string().contains(want), "{clause} names {want}: {err}");
+        }
+    }
+
+    #[test]
+    fn whole_registry_compiles_and_encodes() {
+        // The real emitted registries, compiled through the library
+        // entry point the service will call.
+        let sources: [&str; 4] = [
+            include_str!("../../../../perl/gb/app_actions.jawncode"),
+            include_str!("../../../../perl/gb/guide_tools.jawncode"),
+            include_str!("../../../../perl/gb/coding_tools.jawncode"),
+            include_str!("../../../../perl/gb/capability_policy.jawncode"),
+        ];
+        let defs = compile_registry(&sources).unwrap();
+        assert!(defs.len() > 100, "registry compiled {} capabilities", defs.len());
+        // Names are unique within each registry file; across files a
+        // handful legitimately repeat on different surfaces (say, page, …).
+        for source in &sources {
+            let one = compile_program(source).unwrap();
+            let names: BTreeSet<&str> = one.iter().map(|d| d.name.as_str()).collect();
+            assert_eq!(names.len(), one.len(), "names unique within a registry file");
+        }
+        let rows = registry_index_rows(&sources).unwrap();
+        assert_eq!(rows.len(), defs.len());
+        for row in &rows {
+            assert!(row.ir.starts_with("(define-capability"));
+            assert_eq!(row.source_hash.len(), 64);
+        }
     }
 
     #[derive(Default)]
