@@ -1215,7 +1215,12 @@ sub job_gate {
 		my @shared;
 		for my $a (@{ $job->{'paths'} || [] }) {
 			for my $b (@{ $other->{'paths'} || [] }) {
-				push @shared, $a if job_path_matches($a, $b) && !grep { $_ eq $a } @shared;
+				next unless job_path_matches($a, $b);
+				# Shared bookkeeping paths (roadmap docs, tests, hot name maps)
+				# never reserve a slice's window: the same rule take applies, so a
+				# shared docs/roadmap.md does not block parallel slices.
+				next if take_path_shared($a) && take_path_shared($b);
+				push @shared, $a unless grep { $_ eq $a } @shared;
 			}
 		}
 		next unless @shared;

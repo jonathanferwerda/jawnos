@@ -572,6 +572,33 @@ is($r_a->{ready}, 0, 'an already planning slice is not ready to start again');
 is($r_b->{ready}, 0, 'B is still blocked');
 is($r_c->{ready}, 0, 'C is blocked by A paths');
 
+# Shared bookkeeping paths (roadmap docs, tests) do not reserve a slice window.
+($rc, $out) = job_cmd($repo, 'post', '--json', '--agent', 'sched-test',
+	'--title', 'sched D', '--parent', $srid, '--paths', 'docs/roadmap-sched.md,t/roadmap-sched.t', '--order', '3');
+my $sd = $JSON->decode($out)->{job};
+($rc, $out) = job_cmd($repo, 'post', '--json', '--agent', 'sched-test',
+	'--title', 'sched E', '--parent', $srid, '--paths', 'docs/roadmap-sched.md,t/roadmap-sched.t,lib/E.pm', '--order', '4');
+my $se = $JSON->decode($out)->{job};
+($rc, $out) = job_cmd($repo, 'take', '--id', $sd->{id}, '--status', 'planning', '--agent', 'sched-test', '--json');
+is($rc, 0, 'D starts planning');
+($rc, $out) = job_cmd($repo, 'gate', '--id', $se->{id}, '--json');
+my $gate_e = $JSON->decode($out);
+is($gate_e->{ready}, 1, 'a shared roadmap doc and test path does not block a sibling slice');
+is(scalar(@{ $gate_e->{blockers} }), 0, 'no blocker is reported for the shared doc/test paths');
+# A genuinely shared code path still blocks, and only the code path is named.
+($rc, $out) = job_cmd($repo, 'post', '--json', '--agent', 'sched-test',
+	'--title', 'sched F', '--parent', $srid, '--paths', 'docs/roadmap-sched.md,lib/SchedCode.pm', '--order', '5');
+my $sf = $JSON->decode($out)->{job};
+($rc, $out) = job_cmd($repo, 'post', '--json', '--agent', 'sched-test',
+	'--title', 'sched G', '--parent', $srid, '--paths', 'docs/roadmap-sched.md,lib/SchedCode.pm', '--order', '6');
+my $sg = $JSON->decode($out)->{job};
+($rc, $out) = job_cmd($repo, 'take', '--id', $sf->{id}, '--status', 'planning', '--agent', 'sched-test', '--json');
+($rc, $out) = job_cmd($repo, 'gate', '--id', $sg->{id}, '--json');
+my $gate_g = $JSON->decode($out);
+is($gate_g->{ready}, 0, 'a shared code path still blocks a sibling slice');
+is($gate_g->{blockers}[0]{kind}, 'path', 'the blocker is a path blocker');
+is_deeply($gate_g->{blockers}[0]{paths}, [ 'lib/SchedCode.pm' ], 'the blocker names only the shared code path');
+
 ($rc, $out) = job_cmd($repo, 'complete', '--id', $sa->{id}, '--agent', 'sched-test', '--json');
 is($rc, 0, 'A completes');
 ($rc, $out) = job_cmd($repo, 'gate', '--id', $sb->{id}, '--json');

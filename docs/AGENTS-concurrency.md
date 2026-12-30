@@ -471,7 +471,9 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   without queueing another run, store the prompt and move it to `planning`. Both also sit in the
   drawer action row. When the slice already has a thread, **View Agent** replaces them in the
   drawer and the menu and opens that thread. Starting is gated:
-  `agent_jobs.pl gate --id N` checks `depends_on` are done and no active job shares a path, and
+  `agent_jobs.pl gate --id N` checks `depends_on` are done and no active job shares a
+  code path (shared roadmap-doc, test and hot name-map paths are ignored, the same rule
+  `take` applies; narrow a job's `--paths` to its disjoint window before starting), and
   `intelligence_claim_thread_start` refuses a blocked slice. `POST /manager/intelligence/claims/ready`
   (action `92020`) lists ready child slices with editable prompts and blocked reasons;
   `POST /manager/intelligence/claims/ready/start` (action `92021`) starts the ticked slices after

@@ -699,6 +699,19 @@ Each slice must also carry its slice of the budgets from slice 0 and record a sc
 SQLite; a slice is not done if it passes functionality but misses its speed, power, storage or
 Guide/voice lookup gate.
 
+### Parallel slice windows
+
+Every jawnql slice job lists `docs/jawnql.md`, and neighbouring slices share some
+crates (`engine/crates/jawnql-planner`, `-exec`, `-functions`, `-storage`, the
+Perl sync files). The slice gate ignores shared roadmap-doc, test and hot name-map
+paths (the same rule `take` applies), but a genuinely shared code path still
+blocks the next slice. Before starting a slice in parallel with an active one,
+narrow its `--paths` to the disjoint window it actually owns:
+`perl scripts/agent_jobs.pl update --id N --paths ...`. That is the window scope
+`gate` and `ready` judge. Run one active slice thread at a time and give the
+child jobs to peasant workers: heavy Coding threads queue behind the two-run
+limit anyway (team feedback #00000001, job 00000857).
+
 ## Risks and guards
 
 - **SQLite semantics drift** (dynamic typing/affinity, `CAST`, `LIKE`/`GLOB`, NULL ordering,

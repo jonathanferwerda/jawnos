@@ -381,6 +381,13 @@ executed. "Break further" is the same button on any child node.
   testing, or with a thread/claimant) shares a path; `ready --parent N` lists
   direct children with `ready` and `blockers` (dependency, path, status).
   Ancestors are skipped so a roadmap container never blocks its own slice.
+  Shared bookkeeping paths (roadmap docs, tests and hot name maps — the same rule
+  `take` applies) never block the gate, so parallel slices that all list the same
+  roadmap doc still start; genuinely shared code paths still block. Before
+  starting parallel slices, narrow each job's `--paths` to its disjoint window
+  scope (`update --id N --paths ...`), and run one active heavy slice thread with
+  peasant workers on child jobs because heavy Coding threads queue behind the
+  two-run limit.
 - `intelligence_claim_thread_start` checks `gate` before queueing and refuses a
   blocked slice with the reasons; an existing thread still opens without a new
   run. `intelligence_claim_slice_gate`, `intelligence_claim_ready_slices` and

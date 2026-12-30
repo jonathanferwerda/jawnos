@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7998 - Slice gate: ignore shared doc/test/hot paths so parallel slices are not blocked; document narrow window paths and one active slice thread plus peasants job_gate now skips shared hot/prose/test path pairs (same take_path_shared rule take applies) while genuinely shared code paths still block. Docs record narrowing each job's --paths to its disjoint window and running one active slice thread with peasant workers on child jobs. Jawn-Job: 00000857
 - v0.1.7997 - Coding run budget resets on a progress write with a lifetime cap (MCP parity); agent name in the IDE header and claim board Jawn-Job: 856
 - v0.1.7996 - jawnql slice 8 Perl side: hybrid roles and dynamic hub selection (job 00000848)
 - v0.1.7995 - jawnql slice 7 remainder: PeerRail leaf adapter over the Peer=13 rail seam rail.rs: PeerEnvelopeCaller + PeerRail (PeerTransport) so LeafSync::tick drives JQPEER1 push/pull through jawnqld's Peer=13 opcode or the Perl TLS proxy; round_trip_peer routes replies via handle_peer_reply (REPL_IO send failure, REPL_BAD_BATCH misrouted). Drops unused good_len in store.rs. 3 new crate tests (40 green), tests_for PASS, docs_gate pass.
