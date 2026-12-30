@@ -361,7 +361,39 @@ sub data_catalog_column($table, $column) {
 		privacy => $privacy,
 		time    => $time,
 		unit    => $unit,
+		native_type => &data_catalog_normalized_type($spec->{'type'}, $column),
 	};
+}
+
+# The normalized native type for one column, for the typed import and query IR
+# (jawnql decision 15): the live schema stores timestamps/numbers as VARCHAR, but
+# the curated name maps say what the values really are. Semantic hints (epoch
+# instant, elapsed ms, decimal money) win; declared-type affinity is the fallback.
+# Pure metadata: reads no rows and changes no stored value.
+# Public entry the SQLite importer calls per source column; no DB handle needed.
+# Returns a semantic category or SQLite affinity: epoch_ms/duration_ms/money, or
+# integer/real/numeric/text/blob. Storage mapping: epoch_ms/duration_ms/integer ->
+# INTEGER, money/real/numeric -> REAL (numeric text), text -> TEXT, blob -> BLOB.
+sub data_catalog_normalized_type($declared_type, $column_name) {
+	my $name = lc( defined $column_name ? $column_name : '' );
+	return 'epoch_ms'    if $name && $DATA_CATALOG_EPOCH_MS_COLUMN{$name};
+	return 'duration_ms' if $name && $DATA_CATALOG_DURATION_MS_COLUMN{$name};
+	return 'money'       if $name && $DATA_CATALOG_MONEY_COLUMN{$name};
+	return &_data_catalog_type_affinity($declared_type);
+}
+
+# SQLite type affinity from a declared type name, in SQLite's rule order:
+# INT -> integer; CHAR/CLOB/TEXT -> text; empty or BLOB -> blob; REAL/FLOA/DOUB
+# -> real; anything else (DECIMAL, NUMERIC, BOOLEAN, DATE, DATETIME, ...) numeric.
+sub _data_catalog_type_affinity($declared_type) {
+	my $t = defined $declared_type ? uc($declared_type) : '';
+	$t =~ s/\([^)]*\)//g;
+	$t =~ s/\s+//g;
+	return 'integer' if $t =~ /INT/;
+	return 'text'    if $t =~ /CHAR|CLOB|TEXT/;
+	return 'blob'    if $t eq '' || $t =~ /BLOB/;
+	return 'real'    if $t =~ /REAL|FLOA|DOUB/;
+	return 'numeric';
 }
 
 1;

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.7918 - jawnql-s4: typed-normalization entry for SQLite importer data_catalog_normalized_type($type,$col): pure epoch/duration/money + affinity classifier, additive native_type hint; Loader map (t/91); t/666 tests. Shared entry for jawnql-s10 importer (job 00000710). Partial slice-4 foundation; no Jawn-Job trailer, remainder in docs/jawnql.md. Engine/storage untouched; 19 files / 999 assertions green.
 - v0.1.7917 - jawnql slice 6b part 2 follow-up: round-trip test and format doc note for doc_set/doc_remove canonical hash and key-order.
 - jawnql slice 6b part 2 follow-up: doc_set/doc_remove JDoc encode/decode canonical-hash and key-order round-trip test (key table drop + array shift).
 - v0.1.7916 - jawnql slice 10 part 1: SQLite importer bundle with typed rows and parity verify

@@ -104,4 +104,24 @@ ok( !defined &subs::data_catalog_column('appointments', 'no_such_column'),
 ok( !defined &subs::data_catalog_column('not_a_table', 'timestamp'),
 	'a column on an unknown table is refused' );
 
+# --------------------------------------------------------------- native type
+# Decision 15: the live schema keeps timestamps/numbers as VARCHAR text, but the
+# catalog reports the normalized native type the typed import/query IR uses.
+is( &subs::data_catalog_column('appointments', 'timestamp')->{'native_type'}, 'epoch_ms', 'a VARCHAR(25) epoch column normalizes to epoch_ms' );
+is( &subs::data_catalog_column('appointments', 'duration')->{'native_type'}, 'duration_ms', 'a duration column normalizes to duration_ms' );
+is( &subs::data_catalog_column('appointments', 'total')->{'native_type'}, 'money', 'a money column normalizes to money' );
+is( &subs::_data_catalog_type_affinity('VARCHAR(25)'), 'text', 'VARCHAR(25) affinity is text' );
+is( &subs::_data_catalog_type_affinity('INTEGER'), 'integer', 'INTEGER affinity is integer' );
+is( &subs::_data_catalog_type_affinity('REAL'), 'real', 'REAL affinity is real' );
+is( &subs::_data_catalog_type_affinity('BLOB'), 'blob', 'BLOB affinity is blob' );
+is( &subs::_data_catalog_type_affinity('NUMERIC(10,2)'), 'numeric', 'NUMERIC(10,2) affinity is numeric' );
+is( &subs::_data_catalog_type_affinity('DATETIME'), 'numeric', 'DATETIME has NUMERIC affinity' );
+is( &subs::_data_catalog_type_affinity(undef), 'blob', 'no declared type has BLOB/NONE affinity' );
+
+is( &subs::data_catalog_normalized_type('VARCHAR(25)', 'timestamp'), 'epoch_ms', 'public importer entry: VARCHAR timestamp -> epoch_ms' );
+is( &subs::data_catalog_normalized_type('VARCHAR(25)', 'duration'), 'duration_ms', 'public importer entry: duration name -> duration_ms' );
+is( &subs::data_catalog_normalized_type('VARCHAR(25)', 'total'), 'money', 'public importer entry: money name -> money' );
+is( &subs::data_catalog_normalized_type('INTEGER', 'id'), 'integer', 'public importer entry: INTEGER -> integer affinity' );
+is( &subs::data_catalog_normalized_type('VARCHAR(255)', 'name'), 'text', 'public importer entry: plain VARCHAR -> text affinity' );
+
 done_testing();
