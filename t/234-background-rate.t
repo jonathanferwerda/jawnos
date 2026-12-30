@@ -38,4 +38,15 @@ ok($levels, 'the house levels loop is still one block');
 like($levels, qr/\bsleep &subs::power_phone_saver_delay\(5\);/, 'the fast levels slice waits five seconds (four times with the phone saver)');
 unlike($levels, qr/\bsleep 2;/, 'and no longer wakes every two seconds');
 
+my ($utility_job) = $jobs =~ /(sub job_utility_functions \{.*?\n\})/s;
+ok($utility_job, 'the utility functions job is still one block');
+like($utility_job, qr/Mojo::IOLoop->recurring\(10 => sub \{/,
+	'the utility functions heartbeat/status timer wakes every ten seconds');
+unlike($utility_job, qr/Mojo::IOLoop->recurring\(2 => sub \{/,
+	'and not every two seconds');
+my ($whisper_job) = $jobs =~ /(sub job_whisper_server \{.*?\n\})/s;
+ok($whisper_job, 'the whisper server job is still one block');
+like($whisper_job, qr/if \(\$server_pid \|\| \$recent\) \{/,
+	'the whisper port probe runs only when it can decide a start or stop');
+
 done_testing();

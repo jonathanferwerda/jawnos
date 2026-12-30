@@ -35,6 +35,8 @@ and the utime/stime ticks in field 14/15 of `stat`.
   instead of 20 times; `t/54-jawn-launcher.t` pins the setting and the module
   constant.
 
+- **Slice B (job 00000883)** — `perl/jobs.pl`'s utility-functions job woke every 2 s for a heartbeat that is throttled to 10 s and a status-file fallback the master already settles at boot; the timer is 10 s now (30 callbacks/min -> 6, measured in an isolated Mojo::IOLoop harness: 5 callbacks/12 s at 2 s vs 1 at 10 s, CPU below 0.1 ms). The whisper-server loop no longer opens a loopback TCP probe every 30 s while neither a fresh demand nor its own server is present: the probe only decides those two branches (`$recent`/`$server_pid`), so an idle machine stops paying a failed connect 2/min. `t/234-background-rate.t` pins both; the resident-loop leases and heartbeats are unchanged.
+
 ## Master wake rate
 
 Measured on the phone's `./jawn` master (per-second deltas, screen off, battery):

@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package jobs;
 
 # The blocking subprocessor jobs President starts, as named subs.
@@ -481,10 +482,17 @@ sub job_whisper_server {
 		}
 		require IO::Socket::INET;
 		my $port = &subs::whisper_server_port();
-		my $probe = IO::Socket::INET->new(
-			PeerAddr => '127.0.0.1', PeerPort => $port, Proto => 'tcp', Timeout => 1);
-		my $up = $probe ? 1 : 0;
-		close $probe if $probe;
+		# The probe only decides two branches: starting for fresh demand
+		# ($recent) and stopping the server this loop started ($server_pid).
+		# While neither is true its answer is unused, so an idle machine does
+		# not pay a TCP attempt to the loopback port every 30 seconds.
+		my $up = 0;
+		if ($server_pid || $recent) {
+			my $probe = IO::Socket::INET->new(
+				PeerAddr => '127.0.0.1', PeerPort => $port, Proto => 'tcp', Timeout => 1);
+			$up = $probe ? 1 : 0;
+			close $probe if $probe;
+		}
 		# base by default, or small when the marker measured it faster on the iGPU.
 		my $model = &subs::whisper_warm_model();
 		my $bin   = &subs::whisper_server_bin($model);
@@ -867,7 +875,10 @@ sub job_utility_functions {
 	Mojo::IOLoop->timer(2 => sub {
 		&President::utility_functions();
 	});
-	Mojo::IOLoop->recurring(2 => sub {
+	# The heartbeat throttle is ten seconds and the empty-status fallback is
+	# not urgent (the master writes 'good' at boot), so a ten-second timer
+	# keeps the same heartbeat cadence without thirty wakeups a minute.
+	Mojo::IOLoop->recurring(10 => sub {
 		&subs::subprocessor_heartbeat();
 		if ($gb::utility_functions_watcher == 0) {
 			$gb::utility_functions_watcher = 1;

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-30
 
+- v0.1.8097 - perf(president): slow the utility heartbeat timer and skip the idle whisper probe (job 00000883)
 - v0.1.8096 - downloads: the app release names 0.118.604 (jawnos-app-1602-0.118.604.apk)
 - v0.1.8095 - jawnql slice 5: native FTS maintenance replacing the six triggers (job 00000881) Adds jawnql-fts/src/maintenance.rs (FtsTable/FtsChange/FtsMaintainer) mirroring the six notes_fts/appointments_fts triggers on the native FtsIndex, and Notes.pm $NOTES_FTS_MAINTAINER / $args->{maintainer} so legacy_fts_maintain asks the native path first. Partial slice 5 increment; schema switch and index-DB migration remain.
 - v0.1.8094 - automatic build from c59f50bbdc
