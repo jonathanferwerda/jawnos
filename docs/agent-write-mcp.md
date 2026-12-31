@@ -205,7 +205,8 @@ Tools:
   (default: this MCP label and the thread privacy scope, so two threads on the
   box do not read as one agent), `id`, `force`, `ttl` (seconds; default 12h),
   `worktree` (a `.worktrees/<task>` name) or `cwd` (a repo folder or worktree
-  root). `action: message` takes `to` (claim id, task, agent or an agent's human name; optional for
+  root). `action: message` takes `to` (claim id, task, agent, or `me` / the person's name in
+  Configure → Me → My name to message the person; optional for
   `emergency`, defaulting to `all`), `text` (the change being made) and
   `priority` (`normal`, the default; `high` appends the unread note once to the
   recipient's next jawnos tool result; `emergency` broadcasts it to every other

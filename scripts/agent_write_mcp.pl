@@ -1213,7 +1213,7 @@ sub tool_list {
 				. 'may overlap), agent (defaults to this MCP label and thread scope), id (update a '
 				. 'claim), force (claim over a conflict and record the override), ttl (seconds; default '
 				. '12h), worktree (.worktrees/<task> name) or cwd (repo folder or worktree root). For '
-				. 'action message: to (claim id, task or agent; optional for emergency), text (the change you are making) and '
+				. 'action message: to (claim id, task, agent, or me for the person; optional for emergency), text (the change you are making) and '
 				. 'priority (normal, the default; high is appended once to the recipient\'s next jawnos tool result; '
 				. 'emergency is broadcast to every other agent the same way), stored in the board messages dir '
 				. 'for the other agent\'s inbox. The claim '
@@ -1233,7 +1233,7 @@ sub tool_list {
 					note => { type => 'string' },
 					job => { type => 'string', description => 'Explicit slice job id to link to this claim' },
 					shared => { type => 'boolean', description => 'Mark the claimed paths as shared co-editing (both claims must opt in to overlap)' },
-					to => { type => 'string', description => 'Message recipient: claim id, task or agent (optional for an emergency broadcast)' },
+					to => { type => 'string', description => 'Message recipient: claim id, task, agent, or me/the person\'s name (optional for an emergency broadcast)' },
 					text => { type => 'string', description => 'Message text for the other agent' },
 					priority => { type => 'string', enum => ['normal', 'high', 'emergency'], description => 'For message: high is appended once to the recipient\'s next jawnos tool result; emergency broadcasts it to every other agent the same way; normal waits in inbox' },
 					reply_to => { type => 'string', description => 'Message/reply: the id of the message being answered' },

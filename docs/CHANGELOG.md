@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8212 - MCP claim message tool description: to accepts me/the person's name; docs note
 - v0.1.8211 - Team job board: leaders post and advertise slices, idle loitering agents see and grab one
 - v0.1.8210 - utility controller (F11): fractional interval parity in jawn-utility
 - v0.1.8209 - office slice 2 partial: 09_docx.js plain text/Markdown parse/export helpers Adds pure officeTextParse/officeTextExport helpers in public/js/manager/office/09_docx.js (paragraphs, headings, bullet/numbered lists, inline bold/italic/code/link runs, 200k cap, no DOM/network), t/office-writer-text.t node-vm round-trip, and a docs/office-roadmap.md note. Partial increment for job 00000342 (ribbon/preview wiring remains).
