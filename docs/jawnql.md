@@ -556,6 +556,30 @@ vector retrieval behind the same pointer shape. Pinned by
 `t/2295-jawnql-retrieval-seam.t`, `t/1436-guide-contract.t`,
 `t/1233-pen-senses.t` and `t/1211-semantic-retrieval.t`.
 
+**Slice 11 retrieval API seam (2026-12-30, job 00000716, partial; branch
+`agent/jawnql-s11-retrieval`).** The Perl retrieval layer now has the bridge and
+the structured-filter/one-call surface the native jawnql retrieval API plugs
+into (mirroring `jawncode_service_lookup_set`): `jawnql_retrieval_service_set`/
+`jawnql_retrieval_service_get` (`SemanticIndex.pm`) install one coderef that
+`semantic_index_retrieve`, `memory_index_retrieve` and `code_index_retrieve`
+ask first with `('retrieve', $index, $text, %opts)`, normalizing its hits
+through the index's own pointer/excerpt item builder and falling back to the
+local index query when the bridge is absent, declines or raises (`no_service`
+skips it). `retrieval_filter_items` applies the shared structured filters
+(`uuid`, `app`, `type`/`kind`, `action_kind`, `from`/`to` epoch ms on `ts`, and
+the privacy gates `visible_app`/`app_allow`) to both the bridge and local
+results, so private-app and hidden rows stay dropped; the live-row read-back
+contract is unchanged. `retrieval_search` is the one indexed request across the
+indexes (default `memory`, `code`, `semantic`), merging pointers by score,
+deduping `index + pointer`, capping at one limit and reporting a failing index
+without blocking the others. `t/2295-jawnql-retrieval-seam.t` pins the bridge
+preference and fallback, the filters and the one-call merge. Remainder (the
+slice is open): the native jawnql-service retrieval body and the socket/FFI
+bridge that installs the coderef, the Manager-side raw sites (`help_search`
+memory fallback in Part01, code sense in Part29), the standalone index DBs'
+migration to the native index and change-feed freshness, leaf recent index +
+hub deep lookup, and the retrieval latency/memory scorecard row.
+
 **Slice 13 FTS/vector persistence — `JawncodeFtsIndex` (2026-12-30, job 00000786,
 partial; branch `agent/jawnql-jawncode-fts`).**
 `engine/crates/jawnql-fts/src/jawncode_fts.rs` adds `JawncodeFtsIndex`, the

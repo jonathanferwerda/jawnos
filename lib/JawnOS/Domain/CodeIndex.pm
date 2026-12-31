@@ -2375,6 +2375,9 @@ sub code_index_retrieval_item {
 # the current directory.
 sub code_index_retrieve {
 	my ($text, %opts) = @_;
+	my $service = &subs::retrieval_service_query('code', $text, \%opts,
+		\&code_index_retrieval_item);
+	return $service if $service;
 	my $res = &code_index_query($text, \%opts);
 	unless (ref $res eq 'HASH' && $res->{'ok'}) {
 		my $err = (ref $res eq 'HASH' && defined $res->{'error'}) ? "$res->{'error'}" : 'query failed';
@@ -2409,6 +2412,7 @@ sub code_index_retrieve {
 		}
 		push @pointers, $item;
 	}
+	@pointers = @{ &subs::retrieval_filter_items(\@pointers, \%opts) };
 	return { ok => 1, index => 'code', model => $res->{'model'}, pointers => \@pointers };
 }
 

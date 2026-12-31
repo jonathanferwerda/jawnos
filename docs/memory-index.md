@@ -211,3 +211,18 @@ sense (`lib/JawnOS/Manager/Part29.pm`). The remaining service-side work
 is the native hybrid (BM25 + quantized vector) retrieval API behind
 these wrappers in `docs/jawnql.md` slice 11/13; the Perl pointers and
 their live read-back do not change when it lands.
+
+## Retrieval API seam (jawnql slice 11, job 00000716)
+
+The Guide/voice index reads share one seam (`semantic_index_retrieve`,
+`memory_index_retrieve`, `code_index_retrieve`), and slice 11 gives that seam
+an injectable jawnql retrieval bridge (`jawnql_retrieval_service_set`) plus
+structured filters and one-call `retrieval_search`. When the native jawnql
+retrieval API is wired (hybrid BM25 + quantized vector rerank over the real
+database) its bridge coderef is installed once; each seam asks it first and
+falls back to the local index query when it is absent, declines or raises. The
+shared filters are `uuid`, `app`, `type`/`kind`, `action_kind`, `from`/`to`
+(epoch ms on a memory match's `ts`) and the privacy gates `visible_app` /
+`app_allow`; pointers keep their live-row read-back and private/sealed/
+tombstone exclusions. `retrieval_search` runs one indexed request across the
+requested indexes and returns one ranked, deduped pointer list.

@@ -2,7 +2,8 @@
 # tests-for: lib/JawnOS/Domain/SemanticIndex.pm lib/JawnOS/Domain/Semantic.pm lib/JawnOS/Domain/MemoryIndex.pm lib/JawnOS/Domain/CodeIndex.pm lib/JawnOS/Domain/Loader.pm
 # covers:    the jawnql slice 11 retrieval seam: one pointer/excerpt item shape
 #            per index (memory, code, semantic) plus the live-readback wrapper
-#            entry points.
+#            entry points, the jawnql retrieval bridge, the shared structured
+#            filters and the one-call retrieval_search.
 
 use strict;
 use warnings;
@@ -87,6 +88,88 @@ is(subs::semantic_index_retrieve('x', index => { dim => 0 })->{ok}, 0,
 	is($scope->{'action'}, 'record_spend', 'and the seam write action wins for a write phrase');
 	is($scope->{'semantic'}{'id'}, 'action:budget/record_spend',
 		'and reports the seam pointer id');
+}
+
+# --------------------------------------------------------------- retrieval API
+# Slice 11 Perl-side increment: the jawnql retrieval bridge, the shared
+# structured filters and the one-call retrieval_search.
+ok(defined &subs::jawnql_retrieval_service_set, 'the retrieval bridge setter is defined');
+ok(defined &subs::jawnql_retrieval_service_get, 'the retrieval bridge getter is defined');
+ok(defined &subs::retrieval_filter_items, 'the structured filter helper is defined');
+ok(defined &subs::retrieval_service_query, 'the retrieval bridge query is defined');
+ok(defined &subs::retrieval_search, 'one-call retrieval_search is defined');
+
+my @items = (
+	{ index => 'memory', pointer => 'note:u1', source => 'note', uuid => 'u1', app => 'notes', ts => 200, kind => '', score => 0.8 },
+	{ index => 'memory', pointer => 'note:u2', source => 'note', uuid => 'u2', app => 'secret', ts => 900, kind => '', score => 0.7 },
+	{ index => 'semantic', pointer => 'action:budget/record_spend', id => 'action:budget/record_spend', kind => 'action', app => 'budget', action_kind => 'write', title => 'Record Spend', excerpt => '', score => 0.9 },
+);
+is(scalar @{ subs::retrieval_filter_items(\@items, { uuid => 'u1' }) }, 1, 'uuid filters to the item');
+is(scalar @{ subs::retrieval_filter_items(\@items, { app => 'budget' }) }, 1, 'app filters to the item');
+is(scalar @{ subs::retrieval_filter_items(\@items, { type => 'action' }) }, 1, 'type matches an item kind');
+is(scalar @{ subs::retrieval_filter_items(\@items, { kind => 'note' }) }, 2, 'kind falls back to the memory source');
+is(scalar @{ subs::retrieval_filter_items(\@items, { from => 500, to => 1000 }) }, 1, 'from/to filters by ts');
+is(scalar @{ subs::retrieval_filter_items(\@items, { action_kind => 'write' }) }, 1, 'action_kind filters');
+is(scalar @{ subs::retrieval_filter_items(\@items, { app_allow => ['notes'] }) }, 1, 'app_allow hides the other app');
+is(scalar @{ subs::retrieval_filter_items(\@items, { visible_app => sub { $_[0] ne 'secret' } }) }, 2, 'visible_app drops the hidden app');
+
+# The bridge is preferred; a declining or raising bridge falls back to the
+# local index query with its own error.
+{
+	local $subs::JAWNQL_RETRIEVAL_SERVICE;
+	my @seen;
+	is(subs::jawnql_retrieval_service_set(sub {
+		push @seen, [ @_ ];
+		return { ok => 1, backend => 'service', pointers => [
+			{ id => 'action:budget/record_spend', kind => 'action', app => 'budget', action_kind => 'write', title => 'Record Spend', text => 'svc', score => 0.95 },
+			{ id => 'app:secret', kind => 'doc', app => 'secret', title => 'Secret', text => 's', score => 0.5 },
+		] };
+	}), 1, 'a retrieval service bridge can be installed');
+	my $r = subs::semantic_index_retrieve('record spend', app_allow => ['budget']);
+	ok($r->{ok}, 'the bridge answer is ok');
+	is($r->{backend}, 'service', 'the seam uses the bridge backend');
+	is(scalar @{$r->{pointers}}, 1, 'the structured app_allow filter drops the hidden bridge hit');
+	is($r->{pointers}[0]{action_kind}, 'write', 'the bridge pointer keeps its action_kind');
+	is($seen[0][0], 'retrieve', 'the bridge receives the retrieve method');
+	is($seen[0][1], 'semantic', 'the bridge receives the index name');
+	is($seen[0][2], 'record spend', 'the bridge receives the query text');
+	my $local = subs::semantic_index_retrieve('x', path => '/nonexistent/semantic_index.json', no_service => 1);
+	ok(!$local->{ok}, 'no_service bypasses the bridge');
+
+	subs::jawnql_retrieval_service_set(sub { return { ok => 0, error => 'nope' } });
+	my $fall = subs::semantic_index_retrieve('x', path => '/nonexistent/semantic_index.json');
+	ok(!$fall->{ok}, 'a declining bridge falls back to the local index query');
+	isnt($fall->{error}, 'nope', 'the fallback reports the local error, not the bridge error');
+
+	subs::jawnql_retrieval_service_set(sub { die "bridge down\n" });
+	my $raised = subs::code_index_retrieve('x', path => '/nonexistent/code_index.db');
+	ok(!$raised->{ok}, 'a raising bridge falls back to the local index query');
+	is($raised->{index}, 'code', 'the fallback stays on the same index');
+	subs::jawnql_retrieval_service_set(undef);
+	ok(!defined subs::jawnql_retrieval_service_get(), 'the bridge can be cleared');
+}
+
+# One indexed request merges the seams by score and drops duplicate pointers.
+{
+	local $subs::JAWNQL_RETRIEVAL_SERVICE;
+	subs::jawnql_retrieval_service_set(sub {
+		my ($method, $index) = @_;
+		return { ok => 1, backend => 'service', pointers => $index eq 'memory'
+			? [ { source => 'note', uuid => 'u1', app => 'notes', ts => 1, title => 'N', excerpt => 'e', score => 0.4 } ]
+			: $index eq 'code'
+			? [ { id => 'lib/A.pm#foo', path => 'lib/A.pm', name => 'foo', kind => 'sub', start => 1, end => 2, score => 0.9 } ]
+			: [ { id => 'action:x', kind => 'action', app => 'budget', action_kind => 'read', title => 'X', text => 'x', score => 0.6 } ] };
+	});
+	my $all = subs::retrieval_search('anything', limit => 10);
+	ok($all->{ok}, 'one indexed request answers');
+	is_deeply($all->{indexes}, [ 'memory', 'code', 'semantic' ], 'all three indexes answered');
+	is_deeply([ map { $_->{index} } @{$all->{pointers}} ], [ 'code', 'semantic', 'memory' ], 'pointers are merged by score');
+	is_deeply($all->{errors}, [], 'no index errored');
+	my $one = subs::retrieval_search('anything', index => 'semantic');
+	ok($one->{ok}, 'a single-index request answers');
+	is_deeply($one->{indexes}, ['semantic'], 'only the requested index answered');
+	is(scalar @{$one->{pointers}}, 1, 'the single index returns its pointer');
+	subs::jawnql_retrieval_service_set(undef);
 }
 
 done_testing();

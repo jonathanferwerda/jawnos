@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8278 - jawnql S11: Perl retrieval bridge, structured filters and one-call search
 - v0.1.8277 - jawnql slice 3 index seek (job 00000962, partial): ordered equality seek in materialize_borrowed
 - v0.1.8276 - jawnql slice 8b: typed-schema mapping and ColdWriter batched sealing
 - v0.1.8275 - jawnql S4: harden typed schema cast-index simplification for job 00000953 typed_schema_sql is now two-pass (sqlite_master orders an index before its table): it retypes table columns first, then simplifies cast(col AS integer|real) index expressions only when that column was retyped for the table; a cast over a still-VARCHAR column keeps its numeric-comparison semantics and is counted as cast_expressions_kept in the manifest and recomputed by --verify. t/jawnql-import-sqlite.t adds a raw_count VARCHAR cast index (kept) beside the four simplified ones and pins the parity query; docs/jawnql.md and docs/jawnql-scorecard.md record the decision (seed database/schema.sql stays VARCHAR for live-cast compatibility; typed_schema.sql is the migration target). Completes the job 00000953 acceptance together with the landed typed-schema/parity increment v0.1.8252. Jawn-Job: 00000953

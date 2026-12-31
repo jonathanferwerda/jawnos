@@ -1326,6 +1326,9 @@ sub memory_index_retrieval_item {
 # replaces the query behind the same pointer shape.
 sub memory_index_retrieve {
 	my ($text, %opts) = @_;
+	my $service = &subs::retrieval_service_query('memory', $text, \%opts,
+		\&memory_index_retrieval_item);
+	return $service if $service;
 	my $res = &memory_index_query($text, \%opts);
 	unless (ref $res eq 'HASH' && $res->{'ok'}) {
 		my $err = (ref $res eq 'HASH' && defined $res->{'error'}) ? "$res->{'error'}" : 'query failed';
@@ -1336,6 +1339,7 @@ sub memory_index_retrieve {
 		my $item = &memory_index_retrieval_item($m);
 		push @pointers, $item if $item;
 	}
+	@pointers = @{ &subs::retrieval_filter_items(\@pointers, \%opts) };
 	return {
 		ok => 1, index => 'memory', model => $res->{'model'}, backend => $res->{'backend'},
 		degraded => ($res->{'degraded'} ? 1 : 0), pointers => \@pointers,

@@ -381,6 +381,10 @@ sub semantic_index_retrieval_item {
 # native jawnql retrieval API replaces the query behind this seam.
 sub semantic_index_retrieve {
 	my ($text, %opts) = @_;
+	# Prefer the native jawnql retrieval bridge when one is installed (slice 11).
+	my $service = &retrieval_service_query('semantic', $text, \%opts,
+		\&semantic_index_retrieval_item);
+	return $service if $service;
 	my $res = &subs::semantic_query($text, \%opts);
 	unless (ref $res eq 'HASH' && $res->{'ok'}) {
 		my $err = (ref $res eq 'HASH' && defined $res->{'error'}) ? "$res->{'error'}" : 'query failed';
@@ -391,9 +395,173 @@ sub semantic_index_retrieve {
 		my $item = &semantic_index_retrieval_item($m);
 		push @pointers, $item if $item;
 	}
+	@pointers = @{ &retrieval_filter_items(\@pointers, \%opts) };
 	return {
 		ok => 1, index => 'semantic', backend => $res->{'backend'}, dim => $res->{'dim'},
 		pointers => \@pointers,
+	};
+}
+
+# --- jawnql retrieval service bridge and structured filters (slice 11) -----
+#
+# The native jawnql retrieval API (hybrid BM25 + quantized vector rerank and
+# structured filters over the real database) is bridged into this seam by a
+# coderef installed with jawnql_retrieval_service_set, mirroring
+# jawncode_service_lookup_set in AgentTools.pm. Each *_index_retrieve asks the
+# bridge first; the bridge receives ('retrieve', $index, $text, %opts) and
+# returns { ok => 1, pointers => [...] } in the seam's pointer/excerpt item
+# shape (or undef / ok => 0 to decline). The local index query is the fallback
+# when no bridge is installed, when the bridge declines, or when it raises,
+# so the seam never breaks.
+#
+# Structured filters are the same shape for every index and are applied to
+# both the bridge and the local results: uuid, app, type/kind (an item's kind,
+# or source for a memory match), action_kind, from/to (epoch ms against an
+# item's ts) and the privacy gates visible_app (coderef) and app_allow
+# (arrayref), matching DataQuery's row gate. A filter that asks for a field an
+# item does not carry does not match that item.
+
+our $JAWNQL_RETRIEVAL_SERVICE;
+
+sub jawnql_retrieval_service_set {
+	my ($code) = @_;
+	$JAWNQL_RETRIEVAL_SERVICE = ref $code eq 'CODE' ? $code : undef;
+	return ref $JAWNQL_RETRIEVAL_SERVICE eq 'CODE' ? 1 : 0;
+}
+
+sub jawnql_retrieval_service_get {
+	return ref $JAWNQL_RETRIEVAL_SERVICE eq 'CODE' ? $JAWNQL_RETRIEVAL_SERVICE : undef;
+}
+
+sub retrieval_filter_items {
+	my ($items, $filters) = @_;
+	$filters = {} unless ref $filters eq 'HASH';
+	my $has_allow = ref $filters->{'app_allow'} eq 'ARRAY';
+	my %allow = $has_allow ? map { $_ => 1 } @{ $filters->{'app_allow'} } : ();
+	my $visible = ref $filters->{'visible_app'} eq 'CODE' ? $filters->{'visible_app'} : undef;
+	my $type = defined $filters->{'type'} ? $filters->{'type'}
+		: defined $filters->{'kind'} ? $filters->{'kind'} : undef;
+	my @out;
+	ITEM:
+	for my $item ( @{ ref $items eq 'ARRAY' ? $items : [] } ) {
+		next unless ref $item eq 'HASH';
+		if (defined $filters->{'uuid'} && !ref $filters->{'uuid'} && length $filters->{'uuid'}) {
+			my $uuid = defined $item->{'uuid'} ? "$item->{'uuid'}" : '';
+			next ITEM unless $uuid eq "$filters->{'uuid'}";
+		}
+		if (defined $filters->{'app'} && !ref $filters->{'app'} && length $filters->{'app'}) {
+			my $app = defined $item->{'app'} ? "$item->{'app'}" : '';
+			next ITEM unless $app eq "$filters->{'app'}";
+		}
+		if (defined $type && !ref $type && length $type) {
+			my $have = (defined $item->{'kind'} && length "$item->{'kind'}")
+				? "$item->{'kind'}" : (defined $item->{'source'} ? "$item->{'source'}" : '');
+			next ITEM unless $have eq "$type";
+		}
+		if (defined $filters->{'action_kind'} && !ref $filters->{'action_kind'} && length $filters->{'action_kind'}) {
+			my $have = defined $item->{'action_kind'} ? "$item->{'action_kind'}" : '';
+			next ITEM unless $have eq "$filters->{'action_kind'}";
+		}
+		if (defined $filters->{'from'} || defined $filters->{'to'}) {
+			my $ts = defined $item->{'ts'} ? $item->{'ts'} : undef;
+			next ITEM unless defined $ts && !ref $ts;
+			next ITEM if defined $filters->{'from'} && $ts < $filters->{'from'};
+			next ITEM if defined $filters->{'to'} && $ts > $filters->{'to'};
+		}
+		if ($has_allow && defined $item->{'app'}) {
+			next ITEM unless $allow{ "$item->{'app'}" };
+		}
+		if ($visible && defined $item->{'app'} && length "$item->{'app'}"
+			&& !$visible->($item->{'app'})) {
+			next ITEM;
+		}
+		push @out, $item;
+	}
+	return \@out;
+}
+
+# Ask the installed jawnql retrieval bridge for one index. Returns the
+# normalized, filtered pointer list hashref, or undef to fall back to the
+# local index query.
+sub retrieval_service_query {
+	my ($index, $text, $opts, $builder) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	return undef if $opts->{'no_service'};
+	my $service = ref $opts->{'service'} eq 'CODE'
+		? $opts->{'service'} : &jawnql_retrieval_service_get();
+	return undef unless ref $service eq 'CODE';
+	my %arg = %$opts;
+	delete @arg{qw(service no_service indexes index)};
+	my $hit = eval { $service->('retrieve', $index, $text, %arg) };
+	return undef unless ref $hit eq 'HASH';
+	return undef if exists $hit->{'ok'} && !$hit->{'ok'};
+	my @pointers;
+	for my $raw ( @{ ref $hit->{'pointers'} eq 'ARRAY' ? $hit->{'pointers'} : [] } ) {
+		my $item = ref $builder eq 'CODE' ? $builder->($raw) : $raw;
+		push @pointers, $item if ref $item eq 'HASH';
+	}
+	my $out = {
+		ok => 1, index => $index,
+		backend => (defined $hit->{'backend'} && length "$hit->{'backend'}" ? "$hit->{'backend'}" : 'jawnql'),
+		pointers => &retrieval_filter_items(\@pointers, $opts),
+	};
+	$out->{'model'} = $hit->{'model'} if defined $hit->{'model'};
+	$out->{'dim'} = $hit->{'dim'} if defined $hit->{'dim'};
+	$out->{'degraded'} = $hit->{'degraded'} ? 1 : 0 if defined $hit->{'degraded'};
+	return $out;
+}
+
+# One indexed request across the Guide/voice indexes: runs the requested
+# seams (memory, code and semantic by default) with the shared structured
+# filters and one limit, merges the pointers by score, drops a duplicate
+# (index + pointer) and returns one ranked list. A failing index is recorded
+# in errors and never blocks the others.
+sub retrieval_search {
+	my ($text, %opts) = @_;
+	my @indexes = ref $opts{'indexes'} eq 'ARRAY' ? @{ $opts{'indexes'} }
+		: (defined $opts{'index'} && !ref $opts{'index'} ? ($opts{'index'}) : qw(memory code semantic));
+	my %known = map { $_ => 1 } qw(memory code semantic);
+	my $limit = int($opts{'limit'} // 10);
+	$limit = 1 if $limit < 1;
+	my (%seen, @pointers, @errors, @answered);
+	for my $name (@indexes) {
+		my $key = lc(defined $name ? "$name" : '');
+		next unless $known{$key};
+		my %call = %opts;
+		delete @call{qw(indexes index limit)};
+		$call{'limit'} = $limit;
+		my $res = eval {
+			no strict 'refs';
+			&{ "subs::${key}_index_retrieve" }($text, %call);
+		};
+		if (ref $res ne 'HASH' || !$res->{'ok'}) {
+			push @errors, {
+				index => $key,
+				error => (ref $res eq 'HASH' && defined $res->{'error'}) ? "$res->{'error'}"
+					: (defined $@ && length $@ ? "$@" : 'failed'),
+			};
+			next;
+		}
+		push @answered, $key;
+		for my $item ( @{ $res->{'pointers'} || [] } ) {
+			next unless ref $item eq 'HASH';
+			my $id = ($item->{'index'} // $key) . "\x1f" . ($item->{'pointer'} // '');
+			next if $seen{$id}++;
+			push @pointers, $item;
+		}
+	}
+	@pointers = sort {
+		($b->{'score'} // 0) <=> ($a->{'score'} // 0)
+			|| ($a->{'index'} // '') cmp ($b->{'index'} // '')
+			|| ($a->{'pointer'} // '') cmp ($b->{'pointer'} // '')
+	} @pointers;
+	@pointers = @pointers[ 0 .. $limit - 1 ] if @pointers > $limit;
+	return {
+		ok => (@answered ? 1 : 0),
+		indexes => \@answered,
+		pointers => \@pointers,
+		errors => \@errors,
+		error => (@answered ? undef : 'no retrieval index answered'),
 	};
 }
 
