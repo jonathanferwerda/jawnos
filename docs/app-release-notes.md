@@ -1,8 +1,11 @@
 # JawnOS app release notes
 
 The body of the GitHub release (`releases` tag). `scripts/app_publish.pl` reads
-this file, adds the release date and the version codes that are actually
-staged, and writes it back to the release. Keep the newest release at the top
+this file, adds the release date and the version codes of every build that is
+actually on the release (the build just published included, even when a stale
+manifest is on disk), and rewrites the release body on every publish - not only
+when the release is first created. If GitHub refuses the body edit the publish
+fails loudly instead of reporting success. Keep the newest release at the top
 under a dated heading; older sections stay as history.
 
 ## 2026-12-30 — scripted JawnOS UI launch through the device bridge

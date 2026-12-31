@@ -383,20 +383,32 @@ foreach my $j (@jobs) {
 # The notes used to be written only when the release was first created, so a
 # later publish left the body advertising an old versionCode while the assets
 # (and the manifests) were current. Both channels are read, so publishing one
-# never drops the other from the list.
-my @current;
+# never drops the other from the list; the builds this run just published are
+# always folded in, so a stale or missing manifest on disk cannot leave the
+# body naming the previous build. A refused edit fails the publish instead of
+# warning and still printing success.
+my (%by_product, @order);
 foreach my $path ( map { "$dir/$_" } 'app_release.json', 'app_release-working.json' ) {
 	next unless -f $path;
 	my $text = read_file($path);
 	my $m = eval { decode_json($text) } || {};
-	push @current, "$m->{'product'} $m->{'versionName'} (versionCode $m->{'versionCode'})"
-		if $m->{'product'} && $m->{'versionName'};
+	next unless $m->{'product'} && $m->{'versionName'};
+	$by_product{ $m->{'product'} } = "$m->{'product'} $m->{'versionName'} (versionCode $m->{'versionCode'})";
 }
+foreach my $j (@jobs) {
+	$by_product{ $j->{'product'} } = "$j->{'product'} $j->{'vn'} (versionCode $j->{'vc'})";
+}
+my @current = map { $by_product{$_} } grep { exists $by_product{$_} } qw(app working);
 if (@current) {
 	my $notes = release_notes(@current);
 	my @title = $release_date ? ('--title', "JawnOS app releases — $release_date") : ();
-	system('gh', 'release', 'edit', $tag, '--repo', $repo, @title, '--notes', $notes) == 0
-		or warn "could not update the release notes for $tag\n";
+	my $ok = 0;
+	for my $try (1, 2) {
+		$ok = system('gh', 'release', 'edit', $tag, '--repo', $repo, @title, '--notes', $notes) == 0;
+		last if $ok;
+	}
+	die "publish failed: could not update the release notes for $tag\n" unless $ok;
+	print "release body updated for $tag\n";
 }
 
 # The API app is retired (M1): its APK and manifest must not linger on the
