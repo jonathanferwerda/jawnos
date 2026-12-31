@@ -66,6 +66,73 @@ pub struct PositionedRecord {
     pub nodes: Vec<Node>,
 }
 
+/// Cached per-child block layout for incremental in-flow relayout (job
+/// 00001038). `key` is `(stylesheet generation, width, height)`; `prepare`
+/// clears the entries when that key changes.
+#[derive(Default)]
+pub struct ChildLayoutCache {
+    pub key: Option<(u64, i32, i32)>,
+    pub entries: HashMap<u64, CachedChildLayout>,
+    /// Clean children reused in the last layout pass (diagnostics/tests).
+    pub reused: usize,
+}
+
+impl ChildLayoutCache {
+    pub fn prepare(&mut self, key: (u64, i32, i32)) {
+        self.reused = 0;
+        if self.key != Some(key) {
+            self.key = Some(key);
+            self.entries.clear();
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.key = None;
+        self.entries.clear();
+        self.reused = 0;
+    }
+}
+
+/// One normal-flow block child's laid-out paints and box records, keyed by the
+/// child element's live DOM node id (job 00001038).
+#[derive(Clone)]
+pub struct CachedChildLayout {
+    pub origin: (i32, i32),
+    pub width: i32,
+    pub outer_height: i32,
+    pub nodes: Vec<Node>,
+    pub boxes: Vec<(u64, Rect)>,
+    pub scrolls: Vec<(u64, (i32, i32))>,
+    pub transforms: Vec<(u64, jawn_ui::Affine2D)>,
+    pub pointer_events: Vec<(u64, bool)>,
+}
+
+/// In-flow incremental relayout context carried through one layout pass.
+pub struct IncrementalCtx<'a> {
+    pub cache: &'a mut ChildLayoutCache,
+    pub dirty: Option<&'a std::collections::HashSet<u64>>,
+    pub positioned_seen: std::cell::Cell<u32>,
+    pub float_seen: std::cell::Cell<u32>,
+}
+
+fn collect_subtree_elements<'e>(element: &'e Element, out: &mut HashMap<u64, &'e Element>) {
+    out.insert(element.dom_node, element);
+    for node in &element.children {
+        if let HtmlNode::Element(child) = node {
+            collect_subtree_elements(child, out);
+        }
+    }
+}
+
+fn collect_subtree_ptr_doms(element: &Element, out: &mut HashMap<usize, u64>) {
+    out.insert(element as *const Element as usize, element.dom_node);
+    for node in &element.children {
+        if let HtmlNode::Element(child) = node {
+            collect_subtree_ptr_doms(child, out);
+        }
+    }
+}
+
 /// Like [`render_scene`], also painting `<canvas data-jawn-canvas="N">`
 /// elements from the page's canvas hub.
 pub fn render_scene_with_canvases(
@@ -286,6 +353,7 @@ pub fn render_scene_with_filtered_stylesheet_and_style_cache(
         images,
         viewport: (width, height),
         animations,
+        incremental: None,
     };
     let root_style = ComputedStyle::initial();
     layout.layout_children(
@@ -353,6 +421,40 @@ pub fn render_scene_boxes_and_positioned_blocks_with_filtered_stylesheet_and_sty
     Vec<ElementBox>,
     HashMap<u64, PositionedRecord>,
 ) {
+    render_scene_boxes_and_positioned_blocks_with_cache(
+        document,
+        filtered,
+        width,
+        height,
+        canvases,
+        images,
+        animations,
+        style_cache,
+        None,
+        None,
+    )
+}
+
+/// Like [`render_scene_boxes_and_positioned_blocks_with_filtered_stylesheet_and_style_cache`],
+/// with an optional per-child layout cache and the set of dirty DOM node ids
+/// for incremental in-flow relayout (job 00001038).
+pub fn render_scene_boxes_and_positioned_blocks_with_cache(
+    document: &Document,
+    filtered: &StyleSheet,
+    width: i32,
+    height: i32,
+    canvases: Option<&CanvasHub>,
+    images: Option<&ImageCache>,
+    animations: Option<&AnimationOverrides>,
+    style_cache: Option<&std::sync::Mutex<StyleCache>>,
+    child_cache: Option<&mut ChildLayoutCache>,
+    dirty: Option<&std::collections::HashSet<u64>>,
+) -> (
+    Scene,
+    Vec<CanvasPlacement>,
+    Vec<ElementBox>,
+    HashMap<u64, PositionedRecord>,
+) {
     let width = width.max(1);
     let height = height.max(1);
     let mut nodes = Vec::new();
@@ -374,6 +476,12 @@ pub fn render_scene_boxes_and_positioned_blocks_with_filtered_stylesheet_and_sty
         images,
         viewport: (width, height),
         animations,
+        incremental: child_cache.map(|cache| IncrementalCtx {
+            cache,
+            dirty,
+            positioned_seen: std::cell::Cell::new(0),
+            float_seen: std::cell::Cell::new(0),
+        }),
     };
     let root_style = ComputedStyle::initial();
     layout.layout_children(
@@ -643,6 +751,7 @@ pub fn relayout_positioned_subtree(
         images,
         viewport: (width, height),
         animations,
+        incremental: None,
     };
     let atomic = layout.inline_block_atomic(element, &chain, &positioned_style, cw);
     let ax = if let Some(left) = left {
@@ -811,6 +920,7 @@ pub fn document_height(document: &Document, stylesheet: &StyleSheet, width: i32)
         images: None,
         viewport: (width, 0),
         animations: None,
+        incremental: None,
     };
     let root_style = ComputedStyle::initial();
     layout.layout_children(
@@ -1185,9 +1295,9 @@ impl BoxRecorder {
         self.transforms.borrow().clone()
     }
 
-    pub fn merge_shifted(&self, items: Vec<(usize, Rect)>, dx: i32, dy: i32) {
+    pub fn merge_shifted(&self, items: Vec<(usize, Rect)>, dx: i32, dy: i32) -> Vec<(usize, Rect)> {
         if !self.enabled || items.is_empty() {
-            return;
+            return items;
         }
         {
             let mut transforms = self.transforms.borrow_mut();
@@ -1197,7 +1307,7 @@ impl BoxRecorder {
                 }
             }
         }
-        let shifted = items
+        let shifted: Vec<(usize, Rect)> = items
             .into_iter()
             .map(|(key, rect)| {
                 (
@@ -1206,7 +1316,8 @@ impl BoxRecorder {
                 )
             })
             .collect();
-        self.merge(shifted);
+        self.merge(shifted.clone());
+        shifted
     }
 
     pub fn finish(&self) -> HashMap<usize, Rect> {
@@ -1237,6 +1348,18 @@ impl BoxRecorder {
 
     pub fn finish_pointer_events(&self) -> HashMap<usize, bool> {
         self.pointer_events.borrow().clone()
+    }
+
+    pub fn transform_for(&self, key: usize) -> Option<jawn_ui::Affine2D> {
+        self.transforms.borrow().get(&key).copied()
+    }
+
+    pub fn scroll_for(&self, key: usize) -> Option<(i32, i32)> {
+        self.scrolls.borrow().get(&key).copied()
+    }
+
+    pub fn pointer_events_for(&self, key: usize) -> Option<bool> {
+        self.pointer_events.borrow().get(&key).copied()
     }
 
     /// Remember the paints laid out for an out-of-flow positioned element so a
@@ -1355,6 +1478,7 @@ pub fn layout_element_boxes_with_filtered_animations_and_style_cache(
         images: None,
         viewport: (width, height),
         animations,
+        incremental: None,
     };
     let mut nodes = Vec::new();
     let root_style = ComputedStyle::initial();
@@ -1499,6 +1623,8 @@ struct Layout<'a> {
     viewport: (i32, i32),
     /// Running CSS animation overrides (transform/opacity) by DOM node id.
     animations: Option<&'a AnimationOverrides>,
+    /// Optional incremental in-flow relayout context (job 00001038).
+    incremental: Option<IncrementalCtx<'a>>,
 }
 
 impl<'a> Layout<'a> {
@@ -1540,6 +1666,12 @@ struct FloatBox {
 #[derive(Default)]
 struct FloatContext {
     boxes: Vec<FloatBox>,
+}
+
+impl FloatContext {
+    fn is_empty(&self) -> bool {
+        self.boxes.is_empty()
+    }
 }
 
 impl FloatContext {
@@ -2305,6 +2437,25 @@ fn place_grid_items(
 impl<'a> Layout<'a> {
     /// Compute an element's style and apply any running CSS animation
     /// override for its DOM node.
+    fn positioned_seen_for_cache(&self) -> u32 {
+        self.incremental
+            .as_ref()
+            .map_or(0, |ctx| ctx.positioned_seen.get())
+    }
+
+    fn float_seen_for_cache(&self) -> u32 {
+        self.incremental
+            .as_ref()
+            .map_or(0, |ctx| ctx.float_seen.get())
+    }
+
+    fn canvas_slots_len(&self) -> usize {
+        match self.canvas_slots.as_ref() {
+            Some(slots) => slots.len(),
+            None => 0,
+        }
+    }
+
     fn style_for(
         &self,
         element: &Element,
@@ -2475,6 +2626,9 @@ impl<'a> Layout<'a> {
                         continue;
                     }
                     if matches!(style.position, Position::Absolute | Position::Fixed) {
+                        if let Some(ctx) = self.incremental.as_ref() {
+                            ctx.positioned_seen.set(ctx.positioned_seen.get() + 1);
+                        }
                         let (cx, cy, cw, ch) = match (style.position, self.positioned) {
                             (Position::Absolute, Some(block)) => {
                                 (block.x, block.y, block.width, block.height)
@@ -2543,6 +2697,9 @@ impl<'a> Layout<'a> {
                         continue;
                     }
                     if style.float != FloatSide::None {
+                        if let Some(ctx) = self.incremental.as_ref() {
+                            ctx.float_seen.set(ctx.float_seen.get() + 1);
+                        }
                         if !inline.is_empty() {
                             if inline_run_has_content(&inline) {
                                 cursor += self.finish_inline(
@@ -2624,9 +2781,109 @@ impl<'a> Layout<'a> {
                                 };
                             }
                         }
+                        let child_pos = (x, y + cursor);
+                        let clean = self
+                            .incremental
+                            .as_ref()
+                            .and_then(|ctx| ctx.dirty)
+                            .is_some_and(|dirty| !dirty.contains(&element.dom_node));
+                        if clean && self.floats.borrow().is_empty() {
+                            let reused = if let Some(ctx) = self.incremental.as_mut() {
+                                if let Some(cached) =
+                                    ctx.cache.entries.get(&element.dom_node).cloned()
+                                {
+                                    if cached.width == width {
+                                        let mut elements: HashMap<u64, &Element> = HashMap::new();
+                                        collect_subtree_elements(element, &mut elements);
+                                        let keys_ok = cached
+                                            .boxes
+                                            .iter()
+                                            .all(|(dn, _)| elements.contains_key(dn))
+                                            && cached
+                                                .transforms
+                                                .iter()
+                                                .all(|(dn, _)| elements.contains_key(dn))
+                                            && cached
+                                                .scrolls
+                                                .iter()
+                                                .all(|(dn, _)| elements.contains_key(dn))
+                                            && cached
+                                                .pointer_events
+                                                .iter()
+                                                .all(|(dn, _)| elements.contains_key(dn));
+                                        if keys_ok {
+                                            let dx = child_pos.0 - cached.origin.0;
+                                            let dy = child_pos.1 - cached.origin.1;
+                                            for node in &cached.nodes {
+                                                let mut n = node.clone();
+                                                if dx != 0 || dy != 0 {
+                                                    shift_node(&mut n, dx, dy);
+                                                }
+                                                out.push(n);
+                                            }
+                                            for (dn, rect) in &cached.boxes {
+                                                if let Some(el) = elements.get(dn) {
+                                                    let rect = Rect::new(
+                                                        rect.x + dx,
+                                                        rect.y + dy,
+                                                        rect.width,
+                                                        rect.height,
+                                                    );
+                                                    self.recorder.record(*el, rect);
+                                                }
+                                            }
+                                            for (dn, t) in &cached.transforms {
+                                                if let Some(el) = elements.get(dn) {
+                                                    let t = if dx != 0 || dy != 0 {
+                                                        t.conjugated_shift(dx, dy)
+                                                    } else {
+                                                        *t
+                                                    };
+                                                    self.recorder.record_transform(*el, t);
+                                                }
+                                            }
+                                            for (dn, (sw, sh)) in &cached.scrolls {
+                                                if let Some(el) = elements.get(dn) {
+                                                    self.recorder.record_scroll(*el, *sw, *sh);
+                                                }
+                                            }
+                                            for (dn, pe) in &cached.pointer_events {
+                                                if let Some(el) = elements.get(dn) {
+                                                    self.recorder.record_pointer_events(*el, *pe);
+                                                }
+                                            }
+                                            self.pending_marker = None;
+                                            prev_margin_bottom = resolve_edges(
+                                                style.margin,
+                                                style.margin_percent,
+                                                width,
+                                            )
+                                            .bottom;
+                                            cursor += cached.outer_height;
+                                            ctx.cache.reused += 1;
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    } else {
+                                        false
+                                    }
+                                } else {
+                                    false
+                                }
+                            } else {
+                                false
+                            };
+                            if reused {
+                                continue;
+                            }
+                        }
                         let mut next = ancestors.to_vec();
                         next.push(element);
                         let start = out.len();
+                        let pos_before = self.positioned_seen_for_cache();
+                        let float_before = self.float_seen_for_cache();
+                        let slots_before = self.canvas_slots_len();
                         self.recorder.begin_scope();
                         let moved = self.layout_block(
                             element,
@@ -2638,18 +2895,65 @@ impl<'a> Layout<'a> {
                             out,
                         );
                         let placed = self.recorder.end_scope();
+                        let final_placed;
                         if matches!(style.position, Position::Relative | Position::Sticky) {
                             let (dx, dy) = relative_offset(&style, width);
                             if dx != 0 || dy != 0 {
                                 for node in &mut out[start..] {
                                     shift_node(node, dx, dy);
                                 }
-                                self.recorder.merge_shifted(placed, dx, dy);
+                                final_placed = self.recorder.merge_shifted(placed, dx, dy);
                             } else {
-                                self.recorder.merge(placed);
+                                self.recorder.merge(placed.clone());
+                                final_placed = placed;
                             }
                         } else {
-                            self.recorder.merge(placed);
+                            self.recorder.merge(placed.clone());
+                            final_placed = placed;
+                        }
+                        let storable = self.positioned_seen_for_cache() == pos_before
+                            && self.float_seen_for_cache() == float_before
+                            && self.canvas_slots_len() == slots_before
+                            && self.floats.borrow().is_empty();
+                        if let Some(ctx) = self.incremental.as_mut() {
+                            if storable {
+                                let mut ptr_to_dom: HashMap<usize, u64> = HashMap::new();
+                                collect_subtree_ptr_doms(element, &mut ptr_to_dom);
+                                let mut boxes = Vec::new();
+                                let mut transforms = Vec::new();
+                                let mut scrolls = Vec::new();
+                                let mut pointer_events = Vec::new();
+                                for (ptr, rect) in &final_placed {
+                                    if let Some(dn) = ptr_to_dom.get(ptr).copied() {
+                                        boxes.push((dn, *rect));
+                                        if let Some(t) = self.recorder.transform_for(*ptr) {
+                                            transforms.push((dn, t));
+                                        }
+                                        if let Some(s) = self.recorder.scroll_for(*ptr) {
+                                            scrolls.push((dn, s));
+                                        }
+                                        if let Some(pe) = self.recorder.pointer_events_for(*ptr) {
+                                            pointer_events.push((dn, pe));
+                                        }
+                                    }
+                                }
+                                let nodes = out[start..].to_vec();
+                                ctx.cache.entries.insert(
+                                    element.dom_node,
+                                    CachedChildLayout {
+                                        origin: child_pos,
+                                        width,
+                                        outer_height: moved,
+                                        nodes,
+                                        boxes,
+                                        scrolls,
+                                        transforms,
+                                        pointer_events,
+                                    },
+                                );
+                            } else {
+                                ctx.cache.entries.remove(&element.dom_node);
+                            }
                         }
                         prev_margin_bottom =
                             resolve_edges(style.margin, style.margin_percent, width).bottom;

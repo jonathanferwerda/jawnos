@@ -471,3 +471,93 @@ fn in_flow_changes_inside_a_hidden_subtree_skip_the_rebuild() {
         cache.rebuild_count()
     );
 }
+
+#[test]
+fn adding_a_visible_in_flow_row_reuses_clean_children() {
+    use jawn_web::{select_runtime, PagePolicy};
+    let mut page = Page::parse(&hidden_in_flow_page());
+    let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+    let policy = PagePolicy::first_party();
+    page.run_page("https://box.jawnos.test/manager", &mut *runtime, &policy, 1_000_000_000_000)
+        .expect("page runs");
+    let mut cache = SceneCache::new();
+    let mut frame = jawn_ui::FrameBuffer::new(WIDTH as u32, HEIGHT as u32);
+    let rebuild_start = Instant::now();
+    cache.paint_frame(&mut page, WIDTH, HEIGHT, &mut frame);
+    let rebuild_us = rebuild_start.elapsed().as_micros() as u64;
+    assert_eq!(cache.rebuild_count(), 1);
+
+    let _ = page.eval_with_dom(
+        &mut *runtime,
+        "var d = document.createElement('div'); d.id = 'extra'; d.textContent = 'extra row here'; document.body.appendChild(d); 'ok'",
+    );
+    let start = Instant::now();
+    let prepared = cache.prepare_frame(&mut page, WIDTH, HEIGHT);
+    let prepaint_us = start.elapsed().as_micros() as u64;
+    assert!(prepared.is_some(), "adding a visible row changed the frame");
+    assert_eq!(
+        cache.rebuild_count(),
+        1,
+        "adding a visible in-flow row must reuse clean children instead of a full rebuild"
+    );
+    let scene = cache.scene(&mut page, WIDTH, HEIGHT);
+    let extra_words = scene
+        .nodes()
+        .filter(|(_, node)| matches!(&node.paint, jawn_ui::Paint::Text { text, .. } if text == "extra"))
+        .count();
+    assert!(extra_words >= 1, "the added row is painted in the scene");
+    eprintln!(
+        "job 00001038 visible in-flow row add: rebuild_us={rebuild_us} prepaint_us={prepaint_us} rebuilds={}",
+        cache.rebuild_count()
+    );
+    assert!(
+        prepaint_us * 3 < rebuild_us,
+        "the incremental in-flow relayout ({prepaint_us} us) is not a cheap patch against a {rebuild_us} us full rebuild"
+    );
+}
+
+#[test]
+fn incremental_in_flow_scene_and_boxes_match_a_full_rebuild() {
+    use jawn_web::{select_runtime, PagePolicy};
+    let mut page = Page::parse(&hidden_in_flow_page());
+    let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+    let policy = PagePolicy::first_party();
+    page.run_page("https://box.jawnos.test/manager", &mut *runtime, &policy, 1_000_000_000_000)
+        .expect("page runs");
+    let mut cache = SceneCache::new();
+    let mut frame = jawn_ui::FrameBuffer::new(WIDTH as u32, HEIGHT as u32);
+    cache.paint_frame(&mut page, WIDTH, HEIGHT, &mut frame);
+
+    let _ = page.eval_with_dom(
+        &mut *runtime,
+        "var d = document.createElement('div'); d.id = 'extra'; d.textContent = 'extra row here'; document.body.appendChild(d); 'ok'",
+    );
+    let prepared = cache.prepare_frame(&mut page, WIDTH, HEIGHT);
+    assert!(prepared.is_some());
+    assert_eq!(cache.rebuild_count(), 1, "the incremental path ran");
+    let incremental_nodes: Vec<jawn_ui::Node> = cache
+        .scene(&mut page, WIDTH, HEIGHT)
+        .nodes()
+        .map(|(_, node)| node.clone())
+        .collect();
+    let (_doc, incremental_boxes) = page.input_snapshot(WIDTH, HEIGHT);
+
+    let mut fresh = SceneCache::new();
+    let mut fresh_frame = jawn_ui::FrameBuffer::new(WIDTH as u32, HEIGHT as u32);
+    fresh.paint_frame(&mut page, WIDTH, HEIGHT, &mut fresh_frame);
+    let full_nodes: Vec<jawn_ui::Node> = fresh
+        .scene(&mut page, WIDTH, HEIGHT)
+        .nodes()
+        .map(|(_, node)| node.clone())
+        .collect();
+    let (_doc2, full_boxes) = page.input_snapshot(WIDTH, HEIGHT);
+
+    assert_eq!(
+        incremental_nodes, full_nodes,
+        "the incremental scene matches a full rebuild node for node"
+    );
+    assert_eq!(
+        incremental_boxes, full_boxes,
+        "the incremental layout records the same element boxes as a full rebuild"
+    );
+}

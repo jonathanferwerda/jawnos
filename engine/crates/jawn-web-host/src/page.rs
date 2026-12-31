@@ -815,6 +815,50 @@ impl Page {
         (scene, slots, boxes, document, positioned)
     }
 
+    /// Scene build with the per-child layout cache and dirty DOM-node set for
+    /// incremental in-flow relayout (job 00001038).
+    pub fn scene_with_incremental_cache(
+        &self,
+        width: i32,
+        height: i32,
+        child_cache: &mut layout::ChildLayoutCache,
+        dirty: Option<&std::collections::HashSet<u64>>,
+    ) -> (
+        Scene,
+        Vec<layout::CanvasPlacement>,
+        Vec<crate::layout::ElementBox>,
+        Document,
+        std::collections::HashMap<u64, layout::PositionedRecord>,
+    ) {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.set_viewport(width, height);
+        self.prepare_style_cache(width, height);
+        let doc_start = Instant::now();
+        let document = self.document();
+        self.scene_doc_us
+            .store(doc_start.elapsed().as_micros() as u64, Relaxed);
+        self.preload_page_images_for(&document);
+        let sheet = self.filtered_stylesheet(width, height);
+        let overrides = self.sample_css_animations(&document);
+        let layout_start = Instant::now();
+        let (scene, slots, boxes, positioned) =
+            layout::render_scene_boxes_and_positioned_blocks_with_cache(
+                &document,
+                sheet.as_ref(),
+                width,
+                height,
+                Some(&self.canvases),
+                Some(&self.image_cache),
+                Some(&overrides),
+                Some(self.style_cache.as_ref()),
+                Some(child_cache),
+                dirty,
+            );
+        self.scene_layout_us
+            .store(layout_start.elapsed().as_micros() as u64, Relaxed);
+        (scene, slots, boxes, document, positioned)
+    }
+
     /// The computed `(hidden, out_of_flow)` of the live DOM element `dom_node`
     /// in the current snapshot (job 00001001 incremental scene cache).
     pub(crate) fn element_hidden_and_out_of_flow(
@@ -2587,6 +2631,8 @@ pub struct SceneCache {
     owned_z: std::collections::HashMap<u64, i32>,
     /// Containing block each owned out-of-flow element was laid out against.
     owned_containing: std::collections::HashMap<u64, (i32, i32, i32, Option<i32>)>,
+    /// Per-child block layout cache for incremental in-flow relayout (job 00001038).
+    child_cache: layout::ChildLayoutCache,
     /// Length of `dom.pending_mutations()` at the last scene rebuild, so the
     /// incremental path only inspects mutations since then.
     mutation_mark: usize,
@@ -2612,6 +2658,7 @@ impl SceneCache {
         self.owned_nodes.clear();
         self.owned_z.clear();
         self.owned_containing.clear();
+        self.child_cache.clear();
         self.mutation_mark = 0;
     }
 
@@ -3054,11 +3101,100 @@ impl SceneCache {
         true
     }
 
+    /// Dirty DOM node ids from the mutations since the last scene build, or
+    /// `None` when there are none (job 00001038). A dirty node's ancestors are
+    /// included (their block flow may change); for an attribute mutation the
+    /// target's descendants are included too (inherited style may change).
+    fn in_flow_dirty_nodes(&self, page: &Page) -> Option<std::collections::HashSet<u64>> {
+        let records = page.dom.pending_mutations();
+        let start = if records.len() < self.mutation_mark {
+            0
+        } else {
+            self.mutation_mark
+        };
+        if start >= records.len() {
+            return None;
+        }
+        let mut dirty: std::collections::HashSet<u64> = std::collections::HashSet::new();
+        let mut attributes: Vec<usize> = Vec::new();
+        for record in &records[start..] {
+            let mut node = Some(record.target);
+            while let Some(id) = node {
+                dirty.insert(id as u64);
+                node = page.dom.parent(id);
+            }
+            for added in &record.added {
+                dirty.insert(*added as u64);
+            }
+            if record.kind == crate::dom::MutationKind::Attributes {
+                attributes.push(record.target);
+            }
+        }
+        for target in attributes {
+            let mut stack: Vec<usize> = page.dom.children(target).to_vec();
+            while let Some(id) = stack.pop() {
+                dirty.insert(id as u64);
+                stack.extend_from_slice(page.dom.children(id));
+            }
+        }
+        Some(dirty)
+    }
+
+    /// Incremental in-flow relayout: reuse the cached layout of clean block
+    /// children and only lay out the dirty subtree(s) (job 00001038).
+    fn try_incremental_inflow(
+        &mut self,
+        page: &mut Page,
+        width: i32,
+        height: i32,
+    ) -> Option<PreparedFrame> {
+        if !self.can_patch(page, width, height) {
+            return None;
+        }
+        let dirty = self.in_flow_dirty_nodes(page)?;
+        let revision = page.dom.revision();
+        let style_generation = page.style_generation();
+        self.child_cache.prepare((style_generation, width, height));
+        let (scene, placements, boxes, document, positioned_blocks) =
+            page.scene_with_incremental_cache(width, height, &mut self.child_cache, Some(&dirty));
+        if self.child_cache.reused == 0 {
+            // Nothing was reusable (e.g. the dirty change covered the whole
+            // document): count it as a full rebuild for diagnostics/tests.
+            self.rebuilds += 1;
+        }
+        page.take_invalidation();
+        self.canvas_slots = Self::map_canvas_slots(&scene, placements);
+        self.canvas_generation = page.canvases.generation();
+        let (owned_nodes, owned_z, owned_containing) =
+            Self::map_positioned_blocks(&scene, positioned_blocks);
+        self.owned_nodes = owned_nodes;
+        self.owned_z = owned_z;
+        self.owned_containing = owned_containing;
+        self.cached = Some((width, height, revision, style_generation, scene));
+        page.adopt_input_layout(
+            revision,
+            style_generation,
+            width,
+            height,
+            Arc::new(document),
+            Arc::new(boxes),
+        );
+        self.mutation_mark = page.dom.pending_mutations().len();
+        let snapshot = {
+            let scene = &mut self.cached.as_mut().unwrap().4;
+            let snapshot = scene.clone();
+            let _ = scene.take_damage();
+            snapshot
+        };
+        Some(PreparedFrame::Full(snapshot))
+    }
+
     fn rebuild(&mut self, page: &mut Page, width: i32, height: i32) {
         let revision = page.dom.revision();
         let style_generation = page.style_generation();
+        self.child_cache.prepare((style_generation, width, height));
         let (scene, placements, boxes, document, positioned_blocks) =
-            page.scene_with_positioned_blocks_and_boxes(width, height);
+            page.scene_with_incremental_cache(width, height, &mut self.child_cache, None);
         page.take_invalidation();
         self.canvas_slots = Self::map_canvas_slots(&scene, placements);
         self.canvas_generation = page.canvases.generation();
@@ -3166,6 +3302,9 @@ impl SceneCache {
                 return Some(prepared);
             }
             if !self.try_skip_inert_mutations(page, width, height) {
+                if let Some(prepared) = self.try_incremental_inflow(page, width, height) {
+                    return Some(prepared);
+                }
                 self.rebuild(page, width, height);
                 let scene = &mut self.cached.as_mut().unwrap().4;
                 let snapshot = scene.clone();
