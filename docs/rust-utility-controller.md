@@ -1,11 +1,23 @@
 # Rust utility controller core (`jawn-utility`)
 
-**Status:** built 2026-12-30, slice E first slice (job 00000901, parent
-00000880). A pure-Rust crate at
-`engine/crates/jawn-utility/` (workspace member of `engine/Cargo.toml`)
-owning the utility schedule/control model. The Perl controller is
-authoritative at runtime; the opt-in cutover seam (F2) below lets it consult
-this core behind a setting and fall back to Perl on any error.
+**Status (2026-12-30, refreshed by F12):** the `jawn-utility` crate at
+`engine/crates/jawn-utility/` (a workspace member of `engine/Cargo.toml`)
+owns the utility schedule/control model, at parity with the Perl controller.
+Landed slices (parent 00000908): **F1** (`scripts/build_jawn_utility.pl` builds
+and stages `perl/jawn-utility/jawn-utility` with a `.update` sidecar, job
+00000909), **F2** (opt-in cutover seam in `perl/utility_jobs.pl` behind
+`misc/utility_rust_core` or `JAWNOS_UTILITY_RUST`, falling back to Perl on any
+error; job 00000912), **F3** (caller-policy layer and `policy` CLI mode, job
+00000910), **F5** + **F10** (read-only live parity audit
+`scripts/jawn_utility_audit.pl` and its run on the real DB, jobs 00000913 and
+00000930), **F6** (adoption/migration model and `adopt` CLI mode, job
+00000920), **F7** (`jawn-utility bridge` persistent line mode, job 00000922)
+and **F8** (the Perl persistent bridge client, job 00000923). Still open:
+**F9** (job 00000927, wire the Rust `adopt` mode into `utility_controller`)
+and **F11** (job 00000932, fractional 0.5 s `websocket` interval parity the
+live audit found on row `0c497c590ff91613af640ab9d6b5e78e`). The Perl path
+stays authoritative when the flag is off and on any Rust error. See "Cutover
+runbook" at the end for build, verify, enable, observe and roll back.
 
 ## What it models
 
@@ -83,11 +95,12 @@ and the missing/bad-binary fallback.
 
 ## Next
 
-A cutover slice wires the crate into the controller: feed it the stored
-row and the live callable set each tick, apply its stamps back, and let
-the caller-policy overrides (sync cadence, navigation pace, phone
-saver, gate verdicts) layer on the interval it resolves. Until then the
-Perl path is the only runtime.
+The schedule cutover seam (F2/F8), the policy layer (F3), the bridge (F7) and
+the adoption/migration model (F6) have landed. Remaining before a full switch:
+**F9** (wire the Rust `adopt` mode into `utility_controller` so the row
+migrations run in Rust behind the same flag) and **F11** (make the Rust pace
+fractional so the 0.5 s `websocket` interval matches Perl's 500 ms grid). The
+Perl path remains authoritative until each lands.
 
 ## Policy layer (F3)
 
@@ -252,3 +265,48 @@ row/controls/jobs/runtime. Golden cases under `expected.adopt` in
 `fixtures/golden.json` are re-derived from the live Perl subs and the inline
 controller expressions in `t/2312-jawn-utility.t` and asserted by the
 crate's `golden_adopt_matches_perl` test.
+
+## Cutover runbook
+
+How to turn the Rust controller on for a machine, and back off again. The
+Perl path is unchanged and stays authoritative whenever the flag is off or a
+Rust call fails.
+
+**Build and stage.** `perl scripts/build_jawn_utility.pl --if-stale` (or
+`--build`) builds the crate, stages `perl/jawn-utility/jawn-utility` (0755) and
+writes the `.update` sidecar (version, channel, sha256, artifact, size). With no
+Rust toolchain it prints `skip:` and exits 0, leaving the Perl path in place.
+
+**Verify parity before enabling.** Run the read-only audit:
+`perl scripts/jawn_utility_audit.pl --db database/jawnos.db --json`
+(`--row SIG` to narrow). It never writes the DB; it exits 0 when every row
+matches, 1 on a mismatch (naming the row/job/field), 2 on a usage/load/read
+error. The F10 run on the real house DB found 10/11 rows at parity and one
+mismatch (row `0c497c590ff91613af640ab9d6b5e78e`, job `websocket`,
+`interval_seconds` `perl=0.5 rust=0`), tracked as **F11**; do not enable on a
+row with a mismatch until F11 lands.
+
+**Enable.** Set `misc/utility_rust_core` to a truthy value (with a database) or
+`JAWNOS_UTILITY_RUST=1` (also `on`/`yes`) in the environment. Binary resolution
+order: `$ENV{JAWNOS_UTILITY_BIN}`, then `perl/jawn-utility/jawn-utility`, then
+`engine/target/release/jawn-utility`, then `engine/target/debug/jawn-utility`.
+When on, `utility_runner` starts one persistent `jawn-utility bridge` child
+(`%utility_rust_bridge`, 5 s response wait) and sends `plan` and `apply-run`
+lines over it; the child is reaped on exit, and a failed bridge falls back to
+the single-shot exec for that call (and the rest of the process after a retry).
+
+**Observe.** A failed or missing core logs once: `utility rust core: ... failed
+or is missing; using the Perl schedule` (bridge: `... falling back to the
+single-shot exec`). The Rust path is the `plan` per-tick selection and the
+`apply-run` stamps on each finished job; with the bridge there is no per-tick
+exec, only one child per runner process. The live audit JSON is the read-only
+cross-check of interval/due parity.
+
+**Roll back.** Unset `misc/utility_rust_core` and/or `JAWNOS_UTILITY_RUST`.
+The Perl path is unchanged and takes over on the next tick; the bridge child
+is closed and reaped on process exit; there is no database migration to undo
+(the Rust modes only plan/stamp the existing row shape).
+
+**Known gaps.** F11 fractional 0.5 s `websocket` pace parity (the live audit
+mismatch above); F9 adoption cutover (`utility_controller` still runs the Perl
+migrations; F6's `adopt` CLI mode has landed but is not yet called by it).
