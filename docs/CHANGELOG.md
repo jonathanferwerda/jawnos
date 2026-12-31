@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8250 - jawnql S9: database_grabber opens through JawnOS::DB house_connection adapter (job 00000954, partial)
 - v0.1.8249 - build: engine build scripts read CARGO_MANIFEST_DIR at run time
 - v0.1.8248 - jawnql S3: streaming scan/filter/project/limit fast paths and fast scan predicate (job 00000962, partial)
 - v0.1.8247 - test(cursor): follow the cached input snapshot in the host cursor call Jawn-Job: 00000968

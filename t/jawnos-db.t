@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/DB.pm
+# tests-for: lib/JawnOS/DB.pm lib/JawnOS/Domain/Key.pm
 # covers:    JawnOS::DB direct-CRUD, transaction and result-shape parity
 #            between the default SQLite engine and the opt-in jawnql path:
 #            insert/update/delete direct CRUD plans, hashes/arrays/hash/array/
@@ -190,6 +190,25 @@ is($cdb->plan_cache_stats->{generation}, 2, 'the new generation is recorded');
 {
 	my $created = $cdb->tx(sub { $cdb->insert('people', { name => 'tx' }) });
 	ok(defined $created, 'tx works without a cycle on a cache with plans');
+}
+
+{
+	my $slack = JawnOS::DB->house_connection(dbfile => $file, sqlite => $sdb->sqlite, engine => 'jawnql');
+	is($slack->engine, 'sqlite', 'house_connection falls back to SQLite with no jawnql run_ir backend');
+	my $jawnql = JawnOS::DB->house_connection(
+		dbfile => $file, sqlite => $sdb->sqlite, engine => 'jawnql',
+		backend => ParityBackend->new(next => []),
+	);
+	is($jawnql->engine, 'jawnql', 'house_connection uses jawnql when a run_ir backend is supplied');
+	is(JawnOS::DB->house_connection(dbfile => $file, sqlite => $sdb->sqlite)->engine,
+		'sqlite', 'house_connection defaults to SQLite');
+}
+{
+	open my $kfh, '<', "$FindBin::Bin/../lib/JawnOS/Domain/Key.pm" or die $!;
+	local $/;
+	my $key = <$kfh>;
+	like($key, qr/JawnOS::DB->house_connection\(/, 'database_grabber opens the connection through the JawnOS::DB adapter');
+	like($key, qr/db => \$adapter,/, 'database_grabber hands callers the adapter');
 }
 
 done_testing();

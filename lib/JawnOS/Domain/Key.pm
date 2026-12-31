@@ -759,7 +759,20 @@ sub database_grabber {
 
 		my $sql = Mojo::SQLite->new('sqlite:' . $database, sqlite_use_immediate_transaction => 0);
 		$sql->options({AutoCommit => 1 });
-		my $db = $sql->db;
+		# database_grabber hands callers a JawnOS::DB adapter over the same
+		# connection so every db_query/db_insert/db_update/db_delete and direct
+		# CRUD path goes through the one adapter seam. SQLite stays the fallback
+		# until the slice-10 cutover: JAWNOS_DATABASE_ENGINE=jawnql is honoured only
+		# when the adapter has a run_ir backend.
+		require JawnOS::DB;
+		my $adapter = eval {
+			JawnOS::DB->house_connection(
+				dbfile => $database,
+				sqlite => $sql,
+				engine => $ENV{'JAWNOS_DATABASE_ENGINE'},
+			)
+		} || JawnOS::DB->new(dbfile => $database, sqlite => $sql, engine => 'sqlite');
+		my $db = $adapter;
 		my @stat = stat($database);
 		# The handle and its dbh are kept on the holder: the pid so a forked child
 		# knows to detach rather than share it, the dbh so the reuse guard above can
@@ -768,8 +781,8 @@ sub database_grabber {
 		$gb::database_holder = {
 			server_time => &subs::rightNow(),
 			database => $database,
-			db => $db,
-			dbh => $db->dbh,
+			db => $adapter,
+			dbh => $adapter->dbh,
 			sql => $sql,
 			pid => $$,
 			dev => $stat[0],
