@@ -206,6 +206,12 @@ is($cdb->plan_cache_stats->{generation}, 2, 'the new generation is recorded');
 		dbfile => $file, sqlite => $sdb->sqlite, engine => 'jawnql',
 		jawnql_socket => '/nonexistent/jawnqld.sock')->engine,
 		'sqlite', 'house_connection falls back to SQLite when the jawnql socket is unreachable');
+		my $opened = JawnOS::DB->house_connection(dbfile => $file);
+		is($opened->engine, 'sqlite', 'house_connection opens the SQLite fallback from dbfile alone');
+		ok($opened->sqlite && $opened->dbh, 'house_connection creates the SQLite handle and dbh itself');
+		is($opened->query('SELECT count(*) AS n FROM people')->hash->{n},
+			$sdb->query('SELECT count(*) AS n FROM people')->hash->{n},
+			'the adapter-opened dbfile connection reads the database');
 }
 {
 	open my $kfh, '<', "$FindBin::Bin/../lib/JawnOS/Domain/Key.pm" or die $!;
@@ -214,6 +220,8 @@ is($cdb->plan_cache_stats->{generation}, 2, 'the new generation is recorded');
 	like($key, qr/JawnOS::DB->house_connection\(/, 'database_grabber opens the connection through the JawnOS::DB adapter');
 	like($key, qr/db => \$adapter,/, 'database_grabber hands callers the adapter');
 	like($key, qr/JAWNOS_JAWNQL_SOCKET/, 'database_grabber passes the jawnql socket option through');
+	unlike($key, qr/Mojo::SQLite->new/, 'database_grabber does not construct a Mojo::SQLite handle itself');
+	unlike($key, qr/^use Mojo::SQLite;/m, 'Key.pm does not import Mojo::SQLite directly');
 }
 
 done_testing();

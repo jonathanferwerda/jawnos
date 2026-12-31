@@ -27,7 +27,6 @@ use MIME::Base64;
 use Math::Trig qw(cartesian_to_spherical spherical_to_cartesian great_circle_distance rad2deg deg2rad great_circle_bearing great_circle_direction great_circle_destination);
 use Mojo::IOLoop;
 use Mojo::JSON qw(decode_json encode_json);
-use Mojo::SQLite;
 use Mojo::Util qw/md5_sum xml_escape html_unescape term_escape quote unquote secure_compare url_escape url_unescape network_contains punycode_decode punycode_encode b64_decode b64_encode/;
 use POSIX ();   # mktime: a local-time epoch that still predates 1970
 use Text::Unidecode;
@@ -757,22 +756,21 @@ sub database_grabber {
 
 	if ($database && -e $database && -s $database > 5000) {
 
-		my $sql = Mojo::SQLite->new('sqlite:' . $database, sqlite_use_immediate_transaction => 0);
-		$sql->options({AutoCommit => 1 });
 		# database_grabber hands callers a JawnOS::DB adapter over the same
 		# connection so every db_query/db_insert/db_update/db_delete and direct
-		# CRUD path goes through the one adapter seam. SQLite stays the fallback
+		# CRUD path goes through the one adapter seam. The adapter opens the
+		# SQLite handle from the database path itself; SQLite stays the fallback
 		# until the slice-10 cutover: JAWNOS_DATABASE_ENGINE=jawnql is honoured only
 		# when the adapter has a run_ir backend.
 		require JawnOS::DB;
 		my $adapter = eval {
 			JawnOS::DB->house_connection(
 				dbfile => $database,
-				sqlite => $sql,
 				engine => $ENV{'JAWNOS_DATABASE_ENGINE'},
 				jawnql_socket => $ENV{'JAWNOS_JAWNQL_SOCKET'},
 			)
-		} || JawnOS::DB->new(dbfile => $database, sqlite => $sql, engine => 'sqlite');
+		} || JawnOS::DB->new(dbfile => $database, engine => 'sqlite');
+		my $sql = $adapter->sqlite;
 		my $db = $adapter;
 		my @stat = stat($database);
 		# The handle and its dbh are kept on the holder: the pid so a forked child

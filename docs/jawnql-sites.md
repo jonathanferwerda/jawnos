@@ -150,10 +150,10 @@ The keyword inventory reproduces the roadmap baseline: 183 Perl/Python source fi
 | lib | lib/JawnOS/Domain/Budget.pm | dbi | (mention only) |
 | lib | lib/JawnOS/Domain/ClaimMessages.pm | dbi | 2 |
 | lib | lib/JawnOS/Domain/CodeIndex.pm | dbi, sqlite3_mention | 6 |
-| lib | lib/JawnOS/Domain/Doctor.pm | dbi, mojo_sqlite, mojo_sqlite_connect, sqlite3_cli_check, sqlite3_mention | 11 |
+| lib | lib/JawnOS/Domain/Doctor.pm | dbi, mojo_sqlite, mojo_sqlite_connect, sqlite3_cli_check, sqlite3_mention | 13 |
 | lib | lib/JawnOS/Domain/EvaluationIndex.pm | dbi | 2 |
 | lib | lib/JawnOS/Domain/Intelligence.pm | mojo_sqlite | (mention only) |
-| lib | lib/JawnOS/Domain/Key.pm | mojo_sqlite, mojo_sqlite_connect, sqlite3_mention | 2 |
+| lib | lib/JawnOS/Domain/Key.pm | mojo_sqlite, sqlite3_mention | (mention only) |
 | lib | lib/JawnOS/Domain/MediaVoice.pm | mojo_sqlite | (mention only) |
 | lib | lib/JawnOS/Domain/MemoryIndex.pm | dbi | 2 |
 | lib | lib/JawnOS/Domain/Migrations.pm | mojo_sqlite | (mention only) |
@@ -278,7 +278,7 @@ The keyword inventory reproduces the roadmap baseline: 183 Perl/Python source fi
 
 | Site class | Count | Owner | Plan |
 | --- | ---: | --- | --- |
-| `subs::database_grabber` seam (`lib/JawnOS/Domain/Key.pm:709`) | 1 helper | slice 9 (job 00000709) | Replace the `Mojo::SQLite` handle behind `db_query`/`db_update`/`db_insert`/`db_delete`/`db_raw`/`db_fresh` with `JawnOS::DB` (direct CRUD for insert/update/delete, prepared-statement plan cache for raw SQL); every `db_*` call site stays unchanged. |
+| `subs::database_grabber` seam (`lib/JawnOS/Domain/Key.pm:709`) | 1 helper | slice 9 (job 00000709) | Replace the `Mojo::SQLite` handle behind `db_query`/`db_update`/`db_insert`/`db_delete`/`db_raw`/`db_fresh` with `JawnOS::DB` (direct CRUD for insert/update/delete, prepared-statement plan cache for raw SQL); every `db_*` call site stays unchanged. **Landed (job 00000954):** the adapter owns the connection — `JawnOS::DB::_open_sqlite` opens the SQLite fallback, `house_connection` accepts `dbfile` directly, and `database_grabber` constructs no `Mojo::SQLite` handle itself (Key.pm is `(mention only)` in the scan). |
 | Direct `Mojo::SQLite->new` in lib | 7 files | slice 9 (job 00000709) | Move `manager_configure5`, `sesh_check`, `Backup`, `Doctor`, `Records2`, `Manager/Part17` and the helper off direct opens onto the `JawnOS::DB`/`jawnqld` client; the backup/doctor rekey paths move to `jawnql backup`/`check` (slice 1 CLI, job 00000701). |
 | Direct Perl DBI / `DBD::SQLite` (lib + scripts) | 46 files | slice 9 (job 00000709) | Route through `DBD::JawnQL` / `JawnOS::DB`; scripts become thin clients of `jawnqld` or `jawnql` CLI. The read-only query seam landed in job 00000955: `scripts/jawnql_query.pl` (jawnql query command via `JAWNQL_QUERY_CMD`, DBI/DBD::SQLite read-only fallback) backs the shell tools and gallery counts; the lib backup/doctor/name/records/merge/schema-replay sites use DBD::SQLite directly instead of shelling out to `sqlite3`. |
 | Python `sqlite3` (desktop 3, scripts 5) | 8 files | slice 9 (job 00000709) | **Landed (job 00000955):** `desktop/jawnos_desktop/jawnql_client.py` is the read-only jawnql client (prefers `JAWNQL_QUERY_CMD` over the one-JSON-line row-export wire, else the SQLite `mode=ro`/`query_only` fallback) and backs `core.py`/`qt_shell.py`, `scripts/alibaba_credits.py` and the gallery seed scripts (seeds use the explicit build-time `connect_write`; `widget.py` drops its unused import). No Python file outside the client imports `sqlite3`. |

@@ -73,18 +73,27 @@ sub new {
 		plan_generation => 1,
 	}, $class;
 	if ($engine eq 'sqlite') {
-		require Mojo::SQLite;
 		my $sql = $opt{'sqlite'};
 		if (!$sql) {
 			croak 'JawnOS::DB: dbfile is required for the sqlite engine'
 				unless defined $opt{'dbfile'} && length $opt{'dbfile'};
-			$sql = Mojo::SQLite->new('sqlite:' . $opt{'dbfile'}, sqlite_use_immediate_transaction => 0);
-			$sql->options({ AutoCommit => 1 });
+			$sql = &_open_sqlite($opt{'dbfile'});
 		}
 		$self->{sqlite} = $sql;
 		$self->{db} = $sql->db;
 	}
 	return $self;
+}
+
+# The SQLite fallback connection: the one place that opens the file. The
+# adapter owns the handle so call sites (database_grabber included) never
+# construct a Mojo::SQLite connection themselves.
+sub _open_sqlite {
+	my ($dbfile) = @_;
+	require Mojo::SQLite;
+	my $sql = Mojo::SQLite->new('sqlite:' . $dbfile, sqlite_use_immediate_transaction => 0);
+	$sql->options({ AutoCommit => 1 });
+	return $sql;
 }
 
 sub engine   { $_[0]{engine} }
@@ -113,9 +122,13 @@ sub _sqlite_db {
 # missing backend, so opting in before the service executor lands is safe.
 sub house_connection {
 	my ($class, %opt) = @_;
-	my $sql = $opt{'sqlite'};
-	croak 'JawnOS::DB: house_connection needs a sqlite connection' unless $sql;
 	my $engine = &engine_for(%opt);
+	my $sql = $opt{'sqlite'};
+	if (!$sql) {
+		croak 'JawnOS::DB: house_connection needs a sqlite connection or dbfile'
+			unless defined $opt{'dbfile'} && length $opt{'dbfile'};
+		$sql = &_open_sqlite($opt{'dbfile'});
+	}
 	my $backend = $opt{'backend'};
 	if ($engine eq 'jawnql' && !(ref $backend && ($backend->can('run_ir') || ref $backend eq 'CODE'))
 		&& $opt{'jawnql_socket'}) {
