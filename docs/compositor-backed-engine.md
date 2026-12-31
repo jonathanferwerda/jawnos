@@ -6663,6 +6663,12 @@ companion/first-paint cost, job 00000294); the phone live-view row is the
 Android host run there (~108,634 kB PSS, 38 CPU ticks / 10 s), while the
 phone idle/battery baseline remains A8.4 (job 00000323).
 
+### A9.2 host-side accessibility bridge verified on box; device row gap dated (2026-12-30 19:34 EST, job 00000325)
+
+- **Host-side verification on the box (origin/working 59a0f2c0b, v0.1.8190):** `cargo test --offline -p jawn-web-android --test a8_android_parity accessibility` -> 1 passed (`accessibility_snapshot_maps_roles_states_bounds_and_actions`: roles, states, bounds and children, actions Click(16)/SetText(32)/Focus(1)/ClearFocus(2)/ScrollForward(4096)/ScrollBackward(8192), unknown id and unknown action refused); `cargo test --offline -p jawn-web-android --lib accessibility` -> 3 passed (`snapshot_json_carries_android_provider_contract`, `action_constants_decode_and_name`, `json_escape_handles_quotes_newlines`). The C ABI exports (`abi.rs` `jawn_web_android_accessibility_json`/`_action`) wrap these model functions; a Kotlin-provider pre-attach/null-safety ABI test was prepared but not landed — the write guard refused `engine/crates/jawn-web-android/tests/a9_android_accessibility_ffi.rs` because job 00000322 (A8.3, claim 00000036) holds the crate. No source change landed.
+- **Device row (dated gap, not a pass):** the phone is reachable over SSH and app 1622 / 0.118.624 declares `.app.JawnNativeWebActivity` in source, but no house host has adb transport and the app-uid SSH cannot launch it (`am`/`monkey`/`settings` refused), `DeviceService` accessibility is off and `web_engine = webview` (A8.1 re-check 2026-12-30, job 00000320; follow-up job 00000918). No TalkBack/uiautomator dump, focus or on-device action result is recorded; job 00000325 stays open (acceptance not met; no Jawn-Job trailer). Details: `docs/engine-a-compatibility.md` ("A9.2 host-side accessibility bridge verified on box; device row gap dated").
+- **Verify:** the two `cargo test --offline -p jawn-web-android ... accessibility` commands above (docs-only record).
+
 ### B Slice 1 GPU present: wgpu is offscreen readback; live GPU window present deferred 2026-12-26 (job 00000405)
 
 Slice 1 exit asks for the same scene through wgpu on box/laptop and the Android
