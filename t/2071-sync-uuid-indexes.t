@@ -42,6 +42,8 @@ my @indexes = (
 	['idx_scan_jobs_uuid', 'scan_jobs'],
 	['idx_jawncode_index_uuid', 'jawncode_index'],
 	['idx_tunnels_uuid', 'tunnels'],
+	['idx_mcp_calls_uuid', 'mcp_calls'],
+	['idx_code_index_calls_uuid', 'code_index_calls'],
 );
 for my $pair (@indexes) {
 	my ($name, $table) = @{$pair};

@@ -1693,6 +1693,12 @@ FROM scored},
 		'create index if not exists idx_scan_jobs_uuid on scan_jobs (uuid)',
 		'create index if not exists idx_jawncode_index_uuid on jawncode_index (uuid)',
 		'create index if not exists idx_tunnels_uuid on tunnels (uuid)',
+		# mcp_calls and code_index_calls were created without a unique uuid and
+		# only a minute index, so the merge's per-row uuid lookup scanned the
+		# whole table: merging ~5k mcp_calls rows into a 130k-row table burned a
+		# laptop core for ~80s per pull. Index their uuid too.
+		'create index if not exists idx_mcp_calls_uuid on mcp_calls (uuid)',
+		'create index if not exists idx_code_index_calls_uuid on code_index_calls (uuid)',
 		# Battery and power log (docs/power-log.md): raw samples stay local,
 		# rollups sync, and every row carries the version that recorded it.
 		'create table if not exists power_sample (
