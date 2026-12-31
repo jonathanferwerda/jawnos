@@ -3,14 +3,14 @@ package subs;
 
 # ClaimMessages: the pure-core rules behind the claim board's agent messages.
 # scripts/agent_write_mcp.pl and the Coding agent (Domain/Coding.pm) both
-# deliver an unread high-priority or emergency message on the next tool result.
-# This module holds the matching, formatting and delivered-state helpers they
-# share, with no house boot: a standalone CLI can require this file the way it
-# requires Domain/PrivacyFilter.pm, and the house loads it through
+# deliver an unread message on the next tool result. This module holds the
+# matching, formatting and delivered-state helpers they share, with no house
+# boot: a standalone CLI can require this file the way it requires
+# Domain/PrivacyFilter.pm, and the house loads it through
 # lib/JawnOS/Domain/Loader.pm.
 #
 # Priorities:
-#   normal     inbox only
+#   normal     appended once to a targeted recipient's next tool result
 #   high       appended once to a targeted recipient's next tool result
 #   emergency  appended once to every agent except the sender, whatever `to` says
 # A note's recipient match is its `to` (agent id) or the `to_agents` resolved
@@ -40,8 +40,7 @@ sub claim_message_priority {
 
 sub claim_message_is_piggyback {
 	my ($m) = @_;
-	my $p = &claim_message_priority($m);
-	return ($p eq 'high' || $p eq 'emergency') ? 1 : 0;
+	return ref $m eq 'HASH' ? 1 : 0;
 }
 
 # A tool result carries only current notes: a note older than the piggyback
@@ -411,23 +410,27 @@ sub claim_message_suffix {
 	my ($selected, $hidden) = &claim_message_select($msgs, $opt);
 	$msgs = $selected;
 	return '' unless @$msgs;
-	my ($em, $hi) = (0, 0);
+	my ($em, $hi, $normal) = (0, 0, 0);
 	for my $m (@$msgs) {
 		my $p = &claim_message_priority($m);
 		$em++ if $p eq 'emergency';
 		$hi++ if $p eq 'high';
+		$normal++ if $p eq 'normal';
 	}
 	my $header;
-	if ($em && !$hi) {
+	if (!$normal && $em && !$hi) {
 		$header = @$msgs > 1 ? scalar(@$msgs) . ' unread emergency broadcasts:' : 'EMERGENCY broadcast:';
 	}
-	elsif ($em) {
+	elsif (!$normal && $em) {
 		$header = scalar(@$msgs) > 1
 			? scalar(@$msgs) . ' unread high-priority/emergency messages:'
 			: 'unread high-priority/emergency message:';
 	}
-	else {
+	elsif (!$normal) {
 		$header = @$msgs > 1 ? scalar(@$msgs) . ' unread high-priority messages:' : 'unread high-priority message:';
+	}
+	else {
+		$header = @$msgs > 1 ? scalar(@$msgs) . ' unread claim messages:' : 'unread claim message:';
 	}
 	my @lines = ('', "[claim board] $header");
 	for my $m (@$msgs) {
@@ -436,8 +439,6 @@ sub claim_message_suffix {
 		my $from = defined $m->{'from'} ? $m->{'from'} : '?';
 		my $age = &claim_message_age_text(time() - ($m->{'time'} // time()));
 		my $text = defined $m->{'text'} ? "$m->{'text'}" : '';
-		$text =~ s/\s+/ /g;
-		$text = substr($text, 0, 320) . '...' if length $text > 323;
 		my $tags = '';
 		$tags .= ' [emergency]' if $prio eq 'emergency';
 		my $st = &claim_message_reply_status($m->{'status'});
@@ -521,11 +522,10 @@ sub claim_message_read_cached {
 	return $m;
 }
 
-# Read the messages dir and return the unread high-priority/emergency notes for
-# this agent that are not in the delivered hash. $opts->{'cache'} (a hash ref)
+# Read the messages dir and return the unread notes for this agent that are not
+# in the delivered hash. $opts->{'cache'} (a hash ref)
 # keeps parsed entries across calls, so a message file is opened once per run
-# or server process; normal-priority notes are cached as skipped. Piggyback
-# entries cache the DECODED hash (a legacy 'H:<json>' string entry is
+# or server process. Every note caches the DECODED hash (a legacy 'H:<json>' string entry is
 # decoded once and upgraded in place), so a repeated call in a long-lived
 # process does recipient matching only, never a JSON decode per note —
 # the same rule the MCP server applies to its wait-loop poll.

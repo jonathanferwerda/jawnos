@@ -2145,8 +2145,8 @@ sub coding_message_wake_tick {
 	}
 	return { ok => 1, woken => 0, skipped => 0, woken_list => [], skipped_list => [] }
 		unless %scope_conv;
-	# Team members standing by (roster status 'standby') are woken by any team
-	# message addressed to them, not only high/emergency mail.
+	# Every addressed message wakes an idle Coding thread; standby members use
+	# the same path with their roster status cleared after the wake.
 	my $standby = eval { &subs::agent_team_standby_agents($common) } || {};
 	$standby = {} unless ref $standby eq 'HASH';
 	opendir(my $dh, $mdir) or return { ok => 1, woken => 0, skipped => 0, woken_list => [], skipped_list => [] };
@@ -2185,11 +2185,9 @@ sub coding_message_wake_tick {
 			}
 			my $from = $m->{'from'} // '';
 			my $text = $m->{'text'} // '';
-			$text =~ s/\s+/ /g;
-			$text = substr($text, 0, 1200) . '...' if length $text > 1200;
 			my $team = ($m->{'team_id'} // '');
 			my $prompt;
-			if (!$piggy && $is_standby && length $team) {
+			if ($is_standby && length $team) {
 				$prompt = "Unread team message #$id in team $team from " . (length($from) ? $from : 'another agent')
 					. ' (' . ($m->{'priority'} // 'normal') . '): ' . (length $text ? $text : '(see the team mailbox)')
 					. "\nYou are $agent and you are standing by for team mail. Read the team mailbox now (scripts/agent_teams.pl receive --id $team --agent $agent --json)"
@@ -2215,7 +2213,7 @@ sub coding_message_wake_tick {
 				eval { &subs::agent_team_standby_clear($common, $agent) };
 			}
 			push @woken, { message => $id, thread => $thread, agent => $agent, run => $run, via => 'local',
-				(($is_standby && !$piggy) ? (standby => 1, team => $team) : ()) };
+				(($is_standby) ? (standby => 1, team => $team) : ()) };
 		}
 	}
 	if ($changed) {

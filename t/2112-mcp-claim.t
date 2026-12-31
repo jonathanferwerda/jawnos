@@ -351,8 +351,8 @@ my ($rc11, $m11, $e11) = run_mcp_steps($repo,
 is($rc11, 0, 'release after the exclusive check exits 0') or diag("stderr: $e11");
 is($m11->[0]{result}{isError}, 0, 'release after the exclusive check succeeds');
 
-# High-priority messages ride along on a tool result once; normal messages wait
-# for inbox, and reading the inbox marks a high one delivered without echoing it.
+# Every priority rides along on a tool result once; reading the inbox
+# marks a message delivered without echoing it.
 my ($rc5, $m5, $e5) = run_mcp_steps($repo,
 	call(1, 'jawnos_claim', {
 		action => 'claim', goal => 'piggy task', task => 'piggy', paths => [ 'lib/Piggy.pm' ],
@@ -395,7 +395,7 @@ like($read1, qr/heads up: Piggy\.pm is being rewritten/, 'appended message carri
 my $read2 = $m5->[3]{result}{content}[0]{text} // '';
 unlike($read2, qr/\[claim board\]/, 'a delivered high message is not repeated');
 my $read3 = $m5->[5]{result}{content}[0]{text} // '';
-unlike($read3, qr/normal note for later/, 'a normal message is never piggybacked');
+like($read3, qr/normal note for later/, 'a normal message is piggybacked');
 my $inbox1 = $m5->[6]{result}{content}[0]{text} // '';
 like($inbox1, qr/normal note for later/, 'inbox shows the normal message');
 unlike($inbox1, qr/\[claim board\]/, 'inbox output gets no piggyback suffix');

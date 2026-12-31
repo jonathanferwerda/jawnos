@@ -70,7 +70,7 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   working --wait`, and rebases with `scripts/coding_rebase.pl` when the preflight says the
   branch conflicts or carries merge commits (a conflict leaves the rebase in place and names
   the files to resolve and call `land` again). Its tool shells carry the thread's agent id
-  `coding-agent/<privacy scope>` on the shared claim board, and recent unread high-priority or emergency
+  `coding-agent/<privacy scope>` on the shared claim board, and recent unread
   board messages (last 12 h, newest five) ride on the run's next observation (`Domain/ClaimMessages.pm`). **Compact** (the bar's button or `/compact` in the
   composer) replaces a long thread's earlier turns with a handoff note and keeps its last two, and
   a thread past 24 turns (or 96k characters, at any turn count) is compacted on its own before the

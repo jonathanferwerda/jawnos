@@ -3669,9 +3669,23 @@ function ideClaimMessageLogPaint(box, data) {
 	var name = String((data && data.name) || '');
 	box.find('.ide_claim_message_log_me').text(name ? (ideAgentT('with') + ' ' + name) : '');
 	var listEl = list[0];
-	var nearBottom = true;
-	if (listEl && data && data.keepScroll) {
-		nearBottom = (listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight) < 48;
+	var oldTop = listEl ? listEl.scrollTop : 0;
+	var nearTop = oldTop < 48;
+	var reply = null;
+	var oldReply = list.find('.ide_claim_message_reply_form').first();
+	if (oldReply.length) {
+		var oldArea = oldReply.find('textarea[name="reply_text"]');
+		var oldEl = oldArea[0];
+		reply = {
+			id: oldReply.attr('data-message-id') || '',
+			agent: oldReply.attr('data-agent') || '',
+			text: String(oldArea.val() || ''),
+			focus: !!(oldEl && document.activeElement === oldEl),
+			caret: null
+		};
+		if (reply.focus && oldEl) {
+			try { reply.caret = { start: oldEl.selectionStart, end: oldEl.selectionEnd }; } catch (e) {}
+		}
 	}
 	list.empty();
 	for (var i = 0; i < messages.length; i++) {
@@ -3679,6 +3693,7 @@ function ideClaimMessageLogPaint(box, data) {
 		var out = !!m.outgoing;
 		var bubble = $('<div class="ide_claim_message_bubble"></div>').toggleClass('is_out', out);
 		bubble.attr('data-message-id', m.id || '');
+		if (!out && m.from) { bubble.attr('data-agent', m.from); }
 		var head = $('<div class="ide_claim_message_bubble_head"></div>');
 		head.append($('<b></b>').text(out ? (name || ideAgentT('You')) : (m.from_name || m.from || '?')));
 		var when = ideClaimMessageWhen(m.time);
@@ -3687,13 +3702,92 @@ function ideClaimMessageLogPaint(box, data) {
 		if (prio === 'high' || prio === 'emergency') {
 			head.append($('<span class="claim_priority_chip claim_priority_' + (prio === 'emergency' ? 'critical' : 'high') + '"></span>').text(prio));
 		}
+		if (!out && m.from) {
+			head.append($('<button type="button" class="ide_claim_message_reply_btn"></button>')
+				.text(typeof jawnosT === 'function' ? jawnosT('Reply') : 'Reply')
+				.attr('hint', typeof jawnosT === 'function' ? jawnosT('Reply to this agent') : 'Reply to this agent')
+				.attr('aria-label', typeof jawnosT === 'function' ? jawnosT('Reply to this agent') : 'Reply to this agent'));
+		}
 		bubble.append(head);
 		bubble.append($('<div class="ide_claim_message_bubble_text"></div>').text(String(m.text || '')));
 		list.append(bubble);
 	}
+	if (reply && reply.id && reply.agent) {
+		list.find('.ide_claim_message_bubble').each(function () {
+			var bubble = $(this);
+			if (bubble.attr('data-message-id') !== reply.id || bubble.attr('data-agent') !== reply.agent) { return; }
+			bubble.append(ideClaimMessageReplyForm({ id: reply.id, agent: reply.agent }, reply.text));
+			if (reply.focus) {
+				var area = bubble.find('textarea[name="reply_text"]');
+				area.trigger('focus');
+				if (reply.caret && area[0] && typeof area[0].setSelectionRange === 'function') {
+					try { area[0].setSelectionRange(reply.caret.start, reply.caret.end); } catch (e) {}
+				}
+			}
+			return false;
+		});
+	}
 	box.find('.ide_claim_message_log_empty').prop('hidden', messages.length > 0);
-	if (listEl && (!data || !data.keepScroll || nearBottom)) { listEl.scrollTop = listEl.scrollHeight; }
+	if (listEl) {
+		if (!data || !data.keepScroll || nearTop) { listEl.scrollTop = 0; }
+		else { listEl.scrollTop = oldTop; }
+	}
 	if (data && data.unread !== undefined) { ideClaimMessagePaintBadge(data.unread); }
+}
+function ideClaimMessageReplyForm(message, text) {
+	var form = $('<form class="ide_claim_message_reply_form"></form>');
+	form.attr('data-message-id', message.id || '');
+	form.attr('data-agent', message.agent || '');
+	var area = $('<textarea name="reply_text" rows="2" required></textarea>')
+		.attr('placeholder', typeof jawnosT === 'function' ? jawnosT('Write a reply…') : 'Write a reply…')
+		.val(text || '');
+	var actions = $('<div class="ide_claim_message_reply_actions"></div>');
+	actions.append($('<button type="submit" class="ide_claim_message_reply_submit"></button>').text(ideAgentT('Send')));
+	actions.append($('<button type="button" class="ide_claim_message_reply_cancel"></button>').text(ideAgentT('Cancel')));
+	form.append(area, actions);
+	return form;
+}
+function ideClaimMessageReplySubmit(form) {
+	form = $(form);
+	var box = form.closest('#ide_claim_message');
+	var win = form.closest('.wind');
+	var agent = String(form.attr('data-agent') || '');
+	var id = String(form.attr('data-message-id') || '');
+	var text = String(form.find('textarea[name="reply_text"]').val() || '').replace(/^\s+|\s+$/g, '');
+	if (!agent || !id) {
+		ideClaimMessageStatus(box, ideAgentT('The original agent message could not be found.'), true);
+		return;
+	}
+	if (!text) {
+		ideClaimMessageStatus(box, typeof jawnosT === 'function' ? jawnosT('A reply is required.') : 'A reply is required.', true);
+		form.find('textarea[name="reply_text"]').trigger('focus');
+		return;
+	}
+	var btn = form.find('.ide_claim_message_reply_submit');
+	if (btn.prop('disabled')) { return; }
+	btn.prop('disabled', true);
+	ideClaimMessageStatus(box, ideAgentT('Sending…'), false);
+	$.ajax({
+		url: '/manager/intelligence/claims/message',
+		type: 'POST',
+		dataType: 'json',
+		data: { target: 'agent', agent: agent, text: text, priority: 'normal', reply_to: id },
+		success: function (r) {
+			if (!r || !r.ok) {
+				ideClaimMessageStatus(box, (r && r.error) || ideAgentT('The reply could not be sent.'), true);
+				return;
+			}
+			form.remove();
+			ideClaimAgentNote(typeof jawnosT === 'function' ? jawnosT('Sent the reply') : 'Sent the reply');
+			ideClaimMessageLoad(box, { keepScroll: true });
+			ideClaimsNudge(win);
+		},
+		error: function (xhr) {
+			var r = xhr && xhr.responseJSON;
+			ideClaimMessageStatus(box, (r && r.error) || ideAgentT('The reply could not be sent.'), true);
+		},
+		complete: function () { btn.prop('disabled', false); }
+	});
 }
 function ideClaimMessageMarkSeen(box, data) {
 	var id = String((data && data.last_incoming_id) || 'all');
@@ -3828,7 +3922,30 @@ $(document).on('click', '#ide_claim_message .ide_claim_message_close, #ide_claim
 $(document).on('click', '#ide_claim_message', function (e) {
 	if (e.target === this) { ideClaimMessageClose($(this).closest('.wind')); }
 });
-$(document).on('submit', '#ide_claim_message form', function (e) {
+$(document).on('click', '#ide_claim_message .ide_claim_message_reply_btn', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	var bubble = $(this).closest('.ide_claim_message_bubble');
+	var box = bubble.closest('#ide_claim_message');
+	box.find('.ide_claim_message_reply_form').remove();
+	var form = ideClaimMessageReplyForm({
+		id: bubble.attr('data-message-id') || '',
+		agent: bubble.attr('data-agent') || ''
+	}, '');
+	bubble.append(form);
+	form.find('textarea[name="reply_text"]').trigger('focus');
+});
+$(document).on('click', '#ide_claim_message .ide_claim_message_reply_cancel', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	$(this).closest('.ide_claim_message_reply_form').remove();
+});
+$(document).on('submit', '#ide_claim_message .ide_claim_message_reply_form', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	ideClaimMessageReplySubmit(this);
+});
+$(document).on('submit', '#ide_claim_message form.ide_claim_message_form', function (e) {
 	e.preventDefault();
 	ideClaimMessageSubmit(this);
 });

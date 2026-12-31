@@ -173,7 +173,7 @@ worktree and paths the way `jawnos_write` names them:
   MCP: `jawnos_claim`
   action `message` with `to`/`text`/`priority` (plus `reply_to`/`reply_all`/`status`), action
   `reply` with `reply_to` (or `id`) and `text`, and `jawnos_claims` action `inbox` with optional
-  `all` or `limit` (default 10 messages, newest first; `limit` 0 means no cap). A high-priority note (`--priority high`) is appended once to the recipient's next tool
+  `all` or `limit` (default 10 messages, newest first; `limit` 0 means no cap). A message at any priority is appended once to the recipient's next tool
   result — an MCP tool result (any jawnos_* call) or the Coding agent's next observation — with its
   id, sender, age and text; `--priority emergency` does the same for every other agent (the sender
   is not echoed, and `--to` is optional, defaulting to `all`). Only current notes ride along: the
@@ -181,8 +181,8 @@ worktree and paths the way `jawnos_write` names them:
   and `JAWNOS_CLAIM_MESSAGE_MAX_SHOWN` override; 0 disables a cap), and says how many older unread
   notes are left for `inbox`; older notes stay readable in `inbox` and are recorded delivered.
   Delivered ids are recorded in
-  `<git-common-dir>/agent-claims/delivered/<sha1(agent)>.json`; normal notes wait for the inbox, and
-  an inbox read marks its high/emergency notes delivered without adding the suffix. The shared
+  `<git-common-dir>/agent-claims/delivered/<sha1(agent)>.json`; normal notes use the same delivery path, and
+  an inbox read marks its delivered notes without adding the suffix. The shared
   rules live in `lib/JawnOS/Domain/ClaimMessages.pm`; the MCP server's per-call cost is one `stat`
   of the messages dir, files are parsed once per process, and the Coding agent caches per run.
   Messages are advisory like claims (never committed), for heads-up about edits on shared
@@ -197,7 +197,7 @@ worktree and paths the way `jawnos_write` names them:
   with a leader, root job and members, managed by `scripts/agent_teams.pl` (the Coding `team` verb
   and the Zed MCP `jawnos_team` tool wrap it) over `lib/JawnOS/Domain/AgentTeams.pm`; team messages
   reuse the messages store with `team_id`, `correlation_id` and typed `join/assign/ack/result/ready/error/heartbeat/shutdown/note/reply`
-  records, and the same high/emergency piggyback delivery. `send` defaults to type `note`; an
+  records, and the same priority-independent piggyback delivery. `send` defaults to type `note`; an
   unknown type is refused (only an explicit `--type assign` creates a correlated assignment).
   `reply --id T --from A --reply-to MSGID --text ... [--all] [--status ack|affirm|dismiss]` answers a
   team message; `--all` addresses every participant of the parent message except the sender.
@@ -239,7 +239,7 @@ worktree and paths the way `jawnos_write` names them:
   and addressing, and claim messages `--to <name>`) also live in `docs/agent-teams.md`. An idle
   Coding thread addressed by a team assign is woken by the utility watcher
   (`coding_team_wake_tick`), which queues a new observation run instead of interrupting a live turn.
-  A house Coding thread addressed by a plain (non-assign) high/emergency claim or team message is
+  A house Coding thread addressed by a plain (non-assign) claim or team message is
   woken the same way by `coding_message_wake_tick`, which maps `coding-agent/<scope>` back to its
   conversation through the conversation registry and queues one observation per message.
   The wake follows the conversation's coding host (the IDE machine dropdown, else the house default

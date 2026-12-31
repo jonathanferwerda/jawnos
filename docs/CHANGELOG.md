@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8257 - IDE Claims messages: replies, realtime delivery, bounded modals, full text, longer commits
 - v0.1.8256 - test(images): follow the shared-snapshot image preload call (Jawn-Job: 00000981)
 - jawn-web P4: name DOM-change rebuild phase, text-width fast path, single DOM snapshot (Jawn-Job: 00000981)
 - v0.1.8255 - tls: read-only --check expiry watch for the three dated certificates

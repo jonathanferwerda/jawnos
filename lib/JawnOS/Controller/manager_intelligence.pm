@@ -2313,7 +2313,7 @@ sub action_92043 {
 sub action_92046 {
 	my $c = shift;
 	return if _claims_team_forward($c, 'claim_message');
-	my %p = map { $_ => ($c->param($_) // '') } qw(target agent team text priority from);
+	my %p = map { $_ => ($c->param($_) // '') } qw(target agent team text priority from reply_to);
 	my $res = eval { &subs::intelligence_claim_message_send(%p) }
 		|| { ok => 0, error => 'the message could not be sent' };
 	if ($res->{'ok'}) {

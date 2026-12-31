@@ -239,6 +239,18 @@ unlink "$tmp/land-enqueue.log", "$tmp/coding-rebase.log";
 		'land_enqueue is asked for working with --wait and a timeout');
 }
 
+# --- long commit messages are not cut off -----------------------------------
+my $long_message = 'long commit message ' . ('x' x 700);
+put_file("$WT/lib/Long.txt", "long message\n");
+put_file("$tmp/.land-mode", "landed\n");
+{
+	my ($code, $msgs, $err) = run_mcp_steps($repo,
+		call(1, 'jawnos_land', { worktree => 'task', message => $long_message, scope => $S }),
+	);
+	is($code, 0, 'a long-message land session exits 0') or diag("stderr: $err");
+	is(git_out($WT, 'log', '-1', '--format=%s'), $long_message, 'the complete long commit message is stored');
+}
+
 # --- no message commits as v<version> - agent change -------------------------
 put_file("$WT/lib/Second.txt", "more\n");
 put_file("$tmp/.land-mode", "landed\n");

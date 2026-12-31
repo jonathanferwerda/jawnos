@@ -486,8 +486,8 @@ like($job_note_text, qr/next: read and act now/, 'telling the worker to act');
 my ($fs_code, $fs_err) = mcp_close($fs);
 is($fs_code, 0, 'file/message session exits 0') or diag("stderr: $fs_err");
 
-# An unread high-priority note interrupts any other loiter early and rides the
-# normal one-time piggyback on the result.
+# An unread message at any priority interrupts any other loiter early and rides
+# the normal one-time piggyback on the result.
 my $hs = mcp_start($mrepo, {});
 my $H = 'loiterhighscope';
 my $claim = mcp_send($hs, call(40, 'jawnos_claim', {
@@ -507,7 +507,7 @@ my $interrupted = mcp_send($hs, call(41, 'jawnos_loiter', {
 my $el_high = Time::HiRes::time() - $h0;
 waitpid($w7, 0);
 is($interrupted->{result}{isError} // 1, 0, 'the interrupted loiter result is not an error') or diag(text($interrupted));
-like(text($interrupted), qr/loiter interrupted: unread high-priority\/emergency message/, 'a high note interrupts a file loiter');
+like(text($interrupted), qr/loiter interrupted: unread message/, 'a high note interrupts a file loiter');
 like(text($interrupted), qr/urgent note/, 'the piggyback carries the note text');
 cmp_ok($el_high, '<', 7, 'the interrupted loiter returned before its timeout');
 my ($hs_code, $hs_err) = mcp_close($hs);

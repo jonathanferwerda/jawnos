@@ -2236,7 +2236,7 @@ my $_person_state_write = sub {
 };
 
 # Read the person's personal messages (incoming from agents and outgoing notes
-# from the person) newest last for the chat log, with the unread count against
+# from the person) newest first for the chat log, with the unread count against
 # the state file's seen mark.
 sub intelligence_person_messages {
 	my ($dir, %opts) = @_;
@@ -2290,11 +2290,12 @@ sub intelligence_person_messages {
 				type => (defined $m->{'type'} && !ref $m->{'type'}) ? "$m->{'type'}" : 'note',
 				time => int($m->{'time'} || 0),
 				team_id => (defined $m->{'team_id'} && !ref $m->{'team_id'}) ? "$m->{'team_id'}" : '',
+				reply_to => (defined $m->{'reply_to'} && !ref $m->{'reply_to'}) ? "$m->{'reply_to'}" : '',
 				outgoing => $outgoing,
 			};
 		}
 	}
-	@rows = sort { ($a->{'id'} + 0) <=> ($b->{'id'} + 0) } @rows;
+	@rows = sort { ($b->{'id'} + 0) <=> ($a->{'id'} + 0) } @rows;
 	my $state = $_person_state_read->($dir);
 	my $seen = (defined $state->{'seen'} && $state->{'seen'} =~ /^\d+$/) ? int($state->{'seen'}) : 0;
 	my $unread = 0;
@@ -2304,7 +2305,7 @@ sub intelligence_person_messages {
 	}
 	return {
 		ok => 1, name => $name, unread => $unread, messages => \@rows,
-		last_id => ($rows[-1] ? $rows[-1]->{'id'} : ''),
+		last_id => ($rows[0] ? $rows[0]->{'id'} : ''),
 		last_incoming_id => ($max_incoming ? sprintf('%08d', $max_incoming) : ''),
 	};
 }
@@ -2432,6 +2433,12 @@ sub intelligence_claim_message_send {
 	$agent =~ s/^\s+|\s+$//g;
 	my $team = defined $p{'team'} && !ref $p{'team'} ? "$p{'team'}" : '';
 	$team =~ s/^\s+|\s+$//g;
+	my $reply_to = defined $p{'reply_to'} && !ref $p{'reply_to'} ? "$p{'reply_to'}" : '';
+	$reply_to =~ s/^\#//;
+	$reply_to =~ s/^\s+|\s+$//g;
+	return { ok => 0, error => 'reply_to must be a numeric message id' }
+		if length($reply_to) && $reply_to !~ /^\d+$/;
+	$reply_to = sprintf('%08d', $reply_to) if length $reply_to;
 	my $list = eval { &subs::agent_team_list($common) } || [];
 	my %roster;
 	my %team_of;
@@ -2446,8 +2453,10 @@ sub intelligence_claim_message_send {
 	}
 	my $send_mail = sub {
 		my ($tid, $to) = @_;
+		my %opts = (type => length($reply_to) ? 'reply' : 'note', priority => $priority);
+		$opts{'reply_to'} = $reply_to if length $reply_to;
 		my ($m, $err) = eval {
-			&subs::agent_team_send($common, $tid, $from, $to, $text, type => 'note', priority => $priority)
+			&subs::agent_team_send($common, $tid, $from, $to, $text, %opts)
 		};
 		$err = $@ unless defined $err && length $err;
 		return { ok => 0, error => (length($err // '') ? $err : 'the message could not be sent') }
@@ -2467,9 +2476,10 @@ sub intelligence_claim_message_send {
 					id => $mid, from => $from, to => $to, text => $text,
 					priority => $priority, time => $now,
 					warranty => &subs::agent_team_message_warranty($now),
-					type => 'note',
+					type => length($reply_to) ? 'reply' : 'note',
 				);
 				$m{'to_agents'} = \@agents if @agents;
+				$m{'reply_to'} = $reply_to if length $reply_to;
 				&subs::agent_team_write_json_atomic("$mdir/$mid.json", \%m);
 				$stored = \%m;
 			});

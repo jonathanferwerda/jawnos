@@ -185,9 +185,10 @@ is($plain->{type}, 'assign', 'assign persisted with its type');
 		config => sub { return { model => 'local:test' } },
 		enqueue => sub { my ($p, $c) = @_; push @enq, [ $p, $c ]; return 'run-1'; },
 	);
-	is($res->{woken}, 1, 'a plain high note wakes one idle Coding thread') or diag(JSON::PP->new->canonical->encode($res));
+	is($res->{woken}, 2, 'high and normal notes wake an idle Coding thread') or diag(JSON::PP->new->canonical->encode($res));
 	is($enq[0][1], 'thread-1', 'the wake goes to the mapped conversation');
 	like($enq[0][0], qr/00000001/, 'the prompt names the message id');
+	ok((grep { ($_->[0] // '') =~ /00000002/ } @enq), 'the normal note also carries a wake prompt');
 	my $again = subs::coding_message_wake_tick(
 		common => $wcommon, now => time(),
 		registry => sub { return [ { kind => 'coding', name => 'thread-1' } ] },
@@ -262,8 +263,8 @@ is($plain->{type}, 'assign', 'assign persisted with its type');
 		config => sub { return { model => 'local:test' } },
 		enqueue => sub { my ($p, $c) = @_; push @enq2, [ $p, $c ]; return 'run-10'; },
 	);
-	is($nres->{woken}, 0, 'a normal note does not wake a thread that is not standing by');
-	is(scalar @enq2, 0, 'no run queued for the non-standby thread');
+	is($nres->{woken}, 1, 'a normal note also wakes a thread that is not standing by');
+	is(scalar @enq2, 1, 'the non-standby thread gets a run for the normal note');
 }
 
 # ---- claim_message_push writes the Sereal envelope to a real socket -----------

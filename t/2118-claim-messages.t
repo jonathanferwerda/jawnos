@@ -1,8 +1,8 @@
 #!/usr/bin/perl
 # tests-for: lib/JawnOS/Domain/ClaimMessages.pm lib/JawnOS/Domain/Coding.pm lib/JawnOS/Manager/Part29.pm
 # covers:    the claim board's message rules shared by the MCP server and the
-#            Coding agent: priority matching (high targeted, emergency broadcast
-#            to every other agent), the compact suffix, per-agent delivered state,
+#            Coding agent: priority matching (all targeted, emergency broadcast
+#            to every other agent), the complete message suffix, per-agent delivered state,
 #            the git common dir lookup and the Coding agent's run identity/note.
 
 use strict;
@@ -38,8 +38,8 @@ is(subs::claim_message_priority({ priority => 'emergency' }), 'emergency', 'emer
 is(subs::claim_message_priority({ priority => 'urgent' }), 'normal', 'an unknown priority reads as normal');
 ok(subs::claim_message_is_piggyback({ priority => 'high' }), 'high piggybacks');
 ok(subs::claim_message_is_piggyback({ priority => 'emergency' }), 'emergency piggybacks');
-ok(!subs::claim_message_is_piggyback({ priority => 'normal' }), 'normal never piggybacks');
-ok(!subs::claim_message_is_piggyback({}), 'a plain note never piggybacks');
+ok(subs::claim_message_is_piggyback({ priority => 'normal' }), 'normal piggybacks');
+ok(subs::claim_message_is_piggyback({}), 'a plain note piggybacks');
 
 my $high = { priority => 'high', to => 'mcp:zed/aaa', from => 'mcp:zed/sender' };
 ok(subs::claim_message_matches_agent($high, 'mcp:zed/aaa'), 'a high note matches its to agent');
@@ -64,7 +64,7 @@ my $high_suffix = subs::claim_message_suffix([
 	{ id => '00000001', priority => 'high', from => 'mcp:zed/a', text => "hello\nthere", time => time() - 30 },
 ]);
 like($high_suffix, qr/^\[claim board\] unread high-priority message:$/m, 'high header');
-like($high_suffix, qr/#00000001 from mcp:zed\/a \(\d+s ago\): hello there/, 'one line carries id, sender, age and flattened text');
+like($high_suffix, qr/#00000001 from mcp:zed\/a \(\d+s ago\): hello\nthere/, 'one entry carries id, sender, age and the complete multiline text');
 unlike($high_suffix, qr/\[emergency\]/, 'a high note carries no emergency marker');
 my $em_suffix = subs::claim_message_suffix([
 	{ id => '00000002', priority => 'emergency', from => 'coding-agent/abc', text => 'stop now', time => time() },
@@ -80,7 +80,13 @@ like($both_suffix, qr/#00000004 \[emergency\]/, 'and only the emergency line car
 my $long_suffix = subs::claim_message_suffix([
 	{ id => '00000005', priority => 'high', from => 'a', text => ('x' x 400), time => time() },
 ]);
-like($long_suffix, qr/x{320}\.\.\./, 'a long note is clipped at 320 characters');
+like($long_suffix, qr/x{400}/, 'a long note is sent in full');
+unlike($long_suffix, qr/x{320}\.\.\./, 'the old 320-character clipping is gone');
+my $normal_suffix = subs::claim_message_suffix([
+	{ id => '00000006', priority => 'normal', from => 'a', text => 'normal delivery', time => time() },
+]);
+like($normal_suffix, qr/\[claim board\] unread claim message:/, 'a normal note gets a message header');
+like($normal_suffix, qr/normal delivery/, 'a normal note is included in the suffix');
 
 # Piggyback only current notes: an old note is left for inbox and the newest
 # few are shown with the rest counted.
@@ -121,8 +127,8 @@ put_msg($mdir, '00000005', { priority => 'emergency', to => 'all', from => 'agen
 my $take_a = subs::claim_message_take({
 	messages_dir => $mdir, delivered_dir => $ddir, agent => 'agent-a', cache => {},
 });
-is_deeply([ sort map { $_->{'id'} } @$take_a ], [ '00000002', '00000005' ],
-	'agent-a gets its high note and the other agent broadcast, not the normal or its own broadcast');
+is_deeply([ sort map { $_->{'id'} } @$take_a ], [ '00000001', '00000002', '00000005' ],
+	'agent-a gets its normal and high notes and the other agent broadcast, but not its own broadcast');
 my $again_a = subs::claim_message_take({
 	messages_dir => $mdir, delivered_dir => $ddir, agent => 'agent-a', cache => {},
 });
@@ -130,7 +136,7 @@ is_deeply($again_a, [], 'the delivered state file stops a second delivery');
 my $dpath = subs::claim_message_delivered_path($ddir, 'agent-a');
 ok(-f $dpath, 'delivered state file is written per agent');
 my $have = subs::claim_message_delivered_read($dpath);
-is_deeply([ sort keys %$have ], [ '00000002', '00000005' ], 'the delivered file records the ids');
+is_deeply([ sort keys %$have ], [ '00000001', '00000002', '00000005' ], 'the delivered file records the ids');
 my $take_b = subs::claim_message_take({
 	messages_dir => $mdir, delivered_dir => $ddir, agent => 'agent-b', cache => {},
 });
@@ -144,7 +150,7 @@ is_deeply([ sort map { $_->{'id'} } @$take_c ], [ '00000004', '00000005' ],
 my $cache = {};
 my $first = subs::claim_message_unread({ messages_dir => $mdir, agent => 'agent-d', cache => $cache });
 is(scalar(@$first), 2, 'claim_message_unread selects the broadcasts for a fresh agent');
-ok(exists $cache->{'00000001'} && $cache->{'00000001'} eq 'N', 'a normal message is cached as skipped');
+ok(ref($cache->{'00000001'}) eq 'HASH' && $cache->{'00000001'}{'priority'} eq 'normal', 'a normal message is cached decoded for delivery');
 ok(ref($cache->{'00000002'}) eq 'HASH' && $cache->{'00000002'}{'priority'} eq 'high', 'a piggyback message is cached decoded');
 my $cached = subs::claim_message_unread({ messages_dir => $mdir, agent => 'agent-d', cache => $cache });
 is(scalar(@$cached), 2, 'the cache keeps the same answer on the next scan');

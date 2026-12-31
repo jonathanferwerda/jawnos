@@ -59,6 +59,7 @@ like($ide, qr/value="team"/, 'the overlay can send to a team');
 like($ide, qr/value="leader"/, 'the overlay can send to a team leader');
 like($ide, qr/value="emergency"/, 'the overlay has an emergency priority');
 like($ide, qr/#ide_claim_message\[hidden\]/, 'the message overlay is styled');
+like($ide, qr/#ide_claims \.claim_team\.is_open \.claim_team_detail[^}]*max-height:calc\(100dvh - 32px\)[^}]*overflow:auto/s, 'the Teams modal stays inside the window');
 my $js = slurp("$root/public/js/manager/ide_agent.js");
 like($js, qr/function ideClaimMessageOpen\b/, 'the message overlay has an open function');
 like($js, qr/function ideClaimMessageSubmit\b/, 'the message overlay has a submit function');
@@ -128,6 +129,20 @@ my ($m4) = grep { ($_->{'text'} // '') eq 'parked hello' } @msgs;
 is($m4->{'to'}, 'idle-p', 'the direct note addresses the worker');
 is_deeply($m4->{'to_agents'}, ['idle-p'], 'the direct note names the worker');
 ok(!defined $m4->{'team_id'}, 'the direct note carries no team');
+
+my $reply = subs::intelligence_claim_message_send(common => $common, target => 'agent', agent => 'work-a1', text => 'reply to the team note', reply_to => $m3->{'id'});
+ok($reply->{'ok'}, 'a reply to a team message is sent') or diag($reply->{'error'} // '');
+@msgs = all_messages();
+my ($reply_msg) = grep { ($_->{'text'} // '') eq 'reply to the team note' } @msgs;
+is($reply_msg->{'reply_to'}, $m3->{'id'}, 'the team reply keeps the parent message id');
+is($reply_msg->{'type'}, 'reply', 'the team reply is typed as a reply');
+
+my $direct_reply = subs::intelligence_claim_message_send(common => $common, target => 'agent', agent => 'idle-p', text => 'reply to the direct note', reply_to => $m4->{'id'});
+ok($direct_reply->{'ok'}, 'a reply to a direct message is sent') or diag($direct_reply->{'error'} // '');
+@msgs = all_messages();
+my ($direct_reply_msg) = grep { ($_->{'text'} // '') eq 'reply to the direct note' } @msgs;
+is($direct_reply_msg->{'reply_to'}, $m4->{'id'}, 'the direct reply keeps the parent message id');
+is($direct_reply_msg->{'type'}, 'reply', 'the direct reply is typed as a reply');
 
 my $res5 = subs::intelligence_claim_message_send(common => $common, target => 'all', text => 'everyone please look', priority => 'emergency');
 ok($res5->{'ok'}, 'the all target broadcasts');

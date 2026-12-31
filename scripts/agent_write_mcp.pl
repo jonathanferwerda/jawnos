@@ -3292,7 +3292,6 @@ sub call_land_tool {
 		$message = privacy_restore_text($message, $scope);
 		$message =~ s/[\r\n]+/ /g;
 		$message =~ s/^\s+|\s+$//g;
-		return _bad_arg('message is too long') if length $message > 500;
 	}
 
 	# Resolve the worktree to land from.
@@ -6255,7 +6254,7 @@ sub call_loiter_tool_inner {
 		return '' if $for eq 'message';
 		return '' unless $is_default_agent;
 		return '' unless claim_pending_high_for($scope, $t0);
-		return 'loiter interrupted: unread high-priority/emergency message after '
+		return 'loiter interrupted: unread message after '
 			. $elapsed_text->() . "s (waiting for $for)";
 	};
 
@@ -6333,8 +6332,6 @@ sub call_loiter_tool_inner {
 					my $mp = &subs::claim_message_priority($m);
 					my $mf = defined $m->{'from'} && length "$m->{'from'}" ? "$m->{'from'}" : '?';
 					my $txt = defined $m->{'text'} ? "$m->{'text'}" : '';
-					$txt =~ s/\s+/ /g;
-					$txt = substr($txt, 0, 1000) . '...' if length $txt > 1003;
 					my $tag = $mp eq 'emergency' ? '[emergency] ' : ($mp eq 'high' ? '[high] ' : '');
 					my $team = defined $m->{'team_id'} && length "$m->{'team_id'}" ? ' team ' . $m->{'team_id'} : '';
 					my $rt = defined $m->{'reply_to'} && length "$m->{'reply_to'}" ? " (reply to #$m->{'reply_to'})" : '';
@@ -6647,8 +6644,6 @@ sub call_loiter_tool_inner {
 								my $mcorr = defined $mm->{'correlation_id'} && !ref $mm->{'correlation_id'} && length "$mm->{'correlation_id'}" ? "$mm->{'correlation_id'}"
 									: (defined $mm->{'reply_to'} && !ref $mm->{'reply_to'} && length "$mm->{'reply_to'}" ? "$mm->{'reply_to'}" : '');
 								my $mnote = defined $mm->{'text'} ? "$mm->{'text'}" : '';
-								$mnote =~ s/\s+/ /g;
-								$mnote = substr($mnote, 0, 1000) . '...' if length $mnote > 1003;
 								push @mlines, "  #$mid [$mtype/$mp] from $mf$mteam" . (length $mcorr ? " corr $mcorr" : '') . ": $mnote";
 								if ($is_default_agent && &subs::claim_message_is_piggyback($mm) && defined $mm->{'id'} && length "$mm->{'id'}") {
 									my $mid_id = "$mm->{'id'}";
@@ -6675,8 +6670,6 @@ sub call_loiter_tool_inner {
 							: (defined $m->{'reply_to'} && !ref $m->{'reply_to'} && length "$m->{'reply_to'}" ? "$m->{'reply_to'}" : '');
 						my $mid = defined $m->{'id'} ? $m->{'id'} : '?';
 						my $note = defined $m->{'text'} ? "$m->{'text'}" : '';
-						$note =~ s/\s+/ /g;
-						$note = substr($note, 0, 1000) . '...' if length $note > 1003;
 						push @lines, '  assigned by ' . $from . $team
 							. (length $corr ? " corr $corr" : '')
 							. " (message #$mid): $note";
@@ -7121,11 +7114,11 @@ sub claim_piggyback_result {
 	return $result;
 }
 
-# True when this thread has an unread high/emergency note waiting. The long
-# calls (a yielded jawnos_run job wait and the initial keep-warm slice) check
-# this so a high/emergency team or claim note folds into an early return at an
-# await boundary instead of blocking until the slice ends. It does not mark the
-# note delivered: the normal piggyback on the tool result delivers it once.
+# True when this thread has an unread message waiting. The long calls (a
+# yielded jawnos_run job wait and the initial keep-warm slice) check this so a
+# team or claim note folds into an early return at an await boundary instead of
+# blocking until the slice ends. It does not mark the note delivered: the normal
+# piggyback on the tool result delivers it once.
 sub claim_pending_high_for {
 	my ($scope, $since) = @_;
 	my $since_n = (defined $since && !ref $since && "$since" =~ /^\d+(?:\.\d+)?$/ && $since > 0) ? 0 + $since : 0;
@@ -7166,7 +7159,8 @@ sub claim_pending_high_for {
 		if ($since_n > 0 && defined $probe->{'time'} && !ref $probe->{'time'} && "$probe->{'time'}" =~ /^\d+(?:\.\d+)?$/) {
 			my $mt = 0 + $probe->{'time'};
 			$mt = $mt / 1000 if $mt > 1e12;
-			next if $mt <= $since_n - 1;
+			my $priority = defined $probe->{'priority'} ? "$probe->{'priority'}" : 'normal';
+			next if $priority eq 'normal' ? $mt <= $since_n : $mt <= $since_n - 1;
 		}
 		$pending = 1;
 		last;
