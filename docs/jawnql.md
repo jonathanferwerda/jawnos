@@ -1160,9 +1160,22 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   pin the little-endian codec, refusal, lexical skip and a 20 x 128-d
   segment under a third of the f32 bytes (`t/jawnql-fts-vector-migration.t`,
   job 00000881). The Perl query paths (`CodeIndex.pm`, `MemoryIndex.pm`,
-  `EvaluationIndex.pm`) still read their own SQLite vectors; their call-site
-  switch to the native quantized index belongs to slice 11 (Guide/voice call
-  sites). The coordinated `schema.sql` trigger removal, guarded
+  `EvaluationIndex.pm`) still own their SQLite vector reads; a codec-compatible
+  read seam landed this increment, while the full switch to the native
+  quantized segment/service belongs to slice 11 (Guide/voice call sites).
+
+  **Perl vector read seam (2026-12-30, job 00000881, partial).**
+  `CodeIndex.pm`, `MemoryIndex.pm` and `EvaluationIndex.pm` decode query
+  vectors through package coderefs instead of inline `unpack('f*')`: the
+  legacy little-endian f32 BLOB remains the default, and a `JQV1` row envelope
+  is accepted as `JQV1` followed by the landed `QuantizedVector::to_bytes`
+  layout (f32 min, f32 step, signed int8 codes). A truncated or codeless
+  envelope yields no vector, so the existing BM25/lexical path still answers.
+  This is the read-side adapter only; the native `JQVI1` segment writer,
+  DB/sidecar migration switch and service retrieval path remain open. Pinned
+  by `t/jawnql-fts-perl-vector-fallback.t`.
+
+  The coordinated `schema.sql` trigger removal, guarded
   drop/backfill and default switch landed with job 00000893 (the migration
   persists the `legacy_fts_trigger_free` setting before dropping);
   `jawncode_index_fts` remains with the AgentTools/jawncode slice. Remaining:

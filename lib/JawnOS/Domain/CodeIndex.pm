@@ -1671,6 +1671,23 @@ sub _code_index_embed_cached {
 	return \%result;
 }
 
+# Decode stored vector BLOBs at the query seam. Legacy rows are pack('f*')
+# floats; JQV1 wraps the landed QuantizedVector min/step/int8-code layout.
+# A malformed envelope returns no vector so lexical/BM25 scoring continues.
+our $CODE_INDEX_DECODE_VECTOR_BLOB = sub {
+    my ($blob) = @_;
+    return () unless defined $blob && !ref $blob && length $blob;
+    if ($blob =~ /\AJQV1/s) {
+        my $body = substr($blob, 4);
+        return () if length($body) < 8;
+        my ($min, $step) = unpack('f< f<', substr($body, 0, 8));
+        my @codes = unpack('c*', substr($body, 8));
+        return () unless @codes;
+        return map { $min + ($_ + 128) * $step } @codes;
+    }
+    return unpack('f*', $blob);
+};
+
 sub code_index_query {
 	my ($text, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -1905,7 +1922,7 @@ sub code_index_query {
 	# is installed, the pure-Perl loop is the same arithmetic.
 	my @valid;
 	foreach my $row ( @cand ) {
-		my @vec = unpack('f*', $vec_by_id{ $row->{'id'} } // '');
+		my @vec = $CODE_INDEX_DECODE_VECTOR_BLOB->($vec_by_id{ $row->{'id'} } // '');
 		next unless @vec && @vec == @query;
 		push @valid, [ $row, \@vec ];
 	}

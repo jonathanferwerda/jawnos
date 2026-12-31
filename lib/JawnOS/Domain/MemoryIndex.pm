@@ -131,6 +131,23 @@ sub _memory_index_unpack_vector {
 	return \@v;
 }
 
+# Raw index rows use pack('f*') BLOBs; the JQV1 envelope carries the landed
+# QuantizedVector min/step/int8-code layout for the future native writer.
+# A bad envelope yields no vector so lexical/BM25 scoring still runs.
+our $MEMORY_INDEX_DECODE_VECTOR_BLOB = sub {
+	my ($blob) = @_;
+	return () unless defined $blob && !ref $blob && length $blob;
+	if ($blob =~ /\AJQV1/s) {
+		my $body = substr($blob, 4);
+		return () if length($body) < 8;
+		my ($min, $step) = unpack('f< f<', substr($body, 0, 8));
+		my @codes = unpack('c*', substr($body, 8));
+		return () unless @codes;
+		return map { $min + ($_ + 128) * $step } @codes;
+	}
+	return unpack('f*', $blob);
+};
+
 # Partial vectors from a killed model build live in a sidecar beside the index;
 # a resumed build reuses them and the live index keeps its previous rows until
 # the whole build succeeds.
@@ -1115,7 +1132,7 @@ sub memory_index_query {
 		foreach my $row ( @cand ) {
 			my $v = $vec_by_id{ $row->{'id'} };
 			next unless $v && (($v->{'dim'} // 0) == scalar @query_vec) && length($v->{'vector'} // '');
-			my @vec = unpack('f*', $v->{'vector'});
+			my @vec = $MEMORY_INDEX_DECODE_VECTOR_BLOB->($v->{'vector'});
 			next unless @vec && @vec == @query_vec;
 			push @valid, [ $row, \@vec ];
 		}

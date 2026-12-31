@@ -330,6 +330,23 @@ sub evaluation_index_add {
 	return { ok => 1, embedded => 1, uuid => $uuid, dim => scalar @vec };
 }
 
+# Decode report vectors: legacy pack('f*') BLOBs and the JQV1 row envelope
+# around the slice-5 QuantizedVector codec. Truncated/malformed envelopes are
+# skipped, leaving the query's lexical/empty-result behaviour intact.
+our $EVALUATION_INDEX_DECODE_VECTOR_BLOB = sub {
+    my ($blob) = @_;
+    return () unless defined $blob && !ref $blob && length $blob;
+    if ($blob =~ /\AJQV1/s) {
+        my $body = substr($blob, 4);
+        return () if length($body) < 8;
+        my ($min, $step) = unpack('f< f<', substr($body, 0, 8));
+        my @codes = unpack('c*', substr($body, 8));
+        return () unless @codes;
+        return map { $min + ($_ + 128) * $step } @codes;
+    }
+    return unpack('f*', $blob);
+};
+
 # The nearest reports for a question. The vector search is local; the sealed
 # history is opened only for the winners.
 sub evaluation_index_query {
@@ -364,7 +381,7 @@ sub evaluation_index_query {
 	&_semantic_normalize(\@query);
 	my @scored;
 	foreach my $row ( @{$rows} ) {
-		my @vec = unpack('f*', $row->{'vector'} // '');
+		my @vec = $EVALUATION_INDEX_DECODE_VECTOR_BLOB->($row->{'vector'} // '');
 		next unless @vec && @vec == @query;
 		my $dot = 0;
 		$dot += $vec[$_] * $query[$_] for 0 .. $#query;
