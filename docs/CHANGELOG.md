@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8356 - docs: add Design and Bench roadmaps — kernel, packs, primitives, slices
 - v0.1.8355 - jawnql slice 10: service-side IrQuery executor and JSON row reply (job 00001046)
 - v0.1.8354 - docs: 00001034 status — QA-box proxy session lapsed (401), [xhr] not-callable analysis, next steps (partial)
 - v0.1.8353 - jawn-web: time dblclick synthesis from queued input time (00001039 part 2)

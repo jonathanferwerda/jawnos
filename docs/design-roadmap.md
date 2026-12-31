@@ -1,0 +1,458 @@
+# Design — a general design workbench inside JawnOS
+
+> **Entry point:** `docs/roadmap.md`. **Status:** active, 2026-12-31.
+> **Single home:** the Design app, its kernel (document, sketch, views, analysis, library, packs),
+> the domain packs and the fabric/contract handoff packets. Bench instruments are their own
+> roadmap (`docs/bench-roadmap.md`); Marker owns raster painting; Studio owns audio.
+> **Not this season's critical path.** The season plan stays `docs/roadmap.md`.
+
+A person draws a house, an e-bike, a circuit or a t-shirt on paper in **Marker**, and wants to
+turn it into something a contractor, fabricator or seamstress can **make** — with real units,
+a 3D mockup, calculations that hold up, and neutral files (PDF, DXF, STL/3MF, Gerber, AAMA).
+This roadmap adds that as a new app named **Design**, a small domain-agnostic kernel plus
+pluggable **packs**, reusing Marker's canvas, three.js, the AI seams and the house's storage
+rather than building a second paint board or a CAD kernel.
+
+---
+
+## 1. Charter
+
+1. **Design is its own app, one click from the drawing.** The paper drawing stays a Marker
+   raster layer; Design opens the same project with the drawing as its underlay, and
+   "Open as drawing" goes back. Continuity is the shared project record, not the same page.
+2. **A small kernel, general by construction.** The kernel knows no product: a typed
+   entity–relation document, SI quantities and units, named parameters, derived values,
+   an analysis registry, a rule runner, generators, libraries, exporters and undoable AI ops.
+3. **Packs are data, not kernel code.** A pack declares its entity schema, which **model
+   primitives** it composes (mass/CG, DC power, thermal, beam, motion, acoustics, geometry
+   math, graph rules), its rules, its views, libraries and exporters. A new domain should
+   mostly be a pack definition plus at most one new primitive.
+4. **The calculations are deterministic; the AI is the consultant.** Physics/solvers compute
+   every number with units, assumptions and provenance; the consultant panel reads the design
+   and results, proposes part swaps, parameters and scenarios through undoable design ops,
+   and never writes a derived value or claims validation.
+5. **Propose, don't guess.** Parts carry per-field provenance (`datasheet` / `measured` /
+   `guessed`) and a source; a missing value stays unknown; an AI reading of a spec PDF, site
+   or photo returns candidates with quotes for the person to confirm.
+6. **Everything a maker receives is a packet.** Dimensioned PDFs, BOM/cut list, Gerber and
+   drill, STL/3MF/GLB, DXF/AAMA/SVG, configs, a cable/parts schedule and an engineering
+   summary sheet with assumptions — plus the honest footer that it is not a permit set.
+
+---
+
+## 2. Decisions recorded (2026-12-31)
+
+| Question | Decision |
+| --- | --- |
+| Own app or a Marker mode | **Own app `Design`**, with the "Design this drawing" ↔ "Open as drawing" handoff on the shared project record |
+| Units | SI stored internally (mm, kg, s, A, J, W, N); display/entry **default cm**, per-design dropdown mm/cm/in, per-field override |
+| Domain order | **House → PCB + enclosure → network → sewing → vehicles** (after the kernel slices) |
+| Vehicles scope | **Workshop class** (e-bike, go-kart, trailer, robot, camper, stitch-and-glue hull); Class-A surfacing, CFD, FEA, crash, suspension kinematics explicitly later / not in the kernel |
+| Network pack | Aimed at **customer networks**; device library starts **blank**, not seeded from the house roster |
+| Analysis scope | **Tier 0 closed form + Tier 1 lumped simulation** per pack; Tier 2 field solvers (FEA/CFD/EM/crash) out of scope |
+| Example products | **e-bike, speaker cabinet, shelf/house** are acceptance examples only — the kernel and primitives stay product-neutral |
+| Consultant | Panel inside Design, after the first pack with analyses (house) |
+
+---
+
+## 3. What already exists (do not rebuild)
+
+| Need | Existing code |
+| --- | --- |
+| Raster paint board, layers, frames, undo/redo, zoom/pan, Stylus | `public/js/manager/marker.js` + `public/js/manager/marker/01_painting.js`…`06_ai_draw.js`, `templates/marker.html.ep` |
+| Portfolio save, save to appointment, sessions (JSON of layers) | `lib/JawnOS/Controller/manager_misc13.pm:346-410`, `lib/JawnOS/Manager/Part35.pm:459` (`marker_sessions`, `marker_session_store`) |
+| Image/photo capture and upload | Camera app (`public/js/manager/camera.js`, `POST /manager/camera/photo`) |
+| AI text→canvas operations, played back op-by-op with per-op undo | `marker_ai_toolkit`, `marker_ai_plan_validate`, `marker_ai_toolkit_prompt` (`lib/JawnOS/Domain/Evaluation.pm:1842`, `:1968`, `:2091`), `06_ai_draw.js` |
+| Image generation/editing models, chat with image parts, vision role | `lib/JawnOS/Domain/Ai2.pm` (`ai_chat_parts:2954`, `image_url` parts `:882-894`, capability filter `:673`); role `visual_assistant` |
+| 3D rendering in the browser | `public/js/three.min.js` (vendored, ~600 KB), lazy-load pattern in `public/js/manager/travel/03_near3d.js:1-40` |
+| App page, route, registry, help topic, Guide capability | `docs/AGENTS-agents.md:298-301`; JS parts `t/63-js-parts.t`; routes `t/58-route-contract.t`; help `t/11-help.t`; capabilities `%CAPABILITY_POLICY` in `perl/help.pl` + `app_actions.jawncode` |
+| Guarded web fetch, PDF parsing, cache | `subs::url_public_http_ok`; Office/PDF path (`lib/JawnOS/PDF/Store.pm`); `subs::cache_set`/`cache_get` (note: `cache_get` does not check warranty — filter it) |
+| Rust engine crates (audio/video/jawnql/web) | `engine/crates/*`, `scripts/build_engine.pl --if-stale` |
+| Roadmap slices and board seeding | `scripts/roadmap_slices.pl`, `scripts/roadmap_jobs_seed.pl`, `docs/roadmap-slices.md` |
+
+---
+
+## 4. Architecture
+
+### 4.1 The design document
+
+One JSON **Design** stored beside the Marker session and referenced from the `appointments`
+file list the way a session is:
+
+```
+Design { name, units, layers: [ {kind:"raster", ref}, {kind:"sketch", geometry, constraints} ],
+         features: [ {kind:"extrude", sketch, height, op:"add"|"cut"} ],
+         entities: [ {type, id, props, relations, provenance} ],      // the pack's typed graph
+         params:   { name: {value, unit, expr?} },                    // named parameters
+         pack:     { house | board | network | pattern | vehicle },
+         variants: [ {name, overrides} ], exports: [...] }
+```
+
+- **SI internally**; the unit dropdown is display and entry only.
+- **Entities are a typed graph** (the same store holds walls/rooms, footprints/nets, devices/
+  links, pieces/seams, assembly parts); geometry is a property of some entities, not the root.
+- **Provenance rides each value**: `datasheet` (with source/revision/page/quote), `measured`
+  (with device/calibration/time), or `guessed`; unknown is a value, not zero.
+- **Derived values** (analyses) are stamped with the analysis version, inputs and assumptions;
+  an input change marks them **stale** until re-run. They are never hand-edited.
+
+### 4.2 Views (three shared views, not one per pack)
+
+| View | Used by | Notes |
+| --- | --- | --- |
+| **2D sketch** | every spatial pack and the network diagram | Marker's canvas and layers, calibrated underlay, units, grid/snap, constraints, dimensions |
+| **3D viewport** | house, PCB + case, vehicles, sewing mannequin later | three.js (lazy), orbit/pan/zoom, section/dollhouse, extrude + Boolean cut |
+| **Table / sheet** | all packs | BOM, measurements, IP plan, cut list, analysis results, scenarios |
+| **Graph** (added with the network pack) | network, schematic, plumbing | node/edge topology with layout; the same entity graph rendered |
+
+### 4.3 Kernel responsibilities
+
+Document + revisions + variants/scenarios; quantities and units; parameters and expressions;
+entity–relation graph; analysis registry and model primitives; rule runner; generators
+(deterministic derived artefacts); part/material library; exporter registry; packet builder;
+undoable AI **design ops** (the same play-back pattern as `marker_ai_toolkit`); the
+consultant panel context; help topics and Guide capabilities.
+
+### 4.4 Model primitives (general, product-neutral)
+
+| Primitive | Used by (examples) |
+| --- | --- |
+| Mass & centre-of-gravity roll-up | e-bike, shelf, vehicle, robot |
+| DC power/energy/battery (Wh, C-rate, range, charge time) | e-bike, handheld, outlet relay, solar |
+| DC circuit / voltage drop / wire & fuse sizing | e-bike, PCB, amp, outlet |
+| Force / moment / beam deflection (table-based) | furniture, house, rack, trailer, bracket |
+| Lumped thermal | motor, amplifier, battery, PCB, enclosure, house |
+| Longitudinal motion (Tier 1) | e-bike, vehicle, robot |
+| Acoustic basics (Helmholtz, cabinet volume, power/heat) | speaker cabinet, amplifier |
+| Geometry math (offset, area, volume, clearance) | all spatial packs |
+| Graph / flow rules (connectivity, capacity, loops) | network, schematic, plumbing |
+
+An e-bike is an assembly of mass + battery + DC circuit + motion + thermal; a speaker cabinet
+is geometry + acoustic + thermal; a shelf is geometry + beam + mass; a house is geometry +
+thermal + beam + DC/AC rules; a network is graph + flow.
+
+### 4.5 Where code lives
+
+- **Design app page**: `templates/design.html.ep`, `public/js/manager/design.js` + lazy
+  `public/js/manager/design/NN_*.js` parts (2D sketch, 3D, graph, table, library, analysis,
+  consultant); routes under `/manager/design/...`; controller actions in a new controller.
+- **Geometry / analysis numerics**: start in browser JS where it is cheap and testable;
+  Tier-1 simulation and heavy CSG/export move into a new Rust crate `engine/crates/jawn-geom`
+  beside the existing engines when the first ODE analysis lands (`scripts/build_engine.pl
+  --if-stale`). Formulas live in exactly one place.
+- **Library**: a new synced table in `database/schema.sql` (parts with JSON characteristics,
+  per-field provenance, source), schema documented via `scripts/agent_help.pl --schema`.
+- **Marker**: one button, "Design this drawing", and shared project record read/write only.
+
+### 4.6 Honest limits (kept on the roadmap)
+
+- Tier 0–1 numbers guide decisions; they do not replace a prototype or a qualified reviewer.
+- Contractor packets are **drawings + bill of materials, not a permit set**; structural
+  sizing and stamped drawings need a licensed designer/engineer.
+- PCB DRC checks manufacturing rules and netlist connectivity, not electrical correctness;
+  footprints must match real parts; >2 layers, impedance, SMD placement are later.
+- Fitting a garment needs a muslin; 3D drape is approximate; embroidery stitch formats are a
+  separate later pipeline.
+- AI tracing/proposing is assistive; the person confirms; photos/PDFs leave the machine only
+  to the configured model, as Marker AI already does.
+- We produce STL/3MF; slicing stays in the printer's slicer. No FEA, CFD, EM, crash or
+  suspension-kinematics solvers in the kernel.
+
+---
+
+## 5. Build slices
+
+The sections below are parsed by `scripts/roadmap_slices.pl` into child jobs. Nothing here is
+built yet; they are proposed open work.
+
+### Slice 1 — Design app shell and shared project record
+
+- **App page:** add `templates/design.html.ep`, route `/manager/design`, registry entry and a
+  help topic (`perl/help/topics_apps.pl`); JS `public/js/manager/design.js` + lazy parts
+  (three.js and heavy editors loaded only when a view opens); the three lazy-app maps
+  (`lib/JawnOS/Manager/Core1_tables_hooks.pm`, `t/63`).
+- **Shared project record:** extend the Marker session/document store (`marker_sessions`,
+  `marker_session_store`, `lib/JawnOS/Manager/Part35.pm:459`) with a `design` section; a
+  Design document v1 (SI units, per-design unit dropdown default cm, `raster` ref layers and
+  one `sketch` layer with geometry/constraints, `entities`, `params`, `pack`, `variants`,
+  `exports`).
+- **Handoff:** Marker gains a **"Design this drawing"** button (opens Design on that record
+  with the drawing as underlay); Design has **"Open as drawing"** back. Portfolio/save to
+  appointment keep working through the existing routes.
+- **Tests:** new `t/` test claiming the template/JS/route; `t/58-route-contract.t`,
+  `t/63-js-parts.t`, `t/11-help.t`, `t/56-image-formats.t` and `t/358-marker-ui.t` stay green;
+  help topic updated in the same commit.
+
+Exit: a Marker drawing opens in Design as a shared project with its raster underlay, saves
+and reopens the design document beside it, and "Open as drawing" returns to Marker.
+
+### Slice 2 — 2D sketch and constraint solver
+
+- **Tools:** line, rectangle, circle, arc, polyline, point; grid/snap (grid, endpoint, mid,
+  intersection), origin and named-parameter dimensions shown in the design's unit.
+- **Constraints:** horizontal, vertical, coincident, parallel, perpendicular, equal, distance,
+  radius/angle; a deterministic solver with a tolerance; a conflict/over-constrained state the
+  person can see and undo.
+- **Editing:** handles, move/trim/extend, delete, selection; undo/redo on the same history
+  pattern Marker uses; edits recompute dependent features and mark analyses stale.
+- **Tests:** solver unit tests (convergence, conflict, over-constraint), geometry round-trip
+  through the document JSON, and a JS-level pin of the tool behavior.
+
+Exit: a sketch drawn with dimensions and constraints solves deterministically, survives save
+and reload, and an over-constrained sketch is refused with a visible reason.
+
+### Slice 3 — Sketch ingestion and calibration
+
+- **Underlay:** add a picture/photo (Camera app, portfolio, file) as an underlay with
+  scale/rotate/translate; **two-point calibration** (pick two points, type the real distance)
+  producing the px→mm transform; a calibration block is mandatory before dimensions are trusted.
+- **Trace assist:** deterministic clean-up (threshold, straighten, snap 90°, close loops) and
+  an optional vision-model read (`visual_assistant` role through `ai_chat_parts` image parts,
+  `lib/JawnOS/Domain/Ai2.pm:882-894`) returning JSON primitives in the calibrated frame.
+- **Proposals:** every assisted result lands as **candidate geometry** the person accepts,
+  corrects or discards; nothing writes straight into the model. The request sends the photo
+  (crop) and the prompt only to the configured model; privacy rule recorded in the help.
+- **Tests:** calibration math, candidate accept/discard, a mocked vision response validated
+  against the primitive schema (`marker_ai_plan_validate` pattern).
+
+Exit: a photographed sketch is calibrated, traced into editable primitives and accepted or
+corrected by the person, with the photo kept as the underlay layer.
+
+### Slice 4 — 3D view and extrude
+
+- **Features:** extrude a closed sketch (prism), Boolean add/cut against existing solids,
+  sketch planes and origin; the 2.5D scope (not NURBS/freeform).
+- **Viewport:** three.js lazy-loaded (`public/js/three.min.js`), orbit/pan/zoom, section and
+  dollhouse views; per-pack display hints (wall thickness, component height).
+- **Export:** STL (binary), OBJ and GLB written from the mesh, attached to the design and
+  offered in the packet; export files stored in the design folder like Marker images.
+- **Tests:** mesh determinism from a fixture document, STL/OBJ/GLB round-trip parse, and the
+  lazy-load guard.
+
+Exit: a sketch extrudes to a solid, a cut subtracts, the three.js view orbits it, and STL,
+OBJ and GLB export from the same document deterministically.
+
+### Slice 5 — Quantities, parameters and the analysis kernel
+
+- **Quantities/units:** a kernel quantity type (dimension + unit) with SI storage and the
+  design's unit dropdown table; a formula cannot mix dimensions.
+- **Parameters and derived values:** named parameters with expressions; derived outputs carry
+  analysis id/version, inputs, assumptions, timestamp and a `stale` flag on input change;
+  derived values are read-only.
+- **Analysis registry and primitives:** register the general primitives (section 4.4) with
+  declared inputs, outputs and assumptions; packs map their parameters to them. Rule runner
+  for advisory checks with a severity.
+- **Scenarios/variants:** clone a variant, change inputs, run, compare in a delta table; keep
+  or discard. An **engineering summary sheet** joins the packet builder.
+- **Tests:** unit/dimension tests, a golden-number test per primitive, stale/recompute
+  behavior and a variant compare fixture; no JS/Rust formula mirror.
+
+Exit: parameters drive derived analyses with units and assumptions, input changes mark
+results stale, variants compare, and the summary sheet renders into a packet.
+
+### Slice 6 — Part library and spec capture
+
+- **Library:** a synced `parts` table (category, manufacturer, MPN, description, photo,
+  electrical/mechanical parameters with units, interfaces/pins, footprint, cost/supplier) with
+  **per-field provenance** and source; a blank default plus small shipped starter packs
+  (passives, connectors, standard beams/fasteners, fabric/trim, common e-bike kit parts).
+- **Spec capture:** give a URL, PDF or label photo → guarded fetch (`subs::url_public_http_ok`),
+  cache a summary (`cache_set`, honoring warranty), PDF text extraction (Office/PDF path) or
+  the vision role → a **candidate part** where every field carries a quote/page and anything
+  unstated is unknown → a review sheet to tick/edit/accept → saved with source, revision and
+  date. Facts + link are stored, not the PDF.
+- **Use:** analyses and the BOM read library parts; changing a part re-runs its analyses.
+- **Tests:** provenance validation (no guessed value may be `datasheet`), quote-required
+  candidates, library schema/agent-help output, and a mocked PDF/URL/photo extraction.
+
+Exit: a part can be created by hand or from a PDF, URL or photo as reviewed candidates with
+quotes and provenance, and analyses/BOM use the saved record.
+
+### Slice 7 — House plan model and walls
+
+- **Pack schema:** walls (centreline, thickness, height, type), rooms (auto-detected closed
+  faces with name and area), openings (door/window inserted on a wall with size), storeys.
+- **Editing:** plan drawing with snapping/constraints (H/V, angle, equal spacing), room area
+  labels, wall joins, dimension tool; the 2D view only (3D in slice 8).
+- **Rules:** advisory checks (open/unclosed room, wall with no thickness, opening wider than
+  its wall, storey height outside a configured range).
+- **Tests:** room detection from a fixture plan, area math in the design unit, rules and
+  round-trip of the house pack document.
+
+Exit: a calibrated floorplan is drawn or traced as walls, openings and rooms with areas and
+advisory checks, saved in the shared design document.
+
+### Slice 8 — House 3D, analyses and the contractor packet
+
+- **3D:** walls extruded with thickness/height, openings cut, floor and simple roof shell,
+  dollhouse and section views, GLB export.
+- **Analyses:** mass/area roll-up (primitive), a beam/span table check for openings/headers,
+  a lumped heating-load estimate from envelope areas — each with assumptions and a
+  **not a permit set** disclaimer.
+- **Packet:** dimensioned plan and elevation PDFs (mm + chosen unit), room and opening
+  schedules, study/plate cut list, assumptions and engineer-review notice; the engineering
+  summary sheet from slice 5.
+- **Tests:** PDF sheet generation fixture, opening-cut geometry, analysis golden numbers and
+  the packet contents list.
+
+Exit: a house design produces an extruded 3D model, analyzed estimates with assumptions, and a
+downloadable contractor packet that clearly states what needs licensed review.
+
+### Slice 9 — Design consultant panel
+
+- **Panel:** the AI console pattern (model picker, prompt, Stop/Cancel, status naming the
+  model) inside Design, like Marker's AI fold; roles via `subs::ai_chat_parts` and the house
+  role config.
+- **Context:** reads the design document, selected entities, part records with provenance, and
+  the latest analysis results/warnings — the structured design, not a screenshot.
+- **Design ops:** an undoable op set (add/edit/delete entity, set parameter, swap part,
+  propose a scenario, run an analysis) validated like `marker_ai_plan_validate` and played
+  back one op at a time on the undo stack. The consultant **never** writes a derived value.
+- **Scenarios and limits:** it can propose a variant and compare results; safety-critical
+  items carry a verify-with-a-professional warning; a datasheet/label photo read becomes a
+  candidate part record (slice 6) for confirmation.
+- **Tests:** op validation (a derived-value write is refused), undo per op, mocked model
+  responses, privacy rule in the help topic.
+
+Exit: the consultant answers questions about the open design and its results, proposes edits
+only as undoable ops, and cannot write a computed value.
+
+### Slice 10 — Board editor (PCB pack)
+
+- **Board model:** outline/edge cuts, copper top, copper bottom, silkscreen, drill; board
+  layer stack-up profile (starter: 2-layer fabricator rule profile).
+- **Library and placement:** through-hole-first footprint library (resistor, capacitor,
+  diode, LED, DIP IC, header, jack, switch, relay, terminal block); placement with
+  rotation/side; pad and footprint properties.
+- **Routing:** traces with width/clearance, vias, net labels and a connection table; ratsnest
+  from connectivity; connectivity extraction from copper; DRC against the rule profile
+  (min trace/space, drill, pad-to-edge, unrouted nets).
+- **Tests:** footprint fixture, connectivity from a small board fixture, DRC pass/fail cases
+  and a Gerber-independent geometry round-trip.
+
+Exit: a board outline, footprints, copper and drill are editable, connectivity produces a
+netlist and ratsnest, and DRC reports rule violations with locations.
+
+### Slice 11 — PCB outputs and the enclosure
+
+- **Outputs:** Gerber RS-274X per layer, Excellon drill, BOM (from the library), assembly
+  drawing PDF; a parser that reads the written Gerber/drill back and checks it agrees with the
+  board model; a fabricator-rule profile check (starter: a common 2-layer fab).
+- **Enclosure generator:** from the board outline, component height envelope and declared
+  ports (jacks, switches, LEDs, USB, vents) build a parametric case (shell, lid, standoffs,
+  bosses, cutouts) as 3D features; STL/3MF export and the 3D view.
+- **Packet:** Gerber zip, drill, BOM, assembly PDF, case STL/3MF and a simple build notes
+  sheet; assumptions listed.
+- **Tests:** Gerber/drill round-trip parse, enclosure geometry from a fixture board, port
+  cutout placement and export determinism.
+
+Exit: a board design produces Gerbers, drill, BOM and assembly PDF that round-trip check, plus
+a 3D-printable enclosure fitted to the board and its ports.
+
+### Slice 12 — Graph view and the network pack
+
+- **Graph view:** the kernel's entity graph rendered as nodes and edges with automatic layout
+  and manual drag; selections and detail panes shared with the table view; export to SVG/PDF
+  diagram.
+- **Network pack (customer networks, blank library):** devices (router, switch, access
+  point, server, workstation, camera, printer, PD/Ubiquiti/generic types), interfaces, links
+  (type, length, run path), VLANs, subnets, IP plan (addresses, DHCP ranges), routes/rules,
+  rooms/racks/ports.
+- **Rules:** subnet overlap, duplicate address, gateway outside subnet, link to a missing
+  device, loop/single point of failure, port capacity and VLAN consistency; advisory
+  capacity/bandwidth checks.
+- **Generators/exports:** IP plan and cabling schedule (table + PDF), a device config template
+  per vendor type, and the diagram.
+- **Tests:** graph document round-trip, each rule's pass/fail fixture, IP-plan generation and
+  config-template golden output.
+
+Exit: a customer network is modelled as devices, links, VLANs and subnets in the graph view,
+the rule runner flags real mistakes, and the packet carries an IP plan, cabling schedule,
+configs and a diagram.
+
+### Slice 13 — Measurements, garment blocks and the piece editor (sewing pack)
+
+- **Pack schema:** a measurement profile (a person or size: chest, waist, hip, inseam, sleeve,
+  neck, height, ease), garment blocks (t-shirt, trousers, backpack panels, simple bag),
+  pieces (polygon/curve outline, grainline, notches, labels), seams (which edges join, seam
+  type), fabric/trim.
+- **Drafting:** draft pieces from a block + measurements + ease (deterministic rules, editable
+  afterwards); piece editor with outline editing, seam allowance offset, fold/on-fold,
+  cut-count and size grading later.
+- **Rules:** seam length mismatch, seam allowance wider than piece, missing grainline/label,
+  fabric consumption estimate.
+- **Tests:** block drafting golden numbers, seam-allowance offset geometry, seam-length check
+  and document round-trip.
+
+Exit: measurements and a block produce editable pieces with seams, seam allowances,
+grainlines and labels, and the rules catch mismatched seams.
+
+### Slice 14 — Pattern packet and 3D preview
+
+- **Packet:** tiled A4/Letter PDF with page tiles, overlap and crop marks, a 1:1 scale check
+  bar, SVG and DXF, an **AAMA/ASTM D6673**-style file, fabric cut list with yardage and a
+  simple assembly instruction sheet.
+- **3D preview:** mannequin/avatar fitted piece preview (static approximate drape first, no
+  cloth solver); clearly labelled as a visual, not a fit guarantee.
+- **Tests:** tiled PDF page math, DXF/SVG/AAMA parse-back checks, cut-list golden numbers.
+
+Exit: a garment design produces printable tiled patterns, SVG/DXF/AAMA files, a cut list and
+instructions a seamstress can cut from, plus a labelled 3D preview.
+
+### Slice 15 — Tube sweep, assembly tree and purchased-part library
+
+- **Tube/beam sweep:** a profile swept along a 3D path (frame, cage, handlebar), with length
+  and mass roll-up.
+- **Assembly tree:** made parts vs purchased parts; library parts carry envelopes, mass and
+  electrical parameters; clearance/interference checks between envelopes; fastener/drill
+  list; mass and centre-of-gravity roll-up (primitives).
+- **Analyses:** longitudinal motion (Tier 1) with a simple route/grade profile, DC power/
+  energy/battery, wire/fuse, lumped thermal — parameterised, product-neutral.
+- **Tests:** sweep geometry, envelope interference fixture, mass/CG roll-up and a Tier-1
+  ride/route golden test.
+
+Exit: an assembly of made and bought parts computes mass, centre of gravity, clearances and
+lengths, and the motion/power primitives run on a parameter set.
+
+### Slice 16 — Vehicle pack and workshop-class acceptance
+
+- **Pack schema and views:** chassis/panels/brackets/tubes, wheels, motor/controller/battery,
+  mounts, port/interface positions; 2D cut sheet, 3D assembly, BOM table.
+- **Generators:** flat-panel cut sheets (DXF/PDF with drill/fastener marks), bracket STL,
+  printed/3MF parts, assembly sheet, purchased-parts BOM, engineering summary with
+  assumptions.
+- **Acceptance build:** an e-bike (workshop class) reproduces golden numbers from slices 5/15
+  (mass/CG, speed, range, current draw, wire/fuse, thermal, advisory e-bike class limits), and
+  a speaker cabinet and a shelf reproduce their golden numbers from the same primitives —
+  proving the primitive layer is product-neutral. Class-A surfacing and CFD/FEA stay out.
+- **Tests:** e-bike/cabinet/shelf acceptance fixtures, cut-sheet export parse-back and the
+  advisory rule fixtures.
+
+Exit: an e-bike, speaker cabinet and shelf each compute their numbers and produce a build
+packet from the same general primitives, with no product-specific kernel code.
+
+### Slice 17 — Pack contract extraction and authoring doc
+
+- **Extract the pack contract** from the three shipped packs (house, PCB, network/pattern/
+  vehicle): schema, primitives, rules, views, libraries, generators, exporters; make the
+  kernel API documented and tested.
+- **Authoring guide:** `docs/design-pack-authoring.md` plus a small example pack and a test
+  that a new pack can be added without touching the kernel; record which slices are required
+  before slicing the kernel changes further.
+- **Docs:** update this roadmap, the single-home rows in `docs/roadmap.md` and help topics;
+  run the docs gate.
+
+Exit: a new pack can be declared (schema + primitives + rules + exporters) and pass a fixture
+test without kernel edits, and the pack contract is documented and pinned.
+
+---
+
+## 6. Verification
+
+- Each slice carries its own `t/` test claiming the changed paths; a behaviour change ships
+  with its test in the same commit.
+- `perl scripts/docs_for_change.pl --staged` and the docs gate run before landing; update
+  this doc and `docs/roadmap.md` in the same change.
+- Golden-number acceptance for the general primitives (e-bike, speaker cabinet, shelf, house,
+  board, network IP plan) so a primitive change is visible.
+- Landing through the queue only: `scripts/land_enqueue.pl --trunk working --wait`.
