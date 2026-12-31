@@ -910,6 +910,47 @@ with no gate regression; the cutover gate compares the live house snapshot befor
   result-shape parity (hashes/arrays/hash/array/columns/rows/last_insert_id/text)
   against SQLite plus the prepared-plan cache.
 
+**Slice 3 acceptance audit and closeout (2026-12-30, job 00000942).** Audited on
+origin/working v0.1.8223 against job 00000703's acceptance and its child
+00000785:
+
+- catalog/DDL/ALTER table schema.sql subset — PASS: `apply_ddl` lowers CREATE
+  TABLE (TEMP/WITHOUT ROWID/STRICT, column and table constraints, job 00000938),
+  ALTER ADD COLUMN/RENAME TO, CREATE [UNIQUE] INDEX (partial/expression/
+  COLLATE/DESC) and DROP TABLE/INDEX; ALTER RENAME/DROP COLUMN stay refused and
+  are filed as gap job 00000963.
+- compact typed/dynamic rows and B+tree indexes (composite/unique/partial/
+  expression, prefix-compressed keys) — PASS: jawnql-storage row/btree/catalog
+  CRUD, `t/jawnql-storage-core.t` and the 43+ storage crate tests.
+- planner equality/range/order/covering paths — PASS: `Catalog::select_index`,
+  `slice3_index_coverage_acceptance` and `t/jawnql-planner-path-index.t`.
+- direct CRUD operations — PASS: `store_write` compile_insert/update/delete,
+  insert_rows/update_table/delete_from_table and the JawnOS::DB direct CRUD plans.
+- prepared statement/plan cache and transactions — PASS: planner `PlanCache` with
+  generation invalidation, JawnOS::DB plan cache/`bump_generation` and `tx`
+  (`t/jawnos-db.t`), storage/WAL transactions (`t/jawnql-txn.t`).
+- JawnOS::DB mirrors the used Mojo::SQLite/SQL::Abstract surface — PASS:
+  `t/jawnql-db-adapter.t` 69 assertions and `t/jawnos-db.t` 45 assertions.
+- logical IR is the core; SQL and DataQuery lower to it — PASS for engine SQL
+  (`jawnql-planner::lowering`) and the adapter SQL subset; the Perl DataQuery path
+  still reads SQLite and is filed as gap job 00000964.
+- hot-query latency and memory budgets — PARTIAL: peak RSS 114.7 MB <= 256 MB
+  passes; the recorded slice 3 scorecard row (job 00000940) has gate pending:
+  supported-shape jawnql p50 <= 104.4 ms / p95 <= 161.3 ms vs SQLite p50 <=
+  4.94 ms / p95 <= 5.14 ms (ratio ~20x, budget 1.0), with 10 pending query gaps
+  owned by S4/S5 (aggregate `count(*)`, FTS5 MATCH/virtual tables, unordered-limit/
+  order-ties, storage-backed writes). Latency parity is filed as gap job 00000962.
+- jawnql-vs-SQLite scorecard row recorded — PASS: `docs/jawnql-scorecard.md`
+  slice 3 row (2026-12-31T01:34:37Z).
+
+Verification: `perl scripts/run_tests.pl t/jawnql-types.t t/jawnql-sql-parser.t
+t/jawnql-planner.t t/jawnql-exec.t t/jawnql-db-adapter.t t/jawnos-db.t
+t/jawnql-scorecard.t t/jawnql-storage-core.t t/jawnql-workspace.t` — 9 files, 538
+assertions, PASS. Verdict: acceptance is not fully met (latency parity, ALTER
+RENAME/DROP COLUMN, DataQuery IR lowering); jobs 00000785 and 00000703 stay open
+with child gap jobs 00000962/00000963/00000964. Job 00000942 closes with this
+audit.
+
 ### Guide and voice retrieval
 
 Today the Guide and voice touch four derived stores (`docs/memory-index.md`): `Semantic.pm` /

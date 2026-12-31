@@ -50,6 +50,14 @@ like(slurp("$crate/src/catalog.rs"), qr/pub fn column_constraints\(/, 'column co
 like(slurp("$crate/src/lowering.rs"), qr/fn lower_table_constraint\(/, 'DDL lowering covers table constraints');
 like(slurp("$crate/src/lowering.rs"), qr/lowers_ddl_options_and_column_and_table_constraints/, 'the DDL constraint lowering test is pinned');
 like(slurp("$crate/src/lowering.rs"), qr/ddl_refuses_invalid_constraint_shapes_like_sqlite/, 'the SQLite refusal test is pinned');
+my $jawnql_doc = slurp("$root/docs/jawnql.md");
+like($jawnql_doc, qr/Slice 3 acceptance audit and closeout \(2026-12-30, job 00000942\)/, 'the slice 3 acceptance audit is recorded');
+like($jawnql_doc, qr/00000962/, 'the latency parity gap job is named');
+like($jawnql_doc, qr/00000963/, 'the ALTER RENAME\/DROP COLUMN gap job is named');
+like($jawnql_doc, qr/00000964/, 'the DataQuery IR gap job is named');
+my $scorecard_doc = slurp("$root/docs/jawnql-scorecard.md");
+like($scorecard_doc, qr/^\| 3 \| /m, 'the slice 3 scorecard row is recorded');
+like($scorecard_doc, qr/Slice 3 scorecard row and adapter parity \(job 00000940\)/, 'the slice 3 scorecard note names job 00000940');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {
