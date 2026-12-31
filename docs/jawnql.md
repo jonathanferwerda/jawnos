@@ -632,6 +632,21 @@ and `model`. The native bridge reports its own change-feed maintenance, so
 (85 assertions) pins the stub-driven freshness report; the standalone index DB
 migration/change-feed and the retrieval latency/memory scorecard row stay open.
 
+**Slice 11 local retrieval measurement (2026-12-31, job 00000716, partial).**
+Measured the local Perl fallback retrieval on a copy of this machine's live
+record index (`run/memory_index.db`, 282 chunks / 2.09 MB) with the lexical
+backend (the nomic embedder API key is unset here, so hybrid code/semantic
+embeddings could not run; `code_index.db` is 64,319 chunks / 309.96 MB and
+`semantic_index.json` 2.11 MB): 10 representative queries repeated 3 times
+(first pass discarded, 20 scored) in a fresh Perl process gave
+`memory_index_query` 20/20 ok p50 30.7 ms / p95 268.6 ms and
+`memory_index_retrieve` (seam plus pointer/live read-back) 20/20 ok p50
+32.9 ms / p95 152.3 ms; process PSS 57.0 MB / VmHWM 67.2 MB (includes Perl
+boot and Domain load). This is a local memory-index baseline only; the native
+jawnql-service hybrid BM25 + quantized retrieval latency/memory cell and the
+code/semantic hybrid timings stay pending with the service retrieval body.
+No gate regression; job 00000716 stays open.
+
 **Slice 13 FTS/vector persistence — `JawncodeFtsIndex` (2026-12-30, job 00000786,
 partial; branch `agent/jawnql-jawncode-fts`).**
 `engine/crates/jawnql-fts/src/jawncode_fts.rs` adds `JawncodeFtsIndex`, the

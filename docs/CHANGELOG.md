@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8322 - jawnql slice 11: record local retrieval latency/memory measurement (00000716 partial)
 - v0.1.8321 - jawnql slice 11: retrieval freshness signal for local index fallback (00000716 partial)
 - v0.1.8320 - jawnql S9 (00000954 partial): sesh_check.pm opens the database through JawnOS::DB
 - v0.1.8319 - jawnql cold: add SQL read-path adapter for power_bucket
