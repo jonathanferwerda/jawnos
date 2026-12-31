@@ -2052,10 +2052,12 @@ storage class).
 `latitude`/`longitude` real names, so `data_catalog_normalized_type`, `data_catalog_column`
 and the import normalizer all classify the retyped columns. The importer now also writes
 `typed_schema.sql` beside the original `schema.sql`: every column whose native type maps to a
-declared type is retyped (`INTEGER`/`REAL`/`DOCUMENT`) and cast indexes are simplified, tables
-first so the file executes in order; the manifest records `typed_schema` (file, SHA-256,
-`columns_retyped`, `cast_indexes_simplified`, `cast_expressions_removed`) and `--verify`
-recomputes it from the source — a typed-schema hash or count mismatch is a named problem.
+declared type is retyped (`INTEGER`/`REAL`/`DOCUMENT`) and cast indexes are simplified only
+when the cast's column was retyped for that table (a cast over a still-VARCHAR column is kept
+with its numeric-comparison semantics), tables first so the file executes in order; the manifest
+records `typed_schema` (file, SHA-256, `columns_retyped`, `cast_indexes_simplified`,
+`cast_expressions_removed`, `cast_expressions_kept`) and `--verify` recomputes it from the source — a
+typed-schema hash or count mismatch is a named problem.
 One live-data fix the parity run needed: TEXT cells whose bytes are not valid UTF-8 (binary
 payloads in `cache.data`) are preserved as blob hex instead of dying in JSON encoding, so the
 bundle stays byte-exact and hash-verifiable. `t/jawnql-import-sqlite.t` pins the migration

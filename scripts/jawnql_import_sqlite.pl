@@ -352,12 +352,18 @@ sub typed_declared_type {
 
 # The typed migration target schema (job 00000953): retype each table column
 # whose catalog native_type maps to a native declared type, and simplify
-# cast(col AS integer|real) index expressions to the plain column. Returns
-# (sql_text, stats). Virtual tables keep their arguments untouched.
+# cast(col AS integer|real) index expressions to the plain column only when
+# that column was retyped for the table (a cast on a still-VARCHAR column
+# keeps its numeric-comparison semantics, so it is kept, not dropped).
+# Returns (sql_text, stats). Virtual tables keep their arguments untouched.
 sub typed_schema_sql {
 	my ($dbh, $objects) = @_;
-	my @statements;
-	my ($retyped, $indexes, $casts) = (0, 0, 0);
+	my ($retyped, $indexes, $casts, $kept) = (0, 0, 0, 0);
+	my %retyped_for;
+	my @stmts;
+	# Pass 1: retype table columns. sqlite_master orders an index before its
+	# table, so every table's retyped columns must be known before the index
+	# pass decides whether a cast can be dropped.
 	for my $obj (@$objects) {
 		my $sql = $obj->{sql};
 		if ($obj->{type} eq 'table' && $sql !~ /\ACREATE\s+VIRTUAL\s+TABLE\b/is) {
@@ -368,28 +374,55 @@ sub typed_schema_sql {
 				my $name = $col->{name};
 				my $qname = quotemeta($name);
 				my $n = ($sql =~ s/(?<![A-Za-z0-9_"]|\[)((?:"$qname"|\[$qname\]|$qname)(\s+))[A-Za-z_][A-Za-z0-9_]*(?:\s*\(\d+\))?/$1$target/i);
-				$retyped++ if $n;
+				if ($n) {
+					$retyped++;
+					$retyped_for{$obj->{name}}{$name} = 1;
+				}
 			}
 		}
-		elsif ($obj->{type} eq 'index') {
-			my $n = ($sql =~ s/cast\((\w+)\s+as\s+(?:integer|real)\)/$1/gi);
-			if ($n) {
-				$indexes++;
-				$casts += $n;
+		push @stmts, { type => $obj->{type}, tbl_name => $obj->{tbl_name}, sql => $sql };
+	}
+	# Pass 2: simplify cast indexes over retyped columns; keep the rest.
+	for my $st (@stmts) {
+		next unless $st->{type} eq 'index';
+		my $sql = $st->{sql};
+		my $table = $st->{tbl_name};
+		$table = $1 if !defined $table && $sql =~ /\bon\s+["\[]?(\w+)["\]]?\s*\(/i;
+		my $simplified = 0;
+		$sql =~ s{cast\(\s*(?:["\[]?(\w+)["\]]?\.)?["\[]?(\w+)["\]]?\s+as\s+(?:integer|real)\s*\)}{
+			my ($qual, $col) = ($1, $2);
+			my $orig = $&;
+			my $t = defined $qual ? $qual : $table;
+			if (defined $t && $retyped_for{$t}{$col}) {
+				$simplified++;
+				$col;
+			} else {
+				$kept++;
+				$orig;
 			}
+		}gie;
+		$st->{sql} = $sql;
+		if ($simplified) {
+			$indexes++;
+			$casts += $simplified;
 		}
-		push @statements, { type => $obj->{type}, seq => scalar(@statements), sql => ($sql =~ /;\s*\z/) ? $sql : ($sql . ';') };
+	}
+	for my $i (0 .. $#stmts) {
+		$stmts[$i]{seq} = $i;
+		my $sql = $stmts[$i]{sql};
+		$stmts[$i]{sql} = ($sql =~ /;\s*\z/) ? $sql : ($sql . ';');
 	}
 	# Tables first, then indexes/views/triggers, so the typed schema can be
 	# executed as a migration target in file order.
 	my %rank = ('table' => 0, index => 1, view => 2, trigger => 3);
 	my @typed_statements = map { $_->{sql} }
 		sort { ($rank{ $a->{type} } // 9) <=> ($rank{ $b->{type} } // 9) || $a->{seq} <=> $b->{seq} }
-		@statements;
+		@stmts;
 	return (join("\n", @typed_statements) . "\n", {
 		columns_retyped          => $retyped,
 		cast_indexes_simplified  => $indexes,
 		cast_expressions_removed => $casts,
+		cast_expressions_kept    => $kept,
 	});
 }
 
@@ -473,6 +506,7 @@ sub import_bundle {
 			columns_retyped          => $typed_stats->{columns_retyped},
 			cast_indexes_simplified  => $typed_stats->{cast_indexes_simplified},
 			cast_expressions_removed => $typed_stats->{cast_expressions_removed},
+			cast_expressions_kept    => $typed_stats->{cast_expressions_kept},
 		},
 		tables      => \%tables,
 		totals      => {
@@ -539,6 +573,8 @@ sub verify_bundle {
 				unless Digest::SHA::sha256_hex($typed_sql) eq ($manifest->{typed_schema}->{sha256} // '');
 			push @problems, 'typed_schema cast_indexes_simplified mismatch'
 				unless ($typed_stats->{cast_indexes_simplified} // -1) == ($manifest->{typed_schema}->{cast_indexes_simplified} // -2);
+			push @problems, 'typed_schema cast_expressions_kept mismatch'
+				unless ($typed_stats->{cast_expressions_kept} // 0) == ($manifest->{typed_schema}->{cast_expressions_kept} // 0);
 		}
 	}
 

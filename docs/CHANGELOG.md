@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8275 - jawnql S4: harden typed schema cast-index simplification for job 00000953 typed_schema_sql is now two-pass (sqlite_master orders an index before its table): it retypes table columns first, then simplifies cast(col AS integer|real) index expressions only when that column was retyped for the table; a cast over a still-VARCHAR column keeps its numeric-comparison semantics and is counted as cast_expressions_kept in the manifest and recomputed by --verify. t/jawnql-import-sqlite.t adds a raw_count VARCHAR cast index (kept) beside the four simplified ones and pins the parity query; docs/jawnql.md and docs/jawnql-scorecard.md record the decision (seed database/schema.sql stays VARCHAR for live-cast compatibility; typed_schema.sql is the migration target). Completes the job 00000953 acceptance together with the landed typed-schema/parity increment v0.1.8252. Jawn-Job: 00000953
 - v0.1.8274 - docs: record QA-box live p2p repro blockers and trace samples Jawn-Job: 00000989
 - v0.1.8273 - jawn-web 00000600: code-side pointer/wheel/dblclick re-verified, stale follow-up note corrected
 - v0.1.8272 - jawnql S10 (00000957 partial): dualread --rollback-drill tested on a copy, live dual-read recorded (ROW_EXPORT_PENDING, zero mismatches), opt-in runbook

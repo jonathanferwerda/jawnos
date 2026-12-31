@@ -349,15 +349,17 @@ my $mig_src = "$work/mig_source.db";
 		{ RaiseError => 1, PrintError => 0, AutoCommit => 1, sqlite_unicode => 1 });
 	$dbh->do(q{CREATE TABLE events (
 		id INTEGER PRIMARY KEY, timestamp VARCHAR(25), at VARCHAR(25),
-		latitude VARCHAR(25), total VARCHAR(25), label TEXT, warranty VARCHAR(25))});
+		latitude VARCHAR(25), total VARCHAR(25), label TEXT, warranty VARCHAR(25),
+		raw_count VARCHAR(25))});
 	$dbh->do(q{CREATE INDEX idx_ev_ts ON events (cast(timestamp AS integer))});
 	$dbh->do(q{CREATE INDEX idx_ev_at ON events (label, cast(at AS integer))});
 	$dbh->do(q{CREATE INDEX idx_ev_geo ON events (cast(latitude AS real), cast(timestamp AS integer))});
 	$dbh->do(q{CREATE INDEX idx_ev_w ON events (cast(warranty AS integer))});
-	my $ins = $dbh->prepare('INSERT INTO events VALUES (?, ?, ?, ?, ?, ?, ?)');
-	$ins->execute(1, '1700000000000', '1700000001000', '51.5', '12.50', 'a', '1800000000000');
-	$ins->execute(2, '999999999999', '999999999000', '40.25', '3', 'b', undef);
-	$ins->execute(3, '1700000002000', undef, '-0.5', '0', 'a', undef);
+	$dbh->do(q{CREATE INDEX idx_ev_raw ON events (cast(raw_count AS integer))});
+	my $ins = $dbh->prepare('INSERT INTO events VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+	$ins->execute(1, '1700000000000', '1700000001000', '51.5', '12.50', 'a', '1800000000000', '3');
+	$ins->execute(2, '999999999999', '999999999000', '40.25', '3', 'b', undef, '42');
+	$ins->execute(3, '1700000002000', undef, '-0.5', '0', 'a', undef, '0');
 	# Binary bytes stored as TEXT (like live cache.data): not valid UTF-8, so
 	# the bundle must carry them as blob hex instead of dying in JSON encoding.
 	$dbh->do(q{CREATE TABLE bin_t (id INTEGER PRIMARY KEY, payload TEXT)});
@@ -372,18 +374,23 @@ my $mig_bundle = "$work/mig_bundle";
 is($rc, 0, 'typed-migration import exits 0 on the copy') or diag("$out$err");
 my $mig_manifest = $json->decode(slurp_raw("$mig_bundle/manifest.json"));
 is($mig_manifest->{typed_schema}->{cast_indexes_simplified}, 4,
-	'typed schema simplifies all four cast indexes');
+	'typed schema simplifies the four cast indexes over retyped columns');
 is($mig_manifest->{typed_schema}->{cast_expressions_removed}, 5,
 	'typed schema removes five cast expressions');
 is($mig_manifest->{typed_schema}->{columns_retyped}, 5,
 	'typed schema retypes timestamp/at/latitude/total/warranty');
+is($mig_manifest->{typed_schema}->{cast_expressions_kept}, 1,
+	'typed schema keeps the cast on a column that stayed VARCHAR');
 like($mig_manifest->{typed_schema}->{sha256}, qr/\A[0-9a-f]{64}\z/, 'typed schema sha256 recorded');
 my $typed_sql_text = slurp_raw("$mig_bundle/typed_schema.sql");
 like($typed_sql_text, qr/timestamp INTEGER/, 'typed schema: epoch VARCHAR becomes INTEGER');
 like($typed_sql_text, qr/"?at"?\s+INTEGER/, 'typed schema: at VARCHAR becomes INTEGER');
 like($typed_sql_text, qr/latitude REAL/, 'typed schema: latitude VARCHAR becomes REAL');
 like($typed_sql_text, qr/total REAL/, 'typed schema: money VARCHAR becomes REAL');
-unlike($typed_sql_text, qr/cast\(/i, 'typed schema has no cast() expression indexes');
+unlike($typed_sql_text, qr/cast\((?:timestamp|at|latitude|warranty)\b/i,
+	'typed schema drops every cast over a retyped column');
+like($typed_sql_text, qr/CREATE INDEX idx_ev_raw ON events \(cast\(raw_count AS integer\)\)/,
+	'the cast on a still-VARCHAR column is kept, not simplified');
 like($typed_sql_text, qr/CREATE INDEX idx_ev_geo ON events \(latitude, timestamp\)/,
 	'typed schema index is a plain-column index');
 like(slurp_raw("$mig_bundle/schema.sql"), qr/cast\(timestamp AS integer\)/i,
@@ -406,8 +413,8 @@ my $typed_mig_db = "$work/mig_typed.db";
 	}
 	my @docs = map { $json->decode($_) }
 		grep { length } split /\n/, slurp_raw("$mig_bundle/data/events.jsonl");
-	my $colnames = [qw(id timestamp at latitude total label warranty)];
-	my $ins = $dbh->prepare('INSERT INTO events VALUES (?, ?, ?, ?, ?, ?, ?)');
+	my $colnames = [qw(id timestamp at latitude total label warranty raw_count)];
+	my $ins = $dbh->prepare('INSERT INTO events VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
 	for my $doc (@docs) {
 		my @vals;
 		for my $col (@$colnames) {
@@ -440,6 +447,9 @@ my @parity_pairs = (
 	['warranty range',
 	 'SELECT id FROM events WHERE cast(warranty AS integer) > 0 ORDER BY cast(warranty AS integer), id',
 	 'SELECT id FROM events WHERE warranty > 0 ORDER BY warranty, id'],
+	['kept cast on raw_count',
+	 'SELECT id FROM events WHERE cast(raw_count AS integer) > 0 ORDER BY cast(raw_count AS integer), id',
+	 'SELECT id FROM events WHERE cast(raw_count AS integer) > 0 ORDER BY cast(raw_count AS integer), id'],
 );
 for my $pair (@parity_pairs) {
 	my ($name, $src_sql, $typed_q) = @$pair;
