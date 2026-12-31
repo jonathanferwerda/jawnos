@@ -1015,6 +1015,33 @@ virtual-table scans and the unordered-limit/order-ties/meta gaps owned by
 00000940 scorecard/adapter parity, 00000942 audit, 00000962 latency). Jobs
 00000785 and 00000703 complete.
 
+**Slice 4 acceptance closeout (2026-12-31, job 00000704).** Every direct-path child of
+slice 4 is landed on `origin/working`: CTE/views/`sqlite_master`/`pragma` shims
+(00000951/00000970), subqueries/`UNION`/row values/parameters
+(00000952/00000971/00000976), typed schema migration and live import parity
+(00000953, v0.1.8252/v0.1.8275, closed v0.1.8302), Perl DataQuery IR lowering
+(00000964), JSON mutation functions (00000987) and date/time modifiers (00000990),
+with joins/aggregates, CASE/CAST/LIKE/GLOB/REGEXP/substr, JSON1 over legacy text
+and native DOCUMENT and the differential corpus landed earlier (v0.1.7852,
+v0.1.8175, v0.1.8204). Acceptance audit on `origin/working`: (a) SQL breadth is
+covered by `t/jawnql-exec.t`, `t/jawnql-planner.t`, `t/jawnql-functions.t`,
+`t/jawnql-functions-json1.t`, `t/jawnql-planner-path-index.t`,
+`t/jawnql-differential.t` and `t/jawnql-workspace.t`; (b) typed-schema import
+parity was re-verified 2026-12-31 on a fresh online-backup copy of the live house
+DB — 114 tables, 1,012,670 rows, normalizer import ok, `--verify` ok with zero
+problems, 288 columns retyped, 23 cast expression indexes (25 casts) simplified,
+0 casts kept, `t/jawnql-import-sqlite.t` 114/114; (c) the slice 4 scorecard row is
+recorded (2026-12-31T03:43:37Z) with gate `pending` only for the named pending
+cells owned by slice 5 FTS virtual tables and slice 3 unordered-limit/order-ties/
+meta gaps, and no gate regression. Verification: `perl scripts/run_tests.pl
+--quiet t/jawnql-exec.t t/jawnql-planner.t t/jawnql-functions.t
+t/jawnql-functions-json1.t t/jawnql-differential.t t/jawnql-workspace.t
+t/jawnql-scorecard.t t/jawnql-import-sqlite.t t/jawnql-planner-path-index.t
+t/666-data-catalog.t t/667-data-query.t` — 11 files, 1,049 assertions, PASS
+(35.0 s). Follow-up backlog: job 00001004 Eastman Standard Time (International
+Fixed Calendar) date/time support stays open as a backlog item, not a blocker.
+Job 00000704 completes.
+
 **Slice 3 DataQuery IR lowering (2026-12-30, job 00000964, branch `agent/dataquery-lower-ir`).**
 `lib/JawnOS/Domain/DataQuery.pm` no longer reads SQLite directly: `_data_query_build`
 lowers the validated plan to the same typed logical query IR the engine's SQL
