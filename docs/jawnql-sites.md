@@ -48,22 +48,22 @@ invocation lines inside the five roots; the full mention list stays in the JSON 
 | Area | Scanned | Direct SQLite files | DBI / DBD::SQLite | Mojo::SQLite | Python sqlite3 | `sqlite3` CLI sites | Minion/queue |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | perl | 96 | 4 | 0 | 4 | 0 | 0 | 0 |
-| lib | 647 | 131 | 15 | 122 | 0 | 2 | 3 |
+| lib | 647 | 129 | 15 | 117 | 0 | 2 | 3 |
 | scripts | 329 | 46 | 41 | 13 | 0 | 3 | 1 |
 | desktop | 166 | 1 | 0 | 0 | 1 | 3 | 0 |
-| **total** | **1238** | **182** | **56** | **139** | **1** | **8** | **4** |
+| **total** | **1238** | **180** | **56** | **134** | **1** | **8** | **4** |
 <!-- jawnql-sites:summary:end -->
 
-The 187 direct files break down as: 4 `perl/`, 130 `lib/`, 50 `scripts/` (45 `.pl` + 5 `.py`),
-3 `desktop/`. Of the lib files, most only `use Mojo::SQLite` for types; the files that actually call
-`Mojo::SQLite->new` outside `database_grabber` are the direct-connection cases to move first.
+The 180 direct files break down as: 4 `perl/`, 129 `lib/`, 46 `scripts/` (41 `.pl` + 5 `.py`),
+1 `desktop/`. Of the lib files, most only `use Mojo::SQLite` for types; every direct
+`Mojo::SQLite->new` in lib now lives in `lib/JawnOS/DB.pm` (`_open_sqlite`), the adapter seam itself.
 
 ## Per-file details
 
 <!-- jawnql-sites:details:start -->
 ### Direct SQLite files (per file)
 
-The keyword inventory reproduces the roadmap baseline: 182 Perl/Python source files. A file marked `(mention only)` carries the name in a comment; `scripts/jawnql_*.pl` is the migration tooling itself and is not counted.
+The keyword inventory reproduces the roadmap baseline: 180 Perl/Python source files. A file marked `(mention only)` carries the name in a comment; `scripts/jawnql_*.pl` is the migration tooling itself and is not counted.
 
 | Area | File | Kinds | Direct code lines |
 | --- | --- | --- | ---: |
@@ -92,7 +92,7 @@ The keyword inventory reproduces the roadmap baseline: 182 Perl/Python source fi
 | lib | lib/JawnOS/Controller/manager_configure2.pm | mojo_sqlite | 1 |
 | lib | lib/JawnOS/Controller/manager_configure3.pm | mojo_sqlite | 1 |
 | lib | lib/JawnOS/Controller/manager_configure4.pm | mojo_sqlite, sqlite3_mention | 1 |
-| lib | lib/JawnOS/Controller/manager_configure5.pm | dbi, mojo_sqlite, mojo_sqlite_connect, sqlite3_mention | 7 |
+| lib | lib/JawnOS/Controller/manager_configure5.pm | dbi, sqlite3_mention | 4 |
 | lib | lib/JawnOS/Controller/manager_crypto.pm | mojo_sqlite | 1 |
 | lib | lib/JawnOS/Controller/manager_device.pm | mojo_sqlite | 1 |
 | lib | lib/JawnOS/Controller/manager_embedded.pm | mojo_sqlite | 1 |
@@ -145,11 +145,11 @@ The keyword inventory reproduces the roadmap baseline: 182 Perl/Python source fi
 | lib | lib/JawnOS/Controller/watch_misc.pm | mojo_sqlite | 1 |
 | lib | lib/JawnOS/DB.pm | dbi, mojo_sqlite, mojo_sqlite_connect | 5 |
 | lib | lib/JawnOS/Domain/AgentTools.pm | dbi | (mention only) |
-| lib | lib/JawnOS/Domain/Backup.pm | dbi, mojo_sqlite, mojo_sqlite_connect, sqlite3_mention | 5 |
+| lib | lib/JawnOS/Domain/Backup.pm | dbi, sqlite3_mention | 2 |
 | lib | lib/JawnOS/Domain/Budget.pm | dbi | (mention only) |
 | lib | lib/JawnOS/Domain/ClaimMessages.pm | dbi | 2 |
 | lib | lib/JawnOS/Domain/CodeIndex.pm | dbi, sqlite3_mention | 6 |
-| lib | lib/JawnOS/Domain/Doctor.pm | dbi, mojo_sqlite, mojo_sqlite_connect, sqlite3_cli_check, sqlite3_mention | 13 |
+| lib | lib/JawnOS/Domain/Doctor.pm | dbi, sqlite3_cli_check, sqlite3_mention | 8 |
 | lib | lib/JawnOS/Domain/EvaluationIndex.pm | dbi | 2 |
 | lib | lib/JawnOS/Domain/Intelligence.pm | mojo_sqlite | (mention only) |
 | lib | lib/JawnOS/Domain/Key.pm | mojo_sqlite, sqlite3_mention | (mention only) |
@@ -161,7 +161,6 @@ The keyword inventory reproduces the roadmap baseline: 182 Perl/Python source fi
 | lib | lib/JawnOS/Domain/Query.pm | mojo_sqlite | (mention only) |
 | lib | lib/JawnOS/Domain/Recall.pm | mojo_sqlite | (mention only) |
 | lib | lib/JawnOS/Domain/Records.pm | dbi, sqlite3_mention | 2 |
-| lib | lib/JawnOS/Domain/Records2.pm | mojo_sqlite, mojo_sqlite_connect | 2 |
 | lib | lib/JawnOS/Domain/Semantic.pm | mojo_sqlite | (mention only) |
 | lib | lib/JawnOS/Manager.pm | mojo_sqlite | 1 |
 | lib | lib/JawnOS/Manager/Part01.pm | mojo_sqlite | 1 |
@@ -180,7 +179,6 @@ The keyword inventory reproduces the roadmap baseline: 182 Perl/Python source fi
 | lib | lib/JawnOS/Manager/Part14.pm | mojo_sqlite | 1 |
 | lib | lib/JawnOS/Manager/Part15.pm | mojo_sqlite | 1 |
 | lib | lib/JawnOS/Manager/Part16.pm | mojo_sqlite | 1 |
-| lib | lib/JawnOS/Manager/Part17.pm | mojo_sqlite, mojo_sqlite_connect | 2 |
 | lib | lib/JawnOS/Manager/Part18.pm | mojo_sqlite | 1 |
 | lib | lib/JawnOS/Manager/Part19.pm | mojo_sqlite | 1 |
 | lib | lib/JawnOS/Manager/Part20.pm | mojo_sqlite | 1 |
@@ -278,7 +276,7 @@ The keyword inventory reproduces the roadmap baseline: 182 Perl/Python source fi
 | Site class | Count | Owner | Plan |
 | --- | ---: | --- | --- |
 | `subs::database_grabber` seam (`lib/JawnOS/Domain/Key.pm:709`) | 1 helper | slice 9 (job 00000709) | Replace the `Mojo::SQLite` handle behind `db_query`/`db_update`/`db_insert`/`db_delete`/`db_raw`/`db_fresh` with `JawnOS::DB` (direct CRUD for insert/update/delete, prepared-statement plan cache for raw SQL); every `db_*` call site stays unchanged. **Landed (job 00000954):** the adapter owns the connection — `JawnOS::DB::_open_sqlite` opens the SQLite fallback, `house_connection` accepts `dbfile` directly, and `database_grabber` constructs no `Mojo::SQLite` handle itself (Key.pm is `(mention only)` in the scan). |
-| Direct `Mojo::SQLite->new` in lib | 7 files | slice 9 (job 00000709) | Move `manager_configure5`, `sesh_check`, `Backup`, `Doctor`, `Records2`, `Manager/Part17` and the helper off direct opens onto the `JawnOS::DB`/`jawnqld` client; the backup/doctor rekey paths move to `jawnql backup`/`check` (slice 1 CLI, job 00000701). |
+| Direct `Mojo::SQLite->new` in lib | 7 files | slice 9 (job 00000709) | Move `manager_configure5`, `sesh_check`, `Backup`, `Doctor`, `Records2`, `Manager/Part17` and the helper off direct opens onto the `JawnOS::DB`/`jawnqld` client; the backup/doctor rekey paths move to `jawnql backup`/`check` (slice 1 CLI, job 00000701). **Landed (job 00000954 / 00001036):** the helper (`Key.pm`), `sesh_check`, `manager_configure5`, `Backup`, `Doctor`, `Records2` and `Manager/Part17` open through `JawnOS::DB->new(dbfile => ...)`; the only remaining `Mojo::SQLite->new` in lib is `lib/JawnOS/DB.pm` `_open_sqlite`, the adapter seam. |
 | Direct Perl DBI / `DBD::SQLite` (lib + scripts) | 46 files | slice 9 (job 00000709) | Route through `DBD::JawnQL` / `JawnOS::DB`; scripts become thin clients of `jawnqld` or `jawnql` CLI. The read-only query seam landed in job 00000955: `scripts/jawnql_query.pl` (jawnql query command via `JAWNQL_QUERY_CMD`, DBI/DBD::SQLite read-only fallback) backs the shell tools and gallery counts; the lib backup/doctor/name/records/merge/schema-replay sites use DBD::SQLite directly instead of shelling out to `sqlite3`. |
 | Python `sqlite3` (desktop 3, scripts 5) | 8 files | slice 9 (job 00000709) | **Landed (job 00000955):** `desktop/jawnos_desktop/jawnql_client.py` is the read-only jawnql client (prefers `JAWNQL_QUERY_CMD` over the one-JSON-line row-export wire, else the SQLite `mode=ro`/`query_only` fallback) and backs `core.py`/`qt_shell.py`, `scripts/alibaba_credits.py` and the gallery seed scripts (seeds use the explicit build-time `connect_write`; `widget.py` drops its unused import). No Python file outside the client imports `sqlite3`. |
 | `sqlite3` CLI invocations | 34 sites in 17 files | slice 9 (job 00000709) | **Landed (job 00000955):** `Backup`, `Doctor`, `Name`, `Records`, `Manager/Part17` and `manager_configure5` use `sqlite_master` queries, DBD::SQLite `sqlite_backup_to_file`, schema replay with `sqlite_allow_multiple_statements`, and DBI `pragma integrity_check`; `scripts/tools/{db-state,heat-watch,sync-watch}.sh` and `scripts/gallery/run.sh` call `scripts/jawnql_query.pl`. Intentional remainder: the `command -v sqlite3` VACUUM path in `notifications_retention.pl`/`settings_prune.pl` (separate-process VACUUM), `Doctor.pm`'s `doctor_sqlite_tool` cross-version integrity comparison, the on-phone `app_migrate.pl` path, and the `desktop/mkosi` scripts (outside this pass). |

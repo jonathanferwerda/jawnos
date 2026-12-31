@@ -27,7 +27,6 @@ use MIME::Base64;
 use Math::Trig qw(cartesian_to_spherical spherical_to_cartesian great_circle_distance rad2deg deg2rad great_circle_bearing great_circle_direction great_circle_destination);
 use Mojo::IOLoop;
 use Mojo::JSON qw(decode_json encode_json);
-use Mojo::SQLite;
 use Mojo::Util qw/md5_sum xml_escape html_unescape term_escape quote unquote secure_compare url_escape url_unescape network_contains punycode_decode punycode_encode b64_decode b64_encode/;
 use POSIX ();   # mktime: a local-time epoch that still predates 1970
 use Text::Unidecode;
@@ -67,7 +66,8 @@ sub records_recover_scan {
 	$result->{'snapshot_time'} = $snap_ms;
 	my $old_db = &records_backup_decrypt($backup);
 	unless ($old_db) { $result->{'error'} = 'could not unseal the snapshot (key or format)'; return $result; }
-	my $rows = eval { Mojo::SQLite->new('sqlite:' . $old_db)->db->query('select * from appointments')->hashes } || [];
+	require JawnOS::DB;
+	my $rows = eval { JawnOS::DB->new(dbfile => $old_db)->query('select * from appointments')->hashes } || [];
 	$result->{'summary'}{'old_rows'} = scalar @{$rows};
 	# the app's own session length: the yardstick that says whether a shorter live
 	# value is a repair (live ~ duration) or a loss

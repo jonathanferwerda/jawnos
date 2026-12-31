@@ -27,7 +27,6 @@ use MIME::Base64;
 use Math::Trig qw(cartesian_to_spherical spherical_to_cartesian great_circle_distance rad2deg deg2rad great_circle_bearing great_circle_direction great_circle_destination);
 use Mojo::IOLoop;
 use Mojo::JSON qw(decode_json encode_json);
-use Mojo::SQLite;
 use Mojo::Util qw/md5_sum xml_escape html_unescape term_escape quote unquote secure_compare url_escape url_unescape network_contains punycode_decode punycode_encode b64_decode b64_encode/;
 use POSIX ();   # mktime: a local-time epoch that still predates 1970
 use Text::Unidecode;
@@ -1014,7 +1013,8 @@ sub backup_now {
 		}
 		system('shred', '-u', $schema_file);
 #		my $backup = `sqlite3 $database .schema $temporary_path`;
-		my $tsql = Mojo::SQLite->new('sqlite:' . $temporary_path);
+		require JawnOS::DB;
+		my $tsql = JawnOS::DB->new(dbfile => $temporary_path);
 		my $tdb = $tsql->db;
 
 		# The snapshot is a row copy, not a live database: its triggers are index
@@ -1131,7 +1131,8 @@ sub backup_now {
 		&subs::db_query('VACUUM');
 		# SQLite's backup API through the live handle (slice 9: no sqlite3 binary).
 		eval { $db->dbh->sqlite_backup_to_file($temporary_path) };
-		my $tsql = Mojo::SQLite->new('sqlite:' . $temporary_path);
+		require JawnOS::DB;
+		my $tsql = JawnOS::DB->new(dbfile => $temporary_path);
 		my $tdb = $tsql->db;
 		my $indexes = $tdb->query('select * from sqlite_master where name not like ? and type=?', '%autoindex%', 'index')->hashes;
 		foreach my $index ( @{$indexes} ) {

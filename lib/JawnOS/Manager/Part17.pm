@@ -39,7 +39,6 @@ use POSIX ();
 use Fcntl qw(:flock O_CREAT O_EXCL O_WRONLY);
 use Number::Format qw/:subs/;
 use SQL::Abstract;
-use Mojo::SQLite;
 use Mojo::IOLoop;
 
 use Mojolicious::Sessions;
@@ -1062,15 +1061,17 @@ sub merge_database($c,$configuration) {
 
 			my $opened = &subs::backup_open_sealed($path, $crud, $temporary_file, 1);
 
-			my $tsql = Mojo::SQLite->new('sqlite:' . $temporary_file);
+			require JawnOS::DB;
+			my $tsql = eval { JawnOS::DB->new(dbfile => $temporary_file) };
 			my $decrypted_size = (-s $temporary_file) || 0;
-			my $snapshot_db = eval { $tsql->db ? 1 : 0 };
-			my $snapshot_ok = ($opened && $decrypted_size > 5000 && $snapshot_db && $tsql->dsn !~ /:$/) ? 1 : 0;
+			my $snapshot_db = eval { $tsql && $tsql->sqlite->db ? 1 : 0 };
+			my $snapshot_dsn = $tsql ? $tsql->sqlite->dsn : '';
+			my $snapshot_ok = ($opened && $decrypted_size > 5000 && $snapshot_db && $snapshot_dsn !~ /:$/) ? 1 : 0;
 			# A merged table leaves a "merge <table>" line; a pull that never gets
 			# there has failed at the container itself, and used to leave only "merge
 			# did not finish" with no reason. Say which credential opened what.
 			$log->error('merge snapshot: level=' . ($cred->{'level'} || '?') . ' archive=' . ((-s $path) || 0)
-				. ' decrypted=' . $decrypted_size . ' db=' . ($snapshot_db ? 1 : 0) . ' dsn=' . $tsql->dsn) if $log && !$snapshot_ok;
+				. ' decrypted=' . $decrypted_size . ' db=' . ($snapshot_db ? 1 : 0) . ' dsn=' . $snapshot_dsn) if $log && !$snapshot_ok;
 			if ($snapshot_ok) {
 				my $tdb = $tsql->db;
 

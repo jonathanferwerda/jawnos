@@ -147,8 +147,10 @@ subtest 'live inventory is internally consistent and the doc/fixture carry its s
 	# into the one desktop/jawnos_desktop/jawnql_client.py fallback file, so the
 	# baseline drops from 185 to 184 direct files while the client stays counted.
 	# Slice 9 call-site integration (job 00000954) moved sesh_check.pm onto
-	# JawnOS::DB, dropping the direct-file baseline to 182.
-	ok($s->{direct_total} >= 182, 'at least the slice-9 call-site baseline of 182 direct files remains covered');
+	# JawnOS::DB, dropping the direct-file baseline to 182. Job 00001036 moved
+	# manager_configure5, Backup, Doctor, Records2 and Manager/Part17 onto the same
+	# adapter, leaving 180 direct files.
+	ok($s->{direct_total} >= 180, 'at least the slice-9 call-site baseline of 180 direct files remains covered');
 	ok($helper, 'database_grabber file flagged helper');
 	is(scalar(@{ $live->{cli} }), $s->{cli_sites}, 'cli_sites equals cli records');
 	ok(scalar(@{ $live->{cli} }) > 0, 'sqlite3 CLI sites found');

@@ -1,24 +1,79 @@
-# tests-for: lib/JawnOS/Controller/sesh_check.pm
-# covers:    jawnql S9 (job 00000954 remainder): sesh_check.pm opens and probes
-#            the backup/restored database through the JawnOS::DB adapter
-#            instead of direct Mojo::SQLite connections.
+# tests-for: lib/JawnOS/Controller/sesh_check.pm lib/JawnOS/Controller/manager_configure5.pm lib/JawnOS/Domain/Backup.pm lib/JawnOS/Domain/Doctor.pm lib/JawnOS/Domain/Records2.pm lib/JawnOS/Manager/Part17.pm
+# covers:    jawnql S9 (job 00000954 remainder, 00001036): sesh_check.pm and the
+#            remaining direct Mojo::SQLite callers (manager_configure5, Backup,
+#            Doctor, Records2, Manager/Part17) open and probe their SQLite
+#            connections through the JawnOS::DB adapter instead of direct
+#            Mojo::SQLite connections, and the adapter surface they rely on
+#            (sqlite/db/dbh/query/insert/transaction guard) still works.
 use strict;
 use warnings;
 use utf8;
 
 use FindBin;
+use File::Temp qw(tempdir);
+use lib "$FindBin::Bin/../lib";
 use Test::More;
 
-my $path = "$FindBin::Bin/../lib/JawnOS/Controller/sesh_check.pm";
-open my $fh, '<:encoding(UTF-8)', $path or die "cannot read $path: $!";
-local $/;
-my $src = <$fh>;
-close $fh;
+sub slurp_src {
+	my ($rel) = @_;
+	my $path = "$FindBin::Bin/../$rel";
+	open my $fh, '<:encoding(UTF-8)', $path or die "cannot read $path: $!";
+	local $/;
+	my $src = <$fh>;
+	close $fh;
+	return $src;
+}
 
-unlike($src, qr/Mojo::SQLite->new/, 'sesh_check opens no Mojo::SQLite connection directly');
-unlike($src, qr/^use Mojo::SQLite;/m, 'sesh_check does not import Mojo::SQLite');
-like($src, qr/JawnOS::DB->new\(dbfile => \$database\)/, 'sesh_check probes the database through the JawnOS::DB adapter');
-my $open = () = $src =~ /JawnOS::DB->new\(dbfile => \$database\)/g;
-is($open, 2, 'both the sealed-backup and plain .db branches use the adapter');
+{
+	my $src = slurp_src('lib/JawnOS/Controller/sesh_check.pm');
+	unlike($src, qr/Mojo::SQLite->new/, 'sesh_check opens no Mojo::SQLite connection directly');
+	unlike($src, qr/^use Mojo::SQLite;/m, 'sesh_check does not import Mojo::SQLite');
+	like($src, qr/JawnOS::DB->new\(dbfile => \$database\)/, 'sesh_check probes the database through the JawnOS::DB adapter');
+	my $open = () = $src =~ /JawnOS::DB->new\(dbfile => \$database\)/g;
+	is($open, 2, 'both the sealed-backup and plain .db branches use the adapter');
+}
+
+my @migrated = (
+	[ 'lib/JawnOS/Controller/manager_configure5.pm', qr/JawnOS::DB->new\(dbfile => \$database\)/, 2,
+		'manager_configure5 opens the new and restored database through the adapter' ],
+	[ 'lib/JawnOS/Domain/Backup.pm', qr/JawnOS::DB->new\(dbfile => \$temporary_path\)/, 2,
+		'Backup opens both snapshot connections through the adapter' ],
+	[ 'lib/JawnOS/Domain/Doctor.pm', qr/JawnOS::DB->new\(dbfile => \$(?:database|newdb)\)/, 4,
+		'Doctor opens its scan, salvage, check and live-verification connections through the adapter' ],
+	[ 'lib/JawnOS/Domain/Records2.pm', qr/JawnOS::DB->new\(dbfile => \$old_db\)/, 1,
+		'Records2 opens the recovered snapshot through the adapter' ],
+	[ 'lib/JawnOS/Manager/Part17.pm', qr/JawnOS::DB->new\(dbfile => \$temporary_file\)/, 1,
+		'Manager/Part17 probes a merge snapshot through the adapter' ],
+);
+
+for my $entry (@migrated) {
+	my ($rel, $re, $count, $label) = @$entry;
+	my $src = slurp_src($rel);
+	unlike($src, qr/Mojo::SQLite->new/, "$rel opens no Mojo::SQLite connection directly");
+	unlike($src, qr/^use Mojo::SQLite;/m, "$rel does not import Mojo::SQLite");
+	like($src, qr/require JawnOS::DB;/, "$rel loads the adapter on demand");
+	my $open = () = $src =~ /$re/g;
+	is($open, $count, $label);
+}
+
+subtest 'JawnOS::DB adapter surface used by the migrated callers' => sub {
+	my $tmp = tempdir(CLEANUP => 1);
+	my $dbfile = "$tmp/probe.db";
+	require JawnOS::DB;
+	my $conn = JawnOS::DB->new(dbfile => $dbfile);
+	ok($conn->sqlite, 'sqlite() exposes the Mojo::SQLite handle');
+	like($conn->sqlite->dsn, qr/\Q$dbfile\E/, 'sqlite dsn names the opened file');
+	ok($conn->db, 'db() exposes the Mojo::SQLite::Database');
+	ok($conn->dbh, 'dbh() exposes the DBI handle');
+	$conn->query('create table probe (id integer primary key, v text)');
+	$conn->insert('probe', { v => 'one' });
+	my $row = $conn->query('select v from probe where id = 1')->hash;
+	is($row->{'v'}, 'one', 'insert/query round-trip through the adapter');
+	my $tx = $conn->db->begin;
+	$conn->insert('probe', { v => 'two' });
+	$tx->commit;
+	is(scalar @{ $conn->query('select * from probe')->hashes }, 2, 'db()->begin transaction guard still works');
+	eval { $conn->dbh->disconnect };
+};
 
 done_testing();

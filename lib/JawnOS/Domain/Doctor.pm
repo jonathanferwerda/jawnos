@@ -30,7 +30,6 @@ use utf8;
 
 use File::Basename ();
 use File::Temp ();
-use Mojo::SQLite;
 
 # A table or index name as a quoted SQL identifier. Names come from
 # sqlite_master, never from a person, but a quote still has to be doubled.
@@ -139,8 +138,8 @@ sub doctor_scan {
 	# Its own connection: the app's shared handle must be left exactly as it was,
 	# and a failed read on a corrupt page must not hold a read lock over the
 	# salvage that follows. Both are released when this connection closes.
-	my $scan_sql = Mojo::SQLite->new('sqlite:' . $database, sqlite_use_immediate_transaction => 0);
-	$scan_sql->options({ AutoCommit => 1 });
+	require JawnOS::DB;
+	my $scan_sql = JawnOS::DB->new(dbfile => $database);
 	my $db = $scan_sql->db;
 	# A damaged page is expected here; the eval below catches the refusal, and
 	# PrintError would put the same sentence in the log twice.
@@ -470,8 +469,8 @@ sub doctor_salvage {
 		return $out;
 	}
 
-	my $nsql = Mojo::SQLite->new('sqlite:' . $newdb, sqlite_use_immediate_transaction => 0);
-	$nsql->options({ AutoCommit => 1 });
+	require JawnOS::DB;
+	my $nsql = JawnOS::DB->new(dbfile => $newdb);
 	my $ndb = $nsql->db;
 	# A damaged page is expected; the salvage reads around it and the refusal
 	# would otherwise print for every split.
@@ -577,8 +576,8 @@ sub doctor_salvage {
 	# corrupt original attached, and integrity_check would report that database
 	# rather than the copy.
 	eval { $ndb->dbh->disconnect } if $ndb->dbh;
-	my $checksql = Mojo::SQLite->new('sqlite:' . $newdb, sqlite_use_immediate_transaction => 0);
-	$checksql->options({ AutoCommit => 1 });
+	require JawnOS::DB;
+	my $checksql = JawnOS::DB->new(dbfile => $newdb);
 	my $checkdb = $checksql->db;
 	my $check = &doctor_integrity_lines($newdb, $checkdb);
 	my $lines = $check->{'engine'};
@@ -636,10 +635,10 @@ sub doctor_salvage {
 		$copied_ok = 1;
 		1;
 	};
-	my $live = Mojo::SQLite->new('sqlite:' . $database, sqlite_use_immediate_transaction => 0);
-	$live->options({ AutoCommit => 1 });
-	my $live_check = eval { $live->db->query('pragma integrity_check')->arrays->[0]->[0] };
-	eval { $live->db->dbh->disconnect };
+	require JawnOS::DB;
+	my $live = JawnOS::DB->new(dbfile => $database);
+	my $live_check = eval { $live->query('pragma integrity_check')->arrays->[0]->[0] };
+	eval { $live->dbh->disconnect };
 	unless ($copied_ok && defined $live_check && $live_check eq 'ok') {
 		$out->{'error'} = 'could not replace the database; the original was kept'
 			. (defined $live_check ? ' (it now reports: ' . $live_check . ')' : '');

@@ -40,7 +40,6 @@ use POSIX ();
 use Fcntl qw(:flock O_CREAT O_EXCL O_WRONLY);
 use Number::Format qw/:subs/;
 use SQL::Abstract;
-use Mojo::SQLite;
 use Mojo::IOLoop;
 
 use Mojolicious::Sessions;
@@ -116,8 +115,10 @@ sub action_19406 {
 		$load_dbh->disconnect;
 	}
 	system('shred', '-u', $schema_file);
-	$sql = Mojo::SQLite->new('sqlite:' . $database);
-	$db = $sql->db;
+	require JawnOS::DB;
+	my $new_db = JawnOS::DB->new(dbfile => $database);
+	$sql = $new_db->sqlite;
+	$db = $new_db;
 	$db->query('PRAGMA cache_size = -200000');
 	$db->query('PRAGMA synchronous = NORMAL');
 	$db->query('PRAGMA mmap_size=266435456');
@@ -241,8 +242,10 @@ sub action_19489 {
 				system('shred', '-u', $database . '-shm');
 				system('shred', '-u', $database . '-wal');
 				rename($t_database, $database) or $log->error("restore: rename $t_database: $!");
-				$sql = Mojo::SQLite->new('sqlite:' . $database);
-				my $db = $sql->db;
+				require JawnOS::DB;
+				my $restore_db = JawnOS::DB->new(dbfile => $database);
+				$sql = $restore_db->sqlite;
+				my $db = $restore_db;
 
 				my $secret = &subs::decrypter($cr,&subs::db_select('security', ['credential'], { level => 1 })->hash->{credential});
 				if (secure_compare $cr, $secret) {
