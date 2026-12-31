@@ -1254,6 +1254,23 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   `$args->{'maintainer'}`: `legacy_fts_maintain` asks it first with
   `($op, $table, $args)` and skips the SQLite external-content path when it
   answers; `t/jawnql-fts-bm25.t` pins both.
+  `engine/crates/jawnql-fts/src/fts_migration.rs` adds the crate-side
+  content migration of the three legacy FTS5 tables (`notes_fts`,
+  `appointments_fts`, `jawncode_index_fts`) into the native index:
+  `FtsMigrationRow` is the content row shape (rowid plus the table's
+  indexed fields in `FtsTable::fields()` order), and
+  `FtsMigrator`/`migrate_fts_rows` index each row under its rowid — the
+  same insert the trigger performed — refuse a wrong-width row (never
+  truncate), replace a re-offered rowid (old postings retired) and keep an
+  empty row as a document with no postings. `FtsMigrationReport` records
+  the table, documents, distinct terms (`FtsIndex::term_count`), postings
+  and the `JQFTS1` segment bytes for the scorecard row; a migrated index
+  returns the same hits and scores as the trigger-maintained one (crate
+  test `migrated_notes_and_appointments_match_the_trigger_maintained_index`,
+  `cargo test -p jawnql-fts`: 45 passed). `Notes.pm::legacy_fts_old_rows`
+  with no filter now selects every content row in rowid order (the
+  migration row shape) and still narrows when a filter is given;
+  `t/jawnql-fts-bm25.t` pins both.
   `QuantizedVector::to_bytes`/`from_bytes` encode the int8 codec (min/step
   header plus one code per dimension, `encoded_len` bytes);
   `VectorIndex::serialize`/`deserialize` persist the compact codes-only
@@ -1295,9 +1312,11 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   persists the `legacy_fts_trigger_free` setting before dropping);
   `jawncode_index_fts` remains with the AgentTools/jawncode slice.
   Remaining:
-  native service FTS maintenance and the slice-11 index
-  call-site switch (the crate change feed itself — `FtsChangeFeed` folding
-  per rowid through `FtsMaintainer`, including `jawncode_index_fts` —
+  native service FTS maintenance (the service/exec side that drives
+  `FtsChangeFeed` and the jawncode hook, jobs 00000783/00000723) and the
+  slice-11 index call-site switch (the crate change feed, content
+  migration and `jawncode_index_fts` table — folded per rowid through
+  `FtsMaintainer` and migrated from the three legacy content tables —
   landed with job 00000881 above).
 - **Slice 8b cold (714, v0.1.7848):** `jawnql-cold` — columnar segments
   (dictionary/RLE/delta/bitpacked/plain by measured size), null bitmaps,

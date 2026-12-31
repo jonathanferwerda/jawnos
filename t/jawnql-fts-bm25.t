@@ -1,9 +1,12 @@
-# tests-for: engine/crates/jawnql-fts/src/lib.rs engine/crates/jawnql-fts/src/maintenance.rs lib/JawnOS/Domain/Notes.pm
+# tests-for: engine/crates/jawnql-fts/src/lib.rs engine/crates/jawnql-fts/src/maintenance.rs engine/crates/jawnql-fts/src/fts_migration.rs lib/JawnOS/Domain/Notes.pm
 # covers:    jawnql slice 5 (job 705): block-max BM25 pruning in jawnql-fts
 #            (BM25_BLOCK_SIZE/BlockMax, FtsIndex::block_max and
-#            search_block_max matching search() and pruning candidates) and
+#            search_block_max matching search() and pruning candidates),
 #            the Notes.pm native-bridge hook ($NOTES_FTS_BRIDGE / bridge opt)
-#            that lets the Guide/records reader ask the native index first.
+#            that lets the Guide/records reader ask the native index first,
+#            and the native FTS content migration of notes_fts,
+#            appointments_fts and jawncode_index_fts (FtsMigrator /
+#            migrate_fts_rows plus legacy_fts_old_rows all-content selection).
 
 use strict;
 use warnings;
@@ -28,6 +31,27 @@ sub slurp {
 my $fts = slurp($lib);
 my $notes_src = slurp($notes);
 my $maint_src = slurp("$root/engine/crates/jawnql-fts/src/maintenance.rs");
+my $mig_src = slurp("$root/engine/crates/jawnql-fts/src/fts_migration.rs");
+
+like($fts, qr/pub mod fts_migration;/, 'the native FTS migration module is public');
+like($fts, qr/pub fn term_count\(/, 'the index exposes its distinct term count');
+like($mig_src, qr/pub struct FtsMigrationRow</, 'the content row shape is public');
+like($mig_src, qr/pub enum FtsRowOutcome \{/, 'a migration row outcome is reported');
+like($mig_src, qr/pub struct FtsMigrationCounts \{/, 'the migration row counts are public');
+like($mig_src, qr/pub struct FtsMigrationReport \{/, 'the migration report is public');
+like($mig_src, qr/pub struct FtsMigrator \{/, 'the migrator is public');
+like($mig_src, qr/pub fn add_row\(/, 'one content row can be migrated');
+like($mig_src, qr/pub fn add_rows\(/, 'a batch of content rows can be migrated');
+like($mig_src, qr/pub fn migrate_fts_rows\(/, 'the one-shot migration is public');
+like($mig_src, qr/notes_fts/, 'notes_fts is named as a migrated table');
+like($mig_src, qr/appointments_fts/, 'appointments_fts is named as a migrated table');
+like($mig_src, qr/jawncode_index_fts/, 'jawncode_index_fts is named as a migrated table');
+like($mig_src, qr/FtsTable::ALL/, 'the three migrated tables are enumerated');
+like($mig_src, qr/fn migrated_notes_and_appointments_match_the_trigger_maintained_index/, 'the crate test pins migration parity with the trigger path');
+like($mig_src, qr/fn migrated_jawncode_rows_use_the_six_field_shape/, 'the crate test pins the jawncode six-field shape');
+like($mig_src, qr/fn wrong_width_rows_are_refused_and_reruns_replace_by_rowid/, 'the crate test pins refusal and rowid replacement');
+like($mig_src, qr/fn empty_migration_stays_empty/, 'the crate test pins the empty migration');
+like($maint_src, qr/pub const ALL: \[FtsTable; 3\]/, 'the maintained tables have an ALL list');
 
 like($fts, qr/pub mod maintenance;/, 'the native FTS maintenance module is public');
 like($maint_src, qr/pub enum FtsTable \{/, 'the maintained FTS tables are enumerated');
@@ -138,6 +162,39 @@ eval { subs::preload(qw(notes_fts_search notes_fts_available legacy_fts_maintain
 	is_deeply(\@calls, [ [ 'delete', 'notes', 9 ] ], 'the per-call maintainer receives the change');
 }
 
+# ---- legacy_fts_old_rows selects every content row when no filter is given ----
+{
+	require DBI;
+	require File::Temp;
+	my $dir = File::Temp::tempdir(CLEANUP => 1);
+	mkdir "$dir/database" or die "mkdir fixture database: $!";
+	my $db_file = "$dir/database/jawnos.db";
+	my $dbh = DBI->connect("dbi:SQLite:dbname=$db_file", '', '', { RaiseError => 1, PrintError => 0 });
+	$dbh->do(q{
+		create table notes (
+			uuid varchar(255) unique, timestamp varchar(255), server_time varchar(255),
+			app varchar(255), device varchar(255), text longtext, ost varchar(25),
+			category varchar(255), status varchar(255) default 'open'
+		)
+	});
+	my $ins = $dbh->prepare('insert into notes (uuid, timestamp, server_time, app, text, ost) values (?,?,?,?,?,?)');
+	$ins->execute('n1', '1700000000000', '1700000000000', 'notes', 'alpha launch notes', '');
+	$ins->execute('n2', '1700000001000', '1700000001000', 'work',  'beta budget review', '');
+	$ins->finish;
+	$dbh->disconnect;
+	$gb::database_holder = {};
+	$subs::install_dir = $dir;
+	require JawnOS::Domain::Key;
+	require JawnOS::Domain::Notes;
+	my $rows = subs::legacy_fts_old_rows('notes');
+	is(scalar(@$rows), 2, 'no filter selects every content row for migration');
+	is_deeply([ map { $_->{'_fts_rowid'} } @$rows ], [ 1, 2 ], 'rows come back in rowid order');
+	is_deeply([ map { $_->{'text'} } @$rows ], [ 'alpha launch notes', 'beta budget review' ], 'the indexed fields are selected in table order');
+	my $filtered = subs::legacy_fts_old_rows('notes', { uuid => 'n2' });
+	is(scalar(@$filtered), 1, 'a filter still narrows to matching rows');
+	is($filtered->[0]{'app'}, 'work', 'the filtered row carries its fields');
+}
+
 # Build and run the crate tests when cargo is here.
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {
@@ -149,6 +206,8 @@ SKIP: {
 	skip 'no cargo toolchain on this machine', 1 unless length $cargo;
 	my $out = `'$cargo' test --offline --manifest-path '$root/engine/Cargo.toml' -p jawnql-fts 2>&1`;
 	is($? >> 8, 0, 'cargo test -p jawnql-fts passes (including block-max bm25)') or diag($out);
+	like($out, qr/fts_migration::tests::migrated_notes_and_appointments_match_the_trigger_maintained_index \.\.\. ok/,
+		'the native FTS migration crate tests ran and passed');
 }
 
 done_testing;

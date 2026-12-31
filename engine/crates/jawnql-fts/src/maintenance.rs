@@ -47,6 +47,13 @@ pub enum FtsTable {
 }
 
 impl FtsTable {
+    /// The three maintained FTS tables.
+    pub const ALL: [FtsTable; 3] = [
+        FtsTable::Notes,
+        FtsTable::Appointments,
+        FtsTable::JawncodeIndex,
+    ];
+
     /// The content table name.
     pub fn name(self) -> &'static str {
         match self {

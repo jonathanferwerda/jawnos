@@ -435,12 +435,15 @@ sub notes_fts_search ($terms, $opts = {}) {
 	return [ map { $_->{'uuid'} } @{$rows} ];
 }
 
-# ---- trigger-free legacy FTS maintenance (jawnql slice 5 scaffold) ----------
-# The live external-content FTS5 tables are still trigger-maintained by default.
-# Key.pm's db_insert/db_update/db_delete seam is not wired to these helpers yet;
-# this is the callable maintenance/old-row/merge path for the coordinated DAL
-# shared claim, backfill tooling and tests. It issues the same external-content
-# delete+reinsert SQL the legacy triggers used, without owning SQL triggers.
+# ---- trigger-free legacy FTS maintenance (jawnql slice 5) ------------------ #
+# Trigger-free is the shipped default (job 00000893): database/schema.sql no
+# longer creates the six FTS triggers and the boot migration drops remnants
+# and persists legacy_fts_trigger_free=1, after which Key.pm's
+# db_insert/db_update/db_delete seam calls legacy_fts_maintain. An explicit 0
+# returns the migration to the legacy triggers. This is the callable
+# maintenance/old-row/merge path for the DAL, backfill tooling and tests: it
+# issues the same external-content delete+reinsert SQL the triggers used,
+# without owning SQL triggers.
 my %LEGACY_FTS = (
     notes        => { fts => 'notes_fts',        cols => [qw(text app)] },
     appointments => { fts => 'appointments_fts', cols => [qw(app file notes)] },
@@ -469,17 +472,17 @@ sub legacy_fts_available {
 sub legacy_fts_old_rows {
     my ($table, $where) = @_;
     my $c = &legacy_fts_config($table) or return [];
-    return [] unless ref $where eq 'HASH' && %$where;
+    return [] if defined $where && ref $where ne 'HASH';
     my (@w, @bind);
-    foreach my $k (sort keys %$where) {
+    foreach my $k (sort keys %{ $where || {} }) {
         next unless $k =~ /^[A-Za-z_][A-Za-z0-9_]*$/;
         my $v = $where->{$k};
         if (!defined $v) { push @w, "$k is null"; }
         else { push @w, "$k = ?"; push @bind, $v; }
     }
-    return [] unless @w;
     my $select_cols = join(', ', 'rowid AS _fts_rowid', @{$c->{cols}});
-    my $sql = qq{SELECT $select_cols FROM $table WHERE } . join(' AND ', @w);
+    my $sql = qq{SELECT $select_cols FROM $table}
+        . (@w ? ' WHERE ' . join(' AND ', @w) : ' ORDER BY rowid');
     my $rows = eval { &subs::db_raw($sql, @bind) };
     return ref $rows eq 'ARRAY' ? $rows : [];
 }
