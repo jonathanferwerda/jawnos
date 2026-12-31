@@ -3709,6 +3709,95 @@ impl<H: CapabilityHost> Vm<H> {
             }
         }
     }
+
+    /// Run one compiled [`ProgramDef`] against `caps` (the capabilities it was
+    /// compiled with). The program's structured `when` is checked against
+    /// `ctx` first; a failed condition returns `Atom("nil")` without calling
+    /// the host. Each step goes through the same closed [`AllowList`] gate as
+    /// [`Vm::run_step`]: a `ProgramStep::Call` resolves its literal/`$result`
+    /// arguments, runs the capability's `does` through `run_does`, and binds
+    /// its value when it is a top-level `let`; `fallback`/`optional`/`retry`
+    /// wrap plain calls.
+    pub fn run_program(
+        &mut self,
+        program: &ProgramDef,
+        caps: &BTreeMap<String, &CapabilityDef>,
+        ctx: &VmContext,
+    ) -> Result<CapValue, JawncodeError> {
+        if !vm_condition_ok(program.when.as_deref(), ctx) {
+            return Ok(CapValue::Atom("nil".to_string()));
+        }
+        let mut bound: BTreeMap<String, CapValue> = BTreeMap::new();
+        self.run_program_steps(&program.steps, caps, &mut bound)
+    }
+
+    fn run_program_steps(
+        &mut self,
+        steps: &[ProgramStep],
+        caps: &BTreeMap<String, &CapabilityDef>,
+        bound: &mut BTreeMap<String, CapValue>,
+    ) -> Result<CapValue, JawncodeError> {
+        let mut last = CapValue::Atom("nil".to_string());
+        for step in steps {
+            last = self.run_program_step(step, caps, bound)?;
+        }
+        Ok(last)
+    }
+
+    fn run_program_step(
+        &mut self,
+        step: &ProgramStep,
+        caps: &BTreeMap<String, &CapabilityDef>,
+        bound: &mut BTreeMap<String, CapValue>,
+    ) -> Result<CapValue, JawncodeError> {
+        match step {
+            ProgramStep::Call { capability, args, bind, .. } => {
+                let cap = caps.get(capability).ok_or_else(|| {
+                    JawncodeError::BadCapability(format!("unknown_capability:{}", capability))
+                })?;
+                let mut slots: BTreeMap<String, CapValue> = BTreeMap::new();
+                for (slot, arg) in args {
+                    let value = match arg {
+                        ProgramArg::Literal(value) => value.clone(),
+                        ProgramArg::Result(name) => bound.get(name).cloned().ok_or_else(|| {
+                            JawncodeError::MissingSlot(name.clone())
+                        })?,
+                    };
+                    slots.insert(slot.clone(), value);
+                }
+                let value = self.run_does(&cap.does, &slots)?;
+                if let Some(name) = bind {
+                    bound.insert(name.clone(), value.clone());
+                }
+                Ok(value)
+            }
+            ProgramStep::Fallback { steps } => {
+                let mut last_err: Option<JawncodeError> = None;
+                for branch in steps {
+                    match self.run_program_step(branch, caps, bound) {
+                        Ok(value) => return Ok(value),
+                        Err(error) => last_err = Some(error),
+                    }
+                }
+                Err(last_err
+                    .unwrap_or_else(|| JawncodeError::Host("fallback had no branch".into())))
+            }
+            ProgramStep::Optional { step } => match self.run_program_step(step, caps, bound) {
+                Ok(value) => Ok(value),
+                Err(_) => Ok(CapValue::Atom("nil".to_string())),
+            },
+            ProgramStep::Retry { attempts, step } => {
+                let mut last_err: Option<JawncodeError> = None;
+                for _ in 0..*attempts {
+                    match self.run_program_step(step, caps, bound) {
+                        Ok(value) => return Ok(value),
+                        Err(error) => last_err = Some(error),
+                    }
+                }
+                Err(last_err.unwrap_or_else(|| JawncodeError::Host("retry exhausted".into())))
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -4739,5 +4828,99 @@ mod tests {
         let dup = "(define-capability (c) (effect :read) (does (app \"a\" \"b\"))) (program twice (call \"c\")) (program twice (call \"c\"))";
         let err = compile_programs(dup).unwrap_err();
         assert!(format!("{}", err).contains("duplicate_program:twice"));
+    }
+
+    #[test]
+    fn program_vm_runs_steps_with_bind_fallback_optional_and_retry() {
+        let source = include_str!("../../../../t/fixtures/jawnql-jawncode-programs.jawncode");
+        let compiled = compile_source(source).unwrap();
+        let by_name: BTreeMap<String, &CapabilityDef> = compiled
+            .capabilities
+            .iter()
+            .map(|cap| (cap.name.clone(), cap))
+            .collect();
+        struct ProgramHost {
+            calls: Vec<(String, Vec<(String, CapValue)>)>,
+        }
+        impl CapabilityHost for ProgramHost {
+            fn app(
+                &mut self,
+                app: &str,
+                action: &str,
+                args: &[(String, CapValue)],
+            ) -> Result<CapValue, JawncodeError> {
+                let key = format!("{}/{}", app, action);
+                self.calls.push((key.clone(), args.to_vec()));
+                match key.as_str() {
+                    "clock/nudge" => Err(JawncodeError::Host("nudge failed".into())),
+                    "fetch/a" => Err(JawncodeError::Host("source a down".into())),
+                    "sync/now" => {
+                        // First attempt fails, second succeeds (the retry wrapper).
+                        let sync_calls =
+                            self.calls.iter().filter(|(k, _)| k == "sync/now").count();
+                        if sync_calls == 1 {
+                            Err(JawncodeError::Host("sync busy".into()))
+                        } else {
+                            Ok(CapValue::Text("synced".into()))
+                        }
+                    }
+                    "email/count" => Ok(CapValue::Text("proj-1".into())),
+                    _ => Ok(CapValue::Text(key)),
+                }
+            }
+            fn tool(
+                &mut self,
+                name: &str,
+                args: &[(String, CapValue)],
+            ) -> Result<CapValue, JawncodeError> {
+                let key = format!("tool/{}", name);
+                self.calls.push((key.clone(), args.to_vec()));
+                Ok(CapValue::Text("measured".into()))
+            }
+        }
+        let mut allow = AllowList::new();
+        allow.allow_app("email", "count");
+        allow.allow_app("clock", "nudge");
+        allow.allow_app("fetch", "a");
+        allow.allow_app("fetch", "b");
+        allow.allow_app("sync", "now");
+        allow.allow_app("ledger", "total");
+        allow.allow_tool("measure");
+        let mut vm = Vm::new(ProgramHost { calls: Vec::new() }, allow);
+        let mut ctx = VmContext::default();
+        ctx.now_ms = Some(20 * 3_600_000);
+        ctx.app_state.insert("music/enabled".to_string(), SettingValue::Bool(true));
+        let value = vm.run_program(&compiled.programs[0], &by_name, &ctx).unwrap();
+        assert_eq!(value, CapValue::Text("ledger/total".to_string()));
+        let keys: Vec<String> = vm.host().calls.iter().map(|(k, _)| k.clone()).collect();
+        assert_eq!(
+            keys,
+            vec![
+                "email/count",
+                "tool/measure",
+                "clock/nudge",
+                "fetch/a",
+                "fetch/b",
+                "sync/now",
+                "sync/now",
+                "ledger/total"
+            ],
+            "program steps run in order through the host with the wrappers"
+        );
+        let ledger_args = &vm.host().calls.last().unwrap().1;
+        assert_eq!(
+            ledger_args
+                .iter()
+                .find(|(k, _)| k == "project")
+                .map(|(_, v)| v.clone()),
+            Some(CapValue::Text("proj-1".to_string())),
+            "the let result binds into the later call's slot"
+        );
+        let mut off = Vm::new(ProgramHost { calls: Vec::new() }, AllowList::new());
+        let nil = off
+            .run_program(&compiled.programs[0], &by_name, &VmContext::default())
+            .unwrap();
+        assert_eq!(nil, CapValue::Atom("nil".to_string()));
+        assert!(off.host().calls.is_empty(), "an off when runs no step");
     }
 }

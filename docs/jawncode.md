@@ -736,7 +736,12 @@ forms compile in Rust too: `ProgramDef`/`ProgramStep`/`ProgramArg` through
 (`let` result references, plain-call `fallback`/`optional`/`retry`
 wrappers, effect least-upper-bound and fingerprint propagation), pinned by
 `t/fixtures/jawnql-jawncode-programs.{jawncode,canonical}` (Perl and Rust
-renders) and the crate's program tests. Remaining for slice 13: wiring
+renders) and the crate's program tests. The same crate's closed VM runs
+compiled programs through `Vm::run_program(program, caps, ctx)`: the
+structured `when` gates the run, calls pass through the
+`CapabilityHost`/`AllowList` gate, top-level `let` results bind into later
+`$result` arguments, and `fallback`/`optional`/`retry` wrap plain calls.
+Remaining for slice 13: wiring
 the registry store/search into the slice 5/6 service at the boundary
 (lookup opcode + FTS rows), executing compiled program steps/read
 capabilities in the service, and the Guide/voice one-call lookup there.

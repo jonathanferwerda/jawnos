@@ -124,6 +124,7 @@ like($lib, qr/pub enum ProgramStep/, 'the program step vocabulary is public');
 like($lib, qr/pub enum ProgramArg/, 'the program argument type is public');
 like($lib, qr/pub fn compile_source\(/, 'whole-source compile (capabilities + programs) is public');
 like($lib, qr/pub fn compile_programs\(/, 'program compilation is public');
+like($lib, qr/pub fn run_program\(/, 'program VM execution is public');
 like($lib, qr/program_fixture_matches_shared_canonical/, 'the shared program fixture is exercised in Rust');
 like($lib, qr/jawnql-jawncode-programs\.jawncode/, 'the Rust test reads the shared program fixture');
 
