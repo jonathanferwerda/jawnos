@@ -5,6 +5,17 @@ this file, adds the release date and the version codes that are actually
 staged, and writes it back to the release. Keep the newest release at the top
 under a dated heading; older sections stay as history.
 
+## 2026-12-30 — scripted JawnOS UI launch through the device bridge
+
+- **The device bridge can open the JawnOS UI in the chosen web engine.**
+  `DeviceService` gains a `ui.open` method (same bridge token gate): it reads
+  `args.engine` (an absent value means the own jawn-web engine), persists the
+  `web_engine` pref like the dashboard's Open card and starts
+  `JawnNativeWebActivity` for jawn-web or `JawnWebViewActivity` for the
+  WebView. A phone window with no adb transport and the system accessibility
+  service off can therefore open the real Manager page in the A8 Android host.
+  Build 1623 / 0.118.625.
+
 ## 2026-12-30 — Android app speed and battery: idle polling, screen-off WebView and startup
 
 - **Background and screen-off work stops.** `JawnWebViewActivity` cancels its

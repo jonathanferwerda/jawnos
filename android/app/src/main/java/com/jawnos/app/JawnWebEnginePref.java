@@ -81,6 +81,18 @@ public final class JawnWebEnginePref {
      * the house is installed, so first-run provisioning still runs in the
      * WebView.
      */
+    /**
+     * The engine a scripted `ui.open` launch asks for. Unlike the stored pref
+     * (where an absent value must mean the WebView so the pilot engine is
+     * never entered by accident), a scripted open with no engine named means
+     * the own jawn-web engine - the native host is what the call is for -
+     * while an explicit value is normalized like the pref.
+     */
+    public static String forOpen(String asked) {
+        if (asked == null || asked.trim().isEmpty()) return NATIVE;
+        return normalize(asked);
+    }
+
     public static boolean shouldForwardToNative(String value, boolean hasUrlExtra,
                                                 boolean hasTrustedExtra, boolean installed) {
         return isNative(value) && installed && !hasUrlExtra && !hasTrustedExtra;

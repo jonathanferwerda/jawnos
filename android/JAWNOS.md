@@ -1,3 +1,17 @@
+## Scripted UI launch in the chosen engine (2026-12-30)
+
+- **The device bridge can open the JawnOS UI in either engine.** The new
+  `ui.open` DeviceService method (same token gate as every bridge call) reads
+  `args.engine` (`jawn-web`/`jawnternet`/`native` or `webview`; an absent value
+  means the own jawn-web engine, `JawnWebEnginePref.forOpen`), persists it
+  with `JawnLauncher.setWebEngine` (the dashboard Open card's `web_engine`
+  pref) and starts `JawnNativeWebActivity` for jawn-web or
+  `JawnWebViewActivity` for the WebView. The app's own bridge can therefore
+  open the real Manager page in the A8 Android host on a phone with no adb
+  transport and the system accessibility service off (A8.1, job 00000918);
+  the pure choice is pinned by `JawnWebEnginePrefTest` in
+  `scripts/t/sensors.t`.
+
 ## The start path and idle threads cost less (Android perf slice 3, 2026-12-30)
 
 - **No app-start work on the main thread.** `JawnApplication.onCreate` ran the

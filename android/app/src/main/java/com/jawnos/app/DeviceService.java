@@ -892,6 +892,10 @@ public class DeviceService extends Service {
                 reply.put("ok", true);
                 reply.put("result", open(request.optJSONObject("args")));
             }
+            else if ("ui.open".equals(method)) {
+                reply.put("ok", true);
+                reply.put("result", openUi(request.optJSONObject("args")));
+            }
             else if ("notification.list".equals(method)) {
                 reply.put("ok", true);
                 reply.put("result", notificationList());
@@ -1532,6 +1536,37 @@ public class DeviceService extends Service {
                 result.put("opened", false);
                 result.put("error", String.valueOf(t.getMessage()));
             } catch (Throwable ignored) {}
+        }
+        return result;
+    }
+
+    /**
+     * ui.open: open the full screen JawnOS UI in the chosen web engine. The
+     * `engine` arg defaults to the own jawn-web engine
+     * (JawnWebEnginePref.forOpen); the choice is persisted like the
+     * dashboard's Open card and the matching activity starts -
+     * JawnNativeWebActivity for jawn-web (the A8 Android host) or
+     * JawnWebViewActivity for the WebView. The app's own bridge (token gate)
+     * calls this so a phone window with no adb transport and the system
+     * accessibility service off can still open the UI (A8.1, job 00000918).
+     */
+    private JSONObject openUi(JSONObject args) {
+        JSONObject result = new JSONObject();
+        try {
+            String engine = JawnWebEnginePref.forOpen(
+                args == null ? "" : args.optString("engine", ""));
+            JawnLauncher.setWebEngine(this, engine);
+            Intent intent = new Intent(this, JawnWebEnginePref.isNative(engine)
+                ? JawnNativeWebActivity.class : JawnWebViewActivity.class);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+            result.put("opened", true);
+            result.put("engine", JawnLauncher.getWebEngine(this));
+        } catch (Throwable t) {
+            try {
+                result.put("opened", false);
+                result.put("error", String.valueOf(t.getMessage()));
+            } catch (Throwable ignored) { }
         }
         return result;
     }

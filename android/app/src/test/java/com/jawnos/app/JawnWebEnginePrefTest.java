@@ -51,6 +51,19 @@ public class JawnWebEnginePrefTest {
         assertEquals("Jawnternet", JawnWebEnginePref.labelFor("jawn-web"));
     }
 
+    @Test public void scriptedOpenDefaultsToNativeAndNormalizes() {
+        // A scripted ui.open with no engine named asks for the own engine.
+        assertEquals(JawnWebEnginePref.NATIVE, JawnWebEnginePref.forOpen(null));
+        assertEquals(JawnWebEnginePref.NATIVE, JawnWebEnginePref.forOpen(""));
+        assertEquals(JawnWebEnginePref.NATIVE, JawnWebEnginePref.forOpen("  "));
+        assertEquals(JawnWebEnginePref.NATIVE, JawnWebEnginePref.forOpen("jawn-web"));
+        assertEquals(JawnWebEnginePref.NATIVE, JawnWebEnginePref.forOpen("jawnternet"));
+        assertEquals(JawnWebEnginePref.NATIVE, JawnWebEnginePref.forOpen("native"));
+        // An explicit value is normalized like the stored pref.
+        assertEquals(JawnWebEnginePref.WEBVIEW, JawnWebEnginePref.forOpen("webview"));
+        assertEquals(JawnWebEnginePref.WEBVIEW, JawnWebEnginePref.forOpen("bogus"));
+    }
+
     @Test public void onlyBareInstalledLaunchesForward() {
         // The bare UI entry (launcher icon, dashboard) forwards when the
         // own engine is chosen and the house is installed.
