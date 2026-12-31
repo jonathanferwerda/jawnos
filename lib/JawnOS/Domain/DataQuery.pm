@@ -93,11 +93,16 @@ sub data_query_run($plan, %opts) {
 		};
 	}
 
-	my ($db) = &subs::database_grabber();
+	my $db = ref $opts{'db'} ? $opts{'db'} : (&subs::database_grabber())[0];
 	return _data_query_result_error($built, 'the database is not available')
 		unless $db;
 
-	my $results = eval { $db->query($built->{'sql'}, @{ $built->{'bind'} }) };
+	my $engine = eval { $db->can('engine') ? ($db->engine // '') : '' } // '';
+	my $use_ir = ($engine eq 'jawnql' && $db->can('_run_ir')) ? 1 : 0;
+	$built->{'provenance'}{'engine'} = $use_ir ? 'jawnql' : 'sqlite';
+	my $results = $use_ir
+		? eval { $db->_run_ir($built->{'ir'}, { columns => $built->{'ir_columns'} }) }
+		: eval { $db->query($built->{'sql'}, @{ $built->{'bind'} }) };
 	return _data_query_result_error($built, 'query failed: ' . _data_query_error_text($@))
 		if $@ || !$results;
 
@@ -262,6 +267,7 @@ sub _data_query_build($plan, $opts) {
 
 	my @where;
 	my @bind;
+	my @where_ir;
 
 	# Filters
 	my $filters = $plan->{'filters'};
@@ -269,7 +275,7 @@ sub _data_query_build($plan, $opts) {
 		return _data_query_fail("'filters' must be an array")
 			unless ref $filters eq 'ARRAY';
 		for my $filter (@$filters) {
-			my $error = _data_query_filter($table, $filter, \@where, \@bind);
+			my $error = _data_query_filter($table, $filter, \@where, \@bind, \@where_ir);
 			return _data_query_fail($error) if defined $error;
 		}
 	}
@@ -296,6 +302,12 @@ sub _data_query_build($plan, $opts) {
 			my ($ok, $value) = _data_query_value($range_spec, $range->{$end});
 			return _data_query_fail($value) unless $ok;
 			push @where, $quote . ($end eq 'from' ? ' >= ?' : ' <= ?');
+			push @where_ir, {
+				type  => 'binary',
+				op    => ($end eq 'from' ? 'Ge' : 'Le'),
+				left  => { type => 'column', name => $range_col },
+				right => { type => 'literal', value => $value },
+			};
 			push @bind, $value;
 		}
 	}
@@ -330,10 +342,23 @@ sub _data_query_build($plan, $opts) {
 			push @where, _data_query_quote('app')
 				. ' IN (' . join(', ', ('?') x @allowed) . ')';
 			push @bind, @allowed;
+			my @eq = map { {
+				type  => 'binary', op => 'Eq',
+				left  => { type => 'column', name => 'app' },
+				right => { type => 'literal', value => $_ },
+			} } @allowed;
+			my $expr = shift @eq;
+			$expr = { type => 'binary', op => 'Or', left => $expr, right => $_ } for @eq;
+			push @where_ir, $expr;
 		}
 		else {
 			# An empty allowlist must read nothing, and `IN ()` is not SQL.
 			push @where, '0 = 1';
+			push @where_ir, {
+				type  => 'binary', op => 'Eq',
+				left  => { type => 'literal', value => 1 },
+				right => { type => 'literal', value => 0 },
+			};
 		}
 	}
 
@@ -342,12 +367,17 @@ sub _data_query_build($plan, $opts) {
 	push @select, map { _data_query_quote($_) } @group;
 	my @columns = @group;
 	my $alias;
+	my $agg_expr;
 	if ($metric eq 'rows') {
 		push @select, '*';
 		@columns = map { $_->{'name'} } @{ $table_spec->{'columns'} || [] };
 	}
 	elsif ($metric eq 'count') {
 		$alias = 'count';
+		$agg_expr = {
+			type => 'aggregate', kind => 'Count',
+			expr => { type => 'literal', value => 1 },
+		};
 		push @select, 'count(*) AS ' . _data_query_quote($alias);
 		push @columns, $alias;
 	}
@@ -356,12 +386,32 @@ sub _data_query_build($plan, $opts) {
 		# clamp keeps a reversed or equal pair at zero instead of subtracting a
 		# negative span; SUM skips a row whose stop is NULL (never stopped).
 		$alias = 'duration_ms';
+		# SUM(MAX(0, stop_timestamp - timestamp)): Sum over the scalar max of
+		# zero and the span, so a reversed pair contributes nothing.
+		$agg_expr = {
+			type => 'aggregate', kind => 'Sum',
+			expr => {
+				type => 'function', name => 'max', distinct => 0,
+				args => [
+					{ type => 'literal', value => 0 },
+					{
+						type  => 'binary', op => 'Sub',
+						left  => { type => 'column', name => 'stop_timestamp' },
+						right => { type => 'column', name => 'timestamp' },
+					},
+				],
+			},
+		};
 		push @select, 'SUM(MAX(0, ' . _data_query_quote('stop_timestamp') . ' - '
 			. _data_query_quote('timestamp') . ')) AS ' . _data_query_quote($alias);
 		push @columns, $alias;
 	}
 	else {
 		$alias = _data_query_alias($metric, $column);
+		$agg_expr = {
+			type => 'aggregate', kind => ucfirst($metric),
+			expr => { type => 'column', name => $column },
+		};
 		push @select, uc($metric) . '(' . _data_query_quote($column) . ') AS '
 			. _data_query_quote($alias);
 		push @columns, $alias;
@@ -403,6 +453,42 @@ sub _data_query_build($plan, $opts) {
 	# One past the limit proves whether more rows existed.
 	my @all_bind = (@bind, $limit + 1);
 
+	# Lower the validated plan to the same typed logical query IR the engine's
+	# SQL lowering and DB.pm's corpus-subset parser build. The jawnql engine
+	# runs this through the adapter's IR executor; SQLite keeps the SQL above.
+	my $where_expr;
+	for my $expr (@where_ir) {
+		$where_expr = $where_expr
+			? { type => 'binary', op => 'And', left => $where_expr, right => $expr }
+			: $expr;
+	}
+	my $ir = { plan => 'scan', table => $table, columns => [] };
+	$ir = { plan => 'filter', input => $ir, predicate => $where_expr } if $where_expr;
+	if (defined $agg_expr) {
+		my @group_ir = map { { type => 'column', name => $_ } } @group;
+		$ir = {
+			plan     => 'aggregate', input => $ir,
+			group_by => \@group_ir,
+			aggs     => [ $agg_expr ],
+		};
+		$ir = {
+			plan    => 'project',
+			input   => $ir,
+			columns => [ @group_ir, $agg_expr ],
+		};
+	}
+	if (defined $order_column) {
+		my $order_expr = (defined $alias && $order_column eq $alias)
+			? $agg_expr
+			: { type => 'column', name => $order_column };
+		$ir = {
+			plan  => 'order',
+			input => $ir,
+			keys  => [ { expr => $order_expr, desc => ($order_dir eq 'desc' ? 1 : 0) } ],
+		};
+	}
+	$ir = { plan => 'limit', input => $ir, limit => $limit + 1, offset => 0 };
+
 	return {
 		ok      => 1,
 		sql     => $sql,
@@ -410,6 +496,8 @@ sub _data_query_build($plan, $opts) {
 		columns => \@columns,
 		limit   => $limit,
 		has_app => $has_app,
+		ir        => $ir,
+		ir_columns => \@columns,
 		provenance => {
 			table   => $table,
 			metric  => $metric,
@@ -429,7 +517,8 @@ sub _data_query_build($plan, $opts) {
 
 # One filter turns into one predicate, or a named error. `in` needs an arrayref,
 # `like`/`not_like` a string, and every other op a single coerced value.
-sub _data_query_filter($table, $filter, $where, $bind) {
+sub _data_query_filter($table, $filter, $where, $bind, $where_ir) {
+	$where_ir = [] unless ref $where_ir eq 'ARRAY';
 	return 'each filter must be a hash' unless ref $filter eq 'HASH';
 	for my $key (sort keys %$filter) {
 		return "unknown filter key '$key'" unless $DATA_QUERY_FILTER_KEY{$key};
@@ -444,6 +533,7 @@ sub _data_query_filter($table, $filter, $where, $bind) {
 	return "filter on '$column' needs a value" unless exists $filter->{'value'};
 	my $value = $filter->{'value'};
 	my $quote = _data_query_quote($column);
+	my $col_ir = { type => 'column', name => $column };
 
 	if ($op eq 'in') {
 		return "filter 'in' on '$column' needs an array"
@@ -456,11 +546,20 @@ sub _data_query_filter($table, $filter, $where, $bind) {
 		}
 		if (@values) {
 			push @$where, $quote . ' IN (' . join(', ', ('?') x @values) . ')';
+			my @eq_ir = map { { type => 'binary', op => 'Eq', left => $col_ir, right => { type => 'literal', value => $_ } } } @values;
+			my $in_ir = shift @eq_ir;
+			$in_ir = { type => 'binary', op => 'Or', left => $in_ir, right => $_ } for @eq_ir;
+			push @$where_ir, $in_ir;
 			push @$bind, @values;
 		}
 		else {
 			# An empty IN list matches nothing; `IN ()` is a syntax error.
 			push @$where, '0 = 1';
+			push @$where_ir, {
+				type  => 'binary', op => 'Eq',
+				left  => { type => 'literal', value => 1 },
+				right => { type => 'literal', value => 0 },
+			};
 		}
 		return undef;
 	}
@@ -470,6 +569,12 @@ sub _data_query_filter($table, $filter, $where, $bind) {
 			if ref $value || !defined $value;
 		push @$where, $quote . ($op eq 'like' ? ' LIKE ?' : ' NOT LIKE ?');
 		push @$bind, $value;
+		my $like_ir = {
+			type  => 'binary', op => 'Like',
+			left  => $col_ir,
+			right => { type => 'literal', value => $value },
+		};
+		push @$where_ir, ($op eq 'like' ? $like_ir : { type => 'unary', op => 'Not', expr => $like_ir });
 		return undef;
 	}
 
@@ -478,6 +583,14 @@ sub _data_query_filter($table, $filter, $where, $bind) {
 	my $sql_op = $op eq '!=' ? '<>' : $op;
 	push @$where, $quote . " $sql_op ?";
 	push @$bind, $normal;
+	my $ir_op = {
+		'=' => 'Eq', '!=' => 'Ne', '<' => 'Lt', '<=' => 'Le', '>' => 'Gt', '>=' => 'Ge',
+	}->{$op};
+	push @$where_ir, {
+		type  => 'binary', op => $ir_op,
+		left  => $col_ir,
+		right => { type => 'literal', value => $normal },
+	};
 	return undef;
 }
 

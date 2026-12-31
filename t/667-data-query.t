@@ -8,16 +8,21 @@
 #            catalogue's own valid tables/columns/metrics in a bounded line, so
 #            a model corrects in one step. data_query_plan_refine moves only a
 #            previous plan's range for a bare period follow-up. Also checks the
-#            prompt block is compact and cached.
+#            prompt block is compact and cached. Also checks the validated
+#            plan lowers to the typed logical query IR (the same shapes the
+#            engine SQL lowering and JawnOS::DB's corpus-subset parser build)
+#            and that data_query_run routes that IR through a jawnql adapter
+#            while keeping the SQLite SQL fallback behind the same seam.
 
 use strict;
 use warnings;
 use utf8;
 
 use FindBin;
-use lib "$FindBin::Bin/lib", "t/lib";
+use lib "$FindBin::Bin/../lib", "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use JSON::PP ();
+use JawnOS::DB;
 use JawnOSTest;
 
 # --------------------------------------------------------------- the fixture
@@ -513,5 +518,176 @@ like( &subs::data_query_document_value($offpage)->{'error'}, qr/off-page/,
 my $doc_extract = &subs::data_query_json_extract_sql('doc', 'a.b[0]');
 my $doc_hit = &subs::db_query('SELECT ' . $doc_extract->{'sql'} . ' AS v FROM dq_document_col')->hash;
 is( $doc_hit->{'v'}, 10, 'JSON1 reads a DOCUMENT-declared column on live SQLite' );
+
+# --------------------------------------------------------------- IR lowering
+# The same validated plan lowers to the typed logical query IR the engine's
+# SQL lowering and JawnOS::DB's corpus-subset parser build. The SQLite engine
+# keeps the SQL path above; the jawnql engine runs this IR through the adapter.
+{
+	my $b = &subs::_data_query_build(
+		{ table => 'dq_appointments', metric => 'count' }, {});
+	is( $b->{'ir'}{'plan'}, 'limit', 'count lowers to an outer limit plan' );
+	is( $b->{'ir'}{'limit'}, 51, 'the IR fetches one past the default limit' );
+	is( $b->{'ir'}{'offset'}, 0, 'the IR offset is zero' );
+	my $project = $b->{'ir'}{'input'};
+	is( $project->{'plan'}, 'project', 'under the limit is the project node' );
+	my @cols = @{ $project->{'columns'} };
+	is( scalar @cols, 1, 'the project names one count column' );
+	is( $cols[0]{'type'}, 'aggregate', 'the projected column is an aggregate expression' );
+	is( $cols[0]{'kind'}, 'Count', 'the aggregate kind is Count' );
+	is( $cols[0]{'expr'}{'type'}, 'literal', 'count(*) counts a constant per row' );
+	is( $cols[0]{'expr'}{'value'}, 1, 'the constant is 1' );
+	my $aggregate = $project->{'input'};
+	is( $aggregate->{'plan'}, 'aggregate', 'the aggregate sits under the project' );
+	is_deeply( $aggregate->{'group_by'}, [], 'an ungrouped count has no group keys' );
+	is_deeply( $aggregate->{'input'}, { plan => 'scan', table => 'dq_appointments', columns => [] },
+		'and scans the needed table with every column' );
+	is_deeply( $b->{'ir_columns'}, ['count'], 'the IR result column is named count' );
+}
+
+# A grouped sum carries the group column and the aggregate in both the
+# Aggregate node and the Project, with the output names in order.
+{
+	my $b = &subs::_data_query_build({
+		table => 'dq_appointments', metric => 'sum', column => 'total', group => ['app'],
+	}, {});
+	my $project = $b->{'ir'}{'input'};
+	my $aggregate = $project->{'input'};
+	is( $aggregate->{'plan'}, 'aggregate', 'a grouped sum lowers to an Aggregate node' );
+	is_deeply( $aggregate->{'group_by'}, [ { type => 'column', name => 'app' } ], 'the group column is in the IR' );
+	is_deeply( $aggregate->{'aggs'}, [ { type => 'aggregate', kind => 'Sum', expr => { type => 'column', name => 'total' } } ],
+		'the aggregate reads the column' );
+	is_deeply( $project->{'columns'}, [
+		{ type => 'column', name => 'app' },
+		{ type => 'aggregate', kind => 'Sum', expr => { type => 'column', name => 'total' } },
+	], 'the project lists the group column then the metric' );
+	is_deeply( $b->{'ir_columns'}, [ 'app', 'sum_total' ], 'the output names are app then the alias' );
+}
+
+# The duration metric lowers to SUM(MAX(0, stop_timestamp - timestamp)).
+{
+	my $b = &subs::_data_query_build({ table => 'dq_appointments', metric => 'duration' }, {});
+	my $expr = $b->{'ir'}{'input'}{'columns'}[0];
+	is_deeply( $expr, {
+		type => 'aggregate', kind => 'Sum',
+		expr => {
+			type => 'function', name => 'max', distinct => 0,
+			args => [
+				{ type => 'literal', value => 0 },
+				{
+					type  => 'binary', op => 'Sub',
+					left  => { type => 'column', name => 'stop_timestamp' },
+					right => { type => 'column', name => 'timestamp' },
+				},
+			],
+		},
+	}, 'the duration metric is Sum of scalar max(0, stop - start)' );
+	is_deeply( $b->{'ir_columns'}, ['duration_ms'], 'the duration output column is duration_ms' );
+}
+
+# Filters, range, order and limit lower to the same predicate tree.
+{
+	my $b = &subs::_data_query_build({
+		table => 'dq_appointments', metric => 'rows',
+		filters => [
+			{ column => 'app', op => '=', value => 'alpha' },
+			{ column => 'name', op => 'not_like', value => 'x%' },
+			{ column => 'type', op => 'in', value => [ 'walk', 'run' ] },
+		],
+		range => { column => 'timestamp', from => '2026-01-06', to => '2026-01-08' },
+		order => { column => 'timestamp', dir => 'desc' },
+		limit => 2,
+	}, {});
+	is( $b->{'ir'}{'plan'}, 'limit', 'a filtered read lowers to limit' );
+	is( $b->{'ir'}{'limit'}, 3, 'the IR limit is the caller limit plus one' );
+	is( $b->{'ir'}{'input'}{'plan'}, 'order', 'order wraps the filtered read' );
+	is_deeply( $b->{'ir'}{'input'}{'keys'},
+		[ { expr => { type => 'column', name => 'timestamp' }, desc => 1 } ],
+		'the order key keeps the direction as desc' );
+	my $filter = $b->{'ir'}{'input'}{'input'};
+	is( $filter->{'plan'}, 'filter', 'the predicate is a Filter node' );
+	my $pred = $filter->{'predicate'};
+	is( $pred->{'op'}, 'And', 'the predicates combine with And' );
+	my $text = JSON::PP->new->canonical->encode($pred);
+	like( $text, qr/"op":"Eq"/, 'an = filter lowers to Eq' );
+	like( $text, qr/"name":"app"/, 'the filter names its column' );
+	like( $text, qr/"value":"alpha"/, 'the filter carries its literal' );
+	like( $text, qr/"op":"Not"/, 'not_like lowers to Not' );
+	like( $text, qr/"op":"Like"/, 'not_like wraps a Like' );
+	like( $text, qr/"op":"Or"/, 'in lowers to an Or of Eq' );
+	like( $text, qr/"op":"Ge"/, 'the range start lowers to Ge' );
+	like( $text, qr/"op":"Le"/, 'the range end lowers to Le' );
+	like( $text, qr/"value":\d{13}/, 'the range date is coerced to epoch ms' );
+	is_deeply( $b->{'ir_columns'}, [ map { $_->{'name'} } @{ &subs::data_catalog_table('dq_appointments')->{'columns'} } ],
+		'a rows read projects every catalogued column' );
+}
+
+# An app_allow row gate lowers to an Or of app Eq; an empty one reads nothing.
+{
+	my $b = &subs::_data_query_build(
+		{ table => 'dq_appointments', metric => 'count' }, { app_allow => [ 'alpha', 'beta' ] });
+	my $pred;
+	my $node = $b->{'ir'};
+	while ( ref $node eq 'HASH' ) {
+		if ( ($node->{'plan'} // '') eq 'filter' ) { $pred = $node->{'predicate'}; last }
+		$node = $node->{'input'};
+	}
+	is( $pred->{'op'}, 'Or', 'app_allow lowers to an Or of app Eq' );
+	is_deeply( $pred->{'left'},
+		{ type => 'binary', op => 'Eq', left => { type => 'column', name => 'app' }, right => { type => 'literal', value => 'alpha' } },
+		'the first allowed app is an Eq literal' );
+	my $empty = &subs::_data_query_build(
+		{ table => 'dq_appointments', metric => 'count' }, { app_allow => [] });
+	my $epred;
+	$node = $empty->{'ir'};
+	while ( ref $node eq 'HASH' ) {
+		if ( ($node->{'plan'} // '') eq 'filter' ) { $epred = $node->{'predicate'}; last }
+		$node = $node->{'input'};
+	}
+	is_deeply( $epred,
+		{ type => 'binary', op => 'Eq', left => { type => 'literal', value => 1 }, right => { type => 'literal', value => 0 } },
+		'an empty allowlist lowers to 1 = 0' );
+}
+
+# --------------------------------------------------------------- jawnql IR execution
+# On the jawnql engine data_query_run hands the lowered IR plan to the adapter's
+# IR executor instead of parsing generated SQL; the SQLite engine keeps the SQL.
+{
+	package DQIRBackend;
+	sub new { return bless { calls => [], next => [] }, shift }
+	sub push_result { my ($s, $r) = @_; push @{ $s->{next} }, $r; return $s }
+	sub run_ir { my ($s, $plan) = @_; push @{ $s->{calls} }, $plan; return shift(@{ $s->{next} }) || { rows => [] } }
+	sub calls { return @{ $_[0]{calls} } }
+}
+{
+	my $backend = DQIRBackend->new;
+	$backend->push_result( { columns => ['count'], rows => [ [ 4 ] ] } );
+	my $jdb = JawnOS::DB->new( engine => 'jawnql', backend => $backend );
+	my $res = &subs::data_query_run(
+		{ table => 'dq_appointments', metric => 'count' }, db => $jdb );
+	is( $res->{'ok'}, 1, 'the plan runs through the jawnql adapter IR path' );
+	is( $res->{'rows'}[0]{'count'}, 4, 'the IR result rows come back in the same shape' );
+	is( $res->{'provenance'}{'engine'}, 'jawnql', 'provenance records the jawnql engine' );
+	my @calls = $backend->calls;
+	is( scalar @calls, 1, 'the backend ran exactly one IR plan' );
+	is( $calls[0]{'plan'}, 'limit', 'the backend received the lowered IR plan, not SQL' );
+	is( $calls[0]{'input'}{'input'}{'plan'}, 'aggregate', 'the IR carries the aggregate node' );
+
+	$backend->push_result( { columns => [ 'app', 'count' ], rows => [ [ 'alpha', 2 ], [ 'beta', 1 ] ] } );
+	my $grouped = &subs::data_query_run(
+		{ table => 'dq_appointments', metric => 'count', group => ['app'] }, db => $jdb );
+	is( $grouped->{'row_count'}, 2, 'a grouped IR plan returns its rows' );
+	is_deeply( [ map { $_->{'app'} } @{ $grouped->{'rows'} } ], [ 'alpha', 'beta' ],
+		'the IR path fills the output columns from the plan aliases' );
+	is( $grouped->{'provenance'}{'engine'}, 'jawnql', 'the grouped read is on jawnql too' );
+}
+
+# The default SQLite adapter keeps the SQL fallback behind the same seam.
+{
+	my $sqlite = &subs::data_query_run(
+		{ table => 'dq_appointments', metric => 'count', group => ['app'] } );
+	is( $sqlite->{'provenance'}{'engine'}, 'sqlite', 'the default adapter keeps the SQLite SQL fallback' );
+	is( $sqlite->{'rows'}[0]{'app'}, 'alpha', 'the SQLite fallback still returns rows' );
+}
 
 done_testing();

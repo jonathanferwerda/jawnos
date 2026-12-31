@@ -955,6 +955,27 @@ RENAME/DROP COLUMN, DataQuery IR lowering); jobs 00000785 and 00000703 stay open
 with child gap jobs 00000962/00000963/00000964. Job 00000942 closes with this
 audit.
 
+**Slice 3 DataQuery IR lowering (2026-12-30, job 00000964, branch `agent/dataquery-lower-ir`).**
+`lib/JawnOS/Domain/DataQuery.pm` no longer reads SQLite directly: `_data_query_build`
+lowers the validated plan to the same typed logical query IR the engine's SQL
+lowering and `JawnOS::DB`'s corpus-subset parser produce - `scan` with a `filter`
+predicate tree (filters, range and the `app_allow` row gate; `in` expands to an
+`Or` of `Eq`, an empty `in` or allowlist to `Eq(1, 0)`, `not_like` to `Not(Like)`),
+an `aggregate` node (`Count` over a literal 1 for `count(*)`, `Sum`/`Avg`/`Min`/`Max`
+over a column, and `Sum(max(0, stop_timestamp - timestamp))` for `duration`) with
+`group_by`, a `project` over the group columns and the metric, `order` (a `desc`
+flag) and a `limit` of `limit + 1`. `data_query_run` runs that IR through the
+`JawnOS::DB` adapter's IR executor when the adapter's engine is `jawnql` (`_run_ir`,
+with the output aliases in the meta columns), while the default SQLite engine keeps
+the generated SQL path behind the same adapter seam until the slice-10 cutover; a
+`db` option lets a caller hand in the adapter, and provenance records the engine.
+`data_query_sql` still returns the SQL/bind for the fallback and inspection.
+`t/667-data-query.t` pins the lowering (count, grouped sum, duration,
+filters/range/order/limit, app_allow) and a fake `run_ir` backend proving the
+jawnql adapter path receives the IR plan and the SQLite path stays on SQL. This
+closes the DataQuery gap named by the slice 3 acceptance audit (job 00000942); the
+concrete jawnql backend transport (job 00000954) and live-schema parity remain.
+
 **Slice 3 hot-query streaming increment (2026-12-30, job 00000962, partial).**
 `jawnql-exec` streams borrowed rows through scan/filter/project/limit/sort
 (`scan_filter`, `materialize_borrowed`), stops a `Limit` once offset+count rows
