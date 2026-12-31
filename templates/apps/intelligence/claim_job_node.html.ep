@@ -3,7 +3,8 @@
 <% my $n = (ref $node eq 'HASH') ? $node : {}; %>
 <% my @kids = grep { ref $_ eq 'HASH' } @{ (ref $n->{'children'} eq 'ARRAY') ? $n->{'children'} : [] }; %>
 <% my $status = $n->{'status'} // 'open'; %>
-<li class="claim_slice" data-job-id="<%= $n->{'id'} %>" data-thread="<%= $n->{'thread'} // '' %>" data-host="<%= $n->{'host'} // '' %>">
+<% my $phase = lc($status) eq 'done' ? 'done' : (lc($status) =~ /^(claimed|planning|building|testing)$/ ? 'active' : 'open'); %>
+<li class="claim_slice" data-job-id="<%= $n->{'id'} %>" data-phase="<%= $phase %>" data-thread="<%= $n->{'thread'} // '' %>" data-host="<%= $n->{'host'} // '' %>">
 	<button type="button" class="claim_slice_open" data-job-id="<%= $n->{'id'} %>" hint="<%= &subs::ui('Open this slice') %>">
 		<% if (defined $n->{'order'}) { %><span class="claim_slice_order" hint="<%= &subs::ui('Order') %>"><%= $n->{'order'} %></span><% } %>
 		<span class="wb_id"><%= $n->{'id'} %></span>

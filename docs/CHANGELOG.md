@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8294 - IDE Claims Progress: two-line project header on mobile, modal fit and slice status filter
 - v0.1.8293 - sync: index mcp_calls and code_index_calls uuid - the pull merge's per-row uuid lookup scanned 130k rows (Migrations.pm), burning a core for ~80s per pull. Also fixes the power_bucket/watermark stall followup diagnosis. Jawn-Job: 00001006
 - v0.1.8292 - Progress detail modal: Fit the screen and group slices by phase
 - v0.1.8291 - jawnql S9 (00000954): coding_minion selects JawnQL Minion backend (minion_backend/database_engine) with SQLite coding-queue fallback

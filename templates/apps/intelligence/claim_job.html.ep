@@ -83,6 +83,14 @@ my %phase_label = (
 	<div class="claim_job_cols">
 		<section class="claim_job_col claim_job_col_slices" aria-label="<%= &subs::ui('Slices') %>">
 			<div class="claim_job_section_head"><%= &subs::ui('Slices') %> <span class="claim_job_section_count"><%= scalar @kids %></span></div>
+			<% if (@kids) { %>
+			<div class="claim_job_filter" role="group" aria-label="<%= &subs::ui('Filter slices by status') %>">
+				<button type="button" class="claim_job_filter_chip is_active" data-slice-filter="all" aria-pressed="true"><%= &subs::ui('All') %> <span class="claim_job_filter_count"><%= scalar @kids %></span></button>
+				<button type="button" class="claim_job_filter_chip" data-slice-filter="active" aria-pressed="false"><%= &subs::ui('In progress') %> <span class="claim_job_filter_count"><%= scalar @{ $phase_bucket{'active'} || [] } %></span></button>
+				<button type="button" class="claim_job_filter_chip" data-slice-filter="open" aria-pressed="false"><%= &subs::ui('Open') %> <span class="claim_job_filter_count"><%= scalar @{ $phase_bucket{'open'} || [] } %></span></button>
+				<button type="button" class="claim_job_filter_chip" data-slice-filter="done" aria-pressed="false"><%= &subs::ui('Done') %> <span class="claim_job_filter_count"><%= scalar @{ $phase_bucket{'done'} || [] } %></span></button>
+			</div>
+			<% } %>
 			<% if (!@kids) { %>
 			<div class="claim_job_no_slices intelligence_sub"><%= &subs::ui('No slices yet') %></div>
 			<% } else { %>

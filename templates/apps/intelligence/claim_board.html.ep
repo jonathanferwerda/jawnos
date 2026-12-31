@@ -365,11 +365,14 @@ my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_to
 			<% my $pid = $pj->{'id'}; my $done = $pj->{'__done'}; my $active = $pj->{'__active'}; my $open = $pj->{'__open'}; my $total = $pj->{'__total'}; my $pct = $total > 0 ? int($done * 100 / $total + 0.5) : 0; my $pst = lc($pj->{'status'} // 'open'); my $pgroup = $pj->{'__group'}; my $vote = $pj->{'vote'} // ''; my $pprio = $job_priority->($pj); my $pkey = $pprio ? $pprio->{'key'} : 'none'; my $priority = $pprio ? 30 + $pprio->{'rank'} : ($vote eq 'up' ? 2 : $vote eq 'down' ? 0 : 1); my $eff_status = $pj->{'__done_all'} ? 'done' : $pst; %>
 			<div class="claim_progress_project<%= $pj->{'__done_all'} ? ' claim_progress_project_done' : '' %>" data-project-id="<%= $pid %>" data-sort-id="<%= $pid %>" data-status-group="<%= $pgroup %>" data-priority-level="<%= $pkey %>" data-type="<%= join(' ', @{ $job_type_keys->($pj) }) %>" data-date="<%= $pj->{'created_at'} // 0 %>" data-updated="<%= $prog_upd->($pj) %>" data-priority="<%= $priority %>" data-search="<%= $prog_blob->($pj) %>">
 				<div class="claim_progress_project_head claim_graph_node" data-job-id="<%= $pid %>" data-job-detail="<%= $pid %>" data-thread="<%= $pj->{'thread'} // '' %>" data-host="<%= $pj->{'host'} // '' %>" data-status="<%= $pst %>" data-status-group="<%= $pgroup %>" data-priority-level="<%= $pkey %>" data-type="<%= join(' ', @{ $job_type_keys->($pj) }) %>" data-date="<%= $pj->{'created_at'} // 0 %>" data-updated="<%= $prog_upd->($pj) %>" data-priority="<%= $priority %>" data-search="<%= $search_blob->($pj) %>" role="button" tabindex="0">
+					<span class="claim_progress_head_line claim_progress_head_top">
 					<span class="claim_progress_kind" hint="<%= &subs::ui('Root job') %>" aria-label="<%= &subs::ui('Root job') %>"><%= &subs::ui('Root') %></span>
 					<span class="wb_id"><%= $pid %></span>
 					<span class="claim_job_status claim_job_status_<%= $eff_status %>"><%= $eff_status %></span>
 					<% if ($pprio) { %><span class="claim_priority_chip claim_priority_<%= $pprio->{'key'} %>" hint="<%= &subs::ui('Priority') %>"><%= $pprio->{'label'} %></span><% } %>
 					<span class="claim_progress_title"><%= $prog_name->($pj->{'title'}) %></span>
+					</span>
+					<span class="claim_progress_head_line claim_progress_head_bottom">
 					<span class="claim_progress_updated" title="<%= &subs::ui('Last worked on') %>"><%= &subs::ui('last') %> <%= $prog_upd->($pj) > 0 ? $dur->(int(time - $prog_upd->($pj)/1000)) : '' %></span>
 					<span class="claim_progress_ratio"><%= $done %> / <%= $total %></span>
 					<span class="claim_progress_pct"><%= $pct %>%</span>
@@ -378,6 +381,7 @@ my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_to
 						<button type="button" class="ide_claim_vote<%= $vote eq 'up' ? ' is_up' : '' %>" data-job-id="<%= $pid %>" data-vote="up" data-current-vote="<%= $vote %>" aria-pressed="<%= $vote eq 'up' ? 'true' : 'false' %>" hint="<%= &subs::ui('Thumbs up') %>" aria-label="<%= &subs::ui('Thumbs up') %>">▲</button>
 						<button type="button" class="ide_claim_vote<%= $vote eq 'down' ? ' is_down' : '' %>" data-job-id="<%= $pid %>" data-vote="down" data-current-vote="<%= $vote %>" aria-pressed="<%= $vote eq 'down' ? 'true' : 'false' %>" hint="<%= &subs::ui('Thumbs down') %>" aria-label="<%= &subs::ui('Thumbs down') %>">▼</button>
 						<button type="button" class="ide_claim_trash" data-job-id="<%= $pid %>" hint="<%= &subs::ui('Remove this job') %>" aria-label="<%= &subs::ui('Remove this job') %>">🗑</button>
+					</span>
 					</span>
 				</div>
 				<div class="claim_progress_bar_row">

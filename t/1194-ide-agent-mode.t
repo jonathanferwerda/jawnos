@@ -257,6 +257,12 @@ like($audit_board, qr/class="claim_progress_claimed"/, 'the claimed-by meta span
 like($ide, qr/\.claim_progress_project\.is_collapsed \.claim_progress_bar_row \.claim_progress_meta \.claim_progress_claimed \{[^}]*text-overflow:ellipsis;/, 'a collapsed project ellipsises a long claimed-by name');
 like($ide, qr/\@media \(max-width:480px\)/, 'a narrow collapsed project hides its secondary header detail');
 like($ide, qr/\.claim_progress_collapse/, 'the collapse toggle is styled');
+like($ide, qr/\.claim_progress_head_line \{ display:contents; \}/, 'the progress header line groups keep the desktop flex row');
+like($ide, qr/\@media \(max-width:620px\)[\s\S]{0,300}\.claim_progress_project_head \.claim_progress_head_line \{[^}]*flex:0 0 100%;/, 'a narrow progress project header wraps to two lines');
+like($audit_board, qr/claim_progress_head_top/, 'the project header groups its badge, status and title on the top line');
+like($audit_board, qr/claim_progress_head_bottom/, 'the project header groups its time, counts and actions on the bottom line');
+like($js, qr/function ideClaimSliceFilterApply\b/, 'the detail modal has a slice status filter applier');
+like($js, qr/data-slice-filter/, 'the slice filter chips are handled in the IDE script');
 # --- Claims and Progress carry the same search/filter/sort tools -------------
 like($audit_board, qr/data-panel-filter-bar="claims"/, 'the Claims panel has a filter bar');
 like($audit_board, qr/data-panel-filter-bar="progress"/, 'the Progress panel has a filter bar');

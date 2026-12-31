@@ -109,7 +109,7 @@ parent; pass `--allow-duplicate` to post anyway.
   stamps `land` so the landing queue authority pushes to it the same way. Coverage: the target
   scan in `t/464-intelligence-app.t` and the template wiring in
   `t/1194-ide-agent-mode.t`.
-- A node shows its ancestors and full body, with the **Slices column** rendering the slices banded by phase — In progress, Not started, Done — in slice order with their order badge, status chip and ETA, and the **Details column** listing the brief, Done when, Verify, Paths, order, dependencies, source, estimate/actual, thread and who claimed or completed it. Any child or ancestor opens its own detail; Close clears the modal. The card is a fixed-height overlay (only the body scrolls, with the action bar pinned to the foot), the same fit the Messaging overlay gets, so the modal never runs past the screen; on a narrow window it stacks. The modal stays people-first: the slice tree is beside the facts, not buried behind an expander.
+- A node shows its ancestors and full body, with the **Slices column** rendering the slices banded by phase — In progress, Not started, Done — in slice order with their order badge, status chip and ETA, and the **Details column** listing the brief, Done when, Verify, Paths, order, dependencies, source, estimate/actual, thread and who claimed or completed it. Any child or ancestor opens its own detail; Close clears the modal. The card is a fixed-height overlay (only the body scrolls, with the action bar pinned to the foot), the same fit the Messaging overlay gets, so the modal never runs past the screen; the body's own children keep their natural height so the whole slice tree scrolls inside the card, and on a narrow window it stacks. Above the phase bands a filter row switches the slices between All, In progress (claimed, planning, building, testing), Open and Done, keeping a parent visible when a matching sub-slice is shown. The modal stays people-first: the slice tree is beside the facts, not buried behind an expander.
 - The modal layout: two columns (Slices | Details) inside `claim_job.html.ep`, phase bands and order badges in `claim_job_node.html.ep`, and bounded-card/sticky-action styles in `templates/ide.html.ep`; coverage in `t/2144-roadmap-slices.t` and `t/464-intelligence-app.t`.
 - The board payload stays bounded: `intelligence_claim_board` returns at most
   800 characters of body and no prompt text; the detail route is the only place
@@ -153,7 +153,10 @@ read is added and the 3-second poll swap keeps it current.
   done/total bar and counts, its percentage, its job id, a last-worked-on time
   and its ⋯ menu, votes and trash can sit on one line, the bar beside the done,
   in progress and open counts on the next, and no slice tree is rendered
-  inline — the slices live in the detail modal. The card is sorted most
+  inline — the slices live in the detail modal. On a narrow screen (620px and
+  under) the card header wraps to two lines: the badge, job id, status, priority
+  and title above the last-worked-on time, done/total, percentage and action
+  buttons, so the card stays inside the pane. The card is sorted most
   recently worked on first by default (the `data-updated` time the browser
   sorts by, with `data-sort-id` as the final tie-break), with Priority, Job #
   and Newest/Oldest as alternatives.

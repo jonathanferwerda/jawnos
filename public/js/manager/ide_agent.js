@@ -2983,6 +2983,44 @@ $(document).on('click', '.claim_slice_open, .claim_job_ancestor', function (e) {
 	ideClaimDetailOpen($(this).attr('data-job-id'), $(this).closest('.wind'));
 });
 
+// The modal's phase chips filter its slice tree: All, In progress, Open or Done.
+// A slice whose own phase does not match stays visible when a matching
+// descendant is shown, so the path to a matching sub-slice is kept.
+function ideClaimSlicePhaseFilter(slice, filter) {
+	var selfMatch = filter === 'all' || ($(slice).attr('data-phase') || 'open') === filter;
+	var anyKid = false;
+	$(slice).children('.claim_slice_children').children('.claim_slice').each(function () {
+		if (ideClaimSlicePhaseFilter(this, filter)) { anyKid = true; }
+	});
+	var show = selfMatch || anyKid;
+	$(slice).toggle(show);
+	return show;
+}
+function ideClaimSliceFilterApply(box, filter) {
+	filter = filter || 'all';
+	box.find('.claim_job_phase_band').each(function () {
+		var band = $(this);
+		var any = false;
+		band.children('.claim_slice_tree').children('.claim_slice').each(function () {
+			if (ideClaimSlicePhaseFilter(this, filter)) { any = true; }
+		});
+		band.toggle(any);
+	});
+}
+$(document).on('click', '.claim_job_filter_chip', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	var btn = $(this);
+	var box = btn.closest('#ide_claim_detail');
+	if (!box.length) { return; }
+	var filter = btn.attr('data-slice-filter') || 'all';
+	box.find('.claim_job_filter_chip').each(function () {
+		var on = ($(this).attr('data-slice-filter') || '') === filter;
+		$(this).toggleClass('is_active', on).attr('aria-pressed', on ? 'true' : 'false');
+	});
+	ideClaimSliceFilterApply(box, filter);
+});
+
 // The selector must be assigned before the delegated binding below: a var
 // hoists its declaration, not its value, so a later assignment would bind as a
 // plain document handler and the menu would never open on a card.
