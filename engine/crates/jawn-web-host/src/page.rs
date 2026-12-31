@@ -187,8 +187,8 @@ pub struct Page {
     input_layout_recomputes: u64,
     input_doc_us: u64,
     input_boxes_us: u64,
-    /// Shared "a rAF callback is executing" marker; the input thread sets the
-    /// runtime interrupt when input arrives during a rAF callback.
+    /// Shared "a rAF or timer callback is executing" marker; the input thread
+    /// sets the runtime interrupt when input arrives during either callback.
     raf_active: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// The last scene build's phase timings (microseconds): image preload, DOM
     /// snapshot and layout+scene, so a click's DOM rebuild names its hot phase
@@ -1693,16 +1693,42 @@ impl Page {
         let timers_start = Instant::now();
         for id in self.timers.take_due_limited(now_ms, budget) {
             budget = budget.saturating_sub(1);
-            let interval_ms = self.timers.interval_ms(id).unwrap_or(0) as u32;
+            let interval = self.timers.interval_ms(id);
+            let interval_ms = interval.unwrap_or(0) as u32;
             let timer_start = Instant::now();
+            if let Some(flag) = &self.raf_active {
+                flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
             let outcome = crate::containment::contain("timer", || {
                 runtime.call_global("__jawn_timer_due", &[JsValue::Number(id as f64)])
             });
+            if let Some(flag) = &self.raf_active {
+                flag.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
             let took_us = timer_start.elapsed().as_micros() as u64;
             if took_us > profile.slow_timer_us {
                 profile.slow_timer_us = took_us;
                 profile.slow_timer_id = id as u32;
                 profile.slow_timer_interval_ms = interval_ms;
+            }
+            let interrupted = runtime
+                .interrupt_handle()
+                .map(|handle| handle.load(std::sync::atomic::Ordering::SeqCst))
+                .unwrap_or(false);
+            if interrupted && matches!(&outcome, Ok(Err(_)) | Err(_)) {
+                if let Some(handle) = runtime.interrupt_handle() {
+                    handle.store(false, std::sync::atomic::Ordering::SeqCst);
+                }
+                if interval.is_none() {
+                    let _ = self.timers.set_timer(id, 0, false);
+                }
+                break;
+            }
+            if interval.is_none() {
+                let _ = runtime.call_global(
+                    "__jawn_timer_complete",
+                    &[JsValue::Number(id as f64)],
+                );
             }
             match outcome {
                 Ok(Ok(_)) => {
@@ -1910,10 +1936,10 @@ impl Page {
     /// the page is idle/hidden and can sleep with zero frames.
     ///
     /// A live socket or an in-flight XHR makes the page active: the loop wakes
-    /// immediately while an XHR fetches/streams or a socket connects/closes, and
-    /// polls an open socket every `ASYNC_POLL_MS` so incoming messages reach the
-    /// page without a timer. A hidden page sleeps until its next timer so an
-    /// occluded view costs no wakeups.
+    /// immediately for queued/streaming XHR or socket connect/close work, and
+    /// polls background fetches and open sockets every `ASYNC_POLL_MS` so
+    /// incoming messages reach the page without a timer. A hidden page sleeps
+    /// until its next timer so an occluded view costs no wakeups.
     pub fn next_wakeup_ms(&self) -> Option<u64> {
         let timer = self.timers.next_deadline();
         if !self.is_visible() {
@@ -1924,9 +1950,10 @@ impl Page {
             .lock()
             .ok()
             .and_then(|animations| animations.next_frame_ms());
-        let immediate = self.xhr.has_pending() || self.websockets.needs_immediate_pump();
-        let open_socket = self.websockets.has_open_socket();
-        let deadline = if immediate || open_socket {
+        let immediate = self.xhr.needs_immediate_pump()
+            || self.websockets.needs_immediate_pump();
+        let async_poll = self.xhr.needs_async_poll() || self.websockets.has_open_socket();
+        let deadline = if immediate || async_poll {
             let now = self.timers.now();
             let poll = if immediate {
                 now

@@ -587,9 +587,20 @@ fn page_worker_runs_js_on_its_own_thread_and_prioritizes_input() {
         );
         std::thread::sleep(Duration::from_millis(5));
     }
-    let order = worker
-        .eval("globalThis.__order.join(',')", Duration::from_secs(2))
-        .unwrap();
+    let timer_deadline = Instant::now() + Duration::from_secs(5);
+    let order = loop {
+        let order = worker
+            .eval("globalThis.__order.join(',')", Duration::from_secs(2))
+            .unwrap();
+        if order.split(',').filter(|item| *item == "t").count() >= 1 {
+            break order;
+        }
+        assert!(
+            Instant::now() < timer_deadline,
+            "no timer ran after input: {order}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    };
     let click_pos = order
         .split(',')
         .position(|item| item == "click")
@@ -852,6 +863,88 @@ fn raf_preemption_serves_input_during_a_long_frame_and_rearms_a_loop_that_resche
     assert!(
         frames >= 1,
         "the preempted animation was not re-armed (frames={frames})"
+    );
+    worker.shutdown();
+}
+
+#[test]
+fn timer_preemption_serves_input_and_rearms_a_one_shot() {
+    use jawn_web::{PageWorker, PageWorkerConfig};
+    use std::time::Instant;
+
+    const PAGE: &str = r#"<html><body><div id="hit" style="width:200px;height:200px">x</div>
+<script>
+  globalThis.__clicked = 0;
+  globalThis.__timers = 0;
+  function busy(ms) { var end = Date.now() + ms; while (Date.now() < end) {} }
+  setTimeout(function () { busy(1200); globalThis.__timers += 1; }, 0);
+  document.getElementById('hit').addEventListener('click', function () { globalThis.__clicked = 1; });
+</script></body></html>"#;
+    let mut config = PageWorkerConfig::new(
+        PAGE.to_string(),
+        "https://box.jawnos.test/manager".to_string(),
+        "jawnjs".to_string(),
+        true,
+        false,
+        320,
+        240,
+    );
+    config.max_callbacks_per_slice = 1;
+    let mut worker = PageWorker::spawn(config);
+    worker.wait_ready(Duration::from_secs(20)).expect("worker ready");
+    assert!(worker.interrupt_ready(), "runtime exposes an interrupt handle");
+    let waiting = Instant::now();
+    while !worker.raf_active() {
+        assert!(
+            waiting.elapsed() < Duration::from_secs(2),
+            "the long timer callback never started"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let started = Instant::now();
+    for pressed in [true, false] {
+        worker.send_input(jawn_ui::InputEvent::PointerButton {
+            x: 10,
+            y: 10,
+            button: jawn_ui::PointerButton::Left,
+            pressed,
+        });
+    }
+    let deadline = Instant::now() + Duration::from_millis(600);
+    let mut clicked = false;
+    while Instant::now() < deadline {
+        if worker
+            .eval("String(globalThis.__clicked)", Duration::from_millis(800))
+            .unwrap_or_default()
+            == "1"
+        {
+            clicked = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let latency = started.elapsed().as_millis();
+    assert!(clicked, "the click did not preempt the 1200 ms timer");
+    assert!(
+        latency < 600,
+        "click waited {latency} ms behind the timer callback"
+    );
+    let deadline = Instant::now() + Duration::from_secs(4);
+    let mut timers = 0u32;
+    while Instant::now() < deadline {
+        timers = worker
+            .eval("String(globalThis.__timers)", Duration::from_millis(1500))
+            .unwrap_or_default()
+            .parse()
+            .unwrap_or(0);
+        if timers >= 1 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        timers >= 1,
+        "the preempted one-shot timer was not re-armed (timers={timers})"
     );
     worker.shutdown();
 }

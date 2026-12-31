@@ -1378,7 +1378,7 @@ impl Network {
             .clear();
     }
 
-    fn take_request_headers(&self) -> HeaderMap {
+    pub(crate) fn take_request_headers(&self) -> HeaderMap {
         std::mem::take(
             &mut *self
                 .pending_request_headers
@@ -1587,7 +1587,34 @@ impl Network {
             .ok_or_else(|| NetError::InvalidUrl(page_url.to_string()))?;
         let resolved = resolve_url(page_url, target)
             .ok_or_else(|| NetError::InvalidUrl(target.to_string()))?;
-        self.fetch_resolved(page_url, &page_origin, &resolved, init, cookies, now, None)
+        self.fetch_resolved(page_url, &page_origin, &resolved, init, cookies, now, None, None)
+    }
+
+    /// Fetch with headers captured when an async request was submitted, so a
+    /// later page-supplied header remains queued for the next fetch.
+    pub(crate) fn fetch_with_captured_headers(
+        &self,
+        page_url: &str,
+        target: &str,
+        init: &RequestInit,
+        cookies: &CookieJar,
+        now: u64,
+        headers: HeaderMap,
+    ) -> Result<HttpResponse, NetError> {
+        let page_origin = parse_origin(page_url)
+            .ok_or_else(|| NetError::InvalidUrl(page_url.to_string()))?;
+        let resolved = resolve_url(page_url, target)
+            .ok_or_else(|| NetError::InvalidUrl(target.to_string()))?;
+        self.fetch_resolved(
+            page_url,
+            &page_origin,
+            &resolved,
+            init,
+            cookies,
+            now,
+            None,
+            Some(headers),
+        )
     }
 
     /// Fetch like `fetch`, delivering response body chunks as the transport
@@ -1614,6 +1641,7 @@ impl Network {
             cookies,
             now,
             Some(&mut sink),
+            None,
         )
     }
 
@@ -1626,6 +1654,7 @@ impl Network {
         cookies: &CookieJar,
         now: u64,
         mut stream: Option<&mut dyn FnMut(&[u8])>,
+        captured_headers: Option<HeaderMap>,
     ) -> Result<HttpResponse, NetError> {
         let mut url = start_url.to_string();
         let trimmed_method = init.method.trim();
@@ -1636,7 +1665,7 @@ impl Network {
         };
         let mut body = init.body.clone();
         let mut base_headers = init.headers.clone();
-        let queued = self.take_request_headers();
+        let queued = captured_headers.unwrap_or_else(|| self.take_request_headers());
         for (name, value) in queued.iter() {
             base_headers.insert(name, value);
         }

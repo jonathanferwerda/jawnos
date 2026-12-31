@@ -9,6 +9,7 @@
 //! for each event (`readystatechange`, `progress`, `load`, `error`, `loadend`).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -602,7 +603,9 @@ struct XhrState {
     cookies: CookieJar,
     page_url: String,
     /// Async send requests waiting for their first pump (body, started_at).
-    queued: BTreeMap<u32, (Option<Vec<u8>>, u64)>,
+    queued: BTreeMap<u32, (Option<Vec<u8>>, u64, HeaderMap)>,
+    /// Background fetches whose results are polled by the next pump.
+    fetching: BTreeMap<u32, Receiver<Result<HttpResponse, NetError>>>,
     /// Millisecond send time per pending request for timeouts.
     started_ms: BTreeMap<u32, u64>,
     /// Requests still streaming or waiting on the transport.
@@ -620,10 +623,57 @@ impl Default for XhrState {
             cookies: CookieJar::new(),
             page_url: String::new(),
             queued: BTreeMap::new(),
+            fetching: BTreeMap::new(),
             started_ms: BTreeMap::new(),
             pending: BTreeSet::new(),
             handlers: BTreeMap::new(),
         }
+    }
+}
+
+fn apply_fetch_result(
+    state: &mut XhrState,
+    id: u32,
+    result: Result<HttpResponse, NetError>,
+    events: &mut Vec<(String, &'static str)>,
+) {
+    state.fetching.remove(&id);
+    let handler = state.handlers.get(&id).cloned();
+    let mut remove = false;
+    if let Some(request) = state.requests.get_mut(&id) {
+        match result {
+            Ok(response) => {
+                let empty = response.body.is_empty();
+                request.response = Some(response);
+                request.error = None;
+                request.received = 0;
+                request.ready_state = XhrReadyState::HeadersReceived;
+                emit_event(events, &handler, "readystatechange");
+                if empty {
+                    request.ready_state = XhrReadyState::Done;
+                    emit_event(events, &handler, "readystatechange");
+                    emit_event(events, &handler, "load");
+                    emit_event(events, &handler, "loadend");
+                    remove = true;
+                }
+            }
+            Err(error) => {
+                request.response = None;
+                request.error = Some(error.to_string());
+                request.received = 0;
+                request.ready_state = XhrReadyState::Done;
+                emit_event(events, &handler, "readystatechange");
+                emit_event(events, &handler, "error");
+                emit_event(events, &handler, "loadend");
+                remove = true;
+            }
+        }
+    } else {
+        remove = true;
+    }
+    if remove {
+        state.pending.remove(&id);
+        state.started_ms.remove(&id);
     }
 }
 
@@ -638,11 +688,29 @@ impl XhrHub {
         XhrHub::default()
     }
 
-    /// Whether any async request is queued or still streaming, so the host
-    /// loop keeps pumping even when the page has no timers scheduled.
+    /// Whether any async request is queued, fetching or still streaming.
     pub fn has_pending(&self) -> bool {
         let state = self.lock();
         !state.queued.is_empty() || !state.pending.is_empty()
+    }
+
+    /// Whether the next pump has queued or streaming work to advance now.
+    pub fn needs_immediate_pump(&self) -> bool {
+        let state = self.lock();
+        !state.queued.is_empty()
+            || state
+                .pending
+                .iter()
+                .any(|id| !state.fetching.contains_key(id))
+    }
+
+    /// Whether the host should poll a background fetch result soon.
+    pub fn needs_async_poll(&self) -> bool {
+        let state = self.lock();
+        state
+            .pending
+            .iter()
+            .any(|id| state.fetching.contains_key(id))
     }
 
     fn lock(&self) -> MutexGuard<'_, XhrState> {
@@ -670,6 +738,7 @@ impl XhrHub {
     pub fn open(&self, id: u32, method: &str, url: &str) -> Result<(), NetError> {
         let mut state = self.lock();
         state.queued.remove(&id);
+        state.fetching.remove(&id);
         state.started_ms.remove(&id);
         state.pending.remove(&id);
         state.handlers.remove(&id);
@@ -801,9 +870,15 @@ impl XhrHub {
             request.error = None;
             request.received = 0;
         }
-        state
-            .queued
-            .insert(id, (body.map(|value| value.as_bytes().to_vec()), now));
+        let queued_headers = state.network.take_request_headers();
+        state.queued.insert(
+            id,
+            (
+                body.map(|value| value.as_bytes().to_vec()),
+                now,
+                queued_headers,
+            ),
+        );
         state.started_ms.insert(id, now_ms);
         state.pending.insert(id);
         Ok(())
@@ -836,8 +911,30 @@ impl XhrHub {
         let mut events: Vec<(String, &'static str)> = Vec::new();
         {
             let mut state = self.lock();
+            let completed: Vec<(u32, Result<HttpResponse, NetError>)> = state
+                .fetching
+                .iter()
+                .filter_map(|(id, receiver)| match receiver.try_recv() {
+                    Ok(result) => Some((*id, result)),
+                    Err(TryRecvError::Empty) => None,
+                    Err(TryRecvError::Disconnected) => Some((
+                        *id,
+                        Err(NetError::Transport(
+                            "XHR fetch worker disconnected".to_string(),
+                        )),
+                    )),
+                })
+                .collect();
+            let mut completed_ids = BTreeSet::new();
+            for (id, result) in completed {
+                completed_ids.insert(id);
+                apply_fetch_result(&mut state, id, result, &mut events);
+            }
             let ids: Vec<u32> = state.pending.iter().copied().collect();
             for id in ids {
+                if completed_ids.contains(&id) || state.fetching.contains_key(&id) {
+                    continue;
+                }
                 let handler = state.handlers.get(&id).cloned();
                 let timed_out = {
                     let timeout = state
@@ -852,6 +949,7 @@ impl XhrHub {
                 };
                 if timed_out {
                     state.queued.remove(&id);
+                    state.fetching.remove(&id);
                     state.started_ms.remove(&id);
                     state.pending.remove(&id);
                     if let Some(request) = state.requests.get_mut(&id) {
@@ -865,7 +963,7 @@ impl XhrHub {
                     }
                     continue;
                 }
-                if let Some((body, queued_now)) = state.queued.remove(&id) {
+                if let Some((body, queued_now, queued_headers)) = state.queued.remove(&id) {
                     let network = state.network.clone();
                     let cookies = state.cookies.clone();
                     let page_url = state.page_url.clone();
@@ -891,43 +989,19 @@ impl XhrHub {
                     } else {
                         Credentials::SameOrigin
                     };
-                    let result = network.fetch(&page_url, &url, &init, &cookies, queued_now);
-                    let mut remove = false;
-                    if let Some(request) = state.requests.get_mut(&id) {
-                        match result {
-                            Ok(response) => {
-                                let empty = response.body.is_empty();
-                                request.response = Some(response);
-                                request.error = None;
-                                request.received = 0;
-                                request.ready_state = XhrReadyState::HeadersReceived;
-                                emit_event(&mut events, &handler, "readystatechange");
-                                if empty {
-                                    request.ready_state = XhrReadyState::Done;
-                                    emit_event(&mut events, &handler, "readystatechange");
-                                    emit_event(&mut events, &handler, "load");
-                                    emit_event(&mut events, &handler, "loadend");
-                                    remove = true;
-                                }
-                            }
-                            Err(error) => {
-                                request.response = None;
-                                request.error = Some(error.to_string());
-                                request.received = 0;
-                                request.ready_state = XhrReadyState::Done;
-                                emit_event(&mut events, &handler, "readystatechange");
-                                emit_event(&mut events, &handler, "error");
-                                emit_event(&mut events, &handler, "loadend");
-                                remove = true;
-                            }
-                        }
-                    } else {
-                        remove = true;
-                    }
-                    if remove {
-                        state.pending.remove(&id);
-                        state.started_ms.remove(&id);
-                    }
+                    let (sender, receiver) = std::sync::mpsc::channel();
+                    std::thread::spawn(move || {
+                        let result = network.fetch_with_captured_headers(
+                            &page_url,
+                            &url,
+                            &init,
+                            &cookies,
+                            queued_now,
+                            queued_headers,
+                        );
+                        let _ = sender.send(result);
+                    });
+                    state.fetching.insert(id, receiver);
                     continue;
                 }
                 let mut remove = false;
@@ -996,6 +1070,7 @@ impl XhrHub {
     pub fn abort(&self, id: u32) {
         let mut state = self.lock();
         state.queued.remove(&id);
+        state.fetching.remove(&id);
         state.started_ms.remove(&id);
         state.pending.remove(&id);
         state.handlers.remove(&id);
@@ -1007,6 +1082,7 @@ impl XhrHub {
     pub fn remove(&self, id: u32) {
         let mut state = self.lock();
         state.queued.remove(&id);
+        state.fetching.remove(&id);
         state.started_ms.remove(&id);
         state.pending.remove(&id);
         state.handlers.remove(&id);
@@ -1373,6 +1449,30 @@ mod tests {
         (hub, requests, cookies)
     }
 
+    fn pump_until_state(
+        hub: &XhrHub,
+        runtime: &mut RecordingRuntime,
+        id: u32,
+        state: XhrReadyState,
+        chunk: usize,
+    ) -> Result<usize, JsError> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            if hub.ready_state(id) == state {
+                return Ok(0);
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "XHR did not reach {state:?}"
+            );
+            let result = hub.pump(runtime, chunk);
+            if result.is_err() {
+                return result;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
     #[test]
     fn xhr_sends_request_and_exposes_response_state() {
         let (hub, requests, _cookies) =
@@ -1449,6 +1549,43 @@ mod tests {
     }
 
     #[test]
+    fn xhr_async_fetch_runs_off_the_pump_thread_and_polls_for_results() {
+        use crate::net::{HttpRequest, Transport};
+
+        struct SlowTransport;
+        impl Transport for SlowTransport {
+            fn send(&mut self, _request: &HttpRequest) -> Result<HttpResponse, NetError> {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                Ok(response(200, &[], "ok"))
+            }
+        }
+
+        let network = Network::with_transport(SlowTransport);
+        let cookies = CookieJar::new();
+        let hub = XhrHub::new();
+        hub.configure(&network, &cookies, "https://example.com/app");
+        let id = hub.create();
+        hub.open(id, "GET", "/slow").unwrap();
+        hub.send_async(id, None, 100).unwrap();
+        let mut runtime = RecordingRuntime::new();
+
+        let started = std::time::Instant::now();
+        hub.pump(&mut runtime, 4).unwrap();
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(100),
+            "the first pump waited for the network"
+        );
+        assert_eq!(hub.ready_state(id), XhrReadyState::Opened);
+        assert!(hub.needs_async_poll());
+        assert!(!hub.needs_immediate_pump());
+
+        pump_until_state(&hub, &mut runtime, id, XhrReadyState::Done, 4).unwrap();
+        assert_eq!(hub.response_text(id), "ok");
+        assert!(!hub.needs_async_poll());
+        assert!(!hub.needs_immediate_pump());
+    }
+
+    #[test]
     fn xhr_async_streaming_pumps_chunks_and_events() {
         let (hub, requests, _cookies) = configured_hub(vec![response(
             200,
@@ -1475,7 +1612,7 @@ mod tests {
         hub.send_async(id, None, 100).unwrap();
         assert_eq!(hub.ready_state(id), XhrReadyState::Opened);
 
-        assert!(hub.pump(&mut runtime, 4).unwrap() > 0);
+        pump_until_state(&hub, &mut runtime, id, XhrReadyState::HeadersReceived, 4).unwrap();
         assert_eq!(hub.ready_state(id), XhrReadyState::HeadersReceived);
         assert_eq!(hub.response_text(id), "");
 
@@ -1510,7 +1647,7 @@ mod tests {
         let id = hub.create();
         hub.open(id, "GET", "/stream").unwrap();
         hub.send_async(id, None, 100).unwrap();
-        hub.pump(&mut runtime, 4).unwrap();
+        pump_until_state(&hub, &mut runtime, id, XhrReadyState::HeadersReceived, 4).unwrap();
         assert_eq!(hub.ready_state(id), XhrReadyState::HeadersReceived);
         hub.abort(id);
         assert_eq!(hub.ready_state(id), XhrReadyState::Unsent);
@@ -1535,7 +1672,7 @@ mod tests {
         hub.open(id, "GET", "/missing").unwrap();
         hub.set_handler(id, "xhr_probe");
         hub.send_async(id, None, 100).unwrap();
-        hub.pump(&mut runtime, 4).unwrap();
+        pump_until_state(&hub, &mut runtime, id, XhrReadyState::Done, 4).unwrap();
         assert_eq!(hub.ready_state(id), XhrReadyState::Done);
         assert_eq!(hub.status(id), 0);
         assert!(hub.error(id).is_some());
@@ -1582,12 +1719,24 @@ mod tests {
         hub.open(second, "GET", "/two").unwrap();
         hub.set_handler(second, "xhr_ok");
         hub.send_async(second, None, 100).unwrap();
-        let error = hub.pump(&mut runtime, 64).unwrap_err();
-        assert!(error.message.contains("boom"), "{}", error.message);
-        // The first pump only reaches HeadersReceived; the next one delivers
-        // the bodies, where the throwing handler comes first in id order.
-        let error = hub.pump(&mut runtime, 64).unwrap_err();
-        assert!(error.message.contains("boom"), "{}", error.message);
+        let mut errors = Vec::new();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while hub.ready_state(first) != XhrReadyState::Done
+            || hub.ready_state(second) != XhrReadyState::Done
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "XHR sibling requests did not finish"
+            );
+            if let Err(error) = hub.pump(&mut runtime, 64) {
+                errors.push(error.message);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(
+            errors.iter().any(|message| message.contains("boom")),
+            "{errors:?}"
+        );
         let events = events.lock().unwrap().clone();
         assert!(events.iter().any(|event| event == "load"), "{events:?}");
         assert_eq!(
@@ -1648,7 +1797,15 @@ mod tests {
         hub.set_timeout(id, 100).unwrap();
         hub.set_handler(id, "xhr_probe");
         hub.send_async_at(id, None, 100, 1000).unwrap();
-        hub.pump_at(&mut runtime, 2, 1050).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while hub.ready_state(id) != XhrReadyState::HeadersReceived {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "XHR did not reach HeadersReceived"
+            );
+            hub.pump_at(&mut runtime, 2, 1050).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
         assert_eq!(hub.ready_state(id), XhrReadyState::HeadersReceived);
         hub.pump_at(&mut runtime, 2, 1100).unwrap();
         assert_eq!(hub.ready_state(id), XhrReadyState::Done);

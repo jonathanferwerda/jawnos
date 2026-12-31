@@ -7467,4 +7467,10 @@ A same-day audit of the 2026-12-28 jawn-web landings (computed-style caching v0.
 
 - **Named the phase:** `Page::scene_build_breakdown` records `(preload, DOM snapshot, layout+scene)` microseconds and `StyleCache::miss_us` / `Page::style_cache_miss_us` the CSS cascade. On a 400-row Manager-shaped synthetic page after a `display:none` toggle (debug build): 117 ms layout+scene, 17 ms cascade, 0.4 ms snapshot; with text 84 ms vs 17 ms empty, so text measurement dominated.
 - **Text fast path:** the live host installs no real font stack, so `UiTextEngine::width` now measures a whole line with one `jawn_ui::text_size` call instead of a `text_size` + `String` per glyph (84 → 61 ms for 400 text divs, debug); `glyph_advance` uses a stack buffer. `scene`, `frame`, `scene_with_canvas_slots` and `scene_with_canvas_slots_and_boxes` snapshot the DOM once and reuse it for the image preload. Tests: `a47_real_page` `scene_rebuild_breakdown_names_the_hot_phase_after_a_display_toggle`, `jawn-web-text` width test, `t/2298-jawn-web-perf-p4-mousemove-rebuild.t`.
-- **Still open:** the layout walk on DOM-changing clicks (incremental rebuild / skipping an out-of-flow hidden layer) and the first-mousemove dispatch; the XHR pump stall is job 00000983. Details in `docs/engine-a-compatibility.md` ("jawn-web P4").
+- **Still open:** the layout walk on DOM-changing clicks (incremental rebuild / skipping an out-of-flow hidden layer) and the first-mousemove dispatch; the XHR pump stall implementation and live measurement are recorded below (job 00000983). Details in `docs/engine-a-compatibility.md` ("jawn-web P4").
+
+### jawn-web async XHR and timer input preemption (2026-12-30, job 00000983)
+
+- **Background XHR:** `XhrHub::pump_at` moves queued async fetches off the input thread and polls completed results; `Page::next_wakeup_ms` distinguishes immediate queued/streaming pumps from `ASYNC_POLL_MS` fetch waits.
+- **Timer preemption:** input can interrupt a long timer callback; one-shot timers are rearmed, and the JS shim retains callbacks only until non-interrupted completion.
+- **Verification:** `jawn-web-net` 162 passed, `jawn-web-shims` 20 passed, `a47_real_page` 15 passed. Live Manager `JAWN_WEB_TRACE=1` before/after measurements remain pending; see `docs/engine-a-compatibility.md`.
