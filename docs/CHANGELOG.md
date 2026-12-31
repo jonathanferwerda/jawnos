@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8198 - jawnql scorecard: dated testability PASS verdict for tonight's 785/783 increments (job 00000785)
 - v0.1.8197 - utility: settings adoption and migration model (Slice F6)
 - v0.1.8196 - jawnql slice 6 closure: service acceptance verified (job 00000783) docs/jawnql.md adds the slice-6 verification note: ops tools, Hello handshake, OS-random tokens, zeroizing/handler-held house key, local client auth, foreground Power/state seam, --shun-file, and jawnqld staging are landed and pinned (t/jawnql-service.t 178/178, t/jawnql-daemon-smoke.t 24/24); only IrQuery (slice 3) and the outside-repo Android wrapper remain. Jawn-Job: 00000783
 - v0.1.8195 - jawnql-cold: add collection enablement policy

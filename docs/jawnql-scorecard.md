@@ -422,3 +422,24 @@ round-trip/lookup failure; pinned by the `jawnql-bench` crate test and
 `t/jawnql-scorecard.t`. The slice 6b table row above stays the SQLite baseline
 cell; the automated `--compare-sqlite --slice 6b --record` pass over a live DB
 copy remains for the scorecard harness.
+
+**Testability check (2026-12-30 ~19:38 EST, job 00000785 final slice, trunk
+`bdc22d750`): PASS.** Run on current trunk for tonight's increments
+(785 parser/planner/exec, 783 service auth):
+
+- `cargo test -p jawnql-sql-parser -p jawnql-planner -p jawnql-exec -p jawnql-service`
+  — all suites green (exec 39, planner 34, service 55+7+7+5+2 across its
+  test binaries, parser 7 unit + 6 dialect; 0 failures).
+- `perl scripts/jawnql_differential.pl --check` — ok: SQLite baseline
+  matches `t/fixtures/jawnql-differential.json` (53 cases, 5 error cases,
+  12 schema probes).
+- `perl scripts/run_tests.pl t/jawnql-scorecard.t t/jawnql-differential.t`
+  — PASS, 2 files / 240 assertions.
+
+Gap recorded honestly: no new measured jawnql scorecard row was recorded
+in this check — the `--compare-sqlite --record` bench pass over a live DB
+copy (repeat/writes sampling against the release CLI) was not rerun
+tonight; the last measured slice 3 cell remains the bench remainder row
+above (13/21 supported query hashes match, 0 errors). The testability
+verdict above covers correctness/differential evidence for tonight's
+increments, not fresh speed/power/storage measurements.
