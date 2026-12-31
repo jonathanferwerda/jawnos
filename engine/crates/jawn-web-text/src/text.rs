@@ -212,7 +212,9 @@ impl TextEngine for UiTextEngine {
     }
 
     fn glyph_advance(&self, ch: char, scale: i32) -> i32 {
-        (jawn_ui::text_size(&ch.to_string(), 1).0 + 1) * scale.max(1)
+        let mut buffer = [0u8; 4];
+        let encoded = ch.encode_utf8(&mut buffer);
+        (jawn_ui::text_size(encoded, 1).0 + 1) * scale.max(1)
     }
 
     fn space_width(&self, scale: i32) -> i32 {
@@ -220,6 +222,18 @@ impl TextEngine for UiTextEngine {
     }
 
     fn width(&self, text: &str, scale: i32) -> i32 {
+        // The bitmap mono metrics are linear in scale, so one
+        // `jawn_ui::text_size` call measures a whole line: the same sum as
+        // shaping each glyph and adding its advance, without a per-character
+        // `text_size` call and `String` allocation (job 00000981: text
+        // measurement was most of a DOM-change scene rebuild).
+        let scale = scale.max(1);
+        if !text
+            .chars()
+            .any(|ch| matches!(ch, '\u{200b}' | '\u{00ad}' | '\u{feff}' | '\u{00a0}'))
+        {
+            return jawn_ui::text_size(text, scale).0;
+        }
         let cleaned = Self::measure_text(text);
         cleaned
             .split('\n')
@@ -227,12 +241,7 @@ impl TextEngine for UiTextEngine {
                 if line.is_empty() {
                     0
                 } else {
-                    let advances: i32 = self
-                        .shape(line, scale)
-                        .iter()
-                        .map(|glyph| glyph.advance)
-                        .sum();
-                    (advances - scale.max(1)).max(0)
+                    jawn_ui::text_size(line, scale).0
                 }
             })
             .max()
@@ -648,6 +657,46 @@ mod tests {
             engine.split_to_fit("foo\u{00ad}bar", 1, width),
             Some(("foo-".to_string(), "bar".to_string()))
         );
+    }
+
+    #[test]
+    fn ui_engine_width_fast_path_matches_glyph_sum_across_scales_and_specials() {
+        let engine = engine();
+        for text in [
+            "ab",
+            "hello world",
+            "line one\nline two longer",
+            "a\u{00a0}b",
+            "a\u{200b}b",
+            "  ",
+            "",
+        ] {
+            for scale in [1, 2, 3] {
+                let mut expected = 0;
+                let cleaned: String = text
+                    .chars()
+                    .filter(|ch| !matches!(ch, '\u{200b}' | '\u{00ad}' | '\u{feff}'))
+                    .map(|ch| if ch == '\u{00a0}' { ' ' } else { ch })
+                    .collect();
+                if !cleaned.is_empty() {
+                    for line in cleaned.split('\n') {
+                        if line.is_empty() {
+                            continue;
+                        }
+                        let advances: i32 = line
+                            .chars()
+                            .map(|ch| (jawn_ui::text_size(&ch.to_string(), 1).0 + 1) * scale)
+                            .sum();
+                        expected = expected.max(advances - scale);
+                    }
+                }
+                assert_eq!(
+                    engine.width(text, scale),
+                    expected,
+                    "width({text:?}, {scale})"
+                );
+            }
+        }
     }
 
     #[test]

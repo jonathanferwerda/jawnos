@@ -1107,6 +1107,9 @@ pub struct StyleCache {
     pub hits: u64,
     /// Lookups that had to run the CSS cascade (diagnostics/tests).
     pub misses: u64,
+    /// Microseconds spent running the CSS cascade on cache misses
+    /// (diagnostics/tests; job 00000981).
+    pub miss_us: u64,
 }
 
 impl StyleCache {
@@ -1969,11 +1972,14 @@ impl<'a> Layout<'a> {
         let mut style = match cached {
             Some(style) => style,
             None => {
+                let compute_start = std::time::Instant::now();
                 let style = compute_style(element, ancestors, parent, self.sheet);
+                let compute_us = compute_start.elapsed().as_micros() as u64;
                 if let Some(cache) = self.style_cache {
                     if element.dom_node != 0 {
                         if let Ok(mut guard) = cache.lock() {
                             guard.misses += 1;
+                            guard.miss_us += compute_us;
                             guard.styles.insert(element.dom_node, style.clone());
                         }
                     }

@@ -190,6 +190,12 @@ pub struct Page {
     /// Shared "a rAF callback is executing" marker; the input thread sets the
     /// runtime interrupt when input arrives during a rAF callback.
     raf_active: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// The last scene build's phase timings (microseconds): image preload, DOM
+    /// snapshot and layout+scene, so a click's DOM rebuild names its hot phase
+    /// (job 00000981).
+    scene_preload_us: std::sync::atomic::AtomicU64,
+    scene_doc_us: std::sync::atomic::AtomicU64,
+    scene_layout_us: std::sync::atomic::AtomicU64,
 }
 
 /// Best-effort local timezone offset in minutes east of UTC (the host's zone).
@@ -350,6 +356,9 @@ impl Default for Page {
             input_doc_us: 0,
             input_boxes_us: 0,
             raf_active: None,
+            scene_preload_us: std::sync::atomic::AtomicU64::new(0),
+            scene_doc_us: std::sync::atomic::AtomicU64::new(0),
+            scene_layout_us: std::sync::atomic::AtomicU64::new(0),
         }
     }
 }
@@ -422,6 +431,9 @@ impl Page {
             input_doc_us: 0,
             input_boxes_us: 0,
             raf_active: None,
+            scene_preload_us: std::sync::atomic::AtomicU64::new(0),
+            scene_doc_us: std::sync::atomic::AtomicU64::new(0),
+            scene_layout_us: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
@@ -658,8 +670,8 @@ impl Page {
     pub fn scene(&self, width: i32, height: i32) -> Scene {
         self.set_viewport(width, height);
         self.prepare_style_cache(width, height);
-        self.preload_page_images();
         let document = self.document();
+        self.preload_page_images_for(&document);
         let sheet = self.filtered_stylesheet(width, height);
         let overrides = self.sample_css_animations(&document);
         crate::layout::render_scene_with_filtered_stylesheet_and_style_cache(
@@ -679,8 +691,8 @@ impl Page {
     pub fn frame(&self, width: i32, height: i32) -> FrameBuffer {
         self.set_viewport(width, height);
         self.prepare_style_cache(width, height);
-        self.preload_page_images();
         let document = self.document();
+        self.preload_page_images_for(&document);
         let sheet = self.filtered_stylesheet(width, height);
         let overrides = self.sample_css_animations(&document);
         layout::render_frame_with_filtered_stylesheet_and_style_cache(
@@ -705,8 +717,8 @@ impl Page {
     ) -> (Scene, Vec<layout::CanvasPlacement>) {
         self.set_viewport(width, height);
         self.prepare_style_cache(width, height);
-        self.preload_page_images();
         let document = self.document();
+        self.preload_page_images_for(&document);
         let sheet = self.filtered_stylesheet(width, height);
         let overrides = self.sample_css_animations(&document);
         layout::render_scene_with_filtered_stylesheet_and_style_cache(
@@ -734,12 +746,17 @@ impl Page {
         Vec<crate::layout::ElementBox>,
         Document,
     ) {
+        use std::sync::atomic::Ordering::Relaxed;
         self.set_viewport(width, height);
         self.prepare_style_cache(width, height);
-        self.preload_page_images();
+        let doc_start = Instant::now();
         let document = self.document();
+        self.scene_doc_us
+            .store(doc_start.elapsed().as_micros() as u64, Relaxed);
+        self.preload_page_images_for(&document);
         let sheet = self.filtered_stylesheet(width, height);
         let overrides = self.sample_css_animations(&document);
+        let layout_start = Instant::now();
         let (scene, slots, boxes) =
             layout::render_scene_and_boxes_with_filtered_stylesheet_and_style_cache(
                 &document,
@@ -751,6 +768,8 @@ impl Page {
                 Some(&overrides),
                 Some(self.style_cache.as_ref()),
             );
+        self.scene_layout_us
+            .store(layout_start.elapsed().as_micros() as u64, Relaxed);
         (scene, slots, boxes, document)
     }
 
@@ -796,12 +815,33 @@ impl Page {
     /// Fetch and decode this page's `<img src>` images into the shared cache,
     /// advertising the WebP sidecar so icon-set SVGs arrive as decoded rasters.
     pub fn preload_page_images(&self) -> usize {
+        if self.loaded_page_url().is_none() {
+            return 0;
+        }
+        let document = self.document();
+        self.preload_page_images_for(&document)
+    }
+
+    /// Like [`Self::preload_page_images`], reusing a DOM snapshot the caller
+    /// already took so a scene rebuild does not snapshot the DOM twice
+    /// (job 00000981).
+    fn preload_page_images_for(&self, document: &Document) -> usize {
         let Some(url) = self.loaded_page_url() else {
             return 0;
         };
-        let document = self.document();
         self.image_cache
-            .preload_document(&url, &document, &self.network, &self.cookies)
+            .preload_document(&url, document, &self.network, &self.cookies)
+    }
+
+    /// The last scene build's phase timings in microseconds: `(image preload,
+    /// document snapshot, layout+scene)` (job 00000981).
+    pub fn scene_build_breakdown(&self) -> (u64, u64, u64) {
+        use std::sync::atomic::Ordering::Relaxed;
+        (
+            self.scene_preload_us.load(Relaxed),
+            self.scene_doc_us.load(Relaxed),
+            self.scene_layout_us.load(Relaxed),
+        )
     }
 
     /// Advance the page's CSS animation timeline to `now_ms` and return the
@@ -1026,6 +1066,15 @@ impl Page {
                 let cache = poison.into_inner();
                 (cache.hits, cache.misses)
             }
+        }
+    }
+
+    /// Microseconds spent in the computed-style cascade so far
+    /// (diagnostics/tests; job 00000981).
+    pub fn style_cache_miss_us(&self) -> u64 {
+        match self.style_cache.lock() {
+            Ok(cache) => cache.miss_us,
+            Err(poison) => poison.into_inner().miss_us,
         }
     }
 

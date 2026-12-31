@@ -940,3 +940,63 @@ fn raf_preemption_keeps_a_loop_that_reschedules_before_painting_running() {
     worker.shutdown();
 }
 
+
+/// Job 00000981: a DOM-only scene rebuild after an inline `display` change
+/// (the screensaver hide) reports its phase breakdown so the hot phase is
+/// named instead of guessed (run with `--nocapture` to see the numbers).
+#[test]
+fn scene_rebuild_breakdown_names_the_hot_phase_after_a_display_toggle() {
+    use std::time::Instant;
+
+    let mut css = String::from("<style>body{margin:0} div{display:block;height:20px}");
+    for i in 0..400 {
+        css.push_str(&format!(
+            ".card-{i}{{color:#{0:02x}{1:02x}{2:02x};padding:{3}px}} #row-{i}{{margin-top:{4}px}}",
+            i % 255,
+            (i * 7) % 255,
+            (i * 13) % 255,
+            i % 5,
+            i % 3
+        ));
+    }
+    css.push_str("</style>");
+    let mut html = String::from("<html><head>");
+    html.push_str(&css);
+    html.push_str("</head><body>");
+    for i in 0..400 {
+        html.push_str(&format!(
+            "<div id=\"row-{i}\" class=\"card-{c}\">row {i} text here</div>",
+            c = i % 50
+        ));
+    }
+    html.push_str(
+        "<div id=\"layer\" style=\"position:fixed;left:0;top:0;width:1366px;height:738px;display:block\">screensaver</div>",
+    );
+    html.push_str("</body></html>");
+    let mut page = Page::parse(&html);
+    let mut cache = jawn_web::SceneCache::new();
+    let mut frame = jawn_ui::FrameBuffer::new(1366, 738);
+    cache.paint_frame(&mut page, 1366, 738, &mut frame);
+    let layer = page.dom.get_element_by_id("layer").expect("layer");
+    page.dom
+        .set_attribute(layer, "style", "display:none")
+        .expect("hide layer");
+    let style_before = page.style_cache_stats();
+    let style_us_before = page.style_cache_miss_us();
+    let start = Instant::now();
+    cache.paint_frame(&mut page, 1366, 738, &mut frame);
+    let total_us = start.elapsed().as_micros() as u64;
+    let (preload_us, doc_us, layout_us) = page.scene_build_breakdown();
+    let style_after = page.style_cache_stats();
+    let style_us = page.style_cache_miss_us() - style_us_before;
+    eprintln!(
+        "p4 scene rebuild after display toggle: total_us={total_us} preload_us={preload_us} doc_us={doc_us} layout_us={layout_us} cascade_us={style_us} style_hits={} style_misses={}",
+        style_after.0 - style_before.0,
+        style_after.1 - style_before.1
+    );
+    assert!(cache.is_cached());
+    assert!(
+        style_after.1 > style_before.1,
+        "the display change invalidated the style cache"
+    );
+}
