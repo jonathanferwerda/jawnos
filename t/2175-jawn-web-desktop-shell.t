@@ -58,6 +58,11 @@ like($tests, qr/def test_proxy_forwards_authenticated_get_and_rewrites_location/
 like($tests, qr/def test_capability_record_publishes_the_honest_floor_and_withdraws_shims/,
     'and the capability floor with the section 4 shim withdrawal');
 
+like($adapter, qr/def refresh_session\(self\):/,
+    'the shell can re-mint its Manager session after an upstream 401 (00000966)');
+like($adapter, qr/if status == 401 and not refreshed and shell\.refresh_session\(\):/,
+    'and the proxy retries a 401 once with the refreshed session');
+
 my $py = `cd "$root" && python3 -m unittest discover -s desktop/tests -p 'test_jawn_web_shell.py' 2>&1`;
 is($? >> 8, 0, 'the jawn-web desktop shell python tests pass') or diag($py);
 like($py, qr/OK/, 'the adapter unittest ran');

@@ -226,7 +226,10 @@ that says "not ready yet" and keeps the previously saved engine
 
 **jawn-web desktop shell adapter (2026-12-25, job 00000248):**
 `desktop/jawnos_desktop/jawn_web_shell.py` is the shell `jawnos-desktop
---engine jawn-web` dispatches to. It fetches the Manager page through the
+--engine jawn-web` dispatches to. A long-lived view whose session cookie
+lapses is refreshed: the loopback proxy retries an upstream 401 once after
+`Shell.refresh_session` re-mints the session from the stored ticket
+(2026-12-30, job 00000966). It fetches the Manager page through the
 desktop's own ticket session (`qt_shell.ticket_candidates`/`manager_url`, the
 same login the Qt and WebKitGTK shells use), serves it to the staged
 `perl/web/jawn-web host` process through a loopback HTTP proxy that adds the

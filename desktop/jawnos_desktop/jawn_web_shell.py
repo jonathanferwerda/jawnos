@@ -773,24 +773,35 @@ class _ProxyHandler(http.server.BaseHTTPRequestHandler):
         body = self.rfile.read(length) if length else None
         headers = upstream_headers(self.headers, shell.upstream,
                                    len(body) if body is not None else None)
-        request = urllib.request.Request(target, data=body, headers=headers,
-                                         method=method)
-        opener = shell.no_redirect_opener()
-        if opener is None:
-            self._fail(502, b"jawn-web proxy: no Manager session\n")
-            return
-        try:
-            with opener.open(request, timeout=30) as response:
-                payload = response.read(64 * 1024 * 1024)
-                status = int(getattr(response, "status", 200) or 200)
-                resp_headers = list(response.headers.items())
-        except urllib.error.HTTPError as error:
-            payload = error.read(64 * 1024 * 1024)
-            status = int(error.code or 500)
-            resp_headers = list(error.headers.items()) if error.headers else []
-        except Exception as exc:  # noqa: BLE001
-            self._fail(502, ("jawn-web proxy: %s\n" % exc).encode("utf-8"))
-            return
+        refreshed = False
+        while True:
+            request = urllib.request.Request(target, data=body, headers=headers,
+                                             method=method)
+            opener = shell.no_redirect_opener()
+            if opener is None:
+                self._fail(502, b"jawn-web proxy: no Manager session\n")
+                return
+            try:
+                with opener.open(request, timeout=30) as response:
+                    payload = response.read(64 * 1024 * 1024)
+                    status = int(getattr(response, "status", 200) or 200)
+                    resp_headers = list(response.headers.items())
+            except urllib.error.HTTPError as error:
+                payload = error.read(64 * 1024 * 1024)
+                status = int(error.code or 500)
+                resp_headers = list(error.headers.items()) if error.headers else []
+            except Exception as exc:  # noqa: BLE001
+                self._fail(502, ("jawn-web proxy: %s\n" % exc).encode("utf-8"))
+                return
+            # A long-lived view can outlive its session cookie; re-mint the
+            # session from the stored ticket once and retry the request
+            # (job 00000966).
+            if status == 401 and not refreshed and shell.refresh_session():
+                refreshed = True
+                target = shell.upstream + parsed.path + (
+                    ("?" + parsed.query) if parsed.query else "")
+                continue
+            break
         self.send_response(status)
         for key, value in resp_headers:
             low = key.lower()
@@ -1082,6 +1093,7 @@ class Shell:
         self._server = None
         self._thread = None
         self._no_redirect = None
+        self._session_lock = threading.Lock()
 
     def no_redirect_opener(self):
         """The session opener with redirects disabled (for proxy replies)."""
@@ -1091,6 +1103,34 @@ class Shell:
             handlers.append(_NoRedirect())
             self._no_redirect = urllib.request.build_opener(*handlers)
         return self._no_redirect
+
+    def refresh_session(self):
+        """Re-mint the Manager session from the stored ticket after a 401.
+
+        A long-lived jawn-web view can outlive its session cookie while the
+        stored login ticket is still valid (job 00000966). login_session()
+        mints a fresh cookie jar and only returns a live session (its /manager
+        XHR check passed); an unchanged or expired ticket leaves the current
+        opener in place. Returns True when the session was replaced.
+        """
+        with self._session_lock:
+            try:
+                opener, jar, base = login_session(self.jawn_dir)
+            except Exception:
+                return False
+            if not opener or not len(jar):
+                return False
+            try:
+                if not manager_session_ok(opener, base.rstrip("/"), 6.0):
+                    return False
+            except Exception:
+                return False
+            self.opener = opener
+            self.jar = jar
+            if base:
+                self.upstream = base.rstrip("/")
+            self._no_redirect = None
+            return True
 
     def start_proxy(self):
         self._server = _ProxyServer(self)
