@@ -3977,6 +3977,15 @@ compiled for Android.
   `ime_composition_and_input_events_reach_js_listeners`,
   `ime_composes_commits_edits_and_handles_keys`, `ime_probe_passes_on_the_host`
   and `t/2133-jawn-web-a8-five-slices.t`.
+- **A8.3 background input-suppression regression landed 2026-12-30 (job 00000941, parent 00000322):**
+  `AndroidPageHost::touch` and `AndroidPageHost::ime` drop input while
+  `LifecycleEffects::visible` is false; `a83_background_activity_blocks_touch_and_ime_until_resume`
+  in `tests/a8_android_five_slices.rs` pins foreground touch/IME composition/commit,
+  Pause/BackgroundAudio suppression and Resume. Host verification:
+  `cargo test --offline -p jawn-web-android --test a8_android_five_slices` -> 9 passed.
+  This does not replace the device window: live touch/HOME/background-audio
+  verification remains job 00000797, with the 2026-12-25 phone IME run recorded in
+  `docs/engine-a-compatibility.md`.
 - **A8 existing JNI bridges landed 2026-12-24:** `src/bridge.rs`
   `BRIDGE_CLASSES` declares the existing `com/jawnos/app/Jawn*` Java bridge
   classes (SMS, contacts, camera, location, audio, phone, storage, network,

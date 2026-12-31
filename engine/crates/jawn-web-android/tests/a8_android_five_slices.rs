@@ -270,6 +270,88 @@ fn lifecycle_suspends_timers_and_background_audio_keeps_audio_running() {
 }
 
 #[test]
+fn a83_background_activity_blocks_touch_and_ime_until_resume() {
+    let html = "<style>body{margin:0}#q{display:block;width:120px;height:30px}</style><input id=\"q\" value=\"\">";
+    let mut host = host_with(html, false);
+    let input = host.page().dom.get_element_by_id("q").unwrap();
+
+    let down = host.touch(TouchEvent {
+        pointer_id: 1,
+        x: 10,
+        y: 10,
+        phase: AndroidTouchPhase::Down,
+    });
+    assert_eq!(down.target, Some(input));
+    assert!(down.needs_keyboard);
+    host.touch(TouchEvent {
+        pointer_id: 1,
+        x: 10,
+        y: 10,
+        phase: AndroidTouchPhase::Up,
+    });
+
+    host.ime(AndroidImeEvent::BeginComposing);
+    host.ime(AndroidImeEvent::UpdateComposing("ka".to_string()));
+    let commit = host.ime(AndroidImeEvent::Commit("ka".to_string()));
+    assert!(commit.changed);
+    assert_eq!(host.page().dom.value(input).as_deref(), Some("ka"));
+
+    let paused = host.lifecycle(LifecycleEvent::Pause);
+    assert_eq!(paused.state, LifecycleState::Background);
+    assert!(!paused.visible);
+    assert!(!paused.render_frames);
+    assert!(!paused.audio_running);
+
+    let background_touch = host.touch(TouchEvent {
+        pointer_id: 2,
+        x: 10,
+        y: 10,
+        phase: AndroidTouchPhase::Down,
+    });
+    assert_eq!(background_touch, TouchOutcome::default());
+    let background_ime = host.ime(AndroidImeEvent::Commit("x".to_string()));
+    assert_eq!(background_ime, ImeOutcome::default());
+    assert_eq!(
+        host.page().dom.value(input).as_deref(),
+        Some("ka"),
+        "a paused Activity must not accept IME commits"
+    );
+
+    host.lifecycle(LifecycleEvent::SetBackgroundAudio(true));
+    assert_eq!(host.lifecycle_state(), LifecycleState::BackgroundAudio);
+    assert!(host.audio_running());
+    assert_eq!(
+        host.touch(TouchEvent {
+            pointer_id: 3,
+            x: 10,
+            y: 10,
+            phase: AndroidTouchPhase::Down,
+        }),
+        TouchOutcome::default()
+    );
+    assert_eq!(
+        host.ime(AndroidImeEvent::Commit("y".to_string())),
+        ImeOutcome::default()
+    );
+    assert_eq!(host.page().dom.value(input).as_deref(), Some("ka"));
+
+    let resumed = host.lifecycle(LifecycleEvent::Resume);
+    assert_eq!(resumed.state, LifecycleState::Foreground);
+    assert!(resumed.visible && resumed.render_frames && resumed.audio_running);
+
+    let resume_commit = host.ime(AndroidImeEvent::Commit("!".to_string()));
+    assert!(resume_commit.changed);
+    assert_eq!(host.page().dom.value(input).as_deref(), Some("ka!"));
+    let resume_touch = host.touch(TouchEvent {
+        pointer_id: 4,
+        x: 10,
+        y: 10,
+        phase: AndroidTouchPhase::Down,
+    });
+    assert_eq!(resume_touch.target, Some(input));
+}
+
+#[test]
 fn jni_bridge_contract_validates_and_crosses_the_js_shim() {
     let sms = find_class("sms").unwrap();
     assert_eq!(sms.java_class, "com/jawnos/app/JawnSms");

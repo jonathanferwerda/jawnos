@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8206 - A8.3: lock Android background input suppression
 - v0.1.8205 - office slice 3: preserve and report XLSX conditional formatting and data validation (job 00000343, partial)
 - v0.1.8204 - jawnql S3: BINARY COLLATE lowering and named refusals for EXISTS/subqueries/row values/parameters (job 00000939)
 - v0.1.8203 - Personal messages: agents message the person (me/My name), unread badge, notification and chat log modal
