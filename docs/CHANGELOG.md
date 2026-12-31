@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8237 - jawn-web idle: wait on the worker wake pipe (no 1ms UI spin); re-measure live vs fresh + screensaver rAF cost Jawn-Job: 00000921
 - v0.1.8236 - jawnql S4: table-valued pragma functions and index/foreign-key pragma shims (job 00000970) Plan::Pragma args are lowered expressions so FROM pragma_table_info/index_list/index_info/foreign_key_list and the corresponding PRAGMA statements resolve against catalog metadata at execution with literal or bound arguments; unknown pragma functions refuse. Crate tests and t/jawnql-exec.t pins.
 - v0.1.8235 - engines: phone installs the published engine part after a pull; builds lock and cap -j by memory
 - v0.1.8234 - jawn-web perf P2: raster worker thread for paint + click-latency and per-thread CPU budget Jawn-Job: 00000948

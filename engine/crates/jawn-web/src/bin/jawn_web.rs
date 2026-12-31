@@ -1109,18 +1109,16 @@ fn run_page_worker_host(
             }
             None => None,
         };
-        if let Some(wake_ms) = worker.next_wakeup_ms() {
-            let wait = Duration::from_millis(wake_ms.saturating_sub(unix_ms()).max(1));
-            timeout = Some(timeout.map(|t| t.min(wait)).unwrap_or(wait));
-        }
-        if worker.audio_running() {
-            let wait = Duration::from_millis(20);
-            timeout = Some(timeout.map(|t| t.min(wait)).unwrap_or(wait));
-        }
         if content_view {
             timeout = Some(timeout.map(|t| t.min(content_refresh)).unwrap_or(content_refresh));
         }
-        if !window.supports_child_exit_fd() && worker.next_wakeup_ms().is_some() {
+        // On Wayland the worker wakes the host through the wake pipe when it
+        // publishes a frame/state, so the host blocks until input or a frame
+        // (no 1 ms spin on the worker's immediate rAF deadline). Backends with
+        // no extra-fd wait (X11) poll while the worker is active.
+        if !window.supports_child_exit_fd()
+            && (worker.next_wakeup_ms().is_some() || worker.audio_running())
+        {
             let wait = Duration::from_millis(16);
             timeout = Some(timeout.map(|t| t.min(wait)).unwrap_or(wait));
         }
