@@ -37,6 +37,7 @@ use File::Find ();
 use File::Path qw(make_path);
 use File::Spec;
 use File::Temp qw(tempfile);
+use Fcntl qw(:flock);
 use FindBin;
 
 my $root     = File::Spec->rel2abs("$FindBin::Bin/..");
@@ -100,6 +101,39 @@ sub newest_source_mtime {
 		}
 	}
 	return $newest;
+}
+
+# Cap parallel rustc jobs by the machine's memory: cargo's default (one per
+# core) or -j 4 thrashed a 1.8 GB board into the OOM killer while the engine
+# and the video engine built. $ENV{JAWNOS_BUILD_JOBS} overrides the guess.
+sub build_jobs {
+	my $env = $ENV{'JAWNOS_BUILD_JOBS'};
+	return $env if defined $env && $env =~ /\A[1-9][0-9]*\z/;
+	my $kb = 0;
+	if ( open my $mf, '<', '/proc/meminfo' ) {
+		local $/;
+		my $text = <$mf> // '';
+		close $mf;
+		$kb = $1 if $text =~ /^MemTotal:\s+(\d+)\s+kB/m;
+	}
+	return 4 if $kb >= 4_000_000;
+	return 2 if $kb >= 2_000_000;
+	return 1 if $kb > 0;
+	return 4;
+}
+
+# One build per program at a time: the git watcher's restage and the video
+# supervisor can both notice a stale binary, and a second cargo only waits on
+# cargo's own build-dir lock while holding its memory. Taken before the
+# freshness check, so the waiter sees the fresh binary its sibling staged.
+my $build_lock;
+{
+	my $lock_dir = ( defined $ENV{'CARGO_TARGET_DIR'} && length $ENV{'CARGO_TARGET_DIR'} )
+		? $ENV{'CARGO_TARGET_DIR'} : File::Spec->catdir( $root, 'engine', 'target' );
+	make_path($lock_dir) unless -d $lock_dir;
+	open( $build_lock, '>>', File::Spec->catfile( $lock_dir, '.build-video.lock' ) )
+		or die "cannot open the video build lock: $!\n";
+	flock( $build_lock, LOCK_EX );
 }
 
 if ($if_stale) {
@@ -210,7 +244,7 @@ sub run_build {
 		'-p', 'jawn-video',
 		'--bin', 'jawn-video',
 		'--features', $feature_list,
-		'-j', '4',
+		'-j', build_jobs(),
 	);
 	push @cmd, '--release' unless $debug;
 	print "build: @cmd\n";

@@ -124,6 +124,13 @@ the `.pmtiles` archive the house serves at `/manager/travel/basemap`. The
   `$PREFIX/lib/libjawn_audio.so` or `libjawn_ui.so` into a memfd and loads it
   with `android_dlopen_ext(ANDROID_DLEXT_USE_LIBRARY_FD)`; when absent or missing
   its symbols, the APK's `nativeLibraryDir` copy is the fallback.
+* **Tree-side engine part sync.** `scripts/runtime_engine_part_sync.pl`, run by
+  `scripts/restage_engines.pl` as its `android engine part` entry after a pull,
+  reads the same `jawnrt.json` pin and installs the `engine` part into `$PREFIX`
+  when it differs from `.jawnrt-part-engine` (sha256/size checked, stale
+  `provides` removed, marker rewritten). The phone cannot compile the rust
+  engines; the builder box does (`scripts/mobile_build.pl`), and this is the
+  phone's post-pull pickup so it does not wait for an app restart.
 * `JawnRuntime` keeps reading `abi[abiName]` and the `.jawnrt-version` marker.
 For parts:
 

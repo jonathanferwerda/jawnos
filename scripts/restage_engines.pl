@@ -160,6 +160,15 @@ my @programs = (
 				&& -f './desktop/compositor/build-lock.sh'
 		},
 	},
+	# The phone's rust engines are the Android runtime part (libjawn_audio.so,
+	# libjawn_ui.so), built on the builder box and published in jawnrt.json; the
+	# phone cannot compile them, so its "build" is installing the published part
+	# into its runtime prefix (the script itself skips on a non-Android host).
+	{
+		label => 'android engine part',
+		cmd   => [ $^X, './scripts/runtime_engine_part_sync.pl', '--if-stale' ],
+		gate  => sub { -f './scripts/runtime_engine_part_sync.pl' },
+	},
 );
 
 if ( defined $only && !grep { $_->{'label'} eq $only } @programs ) {

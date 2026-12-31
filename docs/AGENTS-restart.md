@@ -121,7 +121,13 @@ artifact) beside it, the same manifest shape as the web host; `VERSION` is stamp
   peer deploy run the same script after their own pull, so a device that pulled a version bump
   restages the changed programs instead of booting the previous binaries (the watcher would
   see `origin` already at `HEAD` and never restage). Each builder's `--if-stale` decides, so an
-  unchanged program costs a file walk, not a compile, and
+  unchanged program costs a file walk, not a compile. The restager's `android engine part`
+  entry runs `scripts/runtime_engine_part_sync.pl`, so a phone installs the published Android
+  engine runtime part (`libjawn_audio.so`/`libjawn_ui.so` from `jawnrt.json`, built on the
+  builder box by `scripts/mobile_build.pl`) after a pull instead of waiting for an app restart.
+  The engine and video builders take a per-program lock before their freshness check and cap
+  cargo `-j` by the machine's memory (`JAWNOS_BUILD_JOBS` overrides), so a 1.8 GB board does
+  not thrash two simultaneous cargo builds into the OOM killer.
   The grep helper has no hardware gate and builds when cargo is present (or a helper is already
   staged). The jawnql engine builds the same way on any machine with cargo or an already-staged
   `perl/jawnql/jawnql`; its build script stages the declared artifacts with their `.update`

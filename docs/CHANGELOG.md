@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8235 - engines: phone installs the published engine part after a pull; builds lock and cap -j by memory
 - v0.1.8234 - jawn-web perf P2: raster worker thread for paint + click-latency and per-thread CPU budget Jawn-Job: 00000948
 - v0.1.8233 - utility: keep cached controls JSON-safe so the 5s scheduler tick stops dying on subroutine CODE refs
 - v0.1.8232 - jawn-web perf P1: page JS on a PageWorker thread with input-priority sliced pump Jawn-Job: 00000947
