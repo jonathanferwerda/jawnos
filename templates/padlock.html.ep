@@ -204,7 +204,15 @@
 			position: fixed;
 			inset: 0;
 			z-index: 70000;
-			background-color: #08080d;
+		}
+		/* Once shown the layer stays laid out and dismisses by clearing its
+		   canvas (job 00000981), so it must never catch pointer input and the
+		   renderers paint their own backdrop. The preview layer (which closes
+		   on a click) keeps its own pointer events and backdrop. */
+		.padlock_screensaver:not(.padlock_screensaver_preview),
+		.padlock_screensaver:not(.padlock_screensaver_preview) .padlock_screensaver_canvas {
+			pointer-events: none;
+			background-color: transparent;
 		}
 		.padlock_screensaver_canvas {
 			width: 100%;

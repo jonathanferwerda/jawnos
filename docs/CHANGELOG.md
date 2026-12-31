@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8279 - jawn-web screensaver hide: canvas-only dismiss (job 00000981)
 - v0.1.8278 - jawnql S11: Perl retrieval bridge, structured filters and one-call search
 - v0.1.8277 - jawnql slice 3 index seek (job 00000962, partial): ordered equality seek in materialize_borrowed
 - v0.1.8276 - jawnql slice 8b: typed-schema mapping and ColdWriter batched sealing

@@ -1320,6 +1320,17 @@
 		return true;
 	}
 
+	// Clear the canvas to transparent without resizing it: the layer stays on
+	// screen at pointer-events:none, so the page underneath shows through and a
+	// canvas-only change repaints it without a page relayout (job 00000981).
+	function clearCanvas(canvas) {
+		if (!canvas || !canvas.width || !canvas.height) { return false; }
+		var ctx = canvas.getContext('2d');
+		if (!ctx) { return false; }
+		ctx.clearRect(0, 0, canvas.width, canvas.height);
+		return true;
+	}
+
 	function flushDue(now, lastFlush, sceneChanged) {
 		return !!sceneChanged || (now - lastFlush) >= FLUSH_MS;
 	}
@@ -1381,10 +1392,15 @@
 			for (var oi = 0; oi < oldLayers.length; oi++) {
 				if (oldLayers[oi] !== layer) { oldLayers[oi].parentNode.removeChild(oldLayers[oi]); }
 			}
-			if (layer.parentNode !== document.body) { document.body.appendChild(layer); }
+			// The layer is shown once and then stays laid out: hide() clears its
+			// canvas instead of setting display:none, so a later show does not
+			// touch the style attribute (a DOM write would relayout the page).
+			if (layer.parentNode !== document.body) {
+				document.body.appendChild(layer);
+				layer.style.display = 'block';
+			}
 			renderer.resize();
 			renderer.reset();
-			layer.style.display = 'block';
 			var now = performance.now();
 			started = now;
 			last = 0;
@@ -1400,12 +1416,13 @@
 		}
 		function hide() {
 			active = false;
-			layer.style.display = 'none';
 			if (raf) { cancelAnimationFrame(raf); raf = null; }
 			if (stepTimer) { clearTimeout(stepTimer); stepTimer = null; }
-			// Let the backing store go the moment the screensaver is dismissed;
-			// show() sizes and repaints it again from scratch.
-			flushCanvas(canvas, renderer);
+			// Dismiss by clearing the canvas, not by hiding the layer: the layer
+			// stays laid out (pointer-events:none, no background), so dismissing
+			// is a canvas-only change and the host does not relayout the whole
+			// page on the first mousemove after idle (job 00000981).
+			clearCanvas(canvas);
 		}
 		function paint(now, t) {
 			try { return renderer.draw(now, t); }

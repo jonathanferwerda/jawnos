@@ -712,7 +712,11 @@ pub const DOM_SHIM_JS: &str = r#"
         },
         set: function (value) {
           var w = Math.max(1, Math.floor(Number(value) || 1));
-          __jawn_dom_set_attr(id, 'width', String(w));
+          // Reassigning the current size is a backing-store clear (flushCanvas),
+          // not a layout change: skip the attribute write so the DOM revision
+          // stays put and the host takes its canvas-only path instead of
+          // relaying out the whole page (job 00000981).
+          if (w !== node.width) { __jawn_dom_set_attr(id, 'width', String(w)); }
           if (node._canvasId !== undefined && globalThis.jawnosCanvas) {
             var h = Number(__jawn_dom_get_attr(id, 'height')) || 150;
             globalThis.jawnosCanvas.resize(node._canvasId, w, h);
@@ -726,7 +730,8 @@ pub const DOM_SHIM_JS: &str = r#"
         },
         set: function (value) {
           var h = Math.max(1, Math.floor(Number(value) || 1));
-          __jawn_dom_set_attr(id, 'height', String(h));
+          // Same as width: a same-size reassignment clears without relayout.
+          if (h !== node.height) { __jawn_dom_set_attr(id, 'height', String(h)); }
           if (node._canvasId !== undefined && globalThis.jawnosCanvas) {
             var w = Number(__jawn_dom_get_attr(id, 'width')) || 300;
             globalThis.jawnosCanvas.resize(node._canvasId, w, h);

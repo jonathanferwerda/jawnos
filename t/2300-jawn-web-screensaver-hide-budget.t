@@ -1,0 +1,43 @@
+# tests-for: engine/crates/jawn-web/tests/mousemove_hide_budget.rs public/js/screensaver.js engine/crates/jawn-web-host/src/dom_bindings.rs templates/padlock.html.ep docs/engine-a-compatibility.md
+# covers:    job 00000981 — the padlock screensaver dismisses by clearing its
+#            canvas (pointer-events:none, no background) instead of toggling
+#            display:none, and a same-size canvas.width/height reassignment
+#            (flushCanvas) no longer writes the DOM attribute, so the first
+#            mousemove after idle is a canvas-only scene patch, not a full
+#            page relayout.
+
+use strict;
+use warnings;
+
+use Cwd qw(abs_path);
+use FindBin;
+use Test::More;
+use File::Slurp qw(read_file);
+
+my $root = abs_path("$FindBin::Bin/..");
+my $saver = read_file("$root/public/js/screensaver.js");
+my $bindings = read_file("$root/engine/crates/jawn-web-host/src/dom_bindings.rs");
+my $padlock = read_file("$root/templates/padlock.html.ep");
+my $budget = read_file("$root/engine/crates/jawn-web/tests/mousemove_hide_budget.rs");
+my $compat = read_file("$root/docs/engine-a-compatibility.md");
+
+like($saver, qr/function clearCanvas\(canvas\)/, 'the screensaver clears its canvas');
+like($saver, qr/function hide\(\) \{\s+active = false;\s+if \(raf\)/, 'hide() stops the loop first');
+like($saver, qr/clearCanvas\(canvas\);/, 'and dismisses by clearing the canvas');
+unlike($saver, qr/layer\.style\.display = 'none'/, 'hide() no longer hides the layer (a DOM write relayouts the page)');
+like($saver, qr/document\.body\.appendChild\(layer\);\s+layer\.style\.display = 'block';/, 'show() sets display:block only when it first moves the layer to the body');
+
+like($bindings, qr/if \(w !== node\.width\) \{ __jawn_dom_set_attr/, 'a same-size canvas width reassignment skips the attribute write');
+like($bindings, qr/if \(h !== node\.height\) \{ __jawn_dom_set_attr/, 'and the height setter too');
+
+like($padlock, qr/\.padlock_screensaver:not\(\.padlock_screensaver_preview\)/, 'the shown layer never catches pointer input');
+like($padlock, qr/pointer-events: none;/, 'with pointer-events:none');
+like($padlock, qr/background-color: transparent;/, 'and its renderers paint the backdrop');
+
+like($budget, qr/fn screensaver_hide_does_not_relayout_the_page\(\)/, 'the regression test pins the screensaver-hide budget');
+like($budget, qr/cache\.rebuild_count\(\)/, 'checking the scene cache did not relayout');
+like($budget, qr/page\.dom\.revision\(\)/, 'and the hide did not mutate the DOM');
+
+like($compat, qr/jawn-web screensaver hide/, 'the compatibility doc records the screensaver hide fix');
+
+done_testing();
