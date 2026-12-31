@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8287 - Keep the claims/jobs board current: read inline Jawn-Job markers on landed commits
 - v0.1.8286 - IDE Claims Progress: compact root cards, recency sort, Not done default, modal detail
 - v0.1.8285 - claims relay: wait 60s for a congested board host instead of 400ing at 10s; panel poll never overlaps
 - v0.1.8284 - jawnql S9: update guard tests and sites snapshot for DBI/backup-API sites

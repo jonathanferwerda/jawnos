@@ -2174,7 +2174,7 @@ subtest 'stamp_phase writes progress to running tickets only, and reap clears it
 };
 
 # --- claim-board jobs named by a commit trailer ----------------------------
-subtest 'only the final trailer block names a claim-board job' => sub {
+subtest 'the trailer block and a trailing inline Jawn-Job marker name a job' => sub {
 	require "$real/scripts/land_lib.pl";
 	my $d = tempdir(CLEANUP => 1);
 	sh('git', 'init', '-q', '-b', 'main', $d);
@@ -2195,6 +2195,20 @@ subtest 'only the final trailer block names a claim-board job' => sub {
 		'only the trailer block names a job, padded to the board id');
 	is_deeply([ LandQueue::parse_job_ids('00000042', '42, 7', '7') ], ['00000042', '00000007'],
 		'parse_job_ids pads and dedupes');
+
+	write_file("$d/d.txt", "d\n");
+	git($d, 'add', '.');
+	git($d, 'commit', '-q', '-m', 'third: a collapsed one-line message Jawn-Job: 43');
+	write_file("$d/e.txt", "e\n");
+	git($d, 'add', '.');
+	git($d, 'commit', '-q', '-m', 'fourth (Jawn-Job: 44)');
+	write_file("$d/f.txt", "f\n");
+	git($d, 'add', '.');
+	git($d, 'commit', '-q', '-m', "fifth\n\nProse mentioning Jawn-Job: 45 mid-line is not a mark.");
+	my (undef, $tip2) = git($d, 'rev-parse', 'HEAD');
+	is_deeply([ LandQueue::commit_jobs($d, $base, $tip2) ],
+		['00000044', '00000043', '00000042'],
+		'an inline trailing marker and a parenthesised subject marker name their jobs; prose does not');
 };
 
 subtest 'a landed branch completes the job its commit marked' => sub {

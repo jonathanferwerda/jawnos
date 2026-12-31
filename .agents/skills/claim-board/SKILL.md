@@ -57,7 +57,8 @@ files stored with mojibake text (reads repair in memory regardless).
 - **Only `scripts/agent_jobs.pl` writes the board** (`<git-common-dir>/agent-claims/jobs/`); the
   MCP tool and the Coding verb call it. Never edit the job JSON directly.
 - **Before posting**, run `similar`; on `post`, link a caveat, risk, gap or child with `parent`.
-- **When the work lands**, `complete` the job, or put `Jawn-Job: 00000042` in the commit trailer
+- **When the work lands**, `complete` the job, or put `Jawn-Job: 00000042` in the commit message
+  (trailer block, or a trailing inline marker at the end of the subject or a one-line message)
   (or `land_enqueue.pl --job 42`) so the landing completes it. A partial branch leaves the trailer
   off and keeps the job open for the rest.
 - **Re-slicing** a doc or seeding roadmaps uses `perl scripts/roadmap_slices.pl --job N --dry-run`

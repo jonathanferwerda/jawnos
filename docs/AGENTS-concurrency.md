@@ -518,8 +518,9 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   `complete` is idempotent; a done job is not silently re-taken. Release the file claim through the
   normal landing/release flow; job history persists.
 - **Mark the job on the commit, and landing completes it.** Put `Jawn-Job: 00000042` in the commit
-  message's trailer block (or pass `land_enqueue.pl --job 42`, repeatable) when the branch is the
-  whole job. `land_enqueue.pl` reads the trailer from the branch's own commits
+  message's trailer block (or at the end of the subject or a collapsed one-line message, e.g.
+  `(Jawn-Job: 00000042)`; or pass `land_enqueue.pl --job 42`, repeatable) when the branch is the
+  whole job. `land_enqueue.pl` reads the marker from the branch's own commits
   (`base..sha`) and records the job ids on the ticket (`jobs`); the coordinator's
   `complete_ticket_jobs` then runs `scripts/agent_jobs.pl complete --id N --agent land` when the
   ticket lands, and the result rides on the landed ticket (`result.jobs`). A job that was deleted

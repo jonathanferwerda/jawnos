@@ -564,8 +564,10 @@ sub release_worktree_claim {
 # An agent marks the job a commit completes with a `Jawn-Job: 00000042`
 # trailer (the eight-digit id of scripts/agent_jobs.pl). A partial commit
 # leaves the trailer off and names nothing, so landing completes only what a
-# commit actually claimed. Git's own trailer parser reads the trailer block,
-# so a line in the message body that merely mentions the job is not a mark.
+# commit actually claimed. The trailer block is read first; a marker written
+# inline at the end of the subject or a collapsed one-line message (the common
+# agent shape) is read too, while a job id mentioned in prose without the
+# Jawn-Job label is never a mark.
 sub parse_job_ids {
 	my (@raw) = @_;
 	my (@ids, %seen);
@@ -581,6 +583,26 @@ sub parse_job_ids {
 	return @ids;
 }
 
+# Trailing `Jawn-Job: N` markers on the subject or last line of a commit
+# message, including the parenthesised `(Jawn-Job: N)` form. Only a marker at
+# the end of the line counts, so a mid-sentence example in prose is ignored.
+sub commit_inline_job_ids {
+	my ($message) = @_;
+	return () unless defined $message && length $message;
+	my @lines = grep { /\S/ } split /\n/, $message;
+	return () unless @lines;
+	my (@ids, %seen);
+	for my $line ($lines[0], $lines[-1]) {
+		next unless defined $line && $line =~ /Jawn-Job:/i;
+		next unless $line =~ /(?:^|[\s(])Jawn-Job:\s*\d+\s*\)?\s*$/i;
+		for my $one ($line =~ /Jawn-Job:\s*(\d+)/gi) {
+			next if $seen{$one}++;
+			push @ids, $one;
+		}
+	}
+	return @ids;
+}
+
 # The job ids the branch's own commits name (base..sha, never the trunk's).
 sub commit_jobs {
 	my ($root, $base, $sha) = @_;
@@ -588,9 +610,16 @@ sub commit_jobs {
 		&& defined $sha && length $sha;
 	my $range = (defined $base && length $base) ? "$base..$sha" : $sha;
 	my ($rc, $out) = run_cmd('git', '-C', $root, 'log',
-		'--format=%x1e%(trailers:key=Jawn-Job,valueonly,unfold,separator=%x00)', $range);
+		'--format=%x1e%(trailers:key=Jawn-Job,valueonly,unfold,separator=%x00)%x1f%B', $range);
 	return () if $rc != 0;
-	return parse_job_ids($out);
+	my @ids;
+	for my $rec (split /\x1e/, $out) {
+		next unless defined $rec && length $rec;
+		my ($trailers, $message) = split /\x1f/, $rec, 2;
+		push @ids, parse_job_ids($trailers);
+		push @ids, commit_inline_job_ids($message);
+	}
+	return parse_job_ids(@ids);
 }
 
 # Mark each named job done through the board's own writer, so the free-text
