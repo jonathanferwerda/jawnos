@@ -24,7 +24,7 @@ use jawnql_types::Value as PlanValue;
 
 use crate::planner::{compile_expr, convert_value};
 use crate::store_scan::convert_row;
-use crate::{eval_expr, resolve_param, Bindings, ExecError};
+use crate::{eval_expr_ctx, resolve_param, Bindings, ExecError};
 
 /// A compiled INSERT: the storage table it names and the rows to write.
 #[derive(Debug, Clone, PartialEq)]
@@ -282,6 +282,18 @@ pub fn apply_update(
     directory_page: u64,
     update: &CompiledUpdate,
 ) -> Result<u64, ExecError> {
+    apply_update_with_bindings(store, definition, directory_page, update, &Bindings::default())
+}
+
+/// Apply a compiled UPDATE with parameter bindings resolved against its
+/// predicate.
+pub fn apply_update_with_bindings(
+    store: &mut Store,
+    definition: &StorageTableDef,
+    directory_page: u64,
+    update: &CompiledUpdate,
+    bindings: &Bindings,
+) -> Result<u64, ExecError> {
     if update.table != definition.name {
         return Err(ExecError::InvalidRow(format!(
             "update names table {} but the storage definition is {}",
@@ -294,6 +306,7 @@ pub fn apply_update(
         directory_page,
         &update.assignments,
         update.predicate.as_ref(),
+        bindings,
     )
 }
 
@@ -305,13 +318,31 @@ pub fn apply_delete(
     directory_page: u64,
     delete: &CompiledDelete,
 ) -> Result<u64, ExecError> {
+    apply_delete_with_bindings(store, definition, directory_page, delete, &Bindings::default())
+}
+
+/// Apply a compiled DELETE with parameter bindings resolved against its
+/// predicate.
+pub fn apply_delete_with_bindings(
+    store: &mut Store,
+    definition: &StorageTableDef,
+    directory_page: u64,
+    delete: &CompiledDelete,
+    bindings: &Bindings,
+) -> Result<u64, ExecError> {
     if delete.table != definition.name {
         return Err(ExecError::InvalidRow(format!(
             "delete names table {} but the storage definition is {}",
             delete.table, definition.name
         )));
     }
-    delete_from_table(store, definition, directory_page, delete.predicate.as_ref())
+    delete_from_table_with_bindings(
+        store,
+        definition,
+        directory_page,
+        delete.predicate.as_ref(),
+        bindings,
+    )
 }
 
 /// Direct typed UPDATE (no SQL): literal assignments by column name and an
@@ -324,7 +355,33 @@ pub fn update_table(
     assignments: &[(String, PlanValue)],
     predicate: Option<&PlanExpr>,
 ) -> Result<u64, ExecError> {
-    update_table_inner(store, definition, directory_page, assignments, predicate)
+    update_table_with_bindings(
+        store,
+        definition,
+        directory_page,
+        assignments,
+        predicate,
+        &Bindings::default(),
+    )
+}
+
+/// Direct typed UPDATE with parameter bindings for its predicate.
+pub fn update_table_with_bindings(
+    store: &mut Store,
+    definition: &StorageTableDef,
+    directory_page: u64,
+    assignments: &[(String, PlanValue)],
+    predicate: Option<&PlanExpr>,
+    bindings: &Bindings,
+) -> Result<u64, ExecError> {
+    update_table_inner(
+        store,
+        definition,
+        directory_page,
+        assignments,
+        predicate,
+        bindings,
+    )
 }
 
 /// Direct typed DELETE (no SQL): an optional planner predicate over the
@@ -334,6 +391,23 @@ pub fn delete_from_table(
     definition: &StorageTableDef,
     directory_page: u64,
     predicate: Option<&PlanExpr>,
+) -> Result<u64, ExecError> {
+    delete_from_table_with_bindings(
+        store,
+        definition,
+        directory_page,
+        predicate,
+        &Bindings::default(),
+    )
+}
+
+/// Direct typed DELETE with parameter bindings for its predicate.
+pub fn delete_from_table_with_bindings(
+    store: &mut Store,
+    definition: &StorageTableDef,
+    directory_page: u64,
+    predicate: Option<&PlanExpr>,
+    bindings: &Bindings,
 ) -> Result<u64, ExecError> {
     let layout = table_layout(definition);
     let predicate = predicate
@@ -347,7 +421,7 @@ pub fn delete_from_table(
             .map_err(ExecError::Storage)?;
         if let Some(predicate) = &predicate {
             let values = convert_row(&row)?;
-            if eval_expr(predicate, &values)?.truthy() != Some(true) {
+            if eval_expr_ctx(predicate, &values, &[], bindings, None)?.truthy() != Some(true) {
                 continue;
             }
         }
@@ -405,6 +479,7 @@ fn update_table_inner(
     directory_page: u64,
     assignments: &[(String, PlanValue)],
     predicate: Option<&PlanExpr>,
+    bindings: &Bindings,
 ) -> Result<u64, ExecError> {
     let resolved = resolve_assignments(definition, assignments)?;
     let layout = table_layout(definition);
@@ -419,7 +494,7 @@ fn update_table_inner(
             .map_err(ExecError::Storage)?;
         if let Some(predicate) = &predicate {
             let values = convert_row(&row)?;
-            if eval_expr(predicate, &values)?.truthy() != Some(true) {
+            if eval_expr_ctx(predicate, &values, &[], bindings, None)?.truthy() != Some(true) {
                 continue;
             }
         }
@@ -509,6 +584,7 @@ mod tests {
     use jawnql_planner::{ColumnDef as PlanColumnDef, TableDef as PlanTableDef};
     use jawnql_storage::catalog::{ColumnDef, TableDef};
     use jawnql_storage::{Store, StoreOptions};
+    use std::collections::BTreeMap;
     use std::path::PathBuf;
 
     const KEY: [u8; 32] = [0x6B; 32];
@@ -731,6 +807,84 @@ mod tests {
         assert_eq!(
             reopened.table_scan(directory).unwrap(),
             vec![row(1, "bobby", Some(34)), row(2, "bo", Some(17))]
+        );
+    }
+
+    #[test]
+    fn update_and_delete_predicates_bind_parameters() {
+        let path = temp_path("dml-params");
+        let def = definition();
+        let mut store = Store::create(&path, &KEY, 0, StoreOptions::default()).unwrap();
+        let directory = store.create_table_store().unwrap();
+        let directory = insert_rows(
+            &mut store,
+            &def,
+            directory,
+            &[row(1, "amy", Some(34)), row(2, "bo", Some(17)), row(3, "cy", None)],
+        )
+        .unwrap();
+
+        let catalog = planner_catalog();
+        let update = jawnql_sql_parser::parse_statement(
+            "update users set name = 'bobby' where age > ?",
+        )
+        .unwrap();
+        let plan = jawnql_planner::lowering::lower_statement(&update).unwrap();
+        let compiled = compile_update(&plan, &catalog).unwrap();
+        let bindings = Bindings {
+            positional: vec![Value::Int(30)],
+            named: BTreeMap::new(),
+        };
+        assert_eq!(
+            apply_update(&mut store, &def, directory, &compiled)
+                .unwrap_err()
+                .code(),
+            "EXEC_UNBOUND_PARAMETER"
+        );
+        let directory =
+            apply_update_with_bindings(&mut store, &def, directory, &compiled, &bindings).unwrap();
+        assert_eq!(
+            store.table_scan(directory).unwrap(),
+            vec![
+                row(1, "bobby", Some(34)),
+                row(2, "bo", Some(17)),
+                row(3, "cy", None),
+            ]
+        );
+
+        let delete =
+            jawnql_sql_parser::parse_statement("delete from users where id = :id").unwrap();
+        let plan = jawnql_planner::lowering::lower_statement(&delete).unwrap();
+        let compiled = compile_delete(&plan, &catalog).unwrap();
+        let mut named = BTreeMap::new();
+        named.insert("id".to_string(), Value::Int(2));
+        let bindings = Bindings {
+            positional: Vec::new(),
+            named,
+        };
+        let directory =
+            apply_delete_with_bindings(&mut store, &def, directory, &compiled, &bindings).unwrap();
+        assert_eq!(
+            store.table_scan(directory).unwrap(),
+            vec![row(1, "bobby", Some(34)), row(3, "cy", None)]
+        );
+
+        let predicate = PlanExpr::eq(PlanExpr::col("id"), PlanExpr::Param("?1".to_string()));
+        let bindings = Bindings {
+            positional: vec![Value::Int(3)],
+            named: BTreeMap::new(),
+        };
+        let directory = delete_from_table_with_bindings(
+            &mut store,
+            &def,
+            directory,
+            Some(&predicate),
+            &bindings,
+        )
+        .unwrap();
+        assert_eq!(
+            store.table_scan(directory).unwrap(),
+            vec![row(1, "bobby", Some(34))]
         );
     }
 

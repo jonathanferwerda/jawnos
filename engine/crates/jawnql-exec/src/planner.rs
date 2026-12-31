@@ -1137,6 +1137,12 @@ fn compile_expr_in(expr: &PlanExpr, scope: &Scope<'_>, ctx: &CompileCtx) -> Resu
         } => {
             let nested = nested_compile_ctx(ctx, scope);
             let compiled = compile_node(plan, &nested)?;
+            if compiled.columns.len() != 1 {
+                return Err(ExecError::SubselectColumns {
+                    expected: 1,
+                    found: compiled.columns.len(),
+                });
+            }
             Ok(Expr::InSubquery {
                 expr: Box::new(compile_expr_in(expr, scope, ctx)?),
                 plan: Box::new(compiled.plan),
@@ -1160,6 +1166,12 @@ fn compile_expr_in(expr: &PlanExpr, scope: &Scope<'_>, ctx: &CompileCtx) -> Resu
         } => {
             let nested = nested_compile_ctx(ctx, scope);
             let compiled = compile_node(plan, &nested)?;
+            if compiled.columns.len() != exprs.len() {
+                return Err(ExecError::SubselectColumns {
+                    expected: exprs.len(),
+                    found: compiled.columns.len(),
+                });
+            }
             let exprs = exprs
                 .iter()
                 .map(|expr| compile_expr_in(expr, scope, ctx))
@@ -2600,5 +2612,55 @@ mod tests {
                 ("age".to_string(), PlanValue::Int(21)),
             ]
         );
+    }
+
+    #[test]
+    fn in_table_lowers_as_subquery_and_checks_column_count() {
+        let mut catalog = catalog();
+        catalog
+            .create_table(PlanTableDef {
+                name: "tags".to_string(),
+                columns: vec![PlanColumnDef {
+                    name: "id".to_string(),
+                    ty: "INTEGER".to_string(),
+                    nullable: false,
+                }],
+            })
+            .unwrap();
+        let tags = Table::new(
+            "tags",
+            &["id"],
+            vec![vec![Value::Int(1)], vec![Value::Int(3)]],
+        )
+        .unwrap();
+        let plan = plan_sql("select name from users where id in tags").unwrap();
+        let compiled = compile_plan(&plan, &catalog).unwrap();
+        let rows = execute(&compiled.plan, &[users(), tags]).unwrap();
+        assert_eq!(rows, vec![vec![t("amy")], vec![t("cy")]]);
+
+        let plan = plan_sql("select name from users where id in items").unwrap();
+        let err = compile_plan(&plan, &catalog).unwrap_err();
+        assert_eq!(err.code(), "EXEC_SUBSELECT_COLUMNS");
+        assert_eq!(err.to_string(), "sub-select returns 3 columns - expected 1");
+
+        let plan = plan_sql("select name from users where (id, name, age, city) in users")
+            .unwrap();
+        let PlanNode::Project { input, .. } = &plan else {
+            panic!("expected Project, got {plan:?}");
+        };
+        assert!(matches!(
+            **input,
+            PlanNode::Filter {
+                predicate: PlanExpr::RowInSubquery { .. },
+                ..
+            }
+        ));
+        let compiled = compile_plan(&plan, &catalog).unwrap();
+        assert_eq!(compiled.columns.len(), 1);
+
+        let plan = plan_sql("select name from users where (id, name) in users").unwrap();
+        let err = compile_plan(&plan, &catalog).unwrap_err();
+        assert_eq!(err.code(), "EXEC_SUBSELECT_COLUMNS");
+        assert_eq!(err.to_string(), "sub-select returns 4 columns - expected 2");
     }
 }

@@ -804,7 +804,27 @@ fn lower_expr_ctx(
                 negated: *negated,
             })
         }
-        SqlExpr::InTable { .. } => Err(unsupported("IN table")),
+        SqlExpr::InTable {
+            expr,
+            table,
+            negated,
+        } => {
+            let name = table_source(table, "IN")?;
+            let plan = Box::new(Plan::scan(&name));
+            if let SqlExpr::RowValue(items) = &**expr {
+                let exprs = lower_row_values(items, sources, joined)?;
+                return Ok(Expr::RowInSubquery {
+                    exprs,
+                    plan,
+                    negated: *negated,
+                });
+            }
+            Ok(Expr::InSubquery {
+                expr: Box::new(lower_expr_ctx(expr, sources, joined)?),
+                plan,
+                negated: *negated,
+            })
+        }
         SqlExpr::RowValue(_) => Err(unsupported("bare row value expression")),
         SqlExpr::Parameter(name) => Ok(Expr::Param(name.clone())),
         _ => Err(unsupported("expression form")),
@@ -1812,6 +1832,61 @@ mod tests {
         }
         collect(&predicate, &mut params);
         assert_eq!(params, vec!["?".to_string(), ":name".to_string()]);
+    }
+
+    #[test]
+    fn lowers_in_table_as_subquery() {
+        let scalar = parse_statement("select * from users where id in people").unwrap();
+        let plan = lower_statement(&scalar).unwrap();
+        let Plan::Filter { predicate, .. } = plan else {
+            panic!("expected Filter, got {plan:?}");
+        };
+        let Expr::InSubquery {
+            expr,
+            plan,
+            negated,
+        } = predicate
+        else {
+            panic!("expected InSubquery, got {predicate:?}");
+        };
+        assert_eq!(*expr, Expr::Column("id".to_string()));
+        assert!(!negated);
+        assert_eq!(
+            *plan,
+            Plan::Scan {
+                table: "people".to_string(),
+                columns: Vec::new(),
+            }
+        );
+
+        let row = parse_statement("select * from users where (a, b) not in people").unwrap();
+        let plan = lower_statement(&row).unwrap();
+        let Plan::Filter { predicate, .. } = plan else {
+            panic!("expected Filter, got {plan:?}");
+        };
+        let Expr::RowInSubquery {
+            exprs,
+            plan,
+            negated,
+        } = predicate
+        else {
+            panic!("expected RowInSubquery, got {predicate:?}");
+        };
+        assert_eq!(
+            exprs,
+            vec![
+                Expr::Column("a".to_string()),
+                Expr::Column("b".to_string()),
+            ]
+        );
+        assert!(negated);
+        assert_eq!(
+            *plan,
+            Plan::Scan {
+                table: "people".to_string(),
+                columns: Vec::new(),
+            }
+        );
     }
 
     #[test]

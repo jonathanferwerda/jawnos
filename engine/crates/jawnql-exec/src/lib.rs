@@ -75,6 +75,8 @@ pub enum ExecError {
     InvalidRow(String),
     /// A bound parameter had no value in the bindings.
     UnboundParameter(String),
+    /// A subquery returned a different column count than the expression expects.
+    SubselectColumns { expected: usize, found: usize },
 }
 
 impl ExecError {
@@ -93,6 +95,7 @@ impl ExecError {
             ExecError::UnsupportedValue(_) => "EXEC_UNSUPPORTED_VALUE",
             ExecError::InvalidRow(_) => "EXEC_INVALID_ROW",
             ExecError::UnboundParameter(_) => "EXEC_UNBOUND_PARAMETER",
+            ExecError::SubselectColumns { .. } => "EXEC_SUBSELECT_COLUMNS",
         }
     }
 }
@@ -112,6 +115,11 @@ impl fmt::Display for ExecError {
             ExecError::UnsupportedValue(what) => write!(f, "unsupported value: {}", what),
             ExecError::InvalidRow(what) => write!(f, "invalid row: {}", what),
             ExecError::UnboundParameter(name) => write!(f, "unbound parameter: {}", name),
+            ExecError::SubselectColumns { expected, found } => write!(
+                f,
+                "sub-select returns {} columns - expected {}",
+                found, expected
+            ),
         }
     }
 }

@@ -136,6 +136,12 @@ like(slurp("$crate/src/join.rs"), qr/pub fn nested_loop_join_ctx\(/, 'join ON ev
 like(slurp("$crate/src/aggregate.rs"), qr/pub fn aggregate_rows_ctx\(/, 'aggregate arguments receive bindings and outer rows');
 like($lib, qr/Expr::Outer\(/, 'outer-column expressions are in the executor');
 like($lib, qr/Expr::RowInSubquery/, 'row-value IN subqueries are in the executor');
+like($lib, qr/EXEC_SUBSELECT_COLUMNS/, 'sub-select column-count stable code is carried');
+like(slurp("$crate/src/store_write.rs"), qr/pub fn apply_update_with_bindings\(/, 'UPDATE predicate bindings apply');
+like(slurp("$crate/src/store_write.rs"), qr/pub fn apply_delete_with_bindings\(/, 'DELETE predicate bindings apply');
+like(slurp("$crate/src/store_write.rs"), qr/update_and_delete_predicates_bind_parameters/, 'the DML predicate binding test is pinned');
+like(slurp("$crate/src/planner.rs"), qr/in_table_lowers_as_subquery_and_checks_column_count/, 'the IN table execution/column-count test is pinned');
+like(slurp("$crate/../jawnql-planner/src/lowering.rs"), qr/lowers_in_table_as_subquery/, 'the IN table lowering test is pinned');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

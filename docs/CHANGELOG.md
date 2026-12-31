@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8246 - jawnql S4: DML predicate parameter bindings and IN table_name (job 00000976)
 - v0.1.8245 - jawnql slice 5: FTS change feed and jawncode_index_fts maintainer migration (job 00000881, partial)
 - v0.1.8244 - git watcher: stand down while this machine owns a sync pull
 - v0.1.8243 - utility sync: remote_machine_sync keeps its own 120s interval (leave the fast pool)
