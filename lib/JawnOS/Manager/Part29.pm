@@ -4922,18 +4922,21 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		$limit = 8 unless defined $limit && $limit =~ /^\d+$/;
 		$limit = 1 if $limit < 1;
 		$limit = 20 if $limit > 20;
-		# The code index ranks source symbols by meaning. Query it in process; a
-		# missing index or an embed outage is a plain answer, never a failed turn.
+		# The code index ranks source symbols by meaning. Read through the
+		# slice-11 retrieval seam (a native jawnql bridge when installed, else
+		# the local index query with live checkout read-back); a missing index
+		# or an embed outage is a plain answer, never a failed turn.
 		my $index_path = eval { &subs::code_index_path_for_repo(coding_repo()) };
-		my $found = eval { &subs::code_index_query($query, {
+		my $found = eval { &subs::code_index_retrieve($query,
 			limit => $limit, path => $index_path,
 			origin => 'agent', agent => 'coding-agent',
-		}) };
+			repo => coding_repo(),
+		) };
 		unless (ref $found eq 'HASH' && $found->{'ok'}) {
 			my $why = (ref $found eq 'HASH' ? ($found->{'error'} // '') : '');
 			return 'the code index is unavailable here' . (length $why ? ': ' . $why : '');
 		}
-		my $rows = $found->{'matches'};
+		my $rows = $found->{'pointers'};
 		return '(no semantic matches)' unless ref $rows eq 'ARRAY' && @{$rows};
 		my $out = 'code index (' . ($found->{'model'} // '') . "):\n";
 		foreach my $row ( @{$rows} ) {

@@ -204,10 +204,12 @@ off the seam: `code_index_context` needs the whole live range through
 `coding_read_range` (the seam excerpt is capped at 400 chars), and
 `Query.pm` `_records_note` already re-reads live rows through
 `notes_fts_search` plus its SQL tombstone/visibility filters; the Guide's
-semantic re-rank likewise embeds live ledger rows, not an index. Still on
-the raw queries, as the next migration step: `Manager::help_search`'s
-memory fallback (`lib/JawnOS/Manager/Part01.pm`) and the Manager code
-sense (`lib/JawnOS/Manager/Part29.pm`). The remaining service-side work
+semantic re-rank likewise embeds live ledger rows, not an index. The two
+Manager raw sites now read through the retrieval seam too: `Manager::help_search`
+by-meaning fallback (`lib/JawnOS/Manager/Part01.pm`) calls `memory_index_retrieve`
+and the Coding agent's code sense (`lib/JawnOS/Manager/Part29.pm`) calls
+`code_index_retrieve` with the live checkout as `repo`. The remaining
+service-side work
 is the native hybrid (BM25 + quantized vector) retrieval API behind
 these wrappers in `docs/jawnql.md` slice 11/13; the Perl pointers and
 their live read-back do not change when it lands.

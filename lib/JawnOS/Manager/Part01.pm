@@ -704,21 +704,21 @@ sub help_search($q, $device = undef) {
 	# keeps its old answer, and a missing or stale index is simply silent.
 	my @memory;
 	if (length $q && $visible_count < 1) {
-		my $index = eval { subs::memory_index_path() };
-		if (defined $index && length $index && -f $index) {
-			my $sem = eval { subs::memory_index_query($q, { device => $device, limit => 5 }) };
-			if (ref $sem eq 'HASH' && $sem->{'ok'} && ref $sem->{'matches'} eq 'ARRAY') {
-				@memory = @{ $sem->{'matches'} };
-				foreach my $hit ( @memory ) {
-					my $app = $hit->{'app'} // '';
-					$apps{$app}++ if length $app;
-					my $ts = $hit->{'ts'} // 0;
-					next unless "$ts" =~ /^\d+$/ && $ts > 0;
-					my $h = { app => $app, ts => 0 + $ts, when => ($hit->{'when'} // '') };
-					$first = $h if !$first || $h->{'ts'} < $first->{'ts'};
-					$last  = $h if $h->{'ts'} <= $now && (!$last || $h->{'ts'} > $last->{'ts'});
-					$next  = $h if $h->{'ts'} >= $now && (!$next || $h->{'ts'} < $next->{'ts'});
-				}
+		# Read through the slice-11 retrieval seam: a native jawnql bridge when
+		# one is installed, else the local memory index; the seam re-reads each
+		# hit live so hidden/private/sealed/tombstoned rows stay dropped.
+		my $sem = eval { subs::memory_index_retrieve($q, { device => $device, limit => 5 }) };
+		if (ref $sem eq 'HASH' && $sem->{'ok'} && ref $sem->{'pointers'} eq 'ARRAY') {
+			@memory = @{ $sem->{'pointers'} };
+			foreach my $hit ( @memory ) {
+				my $app = $hit->{'app'} // '';
+				$apps{$app}++ if length $app;
+				my $ts = $hit->{'ts'} // 0;
+				next unless "$ts" =~ /^\d+$/ && $ts > 0;
+				my $h = { app => $app, ts => 0 + $ts, when => ($hit->{'when'} // '') };
+				$first = $h if !$first || $h->{'ts'} < $first->{'ts'};
+				$last  = $h if $h->{'ts'} <= $now && (!$last || $h->{'ts'} > $last->{'ts'});
+				$next  = $h if $h->{'ts'} >= $now && (!$next || $h->{'ts'} < $next->{'ts'});
 			}
 		}
 	}

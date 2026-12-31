@@ -205,6 +205,7 @@ my @docs = (
 
 	my $r = Manager::help_search('backsplash colour', undef);
 	is_deeply($r->{'memory'}, [ {
+		index => 'memory', pointer => 'note:n1',
 		source => 'note', uuid => 'n1', app => 'notes', ts => 1_700_000_000_000,
 		title => 'Kitchen', excerpt => 'the green tile from the sample board',
 		when => 'December 01, 2026', score => 0.8,

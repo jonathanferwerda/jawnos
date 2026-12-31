@@ -593,6 +593,20 @@ jawnql-service hybrid retrieval body + socket/FFI bridge, the Manager-side raw
 sites, the standalone index DB migration/change-feed freshness, the leaf/hub
 lookup split and the retrieval latency/memory scorecard row stay open.
 
+**Slice 11 Manager retrieval call-site migration (2026-12-31, job 00000716,
+partial).** The last two raw Manager retrieval sites now read through the
+retrieval seam: `Manager::help_search`'s by-meaning fallback
+(`lib/JawnOS/Manager/Part01.pm`) calls `memory_index_retrieve` (native jawnql
+bridge when installed, local memory index otherwise; the returned pointer
+excerpt items feed the same apps/first/last/next summary), and the Coding
+agent's code sense in `coding_execute` (`lib/JawnOS/Manager/Part29.pm`) calls
+`code_index_retrieve` with the live checkout as `repo` so bridge and local hits
+share the missing-file drop and excerpt refresh. `t/1434-memory-index.t` 54/54
+and the `t/1197-coding-tools.t` code-action subtest pass, with
+`t/2295-jawnql-retrieval-seam.t` 67/67. The standalone index DB migration and
+change-feed freshness, the leaf/hub lookup split and the retrieval
+latency/memory scorecard row stay open.
+
 **Slice 13 FTS/vector persistence — `JawncodeFtsIndex` (2026-12-30, job 00000786,
 partial; branch `agent/jawnql-jawncode-fts`).**
 `engine/crates/jawnql-fts/src/jawncode_fts.rs` adds `JawncodeFtsIndex`, the
