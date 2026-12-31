@@ -15,6 +15,7 @@ jawnql-types = { path = "../jawnql-types" }
 jawnql-wal = { path = "../jawnql-wal" }
 jawnql-txn = { path = "../jawnql-txn" }
 jawnql-storage = { path = "../jawnql-storage" }
+jawnql-codec = { path = "../jawnql-codec" }
 jawnql-functions = { path = "../jawnql-functions" }
 jawnql-sql-parser = { path = "../jawnql-sql-parser" }
 jawnql-planner = { path = "../jawnql-planner" }

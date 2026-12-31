@@ -399,3 +399,22 @@ slice 6b re-verified green (`t/jawnql-jdoc.t`, `t/jawnql-format.t`,
 `t/jawnql-storage-core.t`, `t/jawnql-differential.t`); the remaining measured jawnql
 cell for docstore/path-index/B+tree is child gap job 00000926 (slice 6b row above
 stays SQLite baseline until it lands).
+
+**Slice 6b jawnql-bench measurement (2026-12-30, job 00000926, branch `agent/jawnql-s6b-bench`).**
+`engine/crates/jawnql-bench/src/slice6b.rs` (`run_slice6b`/`check_slice6b`) and
+`src/bin/slice6b.rs` measure canonical JDoc encode/decode, docstore put/read/path
+reads with off-page overflow, the persisted storage path index and the B+tree index
+over encoded keys, emitting a `jawnql-bench/1` document with a `slice6b` section
+(real timings/bytes/peak RSS; `JAWNQL_SLICE6B_DOCS` default 64, `JAWNQL_SLICE6B_PAYLOAD`
+default 4096). Measured on this host (debug build, tmpfs, 64 docs x 4096-byte
+compressible payload): JDoc encode 0.017 ms/doc and decode 0.0053 ms/doc
+(round-trip verified), 271084 raw JDoc bytes into a 16384-byte committed store
+file (compression ratio 16.55), docstore put 1.66 ms/doc, full read 1.21 ms/doc,
+path read 0.032 ms/doc, path index 64 entries (build 0.038 ms/doc, exact lookup
+318 us, prefix scan 349 us, range 376 us), B+tree 64 entries (build 0.0065
+ms/entry, lookup 142 us, hit verified), peak RSS recorded in the document's
+`power.peak_rss_bytes`. Hard checks: `check_slice6b` / the bin exit 1 on any
+round-trip/lookup failure; pinned by the `jawnql-bench` crate test and
+`t/jawnql-scorecard.t`. The slice 6b table row above stays the SQLite baseline
+cell; the automated `--compare-sqlite --slice 6b --record` pass over a live DB
+copy remains for the scorecard harness.

@@ -18,6 +18,10 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// power-budget measurements over the group-commit path.
 pub mod slice2;
 
+/// Slice 6b (native DOCUMENT type, decision 22) benchmark cell: canonical
+/// JDoc encode/decode, docstore overflow/path index and B+tree.
+pub mod slice6b;
+
 /// Minimal read-only SQLite table-file reader used by the slice 3 `jawnql
 /// bench` command to load a database copy into the executor.
 pub mod sqlite;

@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# tests-for: scripts/jawnql_scorecard.pl scripts/jawnql_bench.pl docs/jawnql-scorecard.md t/fixtures/jawnql-scorecard-queries.json t/fixtures/jawnql-scorecard-budgets.json t/fixtures/jawnql-compression-policy.json
+# tests-for: scripts/jawnql_scorecard.pl scripts/jawnql_bench.pl docs/jawnql-scorecard.md t/fixtures/jawnql-scorecard-queries.json t/fixtures/jawnql-scorecard-budgets.json t/fixtures/jawnql-compression-policy.json engine/crates/jawnql-bench/src/slice6b.rs engine/crates/jawnql-bench/src/bin/slice6b.rs
 # covers:    the slice 0 SQLite-vs-jawnql scorecard harness on a synthetic
 #            database: scripts/jawnql_bench.pl measures a copy (storage, query
 #            hashes/latency, writes, power, memory, skipped optional tables) without
@@ -30,6 +30,17 @@ my $budgets_fixture = "$root/t/fixtures/jawnql-scorecard-budgets.json";
 my $scorecard_doc = "$root/docs/jawnql-scorecard.md";
 
 my $json = JSON::PP->new->utf8->canonical;
+
+my $slice6b_source = slurp("$root/engine/crates/jawnql-bench/src/slice6b.rs");
+like($slice6b_source, qr/pub fn run_slice6b\(/, 'slice 6b bench measurement is public');
+like($slice6b_source, qr/pub fn check_slice6b\(/, 'slice 6b hard checks are public');
+like($slice6b_source, qr/encode_document/, 'slice 6b measurement exercises canonical JDoc encode/decode');
+like($slice6b_source, qr/put_path_index/, 'slice 6b measurement exercises the storage path index');
+like($slice6b_source, qr/path_index_lookup/, 'slice 6b measurement exercises path-index lookup');
+like($slice6b_source, qr/build_btree_index/, 'slice 6b measurement exercises the B+tree index');
+like($slice6b_source, qr/jawnql-bench\/1/, 'slice 6b measurement emits the jawnql-bench/1 document');
+like(slurp("$root/engine/crates/jawnql-bench/src/bin/slice6b.rs"), qr/run_slice6b/, 'slice 6b bench binary prints the measurement');
+like(slurp($scorecard_doc), qr/slice 6b jawnql-bench measurement/i, 'scorecard records the slice 6b jawnql bench cell');
 
 sub slurp {
 	my ($path) = @_;

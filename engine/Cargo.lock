@@ -1615,6 +1615,7 @@ version = "0.1.0"
 name = "jawnql-bench"
 version = "0.1.0"
 dependencies = [
+ "jawnql-codec",
  "jawnql-exec",
  "jawnql-functions",
  "jawnql-planner",
