@@ -330,22 +330,78 @@ pub struct MemoryHandler {
     jawncode_fts: jawnql_fts::jawncode_fts::JawncodeFtsIndex,
 }
 
-/// Run one `Opcode::Jawncode` lookup body over a capability index and its
-/// native FTS/vector index: the Guide/voice one-call best-capability lookup.
-fn jawncode_lookup_body(
+/// Run one `Opcode::Jawncode` body over a capability index and its native
+/// FTS/vector index: the one-call lookup (op 1), the lowered read-capability
+/// plan execution (op 2) and compiled program execution (op 3).
+fn jawncode_body(
     index: &crate::jawncode::JawncodeIndex,
     fts: &jawnql_fts::jawncode_fts::JawncodeFtsIndex,
     payload: &[u8],
 ) -> Result<Vec<u8>, ServiceError> {
-    let request = crate::jawncode_wire::decode_jawncode_lookup(payload)?;
-    let hit = index.lookup_best_native(
-        fts,
-        &request.query,
-        request.surface.as_deref(),
-        request.app.as_deref(),
-        request.vector.as_deref(),
-    );
-    Ok(crate::jawncode_wire::encode_jawncode_reply(hit.as_ref()))
+    use crate::jawncode_wire::JawncodeRequestBody;
+    match crate::jawncode_wire::decode_jawncode_request(payload)? {
+        JawncodeRequestBody::Lookup(request) => {
+            let hit = index.lookup_best_native(
+                fts,
+                &request.query,
+                request.surface.as_deref(),
+                request.app.as_deref(),
+                request.vector.as_deref(),
+            );
+            Ok(crate::jawncode_wire::encode_jawncode_reply(hit.as_ref()))
+        }
+        JawncodeRequestBody::Read(request) => {
+            let rows = crate::jawncode_ir::read_capability_rows(
+                index,
+                &request.query,
+                request.surface.as_deref(),
+                request.app.as_deref(),
+                request.limit as u64,
+            )?;
+            let rows: Vec<crate::jawncode_wire::JawncodeReadRow> = rows
+                .into_iter()
+                .map(|row| crate::jawncode_wire::JawncodeReadRow {
+                    name: row.name,
+                    ir: row.ir,
+                })
+                .collect();
+            Ok(crate::jawncode_wire::encode_jawncode_read_reply(&rows))
+        }
+        JawncodeRequestBody::Program(request) => {
+            let mut ctx = jawnql_jawncode::VmContext::default();
+            ctx.now_ms = request.now_ms;
+            ctx.place = request.place.clone();
+            let runs = crate::jawncode_ir::compile_and_run_programs(&request.source, index, &ctx)?;
+            let results: Vec<crate::jawncode_wire::JawncodeProgramResult> = runs
+                .into_iter()
+                .map(|(name, run)| crate::jawncode_wire::JawncodeProgramResult {
+                    name,
+                    value: crate::jawncode_wire::cap_value_text(&run.value),
+                    effect: run.effect,
+                    fingerprint: run.fingerprint,
+                    calls: run
+                        .calls
+                        .into_iter()
+                        .map(|call| crate::jawncode_wire::JawncodeProgramCall {
+                            capability: call.capability,
+                            effect: call.effect,
+                            group: call.group,
+                            fingerprint: call.fingerprint,
+                            bind: call.bind,
+                            args: call
+                                .args
+                                .into_iter()
+                                .map(|(slot, value)| {
+                                    (slot, crate::jawncode_wire::cap_value_text(&value))
+                                })
+                                .collect(),
+                        })
+                        .collect(),
+                })
+                .collect();
+            Ok(crate::jawncode_wire::encode_jawncode_program_reply(&results))
+        }
+    }
 }
 
 impl MemoryHandler {
@@ -446,7 +502,7 @@ impl ServiceHandler for MemoryHandler {
     }
 
     fn jawncode(&mut self, payload: &[u8]) -> Result<Vec<u8>, ServiceError> {
-        jawncode_lookup_body(&self.jawncode, &self.jawncode_fts, payload)
+        jawncode_body(&self.jawncode, &self.jawncode_fts, payload)
     }
 }
 
@@ -1022,7 +1078,7 @@ impl ServiceHandler for DurableHandler {
     }
 
     fn jawncode(&mut self, payload: &[u8]) -> Result<Vec<u8>, ServiceError> {
-        jawncode_lookup_body(&self.jawncode, &self.jawncode_fts, payload)
+        jawncode_body(&self.jawncode, &self.jawncode_fts, payload)
     }
 
     fn commit(&mut self, payload: &[u8]) -> Result<u64, ServiceError> {
@@ -1413,6 +1469,96 @@ mod tests {
         assert!(crate::jawncode_wire::decode_jawncode_reply(&reply.payload)
             .unwrap()
             .is_none());
+    }
+
+    #[test]
+    fn jawncode_read_and_program_ops_run_through_the_core() {
+        const CAP_SOURCE: &str = r#"
+(define-capability (inbox_count)
+  (words "count threads in a folder")
+  (desc "count threads in a folder")
+  (effect :read)
+  (group :comms)
+  (surfaces :voice :guide)
+  (does (app "email" "count" (folder $folder)))
+  (slots (folder string "which folder" required "which folder"))
+)
+"#;
+        const SOURCE: &str = r#"
+(define-capability (inbox_count)
+  (words "count threads in a folder")
+  (desc "count threads in a folder")
+  (effect :read)
+  (group :comms)
+  (surfaces :voice :guide)
+  (does (app "email" "count" (folder $folder)))
+  (slots (folder string "which folder" required "which folder"))
+)
+(define-capability (nope)
+  (words "nope")
+  (desc "an unindexed capability")
+  (effect :read)
+  (does (app "email" "nope"))
+)
+(program evening
+  (let projects (call "inbox_count" (folder "inbox")))
+  (optional (call "nope"))
+  (fallback (call "nope") (call "inbox_count" (folder $projects)))
+)
+"#;
+        let mut core = ServiceCore::new(MemoryHandler::new(), 31);
+        let (session, token) = hello(&mut core);
+        core.handler_mut().jawncode_add_source(CAP_SOURCE).unwrap();
+
+        // Read-capability plan execution over the native index rows.
+        let mut read = crate::jawncode_wire::JawncodeReadRequest::new("count threads");
+        read.surface = Some("voice".into());
+        let reply = core
+            .handle(&Frame::new(
+                Opcode::Jawncode,
+                2,
+                authenticated_body(
+                    session,
+                    &token,
+                    &crate::jawncode_wire::encode_jawncode_read(&read),
+                ),
+            ))
+            .unwrap();
+        let rows = crate::jawncode_wire::decode_jawncode_read_reply(&reply.payload).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "inbox_count");
+        assert!(rows[0].ir.contains("inbox_count"));
+
+        // Program execution: let binds, optional swallows nope, fallback
+        // retries after nope fails and returns inbox_count's IR.
+        let program = crate::jawncode_wire::JawncodeProgramRequest {
+            source: SOURCE.to_string(),
+            now_ms: None,
+            place: None,
+        };
+        let reply = core
+            .handle(&Frame::new(
+                Opcode::Jawncode,
+                3,
+                authenticated_body(
+                    session,
+                    &token,
+                    &crate::jawncode_wire::encode_jawncode_program(&program),
+                ),
+            ))
+            .unwrap();
+        let results =
+            crate::jawncode_wire::decode_jawncode_program_reply(&reply.payload).unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].name, "evening");
+        assert_eq!(results[0].effect, "read");
+        assert!(results[0].value.contains("inbox_count"));
+        let caps: Vec<&str> = results[0]
+            .calls
+            .iter()
+            .map(|call| call.capability.as_str())
+            .collect();
+        assert_eq!(caps, vec!["inbox_count", "nope", "nope", "inbox_count"]);
     }
 
     #[test]

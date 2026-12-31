@@ -50,6 +50,7 @@ like($ffi_lib, qr/decode_restore_report\(&report\)/, 'the FFI restore decodes th
 my $transport = slurp("$crate/src/transport.rs");
 my $ops_cli = slurp("$crate/tests/ops_cli.rs");
 my $wire = slurp("$crate/src/jawncode_wire.rs");
+my $jawncode_ir = slurp("$crate/src/jawncode_ir.rs");
 my $main = slurp("$crate/src/main.rs");
 my $daemon_test = "$crate/tests/daemon_cli.rs";
 ok(-f $daemon_test, 'the daemon integration test exists');
@@ -250,6 +251,35 @@ like($main, qr/PeerHandler::new/, 'the daemon wraps the durable handler with Pee
 like($main, qr/with_shun_file/, 'the daemon enforces the shun snapshot');
 like($main, qr/ForegroundService::new/, 'the daemon starts the foreground controller');
 like($main, qr/ServiceCore::with_os_entropy/, 'the daemon issues OS-random session tokens');
+
+like($jawncode_ir, qr/pub fn execute_plan\(/, 'the lowered jawncode plan executor is public');
+like($jawncode_ir, qr/pub fn read_capability_rows\(/, 'read capability lowering plus execution is public');
+like($jawncode_ir, qr/pub fn lower_program_step\(/, 'program step lowering is public');
+like($jawncode_ir, qr/pub fn lower_program\(/, 'program lowering is public');
+like($jawncode_ir, qr/pub fn run_lowered_program\(/, 'lowered program execution is public');
+like($jawncode_ir, qr/pub fn run_program\(/, 'service-side program execution is public');
+like($jawncode_ir, qr/pub fn compile_and_run_programs\(/, 'program source compile-and-run is public');
+like($jawncode_ir, qr/pub fn program_capabilities\(/, 'program capability set is exposed for the allow-list');
+like($jawncode_ir, qr/fn lowered_read_plan_executes_against_the_index_rows/, 'a crate test pins read-plan execution');
+like($jawncode_ir, qr/fn read_plan_executes_scan_project_and_limit_generally/, 'a crate test pins general plan execution');
+like($jawncode_ir, qr/fn program_lowering_carries_effect_args_wrappers_and_schedule/, 'a crate test pins program lowering');
+like($jawncode_ir, qr/fn program_runs_against_the_index_with_fallback_optional_retry_and_let/, 'a crate test pins program execution semantics');
+like($jawncode_ir, qr/fn missing_capability_fails_unless_wrapped_and_optional_swallows_it/, 'a crate test pins optional/fallback failure handling');
+like($wire, qr/pub const JAWNCODE_READ: u8 = 2;/, 'the jawncode read wire op is defined');
+like($wire, qr/pub const JAWNCODE_PROGRAM: u8 = 3;/, 'the jawncode program wire op is defined');
+like($wire, qr/pub fn encode_jawncode_read\(/, 'the jawncode read request codec is public');
+like($wire, qr/pub fn decode_jawncode_read\(/, 'the jawncode read request decoder is public');
+like($wire, qr/pub fn encode_jawncode_read_reply\(/, 'the jawncode read reply codec is public');
+like($wire, qr/pub fn decode_jawncode_read_reply\(/, 'the jawncode read reply decoder is public');
+like($wire, qr/pub fn encode_jawncode_program\(/, 'the jawncode program request codec is public');
+like($wire, qr/pub fn decode_jawncode_program\(/, 'the jawncode program request decoder is public');
+like($wire, qr/pub fn encode_jawncode_program_reply\(/, 'the jawncode program reply codec is public');
+like($wire, qr/pub fn decode_jawncode_program_reply\(/, 'the jawncode program reply decoder is public');
+like($wire, qr/pub fn decode_jawncode_request\(/, 'the jawncode op dispatcher is public');
+like($wire, qr/fn read_and_program_bodies_round_trip_and_refuse_garbage/, 'a crate test pins read/program wire bodies');
+like($embedded, qr/fn jawncode_read_and_program_ops_run_through_the_core/, 'a test drives read/program ops through ServiceCore');
+like($transport, qr/pub fn jawncode_read\(/, 'the transport client exposes read-plan execution');
+like($transport, qr/pub fn jawncode_run_programs\(/, 'the transport client exposes program execution');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

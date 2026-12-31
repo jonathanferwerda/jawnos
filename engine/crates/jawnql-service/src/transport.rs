@@ -394,6 +394,36 @@ impl<S: Read + Write> Client<S> {
             .map_err(|e| TransportError::Io(e.to_string()))
     }
 
+    /// Execute the lowered read-capability plan over the native index rows
+    /// (op 2 of `Opcode::Jawncode`).
+    pub fn jawncode_read(
+        &mut self,
+        session: u64,
+        token: &[u8; TOKEN_LEN],
+        request: &crate::jawncode_wire::JawncodeReadRequest,
+    ) -> Result<Vec<crate::jawncode_wire::JawncodeReadRow>, TransportError> {
+        let body = crate::jawncode_wire::encode_jawncode_read(request);
+        let (_, reply) = self.send(Opcode::Jawncode, authenticated_body(session, token, &body))?;
+        let payload = Self::expect_result(reply)?.payload;
+        crate::jawncode_wire::decode_jawncode_read_reply(&payload)
+            .map_err(|e| TransportError::Io(e.to_string()))
+    }
+
+    /// Compile and run program source against the native index (op 3 of
+    /// `Opcode::Jawncode`).
+    pub fn jawncode_run_programs(
+        &mut self,
+        session: u64,
+        token: &[u8; TOKEN_LEN],
+        request: &crate::jawncode_wire::JawncodeProgramRequest,
+    ) -> Result<Vec<crate::jawncode_wire::JawncodeProgramResult>, TransportError> {
+        let body = crate::jawncode_wire::encode_jawncode_program(request);
+        let (_, reply) = self.send(Opcode::Jawncode, authenticated_body(session, token, &body))?;
+        let payload = Self::expect_result(reply)?.payload;
+        crate::jawncode_wire::decode_jawncode_program_reply(&payload)
+            .map_err(|e| TransportError::Io(e.to_string()))
+    }
+
     /// Report a power change to the running daemon; returns the resolved
     /// cache policy after the foreground controller resized the adaptive cache
     /// and rewrote its state file.

@@ -522,6 +522,38 @@ progress (no completion trailer): remaining is persisting the FTS/vector rows in
 `jawnql-fts`, the change-feed/emit importer, and read capability/program
 lowering to query IR.
 
+**Slice 13 service read/program execution (2026-12-31, job 00001029, partial;
+branch `agent/jawnql-s13-program`).** `engine/crates/jawnql-service/src/jawncode_ir.rs`
+now executes the lowered read-capability plan against the native index rows:
+`execute_plan` evaluates `Plan::Scan`/`Search{Fts}`/`Filter`/`Project`/`Limit`
+over a `ReadRowSource` (`JawncodeRowSource` over `JawncodeIndex` rows), refuses
+other shapes with `SVC_UNSUPPORTED`, and `read_capability_rows` lowers via
+`lower_capability_read` then runs the plan. Compiled programs lower to
+`LoweredProgram`/`LoweredProgramStep` (`lower_program`, `lower_program_step`)
+carrying the target capability, sorted literal/`$result` args, effect/group/
+fingerprint, fallback/optional/retry wrappers and the structured `when`/`every`;
+`run_program`/`run_lowered_program` execute a program in the service — the
+`when` gate is checked with `VmContext`, each call reads the target capability
+row through the lowered name plan, `$result` resolves from earlier `let`
+bindings, fallback tries branches in order, optional swallows failure into
+`nil` and retry runs up to `attempts` tries (mirroring
+`jawnql_jawncode::Vm::run_program` and `CapabilityLang.pm`), and
+`ProgramCallRecord` carries the resolved args plus effect/group/fingerprint for
+the Perl policy layer. `program_capabilities` exposes the call set for an
+allow-list check. `Opcode::Jawncode` keeps its tag and gains additive wire ops
+`JAWNCODE_READ = 2` (run the lowered read plan and return `name`+`ir` rows) and
+`JAWNCODE_PROGRAM = 3` (compile and run program source against the index) in
+`jawncode_wire.rs`; both embedded handlers and the transport client expose them.
+Write gates/confirm/surface policy stay in Perl. Tests: `jawncode_ir::tests`
+(read-plan execution, general plan evaluation, program lowering, program run
+with fallback/optional/retry/`let`, missing-capability failures),
+`jawncode_wire::tests` (read/program body round-trips and garbage refusal) and
+`embedded::tests::jawncode_read_and_program_ops_run_through_the_core`; pinned
+by `t/jawnql-service.t` and `t/jawnql-jawncode.t`. Partial slice-13 progress (no
+completion trailer): remaining is storing full program definitions in the
+service change feed, write-capability dispatch through the closed allow-list,
+and native FTS/vector retrieval wiring.
+
 **Slice 13 Guide/AgentTools lookup wiring (2026-12-30, job 00000868, branch
 `agent/jawnql-guide-jawncode-lookup`).** The Perl lookup call sites now prefer
 the service-boundary `JawncodeIndex` through a bridge installed with

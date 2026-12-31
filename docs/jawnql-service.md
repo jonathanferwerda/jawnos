@@ -229,7 +229,20 @@ These bodies are after the auth prefix.
   answers after a reopen. `jawnqld jawncode --socket PATH --query TEXT
   [--surface S] [--app A] [--limit N] [--json]` is the ops subcommand that sends
   the same `Jawncode` frame through the transport client (exit 2 on a bad
-  `--limit`, exit 0 with a no-match line when nothing scores).
+  `--limit`, exit 0 with a no-match line when nothing scores). The same opcode
+  carries two additive wire ops beyond the lookup: `op = 2` (`JAWNCODE_READ`)
+  sends `[u8 version=1][u8 op=2][u16 query][u8 flags][optional surface][optional
+  app][u32 limit]` and runs the lowered read-capability plan
+  (`lower_capability_read`) over the native index rows, replying
+  `[u32 count][u16 name][u16 ir]…`; `op = 3` (`JAWNCODE_PROGRAM`) sends
+  `[u8 version=1][u8 op=3][u16 source][u8 flags][optional i64 now_ms][optional
+  u16 place]` and compiles plus runs the `(program …)` source against the index
+  (fallback/optional/retry honoured, `when` checked against the supplied
+  context), replying with each program's name, value text, effect/fingerprint
+  and call records (capability, effect, group, fingerprint, optional bind and
+  resolved slot values). Truncated, unknown-op and trailing-garbage bodies are
+  refused with `SVC_BAD_FRAME`; the transport client exposes
+  `jawncode_read`/`jawncode_run_programs` beside `jawncode_lookup`.
 - **Power (`Power` opcode):** `[u16 spec_len][utf8 power spec]` using the
   `--power` spelling (`mains`/`ac`, `charging`, `battery`, `battery:<percent>`).
   The core calls the foreground controller: resizes the adaptive cache,

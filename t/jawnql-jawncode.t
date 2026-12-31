@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-jawncode/ engine/crates/jawnql-jawncode/src/lib.rs engine/crates/jawnql-fts/src/jawncode_fts.rs engine/crates/jawnql-service/src/jawncode.rs lib/JawnOS/Domain/CapabilityLang.pm lib/JawnOS/Domain/JawncodeVm.pm lib/JawnOS/Domain/JawncodeTick.pm perl/gb/app_actions.jawncode perl/gb/guide_tools.jawncode perl/gb/coding_tools.jawncode perl/gb/capability_policy.jawncode t/fixtures/jawnql-jawncode-golden.jawncode t/fixtures/jawnql-jawncode-golden.canonical t/fixtures/jawnql-jawncode-emitted.canonical t/fixtures/jawnql-jawncode-index.jawncode t/fixtures/jawnql-jawncode-index.jsonl t/fixtures/jawnql-jawncode-vm.jawncode t/fixtures/jawnql-jawncode-vm.canonical t/fixtures/jawnql-jawncode-vm-cases.txt t/fixtures/jawnql-jawncode-registry.jawncode t/fixtures/jawnql-jawncode-registry.txt t/fixtures/jawnql-jawncode-tick-cases.txt t/fixtures/jawnql-jawncode-programs.jawncode t/fixtures/jawnql-jawncode-programs.canonical
+# tests-for: engine/crates/jawnql-jawncode/ engine/crates/jawnql-jawncode/src/lib.rs engine/crates/jawnql-fts/src/jawncode_fts.rs engine/crates/jawnql-service/src/jawncode.rs engine/crates/jawnql-service/src/jawncode_ir.rs lib/JawnOS/Domain/CapabilityLang.pm lib/JawnOS/Domain/JawncodeVm.pm lib/JawnOS/Domain/JawncodeTick.pm perl/gb/app_actions.jawncode perl/gb/guide_tools.jawncode perl/gb/coding_tools.jawncode perl/gb/capability_policy.jawncode t/fixtures/jawnql-jawncode-golden.jawncode t/fixtures/jawnql-jawncode-golden.canonical t/fixtures/jawnql-jawncode-emitted.canonical t/fixtures/jawnql-jawncode-index.jawncode t/fixtures/jawnql-jawncode-index.jsonl t/fixtures/jawnql-jawncode-vm.jawncode t/fixtures/jawnql-jawncode-vm.canonical t/fixtures/jawnql-jawncode-vm-cases.txt t/fixtures/jawnql-jawncode-registry.jawncode t/fixtures/jawnql-jawncode-registry.txt t/fixtures/jawnql-jawncode-tick-cases.txt t/fixtures/jawnql-jawncode-programs.jawncode t/fixtures/jawnql-jawncode-programs.canonical
 # covers:    jawnql slice 13 (job 723) part 1: the s-expression reader
 #            (; comments, strings, :keywords, $vars, quasiquote), the
 #            defmacro expander (collected-first, duplicate refusal,
@@ -128,6 +128,12 @@ like($service_jawncode, qr/pub fn sync_native\(/, 'the service persists document
 like($service_jawncode, qr/pub fn lookup_best_native\(/, 'the service serves lookup_best over the native index');
 like($service_jawncode, qr/pub fn apply_jsonl_native\(/, 'the service imports JSONL rows natively');
 like($service_jawncode, qr/native_index_persists_documents_and_serves_lookup_best/, 'the service native index test is pinned');
+my $service_ir = slurp("$root/engine/crates/jawnql-service/src/jawncode_ir.rs");
+like($service_ir, qr/pub fn lower_capability_read\(/, 'read capability lowering is in the service IR module');
+like($service_ir, qr/pub fn execute_plan\(/, 'the service executes lowered jawncode plans against the index rows');
+like($service_ir, qr/pub fn lower_program_step\(/, 'compiled program steps lower to service IR');
+like($service_ir, qr/pub fn run_program\(/, 'compiled programs execute in the service with fallback/optional/retry');
+like($service_ir, qr/pub fn program_capabilities\(/, 'the program call set is exposed for the allow-list');
 like($lib, qr/registry_cases_match_shared_expectations/, 'the registry cases are exercised in Rust');
 like($lib, qr/whole_registry_lookup_best_returns_plan/, 'the whole-registry one-call lookup is exercised in Rust');
 like($lib, qr/pub struct ProgramDef/, 'the compiled program type is public');
