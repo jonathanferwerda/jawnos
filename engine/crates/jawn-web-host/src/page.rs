@@ -5,6 +5,7 @@
 //! crate-root unit tests live here.
 
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use jawn_ui::{FrameBuffer, Paint, Rect, Scene};
 
@@ -16,6 +17,54 @@ use crate::*;
 /// How often the host loop polls a live async resource (an open WebSocket or
 /// a streaming XHR) when no timer is due sooner.
 pub const ASYNC_POLL_MS: u64 = 50;
+
+/// Per-phase timings (microseconds) for one host-loop pump turn. The host
+/// logs these under `JAWN_WEB_TRACE` to name the phase that stalls a click
+/// (job 00000946). Every field is additive so a `pump_page` can sum its passes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PumpProfile {
+    pub total_us: u64,
+    pub animation_us: u64,
+    pub xhr_us: u64,
+    pub websocket_us: u64,
+    pub timers_us: u64,
+    pub raf_us: u64,
+    pub jobs_us: u64,
+    pub gc_us: u64,
+    pub dynamic_us: u64,
+    pub timers_fired: u32,
+    pub raf_fired: u32,
+    pub xhr_events: u32,
+    pub websocket_events: u32,
+    pub dynamic_passes: u32,
+    pub slow_timer_id: u32,
+    pub slow_timer_us: u64,
+    pub slow_timer_interval_ms: u32,
+}
+
+impl PumpProfile {
+    pub fn absorb(&mut self, other: PumpProfile) {
+        self.total_us += other.total_us;
+        self.animation_us += other.animation_us;
+        self.xhr_us += other.xhr_us;
+        self.websocket_us += other.websocket_us;
+        self.timers_us += other.timers_us;
+        self.raf_us += other.raf_us;
+        self.jobs_us += other.jobs_us;
+        self.gc_us += other.gc_us;
+        self.dynamic_us += other.dynamic_us;
+        self.timers_fired += other.timers_fired;
+        self.raf_fired += other.raf_fired;
+        self.xhr_events += other.xhr_events;
+        self.websocket_events += other.websocket_events;
+        self.dynamic_passes += other.dynamic_passes;
+        if other.slow_timer_us > self.slow_timer_us {
+            self.slow_timer_id = other.slow_timer_id;
+            self.slow_timer_us = other.slow_timer_us;
+            self.slow_timer_interval_ms = other.slow_timer_interval_ms;
+        }
+    }
+}
 
 /// The pump error label: the message plus the JS call frames `jawnjs` recorded
 /// on the thrown error, so a contained timer/rAF/XHR failure names its callers.
@@ -1329,9 +1378,25 @@ impl Page {
         chunk_bytes: usize,
         now_ms: u64,
     ) -> Result<usize, JsError> {
+        self.pump_async_at_timed(runtime, chunk_bytes, now_ms)
+            .map(|(events, _)| events)
+    }
+
+    /// Drive one host-loop turn at an explicit monotonic time and report the
+    /// per-phase timings (job 00000946). `pump_async_at` is the untimed
+    /// wrapper every existing caller keeps using.
+    pub fn pump_async_at_timed(
+        &mut self,
+        runtime: &mut dyn JsRuntime,
+        chunk_bytes: usize,
+        now_ms: u64,
+    ) -> Result<(usize, PumpProfile), JsError> {
+        let turn_start = Instant::now();
+        let mut profile = PumpProfile::default();
         /* Advance the CSS animation timeline first: sampling runs no page
            script, and its events are dispatched below once the DOM host slot
            is linked so JS listeners see the live DOM. */
+        let animation_start = Instant::now();
         let animation_events = {
             let mut events = self.take_pending_animation_events();
             let document = self.document();
@@ -1352,11 +1417,13 @@ impl Page {
                 self.crashes.record("animation", message);
             }
         }
+        profile.animation_us = animation_start.elapsed().as_micros() as u64;
         // Page-callback JS errors (a throwing timer/XHR/raf/job) are collected
         // with their source label and contained per turn instead of propagating
         // through `?` on the first failure, which aborted the turn and dropped
         // sibling due callbacks already dequeued by `take_due` (job 00000294).
         let mut pump_errors: Vec<String> = Vec::new();
+        let xhr_start = Instant::now();
         let xhr_events = match crate::containment::contain("xhr", || {
             self.xhr.pump(runtime, chunk_bytes)
         }) {
@@ -1370,6 +1437,9 @@ impl Page {
                 0
             }
         };
+        profile.xhr_us = xhr_start.elapsed().as_micros() as u64;
+        profile.xhr_events = xhr_events as u32;
+        let websocket_start = Instant::now();
         let websocket_events = match crate::containment::contain("websocket", || {
             self.websockets.pump(runtime, 64)
         }) {
@@ -1383,14 +1453,27 @@ impl Page {
                 0
             }
         };
+        profile.websocket_us = websocket_start.elapsed().as_micros() as u64;
+        profile.websocket_events = websocket_events as u32;
         self.timers.set_now(now_ms);
         let mut timer_events = 0usize;
+        let timers_start = Instant::now();
         for id in self.timers.take_due(now_ms) {
-            match crate::containment::contain("timer", || {
+            let interval_ms = self.timers.interval_ms(id).unwrap_or(0) as u32;
+            let timer_start = Instant::now();
+            let outcome = crate::containment::contain("timer", || {
                 runtime.call_global("__jawn_timer_due", &[JsValue::Number(id as f64)])
-            }) {
+            });
+            let took_us = timer_start.elapsed().as_micros() as u64;
+            if took_us > profile.slow_timer_us {
+                profile.slow_timer_us = took_us;
+                profile.slow_timer_id = id as u32;
+                profile.slow_timer_interval_ms = interval_ms;
+            }
+            match outcome {
                 Ok(Ok(_)) => {
                     timer_events += 1;
+                    profile.timers_fired += 1;
                 }
                 Ok(Err(error)) => {
                     pump_errors.push(format!("[timer id={:?}] {}", id, pump_error_text(&error)));
@@ -1400,6 +1483,8 @@ impl Page {
                 }
             }
         }
+        profile.timers_us = timers_start.elapsed().as_micros() as u64;
+        let raf_start = Instant::now();
         for id in self.timers.take_animation_frames() {
             match crate::containment::contain("raf", || {
                 runtime.call_global(
@@ -1409,6 +1494,7 @@ impl Page {
             }) {
                 Ok(Ok(_)) => {
                     timer_events += 1;
+                    profile.raf_fired += 1;
                 }
                 Ok(Err(error)) => {
                     pump_errors.push(format!("[raf id={:?}] {}", id, pump_error_text(&error)));
@@ -1418,6 +1504,8 @@ impl Page {
                 }
             }
         }
+        profile.raf_us = raf_start.elapsed().as_micros() as u64;
+        let jobs_start = Instant::now();
         match crate::containment::contain("jobs", || runtime.drain_jobs()) {
             Ok(Ok(_)) => {}
             Ok(Err(error)) => {
@@ -1427,6 +1515,7 @@ impl Page {
                 self.crashes.record("jobs", message);
             }
         }
+        profile.jobs_us = jobs_start.elapsed().as_micros() as u64;
         /* Timers, animation frames and promise jobs leave temporary objects
            behind (a frame's styles, paths and arrays). Give the backend a
            turn-boundary collection point when no turn-local value is live on a
@@ -1435,7 +1524,10 @@ impl Page {
            throttles the expensive full mark/sweep to heap growth, elapsed time
            and near-cap pressure (job 00000397); explicit teardown and
            worker/safepoint GC stay full. */
+        let gc_start = Instant::now();
         let _ = runtime.collect_garbage_turn(now_ms);
+        profile.gc_us = gc_start.elapsed().as_micros() as u64;
+        profile.total_us = turn_start.elapsed().as_micros() as u64;
         // Return the labelled callback error only after the whole turn ran, so
         // the host bin keeps logging `jawn-web: pump: ...` while sibling timers,
         // later XHR/WS events and turn-end GC were not starved. A caught
@@ -1444,7 +1536,7 @@ impl Page {
         if !pump_errors.is_empty() {
             return Err(JsError::new(pump_errors.join("; ")));
         }
-        Ok(xhr_events + websocket_events + timer_events)
+        Ok((xhr_events + websocket_events + timer_events, profile))
     }
 
     /// Install the timer and animation-frame host functions/shim for `now_ms`.
@@ -1756,6 +1848,19 @@ impl Page {
             ));
         }
         Ok(console.evaluate(runtime, line))
+    }
+
+    /// Evaluate a page expression with the live DOM binding linked (the same
+    /// slot `pump_async_at` links), for host diagnostics such as the
+    /// click-rect probe (job 00000946).
+    pub fn eval_with_dom(
+        &mut self,
+        runtime: &mut dyn JsRuntime,
+        expr: &str,
+    ) -> Result<JsValue, JsError> {
+        let slot = self.dom_slot.clone();
+        let _link = slot.as_ref().map(|slot| slot.link(&mut self.dom));
+        runtime.eval(expr)
     }
 
     /// Route one host input event through the DOM default actions AND the JS

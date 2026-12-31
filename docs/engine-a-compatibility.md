@@ -4514,6 +4514,59 @@ open on job 00000418.
 - **Measured row:** `perl scripts/jawn_web_harness.pl --json` reports `a7_get_user_media` `PASS` on `jawnjs` (`SHIM-NEEDED` on `none` by design); `cargo test -p jawn-web --features jawnjs --test a7_compat_harness` passes with the row page resolving `1:1:video:fake-camera:640x480`; `cargo test -p jawn-web --features jawnjs --test a7_get_user_media_grant` (3/3) covers the untrusted `NotAllowedError`, a first-party prompt answered Allow returning the seam-backed stream, and display capture.
 - **Tests:** `engine/crates/jawn-web/tests/a7_get_user_media_grant.rs`, `engine/crates/jawn-web/tests/a7_compat_harness.rs`, `t/2181-jawn-web-a7-testing-next5.t`, `t/2201-jawn-web-rebaseline.t`.
 
+### jawn-web perf P0 — the 10–20 s click stall profiled to a named phase (2026-12-30, job 00000946)
+
+- **Where it was measured.** The table, over `scripts/remote_machine.pl ssh table`: the live
+  desktop view `jawn-web host --url http://127.0.0.1:33563/manager --runtime jawnjs --first-party
+  --route-bridge --window-id jawnos-desktop --title JawnOS --width 1366 --height 738` (pid 4439,
+  27 h uptime, real 160,758 B Manager page). `ps -L -p 4439` lists **one** thread in state `R`,
+  97.6 % of one core, wchan 0; job 00000921 measured the same pid at 1005.8 MB PSS. The host is
+  single-threaded: input dispatch, JS timers/rAF, layout, paint and present all run in one loop
+  (`engine/crates/jawn-web/src/bin/jawn_web.rs`), so a click is serviced only between pump turns.
+- **Instrumentation added (same change).** `PumpProfile` / `Page::pump_async_at_timed` /
+  `Page::pump_page_timed` (`engine/crates/jawn-web-host/src/page.rs`, `dynamic_assets.rs`;
+  `engine/crates/jawn-web-shims/src/timers.rs` `TimerQueue::interval_ms`) time each pump phase;
+  `jawn-web host` logs a pump turn slower than `JAWN_WEB_TRACE_SLOW_MS` (default 20 ms) under
+  `JAWN_WEB_TRACE=1` with `total/anim/xhr/ws/timers/raf/jobs/gc/dynamic`, the slowest timer
+  id/interval and paint; each input logs
+  `since_poll_ms/layout_us/dispatch_us/style_us/paint_us/present_us`; `JAWN_WEB_CLICK_AT=X,Y`
+  (or `JAWN_WEB_CLICK_SELECTOR`, `JAWN_WEB_CLICK_MS`, `JAWN_WEB_CLICK_EVERY_MS`) injects synthetic
+  clicks. The timer shim logs callbacks ≥25 ms with a scheduling stack to the page console,
+  drained under trace.
+- **Reproduce (fresh authenticated view on the table).** A `jawn_web_shell.Shell` built with
+  `login_session()` and the traced host runs the real Manager for 18–60 s at 1366×738; the page
+  runs 18 scripts, 0 failures. Sample:
+  - **Boot pump (turn 1):** `total_ms=4268–4487`, `timers_ms=4211–4434` over 10 timers; the
+    slowest is one-shot timer id 12 at 4189–5226 ms. That whole turn blocks input.
+  - **Periodic timers:** id 5 (5000 ms interval) 58–98 ms; id 2 (600 ms) 5–50 ms; timer 20/21
+    (500 ms / one-shot) 0.2–139 ms.
+  - **Named culprit phase — `raf`.** After 15–25 s idle the Manager screensaver starts and
+    `public/js/screensaver.js:1423 function loop(now)` reschedules `requestAnimationFrame` every
+    frame (`paint` → canvas-2D `renderer.draw`). The shim's scheduling stack names `loop`; each
+    frame measures `raf_ms=145–152` steady (first frame 412–678, some 220–350) plus host
+    `paint_ms=24–44`, so the loop turns ~3–6 times/s = ~90–100 % of one core, continuously. PSS
+    stayed 209 MB over a 60 s run. On the 27 h host the same phase is the 97.6 % single-core
+    spin; the 10–20 s owner wait is a click queued behind a pump turn in that phase.
+  - **Click-to-response (screensaver active, synthetic click at 20 s):**
+    `since_poll_ms=290` (waited behind one rAF pump turn), `layout_us=45.3 ms`,
+    `dispatch_us=53.6 ms`, `style_us=0.03 ms`, `paint_us=44.2 ms`, `present_us=3.9 ms`,
+    `total_us=147.0 ms`. On an idle page (no screensaver, click at 4 s): `layout_us=44.4 ms`,
+    `dispatch_us=6.4 ms`, `present_us=3.8 ms`, `total_us=54.7 ms`.
+- **Verdict.** The stall is queueing on the single host thread behind the `pump_async_at` → `raf`
+  phase (the screensaver canvas-2D `loop`), not a blocked socket or a timer-queue backlog. Two
+  secondary costs on the same thread: every click recomputes `layout_element_boxes` (~44 ms at
+  1366×738), and the 4.2–5.2 s boot timer blocks the loop at startup.
+- **Follow-ups posted/linked (parent 00000946):** P1 00000947 (run page JS/long tasks off the
+  input thread), P2 00000948 (parallelise profiled phases + click-latency regression budget),
+  00000967 (screensaver rAF draw ~150 ms/frame and never idles), 00000968 (cache input
+  `layout_element_boxes`), 00000966 (desktop proxy session expires on a long-lived view: the live
+  proxy `127.0.0.1:33563` answered 401 on /manager and assets after 27 h; a fresh
+  `login_session()` was `login_ok True`).
+- **Tests:** `cargo test --offline --manifest-path engine/Cargo.toml -p jawn-web --features
+  jawnjs --test a47_real_page` (7 passed, including
+  `pump_profile_reports_timer_and_raf_phases_and_timer_interval`);
+  `t/2191-jawn-web-a47-live-host-loop.t`.
+
 
 ### A4.12 asynchronous IndexedDB storage-policy gate (2026-12-30, job 00000887)
 

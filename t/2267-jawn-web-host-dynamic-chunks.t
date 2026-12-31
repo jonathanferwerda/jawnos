@@ -21,14 +21,14 @@ my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 
 like($bin, qr/host_policy = jawn_web::host_page_policy\(first_party\)/,
 	'the live host builds the page policy for dynamic assets');
-like($bin, qr/pump_page\(&mut \*\*rt, url, &host_policy\.scripts, 1024, now_ms\)/,
+like($bin, qr/pump_page_timed\(&mut \*\*rt, url, &host_policy\.scripts, 1024, now_ms\)/,
 	'and pumps dynamic assets every JS turn on the Manager page');
-like($bin, qr/Some\(url\) => page\s*\n?\s*\.pump_page/s,
-	'the live host calls Page::pump_page with the page URL');
+like($bin, qr/Some\(url\) => page\s*\n?\s*\.pump_page_timed/s,
+	'the live host calls Page::pump_page_timed with the page URL');
 like($content, qr/pump_page\(&mut \*\*runtime, &url, &policy, 1024, now_ms\)/,
 	'the isolated content process pumps dynamic assets too');
 
-like($assets, qr/for _ in 0\.\.MAX_DYNAMIC_PASSES \{\s*async_events \+= self\.pump_async_at/s,
+like($assets, qr/for _ in 0\.\.MAX_DYNAMIC_PASSES \{\s*let \(events, turn\) = self\.pump_async_at_timed/s,
 	'pump_page loops async and dynamic assets');
 like($assets, qr/if !touched \{\s*break;/s,
 	'until a dynamic pass touched nothing');

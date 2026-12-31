@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8229 - jawn-web perf P0: profile the click stall to the single-thread raf phase (profile API, env trace, table measurements) Jawn-Job: 00000946
 - v0.1.8228 - jawnql S4: CTE, views, rowid and sqlite_master/pragma shims over the query IR (partial job 00000951) Implements non-recursive WITH lowering/execution, catalog views with CREATE/DROP VIEW and compile-time expansion, sqlite_master rows via Values, PRAGMA table_info/table_list shims and implicit rowid support; crate tests and t/jawnql-exec.t pins. Table-valued pragma functions and index_info/foreign_key_list remain open.
 - v0.1.8227 - personal messages: notify the first message on an empty board, fix chat log empty state
 - v0.1.8226 - utility controller (F14): compact cached-schedule tick, cached adopt, Perl status arithmetic

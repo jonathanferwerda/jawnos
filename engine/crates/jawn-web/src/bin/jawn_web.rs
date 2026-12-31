@@ -1359,6 +1359,43 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let content_refresh = Duration::from_millis(500);
     let host_policy = jawn_web::host_page_policy(first_party);
     let mut pump_log = LogThrottle::new(10_000);
+    // Job 00000946 click-stall profiling: `JAWN_WEB_TRACE=1` logs every input
+    // event's dispatch/style/paint/present times and every pump turn slower
+    // than `JAWN_WEB_TRACE_SLOW_MS` (default 20 ms) with its per-phase
+    // breakdown. `JAWN_WEB_CLICK_AT=X,Y` (with `JAWN_WEB_CLICK_MS`, default
+    // 2000) injects one synthetic left click so a page can be measured with no
+    // physical input.
+    let trace = std::env::var("JAWN_WEB_TRACE")
+        .map(|value| value != "0" && !value.is_empty())
+        .unwrap_or(false);
+    let trace_slow_ms: u64 = std::env::var("JAWN_WEB_TRACE_SLOW_MS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(20);
+    let click_at: Option<(i32, i32)> = std::env::var("JAWN_WEB_CLICK_AT").ok().and_then(|value| {
+        let (x, y) = value.split_once(',')?;
+        Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+    });
+    let click_after_ms: u64 = std::env::var("JAWN_WEB_CLICK_MS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(2000);
+    let click_selector: Option<String> = std::env::var("JAWN_WEB_CLICK_SELECTOR")
+        .ok()
+        .filter(|value| !value.is_empty());
+    let click_every_ms: Option<u64> = std::env::var("JAWN_WEB_CLICK_EVERY_MS")
+        .ok()
+        .and_then(|value| value.parse().ok());
+    let loop_start = Instant::now();
+    let mut click_scheduled_ms = click_after_ms;
+    let mut clicks_injected = 0u64;
+    let mut last_poll_return: Option<Instant> = None;
+    let mut trace_turns = 0u64;
+    if trace {
+        if let Some(rt) = js_runtime.as_mut() {
+            let _ = rt.eval("globalThis.__jawn_trace_callbacks = true;");
+        }
+    }
     while window.is_running() {
         let mut force_present = false;
         if content_view {
@@ -1415,11 +1452,85 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
-        let events = window.take_input();
+        let mut events = window.take_input();
+        let click_due = (click_at.is_some() || click_selector.is_some())
+            && loop_start.elapsed().as_millis() as u64 >= click_scheduled_ms;
+        if click_due {
+            let mut point = click_at;
+            if let Some(selector) = click_selector.as_deref() {
+                point = None;
+                if !scriptable {
+                    if trace {
+                        eprintln!("jawn-web trace: click selector {selector} needs a scriptable runtime");
+                    }
+                } else if let Some(rt) = js_runtime.as_mut() {
+                    let expr = format!(
+                        "(function(){{var e=document.querySelector({}); if(!e) return 'none'; var r=e.getBoundingClientRect(); return r.left+','+r.top+','+r.width+','+r.height;}})()",
+                        format!("{selector:?}")
+                    );
+                    match page.eval_with_dom(&mut **rt, &expr) {
+                        Ok(jawn_web::JsValue::String(text)) => {
+                            let parts: Vec<f64> = text
+                                .split(',')
+                                .filter_map(|part| part.trim().parse::<f64>().ok())
+                                .collect();
+                            if parts.len() == 4 && parts[2] > 0.0 && parts[3] > 0.0 {
+                                point = Some((
+                                    (parts[0] + parts[2] / 2.0).round() as i32,
+                                    (parts[1] + parts[3] / 2.0).round() as i32,
+                                ));
+                            } else if trace {
+                                eprintln!("jawn-web trace: click selector {selector} -> {text:?}");
+                            }
+                        }
+                        other => {
+                            if trace {
+                                eprintln!("jawn-web trace: click selector {selector} eval -> {other:?}");
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some((cx, cy)) = point {
+                events.push(jawn_ui::InputEvent::PointerButton {
+                    x: cx,
+                    y: cy,
+                    button: jawn_ui::PointerButton::Left,
+                    pressed: true,
+                });
+                events.push(jawn_ui::InputEvent::PointerButton {
+                    x: cx,
+                    y: cy,
+                    button: jawn_ui::PointerButton::Left,
+                    pressed: false,
+                });
+                clicks_injected += 1;
+                if trace {
+                    eprintln!(
+                        "jawn-web trace: injected click #{} at {cx},{cy} (scheduled {click_scheduled_ms}ms)",
+                        clicks_injected
+                    );
+                }
+                let now_ms = loop_start.elapsed().as_millis() as u64;
+                click_scheduled_ms = match click_every_ms {
+                    Some(every) if every > 0 => now_ms + every,
+                    _ => u64::MAX,
+                };
+            } else {
+                click_scheduled_ms = loop_start.elapsed().as_millis() as u64 + 200;
+            }
+        }
         if !events.is_empty() && visible {
+            let input_start = Instant::now();
+            let since_poll_ms = last_poll_return
+                .map(|at| input_start.duration_since(at).as_millis() as u64)
+                .unwrap_or(0);
+            let layout_start = Instant::now();
             let (w, h) = (window.width() as i32, window.height() as i32);
             let document = page.document();
             let boxes = jawn_web::layout_element_boxes(&document, &page.stylesheet, w, h);
+            let layout_us = layout_start.elapsed().as_micros() as u64;
+            let dispatch_start = Instant::now();
             let mut handled = false;
             for event in &events {
                 match event {
@@ -1437,6 +1548,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     handled |= page.dom.handle_input(&boxes, event);
                 }
             }
+            let dispatch_us = dispatch_start.elapsed().as_micros() as u64;
             if let Some((px, py)) = pointer_at {
                 let cursor = page.cursor_at(&document, &boxes, w, h, px, py);
                 if cursor != last_cursor {
@@ -1444,13 +1556,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     last_cursor = cursor;
                 }
             }
+            let mut style_us = 0u64;
+            let mut paint_us = 0u64;
+            let mut present_us = 0u64;
             if handled || page.is_dirty() {
                 let invalidation = page.take_invalidation();
+                let style_start = Instant::now();
                 if invalidation.style {
                     page.refresh_styles();
                 }
+                style_us = style_start.elapsed().as_micros() as u64;
+                let paint_start = Instant::now();
                 retained.paint_frame(&mut page, w, h, &mut frame);
+                paint_us = paint_start.elapsed().as_micros() as u64;
+                let present_start = Instant::now();
                 let _ = present_frame(&mut window, &frame);
+                present_us = present_start.elapsed().as_micros() as u64;
+            }
+            if trace {
+                eprintln!(
+                    "jawn-web trace: input events={} since_poll_ms={} layout_us={} dispatch_us={} style_us={} paint_us={} present_us={} total_us={}",
+                    events.len(),
+                    since_poll_ms,
+                    layout_us,
+                    dispatch_us,
+                    style_us,
+                    paint_us,
+                    present_us,
+                    input_start.elapsed().as_micros() as u64
+                );
             }
         }
 
@@ -1495,34 +1629,47 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
 
         window.poll(timeout)?;
+        last_poll_return = Some(Instant::now());
 
         if scriptable {
             if let Some(rt) = js_runtime.as_mut() {
                 let now_ms = unix_ms();
+                let mut profile = None;
                 if pump_js {
                     // The live page mounts its lazy chunks (and the console
                     // router) as dynamic `<script>` elements; pump them each
                     // turn, or their onload never fires and the mount waits
                     // for ever. pump_page also drains the async turn that a
                     // loaded script's onload/promise queues.
-                    let pumped = match url_arg.as_deref() {
+                    let pumped: Result<
+                        (usize, jawn_web::DynamicAssetReport, jawn_web::PumpProfile),
+                        jawn_web::JsError,
+                    > = match url_arg.as_deref() {
                         Some(url) => page
-                            .pump_page(&mut **rt, url, &host_policy.scripts, 1024, now_ms)
-                            .map(|(events, _)| events),
-                        None => page.pump_async_at(&mut **rt, 1024, now_ms),
+                            .pump_page_timed(&mut **rt, url, &host_policy.scripts, 1024, now_ms),
+                        None => page
+                            .pump_async_at_timed(&mut **rt, 1024, now_ms)
+                            .map(|(events, profile)| {
+                                (events, jawn_web::DynamicAssetReport::default(), profile)
+                            }),
                     };
-                    if let Err(error) = pumped {
-                        // A throwing timer/job is contained per turn; the host and
-                        // compositor keep running (A4.1 watchdog/error containment).
-                        // Repeated identical failures are throttled so a stuck page
-                        // cannot bloat the host log.
-                        let message = format!("jawn-web: pump: {error}");
-                        if let Some(line) = pump_log.record(&message, now_ms) {
-                            eprintln!("{line}");
+                    match pumped {
+                        Ok((_, _, turn)) => profile = Some(turn),
+                        Err(error) => {
+                            // A throwing timer/job is contained per turn; the host and
+                            // compositor keep running (A4.1 watchdog/error containment).
+                            // Repeated identical failures are throttled so a stuck page
+                            // cannot bloat the host log.
+                            let message = format!("jawn-web: pump: {error}");
+                            if let Some(line) = pump_log.record(&message, now_ms) {
+                                eprintln!("{line}");
+                            }
                         }
                     }
                 }
+                let mut pump_paint_us = 0u64;
                 if page.is_dirty() && visible {
+                    let paint_start = Instant::now();
                     let invalidation = page.take_invalidation();
                     if invalidation.style {
                         page.refresh_styles();
@@ -1530,6 +1677,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let (w, h) = (window.width(), window.height());
                     retained.paint_frame(&mut page, w as i32, h as i32, &mut frame);
                     let _ = present_frame(&mut window, &frame);
+                    pump_paint_us = paint_start.elapsed().as_micros() as u64;
+                }
+                if let Some(turn) = profile {
+                    trace_turns += 1;
+                    if trace && turn.total_us >= trace_slow_ms * 1000 {
+                        eprintln!(
+                            "jawn-web trace: pump turn={} total_ms={:.1} anim_ms={:.1} xhr_ms={:.1} ws_ms={:.1} timers_ms={:.1} timers={} raf_ms={:.1} raf={} jobs_ms={:.1} gc_ms={:.1} dynamic_ms={:.1} passes={} slow_timer={} slow_timer_ms={:.1} slow_timer_interval={} paint_ms={:.1} next_wakeup_ms={:?}",
+                            trace_turns,
+                            turn.total_us as f64 / 1000.0,
+                            turn.animation_us as f64 / 1000.0,
+                            turn.xhr_us as f64 / 1000.0,
+                            turn.websocket_us as f64 / 1000.0,
+                            turn.timers_us as f64 / 1000.0,
+                            turn.timers_fired,
+                            turn.raf_us as f64 / 1000.0,
+                            turn.raf_fired,
+                            turn.jobs_us as f64 / 1000.0,
+                            turn.gc_us as f64 / 1000.0,
+                            turn.dynamic_us as f64 / 1000.0,
+                            turn.dynamic_passes,
+                            turn.slow_timer_id,
+                            turn.slow_timer_us as f64 / 1000.0,
+                            turn.slow_timer_interval_ms,
+                            pump_paint_us as f64 / 1000.0,
+                            page.next_wakeup_ms(),
+                        );
+                    }
                 }
                 if page.audio.output_running() && pump_js {
                     let frames = (page.audio.sample_rate() as usize / 50).max(64);
@@ -1537,6 +1711,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         eprintln!("jawn-web: audio output stopped (the player child exited)");
                     }
                 }
+            }
+        }
+        if trace {
+            for entry in page.take_console() {
+                eprintln!("jawn-web trace: console {:?} {}", entry.level, entry.message);
             }
         }
     }

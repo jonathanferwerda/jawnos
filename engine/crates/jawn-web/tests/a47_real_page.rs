@@ -447,3 +447,43 @@ fn ready_exception_timer_throw_is_contained_and_does_not_starve_siblings() {
     );
 }
 
+#[test]
+fn pump_profile_reports_timer_and_raf_phases_and_timer_interval() {
+    const PAGE: &str = r#"<html><body><div id="p">x</div><script>
+  globalThis.__ticks = 0;
+  setInterval(function () { globalThis.__ticks += 1; }, 100);
+  requestAnimationFrame(function () { globalThis.__raf = 1; });
+</script></body></html>"#;
+    let mut page = Page::parse(PAGE);
+    let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+    let policy = PagePolicy::first_party();
+    let start = 1_000_000_000_000u64;
+    let url = "https://box.jawnos.test/manager/clock";
+    let report = page
+        .run_page(url, &mut *runtime, &policy, start)
+        .expect("page runs");
+    assert!(report.ok(), "script failures: {:?}", report.failures);
+
+    // At start + 200 the 100ms interval and the paced animation frame are due.
+    let (events, _assets, profile) = page
+        .pump_page_timed(&mut *runtime, url, &policy.scripts, 1024, start + 200)
+        .expect("pump turn");
+    assert!(events >= 1, "timer/rAF events fired: {events}");
+    assert!(profile.total_us > 0, "the turn was timed: {profile:?}");
+    assert!(profile.timers_fired >= 1, "timer phase ran: {profile:?}");
+    assert!(profile.raf_fired >= 1, "raf phase ran: {profile:?}");
+    assert!(profile.dynamic_passes >= 1);
+    // The timer shim's repeating interval is visible to the profile tooling.
+    assert_eq!(
+        page.timers.interval_ms(1),
+        Some(100),
+        "the repeating timer reports its interval"
+    );
+    assert_eq!(
+        page.eval_with_dom(&mut *runtime, "document.getElementById('p').textContent")
+            .unwrap(),
+        JsValue::String("x".to_string()),
+        "the DOM-linked eval reads the live DOM"
+    );
+}
+

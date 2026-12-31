@@ -340,6 +340,17 @@ impl TimerQueue {
         self.lock().timers.len()
     }
 
+    /// The repeating interval in ms for a timer id still in the queue, or
+    /// `None` for a one-shot timer. Used by the click-stall profile (job
+    /// 00000946) to tell a periodic tick from a boot one-shot.
+    pub fn interval_ms(&self, id: TimerId) -> Option<u64> {
+        self.lock()
+            .timers
+            .iter()
+            .find(|entry| entry.id == id)
+            .and_then(|entry| entry.interval_ms)
+    }
+
     /// The earliest deadline when the view is visible; `None` when idle or
     /// hidden. The host loop can sleep until this time with zero frames.
     pub fn next_deadline(&self) -> Option<u64> {
@@ -476,10 +487,23 @@ pub const TIMER_SHIM_JS: &str = r#"
   var nextRaf = 1;
   var rafCallbacks = Object.create(null);
 
+  function callbackLabel(handler) {
+    if (!globalThis.__jawn_trace_callbacks) return '';
+    try {
+      var name = handler.name || 'anonymous';
+      var text = Function.prototype.toString.call(handler).replace(/\s+/g, ' ');
+      var stack = '';
+      try { stack = String(new Error().stack || '').replace(/\s+/g, ' ').slice(0, 200); } catch (error) {}
+      return name + ' :: ' + text.slice(0, 100) + ' :: ' + stack;
+    } catch (error) {
+      return 'anonymous';
+    }
+  }
+
   function schedule(handler, delay, repeat, args) {
     if (typeof handler !== 'function') return 0;
     var id = nextTimer++;
-    timerCallbacks[id] = { fn: handler, args: args, repeat: repeat ? 1 : 0 };
+    timerCallbacks[id] = { fn: handler, args: args, repeat: repeat ? 1 : 0, label: callbackLabel(handler) };
     var delayMs = Number(delay);
     if (!isFinite(delayMs) || delayMs < 0) delayMs = 0;
     if (!__jawn_timer_set(id, delayMs, repeat ? 1 : 0)) {
@@ -513,13 +537,22 @@ pub const TIMER_SHIM_JS: &str = r#"
     // hundreds of timeouts, and keeping each closure and its args live leaked
     // the jawnjs heap (2M objects, GC thrash, ~85% CPU on the idle Manager).
     if (!entry.repeat) { delete timerCallbacks[key]; }
-    entry.fn.apply(null, entry.args);
+    if (globalThis.__jawn_trace_callbacks) {
+      var started = Number(__jawn_perf_now());
+      entry.fn.apply(null, entry.args);
+      var took = Number(__jawn_perf_now()) - started;
+      if (took >= 25) {
+        console.warn('[jawn-web trace] slow timer ' + key + ' ' + took.toFixed(1) + 'ms ' + (entry.label || ''));
+      }
+    } else {
+      entry.fn.apply(null, entry.args);
+    }
   };
 
   globalThis.requestAnimationFrame = function (handler) {
     if (typeof handler !== 'function') return 0;
     var id = nextRaf++;
-    rafCallbacks[id] = handler;
+    rafCallbacks[id] = { fn: handler, label: callbackLabel(handler) };
     if (!__jawn_raf_request(id)) {
       delete rafCallbacks[id];
       return 0;
@@ -533,10 +566,20 @@ pub const TIMER_SHIM_JS: &str = r#"
     __jawn_raf_cancel(id);
   };
   globalThis.__jawn_raf_due = function (id, now) {
-    var callback = rafCallbacks[Number(id)];
-    if (callback) {
-      delete rafCallbacks[Number(id)];
-      callback(Number(now));
+    var key = Number(id);
+    var entry = rafCallbacks[key];
+    if (entry) {
+      delete rafCallbacks[key];
+      if (globalThis.__jawn_trace_callbacks) {
+        var started = Number(__jawn_perf_now());
+        entry.fn(Number(now));
+        var took = Number(__jawn_perf_now()) - started;
+        if (took >= 25) {
+          console.warn('[jawn-web trace] slow raf ' + key + ' ' + took.toFixed(1) + 'ms ' + (entry.label || ''));
+        }
+      } else {
+        entry.fn(Number(now));
+      }
     }
   };
   if (typeof globalThis.queueMicrotask !== 'function') {

@@ -13,7 +13,9 @@
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+use std::time::Instant;
 
+use crate::PumpProfile;
 use crate::dom::{Dom, NodeId};
 use crate::events::Event;
 use crate::html::Element;
@@ -285,11 +287,32 @@ impl Page {
         chunk_bytes: usize,
         now: u64,
     ) -> Result<(usize, DynamicAssetReport), JsError> {
+        self.pump_page_timed(runtime, url, policy, chunk_bytes, now)
+            .map(|(events, assets, _)| (events, assets))
+    }
+
+    /// `pump_page` plus per-phase timings (job 00000946). The host logs the
+    /// profile under `JAWN_WEB_TRACE` to name the phase that stalls a click.
+    pub fn pump_page_timed(
+        &mut self,
+        runtime: &mut dyn JsRuntime,
+        url: &str,
+        policy: &ScriptPolicy,
+        chunk_bytes: usize,
+        now: u64,
+    ) -> Result<(usize, DynamicAssetReport, PumpProfile), JsError> {
+        let start = Instant::now();
+        let mut profile = PumpProfile::default();
         let mut async_events = 0usize;
         let mut assets = DynamicAssetReport::default();
         for _ in 0..MAX_DYNAMIC_PASSES {
-            async_events += self.pump_async_at(runtime, chunk_bytes, now)?;
+            let (events, turn) = self.pump_async_at_timed(runtime, chunk_bytes, now)?;
+            async_events += events;
+            profile.absorb(turn);
+            let pass_start = Instant::now();
             let pass = self.pump_dynamic_assets(runtime, url, policy, now)?;
+            profile.dynamic_us += pass_start.elapsed().as_micros() as u64;
+            profile.dynamic_passes += 1;
             let touched = pass.scripts.executed > 0
                 || pass.styles_loaded > 0
                 || pass.styles_removed > 0
@@ -299,7 +322,8 @@ impl Page {
                 break;
             }
         }
-        Ok((async_events, assets))
+        profile.total_us = start.elapsed().as_micros() as u64;
+        Ok((async_events, assets, profile))
     }
 
     fn pump_dynamic_styles(
