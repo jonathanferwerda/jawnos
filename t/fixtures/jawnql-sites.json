@@ -2935,7 +2935,7 @@
             "minion"
          ],
          "actual_line_counts" : {
-            "minion" : 1
+            "minion" : 3
          },
          "area" : "lib",
          "doc" : 0,
@@ -2946,25 +2946,43 @@
             "minion"
          ],
          "line_counts" : {
-            "minion" : 3
+            "minion" : 6
          },
          "lines" : [
             {
                "comment" : 1,
                "kind" : "minion",
                "line" : 49,
-               "text" : "# The coding queue is its own SQLite file, not the tree's minion.db. The master"
+               "text" : "# The coding queue is its own SQLite file, not the tree's minion.db unless"
+            },
+            {
+               "comment" : 1,
+               "kind" : "minion",
+               "line" : 62,
+               "text" : "# the coding-queue.db SQLite file. The jawnql socket is the"
             },
             {
                "comment" : 0,
                "kind" : "minion",
-               "line" : 58,
+               "line" : 81,
+               "text" : "? Minion->new(JawnQL => socket => \"$socket\")"
+            },
+            {
+               "comment" : 0,
+               "kind" : "minion",
+               "line" : 82,
+               "text" : ": Minion->new(JawnQL => db => 'jawnql');"
+            },
+            {
+               "comment" : 0,
+               "kind" : "minion",
+               "line" : 85,
                "text" : "$coding_minion = Minion->new(SQLite => $dir . '/coding-queue.db');"
             },
             {
                "comment" : 1,
                "kind" : "minion",
-               "line" : 3762,
+               "line" : 3790,
                "text" : "# A run whose job row vanished (the master wipes ~/.president/minion.db on"
             }
          ],
@@ -5771,9 +5789,11 @@
       },
       {
          "actual_kinds" : [
+            "minion",
             "sqlite3_mention"
          ],
          "actual_line_counts" : {
+            "minion" : 1,
             "sqlite3_mention" : 2
          },
          "area" : "scripts",
@@ -5782,9 +5802,11 @@
          "help" : 0,
          "helper" : 0,
          "kinds" : [
+            "minion",
             "sqlite3_mention"
          ],
          "line_counts" : {
+            "minion" : 1,
             "sqlite3_mention" : 2
          },
          "lines" : [
@@ -5799,6 +5821,12 @@
                "kind" : "sqlite3_mention",
                "line" : 288,
                "text" : "\"lib/JawnOS/Domain/Name.pm\": \"docs/agent-teams.md, docs/guide-learning.md and docs/stage-roadmap.md name Name.pm for unrelated app-rename/settings inventory; th"
+            },
+            {
+               "comment" : 0,
+               "kind" : "minion",
+               "line" : 290,
+               "text" : "\"t/jawnql-minion.t\": \"docs/jawnql.md names this test in the slice-9 Minion backend inventory; this change only adds source pins that Coding.pm coding_minion hon"
             }
          ],
          "path" : "scripts/docs_gate_accepted.json",
@@ -7377,17 +7405,35 @@
          "area" : "lib",
          "line" : 49,
          "path" : "lib/JawnOS/Domain/Coding.pm",
-         "text" : "# The coding queue is its own SQLite file, not the tree's minion.db. The master"
+         "text" : "# The coding queue is its own SQLite file, not the tree's minion.db unless"
       },
       {
          "area" : "lib",
-         "line" : 58,
+         "line" : 62,
+         "path" : "lib/JawnOS/Domain/Coding.pm",
+         "text" : "# the coding-queue.db SQLite file. The jawnql socket is the"
+      },
+      {
+         "area" : "lib",
+         "line" : 81,
+         "path" : "lib/JawnOS/Domain/Coding.pm",
+         "text" : "? Minion->new(JawnQL => socket => \"$socket\")"
+      },
+      {
+         "area" : "lib",
+         "line" : 82,
+         "path" : "lib/JawnOS/Domain/Coding.pm",
+         "text" : ": Minion->new(JawnQL => db => 'jawnql');"
+      },
+      {
+         "area" : "lib",
+         "line" : 85,
          "path" : "lib/JawnOS/Domain/Coding.pm",
          "text" : "$coding_minion = Minion->new(SQLite => $dir . '/coding-queue.db');"
       },
       {
          "area" : "lib",
-         "line" : 3762,
+         "line" : 3790,
          "path" : "lib/JawnOS/Domain/Coding.pm",
          "text" : "# A run whose job row vanished (the master wipes ~/.president/minion.db on"
       },
@@ -7396,6 +7442,12 @@
          "line" : 894,
          "path" : "lib/Minion/Backend/JawnQL.pm",
          "text" : "my $minion  = Minion->new(JawnQL => embedded => 1);"
+      },
+      {
+         "area" : "scripts",
+         "line" : 290,
+         "path" : "scripts/docs_gate_accepted.json",
+         "text" : "\"t/jawnql-minion.t\": \"docs/jawnql.md names this test in the slice-9 Minion backend inventory; this change only adds source pins that Coding.pm coding_minion hon"
       }
    ],
    "roots" : [
@@ -7461,13 +7513,14 @@
             "files_scanned" : 329,
             "kinds" : {
                "dbi" : 41,
+               "minion" : 1,
                "mojo_sqlite" : 13,
                "mojo_sqlite_connect" : 10,
                "sqlite3_cli_check" : 2,
                "sqlite3_cli_path" : 1,
                "sqlite3_mention" : 19
             },
-            "minion_files" : 0,
+            "minion_files" : 1,
             "site_files" : 52
          }
       },
@@ -7487,8 +7540,8 @@
             "lines" : 151
          },
          "minion" : {
-            "files" : 3,
-            "lines" : 7
+            "files" : 4,
+            "lines" : 11
          },
          "mojo_sqlite" : {
             "files" : 140,
@@ -7519,7 +7572,7 @@
             "lines" : 75
          }
       },
-      "minion_files" : 3,
+      "minion_files" : 4,
       "sanctioned_helper" : "lib/JawnOS/Domain/Key.pm (subs::database_grabber)",
       "site_files" : 205
    },

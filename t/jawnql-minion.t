@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# tests-for: lib/Minion/Backend/JawnQL.pm lib/JawnOS/Domain/Archive.pm
+# tests-for: lib/Minion/Backend/JawnQL.pm lib/JawnOS/Domain/Archive.pm lib/JawnOS/Domain/Coding.pm
 # covers:    the DB-backed Minion::Backend::JawnQL over the jawnqld Queue=11
 #            opcode (Hello session/token handshake, Enqueue/Dequeue/Assistant/
 #            Finish/ListJobs/Stats/RetryJob/Reset bodies, job record decoding,
@@ -353,6 +353,19 @@ like($archive, qr/JAWNOS_MINION_BACKEND/, 'minion_grabber honours the JAWNOS_MIN
 like($archive, qr/Minion->new\(JawnQL => socket =>/, 'minion_grabber selects JawnQL over a configured socket');
 like($archive, qr/Minion->new\(JawnQL => db => 'jawnql'\)/, 'minion_grabber selects JawnQL over the daemon default socket');
 like($archive, qr/Minion->new\(SQLite => \$dir \. '\/minion\.db'\)/, 'SQLite stays the default backend');
+
+# The Coding.pm coding-queue switch (job 00000954): misc/minion_backend or
+# JAWNOS_MINION_BACKEND, else the house database_engine (setting or
+# JAWNOS_DATABASE_ENGINE), selects JawnQL; the default stays coding-queue.db.
+my $coding = read_file('lib/JawnOS/Domain/Coding.pm');
+like($coding, qr/setting => 'minion_backend'/, 'coding_minion reads the misc/minion_backend setting');
+like($coding, qr/JAWNOS_MINION_BACKEND/, 'coding_minion honours the JAWNOS_MINION_BACKEND switch');
+like($coding, qr/setting => 'database_engine'/, 'coding_minion honours the house database_engine setting');
+like($coding, qr/JAWNOS_DATABASE_ENGINE/, 'coding_minion honours the JAWNOS_DATABASE_ENGINE switch');
+like($coding, qr/JAWNQL_SOCKET/, 'coding_minion honours the JAWNQL_SOCKET switch');
+like($coding, qr/Minion->new\(JawnQL => socket =>/, 'coding_minion selects JawnQL over a configured socket');
+like($coding, qr/Minion->new\(JawnQL => db => 'jawnql'\)/, 'coding_minion selects JawnQL over the daemon default socket');
+like($coding, qr/Minion->new\(SQLite => \$dir \. '\/coding-queue\.db'\)/, 'SQLite coding-queue.db stays the default backend');
 
 SKIP: {
 	skip 'Archive module does not load here', 3 unless eval { require JawnOS::Domain::Archive; 1 };

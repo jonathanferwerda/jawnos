@@ -46,16 +46,44 @@ our $coding_ping_seconds;
 our $coding_push_delta_max;
 our %coding_push_steps_sent;
 
-# The coding queue is its own SQLite file, not the tree's minion.db. The master
-# wipes ~/.president on a reload (that is how the tree gets a clean run state),
-# and a queued coding run must not be part of what that clears. Both the web
-# process (enqueue, poll) and perl/Coding.pl (consume) open this one.
+# The coding queue is its own SQLite file, not the tree's minion.db unless
+# the jawnql backend is selected (below). The master wipes ~/.president on a
+# reload (that is how the tree gets a clean run state), and a queued coding
+# run must not be part of what that clears. Both the web process (enqueue,
+# poll) and perl/Coding.pl (consume) open this one.
 our $coding_minion;
 
 sub coding_minion {
 	unless ($coding_minion) {
+		# Backend selection mirrors Archive.pm minion_grabber (slice 9): the
+		# misc/minion_backend setting or JAWNOS_MINION_BACKEND picks 'jawnql',
+		# else the house database_engine (misc/database_engine setting or
+		# JAWNOS_DATABASE_ENGINE) when it is 'jawnql'; anything else stays on
+		# the coding-queue.db SQLite file. The jawnql socket is the
+		# misc/minion_jawnql_socket setting or JAWNQL_SOCKET.
+		my $engine = eval { &setting_grabber({ app => 'misc', setting => 'minion_backend' }) };
+		$engine = $ENV{'JAWNOS_MINION_BACKEND'}
+			if (!defined $engine || !length "$engine") && defined $ENV{'JAWNOS_MINION_BACKEND'};
+		if (!defined $engine || !length "$engine") {
+			my $house = eval { &setting_grabber({ app => 'misc', setting => 'database_engine' }) };
+			$engine = $house if defined $house && lc("$house") eq 'jawnql';
+		}
+		$engine = $ENV{'JAWNOS_DATABASE_ENGINE'}
+			if (!defined $engine || !length "$engine") && defined $ENV{'JAWNOS_DATABASE_ENGINE'};
+		$engine = lc(defined $engine ? "$engine" : '');
 		my $dir = &subs::home('~/.president');
-		$coding_minion = Minion->new(SQLite => $dir . '/coding-queue.db');
+		if ($engine eq 'jawnql') {
+			eval { require Minion::Backend::JawnQL };
+			my $socket = eval { &setting_grabber({ app => 'misc', setting => 'minion_jawnql_socket' }) };
+			$socket = $ENV{'JAWNQL_SOCKET'}
+				if (!defined $socket || !length "$socket") && defined $ENV{'JAWNQL_SOCKET'};
+			$coding_minion = (defined $socket && length "$socket")
+				? Minion->new(JawnQL => socket => "$socket")
+				: Minion->new(JawnQL => db => 'jawnql');
+		}
+		else {
+			$coding_minion = Minion->new(SQLite => $dir . '/coding-queue.db');
+		}
 		$coding_minion->add_task(coding_run => \&coding_run_job);
 	}
 	return $coding_minion;

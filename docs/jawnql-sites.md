@@ -49,9 +49,9 @@ invocation lines inside the five roots; the full mention list stays in the JSON 
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | perl | 96 | 4 | 0 | 4 | 0 | 0 | 0 |
 | lib | 647 | 132 | 15 | 123 | 0 | 2 | 3 |
-| scripts | 329 | 46 | 41 | 13 | 0 | 3 | 0 |
+| scripts | 329 | 46 | 41 | 13 | 0 | 3 | 1 |
 | desktop | 166 | 1 | 0 | 0 | 1 | 3 | 0 |
-| **total** | **1238** | **183** | **56** | **140** | **1** | **8** | **3** |
+| **total** | **1238** | **183** | **56** | **140** | **1** | **8** | **4** |
 <!-- jawnql-sites:summary:end -->
 
 The 187 direct files break down as: 4 `perl/`, 130 `lib/`, 50 `scripts/` (45 `.pl` + 5 `.py`),
@@ -269,8 +269,9 @@ The keyword inventory reproduces the roadmap baseline: 183 Perl/Python source fi
 | Area | File | Lines |
 | --- | --- | ---: |
 | lib | lib/JawnOS/Domain/Archive.pm | 3 |
-| lib | lib/JawnOS/Domain/Coding.pm | 3 |
+| lib | lib/JawnOS/Domain/Coding.pm | 6 |
 | lib | lib/Minion/Backend/JawnQL.pm | 1 |
+| scripts | scripts/docs_gate_accepted.json | 1 |
 <!-- jawnql-sites:details:end -->
 
 ## Migration note (owner slices)
