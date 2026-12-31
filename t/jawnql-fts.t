@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-fts/ engine/crates/jawnql-fts/src/lib.rs engine/crates/jawnql-fts/src/segment_store.rs engine/crates/jawnql-fts/src/jawncode_fts.rs engine/crates/jawnql-fts/src/simd.rs
+# tests-for: engine/crates/jawnql-fts/ engine/crates/jawnql-fts/src/lib.rs engine/crates/jawnql-fts/src/segment_store.rs engine/crates/jawnql-fts/src/jawncode_fts.rs engine/crates/jawnql-fts/src/simd.rs engine/crates/jawnql-fts/src/fts_scan.rs engine/crates/jawnql-fts/src/fts_migration.rs engine/crates/jawnql-fts/src/maintenance.rs
 # covers:    jawnql slice 5 (job 705) parts 1-2 + slice 11 part 1 (job 716) +
 #            the multi-page segment placement and segment-id/page map (job 842):
 #            storage page/WAL segment placement bridge (single-page fast path and
@@ -33,6 +33,16 @@ sub slurp {
 
 my $lib = slurp("$crate/src/lib.rs");
 my $store_src = slurp("$crate/src/segment_store.rs");
+my $fts_scan = slurp("$crate/src/fts_scan.rs");
+like($lib, qr/pub mod fts_scan;/, 'the FTS5 virtual-table scan module is wired');
+like($fts_scan, qr/pub fn parse_fts5_schema\(/, 'the FTS5 virtual-table schema parser is public');
+like($fts_scan, qr/pub struct FtsScanIndex \{/, 'the FTS5 scan index is public');
+like($fts_scan, qr/pub fn scan\(/, 'the rowid-ordered FTS5 scan is public');
+like($fts_scan, qr/pub fn ranked\(/, 'the BM25-ordered FTS5 scan is public');
+like($fts_scan, qr/FTS_SCAN_FIELD_COUNT/, 'the field-count refusal code is carried');
+like($fts_scan, qr/FTS_SCAN_QUERY/, 'the query refusal code is carried');
+like($fts_scan, qr/fn scan_returns_rowid_order_and_ranked_returns_bm25_order/, 'a crate test pins FTS5 scan order and ranking');
+like($fts_scan, qr/fn parses_external_content_and_plain_fts5_schemas/, 'a crate test pins the FTS5 schema parser');
 like($store_src, qr/pub struct SegmentDirectory/, 'the segment-id to page-list map is public');
 like($store_src, qr/pub fn pages\(/, 'the directory exposes the page list for a segment id');
 like($store_src, qr/pub fn read\(&self, store: &Store, segment_id: u64\)/, 'a segment resolves by id through the map');

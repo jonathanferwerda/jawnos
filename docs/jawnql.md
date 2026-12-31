@@ -1554,6 +1554,20 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   drop/backfill and default switch landed with job 00000893 (the migration
   persists the `legacy_fts_trigger_free` setting before dropping);
   `jawncode_index_fts` remains with the AgentTools/jawncode slice.
+  `engine/crates/jawnql-fts/src/fts_scan.rs` adds the FTS5 virtual-table scan
+  support for job 00001024: `parse_fts5_schema` reads a `CREATE VIRTUAL TABLE
+  ... USING fts5(...)` statement (columns, `content=`, `content_rowid=`,
+  `tokenize=`) and returns `None` for any other statement; `FtsScanIndex::build`
+  indexes the content rows (external `content=` table when set, otherwise the
+  `<name>_content` shadow table's rows) by rowid in ascending order so each
+  term's postings stay sorted for phrase matching, refusing a wrong-width row;
+  `scan(query, limit)` returns matching rows in rowid scan order (the order a
+  bare FTS5 `MATCH ... LIMIT n` returns) while `ranked` gives the `bm25()`
+  order, and `column_value` projects `rowid` or an indexed column. Crate tests
+  pin the schema parser, scan/ranked order, phrase/AND/OR matching, refusal and
+  the empty table (`cargo test -p jawnql-fts`: 52 passed); `t/jawnql-fts.t`
+  pins the module. The SQL lowering (`appointments_fts`/`chunk_fts` MATCH on
+  the bench) is the next increment.
   Remaining:
   native service FTS maintenance (the service/exec side that drives
   `FtsIndexSet`/`FtsChangeFeed` and the jawncode hook, jobs 00000783/00000723) and the

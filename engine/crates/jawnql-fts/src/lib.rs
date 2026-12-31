@@ -40,8 +40,13 @@
 //! quantized segment lives in `vector_migration`; migration of the legacy
 //! FTS5 tables' content rows (`notes_fts`, `appointments_fts`,
 //! `jawncode_index_fts`) into the native index lives in `fts_migration`.
+//! FTS5 virtual-table scan support (`SELECT ... FROM <fts> WHERE <fts> MATCH`)
+//! lives in `fts_scan`: it parses a `CREATE VIRTUAL TABLE ... USING fts5(...)`
+//! schema and answers the query over a native index built from the table's
+//! content rows (rowid scan order by default, `ranked` for BM25 order).
 
 pub mod fts_migration;
+pub mod fts_scan;
 pub mod jawncode_fts;
 pub mod maintenance;
 pub mod segment_store;
