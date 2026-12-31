@@ -147,6 +147,30 @@ sub result_sha {
 	return sha256_hex($json->encode([ $res->{columns}, $res->{rows} ]));
 }
 
+# Bench-style digest (scripts/jawnql_bench.pl rows_digest / engine
+# jawnql-bench rows_digest): canonical JSON (ascii escaped) of the raw rows,
+# sha256. The engine bench reports this digest for a query even while the
+# typed row export is pending, so dualread compares it against the SQLite
+# rows of the same query and reports digest parity separately from the
+# typed-row comparison.
+sub bench_rows_digest {
+	my ($rows) = @_;
+	my $row_count = ref $rows eq 'ARRAY' ? scalar @$rows : 0;
+	my $text;
+	{
+		local $SIG{__WARN__} = sub { };
+		$text = eval { JSON::PP->new->canonical->allow_nonref->ascii->encode($rows) };
+	}
+	if (!defined $text) {
+		my @parts;
+		for my $row (@$rows) {
+			push @parts, join("\x1f", map { defined $_ ? "V:" . $_ : "U" } @$row);
+		}
+		$text = join("\x1e", @parts);
+	}
+	return ($row_count, sha256_hex($text));
+}
+
 sub split_queries {
 	my ($text) = @_;
 	my @out;
@@ -207,7 +231,9 @@ sub run_sqlite_query {
 	}
 	my $cols = $sth->{NAME} || [];
 	my $rows = [];
+	my @raw;
 	while (my $r = $sth->fetchrow_arrayref) {
+		push @raw, [ @$r ];
 		push @$rows, [ map { canon_cell($_) } @$r ];
 	}
 	if ($sth->err) {
@@ -216,7 +242,11 @@ sub run_sqlite_query {
 		return { error => $err };
 	}
 	$sth->finish;
-	return { columns => [ @$cols ], rows => $rows };
+	my ($bench_rows, $bench_sha) = bench_rows_digest(\@raw);
+	return {
+		columns => [ @$cols ], rows => $rows,
+		bench_rows => $bench_rows, bench_sha256 => $bench_sha,
+	};
 }
 
 # Spawn the jawnql adapter once per query (same wire as jawnql_differential.pl).
@@ -342,7 +372,7 @@ if ($engine ne 'jawnql') {
 	$pending_reason = 'engine=jawnql but no --jawnql-cmd/--live adapter (JawnOS::DB/read path pending)';
 }
 
-my ($sqlite_ok, $sqlite_errors, $jq_ran, $jq_match, $jq_mismatch, $jq_errors, $jq_skipped, $jq_pending) = (0) x 8;
+my ($sqlite_ok, $sqlite_errors, $jq_ran, $jq_match, $jq_mismatch, $jq_errors, $jq_skipped, $jq_pending, $digest_match, $digest_mismatch) = (0) x 10;
 my (@results, @blockers);
 my %blocker_seen;
 
@@ -361,6 +391,7 @@ for my $i (0 .. $#queries) {
 	$sqlite_ok++;
 	$rec->{sqlite_sha} = result_sha($lite);
 	$rec->{sqlite_rows} = scalar @{ $lite->{rows} };
+	$rec->{sqlite_bench_sha256} = $lite->{bench_sha256};
 
 	if ($jawnql_enabled) {
 		$jq_ran++;
@@ -376,6 +407,17 @@ for my $i (0 .. $#queries) {
 			$rec->{jawnql_error} = $jq->{error} if defined $jq->{error};
 			$rec->{rows} = $jq->{rows} if defined $jq->{rows};
 			$rec->{result_sha256} = $jq->{result_sha256} if defined $jq->{result_sha256};
+			# The engine bench reports row count + bench-style digest even while
+			# the typed row export is pending; compare it with the same digest of
+			# the SQLite rows to record whether the two engines agreed on the
+			# result (independent of, and never replacing, the pending status).
+			if (defined $jq->{result_sha256} && defined $lite->{bench_sha256}) {
+				my $rows_ok = defined $jq->{rows} ? ($jq->{rows} == $lite->{bench_rows} ? 1 : 0) : 1;
+				my $parity = ($rows_ok && $jq->{result_sha256} eq $lite->{bench_sha256}) ? 'match' : 'mismatch';
+				$rec->{digest_parity} = $parity;
+				$digest_match++ if $parity eq 'match';
+				$digest_mismatch++ if $parity eq 'mismatch';
+			}
 			$rec->{engine_version} = $jq->{engine_version} if defined $jq->{engine_version};
 			$rec->{engine_path} = $jq->{engine_path} if defined $jq->{engine_path};
 			my $key = $rec->{pending_code} . '|' . $rec->{blocker};
@@ -429,6 +471,8 @@ my $report = {
 		jawnql_errors => $jq_errors,
 		jawnql_skipped => $jq_skipped,
 		jawnql_pending => $jq_pending,
+		digest_matched => $digest_match,
+		digest_mismatched => $digest_mismatch,
 	},
 	blockers => \@blockers,
 	results => \@results,
@@ -444,7 +488,8 @@ if (defined $opt{report} && length $opt{report}) {
 unless ($as_json) {
 	print "jawnql dual-read: $sqlite_ok sqlite ok, $sqlite_errors errors; ";
 	if ($jawnql_enabled) {
-		print "jawnql $jq_match match / $jq_mismatch mismatch / $jq_errors error / $jq_pending pending across $jq_ran\n";
+		print "jawnql $jq_match match / $jq_mismatch mismatch / $jq_errors error / $jq_pending pending across $jq_ran"
+			. " ($digest_match digest match / $digest_mismatch digest mismatch)\n";
 	} else {
 		print "jawnql leg $leg_status ($jq_skipped pending) - $pending_reason\n";
 	}

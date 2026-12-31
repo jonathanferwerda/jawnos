@@ -109,7 +109,19 @@ if ($a[0] && $a[0] eq 'bench') {
 	} elsif ($mode eq 'error') {
 		$entry = { kind => 'query', status => 'error', error_code => 'EXEC_FUNCTION', error => 'stub engine error' };
 	} else {
-		$entry = { kind => 'query', status => 'ok', rows => 2, result_sha256 => 'a' x 64 };
+		require DBI;
+		require Digest::SHA;
+		my $dbf = $f{'--db'};
+		my ($n, $sha) = (2, 'a' x 64);
+		if (defined $dbf && -f $dbf) {
+			my $d = DBI->connect("dbi:SQLite:dbname=$dbf", '', '', { RaiseError => 0, PrintError => 0 });
+			my $rows = $d ? ($d->selectall_arrayref($sql) || []) : [];
+			$d->disconnect if $d;
+			my $text = JSON::PP->new->canonical->allow_nonref->ascii->encode($rows);
+			$n = scalar @$rows;
+			$sha = Digest::SHA::sha256_hex($text);
+		}
+		$entry = { kind => 'query', status => 'ok', rows => $n, result_sha256 => $sha };
 	}
 	my $out = { schema => 'jawnql-bench/1', engine => 'jawnql', engine_version => '0.1.9999',
 		engine_path => 'stub jawnql-sql-parser -> jawnql-planner -> jawnql-exec',
@@ -226,6 +238,11 @@ is($j6->{results}[0]{pending_code}, 'ROW_EXPORT_PENDING', 'pending code names th
 like($j6->{results}[0]{blocker} // '', qr/row-returning read dispatch is pending/, 'blocker names the pending read dispatch');
 is($j6->{results}[0]{rows}, 2, 'engine bench row count recorded');
 ok($j6->{results}[0]{result_sha256}, 'engine bench digest recorded');
+is($j6->{results}[0]{digest_parity}, 'match', 'engine bench digest equals the SQLite bench-style digest');
+is($j6->{summary}{digest_matched}, 1, 'digest parity counted separately from the pending typed-row status');
+is($j6->{summary}{digest_mismatched}, 0, 'no digest mismatch');
+is($j6->{summary}{matched}, 0, 'a digest match is still not a typed-row match');
+ok($j6->{results}[0]{sqlite_bench_sha256}, 'SQLite bench-style digest recorded');
 is($j6->{results}[0]{engine_version}, '0.1.9999', 'engine version recorded');
 ok(ref $j6->{blockers} eq 'ARRAY' && @{ $j6->{blockers} } == 1, 'blockers array records the pending blocker');
 is($j6->{blockers}[0]{code}, 'ROW_EXPORT_PENDING', 'blocker code recorded');

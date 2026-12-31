@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8307 - jawnql S10 (00000957 partial): bench-digest parity for pending dual-read queries
 - v0.1.8306 - jawnql slice 13: Jawncode opcode for the one-call capability lookup (job 00000723)
 - v0.1.8305 - jawnql cold: pin measured power_bucket SQL gate
 - v0.1.8304 - jawnql slice 4 acceptance closeout (job 00000704): all direct-path children landed, typed import parity re-verified
