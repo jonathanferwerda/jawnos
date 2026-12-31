@@ -117,9 +117,7 @@ like($mig, qr/update remote_machines set grant_scope = 'trusted'/, 'existing key
 
 # --- a quoted backtick command now runs as one string -----------------------
 for my $rel (qw(
-	lib/JawnOS/Controller/manager_configure5.pm
 	lib/JawnOS/Domain/Backup.pm
-	lib/JawnOS/Domain/Records.pm
 	lib/JawnOS/Manager/Part17.pm
 	lib/JawnOS/Controller/manager_configure2.pm
 	lib/JawnOS/Controller/manager_mail2.pm
@@ -131,6 +129,15 @@ for my $rel (qw(
 	my $code = join q{}, grep { !/^\s*#/ } split /^/m, $src;
 	like($src, qr/`\$[A-Za-z_]\w*`/, "$rel runs the command variable");
 	unlike($code, qr/`[^`]*[[:space:]]`[[:space:]]*\./, "$rel does not concatenate a backtick command");
+}
+# Slice 9 (job 00000955) moved these two off the shell entirely: backups and
+# integrity checks use DBI/DBD::SQLite, so no backtick command remains.
+for my $rel (qw(
+	lib/JawnOS/Controller/manager_configure5.pm
+	lib/JawnOS/Domain/Records.pm
+)) {
+	my $code = join q{}, grep { !/^\s*#/ } split /^/m, source($rel);
+	unlike($code, qr/`/, "$rel runs no backtick shell command");
 }
 my $sesh = source('lib/JawnOS/Controller/sesh_check.pm');
 like($sesh, qr/&subs::backup_open_sealed\(\$backup, \$secret, \$database, 0\)/, 'sesh_check uses the shared sealed reader');

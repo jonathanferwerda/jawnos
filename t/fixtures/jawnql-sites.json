@@ -249,7 +249,7 @@
             "dbi"
          ],
          "actual_line_counts" : {
-            "dbi" : 3
+            "dbi" : 4
          },
          "area" : "lib",
          "doc" : 0,
@@ -260,25 +260,31 @@
             "dbi"
          ],
          "line_counts" : {
-            "dbi" : 3
+            "dbi" : 4
          },
          "lines" : [
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 43,
+               "line" : 50,
                "text" : "use DBI ();"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 44,
+               "line" : 51,
                "text" : "use DBI::DBD::SqlEngine ();"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 434,
+               "line" : 479,
+               "text" : "my $dbh = DBI->connect('dbi:JawnQL:' . $dsn, '', '', { RaiseError => 1, PrintError => 0 });"
+            },
+            {
+               "comment" : 0,
+               "kind" : "dbi",
+               "line" : 515,
                "text" : "my $dbh = DBI->connect('dbi:JawnQL:socket=/run/user/1000/jawnqld.sock',"
             }
          ],
@@ -2533,31 +2539,31 @@
             {
                "comment" : 1,
                "kind" : "mojo_sqlite",
-               "line" : 293,
+               "line" : 305,
                "text" : "# Mojo::SQLite::Results->rows is the affected-row count: 0 for a SELECT"
             },
             {
                "comment" : 1,
                "kind" : "dbi",
-               "line" : 294,
+               "line" : 306,
                "text" : "# (DBD::SQLite's sth->rows after a fetch), the write's count for DML."
             },
             {
                "comment" : 0,
                "kind" : "mojo_sqlite",
-               "line" : 883,
+               "line" : 895,
                "text" : "JawnOS::DB - Mojo::SQLite/SQL::Abstract compatible adapter with the jawnql IR path"
             },
             {
                "comment" : 0,
                "kind" : "mojo_sqlite",
-               "line" : 896,
+               "line" : 908,
                "text" : "Mirrors the used Mojo::SQLite / SQL::Abstract surface (C<query>, C<insert>,"
             },
             {
                "comment" : 0,
                "kind" : "mojo_sqlite",
-               "line" : 903,
+               "line" : 915,
                "text" : "a transaction: the SQLite engine uses Mojo::SQLite's transaction guard"
             }
          ],
@@ -2565,79 +2571,31 @@
          "source" : 1
       },
       {
-         "actual_kinds" : [
-            "dbi"
-         ],
-         "actual_line_counts" : {
-            "dbi" : 4
-         },
+         "actual_kinds" : [],
+         "actual_line_counts" : {},
          "area" : "lib",
          "doc" : 0,
          "generated" : 0,
          "help" : 0,
          "helper" : 0,
          "kinds" : [
-            "dbi",
             "sqlite3_mention"
          ],
          "line_counts" : {
-            "dbi" : 7,
             "sqlite3_mention" : 2
          },
          "lines" : [
             {
                "comment" : 1,
-               "kind" : "dbi",
-               "line" : 8,
-               "text" : "#   build_from_schema   database/schema.sql  -> jawnos.db, through DBD::SQLite"
-            },
-            {
-               "comment" : 1,
                "kind" : "sqlite3_mention",
-               "line" : 10,
+               "line" : 11,
                "text" : "# Nothing here runs `sqlite3` or `tail`. A clean Windows box has neither, and"
             },
             {
                "comment" : 1,
-               "kind" : "dbi",
-               "line" : 11,
-               "text" : "# the runtime already carries DBD::SQLite. The seed's appended cipher note is"
-            },
-            {
-               "comment" : 1,
-               "kind" : "dbi",
-               "line" : 143,
-               "text" : "# Build $db from the shipped schema with DBD::SQLite. The schema is many"
-            },
-            {
-               "comment" : 0,
-               "kind" : "dbi",
-               "line" : 154,
-               "text" : "require DBI;"
-            },
-            {
-               "comment" : 0,
-               "kind" : "dbi",
-               "line" : 156,
-               "text" : "DBI->connect(\"dbi:SQLite:dbname=$db\", '', '',"
-            },
-            {
-               "comment" : 1,
                "kind" : "sqlite3_mention",
-               "line" : 174,
+               "line" : 176,
                "text" : "# what `sqlite3 .backup` did. Returns (1) or (0, reason)."
-            },
-            {
-               "comment" : 0,
-               "kind" : "dbi",
-               "line" : 181,
-               "text" : "require DBI;"
-            },
-            {
-               "comment" : 0,
-               "kind" : "dbi",
-               "line" : 183,
-               "text" : "DBI->connect(\"dbi:SQLite:dbname=$source\", '', '',"
             }
          ],
          "path" : "lib/JawnOS/Database/Bootstrap.pm",
@@ -3282,13 +3240,13 @@
             {
                "comment" : 1,
                "kind" : "mojo_sqlite",
-               "line" : 957,
+               "line" : 958,
                "text" : "# without the Mojo::SQLite::Results object and its per-call finalize. The hot"
             },
             {
                "comment" : 1,
                "kind" : "mojo_sqlite",
-               "line" : 968,
+               "line" : 976,
                "text" : "# Mojo::SQLite tolerated a bind count that did not match the placeholders"
             }
          ],
@@ -5816,7 +5774,7 @@
             "sqlite3_mention"
          ],
          "actual_line_counts" : {
-            "sqlite3_mention" : 1
+            "sqlite3_mention" : 2
          },
          "area" : "scripts",
          "doc" : 0,
@@ -5827,7 +5785,7 @@
             "sqlite3_mention"
          ],
          "line_counts" : {
-            "sqlite3_mention" : 1
+            "sqlite3_mention" : 2
          },
          "lines" : [
             {
@@ -5835,6 +5793,12 @@
                "kind" : "sqlite3_mention",
                "line" : 6,
                "text" : "\"lib/JawnOS/Domain/Doctor.pm\": \"Slice 0b adds a best-effort house-key openssl seal of the existing before-doctor safety snapshot in doctor_salvage via database_"
+            },
+            {
+               "comment" : 0,
+               "kind" : "sqlite3_mention",
+               "line" : 288,
+               "text" : "\"lib/JawnOS/Domain/Name.pm\": \"docs/agent-teams.md, docs/guide-learning.md and docs/stage-roadmap.md name Name.pm for unrelated app-rename/settings inventory; th"
             }
          ],
          "path" : "scripts/docs_gate_accepted.json",
@@ -7215,6 +7179,45 @@
       },
       {
          "actual_kinds" : [
+            "dbi",
+            "sqlite3_mention"
+         ],
+         "actual_line_counts" : {
+            "dbi" : 1,
+            "sqlite3_mention" : 1
+         },
+         "area" : "scripts",
+         "doc" : 1,
+         "generated" : 0,
+         "help" : 0,
+         "helper" : 0,
+         "kinds" : [
+            "dbi",
+            "sqlite3_mention"
+         ],
+         "line_counts" : {
+            "dbi" : 1,
+            "sqlite3_mention" : 1
+         },
+         "lines" : [
+            {
+               "comment" : 0,
+               "kind" : "sqlite3_mention",
+               "line" : 45,
+               "text" : "`sqlite3`: the wrapper is read-only, prefers a jawnql query command when"
+            },
+            {
+               "comment" : 0,
+               "kind" : "dbi",
+               "line" : 46,
+               "text" : "`JAWNQL_QUERY_CMD` is set, and falls back to DBI/DBD::SQLite read-only."
+            }
+         ],
+         "path" : "scripts/tools/README.md",
+         "source" : 0
+      },
+      {
+         "actual_kinds" : [
             "dbi"
          ],
          "actual_line_counts" : {
@@ -7420,13 +7423,13 @@
             "site_files" : 4
          },
          "lib" : {
-            "actual_direct_files" : 124,
+            "actual_direct_files" : 123,
             "cli_files" : 2,
             "cli_sites" : 2,
-            "direct_files" : 133,
+            "direct_files" : 132,
             "files_scanned" : 647,
             "kinds" : {
-               "dbi" : 16,
+               "dbi" : 15,
                "minion" : 3,
                "mojo_sqlite" : 123,
                "mojo_sqlite_connect" : 8,
@@ -7451,37 +7454,37 @@
             "site_files" : 9
          },
          "scripts" : {
-            "actual_direct_files" : 47,
+            "actual_direct_files" : 48,
             "cli_files" : 3,
             "cli_sites" : 3,
             "direct_files" : 46,
             "files_scanned" : 329,
             "kinds" : {
-               "dbi" : 40,
+               "dbi" : 41,
                "mojo_sqlite" : 13,
                "mojo_sqlite_connect" : 10,
                "sqlite3_cli_check" : 2,
                "sqlite3_cli_path" : 1,
-               "sqlite3_mention" : 18
+               "sqlite3_mention" : 19
             },
             "minion_files" : 0,
-            "site_files" : 51
+            "site_files" : 52
          }
       },
       "cli_files" : 8,
       "cli_sites" : 8,
       "direct_by_area" : {
          "desktop" : 1,
-         "lib" : 133,
+         "lib" : 132,
          "perl" : 4,
          "scripts" : 46
       },
-      "direct_total" : 184,
+      "direct_total" : 183,
       "files_scanned" : 1238,
       "kinds" : {
          "dbi" : {
             "files" : 56,
-            "lines" : 156
+            "lines" : 151
          },
          "minion" : {
             "files" : 3,
@@ -7512,13 +7515,13 @@
             "lines" : 1
          },
          "sqlite3_mention" : {
-            "files" : 36,
-            "lines" : 73
+            "files" : 37,
+            "lines" : 75
          }
       },
       "minion_files" : 3,
       "sanctioned_helper" : "lib/JawnOS/Domain/Key.pm (subs::database_grabber)",
-      "site_files" : 204
+      "site_files" : 205
    },
    "tool" : "scripts/jawnql_sites.pl"
 }

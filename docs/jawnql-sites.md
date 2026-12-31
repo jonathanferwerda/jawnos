@@ -48,10 +48,10 @@ invocation lines inside the five roots; the full mention list stays in the JSON 
 | Area | Scanned | Direct SQLite files | DBI / DBD::SQLite | Mojo::SQLite | Python sqlite3 | `sqlite3` CLI sites | Minion/queue |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | perl | 96 | 4 | 0 | 4 | 0 | 0 | 0 |
-| lib | 647 | 133 | 16 | 123 | 0 | 2 | 3 |
-| scripts | 329 | 46 | 40 | 13 | 0 | 3 | 0 |
+| lib | 647 | 132 | 15 | 123 | 0 | 2 | 3 |
+| scripts | 329 | 46 | 41 | 13 | 0 | 3 | 0 |
 | desktop | 166 | 1 | 0 | 0 | 1 | 3 | 0 |
-| **total** | **1238** | **184** | **56** | **140** | **1** | **8** | **3** |
+| **total** | **1238** | **183** | **56** | **140** | **1** | **8** | **3** |
 <!-- jawnql-sites:summary:end -->
 
 The 187 direct files break down as: 4 `perl/`, 130 `lib/`, 50 `scripts/` (45 `.pl` + 5 `.py`),
@@ -63,7 +63,7 @@ The 187 direct files break down as: 4 `perl/`, 130 `lib/`, 50 `scripts/` (45 `.p
 <!-- jawnql-sites:details:start -->
 ### Direct SQLite files (per file)
 
-The keyword inventory reproduces the roadmap baseline: 184 Perl/Python source files. A file marked `(mention only)` carries the name in a comment; `scripts/jawnql_*.pl` is the migration tooling itself and is not counted.
+The keyword inventory reproduces the roadmap baseline: 183 Perl/Python source files. A file marked `(mention only)` carries the name in a comment; `scripts/jawnql_*.pl` is the migration tooling itself and is not counted.
 
 | Area | File | Kinds | Direct code lines |
 | --- | --- | --- | ---: |
@@ -71,7 +71,7 @@ The keyword inventory reproduces the roadmap baseline: 184 Perl/Python source fi
 | perl | perl/subroutines.pl | mojo_sqlite | 1 |
 | perl | perl/teletype.pl | mojo_sqlite | 1 |
 | perl | perl/watch.pl | mojo_sqlite | 1 |
-| lib | lib/DBD/JawnQL.pm | dbi | 3 |
+| lib | lib/DBD/JawnQL.pm | dbi | 4 |
 | lib | lib/JawnOS/Controller/Root_misc.pm | mojo_sqlite | 1 |
 | lib | lib/JawnOS/Controller/apps_misc.pm | mojo_sqlite | 1 |
 | lib | lib/JawnOS/Controller/box_office_misc.pm | mojo_sqlite | 1 |
@@ -145,7 +145,6 @@ The keyword inventory reproduces the roadmap baseline: 184 Perl/Python source fi
 | lib | lib/JawnOS/Controller/teletype_misc.pm | mojo_sqlite | 1 |
 | lib | lib/JawnOS/Controller/watch_misc.pm | mojo_sqlite | 1 |
 | lib | lib/JawnOS/DB.pm | dbi, mojo_sqlite, mojo_sqlite_connect | 5 |
-| lib | lib/JawnOS/Database/Bootstrap.pm | dbi, sqlite3_mention | 4 |
 | lib | lib/JawnOS/Domain/AgentTools.pm | dbi | (mention only) |
 | lib | lib/JawnOS/Domain/Backup.pm | dbi, mojo_sqlite, mojo_sqlite_connect, sqlite3_mention | 5 |
 | lib | lib/JawnOS/Domain/Budget.pm | dbi | (mention only) |

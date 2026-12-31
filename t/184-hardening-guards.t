@@ -211,8 +211,8 @@ my $file_domain = source('lib/JawnOS/Domain/File.pm');
 ok(index($file_domain, 'opendir(my $dh, $path)') >= 0, 'the adopt scan reads a folder in Perl, not by ls');
 my $doctor = source('lib/JawnOS/Domain/Doctor.pm');
 like($doctor, qr/shell_quote\(\$database\)/, 'the doctor quotes the database path');
-like($doctor, qr/shell_quote\(\$newdb\)/, 'and the fresh database path');
-like($doctor, qr/shell_quote\("\.backup/, 'a backup operand is quoted whole');
+like($doctor, qr/DBI->connect\('dbi:SQLite:dbname=' \. \$newdb/, 'and the fresh database path goes through DBI, not a shell');
+like($doctor, qr/sqlite_backup_to_file\(\$database\)/, 'the replace copy goes through the SQLite backup API, not a shell command');
 like($doctor, qr/File::Temp::tempdir/, 'its scratch directory comes from File::Temp');
 like($doctor, qr/pragma integrity_check/, 'the doctor reads the database integrity');
 unlike($conf5, qr/`ls \$folder`/, 'no raw folder reaches ls');
@@ -228,12 +228,12 @@ ok(index($misc3, "system('shred', '-u', \$delb)") >= 0, 'a defunct backup is shr
 ok(index($misc3, "system('shred', '-u', \$f)") >= 0, 'the replaced backup is shredded in list form');
 
 my $backupdom = source('lib/JawnOS/Domain/Backup.pm');
-ok(index($backupdom, q{'sqlite3 ' . &subs::shell_quote($database) . ' .tables'}) >= 0,
-	'the backup table probe quotes the database path');
+ok(index($backupdom, q{select name from sqlite_master where type='table' and name not like 'sqlite_%' order by name}) >= 0,
+	'the backup table route reads sqlite_master through the handle (no sqlite3 CLI)');
 ok(index($backupdom, "system('shred', '-u', \$schema_file)") >= 0, 'the scratch schema is shredded in list form');
 ok(index($backupdom, q{&subs::shell_quote($temporary_path) . '*'}) >= 0, 'the scratch-file glob is quoted, its wildcard left outside');
-ok(index(source('lib/JawnOS/Domain/Name.pm'), q{'sqlite3 ' . &subs::shell_quote($database) . ' .tables'}) >= 0,
-	'a rename reads its tables through a quoted path');
+ok(index(source('lib/JawnOS/Domain/Name.pm'), q{select name from sqlite_master where type='table' and name not like 'sqlite_%' order by name}) >= 0,
+	'a rename reads its tables from sqlite_master through the handle (no sqlite3 CLI)');
 
 my $part02 = source('lib/JawnOS/Manager/Part02.pm');
 ok(index($part02, "system('mkdir', '-p', \$dir)") >= 0, 'the picture folder is made in list form');

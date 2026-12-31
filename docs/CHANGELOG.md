@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8284 - jawnql S9: update guard tests and sites snapshot for DBI/backup-API sites
+- jawnql S9: accepted reason for widget.py doc mentions
 - v0.1.8283 - jawnql S13: native jawncode index importers and service lookup_best wiring (job 00000993)
 - v0.1.8282 - app_publish: regenerate the release body from current notes + published builds
 - v0.1.8281 - jawn-web A9.2: land Kotlin-provider accessibility ABI test and record open app-side remainder (job 00000812) - engine/crates/jawn-web-android/tests/a9_android_accessibility_ffi.rs: 4 tests pin the C ABI contract for the Kotlin AccessibilityNodeProvider: no_mangle jawn_web_android_accessibility_json/_action exports (abi.rs is android-only), pre-attach/detached safety via with_host (json -> "[]", action -> 0, no panic), null-safe c_text text handling, thread-local NUL-terminated CString, rich accessibility::snapshot_json fields (class/value/description/level/scrollable/children) and the host-side snapshot/action tree (Button/EditText class, SetText/Focus/ClearFocus/Click, unknown id/action refused). Verified: cd engine && cargo test --offline -p jawn-web-android --test a9_android_accessibility_ffi -> 4 passed. - docs/engine-a-compatibility.md, docs/compositor-backed-engine.md: new A9.2 entry recording the landed monorepo test and the remaining external ~/jawnos-app work (package JawnNativeWebActivity in the released APK, AccessibilityNodeProvider consuming the two symbols over JNI, performAction wiring) plus the dated on-device gap (no adb transport; TalkBack/uiautomator dump unverified). Job 00000812 left open (partial; acceptance needs the app-side provider + device pass), 00000325 stays open.

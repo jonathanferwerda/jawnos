@@ -195,8 +195,8 @@ my $backup = source('lib/JawnOS/Domain/Backup.pm');
 # wraps the whole word in single quotes.
 like($backup, qr/\$timestamp =~ \/\\A\\d\{10,16\}\\z\//,
 	'a backup timestamp is an epoch before it names an archive');
-like($backup, qr/&subs::shell_quote\(\$database\)/,
-	'the backup table probe shell-quotes its path');
+like($backup, qr/sqlite_master where type='table' and name not like 'sqlite_%'/,
+	'the backup table route reads sqlite_master through the handle (no sqlite3 CLI)');
 like($part04, qr/system\('mkdir', '-p', \$folder\)/,
 	'the thumbnail folder is made in list form');
 like($part04, qr/system\('shred', '-n', '1', '-u', \$filename\)/,
