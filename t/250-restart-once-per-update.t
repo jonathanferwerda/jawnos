@@ -1,4 +1,4 @@
-# tests-for: perl/control.pl lib/JawnOS/Domain/Git.pm perl/Manager.pl perl/utility_jobs.pl jawn
+# tests-for: perl/control.pl lib/JawnOS/Domain/Git.pm scripts/restage_engines.pl perl/Manager.pl perl/utility_jobs.pl jawn
 # covers:    One landing restarts the tree once. The git watcher fast-forwards
 #            the tree and then installs extras, Perl modules and system packages
 #            before it asks for the restart; a landing's own restart can be
@@ -111,91 +111,60 @@ my $installs_at = index($git, "install_system_dependencies('.')");
 ok($installs_at >= 0 && $guard_at > $installs_at,
 	'and after the installs that open the race window');
 
-# The engine is a build artifact too: the pull may change engine/ while the
-# staged binary stays behind, so the watcher restages it before the restart.
-my $engine_at = index($git, "build_engine.pl', '--if-stale'");
-ok($engine_at >= 0, 'the watcher restages a stale audio engine');
-ok($engine_at > $installs_at, 'after the installs, like the other artifacts');
-ok($engine_at < $ask_at, 'and before it asks for the restart');
+# The engines and helpers are build artifacts too: the pull may change engine/
+# while the staged binaries stay behind, so the watcher restages every program
+# this machine runs before the restart. One shared script holds the program
+# list and the gates (scripts/restage_engines.pl), so the boot updater and
+# Update now build the same changed programs.
+my $restage = read_file("$root/scripts/restage_engines.pl");
+my $restage_at = index($git, "restage_engines.pl', '--if-stale'");
+ok($restage_at >= 0, 'the watcher runs the shared restager');
+ok($restage_at > $installs_at, 'after the installs, like the other artifacts');
+ok($restage_at < $ask_at, 'and before it asks for the restart');
 
-# The video engine is staged the same way, but only on a machine that already
-# has a binary, so a server never pays for a build it does not use.
-my $video_at = index($git, "build_video.pl', '--if-stale'");
-ok($video_at >= 0, 'the watcher restages a stale video engine');
-ok($video_at > $installs_at, 'after the installs, like the other artifacts');
-ok($video_at < $ask_at, 'and before it asks for the restart');
-like($git, qr/-x '\.\/perl\/video\/jawn-video'.*?build_video\.pl/s,
-	'and only when a video binary is already staged');
+# The audio engine builds on a sound card or where a binary is already staged.
+like($restage, qr{build_engine\.pl', '--if-stale'.*?perl/audio/jawn-audio}s,
+	'the restager builds the audio engine');
+# The video engine, only where a binary is already staged so a server never
+# pays for a build it does not use.
+like($restage, qr{build_video\.pl', '--if-stale'.*?perl/video/jawn-video}s,
+	'and the video engine only when a video binary is already staged');
 
 # The grep prefilter is optional too, built when cargo is present or a helper
 # is already staged.
-my $grep_at = index($git, "build_grep.pl', '--if-stale'");
-ok($grep_at >= 0, 'the watcher restages a stale grep helper');
-ok($grep_at > $installs_at, 'after the installs, like the other artifacts');
-ok($grep_at < $ask_at, 'and before it asks for the restart');
-like($git, qr/rust_cargo \|\| -x '\.\/perl\/grep\/jawnos-grep'.*?build_grep\.pl/s,
-	'and builds when cargo is present or a helper is already staged');
+like($restage, qr{build_grep\.pl', '--if-stale'.*?rust_cargo \|\| -x '\./perl/grep/jawnos-grep'}s,
+	'and the grep helper when cargo is present or a helper is already staged');
 
 # The web/UI engine hosts are staged the same way, only where one is already
 # present so a server never pays for a Wayland host it does not run.
-my $web_at = index($git, "build_web.pl', '--if-stale'");
-ok($web_at >= 0, 'the watcher restages the web/UI engine hosts');
-ok($web_at > $installs_at && $web_at < $ask_at,
-	'after the installs and before the restart');
-like($git, qr/-x '\.\/perl\/web\/jawn-web' \|\| -x '\.\/perl\/ui\/jawn-ui-host'.*?build_web\.pl/s,
-	'and only when a web or UI host is already staged');
+like($restage, qr{build_web\.pl', '--if-stale'.*?perl/web/jawn-web' \|\| -x '\./perl/ui/jawn-ui-host'}s,
+	'and the web/UI hosts only when a host is already staged');
 
 # The jawnql database engine is a per-machine Rust workspace build too: a pull
 # that changes engine/crates/jawnql-* rebuilds it wherever cargo is present or
 # a staged artifact already exists under perl/jawnql.
-my $jawnql_at = index($git, "build_jawnql.pl', '--if-stale'");
-ok($jawnql_at >= 0, 'the watcher restages a stale jawnql engine');
-ok($jawnql_at > $installs_at && $jawnql_at < $ask_at,
-	'after the installs and before the restart');
-like($git, qr/(?:rust_cargo \|\| -x '\.\/perl\/jawnql\/jawnql').*?build_jawnql\.pl/s,
-	'and builds when cargo is present or an artifact is already staged');
+like($restage, qr{build_jawnql\.pl', '--if-stale'.*?rust_cargo \|\| -x '\./perl/jawnql/jawnql'}s,
+	'and the jawnql engine when cargo is present or an artifact is already staged');
 
 # The jawn-utility controller binary is a per-machine Rust build too: a pull
 # that changes engine/crates/jawn-utility restages it wherever cargo is present
 # or a staged binary already exists under perl/jawn-utility.
-my $utility_at = index($git, "build_jawn_utility.pl', '--if-stale'");
-ok($utility_at >= 0, 'the watcher restages a stale jawn-utility binary');
-ok($utility_at > $installs_at && $utility_at < $ask_at,
-	'after the installs and before the restart');
-like($git, qr/(?:rust_cargo \|\| -x '\.\/perl\/jawn-utility\/jawn-utility').*?build_jawn_utility\.pl/s,
-	'and builds when cargo is present or a utility binary is already staged');
+like($restage, qr{build_jawn_utility\.pl', '--if-stale'.*?rust_cargo \|\| -x '\./perl/jawn-utility/jawn-utility'}s,
+	'and jawn-utility when cargo is present or a utility binary is already staged');
 
 # whisper.cpp's Vulkan build is external but still restaged when this machine
 # has built one (the marker exists) and the checkout is present.
-my $whisper_at = index($git, "whisper_build.pl', '--if-stale'");
-ok($whisper_at >= 0, 'the watcher restages a stale whisper Vulkan build');
-ok($whisper_at > $installs_at && $whisper_at < $ask_at,
-	'after the installs and before the restart');
-like($git, qr/whisper-vulkan\.json.*?whisper_build\.pl/s,
-	'and only when this machine has a whisper Vulkan marker');
+like($restage, qr{whisper-vulkan\.json.*?whisper_build\.pl', '--if-stale'}s,
+	'and whisper vulkan only when this machine has a marker');
 
 # The SCO helper and the desktop compositor are per-machine builds too: a pull
 # restages each when a binary is already staged and a C source moved.
-my $sco_at = index($git, "build_sco.pl', '--if-stale'");
-ok($sco_at >= 0, 'the watcher restages a stale SCO helper');
-ok($sco_at > $installs_at, 'after the installs, like the other artifacts');
-ok($sco_at < $ask_at, 'and before it asks for the restart');
-like($git, qr/-x '\.\/perl\/sco\/sco_helper'.*?build_sco\.pl/s,
-	'and only when a SCO helper is already staged');
-
-my $compositor_at = index($git, "build.sh', '--if-stale'");
-ok($compositor_at >= 0, 'the watcher restages a stale compositor');
-ok($compositor_at > $installs_at, 'after the installs');
-ok($compositor_at < $ask_at, 'and before it asks for the restart');
-like($git, qr/-x '\.\/desktop\/compositor\/build\/jawnos-compositor'.*?build\.sh/s,
-	'and only when a compositor is already staged');
-
-my $lock_at = index($git, "build-lock.sh', '--if-stale'");
-ok($lock_at >= 0, 'the watcher restages a stale lock surface');
-ok($lock_at > $installs_at && $lock_at < $ask_at,
-	'after the installs and before the restart');
-like($git, qr/-x '\.\/desktop\/compositor\/build\/jawnos-lock-ui'.*?build-lock\.sh/s,
-	'and only when a lock surface is already staged');
+like($restage, qr{build_sco\.pl', '--if-stale'.*?perl/sco/sco_helper}s,
+	'and the SCO helper only when one is already staged');
+like($restage, qr{build\.sh', '--if-stale'.*?jawnos-compositor}s,
+	'and the compositor only when one is already staged');
+like($restage, qr{build-lock\.sh', '--if-stale'.*?jawnos-lock-ui}s,
+	'and the lock surface only when one is already staged');
 
 unlike($git, qr/, restarting\\n/, 'the move no longer promises a restart it may not ask for');
 

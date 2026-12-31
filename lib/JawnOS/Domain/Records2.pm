@@ -1249,6 +1249,15 @@ sub update_now {
 	if ($status eq 'updated' || $status eq 'reset' || $status eq 'peer/updated') {
 		$dependencies = &subs::install_system_dependencies($repo);
 	}
+	# A pull can carry changed Rust programs and C helpers (the engines, the
+	# web/UI hosts, jawnql, jawn-utility, the grep helper). They are staged
+	# per-machine artifacts, so this pull must restage the changed ones or the
+	# restart below boots the previous binaries: the git watcher sees origin at
+	# HEAD afterwards ('current') and never restages. Each builder's --if-stale
+	# decides; scripts/restage_engines.pl holds the one program list and gates.
+	if ($status eq 'updated' || $status eq 'reset' || $status eq 'peer/updated') {
+		&subs::restage_engines($repo);
+	}
 	# A pull rewrites ./VERSION under this live process, so the cached number is
 	# the one from before the update. Forget it here and whoever asks next (the
 	# update route paints it into the Configure bar) reads the new version.

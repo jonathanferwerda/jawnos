@@ -128,8 +128,10 @@ sub fixture {
 	like( $src, qr/skip: no Rust toolchain/, 'a missing toolchain prints skip:' );
 	like( read_file("$root/docs/AGENTS-restart.md"), qr/build_jawn_utility\.pl/,
 		'the restart doc names the utility build' );
-	like( read_file("$root/lib/JawnOS/Domain/Git.pm"), qr/build_jawn_utility\.pl/,
-		'the post-pull watcher wires the utility build' );
+	like( read_file("$root/scripts/restage_engines.pl"), qr/build_jawn_utility\.pl/,
+		'the shared post-pull restager wires the utility build' );
+	like( read_file("$root/lib/JawnOS/Domain/Git.pm"), qr/restage_engines\.pl/,
+		'and the post-pull watcher runs the shared restager' );
 }
 
 # --- --check, both ways -------------------------------------------------------

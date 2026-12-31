@@ -534,6 +534,31 @@ sub install_system_dependencies {
 	return $result;
 }
 
+# The engines and helpers are per-machine build artifacts staged under perl/ and
+# untracked, so a pull must restage the changed ones or the restart boots the
+# previous binaries. scripts/restage_engines.pl holds the one program list and
+# the gates (the git watcher runs the same script); each builder's --if-stale
+# decides, so an unchanged tree costs a file walk, not a compile, and a machine
+# only builds what it runs. Runs in the tree that pulled, as the person: the
+# build scripts find their toolchain in ~/.cargo/bin. Best effort like the
+# dependency install: a failed build is logged and the update stands.
+sub restage_engines {
+	my ($repo) = @_;
+	$repo = '.' unless defined $repo && length $repo;
+	return unless -f "$repo/scripts/restage_engines.pl";
+	my $out = `cd "$repo" && "$^X" scripts/restage_engines.pl --if-stale 2>&1`;
+	my $code = $? >> 8;
+	return unless $subs::logfile;
+	open(my $fh, '>>', $subs::logfile) or return;
+	for my $line ( grep { /\S/ } split /\n/, ( defined $out ? $out : '' ) ) {
+		$line =~ s/\s+/ /g;
+		$line =~ s/^\s+|\s+$//g;
+		print $fh &subs::rightNow() . ' engines: ' . substr( $line, 0, 300 ) . "\n";
+	}
+	print $fh &subs::rightNow() . " engines: restage failed (exit $code)\n" if $code;
+	close $fh;
+}
+
 # The request install_system_dependencies leaves when sudo wants a password.
 # The controller serves it and the manager asks; the file is per machine, never
 # synced, because packages are.

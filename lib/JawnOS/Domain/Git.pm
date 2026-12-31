@@ -281,21 +281,22 @@ sub git_watcher_check {
 	# once when sudo needs no password; otherwise left as a request the manager
 	# puts to a person after the restart.
 	&subs::install_system_dependencies('.');
-	# Restage one staged engine binary, bounded and loud about failure. The
+	# Restage the per-machine artifacts, bounded and loud about failure. The
 	# build runs in its own session with stdout and stderr merged into a
-	# pipe; the pipe is drained until EOF or a generous deadline (900s,
-	# JAWNOS_GIT_RESTAGE_TIMEOUT to override), when the whole process group
-	# is killed so a wedged cargo cannot freeze the pull nor orphan itself
-	# onto the pipe. A `built:`/`fresh:` line is logged exactly as before;
-	# a failed or timed-out build logs its exit status and the tail of its
-	# output through the same logfile, instead of the pull restarting onto
+	# pipe; the pipe is drained until EOF or a generous deadline (3600s for the
+	# whole pass - scripts/restage_engines.pl bounds each single build at
+	# 900s - JAWNOS_GIT_RESTAGE_TIMEOUT to override), when the whole process
+	# group is killed so a wedged cargo cannot freeze the pull nor orphan
+	# itself onto the pipe. Each `built:`/`fresh:` line is logged exactly as
+	# before; a failed or timed-out build logs its exit status and the tail of
+	# its output through the same logfile, instead of the pull restarting onto
 	# the old binary in silence. An anonymous sub, so the domain loader's
 	# name map is untouched.
 	my $restage_engine = sub {
 		my ($label, @cmd) = @_;
 		my $timeout = (defined $ENV{'JAWNOS_GIT_RESTAGE_TIMEOUT'}
 			&& $ENV{'JAWNOS_GIT_RESTAGE_TIMEOUT'} =~ /\A[1-9][0-9]*\z/)
-			? $ENV{'JAWNOS_GIT_RESTAGE_TIMEOUT'} : 900;
+			? $ENV{'JAWNOS_GIT_RESTAGE_TIMEOUT'} : 3600;
 		pipe(my $restage_r, my $restage_w) or return;
 		my $restage_pid = fork();
 		return unless defined $restage_pid;
@@ -377,108 +378,24 @@ sub git_watcher_check {
 			$log_restage->("build failed ($why): $tail");
 			return;
 		}
-		my ($engine_line) = reverse grep {
+		# One line per program the restager built or kept: the builder's own
+		# `built:`/`fresh:` line (scripts/restage_engines.pl). A failed build
+		# came through the exit status above with the tail of the output.
+		for my $engine_line ( grep {
 			/^(?:built|fresh):/ || /^[A-Za-z0-9_-]+: (?:built|fresh):/
-		} @out;
-		$log_restage->($engine_line) if defined $engine_line;
+		} @out ) {
+			$log_restage->($engine_line);
+		}
 	};
-	# The audio engine is a build artifact like the desktop install: a pull that
-	# changes engine/ must restage perl/audio/jawn-audio, or the restart below
-	# boots the old binary. Only machines that can use it (a sound card, or a
-	# binary already staged) pay the build; no cargo is a normal machine, and the
-	# supervisor's own check is the fallback for a hand pull.
-	if ( ( -x './perl/audio/jawn-audio' || -e '/proc/asound/cards' )
-		&& -f './scripts/build_engine.pl' && -f './engine/Cargo.toml' ) {
-		$restage_engine->('audio engine', $^X, './scripts/build_engine.pl', '--if-stale');
-	}
-	# The video engine is the same kind of build artifact, and optional in the
-	# same way: only a machine that already has a staged binary restages it, so
-	# a server that never runs video pays nothing. `--if-stale` is a no-op when
-	# the crate did not move.
-	if ( -x './perl/video/jawn-video'
-		&& -f './scripts/build_video.pl' && -f './engine/Cargo.toml' ) {
-		$restage_engine->('video engine', $^X, './scripts/build_video.pl', '--if-stale');
-	}
-	# The grep prefilter is an optional Rust helper like the engines, but has
-	# no hardware gate: build it after a pull when cargo is present (or when a
-	# helper is already staged) so a changed crate never keeps running the
-	# previous helper. A machine without cargo simply keeps the exact Perl
-	# fallback.
-	my $rust_cargo = 0;
-	if ( defined $ENV{'CARGO'} && length $ENV{'CARGO'} && -f $ENV{'CARGO'} && -x $ENV{'CARGO'} ) {
-		$rust_cargo = 1;
-	}
-	else {
-		for my $dir ( split /:/, ( $ENV{'PATH'} // '' ) ) {
-			next unless length $dir;
-			if ( -f "$dir/cargo" && -x "$dir/cargo" ) { $rust_cargo = 1; last }
-		}
-		if ( !$rust_cargo && defined $ENV{'HOME'} && length $ENV{'HOME'} ) {
-			my $cargo = "$ENV{'HOME'}/.cargo/bin/cargo";
-			$rust_cargo = 1 if -f $cargo && -x $cargo;
-		}
-	}
-	if ( ( $rust_cargo || -x './perl/grep/jawnos-grep' )
-		&& -f './scripts/build_grep.pl' && -f './scripts/jawnos_grep/Cargo.toml' ) {
-		$restage_engine->('grep helper', $^X, './scripts/build_grep.pl', '--if-stale');
-	}
-	# The web and UI engine hosts are per-machine Rust builds too: only a
-	# machine that already has one restages them, so a server never pays for a
-	# Wayland host it does not run.
-	if ( ( -x './perl/web/jawn-web' || -x './perl/ui/jawn-ui-host' )
-		&& -f './scripts/build_web.pl' && -f './engine/Cargo.toml' ) {
-		$restage_engine->('web/UI engine hosts', $^X, './scripts/build_web.pl', '--if-stale');
-	}
-	# The jawnql database engine is a per-machine Rust workspace build too: a
-	# pull that changes engine/crates/jawnql-* rebuilds it on every machine with
-	# cargo, so a device that pulled the new code does not keep the previous
-	# engine, and on a machine with a staged artifact (perl/jawnql) so a moved
-	# script or artifact is restaged. --if-stale skips cargo when no jawnql
-	# source moved and skips a staged artifact that is fresh; a machine without
-	# cargo skips cleanly inside build_jawnql.pl.
-	if ( ( $rust_cargo || -x './perl/jawnql/jawnql' )
-		&& -f './scripts/build_jawnql.pl' && -f './engine/Cargo.toml' ) {
-		$restage_engine->('jawnql engine', $^X, './scripts/build_jawnql.pl', '--if-stale');
-	}
-	# The jawn-utility controller binary is a per-machine Rust build too: a
-	# pull that changes engine/crates/jawn-utility restages it where cargo is
-	# present or a staged binary already exists under perl/jawn-utility.
-	# --if-stale skips cargo when no source moved and a machine without cargo
-	# skips cleanly inside build_jawn_utility.pl.
-	if ( ( $rust_cargo || -x './perl/jawn-utility/jawn-utility' )
-		&& -f './scripts/build_jawn_utility.pl' && -f './engine/Cargo.toml' ) {
-		$restage_engine->('jawn-utility', $^X, './scripts/build_jawn_utility.pl', '--if-stale');
-	}
-	# whisper.cpp's Vulkan build lives outside the tree but is still a per-machine
-	# artifact: a machine that has built one restages it when the checkout or the
-	# build script moved.
-	my $whisper_src = $ENV{'JAWNOS_WHISPER_SRC'};
-	$whisper_src = &subs::home('~/whisper.cpp')
-		unless defined $whisper_src && length $whisper_src;
-	my $whisper_marker = &subs::home('~/.local/share/jawnos/whisper/whisper-vulkan.json');
-	if ( -f $whisper_marker && -d $whisper_src
-		&& -f "$whisper_src/CMakeLists.txt"
-		&& -f './scripts/whisper_build.pl' ) {
-		$restage_engine->('whisper vulkan', $^X, './scripts/whisper_build.pl', '--if-stale');
-	}
-	# The SCO gateway helper is a per-machine C build like the Rust engines: a
-	# machine that already has one restages it after a pull, so a change to the
-	# helper never keeps the previous binary while the adapter is on. BlueZ
-	# headers are not on every host, so machines without a staged helper skip.
-	if ( -x './perl/sco/sco_helper'
-		&& -f './scripts/build_sco.pl' && -f './perl/sco/sco_helper.c' ) {
-		$restage_engine->('sco helper', $^X, './scripts/build_sco.pl', '--if-stale');
-	}
-	# The desktop compositor and its lock surface are native per-machine builds
-	# too. A machine that already runs one restages it after a pull; --if-stale
-	# is a no-op when no C source moved.
-	if ( -x './desktop/compositor/build/jawnos-compositor'
-		&& -f './desktop/compositor/build.sh' ) {
-		$restage_engine->('compositor', 'sh', './desktop/compositor/build.sh', '--if-stale');
-	}
-	if ( -x './desktop/compositor/build/jawnos-lock-ui'
-		&& -f './desktop/compositor/build-lock.sh' ) {
-		$restage_engine->('lock UI', 'sh', './desktop/compositor/build-lock.sh', '--if-stale');
+	# Every per-machine artifact this machine runs (the audio/video/web/UI
+	# engines, jawnql, jawn-utility, the grep helper and the C helpers beside
+	# them) is restaged by one shared script that holds the program list and
+	# its gates (scripts/restage_engines.pl) - the same list the boot updater
+	# and Update now run. Each builder's --if-stale decides, so an unchanged
+	# program costs a file walk and a pull that moved no program source pays
+	# nothing; only the programs this machine runs are built.
+	if ( -f './scripts/restage_engines.pl' ) {
+		$restage_engine->('engines', $^X, './scripts/restage_engines.pl', '--if-stale');
 	}
 	# The first page load after a pull used to pay for three things a browser does
 	# not need to wait on: the stylesheet/script gzip sidecars, the `?string=`

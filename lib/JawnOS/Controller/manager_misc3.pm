@@ -234,6 +234,11 @@ sub action_10187 {
 		`cd "$repo" && ./desktop/install.sh >/dev/null 2>&1`;
 	}
 	&subs::install_extras();
+	# The pull may have moved a Rust program or a C helper, and a staged binary
+	# is untracked: restage the changed ones before the restart below boots the
+	# previous binaries. Each builder's --if-stale decides, so an unchanged
+	# program costs a file walk; the git watcher runs the same script.
+	&subs::restage_engines($repo);
 	$log->info('self_deploy from ' . ($signatorial || '?') . ': ' . ($status || '?') . ($c->param('force') ? ' (force)' : '')) if $log;
 	&subs::restart_request('self_deploy from ' . ($signatorial || 'a peer') . ': ' . ($status || '?'));
 	$c->render(text => "deployed $status\n" . ($out || ''));

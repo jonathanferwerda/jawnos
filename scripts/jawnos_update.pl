@@ -313,6 +313,29 @@ sub compiles {
     return $code == 0;
 }
 
+# A version bump can carry changed Rust programs (the audio/video/web/UI
+# engines, jawnql, jawn-utility, the grep helper) and the C helpers beside
+# them. They are per-machine build artifacts staged under perl/ and untracked,
+# so a pull this updater makes must restage them or the device boots the
+# previous binaries: the Manager's git watcher sees origin already at HEAD
+# ('current') and never runs its own restage. scripts/restage_engines.pl
+# holds the one program list and the gates the watcher uses; each builder's
+# --if-stale decides, so an unchanged program is a file walk and no compile,
+# and a machine only builds what it runs. Best effort, like the dependency
+# install: a failed build is logged and the new code stands. Each build is
+# bounded inside the script, so a wedged cargo cannot hold the boot past the
+# update unit's timeout.
+sub restage_programs {
+    return unless -f "$repo/scripts/restage_engines.pl";
+    my ($code, $out) = &capture_in_repo('perl', 'scripts/restage_engines.pl', '--if-stale');
+    for my $line (grep { /\S/ } split /\n/, (defined $out ? $out : '')) {
+        $line =~ s/\s+/ /g;
+        $line =~ s/^\s+|\s+$//g;
+        &log_line('engines: ' . substr($line, 0, 300));
+    }
+    &log_line("engines: restage failed (exit $code)") if $code;
+}
+
 sub main {
     &trim_log();
 
@@ -324,8 +347,10 @@ sub main {
     # let the next boot try again.
     &finish('error', 'no network or no published VERSION; leaving the tree as seeded')
         unless length $published;
-    &finish('current', "local $mine is not older than published $published")
-        unless &version_newer($published, $mine);
+    unless (&version_newer($published, $mine)) {
+        &restage_programs();
+        &finish('current', "local $mine is not older than published $published");
+    }
 
     my $had_git = -d "$repo/.git" ? 1 : 0;
     my $old_sha = '';
@@ -372,6 +397,7 @@ sub main {
                              : "perl -c failed; rollback failed: $error");
     }
 
+    &restage_programs();
     &finish('updated', "now at $published");
 }
 

@@ -110,13 +110,18 @@ The jawnql database engine stages each artifact its crates declare (a `[[bin]]`,
 artifact) beside it, the same manifest shape as the web host; `VERSION` is stamped into
 `jawnql_types::BUILD_VERSION`, so a staged binary carries the number its sidecar names.
 
-- **The git watcher** runs `scripts/build_engine.pl --if-stale`, `scripts/build_video.pl
-  --if-stale`, `scripts/build_jawnql.pl --if-stale`,
-  `scripts/build_jawn_utility.pl --if-stale`, `scripts/build_grep.pl --if-stale`,
-  `scripts/build_web.pl --if-stale`,
-  `scripts/build_sco.pl --if-stale`, the compositor's `build.sh --if-stale` /
-  `build-lock.sh --if-stale`, and `scripts/whisper_build.pl --if-stale` when this machine has a
-  whisper Vulkan marker, after a pull, before its restart.
+- **One restager, every pull path.** `scripts/restage_engines.pl --if-stale` holds the program
+  list and its gates and runs each program's own builder with `--if-stale`:
+  `scripts/build_engine.pl`, `scripts/build_video.pl`, `scripts/build_jawnql.pl`,
+  `scripts/build_jawn_utility.pl`, `scripts/build_grep.pl`, `scripts/build_web.pl`,
+  `scripts/build_sco.pl`, the compositor's `build.sh` / `build-lock.sh`, and
+  `scripts/whisper_build.pl` when this machine has a whisper Vulkan marker. The git watcher
+  runs it after a pull and before its restart; the boot self-update (`scripts/jawnos_update.pl`,
+  which pulls `origin/main` on a published `VERSION` bump), the Dev panel's Update now and a
+  peer deploy run the same script after their own pull, so a device that pulled a version bump
+  restages the changed programs instead of booting the previous binaries (the watcher would
+  see `origin` already at `HEAD` and never restage). Each builder's `--if-stale` decides, so an
+  unchanged program costs a file walk, not a compile, and
   The grep helper has no hardware gate and builds when cargo is present (or a helper is already
   staged). The jawnql engine builds the same way on any machine with cargo or an already-staged
   `perl/jawnql/jawnql`; its build script stages the declared artifacts with their `.update`
