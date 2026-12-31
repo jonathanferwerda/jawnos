@@ -314,6 +314,10 @@ pub struct Dom {
     pub press_target: Option<(NodeId, i16)>,
     /// Last completed click and when it landed, for `dblclick` synthesis.
     pub last_click: Option<(NodeId, std::time::Instant)>,
+    /// Enqueue time of the input event being handled, when the host worker
+    /// stamps it; click/dblclick timing uses it so a slow pump turn between
+    /// two queued clicks does not turn a double-click into two clicks.
+    pub input_time: Option<std::time::Instant>,
     pub active_element: Option<NodeId>,
     pub mutations: Vec<MutationRecord>,
     pub revision: u64,
@@ -356,6 +360,7 @@ impl Dom {
             drag_anchor: None,
             press_target: None,
             last_click: None,
+            input_time: None,
             mutations: Vec::new(),
             revision: 0,
             style_revision: 0,

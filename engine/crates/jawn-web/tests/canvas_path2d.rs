@@ -305,3 +305,76 @@ fn canvas_gets_mouse_events_scaled_offsets_and_release_click() {
         )
     );
 }
+
+
+#[test]
+fn delegated_dblclick_uses_the_queued_input_time_across_a_slow_pump_turn() {
+    // (job 00001039) The Manager binds `$(document).on('dblclick', '.background',
+    // printerBackgroundDblClick)` and nowResetter runs only if the delegated
+    // dblclick reaches the page. The host worker stamps each queued input with
+    // Instant::now(); click/dblclick synthesis must time the two clicks from
+    // that enqueue stamp, not from when the worker got around to processing
+    // them: a 0.3-5.2 s pump turn between release 1 and release 2 used to make
+    // an 80 ms xdotool double-click look >500 ms old and drop the dblclick.
+    let html = r#"<html><head><style>
+        html, body { margin: 0; padding: 0; }
+        #cv { position: absolute; left: 0; top: 0; width: 150px; height: 75px; }
+      </style></head><body><canvas id="cv" class="background" width="300" height="150"></canvas><script>
+      globalThis.__clicks = 0;
+      globalThis.__dbl = [];
+      $(document).on('click', '.background', function () { globalThis.__clicks++; });
+      $(document).on('dblclick', '.background', function (e) {
+        globalThis.__dbl.push(String(this && this.id) + ':' + String(e.target && e.target.id) + ':' + e.type);
+      });
+    </script></body></html>"#;
+    let mut page = Page::parse(html);
+    let mut runtime = select_runtime(Some("jawnjs")).unwrap();
+    let policy = PagePolicy::first_party();
+    let report = page
+        .run_page("http://127.0.0.1:9000/manager", &mut *runtime, &policy, 0)
+        .expect("page runs");
+    assert!(report.ok(), "script failures: {:?}", report.failures);
+    let boxes = layout_element_boxes(&page.document(), &page.stylesheet, 200, 200);
+    let click = |page: &mut Page,
+                 runtime: &mut dyn jawn_web::JsRuntime,
+                 at: std::time::Instant,
+                 pressed: bool| {
+        page.dom.set_input_time(Some(at));
+        assert!(page.handle_input_to_js(
+            runtime,
+            &boxes,
+            &InputEvent::PointerButton {
+                x: 20,
+                y: 10,
+                button: PointerButton::Left,
+                pressed,
+            }
+        ));
+        page.dom.set_input_time(None);
+    };
+    let t0 = std::time::Instant::now();
+    click(&mut page, &mut *runtime, t0, true);
+    click(&mut page, &mut *runtime, t0 + std::time::Duration::from_millis(40), false);
+    click(&mut page, &mut *runtime, t0 + std::time::Duration::from_millis(80), true);
+    click(&mut page, &mut *runtime, t0 + std::time::Duration::from_millis(120), false);
+    assert_eq!(runtime.eval("globalThis.__clicks").unwrap(), JsValue::Number(2.0));
+    assert_eq!(
+        runtime.eval("globalThis.__dbl.join('|')").unwrap(),
+        JsValue::String("cv:cv:dblclick".to_string())
+    );
+
+    // A slow pump turn sits between release 1 and release 2: the queued
+    // stamps are still 80 ms apart even though the wall clock is not.
+    runtime.eval("globalThis.__clicks = 0; globalThis.__dbl = [];").unwrap();
+    let t1 = t0 + std::time::Duration::from_millis(2000);
+    click(&mut page, &mut *runtime, t1 + std::time::Duration::from_millis(80), true);
+    click(&mut page, &mut *runtime, t1 + std::time::Duration::from_millis(120), false);
+    std::thread::sleep(std::time::Duration::from_millis(620));
+    click(&mut page, &mut *runtime, t1 + std::time::Duration::from_millis(160), true);
+    click(&mut page, &mut *runtime, t1 + std::time::Duration::from_millis(200), false);
+    assert_eq!(runtime.eval("globalThis.__clicks").unwrap(), JsValue::Number(2.0));
+    assert_eq!(
+        runtime.eval("globalThis.__dbl.join('|')").unwrap(),
+        JsValue::String("cv:cv:dblclick".to_string())
+    );
+}

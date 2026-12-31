@@ -864,7 +864,7 @@ fn worker_main(
             let dispatch_start = Instant::now();
             let mut handled = false;
             let mut event_us: Vec<u64> = Vec::new();
-            for (event, _queued) in &inputs {
+            for (event, queued) in &inputs {
                 match event {
                     InputEvent::PointerMove { x, y }
                     | InputEvent::PointerButton { x, y, .. } => {
@@ -873,7 +873,9 @@ fn worker_main(
                     _ => {}
                 }
                 let event_start = Instant::now();
+                page.dom.set_input_time(Some(*queued));
                 handled |= page.handle_input_to_js(&mut *js_runtime, boxes.as_slice(), event);
+                page.dom.set_input_time(None);
                 event_us.push(event_start.elapsed().as_micros() as u64);
             }
             let dispatch_us = dispatch_start.elapsed().as_micros() as u64;

@@ -2302,6 +2302,14 @@ impl Dom {
         ((rel as i64 * len as i64) / box_rect.width as i64) as usize
     }
 
+    /// Use the queued input time for click/dblclick timing when the host
+    /// worker supplies it. The worker stamps each queued input at enqueue;
+    /// a slow pump turn between the two clicks of a double-click must not
+    /// widen an 80 ms double-click past the 500 ms window.
+    pub fn set_input_time(&mut self, at: Option<std::time::Instant>) {
+        self.input_time = at;
+    }
+
     /// Route one host window input event into the page DOM: pointer presses
     /// focus and click the hit element; keys dispatch to the active element;
     /// text and IME preedit/commit edit the focused control.
@@ -2364,7 +2372,9 @@ impl Dom {
                     {
                         self.click_at(press_node, *x, *y, code);
                         clicked = true;
-                        let now = std::time::Instant::now();
+                        let now = self
+                            .input_time
+                            .unwrap_or_else(std::time::Instant::now);
                         if let Some((last_node, last_at)) = self.last_click {
                             if last_node == press_node
                                 && now.duration_since(last_at)
