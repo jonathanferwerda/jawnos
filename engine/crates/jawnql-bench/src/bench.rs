@@ -40,6 +40,9 @@ pub struct BenchOptions {
     pub profile: Option<String>,
     pub repeat: usize,
     pub writes: usize,
+    /// Include the executed result rows (`result_rows`) in each ok query
+    /// entry; used by the slice 10 dual-read adapter for typed row parity.
+    pub export_rows: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -192,6 +195,31 @@ pub fn rows_digest(rows: &[Vec<Value>]) -> (usize, String) {
         let _ = write!(hex, "{:02x}", byte);
     }
     (rows.len(), hex)
+}
+
+/// Plain JSON rows for `--rows`: the executed values as JSON arrays, one array
+/// per row, preserving SQLite's storage classes (null, integer, real, text,
+/// blob as text) so the dual-read adapter can rebuild the typed cell wire and
+/// compare real rows instead of only the digest.
+pub fn rows_to_json(rows: &[Vec<Value>]) -> Json {
+    let mut out: Vec<Json> = Vec::with_capacity(rows.len());
+    for row in rows {
+        let mut cells: Vec<Json> = Vec::with_capacity(row.len());
+        for cell in row {
+            cells.push(match cell {
+                Value::Null => Json::Null,
+                Value::Int(number) => json!(number),
+                Value::Real(number) => match serde_json::Number::from_f64(*number) {
+                    Some(number) => Json::Number(number),
+                    None => Json::Null,
+                },
+                Value::Text(text) => Json::String(text.clone()),
+                Value::Blob(bytes) => Json::String(String::from_utf8_lossy(bytes).into_owned()),
+            });
+        }
+        out.push(Json::Array(cells));
+    }
+    Json::Array(out)
 }
 
 /// Nearest-rank latency statistics, matching `scripts/jawnql_bench.pl`.
@@ -1202,6 +1230,9 @@ pub fn run_bench(opts: &BenchOptions) -> Result<String, String> {
         if let Json::Object(map) = &mut entry {
             map.insert("rows".to_string(), json!(rows_count));
             map.insert("result_sha256".to_string(), json!(digest));
+            if opts.export_rows {
+                map.insert("result_rows".to_string(), rows_to_json(&warm));
+            }
             map.insert("runs".to_string(), json!(timings.len()));
             map.insert("latency".to_string(), latency_stats(&timings));
             let order = order_info(&sql);
@@ -1347,6 +1378,16 @@ mod tests {
         let (rows_count, digest) = rows_digest(&rows);
         assert_eq!(rows_count, 2);
         assert_eq!(digest.len(), 64);
+    }
+
+    #[test]
+    fn rows_to_json_keeps_values_and_storage_classes() {
+        let rows = vec![
+            vec![Value::Int(1), text("alpha"), Value::Null],
+            vec![Value::Real(2.5), Value::Blob(vec![65, 66])],
+        ];
+        let exported = rows_to_json(&rows);
+        assert_eq!(exported, json!([[1, "alpha", null], [2.5, "AB"]]));
     }
 
     #[test]

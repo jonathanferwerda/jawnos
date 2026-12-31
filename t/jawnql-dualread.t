@@ -87,7 +87,7 @@ my @a = @ARGV;
 if (@a && $a[0] eq '--version') { print "jawnql 0.1.9999\n"; exit 0; }
 if ($a[0] && $a[0] eq 'bench' && $a[1] && $a[1] eq '--help') {
 	if ($ENV{JAWNQL_STUB_NO_BENCH}) { print STDERR "jawnql: unknown command 'bench'\n"; exit 2; }
-	print "jawnql bench --db PATH --queries FILE --profile NAME [--repeat N] [--writes N] [--json]\n";
+	print "jawnql bench --db PATH --queries FILE --profile NAME [--repeat N] [--writes N] [--rows] [--json]\n";
 	exit 0;
 }
 if ($a[0] && $a[0] eq 'bench') {
@@ -116,6 +116,7 @@ if ($a[0] && $a[0] eq 'bench') {
 		} else {
 			my $dbf = $f{'--db'};
 			my ($n, $sha) = (2, 'a' x 64);
+			my $exported;
 			if (defined $dbf && -f $dbf) {
 				my $d = DBI->connect("dbi:SQLite:dbname=$dbf", '', '', { RaiseError => 0, PrintError => 0 });
 				my $rows = $d ? ($d->selectall_arrayref($sql) || []) : [];
@@ -123,8 +124,10 @@ if ($a[0] && $a[0] eq 'bench') {
 				my $text = JSON::PP->new->canonical->allow_nonref->ascii->encode($rows);
 				$n = scalar @$rows;
 				$sha = Digest::SHA::sha256_hex($text);
+				$exported = $rows if $mode eq 'rows_ok';
 			}
 			$entry = { kind => 'query', status => 'ok', rows => $n, result_sha256 => $sha };
+			$entry->{result_rows} = $exported if $exported;
 		}
 	}
 	my $out = { schema => 'jawnql-bench/1', engine => 'jawnql', engine_version => '0.1.9999',
@@ -257,6 +260,18 @@ is($j6b->{summary}{digest_mismatched}, 1, 'digest mismatch counted');
 is($j6b->{summary}{digest_matched}, 0, 'no digest match recorded');
 is($j6b->{results}[0]{digest_parity}, 'mismatch', 'per-query digest parity says mismatch');
 is($j6b->{results}[0]{status}, 'jawnql_pending', 'typed-row status stays pending on a digest mismatch');
+
+# 6c. engine --rows: the adapter rebuilds the typed cell wire from the exported
+#     rows and dualread reports a real typed row match.
+my $r6c = "$dir/r6c.json";
+my $e6c = run_live(report => $r6c, mode => 'rows_ok');
+is($e6c, 0, 'engine --rows typed match exits 0');
+my $j6c = read_report($r6c);
+is($j6c->{summary}{matched}, 1, 'typed row match counted');
+is($j6c->{summary}{mismatched}, 0, 'no mismatch for exported rows');
+is($j6c->{summary}{jawnql_pending}, 0, 'no pending when the engine exports rows');
+is($j6c->{results}[0]{status}, 'match', 'status match from exported rows');
+is($j6c->{results}[0]{jawnql_sha}, $j6c->{results}[0]{sqlite_sha}, 'typed row hashes equal');
 is($j6->{results}[0]{engine_version}, '0.1.9999', 'engine version recorded');
 ok(ref $j6->{blockers} eq 'ARRAY' && @{ $j6->{blockers} } == 1, 'blockers array records the pending blocker');
 is($j6->{blockers}[0]{code}, 'ROW_EXPORT_PENDING', 'blocker code recorded');

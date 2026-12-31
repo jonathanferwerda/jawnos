@@ -18,8 +18,11 @@
 # emits digests, jawnql-service IrQuery/DurableHandler::ir_query returns
 # SVC_UNSUPPORTED, no jawnql-cli query command exists and the JawnOS::DB backend
 # seam is unwired. So:
-#   * an engine "ok" query is answered pending ROW_EXPORT_PENDING with its row
-#     count/digest and engine version;
+#   * an engine "ok" query with `--rows` support and exported `result_rows` is
+#     answered with the typed cell rows (columns derived from the SELECT list),
+#     so dualread compares real rows;
+#   * otherwise an engine "ok" query is answered pending ROW_EXPORT_PENDING with
+#     its row count/digest and engine version;
 #   * an engine "pending" query is answered pending with its UNSUPPORTED_* code
 #     and reason (the per-query blocker);
 #   * an engine "error" query is answered {"error":...};
@@ -134,6 +137,7 @@ sub engine_info {
 		available  => 0,
 		version    => undef,
 		query_path => 'none',
+		rows_export => 0,
 		error      => undef,
 	);
 	if (!defined $engine_bin || !-f $engine_bin || !-x $engine_bin) {
@@ -151,6 +155,7 @@ sub engine_info {
 	my ($bout, $berr, $bcode) = run_capture($engine_bin, 'bench', '--help');
 	if ($bcode == 0 && (($bout // '') =~ /--queries/ || ($bout // '') =~ /jawnql bench/)) {
 		$info{query_path} = 'bench';
+		$info{rows_export} = (($bout // '') =~ /--rows/) ? 1 : 0;
 	}
 	$engine_info = \%info;
 	return $engine_info;
@@ -167,6 +172,109 @@ sub pending {
 	);
 	%resp = (%resp, %$extra) if ref $extra eq 'HASH';
 	return \%resp;
+}
+
+# Typed cell rebuilding for exported rows, matching scripts/jawnql_dualread.pl
+# and the SQLite DBI scalar stringification.
+sub infer_type {
+	my ($v) = @_;
+	return 'null' unless defined $v;
+	return 'integer' if $v =~ /^-?\d+$/;
+	return 'real'    if $v =~ /^-?\d+\.\d+$/;
+	return 'text';
+}
+
+sub canon_cell {
+	my ($v) = @_;
+	return [ infer_type($v), $v ];
+}
+
+sub _split_top_level {
+	my ($text, $sep) = @_;
+	my (@parts, $cur, $depth, $quote);
+	($cur, $depth, $quote) = ('', 0, 0);
+	my $i = 0;
+	my $len = length $text;
+	while ($i < $len) {
+		my $ch = substr($text, $i, 1);
+		if ($quote) {
+			$cur .= $ch;
+			if ($ch eq "'") {
+				if (substr($text, $i + 1, 1) eq "'") { $cur .= "'"; $i += 2; next }
+				$quote = 0;
+			}
+			$i++;
+			next;
+		}
+		if ($ch eq "'") { $quote = 1; $cur .= $ch; $i++; next }
+		if ($ch eq '(') { $depth++; $cur .= $ch; $i++; next }
+		if ($ch eq ')') { $depth-- if $depth > 0; $cur .= $ch; $i++; next }
+		if ($depth == 0 && $ch eq $sep) { push @parts, $cur; $cur = ''; $i++; next }
+		$cur .= $ch;
+		$i++;
+	}
+	push @parts, $cur;
+	return @parts;
+}
+
+sub _top_level_from_pos {
+	my ($rest) = @_;
+	my ($depth, $quote) = (0, 0);
+	my $i = 0;
+	my $len = length $rest;
+	while ($i < $len) {
+		my $ch = substr($rest, $i, 1);
+		if ($quote) {
+			if ($ch eq "'") {
+				if (substr($rest, $i + 1, 1) eq "'") { $i += 2; next }
+				$quote = 0;
+			}
+			$i++;
+			next;
+		}
+		if ($ch eq "'") { $quote = 1; $i++; next }
+		if ($ch eq '(') { $depth++; $i++; next }
+		if ($ch eq ')') { $depth-- if $depth > 0; $i++; next }
+		if ($depth == 0 && uc(substr($rest, $i, 4)) eq 'FROM'
+			&& ($i == 0 || substr($rest, $i - 1, 1) =~ /\s/)
+			&& ($i + 4 >= $len || substr($rest, $i + 4, 1) =~ /\s/)) {
+			return $i;
+		}
+		$i++;
+	}
+	return undef;
+}
+
+# SQLite names an output column by its expression text (or its AS alias); a
+# plain column keeps its own name. Returns undef for shapes this does not
+# resolve (a * projection, an empty list).
+sub select_list_columns {
+	my ($sql) = @_;
+	return undef unless defined $sql;
+	my $flat = $sql;
+	$flat =~ s/\s+/ /g;
+	$flat =~ s/^\s+|\s+$//g;
+	return undef unless $flat =~ /^SELECT\s+(.*)$/is;
+	my $rest = $1;
+	my $pos = _top_level_from_pos($rest);
+	return undef unless defined $pos;
+	my $list = substr($rest, 0, $pos);
+	$list =~ s/\s+$//;
+	my @cols;
+	for my $expr (_split_top_level($list, ',')) {
+		$expr =~ s/^\s+|\s+$//g;
+		return undef if $expr eq '' || $expr eq '*';
+		if ($expr =~ /^(.*?)\s+AS\s+([A-Za-z_][A-Za-z0-9_]*)$/is) {
+			push @cols, $2;
+			next;
+		}
+		if ($expr =~ /^(?:[A-Za-z_][A-Za-z0-9_]*\.)?([A-Za-z_][A-Za-z0-9_]*)$/) {
+			push @cols, $1;
+			next;
+		}
+		push @cols, $expr;
+	}
+	return \@cols;
 }
 
 sub run_live_sql {
@@ -191,9 +299,12 @@ sub run_live_sql {
 	print {$fh} $json->encode($doc);
 	close $fh;
 
-	my ($out, $err, $exit) = run_capture($engine_bin, 'bench',
+	my @bench_args = ($engine_bin, 'bench',
 		'--db', $db_path, '--queries', $fixture, '--profile', 'single',
-		'--repeat', '1', '--writes', '0', '--json');
+		'--repeat', '1', '--writes', '0');
+	push @bench_args, '--rows' if $info->{rows_export};
+	push @bench_args, '--json';
+	my ($out, $err, $exit) = run_capture(@bench_args);
 	if ($exit != 0) {
 		my $detail = ($err // '') . ($out // '');
 		$detail =~ s/\s+/ /g;
@@ -217,6 +328,15 @@ sub run_live_sql {
 	if ($status eq 'ok') {
 		my $rows = $q->{'rows'};
 		my $sha  = $q->{'result_sha256'};
+		# --rows: the engine exported the executed rows (plain JSON values);
+		# rebuild the typed cell wire so dualread compares real rows.
+		if (ref $q->{'result_rows'} eq 'ARRAY') {
+			my $cols = select_list_columns($sql);
+			if ($cols) {
+				my @typed = map { [ map { canon_cell($_) } @$_ ] } @{ $q->{'result_rows'} };
+				return { columns => $cols, rows => \@typed, %env };
+			}
+		}
 		my $why = 'jawnql engine bench ran the query through parser->planner->exec over the SQLite copy'
 			. (defined $rows ? " (rows=$rows" : ' (')
 			. (defined $sha ? ", result_sha256=$sha)" : ')')

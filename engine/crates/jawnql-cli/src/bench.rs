@@ -17,13 +17,14 @@ use crate::store::Outcome;
 
 pub const USAGE: &str = "\
   jawnql bench --db PATH --queries FILE --profile NAME [--repeat N] [--writes N]
-               [--json]
+               [--rows] [--json]
       measure the fixture queries on a SQLite copy through the engine
-      query path and print the jawnql-bench/1 JSON document (--json)
+      query path and print the jawnql-bench/1 JSON document (--json);
+      --rows adds the executed result rows (result_rows) to each ok query
 ";
 
 const VALUE_FLAGS: &[&str] = &["db", "queries", "profile", "repeat", "writes"];
-const SWITCH_FLAGS: &[&str] = &["json", "help"];
+const SWITCH_FLAGS: &[&str] = &["json", "rows", "help"];
 
 fn ok(stdout: String) -> Outcome {
     Outcome { code: 0, stdout, stderr: String::new() }
@@ -80,6 +81,7 @@ pub fn dispatch(args: &[String]) -> Outcome {
         profile: parsed.flag("profile").map(|s| s.to_string()),
         repeat,
         writes,
+        export_rows: parsed.switch("rows"),
     };
     match run_bench(&options) {
         Ok(document) => {
