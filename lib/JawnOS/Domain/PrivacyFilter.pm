@@ -381,7 +381,7 @@ my $MAC_RE = qr{
 }x;
 
 my $HOME_PATH_RE = qr{
-	(?<![A-Za-z0-9._-])(?:/(?:home|Users)/[A-Za-z0-9._\-]+|[A-Za-z]:\\Users\\[^\\\s"'<>]+)
+	(?<![A-Za-z0-9])(?:/(?:home|Users)/[A-Za-z0-9._\-]+|[A-Za-z]:\\Users\\[^\\\s"'<>]+)
 }xi;
 
 my $HOSTNAME_RE = qr{

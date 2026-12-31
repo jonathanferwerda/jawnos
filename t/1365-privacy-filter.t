@@ -223,11 +223,10 @@ is(subs::privacy_filter_config('{"categories":{"profanity":0}}')->{'categories'}
 	unlike($paths, qr/tester/, 'home-directory usernames are hidden');
 	my $embedded = subs::privacy_filter_apply($state,
 		'/tmp/V1dw7dPkc_/home/.cargo/bin/cargo and /opt/-/home/app/bin');
-	like($embedded, qr{/tmp/V1dw7dPkc_/home/\.cargo/bin/cargo},
-		'a /home/ path component inside a temp path is not a home directory');
-	like($embedded, qr{/opt/-/home/app/bin}, 'a dash-prefixed /home/ component is not a home directory');
+	unlike($embedded, qr{/home/},
+		'every /home/ path component is redacted, even inside a longer path');
 	my $realhome = subs::privacy_filter_apply($state, 'see /home/alice/.ssh and file:///home/bob/x');
-	unlike($realhome, qr/alice|bob/, 'real /home/<user> paths and file URLs are still hidden');
+	unlike($realhome, qr/alice|bob/, 'real /home/<user> paths and file URLs are hidden');
 
 	my $iban = subs::privacy_filter_apply($state, 'pay DE89 3704 0044 0532 0130 00 now');
 	unlike($iban, qr/DE89|3704/, 'a spaced IBAN is hidden');

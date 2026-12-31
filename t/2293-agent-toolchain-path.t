@@ -35,7 +35,7 @@ sub touch_exe {
 
 # A fake home with every dev toolchain directory the helper knows.
 my $tmp = tempdir(CLEANUP => 1);
-my $home = "$tmp/home";
+my $home = "$tmp/devhome"; # not .../home: a tempdir ending in '_' would look like a home path to the filter
 my @dirs = (
 	"$home/.local/bin",
 	"$home/.local/opt/node/bin",
