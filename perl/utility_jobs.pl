@@ -429,6 +429,141 @@ sub utility_rust_apply_run {
 	return 1;
 }
 
+# --- Rust adoption/migration cutover (Slice F9) ------------------------------
+#
+# The pure settings migrations and the per-job good/bad status live in the
+# Rust core's `adopt` mode since F6. With the flag on, utility_controller asks
+# the core for the same migrations (defaults merge, relay ungroup, clothesline
+# retire, navigation default, pristine inherit), the device-row prune and each
+# job's status; with the flag off or any core failure the Perl expressions
+# below run unchanged.
+
+# Copy one job's fields from the Rust-mutated row into the live row in place:
+# the live row's subroutine CODE refs and its hash identity stay, so the
+# aliased %gb::timeouts tree keeps working.
+sub utility_rust_copy_job {
+	my ($row, $rust_row, $t, $keys) = @_;
+	return 0 unless ref $rust_row->{$t} eq 'HASH';
+	my $src = $rust_row->{$t};
+	my $dst = $row->{$t};
+	$dst = $row->{$t} = {} unless ref $dst eq 'HASH';
+	$keys ||= [ sort keys %{$src} ];
+	my $changed = 0;
+	foreach my $k (@{$keys}) {
+		next if $k eq 'subroutine';
+		next unless exists $src->{$k};
+		my $v = $src->{$k};
+		next if ref $v eq 'CODE';
+		my $old = $dst->{$k};
+		my $same;
+		if (!defined $old && !defined $v) { $same = 1 }
+		elsif (!defined $old || !defined $v) { $same = 0 }
+		elsif (ref $old || ref $v) { $same = eval { encode_json($old) eq encode_json($v) } ? 1 : 0 }
+		else { $same = ("$old" eq "$v") ? 1 : 0 }
+		next if $same;
+		$dst->{$k} = ref $v ? clone $v : $v;
+		$changed = 1;
+	}
+	return $changed;
+}
+
+# Run the Rust core's `adopt` row migrations on this machine row and apply its
+# answer back in place. Returns ($ran, $changed): $ran is 1 when the core
+# answered (even with nothing to change) and 0 when the flag is off or the
+# call failed (the caller then runs the Perl migrations unchanged).
+sub utility_rust_adopt_row {
+	my ($row, $opts) = @_;
+	$opts ||= {};
+	return (0, 0) unless ref $row eq 'HASH' && &utility_rust_enabled();
+	my $defaults = ref $opts->{'defaults'} eq 'HASH' ? $opts->{'defaults'} : undef;
+	my $legacy = ref $opts->{'legacy'} eq 'HASH' ? $opts->{'legacy'} : undef;
+	my $request = {
+		row => &utility_rust_data($row),
+		defaults => ($defaults ? &utility_rust_data($defaults) : {}),
+		relay_ungroup => 1,
+		clothesline => 1,
+		navigation => 1,
+		merge_defaults => ($defaults ? 1 : 0),
+		inherit => ($legacy ? 1 : 0),
+	};
+	$request->{'legacy'} = &utility_rust_data($legacy) if $legacy;
+	my $response = &utility_rust_call('adopt', $request);
+	if (ref $response ne 'HASH' || ref $response->{'row'} ne 'HASH') {
+		&utility_rust_note_fallback('adopt');
+		return (0, 0);
+	}
+	my $rust_row = $response->{'row'};
+	my $changed = 0;
+	if ($response->{'merge_defaults'}) {
+		foreach my $t (sort keys %{$rust_row}) {
+			next if $t =~ /^__/;
+			next if exists $row->{$t};
+			$row->{$t} = clone $rust_row->{$t};
+			$changed = 1;
+		}
+	}
+	foreach my $pair ( [ 'relay_ungroup', 'remote_relay' ], [ 'clothesline', 'clothesline' ], [ 'navigation', 'navigation' ] ) {
+		my ($op, $job) = @{$pair};
+		next unless $response->{$op};
+		$changed = 1 if &utility_rust_copy_job($row, $rust_row, $job);
+	}
+	if ($response->{'inherit'}) {
+		foreach my $t (sort keys %{$rust_row}) {
+			next if $t =~ /^__/;
+			$changed = 1 if &utility_rust_copy_job($row, $rust_row, $t, [ 'toggle', 'interval' ]);
+		}
+	}
+	if ($response->{'relay_ungroup'} || $response->{'clothesline'} || $response->{'inherit'}) {
+		$row->{'__settings'} ||= {};
+		$row->{'__settings'}->{'last_change'} = $opts->{'now'} if defined $opts->{'now'};
+		$changed = 1;
+	}
+	return (1, $changed ? 1 : 0);
+}
+
+# Ask the Rust core for one job's good/bad status (`adopt` mode's status op).
+# Returns the status word or undef when the core failed; the caller guards the
+# flag and the fractional pace (the adopt op takes an integer effective
+# seconds, so a fractional pace keeps the Perl comparison).
+sub utility_rust_status {
+	my ($now, $last_run, $effective) = @_;
+	my $response = &utility_rust_call('adopt', {
+		status => 1,
+		now_ms => int($now || 0),
+		last_run_ms => int($last_run || 0),
+		effective_seconds => int($effective || 0),
+	});
+	if (ref $response ne 'HASH' || !defined $response->{'status'}
+		|| ($response->{'status'} ne 'good' && $response->{'status'} ne 'bad')) {
+		&utility_rust_note_fallback('adopt status');
+		return undef;
+	}
+	return $response->{'status'};
+}
+
+# Run the Rust core's device-row prune and delete the removed rows from the
+# live controls tree. Returns ($ran, $changed).
+sub utility_rust_prune {
+	my ($controls, $device_types, $defaults) = @_;
+	return (0, 0) unless ref $controls eq 'HASH' && &utility_rust_enabled();
+	my $response = &utility_rust_call('adopt', {
+		prune => 1,
+		controls => &utility_rust_data($controls),
+		device_types => [ grep { defined $_ && !ref $_ && length $_ } @{$device_types || []} ],
+		defaults => (ref $defaults eq 'HASH' ? &utility_rust_data($defaults) : {}),
+	});
+	if (ref $response ne 'HASH' || ref $response->{'removed'} ne 'ARRAY') {
+		&utility_rust_note_fallback('adopt prune');
+		return (0, 0);
+	}
+	my $changed = 0;
+	foreach my $dt (@{$response->{'removed'}}) {
+		next unless defined $dt && !ref $dt && length $dt;
+		if (exists $controls->{$dt}) { delete $controls->{$dt}; $changed = 1; }
+	}
+	return (1, $changed ? 1 : 0);
+}
+
 sub utility_runner() {
 	return if $gb::utility_functions_watcher == 0;
 	# Give the servers and the WebView their few seconds first: a tree that has
@@ -887,6 +1022,23 @@ sub utility_functions() {
 				$controls->{$signatorial} = clone $gb::timeouts;
 				$dirty = 1;
 			}
+			# With the Rust core enabled, one `adopt` call runs the row migrations
+			# (defaults merge, relay ungroup, clothesline retire, navigation default,
+			# pristine inherit) and the Perl migrations below are skipped (Slice F9).
+			# With the flag off or the core failing, the Perl path below runs unchanged.
+			my $rust_migrated = 0;
+			{
+				my ($ran, $row_changed) = &utility_rust_adopt_row($controls->{$signatorial}, {
+					defaults => $gb::utility_defaults,
+					legacy => $controls->{$real_device},
+					now => &subs::rightNow(),
+				});
+				if ($ran) {
+					$rust_migrated = 1;
+					$dirty = 1 if $row_changed;
+				}
+			}
+			if (!$rust_migrated) {
 			# pick up any utilities added since this install was configured
 			if ($gb::utility_defaults) {
 				foreach my $t ( keys %{$gb::utility_defaults} ) {
@@ -956,11 +1108,15 @@ sub utility_functions() {
 					$dirty = 1;
 				}
 			}
+			}
 			# Prune the vestigial device-type rows: they exist only as the carry-over
 			# source just above, so once no machine's row is still pristine they are
 			# dead weight carried through every merge. Keep them while any row is
 			# unset, so a machine that has not yet run this code can still inherit.
 			if (grep { $controls->{$_} } @gb::device_types) {
+				my ($rust_pruned, $pruned_changed) = &utility_rust_prune($controls, \@gb::device_types, $gb::utility_defaults);
+				$dirty = 1 if $pruned_changed;
+				if (!$rust_pruned) {
 				my $is_pristine = sub {
 					my $row = shift;
 					foreach my $t ( keys %{$gb::utility_defaults} ) {
@@ -980,6 +1136,7 @@ sub utility_functions() {
 					foreach my $dt ( @gb::device_types ) {
 						if ($controls->{$dt}) { delete $controls->{$dt}; $dirty = 1; }
 					}
+				}
 				}
 			}
 			# Adopt this machine's row into the runtime on first use (the process
@@ -1024,6 +1181,10 @@ sub utility_functions() {
 			my $now = &subs::rightNow();
 			my $writable = $dirty ? 1 : 0;
 			my $changed = 0;
+			# When the Rust core ran the migrations, it also answers each job's
+			# good/bad status (adopt mode's status op); a fractional pace or a core
+			# failure keeps the Perl comparison below for the rest of this tick.
+			my $rust_status_ok = $rust_migrated ? 1 : 0;
 			foreach my $t ( keys %{$controls->{$signatorial}} ) {
 				# private keys (__settings, __batch_groups) are not jobs
 				next if $t =~ /^__/;
@@ -1043,14 +1204,14 @@ sub utility_functions() {
 						my ($left, $right) = ($was->{$field}, $live->{$field});
 						$changed = 1 if (defined $left ? 1 : 0) != (defined $right ? 1 : 0) || (defined $left && "$left" ne "$right");
 					}
-					if ($now - $gb::timeouts->{$t}->{'last_run'} > $effective * 5 * 1000) {
-						$controls->{$signatorial}->{$t}->{'status'} = 'bad';
-						$writable = 1;
+					my $status;
+					if ($rust_status_ok && defined $effective && $effective > 0 && $effective == int($effective)) {
+						$status = &utility_rust_status($now, $gb::timeouts->{$t}->{'last_run'}, $effective);
+						$rust_status_ok = 0 if !defined $status;
 					}
-					else { 
-						$controls->{$signatorial}->{$t}->{'status'} = 'good';
-						$writable = 1;
-					}
+					$status = ($now - $gb::timeouts->{$t}->{'last_run'} > $effective * 5 * 1000) ? 'bad' : 'good' unless defined $status;
+					$controls->{$signatorial}->{$t}->{'status'} = $status;
+					$writable = 1;
 					$changed = 1 if ($old_status // '') ne ($controls->{$signatorial}->{$t}->{'status'} // '');
 					$controls->{$signatorial}->{$t}->{'last_run'} = $gb::timeouts->{$t}->{'last_run'};
 					$controls->{$signatorial}->{$t}->{'last_attempt'} = $gb::timeouts->{$t}->{'last_attempt'};

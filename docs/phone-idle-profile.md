@@ -40,6 +40,9 @@ and the utime/stime ticks in field 14/15 of `stat`.
   after: an unchanged idle tick does 0 decodes, 0 fingerprints, 0 encodes, 0
   writes. `t/2019-utility-run-cost.t` mocks the controller step by step and pins
   those call counts and the stored row; `t/17`, `t/183`, `t/2232` stay green.
+  With the F9 adoption cutover (job 00000927) the same harness stubs the Rust
+  `adopt` helpers (`utility_rust_adopt_row`, `utility_rust_status`,
+  `utility_rust_prune`) as unavailable, so it measures the flag-off Perl path.
 - **482** — appointments sync keeps the stored baseline even when it equals the
   peer summary and compares by total row count when no baseline exists, so the
   hub no longer reads the whole appointments table every cycle.

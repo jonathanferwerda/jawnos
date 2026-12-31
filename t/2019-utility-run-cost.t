@@ -82,6 +82,12 @@ like($scheduler, qr/\$controls->\{\$signatorial\}->\{\$t\}->\{'cpu_avg'\} = \$gb
 			*{"${pkg}::decode_json"} = sub { $COUNT{'decode'}++; return Mojo::JSON::decode_json($_[0]); };
 			*{"${pkg}::encode_json"} = sub { $COUNT{'encode'}++; return Mojo::JSON::encode_json($_[0]); };
 			*{"${pkg}::utility_definer"} = sub { $COUNT{'definer'}++; };
+			# The controller calls the Rust adopt helpers behind the flag; this
+			# harness stubs the core as unavailable so the Perl migrations and status
+			# comparisons run unchanged (Slice F9).
+			*{"${pkg}::utility_rust_adopt_row"} = sub { return (0, 0); };
+			*{"${pkg}::utility_rust_status"} = sub { return undef; };
+			*{"${pkg}::utility_rust_prune"} = sub { return (0, 0); };
 		}
 		my $decl = 'our ($utility_controls_json, $utility_controls_stable, $utility_controls_saved_at, $utility_controls_refresh_ms, $utility_controls_decoded_raw, $utility_controls_decoded, $utility_controls_pending, $utility_runtime_changed, %utility_nav_seen);';
 		my $compiled = eval "package $pkg; no warnings 'once'; $decl \$utility_controls_refresh_ms = 60_000; $ctl\n1;";

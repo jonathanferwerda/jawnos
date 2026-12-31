@@ -11,11 +11,11 @@ error; job 00000912), **F3** (caller-policy layer and `policy` CLI mode, job
 00000910), **F5** + **F10** (read-only live parity audit
 `scripts/jawn_utility_audit.pl` and its run on the real DB, jobs 00000913 and
 00000930), **F6** (adoption/migration model and `adopt` CLI mode, job
-00000920), **F7** (`jawn-utility bridge` persistent line mode, job 00000922)
-and **F8** (the Perl persistent bridge client, job 00000923). Still open:
-**F9** (job 00000927, wire the Rust `adopt` mode into `utility_controller`)
-and **F11** (job 00000932, fractional 0.5 s `websocket` interval parity the
-live audit found on row `0c497c590ff91613af640ab9d6b5e78e`). The Perl path
+00000920), **F7** (`jawn-utility bridge` persistent line mode, job 00000922),
+**F8** (the Perl persistent bridge client, job 00000923), **F11** (fractional
+0.5 s `websocket` interval parity on row `0c497c590ff91613af640ab9d6b5e78e`,
+job 00000932) and **F9** (the Rust `adopt` mode wired into `utility_controller`,
+job 00000927). All slices under 00000908 have landed. The Perl path
 stays authoritative when the flag is off and on any Rust error. See "Cutover
 runbook" at the end for build, verify, enable, observe and roll back.
 
@@ -307,9 +307,11 @@ The Perl path is unchanged and takes over on the next tick; the bridge child
 is closed and reaped on process exit; there is no database migration to undo
 (the Rust modes only plan/stamp the existing row shape).
 
-**Known gaps.** F11 fractional 0.5 s `websocket` pace parity (the live audit
-mismatch above); F9 adoption cutover (`utility_controller` still runs the Perl
-migrations; F6's `adopt` CLI mode has landed but is not yet called by it).
+**Known gaps.** None from the F-slice list: F11 (fractional 0.5 s `websocket`
+pace parity) and F9 (the Rust `adopt` adoption cutover in `utility_controller`)
+are landed. The adopt `status` op still takes a whole `effective_seconds`, so a
+fractional pace keeps the Perl status comparison; `bare_jobs`/`adopt_runtime`
+and the job execution loop remain Perl by design.
 ## Fractional pace parity (F11)
 
 The F5 live parity audit found a machine row whose `websocket` job carries a
@@ -337,3 +339,42 @@ crate stored `interval_seconds`/`effective_seconds` through `perl_int`, so
   --json` (read-only, from a seeded checkout with the built binary) is the
   parity check for the fractional row; the crate's 14 unit tests and
   `t/2312-jawn-utility.t` (175 assertions) pass.
+
+## Adoption cutover (F9)
+
+`utility_controller` asks the Rust core's `adopt` mode for the settings
+migrations and each job's status when the flag is on (`misc/utility_rust_core`
+/ `JAWNOS_UTILITY_RUST`):
+
+- **One `adopt` row call per tick** (`utility_rust_adopt_row` in
+  `perl/utility_jobs.pl`) carries the machine row, the built-in defaults and the
+  matching device-type row (the legacy carry-over) and asks for `relay_ungroup`,
+  `clothesline`, `navigation`, `merge_defaults` and (when a legacy row exists)
+  `inherit`. The response's mutated job fields are copied into the live row in
+  place, keeping the row's subroutine CODE refs and hash identity (so the
+  aliased `%gb::timeouts` tree keeps working). `__settings.last_change` is
+  stamped exactly when the Perl path stamps it (relay ungroup, clothesline,
+  inherit), and `$dirty` is set when anything moved. The Perl migration block
+  runs only when the core did not run.
+- **Device-row prune** (`utility_rust_prune`) calls the adopt `prune` op with a
+  JSON-safe copy of the controls tree and deletes the removed device-type rows
+  from the live tree; the Perl prune runs only when the core did not run.
+- **Per-job status** (`utility_rust_status`) asks the adopt `status` op
+  (`now_ms`, `last_run_ms`, `effective_seconds`) for each switched-on job with a
+  whole-second pace. A fractional pace (e.g. the 0.5 s `websocket` job) keeps
+  the Perl comparison because the adopt `status` op takes an integer
+  `effective_seconds`; the first core failure disables the Rust status for the
+  rest of that tick and the Perl comparison takes over.
+- **Fallback:** flag off spawns nothing and runs the Perl path unchanged; a
+  missing or failing core logs once (`utility rust core: adopt failed or is
+  missing; using the Perl schedule`) and the Perl migrations, prune and status
+  run exactly as before. `bare_jobs`/`adopt_runtime` stay in Perl (they mutate
+  the live tree in place; the crate's equivalents are covered by F6 tests).
+
+Tests: `t/2318-utility-adopt-cutover.t` (stub `adopt` binary over the bridge and
+single-shot: flag off does nothing and spawns no child; one row call migrates
+remote_relay/clothesline/navigation and merges a new default job while keeping
+the live CODE ref; pristine inherit with and without a legacy row; prune deletes
+the device rows; status good/bad; a missing binary falls back and notes once;
+source pins for the `utility_controller` call sites). Live parity check:
+`perl scripts/jawn_utility_audit.pl --db database/jawnos.db --json` (read-only).
