@@ -726,7 +726,7 @@ sub utility_rust_adopt_row {
 			$changed = 1;
 		}
 	}
-	foreach my $pair ( [ 'relay_ungroup', 'remote_relay' ], [ 'clothesline', 'clothesline' ], [ 'navigation', 'navigation' ] ) {
+	foreach my $pair ( [ 'relay_ungroup', 'remote_relay' ], [ 'relay_ungroup', 'remote_machine_sync' ], [ 'clothesline', 'clothesline' ], [ 'navigation', 'navigation' ] ) {
 		my ($op, $job) = @{$pair};
 		next unless $response->{$op};
 		$changed = 1 if &utility_rust_copy_job($row, $rust_row, $job);
@@ -1284,10 +1284,11 @@ sub utility_functions() {
 					}
 				}
 			}
-			# The headless relay was cloned into the Fast pool, whose fifteen minutes
-			# swallowed its own minute: a relayed change could sit for a quarter of an
-			# hour. Return an untouched default row to the regular bin; the runtime
-			# then keeps its 60-second interval (see subs::utility_relay_ungroup).
+			# The headless relay and the sync pass were cloned into the Fast pool, whose
+			# fifteen minutes swallowed their own minute and two minutes: a relayed
+			# change could sit for a quarter of an hour, and a machine synced only every
+			# fifteen minutes. Return an untouched default row to the regular bin; the
+			# runtime then keeps the job's own interval (see subs::utility_relay_ungroup).
 			if (&subs::utility_relay_ungroup($controls->{$signatorial})) {
 				# Stamp the row so this process adopts the healed copy now instead of
 				# keeping the Fast-pool pace it loaded at boot.

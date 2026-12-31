@@ -876,31 +876,33 @@ fn toggle_or_off(v: Option<&Value>) -> String {
     }
 }
 
-/// `subs::utility_relay_ungroup`: the headless relay was introduced inside
-/// the Fast pool, so its own minute was swallowed by the pool's fifteen. An
-/// untouched default row (`group` `fast`, interval 60) returns to the
-/// regular bin; a relay a person moved to another pool or paced differently
-/// is left alone. Only writes when the row actually changes.
+/// `subs::utility_relay_ungroup`: the headless relay and the sync pass were
+/// introduced inside the Fast pool, so their own minute and two minutes were
+/// swallowed by the pool's fifteen. An untouched default row (`group` `fast`,
+/// the job's own interval: 60 s for the relay, 120 s for the sync pass)
+/// returns to the regular bin; a job a person moved to another pool or paced
+/// differently is left alone. Only writes when the row actually changes.
 pub fn relay_ungroup(row: &mut Value) -> bool {
     let Some(obj) = row.as_object_mut() else {
         return false;
     };
-    let Some(Value::Object(relay)) = obj.get_mut("remote_relay") else {
-        return false;
-    };
-    let group = relay
-        .get("group")
-        .and_then(scalar_string)
-        .unwrap_or_default();
-    if group != "fast" {
-        return false;
+    let mut changed = false;
+    for (job, interval) in [("remote_relay", 60.0), ("remote_machine_sync", 120.0)] {
+        let Some(Value::Object(u)) = obj.get_mut(job) else {
+            continue;
+        };
+        let group = u.get("group").and_then(scalar_string).unwrap_or_default();
+        if group != "fast" {
+            continue;
+        }
+        let got = u.get("interval").map(perl_num).unwrap_or(0.0);
+        if got != interval {
+            continue;
+        }
+        u.insert("group".into(), Value::String(String::new()));
+        changed = true;
     }
-    let interval = relay.get("interval").map(perl_num).unwrap_or(0.0);
-    if interval != 60.0 {
-        return false;
-    }
-    relay.insert("group".into(), Value::String(String::new()));
-    true
+    changed
 }
 
 /// The clothesline used to ride the Fast pool, whose fifteen minutes woke

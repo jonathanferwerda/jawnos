@@ -1000,20 +1000,28 @@ sub batch_interval {
 	return $pool ? $pool->{'seconds'} : undef;
 }
 
-# The headless relay was introduced inside the Fast pool, so its own minute was
-# swallowed by the pool's fifteen and a relayed change waited a quarter of an
-# hour for a drain. A stored row still carrying that untouched default returns
-# to the regular bin; a relay a person later moved to another pool, or gave a
-# different interval, is left alone. Idempotent: the controller calls it on
-# every tick, and it only writes when it actually changes the row.
+# The headless relay and the sync pass were introduced inside the Fast pool, so
+# their own minute and two minutes were swallowed by the pool's fifteen: a
+# relayed change waited a quarter of an hour for a drain, and a machine with no
+# LAN presence wake synced only every fifteen minutes. A stored row still
+# carrying that untouched default returns to the regular bin; a job a person
+# later moved to another pool, or gave a different interval, is left alone.
+# Idempotent: the controller calls it on every tick, and it only writes when it
+# actually changes the row.
 sub utility_relay_ungroup {
 	my ($row) = @_;
-	return 0 unless ref $row eq 'HASH' && ref $row->{'remote_relay'} eq 'HASH';
-	my $relay = $row->{'remote_relay'};
-	return 0 unless (($relay->{'group'} // '') eq 'fast');
-	return 0 unless (($relay->{'interval'} || 0) == 60);
-	$relay->{'group'} = '';
-	return 1;
+	return 0 unless ref $row eq 'HASH';
+	my $changed = 0;
+	foreach my $spec ( [ 'remote_relay', 60 ], [ 'remote_machine_sync', 120 ] ) {
+		my ($job, $interval) = @{$spec};
+		next unless ref $row->{$job} eq 'HASH';
+		my $u = $row->{$job};
+		next unless (($u->{'group'} // '') eq 'fast');
+		next unless (($u->{'interval'} || 0) == $interval);
+		$u->{'group'} = '';
+		$changed = 1;
+	}
+	return $changed;
 }
 
 # Store one machine's batch pools and the jobs placed in them. The panel's editor

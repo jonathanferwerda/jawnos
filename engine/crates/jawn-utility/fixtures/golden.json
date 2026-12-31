@@ -851,6 +851,74 @@
                         "interval" : 60
                      }
                   }
+               },
+               {
+                  "after" : {
+                     "remote_machine_sync" : {
+                        "group" : "",
+                        "interval" : 120
+                     }
+                  },
+                  "changed" : true,
+                  "row" : {
+                     "remote_machine_sync" : {
+                        "group" : "fast",
+                        "interval" : 120
+                     }
+                  }
+               },
+               {
+                  "after" : {
+                     "remote_relay" : {
+                        "group" : "",
+                        "interval" : 60
+                     },
+                     "remote_machine_sync" : {
+                        "group" : "",
+                        "interval" : 120
+                     }
+                  },
+                  "changed" : true,
+                  "row" : {
+                     "remote_relay" : {
+                        "group" : "fast",
+                        "interval" : 60
+                     },
+                     "remote_machine_sync" : {
+                        "group" : "fast",
+                        "interval" : 120
+                     }
+                  }
+               },
+               {
+                  "after" : {
+                     "remote_machine_sync" : {
+                        "group" : "slow",
+                        "interval" : 120
+                     }
+                  },
+                  "changed" : false,
+                  "row" : {
+                     "remote_machine_sync" : {
+                        "group" : "slow",
+                        "interval" : 120
+                     }
+                  }
+               },
+               {
+                  "after" : {
+                     "remote_machine_sync" : {
+                        "group" : "fast",
+                        "interval" : 300
+                     }
+                  },
+                  "changed" : false,
+                  "row" : {
+                     "remote_machine_sync" : {
+                        "group" : "fast",
+                        "interval" : 300
+                     }
+                  }
                }
             ]
          },

@@ -25,9 +25,12 @@ ok(ref $sync eq 'HASH', 'the sync pass is a declared utility');
 is($sync->{'toggle'}, 'on',
 	'the sync pass starts on: a machine with no LAN presence wake (a VM, a LXC reached over the tailnet) still syncs');
 
-# The pace is the fast pool's, not the job's own interval, so the switch turning
-# on does not mean a copy every two minutes.
-is($sync->{'group'}, 'fast', 'the sync pass runs in the fast pool');
+# Its own two-minute interval, not the fast pool's fifteen minutes: the pass
+# starts at most one pull and is held by the peer's marker, so the pace is the
+# cheap handshake's, not a copy, and a machine with no LAN presence wake still
+# syncs on its own timer.
+ok(!$sync->{'group'}, 'the sync pass runs on its own interval, not in a pool');
+is($sync->{'interval'}, 2 * 60, 'its own two-minute interval');
 ok(($sync->{'timeout'} || 0) >= 900, 'its slot is long enough for a full snapshot merge');
 
 # An unrelated switch keeps its old default; this change is scoped to sync.

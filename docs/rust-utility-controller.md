@@ -249,7 +249,7 @@ Perl:
 
 | Rust | Perl |
 |---|---|
-| `relay_ungroup(row)` | `subs::utility_relay_ungroup`: an untouched headless-relay default (`remote_relay` in the `fast` pool at 60 s) returns to the regular bin (`group` `""`) |
+| `relay_ungroup(row)` | `subs::utility_relay_ungroup`: an untouched headless-relay (`remote_relay`: `fast` pool, 60 s) or sync-pass (`remote_machine_sync`: `fast` pool, 120 s) default returns to the regular bin (`group` `""`) |
 | `clothesline_retire(row)` | the controller's clothesline migration: an untouched `fast`/300 s default leaves the pool and takes 1800 s |
 | `navigation_default_migration(row)` | the controller's navigation migration: `toggle` `off`/absent, 600 s and no truthy `__batch_groups` becomes 240 s |
 | `merge_defaults(row, defaults)` | the controller's `$gb::utility_defaults` pass: add every default job the row lacks (cloned) |
@@ -360,7 +360,9 @@ migrations and each job's status when the flag is on (`misc/utility_rust_core`
   machine row, the built-in defaults and the
   matching device-type row (the legacy carry-over) and asks for `relay_ungroup`,
   `clothesline`, `navigation`, `merge_defaults` and (when a legacy row exists)
-  `inherit`. The response's mutated job fields are copied into the live row in
+  `inherit`. `relay_ungroup` frees both the relay (60 s) and the sync pass
+  (120 s) from the `fast` pool when neither was moved; the Perl side copies
+  both jobs back from the response's row. The response's mutated job fields are copied into the live row in
   place, keeping the row's subroutine CODE refs and hash identity (so the
   aliased `%gb::timeouts` tree keeps working). The Perl order is preserved:
   a job added by `merge_defaults` takes its value from the defaults, and the

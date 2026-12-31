@@ -248,6 +248,7 @@ SKIP: {
 			beta  => { toggle => 'off', interval => 30 },
 			fresh => { toggle => 'on', interval => 300 },
 			remote_relay => { toggle => 'on', group => '', interval => 60 },
+			remote_machine_sync => { toggle => 'on', group => '', interval => 120 },
 			clothesline => { toggle => 'on', group => '', interval => 1800 },
 			navigation => { toggle => 'off', interval => 240 },
 		};
@@ -256,6 +257,7 @@ SKIP: {
 			alpha => { toggle => 'off', interval => 60 },
 			beta => { toggle => 'off', interval => 30 },
 			remote_relay => { toggle => 'on', group => 'fast', interval => 60 },
+			remote_machine_sync => { toggle => 'on', group => 'fast', interval => 120 },
 			clothesline => { toggle => 'on', group => 'fast', interval => 300 },
 			navigation => { toggle => 'off', interval => 600 },
 			'__settings' => { last_change => 0 },

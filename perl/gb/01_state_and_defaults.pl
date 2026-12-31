@@ -92,7 +92,7 @@ our $timeouts = {
 	# off it would only ever sync when someone started a pull by hand. Every machine
 	# in a configured house runs it; the pass still starts at most one pull and is
 	# held by the peer's marker, so the pace is the cheap handshake's, not a copy.
-	'remote_machine_sync' => { interval => (2 * 60), interval_divider => 10, last_run => &subs::rightNow(), toggle => 'on', timeout => 1000, group => 'fast' },
+	'remote_machine_sync' => { interval => (2 * 60), interval_divider => 10, last_run => &subs::rightNow(), toggle => 'on', timeout => 1000 },
 	# A kick for a sync that has stalled: clear a pull marker nobody owns, reap
 	# an orphaned pull job, drop an inactive hub and nudge the ordinary pass.
 	# It is not another copy; the pass still stamps its own last_run.
