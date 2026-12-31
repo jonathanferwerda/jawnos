@@ -99,8 +99,10 @@ like( file_text("$root/.gitignore"), qr{^/perl/jawnql/$}m,
     '.gitignore ignores the staged jawnql artifacts' );
 
 my $git_pm = file_text("$root/lib/JawnOS/Domain/Git.pm");
-like( $git_pm, qr/rust_cargo \|\| -x '\.\/perl\/jawnql\/jawnql'/,
-    'watcher restages when cargo is present or an artifact is already staged' );
+my $restage_pm = file_text("$root/scripts/restage_engines.pl");
+like( $restage_pm, qr/rust_cargo \|\| -x '\.\/perl\/jawnql\/jawnql'/,
+    'the shared restager builds jawnql when cargo is present or an artifact is already staged' );
+like( $git_pm, qr/restage_engines\.pl/, 'and the watcher runs the shared restager' );
 
 # ---- fake-cargo fixture: staging, sidecars and freshness ----
 my $dir = tempdir( CLEANUP => 1 );
