@@ -28,7 +28,11 @@ such as `vagina_left` is filtered (`[redacted body part]_left` in index mode,
 custom `extra_terms` do not match inside a path or a code identifier
 (`jawn-web`, `/home/jawn`, `table_name`, `.worktrees/jawn-web-css-text`), so
 tool output still names a path a tool can resolve, while a standalone mention
-in prose (`ask Jawn.`) is still hidden.
+in prose (`ask Jawn.`) is still hidden. A home-directory path
+(`/home/<user>`, `/Users/<user>`) matches only after whitespace, a quote or an
+identifier boundary, not after a path-name character (`_`, `.`, `-`, alphanumeric):
+a temp directory named `.../V1dw7dPkc_` whose subdirectory is `home/.cargo` is a
+path, not a home directory, so its output is not redacted.
 
 Envelope-style and JSON secret labels (`OPENAI_API_KEY=`, `"password": "..."`),
 whole `Authorization: Bearer` / `Basic` headers and URI userinfo
