@@ -25,6 +25,11 @@ reading their writes back live are in the tree on top of that (2026-12-24); Phas
 Next five slices are in the tree (2026-12-25): Writer table merges (`w:gridSpan`/`w:vMerge`),
 Spreadsheet named ranges, active sheet and column widths, PPTX slide transitions/animations in
 the import report, Writer page columns, and merged Writer cells drawn in the page view.
+**Section 16 build slices (2026-12-30):** five build slices remain open on the board as jobs
+`00000341`–`00000345`. The 19:55 office session landed three partial increments (Slice 3 v0.1.8205,
+Slice 5 v0.1.8208, Slice 2 v0.1.8209); Slices 1 and 4 did not start. They are carried to a follow-up
+session: board job `00000944` (labels `slice`, `follow-up`), with each slice section below carrying
+its dated Status note.
 **Entry point:** `docs/roadmap.md`.
 **Working rule:** this document is updated in the same landing as any Office work. A change that
 moves a phase, a trust rule, the file map or a landing note edits this file before it is queued.
@@ -1057,8 +1062,9 @@ t/office-revisions.t                     version checks and conflicts
 ## 16. Build slices — proposed open work
 
 The `### Slice` sections below are parsed by `scripts/roadmap_slices.pl` into child jobs under board
-job `00000009`. They are proposed open work; nothing here is built yet. Each names the files it
-owns and the contract clause it closes.
+job `00000009`. They stay open work: the 2026-12-30 session landed the partial increments named in
+each slice's Status note (Slices 2, 3 and 5) and Slices 1 and 4 have not started; the remainder is
+carried by follow-up job `00000944`. Each names the files it owns and the contract clause it closes.
 
 ### Slice 1 — Writer tracked changes and editable comments
 
@@ -1069,25 +1075,26 @@ owns and the contract clause it closes.
 
 Exit: a tracked change survives DOCX import → page edit → DOCX export with Accept/Reject, a comment can be edited and saved, and the existing Writer tests stay green.
 
+**Status (2026-12-30): not started.** Nothing landed for this slice; a worker acked it and stopped on a claim overlap on `lib/JawnOS/Controller/manager_office.pm` with Slice 3's claim. Follow-up session, recommended first partial: shape-check writer `model.notes` in the save route (`action_99964`; array; id/kind/author/text bounds; kind `comment`|`footnote`) with route tests; then make only `kind=comment` rows editable in `officeWriterNotesPopulate` (author and text -> mark dirty -> `officeWriterSave`), footnotes static, pinned in `t/office-writer-notes.t`; then tracked `w:ins`/`w:del` import/export and Accept/Reject with `t/office-writer.t` round-trips.
+
 ### Slice 2 — Writer plain text and Markdown import/export
 
-- **Import:** a loose `.txt` or `.md` file imports into a house writer document (paragraphs, Markdown headings, lists and inline bold/italic as runs) under the existing caps and trust gate.
-- **Export:** a writer document exports as plain text or Markdown (headings, lists, bold/italic, links) from the ribbon, never writing the loose source.
-- **Preview:** the Writer preview lists `.txt`/`.md` with an Import button like `.docx`.
-- **Tests:** a node-vm round-trip and a route test in a new `t/office-writer-text.t`; keep `t/office-writer.t` green.
+- **Landed 2026-12-30 (partial, job 00000342, v0.1.8209):** pure `officeTextParse` / `officeTextExport` helpers in `public/js/manager/office/09_docx.js` (paragraphs, `h1`-`h6`, bulleted/numbered list blocks, inline bold/italic/code/link runs, 200k-character cap, no DOM or network), with the `md -> model -> md` and `txt -> model -> txt` node-vm round-trip in `t/office-writer-text.t`.
+- **Import wiring:** the Writer preview lists `.txt`/`.md` with an Import button like `.docx`, saving the parsed house writer document through the version-checked document route under the existing caps and trust gate.
+- **Export:** the Office ribbon exports a writer document as plain text or Markdown (headings, lists, bold/italic, links) using `officeTextExport`, never writing the loose source.
+- **Tests:** add the route test to `t/office-writer-text.t`; keep `t/office-writer.t` green.
 
 Exit: a `.md` file imports to a house document, exports back as Markdown, and the loose file is never written.
 
 ### Slice 3 — Spreadsheet conditional formatting and data validation reported
 
-- **Import report:** XLSX conditional-formatting rules and data-validation ranges are counted from the workbook parts into the import report (converted or dropped, whichever the contract covers) and named on the status line.
-- **Preserve or drop:** choose one per feature with a pinned rule (recommended: keep the rules as sheet metadata and render the mapped number-format subset, report the rest).
-- **Server check:** shape-check the new sheet keys (bounded rule list, range in bounds, no formula evaluation).
-- **Tests:** extend `t/office-xlsx-objects.t` and add a fixture for both parts.
+- **Landed 2026-12-30 (partial, job 00000343, v0.1.8205):** the XLSX importer preserves conditional-formatting rules and data-validation ranges as bounded sheet metadata (`conditionalFormatting` / `dataValidations`: at most 64 ranges per sheet, 32 rules per range, capped type/operator/formula text, formulas stored as text and never evaluated), records `conditionalFormattingRules` / `dataValidationRanges` in `importReport.converted`, and names both counts on the import status line as kept sheet metadata (pinned by `t/office-xlsx-objects.t`, including a both-parts workbook fixture).
+- **Grid rendering:** render the kept subset of preserved conditional formatting and data validation in the grid (the mapped number-format subset; report the rest).
+- **Export:** the XLSX export carries the preserved sheet metadata back out.
+- **Server check:** shape-check the new sheet keys in `lib/JawnOS/Controller/manager_office.pm` (bounded rule list, range in bounds, no formula evaluation).
+- **Report:** name each unsupported rule rather than silently keeping it.
 
 Exit: an imported workbook with conditional formatting and data validation reports both, the kept subset renders or exports, and an unsupported rule is named rather than silent.
-
-**Progress (2026-12-30, job 00000343, partial):** the XLSX importer now preserves conditional formatting rules and data-validation ranges as bounded sheet metadata (`conditionalFormatting` / `dataValidations` keys: at most 64 ranges per sheet, 32 rules per range, type/operator/formula text capped, formulas never evaluated), records `conditionalFormattingRules` / `dataValidationRanges` in `importReport.converted`, and names both counts on the import status line as kept sheet metadata (pinned by `t/office-xlsx-objects.t`, including a both-parts workbook fixture). Still open for the Exit: rendering the mapped subset in the grid, export of the preserved metadata, the server shape-check for the new keys in `manager_office.pm`, and naming individual unsupported rules. Job 00000343 stays open without the trailer.
 
 ### Slice 4 — Spreadsheet chart import as real deck-like chart shapes
 
@@ -1098,17 +1105,13 @@ Exit: an imported workbook with conditional formatting and data validation repor
 
 Exit: a workbook with one bar chart imports, shows the chart on the sheet, and exports it back as a native XLSX chart part.
 
+**Status (2026-12-30): not started.** No increment landed tonight (no worker was free after the other slices took the session). Follow-up session, first increment: parse the workbook chart parts during XLSX import into house chart shapes on the sheet (`kind`, `categories`, `series`) instead of only counting them as placeholders, name the promoted and placeholder charts in the import report, and pin it with a node-vm chart round-trip in `t/office-xlsx-objects.t`; then draw the chart beside the cells in the grid and rebuild a native chart part in the XLSX export.
+
 ### Slice 5 — Presentation slide reorder by drag and a presenter notes view
 
-- **Reorder:** slides drag in the rail (and Move up/Move down in the Slide menu) with order saved through the version-checked deck route.
+- **Landed 2026-12-30 (partial, job 00000345, v0.1.8208):** `public/js/manager/office/10_slides.js` adds the pure non-mutating `officeSlidesReorderedSlides` and model `officeSlidesReorderSlide` helpers and wires Move up / Move down into the Slide context menu; the order saves through the existing dirty/autosave path on the version-checked document route (pinned by `t/office-slides.t`).
+- **Rail drag:** drag a slide in the rail to a new index using the landed reorder helper.
 - **Presenter view:** Present mode gains a notes pane showing Speaker notes for the current slide and a next-slide preview, toggleable without leaving full screen.
-- **Help and tests:** the Presentation help topic names both; `t/office-slides.t` covers the reorder helper and the notes view state.
+- **Help and tests:** the Presentation help topic names the reorder controls and presenter notes; `t/office-slides.t` covers the reorder helper and the notes view state.
 
 Exit: a slide can be dragged to a new index and saved, Present mode shows speaker notes for the current slide, and the deck still exports to PPTX in the new order.
-
-**Partial landing (2026-12-30, job 00000345).** `public/js/manager/office/10_slides.js` adds the pure arbitrary-index `officeSlidesReorderedSlides` and model `officeSlidesReorderSlide` helpers, and wires Move up/Move down into the Slide context menu. The menu actions mutate the deck model and use the existing dirty/autosave path through the version-checked document route. `t/office-slides.t` pins pure-array non-mutation, invalid-index handling, model reordering and the menu labels. Rail drag-and-drop and the presenter notes/next-slide pane remain open; this partial intentionally carries no `Jawn-Job: 00000345` trailer.
-
-The first landing is safe on its own: a person with a `.docx` in Folders gets a read-only notice
-instead of mojibake, and Save cannot write it.
-
-**Slice 2 partial — plain text/Markdown helpers (2026-12-30, job 00000342).** `public/js/manager/office/09_docx.js` adds the pure helpers `officeTextParse` / `officeTextExport`: a `.txt` or `.md` string becomes a house writer model (paragraphs, `h1`-`h6`, bulleted/numbered list blocks, inline `**bold**`, `*italic*`, `` `code` `` and `[link](url)` runs, under the 200k-character cap, no DOM/network), and a model exports back as Markdown or plain text. `t/office-writer-text.t` round-trips `md -> model -> md` and `txt -> model -> txt` in a bare node vm context. Remaining for the slice: the ribbon Export action and the preview Import button.
