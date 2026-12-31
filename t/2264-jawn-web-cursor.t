@@ -48,7 +48,7 @@ like($page_rs, qr/crate::layout_api::cursor_at_point\(document, sheet\.as_ref\(\
 
 my $bin_rs = read_file("$root/engine/crates/jawn-web/src/bin/jawn_web.rs");
 like($bin_rs, qr/fn set_cursor\(&mut self, cursor: jawn_ui::Cursor\) -> Result<\(\), String>/, 'the host window can set the cursor');
-like($bin_rs, qr/page\.cursor_at\(&document, &boxes, w, h, px, py\)/, 'the host loop asks the page for the cursor under the pointer');
+like($bin_rs, qr/page\.cursor_at\(document\.as_ref\(\), boxes\.as_slice\(\), w, h, px, py\)/, 'the host loop asks the page for the cursor under the pointer');
 like($bin_rs, qr/if cursor != last_cursor \{/, 'and only changes the window cursor when it moves to a new shape');
 
 my $wayland_rs = read_file("$root/engine/crates/jawn-ui/src/wayland.rs");
