@@ -206,7 +206,10 @@ model, and the text a take produces. Commands 2 and 3 above are the proof.
 
 ## Files
 
-- `engine/build.rs` — link search and `-l` names from `SHERPA_ONNX_LIB_DIR`.
+- `engine/build.rs` — link search and `-l` names from `SHERPA_ONNX_LIB_DIR`; also stamps
+  `ENGINE_VERSION` from the repository `VERSION`, reading `CARGO_MANIFEST_DIR` at run time so a
+  build-script binary reused from another checkout through a shared `CARGO_TARGET_DIR` still
+  reads the current tree's `VERSION`.
 - `engine/src/sherpa.rs` — the hand-written C declarations and safe wrapper.
 - `engine/src/asr_args.rs` — the command line, model discovery, WAV/JSON rules.
 - `engine/src/bin/jawn_asr.rs` — the executable.

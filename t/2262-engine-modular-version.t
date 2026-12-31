@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-video-core/ engine/crates/jawn-video/ engine/crates/jawn-audio-core/ engine/crates/jawn-audio-dsp/ engine/Cargo.toml engine/build.rs engine/src/lib.rs engine/src/main.rs scripts/build_engine.pl scripts/build_video.pl docs/AGENTS-web.md docs/video-engine.md docs/studio-audio-roadmap.md
+# tests-for: engine/crates/jawn-video-core/ engine/crates/jawn-video/ engine/crates/jawn-audio-core/ engine/crates/jawn-audio-dsp/ engine/crates/jawnql-types/build.rs engine/Cargo.toml engine/build.rs engine/src/lib.rs engine/src/main.rs scripts/build_engine.pl scripts/build_video.pl docs/AGENTS-web.md docs/video-engine.md docs/studio-audio-roadmap.md
 # covers:    the jawn-video and jawn-audio modular crate split (small core/DSP
 #            crates re-exported at each engine's crate root), the engine version
 #            numbers stamped from the repository VERSION, and the --version flags.
@@ -33,6 +33,7 @@ my $build_video = read_file("$root/scripts/build_video.pl");
 my $agents_web = read_file("$root/docs/AGENTS-web.md");
 my $video_doc = read_file("$root/docs/video-engine.md");
 my $audio_doc = read_file("$root/docs/studio-audio-roadmap.md");
+my $types_build = read_file("$root/engine/crates/jawnql-types/build.rs");
 
 like($workspace, qr/"crates\/jawn-video-core"/, 'the workspace lists jawn-video-core');
 like($workspace, qr/"crates\/jawn-audio-core"/, 'the workspace lists jawn-audio-core');
@@ -83,6 +84,18 @@ like($audio_build, qr/\.join\("VERSION"\)/, 'the audio build script reads the re
 like($audio_build, qr/cargo:rerun-if-changed/, 'the audio build script tracks VERSION changes');
 like($audio_main, qr/println!\("jawn-audio \{\}", jawn_audio::ENGINE_VERSION\)/,
     'jawn-audio --version prints ENGINE_VERSION');
+
+# The version stamping build scripts must read CARGO_MANIFEST_DIR at run time:
+# a shared CARGO_TARGET_DIR can reuse a build-script binary compiled in another
+# checkout, and a compile-time env!("CARGO_MANIFEST_DIR") would then point at
+# that tree's VERSION (a removed worktree left BUILD_VERSION at 0.1.0).
+for my $pair ( [ 'audio', $audio_build ], [ 'video', $video_build ], [ 'jawnql-types', $types_build ] ) {
+	my ($name, $src) = @{$pair};
+	unlike($src, qr/env!\("CARGO_MANIFEST_DIR"\)/,
+		"$name build script does not embed the manifest path at compile time");
+	like($src, qr/(?:env|std::env)::var\("CARGO_MANIFEST_DIR"\)/,
+		"$name build script reads CARGO_MANIFEST_DIR at run time");
+}
 
 like($build_engine, qr/crates\/jawn-audio-core/, 'build_engine.pl watches the audio core crate');
 like($build_engine, qr/crates\/jawn-audio-dsp/, 'build_engine.pl watches the audio DSP crate');

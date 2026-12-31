@@ -10,7 +10,15 @@
 //! and video engines treat `JAWNOS_ENGINE_VERSION`.
 
 fn emit_build_version() {
-    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    // Read the manifest dir at script run time, not with a compile-time env!
+    // of CARGO_MANIFEST_DIR: a shared CARGO_TARGET_DIR can reuse this
+    // build-script binary from another checkout, and the embedded path would
+    // point at that tree's VERSION (a removed worktree left BUILD_VERSION at
+    // the 0.1.0 fallback).
+    let manifest = match std::env::var("CARGO_MANIFEST_DIR") {
+        Ok(path) if !path.is_empty() => std::path::PathBuf::from(path),
+        _ => return,
+    };
     let Some(root) = manifest
         .parent()
         .and_then(|p| p.parent())

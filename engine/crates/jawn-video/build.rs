@@ -57,7 +57,14 @@ fn main() {
 /// house version number (the same one the web host's update manifest carries)
 /// rather than the Cargo crate version.
 fn emit_engine_version() {
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // Read the manifest dir at script run time, not with a compile-time env!
+    // of CARGO_MANIFEST_DIR: a shared CARGO_TARGET_DIR can reuse this
+    // build-script binary from another checkout, whose embedded path may no
+    // longer exist.
+    let manifest = match env::var("CARGO_MANIFEST_DIR") {
+        Ok(path) if !path.is_empty() => PathBuf::from(path),
+        _ => return,
+    };
     let version_path = manifest
         .parent()
         .and_then(|p| p.parent())

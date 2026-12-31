@@ -339,7 +339,11 @@ cargo-running wrapper (fake-cargo pins do not count), so a new crate cannot ship
 **Artifact staging (2026-12-29, job 757, branch `agent/jawnql-build-stage`).** `scripts/build_jawnql.pl`
 now discovers each crate's artifacts from its manifest and stages them under `perl/jawnql/` with a
 `.update` sidecar (version, channel, sha256, size, artifact), atomic temp-file-and-rename like
-`build_web.pl`, and `jawnql-types/build.rs` stamps `VERSION` into `jawnql_types::BUILD_VERSION`.
+`build_web.pl`, and `jawnql-types/build.rs` stamps `VERSION` into `jawnql_types::BUILD_VERSION`. The
+build script reads `CARGO_MANIFEST_DIR` at run time (not with a compile-time `env!`), because a
+shared `CARGO_TARGET_DIR` can reuse a build-script binary from another checkout and an embedded
+path would then name that tree's `VERSION` (a removed worktree left the crate at `0.1.0`, failing
+`t/jawnql-types.t` and the restage of the jawnql engine).
 `--if-stale` stays fresh for a Perl/app-only pull, skips a staged artifact that is no older than
 the sources, and stages only what is stale; `--check` reports each declared artifact as `staged:`
 or `not staged:` without failing a clean checkout; `--build` stages instead of testing and a
