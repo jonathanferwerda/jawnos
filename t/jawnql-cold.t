@@ -57,6 +57,12 @@ like($lib, qr/COLD_COMPRESSION_FLOOR/, 'the compression-floor blocker has a stab
 like($lib, qr/fn policy_thresholds_match_bench_recommendation/, 'a crate test pins bench threshold parity');
 like($lib, qr/fn enablement_requires_every_readiness_gate/, 'a crate test pins all readiness gates');
 like($lib, qr/fn registry_accepts_only_a_ready_candidate/, 'a crate test pins registry enablement');
+like($lib, qr/pub fn from_declared_type\(/, 'declared SQL/DataCatalog types map to cold kinds');
+like($lib, qr/pub fn schema_from_declared\(/, 'typed cold schema construction is public');
+like($lib, qr/pub fn append_batched\(/, 'batched segment sealing is public');
+like($lib, qr/pub struct ColdWriter/, 'the buffered cold writer is public');
+like($lib, qr/fn declared_types_map_to_cold_kinds/, 'a crate test pins the declared-type mapping');
+like($lib, qr/fn cold_writer_batches_flushes_and_matches_plain_scan/, 'a crate test pins the writer batching/flush/overlay path');
 
 # The reproducible cold profile (job 00000884): scripts/jawnql_bench.pl
 # exports the append-only collections from a read-only copy, runs the crate

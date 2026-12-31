@@ -76,6 +76,35 @@ impl ColumnKind {
             _ => None,
         }
     }
+
+    /// Map a declared SQL or JawnOS DataCatalog native type name to the cold
+    /// column kind, mirroring `lib/JawnOS/Domain/DataCatalog.pm`'s
+    /// `data_catalog_normalized_type` storage mapping: `epoch_ms` /
+    /// `duration_ms` / integer types -> `Int` (timestamps and durations are
+    /// epoch-millisecond integers), `money` / real types -> `Float`, text /
+    /// uuid / JSON or document types -> `Text` (JSON and documents ride as JSON
+    /// text in a cold column), and boolean -> `Bool`. A parenthesised size
+    /// (`VARCHAR(64)`) is ignored. Returns `None` for an unsupported type.
+    pub fn from_declared_type(declared: &str) -> Option<ColumnKind> {
+        let base = declared
+            .split('(')
+            .next()
+            .unwrap_or(declared)
+            .trim()
+            .to_ascii_lowercase();
+        match base.as_str() {
+            "integer" | "int" | "bigint" | "smallint" | "tinyint" | "epoch_ms"
+            | "duration_ms" | "time" | "timestamp" | "datetime" => Some(ColumnKind::Int),
+            "real" | "double" | "float" | "numeric" | "decimal" | "money" => {
+                Some(ColumnKind::Float)
+            }
+            "text" | "varchar" | "char" | "clob" | "uuid" | "json" | "document" | "jdoc" => {
+                Some(ColumnKind::Text)
+            }
+            "boolean" | "bool" => Some(ColumnKind::Bool),
+            _ => None,
+        }
+    }
 }
 
 /// One cell value. `Null` is carried by the column null bitmap, never by
@@ -160,6 +189,46 @@ impl fmt::Display for ColdError {
 }
 
 impl std::error::Error for ColdError {}
+
+/// Build a cold table schema from `(column name, declared type)` pairs (the
+/// SQLite declaration or the DataCatalog native type), applying
+/// [`ColumnKind::from_declared_type`]. An unknown type for a column is
+/// `ColdError::InvalidRow` naming the column.
+pub fn schema_from_declared(columns: &[(&str, &str)]) -> Result<Vec<ColumnSchema>, ColdError> {
+    let mut schema = Vec::with_capacity(columns.len());
+    for (name, declared) in columns {
+        match ColumnKind::from_declared_type(declared) {
+            Some(kind) => schema.push(ColumnSchema::new(name, kind)),
+            None => {
+                return Err(ColdError::InvalidRow(format!(
+                    "column {name} has unsupported cold declared type {declared:?}"
+                )))
+            }
+        }
+    }
+    Ok(schema)
+}
+
+/// Check that `row` has one value per schema column and every non-null value
+/// matches its column kind (the same check the delta overlay performs).
+pub fn validate_row(schema: &[ColumnSchema], row: &[ColumnValue]) -> Result<(), ColdError> {
+    if row.len() != schema.len() {
+        return Err(ColdError::InvalidRow(format!(
+            "delta row has {} cells, schema has {} columns",
+            row.len(),
+            schema.len()
+        )));
+    }
+    for (col, value) in row.iter().enumerate() {
+        if !value.accepts_kind(schema[col].kind) {
+            return Err(ColdError::InvalidRow(format!(
+                "delta column {} value {:?} does not match kind {:?}",
+                schema[col].name, value, schema[col].kind
+            )));
+        }
+    }
+    Ok(())
+}
 
 /// One schema column: name + kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1032,22 +1101,28 @@ impl ColdTable {
     }
 
     fn validate_row(&self, row: &[ColumnValue]) -> Result<(), ColdError> {
-        if row.len() != self.schema.len() {
-            return Err(ColdError::InvalidRow(format!(
-                "delta row has {} cells, schema has {} columns",
-                row.len(),
-                self.schema.len()
-            )));
+        validate_row(&self.schema, row)
+    }
+
+    /// Append rows in batches of at most `rows_per_segment`, sealing one
+    /// segment per batch in order; returns the first row id. A zero batch size
+    /// is refused. This is the writer-side counterpart of `append_rows` for a
+    /// buffered domain writer.
+    pub fn append_batched(
+        &mut self,
+        rows: &[Vec<ColumnValue>],
+        rows_per_segment: usize,
+    ) -> Result<u64, ColdError> {
+        if rows_per_segment == 0 {
+            return Err(ColdError::InvalidRow(
+                "rows_per_segment must be at least 1".to_string(),
+            ));
         }
-        for (col, value) in row.iter().enumerate() {
-            if !value.accepts_kind(self.schema[col].kind) {
-                return Err(ColdError::InvalidRow(format!(
-                    "delta column {} value {:?} does not match kind {:?}",
-                    self.schema[col].name, value, self.schema[col].kind
-                )));
-            }
+        let first = self.next_row_id;
+        for chunk in rows.chunks(rows_per_segment) {
+            self.append_rows(chunk)?;
         }
-        Ok(())
+        Ok(first)
     }
 
     /// Stage an update in the delta overlay (the segment stays immutable).
@@ -1129,6 +1204,85 @@ impl ColdTable {
             }
         }
         Ok(out)
+    }
+}
+
+/// The domain-side cold writer: buffer appended rows, validate each against the
+/// typed schema immediately, and seal them into immutable segments when the
+/// buffer reaches `segment_rows` or on `flush()`. Row ids are assigned at
+/// append time in the same order the sealed segments will carry them, so a
+/// caller can stage late updates/tombstones on sealed ids through `table_mut`.
+#[derive(Debug)]
+pub struct ColdWriter {
+    table: ColdTable,
+    pending: Vec<Vec<ColumnValue>>,
+    segment_rows: usize,
+    next_row_id: u64,
+}
+
+impl ColdWriter {
+    /// A writer over `schema` that seals a segment once `segment_rows` rows are
+    /// buffered. A zero segment size is refused.
+    pub fn new(schema: &[ColumnSchema], segment_rows: usize) -> Result<Self, ColdError> {
+        if segment_rows == 0 {
+            return Err(ColdError::InvalidRow(
+                "segment_rows must be at least 1".to_string(),
+            ));
+        }
+        Ok(ColdWriter {
+            table: ColdTable::new(schema),
+            pending: Vec::new(),
+            segment_rows,
+            next_row_id: 0,
+        })
+    }
+
+    /// The writer's segment size in rows.
+    pub fn segment_rows(&self) -> usize {
+        self.segment_rows
+    }
+
+    /// Rows accepted but not yet sealed.
+    pub fn pending_len(&self) -> usize {
+        self.pending.len()
+    }
+
+    /// The next global row id (equals the number of accepted rows).
+    pub fn next_row_id(&self) -> u64 {
+        self.next_row_id
+    }
+
+    /// Validate and buffer one row, sealing a segment once the buffer is full;
+    /// returns the row's global id.
+    pub fn append_row(&mut self, row: Vec<ColumnValue>) -> Result<u64, ColdError> {
+        validate_row(self.table.schema(), &row)?;
+        let row_id = self.next_row_id;
+        self.next_row_id += 1;
+        self.pending.push(row);
+        if self.pending.len() >= self.segment_rows {
+            self.flush()?;
+        }
+        Ok(row_id)
+    }
+
+    /// Seal the buffered rows as one segment (no-op when the buffer is empty).
+    pub fn flush(&mut self) -> Result<(), ColdError> {
+        if self.pending.is_empty() {
+            return Ok(());
+        }
+        let rows = std::mem::take(&mut self.pending);
+        self.table.append_rows(&rows)?;
+        Ok(())
+    }
+
+    /// Read-only view of the sealed table (segments + delta overlay).
+    pub fn table(&self) -> &ColdTable {
+        &self.table
+    }
+
+    /// Mutable view for staging late updates/tombstones on sealed row ids.
+    pub fn table_mut(&mut self) -> &mut ColdTable {
+        &mut self.table
     }
 }
 
@@ -1838,5 +1992,86 @@ mod tests {
             segment.encoded_bytes(),
             segment.plain_bytes()
         );
+    }
+
+    #[test]
+    fn declared_types_map_to_cold_kinds() {
+        assert_eq!(ColumnKind::from_declared_type("INTEGER"), Some(ColumnKind::Int));
+        assert_eq!(ColumnKind::from_declared_type("epoch_ms"), Some(ColumnKind::Int));
+        assert_eq!(ColumnKind::from_declared_type("duration_ms"), Some(ColumnKind::Int));
+        assert_eq!(ColumnKind::from_declared_type("REAL"), Some(ColumnKind::Float));
+        assert_eq!(ColumnKind::from_declared_type("money"), Some(ColumnKind::Float));
+        assert_eq!(ColumnKind::from_declared_type("VARCHAR(64)"), Some(ColumnKind::Text));
+        assert_eq!(ColumnKind::from_declared_type("uuid"), Some(ColumnKind::Text));
+        assert_eq!(ColumnKind::from_declared_type("JSON"), Some(ColumnKind::Text));
+        assert_eq!(ColumnKind::from_declared_type("boolean"), Some(ColumnKind::Bool));
+        assert_eq!(ColumnKind::from_declared_type("BLOB"), None);
+        assert_eq!(ColumnKind::from_declared_type("unknown_type"), None);
+
+        let schema = schema_from_declared(&[
+            ("ts_ms", "epoch_ms"),
+            ("ratio", "REAL"),
+            ("src", "TEXT(32)"),
+            ("ok", "boolean"),
+        ])
+        .unwrap();
+        assert_eq!(
+            schema,
+            vec![
+                ColumnSchema::new("ts_ms", ColumnKind::Int),
+                ColumnSchema::new("ratio", ColumnKind::Float),
+                ColumnSchema::new("src", ColumnKind::Text),
+                ColumnSchema::new("ok", ColumnKind::Bool),
+            ]
+        );
+        let refused = schema_from_declared(&[("payload", "BLOB")]).unwrap_err();
+        assert_eq!(refused.code(), "COLD_INVALID_ROW");
+        assert!(refused.to_string().contains("payload"));
+    }
+
+    #[test]
+    fn cold_writer_batches_flushes_and_matches_plain_scan() {
+        let schema = text_schema();
+        assert!(ColdWriter::new(&schema, 0).is_err());
+        let mut writer = ColdWriter::new(&schema, 2).unwrap();
+        assert_eq!(writer.pending_len(), 0);
+        assert_eq!(writer.append_row(row("a", 1, 1.0, true)).unwrap(), 0);
+        assert_eq!(writer.pending_len(), 1);
+        assert_eq!(writer.table().segments().len(), 0);
+        assert_eq!(writer.append_row(row("b", 2, 2.0, false)).unwrap(), 1);
+        // Sealed at the segment threshold of 2 rows.
+        assert_eq!(writer.pending_len(), 0);
+        assert_eq!(writer.table().segments().len(), 1);
+        assert_eq!(writer.append_row(row("c", 3, 3.0, true)).unwrap(), 2);
+        assert_eq!(writer.table().segments().len(), 1);
+        writer.flush().unwrap();
+        assert_eq!(writer.table().segments().len(), 2);
+        assert_eq!(writer.next_row_id(), 3);
+        assert!(writer.append_row(vec![ColumnValue::Int(1)]).is_err());
+
+        // The late update and tombstone overlay work on sealed ids.
+        writer.table_mut().update_row(1, row("b2", 22, 2.5, true)).unwrap();
+        writer.table_mut().delete_row(0);
+        assert_eq!(
+            writer.table().scan_all(&[0, 1]).unwrap(),
+            vec![
+                vec![ColumnValue::Text("b2".to_string()), ColumnValue::Int(22)],
+                vec![ColumnValue::Text("c".to_string()), ColumnValue::Int(3)],
+            ]
+        );
+
+        // append_batched seals in order and refuses a zero batch size.
+        let mut table = ColdTable::new(&schema);
+        let rows = vec![
+            row("d", 4, 4.0, true),
+            row("e", 5, 5.0, false),
+            row("f", 6, 6.0, true),
+        ];
+        assert_eq!(table.append_batched(&rows, 2).unwrap(), 0);
+        assert_eq!(table.segments().len(), 2);
+        assert_eq!(table.segments()[0].row_count(), 2);
+        assert_eq!(table.segments()[1].row_count(), 1);
+        assert_eq!(table.get_row(2), Some(row("f", 6, 6.0, true)));
+        assert_eq!(table.append_batched(&rows, 0).unwrap_err().code(), "COLD_INVALID_ROW");
     }
 }
