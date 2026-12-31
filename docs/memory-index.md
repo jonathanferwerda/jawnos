@@ -152,6 +152,50 @@ default is therefore left at `nomic-embed-text` until the house's own
 paraphrases say otherwise; the benchmark exists to make a change measurable
 rather than anecdotal.
 
+## Native retrieval import (jawnql slice 11)
+
+`scripts/jawnql_import_retrieval.pl` copies the derived rows of the three local
+indexes (`run/memory_index.db`, `run/code_index.db`, `run/semantic_index.json`)
+into the native jawnql-service `retrieval_index` collection without altering the
+source index files or the live house database (SQLite is opened read-only with
+`PRAGMA query_only = ON`):
+
+- memory chunks are grouped per record (`note:<uuid>` / `appointment:<uuid>`
+  pointer, app, kind, ts, title and the excerpt/words text);
+- code chunks become `path:start-end` pointers (or `job:<id>` / `message:<id>`
+  for the claim-board jobs and messages) with kind `source`/`job`/`message` and
+the words line as text;
+- semantic documents carry their id as pointer plus kind, action_kind, app,
+title, text and their dense vector when the row has one.
+
+Each row is one deterministic `retrieval_index` JSONL line (keys `action_kind`,
+`app`, `index`, `kind`, `pointer`, `text`, `title`, `ts`, `uuid`, optional
+`vector`, `visibility`; storage key `index:pointer`). Watermarks are recorded
+in `retrieval_manifest.json` (memory `built_at`/`source_watermark`, code
+`indexed_commit`/`built_at`, semantic `built_at`/`source_hash`, source file
+sizes/mtimes and per-index row sha256) so a later run can prove freshness:
+
+```sh
+# inspect the counts only
+perl scripts/jawnql_import_retrieval.pl --dry-run --json
+
+# write the rows + manifest under run/retrieval-import
+perl scripts/jawnql_import_retrieval.pl --write
+
+# prove the written rows still match the local indexes (exit 1 on drift)
+perl scripts/jawnql_import_retrieval.pl --verify --json
+
+# push every row to a running jawnqld via Commit retrieval_index
+perl scripts/jawnql_import_retrieval.pl --socket "$XDG_RUNTIME_DIR/jawnqld.sock"
+```
+
+The service answers `Opcode::Retrieval = 16` searches over those rows
+(`docs/jawnql.md`, slice 11); `t/jawnql-retrieval-import.t` pins the fixture
+rows, canonical JSONL key order, manifest watermarks, stale/tamper detection and
+the fake-socket `Commit` path. Remainder on slice 11: an automatic freshness
+tick that re-pushes changed rows, and the retrieval latency/memory scorecard
+row.
+
 ## Tests
 
 - `t/1434-memory-index.t` — the pure helpers, a lexical build and query, an
@@ -161,6 +205,9 @@ rather than anecdotal.
   in its corpus, and both benchmarks pass `--self-test` without Ollama.
 - `t/91-domain-loader-qa.t` — every new `memory_index_*` helper is mapped in
   `lib/JawnOS/Domain/Loader.pm`.
+- `t/jawnql-retrieval-import.t` — the native `retrieval_index` importer over
+  memory/code/semantic fixtures, its manifest watermarks, verify drift and the
+  fake jawnqld Commit push.
 
 ## Next
 
