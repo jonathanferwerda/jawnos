@@ -374,8 +374,8 @@ function startMenuRender(html, st) {
 		startMenuView();
 	}
 	startMenuFocusRestore(focused);
-	assistantIconInitializer();
-	taskbarDisplayer();
+	if (typeof assistantIconInitializer == 'function') { assistantIconInitializer(); }
+	if (typeof taskbarDisplayer == 'function') { taskbarDisplayer(); }
 	if (typeof mailDotPaint == 'function') { mailDotPaint(); }
 	if (typeof ticketDotPaint == 'function') { ticketDotPaint(); }
 	st.attr('toggled', 'open');
