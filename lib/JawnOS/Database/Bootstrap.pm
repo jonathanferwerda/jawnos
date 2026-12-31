@@ -5,10 +5,11 @@ package JawnOS::Database::Bootstrap;
 # wizard and the app's own first request cannot drift apart:
 #
 #   seed_from_factory   database/initial.enc -> jawnos.db, through openssl
-#   build_from_schema   database/schema.sql  -> jawnos.db, through DBD::SQLite
+#   build_from_schema   database/schema.sql  -> jawnos.db, through the
+#                       JawnOS::DB adapter (SQLite behind it until cutover)
 #
 # Nothing here runs `sqlite3` or `tail`. A clean Windows box has neither, and
-# the runtime already carries DBD::SQLite. The seed's appended cipher note is
+# the runtime already carries the SQLite driver behind the adapter. The seed's appended cipher note is
 # read in Perl and cut off before openssl sees the file: openssl would otherwise
 # try to decrypt the note as well.
 #
@@ -140,8 +141,9 @@ sub seed_from_factory {
 	return (0, "openssl could not decrypt the seed with $standard");
 }
 
-# Build $db from the shipped schema with DBD::SQLite. The schema is many
-# statements and has no triggers, which is exactly what
+# Build $db from the shipped schema through the JawnOS::DB adapter (the
+# SQLite engine stays behind the adapter until the slice-10 cutover). The
+# schema is many statements and has no triggers, which is exactly what
 # sqlite_allow_multiple_statements is for. Returns (1) or (0, reason).
 sub build_from_schema {
 	my ($schema, $db) = @_;
@@ -151,12 +153,12 @@ sub build_from_schema {
 	close $in;
 	return (0, "$schema is empty") unless defined $sql_text && length $sql_text;
 
-	require DBI;
-	my $dbh = eval {
-		DBI->connect("dbi:SQLite:dbname=$db", '', '',
-			{ RaiseError => 1, PrintError => 0 });
-	};
-	return (0, $@ || "cannot open $db") unless $dbh;
+	require JawnOS::DB;
+	my $adapter = eval { JawnOS::DB->new(dbfile => $db) };
+	return (0, $@ || "cannot open $db") unless $adapter;
+	my $dbh = $adapter->dbh;
+	return (0, "cannot open $db") unless $dbh;
+	eval { $dbh->{RaiseError} = 1 };
 
 	my $ok = eval {
 		$dbh->{'sqlite_allow_multiple_statements'} = 1;
@@ -178,12 +180,12 @@ sub backup_database {
 	return (0, 'no backup destination') unless defined $dest && length $dest;
 	unlink $dest if -e $dest;
 
-	require DBI;
-	my $dbh = eval {
-		DBI->connect("dbi:SQLite:dbname=$source", '', '',
-			{ RaiseError => 1, PrintError => 0 });
-	};
-	return (0, $@ || "cannot open $source") unless $dbh;
+	require JawnOS::DB;
+	my $adapter = eval { JawnOS::DB->new(dbfile => $source) };
+	return (0, $@ || "cannot open $source") unless $adapter;
+	my $dbh = $adapter->dbh;
+	return (0, "cannot open $source") unless $dbh;
+	eval { $dbh->{RaiseError} = 1 };
 	my $ok = eval { $dbh->sqlite_backup_to_file($dest); 1 };
 	my $error = $@ || '';
 	eval { $dbh->disconnect };

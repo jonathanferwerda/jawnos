@@ -1,6 +1,6 @@
 # tests-for: lib/DBD/JawnQL.pm lib/Minion/Backend/JawnQL.pm
 # covers:    jawnql slice 9 (job 709 child 813) skeleton: DBD::JawnQL
-#            framing/Hello/Auth/Status/Backup/Restore/SVC_* errors over
+#            framing/Hello/Auth/Status/Backup/Restore/IrQuery/SVC_* errors over
 #            a fake jawnqld socket speaking the pinned wire format, and
 #            Minion::Backend::JawnQL embedded-mode queue lifecycle
 #            (enqueue/dequeue/finish/fail/retry/list/stats/reset) plus
@@ -37,7 +37,10 @@ my $server = IO::Socket::UNIX->new(
 my $pid = fork();
 die "fork: $!" unless defined $pid;
 if ($pid == 0) {
-    my $conn = $server->accept or POSIX::_exit(1);
+    my $done = 0;
+    while (!$done) {
+    my $conn = $server->accept or last;
+    my $hello_name = '';
     my $token = '0123456789abcdef';
     my $session = 42;
     my $read_exact = sub {
@@ -69,8 +72,9 @@ if ($pid == 0) {
             my ($nlen) = unpack('v', substr($payload, 0, 2));
             my $name = substr($payload, 2, $nlen);
             my ($ver) = unpack('v', substr($payload, 2 + $nlen, 2));
+            $hello_name = $name;
             $send->(6, $id, pack('Q<', $session) . $token)
-                if $name eq 'test-client' && $ver == 1;
+                if ($name eq 'test-client' || $name eq 'backend-test') && $ver == 1;
         }
         elsif ($opcode == 2) {    # Auth
             my ($sid, $tok) = unpack('Q< a16', $payload);
@@ -91,13 +95,30 @@ if ($pid == 0) {
         elsif ($opcode == 10) {   # Restore
             $send->(6, $id, 'restore-ok');
         }
+        elsif ($opcode == 12) {   # IrQuery: [u16 version][u32 len][plan]
+            my $body = substr($payload, 24);
+            my ($ver, $len) = unpack('v V', substr($body, 0, 6));
+            my $plan = substr($body, 6, $len);
+            if ($plan =~ /boom/) {
+                $send->(7, $id, "SVC_UNSUPPORTED\0IR query execution awaits the query core");
+            }
+            elsif ($plan =~ /probe/) {
+                $send->(6, $id, qq({"seen_version":$ver,"seen_len":$len}));
+            }
+            else {
+                $send->(6, $id, '{"columns":["id"],"rows":[[7]],"rows_affected":0,"last_insert_id":3}');
+            }
+        }
         elsif ($opcode == 8) {    # Bye
             $send->(6, $id, '');
+            $done = 1 if $hello_name eq 'backend-test';
             last;
         }
         else {
             $send->(7, $id, "SVC_UNSUPPORTED\0nope");
         }
+    }
+    close $conn;
     }
     POSIX::_exit(0);
 }
@@ -122,9 +143,32 @@ my $do_ok = $dbh->do('delete from jobs');
 ok(!defined $do_ok && ($dbh->errstr // '') =~ /SVC_UNSUPPORTED/,
     'do() fails SVC_UNSUPPORTED until IR bodies land')
     or diag($dbh->errstr // '');
+my $ir = $dbh->func('{"probe":1}', 'jawnql_ir_query');
+like($ir, qr/"seen_version":1/, 'IrQuery envelope carries IR body version 1')
+    or diag($ir // 'undef');
+like($ir, qr/"seen_len":11/, 'IrQuery envelope carries the plan length')
+    or diag($ir // 'undef');
+my $ir_ok = eval { $dbh->func('boom', 'jawnql_ir_query'); 1 };
+ok(!$ir_ok && $@ =~ /SVC_UNSUPPORTED/,
+    'the service IR refusal surfaces as SVC_UNSUPPORTED, not faked rows')
+    or diag($@);
 $dbh->disconnect;
+
+# --- DBD::JawnQL::Backend (the JawnOS::DB run_ir seam) --------------------
+{
+    require DBD::JawnQL;
+    my $backend = DBD::JawnQL::Backend->new(socket => $sock_path, name => 'backend-test');
+    my $out = $backend->run_ir({ plan => 'inspect' });
+    is_deeply($out->{rows}, [[7]], 'Backend run_ir returns the decoded service result');
+    is($out->{last_insert_id}, 3, 'Backend run_ir carries last_insert_id through');
+    my $backend_ok = eval { $backend->run_ir({ plan => 'boom' }); 1 };
+    ok(!$backend_ok && $@ =~ /SVC_UNSUPPORTED/,
+        'Backend run_ir surfaces the service refusal honestly')
+        or diag($@);
+    undef $backend;
+}
 waitpid($pid, 0);
-is($? >> 8, 0, 'fake server saw Hello/Auth/Status/Backup/Restore/Bye and exited');
+is($? >> 8, 0, 'fake server saw Hello/Auth/Status/Backup/Restore/IrQuery/Bye and exited');
 
 # --- Minion backend, embedded mode ---------------------------------------
 {

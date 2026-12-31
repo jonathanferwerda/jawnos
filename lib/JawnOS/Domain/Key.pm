@@ -770,6 +770,7 @@ sub database_grabber {
 				dbfile => $database,
 				sqlite => $sql,
 				engine => $ENV{'JAWNOS_DATABASE_ENGINE'},
+				jawnql_socket => $ENV{'JAWNOS_JAWNQL_SOCKET'},
 			)
 		} || JawnOS::DB->new(dbfile => $database, sqlite => $sql, engine => 'sqlite');
 		my $db = $adapter;
@@ -963,6 +964,13 @@ sub db_raw {
 	my @params = @_;
 	my ($db) = &database_grabber();
 	return [] unless $db;
+	# On the jawnql engine there is no DBI handle to prepare on: the same
+	# read goes through the adapter's IR query path instead.
+	if ($db->can('engine') && $db->engine ne 'sqlite') {
+		my $res = eval { $db->query($query, @params) };
+		return [] unless $res;
+		return [ map { +{ %$_ } } @{ $res->hashes } ];
+	}
 	my $sth = eval { $db->dbh->prepare_cached($query) };
 	return [] unless $sth;
 	# Mojo::SQLite tolerated a bind count that did not match the placeholders
@@ -993,6 +1001,13 @@ sub db_fresh {
 	my @params = @_;
 	my ($db) = &database_grabber();
 	return [] unless $db;
+	# The jawnql engine has no fresh DBI statement to prepare either; its
+	# adapter query is the fresh twin there.
+	if ($db->can('engine') && $db->engine ne 'sqlite') {
+		my $res = eval { $db->query($query, @params) };
+		return [] unless $res;
+		return [ map { +{ %$_ } } @{ $res->hashes } ];
+	}
 	my $sth = eval { $db->dbh->prepare($query) };
 	return [] unless $sth;
 	my $n = $sth->{NUM_OF_PARAMS};

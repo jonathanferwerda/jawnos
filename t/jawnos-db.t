@@ -202,6 +202,10 @@ is($cdb->plan_cache_stats->{generation}, 2, 'the new generation is recorded');
 	is($jawnql->engine, 'jawnql', 'house_connection uses jawnql when a run_ir backend is supplied');
 	is(JawnOS::DB->house_connection(dbfile => $file, sqlite => $sdb->sqlite)->engine,
 		'sqlite', 'house_connection defaults to SQLite');
+	is(JawnOS::DB->house_connection(
+		dbfile => $file, sqlite => $sdb->sqlite, engine => 'jawnql',
+		jawnql_socket => '/nonexistent/jawnqld.sock')->engine,
+		'sqlite', 'house_connection falls back to SQLite when the jawnql socket is unreachable');
 }
 {
 	open my $kfh, '<', "$FindBin::Bin/../lib/JawnOS/Domain/Key.pm" or die $!;
@@ -209,6 +213,7 @@ is($cdb->plan_cache_stats->{generation}, 2, 'the new generation is recorded');
 	my $key = <$kfh>;
 	like($key, qr/JawnOS::DB->house_connection\(/, 'database_grabber opens the connection through the JawnOS::DB adapter');
 	like($key, qr/db => \$adapter,/, 'database_grabber hands callers the adapter');
+	like($key, qr/JAWNOS_JAWNQL_SOCKET/, 'database_grabber passes the jawnql socket option through');
 }
 
 done_testing();

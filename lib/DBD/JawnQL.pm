@@ -20,12 +20,19 @@ package DBD::JawnQL;
 #   Bye=8                authenticated empty body, closes the session
 #   Backup=9             authenticated path body (u16 len | path)
 #   Restore=10           authenticated u16 src | u16 dest body
+#   IrQuery=12           authenticated IR envelope ([u16 version=1]
+#                        [u32 plan_len][plan bytes], queue.rs
+#                        encode_ir_body); the reply payload is the
+#                        service result body (JSON for Backend::run_ir)
 #
 # Every non-Hello request body is prefixed with the auth block:
 # u64 session_id | 16-byte token.
 #
 # What works today: connect (Hello session), ping (Auth round-trip),
-# jawnql_status, jawnql_backup, jawnql_restore, disconnect (Bye).
+# jawnql_status, jawnql_backup, jawnql_restore, jawnql_ir_query
+# (IR envelope round-trip), disconnect (Bye). The service's IR
+# executor still refuses with SVC_UNSUPPORTED until the query-core
+# IR execution lands server-side; that refusal is surfaced, not faked.
 # do/prepare fail with SVC_UNSUPPORTED until the query-core IR bodies
 # land on the service (slice 3/6); Minion queue opcodes are proposed
 # to the service side (Enqueue/Dequeue/Assistant) but not implemented
@@ -59,7 +66,11 @@ use constant {
     OP_BYE     => 8,
     OP_BACKUP  => 9,
     OP_RESTORE => 10,
+    OP_IRQUERY => 12,
 };
+
+# queue.rs IR_BODY_VERSION: the IrQuery envelope version.
+use constant IR_BODY_VERSION => 1;
 
 use constant PROTOCOL_VERSION => 1;
 use constant TOKEN_LEN        => 16;
@@ -122,6 +133,12 @@ sub _encode_hello {
     $name = 'DBD::JawnQL' unless defined $name && length $name;
     die "SVC_BAD_FRAME: client name too long\n" if length $name > 0xFFFF;
     return pack('v', length $name) . $name . pack('v', PROTOCOL_VERSION);
+}
+
+sub _encode_ir_body {
+    my ($plan) = @_;
+    $plan = '' unless defined $plan;
+    return pack('v V', IR_BODY_VERSION, length $plan) . $plan;
 }
 
 sub _authenticated_body {
@@ -393,6 +410,17 @@ sub jawnql_restore {
     return $payload;
 }
 
+sub jawnql_ir_query {
+    my ($self, $plan) = @_;
+    my $priv = _priv_of($self);
+    my $body = DBD::JawnQL::_encode_ir_body($plan);
+    my $payload = eval {
+        DBD::JawnQL::_authenticated_request_on($priv, DBD::JawnQL::OP_IRQUERY(), $body);
+    };
+    die _svc_text_on($self, $@) . "\n" if $@;
+    return $payload;
+}
+
 # SQL statement bodies are not wired on the service yet (query-core IR
 # opcodes land with slices 3/6); fail honestly instead of faking rows.
 sub prepare {
@@ -421,6 +449,59 @@ sub execute {
     return $self->set_err(1, 'SVC_UNSUPPORTED: statement execution is not wired', '0A000');
 }
 
+# --- JawnOS::DB backend over this driver (slice 9 cutover seam) --------
+#
+# A run_ir backend for JawnOS::DB: the logical IR plan hashref is
+# canonical-JSON encoded as the IrQuery plan bytes, and the service
+# result body is JSON-decoded back to the {columns, rows,
+# rows_affected, last_insert_id} hashref JawnOS::DB expects. The
+# service executor is not landed yet, so a live daemon answers
+# SVC_UNSUPPORTED and run_ir dies with that instead of faking rows;
+# house_connection falls back to SQLite when this backend cannot
+# even connect.
+package DBD::JawnQL::Backend;
+
+use Carp qw(croak);
+
+sub new {
+    my ($class, %opt) = @_;
+    my $dsn;
+    if (defined $opt{'socket'} && length $opt{'socket'}) {
+        $dsn = 'socket=' . $opt{'socket'};
+    }
+    elsif (defined $opt{'host'} && length $opt{'host'}) {
+        $dsn = 'host=' . $opt{'host'} . ';port=' . ($opt{'port'} || 29470);
+    }
+    else {
+        croak 'DBD::JawnQL::Backend: socket (or host/port) is required';
+    }
+    $dsn .= ';name=' . $opt{'name'} if defined $opt{'name'} && length $opt{'name'};
+    my $dbh = DBI->connect('dbi:JawnQL:' . $dsn, '', '', { RaiseError => 1, PrintError => 0 });
+    croak 'DBD::JawnQL::Backend: cannot connect to jawnqld' unless $dbh;
+    return bless { dbh => $dbh }, $class;
+}
+
+sub dbh { return $_[0]{dbh} }
+
+sub run_ir {
+    my ($self, $plan) = @_;
+    croak 'DBD::JawnQL::Backend: run_ir needs a plan hashref' unless ref $plan eq 'HASH';
+    require JSON::PP;
+    my $json = JSON::PP->new->canonical(1);
+    my $payload = $self->{dbh}->func($json->encode($plan), 'jawnql_ir_query');
+    my $out = eval { $json->decode($payload) };
+    croak 'DBD::JawnQL::Backend: the jawnqld IR reply is not a JSON object'
+        unless ref $out eq 'HASH';
+    return $out;
+}
+
+sub DESTROY {
+    my ($self) = @_;
+    my $dbh = eval { $self->{dbh} };
+    eval { $dbh->disconnect } if $dbh;
+    return;
+}
+
 1;
 
 __END__
@@ -441,10 +522,12 @@ DBD::JawnQL - DBI driver skeleton for the jawnqld local service
 =head1 DESCRIPTION
 
 Speaks the jawnqld local socket protocol (framing, Hello/Auth
-sessions, Status, Backup, Restore, Bye; SVC_* error frames). SQL
+sessions, Status, Backup, Restore, IrQuery, Bye; SVC_* error frames). SQL
 statement bodies are not wired on the service yet, so C<do> and
 C<prepare> fail with C<SVC_UNSUPPORTED> rather than faking rows;
 they gain bodies when the query-core IR opcodes land (slices 3/6/9).
+C<DBD::JawnQL::Backend> is the C<JawnOS::DB> run_ir backend over
+C<jawnql_ir_query>: canonical-JSON plan bytes in, JSON result out.
 
 DSN: C<socket=PATH> for the owner-only Unix socket, or
 C<host=HOST;port=N> for a TCP endpoint. C<name=...> /

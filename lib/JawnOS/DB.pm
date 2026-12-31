@@ -107,12 +107,24 @@ sub _sqlite_db {
 # Build the live house connection adapter: the requested engine is used only
 # when it has a run_ir backend; otherwise the SQLite fallback stays behind the
 # same JawnOS::DB surface (slice 9 call-site integration, slice 10 cutover).
+# With engine => 'jawnql' and no explicit backend, jawnql_socket (or
+# host/port) constructs the DBD::JawnQL::Backend over the local jawnqld;
+# a daemon that cannot be reached falls back to SQLite exactly like a
+# missing backend, so opting in before the service executor lands is safe.
 sub house_connection {
 	my ($class, %opt) = @_;
 	my $sql = $opt{'sqlite'};
 	croak 'JawnOS::DB: house_connection needs a sqlite connection' unless $sql;
 	my $engine = &engine_for(%opt);
 	my $backend = $opt{'backend'};
+	if ($engine eq 'jawnql' && !(ref $backend && ($backend->can('run_ir') || ref $backend eq 'CODE'))
+		&& $opt{'jawnql_socket'}) {
+		$backend = eval {
+			require DBD::JawnQL;
+			DBD::JawnQL::Backend->new(socket => $opt{'jawnql_socket'});
+		};
+		$backend = undef if $@;
+	}
 	if ($engine eq 'jawnql' && !(ref $backend && ($backend->can('run_ir') || ref $backend eq 'CODE'))) {
 		$engine = 'sqlite';
 		$backend = undef;
