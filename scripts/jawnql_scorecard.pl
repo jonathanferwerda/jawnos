@@ -201,12 +201,15 @@ sub compare_profile {
 	# correctness: row/count/hash parity for every query both engines ran.
 	# A jawnql query the engine does not support yet reports status pending
 	# (or unsupported) and becomes an explicit pending gap instead of a
-	# correctness failure; an unordered LIMIT or ORDER BY tie whose row
-	# order follows SQLite's index plan is also a pending gap (the bench's
-	# table-scan order is valid SQL without an index plan).
+	# correctness failure. SQL does not define row order when there is no
+	# ORDER BY, or among rows tied on the ORDER BY keys: when the row counts
+	# agree and the bench flags the query order_unspecified/order_ties, a
+	# hash difference is accepted (the engine's deterministic scan/rowid
+	# order is a valid result) and not recorded as a pending gap. A row-count
+	# difference is still a correctness failure.
 	my ($parity_fail, $parity_n) = (0, 0);
 	my $parity_pending = 0;
-	my (@parity_bad, @parity_pending);
+	my (@parity_bad, @parity_pending, @parity_order);
 	my $sq = $sqlite->{'queries'} || {};
 	my $jq = $jawnql->{'queries'} || {};
 	for my $name (sort keys %$sq) {
@@ -232,10 +235,10 @@ sub compare_profile {
 		}
 		if (($s->{'result_sha256'} // '') ne ($j->{'result_sha256'} // '')
 			|| (0 + ($s->{'rows'} // -1)) != (0 + ($j->{'rows'} // -2))) {
-			if ($j->{'order_unspecified'} || $j->{'order_ties'}) {
-				$parity_pending++;
+			if ((0 + ($s->{'rows'} // -1)) == (0 + ($j->{'rows'} // -2))
+				&& ($j->{'order_unspecified'} || $j->{'order_ties'})) {
 				my $why = $j->{'order_ties'} ? 'order-ties' : 'unordered-limit';
-				push @parity_pending, "$name($why: SQLite index plan)";
+				push @parity_order, "$name($why)";
 				next;
 			}
 			$parity_fail++;
@@ -244,13 +247,18 @@ sub compare_profile {
 	}
 	my $parity_gate_status = ($correct->{'parity_required'} && $parity_fail) ? 'fail'
 		: $parity_pending ? 'pending' : 'pass';
+	my $order_note = @parity_order
+		? sprintf('%d accepted order-unspecified (%s)', scalar(@parity_order), join(', ', @parity_order))
+		: '';
 	my $parity_detail = scalar(@parity_pending)
-		? sprintf('%d/%d queries match (%d pending gap(s): %s%s)',
+		? sprintf('%d/%d queries match (%d pending gap(s): %s%s%s)',
 			$parity_n - $parity_fail - $parity_pending, $parity_n, scalar(@parity_pending),
 			join(', ', @parity_pending),
-			@parity_bad ? '; mismatches: ' . join(', ', @parity_bad) : '')
-		: sprintf('%d/%d queries match (%s)', $parity_n - $parity_fail, $parity_n,
-			@parity_bad ? join(', ', @parity_bad) : 'all match');
+			@parity_bad ? '; mismatches: ' . join(', ', @parity_bad) : '',
+			$order_note ? "; $order_note" : '')
+		: sprintf('%d/%d queries match (%s%s)', $parity_n - $parity_fail, $parity_n,
+			@parity_bad ? join(', ', @parity_bad) : 'all match',
+			$order_note ? "; $order_note" : '');
 	$add->('correctness_parity', $parity_gate_status, $parity_detail);
 	if (@parity_pending) {
 		$add->('jawnql_pending_queries', 'pending',
@@ -585,15 +593,9 @@ sub aggregate_markdown_row {
 					if ($jstatus eq 'pending' || $jstatus eq 'unsupported' || $jstatus eq 'not_implemented') {
 						push @gaps, "$name(jawnql=$jstatus)";
 					}
-					elsif ($jstatus eq 'ok') {
-						my $s = $sq->{$name};
-						next unless ref $s eq 'HASH' && ($s->{'status'} // '') eq 'ok';
-						if ((($s->{'result_sha256'} // '') ne ($j->{'result_sha256'} // ''))
-							|| (0 + ($s->{'rows'} // -1)) != (0 + ($j->{'rows'} // -2))) {
-							next unless $j->{'order_unspecified'} || $j->{'order_ties'};
-							push @gaps, "$name(" . ($j->{'order_ties'} ? 'order-ties' : 'unordered-limit') . ')',
-						}
-					}
+					# order_unspecified/order_ties hash differences are accepted by
+					# compare_profile, not pending gaps; a real mismatch makes the
+					# profile fail, not pending, so no ok-query gap is recorded here.
 				}
 			}
 			$corr .= sprintf('; pending gaps (%d): %s', scalar(@gaps), join(', ', @gaps));

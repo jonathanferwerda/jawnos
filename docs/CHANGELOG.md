@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8317 - jawnql order semantics: accept unordered-LIMIT/ORDER BY tie hash differences (job 00001023)
 - v0.1.8316 - jawnql slice 13: jawnqld jawncode ops subcommand for the one-call lookup (job 00000723)
 - v0.1.8315 - jawnql S10 (00000957 partial): record 10/10 house dual-read digest parity
 - v0.1.8314 - jawnql slice 11: migrate Manager retrieval call sites onto the seam (00000716 partial)

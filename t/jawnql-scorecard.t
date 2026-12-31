@@ -442,6 +442,49 @@ MUTATE
 	my ($latency) = grep { $_->{'name'} eq 'query_latency' } @{ $r->{'profiles'}{'house'}{'compare'}{'gates'} };
 	is($latency->{'status'}, 'fail', 'latency budget gate fails');
 }
+# Order-unspecified/tie semantics: a hash difference with the same row count is
+# accepted (SQL does not define that order), while a row-count difference fails.
+my $fake_order = write_fake_jawnql("$work/jawnql-order", <<'MUTATE');
+for my $q (values %{ $result->{'queries'} }) {
+	next unless ($q->{'status'} // '') eq 'ok';
+	$q->{'result_sha256'} = '0' x 64;
+	$q->{'order_unspecified'} = JSON::PP::true;
+	last;
+}
+MUTATE
+{
+	my ($out, $exit) = run_cmd($^X, $scorecard, '--root', $work,
+		'--compare-sqlite', '--jawnql-bin', $fake_order, '--only', 'house',
+		'--db', "house=$db_path", '--fixtures', $queries_fixture,
+		'--budgets', $generous_file, @no_corpus, '--repeat', '1', '--writes', '5',
+		'--slice', 'test-order', '--json');
+	is($exit, 0, 'compare accepts an order-unspecified hash difference with matching row counts') or diag($out);
+	my $r = eval { JSON::PP->new->decode($out) };
+	my ($parity) = grep { $_->{'name'} eq 'correctness_parity' } @{ $r->{'profiles'}{'house'}{'compare'}{'gates'} };
+	is($parity->{'status'}, 'pass', 'correctness_parity passes with an accepted order-unspecified difference');
+	like($parity->{'detail'}, qr/accepted order-unspecified \(.*unordered-limit/, 'detail names the accepted order-unspecified query');
+	my ($pend) = grep { $_->{'name'} eq 'jawnql_pending_queries' } @{ $r->{'profiles'}{'house'}{'compare'}{'gates'} };
+	ok(!$pend, 'order-unspecified difference is not a pending query gap');
+}
+my $fake_rows = write_fake_jawnql("$work/jawnql-rows", <<'MUTATE');
+for my $q (values %{ $result->{'queries'} }) {
+	next unless ($q->{'status'} // '') eq 'ok';
+	$q->{'rows'} = ($q->{'rows'} // 0) + 1;
+	$q->{'order_unspecified'} = JSON::PP::true;
+	last;
+}
+MUTATE
+{
+	my ($out, $exit) = run_cmd($^X, $scorecard, '--root', $work,
+		'--compare-sqlite', '--jawnql-bin', $fake_rows, '--only', 'house',
+		'--db', "house=$db_path", '--fixtures', $queries_fixture,
+		'--budgets', $generous_file, @no_corpus, '--repeat', '1', '--writes', '5',
+		'--slice', 'test-rows', '--json');
+	is($exit, 1, 'compare fails when an order-unspecified query has a different row count');
+	my $r = eval { JSON::PP->new->decode($out) };
+	my ($parity) = grep { $_->{'name'} eq 'correctness_parity' } @{ $r->{'profiles'}{'house'}{'compare'}{'gates'} };
+	is($parity->{'status'}, 'fail', 'correctness_parity fails on a row-count mismatch');
+}
 # --- --differential-cmd wires the differential oracle into the scorecard -----
 {
 	my $mini_dialect = "$work/diff-dialect.sql";
