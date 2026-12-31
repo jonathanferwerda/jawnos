@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8354 - docs: 00001034 status — QA-box proxy session lapsed (401), [xhr] not-callable analysis, next steps (partial)
 - v0.1.8353 - jawn-web: time dblclick synthesis from queued input time (00001039 part 2)
 - v0.1.8352 - docs: characterise Music heap-cap/busy-host/play-click on QA box (00001043 partial)
 - v0.1.8351 - jawn-web perf 00000981 remainder 2b: absolute-layer relayout and inert in-flow skip (partial, job 00001038)

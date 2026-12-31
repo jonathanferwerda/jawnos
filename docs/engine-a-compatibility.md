@@ -4864,6 +4864,29 @@ Live check of the Music app through the jawn-web host and the UiMusic protocol s
 - **Narrowing:** the frame list makes `startMenuRender` the innermost user frame (so the failing callee is a value that is not a function, not a throw inside a nested user function). In `public/js/manager/manager/05_start_menu.js` the only unguarded cross-file helpers it calls are the lazy-app stub `assistantIconInitializer` (installed by `lazy.js` from `jawnos_app_entry`, real definition in the lazily loaded `/js/chunks/assistant.js`) and `taskbarDisplayer`; the other optional helpers in the same function are already `typeof`-guarded (`jawnosSearchPlace`, `mailDotPaint`, `ticketDotPaint`). The earlier start-menu blockers fixed in job 00000623 (dynamic chunk pump, `replaceChild`, `Array.prototype.sort`, `createElementNS`) are recorded above.
 - **Defensive change:** `startMenuRender` now guards `assistantIconInitializer()` and `taskbarDisplayer()` with `typeof ... == 'function'`, matching the existing guards in the same function.
 - **Remaining (job 00001034 stays open):** confirm on the QA table which helper is missing (or whether the 2M-object/174 MB heap cap in `jawnjs` tick stops the script before the menu renders) and add a regression test; related live follow-ups are 00001039 (dblclick/delegated click trace) and 00001043 (Music 2M heap cap on the QA box).
+- **Status 2026-12-31 14:15 EST (Felicity, after Janeway's v0.1.8345 guards; job stays open):**
+  - **QA-box proxy session lapsed (job 00000966):** from the box, `curl http://127.0.0.1:46699/manager`
+    and `/js/manager/bundle.js` answer **HTTP 401 `{"error":"session lapsed"}`** (53 bytes) — the
+    desktop's long-lived jawn-web proxy (pid 1538, started 00:43) holds an expired session, so a fresh
+    traced host on the box now gets 401 for the page, the bundle and every XHR. No valid live
+    start-menu trace is possible on the box until the desktop view is restarted (or its login
+    renewed). The 13:29–13:43 runs above loaded and ran the page, so the lapse came later.
+  - **Analysis of Cyra's `/tmp/trace-after.log`:** the `[xhr] value is not callable [at startMenuRender
+    <- at <anonymous>x4 <- at l]` line is emitted in pump turn 325's XHR phase; the `[jobs] heap
+    budget exceeded; script stopped (heap_objects=2,000,000 heap_bytes=174,458,874)` stop comes nine
+    turns later (turn 334). `engine/crates/jawn-web-host/src/page.rs:78-88` prints `error.stack`
+    lines in order, so the first frame is the error site: a **direct callee of `startMenuRender`**
+    was not callable at that moment. Every same-file helper it calls is defined in the bundle,
+    nothing shadows those names (`public/js/manager/manager/05_start_menu.js`), and `lazy.js:308-319`
+    shows the `jawnos_app_entry` stubs are real functions; the only cross-file callees are
+    `jawnosStartMenuPlace` (`taskbar.js`), `assistantIconInitializer` (chunk) and `taskbarDisplayer`
+    (`windows.js`) — the last two are now guarded (v0.1.8345). A half-done render while the
+    2M-object heap stop halts the script inside the XHR/click chain remains the best fit (job
+    00001049: DOM wrapper methods per node in `dom_bindings.rs`).
+  - **Follow-up to land (blocked today):** guard the last unguarded cross-file helper
+    (`jawnosStartMenuPlace`) in `startMenuRender` and `startMenuShowShipped`, add `t/2325` pinning
+    the guarded renders, then re-test on the box once worker X's `dom_bindings.rs` prototype fix
+    lands and the desktop proxy session is renewed.
 
 ### A11.2 live-host measurement — QA box v0.1.8340 (2026-12-31 14:01 EST, job 00000331, corr web-a112; partial: box only)
 

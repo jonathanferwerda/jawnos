@@ -326,7 +326,9 @@ function startMenuShowShipped(st, focus_on_open) {
 	var start_menu = $('#start_menu');
 	if (!start_menu.length || jawnosStartMenuOpen(start_menu)) { return false; }
 	start_menu.show();
-	jawnosStartMenuPlace();
+	// the panel stands even when taskbar.js has not defined the placer: a missing
+	// helper must not abort the open (job 00001034)
+	if (typeof jawnosStartMenuPlace == 'function') { jawnosStartMenuPlace(); }
 	st.attr('toggled', 'open');
 	jawnosStartMenuUnfold(start_menu, st);
 	if (focus_on_open) { startMenuFocusInitial(); }
@@ -366,8 +368,9 @@ function startMenuRender(html, st) {
 		if (slot.length) { slot.append(search); } else { $('#start_menu').append(search); }
 	}
 	if (typeof jawnosSearchPlace == 'function') { jawnosSearchPlace(); }
-	// the menu hangs from the button that opened it
-	jawnosStartMenuPlace();
+	// the menu hangs from the button that opened it; the placer is taskbar.js's,
+	// guarded like the other cross-file helpers here (job 00001034)
+	if (typeof jawnosStartMenuPlace == 'function') { jawnosStartMenuPlace(); }
 	startMenuListify();
 	if (kept_category) {
 		startMenuSelectCategory(kept_category);
