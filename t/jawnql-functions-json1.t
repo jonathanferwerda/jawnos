@@ -5,8 +5,9 @@
 #            JSON1 SQL dispatch over native JDoc DOCUMENT blobs and legacy JSON
 #            text in jawnql-functions::json_doc - is_jdoc detection, the
 #            sql_to_document/document_to_blob/doc_to_sql bridge, json_valid /
-#            json_type / json_extract / json_object / json_array /
-#            json_each_sql over both input forms with the SQLite fixture, and
+#            json_type / json_extract / json_array_length / json_object /
+#            json_array / json_each_sql over both input forms with the SQLite
+#            fixture, and
 #            the additive eval_scalar dispatch branches.
 
 use strict;
@@ -69,6 +70,7 @@ my %dispatch = (
 	'pub fn json_valid_sql\('   => 'json_valid_sql',
 	'pub fn json_type_sql\('    => 'json_type_sql',
 	'pub fn json_extract_sql\(' => 'json_extract_sql',
+	'pub fn json_array_length_sql\(' => 'json_array_length_sql',
 	'pub fn json_object_sql\('  => 'json_object_sql',
 	'pub fn json_array_sql\('   => 'json_array_sql',
 	'pub fn json_each_sql\('    => 'json_each_sql',
@@ -88,6 +90,8 @@ for my $needle (sort keys %dispatch) {
 like($lib_text, qr/json_doc::is_jdoc\(&args\[0\]\)/, 'json_valid branches on a native JDoc blob');
 like($lib_text, qr/json_doc::json_type_sql\(&args\[0\], path\)/, 'json_type branches to json_type_sql');
 like($lib_text, qr/json_doc::json_extract_sql\(&args\[0\], &refs\)/, 'json_extract branches to json_extract_sql');
+like($lib_text, qr/"json_array_length" =>/, 'json_array_length has an eval_scalar branch');
+like($lib_text, qr/json_doc::json_array_length_sql\(&args\[0\], path\.as_deref\(\)\)/, 'json_array_length dispatches legacy and native JSON');
 like($lib_text, qr/args\.iter\(\)\.any\(json_doc::is_jdoc\)/, 'json_object/json_array branch on a native JDoc argument');
 like($lib_text, qr/json_doc::json_object_sql\(&pairs\)/, 'json_object native dispatch');
 like($lib_text, qr/json_doc::json_array_sql\(args\)/, 'json_array native dispatch');

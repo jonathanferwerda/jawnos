@@ -6,8 +6,9 @@
 //! canonical JDoc v1 bytes (row type tag `0x0A`); legacy JSON text is a `TEXT`
 //! value. The helpers here recognise the native form ([`is_jdoc`]), convert
 //! between the SQLite storage classes and `jawnql_types::Value`, and dispatch
-//! JSON1 functions so `json_valid`, `json_type`, `json_extract`, `json_object`
-//! and `json_array` behave the same over native documents and legacy JSON text
+//! JSON1 functions so `json_valid`, `json_type`, `json_extract`,
+//! `json_array_length`, `json_object` and `json_array` behave the same over
+//! native documents and legacy JSON text
 //! (SQLite JSON1 semantics, verified against sqlite3 3.46.1 through
 //! `t/fixtures/jawnql-jdoc-json1.json`). `json_each` is table-valued in SQLite;
 //! [`json_each_sql`] returns its rows for both input forms for the executor to
@@ -232,6 +233,27 @@ pub fn json_array_sql(values: &[Value]) -> Result<Value, FuncError> {
     }
     let array = jdoc_ops::json_array(items);
     document_to_json_text(&array)
+}
+
+/// SQLite `json_array_length(value[, path])` over a native document or legacy
+/// JSON text. A missing path is SQL NULL; a present non-array value is 0;
+/// an array returns its element count.
+pub fn json_array_length_sql(
+    value: &Value,
+    path: Option<&str>,
+) -> Result<Value, FuncError> {
+    let doc = sql_to_document(value)?;
+    let target = match path {
+        Some(path) => match jdoc_ops::json_extract(&doc, path) {
+            Some(found) => found,
+            None => return Ok(Value::Null),
+        },
+        None => doc,
+    };
+    Ok(Value::Int(match target {
+        DocValue::Array(items) => items.len() as i64,
+        _ => 0,
+    }))
 }
 
 /// SQLite `json_each(value[, path])` rows over a native document or legacy
@@ -539,6 +561,63 @@ mod tests {
                 .unwrap_err()
                 .code(),
             "FUNC_INVALID_JSON"
+        );
+    }
+
+    #[test]
+    fn json_array_length_matches_sqlite_shapes_over_native_and_legacy() {
+        let legacy = |json: &str| Value::Text(json.to_string());
+        let cases: &[(&str, Option<&str>, i64)] = &[
+            ("[1,2,3]", None, 3),
+            ("{\"a\":[4,5]}", Some("$.a"), 2),
+            ("{\"a\":1}", Some("$.a"), 0),
+            ("{\"a\":{\"b\":[]}}", Some("$.a.b"), 0),
+            ("[1,[2,3]]", Some("$[1]"), 2),
+            ("{\"a\":1}", None, 0),
+            ("\"x\"", None, 0),
+            ("123", None, 0),
+            ("null", None, 0),
+        ];
+        for (json, path, expected) in cases {
+            let got_legacy = json_array_length_sql(&legacy(json), *path).unwrap();
+            let got_native = json_array_length_sql(&native(json), *path).unwrap();
+            assert_eq!(got_legacy, Value::Int(*expected), "legacy {json} {path:?}");
+            assert_eq!(got_native, Value::Int(*expected), "native {json} {path:?}");
+        }
+
+        assert_eq!(
+            json_array_length_sql(&legacy("{\"a\":1}"), Some("$.missing")).unwrap(),
+            Value::Null
+        );
+        assert!(matches!(
+            json_array_length_sql(&legacy("{broken"), None),
+            Err(FuncError::InvalidJson(_))
+        ));
+
+        let text = |s: &str| Value::Text(s.to_string());
+        assert_eq!(
+            crate::eval_scalar("json_array_length", &[Value::Null]).unwrap(),
+            Value::Null
+        );
+        assert_eq!(
+            crate::eval_scalar("json_array_length", &[text("[]"), Value::Null]).unwrap(),
+            Value::Null
+        );
+        assert_eq!(
+            crate::eval_scalar(
+                "json_array_length",
+                &[text("{\"a\":[4,5]}"), text("$.a")]
+            )
+            .unwrap(),
+            Value::Int(2)
+        );
+        assert_eq!(
+            crate::eval_scalar(
+                "json_array_length",
+                &[text("[1,[2,3]]"), text("$[1]")]
+            )
+            .unwrap(),
+            Value::Int(2)
         );
     }
 }

@@ -1270,6 +1270,14 @@ pub fn eval_scalar(name: &str, args: &[Value]) -> Result<Value, FuncError> {
             let items = args.iter().map(json_from_value).collect();
             Ok(Value::Text(Json::Array(items).serialize()))
         }
+        "json_array_length" => {
+            arity(&name, args, 1, 2)?;
+            if args.iter().any(|value| value.is_null()) {
+                return Ok(Value::Null);
+            }
+            let path = args.get(1).map(|value| value.to_text());
+            json_doc::json_array_length_sql(&args[0], path.as_deref())
+        }
         _ => Err(FuncError::UnknownFunction(name)),
     }
 }
