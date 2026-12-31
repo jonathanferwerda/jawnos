@@ -1435,7 +1435,7 @@ sub device_lister {
 					return $n;
 				}
 				if ($gb::remote->{$n->{'ip'}} ) {
-					my @rem = grep { $_->{'ip'} eq $n->{'ip'} } @{$remote_machines};
+					my @rem = grep { defined $_->{'ip'} && $_->{'ip'} eq $n->{'ip'} } @{$remote_machines};
 					$n->{'button'} = $rem[0]->{'buttons'};
 				}
 			}

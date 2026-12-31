@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # Ble2: extracted from subroutines.pl (package subs). Loaded on
@@ -676,6 +677,26 @@ sub ble_message_processor {
 	$log->error('BLE message fetch dispatch failed: ' . $@) if $@;
 }
 
+# How long to wait before starting the BLE listener again after it closed.
+# $uptime is how long the last child lived and $failures counts consecutive
+# closes that happened right after start (a token refusal or a broken bridge).
+# Returns (delay_seconds, log_once): a healthy run, or the first rapid close,
+# keeps the ordinary 30 s retry; a persistent refusal backs the retry off to a
+# long bounded interval so the log stops filling with one start and one
+# jawn-bt token error every 30 s. The second element is true while the streak
+# is backing off so the caller logs the diagnosis once.
+sub ble_listener_retry_delay {
+	my ($uptime, $failures) = @_;
+	$failures = 0 + ($failures || 0);
+	# A listener that ran a while before closing is a normal restart, and the
+	# first quick close still keeps the ordinary retry. Only a streak of closes
+	# right after start backs the retry off.
+	return (30, 0) if !defined $uptime || $uptime >= 30 || $failures <= 1;
+	my $delay = 300 * ($failures - 1);
+	$delay = 1800 if $delay > 1800;
+	return ($delay, 1);
+}
+
 sub ble_listener_start {
 	# One long-lived 'jawn-bt listen' child: every BLE message the daemon
 	# receives ends up in ble_message_processor(). Restarted if it dies.
@@ -789,6 +810,7 @@ sub ble_listener_start {
 		}
 	});
 	$gb::ble_listener->on(close => sub {
+		my ($runner, $exit_value) = @_;
 		$gb::ble_listener = undef;
 		if ($gb::ble_listener_guard_fired) {
 			$gb::ble_listener_guard_fired = 0;
@@ -797,9 +819,25 @@ sub ble_listener_start {
 			my @tail = &ring_tail(8);
 			$log->warn('BLE listener closed; last events: ' . join(' | ', @tail)) if @tail;
 		}
-		Mojo::IOLoop->timer(30 => sub { &ble_listener_start(); });
+		# An old or token-refusing jawn-bt companion closes right after it
+		# starts; the unconditional 30 s retry then restarted it forever and
+		# flooded the log. Count rapid closes and back off to a long retry,
+		# resetting on a healthy run so normal BLE behaviour is unchanged.
+		my $uptime = time - ($gb::ble_listener_started_at || 0);
+		$gb::ble_listener_failures = ($uptime >= 30) ? 0 : ($gb::ble_listener_failures || 0) + 1;
+		my ($delay, $backing_off) = &ble_listener_retry_delay($uptime, $gb::ble_listener_failures);
+		if ($uptime >= 30) { $gb::ble_listener_backoff_logged = 0; }
+		if ($backing_off && !$gb::ble_listener_backoff_logged) {
+			$gb::ble_listener_backoff_logged = 1;
+			$log->error('BLE listener closed right after start '
+				. $gb::ble_listener_failures . ' times in a row (exit '
+				. (defined $exit_value ? $exit_value : '?') . '); backing off to a retry every '
+				. $delay . 's - check the bridge token ($HOME/.jawn/ble.token) or update the app');
+		}
+		Mojo::IOLoop->timer($delay => sub { &ble_listener_start(); });
 	});
 	print "Starting BLE bridge listener\n";
+	$gb::ble_listener_started_at = time;
 	$gb::ble_listener->start({ program => $^X, program_args => [ $client, 'listen' ] });
 	return 1;
 }
