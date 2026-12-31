@@ -4696,3 +4696,142 @@ input was injected outside that slot.
 - **Measured (debug test build, dev box).** New regression `hiding_an_out_of_flow_layer_skips_the_full_layout_walk` in `engine/crates/jawn-web/tests/mousemove_hide_budget.rs`: a 400-row page plus a fixed layer takes a `163.8 ms` full rebuild against a `4.8 ms` hidden-layer patch, with `SceneCache::rebuild_count()` staying at 1 and the layer's paints gone from the retained scene. The existing `screensaver_hide_does_not_relayout_the_page` canvas-only budget stays green.
 - **Tests.** `cargo test --offline --manifest-path engine/Cargo.toml -p jawn-web --features jawnjs --test mousemove_hide_budget` (2 passed), `-p jawn-web-dom --lib` (385 passed), `-p jawn-web-host` (183 passed), `-p jawn-web --features jawnjs --test a47_real_page` (15 passed); `t/2300-jawn-web-screensaver-hide-budget.t`.
 - **Still open.** Showing a hidden out-of-flow layer (`display: none -> block`) and in-flow DOM changes still take the full layout walk; the live after-number on the QA box is recorded when its slot is free.
+## Job 00000996 — live QA-box click/scroll/dblclick + idle sample (2026-12-31)
+
+Live remainder of job 00000600, one coordinated slot on the Manjaro QA box (box
+order for this hour: Cyra 00000999, then Felicity 00000996, Jackson, then the
+fourth). Slot held 2026-12-31 13:29–13:53 EST (18:29–18:53 UTC); runs 1–4. Box at commit
+`70282a2ac` / v0.1.8327; staged `perl/web/jawn-web` built 12:31. No concurrent
+`cargo`/`rustc`. The persistent desktop host (pid 1644, child of the long-lived
+`jawnos-desktop --webview`) was left running untouched — 925,520 kB RSS /
+922,692 kB PSS at 13:31 UTC-5.
+
+### Run 1 — selector click on the toggle (18:29 UTC)
+
+`DISPLAY=:0 JAWN_WEB_TRACE=1 JAWN_WEB_TRACE_SLOW_MS=20
+JAWN_WEB_CLICK_SELECTOR='#start_menu_toggle' JAWN_WEB_CLICK_MS=9000` host on
+`http://127.0.0.1:46699/manager` with the live view HTML, 1366×738 X11 window on
+Xwayland `:0` (X=0, Y=30; found by `xdotool search --name JawnOS`).
+
+- **Before the click (5 s after map):** the screenshot OCR reads only the
+  screensaver clock (`Thu 12-31-2026 1:30:00pm`); the fresh view shows the
+  screensaver straight away (shared idle state).
+- **Click:** the selector eval at 8.88 s timed out on the busy page worker
+  (`click selector eval: page worker eval did not answer: timed out waiting on
+  channel`, the 2 s eval timeout at `engine/crates/jawn-web/src/bin/jawn_web.rs:1063`),
+  then the retry at 9 s resolved and injected the click at `1346,22` (the
+  top-right tile). While it waited, `pump turn=92 total_ms=5272.8 ... ws_ms=5194.0`
+  ran. The click line: `input events=2 queued_us=75318 layout_us=4721
+  layout_recomputes=1 layout_doc_us=1174 layout_boxes_us=2776 ... cursor_us=543
+  prepaint_us=75485`, followed by `click-to-frame_ms=4002.3`.
+- **Result:** the 11 s screenshot shows the desktop (OCR: `Programming | Radio |
+  shower | Tea` at y=43 are the timeline garments, desktop icons `Compute`,
+  `Recycle`); `compare -metric AE` vs before = **54,823 pixels**. The click
+  dismissed the screensaver, but the start menu did not open (run 4 confirms it;
+  job `00001034` has the cause).
+- **Latency:** the click itself handled in ~75 ms once taken, but the frame took
+  **4.0 s** because the page worker was inside a 5.2 s WebSocket pump turn
+  (`ws_ms=5194.0`); this is a fresh-view repeat of the job 00000983/00000948
+  queueing stall, not a pointer/wheel gap.
+- **Idle CPU/PSS of the fresh host (no input after the click):** 12–20 s after
+  start **64.8 % CPU** (one core), RSS 682,744 kB, PSS 679,511 kB, 3 threads;
+  32–42 s **85.7 % CPU**, RSS 991,080 kB, PSS 988,303 kB. The host is still
+  climbing towards the screensaver rAF cost (00000967) and its PSS reaches ~1 GB
+  within 42 s on a fresh host.
+
+### Run 2 — physical xdotool input: click, wheel, double-click (18:35 UTC)
+
+`JAWN_WEB_TRACE=1` host with no synthetic click; `xdotool` on the 1366×738 X11
+window (X=0, Y=30; `xdotool search --name JawnOS`):
+
+- move to `683,400` → `input events=1 ... dispatch_us=38484` (pointer move
+  dispatched).
+- click the start-menu toggle at `1346,22` → `input events=2 queued_us=174827 ...
+  click-to-frame_ms=3837.3`; dispatched, and the **start menu did not appear**.
+- six wheel notches at `1080,300` → `input events=13` (6 `PointerAxis` + 6 button-5
+  releases) `dispatch_us=271607` (~4–38 ms per event), `click-to-frame_ms=2391.9`.
+- click on the `#timeline` clothesline band at `400,62` (a garment) → `input
+  events=3 ... event_us=[34946, 132505, ...]` (press 35 ms, release 133 ms),
+  `click-to-frame_ms=2853.3`.
+- four wheel notches at `400,62` → `input events=8 ... dispatch_us=173899`;
+  **436,357 px changed** (43% of the window): the screen switched from the dark
+  timeline layout to the light-blue desk wallpaper (mean 0.21 → 0.64, accent
+  `#6EA8FE`). The X11 wheel buttons 4–7 → `PointerAxis` path works live.
+- double-click on the timeline garment at `400,62` (`xdotool click --repeat 2
+  --delay 80 1`) → `input events=4 queued_us=460473 ... event_us=[58878, ...,
+  58193, ...]`, `click-to-frame_ms=2980.1`; **0 px changed** (the `dblclick`
+  `nowResetter` did not visibly reset the time machine). Double-click on the
+  desktop canvas at `683,400` → `input events=5 ... click-to-frame_ms=4649.2`,
+  **0 px changed**.
+- idle CPU/PSS after the interactions: **100.6 % CPU** (one core), RSS 995,900 kB,
+  PSS 993,698 kB.
+
+### Run 3 — xdotool toggle click, then a desktop-canvas click (18:40 UTC)
+
+- move to `683,400` → `input events=1 ... dispatch_us=42859`.
+- toggle click at `1346,22` → `input events=2 ... click-to-frame_ms=3651.3`; the
+  screenshot 6 s later still showed no start menu (right-panel mean 0.2057 →
+  0.2145; OCR: timeline garments at y=43, desktop icons `Compute`/`Recycle`).
+- click at `850,100` (desktop canvas) → `input events=2 ... event_us=[117064, ...]
+  click-to-frame_ms=1357.7`; **437,696 px changed** (screen mean 0.213 → 0.645):
+  the screen switched to the same light-blue desk layout, so the click reached
+  the page.
+- no console error, exception or panic line in the trace log.
+
+### Run 4 — the host's own `JAWN_WEB_CLICK_SELECTOR='#start_menu_toggle'` every 3 s (18:42 UTC)
+
+`JAWN_WEB_CLICK_MS=12000 JAWN_WEB_CLICK_EVERY_MS=3000`, screenshots 1.5 s after the
+clicks at 12 s, 15 s and 18 s:
+
+- each click: `injected move at 1346,22`, `injected click at 1346,22`, `input
+  events=2 ... click-to-frame_ms=3680.4`.
+- the right-panel mean stayed **0.214529** in every screenshot (OCR of the right
+  panel: timeline garments `Programming`, `Radio`, `shower`, `Tea`, `water`) — the
+  start menu never opened, and after the click no pump turn logged `xhr_ms > 0.3`
+  (the `$.ajax('/manager/start_menu')` in `startMenuToggle`, at
+  `public/js/manager/manager/05_start_menu.js:287`, did not complete).
+- this matches job `00001034` (from Cyra's AFTER trace for 00000983): the click
+  runs `startMenuRender`, which logs `jawn-web: pump: [xhr] value is not callable
+  [at startMenuRender]` and then `jawn-web: pump: [jobs] heap budget exceeded;
+  script stopped`. The stopped script also explains why the later double-clicks
+  in run 2 produced no page-side effect.
+
+### Verdict (2026-12-31)
+
+- **Confirmed live working:** X11 pointer moves, clicks (press+release; the
+  desktop-canvas click switched to the desk layout, the garment click dispatched
+  its release handler in 133 ms) and wheel notches (buttons 4–7 → `PointerAxis`;
+  the timeline wheel panned the time machine and repainted the layout). No pointer
+  or wheel mapping gap in `engine/crates/jawn-ui` (`x11.rs:843-897`); no jawn-ui
+  change made.
+- **Not confirmed / blocked on job 00001034:** the start-menu toggle click is
+  dispatched but the menu does not open, because the page script stops after the
+  `[xhr] value is not callable at startMenuRender` and heap-budget-exceeded pump
+  errors; the canvas double-click handlers that would reset the time machine then
+  never run. Followed up in job 00001039 (parent 00000996) next to 00001034.
+- **Measured cost:** a fresh host on the QA box is **100 % of one core, PSS ~0.99 GB**
+  within ~45 s of start; click-to-frame **1.4–4.6 s** on the traced X11 host (the
+  page worker inside 0.3–5.2 s pump turns, `queued_us` 16–460 ms). Logs and
+  screenshots for runs 1–4 are `/tmp/qa996-*.log` and `/tmp/qa996-r{2,3,4}-*.png`
+  on the QA box.
+
+Prep commands for the slot:
+
+- `perl scripts/remote_machine.pl ssh <qa-box>`; confirm no other agent is running
+  (`pgrep -af 'jawn-web|jawnos-desktop'`), then `git -C ~/jawnos log -1` and
+  `CARGO_BUILD_JOBS=4 perl scripts/build_web.pl --if-stale` so `perl/web/jawn-web`
+  is staged for the trunk build.
+- Fresh authenticated Manager view at 1366×738 through the desktop shell
+  (`jawn_web_shell.login_session()` + loopback proxy), `JAWN_WEB_TRACE=1
+  JAWN_WEB_TRACE_SLOW_MS=20 DISPLAY=:0` on the X11 adapter, host run 30–60 s.
+- Interactions: the X11 adapter maps buttons 1/3 and wheel 4–7 to
+  `PointerButton`/`PointerAxis` (`engine/crates/jawn-ui/src/x11.rs:843-897`);
+  dblclick is two press+release cycles within 500 ms at the DOM layer.
+  Click `#start_menu_toggle`, a category chip and an app icon in the menu (app
+  list); wheel over the start-menu app list and the `#timeline` canvas;
+  double-click a timeline row/garment (`xdotool click --repeat 2 --delay 80 1`).
+- Watch CPU/PSS of the `jawn-web` host during the interactions and for ≥30 s idle
+  after the screensaver settles; record `pump turn=` trace lines and input lines
+  (`since_poll_ms/layout_us/dispatch_us/style_us/paint_us/present_us`).
+- Fix only a confirmed pointer/wheel/dblclick gap in `engine/crates/jawn-ui`
+  (coordinate with Zsofia before any `engine/crates/jawn-web-host` edit).
