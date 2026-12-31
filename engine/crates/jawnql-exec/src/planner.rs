@@ -1765,6 +1765,10 @@ mod tests {
         assert_eq!(rows, vec![vec![t("y")], vec![t("x")], vec![t("tool")]]);
         let rows = run("select c from items where a = 8", &shared);
         assert_eq!(rows, vec![vec![t("v")]]);
+        // Sort without LIMIT goes through materialize_borrowed, which now
+        // dispatches the same ordered equality seek.
+        let rows = run("select name from users where city = 'oslo' order by age desc", &[users()]);
+        assert_eq!(rows, vec![vec![t("cy")], vec![t("di")]]);
     }
 
     #[test]

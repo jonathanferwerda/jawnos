@@ -1147,10 +1147,23 @@ fn materialize_borrowed(
                 return Ok(None);
             };
             let table = find_table(tables, name)?;
+            let candidates = seek_subset(table, Some(predicate), true)?;
             let mut out = Vec::new();
-            for row in &table.rows {
-                if eval_scan_predicate(predicate, row, tables, bindings, outer)? {
-                    out.push(row.clone());
+            match candidates {
+                Some(idxs) => {
+                    for idx in idxs {
+                        let row = &table.rows[idx];
+                        if eval_scan_predicate(predicate, row, tables, bindings, outer)? {
+                            out.push(row.clone());
+                        }
+                    }
+                }
+                None => {
+                    for row in &table.rows {
+                        if eval_scan_predicate(predicate, row, tables, bindings, outer)? {
+                            out.push(row.clone());
+                        }
+                    }
                 }
             }
             Ok(Some((out, table.columns.len())))
@@ -1160,18 +1173,38 @@ fn materialize_borrowed(
                 return Ok(None);
             };
             let table = find_table(tables, name)?;
+            let candidates = seek_subset(table, predicate, true)?;
             let mut out = Vec::new();
-            for row in &table.rows {
-                if let Some(predicate) = predicate {
-                    if !eval_scan_predicate(predicate, row, tables, bindings, outer)? {
-                        continue;
+            match candidates {
+                Some(idxs) => {
+                    for idx in idxs {
+                        let row = &table.rows[idx];
+                        if let Some(predicate) = predicate {
+                            if !eval_scan_predicate(predicate, row, tables, bindings, outer)? {
+                                continue;
+                            }
+                        }
+                        let mut projected = Vec::with_capacity(exprs.len());
+                        for expr in exprs {
+                            projected.push(eval_expr_ctx(expr, row, tables, bindings, outer)?);
+                        }
+                        out.push(projected);
                     }
                 }
-                let mut projected = Vec::with_capacity(exprs.len());
-                for expr in exprs {
-                    projected.push(eval_expr_ctx(expr, row, tables, bindings, outer)?);
+                None => {
+                    for row in &table.rows {
+                        if let Some(predicate) = predicate {
+                            if !eval_scan_predicate(predicate, row, tables, bindings, outer)? {
+                                continue;
+                            }
+                        }
+                        let mut projected = Vec::with_capacity(exprs.len());
+                        for expr in exprs {
+                            projected.push(eval_expr_ctx(expr, row, tables, bindings, outer)?);
+                        }
+                        out.push(projected);
+                    }
                 }
-                out.push(projected);
             }
             Ok(Some((out, exprs.len())))
         }
