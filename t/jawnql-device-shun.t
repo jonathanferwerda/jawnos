@@ -355,6 +355,25 @@ is($export->{'count'}, scalar @vals, 'export count matches non-comment lines');
         'manager start eagerly regenerates the device shun snapshot');
 }
 
+# --- ticket and websocket gate: the session gate refuses a shunned device ----
+# Part33 authentication_passer restores the websocket session with ws_plain_auth
+# for /manager/ws, /mail/ws and /observer/ws before the gate reads it, and the
+# gate denies an approved session whose device is no longer active — which
+# device_active() makes false for an active shun.
+{
+    my $part33 = '';
+    {
+        open(my $pf, '<', root() . '/lib/JawnOS/Manager/Part33.pm') or die "read Part33.pm: $!";
+        local $/;
+        $part33 = <$pf>;
+        close $pf;
+    }
+    like($part33, qr{/\(\?:mail\|manager\|observer\)/ws\\z}, 'the session gate recognises the mail/manager/observer websocket routes');
+    like($part33, qr/ws_plain_auth\(\$c\)/, 'the websocket routes restore the session before the gate reads it');
+    like($part33, qr/session_principal_active\(\$person_uuid, \$device_uuid\)/, 'the gate checks session_principal_active (device_active -> shun)');
+    like($part33, qr/\$authentication = 'revoked'/, 'an inactive principal (shunned device) is revoked');
+}
+
 # --- Configure Dev lost/stolen actions, routes, template, JS and help --------
 # Job 00000791: the Dev panel's Report lost / Report stolen / Clear shun and
 # the stolen -> Revoke permanently / Rotate house key escalation, with the
