@@ -5,6 +5,9 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8222 - docs gate: accept the restager test pins for manager_misc3, Run.pm and the jawnql build test
+- jawnql build test: check the shared restager for the jawnql gate
+- restage changed rust programs after a pull: one shared restager for every pull path
 - v0.1.8221 - downloads: the app release names 0.118.627 (jawnos-app-1625-0.118.627.apk)
 - v0.1.8220 - automatic build from 26df408e78
 - v0.1.8219 - jawnql S3: planner/catalog DDL constraints (TEMP, WITHOUT ROWID, STRICT, table/column constraints) Records DDL constraint metadata in jawnql-planner (TableOptions, TableConstraintDef, ColumnConstraintMeta), lowers parsed constraints in apply_ddl and validates the SQLite shapes. Planner tests pin lowering and refusals. Jawn-Job: 00000938
