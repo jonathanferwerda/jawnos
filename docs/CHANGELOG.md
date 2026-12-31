@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8288 - jawnql S9: accepted reason for the jawnql_query.pl UTF-8 layer branch
+- jawnql S9: declare UTF-8 output layer in scripts/jawnql_query.pl (unblocks t/2289)
 - v0.1.8287 - Keep the claims/jobs board current: read inline Jawn-Job markers on landed commits
 - v0.1.8286 - IDE Claims Progress: compact root cards, recency sort, Not done default, modal detail
 - v0.1.8285 - claims relay: wait 60s for a congested board host instead of 400ing at 10s; panel poll never overlaps
