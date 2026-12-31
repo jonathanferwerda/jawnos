@@ -2210,6 +2210,15 @@ pub struct SceneCache {
     rebuilds: usize,
 }
 
+/// One prepared paint job from `SceneCache::prepare_frame`: a snapshot of the
+/// retained scene for an off-thread raster worker (job 00000948).
+pub enum PreparedFrame {
+    /// Repaint the whole frame from this scene.
+    Full(Scene),
+    /// Repaint only `damage`; the target keeps pixels outside it.
+    Damage { scene: Scene, damage: Rect },
+}
+
 impl SceneCache {
     pub fn new() -> SceneCache {
         SceneCache::default()
@@ -2300,29 +2309,24 @@ impl SceneCache {
         &self.cached.as_ref().unwrap().4
     }
 
-    /// Paint `page` into `frame`, reusing the cached scene and repainting only
-    /// damaged regions when only canvases changed since the last paint. A DOM
-    /// mutation, stylesheet change or resize lays the page out again and paints
-    /// the whole frame. Returns true when `frame` changed.
-    pub fn paint_frame(
+    /// Prepare the next frame's scene without touching a `FrameBuffer`: `None`
+    /// when nothing changed. The caller owns the snapshot and may rasterize it
+    /// on another thread, keeping DOM/JS/style/layout on the owning thread.
+    pub fn prepare_frame(
         &mut self,
         page: &mut Page,
         width: i32,
         height: i32,
-        frame: &mut FrameBuffer,
-    ) -> bool {
+    ) -> Option<PreparedFrame> {
         let width = width.max(1);
         let height = height.max(1);
         Self::sync_style(page);
         if self.needs_rebuild(page, width, height) {
             self.rebuild(page, width, height);
-            if frame.width() != width as u32 || frame.height() != height as u32 {
-                *frame = FrameBuffer::new(width as u32, height as u32);
-            }
             let scene = &mut self.cached.as_mut().unwrap().4;
-            scene.paint(frame);
+            let snapshot = scene.clone();
             let _ = scene.take_damage();
-            return true;
+            return Some(PreparedFrame::Full(snapshot));
         }
         page.take_invalidation();
         let generation = page.canvases.generation();
@@ -2343,13 +2347,43 @@ impl SceneCache {
             Some((_, _, _, _, scene)) => scene.take_damage(),
             None => None,
         };
-        if let Some(damage) = damage {
-            if let Some((_, _, _, _, scene)) = self.cached.as_ref() {
-                scene.paint_damage(frame, damage);
+        damage.and_then(|damage| {
+            self.cached
+                .as_ref()
+                .map(|(_, _, _, _, scene)| PreparedFrame::Damage {
+                    scene: scene.clone(),
+                    damage,
+                })
+        })
+    }
+
+    /// Paint `page` into `frame`, reusing the cached scene and repainting only
+    /// damaged regions when only canvases changed since the last paint. A DOM
+    /// mutation, stylesheet change or resize lays the page out again and paints
+    /// the whole frame. Returns true when `frame` changed.
+    pub fn paint_frame(
+        &mut self,
+        page: &mut Page,
+        width: i32,
+        height: i32,
+        frame: &mut FrameBuffer,
+    ) -> bool {
+        let width = width.max(1);
+        let height = height.max(1);
+        match self.prepare_frame(page, width, height) {
+            Some(PreparedFrame::Full(scene)) => {
+                if frame.width() != width as u32 || frame.height() != height as u32 {
+                    *frame = FrameBuffer::new(width as u32, height as u32);
+                }
+                scene.paint(frame);
+                true
             }
-            return true;
+            Some(PreparedFrame::Damage { scene, damage }) => {
+                scene.paint_damage(frame, damage);
+                true
+            }
+            None => false,
         }
-        false
     }
 }
 

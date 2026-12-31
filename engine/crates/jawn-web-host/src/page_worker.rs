@@ -16,7 +16,7 @@ use jawn_ui::{Cursor, FrameBuffer, InputEvent};
 
 use crate::{
     device_sink_command, host_page_policy, layout_element_boxes, select_runtime, CommandAudioSink,
-    JsValue, LineRouteTransport, Page, PagePolicy, PumpProfile, SceneCache,
+    JsValue, LineRouteTransport, Page, PagePolicy, PreparedFrame, PumpProfile, SceneCache,
 };
 
 fn unix_ms() -> u64 {
@@ -134,6 +134,7 @@ struct WorkerSync {
     audio_running: bool,
     ready: bool,
     thread_id: Option<std::thread::ThreadId>,
+    page_os_tid: Option<i64>,
     error: Option<String>,
     #[cfg(unix)]
     wake_writer: Option<std::os::unix::net::UnixStream>,
@@ -153,6 +154,7 @@ impl Default for WorkerSync {
             audio_running: false,
             ready: false,
             thread_id: None,
+            page_os_tid: None,
             error: None,
             #[cfg(unix)]
             wake_writer: None,
@@ -168,11 +170,130 @@ fn wake_host(sync: &mut WorkerSync) {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn current_os_tid() -> Option<i64> {
+    Some(unsafe { libc::syscall(libc::SYS_gettid) } as i64)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn current_os_tid() -> Option<i64> {
+    None
+}
+
+struct RasterJob {
+    prepared: PreparedFrame,
+    width: u32,
+    height: u32,
+}
+
+struct RasterQueue {
+    job: Option<RasterJob>,
+    shutdown: bool,
+    os_tid: Option<i64>,
+}
+
+/// The off-thread rasterizer (job 00000948): the page thread prepares a scene
+/// snapshot and submits it; this thread paints pixels so DOM/JS/style/layout
+/// stay on the page thread while the paint/raster phase runs in parallel.
+#[derive(Clone)]
+struct RasterHandle {
+    queue: Arc<(Mutex<RasterQueue>, Condvar)>,
+}
+
+impl RasterHandle {
+    fn submit(&self, prepared: PreparedFrame, width: u32, height: u32) {
+        let (lock, cv) = &*self.queue;
+        if let Ok(mut queue) = lock.lock() {
+            queue.job = Some(RasterJob {
+                prepared,
+                width,
+                height,
+            });
+            cv.notify_one();
+        }
+    }
+
+    fn os_tid(&self) -> Option<i64> {
+        let (lock, _) = &*self.queue;
+        lock.lock().ok().and_then(|queue| queue.os_tid)
+    }
+
+    fn shutdown_signal(&self) {
+        let (lock, cv) = &*self.queue;
+        if let Ok(mut queue) = lock.lock() {
+            queue.shutdown = true;
+            cv.notify_all();
+        }
+    }
+}
+
+fn spawn_raster_thread(
+    frames: Arc<(Mutex<WorkerSync>, Condvar)>,
+) -> (RasterHandle, Option<JoinHandle<()>>) {
+    let queue = Arc::new((
+        Mutex::new(RasterQueue {
+            job: None,
+            shutdown: false,
+            os_tid: None,
+        }),
+        Condvar::new(),
+    ));
+    let handle = RasterHandle {
+        queue: Arc::clone(&queue),
+    };
+    let thread_queue = Arc::clone(&queue);
+    let join = thread::Builder::new()
+        .name("jawn-web-raster".to_string())
+        .spawn(move || {
+            let tid = current_os_tid();
+            if let Ok(mut q) = thread_queue.0.lock() {
+                q.os_tid = tid;
+            }
+            let mut frame = FrameBuffer::new(1, 1);
+            loop {
+                let job = {
+                    let (lock, cv) = &*thread_queue;
+                    let mut q = lock.lock().unwrap_or_else(|p| p.into_inner());
+                    loop {
+                        if let Some(job) = q.job.take() {
+                            break Some(job);
+                        }
+                        if q.shutdown {
+                            break None;
+                        }
+                        q = cv.wait(q).unwrap_or_else(|p| p.into_inner());
+                    }
+                };
+                let Some(job) = job else { break };
+                if frame.width() != job.width || frame.height() != job.height {
+                    frame = FrameBuffer::new(job.width, job.height);
+                }
+                match job.prepared {
+                    PreparedFrame::Full(scene) => scene.paint(&mut frame),
+                    PreparedFrame::Damage { scene, damage } => {
+                        scene.paint_damage(&mut frame, damage)
+                    }
+                }
+                let snapshot = Arc::new(frame.clone());
+                let (lock, cv) = &*frames;
+                if let Ok(mut sync) = lock.lock() {
+                    sync.frame = Some(snapshot);
+                    wake_host(&mut sync);
+                    cv.notify_all();
+                }
+            }
+        })
+        .ok();
+    (handle, join)
+}
+
 /// Handle to a running [`PageWorker`]. All methods are non-blocking except
 /// [`PageWorker::wait_ready`] and [`PageWorker::eval`].
 pub struct PageWorker {
     shared: Arc<(Mutex<WorkerSync>, Condvar)>,
     join: Option<JoinHandle<()>>,
+    raster: RasterHandle,
+    raster_join: Option<JoinHandle<()>>,
     #[cfg(unix)]
     wake_reader: Option<std::os::unix::net::UnixStream>,
 }
@@ -199,13 +320,17 @@ impl PageWorker {
             }
         }
         let thread_shared = Arc::clone(&shared);
+        let (raster, raster_join) = spawn_raster_thread(Arc::clone(&shared));
+        let thread_raster = raster.clone();
         let join = thread::Builder::new()
             .name("jawn-web-page".to_string())
-            .spawn(move || run_worker(config, thread_shared))
+            .spawn(move || run_worker(config, thread_shared, thread_raster))
             .ok();
         PageWorker {
             shared,
             join,
+            raster,
+            raster_join,
             #[cfg(unix)]
             wake_reader,
         }
@@ -312,6 +437,17 @@ impl PageWorker {
         lock.lock().ok().and_then(|sync| sync.thread_id)
     }
 
+    /// The Linux OS tid of the page worker thread (job 00000948 CPU probes).
+    pub fn page_os_tid(&self) -> Option<i64> {
+        let (lock, _) = &*self.shared;
+        lock.lock().ok().and_then(|sync| sync.page_os_tid)
+    }
+
+    /// The Linux OS tid of the raster worker thread (job 00000948).
+    pub fn raster_os_tid(&self) -> Option<i64> {
+        self.raster.os_tid()
+    }
+
     /// Wait until the worker has parsed the page and produced its first frame.
     pub fn wait_ready(&self, timeout: Duration) -> Result<(), String> {
         let (lock, cv) = &*self.shared;
@@ -347,6 +483,10 @@ impl PageWorker {
         if let Some(join) = self.join.take() {
             let _ = join.join();
         }
+        self.raster.shutdown_signal();
+        if let Some(join) = self.raster_join.take() {
+            let _ = join.join();
+        }
     }
 }
 
@@ -356,8 +496,8 @@ impl Drop for PageWorker {
     }
 }
 
-fn run_worker(config: PageWorkerConfig, shared: Arc<(Mutex<WorkerSync>, Condvar)>) {
-    if let Err(error) = worker_main(&config, &shared) {
+fn run_worker(config: PageWorkerConfig, shared: Arc<(Mutex<WorkerSync>, Condvar)>, raster: RasterHandle) {
+    if let Err(error) = worker_main(&config, &shared, &raster) {
         let (lock, cv) = &*shared;
         if let Ok(mut sync) = lock.lock() {
             sync.error = Some(error);
@@ -396,7 +536,14 @@ fn publish_state(
 fn worker_main(
     config: &PageWorkerConfig,
     shared: &Arc<(Mutex<WorkerSync>, Condvar)>,
+    raster: &RasterHandle,
 ) -> Result<(), String> {
+    {
+        let (lock, _) = &**shared;
+        if let Ok(mut sync) = lock.lock() {
+            sync.page_os_tid = current_os_tid();
+        }
+    }
     let mut js_runtime = match select_runtime(Some(config.runtime.as_str())) {
         Ok(runtime) => runtime,
         Err(error) => return Err(format!("{error}")),
@@ -612,10 +759,10 @@ fn worker_main(
                 width = new_width;
                 height = new_height;
                 page.set_viewport(width as i32, height as i32);
-                frame = FrameBuffer::new(width, height);
-                retained.paint_frame(&mut page, width as i32, height as i32, &mut frame);
-                let snapshot = Arc::new(frame.clone());
-                publish_state(shared, &page, Some(&snapshot), None);
+                if let Some(prepared) = retained.prepare_frame(&mut page, width as i32, height as i32) {
+                    raster.submit(prepared, width, height);
+                }
+                publish_state(shared, &page, None, None);
             }
             continue;
         }
@@ -654,10 +801,11 @@ fn worker_main(
                     if invalidation.style {
                         page.refresh_styles();
                     }
-                    retained.paint_frame(&mut page, w, h, &mut frame);
-                    let snapshot = Arc::new(frame.clone());
+                    if let Some(prepared) = retained.prepare_frame(&mut page, w, h) {
+                        raster.submit(prepared, width, height);
+                    }
                     paint_us = paint_start.elapsed().as_micros() as u64;
-                    publish_state(shared, &page, Some(&snapshot), None);
+                    publish_state(shared, &page, None, None);
                 } else {
                     let _ = page.take_invalidation();
                 }
@@ -668,7 +816,7 @@ fn worker_main(
                     .map(|(_, queued)| queued.elapsed().as_micros() as u64)
                     .unwrap_or(0);
                 eprintln!(
-                    "jawn-web trace: input events={} queued_us={} layout_us={} dispatch_us={} paint_us={}",
+                    "jawn-web trace: input events={} queued_us={} layout_us={} dispatch_us={} prepaint_us={}",
                     inputs.len(),
                     queued_us,
                     layout_us,
@@ -728,10 +876,11 @@ fn worker_main(
                 if invalidation.style {
                     page.refresh_styles();
                 }
-                retained.paint_frame(&mut page, width as i32, height as i32, &mut frame);
+                if let Some(prepared) = retained.prepare_frame(&mut page, width as i32, height as i32) {
+                    raster.submit(prepared, width, height);
+                }
                 paint_us = paint_start.elapsed().as_micros() as u64;
-                let snapshot = Arc::new(frame.clone());
-                publish_state(shared, &page, Some(&snapshot), None);
+                publish_state(shared, &page, None, None);
             } else {
                 publish_state(shared, &page, None, None);
             }
@@ -739,7 +888,7 @@ fn worker_main(
                 trace_turns += 1;
                 if config.trace && turn.total_us >= config.trace_slow_ms * 1000 {
                     eprintln!(
-                        "jawn-web trace: pump turn={} total_ms={:.1} anim_ms={:.1} xhr_ms={:.1} ws_ms={:.1} timers_ms={:.1} timers={} raf_ms={:.1} raf={} jobs_ms={:.1} gc_ms={:.1} dynamic_ms={:.1} passes={} slow_timer={} slow_timer_ms={:.1} slow_timer_interval={} paint_ms={:.1} next_wakeup_ms={:?}",
+                        "jawn-web trace: pump turn={} total_ms={:.1} anim_ms={:.1} xhr_ms={:.1} ws_ms={:.1} timers_ms={:.1} timers={} raf_ms={:.1} raf={} jobs_ms={:.1} gc_ms={:.1} dynamic_ms={:.1} passes={} slow_timer={} slow_timer_ms={:.1} slow_timer_interval={} prepaint_ms={:.1} next_wakeup_ms={:?}",
                         trace_turns,
                         turn.total_us as f64 / 1000.0,
                         turn.animation_us as f64 / 1000.0,

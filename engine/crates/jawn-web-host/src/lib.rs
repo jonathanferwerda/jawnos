@@ -47,5 +47,5 @@ mod exports;
 mod page;
 
 pub use exports::*;
-pub use page::{ASYNC_POLL_MS, DATE_COMPAT_JS, Page, ProfileBundleCounts, PumpProfile, SceneCache, render_html};
+pub use page::{ASYNC_POLL_MS, DATE_COMPAT_JS, Page, PreparedFrame, ProfileBundleCounts, PumpProfile, SceneCache, render_html};
 pub use page_worker::{PageWorker, PageWorkerConfig};

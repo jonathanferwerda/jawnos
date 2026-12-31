@@ -607,3 +607,114 @@ fn page_worker_runs_js_on_its_own_thread_and_prioritizes_input() {
     worker.shutdown();
 }
 
+#[cfg(target_os = "linux")]
+fn thread_cpu_ticks(tid: i64) -> Option<u64> {
+    let data = std::fs::read_to_string(format!("/proc/self/task/{tid}/stat")).ok()?;
+    let tail = data.rsplit(')').next()?;
+    let fields: Vec<&str> = tail.split_whitespace().collect();
+    let utime: u64 = fields.get(11)?.parse().ok()?;
+    let stime: u64 = fields.get(12)?.parse().ok()?;
+    Some(utime + stime)
+}
+
+#[test]
+fn raster_worker_moves_paint_off_the_page_thread_and_keeps_click_latency_bounded() {
+    use jawn_web::{PageWorker, PageWorkerConfig};
+    use std::time::Instant;
+
+    const PAGE: &str = r#"<html><body style="margin:0">
+<div id="big" style="width:640px;height:480px;background:#112233"></div>
+<div id="hit" style="position:fixed;left:0;top:0;width:80px;height:80px;background:#ff0000"></div>
+<script>
+  globalThis.__clicked = 0;
+  var n = 0;
+  function frame() {
+    n = n + 1;
+    var el = document.getElementById('big');
+    el.style.background = (n % 2) ? '#113355' : '#553311';
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  document.getElementById('hit').addEventListener('click', function () { globalThis.__clicked = 1; });
+</script></body></html>"#;
+    let mut config = PageWorkerConfig::new(
+        PAGE.to_string(),
+        "https://box.jawnos.test/manager".to_string(),
+        "jawnjs".to_string(),
+        true,
+        false,
+        640,
+        480,
+    );
+    config.max_callbacks_per_slice = 1;
+    let mut worker = PageWorker::spawn(config);
+    worker.wait_ready(Duration::from_secs(20)).expect("worker ready");
+    std::thread::sleep(Duration::from_millis(120));
+    let page_tid = worker.page_os_tid();
+    let raster_tid = worker.raster_os_tid();
+    assert_ne!(page_tid, raster_tid, "paint runs on its own raster thread");
+    #[cfg(target_os = "linux")]
+    let before = (
+        page_tid.and_then(thread_cpu_ticks).unwrap_or(0),
+        raster_tid.and_then(thread_cpu_ticks).unwrap_or(0),
+    );
+
+    // Click-to-paint budget under the synthetic animation load: the click is
+    // serviced between pump slices and the raster thread paints the frame.
+    let started = Instant::now();
+    for pressed in [true, false] {
+        worker.send_input(jawn_ui::InputEvent::PointerButton {
+            x: 10,
+            y: 10,
+            button: jawn_ui::PointerButton::Left,
+            pressed,
+        });
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut clicked = false;
+    let mut painted = false;
+    while Instant::now() < deadline {
+        if !clicked {
+            clicked = worker
+                .eval("String(globalThis.__clicked)", Duration::from_millis(500))
+                .unwrap_or_default()
+                == "1";
+        }
+        if clicked && worker.take_frame().is_some() {
+            painted = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let click_to_paint_ms = started.elapsed().as_millis();
+    assert!(clicked, "the click handler did not run under load");
+    assert!(painted, "no frame was painted after the click");
+    assert!(
+        click_to_paint_ms <= 500,
+        "click-to-paint {click_to_paint_ms} ms over the 500 ms budget"
+    );
+    eprintln!("p2 click-to-paint budget: {click_to_paint_ms} ms");
+
+    #[cfg(target_os = "linux")]
+    {
+        std::thread::sleep(Duration::from_millis(400));
+        let after = (
+            page_tid.and_then(thread_cpu_ticks).unwrap_or(0),
+            raster_tid.and_then(thread_cpu_ticks).unwrap_or(0),
+        );
+        let page_ticks = after.0.saturating_sub(before.0);
+        let raster_ticks = after.1.saturating_sub(before.1);
+        eprintln!("p2 per-thread CPU ticks: page={page_ticks} raster={raster_ticks}");
+        assert!(
+            page_tid.is_some() && raster_tid.is_some(),
+            "OS tids are reported on Linux"
+        );
+        assert!(page_ticks > 0, "the page thread did the DOM/JS work");
+        assert!(
+            raster_ticks > 0,
+            "the raster thread did the paint work off the page thread"
+        );
+    }
+    worker.shutdown();
+}
+
