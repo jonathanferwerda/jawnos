@@ -77,18 +77,22 @@ path stays authoritative and byte-identical when the flag is off.
 - **Binary resolution:** `$ENV{JAWNOS_UTILITY_BIN}`, else
   `perl/jawn-utility/jawn-utility`, else `engine/target/release/jawn-utility`,
   else `engine/target/debug/jawn-utility`.
-- **What runs:** each tick `utility_runner` builds a JSON-safe copy of the
-  machine row with the caller-policy overrides applied (`git_sync` cadence,
-  navigation pace, phone-saver stretch), calls `plan`, and takes its per-job
-  `effective_seconds`/`due_ms` to update `%utility_slots` (the clock-step-back
-  clamp and `remote_machine_sync` nudge stay in Perl). The pass cap, the
-  sorted visit order and the gate-verdict slot refund stay in Perl too: the
+- **What runs (compact tick, F14):** the persistent bridge caches the machine
+  row under a schedule key (`utility_rust_schedule_key`: pools, `last_change`,
+  and every job's toggle/interval/group). The row is sent only when that key
+  changes; each tick sends one small `due` line with `now`, `pass_cap`, the
+  policy (`phone_saver`, sync cadence, navigation pace) and any anchor deltas
+  (`[name, last_run, last_attempt]`), and the bridge answers only the
+  effective/due deltas (`[name, ms]`). The runner takes those per-job values
+  straight from the maps and skips its own Perl pool/policy/due planning when
+  the core planned the tick (the navigation `gps_pace` export, the
+  clock-step-back clamp and the `remote_machine_sync` nudge stay in Perl). The
+  pass cap, sorted visit order and gate-verdict slot refund stay in Perl: the
   plan's `selected`/`pending` is capped without knowing a watcher returns its
-  slot, so gating on it would delay a job the Perl loop starts in the same
-  tick after a refund. After a job finishes it calls `apply-run` and copies
-  the stamped fields (`last_attempt`, `last_run`, `last_runtime`, `last_cpu`,
-  `last_runtimes`, `last_cpus`, `runtime_avg`, `cpu_avg`, `last_effect`) back
-  into the row.
+  slot. After a job finishes, a compact `apply-run` (`key`, `name`, `run`)
+  stamps the cached job in place and returns only the stamped fields, which
+  are copied into the row. Without a bridge the full single-shot `plan`
+  request is used; any failure falls back to the Perl loop.
 - **Fallback:** with the flag off, or on a missing/non-zero binary, bad JSON
   or a `plan`/`apply-run` error, the runner logs once and runs the existing
   Perl loop unchanged without stopping a job.
@@ -350,7 +354,10 @@ migrations and each job's status when the flag is on (`misc/utility_rust_core`
 / `JAWNOS_UTILITY_RUST`):
 
 - **One `adopt` row call per tick** (`utility_rust_adopt_row` in
-  `perl/utility_jobs.pl`) carries the machine row, the built-in defaults and the
+  `perl/utility_jobs.pl`), skipped when its input signature (the row's
+  schedule key + `last_change`, the defaults, the legacy row) is unchanged
+  since the last successful call (F14: ~5 us on a steady tick). It carries the
+  machine row, the built-in defaults and the
   matching device-type row (the legacy carry-over) and asks for `relay_ungroup`,
   `clothesline`, `navigation`, `merge_defaults` and (when a legacy row exists)
   `inherit`. The response's mutated job fields are copied into the live row in
@@ -366,12 +373,11 @@ migrations and each job's status when the flag is on (`misc/utility_rust_core`
 - **Device-row prune** (`utility_rust_prune`) calls the adopt `prune` op with a
   JSON-safe copy of the controls tree and deletes the removed device-type rows
   from the live tree; the Perl prune runs only when the core did not run.
-- **Per-job status** (`utility_rust_status`) asks the adopt `status` op
-  (`now_ms`, `last_run_ms`, `effective_seconds`) for each switched-on job with a
-  whole-second pace. A fractional pace (e.g. the 0.5 s `websocket` job) keeps
-  the Perl comparison because the adopt `status` op takes an integer
-  `effective_seconds`; the first core failure disables the Rust status for the
-  rest of that tick and the Perl comparison takes over.
+- **Per-job status** stays in Perl since F14: the good/bad status is the
+  trivial `now - last_run > effective * 5 * 1000` comparison in the
+  controller loop and asking the core per job cost one round trip each.
+  `utility_rust_status` (the adopt `status` op) remains as a helper (a
+  fractional pace keeps the Perl comparison either way).
 - **Fallback:** flag off spawns nothing and runs the Perl path unchanged; a
   missing or failing core logs once (`utility rust core: adopt failed or is
   missing; using the Perl schedule`) and the Perl migrations, prune and status
@@ -404,16 +410,24 @@ compares the Rust cutover with the Perl controller for every utility job:
   with the flag on as with it off;
 - the fingerprint over the full row matches.
 
-Measured on dev over the 34-job row (JSON bridge child, `perl` 5.38, idle box):
+Measured on dev over the 34-job row (JSON bridge child, `perl` 5.38, dev box).
+F14 replaced the per-tick full-row `plan`/`adopt`/per-status calls with the
+compact cached-schedule protocol, the cached adopt signature and Perl-side
+status arithmetic:
 
 | piece | Perl in-process | Rust bridge | ratio |
 |---|---|---|---|
-| `plan` per tick | ~0.35 ms | ~2.5 ms | ~7x |
-| per-tick cutover (`plan` + `adopt` row + 29 whole-second `status` calls) | ~0.30 ms | ~6.2 ms | ~21x |
+| `due` tick (34 jobs) | ~0.30 ms | ~0.28 ms | ~0.9x |
+| cached adopt check | — (Perl migrations) | ~0.005 ms | — |
+| cutover per tick (`due` + adopt + statuses) | ~0.32 ms | ~0.43 ms wall / ~0.30 ms cpu | ~1.3x wall, ~1.0x cpu |
+| full runner tick, two watcher jobs due every tick | ~0.55 ms | ~1.07 ms (one `due` + two compact `apply-run`) | ~1.9x |
+| `plan` single-shot (audit/fallback shape) | ~0.30 ms | ~2.5 ms | ~8x |
 
-So the cutover is exact but not yet cheaper: the cost is the per-tick JSON
-round trips (the row encoded twice plus one small call per status), not the
-model. The flag stays opt-in; for better CPU/time the follow-up is a compact
-single-call protocol (send the row only when it changes or batch plan + status
-into one line) or an in-process FFI binding — either can bring the tick under
-the Perl model cost.
+The model work per tick now lands at the Perl in-process cost: the 0.28 ms
+`due` round trip replaces the 0.30 ms Perl planning loop, the adopt check is a
+cached signature, and the statuses never leave Perl. A tick that starts no job
+costs one small line each way; each finished job adds one compact `apply-run`
+line (~0.2 ms), so a tick that starts two watchers is ~1.9x the flag-off tick.
+The flag stays opt-in; an in-process FFI binding (or folding `apply-run` into
+an end-of-tick batch) is the remaining step if active ticks must drop below
+the Perl loop.

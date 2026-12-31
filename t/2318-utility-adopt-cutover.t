@@ -179,7 +179,8 @@ my $reset = sub {
 # --- source pins: the controller calls the helpers behind the flag ----------
 like($src, qr/my \$rust_migrated = 0;/, 'utility_controller tracks whether the Rust migrations ran');
 like($src, qr/&utility_rust_adopt_row\(\$controls->\{\$signatorial\}/, 'utility_controller calls utility_rust_adopt_row on the machine row');
-like($src, qr/&utility_rust_status\(\$now, \$gb::timeouts->\{\$t\}->\{'last_run'\}, \$effective\)/, 'utility_controller asks the core for each job status');
+like($src, qr/\$status = \(\$now - \$gb::timeouts->\{\$t\}->\{'last_run'\} > \$effective \* 5 \* 1000\) \? 'bad' : 'good'/, 'utility_controller keeps the per-job status arithmetic in Perl (no per-job RPC, Slice F14)');
+unlike($src, qr/&utility_rust_status\(\$now,/, 'the controller does not call utility_rust_status per job');
 like($src, qr/&utility_rust_prune\(\$controls, \\\@gb::device_types, \$gb::utility_defaults\)/, 'utility_controller asks the core for the device-row prune');
 like($src, qr/if \(!\$rust_migrated\) \{/, 'the Perl row migrations are skipped only when the Rust migrations ran');
 like($src, qr/if \(!\$rust_pruned\) \{/, 'the Perl device-row prune is skipped only when the Rust prune ran');

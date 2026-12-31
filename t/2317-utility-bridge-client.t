@@ -97,6 +97,21 @@ sub logline {
 }
 sub respond {
 	my ($m, $req) = @_;
+	if ($m eq 'schedule') {
+		return encode_json({ ok => JSON::PP::true, key => ($req->{'key'} // 'k'), jobs => 1 });
+	}
+	if ($m eq 'due') {
+		open my $f, '<', $plan_path or exit 3;
+		my $txt = do { local $/; <$f> };
+		close $f;
+		my $p = eval { decode_json($txt) } || {};
+		my (@eff, @due);
+		for my $j (@{$p->{'jobs'} || []}) {
+			push @eff, [ $j->{'name'}, int(($j->{'effective_seconds'} || 0) * 1000 + 0.5) ];
+			push @due, [ $j->{'name'}, $j->{'due_ms'} || 0 ];
+		}
+		return encode_json({ ok => JSON::PP::true, eff => \@eff, due => \@due });
+	}
 	if ($m eq 'plan') {
 		open my $f, '<', $plan_path or exit 3;
 		my $txt = do { local $/; <$f> };
@@ -206,7 +221,8 @@ my $logger = bless { store => $logs }, 'T2317Log';
 	ok(!-e $off_log, 'flag off spawns no bridge or single-shot child');
 	is(scalar(keys %{"${pkg}::utility_rust_bridge"}), 0, 'flag off leaves no bridge handle');
 
-	# Flag on: plan and apply-run go over ONE child, its responses parsed.
+	# Flag on: the compact tick (schedule + due) and both apply-runs go over ONE
+	# child, its responses parsed.
 	my $plan_path = "$stub_dir/plan.json";
 	my $ref = reference_plan(make_row({}), $NOW, 2);
 	write_file($plan_path, encode_json($ref));
@@ -232,13 +248,13 @@ my $logger = bless { store => $logs }, 'T2317Log';
 	is($row_on->{'alpha'}{'runtime_avg'}, 424242, 'the bridged apply-run response is parsed and copied back');
 	my @on_lines = grep { length } split /\n/, (-e $on_log ? read_file($on_log) : '');
 	my @on_parsed = map { [ split / /, $_ ] } @on_lines;
-	is(scalar(@on_parsed), 3, 'plan + two apply-runs were served');
-	is_deeply([ map { $_->[0] } @on_parsed ], ['bridge', 'bridge', 'bridge'],
-		'all three requests went over the bridge, not single-shot');
-	is_deeply([ map { $_->[2] } @on_parsed ], ['plan', 'apply-run', 'apply-run'],
-		'plan then apply-run for each finished job');
+	is(scalar(@on_parsed), 4, 'schedule + due + two compact apply-runs were served');
+	is_deeply([ map { $_->[0] } @on_parsed ], ['bridge', 'bridge', 'bridge', 'bridge'],
+		'all four requests went over the bridge, not single-shot');
+	is_deeply([ map { $_->[2] } @on_parsed ], ['schedule', 'due', 'apply-run', 'apply-run'],
+		'schedule the row, due this tick, then apply-run for each finished job');
 	ok(scalar(keys %{ +{ map { $_->[1] => 1 } @on_parsed } }) == 1,
-		'all three used the same bridge child pid (one exec, reused)');
+		'all four used the same bridge child pid (one exec, reused)');
 
 	# A bridge that dies mid-session falls back to single-shot; the next call works.
 	my $die_log = "$stub_dir/die-calls.log";

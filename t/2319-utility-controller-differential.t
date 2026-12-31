@@ -308,7 +308,8 @@ SKIP: {
 		local *{"${pkg}::utility_cpu_ms"} = sub { return 0 };
 	}
 	my $run_side = sub {
-		my ($use_rust) = @_;
+		my ($use_rust, $tick_count) = @_;
+		$tick_count ||= 12;
 		local $ENV{'JAWNOS_UTILITY_RUST'} = $use_rust ? 'on' : '0';
 		local $ENV{'JAWNOS_UTILITY_BIN'} = $bin;
 		$CLOCK = $NOW;
@@ -344,19 +345,24 @@ SKIP: {
 		$gb::utility_adopted = 1;
 		$gb::utility_running = 1;
 		my @ticks;
-		for my $tick (1 .. 12) {
+		my @c0 = times();
+		my $t0 = Time::HiRes::time();
+		for my $tick (1 .. $tick_count) {
 			$ran = {};
 			runner_call();
-			push @ticks, { started => [ sort keys %{$ran} ], row => canon_row($row2) };
+			push @ticks, { started => [ sort keys %{$ran} ], row => canon_row($row2) } if $tick_count <= 12;
 			$CLOCK += 5000;
 		}
+		my $wall = Time::HiRes::time() - $t0;
+		my @c1 = times();
+		my $cpu = ($c1[0] + $c1[1]) - ($c0[0] + $c0[1]);
 		my $slots;
 		{
 			no strict 'refs';
 			$slots = $CANON->encode({ %{"${pkg}::utility_slots"} });
 		}
 		bridge_close();
-		return { ticks => \@ticks, slots => $slots };
+		return { ticks => \@ticks, slots => $slots, wall => $wall, cpu => $cpu, runs => $tick_count };
 	};
 	my $off = $run_side->(0);
 	my $on  = $run_side->(1);
@@ -366,6 +372,18 @@ SKIP: {
 	ok(scalar(keys %all_started) >= 5, 'runner: many utility functions ran across the ticks (' . scalar(keys %all_started) . ')');
 	my $ran_rows = grep { @{$_->{'started'}} } @{$off->{'ticks'}};
 	is($ran_rows, scalar(@{$off->{'ticks'}}), 'runner: every tick ran due work');
+	# Real runner tick cost: flag off (in-process Perl) vs flag on (compact bridge).
+	my $TICKS = 200;
+	my $t_off = $run_side->(0, $TICKS);
+	my $t_on  = $run_side->(1, $TICKS);
+	my $off_us = $t_off->{'wall'} / $TICKS * 1e6;
+	my $on_us  = $t_on->{'wall'} / $TICKS * 1e6;
+	my $off_cpu_us = $t_off->{'cpu'} / $TICKS * 1e6;
+	my $on_cpu_us  = $t_on->{'cpu'} / $TICKS * 1e6;
+	diag(sprintf('real runner tick over %d ticks (%d jobs): flag off %.1f us wall / %.1f us cpu; flag on %.1f us wall / %.1f us cpu (%.2fx wall, %.2fx cpu)',
+		$TICKS, scalar(@job_names), $off_us, $off_cpu_us, $on_us, $on_cpu_us,
+		$off_us ? $on_us / $off_us : 0, $off_cpu_us ? $on_cpu_us / $off_cpu_us : 0));
+	ok($on_us < $off_us * 3.0, 'flag-on runner tick stays within 3x the flag-off in-process tick (due + compact apply-run round trips, one bridge spawn)');
 }
 
 # --- 4. plan cost: Perl reference loop vs the bridged Rust binary ------------
@@ -399,14 +417,14 @@ SKIP: {
 	my $rust_us = $rust_wall / $N * 1e6;
 	my $perl_cpu_us = $perl_cpu / $N * 1e6;
 	my $rust_cpu_us = $rust_cpu / $N * 1e6;
-	diag(sprintf('plan cost per tick over %d jobs: perl %.1f us wall / %.1f us cpu; rust bridge %.1f us wall / %.1f us cpu (%.2fx wall, %.2fx cpu)',
+	diag(sprintf('full plan mode cost per tick over %d jobs: perl %.1f us wall / %.1f us cpu; rust single-shot-shape plan %.1f us wall / %.1f us cpu (%.2fx wall, %.2fx cpu)',
 		scalar(@job_names), $perl_us, $perl_cpu_us, $rust_us, $rust_cpu_us,
 		$perl_us ? $rust_us / $perl_us : 0, $perl_cpu_us ? $rust_cpu_us / $perl_cpu_us : 0));
 	ok($perl_us > 0 && $rust_us > 0, 'plan benchmark measured both paths');
 	ok($rust_us < 25_000, 'bridged rust plan stays under 25 ms per tick on the full job set');
 	ok($rust_cpu_us < 25_000, 'bridged rust plan cpu stays under 25 ms per tick on the full job set');
 
-	# --- 5. full flag-on per-tick cutover cost: plan + adopt row + statuses ----
+	# --- 5. full flag-on per-tick cutover cost: compact due + cached adopt -------
 	my $row2 = full_row();
 	my $defs2 = full_row();
 	my @on_jobs = grep { ($row2->{$_}->{'toggle'} // '') eq 'on' } grep { !/^__/ } keys %{$row2};
@@ -416,9 +434,14 @@ SKIP: {
 		$eff = ($row2->{$j}{'interval'} || 0) unless defined $eff;
 		push @statuses, [ $j, ($row2->{$j}{'last_run'} || 0), $eff ] if $eff > 0 && $eff == int($eff);
 	}
-	my $M = 50;
+	local *subs::sync_update_interval_get = sub { return 0 };
+	local *subs::navigation_pace = sub { return 0 };
+	local *subs::rightNow = sub { return $NOW };
+	my $plan_call = sub { no strict 'refs'; return &{"${pkg}::utility_rust_plan"}(@_) };
+	my $adopt_call = sub { no strict 'refs'; return &{"${pkg}::utility_rust_adopt_row"}(@_) };
+	my $M = 200;
 	my $perl_model_tick = sub {
-		my $plan = perl_plan($row2, $NOW, 2, $policy);
+		my $plan = perl_plan($row2, $NOW, 2);
 		my $bad = 0;
 		for my $s (@statuses) {
 			$bad++ if ($NOW - $s->[1] > $s->[2] * 5 * 1000);
@@ -431,22 +454,35 @@ SKIP: {
 	my @c1 = times();
 	my $perl_tick_wall = (Time::HiRes::time() - $t0) / $M * 1000;
 	my $perl_tick_cpu = ((($c1[0] + $c1[1]) - ($c0[0] + $c0[1])) * 1000) / $M;
-	# warm, then the flag-on path: one plan, one adopt row, one status per on job
-	rust_call('plan', { controls => { self => $row2 }, machine => 'self', now => $NOW, pass_cap => 2 });
+	# warm: schedule the row once and let adopt cache its signature on a migrated copy
+	my $plan_first = $plan_call->($row2, 2, 0);
+	die "rust compact plan failed" unless ref $plan_first eq 'HASH' && $plan_first->{'ok'};
+	my $rowA = full_row();
+	$adopt_call->($rowA, { defaults => $defs2, now => $NOW });
 	@c0 = times();
 	$t0 = Time::HiRes::time();
 	for my $it (1 .. $M) {
-		rust_call('plan', { controls => { self => $row2 }, machine => 'self', now => $NOW, pass_cap => 2, policy => $policy });
-		{ no strict 'refs'; &{"${pkg}::utility_rust_adopt_row"}($row2, { defaults => $defs2, now => $NOW }); }
+		my $res = $plan_call->($row2, 2, 0);
+		die "rust compact plan failed" unless ref $res eq 'HASH' && $res->{'ok'};
+		$adopt_call->($rowA, { defaults => $defs2, now => $NOW });
+		my $bad = 0;
 		for my $s (@statuses) {
-			{ no strict 'refs'; &{"${pkg}::utility_rust_status"}($NOW, $s->[1], $s->[2]); }
+			$bad++ if ($NOW - $s->[1] > $s->[2] * 5 * 1000);
 		}
 	}
 	@c1 = times();
 	my $rust_tick_wall = (Time::HiRes::time() - $t0) / $M * 1000;
 	my $rust_tick_cpu = ((($c1[0] + $c1[1]) - ($c0[0] + $c0[1])) * 1000) / $M;
+	# split: plan round trip alone, then the cached adopt check alone
+	my $t1 = Time::HiRes::time();
+	$plan_call->($row2, 2, 0) for 1 .. $M;
+	my $plan_only_ms = (Time::HiRes::time() - $t1) / $M * 1000;
+	$t1 = Time::HiRes::time();
+	$adopt_call->($rowA, { defaults => $defs2, now => $NOW }) for 1 .. $M;
+	my $adopt_only_ms = (Time::HiRes::time() - $t1) / $M * 1000;
 	bridge_close();
-	diag(sprintf('flag-on per-tick cutover cost over %d jobs (%d statuses): perl in-process model %.3f ms wall / %.3f ms cpu; rust bridge %.2f ms wall / %.2f ms cpu (%.1fx)',
+	diag(sprintf('  split: plan round trip %.3f ms, cached adopt check %.3f ms per tick', $plan_only_ms, $adopt_only_ms));
+	diag(sprintf('flag-on per-tick cutover cost over %d jobs (%d statuses, compact due + cached adopt): perl in-process model %.3f ms wall / %.3f ms cpu; rust bridge %.3f ms wall / %.3f ms cpu (%.2fx)',
 		scalar(@on_jobs) + 1, scalar(@statuses), $perl_tick_wall, $perl_tick_cpu, $rust_tick_wall, $rust_tick_cpu,
 		$perl_tick_wall ? $rust_tick_wall / $perl_tick_wall : 0));
 	ok($rust_tick_wall > 0 && $perl_tick_wall > 0, 'per-tick cutover benchmark measured both paths');

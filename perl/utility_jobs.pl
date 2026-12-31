@@ -124,6 +124,16 @@ sub utility_gate_verdict {
 # binary missing or erroring, the Perl loop stays authoritative: nothing
 # changes and no job is stopped.
 our $utility_rust_noted;
+# Compact per-tick cutover (Slice F14): the schedule key the persistent bridge
+# last cached, the anchors it holds, the effective/due maps it last sent and
+# the last adopt input signature.
+our $utility_rust_sched_key;
+our %utility_rust_sent_anchor;
+my %utility_rust_eff;
+my %utility_rust_due;
+our $utility_rust_adopt_sig;
+# Schedule-key cache: the row ref, its last_change and the key computed for it.
+our $utility_rust_key_cache;
 
 sub utility_rust_enabled {
 	my $env = $ENV{'JAWNOS_UTILITY_RUST'};
@@ -260,6 +270,7 @@ sub utility_rust_bridge_note {
 }
 
 sub utility_rust_bridge_close {
+	&utility_rust_sched_reset();
 	return unless %utility_rust_bridge;
 	my $owner = $utility_rust_bridge{'owner'};
 	my $in = $utility_rust_bridge{'in'};
@@ -308,19 +319,21 @@ sub utility_rust_bridge_readline {
 	my ($handle, $timeout) = @_;
 	my $out = $handle->{'out'};
 	return undef unless $out;
-	while (1) {
-		if (defined $handle->{'buf'} && $handle->{'buf'} =~ s/^(.*?)\n//s) {
-			return $1;
-		}
-		my $rin = '';
-		vec($rin, fileno($out), 1) = 1;
-		my $n = select(my $rout = $rin, undef, undef, $timeout);
-		return undef unless $n && $n > 0;
-		my $chunk;
-		my $got = sysread($out, $chunk, 8192);
-		return undef unless defined $got && $got > 0;
-		$handle->{'buf'} = ($handle->{'buf'} // '') . $chunk;
+	if (defined $handle->{'buf'} && $handle->{'buf'} =~ s/^(.*?)\n//s) {
+		return $1;
 	}
+	my $line;
+	my $ok = eval {
+		local $SIG{ALRM} = sub { die "bridge read timeout\n" };
+		alarm($timeout || $utility_rust_bridge_timeout || 5);
+		$line = readline($out);
+		alarm(0);
+		1;
+	};
+	alarm(0);
+	return undef unless $ok && defined $line;
+	$line =~ s/\r?\n\z//;
+	return $line;
 }
 
 sub utility_rust_bridge_call {
@@ -335,14 +348,46 @@ sub utility_rust_bridge_call {
 	my $in = $handle->{'in'};
 	my $ok = eval {
 		local $SIG{PIPE} = 'IGNORE';
-		print {$in} $json, "\n";
-		$in->flush;
-		1;
+		my $line = "$json\n";
+		my $off = 0;
+		while ($off < length $line) {
+			my $n = syswrite($in, $line, length($line) - $off, $off);
+			last unless defined $n && $n > 0;
+			$off += $n;
+		}
+		$off == length($line) ? 1 : 0;
 	};
 	return undef unless $ok;
 	my $line = &utility_rust_bridge_readline($handle, $utility_rust_bridge_timeout);
 	return undef unless defined $line;
 	my $decoded = eval { decode_json($line) };
+	return undef if $@ || !defined $decoded;
+	return $decoded;
+}
+
+# Send one already-built JSON line (with its newline) over the bridge and
+# decode the one-line answer. Used by the compact `due` tick, which builds
+# its ~180-byte request by concatenation to skip the hash and encoder cost.
+sub utility_rust_bridge_send {
+	my ($line, $timeout) = @_;
+	my $handle = &utility_rust_bridge();
+	return undef unless $handle;
+	my $in = $handle->{'in'};
+	my $ok = eval {
+		local $SIG{PIPE} = 'IGNORE';
+		my $off = 0;
+		my $len = length $line;
+		while ($off < $len) {
+			my $n = syswrite($in, $line, $len - $off, $off);
+			last unless defined $n && $n > 0;
+			$off += $n;
+		}
+		$off == $len ? 1 : 0;
+	};
+	return undef unless $ok;
+	my $resp = &utility_rust_bridge_readline($handle, $timeout);
+	return undef unless defined $resp;
+	my $decoded = eval { decode_json($resp) };
 	return undef if $@ || !defined $decoded;
 	return $decoded;
 }
@@ -376,13 +421,53 @@ sub utility_rust_note_fallback {
 	if ($log) { $log->info($line) } else { print STDERR "$line\n" }
 }
 
-# Ask the Rust core to plan this tick. Returns the decoded plan (jobs,
-# selected, pending) or undef to fall back to the Perl loop. Only the jobs
-# with a subroutine and toggle on are callable; plan takes the callable set
-# because the stored row carries no subroutines.
-sub utility_rust_plan {
+# The compact per-tick cutover (Slice F14): the persistent bridge caches the
+# machine row under a schedule key derived from the row's config (toggles,
+# intervals, groups, pools, last_change) and answers each tick from it, with
+# only the anchors that moved sent as a delta. The row is shipped again only
+# when the key changes; a config-only idle tick is one small line each way.
+sub utility_rust_schedule_key {
+	my ($row) = @_;
+	my $lc = (ref $row->{'__settings'} eq 'HASH') ? ($row->{'__settings'}->{'last_change'} // '') : '';
+	my $cache = $utility_rust_key_cache;
+	return $cache->{'key'} if $cache && $cache->{'row'} == $row && $cache->{'lc'} eq "$lc";
+	my @parts;
+	my $groups = $row->{'__batch_groups'};
+	push @parts, 'bg=' . (ref $groups ? (eval { encode_json(&utility_rust_data($groups)) } // '') : '');
+	foreach my $t (sort keys %{$row}) {
+		next if $t =~ /^__/;
+		my $u = $row->{$t};
+		next unless ref $u eq 'HASH';
+		push @parts, join(':', $t, ($u->{'toggle'} // ''), ($u->{'interval'} // ''), ($u->{'group'} // ''));
+	}
+	my $key = md5_sum(join("\n", @parts));
+	$utility_rust_key_cache = { row => $row, lc => "$lc", key => $key };
+	return $key;
+}
+
+sub utility_rust_anchor_map {
+	my ($row) = @_;
+	my %anchors;
+	foreach my $t (sort keys %{$row}) {
+		next if $t =~ /^__/;
+		my $u = $row->{$t};
+		next unless ref $u eq 'HASH';
+		$anchors{$t} = [ ($u->{'last_run'} || 0), ($u->{'last_attempt'} || 0) ];
+	}
+	return \%anchors;
+}
+
+sub utility_rust_sched_reset {
+	$utility_rust_sched_key = undef;
+	%utility_rust_sent_anchor = ();
+	%utility_rust_eff = ();
+	%utility_rust_due = ();
+}
+
+# Full single-shot plan fallback (the pre-F14 request shape), used when the
+# persistent bridge is not available so a one-off call still answers.
+sub utility_rust_plan_single {
 	my ($row, $pass_cap, $phone_saver) = @_;
-	return undef unless &utility_rust_enabled();
 	my $policy_row = &utility_rust_row($row, {
 		phone_saver => $phone_saver,
 		git_sync_interval => &subs::sync_update_interval_get(),
@@ -406,18 +491,116 @@ sub utility_rust_plan {
 		&utility_rust_note_fallback('plan');
 		return undef;
 	}
-	return $response;
+	%utility_rust_eff = ();
+	%utility_rust_due = ();
+	foreach my $rj (@{$response->{'jobs'}}) {
+		next unless ref $rj eq 'HASH' && defined $rj->{'name'};
+		$utility_rust_eff{$rj->{'name'}} = int(($rj->{'effective_seconds'} || 0) * 1000 + 0.5);
+		$utility_rust_due{$rj->{'name'}} = $rj->{'due_ms'} || 0 if defined $rj->{'due_ms'};
+	}
+	return { ok => 1 };
+}
+
+# Ask the Rust core for this tick: the cached schedule (sent only when the
+# config key changes) plus the anchor deltas, answered as one compact line of
+# [name, effective_ms, due_ms] triples. Falls back to the single-shot plan
+# when no bridge is up, then to undef (the Perl loop) on any failure.
+sub utility_rust_plan {
+	my ($row, $pass_cap, $phone_saver) = @_;
+	return undef unless &utility_rust_enabled();
+	my $bridge = &utility_rust_bridge();
+	return &utility_rust_plan_single($row, $pass_cap, $phone_saver) unless $bridge;
+	my $key = &utility_rust_schedule_key($row);
+	if (!defined $utility_rust_sched_key || $utility_rust_sched_key ne $key) {
+		my $scheduled = &utility_rust_bridge_call('schedule', {
+			key => $key,
+			row => &utility_rust_data($row),
+		});
+		if (ref $scheduled ne 'HASH' || !$scheduled->{'ok'}) {
+			&utility_rust_bridge_close();
+			$utility_rust_bridge_off = 1;
+			&utility_rust_bridge_note('schedule');
+			&utility_rust_sched_reset();
+			return &utility_rust_plan_single($row, $pass_cap, $phone_saver);
+		}
+		$utility_rust_sched_key = $key;
+		my $anchors = &utility_rust_anchor_map($row);
+		%utility_rust_sent_anchor = %{$anchors};
+		%utility_rust_eff = ();
+		%utility_rust_due = ();
+	}
+	my @deltas;
+	foreach my $t (sort keys %{$row}) {
+		next if $t =~ /^__/;
+		my $u = $row->{$t};
+		next unless ref $u eq 'HASH';
+		my $lr = $u->{'last_run'} || 0;
+		my $la = $u->{'last_attempt'} || 0;
+		my $sent = $utility_rust_sent_anchor{$t};
+		if (!$sent || $sent->[0] != $lr || $sent->[1] != $la) {
+			push @deltas, [ $t, $lr, $la ];
+			$utility_rust_sent_anchor{$t} = [ $lr, $la ];
+		}
+	}
+	my $psave = $phone_saver ? 1 : 0;
+	my $sync = int(&subs::sync_update_interval_get() || 0);
+	my $nav = int(&subs::navigation_pace() || 0);
+	my $now_ms = int(&subs::rightNow() || 0);
+	my $deltas_json = @deltas ? ', "anchors":' . encode_json(\@deltas) : '';
+	my $line = '{"mode":"due","key":"' . $key . '","now":' . $now_ms
+		. ',"pass_cap":' . int($pass_cap || 0)
+		. ',"policy":{"phone_saver":' . $psave
+		. ',"sync_cadence_seconds":' . $sync
+		. ',"navigation_pace_seconds":' . $nav . '}'
+		. $deltas_json . "}\n";
+	my $response = &utility_rust_bridge_send($line);
+	if (ref $response ne 'HASH' || !$response->{'ok'}
+		|| ref $response->{'eff'} ne 'ARRAY' || ref $response->{'due'} ne 'ARRAY') {
+		&utility_rust_bridge_close();
+		$utility_rust_bridge_off = 1;
+		&utility_rust_bridge_note('due');
+		&utility_rust_sched_reset();
+		return &utility_rust_plan_single($row, $pass_cap, $phone_saver);
+	}
+	foreach my $pair (@{$response->{'eff'}}) {
+		next unless ref $pair eq 'ARRAY' && defined $pair->[0];
+		$utility_rust_eff{$pair->[0]} = $pair->[1] || 0;
+	}
+	foreach my $pair (@{$response->{'due'}}) {
+		next unless ref $pair eq 'ARRAY' && defined $pair->[0];
+		$utility_rust_due{$pair->[0]} = $pair->[1] || 0;
+	}
+	return { ok => 1 };
 }
 
 # Apply one finished run to a job row through the Rust core and copy its
 # stamps back into the Perl row. Returns 1 when the core stamped the job, 0
-# when it failed (the runner then keeps the Perl stamps).
+# when it failed (the runner then keeps the Perl stamps). With a cached
+# schedule the request carries only the job name and run (`key`/`name`), the
+# bridge stamps the cached job in place and answers only the stamped fields
+# (Slice F14); otherwise the whole job object is sent single-shot.
 sub utility_rust_apply_run {
-	my ($u, $run) = @_;
-	my $stamped = &utility_rust_call('apply-run', {
-		job => &utility_rust_data($u),
-		run => $run,
-	});
+	my ($u, $run, $name) = @_;
+	my $stamped;
+	if (defined $name && defined $utility_rust_sched_key && !$utility_rust_bridge_off) {
+		$stamped = &utility_rust_bridge_call('apply-run', {
+			key => $utility_rust_sched_key,
+			name => $name,
+			run => $run,
+		});
+		if (ref $stamped ne 'HASH') {
+			&utility_rust_bridge_close();
+			$utility_rust_bridge_off = 1;
+			&utility_rust_bridge_note('apply-run');
+			&utility_rust_sched_reset();
+		}
+	}
+	if (ref $stamped ne 'HASH') {
+		$stamped = &utility_rust_call('apply-run', {
+			job => &utility_rust_data($u),
+			run => $run,
+		});
+	}
 	if (ref $stamped ne 'HASH') {
 		&utility_rust_note_fallback('apply-run');
 		return 0;
@@ -425,6 +608,9 @@ sub utility_rust_apply_run {
 	foreach my $key (qw(last_attempt last_run last_runtime last_cpu last_runtimes last_cpus runtime_avg cpu_avg last_effect)) {
 		next unless exists $stamped->{$key};
 		$u->{$key} = $stamped->{$key};
+	}
+	if (defined $name && defined $utility_rust_sched_key) {
+		$utility_rust_sent_anchor{$name} = [ ($u->{'last_run'} || 0), ($u->{'last_attempt'} || 0) ];
 	}
 	return 1;
 }
@@ -467,16 +653,52 @@ sub utility_rust_copy_job {
 	return $changed;
 }
 
+# The adopt input signature (Slice F14): the migration result depends only on
+# the row's config (the same signature the schedule key uses) plus the
+# defaults and the legacy row. Those two are cached by hash identity (holding
+# the reference so the address cannot be reused), so a steady tick hashes only
+# the machine row.
+our %utility_rust_sig_cache;
+sub utility_rust_map_sig {
+	my ($map) = @_;
+	return '' unless ref $map eq 'HASH';
+	my $addr = 0 + $map;
+	my $entry = $utility_rust_sig_cache{$addr};
+	return $entry->[1] if $entry && $entry->[0] == $map;
+	my @parts;
+	for my $t (sort keys %{$map}) {
+		next if $t =~ /^__/;
+		my $u = $map->{$t};
+		next unless ref $u eq 'HASH';
+		push @parts, join(':', $t, ($u->{'toggle'} // ''), ($u->{'interval'} // ''), ($u->{'group'} // ''));
+	}
+	my $sig = md5_sum(join("\n", @parts));
+	$utility_rust_sig_cache{$addr} = [ $map, $sig ];
+	return $sig;
+}
+
+sub utility_rust_adopt_sig {
+	my ($row, $defaults, $legacy) = @_;
+	my $lc = (ref $row->{'__settings'} eq 'HASH') ? ($row->{'__settings'}->{'last_change'} // '') : '';
+	return &utility_rust_schedule_key($row) . '|lc=' . $lc . '|'
+		. &utility_rust_map_sig($defaults) . '|' . &utility_rust_map_sig($legacy);
+}
+
 # Run the Rust core's `adopt` row migrations on this machine row and apply its
 # answer back in place. Returns ($ran, $changed): $ran is 1 when the core
-# answered (even with nothing to change) and 0 when the flag is off or the
-# call failed (the caller then runs the Perl migrations unchanged).
+# answered (or the same unchanged input was already migrated in this process)
+# and 0 when the flag is off or the call failed (the caller then runs the Perl
+# migrations unchanged).
 sub utility_rust_adopt_row {
 	my ($row, $opts) = @_;
 	$opts ||= {};
 	return (0, 0) unless ref $row eq 'HASH' && &utility_rust_enabled();
 	my $defaults = ref $opts->{'defaults'} eq 'HASH' ? $opts->{'defaults'} : undef;
 	my $legacy = ref $opts->{'legacy'} eq 'HASH' ? $opts->{'legacy'} : undef;
+	my $sig = &utility_rust_adopt_sig($row, $defaults, $legacy);
+	if (defined $utility_rust_adopt_sig && $utility_rust_adopt_sig eq $sig) {
+		return (1, 0);
+	}
 	my $request = {
 		row => &utility_rust_data($row),
 		defaults => ($defaults ? &utility_rust_data($defaults) : {}),
@@ -490,6 +712,7 @@ sub utility_rust_adopt_row {
 	my $response = &utility_rust_call('adopt', $request);
 	if (ref $response ne 'HASH' || ref $response->{'row'} ne 'HASH') {
 		&utility_rust_note_fallback('adopt');
+		$utility_rust_adopt_sig = undef;
 		return (0, 0);
 	}
 	my $rust_row = $response->{'row'};
@@ -524,6 +747,8 @@ sub utility_rust_adopt_row {
 		$row->{'__settings'}->{'last_change'} = $opts->{'now'} if defined $opts->{'now'};
 		$changed = 1;
 	}
+	$utility_rust_adopt_sig = &utility_rust_adopt_sig($row, $defaults, $legacy);
+	$utility_rust_key_cache = undef;
 	return (1, $changed ? 1 : 0);
 }
 
@@ -639,15 +864,10 @@ sub utility_runner() {
 	# missing or zero cap silently skipped every due job on every tick.
 	my $pass_cap = &subs::utility_pass_cap_value($utility_pass_cap);
 	# Optional cutover seam: let the Rust core plan this tick. When it is off
-	# or fails, these stay empty and the Perl loop plans exactly as before.
-	my %rust_jobs;
+	# or fails, $rust_plan is falsy and the Perl loop plans exactly as before.
+	# The core fills the per-job effective/due maps (compact deltas from the
+	# cached schedule, Slice F14) instead of a per-tick job list.
 	my $rust_plan = &utility_rust_plan($gb::timeouts, $pass_cap, $phone_saver);
-	if ($rust_plan) {
-		foreach my $rj (@{$rust_plan->{'jobs'} || []}) {
-			next unless ref $rj eq 'HASH' && defined $rj->{'name'};
-			$rust_jobs{$rj->{'name'}} = $rj;
-		}
-	}
 	# A job's next slot only ever moves by its interval. The old check measured
 	# the interval from the last completion, so every run started its interval
 	# late by its own duration plus the tick: a five-minute job slipped about
@@ -659,9 +879,27 @@ sub utility_runner() {
 		next if $t =~ /^__/;
 		my $u = $gb::timeouts->{$t};
 		next unless $u->{'subroutine'} && $u->{'toggle'} eq 'on';
+		my ($interval, $due_rust);
+		if ($rust_plan && exists $utility_rust_eff{$t}) {
+			# The Rust plan owns the pace, the caller policy and the slot grid this
+			# tick: take its effective pace and due slot instead of recomputing the
+			# Perl pool/policy path (Slice F14). The navigation gps_pace export and
+			# the remote_machine_sync nudge stay here.
+			$interval = ($utility_rust_eff{$t} || 0) / 1000;
+			$due_rust = $utility_rust_due{$t} if defined $utility_rust_due{$t};
+			if ($t eq 'navigation' && $interval > 0) {
+				my $pace = &subs::navigation_pace();
+				my $export = int($pace || $interval);
+				if (!defined $gb::gps_pace_exported || $gb::gps_pace_exported != $export) {
+					eval { write_file(&subs::home('~/.president/gps_pace'), $export); };
+					$gb::gps_pace_exported = $export;
+				}
+			}
+		}
+		else {
 		# A job in a batch pool runs on the pool's pace; one outside every pool
 		# keeps its own interval.
-		my $interval = &subs::batch_interval($gb::timeouts, $t);
+		$interval = &subs::batch_interval($gb::timeouts, $t);
 		$interval = $u->{'interval'} || 0 unless defined $interval;
 		# The Dev panel's check cadence is the one control for the code sync: it
 		# overrides the slow pool, so a worker can follow the trunk every 30
@@ -692,10 +930,6 @@ sub utility_runner() {
 			$interval = $interval * 4;
 			$interval = 300 if $interval < 300;
 		}
-		# The Rust plan resolved the same overridden pace; take its interval
-		# when it planned this tick (effective_seconds carries the pool pace).
-		if ($rust_jobs{$t} && ($rust_jobs{$t}->{'effective_seconds'} || 0) > 0) {
-			$interval = $rust_jobs{$t}->{'effective_seconds'};
 		}
 		next if $interval <= 0;
 		# read per job: another job in this same pass may have run for minutes
@@ -706,8 +940,8 @@ sub utility_runner() {
 			# last_run advances only on success, so a persisted attempt stamp also
 			# holds a failing utility to its interval instead of retrying every tick
 			my $due;
-			if ($rust_jobs{$t} && defined $rust_jobs{$t}->{'due_ms'}) {
-				$due = $rust_jobs{$t}->{'due_ms'};
+			if (defined $due_rust) {
+				$due = $due_rust;
 			}
 			else {
 				my $anchor = $u->{'last_run'} || 0;
@@ -796,7 +1030,7 @@ sub utility_runner() {
 				effect => (defined $effect && !ref $effect ? $effect : undef),
 				runtime_ms => ($run_elapsed >= 0 ? $run_elapsed : 0),
 				cpu_ms => $run_cpu,
-			});
+			}, $t);
 		}
 		unless ($rust_stamped) {
 			$u->{'last_runtime'} = $run_elapsed >= 0 ? $run_elapsed : 0;
@@ -1183,10 +1417,6 @@ sub utility_functions() {
 			my $now = &subs::rightNow();
 			my $writable = $dirty ? 1 : 0;
 			my $changed = 0;
-			# When the Rust core ran the migrations, it also answers each job's
-			# good/bad status (adopt mode's status op); a fractional pace or a core
-			# failure keeps the Perl comparison below for the rest of this tick.
-			my $rust_status_ok = $rust_migrated ? 1 : 0;
 			foreach my $t ( keys %{$controls->{$signatorial}} ) {
 				# private keys (__settings, __batch_groups) are not jobs
 				next if $t =~ /^__/;
@@ -1206,12 +1436,9 @@ sub utility_functions() {
 						my ($left, $right) = ($was->{$field}, $live->{$field});
 						$changed = 1 if (defined $left ? 1 : 0) != (defined $right ? 1 : 0) || (defined $left && "$left" ne "$right");
 					}
-					my $status;
-					if ($rust_status_ok && defined $effective && $effective > 0 && $effective == int($effective)) {
-						$status = &utility_rust_status($now, $gb::timeouts->{$t}->{'last_run'}, $effective);
-						$rust_status_ok = 0 if !defined $status;
-					}
-					$status = ($now - $gb::timeouts->{$t}->{'last_run'} > $effective * 5 * 1000) ? 'bad' : 'good' unless defined $status;
+					# The good/bad status is trivial arithmetic and stays in Perl:
+					# asking the core per job cost one round trip each (Slice F14).
+					my $status = ($now - $gb::timeouts->{$t}->{'last_run'} > $effective * 5 * 1000) ? 'bad' : 'good';
 					$controls->{$signatorial}->{$t}->{'status'} = $status;
 					$writable = 1;
 					$changed = 1 if ($old_status // '') ne ($controls->{$signatorial}->{$t}->{'status'} // '');
