@@ -66,6 +66,19 @@ like(read_file("$root/lib/JawnOS/Domain/CodeIndex.pm"),
 	is(&subs::code_index_tick({ repo => $tmp, path => $db }), 0, 'and the tick does nothing');
 	is($builds, 0, 'no build is started');
 
+	# A matching source fingerprint skips even when the commit moved: a
+	# docs-only landing does not rebuild the code index.
+	{
+		local *subs::code_index_source_fingerprint = sub { return 'fp-new' };
+		$report = { ok => 1, model => 'm1', indexed_commit => 'old',
+			chunker => $subs::CODE_INDEX_CHUNKER, source_fingerprint => 'fp-old' };
+		ok(&subs::code_index_due({ repo => $tmp, path => $db }),
+			'a changed source fingerprint makes the index due');
+		$report = { %$report, source_fingerprint => 'fp-new' };
+		ok(!&subs::code_index_due({ repo => $tmp, path => $db }),
+			'a matching source fingerprint skips a moved commit');
+	}
+
 	# A chunker change re-chunks once even on the indexed commit: the stored
 	# vectors are reused by their legacy hash, so it is not a re-embed.
 	$report = { ok => 1, model => 'm1', indexed_commit => 'new', chunker => '1' };
@@ -188,6 +201,27 @@ like(read_file("$root/lib/JawnOS/Domain/CodeIndex.pm"),
 	is(read_file("$tree/file.txt"), "one\n", 'the tree is at the requested commit');
 	$done->();
 	ok(!-d $tree, 'and the tree is removed after the build');
+}
+
+# --- a killed build's stale detached worktree is pruned ---------------------
+{
+	local %ENV = %ENV;
+	delete @ENV{qw(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR)};
+	my $repo = tempdir(CLEANUP => 1);
+	my $git = sub {
+		return system('git', '-C', $repo, '-c', 'user.name=index test',
+			'-c', 'user.email=email_test', @_);
+	};
+	$git->('init', '-q', '-b', 'main');
+	write_file("$repo/f.txt", "one\n");
+	$git->('add', 'f.txt');
+	is($git->('commit', '-q', '-m', 'one'), 0, 'the prune fixture commits');
+	my $stale = tempdir('jawn-code-index-XXXXXX', TMPDIR => 1, CLEANUP => 1);
+	$git->('worktree', 'add', '--quiet', '--detach', '--force', $stale, 'HEAD');
+	utime(time() - 900, time() - 900, $stale);
+	my $pruned = subs::_code_index_prune_temp_trees($repo);
+	is($pruned, 1, 'a stale detached index tree is pruned');
+	ok(!-d $stale, 'and its directory is removed');
 }
 
 # --- the Guide index rebuilds when its catalogue goes stale -----------------

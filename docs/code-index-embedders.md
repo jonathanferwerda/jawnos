@@ -19,7 +19,7 @@ model, builds an index, and scores a gold set.
 - **Corpus:** the coding surface from `@CODE_INDEX_DEFAULT` — `lib/`, `perl/`,
   `scripts/`, `engine/` (Rust; the web, video, audio and jawnql crates),
   `public/js/`, the firmware trees `jw/`, `jt/` and `jp/` (Arduino C++) and the
-  Android app `android/` (Java/Kotlin/C++), vendor/build pruned — plus
+  Android app `android/` (Java/Kotlin/C++, tests included), vendor/build pruned — plus
   one `job` chunk per claim-board job
   (`<git-common-dir>/agent-claims/jobs/*.json`, virtual path `job:<id>`,
   kind `job`), so a plain-words ask can surface an existing job instead of a
@@ -32,7 +32,7 @@ model, builds an index, and scores a gold set.
   samples a subtree or file list and leaves the job and message chunks out, and
   `--limit N` caps by whole files, keeping any file that holds a gold
   target; `--report` carries the current chunk count.
-- **Chunk text:** the shipped `code_index_chunk_file` (chunker 6) — one per
+- **Chunk text:** the shipped `code_index_chunk_file` (chunker 7) — one per
   top-level Perl `sub`, JS `function` (including `export`/arrow functions and
   class methods), Rust `fn`/`struct`/`enum`/`trait`/`type`/`mod`,
   Java/Kotlin class/interface/enum/object/record and method (`fun`), a
@@ -47,7 +47,11 @@ model, builds an index, and scores a gold set.
   literals, then the symbol words, then the path words, then comments — the
   adjacent doc, or, for a long (~400+ char) function with no adjacent doc, the
   regional comments from the preceding ~80 lines, so a short wrapper cannot
-  rank on borrowed words. Capped at **80 words**.
+  rank on borrowed words. Capped at **80 words**. A Perl forward declaration
+  (`sub name;`) has no chunk, and `lv_conf.h`/`sdkconfig.h` config headers are
+  pruned (the Manager declarations map was 841 empty chunks and the two LVGL
+  configs 871 macro chunks). Tests stay indexed (src/test, androidTest, engine
+  tests): their helpers are searchable by meaning too.
 - **Embedding cap:** 1,600 chars (`$CODE_INDEX_MAX_CHARS`), below the embedder's
   **512-token** window. The prompt block reads up to **10,000 chars** of the
   matched range (a longer range keeps a ~300-char tail), so a matched function
@@ -107,6 +111,22 @@ ids that disappeared. The `chunk_fts` mirror follows the same delta (or is
 filled from all current rows when it was created empty beside existing chunks).
 `chunk(name)` and `chunk(path, start)` carry indexes for by-name lookup and path
 filtering.
+
+A build also records a source fingerprint over the indexed files at the
+committed tree (`git ls-tree` blobs plus dirty/untracked source when the
+checkout itself is read). `code_index_due` compares it, so a docs-only landing,
+an app version bump or any file no chunk holds does not trigger a rebuild
+(older indexes without the fingerprint fall back to the commit). On a clean
+commit tree the build runs `git diff --name-only --no-renames base..target` and
+re-chunks only those files; unchanged rows stay in SQLite, so a same-commit
+job/message tick re-chunks no code and only embeds the changed job/message
+chunks. Measured 2026-12-30 on the 64,449-row live index: re-walking and
+hashing the 61,933 code chunks took 12.5 s user / 13.6 s wall and 313 MB RSS;
+a same-commit delta build took 4.3 s wall / 3.8 s user / 144 MB. The old
+Android app index (`android/scripts/code_index.pl`) is retired from the
+monorepo build: `app_build.pl` skips it in a linked worktree or when the house
+index is present, so a detached build cannot outlive its worktree and burn the
+local daemon.
 
 ## Ranking measurement (IDF + RRF)
 

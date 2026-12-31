@@ -228,14 +228,14 @@ my $built = eval { $json->decode($out) };
 ok($built && $built->{'ok'} && $built->{'fake'}, 'fake build reports ok/fake');
 ok($built && $built->{'count'} >= 3, 'fake build indexes class + methods + cpp');
 
-# A test source is searchable by name but is not in the semantic index: its
-# copies of the task's words were outranking the production code.
+# A test source is searchable by name and in the code index too: tests stay
+# in the coding surface so their helpers are reachable by meaning.
 {
 	require DBI;
 	my $dbh = DBI->connect("dbi:SQLite:dbname=$db", '', '', { RaiseError => 1, ReadOnly => 1 });
 	my ($tests) = $dbh->selectrow_array("select count(*) from chunk where path like '%/src/test/%'");
 	$dbh->disconnect;
-	is($tests, 0, 'a test source is not in the semantic index');
+	isnt($tests, 0, 'a test source is in the code index');
 
 	($out, $rc) = run($^X, $where, '--root', $root, 'WidgetServiceTest');
 	like($out, qr/class\tWidgetServiceTest\t/, 'the locator still finds a test by name');
@@ -245,7 +245,7 @@ ok($built && $built->{'count'} >= 3, 'fake build indexes class + methods + cpp')
 	close $efh;
 	($out, $rc) = run($^X, $index, '--root', $root, '--db', $db, '--build', '--fake-embed', '--if-due');
 	my $test_due = eval { $json->decode($out) };
-	ok($test_due && $test_due->{'skipped'}, 'editing a test does not make the index due');
+	ok($test_due && !$test_due->{'skipped'}, 'editing a test makes the index due');
 }
 
 ($out, $rc) = run($^X, $index, '--root', $root, '--db', $db, '--report');
@@ -384,6 +384,25 @@ make_path("$tmp/termux-api");
 ($out, $rc) = run($^X, $index, '--root', $root, '--report');
 $report = eval { $json->decode($out) };
 is($report && $report->{'path'}, $db, 'primary checkout uses the container-wide index path');
+
+# A linked worktree app build shares the primary checkout's canonical index
+# (android/run/code_index.db), not a per-worktree copy that is deleted with it.
+{
+	my $base = tempdir(CLEANUP => 1);
+	my $proj = "$base/proj";
+	my $wtapp = "$proj/.worktrees/task/android";
+	make_path("$wtapp/app/src/main/java/com/example", "$wtapp/jawnos-shared");
+	open($fh, '>', "$wtapp/app/build.gradle") or die $!;
+	print $fh "android {}\n";
+	close $fh;
+	open($fh, '>', "$wtapp/app/src/main/java/com/example/WtThing.java") or die $!;
+	print $fh "package com.example;\npublic class WtThing {\n    public void run() {}\n}\n";
+	close $fh;
+	my ($wout, $wrc) = run($^X, $index, '--root', $wtapp, '--build', '--fake-embed', '--quiet');
+	is($wrc, 0, 'a linked worktree app build succeeds');
+	ok(-f "$proj/android/run/code_index.db", 'and writes the primary android/run canonical index');
+	ok(!-f "$wtapp/run/code_index.db", 'not a per-worktree index that vanishes with the worktree');
+}
 
 SKIP: {
 	skip 'real embedding model (set APP_LOCATORS_REAL_EMBED=1)', 1

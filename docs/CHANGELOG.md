@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8218 - code index: fingerprint due, git-diff delta chunking, skip old Android refresh
 - v0.1.8217 - utility controller: differential parity over all 34 jobs + parity fixes in the cutover seam
 - v0.1.8216 - docs(jawnql): direct path to functioning, dependency pruning, board audit
 - v0.1.8215 - utility controller (F9): adoption cutover — utility_controller uses the Rust adopt mode behind the flag

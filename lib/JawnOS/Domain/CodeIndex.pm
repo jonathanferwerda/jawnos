@@ -29,7 +29,7 @@ our $CODE_INDEX_WINDOWS_MAX = 7;
 # Bumped when the chunk text changes shape. code_index_due and the report compare
 # it, so a new chunker re-chunks once (reusing the vectors it already has) instead
 # of being skipped forever on an unchanged tree.
-our $CODE_INDEX_CHUNKER = 6;
+our $CODE_INDEX_CHUNKER = 7;
 our $CODE_INDEX_LIMIT = 8;
 our $CODE_INDEX_WORDS_MAX = 80;
 # Vector/embedding and schema caches: a Coding turn can query the same text
@@ -267,6 +267,13 @@ sub code_index_chunk_file {
 		my ($name, $kind);
 		if ($path =~ /\.(?:pm|pl)$/ && $line =~ /^\s*sub\s+([A-Za-z_]\w*)/) {
 			($name, $kind) = ($1, 'sub');
+			# A forward declaration (`sub name;`) has no body; the eagerly
+			# declared Manager helpers would otherwise fill hundreds of chunks
+			# with no content. where.pl and the name map still answer them.
+			if ($line =~ /^\s*sub\s+[A-Za-z_]\w*\s*(?:\([^)]*\))?\s*;/) {
+				$name = undef;
+				$kind = undef;
+			}
 		}
 		elsif ($path =~ /\.(?:pm|pl)$/ && $line =~ /^\s*(?:my\s+)?\$([A-Za-z_]\w*)\s*=\s*sub\b/) {
 			($name, $kind) = ($1, 'sub');
@@ -717,6 +724,21 @@ sub code_index_message_chunks {
 	return \@out;
 }
 
+# Whether a repo-relative path holds source chunks: a supported extension,
+# outside vendor/generated trees and third-party bundles, and not a firmware
+# config header full of generated #defines. The walker, the source fingerprint
+# and the git-diff delta share this rule so they agree on the corpus. Tests
+# (src/test, androidTest) stay in the coding index: a symbol search reaches
+# their helpers by meaning too.
+sub _code_index_file_indexed {
+	my ($rel) = @_;
+	return 0 unless defined $rel && length $rel;
+	return 0 if $rel =~ m{(?:^|/)(?:vendor|dos|target|node_modules|\.pio|build|\.gradle|\.cxx|externalNativeBuild|__pycache__)(?:/|\z)};
+	return 0 if $rel =~ m{(?:^|/)(?:lv_conf|sdkconfig)\.h\z};
+	return 0 if $rel =~ m{^(?:public/js/)?(?:jquery|jquery-ui|jquery\.ui\.touch-punch|moment|numeral)\.js$};
+	return $rel =~ /\.(?:pm|pl|js|rs|java|kt|kts|c|cc|cpp|h|hpp|ino)$/ ? 1 : 0;
+}
+
 # Every chunk under the given repo paths (default: the coding surface).
 sub code_index_chunks {
 	my ($repo, $paths) = @_;
@@ -732,9 +754,7 @@ sub code_index_chunks {
 				return unless -f $File::Find::name;
 				my $rel = $File::Find::name;
 				$rel =~ s{^\Q$repo\E/+}{};
-				return if $rel =~ m{(?:^|/)(?:vendor|dos|target|node_modules|\.pio|build|\.gradle|\.cxx|externalNativeBuild|__pycache__)(?:/|\z)};
-				return if $rel =~ m{^(?:public/js/)?(?:jquery|jquery-ui|jquery\.ui\.touch-punch|moment|numeral)\.js$};
-				return unless $rel =~ /\.(?:pm|pl|js|rs|java|kt|kts|c|cc|cpp|h|hpp|ino)$/;
+				return unless &_code_index_file_indexed($rel);
 				push @found, $File::Find::name;
 			} }, $abs);
 			push @files, @found;
@@ -755,6 +775,93 @@ sub code_index_chunks {
 	return \@chunks;
 }
 
+
+# Run git with the worktree env scrubbed, capturing stdout.
+sub _code_index_git_output {
+	my ($repo, @args) = @_;
+	local %ENV = %ENV;
+	delete @ENV{qw(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR)};
+	open(my $fh, '-|', 'git', '-C', $repo, @args) or return (undef, 0);
+	local $/;
+	my $raw = <$fh> // '';
+	close $fh;
+	return ($raw, ($? == 0 ? 1 : 0));
+}
+
+# A digest of the indexed source at $commit (plus dirty/untracked/ignored
+# source when the checkout itself supplies the tree). Docs, version bumps and
+# files no chunk holds are absent, so a docs-only landing or an app version
+# bump does not make the index due. Tests are included: they are part of the
+# coding index. The walker, the delta diff and this fingerprint share
+# _code_index_file_indexed so they agree on the corpus.
+sub code_index_source_fingerprint {
+	my ($repo, $commit, $paths) = @_;
+	$repo = &coding_repo() unless defined $repo && length $repo;
+	return '' unless defined $repo && length $repo && -d $repo;
+	my @base = (ref $paths eq 'ARRAY' && @$paths) ? @$paths : @CODE_INDEX_DEFAULT;
+	my $ref = (defined $commit && length $commit) ? $commit : &_code_index_git_ref($repo, 'HEAD');
+	return '' unless length $ref;
+	my ($tree_raw, $ok) = &_code_index_git_output($repo, 'ls-tree', '-r', '--full-tree', $ref, '--', @base);
+	return '' unless $ok;
+	my @parts;
+	for my $line (split /\n/, ($tree_raw // '')) {
+		my ($meta, $rel) = split /\t/, $line, 2;
+		next unless defined $rel && &_code_index_file_indexed($rel);
+		my (undef, $type, $sha) = split / /, ($meta // '');
+		next unless defined $sha && ($type // '') eq 'blob';
+		push @parts, "tree:$rel=$sha";
+	}
+	my $head = &_code_index_git_head($repo);
+	if (length $head && $head eq $ref) {
+		for my $ls ([qw(ls-files -m -d -o --exclude-standard -z)], [qw(ls-files -o -i --exclude-standard -z)]) {
+			my ($raw) = &_code_index_git_output($repo, @$ls, '--', @base);
+			for my $rel (split /\0/, ($raw // '')) {
+				next unless length $rel && &_code_index_file_indexed($rel);
+				my $abs = "$repo/$rel";
+				my $content = -f $abs ? (eval { File::Slurp::read_file($abs) } // '') : 'DELETED';
+				push @parts, "dirty:$rel=" . &code_index_text_hash($content);
+			}
+		}
+	}
+	@parts = sort @parts;
+	return sha256_hex(join("\n", @parts));
+}
+
+# Files whose source changed between two commits, when the repo is a clean
+# tree at $commit; undef means the caller must take the full walk. Used to
+# chunk only the delta on a landed wave or a job/message tick.
+sub _code_index_changed_paths {
+	my ($repo, $base, $commit, $paths) = @_;
+	return undef unless defined $base && length $base
+		&& defined $commit && length $commit;
+	my @base = (ref $paths eq 'ARRAY' && @$paths) ? @$paths : @CODE_INDEX_DEFAULT;
+	my ($head) = &_code_index_git_output($repo, 'rev-parse', '--verify', '--quiet', 'HEAD');
+	$head = defined $head ? $head : '';
+	$head =~ s/\s+//g;
+	return undef unless $head eq $commit;
+	my ($status, $sok) = &_code_index_git_output($repo, 'status', '--porcelain', '--', @base);
+	return undef unless $sok;
+	return undef if defined $status && length $status;
+	return [] if $base eq $commit;
+	my ($raw, $ok) = &_code_index_git_output($repo,
+		'diff', '--name-only', '--no-renames', '-z', $base, $commit, '--', @base);
+	return undef unless $ok;
+	my @changed = grep { length && &_code_index_file_indexed($_) } split /\0/, ($raw // '');
+	return \@changed;
+}
+
+# Chunks for an explicit list of repo-relative files (the git-diff delta).
+sub _code_index_chunks_for_paths {
+	my ($repo, $files) = @_;
+	my @chunks;
+	for my $rel (sort grep { defined && length } @{ (ref $files eq 'ARRAY') ? $files : [] }) {
+		my $abs = "$repo/$rel";
+		next unless -f $abs;
+		my $text = eval { File::Slurp::read_file($abs) } // '';
+		push @chunks, @{ &code_index_chunk_file($rel, $text) };
+	}
+	return \@chunks;
+}
 
 sub _code_index_git_ref {
 	my ($repo, $ref) = @_;
@@ -941,14 +1048,6 @@ sub code_index_build {
 	# head at the end named a commit the chunks were never read at.
 	my $commit = (defined $opts->{'indexed_commit'} && length $opts->{'indexed_commit'})
 		? $opts->{'indexed_commit'} : &_code_index_git_head($repo);
-	my $chunks = &code_index_chunks($repo, $opts->{'paths'});
-	# The job board is not a repo path; an explicit --paths narrowing samples
-	# the code tree and leaves the jobs out so the sample stays comparable.
-	my $job_chunks = (ref $opts->{'paths'} eq 'ARRAY' && @{ $opts->{'paths'} }) ? [] : &code_index_job_chunks($repo);
-	push @{$chunks}, @{$job_chunks} if ref $job_chunks eq 'ARRAY' && @{$job_chunks};
-	my $msg_chunks = (ref $opts->{'paths'} eq 'ARRAY' && @{ $opts->{'paths'} }) ? [] : &code_index_message_chunks($repo);
-	push @{$chunks}, @{$msg_chunks} if ref $msg_chunks eq 'ARRAY' && @{$msg_chunks};
-	return { ok => 0, error => 'no chunks to index' } unless ref $chunks eq 'ARRAY' && @$chunks;
 	my $dbh = &_code_index_db($path, 1);
 	return { ok => 0, error => 'could not open the index database' } unless $dbh;
 
@@ -969,10 +1068,47 @@ sub code_index_build {
 	# check a model swap silently kept old-model vectors; when the dimension
 	# differs, code_index_query then drops every row and returns no match.
 	my ($meta_model) = $dbh->selectrow_array('select v from meta where k = ?', undef, 'model');
+	my $meta_commit = '';
+	my $chunker_changed = 1;
 	if (defined $meta_model && length $meta_model && $meta_model ne $model) {
 		%existing = ();
 		%by_hash = ();
 	}
+	else {
+		($meta_commit) = $dbh->selectrow_array('select v from meta where k = ?', undef, 'indexed_commit');
+		my ($meta_chunker) = $dbh->selectrow_array('select v from meta where k = ?', undef, 'chunker');
+		$chunker_changed = (!defined $meta_chunker || "$meta_chunker" ne $CODE_INDEX_CHUNKER) ? 1 : 0;
+	}
+	my $paths_opt = (ref $opts->{'paths'} eq 'ARRAY' && @{ $opts->{'paths'} }) ? $opts->{'paths'} : undef;
+	# A clean commit tree at $commit and a previous indexed commit with the same
+	# model: only the files git diff names are re-chunked. Job and message chunks
+	# are rebuilt from their boards below and reused by text hash; everything
+	# else keeps its existing row, so a message-only tick or a docs-only landing
+	# no longer walks and chunks the whole corpus.
+	my $changed_paths;
+	if (!$paths_opt && !$chunker_changed && defined $meta_commit && length $meta_commit) {
+		$changed_paths = &_code_index_changed_paths($repo, $meta_commit, $commit, $paths_opt);
+	}
+	my %changed_set = ref $changed_paths eq 'ARRAY' ? map { $_ => 1 } @$changed_paths : ();
+	my $chunks = ref $changed_paths eq 'ARRAY'
+		? &_code_index_chunks_for_paths($repo, $changed_paths)
+		: &code_index_chunks($repo, $paths_opt);
+	# The job board is not a repo path; an explicit --paths narrowing samples
+	# the code tree and leaves the jobs out so the sample stays comparable.
+	my $job_chunks = $paths_opt ? [] : &code_index_job_chunks($repo);
+	push @{$chunks}, @{$job_chunks} if ref $job_chunks eq 'ARRAY' && @{$job_chunks};
+	my $msg_chunks = $paths_opt ? [] : &code_index_message_chunks($repo);
+	push @{$chunks}, @{$msg_chunks} if ref $msg_chunks eq 'ARRAY' && @{$msg_chunks};
+	my @kept_ids;
+	if (ref $changed_paths eq 'ARRAY') {
+		for my $id (keys %existing) {
+			my $p = $existing{$id}{'path'} // '';
+			next if $p =~ /^(?:job|msg):/;
+			next if $changed_set{$p};
+			push @kept_ids, $id;
+		}
+	}
+	return { ok => 0, error => 'no chunks to index' } unless ($chunks && @$chunks) || @kept_ids;
 
 	my (@need, @texts);
 	for my $i ( 0 .. $#$chunks ) {
@@ -1095,8 +1231,9 @@ sub code_index_build {
 
 	$dbh->begin_work;
 	my $ins = $dbh->prepare('insert or replace into chunk (id, path, name, kind, start, "end", words, text_hash, dim, vector) values (?,?,?,?,?,?,?,?,?,?)');
-	my $n = 0;
+	my $n = scalar @kept_ids;
 	my (%current_ids, @changed_ids, @changed_rows, @written);
+	$current_ids{$_} = 1 for @kept_ids;
 	foreach my $c ( @$chunks ) {
 		my $same = $c->{'same'} ? 1 : 0;
 		my $saved = $c->{'saved'} ? 1 : 0;
@@ -1133,7 +1270,13 @@ sub code_index_build {
 		my @fts_delete = (@changed_ids, @removed_ids);
 		if ($n > 0) {
 			my $fts_count = $dbh->selectrow_array('select count(*) from chunk_fts') // 0;
-			if ($fts_count == 0) { @fts_rows = @written; @fts_delete = @removed_ids; }
+			if ($fts_count == 0) {
+				# Rebuild from every current row (kept rows included, not only the
+				# delta this build wrote).
+				my $all = $dbh->selectall_arrayref('select id, path, name, words from chunk', { Slice => {} }) || [];
+				@fts_rows = map { { id => $_->{'id'}, path => $_->{'path'}, name => $_->{'name'}, words => $_->{'words'} } } @$all;
+				@fts_delete = ();
+			}
 		}
 		my $del_fts = $dbh->prepare('delete from chunk_fts where id = ?');
 		my $ok_fts = $del_fts ? 1 : 0;
@@ -1155,10 +1298,12 @@ sub code_index_build {
 			$fins->finish;
 		}
 	}
+	my $source_fp = &code_index_source_fingerprint($repo, $commit, $paths_opt);
 	my %meta = (
 		model => $model, count => $n, dim => $dim, repo => $repo,
 		indexed_commit => $commit, built_at => &rightNow(), fts => $fts,
 		chunker => $CODE_INDEX_CHUNKER,
+		source_fingerprint => $source_fp,
 		jobs => scalar(@{$job_chunks || []}),
 		jobs_hash => &_code_index_jobs_sig($repo),
 		messages => scalar(@{$msg_chunks || []}),
@@ -1254,7 +1399,52 @@ sub code_index_due {
 		&& !(defined $report->{'fts'} && $report->{'fts'} eq '0');
 	my $commit = (defined $opts->{'commit'} && length $opts->{'commit'})
 		? $opts->{'commit'} : &code_index_tracked_commit($repo);
+	# Source fingerprint: docs, version bumps and files no chunk holds leave it
+	# unchanged, so a docs-only landing or an app version bump does not trigger
+	# a rebuild. Older indexes without one keep the commit check until rebuilt.
+	my $fp = &code_index_source_fingerprint($repo, $commit, $opts->{'paths'});
+	my $stored = (defined $report->{'source_fingerprint'} && !ref $report->{'source_fingerprint'})
+		? "$report->{'source_fingerprint'}" : '';
+	if (length $stored && length $fp) {
+		return ($fp ne $stored) ? 1 : 0;
+	}
 	return (($report->{'indexed_commit'} // '') ne $commit) ? 1 : 0;
+}
+
+# Remove stale detached /tmp/jawn-code-index-* worktrees left by killed builds
+# (the landing refresh deadline or a worker restart). Missing directories are
+# pruned through git; existing ones older than five minutes are removed. A
+# concurrent build holds the index lock, and the caller takes the lock before
+# pruning, so a live build's tree is not touched.
+sub _code_index_prune_temp_trees {
+	my ($repo) = @_;
+	$repo = &coding_repo() unless defined $repo && length $repo;
+	return 0 unless defined $repo && length $repo;
+	require File::Path;
+	require File::Spec;
+	local %ENV = %ENV;
+	delete @ENV{qw(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR)};
+	my ($raw, $ok) = &_code_index_git_output($repo, 'worktree', 'list', '--porcelain');
+	return 0 unless $ok;
+	my $tmp = File::Spec->tmpdir();
+	$tmp =~ s{/+\z}{};
+	my $prefix = quotemeta($tmp) . '/jawn-code-index-[A-Za-z0-9]+';
+	my @stale;
+	for my $block (split /\n\n+/, ($raw // '')) {
+		my ($path) = $block =~ /^worktree (.+)$/m;
+		next unless defined $path && $path =~ m{^$prefix$};
+		my @st = stat($path);
+		if (!@st) { push @stale, $path; next; }
+		next if time() - ($st[9] // 0) < 300;
+		push @stale, $path;
+	}
+	return 0 unless @stale;
+	for my $path (@stale) {
+		eval { system('git', '-C', $repo, 'worktree', 'remove', '--force', $path) };
+		eval { File::Path::remove_tree($path) };
+	}
+	eval { system('git', '-C', $repo, 'worktree', 'prune') };
+	return scalar @stale;
 }
 
 # The slow-loop tick: build when the tracked trunk moved. The lock is
@@ -1279,6 +1469,7 @@ sub code_index_tick {
 		close($lock);
 		return 0;
 	}
+	&_code_index_prune_temp_trees($repo);
 	my ($tree, $done) = &code_index_tree($repo, $commit);
 	unless (defined $tree && length $tree) {
 		eval { flock($lock, Fcntl::LOCK_UN()) };
@@ -1291,8 +1482,20 @@ sub code_index_tick {
 	foreach my $k (qw(paths batch request_timeout connect_timeout)) {
 		$build{$k} = $opts->{$k} if defined $opts->{$k};
 	}
-	my $built = eval { &code_index_build(\%build) };
-	$done->();
+	my $built;
+	{
+		# A landing refresh kills the child after its deadline; clean up the
+		# detached tree and unlock instead of leaking them into the next build.
+		local $SIG{'TERM'} = sub {
+			eval { $done->() };
+			eval { flock($lock, Fcntl::LOCK_UN()) };
+			close($lock);
+			exit 1;
+		};
+		local $SIG{'INT'} = $SIG{'TERM'};
+		$built = eval { &code_index_build(\%build) };
+		$done->();
+	}
 	my $ok = (ref $built eq 'HASH' && $built->{'ok'}) ? 1 : 0;
 	eval { flock($lock, Fcntl::LOCK_UN()) };
 	close($lock);

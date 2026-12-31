@@ -39,16 +39,18 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
   publishes the runtime part; a change under `android/` builds the signed APK from a worktree,
   lands the version bump through the queue and publishes the APK (the version bump itself does not
   retrigger a build: the app source hash ignores the versionCode/versionName lines, the generated
-  `app/src/main/assets/jawnrt.json` engine pin, docs and app scripts). After staging it
-  starts the app's semantic index refresh (`android/scripts/code_index.pl --build
-  --if-due`) **in the background**, best effort: the app is now in this tree under `android/`, so
-  landing follows the house queue and this is the step that keeps `android/run/code_index.db` on the
-  tip the coding agents branch from. It is detached because a release that changed source can embed
-  for minutes on a shared machine and the APK is already staged; the run names the log
-  (`android/run/code_index.log`), and the child skips in about a second when the indexed source is
-  unchanged (the version bump above is not indexed source). `--no-index` skips it; `--index-only`
-  runs it in the foreground without bumping or building, for a by-hand `gradlew` build. Before
-  either, it probes the embed endpoint (`JAWNOS_OLLAMA_URL`, then `JAWNOS_OLLAMA_EMBED_URL`, else the
+  `app/src/main/assets/jawnrt.json` engine pin, docs and app scripts). After staging,
+  in a standalone app checkout the old app index (`android/scripts/code_index.pl`) used to
+  refresh in the background. In the monorepo it is retired: the house code index
+  (`scripts/code_index.pl`, `run/code_index.db`) covers `android/` including its tests and
+  follows the landed trunk, so `app_build.pl` skips the app index refresh in a linked
+  worktree or when the monorepo house index is present (`--index-only` prints the skip and
+  succeeds). That stops a detached per-worktree build from outliving its worktree and
+  burning the local daemon; the old script still works for a standalone checkout (its
+  canonical index beside `android/run/code_index.db`, no per-worktree copy).
+  `--no-index` skips the refresh; `--index-only` runs it in the foreground without bumping
+  or building where the app index is still used. Before either, on a tree without the house
+  index it probes the embed endpoint (`JAWNOS_OLLAMA_URL`, then `JAWNOS_OLLAMA_EMBED_URL`, else the
   local daemon): a loopback endpoint that is down is started with `sudo -n systemctl start ollama`,
   and a remote hub is left to whoever runs it. A daemon that cannot be started is a note and the
   refresh is skipped, never a failed release.

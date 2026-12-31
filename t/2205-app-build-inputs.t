@@ -70,4 +70,33 @@ like($gradle, qr/versionCode 11\b/, 'the worktree build.gradle is bumped');
 like($gradle, qr/versionName "1\.2\.4"/, 'and its versionName is bumped');
 ok(-f "$wt/android/local.properties", 'local.properties is written in the worktree');
 
+# A linked worktree must not start the app's own index refresh: that index is
+# deleted with the worktree and a detached build can outlive it; the house
+# index covers android/ and follows the landed trunk.
+{
+	make_path("$wt/android/scripts");
+	spew("$wt/android/scripts/code_index.pl", "#!/usr/bin/perl\nopen(my \$fh, '>>', '$wt/index-started') or exit 1;\nprint {\$fh} join(' ', \@ARGV), \"\\n\";\nclose \$fh;\n");
+	chmod 0755, "$wt/android/scripts/code_index.pl";
+	my $idx_out = `cd "$wt" && perl scripts/app_build.pl --index-only 2>&1`;
+	is($? >> 8, 0, '--index-only in a linked worktree succeeds') or diag($idx_out);
+	like($idx_out, qr/linked worktree: code index refresh skipped/,
+		'and skips the duplicate app index refresh');
+	ok(!-e "$wt/index-started", 'the app index script never runs in a worktree');
+}
+
+# The monorepo carries the house code index (scripts/code_index.pl), whose
+# surface includes android/; the old app index refresh stays off there too.
+{
+	make_path("$primary/lib/JawnOS/Domain", "$primary/android/scripts");
+	spew("$primary/lib/JawnOS/Domain/Loader.pm", "package JawnOS::Domain::Loader;\n1;\n");
+	spew("$primary/scripts/code_index.pl", "#!/usr/bin/perl\n1;\n");
+	spew("$primary/android/scripts/code_index.pl", "#!/usr/bin/perl\nopen(my \$fh, '>>', '$primary/index-started') or exit 1;\nprint {\$fh} join(' ', \@ARGV), \"\\n\";\nclose \$fh;\n");
+	chmod 0755, "$primary/android/scripts/code_index.pl";
+	my $prim_out = `cd "$primary" && perl scripts/app_build.pl --index-only 2>&1`;
+	is($? >> 8, 0, '--index-only in the monorepo primary succeeds') or diag($prim_out);
+	like($prim_out, qr/house code index covers android\/; app index refresh skipped/,
+		'and skips the redundant app index refresh');
+	ok(!-e "$primary/index-started", 'the old app index script never runs');
+}
+
 done_testing();

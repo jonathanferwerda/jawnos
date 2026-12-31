@@ -31,6 +31,8 @@ my @subs = qw(
 	_code_index_git_head _code_index_db _code_index_fts_present _code_index_error_kind _code_index_read_error _code_index_recover_stale_journal _code_index_probe_recover _code_index_cosine code_index_due code_index_tick
 	_code_index_jobs_dir _code_index_jobs_sig code_index_job_chunks
 	_code_index_messages_dir _code_index_messages_sig code_index_message_chunks
+	_code_index_file_indexed _code_index_git_output code_index_source_fingerprint
+	_code_index_changed_paths _code_index_chunks_for_paths _code_index_prune_temp_trees
 );
 is_deeply(
 	[ grep { !subs::provides($_) } @subs ],
@@ -108,6 +110,13 @@ is($inoc->[0]{'end'}, 1, 'and no body');
 ok((grep { ($_->{'name'} // '') eq 'fwPinSpot' && $_->{'kind'} eq 'function' } @$inoc),
 	'a firmware function is a chunk');
 
+# A forward declaration (`sub name;`) has no body; hundreds of them in the
+# Manager name map were one chunk each with no content.
+my $fwd = "sub declaredOnly;\nsub realOne {\n\treturn 1;\n}\n";
+my $fwdc = subs::code_index_chunk_file('lib/JawnOS/Manager/Declarations.pm', $fwd);
+is(scalar @$fwdc, 1, 'a Perl forward declaration is not its own chunk');
+is($fwdc->[0]{'name'}, 'realOne', 'the real sub is still a chunk');
+
 # The default surface now includes the engine (Rust) and public/js, with
 # vendor/generated trees pruned so a plain-words ask can reach that code.
 {
@@ -117,7 +126,7 @@ ok((grep { ($_->{'name'} // '') eq 'fwPinSpot' && $_->{'kind'} eq 'function' } @
 		"$tmp/engine/crates/jawnql-types/src", "$tmp/engine/crates/jawn-web/src",
 		"$tmp/engine/crates/jawn-video/src", "$tmp/engine/crates/jawn-audio-core/src",
 		"$tmp/jw", "$tmp/jt", "$tmp/jp/alarmclock",
-		"$tmp/android/app/src/main/java/x", "$tmp/android/app/build/generated");
+		"$tmp/android/app/src/main/java/x", "$tmp/android/app/src/test/java/x", "$tmp/android/app/build/generated");
 	write_file("$tmp/engine/src/x.rs", "pub fn rustPinSpot() {}\n");
 	write_file("$tmp/engine/crates/jawnql-types/src/x.rs", "pub fn jawnqlPinSpot() {}\n");
 	write_file("$tmp/engine/crates/jawn-web/src/x.rs", "pub fn webPinSpot() {}\n");
@@ -128,6 +137,8 @@ ok((grep { ($_->{'name'} // '') eq 'fwPinSpot' && $_->{'kind'} eq 'function' } @
 	write_file("$tmp/jp/alarmclock/clock.ino", "void clockPinSpot() {}\n");
 	write_file("$tmp/android/app/src/main/java/x/App.java", "public class AppPinSpot {\n}\n");
 	write_file("$tmp/android/app/build/generated/Gen.java", "public class GenPinSpot {\n}\n");
+	write_file("$tmp/android/app/src/test/java/x/AppTest.java", "public class AppTestPinSpot {\n}\n");
+	write_file("$tmp/jt/lv_conf.h", "#define LV_FONT_DEFAULT 1\n");
 	write_file("$tmp/$js_dir/manager/app.js", "function appPinSpot() { return 1; }\n");
 	write_file("$tmp/$js_dir/vendor/v.js", "function vendorPinSpot() { return 1; }\n");
 	write_file("$tmp/$js_dir/" . 'jquery-ui' . '.js', "function jqueryPinSpot() { return 1; }\n");
@@ -142,7 +153,9 @@ ok((grep { ($_->{'name'} // '') eq 'fwPinSpot' && $_->{'kind'} eq 'function' } @
 	ok($names{'panelPinSpot'}, 'the jt firmware panel is indexed');
 	ok($names{'clockPinSpot'}, 'the jp firmware alarm clock is indexed');
 	ok($names{'AppPinSpot'}, 'the Android app Java is indexed');
+	ok($names{'AppTestPinSpot'}, 'tests stay in the coding index');
 	ok(!$names{'GenPinSpot'}, 'android build output stays out');
+	ok(!$names{'LV_FONT_DEFAULT'}, 'the LVGL config header macros stay out');
 	ok($names{'appPinSpot'}, 'and public/js app code');
 	ok(!$names{'vendorPinSpot'}, 'while vendor JS stays out');
 	ok(!$names{'jqueryPinSpot'}, 'and jquery stays out');
@@ -534,6 +547,94 @@ like(read_file("$root/scripts/code_index.pl"), qr/'build'/, 'the CLI can build t
 		repo => $tmp, model => 'stub', path => $db, paths => ['lib'], indexed_commit => 'abc' });
 	is($migrated->{'embedded'}, 0, 'a pre-fix index (line-number hashes) is reused, not re-embedded');
 	is($calls, 0, 'with no embedder call');
+}
+
+# --- source fingerprint and git-diff delta chunking --------------------------
+# A docs-only commit leaves the fingerprint unchanged, so the tick skips; a
+# source edit re-chunks only the changed file and keeps the other rows.
+{
+	no warnings 'once';
+	local %ENV = %ENV;
+	delete @ENV{qw(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR)};
+	my $repo = tempdir(CLEANUP => 1);
+	my $git = sub {
+		return system('git', '-C', $repo, '-c', 'user.name=index test',
+			'-c', 'user.email=email_test', @_);
+	};
+	$git->('init', '-q', '-b', 'main');
+	make_path("$repo/lib", "$repo/docs");
+	write_file("$repo/lib/A.pm", "sub aOne {\n\treturn 'one';\n}\n");
+	write_file("$repo/lib/B.pm", "sub bTwo {\n\treturn 'two';\n}\n");
+	$git->('add', '-A');
+	is($git->('commit', '-q', '-m', 'one'), 0, 'the delta fixture commits');
+	my $c1 = `git -C "$repo" rev-parse HEAD`; chomp $c1;
+	local *subs::rightNow = sub { 'now' };
+	local *subs::code_index_model = sub { 'stub' };
+	local *subs::_semantic_normalize = sub { };
+	my $embedded = 0;
+	local *subs::_semantic_embed = sub {
+		my ($texts) = @_;
+		$embedded += scalar @$texts;
+		return { ok => 1, dim => 2, embeddings => [ map { [1, 0] } @$texts ] };
+	};
+	my $db = "$repo/index.db";
+	my $built = subs::code_index_build({ repo => $repo, model => 'stub', path => $db, indexed_commit => $c1 });
+	ok($built->{'ok'}, 'the git fixture builds');
+	is($embedded, 2, 'both symbols embed on the first build');
+	my $rep = subs::code_index_report({ path => $db });
+	ok(length($rep->{'source_fingerprint'} // ''), 'the build records a source fingerprint');
+	my $fp1 = $rep->{'source_fingerprint'};
+
+	write_file("$repo/docs/notes.md", "docs only\n");
+	$git->('add', '-A');
+	$git->('commit', '-q', '-m', 'docs only');
+	my $c2 = `git -C "$repo" rev-parse HEAD`; chomp $c2;
+	ok(!subs::code_index_due({ repo => $repo, path => $db, commit => $c2 }),
+		'a docs-only commit does not make the index due');
+
+	write_file("$repo/lib/A.pm", "sub aOne {\n\treturn 'changed';\n}\n");
+	$git->('add', '-A');
+	$git->('commit', '-q', '-m', 'change A');
+	my $c3 = `git -C "$repo" rev-parse HEAD`; chomp $c3;
+	ok(subs::code_index_due({ repo => $repo, path => $db, commit => $c3 }),
+		'a source change makes the index due');
+	$embedded = 0;
+	my $delta = subs::code_index_build({ repo => $repo, model => 'stub', path => $db, indexed_commit => $c3 });
+	ok($delta->{'ok'}, 'the delta build succeeds');
+	is($delta->{'embedded'}, 1, 'only the changed chunk re-embeds');
+	is($delta->{'count'}, 2, 'the unchanged file stays in the index');
+	my $by = subs::code_index_get_by_name({ name => 'bTwo', path => $db });
+	is(scalar @{ $by->{'matches'} || [] }, 1, 'an unchanged symbol is still found');
+	my $rep2 = subs::code_index_report({ path => $db });
+	isnt($rep2->{'source_fingerprint'}, $fp1, 'the fingerprint moved with the source');
+
+	# The same commit with a new job file: no code file changed, so only the
+	# job chunk embeds and the code rows stay untouched.
+	make_path("$repo/.git/agent-claims/jobs");
+	write_file("$repo/.git/agent-claims/jobs/00000001.json", '{"id":"00000001","title":"job one","status":"open"}');
+	$embedded = 0;
+	my $jobonly = subs::code_index_build({ repo => $repo, model => 'stub', path => $db, indexed_commit => $c3 });
+	ok($jobonly->{'ok'}, 'a job-only rebuild succeeds');
+	is($jobonly->{'embedded'}, 1, 'a job-only rebuild embeds only the new job chunk');
+	is($jobonly->{'count'}, 3, 'the unchanged code rows stay beside the job chunk');
+
+	# A chunker bump must force the full walk even on the same commit (otherwise
+	# the old chunks would never be re-cut and stale rows would stay).
+	my $full_walks = 0;
+	{
+		require DBI;
+		my $dbh = DBI->connect("dbi:SQLite:dbname=$db", '', '', { RaiseError => 1, PrintError => 0 });
+		$dbh->do("update meta set v = '1' where k = 'chunker'");
+		$dbh->disconnect;
+		local *subs::code_index_chunks = sub {
+			$full_walks++;
+			return [ { id => 'lib/C.pm#cThree', path => 'lib/C.pm', name => 'cThree', kind => 'sub',
+				start => 1, end => 2, words => 'c three', text => "sub cThree {\n\treturn 3;\n}\n" } ];
+		};
+		my $re = subs::code_index_build({ repo => $repo, model => 'stub', path => $db, indexed_commit => $c3 });
+		ok($re->{'ok'}, 'a chunker bump rebuilds');
+		is($full_walks, 1, 'a chunker bump takes the full walk on the same commit');
+	}
 }
 
 # --- a killed build resumes from the batches already saved --------------------

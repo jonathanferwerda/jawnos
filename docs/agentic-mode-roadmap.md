@@ -412,7 +412,12 @@ Guide's small per-device index keeps the hub.
    `run/code_index.lock`) is the safety net for a missed landing or a restart.
    The default checkout tracks `origin/working`, not its own `HEAD` (main);
    another repository follows its `HEAD`. A model mismatch never starts a full
-   re-embed.
+   re-embed. A **source fingerprint** records the indexed files at the committed
+   tree, so `code_index_due` ignores docs-only landings and app version bumps;
+   on a clean commit tree `git diff --name-only base..target` re-chunks only
+   changed files and keeps the rest, so a same-commit job/message tick re-chunks
+   no code. Tests stay in the surface. The old Android app index is skipped by
+   `app_build.pl` in the monorepo and in linked worktrees.
 6. **Query and tool:** `{"action":"semantic","query":…}` returns
    `path:start-end  symbol  kind  score` plus the first line, top 6–8; the
    agent then `read`s that range. Best result is hybrid: `locate`/lexical/
@@ -757,6 +762,17 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   is left alone. The Guide index now also rebuilds on the next tick when its
   help catalogue hash is stale (a help-topic change), behind the 5-minute
   failure backoff. Phase 6 stays `[ ]`.
+
+- 2026-12-30 — Phase 6 build cost (worktree `agent/code-index-perf`). The
+  64,449-row index re-chunked all 61,933 code chunks on every tick (~13 s
+  user, 313 MB); job/message churn (225 messages/hour in a team session) and
+  every working landing triggered it. A source fingerprint now skips
+  docs/version-only commits, a git-diff delta re-chunks only changed files
+  (same-commit delta build 4.3 s, 144 MB), bodyless Perl forward declarations
+  (841) and LVGL config headers (871) are skipped, and `app_build.pl` skips the
+  old Android app index in linked worktrees/monorepo so it cannot burn the local
+  daemon after its worktree is gone. Tests stay indexed. Covered by `t/1229`,
+  `t/1231`, `t/2205` and `android/scripts/t/app-locators.t`.
 
 - 2026-12-12 — Phase 6 A/B verdict (worktree `agent/code-index-verdict`). Four
   post-fix rounds plus the four original pairs. The original 2x was the pre-fix

@@ -338,6 +338,17 @@ sub ensure_embed_daemon {
 # serves every checkout and worktree (android/run/code_index.db). The child's
 # --if-due makes a build with nothing new a one-second no-op, and its own lock
 # turns a second build into a skip instead of a second writer.
+sub linked_worktree {
+	my $primary = primary_root();
+	return (defined $primary && length $primary && abs_path($primary) ne abs_path($root)) ? 1 : 0;
+}
+
+# The monorepo carries the house code index (scripts/code_index.pl) whose
+# default surface includes android/; the app's own index is redundant there.
+sub house_code_index {
+	return (-f "$root/scripts/code_index.pl" && -f "$root/lib/JawnOS/Domain/Loader.pm") ? 1 : 0;
+}
+
 sub app_index_paths {
 	my ($repo) = @_;
 	return ("$repo/scripts/code_index.pl", "$repo/run/code_index.log");
@@ -389,6 +400,14 @@ sub run_app_index {
 		print "app: no $script; the code index was not refreshed\n";
 		return 0;
 	}
+	if (linked_worktree()) {
+		print "app: linked worktree: code index refresh skipped (the house code index follows the landed trunk)\n";
+		return 1;
+	}
+	if (house_code_index()) {
+		print "app: the house code index covers android/; app index refresh skipped\n";
+		return 1;
+	}
 	unless (ensure_embed_daemon()) {
 		print "app: the code index was not refreshed (no embed daemon)\n";
 		return 0;
@@ -405,6 +424,18 @@ sub start_app_index {
 	my ($script, $log) = app_index_paths($repo);
 	unless (-f $script) {
 		print "app: no $script; the code index was not refreshed\n";
+		return;
+	}
+	# A linked worktree's app index is deleted with the worktree and a detached
+	# refresh can outlive it, embedding the whole app against the local daemon
+	# for no reader. The house index covers android/ and follows the landed
+	# trunk; a worktree build does not need its own refresh.
+	if (linked_worktree()) {
+		print "app: linked worktree: code index refresh skipped (the house code index follows the landed trunk)\n";
+		return;
+	}
+	if (house_code_index()) {
+		print "app: the house code index covers android/; app index refresh skipped\n";
 		return;
 	}
 	unless (ensure_embed_daemon()) {

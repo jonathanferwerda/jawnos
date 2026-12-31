@@ -15,14 +15,16 @@ first edit:
 Work in `.worktrees/<task>/android`, commit on `agent/<task>`, then land
 through the house queue (`perl scripts/land_enqueue.pl --trunk working --wait`)
 from the worktree. `app_build.pl` builds `$root/android` of the checkout it
-runs in, so a worktree build is the one to publish. The index follows the
-build: `app_build.pl` starts the app's own `scripts/code_index.pl --build
---if-due` **in the background** after staging (a build with no changed source
-is a one-second no-op; the log is `android/run/code_index.log`), so an APK
-change needs nothing more. A script/docs-only change and a by-hand `gradlew`
-build do not run `app_build.pl` — refresh the index after those with
-`perl scripts/app_build.pl --index-only` from the checkout. The old sibling
-forks (`termux-api`, `termux-am-library`) are archived.
+runs in, so a worktree build is the one to publish. In the monorepo the house code
+index (`~/jawnos/run/code_index.db`, `perl scripts/code_index.pl`) covers `android/`
+including its tests and follows the landed trunk; `app_build.pl` skips the old app
+index refresh in a linked worktree or whenever the house index is present, so a
+worktree build no longer launches a detached per-worktree embed that outlives the
+worktree. A standalone checkout keeps the app's own `scripts/code_index.pl --build
+--if-due` refresh (one canonical `android/run/code_index.db` shared by worktrees;
+log `android/run/code_index.log`), and `perl scripts/app_build.pl --index-only` runs
+that one in the foreground. The old sibling forks (`termux-api`, `termux-am-library`)
+are archived.
 
 ## Look it up — do not grep for it
 
@@ -41,21 +43,23 @@ The Android counterpart of `~/jawnos/scripts/where.pl` + `code_index.pl`
   recorded under their own mode.
 - `perl scripts/code_index.pl --query "<words>"` — ranks symbols by meaning
   with the same local model the house index uses (`granite-embedding:278m`
-  via Ollama). One canonical index at `~/jawnos-app/run/code_index.db` for
-  every checkout and worktree (machine-local, gitignored, never commit it):
+  via Ollama). One canonical index at `android/run/code_index.db` in the
+  monorepo (or `run/code_index.db` beside a standalone checkout), shared by every
+  worktree (machine-local, gitignored, never commit it):
   `--build` (incremental, re-embeds only changed chunks), `--if-due` (rebuild
   only when the indexed source changed; a version bump in `app/build.gradle`
   or a docs edit does not count), `--report`, `--json`. A chunk's text names
   the file, kind and symbol but carries no line numbers, so a line inserted
   above a symbol does not re-embed it (or anything below it).
-  `app_build.pl` starts this in the background after staging an APK; run it by
-  hand (or `app_build.pl --index-only`) after a script/docs-only change or a
-  by-hand gradle build. A query against a stale index warns on stderr.
+  `app_build.pl` skips this refresh in the monorepo (the house index covers
+  `android/`); a standalone build runs it in the background after staging; run
+  it by hand (or `app_build.pl --index-only`) after a script/docs-only change or
+  a by-hand gradle build. A query against a stale index warns on stderr.
   `--fake-embed` builds deterministic offline vectors for tests
   (`scripts/t/app-locators.t`) — never query a fake index as if semantic.
-  Tests are in the tree but not in the semantic index: their copies of a task's
-  words were outranking the production code, and a test is one
-  `where.pl <TestName>` away. `perl scripts/code_index_bench.pl` ranks a gold set
+  Tests stay in the coding index (unit and instrumentation sources are not
+  filtered out): their helpers are searchable by meaning too, and `where.pl`
+  still finds them by name. `perl scripts/code_index_bench.pl` ranks a gold set
   of task-shaped asks and reports the symbol rank and the file rank (it fails
   below `--min-file-top5`, default 70%), so "is the index giving good data" is
   measured rather than assumed.

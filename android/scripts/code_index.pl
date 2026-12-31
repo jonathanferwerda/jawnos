@@ -110,7 +110,12 @@ if (!defined $db_path) {
 	}
 	else {
 		my $container = $root;
-		if ($container =~ m{/worktrees/[^/]+$}) {
+		# A linked worktree's app dir is <primary>/.worktrees/<task>/android;
+		# it shares the primary checkout's canonical index beside android/.
+		if ($container =~ m{^(.*)/\.worktrees/[^/]+/android$}) {
+			$container = "$1/android";
+		}
+		elsif ($container =~ m{/worktrees/[^/]+$}) {
 			$container =~ s{/worktrees/[^/]+$}{};
 		}
 		elsif (-d "$container/android" && -f "$container/android/app/build.gradle") {
@@ -413,6 +418,11 @@ sub do_build {
 		my $restarted = 0;
 		EMBED: while (1) {
 			for (my $i = 0; $i < @texts; $i += $batch) {
+				unless (-d $root) {
+					$dbh->disconnect;
+					print $json->encode({ ok => 0, error => "the worktree at $root disappeared during the build", path => $db_path }), "\n";
+					exit 1;
+				}
 				my $last = $i + $batch - 1 < $#texts ? $i + $batch - 1 : $#texts;
 				my @slice = @texts[$i .. $last];
 				progress(sprintf("embedding %d/%d chunks (batch %d/%d, dim %s, %ds elapsed)",
