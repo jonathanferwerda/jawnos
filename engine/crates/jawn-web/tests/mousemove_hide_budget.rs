@@ -152,3 +152,83 @@ fn screensaver_hide_does_not_relayout_the_page() {
         "the hide prepaint ({prepaint_us} us) is not a canvas-only patch against a {rebuild_us} us full rebuild"
     );
 }
+
+/// Job 00001001: a 400-row page plus a full-screen out-of-flow (`position:
+/// fixed`) layer — the shape of a Manager overlay/menu.
+fn fixed_layer_page() -> String {
+    let mut html = String::from(
+        "<html><head><style>body{margin:0} div{display:block;height:20px}</style></head><body>",
+    );
+    for i in 0..400 {
+        html.push_str(&format!(
+            "<div id=\"row-{i}\" style=\"color:#{c:02x}{d:02x}{e:02x}\">row {i} text here</div>",
+            c = i % 255,
+            d = (i * 7) % 255,
+            e = (i * 13) % 255
+        ));
+    }
+    html.push_str(
+        "<div id=\"layer\" style=\"position:fixed;left:0;top:0;width:1366px;height:738px;z-index:9999;display:block\">screensaver layer</div>",
+    );
+    html.push_str("</body></html>");
+    html
+}
+
+/// Job 00001001: hiding an out-of-flow layer is an incremental SceneCache
+/// patch — the retained scene drops the layer's paints and reuses the rest of
+/// the laid-out page instead of paying a full layout walk.
+#[test]
+fn hiding_an_out_of_flow_layer_skips_the_full_layout_walk() {
+    let mut page = Page::parse(&fixed_layer_page());
+    let mut cache = SceneCache::new();
+    let mut frame = jawn_ui::FrameBuffer::new(WIDTH as u32, HEIGHT as u32);
+    let rebuild_start = Instant::now();
+    cache.paint_frame(&mut page, WIDTH, HEIGHT, &mut frame);
+    let rebuild_us = rebuild_start.elapsed().as_micros() as u64;
+    assert_eq!(cache.rebuild_count(), 1, "the first paint lays the page out once");
+    {
+        let scene = cache.scene(&mut page, WIDTH, HEIGHT);
+        assert!(
+            scene.nodes().any(|(_, node)| matches!(
+                &node.paint,
+                jawn_ui::Paint::Text { text, .. } if text.contains("screensaver")
+            )),
+            "the visible layer is painted before it is hidden"
+        );
+    }
+
+    let layer = page.dom.get_element_by_id("layer").expect("layer");
+    page.dom
+        .set_attribute(
+            layer,
+            "style",
+            "position:fixed;left:0;top:0;width:1366px;height:738px;z-index:9999;display:none",
+        )
+        .expect("hide layer");
+
+    let start = Instant::now();
+    let prepared = cache.prepare_frame(&mut page, WIDTH, HEIGHT);
+    let prepaint_us = start.elapsed().as_micros() as u64;
+    assert!(prepared.is_some(), "hiding the layer changed the frame");
+    assert_eq!(
+        cache.rebuild_count(),
+        1,
+        "hiding an out-of-flow layer must not relayout the page"
+    );
+    let scene = cache.scene(&mut page, WIDTH, HEIGHT);
+    assert!(
+        !scene.nodes().any(|(_, node)| matches!(
+            &node.paint,
+            jawn_ui::Paint::Text { text, .. } if text.contains("screensaver")
+        )),
+        "the hidden layer's paints were dropped from the retained scene"
+    );
+    eprintln!(
+        "job 00001001 hidden out-of-flow layer: rebuild_us={rebuild_us} prepaint_us={prepaint_us} rebuilds={}",
+        cache.rebuild_count()
+    );
+    assert!(
+        prepaint_us * 3 < rebuild_us,
+        "the hidden-layer patch ({prepaint_us} us) is not a cheap patch against a {rebuild_us} us full rebuild"
+    );
+}

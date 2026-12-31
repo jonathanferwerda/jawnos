@@ -773,6 +773,61 @@ impl Page {
         (scene, slots, boxes, document)
     }
 
+    /// Like [`Self::scene_with_canvas_slots_and_boxes`], also returning the
+    /// scene paints laid out for each out-of-flow positioned element so the
+    /// host's SceneCache can drop a hidden layer without relaying out the whole
+    /// page (job 00001001).
+    pub fn scene_with_positioned_blocks_and_boxes(
+        &self,
+        width: i32,
+        height: i32,
+    ) -> (
+        Scene,
+        Vec<layout::CanvasPlacement>,
+        Vec<crate::layout::ElementBox>,
+        Document,
+        std::collections::HashMap<u64, Vec<jawn_ui::Node>>,
+    ) {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.set_viewport(width, height);
+        self.prepare_style_cache(width, height);
+        let doc_start = Instant::now();
+        let document = self.document();
+        self.scene_doc_us
+            .store(doc_start.elapsed().as_micros() as u64, Relaxed);
+        self.preload_page_images_for(&document);
+        let sheet = self.filtered_stylesheet(width, height);
+        let overrides = self.sample_css_animations(&document);
+        let layout_start = Instant::now();
+        let (scene, slots, boxes, positioned) =
+            layout::render_scene_boxes_and_positioned_blocks_with_filtered_stylesheet_and_style_cache(
+                &document,
+                sheet.as_ref(),
+                width,
+                height,
+                Some(&self.canvases),
+                Some(&self.image_cache),
+                Some(&overrides),
+                Some(self.style_cache.as_ref()),
+            );
+        self.scene_layout_us
+            .store(layout_start.elapsed().as_micros() as u64, Relaxed);
+        (scene, slots, boxes, document, positioned)
+    }
+
+    /// The computed `(hidden, out_of_flow)` of the live DOM element `dom_node`
+    /// in the current snapshot (job 00001001 incremental scene cache).
+    pub(crate) fn element_hidden_and_out_of_flow(
+        &self,
+        dom_node: u64,
+        width: i32,
+        height: i32,
+    ) -> Option<(bool, bool)> {
+        let document = self.document();
+        let sheet = self.filtered_stylesheet(width, height);
+        layout::element_hidden_and_out_of_flow(&document, sheet.as_ref(), dom_node)
+    }
+
     /// Adopt the DOM snapshot and hit-test boxes recorded by a scene rebuild
     /// so the next pointer input hits the cache without a second layout pass
     /// (job 00000968).
@@ -2479,6 +2534,13 @@ pub struct SceneCache {
     canvas_slots: Vec<(u32, jawn_ui::NodeId, Rect)>,
     canvas_generation: u64,
     rebuilds: usize,
+    /// Scene node ids belonging to each out-of-flow positioned element of the
+    /// cached scene, so a hidden layer can be dropped without a full relayout
+    /// (job 00001001).
+    owned_nodes: std::collections::HashMap<u64, Vec<jawn_ui::NodeId>>,
+    /// Length of `dom.pending_mutations()` at the last scene rebuild, so the
+    /// incremental path only inspects mutations since then.
+    mutation_mark: usize,
 }
 
 /// One prepared paint job from `SceneCache::prepare_frame`: a snapshot of the
@@ -2498,6 +2560,8 @@ impl SceneCache {
     pub fn invalidate(&mut self) {
         self.cached = None;
         self.canvas_slots.clear();
+        self.owned_nodes.clear();
+        self.mutation_mark = 0;
     }
 
     pub fn is_cached(&self) -> bool {
@@ -2530,6 +2594,74 @@ impl SceneCache {
         }
     }
 
+    /// Fast path for a DOM change confined to hidden out-of-flow (`position:
+    /// absolute|fixed`) layers: those layers contribute no paints, so drop
+    /// their cached nodes and keep the rest of the retained scene instead of
+    /// relaying out the whole page (job 00001001). Returns `None` (fall back to
+    /// a full rebuild) for any other change, or when the layer's paints cannot
+    /// be identified unambiguously.
+    fn try_patch_hidden_layer(
+        &mut self,
+        page: &mut Page,
+        width: i32,
+        height: i32,
+    ) -> Option<PreparedFrame> {
+        let (cached_width, cached_height, _, cached_style, _) = match self.cached.as_ref() {
+            Some(cached) => cached,
+            None => return None,
+        };
+        if *cached_width != width || *cached_height != height {
+            return None;
+        }
+        if *cached_style != page.style_generation() {
+            return None;
+        }
+        let targets: std::collections::BTreeSet<u64> = {
+            let records = page.dom.pending_mutations();
+            let start = if records.len() < self.mutation_mark {
+                0
+            } else {
+                self.mutation_mark
+            };
+            if start >= records.len() {
+                return None;
+            }
+            records[start..].iter().map(|r| r.target as u64).collect()
+        };
+        for target in &targets {
+            let (hidden, out_of_flow) =
+                page.element_hidden_and_out_of_flow(*target, width, height)?;
+            if !hidden || !out_of_flow {
+                return None;
+            }
+            if !self.owned_nodes.contains_key(target) {
+                return None;
+            }
+        }
+        let mut remove: Vec<jawn_ui::NodeId> = Vec::new();
+        for target in targets {
+            if let Some(ids) = self.owned_nodes.remove(&target) {
+                remove.extend(ids);
+            }
+        }
+        let revision = page.dom.revision();
+        let style_generation = page.style_generation();
+        page.take_invalidation();
+        self.cached.as_mut().unwrap().2 = revision;
+        self.cached.as_mut().unwrap().3 = style_generation;
+        let snapshot = {
+            let scene = &mut self.cached.as_mut().unwrap().4;
+            for id in remove {
+                scene.remove(id);
+            }
+            let snapshot = scene.clone();
+            let _ = scene.take_damage();
+            snapshot
+        };
+        self.mutation_mark = page.dom.pending_mutations().len();
+        Some(PreparedFrame::Full(snapshot))
+    }
+
     fn map_canvas_slots(
         scene: &Scene,
         slots: Vec<layout::CanvasPlacement>,
@@ -2550,11 +2682,12 @@ impl SceneCache {
     fn rebuild(&mut self, page: &mut Page, width: i32, height: i32) {
         let revision = page.dom.revision();
         let style_generation = page.style_generation();
-        let (scene, placements, boxes, document) =
-            page.scene_with_canvas_slots_and_boxes(width, height);
+        let (scene, placements, boxes, document, positioned_blocks) =
+            page.scene_with_positioned_blocks_and_boxes(width, height);
         page.take_invalidation();
         self.canvas_slots = Self::map_canvas_slots(&scene, placements);
         self.canvas_generation = page.canvases.generation();
+        self.owned_nodes = Self::map_positioned_blocks(&scene, positioned_blocks);
         self.cached = Some((width, height, revision, style_generation, scene));
         page.adopt_input_layout(
             revision,
@@ -2564,7 +2697,46 @@ impl SceneCache {
             Arc::new(document),
             Arc::new(boxes),
         );
+        self.mutation_mark = page.dom.pending_mutations().len();
         self.rebuilds += 1;
+    }
+
+    /// Resolve each out-of-flow element's laid-out paint block to the scene
+    /// node ids it produced, so a later hide can drop them without a full
+    /// relayout (job 00001001). A block changed by a later layout pass is
+    /// skipped, which falls back to a full rebuild.
+    fn map_positioned_blocks(
+        scene: &Scene,
+        blocks: std::collections::HashMap<u64, Vec<jawn_ui::Node>>,
+    ) -> std::collections::HashMap<u64, Vec<jawn_ui::NodeId>> {
+        let mut mapped: std::collections::HashMap<u64, Vec<jawn_ui::NodeId>> =
+            std::collections::HashMap::new();
+        if blocks.is_empty() {
+            return mapped;
+        }
+        let scene_nodes: Vec<(jawn_ui::NodeId, &jawn_ui::Node)> = scene.nodes().collect();
+        for (dom_node, block) in blocks {
+            if block.is_empty() || block.len() > scene_nodes.len() {
+                continue;
+            }
+            for start in 0..=scene_nodes.len() - block.len() {
+                let matches = scene_nodes[start..start + block.len()]
+                    .iter()
+                    .zip(block.iter())
+                    .all(|((_, node), expected)| *node == expected);
+                if matches {
+                    mapped.insert(
+                        dom_node,
+                        scene_nodes[start..start + block.len()]
+                            .iter()
+                            .map(|(id, _)| *id)
+                            .collect(),
+                    );
+                    break;
+                }
+            }
+        }
+        mapped
     }
 
     fn sync_style(page: &mut Page) {
@@ -2598,6 +2770,9 @@ impl SceneCache {
         let height = height.max(1);
         Self::sync_style(page);
         if self.needs_rebuild(page, width, height) {
+            if let Some(prepared) = self.try_patch_hidden_layer(page, width, height) {
+                return Some(prepared);
+            }
             self.rebuild(page, width, height);
             let scene = &mut self.cached.as_mut().unwrap().4;
             let snapshot = scene.clone();

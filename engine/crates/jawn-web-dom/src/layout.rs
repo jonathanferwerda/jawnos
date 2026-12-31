@@ -309,6 +309,39 @@ pub fn render_scene_and_boxes_with_filtered_stylesheet_and_style_cache(
     animations: Option<&AnimationOverrides>,
     style_cache: Option<&std::sync::Mutex<StyleCache>>,
 ) -> (Scene, Vec<CanvasPlacement>, Vec<ElementBox>) {
+    let (scene, slots, boxes, _) =
+        render_scene_boxes_and_positioned_blocks_with_filtered_stylesheet_and_style_cache(
+            document,
+            filtered,
+            width,
+            height,
+            canvases,
+            images,
+            animations,
+            style_cache,
+        );
+    (scene, slots, boxes)
+}
+
+/// Like [`render_scene_and_boxes_with_filtered_stylesheet_and_style_cache`],
+/// also returning the scene paints laid out for each out-of-flow positioned
+/// element (keyed by live DOM node id), so the host's SceneCache can drop a
+/// hidden layer without relaying out the whole page (job 00001001).
+pub fn render_scene_boxes_and_positioned_blocks_with_filtered_stylesheet_and_style_cache(
+    document: &Document,
+    filtered: &StyleSheet,
+    width: i32,
+    height: i32,
+    canvases: Option<&CanvasHub>,
+    images: Option<&ImageCache>,
+    animations: Option<&AnimationOverrides>,
+    style_cache: Option<&std::sync::Mutex<StyleCache>>,
+) -> (
+    Scene,
+    Vec<CanvasPlacement>,
+    Vec<ElementBox>,
+    HashMap<u64, Vec<Node>>,
+) {
     let width = width.max(1);
     let height = height.max(1);
     let mut nodes = Vec::new();
@@ -344,11 +377,53 @@ pub fn render_scene_and_boxes_with_filtered_stylesheet_and_style_cache(
         &mut nodes,
     );
     let boxes = finish_element_boxes(&layout.recorder, document);
+    let positioned_blocks = layout.recorder.finish_positioned_blocks();
     let mut scene = Scene::new();
     for node in nodes {
         scene.insert(node);
     }
-    (scene, slots, boxes)
+    (scene, slots, boxes, positioned_blocks)
+}
+
+/// The computed `(display is none, position is absolute or fixed)` for the
+/// snapshot element whose live DOM node id is `dom_node`; `None` when that
+/// element is not in the snapshot. Used by the host's SceneCache to recognise
+/// a hidden out-of-flow layer it can drop without a full relayout (job
+/// 00001001).
+pub fn element_hidden_and_out_of_flow(
+    document: &Document,
+    filtered: &StyleSheet,
+    dom_node: u64,
+) -> Option<(bool, bool)> {
+    fn walk<'a>(
+        children: &'a [HtmlNode],
+        ancestors: &mut Vec<&'a Element>,
+        parent: &ComputedStyle,
+        sheet: &StyleSheet,
+        target: u64,
+    ) -> Option<(bool, bool)> {
+        for node in children {
+            if let HtmlNode::Element(element) = node {
+                let style = compute_style(element, ancestors.as_slice(), parent, sheet);
+                if element.dom_node == target {
+                    return Some((
+                        style.display == Display::None,
+                        matches!(style.position, Position::Absolute | Position::Fixed),
+                    ));
+                }
+                ancestors.push(element);
+                let found = walk(&element.children, ancestors, &style, sheet, target);
+                ancestors.pop();
+                if found.is_some() {
+                    return found;
+                }
+            }
+        }
+        None
+    }
+    let mut ancestors: Vec<&Element> = Vec::new();
+    let root = ComputedStyle::initial();
+    walk(&document.children, &mut ancestors, &root, filtered, dom_node)
 }
 
 /// Render a document into a CPU frame (the fallback target).
@@ -789,6 +864,10 @@ pub struct BoxRecorder {
     scrolls: RefCell<HashMap<usize, (i32, i32)>>,
     transforms: RefCell<HashMap<usize, jawn_ui::Affine2D>>,
     pointer_events: RefCell<HashMap<usize, bool>>,
+    /// Scene node blocks laid out for out-of-flow positioned elements, keyed
+    /// by live DOM node id, so the host's SceneCache can drop a hidden layer
+    /// without relaying out the whole page (job 00001001).
+    positioned_blocks: RefCell<HashMap<u64, Vec<Node>>>,
 }
 
 impl BoxRecorder {
@@ -804,6 +883,7 @@ impl BoxRecorder {
             scrolls: RefCell::new(HashMap::new()),
             transforms: RefCell::new(HashMap::new()),
             pointer_events: RefCell::new(HashMap::new()),
+            positioned_blocks: RefCell::new(HashMap::new()),
         }
     }
     pub fn record(&self, element: &Element, rect: Rect) {
@@ -911,6 +991,22 @@ impl BoxRecorder {
 
     pub fn finish_pointer_events(&self) -> HashMap<usize, bool> {
         self.pointer_events.borrow().clone()
+    }
+
+    /// Remember the paints laid out for an out-of-flow positioned element so a
+    /// later hide can drop them from the cached scene without a full relayout
+    /// (job 00001001).
+    pub fn record_positioned_block(&self, dom_node: u64, nodes: &[Node]) {
+        if !self.enabled || dom_node == 0 || nodes.is_empty() {
+            return;
+        }
+        self.positioned_blocks
+            .borrow_mut()
+            .insert(dom_node, nodes.to_vec());
+    }
+
+    pub fn finish_positioned_blocks(&self) -> HashMap<u64, Vec<Node>> {
+        self.positioned_blocks.borrow().clone()
     }
 }
 
@@ -2050,7 +2146,7 @@ impl<'a> Layout<'a> {
         let mut inline: Vec<InlineItem> = Vec::new();
         let mut spans: Vec<InlineSpan> = Vec::new();
         let mut prev_margin_bottom = 0i32;
-        let mut positioned_nodes: Vec<(i32, Vec<Node>)> = Vec::new();
+        let mut positioned_nodes: Vec<(i32, u64, Vec<Node>)> = Vec::new();
         if let Some(owner) = element {
             let owner_ancestors = if ancestors.last().map_or(false, |a| std::ptr::eq(*a, owner)) {
                 &ancestors[..ancestors.len() - 1]
@@ -2185,7 +2281,7 @@ impl<'a> Layout<'a> {
                             shift_node(&mut node, ax, ay);
                             z_nodes.push(node);
                         }
-                        positioned_nodes.push((style.z_index, z_nodes));
+                        positioned_nodes.push((style.z_index, element.dom_node, z_nodes));
                         self.recorder.merge_shifted(atomic.boxes, ax, ay);
                         continue;
                     }
@@ -2364,8 +2460,9 @@ impl<'a> Layout<'a> {
                 out,
             );
         }
-        positioned_nodes.sort_by_key(|(z, _)| *z);
-        for (_, nodes) in positioned_nodes {
+        positioned_nodes.sort_by_key(|(z, _, _)| *z);
+        for (_, dom_node, nodes) in positioned_nodes {
+            self.recorder.record_positioned_block(dom_node, &nodes);
             out.extend(nodes);
         }
         cursor
