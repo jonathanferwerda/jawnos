@@ -177,29 +177,6 @@ mismatch so a cutover can gate on it, and 2 on a usage, load or read error.
 binary (and the real binary when it is built), covering ok/mismatch rows, the
 `--row` filter, the exit code and the database staying byte-for-byte unchanged.
 
-## Bridge client (F8)
-
-`perl/utility_jobs.pl`'s cutover seam keeps one persistent bridge child so an
-enabled runner does not exec `jawn-utility` on every tick:
-
-- **One child:** `utility_rust_bridge()` starts `utility_rust_bin() bridge`
-  once with a stdin/stdout pipe pair (stderr to a temp file) and stores the
-  handles in `%utility_rust_bridge`; calls reuse the same pid.
-- **One line each way:** `utility_rust_bridge_call()` writes
-  `{mode => ..., ...request}` as one JSON line and reads one JSON line under a
-  bounded wait (`$utility_rust_bridge_timeout`, 5 s).
-- **Fallback:** on any error, timeout or EOF the child is closed and reaped,
-  restarted once for a retry, and if that fails the bridge is marked
-  unavailable for this process (`$utility_rust_bridge_off`), noted once, and
-  the single-shot `utility_rust_call_single()` exec path is used. A bridge
-  failure never stops a job.
-- **Lifecycle:** an `END` block closes and reaps the child on process exit;
-  a forked subprocessor only closes its inherited handles. With the flag off
-  no child is spawned.
-
-`t/2317-utility-bridge-client.t` pins the off/on paths with a stub bridge
-script (same pid across plan + apply-run, mid-session death fallback, parsed
-responses); `t/2314-utility-rust-cutover.t` stays green.
 ### Live audit run (F10, 2026-12-30 19:21 EST / 2026-12-31T00:21Z)
 
 Ran the landed audit in a fresh worktree from `origin/working` (v0.1.8186) with
@@ -232,6 +209,29 @@ bytes, sha256 `6d92028e791d...`) against the real house database
   SHA-256 `75cfb039a61344dc715a94a371ff3cfb02fcdef0e8bc5d72b8f783fb01b5598e`
   before and after.
 
+## Bridge client (F8)
+
+`perl/utility_jobs.pl`'s cutover seam keeps one persistent bridge child so an
+enabled runner does not exec `jawn-utility` on every tick:
+
+- **One child:** `utility_rust_bridge()` starts `utility_rust_bin() bridge`
+  once with a stdin/stdout pipe pair (stderr to a temp file) and stores the
+  handles in `%utility_rust_bridge`; calls reuse the same pid.
+- **One line each way:** `utility_rust_bridge_call()` writes
+  `{mode => ..., ...request}` as one JSON line and reads one JSON line under a
+  bounded wait (`$utility_rust_bridge_timeout`, 5 s).
+- **Fallback:** on any error, timeout or EOF the child is closed and reaped,
+  restarted once for a retry, and if that fails the bridge is marked
+  unavailable for this process (`$utility_rust_bridge_off`), noted once, and
+  the single-shot `utility_rust_call_single()` exec path is used. A bridge
+  failure never stops a job.
+- **Lifecycle:** an `END` block closes and reaps the child on process exit;
+  a forked subprocessor only closes its inherited handles. With the flag off
+  no child is spawned.
+
+`t/2317-utility-bridge-client.t` pins the off/on paths with a stub bridge
+script (same pid across plan + apply-run, mid-session death fallback, parsed
+responses); `t/2314-utility-rust-cutover.t` stays green.
 
 ## Adoption and migration model (F6)
 

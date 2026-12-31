@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8200 - docs: move the F10 live audit run under the Live parity audit (F5) section
 - v0.1.8199 - utility: cutover runbook and status refresh (Slice F12, job 00000931)
 - v0.1.8198 - jawnql scorecard: dated testability PASS verdict for tonight's 785/783 increments (job 00000785)
 - v0.1.8197 - utility: settings adoption and migration model (Slice F6)
