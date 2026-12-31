@@ -516,6 +516,14 @@ sub retrieval_service_query {
 # filters and one limit, merges the pointers by score, drops a duplicate
 # (index + pointer) and returns one ranked list. A failing index is recorded
 # in errors and never blocks the others.
+#
+# Leaf/hub split (slice 11 decision 20): with recent_ms/now a leaf keeps only
+# the recent local window (a memory hit older than the cutoff is withheld;
+# static code/help items have no ts and stay), and with hub (a coderef called
+# as ('deep', $text, %opts) returning { ok, pointers } or an arrayref) the
+# hub serves deep lookups whenever a local hit was withheld, the local list
+# is short of the limit, or deep => 1 asks for it. Hub hits pass the same
+# structured/privacy filters and merge by score, deduped by index + pointer.
 sub retrieval_search {
 	my ($text, %opts) = @_;
 	my @indexes = ref $opts{'indexes'} eq 'ARRAY' ? @{ $opts{'indexes'} }
@@ -523,12 +531,19 @@ sub retrieval_search {
 	my %known = map { $_ => 1 } qw(memory code semantic);
 	my $limit = int($opts{'limit'} // 10);
 	$limit = 1 if $limit < 1;
-	my (%seen, @pointers, @errors, @answered);
+	my $now = (defined $opts{'now'} && !ref $opts{'now'} && "$opts{'now'}" =~ /^\d+$/)
+		? 0 + $opts{'now'} : int(time() * 1000);
+	my $recent_ms = (defined $opts{'recent_ms'} && !ref $opts{'recent_ms'} && "$opts{'recent_ms'}" =~ /^\d+$/)
+		? 0 + $opts{'recent_ms'} : undef;
+	my $cutoff = defined $recent_ms ? $now - $recent_ms : undef;
+	my $hub = ref $opts{'hub'} eq 'CODE' ? $opts{'hub'} : undef;
+	my (%seen, @pointers, @errors, @answered, $withheld);
+	$withheld = 0;
 	for my $name (@indexes) {
 		my $key = lc(defined $name ? "$name" : '');
 		next unless $known{$key};
 		my %call = %opts;
-		delete @call{qw(indexes index limit)};
+		delete @call{qw(indexes index limit recent_ms now hub deep)};
 		$call{'limit'} = $limit;
 		my $res = eval {
 			no strict 'refs';
@@ -546,8 +561,33 @@ sub retrieval_search {
 		for my $item ( @{ $res->{'pointers'} || [] } ) {
 			next unless ref $item eq 'HASH';
 			my $id = ($item->{'index'} // $key) . "\x1f" . ($item->{'pointer'} // '');
+			if (defined $cutoff && defined $item->{'ts'} && !ref $item->{'ts'}
+				&& "$item->{'ts'}" =~ /^\d+$/ && $item->{'ts'} < $cutoff) {
+				$withheld++;
+				next;
+			}
 			next if $seen{$id}++;
 			push @pointers, $item;
+		}
+	}
+	my $hub_asked = 0;
+	if ($hub && ($opts{'deep'} || $withheld > 0 || @pointers < $limit)) {
+		my %hopt = %opts;
+		delete @hopt{qw(indexes index limit recent_ms now hub deep)};
+		$hopt{'limit'} = $limit;
+		my $answer = eval { $hub->('deep', $text, %hopt) };
+		$hub_asked = 1;
+		my @raw = ref $answer eq 'HASH' && ref $answer->{'pointers'} eq 'ARRAY'
+			? @{ $answer->{'pointers'} }
+			: ref $answer eq 'ARRAY' ? @$answer : ();
+		for my $item (@raw) {
+			next unless ref $item eq 'HASH';
+			my $filtered = &retrieval_filter_items([$item], \%opts);
+			for my $hit (@$filtered) {
+				my $id = ($hit->{'index'} // '') . "\x1f" . ($hit->{'pointer'} // '');
+				next if $seen{$id}++;
+				push @pointers, $hit;
+			}
 		}
 	}
 	@pointers = sort {
@@ -557,11 +597,13 @@ sub retrieval_search {
 	} @pointers;
 	@pointers = @pointers[ 0 .. $limit - 1 ] if @pointers > $limit;
 	return {
-		ok => (@answered ? 1 : 0),
+		ok => (@answered || $hub_asked ? 1 : 0),
 		indexes => \@answered,
 		pointers => \@pointers,
 		errors => \@errors,
-		error => (@answered ? undef : 'no retrieval index answered'),
+		error => (@answered || $hub_asked ? undef : 'no retrieval index answered'),
+		withheld => $withheld,
+		hub_asked => $hub_asked,
 	};
 }
 

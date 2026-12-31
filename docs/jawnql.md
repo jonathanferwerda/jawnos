@@ -607,6 +607,20 @@ and the `t/1197-coding-tools.t` code-action subtest pass, with
 change-feed freshness, the leaf/hub lookup split and the retrieval
 latency/memory scorecard row stay open.
 
+**Slice 11 leaf/hub lookup split (2026-12-31, job 00000716, partial).**
+`retrieval_search` now carries the leaf/hub split (decision 20): with
+`recent_ms`/`now` the local pass withholds any memory hit older than the recent
+window (static code/help items have no `ts` and stay) and reports `withheld`;
+with `hub` (a coderef called as `('deep', $text, %opts)` returning
+`{ ok, pointers }` or an arrayref) the hub serves deep lookups whenever a
+local hit was withheld, the merged local list is short of the limit, or
+`deep => 1` asks for it. Hub hits pass the same structured/privacy filters
+(`retrieval_filter_items`) and merge by score, deduped by `index + pointer`,
+with `hub_asked` in the result. `t/2295-jawnql-retrieval-seam.t` (76
+assertions) pins the window, the hub call and the merge/dedupe/filter. The
+standalone index DB migration and change-feed freshness and the retrieval
+latency/memory scorecard row stay open.
+
 **Slice 13 FTS/vector persistence — `JawncodeFtsIndex` (2026-12-30, job 00000786,
 partial; branch `agent/jawnql-jawncode-fts`).**
 `engine/crates/jawnql-fts/src/jawncode_fts.rs` adds `JawncodeFtsIndex`, the

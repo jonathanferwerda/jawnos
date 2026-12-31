@@ -228,6 +228,11 @@ shared filters are `uuid`, `app`, `type`/`kind`, `action_kind`, `from`/`to`
 `app_allow`; pointers keep their live-row read-back and private/sealed/
 tombstone exclusions. `retrieval_search` runs one indexed request across the
 requested indexes and returns one ranked, deduped pointer list.
+Leaf/hub split (decision 20): `retrieval_search` accepts `recent_ms`/`now`
+to withhold a memory hit older than the recent local window and `hub` as a
+coderef called `('deep', $text, %opts)` when a hit was withheld, the list is
+short of the limit, or `deep => 1`; hub hits pass the same structured/privacy
+filters and merge by score, deduped, with `withheld`/`hub_asked` reported.
 Bridge answers are re-read live exactly like local hits:
 `memory_index_retrieve` re-reads each bridge pointer through
 `_memory_index_live_batch` (dropping hidden, private-app, sealed,

@@ -223,4 +223,56 @@ is(scalar @{ subs::retrieval_filter_items(\@items, { visible_app => sub { $_[0] 
 	subs::jawnql_retrieval_service_set(undef);
 }
 
+# Leaf/hub split: a leaf keeps the recent local window and asks the hub coderef
+# for deep lookups when a local hit was withheld or the list is short; hub hits
+# pass the same filters and merge by score, deduped.
+{
+	local $subs::JAWNQL_RETRIEVAL_SERVICE;
+	my $now = 1_800_000_000_000;
+	my $day = 86_400_000;
+	subs::jawnql_retrieval_service_set(sub {
+		my ($method, $index) = @_;
+		return { ok => 1, backend => 'service', pointers => $index eq 'memory'
+			? [ { source => 'note', uuid => 'fresh', app => 'notes', ts => $now - 1000, score => 0.8 },
+			    { source => 'note', uuid => 'old', app => 'notes', ts => $now - 10 * $day, score => 0.9 } ]
+			: $index eq 'code'
+			? [ { id => 'job#1', kind => 'job', score => 0.5 } ]
+			: [] };
+	});
+	local *subs::_memory_index_live_batch = sub {
+		my ($rows) = @_;
+		my %out;
+		for my $r (@$rows) {
+			$out{'note:' . $r->{uuid}} = { ok => 1, source => 'note', uuid => $r->{uuid}, app => 'notes',
+				ts => $r->{ts}, title => $r->{uuid}, excerpt => $r->{uuid} };
+		}
+		return \%out;
+	};
+	my @hub_seen;
+	my $hub = sub {
+		my ($method, $text, %o) = @_;
+		push @hub_seen, [ $method, $text, \%o ];
+		return { ok => 1, pointers => [
+			{ index => 'memory', pointer => 'note:old', source => 'note', uuid => 'old', app => 'notes', ts => $now - 10 * $day, title => 'old', excerpt => 'deep', score => 0.7 },
+			{ index => 'memory', pointer => 'note:fresh', source => 'note', uuid => 'fresh', app => 'notes', ts => $now - 1000, title => 'fresh', excerpt => 'fresh', score => 0.6 },
+			{ index => 'memory', pointer => 'note:secret', app => 'secret', ts => $now - 10 * $day, score => 0.99 },
+		] };
+	};
+	my $r = subs::retrieval_search('q', now => $now, recent_ms => 5 * $day, hub => $hub, app_allow => ['notes'], limit => 10);
+	ok($r->{ok}, 'the leaf/hub search answers');
+	is($r->{withheld}, 1, 'a local memory hit older than the recent window is withheld');
+	is($r->{hub_asked}, 1, 'the hub is asked when the window withheld a hit');
+	is($hub_seen[0][0], 'deep', 'the hub is called with the deep method');
+	is($hub_seen[0][1], 'q', 'the hub receives the query text');
+	is_deeply([ map { $_->{pointer} } @{$r->{pointers}} ],
+		[ 'note:fresh', 'note:old', 'job#1' ],
+		'the recent local hit and the hub deep hit merge by score; duplicates and filtered apps drop');
+	my $nohub = subs::retrieval_search('q', now => $now, recent_ms => 5 * $day, app_allow => ['notes'], limit => 10);
+	is(scalar @{$nohub->{pointers}}, 2, 'without a hub the old local hit stays withheld');
+	is($nohub->{hub_asked}, 0, 'no hub is asked when none is given');
+	my $deep_only = subs::retrieval_search('q', now => $now, deep => 1, hub => $hub, limit => 10);
+	is($deep_only->{hub_asked}, 1, 'deep => 1 asks the hub even with recent local hits');
+	subs::jawnql_retrieval_service_set(undef);
+}
+
 done_testing();
