@@ -43,6 +43,10 @@ like($edit, qr/typeof time_machine_override == 'undefined' \|\| time_machine_ove
 	'it falls back to the window or house clock only when the walkman names no moment');
 like($edit, qr/var timestamp = jawnosApptPanelTimestamp\(a\);/,
 	'with no window timestamp the details reader follows the global time machine');
+like($edit, qr/function appointmentDetailGrabber\(app,uuid\).*?var timestamp = jawnosApptPanelTimestamp\(/s,
+	'the single-detail refresher follows the window or global clock too');
+like($edit, qr/function appointmentDetailGrabber\(app,uuid\).*?var time_machine = jawnosApptPanelTimeMachine\(/s,
+	'the single-detail refresher keeps the same window scope for its time machine');
 like($edit, qr/function jawnosApptWindowTimestamp\(node\) \{/,
 	'the appointment window keeps its own timestamp while a panel holds it');
 like($edit, qr/function jawnosApptPanelsHidden\(appointment\) \{/,

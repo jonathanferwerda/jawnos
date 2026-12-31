@@ -110,6 +110,7 @@ function matchAll(sel) {
 function J(els) {
 	this.els = els || [];
 	this.length = this.els.length;
+	this.jquery = 'test';
 }
 J.prototype.each = function (fn) {
 	this.els.forEach(function (el, i) { fn.call(el, i, el); });
@@ -118,6 +119,15 @@ J.prototype.each = function (fn) {
 J.prototype.attr = function (key) {
 	return this.els[0] ? this.els[0].attrs[key] : undefined;
 };
+J.prototype.closest = function (sel) {
+	let out = [];
+	this.els.forEach(function (el) {
+		for (let cur = el.parent; cur; cur = cur.parent) {
+			if (matchOne(cur, sel)) { out.push(cur); break; }
+		}
+	});
+	return new J(out);
+};
 J.prototype.find = function (sel) {
 	let out = [];
 	this.els.forEach(function (el) {
@@ -125,10 +135,12 @@ J.prototype.find = function (sel) {
 	});
 	return new J(out);
 };
+J.prototype.first = function () { return new J(this.els.slice(0, 1)); };
 J.prototype.is = function () { return this.els[0] ? this.els[0].visible : false; };
 
 const requests = [];
 function $(sel) {
+	if (sel instanceof J) { return sel; }
 	if (sel instanceof El) { return new J([sel]); }
 	return new J(matchAll(String(sel)));
 }
@@ -136,20 +148,26 @@ $.ajax = function (opts) { requests.push(opts); };
 
 const wind = new El(['wind'], { app: 'vape' });
 const detail = new El(['appointment_detail'], { app: 'vape', uuid: 'u1' });
+const appointment = new El(['appointment'], {});
+appointment.children.push(detail);
+detail.parent = appointment;
 const hidden = new El(['appointment_list'], { list: 'distance' });
 const alsoHidden = new El(['appointment_list'], { list: 'measures' });
 const shown = new El(['appointment_list'], { list: 'notes' });
 hidden.visible = false;
 alsoHidden.visible = false;
 detail.children.push(hidden, alsoHidden, shown);
-roots = [wind, detail];
+roots = [wind, detail, appointment];
 
 const sandbox = {
 	$: $,
-	localStorage: { getItem: function () { return ''; } },
+	localStorage: { getItem: function (key) { return key === 'time_machine' ? 'global-machine' : ''; } },
 	Date: Date,
+	timestamp: 1700000000000,
 };
-const grab = vm.runInNewContext(extract('appointmentDetailGrabber', source) + '\nappointmentDetailGrabber;', sandbox);
+const clockHelpers = ['jawnosApptWindowTimestamp', 'jawnosApptPanelTimestamp', 'jawnosApptPanelTimeMachine']
+	.map(function (name) { return extract(name, source); }).join('\n');
+const grab = vm.runInNewContext(clockHelpers + '\n' + extract('appointmentDetailGrabber', source) + '\nappointmentDetailGrabber;', sandbox);
 
 let failures = 0;
 function ok(condition, name) {
@@ -163,6 +181,9 @@ ok(requests.length === start + 1, 'an open detail is redrawn');
 ok(requests[start] && requests[start].data.uuid === 'u1', 'and the request names that detail');
 ok(requests[start] && requests[start].data.app === 'vape', 'for the renewed app');
 
+ok(requests[start] && requests[start].data.timestamp === 1700000000000, 'a detail with no window timestamp uses the global clock');
+ok(requests[start] && requests[start].data.time_machine === 'global-machine', 'and the global time machine');
+
 const afterOpen = requests.length;
 grab('vape', 'gone');
 ok(requests.length === afterOpen, 'a uuid this page is not showing posts nothing');
@@ -175,9 +196,16 @@ const afterEmpty = requests.length;
 grab('other', '');
 ok(requests.length === afterEmpty, 'another app with no detail open posts nothing');
 
+appointment.attrs.timestamp = '1600000000000';
+grab(detail.attrs.app, 'u1');
+ok(requests[requests.length - 1].data.timestamp === 1600000000000, 'a window timestamp wins when one is present');
+ok(requests[requests.length - 1].data.time_machine === '', 'and the window timestamp scopes out the global time machine');
+delete appointment.attrs.timestamp;
+const afterWindow = requests.length;
+
 roots = [wind];
 grab('vape', '');
-ok(requests.length === afterEmpty, 'an app with no open detail posts nothing');
+ok(requests.length === afterWindow, 'an app with no open detail posts nothing');
 
 process.exit(failures);
 PROBE

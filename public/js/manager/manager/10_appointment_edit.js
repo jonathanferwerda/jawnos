@@ -462,9 +462,9 @@ function appointmentDetailGrabber(app,uuid) {
 	// posted for it, so a stale or second-page push became a request for nothing.
 	if ($('.appointment_detail[uuid="' + uuid + '"]').length === 0) { return; }
 	if ($('.wind[app="' + app + '"]').length > 0) {
-		var timestamp = Date.now();
+		var timestamp = jawnosApptPanelTimestamp($('.appointment_detail[uuid="' + uuid + '"]'));
 		var timeshift = localStorage.getItem('timeshift') + localStorage.getItem('timeshift_scope');
-		var time_machine = localStorage.getItem('time_machine');
+		var time_machine = jawnosApptPanelTimeMachine($('.appointment_detail[uuid="' + uuid + '"]'));
 		var sorts = localStorage.getItem('sorts');
 		var scope = localStorage.getItem('scope');
 		var filter = localStorage.getItem('filter');
