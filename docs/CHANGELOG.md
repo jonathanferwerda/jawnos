@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8344 - sesh_check: guard the archive df parse against missing columns (job 00001042)
 - v0.1.8343 - jawnql S9: migrate script DBI/Mojo::SQLite callers onto JawnOS::DB (job 00001040)
 - v0.1.8342 - docs: record QA-box live Music parity check for 00001031 (v0.1.8328)
 - v0.1.8341 - jawn-web perf 00000981 remainder 2: incremental SceneCache show and in-layer relayout (partial, job 00001038)

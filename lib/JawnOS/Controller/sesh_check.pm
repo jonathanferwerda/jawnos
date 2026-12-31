@@ -61,6 +61,26 @@ use IPC::Open2 qw(open2);
 
 our ($APP, $ws_live_window, $encoder, $decoder, $tuuid, $thread_uuid, $universal_splitter, $database, $sql, $remote_input_clipboard, $config_file, $config, $logfile, $log, $environment, $random_caching_string, $duty_file, $main_process, $device, $user_agent, %time_machine_guide_cache, @media_unlock_apps, %help_search_tables, %media_type_for_ext, %file_relay_down, @appointments, @results, %market_payment_family, @manager_bundle_files, $manager_bundle_cache, $js_minifier, %app_release_sha, %folders_desk_not_app, $jg_body, $remote_input_geometry_at, $remote_input_geometry_cache, %remote_input_ua, %remote_input_ws, %remote_input_rm, %remote_input_ws_failed, $public_ip_memo, $coding_protocols, $coding_protocols_mtime, $app_schema_done, $fingerprint_checked_at, $fingerprint_ok, %padlock_time_memo, %credential_browser_app, %app_gate_shadow_seen, $ws_server, %mailws_untrusted_rate);
 
+# The archive payload's df -h text as header => value. df prints a header
+# ("Filesystem Size Used Avail Use% Mounted on" - seven fields) and one data
+# line (six fields), so the header can be longer than the data; a failed df
+# leaves no lines at all. Walk only the header's real slots and leave a missing
+# data column empty (the old `$n <= @first_line` read one past the end and
+# warned "Use of uninitialized value $first_line[7]" on the QA box, job 00001042).
+sub archive_df_columns {
+	my ($df) = @_;
+	$df = '' unless defined $df;
+	my @lines = split /\n/, $df;
+	my @first_line = defined $lines[0] ? split(/\s+/, $lines[0]) : ();
+	my @data_line = defined $lines[1] ? split(/\s+/, $lines[1]) : ();
+	my $disk = {};
+	for ( my $n = 0; $n < scalar @first_line; $n++) {
+		next unless defined $first_line[$n] && length $first_line[$n];
+		$disk->{$first_line[$n]} = defined $data_line[$n] ? $data_line[$n] : '';
+	}
+	return $disk;
+}
+
 # POST /sesh_check
 sub action_7519 {
 	my $c = shift;
@@ -278,13 +298,7 @@ sub action_7519 {
 					close $dfh;
 				}
 				$df = '' unless defined $df;
-				my @df = split /\n/, $df;
-				my @first_line = split(/\s+/, $df[0]);
-				my @data_line = split(/\s+/, $df[1]);
-				my $disk = {};
-				for ( my $n = 0; $n <= scalar @first_line; $n++) {
-					$disk->{$first_line[$n]} = $data_line[$n];
-				}
+				my $disk = &archive_df_columns($df);
 				$js->{'archive'} = {
 					dir => $archive_root,
 					disk => $disk
