@@ -1120,7 +1120,15 @@ sub agent_team_recipients {
 		if ($roster && (!$roster->{'id'} || $roster->{'id'} eq $id)) {
 			my $a = $parsed->{'agent'};
 			if (defined $a && $a eq 'leader') {
-				@agents = ($roster->{'leader'}) if defined $roster->{'leader'} && length $roster->{'leader'};
+				# Resolve the leader through the roster like every other address:
+				# a roster may record the leader by human name ('Eva') while the
+				# leader's thread id is scoped ('mcp:zed/<scope>'), and the mail
+				# consumers exact-match to_agents, so the bare name strands mail.
+				my $lead = $roster->{'leader'};
+				if (defined $lead && length $lead) {
+					my $resolved = _team_resolve_token($common, $roster, $lead);
+					@agents = (defined $resolved && length $resolved ? $resolved : $lead);
+				}
 			}
 			else {
 				my $resolved = _team_resolve_token($common, $roster, $a);
@@ -1130,7 +1138,9 @@ sub agent_team_recipients {
 		}
 	} elsif ($kind eq 'leader') {
 		if ($roster && defined $roster->{'leader'} && length $roster->{'leader'}) {
-			@agents = ($roster->{'leader'});
+			# As above: resolve a name-recorded leader to its scoped member id.
+			my $resolved = _team_resolve_token($common, $roster, $roster->{'leader'});
+			@agents = (defined $resolved && length $resolved ? $resolved : $roster->{'leader'});
 		}
 	} else {
 		my $a = $parsed->{'agent'};

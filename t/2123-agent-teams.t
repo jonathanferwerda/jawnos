@@ -69,6 +69,24 @@ is_deeply(\@lead_recv, ['lead-1'], 'leader address resolves to the leader');
 my @lead_self = subs::agent_team_recipients($addr_lead, $r2, 'lead-1');
 is_deeply(\@lead_self, ['lead-1'], 'a leader addressing the leader still reaches the leader');
 
+# A roster that records the leader by human name while the leader's thread id
+# is scoped (the promo-video/Eva stranding): leader mail must resolve to the
+# scoped member id, because the mail consumers exact-match to_agents and a
+# bare name never matches 'mcp:zed/<scope>'.
+my $r_named = {
+	id      => 'named-leader-team',
+	leader  => 'Eva',
+	members => {
+		'mcp:zed/eva-scope' => { name => 'Eva', role => 'leader', status => 'ready' },
+		'worker-1'          => { name => 'Worker One', role => 'worker', status => 'ready' },
+	},
+};
+my @named_lead = subs::agent_team_recipients($addr_lead, $r_named, 'worker-1');
+is_deeply(\@named_lead, ['mcp:zed/eva-scope'], 'name-recorded leader resolves to the scoped member id');
+my @named_member_lead = subs::agent_team_recipients(
+	{ kind => 'member', team => 'named-leader-team', agent => 'leader' }, $r_named, 'worker-1');
+is_deeply(\@named_member_lead, ['mcp:zed/eva-scope'], 'team:<id>/leader also resolves the name-recorded leader');
+
 # ---- correlated assign to one worker ----------------------------------------
 my ($assign, $ae) = subs::agent_team_send($common, $id, 'lead-1', "team:$id/worker-1",
 	'do the roster slice', type => 'assign', priority => 'high');
