@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# tests-for: scripts/agent_write_mcp.pl scripts/agent_write.pl lib/JawnOS/Domain/McpSurvey.pm lib/JawnOS/Domain/Loader.pm templates/configure/plat_setting_list.html.ep perl/help/topics_configure.pl docs/agent-write-mcp.md
+# tests-for: scripts/agent_write_mcp.pl scripts/agent_write.pl lib/JawnOS/Domain/McpSurvey.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/AgentTeams.pm scripts/agent_teams.pl templates/configure/plat_setting_list.html.ep perl/help/topics_configure.pl docs/agent-write-mcp.md
 # covers:    the MCP survey budget - every read/run answer names the turns and
 #            minutes left before a write is required, the soft line asks for a
 #            write, the hard limit refuses read-side tools until a changed write
@@ -74,6 +74,9 @@ is(subs::mcp_survey_limits({ owner_topups => 0 })->{owner_topups_max}, 0, 'zero 
 is(subs::mcp_survey_limits({})->{agent_grants_max}, 2, 'agent survey allowances default to two per thread');
 is(subs::mcp_survey_limits({ agent_grants => 0 })->{agent_grants_max}, 0, 'zero disables agent survey allowances');
 is(subs::mcp_survey_limits({ agent_grants_max => 99 })->{agent_grants_max}, 6, 'agent survey allowances are clamped at six');
+is(subs::mcp_survey_limits({})->{leader_grants_max}, 4, 'team-leader survey extensions default to four per thread');
+is(subs::mcp_survey_limits({ leader_grants => 0 })->{leader_grants_max}, 0, 'zero disables team-leader survey extensions');
+is(subs::mcp_survey_limits({ leader_grants_max => 99 })->{leader_grants_max}, 8, 'team-leader survey extensions are clamped at eight');
 
 my $base_limits = { turns_soft => 3, turns_hard => 5, minutes_soft => 10, minutes_hard => 25, turns_total => 20, minutes_total => 100 };
 my $cyc = subs::mcp_survey_cycle_limits({ grant_turns => 2, grant_minutes => 6 }, $base_limits);
@@ -91,6 +94,42 @@ is($rec_cap->{turns}, 15, 'the turn recommendation is bounded to half the hard w
 is($rec_cap->{minutes}, 12, 'and the minute recommendation too');
 my $spent = { turns => 5, started => 100, last => 100, intent => 'build', total => 5, spent => 0 };
 my $fresh = { turns => 1, started => 100, last => 100, intent => 'build', total => 1, spent => 0 };
+my $lg1 = subs::mcp_survey_leader_grant($spent, 100, $base_limits, 3, 7);
+is($lg1->{ok}, 1, 'a team leader can grant a spent member an extension');
+is($lg1->{turns}, 3, 'with the requested turns');
+is($lg1->{minutes}, 7, 'and minutes');
+is($lg1->{grants}, 1, 'counting one leader grant');
+is($lg1->{grants_left}, 3, 'with three left');
+is($lg1->{state}{leader_turns}, 3, 'stored as a thread-wide leader turn extension');
+is($lg1->{state}{leader_minutes}, 7, 'and minute extension');
+is(subs::mcp_survey_refusal($lg1->{state}, $base_limits, 100), '', 'the leader extension reopens the spent cycle');
+my $lg_cyc = subs::mcp_survey_cycle_limits($lg1->{state}, $base_limits);
+is($lg_cyc->{turns_hard}, 8, 'the leader extension raises the cycle hard turn limit');
+is($lg_cyc->{turns_soft}, 6, 'and the soft turn warning');
+is($lg_cyc->{minutes_hard}, 32, 'and the cycle hard minute limit');
+my $lg_life = subs::mcp_survey_lifetime_allowance($lg1->{state}, $base_limits);
+is($lg_life->{turns_hard}, 23, 'and extends the overall turn cap by the same turns');
+is($lg_life->{minutes_hard}, 107, 'and the overall minute cap by the same minutes');
+my $lg_default = subs::mcp_survey_leader_grant($spent, 100, $base_limits);
+is($lg_default->{turns}, 2, 'an unquantified leader grant defaults to half a hard turn window');
+is($lg_default->{minutes}, 12, 'and half a hard minute window');
+my $lg_keep = subs::mcp_survey_step($lg1->{state}, 'progress', 200, 5);
+is($lg_keep->{leader_turns}, 3, 'a progress write keeps the leader extension');
+is($lg_keep->{leader_grants}, 1, 'and its grant count');
+my $lg_maxed = { %{ $lg1->{state} }, leader_grants => 4 };
+my $lg_over = subs::mcp_survey_leader_grant($lg_maxed, 100, $base_limits, 1, 1);
+is($lg_over->{ok}, 0, 'no leader extension remains past the per-thread cap');
+like($lg_over->{error}, qr/no team-leader survey extension remains/, 'naming the spent grant count');
+is($lg_over->{state}, $lg_maxed, 'and leaving the state ref unchanged');
+my $lg_res = subs::mcp_survey_leader_grant({ %{ $spent }, intent => 'research' }, 100, $base_limits, 1, 1);
+is($lg_res->{ok}, 0, 'a research thread needs no leader extension');
+my $lg_lead = subs::mcp_survey_leader_grant({ %{ $spent }, intent => 'leader' }, 100, $base_limits, 1, 1);
+is($lg_lead->{ok}, 0, 'a team leader needs no leader extension');
+my $lg_clamp = subs::mcp_survey_leader_grant($spent, 100, $base_limits, 99, 99);
+is($lg_clamp->{turns}, 5, 'a leader grant is clamped to one hard turn window');
+is($lg_clamp->{minutes}, 25, 'and one hard minute window');
+
+
 my $notyet = subs::mcp_survey_agent_grant($fresh, 100, $base_limits, { files => 2, chunks => 50 });
 is($notyet->{ok}, 0, 'an allowance is refused before the current cycle is spent');
 like($notyet->{error}, qr/not spent yet \(4 turns and 25 min left\)/, 'naming the remaining current allowance');
@@ -515,11 +554,11 @@ sub git_in {
 
 put_file("$repo/.gitignore", "/.worktrees/\n.shots/\n");
 put_file("$repo/lib/Thing.txt", "line one\nline two\nline three\n");
-for my $name (qw(agent_write_mcp.pl agent_claim.pl)) {
+for my $name (qw(agent_write_mcp.pl agent_claim.pl agent_teams.pl)) {
 	copy("$root/scripts/$name", "$repo/scripts/$name") or die "copy $name: $!";
 	chmod(0755, "$repo/scripts/$name");
 }
-for my $mod (qw(PrivacyFilter.pm ClaimMessages.pm McpSurvey.pm Loiter.pm)) {
+for my $mod (qw(PrivacyFilter.pm ClaimMessages.pm McpSurvey.pm Loiter.pm AgentTeams.pm)) {
 	copy("$root/lib/JawnOS/Domain/$mod", "$repo/lib/JawnOS/Domain/$mod") or die "copy $mod: $!";
 }
 
@@ -833,7 +872,7 @@ for my $name (qw(agent_write_mcp.pl agent_write.pl)) {
 	copy("$root/scripts/$name", "$wrepo/scripts/$name") or die "copy $name: $!";
 	chmod(0755, "$wrepo/scripts/$name");
 }
-for my $mod (qw(PrivacyFilter.pm ClaimMessages.pm McpSurvey.pm Loiter.pm)) {
+for my $mod (qw(PrivacyFilter.pm ClaimMessages.pm McpSurvey.pm Loiter.pm AgentTeams.pm)) {
 	copy("$root/lib/JawnOS/Domain/$mod", "$wrepo/lib/JawnOS/Domain/$mod") or die "copy $mod: $!";
 }
 is(git_in($wrepo, 'init', '-q'), 0, 'write fixture repo initialised');
@@ -1025,5 +1064,51 @@ like(text($gm->[12]), qr/^refused: no agent survey allowance remains for this th
 is($gm->[12]{result}{isError}, 1, 'as an error result');
 ok($gm->[13]{error}, 'an empty reason is a protocol error');
 like($gm->[13]{error}{message} // '', qr/reason must be a non-empty string/, 'naming the missing reason');
+
+
+# --- a team leader grants a member an extended survey budget ------------------
+my $TM = 'leadgrantmember1';
+my $TL = 'leadgrantleader1';
+my $init = { jsonrpc => '2.0', id => 1, method => 'initialize',
+	params => { protocolVersion => '2024-11-05', clientInfo => { name => 'zed' } } };
+my $member_agent = "mcp:zed/$TM";
+my $leader_agent = "mcp:zed/$TL";
+require "$root/lib/JawnOS/Domain/AgentTeams.pm";
+my $common = "$repo/.git";
+my ($t1, $terr) = subs::agent_team_create($common, id => 'grantteam', leader => $leader_agent);
+is($terr || '', '', 'test team created');
+my ($tm1, $tmerr) = subs::agent_team_add_member($common, 'grantteam', $member_agent, role => 'worker');
+is($tmerr || '', '', 'member added to the test team');
+my ($gcode, $gmsgs, $gerr) = run_mcp_steps($repo, {}, $init,
+	call(2, 'jawnos_privacy_scope', { id => $TL }),
+	call(3, 'jawnos_team', { action => 'grant', id => 'grantteam', member => $member_agent,
+		turns => 3, minutes => 7, reason => 'finish the landing tests', scope => $TL }),
+);
+is($gcode, 0, 'leader grant session exits 0') or diag("stderr: $gerr");
+like(text($gmsgs->[2]), qr/"turns":3/, 'the team leader grants the member a bounded survey extension');
+like(text($gmsgs->[2]), qr/"minutes":7/, 'with the requested minutes');
+like(text($gmsgs->[2]), qr/"message_id":/, 'and notices the member');
+my ($mcode, $mmsgs, $merr) = run_mcp_steps($repo, {}, $init,
+	call(2, 'jawnos_privacy_scope', { id => $TM }),
+	$read->(3, $TM, 1),
+	$read->(4, $TM, 2),
+	$read->(5, $TM, 3),
+	$read->(6, $TM, 4),
+	$read->(7, $TM, 5),
+	$read->(8, $TM, 6),
+	$read->(9, $TM, 7),
+	$read->(10, $TM, 8),
+	$read->(11, $TM, 9),
+);
+is($mcode, 0, 'member grant session exits 0') or diag("stderr: $merr");
+like(text($mmsgs->[1]), qr/team leader survey extension applied: \+3 turns and \+7 min/,
+	'the member consumes the leader grant on its next scope call');
+like(text($mmsgs->[1]), qr/team-leader extension: \+3 turns \/ \+7 min/,
+	'the scope line reports the leader extension');
+like(text($mmsgs->[2]), qr/Survey: 7 turns/, 'the extended cycle starts with the raised hard limit');
+unlike(text($mmsgs->[8]), qr/^refused:/, 'a read past the base hard limit is allowed by the extension');
+like(text($mmsgs->[8]), qr/Survey low: 1 turns/, 'the seventh read is one turn from the extended hard limit');
+like(text($mmsgs->[9]), qr/Survey budget spent: 8 turns/, 'the eighth read spends the extended hard limit');
+like(text($mmsgs->[10]), qr/^refused: survey budget spent/, 'the ninth read is refused at the extended limit');
 
 done_testing();

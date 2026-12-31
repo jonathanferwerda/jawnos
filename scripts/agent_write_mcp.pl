@@ -1328,11 +1328,11 @@ sub tool_list {
 		},
 		{
 			name => 'jawnos_team',
-			description => 'Durable leader/worker agent teams on the shared claim/job board (scripts/agent_teams.pl): dynamic roster, correlated assign/ack/result mailboxes, leases and wake. Actions: create (optional id, if_missing to reuse an existing team, and an optional leader; omit leader for a leaderless team), join (any runtime - Zed MCP, opencode, Coding thread or third-party IDE - adds itself to an existing team and notifies the leader), add (with leader+notify for the dynamic "you are leader" join piggyback), remove, leader (make a member, or this agent when member is omitted, the leader; adds it to the roster if absent and a stale leader drops the seat), status, roster, list, name (give this agent a unique human-readable name with name, or list active names and two recommended free names, one female and one male; names are used to address team and claim messages and show in the peasantry and team rosters), send, receive, wait (long-poll up to 600s, exempt from the survey budget, yields after the keep-warm slice for collection with jawnos_run {"job":...}; joins:N waits until N other agents have joined), ack, result, close, heartbeat, reap, cycle (run the leader cycle for a team: find its ready slices, assign one to each loitering member, clear their loitering mark and report awaiting so the lead loiters and awaits messages; id required, optional limit), board (op list/post/publish/advertise/grab/withdraw: the team job board; cycle publishes ready slices onto it, a leader posts and advertises a job, an idle agent lists and grabs an available job itself, and a leader can still assign manually), peasant (op: register/park, await (park and bounded wait up to 1800s; a new team/leader message addressed to the worker wakes it), loiter, context/loop, list, take/conscript, return, heartbeat, reap, remove; register/await/loiter/context accept name and context), feedback (op add with text and optional kind and team id records a recommendation for the team system; op list reads them newest first, with optional kind, status and limit; op status sets open/addressed/dismissed for feedback_id with optional job link; op promote posts an ordinary board job labelled team-feedback for feedback_id, marks it addressed, and with queue:true also queues the job on the feedback team). Peasantry is the idle-worker pool merged into the Teams board; result/close returns a busy peasant to the pool. Team messages reuse the claim high/emergency piggyback and reach this thread at the next tool result; there is no mid-turn inject. A team lead\'s blocking wait return or timeout appends the team status digest (what each agent is doing, who is loitering and for how long, who is waiting for a job); an idle team member with no job sends its leader a waiting reminder. Zed MCP and house Coding threads address the same roster via agent/thread/host. Pass worktree/cwd to target a checkout and scope on every call.',
+			description => 'Durable leader/worker agent teams on the shared claim/job board (scripts/agent_teams.pl): dynamic roster, correlated assign/ack/result mailboxes, leases and wake. Actions: create (optional id, if_missing to reuse an existing team, and an optional leader; omit leader for a leaderless team), join (any runtime - Zed MCP, opencode, Coding thread or third-party IDE - adds itself to an existing team and notifies the leader), add (with leader+notify for the dynamic "you are leader" join piggyback), remove, leader (make a member, or this agent when member is omitted, the leader; adds it to the roster if absent and a stale leader drops the seat), status, roster, list, name (give this agent a unique human-readable name with name, or list active names and two recommended free names, one female and one male; names are used to address team and claim messages and show in the peasantry and team rosters), send, grant (team leader gives a member an extended survey budget: member required, optional turns/minutes default to half a hard survey window, optional reason; the grant is bounded per member thread and extends both the current read cycle and the overall cap when the member next calls a tool with its scope), receive, wait (long-poll up to 600s, exempt from the survey budget, yields after the keep-warm slice for collection with jawnos_run {"job":...}; joins:N waits until N other agents have joined), ack, result, close, heartbeat, reap, cycle (run the leader cycle for a team: find its ready slices, assign one to each loitering member, clear their loitering mark and report awaiting so the lead loiters and awaits messages; id required, optional limit), board (op list/post/publish/advertise/grab/withdraw: the team job board; cycle publishes ready slices onto it, a leader posts and advertises a job, an idle agent lists and grabs an available job itself, and a leader can still assign manually), peasant (op: register/park, await (park and bounded wait up to 1800s; a new team/leader message addressed to the worker wakes it), loiter, context/loop, list, take/conscript, return, heartbeat, reap, remove; register/await/loiter/context accept name and context), feedback (op add with text and optional kind and team id records a recommendation for the team system; op list reads them newest first, with optional kind, status and limit; op status sets open/addressed/dismissed for feedback_id with optional job link; op promote posts an ordinary board job labelled team-feedback for feedback_id, marks it addressed, and with queue:true also queues the job on the feedback team). Peasantry is the idle-worker pool merged into the Teams board; result/close returns a busy peasant to the pool. Team messages reuse the claim high/emergency piggyback and reach this thread at the next tool result; there is no mid-turn inject. A team lead\'s blocking wait return or timeout appends the team status digest (what each agent is doing, who is loitering and for how long, who is waiting for a job); an idle team member with no job sends its leader a waiting reminder. Zed MCP and house Coding threads address the same roster via agent/thread/host. Pass worktree/cwd to target a checkout and scope on every call.',
 			inputSchema => {
 				type => 'object',
 				properties => {
-					action => { type => 'string', enum => ['create','join','add','remove','leader','status','roster','list','name','send','reply','receive','wait','ack','result','close','heartbeat','reap','cycle','peasant','feedback','board'], description => 'team subcommand; list is the default; join adds the acting agent to an existing team; name sets or lists human-readable agent names (name field); reply answers a message in the team mailbox (reply_to, reply_all, status); cycle runs the leader cycle for a team (id required, optional limit: assigns ready slices to loitering members, publishes and advertises the team job board, and reports awaiting); board is the team job board (op list/post/publish/advertise/grab/withdraw, team id in id, job in job; an idle agent grabs an available job itself and joins the team if needed); peasant wraps the idle-worker pool; feedback records or lists recommendations for the team system' },
+					action => { type => 'string', enum => ['create','join','add','remove','leader','status','roster','list','name','send','reply','receive','wait','ack','result','close','heartbeat','reap','cycle','peasant','feedback','board','grant'], description => 'team subcommand; list is the default; join adds the acting agent to an existing team; name sets or lists human-readable agent names (name field); reply answers a message in the team mailbox (reply_to, reply_all, status); grant lets the team leader extend a member\'s survey budget (member required, optional turns/minutes/reason); cycle runs the leader cycle for a team (id required, optional limit: assigns ready slices to loitering members, publishes and advertises the team job board, and reports awaiting); board is the team job board (op list/post/publish/advertise/grab/withdraw, team id in id, job in job; an idle agent grabs an available job itself and joins the team if needed); peasant wraps the idle-worker pool; feedback records or lists recommendations for the team system' },
 					name => { type => 'string', description => 'name action/peasant/add: a human-readable name (3-40 letters, digits, spaces, . _ \' -) unique among active agents; on the name action this gives the acting agent that name, and with no name it lists the active names' },
 					op => { type => 'string', description => 'peasant: register/park, await (park and bounded wait; a new team/leader message wakes it), loiter, context/loop, list, take/conscript, return/yield, heartbeat/ping, reap, remove/dismiss; board: list, post, publish, advertise, grab, withdraw' },
 					context => { type => 'integer', description => 'peasant await/loiter/context: the agent context percentage (0..100); at or over 70 the loiter loop stops (stop: true)' },
@@ -1349,12 +1349,12 @@ sub tool_list {
 					id => { type => 'string', description => 'team id' },
 					to => { type => 'string', description => 'recipient address: team:<id>, team:<id>/<agent or name>, leader, all, an agent id or an agent name' },
 					text => { type => 'string', description => 'message text (send/result/close)' },
-					member => { type => 'string', description => 'target member agent id for add/remove/leader/status (join adds the acting agent)' },
+					member => { type => 'string', description => 'target member agent id for add/remove/leader/status/grant (join adds the acting agent)' },
 					role => { type => 'string', description => 'add: worker or leader' },
 					thread => { type => 'string', description => 'add/create: worker thread id' },
 					host => { type => 'string', description => 'add/create: worker host' },
 					leader => { type => 'string', description => 'create/add/leader: leader agent id to designate or promote; leader without member takes the lead as this agent' },
-					notify => { type => 'boolean', description => 'add/join: post the high-priority "worker joined, you are leader" note to the leader (add opt-in; join on by default, notify:false suppresses it)' },
+					notify => { type => 'boolean', description => 'add/join/grant: post the high-priority note to the leader or member (add opt-in; join and grant on by default, notify:false suppresses it)' },
 					type => { type => 'string', description => 'send: message type, e.g. assign/note/ready/error (default note; assign creates a correlated assignment; pass job for the job-board slice)' },
 					priority => { type => 'string', description => 'send/reply: normal/high/emergency' },
 					correlation_id => { type => 'string', description => 'assign/ack/result correlation id' },
@@ -1369,6 +1369,9 @@ sub tool_list {
 					joins => { type => 'integer', description => 'wait: wait until at least this many other agents (excluding the acting agent) have joined the team, returning ready/pending' },
 					if_missing => { type => 'boolean', description => 'create: reuse an existing team id instead of refusing' },
 					all => { type => 'boolean', description => 'receive/wait/list: include sent/all messages' },
+					turns => { type => 'integer', description => 'grant: extra survey turns for the member (default half a hard survey window; clamped to one hard window per grant)' },
+					minutes => { type => 'integer', description => 'grant: extra survey minutes for the member (default half a hard survey window; clamped to one hard window per grant)' },
+					reason => { type => 'string', description => 'grant: short reason recorded on the grant (optional)' },
 					agent => { type => 'string', description => 'override the acting agent id; defaults to this MCP label and thread scope' },
 					worktree => { type => 'string', description => 'task name under .worktrees/ (for example agent-teams-mcp)' },
 					cwd => { type => 'string', description => 'repo folder or worktree root the team/board belongs to' },
@@ -5138,6 +5141,7 @@ sub call_privacy_scope_tool {
 	mcp_survey_declare($scope, $intent);
 	my $scope_leader = mcp_team_leader_scope($scope);
 	mcp_survey_mark_leader($scope, $scope_leader);
+	my $leader_grant_note = mcp_survey_ingest_leader_grants($scope, $scope);
 	my $grant_note = '';
 	if ($owner_continue && mcp_survey_module_loaded()) {
 		my $gkey = $scope;
@@ -5239,6 +5243,7 @@ sub call_privacy_scope_tool {
 		$text .= "\nHouse time context:\n" . $time->{'line'} . "\n";
 	}
 	$text .= "\n" . $grant_note . "\n" if length $grant_note;
+	$text .= "\n" . $leader_grant_note . "\n" if length $leader_grant_note;
 	my $survey = mcp_survey_scope_line($scope);
 	$text .= "\n$survey\n" if length $survey;
 	return (tool_result($text, (length $name_err ? 1 : 0)), undef);
@@ -5694,7 +5699,7 @@ sub call_team_tool {
 	my ($args) = @_;
 	$args = {} unless ref $args eq 'HASH';
 	my $scope = privacy_scope_arg($args);
-	my $e = check_keys($args, qw(action id op to text member role thread host leader notify type priority correlation_id reply_to reply_all status root_job task name status since_id wait timeout all agent worktree cwd scope character model model_reason capabilities note ttl joins if_missing kind limit feedback_id job queue context));
+	my $e = check_keys($args, qw(action id op to text member role thread host leader notify type priority correlation_id reply_to reply_all status root_job task name status since_id wait timeout all agent worktree cwd scope character model model_reason capabilities note ttl joins if_missing kind limit feedback_id job queue context turns minutes reason));
 	return _bad_arg($e) if defined $e;
 
 	my ($root, $err) = claim_target($args, $scope);
@@ -5708,7 +5713,7 @@ sub call_team_tool {
 	return _bad_arg('agent must be a non-empty string') unless is_str($self) && length $self;
 
 	my $do = lc(defined $args->{'action'} && !ref $args->{'action'} ? "$args->{'action'}" : 'list');
-	my @cmds = qw(name create join add remove leader status roster list send reply receive wait ack result close heartbeat reap cycle peasant feedback board);
+	my @cmds = qw(name create join add remove leader status roster list send reply receive wait ack result close heartbeat reap cycle peasant feedback board grant);
 	return _bad_arg("action must be one of: " . join(' ', @cmds))
 		unless grep { $_ eq $do } @cmds;
 
@@ -5719,6 +5724,38 @@ sub call_team_tool {
 	};
 	my $id     = $ts->($args->{id});
 	my $member = $ts->($args->{member});
+
+	if ($do eq 'grant') {
+		return _bad_arg('team grant wants id for the team') unless defined $id && length $id;
+		return _bad_arg('team grant wants member for the member whose survey budget is extended') unless defined $member && length $member;
+		my $limits = mcp_survey_limits();
+		$limits = {} unless ref $limits eq 'HASH';
+		my $def_t = int(($limits->{'turns_hard'} // 60) / 2);
+		$def_t = 1 if $def_t < 1;
+		my $def_m = int(($limits->{'minutes_hard'} // 30) / 2);
+		$def_m = 1 if $def_m < 1;
+		my ($turns, $minutes) = ($def_t, $def_m);
+		if (defined $args->{'turns'}) {
+			return _bad_arg('turns must be a non-negative integer')
+				unless !ref $args->{'turns'} && "$args->{'turns'}" =~ /^\d+$/;
+			$turns = int($args->{'turns'});
+		}
+		if (defined $args->{'minutes'}) {
+			return _bad_arg('minutes must be a non-negative integer')
+				unless !ref $args->{'minutes'} && "$args->{'minutes'}" =~ /^\d+$/;
+			$minutes = int($args->{'minutes'});
+		}
+		return _bad_arg('turns or minutes must be positive') unless $turns > 0 || $minutes > 0;
+		my $reason = $ts->($args->{'reason'});
+		$reason = $ts->($args->{'text'}) unless defined $reason && length $reason;
+		my @gargv = ('grant', '--json', '--id', $id, '--from', $self, '--member', $member,
+			'--turns', "$turns", '--minutes', "$minutes");
+		push @gargv, '--reason', $reason if defined $reason && length $reason;
+		my $max = $limits->{'leader_grants_max'};
+		push @gargv, '--max-grants', "$max" if defined $max && "$max" =~ /^\d+$/;
+		push @gargv, '--no-notify' if defined $args->{'notify'} && !$args->{'notify'};
+		return team_run($root, $scope, @gargv);
+	}
 
 	if ($do eq 'peasant') {
 		my $op = lc(defined $args->{'op'} && !ref $args->{'op'} ? "$args->{'op'}" : 'list');
@@ -7599,6 +7636,7 @@ sub mcp_survey_limits {
 			minutes_total => $pick->('JAWNOS_MCP_SURVEY_MINUTES_TOTAL', 'minutes_total'),
 			owner_topups => $pick->('JAWNOS_MCP_SURVEY_OWNER_TOPUPS', 'owner_topups'),
 			agent_grants => $pick->('JAWNOS_MCP_SURVEY_AGENT_GRANTS', 'agent_grants'),
+			leader_grants => $pick->('JAWNOS_MCP_SURVEY_LEADER_GRANTS', 'leader_grants'),
 		})
 	};
 	return ref $l eq 'HASH' ? $l : undef;
@@ -7693,9 +7731,10 @@ sub mcp_survey_state_get {
 	lock($MCP_SURVEY_LOCK);
 	my $raw = $MCP_SURVEY{$key};
 	return { turns => 0, started => 0, last => 0, intent => 'build', total => 0, spent => 0, topups => 0,
-		grant_turns => 0, grant_minutes => 0, grants => 0 }
+		grant_turns => 0, grant_minutes => 0, grants => 0,
+		leader_turns => 0, leader_minutes => 0, leader_grants => 0 }
 		unless defined $raw && length $raw;
-	my ($t, $s, $l, $i, $tot, $sp, $top, $gt, $gm, $ag) = split /\|/, $raw, 10;
+	my ($t, $s, $l, $i, $tot, $sp, $top, $gt, $gm, $ag, $lt, $lm, $lgr) = split /\|/, $raw, 13;
 	return {
 		turns => (defined $t && $t =~ /^\d+$/) ? $t + 0 : 0,
 		started => (defined $s && $s =~ /^\d+(?:\.\d+)?$/) ? $s + 0 : 0,
@@ -7707,6 +7746,9 @@ sub mcp_survey_state_get {
 		grant_turns => (defined $gt && $gt =~ /^\d+$/) ? $gt + 0 : 0,
 		grant_minutes => (defined $gm && $gm =~ /^\d+$/) ? $gm + 0 : 0,
 		grants => (defined $ag && $ag =~ /^\d+$/) ? $ag + 0 : 0,
+		leader_turns => (defined $lt && $lt =~ /^\d+$/) ? $lt + 0 : 0,
+		leader_minutes => (defined $lm && $lm =~ /^\d+$/) ? $lm + 0 : 0,
+		leader_grants => (defined $lgr && $lgr =~ /^\d+$/) ? $lgr + 0 : 0,
 	};
 }
 
@@ -7724,12 +7766,15 @@ sub mcp_survey_state_put {
 	my $gt = ($st->{'grant_turns'} && $st->{'grant_turns'} > 0) ? int($st->{'grant_turns'}) : 0;
 	my $gm = ($st->{'grant_minutes'} && $st->{'grant_minutes'} > 0) ? int($st->{'grant_minutes'}) : 0;
 	my $ag = ($st->{'grants'} && $st->{'grants'} > 0) ? int($st->{'grants'}) : 0;
+	my $lt = ($st->{'leader_turns'} && $st->{'leader_turns'} > 0) ? int($st->{'leader_turns'}) : 0;
+	my $lm = ($st->{'leader_minutes'} && $st->{'leader_minutes'} > 0) ? int($st->{'leader_minutes'}) : 0;
+	my $lgr = ($st->{'leader_grants'} && $st->{'leader_grants'} > 0) ? int($st->{'leader_grants'}) : 0;
 	lock($MCP_SURVEY_LOCK);
-	if ($intent eq 'build' && !$turns && !$started && !$total && !$spent && !$topups && !$gt && !$gm && !$ag) {
+	if ($intent eq 'build' && !$turns && !$started && !$total && !$spent && !$topups && !$gt && !$gm && !$ag && !$lt && !$lm && !$lgr) {
 		delete $MCP_SURVEY{$key};
 		return;
 	}
-	$MCP_SURVEY{$key} = join '|', $turns, $started, $last, $intent, $total, $spent, $topups, $gt, $gm, $ag;
+	$MCP_SURVEY{$key} = join '|', $turns, $started, $last, $intent, $total, $spent, $topups, $gt, $gm, $ag, $lt, $lm, $lgr;
 }
 
 # Declare the intent of a thread scope (from jawnos_privacy_scope): research
@@ -7816,12 +7861,16 @@ sub mcp_survey_scope_line {
 	if ($intent ne 'research' && ($limits->{'agent_grants_max'} // 0) > 0) {
 		$allowance = '; self-allowance: ' . $limits->{'agent_grants_max'} . ' bounded jawnos_survey request(s) (never extends this cap)';
 	}
+	my $lext = '';
+	if (ref $allow eq 'HASH' && (($allow->{'leader_turns'} // 0) > 0 || ($allow->{'leader_minutes'} // 0) > 0)) {
+		$lext = '; team-leader extension: +' . ($allow->{'leader_turns'} // 0) . ' turns / +' . ($allow->{'leader_minutes'} // 0) . ' min';
+	}
 	return 'survey: ' . $limits->{'turns_hard'} . ' turns and ' . $limits->{'minutes_hard'}
 		. ' min of read/run time before a write is required (a changed tracked write resets it);'
 		. ' intent: ' . $intent
 		. ($intent eq 'research' ? ' (no write required)'
 			: ' (pass intent "research" for a question-only thread that should not be refused a read)')
-		. '; thread cap: ' . $cap . ' across writes' . $topup . $allowance;
+		. '; thread cap: ' . $cap . ' across writes' . $topup . $allowance . $lext;
 }
 
 # A jawnos_run job wait for a yielded job whose own call was exempt from the
@@ -7834,6 +7883,51 @@ sub team_wait_job_poll {
 	return 0 unless defined $job && !ref $job && length $job;
 	my $st = eval { job_state($job) };
 	return (ref $st eq 'HASH' && $st->{'exempt'}) ? 1 : 0;
+}
+
+# Team-leader survey grants live as records under <common>/agent-claims/survey-grants/
+# (AgentTeams.pm agent_team_survey_grant_take). Consume any pending grant for
+# this thread's agent id before the next budget check, apply it to the survey
+# state and return a short note line ('' when there was none). Best-effort: a
+# missing board or module leaves the budget unchanged.
+sub agent_teams_survey_module_loaded {
+	return 1 if defined &subs::agent_team_survey_grant_take;
+	return 0 unless defined $AGENT_TEAMS_MODULE && length $AGENT_TEAMS_MODULE && -f $AGENT_TEAMS_MODULE;
+	return eval { require $AGENT_TEAMS_MODULE; 1 } ? 1 : 0;
+}
+
+sub mcp_survey_ingest_leader_grants {
+	my ($scope, $survey_key) = @_;
+	return '' unless defined $scope && !ref $scope && length $scope;
+	return '' unless mcp_survey_module_loaded();
+	my $key = (defined $survey_key && !ref $survey_key && length $survey_key) ? $survey_key : "$scope";
+	my $agent = claim_default_agent($scope);
+	return '' unless defined $agent && length $agent;
+	my $common = (defined $GIT_COMMON && length $GIT_COMMON) ? $GIT_COMMON : loiter_git_common($REPO);
+	return '' unless defined $common && length $common && -d "$common/agent-claims";
+	return '' unless agent_teams_survey_module_loaded();
+	my ($taken) = eval { subs::agent_team_survey_grant_take($common, $agent) };
+	return '' unless ref $taken eq 'ARRAY' && @$taken;
+	my $limits = mcp_survey_limits();
+	$limits = {} unless ref $limits eq 'HASH';
+	my $st = mcp_survey_state_get($key);
+	my $now = Time::HiRes::time();
+	my @notes;
+	for my $g (@$taken) {
+		next unless ref $g eq 'HASH';
+		my $res = eval { subs::mcp_survey_leader_grant($st, $now, $limits, $g->{'turns'}, $g->{'minutes'}) };
+		if (ref $res eq 'HASH' && $res->{'ok'}) {
+			$st = $res->{'state'};
+			push @notes, 'team leader survey extension applied: +' . $res->{'turns'} . ' turns and +'
+				. $res->{'minutes'} . ' min (grant ' . ($g->{'id'} // '?') . ', request '
+				. $res->{'grants'} . ' of ' . $res->{'grants_max'} . ' for this thread; overall cap raised by the same amount).';
+		}
+		else {
+			push @notes, 'team leader survey extension refused: ' . (ref $res eq 'HASH' ? ($res->{'error'} // 'not applicable') : 'the grant could not be computed');
+		}
+	}
+	mcp_survey_state_put($key, $st);
+	return @notes ? join("\n", @notes) : '';
 }
 
 # Advance the budget for one tool call. Returns a hashref: kind, and either
@@ -8087,7 +8181,16 @@ sub call_tool {
 	my $exempt_time = (!$wait_job && mcp_survey_module_loaded()
 		&& eval { subs::mcp_survey_exempt_time($name, $args) }) ? 1 : 0;
 	my $call_t0 = $exempt_time ? Time::HiRes::time() : 0;
+	my $grant_note = '';
+	my $gscope = privacy_scope_arg($args);
+	if (defined $gscope && length $gscope && $name ne 'jawnos_privacy_scope' && mcp_survey_module_loaded()) {
+		$grant_note = mcp_survey_ingest_leader_grants($gscope, $survey_key);
+	}
 	my $survey = mcp_survey_begin($name, $args, $survey_key, $wait_job);
+	if (length $grant_note && ref $survey eq 'HASH' && !$wait_job) {
+		my $old_note = (defined $survey->{'note'} && !ref $survey->{'note'}) ? "$survey->{'note'}" : '';
+		$survey->{'note'} = length $old_note ? "$grant_note\n$old_note" : $grant_note;
+	}
 	if (ref $survey eq 'HASH' && defined $survey->{'refused'} && length $survey->{'refused'}) {
 		my $scope = privacy_scope_arg($args);
 		return (tool_result(privacy_filter_text($survey->{'refused'}, $scope), 0), undef);

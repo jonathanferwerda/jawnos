@@ -387,4 +387,47 @@ like($docs2, qr/jawnos_team action:"cycle"|team do:"cycle"/, 'docs name the cycl
 like($docs2, qr/without a job id/, 'docs name the message wake on job-loiter/await');
 like($mcp_docs, qr/`cycle`/, 'the MCP docs name the cycle action');
 like($mcp_docs, qr/without a job id ends the job-loiter/, 'the MCP docs name the job-loiter message wake');
+# ---- team leaders grant members extended survey budgets --------------------
+my ($gt, $gterr) = subs::agent_team_create($common, id => 'grant-team', leader => 'lead-grant');
+ok(ref $gt eq 'HASH' && !$gterr, 'grant-team created') or diag($gterr // '');
+my ($gm1, $gmerr) = subs::agent_team_add_member($common, 'grant-team', 'member-grant', role => 'worker');
+ok(ref $gm1 eq 'HASH' && !$gmerr, 'member-grant added') or diag($gmerr // '');
+my ($gr, $gre) = subs::agent_team_survey_grant($common, team => 'grant-team', from => 'lead-grant',
+	member => 'member-grant', turns => 4, minutes => 9, reason => 'finish the landing tests');
+ok(ref $gr eq 'HASH' && !$gre && $gr->{'grant'}, 'the team leader grants a member a survey extension') or diag($gre // '');
+is($gr->{'grant'}{'turns'}, 4, 'the grant records the turns');
+is($gr->{'grant'}{'minutes'}, 9, 'and the minutes');
+is($gr->{'grant'}{'agent'}, 'member-grant', 'addressed to the member agent id');
+ok($gr->{'message_id'}, 'a high-priority notice is sent to the member');
+my $grows = subs::agent_team_survey_grants_for($common, 'member-grant');
+is(scalar(@$grows), 1, 'the grant is stored for the member');
+my ($ngr, $ngre) = subs::agent_team_survey_grant($common, team => 'grant-team', from => 'member-grant',
+	member => 'member-grant', turns => 1, minutes => 1);
+ok(!$ngr && ($ngre // '') =~ /only the team leader/, 'a non-leader cannot grant a survey extension');
+my ($lgr, $lgre) = subs::agent_team_survey_grant($common, team => 'grant-team', from => 'lead-grant',
+	member => 'lead-grant', turns => 1, minutes => 1);
+ok(!$lgr && ($lgre // '') =~ /is the leader/, 'the leader cannot grant itself');
+my ($ugr, $ugre) = subs::agent_team_survey_grant($common, team => 'grant-team', from => 'lead-grant',
+	member => 'nobody-here', turns => 1, minutes => 1);
+ok(!$ugr && ($ugre // '') =~ /no member/, 'an unknown member is refused');
+my ($cgr, $cgre) = subs::agent_team_survey_grant($common, team => 'grant-team', from => 'lead-grant',
+	member => 'member-grant', turns => 1, minutes => 1, max_grants => 1);
+ok(!$cgr && ($cgre // '') =~ /already has 1 team-leader survey grant/, 'the per-member grant cap is enforced');
+my ($taken, $takerr) = subs::agent_team_survey_grant_take($common, 'member-grant');
+ok(ref $taken eq 'ARRAY' && !$takerr && scalar(@$taken) == 1, 'the member consumes its pending grant');
+is($taken->[0]{'turns'}, 4, 'with the granted turns');
+ok($taken->[0]{'consumed_at'} > 0, 'and marks it consumed');
+my ($taken2) = subs::agent_team_survey_grant_take($common, 'member-grant');
+is(scalar(@{ $taken2 || [] }), 0, 'a consumed grant is not applied twice');
+my ($cli_g, $cli_gc) = cli('grant', '--id', 'cli-team', '--from', 'cli-lead', '--member', 'cli-pea', '--turns', '5', '--minutes', '8', '--reason', 'cli grant', '--json');
+is($cli_gc, 0, 'the CLI grant exits 0') or diag($cli_g);
+like($cli_g, qr/"turns":5/, 'the CLI grant records the turns');
+like($cli_g, qr/"minutes":8/, 'and the minutes');
+like($cli_g, qr/"agent":"cli-pea"/, 'addressed to the named member');
+my $teams_docs = read_file("$root/docs/agent-teams.md");
+like($teams_docs, qr/agent_team_survey_grant/, 'docs name the team survey grant rule');
+like($teams_docs, qr/agent_teams\.pl grant/, 'docs name the grant CLI');
+my $mcp_docs2 = read_file("$root/docs/agent-write-mcp.md");
+like($mcp_docs2, qr/team-leader survey extension|leader survey grant|jawnos_team.*grant/i, 'MCP docs name the team-leader survey grant');
+
 done_testing();

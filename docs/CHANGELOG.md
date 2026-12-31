@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8327 - team leaders: grant members extended survey budgets (McpSurvey rule, AgentTeams shared grants, grant CLI and MCP jawnos_team action)
 - v0.1.8326 - jawnql cold: add PowerLog typed-row scorecard fixture
 - v0.1.8325 - jawnql scorecard: measure a built store with --jawnql-store (job 00001026)
 - v0.1.8324 - jawnql S10 (00000957 partial): bench --rows export; dual-read 10/10 typed row match

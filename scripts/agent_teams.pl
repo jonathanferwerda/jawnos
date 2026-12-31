@@ -74,6 +74,7 @@ my %opt = (
 	note => undef, ttl => undef, 'reply-all' => 0, status => undef,
 	kind => undef, limit => undef, feedback => undef, job => undef, queue => 0, stale => undef,
 	name => undef, prune => 0, force => 0, context => undef,
+	member => undef, turns => undef, minutes => undef, reason => undef, 'max-grants' => undef,
 );
 GetOptions(
 	'agent=s'          => \$opt{'agent'},
@@ -118,11 +119,16 @@ GetOptions(
 	'prune'            => \$opt{'prune'},
 	'force'            => \$opt{'force'},
 	'context=i'        => \$opt{'context'},
+	'member=s'         => \$opt{'member'},
+	'turns=i'          => \$opt{'turns'},
+	'minutes=i'        => \$opt{'minutes'},
+	'reason=s'         => \$opt{'reason'},
+	'max-grants=i'     => \$opt{'max-grants'},
 ) or usage(2);
 
 usage(0) if $opt{'help'};
 
-my @KNOWN = qw(name create join add remove leader status roster list send reply receive ack result close close-team wait heartbeat reap retire prune peasant feedback lead-cycle leader-cycle cycle board);
+my @KNOWN = qw(name create join add remove leader status roster list send reply receive ack result close close-team wait heartbeat reap retire prune peasant feedback lead-cycle leader-cycle cycle board grant);
 unless (grep { $_ eq $cmd } @KNOWN) {
 	fail(2, "unknown command '$cmd' (want @KNOWN)");
 }
@@ -156,6 +162,7 @@ agent_teams.pl - durable leader/worker teams on the claim/job board
   list    [--json]
   send    --id T --from A --to ADDR --text "..." [--type T] [--priority P] [--job J]
           [--correlation-id C] [--reply-to R] [--reply-all] [--status ack|affirm|dismiss] [--json]
+  grant   --id T --from LEADER --member M [--turns N] [--minutes N] [--reason TEXT] [--max-grants N] [--no-notify] [--json]   # leader extends a member's survey budget
   reply   --id T --from A --reply-to MSGID --text "..." [--all]
           [--status ack|affirm|dismiss] [--priority P] [--to ADDR] [--json]
   receive --id T --agent A [--since-id N] [--all] [--wait SECS] [--json]
@@ -638,6 +645,21 @@ elsif ($cmd eq 'peasant') {
 	else {
 		fail(2, "unknown peasant command '$op' (want register, await, loiter, context, list, take, move, return, heartbeat, reap, remove)");
 	}
+}
+elsif ($cmd eq 'grant') {
+	fail(2, '--id, --from and --member required') unless $id && $opt{'from'} && defined $opt{'member'} && length $opt{'member'};
+	my $turns = $opt{'turns'};
+	my $minutes = $opt{'minutes'};
+	if (!defined $turns && !defined $minutes) { $turns = 10; $minutes = 10; }
+	my ($res, $err) = subs::agent_team_survey_grant($common,
+		team => $id, from => $opt{'from'}, member => $opt{'member'},
+		turns => $turns, minutes => $minutes, reason => $opt{'reason'},
+		max_grants => $opt{'max-grants'},
+		notify => (defined $opt{'notify'} ? ($opt{'notify'} ? 1 : 0) : 1));
+	fail(1, $err) if $err;
+	my $g = $res->{'grant'};
+	emit($res, "grant $g->{'id'} team=$id member=$g->{'agent'} +$g->{'turns'} turns / +$g->{'minutes'} min"
+		. (defined $res->{'message_id'} ? " (message $res->{'message_id'})" : ''));
 }
 elsif ($cmd eq 'send' || $cmd eq 'reply' || $cmd eq 'ack' || $cmd eq 'result' || $cmd eq 'close') {
 	fail(2, '--id, --from and --to/--corr/--text required') unless $id && $opt{'from'};

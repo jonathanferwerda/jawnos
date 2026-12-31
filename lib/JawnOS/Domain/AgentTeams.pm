@@ -1870,4 +1870,140 @@ sub agent_team_reap_expired {
 	});
 }
 
+# ---- team-leader survey bank grants ---------------------------------------
+#
+# A team leader may extend a member's survey budget. The grant is a small
+# shared record under <git-common-dir>/agent-claims/survey-grants/ named by the
+# target member's agent id; the member's runtime (MCP server or Coding run)
+# consumes pending grants on its next call. Only the team's leader may create
+# one, and only for a non-leader member of that team.
+
+sub agent_team_survey_grants_dir {
+	my ($common) = @_;
+	my $dir = agent_team_board_dir($common) . '/survey-grants';
+	make_path($dir) unless -d $dir;
+	return $dir;
+}
+
+# Grants addressed to one agent id, oldest first (consumed and pending).
+sub agent_team_survey_grants_for {
+	my ($common, $agent) = @_;
+	$agent = "$agent" if defined $agent && !ref $agent;
+	return [] unless defined $agent && length $agent;
+	my $dir = agent_team_survey_grants_dir($common);
+	opendir(my $dh, $dir) or return [];
+	my @names = sort grep { /^\d+\.json$/ } readdir($dh);
+	closedir $dh;
+	my @out;
+	for my $name (@names) {
+		my $g = agent_team_read_json("$dir/$name");
+		next unless ref $g eq 'HASH';
+		next unless defined $g->{'agent'} && !ref $g->{'agent'} && "$g->{'agent'}" eq $agent;
+		push @out, $g;
+	}
+	return \@out;
+}
+
+# Create one grant for member. Returns ({ ok => 1, grant => ..., member => ... }, '')
+# or (undef, error). The caller (MCP/Coding/CLI) supplies the bounded turns and
+# minutes; the same agent id may receive at most max_grants (default 4).
+sub agent_team_survey_grant {
+	my ($common, %a) = @_;
+	my $team = defined $a{'team'} && !ref $a{'team'} ? "$a{'team'}" : '';
+	$team =~ s/^\s+|\s+$//g;
+	my $from = defined $a{'from'} && !ref $a{'from'} ? "$a{'from'}" : '';
+	$from =~ s/^\s+|\s+$//g;
+	my $member = defined $a{'member'} && !ref $a{'member'} ? "$a{'member'}" : '';
+	$member =~ s/^\s+|\s+$//g;
+	return (undef, 'team id required') unless length $team;
+	return (undef, 'from required (the team leader)') unless length $from;
+	return (undef, 'member required') unless length $member;
+	my $turns = defined $a{'turns'} && !ref $a{'turns'} && "$a{'turns'}" =~ /^\d+$/ ? int($a{'turns'}) : 0;
+	my $minutes = defined $a{'minutes'} && !ref $a{'minutes'} && "$a{'minutes'}" =~ /^\d+$/ ? int($a{'minutes'}) : 0;
+	return (undef, 'turns or minutes must be a positive number') unless $turns > 0 || $minutes > 0;
+	$turns = 500 if $turns > 500;
+	$minutes = 300 if $minutes > 300;
+	my $reason = defined $a{'reason'} && !ref $a{'reason'} ? "$a{'reason'}" : '';
+	$reason =~ s/[\r\n\t]+/ /g;
+	$reason =~ s/\s+/ /g;
+	$reason =~ s/^\s+|\s+$//g;
+	$reason = substr($reason, 0, 300);
+	my $max = defined $a{'max_grants'} && !ref $a{'max_grants'} && "$a{'max_grants'}" =~ /^\d+$/ ? int($a{'max_grants'}) : 4;
+	my ($res, $err) = agent_team_with_lock($common, sub {
+		my ($roster, $lerr) = agent_team_load($common, $team);
+		return (undef, $lerr) if $lerr;
+		my $lead = defined $roster->{'leader'} && !ref $roster->{'leader'} ? "$roster->{'leader'}" : '';
+		my $lead_id = $lead;
+		if (length $lead && $lead ne $from) {
+			my $r = _team_resolve_token($common, $roster, $lead);
+			$lead_id = $r if defined $r && length $r;
+		}
+		return (undef, "team $team: only the team leader can grant a survey extension (leader is "
+			. (length $lead ? $lead : 'none') . ')') unless length $lead_id && $lead_id eq $from;
+		my $target = _team_resolve_token($common, $roster, $member);
+		return (undef, "team $team: no member $member") unless defined $target && length $target;
+		return (undef, "team $team: $target is the leader, not a member to extend") if $target eq $lead_id;
+		return (undef, "team $team: $target is not a roster member")
+			unless ref $roster->{'members'} eq 'HASH' && $roster->{'members'}{$target};
+		my $existing = agent_team_survey_grants_for($common, $target);
+		my $count = scalar @$existing;
+		if ($count >= $max) {
+			return (undef, "team member $target already has $count team-leader survey grant(s) (max $max)");
+		}
+		my $gdir = agent_team_survey_grants_dir($common);
+		my $gid = agent_team_next_numeric_id($gdir);
+		my $now = time();
+		my $rec = {
+			id => $gid, team_id => $team, from => $from, agent => $target,
+			turns => $turns, minutes => $minutes, reason => $reason,
+			time => $now, consumed_at => 0,
+		};
+		agent_team_write_json_atomic("$gdir/$gid.json", $rec);
+		return ({ grant => $rec, member => $target }, '');
+	});
+	return (undef, $err) if $err;
+	my $rec = $res->{'grant'};
+	my $target = $res->{'member'};
+	my $notice = '';
+	my $mid;
+	if (!defined $a{'notify'} || $a{'notify'}) {
+		my $text = "team $team: your leader granted you an extended survey budget: +$rec->{'turns'} turns and +$rec->{'minutes'} min (grant $rec->{'id'})"
+			. (length $rec->{'reason'} ? " - $rec->{'reason'}" : '')
+			. '. It applies on your next tool call with your scope and extends your overall thread cap by the same amount.';
+		my ($m, $merr) = agent_team_send($common, $team, $from, "team:$team/$target", $text, type => 'note', priority => 'high');
+		if ($merr) { $notice = "message not sent: $merr"; }
+		elsif (ref $m eq 'HASH') { $mid = $m->{'id'}; $notice = "message $mid"; }
+	}
+	return ({
+		ok => JSON::PP::true, grant => $rec, member => $target,
+		(defined $mid ? (message_id => $mid) : ()), notice => $notice,
+	}, '');
+}
+
+# Atomically mark and return every pending grant addressed to the agent id.
+sub agent_team_survey_grant_take {
+	my ($common, $agent) = @_;
+	$agent = "$agent" if defined $agent && !ref $agent;
+	return ([], undef) unless defined $agent && length $agent;
+	return agent_team_with_lock($common, sub {
+		my $dir = agent_team_survey_grants_dir($common);
+		opendir(my $dh, $dir) or return ([], '');
+		my @names = sort grep { /^\d+\.json$/ } readdir($dh);
+		closedir $dh;
+		my @out;
+		my $now = time();
+		for my $name (@names) {
+			my $g = agent_team_read_json("$dir/$name");
+			next unless ref $g eq 'HASH';
+			next unless defined $g->{'agent'} && !ref $g->{'agent'} && "$g->{'agent'}" eq $agent;
+			next if $g->{'consumed_at'} && "$g->{'consumed_at'}" > 0;
+			$g->{'consumed_at'} = $now;
+			$g->{'consumed_by'} = $agent;
+			agent_team_write_json_atomic("$dir/$name", $g);
+			push @out, $g;
+		}
+		return (\@out, '');
+	});
+}
+
 1;

@@ -54,6 +54,13 @@ our $mcp_survey_owner_topups = 4;
 # never extends the lifetime cap. The env override is
 # JAWNOS_MCP_SURVEY_AGENT_GRANTS.
 our $mcp_survey_agent_grants = 2;
+# Team-leader survey extensions: a team leader may grant a member extra turns
+# and minutes (a shared grant record on the claim board that the member's
+# server consumes on its next call). Bounded to this many grants per member
+# thread and one hard window per grant; a leader grant extends both the
+# current read cycle and the thread's overall lifetime cap. The env override
+# is JAWNOS_MCP_SURVEY_LEADER_GRANTS.
+our $mcp_survey_leader_grants = 4;
 
 sub mcp_survey_num {
 	my ($v, $default, $min, $max) = @_;
@@ -125,6 +132,9 @@ sub mcp_survey_limits {
 	my $ag = &mcp_survey_num(
 		defined $raw->{'agent_grants'} ? $raw->{'agent_grants'} : $raw->{'agent_grants_max'},
 		$mcp_survey_agent_grants, 0, 6);
+	my $lg = &mcp_survey_num(
+		defined $raw->{'leader_grants'} ? $raw->{'leader_grants'} : $raw->{'leader_grants_max'},
+		$mcp_survey_leader_grants, 0, 8);
 	return {
 		turns_soft => $ts,
 		turns_hard => $th,
@@ -134,6 +144,7 @@ sub mcp_survey_limits {
 		minutes_total_hard => $mt,
 		owner_topups_max => $ot,
 		agent_grants_max => $ag,
+		leader_grants_max => $lg,
 	};
 }
 
@@ -428,26 +439,34 @@ sub mcp_survey_step {
 	my $gt = ref $state eq 'HASH' ? &mcp_survey_num($state->{'grant_turns'}, 0, 0, undef) : 0;
 	my $gm = ref $state eq 'HASH' ? &mcp_survey_num($state->{'grant_minutes'}, 0, 0, undef) : 0;
 	my $grants = ref $state eq 'HASH' ? &mcp_survey_num($state->{'grants'}, 0, 0, undef) : 0;
+	my $lt = ref $state eq 'HASH' ? &mcp_survey_num($state->{'leader_turns'}, 0, 0, undef) : 0;
+	my $lm = ref $state eq 'HASH' ? &mcp_survey_num($state->{'leader_minutes'}, 0, 0, undef) : 0;
+	my $lgr = ref $state eq 'HASH' ? &mcp_survey_num($state->{'leader_grants'}, 0, 0, undef) : 0;
 	$now = &mcp_survey_num($now, 0, 0, undef);
 	$gap = &mcp_survey_num($gap, $mcp_survey_turn_gap, 0, undef);
 	if (defined $action && $action eq 'progress') {
 		$spent += ($now - $started) / 60 if $started > 0 && $now > $started;
 		return { turns => 0, started => 0, last => 0, intent => ($intent eq 'leader' ? 'leader' : 'build'), total => $total, spent => $spent, topups => $topups,
-			grant_turns => 0, grant_minutes => 0, grants => $grants };
+			grant_turns => 0, grant_minutes => 0, grants => $grants,
+			leader_turns => $lt, leader_minutes => $lm, leader_grants => $lgr };
 	}
 	return { turns => $turns, started => $started, last => $last, intent => $intent, total => $total, spent => $spent, topups => $topups,
-		grant_turns => $gt, grant_minutes => $gm, grants => $grants }
+		grant_turns => $gt, grant_minutes => $gm, grants => $grants,
+		leader_turns => $lt, leader_minutes => $lm, leader_grants => $lgr }
 		unless defined $action && $action eq 'read';
 	if ($started <= 0 || $turns <= 0) {
 		return { turns => 1, started => $now, last => $now, intent => $intent, total => $total + 1, spent => $spent, topups => $topups,
-			grant_turns => $gt, grant_minutes => $gm, grants => $grants };
+			grant_turns => $gt, grant_minutes => $gm, grants => $grants,
+			leader_turns => $lt, leader_minutes => $lm, leader_grants => $lgr };
 	}
 	if ($now - $last > $gap) {
 		return { turns => $turns + 1, started => $started, last => $now, intent => $intent, total => $total + 1, spent => $spent, topups => $topups,
-			grant_turns => $gt, grant_minutes => $gm, grants => $grants };
+			grant_turns => $gt, grant_minutes => $gm, grants => $grants,
+			leader_turns => $lt, leader_minutes => $lm, leader_grants => $lgr };
 	}
 	return { turns => $turns, started => $started, last => $now, intent => $intent, total => $total, spent => $spent, topups => $topups,
-		grant_turns => $gt, grant_minutes => $gm, grants => $grants };
+		grant_turns => $gt, grant_minutes => $gm, grants => $grants,
+		leader_turns => $lt, leader_minutes => $lm, leader_grants => $lgr };
 }
 
 # A new interactive phase after a large gap since the previous tool call: the
@@ -474,6 +493,9 @@ sub mcp_survey_owner_turn_reset {
 	my $spent   = &mcp_survey_num($state->{'spent'}, 0, 0, undef);
 	my $topups  = &mcp_survey_num($state->{'topups'}, 0, 0, undef);
 	my $grants  = &mcp_survey_num($state->{'grants'}, 0, 0, undef);
+	my $lt      = &mcp_survey_num($state->{'leader_turns'}, 0, 0, undef);
+	my $lm      = &mcp_survey_num($state->{'leader_minutes'}, 0, 0, undef);
+	my $lgr     = &mcp_survey_num($state->{'leader_grants'}, 0, 0, undef);
 	$now = &mcp_survey_num($now, 0, 0, undef);
 	return $state unless $started > 0 && $turns > 0 && $last > 0;
 	return $state unless $now > $last && ($now - $last) >= $mcp_survey_owner_turn_gap;
@@ -481,7 +503,8 @@ sub mcp_survey_owner_turn_reset {
 	# rescue cannot erase used minutes from the overall minute ceiling.
 	$spent += ($now - $started) / 60 if $started > 0 && $now > $started;
 	return { turns => 0, started => 0, last => 0, intent => 'build', total => $total, spent => $spent, topups => $topups,
-		grant_turns => 0, grant_minutes => 0, grants => $grants };
+		grant_turns => 0, grant_minutes => 0, grants => $grants,
+		leader_turns => $lt, leader_minutes => $lm, leader_grants => $lgr };
 }
 
 # An explicit owner turn: the person sent a new message (a new request or
@@ -512,6 +535,9 @@ sub mcp_survey_owner_grant {
 	my $spent   = &mcp_survey_num($state->{'spent'}, 0, 0, undef);
 	my $topups  = &mcp_survey_num($state->{'topups'}, 0, 0, undef);
 	my $grants  = &mcp_survey_num($state->{'grants'}, 0, 0, undef);
+	my $lt      = &mcp_survey_num($state->{'leader_turns'}, 0, 0, undef);
+	my $lm      = &mcp_survey_num($state->{'leader_minutes'}, 0, 0, undef);
+	my $lgr     = &mcp_survey_num($state->{'leader_grants'}, 0, 0, undef);
 	$now = &mcp_survey_num($now, 0, 0, undef);
 	my $active_cycle = ($started > 0 && $turns > 0 && $last > 0);
 	my $used_any = ($total > 0 || $spent > 0 || $topups > 0);
@@ -524,6 +550,7 @@ sub mcp_survey_owner_grant {
 		turns => 0, started => 0, last => 0, intent => 'build',
 		total => $total, spent => $spent, topups => $new_topups,
 		grant_turns => 0, grant_minutes => 0, grants => $grants,
+		leader_turns => $lt, leader_minutes => $lm, leader_grants => $lgr,
 	};
 }
 
@@ -563,6 +590,7 @@ sub mcp_survey_summary {
 		minutes => int($min * 10 + 0.5) / 10,
 		cycle_turns => &mcp_survey_turns_used($state),
 		topups => ref $state eq 'HASH' ? &mcp_survey_num($state->{'topups'}, 0, 0, undef) : 0,
+		leader_grants => ref $state eq 'HASH' ? &mcp_survey_num($state->{'leader_grants'}, 0, 0, undef) : 0,
 		intent => &mcp_survey_intent($state),
 	};
 }
@@ -577,11 +605,13 @@ sub mcp_survey_cycle_limits {
 	my $l = &mcp_survey_limits($limits);
 	my $gt = ref $state eq 'HASH' ? &mcp_survey_num($state->{'grant_turns'}, 0, 0, undef) : 0;
 	my $gm = ref $state eq 'HASH' ? &mcp_survey_num($state->{'grant_minutes'}, 0, 0, undef) : 0;
+	my $lt = ref $state eq 'HASH' ? &mcp_survey_num($state->{'leader_turns'}, 0, 0, undef) : 0;
+	my $lm = ref $state eq 'HASH' ? &mcp_survey_num($state->{'leader_minutes'}, 0, 0, undef) : 0;
 	my %c = %{$l};
-	$c{'turns_soft'} += $gt;
-	$c{'turns_hard'} += $gt;
-	$c{'minutes_soft'} += $gm;
-	$c{'minutes_hard'} += $gm;
+	$c{'turns_soft'} += $gt + $lt;
+	$c{'turns_hard'} += $gt + $lt;
+	$c{'minutes_soft'} += $gm + $lm;
+	$c{'minutes_hard'} += $gm + $lm;
 	$c{'turns_soft'} = $c{'turns_hard'} - 1 if $c{'turns_soft'} >= $c{'turns_hard'} && $c{'turns_hard'} > 1;
 	$c{'minutes_soft'} = $c{'minutes_hard'} - 1 if $c{'minutes_soft'} >= $c{'minutes_hard'} && $c{'minutes_hard'} > 1;
 	$c{'cycle_applied'} = 1;
@@ -642,8 +672,8 @@ sub mcp_survey_agent_grant {
 	}
 	my $turns_used = &mcp_survey_turns_used($st);
 	my $minutes_used = &mcp_survey_minutes_used($st, $now_n);
-	my $cur_turns = $l->{'turns_hard'} + $gt;
-	my $cur_minutes = $l->{'minutes_hard'} + $gm;
+	my $cur_turns = $l->{'turns_hard'} + $gt + &mcp_survey_num($st->{'leader_turns'}, 0, 0, undef);
+	my $cur_minutes = $l->{'minutes_hard'} + $gm + &mcp_survey_num($st->{'leader_minutes'}, 0, 0, undef);
 	if ($turns_used < $cur_turns && $minutes_used < $cur_minutes) {
 		my $tleft = $cur_turns - $turns_used;
 		my $mleft = int($cur_minutes - $minutes_used + 0.999999);
@@ -682,19 +712,71 @@ sub mcp_survey_agent_grant {
 }
 
 # The overall (lifetime) allowance for a thread: the base four-times-hard cap
-# plus one hard window for every owner top-up used, up to owner_topups_max.
+# plus one hard window for every owner top-up used, up to owner_topups_max,
+# and the cumulative team-leader extension granted to this thread.
 sub mcp_survey_lifetime_allowance {
 	my ($state, $limits) = @_;
 	my $l = &mcp_survey_limits($limits);
 	my $max = $l->{'owner_topups_max'} // $mcp_survey_owner_topups;
 	my $used = ref $state eq 'HASH' ? &mcp_survey_num($state->{'topups'}, 0, 0, undef) : 0;
 	$used = $max if $used > $max;
+	my $lt = ref $state eq 'HASH' ? &mcp_survey_num($state->{'leader_turns'}, 0, 0, undef) : 0;
+	my $lm = ref $state eq 'HASH' ? &mcp_survey_num($state->{'leader_minutes'}, 0, 0, undef) : 0;
 	return {
-		turns_hard => $l->{'turns_total_hard'} + $used * $l->{'turns_hard'},
-		minutes_hard => $l->{'minutes_total_hard'} + $used * $l->{'minutes_hard'},
+		turns_hard => $l->{'turns_total_hard'} + $used * $l->{'turns_hard'} + $lt,
+		minutes_hard => $l->{'minutes_total_hard'} + $used * $l->{'minutes_hard'} + $lm,
 		topups => $used,
 		topups_max => $max,
 		topups_left => $max - $used,
+		leader_turns => $lt,
+		leader_minutes => $lm,
+	};
+}
+
+# One team-leader survey extension for this member thread: extends both the
+# current read cycle and the thread's overall lifetime cap by the granted
+# turns/minutes. Bounded per thread by leader_grants_max (default 4) and each
+# grant is clamped to at most one hard window; a missing turns or minutes
+# defaults to half a hard window. Research and leader threads need none.
+# Returns ok, state, turns/minutes granted and the grants left; state is the
+# same ref when refused. Pure.
+sub mcp_survey_leader_grant {
+	my ($state, $now, $limits, $turns, $minutes) = @_;
+	my $l = &mcp_survey_limits($limits);
+	my $st = ref $state eq 'HASH' ? $state : {};
+	my $intent = &mcp_survey_intent($st);
+	if ($intent eq 'research') {
+		return { ok => 0, state => $state, error => 'research thread: reads are never refused, so no leader survey extension is needed' };
+	}
+	if ($intent eq 'leader') {
+		return { ok => 0, state => $state, error => 'team leader: reads are exempt from the survey budget, so no leader survey extension is needed' };
+	}
+	my $max = $l->{'leader_grants_max'} // $mcp_survey_leader_grants;
+	my $used = int(&mcp_survey_num($st->{'leader_grants'}, 0, 0, undef));
+	if ($used >= $max) {
+		return { ok => 0, state => $state, error => "no team-leader survey extension remains for this thread ($used of $max used): finish or start a fresh thread" };
+	}
+	my $def_t = int($l->{'turns_hard'} / 2);
+	$def_t = 1 if $def_t < 1;
+	my $def_m = int($l->{'minutes_hard'} / 2);
+	$def_m = 1 if $def_m < 1;
+	my $g_turns = defined $turns && !ref $turns && "$turns" =~ /^\d+$/ ? int($turns) : $def_t;
+	my $g_minutes = defined $minutes && !ref $minutes && "$minutes" =~ /^\d+$/ ? int($minutes) : $def_m;
+	$g_turns = 1 if $g_turns < 1;
+	$g_minutes = 1 if $g_minutes < 1;
+	$g_turns = $l->{'turns_hard'} if $g_turns > $l->{'turns_hard'};
+	$g_minutes = $l->{'minutes_hard'} if $g_minutes > $l->{'minutes_hard'};
+	my $lt = &mcp_survey_num($st->{'leader_turns'}, 0, 0, undef);
+	my $lm = &mcp_survey_num($st->{'leader_minutes'}, 0, 0, undef);
+	my %new = %{$st};
+	$new{'leader_turns'} = $lt + $g_turns;
+	$new{'leader_minutes'} = $lm + $g_minutes;
+	$new{'leader_grants'} = $used + 1;
+	return {
+		ok => 1, state => \%new,
+		turns => $g_turns + 0, minutes => $g_minutes + 0,
+		grants => $used + 1, grants_max => $max, grants_left => $max - ($used + 1),
+		leader_turns => $lt + $g_turns + 0, leader_minutes => $lm + $g_minutes + 0,
 	};
 }
 
