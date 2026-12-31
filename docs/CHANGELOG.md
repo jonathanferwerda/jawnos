@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8359 - jawn-web: share one nodeProto for DOM wrappers — 184x fewer heap objects per wrapped node (00001049)
 - v0.1.8358 - docs: record 00001039 live re-test on QA box v0.1.8354 — dblclick reset works (557,693 px diff); start-menu click still blocked by the 2M heap cap stop QA box pulled to 889d40808 / v0.1.8354 with fresh proxy 39247; jawn-web staged 14:28 local. Fresh traced host: 80 ms xdotool double-click on #timeline after wheel-pan changed 557,693 px (0.5532 of frame) vs 0 after the start-menu click at 1346,22; host log shows page scripts 16 exec 0 failures then pump [xhr] heap budget exceeded (heap_bytes=180,603,834) + [websocket] heap budget exceeded; no panic, coredumpctl unchanged. Remainder: start-menu under job 00001034 / heap-cap 00001049; parent 00001039 stays open.
 - v0.1.8357 - jawn-web perf 00000981 remainder 3: incremental in-flow relayout (per-child layout reuse, box recording) (partial, job 00001038)
 - v0.1.8356 - docs: add Design and Bench roadmaps — kernel, packs, primitives, slices

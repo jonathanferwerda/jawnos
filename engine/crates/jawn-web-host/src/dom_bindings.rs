@@ -68,8 +68,620 @@ pub const DOM_SHIM_JS: &str = r#"
   // prototype whose constructor is not Object, so jQuery's isPlainObject(node)
   // is false and a deep jQuery.extend does not walk parentNode cycles
   // (jQuery UI's feature tests extend nodes; job 00000483).
-  var nodeProto = Object.create(Object.prototype);
-  nodeProto.constructor = function Node() {};
+  var nodeProto = {
+    constructor: function Node() {},
+    get nodeType() { var id = this._id;
+      if (this._fragment) return 11;
+      var kind = kindOf(id);
+      if (kind === 'element') return 1;
+      if (kind === 'text') return 3;
+      if (kind === 'comment') return 8;
+      if (kind === 'document') return 9;
+      return 0;
+    },
+    get tagName() { var id = this._id;
+      var tag = __jawn_dom_tag(id);
+      return tag === null || tag === undefined ? '' : String(tag).toUpperCase();
+    },
+    get nodeName() { var id = this._id;
+      var kind = kindOf(id);
+      if (kind === 'element') return this.tagName;
+      if (kind === 'text') return '#text';
+      if (kind === 'comment') return '#comment';
+      if (kind === 'document') return '#document';
+      return '';
+    },
+    DOCUMENT_POSITION_DISCONNECTED: 1,
+    DOCUMENT_POSITION_PRECEDING: 2,
+    DOCUMENT_POSITION_FOLLOWING: 4,
+    DOCUMENT_POSITION_CONTAINS: 8,
+    DOCUMENT_POSITION_CONTAINED_BY: 16,
+    get id() { var id = this._id;
+      var value = __jawn_dom_get_attr(id, 'id');
+      return value === null || value === undefined ? '' : String(value);
+    },
+    set id(value) { var id = this._id; __jawn_dom_set_attr(id, 'id', String(value)); },
+    get className() { var id = this._id;
+      var value = __jawn_dom_get_attr(id, 'class');
+      return value === null || value === undefined ? '' : String(value);
+    },
+    set className(value) { var id = this._id; __jawn_dom_set_attr(id, 'class', String(value)); },
+    get classList() { var id = this._id; return classListFor(id); },
+    get dataset() { var id = this._id; return datasetFor(id); },
+    get style() { var id = this._id; return styleFor(id); },
+    get nodeValue() { var id = this._id;
+      var value = __jawn_dom_node_value(id);
+      return value === null || value === undefined ? null : String(value);
+    },
+    set nodeValue(value) { var id = this._id; __jawn_dom_set_node_value(id, value === null ? '' : String(value)); },
+    get textContent() { var id = this._id; return String(__jawn_dom_text_content(id)); },
+    set textContent(value) { var id = this._id; forgetChildren(id); __jawn_dom_set_text_content(id, String(value)); },
+    get text() { var id = this._id; return String(__jawn_dom_text_content(id)); },
+    set text(value) { var id = this._id; __jawn_dom_set_text_content(id, String(value)); },
+    get src() { var id = this._id;
+      var value = __jawn_dom_get_attr(id, 'src');
+      return value === null || value === undefined ? '' : String(value);
+    },
+    set src(value) { var id = this._id; __jawn_dom_set_attr(id, 'src', String(value)); },
+    get width() { var id = this._id; return imageDimension(id, 'width'); },
+    set width(value) { var id = this._id; __jawn_dom_set_attr(id, 'width', String(value)); },
+    get height() { var id = this._id; return imageDimension(id, 'height'); },
+    set height(value) { var id = this._id; __jawn_dom_set_attr(id, 'height', String(value)); },
+    get naturalWidth() { var id = this._id; return Number(imageInfo(id).width) || 0; },
+    get naturalHeight() { var id = this._id; return Number(imageInfo(id).height) || 0; },
+    get complete() { var id = this._id; return !!imageInfo(id).complete; },
+    get href() { var id = this._id;
+      var value = __jawn_dom_get_attr(id, 'href');
+      return value === null || value === undefined ? '' : String(value);
+    },
+    set href(value) { var id = this._id; __jawn_dom_set_attr(id, 'href', String(value)); },
+    get rel() { var id = this._id;
+      var value = __jawn_dom_get_attr(id, 'rel');
+      return value === null || value === undefined ? '' : String(value);
+    },
+    set rel(value) { var id = this._id; __jawn_dom_set_attr(id, 'rel', String(value)); },
+    get media() { var id = this._id;
+      var value = __jawn_dom_get_attr(id, 'media');
+      return value === null || value === undefined ? '' : String(value);
+    },
+    set media(value) { var id = this._id; __jawn_dom_set_attr(id, 'media', String(value)); },
+    get async() { var id = this._id; return !!__jawn_dom_has_attr(id, 'async'); },
+    set async(value) { var id = this._id;
+      if (value) __jawn_dom_set_attr(id, 'async', '');
+      else __jawn_dom_remove_attr(id, 'async');
+    },
+    get defer() { var id = this._id; return !!__jawn_dom_has_attr(id, 'defer'); },
+    set defer(value) { var id = this._id;
+      if (value) __jawn_dom_set_attr(id, 'defer', '');
+      else __jawn_dom_remove_attr(id, 'defer');
+    },
+    get onload() { var id = this._id; return handlerFor(id, 'load'); },
+    set onload(fn) { var id = this._id; setHandler(id, 'load', fn); },
+    get onerror() { var id = this._id; return handlerFor(id, 'error'); },
+    set onerror(fn) { var id = this._id; setHandler(id, 'error', fn); },
+    get innerHTML() { var id = this._id; return String(__jawn_dom_inner_html(id)); },
+    set innerHTML(value) { var id = this._id; forgetChildren(id); __jawn_dom_set_inner_html(id, String(value)); },
+    get outerHTML() { var id = this._id; return String(__jawn_dom_outer_html(id)); },
+    getBoundingClientRect: function () { var id = this._id;
+      return JSON.parse(String(__jawn_dom_bounding_rect(id)));
+    },
+    getClientRects: function () { var id = this._id;
+      var rect = this.getBoundingClientRect();
+      return (rect.width || rect.height) ? [rect] : [];
+    },
+    animate: function (keyframes, options) { var id = this._id; return waapiAnimate(id, keyframes, options); },
+    get clientWidth() { var id = this._id;
+      return Number(JSON.parse(String(__jawn_dom_client_metrics(id))).width);
+    },
+    get clientHeight() { var id = this._id;
+      return Number(JSON.parse(String(__jawn_dom_client_metrics(id))).height);
+    },
+    get offsetWidth() { var id = this._id;
+      return Number(JSON.parse(String(__jawn_dom_bounding_rect(id))).width);
+    },
+    get offsetHeight() { var id = this._id;
+      return Number(JSON.parse(String(__jawn_dom_bounding_rect(id))).height);
+    },
+    get offsetLeft() { var id = this._id;
+      return Number(JSON.parse(String(__jawn_dom_bounding_rect(id))).left) || 0;
+    },
+    get offsetTop() { var id = this._id;
+      return Number(JSON.parse(String(__jawn_dom_bounding_rect(id))).top) || 0;
+    },
+    get scrollLeft() { var id = this._id;
+      return Number(JSON.parse(String(__jawn_dom_scroll(id))).left);
+    },
+    set scrollLeft(value) { var id = this._id;
+      __jawn_dom_set_scroll(id, Number(value), this.scrollTop);
+    },
+    get scrollTop() { var id = this._id;
+      return Number(JSON.parse(String(__jawn_dom_scroll(id))).top);
+    },
+    set scrollTop(value) { var id = this._id;
+      __jawn_dom_set_scroll(id, this.scrollLeft, Number(value));
+    },
+    get scrollWidth() { var id = this._id;
+      return Number(JSON.parse(String(__jawn_dom_scroll_metrics(id))).width);
+    },
+    get scrollHeight() { var id = this._id;
+      return Number(JSON.parse(String(__jawn_dom_scroll_metrics(id))).height);
+    },
+    scrollTo: function (left, top) { var id = this._id;
+      if (left && typeof left === 'object') {
+        top = left.top;
+        left = left.left;
+      }
+      __jawn_dom_set_scroll(id, Number(left) || 0, Number(top) || 0);
+    },
+    scrollBy: function (dx, dy) { var id = this._id;
+      if (dx && typeof dx === 'object') {
+        dy = dx.top;
+        dx = dx.left;
+      }
+      __jawn_dom_set_scroll(
+        id, this.scrollLeft + (Number(dx) || 0), this.scrollTop + (Number(dy) || 0));
+    },
+    get parentNode() { var id = this._id; return wrap(__jawn_dom_parent(id)); },
+    get ownerDocument() { var id = this._id;
+      return kindOf(id) === 'document' ? null : wrap(DOCUMENT);
+    },
+    get localName() { var id = this._id;
+      var tag = __jawn_dom_tag(id);
+      return tag === null || tag === undefined ? '' : String(tag).toLowerCase();
+    },
+    get isConnected() { var id = this._id;
+      var root = Number(__jawn_dom_get_root_node(id));
+      return isFinite(root) && root === DOCUMENT;
+    },
+    get parentElement() { var id = this._id;
+      var parent = Number(__jawn_dom_parent(id));
+      if (!isFinite(parent) || parent < 0 || kindOf(parent) !== 'element') return null;
+      return wrap(parent);
+    },
+    get children() { var id = this._id;
+      return JSON.parse(String(__jawn_dom_element_children(id))).map(wrap);
+    },
+    get childNodes() { var id = this._id;
+      return JSON.parse(String(__jawn_dom_children(id))).map(wrap);
+    },
+    get firstChild() { var id = this._id;
+      var count = Number(__jawn_dom_child_count(id));
+      return count > 0 ? wrap(__jawn_dom_child(id, 0)) : null;
+    },
+    get lastChild() { var id = this._id;
+      var count = Number(__jawn_dom_child_count(id));
+      return count > 0 ? wrap(__jawn_dom_child(id, count - 1)) : null;
+    },
+    get nextSibling() { var id = this._id;
+      var parent = Number(__jawn_dom_parent(id));
+      if (!isFinite(parent) || parent < 0) return null;
+      var all = JSON.parse(String(__jawn_dom_children(parent)));
+      for (var i = 0; i < all.length - 1; i++) {
+        if (Number(all[i]) === id) return wrap(all[i + 1]);
+      }
+      return null;
+    },
+    get previousSibling() { var id = this._id;
+      var parent = Number(__jawn_dom_parent(id));
+      if (!isFinite(parent) || parent < 0) return null;
+      var all = JSON.parse(String(__jawn_dom_children(parent)));
+      for (var i = 1; i < all.length; i++) {
+        if (Number(all[i]) === id) return wrap(all[i - 1]);
+      }
+      return null;
+    },
+    get firstElementChild() { var id = this._id;
+      var list = JSON.parse(String(__jawn_dom_element_children(id)));
+      return list.length ? wrap(list[0]) : null;
+    },
+    get lastElementChild() { var id = this._id;
+      var list = JSON.parse(String(__jawn_dom_element_children(id)));
+      return list.length ? wrap(list[list.length - 1]) : null;
+    },
+    get childElementCount() { var id = this._id;
+      return JSON.parse(String(__jawn_dom_element_children(id))).length;
+    },
+    get nextElementSibling() { var id = this._id;
+      var parent = Number(__jawn_dom_parent(id));
+      if (!isFinite(parent) || parent < 0) return null;
+      var all = JSON.parse(String(__jawn_dom_element_children(parent)));
+      for (var i = 0; i < all.length - 1; i++) {
+        if (Number(all[i]) === id) return wrap(all[i + 1]);
+      }
+      return null;
+    },
+    get previousElementSibling() { var id = this._id;
+      var parent = Number(__jawn_dom_parent(id));
+      if (!isFinite(parent) || parent < 0) return null;
+      var all = JSON.parse(String(__jawn_dom_element_children(parent)));
+      for (var i = 1; i < all.length; i++) {
+        if (Number(all[i]) === id) return wrap(all[i - 1]);
+      }
+      return null;
+    },
+    hasChildNodes: function () { var id = this._id; return Number(__jawn_dom_child_count(id)) > 0; },
+    getAttribute: function (name) { var id = this._id;
+      var value = __jawn_dom_get_attr(id, String(name));
+      return value === null || value === undefined ? null : String(value);
+    },
+    getAttributeNS: function (namespace, name) { var id = this._id;
+      var key = String(name === undefined || name === null ? '' : name);
+      var value = __jawn_dom_get_attr(id, key);
+      if (value === null || value === undefined) {
+        value = __jawn_dom_get_attr(id, 'xlink:' + key);
+      }
+      if (value === null || value === undefined) {
+        value = __jawn_dom_get_attr(id, 'xml:' + key);
+      }
+      return value === null || value === undefined ? null : String(value);
+    },
+    setAttribute: function (name, value) { var id = this._id;
+      __jawn_dom_set_attr(id, String(name), String(value));
+    },
+    removeAttribute: function (name) { var id = this._id; __jawn_dom_remove_attr(id, String(name)); },
+    getRootNode: function () { var id = this._id; return wrap(__jawn_dom_get_root_node(id)); },
+    contains: function (other) { var id = this._id;
+      return !!(other && other._id !== undefined && __jawn_dom_contains(id, Number(other._id)));
+    },
+    isEqualNode: function (other) { var id = this._id;
+      return !!(other && other._id !== undefined && __jawn_dom_is_equal_node(id, Number(other._id)));
+    },
+    compareDocumentPosition: function (other) { var id = this._id;
+      return other && other._id !== undefined
+        ? Number(__jawn_dom_compare_document_position(id, Number(other._id))) : 1;
+    },
+    normalize: function () { var id = this._id; __jawn_dom_normalize(id); },
+    hasAttribute: function (name) { var id = this._id; return !!__jawn_dom_has_attr(id, String(name)); },
+    appendChild: function (child) { var id = this._id;
+      if (child && child._fragment) {
+        var kids = JSON.parse(String(__jawn_dom_children(child._id))).map(wrap);
+        for (var i = 0; i < kids.length; i++) __jawn_dom_append_child(id, kids[i]._id);
+        return child;
+      }
+      __jawn_dom_append_child(id, child._id);
+      return child;
+    },
+    insertBefore: function (child, reference) { var id = this._id;
+      if (child && child._fragment) {
+        var kids = JSON.parse(String(__jawn_dom_children(child._id))).map(wrap);
+        var ref = reference ? reference._id : -1;
+        for (var i = 0; i < kids.length; i++) __jawn_dom_insert_before(id, kids[i]._id, ref);
+        return child;
+      }
+      __jawn_dom_insert_before(id, child._id, reference ? reference._id : -1);
+      return child;
+    },
+    removeChild: function (child) { var id = this._id; __jawn_dom_remove_child(id, child._id); return child; },
+    replaceChild: function (child, oldChild) { var id = this._id;
+      var oldId = oldChild && oldChild._id !== undefined ? Number(oldChild._id) : -1;
+      if (oldId >= 0 && Number(__jawn_dom_parent(oldId)) === id) {
+        var nodes = expandNodes([child]);
+        for (var i = 0; i < nodes.length; i++) {
+          var nodeId = nodes[i] && nodes[i]._id !== undefined
+            ? nodes[i]._id : __jawn_dom_create_text(String(nodes[i]));
+          __jawn_dom_insert_before(id, nodeId, oldId);
+        }
+        forgetSubtree(oldId);
+        __jawn_dom_remove_child(id, oldId);
+      }
+      return oldChild;
+    },
+    remove: function () { var id = this._id; forgetSubtree(id); __jawn_dom_remove(id); },
+    prepend: function () { var id = this._id;
+      var first = Number(__jawn_dom_child(id, 0));
+      var ref = first >= 0 ? first : -1;
+      var nodes = expandNodes(arguments);
+      for (var i = 0; i < nodes.length; i++) {
+        var nodeId = nodes[i] && nodes[i]._id !== undefined
+          ? nodes[i]._id : __jawn_dom_create_text(String(nodes[i]));
+        __jawn_dom_insert_before(id, nodeId, ref);
+      }
+    },
+    append: function () { var id = this._id;
+      var nodes = expandNodes(arguments);
+      for (var i = 0; i < nodes.length; i++) {
+        var nodeId = nodes[i] && nodes[i]._id !== undefined
+          ? nodes[i]._id : __jawn_dom_create_text(String(nodes[i]));
+        __jawn_dom_append_child(id, nodeId);
+      }
+    },
+    replaceChildren: function () { var id = this._id;
+      forgetChildren(id);
+      var kids = JSON.parse(String(__jawn_dom_children(id)));
+      for (var i = 0; i < kids.length; i++) __jawn_dom_remove_child(id, kids[i]);
+      this.append.apply(this, arguments);
+    },
+    before: function () { var id = this._id;
+      var parent = Number(__jawn_dom_parent(id));
+      if (!isFinite(parent) || parent < 0) return;
+      var nodes = expandNodes(arguments);
+      for (var i = 0; i < nodes.length; i++) {
+        var nodeId = nodes[i] && nodes[i]._id !== undefined
+          ? nodes[i]._id : __jawn_dom_create_text(String(nodes[i]));
+        __jawn_dom_insert_before(parent, nodeId, id);
+      }
+    },
+    after: function () { var id = this._id;
+      var parent = Number(__jawn_dom_parent(id));
+      if (!isFinite(parent) || parent < 0) return;
+      var next = Number(__jawn_dom_next_sibling(id));
+      var ref = next >= 0 ? next : -1;
+      var nodes = expandNodes(arguments);
+      for (var i = 0; i < nodes.length; i++) {
+        var nodeId = nodes[i] && nodes[i]._id !== undefined
+          ? nodes[i]._id : __jawn_dom_create_text(String(nodes[i]));
+        __jawn_dom_insert_before(parent, nodeId, ref);
+      }
+    },
+    replaceWith: function () { var id = this._id;
+      var parent = Number(__jawn_dom_parent(id));
+      if (!isFinite(parent) || parent < 0) return;
+      var next = Number(__jawn_dom_next_sibling(id));
+      var ref = next >= 0 ? next : -1;
+      var nodes = expandNodes(arguments);
+      for (var i = 0; i < nodes.length; i++) {
+        var nodeId = nodes[i] && nodes[i]._id !== undefined
+          ? nodes[i]._id : __jawn_dom_create_text(String(nodes[i]));
+        __jawn_dom_insert_before(parent, nodeId, ref);
+      }
+      forgetSubtree(id);
+      __jawn_dom_remove_child(parent, id);
+    },
+    insertAdjacentHTML: function (position, html) { var id = this._id;
+      __jawn_dom_insert_adjacent_html(id, String(position), String(html));
+    },
+    insertAdjacentText: function (position, text) { var id = this._id;
+      this.insertAdjacentElement(position,
+        wrap(__jawn_dom_create_text(String(text))));
+    },
+    insertAdjacentElement: function (position, element) { var id = this._id;
+      if (!element || element._id === undefined) return null;
+      var where = String(position).toLowerCase();
+      if (where === 'afterbegin') {
+        var first = Number(__jawn_dom_child(id, 0));
+        __jawn_dom_insert_before(id, element._id, first >= 0 ? first : -1);
+      } else if (where === 'beforeend') {
+        __jawn_dom_append_child(id, element._id);
+      } else if (where === 'beforebegin' || where === 'afterend') {
+        var parent = Number(__jawn_dom_parent(id));
+        if (parent < 0) return null;
+        var ref = where === 'beforebegin'
+          ? Number(id) : Number(__jawn_dom_next_sibling(id));
+        __jawn_dom_insert_before(parent, element._id, ref >= 0 ? ref : -1);
+      } else {
+        return null;
+      }
+      return element;
+    },
+    cloneNode: function (deep) { var id = this._id; return wrap(__jawn_dom_clone_node(id, !!deep)); },
+    matches: function (selector) { var id = this._id; return !!__jawn_dom_matches(id, String(selector)); },
+    closest: function (selector) { var id = this._id;
+      return wrap(__jawn_dom_closest(id, String(selector)));
+    },
+    querySelector: function (selector) { var id = this._id;
+      return wrap(__jawn_dom_query_selector(id, String(selector)));
+    },
+    querySelectorAll: function (selector) { var id = this._id;
+      return JSON.parse(String(__jawn_dom_query_selector_all(id, String(selector)))).map(wrap);
+    },
+    getElementsByTagName: function (tag) { var id = this._id;
+      return JSON.parse(String(__jawn_dom_elements_by_tag_name(id, String(tag)))).map(wrap);
+    },
+    getElementsByClassName: function (classes) { var id = this._id;
+      return JSON.parse(String(__jawn_dom_elements_by_class_name(id, String(classes)))).map(wrap);
+    },
+    getElementById: function (wanted) { var id = this._id;
+      return wrap(__jawn_dom_get_element_by_id(id, String(wanted)));
+    },
+    addEventListener: function (type, listener, options) { var id = this._id;
+      if (typeof listener !== 'function') return;
+      var capture = typeof options === 'boolean' ? options : !!(options && options.capture);
+      var once = !!(options && options.once);
+      var key = id + ':' + String(type).toLowerCase();
+      var list = listeners[key] || (listeners[key] = []);
+      list.push({ fn: listener, capture: capture, once: once });
+    },
+    removeEventListener: function (type, listener, options) { var id = this._id;
+      var capture = typeof options === 'boolean' ? options : !!(options && options.capture);
+      var key = id + ':' + String(type).toLowerCase();
+      var list = listeners[key];
+      if (!list) return;
+      listeners[key] = list.filter(function (entry) {
+        return entry.fn !== listener || entry.capture !== capture;
+      });
+    },
+    dispatchEvent: function (event) { var id = this._id; return dispatch(id, event); },
+    click: function () { var id = this._id;
+      return this.dispatchEvent(new Event('click', { bubbles: true, cancelable: true }));
+    },
+    get name() { var id = this._id;
+      var value = __jawn_dom_get_attr(id, 'name');
+      return value === null || value === undefined ? '' : String(value);
+    },
+    set name(value) { var id = this._id; __jawn_dom_set_attr(id, 'name', String(value)); },
+    get type() { var id = this._id;
+      var value = __jawn_dom_get_attr(id, 'type');
+      if (value !== null && value !== undefined) return String(value);
+      return this.tagName === 'INPUT' ? 'text' : '';
+    },
+    set type(value) { var id = this._id; __jawn_dom_set_attr(id, 'type', String(value)); },
+    get readOnly() { var id = this._id; return !!__jawn_dom_has_attr(id, 'readonly'); },
+    set readOnly(value) { var id = this._id;
+      if (value) __jawn_dom_set_attr(id, 'readonly', '');
+      else __jawn_dom_remove_attr(id, 'readonly');
+    },
+    get required() { var id = this._id; return !!__jawn_dom_has_attr(id, 'required'); },
+    set required(value) { var id = this._id;
+      if (value) __jawn_dom_set_attr(id, 'required', '');
+      else __jawn_dom_remove_attr(id, 'required');
+    },
+    get placeholder() { var id = this._id;
+      var value = __jawn_dom_get_attr(id, 'placeholder');
+      return value === null || value === undefined ? '' : String(value);
+    },
+    set placeholder(value) { var id = this._id; __jawn_dom_set_attr(id, 'placeholder', String(value)); },
+    get defaultValue() { var id = this._id; return String(__jawn_dom_default_value(id)); },
+    set defaultValue(value) { var id = this._id;
+      if (this.tagName === 'TEXTAREA') __jawn_dom_set_text_content(id, String(value));
+      else __jawn_dom_set_attr(id, 'value', String(value));
+    },
+    get defaultChecked() { var id = this._id; return !!__jawn_dom_default_checked(id); },
+    set defaultChecked(value) { var id = this._id;
+      if (value) __jawn_dom_set_attr(id, 'checked', '');
+      else __jawn_dom_remove_attr(id, 'checked');
+    },
+    get labels() { var id = this._id; return JSON.parse(String(__jawn_dom_labels(id))).map(wrap); },
+    stepUp: function (steps) { var id = this._id;
+      var n = steps === undefined ? 1 : Number(steps);
+      return !!__jawn_dom_step_up(id, isFinite(n) ? n : 1);
+    },
+    stepDown: function (steps) { var id = this._id;
+      var n = steps === undefined ? 1 : Number(steps);
+      return !!__jawn_dom_step_down(id, isFinite(n) ? n : 1);
+    },
+    get value() { var id = this._id; return String(__jawn_dom_value(id)); },
+    set value(value) { var id = this._id; __jawn_dom_set_value(id, String(value)); },
+    get checked() { var id = this._id; return !!__jawn_dom_checked(id); },
+    set checked(value) { var id = this._id; __jawn_dom_set_checked(id, !!value); },
+    get disabled() { var id = this._id; return !!__jawn_dom_disabled(id); },
+    set disabled(value) { var id = this._id; __jawn_dom_set_disabled(id, !!value); },
+    get form() { var id = this._id; return wrap(__jawn_dom_form_owner(id)); },
+    get elements() { var id = this._id;
+      if (this.tagName !== 'FORM') return [];
+      return JSON.parse(String(__jawn_dom_form_elements(id))).map(wrap);
+    },
+    focus: function () { var id = this._id;
+      if (__jawn_dom_focus(id)) this.dispatchEvent(new Event('focus'));
+    },
+    blur: function () { var id = this._id;
+      if (__jawn_dom_blur(id)) this.dispatchEvent(new Event('blur'));
+    },
+    get options() { var id = this._id;
+      if (this.tagName !== 'SELECT') return [];
+      return this.children.filter(function (child) { return child.tagName === 'OPTION'; });
+    },
+    get multiple() { var id = this._id; return !!__jawn_dom_has_attr(id, 'multiple'); },
+    get selectedIndex() { var id = this._id;
+      if (this.tagName !== 'SELECT') return -1;
+      var values = JSON.parse(String(__jawn_dom_selected_values(id)));
+      if (!values.length) return -1;
+      var opts = this.options;
+      for (var i = 0; i < opts.length; i++) {
+        if (opts[i].value === values[0]) return i;
+      }
+      return -1;
+    },
+    set selectedIndex(index) { var id = this._id;
+      var opts = this.options;
+      var i = Number(index);
+      if (isFinite(i) && i >= 0 && i < opts.length) {
+        __jawn_dom_set_selected_values(id, opts[i].value);
+      } else {
+        __jawn_dom_set_selected_values(id);
+      }
+    },
+    get selectedValues() { var id = this._id;
+      return JSON.parse(String(__jawn_dom_selected_values(id)));
+    },
+    set selectedValues(values) { var id = this._id;
+      var list = values || [];
+      var callArgs = [id];
+      for (var i = 0; i < list.length; i++) callArgs.push(String(list[i]));
+      Function.prototype.apply.call(__jawn_dom_set_selected_values, null, callArgs);
+    },
+    get files() { var id = this._id; return JSON.parse(String(__jawn_dom_files(id))); },
+    set files(names) { var id = this._id;
+      var list = names || [];
+      var callArgs = [id];
+      for (var i = 0; i < list.length; i++) callArgs.push(String(list[i]));
+      Function.prototype.apply.call(__jawn_dom_set_files, null, callArgs);
+    },
+    get validity() { var id = this._id;
+      var raw = __jawn_dom_validity_json(id);
+      if (raw === null || raw === undefined) return { valid: true };
+      return JSON.parse(String(raw));
+    },
+    get validationMessage() { var id = this._id; return String(__jawn_dom_validation_message(id)); },
+    checkValidity: function () { var id = this._id; return !!__jawn_dom_check_validity(id); },
+    reportValidity: function () { var id = this._id; return !!__jawn_dom_report_validity(id); },
+    setCustomValidity: function (message) { var id = this._id; return !!__jawn_dom_set_custom_validity(id, String(message)); },
+    submit: function () { var id = this._id; return !!__jawn_dom_form_submit(id); },
+    requestSubmit: function (submitter) { var id = this._id;
+      var which = submitter && submitter._id !== undefined ? Number(submitter._id) : -1;
+      return !!__jawn_dom_form_request_submit(id, which);
+    },
+    reset: function () { var id = this._id; return !!__jawn_dom_form_reset(id); },
+    get action() { var id = this._id;
+      var value = __jawn_dom_get_attr(id, 'action');
+      return value === null || value === undefined ? '' : String(value);
+    },
+    set action(value) { var id = this._id; __jawn_dom_set_attr(id, 'action', String(value)); },
+    get method() { var id = this._id;
+      var value = __jawn_dom_get_attr(id, 'method');
+      return value === null || value === undefined || String(value) === '' ? 'get' : String(value).toLowerCase();
+    },
+    set method(value) { var id = this._id; __jawn_dom_set_attr(id, 'method', String(value)); },
+    get enctype() { var id = this._id;
+      var value = __jawn_dom_get_attr(id, 'enctype');
+      return value === null || value === undefined || String(value) === ''
+        ? 'application/x-www-form-urlencoded' : String(value);
+    },
+    set enctype(value) { var id = this._id; __jawn_dom_set_attr(id, 'enctype', String(value)); },
+    get selectionStart() { var id = this._id;
+      var raw = __jawn_dom_selection(id);
+      return raw === null || raw === undefined ? null : JSON.parse(String(raw)).start;
+    },
+    get selectionEnd() { var id = this._id;
+      var raw = __jawn_dom_selection(id);
+      return raw === null || raw === undefined ? null : JSON.parse(String(raw)).end;
+    },
+    set selectionStart(value) { var id = this._id;
+      var end = this.selectionEnd;
+      __jawn_dom_set_selection(id, Number(value), end === null ? Number(value) : end);
+    },
+    set selectionEnd(value) { var id = this._id;
+      var start = this.selectionStart;
+      __jawn_dom_set_selection(id, start === null ? 0 : start, Number(value));
+    },
+    setSelectionRange: function (start, end) { var id = this._id;
+      return !!__jawn_dom_set_selection(id, Number(start), Number(end));
+    },
+    setRangeText: function (replacement, start, end) { var id = this._id;
+      var current = __jawn_dom_selection(id);
+      var range = current === null || current === undefined ? null : JSON.parse(String(current));
+      var from = start === undefined ? (range ? range.start : 0) : Number(start);
+      var to = end === undefined ? (range ? range.end : from) : Number(end);
+      return !!__jawn_dom_set_range_text(id, String(replacement), from, to);
+    },
+    get contentEditable() { var id = this._id;
+      var value = __jawn_dom_get_attr(id, 'contenteditable');
+      if (value === null || value === undefined) return 'inherit';
+      return String(value) === '' ? 'true' : String(value);
+    },
+    set contentEditable(value) { var id = this._id; __jawn_dom_set_attr(id, 'contenteditable', String(value)); },
+    get isContentEditable() { var id = this._id; return !!__jawn_dom_is_contenteditable(id); },
+    setPointerCapture: function (pointerId) { var id = this._id;
+      return !!__jawn_dom_set_pointer_capture(id, Number(pointerId) || 0);
+    },
+    releasePointerCapture: function (pointerId) { var id = this._id;
+      return !!__jawn_dom_release_pointer_capture(id, Number(pointerId) || 0);
+    },
+    hasPointerCapture: function (pointerId) { var id = this._id;
+      return !!__jawn_dom_has_pointer_capture(id, Number(pointerId) || 0);
+    },
+    select: function () { var id = this._id; return !!__jawn_dom_select_all(id); },
+    get compositionText() { var id = this._id;
+      var text = __jawn_dom_composition_text(id);
+      return text === null || text === undefined ? '' : String(text);
+    },
+    insertText: function (text) { var id = this._id; return !!__jawn_dom_insert_text(id, String(text)); },
+    deleteBackward: function () { var id = this._id; return !!__jawn_dom_delete_backward(id); },
+    deleteForward: function () { var id = this._id; return !!__jawn_dom_delete_forward(id); },
+    startComposition: function () { var id = this._id; return !!__jawn_dom_composition_start(id); },
+    updateComposition: function (text) { var id = this._id; return !!__jawn_dom_composition_update(id, String(text)); },
+    commitComposition: function (text) { var id = this._id; return !!__jawn_dom_composition_commit(id, String(text)); },
+    cancelComposition: function () { var id = this._id; return !!__jawn_dom_composition_cancel(id); }
+  };
 
   function kindOf(id) { return String(__jawn_dom_kind(id)); }
 
@@ -83,620 +695,7 @@ pub const DOM_SHIM_JS: &str = r#"
     if (!isFinite(n) || n < 0) return null;
     id = Math.floor(n);
     if (wrappers[id]) return wrappers[id];
-    var node = {
-      _id: id,
-      get nodeType() {
-        if (this._fragment) return 11;
-        var kind = kindOf(id);
-        if (kind === 'element') return 1;
-        if (kind === 'text') return 3;
-        if (kind === 'comment') return 8;
-        if (kind === 'document') return 9;
-        return 0;
-      },
-      get tagName() {
-        var tag = __jawn_dom_tag(id);
-        return tag === null || tag === undefined ? '' : String(tag).toUpperCase();
-      },
-      get nodeName() {
-        var kind = kindOf(id);
-        if (kind === 'element') return this.tagName;
-        if (kind === 'text') return '#text';
-        if (kind === 'comment') return '#comment';
-        if (kind === 'document') return '#document';
-        return '';
-      },
-      DOCUMENT_POSITION_DISCONNECTED: 1,
-      DOCUMENT_POSITION_PRECEDING: 2,
-      DOCUMENT_POSITION_FOLLOWING: 4,
-      DOCUMENT_POSITION_CONTAINS: 8,
-      DOCUMENT_POSITION_CONTAINED_BY: 16,
-      get id() {
-        var value = __jawn_dom_get_attr(id, 'id');
-        return value === null || value === undefined ? '' : String(value);
-      },
-      set id(value) { __jawn_dom_set_attr(id, 'id', String(value)); },
-      get className() {
-        var value = __jawn_dom_get_attr(id, 'class');
-        return value === null || value === undefined ? '' : String(value);
-      },
-      set className(value) { __jawn_dom_set_attr(id, 'class', String(value)); },
-      get classList() { return classListFor(id); },
-      get dataset() { return datasetFor(id); },
-      get style() { return styleFor(id); },
-      get nodeValue() {
-        var value = __jawn_dom_node_value(id);
-        return value === null || value === undefined ? null : String(value);
-      },
-      set nodeValue(value) { __jawn_dom_set_node_value(id, value === null ? '' : String(value)); },
-      get textContent() { return String(__jawn_dom_text_content(id)); },
-      set textContent(value) { forgetChildren(id); __jawn_dom_set_text_content(id, String(value)); },
-      get text() { return String(__jawn_dom_text_content(id)); },
-      set text(value) { __jawn_dom_set_text_content(id, String(value)); },
-      get src() {
-        var value = __jawn_dom_get_attr(id, 'src');
-        return value === null || value === undefined ? '' : String(value);
-      },
-      set src(value) { __jawn_dom_set_attr(id, 'src', String(value)); },
-      get width() { return imageDimension(id, 'width'); },
-      set width(value) { __jawn_dom_set_attr(id, 'width', String(value)); },
-      get height() { return imageDimension(id, 'height'); },
-      set height(value) { __jawn_dom_set_attr(id, 'height', String(value)); },
-      get naturalWidth() { return Number(imageInfo(id).width) || 0; },
-      get naturalHeight() { return Number(imageInfo(id).height) || 0; },
-      get complete() { return !!imageInfo(id).complete; },
-      get href() {
-        var value = __jawn_dom_get_attr(id, 'href');
-        return value === null || value === undefined ? '' : String(value);
-      },
-      set href(value) { __jawn_dom_set_attr(id, 'href', String(value)); },
-      get rel() {
-        var value = __jawn_dom_get_attr(id, 'rel');
-        return value === null || value === undefined ? '' : String(value);
-      },
-      set rel(value) { __jawn_dom_set_attr(id, 'rel', String(value)); },
-      get media() {
-        var value = __jawn_dom_get_attr(id, 'media');
-        return value === null || value === undefined ? '' : String(value);
-      },
-      set media(value) { __jawn_dom_set_attr(id, 'media', String(value)); },
-      get async() { return !!__jawn_dom_has_attr(id, 'async'); },
-      set async(value) {
-        if (value) __jawn_dom_set_attr(id, 'async', '');
-        else __jawn_dom_remove_attr(id, 'async');
-      },
-      get defer() { return !!__jawn_dom_has_attr(id, 'defer'); },
-      set defer(value) {
-        if (value) __jawn_dom_set_attr(id, 'defer', '');
-        else __jawn_dom_remove_attr(id, 'defer');
-      },
-      get onload() { return handlerFor(id, 'load'); },
-      set onload(fn) { setHandler(id, 'load', fn); },
-      get onerror() { return handlerFor(id, 'error'); },
-      set onerror(fn) { setHandler(id, 'error', fn); },
-      get innerHTML() { return String(__jawn_dom_inner_html(id)); },
-      set innerHTML(value) { forgetChildren(id); __jawn_dom_set_inner_html(id, String(value)); },
-      get outerHTML() { return String(__jawn_dom_outer_html(id)); },
-      getBoundingClientRect: function () {
-        return JSON.parse(String(__jawn_dom_bounding_rect(id)));
-      },
-      getClientRects: function () {
-        var rect = this.getBoundingClientRect();
-        return (rect.width || rect.height) ? [rect] : [];
-      },
-      animate: function (keyframes, options) { return waapiAnimate(id, keyframes, options); },
-      get clientWidth() {
-        return Number(JSON.parse(String(__jawn_dom_client_metrics(id))).width);
-      },
-      get clientHeight() {
-        return Number(JSON.parse(String(__jawn_dom_client_metrics(id))).height);
-      },
-      get offsetWidth() {
-        return Number(JSON.parse(String(__jawn_dom_bounding_rect(id))).width);
-      },
-      get offsetHeight() {
-        return Number(JSON.parse(String(__jawn_dom_bounding_rect(id))).height);
-      },
-      get offsetLeft() {
-        return Number(JSON.parse(String(__jawn_dom_bounding_rect(id))).left) || 0;
-      },
-      get offsetTop() {
-        return Number(JSON.parse(String(__jawn_dom_bounding_rect(id))).top) || 0;
-      },
-      get scrollLeft() {
-        return Number(JSON.parse(String(__jawn_dom_scroll(id))).left);
-      },
-      set scrollLeft(value) {
-        __jawn_dom_set_scroll(id, Number(value), this.scrollTop);
-      },
-      get scrollTop() {
-        return Number(JSON.parse(String(__jawn_dom_scroll(id))).top);
-      },
-      set scrollTop(value) {
-        __jawn_dom_set_scroll(id, this.scrollLeft, Number(value));
-      },
-      get scrollWidth() {
-        return Number(JSON.parse(String(__jawn_dom_scroll_metrics(id))).width);
-      },
-      get scrollHeight() {
-        return Number(JSON.parse(String(__jawn_dom_scroll_metrics(id))).height);
-      },
-      scrollTo: function (left, top) {
-        if (left && typeof left === 'object') {
-          top = left.top;
-          left = left.left;
-        }
-        __jawn_dom_set_scroll(id, Number(left) || 0, Number(top) || 0);
-      },
-      scrollBy: function (dx, dy) {
-        if (dx && typeof dx === 'object') {
-          dy = dx.top;
-          dx = dx.left;
-        }
-        __jawn_dom_set_scroll(
-          id, this.scrollLeft + (Number(dx) || 0), this.scrollTop + (Number(dy) || 0));
-      },
-      get parentNode() { return wrap(__jawn_dom_parent(id)); },
-      get ownerDocument() {
-        return kindOf(id) === 'document' ? null : wrap(DOCUMENT);
-      },
-      get localName() {
-        var tag = __jawn_dom_tag(id);
-        return tag === null || tag === undefined ? '' : String(tag).toLowerCase();
-      },
-      get isConnected() {
-        var root = Number(__jawn_dom_get_root_node(id));
-        return isFinite(root) && root === DOCUMENT;
-      },
-      get parentElement() {
-        var parent = Number(__jawn_dom_parent(id));
-        if (!isFinite(parent) || parent < 0 || kindOf(parent) !== 'element') return null;
-        return wrap(parent);
-      },
-      get children() {
-        return JSON.parse(String(__jawn_dom_element_children(id))).map(wrap);
-      },
-      get childNodes() {
-        return JSON.parse(String(__jawn_dom_children(id))).map(wrap);
-      },
-      get firstChild() {
-        var count = Number(__jawn_dom_child_count(id));
-        return count > 0 ? wrap(__jawn_dom_child(id, 0)) : null;
-      },
-      get lastChild() {
-        var count = Number(__jawn_dom_child_count(id));
-        return count > 0 ? wrap(__jawn_dom_child(id, count - 1)) : null;
-      },
-      get nextSibling() {
-        var parent = Number(__jawn_dom_parent(id));
-        if (!isFinite(parent) || parent < 0) return null;
-        var all = JSON.parse(String(__jawn_dom_children(parent)));
-        for (var i = 0; i < all.length - 1; i++) {
-          if (Number(all[i]) === id) return wrap(all[i + 1]);
-        }
-        return null;
-      },
-      get previousSibling() {
-        var parent = Number(__jawn_dom_parent(id));
-        if (!isFinite(parent) || parent < 0) return null;
-        var all = JSON.parse(String(__jawn_dom_children(parent)));
-        for (var i = 1; i < all.length; i++) {
-          if (Number(all[i]) === id) return wrap(all[i - 1]);
-        }
-        return null;
-      },
-      get firstElementChild() {
-        var list = JSON.parse(String(__jawn_dom_element_children(id)));
-        return list.length ? wrap(list[0]) : null;
-      },
-      get lastElementChild() {
-        var list = JSON.parse(String(__jawn_dom_element_children(id)));
-        return list.length ? wrap(list[list.length - 1]) : null;
-      },
-      get childElementCount() {
-        return JSON.parse(String(__jawn_dom_element_children(id))).length;
-      },
-      get nextElementSibling() {
-        var parent = Number(__jawn_dom_parent(id));
-        if (!isFinite(parent) || parent < 0) return null;
-        var all = JSON.parse(String(__jawn_dom_element_children(parent)));
-        for (var i = 0; i < all.length - 1; i++) {
-          if (Number(all[i]) === id) return wrap(all[i + 1]);
-        }
-        return null;
-      },
-      get previousElementSibling() {
-        var parent = Number(__jawn_dom_parent(id));
-        if (!isFinite(parent) || parent < 0) return null;
-        var all = JSON.parse(String(__jawn_dom_element_children(parent)));
-        for (var i = 1; i < all.length; i++) {
-          if (Number(all[i]) === id) return wrap(all[i - 1]);
-        }
-        return null;
-      },
-      hasChildNodes: function () { return Number(__jawn_dom_child_count(id)) > 0; },
-      getAttribute: function (name) {
-        var value = __jawn_dom_get_attr(id, String(name));
-        return value === null || value === undefined ? null : String(value);
-      },
-      getAttributeNS: function (namespace, name) {
-        var key = String(name === undefined || name === null ? '' : name);
-        var value = __jawn_dom_get_attr(id, key);
-        if (value === null || value === undefined) {
-          value = __jawn_dom_get_attr(id, 'xlink:' + key);
-        }
-        if (value === null || value === undefined) {
-          value = __jawn_dom_get_attr(id, 'xml:' + key);
-        }
-        return value === null || value === undefined ? null : String(value);
-      },
-      setAttribute: function (name, value) {
-        __jawn_dom_set_attr(id, String(name), String(value));
-      },
-      removeAttribute: function (name) { __jawn_dom_remove_attr(id, String(name)); },
-      getRootNode: function () { return wrap(__jawn_dom_get_root_node(id)); },
-      contains: function (other) {
-        return !!(other && other._id !== undefined && __jawn_dom_contains(id, Number(other._id)));
-      },
-      isEqualNode: function (other) {
-        return !!(other && other._id !== undefined && __jawn_dom_is_equal_node(id, Number(other._id)));
-      },
-      compareDocumentPosition: function (other) {
-        return other && other._id !== undefined
-          ? Number(__jawn_dom_compare_document_position(id, Number(other._id))) : 1;
-      },
-      normalize: function () { __jawn_dom_normalize(id); },
-      hasAttribute: function (name) { return !!__jawn_dom_has_attr(id, String(name)); },
-      appendChild: function (child) {
-        if (child && child._fragment) {
-          var kids = JSON.parse(String(__jawn_dom_children(child._id))).map(wrap);
-          for (var i = 0; i < kids.length; i++) __jawn_dom_append_child(id, kids[i]._id);
-          return child;
-        }
-        __jawn_dom_append_child(id, child._id);
-        return child;
-      },
-      insertBefore: function (child, reference) {
-        if (child && child._fragment) {
-          var kids = JSON.parse(String(__jawn_dom_children(child._id))).map(wrap);
-          var ref = reference ? reference._id : -1;
-          for (var i = 0; i < kids.length; i++) __jawn_dom_insert_before(id, kids[i]._id, ref);
-          return child;
-        }
-        __jawn_dom_insert_before(id, child._id, reference ? reference._id : -1);
-        return child;
-      },
-      removeChild: function (child) { __jawn_dom_remove_child(id, child._id); return child; },
-      replaceChild: function (child, oldChild) {
-        var oldId = oldChild && oldChild._id !== undefined ? Number(oldChild._id) : -1;
-        if (oldId >= 0 && Number(__jawn_dom_parent(oldId)) === id) {
-          var nodes = expandNodes([child]);
-          for (var i = 0; i < nodes.length; i++) {
-            var nodeId = nodes[i] && nodes[i]._id !== undefined
-              ? nodes[i]._id : __jawn_dom_create_text(String(nodes[i]));
-            __jawn_dom_insert_before(id, nodeId, oldId);
-          }
-          forgetSubtree(oldId);
-          __jawn_dom_remove_child(id, oldId);
-        }
-        return oldChild;
-      },
-      remove: function () { forgetSubtree(id); __jawn_dom_remove(id); },
-      prepend: function () {
-        var first = Number(__jawn_dom_child(id, 0));
-        var ref = first >= 0 ? first : -1;
-        var nodes = expandNodes(arguments);
-        for (var i = 0; i < nodes.length; i++) {
-          var nodeId = nodes[i] && nodes[i]._id !== undefined
-            ? nodes[i]._id : __jawn_dom_create_text(String(nodes[i]));
-          __jawn_dom_insert_before(id, nodeId, ref);
-        }
-      },
-      append: function () {
-        var nodes = expandNodes(arguments);
-        for (var i = 0; i < nodes.length; i++) {
-          var nodeId = nodes[i] && nodes[i]._id !== undefined
-            ? nodes[i]._id : __jawn_dom_create_text(String(nodes[i]));
-          __jawn_dom_append_child(id, nodeId);
-        }
-      },
-      replaceChildren: function () {
-        forgetChildren(id);
-        var kids = JSON.parse(String(__jawn_dom_children(id)));
-        for (var i = 0; i < kids.length; i++) __jawn_dom_remove_child(id, kids[i]);
-        this.append.apply(this, arguments);
-      },
-      before: function () {
-        var parent = Number(__jawn_dom_parent(id));
-        if (!isFinite(parent) || parent < 0) return;
-        var nodes = expandNodes(arguments);
-        for (var i = 0; i < nodes.length; i++) {
-          var nodeId = nodes[i] && nodes[i]._id !== undefined
-            ? nodes[i]._id : __jawn_dom_create_text(String(nodes[i]));
-          __jawn_dom_insert_before(parent, nodeId, id);
-        }
-      },
-      after: function () {
-        var parent = Number(__jawn_dom_parent(id));
-        if (!isFinite(parent) || parent < 0) return;
-        var next = Number(__jawn_dom_next_sibling(id));
-        var ref = next >= 0 ? next : -1;
-        var nodes = expandNodes(arguments);
-        for (var i = 0; i < nodes.length; i++) {
-          var nodeId = nodes[i] && nodes[i]._id !== undefined
-            ? nodes[i]._id : __jawn_dom_create_text(String(nodes[i]));
-          __jawn_dom_insert_before(parent, nodeId, ref);
-        }
-      },
-      replaceWith: function () {
-        var parent = Number(__jawn_dom_parent(id));
-        if (!isFinite(parent) || parent < 0) return;
-        var next = Number(__jawn_dom_next_sibling(id));
-        var ref = next >= 0 ? next : -1;
-        var nodes = expandNodes(arguments);
-        for (var i = 0; i < nodes.length; i++) {
-          var nodeId = nodes[i] && nodes[i]._id !== undefined
-            ? nodes[i]._id : __jawn_dom_create_text(String(nodes[i]));
-          __jawn_dom_insert_before(parent, nodeId, ref);
-        }
-        forgetSubtree(id);
-        __jawn_dom_remove_child(parent, id);
-      },
-      insertAdjacentHTML: function (position, html) {
-        __jawn_dom_insert_adjacent_html(id, String(position), String(html));
-      },
-      insertAdjacentText: function (position, text) {
-        this.insertAdjacentElement(position,
-          wrap(__jawn_dom_create_text(String(text))));
-      },
-      insertAdjacentElement: function (position, element) {
-        if (!element || element._id === undefined) return null;
-        var where = String(position).toLowerCase();
-        if (where === 'afterbegin') {
-          var first = Number(__jawn_dom_child(id, 0));
-          __jawn_dom_insert_before(id, element._id, first >= 0 ? first : -1);
-        } else if (where === 'beforeend') {
-          __jawn_dom_append_child(id, element._id);
-        } else if (where === 'beforebegin' || where === 'afterend') {
-          var parent = Number(__jawn_dom_parent(id));
-          if (parent < 0) return null;
-          var ref = where === 'beforebegin'
-            ? Number(id) : Number(__jawn_dom_next_sibling(id));
-          __jawn_dom_insert_before(parent, element._id, ref >= 0 ? ref : -1);
-        } else {
-          return null;
-        }
-        return element;
-      },
-      cloneNode: function (deep) { return wrap(__jawn_dom_clone_node(id, !!deep)); },
-      matches: function (selector) { return !!__jawn_dom_matches(id, String(selector)); },
-      closest: function (selector) {
-        return wrap(__jawn_dom_closest(id, String(selector)));
-      },
-      querySelector: function (selector) {
-        return wrap(__jawn_dom_query_selector(id, String(selector)));
-      },
-      querySelectorAll: function (selector) {
-        return JSON.parse(String(__jawn_dom_query_selector_all(id, String(selector)))).map(wrap);
-      },
-      getElementsByTagName: function (tag) {
-        return JSON.parse(String(__jawn_dom_elements_by_tag_name(id, String(tag)))).map(wrap);
-      },
-      getElementsByClassName: function (classes) {
-        return JSON.parse(String(__jawn_dom_elements_by_class_name(id, String(classes)))).map(wrap);
-      },
-      getElementById: function (wanted) {
-        return wrap(__jawn_dom_get_element_by_id(id, String(wanted)));
-      },
-      addEventListener: function (type, listener, options) {
-        if (typeof listener !== 'function') return;
-        var capture = typeof options === 'boolean' ? options : !!(options && options.capture);
-        var once = !!(options && options.once);
-        var key = id + ':' + String(type).toLowerCase();
-        var list = listeners[key] || (listeners[key] = []);
-        list.push({ fn: listener, capture: capture, once: once });
-      },
-      removeEventListener: function (type, listener, options) {
-        var capture = typeof options === 'boolean' ? options : !!(options && options.capture);
-        var key = id + ':' + String(type).toLowerCase();
-        var list = listeners[key];
-        if (!list) return;
-        listeners[key] = list.filter(function (entry) {
-          return entry.fn !== listener || entry.capture !== capture;
-        });
-      },
-      dispatchEvent: function (event) { return dispatch(id, event); },
-      click: function () {
-        return this.dispatchEvent(new Event('click', { bubbles: true, cancelable: true }));
-      },
-      get name() {
-        var value = __jawn_dom_get_attr(id, 'name');
-        return value === null || value === undefined ? '' : String(value);
-      },
-      set name(value) { __jawn_dom_set_attr(id, 'name', String(value)); },
-      get type() {
-        var value = __jawn_dom_get_attr(id, 'type');
-        if (value !== null && value !== undefined) return String(value);
-        return this.tagName === 'INPUT' ? 'text' : '';
-      },
-      set type(value) { __jawn_dom_set_attr(id, 'type', String(value)); },
-      get readOnly() { return !!__jawn_dom_has_attr(id, 'readonly'); },
-      set readOnly(value) {
-        if (value) __jawn_dom_set_attr(id, 'readonly', '');
-        else __jawn_dom_remove_attr(id, 'readonly');
-      },
-      get required() { return !!__jawn_dom_has_attr(id, 'required'); },
-      set required(value) {
-        if (value) __jawn_dom_set_attr(id, 'required', '');
-        else __jawn_dom_remove_attr(id, 'required');
-      },
-      get placeholder() {
-        var value = __jawn_dom_get_attr(id, 'placeholder');
-        return value === null || value === undefined ? '' : String(value);
-      },
-      set placeholder(value) { __jawn_dom_set_attr(id, 'placeholder', String(value)); },
-      get defaultValue() { return String(__jawn_dom_default_value(id)); },
-      set defaultValue(value) {
-        if (this.tagName === 'TEXTAREA') __jawn_dom_set_text_content(id, String(value));
-        else __jawn_dom_set_attr(id, 'value', String(value));
-      },
-      get defaultChecked() { return !!__jawn_dom_default_checked(id); },
-      set defaultChecked(value) {
-        if (value) __jawn_dom_set_attr(id, 'checked', '');
-        else __jawn_dom_remove_attr(id, 'checked');
-      },
-      get labels() { return JSON.parse(String(__jawn_dom_labels(id))).map(wrap); },
-      stepUp: function (steps) {
-        var n = steps === undefined ? 1 : Number(steps);
-        return !!__jawn_dom_step_up(id, isFinite(n) ? n : 1);
-      },
-      stepDown: function (steps) {
-        var n = steps === undefined ? 1 : Number(steps);
-        return !!__jawn_dom_step_down(id, isFinite(n) ? n : 1);
-      },
-      get value() { return String(__jawn_dom_value(id)); },
-      set value(value) { __jawn_dom_set_value(id, String(value)); },
-      get checked() { return !!__jawn_dom_checked(id); },
-      set checked(value) { __jawn_dom_set_checked(id, !!value); },
-      get disabled() { return !!__jawn_dom_disabled(id); },
-      set disabled(value) { __jawn_dom_set_disabled(id, !!value); },
-      get form() { return wrap(__jawn_dom_form_owner(id)); },
-      get elements() {
-        if (this.tagName !== 'FORM') return [];
-        return JSON.parse(String(__jawn_dom_form_elements(id))).map(wrap);
-      },
-      focus: function () {
-        if (__jawn_dom_focus(id)) this.dispatchEvent(new Event('focus'));
-      },
-      blur: function () {
-        if (__jawn_dom_blur(id)) this.dispatchEvent(new Event('blur'));
-      },
-      get options() {
-        if (this.tagName !== 'SELECT') return [];
-        return this.children.filter(function (child) { return child.tagName === 'OPTION'; });
-      },
-      get multiple() { return !!__jawn_dom_has_attr(id, 'multiple'); },
-      get selectedIndex() {
-        if (this.tagName !== 'SELECT') return -1;
-        var values = JSON.parse(String(__jawn_dom_selected_values(id)));
-        if (!values.length) return -1;
-        var opts = this.options;
-        for (var i = 0; i < opts.length; i++) {
-          if (opts[i].value === values[0]) return i;
-        }
-        return -1;
-      },
-      set selectedIndex(index) {
-        var opts = this.options;
-        var i = Number(index);
-        if (isFinite(i) && i >= 0 && i < opts.length) {
-          __jawn_dom_set_selected_values(id, opts[i].value);
-        } else {
-          __jawn_dom_set_selected_values(id);
-        }
-      },
-      get selectedValues() {
-        return JSON.parse(String(__jawn_dom_selected_values(id)));
-      },
-      set selectedValues(values) {
-        var list = values || [];
-        var callArgs = [id];
-        for (var i = 0; i < list.length; i++) callArgs.push(String(list[i]));
-        Function.prototype.apply.call(__jawn_dom_set_selected_values, null, callArgs);
-      },
-      get files() { return JSON.parse(String(__jawn_dom_files(id))); },
-      set files(names) {
-        var list = names || [];
-        var callArgs = [id];
-        for (var i = 0; i < list.length; i++) callArgs.push(String(list[i]));
-        Function.prototype.apply.call(__jawn_dom_set_files, null, callArgs);
-      },
-      get validity() {
-        var raw = __jawn_dom_validity_json(id);
-        if (raw === null || raw === undefined) return { valid: true };
-        return JSON.parse(String(raw));
-      },
-      get validationMessage() { return String(__jawn_dom_validation_message(id)); },
-      checkValidity: function () { return !!__jawn_dom_check_validity(id); },
-      reportValidity: function () { return !!__jawn_dom_report_validity(id); },
-      setCustomValidity: function (message) { return !!__jawn_dom_set_custom_validity(id, String(message)); },
-      submit: function () { return !!__jawn_dom_form_submit(id); },
-      requestSubmit: function (submitter) {
-        var which = submitter && submitter._id !== undefined ? Number(submitter._id) : -1;
-        return !!__jawn_dom_form_request_submit(id, which);
-      },
-      reset: function () { return !!__jawn_dom_form_reset(id); },
-      get action() {
-        var value = __jawn_dom_get_attr(id, 'action');
-        return value === null || value === undefined ? '' : String(value);
-      },
-      set action(value) { __jawn_dom_set_attr(id, 'action', String(value)); },
-      get method() {
-        var value = __jawn_dom_get_attr(id, 'method');
-        return value === null || value === undefined || String(value) === '' ? 'get' : String(value).toLowerCase();
-      },
-      set method(value) { __jawn_dom_set_attr(id, 'method', String(value)); },
-      get enctype() {
-        var value = __jawn_dom_get_attr(id, 'enctype');
-        return value === null || value === undefined || String(value) === ''
-          ? 'application/x-www-form-urlencoded' : String(value);
-      },
-      set enctype(value) { __jawn_dom_set_attr(id, 'enctype', String(value)); },
-      get selectionStart() {
-        var raw = __jawn_dom_selection(id);
-        return raw === null || raw === undefined ? null : JSON.parse(String(raw)).start;
-      },
-      get selectionEnd() {
-        var raw = __jawn_dom_selection(id);
-        return raw === null || raw === undefined ? null : JSON.parse(String(raw)).end;
-      },
-      set selectionStart(value) {
-        var end = this.selectionEnd;
-        __jawn_dom_set_selection(id, Number(value), end === null ? Number(value) : end);
-      },
-      set selectionEnd(value) {
-        var start = this.selectionStart;
-        __jawn_dom_set_selection(id, start === null ? 0 : start, Number(value));
-      },
-      setSelectionRange: function (start, end) {
-        return !!__jawn_dom_set_selection(id, Number(start), Number(end));
-      },
-      setRangeText: function (replacement, start, end) {
-        var current = __jawn_dom_selection(id);
-        var range = current === null || current === undefined ? null : JSON.parse(String(current));
-        var from = start === undefined ? (range ? range.start : 0) : Number(start);
-        var to = end === undefined ? (range ? range.end : from) : Number(end);
-        return !!__jawn_dom_set_range_text(id, String(replacement), from, to);
-      },
-      get contentEditable() {
-        var value = __jawn_dom_get_attr(id, 'contenteditable');
-        if (value === null || value === undefined) return 'inherit';
-        return String(value) === '' ? 'true' : String(value);
-      },
-      set contentEditable(value) { __jawn_dom_set_attr(id, 'contenteditable', String(value)); },
-      get isContentEditable() { return !!__jawn_dom_is_contenteditable(id); },
-      setPointerCapture: function (pointerId) {
-        return !!__jawn_dom_set_pointer_capture(id, Number(pointerId) || 0);
-      },
-      releasePointerCapture: function (pointerId) {
-        return !!__jawn_dom_release_pointer_capture(id, Number(pointerId) || 0);
-      },
-      hasPointerCapture: function (pointerId) {
-        return !!__jawn_dom_has_pointer_capture(id, Number(pointerId) || 0);
-      },
-      select: function () { return !!__jawn_dom_select_all(id); },
-      get compositionText() {
-        var text = __jawn_dom_composition_text(id);
-        return text === null || text === undefined ? '' : String(text);
-      },
-      insertText: function (text) { return !!__jawn_dom_insert_text(id, String(text)); },
-      deleteBackward: function () { return !!__jawn_dom_delete_backward(id); },
-      deleteForward: function () { return !!__jawn_dom_delete_forward(id); },
-      startComposition: function () { return !!__jawn_dom_composition_start(id); },
-      updateComposition: function (text) { return !!__jawn_dom_composition_update(id, String(text)); },
-      commitComposition: function (text) { return !!__jawn_dom_composition_commit(id, String(text)); },
-      cancelComposition: function () { return !!__jawn_dom_composition_cancel(id); }
-    };
+    var node = { _id: id };
     /* Canvas elements own a jawn-web CanvasHub backing when page script asks
        for a 2D context; the `data-jawn-canvas` attribute lets layout paint the
        pixels into the element's box. */
@@ -4426,6 +4425,63 @@ mod tests {
         assert!(
             after <= baseline + 5_000,
             "removed nodes must not retain DOM wrappers/listeners: baseline={baseline} after={after}"
+        );
+    }
+
+    #[cfg(feature = "jawnjs")]
+    #[test]
+    fn wrapping_dom_nodes_allocates_constant_heap_objects_per_node() {
+        use crate::Page;
+
+        // Job 00001049: the DOM wrapper object literal re-created ~180
+        // accessor/method functions per wrapped node, so the Manager's ~13k DOM
+        // nodes cost ~2M jawnjs heap objects and tripped the 2,000,000 cap. The
+        // shared functions now live on nodeProto (reading this._id); a wrapper
+        // is one plain object.
+        let mut page = Page::parse(
+            r#"<div id="host"></div><script>
+                window.wrapRows = function (n) {
+                  var host = document.getElementById('host');
+                  for (var i = 0; i < n; i++) {
+                    var d = document.createElement('div');
+                    d.id = 'r' + i;
+                    d.className = 'row';
+                    d.setAttribute('data-i', String(i));
+                    var s = document.createElement('span');
+                    s.textContent = 'row ' + i;
+                    d.appendChild(s);
+                    host.appendChild(d);
+                    globalThis.__touch = d.tagName + d.nodeType + s.textContent +
+                      d.getAttribute('data-i');
+                  }
+                };
+            </script>"#,
+        );
+        let mut runtime = crate::JawnJsRuntime::new().expect("jawnjs runtime");
+        let _guard = install_dom_host_functions(
+            &mut page.dom,
+            "https://example.test/page",
+            &mut runtime,
+        )
+        .expect("install dom host functions");
+        page.run_scripts(&mut runtime)
+            .expect("page scripts define wrapRows");
+        runtime.collect_garbage();
+        let baseline = runtime.heap_stats().0;
+        runtime.eval("window.wrapRows(400)").unwrap();
+        runtime.collect_garbage();
+        let after = runtime.heap_stats().0;
+        let delta = after.saturating_sub(baseline);
+        // 400 div + span pairs = 800 live wrappers: one object each. The old
+        // per-node literal cost ~180 objects per wrapper (~144k for this run).
+        assert!(
+            delta >= 400,
+            "wrapped nodes must stay live on the heap: baseline={baseline} after={after}"
+        );
+        assert!(
+            delta <= 400 * 2 * 4,
+            "wrapping 400 nodes allocated {delta} heap objects (baseline={baseline} after={after}); \
+             the DOM wrapper is re-creating its functions per node"
         );
     }
 
