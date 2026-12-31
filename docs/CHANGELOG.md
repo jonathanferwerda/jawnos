@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8208 - office slides: add reorder helper and menu actions
 - v0.1.8207 - jawnql slice 5: Perl vector read fallback seam (job 00000881, partial)
 - v0.1.8206 - A8.3: lock Android background input suppression
 - v0.1.8205 - office slice 3: preserve and report XLSX conditional formatting and data validation (job 00000343, partial)

@@ -26,6 +26,9 @@ like( $slides_js, qr/function officeSlidesAddMarkerImage\(/, 'Marker images inse
 like( $slides_js, qr{/manager/marker/gallery}, 'the picker feeds from saved Marker drawings' );
 like( $slides_js, qr{/manager/marker/session/list}, 'and from saved Marker sessions' );
 like( $slides_js, qr/function officeSlidesSave\(/, 'decks save through the document route' );
+like( $slides_js, qr/function officeSlidesReorderedSlides/, 'an arbitrary pure slide reorder helper is defined' );
+like( $slides_js, qr/Move up/, 'the Slide menu exposes Move up' );
+like( $slides_js, qr/Move down/, 'the Slide menu exposes Move down' );
 like( $slides_js, qr/office_slides_present/, 'the deck has a Present mode' );
 unlike( $slides_js, qr/\beval\s*\(|new Function/, 'the slides module never evaluates code' );
 
@@ -64,6 +67,8 @@ var blank = ctx.officeSlidesBlankModel;
 var addSlide = ctx.officeSlidesAddSlide;
 var deleteSlide = ctx.officeSlidesDeleteSlide;
 var moveSlide = ctx.officeSlidesMoveSlide;
+var reorderSlides = ctx.officeSlidesReorderedSlides;
+var reorderSlide = ctx.officeSlidesReorderSlide;
 var setText = ctx.officeSlidesSetShapeText;
 var slideTitle = ctx.officeSlidesSlideTitle;
 var addMarker = ctx.officeSlidesAddMarkerImage;
@@ -131,6 +136,19 @@ eq(moveSlide(m, 0, 1), 1, 'move down swaps');
 eq(slideTitle(m.slides[0]), 'Second', 'the swap landed');
 eq(moveSlide(m, 0, -1), -1, 'moving past the top is refused');
 eq(moveSlide(m, 2, 1), -1, 'moving past the bottom is refused');
+var pureSlides = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+eq(reorderSlides(pureSlides, 0, 2).map(function(s) { return s.id; }).join(','), 'b,c,a', 'arbitrary reorder moves the first slide to the target index');
+eq(pureSlides.map(function(s) { return s.id; }).join(','), 'a,b,c', 'the pure reorder helper does not mutate its input');
+eq(reorderSlides(pureSlides, 9, 1).map(function(s) { return s.id; }).join(','), 'a,b,c', 'an invalid source returns an unchanged copy');
+eq(reorderSlides(pureSlides, 0, 9).map(function(s) { return s.id; }).join(','), 'a,b,c', 'an invalid target returns an unchanged copy');
+var rm = blank();
+addSlide(rm); addSlide(rm);
+setText(rm, 0, rm.slides[0].shapes[0].id, 'A');
+setText(rm, 1, rm.slides[1].shapes[0].id, 'B');
+setText(rm, 2, rm.slides[2].shapes[0].id, 'C');
+eq(reorderSlide(rm, 0, 2), 2, 'model reorder returns the destination index');
+eq(rm.slides.map(function(s) { return slideTitle(s); }).join(','), 'B,C,A', 'the model slide order changed');
+eq(reorderSlide(rm, 9, 0), -1, 'model reorder refuses an invalid source');
 
 // shape text
 var titleShape = m.slides[0].shapes[0];

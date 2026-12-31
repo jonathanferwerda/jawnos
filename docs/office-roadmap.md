@@ -1106,5 +1106,7 @@ Exit: a workbook with one bar chart imports, shows the chart on the sheet, and e
 
 Exit: a slide can be dragged to a new index and saved, Present mode shows speaker notes for the current slide, and the deck still exports to PPTX in the new order.
 
+**Partial landing (2026-12-30, job 00000345).** `public/js/manager/office/10_slides.js` adds the pure arbitrary-index `officeSlidesReorderedSlides` and model `officeSlidesReorderSlide` helpers, and wires Move up/Move down into the Slide context menu. The menu actions mutate the deck model and use the existing dirty/autosave path through the version-checked document route. `t/office-slides.t` pins pure-array non-mutation, invalid-index handling, model reordering and the menu labels. Rail drag-and-drop and the presenter notes/next-slide pane remain open; this partial intentionally carries no `Jawn-Job: 00000345` trailer.
+
 The first landing is safe on its own: a person with a `.docx` in Folders gets a read-only notice
 instead of mojibake, and Save cannot write it.

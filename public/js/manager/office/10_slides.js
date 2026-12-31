@@ -2385,6 +2385,14 @@ $(document).on('contextmenu', '#office_slides_mount .office_slide_canvas', funct
 			label: jawnosT('Slide'),
 			children: [
 				{ label: jawnosT('Add slide'), pick: doAddSlide },
+					{ label: jawnosT('Move up'), disabled: state.activeSlide <= 0, pick: function() {
+						var moved = officeSlidesMoveSlide(state.model, state.activeSlide, -1);
+						if (moved >= 0) { state.activeSlide = moved; officeSlidesMarkDirty(); officeSlidesRender(); }
+					} },
+					{ label: jawnosT('Move down'), disabled: state.activeSlide >= state.model.slides.length - 1, pick: function() {
+						var moved = officeSlidesMoveSlide(state.model, state.activeSlide, 1);
+						if (moved >= 0) { state.activeSlide = moved; officeSlidesMarkDirty(); officeSlidesRender(); }
+					} },
 				{
 					label: jawnosT('Duplicate slide'),
 					pick: function() {
@@ -3483,4 +3491,31 @@ function officeSlidesReload() {
 		officeSlidesRender();
 		officeStatus(jawnosT('Reloaded the saved version.'));
 	});
+}
+
+// Pure slide-order helper for Slice 5: returns a reordered copy and never
+// mutates the caller's array. Invalid indices return an unchanged copy.
+function officeSlidesReorderedSlides(slides, from, to) {
+	if (!Array.isArray(slides)) { return []; }
+	var i = Math.floor(Number(from));
+	var j = Math.floor(Number(to));
+	if (!isFinite(i) || !isFinite(j) || i < 0 || i >= slides.length || j < 0 || j >= slides.length) {
+		return slides.slice();
+	}
+	var out = slides.slice();
+	var held = out.splice(i, 1)[0];
+	out.splice(j, 0, held);
+	return out;
+}
+
+// Model wrapper used by UI actions. Returns the destination index or -1.
+function officeSlidesReorderSlide(model, from, to) {
+	if (!model || !Array.isArray(model.slides)) { return -1; }
+	var i = Math.floor(Number(from));
+	var j = Math.floor(Number(to));
+	if (!isFinite(i) || !isFinite(j) || i < 0 || i >= model.slides.length || j < 0 || j >= model.slides.length) {
+		return -1;
+	}
+	model.slides = officeSlidesReorderedSlides(model.slides, i, j);
+	return j;
 }
