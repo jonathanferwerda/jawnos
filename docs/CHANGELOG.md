@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8309 - jawnql S10 (00000957 partial): dualread digest mismatch counts as drift
 - v0.1.8308 - jawnql slice 11: live-row read-back for retrieval bridge answers (job 00000716, partial)
 - v0.1.8307 - jawnql S10 (00000957 partial): bench-digest parity for pending dual-read queries
 - v0.1.8306 - jawnql slice 13: Jawncode opcode for the one-call capability lookup (job 00000723)

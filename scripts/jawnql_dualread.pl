@@ -500,12 +500,14 @@ unless ($as_json) {
 			next;
 		}
 		print "  [$rec->{id}] $rec->{status}: " . ($rec->{first_diff} || $rec->{error} || $rec->{jawnql_error} || '') . "\n";
+		print "  [$rec->{id}] digest parity mismatch: engine $rec->{result_sha256} vs sqlite $rec->{sqlite_bench_sha256}\n"
+			if ($rec->{digest_parity} // '') eq 'mismatch';
 	}
 } else {
 	print $json_text, "\n";
 }
 
-my $drift = ($sqlite_errors || $jq_mismatch || $jq_errors) ? 1 : 0;
+my $drift = ($sqlite_errors || $jq_mismatch || $jq_errors || $digest_mismatch) ? 1 : 0;
 if ($require_jq && !$jawnql_enabled) {
 	print STDERR "jawnql_dualread: --require-jawnql but the jawnql leg is unavailable: $pending_reason\n";
 	$drift = 1;

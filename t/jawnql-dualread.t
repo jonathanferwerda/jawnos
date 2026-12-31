@@ -111,17 +111,21 @@ if ($a[0] && $a[0] eq 'bench') {
 	} else {
 		require DBI;
 		require Digest::SHA;
-		my $dbf = $f{'--db'};
-		my ($n, $sha) = (2, 'a' x 64);
-		if (defined $dbf && -f $dbf) {
-			my $d = DBI->connect("dbi:SQLite:dbname=$dbf", '', '', { RaiseError => 0, PrintError => 0 });
-			my $rows = $d ? ($d->selectall_arrayref($sql) || []) : [];
-			$d->disconnect if $d;
-			my $text = JSON::PP->new->canonical->allow_nonref->ascii->encode($rows);
-			$n = scalar @$rows;
-			$sha = Digest::SHA::sha256_hex($text);
+		if ($mode eq 'digest_bad') {
+			$entry = { kind => 'query', status => 'ok', rows => 2, result_sha256 => 'b' x 64 };
+		} else {
+			my $dbf = $f{'--db'};
+			my ($n, $sha) = (2, 'a' x 64);
+			if (defined $dbf && -f $dbf) {
+				my $d = DBI->connect("dbi:SQLite:dbname=$dbf", '', '', { RaiseError => 0, PrintError => 0 });
+				my $rows = $d ? ($d->selectall_arrayref($sql) || []) : [];
+				$d->disconnect if $d;
+				my $text = JSON::PP->new->canonical->allow_nonref->ascii->encode($rows);
+				$n = scalar @$rows;
+				$sha = Digest::SHA::sha256_hex($text);
+			}
+			$entry = { kind => 'query', status => 'ok', rows => $n, result_sha256 => $sha };
 		}
-		$entry = { kind => 'query', status => 'ok', rows => $n, result_sha256 => $sha };
 	}
 	my $out = { schema => 'jawnql-bench/1', engine => 'jawnql', engine_version => '0.1.9999',
 		engine_path => 'stub jawnql-sql-parser -> jawnql-planner -> jawnql-exec',
@@ -243,6 +247,16 @@ is($j6->{summary}{digest_matched}, 1, 'digest parity counted separately from the
 is($j6->{summary}{digest_mismatched}, 0, 'no digest mismatch');
 is($j6->{summary}{matched}, 0, 'a digest match is still not a typed-row match');
 ok($j6->{results}[0]{sqlite_bench_sha256}, 'SQLite bench-style digest recorded');
+
+# 6b. an engine bench digest that differs from the SQLite digest is drift.
+my $r6b = "$dir/r6b.json";
+my $e6b = run_live(report => $r6b, mode => 'digest_bad');
+isnt($e6b, 0, 'a digest mismatch exits nonzero');
+my $j6b = read_report($r6b);
+is($j6b->{summary}{digest_mismatched}, 1, 'digest mismatch counted');
+is($j6b->{summary}{digest_matched}, 0, 'no digest match recorded');
+is($j6b->{results}[0]{digest_parity}, 'mismatch', 'per-query digest parity says mismatch');
+is($j6b->{results}[0]{status}, 'jawnql_pending', 'typed-row status stays pending on a digest mismatch');
 is($j6->{results}[0]{engine_version}, '0.1.9999', 'engine version recorded');
 ok(ref $j6->{blockers} eq 'ARRAY' && @{ $j6->{blockers} } == 1, 'blockers array records the pending blocker');
 is($j6->{blockers}[0]{code}, 'ROW_EXPORT_PENDING', 'blocker code recorded');
