@@ -406,6 +406,101 @@ fn sql_from_table(sql: &str) -> Option<String> {
     None
 }
 
+/// True when the SELECT list has a top-level `*` (`SELECT *`, `t.*`), not a
+/// `COUNT(*)` argument (which is inside parentheses) or a quoted `'*'`/`"*"`.
+fn select_list_has_star(sql: &str) -> bool {
+    let bytes = sql.as_bytes();
+    let lower = sql.to_ascii_lowercase();
+    let lower_bytes = lower.as_bytes();
+    let keyword_at = |pos: usize, word: &[u8]| -> bool {
+        if pos + word.len() > lower_bytes.len() || &lower_bytes[pos..pos + word.len()] != word {
+            return false;
+        }
+        let before_ok = pos == 0
+            || !(bytes[pos - 1].is_ascii_alphanumeric() || bytes[pos - 1] == b'_' || bytes[pos - 1] == b'$');
+        let after = pos + word.len();
+        let after_ok = after >= bytes.len()
+            || !(bytes[after].is_ascii_alphanumeric() || bytes[after] == b'_' || bytes[after] == b'$');
+        before_ok && after_ok
+    };
+    let mut i = 0usize;
+    let mut depth = 0i32;
+    let mut in_select = false;
+    while i < bytes.len() {
+        let ch = bytes[i];
+        if matches!(ch, b'\'' | b'"' | b'`' | b'[') {
+            let close = if ch == b'[' { b']' } else { ch };
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == close {
+                    if (ch == b'\'' || ch == b'"') && i + 1 < bytes.len() && bytes[i + 1] == close {
+                        i += 2;
+                        continue;
+                    }
+                    break;
+                }
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
+        if ch == b'(' {
+            depth += 1;
+        } else if ch == b')' && depth > 0 {
+            depth -= 1;
+        } else if depth == 0 {
+            if !in_select {
+                if keyword_at(i, b"select") {
+                    in_select = true;
+                    i += 6;
+                    continue;
+                }
+            } else {
+                if keyword_at(i, b"from") {
+                    return false;
+                }
+                if ch == b'*' {
+                    return true;
+                }
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Columns to project for one table from the fixture's referenced words: every
+/// schema column for `SELECT *`, the referenced columns otherwise, and at
+/// least one cheap column (rowid alias or the first) when a query references
+/// none (whole-table `COUNT(*)`, literal filters) so the table still loads
+/// into the executor and planner catalog instead of surfacing as
+/// EXEC_UNKNOWN_TABLE on a valid table.
+fn wanted_columns_for(
+    schema: &crate::sqlite::TableSchema,
+    words: &BTreeSet<String>,
+    all_columns: bool,
+) -> BTreeSet<String> {
+    if all_columns {
+        return schema.columns.iter().map(|column| column.name.clone()).collect();
+    }
+    let mut wanted = words.clone();
+    let has_column = schema
+        .columns
+        .iter()
+        .any(|column| words.iter().any(|w| w.eq_ignore_ascii_case(&column.name)));
+    if !has_column {
+        if let Some(column) = schema
+            .columns
+            .iter()
+            .find(|column| column.rowid_alias)
+            .or_else(|| schema.columns.first())
+        {
+            wanted.insert(column.name.clone());
+        }
+    }
+    wanted
+}
+
 fn find_schema_name(tables: &BTreeMap<String, crate::sqlite::TableSchema>, name: &str) -> Option<String> {
     if tables.contains_key(name) {
         return Some(name.to_string());
@@ -803,9 +898,11 @@ pub fn run_bench(opts: &BenchOptions) -> Result<String, String> {
 
     // Pass 1: which tables and columns the fixture touches.
     let mut table_words: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut table_all_columns: BTreeSet<String> = BTreeSet::new();
     for query in &queries {
         let sql = query_string(query, "sql").unwrap_or_default();
         let mut referenced: Vec<String> = Vec::new();
+        let all_columns = select_list_has_star(&sql);
         if let Some(table) = sql_from_table(&sql) {
             referenced.push(table.to_ascii_lowercase());
         }
@@ -827,6 +924,9 @@ pub fn run_bench(opts: &BenchOptions) -> Result<String, String> {
             }
         }
         for table in referenced {
+            if all_columns {
+                table_all_columns.insert(table.clone());
+            }
             table_words.entry(table).or_default().extend(words.iter().cloned());
         }
     }
@@ -844,14 +944,7 @@ pub fn run_bench(opts: &BenchOptions) -> Result<String, String> {
         if schema.virtual_table || schema.root_page == 0 {
             continue;
         }
-        let wanted: BTreeSet<String> = words.clone();
-        let has_column = schema
-            .columns
-            .iter()
-            .any(|column| words.iter().any(|w| w.eq_ignore_ascii_case(&column.name)));
-        if !has_column {
-            continue;
-        }
+        let wanted = wanted_columns_for(schema, words, table_all_columns.contains(requested));
         let loaded: LoadedTable = reader.load_table(&canonical, &wanted)?;
         let column_names: Vec<String> = loaded.columns.iter().map(|c| c.name.clone()).collect();
         let column_refs: Vec<&str> = column_names.iter().map(|s| s.as_str()).collect();
@@ -1284,6 +1377,48 @@ mod tests {
         let words = identifier_words("SELECT id, setting FROM settings WHERE setting LIKE 'payment%' LIMIT 50");
         assert!(words.contains("setting"));
         assert!(words.contains("id"));
+    }
+
+    #[test]
+    fn select_list_star_is_distinct_from_count_star() {
+        assert!(!select_list_has_star("SELECT count(*) FROM appointments;"));
+        assert!(!select_list_has_star("SELECT count(*), max(id) FROM appointments WHERE x = 'a*b'"));
+        assert!(!select_list_has_star("SELECT \"*\" FROM appointments"));
+        assert!(select_list_has_star("SELECT * FROM appointments"));
+        assert!(select_list_has_star("SELECT app, t.* FROM appointments t"));
+    }
+
+    #[test]
+    fn no_column_query_still_projects_a_table_column() {
+        let schema = crate::sqlite::TableSchema {
+            name: "appointments".to_string(),
+            root_page: 2,
+            virtual_table: false,
+            columns: vec![
+                crate::sqlite::ColumnInfo {
+                    name: "uuid".to_string(),
+                    declared: "TEXT".to_string(),
+                    rowid_alias: false,
+                },
+                crate::sqlite::ColumnInfo {
+                    name: "id".to_string(),
+                    declared: "INTEGER".to_string(),
+                    rowid_alias: true,
+                },
+            ],
+        };
+        let words: BTreeSet<String> = ["select", "count", "appointments"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let wanted = wanted_columns_for(&schema, &words, false);
+        assert!(wanted.contains("id"), "no-column query keeps a cheap column");
+        assert!(!wanted.contains("uuid"));
+        let all = wanted_columns_for(&schema, &words, true);
+        assert!(all.contains("uuid") && all.contains("id"));
+        let referenced: BTreeSet<String> = ["uuid"].iter().map(|s| s.to_string()).collect();
+        let only = wanted_columns_for(&schema, &referenced, false);
+        assert!(only.contains("uuid") && !only.contains("id"));
     }
 
     #[test]

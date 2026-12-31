@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8313 - jawnql bench loads no-column tables (job 00001022): count(*) no longer reports EXEC_UNKNOWN_TABLE
 - v0.1.8311 - jawnql S10 (00000957 partial): SQLite runtime-dependency removal prep inventory
 - v0.1.8310 - jawnql slice 13: change-feed registry persistence in the service handlers (job 00000723)
 - v0.1.8309 - jawnql S10 (00000957 partial): dualread digest mismatch counts as drift
