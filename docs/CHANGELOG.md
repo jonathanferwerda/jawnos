@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8331 - jawnql slice 13: Perl jawnqld jawncode lookup socket bridge
 - v0.1.8330 - jawnql slice 13: execute lowered read capabilities and compiled programs in jawnql-service (job 00001029 partial)
 - v0.1.8329 - docs: record AFTER JAWN_WEB_TRACE Manager numbers for 00000983 (QA box v0.1.8327)
 - v0.1.8328 - A4 umbrella 00000050 closed: audit confirms all A4 children done, harness 22/22 PASS, t/2117+t/2127 109 assertions green Jawn-Job: 00000050

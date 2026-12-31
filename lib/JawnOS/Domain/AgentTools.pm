@@ -2571,14 +2571,121 @@ sub jawncode_index_snapshot {
 # of hit hashes ({ row => {...}, plan => ... } or a bare row) or a single
 # hit hash, or undef to fall back.
 our $JAWNCODE_SERVICE_LOOKUP;
+our $JAWNCODE_SERVICE_SOCKET;
+our $JAWNCODE_SERVICE_CONN;
 
 sub jawncode_service_lookup_set {
 	my ($code) = @_;
 	$JAWNCODE_SERVICE_LOOKUP = ref $code eq 'CODE' ? $code : undef;
+	$JAWNCODE_SERVICE_SOCKET = undef
+		unless ref $JAWNCODE_SERVICE_LOOKUP eq 'CODE'
+			&& $JAWNCODE_SERVICE_LOOKUP == \&jawncode_service_socket_lookup;
 	return ref $JAWNCODE_SERVICE_LOOKUP eq 'CODE' ? 1 : 0;
 }
 
+# The local jawnqld socket the bridge speaks on: misc/minion_jawnql_socket,
+# else JAWNQL_SOCKET (the same resolution Minion/Archive.pm use).
+sub jawncode_service_socket_path {
+	my ($socket) = @_;
+	if (!defined $socket || ref $socket || !length "$socket") {
+		$socket = eval { &subs::setting_grabber({ app => 'misc', setting => 'minion_jawnql_socket' }) };
+	}
+	$socket = $ENV{'JAWNQL_SOCKET'}
+		if (!defined $socket || ref $socket || !length "$socket")
+			&& defined $ENV{'JAWNQL_SOCKET'};
+	$socket = '' unless defined $socket && !ref $socket;
+	$socket =~ s/^\s+|\s+$//g;
+	return $socket;
+}
+
+# Install the Opcode::Jawncode socket bridge (slice 13) when a socket is
+# configured; with no socket the local snapshot stays the only path.
+sub jawncode_service_socket_install {
+	my (%opt) = @_;
+	my $socket = defined $opt{'socket'} ? $opt{'socket'} : &jawncode_service_socket_path();
+	$socket = '' unless defined $socket && !ref $socket;
+	$socket =~ s/^\s+|\s+$//g;
+	return 0 unless length $socket;
+	$JAWNCODE_SERVICE_SOCKET = $socket;
+	$JAWNCODE_SERVICE_LOOKUP = \&jawncode_service_socket_lookup;
+	return 1;
+}
+
+sub jawncode_service_socket_installed {
+	return (ref $JAWNCODE_SERVICE_LOOKUP eq 'CODE'
+		&& $JAWNCODE_SERVICE_LOOKUP == \&jawncode_service_socket_lookup)
+		? ($JAWNCODE_SERVICE_SOCKET // '') : '';
+}
+
+# One kept connection per process/socket; a transport error drops it so the
+# next call reconnects (or keeps falling back while the daemon is absent).
+sub _jawncode_service_conn {
+	my ($socket) = @_;
+	my $conn = $JAWNCODE_SERVICE_CONN;
+	if (ref $conn eq 'HASH' && ($conn->{'pid'} // 0) == $$ && ($conn->{'socket'} // '') eq $socket) {
+		return $conn->{'dbh'};
+	}
+	&_jawncode_service_conn_drop();
+	require DBI;
+	require DBD::JawnQL;
+	my $dbh = DBI->connect("dbi:JawnQL:socket=$socket;name=jawncode-bridge", '', '',
+		{ RaiseError => 1, PrintError => 0 });
+	die "cannot connect to jawnqld\n" unless $dbh;
+	$JAWNCODE_SERVICE_CONN = { pid => $$, socket => $socket, dbh => $dbh };
+	return $dbh;
+}
+
+sub _jawncode_service_conn_drop {
+	my $conn = $JAWNCODE_SERVICE_CONN;
+	$JAWNCODE_SERVICE_CONN = undef;
+	eval { $conn->{'dbh'}->disconnect } if ref $conn eq 'HASH' && $conn->{'dbh'};
+	return;
+}
+
+# The bridge callback jawncode_service_lookup_set receives: the one-call
+# lookup_best crosses Opcode::Jawncode and returns the winning capability with
+# its compiled plan; a missing socket, transport error, service refusal or
+# no-hit reply returns undef so the caller falls back to the local snapshot.
+# The wire reply carries one hit, so `search` also declines and falls back.
+sub jawncode_service_socket_lookup {
+	my ($method, $query, $surface, $app, $limit) = @_;
+	$method = defined $method && !ref $method ? "$method" : '';
+	return undef unless $method eq 'lookup_best';
+	my $socket = defined $JAWNCODE_SERVICE_SOCKET
+		? "$JAWNCODE_SERVICE_SOCKET" : &jawncode_service_socket_path();
+	return undef unless defined $socket && length $socket;
+	my $request = {
+		query   => defined $query && !ref $query ? "$query" : '',
+		surface => defined $surface && !ref $surface ? "$surface" : '',
+		app     => defined $app && !ref $app ? "$app" : '',
+		limit   => 1,
+	};
+	my $reply = eval {
+		my $dbh = &_jawncode_service_conn($socket);
+		$dbh->func($request, 'jawnql_jawncode_lookup');
+	};
+	if ($@) {
+		&_jawncode_service_conn_drop();
+		return undef;
+	}
+	return undef unless ref $reply eq 'HASH';
+	my $name = $reply->{'name'} // '';
+	return undef if ref $name || !length $name;
+	my $score = $reply->{'score'};
+	$score = 0 if !defined $score || ref $score;
+	my $canonical = $reply->{'canonical'} // '';
+	my $ir = $reply->{'ir'} // '';
+	return {
+		row    => { name => $name, score => $score, ir => $ir },
+		plan   => { canonical => $canonical, ir => $ir },
+		source => $ir,
+		score  => $score,
+	};
+}
+
 sub jawncode_service_lookup_get {
+	return $JAWNCODE_SERVICE_LOOKUP if ref $JAWNCODE_SERVICE_LOOKUP eq 'CODE';
+	&jawncode_service_socket_install();
 	return ref $JAWNCODE_SERVICE_LOOKUP eq 'CODE' ? $JAWNCODE_SERVICE_LOOKUP : undef;
 }
 

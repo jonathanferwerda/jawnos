@@ -243,6 +243,11 @@ These bodies are after the auth prefix.
   resolved slot values). Truncated, unknown-op and trailing-garbage bodies are
   refused with `SVC_BAD_FRAME`; the transport client exposes
   `jawncode_read`/`jawncode_run_programs` beside `jawncode_lookup`.
+  The Perl `DBD::JawnQL` client speaks the same frame (`OP_JAWNCODE` with the
+  `jawncode_wire.rs` codecs and `jawnql_jawncode_lookup`), and
+  `AgentTools.pm` installs the one-call lookup bridge lazily when
+  `misc/minion_jawnql_socket` or `JAWNQL_SOCKET` is set, falling back to the
+  local snapshot when the daemon is absent, declines or errors.
 - **Power (`Power` opcode):** `[u16 spec_len][utf8 power spec]` using the
   `--power` spelling (`mains`/`ac`, `charging`, `battery`, `battery:<percent>`).
   The core calls the foreground controller: resizes the adaptive cache,

@@ -49,6 +49,7 @@ use warnings;
 
 use DBI ();
 use DBI::DBD::SqlEngine ();
+use Encode ();
 use IO::Socket::UNIX ();
 use IO::Socket::INET ();
 
@@ -67,6 +68,7 @@ use constant {
     OP_BACKUP  => 9,
     OP_RESTORE => 10,
     OP_IRQUERY => 12,
+    OP_JAWNCODE => 15,
 };
 
 # queue.rs IR_BODY_VERSION: the IrQuery envelope version.
@@ -75,6 +77,15 @@ use constant IR_BODY_VERSION => 1;
 use constant PROTOCOL_VERSION => 1;
 use constant TOKEN_LEN        => 16;
 use constant MAX_PAYLOAD      => 16 * 1024 * 1024;
+
+# jawncode_wire.rs: the Opcode::Jawncode one-call lookup body.
+use constant {
+    JAWNCODE_WIRE_VERSION => 1,
+    JAWNCODE_LOOKUP       => 1,
+    FLAG_SURFACE          => 0b0001,
+    FLAG_APP              => 0b0010,
+    FLAG_VECTOR           => 0b0100,
+};
 
 # StatusMetrics counter order (StatusMetrics::encode in the service).
 my @STATUS_FIELDS = qw(
@@ -139,6 +150,152 @@ sub _encode_ir_body {
     my ($plan) = @_;
     $plan = '' unless defined $plan;
     return pack('v V', IR_BODY_VERSION, length $plan) . $plan;
+}
+
+# --- Opcode::Jawncode bodies (engine/crates/jawnql-service/src/jawncode_wire.rs) --
+# Request body:
+#   u8 version=1 | u8 op=1 | u16 query_len | query | u8 flags |
+#   [u16 surface_len | surface] [u16 app_len | app]
+#   [u32 dim | dim f32 LE] | u32 limit
+# Reply body:
+#   u8 found (0 = none) | u16 name_len | name | i64 score |
+#   u16 canonical_len | canonical plan IR | u16 ir_len | row ir
+
+sub _wire_utf8 {
+    my ($text) = @_;
+    return '' unless defined $text && !ref $text;
+    $text = "$text";
+    return utf8::is_utf8($text) ? Encode::encode('UTF-8', $text) : $text;
+}
+
+sub _wire_u16_str {
+    my ($text, $what) = @_;
+    my $bytes = _wire_utf8($text);
+    die "SVC_BAD_FRAME: jawncode $what is too long\n" if length($bytes) > 0xFFFF;
+    return pack('v', length $bytes) . $bytes;
+}
+
+sub _wire_get_str {
+    my ($body, $at, $what) = @_;
+    die "SVC_BAD_FRAME: short jawncode $what length\n" if $$at + 2 > length $body;
+    my ($len) = unpack('v', substr($body, $$at, 2));
+    $$at += 2;
+    die "SVC_BAD_FRAME: short jawncode $what\n" if $$at + $len > length $body;
+    my $raw = substr($body, $$at, $len);
+    $$at += $len;
+    return Encode::decode('UTF-8', $raw);
+}
+
+sub _encode_jawncode_lookup {
+    my ($request) = @_;
+    my %req = ref $request eq 'HASH' ? %$request : (query => $request);
+    my $query = defined $req{'query'} && !ref $req{'query'} ? "$req{'query'}" : '';
+    my $surface = (defined $req{'surface'} && !ref $req{'surface'} && length "$req{'surface'}")
+        ? "$req{'surface'}" : undef;
+    my $app = (defined $req{'app'} && !ref $req{'app'} && length "$req{'app'}")
+        ? "$req{'app'}" : undef;
+    my $vector = ref $req{'vector'} eq 'ARRAY' ? $req{'vector'} : undef;
+    my $flags = 0;
+    $flags |= FLAG_SURFACE if defined $surface;
+    $flags |= FLAG_APP     if defined $app;
+    $flags |= FLAG_VECTOR  if defined $vector;
+    my $limit = $req{'limit'};
+    $limit = 1 unless defined $limit && !ref $limit && $limit =~ /^\d+$/ && $limit >= 1;
+    $limit = 0xFFFFFFFF if $limit > 0xFFFFFFFF;
+    my $body = pack('C C', JAWNCODE_WIRE_VERSION, JAWNCODE_LOOKUP)
+        . _wire_u16_str($query, 'query')
+        . pack('C', $flags);
+    $body .= _wire_u16_str($surface, 'surface') if defined $surface;
+    $body .= _wire_u16_str($app, 'app') if defined $app;
+    if (defined $vector) {
+        $body .= pack('V', scalar @$vector);
+        $body .= pack('f<*', map { 0 + $_ } @$vector) if @$vector;
+    }
+    $body .= pack('V', $limit);
+    return $body;
+}
+
+sub _decode_jawncode_lookup {
+    my ($body) = @_;
+    $body = '' unless defined $body;
+    die "SVC_BAD_FRAME: empty jawncode body\n" unless length $body;
+    my $version = ord(substr($body, 0, 1));
+    die "SVC_UNSUPPORTED: jawncode body version $version is not supported\n"
+        if $version != JAWNCODE_WIRE_VERSION;
+    die "SVC_BAD_FRAME: short jawncode body\n" if length($body) < 2;
+    my $op = ord(substr($body, 1, 1));
+    die "SVC_BAD_FRAME: unknown jawncode op $op\n" if $op != JAWNCODE_LOOKUP;
+    my $at = 2;
+    my $query = _wire_get_str($body, \$at, 'query');
+    die "SVC_BAD_FRAME: short jawncode flags\n" if $at >= length $body;
+    my $flags = ord(substr($body, $at, 1));
+    $at += 1;
+    die "SVC_BAD_FRAME: unknown jawncode flags $flags\n"
+        if $flags & ~(FLAG_SURFACE | FLAG_APP | FLAG_VECTOR);
+    my $surface = ($flags & FLAG_SURFACE) ? _wire_get_str($body, \$at, 'surface') : undef;
+    my $app = ($flags & FLAG_APP) ? _wire_get_str($body, \$at, 'app') : undef;
+    my $vector;
+    if ($flags & FLAG_VECTOR) {
+        die "SVC_BAD_FRAME: short jawncode vector dimension\n" if $at + 4 > length $body;
+        my ($dim) = unpack('V', substr($body, $at, 4));
+        $at += 4;
+        die "SVC_BAD_FRAME: short jawncode vector\n" if $dim > int((length($body) - $at) / 4);
+        my $raw = substr($body, $at, $dim * 4);
+        $at += $dim * 4;
+        $vector = [ $dim ? unpack('f<*', $raw) : () ];
+    }
+    die "SVC_BAD_FRAME: short jawncode limit\n" if $at + 4 > length $body;
+    my ($limit) = unpack('V', substr($body, $at, 4));
+    $at += 4;
+    die "SVC_BAD_FRAME: jawncode body has trailing bytes\n" if $at != length $body;
+    return {
+        query   => $query,
+        surface => $surface,
+        app     => $app,
+        vector  => $vector,
+        limit   => $limit,
+    };
+}
+
+sub _encode_jawncode_reply {
+    my ($hit) = @_;
+    return "\0" unless defined $hit && ref $hit eq 'HASH';
+    my $name = $hit->{'name'} // '';
+    my $score = $hit->{'score'} // 0;
+    $score = 0 if ref $score || $score !~ /^-?\d+$/;
+    my $canonical = $hit->{'canonical'} // '';
+    my $ir = $hit->{'ir'} // '';
+    return "\1"
+        . _wire_u16_str($name, 'reply name')
+        . pack('q<', $score)
+        . _wire_u16_str($canonical, 'reply canonical')
+        . _wire_u16_str($ir, 'reply ir');
+}
+
+sub _decode_jawncode_reply {
+    my ($body) = @_;
+    $body = '' unless defined $body;
+    die "SVC_BAD_FRAME: empty jawncode reply\n" unless length $body;
+    my $found = ord(substr($body, 0, 1));
+    if ($found == 0) {
+        die "SVC_BAD_FRAME: jawncode empty reply has trailing bytes\n" if length($body) != 1;
+        return undef;
+    }
+    die "SVC_BAD_FRAME: unknown jawncode reply flag $found\n" unless $found == 1;
+    my $at = 1;
+    my $name = _wire_get_str($body, \$at, 'reply name');
+    die "SVC_BAD_FRAME: short jawncode reply score\n" if $at + 8 > length $body;
+    my ($score) = unpack('q<', substr($body, $at, 8));
+    $at += 8;
+    my $canonical = _wire_get_str($body, \$at, 'reply canonical');
+    my $ir = _wire_get_str($body, \$at, 'reply ir');
+    die "SVC_BAD_FRAME: jawncode reply has trailing bytes\n" if $at != length $body;
+    return {
+        name      => $name,
+        score     => $score,
+        canonical => $canonical,
+        ir        => $ir,
+    };
 }
 
 sub _authenticated_body {
@@ -442,6 +599,21 @@ sub jawnql_ir_query {
     };
     die _svc_text_on($self, $@) . "\n" if $@;
     return $payload;
+}
+
+# One-call jawncode capability lookup (Opcode::Jawncode): request is a
+# hashref { query, surface, app, vector, limit } (or a bare query string).
+# Returns the decoded reply hashref (name, score, canonical, ir) or undef
+# when no capability scored.
+sub jawnql_jawncode_lookup {
+    my ($self, $request) = @_;
+    my $priv = _priv_of($self);
+    my $body = DBD::JawnQL::_encode_jawncode_lookup($request);
+    my $payload = eval {
+        DBD::JawnQL::_authenticated_request_on($priv, DBD::JawnQL::OP_JAWNCODE(), $body);
+    };
+    die _svc_text_on($self, $@) . "\n" if $@;
+    return DBD::JawnQL::_decode_jawncode_reply($payload);
 }
 
 # SQL statement bodies are not wired on the service yet (query-core IR

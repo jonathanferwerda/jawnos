@@ -2424,7 +2424,10 @@ my %GUIDE_TERMINAL_READ = map { $_ => 1 } qw(
 # The Guide/voice one-call capability lookup (slice 13): prefer the
 # jawnql-service JawncodeIndex bridge through AgentTools' loaded
 # jawncode_index_lookup_best (best capability plus compiled plan in one
-# call). An unloaded index is absent, never an error (the same rule as
+# call). With a jawnqld socket configured (misc/minion_jawnql_socket or
+# JAWNQL_SOCKET) the bridge is the Opcode::Jawncode socket client; without
+# one, or when the service declines or errors, the local snapshot answers.
+# An unloaded index is absent, never an error (the same rule as
 # help.pl's _jawncode_index_call).
 sub guide_capability_lookup {
 	my ($query, $opts) = @_;

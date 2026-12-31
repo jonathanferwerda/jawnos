@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-jawncode/ engine/crates/jawnql-jawncode/src/lib.rs engine/crates/jawnql-fts/src/jawncode_fts.rs engine/crates/jawnql-service/src/jawncode.rs engine/crates/jawnql-service/src/jawncode_ir.rs lib/JawnOS/Domain/CapabilityLang.pm lib/JawnOS/Domain/JawncodeVm.pm lib/JawnOS/Domain/JawncodeTick.pm perl/gb/app_actions.jawncode perl/gb/guide_tools.jawncode perl/gb/coding_tools.jawncode perl/gb/capability_policy.jawncode t/fixtures/jawnql-jawncode-golden.jawncode t/fixtures/jawnql-jawncode-golden.canonical t/fixtures/jawnql-jawncode-emitted.canonical t/fixtures/jawnql-jawncode-index.jawncode t/fixtures/jawnql-jawncode-index.jsonl t/fixtures/jawnql-jawncode-vm.jawncode t/fixtures/jawnql-jawncode-vm.canonical t/fixtures/jawnql-jawncode-vm-cases.txt t/fixtures/jawnql-jawncode-registry.jawncode t/fixtures/jawnql-jawncode-registry.txt t/fixtures/jawnql-jawncode-tick-cases.txt t/fixtures/jawnql-jawncode-programs.jawncode t/fixtures/jawnql-jawncode-programs.canonical
+# tests-for: engine/crates/jawnql-jawncode/ engine/crates/jawnql-jawncode/src/lib.rs engine/crates/jawnql-fts/src/jawncode_fts.rs engine/crates/jawnql-service/src/jawncode.rs engine/crates/jawnql-service/src/jawncode_ir.rs lib/JawnOS/Domain/CapabilityLang.pm lib/JawnOS/Domain/JawncodeVm.pm lib/JawnOS/Domain/JawncodeTick.pm perl/gb/app_actions.jawncode perl/gb/guide_tools.jawncode perl/gb/coding_tools.jawncode perl/gb/capability_policy.jawncode t/fixtures/jawnql-jawncode-golden.jawncode t/fixtures/jawnql-jawncode-golden.canonical t/fixtures/jawnql-jawncode-emitted.canonical t/fixtures/jawnql-jawncode-index.jawncode t/fixtures/jawnql-jawncode-index.jsonl t/fixtures/jawnql-jawncode-vm.jawncode t/fixtures/jawnql-jawncode-vm.canonical t/fixtures/jawnql-jawncode-vm-cases.txt t/fixtures/jawnql-jawncode-registry.jawncode t/fixtures/jawnql-jawncode-registry.txt t/fixtures/jawnql-jawncode-tick-cases.txt t/fixtures/jawnql-jawncode-programs.jawncode t/fixtures/jawnql-jawncode-programs.canonical lib/JawnOS/Domain/AgentTools.pm lib/JawnOS/Domain/Guide.pm lib/DBD/JawnQL.pm
 # covers:    jawnql slice 13 (job 723) part 1: the s-expression reader
 #            (; comments, strings, :keywords, $vars, quasiquote), the
 #            defmacro expander (collected-first, duplicate refusal,
@@ -677,6 +677,8 @@ ok(scalar @tick_cases >= 20,
 eval {
 	subs::preload(qw(
 		jawncode_service_lookup_set jawncode_service_lookup_get
+		jawncode_service_socket_install jawncode_service_socket_installed
+		jawncode_service_socket_path _jawncode_service_conn_drop
 		jawncode_index_terms jawncode_index_lookup_best jawncode_index_search
 		jawncode_index_get guide_capability_lookup
 	));
@@ -735,6 +737,147 @@ ok(!subs::jawncode_service_lookup_get(), 'the service bridge is cleared');
 	my $hit = subs::guide_capability_lookup('play music', { surface => 'voice' });
 	is(ref $hit eq 'HASH' ? $hit->{name} : undef, 'guide_cap',
 		'guide_capability_lookup calls the wired one-call lookup');
+}
+
+# --- Jawncode socket bridge (slice 13) --------------------------------------
+# Opcode::Jawncode over a fake jawnqld Unix socket: the bridge installs from
+# the configured socket, lookup_best crosses the wire, and a missing socket,
+# service refusal or no-hit reply falls back to the local snapshot.
+{
+	require IO::Socket::UNIX;
+	require POSIX;
+	require Socket;
+	require File::Temp;
+	my $dir = File::Temp::tempdir(CLEANUP => 1);
+	my $sock_path = "$dir/jawnqld.sock";
+	my $server = IO::Socket::UNIX->new(
+		Type => Socket::SOCK_STREAM(), Local => $sock_path, Listen => 5,
+	) or die "fake jawnqld listen: $!";
+	my $pid = fork();
+	die "fork: $!" unless defined $pid;
+	if ($pid == 0) {
+		$SIG{'TERM'} = sub { POSIX::_exit(0) };
+		while (my $conn = $server->accept) {
+			my $session = 77;
+			my $token = 'fedcba9876543210';
+			my $read_exact = sub {
+				my ($n) = @_;
+				my $buf = '';
+				while (length($buf) < $n) {
+					my $chunk = '';
+					my $got = sysread($conn, $chunk, $n - length $buf);
+					return undef unless defined $got && $got > 0;
+					$buf .= $chunk;
+				}
+				return $buf;
+			};
+			my $send = sub {
+				my ($opcode, $id, $payload) = @_;
+				print $conn pack('V C C v V', length $payload, $opcode, 0, 0, $id) . $payload;
+				$conn->flush;
+			};
+			while (1) {
+				my $head = $read_exact->(12);
+				last unless defined $head;
+				my ($len, $opcode, $flags, $reserved, $id) = unpack('V C C v V', $head);
+				my $payload = $len ? $read_exact->($len) : '';
+				last unless defined $payload;
+				if ($opcode == 1) {
+					$send->(6, $id, pack('Q<', $session) . $token);
+				}
+				elsif ($opcode == 15) {
+					my ($sid, $tok) = unpack('Q< a16', substr($payload, 0, 24));
+					my $body = substr($payload, 24);
+					my ($qlen) = unpack('v', substr($body, 2, 2));
+					my $q = substr($body, 4, $qlen);
+					if ($sid != $session || $tok ne $token) {
+						$send->(7, $id, "SVC_UNAUTHORIZED\0bad session");
+					}
+					elsif ($q eq 'boom') {
+						$send->(7, $id, "SVC_UNSUPPORTED\0jawncode unavailable");
+					}
+					elsif ($q eq 'none') {
+						$send->(6, $id, "\0");
+					}
+					else {
+						my $name = 'mailbox_count_threads';
+						my $canon = '(define-capability (mailbox_count_threads))';
+						my $ir = '(define-capability (mailbox_count_threads) (ir))';
+						$send->(6, $id, pack('C', 1) . pack('v', length $name) . $name
+							. pack('q<', 42) . pack('v', length $canon) . $canon
+							. pack('v', length $ir) . $ir);
+					}
+				}
+				elsif ($opcode == 8) {
+					$send->(6, $id, '');
+					last;
+				}
+				else {
+					$send->(7, $id, "SVC_UNSUPPORTED\0nope");
+				}
+			}
+			close $conn;
+		}
+		POSIX::_exit(0);
+	}
+	$server->close;
+
+	local $ENV{'JAWNQL_SOCKET'} = $sock_path;
+	{
+		local *subs::setting_grabber = sub { return '' };
+		subs::jawncode_service_lookup_set(undef);
+		is(subs::jawncode_service_socket_path(), $sock_path,
+			'JAWNQL_SOCKET resolves the bridge socket');
+		my $lazy = subs::jawncode_service_lookup_get();
+		ok(ref $lazy eq 'CODE',
+			'lookup_get lazily installs the socket bridge when a socket is configured');
+		is(subs::jawncode_service_socket_installed(), $sock_path,
+			'the installed bridge carries the socket path');
+	}
+	my $svc = subs::jawncode_index_lookup_best('count threads', { surface => 'voice' });
+	ok(ref $svc eq 'HASH', 'the socket bridge answers the one-call lookup');
+	is($svc->{name}, 'mailbox_count_threads', 'the socket reply names the best capability');
+	is($svc->{service}, 1, 'the socket reply is marked as the service boundary');
+	is($svc->{score}, 42, 'the socket reply carries the score');
+	is(ref $svc->{compiled} eq 'HASH' ? $svc->{compiled}{'canonical'} : undef,
+		'(define-capability (mailbox_count_threads))',
+		'the compiled plan carries the canonical IR');
+	is($svc->{row}{'ir'}, '(define-capability (mailbox_count_threads) (ir))',
+		'the hit row carries the stored IR');
+	{
+		local *subs::jawncode_index_search = sub {
+			return [ { name => 'local_cap', words => 'local', desc => 'local', score => 9 } ];
+		};
+		local *subs::jawncode_index_get = sub {
+			my ($name) = @_;
+			return { name => $name, source => '(define-capability (local_cap))',
+				compiled => { kind => 'capability' } };
+		};
+		my $declined = subs::jawncode_index_lookup_best('none', { surface => 'guide' });
+		is(ref $declined eq 'HASH' ? $declined->{name} : undef, 'local_cap',
+			'a no-hit service reply falls back to the local snapshot');
+		is($declined->{service}, 0, 'the local fallback after a no-hit reply is marked local');
+		my $errored = subs::jawncode_index_lookup_best('boom', { surface => 'guide' });
+		is(ref $errored eq 'HASH' ? $errored->{name} : undef, 'local_cap',
+			'a service refusal falls back to the local snapshot');
+		is($errored->{service}, 0, 'the local fallback after a refusal is marked local');
+		subs::jawncode_service_socket_install(socket => "$dir/missing.sock");
+		my $absent = subs::jawncode_index_lookup_best('anything', { surface => 'guide' });
+		is(ref $absent eq 'HASH' ? $absent->{name} : undef, 'local_cap',
+			'a missing daemon socket falls back to the local snapshot');
+		is($absent->{service}, 0, 'the local fallback with no daemon is marked local');
+	}
+	subs::jawncode_service_lookup_set(undef);
+	subs::_jawncode_service_conn_drop();
+	{
+		local *subs::setting_grabber = sub { return '' };
+		local $ENV{'JAWNQL_SOCKET'} = '';
+		ok(!subs::jawncode_service_socket_install(),
+			'no socket configured does not install the bridge');
+		is(subs::jawncode_service_socket_path(), '', 'no socket configured resolves empty');
+	}
+	kill 'KILL', $pid;
+	waitpid($pid, 0);
 }
 
 done_testing();

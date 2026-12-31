@@ -567,8 +567,29 @@ bridge hit, `service => 0` for the local `search` + `get` fallback), keyed by
 index tokenizer. `lib/JawnOS/Domain/Guide.pm` exposes
 `subs::guide_capability_lookup($query, $opts)` as the Guide's lazy entry. `t/jawnql-jawncode.t` pins
 the bridge arguments, the one-call hit shape and the local fallback; the
-remaining piece is the socket/FFI bridge that plugs the landed Rust
-`JawncodeIndex` into `jawncode_service_lookup_set` (service/FFI owners).
+socket bridge below now plugs the landed Rust `JawncodeIndex` into
+`jawncode_service_lookup_set`.
+
+**Slice 13 Perl jawncode lookup socket bridge (2026-12-31, job 00001028).**
+`lib/DBD/JawnQL.pm` gains `OP_JAWNCODE` (15) plus the `jawncode_wire.rs`
+codecs `_encode_jawncode_lookup`/`_decode_jawncode_lookup` and
+`_encode_jawncode_reply`/`_decode_jawncode_reply` (little-endian request
+`[u8 version=1][u8 op=1][u16 query_len][query][u8 flags]` with optional
+surface/app/f32 vector fields and `[u32 limit]`; reply `[u8 found]` or
+`[u8 1][name][i64 score][canonical plan IR][row ir]`) and the db method
+`jawnql_jawncode_lookup`. `lib/JawnOS/Domain/AgentTools.pm` adds
+`jawncode_service_socket_path` (misc/minion_jawnql_socket, else
+`JAWNQL_SOCKET`), `jawncode_service_socket_install`/
+`jawncode_service_socket_installed` and `jawncode_service_socket_lookup`:
+`jawncode_service_lookup_get` installs the bridge lazily when a socket is
+configured, `jawncode_index_lookup_best` sends `Opcode::Jawncode` over the
+local socket and returns the winning capability plus its canonical plan
+(`service => 1`), and a missing socket, transport error, service refusal or
+found=0 reply falls back to the local snapshot (`service => 0`; `search`
+also falls back because the wire reply carries one hit).
+`t/jawnql-dbd-skeleton.t` pins the wire bytes and codecs, and
+`t/jawnql-jawncode.t` pins the bridge install, the socket lookup and every
+fallback.
 
 **Slice 11 Guide/voice retrieval migration (2026-12-30, job 00000889).**
 The Perl Guide/voice retrieval call sites now read through the retrieval
