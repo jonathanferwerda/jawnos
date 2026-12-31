@@ -12,6 +12,7 @@ use jawnql_types::Value;
 use crate::{
     BinOp, ColumnConstraintMeta, ColumnDef, Expr, ForeignKeyRefDef, IndexDef, IndexKind,
     IndexedKeyDef, OrderKey, Plan, TableConstraintDef, TableDef, TableOptions, TableSchema, UnOp,
+    ViewDef,
 };
 
 /// Why a catalog mutation was refused.
@@ -25,6 +26,8 @@ pub enum CatalogError {
     InvalidIndex(String),
     DuplicateIndex(String),
     UnknownIndex(String),
+    DuplicateView(String),
+    UnknownView(String),
 }
 
 impl CatalogError {
@@ -38,6 +41,8 @@ impl CatalogError {
             CatalogError::InvalidIndex(_) => "CATALOG_INVALID_INDEX",
             CatalogError::DuplicateIndex(_) => "CATALOG_DUPLICATE_INDEX",
             CatalogError::UnknownIndex(_) => "CATALOG_UNKNOWN_INDEX",
+            CatalogError::DuplicateView(_) => "CATALOG_DUPLICATE_VIEW",
+            CatalogError::UnknownView(_) => "CATALOG_UNKNOWN_VIEW",
         }
     }
 }
@@ -57,6 +62,8 @@ impl fmt::Display for CatalogError {
             CatalogError::InvalidIndex(message) => write!(f, "invalid index: {message}"),
             CatalogError::DuplicateIndex(name) => write!(f, "index already exists: {name}"),
             CatalogError::UnknownIndex(name) => write!(f, "no such index: {name}"),
+            CatalogError::DuplicateView(name) => write!(f, "view already exists: {name}"),
+            CatalogError::UnknownView(name) => write!(f, "no such view: {name}"),
         }
     }
 }
@@ -71,6 +78,7 @@ pub struct Catalog {
     schemas: BTreeMap<String, TableSchema>,
     column_constraints: BTreeMap<String, BTreeMap<String, ColumnConstraintMeta>>,
     indexes: BTreeMap<String, IndexDef>,
+    views: BTreeMap<String, ViewDef>,
     generation: u64,
 }
 
@@ -89,6 +97,123 @@ impl Catalog {
 
     pub fn index(&self, name: &str) -> Option<&IndexDef> {
         self.indexes.get(name)
+    }
+
+    pub fn view(&self, name: &str) -> Option<&ViewDef> {
+        self.views.get(name)
+    }
+
+    pub fn views(&self) -> impl Iterator<Item = &ViewDef> {
+        self.views.values()
+    }
+
+    pub fn tables(&self) -> impl Iterator<Item = &TableDef> {
+        self.tables.values()
+    }
+
+    pub fn indexes(&self) -> impl Iterator<Item = &IndexDef> {
+        self.indexes.values()
+    }
+
+    pub fn create_view(&mut self, view: ViewDef) -> Result<(), CatalogError> {
+        if view.name.is_empty() {
+            return Err(CatalogError::InvalidTable(
+                "view name must be non-empty".to_string(),
+            ));
+        }
+        if self.tables.contains_key(&view.name) || self.views.contains_key(&view.name) {
+            return Err(CatalogError::DuplicateView(view.name));
+        }
+        self.views.insert(view.name.clone(), view);
+        self.changed();
+        Ok(())
+    }
+
+    pub fn drop_view(&mut self, name: &str) -> Result<(), CatalogError> {
+        if self.views.remove(name).is_none() {
+            return Err(CatalogError::UnknownView(name.to_string()));
+        }
+        self.changed();
+        Ok(())
+    }
+
+    /// Synthesized `sqlite_master` rows (type, name, tbl_name, rootpage, sql)
+    /// over the catalog's tables, indexes and views for the compatibility shim.
+    pub fn sqlite_master_rows(&self) -> Vec<Vec<Value>> {
+        let mut rows = Vec::new();
+        for definition in self.tables.values() {
+            let columns: Vec<String> = definition
+                .columns
+                .iter()
+                .map(|column| {
+                    let mut text = format!("{} {}", column.name, column.ty);
+                    if !column.nullable {
+                        text.push_str(" NOT NULL");
+                    }
+                    text
+                })
+                .collect();
+            let options = self.table_options(&definition.name);
+            let mut sql = format!(
+                "CREATE {}TABLE {} ({})",
+                if options.temporary { "TEMP " } else { "" },
+                definition.name,
+                columns.join(", ")
+            );
+            if options.without_rowid {
+                sql.push_str(" WITHOUT ROWID");
+            }
+            if options.strict {
+                sql.push_str(", STRICT");
+            }
+            rows.push(vec![
+                Value::Text("table".to_string()),
+                Value::Text(definition.name.clone()),
+                Value::Text(definition.name.clone()),
+                Value::Int(0),
+                Value::Text(sql),
+            ]);
+        }
+        for index in self.indexes.values() {
+            let keys: Vec<String> = index
+                .columns
+                .iter()
+                .enumerate()
+                .map(|(position, column)| match &index.collations[position] {
+                    Some(collation) => format!("{column} COLLATE {collation}"),
+                    None => column.clone(),
+                })
+                .collect();
+            let sql = format!(
+                "CREATE {}INDEX {} ON {} ({})",
+                if index.kind == IndexKind::Unique { "UNIQUE " } else { "" },
+                index.name,
+                index.table,
+                keys.join(", ")
+            );
+            rows.push(vec![
+                Value::Text("index".to_string()),
+                Value::Text(index.name.clone()),
+                Value::Text(index.table.clone()),
+                Value::Int(0),
+                Value::Text(sql),
+            ]);
+        }
+        for view in self.views.values() {
+            let columns = if view.columns.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", view.columns.join(", "))
+            };
+            rows.push(vec![
+                Value::Text("view".to_string()),
+                Value::Text(view.name.clone()),
+                Value::Text(view.name.clone()),
+                Value::Int(0),
+                Value::Text(format!("CREATE VIEW {}{columns}", view.name)),
+            ]);
+        }
+        rows
     }
 
     pub fn indexes_for<'a>(&'a self, table: &'a str) -> impl Iterator<Item = &'a IndexDef> + 'a {

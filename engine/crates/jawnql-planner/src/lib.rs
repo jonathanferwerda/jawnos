@@ -205,6 +205,34 @@ pub enum Plan {
         table: String,
         predicate: Option<Expr>,
     },
+    /// `WITH` non-recursive common table expressions. Each CTE is
+    /// `(name, optional column aliases, plan)`; later CTEs may scan earlier ones
+    /// and the body may scan any of them. Resolved by the executor compiler.
+    With {
+        ctes: Vec<(String, Option<Vec<String>>, Plan)>,
+        body: Box<Plan>,
+    },
+    /// Constant result rows (the `sqlite_master` and `PRAGMA` shims).
+    Values {
+        columns: Vec<String>,
+        rows: Vec<Vec<Value>>,
+    },
+    /// `PRAGMA table_info(...)` / `PRAGMA table_list` named metadata shim,
+    /// resolved against the catalog by the executor compiler.
+    Pragma {
+        name: String,
+        args: Vec<String>,
+    },
+}
+
+/// A recorded view: its name, optional column aliases and the lowered plan of
+/// its SELECT body.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ViewDef {
+    pub name: String,
+    pub temporary: bool,
+    pub columns: Vec<String>,
+    pub plan: Plan,
 }
 
 /// Catalog column definition (DDL metadata).

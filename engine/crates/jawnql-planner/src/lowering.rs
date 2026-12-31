@@ -10,16 +10,17 @@ use std::fmt;
 use jawnql_sql_parser::{
     AlterAction, BinaryOp, ColumnConstraint, ColumnDef as SqlColumnDef, DropKind, Expr as SqlExpr,
     ForeignKeyAction as SqlForeignKeyAction, ForeignKeyRef, IndexedColumn, Insert as SqlInsert,
-    JoinKind as SqlJoinKind, Literal as SqlLiteral, SortDirection, Statement as SqlStatement,
-    TableConstraint, Update as SqlUpdate, Delete as SqlDelete, Select as SqlSelect,
-    SelectItem as SqlSelectItem, TableSource as SqlTableSource, UnaryOp as SqlUnaryOp,
+    JoinKind as SqlJoinKind, Literal as SqlLiteral, PragmaStatement, PragmaValue, SortDirection,
+    Statement as SqlStatement, TableConstraint, Update as SqlUpdate, Delete as SqlDelete,
+    Select as SqlSelect, SelectItem as SqlSelectItem, TableSource as SqlTableSource,
+    UnaryOp as SqlUnaryOp,
 };
 use jawnql_types::Value;
 
 use crate::{
     catalog::Catalog, AggKind, BinOp, ColumnConstraintMeta, ColumnDef, Expr, ForeignKeyRefDef,
     GeneratedColumn, IndexDef, IndexKind, IndexedKeyDef, JoinKind, OrderKey, Plan,
-    TableConstraintDef, TableDef, TableOptions, TableSchema, UnOp,
+    TableConstraintDef, TableDef, TableOptions, TableSchema, UnOp, ViewDef,
 };
 
 /// Why SQL AST lowering was refused.
@@ -61,7 +62,8 @@ pub fn lower_statement(statement: &SqlStatement) -> Result<Plan, LowerError> {
         SqlStatement::Insert(insert) => lower_insert(insert),
         SqlStatement::Update(update) => lower_update(update),
         SqlStatement::Delete(delete) => lower_delete(delete),
-        _ => Err(unsupported("only SELECT/INSERT/UPDATE/DELETE are supported")),
+        SqlStatement::Pragma(pragma) => lower_pragma(pragma),
+        _ => Err(unsupported("only SELECT/INSERT/UPDATE/DELETE/PRAGMA are supported")),
     }
 }
 
@@ -119,6 +121,20 @@ pub fn apply_ddl(catalog: &mut Catalog, statement: &SqlStatement) -> Result<(), 
             _ => Err(unsupported(
                 "ALTER TABLE action other than ADD COLUMN/RENAME TO",
             )),
+        }
+        SqlStatement::CreateView(view) => {
+            if view.if_not_exists && catalog.view(&view.name).is_some() {
+                return Ok(());
+            }
+            let plan = lower_select(&view.select)?;
+            catalog
+                .create_view(ViewDef {
+                    name: view.name.clone(),
+                    temporary: view.temporary,
+                    columns: view.columns.clone(),
+                    plan,
+                })
+                .map_err(|error| unsupported(format!("catalog: {error}")))
         }
         SqlStatement::CreateIndex(create) => {
             if create.unique && create.where_clause.is_some() {
@@ -183,13 +199,21 @@ pub fn apply_ddl(catalog: &mut Catalog, statement: &SqlStatement) -> Result<(), 
                             .drop_index(name)
                             .map_err(|error| unsupported(format!("catalog: {error}")))?;
                     }
-                    _ => return Err(unsupported("DROP VIEW/TRIGGER")),
+                    DropKind::View => {
+                        if drop.if_exists && catalog.view(name).is_none() {
+                            continue;
+                        }
+                        catalog
+                            .drop_view(name)
+                            .map_err(|error| unsupported(format!("catalog: {error}")))?;
+                    }
+                    _ => return Err(unsupported("DROP TRIGGER")),
                 }
             }
             Ok(())
         }
         _ => Err(unsupported(
-            "only CREATE TABLE/ALTER TABLE ADD COLUMN/CREATE INDEX/DROP TABLE/INDEX are supported",
+            "only CREATE TABLE/VIEW/ALTER TABLE/CREATE INDEX/DROP TABLE/INDEX/VIEW are supported",
         )),
     }
 }
@@ -885,9 +909,28 @@ fn push_source(
 }
 
 fn lower_select(select: &SqlSelect) -> Result<Plan, LowerError> {
-    if select.with.is_some() || select.distinct || !select.compounds.is_empty() {
-        return Err(unsupported("WITH/DISTINCT/compound SELECT"));
+    if select.distinct || !select.compounds.is_empty() {
+        return Err(unsupported("DISTINCT/compound SELECT"));
     }
+    let ctes = match &select.with {
+        Some(with) => {
+            if with.recursive {
+                return Err(unsupported("recursive CTE"));
+            }
+            let mut lowered = Vec::with_capacity(with.ctes.len());
+            for cte in &with.ctes {
+                let plan = lower_select(&cte.query)?;
+                let columns = if cte.columns.is_empty() {
+                    None
+                } else {
+                    Some(cte.columns.clone())
+                };
+                lowered.push((cte.name.clone(), columns, plan));
+            }
+            Some(lowered)
+        }
+        None => None,
+    };
     if select.from.len() != 1 {
         return Err(unsupported("SELECT requires exactly one FROM source"));
     }
@@ -1027,7 +1070,44 @@ fn lower_select(select: &SqlSelect) -> Result<Plan, LowerError> {
     } else if select.offset.is_some() {
         return Err(unsupported("OFFSET without LIMIT"));
     }
+    if let Some(ctes) = ctes {
+        plan = Plan::With {
+            ctes,
+            body: Box::new(plan),
+        };
+    }
     Ok(plan)
+}
+
+fn lower_pragma(pragma: &PragmaStatement) -> Result<Plan, LowerError> {
+    let name = pragma.name.to_ascii_lowercase();
+    let args: Vec<String> = match &pragma.value {
+        None => Vec::new(),
+        Some(PragmaValue::Call(exprs)) => {
+            let mut out = Vec::with_capacity(exprs.len());
+            for expr in exprs {
+                let text = match expr {
+                    SqlExpr::Column { name, .. } => name.clone(),
+                    SqlExpr::Literal(SqlLiteral::String(text)) => text.clone(),
+                    SqlExpr::Literal(SqlLiteral::Integer(value)) => value.to_string(),
+                    _ => return Err(unsupported("PRAGMA argument form")),
+                };
+                out.push(text);
+            }
+            out
+        }
+        Some(PragmaValue::Assign(_)) => return Err(unsupported("PRAGMA assignment")),
+    };
+    match name.as_str() {
+        "table_info" | "table_xinfo" => {
+            if args.len() != 1 {
+                return Err(unsupported("PRAGMA table_info needs one table name"));
+            }
+        }
+        "table_list" => {}
+        _ => return Err(unsupported(format!("PRAGMA {name}"))),
+    }
+    Ok(Plan::Pragma { name, args })
 }
 
 fn lower_insert(insert: &SqlInsert) -> Result<Plan, LowerError> {
@@ -1614,5 +1694,42 @@ mod tests {
                 "{sql} should be refused"
             );
         }
+    }
+
+    #[test]
+    fn lowers_with_cte_and_pragma_shapes() {
+        let statement =
+            parse_statement("with x(n, a) as (select name, age from users) select n from x").unwrap();
+        let plan = lower_statement(&statement).unwrap();
+        let Plan::With { ctes, body } = plan else {
+            panic!("expected With, got {plan:?}");
+        };
+        assert_eq!(ctes.len(), 1);
+        assert_eq!(ctes[0].0, "x");
+        assert_eq!(ctes[0].1, Some(vec!["n".to_string(), "a".to_string()]));
+        assert!(matches!(*body, Plan::Project { .. }));
+
+        let recursive = parse_statement(
+            "with recursive x as (select name from users) select name from x",
+        )
+        .unwrap();
+        assert!(matches!(
+            lower_statement(&recursive),
+            Err(LowerError::Unsupported(_))
+        ));
+
+        let pragma = parse_statement("pragma table_info(users)").unwrap();
+        assert_eq!(
+            lower_statement(&pragma).unwrap(),
+            Plan::Pragma {
+                name: "table_info".to_string(),
+                args: vec!["users".to_string()],
+            }
+        );
+        let unsupported = parse_statement("pragma journal_mode = wal").unwrap();
+        assert!(matches!(
+            lower_statement(&unsupported),
+            Err(LowerError::Unsupported(_))
+        ));
     }
 }

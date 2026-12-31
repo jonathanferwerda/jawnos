@@ -86,6 +86,19 @@ like($lib, qr/EXEC_AMBIGUOUS_COLUMN/, 'ambiguous-column stable code is carried')
 like($lib, qr/aggregates? (?:in|over|with)|AggregateRows/i, 'aggregate execution is documented');
 like(slurp("$crate/src/planner.rs"), qr/Plan::JoinLoop/, 'planner join plans compile to the nested-loop join');
 like(slurp("$crate/src/planner.rs"), qr/Plan::AggregateRows/, 'planner aggregate plans compile to expression aggregate execution');
+like(slurp("$crate/src/planner.rs"), qr/fn compile_with\(/, 'WITH CTEs compile into the executor');
+like(slurp("$crate/src/planner.rs"), qr/fn compile_pragma\(/, 'PRAGMA table_info/table_list shims compile');
+like(slurp("$crate/src/planner.rs"), qr/sqlite_master_rows/, 'the sqlite_master shim reads the catalog');
+like(slurp("$crate/src/planner.rs"), qr/fn compile_values\(/, 'constant metadata rows compile to Values');
+like(slurp("$crate/src/planner.rs"), qr/cte_lowers_and_executes_with_column_aliases/, 'the CTE execution test is pinned');
+like(slurp("$crate/src/planner.rs"), qr/views_lower_execute_and_refuse_recursion/, 'the view execution test is pinned');
+like(slurp("$crate/src/planner.rs"), qr/sqlite_master_shim_lists_tables_indexes_and_views/, 'the sqlite_master test is pinned');
+like(slurp("$crate/src/planner.rs"), qr/pragma_table_info_and_table_list_shims/, 'the pragma shim test is pinned');
+like(slurp("$crate/src/planner.rs"), qr/rowid_pseudo_column_executes_and_without_rowid_refuses/, 'the rowid test is pinned');
+like(slurp("$crate/src/planner.rs"), qr/IMPLICIT_ROWID/, 'the implicit rowid column is tracked');
+like($lib, qr/Plan::Rowid/, 'rowid support is in the executor plan');
+like($lib, qr/Plan::Values/, 'constant rows are in the executor plan');
+like(slurp("$crate/../jawnql-planner/src/lowering.rs"), qr/lowers_with_cte_and_pragma_shapes/, 'the planner WITH/PRAGMA lowering test is pinned');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

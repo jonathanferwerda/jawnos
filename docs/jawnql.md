@@ -1378,6 +1378,36 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   `sqlite_master`/`pragma` shims with the query-core slice (703).
 
   **Slice 4 JSON1 `json_array_length` increment (2026-12-30, job 00000704, branch `agent/jawnql-s4-breadth`).** `jawnql-functions` now implements SQLite `json_array_length(value[, path])` for both legacy JSON text and native JDoc `DOCUMENT` blobs through `json_doc::json_array_length_sql`: a missing path is SQL NULL, an existing non-array top-level/path value is 0, and an array returns its element count. `eval_scalar` dispatches the 1-2 argument form with SQLite-style NULL propagation; malformed JSON returns `FUNC_INVALID_JSON`. Crate unit tests pin the SQLite 3.46 shapes (`$`, `$.a`, `$[1]`, missing path, scalar/object/null top-level values and invalid JSON) over both encodings, and `t/jawnql-functions-json1.t` pins the dispatch. This is a partial slice-4 increment; CTE/views, `sqlite_master`/`pragma` shims, `REGEXP`/date modifiers and the remaining JSON mutation functions stay open, so this branch carries no `Jawn-Job` completion trailer.
+  **Slice 4 CTE/views/sqlite_master/pragma increment (2026-12-30, job 00000951).**
+  `jawnql-planner` and `jawnql-exec` now execute non-recursive CTEs, views,
+  rowid, and the sqlite_master/pragma metadata shims over the typed IR:
+  - `Plan::With { ctes, body }` lowers `WITH name[(cols)] AS (SELECT ...)` (a
+    later CTE may scan an earlier one; recursive CTEs are a named refusal). The
+    executor compiler binds each CTE's compiled plan and columns (correct width
+    required when aliases are given) and resolves a scan that names either a CTE
+    or a view before the catalog. Catalog views (`ViewDef`) are
+    `create_view`/`drop_view`/`view()`/`views()` with `CREATE [TEMP] VIEW`,
+    `DROP VIEW [IF EXISTS]` in `apply_ddl`; a view's lowered plan is stored and
+    expanded at compile time (recursive views refused `EXEC_UNSUPPORTED_PLAN`).
+  - `Catalog::sqlite_master_rows()` synthesizes `(type, name, tbl_name, rootpage,
+    sql)` over tables, indexes and views; `SELECT ... FROM sqlite_master`
+    compiles to executor `Plan::Values`.
+  - `PRAGMA table_info`/`table_xinfo` and `PRAGMA table_list` lower to
+    `Plan::Pragma` and compile against the catalog to `Plan::Values` rows
+    (`cid,name,type,notnull,dflt_value,pk` from the column/constraint metadata;
+    `schema,name,type,ncol,wr,strict` for tables and views). Other pragmas,
+    assignments and table-valued `pragma_*` functions stay explicit refusals.
+  - Rowid support: `SELECT rowid`/`_rowid_`/`oid` appends the implicit 1-based
+    rowid through executor `Plan::Rowid` and resolves the name to that slot;
+    a wildcard result trims the implicit column, and WITHOUT ROWID tables refuse
+    rowid as `EXEC_UNKNOWN_COLUMN`. Joins do not expose rowid yet.
+  Crate tests: `jawnql-exec` 44 (new CTE, view, sqlite_master, pragma and rowid
+  tests) and `jawnql-planner` 39 (new `lowers_with_cte_and_pragma_shapes`),
+  pinned by `t/jawnql-exec.t`. Remainder on 00000951: table-valued pragma
+  functions (`pragma_table_info`/`index_list`/`index_info`/`foreign_key_list` in
+  FROM, with bound parameters from job 00000952), the `index_list`/`index_info`/
+  `foreign_key_list` pragma statements, and rowid on joined sources; no
+  `Jawn-Job` completion trailer on this partial landing.
 
   **Perl-side typed-normalization entry (2026-12-29, job 00000704 / jawnql-s4, branch `agent/jawnql-s4`).** Landed the catalog brain the SQLite importer (slice 10, job 00000710) calls instead of duplicating affinity rules: public `subs::data_catalog_normalized_type($declared_type,$column_name)` in `lib/JawnOS/Domain/DataCatalog.pm` (pure, no DB handle; returns `epoch_ms|duration_ms|money|integer|real|numeric|text|blob`; semantic epoch/duration/money name hints win over declared-type SQLite affinity from `_data_catalog_type_affinity`), exposed per live column as the additive `native_type` hint from `data_catalog_column`; the two subs are mapped in `lib/JawnOS/Domain/Loader.pm` (t/91 both directions). Storage mapping for the importer: epoch_ms/duration_ms/integer to INTEGER, money/real/numeric to REAL, text to TEXT, blob to BLOB. Tests: `t/666-data-catalog.t`, `t/91-domain-loader-qa.t`, `t/49-cross-package-subs.t`, `t/667-data-query.t`, `t/00-load.t`; 19 claiming files / 999 assertions green in the jawnql-s4 worktree. This is the import/catalog half only; slice 4 / job 00000704 is NOT complete and carries no Jawn-Job trailer. Remaining: engine-side SQL lowering to the query IR, CTEs/views, the actual `sqlite_master`/`pragma` shim execution in jawnql-planner/exec/functions and jawnql-storage with query-core slice 703 (Fran), the full join/subquery/IN/EXISTS/UNION/aggregate/JSON1/date breadth over legacy text and native documents, end-to-end live-schema/data import parity with typed normalization, and the jawnql-vs-SQLite scorecard row (`docs/jawnql-scorecard.md`). Job 00000838 added the concrete public importer adapter `subs::data_catalog_import_normalizer($table,$column,$declared,$storage,$value)` in `DataCatalog.pm`: it applies `data_catalog_normalized_type` and returns typed `{t,v}` per the storage mapping (NULL stays null, empty string stays text, integer/real decimal text canonical, anything that does not fit falls back to the SQLite storage class), is mapped in `Loader.pm` (t/91 both directions), and the importer writes the additive `native_type` hint on every manifest column; tested in `t/666-data-catalog.t` and through `scripts/jawnql_import_sqlite.pl --normalizer subs::data_catalog_import_normalizer` in `t/jawnql-import-sqlite.t`.
 

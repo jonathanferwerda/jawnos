@@ -335,6 +335,18 @@ pub enum Plan {
         /// Rows to skip first.
         offset: usize,
     },
+    /// Constant rows (sqlite_master / PRAGMA metadata shims).
+    Values {
+        /// Output rows.
+        rows: Vec<Vec<Value>>,
+        /// Declared row width (kept when `rows` is empty).
+        width: usize,
+    },
+    /// Append the implicit 1-based rowid as the last column.
+    Rowid {
+        /// Input plan.
+        input: Box<Plan>,
+    },
 }
 
 fn column(row: &[Value], idx: usize) -> Result<Value, ExecError> {
@@ -769,6 +781,19 @@ fn execute_inner(
                 rows.into_iter().skip(*offset).take(*count).collect(),
                 width,
             ))
+        }
+        Plan::Values { rows, width } => Ok((rows.clone(), *width)),
+        Plan::Rowid { input } => {
+            let (rows, width) = execute_inner(input, tables)?;
+            let out = rows
+                .into_iter()
+                .enumerate()
+                .map(|(idx, mut row)| {
+                    row.push(Value::Int(idx as i64 + 1));
+                    row
+                })
+                .collect();
+            Ok((out, width + 1))
         }
     }
 }

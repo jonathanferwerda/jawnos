@@ -21,11 +21,13 @@
 //!   Filter over that output layout. DISTINCT aggregates and `total`/
 //!   `group_concat` stay explicitly refused.
 
+use std::collections::BTreeMap;
+
 use jawnql_functions::Value;
 use jawnql_planner::catalog::Catalog;
 use jawnql_planner::{
     AggKind, BinOp as PlanBinOp, Expr as PlanExpr, JoinKind as PlanJoinKind,
-    OrderKey as PlanOrderKey, Plan as PlanNode, UnOp as PlanUnOp,
+    OrderKey as PlanOrderKey, Plan as PlanNode, TableConstraintDef, UnOp as PlanUnOp,
 };
 use jawnql_types::Value as PlanValue;
 
@@ -41,7 +43,33 @@ pub struct CompiledPlan {
 
 /// Compile one planner plan for execution against tables named by [`PlanNode::Scan`].
 pub fn compile_plan(plan: &PlanNode, catalog: &Catalog) -> Result<CompiledPlan, ExecError> {
-    Ok(compile_node(plan, catalog)?.into_public())
+    let ctx = CompileCtx {
+        catalog,
+        ctes: BTreeMap::new(),
+        views: Vec::new(),
+        allow_rowid: plan_uses_rowid(plan),
+    };
+    let mut compiled = compile_node(plan, &ctx)?;
+    if ctx.allow_rowid && !matches!(plan, PlanNode::Project { .. }) {
+        compiled = trim_rowid(compiled);
+    }
+    Ok(compiled.into_public())
+}
+
+#[derive(Clone)]
+struct CteBinding {
+    plan: Plan,
+    columns: Vec<Option<String>>,
+}
+
+/// Compile-time scope: the catalog plus the CTE/view names in scope and the
+/// implicit rowid allowance for this query.
+#[derive(Clone)]
+struct CompileCtx<'a> {
+    catalog: &'a Catalog,
+    ctes: BTreeMap<String, CteBinding>,
+    views: Vec<String>,
+    allow_rowid: bool,
 }
 
 /// Internal compilation result: the executor plan plus the scope its output
@@ -78,9 +106,9 @@ struct Scope<'a> {
     computed: &'a [(PlanExpr, usize)],
 }
 
-fn compile_node(plan: &PlanNode, catalog: &Catalog) -> Result<CompiledNode, ExecError> {
+fn compile_node(plan: &PlanNode, ctx: &CompileCtx) -> Result<CompiledNode, ExecError> {
     match plan {
-        PlanNode::Scan { table, columns } => compile_scan(table, columns, catalog),
+        PlanNode::Scan { table, columns } => compile_scan(table, columns, ctx),
         PlanNode::IndexLookup {
             table,
             index,
@@ -97,10 +125,10 @@ fn compile_node(plan: &PlanNode, catalog: &Catalog) -> Result<CompiledNode, Exec
             *lower_inclusive,
             upper,
             *upper_inclusive,
-            catalog,
+            ctx.catalog,
         ),
         PlanNode::Filter { input, predicate } => {
-            let inner = compile_node(input, catalog)?;
+            let inner = compile_node(input, ctx)?;
             let predicate = compile_expr_in(predicate, &inner.scope())?;
             Ok(CompiledNode {
                 plan: Plan::Filter {
@@ -113,7 +141,7 @@ fn compile_node(plan: &PlanNode, catalog: &Catalog) -> Result<CompiledNode, Exec
             })
         }
         PlanNode::Project { input, columns } => {
-            let inner = compile_node(input, catalog)?;
+            let inner = compile_node(input, ctx)?;
             let exprs = columns
                 .iter()
                 .map(|expr| compile_expr_in(expr, &inner.scope()))
@@ -134,19 +162,22 @@ fn compile_node(plan: &PlanNode, catalog: &Catalog) -> Result<CompiledNode, Exec
             right,
             kind,
             on,
-        } => compile_join(left, right, *kind, on, catalog),
+        } => compile_join(left, right, *kind, on, ctx),
         PlanNode::Aggregate {
             input,
             group_by,
             aggs,
-        } => compile_aggregate(input, group_by, aggs, catalog),
-        PlanNode::Order { input, keys } => compile_order(input, keys, catalog),
+        } => compile_aggregate(input, group_by, aggs, ctx),
+        PlanNode::Order { input, keys } => compile_order(input, keys, ctx),
+        PlanNode::With { ctes, body } => compile_with(ctes, body, ctx),
+        PlanNode::Values { columns, rows } => compile_values(columns, rows),
+        PlanNode::Pragma { name, args } => compile_pragma(name, args, ctx.catalog),
         PlanNode::Limit {
             input,
             limit,
             offset,
         } => {
-            let inner = compile_node(input, catalog)?;
+            let inner = compile_node(input, ctx)?;
             let count = usize::try_from(*limit).map_err(|_| {
                 ExecError::UnsupportedPlan("LIMIT exceeds the executable row count".to_string())
             })?;
@@ -177,23 +208,56 @@ fn compile_node(plan: &PlanNode, catalog: &Catalog) -> Result<CompiledNode, Exec
     }
 }
 
-fn compile_scan(
-    table: &str,
-    columns: &[String],
-    catalog: &Catalog,
-) -> Result<CompiledNode, ExecError> {
-    let definition = catalog
-        .table(table)
-        .ok_or_else(|| ExecError::UnknownTable(table.to_string()))?;
-    let layout: Vec<Option<String>> = definition
+fn is_rowid_name(name: &str) -> bool {
+    matches!(name.to_ascii_lowercase().as_str(), "rowid" | "_rowid_" | "oid")
+}
+
+const IMPLICIT_ROWID: &str = "\0jawnql_rowid";
+
+fn resolve_column_or_rowid(layout: &[Option<String>], name: &str) -> Result<usize, ExecError> {
+    match resolve_column(layout, name) {
+        Ok(idx) => return Ok(idx),
+        Err(ExecError::UnknownColumn(_)) => {}
+        Err(other) => return Err(other),
+    }
+    if is_rowid_name(name) {
+        if let Some(idx) = layout
+            .iter()
+            .position(|column| column.as_deref() == Some(IMPLICIT_ROWID))
+        {
+            return Ok(idx);
+        }
+    }
+    Err(ExecError::UnknownColumn(name.to_string()))
+}
+
+fn trim_rowid(mut node: CompiledNode) -> CompiledNode {
+    if node
         .columns
-        .iter()
-        .map(|column| Some(column.name.clone()))
-        .collect();
-    let scan = Plan::Scan(table.to_string());
+        .last()
+        .and_then(|column| column.as_deref())
+        .map(|name| name == IMPLICIT_ROWID)
+        .unwrap_or(false)
+    {
+        let width = node.columns.len() - 1;
+        let exprs = (0..width).map(Expr::Column).collect();
+        node.plan = Plan::Project {
+            input: Box::new(node.plan),
+            exprs,
+        };
+        node.columns.truncate(width);
+    }
+    node
+}
+
+fn project_scan(
+    plan: Plan,
+    layout: Vec<Option<String>>,
+    columns: &[String],
+) -> Result<CompiledNode, ExecError> {
     if columns.is_empty() {
         return Ok(CompiledNode {
-            plan: scan,
+            plan,
             columns: layout,
             computed: Vec::new(),
             qualified: false,
@@ -202,19 +266,292 @@ fn compile_scan(
     let mut exprs = Vec::with_capacity(columns.len());
     let mut names = Vec::with_capacity(columns.len());
     for name in columns {
-        let idx = resolve_column(&layout, name)?;
+        let idx = resolve_column_or_rowid(&layout, name)?;
         exprs.push(Expr::Column(idx));
         names.push(Some(name.clone()));
     }
     Ok(CompiledNode {
         plan: Plan::Project {
-            input: Box::new(scan),
+            input: Box::new(plan),
             exprs,
         },
         columns: names,
         computed: Vec::new(),
         qualified: false,
     })
+}
+
+fn compile_scan(
+    table: &str,
+    columns: &[String],
+    ctx: &CompileCtx,
+) -> Result<CompiledNode, ExecError> {
+    if let Some(cte) = ctx.ctes.get(table) {
+        return project_scan(cte.plan.clone(), cte.columns.clone(), columns);
+    }
+    if table == "sqlite_master" && ctx.catalog.table(table).is_none() {
+        let names = ["type", "name", "tbl_name", "rootpage", "sql"];
+        let rows = ctx
+            .catalog
+            .sqlite_master_rows()
+            .into_iter()
+            .map(|row| row.iter().map(convert_value).collect::<Result<Vec<_>, _>>())
+            .collect::<Result<Vec<_>, _>>()?;
+        let layout: Vec<Option<String>> = names.iter().map(|name| Some(name.to_string())).collect();
+        return project_scan(
+            Plan::Values {
+                rows,
+                width: names.len(),
+            },
+            layout,
+            columns,
+        );
+    }
+    if let Some(view) = ctx.catalog.view(table) {
+        if ctx.views.iter().any(|name| name == table) {
+            return Err(ExecError::UnsupportedPlan(format!(
+                "recursive view {table}"
+            )));
+        }
+        let mut nested = ctx.clone();
+        nested.views.push(table.to_string());
+        let compiled = compile_node(&view.plan, &nested)?;
+        let layout = if view.columns.is_empty() {
+            compiled.columns
+        } else {
+            if view.columns.len() != compiled.columns.len() {
+                return Err(ExecError::UnsupportedPlan(format!(
+                    "view {table} column list has {} names but its query returns {}",
+                    view.columns.len(),
+                    compiled.columns.len()
+                )));
+            }
+            view.columns.iter().map(|name| Some(name.clone())).collect()
+        };
+        return project_scan(compiled.plan, layout, columns);
+    }
+    let definition = ctx
+        .catalog
+        .table(table)
+        .ok_or_else(|| ExecError::UnknownTable(table.to_string()))?;
+    let mut layout: Vec<Option<String>> = definition
+        .columns
+        .iter()
+        .map(|column| Some(column.name.clone()))
+        .collect();
+    let mut plan = Plan::Scan(table.to_string());
+    if ctx.allow_rowid && !ctx.catalog.table_options(table).without_rowid {
+        layout.push(Some(IMPLICIT_ROWID.to_string()));
+        plan = Plan::Rowid {
+            input: Box::new(plan),
+        };
+    }
+    project_scan(plan, layout, columns)
+}
+
+fn compile_with(
+    ctes: &[(String, Option<Vec<String>>, PlanNode)],
+    body: &PlanNode,
+    ctx: &CompileCtx,
+) -> Result<CompiledNode, ExecError> {
+    let mut extended = ctx.clone();
+    for (name, aliases, cte_plan) in ctes {
+        let compiled = compile_node(cte_plan, &extended)?;
+        let columns = match aliases {
+            Some(list) => {
+                if list.len() != compiled.columns.len() {
+                    return Err(ExecError::UnsupportedPlan(format!(
+                        "CTE {name} column list has {} names but its query returns {}",
+                        list.len(),
+                        compiled.columns.len()
+                    )));
+                }
+                list.iter().map(|column| Some(column.clone())).collect()
+            }
+            None => compiled.columns,
+        };
+        extended.ctes.insert(
+            name.clone(),
+            CteBinding {
+                plan: compiled.plan,
+                columns,
+            },
+        );
+    }
+    let mut compiled = compile_node(body, &extended)?;
+    if ctx.allow_rowid && !matches!(body, PlanNode::Project { .. }) {
+        compiled = trim_rowid(compiled);
+    }
+    Ok(compiled)
+}
+
+fn compile_values(columns: &[String], rows: &[Vec<PlanValue>]) -> Result<CompiledNode, ExecError> {
+    let mut converted = Vec::with_capacity(rows.len());
+    for row in rows {
+        converted.push(
+            row.iter()
+                .map(convert_value)
+                .collect::<Result<Vec<_>, _>>()?,
+        );
+    }
+    let width = if columns.is_empty() {
+        converted.first().map(|row| row.len()).unwrap_or(0)
+    } else {
+        columns.len()
+    };
+    Ok(CompiledNode {
+        plan: Plan::Values {
+            rows: converted,
+            width,
+        },
+        columns: columns.iter().map(|name| Some(name.clone())).collect(),
+        computed: Vec::new(),
+        qualified: false,
+    })
+}
+
+fn table_pk_columns(catalog: &Catalog, table: &str) -> Vec<String> {
+    let mut keys = Vec::new();
+    for constraint in catalog.table_constraints(table) {
+        if let TableConstraintDef::PrimaryKey(columns) = constraint {
+            keys.extend(columns.iter().map(|key| key.column.clone()));
+        }
+    }
+    if keys.is_empty() {
+        if let Some(definition) = catalog.table(table) {
+            for column in &definition.columns {
+                if catalog
+                    .column_constraints(table, &column.name)
+                    .map(|meta| meta.primary_key)
+                    .unwrap_or(false)
+                {
+                    keys.push(column.name.clone());
+                }
+            }
+        }
+    }
+    keys
+}
+
+fn compile_pragma(name: &str, args: &[String], catalog: &Catalog) -> Result<CompiledNode, ExecError> {
+    match name {
+        "table_info" | "table_xinfo" => {
+            let table = args.first().map(String::as_str).unwrap_or("");
+            let columns = ["cid", "name", "type", "notnull", "dflt_value", "pk"];
+            let mut rows = Vec::new();
+            if let Some(definition) = catalog.table(table) {
+                let primary = table_pk_columns(catalog, table);
+                for (idx, column) in definition.columns.iter().enumerate() {
+                    let meta = catalog.column_constraints(table, &column.name);
+                    let pk = match primary.iter().position(|key| key == &column.name) {
+                        Some(position) => (position + 1) as i64,
+                        None if meta.map(|meta| meta.primary_key).unwrap_or(false) => 1,
+                        None => 0,
+                    };
+                    rows.push(vec![
+                        Value::Int(idx as i64),
+                        Value::Text(column.name.clone()),
+                        Value::Text(column.ty.clone()),
+                        Value::Int(u8::from(!column.nullable) as i64),
+                        match meta.and_then(|meta| meta.default.clone()) {
+                            Some(text) => Value::Text(text),
+                            None => Value::Null,
+                        },
+                        Value::Int(pk),
+                    ]);
+                }
+            }
+            Ok(CompiledNode {
+                plan: Plan::Values {
+                    rows,
+                    width: columns.len(),
+                },
+                columns: columns.iter().map(|name| Some(name.to_string())).collect(),
+                computed: Vec::new(),
+                qualified: false,
+            })
+        }
+        "table_list" => {
+            let columns = ["schema", "name", "type", "ncol", "wr", "strict"];
+            let mut rows = Vec::new();
+            for definition in catalog.tables() {
+                let options = catalog.table_options(&definition.name);
+                rows.push(vec![
+                    Value::Text("main".to_string()),
+                    Value::Text(definition.name.clone()),
+                    Value::Text("table".to_string()),
+                    Value::Int(definition.columns.len() as i64),
+                    Value::Int(u8::from(options.without_rowid) as i64),
+                    Value::Int(u8::from(options.strict) as i64),
+                ]);
+            }
+            for view in catalog.views() {
+                rows.push(vec![
+                    Value::Text("main".to_string()),
+                    Value::Text(view.name.clone()),
+                    Value::Text("view".to_string()),
+                    Value::Int(view.columns.len() as i64),
+                    Value::Int(0),
+                    Value::Int(0),
+                ]);
+            }
+            Ok(CompiledNode {
+                plan: Plan::Values {
+                    rows,
+                    width: columns.len(),
+                },
+                columns: columns.iter().map(|name| Some(name.to_string())).collect(),
+                computed: Vec::new(),
+                qualified: false,
+            })
+        }
+        other => Err(ExecError::UnsupportedPlan(format!("PRAGMA {other}"))),
+    }
+}
+
+fn plan_uses_rowid(plan: &PlanNode) -> bool {
+    match plan {
+        PlanNode::Scan { columns, .. } => columns.iter().any(|column| is_rowid_name(column)),
+        PlanNode::Filter { input, predicate } => plan_uses_rowid(input) || expr_uses_rowid(predicate),
+        PlanNode::Project { input, columns } => {
+            plan_uses_rowid(input) || columns.iter().any(expr_uses_rowid)
+        }
+        PlanNode::Join { left, right, on, .. } => {
+            plan_uses_rowid(left) || plan_uses_rowid(right) || expr_uses_rowid(on)
+        }
+        PlanNode::Aggregate { input, group_by, aggs } => {
+            plan_uses_rowid(input)
+                || group_by.iter().any(expr_uses_rowid)
+                || aggs.iter().any(expr_uses_rowid)
+        }
+        PlanNode::Order { input, keys } => {
+            plan_uses_rowid(input) || keys.iter().any(|key| expr_uses_rowid(&key.expr))
+        }
+        PlanNode::Limit { input, .. }
+        | PlanNode::PathExtract { input, .. }
+        | PlanNode::Search { input, .. } => plan_uses_rowid(input),
+        PlanNode::With { ctes, body } => {
+            ctes.iter().any(|(_, _, plan)| plan_uses_rowid(plan)) || plan_uses_rowid(body)
+        }
+        _ => false,
+    }
+}
+
+fn expr_uses_rowid(expr: &PlanExpr) -> bool {
+    match expr {
+        PlanExpr::Column(name) => is_rowid_name(name),
+        PlanExpr::Binary { left, right, .. } => expr_uses_rowid(left) || expr_uses_rowid(right),
+        PlanExpr::Unary { expr, .. } | PlanExpr::Aggregate { expr, .. } => expr_uses_rowid(expr),
+        PlanExpr::Case {
+            when,
+            then,
+            otherwise,
+        } => expr_uses_rowid(when) || expr_uses_rowid(then) || expr_uses_rowid(otherwise),
+        PlanExpr::Cast { expr, .. } => expr_uses_rowid(expr),
+        PlanExpr::Function { args, .. } => args.iter().any(expr_uses_rowid),
+        PlanExpr::PathExtract { doc, .. } => expr_uses_rowid(doc),
+        PlanExpr::Literal(_) | PlanExpr::Search { .. } => false,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -318,10 +655,12 @@ fn compile_join(
     right: &PlanNode,
     kind: PlanJoinKind,
     on: &PlanExpr,
-    catalog: &Catalog,
+    ctx: &CompileCtx,
 ) -> Result<CompiledNode, ExecError> {
-    let mut left_node = compile_node(left, catalog)?;
-    let mut right_node = compile_node(right, catalog)?;
+    let mut child_ctx = ctx.clone();
+    child_ctx.allow_rowid = false;
+    let mut left_node = compile_node(left, &child_ctx)?;
+    let mut right_node = compile_node(right, &child_ctx)?;
     if !left_node.computed.is_empty() || !right_node.computed.is_empty() {
         return Err(ExecError::UnsupportedPlan(
             "join over an aggregate node".to_string(),
@@ -373,9 +712,9 @@ fn compile_aggregate(
     input: &PlanNode,
     group_by: &[PlanExpr],
     aggs: &[PlanExpr],
-    catalog: &Catalog,
+    ctx: &CompileCtx,
 ) -> Result<CompiledNode, ExecError> {
-    let inner = compile_node(input, catalog)?;
+    let inner = compile_node(input, ctx)?;
     if !inner.computed.is_empty() {
         return Err(ExecError::UnsupportedPlan(
             "nested aggregate plan".to_string(),
@@ -433,7 +772,7 @@ fn compile_aggregate(
 fn compile_order(
     input: &PlanNode,
     keys: &[PlanOrderKey],
-    catalog: &Catalog,
+    ctx: &CompileCtx,
 ) -> Result<CompiledNode, ExecError> {
     // The planner lowers ORDER BY above Project and keeps the key's source
     // expression. Sorting the source rows before projecting yields the same
@@ -445,7 +784,7 @@ fn compile_order(
         columns,
     } = input
     {
-        if let Ok(src) = compile_node(source, catalog) {
+        if let Ok(src) = compile_node(source, ctx) {
             let project_exprs = columns
                 .iter()
                 .map(|expr| compile_expr_in(expr, &src.scope()))
@@ -466,7 +805,7 @@ fn compile_order(
             }
         }
     }
-    let inner = compile_node(input, catalog)?;
+    let inner = compile_node(input, ctx)?;
     let width = inner.columns.len();
     let columns = inner.columns.clone();
     let computed = inner.computed.clone();
@@ -508,7 +847,7 @@ fn sort_with_keys(
                 continue;
             }
             if let PlanExpr::Column(name) = &key.expr {
-                let idx = resolve_column(scope.columns, name)?;
+                let idx = resolve_column_or_rowid(scope.columns, name)?;
                 sort_keys.push((idx, key.desc));
                 continue;
             }
@@ -552,7 +891,7 @@ fn compile_expr_in(expr: &PlanExpr, scope: &Scope<'_>) -> Result<Expr, ExecError
     match expr {
         PlanExpr::Literal(value) => Ok(Expr::Literal(convert_value(value)?)),
         PlanExpr::Column(name) => {
-            let idx = resolve_column(scope.columns, name)?;
+            let idx = resolve_column_or_rowid(scope.columns, name)?;
             Ok(Expr::Column(idx))
         }
         PlanExpr::Binary { op, left, right } => {
@@ -852,6 +1191,9 @@ fn is_aggregate_name(name: &str) -> bool {
 fn plan_node_name(plan: &PlanNode) -> &'static str {
     match plan {
         PlanNode::Scan { .. } => "scan",
+        PlanNode::With { .. } => "with",
+        PlanNode::Values { .. } => "values",
+        PlanNode::Pragma { .. } => "pragma",
         PlanNode::IndexLookup { .. } => "index lookup",
         PlanNode::Filter { .. } => "filter",
         PlanNode::Project { .. } => "project",
@@ -1366,6 +1708,182 @@ mod tests {
         .project(vec![PlanExpr::col("age")]);
         assert_eq!(
             compile_plan(&ungrouped, &catalog).unwrap_err().code(),
+            "EXEC_UNKNOWN_COLUMN"
+        );
+    }
+
+    fn plan_sql(sql: &str) -> Result<PlanNode, String> {
+        let statement = jawnql_sql_parser::parse_statement(sql).map_err(|error| format!("{error:?}"))?;
+        jawnql_planner::lowering::lower_statement(&statement).map_err(|error| format!("{error:?}"))
+    }
+
+    fn run_sql(sql: &str, catalog: &Catalog, tables: &[Table]) -> Vec<Vec<Value>> {
+        let plan = plan_sql(sql).unwrap();
+        let compiled = compile_plan(&plan, catalog).unwrap();
+        execute(&compiled.plan, tables).unwrap()
+    }
+
+    fn ddl(catalog: &mut Catalog, sql: &str) {
+        let statement = jawnql_sql_parser::parse_statement(sql).unwrap();
+        jawnql_planner::lowering::apply_ddl(catalog, &statement).unwrap();
+    }
+
+    #[test]
+    fn cte_lowers_and_executes_with_column_aliases() {
+        let catalog = catalog();
+        let rows = run_sql(
+            "with adults as (select name, age from users where age >= 18), initial as (select name from adults where name like 'a%') select name from initial order by name",
+            &catalog,
+            &[users()],
+        );
+        assert_eq!(rows, vec![vec![t("amy")]]);
+
+        let rows = run_sql(
+            "with x(n, a) as (select name, age from users) select n from x where a > 30 order by n",
+            &catalog,
+            &[users()],
+        );
+        assert_eq!(rows, vec![vec![t("amy")], vec![t("cy")]]);
+
+        let recursive = jawnql_sql_parser::parse_statement(
+            "with recursive x as (select name from users) select name from x",
+        )
+        .unwrap();
+        assert!(jawnql_planner::lowering::lower_statement(&recursive).is_err());
+
+        let wrong_width = plan_sql("with x(n) as (select name, age from users) select n from x").unwrap();
+        assert_eq!(
+            compile_plan(&wrong_width, &catalog).unwrap_err().code(),
+            "EXEC_UNSUPPORTED_PLAN"
+        );
+    }
+
+    #[test]
+    fn views_lower_execute_and_refuse_recursion() {
+        let mut catalog = catalog();
+        ddl(&mut catalog, "create view adults as select name, age from users where age >= 18");
+        ddl(&mut catalog, "create view initial(x) as select name from adults where name like 'a%'");
+        assert_eq!(
+            run_sql("select x from initial order by x", &catalog, &[users()]),
+            vec![vec![t("amy")]]
+        );
+        assert_eq!(
+            run_sql("select name from adults order by name", &catalog, &[users()]),
+            vec![vec![t("amy")], vec![t("cy")]]
+        );
+
+        ddl(&mut catalog, "drop view initial");
+        let missing = plan_sql("select x from initial").unwrap();
+        assert_eq!(
+            compile_plan(&missing, &catalog).unwrap_err().code(),
+            "EXEC_UNKNOWN_TABLE"
+        );
+
+        ddl(&mut catalog, "create view loop as select name from loop");
+        let recursive = plan_sql("select name from loop").unwrap();
+        assert_eq!(
+            compile_plan(&recursive, &catalog).unwrap_err().code(),
+            "EXEC_UNSUPPORTED_PLAN"
+        );
+    }
+
+    #[test]
+    fn sqlite_master_shim_lists_tables_indexes_and_views() {
+        let mut catalog = catalog();
+        ddl(&mut catalog, "create view v as select name from users");
+        let rows = run_sql(
+            "select type, name from sqlite_master where name in ('users', 'items_ab', 'v') order by name",
+            &catalog,
+            &[users()],
+        );
+        assert_eq!(
+            rows,
+            vec![
+                vec![t("index"), t("items_ab")],
+                vec![t("table"), t("users")],
+                vec![t("view"), t("v")],
+            ]
+        );
+        let sql = run_sql("select sql from sqlite_master where name = 'users'", &catalog, &[users()]);
+        assert!(match &sql[0][0] {
+            Value::Text(text) => text.starts_with("CREATE TABLE users"),
+            _ => false,
+        });
+    }
+
+    #[test]
+    fn pragma_table_info_and_table_list_shims() {
+        let mut catalog = Catalog::new();
+        ddl(&mut catalog, "create table t (id integer primary key, name text not null default 'x', score real)");
+        ddl(&mut catalog, "create table s (k text primary key, v text) strict, without rowid");
+        ddl(&mut catalog, "create view v as select id from t");
+
+        let compiled = compile_plan(&plan_sql("pragma table_info(t)").unwrap(), &catalog).unwrap();
+        assert_eq!(
+            compiled.columns,
+            vec![
+                Some("cid".to_string()),
+                Some("name".to_string()),
+                Some("type".to_string()),
+                Some("notnull".to_string()),
+                Some("dflt_value".to_string()),
+                Some("pk".to_string()),
+            ]
+        );
+        let rows = run_sql("pragma table_info(t)", &catalog, &[]);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0][1], t("id"));
+        assert_eq!(rows[0][5], Value::Int(1));
+        assert_eq!(rows[1][1], t("name"));
+        assert_eq!(rows[1][3], Value::Int(1));
+        assert_eq!(rows[1][4], t("'x'"));
+
+        let rows = run_sql("pragma table_list", &catalog, &[]);
+        let find = |name: &str| {
+            rows.iter()
+                .find(|row| row[1] == t(name))
+                .cloned()
+                .unwrap()
+        };
+        let table_row = find("t");
+        assert_eq!(table_row[2], t("table"));
+        assert_eq!(table_row[3], Value::Int(3));
+        assert_eq!(table_row[4], Value::Int(0));
+        assert_eq!(table_row[5], Value::Int(0));
+        let strict_row = find("s");
+        assert_eq!(strict_row[4], Value::Int(1));
+        assert_eq!(strict_row[5], Value::Int(1));
+        assert_eq!(find("v")[2], t("view"));
+
+        let unsupported = jawnql_sql_parser::parse_statement("pragma journal_mode = wal").unwrap();
+        assert!(jawnql_planner::lowering::lower_statement(&unsupported).is_err());
+    }
+
+    #[test]
+    fn rowid_pseudo_column_executes_and_without_rowid_refuses() {
+        let catalog = catalog();
+        let rows = run_sql("select rowid, name from users order by rowid", &catalog, &[users()]);
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[0][0], Value::Int(1));
+        assert_eq!(rows[3][0], Value::Int(4));
+        assert_eq!(
+            run_sql("select name from users where rowid = 2", &catalog, &[users()]),
+            vec![vec![t("bo")]]
+        );
+        assert_eq!(
+            run_sql("select rowid from users where rowid > 2 order by rowid", &catalog, &[users()]),
+            vec![vec![Value::Int(3)], vec![Value::Int(4)]]
+        );
+        assert_eq!(
+            run_sql("select * from users where rowid = 1", &catalog, &[users()]),
+            vec![vec![Value::Int(1), t("amy"), Value::Int(34), t("lyon")]]
+        );
+
+        let mut without = Catalog::new();
+        ddl(&mut without, "create table kv (k text primary key, v text) without rowid");
+        let plan = plan_sql("select rowid from kv").unwrap();
+        assert_eq!(
+            compile_plan(&plan, &without).unwrap_err().code(),
             "EXEC_UNKNOWN_COLUMN"
         );
     }
