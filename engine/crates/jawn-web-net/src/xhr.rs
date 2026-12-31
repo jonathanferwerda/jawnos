@@ -1549,6 +1549,27 @@ mod tests {
     }
 
     #[test]
+    fn xhr_async_captures_request_headers_at_send_time() {
+        let transport = ScriptedTransport::new(vec![Ok(response(200, &[], "ok"))]);
+        let requests = transport.requests();
+        let network = Network::with_transport(transport);
+        let cookies = CookieJar::new();
+        let hub = XhrHub::new();
+        hub.configure(&network, &cookies, "https://example.com/app");
+        network.queue_request_header("x-async", "yes").unwrap();
+        let id = hub.create();
+        hub.open(id, "GET", "/headers").unwrap();
+        hub.send_async(id, None, 100).unwrap();
+        network.queue_request_header("x-late", "no").unwrap();
+        let mut runtime = RecordingRuntime::new();
+
+        pump_until_state(&hub, &mut runtime, id, XhrReadyState::Done, 4).unwrap();
+        let sent = requests.lock().unwrap()[0].clone();
+        assert_eq!(sent.headers.get("x-async"), Some("yes"));
+        assert_eq!(sent.headers.get("x-late"), None);
+    }
+
+    #[test]
     fn xhr_async_fetch_runs_off_the_pump_thread_and_polls_for_results() {
         use crate::net::{HttpRequest, Transport};
 

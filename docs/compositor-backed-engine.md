@@ -7471,6 +7471,6 @@ A same-day audit of the 2026-12-28 jawn-web landings (computed-style caching v0.
 
 ### jawn-web async XHR and timer input preemption (2026-12-30, job 00000983)
 
-- **Background XHR:** `XhrHub::pump_at` moves queued async fetches off the input thread and polls completed results; `Page::next_wakeup_ms` distinguishes immediate queued/streaming pumps from `ASYNC_POLL_MS` fetch waits.
+- **Background XHR:** `XhrHub::pump_at` moves queued async fetches off the input thread and polls completed results; request headers are captured at `send_async` time. `Page::next_wakeup_ms` distinguishes immediate queued/streaming pumps from `ASYNC_POLL_MS` fetch waits.
 - **Timer preemption:** input can interrupt a long timer callback; one-shot timers are rearmed, and the JS shim retains callbacks only until non-interrupted completion.
-- **Verification:** `jawn-web-net` 162 passed, `jawn-web-shims` 20 passed, `a47_real_page` 15 passed. Live Manager `JAWN_WEB_TRACE=1` before/after measurements remain pending; see `docs/engine-a-compatibility.md`.
+- **Verification:** `jawn-web-net` 163 passed, `jawn-web-shims` 20 passed, `a47_real_page` 15 passed. Live Manager `JAWN_WEB_TRACE=1` before/after measurements remain pending; see `docs/engine-a-compatibility.md`.

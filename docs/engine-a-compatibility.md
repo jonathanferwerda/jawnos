@@ -4630,7 +4630,7 @@ open on job 00000418.
 
 ### jawn-web async XHR and timer input preemption (2026-12-30, job 00000983)
 
-- **Background XHR:** `XhrHub::pump_at` submits queued async fetches to background threads and polls completed results without holding the XHR state lock across `Network::fetch`. `needs_immediate_pump` / `needs_async_poll` let `Page::next_wakeup_ms` pump queued/streaming work immediately and poll outstanding fetches at `ASYNC_POLL_MS`.
+- **Background XHR:** `XhrHub::pump_at` submits queued async fetches to background threads and polls completed results without holding the XHR state lock across `Network::fetch`. Request headers are captured at `send_async` time so later fetches cannot consume them. `needs_immediate_pump` / `needs_async_poll` let `Page::next_wakeup_ms` pump queued/streaming work immediately and poll outstanding fetches at `ASYNC_POLL_MS`.
 - **Timer preemption:** timer callbacks use the existing runtime interrupt marker so input can preempt a long callback; interrupted one-shot timers are rearmed. The JS shim releases one-shot closures only after non-interrupted completion, preserving the existing leak fix.
-- **Verification:** `cargo test --offline --manifest-path engine/Cargo.toml -p jawn-web-net --lib` (162 passed), `-p jawn-web-shims --lib` (20 passed), and `-p jawn-web --features jawnjs --test a47_real_page` (15 passed, including slow-fetch and timer-preemption regressions).
+- **Verification:** `cargo test --offline --manifest-path engine/Cargo.toml -p jawn-web-net --lib` (163 passed), `-p jawn-web-shims --lib` (20 passed), and `-p jawn-web --features jawnjs --test a47_real_page` (15 passed, including slow-fetch and timer-preemption regressions).
 - **Live measurement:** pending. Rerun the traced Manager with `JAWN_WEB_TRACE=1` and click selector `#start_menu_toggle`; record the before/after XHR and timer timings here before closing job 00000983.
