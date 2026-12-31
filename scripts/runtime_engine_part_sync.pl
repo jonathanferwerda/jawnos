@@ -21,6 +21,12 @@
 use strict;
 use warnings;
 
+# Manifest and marker values decoded from JSON are character strings: decode
+# the manifest bytes as UTF-8 and give the outputs a UTF-8 layer so they encode
+# on the way out instead of warning "Wide character in print".
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
+
 use Digest::SHA qw(sha256_hex);
 use File::Basename qw(dirname);
 use File::Copy ();
@@ -155,7 +161,7 @@ unless ( defined $text && length $text ) {
 	print "skip: cannot read the runtime manifest ($manifest_src)\n";
 	exit 0;
 }
-my $manifest = eval { JSON::PP->new->decode($text) };
+my $manifest = eval { JSON::PP->new->utf8->decode($text) };
 unless ( ref $manifest eq 'HASH' && ref $manifest->{'parts'} eq 'HASH' ) {
 	print "skip: the runtime manifest has no parts\n";
 	exit 0;
