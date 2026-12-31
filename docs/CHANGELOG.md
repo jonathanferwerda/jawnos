@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8310 - jawnql slice 13: change-feed registry persistence in the service handlers (job 00000723)
 - v0.1.8309 - jawnql S10 (00000957 partial): dualread digest mismatch counts as drift
 - v0.1.8308 - jawnql slice 11: live-row read-back for retrieval bridge answers (job 00000716, partial)
 - v0.1.8307 - jawnql S10 (00000957 partial): bench-digest parity for pending dual-read queries

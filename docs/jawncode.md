@@ -840,6 +840,16 @@ through `ServiceCore`, `t/jawnql-service.t`, and `docs/jawnql-service.md`; the
 daemon still starts with an empty registry (persisted store wiring and the
 Perl/AgentTools call sites remain).
 
+**Change-feed registry persistence (job 00000723).** A `Commit` `Put` to
+`jawncode_index` (key = capability name, value = the row's JSONL line) upserts
+the registry and native `JawncodeFtsIndex`; a `Commit` `Delete` removes the
+capability from both; each such commit rewrites the durable
+`jawncode_index_meta` manifest row (`rows`) and `DurableHandler` rebuilds the
+registry and native index from it on open, so the `Jawncode` lookup answers
+identically after a reopen. `MemoryHandler` applies the same Put/Delete to its
+in-memory registry. Pinned by the embedded handler tests (memory Put/Delete
+and durable reopen persistence) and `t/jawnql-service.t`.
+
 The same pipeline is pinned separately by
 `scripts/jawncode_emit_registry.pl`: the checked-in
 `perl/gb/app_actions.jawncode` is the input. It compiles to the canonical

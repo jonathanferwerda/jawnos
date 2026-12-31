@@ -221,7 +221,12 @@ These bodies are after the auth prefix.
   (`SVC_BAD_FRAME` / `SVC_UNSUPPORTED`); `ServiceHandler::jawncode` has an
   `SVC_UNSUPPORTED` default and `PeerHandler` forwards it. The embedded
   handlers seed the registry from `perl/gb` source text or change-feed JSONL
-  (`jawncode_add_source`/`jawncode_apply_jsonl`/`jawncode_remove`).
+  (`jawncode_add_source`/`jawncode_apply_jsonl`/`jawncode_remove`). A `Commit`
+  `Put` to `jawncode_index` (key = capability name, value = the row's JSONL
+  line) upserts the registry and native index and rewrites the durable
+  `jawncode_index_meta` manifest (`rows`); a `Commit` `Delete` removes it from
+  both; `DurableHandler` rebuilds from that manifest on open, so the lookup
+  answers after a reopen.
 - **Power (`Power` opcode):** `[u16 spec_len][utf8 power spec]` using the
   `--power` spelling (`mains`/`ac`, `charging`, `battery`, `battery:<percent>`).
   The core calls the foreground controller: resizes the adaptive cache,

@@ -119,6 +119,8 @@ like($wire, qr/fn malformed_lookup_bodies_are_refused/, 'a crate test pins malfo
 like($transport, qr/pub fn jawncode_lookup/, 'the transport client exposes the one-call lookup');
 like($peer, qr/fn jawncode\(&mut self, payload: &\[u8\]\)/, 'PeerHandler forwards the jawncode body');
 like($embedded, qr/fn jawncode_opcode_serves_the_one_call_lookup_through_the_core/, 'a test drives Jawncode=15 through ServiceCore');
+like($embedded, qr/fn jawncode_commit_puts_and_deletes_drive_the_memory_handler_index/, 'a test pins the memory handler change-feed Put/Delete');
+like($embedded, qr/fn durable_jawncode_index_persists_change_feed_rows_and_serves_lookup_after_reopen/, 'a test pins the durable jawncode registry across reopen');
 like($lib, qr/pub fn handler_mut/, 'the core exposes its handler for embedded tools');
 like($foreground, qr/pub struct ForegroundService/, 'foreground controller is public');
 like($foreground, qr/pub struct ForegroundState/, 'foreground state is public');

@@ -671,6 +671,21 @@ opcode. Partial slice-13 progress: the daemon still starts with an empty
 capability registry (persisted store wiring and the Perl/AgentTools call sites
 remain).
 
+**Slice 13 jawncode registry persistence (2026-12-31, job 00000723, partial
+increment).** The embedded handlers now keep the capability registry in step
+with the change feed's `jawncode_index` collection: a `Commit` `Put` (key =
+capability name, value = the row's emitter JSONL spelling) upserts the row in
+the registry and native `JawncodeFtsIndex`, a `Commit` `Delete` removes it
+from both, and every `jawncode_index` commit rewrites the durable
+`jawncode_index_meta` manifest (`rows`, every row's JSONL in name order).
+`DurableHandler` rebuilds the registry and native index from that manifest on
+open (`load_jawncode_index`), so the one-call `Jawncode` lookup answers
+identically after a reopen; `MemoryHandler` applies the same Put/Delete to its
+in-memory registry. `cargo test -p jawnql-service`: 65 passed (including the
+reopen persistence test); `t/jawnql-service.t` and the contract doc pin it.
+Partial slice-13 progress: program-step execution and the Perl/AgentTools call
+sites remain.
+
 **Slice 13 native program compiler (2026-12-30, job 00000723, partial increment).** `jawnql-jawncode` now compiles `(program …)` forms too, mirroring `CapabilityLang.pm` `_cap_lang_compile_program`: `ProgramDef` (name, steps, effect, fingerprint, source, structured `when`/`every`) with `ProgramStep` calls carrying the target capability, sorted literal/`$result` args (only from an earlier top-level `let`), effect/group and fingerprint, plus `fallback`/`optional`/`retry` wrappers (branches plain calls only; `let_inside_wrapper`/`nested_wrapper`/`bad_retry_count`/`fallback_needs_two`/`unknown_result`/`missing_arg`/`unknown_arg`/`unknown_capability`/`no_steps`/`bad_program_name`/`unknown_program_step`/`duplicate_program` refused, and a program may call a capability declared later in the same source because capabilities compile first). The program effect is the least upper bound of the steps (`read` < `effect` < `write` < `compute`) and the fingerprint flag propagates from compute / `compute` / `run_command` capabilities. `compile_source(text)` returns both capabilities and programs; `compile_programs(text)` returns just programs and `ProgramDef::to_canonical()` renders the shared canonical spelling. Golden parity is pinned by `t/fixtures/jawnql-jawncode-programs.{jawncode,canonical}` (an `evening` program exercising `let`/`optional`/`fallback`/`retry`/`when`/`every` and a `morning` compute/fingerprint program) rendered by `t/jawnql-jawncode.t` from the Perl IR and by the crate test `program_fixture_matches_shared_canonical`, with refusal/effect/fingerprint tests in the crate; crate tests 29 passed, `t/jawnql-jawncode.t` 141 assertions. The closed VM runs compiled programs too: `Vm::run_program(program, caps, ctx)` checks the program's structured `when` against `VmContext`, runs each call through the same `CapabilityHost` + closed `AllowList` gate, binds top-level `let` results into later `$result` arguments, and applies `fallback`/`optional`/`retry`; `program_vm_runs_steps_with_bind_fallback_optional_and_retry` pins the call order, the bound `$result` argument and the off-condition nil. Remaining for the program path: lowering `ProgramStep` and read capabilities into query IR in the service and executing them there (fallback/optional/retry), plus the Guide/voice one-call call-site bridge.
 
 ### SQLite comparison scorecard

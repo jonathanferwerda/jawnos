@@ -303,6 +303,23 @@ const QUEUE_JOBS: &str = "minion_jobs";
 const QUEUE_META: &str = "minion_meta";
 const QUEUE_ASSISTANTS: &str = "minion_assistants";
 
+/// The capability registry collection whose committed rows the handlers
+/// mirror into their native jawncode index (the change-feed Put/Delete).
+const JAWNCODE_INDEX: &str = "jawncode_index";
+/// The durable manifest collection holding every registry row's JSONL.
+const JAWNCODE_META: &str = "jawncode_index_meta";
+const JAWNCODE_MANIFEST_KEY: &str = "rows";
+
+/// Every registry row as the emitter/change-feed JSONL spelling, in name
+/// order — the durable manifest a reopen rebuilds the registry from.
+fn jawncode_manifest_jsonl(index: &crate::jawncode::JawncodeIndex) -> String {
+    let rows = index.registry().rows();
+    rows.iter()
+        .map(|row| row.to_json_line())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// An in-memory embedded handler: same wire bodies, no disk, for tests and
 /// the simulator.
 #[derive(Debug, Default)]
@@ -396,9 +413,19 @@ impl ServiceHandler for MemoryHandler {
     fn commit(&mut self, payload: &[u8]) -> Result<u64, ServiceError> {
         match decode_request(payload)? {
             Request::Put { table, key, value } => {
+                if table == JAWNCODE_INDEX {
+                    let text = std::str::from_utf8(&value)
+                        .map_err(|_| bad("jawncode_index row is not UTF-8 JSONL"))?;
+                    self.jawncode
+                        .apply_jsonl_native(text, &mut self.jawncode_fts)
+                        .map_err(|e| ServiceError::Handler(e.to_string()))?;
+                }
                 self.rows.insert((table, key), value);
             }
             Request::Delete { table, key } => {
+                if table == JAWNCODE_INDEX {
+                    self.jawncode.remove_native(&key, &mut self.jawncode_fts);
+                }
                 self.rows.remove(&(table, key));
             }
             _ => return Err(bad("a commit body must be a put or delete")),
@@ -459,14 +486,16 @@ impl DurableHandler {
         options: DurableOptions,
     ) -> Result<Self, DurableError> {
         let store = DurableTxnStore::open_or_create(path, house_key.as_bytes(), options)?;
-        Ok(DurableHandler {
+        let mut handler = DurableHandler {
             store,
             house_key,
             queries: 0,
             commits: 0,
             jawncode: crate::jawncode::JawncodeIndex::new(),
             jawncode_fts: jawnql_fts::jawncode_fts::JawncodeFtsIndex::new(),
-        })
+        };
+        handler.load_jawncode_index();
+        Ok(handler)
     }
 
     /// Open or create the encrypted database at `path` with the house key.
@@ -486,6 +515,41 @@ impl DurableHandler {
     /// The underlying durable store (read-only).
     pub fn store(&self) -> &DurableTxnStore {
         &self.store
+    }
+
+    /// Rebuild the capability registry and native index from the durable
+    /// `jawncode_index_meta` manifest row (run on open).
+    fn load_jawncode_index(&mut self) {
+        let mut txn = self.store.begin(Isolation::Snapshot);
+        if let Some(bytes) = self.store.get(&mut txn, JAWNCODE_META, JAWNCODE_MANIFEST_KEY) {
+            if let Ok(text) = String::from_utf8(bytes) {
+                if !text.trim().is_empty() {
+                    let _ = self.jawncode.apply_jsonl_native(&text, &mut self.jawncode_fts);
+                }
+            }
+        }
+    }
+
+    /// Keep the capability registry and native index in step with a committed
+    /// `jawncode_index` row (the change-feed Put/Delete).
+    fn apply_jawncode_commit(
+        &mut self,
+        key: &str,
+        value: Option<&[u8]>,
+    ) -> Result<(), ServiceError> {
+        match value {
+            Some(bytes) => {
+                let text = std::str::from_utf8(bytes)
+                    .map_err(|_| bad("jawncode_index row is not UTF-8 JSONL"))?;
+                self.jawncode
+                    .apply_jsonl_native(text, &mut self.jawncode_fts)
+                    .map_err(|e| ServiceError::Handler(e.to_string()))?;
+            }
+            None => {
+                self.jawncode.remove_native(key, &mut self.jawncode_fts);
+            }
+        }
+        Ok(())
     }
 
     /// Seed the native jawncode index from registry source text (the
@@ -968,9 +1032,15 @@ impl ServiceHandler for DurableHandler {
             _ => return Err(bad("a commit body must be a put or delete")),
         };
         let mut txn = self.store.begin(Isolation::Snapshot);
-        match value {
-            Some(value) => self.store.put(&mut txn, &table, &key, value),
+        match &value {
+            Some(value) => self.store.put(&mut txn, &table, &key, value.clone()),
             None => self.store.delete(&mut txn, &table, &key),
+        }
+        if table == JAWNCODE_INDEX {
+            self.apply_jawncode_commit(&key, value.as_deref())?;
+            let manifest = jawncode_manifest_jsonl(&self.jawncode);
+            self.store
+                .put(&mut txn, JAWNCODE_META, JAWNCODE_MANIFEST_KEY, manifest.into_bytes());
         }
         let id: CommitId = self.store.commit_txn(txn).map_err(map_durable)?;
         self.commits += 1;
@@ -1269,6 +1339,209 @@ mod tests {
             ))
             .unwrap();
         assert_eq!(denied.opcode, Opcode::Error);
+    }
+
+    #[test]
+    fn jawncode_commit_puts_and_deletes_drive_the_memory_handler_index() {
+        const SOURCE: &str = r#"
+(define-capability (notes_search)
+  (words "search notes by text")
+  (desc "search notes by text")
+  (effect :read)
+  (group :records)
+  (route "/manager/notes/search")
+  (method "get")
+  (surfaces :voice :guide)
+  (returns "matching notes")
+  (does (app "notes" "search" (query $query)))
+  (slots (query string "the words" required "what to search for"))
+)
+"#;
+        let line = jawnql_jawncode::CapabilityRegistry::from_sources(&[SOURCE])
+            .unwrap()
+            .get("notes_search")
+            .unwrap()
+            .to_json_line();
+        let mut core = ServiceCore::new(MemoryHandler::new(), 29);
+        let (session, token) = hello(&mut core);
+        let mut request = crate::jawncode_wire::JawncodeLookupRequest::new("search notes");
+        request.app = Some("notes".into());
+
+        let put = Frame::new(
+            Opcode::Commit,
+            2,
+            authenticated_body(
+                session,
+                &token,
+                &encode_put(JAWNCODE_INDEX, "notes_search", line.as_bytes()),
+            ),
+        );
+        assert_eq!(core.handle(&put).unwrap().opcode, Opcode::Result);
+        let reply = core
+            .handle(&Frame::new(
+                Opcode::Jawncode,
+                3,
+                authenticated_body(
+                    session,
+                    &token,
+                    &crate::jawncode_wire::encode_jawncode_lookup(&request),
+                ),
+            ))
+            .unwrap();
+        let hit = crate::jawncode_wire::decode_jawncode_reply(&reply.payload)
+            .unwrap()
+            .expect("a hit after the change-feed put");
+        assert_eq!(hit.name, "notes_search");
+
+        let del = Frame::new(
+            Opcode::Commit,
+            4,
+            authenticated_body(session, &token, &encode_delete(JAWNCODE_INDEX, "notes_search")),
+        );
+        assert_eq!(core.handle(&del).unwrap().opcode, Opcode::Result);
+        let reply = core
+            .handle(&Frame::new(
+                Opcode::Jawncode,
+                5,
+                authenticated_body(
+                    session,
+                    &token,
+                    &crate::jawncode_wire::encode_jawncode_lookup(&request),
+                ),
+            ))
+            .unwrap();
+        assert!(crate::jawncode_wire::decode_jawncode_reply(&reply.payload)
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn durable_jawncode_index_persists_change_feed_rows_and_serves_lookup_after_reopen() {
+        const SOURCE: &str = r#"
+(define-capability (mailbox_count_threads)
+  (words "count threads in a folder")
+  (desc "count threads in a folder")
+  (effect :read)
+  (group :comms)
+  (route "/manager/mailbox/count")
+  (method "get")
+  (surfaces :voice :guide)
+  (returns "the count, spoken")
+  (does (app "mailbox" "count_threads" (folder $folder)))
+  (slots (folder string "which folder" required "which folder"))
+)
+"#;
+        let path = temp_path("jawncode-registry");
+        let key = [13u8; 32];
+        let line = jawnql_jawncode::CapabilityRegistry::from_sources(&[SOURCE])
+            .unwrap()
+            .get("mailbox_count_threads")
+            .unwrap()
+            .to_json_line();
+        let mut request =
+            crate::jawncode_wire::JawncodeLookupRequest::new("how many threads in my inbox");
+        request.surface = Some("voice".into());
+
+        {
+            let mut core =
+                ServiceCore::new(DurableHandler::open_default(&path, &key).unwrap(), 17);
+            let (session, token) = hello(&mut core);
+            let put = Frame::new(
+                Opcode::Commit,
+                2,
+                authenticated_body(
+                    session,
+                    &token,
+                    &encode_put(JAWNCODE_INDEX, "mailbox_count_threads", line.as_bytes()),
+                ),
+            );
+            assert_eq!(core.handle(&put).unwrap().opcode, Opcode::Result);
+            let reply = core
+                .handle(&Frame::new(
+                    Opcode::Jawncode,
+                    3,
+                    authenticated_body(
+                        session,
+                        &token,
+                        &crate::jawncode_wire::encode_jawncode_lookup(&request),
+                    ),
+                ))
+                .unwrap();
+            let hit = crate::jawncode_wire::decode_jawncode_reply(&reply.payload)
+                .unwrap()
+                .expect("a hit before reopen");
+            assert_eq!(hit.name, "mailbox_count_threads");
+        }
+
+        // Reopening rebuilds the registry and the native index from the
+        // durable jawncode_index_meta manifest row.
+        {
+            let mut core =
+                ServiceCore::new(DurableHandler::open_default(&path, &key).unwrap(), 19);
+            let (session, token) = hello(&mut core);
+            let reply = core
+                .handle(&Frame::new(
+                    Opcode::Jawncode,
+                    2,
+                    authenticated_body(
+                        session,
+                        &token,
+                        &crate::jawncode_wire::encode_jawncode_lookup(&request),
+                    ),
+                ))
+                .unwrap();
+            let hit = crate::jawncode_wire::decode_jawncode_reply(&reply.payload)
+                .unwrap()
+                .expect("a hit after reopen");
+            assert_eq!(hit.name, "mailbox_count_threads");
+
+            let del = Frame::new(
+                Opcode::Commit,
+                3,
+                authenticated_body(
+                    session,
+                    &token,
+                    &encode_delete(JAWNCODE_INDEX, "mailbox_count_threads"),
+                ),
+            );
+            assert_eq!(core.handle(&del).unwrap().opcode, Opcode::Result);
+            let reply = core
+                .handle(&Frame::new(
+                    Opcode::Jawncode,
+                    4,
+                    authenticated_body(
+                        session,
+                        &token,
+                        &crate::jawncode_wire::encode_jawncode_lookup(&request),
+                    ),
+                ))
+                .unwrap();
+            assert!(crate::jawncode_wire::decode_jawncode_reply(&reply.payload)
+                .unwrap()
+                .is_none());
+        }
+
+        // The delete is durable: a third open has no capability.
+        {
+            let mut core =
+                ServiceCore::new(DurableHandler::open_default(&path, &key).unwrap(), 23);
+            let (session, token) = hello(&mut core);
+            let reply = core
+                .handle(&Frame::new(
+                    Opcode::Jawncode,
+                    2,
+                    authenticated_body(
+                        session,
+                        &token,
+                        &crate::jawncode_wire::encode_jawncode_lookup(&request),
+                    ),
+                ))
+                .unwrap();
+            assert!(crate::jawncode_wire::decode_jawncode_reply(&reply.payload)
+                .unwrap()
+                .is_none());
+        }
+        let _ = fs::remove_file(&path);
     }
 
     #[test]
