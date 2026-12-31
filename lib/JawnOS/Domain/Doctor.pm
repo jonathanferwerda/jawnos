@@ -249,8 +249,18 @@ sub doctor_salvage_table {
 	# schema may be ahead of it.
 	my $exists = eval { $ndb->query('select 1 from old.sqlite_master where type = ? and name = ?', 'table', $table)->arrays->[0] };
 	return unless $exists;
-	my $count = sub { eval { $ndb->query('select count(*) from main.' . $ident)->arrays->[0]->[0] } || 0 };
-	my $before = $count->();
+	# A damaged source b-tree read into an indexed table can leave the target's
+	# indexes corrupt when a unique key conflicts: a table whose unique index was
+	# damaged held duplicate keys, and the rebuild's fresh file failed its own
+	# integrity check (2026-12-31). Copy into a constraint-free staging table
+	# first, then merge the healthy rows into the real table, where a duplicate
+	# key is skipped instead of corrupting the fresh file.
+	eval { $ndb->query('drop table if exists stage.' . $ident) };
+	my $staged = eval { $ndb->query('create table stage.' . $ident . ' as select * from old.' . $ident . ' where 0'); 1 };
+	return unless $staged;
+	my $count = sub { eval { $ndb->query('select count(*) from stage.' . $ident)->arrays->[0]->[0] } || 0 };
+	my $main_count = sub { eval { $ndb->query('select count(*) from main.' . $ident)->arrays->[0]->[0] } || 0 };
+	my $before = $main_count->();
 	# The count is taken from the table itself first: a corrupt index must not
 	# decide how many rows the table has. If the table scan fails, the plain
 	# count may still answer from an index.
@@ -266,9 +276,9 @@ sub doctor_salvage_table {
 	# rows before a damaged page and stop there; those rows are valid, so nothing
 	# is rolled back. Whatever is still missing is walked again below.
 	eval {
-		$ndb->query('insert into main.' . $ident . ' select * from old.' . $ident . ' not indexed')->rows;
+		$ndb->query('insert into stage.' . $ident . ' select * from old.' . $ident . ' not indexed')->rows;
 	};
-	my $incomplete = $known_count ? ($count->() < $before + $old_count) : 1;
+	my $incomplete = $known_count ? ($count->() < $old_count) : 1;
 	$incomplete and do {
 		# Named apps are the cheapest partition: the app index can skip the
 		# page the full scan could not read.
@@ -277,7 +287,7 @@ sub doctor_salvage_table {
 			my $apps = eval { $ndb->query('select distinct app from old.' . $ident)->arrays } || [];
 			foreach my $row ( @{$apps} ) {
 				eval {
-					$ndb->query('insert or ignore into main.' . $ident
+					$ndb->query('insert into stage.' . $ident
 						. ' select * from old.' . $ident . ' where app is ?', $row->[0])->rows;
 				};
 			}
@@ -303,11 +313,18 @@ sub doctor_salvage_table {
 		# The walk carries a budget; spending it marks the table truncated
 		# instead of letting the repair hang.
 		my $budget = { left => 20_000 };
-		&doctor_salvage_range($ndb, $ident, $bounds->[0], $bounds->[1], \$lost, $budget)
+		&doctor_salvage_range($ndb, $ident, $bounds->[0], $bounds->[1], \$lost, $budget, 'stage')
 			if $bounds && defined $bounds->[0] && defined $bounds->[1];
 		$truncated = 1 if $budget->{'left'} <= 0;
 	};
-	my $after = $count->();
+	# Move the healthy staged rows into the real table. A duplicate unique key
+	# from the damaged source is skipped here, so the fresh file's indexes stay
+	# consistent.
+	eval {
+		$ndb->query('insert or ignore into main.' . $ident . ' select * from stage.' . $ident)->rows;
+	};
+	eval { $ndb->query('drop table if exists stage.' . $ident) };
+	my $after = $main_count->();
 	push @{$report}, {
 		table => $table,
 		before => $old_count,
@@ -319,8 +336,9 @@ sub doctor_salvage_table {
 }
 
 sub doctor_salvage_range {
-	my ($ndb, $ident, $lo, $hi, $lost, $budget) = @_;
+	my ($ndb, $ident, $lo, $hi, $lost, $budget, $dest) = @_;
 	$budget ||= { left => 20_000 };
+	$dest = 'main' unless defined $dest && length $dest;
 	return unless defined $lo && defined $hi && $lo <= $hi;
 	# A range that cannot be read splits in two, so an engine that refuses
 	# every width costs one visit per rowid. The budget keeps a bound the
@@ -333,10 +351,10 @@ sub doctor_salvage_range {
 	# that cannot be read is split instead of copied.
 	my $readable = eval { $ndb->query('select rowid from old.' . $ident . ' not indexed where rowid between ? and ?', $lo, $hi)->arrays; 1 };
 	if ($readable) {
-		my $count = sub { eval { $ndb->query('select count(*) from main.' . $ident)->arrays->[0]->[0] } || 0 };
+		my $count = sub { eval { $ndb->query('select count(*) from ' . $dest . '.' . $ident)->arrays->[0]->[0] } || 0 };
 		my $before = $count->();
 		eval {
-			$ndb->query('insert or ignore into main.' . $ident
+			$ndb->query('insert or ignore into ' . $dest . '.' . $ident
 				. ' select * from old.' . $ident . ' not indexed where rowid between ? and ?', $lo, $hi)->rows;
 		};
 		return if $count->() > $before;
@@ -346,8 +364,8 @@ sub doctor_salvage_range {
 		return;
 	}
 	my $mid = int(($lo + $hi) / 2);
-	&doctor_salvage_range($ndb, $ident, $lo, $mid, $lost, $budget);
-	&doctor_salvage_range($ndb, $ident, $mid + 1, $hi, $lost, $budget);
+	&doctor_salvage_range($ndb, $ident, $lo, $mid, $lost, $budget, $dest);
+	&doctor_salvage_range($ndb, $ident, $mid + 1, $hi, $lost, $budget, $dest);
 	return;
 }
 
@@ -464,6 +482,25 @@ sub doctor_salvage {
 		$out->{'error'} = 'could not attach the old database: ' . $reason;
 		return $out;
 	}
+	# The staging database holds unconstrained copies of each table so a read
+	# from a damaged source never writes into an indexed table (see
+	# doctor_salvage_table). A file in the temporary directory, not memory, keeps
+	# the largest tables off the process heap.
+	my $stagedb = "$temp/stage.db";
+	my $staged_ok = eval {
+		require DBI;
+		my $sdbh = DBI->connect('dbi:SQLite:dbname=' . $stagedb, '', '', {
+			RaiseError => 1, PrintError => 0, AutoCommit => 1,
+		});
+		$sdbh->disconnect;
+		$ndb->query('attach database ' . &doctor_sql_string($stagedb) . ' as stage');
+		1;
+	};
+	unless ($staged_ok) {
+		my $reason = $@ =~ s/\s+/ /gr;
+		$out->{'error'} = 'could not attach the staging database: ' . $reason;
+		return $out;
+	}
 
 	my $tables = eval {
 		$ndb->query(q{select name from main.sqlite_master where type = 'table' and name not like 'sqlite\_%' escape '\' order by name})->arrays;
@@ -530,6 +567,7 @@ sub doctor_salvage {
 		}
 	}
 	eval { $ndb->query('detach database old') };
+	eval { $ndb->query('detach database stage') };
 
 	# Rebuild the indexes with the engine the app uses, so the engine's own
 	# integrity check accepts the result. The sqlite3 binary may keep its own

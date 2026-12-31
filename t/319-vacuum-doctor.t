@@ -8,7 +8,10 @@
 #            copying a row, and salvages a table whose page cannot be read into a
 #            fresh database while keeping a copy of the original.
 #            A rowid range the engine cannot read is walked under a budget, so a
-#            bound invented by a damaged page cannot keep the repair running.
+#            bound invented by a damaged page cannot keep the repair running. The
+#            salvage stages rows in a constraint-free database before the indexed
+#            copy, so duplicate keys a damaged unique index let in collapse to
+#            one row and the fresh indexes stay consistent.
 
 use strict;
 use warnings;
@@ -319,6 +322,36 @@ SKIP: {
 		'the external-content FTS index is rebuilt');
 	is($fdb->query(q{select count(*) from plain_fts where plain_fts match 'first'})->arrays->[0][0], 1,
 		'the self-contained FTS index is copied');
+}
+
+# A damaged source can hold duplicate rows for a key the fresh schema declares
+# unique: its unique index was damaged before the salvage. Copying such rows
+# straight from the damaged source into the indexed fresh table left that
+# table's own indexes inconsistent (2026-12-31: a 130k-row power_bucket with
+# duplicate uuids); staging without constraints first and merging with a
+# duplicate key skipped keeps the fresh table and its indexes consistent.
+{
+	my ($src, $main, $stage) = ("$dir/dup-src.db", "$dir/dup-main.db", "$dir/dup-stage.db");
+	unlink $src, $main, $stage;
+	my $sdb = DBI->connect("dbi:SQLite:dbname=$src", '', '', { RaiseError => 1, PrintError => 0, AutoCommit => 1 });
+	$sdb->do('create table u(uuid text, v text)');
+	$sdb->do(q{insert into u values ('a','1'),('a','2'),('b','3'),('b','4'),('c','5')});
+	$sdb->disconnect;
+	my $msql = Mojo::SQLite->new('sqlite:' . $main, sqlite_use_immediate_transaction => 0);
+	$msql->options({ AutoCommit => 1 });
+	my $mdb = $msql->db;
+	$mdb->query('create table u(uuid text unique, v text)');
+	$mdb->query('create index i on u(cast(v as integer))');
+	$mdb->query('attach database ' . &subs::doctor_sql_string($src) . ' as old');
+	$mdb->query('attach database ' . &subs::doctor_sql_string($stage) . ' as stage');
+	my @rep;
+	&subs::doctor_salvage_table($mdb, 'u', \@rep);
+	is($mdb->query('select count(*) from main.u')->arrays->[0][0], 3,
+		'a duplicate key in the source collapses to one row');
+	is($mdb->query('pragma integrity_check')->arrays->[0][0], 'ok',
+		'the fresh table and its unique index are consistent');
+	is($rep[0]{'copied'}, 3, 'the report counts the unique rows kept');
+	is($rep[0]{'lost'}, 0, 'no row is counted lost');
 }
 
 # A range the engine refuses at every width costs one visit per rowid, so a
