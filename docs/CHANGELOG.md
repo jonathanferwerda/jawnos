@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8182 - jawnql-planner: record index COLLATE/DESC metadata in the catalog (jawnql slice 3, job 00000785)
 - v0.1.8181 - jawnql slice 6: handler-held zeroizing house key, KeyHolder moves into DurableHandler (job 00000783, partial)
 - v0.1.8180 - device bridge ui.open: scriptable JawnOS UI launch in the chosen web engine (default jawn-web -> JawnNativeWebActivity, webview -> JawnWebViewActivity); A8.1 device unblock (job 00000918) Jawn-Job: 00000918
 - v0.1.8179 - utility: persistent line bridge mode (Slice F7, job 00000922)

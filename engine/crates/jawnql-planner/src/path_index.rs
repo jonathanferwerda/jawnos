@@ -209,6 +209,8 @@ impl PathIndexSpec {
                 .iter()
                 .map(|path| format!("{}->{}", self.column, path))
                 .collect(),
+            descending: vec![false; self.paths.len()],
+            collations: vec![None; self.paths.len()],
             kind: self.index_kind(),
             predicate: self.partial.as_ref().map(|partial| match partial {
                 PartialCondition::Exists { column, path } => {

@@ -266,6 +266,13 @@ fn validate_index(index: &IndexDef) -> Result<(), CatalogError> {
             "index keys must be non-empty".to_string(),
         ));
     }
+    if index.descending.len() != index.columns.len()
+        || index.collations.len() != index.columns.len()
+    {
+        return Err(CatalogError::InvalidIndex(
+            "index descending/collations metadata must be parallel to columns".to_string(),
+        ));
+    }
     Ok(())
 }
 
@@ -410,6 +417,10 @@ fn choose_index(
     let mut order_prefix = 0;
     while order_prefix < order.len() && equality_prefix + order_prefix < index.columns.len() {
         if order[order_prefix].expr != key_exprs[equality_prefix + order_prefix] {
+            break;
+        }
+        // A descending index key only serves a DESC ordering on that key.
+        if index.descending.get(equality_prefix + order_prefix) != Some(&order[order_prefix].desc) {
             break;
         }
         order_prefix += 1;
@@ -651,6 +662,8 @@ mod tests {
             name: name.to_string(),
             table: "items".to_string(),
             columns: columns.iter().map(|column| column.to_string()).collect(),
+            descending: vec![false; columns.len()],
+            collations: vec![None; columns.len()],
             kind: IndexKind::BTree,
             predicate: None,
         }

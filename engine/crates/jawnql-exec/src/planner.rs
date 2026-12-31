@@ -959,6 +959,8 @@ mod tests {
                 name: "items_ab".to_string(),
                 table: "items".to_string(),
                 columns: vec!["a".to_string(), "b".to_string()],
+                descending: vec![false, false],
+                collations: vec![None, None],
                 kind: IndexKind::BTree,
                 predicate: None,
             })

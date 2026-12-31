@@ -105,10 +105,14 @@ pub fn apply_ddl(catalog: &mut Catalog, statement: &SqlStatement) -> Result<(), 
             }
             let mut expression = false;
             let mut columns = Vec::with_capacity(create.columns.len());
+            let mut descending = Vec::with_capacity(create.columns.len());
+            let mut collations = Vec::with_capacity(create.columns.len());
             for indexed in &create.columns {
-                let (key, is_expression) = lower_index_key(indexed)?;
+                let (key, is_expression, desc, collate) = lower_index_key(indexed)?;
                 expression |= is_expression;
                 columns.push(key);
+                descending.push(desc);
+                collations.push(collate);
             }
             let kind = if expression {
                 IndexKind::Expression
@@ -129,6 +133,8 @@ pub fn apply_ddl(catalog: &mut Catalog, statement: &SqlStatement) -> Result<(), 
                     name: create.name.clone(),
                     table: create.table.clone(),
                     columns,
+                    descending,
+                    collations,
                     kind,
                     predicate,
                 })
@@ -183,18 +189,14 @@ fn lower_column_def(column: &SqlColumnDef) -> Result<ColumnDef, LowerError> {
     })
 }
 
-fn lower_index_key(indexed: &IndexedColumn) -> Result<(String, bool), LowerError> {
-    if indexed.collate.is_some()
-        || matches!(indexed.direction, Some(SortDirection::Desc))
-    {
-        return Err(unsupported("index COLLATE/DESC metadata"));
-    }
+fn lower_index_key(indexed: &IndexedColumn) -> Result<(String, bool, bool, Option<String>), LowerError> {
+    let desc = matches!(indexed.direction, Some(SortDirection::Desc));
     let is_expression = !matches!(indexed.expr, SqlExpr::Column { .. });
     let key = match &indexed.expr {
         SqlExpr::Column { name, .. } => name.clone(),
         expr => expr_to_sql_text(expr)?,
     };
-    Ok((key, is_expression))
+    Ok((key, is_expression, desc, indexed.collate.clone()))
 }
 
 fn expr_to_sql_text(expr: &SqlExpr) -> Result<String, LowerError> {
@@ -1068,6 +1070,23 @@ mod tests {
         assert!(catalog.table("items").is_none());
         assert_eq!(catalog.table("items_new").unwrap().name, "items_new");
         assert_eq!(catalog.index("items_a").unwrap().table, "items_new");
+    }
+
+    #[test]
+    fn records_index_collate_and_desc_metadata() {
+        let mut catalog = Catalog::new();
+        let create = parse_statement("create table items (a integer, b text)").unwrap();
+        apply_ddl(&mut catalog, &create).unwrap();
+        let index = parse_statement(
+            "create unique index items_b_desc on items (b collate nocase desc, a asc)",
+        )
+        .unwrap();
+        apply_ddl(&mut catalog, &index).unwrap();
+        let idx = catalog.index("items_b_desc").unwrap();
+        assert_eq!(idx.columns, vec!["b", "a"]);
+        assert_eq!(idx.descending, vec![true, false]);
+        assert_eq!(idx.collations, vec![Some("nocase".to_string()), None]);
+        assert_eq!(idx.kind, IndexKind::Unique);
     }
 
     #[test]

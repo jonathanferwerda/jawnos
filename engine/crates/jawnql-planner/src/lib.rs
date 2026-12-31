@@ -234,11 +234,15 @@ pub enum IndexKind {
 }
 
 /// Catalog index definition; `predicate` is the partial-index WHERE (text for now).
+/// `descending` and `collations` are parallel to `columns` (one entry per key,
+/// `None` collation = the default binary collation).
 #[derive(Debug, Clone, PartialEq)]
 pub struct IndexDef {
     pub name: String,
     pub table: String,
     pub columns: Vec<String>,
+    pub descending: Vec<bool>,
+    pub collations: Vec<Option<String>>,
     pub kind: IndexKind,
     pub predicate: Option<String>,
 }
@@ -419,6 +423,8 @@ mod ir_tests {
             name: "i".to_string(),
             table: "t".to_string(),
             columns: vec!["a".to_string(), "b".to_string()],
+            descending: vec![false, true],
+            collations: vec![None, Some("nocase".to_string())],
             kind: IndexKind::Unique,
             predicate: None,
         };

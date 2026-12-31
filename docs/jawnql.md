@@ -827,6 +827,18 @@ with no gate regression; the cutover gate compares the live house snapshot befor
   grammar change: `ddl_constraint_battery_shapes_are_pinned` brings the
   dialect suite to 6 tests.
 
+- **Slice 3 index COLLATE/DESC metadata increment (2026-12-30, job 00000785):**
+  catalog `IndexDef` now records per-key `descending` and `collations`
+  (parallel to `columns`, validated by `Catalog::create_index`);
+  `apply_ddl` lowers parser `IndexedColumn` direction/collate into them
+  instead of refusing `COLLATE`/`DESC` index metadata. Path-index
+  definitions render plain ascending, default-collation keys.
+  `Catalog::select_index` only credits an index with an ordering prefix
+  when the key direction matches the query's `ORDER BY` direction;
+  collation-aware key comparison in execution remains future work (the
+  executor still applies the residual predicate). Planner passes 34 unit
+  tests (new `records_index_collate_and_desc_metadata`), executor 39.
+
 - **Slice 3 bench remainder (2026-12-30, job 00000899):** `jawnql bench --db PATH --queries FILE
   --profile NAME --repeat N --writes N --json` (`engine/crates/jawnql-cli/src/bench.rs` ->
   `engine/crates/jawnql-bench/src/bench.rs`) emits the `jawnql-bench/1` document the scorecard
