@@ -5,6 +5,9 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8289 - docs/runtime-parts: record the runtime_engine_part_sync UTF-8 output layer
+- runtime_engine_part_sync: UTF-8 output layer for decoded manifest text
+- claims board: cut the poll CPU on the laptop/dev pair - /manager/intelligence/claims sends sig; a matching signature answers   changed:0 with no HTML and no template render, a changed board renders   once per signature (+ language) per worker, and the 15 s poll is a   fallback beside the relay websocket push. - the live board prefers the relayed snapshot (accepted up to 120 s old)   and memoises its decode by path/inode, so the laptop stops dialling   claims_source every poll; a long-silent snapshot falls back to the host. - intelligence_person_messages is memoised by a digest of the message,   names and state files (~0.7 s JSON decode per poll -> ~20 ms); the   claim/job/team tokens include the file inode; the job listing is memoed   by the jobs token so a claim or message edit does not re-parse 950 jobs. - agent_jobs.pl list reads the job files once under the board lock and   reconciles stale jobs on that same decoded list (~1.95 s -> ~1.25 s). - docs/AGENTS-concurrency.md records the poll/push/caching rules. Jawn-Job: 985
 - v0.1.8288 - jawnql S9: accepted reason for the jawnql_query.pl UTF-8 layer branch
 - jawnql S9: declare UTF-8 output layer in scripts/jawnql_query.pl (unblocks t/2289)
 - v0.1.8287 - Keep the claims/jobs board current: read inline Jawn-Job markers on landed commits

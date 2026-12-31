@@ -130,7 +130,9 @@ the `.pmtiles` archive the house serves at `/manager/travel/basemap`. The
   when it differs from `.jawnrt-part-engine` (sha256/size checked, stale
   `provides` removed, marker rewritten). The phone cannot compile the rust
   engines; the builder box does (`scripts/mobile_build.pl`), and this is the
-  phone's post-pull pickup so it does not wait for an app restart.
+  phone's post-pull pickup so it does not wait for an app restart. Its
+  manifest values are decoded as UTF-8 and printed through a UTF-8
+  STDOUT/STDERR layer (the `t/2289` utf8-output-audit requirement).
 * `JawnRuntime` keeps reading `abi[abiName]` and the `.jawnrt-version` marker.
 For parts:
 
