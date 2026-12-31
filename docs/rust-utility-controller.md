@@ -79,13 +79,16 @@ path stays authoritative and byte-identical when the flag is off.
   else `engine/target/debug/jawn-utility`.
 - **What runs:** each tick `utility_runner` builds a JSON-safe copy of the
   machine row with the caller-policy overrides applied (`git_sync` cadence,
-  navigation pace, phone-saver stretch), calls `plan`, and uses its
-  `selected`/`pending` plus per-job `effective_seconds`/`due_ms` to drive the
-  same start decisions and update `%utility_slots` (the clock-step-back clamp
-  and `remote_machine_sync` nudge stay in Perl). After a job finishes it calls
-  `apply-run` and copies the stamped fields (`last_attempt`, `last_run`,
-  `last_runtime`, `last_cpu`, `last_runtimes`, `last_cpus`, `runtime_avg`,
-  `cpu_avg`, `last_effect`) back into the row.
+  navigation pace, phone-saver stretch), calls `plan`, and takes its per-job
+  `effective_seconds`/`due_ms` to update `%utility_slots` (the clock-step-back
+  clamp and `remote_machine_sync` nudge stay in Perl). The pass cap, the
+  sorted visit order and the gate-verdict slot refund stay in Perl too: the
+  plan's `selected`/`pending` is capped without knowing a watcher returns its
+  slot, so gating on it would delay a job the Perl loop starts in the same
+  tick after a refund. After a job finishes it calls `apply-run` and copies
+  the stamped fields (`last_attempt`, `last_run`, `last_runtime`, `last_cpu`,
+  `last_runtimes`, `last_cpus`, `runtime_avg`, `cpu_avg`, `last_effect`) back
+  into the row.
 - **Fallback:** with the flag off, or on a missing/non-zero binary, bad JSON
   or a `plan`/`apply-run` error, the runner logs once and runs the existing
   Perl loop unchanged without stopping a job.
@@ -352,10 +355,14 @@ migrations and each job's status when the flag is on (`misc/utility_rust_core`
   `clothesline`, `navigation`, `merge_defaults` and (when a legacy row exists)
   `inherit`. The response's mutated job fields are copied into the live row in
   place, keeping the row's subroutine CODE refs and hash identity (so the
-  aliased `%gb::timeouts` tree keeps working). `__settings.last_change` is
-  stamped exactly when the Perl path stamps it (relay ungroup, clothesline,
-  inherit), and `$dirty` is set when anything moved. The Perl migration block
-  runs only when the core did not run.
+  aliased `%gb::timeouts` tree keeps working). The Perl order is preserved:
+  a job added by `merge_defaults` takes its value from the defaults, and the
+  pristine `inherit` is applied only when neither `relay_ungroup` nor
+  `clothesline` fired in the same call (Perl checks `last_change` after those
+  migrations have stamped it). `__settings.last_change` is stamped exactly when
+  the Perl path stamps it (relay ungroup, clothesline, inherit), and `$dirty`
+  is set when anything moved. The Perl migration block runs only when the core
+  did not run.
 - **Device-row prune** (`utility_rust_prune`) calls the adopt `prune` op with a
   JSON-safe copy of the controls tree and deletes the removed device-type rows
   from the live tree; the Perl prune runs only when the core did not run.
@@ -378,3 +385,35 @@ the live CODE ref; pristine inherit with and without a legacy row; prune deletes
 the device rows; status good/bad; a missing binary falls back and notes once;
 source pins for the `utility_controller` call sites). Live parity check:
 `perl scripts/jawn_utility_audit.pl --db database/jawnos.db --json` (read-only).
+
+## Differential parity and measured cost (t/2319)
+
+`t/2319-utility-controller-differential.t` drives the real staged binary and
+compares the Rust cutover with the Perl controller for every utility job:
+
+- the planner over all 34 default jobs plus the fractional `websocket` job under
+  five policy variants (base, phone saver, sync cadence + navigation pace,
+  peer nudge, all combined): every job's `interval_seconds`,
+  `effective_seconds`, `anchor_ms`, `due_ms`, `due` and the `selected`/`pending`
+  lists match Perl in order;
+- the `adopt` migrations on a pristine row and on an edited row match the Perl
+  migrations byte for byte (canonical JSON of the migrated row and stamp);
+- twelve runner ticks over the full job set (gate-verdict watchers, a failing
+  job, pass cap 2, phase-offset anchors) produce an identical tick history
+  (started job list and every row stamp/window) and identical `%utility_slots`
+  with the flag on as with it off;
+- the fingerprint over the full row matches.
+
+Measured on dev over the 34-job row (JSON bridge child, `perl` 5.38, idle box):
+
+| piece | Perl in-process | Rust bridge | ratio |
+|---|---|---|---|
+| `plan` per tick | ~0.35 ms | ~2.5 ms | ~7x |
+| per-tick cutover (`plan` + `adopt` row + 29 whole-second `status` calls) | ~0.30 ms | ~6.2 ms | ~21x |
+
+So the cutover is exact but not yet cheaper: the cost is the per-tick JSON
+round trips (the row encoded twice plus one small call per status), not the
+model. The flag stays opt-in; for better CPU/time the follow-up is a compact
+single-call protocol (send the row only when it changes or batch plan + status
+into one line) or an in-process FFI binding — either can bring the tick under
+the Perl model cost.

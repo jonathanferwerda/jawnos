@@ -498,7 +498,8 @@ sub utility_rust_adopt_row {
 		foreach my $t (sort keys %{$rust_row}) {
 			next if $t =~ /^__/;
 			next if exists $row->{$t};
-			$row->{$t} = clone $rust_row->{$t};
+			my $fresh = (ref $defaults->{$t} eq 'HASH') ? $defaults->{$t} : $rust_row->{$t};
+			$row->{$t} = clone $fresh;
 			$changed = 1;
 		}
 	}
@@ -507,13 +508,18 @@ sub utility_rust_adopt_row {
 		next unless $response->{$op};
 		$changed = 1 if &utility_rust_copy_job($row, $rust_row, $job);
 	}
-	if ($response->{'inherit'}) {
+	if ($response->{'inherit'} && !$response->{'relay_ungroup'} && !$response->{'clothesline'}) {
 		foreach my $t (sort keys %{$rust_row}) {
 			next if $t =~ /^__/;
 			$changed = 1 if &utility_rust_copy_job($row, $rust_row, $t, [ 'toggle', 'interval' ]);
 		}
 	}
-	if ($response->{'relay_ungroup'} || $response->{'clothesline'} || $response->{'inherit'}) {
+	if ($response->{'relay_ungroup'} || $response->{'clothesline'}) {
+		$row->{'__settings'} ||= {};
+		$row->{'__settings'}->{'last_change'} = $opts->{'now'} if defined $opts->{'now'};
+		$changed = 1;
+	}
+	elsif ($response->{'inherit'} && !$response->{'relay_ungroup'} && !$response->{'clothesline'}) {
 		$row->{'__settings'} ||= {};
 		$row->{'__settings'}->{'last_change'} = $opts->{'now'} if defined $opts->{'now'};
 		$changed = 1;
@@ -635,14 +641,12 @@ sub utility_runner() {
 	# Optional cutover seam: let the Rust core plan this tick. When it is off
 	# or fails, these stay empty and the Perl loop plans exactly as before.
 	my %rust_jobs;
-	my %rust_selected;
 	my $rust_plan = &utility_rust_plan($gb::timeouts, $pass_cap, $phone_saver);
 	if ($rust_plan) {
 		foreach my $rj (@{$rust_plan->{'jobs'} || []}) {
 			next unless ref $rj eq 'HASH' && defined $rj->{'name'};
 			$rust_jobs{$rj->{'name'}} = $rj;
 		}
-		%rust_selected = map { $_ => 1 } @{$rust_plan->{'selected'} || []};
 	}
 	# A job's next slot only ever moves by its interval. The old check measured
 	# the interval from the last completion, so every run started its interval
@@ -735,13 +739,11 @@ sub utility_runner() {
 		$log->info('utility tick ' . $gb::utility_tick_n . ': ' . $t . ' due (interval ' . $interval . ', started ' . $started . ')') if $trace;
 		# This one stays due for the next tick, not this pass: the backlog is
 		# drained a couple of jobs at a time (see $utility_pass_cap).
-		if ($rust_plan && !$rust_selected{$t}) {
-			# The Rust plan named the jobs to start this tick (up to the cap) and
-			# the rest pending; a due job it left out waits for the next tick.
-			$pending = 1;
-			$next_due = $now if !defined $next_due || $now < $next_due;
-			next;
-		}
+		# The pass cap and the gate-verdict refund below are caller policy kept
+		# here: the Rust plan's own `selected` list is capped without knowing a
+		# watcher returns its slot, so gating on it would delay a job the Perl loop
+		# starts in the same tick after a refund. The plan's per-job pace and due
+		# slot are what this loop takes from the core.
 		if ($started >= $pass_cap) {
 			$pending = 1;
 			$next_due = $now if !defined $next_due || $now < $next_due;
