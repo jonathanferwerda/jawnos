@@ -109,21 +109,17 @@ parent; pass `--allow-duplicate` to post anyway.
   stamps `land` so the landing queue authority pushes to it the same way. Coverage: the target
   scan in `t/464-intelligence-app.t` and the template wiring in
   `t/1194-ide-agent-mode.t`.
-- A node shows its ancestors, full body, acceptance, verify commands, paths,
-  source, order, dependencies, thread link and prompt (collapsed). Any child or
-  ancestor opens its own detail; Close clears the modal.
+- A node shows its ancestors and full body, with the **Slices column** rendering the slices banded by phase — In progress, Not started, Done — in slice order with their order badge, status chip and ETA, and the **Details column** listing the brief, Done when, Verify, Paths, order, dependencies, source, estimate/actual, thread and who claimed or completed it. Any child or ancestor opens its own detail; Close clears the modal. The card is a fixed-height overlay (only the body scrolls, with the action bar pinned to the foot), the same fit the Messaging overlay gets, so the modal never runs past the screen; on a narrow window it stacks. The modal stays people-first: the slice tree is beside the facts, not buried behind an expander.
+- The modal layout: two columns (Slices | Details) inside `claim_job.html.ep`, phase bands and order badges in `claim_job_node.html.ep`, and bounded-card/sticky-action styles in `templates/ide.html.ep`; coverage in `t/2144-roadmap-slices.t` and `t/464-intelligence-app.t`.
 - The board payload stays bounded: `intelligence_claim_board` returns at most
   800 characters of body and no prompt text; the detail route is the only place
   that returns full text and a depth-bounded tree.
-- People-first layout: the slice tree sits directly under a one-line description
-  preview, so a Roadmap click shows its slices without scrolling past agent
-  metadata. The lead is the first ~220 characters of the body; the rest of the
-  description and the dense read-only fields (Done when, Verify, Paths, Source,
-  order, dependencies, thread, claimed/completed) are behind native `<details>`
-  expanders. Action buttons and their proposal/ready/thread panels stay in the
-  main flow, so the modal JS handlers are unchanged. Templates
-  `claim_job.html.ep` / `claim_job_node.html.ep`; coverage in
-  `t/2144-roadmap-slices.t`.
+- The modal is people-first: the lead is the first ~220 characters of the
+  body, shown in the Details column above the fact list, with the rest of the
+  description behind a native `<details>` expander. Action buttons and their
+  proposal/ready/thread panels stay in the main flow (a pinned action bar), so
+  the modal JS handlers are unchanged. Templates `claim_job.html.ep` /
+  `claim_job_node.html.ep`; coverage in `t/2144-roadmap-slices.t`.
 - A failed read shows the reason, not one generic line: the modal AJAX error
   handler (`ideClaimDetailOpen` in `public/js/manager/ide_agent.js`) displays
   `responseJSON.error`, the domain or `agent_jobs.pl` message, and appends the

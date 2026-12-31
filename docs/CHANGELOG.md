@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8292 - Progress detail modal: Fit the screen and group slices by phase
 - v0.1.8291 - jawnql S9 (00000954): coding_minion selects JawnQL Minion backend (minion_backend/database_engine) with SQLite coding-queue fallback
 - v0.1.8290 - docs: record table v0.1.8281 QA results
 - v0.1.8289 - docs/runtime-parts: record the runtime_engine_part_sync UTF-8 output layer

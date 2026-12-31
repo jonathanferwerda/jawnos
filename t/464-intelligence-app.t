@@ -893,6 +893,9 @@ like($board->{'jobs'}->[0]{'created_at'}, qr/^\d+$/, 'created_at is an epoch num
 	like($detail_tpl, qr/claim_job_ancestor/, 'the detail partial offers ancestor navigation');
 	like($detail_tpl, qr/claim_job_decompose/, 'the detail partial offers Break into slices');
 	like($detail_tpl, qr/claim_job_proposal/, 'the detail partial carries the proposal container');
+	like($detail_tpl, qr/claim_job_cols/, 'the detail partial splits the modal into Slices and Details columns');
+	like($detail_tpl, qr/claim_job_phase_band/, 'the detail partial groups the slices by phase');
+	like($detail_tpl, qr/claim_job_facts/, 'the detail partial lists the facts in a Details column');
 	like($detail_tpl, qr/claim_job_prompt_open/, 'the detail partial offers Make prompt');
 	like($detail_tpl, qr/claim_job_thread_panel/, 'the detail partial carries the prompt panel');
 	like($detail_tpl, qr/claim_job_thread_start/, 'the prompt panel offers Start thread');
@@ -901,6 +904,7 @@ like($board->{'jobs'}->[0]{'created_at'}, qr/^\d+$/, 'created_at is an epoch num
 	like($detail_tpl, qr/claim_job_ready/, 'the detail partial carries the ready container');
 	my $node_tpl = read_file("$FindBin::Bin/../templates/apps/intelligence/claim_job_node.html.ep");
 	like($node_tpl, qr/claim_slice_open/, 'a slice node opens its own detail');
+	like($node_tpl, qr/claim_slice_order/, 'a slice node carries its slice order');
 	like($node_tpl, qr/include 'apps\/intelligence\/claim_job_node'/, 'slice nodes recurse for children');
 	my $proposal_tpl = read_file("$FindBin::Bin/../templates/apps/intelligence/claim_job_proposal.html.ep");
 	like($proposal_tpl, qr/claim_proposal_check/, 'the proposal renders tick-boxes');
@@ -921,6 +925,8 @@ like($board->{'jobs'}->[0]{'created_at'}, qr/^\d+$/, 'created_at is an epoch num
 	like($ide_tpl, qr/id="ide_claim_detail"[^>]*hidden/, 'the drawer starts hidden');
 	like($ide_tpl, qr/\.claim_proposal_item/, 'the IDE styles the proposed slices');
 	like($ide_tpl, qr/\.claim_job_thread_text/, 'the IDE styles the prompt textarea');
+	like($ide_tpl, qr/#ide_claim_detail \.claim_job_detail_inner \{[^}]*height:min\(/, 'the modal card is bounded to the viewport like the message modal');
+	like($ide_tpl, qr/#ide_claim_detail \.claim_job_actions \{ flex:0 0 auto;/, 'the modal action bar stays pinned to the bottom of the card');
 	like($ide_tpl, qr/\.claim_ready_item/, 'the IDE styles the ready slices');
 	my $tpl = read_file("$FindBin::Bin/../templates/apps/intelligence.html.ep");
 	unlike $tpl, qr/\.claim_board_head/, 'the claim board styles are gone from Intelligence';
