@@ -1,5 +1,5 @@
 # tests-for: public/css/universal.css templates/ide.html.ep public/js/universal/07_hints_long_press_multiselect.js public/js/universal.js
-# covers:    Every explicitly clickable control wears the pointer hand, not only a <button> or an element that remembered the .hover class: buttons and button-shaped inputs, selects, links, disclosure summaries, ARIA controls, inline onclick targets, ui-button/window tiles and the hinted or hover-marked images the program uses as buttons. Disabled controls keep the plain arrow.
+# covers:    Every explicitly clickable control wears the pointer hand, not only a <button> or an element that remembered the .hover class: buttons and button-shaped inputs, selects, links, disclosure summaries, labels that target a control, ARIA controls, inline onclick targets, ui-button/window tiles and the hinted or hover-marked images the program uses as buttons. Disabled controls keep the plain arrow.
 
 use strict;
 use warnings;
@@ -20,12 +20,13 @@ my ($pointer_block) = $css =~ /(\/\* ---- the pointer hand.*?cursor: var\(--jawn
 ok(defined $pointer_block, 'universal.css has one pointer-hand rule for clickable controls');
 
 for my $selector (
-	qw/button select summary .hover .hover_showing .ui-button .window_toggle/,
+	qw/button select summary label[for] .hover .hover_showing .ui-button .window_toggle/,
 	'body .jawnos_clickable',
 	'a[href]', '[onclick]',
 	'input[type=button]', 'input[type=submit]', 'input[type=reset]', 'input[type=image]',
 	'input[type=checkbox]', 'input[type=radio]', 'input[type=color]', 'input[type=file]',
 	'[role="button"]', '[role="tab"]', '[role="option"]', '[role="menuitem"]',
+	'[role="link"]', '[role="switch"]', '[role="checkbox"]',
 	'img.hover', 'img[hint]', 'img[onclick]',
 ) {
 	like($pointer_block, qr/\Q$selector\E/, "the pointer hand reaches $selector");
@@ -34,7 +35,7 @@ for my $selector (
 # Disabled controls do not advertise a click.
 my ($disabled_block) = $css =~ /(button:disabled[^{]*\{[^}]*cursor: var\(--jawnos-cursor-default, default\);)/s;
 ok(defined $disabled_block, 'disabled controls keep the plain arrow');
-for my $selector ( 'button:disabled', 'select:disabled', 'input:disabled', '[aria-disabled="true"]', '.disabled' ) {
+for my $selector ( 'button:disabled', 'select:disabled', 'input:disabled', '[aria-disabled="true"]', '.ui-state-disabled', '.disabled' ) {
 	like($disabled_block, qr/\Q$selector\E/, "$selector is reset to the default cursor");
 }
 

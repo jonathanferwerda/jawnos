@@ -718,7 +718,8 @@ input[type="month"], input[type="week"] { cursor: var(--jawnos-cursor-text, text
 /* ---- the pointer hand ------------------------------------------------------
    Every control the desk offers wears the theme's pointer, not only a button
    that remembered the .hover class: buttons and button-shaped inputs, selects,
-   links, disclosure summaries, ARIA controls, anything with an inline onclick,
+   links, disclosure summaries, labels that target a control, ARIA controls,
+   anything with an inline onclick,
    the ui-button and window tiles, and the hinted or hover-marked pictures the
    program uses as buttons. Disabled controls go back to the plain arrow. */
 button,
@@ -727,6 +728,7 @@ input[type=button], input[type=submit], input[type=reset], input[type=image],
 input[type=checkbox], input[type=radio], input[type=color], input[type=file],
 a[href],
 summary,
+label[for],
 [role="button"], [role="tab"], [role="option"], [role="menuitem"],
 [role="link"], [role="switch"], [role="checkbox"],
 [onclick],
