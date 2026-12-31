@@ -342,7 +342,10 @@ impl ServiceHandler for MemoryHandler {
 /// [`ServiceCore<DurableHandler>`](crate::ServiceCore).
 pub struct DurableHandler {
     store: DurableTxnStore,
-    house_key: [u8; 32],
+    /// The house key in a zeroizing `HouseKey`: the handler's one key
+    /// copy (the storage layer derives and wraps the database DEK from
+    /// it; the raw house key itself is never exposed or copied out).
+    house_key: jawnql_crypto::HouseKey,
     queries: u64,
     commits: u64,
 }
@@ -357,18 +360,32 @@ impl fmt::Debug for DurableHandler {
 }
 
 impl DurableHandler {
+    /// Open or create the encrypted database at `path`, taking ownership
+    /// of the held house key: the `HouseKey` moves into the handler (no
+    /// second copy is made) and is the only key material the service
+    /// keeps; it is wiped when the handler drops. The store derives and
+    /// wraps the database DEK from it at open.
+    pub fn open_with_house_key(
+        path: &Path,
+        house_key: jawnql_crypto::HouseKey,
+        options: DurableOptions,
+    ) -> Result<Self, DurableError> {
+        let store = DurableTxnStore::open_or_create(path, house_key.as_bytes(), options)?;
+        Ok(DurableHandler {
+            store,
+            house_key,
+            queries: 0,
+            commits: 0,
+        })
+    }
+
     /// Open or create the encrypted database at `path` with the house key.
     pub fn open(
         path: &Path,
         house_key: &[u8; 32],
         options: DurableOptions,
     ) -> Result<Self, DurableError> {
-        Ok(DurableHandler {
-            store: DurableTxnStore::open_or_create(path, house_key, options)?,
-            house_key: *house_key,
-            queries: 0,
-            commits: 0,
-        })
+        Self::open_with_house_key(path, jawnql_crypto::HouseKey::from_bytes(*house_key), options)
     }
 
     /// Open or create with [`DurableOptions::default`].
@@ -654,7 +671,7 @@ impl ServiceHandler for DurableHandler {
             ));
         }
         let report =
-            jawnql_storage::Store::restore(Path::new(src), Path::new(dest), &self.house_key)
+            jawnql_storage::Store::restore(Path::new(src), Path::new(dest), self.house_key.as_bytes())
                 .map_err(map_storage)?;
         Ok(encode_restore_report(
             report.pages,
@@ -899,6 +916,26 @@ mod tests {
         handler.set_cache_limit_bytes(16);
         assert_eq!(handler.cache_stats().limit_bytes, 16);
         assert_eq!(handler.cache_stats().used_bytes, 0, "resize evicted clean pages");
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn durable_handler_keeps_the_house_key_zeroized_and_unprinted() {
+        let path = temp_path("key-isolation");
+        let key = [9u8; 32];
+        let handler =
+            DurableHandler::open_with_house_key(
+                &path,
+                jawnql_crypto::HouseKey::from_bytes(key),
+                DurableOptions::default(),
+            )
+            .unwrap();
+        let debug = format!("{handler:?}");
+        assert!(
+            !debug.contains("09090909") && !debug.to_lowercase().contains("house_key"),
+            "handler Debug must not carry key material: {debug}"
+        );
+        drop(handler);
         let _ = fs::remove_file(&path);
     }
 }

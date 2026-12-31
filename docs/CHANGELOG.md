@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8181 - jawnql slice 6: handler-held zeroizing house key, KeyHolder moves into DurableHandler (job 00000783, partial)
 - v0.1.8180 - device bridge ui.open: scriptable JawnOS UI launch in the chosen web engine (default jawn-web -> JawnNativeWebActivity, webview -> JawnWebViewActivity); A8.1 device unblock (job 00000918) Jawn-Job: 00000918
 - v0.1.8179 - utility: persistent line bridge mode (Slice F7, job 00000922)
 - v0.1.8178 - downloads: the app release names 0.118.625 (jawnos-app-1623-0.118.625.apk)

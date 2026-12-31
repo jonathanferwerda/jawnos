@@ -91,14 +91,23 @@ impl KeyHolder {
         self.house_key.as_bytes()
     }
 
-    /// Open the durable embedded handler for `db` with the held key. The key
-    /// bytes stay inside this call (key isolation): the returned handler owns
-    /// the store's only key reference.
+    /// Open the durable embedded handler for `db`, moving the held
+    /// house key into it: the holder is consumed, so after this call
+    /// the handler's zeroizing `HouseKey` is the service's single key
+    /// copy (key isolation / DEK separation — the storage layer derives
+    /// and wraps the database DEK from it; no second raw copy is kept
+    /// beside the handler for the daemon's lifetime). The key bytes
+    /// stay inside this call (key isolation): the returned handler
+    /// owns the store's only key reference.
     pub fn open_durable(
-        &self,
+        self,
         db: &Path,
     ) -> Result<crate::embedded::DurableHandler, jawnql_txn::durable::DurableError> {
-        crate::embedded::DurableHandler::open_default(db, self.house_key.as_bytes())
+        crate::embedded::DurableHandler::open_with_house_key(
+            db,
+            self.house_key,
+            jawnql_txn::durable::DurableOptions::default(),
+        )
     }
 }
 

@@ -164,6 +164,9 @@ like($embedded, qr/pub struct DurableHandler/, 'durable embedded handler is publ
 like($embedded, qr/pub struct MemoryHandler/, 'in-memory handler is public');
 like($embedded, qr/impl ServiceHandler for DurableHandler/, 'the durable store speaks the service seam');
 like($embedded, qr/pub fn encode_get/, 'body codec helpers are public');
+like($embedded, qr/open_with_house_key/, 'the durable handler takes the house key by value');
+like($embedded, qr/house_key: jawnql_crypto::HouseKey/, 'the handler holds the key in a zeroizing type');
+like($embedded, qr/durable_handler_keeps_the_house_key_zeroized_and_unprinted/, 'a test pins handler key isolation');
 like($embedded, qr/pub fn encode_backup_report/, 'backup report codec is public');
 like($embedded, qr/pub fn encode_restore_report/, 'restore report codec is public');
 like($embedded, qr/SVC_RESTORE_LIVE_DB/, 'live-database restore refusal is carried');
@@ -203,6 +206,7 @@ like($ops, qr/pub fn backup/, 'online backup is public');
 like($ops, qr/pub fn restore/, 'restore is public');
 like($ops, qr/pub fn status_json/, 'status json renderer is public');
 like($ops, qr/load_local_auth_token_file/, 'the local auth token file loader is public');
+like($ops, qr/open_with_house_key/, 'open_durable moves the held key into the handler');
 like($ops, qr/auth-token-file/, 'the ops subcommands accept an auth token file');
 
 like($embedded, qr/fn set_cache_limit_bytes/, 'the durable handler resizes the live page cache');

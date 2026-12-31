@@ -27,7 +27,13 @@ jawnqld --version | --help
   `KeyHolder(<redacted>)` over a zeroizing `jawnql_crypto::HouseKey` (wiped on
   drop; transient key-file/hex buffers are zeroized after load); the key never
   appears in a status, error or log payload. Clients hold a per-process
-  session token, not the key.
+  session token, not the key. The daemon moves its `KeyHolder` into the
+  durable handler (`KeyHolder::open_durable` consumes the holder;
+  `DurableHandler::open_with_house_key` takes the `HouseKey` by value),
+  so the handler's zeroizing `HouseKey` is the service's single key copy
+  and the storage layer derives and wraps the database DEK from it — no
+  second raw key copy is kept beside the handler for the daemon's
+  lifetime, and the key is wiped when the handler drops.
 - `--socket PATH` — local endpoint. Default: `$XDG_RUNTIME_DIR/jawnqld.sock`,
   else `~/.president/jawnqld.sock`.
 - `--device-class` — `server`/`hub`, `member`/`laptop`/`desktop` or

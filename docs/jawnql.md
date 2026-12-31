@@ -1494,6 +1494,24 @@ jawnql-service` pass and `t/jawnql-service.t` pins; contract in
 slice 6 stays open for the `IrQuery` executor and the outside-repo Android
 wrapper.
 
+**Slice 6 remainder — key isolation: handler-held house key (2026-12-30,
+job 00000783, partial; branch `agent/jawnql-service-keyiso`).**
+`DurableHandler` no longer keeps a raw `[u8; 32]` house-key copy beside
+the store: it holds a zeroizing `jawnql_crypto::HouseKey` (wiped on drop,
+never printed; `Debug` still redacts), taken by value in the new
+`DurableHandler::open_with_house_key` (the `[u8; 32]` `open` delegates
+to it). `KeyHolder::open_durable` now consumes the holder and moves its
+`HouseKey` into the handler, so the daemon's KeyHolder and handler no
+longer keep two key copies for the daemon's lifetime — the handler's
+copy is the service's single key material, and the storage layer
+derives/wraps the database DEK from it (restore reads it only through
+`HouseKey::as_bytes()` inside the handler). Tests: embedded
+`durable_handler_keeps_the_house_key_zeroized_and_unprinted`, full
+`cargo test -p jawnql-service` pass and `t/jawnql-service.t` pins;
+contract in `docs/jawnql-service.md`. Partial slice-6 progress: no
+completion trailer; slice 6 stays open for the `IrQuery` executor, the
+foreground phone service and the outside-repo Android wrapper.
+
 - **Slice 6b JDoc value/codec, planner path indexes, JSON1 dispatch and DataQuery helpers (719, branch `agent/jawnql-jdoc`, child jobs 815/823/825):**
   Landed in parts: `jawnql-types` native document value (`Decimal`/`Uuid`/`Time`,
   canonical decimal, the doc_get/doc_exists/doc_keys/doc_array_each/doc_set/doc_remove
