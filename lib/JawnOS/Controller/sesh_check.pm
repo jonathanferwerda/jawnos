@@ -40,7 +40,6 @@ use POSIX ();
 use Fcntl qw(:flock O_CREAT O_EXCL O_WRONLY);
 use Number::Format qw/:subs/;
 use SQL::Abstract;
-use Mojo::SQLite;
 use Mojo::IOLoop;
 
 use Mojolicious::Sessions;
@@ -105,8 +104,10 @@ sub action_7519 {
 
 		}
 		if (-e $database && -s $database > 5000) {
-			$sql = Mojo::SQLite->new('sqlite:' . $database);
-			if (eval { $sql->db }) {
+			require JawnOS::DB;
+			my $probe = eval { JawnOS::DB->new(dbfile => $database) };
+			if ($probe && eval { $probe->dbh }) {
+				$sql = $probe->sqlite;
 				$db_exists = 1;
 			}
 			else {
@@ -118,7 +119,9 @@ sub action_7519 {
 	}
 	elsif ($backup =~ /db$/) {
 		$database = $backup;
-		$sql = Mojo::SQLite->new('sqlite:' . $database);
+		require JawnOS::DB;
+		my $probe = eval { JawnOS::DB->new(dbfile => $database) };
+		$sql = $probe->sqlite if $probe;
 		$db_exists = 1;
 	}
 	if ($db_exists == 1) {
