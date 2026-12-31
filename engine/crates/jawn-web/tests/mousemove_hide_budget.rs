@@ -232,3 +232,125 @@ fn hiding_an_out_of_flow_layer_skips_the_full_layout_walk() {
         "the hidden-layer patch ({prepaint_us} us) is not a cheap patch against a {rebuild_us} us full rebuild"
     );
 }
+
+/// Job 00001038: a 400-row page with an open `position: fixed` menu layer
+/// holding rows, so a row can be appended inside it.
+fn fixed_menu_page() -> String {
+    let mut html = String::from(
+        "<html><head><style>body{margin:0} div{display:block;height:20px}</style></head><body>",
+    );
+    for i in 0..400 {
+        html.push_str(&format!(
+            "<div id=\"row-{i}\" style=\"color:#{c:02x}{d:02x}{e:02x}\">row {i} text here</div>",
+            c = i % 255,
+            d = (i * 7) % 255,
+            e = (i * 13) % 255
+        ));
+    }
+    html.push_str(
+        "<div id=\"menu\" style=\"position:fixed;left:10px;top:10px;width:300px;height:200px;z-index:9999\">\
+         <div id=\"item-0\" style=\"height:20px\">item 0</div></div>",
+    );
+    html.push_str("</body></html>");
+    html
+}
+
+#[test]
+fn showing_a_hidden_out_of_flow_layer_skips_the_full_layout_walk() {
+    let mut page = Page::parse(&fixed_layer_page());
+    let layer = page.dom.get_element_by_id("layer").expect("layer");
+    let hidden_style = "position:fixed;left:0;top:0;width:1366px;height:738px;z-index:9999;display:none";
+    page.dom.set_attribute(layer, "style", hidden_style).expect("hide layer");
+    let mut cache = SceneCache::new();
+    let mut frame = jawn_ui::FrameBuffer::new(WIDTH as u32, HEIGHT as u32);
+    let rebuild_start = Instant::now();
+    cache.paint_frame(&mut page, WIDTH, HEIGHT, &mut frame);
+    let rebuild_us = rebuild_start.elapsed().as_micros() as u64;
+    assert_eq!(cache.rebuild_count(), 1, "the first paint lays the page out once");
+    {
+        let scene = cache.scene(&mut page, WIDTH, HEIGHT);
+        assert!(
+            !scene.nodes().any(|(_, node)| matches!(
+                &node.paint,
+                jawn_ui::Paint::Text { text, .. } if text.contains("screensaver")
+            )),
+            "the hidden layer is not painted"
+        );
+    }
+
+    let shown_style = "position:fixed;left:0;top:0;width:1366px;height:738px;z-index:9999;display:block";
+    page.dom.set_attribute(layer, "style", shown_style).expect("show layer");
+    let start = Instant::now();
+    let prepared = cache.prepare_frame(&mut page, WIDTH, HEIGHT);
+    let prepaint_us = start.elapsed().as_micros() as u64;
+    assert!(prepared.is_some(), "showing the layer changed the frame");
+    assert_eq!(
+        cache.rebuild_count(),
+        1,
+        "showing a fixed out-of-flow layer must not relayout the page"
+    );
+    let scene = cache.scene(&mut page, WIDTH, HEIGHT);
+    assert!(
+        scene.nodes().any(|(_, node)| matches!(
+            &node.paint,
+            jawn_ui::Paint::Text { text, .. } if text.contains("screensaver")
+        )),
+        "the shown layer's paints are in the retained scene"
+    );
+    eprintln!(
+        "job 00001038 shown fixed layer: rebuild_us={rebuild_us} prepaint_us={prepaint_us} rebuilds={}",
+        cache.rebuild_count()
+    );
+    assert!(
+        prepaint_us * 3 < rebuild_us,
+        "showing the fixed layer ({prepaint_us} us) is not a cheap patch against a {rebuild_us} us full rebuild"
+    );
+}
+
+#[test]
+fn adding_a_row_inside_an_open_fixed_layer_skips_the_full_layout_walk() {
+    use jawn_web::{select_runtime, PagePolicy};
+    let mut page = Page::parse(&fixed_menu_page());
+    let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+    let policy = PagePolicy::first_party();
+    page.run_page("https://box.jawnos.test/manager", &mut *runtime, &policy, 1_000_000_000_000)
+        .expect("page runs");
+
+    let mut cache = SceneCache::new();
+    let mut frame = jawn_ui::FrameBuffer::new(WIDTH as u32, HEIGHT as u32);
+    let rebuild_start = Instant::now();
+    cache.paint_frame(&mut page, WIDTH, HEIGHT, &mut frame);
+    let rebuild_us = rebuild_start.elapsed().as_micros() as u64;
+    assert_eq!(cache.rebuild_count(), 1);
+
+    let _ = page.eval_with_dom(
+        &mut *runtime,
+        "document.getElementById('menu').innerHTML += '<div id=\"item-1\" style=\"height:20px\">item 1</div>'; 'ok'",
+    );
+    let start = Instant::now();
+    let prepared = cache.prepare_frame(&mut page, WIDTH, HEIGHT);
+    let prepaint_us = start.elapsed().as_micros() as u64;
+    assert!(prepared.is_some(), "adding a row changed the frame");
+    assert_eq!(
+        cache.rebuild_count(),
+        1,
+        "adding a row inside an open fixed layer must not relayout the page"
+    );
+    let scene = cache.scene(&mut page, WIDTH, HEIGHT);
+    let item_words = scene
+        .nodes()
+        .filter(|(_, node)| matches!(&node.paint, jawn_ui::Paint::Text { text, .. } if text == "item"))
+        .count();
+    assert!(
+        item_words >= 2,
+        "both menu rows are painted in the retained scene (got {item_words} 'item' word nodes)"
+    );
+    eprintln!(
+        "job 00001038 in-layer row add: rebuild_us={rebuild_us} prepaint_us={prepaint_us} rebuilds={}",
+        cache.rebuild_count()
+    );
+    assert!(
+        prepaint_us * 3 < rebuild_us,
+        "the in-layer relayout ({prepaint_us} us) is not a cheap patch against a {rebuild_us} us full rebuild"
+    );
+}

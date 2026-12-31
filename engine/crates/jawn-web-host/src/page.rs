@@ -786,7 +786,7 @@ impl Page {
         Vec<layout::CanvasPlacement>,
         Vec<crate::layout::ElementBox>,
         Document,
-        std::collections::HashMap<u64, Vec<jawn_ui::Node>>,
+        std::collections::HashMap<u64, (i32, Vec<jawn_ui::Node>)>,
     ) {
         use std::sync::atomic::Ordering::Relaxed;
         self.set_viewport(width, height);
@@ -826,6 +826,49 @@ impl Page {
         let document = self.document();
         let sheet = self.filtered_stylesheet(width, height);
         layout::element_hidden_and_out_of_flow(&document, sheet.as_ref(), dom_node)
+    }
+
+    /// Computed flow facts for live DOM element `dom_node` (job 00001038).
+    pub(crate) fn flow_info(
+        &self,
+        dom_node: u64,
+        width: i32,
+        height: i32,
+    ) -> Option<layout::FlowInfo> {
+        let document = self.document();
+        let sheet = self.filtered_stylesheet(width, height);
+        layout::element_flow_info(&document, sheet.as_ref(), dom_node)
+    }
+
+    /// Live DOM node ids from the document root to `dom_node`, inclusive.
+    pub(crate) fn dom_node_chain(&self, dom_node: u64) -> Option<Vec<u64>> {
+        let document = self.document();
+        layout::element_dom_node_chain(&document, dom_node)
+    }
+
+    /// Re-lay out only the `position: fixed` element `dom_node`'s subtree
+    /// (job 00001038 incremental scene cache).
+    pub(crate) fn relayout_fixed_subtree(
+        &self,
+        dom_node: u64,
+        width: i32,
+        height: i32,
+    ) -> Option<layout::PositionedSubtree> {
+        let document = self.document();
+        self.preload_page_images_for(&document);
+        let sheet = self.filtered_stylesheet(width, height);
+        let overrides = self.sample_css_animations(&document);
+        layout::relayout_fixed_subtree(
+            &document,
+            sheet.as_ref(),
+            width,
+            height,
+            dom_node,
+            Some(&self.canvases),
+            Some(&self.image_cache),
+            Some(&overrides),
+            Some(self.style_cache.as_ref()),
+        )
     }
 
     /// Adopt the DOM snapshot and hit-test boxes recorded by a scene rebuild
@@ -2538,6 +2581,8 @@ pub struct SceneCache {
     /// cached scene, so a hidden layer can be dropped without a full relayout
     /// (job 00001001).
     owned_nodes: std::collections::HashMap<u64, Vec<jawn_ui::NodeId>>,
+    /// z-index of each owned out-of-flow element (job 00001038 append-order guard).
+    owned_z: std::collections::HashMap<u64, i32>,
     /// Length of `dom.pending_mutations()` at the last scene rebuild, so the
     /// incremental path only inspects mutations since then.
     mutation_mark: usize,
@@ -2561,6 +2606,7 @@ impl SceneCache {
         self.cached = None;
         self.canvas_slots.clear();
         self.owned_nodes.clear();
+        self.owned_z.clear();
         self.mutation_mark = 0;
     }
 
@@ -2640,6 +2686,7 @@ impl SceneCache {
         }
         let mut remove: Vec<jawn_ui::NodeId> = Vec::new();
         for target in targets {
+            self.owned_z.remove(&target);
             if let Some(ids) = self.owned_nodes.remove(&target) {
                 remove.extend(ids);
             }
@@ -2658,6 +2705,270 @@ impl SceneCache {
             let _ = scene.take_damage();
             snapshot
         };
+        self.mutation_mark = page.dom.pending_mutations().len();
+        Some(PreparedFrame::Full(snapshot))
+    }
+
+    /// Fast path for mutations that show or change a `position: fixed` layer
+    /// (job 00001038): relayout only that layer's subtree and splice its paints
+    /// into the retained scene instead of relaying out the whole page. Returns
+    /// `None` (full rebuild) for anything else or when paint order cannot be
+    /// preserved.
+    fn try_patch_layer_change(
+        &mut self,
+        page: &mut Page,
+        width: i32,
+        height: i32,
+    ) -> Option<PreparedFrame> {
+        if !self.can_patch(page, width, height) {
+            return None;
+        }
+        let targets = self.mutation_targets(page)?;
+        let chains: Vec<Vec<u64>> = targets
+            .iter()
+            .map(|target| page.dom_node_chain(*target))
+            .collect::<Option<Vec<_>>>()?;
+        // (b) A change inside an owned visible fixed layer (e.g. a row added
+        // or moved inside an open menu): relayout only that layer.
+        let mut layer: Option<u64> = None;
+        let mut all_in_layer = true;
+        for chain in &chains {
+            match chain
+                .iter()
+                .rev()
+                .find(|id| self.owned_nodes.contains_key(id))
+                .copied()
+            {
+                Some(id) => {
+                    if let Some(existing) = layer {
+                        if existing != id {
+                            all_in_layer = false;
+                            break;
+                        }
+                    } else {
+                        layer = Some(id);
+                    }
+                }
+                None => {
+                    all_in_layer = false;
+                    break;
+                }
+            }
+        }
+        if all_in_layer {
+            let layer = layer?;
+            let info = page.flow_info(layer, width, height)?;
+            if info.in_hidden_subtree || !info.fixed {
+                return None;
+            }
+            return self.relayout_owned_layer(page, layer, width, height);
+        }
+        // (a) Every target is a visible fixed element not yet in the scene:
+        // show it by laying out just its subtree and appending its paints.
+        for target in &targets {
+            let info = page.flow_info(*target, width, height)?;
+            if info.in_hidden_subtree || !info.fixed || self.owned_nodes.contains_key(target) {
+                return None;
+            }
+        }
+        self.show_fixed_layers(page, &targets, width, height)
+    }
+
+    /// The cached scene matches this viewport and stylesheet generation.
+    fn can_patch(&self, page: &Page, width: i32, height: i32) -> bool {
+        match self.cached.as_ref() {
+            Some((cached_width, cached_height, _, cached_style, _)) => {
+                *cached_width == width
+                    && *cached_height == height
+                    && *cached_style == page.style_generation()
+            }
+            None => false,
+        }
+    }
+
+    /// The distinct DOM nodes mutated since the last scene rebuild.
+    fn mutation_targets(&self, page: &Page) -> Option<std::collections::BTreeSet<u64>> {
+        let records = page.dom.pending_mutations();
+        let start = if records.len() < self.mutation_mark {
+            0
+        } else {
+            self.mutation_mark
+        };
+        if start >= records.len() {
+            return None;
+        }
+        Some(records[start..].iter().map(|r| r.target as u64).collect())
+    }
+
+    /// Lay out each newly shown fixed layer and append its paints (job
+    /// 00001038). Only used when its z-index exceeds every owned layer so
+    /// appending keeps paint order.
+    fn show_fixed_layers(
+        &mut self,
+        page: &mut Page,
+        targets: &std::collections::BTreeSet<u64>,
+        width: i32,
+        height: i32,
+    ) -> Option<PreparedFrame> {
+        let mut prev_z = self.owned_z.values().copied().max().unwrap_or(i32::MIN);
+        let mut results = Vec::new();
+        for target in targets {
+            let info = page.flow_info(*target, width, height)?;
+            if info.z_index <= prev_z {
+                return None;
+            }
+            prev_z = info.z_index;
+            let subtree = page.relayout_fixed_subtree(*target, width, height)?;
+            results.push((*target, info.z_index, subtree));
+        }
+        let revision = page.dom.revision();
+        let style_generation = page.style_generation();
+        page.take_invalidation();
+        let mut inserted: Vec<(u64, i32, Vec<jawn_ui::NodeId>)> = Vec::new();
+        let mut all_slots: Vec<layout::CanvasPlacement> = Vec::new();
+        let snapshot = {
+            let scene = &mut self.cached.as_mut().unwrap().4;
+            for (target, z, subtree) in results {
+                let mut ids = Vec::new();
+                for node in subtree.nodes {
+                    ids.push(scene.insert(node));
+                }
+                inserted.push((target, z, ids));
+                all_slots.extend(subtree.slots);
+            }
+            let _ = scene.take_damage();
+            scene.clone()
+        };
+        for (target, z, ids) in inserted {
+            self.owned_nodes.insert(target, ids);
+            self.owned_z.insert(target, z);
+        }
+        if !all_slots.is_empty() {
+            let mapped = Self::map_canvas_slots(&self.cached.as_ref().unwrap().4, all_slots);
+            let canvas_ids: std::collections::HashSet<u32> =
+                mapped.iter().map(|(cid, _, _)| *cid).collect();
+            self.canvas_slots.retain(|(cid, _, _)| !canvas_ids.contains(cid));
+            self.canvas_slots.extend(mapped);
+            self.canvas_generation = page.canvases.generation();
+        }
+        self.cached.as_mut().unwrap().2 = revision;
+        self.cached.as_mut().unwrap().3 = style_generation;
+        self.mutation_mark = page.dom.pending_mutations().len();
+        Some(PreparedFrame::Full(snapshot))
+    }
+
+    /// Re-lay out one owned fixed layer and replace (or splice) its paints in
+    /// the retained scene (job 00001038).
+    fn relayout_owned_layer(
+        &mut self,
+        page: &mut Page,
+        layer: u64,
+        width: i32,
+        height: i32,
+    ) -> Option<PreparedFrame> {
+        let old_ids = self.owned_nodes.get(&layer)?.clone();
+        let subtree = page.relayout_fixed_subtree(layer, width, height)?;
+        let revision = page.dom.revision();
+        let style_generation = page.style_generation();
+        page.take_invalidation();
+        if subtree.nodes.len() == old_ids.len() {
+            let snapshot;
+            let mapped_slots;
+            {
+                let scene = &mut self.cached.as_mut().unwrap().4;
+                for (id, node) in old_ids.iter().zip(subtree.nodes.into_iter()) {
+                    scene.replace(*id, node);
+                }
+                let _ = scene.take_damage();
+                snapshot = scene.clone();
+                mapped_slots = Self::map_canvas_slots(scene, subtree.slots);
+            }
+            if !mapped_slots.is_empty() {
+                let canvas_ids: std::collections::HashSet<u32> =
+                    mapped_slots.iter().map(|(cid, _, _)| *cid).collect();
+                self.canvas_slots.retain(|(cid, _, _)| !canvas_ids.contains(cid));
+                self.canvas_slots.extend(mapped_slots);
+                self.canvas_generation = page.canvases.generation();
+            }
+            self.cached.as_mut().unwrap().2 = revision;
+            self.cached.as_mut().unwrap().3 = style_generation;
+            self.mutation_mark = page.dom.pending_mutations().len();
+            return Some(PreparedFrame::Full(snapshot));
+        }
+        // The node count changed (e.g. a row was added inside an open menu):
+        // rebuild the scene in paint order, splicing the new block where the
+        // old one sat, then remap the retained ids.
+        let old_set: std::collections::HashSet<jawn_ui::NodeId> =
+            old_ids.iter().copied().collect();
+        let first = old_ids.first().copied();
+        let old_scene_nodes: Vec<(jawn_ui::NodeId, jawn_ui::Node)> = self
+            .cached
+            .as_ref()
+            .unwrap()
+            .4
+            .nodes()
+            .map(|(id, node)| (id, node.clone()))
+            .collect();
+        let mut new_scene = Scene::new();
+        let mut id_map: std::collections::HashMap<jawn_ui::NodeId, jawn_ui::NodeId> =
+            std::collections::HashMap::new();
+        let mut new_layer_ids: Vec<jawn_ui::NodeId> = Vec::new();
+        let mut new_nodes_slot = Some(subtree.nodes);
+        let mut placed = false;
+        for (id, node) in old_scene_nodes {
+            if !placed && Some(id) == first {
+                if let Some(nodes) = new_nodes_slot.take() {
+                    for n in nodes {
+                        new_layer_ids.push(new_scene.insert(n));
+                    }
+                }
+                placed = true;
+            }
+            if old_set.contains(&id) {
+                continue;
+            }
+            let nid = new_scene.insert(node);
+            id_map.insert(id, nid);
+        }
+        if !placed {
+            if let Some(nodes) = new_nodes_slot.take() {
+                for n in nodes {
+                    new_layer_ids.push(new_scene.insert(n));
+                }
+            }
+        }
+        let _ = new_scene.take_damage();
+        let snapshot = new_scene.clone();
+        let mut remapped_owned: std::collections::HashMap<u64, Vec<jawn_ui::NodeId>> = self
+            .owned_nodes
+            .iter()
+            .filter(|(k, _)| **k != layer)
+            .map(|(k, ids)| {
+                (
+                    *k,
+                    ids.iter()
+                        .filter_map(|id| id_map.get(id).copied())
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        remapped_owned.insert(layer, new_layer_ids);
+        self.owned_nodes = remapped_owned;
+        let mut remapped_slots: Vec<(u32, jawn_ui::NodeId, Rect)> = self
+            .canvas_slots
+            .iter()
+            .filter_map(|(cid, id, rect)| id_map.get(id).map(|nid| (*cid, *nid, *rect)))
+            .collect();
+        let mapped_slots = Self::map_canvas_slots(&new_scene, subtree.slots);
+        if !mapped_slots.is_empty() {
+            let canvas_ids: std::collections::HashSet<u32> =
+                mapped_slots.iter().map(|(cid, _, _)| *cid).collect();
+            remapped_slots.retain(|(cid, _, _)| !canvas_ids.contains(cid));
+            remapped_slots.extend(mapped_slots);
+            self.canvas_generation = page.canvases.generation();
+        }
+        self.canvas_slots = remapped_slots;
+        self.cached = Some((width, height, revision, style_generation, new_scene));
         self.mutation_mark = page.dom.pending_mutations().len();
         Some(PreparedFrame::Full(snapshot))
     }
@@ -2687,7 +2998,9 @@ impl SceneCache {
         page.take_invalidation();
         self.canvas_slots = Self::map_canvas_slots(&scene, placements);
         self.canvas_generation = page.canvases.generation();
-        self.owned_nodes = Self::map_positioned_blocks(&scene, positioned_blocks);
+        let (owned_nodes, owned_z) = Self::map_positioned_blocks(&scene, positioned_blocks);
+        self.owned_nodes = owned_nodes;
+        self.owned_z = owned_z;
         self.cached = Some((width, height, revision, style_generation, scene));
         page.adopt_input_layout(
             revision,
@@ -2707,15 +3020,19 @@ impl SceneCache {
     /// skipped, which falls back to a full rebuild.
     fn map_positioned_blocks(
         scene: &Scene,
-        blocks: std::collections::HashMap<u64, Vec<jawn_ui::Node>>,
-    ) -> std::collections::HashMap<u64, Vec<jawn_ui::NodeId>> {
+        blocks: std::collections::HashMap<u64, (i32, Vec<jawn_ui::Node>)>,
+    ) -> (
+        std::collections::HashMap<u64, Vec<jawn_ui::NodeId>>,
+        std::collections::HashMap<u64, i32>,
+    ) {
         let mut mapped: std::collections::HashMap<u64, Vec<jawn_ui::NodeId>> =
             std::collections::HashMap::new();
+        let mut mapped_z: std::collections::HashMap<u64, i32> = std::collections::HashMap::new();
         if blocks.is_empty() {
-            return mapped;
+            return (mapped, mapped_z);
         }
         let scene_nodes: Vec<(jawn_ui::NodeId, &jawn_ui::Node)> = scene.nodes().collect();
-        for (dom_node, block) in blocks {
+        for (dom_node, (z_index, block)) in blocks {
             if block.is_empty() || block.len() > scene_nodes.len() {
                 continue;
             }
@@ -2732,11 +3049,12 @@ impl SceneCache {
                             .map(|(id, _)| *id)
                             .collect(),
                     );
+                    mapped_z.insert(dom_node, z_index);
                     break;
                 }
             }
         }
-        mapped
+        (mapped, mapped_z)
     }
 
     fn sync_style(page: &mut Page) {
@@ -2771,6 +3089,9 @@ impl SceneCache {
         Self::sync_style(page);
         if self.needs_rebuild(page, width, height) {
             if let Some(prepared) = self.try_patch_hidden_layer(page, width, height) {
+                return Some(prepared);
+            }
+            if let Some(prepared) = self.try_patch_layer_change(page, width, height) {
                 return Some(prepared);
             }
             self.rebuild(page, width, height);

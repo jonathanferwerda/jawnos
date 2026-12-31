@@ -340,7 +340,7 @@ pub fn render_scene_boxes_and_positioned_blocks_with_filtered_stylesheet_and_sty
     Scene,
     Vec<CanvasPlacement>,
     Vec<ElementBox>,
-    HashMap<u64, Vec<Node>>,
+    HashMap<u64, (i32, Vec<Node>)>,
 ) {
     let width = width.max(1);
     let height = height.max(1);
@@ -424,6 +424,222 @@ pub fn element_hidden_and_out_of_flow(
     let mut ancestors: Vec<&Element> = Vec::new();
     let root = ComputedStyle::initial();
     walk(&document.children, &mut ancestors, &root, filtered, dom_node)
+}
+
+/// Computed flow facts for one snapshot element (job 00001038).
+#[derive(Clone, Copy, Debug)]
+pub struct FlowInfo {
+    /// The element itself is `display: none`.
+    pub hidden: bool,
+    /// The element or any ancestor is `display: none`, so it paints nothing.
+    pub in_hidden_subtree: bool,
+    /// `position: absolute | fixed`.
+    pub out_of_flow: bool,
+    /// `position: fixed` (its containing block is the viewport).
+    pub fixed: bool,
+    /// The element's `z-index`.
+    pub z_index: i32,
+}
+
+/// Flow facts for the snapshot element whose live DOM node id is `dom_node`.
+pub fn element_flow_info(
+    document: &Document,
+    filtered: &StyleSheet,
+    dom_node: u64,
+) -> Option<FlowInfo> {
+    fn walk<'a>(
+        children: &'a [HtmlNode],
+        ancestors: &mut Vec<&'a Element>,
+        parent: &ComputedStyle,
+        sheet: &StyleSheet,
+        ancestor_hidden: bool,
+        target: u64,
+    ) -> Option<FlowInfo> {
+        for node in children {
+            if let HtmlNode::Element(element) = node {
+                let style = compute_style(element, ancestors.as_slice(), parent, sheet);
+                let hidden = style.display == Display::None;
+                if element.dom_node == target {
+                    return Some(FlowInfo {
+                        hidden,
+                        in_hidden_subtree: ancestor_hidden || hidden,
+                        out_of_flow: matches!(style.position, Position::Absolute | Position::Fixed),
+                        fixed: matches!(style.position, Position::Fixed),
+                        z_index: style.z_index,
+                    });
+                }
+                ancestors.push(element);
+                let found = walk(
+                    &element.children,
+                    ancestors,
+                    &style,
+                    sheet,
+                    ancestor_hidden || hidden,
+                    target,
+                );
+                ancestors.pop();
+                if found.is_some() {
+                    return found;
+                }
+            }
+        }
+        None
+    }
+    let mut ancestors: Vec<&Element> = Vec::new();
+    let root = ComputedStyle::initial();
+    walk(&document.children, &mut ancestors, &root, filtered, false, dom_node)
+}
+
+/// The live DOM node ids from the document root down to `dom_node`
+/// (inclusive), or `None` when the snapshot has no such element.
+pub fn element_dom_node_chain(document: &Document, dom_node: u64) -> Option<Vec<u64>> {
+    fn walk(children: &[HtmlNode], path: &mut Vec<u64>, target: u64) -> bool {
+        for node in children {
+            if let HtmlNode::Element(element) = node {
+                path.push(element.dom_node);
+                if element.dom_node == target {
+                    return true;
+                }
+                if walk(&element.children, path, target) {
+                    return true;
+                }
+                path.pop();
+            }
+        }
+        false
+    }
+    let mut path = Vec::new();
+    if walk(&document.children, &mut path, dom_node) {
+        Some(path)
+    } else {
+        None
+    }
+}
+
+/// One out-of-flow positioned element laid out in isolation (job 00001038).
+pub struct PositionedSubtree {
+    pub nodes: Vec<Node>,
+    pub slots: Vec<CanvasPlacement>,
+    pub z_index: i32,
+}
+
+/// Lay out only a `position: fixed` element's subtree against the viewport for
+/// the host's incremental SceneCache show/relayout path (job 00001038). Returns
+/// `None` unless the element exists, is visible, is fixed, and has a resolvable
+/// horizontal and vertical offset (its static position would need the flow).
+pub fn relayout_fixed_subtree(
+    document: &Document,
+    filtered: &StyleSheet,
+    width: i32,
+    height: i32,
+    dom_node: u64,
+    canvases: Option<&CanvasHub>,
+    images: Option<&ImageCache>,
+    animations: Option<&AnimationOverrides>,
+    style_cache: Option<&std::sync::Mutex<StyleCache>>,
+) -> Option<PositionedSubtree> {
+    fn locate<'a>(
+        children: &'a [HtmlNode],
+        ancestors: &mut Vec<&'a Element>,
+        parent: &ComputedStyle,
+        sheet: &StyleSheet,
+        target: u64,
+    ) -> Option<(&'a Element, ComputedStyle, Vec<&'a Element>)> {
+        for node in children {
+            if let HtmlNode::Element(element) = node {
+                let style = compute_style(element, ancestors.as_slice(), parent, sheet);
+                if element.dom_node == target {
+                    return Some((element, style, ancestors.clone()));
+                }
+                ancestors.push(element);
+                let found = locate(&element.children, ancestors, &style, sheet, target);
+                ancestors.pop();
+                if found.is_some() {
+                    return found;
+                }
+            }
+        }
+        None
+    }
+    let width = width.max(1);
+    let height = height.max(1);
+    let mut ancestors: Vec<&Element> = Vec::new();
+    let root = ComputedStyle::initial();
+    let (element, style, chain) =
+        locate(&document.children, &mut ancestors, &root, filtered, dom_node)?;
+    if style.display == Display::None || !matches!(style.position, Position::Fixed) {
+        return None;
+    }
+    let cw = width;
+    let ch = Some(height);
+    let vertical_basis = ch.unwrap_or(cw);
+    let left = style.left.map(|value| resolve_offset_length(value, cw));
+    let right = style.right.map(|value| resolve_offset_length(value, cw));
+    let top = style.top.map(|value| resolve_offset_length(value, vertical_basis));
+    let bottom = style.bottom.map(|value| resolve_offset_length(value, vertical_basis));
+    if left.is_none() && right.is_none() {
+        return None;
+    }
+    if top.is_none() && bottom.is_none() {
+        return None;
+    }
+    let mut positioned_style = style;
+    if style.width.is_none() && left.is_some() && right.is_some() {
+        let stretched =
+            (cw - left.unwrap_or(0) - right.unwrap_or(0) - outer_horizontal(&style, cw)).max(0);
+        positioned_style.width = Some(Length::Px(stretched));
+    }
+    if style.height.is_none() && top.is_some() && bottom.is_some() {
+        if let Some(containing_height) = ch {
+            let stretched = (containing_height
+                - top.unwrap_or(0)
+                - bottom.unwrap_or(0)
+                - outer_vertical(&style, containing_height))
+                .max(0);
+            positioned_style.height = Some(stretched);
+        }
+    }
+    let mut slots = Vec::new();
+    let mut layout = Layout {
+        sheet: filtered,
+        style_cache,
+        floats: RefCell::new(FloatContext::new()),
+        pending_marker: None,
+        positioned: None,
+        parent_height: None,
+        recorder: BoxRecorder::disabled(),
+        canvases,
+        canvas_slots: Some(&mut slots),
+        images,
+        viewport: (width, height),
+        animations,
+    };
+    let atomic = layout.inline_block_atomic(element, &chain, &positioned_style, cw);
+    let ax = if let Some(left) = left {
+        left
+    } else if let Some(right) = right {
+        cw - right - atomic.width
+    } else {
+        return None;
+    };
+    let ay = if let Some(top) = top {
+        top
+    } else if let Some(bottom) = bottom {
+        ch.unwrap_or(0) - bottom - atomic.height
+    } else {
+        return None;
+    };
+    let mut nodes = atomic.nodes;
+    if ax != 0 || ay != 0 {
+        for node in &mut nodes {
+            shift_node(node, ax, ay);
+        }
+    }
+    Some(PositionedSubtree {
+        nodes,
+        slots,
+        z_index: style.z_index,
+    })
 }
 
 /// Render a document into a CPU frame (the fallback target).
@@ -867,7 +1083,7 @@ pub struct BoxRecorder {
     /// Scene node blocks laid out for out-of-flow positioned elements, keyed
     /// by live DOM node id, so the host's SceneCache can drop a hidden layer
     /// without relaying out the whole page (job 00001001).
-    positioned_blocks: RefCell<HashMap<u64, Vec<Node>>>,
+    positioned_blocks: RefCell<HashMap<u64, (i32, Vec<Node>)>>,
 }
 
 impl BoxRecorder {
@@ -996,16 +1212,16 @@ impl BoxRecorder {
     /// Remember the paints laid out for an out-of-flow positioned element so a
     /// later hide can drop them from the cached scene without a full relayout
     /// (job 00001001).
-    pub fn record_positioned_block(&self, dom_node: u64, nodes: &[Node]) {
+    pub fn record_positioned_block(&self, dom_node: u64, z_index: i32, nodes: &[Node]) {
         if !self.enabled || dom_node == 0 || nodes.is_empty() {
             return;
         }
         self.positioned_blocks
             .borrow_mut()
-            .insert(dom_node, nodes.to_vec());
+            .insert(dom_node, (z_index, nodes.to_vec()));
     }
 
-    pub fn finish_positioned_blocks(&self) -> HashMap<u64, Vec<Node>> {
+    pub fn finish_positioned_blocks(&self) -> HashMap<u64, (i32, Vec<Node>)> {
         self.positioned_blocks.borrow().clone()
     }
 }
@@ -2461,8 +2677,8 @@ impl<'a> Layout<'a> {
             );
         }
         positioned_nodes.sort_by_key(|(z, _, _)| *z);
-        for (_, dom_node, nodes) in positioned_nodes {
-            self.recorder.record_positioned_block(dom_node, &nodes);
+        for (z, dom_node, nodes) in positioned_nodes {
+            self.recorder.record_positioned_block(dom_node, z, &nodes);
             out.extend(nodes);
         }
         cursor
