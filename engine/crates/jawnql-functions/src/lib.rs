@@ -1278,6 +1278,50 @@ pub fn eval_scalar(name: &str, args: &[Value]) -> Result<Value, FuncError> {
             let path = args.get(1).map(|value| value.to_text());
             json_doc::json_array_length_sql(&args[0], path.as_deref())
         }
+        "json_insert" | "json_replace" | "json_set" => {
+            arity(&name, args, 1, usize::MAX)?;
+            if (args.len() - 1) % 2 != 0 {
+                return Err(FuncError::WrongArity {
+                    name,
+                    expected: "an odd number of arguments".to_string(),
+                });
+            }
+            if args[0].is_null() {
+                return Ok(Value::Null);
+            }
+            let mut pairs = Vec::with_capacity((args.len() - 1) / 2);
+            for pair in args[1..].chunks(2) {
+                // SQLite ignores a NULL path argument rather than making the
+                // whole result NULL; a NULL value writes JSON null.
+                if pair[0].is_null() {
+                    continue;
+                }
+                pairs.push((pair[0].to_text(), pair[1].clone()));
+            }
+            match name.as_str() {
+                "json_insert" => json_doc::json_insert_sql(&args[0], &pairs),
+                "json_replace" => json_doc::json_replace_sql(&args[0], &pairs),
+                _ => json_doc::json_set_sql(&args[0], &pairs),
+            }
+        }
+        "json_remove" => {
+            arity(&name, args, 1, usize::MAX)?;
+            if args[0].is_null() {
+                return Ok(Value::Null);
+            }
+            let paths: Vec<Option<String>> = args[1..]
+                .iter()
+                .map(|arg| if arg.is_null() { None } else { Some(arg.to_text()) })
+                .collect();
+            json_doc::json_remove_sql(&args[0], &paths)
+        }
+        "json_patch" => {
+            arity(&name, args, 2, 2)?;
+            if args[0].is_null() || args[1].is_null() {
+                return Ok(Value::Null);
+            }
+            json_doc::json_patch_sql(&args[0], &args[1])
+        }
         _ => Err(FuncError::UnknownFunction(name)),
     }
 }

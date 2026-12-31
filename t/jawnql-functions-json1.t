@@ -80,6 +80,13 @@ my %dispatch = (
 	'jawnql-jdoc-json1\.json'   => 'SQLite fixture loaded in tests',
 	'json1_functions_match_the_sqlite_fixture_over_native_and_legacy' => 'fixture parity test',
 	'eval_scalar_dispatches_native_documents' => 'eval_scalar native dispatch test',
+	'pub fn json_insert_sql\('   => 'json_insert_sql',
+	'pub fn json_replace_sql\('  => 'json_replace_sql',
+	'pub fn json_set_sql\('      => 'json_set_sql',
+	'pub fn json_remove_sql\('   => 'json_remove_sql',
+	'pub fn json_patch_sql\('    => 'json_patch_sql',
+	'fn merge_patch\('           => 'RFC 7396 merge patch helper',
+	'json_mutation_functions_match_sqlite_shapes_over_native_and_legacy' => 'JSON mutation parity test',
 );
 for my $needle (sort keys %dispatch) {
 	like($doc_text, qr/$needle/, "json_doc.rs pins $dispatch{$needle}");
@@ -95,6 +102,14 @@ like($lib_text, qr/json_doc::json_array_length_sql\(&args\[0\], path\.as_deref\(
 like($lib_text, qr/args\.iter\(\)\.any\(json_doc::is_jdoc\)/, 'json_object/json_array branch on a native JDoc argument');
 like($lib_text, qr/json_doc::json_object_sql\(&pairs\)/, 'json_object native dispatch');
 like($lib_text, qr/json_doc::json_array_sql\(args\)/, 'json_array native dispatch');
+like($lib_text, qr/"json_insert" \| "json_replace" \| "json_set" =>/, 'json_insert/json_replace/json_set have an eval_scalar branch');
+like($lib_text, qr/json_doc::json_insert_sql\(&args\[0\], &pairs\)/, 'json_insert dispatches legacy and native JSON');
+like($lib_text, qr/json_doc::json_replace_sql\(&args\[0\], &pairs\)/, 'json_replace dispatches legacy and native JSON');
+like($lib_text, qr/json_doc::json_set_sql\(&args\[0\], &pairs\)/, 'json_set dispatches legacy and native JSON');
+like($lib_text, qr/"json_remove" =>/, 'json_remove has an eval_scalar branch');
+like($lib_text, qr/json_doc::json_remove_sql\(&args\[0\], &paths\)/, 'json_remove dispatches legacy and native JSON');
+like($lib_text, qr/"json_patch" =>/, 'json_patch has an eval_scalar branch');
+like($lib_text, qr/json_doc::json_patch_sql\(&args\[0\], &args\[1\]\)/, 'json_patch dispatches legacy and native JSON');
 
 # --- the format doc records the JSON1 dispatch --------------------------------
 

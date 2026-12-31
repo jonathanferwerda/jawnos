@@ -16,7 +16,7 @@
 
 use jawnql_codec::jdoc::{self, Jdoc, JdocError};
 use jawnql_codec::jdoc_ops;
-use jawnql_types::{Decimal, Value as DocValue};
+use jawnql_types::{parse_path, Decimal, PathSegment, Value as DocValue};
 
 use crate::{FuncError, Value};
 
@@ -254,6 +254,210 @@ pub fn json_array_length_sql(
         DocValue::Array(items) => items.len() as i64,
         _ => 0,
     }))
+}
+
+/// SQLite JSON1 mutation modes shared by `json_insert`, `json_replace` and
+/// `json_set`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MutateMode {
+    Insert,
+    Replace,
+    Set,
+}
+
+/// Apply one SQLite JSON1 mutation path to a document in place.
+///
+/// Mirrors SQLite's `json_set`/`json_insert`/`json_replace`: a missing key (or
+/// an array index equal to the length) creates the value and its missing
+/// intermediate containers for `Insert`/`Set`, only replaces an existing value
+/// for `Replace`, and never turns an existing scalar or JSON null into a
+/// container. An out-of-range array index or a path stepping through a
+/// non-container is a no-op, matching SQLite.
+fn mutate_path(
+    doc: &mut DocValue,
+    path: &str,
+    value: DocValue,
+    mode: MutateMode,
+) -> Result<(), FuncError> {
+    let segments = parse_path(path)
+        .map_err(|err| FuncError::InvalidJson(format!("bad JSON path '{path}': {err}")))?;
+    mutate_at(doc, &segments, value, mode);
+    Ok(())
+}
+
+fn mutate_at(target: &mut DocValue, path: &[PathSegment], value: DocValue, mode: MutateMode) {
+    let Some((first, rest)) = path.split_first() else {
+        // The document root always exists: insert is a no-op, replace/set write it.
+        if matches!(mode, MutateMode::Replace | MutateMode::Set) {
+            *target = value;
+        }
+        return;
+    };
+    match first {
+        PathSegment::Key(key) => {
+            let DocValue::Object(entries) = target else {
+                return;
+            };
+            let existing = entries.binary_search_by(|(k, _)| k.as_str().cmp(key.as_str()));
+            match existing {
+                Ok(index) => {
+                    if rest.is_empty() {
+                        if matches!(mode, MutateMode::Replace | MutateMode::Set) {
+                            entries[index].1 = value;
+                        }
+                    } else {
+                        mutate_at(&mut entries[index].1, rest, value, mode);
+                    }
+                }
+                Err(index) => {
+                    if matches!(mode, MutateMode::Replace) {
+                        return;
+                    }
+                    if rest.is_empty() {
+                        entries.insert(index, (key.clone(), value));
+                    } else {
+                        let mut child = new_container(rest);
+                        mutate_at(&mut child, rest, value, mode);
+                        entries.insert(index, (key.clone(), child));
+                    }
+                }
+            }
+        }
+        PathSegment::Index(index) => {
+            let DocValue::Array(items) = target else {
+                return;
+            };
+            let index = *index;
+            if index < items.len() {
+                if rest.is_empty() {
+                    if matches!(mode, MutateMode::Replace | MutateMode::Set) {
+                        items[index] = value;
+                    }
+                } else {
+                    mutate_at(&mut items[index], rest, value, mode);
+                }
+            } else if index == items.len() {
+                if matches!(mode, MutateMode::Replace) {
+                    return;
+                }
+                if rest.is_empty() {
+                    items.push(value);
+                } else {
+                    let mut child = new_container(rest);
+                    mutate_at(&mut child, rest, value, mode);
+                    items.push(child);
+                }
+            }
+        }
+    }
+}
+
+/// The container a missing path segment creates when descending into a new
+/// value: an object for a key, an array for an index.
+fn new_container(rest: &[PathSegment]) -> DocValue {
+    match rest.first() {
+        Some(PathSegment::Key(_)) => DocValue::Object(Vec::new()),
+        Some(PathSegment::Index(_)) => DocValue::Array(Vec::new()),
+        None => DocValue::Null,
+    }
+}
+
+fn mutate_sql(
+    value: &Value,
+    pairs: &[(String, Value)],
+    mode: MutateMode,
+) -> Result<Value, FuncError> {
+    let mut doc = sql_to_document(value)?;
+    for (path, raw) in pairs {
+        let new_value = sql_arg_to_doc(raw)?;
+        mutate_path(&mut doc, path, new_value, mode)?;
+    }
+    document_to_json_text(&doc)
+}
+
+/// SQLite `json_insert(value, path, value, ...)` over a native document or
+/// legacy JSON text: insert each value only where its path is missing, left to
+/// right; an existing path is left unchanged. A path that steps through a
+/// non-container or an out-of-range array index is a no-op.
+pub fn json_insert_sql(value: &Value, pairs: &[(String, Value)]) -> Result<Value, FuncError> {
+    mutate_sql(value, pairs, MutateMode::Insert)
+}
+
+/// SQLite `json_replace(value, path, value, ...)` over a native document or
+/// legacy JSON text: replace a value only where its path already exists; a
+/// missing path never creates containers.
+pub fn json_replace_sql(value: &Value, pairs: &[(String, Value)]) -> Result<Value, FuncError> {
+    mutate_sql(value, pairs, MutateMode::Replace)
+}
+
+/// SQLite `json_set(value, path, value, ...)` over a native document or legacy
+/// JSON text: replace an existing path or create a missing one (and its
+/// intermediate containers).
+pub fn json_set_sql(value: &Value, pairs: &[(String, Value)]) -> Result<Value, FuncError> {
+    mutate_sql(value, pairs, MutateMode::Set)
+}
+
+/// SQLite `json_remove(value, path, ...)` over a native document or legacy JSON
+/// text: remove each path left to right (array elements shift down, missing
+/// paths are no-ops). A NULL path or removing the root (`$`) yields SQL NULL,
+/// matching SQLite.
+pub fn json_remove_sql(value: &Value, paths: &[Option<String>]) -> Result<Value, FuncError> {
+    if paths.iter().any(|path| path.is_none()) {
+        return Ok(Value::Null);
+    }
+    let mut doc = sql_to_document(value)?;
+    for path in paths.iter().flatten() {
+        let segments = parse_path(path)
+            .map_err(|err| FuncError::InvalidJson(format!("bad JSON path '{path}': {err}")))?;
+        if segments.is_empty() {
+            return Ok(Value::Null);
+        }
+        let _ = doc.doc_remove(path);
+    }
+    document_to_json_text(&doc)
+}
+
+/// SQLite `json_patch(target, patch)` over a native document or legacy JSON
+/// text, implementing RFC 7396 JSON Merge Patch: objects merge recursively, a
+/// null patch member deletes the key, and arrays or scalars replace the target.
+pub fn json_patch_sql(target: &Value, patch: &Value) -> Result<Value, FuncError> {
+    let base = sql_to_document(target)?;
+    let change = sql_to_document(patch)?;
+    document_to_json_text(&merge_patch(base, change))
+}
+
+fn merge_patch(target: DocValue, patch: DocValue) -> DocValue {
+    let DocValue::Object(patch_entries) = patch else {
+        return patch;
+    };
+    let mut entries = match target {
+        DocValue::Object(entries) => entries,
+        _ => Vec::new(),
+    };
+    for (key, patch_value) in patch_entries {
+        let existing = entries.binary_search_by(|(k, _)| k.as_str().cmp(key.as_str()));
+        match patch_value {
+            DocValue::Null => {
+                if let Ok(index) = existing {
+                    entries.remove(index);
+                }
+            }
+            value => {
+                let merged = match existing {
+                    Ok(index) => {
+                        let current = std::mem::replace(&mut entries[index].1, DocValue::Null);
+                        merge_patch(current, value)
+                    }
+                    Err(_) => merge_patch(DocValue::Null, value),
+                };
+                match entries.binary_search_by(|(k, _)| k.as_str().cmp(key.as_str())) {
+                    Ok(index) => entries[index].1 = merged,
+                    Err(index) => entries.insert(index, (key, merged)),
+                }
+            }
+        }
+    }
+    DocValue::Object(entries)
 }
 
 /// SQLite `json_each(value[, path])` rows over a native document or legacy
@@ -618,6 +822,189 @@ mod tests {
             )
             .unwrap(),
             Value::Int(2)
+        );
+    }
+
+    #[test]
+    fn json_mutation_functions_match_sqlite_shapes_over_native_and_legacy() {
+        let t = |s: &str| Value::Text(s.to_string());
+        let run = |name: &str, args: &[Value]| crate::eval_scalar(name, args).unwrap();
+
+        // json_insert: only a missing path is written; a present path is kept.
+        assert_eq!(
+            run("json_insert", &[t("{\"a\":1}"), t("$.a"), Value::Int(9)]),
+            t("{\"a\":1}")
+        );
+        assert_eq!(
+            run("json_insert", &[t("{\"a\":1}"), t("$.b"), Value::Int(2)]),
+            t("{\"a\":1,\"b\":2}")
+        );
+        assert_eq!(
+            run("json_insert", &[t("{}"), t("$.a.b"), Value::Int(2)]),
+            t("{\"a\":{\"b\":2}}")
+        );
+        assert_eq!(
+            run("json_insert", &[t("{\"a\":1}"), t("$.a.b"), Value::Int(2)]),
+            t("{\"a\":1}")
+        );
+        assert_eq!(
+            run("json_insert", &[t("[1,2]"), t("$[2]"), Value::Int(9)]),
+            t("[1,2,9]")
+        );
+        assert_eq!(
+            run("json_insert", &[t("[1,2]"), t("$[5]"), Value::Int(9)]),
+            t("[1,2]")
+        );
+        assert_eq!(
+            run(
+                "json_insert",
+                &[t("{}"), t("$.a"), Value::Int(1), t("$.a"), Value::Int(2)]
+            ),
+            t("{\"a\":1}")
+        );
+
+        // json_replace: only an existing path is written.
+        assert_eq!(
+            run("json_replace", &[t("{\"a\":1}"), t("$.a"), Value::Int(9)]),
+            t("{\"a\":9}")
+        );
+        assert_eq!(
+            run("json_replace", &[t("{\"a\":1}"), t("$.b"), Value::Int(9)]),
+            t("{\"a\":1}")
+        );
+        assert_eq!(
+            run("json_replace", &[t("{}"), t("$.a.b"), Value::Int(1)]),
+            t("{}")
+        );
+        assert_eq!(
+            run("json_replace", &[t("{\"a\":1}"), t("$"), Value::Int(5)]),
+            t("5")
+        );
+
+        // json_set: replace or create, and chained paths apply left to right.
+        assert_eq!(
+            run(
+                "json_set",
+                &[t("{\"a\":1}"), t("$.a"), Value::Int(9), t("$.b"), Value::Int(2)]
+            ),
+            t("{\"a\":9,\"b\":2}")
+        );
+        assert_eq!(
+            run("json_set", &[t("{}"), t("$.a[0].b"), Value::Int(1)]),
+            t("{\"a\":[{\"b\":1}]}")
+        );
+        assert_eq!(
+            run("json_set", &[t("{\"a\":1}"), t("$.a"), Value::Null]),
+            t("{\"a\":null}")
+        );
+        assert_eq!(
+            run("json_set", &[t("{\"a\":1}"), t("$"), Value::Int(5)]),
+            t("5")
+        );
+        assert_eq!(
+            run("json_set", &[Value::Null, t("$.a"), Value::Int(1)]),
+            Value::Null
+        );
+
+        // json_remove: left to right, missing paths are no-ops, root/NULL -> NULL.
+        assert_eq!(
+            run("json_remove", &[t("{\"a\":1,\"b\":2}"), t("$.a")]),
+            t("{\"b\":2}")
+        );
+        assert_eq!(
+            run("json_remove", &[t("[1,2,3]"), t("$[1]")]),
+            t("[1,3]")
+        );
+        assert_eq!(
+            run(
+                "json_remove",
+                &[t("[1,2,3,4]"), t("$[1]"), t("$[1]")]
+            ),
+            t("[1,4]")
+        );
+        assert_eq!(
+            run("json_remove", &[t("{\"a\":1}"), t("$.missing")]),
+            t("{\"a\":1}")
+        );
+        assert_eq!(
+            run("json_remove", &[t("{\"a\":1}"), t("$")]),
+            Value::Null
+        );
+        assert_eq!(
+            run("json_remove", &[t("{\"a\":1}"), Value::Null]),
+            Value::Null
+        );
+
+        // json_patch: RFC 7396 merge patch.
+        assert_eq!(
+            run(
+                "json_patch",
+                &[t("{\"a\":1,\"b\":{\"c\":2}}"), t("{\"a\":2,\"b\":{\"d\":3}}")]
+            ),
+            t("{\"a\":2,\"b\":{\"c\":2,\"d\":3}}")
+        );
+        assert_eq!(
+            run("json_patch", &[t("{\"a\":1,\"b\":2}"), t("{\"b\":null}")]),
+            t("{\"a\":1}")
+        );
+        assert_eq!(
+            run("json_patch", &[t("{\"a\":[1,2]}"), t("{\"a\":[3]}")]),
+            t("{\"a\":[3]}")
+        );
+        assert_eq!(
+            run("json_patch", &[t("1"), t("{\"a\":2}")]),
+            t("{\"a\":2}")
+        );
+        assert_eq!(
+            run("json_patch", &[Value::Null, t("{\"a\":1}")]),
+            Value::Null
+        );
+        assert_eq!(
+            run("json_patch", &[t("{\"a\":1}"), Value::Null]),
+            Value::Null
+        );
+
+        // Native JDoc DOCUMENT inputs produce the same JSON text results.
+        assert_eq!(
+            run("json_set", &[native("{\"a\":1}"), t("$.b"), Value::Int(2)]),
+            t("{\"a\":1,\"b\":2}")
+        );
+        assert_eq!(
+            run("json_insert", &[native("[1,2]"), t("$[2]"), Value::Int(9)]),
+            t("[1,2,9]")
+        );
+        assert_eq!(
+            run("json_replace", &[native("{\"a\":1}"), t("$.a"), Value::Int(9)]),
+            t("{\"a\":9}")
+        );
+        assert_eq!(
+            run("json_remove", &[native("{\"a\":1,\"b\":2}"), t("$.a")]),
+            t("{\"b\":2}")
+        );
+        assert_eq!(
+            run(
+                "json_patch",
+                &[native("{\"a\":1}"), t("{\"b\":2}")]
+            ),
+            t("{\"a\":1,\"b\":2}")
+        );
+
+        // Arity and malformed JSON pin the stable error codes.
+        assert_eq!(
+            crate::eval_scalar("json_set", &[t("{}"), t("$.a")])
+                .unwrap_err()
+                .code(),
+            "FUNC_WRONG_ARITY"
+        );
+        assert_eq!(
+            run("json_set", &[t("{\"a\":1}")]),
+            t("{\"a\":1}")
+        );
+        assert_eq!(
+            crate::eval_scalar("json_set", &[t("{broken"), t("$.a"), Value::Int(1)])
+                .unwrap_err()
+                .code(),
+            "FUNC_INVALID_JSON"
         );
     }
 }

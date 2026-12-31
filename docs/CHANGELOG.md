@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8262 - jawnql S4: JSON mutation functions json_insert/replace/set/remove/patch
 - v0.1.8261 - jawnql S3: implement ALTER TABLE RENAME/DROP COLUMN lowering (job 00000963)
 - v0.1.8260 - jawnql slice 5: native FTS content migration for notes_fts/appointments_fts/jawncode_index_fts (job 00000881, partial) Adds engine/crates/jawnql-fts/src/fts_migration.rs: FtsMigrationRow (content row shape: rowid + indexed fields in FtsTable order), FtsMigrator/migrate_fts_rows index each notes/appointments/jawncode content row under its rowid, refuse a wrong-width row, replace a re-offered rowid and report FtsMigrationReport (table, documents, distinct terms via FtsIndex::term_count, postings, JQFTS1 segment bytes). FtsTable::ALL enumerates the three tables. Notes.pm legacy_fts_old_rows with no filter selects every content row in rowid order for the migration. Crate tests pin parity with the trigger-maintained index; t/jawnql-fts-bm25.t pins the module and row selection; docs/jawnql.md and docs/jawnql-scorecard.md updated. Partial: native service FTS maintenance (00000783/00000723) and the slice-11 index call-site switch remain.
 - v0.1.8259 - jawn-web perf 00000983: finish async header regression
