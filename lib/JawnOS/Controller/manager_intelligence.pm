@@ -2331,4 +2331,57 @@ sub action_92046 {
 	$c->render(json => { ok => 0, error => ($res->{'error'} // 'the message could not be sent') }, status => 400);
 }
 
+# GET /manager/intelligence/claims/person/messages
+#
+# The person's personal messages from agents (incoming) and the outgoing notes
+# the Message modal sent from their name, plus the unread count the Message
+# button badge shows and the Me → My name spelling the chat log labels them
+# with.
+sub action_92047 {
+	my $c = shift;
+	return if _claims_team_forward($c, 'claim_person_messages');
+	my $common = _claims_team_common();
+	unless (length $common) {
+		$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.', messages => [], unread => 0 }, status => 400);
+		return;
+	}
+	my $ans = eval { &subs::intelligence_person_messages("$common/agent-claims") }
+		|| { ok => 0, error => 'the messages could not be read', messages => [], unread => 0 };
+	$c->render(json => {
+		ok => ($ans->{'ok'} ? 1 : 0),
+		name => ($ans->{'name'} // ''),
+		unread => ($ans->{'unread'} // 0),
+		messages => ($ans->{'messages'} || []),
+		last_id => ($ans->{'last_id'} // ''),
+		last_incoming_id => ($ans->{'last_incoming_id'} // ''),
+		($ans->{'error'} ? (error => $ans->{'error'}) : ()),
+	}, status => ($ans->{'ok'} ? 200 : 400));
+}
+
+# POST /manager/intelligence/claims/person/messages/seen
+#
+# Clear the Message button's unread badge: mark the person's messages seen up
+# to the given id (or the newest incoming message when id is empty or `all`).
+sub action_92048 {
+	my $c = shift;
+	return if _claims_team_forward($c, 'claim_person_seen');
+	my $common = _claims_team_common();
+	unless (length $common) {
+		$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.', unread => 0 }, status => 400);
+		return;
+	}
+	my $id = _claims_team_trim($c->param('id'));
+	my $ans = eval { &subs::intelligence_person_message_seen("$common/agent-claims", $id) }
+		|| { ok => 0, error => 'the messages could not be marked seen', unread => 0 };
+	if ($ans->{'ok'}) {
+		eval { &Websocket::send('server', { agent_claims => 'changed' }) };
+	}
+	$c->render(json => {
+		ok => ($ans->{'ok'} ? 1 : 0),
+		seen => ($ans->{'seen'} // ''),
+		unread => ($ans->{'unread'} // 0),
+		($ans->{'error'} ? (error => $ans->{'error'}) : ()),
+	}, status => ($ans->{'ok'} ? 200 : 400));
+}
+
 1;

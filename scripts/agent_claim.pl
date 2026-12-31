@@ -11,6 +11,7 @@
 #   perl scripts/agent_claim.pl claim --goal "..." --paths lib/Coop.pm --shared
 #   perl scripts/agent_claim.pl message --to 00000001 --text "changing Coop.pm"
 #   perl scripts/agent_claim.pl message --to 00000001 --text "stop" --priority high
+#   perl scripts/agent_claim.pl message --to me --text "the build is green" --priority high
 #   perl scripts/agent_claim.pl message --to 00000001 --reply-to 00000009 --text "ok" --status affirm
 #   perl scripts/agent_claim.pl reply --id 00000009 --text "on it" --status ack
 #   perl scripts/agent_claim.pl reply --id 00000009 --text "same here" --all
@@ -76,7 +77,9 @@
 # addresses every participant of the parent note except the sender. Every
 # written message is pushed to the house's live pages over the websocket worker
 # (best effort: agent_message + agent_claims changed) so an open Claims pane
-# refreshes at once.
+# refreshes at once. `--to me` (or owner, you, or the Me → My name setting)
+# messages the person: the note is marked person => 1 and the Teams board's
+# Message modal shows it in the personal chat log, with a notification.
 # release --worktree PATH is the system path the lander and worktree_gc use
 # after removing a worktree (no owner check); any other release removes only
 # the caller's own claim unless --force.
@@ -444,7 +447,7 @@ agent_claim.pl - the shared claim board for agents working this repo at once
                                     [--reply-to ID] [--reply-all]
                                     [--status ack|affirm|dismiss]
                                     [--warranty SECONDS | --no-warranty]
-                                    (--to may be omitted when priority emergency)
+                                    (--to may be omitted when priority emergency; TARGET may be `me` to message the person)
   perl scripts/agent_claim.pl reply --id ID --text TEXT [--all]
                                     [--status ack|affirm|dismiss]
                                     [--priority normal|high|emergency] [--to TARGET]
@@ -2196,6 +2199,16 @@ sub _write_note {
 		}
 		$m{'to_claims'} = [ map { $_->{'id'} } @targets ] if @targets;
 		$m{'to_agents'} = \@to_agent_ids if @to_agent_ids;
+		# `--to me` (or owner, you, or the Me → My name spelling) addresses the
+		# person; mark it so the board's personal chat log and notification
+		# tick pick it up.
+		if (claim_messages_ready() && defined &subs::claim_message_person_target) {
+			my $pname = &subs::claim_message_person_name($common_dir);
+			$m{'person'} = 1 if &subs::claim_message_person_target($to, $pname);
+		}
+		elsif ($to =~ /^\s*(?:me|owner|you)\s*$/i) {
+			$m{'person'} = 1;
+		}
 		write_message($dir, \%m);
 		$stored = \%m;
 	});

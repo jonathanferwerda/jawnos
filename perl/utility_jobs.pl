@@ -1263,6 +1263,8 @@ sub utility_functions() {
 			# A house Coding thread addressed by a plain high/emergency claim or
 			# team message is woken the same cooperative way.
 			eval { &subs::coding_message_wake_tick() };
+			# New personal messages from agents become house notifications.
+			eval { &subs::intelligence_person_message_tick() };
 			return $line;
 		};
 

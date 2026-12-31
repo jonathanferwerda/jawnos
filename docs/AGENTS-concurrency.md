@@ -159,6 +159,11 @@ worktree and paths the way `jawnos_write` names them:
   `{ agent_message => {...}, agent_claims => 'changed' }` reaches open tabs through the
   websocket worker (`claim_message_push`, best-effort; silent with no worker; `JAWNOS_WS_SOCKET` forces the socket path over `Websocket::send` for a test or a separate host), so an open Claims
   pane refreshes at once; delivery to agents stays the one-time piggyback/inbox below.
+  `--to me` (or `owner`, `you`, or the Me → My name spelling) addresses the person: the note
+  is stamped `person: 1`, shows in the Teams board Message modal's Messages chat log, raises the
+  red badge on its Message button, and the board host's utility tick turns each new one into a
+  house notification (`intelligence_person_message_tick`; seen and notified marks live in
+  `<git-common-dir>/agent-claims/person-state.json`).
   MCP: `jawnos_claim`
   action `message` with `to`/`text`/`priority` (plus `reply_to`/`reply_all`/`status`), action
   `reply` with `reply_to` (or `id`) and `text`, and `jawnos_claims` action `inbox` with optional

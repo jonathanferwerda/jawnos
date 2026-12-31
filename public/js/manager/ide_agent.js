@@ -3640,6 +3640,97 @@ function ideClaimMessageSync(box) {
 		$(this).prop('hidden', kinds.indexOf(target) < 0);
 	});
 }
+var ideClaimMessageTimer = null;
+function ideClaimMessagePaintBadge(count) {
+	count = parseInt(count, 10) || 0;
+	$('#ide_claims .ide_claim_message_btn').each(function () {
+		var badge = $(this).find('.ide_claim_message_badge');
+		if (!badge.length) { return; }
+		badge.text(count > 99 ? '99+' : String(count));
+		badge.attr('data-count', String(count));
+		if (count > 0) { badge.removeAttr('hidden'); } else { badge.attr('hidden', true); }
+	});
+}
+function ideClaimMessageWhen(time) {
+	var at = parseInt(time, 10) || 0;
+	if (!at) { return ''; }
+	var when = new Date(at * 1000);
+	if (isNaN(when.getTime())) { return ''; }
+	var now = new Date();
+	if (when.toDateString() === now.toDateString()) {
+		return when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+	}
+	return when.toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
+function ideClaimMessageLogPaint(box, data) {
+	var list = box.find('.ide_claim_message_log_list');
+	if (!list.length) { return; }
+	var messages = (data && data.messages) || [];
+	var name = String((data && data.name) || '');
+	box.find('.ide_claim_message_log_me').text(name ? (ideAgentT('with') + ' ' + name) : '');
+	var listEl = list[0];
+	var nearBottom = true;
+	if (listEl && data && data.keepScroll) {
+		nearBottom = (listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight) < 48;
+	}
+	list.empty();
+	for (var i = 0; i < messages.length; i++) {
+		var m = messages[i] || {};
+		var out = !!m.outgoing;
+		var bubble = $('<div class="ide_claim_message_bubble"></div>').toggleClass('is_out', out);
+		bubble.attr('data-message-id', m.id || '');
+		var head = $('<div class="ide_claim_message_bubble_head"></div>');
+		head.append($('<b></b>').text(out ? (name || m.from_name || ideAgentT('You')) : (m.from_name || m.from || '?')));
+		var when = ideClaimMessageWhen(m.time);
+		if (when) { head.append($('<span></span>').text(when)); }
+		var prio = String(m.priority || 'normal');
+		if (prio === 'high' || prio === 'emergency') {
+			head.append($('<span class="claim_priority_chip claim_priority_' + (prio === 'emergency' ? 'critical' : 'high') + '"></span>').text(prio));
+		}
+		bubble.append(head);
+		bubble.append($('<div class="ide_claim_message_bubble_text"></div>').text(String(m.text || '')));
+		list.append(bubble);
+	}
+	box.find('.ide_claim_message_log_empty').attr('hidden', messages.length ? true : false);
+	if (listEl && (!data || !data.keepScroll || nearBottom)) { listEl.scrollTop = listEl.scrollHeight; }
+	if (data && data.unread !== undefined) { ideClaimMessagePaintBadge(data.unread); }
+}
+function ideClaimMessageMarkSeen(box, data) {
+	var id = String((data && data.last_incoming_id) || 'all');
+	$.ajax({
+		url: '/manager/intelligence/claims/person/messages/seen',
+		type: 'POST',
+		dataType: 'json',
+		data: { id: id },
+		success: function (r) {
+			if (r && r.ok) {
+				ideClaimMessagePaintBadge(r.unread || 0);
+				var win = box.closest('.wind');
+				if (win.length && typeof ideClaimsNudge === 'function') { ideClaimsNudge(win); }
+			}
+		}
+	});
+}
+function ideClaimMessageLoad(box, opts) {
+	opts = opts || {};
+	if (!box.length || box.attr('hidden')) { return; }
+	$.ajax({
+		url: '/manager/intelligence/claims/person/messages',
+		type: 'GET',
+		dataType: 'json',
+		cache: false,
+		success: function (r) {
+			if (!r || !r.ok) { return; }
+			ideClaimMessageLogPaint(box, {
+				messages: (r.messages || []),
+				name: r.name || '',
+				unread: r.unread || 0,
+				keepScroll: !!opts.keepScroll
+			});
+			if ((r.unread || 0) > 0) { ideClaimMessageMarkSeen(box, r); }
+		}
+	});
+}
 function ideClaimMessageOpen(win) {
 	var box = ideClaimMessageBox(win);
 	if (!box.length) { return; }
@@ -3647,6 +3738,17 @@ function ideClaimMessageOpen(win) {
 	ideClaimMessageStatus(box, '', false);
 	ideClaimMessageTargets(box);
 	ideClaimMessageSync(box);
+	ideClaimMessageLoad(box, { keepScroll: false });
+	if (ideClaimMessageTimer) { clearInterval(ideClaimMessageTimer); }
+	ideClaimMessageTimer = setInterval(function () {
+		var b = ideClaimMessageBox();
+		if (!b.length || b.attr('hidden')) {
+			clearInterval(ideClaimMessageTimer);
+			ideClaimMessageTimer = null;
+			return;
+		}
+		ideClaimMessageLoad(b, { keepScroll: true });
+	}, 3000);
 	var text = box.find('textarea[name="text"]');
 	if (text.length) { text.trigger('focus'); }
 }
@@ -3655,6 +3757,7 @@ function ideClaimMessageClose(win) {
 	if (!box.length) { return; }
 	box.attr('hidden', true);
 	ideClaimMessageStatus(box, '', false);
+	if (ideClaimMessageTimer) { clearInterval(ideClaimMessageTimer); ideClaimMessageTimer = null; }
 }
 function ideClaimMessageSubmit(form) {
 	form = $(form);
@@ -3700,8 +3803,8 @@ function ideClaimMessageSubmit(form) {
 			var win = form.closest('.wind');
 			form.find('textarea[name="text"]').val('');
 			form.find('select[name="priority"]').val('normal');
-			ideClaimMessageClose(win);
 			ideClaimAgentNote(ideAgentT('Sent the message to ') + (r.count || 0) + ' ' + ideAgentT('target(s)'));
+			ideClaimMessageLoad(box, { keepScroll: false });
 			ideClaimsNudge(win);
 		},
 		error: function (xhr) {

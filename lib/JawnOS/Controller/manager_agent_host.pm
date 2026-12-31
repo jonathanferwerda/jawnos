@@ -538,6 +538,8 @@ sub action_41221 {
 		team_prompt       => 'action_92044',
 		team_close_check  => 'action_92045',
 		claim_message     => 'action_92046',
+		claim_person_messages => 'action_92047',
+		claim_person_seen => 'action_92048',
 	);
 	if (my $action = $team_ops{$op}) {
 		my $code = Manager->can($action);

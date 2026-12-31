@@ -1291,6 +1291,23 @@ sub agent_team_send {
 		$m->{'worktree'} = $o{'worktree'} if defined $o{'worktree'} && length $o{'worktree'};
 		$m->{'branch'}   = $o{'branch'}   if defined $o{'branch'}   && length $o{'branch'};
 		$m->{'job'} = $o{'job'} if defined $o{'job'} && !ref $o{'job'} && length $o{'job'};
+		# The person (Me → My name) is a message target too: `to` naming me,
+		# owner, you or their name marks the note person => 1 so the Teams board
+		# shows it in the personal chat log and the house notifies them.
+		if (!defined &subs::claim_message_person_target) {
+			my $cm = __FILE__;
+			$cm =~ s{[^/]+$}{ClaimMessages.pm};
+			eval { require $cm; 1 } if -f $cm;
+		}
+		my $to_person = 0;
+		if (defined &subs::claim_message_person_target) {
+			my $pname = &subs::claim_message_person_name($common);
+			$to_person = 1 if &subs::claim_message_person_target($to, $pname);
+		}
+		else {
+			$to_person = 1 if $to =~ /^\s*(?:me|owner|you)\s*$/i;
+		}
+		$m->{'person'} = 1 if $to_person;
 		my ($ok, $verr) = agent_team_message_validate($m);
 		return (undef, $verr) unless $ok;
 		agent_team_write_json_atomic("$mdir/$mid.json", $m);

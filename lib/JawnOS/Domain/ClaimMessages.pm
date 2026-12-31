@@ -648,3 +648,87 @@ sub claim_message_git {
 }
 
 1;
+
+# ---- the person (Me → My name) as a message recipient ----------------------
+# An agent can message the person: `to` names `me`, `owner`, `you` or the
+# spelling in the Me configure My name setting. The name lookup reads the
+# setting when the house is booted (setting_grabber) and otherwise reads the
+# house DB beside the shared git dir, so the standalone claim and team CLIs
+# resolve the same name. Fixed tokens always work even when no name is set.
+sub claim_message_person_name {
+	my ($common, $given) = @_;
+	return "$given" if defined $given && !ref $given && length "$given";
+	if (defined &setting_grabber) {
+		my $n = eval { &setting_grabber({ app => 'me', setting => 'my_name' }) };
+		return "$n" if defined $n && !ref $n && length "$n";
+	}
+	my $db = (defined $ENV{'JAWNOS_PERSON_DB'} && length $ENV{'JAWNOS_PERSON_DB'}) ? $ENV{'JAWNOS_PERSON_DB'} : '';
+	if (!length $db && defined $common && length $common) {
+		my $root = "$common";
+		$root =~ s{/[^/]+/?$}{};
+		$db = "$root/database/jawnos.db";
+	}
+	return '' unless length $db && -f $db;
+	my $name = '';
+	eval {
+		require DBI;
+		my $dbh = DBI->connect("dbi:SQLite:dbname=$db", '', '', { RaiseError => 0, PrintError => 0, ReadOnly => 1 });
+		return unless $dbh;
+		my $row = $dbh->selectrow_arrayref("select value from settings where app = 'me' and setting = 'my_name' order by server_time desc limit 1");
+		$name = (ref $row eq 'ARRAY' && defined $row->[0]) ? "$row->[0]" : '';
+		$dbh->disconnect;
+	};
+	$name =~ s/^\s+|\s+$//g;
+	return $name;
+}
+
+sub claim_message_person_tokens {
+	my ($name) = @_;
+	my %tok = map { $_ => 1 } qw(me owner you);
+	if (defined $name && !ref $name) {
+		my $n = lc "$name";
+		$n =~ s/^\s+|\s+$//g;
+		$tok{$n} = 1 if length $n;
+	}
+	return \%tok;
+}
+
+sub claim_message_person_target {
+	my ($to, $name) = @_;
+	return 0 unless defined $to && !ref $to;
+	my $tok = &claim_message_person_tokens($name);
+	my $whole = lc "$to";
+	$whole =~ s/^\s+|\s+$//g;
+	return 1 if length $whole && $tok->{$whole};
+	for my $t (split /,/, lc "$to") {
+		$t =~ s/^\s+|\s+$//g;
+		next unless length $t;
+		return 1 if $tok->{$t};
+	}
+	return 0;
+}
+
+sub claim_message_is_person {
+	my ($m, $name) = @_;
+	return 0 unless ref $m eq 'HASH';
+	return 1 if $m->{'person'};
+	return 1 if &claim_message_person_target($m->{'to'}, $name);
+	if (ref $m->{'to_agents'} eq 'ARRAY') {
+		for my $a (@{ $m->{'to_agents'} }) {
+			return 1 if &claim_message_person_target($a, $name);
+		}
+	}
+	return 0;
+}
+
+sub claim_message_from_person {
+	my ($m, $name) = @_;
+	return 0 unless ref $m eq 'HASH';
+	my $from = $m->{'from'};
+	return 0 unless defined $from && !ref $from && length "$from";
+	my $tok = &claim_message_person_tokens($name);
+	my $f = lc "$from";
+	$f =~ s/^\s+|\s+$//g;
+	return 1 if $tok->{$f};
+	return &claim_message_person_target($from, $name);
+}

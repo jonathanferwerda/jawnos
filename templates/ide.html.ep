@@ -241,6 +241,8 @@
 	#ide_claims .ide_claim_report_btn:hover { border-color:var(--ide-accent); background:var(--panel); }
 	#ide_claims .ide_claim_message_btn { display:inline-flex; align-items:center; gap:5px; padding:3px 12px; border:1px solid var(--line); border-radius:999px; background:var(--panel-2, var(--panel)); color:inherit; font:inherit; font-size:13px; line-height:1.25; cursor:var(--jawnos-cursor-pointer, pointer); }
 	#ide_claims .ide_claim_message_btn:hover { border-color:var(--ide-accent); background:var(--panel); }
+	#ide_claims .ide_claim_message_badge { display:inline-flex; align-items:center; justify-content:center; min-width:16px; height:16px; padding:0 4px; margin-left:4px; border-radius:999px; background:#d93025; color:#fff; font-size:10.5px; font-weight:700; line-height:1; font-variant-numeric:tabular-nums; }
+	#ide_claims .ide_claim_message_badge[hidden] { display:none; }
 	#ide_claims .claim_priority_chip { font-size:11px; padding:1px 7px; border-radius:999px; border:1px solid var(--line); background:var(--panel); white-space:nowrap; }
 	#ide_claims .claim_priority_critical { border-color:var(--danger, #c53030); color:var(--danger, #c53030); font-weight:600; }
 	#ide_claims .claim_priority_high { border-color:var(--warning, #b7791f); color:var(--warning, #b7791f); }
@@ -637,6 +639,17 @@
 	#ide_claim_message .ide_claim_message_submit { border-color:var(--ide-accent); background:var(--ide-accent, var(--accent, #3b7ddd)); color:#fff; font-weight:600; }
 	#ide_claim_message .ide_claim_message_submit:hover, #ide_claim_message .ide_claim_message_cancel:hover { border-color:var(--ide-accent); }
 	#ide_claim_message .ide_claim_message_submit:disabled { opacity:.55; cursor:var(--jawnos-cursor-default, default); }
+	#ide_claim_message .ide_claim_message_card { width:min(620px, 100%); }
+	#ide_claim_message .ide_claim_message_log { margin-top:12px; padding-top:10px; border-top:1px solid var(--line); display:flex; flex-direction:column; gap:6px; }
+	#ide_claim_message .ide_claim_message_log_head { display:flex; align-items:baseline; justify-content:space-between; gap:8px; font-size:13px; }
+	#ide_claim_message .ide_claim_message_log_me { font-size:12px; opacity:.7; }
+	#ide_claim_message .ide_claim_message_log_list { display:flex; flex-direction:column; gap:6px; max-height:38vh; overflow:auto; padding:2px 0; }
+	#ide_claim_message .ide_claim_message_log_empty { font-size:12.5px; opacity:.7; }
+	#ide_claim_message .ide_claim_message_bubble { max-width:86%; box-sizing:border-box; padding:6px 9px; border:1px solid var(--line); border-radius:10px; background:var(--panel-2, var(--panel)); font-size:13px; line-height:1.35; overflow-wrap:anywhere; }
+	#ide_claim_message .ide_claim_message_bubble.is_out { align-self:flex-end; border-color:var(--ide-accent); }
+	#ide_claim_message .ide_claim_message_bubble_head { display:flex; flex-wrap:wrap; gap:6px; align-items:baseline; font-size:11.5px; opacity:.75; margin-bottom:2px; }
+	#ide_claim_message .ide_claim_message_bubble_head b { opacity:1; font-size:12px; }
+	#ide_claim_message .ide_claim_message_bubble_text { white-space:pre-wrap; }
 	/* Land panel: the developer landing queue is a Claims subpill. The card
 	   styles live here because the Configure card styles it used to borrow
 	   exist only while that window is open. */
@@ -846,6 +859,14 @@
 							<button type="button" class="ide_claim_message_cancel"><%= &subs::ui('Cancel') %></button>
 						</div>
 					</form>
+					<div class="ide_claim_message_log">
+						<div class="ide_claim_message_log_head">
+							<b><%= &subs::ui('Messages') %></b>
+							<span class="ide_claim_message_log_me"></span>
+						</div>
+						<div class="ide_claim_message_log_list" role="log" aria-live="polite"></div>
+						<div class="ide_claim_message_log_empty intelligence_sub"><%= &subs::ui('No messages from agents yet.') %></div>
+					</div>
 				</div>
 			</div>
 		<% } else { %>

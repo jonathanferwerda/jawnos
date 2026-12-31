@@ -1065,6 +1065,24 @@ my $_claim_view = sub {
 			by_label => \%by_label,
 		};
 	}
+	my @person_messages;
+	for my $pm ( @{ (ref $raw->{'person_messages'} eq 'ARRAY') ? $raw->{'person_messages'} : [] } ) {
+		next unless ref $pm eq 'HASH';
+		push @person_messages, {
+			id => $_claim_text->($pm->{'id'}),
+			from => $_claim_text->($pm->{'from'}),
+			from_name => $_claim_text->($pm->{'from_name'}),
+			to => $_claim_text->($pm->{'to'}),
+			text => substr($_claim_text->($pm->{'text'}), 0, 4000),
+			priority => $_claim_text->($pm->{'priority'}),
+			type => $_claim_text->($pm->{'type'}),
+			time => int($pm->{'time'} || 0),
+			team_id => $_claim_text->($pm->{'team_id'}),
+			outgoing => ($pm->{'outgoing'} ? 1 : 0),
+		};
+	}
+	my $person_unread = (defined $raw->{'person_unread'} && $raw->{'person_unread'} =~ /^\d+$/) ? int($raw->{'person_unread'}) : 0;
+	my $person_name = $_claim_text->($raw->{'person_name'});
 	# utf8(1): the board text is Unicode; md5_hex dies on a character
 	# string carrying wide characters, which made the whole board
 	# unreadable the moment a claim or job carried an em dash.
@@ -1079,6 +1097,9 @@ my $_claim_view = sub {
 		teams => \@teams,
 		peasants => \@peasants,
 		team_feedback => \@team_feedback,
+		person_messages => \@person_messages,
+		person_unread => $person_unread,
+		person_name => $person_name,
 	}));
 	my $ok = (exists $raw->{'ok'} && !$raw->{'ok'}) ? 0 : 1;
 	return {
@@ -1095,6 +1116,9 @@ my $_claim_view = sub {
 		teams => \@teams,
 		peasants => \@peasants,
 		team_feedback => \@team_feedback,
+		person_messages => \@person_messages,
+		person_unread => $person_unread,
+		person_name => $person_name,
 		counts => {
 			active => scalar @active, stale => scalar @stale,
 			overlaps => scalar @overlaps, hard => $hard,
@@ -2135,6 +2159,235 @@ sub _claims_intel_common {
 	return defined $common ? $common : '';
 }
 
+# ---- Personal messages from agents to the person ---------------------------
+# A note addressed to the person (to `me`, owner, you, or the Me → My name
+# spelling; writers stamp person => 1) lives in the shared messages dir like
+# every other note. The person's chat log is those notes (incoming, and the
+# outgoing notes the Message modal sends from their name); the state file
+# beside the messages remembers the newest id they saw (unread badge) and the
+# newest one already turned into a house notification.
+sub intelligence_person_name {
+	my (%opts) = @_;
+	if (exists $opts{'name'} && defined $opts{'name'} && !ref $opts{'name'}) {
+		my $n = "$opts{'name'}";
+		$n =~ s/^\s+|\s+$//g;
+		return $n;
+	}
+	my $name = eval { &subs::setting_grabber({ app => 'me', setting => 'my_name' }) } || '';
+	$name = "$name" if defined $name && !ref $name;
+	$name = '' unless defined $name;
+	$name =~ s/^\s+|\s+$//g;
+	return $name;
+}
+
+my $_person_target = sub {
+	my ($to, $name) = @_;
+	return 0 unless defined $to && !ref $to;
+	my %tok = map { $_ => 1 } qw(me owner you);
+	if (defined $name && !ref $name) {
+		my $n = lc "$name";
+		$n =~ s/^\s+|\s+$//g;
+		$tok{$n} = 1 if length $n;
+	}
+	my $whole = lc "$to";
+	$whole =~ s/^\s+|\s+$//g;
+	return 1 if length $whole && $tok{$whole};
+	for my $t (split /,/, lc "$to") {
+		$t =~ s/^\s+|\s+$//g;
+		return 1 if length $t && $tok{$t};
+	}
+	return 0;
+};
+
+my $_person_state_path = sub {
+	my ($dir) = @_;
+	return (defined $dir && !ref $dir && length $dir) ? "$dir/person-state.json" : '';
+};
+my $_person_state_read = sub {
+	my ($dir) = @_;
+	my %state = (seen => '', notified => '');
+	my $path = $_person_state_path->($dir);
+	return \%state unless length $path && -f $path;
+	open(my $fh, '<:raw', $path) or return \%state;
+	local $/;
+	my $raw = <$fh>;
+	close $fh;
+	my $got = eval { decode_json($raw // '') };
+	if (ref $got eq 'HASH') {
+		for my $k (qw(seen notified)) {
+			$state{$k} = (defined $got->{$k} && !ref $got->{$k}) ? "$got->{$k}" : '';
+		}
+	}
+	return \%state;
+};
+my $_person_state_write = sub {
+	my ($dir, $state) = @_;
+	my $path = $_person_state_path->($dir);
+	return 0 unless length $path;
+	my $json = JSON::PP->new->utf8->canonical->encode({
+		seen => (defined $state->{'seen'} ? "$state->{'seen'}" : ''),
+		notified => (defined $state->{'notified'} ? "$state->{'notified'}" : ''),
+	});
+	my $tmp = "$path.tmp.$$";
+	open(my $fh, '>:raw', $tmp) or return 0;
+	print $fh $json;
+	close($fh) or do { unlink $tmp; return 0 };
+	return rename($tmp, $path) ? 1 : 0;
+};
+
+# Read the person's personal messages (incoming from agents and outgoing notes
+# from the person) newest last for the chat log, with the unread count against
+# the state file's seen mark.
+sub intelligence_person_messages {
+	my ($dir, %opts) = @_;
+	$dir = (defined $dir && !ref $dir) ? "$dir" : '';
+	my $name = &intelligence_person_name(%opts);
+	return { ok => 0, error => 'no claim board', name => $name, unread => 0, messages => [] }
+		unless length $dir;
+	my $mdir = "$dir/messages";
+	my $nmap = {};
+	eval { $nmap = $_agent_names_run->($dir) || {} };
+	my @rows;
+	my $max_incoming = 0;
+	if (opendir(my $dh, $mdir)) {
+		my @names = sort grep { /^[0-9]+[.]json$/ } readdir($dh);
+		closedir $dh;
+		for my $fn (@names) {
+			open(my $fh, '<:raw', "$mdir/$fn") or next;
+			local $/;
+			my $raw = <$fh>;
+			close $fh;
+			my $m = eval { decode_json($raw // '') };
+			next unless ref $m eq 'HASH';
+			my $id = (defined $m->{'id'} && !ref $m->{'id'} && length "$m->{'id'}")
+				? "$m->{'id'}" : ($fn =~ /^([0-9]+)\.json$/ ? $1 : '');
+			next unless length $id;
+			$m->{'id'} = $id;
+			my $from = (defined $m->{'from'} && !ref $m->{'from'}) ? "$m->{'from'}" : '';
+			my $outgoing = $_person_target->($from, $name) ? 1 : 0;
+			my $mark = $m->{'person'} ? 1 : 0;
+			if (!$mark) {
+				$mark = 1 if $_person_target->($m->{'to'}, $name);
+				if (!$mark && ref $m->{'to_agents'} eq 'ARRAY') {
+					for my $a (@{ $m->{'to_agents'} }) {
+						$mark = 1 if $_person_target->($a, $name);
+					}
+				}
+			}
+			my $incoming = ($mark && !$outgoing) ? 1 : 0;
+			next unless $incoming || $outgoing;
+			my $from_name = $outgoing ? ($name || $from)
+				: (($nmap->{$from} && length "$nmap->{$from}") ? "$nmap->{$from}" : $from);
+			my $idn = $id + 0;
+			$max_incoming = $idn if $incoming && $idn > $max_incoming;
+			push @rows, {
+				id => $id,
+				from => $from,
+				from_name => $from_name,
+				to => (defined $m->{'to'} && !ref $m->{'to'}) ? "$m->{'to'}" : '',
+				text => (defined $m->{'text'} && !ref $m->{'text'}) ? "$m->{'text'}" : '',
+				priority => (defined $m->{'priority'} && !ref $m->{'priority'}) ? "$m->{'priority'}" : 'normal',
+				type => (defined $m->{'type'} && !ref $m->{'type'}) ? "$m->{'type'}" : 'note',
+				time => int($m->{'time'} || 0),
+				team_id => (defined $m->{'team_id'} && !ref $m->{'team_id'}) ? "$m->{'team_id'}" : '',
+				outgoing => $outgoing,
+			};
+		}
+	}
+	@rows = sort { ($a->{'id'} + 0) <=> ($b->{'id'} + 0) } @rows;
+	my $state = $_person_state_read->($dir);
+	my $seen = (defined $state->{'seen'} && $state->{'seen'} =~ /^\d+$/) ? int($state->{'seen'}) : 0;
+	my $unread = 0;
+	for my $r (@rows) {
+		next if $r->{'outgoing'};
+		$unread++ if ($r->{'id'} + 0) > $seen;
+	}
+	return {
+		ok => 1, name => $name, unread => $unread, messages => \@rows,
+		last_id => ($rows[-1] ? $rows[-1]->{'id'} : ''),
+		last_incoming_id => ($max_incoming ? sprintf('%08d', $max_incoming) : ''),
+	};
+}
+
+# Mark the person's messages as seen up to $id (or the newest incoming message
+# when $id is empty or 'all'); the unread badge clears on the next board read.
+sub intelligence_person_message_seen {
+	my ($dir, $id, %opts) = @_;
+	$dir = (defined $dir && !ref $dir) ? "$dir" : '';
+	return { ok => 0, error => 'no claim board', seen => '', unread => 0 } unless length $dir;
+	my $view = &intelligence_person_messages($dir, %opts);
+	my $target = (defined $id && !ref $id) ? "$id" : '';
+	$target =~ s/^\s+|\s+$//g;
+	my $state = $_person_state_read->($dir);
+	my $seen = (defined $state->{'seen'} && $state->{'seen'} =~ /^\d+$/) ? int($state->{'seen'}) : 0;
+	my $last_in = (defined $view->{'last_incoming_id'} && $view->{'last_incoming_id'} =~ /^\d+$/) ? int($view->{'last_incoming_id'}) : 0;
+	my $new = (length($target) && lc($target) ne 'all') ? ($target =~ /^\d+$/ ? int($target) : 0) : $last_in;
+	if ($new > $seen) {
+		$state->{'seen'} = sprintf('%08d', $new);
+		$_person_state_write->($dir, $state);
+	}
+	my $after = &intelligence_person_messages($dir, %opts);
+	return { ok => 1, seen => ($state->{'seen'} // ''), unread => ($after->{'unread'} // 0) };
+}
+
+# The board-host tick: turn each new incoming personal message into one house
+# notification (the taskbar bell and Notifications list), remembering the last
+# id notified in the state file. The first run seeds the mark so old messages
+# are not blasted as notifications; opts notify is the test seam.
+sub intelligence_person_message_tick {
+	my (%opts) = @_;
+	my $dir = (defined $opts{'dir'} && !ref $opts{'dir'} && length "$opts{'dir'}") ? "$opts{'dir'}" : '';
+	my $common = (defined $opts{'common'} && !ref $opts{'common'} && length "$opts{'common'}") ? "$opts{'common'}" : '';
+	unless (length $dir) {
+		$common = _claims_intel_common() unless length $common;
+		$dir = "$common/agent-claims" if length $common;
+	}
+	return { ok => 0, error => 'no claim board', sent => 0 } unless length $dir;
+	my $view = &intelligence_person_messages($dir, %opts);
+	my $state = $_person_state_read->($dir);
+	my $notified = (defined $state->{'notified'} ? "$state->{'notified'}" : '');
+	my $max = 0;
+	for my $m (@{ $view->{'messages'} || [] }) {
+		next if $m->{'outgoing'};
+		$max = $m->{'id'} + 0 if ($m->{'id'} + 0) > $max;
+	}
+	if (!length $notified) {
+		if ($max && !(defined $opts{'seed'} && !$opts{'seed'})) {
+			$state->{'notified'} = sprintf('%08d', $max);
+			$_person_state_write->($dir, $state);
+			return { ok => 1, seeded => 1, sent => 0 };
+		}
+		$notified = '00000000';
+	}
+	my $cut = ($notified =~ /^\d+$/) ? int($notified) : 0;
+	my @new = sort { ($a->{'id'} + 0) <=> ($b->{'id'} + 0) }
+		grep { !$_->{'outgoing'} && ($_->{'id'} + 0) > $cut } @{ $view->{'messages'} || [] };
+	my $sender = ref $opts{'notify'} eq 'CODE' ? $opts{'notify'} : undef;
+	my @sent;
+	for my $m (@new) {
+		my $who = (defined $m->{'from_name'} && length $m->{'from_name'}) ? $m->{'from_name'} : $m->{'from'};
+		my $text = defined $m->{'text'} ? "$m->{'text'}" : '';
+		$text =~ s/\s+/ /g;
+		$text =~ s/^\s+|\s+$//g;
+		$text = substr($text, 0, 240) . '...' if length($text) > 243;
+		my $prio = $m->{'priority'} // 'normal';
+		my %note = (
+			app => 'ide', role => 'citizen',
+			title => 'Message from ' . $who,
+			message => ($prio eq 'normal' ? '' : "[$prio] ") . $text,
+			dedupe => 'person-message-' . $m->{'id'},
+		);
+		my $ok = 0;
+		if ($sender) { $ok = eval { $sender->(\%note, $m) ? 1 : 0 }; }
+		else { $ok = eval { &subs::notification_sender(\%note, undef); 1 } ? 1 : 0; }
+		next unless $ok;
+		push @sent, $m->{'id'};
+		$state->{'notified'} = $m->{'id'};
+	}
+	$_person_state_write->($dir, $state) if @sent;
+	return { ok => 1, sent => scalar @sent, ids => \@sent };
+}
+
 # ---- Teams: a message from the person to running agents ---------------------
 # The Teams board's Message overlay sends one note from the person to every
 # running agent (target 'all'), one agent, one team or a team's leader, with a
@@ -2167,7 +2420,8 @@ sub intelligence_claim_message_send {
 	my $priority = defined $p{'priority'} && !ref $p{'priority'} ? lc "$p{'priority'}" : 'normal';
 	$priority =~ s/^\s+|\s+$//g;
 	$priority = 'normal' unless $priority eq 'normal' || $priority eq 'high' || $priority eq 'emergency';
-	my $from = (defined $p{'from'} && !ref $p{'from'} && length "$p{'from'}") ? "$p{'from'}" : 'owner';
+	my $from = (defined $p{'from'} && !ref $p{'from'} && length "$p{'from'}")
+		? "$p{'from'}" : (&intelligence_person_name() || 'owner');
 	my $agent = defined $p{'agent'} && !ref $p{'agent'} ? "$p{'agent'}" : '';
 	$agent =~ s/^\s+|\s+$//g;
 	my $team = defined $p{'team'} && !ref $p{'team'} ? "$p{'team'}" : '';
@@ -2921,7 +3175,9 @@ sub intelligence_claim_board {
 			my $rrepo = $_claim_repo->();
 			$rdir = (ref $rrepo eq 'HASH' && defined $rrepo->{'dir'}) ? $rrepo->{'dir'} : '';
 		}
-		$board = $_claim_view->($opts{'raw'}, $now, $ttl, $_agent_names_run->($rdir));
+			my $person = &intelligence_person_messages($rdir, (exists $opts{'person_name'} ? (name => $opts{'person_name'}) : ()));
+		my $raw = { %{ $opts{'raw'} }, person_messages => $person->{'messages'}, person_unread => $person->{'unread'}, person_name => $person->{'name'} };
+		$board = $_claim_view->($raw, $now, $ttl, $_agent_names_run->($rdir));
 	}
 	else {
 		my $repo = $_claim_repo->();
@@ -2974,7 +3230,9 @@ sub intelligence_claim_board {
 					expires => $expires, worktrees => \@wts,
 				};
 			}
-			$board = $_claim_view->($raw, $now, $ttl, $_agent_names_run->($dir));
+			my $person = &intelligence_person_messages($dir, (exists $opts{'person_name'} ? (name => $opts{'person_name'}) : ()));
+			my $view_raw = { %$raw, person_messages => $person->{'messages'}, person_unread => $person->{'unread'}, person_name => $person->{'name'} };
+			$board = $_claim_view->($view_raw, $now, $ttl, $_agent_names_run->($dir));
 		}
 	}
 	return $_claim_live->($board, \%opts) if $opts{'live'};
