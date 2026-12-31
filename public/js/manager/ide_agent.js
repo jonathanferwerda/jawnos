@@ -3579,6 +3579,29 @@ function ideClaimMessageStatus(box, text, isError) {
 	if (!st.length) { return; }
 	st.text(text || '').toggleClass('is_error', !!isError).attr('hidden', !text);
 }
+var ideClaimMessageSentTimer = null;
+function ideClaimMessageAutoGrow(area) {
+	var el = area && area[0];
+	if (!el) { return; }
+	el.style.height = 'auto';
+	el.style.height = el.scrollHeight + 'px';
+}
+function ideClaimMessageResetSend(btn) {
+	if (ideClaimMessageSentTimer) { clearTimeout(ideClaimMessageSentTimer); ideClaimMessageSentTimer = null; }
+	if (btn && btn.length) { btn.removeClass('is_sent').prop('disabled', false).text(ideAgentT('Send')); }
+}
+// After a send lands: "Message sent." beside a green checkmarked Send for 4s,
+// then hide the status and turn the button back to blue (Send).
+function ideClaimMessageMarkSent(box, btn) {
+	ideClaimMessageStatus(box, ideAgentT('Message sent.'), false);
+	if (ideClaimMessageSentTimer) { clearTimeout(ideClaimMessageSentTimer); }
+	if (btn && btn.length) { btn.addClass('is_sent').prop('disabled', true).text('\u2713 ' + ideAgentT('Send')); }
+	ideClaimMessageSentTimer = setTimeout(function () {
+		ideClaimMessageSentTimer = null;
+		ideClaimMessageStatus(box, '', false);
+		ideClaimMessageResetSend(btn);
+	}, 4000);
+}
 function ideClaimMessageTargets(box) {
 	var pane = box.closest('.wind').find('#ide_claims');
 	if (!pane.length) { pane = $('#ide_claims'); }
@@ -3830,6 +3853,7 @@ function ideClaimMessageOpen(win) {
 	if (!box.length) { return; }
 	box.removeAttr('hidden');
 	ideClaimMessageStatus(box, '', false);
+	ideClaimMessageResetSend(box.find('.ide_claim_message_submit'));
 	ideClaimMessageTargets(box);
 	ideClaimMessageSync(box);
 	ideClaimMessageLoad(box, { keepScroll: false });
@@ -3844,13 +3868,14 @@ function ideClaimMessageOpen(win) {
 		ideClaimMessageLoad(b, { keepScroll: true });
 	}, 3000);
 	var text = box.find('textarea[name="text"]');
-	if (text.length) { text.trigger('focus'); }
+	if (text.length) { ideClaimMessageAutoGrow(text); text.trigger('focus'); }
 }
 function ideClaimMessageClose(win) {
 	var box = ideClaimMessageBox(win);
 	if (!box.length) { return; }
 	box.attr('hidden', true);
 	ideClaimMessageStatus(box, '', false);
+	ideClaimMessageResetSend(box.find('.ide_claim_message_submit'));
 	if (ideClaimMessageTimer) { clearInterval(ideClaimMessageTimer); ideClaimMessageTimer = null; }
 }
 function ideClaimMessageSubmit(form) {
@@ -3882,6 +3907,7 @@ function ideClaimMessageSubmit(form) {
 	};
 	var btn = form.find('.ide_claim_message_submit');
 	if (btn.prop('disabled')) { return; }
+	ideClaimMessageResetSend(btn);
 	btn.prop('disabled', true);
 	ideClaimMessageStatus(box, ideAgentT('Sending…'), false);
 	$.ajax({
@@ -3896,6 +3922,8 @@ function ideClaimMessageSubmit(form) {
 			}
 			var win = form.closest('.wind');
 			form.find('textarea[name="text"]').val('');
+			ideClaimMessageAutoGrow(form.find('textarea[name="text"]'));
+			ideClaimMessageMarkSent(box, btn);
 			form.find('select[name="priority"]').val('normal');
 			ideClaimAgentNote(ideAgentT('Sent the message to ') + (r.count || 0) + ' ' + ideAgentT('target(s)'));
 			ideClaimMessageLoad(box, { keepScroll: false });
@@ -3905,7 +3933,7 @@ function ideClaimMessageSubmit(form) {
 			var r = xhr && xhr.responseJSON;
 			ideClaimMessageStatus(box, (r && r.error) || ideAgentT('The message could not be sent.'), true);
 		},
-		complete: function () { btn.prop('disabled', false); }
+		complete: function () { if (!btn.hasClass('is_sent')) { btn.prop('disabled', false); } }
 	});
 }
 $(document).on('click', '#ide_claims .ide_claim_message_btn', function (e) {
@@ -3948,6 +3976,9 @@ $(document).on('submit', '#ide_claim_message .ide_claim_message_reply_form', fun
 $(document).on('submit', '#ide_claim_message form.ide_claim_message_form', function (e) {
 	e.preventDefault();
 	ideClaimMessageSubmit(this);
+});
+$(document).on('input', '#ide_claim_message textarea[name="text"]', function () {
+	ideClaimMessageAutoGrow($(this));
 });
 $(document).on('keydown', '#ide_claim_message', function (e) {
 	if (e.key === 'Escape') { e.preventDefault(); ideClaimMessageClose($(this).closest('.wind')); }

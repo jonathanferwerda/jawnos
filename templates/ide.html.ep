@@ -629,16 +629,18 @@
 	#ide_claim_message .ide_claim_message_field > span { font-size:11.5px; text-transform:uppercase; letter-spacing:.04em; opacity:.6; }
 	#ide_claim_message input[type="text"], #ide_claim_message textarea, #ide_claim_message select { width:100%; box-sizing:border-box; padding:6px 8px; border:1px solid var(--line); border-radius:8px; background:var(--panel-2, var(--panel)); color:inherit; font:inherit; font-size:13px; }
 	#ide_claim_message textarea { min-height:96px; resize:vertical; }
+	#ide_claim_message textarea[name="text"] { min-height:0; height:auto; max-height:10em; resize:none; overflow-y:auto; }
 	#ide_claim_message textarea:focus, #ide_claim_message select:focus { border-color:var(--ide-accent); outline:none; }
 	#ide_claim_message .ide_claim_message_row { display:flex; flex-wrap:wrap; gap:10px; }
 	#ide_claim_message .ide_claim_message_row .ide_claim_message_field { flex:1 1 160px; min-width:0; }
-	#ide_claim_message .ide_claim_message_status { min-height:1em; font-size:12.5px; }
+	#ide_claim_message .ide_claim_message_status { flex:1 1 auto; min-width:0; margin-right:auto; font-size:12.5px; }
 	#ide_claim_message .ide_claim_message_status.is_error { color:var(--danger, #c53030); }
-	#ide_claim_message .ide_claim_message_actions { display:flex; flex-wrap:wrap; gap:8px; justify-content:flex-end; }
+	#ide_claim_message .ide_claim_message_actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:flex-end; }
 	#ide_claim_message .ide_claim_message_submit, #ide_claim_message .ide_claim_message_cancel { font:inherit; font-size:13px; padding:5px 12px; border:1px solid var(--line); border-radius:8px; background:var(--panel-2, var(--panel)); color:inherit; cursor:var(--jawnos-cursor-pointer, pointer); }
 	#ide_claim_message .ide_claim_message_submit { border-color:var(--ide-accent); background:var(--ide-accent, var(--accent, #3b7ddd)); color:#fff; font-weight:600; }
 	#ide_claim_message .ide_claim_message_submit:hover, #ide_claim_message .ide_claim_message_cancel:hover { border-color:var(--ide-accent); }
 	#ide_claim_message .ide_claim_message_submit:disabled { opacity:.55; cursor:var(--jawnos-cursor-default, default); }
+	#ide_claim_message .ide_claim_message_submit.is_sent, #ide_claim_message .ide_claim_message_submit.is_sent:disabled { opacity:1; border-color:var(--success, #2f9e44); background:var(--success, #2f9e44); }
 	#ide_claim_message .ide_claim_message_card { width:min(620px, 100%); }
 	#ide_claim_message .ide_claim_message_log { flex:1 1 180px; min-height:0; margin-top:12px; padding-top:10px; border-top:1px solid var(--line); display:flex; flex-direction:column; gap:6px; overflow:hidden; }
 	#ide_claim_message .ide_claim_message_log_head { display:flex; align-items:baseline; justify-content:space-between; gap:8px; font-size:13px; }
@@ -859,10 +861,10 @@
 						</div>
 						<label class="ide_claim_message_field">
 							<span><%= &subs::ui('Message') %></span>
-							<textarea name="text" rows="4" required placeholder="<%= &subs::ui('What should the agents know or do?') %>"></textarea>
+							<textarea name="text" rows="1" required placeholder="<%= &subs::ui('What should the agents know or do?') %>"></textarea>
 						</label>
-						<div class="ide_claim_message_status" role="status" aria-live="polite" hidden></div>
 						<div class="ide_claim_message_actions">
+							<div class="ide_claim_message_status" role="status" aria-live="polite" hidden></div>
 							<button type="submit" class="ide_claim_message_submit"><%= &subs::ui('Send') %></button>
 							<button type="button" class="ide_claim_message_cancel"><%= &subs::ui('Cancel') %></button>
 						</div>

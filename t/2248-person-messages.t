@@ -193,6 +193,14 @@ like($js, qr/ideClaimMessageReplySubmit/, 'the inline reply form has a send hand
 like($js, qr/reply_to/, 'the inline reply sends the parent message id');
 like($js, qr/function ideClaimMessagePaintBadge\b/, 'the badge painter exists');
 like($js, qr/\Q.prop('hidden', messages.length > 0)\E/, 'the chat log empty state toggles hidden as a boolean property');
+like($ide, qr/<textarea name="text" rows="1"/, 'the message field starts one line tall');
+like($ide, qr/textarea\[name="text"\] \{[^}]*resize:none/s, 'the message field auto-grows instead of manual resize');
+like($ide, qr/ide_claim_message_actions[^}]*ide_claim_message_status[^}]*ide_claim_message_submit/s, 'the sending status sits on the Send button line');
+like($ide, qr/ide_claim_message_submit\.is_sent[^}]*background:var\(--success/s, 'a sent Send button turns green');
+like($js, qr/function ideClaimMessageAutoGrow\b/, 'the message field auto-grow helper exists');
+like($js, qr/function ideClaimMessageMarkSent\b/, 'the message sent marker exists');
+like($js, qr/Message sent\./, 'a landed send reports Message sent');
+like($js, qr/\}, 4000\)/, 'the sent state lasts 4s before hiding and resetting the button');
 my $help = slurp("$root/perl/help/topics_apps.pl");
 like($help, qr/'No messages from agents yet\.'/, 'the help controls name the chat log empty state');
 like($help, qr/'Messages'/, 'the help controls name the Messages log');
