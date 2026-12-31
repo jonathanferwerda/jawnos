@@ -25,6 +25,7 @@ use FindBin;
 require Mojo::JSON;
 chdir "$FindBin::Bin/.." or die "cannot find the jawnos root: $!";
 require './perl/subroutines.pl';
+require JawnOS::DB;
 
 my $SAMPLE_LIMIT = 20;
 
@@ -110,7 +111,7 @@ sub main {
 	}
 	my ($backup_rows, $read_error);
 	{
-		my $db = eval { Mojo::SQLite->new('sqlite:' . $old_db)->db };
+		my $db = eval { JawnOS::DB->new(dbfile => $old_db) };
 		$backup_rows = $db ? eval { $db->query('select app,setting,subsetting,device,value,server_time,uuid from settings')->hashes } : undef;
 		$read_error = $@;
 	}

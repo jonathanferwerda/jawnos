@@ -149,8 +149,11 @@ subtest 'live inventory is internally consistent and the doc/fixture carry its s
 	# Slice 9 call-site integration (job 00000954) moved sesh_check.pm onto
 	# JawnOS::DB, dropping the direct-file baseline to 182. Job 00001036 moved
 	# manager_configure5, Backup, Doctor, Records2 and Manager/Part17 onto the same
-	# adapter, leaving 180 direct files.
-	ok($s->{direct_total} >= 180, 'at least the slice-9 call-site baseline of 180 direct files remains covered');
+	# adapter, leaving 180 direct files. Job 00001040 moved seven audit/repair
+	# scripts (data_plan_audit, guide_legacy_audit, persona_audit,
+	# data_questions_eval, settings_audit, settings_time_repair,
+	# appointments_time_repair) onto the adapter, leaving 173 direct files.
+	ok($s->{direct_total} >= 173, 'at least the slice-9 call-site baseline of 173 direct files remains covered');
 	ok($helper, 'database_grabber file flagged helper');
 	is(scalar(@{ $live->{cli} }), $s->{cli_sites}, 'cli_sites equals cli records');
 	ok(scalar(@{ $live->{cli} }) > 0, 'sqlite3 CLI sites found');

@@ -266,7 +266,7 @@ sub plan_for {
 		'only the pure re-stamp moves; the changed row keeps its honest time');
 }
 
-# --- the SQL runner is DBI, not the sqlite3 binary (slice 9) -------------------
+# --- the SQL runner is the JawnOS::DB adapter, not sqlite3 or a direct DBI connect (slice 9) ---
 {
 	open my $fh, '<', "$root/scripts/appointments_time_repair.pl" or die "read script: $!";
 	local $/;
@@ -274,7 +274,10 @@ sub plan_for {
 	close $fh;
 	$src = defined $src ? $src : '';
 	unlike($src, qr/'sqlite3'/, 'no sqlite3 CLI invocation remains in the script');
-	like($src, qr/DBI->connect\("dbi:SQLite:dbname=/, 'the SQL runner connects through DBI');
+	unlike($src, qr/DBI->connect/, 'the SQL runner opens no DBI connection directly');
+	like($src, qr/require JawnOS::DB;/, 'the SQL runner loads the adapter');
+	like($src, qr/JawnOS::DB->new\(dbfile => \$db\)/, 'the SQL runner opens through the JawnOS::DB adapter');
+	like($src, qr/\$h->sqlite_busy_timeout\(30000\)/, 'the SQL runner keeps the busy timeout on the adapter dbh');
 }
 
 done_testing();

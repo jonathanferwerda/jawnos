@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Controller/sesh_check.pm lib/JawnOS/Controller/manager_configure5.pm lib/JawnOS/Domain/Backup.pm lib/JawnOS/Domain/Doctor.pm lib/JawnOS/Domain/Records2.pm lib/JawnOS/Manager/Part17.pm
+# tests-for: lib/JawnOS/Controller/sesh_check.pm lib/JawnOS/Controller/manager_configure5.pm lib/JawnOS/Domain/Backup.pm lib/JawnOS/Domain/Doctor.pm lib/JawnOS/Domain/Records2.pm lib/JawnOS/Manager/Part17.pm scripts/data_plan_audit.pl scripts/guide_legacy_audit.pl scripts/persona_audit.pl scripts/data_questions_eval.pl scripts/settings_audit.pl scripts/settings_time_repair.pl scripts/appointments_time_repair.pl
 # covers:    jawnql S9 (job 00000954 remainder, 00001036): sesh_check.pm and the
 #            remaining direct Mojo::SQLite callers (manager_configure5, Backup,
 #            Doctor, Records2, Manager/Part17) open and probe their SQLite
@@ -52,6 +52,33 @@ for my $entry (@migrated) {
 	unlike($src, qr/Mojo::SQLite->new/, "$rel opens no Mojo::SQLite connection directly");
 	unlike($src, qr/^use Mojo::SQLite;/m, "$rel does not import Mojo::SQLite");
 	like($src, qr/require JawnOS::DB;/, "$rel loads the adapter on demand");
+	my $open = () = $src =~ /$re/g;
+	is($open, $count, $label);
+}
+
+my @migrated_scripts = (
+	[ 'scripts/data_plan_audit.pl', qr/JawnOS::DB->new\(dbfile => \$DB_PATH\)/, 1,
+		'data_plan_audit opens the house database through the adapter' ],
+	[ 'scripts/guide_legacy_audit.pl', qr/JawnOS::DB->new\(dbfile => \$DB_PATH\)/, 1,
+		'guide_legacy_audit opens the house database through the adapter' ],
+	[ 'scripts/persona_audit.pl', qr/JawnOS::DB->new\(dbfile => \$db_override\)/, 1,
+		'persona_audit opens the --db override through the adapter' ],
+	[ 'scripts/data_questions_eval.pl', qr/JawnOS::DB->new\(dbfile => (?:\$path|':memory:')\)/, 2,
+		'data_questions_eval opens the live and fixture databases through the adapter' ],
+	[ 'scripts/settings_audit.pl', qr/JawnOS::DB->new\(dbfile => \$old_db\)/, 1,
+		'settings_audit opens the snapshot through the adapter' ],
+	[ 'scripts/settings_time_repair.pl', qr/JawnOS::DB->new\(dbfile => \$old_db\)/, 1,
+		'settings_time_repair opens the snapshot through the adapter' ],
+	[ 'scripts/appointments_time_repair.pl', qr/JawnOS::DB->new\(dbfile => \$(?:old_db|db)\)/, 2,
+		'appointments_time_repair opens the snapshot and the SQL runner database through the adapter' ],
+);
+
+for my $entry (@migrated_scripts) {
+	my ($rel, $re, $count, $label) = @$entry;
+	my $src = slurp_src($rel);
+	unlike($src, qr/Mojo::SQLite->new/, "$rel opens no Mojo::SQLite connection directly");
+	unlike($src, qr/^use Mojo::SQLite;/m, "$rel does not import Mojo::SQLite");
+	like($src, qr/require JawnOS::DB;|use JawnOS::DB;/, "$rel loads the adapter");
 	my $open = () = $src =~ /$re/g;
 	is($open, $count, $label);
 }

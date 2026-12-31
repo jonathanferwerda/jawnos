@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8343 - jawnql S9: migrate script DBI/Mojo::SQLite callers onto JawnOS::DB (job 00001040)
 - v0.1.8342 - docs: record QA-box live Music parity check for 00001031 (v0.1.8328)
 - v0.1.8341 - jawn-web perf 00000981 remainder 2: incremental SceneCache show and in-layer relayout (partial, job 00001038)
 - v0.1.8340 - jawnql slice 11: native jawnql-service hybrid retrieval body and socket bridge (job 00001030 partial)

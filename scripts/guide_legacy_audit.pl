@@ -28,7 +28,7 @@ use lib "$Bin/../lib";
 use File::Spec ();
 use Getopt::Long qw(GetOptions);
 use JSON::PP ();
-use Mojo::SQLite;
+use JawnOS::DB;
 
 my $ROOT = File::Spec->rel2abs("$Bin/..");
 
@@ -78,8 +78,9 @@ eval {
 };
 
 # ---- the database, read-only ------------------------------------------------
-my $SQL = Mojo::SQLite->new('sqlite:' . $DB_PATH);
-my $DB = $SQL->db;
+my $ADAPTER = JawnOS::DB->new(dbfile => $DB_PATH);
+my $SQL = $ADAPTER->sqlite;
+my $DB = $ADAPTER;
 unless (eval { $DB->query('PRAGMA query_only = 1'); 1 }) {
 	print STDERR "guide legacy audit: could not open $DB_PATH read-only\n";
 	exit 2;

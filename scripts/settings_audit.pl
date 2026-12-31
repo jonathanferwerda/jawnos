@@ -21,6 +21,7 @@ use FindBin;
 require Mojo::JSON;
 chdir "$FindBin::Bin/.." or die "cannot find the jawnos root: $!";
 require './perl/subroutines.pl';
+require JawnOS::DB;
 
 # The body is a function, not the file's top level, so a test can drive it
 # with the domain subs stubbed: --apply writes settings, and the refusals it
@@ -80,7 +81,7 @@ sub main {
 	print "settings audit: could not unseal $backup (key or format)\n";
 	return 1;
 	}
-	my $old = eval { Mojo::SQLite->new('sqlite:' . $old_db)->db->query('select app,setting,subsetting,device,value,server_time,uuid from settings' . $where . ' order by cast(server_time as integer) asc')->hashes };
+	my $old = eval { JawnOS::DB->new(dbfile => $old_db)->query('select app,setting,subsetting,device,value,server_time,uuid from settings' . $where . ' order by cast(server_time as integer) asc')->hashes };
 	unless ($old) {
 	print "settings audit: could not read the snapshot's settings\n";
 	unlink $old_db;

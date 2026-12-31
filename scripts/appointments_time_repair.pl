@@ -38,6 +38,7 @@ use FindBin;
 require Mojo::JSON;
 chdir "$FindBin::Bin/.." or die "cannot find the jawnos root: $!";
 require './perl/subroutines.pl';
+require JawnOS::DB;
 
 my $SAMPLE_LIMIT = 20;
 
@@ -150,7 +151,7 @@ sub main {
 	}
 	my ($backup_rows, $read_error);
 	{
-		my $db = eval { Mojo::SQLite->new('sqlite:' . $old_db)->db };
+		my $db = eval { JawnOS::DB->new(dbfile => $old_db) };
 		$backup_rows = $db ? eval { $db->query('select * from appointments')->hashes } : undef;
 		$read_error = $@;
 	}
@@ -466,17 +467,20 @@ sub _sql_repair {
 	return 0;
 }
 
-# Run a statement script through DBI (slice 9: no sqlite3 binary).
-# Statements come from appointments_time_sql's fixed templates, so a
+# Run a statement script through the JawnOS::DB handle (slice 9: no sqlite3
+# binary). Statements come from appointments_time_sql's fixed templates, so a
 # plain semicolon split is safe; SELECT rows come back tab-joined on
 # the same handle that ran ATTACH/BEGIN, so changes() reads the UPDATE
 # it belongs to.
 sub _sql_run {
 	my ($db, $sql) = @_;
 	my $dbh = eval {
-		DBI->connect("dbi:SQLite:dbname=$db", '', '', {
-			RaiseError => 1, PrintError => 0, sqlite_busy_timeout => 30000,
-		});
+		my $adapter = JawnOS::DB->new(dbfile => $db);
+		my $h = $adapter->dbh;
+		$h->{RaiseError} = 1;
+		$h->{PrintError} = 0;
+		$h->sqlite_busy_timeout(30000);
+		$h;
 	};
 	return (undef, 'could not open the database: ' . _sql_err($@)) unless $dbh;
 	my @lines;

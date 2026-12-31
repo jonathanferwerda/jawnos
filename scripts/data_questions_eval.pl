@@ -42,7 +42,7 @@ use lib "$Bin/../lib";
 use File::Spec ();
 use Getopt::Long qw(GetOptions);
 use JSON::PP ();
-use Mojo::SQLite;
+use JawnOS::DB;
 use Time::HiRes qw(time);
 use Time::Local qw(timegm);
 
@@ -115,8 +115,9 @@ if ($LIVE) {
 		print STDERR "data eval: no live database at $path - run this from the house's own tree\n";
 		exit 2;
 	}
-	$CURRENT_SQL = Mojo::SQLite->new('sqlite:' . $path);
-	$CURRENT_DB = $CURRENT_SQL->db;
+	my $live_adapter = JawnOS::DB->new(dbfile => $path);
+	$CURRENT_SQL = $live_adapter->sqlite;
+	$CURRENT_DB = $live_adapter;
 	# The read-only gate the task asks for. A plan that tried to write would fail
 	# at the database, not merely be discouraged by convention.
 	$CURRENT_DB->query('PRAGMA query_only = 1');
@@ -152,8 +153,9 @@ my $TS = sub {
 sub build_fixture {
 	my ($tables, $skip_rules) = @_;
 	my %want = map { $_ => 1 } @{ $tables || [] };
-	my $sql = Mojo::SQLite->new('sqlite::memory:');
-	my $db = $sql->db;
+	my $adapter = JawnOS::DB->new(dbfile => ':memory:');
+	my $sql = $adapter->sqlite;
+	my $db = $adapter;
 
 	$db->query('create table settings (setting text, app text, value text, device text)');
 	for my $app (qw(music programming cigarette vape dinner)) {

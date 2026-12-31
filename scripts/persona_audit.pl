@@ -320,7 +320,7 @@ USAGE
 		# and skip the house modules that need config.json. The domain modules
 		# are loaded once, before the grabber override, so a late AUTOLOAD cannot
 		# replace the read-only handle.
-		require Mojo::SQLite;
+		require JawnOS::DB;
 		eval {
 			require JawnOS::Domain::Loader;
 			require JawnOS::Domain::TheJawn;
@@ -333,8 +333,9 @@ USAGE
 			print STDERR "persona audit: could not load the app modules: $error\n";
 			return 2;
 		};
-		my $SQL = Mojo::SQLite->new('sqlite:' . $db_override);
-		my $DB = $SQL->db;
+		my $ADAPTER = JawnOS::DB->new(dbfile => $db_override);
+		my $SQL = $ADAPTER->sqlite;
+		my $DB = $ADAPTER;
 		unless (eval { $DB->query('PRAGMA query_only = 1'); 1 }) {
 			print STDERR "persona audit: could not open $db_override read-only\n";
 			return 2;

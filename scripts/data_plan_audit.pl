@@ -37,7 +37,7 @@ use File::Spec ();
 use Getopt::Long qw(GetOptions);
 use JSON::PP ();
 use Mojo::JSON ();
-use Mojo::SQLite;
+use JawnOS::DB;
 
 # CLI text is arbitrary Unicode (decoded JSON, question text, em dashes); the
 # encoding layer encodes character strings on the way out instead of warning
@@ -97,8 +97,9 @@ eval {
 # the requested file, read-only. device_setter is only a fallback (every rule
 # read names device 'all'), but a value keeps a settings lookup from reaching for
 # config.
-my $SQL = Mojo::SQLite->new('sqlite:' . $DB_PATH);
-my $DB = $SQL->db;
+my $ADAPTER = JawnOS::DB->new(dbfile => $DB_PATH);
+my $SQL = $ADAPTER->sqlite;
+my $DB = $ADAPTER;
 unless (eval { $DB->query('PRAGMA query_only = 1'); 1 }) {
 	print STDERR "data plan audit: could not open $DB_PATH read-only\n";
 	exit 2;
