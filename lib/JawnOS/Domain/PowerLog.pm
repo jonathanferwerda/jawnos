@@ -110,6 +110,46 @@ sub _power_log_str {
 
 # Accept a plain arrayref or a blessed one (Mojo::SQLite's ->hashes is a
 # Mojo::Collection); anything else is an empty list.
+# Adapter-facing native types for a power_bucket row. The SQLite seed stays
+# VARCHAR for cast compatibility; JawnOS::DB/jawnqld owns the eventual write.
+my %POWER_LOG_BUCKET_NATIVE_TYPE = (
+	bucket_start => 'epoch_ms', bucket_end => 'epoch_ms',
+	server_time => 'epoch_ms', ost => 'epoch_ms',
+	latency_ms => 'duration_ms', samples => 'integer', latency_n => 'integer',
+);
+for my $col (qw(
+	battery_start battery_end battery_min battery_max battery_avg span_hours
+	drop_pct discharge_hours charge_hours ac_hours screen_on_hours webui_on_hours
+	discharge_screen_on discharge_screen_off discharge_webui_on discharge_webui_off
+	drop_screen_on drop_screen_off drop_webui_on drop_webui_off
+	cpu_avg cpu_max mem_avg latency_max
+)) {
+	$POWER_LOG_BUCKET_NATIVE_TYPE{$col} = 'real';
+}
+
+sub power_log_typed_bucket {
+	my ($b) = @_;
+	return {} unless ref $b eq 'HASH';
+	my %out;
+	foreach my $col ( @POWER_LOG_BUCKET_COLS ) {
+		my $value = $b->{$col};
+		next unless defined $value;
+		my $native = $POWER_LOG_BUCKET_NATIVE_TYPE{$col} || 'text';
+		if ($native eq 'epoch_ms' || $native eq 'duration_ms' || $native eq 'integer') {
+			my $n = &_power_log_num($value);
+			$out{$col} = defined $n ? int($n) : $value;
+		}
+		elsif ($native eq 'real') {
+			my $n = &_power_log_num($value);
+			$out{$col} = defined $n ? $n + 0.0 : $value;
+		}
+		else {
+			$out{$col} = "$value";
+		}
+	}
+	return \%out;
+}
+
 sub _power_log_array {
 	my ($v) = @_;
 	return [] unless defined $v && ref $v;

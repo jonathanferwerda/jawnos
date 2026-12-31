@@ -1,0 +1,33 @@
+{
+  "schema": "jawnql-scorecard-queries/1",
+  "note": "Synthetic power_bucket cold-storage fixture for job 00000714. It uses the house profile name so the existing scorecard budgets apply; tests override the database with a temporary fixture and never write to the live house database.",
+  "profiles": {
+    "house": {
+      "db": "database/jawnos.db",
+      "label": "house",
+      "queries": [
+        {
+          "name": "power_bucket_by_device",
+          "kind": "lookup",
+          "sql": "SELECT uuid, device, tier, bucket_start, battery_avg FROM power_bucket WHERE device = ? ORDER BY bucket_start DESC LIMIT 20",
+          "sample": [
+            { "table": "power_bucket", "column": "device", "where": "device IS NOT NULL" }
+          ]
+        },
+        {
+          "name": "power_bucket_recent",
+          "kind": "range",
+          "sql": "SELECT device, tier, bucket_start, battery_avg FROM power_bucket WHERE bucket_start >= ? ORDER BY bucket_start DESC LIMIT 20",
+          "sample": [
+            { "table": "power_bucket", "column": "bucket_start", "where": "bucket_start IS NOT NULL" }
+          ]
+        },
+        {
+          "name": "power_bucket_count",
+          "kind": "aggregate",
+          "sql": "SELECT count(*) FROM power_bucket"
+        }
+      ]
+    }
+  }
+}

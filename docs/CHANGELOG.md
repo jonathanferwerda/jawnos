@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8326 - jawnql cold: add PowerLog typed-row scorecard fixture
 - v0.1.8325 - jawnql scorecard: measure a built store with --jawnql-store (job 00001026)
 - v0.1.8324 - jawnql S10 (00000957 partial): bench --rows export; dual-read 10/10 typed row match
 - v0.1.8323 - jawnql slice 5: FTS5 virtual-table scan support in jawnql-fts (job 00001024)
