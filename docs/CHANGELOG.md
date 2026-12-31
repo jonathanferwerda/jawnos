@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8319 - jawnql cold: add SQL read-path adapter for power_bucket
 - v0.1.8318 - jawnql slice 11: leaf/hub lookup split in retrieval_search (00000716 partial)
 - v0.1.8317 - jawnql order semantics: accept unordered-LIMIT/ORDER BY tie hash differences (job 00001023)
 - v0.1.8316 - jawnql slice 13: jawnqld jawncode ops subcommand for the one-call lookup (job 00000723)

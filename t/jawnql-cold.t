@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# tests-for: engine/crates/jawnql-cold/ engine/crates/jawnql-cold/src/lib.rs engine/crates/jawnql-cold/examples/measure.rs
+# tests-for: engine/crates/jawnql-cold/ engine/crates/jawnql-cold/src/lib.rs engine/crates/jawnql-cold/examples/measure.rs engine/crates/jawnql-exec/Cargo.toml engine/crates/jawnql-exec/src/lib.rs engine/crates/jawnql-exec/src/cold_scan.rs
 # covers:    jawnql slice 8b (job 714, docs/jawnql.md decision 15) part 1:
 #            columnar segments with dictionary/RLE/delta/bitpacked/plain
 #            encodings chosen by measured size, null bitmaps, zone maps
@@ -30,6 +30,7 @@ sub slurp {
 }
 
 my $lib = slurp("$crate/src/lib.rs");
+my $cold_scan = slurp("$root/engine/crates/jawnql-exec/src/cold_scan.rs");
 my $cargo_toml = slurp("$crate/Cargo.toml");
 like($cargo_toml, qr/^name = "jawnql-cold"$/m, 'the crate manifest names jawnql-cold');
 like($lib, qr/pub struct ColumnarSegment/, 'columnar segment is public');
@@ -59,6 +60,8 @@ like($lib, qr/fn policy_thresholds_match_bench_recommendation/, 'a crate test pi
 like($lib, qr/fn enablement_requires_every_readiness_gate/, 'a crate test pins all readiness gates');
 like($lib, qr/fn registry_accepts_only_a_ready_candidate/, 'a crate test pins registry enablement');
 like($lib, qr/fn power_bucket_measurement_remains_blocked_on_sql_read_path/, 'a crate test pins the measured next candidate and SQL gate');
+like($cold_scan, qr/pub fn execute_over_cold\(/, 'the normal SQL executor can load cold tables');
+like($cold_scan, qr/fn power_bucket_cold_rows_run_through_sql_parser_planner_and_executor/, 'a crate test pins the power_bucket SQL round-trip');
 like($lib, qr/pub fn from_declared_type\(/, 'declared SQL/DataCatalog types map to cold kinds');
 like($lib, qr/pub fn schema_from_declared\(/, 'typed cold schema construction is public');
 like($lib, qr/pub fn append_batched\(/, 'batched segment sealing is public');
@@ -90,9 +93,9 @@ if (!length $cargo) {
 }
 SKIP: {
 	skip 'no cargo toolchain on this machine', 2 unless length $cargo;
-	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawnql-cold 2>&1`;
-	is($? >> 8, 0, 'cargo test --offline -p jawnql-cold passes') or diag($out);
-	like($out, qr/test result: ok\. \d+ passed/, 'the cold crate unit tests passed');
+	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawnql-cold -p jawnql-exec 2>&1`;
+	is($? >> 8, 0, 'cargo test --offline -p jawnql-cold -p jawnql-exec passes') or diag($out);
+	like($out, qr/test result: ok\. \d+ passed/, 'the cold and exec crate unit tests passed');
 }
 SKIP: {
 	skip 'no cargo toolchain or DBD::SQLite on this machine', 7

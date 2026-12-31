@@ -30,6 +30,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fmt;
 
+use jawnql_cold::ColdError;
 use jawnql_functions::{
     cast_value, cmp_values, eval_aggregate, eval_scalar, values_equal, FuncError, Value,
 };
@@ -42,6 +43,7 @@ pub const CRATE_NAME: &str = "jawnql-exec";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub mod aggregate;
+pub mod cold_scan;
 pub mod join;
 pub mod path_scan;
 pub mod planner;
@@ -67,6 +69,8 @@ pub enum ExecError {
     AmbiguousColumn(String),
     /// An IndexLookup names an index the planner catalog does not have.
     UnknownIndex(String),
+    /// A cold columnar scan failed (code delegated).
+    Cold(ColdError),
     /// A storage-backed scan failed (code delegated).
     Storage(StorageError),
     /// A value has no SQLite storage class in the executor yet.
@@ -91,6 +95,7 @@ impl ExecError {
             ExecError::UnknownColumn(_) => "EXEC_UNKNOWN_COLUMN",
             ExecError::AmbiguousColumn(_) => "EXEC_AMBIGUOUS_COLUMN",
             ExecError::UnknownIndex(_) => "EXEC_UNKNOWN_INDEX",
+            ExecError::Cold(inner) => inner.code(),
             ExecError::Storage(inner) => inner.code,
             ExecError::UnsupportedValue(_) => "EXEC_UNSUPPORTED_VALUE",
             ExecError::InvalidRow(_) => "EXEC_INVALID_ROW",
@@ -111,6 +116,7 @@ impl fmt::Display for ExecError {
             ExecError::UnknownColumn(name) => write!(f, "no such column: {}", name),
             ExecError::AmbiguousColumn(name) => write!(f, "ambiguous column name: {}", name),
             ExecError::UnknownIndex(name) => write!(f, "no such index: {}", name),
+            ExecError::Cold(inner) => write!(f, "{}", inner),
             ExecError::Storage(inner) => write!(f, "{}", inner),
             ExecError::UnsupportedValue(what) => write!(f, "unsupported value: {}", what),
             ExecError::InvalidRow(what) => write!(f, "invalid row: {}", what),
