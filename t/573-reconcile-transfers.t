@@ -26,7 +26,7 @@ my $sql = Mojo::SQLite->new('sqlite:' . $dbfile);
 my $db  = $sql->db;
 $db->query('create table appointments (uuid text, app text, app_uuid text, account text, '
 	. 'movement text, type text, amount real, total real, timestamp text, server_time text, '
-	. 'ost text, source text, source_uuid text, item text, vendor text, currency text)');
+	. 'ost text, source text, source_uuid text, item text, vendor text, currency text, data text)');
 $db->query('create table warehouse (uuid text, kind text, type text, movement text, account text, '
 	. 'app text, project text, item text, model text, quantity real, unit text, amount real, '
 	. 'tax real, aux real, total real, duration text, vendor text, manufacturer text, '
@@ -224,5 +224,45 @@ like($tpl, qr/fee_amount=/, 'and the service charge');
 my $js = read_file('public/js/manager/budget/01_reconcile_payables.js');
 like($js, qr/principal_amount: row\.attr\('principal_amount'\)/, 'the browser sends the principal to the writer');
 like($js, qr/fee_amount: row\.attr\('fee_amount'\)/, 'the browser sends the fee to the writer');
+
+# --- merchant memory matches the vendor or the item, and files child apps ---
+reset_db();
+seed_accounts();
+seed_app($_) for qw/ontario_works county_of_lambton basic_shelter/;
+$db->query("insert into settings (uuid,app,device,setting,value,server_time) values (?,?,?, ?,?,?)", 'ow-ri', 'ontario_works', 'all', 'record_item', 'on', time * 1000);
+$db->query("insert into settings (uuid,app,device,setting,value,server_time) values (?,?,?, ?,?,?)", 'ow-rv', 'ontario_works', 'all', 'record_vendor', 'on', time * 1000);
+add_warehouse(uuid => 'ow-old', account => 'libro_chequing', movement => 'income', app => 'ontario_works', total => 333, timestamp => $t - 40 * $day, item => 'basic_shelter', vendor => 'county_of_lambton');
+my $memory = Manager::bank_merchant_memory();
+my $by_vendor = Manager::bank_merchant_lookup($memory, 'Pre-Authorized Credit; LAMBTON CMSM', 'income');
+is($by_vendor->{'app'}, 'ontario_works', 'a vendor word matches the merchant memory app');
+is($by_vendor->{'vendor'}, 'county_of_lambton', 'and keeps the recorded vendor');
+is($by_vendor->{'item'}, 'basic_shelter', 'and the recorded item child app');
+my $by_item = Manager::bank_merchant_lookup($memory, 'Basic Shelter', 'income');
+is($by_item->{'app'}, 'ontario_works', 'a line that names the item still matches the memory');
+is($by_item->{'item'}, 'basic_shelter', 'and files that item child app');
+ok(!Manager::bank_merchant_lookup($memory, 'Service Fee', 'income'), 'generic banking words do not match a merchant');
+my $ow_result = Manager::bank_reconcile_result('libro_chequing',
+	[ line(timestamp => $t, amount => 333, description => 'Pre-Authorized Credit; LAMBTON CMSM') ],
+	'Libro.screen', undef, undef, undef);
+my $ow_line = $ow_result->{'lines'}->[0];
+is($ow_line->{'suggested_app'}, 'ontario_works', 'the reconcile line suggests ontario_works');
+is($ow_line->{'app_default'}, 'ontario_works', 'and starts on that app');
+is($ow_line->{'suggested_vendor'}, 'county_of_lambton', 'with the county vendor');
+is($ow_line->{'suggested_item'}, 'basic_shelter', 'and the basic_shelter item');
+Manager::budget_reconcile_apply('libro_chequing', undef, undef, [
+	{ action => 'record', amount => 333, timestamp => $t, movement => 'income',
+	  app => 'ontario_works', vendor => 'county_of_lambton', item => 'basic_shelter',
+	  description => 'Pre-Authorized Credit; LAMBTON CMSM' }
+]);
+my $filed = $db->query("select uuid,app,type,movement,total,source_uuid from appointments order by app")->hashes;
+is(scalar @{$filed}, 3, 'recording writes the transaction and its two child apps');
+my ($ow_main) = grep { $_->{'type'} eq 'transaction' } @{$filed};
+my ($ow_item) = grep { $_->{'app'} eq 'basic_shelter' } @{$filed};
+my ($ow_vendor) = grep { $_->{'app'} eq 'county_of_lambton' } @{$filed};
+is($ow_main->{'app'}, 'ontario_works', 'the transaction is filed under ontario_works');
+ok($ow_item && $ow_item->{'source_uuid'} eq $ow_main->{'uuid'}, 'the basic_shelter child app rides on the transaction');
+ok($ow_vendor && $ow_vendor->{'source_uuid'} eq $ow_main->{'uuid'}, 'the vendor child app rides on the transaction');
+is($ow_item->{'type'}, 'sale', 'an income child is a sale');
+is($ow_item->{'total'}, 333, 'the child carries the amount');
 
 done_testing();

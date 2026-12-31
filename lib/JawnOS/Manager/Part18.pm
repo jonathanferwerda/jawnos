@@ -1062,17 +1062,19 @@ sub bank_merchant_tokens {
 	return grep { length } split ' ', $s;
 }
 
+my %BANK_MERCHANT_STOP = map { $_ => 1 } qw(cash account payment purchase transfer deposit withdrawal online pos card debit credit the and inc ltd of for at service fee fees charge pre authorized authorization auth pending direct transaction bank branch statement);
+
 sub bank_merchant_memory {
 	my $rows = &subs::db_query("select app, vendor, item, movement, count(*) as n from warehouse where kind='money' and type='transaction' and movement in ('income','expense') group by app, vendor, item, movement")->hashes || [];
 	my @memory;
-	my %stop = map { $_ => 1 } qw(cash account payment purchase transfer deposit withdrawal online pos card debit credit the and inc ltd of for at);
 	foreach my $r ( @{$rows} ) {
-		my $text = ($r->{'vendor'} && length $r->{'vendor'}) ? $r->{'vendor'}
-			: (($r->{'item'} && length $r->{'item'}) ? $r->{'item'} : ($r->{'app'} || ''));
-		my @tokens = grep { !$stop{$_} } &bank_merchant_tokens($text);
-		next unless scalar @tokens;
+		my @vendor_tokens = grep { !$BANK_MERCHANT_STOP{$_} } &bank_merchant_tokens($r->{'vendor'} || '');
+		my @item_tokens = grep { !$BANK_MERCHANT_STOP{$_} } &bank_merchant_tokens($r->{'item'} || '');
+		my @app_tokens = grep { !$BANK_MERCHANT_STOP{$_} } &bank_merchant_tokens($r->{'app'} || '');
+		next unless scalar(@vendor_tokens) || scalar(@item_tokens) || scalar(@app_tokens);
 		push @memory, {
-			tokens => \@tokens, app => ($r->{'app'} || ''), vendor => ($r->{'vendor'} || ''),
+			vendor_tokens => \@vendor_tokens, item_tokens => \@item_tokens, app_tokens => \@app_tokens,
+			app => ($r->{'app'} || ''), vendor => ($r->{'vendor'} || ''),
 			item => ($r->{'item'} || ''), movement => ($r->{'movement'} || ''), n => (($r->{'n'} || 0) + 0)
 		};
 	}
@@ -1081,17 +1083,24 @@ sub bank_merchant_memory {
 
 sub bank_merchant_lookup {
 	my ($memory,$description,$movement) = @_;
-	my %bank = map { $_ => 1 } &bank_merchant_tokens($description);
+	my %bank = map { $_ => 1 } grep { !$BANK_MERCHANT_STOP{$_} } &bank_merchant_tokens($description);
 	return undef unless scalar keys %bank;
 	my $best;
 	foreach my $c ( @{$memory} ) {
 		next unless (($c->{'movement'} || '') eq ($movement || ''));
-		my $overlap = grep { $bank{$_} } @{$c->{'tokens'}};
-		# a multi-word merchant needs more than one shared word: 'Service Fee'
-		# must not become the passport office just because both say service
-		my $need = scalar @{$c->{'tokens'}} >= 2 ? 2 : 1;
-		next if $overlap < $need;
-		my $score = $overlap / scalar @{$c->{'tokens'}};
+		my $score = 0;
+		# Match the statement words against the vendor and the item separately:
+		# a bank line names one of them ("Pre-Authorized Credit; LAMBTON CMSM" is
+		# the county's vendor, "Basic Shelter" is the item), and generic banking
+		# words are already dropped so one distinctive shared word is enough.
+		foreach my $field (qw(vendor_tokens item_tokens app_tokens)) {
+			my $tokens = $c->{$field} || [];
+			next unless scalar @{$tokens};
+			my $overlap = grep { $bank{$_} } @{$tokens};
+			next unless $overlap;
+			my $field_score = $overlap / scalar @{$tokens};
+			$score = $field_score if $field_score > $score;
+		}
 		next if $score < 0.5;
 		if (!$best || $score > $best->{'score'} + 0.0001 || (abs($score - $best->{'score'}) < 0.0001 && $c->{'n'} > $best->{'n'})) {
 			$best = { %{$c}, score => $score };
@@ -2150,7 +2159,43 @@ sub budget_reconcile_apply {
 			}
 		}
 		else {
-			$write_leg->($line, $movement, { %{$base}, account => $account, amount => $amount, uuid => &subs::random_string_creator(40) });
+			my $main_uuid = &subs::random_string_creator(40);
+			$write_leg->($line, $movement, { %{$base}, account => $account, amount => $amount, uuid => $main_uuid });
+			# The transaction form also files the app's vendor and item as their
+			# own child rows when the app remembers them. Do the same for a
+			# reconciled line, so it lands in the same apps as a hand-recorded one.
+			my $app_settings = {};
+			my $flag_rows = eval { &subs::db_query("select setting, value from settings where app=? and setting in ('record_item','record_vendor')", $app)->hashes } || [];
+			foreach my $row ( @{ $flag_rows } ) {
+				my $name = $row->{'setting'} || '';
+				$app_settings->{$name} = $row->{'value'} if length $name && (($row->{'value'} || '') eq 'on');
+			}
+			my $child_type = $movement eq 'income' ? 'sale' : 'purchase';
+			if (($app_settings->{'record_vendor'} || '') eq 'on' && length($base->{'vendor'} || '')) {
+				my $vendor_app = &subs::unformat_name($base->{'vendor'});
+				if (length $vendor_app) {
+					&subs::db_insert('appointments', {
+						app => $vendor_app, timestamp => $line->{'timestamp'}, type => $child_type,
+						movement => $movement, account => $account, amount => $amount, total => $amount,
+						item => $base->{'item'}, vendor => '', uuid => &subs::random_string_creator(40),
+						source_uuid => $main_uuid, server_time => $server_time, currency => $currency
+					});
+				}
+			}
+			if (($app_settings->{'record_item'} || '') eq 'on' && length($base->{'item'} || '')) {
+				my @items = grep { length } split /,/, $base->{'item'};
+				foreach my $item_name ( @items ) {
+					my $item_app = &subs::unformat_name($item_name);
+					next unless length $item_app;
+					my $share = scalar @items ? $amount / scalar @items : $amount;
+					&subs::db_insert('appointments', {
+						app => $item_app, timestamp => $line->{'timestamp'}, type => $child_type,
+						account => $account, amount => $share, total => $share,
+						vendor => $base->{'vendor'}, item => '', uuid => &subs::random_string_creator(40),
+						source_uuid => $main_uuid, server_time => $server_time, currency => $currency
+					});
+				}
+			}
 		}
 	}
 	my $anchored = 0;
