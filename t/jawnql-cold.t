@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: engine/crates/jawnql-cold/ engine/crates/jawnql-cold/src/lib.rs engine/crates/jawnql-cold/examples/measure.rs
 # covers:    jawnql slice 8b (job 714, docs/jawnql.md decision 15) part 1:
 #            columnar segments with dictionary/RLE/delta/bitpacked/plain
@@ -57,6 +58,7 @@ like($lib, qr/COLD_COMPRESSION_FLOOR/, 'the compression-floor blocker has a stab
 like($lib, qr/fn policy_thresholds_match_bench_recommendation/, 'a crate test pins bench threshold parity');
 like($lib, qr/fn enablement_requires_every_readiness_gate/, 'a crate test pins all readiness gates');
 like($lib, qr/fn registry_accepts_only_a_ready_candidate/, 'a crate test pins registry enablement');
+like($lib, qr/fn power_bucket_measurement_remains_blocked_on_sql_read_path/, 'a crate test pins the measured next candidate and SQL gate');
 like($lib, qr/pub fn from_declared_type\(/, 'declared SQL/DataCatalog types map to cold kinds');
 like($lib, qr/pub fn schema_from_declared\(/, 'typed cold schema construction is public');
 like($lib, qr/pub fn append_batched\(/, 'batched segment sealing is public');

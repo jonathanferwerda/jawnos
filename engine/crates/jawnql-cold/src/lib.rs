@@ -1715,6 +1715,30 @@ mod policy_tests {
     }
 
     #[test]
+    fn power_bucket_measurement_remains_blocked_on_sql_read_path() {
+        let policy = ColdPolicy::default();
+        let readiness = CollectionReadiness {
+            operator_measurement: true,
+            typed_schema: true,
+            page_compression: true,
+            sql_read_path: false,
+        };
+        let decision = policy.evaluate(
+            "power_bucket",
+            CollectionProfile::new(3_162, 0.4526),
+            readiness,
+        );
+        assert_eq!(decision.recommendation(), ColdRecommendation::EnableCandidate);
+        assert!(!decision.can_enable());
+        assert_eq!(decision.blockers().len(), 1);
+        assert_eq!(decision.blockers()[0].code(), "COLD_GATE_SQL_READ_PATH");
+
+        let mut registry = ColdEnablement::new();
+        assert!(registry.enable(decision).is_err());
+        assert!(registry.names().is_empty());
+    }
+
+    #[test]
     fn documented_collection_catalog_matches_scorecard() {
         assert_eq!(DOCUMENTED_COLLECTIONS.len(), 8);
         for name in [

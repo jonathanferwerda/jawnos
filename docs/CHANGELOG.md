@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8305 - jawnql cold: pin measured power_bucket SQL gate
 - v0.1.8304 - jawnql slice 4 acceptance closeout (job 00000704): all direct-path children landed, typed import parity re-verified
 - v0.1.8303 - jawnql S10 (00000957 partial): DBD::JawnQL warning cleanup, dbfile rollback drill, cutover re-run
 - v0.1.8302 - jawnql S4 closeout (job 00000953): dedupe the Slice 4 scorecard entry and record fresh live import parity

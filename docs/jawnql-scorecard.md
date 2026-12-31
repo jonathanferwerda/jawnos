@@ -291,6 +291,8 @@ Zone-map pruning is the CPU result: a predicate outside a segment's zone (`Gt(MA
 
 **Enablement-policy increment (2026-12-30, job 00000714).** `jawnql-cold` now exposes `ColdPolicy`, `CollectionProfile`, `CollectionReadiness`, `EnablementDecision` and `ColdEnablement`. The recommendation thresholds intentionally match `scripts/jawnql_bench.pl`: fewer than 1,000 rows is `do_not_enable`; otherwise `cold_over_plain <= 0.875` is `enable_candidate`; larger ratios are `defer`. A candidate still cannot enter the registry until operator measurement, typed schema, page compression and the normal SQL read path are all ready; `ColdEnablement::enable` returns the blocked decision otherwise. This lands the per-collection policy path and stable blocker/gate codes with crate tests and `t/jawnql-cold.t` pins, but changes no live writer, schema, SQL planner/exec, service or collection codec. The measured recommendations above therefore remain unchanged: six candidates, one defer, one do-not-enable, and zero live cold segments.
 
+**Measured-candidate increment (2026-12-31, job 00000714).** Selected `power_bucket` as the next measured candidate (3,162 rows, cold/plain 0.4526 in the 2026-12-30 profile). The crate test pins that profile and verifies that the normal SQL read-path gate still blocks registry enablement when the other gates are ready. No live collection is enabled; the auto `8b` row above remains the measurement record and full slice 8b acceptance remains open.
+
 ## Per-slice scorecard rows
 
 Every slice adds a row with `--slice <n> --record` (the harness replaces the row with the
