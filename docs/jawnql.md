@@ -973,20 +973,37 @@ Each slice is a child job labelled `slice`; estimates are person-weeks unless no
 | 9 | `jawnql-6-service` | 3, 4 | `jawnqld` service owning file/key/writer/page cache; binary streaming local protocol + per-process token; persistent connections and event-driven loop (no per-query polls); embedded core for tests; foreground phone service; adaptive cache by device class; online backup/restore, doctor/verify, `jawnql status` metrics, cross-platform locking/packaging | 3–5 w |
 | 10 | `jawnql-7-replication-offline` | 5, 9 | Change feed + peer sync over signed TLS; leaf recent window (about a month back/forward) + pins; durable compressed outbox, idempotent replay, cursor pull, batched/coalesced deltas and battery-aware sync; LWW with row revision/HLC; offline record, hub-unavailable behavior, conflict reporting | 4–6 w |
 | 11 | `jawnql-8-hybrid-placement-chunks` | 10 | Hub/member/leaf roles with dynamic hub selection (server first, then least-disconnecting mains machine last month); per-collection placement and compression policy; encrypted content-defined chunk store + dedupe + incompressible detection; per-collection/device-wrapped keys, rekey/revocation; bounded cache eviction; deferred maintenance on mains/charging | 4–6 w |
-| 12 | `jawnql-8b-cold-columnar` | 7, 8 | Compressed columnar segments for cold append-only collections (`continent`, `mcp_calls`, `where_calls`, `window_events`, `power_*` etc.) with dictionary/RLE/delta/bitpack encoding, zone maps and lazy column reads; measured storage reduction and scan-power budgets | 3–5 w |
-| 13 | `jawnql-11-guide-index` | 7, 8, 9, 10 | Native Guide/voice retrieval API over the real database: hybrid BM25 + quantized vectors + structured filters, pointers/excerpts then live-row read-back with visibility/privacy rules; migrate `Semantic.pm`/`SemanticIndex.pm`, `CodeIndex.pm`, `MemoryIndex.pm`, `notes_fts`; change-feed freshness, leaf recent index + hub deep lookups, measured lookup latency/memory | 4–6 w |
-| 14 | `jawnql-13-jawncode` | 5, 6, 8, 9, 13 | Native jawncode in jawnql: Rust reader/macro/compiler emits canonical capability IR matching `capability_lang_golden_compile`, closed condition/schedule VM matches `JawncodeVm.pm`, capability registry stored as JDoc/FTS/vector rows kept by change feed, Guide/voice one-call lookup + compiled plan, read capabilities/programs lowered to query IR, write gates/policy preserved, golden parity + latency/memory budget | 3–5 w |
+| 12 | `jawnql-8b-cold-columnar` | 7, 8 | Compressed columnar segments for cold append-only collections (`continent`, `mcp_calls`, `where_calls`, `window_events`, `power_*` etc.) with dictionary/RLE/delta/bitpack encoding, zone maps and lazy column reads; measured storage reduction and scan-power budgets **Post-cutover follow-up; not a blocker for slices 9–10.** | 3–5 w |
+| 13 | `jawnql-11-guide-index` | 7, 8, 9, 10 | Native Guide/voice retrieval API over the real database: hybrid BM25 + quantized vectors + structured filters, pointers/excerpts then live-row read-back with visibility/privacy rules; migrate `Semantic.pm`/`SemanticIndex.pm`, `CodeIndex.pm`, `MemoryIndex.pm`, `notes_fts`; change-feed freshness, leaf recent index + hub deep lookups, measured lookup latency/memory **Post-cutover follow-up; not a blocker for slices 9–10.** | 4–6 w |
+| 14 | `jawnql-13-jawncode` | 5, 6, 8, 9, 13 | Native jawncode in jawnql: Rust reader/macro/compiler emits canonical capability IR matching `capability_lang_golden_compile`, closed condition/schedule VM matches `JawncodeVm.pm`, capability registry stored as JDoc/FTS/vector rows kept by change feed, Guide/voice one-call lookup + compiled plan, read capabilities/programs lowered to query IR, write gates/policy preserved, golden parity + latency/memory budget **Post-cutover follow-up; not a blocker for slices 9–10.** | 3–5 w |
 | 15 | `jawnql-12-device-shun` | 9, 10, 11 | Configure → Dev **Report lost/stolen** action with house-wide reversible `shunned` state (paired-device + peer/signatorial identity, reason, actor, expiry); enforcement in peer TLS/auth, sync/replication, `jawnqld` connections, key-share release, hub queries/chunks, tickets/websockets; Clear shun with proof, `stolen` escalation to revoke/rotate, audit events, tests | 3–5 w |
-| 16 | `jawnql-9-integrate-callsites` | 7, 8, 9, 10, 13, 14 | Replace `database_grabber` + direct SQLite/DBI callers via adapter/`DBD::JawnQL`; direct CRUD path for insert/update/delete; replace `sqlite3` CLI sites; migrate Minion queues and desktop Python readers; update scripts/tests; verify speed/power/storage budgets and scorecard | 4–6 w |
-| 17 | `jawnql-10-migrate-cutover` | 11, 12, 13, 15, 16 | SQLite importer with per-table row/hash verification; dual-read shadow mode; `database_engine=jawnql` opt-in; rollback; default cutover; verify compression/storage savings, scorecard and security shun/guide-index flows; remove runtime SQLite deps from installer/CI/Windows/Android/docs/help | 4–5 w |
+| 16 | `jawnql-9-integrate-callsites` | 7, 8, 9, 10 | Replace `database_grabber` + direct SQLite/DBI callers via adapter/`DBD::JawnQL`; direct CRUD path for insert/update/delete; replace `sqlite3` CLI sites; migrate Minion queues and desktop Python readers; update scripts/tests; verify speed/power/storage budgets and scorecard. **Direct path after S3/S4/S5-core; slices 8b/11/13 follow the cutover.** | 4–6 w |
+| 17 | `jawnql-10-migrate-cutover` | 11, 15, 16 | SQLite importer with per-table row/hash verification; dual-read shadow mode; `database_engine=jawnql` opt-in; rollback; default cutover; verify compression/storage savings, scorecard and security shun/guide-index flows; remove runtime SQLite deps from installer/CI/Windows/Android/docs/help. Guide/voice index and cold live enablement follow the cutover. | 4–5 w |
 
 Total: roughly **63–99 person-weeks** of implementation (~15–22 months for one senior engineer,
 10–14 months for a 2–3 person team before review/contingency). The optimization/IR-first,
 Guide-index/device-shun, native-document and native-jawncode adjustments add about 17–26
 person-weeks over the first estimate. Milestone order: spec/modular workspace/scorecard, sealed
-local store and service, concurrency alongside storage core, query IR/document type/FTS/Guide
-index/jawncode, cold columnar, offline/hybrid/device shun, integration and cutover. `jawnql-0b` is
-closed (owner decision 2026-12-29) and not on the critical path.
+local store and service, concurrency alongside storage core, query IR/document type/FTS, integration
+and cutover; Guide-index, native-jawncode and cold columnar are post-cutover follow-ups. `jawnql-0b`
+is closed (owner decision 2026-12-29) and not on the critical path.
+
+**Direct path to a functioning jawnql (2026-12-30 audit).** Done on `origin/working`: slices 0/0d/1/2,
+6b DOCUMENT, 6 service, 7 replication/offline, 8 hybrid placement and 12 device shun (jobs
+00000699-00000702, 00000706-00000708, 00000713, 00000717, 00000719, 00000783 done). The critical
+path, in order, is: finish slice 3 (00000703/00000785 - 00000938 DDL constraints, 00000940 scorecard
+and JawnOS::DB parity, 00000942 closeout; 00000939 expression lowering landed v0.1.8204) -> slice 4
+SQL breadth (00000704 - CTE/views/sqlite_master/pragma, subqueries/UNION/row values/parameters,
+typed schema migration and import parity + scorecard) -> slice 5 core FTS remaining (00000881 -
+native FTS maintenance, notes/appointments/jawncode FTS migration, scorecard; quantized vector DB
+migration and Guide retrieval move to 00000716) -> slice 9 call-site integration (00000709 -
+database_grabber/DBI/DBD::JawnQL, sqlite3 CLI, Minion Queue bodies, desktop Python) -> slice 10
+cutover (00000710 - database_engine=jawnql opt-in, live dual-read, rollback, default flip, SQLite
+runtime removal). Post-cutover follow-ups, no longer blockers for 00000709/00000710: slice 8b cold
+live enablement (00000714), slice 11 native Guide/voice retrieval plus quantized vector DB
+migration (00000716), and slice 13 native jawncode service wiring/query-IR (00000723). The board
+was reconciled in the same audit: redundant child 00000934 removed (its read-path work landed
+v0.1.8207 under 00000881), and 00000714/00000881 record their landed partials and exact remainder.
 
 Each slice must also carry its slice of the budgets from slice 0 and record a scorecard row against
 SQLite; a slice is not done if it passes functionality but misses its speed, power, storage or

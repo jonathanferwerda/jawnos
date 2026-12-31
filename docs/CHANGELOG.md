@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8216 - docs(jawnql): direct path to functioning, dependency pruning, board audit
 - v0.1.8215 - utility controller (F9): adoption cutover — utility_controller uses the Rust adopt mode behind the flag
 - v0.1.8214 - docs(office): record 2026-12-30 partials and follow-up status for slices 341-345 docs/office-roadmap.md section 16 marks tonight's landed partials (Slice 2 job 00000342 v0.1.8209, Slice 3 job 00000343 v0.1.8205, Slice 5 job 00000345 v0.1.8208), lists remaining open work per slice, adds Status notes for unstarted Slices 1 and 4, and carries the remainder to follow-up job 00000944. No Jawn-Job trailer: slices and follow-up stay open for the next session.
 - v0.1.8213 - docs(engine-a): record jawn-web click-latency/single-core stall and next-session board reset (owner report 2026-12-30) Jawn-Job: 00000945
