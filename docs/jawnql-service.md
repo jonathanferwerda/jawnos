@@ -226,7 +226,10 @@ These bodies are after the auth prefix.
   line) upserts the registry and native index and rewrites the durable
   `jawncode_index_meta` manifest (`rows`); a `Commit` `Delete` removes it from
   both; `DurableHandler` rebuilds from that manifest on open, so the lookup
-  answers after a reopen.
+  answers after a reopen. `jawnqld jawncode --socket PATH --query TEXT
+  [--surface S] [--app A] [--limit N] [--json]` is the ops subcommand that sends
+  the same `Jawncode` frame through the transport client (exit 2 on a bad
+  `--limit`, exit 0 with a no-match line when nothing scores).
 - **Power (`Power` opcode):** `[u16 spec_len][utf8 power spec]` using the
   `--power` spelling (`mains`/`ac`, `charging`, `battery`, `battery:<percent>`).
   The core calls the foreground controller: resizes the adaptive cache,

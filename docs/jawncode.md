@@ -848,7 +848,10 @@ capability from both; each such commit rewrites the durable
 registry and native index from it on open, so the `Jawncode` lookup answers
 identically after a reopen. `MemoryHandler` applies the same Put/Delete to its
 in-memory registry. Pinned by the embedded handler tests (memory Put/Delete
-and durable reopen persistence) and `t/jawnql-service.t`.
+and durable reopen persistence) and `t/jawnql-service.t`. The daemon CLI runs
+the same lookup: `jawnqld jawncode --socket PATH --query TEXT [--surface S]
+[--app A] [--limit N] [--json]` (exit 2 on a bad `--limit`, exit 0 with a
+no-match line when nothing scores).
 
 The same pipeline is pinned separately by
 `scripts/jawncode_emit_registry.pl`: the checked-in

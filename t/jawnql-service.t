@@ -48,6 +48,7 @@ like($ffi_lib, qr/pub extern "C" fn jawnql_ffi_doctor/, 'the FFI boundary expose
 like($ffi_lib, qr/decode_backup_report\(&report\)/, 'the FFI backup decodes the daemon report');
 like($ffi_lib, qr/decode_restore_report\(&report\)/, 'the FFI restore decodes the daemon report');
 my $transport = slurp("$crate/src/transport.rs");
+my $ops_cli = slurp("$crate/tests/ops_cli.rs");
 my $wire = slurp("$crate/src/jawncode_wire.rs");
 my $main = slurp("$crate/src/main.rs");
 my $daemon_test = "$crate/tests/daemon_cli.rs";
@@ -121,6 +122,11 @@ like($peer, qr/fn jawncode\(&mut self, payload: &\[u8\]\)/, 'PeerHandler forward
 like($embedded, qr/fn jawncode_opcode_serves_the_one_call_lookup_through_the_core/, 'a test drives Jawncode=15 through ServiceCore');
 like($embedded, qr/fn jawncode_commit_puts_and_deletes_drive_the_memory_handler_index/, 'a test pins the memory handler change-feed Put/Delete');
 like($embedded, qr/fn durable_jawncode_index_persists_change_feed_rows_and_serves_lookup_after_reopen/, 'a test pins the durable jawncode registry across reopen');
+like($ops, qr/fn dispatch_jawncode/, 'the jawncode ops subcommand is exposed');
+like($ops, qr/"jawncode" => Some\(dispatch_jawncode/, 'run_ops_command dispatches jawncode');
+like($ops, qr/jawnqld jawncode --socket PATH --query TEXT/, 'the ops usage documents the jawncode lookup');
+like($service_doc_text, qr/jawnqld jawncode/, 'the contract documents the jawncode ops subcommand');
+like($ops_cli, qr/fn jawncode_subcommand_serves_the_one_call_lookup/, 'an end-to-end test drives jawnqld jawncode');
 like($lib, qr/pub fn handler_mut/, 'the core exposes its handler for embedded tools');
 like($foreground, qr/pub struct ForegroundService/, 'foreground controller is public');
 like($foreground, qr/pub struct ForegroundState/, 'foreground state is public');

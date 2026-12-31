@@ -414,7 +414,7 @@ pub fn status_json(metrics: &StatusMetrics) -> String {
 /// `verify`) and the online backup/restore the daemon exposes over its socket
 /// (`backup`, `restore`).
 pub const OPS_SUBCOMMANDS: &[&str] = &[
-    "status", "health", "power", "doctor", "verify", "backup", "restore",
+    "status", "health", "power", "jawncode", "doctor", "verify", "backup", "restore",
 ];
 
 /// Usage for the `jawnqld` ops subcommands (shared with the daemon entry).
@@ -425,6 +425,7 @@ usage:
   jawnqld status  --socket PATH [--client-name NAME] [--auth-token-file PATH] [--json]
   jawnqld health  --socket PATH [--client-name NAME] [--auth-token-file PATH] [--json]
   jawnqld power   --socket PATH --power SPEC [--client-name NAME] [--auth-token-file PATH] [--json]
+  jawnqld jawncode --socket PATH --query TEXT [--surface S] [--app A] [--limit N] [--client-name NAME] [--auth-token-file PATH] [--json]
   jawnqld doctor  --db PATH [--quick] [--json] [--key-file PATH | --key-hex HEX]
   jawnqld verify  --db PATH [--json] [--key-file PATH | --key-hex HEX]
   jawnqld backup  --socket PATH --dest PATH [--client-name NAME] [--auth-token-file PATH] [--json]
@@ -491,6 +492,7 @@ pub fn run_ops_command(args: &[String]) -> Option<OpsOutcome> {
         "status" => Some(dispatch_status(rest)),
         "health" => Some(dispatch_health(rest)),
         "power" => Some(dispatch_power(rest)),
+        "jawncode" => Some(dispatch_jawncode(rest)),
         "doctor" => Some(dispatch_doctor(rest, false)),
         "verify" => Some(dispatch_doctor(rest, true)),
         "backup" => Some(dispatch_backup(rest)),
@@ -727,6 +729,95 @@ pub fn dispatch_power(args: &[String]) -> OpsOutcome {
             policy.cache_bytes,
             if policy.maintenance_allowed { "allowed" } else { "deferred" },
             if policy.interactive_compression { "on" } else { "off" }
+        ))
+    }
+}
+
+/// `jawnqld jawncode --socket PATH --query TEXT [--surface S] [--app A] [--limit N]
+/// [--client-name NAME] [--auth-token-file PATH] [--json]` — the Guide/voice
+/// one-call capability lookup over a running daemon's native jawncode index
+/// (`Opcode::Jawncode`): prints the best capability, its score and its compiled
+/// plan, or a no-match line with exit code 0.
+pub fn dispatch_jawncode(args: &[String]) -> OpsOutcome {
+    let flags = match parse_flags(
+        args,
+        &["socket", "client-name", "query", "surface", "app", "limit", "auth-token-file"],
+        &["json", "help"],
+    ) {
+        Ok(f) => f,
+        Err(e) => return OpsOutcome::usage(e),
+    };
+    if flags.switch("help") {
+        return OpsOutcome::ok(OPS_USAGE.to_string());
+    }
+    let socket = match flags.require("socket") {
+        Ok(value) => PathBuf::from(value),
+        Err(e) => return OpsOutcome::usage(e),
+    };
+    let query = match flags.require("query") {
+        Ok(value) => value.to_string(),
+        Err(e) => return OpsOutcome::usage(e),
+    };
+    let limit = match flags.value("limit") {
+        Some(raw) => match raw.parse::<u32>() {
+            Ok(n) if n >= 1 => n,
+            _ => return OpsOutcome::usage("--limit must be a positive integer".to_string()),
+        },
+        None => 1,
+    };
+    let client_name = flags.value("client-name").unwrap_or("jawnqld-ops");
+    let local_auth = match flags_local_auth(&flags) {
+        Ok(token) => token,
+        Err(e) => return OpsOutcome::usage(e),
+    };
+    let mut session =
+        match SocketSession::open(&socket, client_name, "jawncode", local_auth.as_ref()) {
+            Ok(s) => s,
+            Err(e) => return OpsOutcome::fail(e),
+        };
+    let request = crate::jawncode_wire::JawncodeLookupRequest {
+        query,
+        surface: flags.value("surface").map(str::to_string),
+        app: flags.value("app").map(str::to_string),
+        vector: None,
+        limit,
+    };
+    let reply = match session
+        .client
+        .jawncode_lookup(session.session, &session.token, &request)
+    {
+        Ok(reply) => reply,
+        Err(e) => return OpsOutcome::fail(format!("jawncode: {}: {}", e.code(), e)),
+    };
+    session.close();
+    let Some(hit) = reply else {
+        if flags.switch("json") {
+            return OpsOutcome::ok(format!(
+                "{{\"ok\":true,\"socket\":\"{}\",\"found\":0}}\n",
+                json_escape(&socket.to_string_lossy())
+            ));
+        }
+        return OpsOutcome::ok(format!(
+            "jawncode: no capability matched (socket={})\n",
+            socket.display()
+        ));
+    };
+    if flags.switch("json") {
+        OpsOutcome::ok(format!(
+            "{{\"ok\":true,\"socket\":\"{}\",\"found\":1,\"name\":\"{}\",\"score\":{},\"canonical\":\"{}\",\"ir\":\"{}\"}}\n",
+            json_escape(&socket.to_string_lossy()),
+            json_escape(&hit.name),
+            hit.score,
+            json_escape(&hit.canonical),
+            json_escape(&hit.ir)
+        ))
+    } else {
+        OpsOutcome::ok(format!(
+            "jawncode: {} score={} (socket={})\n{}\n",
+            hit.name,
+            hit.score,
+            socket.display(),
+            hit.canonical
         ))
     }
 }

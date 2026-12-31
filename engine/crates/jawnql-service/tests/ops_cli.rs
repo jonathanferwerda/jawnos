@@ -300,6 +300,117 @@ fn local_auth_token_gates_hello_and_ops_clients() {
 }
 
 #[test]
+fn jawncode_subcommand_serves_the_one_call_lookup() {
+    let key_hex = "66".repeat(32);
+    let daemon = Daemon::start("jawncode", &key_hex);
+
+    // An empty registry answers a no-match reply, not an error.
+    let none = run(&["jawncode", "--socket", &daemon.socket_str(), "--query", "threads"]);
+    assert_eq!(none.code, 0, "stderr: {}", none.stderr);
+    assert!(none.stdout.contains("no capability matched"), "stdout: {}", none.stdout);
+    let none_json = run(&[
+        "jawncode",
+        "--socket",
+        &daemon.socket_str(),
+        "--query",
+        "threads",
+        "--json",
+    ]);
+    assert_eq!(none_json.code, 0, "stderr: {}", none_json.stderr);
+    assert!(none_json.stdout.contains("\"found\":0"), "stdout: {}", none_json.stdout);
+
+    // Seed one capability row through the change feed (a Commit Put to
+    // jawncode_index) and look it up over the CLI.
+    let source = r#"
+(define-capability (mailbox_count_threads)
+  (words "count threads in a folder")
+  (desc "count threads in a folder")
+  (effect :read)
+  (group :comms)
+  (route "/manager/mailbox/count")
+  (method "get")
+  (surfaces :voice :guide)
+  (returns "the count, spoken")
+  (does (app "mailbox" "count_threads" (folder $folder)))
+  (slots (folder string "which folder" required "which folder"))
+)
+"#;
+    let line = jawnql_jawncode::CapabilityRegistry::from_sources(&[source])
+        .unwrap()
+        .get("mailbox_count_threads")
+        .unwrap()
+        .to_json_line();
+    let mut client = transport::connect(&daemon.socket).expect("connect daemon socket");
+    let (session, token) = client.hello("ops-test").expect("hello");
+    client
+        .commit(
+            session,
+            &token,
+            &jawnql_service::embedded::encode_put(
+                "jawncode_index",
+                "mailbox_count_threads",
+                line.as_bytes(),
+            ),
+        )
+        .expect("commit jawncode_index row");
+    let _ = client.bye(session, &token);
+    // The daemon serves one connection at a time: close this one before the
+    // CLI opens its own session.
+    drop(client);
+
+    let hit = run(&[
+        "jawncode",
+        "--socket",
+        &daemon.socket_str(),
+        "--query",
+        "how many threads in my inbox",
+        "--surface",
+        "voice",
+    ]);
+    assert_eq!(hit.code, 0, "stderr: {}", hit.stderr);
+    assert!(
+        hit.stdout.starts_with("jawncode: mailbox_count_threads"),
+        "stdout: {}",
+        hit.stdout
+    );
+
+    let hit_json = run(&[
+        "jawncode",
+        "--socket",
+        &daemon.socket_str(),
+        "--query",
+        "count threads",
+        "--app",
+        "mailbox",
+        "--json",
+    ]);
+    assert_eq!(hit_json.code, 0, "stderr: {}", hit_json.stderr);
+    assert!(
+        hit_json.stdout.contains("\"found\":1"),
+        "stdout: {}",
+        hit_json.stdout
+    );
+    assert!(
+        hit_json.stdout.contains("\"name\":\"mailbox_count_threads\""),
+        "stdout: {}",
+        hit_json.stdout
+    );
+
+    let bad = run(&[
+        "jawncode",
+        "--socket",
+        &daemon.socket_str(),
+        "--query",
+        "x",
+        "--limit",
+        "zero",
+    ]);
+    assert_eq!(bad.code, 2, "stderr: {}", bad.stderr);
+
+    daemon.stop();
+}
+
+#[test]
 fn backup_and_restore_round_trip_through_the_live_daemon() {
     let key_hex = "33".repeat(32);
     let daemon = Daemon::start("backup", &key_hex);
