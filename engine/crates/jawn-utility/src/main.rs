@@ -35,12 +35,25 @@ fn job_json(j: &JobPlan) -> Value {
     json!({
         "name": j.name,
         "pool": j.pool,
-        "interval_seconds": j.interval_seconds,
-        "effective_seconds": j.effective_seconds,
+        "interval_seconds": seconds_json(j.interval_ms),
+        "effective_seconds": seconds_json(j.effective_ms),
+        "interval_ms": j.interval_ms,
+        "effective_ms": j.effective_ms,
         "anchor_ms": j.anchor_ms,
         "due_ms": j.due_ms,
         "due": j.due,
     })
+}
+
+/// Whole seconds as a JSON integer when the pace is a whole number of
+/// seconds, else fractional seconds (e.g. 500 ms -> 0.5) so the Perl audit
+/// and a fractional pace compare equal (F11).
+fn seconds_json(ms: i64) -> Value {
+    if ms % 1000 == 0 {
+        json!(ms / 1000)
+    } else {
+        json!(ms as f64 / 1000.0)
+    }
 }
 
 fn pool_json(p: &jawn_utility::Pool) -> Value {

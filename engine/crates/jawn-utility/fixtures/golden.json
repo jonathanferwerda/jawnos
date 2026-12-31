@@ -1141,6 +1141,97 @@
       "pending" : [
          "epsilon"
       ],
+      "plan_frac" : {
+         "jobs" : [
+            {
+               "anchor_ms" : 600000,
+               "due" : true,
+               "due_ms" : 600250,
+               "effective_ms" : 250,
+               "effective_seconds" : 0.25,
+               "interval_ms" : 250,
+               "interval_seconds" : 0.25,
+               "name" : "every_250ms",
+               "pool" : null
+            },
+            {
+               "anchor_ms" : 600000,
+               "due" : false,
+               "due_ms" : 900000,
+               "effective_ms" : 900000,
+               "effective_seconds" : 900,
+               "interval_ms" : 30000,
+               "interval_seconds" : 30,
+               "name" : "pooled",
+               "pool" : "half"
+            },
+            {
+               "anchor_ms" : 600000,
+               "due" : true,
+               "due_ms" : 600500,
+               "effective_ms" : 500,
+               "effective_seconds" : 0.5,
+               "interval_ms" : 500,
+               "interval_seconds" : 0.5,
+               "name" : "websocket",
+               "pool" : null
+            },
+            {
+               "anchor_ms" : 600000,
+               "due" : false,
+               "due_ms" : 660000,
+               "effective_ms" : 60000,
+               "effective_seconds" : 60,
+               "interval_ms" : 60000,
+               "interval_seconds" : 60,
+               "name" : "whole",
+               "pool" : null
+            }
+         ],
+         "now" : 600500,
+         "pass_cap" : 1,
+         "pending" : [
+            "websocket"
+         ],
+         "row" : {
+            "__batch_groups" : [
+               {
+                  "id" : "half",
+                  "label" : "Half",
+                  "seconds" : 0.5
+               },
+               {
+                  "id" : "fast",
+                  "label" : "Fast",
+                  "seconds" : 120
+               }
+            ],
+            "every_250ms" : {
+               "interval" : 0.25,
+               "last_run" : 600000,
+               "toggle" : "on"
+            },
+            "pooled" : {
+               "group" : "half",
+               "interval" : 30,
+               "last_run" : 600000,
+               "toggle" : "on"
+            },
+            "websocket" : {
+               "interval" : 0.5,
+               "last_run" : 600000,
+               "toggle" : "on"
+            },
+            "whole" : {
+               "interval" : 60,
+               "last_run" : 600000,
+               "toggle" : "on"
+            }
+         },
+         "selected" : [
+            "every_250ms"
+         ]
+      },
       "plan_policy" : {
          "jobs" : [
             {

@@ -180,6 +180,23 @@ fn pool_seconds(raw: Option<&Value>, id: &str) -> i64 {
     }
 }
 
+/// A stored pace value (`interval` or a pool's `seconds`) as whole seconds:
+/// Perl's `batch_pools` truncates a pool's `seconds` with `int()`.
+pub fn pace_seconds(v: &Value) -> i64 {
+    perl_int(v)
+}
+
+/// A stored pace value as milliseconds: the Perl number times 1000, rounded
+/// to the nearest millisecond. A fractional pace such as `0.5` keeps its
+/// 500 ms grid instead of truncating to a zero-second never-due job (F11).
+pub fn pace_ms(v: &Value) -> i64 {
+    (perl_num(v) * 1000.0).round() as i64
+}
+
+fn interval_ms(raw: Option<&Value>) -> i64 {
+    raw.map(pace_ms).unwrap_or(0)
+}
+
 fn trimmed(s: &str) -> String {
     s.trim().to_string()
 }
@@ -303,9 +320,16 @@ pub fn anchor_ms(job: &Value) -> i64 {
 /// The next epoch-aligned slot after `anchor_ms` at `interval_seconds`:
 /// `(int(anchor/period)+1)*period`, or `now` when there is no anchor yet.
 pub fn slot_due_ms(interval_seconds: i64, anchor_ms: i64, now_ms: i64) -> i64 {
-    let period = interval_seconds.saturating_mul(1000);
-    if anchor_ms > 0 && period > 0 {
-        (anchor_ms / period + 1) * period
+    slot_due_ms_at(interval_seconds.saturating_mul(1000), anchor_ms, now_ms)
+}
+
+/// The epoch-aligned slot at a period already in milliseconds: the Perl
+/// runner's `(int(anchor/period)+1)*period`, or `now` when there is no
+/// anchor or the period is non-positive. A fractional interval keeps its
+/// sub-second grid here (F11).
+pub fn slot_due_ms_at(period_ms: i64, anchor_ms: i64, now_ms: i64) -> i64 {
+    if anchor_ms > 0 && period_ms > 0 {
+        (anchor_ms / period_ms + 1) * period_ms
     } else {
         now_ms
     }
@@ -316,7 +340,11 @@ pub fn slot_due_ms(interval_seconds: i64, anchor_ms: i64, now_ms: i64) -> i64 {
 pub struct JobPlan {
     pub name: String,
     pub pool: Option<String>,
+    /// The job's own `interval` at millisecond precision and whole seconds.
+    pub interval_ms: i64,
     pub interval_seconds: i64,
+    /// The resolved pace (pool or own, plus caller policy) in ms and seconds.
+    pub effective_ms: i64,
     pub effective_seconds: i64,
     pub anchor_ms: i64,
     pub due_ms: i64,
@@ -377,22 +405,26 @@ pub fn plan_with_policy(
                 continue;
             };
             let interval_seconds = field(job, "interval").map(perl_int).unwrap_or(0);
+            let own_ms = interval_ms(field(job, "interval"));
             let pool = batch_pool_of(row, name);
-            let mut effective_seconds = pool
+            let mut effective_ms = pool
                 .as_ref()
-                .map(|p| p.seconds)
-                .unwrap_or(interval_seconds);
+                .map(|p| p.seconds.saturating_mul(1000))
+                .unwrap_or(own_ms);
             if let Some(pol) = policy {
-                effective_seconds = policy_interval(name, effective_seconds, pol);
+                effective_ms = policy_interval_ms(name, effective_ms, pol);
             }
             let anchor = anchor_ms(&obj[name]);
             // A non-positive pace never falls due; its displayed slot is
             // now, where the runner simply skips it. The runner clamps a
             // stored slot to now + period so a clock stepped backwards
             // cannot park a job longer than its interval.
-            let mut due_ms = if effective_seconds > 0 {
-                let period = effective_seconds.saturating_mul(1000);
-                clamp_due_ms(slot_due_ms(effective_seconds, anchor, now_ms), now_ms, period)
+            let mut due_ms = if effective_ms > 0 {
+                clamp_due_ms(
+                    slot_due_ms_at(effective_ms, anchor, now_ms),
+                    now_ms,
+                    effective_ms,
+                )
             } else {
                 now_ms
             };
@@ -401,7 +433,7 @@ pub fn plan_with_policy(
                     due_ms = nudged;
                 }
             }
-            let due = effective_seconds > 0 && now_ms >= due_ms;
+            let due = effective_ms > 0 && now_ms >= due_ms;
             let toggle_on =
                 field(job, "toggle").and_then(scalar_string).unwrap_or_default() == "on";
             let is_callable = callable
@@ -417,8 +449,10 @@ pub fn plan_with_policy(
             jobs.push(JobPlan {
                 name: name.clone(),
                 pool: pool.map(|p| p.id),
+                interval_ms: own_ms,
                 interval_seconds,
-                effective_seconds,
+                effective_ms,
+                effective_seconds: effective_ms / 1000,
                 anchor_ms: anchor,
                 due_ms,
                 due,
@@ -489,30 +523,37 @@ impl Policy {
     }
 }
 
+/// The caller-policy pace for one job at millisecond precision: the same
+/// rules as `policy_interval` on a pace already in ms, so a fractional
+/// interval keeps its grid.
+pub fn policy_interval_ms(job: &str, base_ms: i64, policy: &Policy) -> i64 {
+    let mut interval = base_ms;
+    if job == "git_sync" && policy.sync_cadence_seconds > 0 {
+        interval = policy.sync_cadence_seconds.saturating_mul(1000);
+    }
+    if job == "navigation"
+        && interval > 0
+        && policy.navigation_pace_seconds != 0
+        && policy.navigation_pace_seconds.saturating_mul(1000) < interval
+    {
+        interval = policy.navigation_pace_seconds.saturating_mul(1000);
+    }
+    if policy.phone_saver && job != "navigation" && interval > 0 {
+        interval = interval.saturating_mul(4);
+        if interval < 300_000 {
+            interval = 300_000;
+        }
+    }
+    interval
+}
+
 /// The caller-policy pace for one job, applied in the runner's order:
 /// `git_sync` takes the Dev panel's check cadence when > 0; `navigation`
 /// takes a smaller appointment pace when non-zero; then the phone saver
 /// stretches every job except navigation by 4x with a 300 s floor. A
 /// non-positive pace is left as it is (the runner skips the job).
 pub fn policy_interval(job: &str, base_interval_seconds: i64, policy: &Policy) -> i64 {
-    let mut interval = base_interval_seconds;
-    if job == "git_sync" && policy.sync_cadence_seconds > 0 {
-        interval = policy.sync_cadence_seconds;
-    }
-    if job == "navigation"
-        && interval > 0
-        && policy.navigation_pace_seconds != 0
-        && policy.navigation_pace_seconds < interval
-    {
-        interval = policy.navigation_pace_seconds;
-    }
-    if policy.phone_saver && job != "navigation" && interval > 0 {
-        interval = interval * 4;
-        if interval < 300 {
-            interval = 300;
-        }
-    }
-    interval
+    policy_interval_ms(job, base_interval_seconds.saturating_mul(1000), policy) / 1000
 }
 
 /// `subs::utility_gate_verdict`: a watcher tick that only returned its gate
@@ -1535,5 +1576,70 @@ mod tests {
             assert_eq!(returned, c["returned"].as_i64().unwrap(), "runtime_stamped return {c}");
             assert_eq!(runtime, c["runtime_after"], "runtime_stamped after {c}");
         }
+    }
+
+    #[test]
+    fn golden_plan_frac_matches_perl() {
+        let g = golden();
+        let pf = &g["expected"]["plan_frac"];
+        let row = &pf["row"];
+        let now = pf["now"].as_i64().unwrap();
+        let planned = plan(row, now, Some(&pf["pass_cap"]), None);
+        let expected = pf["jobs"].as_array().unwrap();
+        assert_eq!(planned.jobs.len(), expected.len());
+        let frac = |v: &Value| -> f64 {
+            v.as_i64().map(|n| n as f64).unwrap_or_else(|| v.as_f64().unwrap())
+        };
+        for (i, exp) in expected.iter().enumerate() {
+            let got = &planned.jobs[i];
+            assert_eq!(got.name, exp["name"].as_str().unwrap(), "job {i} name");
+            assert_eq!(got.pool, exp["pool"].as_str().map(str::to_string), "job {i} pool");
+            assert_eq!(got.interval_ms, exp["interval_ms"].as_i64().unwrap(), "job {i} interval_ms");
+            assert_eq!(got.effective_ms, exp["effective_ms"].as_i64().unwrap(), "job {i} effective_ms");
+            assert_eq!(got.anchor_ms, exp["anchor_ms"].as_i64().unwrap(), "job {i} anchor_ms");
+            assert_eq!(got.due_ms, exp["due_ms"].as_i64().unwrap(), "job {i} due_ms");
+            assert_eq!(got.due, exp["due"].as_bool().unwrap(), "job {i} due");
+            assert_eq!(got.interval_seconds, exp["interval_seconds"].as_i64().unwrap_or(0), "job {i} interval_seconds");
+            assert_eq!(got.effective_seconds, exp["effective_seconds"].as_i64().unwrap_or(0), "job {i} effective_seconds");
+            assert!((got.interval_ms as f64 / 1000.0 - frac(&exp["interval_seconds"])).abs() < 1e-9);
+            assert!((got.effective_ms as f64 / 1000.0 - frac(&exp["effective_seconds"])).abs() < 1e-9);
+        }
+        assert_eq!(planned.selected, vec![pf["selected"][0].as_str().unwrap().to_string()]);
+        assert_eq!(planned.pending, vec![pf["pending"][0].as_str().unwrap().to_string()]);
+    }
+
+    #[test]
+    fn fractional_pace_keeps_the_millisecond_grid() {
+        let row = json!({
+            "__batch_groups": [{"id": "half", "label": "Half", "seconds": 0.5}],
+            "pooled": {"group": "half", "interval": 30, "last_run": 0, "toggle": "on"},
+            "websocket": {"interval": 0.5, "last_run": 600000, "toggle": "on"}
+        });
+        let before = plan(&row, 600499, Some(&json!(2)), None);
+        assert_eq!(before.jobs[1].name, "websocket");
+        assert_eq!(before.jobs[1].interval_ms, 500);
+        assert_eq!(before.jobs[1].interval_seconds, 0);
+        assert_eq!(before.jobs[1].due_ms, 600500);
+        assert!(!before.jobs[1].due, "not due one ms before the 500 ms slot");
+
+        let at = plan(&row, 600500, Some(&json!(2)), None);
+        assert!(at.jobs[1].due, "due on the 500 ms slot");
+        assert_eq!(at.selected, vec!["pooled".to_string(), "websocket".to_string()]);
+        // A fractional pool seconds truncates like Perl's batch_pools int()
+        // to the 900 s default; the job's own interval stays 30 s.
+        assert_eq!(at.jobs[0].name, "pooled");
+        assert_eq!(at.jobs[0].effective_ms, 900_000);
+        assert_eq!(at.jobs[0].interval_ms, 30_000);
+
+        assert_eq!(anchor_ms(&json!({"last_attempt": 600500, "last_run": 600000})), 600500);
+        assert_eq!(slot_due_ms_at(500, 600500, 600500), 601000);
+
+        let saver = Policy { phone_saver: true, ..Policy::default() };
+        assert_eq!(policy_interval_ms("websocket", 500, &saver), 300_000);
+        assert_eq!(policy_interval_ms("websocket", 100_000, &saver), 400_000);
+        assert_eq!(policy_interval_ms("websocket", 450_000, &saver), 1_800_000);
+        assert_eq!(policy_interval_ms("navigation", 500, &saver), 500);
+        let sync = Policy { sync_cadence_seconds: 30, ..Policy::default() };
+        assert_eq!(policy_interval_ms("git_sync", 500, &sync), 30_000);
     }
 }

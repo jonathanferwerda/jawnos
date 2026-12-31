@@ -273,4 +273,55 @@ for my $c (@{ $adopt->{'runtime_stamped'}{'cases'} }) {
 	is_deeply($rt, $c->{'runtime_after'}, 'runtime_stamped runtime after');
 }
 
+# Fractional pace parity (F11): the Perl runner computes period = interval*1000
+# (500 ms for a 0.5 s interval) and batch_pools int()s a pool's seconds, so a
+# fractional pool pace truncates to the 900 s default.
+my $pf = $expected->{'plan_frac'};
+my $frow = $pf->{'row'};
+my $fnow = $pf->{'now'};
+my $fcap = $pf->{'pass_cap'};
+my (@fselected, @fpending, @fjobs);
+foreach my $t (sort keys %{$frow}) {
+	next if $t =~ /^__/;
+	next unless ref $frow->{$t} eq 'HASH';
+	my $u = $frow->{$t};
+	my $pool = subs::batch_pool_of($frow, $t);
+	my $own = 0 + $u->{'interval'};
+	my $effective = $pool ? (0 + $pool->{'seconds'}) : $own;
+	my $anchor = $u->{'last_run'} || 0;
+	$anchor = $u->{'last_attempt'} if ($u->{'last_attempt'} || 0) > $anchor;
+	my $due_ms;
+	if ($effective > 0) {
+		my $period = $effective * 1000;
+		$due_ms = $anchor > 0 ? (int($anchor / $period) + 1) * $period : $fnow;
+		$due_ms = $fnow if $due_ms > $fnow + $period;
+	}
+	else {
+		$due_ms = $fnow;
+	}
+	my $due = $effective > 0 && $fnow >= $due_ms && ($u->{'toggle'} // '') eq 'on';
+	if ($due) { if (@fselected < $fcap) { push @fselected, $t } else { push @fpending, $t } }
+	push @fjobs, {
+		name => $t,
+		pool => ($pool ? $pool->{'id'} : undef),
+		interval_seconds => $own,
+		effective_seconds => $effective,
+		interval_ms => int($own * 1000 + 0.5),
+		effective_ms => int($effective * 1000 + 0.5),
+		anchor_ms => $anchor,
+		due_ms => $due_ms,
+		due => ($due ? 1 : 0),
+	};
+}
+is_deeply(\@fselected, $pf->{'selected'}, 'fractional plan selected');
+is_deeply(\@fpending, $pf->{'pending'}, 'fractional plan pending');
+is(scalar(@fjobs), scalar(@{ $pf->{'jobs'} }), 'fractional plan job count');
+for my $i (0 .. $#fjobs) {
+	my ($got, $exp) = ($fjobs[$i], $pf->{'jobs'}[$i]);
+	for my $k (qw/name pool interval_seconds effective_seconds interval_ms effective_ms anchor_ms due_ms/) {
+		is_deeply($got->{$k}, $exp->{$k}, "fractional plan job $i $k");
+	}
+	is($got->{'due'} ? 1 : 0, $exp->{'due'} ? 1 : 0, "fractional plan job $i due");
+}
+
 done_testing();

@@ -310,3 +310,30 @@ is closed and reaped on process exit; there is no database migration to undo
 **Known gaps.** F11 fractional 0.5 s `websocket` pace parity (the live audit
 mismatch above); F9 adoption cutover (`utility_controller` still runs the Perl
 migrations; F6's `adopt` CLI mode has landed but is not yet called by it).
+## Fractional pace parity (F11)
+
+The F5 live parity audit found a machine row whose `websocket` job carries a
+`0.5` second interval: Perl's `utility_runner` computes `period = interval *
+1000` (500 ms) and the due grid `(int(anchor/period)+1)*period`, while the
+crate stored `interval_seconds`/`effective_seconds` through `perl_int`, so
+`0.5` truncated to `0` and the job was never due.
+
+- `pace_ms(v)` (`interval_ms`/`effective_ms` on `JobPlan`) rounds the numified
+  pace to milliseconds; `slot_due_ms_at(period_ms, anchor, now)` and
+  `policy_interval_ms(job, base_ms, policy)` run the slot math and caller
+  policy (sync cadence, navigation pace, phone saver 4x with the 300 s floor)
+  in ms. `interval_seconds`/`effective_seconds` stay whole seconds for
+  whole-second paces; the CLI `plan` emits fractional seconds (e.g. `0.5`) and
+  `interval_ms`/`effective_ms` when the pace is not whole. Pool `seconds` keep
+  Perl's `int()` truncation (`batch_pools`), so a fractional pool pace resolves
+  to the 900 s default.
+- Golden `expected.plan_frac` (a `0.25` s job, a `0.5` s `websocket` job, a
+  job in a `0.5` s pool and a whole-minute job) is re-derived from the Perl
+  runner expression in `t/2312-jawn-utility.t` and asserted by
+  `golden_plan_frac_matches_perl`; `fractional_pace_keeps_the_millisecond_grid`
+  pins the 500 ms slot, the 250 ms grid, `last_attempt` anchoring and the ms
+  policy rules.
+- Audit: `perl scripts/jawn_utility_audit.pl --db ~/jawnos/database/jawnos.db
+  --json` (read-only, from a seeded checkout with the built binary) is the
+  parity check for the fractional row; the crate's 14 unit tests and
+  `t/2312-jawn-utility.t` (175 assertions) pass.
