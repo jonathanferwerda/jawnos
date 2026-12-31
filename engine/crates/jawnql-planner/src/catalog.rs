@@ -426,6 +426,210 @@ impl Catalog {
         Ok(())
     }
 
+    /// ALTER TABLE RENAME COLUMN: rename the column and carry every dependent
+    /// index, constraint and schema expression with it.
+    pub fn rename_column(&mut self, table: &str, old: &str, new: &str) -> Result<(), CatalogError> {
+        if new.is_empty() {
+            return Err(CatalogError::InvalidTable(
+                "column name must be non-empty".to_string(),
+            ));
+        }
+        let definition = self
+            .tables
+            .get(table)
+            .ok_or_else(|| CatalogError::UnknownTable(table.to_string()))?;
+        if !definition.columns.iter().any(|column| column.name == old) {
+            return Err(CatalogError::UnknownColumn {
+                table: table.to_string(),
+                column: old.to_string(),
+            });
+        }
+        if old == new {
+            return Ok(());
+        }
+        if definition.columns.iter().any(|column| column.name == new) {
+            return Err(CatalogError::DuplicateColumn {
+                table: table.to_string(),
+                column: new.to_string(),
+            });
+        }
+        let definition = self.tables.get_mut(table).unwrap();
+        for column in &mut definition.columns {
+            if column.name == old {
+                column.name = new.to_string();
+            }
+        }
+        if let Some(columns) = self.column_constraints.get_mut(table) {
+            if let Some(meta) = columns.remove(old) {
+                columns.insert(new.to_string(), meta);
+            }
+            for meta in columns.values_mut() {
+                rename_meta_references(meta, table, old, new, true);
+            }
+        }
+        if let Some(schema) = self.schemas.get_mut(table) {
+            for constraint in &mut schema.constraints {
+                rename_constraint_columns(constraint, table, old, new, true);
+            }
+        }
+        for index in self.indexes.values_mut() {
+            if index.table != table {
+                continue;
+            }
+            for key in &mut index.columns {
+                *key = rename_identifier_in_sql(key, old, new);
+            }
+            if let Some(predicate) = &mut index.predicate {
+                *predicate = rename_identifier_in_sql(predicate, old, new);
+            }
+        }
+        let other_tables: Vec<String> = self
+            .tables
+            .keys()
+            .filter(|name| name.as_str() != table)
+            .cloned()
+            .collect();
+        for other in other_tables {
+            if let Some(columns) = self.column_constraints.get_mut(&other) {
+                for meta in columns.values_mut() {
+                    rename_meta_references(meta, table, old, new, false);
+                }
+            }
+            if let Some(schema) = self.schemas.get_mut(&other) {
+                for constraint in &mut schema.constraints {
+                    rename_constraint_columns(constraint, table, old, new, false);
+                }
+            }
+        }
+        self.changed();
+        Ok(())
+    }
+
+    /// ALTER TABLE DROP COLUMN: remove the column and its metadata, refusing
+    /// what SQLite refuses (PRIMARY KEY/UNIQUE, indexed, CHECK, generated,
+    /// foreign key, last column).
+    pub fn drop_column(&mut self, table: &str, column: &str) -> Result<(), CatalogError> {
+        let definition = self
+            .tables
+            .get(table)
+            .ok_or_else(|| CatalogError::UnknownTable(table.to_string()))?;
+        if !definition.columns.iter().any(|existing| existing.name == column) {
+            return Err(CatalogError::UnknownColumn {
+                table: table.to_string(),
+                column: column.to_string(),
+            });
+        }
+        if definition.columns.len() <= 1 {
+            return Err(CatalogError::InvalidTable(format!(
+                "cannot drop the last column of table {table}"
+            )));
+        }
+        if let Some(meta) = self.column_constraints(table, column) {
+            if meta.primary_key {
+                return Err(CatalogError::InvalidTable(format!(
+                    "cannot drop column {column}: PRIMARY KEY"
+                )));
+            }
+            if meta.unique {
+                return Err(CatalogError::InvalidTable(format!(
+                    "cannot drop column {column}: UNIQUE"
+                )));
+            }
+        }
+        if let Some(columns) = self.column_constraints.get(table) {
+            for (name, meta) in columns {
+                if name == column {
+                    continue;
+                }
+                if let Some(check) = &meta.check {
+                    if sql_mentions_identifier(check, column) {
+                        return Err(CatalogError::InvalidTable(format!(
+                            "cannot drop column {column}: referenced by CHECK on {name}"
+                        )));
+                    }
+                }
+                if let Some(generated) = &meta.generated {
+                    if sql_mentions_identifier(&generated.expr, column) {
+                        return Err(CatalogError::InvalidTable(format!(
+                            "cannot drop column {column}: used by generated column {name}"
+                        )));
+                    }
+                }
+            }
+        }
+        if let Some(schema) = self.schemas.get(table) {
+            for constraint in &schema.constraints {
+                if let Some(reason) = constraint_column_dependency(constraint, column) {
+                    return Err(CatalogError::InvalidTable(format!(
+                        "cannot drop column {column}: {reason}"
+                    )));
+                }
+                if constraint_references_column(constraint, table, column) {
+                    return Err(CatalogError::InvalidTable(format!(
+                        "cannot drop column {column}: referenced by FOREIGN KEY"
+                    )));
+                }
+            }
+        }
+        for index in self.indexes_for(table) {
+            if index
+                .columns
+                .iter()
+                .any(|key| sql_mentions_identifier(key, column))
+            {
+                return Err(CatalogError::InvalidTable(format!(
+                    "cannot drop column {column}: indexed by {}",
+                    index.name
+                )));
+            }
+            if let Some(predicate) = &index.predicate {
+                if sql_mentions_identifier(predicate, column) {
+                    return Err(CatalogError::InvalidTable(format!(
+                        "cannot drop column {column}: partial index {} predicate",
+                        index.name
+                    )));
+                }
+            }
+        }
+        let other_tables: Vec<String> = self
+            .tables
+            .keys()
+            .filter(|name| name.as_str() != table)
+            .cloned()
+            .collect();
+        for other in other_tables {
+            if let Some(columns) = self.column_constraints.get(&other) {
+                for meta in columns.values() {
+                    if let Some(reference) = &meta.references {
+                        if reference.table == table
+                            && reference.columns.iter().any(|name| name == column)
+                        {
+                            return Err(CatalogError::InvalidTable(format!(
+                                "cannot drop column {column}: referenced by foreign key on {other}"
+                            )));
+                        }
+                    }
+                }
+            }
+            if let Some(schema) = self.schemas.get(&other) {
+                for constraint in &schema.constraints {
+                    if constraint_references_column(constraint, table, column) {
+                        return Err(CatalogError::InvalidTable(format!(
+                            "cannot drop column {column}: referenced by foreign key on {other}"
+                        )));
+                    }
+                }
+            }
+        }
+        let definition = self.tables.get_mut(table).unwrap();
+        definition.columns.retain(|existing| existing.name != column);
+        if let Some(columns) = self.column_constraints.get_mut(table) {
+            columns.remove(column);
+        }
+        self.changed();
+        Ok(())
+    }
+
     pub fn drop_table(&mut self, name: &str) -> Result<(), CatalogError> {
         if self.tables.remove(name).is_none() {
             return Err(CatalogError::UnknownTable(name.to_string()));
@@ -470,6 +674,201 @@ impl Catalog {
                 )
             })
     }
+}
+
+fn rename_meta_references(
+    meta: &mut ColumnConstraintMeta,
+    table: &str,
+    old: &str,
+    new: &str,
+    own_table: bool,
+) {
+    if own_table {
+        if let Some(check) = &meta.check {
+            meta.check = Some(rename_identifier_in_sql(check, old, new));
+        }
+        if let Some(generated) = &mut meta.generated {
+            generated.expr = rename_identifier_in_sql(&generated.expr, old, new);
+        }
+    }
+    if let Some(reference) = &mut meta.references {
+        if reference.table == table {
+            for name in reference.columns.iter_mut() {
+                if name == old {
+                    *name = new.to_string();
+                }
+            }
+        }
+    }
+}
+
+fn rename_constraint_columns(
+    constraint: &mut TableConstraintDef,
+    table: &str,
+    old: &str,
+    new: &str,
+    own_columns: bool,
+) {
+    match constraint {
+        TableConstraintDef::PrimaryKey(keys) | TableConstraintDef::Unique(keys) => {
+            if own_columns {
+                for key in keys {
+                    key.column = rename_identifier_in_sql(&key.column, old, new);
+                }
+            }
+        }
+        TableConstraintDef::Check(text) => {
+            if own_columns {
+                *text = rename_identifier_in_sql(text, old, new);
+            }
+        }
+        TableConstraintDef::ForeignKey { columns, references } => {
+            if own_columns {
+                for name in columns.iter_mut() {
+                    if name == old {
+                        *name = new.to_string();
+                    }
+                }
+            }
+            if references.table == table {
+                for name in references.columns.iter_mut() {
+                    if name == old {
+                        *name = new.to_string();
+                    }
+                }
+            }
+        }
+        TableConstraintDef::Named { inner, .. } => {
+            rename_constraint_columns(inner, table, old, new, own_columns);
+        }
+    }
+}
+
+fn constraint_column_dependency(constraint: &TableConstraintDef, column: &str) -> Option<String> {
+    match constraint {
+        TableConstraintDef::PrimaryKey(keys) => keys
+            .iter()
+            .find(|key| sql_mentions_identifier(&key.column, column))
+            .map(|_| "PRIMARY KEY".to_string()),
+        TableConstraintDef::Unique(keys) => keys
+            .iter()
+            .find(|key| sql_mentions_identifier(&key.column, column))
+            .map(|_| "UNIQUE".to_string()),
+        TableConstraintDef::Check(text) => sql_mentions_identifier(text, column)
+            .then(|| "CHECK constraint".to_string()),
+        TableConstraintDef::ForeignKey { columns, .. } => columns
+            .iter()
+            .find(|name| name.as_str() == column)
+            .map(|_| "FOREIGN KEY".to_string()),
+        TableConstraintDef::Named { inner, .. } => constraint_column_dependency(inner, column),
+    }
+}
+
+fn constraint_references_column(constraint: &TableConstraintDef, table: &str, column: &str) -> bool {
+    match constraint {
+        TableConstraintDef::ForeignKey { references, .. } => {
+            references.table == table && references.columns.iter().any(|name| name == column)
+        }
+        TableConstraintDef::Named { inner, .. } => {
+            constraint_references_column(inner, table, column)
+        }
+        _ => false,
+    }
+}
+
+fn rename_identifier_in_sql(text: &str, old: &str, new: &str) -> String {
+    map_sql_identifiers(text, old, new).0
+}
+
+fn sql_mentions_identifier(text: &str, name: &str) -> bool {
+    map_sql_identifiers(text, name, name).1
+}
+
+/// Replace identifier tokens equal to `old` with `new`, skipping string
+/// literals, quoted identifiers (rewritten in place) and document path keys
+/// (`doc->$.key`). Returns the rewritten text and whether a token matched.
+fn map_sql_identifiers(text: &str, old: &str, new: &str) -> (String, bool) {
+    if old.is_empty() {
+        return (text.to_string(), false);
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut found = false;
+    let mut i = 0usize;
+    let mut prev_nonspace: Option<char> = None;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\'' {
+            let start = i;
+            i += 1;
+            while i < chars.len() {
+                if chars[i] == '\'' {
+                    i += 1;
+                    if i < chars.len() && chars[i] == '\'' {
+                        i += 1;
+                        continue;
+                    }
+                    break;
+                }
+                i += 1;
+            }
+            out.extend(&chars[start..i]);
+            prev_nonspace = Some('\'');
+            continue;
+        }
+        if c == '"' || c == '`' || c == '[' {
+            let close = if c == '[' { ']' } else { c };
+            let start = i;
+            i += 1;
+            let mut inner = String::new();
+            while i < chars.len() {
+                let ch = chars[i];
+                i += 1;
+                if ch == close {
+                    if close != ']' && i < chars.len() && chars[i] == close {
+                        inner.push(ch);
+                        i += 1;
+                        continue;
+                    }
+                    break;
+                }
+                inner.push(ch);
+            }
+            if inner.eq_ignore_ascii_case(old) {
+                out.push(c);
+                out.push_str(new);
+                out.push(close);
+                found = true;
+            } else {
+                out.extend(&chars[start..i]);
+            }
+            prev_nonspace = Some(close);
+            continue;
+        }
+        if c.is_ascii_alphabetic() || c == '_' {
+            let start = i;
+            i += 1;
+            while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
+                i += 1;
+            }
+            let token: String = chars[start..i].iter().collect();
+            let preceded_by_path = matches!(prev_nonspace, Some('.') | Some('$'));
+            if !preceded_by_path && token.eq_ignore_ascii_case(old) {
+                out.push_str(new);
+                found = true;
+            } else {
+                out.push_str(&token);
+            }
+            prev_nonspace = token.chars().last();
+            continue;
+        }
+        out.push(c);
+        if !c.is_whitespace() {
+            prev_nonspace = Some(c);
+        }
+        i += 1;
+    }
+    (out, found)
 }
 
 fn validate_table(table: &TableDef) -> Result<(), CatalogError> {

@@ -967,6 +967,22 @@ parity; the open remainder on 00000962 is index-plan dispatch (catalog indexes
 plus an in-memory/storage index lookup to avoid the full scan) and storage
 page-backed cursors, with no gate regression.
 
+**Slice 3 ALTER RENAME/DROP COLUMN increment (2026-12-30, job 00000963).**
+`jawnql-planner::catalog` adds `rename_column` and `drop_column`, and `apply_ddl`
+now lowers `AlterAction::RenameColumn` and `AlterAction::DropColumn` instead of
+refusing them. `rename_column` carries the column rename through the table
+definition, per-column constraint metadata (check/generated expressions),
+table constraints (PRIMARY KEY/UNIQUE/CHECK/FOREIGN KEY, including references
+from other tables) and index keys/expression keys/partial predicates with a
+token-aware rewriter that skips string literals and document path keys, refusing
+unknown/duplicate names. `drop_column` removes the column and its metadata and
+refuses what SQLite refuses: the last column, PRIMARY KEY, UNIQUE, an indexed
+column (including a partial-index predicate), a CHECK or generated-column
+expression, and a foreign key reference. `t/jawnql-planner.t` pins the two
+catalog methods and the new lowering test; the planner crate unit tests cover
+the rename/drop metadata and refusals. This closes the ALTER RENAME/DROP COLUMN
+gap filed by the slice 3 acceptance audit (00000942).
+
 ### Guide and voice retrieval
 
 Today the Guide and voice touch four derived stores (`docs/memory-index.md`): `Semantic.pm` /

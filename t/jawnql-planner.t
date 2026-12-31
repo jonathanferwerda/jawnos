@@ -47,9 +47,12 @@ like(slurp("$crate/src/catalog.rs"), qr/pub fn create_table_with\(/, 'create_tab
 like(slurp("$crate/src/catalog.rs"), qr/pub fn table_options\(/, 'table options are readable');
 like(slurp("$crate/src/catalog.rs"), qr/pub fn table_constraints\(/, 'table constraints are readable');
 like(slurp("$crate/src/catalog.rs"), qr/pub fn column_constraints\(/, 'column constraints are readable');
+like(slurp("$crate/src/catalog.rs"), qr/pub fn rename_column\(/, 'RENAME COLUMN updates dependent metadata');
+like(slurp("$crate/src/catalog.rs"), qr/pub fn drop_column\(/, 'DROP COLUMN removes metadata with SQLite refusals');
 like(slurp("$crate/src/lowering.rs"), qr/fn lower_table_constraint\(/, 'DDL lowering covers table constraints');
 like(slurp("$crate/src/lowering.rs"), qr/lowers_ddl_options_and_column_and_table_constraints/, 'the DDL constraint lowering test is pinned');
 like(slurp("$crate/src/lowering.rs"), qr/ddl_refuses_invalid_constraint_shapes_like_sqlite/, 'the SQLite refusal test is pinned');
+like(slurp("$crate/src/lowering.rs"), qr/renames_and_drops_columns_with_dependent_metadata/, 'the ALTER RENAME/DROP COLUMN lowering test is pinned');
 my $jawnql_doc = slurp("$root/docs/jawnql.md");
 like($jawnql_doc, qr/Slice 3 acceptance audit and closeout \(2026-12-30, job 00000942\)/, 'the slice 3 acceptance audit is recorded');
 like($jawnql_doc, qr/00000962/, 'the latency parity gap job is named');

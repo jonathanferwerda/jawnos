@@ -118,9 +118,12 @@ pub fn apply_ddl(catalog: &mut Catalog, statement: &SqlStatement) -> Result<(), 
             AlterAction::RenameTo(new) => catalog
                 .rename_table(&alter.table, new)
                 .map_err(|error| unsupported(format!("catalog: {error}"))),
-            _ => Err(unsupported(
-                "ALTER TABLE action other than ADD COLUMN/RENAME TO",
-            )),
+            AlterAction::RenameColumn { old, new } => catalog
+                .rename_column(&alter.table, old, new)
+                .map_err(|error| unsupported(format!("catalog: {error}"))),
+            AlterAction::DropColumn(column) => catalog
+                .drop_column(&alter.table, column)
+                .map_err(|error| unsupported(format!("catalog: {error}"))),
         }
         SqlStatement::CreateView(view) => {
             if view.if_not_exists && catalog.view(&view.name).is_some() {
@@ -1641,6 +1644,110 @@ mod tests {
         assert!(catalog.table("items").is_none());
         assert_eq!(catalog.table("items_new").unwrap().name, "items_new");
         assert_eq!(catalog.index("items_a").unwrap().table, "items_new");
+    }
+
+    #[test]
+    fn renames_and_drops_columns_with_dependent_metadata() {
+        let mut catalog = Catalog::new();
+        let create = parse_statement(
+            "create table items (a integer primary key, b text unique, c integer check (c >= 0), d text generated always as (b || '!') stored)",
+        )
+        .unwrap();
+        apply_ddl(&mut catalog, &create).unwrap();
+        let index = parse_statement("create index items_b on items(b)").unwrap();
+        apply_ddl(&mut catalog, &index).unwrap();
+        let partial =
+            parse_statement("create index items_c_partial on items(c) where c is not null")
+                .unwrap();
+        apply_ddl(&mut catalog, &partial).unwrap();
+
+        let rename = parse_statement("alter table items rename column b to label").unwrap();
+        apply_ddl(&mut catalog, &rename).unwrap();
+        let columns: Vec<&str> = catalog
+            .table("items")
+            .unwrap()
+            .columns
+            .iter()
+            .map(|column| column.name.as_str())
+            .collect();
+        assert_eq!(columns, vec!["a", "label", "c", "d"]);
+        assert!(catalog.column_constraints("items", "b").is_none());
+        assert!(catalog.column_constraints("items", "label").unwrap().unique);
+        assert_eq!(
+            catalog.column_constraints("items", "d").unwrap().generated.as_ref().unwrap().expr,
+            "label || '!'"
+        );
+        assert_eq!(catalog.index("items_b").unwrap().columns, vec!["label"]);
+
+        let rename_c = parse_statement("alter table items rename column c to amount").unwrap();
+        apply_ddl(&mut catalog, &rename_c).unwrap();
+        assert_eq!(
+            catalog.column_constraints("items", "amount").unwrap().check.as_deref(),
+            Some("amount >= 0")
+        );
+        let partial = catalog.index("items_c_partial").unwrap();
+        assert_eq!(partial.columns, vec!["amount"]);
+        assert_eq!(partial.predicate.as_deref(), Some("amount IS NOT NULL"));
+
+        for sql in [
+            "alter table items rename column missing to x",
+            "alter table items rename column label to a",
+        ] {
+            let statement = parse_statement(sql).unwrap();
+            assert!(
+                matches!(apply_ddl(&mut catalog, &statement), Err(LowerError::Unsupported(_))),
+                "{sql} should be refused"
+            );
+        }
+
+        for sql in [
+            "alter table items drop column a",
+            "alter table items drop column label",
+            "alter table items drop column amount",
+        ] {
+            let statement = parse_statement(sql).unwrap();
+            assert!(
+                matches!(apply_ddl(&mut catalog, &statement), Err(LowerError::Unsupported(_))),
+                "{sql} should be refused"
+            );
+        }
+        let drop_generated = parse_statement("alter table items drop column d").unwrap();
+        apply_ddl(&mut catalog, &drop_generated).unwrap();
+        assert!(catalog.column_constraints("items", "d").is_none());
+        let columns: Vec<&str> = catalog
+            .table("items")
+            .unwrap()
+            .columns
+            .iter()
+            .map(|column| column.name.as_str())
+            .collect();
+        assert_eq!(columns, vec!["a", "label", "amount"]);
+
+        let mut single = Catalog::new();
+        let create = parse_statement("create table single (only integer)").unwrap();
+        apply_ddl(&mut single, &create).unwrap();
+        let drop_only = parse_statement("alter table single drop column only").unwrap();
+        assert!(matches!(
+            apply_ddl(&mut single, &drop_only),
+            Err(LowerError::Unsupported(_))
+        ));
+
+        let mut deps = Catalog::new();
+        let create = parse_statement(
+            "create table deps (a integer, b integer check (a > 0), c integer, g text generated always as (c || 'x') stored)",
+        )
+        .unwrap();
+        apply_ddl(&mut deps, &create).unwrap();
+        for sql in [
+            "alter table deps drop column a",
+            "alter table deps drop column c",
+        ] {
+            let statement = parse_statement(sql).unwrap();
+            assert!(
+                matches!(apply_ddl(&mut deps, &statement), Err(LowerError::Unsupported(_))),
+                "{sql} should be refused"
+            );
+        }
     }
 
     #[test]
