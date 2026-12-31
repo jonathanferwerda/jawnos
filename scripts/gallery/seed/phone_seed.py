@@ -21,7 +21,6 @@ import argparse
 import json
 import os
 import shutil
-import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -31,6 +30,11 @@ REPO = HERE.parents[2]
 DEFAULT_SEED = REPO / ".shots" / "demo.db"
 DEFAULT_OUT = REPO / ".shots" / "phone-demo.db"
 DEFAULT_MEDIA = REPO / ".shots" / "demo_media"
+
+_DESKTOP_PKG = str(REPO / "desktop" / "jawnos_desktop")
+if _DESKTOP_PKG not in sys.path:
+    sys.path.insert(0, _DESKTOP_PKG)
+import jawnql_client  # noqa: E402
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--seed", default=str(DEFAULT_SEED),
@@ -73,7 +77,7 @@ for script in ("demo_extra_seed.py", "gallery_seed.py"):
     for line in result.stdout.strip().splitlines():
         print(f"  {script}: {line}")
 
-db = sqlite3.connect(out)
+db = jawnql_client.connect_write(out)
 cur = db.cursor()
 
 # The manager caches a photo's thumbnail under Pictures/<app>/.thumbs and

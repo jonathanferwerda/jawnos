@@ -92,10 +92,29 @@ sub action_19406 {
 	# the statistics and sequence tables are internal: replaying their CREATE is
 	# a parse error ("object name reserved for internal use: sqlite_sequence"),
 	# and SQLite builds them again where they are wanted
-	my $schema_dump = 'sqlite3 ' . &subs::shell_quote($old_db) . q{ .schema | grep -vE 'sqlite_stat|sqlite_sequence' > } . &subs::shell_quote($schema_file);
-	my $schema_load = 'sqlite3 ' . &subs::shell_quote($database) . ' < ' . &subs::shell_quote($schema_file);
-	`$schema_dump`;
-	`$schema_load`;
+	my @schema_statements;
+	foreach my $row ( @{ $db->query(q{select name, sql from sqlite_master where sql is not null order by case type when 'table' then 0 when 'index' then 1 when 'view' then 2 when 'trigger' then 3 else 4 end, rowid})->arrays } ) {
+		my ($name, $statement) = @{$row};
+		next unless defined $statement && length $statement;
+		next if defined $name && $name =~ /^(?:sqlite_stat|sqlite_sequence)/;
+		push @schema_statements, $statement;
+	}
+	my $schema_sql = join(";\n", @schema_statements) . ";\n";
+	open(my $schema_fh, '>', $schema_file) or die "schema $schema_file: $!";
+	print $schema_fh $schema_sql;
+	close $schema_fh;
+	chmod 0600, $schema_file;
+	# Replay the schema into the new file; DBD::SQLite runs the whole script
+	# when multiple statements are allowed (slice 9: no sqlite3 binary).
+	{
+		require DBI;
+		my $load_dbh = DBI->connect('dbi:SQLite:dbname=' . $database, '', '', {
+			RaiseError => 1, PrintError => 0, AutoCommit => 1,
+			sqlite_allow_multiple_statements => 1,
+		});
+		$load_dbh->do($schema_sql) if length $schema_sql;
+		$load_dbh->disconnect;
+	}
 	system('shred', '-u', $schema_file);
 	$sql = Mojo::SQLite->new('sqlite:' . $database);
 	$db = $sql->db;
@@ -132,8 +151,9 @@ sub action_19406 {
 	});
 	$db->insert('tickets', $data);
 
-	my $backup_command = 'sqlite3 ' . &subs::shell_quote($database) . ' ' . &subs::shell_quote(".backup '$database.1.db'");
-	my $backup = `$backup_command`;
+	# SQLite's backup API through the live handle (slice 9: no sqlite3 binary).
+	unlink $database . '.1.db' if -e $database . '.1.db';
+	eval { $db->dbh->sqlite_backup_to_file($database . '.1.db') };
 	chmod 0600, $database . '.1.db' if -e $database . '.1.db';
 	my $encryption_standard = &subs::setting_grabber({ app => 'misc', setting => 'encryption_standard' } ) || "aes-256-ctr";
 	my $encrypt = &subs::openssl_file_crypt('e', $encryption_standard, $secret, $database . '.1.db', $enc_file, 0, 1);
@@ -201,8 +221,15 @@ sub action_19489 {
 			}
 			# Prove the bytes are a database before the live one is destroyed: a
 			# size above the floor is not a restore.
-			my $check_command = 'sqlite3 ' . &subs::shell_quote($t_database) . ' ' . &subs::shell_quote('pragma integrity_check') . ' 2>&1';
-			my $check = `$check_command`;
+			my $check = eval {
+				require DBI;
+				my $check_dbh = DBI->connect('dbi:SQLite:dbname=' . $t_database, '', '', {
+					RaiseError => 1, PrintError => 0, AutoCommit => 1, sqlite_busy_timeout => 15000,
+				});
+				my ($line) = $check_dbh->selectrow_array('pragma integrity_check');
+				$check_dbh->disconnect;
+				$line;
+			};
 			unless (defined $check && $check =~ /^\s*ok\s*$/mi) {
 				system('shred', '-u', $t_database) if -e $t_database;
 				$c->render(json => { status => 'fail', error => 'the snapshot is not a usable database' });

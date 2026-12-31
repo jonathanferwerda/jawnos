@@ -560,8 +560,7 @@ sub setting_setter {
 
 
 		my ($db,$database,$sql) = &database_grabber();
-		my $tables_command = 'sqlite3 ' . &subs::shell_quote($database) . ' .tables';
-		my $tables = `$tables_command`;
+		my $tables = join ' ', map { $_->[0] } @{ $db->query(q{select name from sqlite_master where type='table' and name not like 'sqlite_%' order by name})->arrays };
 		my @u = sort split ' ', $tables;
 		foreach my $t ( @u ) {
 			# a rename is a fact about the app, not about history: the sync log is

@@ -1085,7 +1085,7 @@ sub merge_database($c,$configuration) {
 				&Websocket::send('tab', { yellow => $html, uuid => $auuid, colour => $colour });
 				$disposition->{'temporary_file'} = $temporary_file;
 				my $stats = [];
-				my $tables = `sqlite3 $temporary_file .tables`;
+				my $tables = join ' ', map { $_->[0] } @{ $tdb->query(q{select name from sqlite_master where type='table' and name not like 'sqlite_%' order by name})->arrays };
 
 				my @u = sort split ' ', $tables;
 

@@ -48,10 +48,10 @@ invocation lines inside the five roots; the full mention list stays in the JSON 
 | Area | Scanned | Direct SQLite files | DBI / DBD::SQLite | Mojo::SQLite | Python sqlite3 | `sqlite3` CLI sites | Minion/queue |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | perl | 96 | 4 | 0 | 4 | 0 | 0 | 0 |
-| lib | 643 | 130 | 10 | 122 | 0 | 17 | 3 |
-| scripts | 323 | 50 | 39 | 13 | 5 | 14 | 0 |
-| desktop | 165 | 3 | 0 | 0 | 3 | 3 | 0 |
-| **total** | **1227** | **187** | **49** | **139** | **8** | **34** | **3** |
+| lib | 647 | 133 | 16 | 123 | 0 | 2 | 3 |
+| scripts | 329 | 46 | 40 | 13 | 0 | 3 | 0 |
+| desktop | 166 | 1 | 0 | 0 | 1 | 3 | 0 |
+| **total** | **1238** | **184** | **56** | **140** | **1** | **8** | **3** |
 <!-- jawnql-sites:summary:end -->
 
 The 187 direct files break down as: 4 `perl/`, 130 `lib/`, 50 `scripts/` (45 `.pl` + 5 `.py`),
@@ -63,7 +63,7 @@ The 187 direct files break down as: 4 `perl/`, 130 `lib/`, 50 `scripts/` (45 `.p
 <!-- jawnql-sites:details:start -->
 ### Direct SQLite files (per file)
 
-The keyword inventory reproduces the roadmap baseline: 187 Perl/Python source files. A file marked `(mention only)` carries the name in a comment; `scripts/jawnql_*.pl` is the migration tooling itself and is not counted.
+The keyword inventory reproduces the roadmap baseline: 184 Perl/Python source files. A file marked `(mention only)` carries the name in a comment; `scripts/jawnql_*.pl` is the migration tooling itself and is not counted.
 
 | Area | File | Kinds | Direct code lines |
 | --- | --- | --- | ---: |
@@ -92,7 +92,7 @@ The keyword inventory reproduces the roadmap baseline: 187 Perl/Python source fi
 | lib | lib/JawnOS/Controller/manager_configure2.pm | mojo_sqlite | 1 |
 | lib | lib/JawnOS/Controller/manager_configure3.pm | mojo_sqlite | 1 |
 | lib | lib/JawnOS/Controller/manager_configure4.pm | mojo_sqlite, sqlite3_mention | 1 |
-| lib | lib/JawnOS/Controller/manager_configure5.pm | mojo_sqlite, mojo_sqlite_connect, sqlite3_cli, sqlite3_mention | 3 |
+| lib | lib/JawnOS/Controller/manager_configure5.pm | dbi, mojo_sqlite, mojo_sqlite_connect, sqlite3_mention | 7 |
 | lib | lib/JawnOS/Controller/manager_crypto.pm | mojo_sqlite | 1 |
 | lib | lib/JawnOS/Controller/manager_device.pm | mojo_sqlite | 1 |
 | lib | lib/JawnOS/Controller/manager_embedded.pm | mojo_sqlite | 1 |
@@ -144,12 +144,14 @@ The keyword inventory reproduces the roadmap baseline: 187 Perl/Python source fi
 | lib | lib/JawnOS/Controller/store_misc.pm | mojo_sqlite | 1 |
 | lib | lib/JawnOS/Controller/teletype_misc.pm | mojo_sqlite | 1 |
 | lib | lib/JawnOS/Controller/watch_misc.pm | mojo_sqlite | 1 |
+| lib | lib/JawnOS/DB.pm | dbi, mojo_sqlite, mojo_sqlite_connect | 5 |
 | lib | lib/JawnOS/Database/Bootstrap.pm | dbi, sqlite3_mention | 4 |
 | lib | lib/JawnOS/Domain/AgentTools.pm | dbi | (mention only) |
-| lib | lib/JawnOS/Domain/Backup.pm | mojo_sqlite, mojo_sqlite_connect, sqlite3_cli, sqlite3_mention | 3 |
+| lib | lib/JawnOS/Domain/Backup.pm | dbi, mojo_sqlite, mojo_sqlite_connect, sqlite3_mention | 5 |
 | lib | lib/JawnOS/Domain/Budget.pm | dbi | (mention only) |
+| lib | lib/JawnOS/Domain/ClaimMessages.pm | dbi | 2 |
 | lib | lib/JawnOS/Domain/CodeIndex.pm | dbi, sqlite3_mention | 6 |
-| lib | lib/JawnOS/Domain/Doctor.pm | mojo_sqlite, mojo_sqlite_connect, sqlite3_cli, sqlite3_cli_check, sqlite3_mention | 5 |
+| lib | lib/JawnOS/Domain/Doctor.pm | dbi, mojo_sqlite, mojo_sqlite_connect, sqlite3_cli_check, sqlite3_mention | 11 |
 | lib | lib/JawnOS/Domain/EvaluationIndex.pm | dbi | 2 |
 | lib | lib/JawnOS/Domain/Intelligence.pm | mojo_sqlite | (mention only) |
 | lib | lib/JawnOS/Domain/Key.pm | mojo_sqlite, mojo_sqlite_connect, sqlite3_mention | 2 |
@@ -160,6 +162,7 @@ The keyword inventory reproduces the roadmap baseline: 187 Perl/Python source fi
 | lib | lib/JawnOS/Domain/PrivacyFilter.pm | dbi | 4 |
 | lib | lib/JawnOS/Domain/Query.pm | mojo_sqlite | (mention only) |
 | lib | lib/JawnOS/Domain/Recall.pm | mojo_sqlite | (mention only) |
+| lib | lib/JawnOS/Domain/Records.pm | dbi, sqlite3_mention | 2 |
 | lib | lib/JawnOS/Domain/Records2.pm | mojo_sqlite, mojo_sqlite_connect | 2 |
 | lib | lib/JawnOS/Domain/Semantic.pm | mojo_sqlite | (mention only) |
 | lib | lib/JawnOS/Manager.pm | mojo_sqlite | 1 |
@@ -179,7 +182,7 @@ The keyword inventory reproduces the roadmap baseline: 187 Perl/Python source fi
 | lib | lib/JawnOS/Manager/Part14.pm | mojo_sqlite | 1 |
 | lib | lib/JawnOS/Manager/Part15.pm | mojo_sqlite | 1 |
 | lib | lib/JawnOS/Manager/Part16.pm | mojo_sqlite | 1 |
-| lib | lib/JawnOS/Manager/Part17.pm | mojo_sqlite, mojo_sqlite_connect, sqlite3_cli | 2 |
+| lib | lib/JawnOS/Manager/Part17.pm | mojo_sqlite, mojo_sqlite_connect | 2 |
 | lib | lib/JawnOS/Manager/Part18.pm | mojo_sqlite | 1 |
 | lib | lib/JawnOS/Manager/Part19.pm | mojo_sqlite | 1 |
 | lib | lib/JawnOS/Manager/Part20.pm | mojo_sqlite | 1 |
@@ -204,7 +207,6 @@ The keyword inventory reproduces the roadmap baseline: 187 Perl/Python source fi
 | scripts | scripts/accessibility_linux.pl | dbi | 2 |
 | scripts | scripts/agent_timing_audit.pl | dbi | 3 |
 | scripts | scripts/agent_write_mcp.pl | dbi | 8 |
-| scripts | scripts/alibaba_credits.py | python_sqlite, sqlite3_mention | 3 |
 | scripts | scripts/app_displayer.pl | mojo_sqlite | 1 |
 | scripts | scripts/app_migrate.pl | dbi, sqlite3_cli_path, sqlite3_mention | 3 |
 | scripts | scripts/appointments_time_repair.pl | dbi, mojo_sqlite, mojo_sqlite_connect, sqlite3_mention | 2 |
@@ -218,15 +220,12 @@ The keyword inventory reproduces the roadmap baseline: 187 Perl/Python source fi
 | scripts | scripts/db_maintenance.pl | dbi, sqlite3_mention | 3 |
 | scripts | scripts/factory_seed.pl | mojo_sqlite, mojo_sqlite_connect, sqlite3_mention | 2 |
 | scripts | scripts/find_fts_backfill.pl | dbi | 2 |
-| scripts | scripts/gallery/seed/demo_extra_seed.py | python_sqlite, sqlite3_mention | 2 |
-| scripts | scripts/gallery/seed/demo_seed.py | python_sqlite, sqlite3_mention | 2 |
-| scripts | scripts/gallery/seed/gallery_seed.py | python_sqlite, sqlite3_mention | 1 |
-| scripts | scripts/gallery/seed/phone_seed.py | python_sqlite, sqlite3_mention | 2 |
 | scripts | scripts/guide_audit.pl | dbi | 7 |
 | scripts | scripts/guide_completion_audit.pl | dbi | 3 |
 | scripts | scripts/guide_learn_bench.pl | dbi | 2 |
 | scripts | scripts/guide_legacy_audit.pl | mojo_sqlite, mojo_sqlite_connect | 2 |
 | scripts | scripts/house_ca.pl | dbi | 2 |
+| scripts | scripts/jawn_utility_audit.pl | dbi | 2 |
 | scripts | scripts/jawnos_deps.pl | dbi, mojo_sqlite, sqlite3_mention | 1 |
 | scripts | scripts/jawnos_setup.pl | dbi, mojo_sqlite, mojo_sqlite_connect, sqlite3_mention | 4 |
 | scripts | scripts/ledger_retention.pl | dbi | 2 |
@@ -251,28 +250,17 @@ The keyword inventory reproduces the roadmap baseline: 187 Perl/Python source fi
 | scripts | scripts/where.pl | dbi | 4 |
 | scripts | scripts/where_audit.pl | dbi | 2 |
 | scripts | scripts/worktree_seed.pl | dbi, sqlite3_mention | 3 |
-| desktop | desktop/jawnos_desktop/core.py | python_sqlite, sqlite3_mention | 2 |
-| desktop | desktop/jawnos_desktop/qt_shell.py | python_sqlite, sqlite3_mention | 2 |
-| desktop | desktop/jawnos_desktop/widget.py | python_sqlite, sqlite3_mention | 1 |
+| desktop | desktop/jawnos_desktop/jawnql_client.py | python_sqlite, sqlite3_mention | 4 |
 
 ### `sqlite3` CLI sites (per file)
 
 | Area | File | Sites | Kinds |
 | --- | --- | ---: | --- |
-| lib | lib/JawnOS/Controller/manager_configure5.pm | 4 | sqlite3_cli x4 |
-| lib | lib/JawnOS/Domain/Backup.pm | 4 | sqlite3_cli x4 |
-| lib | lib/JawnOS/Domain/Doctor.pm | 5 | sqlite3_cli x4, sqlite3_cli_check x1 |
-| lib | lib/JawnOS/Domain/Name.pm | 1 | sqlite3_cli x1 |
-| lib | lib/JawnOS/Domain/Records.pm | 1 | sqlite3_cli x1 |
+| lib | lib/JawnOS/Domain/Doctor.pm | 1 | sqlite3_cli_check x1 |
 | lib | lib/JawnOS/Domain/Remote.pm | 1 | sqlite3_cli x1 |
-| lib | lib/JawnOS/Manager/Part17.pm | 1 | sqlite3_cli x1 |
 | scripts | scripts/app_migrate.pl | 1 | sqlite3_cli_path x1 |
-| scripts | scripts/gallery/run.sh | 2 | sqlite3_cli x2 |
 | scripts | scripts/notifications_retention.pl | 1 | sqlite3_cli_check x1 |
 | scripts | scripts/settings_prune.pl | 1 | sqlite3_cli_check x1 |
-| scripts | scripts/tools/db-state.sh | 1 | sqlite3_cli x1 |
-| scripts | scripts/tools/heat-watch.sh | 1 | sqlite3_cli x1 |
-| scripts | scripts/tools/sync-watch.sh | 7 | sqlite3_cli x7 |
 | desktop | desktop/mkosi/mkosi.extra/usr/local/bin/jawnos-firstboot | 1 | sqlite3_cli x1 |
 | desktop | desktop/mkosi/mkosi.extra/usr/local/bin/jawnos-install | 1 | sqlite3_cli x1 |
 | desktop | desktop/mkosi/mkosi.extra/usr/local/bin/jawnos-theme | 1 | sqlite3_cli x1 |
@@ -281,7 +269,7 @@ The keyword inventory reproduces the roadmap baseline: 187 Perl/Python source fi
 
 | Area | File | Lines |
 | --- | --- | ---: |
-| lib | lib/JawnOS/Domain/Archive.pm | 1 |
+| lib | lib/JawnOS/Domain/Archive.pm | 3 |
 | lib | lib/JawnOS/Domain/Coding.pm | 3 |
 | lib | lib/Minion/Backend/JawnQL.pm | 1 |
 <!-- jawnql-sites:details:end -->
@@ -292,9 +280,9 @@ The keyword inventory reproduces the roadmap baseline: 187 Perl/Python source fi
 | --- | ---: | --- | --- |
 | `subs::database_grabber` seam (`lib/JawnOS/Domain/Key.pm:709`) | 1 helper | slice 9 (job 00000709) | Replace the `Mojo::SQLite` handle behind `db_query`/`db_update`/`db_insert`/`db_delete`/`db_raw`/`db_fresh` with `JawnOS::DB` (direct CRUD for insert/update/delete, prepared-statement plan cache for raw SQL); every `db_*` call site stays unchanged. |
 | Direct `Mojo::SQLite->new` in lib | 7 files | slice 9 (job 00000709) | Move `manager_configure5`, `sesh_check`, `Backup`, `Doctor`, `Records2`, `Manager/Part17` and the helper off direct opens onto the `JawnOS::DB`/`jawnqld` client; the backup/doctor rekey paths move to `jawnql backup`/`check` (slice 1 CLI, job 00000701). |
-| Direct Perl DBI / `DBD::SQLite` (lib + scripts) | 46 files | slice 9 (job 00000709) | Route through `DBD::JawnQL` / `JawnOS::DB`; scripts become thin clients of `jawnqld` or `jawnql` CLI. |
-| Python `sqlite3` (desktop 3, scripts 5) | 8 files | slice 9 (job 00000709) | Replace `sqlite3.connect(..., mode=ro)` in `desktop/jawnos_desktop/{core,qt_shell,widget}.py` with the read-only jawnql client/CLI; update the gallery seed scripts and `alibaba_credits.py`. |
-| `sqlite3` CLI invocations | 34 sites in 17 files | slice 9 (job 00000709) | `Backup`, `Doctor`, `Name`, `Records`, `Manager/Part17`, `manager_configure5` use `jawnql backup`/`dump`/`check`; `app_migrate.pl`, `appointments_time_repair.pl`, `notifications_retention.pl`, `settings_prune.pl` use the `jawnql` CLI; `desktop/mkosi` install/firstboot/theme and `scripts/tools/*.sh` call `jawnql`. |
+| Direct Perl DBI / `DBD::SQLite` (lib + scripts) | 46 files | slice 9 (job 00000709) | Route through `DBD::JawnQL` / `JawnOS::DB`; scripts become thin clients of `jawnqld` or `jawnql` CLI. The read-only query seam landed in job 00000955: `scripts/jawnql_query.pl` (jawnql query command via `JAWNQL_QUERY_CMD`, DBI/DBD::SQLite read-only fallback) backs the shell tools and gallery counts; the lib backup/doctor/name/records/merge/schema-replay sites use DBD::SQLite directly instead of shelling out to `sqlite3`. |
+| Python `sqlite3` (desktop 3, scripts 5) | 8 files | slice 9 (job 00000709) | **Landed (job 00000955):** `desktop/jawnos_desktop/jawnql_client.py` is the read-only jawnql client (prefers `JAWNQL_QUERY_CMD` over the one-JSON-line row-export wire, else the SQLite `mode=ro`/`query_only` fallback) and backs `core.py`/`qt_shell.py`, `scripts/alibaba_credits.py` and the gallery seed scripts (seeds use the explicit build-time `connect_write`; `widget.py` drops its unused import). No Python file outside the client imports `sqlite3`. |
+| `sqlite3` CLI invocations | 34 sites in 17 files | slice 9 (job 00000709) | **Landed (job 00000955):** `Backup`, `Doctor`, `Name`, `Records`, `Manager/Part17` and `manager_configure5` use `sqlite_master` queries, DBD::SQLite `sqlite_backup_to_file`, schema replay with `sqlite_allow_multiple_statements`, and DBI `pragma integrity_check`; `scripts/tools/{db-state,heat-watch,sync-watch}.sh` and `scripts/gallery/run.sh` call `scripts/jawnql_query.pl`. Intentional remainder: the `command -v sqlite3` VACUUM path in `notifications_retention.pl`/`settings_prune.pl` (separate-process VACUUM), `Doctor.pm`'s `doctor_sqlite_tool` cross-version integrity comparison, the on-phone `app_migrate.pl` path, and the `desktop/mkosi` scripts (outside this pass). |
 | Minion / queue SQLite files (`minion.db`, `coding-queue.db`) | 3 files (5 lines) | slice 9 (job 00000709) | `lib/JawnOS/Domain/Archive.pm:115` `minion_grabber` can select `Minion::Backend::JawnQL` over the local jawnqld Queue=11 socket with the `misc/minion_backend` setting (`jawnql`) or `JAWNOS_MINION_BACKEND` (job 00000888); SQLite stays the default and fallback. `lib/JawnOS/Domain/Coding.pm:58` moves onto jawnql later (decision 10 keeps SQLite as fallback until cutover). |
 | SQLite runtime dependencies and installer/boot use | — | slice 10 (job 00000710) | After dual-read cutover, remove `DBD::SQLite`/`DBI`/`Mojo::SQLite`/`sqlite3` from installer, CI, Windows, Android, mkosi and docs. |
 | DB-related tests (`t/`, 465 files per `docs/jawnql.md`) | — | slices 4/9/10 (jobs 00000704, 00000709, 00000710) | Run the differential corpus against both engines, then flip the adapter; tests outside `t/` are excluded from this scan. |

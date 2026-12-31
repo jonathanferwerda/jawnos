@@ -6,12 +6,17 @@ The photos are staged by scripts/gallery/seed/media.sh; the paths recorded in
 the database are the guest's own (~/Pictures/<album>). Safe to run while the
 tree is up: it replaces each album row and its settings in place.
 """
-import json, os, sqlite3, sys, time, uuid
+import json, os, sys, time, uuid
+
+_DESKTOP_PKG = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "desktop", "jawnos_desktop"))
+if _DESKTOP_PKG not in sys.path:
+    sys.path.insert(0, _DESKTOP_PKG)
+import jawnql_client
 
 DB = sys.argv[1] if len(sys.argv) > 1 else '/home/jawn/jawnos/database/jawnos.db'
 HOME = os.path.expanduser('~')
 now = int(time.time() * 1000)
-db = sqlite3.connect(DB)
+db = jawnql_client.connect_write(DB)
 cur = db.cursor()
 
 albums = {

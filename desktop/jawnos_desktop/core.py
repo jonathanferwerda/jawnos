@@ -32,13 +32,12 @@ import json
 import os
 import re
 import socket
-import sqlite3
 import ssl
 import subprocess
 import time
 import urllib.request
 
-from . import DESKTOP_DIR
+from . import DESKTOP_DIR, jawnql_client
 from .core_autostart import (
     _AUTOSTART_UNIT, autostart_enabled, autostart_path, set_autostart,
 )
@@ -422,12 +421,12 @@ def local_device_uuid(jawn_dir=None, data_root=None):
                 continue
             seen.add(path)
             try:
-                con = sqlite3.connect("file:%s?mode=ro" % path, uri=True)
+                con = jawnql_client.readonly_connect(path)
                 row = con.execute(
                     "select value from ItemTable where key = 'device_uuid'"
                 ).fetchone()
                 con.close()
-            except sqlite3.Error:
+            except jawnql_client.ReadError:
                 continue
             value = row[0] if row else ""
             if isinstance(value, bytes):

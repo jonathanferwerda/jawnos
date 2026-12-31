@@ -143,7 +143,10 @@ subtest 'live inventory is internally consistent and the doc/fixture carry its s
 	for my $area (keys %{ $s->{direct_by_area} }) {
 		is($s->{direct_by_area}{$area}, $area_direct{$area} // 0, "direct_by_area{$area} matches files");
 	}
-	ok($s->{direct_total} >= 185, 'at least the roadmap baseline of 185 direct files remains covered');
+	# Slice 9 (job 00000955) moved seven Python sqlite3 readers (desktop 2, scripts 5)
+	# into the one desktop/jawnos_desktop/jawnql_client.py fallback file, so the
+	# baseline drops from 185 to 184 direct files while the client stays counted.
+	ok($s->{direct_total} >= 184, 'at least the slice-9 baseline of 184 direct files remains covered');
 	ok($helper, 'database_grabber file flagged helper');
 	is(scalar(@{ $live->{cli} }), $s->{cli_sites}, 'cli_sites equals cli records');
 	ok(scalar(@{ $live->{cli} }) > 0, 'sqlite3 CLI sites found');

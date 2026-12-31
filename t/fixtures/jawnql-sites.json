@@ -23,108 +23,10 @@
       },
       {
          "area" : "lib",
-         "kind" : "sqlite3_cli",
-         "line" : 95,
-         "path" : "lib/JawnOS/Controller/manager_configure5.pm",
-         "text" : "my $schema_dump = 'sqlite3 ' . &subs::shell_quote($old_db) . q{ .schema | grep -vE 'sqlite_stat|sqlite_sequence' > } . &subs::shell_quote($schema_file);"
-      },
-      {
-         "area" : "lib",
-         "kind" : "sqlite3_cli",
-         "line" : 96,
-         "path" : "lib/JawnOS/Controller/manager_configure5.pm",
-         "text" : "my $schema_load = 'sqlite3 ' . &subs::shell_quote($database) . ' < ' . &subs::shell_quote($schema_file);"
-      },
-      {
-         "area" : "lib",
-         "kind" : "sqlite3_cli",
-         "line" : 135,
-         "path" : "lib/JawnOS/Controller/manager_configure5.pm",
-         "text" : "my $backup_command = 'sqlite3 ' . &subs::shell_quote($database) . ' ' . &subs::shell_quote(\".backup '$database.1.db'\");"
-      },
-      {
-         "area" : "lib",
-         "kind" : "sqlite3_cli",
-         "line" : 204,
-         "path" : "lib/JawnOS/Controller/manager_configure5.pm",
-         "text" : "my $check_command = 'sqlite3 ' . &subs::shell_quote($t_database) . ' ' . &subs::shell_quote('pragma integrity_check') . ' 2>&1';"
-      },
-      {
-         "area" : "lib",
-         "kind" : "sqlite3_cli",
-         "line" : 969,
-         "path" : "lib/JawnOS/Domain/Backup.pm",
-         "text" : "my $tables_command = 'sqlite3 ' . &subs::shell_quote($database) . ' .tables';"
-      },
-      {
-         "area" : "lib",
-         "kind" : "sqlite3_cli",
-         "line" : 976,
-         "path" : "lib/JawnOS/Domain/Backup.pm",
-         "text" : "my $schema_command = 'sqlite3 ' . &subs::shell_quote($database) . q{ .schema | grep -vE 'sqlite_stat|sqlite_sequence' > } . &subs::shell_quote($schema_file);"
-      },
-      {
-         "area" : "lib",
-         "kind" : "sqlite3_cli",
-         "line" : 979,
-         "path" : "lib/JawnOS/Domain/Backup.pm",
-         "text" : "my $import_command = 'sqlite3 ' . &subs::shell_quote($temporary_path) . ' < ' . &subs::shell_quote($schema_file);"
-      },
-      {
-         "area" : "lib",
-         "kind" : "sqlite3_cli",
-         "line" : 1098,
-         "path" : "lib/JawnOS/Domain/Backup.pm",
-         "text" : "my $backup_command = 'sqlite3 ' . &subs::shell_quote($database) . ' ' . &subs::shell_quote(\".backup '$temporary_path'\");"
-      },
-      {
-         "area" : "lib",
          "kind" : "sqlite3_cli_check",
          "line" : 56,
          "path" : "lib/JawnOS/Domain/Doctor.pm",
          "text" : "my $tool = `command -v sqlite3 2>/dev/null`;"
-      },
-      {
-         "area" : "lib",
-         "kind" : "sqlite3_cli",
-         "line" : 359,
-         "path" : "lib/JawnOS/Domain/Doctor.pm",
-         "text" : "my $command = 'sqlite3 ' . &shell_quote($database) . ' ' . &shell_quote(\".backup '\" . $path . \"'\");"
-      },
-      {
-         "area" : "lib",
-         "kind" : "sqlite3_cli",
-         "line" : 411,
-         "path" : "lib/JawnOS/Domain/Doctor.pm",
-         "text" : "my $dump = 'sqlite3 ' . &shell_quote($database)"
-      },
-      {
-         "area" : "lib",
-         "kind" : "sqlite3_cli",
-         "line" : 421,
-         "path" : "lib/JawnOS/Domain/Doctor.pm",
-         "text" : "my $import = 'sqlite3 ' . &shell_quote($newdb) . ' < ' . &shell_quote($schema_file);"
-      },
-      {
-         "area" : "lib",
-         "kind" : "sqlite3_cli",
-         "line" : 561,
-         "path" : "lib/JawnOS/Domain/Doctor.pm",
-         "text" : "my $replace = 'sqlite3 ' . &shell_quote($newdb)"
-      },
-      {
-         "area" : "lib",
-         "kind" : "sqlite3_cli",
-         "line" : 563,
-         "path" : "lib/JawnOS/Domain/Name.pm",
-         "text" : "my $tables_command = 'sqlite3 ' . &subs::shell_quote($database) . ' .tables';"
-      },
-      {
-         "area" : "lib",
-         "kind" : "sqlite3_cli",
-         "line" : 648,
-         "path" : "lib/JawnOS/Domain/Records.pm",
-         "text" : "my $backup_command = 'sqlite3 ' . &subs::shell_quote($database) . ' ' . &subs::shell_quote(\".backup '$tmp'\");"
       },
       {
          "area" : "lib",
@@ -134,32 +36,11 @@
          "text" : "sqlite3 => [ 'sqlite3' ],"
       },
       {
-         "area" : "lib",
-         "kind" : "sqlite3_cli",
-         "line" : 1078,
-         "path" : "lib/JawnOS/Manager/Part17.pm",
-         "text" : "my $tables = `sqlite3 $temporary_file .tables`;"
-      },
-      {
          "area" : "scripts",
          "kind" : "sqlite3_cli_path",
          "line" : 81,
          "path" : "scripts/app_migrate.pl",
          "text" : "my $SQLITE_REMOTE  = 'files/usr/bin/sqlite3';"
-      },
-      {
-         "area" : "scripts",
-         "kind" : "sqlite3_cli",
-         "line" : 222,
-         "path" : "scripts/gallery/run.sh",
-         "text" : "echo \"guest appointments: $(sqlite3 jawnos/database/jawnos.db 'select count(*) from appointments')\""
-      },
-      {
-         "area" : "scripts",
-         "kind" : "sqlite3_cli",
-         "line" : 223,
-         "path" : "scripts/gallery/run.sh",
-         "text" : "echo \"guest albums:       $(sqlite3 jawnos/database/jawnos.db \"select count(distinct app) from appointments where app in ('t-watch','t-deck','studio','plein_air"
       },
       {
          "area" : "scripts",
@@ -174,69 +55,6 @@
          "line" : 68,
          "path" : "scripts/settings_prune.pl",
          "text" : "my $tool = `command -v sqlite3 2>/dev/null`;"
-      },
-      {
-         "area" : "scripts",
-         "kind" : "sqlite3_cli",
-         "line" : 14,
-         "path" : "scripts/tools/db-state.sh",
-         "text" : "command -v sqlite3 >/dev/null 2>&1 || { echo \"sqlite3 not found\" >&2; exit 1; }"
-      },
-      {
-         "area" : "scripts",
-         "kind" : "sqlite3_cli",
-         "line" : 56,
-         "path" : "scripts/tools/heat-watch.sh",
-         "text" : "job=$(sqlite3 -readonly \"$DB\" \"select note from sync_jobs order by cast(updated as integer) desc limit 1;\" 2>/dev/null)"
-      },
-      {
-         "area" : "scripts",
-         "kind" : "sqlite3_cli",
-         "line" : 31,
-         "path" : "scripts/tools/sync-watch.sh",
-         "text" : "command -v sqlite3 >/dev/null 2>&1 || { echo \"sqlite3 not found\" >&2; exit 1; }"
-      },
-      {
-         "area" : "scripts",
-         "kind" : "sqlite3_cli",
-         "line" : 51,
-         "path" : "scripts/tools/sync-watch.sh",
-         "text" : "sqlite3 \"$DBURI\" \"select direction,peer,state,phase,substr(note,1,40),cast(updated as integer) from sync_jobs order by cast(updated as integer) desc limit 8;\""
-      },
-      {
-         "area" : "scripts",
-         "kind" : "sqlite3_cli",
-         "line" : 54,
-         "path" : "scripts/tools/sync-watch.sh",
-         "text" : "pulls=$(sqlite3 \"$DBURI\" \"select 'done=' || ifnull(sum(state='done'),0) || ' failed=' || ifnull(sum(state='failed'),0) || ' skipped=' || ifnull(sum(state='skipp"
-      },
-      {
-         "area" : "scripts",
-         "kind" : "sqlite3_cli",
-         "line" : 55,
-         "path" : "scripts/tools/sync-watch.sh",
-         "text" : "latest=$(sqlite3 \"$DBURI\" \"select peer || ' ' || state || ' ' || substr(note,1,28) from sync_jobs where direction='pull' order by cast(updated as integer) desc "
-      },
-      {
-         "area" : "scripts",
-         "kind" : "sqlite3_cli",
-         "line" : 56,
-         "path" : "scripts/tools/sync-watch.sh",
-         "text" : "setstep=$(sqlite3 \"$DBURI\" \"select json_extract(value,'$.state') || ' ' || json_extract(value,'$.current') || '/' || json_extract(value,'$.total') from sync_job"
-      },
-      {
-         "area" : "scripts",
-         "kind" : "sqlite3_cli",
-         "line" : 57,
-         "path" : "scripts/tools/sync-watch.sh",
-         "text" : "appts=$(sqlite3 \"$DBURI\" \"select ifnull(max(cast(json_extract(value,'$.current') as integer)),0) from sync_jobs, json_each(steps) where direction='serve' and ca"
-      },
-      {
-         "area" : "scripts",
-         "kind" : "sqlite3_cli",
-         "line" : 58,
-         "path" : "scripts/tools/sync-watch.sh",
-         "text" : "phone=$(sqlite3 \"$DBURI\" \"select state || ' ' || substr(note,1,28) from sync_jobs where direction='pull' and peer like 'phone%' order by cast(updated as integer"
       }
    ],
    "files" : [
@@ -246,8 +64,8 @@
             "sqlite3_mention"
          ],
          "actual_line_counts" : {
-            "python_sqlite" : 2,
-            "sqlite3_mention" : 3
+            "python_sqlite" : 4,
+            "sqlite3_mention" : 9
          },
          "area" : "desktop",
          "doc" : 0,
@@ -259,108 +77,84 @@
             "sqlite3_mention"
          ],
          "line_counts" : {
-            "python_sqlite" : 2,
-            "sqlite3_mention" : 3
+            "python_sqlite" : 5,
+            "sqlite3_mention" : 12
          },
          "lines" : [
             {
                "comment" : 0,
                "kind" : "python_sqlite,sqlite3_mention",
-               "line" : 35,
-               "text" : "import sqlite3"
-            },
-            {
-               "comment" : 0,
-               "kind" : "python_sqlite,sqlite3_mention",
-               "line" : 425,
-               "text" : "con = sqlite3.connect(\"file:%s?mode=ro\" % path, uri=True)"
+               "line" : 4,
+               "text" : "``sqlite3.connect(..., mode=ro)`` (Chromium/WebKit storage and cookie files)."
             },
             {
                "comment" : 0,
                "kind" : "sqlite3_mention",
-               "line" : 430,
-               "text" : "except sqlite3.Error:"
-            }
-         ],
-         "path" : "desktop/jawnos_desktop/core.py",
-         "source" : 1
-      },
-      {
-         "actual_kinds" : [
-            "python_sqlite",
-            "sqlite3_mention"
-         ],
-         "actual_line_counts" : {
-            "python_sqlite" : 2,
-            "sqlite3_mention" : 3
-         },
-         "area" : "desktop",
-         "doc" : 0,
-         "generated" : 0,
-         "help" : 0,
-         "helper" : 0,
-         "kinds" : [
-            "python_sqlite",
-            "sqlite3_mention"
-         ],
-         "line_counts" : {
-            "python_sqlite" : 2,
-            "sqlite3_mention" : 3
-         },
-         "lines" : [
+               "line" : 19,
+               "text" : "Run as a small CLI (sqlite3-compatible pipe-separated rows):"
+            },
             {
                "comment" : 0,
                "kind" : "python_sqlite,sqlite3_mention",
+               "line" : 28,
+               "text" : "import sqlite3"
+            },
+            {
+               "comment" : 1,
+               "kind" : "sqlite3_mention",
+               "line" : 45,
+               "text" : "# sqlite3.Row for the build-time fixture writers (kept behind this module so"
+            },
+            {
+               "comment" : 1,
+               "kind" : "sqlite3_mention",
                "line" : 46,
-               "text" : "import sqlite3"
-            },
-            {
-               "comment" : 0,
-               "kind" : "python_sqlite,sqlite3_mention",
-               "line" : 552,
-               "text" : "con = sqlite3.connect(\"file:%s?mode=ro\" % path, uri=True)"
+               "text" : "# no other Python file imports sqlite3 directly)."
             },
             {
                "comment" : 0,
                "kind" : "sqlite3_mention",
-               "line" : 558,
-               "text" : "except sqlite3.Error:"
-            }
-         ],
-         "path" : "desktop/jawnos_desktop/qt_shell.py",
-         "source" : 1
-      },
-      {
-         "actual_kinds" : [
-            "python_sqlite",
-            "sqlite3_mention"
-         ],
-         "actual_line_counts" : {
-            "python_sqlite" : 1,
-            "sqlite3_mention" : 1
-         },
-         "area" : "desktop",
-         "doc" : 0,
-         "generated" : 0,
-         "help" : 0,
-         "helper" : 0,
-         "kinds" : [
-            "python_sqlite",
-            "sqlite3_mention"
-         ],
-         "line_counts" : {
-            "python_sqlite" : 1,
-            "sqlite3_mention" : 1
-         },
-         "lines" : [
+               "line" : 47,
+               "text" : "Row = sqlite3.Row"
+            },
             {
                "comment" : 0,
                "kind" : "python_sqlite,sqlite3_mention",
-               "line" : 31,
-               "text" : "import sqlite3"
+               "line" : 251,
+               "text" : "con = sqlite3.connect(\"file:%s?mode=ro\" % quoted, uri=True, timeout=3)"
+            },
+            {
+               "comment" : 0,
+               "kind" : "sqlite3_mention",
+               "line" : 253,
+               "text" : "except sqlite3.Error as exc:"
+            },
+            {
+               "comment" : 0,
+               "kind" : "sqlite3_mention",
+               "line" : 279,
+               "text" : "except sqlite3.Error as exc:"
+            },
+            {
+               "comment" : 0,
+               "kind" : "sqlite3_mention",
+               "line" : 286,
+               "text" : "except sqlite3.Error:"
+            },
+            {
+               "comment" : 1,
+               "kind" : "python_sqlite,sqlite3_mention",
+               "line" : 304,
+               "text" : "# Short alias used by readers ported from sqlite3.connect."
+            },
+            {
+               "comment" : 0,
+               "kind" : "python_sqlite,sqlite3_mention",
+               "line" : 310,
+               "text" : "return sqlite3.connect(str(path))"
             }
          ],
-         "path" : "desktop/jawnos_desktop/widget.py",
+         "path" : "desktop/jawnos_desktop/jawnql_client.py",
          "source" : 1
       },
       {
@@ -1081,15 +875,15 @@
       },
       {
          "actual_kinds" : [
+            "dbi",
             "mojo_sqlite",
             "mojo_sqlite_connect",
-            "sqlite3_cli",
             "sqlite3_mention"
          ],
          "actual_line_counts" : {
+            "dbi" : 4,
             "mojo_sqlite" : 3,
             "mojo_sqlite_connect" : 2,
-            "sqlite3_cli" : 4,
             "sqlite3_mention" : 1
          },
          "area" : "lib",
@@ -1098,16 +892,16 @@
          "help" : 0,
          "helper" : 0,
          "kinds" : [
+            "dbi",
             "mojo_sqlite",
             "mojo_sqlite_connect",
-            "sqlite3_cli",
             "sqlite3_mention"
          ],
          "line_counts" : {
+            "dbi" : 5,
             "mojo_sqlite" : 3,
             "mojo_sqlite_connect" : 2,
-            "sqlite3_cli" : 4,
-            "sqlite3_mention" : 2
+            "sqlite3_mention" : 4
          },
          "lines" : [
             {
@@ -1123,45 +917,63 @@
                "text" : "# sqlite3 creates at 0666 minus the umask; this copy is the whole house."
             },
             {
-               "comment" : 0,
-               "kind" : "sqlite3_cli",
-               "line" : 95,
-               "text" : "my $schema_dump = 'sqlite3 ' . &subs::shell_quote($old_db) . q{ .schema | grep -vE 'sqlite_stat|sqlite_sequence' > } . &subs::shell_quote($schema_file);"
+               "comment" : 1,
+               "kind" : "dbi",
+               "line" : 107,
+               "text" : "# Replay the schema into the new file; DBD::SQLite runs the whole script"
+            },
+            {
+               "comment" : 1,
+               "kind" : "sqlite3_mention",
+               "line" : 108,
+               "text" : "# when multiple statements are allowed (slice 9: no sqlite3 binary)."
             },
             {
                "comment" : 0,
-               "kind" : "sqlite3_cli",
-               "line" : 96,
-               "text" : "my $schema_load = 'sqlite3 ' . &subs::shell_quote($database) . ' < ' . &subs::shell_quote($schema_file);"
+               "kind" : "dbi",
+               "line" : 110,
+               "text" : "require DBI;"
+            },
+            {
+               "comment" : 0,
+               "kind" : "dbi",
+               "line" : 111,
+               "text" : "my $load_dbh = DBI->connect('dbi:SQLite:dbname=' . $database, '', '', {"
             },
             {
                "comment" : 0,
                "kind" : "mojo_sqlite,mojo_sqlite_connect",
-               "line" : 100,
+               "line" : 119,
                "text" : "$sql = Mojo::SQLite->new('sqlite:' . $database);"
             },
             {
-               "comment" : 0,
-               "kind" : "sqlite3_cli",
-               "line" : 135,
-               "text" : "my $backup_command = 'sqlite3 ' . &subs::shell_quote($database) . ' ' . &subs::shell_quote(\".backup '$database.1.db'\");"
+               "comment" : 1,
+               "kind" : "sqlite3_mention",
+               "line" : 154,
+               "text" : "# SQLite's backup API through the live handle (slice 9: no sqlite3 binary)."
             },
             {
                "comment" : 0,
-               "kind" : "sqlite3_cli",
-               "line" : 204,
-               "text" : "my $check_command = 'sqlite3 ' . &subs::shell_quote($t_database) . ' ' . &subs::shell_quote('pragma integrity_check') . ' 2>&1';"
+               "kind" : "dbi",
+               "line" : 225,
+               "text" : "require DBI;"
+            },
+            {
+               "comment" : 0,
+               "kind" : "dbi",
+               "line" : 226,
+               "text" : "my $check_dbh = DBI->connect('dbi:SQLite:dbname=' . $t_database, '', '', {"
             },
             {
                "comment" : 0,
                "kind" : "mojo_sqlite,mojo_sqlite_connect",
-               "line" : 217,
+               "line" : 244,
                "text" : "$sql = Mojo::SQLite->new('sqlite:' . $database);"
             },
             {
                "comment" : 0,
                "kind" : "sqlite3_mention",
-               "line" : 363,
+               "line" : 390,
                "text" : "$html .= '<p>' . &subs::html_text(&subs::ui('The installed sqlite3 command reports a different verdict. It can disagree about an expression index whose key carr"
             }
          ],
@@ -2665,6 +2477,95 @@
       },
       {
          "actual_kinds" : [
+            "mojo_sqlite",
+            "mojo_sqlite_connect"
+         ],
+         "actual_line_counts" : {
+            "mojo_sqlite" : 5,
+            "mojo_sqlite_connect" : 1
+         },
+         "area" : "lib",
+         "doc" : 0,
+         "generated" : 0,
+         "help" : 0,
+         "helper" : 0,
+         "kinds" : [
+            "dbi",
+            "mojo_sqlite",
+            "mojo_sqlite_connect"
+         ],
+         "line_counts" : {
+            "dbi" : 1,
+            "mojo_sqlite" : 9,
+            "mojo_sqlite_connect" : 1
+         },
+         "lines" : [
+            {
+               "comment" : 1,
+               "kind" : "mojo_sqlite",
+               "line" : 6,
+               "text" : "# It mirrors the Mojo::SQLite / SQL::Abstract surface the tree actually uses:"
+            },
+            {
+               "comment" : 1,
+               "kind" : "mojo_sqlite",
+               "line" : 16,
+               "text" : "#   anything else / absent                             -> Mojo::SQLite delegate"
+            },
+            {
+               "comment" : 1,
+               "kind" : "mojo_sqlite",
+               "line" : 36,
+               "text" : "# Result objects mirror Mojo::SQLite::Results: hashes/arrays return"
+            },
+            {
+               "comment" : 0,
+               "kind" : "mojo_sqlite",
+               "line" : 76,
+               "text" : "require Mojo::SQLite;"
+            },
+            {
+               "comment" : 0,
+               "kind" : "mojo_sqlite,mojo_sqlite_connect",
+               "line" : 81,
+               "text" : "$sql = Mojo::SQLite->new('sqlite:' . $opt{'dbfile'}, sqlite_use_immediate_transaction => 0);"
+            },
+            {
+               "comment" : 1,
+               "kind" : "mojo_sqlite",
+               "line" : 293,
+               "text" : "# Mojo::SQLite::Results->rows is the affected-row count: 0 for a SELECT"
+            },
+            {
+               "comment" : 1,
+               "kind" : "dbi",
+               "line" : 294,
+               "text" : "# (DBD::SQLite's sth->rows after a fetch), the write's count for DML."
+            },
+            {
+               "comment" : 0,
+               "kind" : "mojo_sqlite",
+               "line" : 883,
+               "text" : "JawnOS::DB - Mojo::SQLite/SQL::Abstract compatible adapter with the jawnql IR path"
+            },
+            {
+               "comment" : 0,
+               "kind" : "mojo_sqlite",
+               "line" : 896,
+               "text" : "Mirrors the used Mojo::SQLite / SQL::Abstract surface (C<query>, C<insert>,"
+            },
+            {
+               "comment" : 0,
+               "kind" : "mojo_sqlite",
+               "line" : 903,
+               "text" : "a transaction: the SQLite engine uses Mojo::SQLite's transaction guard"
+            }
+         ],
+         "path" : "lib/JawnOS/DB.pm",
+         "source" : 1
+      },
+      {
+         "actual_kinds" : [
             "dbi"
          ],
          "actual_line_counts" : {
@@ -2801,7 +2702,7 @@
             "minion"
          ],
          "actual_line_counts" : {
-            "minion" : 1
+            "minion" : 3
          },
          "area" : "lib",
          "doc" : 0,
@@ -2812,13 +2713,25 @@
             "minion"
          ],
          "line_counts" : {
-            "minion" : 1
+            "minion" : 3
          },
          "lines" : [
             {
                "comment" : 0,
                "kind" : "minion",
-               "line" : 97,
+               "line" : 111,
+               "text" : "? Minion->new(JawnQL => socket => \"$socket\")"
+            },
+            {
+               "comment" : 0,
+               "kind" : "minion",
+               "line" : 112,
+               "text" : ": Minion->new(JawnQL => db => 'jawnql');"
+            },
+            {
+               "comment" : 0,
+               "kind" : "minion",
+               "line" : 115,
                "text" : "$minion = Minion->new(SQLite => $dir . '/minion.db');"
             }
          ],
@@ -2827,14 +2740,14 @@
       },
       {
          "actual_kinds" : [
+            "dbi",
             "mojo_sqlite",
-            "mojo_sqlite_connect",
-            "sqlite3_cli"
+            "mojo_sqlite_connect"
          ],
          "actual_line_counts" : {
+            "dbi" : 2,
             "mojo_sqlite" : 3,
-            "mojo_sqlite_connect" : 2,
-            "sqlite3_cli" : 4
+            "mojo_sqlite_connect" : 2
          },
          "area" : "lib",
          "doc" : 0,
@@ -2842,82 +2755,88 @@
          "help" : 0,
          "helper" : 0,
          "kinds" : [
+            "dbi",
             "mojo_sqlite",
             "mojo_sqlite_connect",
-            "sqlite3_cli",
             "sqlite3_mention"
          ],
          "line_counts" : {
+            "dbi" : 3,
             "mojo_sqlite" : 3,
             "mojo_sqlite_connect" : 2,
-            "sqlite3_cli" : 4,
-            "sqlite3_mention" : 4
+            "sqlite3_mention" : 6
          },
          "lines" : [
             {
                "comment" : 0,
                "kind" : "mojo_sqlite",
-               "line" : 29,
+               "line" : 30,
                "text" : "use Mojo::SQLite;"
             },
             {
                "comment" : 1,
                "kind" : "sqlite3_mention",
-               "line" : 893,
+               "line" : 910,
                "text" : "# Private from the instant it exists. sqlite3's .backup and the shell's `>`"
             },
             {
-               "comment" : 0,
-               "kind" : "sqlite3_cli",
-               "line" : 969,
-               "text" : "my $tables_command = 'sqlite3 ' . &subs::shell_quote($database) . ' .tables';"
-            },
-            {
-               "comment" : 0,
-               "kind" : "sqlite3_cli",
-               "line" : 976,
-               "text" : "my $schema_command = 'sqlite3 ' . &subs::shell_quote($database) . q{ .schema | grep -vE 'sqlite_stat|sqlite_sequence' > } . &subs::shell_quote($schema_file);"
-            },
-            {
-               "comment" : 0,
-               "kind" : "sqlite3_cli",
-               "line" : 979,
-               "text" : "my $import_command = 'sqlite3 ' . &subs::shell_quote($temporary_path) . ' < ' . &subs::shell_quote($schema_file);"
+               "comment" : 1,
+               "kind" : "dbi",
+               "line" : 1004,
+               "text" : "# Replay the schema into the private snapshot; DBD::SQLite runs the whole"
             },
             {
                "comment" : 1,
                "kind" : "sqlite3_mention",
-               "line" : 982,
+               "line" : 1005,
+               "text" : "# script when multiple statements are allowed (slice 9: no sqlite3 binary)."
+            },
+            {
+               "comment" : 0,
+               "kind" : "dbi",
+               "line" : 1007,
+               "text" : "require DBI;"
+            },
+            {
+               "comment" : 0,
+               "kind" : "dbi",
+               "line" : 1008,
+               "text" : "my $import_dbh = DBI->connect('dbi:SQLite:dbname=' . $temporary_path, '', '', {"
+            },
+            {
+               "comment" : 1,
+               "kind" : "sqlite3_mention",
+               "line" : 1016,
                "text" : "#\t\tmy $backup = `sqlite3 $database .schema $temporary_path`;"
             },
             {
                "comment" : 0,
                "kind" : "mojo_sqlite,mojo_sqlite_connect",
-               "line" : 983,
+               "line" : 1017,
                "text" : "my $tsql = Mojo::SQLite->new('sqlite:' . $temporary_path);"
             },
             {
                "comment" : 1,
                "kind" : "sqlite3_mention",
-               "line" : 987,
+               "line" : 1021,
                "text" : "# furniture. A source whose sqlite3 cannot create the FTS5 virtual tables"
             },
             {
                "comment" : 1,
                "kind" : "sqlite3_mention",
-               "line" : 1000,
+               "line" : 1034,
                "text" : "# Android sqlite3 without FTS5 is the live case) still lists it in"
             },
             {
-               "comment" : 0,
-               "kind" : "sqlite3_cli",
-               "line" : 1098,
-               "text" : "my $backup_command = 'sqlite3 ' . &subs::shell_quote($database) . ' ' . &subs::shell_quote(\".backup '$temporary_path'\");"
+               "comment" : 1,
+               "kind" : "sqlite3_mention",
+               "line" : 1132,
+               "text" : "# SQLite's backup API through the live handle (slice 9: no sqlite3 binary)."
             },
             {
                "comment" : 0,
                "kind" : "mojo_sqlite,mojo_sqlite_connect",
-               "line" : 1100,
+               "line" : 1134,
                "text" : "my $tsql = Mojo::SQLite->new('sqlite:' . $temporary_path);"
             }
          ],
@@ -2951,6 +2870,41 @@
       },
       {
          "actual_kinds" : [
+            "dbi"
+         ],
+         "actual_line_counts" : {
+            "dbi" : 2
+         },
+         "area" : "lib",
+         "doc" : 0,
+         "generated" : 0,
+         "help" : 0,
+         "helper" : 0,
+         "kinds" : [
+            "dbi"
+         ],
+         "line_counts" : {
+            "dbi" : 2
+         },
+         "lines" : [
+            {
+               "comment" : 0,
+               "kind" : "dbi",
+               "line" : 674,
+               "text" : "require DBI;"
+            },
+            {
+               "comment" : 0,
+               "kind" : "dbi",
+               "line" : 675,
+               "text" : "my $dbh = DBI->connect(\"dbi:SQLite:dbname=$db\", '', '', { RaiseError => 0, PrintError => 0, ReadOnly => 1 });"
+            }
+         ],
+         "path" : "lib/JawnOS/Domain/ClaimMessages.pm",
+         "source" : 1
+      },
+      {
+         "actual_kinds" : [
             "dbi",
             "sqlite3_mention"
          ],
@@ -2975,43 +2929,43 @@
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 707,
+               "line" : 903,
                "text" : "require DBI;"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 708,
+               "line" : 904,
                "text" : "my $dbh = DBI->connect(\"dbi:SQLite:dbname=$path\", '', '', {"
             },
             {
                "comment" : 0,
                "kind" : "sqlite3_mention",
-               "line" : 774,
+               "line" : 970,
                "text" : ". 'open it read-write once as the file owner to recover (sqlite3 \"' . $path . '\" \"PRAGMA quick_check;\"), or rebuild the index';"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 797,
+               "line" : 993,
                "text" : "require DBI;"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 798,
+               "line" : 994,
                "text" : "my $rw = DBI->connect(\"dbi:SQLite:dbname=$path\", '', '', {"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 1434,
+               "line" : 1726,
                "text" : "require DBI;"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 1442,
+               "line" : 1734,
                "text" : "$dbh = DBI->connect(\"dbi:SQLite:dbname=$db\", '', '', {"
             }
          ],
@@ -3052,7 +3006,7 @@
             {
                "comment" : 1,
                "kind" : "minion",
-               "line" : 3656,
+               "line" : 3762,
                "text" : "# A run whose job row vanished (the master wipes ~/.president/minion.db on"
             }
          ],
@@ -3061,15 +3015,15 @@
       },
       {
          "actual_kinds" : [
+            "dbi",
             "mojo_sqlite",
             "mojo_sqlite_connect",
-            "sqlite3_cli",
             "sqlite3_cli_check"
          ],
          "actual_line_counts" : {
+            "dbi" : 6,
             "mojo_sqlite" : 5,
             "mojo_sqlite_connect" : 4,
-            "sqlite3_cli" : 4,
             "sqlite3_cli_check" : 1
          },
          "area" : "lib",
@@ -3078,18 +3032,18 @@
          "help" : 0,
          "helper" : 0,
          "kinds" : [
+            "dbi",
             "mojo_sqlite",
             "mojo_sqlite_connect",
-            "sqlite3_cli",
             "sqlite3_cli_check",
             "sqlite3_mention"
          ],
          "line_counts" : {
+            "dbi" : 8,
             "mojo_sqlite" : 5,
             "mojo_sqlite_connect" : 4,
-            "sqlite3_cli" : 4,
             "sqlite3_cli_check" : 1,
-            "sqlite3_mention" : 5
+            "sqlite3_mention" : 8
          },
          "lines" : [
             {
@@ -3135,51 +3089,87 @@
                "text" : "# replaced. Returns the path, or undef when sqlite3 could not make the copy."
             },
             {
-               "comment" : 0,
-               "kind" : "sqlite3_cli",
+               "comment" : 1,
+               "kind" : "dbi,sqlite3_mention",
                "line" : 359,
-               "text" : "my $command = 'sqlite3 ' . &shell_quote($database) . ' ' . &shell_quote(\".backup '\" . $path . \"'\");"
+               "text" : "# SQLite's backup API through DBD::SQLite (slice 9: no sqlite3 binary)."
             },
             {
                "comment" : 0,
-               "kind" : "sqlite3_cli",
-               "line" : 411,
-               "text" : "my $dump = 'sqlite3 ' . &shell_quote($database)"
+               "kind" : "dbi",
+               "line" : 362,
+               "text" : "require DBI;"
             },
             {
                "comment" : 0,
-               "kind" : "sqlite3_cli",
-               "line" : 421,
-               "text" : "my $import = 'sqlite3 ' . &shell_quote($newdb) . ' < ' . &shell_quote($schema_file);"
+               "kind" : "dbi",
+               "line" : 363,
+               "text" : "my $dbh = DBI->connect('dbi:SQLite:dbname=' . $database, '', '', {"
+            },
+            {
+               "comment" : 1,
+               "kind" : "dbi",
+               "line" : 438,
+               "text" : "# Replay the schema into the fresh file; DBD::SQLite runs the whole script"
+            },
+            {
+               "comment" : 1,
+               "kind" : "sqlite3_mention",
+               "line" : 439,
+               "text" : "# when multiple statements are allowed (slice 9: no sqlite3 binary)."
+            },
+            {
+               "comment" : 0,
+               "kind" : "dbi",
+               "line" : 441,
+               "text" : "require DBI;"
+            },
+            {
+               "comment" : 0,
+               "kind" : "dbi",
+               "line" : 442,
+               "text" : "my $import_dbh = DBI->connect('dbi:SQLite:dbname=' . $newdb, '', '', {"
             },
             {
                "comment" : 0,
                "kind" : "mojo_sqlite,mojo_sqlite_connect",
-               "line" : 428,
+               "line" : 455,
                "text" : "my $nsql = Mojo::SQLite->new('sqlite:' . $newdb, sqlite_use_immediate_transaction => 0);"
             },
             {
                "comment" : 1,
                "kind" : "sqlite3_mention",
-               "line" : 508,
+               "line" : 535,
                "text" : "# integrity check accepts the result. The sqlite3 binary may keep its own"
             },
             {
                "comment" : 0,
                "kind" : "mojo_sqlite,mojo_sqlite_connect",
-               "line" : 515,
+               "line" : 542,
                "text" : "my $checksql = Mojo::SQLite->new('sqlite:' . $newdb, sqlite_use_immediate_transaction => 0);"
             },
             {
+               "comment" : 1,
+               "kind" : "sqlite3_mention",
+               "line" : 589,
+               "text" : "# WAL, so every worker sees the repair (slice 9: no sqlite3 binary)."
+            },
+            {
                "comment" : 0,
-               "kind" : "sqlite3_cli",
-               "line" : 561,
-               "text" : "my $replace = 'sqlite3 ' . &shell_quote($newdb)"
+               "kind" : "dbi",
+               "line" : 592,
+               "text" : "require DBI;"
+            },
+            {
+               "comment" : 0,
+               "kind" : "dbi",
+               "line" : 593,
+               "text" : "my $srcdbh = DBI->connect('dbi:SQLite:dbname=' . $newdb, '', '', {"
             },
             {
                "comment" : 0,
                "kind" : "mojo_sqlite,mojo_sqlite_connect",
-               "line" : 566,
+               "line" : 601,
                "text" : "my $live = Mojo::SQLite->new('sqlite:' . $database, sqlite_use_immediate_transaction => 0);"
             }
          ],
@@ -3280,25 +3270,25 @@
             {
                "comment" : 1,
                "kind" : "sqlite3_mention",
-               "line" : 652,
+               "line" : 658,
                "text" : "# database: provisioning used to be a setup script that needed the sqlite3"
             },
             {
                "comment" : 0,
                "kind" : "mojo_sqlite,mojo_sqlite_connect",
-               "line" : 754,
+               "line" : 760,
                "text" : "my $sql = Mojo::SQLite->new('sqlite:' . $database, sqlite_use_immediate_transaction => 0);"
             },
             {
                "comment" : 1,
                "kind" : "mojo_sqlite",
-               "line" : 938,
+               "line" : 957,
                "text" : "# without the Mojo::SQLite::Results object and its per-call finalize. The hot"
             },
             {
                "comment" : 1,
                "kind" : "mojo_sqlite",
-               "line" : 949,
+               "line" : 968,
                "text" : "# Mojo::SQLite tolerated a bind count that did not match the placeholders"
             }
          ],
@@ -3352,13 +3342,13 @@
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 438,
+               "line" : 455,
                "text" : "require DBI;"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 439,
+               "line" : 456,
                "text" : "my $dbh = DBI->connect(\"dbi:SQLite:dbname=$path\", '', '', {"
             }
          ],
@@ -3388,35 +3378,6 @@
             }
          ],
          "path" : "lib/JawnOS/Domain/Migrations.pm",
-         "source" : 1
-      },
-      {
-         "actual_kinds" : [
-            "sqlite3_cli"
-         ],
-         "actual_line_counts" : {
-            "sqlite3_cli" : 1
-         },
-         "area" : "lib",
-         "doc" : 0,
-         "generated" : 0,
-         "help" : 0,
-         "helper" : 0,
-         "kinds" : [
-            "sqlite3_cli"
-         ],
-         "line_counts" : {
-            "sqlite3_cli" : 1
-         },
-         "lines" : [
-            {
-               "comment" : 0,
-               "kind" : "sqlite3_cli",
-               "line" : 563,
-               "text" : "my $tables_command = 'sqlite3 ' . &subs::shell_quote($database) . ' .tables';"
-            }
-         ],
-         "path" : "lib/JawnOS/Domain/Name.pm",
          "source" : 1
       },
       {
@@ -3470,7 +3431,7 @@
             {
                "comment" : 0,
                "kind" : "sqlite3_mention",
-               "line" : 1141,
+               "line" : 1306,
                "text" : "db => 'database', sql => 'database', sqlite => 'database', sqlite3 => 'database',"
             }
          ],
@@ -3601,10 +3562,10 @@
       },
       {
          "actual_kinds" : [
-            "sqlite3_cli"
+            "dbi"
          ],
          "actual_line_counts" : {
-            "sqlite3_cli" : 1
+            "dbi" : 2
          },
          "area" : "lib",
          "doc" : 0,
@@ -3612,17 +3573,31 @@
          "help" : 0,
          "helper" : 0,
          "kinds" : [
-            "sqlite3_cli"
+            "dbi",
+            "sqlite3_mention"
          ],
          "line_counts" : {
-            "sqlite3_cli" : 1
+            "dbi" : 3,
+            "sqlite3_mention" : 1
          },
          "lines" : [
             {
-               "comment" : 0,
-               "kind" : "sqlite3_cli",
+               "comment" : 1,
+               "kind" : "dbi,sqlite3_mention",
                "line" : 648,
-               "text" : "my $backup_command = 'sqlite3 ' . &subs::shell_quote($database) . ' ' . &subs::shell_quote(\".backup '$tmp'\");"
+               "text" : "# SQLite's backup API through DBD::SQLite (slice 9: no sqlite3 binary)."
+            },
+            {
+               "comment" : 0,
+               "kind" : "dbi",
+               "line" : 651,
+               "text" : "require DBI;"
+            },
+            {
+               "comment" : 0,
+               "kind" : "dbi",
+               "line" : 652,
+               "text" : "my $dbh = DBI->connect('dbi:SQLite:dbname=' . $database, '', '', {"
             }
          ],
          "path" : "lib/JawnOS/Domain/Records.pm",
@@ -4233,13 +4208,11 @@
       {
          "actual_kinds" : [
             "mojo_sqlite",
-            "mojo_sqlite_connect",
-            "sqlite3_cli"
+            "mojo_sqlite_connect"
          ],
          "actual_line_counts" : {
             "mojo_sqlite" : 2,
-            "mojo_sqlite_connect" : 1,
-            "sqlite3_cli" : 1
+            "mojo_sqlite_connect" : 1
          },
          "area" : "lib",
          "doc" : 0,
@@ -4248,32 +4221,24 @@
          "helper" : 0,
          "kinds" : [
             "mojo_sqlite",
-            "mojo_sqlite_connect",
-            "sqlite3_cli"
+            "mojo_sqlite_connect"
          ],
          "line_counts" : {
             "mojo_sqlite" : 2,
-            "mojo_sqlite_connect" : 1,
-            "sqlite3_cli" : 1
+            "mojo_sqlite_connect" : 1
          },
          "lines" : [
             {
                "comment" : 0,
                "kind" : "mojo_sqlite",
-               "line" : 41,
+               "line" : 42,
                "text" : "use Mojo::SQLite;"
             },
             {
                "comment" : 0,
                "kind" : "mojo_sqlite,mojo_sqlite_connect",
-               "line" : 1055,
+               "line" : 1065,
                "text" : "my $tsql = Mojo::SQLite->new('sqlite:' . $temporary_file);"
-            },
-            {
-               "comment" : 0,
-               "kind" : "sqlite3_cli",
-               "line" : 1078,
-               "text" : "my $tables = `sqlite3 $temporary_file .tables`;"
             }
          ],
          "path" : "lib/JawnOS/Manager/Part17.pm",
@@ -4936,7 +4901,7 @@
             {
                "comment" : 0,
                "kind" : "minion",
-               "line" : 457,
+               "line" : 894,
                "text" : "my $minion  = Minion->new(JawnQL => embedded => 1);"
             }
          ],
@@ -5089,7 +5054,7 @@
             {
                "comment" : 0,
                "kind" : "sqlite3_mention",
-               "line" : 3119,
+               "line" : 3123,
                "text" : ". \"  and raw sqlite3 is a confirmed last resort followed by a re-read. The shell runs\\n\""
             }
          ],
@@ -5310,98 +5275,53 @@
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 5018,
+               "line" : 5030,
                "text" : "my $have_dbi = eval { require DBI; 1 };"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 5021,
+               "line" : 5033,
                "text" : "DBI->connect(\"dbi:SQLite:dbname=$db\", '', '', {"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 5303,
+               "line" : 5334,
                "text" : "return 0 unless eval { require DBI; 1 };"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 5310,
+               "line" : 5341,
                "text" : "DBI->connect(\"dbi:SQLite:dbname=$db\", '', '', {"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 7428,
+               "line" : 7625,
                "text" : "my $have_dbi = eval { require DBI; 1 };"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 7431,
+               "line" : 7628,
                "text" : "DBI->connect(\"dbi:SQLite:dbname=$db\", '', '', {"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 8257,
+               "line" : 8494,
                "text" : "my $have_dbi = eval { require DBI; require POSIX; require Sys::Hostname; 1 };"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 8288,
+               "line" : 8525,
                "text" : "DBI->connect(\"dbi:SQLite:dbname=$db\", '', '', {"
             }
          ],
          "path" : "scripts/agent_write_mcp.pl",
-         "source" : 1
-      },
-      {
-         "actual_kinds" : [
-            "python_sqlite",
-            "sqlite3_mention"
-         ],
-         "actual_line_counts" : {
-            "python_sqlite" : 3,
-            "sqlite3_mention" : 3
-         },
-         "area" : "scripts",
-         "doc" : 0,
-         "generated" : 0,
-         "help" : 0,
-         "helper" : 0,
-         "kinds" : [
-            "python_sqlite",
-            "sqlite3_mention"
-         ],
-         "line_counts" : {
-            "python_sqlite" : 3,
-            "sqlite3_mention" : 3
-         },
-         "lines" : [
-            {
-               "comment" : 0,
-               "kind" : "python_sqlite,sqlite3_mention",
-               "line" : 22,
-               "text" : "import sqlite3"
-            },
-            {
-               "comment" : 0,
-               "kind" : "python_sqlite,sqlite3_mention",
-               "line" : 127,
-               "text" : "con = sqlite3.connect(\"file:%s?mode=ro\" % urllib.parse.quote(path), uri=True, timeout=3)"
-            },
-            {
-               "comment" : 0,
-               "kind" : "python_sqlite,sqlite3_mention",
-               "line" : 142,
-               "text" : "con = sqlite3.connect(db, timeout=3)"
-            }
-         ],
-         "path" : "scripts/alibaba_credits.py",
          "source" : 1
       },
       {
@@ -5995,214 +5915,11 @@
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 66,
+               "line" : 71,
                "text" : "my $dbh = DBI->connect(\"dbi:SQLite:dbname=$db_path\", '', '', {"
             }
          ],
          "path" : "scripts/find_fts_backfill.pl",
-         "source" : 1
-      },
-      {
-         "actual_kinds" : [
-            "sqlite3_cli"
-         ],
-         "actual_line_counts" : {
-            "sqlite3_cli" : 2
-         },
-         "area" : "scripts",
-         "doc" : 0,
-         "generated" : 0,
-         "help" : 0,
-         "helper" : 0,
-         "kinds" : [
-            "sqlite3_cli"
-         ],
-         "line_counts" : {
-            "sqlite3_cli" : 2
-         },
-         "lines" : [
-            {
-               "comment" : 0,
-               "kind" : "sqlite3_cli",
-               "line" : 222,
-               "text" : "echo \"guest appointments: $(sqlite3 jawnos/database/jawnos.db 'select count(*) from appointments')\""
-            },
-            {
-               "comment" : 0,
-               "kind" : "sqlite3_cli",
-               "line" : 223,
-               "text" : "echo \"guest albums:       $(sqlite3 jawnos/database/jawnos.db \"select count(distinct app) from appointments where app in ('t-watch','t-deck','studio','plein_air"
-            }
-         ],
-         "path" : "scripts/gallery/run.sh",
-         "source" : 0
-      },
-      {
-         "actual_kinds" : [
-            "python_sqlite",
-            "sqlite3_mention"
-         ],
-         "actual_line_counts" : {
-            "python_sqlite" : 2,
-            "sqlite3_mention" : 3
-         },
-         "area" : "scripts",
-         "doc" : 0,
-         "generated" : 0,
-         "help" : 0,
-         "helper" : 0,
-         "kinds" : [
-            "python_sqlite",
-            "sqlite3_mention"
-         ],
-         "line_counts" : {
-            "python_sqlite" : 2,
-            "sqlite3_mention" : 3
-         },
-         "lines" : [
-            {
-               "comment" : 0,
-               "kind" : "python_sqlite,sqlite3_mention",
-               "line" : 12,
-               "text" : "import sqlite3"
-            },
-            {
-               "comment" : 0,
-               "kind" : "python_sqlite,sqlite3_mention",
-               "line" : 20,
-               "text" : "db = sqlite3.connect(DB)"
-            },
-            {
-               "comment" : 0,
-               "kind" : "sqlite3_mention",
-               "line" : 21,
-               "text" : "db.row_factory = sqlite3.Row"
-            }
-         ],
-         "path" : "scripts/gallery/seed/demo_extra_seed.py",
-         "source" : 1
-      },
-      {
-         "actual_kinds" : [
-            "python_sqlite",
-            "sqlite3_mention"
-         ],
-         "actual_line_counts" : {
-            "python_sqlite" : 2,
-            "sqlite3_mention" : 3
-         },
-         "area" : "scripts",
-         "doc" : 0,
-         "generated" : 0,
-         "help" : 0,
-         "helper" : 0,
-         "kinds" : [
-            "python_sqlite",
-            "sqlite3_mention"
-         ],
-         "line_counts" : {
-            "python_sqlite" : 2,
-            "sqlite3_mention" : 3
-         },
-         "lines" : [
-            {
-               "comment" : 0,
-               "kind" : "python_sqlite,sqlite3_mention",
-               "line" : 22,
-               "text" : "import sqlite3"
-            },
-            {
-               "comment" : 0,
-               "kind" : "python_sqlite,sqlite3_mention",
-               "line" : 41,
-               "text" : "db = sqlite3.connect(OUT)"
-            },
-            {
-               "comment" : 0,
-               "kind" : "sqlite3_mention",
-               "line" : 42,
-               "text" : "db.row_factory = sqlite3.Row"
-            }
-         ],
-         "path" : "scripts/gallery/seed/demo_seed.py",
-         "source" : 1
-      },
-      {
-         "actual_kinds" : [
-            "python_sqlite",
-            "sqlite3_mention"
-         ],
-         "actual_line_counts" : {
-            "python_sqlite" : 1,
-            "sqlite3_mention" : 2
-         },
-         "area" : "scripts",
-         "doc" : 0,
-         "generated" : 0,
-         "help" : 0,
-         "helper" : 0,
-         "kinds" : [
-            "python_sqlite",
-            "sqlite3_mention"
-         ],
-         "line_counts" : {
-            "python_sqlite" : 1,
-            "sqlite3_mention" : 2
-         },
-         "lines" : [
-            {
-               "comment" : 0,
-               "kind" : "sqlite3_mention",
-               "line" : 9,
-               "text" : "import json, os, sqlite3, sys, time, uuid"
-            },
-            {
-               "comment" : 0,
-               "kind" : "python_sqlite,sqlite3_mention",
-               "line" : 14,
-               "text" : "db = sqlite3.connect(DB)"
-            }
-         ],
-         "path" : "scripts/gallery/seed/gallery_seed.py",
-         "source" : 1
-      },
-      {
-         "actual_kinds" : [
-            "python_sqlite",
-            "sqlite3_mention"
-         ],
-         "actual_line_counts" : {
-            "python_sqlite" : 2,
-            "sqlite3_mention" : 2
-         },
-         "area" : "scripts",
-         "doc" : 0,
-         "generated" : 0,
-         "help" : 0,
-         "helper" : 0,
-         "kinds" : [
-            "python_sqlite",
-            "sqlite3_mention"
-         ],
-         "line_counts" : {
-            "python_sqlite" : 2,
-            "sqlite3_mention" : 2
-         },
-         "lines" : [
-            {
-               "comment" : 0,
-               "kind" : "python_sqlite,sqlite3_mention",
-               "line" : 24,
-               "text" : "import sqlite3"
-            },
-            {
-               "comment" : 0,
-               "kind" : "python_sqlite,sqlite3_mention",
-               "line" : 76,
-               "text" : "db = sqlite3.connect(out)"
-            }
-         ],
-         "path" : "scripts/gallery/seed/phone_seed.py",
          "source" : 1
       },
       {
@@ -6418,6 +6135,41 @@
             }
          ],
          "path" : "scripts/house_ca.pl",
+         "source" : 1
+      },
+      {
+         "actual_kinds" : [
+            "dbi"
+         ],
+         "actual_line_counts" : {
+            "dbi" : 2
+         },
+         "area" : "scripts",
+         "doc" : 0,
+         "generated" : 0,
+         "help" : 0,
+         "helper" : 0,
+         "kinds" : [
+            "dbi"
+         ],
+         "line_counts" : {
+            "dbi" : 2
+         },
+         "lines" : [
+            {
+               "comment" : 0,
+               "kind" : "dbi",
+               "line" : 28,
+               "text" : "use DBI;"
+            },
+            {
+               "comment" : 0,
+               "kind" : "dbi",
+               "line" : 149,
+               "text" : "DBI->connect(\"dbi:SQLite:dbname=$db_path\", '', '', {"
+            }
+         ],
+         "path" : "scripts/jawn_utility_audit.pl",
          "source" : 1
       },
       {
@@ -7463,145 +7215,6 @@
       },
       {
          "actual_kinds" : [
-            "sqlite3_cli",
-            "sqlite3_mention"
-         ],
-         "actual_line_counts" : {
-            "sqlite3_cli" : 1,
-            "sqlite3_mention" : 1
-         },
-         "area" : "scripts",
-         "doc" : 0,
-         "generated" : 0,
-         "help" : 0,
-         "helper" : 0,
-         "kinds" : [
-            "sqlite3_cli",
-            "sqlite3_mention"
-         ],
-         "line_counts" : {
-            "sqlite3_cli" : 1,
-            "sqlite3_mention" : 2
-         },
-         "lines" : [
-            {
-               "comment" : 1,
-               "kind" : "sqlite3_mention",
-               "line" : 8,
-               "text" : "# Read-only: sqlite3 -readonly only."
-            },
-            {
-               "comment" : 0,
-               "kind" : "sqlite3_cli",
-               "line" : 14,
-               "text" : "command -v sqlite3 >/dev/null 2>&1 || { echo \"sqlite3 not found\" >&2; exit 1; }"
-            },
-            {
-               "comment" : 0,
-               "kind" : "sqlite3_mention",
-               "line" : 16,
-               "text" : "q() { sqlite3 -readonly -cmd \".timeout 3000\" \"$DB\" \"$1\" 2>/dev/null; }"
-            }
-         ],
-         "path" : "scripts/tools/db-state.sh",
-         "source" : 0
-      },
-      {
-         "actual_kinds" : [
-            "sqlite3_cli"
-         ],
-         "actual_line_counts" : {
-            "sqlite3_cli" : 1
-         },
-         "area" : "scripts",
-         "doc" : 0,
-         "generated" : 0,
-         "help" : 0,
-         "helper" : 0,
-         "kinds" : [
-            "sqlite3_cli"
-         ],
-         "line_counts" : {
-            "sqlite3_cli" : 1
-         },
-         "lines" : [
-            {
-               "comment" : 0,
-               "kind" : "sqlite3_cli",
-               "line" : 56,
-               "text" : "job=$(sqlite3 -readonly \"$DB\" \"select note from sync_jobs order by cast(updated as integer) desc limit 1;\" 2>/dev/null)"
-            }
-         ],
-         "path" : "scripts/tools/heat-watch.sh",
-         "source" : 0
-      },
-      {
-         "actual_kinds" : [
-            "sqlite3_cli"
-         ],
-         "actual_line_counts" : {
-            "sqlite3_cli" : 7
-         },
-         "area" : "scripts",
-         "doc" : 0,
-         "generated" : 0,
-         "help" : 0,
-         "helper" : 0,
-         "kinds" : [
-            "sqlite3_cli"
-         ],
-         "line_counts" : {
-            "sqlite3_cli" : 7
-         },
-         "lines" : [
-            {
-               "comment" : 0,
-               "kind" : "sqlite3_cli",
-               "line" : 31,
-               "text" : "command -v sqlite3 >/dev/null 2>&1 || { echo \"sqlite3 not found\" >&2; exit 1; }"
-            },
-            {
-               "comment" : 0,
-               "kind" : "sqlite3_cli",
-               "line" : 51,
-               "text" : "sqlite3 \"$DBURI\" \"select direction,peer,state,phase,substr(note,1,40),cast(updated as integer) from sync_jobs order by cast(updated as integer) desc limit 8;\""
-            },
-            {
-               "comment" : 0,
-               "kind" : "sqlite3_cli",
-               "line" : 54,
-               "text" : "pulls=$(sqlite3 \"$DBURI\" \"select 'done=' || ifnull(sum(state='done'),0) || ' failed=' || ifnull(sum(state='failed'),0) || ' skipped=' || ifnull(sum(state='skipp"
-            },
-            {
-               "comment" : 0,
-               "kind" : "sqlite3_cli",
-               "line" : 55,
-               "text" : "latest=$(sqlite3 \"$DBURI\" \"select peer || ' ' || state || ' ' || substr(note,1,28) from sync_jobs where direction='pull' order by cast(updated as integer) desc "
-            },
-            {
-               "comment" : 0,
-               "kind" : "sqlite3_cli",
-               "line" : 56,
-               "text" : "setstep=$(sqlite3 \"$DBURI\" \"select json_extract(value,'$.state') || ' ' || json_extract(value,'$.current') || '/' || json_extract(value,'$.total') from sync_job"
-            },
-            {
-               "comment" : 0,
-               "kind" : "sqlite3_cli",
-               "line" : 57,
-               "text" : "appts=$(sqlite3 \"$DBURI\" \"select ifnull(max(cast(json_extract(value,'$.current') as integer)),0) from sync_jobs, json_each(steps) where direction='serve' and ca"
-            },
-            {
-               "comment" : 0,
-               "kind" : "sqlite3_cli",
-               "line" : 58,
-               "text" : "phone=$(sqlite3 \"$DBURI\" \"select state || ' ' || substr(note,1,28) from sync_jobs where direction='pull' and peer like 'phone%' order by cast(updated as integer"
-            }
-         ],
-         "path" : "scripts/tools/sync-watch.sh",
-         "source" : 0
-      },
-      {
-         "actual_kinds" : [
             "dbi"
          ],
          "actual_line_counts" : {
@@ -7622,25 +7235,25 @@
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 1724,
+               "line" : 1744,
                "text" : "require DBI;"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 1725,
+               "line" : 1745,
                "text" : "my $dbh = DBI->connect(\"dbi:SQLite:dbname=$db\", '', '', {"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 1894,
+               "line" : 1914,
                "text" : "require DBI;"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 1895,
+               "line" : 1915,
                "text" : "my $dbh = DBI->connect(\"dbi:SQLite:dbname=$db\", '', '', {"
             }
          ],
@@ -7741,7 +7354,19 @@
    "minion" : [
       {
          "area" : "lib",
-         "line" : 97,
+         "line" : 111,
+         "path" : "lib/JawnOS/Domain/Archive.pm",
+         "text" : "? Minion->new(JawnQL => socket => \"$socket\")"
+      },
+      {
+         "area" : "lib",
+         "line" : 112,
+         "path" : "lib/JawnOS/Domain/Archive.pm",
+         "text" : ": Minion->new(JawnQL => db => 'jawnql');"
+      },
+      {
+         "area" : "lib",
+         "line" : 115,
          "path" : "lib/JawnOS/Domain/Archive.pm",
          "text" : "$minion = Minion->new(SQLite => $dir . '/minion.db');"
       },
@@ -7759,13 +7384,13 @@
       },
       {
          "area" : "lib",
-         "line" : 3656,
+         "line" : 3762,
          "path" : "lib/JawnOS/Domain/Coding.pm",
          "text" : "# A run whose job row vanished (the master wipes ~/.president/minion.db on"
       },
       {
          "area" : "lib",
-         "line" : 457,
+         "line" : 894,
          "path" : "lib/Minion/Backend/JawnQL.pm",
          "text" : "my $minion  = Minion->new(JawnQL => embedded => 1);"
       }
@@ -7778,39 +7403,39 @@
    ],
    "schema" : 1,
    "summary" : {
-      "actual_direct_files" : 178,
+      "actual_direct_files" : 175,
       "by_area" : {
          "desktop" : {
-            "actual_direct_files" : 3,
+            "actual_direct_files" : 1,
             "cli_files" : 3,
             "cli_sites" : 3,
-            "direct_files" : 3,
-            "files_scanned" : 165,
+            "direct_files" : 1,
+            "files_scanned" : 166,
             "kinds" : {
-               "python_sqlite" : 3,
+               "python_sqlite" : 1,
                "sqlite3_cli" : 3,
-               "sqlite3_mention" : 3
+               "sqlite3_mention" : 1
             },
             "minion_files" : 0,
-            "site_files" : 6
+            "site_files" : 4
          },
          "lib" : {
-            "actual_direct_files" : 121,
-            "cli_files" : 7,
-            "cli_sites" : 17,
-            "direct_files" : 130,
-            "files_scanned" : 643,
+            "actual_direct_files" : 124,
+            "cli_files" : 2,
+            "cli_sites" : 2,
+            "direct_files" : 133,
+            "files_scanned" : 647,
             "kinds" : {
-               "dbi" : 10,
+               "dbi" : 16,
                "minion" : 3,
-               "mojo_sqlite" : 122,
-               "mojo_sqlite_connect" : 7,
-               "sqlite3_cli" : 7,
+               "mojo_sqlite" : 123,
+               "mojo_sqlite_connect" : 8,
+               "sqlite3_cli" : 1,
                "sqlite3_cli_check" : 1,
-               "sqlite3_mention" : 11
+               "sqlite3_mention" : 12
             },
             "minion_files" : 3,
-            "site_files" : 139
+            "site_files" : 140
          },
          "perl" : {
             "actual_direct_files" : 3,
@@ -7826,59 +7451,57 @@
             "site_files" : 9
          },
          "scripts" : {
-            "actual_direct_files" : 51,
-            "cli_files" : 7,
-            "cli_sites" : 14,
-            "direct_files" : 50,
-            "files_scanned" : 323,
+            "actual_direct_files" : 47,
+            "cli_files" : 3,
+            "cli_sites" : 3,
+            "direct_files" : 46,
+            "files_scanned" : 329,
             "kinds" : {
-               "dbi" : 39,
+               "dbi" : 40,
                "mojo_sqlite" : 13,
                "mojo_sqlite_connect" : 10,
-               "python_sqlite" : 5,
-               "sqlite3_cli" : 4,
                "sqlite3_cli_check" : 2,
                "sqlite3_cli_path" : 1,
-               "sqlite3_mention" : 24
+               "sqlite3_mention" : 18
             },
             "minion_files" : 0,
-            "site_files" : 59
+            "site_files" : 51
          }
       },
-      "cli_files" : 17,
-      "cli_sites" : 34,
+      "cli_files" : 8,
+      "cli_sites" : 8,
       "direct_by_area" : {
-         "desktop" : 3,
-         "lib" : 130,
+         "desktop" : 1,
+         "lib" : 133,
          "perl" : 4,
-         "scripts" : 50
+         "scripts" : 46
       },
-      "direct_total" : 187,
-      "files_scanned" : 1227,
+      "direct_total" : 184,
+      "files_scanned" : 1238,
       "kinds" : {
          "dbi" : {
-            "files" : 49,
-            "lines" : 132
+            "files" : 56,
+            "lines" : 156
          },
          "minion" : {
             "files" : 3,
-            "lines" : 5
+            "lines" : 7
          },
          "mojo_sqlite" : {
-            "files" : 139,
-            "lines" : 164
+            "files" : 140,
+            "lines" : 173
          },
          "mojo_sqlite_connect" : {
-            "files" : 17,
-            "lines" : 24
+            "files" : 18,
+            "lines" : 25
          },
          "python_sqlite" : {
-            "files" : 8,
-            "lines" : 15
+            "files" : 1,
+            "lines" : 5
          },
          "sqlite3_cli" : {
-            "files" : 14,
-            "lines" : 30
+            "files" : 4,
+            "lines" : 4
          },
          "sqlite3_cli_check" : {
             "files" : 3,
@@ -7889,13 +7512,13 @@
             "lines" : 1
          },
          "sqlite3_mention" : {
-            "files" : 43,
-            "lines" : 75
+            "files" : 36,
+            "lines" : 73
          }
       },
       "minion_files" : 3,
       "sanctioned_helper" : "lib/JawnOS/Domain/Key.pm (subs::database_grabber)",
-      "site_files" : 213
+      "site_files" : 204
    },
    "tool" : "scripts/jawnql_sites.pl"
 }

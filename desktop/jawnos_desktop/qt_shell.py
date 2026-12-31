@@ -43,13 +43,12 @@ import glob
 import json
 import math
 import os
-import sqlite3
 import sys
 import threading
 import time
 from urllib.parse import urljoin, urlparse
 
-from . import bridge, companion, compositor_ipc, content_views, core, engine, errorpage, gps, gpu, native_apps, native_coordinator, native_windows, single_instance, theme, trust, video_native, webauthn
+from . import bridge, companion, compositor_ipc, content_views, core, engine, errorpage, gps, gpu, jawnql_client, native_apps, native_coordinator, native_windows, single_instance, theme, trust, video_native, webauthn
 from .core_paths import config_dir, data_dir, state_dir
 from .core_process import spawn_detached
 from .core_secrets import manager_host
@@ -549,13 +548,13 @@ def webkit_localstorage(host, port, base=None):
             pass
     for _mtime, path in sorted(files, reverse=True):
         try:
-            con = sqlite3.connect("file:%s?mode=ro" % path, uri=True)
+            con = jawnql_client.readonly_connect(path)
             tables = [row[0] for row in con.execute(
                 "select name from sqlite_master where type='table'")]
             table = "ItemTable" if "ItemTable" in tables else (tables[0] if tables else "")
             rows = con.execute("select key, value from %s" % table).fetchall() if table else []
             con.close()
-        except sqlite3.Error:
+        except jawnql_client.ReadError:
             continue
         out = {}
         for key, value in rows:

@@ -7,7 +7,8 @@
 # Usage: sync-watch.sh [--db PATH] [--interval S] [--samples N] [--log FILE]
 # Example: sync-watch.sh --interval 60 --samples 15
 #
-# Read-only: opens the database as mode=ro.
+# Read-only: scripts/jawnql_query.pl (jawnql query first when configured, SQLite
+# read-only fallback).
 # WRITES: --log FILE appends each sample (and its job rows) to FILE.
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -28,9 +29,9 @@ while [ $# -gt 0 ]; do
 done
 
 [ -r "$DB" ] || { echo "no readable database: $DB" >&2; exit 1; }
-command -v sqlite3 >/dev/null 2>&1 || { echo "sqlite3 not found" >&2; exit 1; }
+[ -r "$ROOT/scripts/jawnql_query.pl" ] || { echo "scripts/jawnql_query.pl not found" >&2; exit 1; }
 
-DBURI="file:${DB}?mode=ro"
+q() { perl "$ROOT/scripts/jawnql_query.pl" --db "$DB" "$1"; }
 
 emit() {
 	if [ -n "$LOG" ]; then
@@ -48,14 +49,14 @@ while [ "$i" -lt "$SAMPLES" ]; do
 
 	{
 		echo "=== $stamp sample $i ==="
-		sqlite3 "$DBURI" "select direction,peer,state,phase,substr(note,1,40),cast(updated as integer) from sync_jobs order by cast(updated as integer) desc limit 8;"
+		q "select direction,peer,state,phase,substr(note,1,40),cast(updated as integer) from sync_jobs order by cast(updated as integer) desc limit 8;"
 	} >> "${LOG:-/dev/null}"
 
-	pulls=$(sqlite3 "$DBURI" "select 'done=' || ifnull(sum(state='done'),0) || ' failed=' || ifnull(sum(state='failed'),0) || ' skipped=' || ifnull(sum(state='skipped'),0) || ' running=' || ifnull(sum(state='running'),0) from sync_jobs where direction='pull' and cast(updated as integer) >= $since;")
-	latest=$(sqlite3 "$DBURI" "select peer || ' ' || state || ' ' || substr(note,1,28) from sync_jobs where direction='pull' order by cast(updated as integer) desc limit 1;")
-	setstep=$(sqlite3 "$DBURI" "select json_extract(value,'$.state') || ' ' || json_extract(value,'$.current') || '/' || json_extract(value,'$.total') from sync_jobs, json_each(steps) where direction='pull' and cast(updated as integer) >= $since and json_extract(value,'$.key')='merge:settings' order by cast(updated as integer) desc limit 1;")
-	appts=$(sqlite3 "$DBURI" "select ifnull(max(cast(json_extract(value,'$.current') as integer)),0) from sync_jobs, json_each(steps) where direction='serve' and cast(updated as integer) >= $since and json_extract(value,'$.key')='export:appointments';")
-	phone=$(sqlite3 "$DBURI" "select state || ' ' || substr(note,1,28) from sync_jobs where direction='pull' and peer like 'phone%' order by cast(updated as integer) desc limit 1;")
+	pulls=$(q "select 'done=' || ifnull(sum(state='done'),0) || ' failed=' || ifnull(sum(state='failed'),0) || ' skipped=' || ifnull(sum(state='skipped'),0) || ' running=' || ifnull(sum(state='running'),0) from sync_jobs where direction='pull' and cast(updated as integer) >= $since;")
+	latest=$(q "select peer || ' ' || state || ' ' || substr(note,1,28) from sync_jobs where direction='pull' order by cast(updated as integer) desc limit 1;")
+	setstep=$(q "select json_extract(value,'$.state') || ' ' || json_extract(value,'$.current') || '/' || json_extract(value,'$.total') from sync_jobs, json_each(steps) where direction='pull' and cast(updated as integer) >= $since and json_extract(value,'$.key')='merge:settings' order by cast(updated as integer) desc limit 1;")
+	appts=$(q "select ifnull(max(cast(json_extract(value,'$.current') as integer)),0) from sync_jobs, json_each(steps) where direction='serve' and cast(updated as integer) >= $since and json_extract(value,'$.key')='export:appointments';")
+	phone=$(q "select state || ' ' || substr(note,1,28) from sync_jobs where direction='pull' and peer like 'phone%' order by cast(updated as integer) desc limit 1;")
 	load=$(cut -d' ' -f1-3 /proc/loadavg)
 
 	echo "$stamp | $pulls | settings=$setstep | appts_served_max=$appts | load=$load | latest=$latest | phone=$phone" | emit

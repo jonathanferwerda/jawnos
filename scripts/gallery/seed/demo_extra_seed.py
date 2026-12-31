@@ -9,16 +9,20 @@ The map/background files are expected under ~/Pictures/travel and
 import json
 import math
 import os
-import sqlite3
 import sys
 import time
 import uuid
 
+_DESKTOP_PKG = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "desktop", "jawnos_desktop"))
+if _DESKTOP_PKG not in sys.path:
+    sys.path.insert(0, _DESKTOP_PKG)
+import jawnql_client  # noqa: E402
+
 DB = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser('~/jawnos/database/jawnos.db')
 HOME = os.path.expanduser('~')
 now = int(time.time() * 1000)
-db = sqlite3.connect(DB)
-db.row_factory = sqlite3.Row
+db = jawnql_client.connect_write(DB)
+db.row_factory = jawnql_client.Row
 cur = db.cursor()
 
 

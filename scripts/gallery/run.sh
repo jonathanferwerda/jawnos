@@ -219,8 +219,8 @@ done
 if [ $i -ge 30 ]; then echo "guest did not come back after the seed" >&2; exit 1; fi
 python3 demo_extra_seed.py jawnos/database/jawnos.db
 python3 gallery_seed.py jawnos/database/jawnos.db
-echo "guest appointments: $(sqlite3 jawnos/database/jawnos.db 'select count(*) from appointments')"
-echo "guest albums:       $(sqlite3 jawnos/database/jawnos.db "select count(distinct app) from appointments where app in ('t-watch','t-deck','studio','plein_air','portraits')")"
+echo "guest appointments: $(perl jawnos/scripts/jawnql_query.pl --db jawnos/database/jawnos.db 'select count(*) from appointments')"
+echo "guest albums:       $(perl jawnos/scripts/jawnql_query.pl --db jawnos/database/jawnos.db "select count(distinct app) from appointments where app in ('t-watch','t-deck','studio','plein_air','portraits')")"
 REMOTE
   say "seed: $(elapsed "$T0")"
 fi

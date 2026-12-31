@@ -19,7 +19,6 @@ import json
 import os
 import re
 import shutil
-import sqlite3
 import sys
 import tempfile
 import time
@@ -27,6 +26,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+_DESKTOP_PKG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "desktop", "jawnos_desktop")
+if _DESKTOP_PKG not in sys.path:
+    sys.path.insert(0, _DESKTOP_PKG)
+import jawnql_client  # noqa: E402
 
 CONSOLE_HOST = "modelstudio.console.alibabacloud.com"
 CONSOLE_URL = "https://%s/ap-southeast-1/subscription/token-plan/personal/usage-detail" % CONSOLE_HOST
@@ -124,7 +127,7 @@ def read_cookies(path):
     db = path
     tmp = None
     try:
-        con = sqlite3.connect("file:%s?mode=ro" % urllib.parse.quote(path), uri=True, timeout=3)
+        con = jawnql_client.readonly_connect(path)
         rows = con.execute(
             "select host_key, name, value, encrypted_value from cookies "
             "where host_key like '%alibabacloud%'"
@@ -139,7 +142,7 @@ def read_cookies(path):
                 if os.path.isfile(src):
                     shutil.copy2(src, os.path.join(tmpdir, name))
             db = os.path.join(tmpdir, "Cookies")
-            con = sqlite3.connect(db, timeout=3)
+            con = jawnql_client.readonly_connect(db)
             rows = con.execute(
                 "select host_key, name, value, encrypted_value from cookies "
                 "where host_key like '%alibabacloud%'"

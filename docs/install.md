@@ -248,6 +248,16 @@ See `docs/jawnql.md` (slice 10, jobs 00000710 and 00000890).
 
 Minion queues stay on SQLite (`~/.president/minion.db`) by default. To use the jawnql backend, set the setting `misc/minion_backend` to `jawnql` (or `JAWNOS_MINION_BACKEND=jawnql` for one process): `Archive.pm minion_grabber` then builds `Minion::Backend::JawnQL` in DB-backed mode over the local `jawnqld` Queue=11 socket. The socket is `misc/minion_jawnql_socket` or `JAWNQL_SOCKET`, else the daemon default (`$XDG_RUNTIME_DIR/jawnqld.sock`, else `~/.president/jawnqld.sock`). The DB-backed backend covers enqueue/dequeue/finish/fail/remove through the Queue opcode; `list_jobs`, `stats` and `retry_job` return `SVC_UNSUPPORTED` until their Queue bodies land (`docs/jawnql.md`, slice 9).
 
+## Read-only jawnql query client (slice 9, job 00000955)
+
+Scripts and the desktop Python readers query through one read-only seam while SQLite stays the default and fallback:
+
+- `perl scripts/jawnql_query.pl --db PATH "SQL"` replaces the read-only `sqlite3 -readonly` calls in `scripts/tools/{db-state,heat-watch,sync-watch}.sh` and `scripts/gallery/run.sh` (also `--header`, `--separator`, `--json`, `--timeout`). It refuses writes, writing pragmas and multi-statement input, runs through the DBI/DBD::SQLite read-only handle, and prefers a jawnql query command when `JAWNQL_QUERY_CMD` (or `--jawnql-cmd`) is set: the command speaks the one-JSON-line row-export wire (`{"sql":...}` on stdin, `{"columns":[...],"rows":[[[type,value],...]]}` on stdout; trailing `--db PATH --json`). A `{"pending":...}` or `{"error":...}` answer falls back to SQLite under `--backend auto` and fails under `--backend jawnql`.
+- `desktop/jawnos_desktop/jawnql_client.py` is the Python twin (`readonly_connect`, `query`, and a `--db PATH SQL` CLI) behind `core.py`/`qt_shell.py`, `scripts/alibaba_credits.py` and the gallery seed scripts (build-time fixtures use `connect_write`). The same `JAWNQL_QUERY_CMD` leg is preferred, then the SQLite `mode=ro` fallback; no desktop Python file imports `sqlite3` directly.
+- The DBI lib sites use DBD::SQLite's backup API (`sqlite_backup_to_file`), schema replay with `sqlite_allow_multiple_statements`, and direct queries instead of shelling out to `sqlite3`. The deliberate remaining `sqlite3` calls are named in `docs/jawnql-sites.md` (VACUUM in `settings_prune.pl`/`notifications_retention.pl`, the doctor's cross-version integrity comparison, the on-phone `app_migrate.pl` path).
+
+Tests: `t/jawnql-query-cli.t` (Perl wrapper and Python client, write refusal, jawnql-first and fallback, call-site wiring).
+
 ## First run
 
 From the `jawnos` directory:

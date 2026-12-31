@@ -645,8 +645,21 @@ sub records_backup_now {
 	my $standard = &subs::setting_grabber({ app => 'misc', setting => 'encryption_standard' }) || 'aes-256-ctr';
 	my $now = &rightNow();
 	my $out = "$dir/jawnos_" . $now . '.enc';
-	my $backup_command = 'sqlite3 ' . &subs::shell_quote($database) . ' ' . &subs::shell_quote(".backup '$tmp'");
-	`$backup_command`;
+	# SQLite's backup API through DBD::SQLite (slice 9: no sqlite3 binary).
+	# The copy reads the live file through its WAL into the private 0600 temp.
+	my $backed_up = eval {
+		require DBI;
+		my $dbh = DBI->connect('dbi:SQLite:dbname=' . $database, '', '', {
+			RaiseError => 1, PrintError => 0, AutoCommit => 1, sqlite_busy_timeout => 15000,
+		});
+		$dbh->sqlite_backup_to_file($tmp);
+		$dbh->disconnect;
+		1;
+	};
+	unless ($backed_up) {
+		unlink $tmp if -e $tmp;
+		return undef;
+	}
 	# The same tier rule as the scheduled backup: a quick recovery snapshot in
 	# the middle of a period is a daily, the first of the week/month/year is the
 	# archive and earns the strongest compression.

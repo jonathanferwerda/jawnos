@@ -19,9 +19,14 @@ import json
 import os
 import random
 import shutil
-import sqlite3
+import sys
 import time
 import uuid
+
+_DESKTOP_PKG = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "desktop", "jawnos_desktop"))
+if _DESKTOP_PKG not in sys.path:
+    sys.path.insert(0, _DESKTOP_PKG)
+import jawnql_client  # noqa: E402
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--seed", default=os.environ.get("DEMO_SEED", ".shots/seed.db"),
@@ -38,8 +43,8 @@ now = int(time.time() * 1000)
 day_start = now - (now % DAY)
 
 shutil.copyfile(SEED, OUT)
-db = sqlite3.connect(OUT)
-db.row_factory = sqlite3.Row
+db = jawnql_client.connect_write(OUT)
+db.row_factory = jawnql_client.Row
 cur = db.cursor()
 
 

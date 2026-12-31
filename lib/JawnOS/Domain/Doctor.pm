@@ -356,8 +356,16 @@ sub doctor_salvage_range {
 sub doctor_snapshot {
 	my ($database, $path) = @_;
 	return undef unless defined $database && defined $path;
-	my $command = 'sqlite3 ' . &shell_quote($database) . ' ' . &shell_quote(".backup '" . $path . "'");
-	system($command);
+	# SQLite's backup API through DBD::SQLite (slice 9: no sqlite3 binary).
+	unlink $path if -e $path;
+	eval {
+		require DBI;
+		my $dbh = DBI->connect('dbi:SQLite:dbname=' . $database, '', '', {
+			RaiseError => 1, PrintError => 0, AutoCommit => 1, sqlite_busy_timeout => 15000,
+		});
+		$dbh->sqlite_backup_to_file($path);
+		$dbh->disconnect;
+	};
 	return (-e $path && -s $path > 5000) ? $path : undef;
 }
 
@@ -408,19 +416,38 @@ sub doctor_salvage {
 
 	# The schema is the shape the new database is built to. If it cannot be
 	# read, a rebuild would silently drop whatever it did not see, so stop.
-	my $dump = 'sqlite3 ' . &shell_quote($database)
-		. q{ .schema 2>/dev/null | grep -vE 'sqlite_stat|sqlite_sequence' };
-	$dump .= ' | grep -vE ' . &shell_quote("^CREATE (TABLE|INDEX) (IF[[:space:]]+NOT[[:space:]]+EXISTS[[:space:]]+)?['\"]?(" . $shadow_re . ")['\"]?")
-		if length $shadow_re;
-	$dump .= ' > ' . &shell_quote($schema_file);
-	system($dump);
+	my @schema_statements;
+	foreach my $row ( @{ $db->query(q{select name, sql from sqlite_master where sql is not null order by case type when 'table' then 0 when 'index' then 1 when 'view' then 2 when 'trigger' then 3 else 4 end, rowid})->arrays } ) {
+		my ($name, $statement) = @{$row};
+		next unless defined $statement && length $statement;
+		next if defined $name && $name =~ /^(?:sqlite_stat|sqlite_sequence)/;
+		next if length $shadow_re && defined $name && $name =~ /^(?:$shadow_re)\z/;
+		push @schema_statements, $statement;
+	}
+	my $schema_sql = join(";\n", @schema_statements) . ";\n";
+	open(my $schema_fh, '>', $schema_file) or do {
+		$out->{'error'} = 'could not read the schema; nothing was replaced';
+		return $out;
+	};
+	print $schema_fh $schema_sql;
+	close $schema_fh;
 	unless (-e $schema_file && -s $schema_file) {
 		$out->{'error'} = 'could not read the schema; nothing was replaced';
 		return $out;
 	}
-	my $import = 'sqlite3 ' . &shell_quote($newdb) . ' < ' . &shell_quote($schema_file);
-	system($import);
-	unless (-e $newdb && -s $newdb > 5000) {
+	# Replay the schema into the fresh file; DBD::SQLite runs the whole script
+	# when multiple statements are allowed (slice 9: no sqlite3 binary).
+	my $import_ok = eval {
+		require DBI;
+		my $import_dbh = DBI->connect('dbi:SQLite:dbname=' . $newdb, '', '', {
+			RaiseError => 1, PrintError => 0, AutoCommit => 1,
+			sqlite_allow_multiple_statements => 1,
+		});
+		$import_dbh->do($schema_sql) if length $schema_sql;
+		$import_dbh->disconnect;
+		1;
+	};
+	unless ($import_ok && -e $newdb && -s $newdb > 5000) {
 		$out->{'error'} = 'could not build the fresh database; nothing was replaced';
 		return $out;
 	}
@@ -558,11 +585,19 @@ sub doctor_salvage {
 	# them reading the old inode; the backup API writes through the live file and
 	# its WAL, so every worker sees the repaired database. It is transactional
 	# too, so a failed copy leaves the original exactly as it was.
-	my $replace = 'sqlite3 ' . &shell_quote($newdb)
-		. ' -cmd ' . &shell_quote('.timeout 15000')
-		. ' ' . &shell_quote(".backup '" . $database . "'");
-	system($replace);
-	my $copied_ok = $? == 0;
+	# SQLite's backup API writes the fresh file into the live one through its
+	# WAL, so every worker sees the repair (slice 9: no sqlite3 binary).
+	my $copied_ok = 0;
+	eval {
+		require DBI;
+		my $srcdbh = DBI->connect('dbi:SQLite:dbname=' . $newdb, '', '', {
+			RaiseError => 1, PrintError => 0, AutoCommit => 1, sqlite_busy_timeout => 15000,
+		});
+		$srcdbh->sqlite_backup_to_file($database);
+		$srcdbh->disconnect;
+		$copied_ok = 1;
+		1;
+	};
 	my $live = Mojo::SQLite->new('sqlite:' . $database, sqlite_use_immediate_transaction => 0);
 	$live->options({ AutoCommit => 1 });
 	my $live_check = eval { $live->db->query('pragma integrity_check')->arrays->[0]->[0] };

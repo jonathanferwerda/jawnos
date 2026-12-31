@@ -5,15 +5,16 @@
 #           connection see the newest rows?"
 # Usage: db-state.sh [DB_PATH]
 # Example: db-state.sh ./database/jawnos.db
-# Read-only: sqlite3 -readonly only.
+# Read-only: scripts/jawnql_query.pl (jawnql query first when configured, SQLite
+# read-only fallback).
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 DB=${1:-${JAWNOS_DB:-"$ROOT/database/jawnos.db"}}
 
 [ -r "$DB" ] || { echo "no readable database: $DB" >&2; exit 1; }
-command -v sqlite3 >/dev/null 2>&1 || { echo "sqlite3 not found" >&2; exit 1; }
+[ -r "$ROOT/scripts/jawnql_query.pl" ] || { echo "scripts/jawnql_query.pl not found" >&2; exit 1; }
 
-q() { sqlite3 -readonly -cmd ".timeout 3000" "$DB" "$1" 2>/dev/null; }
+q() { perl "$ROOT/scripts/jawnql_query.pl" --db "$DB" --timeout 3 "$1" 2>/dev/null; }
 
 echo "journal_mode=$(q 'pragma journal_mode;')"
 echo "busy_timeout=$(q 'pragma busy_timeout;')"

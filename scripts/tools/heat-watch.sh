@@ -53,7 +53,7 @@ while :; do
 	tpid=$(printf '%s' "$top" | awk '{print $1}')
 	tcpu=$(printf '%s' "$top" | awk '{print $2}')
 	purpose=$(tr '\0' '\n' < "/proc/$tpid/environ" 2>/dev/null | sed -n 's/^PURPOSE=//p' | head -1)
-	job=$(sqlite3 -readonly "$DB" "select note from sync_jobs order by cast(updated as integer) desc limit 1;" 2>/dev/null)
+	job=$(perl "$ROOT/scripts/jawnql_query.pl" --db "$DB" "select note from sync_jobs order by cast(updated as integer) desc limit 1;" 2>/dev/null)
 
 	printf '%s temp=%s pct=%s cur=%s top_pid=%s top_cpu=%s purpose=%s job=%s\n' \
 		"$ts" "${temp:-?}" "${pct:-?}" "${cur:-?}" "${tpid:-?}" "${tcpu:-?}" \

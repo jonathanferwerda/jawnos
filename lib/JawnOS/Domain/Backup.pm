@@ -983,18 +983,35 @@ sub backup_now {
 			$ld_server_time = $last_update;
 		}
 		$ld_server_time = $ld_server_time - 20000;
-		my $tables_command = 'sqlite3 ' . &subs::shell_quote($database) . ' .tables';
-		my $tables = `$tables_command`;
+		my $tables = join ' ', map { $_->[0] } @{ $db->query(q{select name from sqlite_master where type='table' and name not like 'sqlite_%' order by name})->arrays };
 		my @tables = sort split ' ', $tables;
 		my $schema_file = $temporary_path . '.schema.sql';
 		# the statistics and sequence tables are internal: replaying their CREATE is
 		# a parse error ("object name reserved for internal use: sqlite_sequence"),
 		# and SQLite builds them again where they are wanted
-		my $schema_command = 'sqlite3 ' . &subs::shell_quote($database) . q{ .schema | grep -vE 'sqlite_stat|sqlite_sequence' > } . &subs::shell_quote($schema_file);
-		`$schema_command`;
+		my @schema_statements;
+		foreach my $row ( @{ $db->query(q{select name, sql from sqlite_master where sql is not null order by case type when 'table' then 0 when 'index' then 1 when 'view' then 2 when 'trigger' then 3 else 4 end, rowid})->arrays } ) {
+			my ($name, $statement) = @{$row};
+			next unless defined $statement && length $statement;
+			next if defined $name && $name =~ /^(?:sqlite_stat|sqlite_sequence)/;
+			push @schema_statements, $statement;
+		}
+		my $schema_sql = join(";\n", @schema_statements) . ";\n";
+		open(my $schema_fh, '>', $schema_file) or die "schema $schema_file: $!";
+		print $schema_fh $schema_sql;
+		close $schema_fh;
 		chmod 0600, $schema_file;
-		my $import_command = 'sqlite3 ' . &subs::shell_quote($temporary_path) . ' < ' . &subs::shell_quote($schema_file);
-		`$import_command`;
+		# Replay the schema into the private snapshot; DBD::SQLite runs the whole
+		# script when multiple statements are allowed (slice 9: no sqlite3 binary).
+		{
+			require DBI;
+			my $import_dbh = DBI->connect('dbi:SQLite:dbname=' . $temporary_path, '', '', {
+				RaiseError => 1, PrintError => 0, AutoCommit => 1,
+				sqlite_allow_multiple_statements => 1,
+			});
+			$import_dbh->do($schema_sql) if length $schema_sql;
+			$import_dbh->disconnect;
+		}
 		system('shred', '-u', $schema_file);
 #		my $backup = `sqlite3 $database .schema $temporary_path`;
 		my $tsql = Mojo::SQLite->new('sqlite:' . $temporary_path);
@@ -1112,8 +1129,8 @@ sub backup_now {
 
 
 		&subs::db_query('VACUUM');
-		my $backup_command = 'sqlite3 ' . &subs::shell_quote($database) . ' ' . &subs::shell_quote(".backup '$temporary_path'");
-		my $backup = `$backup_command`;
+		# SQLite's backup API through the live handle (slice 9: no sqlite3 binary).
+		eval { $db->dbh->sqlite_backup_to_file($temporary_path) };
 		my $tsql = Mojo::SQLite->new('sqlite:' . $temporary_path);
 		my $tdb = $tsql->db;
 		my $indexes = $tdb->query('select * from sqlite_master where name not like ? and type=?', '%autoindex%', 'index')->hashes;

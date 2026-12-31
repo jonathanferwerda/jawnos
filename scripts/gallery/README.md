@@ -28,6 +28,11 @@ python3 scripts/gallery/seed/gallery_seed.py     ~/jawnos/database/jawnos.db
 
 Never point this at a house database.
 
+The seed scripts write their fixture SQLite database through the build-time
+`connect_write` helper in `desktop/jawnos_desktop/jawnql_client.py` (the same
+module that gives desktop Python its read-only jawnql/SQLite client); the
+read-only counts in `scripts/gallery/run.sh` use `scripts/jawnql_query.pl`.
+
 **Desktop** — VM 103 (`jawn-image`, `192.0.2.40`) on ks5, reachable only
 through `jawnos-dev`. One persistent master opens the manager tunnel:
 
