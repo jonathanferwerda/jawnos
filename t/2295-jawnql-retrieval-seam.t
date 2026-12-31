@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# tests-for: lib/JawnOS/Domain/SemanticIndex.pm lib/JawnOS/Domain/Semantic.pm lib/JawnOS/Domain/MemoryIndex.pm lib/JawnOS/Domain/CodeIndex.pm lib/JawnOS/Domain/Loader.pm
+# tests-for: lib/JawnOS/Domain/SemanticIndex.pm lib/JawnOS/Domain/Semantic.pm lib/JawnOS/Domain/MemoryIndex.pm lib/JawnOS/Domain/CodeIndex.pm lib/JawnOS/Domain/Loader.pm lib/DBD/JawnQL.pm
 # covers:    the jawnql slice 11 retrieval seam: one pointer/excerpt item shape
 #            per index (memory, code, semantic) plus the live-readback wrapper
 #            entry points, the jawnql retrieval bridge, the shared structured
@@ -299,6 +299,77 @@ is(scalar @{ subs::retrieval_filter_items(\@items, { visible_app => sub { $_[0] 
 	is($r->{freshness}{semantic}{built_at}, 40, 'the semantic built_at is reported');
 	is($r->{freshness}{semantic}{model}, 'm', 'the semantic model is reported');
 	subs::jawnql_retrieval_service_set(undef);
+}
+
+# --- native jawnql retrieval socket bridge (slice 11, job 00001030) -------
+{
+	require DBD::JawnQL;
+	my $body = DBD::JawnQL::_encode_retrieval_search({
+		index => 'memory', text => 'garden gate', app => 'notes',
+		kind => 'note', action_kind => 'read', from_ms => 100, to_ms => 200,
+		include_private => 1, limit => 3,
+	});
+	my ($ver, $op, $flags) = unpack('C C v', substr($body, 0, 4));
+	is($ver, 1, 'retrieval wire version is 1');
+	is($op, 1, 'retrieval op is search');
+	is($flags, 0x0001 | 0x0004 | 0x0008 | 0x0010 | 0x0020 | 0x0040 | 0x0080,
+		'retrieval flags carry index/app/kind/action_kind/from/to/include_private');
+	is(substr($body, -4), pack('V', 3), 'retrieval limit is the trailing u32');
+
+	my $hit = pack('v', 6) . 'memory'
+		. pack('v', 8) . 'note:u-1'
+		. pack('v', 3) . 'u-1'
+		. pack('v', 5) . 'notes'
+		. pack('v', 4) . 'note'
+		. pack('v', 4) . 'read'
+		. pack('q<', 1700000000000)
+		. pack('v', 4) . 'Gate'
+		. pack('v', 7) . 'garden '
+		. pack('d<', 1.5)
+		. pack('C', 1) . pack('d<', 2.5)
+		. pack('C', 0);
+	my $payload = pack('C V', 1, 1) . $hit;
+	my $hits = DBD::JawnQL::_decode_retrieval_reply($payload);
+	is(scalar(@$hits), 1, 'one retrieval hit decodes');
+	is($hits->[0]{pointer}, 'note:u-1', 'the hit pointer decodes');
+	is($hits->[0]{ts}, 1700000000000, 'the hit timestamp decodes');
+	is($hits->[0]{score}, 1.5, 'the hit score decodes');
+	is($hits->[0]{bm25}, 2.5, 'bm25 decodes when present');
+	ok(!defined $hits->[0]{vector}, 'an absent vector decodes as undef');
+	eval { DBD::JawnQL::_decode_retrieval_reply($payload . "\0") };
+	like($@, qr/trailing/, 'trailing bytes after a retrieval reply are refused');
+
+	my $items = subs::jawnql_retrieval_items('memory', $hits);
+	is($items->[0]{source}, 'note', 'the bridge item carries source for the memory builder');
+	my $mem = subs::memory_index_retrieval_item($items->[0]);
+	is($mem->{pointer}, 'note:u-1', 'the memory builder turns a bridge hit into its pointer');
+	my $sem_items = subs::jawnql_retrieval_items('semantic', [
+		{ index => 'semantic', pointer => 'app:weather', uuid => 'u2', app => 'weather',
+		  kind => 'action', action_kind => 'read', title => 'Weather', excerpt => 'forecast', score => 0.7 },
+	]);
+	my $sem = subs::semantic_index_retrieval_item($sem_items->[0]);
+	is($sem->{pointer}, 'app:weather', 'the semantic builder keeps the bridge pointer');
+	is($sem->{action_kind}, 'read', 'the semantic builder keeps action_kind');
+	my $code_items = subs::jawnql_retrieval_items('code', [
+		{ index => 'code', pointer => 'lib/A.pm:10-20', kind => 'source', title => 'foo', excerpt => 'x', score => 0.9 },
+	]);
+	my $code = subs::code_index_retrieval_item($code_items->[0]);
+	is($code->{pointer}, 'lib/A.pm:10-20', 'the code builder keeps a path:start-end pointer');
+
+	my $saved_env = $ENV{JAWNQL_SOCKET};
+	local $subs::JAWNQL_RETRIEVAL_SERVICE;
+	local *subs::setting_grabber = sub { '' };
+	$ENV{JAWNQL_SOCKET} = '';
+	is(subs::jawnql_retrieval_socket_path({}), '', 'no socket configured reports empty');
+	is(subs::jawnql_retrieval_socket_install(), 0, 'no socket installs no bridge');
+	$ENV{JAWNQL_SOCKET} = '/nonexistent/jawnqld.sock';
+	is(subs::jawnql_retrieval_socket_path({}), '/nonexistent/jawnqld.sock', 'JAWNQL_SOCKET names the socket');
+	is(subs::jawnql_retrieval_socket_install(), 1, 'a configured socket installs the bridge');
+	my $installed = subs::jawnql_retrieval_service_get();
+	ok(ref $installed eq 'CODE', 'the bridge coderef is installed');
+	ok(!defined $installed->('retrieve', 'memory', 'q'), 'an unreachable socket declines so the local index answers');
+	subs::jawnql_retrieval_service_set(undef);
+	$ENV{JAWNQL_SOCKET} = $saved_env;
 }
 
 done_testing();

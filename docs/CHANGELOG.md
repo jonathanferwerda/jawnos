@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8340 - jawnql slice 11: native jawnql-service hybrid retrieval body and socket bridge (job 00001030 partial)
 - v0.1.8339 - docs: record QA-box p2p-panel live repro result for 00000740 / 00000989 (v0.1.8328; no crash, no fresh coredump; sesh_check warning noted)
 - v0.1.8338 - jawnql slice 13: Perl jawncode read/program wire ops + Guide entries
 - v0.1.8337 - docs: QA-box live click/wheel/dblclick + idle findings for job 00000996 (partial)

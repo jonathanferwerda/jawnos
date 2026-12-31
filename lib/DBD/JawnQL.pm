@@ -69,10 +69,24 @@ use constant {
     OP_RESTORE => 10,
     OP_IRQUERY => 12,
     OP_JAWNCODE => 15,
+    OP_RETRIEVAL => 16,
 };
 
 # queue.rs IR_BODY_VERSION: the IrQuery envelope version.
 use constant IR_BODY_VERSION => 1;
+
+# retrieval_wire.rs: the Opcode::Retrieval search body version and flags.
+use constant RETRIEVAL_WIRE_VERSION => 1;
+use constant RETRIEVAL_SEARCH      => 1;
+use constant RETRIEVAL_FLAG_INDEX           => 0x0001;
+use constant RETRIEVAL_FLAG_UUID            => 0x0002;
+use constant RETRIEVAL_FLAG_APP             => 0x0004;
+use constant RETRIEVAL_FLAG_KIND            => 0x0008;
+use constant RETRIEVAL_FLAG_ACTION_KIND     => 0x0010;
+use constant RETRIEVAL_FLAG_FROM            => 0x0020;
+use constant RETRIEVAL_FLAG_TO              => 0x0040;
+use constant RETRIEVAL_FLAG_INCLUDE_PRIVATE => 0x0080;
+use constant RETRIEVAL_FLAG_VECTOR          => 0x0100;
 
 use constant PROTOCOL_VERSION => 1;
 use constant TOKEN_LEN        => 16;
@@ -535,6 +549,95 @@ sub _decode_jawncode_program_reply {
     return \@results;
 }
 
+# --- retrieval_wire.rs codecs (Opcode::Retrieval = 16) -------------------
+
+sub _retrieval_str {
+    my ($value) = @_;
+    $value = '' unless defined $value;
+    die "SVC_BAD_FRAME: retrieval string too long\n" if length($value) > 0xFFFF;
+    return pack('v', length $value) . $value;
+}
+
+sub _retrieval_take {
+    my ($payload, $at_ref, $len, $what) = @_;
+    die "SVC_BAD_FRAME: short retrieval $what\n"
+        if $$at_ref + $len > length($payload);
+    my $out = substr($payload, $$at_ref, $len);
+    $$at_ref += $len;
+    return $out;
+}
+
+sub _retrieval_take_str {
+    my ($payload, $at_ref, $what) = @_;
+    my $len = unpack('v', _retrieval_take($payload, $at_ref, 2, "$what length"));
+    return _retrieval_take($payload, $at_ref, $len, $what);
+}
+
+sub _encode_retrieval_search {
+    my ($request) = @_;
+    $request = {} unless ref $request eq 'HASH';
+    my $flags = 0;
+    $flags |= RETRIEVAL_FLAG_INDEX           if defined $request->{'index'};
+    $flags |= RETRIEVAL_FLAG_UUID            if defined $request->{'uuid'};
+    $flags |= RETRIEVAL_FLAG_APP             if defined $request->{'app'};
+    $flags |= RETRIEVAL_FLAG_KIND            if defined $request->{'kind'};
+    $flags |= RETRIEVAL_FLAG_ACTION_KIND     if defined $request->{'action_kind'};
+    $flags |= RETRIEVAL_FLAG_FROM            if defined $request->{'from_ms'};
+    $flags |= RETRIEVAL_FLAG_TO              if defined $request->{'to_ms'};
+    $flags |= RETRIEVAL_FLAG_INCLUDE_PRIVATE if $request->{'include_private'};
+    $flags |= RETRIEVAL_FLAG_VECTOR          if ref $request->{'vector'} eq 'ARRAY';
+    my $out = pack('C C v', RETRIEVAL_WIRE_VERSION, RETRIEVAL_SEARCH, $flags);
+    $out .= _retrieval_str($request->{'text'} // '');
+    $out .= _retrieval_str($request->{'index'})       if $flags & RETRIEVAL_FLAG_INDEX;
+    $out .= _retrieval_str($request->{'uuid'})        if $flags & RETRIEVAL_FLAG_UUID;
+    $out .= _retrieval_str($request->{'app'})         if $flags & RETRIEVAL_FLAG_APP;
+    $out .= _retrieval_str($request->{'kind'})        if $flags & RETRIEVAL_FLAG_KIND;
+    $out .= _retrieval_str($request->{'action_kind'}) if $flags & RETRIEVAL_FLAG_ACTION_KIND;
+    $out .= pack('q<', 0 + $request->{'from_ms'})     if $flags & RETRIEVAL_FLAG_FROM;
+    $out .= pack('q<', 0 + $request->{'to_ms'})       if $flags & RETRIEVAL_FLAG_TO;
+    if ($flags & RETRIEVAL_FLAG_VECTOR) {
+        my @values = @{ $request->{'vector'} };
+        $out .= pack('V', scalar @values);
+        $out .= pack('f<*', map { 0 + $_ } @values) if @values;
+    }
+    $out .= pack('V', 0 + ($request->{'limit'} // 10));
+    return $out;
+}
+
+sub _decode_retrieval_reply {
+    my ($payload) = @_;
+    die "SVC_BAD_FRAME: short retrieval reply\n"
+        unless defined $payload && length($payload) >= 5;
+    my $ok = unpack('C', substr($payload, 0, 1));
+    die "SVC_BAD_FRAME: retrieval reply is not ok\n" unless $ok == 1;
+    my $count = unpack('V', substr($payload, 1, 4));
+    my $at = 5;
+    my @hits;
+    for (1 .. $count) {
+        my %hit;
+        $hit{'index'}       = _retrieval_take_str($payload, \$at, 'hit index');
+        $hit{'pointer'}     = _retrieval_take_str($payload, \$at, 'hit pointer');
+        $hit{'uuid'}        = _retrieval_take_str($payload, \$at, 'hit uuid');
+        $hit{'app'}         = _retrieval_take_str($payload, \$at, 'hit app');
+        $hit{'kind'}        = _retrieval_take_str($payload, \$at, 'hit kind');
+        $hit{'action_kind'} = _retrieval_take_str($payload, \$at, 'hit action_kind');
+        $hit{'ts'}          = unpack('q<', _retrieval_take($payload, \$at, 8, 'hit ts'));
+        $hit{'title'}       = _retrieval_take_str($payload, \$at, 'hit title');
+        $hit{'excerpt'}     = _retrieval_take_str($payload, \$at, 'hit excerpt');
+        $hit{'score'}       = unpack('d<', _retrieval_take($payload, \$at, 8, 'hit score'));
+        my $has_bm25 = unpack('C', _retrieval_take($payload, \$at, 1, 'hit bm25 flag'));
+        die "SVC_BAD_FRAME: bad retrieval bm25 flag\n" unless $has_bm25 == 0 || $has_bm25 == 1;
+        $hit{'bm25'} = $has_bm25 ? unpack('d<', _retrieval_take($payload, \$at, 8, 'hit bm25')) : undef;
+        my $has_vector = unpack('C', _retrieval_take($payload, \$at, 1, 'hit vector flag'));
+        die "SVC_BAD_FRAME: bad retrieval vector flag\n" unless $has_vector == 0 || $has_vector == 1;
+        $hit{'vector'} = $has_vector ? unpack('d<', _retrieval_take($payload, \$at, 8, 'hit vector')) : undef;
+        push @hits, \%hit;
+    }
+    die "SVC_BAD_FRAME: trailing bytes after retrieval reply\n"
+        if $at != length($payload);
+    return \@hits;
+}
+
 sub _authenticated_body {
     my ($session_id, $token, $body) = @_;
     $body = '' unless defined $body;
@@ -877,6 +980,17 @@ sub jawnql_jawncode_program {
     };
     die _svc_text_on($self, $@) . "\n" if $@;
     return DBD::JawnQL::_decode_jawncode_program_reply($payload);
+}
+
+sub jawnql_retrieval_search {
+    my ($self, $request) = @_;
+    my $priv = _priv_of($self);
+    my $body = DBD::JawnQL::_encode_retrieval_search($request);
+    my $payload = eval {
+        DBD::JawnQL::_authenticated_request_on($priv, DBD::JawnQL::OP_RETRIEVAL(), $body);
+    };
+    die _svc_text_on($self, $@) . "\n" if $@;
+    return DBD::JawnQL::_decode_retrieval_reply($payload);
 }
 
 # SQL statement bodies are not wired on the service yet (query-core IR

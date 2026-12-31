@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-service/ engine/crates/jawnql-service/src/lib.rs engine/crates/jawnql-service/src/peer.rs engine/crates/jawnql-ffi/src/lib.rs engine/crates/jawnql-ffi/Cargo.toml engine/crates/jawnql-service/src/jawncode.rs engine/crates/jawnql-service/src/jawncode_ir.rs engine/crates/jawnql-service/src/jawncode_wire.rs
+# tests-for: engine/crates/jawnql-service/ engine/crates/jawnql-service/src/lib.rs engine/crates/jawnql-service/src/peer.rs engine/crates/jawnql-ffi/src/lib.rs engine/crates/jawnql-ffi/Cargo.toml engine/crates/jawnql-service/src/jawncode.rs engine/crates/jawnql-service/src/jawncode_ir.rs engine/crates/jawnql-service/src/jawncode_wire.rs engine/crates/jawnql-service/src/retrieval.rs engine/crates/jawnql-service/src/retrieval_wire.rs
 # covers:    jawnql slice 6 part 1 (job 768, child of 706): length-prefixed
 #            binary framing with incremental decoding, per-process session
 #            tokens stored as hashes only, the ServiceHandler embedded-mode

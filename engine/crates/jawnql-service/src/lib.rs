@@ -49,6 +49,10 @@ pub mod jawncode;
 pub mod jawncode_ir;
 /// Wire bodies for the service-boundary jawncode lookup (slice 13).
 pub mod jawncode_wire;
+/// Native retrieval documents and hybrid search at the service boundary (slice 11).
+pub mod retrieval;
+/// Wire bodies for the service-boundary retrieval search (slice 11).
+pub mod retrieval_wire;
 #[cfg(feature = "service")]
 pub mod embedded;
 #[cfg(feature = "service")]
@@ -118,6 +122,8 @@ pub enum Opcode {
     Power = 14,
     /// Native jawncode one-call capability lookup (best capability plus plan).
     Jawncode = 15,
+    /// Native Guide/voice hybrid retrieval search.
+    Retrieval = 16,
 }
 
 impl Opcode {
@@ -138,6 +144,7 @@ impl Opcode {
             13 => Some(Opcode::Peer),
             14 => Some(Opcode::Power),
             15 => Some(Opcode::Jawncode),
+            16 => Some(Opcode::Retrieval),
             _ => None,
         }
     }
@@ -546,6 +553,16 @@ pub trait ServiceHandler {
         let _ = payload;
         Err(ServiceError::Unsupported(
             "jawncode lookup is not supported by this handler".to_string(),
+        ))
+    }
+    /// Run one native retrieval search body (see [`crate::retrieval_wire`]):
+    /// hybrid BM25 + quantized-vector hits with the Perl seam's structured
+    /// filters. Handlers without a native retrieval index refuse with
+    /// `SVC_UNSUPPORTED`.
+    fn retrieval(&mut self, payload: &[u8]) -> Result<Vec<u8>, ServiceError> {
+        let _ = payload;
+        Err(ServiceError::Unsupported(
+            "retrieval is not supported by this handler".to_string(),
         ))
     }
     /// Run one opaque signed peer envelope (JQPEER1 bytes) proxied from the
@@ -1014,6 +1031,13 @@ impl<H: ServiceHandler> ServiceCore<H> {
             },
             Opcode::Jawncode => match self.authenticated_payload(frame) {
                 Ok((_, body)) => match self.handler.jawncode(&body) {
+                    Ok(reply) => Ok(Frame::new(Opcode::Result, frame.request_id, reply)),
+                    Err(error) => Ok(self.error_frame(frame.request_id, &error)),
+                },
+                Err(error) => Ok(self.error_frame(frame.request_id, &error)),
+            },
+            Opcode::Retrieval => match self.authenticated_payload(frame) {
+                Ok((_, body)) => match self.handler.retrieval(&body) {
                     Ok(reply) => Ok(Frame::new(Opcode::Result, frame.request_id, reply)),
                     Err(error) => Ok(self.error_frame(frame.request_id, &error)),
                 },

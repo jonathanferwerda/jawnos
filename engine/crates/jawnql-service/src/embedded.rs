@@ -19,6 +19,7 @@ use std::path::Path;
 use jawnql_txn::durable::{DurableError, DurableOptions, DurableTxnStore};
 use jawnql_txn::{CommitId, Isolation};
 
+use crate::retrieval::{RetrievalStore, RETRIEVAL_INDEX};
 use crate::{HandlerStatus, ServiceError, ServiceHandler, MAX_PAYLOAD};
 
 /// Body tag for a read.
@@ -325,6 +326,20 @@ fn jawncode_manifest_jsonl(index: &crate::jawncode::JawncodeIndex) -> String {
         .join("\n")
 }
 
+/// The durable manifest collection holding every native retrieval row's JSONL.
+const RETRIEVAL_META: &str = "retrieval_index_meta";
+const RETRIEVAL_MANIFEST_KEY: &str = "rows";
+
+/// Run one `Opcode::Retrieval` search body over a native retrieval store.
+fn retrieval_search_body(
+    store: &RetrievalStore,
+    payload: &[u8],
+) -> Result<Vec<u8>, ServiceError> {
+    let request = crate::retrieval_wire::decode_retrieval_search(payload)?;
+    let items = store.search(&request)?;
+    Ok(crate::retrieval_wire::encode_retrieval_reply(&items))
+}
+
 /// An in-memory embedded handler: same wire bodies, no disk, for tests and
 /// the simulator.
 #[derive(Debug, Default)]
@@ -333,6 +348,7 @@ pub struct MemoryHandler {
     next_commit: u64,
     jawncode: crate::jawncode::JawncodeIndex,
     jawncode_fts: jawnql_fts::jawncode_fts::JawncodeFtsIndex,
+    retrieval: RetrievalStore,
 }
 
 /// Run one `Opcode::Jawncode` body over a capability index and its native
@@ -471,6 +487,21 @@ impl MemoryHandler {
     pub fn jawncode_index(&self) -> &crate::jawncode::JawncodeIndex {
         &self.jawncode
     }
+
+    /// Upsert one native retrieval row (the change-feed JSONL spelling).
+    pub fn retrieval_upsert_line(&mut self, line: &str) -> Result<(), ServiceError> {
+        self.retrieval.upsert_json_line(line)
+    }
+
+    /// Remove one native retrieval row by its `index:pointer` key.
+    pub fn retrieval_remove(&mut self, key: &str) -> bool {
+        self.retrieval.remove(key)
+    }
+
+    /// The native retrieval store (read-only).
+    pub fn retrieval_index(&self) -> &RetrievalStore {
+        &self.retrieval
+    }
 }
 
 impl ServiceHandler for MemoryHandler {
@@ -501,6 +532,11 @@ impl ServiceHandler for MemoryHandler {
                         .put_program_line(text)
                         .map_err(|e| ServiceError::Handler(e.to_string()))?;
                 }
+                if table == RETRIEVAL_INDEX {
+                    let text = std::str::from_utf8(&value)
+                        .map_err(|_| bad("retrieval_index row is not UTF-8 JSONL"))?;
+                    self.retrieval.upsert_json_line(text)?;
+                }
                 self.rows.insert((table, key), value);
             }
             Request::Delete { table, key } => {
@@ -509,6 +545,9 @@ impl ServiceHandler for MemoryHandler {
                 }
                 if table == JAWNCODE_PROGRAMS {
                     self.jawncode.remove_program(&key);
+                }
+                if table == RETRIEVAL_INDEX {
+                    self.retrieval.remove(&key);
                 }
                 self.rows.remove(&(table, key));
             }
@@ -532,6 +571,10 @@ impl ServiceHandler for MemoryHandler {
     fn jawncode(&mut self, payload: &[u8]) -> Result<Vec<u8>, ServiceError> {
         jawncode_body(&self.jawncode, &self.jawncode_fts, payload)
     }
+
+    fn retrieval(&mut self, payload: &[u8]) -> Result<Vec<u8>, ServiceError> {
+        retrieval_search_body(&self.retrieval, payload)
+    }
 }
 
 /// The storage-backed embedded handler: the durable MVCC store behind the
@@ -547,6 +590,7 @@ pub struct DurableHandler {
     commits: u64,
     jawncode: crate::jawncode::JawncodeIndex,
     jawncode_fts: jawnql_fts::jawncode_fts::JawncodeFtsIndex,
+    retrieval: RetrievalStore,
 }
 
 impl fmt::Debug for DurableHandler {
@@ -577,8 +621,10 @@ impl DurableHandler {
             commits: 0,
             jawncode: crate::jawncode::JawncodeIndex::new(),
             jawncode_fts: jawnql_fts::jawncode_fts::JawncodeFtsIndex::new(),
+            retrieval: RetrievalStore::new(),
         };
         handler.load_jawncode_index();
+        handler.load_retrieval_index();
         Ok(handler)
     }
 
@@ -646,6 +692,42 @@ impl DurableHandler {
         Ok(())
     }
 
+    /// Rebuild the native retrieval store from the durable
+    /// `retrieval_index_meta` manifest row (run on open).
+    fn load_retrieval_index(&mut self) {
+        let mut txn = self.store.begin(Isolation::Snapshot);
+        if let Some(bytes) = self.store.get(&mut txn, RETRIEVAL_META, RETRIEVAL_MANIFEST_KEY) {
+            if let Ok(text) = String::from_utf8(bytes) {
+                for line in text.lines() {
+                    if line.trim().is_empty() {
+                        continue;
+                    }
+                    let _ = self.retrieval.upsert_json_line(line);
+                }
+            }
+        }
+    }
+
+    /// Keep the native retrieval store in step with a committed
+    /// `retrieval_index` row (the change-feed Put/Delete).
+    fn apply_retrieval_commit(
+        &mut self,
+        key: &str,
+        value: Option<&[u8]>,
+    ) -> Result<(), ServiceError> {
+        match value {
+            Some(bytes) => {
+                let text = std::str::from_utf8(bytes)
+                    .map_err(|_| bad("retrieval_index row is not UTF-8 JSONL"))?;
+                self.retrieval.upsert_json_line(text)?;
+            }
+            None => {
+                self.retrieval.remove(key);
+            }
+        }
+        Ok(())
+    }
+
     /// Keep the capability registry and native index in step with a committed
     /// `jawncode_index` row (the change-feed Put/Delete).
     fn apply_jawncode_commit(
@@ -695,6 +777,34 @@ impl DurableHandler {
     /// The service-boundary capability index (read-only).
     pub fn jawncode_index(&self) -> &crate::jawncode::JawncodeIndex {
         &self.jawncode
+    }
+
+    /// Upsert one native retrieval row and rewrite the durable manifest.
+    pub fn retrieval_upsert_line(&mut self, line: &str) -> Result<(), ServiceError> {
+        let doc = crate::retrieval::RetrievalDoc::from_json_line(line)?;
+        self.retrieval.upsert(doc);
+        let manifest = self.retrieval.manifest_jsonl();
+        let mut txn = self.store.begin(Isolation::Snapshot);
+        self.store
+            .put(&mut txn, RETRIEVAL_META, RETRIEVAL_MANIFEST_KEY, manifest.into_bytes());
+        self.store.commit_txn(txn).map_err(map_durable)?;
+        Ok(())
+    }
+
+    /// Remove one native retrieval row by its `index:pointer` key.
+    pub fn retrieval_remove(&mut self, key: &str) -> bool {
+        let removed = self.retrieval.remove(key);
+        let manifest = self.retrieval.manifest_jsonl();
+        let mut txn = self.store.begin(Isolation::Snapshot);
+        self.store
+            .put(&mut txn, RETRIEVAL_META, RETRIEVAL_MANIFEST_KEY, manifest.into_bytes());
+        let _ = self.store.commit_txn(txn);
+        removed
+    }
+
+    /// The native retrieval store (read-only).
+    pub fn retrieval_index(&self) -> &RetrievalStore {
+        &self.retrieval
     }
 
     /// The underlying durable store (mutable).
@@ -1141,6 +1251,10 @@ impl ServiceHandler for DurableHandler {
         jawncode_body(&self.jawncode, &self.jawncode_fts, payload)
     }
 
+    fn retrieval(&mut self, payload: &[u8]) -> Result<Vec<u8>, ServiceError> {
+        retrieval_search_body(&self.retrieval, payload)
+    }
+
     fn commit(&mut self, payload: &[u8]) -> Result<u64, ServiceError> {
         let (table, key, value) = match decode_request(payload)? {
             Request::Put { table, key, value } => (table, key, Some(value)),
@@ -1167,6 +1281,12 @@ impl ServiceHandler for DurableHandler {
                 JAWNCODE_MANIFEST_KEY,
                 manifest.into_bytes(),
             );
+        }
+        if table == RETRIEVAL_INDEX {
+            self.apply_retrieval_commit(&key, value.as_deref())?;
+            let manifest = self.retrieval.manifest_jsonl();
+            self.store
+                .put(&mut txn, RETRIEVAL_META, RETRIEVAL_MANIFEST_KEY, manifest.into_bytes());
         }
         let id: CommitId = self.store.commit_txn(txn).map_err(map_durable)?;
         self.commits += 1;
@@ -2102,6 +2222,258 @@ mod tests {
             "handler Debug must not carry key material: {debug}"
         );
         drop(handler);
+        let _ = fs::remove_file(&path);
+    }
+
+    fn retrieval_doc(
+        index: &str,
+        pointer: &str,
+        uuid: &str,
+        app: &str,
+        kind: &str,
+        ts: i64,
+        title: &str,
+        text: &str,
+    ) -> crate::retrieval::RetrievalDoc {
+        crate::retrieval::RetrievalDoc {
+            index: index.to_string(),
+            pointer: pointer.to_string(),
+            uuid: uuid.to_string(),
+            app: app.to_string(),
+            kind: kind.to_string(),
+            action_kind: String::new(),
+            ts,
+            title: title.to_string(),
+            text: text.to_string(),
+            visibility: "house".to_string(),
+            vector: None,
+        }
+    }
+
+    #[test]
+    fn retrieval_opcode_serves_search_and_change_feed_commits_through_the_core() {
+        let mut core = ServiceCore::new(MemoryHandler::new(), 29);
+        let (session, token) = hello(&mut core);
+        let note = retrieval_doc(
+            "memory",
+            "note:u-1",
+            "u-1",
+            "notes",
+            "note",
+            1_700_000_000_000,
+            "Garden gate",
+            "the garden gate code is 4411",
+        );
+        let semantic = retrieval_doc(
+            "semantic",
+            "topic:garden",
+            "t-1",
+            "guide",
+            "doc",
+            0,
+            "Garden help",
+            "how to open the garden gate",
+        );
+        let mut private = retrieval_doc(
+            "memory",
+            "note:u-2",
+            "u-2",
+            "notes",
+            "note",
+            1_700_050_000_000,
+            "Private garden",
+            "hidden garden gate note",
+        );
+        private.visibility = "private".to_string();
+        for (i, doc) in [&note, &semantic, &private].into_iter().enumerate() {
+            let line = doc.to_json_line();
+            let frame = Frame::new(
+                Opcode::Commit,
+                2 + i as u32,
+                authenticated_body(
+                    session,
+                    &token,
+                    &encode_put(RETRIEVAL_INDEX, &doc.key(), line.as_bytes()),
+                ),
+            );
+            let reply = core.handle(&frame).unwrap();
+            assert_eq!(reply.opcode, Opcode::Result);
+        }
+
+        let mut request = crate::retrieval::RetrievalSearchRequest::new("garden gate");
+        request.index = Some("memory".to_string());
+        let reply = core
+            .handle(&Frame::new(
+                Opcode::Retrieval,
+                10,
+                authenticated_body(
+                    session,
+                    &token,
+                    &crate::retrieval_wire::encode_retrieval_search(&request),
+                ),
+            ))
+            .unwrap();
+        let hits = crate::retrieval_wire::decode_retrieval_reply(&reply.payload).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].pointer, "note:u-1");
+        assert_eq!(hits[0].index, "memory");
+
+        // include_private returns the private note too.
+        request.include_private = true;
+        let reply = core
+            .handle(&Frame::new(
+                Opcode::Retrieval,
+                11,
+                authenticated_body(
+                    session,
+                    &token,
+                    &crate::retrieval_wire::encode_retrieval_search(&request),
+                ),
+            ))
+            .unwrap();
+        let hits = crate::retrieval_wire::decode_retrieval_reply(&reply.payload).unwrap();
+        assert_eq!(hits.len(), 2);
+
+        // A delete commit removes the row from the native store.
+        let del = Frame::new(
+            Opcode::Commit,
+            12,
+            authenticated_body(
+                session,
+                &token,
+                &encode_delete(RETRIEVAL_INDEX, &note.key()),
+            ),
+        );
+        assert_eq!(core.handle(&del).unwrap().opcode, Opcode::Result);
+        let reply = core
+            .handle(&Frame::new(
+                Opcode::Retrieval,
+                13,
+                authenticated_body(
+                    session,
+                    &token,
+                    &crate::retrieval_wire::encode_retrieval_search(&request),
+                ),
+            ))
+            .unwrap();
+        let hits = crate::retrieval_wire::decode_retrieval_reply(&reply.payload).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].pointer, "note:u-2");
+    }
+
+    #[test]
+    fn durable_retrieval_index_persists_change_feed_rows_and_serves_search_after_reopen() {
+        let path = temp_path("retrieval");
+        let key = [7u8; 32];
+        let doc = retrieval_doc(
+            "memory",
+            "note:u-9",
+            "u-9",
+            "notes",
+            "note",
+            1_700_100_000_000,
+            "Lantern shed",
+            "the lantern shed key is in the drawer",
+        );
+        let request = crate::retrieval::RetrievalSearchRequest::new("lantern shed");
+        {
+            let mut core =
+                ServiceCore::new(DurableHandler::open_default(&path, &key).unwrap(), 31);
+            let (session, token) = hello(&mut core);
+            let line = doc.to_json_line();
+            let put = Frame::new(
+                Opcode::Commit,
+                2,
+                authenticated_body(
+                    session,
+                    &token,
+                    &encode_put(RETRIEVAL_INDEX, &doc.key(), line.as_bytes()),
+                ),
+            );
+            assert_eq!(core.handle(&put).unwrap().opcode, Opcode::Result);
+            let reply = core
+                .handle(&Frame::new(
+                    Opcode::Retrieval,
+                    3,
+                    authenticated_body(
+                        session,
+                        &token,
+                        &crate::retrieval_wire::encode_retrieval_search(&request),
+                    ),
+                ))
+                .unwrap();
+            let hits = crate::retrieval_wire::decode_retrieval_reply(&reply.payload).unwrap();
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].pointer, "note:u-9");
+        }
+
+        // Reopening rebuilds the store from the durable retrieval_index_meta
+        // manifest row.
+        {
+            let mut core =
+                ServiceCore::new(DurableHandler::open_default(&path, &key).unwrap(), 37);
+            let (session, token) = hello(&mut core);
+            let reply = core
+                .handle(&Frame::new(
+                    Opcode::Retrieval,
+                    2,
+                    authenticated_body(
+                        session,
+                        &token,
+                        &crate::retrieval_wire::encode_retrieval_search(&request),
+                    ),
+                ))
+                .unwrap();
+            let hits = crate::retrieval_wire::decode_retrieval_reply(&reply.payload).unwrap();
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].pointer, "note:u-9");
+
+            let del = Frame::new(
+                Opcode::Commit,
+                3,
+                authenticated_body(
+                    session,
+                    &token,
+                    &encode_delete(RETRIEVAL_INDEX, &doc.key()),
+                ),
+            );
+            assert_eq!(core.handle(&del).unwrap().opcode, Opcode::Result);
+            let reply = core
+                .handle(&Frame::new(
+                    Opcode::Retrieval,
+                    4,
+                    authenticated_body(
+                        session,
+                        &token,
+                        &crate::retrieval_wire::encode_retrieval_search(&request),
+                    ),
+                ))
+                .unwrap();
+            assert!(crate::retrieval_wire::decode_retrieval_reply(&reply.payload)
+                .unwrap()
+                .is_empty());
+        }
+
+        // The delete is durable: a third open has no row.
+        {
+            let mut core =
+                ServiceCore::new(DurableHandler::open_default(&path, &key).unwrap(), 41);
+            let (session, token) = hello(&mut core);
+            let reply = core
+                .handle(&Frame::new(
+                    Opcode::Retrieval,
+                    2,
+                    authenticated_body(
+                        session,
+                        &token,
+                        &crate::retrieval_wire::encode_retrieval_search(&request),
+                    ),
+                ))
+                .unwrap();
+            assert!(crate::retrieval_wire::decode_retrieval_reply(&reply.payload)
+                .unwrap()
+                .is_empty());
+        }
         let _ = fs::remove_file(&path);
     }
 }

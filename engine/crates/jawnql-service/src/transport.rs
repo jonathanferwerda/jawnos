@@ -424,6 +424,21 @@ impl<S: Read + Write> Client<S> {
             .map_err(|e| TransportError::Io(e.to_string()))
     }
 
+    /// Run a native Guide/voice retrieval search over `Opcode::Retrieval`:
+    /// hybrid BM25 + quantized-vector hits with the seam's structured filters.
+    pub fn retrieval_search(
+        &mut self,
+        session: u64,
+        token: &[u8],
+        request: &crate::retrieval::RetrievalSearchRequest,
+    ) -> Result<Vec<crate::retrieval::RetrievalItem>, TransportError> {
+        let body = crate::retrieval_wire::encode_retrieval_search(request);
+        let (_, reply) = self.send(Opcode::Retrieval, authenticated_body(session, token, &body))?;
+        let payload = Self::expect_result(reply)?.payload;
+        crate::retrieval_wire::decode_retrieval_reply(&payload)
+            .map_err(|e| TransportError::Io(e.to_string()))
+    }
+
     /// Report a power change to the running daemon; returns the resolved
     /// cache policy after the foreground controller resized the adaptive cache
     /// and rewrote its state file.

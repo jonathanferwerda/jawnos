@@ -106,6 +106,10 @@ impl<H: ServiceHandler> ServiceHandler for PeerHandler<H> {
         self.inner.jawncode(payload)
     }
 
+    fn retrieval(&mut self, payload: &[u8]) -> Result<Vec<u8>, ServiceError> {
+        self.inner.retrieval(payload)
+    }
+
     fn peer_envelope(&mut self, payload: &[u8]) -> Result<Vec<u8>, ServiceError> {
         match self.peer.as_mut() {
             Some(peer) => peer.handle_request(payload).map_err(map_repl_error),

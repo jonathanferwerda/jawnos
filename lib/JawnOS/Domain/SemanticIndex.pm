@@ -433,6 +433,142 @@ sub jawnql_retrieval_service_get {
 	return ref $JAWNQL_RETRIEVAL_SERVICE eq 'CODE' ? $JAWNQL_RETRIEVAL_SERVICE : undef;
 }
 
+# --- native jawnql retrieval socket bridge (slice 11, job 00001030) ------
+#
+# The service-side retrieval body (engine/crates/jawnql-service: Opcode::Retrieval
+# = 16 over jawnql_fts::RetrievalIndex) is bridged into this seam by a coderef
+# installed with jawnql_retrieval_service_set, mirroring the jawncode socket
+# bridge. The bridge speaks the jawnqld local socket over DBD::JawnQL and
+# returns raw match items in the local index query shape so each seam's own
+# pointer item builder normalizes them (and the seam still re-reads every
+# pointer live). No socket configured, or a socket that refuses/errors -> the
+# coderef returns undef and the local index answers as before.
+
+our %JAWNQL_RETRIEVAL_CONN;
+our $JAWNQL_RETRIEVAL_AUTO_CHECKED = 0;
+
+# The jawnqld local socket the native retrieval bridge speaks to: opts
+# socket, misc/minion_jawnql_socket, else JAWNQL_SOCKET (empty when none).
+sub jawnql_retrieval_socket_path {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $socket = $opts->{'socket'};
+	if (!defined $socket || ref $socket || !length "$socket") {
+		$socket = eval { &subs::setting_grabber({ app => 'misc', setting => 'minion_jawnql_socket' }) };
+	}
+	if ((!defined $socket || ref $socket || !length "$socket") && defined $ENV{'JAWNQL_SOCKET'}) {
+		$socket = $ENV{'JAWNQL_SOCKET'};
+	}
+	return (defined $socket && !ref $socket && length "$socket") ? "$socket" : '';
+}
+
+sub _jawnql_retrieval_conn {
+	my ($socket) = @_;
+	return undef unless defined $socket && length $socket;
+	my $key = $$ . ':' . $socket;
+	my $dbh = $JAWNQL_RETRIEVAL_CONN{$key};
+	if ($dbh) {
+		my $alive = eval { $dbh->ping };
+		return $dbh if $alive;
+	}
+	delete $JAWNQL_RETRIEVAL_CONN{$key};
+	my $conn = eval {
+		require DBI;
+		require DBD::JawnQL;
+		DBI->connect('dbi:JawnQL:socket=' . $socket, '', '', { RaiseError => 1, PrintError => 0 });
+	};
+	return undef unless $conn;
+	$JAWNQL_RETRIEVAL_CONN{$key} = $conn;
+	return $conn;
+}
+
+# Turn native retrieval hits into raw match items in the local index query
+# shape so each seam's own pointer item builder normalizes them unchanged.
+sub jawnql_retrieval_items {
+	my ($index, $hits) = @_;
+	my @items;
+	for my $hit ( @{ ref $hits eq 'ARRAY' ? $hits : [] } ) {
+		next unless ref $hit eq 'HASH';
+		my $idx = (defined $hit->{'index'} && length "$hit->{'index'}")
+			? "$hit->{'index'}" : (defined $index ? "$index" : '');
+		my $pointer = defined $hit->{'pointer'} ? "$hit->{'pointer'}" : '';
+		my $kind = defined $hit->{'kind'} ? "$hit->{'kind'}" : '';
+		my $title = defined $hit->{'title'} ? "$hit->{'title'}" : '';
+		my %item = (
+			index => $idx, pointer => $pointer, id => $pointer,
+			uuid => ($hit->{'uuid'} // ''), app => ($hit->{'app'} // ''),
+			kind => $kind, source => $kind,
+			action_kind => ($hit->{'action_kind'} // ''),
+			ts => 0 + ($hit->{'ts'} || 0),
+			title => $title, name => $title, topic => (length $title ? $title : $pointer),
+			excerpt => ($hit->{'excerpt'} // ''),
+			score => 0 + ($hit->{'score'} || 0),
+			bm25 => $hit->{'bm25'}, vector => $hit->{'vector'},
+		);
+		if ($idx eq 'code' && $kind ne 'job' && $kind ne 'message'
+			&& $pointer =~ /^(.*):(\d+)-(\d+)$/) {
+			@item{qw(path start end)} = ($1, 0 + $2, 0 + $3);
+			$item{'id'} = '';
+		}
+		push @items, \%item;
+	}
+	return \@items;
+}
+
+# One native retrieval query over the jawnqld socket: returns raw match items
+# (for the seam's builders) or undef when the socket is absent/unreachable.
+sub jawnql_retrieval_socket_query {
+	my ($socket, $index, $text, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $dbh = &_jawnql_retrieval_conn($socket);
+	return undef unless $dbh;
+	my $kind = defined $opts->{'type'} ? $opts->{'type'}
+		: defined $opts->{'kind'} ? $opts->{'kind'} : undef;
+	my $text_ok = (defined $text && !ref $text) ? "$text" : '';
+	my $uuid = (defined $opts->{'uuid'} && !ref $opts->{'uuid'} && length "$opts->{'uuid'}") ? "$opts->{'uuid'}" : undef;
+	my $app = (defined $opts->{'app'} && !ref $opts->{'app'} && length "$opts->{'app'}") ? "$opts->{'app'}" : undef;
+	my $kfilter = (defined $kind && !ref $kind && length "$kind") ? "$kind" : undef;
+	my $action = (defined $opts->{'action_kind'} && !ref $opts->{'action_kind'} && length "$opts->{'action_kind'}") ? "$opts->{'action_kind'}" : undef;
+	my $from_ms = (defined $opts->{'from'} && !ref $opts->{'from'} && "$opts->{'from'}" =~ /^-?\d+$/) ? 0 + $opts->{'from'} : undef;
+	my $to_ms = (defined $opts->{'to'} && !ref $opts->{'to'} && "$opts->{'to'}" =~ /^-?\d+$/) ? 0 + $opts->{'to'} : undef;
+	my $limit = (defined $opts->{'limit'} && !ref $opts->{'limit'} && $opts->{'limit'} > 0) ? int($opts->{'limit'}) : 10;
+	my %request = (
+		index => (defined $index && !ref $index && length "$index") ? "$index" : undef,
+		text => $text_ok, uuid => $uuid, app => $app, kind => $kfilter,
+		action_kind => $action, from_ms => $from_ms, to_ms => $to_ms,
+		include_private => $opts->{'include_private'} ? 1 : 0,
+		vector => (ref $opts->{'vector'} eq 'ARRAY' ? [ map { 0 + $_ } @{ $opts->{'vector'} } ] : undef),
+		limit => $limit,
+	);
+	my $hits = eval { $dbh->func(\%request, 'jawnql_retrieval_search') };
+	return undef if $@ || ref $hits ne 'ARRAY';
+	return &jawnql_retrieval_items($index, $hits);
+}
+
+# Install the native jawnql retrieval bridge into the seam when a jawnqld
+# socket is configured; returns 1 when installed, 0 otherwise.
+sub jawnql_retrieval_socket_install {
+	my (%opts) = @_;
+	my $socket = &jawnql_retrieval_socket_path(\%opts);
+	return 0 unless length $socket;
+	my $code = sub {
+		my ($op, $index, $text, %rest) = @_;
+		return undef unless defined $op && $op eq 'retrieve';
+		return &jawnql_retrieval_socket_query($socket, $index, $text, \%rest);
+	};
+	return &jawnql_retrieval_service_set($code);
+}
+
+# Lazily install the bridge once per process when a jawnqld socket is
+# configured, so a running house uses the native retrieval body without an
+# explicit install call. No socket configured -> the local index answers.
+sub jawnql_retrieval_socket_auto {
+	return 1 if $JAWNQL_RETRIEVAL_AUTO_CHECKED;
+	$JAWNQL_RETRIEVAL_AUTO_CHECKED = 1;
+	return 0 if ref &jawnql_retrieval_service_get() eq 'CODE';
+	return &jawnql_retrieval_socket_install();
+}
+
 sub retrieval_filter_items {
 	my ($items, $filters) = @_;
 	$filters = {} unless ref $filters eq 'HASH';
@@ -487,6 +623,7 @@ sub retrieval_service_query {
 	my ($index, $text, $opts, $builder) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
 	return undef if $opts->{'no_service'};
+	&jawnql_retrieval_socket_auto() unless ref $opts->{'service'} eq 'CODE';
 	my $service = ref $opts->{'service'} eq 'CODE'
 		? $opts->{'service'} : &jawnql_retrieval_service_get();
 	return undef unless ref $service eq 'CODE';

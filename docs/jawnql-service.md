@@ -118,6 +118,7 @@ splits. Every reply echoes the request id.
 | `Peer` | 13 | request | Opaque signed peer envelope (`JQPEER1` bytes) proxied from the signed peer edge. |
 | `Power` | 14 | request | Report a runtime power change to the foreground controller; reply `[u64 cache_bytes][u8 maintenance_allowed][u8 interactive_compression]`. Body: `[u16 spec_len][utf8 power spec]` (`mains`/`ac`, `charging`, `battery`, `battery:<percent>`), using the `--power` spelling. Refused with `SVC_UNSUPPORTED` when the daemon has no foreground controller (started without `--state-file`). |
 | `Jawncode` | 15 | request | Native jawncode one-call capability lookup (best capability plus compiled plan); body `[u8 version=1][u8 op=1][u16 query_len][query][u8 flags][optional surface][optional app][optional f32 vector][u32 limit]`; reply `[u8 found]` or `[u8 1][u16 name_len][name][i64 score][u16 canonical_len][canonical][u16 ir_len][ir]`. See `engine/crates/jawnql-service/src/jawncode_wire.rs`. |
+| `Retrieval` | 16 | request | Native Guide/voice hybrid retrieval search (BM25 + quantized vector + structured filters); body `[u8 version=1][u8 op=1][u16 flags][u16 text_len][text][optional index/uuid/app/kind/action_kind/f32 vector/i64 from/to][u32 limit]`; reply `[u8 ok=1][u32 count]` then per hit index/pointer/uuid/app/kind/action_kind/ts/title/excerpt/score/bm25/vector. See `engine/crates/jawnql-service/src/retrieval_wire.rs`. |
 
 Every request except `Hello` prefixes its body with `u64 session_id` and the
 16-byte token. A missing or wrong token is `SVC_UNAUTHORIZED`; a handler
@@ -258,14 +259,33 @@ These bodies are after the auth prefix.
   `jawncode_programs` collection (key = program name, value = the canonical
   `(program-def …)` line) upserts/removes the program and rewrites the durable
   `jawncode_programs_meta` manifest (`rows`), rebuilt on open.
-  `jawncode_wire.rs` codecs for lookup, read and program, and
-  `jawnql_jawncode_lookup`/`jawnql_jawncode_read`/`jawnql_jawncode_program`),
-  and `AgentTools.pm` installs the one-call lookup bridge lazily when
-  `misc/minion_jawnql_socket` or `JAWNQL_SOCKET` is set, with
-  `jawncode_index_read`/`jawncode_index_program` and the
-  `guide_capability_read`/`guide_capability_program` entries falling back to
-  the local snapshot or compiled-program VM when the daemon is absent,
-  declines or errors.
+  The Perl `DBD::JawnQL` client also speaks the read/program ops
+  (`jawnql_jawncode_read`/`jawnql_jawncode_program`), and `AgentTools.pm`
+  exposes `jawncode_index_read`/`jawncode_index_program` plus the
+  `guide_capability_read`/`guide_capability_program` entries with the local
+  snapshot or compiled-program VM fallback.
+- **Retrieval (`Retrieval` opcode):** the native Guide/voice retrieval
+  body: a hybrid BM25 + quantized-vector search over the service
+  `RetrievalStore` (`retrieval.rs`: `jawnql_fts::RetrievalIndex` plus the
+  `index:pointer` document map, structured filters uuid/app/kind/
+  action_kind/from/to epoch ms, `include_private` and the `index` selector
+  memory/code/semantic). Request
+  `[u8 version=1][u8 op=1][u16 flags][u16 text_len][text]` then the flagged
+  optional `index`, `uuid`, `app`, `kind`, `action_kind`, `i64 from_ms`,
+  `i64 to_ms`, `u32 dim | f32*` and trailing `[u32 limit]`. Reply
+  `[u8 ok=1][u32 count]` then per hit six length-prefixed u16 strings
+  (index, pointer, uuid, app, kind, action_kind), `i64 ts`, title and
+  excerpt strings, `f64 score`, an optional `f64 bm25` and an optional
+  `f64 vector` (each preceded by a 0/1 flag). Documents enter through the
+  change-feed collection `retrieval_index` as one deterministic JSONL line
+  per doc keyed `index:pointer` (keys action_kind, app, index, kind,
+  pointer, text, title, ts, uuid, vector, visibility); the durable handler
+  keeps a `retrieval_index_meta` manifest (`rows`) and rebuilds the store
+  on open. Private docs are excluded unless `include_private`, sealed and
+  tombstoned never; the Perl seam still re-reads every pointer live.
+  `ServiceHandler::retrieval` has an `SVC_UNSUPPORTED` default and
+  `PeerHandler` forwards it; the transport client exposes
+  `Client::retrieval_search`.
 - **Power (`Power` opcode):** `[u16 spec_len][utf8 power spec]` using the
   `--power` spelling (`mains`/`ac`, `charging`, `battery`, `battery:<percent>`).
   The core calls the foreground controller: resizes the adaptive cache,
