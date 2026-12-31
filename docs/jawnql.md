@@ -592,6 +592,25 @@ Additive only; no `engine/crates/jawnql-storage` edits. Tests:
 `jawncode_fts::tests` (upsert/replace by name, app filter, remove, vector
 ranking).
 
+**Slice 13 native jawncode index wiring (2026-12-30, job 00000993).**
+`jawnql-fts::jawncode_fts::JawncodeFtsIndex` now upserts the
+service-boundary document shape (`upsert_fields`), imports the
+emitter/change-feed JSONL rows (`apply_jsonl`) and compiles the four
+checked-in `perl/gb` registry sources (`apply_registry_sources`, the
+`scripts/jawncode_emit_registry.pl` inputs), and folds natural-language
+lookups into quoted OR terms (`folded_or_query`) so partial term overlap
+scores like the registry search. `jawnql-service::jawncode::JawncodeIndex`
+persists its `documents()` into that native FTS/vector index
+(`sync_native`/`sync_native_with_vectors`/`native_index`), keeps it in step
+with change-feed upserts/deletes (`apply_jsonl_native`/`remove_native`) and
+serves the Guide/voice one-call lookup over it (`lookup_best_native`,
+surface/app/vector aware); `CapabilityRegistry::hit` exposes a row's
+compiled plan by name. `jawnql-service` depends on `jawnql-fts` for that
+native index. Tests: crate tests in
+`jawnql-fts`/`jawnql-service`/`jawnql-jawncode`, `t/jawnql-jawncode.t`.
+Partial slice-13 progress: executing compiled read capabilities/program
+steps and the socket/FFI bridge remain.
+
 **Slice 13 native-row importer — `from_json_line`/`apply_jsonl` (2026-12-30,
 job 00000786, partial; branch `agent/jawnql-jawncode-importer`).**
 `jawnql_jawncode::CapabilityIndexRow::from_json_line` parses the emitter/change-feed

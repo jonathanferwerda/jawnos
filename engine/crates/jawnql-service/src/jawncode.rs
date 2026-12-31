@@ -8,6 +8,8 @@
 use jawnql_jawncode::{
     CapabilityIndexRow, CapabilityRegistry, FtsFields, JawncodeError, RegistryHit,
 };
+#[cfg(feature = "service")]
+use jawnql_fts::jawncode_fts::JawncodeFtsIndex;
 
 /// One capability's FTS/vector index document at the service boundary: the
 /// stable key (capability name), the FTS mirror fields and the folded
@@ -126,6 +128,99 @@ impl JawncodeIndex {
     ) -> Vec<RegistryHit> {
         self.registry.search(query, surface, app, limit)
     }
+
+    /// Remove a capability by name from the registry (the change-feed delete).
+    pub fn remove(&mut self, name: &str) -> bool {
+        self.registry.remove(name)
+    }
+
+    /// Persist every capability's FTS/vector document into the native
+    /// `jawncode_index_fts` index (upsert by capability name).
+    #[cfg(feature = "service")]
+    pub fn sync_native(&self, fts: &mut JawncodeFtsIndex) {
+        self.sync_native_with_vectors(fts, |_| None);
+    }
+
+    /// Like [`Self::sync_native`], deriving an optional dense vector for each
+    /// document so vector rows are stored beside the FTS fields.
+    #[cfg(feature = "service")]
+    pub fn sync_native_with_vectors<F>(&self, fts: &mut JawncodeFtsIndex, vector_for: F)
+    where
+        F: Fn(&JawncodeIndexDocument) -> Option<Vec<f32>>,
+    {
+        for document in self.documents() {
+            let vector = vector_for(&document);
+            fts.upsert_fields(
+                &document.name,
+                &document.fts,
+                &document.search_text,
+                vector.as_deref(),
+            );
+        }
+    }
+
+    /// A fresh native FTS/vector index over the current capabilities.
+    #[cfg(feature = "service")]
+    pub fn native_index(&self) -> JawncodeFtsIndex {
+        let mut fts = JawncodeFtsIndex::new();
+        self.sync_native(&mut fts);
+        fts
+    }
+
+    /// Import a JSONL batch of native rows (the emitter/change-feed spelling)
+    /// and persist them into the native FTS/vector index.
+    #[cfg(feature = "service")]
+    pub fn apply_jsonl_native(
+        &mut self,
+        text: &str,
+        fts: &mut JawncodeFtsIndex,
+    ) -> Result<usize, JawncodeError> {
+        let applied = self.apply_jsonl(text)?;
+        self.sync_native(fts);
+        Ok(applied)
+    }
+
+    /// Remove a capability from both the registry and the native FTS/vector
+    /// index (the change-feed delete).
+    #[cfg(feature = "service")]
+    pub fn remove_native(&mut self, name: &str, fts: &mut JawncodeFtsIndex) -> bool {
+        let removed = self.registry.remove(name);
+        let was_indexed = fts.remove(name);
+        removed || was_indexed
+    }
+
+    /// The Guide/voice one-call lookup served over the native FTS/vector
+    /// index: the best indexed capability (with its compiled plan) for
+    /// `query`, optionally filtered by `surface`/`app` and ranked with a dense
+    /// `vector`.
+    #[cfg(feature = "service")]
+    pub fn lookup_best_native(
+        &self,
+        fts: &JawncodeFtsIndex,
+        query: &str,
+        surface: Option<&str>,
+        app: Option<&str>,
+        vector: Option<&[f32]>,
+    ) -> Option<RegistryHit> {
+        let mut retrieval = jawnql_fts::RetrievalQuery::new(&jawnql_fts::jawncode_fts::folded_or_query(query));
+        retrieval.app = app.map(str::to_string);
+        retrieval.vector = vector.map(|values| values.to_vec());
+        retrieval.limit = usize::MAX / 4;
+        let hits = fts.search(&retrieval).ok()?;
+        for hit in hits {
+            let Some(mut row_hit) = self.registry.hit(&hit.uuid) else {
+                continue;
+            };
+            if let Some(surface) = surface {
+                if !row_hit.row.surfaces.iter().any(|name| name == surface) {
+                    continue;
+                }
+            }
+            row_hit.score = (hit.score * 100.0).round() as i64;
+            return Some(row_hit);
+        }
+        None
+    }
 }
 
 #[cfg(test)]
@@ -217,5 +312,49 @@ mod tests {
         assert!(index.is_empty());
         assert!(index.document("mailbox_count_threads").is_none());
         assert!(index.documents().is_empty());
+    }
+
+    #[cfg(feature = "service")]
+    #[test]
+    fn native_index_persists_documents_and_serves_lookup_best() {
+        let mut index = JawncodeIndex::from_sources(&[SOURCE]).unwrap();
+        let fts = index.native_index();
+        assert_eq!(fts.len(), 1);
+        let hit = index
+            .lookup_best_native(
+                &fts,
+                "how many threads in my inbox",
+                Some("voice"),
+                None,
+                None,
+            )
+            .expect("native lookup hit");
+        assert_eq!(hit.row.name, "mailbox_count_threads");
+        assert!(hit.plan.to_canonical().contains("mailbox_count_threads"));
+        assert!(index
+            .lookup_best_native(&fts, "how many threads", None, Some("notes"), None)
+            .is_none());
+
+        // The emitter/change-feed JSONL importer populates both the registry
+        // and the native FTS/vector index.
+        let line = index
+            .registry()
+            .get("mailbox_count_threads")
+            .unwrap()
+            .to_json_line();
+        let mut imported = JawncodeIndex::new();
+        let mut imported_fts = JawncodeFtsIndex::new();
+        assert_eq!(imported.apply_jsonl_native(&line, &mut imported_fts).unwrap(), 1);
+        assert_eq!(imported_fts.len(), 1);
+        assert!(imported
+            .lookup_best_native(&imported_fts, "count threads", None, None, None)
+            .is_some());
+
+        // Change-feed delete drops the capability from both.
+        assert!(imported.remove_native("mailbox_count_threads", &mut imported_fts));
+        assert!(imported_fts.is_empty());
+        assert!(imported
+            .lookup_best_native(&imported_fts, "count threads", None, None, None)
+            .is_none());
     }
 }

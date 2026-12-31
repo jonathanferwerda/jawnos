@@ -1525,6 +1525,17 @@ impl CapabilityRegistry {
         self.entries.get(name).map(|(row, _, _)| row)
     }
 
+    /// The registry hit (score 0) for one capability by name, with its
+    /// compiled plan, without running a search. Used when retrieval picks the
+    /// capability from the native FTS/vector index by name.
+    pub fn hit(&self, name: &str) -> Option<RegistryHit> {
+        self.entries.get(name).map(|(row, plan, _)| RegistryHit {
+            score: 0,
+            row: row.clone(),
+            plan: plan.clone(),
+        })
+    }
+
     /// The compiled plan for one name, when stored.
     pub fn plan(&self, name: &str) -> Option<&CapabilityDef> {
         self.entries.get(name).map(|(_, def, _)| def)

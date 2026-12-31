@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-jawncode/ engine/crates/jawnql-jawncode/src/lib.rs lib/JawnOS/Domain/CapabilityLang.pm lib/JawnOS/Domain/JawncodeVm.pm lib/JawnOS/Domain/JawncodeTick.pm perl/gb/app_actions.jawncode perl/gb/guide_tools.jawncode perl/gb/coding_tools.jawncode perl/gb/capability_policy.jawncode t/fixtures/jawnql-jawncode-golden.jawncode t/fixtures/jawnql-jawncode-golden.canonical t/fixtures/jawnql-jawncode-emitted.canonical t/fixtures/jawnql-jawncode-index.jawncode t/fixtures/jawnql-jawncode-index.jsonl t/fixtures/jawnql-jawncode-vm.jawncode t/fixtures/jawnql-jawncode-vm.canonical t/fixtures/jawnql-jawncode-vm-cases.txt t/fixtures/jawnql-jawncode-registry.jawncode t/fixtures/jawnql-jawncode-registry.txt t/fixtures/jawnql-jawncode-tick-cases.txt t/fixtures/jawnql-jawncode-programs.jawncode t/fixtures/jawnql-jawncode-programs.canonical
+# tests-for: engine/crates/jawnql-jawncode/ engine/crates/jawnql-jawncode/src/lib.rs engine/crates/jawnql-fts/src/jawncode_fts.rs engine/crates/jawnql-service/src/jawncode.rs lib/JawnOS/Domain/CapabilityLang.pm lib/JawnOS/Domain/JawncodeVm.pm lib/JawnOS/Domain/JawncodeTick.pm perl/gb/app_actions.jawncode perl/gb/guide_tools.jawncode perl/gb/coding_tools.jawncode perl/gb/capability_policy.jawncode t/fixtures/jawnql-jawncode-golden.jawncode t/fixtures/jawnql-jawncode-golden.canonical t/fixtures/jawnql-jawncode-emitted.canonical t/fixtures/jawnql-jawncode-index.jawncode t/fixtures/jawnql-jawncode-index.jsonl t/fixtures/jawnql-jawncode-vm.jawncode t/fixtures/jawnql-jawncode-vm.canonical t/fixtures/jawnql-jawncode-vm-cases.txt t/fixtures/jawnql-jawncode-registry.jawncode t/fixtures/jawnql-jawncode-registry.txt t/fixtures/jawnql-jawncode-tick-cases.txt t/fixtures/jawnql-jawncode-programs.jawncode t/fixtures/jawnql-jawncode-programs.canonical
 # covers:    jawnql slice 13 (job 723) part 1: the s-expression reader
 #            (; comments, strings, :keywords, $vars, quasiquote), the
 #            defmacro expander (collected-first, duplicate refusal,
@@ -117,6 +117,17 @@ like($lib, qr/pub fn search_terms\(/, 'term search is public');
 like($lib, qr/pub fn lookup_best\(/, 'the one-call lookup is public');
 like($lib, qr/pub fn to_fts_fields\(/, 'the FTS field serializer is public');
 like($lib, qr/pub fn search_text\(/, 'the search-text serializer is public');
+my $native_fts = slurp("$root/engine/crates/jawnql-fts/src/jawncode_fts.rs");
+like($native_fts, qr/pub fn upsert_fields\(/, 'the native jawncode index upserts FTS fields by name');
+like($native_fts, qr/pub fn apply_jsonl\(/, 'the native jawncode index imports emitter/change-feed JSONL rows');
+like($native_fts, qr/pub fn apply_registry_sources\(/, 'the native jawncode index compiles emitted registry sources');
+like($native_fts, qr/pub fn folded_or_query\(/, 'natural query folding into OR terms is public');
+like($native_fts, qr/jsonl_and_registry_sources_import_into_the_native_index/, 'the native jawncode importer test is pinned');
+my $service_jawncode = slurp("$root/engine/crates/jawnql-service/src/jawncode.rs");
+like($service_jawncode, qr/pub fn sync_native\(/, 'the service persists documents into the native index');
+like($service_jawncode, qr/pub fn lookup_best_native\(/, 'the service serves lookup_best over the native index');
+like($service_jawncode, qr/pub fn apply_jsonl_native\(/, 'the service imports JSONL rows natively');
+like($service_jawncode, qr/native_index_persists_documents_and_serves_lookup_best/, 'the service native index test is pinned');
 like($lib, qr/registry_cases_match_shared_expectations/, 'the registry cases are exercised in Rust');
 like($lib, qr/whole_registry_lookup_best_returns_plan/, 'the whole-registry one-call lookup is exercised in Rust');
 like($lib, qr/pub struct ProgramDef/, 'the compiled program type is public');

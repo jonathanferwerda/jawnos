@@ -778,9 +778,8 @@ example utterance texts; their slot args ride inside `ir`).
 `to_json_line()` is the deterministic sorted-key JSONL spelling pinned
 by `t/fixtures/jawnql-jawncode-index.{jawncode,jsonl}`. The
 `name`/`words`/`desc`/`app`/`grp`/`surfaces` fields are exactly the
-`jawncode_index_fts` columns, so the FTS/vector rows derive from the
-same values once the slice 5/6 crates land; until then nothing in
-`jawnql-service` or `jawnql-fts` is touched.
+`jawncode_index_fts` columns, and `JawncodeFtsIndex` now indexes those values
+natively (see the native-index wiring note below).
 
 `CapabilityRegistry` is the in-process store behind that split: rows and
 their compiled plans keyed by name (upsert replaces, the change-feed
@@ -807,6 +806,23 @@ their owners and not done in this crate; the exact remainder is
 named in `docs/jawnql.md` decision 24. The one-call lookup over the
 whole emitted registry (339 rows) is pinned by
 `whole_registry_lookup_best_returns_plan` in the crate tests.
+
+**Native index and service wiring (job 00000993).** `jawnql-fts`
+`JawncodeFtsIndex` persists the capability rows in the native
+`jawncode_index_fts` retrieval index by capability name: `upsert_fields`
+(the service-boundary document shape, built on `to_fts_fields()` and
+`search_text()`), `apply_jsonl` for the emitter/change-feed JSONL spelling,
+`apply_registry_sources` for the checked-in `perl/gb` sources that
+`scripts/jawncode_emit_registry.pl` compiles, `remove` by name and
+`folded_or_query` for natural-language lookup terms. `jawnql-service`
+`JawncodeIndex` wires the registry to that index: `sync_native` /
+`sync_native_with_vectors` / `native_index` persist `documents()`,
+`apply_jsonl_native` and `remove_native` keep it in step with change-feed
+rows, and `lookup_best_native` serves the Guide/voice one-call
+best-capability-plus-plan lookup over the native index with surface/app/
+vector filters; `CapabilityRegistry::hit` returns a row's compiled plan by
+name. `jawnql-service` depends on `jawnql-fts` for that native index.
+Pinned by the crate tests and `t/jawnql-jawncode.t`.
 
 The same pipeline is pinned separately by
 `scripts/jawncode_emit_registry.pl`: the checked-in

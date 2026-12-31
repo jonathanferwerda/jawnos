@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use jawnql_jawncode::CapabilityIndexRow;
+use jawnql_jawncode::{CapabilityIndexRow, FtsFields, JawncodeError};
 
 use crate::{
     DocId, DocMeta, FtsError, RetrievalHit, RetrievalIndex, RetrievalQuery, Visibility,
@@ -48,20 +48,33 @@ impl JawncodeFtsIndex {
     /// Upsert one capability row's FTS fields (and optional dense vector) under
     /// its name; a repeated name replaces the indexed document in place.
     pub fn upsert(&mut self, row: &CapabilityIndexRow, vector: Option<&[f32]>) -> DocId {
-        let doc_id = match self.ids.get(&row.name) {
+        let fts = row.to_fts_fields();
+        let search = row.search_text();
+        self.upsert_fields(&row.name, &fts, &search, vector)
+    }
+
+    /// Upsert one capability's FTS mirror fields and folded search text under
+    /// its name (the service-boundary `JawncodeIndexDocument` shape), replacing
+    /// an existing document in place; optional dense vector.
+    pub fn upsert_fields(
+        &mut self,
+        name: &str,
+        fts: &FtsFields,
+        search_text: &str,
+        vector: Option<&[f32]>,
+    ) -> DocId {
+        let doc_id = match self.ids.get(name) {
             Some(id) => *id,
             None => {
                 let id = self.next_id;
                 self.next_id += 1;
-                self.ids.insert(row.name.clone(), id);
+                self.ids.insert(name.to_string(), id);
                 id
             }
         };
-        let fts = row.to_fts_fields();
-        let search = row.search_text();
         let meta = DocMeta {
-            uuid: row.name.clone(),
-            app: row.app.clone(),
+            uuid: name.to_string(),
+            app: fts.app.clone(),
             doc_type: "jawncode".to_string(),
             time_ms: 0,
             visibility: Visibility::House,
@@ -73,10 +86,39 @@ impl JawncodeFtsIndex {
             fts.app.as_str(),
             fts.grp.as_str(),
             fts.surfaces.as_str(),
-            search.as_str(),
+            search_text,
         ];
         self.retrieval.add(doc_id, meta, &fields, vector);
         doc_id
+    }
+
+    /// Import a JSONL batch of native index rows (the emitter/change-feed
+    /// spelling from `CapabilityIndexRow::to_json_line`), upserting each by
+    /// capability name; blank lines are ignored.
+    pub fn apply_jsonl(&mut self, text: &str) -> Result<usize, JawncodeError> {
+        let mut applied = 0usize;
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            let row = CapabilityIndexRow::from_json_line(line)?;
+            self.upsert(&row, None);
+            applied += 1;
+        }
+        Ok(applied)
+    }
+
+    /// Compile registry sources (the checked-in `perl/gb/*.jawncode` files
+    /// that `scripts/jawncode_emit_registry.pl` compiles) and persist every
+    /// capability row in the native index by name.
+    pub fn apply_registry_sources(&mut self, sources: &[&str]) -> Result<usize, JawncodeError> {
+        let rows = jawnql_jawncode::registry_index_rows(sources)?;
+        let count = rows.len();
+        for row in &rows {
+            self.upsert(row, None);
+        }
+        Ok(count)
     }
 
     /// Remove a capability by name from every modality; true when present.
@@ -101,11 +143,32 @@ impl JawncodeFtsIndex {
         vector: Option<&[f32]>,
         limit: usize,
     ) -> Result<Option<RetrievalHit>, FtsError> {
-        let mut query = RetrievalQuery::new(query_text);
+        let folded = folded_or_query(query_text);
+        let mut query = RetrievalQuery::new(&folded);
         query.app = app.map(str::to_string);
         query.vector = vector.map(|values| values.to_vec());
         query.limit = limit.max(1);
         Ok(self.search(&query)?.into_iter().next())
+    }
+}
+
+/// Fold a natural-language query into an OR-joined FTS query so any term
+/// overlap scores (the Guide/voice lookup shape) instead of the FTS5 default
+/// AND across every word. Terms are quoted so reserved words stay terms.
+pub fn folded_or_query(text: &str) -> String {
+    let terms: Vec<String> = text
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .map(|term| term.to_ascii_lowercase())
+        .filter(|term| !term.is_empty())
+        .collect();
+    if terms.is_empty() {
+        text.trim().to_string()
+    } else {
+        terms
+            .iter()
+            .map(|term| format!("\"{term}\""))
+            .collect::<Vec<_>>()
+            .join(" OR ")
     }
 }
 
@@ -164,6 +227,62 @@ mod tests {
         assert!(index.remove("mailbox_count_threads"));
         assert!(index.is_empty());
         assert!(!index.remove("mailbox_count_threads"));
+    }
+
+    #[test]
+    fn jsonl_and_registry_sources_import_into_the_native_index() {
+        let mut index = JawncodeFtsIndex::new();
+        let item = row();
+        assert_eq!(index.apply_jsonl(&item.to_json_line()).unwrap(), 1);
+        assert_eq!(
+            index
+                .lookup_best("count threads", None, None, 5)
+                .unwrap()
+                .unwrap()
+                .uuid,
+            "mailbox_count_threads"
+        );
+        // A later emitter run replaces the row by name, never duplicates it.
+        let line = item.to_json_line();
+        assert_eq!(index.apply_jsonl(&format!("\n{line}\n{line}\n")).unwrap(), 2);
+        assert_eq!(index.len(), 1);
+        assert!(index.apply_jsonl("{not json").is_err());
+
+        // The emitted registry sources compile and index natively.
+        let source = r#"
+(define-capability (mailbox_count_threads)
+  (words "count threads in a folder")
+  (desc "count threads in a folder")
+  (effect :read)
+  (group :comms)
+  (route "/manager/mailbox/count")
+  (method "get")
+  (surfaces :voice :guide :associate :script)
+  (applies :computer :server)
+  (returns "the count, spoken")
+  (does (app "mailbox" "count_threads" (folder $folder)))
+  (slots (folder string "which folder" required "which folder"))
+  (example "how many threads in my inbox?" (folder "inbox"))
+)
+"#;
+        let mut registry_index = JawncodeFtsIndex::new();
+        assert_eq!(registry_index.apply_registry_sources(&[source]).unwrap(), 1);
+        assert_eq!(
+            registry_index
+                .lookup_best("count threads in a folder", None, None, 5)
+                .unwrap()
+                .unwrap()
+                .uuid,
+            "mailbox_count_threads"
+        );
+
+        // The service-boundary document shape indexes the same fields.
+        let fts = item.to_fts_fields();
+        let mut wired = JawncodeFtsIndex::new();
+        wired.upsert_fields(&item.name, &fts, &item.search_text(), Some(&[1.0, 0.0]));
+        let mut query = RetrievalQuery::new("");
+        query.vector = Some(vec![1.0, 0.0]);
+        assert_eq!(wired.search(&query).unwrap()[0].uuid, "mailbox_count_threads");
     }
 
     #[test]

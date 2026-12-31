@@ -28,6 +28,7 @@ peer = ["dep:jawnql-repl"]
 [dependencies]
 jawnql-types = { path = "../jawnql-types" }
 jawnql-jawncode = { path = "../jawnql-jawncode" }
+jawnql-fts = { path = "../jawnql-fts" }
 jawnql-planner = { path = "../jawnql-planner" }
 jawnql-storage = { path = "../jawnql-storage", optional = true }
 jawnql-txn = { path = "../jawnql-txn", optional = true }

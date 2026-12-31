@@ -1762,6 +1762,7 @@ name = "jawnql-service"
 version = "0.1.0"
 dependencies = [
  "jawnql-crypto",
+ "jawnql-fts",
  "jawnql-jawncode",
  "jawnql-page",
  "jawnql-planner",
