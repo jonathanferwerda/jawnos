@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8329 - docs: record AFTER JAWN_WEB_TRACE Manager numbers for 00000983 (QA box v0.1.8327)
 - v0.1.8328 - A4 umbrella 00000050 closed: audit confirms all A4 children done, harness 22/22 PASS, t/2117+t/2127 109 assertions green Jawn-Job: 00000050
 - v0.1.8327 - team leaders: grant members extended survey budgets (McpSurvey rule, AgentTeams shared grants, grant CLI and MCP jawnos_team action)
 - v0.1.8326 - jawnql cold: add PowerLog typed-row scorecard fixture
