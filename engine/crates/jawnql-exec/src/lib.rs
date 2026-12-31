@@ -73,6 +73,8 @@ pub enum ExecError {
     UnsupportedValue(String),
     /// A write row does not match the table definition.
     InvalidRow(String),
+    /// A bound parameter had no value in the bindings.
+    UnboundParameter(String),
 }
 
 impl ExecError {
@@ -90,6 +92,7 @@ impl ExecError {
             ExecError::Storage(inner) => inner.code,
             ExecError::UnsupportedValue(_) => "EXEC_UNSUPPORTED_VALUE",
             ExecError::InvalidRow(_) => "EXEC_INVALID_ROW",
+            ExecError::UnboundParameter(_) => "EXEC_UNBOUND_PARAMETER",
         }
     }
 }
@@ -108,6 +111,7 @@ impl fmt::Display for ExecError {
             ExecError::Storage(inner) => write!(f, "{}", inner),
             ExecError::UnsupportedValue(what) => write!(f, "unsupported value: {}", what),
             ExecError::InvalidRow(what) => write!(f, "invalid row: {}", what),
+            ExecError::UnboundParameter(name) => write!(f, "unbound parameter: {}", name),
         }
     }
 }
@@ -225,6 +229,35 @@ pub enum Expr {
     BitNot(Box<Expr>),
     /// `CAST(expr AS type)`.
     Cast(Box<Expr>, String),
+    /// A bound parameter (`?N` positional or `:name`/`@name`/`$name`).
+    Param(String),
+    /// Uncorrelated `EXISTS (SELECT ...)`.
+    Exists(Box<Plan>),
+    /// Uncorrelated `expr [NOT] IN (SELECT ...)`.
+    InSubquery {
+        expr: Box<Expr>,
+        plan: Box<Plan>,
+        negated: bool,
+    },
+    /// Uncorrelated scalar subquery.
+    ScalarSubquery(Box<Plan>),
+}
+
+/// Bindings supplied to one execution: positional (`?`, `?N`) and named
+/// (`:name`, `@name`, `$name`) parameter values.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Bindings {
+    pub positional: Vec<Value>,
+    pub named: BTreeMap<String, Value>,
+}
+
+/// Compound SELECT operator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompoundOp {
+    Union,
+    UnionAll,
+    Intersect,
+    Except,
 }
 
 /// One aggregate in an [`Plan::Aggregate`] node.
@@ -262,6 +295,12 @@ pub enum JoinType {
 pub enum Plan {
     /// Read a named table.
     Scan(String),
+    /// Compound SELECT (`left UNION [ALL] right`, INTERSECT, EXCEPT).
+    Compound {
+        op: CompoundOp,
+        left: Box<Plan>,
+        right: Box<Plan>,
+    },
     /// Keep rows whose predicate is TRUE.
     Filter {
         /// Input plan.
@@ -461,17 +500,109 @@ fn numeric_binary(
 
 /// Evaluate an expression against one row.
 pub fn eval_expr(expr: &Expr, row: &[Value]) -> Result<Value, ExecError> {
+    eval_expr_ctx(expr, row, &[], &Bindings::default())
+}
+
+fn resolve_param(name: &str, bindings: &Bindings) -> Result<Value, ExecError> {
+    if let Some(rest) = name.strip_prefix('?') {
+        if rest.is_empty() {
+            return bindings
+                .positional
+                .first()
+                .cloned()
+                .ok_or_else(|| ExecError::UnboundParameter(name.to_string()));
+        }
+        if let Ok(index) = rest.parse::<usize>() {
+            return bindings
+                .positional
+                .get(index.saturating_sub(1))
+                .cloned()
+                .ok_or_else(|| ExecError::UnboundParameter(name.to_string()));
+        }
+    }
+    let key = name.trim_start_matches([':', '@', '$']);
+    bindings
+        .named
+        .get(key)
+        .or_else(|| bindings.named.get(name))
+        .cloned()
+        .ok_or_else(|| ExecError::UnboundParameter(name.to_string()))
+}
+
+fn in_subquery_result(left: &Value, rows: &[Vec<Value>]) -> Result<Value, ExecError> {
+    if left.is_null() {
+        return Ok(Value::Null);
+    }
+    let mut saw_null = false;
+    for row in rows {
+        let Some(value) = row.first() else {
+            continue;
+        };
+        if value.is_null() {
+            saw_null = true;
+            continue;
+        }
+        if values_equal(left, value) {
+            return Ok(Value::Int(1));
+        }
+    }
+    if saw_null {
+        Ok(Value::Null)
+    } else {
+        Ok(Value::Int(0))
+    }
+}
+
+fn eval_expr_ctx(
+    expr: &Expr,
+    row: &[Value],
+    tables: &[Table],
+    bindings: &Bindings,
+) -> Result<Value, ExecError> {
     match expr {
         Expr::Literal(value) => Ok(value.clone()),
+        Expr::Param(name) => resolve_param(name, bindings),
+        Expr::Exists(plan) => {
+            let (rows, _) = execute_inner(plan, tables, bindings)?;
+            Ok(Value::Int(u8::from(!rows.is_empty()) as i64))
+        }
+        Expr::InSubquery {
+            expr,
+            plan,
+            negated,
+        } => {
+            let value = eval_expr_ctx(expr, row, tables, bindings)?;
+            let (rows, _) = execute_inner(plan, tables, bindings)?;
+            let result = in_subquery_result(&value, &rows)?;
+            if *negated {
+                Ok(match result.truthy() {
+                    Some(true) => Value::Int(0),
+                    Some(false) => Value::Int(1),
+                    None => Value::Null,
+                })
+            } else {
+                Ok(result)
+            }
+        }
+        Expr::ScalarSubquery(plan) => {
+            let (rows, _) = execute_inner(plan, tables, bindings)?;
+            Ok(rows
+                .first()
+                .and_then(|row| row.first())
+                .cloned()
+                .unwrap_or(Value::Null))
+        }
         Expr::Column(idx) => column(row, *idx),
-        Expr::IsNull(inner) => Ok(Value::Int(u8::from(eval_expr(inner, row)?.is_null()) as i64)),
-        Expr::Not(inner) => Ok(match eval_expr(inner, row)?.truthy() {
+        Expr::IsNull(inner) => Ok(Value::Int(u8::from(
+            eval_expr_ctx(inner, row, tables, bindings)?.is_null(),
+        ) as i64)),
+        Expr::Not(inner) => Ok(match eval_expr_ctx(inner, row, tables, bindings)?.truthy() {
             Some(true) => Value::Int(0),
             Some(false) => Value::Int(1),
             None => Value::Null,
         }),
         Expr::BitNot(inner) => {
-            let value = eval_expr(inner, row)?;
+            let value = eval_expr_ctx(inner, row, tables, bindings)?;
             if value.is_null() {
                 Ok(Value::Null)
             } else {
@@ -479,7 +610,7 @@ pub fn eval_expr(expr: &Expr, row: &[Value]) -> Result<Value, ExecError> {
             }
         }
         Expr::Cast(inner, type_name) => {
-            let value = eval_expr(inner, row)?;
+            let value = eval_expr_ctx(inner, row, tables, bindings)?;
             cast_value(&value, type_name).map_err(ExecError::Function)
         }
         Expr::Case {
@@ -487,21 +618,21 @@ pub fn eval_expr(expr: &Expr, row: &[Value]) -> Result<Value, ExecError> {
             then,
             otherwise,
         } => {
-            if eval_expr(when, row)?.truthy() == Some(true) {
-                eval_expr(then, row)
+            if eval_expr_ctx(when, row, tables, bindings)?.truthy() == Some(true) {
+                eval_expr_ctx(then, row, tables, bindings)
             } else {
-                eval_expr(otherwise, row)
+                eval_expr_ctx(otherwise, row, tables, bindings)
             }
         }
         Expr::Func(name, args) => {
             let mut values = Vec::with_capacity(args.len());
             for arg in args {
-                values.push(eval_expr(arg, row)?);
+                values.push(eval_expr_ctx(arg, row, tables, bindings)?);
             }
             eval_scalar(name, &values).map_err(ExecError::Function)
         }
         Expr::Binary(left, op, right) => {
-            let lv = eval_expr(left, row)?;
+            let lv = eval_expr_ctx(left, row, tables, bindings)?;
             // Short-circuit the collapsing AND/OR cases so a NULL/false
             // identity does not need the other side.
             match op {
@@ -509,7 +640,7 @@ pub fn eval_expr(expr: &Expr, row: &[Value]) -> Result<Value, ExecError> {
                     if lv.truthy() == Some(false) {
                         return Ok(Value::Int(0));
                     }
-                    let rv = eval_expr(right, row)?;
+                    let rv = eval_expr_ctx(right, row, tables, bindings)?;
                     return Ok(match (lv.truthy(), rv.truthy()) {
                         (Some(true), Some(true)) => Value::Int(1),
                         (Some(false), _) | (_, Some(false)) => Value::Int(0),
@@ -520,7 +651,7 @@ pub fn eval_expr(expr: &Expr, row: &[Value]) -> Result<Value, ExecError> {
                     if lv.truthy() == Some(true) {
                         return Ok(Value::Int(1));
                     }
-                    let rv = eval_expr(right, row)?;
+                    let rv = eval_expr_ctx(right, row, tables, bindings)?;
                     return Ok(match (lv.truthy(), rv.truthy()) {
                         (Some(true), _) | (_, Some(true)) => Value::Int(1),
                         (Some(false), Some(false)) => Value::Int(0),
@@ -529,7 +660,7 @@ pub fn eval_expr(expr: &Expr, row: &[Value]) -> Result<Value, ExecError> {
                 }
                 _ => {}
             }
-            let rv = eval_expr(right, row)?;
+            let rv = eval_expr_ctx(right, row, tables, bindings)?;
             match op {
                 BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                     if lv.is_null() || rv.is_null() {
@@ -599,12 +730,57 @@ pub(crate) fn join_key(value: &Value) -> String {
 
 /// Execute a plan against named in-memory tables, returning output rows.
 pub fn execute(plan: &Plan, tables: &[Table]) -> Result<Vec<Vec<Value>>, ExecError> {
-    Ok(execute_inner(plan, tables)?.0)
+    execute_with_bindings(plan, tables, &Bindings::default())
+}
+
+/// Execute a plan with positional `?`/`?N` parameter bindings.
+pub fn execute_with_params(
+    plan: &Plan,
+    tables: &[Table],
+    params: &[Value],
+) -> Result<Vec<Vec<Value>>, ExecError> {
+    execute_with_bindings(
+        plan,
+        tables,
+        &Bindings {
+            positional: params.to_vec(),
+            named: BTreeMap::new(),
+        },
+    )
+}
+
+/// Execute a plan with named `:name`/`@name`/`$name` parameter bindings.
+pub fn execute_with_named(
+    plan: &Plan,
+    tables: &[Table],
+    named: &[(&str, Value)],
+) -> Result<Vec<Vec<Value>>, ExecError> {
+    let mut map = BTreeMap::new();
+    for (key, value) in named {
+        map.insert((*key).to_string(), value.clone());
+    }
+    execute_with_bindings(
+        plan,
+        tables,
+        &Bindings {
+            positional: Vec::new(),
+            named: map,
+        },
+    )
+}
+
+fn execute_with_bindings(
+    plan: &Plan,
+    tables: &[Table],
+    bindings: &Bindings,
+) -> Result<Vec<Vec<Value>>, ExecError> {
+    Ok(execute_inner(plan, tables, bindings)?.0)
 }
 
 fn execute_inner(
     plan: &Plan,
     tables: &[Table],
+    bindings: &Bindings,
 ) -> Result<(Vec<Vec<Value>>, usize), ExecError> {
     match plan {
         Plan::Scan(name) => {
@@ -614,23 +790,71 @@ fn execute_inner(
                 .ok_or_else(|| ExecError::UnknownTable(name.clone()))?;
             Ok((table.rows.clone(), table.columns.len()))
         }
+        Plan::Compound { op, left, right } => {
+            let (left_rows, left_width) = execute_inner(left, tables, bindings)?;
+            let (right_rows, right_width) = execute_inner(right, tables, bindings)?;
+            if left_width != right_width {
+                return Err(ExecError::UnsupportedPlan(format!(
+                    "compound SELECT column count mismatch: {left_width} vs {right_width}"
+                )));
+            }
+            let row_key = |row: &Vec<Value>| -> String {
+                row.iter().map(join_key).collect::<Vec<_>>().join("\x1f")
+            };
+            let out = match op {
+                CompoundOp::UnionAll => {
+                    let mut rows = left_rows;
+                    rows.extend(right_rows);
+                    rows
+                }
+                CompoundOp::Union => {
+                    let mut seen = std::collections::BTreeSet::new();
+                    let mut rows = Vec::new();
+                    for row in left_rows.into_iter().chain(right_rows.into_iter()) {
+                        if seen.insert(row_key(&row)) {
+                            rows.push(row);
+                        }
+                    }
+                    rows
+                }
+                CompoundOp::Intersect => {
+                    let right_keys: std::collections::BTreeSet<String> =
+                        right_rows.iter().map(row_key).collect();
+                    let mut seen = std::collections::BTreeSet::new();
+                    left_rows
+                        .into_iter()
+                        .filter(|row| right_keys.contains(&row_key(row)) && seen.insert(row_key(row)))
+                        .collect()
+                }
+                CompoundOp::Except => {
+                    let right_keys: std::collections::BTreeSet<String> =
+                        right_rows.iter().map(row_key).collect();
+                    let mut seen = std::collections::BTreeSet::new();
+                    left_rows
+                        .into_iter()
+                        .filter(|row| !right_keys.contains(&row_key(row)) && seen.insert(row_key(row)))
+                        .collect()
+                }
+            };
+            Ok((out, left_width))
+        }
         Plan::Filter { input, predicate } => {
-            let (rows, width) = execute_inner(input, tables)?;
+            let (rows, width) = execute_inner(input, tables, bindings)?;
             let mut out = Vec::new();
             for row in rows {
-                if eval_expr(predicate, &row)?.truthy() == Some(true) {
+                if eval_expr_ctx(predicate, &row, tables, bindings)?.truthy() == Some(true) {
                     out.push(row);
                 }
             }
             Ok((out, width))
         }
         Plan::Project { input, exprs } => {
-            let (rows, _) = execute_inner(input, tables)?;
+            let (rows, _) = execute_inner(input, tables, bindings)?;
             let mut out = Vec::with_capacity(rows.len());
             for row in &rows {
                 let mut projected = Vec::with_capacity(exprs.len());
                 for expr in exprs {
-                    projected.push(eval_expr(expr, row)?);
+                    projected.push(eval_expr_ctx(expr, row, tables, bindings)?);
                 }
                 out.push(projected);
             }
@@ -643,8 +867,8 @@ fn execute_inner(
             right_key,
             join_type,
         } => {
-            let (left_rows, left_width) = execute_inner(left, tables)?;
-            let (right_rows, right_width) = execute_inner(right, tables)?;
+            let (left_rows, left_width) = execute_inner(left, tables, bindings)?;
+            let (right_rows, right_width) = execute_inner(right, tables, bindings)?;
             let mut index: BTreeMap<String, Vec<usize>> = BTreeMap::new();
             for (idx, row) in right_rows.iter().enumerate() {
                 let key_value = column(row, *right_key)?;
@@ -686,8 +910,8 @@ fn execute_inner(
             join_type,
             predicate,
         } => {
-            let (left_rows, left_width) = execute_inner(left, tables)?;
-            let (right_rows, right_width) = execute_inner(right, tables)?;
+            let (left_rows, left_width) = execute_inner(left, tables, bindings)?;
+            let (right_rows, right_width) = execute_inner(right, tables, bindings)?;
             let rows = join::nested_loop_join(
                 &left_rows,
                 &right_rows,
@@ -703,7 +927,7 @@ fn execute_inner(
             group_by,
             aggregates,
         } => {
-            let (rows, _) = execute_inner(input, tables)?;
+            let (rows, _) = execute_inner(input, tables, bindings)?;
             let out = aggregate::aggregate_rows(&rows, group_by, aggregates)?;
             Ok((out, group_by.len() + aggregates.len()))
         }
@@ -712,7 +936,7 @@ fn execute_inner(
             group_by,
             aggregates,
         } => {
-            let (rows, _) = execute_inner(input, tables)?;
+            let (rows, _) = execute_inner(input, tables, bindings)?;
             // (group key values, member rows) in first-seen order.
             let mut groups: Vec<(Vec<Value>, Vec<Vec<Value>>)> = Vec::new();
             for row in rows {
@@ -753,7 +977,7 @@ fn execute_inner(
             Ok((out, group_by.len() + aggregates.len()))
         }
         Plan::Sort { input, keys } => {
-            let (mut rows, width) = execute_inner(input, tables)?;
+            let (mut rows, width) = execute_inner(input, tables, bindings)?;
             for (col, _) in keys {
                 if width > 0 && *col >= width {
                     return Err(ExecError::ColumnOutOfRange(*col));
@@ -776,7 +1000,7 @@ fn execute_inner(
             count,
             offset,
         } => {
-            let (rows, width) = execute_inner(input, tables)?;
+            let (rows, width) = execute_inner(input, tables, bindings)?;
             Ok((
                 rows.into_iter().skip(*offset).take(*count).collect(),
                 width,
@@ -784,7 +1008,7 @@ fn execute_inner(
         }
         Plan::Values { rows, width } => Ok((rows.clone(), *width)),
         Plan::Rowid { input } => {
-            let (rows, width) = execute_inner(input, tables)?;
+            let (rows, width) = execute_inner(input, tables, bindings)?;
             let out = rows
                 .into_iter()
                 .enumerate()

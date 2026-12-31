@@ -92,6 +92,19 @@ pub enum JoinKind {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expr {
     Literal(Value),
+    /// A bound parameter (`?`/`?NNN`/`:name`/`@name`/`$name`) kept by its
+    /// SQL spelling and resolved against the caller's bindings at execution.
+    Param(String),
+    /// Uncorrelated `EXISTS (SELECT ...)`.
+    Exists { plan: Box<Plan> },
+    /// Uncorrelated `expr [NOT] IN (SELECT ...)`.
+    InSubquery {
+        expr: Box<Expr>,
+        plan: Box<Plan>,
+        negated: bool,
+    },
+    /// Uncorrelated `(SELECT ...)` scalar subquery.
+    ScalarSubquery(Box<Plan>),
     Column(String),
     /// `doc -> 'a.b'` JSON/JDoc path extraction (native operator, decisions 22/23).
     PathExtract { doc: Box<Expr>, path: String },
@@ -123,12 +136,27 @@ pub struct OrderKey {
     pub desc: bool,
 }
 
+/// Compound SELECT operator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompoundOp {
+    Union,
+    UnionAll,
+    Intersect,
+    Except,
+}
+
 /// Logical query plan node. Recursive via `Box<Plan>`; this is the IR only.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Plan {
     Scan {
         table: String,
         columns: Vec<String>,
+    },
+    /// Compound SELECT (`left UNION [ALL] right`, INTERSECT, EXCEPT).
+    Compound {
+        op: CompoundOp,
+        left: Box<Plan>,
+        right: Box<Plan>,
     },
     IndexLookup {
         table: String,

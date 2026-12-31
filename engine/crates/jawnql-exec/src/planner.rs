@@ -21,17 +21,20 @@
 //!   Filter over that output layout. DISTINCT aggregates and `total`/
 //!   `group_concat` stay explicitly refused.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use jawnql_functions::Value;
 use jawnql_planner::catalog::Catalog;
 use jawnql_planner::{
-    AggKind, BinOp as PlanBinOp, Expr as PlanExpr, JoinKind as PlanJoinKind,
-    OrderKey as PlanOrderKey, Plan as PlanNode, TableConstraintDef, UnOp as PlanUnOp,
+    AggKind, BinOp as PlanBinOp, CompoundOp as PlanCompoundOp, Expr as PlanExpr,
+    JoinKind as PlanJoinKind, OrderKey as PlanOrderKey, Plan as PlanNode, TableConstraintDef,
+    UnOp as PlanUnOp,
 };
 use jawnql_types::Value as PlanValue;
 
-use crate::{AggArg, BinOp, ExecError, Expr, JoinType, Plan};
+use crate::{AggArg, BinOp, CompoundOp, ExecError, Expr, JoinType, Plan};
 
 /// A compiled plan together with its output column names by position
 /// (`None` for a projected expression that has no column name).
@@ -48,6 +51,7 @@ pub fn compile_plan(plan: &PlanNode, catalog: &Catalog) -> Result<CompiledPlan, 
         ctes: BTreeMap::new(),
         views: Vec::new(),
         allow_rowid: plan_uses_rowid(plan),
+        param_count: Rc::new(Cell::new(0)),
     };
     let mut compiled = compile_node(plan, &ctx)?;
     if ctx.allow_rowid && !matches!(plan, PlanNode::Project { .. }) {
@@ -70,6 +74,7 @@ struct CompileCtx<'a> {
     ctes: BTreeMap<String, CteBinding>,
     views: Vec<String>,
     allow_rowid: bool,
+    param_count: Rc<Cell<usize>>,
 }
 
 /// Internal compilation result: the executor plan plus the scope its output
@@ -109,6 +114,7 @@ struct Scope<'a> {
 fn compile_node(plan: &PlanNode, ctx: &CompileCtx) -> Result<CompiledNode, ExecError> {
     match plan {
         PlanNode::Scan { table, columns } => compile_scan(table, columns, ctx),
+        PlanNode::Compound { op, left, right } => compile_compound(*op, left, right, ctx),
         PlanNode::IndexLookup {
             table,
             index,
@@ -129,7 +135,7 @@ fn compile_node(plan: &PlanNode, ctx: &CompileCtx) -> Result<CompiledNode, ExecE
         ),
         PlanNode::Filter { input, predicate } => {
             let inner = compile_node(input, ctx)?;
-            let predicate = compile_expr_in(predicate, &inner.scope())?;
+            let predicate = compile_expr_in(predicate, &inner.scope(), ctx)?;
             Ok(CompiledNode {
                 plan: Plan::Filter {
                     input: Box::new(inner.plan),
@@ -144,7 +150,7 @@ fn compile_node(plan: &PlanNode, ctx: &CompileCtx) -> Result<CompiledNode, ExecE
             let inner = compile_node(input, ctx)?;
             let exprs = columns
                 .iter()
-                .map(|expr| compile_expr_in(expr, &inner.scope()))
+                .map(|expr| compile_expr_in(expr, &inner.scope(), ctx))
                 .collect::<Result<Vec<_>, _>>()?;
             let names = columns.iter().map(output_name).collect();
             Ok(CompiledNode {
@@ -206,6 +212,39 @@ fn compile_node(plan: &PlanNode, ctx: &CompileCtx) -> Result<CompiledNode, ExecE
             plan_node_name(other)
         ))),
     }
+}
+
+fn compile_compound(
+    op: PlanCompoundOp,
+    left: &PlanNode,
+    right: &PlanNode,
+    ctx: &CompileCtx,
+) -> Result<CompiledNode, ExecError> {
+    let left_node = compile_node(left, ctx)?;
+    let right_node = compile_node(right, ctx)?;
+    if left_node.columns.len() != right_node.columns.len() {
+        return Err(ExecError::UnsupportedPlan(format!(
+            "compound SELECT column count mismatch: {} vs {}",
+            left_node.columns.len(),
+            right_node.columns.len()
+        )));
+    }
+    let op = match op {
+        PlanCompoundOp::Union => CompoundOp::Union,
+        PlanCompoundOp::UnionAll => CompoundOp::UnionAll,
+        PlanCompoundOp::Intersect => CompoundOp::Intersect,
+        PlanCompoundOp::Except => CompoundOp::Except,
+    };
+    Ok(CompiledNode {
+        plan: Plan::Compound {
+            op,
+            left: Box::new(left_node.plan),
+            right: Box::new(right_node.plan),
+        },
+        columns: left_node.columns,
+        computed: Vec::new(),
+        qualified: false,
+    })
 }
 
 fn is_rowid_name(name: &str) -> bool {
@@ -533,6 +572,7 @@ fn plan_uses_rowid(plan: &PlanNode) -> bool {
         PlanNode::With { ctes, body } => {
             ctes.iter().any(|(_, _, plan)| plan_uses_rowid(plan)) || plan_uses_rowid(body)
         }
+        PlanNode::Compound { left, right, .. } => plan_uses_rowid(left) || plan_uses_rowid(right),
         _ => false,
     }
 }
@@ -550,7 +590,10 @@ fn expr_uses_rowid(expr: &PlanExpr) -> bool {
         PlanExpr::Cast { expr, .. } => expr_uses_rowid(expr),
         PlanExpr::Function { args, .. } => args.iter().any(expr_uses_rowid),
         PlanExpr::PathExtract { doc, .. } => expr_uses_rowid(doc),
-        PlanExpr::Literal(_) | PlanExpr::Search { .. } => false,
+        PlanExpr::InSubquery { expr, .. } => expr_uses_rowid(expr),
+        PlanExpr::Exists { plan } => plan_uses_rowid(plan),
+        PlanExpr::ScalarSubquery(plan) => plan_uses_rowid(plan),
+        PlanExpr::Literal(_) | PlanExpr::Search { .. } | PlanExpr::Param(_) => false,
     }
 }
 
@@ -678,7 +721,7 @@ fn compile_join(
             columns: &columns,
             computed: &[],
         };
-        compile_expr_in(on, &scope)?
+        compile_expr_in(on, &scope, ctx)?
     };
     let join_type = match kind {
         PlanJoinKind::Inner => JoinType::Inner,
@@ -732,7 +775,7 @@ fn compile_aggregate(
                     "aggregate in GROUP BY".to_string(),
                 ));
             }
-            group_exprs.push(compile_expr_in(expr, &scope)?);
+            group_exprs.push(compile_expr_in(expr, &scope, ctx)?);
             columns.push(column_key(expr));
             computed.push((expr.clone(), idx));
         }
@@ -747,7 +790,7 @@ fn compile_aggregate(
                 ));
             };
             let func = agg_kind_name(*kind);
-            let compiled_arg = compile_expr_in(argument, &scope)?;
+            let compiled_arg = compile_expr_in(argument, &scope, ctx)?;
             aggregate_args.push(AggArg {
                 func: func.to_string(),
                 arg: Some(compiled_arg),
@@ -787,10 +830,10 @@ fn compile_order(
         if let Ok(src) = compile_node(source, ctx) {
             let project_exprs = columns
                 .iter()
-                .map(|expr| compile_expr_in(expr, &src.scope()))
+                .map(|expr| compile_expr_in(expr, &src.scope(), ctx))
                 .collect::<Result<Vec<_>, _>>();
             if let Ok(exprs) = project_exprs {
-                if let Ok((sorted, _extra)) = sort_with_keys(src, keys) {
+                if let Ok((sorted, _extra)) = sort_with_keys(src, keys, ctx) {
                     let names = columns.iter().map(output_name).collect();
                     return Ok(CompiledNode {
                         plan: Plan::Project {
@@ -810,7 +853,7 @@ fn compile_order(
     let columns = inner.columns.clone();
     let computed = inner.computed.clone();
     let qualified = inner.qualified;
-    let (sorted, extra) = sort_with_keys(inner, keys)?;
+    let (sorted, extra) = sort_with_keys(inner, keys, ctx)?;
     let plan = if extra == 0 {
         sorted
     } else {
@@ -835,6 +878,7 @@ fn compile_order(
 fn sort_with_keys(
     base: CompiledNode,
     keys: &[PlanOrderKey],
+    ctx: &CompileCtx,
 ) -> Result<(Plan, usize), ExecError> {
     let width = base.columns.len();
     let mut sort_keys = Vec::with_capacity(keys.len());
@@ -851,7 +895,7 @@ fn sort_with_keys(
                 sort_keys.push((idx, key.desc));
                 continue;
             }
-            let expr = compile_expr_in(&key.expr, &scope)?;
+            let expr = compile_expr_in(&key.expr, &scope, ctx)?;
             sort_keys.push((width + extra_exprs.len(), key.desc));
             extra_exprs.push(expr);
         }
@@ -881,15 +925,59 @@ pub(crate) fn compile_expr(expr: &PlanExpr, layout: &[Option<String>]) -> Result
         columns: layout,
         computed: &[],
     };
-    compile_expr_in(expr, &scope)
+    let catalog = Catalog::new();
+    let ctx = CompileCtx {
+        catalog: &catalog,
+        ctes: BTreeMap::new(),
+        views: Vec::new(),
+        allow_rowid: false,
+        param_count: Rc::new(Cell::new(0)),
+    };
+    compile_expr_in(expr, &scope, &ctx)
 }
 
-fn compile_expr_in(expr: &PlanExpr, scope: &Scope<'_>) -> Result<Expr, ExecError> {
+fn compile_expr_in(expr: &PlanExpr, scope: &Scope<'_>, ctx: &CompileCtx) -> Result<Expr, ExecError> {
     if let Some(idx) = lookup_computed(expr, scope.computed) {
         return Ok(Expr::Column(idx));
     }
     match expr {
         PlanExpr::Literal(value) => Ok(Expr::Literal(convert_value(value)?)),
+        PlanExpr::Param(name) => {
+            if name == "?" {
+                let index = ctx.param_count.get() + 1;
+                ctx.param_count.set(index);
+                Ok(Expr::Param(format!("?{index}")))
+            } else {
+                if let Some(rest) = name.strip_prefix('?') {
+                    if let Ok(index) = rest.parse::<usize>() {
+                        if index > ctx.param_count.get() {
+                            ctx.param_count.set(index);
+                        }
+                    }
+                }
+                Ok(Expr::Param(name.clone()))
+            }
+        }
+        PlanExpr::Exists { plan } => {
+            let compiled = compile_node(plan, ctx)?;
+            Ok(Expr::Exists(Box::new(compiled.plan)))
+        }
+        PlanExpr::InSubquery {
+            expr,
+            plan,
+            negated,
+        } => {
+            let compiled = compile_node(plan, ctx)?;
+            Ok(Expr::InSubquery {
+                expr: Box::new(compile_expr_in(expr, scope, ctx)?),
+                plan: Box::new(compiled.plan),
+                negated: *negated,
+            })
+        }
+        PlanExpr::ScalarSubquery(plan) => {
+            let compiled = compile_node(plan, ctx)?;
+            Ok(Expr::ScalarSubquery(Box::new(compiled.plan)))
+        }
         PlanExpr::Column(name) => {
             let idx = resolve_column_or_rowid(scope.columns, name)?;
             Ok(Expr::Column(idx))
@@ -923,13 +1011,13 @@ fn compile_expr_in(expr: &PlanExpr, scope: &Scope<'_>) -> Result<Expr, ExecError
                 }
             };
             Ok(Expr::Binary(
-                Box::new(compile_expr_in(left, scope)?),
+                Box::new(compile_expr_in(left, scope, ctx)?),
                 op,
-                Box::new(compile_expr_in(right, scope)?),
+                Box::new(compile_expr_in(right, scope, ctx)?),
             ))
         }
         PlanExpr::Unary { op, expr } => {
-            let inner = compile_expr_in(expr, scope)?;
+            let inner = compile_expr_in(expr, scope, ctx)?;
             match op {
                 PlanUnOp::Not => Ok(Expr::Not(Box::new(inner))),
                 PlanUnOp::BitNot => Ok(Expr::BitNot(Box::new(inner))),
@@ -951,12 +1039,12 @@ fn compile_expr_in(expr: &PlanExpr, scope: &Scope<'_>) -> Result<Expr, ExecError
             then,
             otherwise,
         } => Ok(Expr::Case {
-            when: Box::new(compile_expr_in(when, scope)?),
-            then: Box::new(compile_expr_in(then, scope)?),
-            otherwise: Box::new(compile_expr_in(otherwise, scope)?),
+            when: Box::new(compile_expr_in(when, scope, ctx)?),
+            then: Box::new(compile_expr_in(then, scope, ctx)?),
+            otherwise: Box::new(compile_expr_in(otherwise, scope, ctx)?),
         }),
         PlanExpr::Cast { expr, type_name } => Ok(Expr::Cast(
-            Box::new(compile_expr_in(expr, scope)?),
+            Box::new(compile_expr_in(expr, scope, ctx)?),
             type_name.clone(),
         )),
         PlanExpr::Function {
@@ -976,7 +1064,7 @@ fn compile_expr_in(expr: &PlanExpr, scope: &Scope<'_>) -> Result<Expr, ExecError
             }
             let args = args
                 .iter()
-                .map(|arg| compile_expr_in(arg, scope))
+                .map(|arg| compile_expr_in(arg, scope, ctx))
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(Expr::Func(name.clone(), args))
         }
@@ -1019,7 +1107,43 @@ fn contains_plan_aggregate(expr: &PlanExpr) -> bool {
         }
         PlanExpr::Cast { expr, .. } => contains_plan_aggregate(expr),
         PlanExpr::Function { args, .. } => args.iter().any(contains_plan_aggregate),
-        PlanExpr::Literal(_) | PlanExpr::Column(_) | PlanExpr::Search { .. } => false,
+        PlanExpr::Literal(_) | PlanExpr::Column(_) | PlanExpr::Search { .. } | PlanExpr::Param(_) => false,
+        PlanExpr::Exists { plan } | PlanExpr::ScalarSubquery(plan) => plan_contains_aggregate(plan),
+        PlanExpr::InSubquery { expr, plan, .. } => {
+            contains_plan_aggregate(expr) || plan_contains_aggregate(plan)
+        }
+    }
+}
+
+fn plan_contains_aggregate(plan: &PlanNode) -> bool {
+    match plan {
+        PlanNode::Aggregate { .. } => true,
+        PlanNode::Scan { .. } | PlanNode::Values { .. } | PlanNode::Pragma { .. } => false,
+        PlanNode::Filter { input, predicate } => {
+            plan_contains_aggregate(input) || contains_plan_aggregate(predicate)
+        }
+        PlanNode::Project { input, columns } => {
+            plan_contains_aggregate(input) || columns.iter().any(contains_plan_aggregate)
+        }
+        PlanNode::Join { left, right, on, .. } => {
+            plan_contains_aggregate(left)
+                || plan_contains_aggregate(right)
+                || contains_plan_aggregate(on)
+        }
+        PlanNode::Order { input, keys } => {
+            plan_contains_aggregate(input) || keys.iter().any(|key| contains_plan_aggregate(&key.expr))
+        }
+        PlanNode::Limit { input, .. }
+        | PlanNode::PathExtract { input, .. }
+        | PlanNode::Search { input, .. } => plan_contains_aggregate(input),
+        PlanNode::With { ctes, body } => {
+            ctes.iter().any(|(_, _, plan)| plan_contains_aggregate(plan))
+                || plan_contains_aggregate(body)
+        }
+        PlanNode::Compound { left, right, .. } => {
+            plan_contains_aggregate(left) || plan_contains_aggregate(right)
+        }
+        _ => false,
     }
 }
 
@@ -1191,6 +1315,7 @@ fn is_aggregate_name(name: &str) -> bool {
 fn plan_node_name(plan: &PlanNode) -> &'static str {
     match plan {
         PlanNode::Scan { .. } => "scan",
+        PlanNode::Compound { .. } => "compound",
         PlanNode::With { .. } => "with",
         PlanNode::Values { .. } => "values",
         PlanNode::Pragma { .. } => "pragma",
@@ -1885,6 +2010,172 @@ mod tests {
         assert_eq!(
             compile_plan(&plan, &without).unwrap_err().code(),
             "EXEC_UNKNOWN_COLUMN"
+        );
+    }
+
+    #[test]
+    fn compound_selects_execute_union_all_union_intersect_except() {
+        let catalog = catalog();
+        assert_eq!(
+            run_sql(
+                "select city from users where id = 1 union all select 'lyon' from users where id = 2",
+                &catalog,
+                &[users()]
+            ),
+            vec![vec![t("lyon")], vec![t("lyon")]]
+        );
+        assert_eq!(
+            run_sql(
+                "select city from users union select 'lyon' from users where id = 1",
+                &catalog,
+                &[users()]
+            ),
+            vec![vec![t("lyon")], vec![t("oslo")]]
+        );
+        assert_eq!(
+            run_sql(
+                "select city from users intersect select 'lyon' from users where id = 1",
+                &catalog,
+                &[users()]
+            ),
+            vec![vec![t("lyon")]]
+        );
+        assert_eq!(
+            run_sql(
+                "select city from users except select 'lyon' from users where id = 1",
+                &catalog,
+                &[users()]
+            ),
+            vec![vec![t("oslo")]]
+        );
+        let mismatch = plan_sql("select name, age from users union all select name from users").unwrap();
+        assert_eq!(
+            compile_plan(&mismatch, &catalog).unwrap_err().code(),
+            "EXEC_UNSUPPORTED_PLAN"
+        );
+    }
+
+    #[test]
+    fn row_value_comparisons_and_in_lists_execute() {
+        let catalog = catalog();
+        assert_eq!(
+            run_sql(
+                "select name from users where (city, age) = ('lyon', 34)",
+                &catalog,
+                &[users()]
+            ),
+            vec![vec![t("amy")]]
+        );
+        assert_eq!(
+            run_sql(
+                "select name from users where (name, age) in (('amy', 34), ('cy', 52))",
+                &catalog,
+                &[users()]
+            ),
+            vec![vec![t("amy")], vec![t("cy")]]
+        );
+        assert_eq!(
+            run_sql(
+                "select name from users where (city, age) != ('lyon', 34)",
+                &catalog,
+                &[users()]
+            ),
+            vec![vec![t("bo")], vec![t("cy")], vec![t("di")]]
+        );
+    }
+
+    #[test]
+    fn bound_parameters_execute_positionally_and_by_name() {
+        let catalog = catalog();
+        let plan = plan_sql("select name from users where age >= ? and city = ?").unwrap();
+        let compiled = compile_plan(&plan, &catalog).unwrap();
+        let rows = crate::execute_with_params(
+            &compiled.plan,
+            &[users()],
+            &[Value::Int(30), t("oslo")],
+        )
+        .unwrap();
+        assert_eq!(rows, vec![vec![t("cy")]]);
+
+        let named = plan_sql("select name from users where age >= :min and city = :city").unwrap();
+        let compiled = compile_plan(&named, &catalog).unwrap();
+        let rows = crate::execute_with_named(
+            &compiled.plan,
+            &[users()],
+            &[("min", Value::Int(30)), ("city", t("oslo"))],
+        )
+        .unwrap();
+        assert_eq!(rows, vec![vec![t("cy")]]);
+
+        let numbered = plan_sql("select name from users where age >= ?1 and id = ?2").unwrap();
+        let compiled = compile_plan(&numbered, &catalog).unwrap();
+        let rows = crate::execute_with_params(
+            &compiled.plan,
+            &[users()],
+            &[Value::Int(30), Value::Int(1)],
+        )
+        .unwrap();
+        assert_eq!(rows, vec![vec![t("amy")]]);
+
+        let compiled = compile_plan(&plan, &catalog).unwrap();
+        assert_eq!(
+            crate::execute_with_params(&compiled.plan, &[users()], &[])
+                .unwrap_err()
+                .code(),
+            "EXEC_UNBOUND_PARAMETER"
+        );
+    }
+
+    #[test]
+    fn uncorrelated_subqueries_execute_in_filters_and_projections() {
+        let catalog = catalog();
+        let tables = [users(), orders()];
+        assert_eq!(
+            run_sql(
+                "select name from users where exists (select oid from orders where total > 20)",
+                &catalog,
+                &tables
+            )
+            .len(),
+            4
+        );
+        assert!(run_sql(
+            "select name from users where exists (select oid from orders where total > 100)",
+            &catalog,
+            &tables
+        )
+        .is_empty());
+        assert_eq!(
+            run_sql(
+                "select name from users where city in (select city from users where age > 40)",
+                &catalog,
+                &tables
+            ),
+            vec![vec![t("cy")], vec![t("di")]]
+        );
+        assert_eq!(
+            run_sql(
+                "select name from users where city not in (select city from users where age > 40)",
+                &catalog,
+                &tables
+            ),
+            vec![vec![t("amy")], vec![t("bo")]]
+        );
+        assert_eq!(
+            run_sql(
+                "select name from users where age = (select max(age) from users)",
+                &catalog,
+                &tables
+            ),
+            vec![vec![t("cy")]]
+        );
+        assert_eq!(
+            run_sql(
+                "select name, (select max(age) from users) from users where id = 1",
+                &catalog,
+                &tables
+            ),
+            vec![vec![t("amy"), Value::Int(52)]]
         );
     }
 }

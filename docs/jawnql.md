@@ -1408,6 +1408,34 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   FROM, with bound parameters from job 00000952), the `index_list`/`index_info`/
   `foreign_key_list` pragma statements, and rowid on joined sources; no
   `Jawn-Job` completion trailer on this partial landing.
+  **Slice 4 subqueries/UNION/row-values/parameters increment (2026-12-30, job 00000952).**
+  The planner and executor now execute the remaining S4 expression shapes over the
+  typed IR:
+  - Compound SELECTs lower to `Plan::Compound { op, left, right }` (UNION,
+    UNION ALL, INTERSECT, EXCEPT) and compile to executor `Plan::Compound` with
+    column-count checking; UNION dedupes with numeric-unifying row keys,
+    INTERSECT/EXCEPT keep first-seen deduped left rows.
+  - Uncorrelated subqueries execute in filters and projections: `EXISTS (SELECT
+    ...)`, `expr [NOT] IN (SELECT ...)` (three-valued NULL semantics) and scalar
+    `(SELECT ...)` (first row/column or NULL) lower to `Expr::Exists`,
+    `Expr::InSubquery` and `Expr::ScalarSubquery` with the subquery's `Plan`
+    compiled against the same catalog/CTE scope. Correlated references are
+    refused as `EXEC_UNKNOWN_COLUMN` / `PLAN_LOWER_UNSUPPORTED`.
+  - Row values: `(a, b) = (x, y)` / `!=` expand to AND/OR of equality
+    comparisons, and `(a, b) IN ((1,2), (3,4))` expands to an OR of AND row
+    equalities; comparisons other than `=`/`!=` and row-value IN subqueries are
+    explicit refusals.
+  - Bound parameters: `?`/`?NNN`/`:name`/`@name`/`$name` lower to
+    `Expr::Param`, are numbered per positional `?` at compile time, and resolve
+    through `execute_with_params` (positional) and `execute_with_named` (named);
+    an unbound parameter is `EXEC_UNBOUND_PARAMETER`.
+  Crate tests: `jawnql-exec` 48 and `jawnql-planner` 40 (new compound,
+  row-value, bound-parameter and subquery execution tests plus
+  `lowers_subqueries_compounds_row_values_and_parameters`), pinned by
+  `t/jawnql-exec.t`. Remainder on 00000952: correlated subqueries,
+  row-value IN subqueries, parameters in JOIN ON/aggregate argument positions
+  and DML values, and `IN table_name`; no `Jawn-Job` completion trailer on this
+  partial landing.
 
   **Perl-side typed-normalization entry (2026-12-29, job 00000704 / jawnql-s4, branch `agent/jawnql-s4`).** Landed the catalog brain the SQLite importer (slice 10, job 00000710) calls instead of duplicating affinity rules: public `subs::data_catalog_normalized_type($declared_type,$column_name)` in `lib/JawnOS/Domain/DataCatalog.pm` (pure, no DB handle; returns `epoch_ms|duration_ms|money|integer|real|numeric|text|blob`; semantic epoch/duration/money name hints win over declared-type SQLite affinity from `_data_catalog_type_affinity`), exposed per live column as the additive `native_type` hint from `data_catalog_column`; the two subs are mapped in `lib/JawnOS/Domain/Loader.pm` (t/91 both directions). Storage mapping for the importer: epoch_ms/duration_ms/integer to INTEGER, money/real/numeric to REAL, text to TEXT, blob to BLOB. Tests: `t/666-data-catalog.t`, `t/91-domain-loader-qa.t`, `t/49-cross-package-subs.t`, `t/667-data-query.t`, `t/00-load.t`; 19 claiming files / 999 assertions green in the jawnql-s4 worktree. This is the import/catalog half only; slice 4 / job 00000704 is NOT complete and carries no Jawn-Job trailer. Remaining: engine-side SQL lowering to the query IR, CTEs/views, the actual `sqlite_master`/`pragma` shim execution in jawnql-planner/exec/functions and jawnql-storage with query-core slice 703 (Fran), the full join/subquery/IN/EXISTS/UNION/aggregate/JSON1/date breadth over legacy text and native documents, end-to-end live-schema/data import parity with typed normalization, and the jawnql-vs-SQLite scorecard row (`docs/jawnql-scorecard.md`). Job 00000838 added the concrete public importer adapter `subs::data_catalog_import_normalizer($table,$column,$declared,$storage,$value)` in `DataCatalog.pm`: it applies `data_catalog_normalized_type` and returns typed `{t,v}` per the storage mapping (NULL stays null, empty string stays text, integer/real decimal text canonical, anything that does not fit falls back to the SQLite storage class), is mapped in `Loader.pm` (t/91 both directions), and the importer writes the additive `native_type` hint on every manifest column; tested in `t/666-data-catalog.t` and through `scripts/jawnql_import_sqlite.pl --normalizer subs::data_catalog_import_normalizer` in `t/jawnql-import-sqlite.t`.
 

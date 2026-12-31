@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8231 - jawnql S4: subqueries (IN/EXISTS/scalar), UNION, row values and bound parameters (partial job 00000952) Lowers and executes uncorrelated EXISTS/IN/scalar subqueries, compound SELECTs (UNION/UNION ALL/INTERSECT/EXCEPT), row-value equality/IN lists and positional/named bound parameters through the typed IR; crate tests, t/jawnql-exec.t pins and docs. Correlated subqueries, row-value IN subqueries and parameters in join/aggregate/DML positions remain open.
 - v0.1.8230 - privacy filter: do not redact a /home/ path component inside a temp path (fixes t/2293 flake) (Jawn-Job: 00000965)
 - v0.1.8229 - jawn-web perf P0: profile the click stall to the single-thread raf phase (profile API, env trace, table measurements) Jawn-Job: 00000946
 - v0.1.8228 - jawnql S4: CTE, views, rowid and sqlite_master/pragma shims over the query IR (partial job 00000951) Implements non-recursive WITH lowering/execution, catalog views with CREATE/DROP VIEW and compile-time expansion, sqlite_master rows via Values, PRAGMA table_info/table_list shims and implicit rowid support; crate tests and t/jawnql-exec.t pins. Table-valued pragma functions and index_info/foreign_key_list remain open.

@@ -8,19 +8,19 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use jawnql_sql_parser::{
-    AlterAction, BinaryOp, ColumnConstraint, ColumnDef as SqlColumnDef, DropKind, Expr as SqlExpr,
-    ForeignKeyAction as SqlForeignKeyAction, ForeignKeyRef, IndexedColumn, Insert as SqlInsert,
-    JoinKind as SqlJoinKind, Literal as SqlLiteral, PragmaStatement, PragmaValue, SortDirection,
-    Statement as SqlStatement, TableConstraint, Update as SqlUpdate, Delete as SqlDelete,
-    Select as SqlSelect, SelectItem as SqlSelectItem, TableSource as SqlTableSource,
-    UnaryOp as SqlUnaryOp,
+    AlterAction, BinaryOp, ColumnConstraint, ColumnDef as SqlColumnDef, CompoundOp as SqlCompoundOp,
+    DropKind, Expr as SqlExpr, ForeignKeyAction as SqlForeignKeyAction, ForeignKeyRef,
+    IndexedColumn, Insert as SqlInsert, JoinKind as SqlJoinKind, Literal as SqlLiteral,
+    PragmaStatement, PragmaValue, SortDirection, Statement as SqlStatement, TableConstraint,
+    Update as SqlUpdate, Delete as SqlDelete, Select as SqlSelect, SelectItem as SqlSelectItem,
+    TableSource as SqlTableSource, UnaryOp as SqlUnaryOp,
 };
 use jawnql_types::Value;
 
 use crate::{
-    catalog::Catalog, AggKind, BinOp, ColumnConstraintMeta, ColumnDef, Expr, ForeignKeyRefDef,
-    GeneratedColumn, IndexDef, IndexKind, IndexedKeyDef, JoinKind, OrderKey, Plan,
-    TableConstraintDef, TableDef, TableOptions, TableSchema, UnOp, ViewDef,
+    catalog::Catalog, AggKind, BinOp, ColumnConstraintMeta, ColumnDef, CompoundOp, Expr,
+    ForeignKeyRefDef, GeneratedColumn, IndexDef, IndexKind, IndexedKeyDef, JoinKind, OrderKey,
+    Plan, TableConstraintDef, TableDef, TableOptions, TableSchema, UnOp, ViewDef,
 };
 
 /// Why SQL AST lowering was refused.
@@ -525,6 +525,19 @@ fn lower_expr_ctx(
             }
         }
         SqlExpr::Binary { left, op, right } => {
+            if matches!(&**left, SqlExpr::RowValue(_)) || matches!(&**right, SqlExpr::RowValue(_)) {
+                let (SqlExpr::RowValue(litems), SqlExpr::RowValue(ritems)) = (&**left, &**right) else {
+                    return Err(unsupported("row value comparison form"));
+                };
+                let row_op = match op {
+                    BinaryOp::Eq => BinOp::Eq,
+                    BinaryOp::Ne => BinOp::Ne,
+                    _ => return Err(unsupported("row value comparison other than =/!=")),
+                };
+                let l = lower_row_values(litems, sources, joined)?;
+                let r = lower_row_values(ritems, sources, joined)?;
+                return row_equality(&l, &r, row_op);
+            }
             let op = match op {
                 BinaryOp::Or => BinOp::Or,
                 BinaryOp::And => BinOp::And,
@@ -628,6 +641,34 @@ fn lower_expr_ctx(
             }
         }
         SqlExpr::InList { expr, list, negated } => {
+            if let SqlExpr::RowValue(litems) = &**expr {
+                let left = lower_row_values(litems, sources, joined)?;
+                let mut result: Option<Expr> = None;
+                for item in list {
+                    let SqlExpr::RowValue(ritems) = item else {
+                        return Err(unsupported("row value IN needs row list"));
+                    };
+                    let right = lower_row_values(ritems, sources, joined)?;
+                    let comparison = row_equality(&left, &right, BinOp::Eq)?;
+                    result = Some(match result {
+                        None => comparison,
+                        Some(previous) => Expr::Binary {
+                            op: BinOp::Or,
+                            left: Box::new(previous),
+                            right: Box::new(comparison),
+                        },
+                    });
+                }
+                let result = result.unwrap_or(Expr::Literal(Value::Bool(false)));
+                return if *negated {
+                    Ok(Expr::Unary {
+                        op: UnOp::Not,
+                        expr: Box::new(result),
+                    })
+                } else {
+                    Ok(result)
+                };
+            }
             let value = lower_expr_ctx(expr, sources, joined)?;
             let mut result: Option<Expr> = None;
             for item in list {
@@ -745,13 +786,66 @@ fn lower_expr_ctx(
                 )))
             }
         }
-        SqlExpr::Exists(_) => Err(unsupported("EXISTS subquery")),
-        SqlExpr::Subquery(_) => Err(unsupported("scalar subquery")),
-        SqlExpr::InSubquery { .. } => Err(unsupported("IN subquery")),
+        SqlExpr::Exists(query) => Ok(Expr::Exists {
+            plan: Box::new(lower_select(query)?),
+        }),
+        SqlExpr::Subquery(query) => Ok(Expr::ScalarSubquery(Box::new(lower_select(query)?))),
+        SqlExpr::InSubquery { expr, query, negated } => {
+            if matches!(&**expr, SqlExpr::RowValue(_)) {
+                return Err(unsupported("row-value IN subquery"));
+            }
+            Ok(Expr::InSubquery {
+                expr: Box::new(lower_expr_ctx(expr, sources, joined)?),
+                plan: Box::new(lower_select(query)?),
+                negated: *negated,
+            })
+        }
         SqlExpr::InTable { .. } => Err(unsupported("IN table")),
-        SqlExpr::RowValue(_) => Err(unsupported("row value expression")),
-        SqlExpr::Parameter(_) => Err(unsupported("bound parameter")),
+        SqlExpr::RowValue(_) => Err(unsupported("bare row value expression")),
+        SqlExpr::Parameter(name) => Ok(Expr::Param(name.clone())),
         _ => Err(unsupported("expression form")),
+    }
+}
+
+fn lower_row_values(
+    items: &[SqlExpr],
+    sources: &[FromSource],
+    joined: bool,
+) -> Result<Vec<Expr>, LowerError> {
+    items
+        .iter()
+        .map(|item| lower_expr_ctx(item, sources, joined))
+        .collect()
+}
+
+fn row_equality(left: &[Expr], right: &[Expr], op: BinOp) -> Result<Expr, LowerError> {
+    if left.len() != right.len() || left.is_empty() {
+        return Err(unsupported("row value arity mismatch"));
+    }
+    let mut result: Option<Expr> = None;
+    for (l, r) in left.iter().zip(right.iter()) {
+        let comparison = Expr::Binary {
+            op: BinOp::Eq,
+            left: Box::new(l.clone()),
+            right: Box::new(r.clone()),
+        };
+        result = Some(match result {
+            None => comparison,
+            Some(previous) => Expr::Binary {
+                op: BinOp::And,
+                left: Box::new(previous),
+                right: Box::new(comparison),
+            },
+        });
+    }
+    let equality = result.unwrap();
+    match op {
+        BinOp::Eq => Ok(equality),
+        BinOp::Ne => Ok(Expr::Unary {
+            op: UnOp::Not,
+            expr: Box::new(equality),
+        }),
+        _ => Err(unsupported("row value comparison other than =/!=")),
     }
 }
 
@@ -823,7 +917,9 @@ fn contains_aggregate(expr: &Expr) -> bool {
         Expr::Cast { expr, .. } => contains_aggregate(expr),
         Expr::Function { args, .. } => args.iter().any(contains_aggregate),
         Expr::PathExtract { doc, .. } => contains_aggregate(doc),
-        Expr::Literal(_) | Expr::Column(_) | Expr::Search { .. } => false,
+        Expr::InSubquery { expr, .. } => contains_aggregate(expr),
+        Expr::Literal(_) | Expr::Column(_) | Expr::Search { .. } | Expr::Param(_) => false,
+        Expr::Exists { .. } | Expr::ScalarSubquery(_) => false,
     }
 }
 
@@ -854,7 +950,9 @@ fn collect_aggregates(expr: &Expr, out: &mut Vec<Expr>) {
                 collect_aggregates(arg, out);
             }
         }
-        Expr::PathExtract { .. } | Expr::Literal(_) | Expr::Column(_) | Expr::Search { .. } => {}
+        Expr::PathExtract { .. } | Expr::Literal(_) | Expr::Column(_) | Expr::Search { .. } | Expr::Param(_) => {}
+        Expr::InSubquery { expr, .. } => collect_aggregates(expr, out),
+        Expr::Exists { .. } | Expr::ScalarSubquery(_) => {}
     }
 }
 
@@ -909,8 +1007,8 @@ fn push_source(
 }
 
 fn lower_select(select: &SqlSelect) -> Result<Plan, LowerError> {
-    if select.distinct || !select.compounds.is_empty() {
-        return Err(unsupported("DISTINCT/compound SELECT"));
+    if select.distinct {
+        return Err(unsupported("DISTINCT SELECT"));
     }
     let ctes = match &select.with {
         Some(with) => {
@@ -1070,6 +1168,20 @@ fn lower_select(select: &SqlSelect) -> Result<Plan, LowerError> {
     } else if select.offset.is_some() {
         return Err(unsupported("OFFSET without LIMIT"));
     }
+    for (op, rhs) in &select.compounds {
+        let right = lower_select(rhs)?;
+        let plan_op = match op {
+            SqlCompoundOp::Union => CompoundOp::Union,
+            SqlCompoundOp::UnionAll => CompoundOp::UnionAll,
+            SqlCompoundOp::Intersect => CompoundOp::Intersect,
+            SqlCompoundOp::Except => CompoundOp::Except,
+        };
+        plan = Plan::Compound {
+            op: plan_op,
+            left: Box::new(plan),
+            right: Box::new(right),
+        };
+    }
     if let Some(ctes) = ctes {
         plan = Plan::With {
             ctes,
@@ -1187,17 +1299,12 @@ mod tests {
         }
         let cases = [
             ("select a collate nocase from items", "COLLATE NOCASE"),
-            (
-                "select * from items where exists (select 1 from items)",
-                "EXISTS subquery",
-            ),
-            ("select (select a from items) from items", "scalar subquery"),
-            (
-                "select a from items where a in (select a from items)",
-                "IN subquery",
-            ),
             ("select (a, b) from items", "row value expression"),
-            ("select a from items where a = ?", "bound parameter"),
+            (
+                "select a from items where (a, b) < (1, 2)",
+                "row value comparison other than",
+            ),
+            ("select distinct a from items", "DISTINCT SELECT"),
         ];
         for (sql, expected) in cases {
             let Ok(statement) = parse_statement(sql) else {
@@ -1514,10 +1621,81 @@ mod tests {
     }
 
     #[test]
+    fn lowers_subqueries_compounds_row_values_and_parameters() {
+        let exists = parse_statement("select * from items where exists (select 1 from items)").unwrap();
+        let plan = lower_statement(&exists).unwrap();
+        let Plan::Filter { predicate, .. } = plan else {
+            panic!("expected Filter, got {plan:?}");
+        };
+        assert!(matches!(predicate, Expr::Exists { .. }));
+
+        let scalar = parse_statement("select (select max(a) from items) from items").unwrap();
+        let plan = lower_statement(&scalar).unwrap();
+        let Plan::Project { columns, .. } = plan else {
+            panic!("expected Project, got {plan:?}");
+        };
+        assert!(matches!(columns[0], Expr::ScalarSubquery(_)));
+
+        let in_subquery =
+            parse_statement("select * from items where a in (select a from items)").unwrap();
+        let plan = lower_statement(&in_subquery).unwrap();
+        let Plan::Filter { predicate, .. } = plan else {
+            panic!("expected Filter, got {plan:?}");
+        };
+        assert!(matches!(predicate, Expr::InSubquery { negated: false, .. }));
+
+        let union = parse_statement("select a from items union all select b from items").unwrap();
+        let plan = lower_statement(&union).unwrap();
+        assert!(matches!(
+            plan,
+            Plan::Compound {
+                op: CompoundOp::UnionAll,
+                ..
+            }
+        ));
+
+        let row_values =
+            parse_statement("select * from items where (a, b) in ((1, 2), (3, 4))").unwrap();
+        let plan = lower_statement(&row_values).unwrap();
+        let Plan::Filter { predicate, .. } = plan else {
+            panic!("expected Filter, got {plan:?}");
+        };
+        assert!(matches!(
+            predicate,
+            Expr::Binary {
+                op: BinOp::Or,
+                ..
+            }
+        ));
+        assert!(matches!(
+            predicate,
+            Expr::Binary { ref left, .. }
+                if matches!(&**left, Expr::Binary { op: BinOp::And, .. })
+        ));
+
+        let parameter = parse_statement("select * from items where a = ? and b = :name").unwrap();
+        let plan = lower_statement(&parameter).unwrap();
+        let Plan::Filter { predicate, .. } = plan else {
+            panic!("expected Filter, got {plan:?}");
+        };
+        let mut params = Vec::new();
+        fn collect(expr: &Expr, out: &mut Vec<String>) {
+            match expr {
+                Expr::Param(name) => out.push(name.clone()),
+                Expr::Binary { left, right, .. } => {
+                    collect(left, out);
+                    collect(right, out);
+                }
+                Expr::Unary { expr, .. } => collect(expr, out),
+                _ => {}
+            }
+        }
+        collect(&predicate, &mut params);
+        assert_eq!(params, vec!["?".to_string(), ":name".to_string()]);
+    }
+
+    #[test]
     fn unsupported_shapes_are_errors() {
-        let statement =
-            parse_statement("select * from items where exists (select 1 from items)").unwrap();
-        assert!(lower_statement(&statement).is_err());
         let statement = parse_statement("select distinct a from items").unwrap();
         assert!(lower_statement(&statement).is_err());
     }

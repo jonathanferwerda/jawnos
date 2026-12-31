@@ -99,6 +99,24 @@ like(slurp("$crate/src/planner.rs"), qr/IMPLICIT_ROWID/, 'the implicit rowid col
 like($lib, qr/Plan::Rowid/, 'rowid support is in the executor plan');
 like($lib, qr/Plan::Values/, 'constant rows are in the executor plan');
 like(slurp("$crate/../jawnql-planner/src/lowering.rs"), qr/lowers_with_cte_and_pragma_shapes/, 'the planner WITH/PRAGMA lowering test is pinned');
+like(slurp("$crate/../jawnql-planner/src/lowering.rs"), qr/lowers_subqueries_compounds_row_values_and_parameters/, 'the planner subquery/compound/row-value/parameter lowering test is pinned');
+like(slurp("$crate/src/planner.rs"), qr/fn compile_compound\(/, 'compound SELECTs compile to the executor');
+like(slurp("$crate/src/planner.rs"), qr/PlanExpr::InSubquery/, 'IN subqueries compile into predicate expressions');
+like(slurp("$crate/src/planner.rs"), qr/PlanExpr::ScalarSubquery/, 'scalar subqueries compile into expressions');
+like(slurp("$crate/src/planner.rs"), qr/PlanExpr::Exists/, 'EXISTS subqueries compile into predicate expressions');
+like(slurp("$crate/src/planner.rs"), qr/PlanExpr::Param/, 'bound parameters compile to parameter expressions');
+like(slurp("$crate/src/planner.rs"), qr/compound_selects_execute_union_all_union_intersect_except/, 'the compound SELECT execution test is pinned');
+like(slurp("$crate/src/planner.rs"), qr/row_value_comparisons_and_in_lists_execute/, 'the row-value execution test is pinned');
+like(slurp("$crate/src/planner.rs"), qr/bound_parameters_execute_positionally_and_by_name/, 'the bound-parameter execution test is pinned');
+like(slurp("$crate/src/planner.rs"), qr/uncorrelated_subqueries_execute_in_filters_and_projections/, 'the subquery execution test is pinned');
+like($lib, qr/Plan::Compound/, 'compound plans are in the executor');
+like($lib, qr/Expr::InSubquery/, 'IN subquery expressions are in the executor');
+like($lib, qr/Expr::Exists/, 'EXISTS subquery expressions are in the executor');
+like($lib, qr/Expr::ScalarSubquery/, 'scalar subquery expressions are in the executor');
+like($lib, qr/Expr::Param/, 'parameter expressions are in the executor');
+like($lib, qr/pub fn execute_with_params\(/, 'positional bindings are public');
+like($lib, qr/pub fn execute_with_named\(/, 'named bindings are public');
+like($lib, qr/EXEC_UNBOUND_PARAMETER/, 'unbound-parameter stable code is carried');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {
