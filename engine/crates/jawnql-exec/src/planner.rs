@@ -1735,6 +1735,39 @@ mod tests {
     }
 
     #[test]
+    fn seek_dispatch_preserves_order_and_reuses_cache() {
+        // Index seek (job 00000962 index remainder): an equality seek
+        // returns matches in scan order, the cached sorted index is
+        // reused across executes on the same table, numeric equality
+        // unifies Int/Real, and a range seek feeds the top-N heap.
+        let shared = [users()];
+        let rows = run("select name from users where city = 'oslo'", &shared);
+        assert_eq!(rows, vec![vec![t("cy")], vec![t("di")]]);
+        let rows = run("select name from users where city = 'lyon'", &shared);
+        assert_eq!(rows, vec![vec![t("amy")], vec![t("bo")]]);
+        let rows = run("select name from users where age = 34.0", &shared);
+        assert_eq!(rows, vec![vec![t("amy")]]);
+        let rows = run(
+            "select name from users where age >= 34 order by age desc limit 1",
+            &shared,
+        );
+        assert_eq!(rows, vec![vec![t("cy")]]);
+        let rows = run("select name from users where age > 100", &shared);
+        assert!(rows.is_empty());
+        let rows = run("select count(*) from users where city = 'oslo'", &shared);
+        assert_eq!(rows, vec![vec![Value::Int(2)]]);
+    }
+
+    #[test]
+    fn seek_equality_then_sort_limit_over_items() {
+        let shared = [items()];
+        let rows = run("select c from items where a = 7 order by b limit 3", &shared);
+        assert_eq!(rows, vec![vec![t("y")], vec![t("x")], vec![t("tool")]]);
+        let rows = run("select c from items where a = 8", &shared);
+        assert_eq!(rows, vec![vec![t("v")]]);
+    }
+
+    #[test]
     fn compiles_lowered_sql_select_and_executes_it() {
         let statement = jawnql_sql_parser::parse_statement(
             "select name from users where age > 20 order by age desc limit 2",

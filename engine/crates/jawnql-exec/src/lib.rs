@@ -128,7 +128,7 @@ impl std::error::Error for ExecError {}
 
 /// An in-memory table: the scan source for part 1, replaced by
 /// page-backed cursors when the storage slice lands.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug)]
 pub struct Table {
     /// Table name (scan lookup key).
     pub name: String,
@@ -136,6 +136,31 @@ pub struct Table {
     pub columns: Vec<String>,
     /// Rows, each exactly `columns.len()` cells.
     pub rows: Vec<Vec<Value>>,
+    /// Lazily built sorted single-column seek indexes (column index ->
+    /// (key value, row index) entries sorted by key then row index,
+    /// NULL keys excluded), built on demand by the seek fast paths.
+    /// Derived state: equality ignores it, and it assumes rows are not
+    /// mutated after the first seek (executor tables are built, then
+    /// executed read-only).
+    pub seek_cache:
+        std::sync::Mutex<std::collections::BTreeMap<usize, std::sync::Arc<Vec<(Value, usize)>>>>,
+}
+
+impl Clone for Table {
+    fn clone(&self) -> Self {
+        Table {
+            name: self.name.clone(),
+            columns: self.columns.clone(),
+            rows: self.rows.clone(),
+            seek_cache: std::sync::Mutex::new(seek_cache_lock(self).clone()),
+        }
+    }
+}
+
+impl PartialEq for Table {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name && self.columns == other.columns && self.rows == other.rows
+    }
 }
 
 impl Table {
@@ -160,6 +185,7 @@ impl Table {
             name: name.to_string(),
             columns: columns.iter().map(|c| c.to_string()).collect(),
             rows,
+            seek_cache: std::sync::Mutex::new(std::collections::BTreeMap::new()),
         })
     }
 }
@@ -869,6 +895,136 @@ fn scan_filter<'a>(plan: &'a Plan) -> Option<(&'a str, Option<&'a Expr>)> {
     }
 }
 
+/// Lock a Table's seek cache, recovering from poisoning (the cache
+/// is derived state; a panicked builder leaves it merely incomplete).
+fn seek_cache_lock(
+    table: &Table,
+) -> std::sync::MutexGuard<'_, std::collections::BTreeMap<usize, std::sync::Arc<Vec<(Value, usize)>>>>
+{
+    table
+        .seek_cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+type SeekIndex = std::sync::Arc<Vec<(Value, usize)>>;
+
+/// The sorted seek index for one column: (key value, row index) entries
+/// sorted by the SQLite comparison order then row index, NULL keys
+/// excluded (no comparison with a non-null literal is ever true for a
+/// NULL key). Built once per table+column and cached in the table.
+fn column_seek_index(
+    table: &Table,
+    col: usize,
+) -> Result<SeekIndex, ExecError> {
+    if let Some(index) = seek_cache_lock(table).get(&col) {
+        return Ok(std::sync::Arc::clone(index));
+    }
+    let mut entries: Vec<(Value, usize)> = Vec::new();
+    for (idx, row) in table.rows.iter().enumerate() {
+        let key = column(row, col)?;
+        if !key.is_null() {
+            entries.push((key, idx));
+        }
+    }
+    entries.sort_unstable_by(|a, b| cmp_values(&a.0, &b.0).then_with(|| a.1.cmp(&b.1)));
+    let index: SeekIndex = std::sync::Arc::new(entries);
+    seek_cache_lock(table).insert(col, std::sync::Arc::clone(&index));
+    Ok(index)
+}
+
+/// Collect the column-vs-literal comparisons in a predicate's AND tree,
+/// flipping the operator when the literal is on the left.
+fn collect_seek_comparisons<'a>(
+    predicate: &'a Expr,
+    out: &mut Vec<(usize, BinOp, &'a Value)>,
+) {
+    match predicate {
+        Expr::Binary(left, BinOp::And, right) => {
+            collect_seek_comparisons(left, out);
+            collect_seek_comparisons(right, out);
+        }
+        Expr::Binary(left, op, right) => {
+            let flipped = match op {
+                BinOp::Lt => BinOp::Gt,
+                BinOp::Le => BinOp::Ge,
+                BinOp::Gt => BinOp::Lt,
+                BinOp::Ge => BinOp::Le,
+                other => *other,
+            };
+            match (left.as_ref(), right.as_ref()) {
+                (Expr::Column(idx), Expr::Literal(value)) => out.push((*idx, *op, value)),
+                (Expr::Literal(value), Expr::Column(idx)) => out.push((*idx, flipped, value)),
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Resolve a scan predicate to a seek subset of row indexes via a cached
+/// sorted single-column index, when the predicate contains a seekable
+/// column-vs-literal comparison (equality preferred, else a range
+/// bound). The full predicate is still evaluated for every candidate
+/// row by callers, so the subset only needs to be a superset of the
+/// matches. With `ordered`, only equality seeks are used and indexes
+/// are restored to row order (results that must preserve scan order);
+/// without it, range bounds are used and indexes come back in key
+/// order (callers whose result order does not depend on scan order,
+/// such as top-N selection). `None` means "fall back to the full scan".
+fn seek_subset(
+    table: &Table,
+    predicate: Option<&Expr>,
+    ordered: bool,
+) -> Result<Option<Vec<usize>>, ExecError> {
+    let Some(predicate) = predicate else {
+        return Ok(None);
+    };
+    let mut comparisons: Vec<(usize, BinOp, &Value)> = Vec::new();
+    collect_seek_comparisons(predicate, &mut comparisons);
+    let Some((col, op, literal)) = comparisons
+        .iter()
+        .find(|(_, op, _)| *op == BinOp::Eq)
+        .or_else(|| {
+            comparisons.iter().find(|(_, op, _)| {
+                matches!(op, BinOp::Gt | BinOp::Ge | BinOp::Lt | BinOp::Le)
+            })
+        })
+    else {
+        return Ok(None);
+    };
+    let (col, op, literal) = (*col, *op, *literal);
+    if literal.is_null() {
+        // No comparison against NULL is ever true, so an AND containing
+        // this comparison matches no rows at all.
+        return Ok(Some(Vec::new()));
+    }
+    if ordered && op != BinOp::Eq {
+        return Ok(None);
+    }
+    let entries = column_seek_index(table, col)?;
+    let lower = entries.partition_point(|e| cmp_values(&e.0, literal) == Ordering::Less);
+    let upper = entries.partition_point(|e| cmp_values(&e.0, literal) != Ordering::Greater);
+    let (start, end) = match op {
+        BinOp::Eq => (lower, upper),
+        BinOp::Gt => (upper, entries.len()),
+        BinOp::Ge => (lower, entries.len()),
+        BinOp::Lt => (0, lower),
+        BinOp::Le => (0, upper),
+        _ => return Ok(None),
+    };
+    let mut subset: Vec<usize> = entries[start..end].iter().map(|e| e.1).collect();
+    if ordered {
+        if subset.len() * 2 > table.rows.len() {
+            // A majority class is cheaper to find by scanning than by
+            // restoring row order over the seek result.
+            return Ok(None);
+        }
+        subset.sort_unstable();
+    }
+    Ok(Some(subset))
+}
+
 /// Compare a row value with a literal using SQLite comparison semantics; the
 /// caller has already resolved the column operand. `None` means the operator
 /// needs the general expression evaluator.
@@ -1094,46 +1250,65 @@ fn topn_row_indexes(
     }
     use std::collections::BinaryHeap;
     let mut heap: BinaryHeap<TopCand<'_>> = BinaryHeap::with_capacity(need.min(1024));
-    for (idx, row) in table.rows.iter().enumerate() {
-        if let Some(predicate) = predicate {
-            if !eval_scan_predicate(predicate, row, tables, bindings, outer)? {
-                continue;
-            }
-        }
-        let enters = if heap.len() < need {
-            true
-        } else {
-            let worst = heap.peek().expect("heap is at need");
-            let mut ordering = Ordering::Equal;
-            for (pos, (col, descending)) in keys.iter().enumerate() {
-                let actual = row
-                    .get(*col)
-                    .ok_or(ExecError::ColumnOutOfRange(*col))?;
-                ordering = cmp_values(actual, &worst.values[pos]);
-                if *descending {
-                    ordering = ordering.reverse();
-                }
-                if ordering != Ordering::Equal {
-                    break;
+    // Seek first when the predicate has a seekable comparison: the heap
+    // only ever sees candidate rows, and its result order does not
+    // depend on scan order (ties break on the row index itself).
+    let candidates = seek_subset(table, predicate, false)?;
+    {
+        let mut consider = |idx: usize, row: &[Value]| -> Result<(), ExecError> {
+            if let Some(predicate) = predicate {
+                if !eval_scan_predicate(predicate, row, tables, bindings, outer)? {
+                    return Ok(());
                 }
             }
-            if ordering == Ordering::Equal {
-                ordering = idx.cmp(&worst.seq);
+            let enters = if heap.len() < need {
+                true
+            } else {
+                let worst = heap.peek().expect("heap is at need");
+                let mut ordering = Ordering::Equal;
+                for (pos, (col, descending)) in keys.iter().enumerate() {
+                    let actual = row
+                        .get(*col)
+                        .ok_or(ExecError::ColumnOutOfRange(*col))?;
+                    ordering = cmp_values(actual, &worst.values[pos]);
+                    if *descending {
+                        ordering = ordering.reverse();
+                    }
+                    if ordering != Ordering::Equal {
+                        break;
+                    }
+                }
+                if ordering == Ordering::Equal {
+                    ordering = idx.cmp(&worst.seq);
+                }
+                ordering == Ordering::Less
+            };
+            if enters {
+                let mut key_values = Vec::with_capacity(keys.len());
+                for (col, _) in keys {
+                    key_values.push(column(row, *col)?);
+                }
+                heap.push(TopCand {
+                    key_spec: keys,
+                    values: key_values,
+                    seq: idx,
+                });
+                if heap.len() > need {
+                    heap.pop();
+                }
             }
-            ordering == Ordering::Less
+            Ok(())
         };
-        if enters {
-            let mut key_values = Vec::with_capacity(keys.len());
-            for (col, _) in keys {
-                key_values.push(column(row, *col)?);
+        match candidates {
+            Some(idxs) => {
+                for idx in idxs {
+                    consider(idx, &table.rows[idx])?;
+                }
             }
-            heap.push(TopCand {
-                key_spec: keys,
-                values: key_values,
-                seq: idx,
-            });
-            if heap.len() > need {
-                heap.pop();
+            None => {
+                for (idx, row) in table.rows.iter().enumerate() {
+                    consider(idx, row)?;
+                }
             }
         }
     }
@@ -1160,6 +1335,7 @@ fn topn_row_indexes(
 fn streaming_aggregate<F, G>(
     table: &Table,
     predicate: Option<&Expr>,
+    candidates: Option<&[usize]>,
     tables: &[Table],
     bindings: &Bindings,
     outer: Option<&[Value]>,
@@ -1179,34 +1355,49 @@ where
         values: Vec<Vec<Value>>,
     }
     let mut groups: Vec<Group> = Vec::new();
-    for row in &table.rows {
-        if let Some(predicate) = predicate {
-            if !eval_scan_predicate(predicate, row, tables, bindings, outer)? {
-                continue;
+    {
+        let mut visit = |row: &[Value]| -> Result<(), ExecError> {
+            if let Some(predicate) = predicate {
+                if !eval_scan_predicate(predicate, row, tables, bindings, outer)? {
+                    return Ok(());
+                }
             }
-        }
-        let key = key_of(row)?;
-        let encoded: Vec<String> = key.iter().map(join_key).collect();
-        let pos = match groups
-            .iter()
-            .position(|g| g.key.iter().map(join_key).collect::<Vec<_>>() == encoded)
-        {
-            Some(pos) => pos,
-            None => {
-                groups.push(Group {
-                    key,
-                    counts: vec![0; funcs.len()],
-                    values: vec![Vec::new(); funcs.len()],
-                });
-                groups.len() - 1
+            let key = key_of(row)?;
+            let encoded: Vec<String> = key.iter().map(join_key).collect();
+            let pos = match groups
+                .iter()
+                .position(|g| g.key.iter().map(join_key).collect::<Vec<_>>() == encoded)
+            {
+                Some(pos) => pos,
+                None => {
+                    groups.push(Group {
+                        key,
+                        counts: vec![0; funcs.len()],
+                        values: vec![Vec::new(); funcs.len()],
+                    });
+                    groups.len() - 1
+                }
+            };
+            for (i, is_star) in is_count_star.iter().enumerate() {
+                if *is_star {
+                    groups[pos].counts[i] += 1;
+                } else {
+                    let value = arg_of(row, i)?;
+                    groups[pos].values[i].push(value);
+                }
             }
+            Ok(())
         };
-        for (i, is_star) in is_count_star.iter().enumerate() {
-            if *is_star {
-                groups[pos].counts[i] += 1;
-            } else {
-                let value = arg_of(row, i)?;
-                groups[pos].values[i].push(value);
+        match candidates {
+            Some(idxs) => {
+                for idx in idxs {
+                    visit(&table.rows[*idx])?;
+                }
+            }
+            None => {
+                for row in &table.rows {
+                    visit(row)?;
+                }
             }
         }
     }
@@ -1294,10 +1485,23 @@ fn execute_inner(
         Plan::Filter { input, predicate } => {
             if let Plan::Scan(name) = input.as_ref() {
                 let table = find_table(tables, name)?;
+                let candidates = seek_subset(table, Some(predicate), true)?;
                 let mut out = Vec::new();
-                for row in &table.rows {
-                    if eval_scan_predicate(predicate, row, tables, bindings, outer)? {
-                        out.push(row.clone());
+                match candidates {
+                    Some(idxs) => {
+                        for idx in idxs {
+                            let row = &table.rows[idx];
+                            if eval_scan_predicate(predicate, row, tables, bindings, outer)? {
+                                out.push(row.clone());
+                            }
+                        }
+                    }
+                    None => {
+                        for row in &table.rows {
+                            if eval_scan_predicate(predicate, row, tables, bindings, outer)? {
+                                out.push(row.clone());
+                            }
+                        }
                     }
                 }
                 return Ok((out, table.columns.len()));
@@ -1314,11 +1518,12 @@ fn execute_inner(
         Plan::Project { input, exprs } => {
             if let Some((name, predicate)) = scan_filter(input) {
                 let table = find_table(tables, name)?;
+                let candidates = seek_subset(table, predicate, true)?;
                 let mut out = Vec::new();
-                for row in &table.rows {
+                let mut visit = |row: &[Value], out: &mut Vec<Vec<Value>>| -> Result<(), ExecError> {
                     if let Some(predicate) = predicate {
                         if !eval_scan_predicate(predicate, row, tables, bindings, outer)? {
-                            continue;
+                            return Ok(());
                         }
                     }
                     let mut projected = Vec::with_capacity(exprs.len());
@@ -1326,6 +1531,19 @@ fn execute_inner(
                         projected.push(eval_expr_ctx(expr, row, tables, bindings, outer)?);
                     }
                     out.push(projected);
+                    Ok(())
+                };
+                match candidates {
+                    Some(idxs) => {
+                        for idx in idxs {
+                            visit(&table.rows[idx], &mut out)?;
+                        }
+                    }
+                    None => {
+                        for row in &table.rows {
+                            visit(row, &mut out)?;
+                        }
+                    }
                 }
                 return Ok((out, exprs.len()));
             }
@@ -1423,9 +1641,11 @@ fn execute_inner(
                                 && matches!(&spec.arg, Some(Expr::Literal(v)) if !v.is_null()))
                     })
                     .collect();
+                let candidates = seek_subset(table, predicate, !group_by.is_empty())?;
                 let out = streaming_aggregate(
                     table,
                     predicate,
+                    candidates.as_deref(),
                     tables,
                     bindings,
                     outer,
@@ -1463,9 +1683,11 @@ fn execute_inner(
                 let funcs: Vec<String> = aggregates.iter().map(|spec| spec.func.clone()).collect();
                 let is_count_star: Vec<bool> =
                     aggregates.iter().map(|spec| spec.column.is_none()).collect();
+                let candidates = seek_subset(table, predicate, !group_by.is_empty())?;
                 let out = streaming_aggregate(
                     table,
                     predicate,
+                    candidates.as_deref(),
                     tables,
                     bindings,
                     outer,
@@ -1624,26 +1846,53 @@ fn execute_inner(
                 Plan::Project { input: inner, exprs } => {
                     if let Some((name, predicate)) = scan_filter(inner) {
                         let table = find_table(tables, name)?;
+                        let candidates = seek_subset(table, predicate, true)?;
                         let mut out = Vec::new();
                         let mut skipped = 0usize;
-                        for row in &table.rows {
-                            if let Some(predicate) = predicate {
-                                if !eval_scan_predicate(predicate, row, tables, bindings, outer)? {
-                                    continue;
+                        match candidates {
+                            Some(idxs) => {
+                                for idx in idxs {
+                                    let row = &table.rows[idx];
+                                    if let Some(predicate) = predicate {
+                                        if !eval_scan_predicate(predicate, row, tables, bindings, outer)? {
+                                            continue;
+                                        }
+                                    }
+                                    if skipped < *offset {
+                                        skipped += 1;
+                                        continue;
+                                    }
+                                    if out.len() >= *count {
+                                        break;
+                                    }
+                                    let mut projected = Vec::with_capacity(exprs.len());
+                                    for expr in exprs {
+                                        projected.push(eval_expr_ctx(expr, row, tables, bindings, outer)?);
+                                    }
+                                    out.push(projected);
                                 }
                             }
-                            if skipped < *offset {
-                                skipped += 1;
-                                continue;
+                            None => {
+                                for row in &table.rows {
+                                    if let Some(predicate) = predicate {
+                                        if !eval_scan_predicate(predicate, row, tables, bindings, outer)? {
+                                            continue;
+                                        }
+                                    }
+                                    if skipped < *offset {
+                                        skipped += 1;
+                                        continue;
+                                    }
+                                    if out.len() >= *count {
+                                        break;
+                                    }
+                                    let mut projected = Vec::with_capacity(exprs.len());
+                                    for expr in exprs {
+                                        projected.push(eval_expr_ctx(expr, row, tables, bindings, outer)?);
+                                    }
+                                    out.push(projected);
+                                }
                             }
-                            if out.len() >= *count {
-                                break;
-                            }
-                            let mut projected = Vec::with_capacity(exprs.len());
-                            for expr in exprs {
-                                projected.push(eval_expr_ctx(expr, row, tables, bindings, outer)?);
-                            }
-                            out.push(projected);
                         }
                         return Ok((out, exprs.len()));
                     }
@@ -1651,20 +1900,41 @@ fn execute_inner(
                 Plan::Filter { input: inner, predicate } => {
                     if let Plan::Scan(name) = inner.as_ref() {
                         let table = find_table(tables, name)?;
+                        let candidates = seek_subset(table, Some(predicate), true)?;
                         let mut out = Vec::new();
                         let mut skipped = 0usize;
-                        for row in &table.rows {
-                            if !eval_scan_predicate(predicate, row, tables, bindings, outer)? {
-                                continue;
+                        match candidates {
+                            Some(idxs) => {
+                                for idx in idxs {
+                                    let row = &table.rows[idx];
+                                    if !eval_scan_predicate(predicate, row, tables, bindings, outer)? {
+                                        continue;
+                                    }
+                                    if skipped < *offset {
+                                        skipped += 1;
+                                        continue;
+                                    }
+                                    if out.len() >= *count {
+                                        break;
+                                    }
+                                    out.push(row.clone());
+                                }
                             }
-                            if skipped < *offset {
-                                skipped += 1;
-                                continue;
+                            None => {
+                                for row in &table.rows {
+                                    if !eval_scan_predicate(predicate, row, tables, bindings, outer)? {
+                                        continue;
+                                    }
+                                    if skipped < *offset {
+                                        skipped += 1;
+                                        continue;
+                                    }
+                                    if out.len() >= *count {
+                                        break;
+                                    }
+                                    out.push(row.clone());
+                                }
                             }
-                            if out.len() >= *count {
-                                break;
-                            }
-                            out.push(row.clone());
                         }
                         return Ok((out, table.columns.len()));
                     }

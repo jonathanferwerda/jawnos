@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8270 - jawnql slice 3 index seek (job 00000962, partial): cached sorted-index dispatch in jawnql-exec
 - v0.1.8269 - network/block: BLE listener backs off on token refusal; guard p2p poll warnings (job 00000988) - lib/JawnOS/Domain/Ble2.pm: add ble_listener_retry_delay; the close handler now counts rapid closes (uptime < 30s), backs the retry off 300s..1800s on a persistent refusal (old/refusing jawn-bt) and logs the diagnosis once; a healthy run, the first quick close, and a valid-token bridge keep the ordinary 30s retry. Mapped in Domain/Loader.pm. - lib/JawnOS/Domain/Device.pm device_lister: guard the remote_machines ip comparison (defined ip && eq) so a row without an ip cannot emit an uninitialized string-eq warning on the device/network poll. - t/ble-listener-backoff.t pins the backoff and a warning-free network_groups/neighbour_own_ip poll; the laptop's pre-7837 sprintf "unknown" CIDR and neighbour_own_ip warnings were already fixed on trunk by v0.1.7837 (job 745). - scripts/docs_gate_accepted.json: accepted reasons for Ble2.pm and Device.pm (docs naming them are unrelated inventories). Jawn-Job: 00000988
 - v0.1.8268 - jawnql S4: date/time/strftime string parsing and modifiers (job 00000990)
 - v0.1.8267 - IDE Message modal: status beside Send, auto-growing field, green sent state for 4s
