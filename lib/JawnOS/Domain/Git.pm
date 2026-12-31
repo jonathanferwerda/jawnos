@@ -283,9 +283,9 @@ sub git_watcher_check {
 	&subs::install_system_dependencies('.');
 	# Restage the per-machine artifacts, bounded and loud about failure. The
 	# build runs in its own session with stdout and stderr merged into a
-	# pipe; the pipe is drained until EOF or a generous deadline (3600s for the
+	# pipe; the pipe is drained until EOF or a generous deadline (7200s for the
 	# whole pass - scripts/restage_engines.pl bounds each single build at
-	# 900s - JAWNOS_GIT_RESTAGE_TIMEOUT to override), when the whole process
+	# 1800s - JAWNOS_GIT_RESTAGE_TIMEOUT to override), when the whole process
 	# group is killed so a wedged cargo cannot freeze the pull nor orphan
 	# itself onto the pipe. Each `built:`/`fresh:` line is logged exactly as
 	# before; a failed or timed-out build logs its exit status and the tail of
@@ -296,7 +296,7 @@ sub git_watcher_check {
 		my ($label, @cmd) = @_;
 		my $timeout = (defined $ENV{'JAWNOS_GIT_RESTAGE_TIMEOUT'}
 			&& $ENV{'JAWNOS_GIT_RESTAGE_TIMEOUT'} =~ /\A[1-9][0-9]*\z/)
-			? $ENV{'JAWNOS_GIT_RESTAGE_TIMEOUT'} : 3600;
+			? $ENV{'JAWNOS_GIT_RESTAGE_TIMEOUT'} : 7200;
 		pipe(my $restage_r, my $restage_w) or return;
 		my $restage_pid = fork();
 		return unless defined $restage_pid;

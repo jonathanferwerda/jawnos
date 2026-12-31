@@ -127,7 +127,9 @@ artifact) beside it, the same manifest shape as the web host; `VERSION` is stamp
   builder box by `scripts/mobile_build.pl`) after a pull instead of waiting for an app restart.
   The engine and video builders take a per-program lock before their freshness check and cap
   cargo `-j` by the machine's memory (`JAWNOS_BUILD_JOBS` overrides), so a 1.8 GB board does
-  not thrash two simultaneous cargo builds into the OOM killer.
+  not thrash two simultaneous cargo builds into the OOM killer. `JAWNOS_RESTAGE_TIMEOUT`
+  bounds one build (default 1800s) and the watcher's whole restage pass at 7200s
+  (`JAWNOS_GIT_RESTAGE_TIMEOUT`), so a slow ARM board's release build can finish.
   The grep helper has no hardware gate and builds when cargo is present (or a helper is already
   staged). The jawnql engine builds the same way on any machine with cargo or an already-staged
   `perl/jawnql/jawnql`; its build script stages the declared artifacts with their `.update`

@@ -17,8 +17,9 @@
 #
 # Prints the builder's own `built:`/`fresh:` line for each program that ran and
 # a `build failed: ...` line for any failure, then exits nonzero when a build
-# failed. $ENV{JAWNOS_RESTAGE_TIMEOUT} bounds one build (default 900s): a
-# wedged cargo must not hold a pull or the boot.
+# failed. $ENV{JAWNOS_RESTAGE_TIMEOUT} bounds one build (default 1800s; a
+# slow ARM board's release build of an engine takes longer than the old
+# 900s): a wedged cargo must not hold a pull or the boot forever.
 use strict;
 use warnings;
 
@@ -46,7 +47,7 @@ for ( my $i = 0; $i < @ARGV; $i++ ) {
 }
 
 my $timeout = ( defined $ENV{'JAWNOS_RESTAGE_TIMEOUT'} && $ENV{'JAWNOS_RESTAGE_TIMEOUT'} =~ /\A[1-9][0-9]*\z/ )
-	? $ENV{'JAWNOS_RESTAGE_TIMEOUT'} : 900;
+	? $ENV{'JAWNOS_RESTAGE_TIMEOUT'} : 1800;
 my $home = ( defined $ENV{'HOME'} && length $ENV{'HOME'} ) ? $ENV{'HOME'} : '';
 
 # A Rust toolchain on this machine: $CARGO names it, else cargo on PATH, else
