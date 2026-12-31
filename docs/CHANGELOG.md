@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8256 - test(images): follow the shared-snapshot image preload call (Jawn-Job: 00000981)
+- jawn-web P4: name DOM-change rebuild phase, text-width fast path, single DOM snapshot (Jawn-Job: 00000981)
 - v0.1.8255 - tls: read-only --check expiry watch for the three dated certificates
 - v0.1.8254 - jawn-web desktop proxy: re-mint the Manager session on a 401 and retry
 - v0.1.8253 - jawnql S9: Minion Queue management bodies list_jobs/stats/retry_job/reset (job 00000956)
