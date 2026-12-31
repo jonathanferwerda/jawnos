@@ -208,6 +208,15 @@ sub driver {
     $class = 'DBD::JawnQL' unless defined $class && length $class;
     $attr ||= {};
     $attr->{Attribution} = 'DBD::JawnQL skeleton (jawnql slice 9): jawnqld socket protocol';
+    # DBI's prefix registry (DBI.pm) hardcodes the known DBDs and does not
+    # list DBD::JawnQL, so DBI::DBD::SqlEngine::driver warns that the driver
+    # is unregistered while still wiring the SqlEngine handle methods the
+    # handle relies on. Swallow only that one notice.
+    local $SIG{__WARN__} = sub {
+        my ($msg) = @_;
+        return if $msg =~ /Using DBI::DBD::SqlEngine with unregistered driver DBD::JawnQL/;
+        warn $msg;
+    };
     $driver = $class->SUPER::driver($attr);
     return $driver;
 }
@@ -303,6 +312,20 @@ our $imp_data_size = 0;
 # the outer handle to DBI::db after connect returns, unlike a
 # refaddr registry keyed on the pre-rebless handle.
 sub _priv_of { return $_[0]->{qj_priv} }
+
+# SqlEngine's own validate_STORE_attr looks up DBI->driver_prefix for the
+# driver class, which is undef for a driver outside DBI's hardcoded prefix
+# table, so every store of our private qj_priv attribute would warn. Keep the
+# case-attribute check and return the pair the caller expects.
+sub validate_STORE_attr {
+    my ($self, $attrib, $value) = @_;
+    if ($attrib eq 'sql_identifier_case' || $attrib eq 'sql_quoted_identifier_case') {
+        require Carp;
+        Carp::croak("attribute '$attrib' must have a value from 1 .. 4 (SQL_IC_UPPER .. SQL_IC_MIXED)")
+            if defined $value && ($value < 1 || $value > 4);
+    }
+    return ($attrib, $value);
+}
 
 sub _forget_of {
     my ($self) = @_;

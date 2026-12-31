@@ -307,6 +307,11 @@ is($j11->{results}[0]{pending_code}, 'ENGINE_UNAVAILABLE', 'missing binary names
 	my $n = eval { $src->selectrow_array('SELECT count(*) FROM dualread_drill') };
 	ok(!defined $n || $n == 0, 'source database untouched by the drill');
 	$src->disconnect;
+	open my $dfh, '<', $script or die $!;
+	local $/;
+	my $drill_src = <$dfh>;
+	unlike($drill_src, qr/Mojo::SQLite->new/, 'rollback drill does not construct a Mojo::SQLite handle itself');
+	like($drill_src, qr/house_connection\(\s*dbfile => \$copy, engine => 'jawnql'/, 'rollback drill asks house_connection with dbfile alone');
 }
 
 done_testing();

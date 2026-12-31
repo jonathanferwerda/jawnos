@@ -271,7 +271,6 @@ sub run_rollback_drill {
 	require File::Temp;
 	require File::Copy;
 	require JawnOS::DB;
-	require Mojo::SQLite;
 	my $dir = File::Temp::tempdir(CLEANUP => 1);
 	my $copy = "$dir/rollback-drill.db";
 	File::Copy::copy($source, $copy) or die "cannot copy $source to $copy: $!\n";
@@ -287,10 +286,8 @@ sub run_rollback_drill {
 	$step->('baseline_sqlite', $base->engine, 'sqlite');
 	my $seen = $base->query('SELECT marker FROM dualread_drill WHERE marker = ?', $marker)->hash;
 	$steps[-1]{ok} = 0 unless $seen && ($seen->{marker} // '') eq $marker;
-	my $sql = Mojo::SQLite->new('sqlite:' . $copy, sqlite_use_immediate_transaction => 0);
-	$sql->options({ AutoCommit => 1 });
 	my $optin = JawnOS::DB->house_connection(
-		dbfile => $copy, sqlite => $sql, engine => 'jawnql',
+		dbfile => $copy, engine => 'jawnql',
 		jawnql_socket => $a{socket} // '/nonexistent/jawnqld.sock');
 	$step->('optin_jawnql_daemon_unreachable_fallback', $optin->engine, 'sqlite');
 	$seen = $optin->query('SELECT marker FROM dualread_drill WHERE marker = ?', $marker)->hash;

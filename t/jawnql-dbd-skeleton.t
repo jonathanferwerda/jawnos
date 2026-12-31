@@ -222,4 +222,13 @@ is($? >> 8, 0, 'fake server saw Hello/Auth/Status/Backup/Restore/IrQuery/Bye and
     like($refusal, qr/SVC_TRANSPORT: cannot connect to jawnqld/, 'the refusal names the transport seam');
 }
 
+subtest 'driver connect emits no SqlEngine registration warnings' => sub {
+    my $lib = "$root/lib";
+    my $prog = q{eval { DBI->connect(q{dbi:JawnQL:socket=/nonexistent/jawnqld.sock}, q{}, q{}, { RaiseError => 1, PrintError => 0 }) }; print "ran\n";};
+    my $out = `'$^X' -I'$lib' -MDBI -MDBD::JawnQL -e '$prog' 2>&1`;
+    like($out, qr/^ran$/m, 'the connect attempt still ran');
+    unlike($out, qr/Using DBI::DBD::SqlEngine with unregistered driver/, 'no unregistered-driver warning');
+    unlike($out, qr/Use of uninitialized value \$drv_prefix/, 'no undef driver-prefix warning');
+};
+
 done_testing();
