@@ -141,6 +141,9 @@ my $service_jawncode_programs = slurp("$root/engine/crates/jawnql-service/src/ja
 like($service_jawncode_programs, qr/pub fn program_to_line\(/, 'compiled programs encode for the durable manifest');
 like($service_jawncode_programs, qr/pub fn program_from_line\(/, 'compiled programs restore from the durable manifest');
 like($service_jawncode_programs, qr/fn program_definitions_round_trip_through_the_manifest/, 'a crate test pins program persistence');
+like($service_ir, qr/pub struct NativeJawncodeSource/, 'the native FTS/vector index backs lowered read plans');
+like($service_ir, qr/pub fn read_capability_rows_native\(/, 'native-index read capability execution is public');
+like($service_ir, qr/fn native_index_serves_ranked_read_plan_with_vector_and_row_fallback/, 'a crate test pins native ranking and fallback');
 like($lib, qr/registry_cases_match_shared_expectations/, 'the registry cases are exercised in Rust');
 like($lib, qr/whole_registry_lookup_best_returns_plan/, 'the whole-registry one-call lookup is exercised in Rust');
 like($lib, qr/pub struct ProgramDef/, 'the compiled program type is public');

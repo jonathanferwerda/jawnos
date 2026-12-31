@@ -300,6 +300,14 @@ like($wire, qr/pub requires_confirmation: bool/, 'program reply calls carry the 
 like($embedded, qr/const JAWNCODE_PROGRAMS: &str = "jawncode_programs"/, 'the embedded handlers persist program rows');
 like($embedded, qr/fn jawncode_program_wire_enforces_allow_list_and_confirmation/, 'a test drives the policy gate through ServiceCore');
 like($embedded, qr/fn durable_jawncode_programs_persist_across_reopen/, 'a test pins durable program persistence across reopen');
+like($jawncode_ir, qr/pub struct NativeJawncodeSource/, 'the native FTS/vector row source is public');
+like($jawncode_ir, qr/pub fn read_capability_rows_native\(/, 'read capability execution over the native index is public');
+like($jawncode_ir, qr/pub fn run_program_with_policy_and_source\(/, 'program execution with a native read source is public');
+like($jawncode_ir, qr/pub fn compile_and_run_programs_with_policy_and_source\(/, 'program source execution with a native read source is public');
+like($jawncode_ir, qr/fn native_index_serves_ranked_read_plan_with_vector_and_row_fallback/, 'a crate test pins native BM25/vector ranking and row-scan fallback');
+like($wire, qr/pub vector: Option<Vec<f32>>/, 'the read request carries an optional query vector');
+like($embedded, qr/read_capability_rows_native\(/, 'the handler executes read plans over the native index');
+like($embedded, qr/NativeJawncodeSource::new\(index, fts\)/, 'the handler runs programs with the native read source');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

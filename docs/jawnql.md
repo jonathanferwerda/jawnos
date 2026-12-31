@@ -584,6 +584,31 @@ completion trailer): remaining is wiring the native FTS/vector retrieval index
 into the read plan and the Perl policy/confirm call sites that feed the
 allow/confirm lists.
 
+**Slice 13 native retrieval index in read/program execution (2026-12-31, job
+00001041; branch `agent/jawnql-s13-program`).** `jawncode_ir.rs` adds
+`NativeJawncodeSource`, a `ReadRowSource` over the native
+`jawnql_fts::jawncode_fts::JawncodeFtsIndex`/`RetrievalIndex` backed by the
+service registry rows. `Plan::Search{Fts}` now resolves against the native
+index with folded OR terms, BM25 scoring and an optional dense query vector
+for hybrid ranking (`SearchKind::Vector` uses the vector modality directly),
+mapping each ranked hit back to its registry row with `score`/`bm25`/`vector`
+columns so the plan's Filter (surface/app), Project and Limit nodes run over
+the ranked hits and preserve order. An empty index or an index error falls
+back to the registry row scan. `read_capability_rows_native` lowers plus
+executes over the native source, `lower_capability_name_read` now lowers a
+program call to `Search{Fts}` filtered by exact capability name, and
+`run_program_with_policy_and_source`/`compile_and_run_programs_with_policy_and_source`
+run compiled programs with the native read source and the closed
+`CapabilityPolicy` allow-list/confirmation gate. The `Jawncode` op 2 read
+request gains an optional dense vector (`FLAG_VECTOR`); the embedded handlers
+use the native source for both op 2 and op 3. Tests:
+`jawncode_ir::tests::native_index_serves_ranked_read_plan_with_vector_and_row_fallback`
+(native BM25 ranking, surface/app filters, limit, vector ranking, empty-index
+row-scan fallback, program execution over the native source); pinned by
+`t/jawnql-service.t` and `t/jawnql-jawncode.t`. Remaining for the parent slice
+00000723: the Perl policy/confirm call sites that feed allow/confirm lists and
+dispatch write app routes.
+
 **Slice 13 Guide/AgentTools lookup wiring (2026-12-30, job 00000868, branch
 `agent/jawnql-guide-jawncode-lookup`).** The Perl lookup call sites now prefer
 the service-boundary `JawncodeIndex` through a bridge installed with

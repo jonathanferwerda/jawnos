@@ -25,6 +25,8 @@ use jawnql_jawncode::{
     vm_condition_ok, CapValue, CapabilityDef, CapabilityIndexRow, Condition, ProgramArg,
     ProgramDef, ProgramStep, Schedule, VmContext, INDEX_COLLECTION,
 };
+use jawnql_fts::jawncode_fts::{folded_or_query, JawncodeFtsIndex};
+use jawnql_fts::RetrievalQuery;
 use jawnql_planner::{BinOp, Expr, Plan, SearchKind};
 use jawnql_types::Value;
 
@@ -63,15 +65,20 @@ pub fn lower_capability_read(
 }
 
 /// Lower a program call to the read plan that fetches the target capability's
-/// row by name (the service-side execution of one compiled step).
+/// row by name (the service-side execution of one compiled step): an FTS
+/// search over the native index filtered to the exact capability name.
 pub fn lower_capability_name_read(capability: &str) -> Plan {
-    Plan::scan(INDEX_COLLECTION)
-        .filter(Expr::eq(
-            Expr::col("name"),
-            Expr::lit(Value::Text(capability.to_string())),
-        ))
-        .project(vec![Expr::col("name"), Expr::col("ir")])
-        .limit(1)
+    Plan::Search {
+        input: Box::new(Plan::scan(INDEX_COLLECTION)),
+        kind: SearchKind::Fts,
+        query: capability.to_string(),
+    }
+    .filter(Expr::eq(
+        Expr::col("name"),
+        Expr::lit(Value::Text(capability.to_string())),
+    ))
+    .project(vec![Expr::col("name"), Expr::col("ir")])
+    .limit(1)
 }
 
 /// One materialised row of a lowered jawncode plan: column name → typed value.
@@ -112,6 +119,101 @@ fn plan_row_from_capability_row(row: &CapabilityIndexRow) -> PlanRow {
     out.insert("ir".to_string(), Value::Text(row.ir.clone()));
     out.insert("examples".to_string(), texts(&row.examples));
     out
+}
+
+/// Row source over the service's native [`JawncodeIndex`] backed by the
+/// native FTS/vector index (`jawncode_index_fts`). `Plan::Search{Fts}` uses
+/// BM25 (and an optional dense query vector for hybrid ranking) through
+/// `JawncodeFtsIndex`/`RetrievalIndex`, mapping each hit back to its registry
+/// row and preserving the ranked order for the plan's Filter/Project/Limit
+/// nodes. When the native index is empty or the query errors, the search falls
+/// back to the registry row scan.
+pub struct NativeJawncodeSource<'a> {
+    index: &'a JawncodeIndex,
+    fts: &'a JawncodeFtsIndex,
+    vector: Option<Vec<f32>>,
+}
+
+impl<'a> NativeJawncodeSource<'a> {
+    /// A native-index-backed source with no query vector.
+    pub fn new(index: &'a JawncodeIndex, fts: &'a JawncodeFtsIndex) -> Self {
+        NativeJawncodeSource {
+            index,
+            fts,
+            vector: None,
+        }
+    }
+
+    /// Attach a dense query vector for hybrid BM25/vector ranking.
+    pub fn with_vector(mut self, vector: Option<&[f32]>) -> Self {
+        self.vector = vector.map(|values| values.to_vec());
+        self
+    }
+}
+
+impl ReadRowSource for NativeJawncodeSource<'_> {
+    fn scan(&self, table: &str) -> Result<Vec<PlanRow>, ServiceError> {
+        JawncodeRowSource::new(self.index).scan(table)
+    }
+
+    fn search(
+        &self,
+        table: &str,
+        kind: SearchKind,
+        query: &str,
+    ) -> Result<Vec<PlanRow>, ServiceError> {
+        if table != INDEX_COLLECTION {
+            return Err(ServiceError::Unsupported(format!(
+                "jawncode plan searches only the native index, not {}",
+                table
+            )));
+        }
+        if self.fts.is_empty() {
+            return JawncodeRowSource::new(self.index).search(table, kind, query);
+        }
+        let mut retrieval = match kind {
+            SearchKind::Fts => {
+                let mut retrieval = RetrievalQuery::new(&folded_or_query(query));
+                retrieval.vector = self.vector.clone();
+                retrieval
+            }
+            SearchKind::Vector => {
+                let Some(vector) = &self.vector else {
+                    return Err(ServiceError::Unsupported(
+                        "jawncode vector search needs a query vector".to_string(),
+                    ));
+                };
+                let mut retrieval = RetrievalQuery::new("");
+                retrieval.vector = Some(vector.clone());
+                retrieval
+            }
+        };
+        retrieval.limit = usize::MAX / 4;
+        match self.fts.search(&retrieval) {
+            Ok(hits) => {
+                let mut rows = Vec::new();
+                for hit in hits {
+                    if let Some(row) = self.index.registry().get(&hit.uuid) {
+                        let mut plan_row = plan_row_from_capability_row(row);
+                        plan_row.insert("score".to_string(), Value::Float(hit.score));
+                        plan_row.insert(
+                            "bm25".to_string(),
+                            hit.bm25.map(Value::Float).unwrap_or(Value::Null),
+                        );
+                        plan_row.insert(
+                            "vector".to_string(),
+                            hit.vector.map(Value::Float).unwrap_or(Value::Null),
+                        );
+                        rows.push(plan_row);
+                    }
+                }
+                Ok(rows)
+            }
+            // The native index refused the query (unavailable): fall back to
+            // the row scan rather than failing the read plan.
+            Err(_) => JawncodeRowSource::new(self.index).search(table, kind, query),
+        }
+    }
 }
 
 impl ReadRowSource for JawncodeRowSource<'_> {
@@ -336,6 +438,28 @@ pub fn read_capability_rows(
 ) -> Result<Vec<ReadCapabilityRow>, ServiceError> {
     let plan = lower_capability_read(query, surface, app, limit);
     let rows = execute_plan(&plan, &JawncodeRowSource::new(index))?;
+    read_rows_from_plan_rows(rows)
+}
+
+/// Lower and execute a read-capability lookup against the native FTS/vector
+/// index (`JawncodeFtsIndex`), ranking with BM25 plus an optional dense query
+/// vector; falls back to the row scan when the index is empty/unavailable.
+pub fn read_capability_rows_native(
+    index: &JawncodeIndex,
+    fts: &JawncodeFtsIndex,
+    vector: Option<&[f32]>,
+    query: &str,
+    surface: Option<&str>,
+    app: Option<&str>,
+    limit: u64,
+) -> Result<Vec<ReadCapabilityRow>, ServiceError> {
+    let plan = lower_capability_read(query, surface, app, limit);
+    let source = NativeJawncodeSource::new(index, fts).with_vector(vector);
+    let rows = execute_plan(&plan, &source)?;
+    read_rows_from_plan_rows(rows)
+}
+
+fn read_rows_from_plan_rows(rows: Vec<PlanRow>) -> Result<Vec<ReadCapabilityRow>, ServiceError> {
     Ok(rows
         .into_iter()
         .map(|row| ReadCapabilityRow {
@@ -595,9 +719,12 @@ pub struct ProgramRun {
     pub calls: Vec<ProgramCallRecord>,
 }
 
-fn capability_ir(index: &JawncodeIndex, capability: &str) -> Result<String, ServiceError> {
+fn capability_ir_with_source(
+    capability: &str,
+    source: &dyn ReadRowSource,
+) -> Result<String, ServiceError> {
     let plan = lower_capability_name_read(capability);
-    let rows = execute_plan(&plan, &JawncodeRowSource::new(index))?;
+    let rows = execute_plan(&plan, source)?;
     let row = rows
         .into_iter()
         .next()
@@ -622,6 +749,7 @@ fn run_lowered_step(
     step: &LoweredProgramStep,
     index: &JawncodeIndex,
     policy: &CapabilityPolicy,
+    source: &dyn ReadRowSource,
     bound: &mut BTreeMap<String, CapValue>,
     calls: &mut Vec<ProgramCallRecord>,
 ) -> Result<CapValue, ServiceError> {
@@ -653,7 +781,7 @@ fn run_lowered_step(
                 ServiceError::Handler(format!("unknown_capability:{}", capability))
             })?;
             policy.authorize(def)?;
-            let ir = capability_ir(index, capability)?;
+            let ir = capability_ir_with_source(capability, source)?;
             let value = CapValue::Text(ir);
             if let Some(name) = bind {
                 bound.insert(name.clone(), value.clone());
@@ -663,7 +791,7 @@ fn run_lowered_step(
         LoweredProgramStep::Fallback { steps } => {
             let mut last_err: Option<ServiceError> = None;
             for branch in steps {
-                match run_lowered_step(branch, index, policy, bound, calls) {
+                match run_lowered_step(branch, index, policy, source, bound, calls) {
                     Ok(value) => return Ok(value),
                     Err(err) => last_err = Some(err),
                 }
@@ -673,7 +801,7 @@ fn run_lowered_step(
             }))
         }
         LoweredProgramStep::Optional { step } => {
-            match run_lowered_step(step, index, policy, bound, calls) {
+            match run_lowered_step(step, index, policy, source, bound, calls) {
                 Ok(value) => Ok(value),
                 Err(_) => Ok(CapValue::Atom("nil".to_string())),
             }
@@ -681,7 +809,7 @@ fn run_lowered_step(
         LoweredProgramStep::Retry { attempts, step } => {
             let mut last_err: Option<ServiceError> = None;
             for _ in 0..(*attempts).max(1) {
-                match run_lowered_step(step, index, policy, bound, calls) {
+                match run_lowered_step(step, index, policy, source, bound, calls) {
                     Ok(value) => return Ok(value),
                     Err(err) => last_err = Some(err),
                 }
@@ -700,6 +828,28 @@ fn run_lowered_step(
 /// plan. Fallback tries branches in order, optional swallows a failure into
 /// `nil`, and retry runs up to `attempts` total tries — mirroring
 /// `jawnql_jawncode::Vm::run_program` and `CapabilityLang.pm`.
+/// Execute a compiled program under an explicit closed allow-list/confirm
+/// policy and native-index read source.
+pub fn run_program_with_policy_and_source(
+    program: &ProgramDef,
+    index: &JawncodeIndex,
+    ctx: &VmContext,
+    policy: &CapabilityPolicy,
+    source: &dyn ReadRowSource,
+) -> Result<ProgramRun, ServiceError> {
+    if !vm_condition_ok(program.when.as_deref(), ctx) {
+        return Ok(ProgramRun {
+            value: CapValue::Atom("nil".to_string()),
+            effect: program.effect.clone(),
+            fingerprint: program.fingerprint,
+            calls: Vec::new(),
+        });
+    }
+    let lowered = lower_program(program);
+    run_lowered_program_with_policy_and_source(&lowered, index, ctx, policy, source)
+}
+
+/// Execute a compiled program under the default read-only policy.
 pub fn run_program(
     program: &ProgramDef,
     index: &JawncodeIndex,
@@ -709,7 +859,7 @@ pub fn run_program(
 }
 
 /// Execute a compiled program under an explicit closed allow-list/confirm
-/// policy.
+/// policy (row-scan reads).
 pub fn run_program_with_policy(
     program: &ProgramDef,
     index: &JawncodeIndex,
@@ -738,12 +888,26 @@ pub fn run_lowered_program(
 }
 
 /// Execute an already lowered program under an explicit closed allow-list /
-/// confirmation policy.
+/// confirmation policy (row-scan reads).
 pub fn run_lowered_program_with_policy(
     program: &LoweredProgram,
     index: &JawncodeIndex,
     ctx: &VmContext,
     policy: &CapabilityPolicy,
+) -> Result<ProgramRun, ServiceError> {
+    let source = JawncodeRowSource::new(index);
+    run_lowered_program_with_policy_and_source(program, index, ctx, policy, &source)
+}
+
+/// Execute an already lowered program under an explicit closed allow-list /
+/// confirmation policy and a caller-chosen read source (for example the
+/// native FTS/vector index).
+pub fn run_lowered_program_with_policy_and_source(
+    program: &LoweredProgram,
+    index: &JawncodeIndex,
+    ctx: &VmContext,
+    policy: &CapabilityPolicy,
+    source: &dyn ReadRowSource,
 ) -> Result<ProgramRun, ServiceError> {
     if !vm_condition_ok(program.when.as_deref(), ctx) {
         return Ok(ProgramRun {
@@ -757,7 +921,7 @@ pub fn run_lowered_program_with_policy(
     let mut calls = Vec::new();
     let mut last = CapValue::Atom("nil".to_string());
     for step in &program.steps {
-        last = run_lowered_step(step, index, policy, &mut bound, &mut calls)?;
+        last = run_lowered_step(step, index, policy, source, &mut bound, &mut calls)?;
     }
     Ok(ProgramRun {
         value: last,
@@ -817,12 +981,13 @@ pub fn compile_and_run_programs(
 }
 
 /// Compile program source text and run every program it defines under an
-/// explicit closed allow-list/confirm policy.
-pub fn compile_and_run_programs_with_policy(
+/// explicit closed allow-list/confirm policy and a caller-chosen read source.
+pub fn compile_and_run_programs_with_policy_and_source(
     source: &str,
     index: &JawncodeIndex,
     ctx: &VmContext,
     policy: &CapabilityPolicy,
+    row_source: &dyn ReadRowSource,
 ) -> Result<Vec<(String, ProgramRun)>, ServiceError> {
     let compiled = jawnql_jawncode::compile_source(source)
         .map_err(|err| ServiceError::Handler(format!("program compile: {}", err)))?;
@@ -830,10 +995,28 @@ pub fn compile_and_run_programs_with_policy(
     for program in &compiled.programs {
         out.push((
             program.name.clone(),
-            run_program_with_policy(program, index, ctx, policy)?,
+            run_program_with_policy_and_source(program, index, ctx, policy, row_source)?,
         ));
     }
     Ok(out)
+}
+
+/// Compile program source text and run every program it defines under an
+/// explicit closed allow-list/confirm policy (row-scan reads).
+pub fn compile_and_run_programs_with_policy(
+    source: &str,
+    index: &JawncodeIndex,
+    ctx: &VmContext,
+    policy: &CapabilityPolicy,
+) -> Result<Vec<(String, ProgramRun)>, ServiceError> {
+    let row_source = JawncodeRowSource::new(index);
+    compile_and_run_programs_with_policy_and_source(
+        source,
+        index,
+        ctx,
+        policy,
+        &row_source,
+    )
 }
 
 /// The set of capability names referenced by a program's calls (for the
@@ -1241,5 +1424,110 @@ mod tests {
             .unwrap();
         let err = run_program(&compiled.programs[0], &idx, &ctx).unwrap_err();
         assert!(err.to_string().contains("capability_not_allowed:nudge"));
+    }
+
+    #[cfg(feature = "service")]
+    #[test]
+    fn native_index_serves_ranked_read_plan_with_vector_and_row_fallback() {
+        let index = JawncodeIndex::from_sources(&[SOURCE]).unwrap();
+        let plain = index.native_index();
+        let rows = read_capability_rows_native(
+            &index,
+            &plain,
+            None,
+            "count threads in a folder",
+            Some("voice"),
+            Some("mailbox"),
+            5,
+        )
+        .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "mailbox_count_threads");
+
+        // Surface filter applies over the ranked native hits.
+        let notes = read_capability_rows_native(&index, &plain, None, "search notes", Some("guide"), None, 5)
+            .unwrap();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].name, "notes_search");
+        let none = read_capability_rows_native(&index, &plain, None, "search notes", Some("voice"), None, 5)
+            .unwrap();
+        assert!(none.is_empty());
+        // Limit applies to the ranked rows.
+        let limited = read_capability_rows_native(
+            &index,
+            &plain,
+            None,
+            "count threads search notes",
+            None,
+            None,
+            1,
+        )
+        .unwrap();
+        assert_eq!(limited.len(), 1);
+
+        // Vector ranking through RetrievalIndex: mailbox [1,0], notes [0,1];
+        // querying with the notes vector ranks notes first.
+        let mut fts = jawnql_fts::jawncode_fts::JawncodeFtsIndex::new();
+        for doc in index.documents() {
+            let vector = if doc.name == "notes_search" {
+                vec![0.0, 1.0]
+            } else {
+                vec![1.0, 0.0]
+            };
+            fts.upsert_fields(&doc.name, &doc.fts, &doc.search_text, Some(&vector));
+        }
+        let ranked = read_capability_rows_native(
+            &index,
+            &fts,
+            Some(&[0.0, 1.0]),
+            "search",
+            None,
+            None,
+            5,
+        )
+        .unwrap();
+        assert_eq!(
+            ranked.first().map(|row| row.name.as_str()),
+            Some("notes_search"),
+            "rows: {:?}",
+            ranked
+        );
+
+        // Empty native index falls back to the row scan.
+        let empty = jawnql_fts::jawncode_fts::JawncodeFtsIndex::new();
+        let fallback = read_capability_rows_native(
+            &index,
+            &empty,
+            None,
+            "count threads in a folder",
+            Some("voice"),
+            Some("mailbox"),
+            5,
+        )
+        .unwrap();
+        assert_eq!(fallback.len(), 1);
+        assert_eq!(fallback[0].name, "mailbox_count_threads");
+
+        // Program execution through the native source resolves capability
+        // names through the same FTS path.
+        let (prog_index, programs) = program_index();
+        let native = prog_index.native_index();
+        let source = NativeJawncodeSource::new(&prog_index, &native);
+        let mut ctx = VmContext::default();
+        ctx.now_ms = Some(0);
+        ctx.minute = Some(19 * 60);
+        ctx.app_state.insert(
+            "music/enabled".to_string(),
+            jawnql_jawncode::SettingValue::Bool(true),
+        );
+        let run = run_program_with_policy_and_source(
+            &programs[0],
+            &prog_index,
+            &ctx,
+            &CapabilityPolicy::read_only(),
+            &source,
+        )
+        .unwrap();
+        assert!(run.calls.iter().any(|call| call.capability == "inbox_count"));
     }
 }

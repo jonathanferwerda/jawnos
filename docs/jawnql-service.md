@@ -258,7 +258,13 @@ These bodies are after the auth prefix.
   programs are persisted independently: a `Commit` `Put`/`Delete` to the
   `jawncode_programs` collection (key = program name, value = the canonical
   `(program-def …)` line) upserts/removes the program and rewrites the durable
-  `jawncode_programs_meta` manifest (`rows`), rebuilt on open.
+  `jawncode_programs_meta` manifest (`rows`), rebuilt on open. `op = 2` also
+  accepts an optional dense `f32` vector after the filters (`FLAG_VECTOR`), and
+  both op 2 (`read_capability_rows_native`) and op 3 program capability lookups
+  resolve `Plan::Search{Fts}` against the native `JawncodeFtsIndex`/`RetrievalIndex`
+  (BM25 plus optional hybrid vector ranking, mapping hits back to registry rows
+  so surface/app filters, projection and limit apply in order); an empty native
+  index or a query error falls back to the registry row scan.
   The Perl `DBD::JawnQL` client also speaks the read/program ops
   (`jawnql_jawncode_read`/`jawnql_jawncode_program`), and `AgentTools.pm`
   exposes `jawncode_index_read`/`jawncode_index_program` plus the

@@ -274,7 +274,7 @@ pub const JAWNCODE_READ: u8 = 2;
 pub const JAWNCODE_PROGRAM: u8 = 3;
 
 /// The decoded `Opcode::Jawncode` read-plan execution request.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct JawncodeReadRequest {
     /// Natural-language query lowered to the read-capability FTS plan.
     pub query: String,
@@ -282,6 +282,8 @@ pub struct JawncodeReadRequest {
     pub surface: Option<String>,
     /// Optional owning-app filter.
     pub app: Option<String>,
+    /// Optional dense query vector for hybrid BM25/vector ranking.
+    pub vector: Option<Vec<f32>>,
     /// Row limit (at least 1).
     pub limit: u32,
 }
@@ -293,6 +295,7 @@ impl JawncodeReadRequest {
             query: query.into(),
             surface: None,
             app: None,
+            vector: None,
             limit: 5,
         }
     }
@@ -386,31 +389,35 @@ pub fn cap_value_text(value: &jawnql_jawncode::CapValue) -> String {
     }
 }
 
-fn put_flags(out: &mut Vec<u8>, surface: Option<&String>, app: Option<&String>) -> u8 {
-    let mut flags = 0u8;
-    if surface.is_some() {
-        flags |= FLAG_SURFACE;
-    }
-    if app.is_some() {
-        flags |= FLAG_APP;
-    }
-    out.push(flags);
-    if let Some(surface) = surface {
-        put_str(out, surface);
-    }
-    if let Some(app) = app {
-        put_str(out, app);
-    }
-    flags
-}
-
 /// Encode a read-plan execution request body (op 2).
 pub fn encode_jawncode_read(request: &JawncodeReadRequest) -> Vec<u8> {
     let mut out = Vec::new();
     out.push(JAWNCODE_WIRE_VERSION);
     out.push(JAWNCODE_READ);
     put_str(&mut out, &request.query);
-    put_flags(&mut out, request.surface.as_ref(), request.app.as_ref());
+    let mut flags = 0u8;
+    if request.surface.is_some() {
+        flags |= FLAG_SURFACE;
+    }
+    if request.app.is_some() {
+        flags |= FLAG_APP;
+    }
+    if request.vector.is_some() {
+        flags |= FLAG_VECTOR;
+    }
+    out.push(flags);
+    if let Some(surface) = &request.surface {
+        put_str(&mut out, surface);
+    }
+    if let Some(app) = &request.app {
+        put_str(&mut out, app);
+    }
+    if let Some(vector) = &request.vector {
+        out.extend_from_slice(&(vector.len() as u32).to_le_bytes());
+        for value in vector {
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+    }
     out.extend_from_slice(&request.limit.to_le_bytes());
     out
 }
@@ -431,7 +438,7 @@ pub fn decode_jawncode_read(body: &[u8]) -> Result<JawncodeReadRequest, ServiceE
     let query = get_str(body, &mut at, "query")?;
     let flags = body.get(at).copied().ok_or_else(|| bad("short jawncode flags"))?;
     at += 1;
-    if flags & !(FLAG_SURFACE | FLAG_APP) != 0 {
+    if flags & !(FLAG_SURFACE | FLAG_APP | FLAG_VECTOR) != 0 {
         return Err(bad(format!("unknown jawncode read flags {flags}")));
     }
     let surface = if flags & FLAG_SURFACE != 0 {
@@ -441,6 +448,25 @@ pub fn decode_jawncode_read(body: &[u8]) -> Result<JawncodeReadRequest, ServiceE
     };
     let app = if flags & FLAG_APP != 0 {
         Some(get_str(body, &mut at, "app")?)
+    } else {
+        None
+    };
+    let vector = if flags & FLAG_VECTOR != 0 {
+        let dim_bytes = body
+            .get(at..at + 4)
+            .ok_or_else(|| bad("short jawncode vector dimension"))?;
+        at += 4;
+        let dim = u32::from_le_bytes(dim_bytes.try_into().expect("4 bytes")) as usize;
+        let bytes = dim
+            .checked_mul(4)
+            .and_then(|n| body.get(at..at + n))
+            .ok_or_else(|| bad("short jawncode vector"))?;
+        at += dim * 4;
+        let mut values = Vec::with_capacity(dim);
+        for chunk in bytes.chunks_exact(4) {
+            values.push(f32::from_le_bytes(chunk.try_into().expect("4 bytes")));
+        }
+        Some(values)
     } else {
         None
     };
@@ -455,6 +481,7 @@ pub fn decode_jawncode_read(body: &[u8]) -> Result<JawncodeReadRequest, ServiceE
         query,
         surface,
         app,
+        vector,
         limit: u32::from_le_bytes(limit_bytes.try_into().expect("4 bytes")),
     })
 }
@@ -840,6 +867,7 @@ mod tests {
         let mut read = JawncodeReadRequest::new("count threads");
         read.surface = Some("voice".into());
         read.app = Some("mailbox".into());
+        read.vector = Some(vec![0.5, -0.5]);
         read.limit = 3;
         let body = encode_jawncode_read(&read);
         assert_eq!(decode_jawncode_read(&body).unwrap(), read);

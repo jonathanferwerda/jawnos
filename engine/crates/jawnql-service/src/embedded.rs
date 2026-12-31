@@ -372,8 +372,10 @@ fn jawncode_body(
             Ok(crate::jawncode_wire::encode_jawncode_reply(hit.as_ref()))
         }
         JawncodeRequestBody::Read(request) => {
-            let rows = crate::jawncode_ir::read_capability_rows(
+            let rows = crate::jawncode_ir::read_capability_rows_native(
                 index,
+                fts,
+                request.vector.as_deref(),
                 &request.query,
                 request.surface.as_deref(),
                 request.app.as_deref(),
@@ -399,11 +401,13 @@ fn jawncode_body(
             for name in &request.confirmed {
                 policy.confirm(name);
             }
-            let runs = crate::jawncode_ir::compile_and_run_programs_with_policy(
+            let row_source = crate::jawncode_ir::NativeJawncodeSource::new(index, fts);
+            let runs = crate::jawncode_ir::compile_and_run_programs_with_policy_and_source(
                 &request.source,
                 index,
                 &ctx,
                 &policy,
+                &row_source,
             )?;
             let results: Vec<crate::jawncode_wire::JawncodeProgramResult> = runs
                 .into_iter()
