@@ -485,6 +485,65 @@ MUTATE
 	my ($parity) = grep { $_->{'name'} eq 'correctness_parity' } @{ $r->{'profiles'}{'house'}{'compare'}{'gates'} };
 	is($parity->{'status'}, 'fail', 'correctness_parity fails on a row-count mismatch');
 }
+# --- --jawnql-store measures a built store from importer + import-bundle -----
+my $fake_imp = "$work/fake-import-sqlite";
+spew($fake_imp, <<'PERL');
+#!/usr/bin/perl
+use strict; use warnings; use File::Path qw(make_path);
+my %arg; while (@ARGV) { my $k = shift @ARGV; $arg{$k} = shift @ARGV if $k =~ /^--/; }
+make_path($arg{'--dest'});
+open my $fh, '>', "$arg{'--dest'}/manifest.json" or die $!;
+print $fh "{}\n";
+close $fh;
+print qq({"ok":1,"schema":"jawnql-import-sqlite/1"}\n);
+PERL
+chmod 0755, $fake_imp;
+my $fake_bundle = "$work/fake-import-bundle";
+spew($fake_bundle, <<'PERL');
+#!/usr/bin/perl
+use strict; use warnings;
+my %arg; while (@ARGV) { my $k = shift @ARGV; $arg{$k} = shift @ARGV if $k =~ /^--/; }
+open my $fh, '>:raw', $arg{'--db'} or die $!;
+print $fh ('x' x 512);
+close $fh;
+open my $w, '>:raw', "$arg{'--db'}.jwal" or die $!;
+print $w ('w' x 128);
+close $w;
+print qq({"ok":true,"tables":1,"rows":1,"mismatches":[]}\n);
+PERL
+chmod 0755, $fake_bundle;
+{
+	my ($out, $exit) = run_cmd($^X, $scorecard, '--root', $work,
+		'--compare-sqlite', '--jawnql-bin', $fake_pass, '--only', 'house',
+		'--db', "house=$db_path", '--fixtures', $queries_fixture,
+		'--budgets', $generous_file, @no_corpus, '--repeat', '1', '--writes', '5',
+		'--jawnql-store', '--store-timeout', '60',
+		'--store-import-cmd', $fake_imp, '--store-bundle-cmd', $fake_bundle,
+		'--slice', 'test-store', '--json');
+	is($exit, 0, 'compare passes with a measured jawnql store') or diag($out);
+	my $r = eval { JSON::PP->new->decode($out) };
+	my ($storage) = grep { $_->{'name'} eq 'storage_total_bytes' } @{ $r->{'profiles'}{'house'}{'compare'}{'gates'} };
+	ok($storage, 'measuring the built store emits a storage_total_bytes gate');
+	is($storage->{'status'}, 'pass', 'the measured store ratio passes the storage budget');
+	is($r->{'profiles'}{'house'}{'jawnql'}{'storage'}{'checkpointed_bytes'}, 640, 'measured store bytes = db + jwal');
+}
+{
+	my $slow_imp = "$work/fake-import-slow";
+	spew($slow_imp, "#!/bin/sh\nsleep 5\n");
+	chmod 0755, $slow_imp;
+	my ($out, $exit) = run_cmd($^X, $scorecard, '--root', $work,
+		'--compare-sqlite', '--jawnql-bin', $fake_pass, '--only', 'house',
+		'--db', "house=$db_path", '--fixtures', $queries_fixture,
+		'--budgets', $generous_file, @no_corpus, '--repeat', '1', '--writes', '5',
+		'--jawnql-store', '--store-timeout', '1',
+		'--store-import-cmd', $slow_imp, '--store-bundle-cmd', $fake_bundle,
+		'--slice', 'test-store-timeout', '--json');
+	my $r = eval { JSON::PP->new->decode($out) };
+	my ($storage) = grep { $_->{'name'} eq 'storage_pending' } @{ $r->{'profiles'}{'house'}{'compare'}{'gates'} };
+	ok($storage, 'a timed-out store import keeps storage_pending');
+	like($storage->{'detail'}, qr/timed out after 1s/, 'the pending note names the timeout');
+}
+
 # --- --differential-cmd wires the differential oracle into the scorecard -----
 {
 	my $mini_dialect = "$work/diff-dialect.sql";

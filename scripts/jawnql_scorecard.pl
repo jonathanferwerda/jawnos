@@ -108,6 +108,10 @@ usage: perl scripts/jawnql_scorecard.pl [options]
 
   --compare-sqlite        measure SQLite and compare jawnql against it
   --jawnql-bin PATH       jawnql CLI (default $JAWNQL_BIN or engine/target/{release,debug}/jawnql)
+  --jawnql-store          measure a built jawnql store size via scripts/jawnql_import_sqlite.pl + import-bundle
+  --store-timeout SEC     timeout for each store-measurement command (default 120)
+  --store-import-cmd PATH override the Perl importer command for --jawnql-store
+  --store-bundle-cmd PATH override the import-bundle command for --jawnql-store
   --require-jawnql        fail when the jawnql CLI is absent
   --db kind=path          override a profile database path (repeatable)
   --only kind[,kind]      measure only these profiles
@@ -396,6 +400,139 @@ sub compare_profile {
 		$status = 'pending' if $g->{'status'} eq 'pending';
 	}
 	return { gates => \@gates, status => $status };
+}
+
+sub store_file_bytes {
+	my ($path) = @_;
+	my @st = stat($path);
+	return @st ? $st[7] : 0;
+}
+
+sub copy_sqlite_snapshot {
+	my ($source, $dest) = @_;
+	require DBI;
+	my $dbh = eval { DBI->connect("dbi:SQLite:dbname=$source", '', '', { RaiseError => 1, PrintError => 0 }) };
+	die "cannot open $source: $@" unless $dbh;
+	my $ok = eval { $dbh->sqlite_backup_to_file($dest); 1 };
+	my $err = $@;
+	$dbh->disconnect;
+	die "cannot copy $source: $err" unless $ok;
+}
+
+sub run_timeout_cmd {
+	my ($timeout, $cmd) = @_;
+	require POSIX;
+	my ($out_fh, $out_path) = File::Temp::tempfile('jawnql-store-out-XXXXXX', TMPFILE => 0, UNLINK => 1);
+	my ($err_fh, $err_path) = File::Temp::tempfile('jawnql-store-err-XXXXXX', TMPFILE => 0, UNLINK => 1);
+	close $out_fh if $out_fh;
+	close $err_fh if $err_fh;
+	my $pid = fork();
+	return { exit => -1, timed_out => 0, out => '', err => "fork failed: $!" } unless defined $pid;
+	if ($pid == 0) {
+		no warnings 'exec';
+		open(STDOUT, '>', $out_path) or POSIX::_exit(127);
+		open(STDERR, '>', $err_path) or POSIX::_exit(127);
+		exec { $cmd->[0] } @$cmd;
+		POSIX::_exit(127);
+	}
+	my $deadline = time + ($timeout > 0 ? $timeout : 0);
+	my $timed_out = 0;
+	my $status = 0;
+	while (1) {
+		my $done = waitpid($pid, POSIX::WNOHANG());
+		if ($done == $pid) { $status = $?; last; }
+		if ($timeout > 0 && time >= $deadline) {
+			$timed_out = 1;
+			kill 'TERM', $pid;
+			Time::HiRes::sleep(0.2);
+			kill 'KILL', $pid;
+			waitpid($pid, 0);
+			$status = $?;
+			last;
+		}
+		Time::HiRes::sleep(0.05);
+	}
+	my $read = sub {
+		my ($path) = @_;
+		open my $fh, '<:raw', $path or return '';
+		local $/;
+		my $text = <$fh>;
+		close $fh;
+		return defined $text ? $text : '';
+	};
+	return { exit => ($status // 0) >> 8, timed_out => $timed_out, out => $read->($out_path), err => $read->($err_path) };
+}
+
+sub first_report_line {
+	my ($text) = @_;
+	return '' unless defined $text && length $text;
+	my ($line) = split /\r?\n/, $text;
+	$line = '' unless defined $line;
+	$line =~ s/^\s+|\s+$//g;
+	return substr($line, 0, 200);
+}
+
+sub measure_jawnql_store {
+	my ($opt, $root, $bin, $profile_name, $db_source, $sqlite_bytes) = @_;
+	my $timeout = defined $opt->{'store_timeout'} ? 0 + $opt->{'store_timeout'} : 120;
+	my $import_cmd = $opt->{'store_import_cmd'};
+	my @importer = (defined $import_cmd && length $import_cmd)
+		? ($import_cmd)
+		: ($^X, File::Spec->catfile($root, 'scripts', 'jawnql_import_sqlite.pl'));
+	my $bundle_cmd = (defined $opt->{'store_bundle_cmd'} && length $opt->{'store_bundle_cmd'})
+		? $opt->{'store_bundle_cmd'}
+		: $bin;
+	my $work = File::Temp::tempdir('jawnql-store-XXXXXX', TMPDIR => 1, CLEANUP => 1);
+	my $copy = File::Spec->catfile($work, 'source.db');
+	my $bundle = File::Spec->catdir($work, 'bundle');
+	my $store = File::Spec->catfile($work, 'store.db');
+	eval { copy_sqlite_snapshot($db_source, $copy); 1 } or return {
+		status => 'pending',
+		note => "store measurement ($profile_name): cannot copy the source database: " . first_report_line($@),
+	};
+	my $imp = run_timeout_cmd($timeout, [ @importer, '--source', $copy, '--dest', $bundle,
+		'--normalizer', 'subs::data_catalog_import_normalizer', '--json' ]);
+	if ($imp->{'timed_out'}) {
+		return { status => 'pending',
+			note => "store measurement ($profile_name): importer timed out after ${timeout}s (raise --store-timeout or speed up the Perl importer)" };
+	}
+	if ($imp->{'exit'} != 0) {
+		return { status => 'pending',
+			note => "store measurement ($profile_name): importer exited $imp->{'exit'}: " . first_report_line($imp->{'err'} || $imp->{'out'}) };
+	}
+	open my $rand, '<:raw', '/dev/urandom' or return { status => 'pending',
+		note => "store measurement ($profile_name): cannot read /dev/urandom: $!" };
+	my $raw_key = '';
+	my $got = read($rand, $raw_key, 32);
+	close $rand;
+	return { status => 'pending', note => "store measurement ($profile_name): cannot generate a store key" }
+		unless defined $got && $got == 32;
+	my $key_hex = unpack('H*', $raw_key);
+	my $bnd = run_timeout_cmd($timeout, [ $bundle_cmd, 'import-bundle', '--bundle', $bundle,
+		'--db', $store, '--key-hex', $key_hex, '--json' ]);
+	if ($bnd->{'timed_out'}) {
+		return { status => 'pending',
+			note => "store measurement ($profile_name): import-bundle timed out after ${timeout}s" };
+	}
+	if ($bnd->{'exit'} != 0) {
+		return { status => 'pending',
+			note => "store measurement ($profile_name): import-bundle exited $bnd->{'exit'}: " . first_report_line($bnd->{'err'} || $bnd->{'out'}) };
+	}
+	my $db_bytes = store_file_bytes($store);
+	my $wal_bytes = store_file_bytes("$store.jwal") + store_file_bytes("$store-wal");
+	my $bytes = $db_bytes + $wal_bytes;
+	if ($bytes <= 0) {
+		return { status => 'pending', note => "store measurement ($profile_name): import-bundle wrote no store bytes" };
+	}
+	my $ratio = $sqlite_bytes > 0 ? $bytes / $sqlite_bytes : 0;
+	return {
+		status => 'ok',
+		checkpointed_bytes => $bytes,
+		store_db_bytes => $db_bytes,
+		store_wal_bytes => $wal_bytes,
+		note => sprintf('built with jawnql import-bundle from an importer bundle on a snapshot copy: %d bytes (%d db + %d wal), ratio %.3f vs SQLite',
+			$bytes, $db_bytes, $wal_bytes, $ratio),
+	};
 }
 
 sub run_differential_oracle {
@@ -757,6 +894,10 @@ sub main {
 	GetOptions(
 		'compare-sqlite!' => \$opt{'compare_sqlite'},
 		'jawnql-bin=s'    => \$opt{'jawnql_bin'},
+		'jawnql-store!'   => \$opt{'jawnql_store'},
+		'store-timeout=i' => \$opt{'store_timeout'},
+		'store-import-cmd=s' => \$opt{'store_import_cmd'},
+		'store-bundle-cmd=s' => \$opt{'store_bundle_cmd'},
 		'require-jawnql!' => \$opt{'require_jawnql'},
 		'db=s@'           => \@db_overrides,
 		'only=s'          => \$opt{'only'},
@@ -906,6 +1047,11 @@ sub main {
 		if ($opt{'compare_sqlite'}) {
 			if (defined $jawnql_bin) {
 				my $jawnql = measure_jawnql_profile($jawnql_bin, $name, $profile, $db_path, $fixtures, \%opt);
+				if ($opt{'jawnql_store'} && ($jawnql->{'status'} // '') eq 'ok') {
+					my $store = measure_jawnql_store(\%opt, $root, $jawnql_bin, $name, $db_path,
+						$sqlite->{'storage'}{'checkpointed_bytes'} // 0);
+					$jawnql->{'storage'} = $store if ref $store eq 'HASH';
+				}
 				$entry->{'jawnql'} = $jawnql;
 				my $cmp = compare_profile($sqlite, $jawnql, $budgets);
 				$entry->{'compare'} = $cmp;
