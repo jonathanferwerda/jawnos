@@ -90,22 +90,23 @@ Task-specific procedures live in `.agents/skills/<name>/SKILL.md` (tracked in th
 matching one before you start that kind of work — Zed loads it with the `skill` tool, the Coding
 agent reads the file.
 
-- `firmware-ota` — build, bump and stage firmware/OTA before commit (`docs/AGENTS-firmware.md`).
-- `app-releases` — build and publish the Android APK store (`docs/AGENTS-app-releases.md`).
-- `web-interface` — UI checks in the real Qt WebEngine, ticket login, labels (`docs/AGENTS-web.md`).
+- `firmware-ota` — build, bump and stage firmware/OTA (`docs/AGENTS-firmware.md`).
+- `app-releases` — build and publish the Android APK store.
+- `web-interface` — Qt WebEngine UI checks, ticket login, labels.
 - `login-ticket` — mint/rotate/apply the login ticket here or laptop (`--apply`, Zed ssh, `host`).
 - `desktop-webui-diagnostics` — structured jawnos-desktop page facts, not screenshots (`docs/AGENTS-web.md`).
 - `laptop-webui-screenshot` — capture the laptop's live Qt WebEngine WebUI over ssh.
-- `remote-machine` — resolve a peer by signatorial and ssh to it (`scripts/remote_machine.pl list|resolve|ssh`), not `.secrets/ssh.txt` or an IP.
+- `remote-machine` — resolve a peer by signatorial and ssh to it (`scripts/remote_machine.pl`), not `.secrets/ssh.txt`.
 - `webui-asset-border-diagnostics` — diagnose unexpected borders, white frames and colours on the live WebUI: computed styles, color-less `border: solid`, and the WebP icon-mirror cache.
-- `phone-reception` — screened calls: setup, limits, code (`docs/reception.md`).
+- `phone-reception` — screened calls: setup, limits, code.
 - `update-docs` — keep every doc the change touches current in the same commit (`docs_for_change.pl`, single-home table, release notes).
 - `agent-write` — write or patch a worktree file through `scripts/agent_write.pl` when edit_file/write_file cannot find it.
 - `small-steps` — one verified step at a time for a multi-step build; keep going.
 - `subagent-brief` — the self-contained brief a subagent needs (paths, constraints, output).
 - `claim-board` — read roadmaps, slices and jobs via MCP `jawnos_jobs` or Coding `job` (`docs/roadmap-slices.md`).
 - `team-leader` — brief a team leader ("Your name is Picard, you are team leader for the jawnql team"): cycle, delegate, land, keep boards current.
-- `tidy` — expire stale agents/teams/names, stop stray tests/probes, land work, sweep worktrees.
+- `team-member` — brief a team member ("you are to join the jawnql team"): join, name yourself, take queued or board work, land, report, loiter.
+- `tidy` — expire stale agents/teams/names, stop stray tests, land work, sweep worktrees.
 
 
 ## Languages and translation
