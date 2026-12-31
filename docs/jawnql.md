@@ -998,6 +998,23 @@ RENAME/DROP COLUMN, DataQuery IR lowering); jobs 00000785 and 00000703 stay open
 with child gap jobs 00000962/00000963/00000964. Job 00000942 closes with this
 audit.
 
+**Slice 3 acceptance closeout (2026-12-31, jobs 00000785 and 00000703).** The three
+gaps that kept slice 3 open after the 00000942 audit are landed on `origin/working`:
+ALTER RENAME/DROP COLUMN lowering (00000963), Perl DataQuery IR lowering
+(00000964), and hot-query latency parity (00000962, v0.1.8298). The 00000962
+whole-table `COUNT(*)` fast path (`whole_scan_count`) returns the scan row count
+directly and makes `settings_count`/`appointments_count`/`chunk_count`
+sub-microsecond p50; the re-recorded slice 3 row (2026-12-31T16:28:29Z) has
+`house/query_latency`, `code_index/query_latency` and `memory_index/query_latency`
+all PASS (jawnql p50 <= 3.85 ms vs SQLite <= 6.59 ms across 17 queries; peak RSS
+96.8 MB <= 256 MB). The remaining pending correctness cells are the slice 5 FTS
+virtual-table scans and the unordered-limit/order-ties/meta gaps owned by
+00000705/00000704, not slice 3. Every child of 00000703 and 00000785 is done
+(00000774/775 parser, 00000785 increments 00000916/919/925/937/938/939/963,
+00000896 adapter, 00000897 joins/aggregates, 00000898 path index, 00000899 bench,
+00000940 scorecard/adapter parity, 00000942 audit, 00000962 latency). Jobs
+00000785 and 00000703 complete.
+
 **Slice 3 DataQuery IR lowering (2026-12-30, job 00000964, branch `agent/dataquery-lower-ir`).**
 `lib/JawnOS/Domain/DataQuery.pm` no longer reads SQLite directly: `_data_query_build`
 lowers the validated plan to the same typed logical query IR the engine's SQL

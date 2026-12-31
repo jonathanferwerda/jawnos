@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8301 - jawnql slice 3 acceptance closeout (jobs 00000785, 00000703): latency parity, ALTER columns and DataQuery IR landed
 - v0.1.8299 - jawnql slice 5: native FTS index set and change-feed hook (job 00000881)
 - v0.1.8298 - jawnql slice 3 whole-table count fast path (job 00000962): COUNT(*) returns the scan row count directly
 - v0.1.8297 - jawnql S9 (00000954 partial): adapter owns SQLite handle; house_connection opens dbfile
