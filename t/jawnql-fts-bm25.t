@@ -39,6 +39,17 @@ like($maint_src, qr/appointments_fts/, 'appointments_fts trigger parity is named
 like($maint_src, qr/fn maintenance_matches_triggers/, 'the crate test pins trigger parity');
 like($notes_src, qr/our \$NOTES_FTS_MAINTAINER;/, 'Notes.pm carries the native maintainer hook');
 like($notes_src, qr/\$args->\{'maintainer'\}/, 'the maintainer can be overridden per call');
+like($maint_src, qr/pub struct FtsChangeFeed \{/, 'the native change feed is public');
+like($maint_src, qr/pub enum OwnedFtsChange/, 'feed changes own their field values');
+like($maint_src, qr/pub struct FtsFeedReport/, 'a drain reports recorded/coalesced/applied/refused counts');
+like($maint_src, qr/pub fn record\(/, 'row writes can be recorded on the feed');
+like($maint_src, qr/pub fn coalesce\(/, 'queued changes fold per rowid');
+like($maint_src, qr/pub fn drain\(/, 'the feed drains through the maintainer');
+like($maint_src, qr/fn feed_folds_insert_update_delete/, 'the crate test pins feed folding to nothing');
+like($maint_src, qr/fn feed_delete_then_insert_replaces/, 'the crate test pins delete+insert folding to an update');
+like($maint_src, qr/JawncodeIndex/, 'jawncode_index_fts is a maintained FtsTable');
+like($maint_src, qr/"jawncode_index_fts"/, 'the jawncode FTS table name is pinned');
+like($maint_src, qr/fn feed_drives_appointments_and_jawncode_tables/, 'the crate test pins appointments and jawncode feed parity');
 
 like($fts, qr/pub const BM25_BLOCK_SIZE/, 'the block-max block size is public');
 like($fts, qr/pub struct BlockMax \{/, 'the BlockMax summary type is public');

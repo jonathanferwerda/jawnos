@@ -33,7 +33,9 @@
 //! `segment_store` (chained overflow chunks and the segment-id/page map).
 //! Automatic maintenance without the six legacy FTS triggers lives in
 //! `maintenance` (`FtsTable`/`FtsChange`/`FtsMaintainer` apply the
-//! insert/delete/update operations those triggers performed).
+//! insert/delete/update operations those triggers performed, including
+//! `jawncode_index_fts`, and `FtsChangeFeed` records row writes and drains
+//! them folded per rowid to their net trigger effect).
 //! Migration of the machine-local index DBs' f32 vector rows to the compact
 //! quantized segment lives in `vector_migration`.
 

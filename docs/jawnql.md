@@ -1222,8 +1222,19 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   (`notes_fts`/`appointments_fts`), `FtsChange` (insert/delete/update with
   the trigger's old/new row shape) and `FtsMaintainer::apply`/`apply_all`
   apply the same three operations to an `FtsIndex` without SQL triggers
-  (a wrong-width row is refused; `jawncode_index_fts` has no triggers and is
-  not in `FtsTable`). `Notes.pm` adds `$NOTES_FTS_MAINTAINER` /
+  (a wrong-width row is refused; `jawncode_index_fts` had no triggers —
+  the jawncode path maintained it explicitly — and is migrated as
+  `FtsTable::JawncodeIndex` over `(name, words, desc, app, grp, surfaces)`,
+  the same row operations keyed by rowid). `FtsChangeFeed` /
+  `OwnedFtsChange` are the change-feed wiring on top: row writes are
+  recorded with owned field values (a wrong-width row is refused at record
+  time, never queued), and `drain` folds each rowid's queued changes to
+  their net trigger effect — insert+update to an insert of the latest
+  values, insert+delete to nothing, update+delete to a delete of the first
+  old row, delete+insert to an update — then applies the survivors through
+  `FtsMaintainer`, reporting recorded/coalesced/applied/refused counts
+  (`FtsFeedReport`); crate tests pin the folding for notes, appointments
+  and jawncode rows. `Notes.pm` adds `$NOTES_FTS_MAINTAINER` /
   `$args->{'maintainer'}`: `legacy_fts_maintain` asks it first with
   `($op, $table, $args)` and skips the SQLite external-content path when it
   answers; `t/jawnql-fts-bm25.t` pins both.
@@ -1266,9 +1277,12 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   The coordinated `schema.sql` trigger removal, guarded
   drop/backfill and default switch landed with job 00000893 (the migration
   persists the `legacy_fts_trigger_free` setting before dropping);
-  `jawncode_index_fts` remains with the AgentTools/jawncode slice. Remaining:
-  native change-feed/service FTS maintenance and the slice-11 index
-  call-site switch.
+  `jawncode_index_fts` remains with the AgentTools/jawncode slice.
+  Remaining:
+  native service FTS maintenance and the slice-11 index
+  call-site switch (the crate change feed itself — `FtsChangeFeed` folding
+  per rowid through `FtsMaintainer`, including `jawncode_index_fts` —
+  landed with job 00000881 above).
 - **Slice 8b cold (714, v0.1.7848):** `jawnql-cold` — columnar segments
   (dictionary/RLE/delta/bitpacked/plain by measured size), null bitmaps,
   zone maps with scan pruning, projection reads, delta overlay, segment

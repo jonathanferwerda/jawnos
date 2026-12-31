@@ -13,9 +13,17 @@
 //!
 //! The old row values ride along in the change (as the triggers' `old.*`
 //! does) so a change feed can carry the exact trigger shape; the native
-//! index removes by rowid and only needs the new values. A table whose FTS
-//! index has no triggers (`jawncode_index_fts`, maintained explicitly by the
-//! jawncode path) is deliberately not in [`FtsTable`].
+//! index removes by rowid and only needs the new values.
+//!
+//! `jawncode_index_fts` had no triggers — the jawncode path maintained it
+//! explicitly by delete+insert per capability name — but it is a plain
+//! [`FtsTable::JawncodeIndex`] here: the same insert/delete/update row
+//! operations, keyed by the row's rowid.
+//!
+//! [`FtsChangeFeed`] is the change-feed wiring on top: callers record
+//! [`FtsChange`]s as row writes happen, and a drain folds each rowid's
+//! queued changes and applies the survivors through [`FtsMaintainer`],
+//! which is exactly the net effect the triggers would have produced.
 //!
 //! This is the callable maintenance path for the change feed / DAL seam when
 //! the trigger-free switch lands; it performs the same operations the six
@@ -32,6 +40,10 @@ pub enum FtsTable {
     Notes,
     /// `appointments_fts(app, file, notes)` over `appointments`.
     Appointments,
+    /// `jawncode_index_fts(name, words, desc, app, grp, surfaces)` over
+    /// `jawncode_index` — no legacy triggers (maintained explicitly by the
+    /// jawncode path), migrated here as the same row operations.
+    JawncodeIndex,
 }
 
 impl FtsTable {
@@ -40,6 +52,7 @@ impl FtsTable {
         match self {
             FtsTable::Notes => "notes",
             FtsTable::Appointments => "appointments",
+            FtsTable::JawncodeIndex => "jawncode_index",
         }
     }
 
@@ -48,6 +61,7 @@ impl FtsTable {
         match self {
             FtsTable::Notes => "notes_fts",
             FtsTable::Appointments => "appointments_fts",
+            FtsTable::JawncodeIndex => "jawncode_index_fts",
         }
     }
 
@@ -56,15 +70,16 @@ impl FtsTable {
         match self {
             FtsTable::Notes => &["text", "app"],
             FtsTable::Appointments => &["app", "file", "notes"],
+            FtsTable::JawncodeIndex => &["name", "words", "desc", "app", "grp", "surfaces"],
         }
     }
 
-    /// Resolve a content table name; a table without the six triggers (for
-    /// example `jawncode_index`, maintained explicitly) is `None`.
+    /// Resolve a content table name; an unknown table is `None`.
     pub fn from_table(name: &str) -> Option<Self> {
         match name {
             "notes" => Some(FtsTable::Notes),
             "appointments" => Some(FtsTable::Appointments),
+            "jawncode_index" => Some(FtsTable::JawncodeIndex),
             _ => None,
         }
     }
@@ -149,6 +164,232 @@ impl FtsMaintainer {
             }
         }
         applied
+    }
+}
+
+/// An owned [`FtsChange`]: the feed cannot borrow caller rows that may be
+/// gone by drain time, so recorded changes carry their field values.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OwnedFtsChange {
+    /// AFTER INSERT with owned new values.
+    Insert { rowid: DocId, new: Vec<String> },
+    /// AFTER DELETE with owned old values.
+    Delete { rowid: DocId, old: Vec<String> },
+    /// AFTER UPDATE with owned old and new values.
+    Update {
+        rowid: DocId,
+        old: Vec<String>,
+        new: Vec<String>,
+    },
+}
+
+impl OwnedFtsChange {
+    /// Own a borrowed change (copying its field values).
+    pub fn from_borrowed(change: &FtsChange) -> Self {
+        match change {
+            FtsChange::Insert { rowid, new } => OwnedFtsChange::Insert {
+                rowid: *rowid,
+                new: new.iter().map(|v| v.to_string()).collect(),
+            },
+            FtsChange::Delete { rowid, old } => OwnedFtsChange::Delete {
+                rowid: *rowid,
+                old: old.iter().map(|v| v.to_string()).collect(),
+            },
+            FtsChange::Update { rowid, old, new } => OwnedFtsChange::Update {
+                rowid: *rowid,
+                old: old.iter().map(|v| v.to_string()).collect(),
+                new: new.iter().map(|v| v.to_string()).collect(),
+            },
+        }
+    }
+
+    /// Apply this change to `index` through `maintainer` (the borrowed-view
+    /// the maintainer consumes is built here, in scope for the call).
+    pub fn apply_to(&self, maintainer: &FtsMaintainer, index: &mut FtsIndex) -> bool {
+        match self {
+            OwnedFtsChange::Insert { rowid, new } => maintainer.apply(
+                index,
+                &FtsChange::Insert { rowid: *rowid, new: &borrowed_fields(new) },
+            ),
+            OwnedFtsChange::Delete { rowid, old } => maintainer.apply(
+                index,
+                &FtsChange::Delete { rowid: *rowid, old: &borrowed_fields(old) },
+            ),
+            OwnedFtsChange::Update { rowid, old, new } => maintainer.apply(
+                index,
+                &FtsChange::Update {
+                    rowid: *rowid,
+                    old: &borrowed_fields(old),
+                    new: &borrowed_fields(new),
+                },
+            ),
+        }
+    }
+
+    /// The rowid this change touches.
+    pub fn rowid(&self) -> DocId {
+        match self {
+            OwnedFtsChange::Insert { rowid, .. }
+            | OwnedFtsChange::Delete { rowid, .. }
+            | OwnedFtsChange::Update { rowid, .. } => *rowid,
+        }
+    }
+
+    fn width_ok(&self, width: usize) -> bool {
+        match self {
+            OwnedFtsChange::Insert { new, .. } => new.len() == width,
+            OwnedFtsChange::Delete { old, .. } => old.len() == width,
+            OwnedFtsChange::Update { old, new, .. } => {
+                old.len() == width && new.len() == width
+            }
+        }
+    }
+}
+
+/// What one feed drain did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FtsFeedReport {
+    /// Changes recorded when the drain started (before folding).
+    pub recorded: usize,
+    /// Changes folded away by per-rowid coalescing.
+    pub coalesced: usize,
+    /// Surviving changes applied to the index.
+    pub applied: usize,
+    /// Surviving changes the maintainer refused (wrong field width).
+    pub refused: usize,
+}
+
+/// The native change feed for one table: record each row write as an
+/// [`OwnedFtsChange`], then [`drain`](FtsChangeFeed::drain) folds every
+/// rowid's queued changes to their net trigger effect and applies them
+/// through [`FtsMaintainer`]. Folding assumes the index is in step with the
+/// table before the window (the state a drain leaves it in):
+///
+/// * insert then update/insert -> insert of the latest values;
+/// * insert then delete -> nothing (the row never reaches the index);
+/// * update then update -> update from the first old row to the latest;
+/// * update then delete -> delete of the first old row;
+/// * delete then insert/update -> update from the deleted old row (the row
+///   is present again with the latest values);
+/// * delete then delete -> the first delete.
+///
+/// Rowids keep first-occurrence order, so a drain applies rows in the order
+/// they were first touched; the index is keyed by rowid, so per-row effects
+/// are independent of that order.
+#[derive(Debug, Clone)]
+pub struct FtsChangeFeed {
+    table: FtsTable,
+    pending: Vec<OwnedFtsChange>,
+}
+
+impl FtsChangeFeed {
+    /// An empty feed for `table`.
+    pub fn new(table: FtsTable) -> Self {
+        FtsChangeFeed { table, pending: Vec::new() }
+    }
+
+    /// The table this feed serves.
+    pub fn table(&self) -> FtsTable {
+        self.table
+    }
+
+    /// Changes queued but not yet drained.
+    pub fn len(&self) -> usize {
+        self.pending.len()
+    }
+
+    /// Whether nothing is queued.
+    pub fn is_empty(&self) -> bool {
+        self.pending.is_empty()
+    }
+
+    /// The queued changes, in record order (before folding).
+    pub fn pending(&self) -> &[OwnedFtsChange] {
+        &self.pending
+    }
+
+    /// Drop every queued change without applying it.
+    pub fn clear(&mut self) {
+        self.pending.clear();
+    }
+
+    /// Record one borrowed change; a row whose field count does not match
+    /// the table's indexed columns is refused (`false`) and never queued.
+    pub fn record(&mut self, change: &FtsChange) -> bool {
+        self.record_owned(OwnedFtsChange::from_borrowed(change))
+    }
+
+    /// Record one owned change, with the same width rule as [`record`](Self::record).
+    pub fn record_owned(&mut self, change: OwnedFtsChange) -> bool {
+        if !change.width_ok(self.table.fields().len()) {
+            return false;
+        }
+        self.pending.push(change);
+        true
+    }
+
+    /// Fold queued changes per rowid to their net effect (see the type
+    /// docs), returning how many were folded away. The survivors stay
+    /// queued in first-occurrence rowid order.
+    pub fn coalesce(&mut self) -> usize {
+        let before = self.pending.len();
+        let mut folded: Vec<OwnedFtsChange> = Vec::with_capacity(before);
+        for change in std::mem::take(&mut self.pending) {
+            match folded.iter().position(|c| c.rowid() == change.rowid()) {
+                Some(idx) => {
+                    let first = folded.remove(idx);
+                    if let Some(merged) = merge_changes(first, change) {
+                        folded.insert(idx, merged);
+                    }
+                    // None: insert-then-delete cancels the row entirely.
+                }
+                None => folded.push(change),
+            }
+        }
+        self.pending = folded;
+        before - self.pending.len()
+    }
+
+    /// Fold and apply every queued change to `index` through the table's
+    /// maintainer, clearing the feed. Returns the drain counts.
+    pub fn drain(&mut self, index: &mut FtsIndex) -> FtsFeedReport {
+        let recorded = self.pending.len();
+        let coalesced = self.coalesce();
+        let maintainer = FtsMaintainer::new(self.table);
+        let mut report = FtsFeedReport { recorded, coalesced, applied: 0, refused: 0 };
+        for change in std::mem::take(&mut self.pending) {
+            if change.apply_to(&maintainer, index) {
+                report.applied += 1;
+            } else {
+                report.refused += 1;
+            }
+        }
+        report
+    }
+}
+
+/// Owned field values as the borrowed `&[&str]` slice a maintainer takes.
+fn borrowed_fields<'a>(values: &'a [String]) -> Vec<&'a str> {
+    values.iter().map(|v| v.as_str()).collect()
+}
+
+/// The net effect of `first` followed by `next` on the same rowid, or `None`
+/// when the pair cancels (insert then delete). Widths are pre-validated by
+/// the feed, so the merged change keeps the first change's old row and the
+/// latest change's new row.
+fn merge_changes(first: OwnedFtsChange, next: OwnedFtsChange) -> Option<OwnedFtsChange> {
+    use OwnedFtsChange::*;
+    let rowid = first.rowid();
+    match (first, next) {
+        (Insert { .. }, Insert { new, .. }) => Some(Insert { rowid, new }),
+        (Insert { .. }, Update { new, .. }) => Some(Insert { rowid, new }),
+        (Insert { .. }, Delete { .. }) => None,
+        (Update { old, .. }, Insert { new, .. }) => Some(Update { rowid, old, new }),
+        (Update { old, .. }, Update { new, .. }) => Some(Update { rowid, old, new }),
+        (Update { old, .. }, Delete { .. }) => Some(Delete { rowid, old }),
+        (Delete { old, .. }, Insert { new, .. }) => Some(Update { rowid, old, new }),
+        (Delete { old, .. }, Update { new, .. }) => Some(Update { rowid, old, new }),
+        (Delete { old, .. }, Delete { .. }) => Some(Delete { rowid, old }),
     }
 }
 
@@ -248,8 +489,17 @@ mod tests {
             FtsTable::from_table("appointments"),
             Some(FtsTable::Appointments)
         );
-        // jawncode_index_fts has no triggers (maintained explicitly).
-        assert_eq!(FtsTable::from_table("jawncode_index"), None);
+        // jawncode_index_fts had no triggers but migrates as the same
+        // row operations under its explicit-maintenance column shape.
+        assert_eq!(
+            FtsTable::from_table("jawncode_index"),
+            Some(FtsTable::JawncodeIndex)
+        );
+        assert_eq!(FtsTable::JawncodeIndex.fts_name(), "jawncode_index_fts");
+        assert_eq!(
+            FtsTable::JawncodeIndex.fields(),
+            &["name", "words", "desc", "app", "grp", "surfaces"]
+        );
         // notes_fts indexes (text, app); a wrong-width row is refused, not
         // silently truncated.
         assert!(!m.apply(
@@ -294,5 +544,175 @@ mod tests {
         );
         assert_eq!(applied, 2);
         assert_eq!(index.document_count(), 2);
+    }
+
+    #[test]
+    fn feed_folds_insert_update_delete_of_a_new_row_to_nothing() {
+        let mut index = FtsIndex::new();
+        let mut feed = FtsChangeFeed::new(FtsTable::Notes);
+        assert_eq!(feed.table(), FtsTable::Notes);
+        assert!(feed.record(&FtsChange::Insert {
+            rowid: 1,
+            new: &["the kitchen tile", "notes"],
+        }));
+        assert!(feed.record(&FtsChange::Update {
+            rowid: 1,
+            old: &["the kitchen tile", "notes"],
+            new: &["the bathroom tile", "notes"],
+        }));
+        assert!(feed.record(&FtsChange::Delete {
+            rowid: 1,
+            old: &["the bathroom tile", "notes"],
+        }));
+        // A wrong-width row is refused at record time and never queued.
+        assert!(!feed.record(&FtsChange::Insert { rowid: 2, new: &["too few"] }));
+        assert_eq!(feed.len(), 3);
+        let report = feed.drain(&mut index);
+        assert_eq!(
+            report,
+            FtsFeedReport { recorded: 3, coalesced: 3, applied: 0, refused: 0 }
+        );
+        assert!(feed.is_empty());
+        assert_eq!(index.document_count(), 0);
+        assert!(index.search("tile", 5).unwrap().is_empty());
+    }
+
+    #[test]
+    fn feed_folds_to_the_latest_values_and_deletes_preexisting_rows() {
+        let mut index = FtsIndex::new();
+        let m = FtsMaintainer::new(FtsTable::Notes);
+        // Row 1 is already in step before the feed window opens.
+        assert!(m.apply(
+            &mut index,
+            &FtsChange::Insert { rowid: 1, new: &["alpha tile", "notes"] }
+        ));
+        let mut feed = FtsChangeFeed::new(FtsTable::Notes);
+        // insert+update on row 2 folds to one insert of the latest values.
+        assert!(feed.record(&FtsChange::Insert {
+            rowid: 2,
+            new: &["first draft", "notes"],
+        }));
+        assert!(feed.record(&FtsChange::Update {
+            rowid: 2,
+            old: &["first draft", "notes"],
+            new: &["final version", "notes"],
+        }));
+        // update+update+delete on pre-existing row 1 folds to one delete.
+        assert!(feed.record(&FtsChange::Update {
+            rowid: 1,
+            old: &["alpha tile", "notes"],
+            new: &["beta tile", "notes"],
+        }));
+        assert!(feed.record(&FtsChange::Update {
+            rowid: 1,
+            old: &["beta tile", "notes"],
+            new: &["gamma tile", "notes"],
+        }));
+        assert!(feed.record(&FtsChange::Delete {
+            rowid: 1,
+            old: &["gamma tile", "notes"],
+        }));
+        let report = feed.drain(&mut index);
+        assert_eq!(
+            report,
+            FtsFeedReport { recorded: 5, coalesced: 3, applied: 2, refused: 0 }
+        );
+        assert_eq!(index.document_count(), 1);
+        assert!(index.search("draft", 5).unwrap().is_empty());
+        assert_eq!(index.search("final", 5).unwrap()[0].doc_id, 2);
+        assert!(index.search("tile", 5).unwrap().is_empty());
+    }
+
+    #[test]
+    fn feed_delete_then_insert_replaces_and_coalesce_is_idempotent() {
+        let mut index = FtsIndex::new();
+        let m = FtsMaintainer::new(FtsTable::Notes);
+        assert!(m.apply(
+            &mut index,
+            &FtsChange::Insert { rowid: 7, new: &["old text", "notes"] }
+        ));
+        let mut feed = FtsChangeFeed::new(FtsTable::Notes);
+        assert!(feed.record(&FtsChange::Delete {
+            rowid: 7,
+            old: &["old text", "notes"],
+        }));
+        assert!(feed.record(&FtsChange::Insert {
+            rowid: 7,
+            new: &["new text", "notes"],
+        }));
+        assert_eq!(feed.coalesce(), 1);
+        assert_eq!(feed.coalesce(), 0, "folding a folded feed changes nothing");
+        assert_eq!(feed.pending().len(), 1);
+        match &feed.pending()[0] {
+            OwnedFtsChange::Update { rowid, old, new } => {
+                assert_eq!(*rowid, 7);
+                assert_eq!(old, &["old text", "notes"]);
+                assert_eq!(new, &["new text", "notes"]);
+            }
+            other => panic!("delete+insert must fold to an update, got {other:?}"),
+        }
+        let report = feed.drain(&mut index);
+        assert_eq!(report.applied, 1);
+        assert!(index.search("old", 5).unwrap().is_empty());
+        assert_eq!(index.search("new", 5).unwrap()[0].doc_id, 7);
+        assert_eq!(index.document_count(), 1);
+    }
+
+    #[test]
+    fn feed_drives_appointments_and_jawncode_tables() {
+        // Appointments through the feed, in first-touch order across rowids.
+        let mut appts = FtsIndex::new();
+        let mut feed = FtsChangeFeed::new(FtsTable::Appointments);
+        assert!(feed.record_owned(OwnedFtsChange::Insert {
+            rowid: 2,
+            new: vec!["appointments".into(), "b.pdf".into(), "second row".into()],
+        }));
+        assert!(feed.record_owned(OwnedFtsChange::Insert {
+            rowid: 1,
+            new: vec!["appointments".into(), "a.pdf".into(), "first row".into()],
+        }));
+        assert!(!feed.record_owned(OwnedFtsChange::Insert {
+            rowid: 3,
+            new: vec!["too".into(), "few".into()],
+        }));
+        let report = feed.drain(&mut appts);
+        assert_eq!(
+            report,
+            FtsFeedReport { recorded: 2, coalesced: 0, applied: 2, refused: 0 }
+        );
+        assert_eq!(appts.document_count(), 2);
+        assert_eq!(appts.search("second", 5).unwrap()[0].doc_id, 2);
+
+        // jawncode_index_fts (name, words, desc, app, grp, surfaces): the
+        // explicit delete+insert maintenance is the same row operations.
+        let mut jc = FtsIndex::new();
+        let mut feed = FtsChangeFeed::new(FtsTable::JawncodeIndex);
+        let row1 = [
+            "mailbox_count_threads",
+            "count threads folder",
+            "Count threads in a folder",
+            "mailbox",
+            "comms",
+            "voice guide",
+        ];
+        let row2 = [
+            "mailbox_count_threads",
+            "count threads folder unread",
+            "Count unread threads in a folder",
+            "mailbox",
+            "comms",
+            "voice guide",
+        ];
+        assert!(feed.record(&FtsChange::Insert { rowid: 42, new: &row1 }));
+        assert!(feed.record(&FtsChange::Update { rowid: 42, old: &row1, new: &row2 }));
+        let report = feed.drain(&mut jc);
+        assert_eq!(
+            report,
+            FtsFeedReport { recorded: 2, coalesced: 1, applied: 1, refused: 0 }
+        );
+        assert_eq!(jc.search("unread", 5).unwrap()[0].doc_id, 42);
+        assert!(feed.record(&FtsChange::Delete { rowid: 42, old: &row2 }));
+        assert_eq!(feed.drain(&mut jc).applied, 1);
+        assert_eq!(jc.document_count(), 0);
     }
 }
