@@ -5176,8 +5176,16 @@ compiled for Android.
   the 2px #1a73e8 UA focus ring (an outline, overridable by author CSS) and
   `layout.rs` `control_caret` paints a 1px caret bar at the selection start in
   the focused control. Test:
-  `focused_control_paints_focus_ring_and_caret_from_live_dom`. Remaining for
-  A4.13: host preedit/commit end to end to the focused control.
+  `focused_control_paints_focus_ring_and_caret_from_live_dom`.
+- **A4.13 IME preedit/commit end to end pinned 2026-12-30 (job 00000886, last
+  remainder):** the content-process input path (`encode_input_event`/
+  `decode_input_event` -> `Page::handle_input_to_js` -> `Dom::handle_input`)
+  already routes `InputEvent::Preedit` (`compositionstart`/`compositionupdate`)
+  and the commit `InputEvent::Text` (`compositionend` + `input`) to the focused
+  control; the new end-to-end test drives pointer focus, preedit `に` and commit
+  `日本` through `ContentProcessSession` and asserts the JS listeners fire and
+  the focused input's value is `日本`. Test:
+  `preedit_and_commit_reach_the_focused_control_end_to_end`.
 
 ### A4 next five slices (2) landed 2026-12-24
 

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8189 - A4.13 form controls: pin host IME preedit/commit end-to-end to the focused control through the content process, tests and docs Jawn-Job: 00000886
 - v0.1.8188 - downloads: the app release names 0.118.626 (jawnos-app-1624-0.118.626.apk)
 - v0.1.8187 - automatic build from 53b1e80fb3
 - v0.1.8186 - jawnql slice 12 closure: shun acceptance verified (job 00000717) docs/jawnql.md records the decision-21 acceptance audit (145 assertions in t/jawnql-device-shun.t), updates the Network/Configure Dev control location, and pins the ticket/websocket gate (Part33 ws_plain_auth -> session_principal_active/device_active). No source behaviour change. Jawn-Job: 00000717

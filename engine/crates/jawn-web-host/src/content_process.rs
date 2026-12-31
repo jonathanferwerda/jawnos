@@ -2321,6 +2321,68 @@ done"#;
         assert!(text.contains("clicked"), "DOM text should show the click: {text}");
     }
 
+    #[cfg(feature = "jawnjs")]
+    #[test]
+    fn preedit_and_commit_reach_the_focused_control_end_to_end() {
+        use jawn_ui::{InputEvent, PointerButton};
+        let site = SiteKey::new("https://example.test", "default");
+        let runtime = crate::select_runtime(Some("jawnjs")).unwrap();
+        let policy = crate::host_page_policy(false);
+        let mut session = ContentProcessSession::with_runtime(site, Some(runtime), policy);
+        session.handle(IpcMessage::Surface {
+            window_id: 9,
+            width: 120,
+            height: 40,
+            format: "rgb24".to_string(),
+        });
+        let html = "<body style=\"margin:0\"><input id=\"f\" style=\"width:80px;height:20px\"><div id=\"o\">idle</div><script>\
+            var log = [];\
+            var f = document.getElementById('f');\
+            f.addEventListener('compositionstart', function(){ log.push('compositionstart'); });\
+            f.addEventListener('compositionupdate', function(){ log.push('compositionupdate'); });\
+            f.addEventListener('compositionend', function(){ log.push('compositionend'); });\
+            f.addEventListener('input', function(){ log.push('input'); document.getElementById('o').textContent = log.join(',') + ' value=' + f.value; });\
+            </script></body>";
+        session.handle(IpcMessage::Navigate {
+            window_id: 9,
+            url: "https://example.test/page".to_string(),
+            html: html.to_string(),
+        });
+        let events = [
+            InputEvent::PointerButton {
+                x: 10,
+                y: 10,
+                button: PointerButton::Left,
+                pressed: true,
+            },
+            InputEvent::PointerButton {
+                x: 10,
+                y: 10,
+                button: PointerButton::Left,
+                pressed: false,
+            },
+            InputEvent::Preedit {
+                text: "に".to_string(),
+            },
+            InputEvent::Text {
+                text: "日本".to_string(),
+            },
+        ];
+        for event in events {
+            let (kind, detail) = encode_input_event(&event).unwrap();
+            session.handle(IpcMessage::Input {
+                window_id: 9,
+                kind,
+                detail,
+            });
+        }
+        let text = session.document_text(9).unwrap();
+        assert!(text.contains("compositionstart"), "compositionstart reached the focused input: {text}");
+        assert!(text.contains("compositionupdate"), "compositionupdate reached the focused input: {text}");
+        assert!(text.contains("compositionend"), "compositionend reached the focused input: {text}");
+        assert!(text.contains("value=日本"), "the commit inserted into the focused input, not the body: {text}");
+    }
+
     #[cfg(unix)]
     #[test]
     fn window_content_host_switches_process_on_cross_site_navigation() {

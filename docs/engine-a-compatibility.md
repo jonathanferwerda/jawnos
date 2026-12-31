@@ -225,7 +225,9 @@ snapshot so `:focus`/`:focus-visible`/`:focus-within` resolve, draws a 2px
 #1a73e8 UA focus ring and a 1px caret in the focused control, and pins
 Tab/Shift+Tab focus order plus `compositionstart`/`compositionupdate`/
 `compositionend` IME routing to the focused control in `forms.rs` tests.
-Still open: the host preedit path end to end.
+The host preedit/commit path end to end is pinned by
+`preedit_and_commit_reach_the_focused_control_end_to_end` (content-process
+pointer focus -> preedit -> commit reaches the focused control, value `日本`).
 
 **Reading of the matrix:** DOM/events, canvas 2D, WebSockets/fetch, storage and
 the house bridge are the non-negotiable core. Multimedia (RTC, capture, MSE,
