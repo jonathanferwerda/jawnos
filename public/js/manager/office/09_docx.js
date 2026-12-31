@@ -2411,10 +2411,141 @@ function officeDocxBuildBytes(model, title, JSZipLib, onDone) {
 	}
 }
 
+// --- plain text / Markdown import and export (slice 2, job 00000342) -----
+// Pure helpers: a .txt or .md string becomes a house writer model, and a
+// writer model exports back as Markdown or plain text. No DOM, no network.
+var officeTextMaxChars = 200000;
+
+function officeTextInlineRuns(text, markdown) {
+	var s = String(text == null ? '' : text);
+	if (!markdown) { return s.length ? [{ t: s }] : []; }
+	var runs = [];
+	var buf = '';
+	function flush(extra) {
+		if (buf.length) {
+			var r = { t: buf };
+			if (extra) { Object.keys(extra).forEach(function(k) { r[k] = extra[k]; }); }
+			runs.push(r);
+			buf = '';
+		}
+	}
+	if (!markdown) { return runs; }
+	var i = 0;
+	while (i < s.length) {
+		var rest = s.slice(i);
+		var m;
+		if (rest.slice(0, 2) === '**' && (m = rest.slice(2).match(/^([\s\S]+?)\*\*/))) {
+			flush(); runs.push({ t: m[1], b: true }); i += 2 + m[1].length + 2; continue;
+		}
+		if (rest.charAt(0) === '*' && rest.charAt(1) !== ' ' && (m = rest.slice(1).match(/^([^\n]+?)\*/))) {
+			flush(); runs.push({ t: m[1], i: true }); i += 1 + m[1].length + 1; continue;
+		}
+		if (rest.charAt(0) === '`' && (m = rest.slice(1).match(/^([^\n`]+)`/))) {
+			flush(); runs.push({ t: m[1], code: true }); i += 1 + m[1].length + 1; continue;
+		}
+		if (rest.charAt(0) === '[' && (m = rest.match(/^\[([^\]]+)\]\(([^)]+)\)/))) {
+			flush(); runs.push({ t: m[1], link: m[2] }); i += m[0].length; continue;
+		}
+		buf += s.charAt(i); i += 1;
+	}
+	flush();
+	return runs;
+}
+
+function officeTextParse(text, format) {
+	var src = String(text == null ? '' : text).slice(0, officeTextMaxChars).replace(/\r\n?/g, '\n');
+	var fmt = String(format || '').toLowerCase();
+	var markdown = fmt === 'md' || fmt === 'markdown';
+	if (fmt !== 'txt' && fmt !== 'text' && !markdown) {
+		markdown = /^(#{1,6}\s|[-*+]\s|\d+[.)]\s|\*\*|\[[^\]]+\]\([^)]+\))/m.test(src);
+	}
+	var blocks = [];
+	var list = null;
+	var para = [];
+	function endPara() {
+		if (para.length) {
+			blocks.push({ type: 'p', runs: officeTextInlineRuns(para.join(' '), markdown) });
+			para = [];
+		}
+		list = null;
+	}
+	var lines = src.split('\n');
+	for (var i = 0; i < lines.length; i++) {
+		var line = lines[i];
+		if (!line.trim()) { endPara(); continue; }
+		if (markdown) {
+			var h = line.match(/^(#{1,6})\s+(.*)$/);
+			if (h) { endPara(); blocks.push({ type: 'h' + h[1].length, runs: officeTextInlineRuns(h[2].trim(), true) }); continue; }
+			var ul = line.match(/^\s*[-*+]\s+(.*)$/);
+			var ol = line.match(/^\s*\d+[.)]\s+(.*)$/);
+			if (ul || ol) {
+				var ordered = !!ol;
+				var itemText = (ol || ul)[1];
+				if (!list || list.ordered !== ordered) {
+					if (para.length) { endPara(); }
+					list = { type: 'list', ordered: ordered, items: [] };
+					blocks.push(list);
+				}
+				list.items.push({ level: 0, runs: officeTextInlineRuns(itemText, true) });
+				continue;
+			}
+		}
+		if (list) { endPara(); }
+		para.push(line.trim());
+	}
+	endPara();
+	return { blocks: blocks };
+}
+
+function officeTextRunMarkdown(run) {
+	var t = String(run && run.t != null ? run.t : '');
+	if (!t) { return ''; }
+	if (run.link) { return '[' + t + '](' + run.link + ')'; }
+	if (run.code) { return '`' + t + '`'; }
+	if (run.b && run.i) { return '***' + t + '***'; }
+	if (run.b) { return '**' + t + '**'; }
+	if (run.i) { return '*' + t + '*' ; }
+	return t;
+}
+
+function officeTextExport(model, format) {
+	var markdown = String(format || 'md').toLowerCase() !== 'txt';
+	var blocks = (model && Array.isArray(model.blocks)) ? model.blocks : [];
+	var out = [];
+	blocks.forEach(function(block) {
+		if (!block) { return; }
+		var runs = Array.isArray(block.runs) ? block.runs : [];
+		var textOf = function(list) {
+			return list.map(function(r) {
+				return markdown ? officeTextRunMarkdown(r) : String(r && r.t != null ? r.t : '');
+			}).join('');
+		};
+		var t = String(block.type || 'p');
+		if (/^h[1-6]$/.test(t)) {
+			out.push((markdown ? Array(Number(t.charAt(1)) + 1).join('#') + ' ' : '') + textOf(runs));
+		}
+		else if (t === 'list' && Array.isArray(block.items)) {
+			var lines = [];
+			block.items.forEach(function(item, idx) {
+				var itemText = textOf(Array.isArray(item.runs) ? item.runs : []);
+				var pad = Array((item.level || 0) + 1).join('  ');
+				lines.push(pad + (markdown ? (block.ordered ? (idx + 1) + '. ' : '- ') : '') + itemText);
+			});
+			out.push(lines.join('\n'));
+		}
+		else {
+			out.push(textOf(runs));
+		}
+	});
+	return out.join('\n\n') + (out.length ? '\n' : '');
+}
+
 if (typeof module !== 'undefined' && module && module.exports) {
 	module.exports = {
 		officeDocxParse: officeDocxParse,
 		officeDocxBuildParts: officeDocxBuildParts,
-		officeDocxBuildBytes: officeDocxBuildBytes
+		officeDocxBuildBytes: officeDocxBuildBytes,
+		officeTextParse: officeTextParse,
+		officeTextExport: officeTextExport
 	};
 }

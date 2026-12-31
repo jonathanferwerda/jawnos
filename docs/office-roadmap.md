@@ -1110,3 +1110,5 @@ Exit: a slide can be dragged to a new index and saved, Present mode shows speake
 
 The first landing is safe on its own: a person with a `.docx` in Folders gets a read-only notice
 instead of mojibake, and Save cannot write it.
+
+**Slice 2 partial — plain text/Markdown helpers (2026-12-30, job 00000342).** `public/js/manager/office/09_docx.js` adds the pure helpers `officeTextParse` / `officeTextExport`: a `.txt` or `.md` string becomes a house writer model (paragraphs, `h1`-`h6`, bulleted/numbered list blocks, inline `**bold**`, `*italic*`, `` `code` `` and `[link](url)` runs, under the 200k-character cap, no DOM/network), and a model exports back as Markdown or plain text. `t/office-writer-text.t` round-trips `md -> model -> md` and `txt -> model -> txt` in a bare node vm context. Remaining for the slice: the ribbon Export action and the preview Import button.
