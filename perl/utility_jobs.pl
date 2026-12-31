@@ -24,6 +24,8 @@ use Clone qw(clone);
 use Time::HiRes ();
 use IPC::Open3 qw(open3);
 use File::Temp qw(tempfile);
+use IO::Handle ();
+use POSIX qw(WNOHANG);
 
 # The environment the bodies read. On Unix the call site fills these before the
 # fork and the child inherits them; in a worker the job fills them from
@@ -201,10 +203,10 @@ sub utility_rust_row {
 	return $copy;
 }
 
-# Run one jawn-utility mode with JSON on stdin and decode its JSON stdout.
+# Run one jawn-utility mode single-shot: JSON on stdin, decode JSON stdout.
 # Any failure (missing file, a non-zero exit, bad output) returns undef so the
 # caller falls back to Perl; it never dies into the runner.
-sub utility_rust_call {
+sub utility_rust_call_single {
 	my ($mode, $request) = @_;
 	my $bin = &utility_rust_bin();
 	return undef unless defined $bin && length $bin && -f $bin;
@@ -231,6 +233,139 @@ sub utility_rust_call {
 	my $decoded = eval { decode_json($out_text) };
 	return undef if $@ || !defined $decoded;
 	return $decoded;
+}
+
+# --- persistent bridge child (Slice F8) -------------------------------------
+#
+# A long-lived runner should not exec jawn-utility on every 5-second tick. When
+# the flag is on, one child (`jawn-utility bridge`) is started once with a
+# stdin/stdout pipe pair and kept for this process's life; each call writes one
+# JSON request line ({mode => ..., ...request}) and reads one JSON response
+# line under a bounded wait. On any error, timeout or EOF the child is closed
+# and reaped, restarted once for a retry, and then the single-shot exec above
+# takes over. With the flag off no child is ever spawned.
+our %utility_rust_bridge;
+our $utility_rust_bridge_off;
+our $utility_rust_bridge_noted;
+our $utility_rust_bridge_timeout = 5;
+
+END { &utility_rust_bridge_close(); }
+
+sub utility_rust_bridge_note {
+	my ($why) = @_;
+	return if $utility_rust_bridge_noted;
+	$utility_rust_bridge_noted = 1;
+	my $line = 'utility rust core: ' . ($why || 'bridge') . ' failed; falling back to the single-shot exec';
+	if ($log) { $log->info($line) } else { print STDERR "$line\n" }
+}
+
+sub utility_rust_bridge_close {
+	return unless %utility_rust_bridge;
+	my $owner = $utility_rust_bridge{'owner'};
+	my $in = $utility_rust_bridge{'in'};
+	my $out = $utility_rust_bridge{'out'};
+	my $pid = $utility_rust_bridge{'pid'};
+	%utility_rust_bridge = ();
+	eval { close $in if $in };
+	eval { close $out if $out };
+	# Only the process that spawned the child may signal and reap it; a forked
+	# subprocessor that inherited the handles closes its copies and leaves the
+	# parent's child alone.
+	return unless defined $pid && defined $owner && $owner == $$;
+	my $reaped = 0;
+	for my $step (1 .. 20) {
+		my $r = eval { waitpid($pid, WNOHANG) };
+		if (defined $r && $r == $pid) { $reaped = 1; last }
+		last if defined $r && $r == -1;
+		eval { kill 'TERM', $pid } if $step == 5;
+		eval { kill 'KILL', $pid } if $step == 15;
+		select(undef, undef, undef, 0.05);
+	}
+	eval { waitpid($pid, 0) } unless $reaped;
+}
+
+sub utility_rust_bridge {
+	return undef if $utility_rust_bridge_off;
+	return \%utility_rust_bridge if $utility_rust_bridge{'pid'} && $utility_rust_bridge{'in'} && $utility_rust_bridge{'out'};
+	return undef unless &utility_rust_enabled();
+	my $bin = &utility_rust_bin();
+	return undef unless defined $bin && length $bin && -f $bin;
+	my ($err_fh) = tempfile('jawn-utility-bridge-err-XXXXXX', TMPDIR => 1, UNLINK => 1);
+	my ($in, $out, $pid);
+	my $ok = eval {
+		$pid = open3($in, $out, $err_fh, $bin, 'bridge');
+		$in->autoflush(1);
+		1;
+	};
+	return undef unless $ok && $pid;
+	%utility_rust_bridge = (
+		in => $in, out => $out, pid => $pid, buf => '', owner => $$, bin => $bin,
+	);
+	return \%utility_rust_bridge;
+}
+
+sub utility_rust_bridge_readline {
+	my ($handle, $timeout) = @_;
+	my $out = $handle->{'out'};
+	return undef unless $out;
+	while (1) {
+		if (defined $handle->{'buf'} && $handle->{'buf'} =~ s/^(.*?)\n//s) {
+			return $1;
+		}
+		my $rin = '';
+		vec($rin, fileno($out), 1) = 1;
+		my $n = select(my $rout = $rin, undef, undef, $timeout);
+		return undef unless $n && $n > 0;
+		my $chunk;
+		my $got = sysread($out, $chunk, 8192);
+		return undef unless defined $got && $got > 0;
+		$handle->{'buf'} = ($handle->{'buf'} // '') . $chunk;
+	}
+}
+
+sub utility_rust_bridge_call {
+	my ($mode, $request) = @_;
+	my $handle = &utility_rust_bridge();
+	return undef unless $handle;
+	my $payload = ref $request eq 'HASH' ? { %{$request} } : {};
+	$payload->{'mode'} = $mode;
+	my $json = eval { encode_json($payload) };
+	return undef unless defined $json;
+	$json =~ s/[\r\n]+/ /g;
+	my $in = $handle->{'in'};
+	my $ok = eval {
+		local $SIG{PIPE} = 'IGNORE';
+		print {$in} $json, "\n";
+		$in->flush;
+		1;
+	};
+	return undef unless $ok;
+	my $line = &utility_rust_bridge_readline($handle, $utility_rust_bridge_timeout);
+	return undef unless defined $line;
+	my $decoded = eval { decode_json($line) };
+	return undef if $@ || !defined $decoded;
+	return $decoded;
+}
+
+# Route a mode call through the persistent bridge when the flag is on: start
+# or reuse the child, send one line, decode one line. Any failure closes the
+# child and retries once with a fresh one; if that also fails the bridge is
+# marked unavailable for this process and the single-shot exec above is used.
+sub utility_rust_call {
+	my ($mode, $request) = @_;
+	my $bin = &utility_rust_bin();
+	return undef unless defined $bin && length $bin && -f $bin;
+	if (&utility_rust_enabled() && !$utility_rust_bridge_off) {
+		my $first = &utility_rust_bridge_call($mode, $request);
+		return $first if defined $first;
+		&utility_rust_bridge_close();
+		my $retry = &utility_rust_bridge_call($mode, $request);
+		return $retry if defined $retry;
+		&utility_rust_bridge_close();
+		$utility_rust_bridge_off = 1;
+		&utility_rust_bridge_note('bridge');
+	}
+	return &utility_rust_call_single($mode, $request);
 }
 
 sub utility_rust_note_fallback {

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8190 - utility: persistent bridge client in perl/utility_jobs.pl (Slice F8, job 00000923)
 - v0.1.8189 - A4.13 form controls: pin host IME preedit/commit end-to-end to the focused control through the content process, tests and docs Jawn-Job: 00000886
 - v0.1.8188 - downloads: the app release names 0.118.626 (jawnos-app-1624-0.118.626.apk)
 - v0.1.8187 - automatic build from 53b1e80fb3
