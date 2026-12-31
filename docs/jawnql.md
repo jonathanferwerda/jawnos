@@ -485,9 +485,7 @@ wiring — `CapabilityRegistry` rows + plans served from
 change feed and `scripts/jawncode_emit_registry.pl`; (2) FTS/vector
 rows derived from `CapabilityIndexRow::to_fts_fields()`/`search_text()`
 in `engine/crates/jawnql-fts` (Julia, slice 5), so `jawncode_index_fts`
-becomes the native index; (3) read capabilities and `program` steps
-lowered to query IR and executed in the service with
-fallback/optional/retry (query/service owners); (4) the Guide/voice
+becomes the native index; (3) read capabilities and the now-compiled `program` steps lowered to query IR and executed in the service with fallback/optional/retry (query/service owners; the native program compiler landed in the job 00000723 increment below); (4) the Guide/voice
 one-call best-capability-plus-plan lookup at the service boundary
 (`AgentTools.pm`/`Guide.pm` call sites, slice 11 owners). The
 in-process `lookup_best` over the whole emitted registry (339 rows)
@@ -591,6 +589,8 @@ builds `Plan::Limit -> Plan::Project(name, ir) -> [Plan::Filter(surfaces)] ->
 Additive only; no storage or query-crate edits. Program-step lowering (the
 `Step` retry/optional/fallback wrapper) remains, as do the Guide/AgentTools
 call sites (00000027/00000868). Tests: `jawncode_ir::tests`.
+
+**Slice 13 native program compiler (2026-12-30, job 00000723, partial increment).** `jawnql-jawncode` now compiles `(program …)` forms too, mirroring `CapabilityLang.pm` `_cap_lang_compile_program`: `ProgramDef` (name, steps, effect, fingerprint, source, structured `when`/`every`) with `ProgramStep` calls carrying the target capability, sorted literal/`$result` args (only from an earlier top-level `let`), effect/group and fingerprint, plus `fallback`/`optional`/`retry` wrappers (branches plain calls only; `let_inside_wrapper`/`nested_wrapper`/`bad_retry_count`/`fallback_needs_two`/`unknown_result`/`missing_arg`/`unknown_arg`/`unknown_capability`/`no_steps`/`bad_program_name`/`unknown_program_step`/`duplicate_program` refused, and a program may call a capability declared later in the same source because capabilities compile first). The program effect is the least upper bound of the steps (`read` < `effect` < `write` < `compute`) and the fingerprint flag propagates from compute / `compute` / `run_command` capabilities. `compile_source(text)` returns both capabilities and programs; `compile_programs(text)` returns just programs and `ProgramDef::to_canonical()` renders the shared canonical spelling. Golden parity is pinned by `t/fixtures/jawnql-jawncode-programs.{jawncode,canonical}` (an `evening` program exercising `let`/`optional`/`fallback`/`retry`/`when`/`every` and a `morning` compute/fingerprint program) rendered by `t/jawnql-jawncode.t` from the Perl IR and by the crate test `program_fixture_matches_shared_canonical`, with refusal/effect/fingerprint tests in the crate; crate tests 28 passed, `t/jawnql-jawncode.t` 140 assertions. Remaining for the program path: lowering `ProgramStep` and read capabilities into query IR in the service and executing them there (fallback/optional/retry), plus the Guide/voice one-call call-site bridge.
 
 ### SQLite comparison scorecard
 

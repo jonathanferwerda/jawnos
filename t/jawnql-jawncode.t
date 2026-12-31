@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-jawncode/ engine/crates/jawnql-jawncode/src/lib.rs lib/JawnOS/Domain/CapabilityLang.pm lib/JawnOS/Domain/JawncodeVm.pm lib/JawnOS/Domain/JawncodeTick.pm perl/gb/app_actions.jawncode perl/gb/guide_tools.jawncode perl/gb/coding_tools.jawncode perl/gb/capability_policy.jawncode t/fixtures/jawnql-jawncode-golden.jawncode t/fixtures/jawnql-jawncode-golden.canonical t/fixtures/jawnql-jawncode-emitted.canonical t/fixtures/jawnql-jawncode-index.jawncode t/fixtures/jawnql-jawncode-index.jsonl t/fixtures/jawnql-jawncode-vm.jawncode t/fixtures/jawnql-jawncode-vm.canonical t/fixtures/jawnql-jawncode-vm-cases.txt t/fixtures/jawnql-jawncode-registry.jawncode t/fixtures/jawnql-jawncode-registry.txt t/fixtures/jawnql-jawncode-tick-cases.txt
+# tests-for: engine/crates/jawnql-jawncode/ engine/crates/jawnql-jawncode/src/lib.rs lib/JawnOS/Domain/CapabilityLang.pm lib/JawnOS/Domain/JawncodeVm.pm lib/JawnOS/Domain/JawncodeTick.pm perl/gb/app_actions.jawncode perl/gb/guide_tools.jawncode perl/gb/coding_tools.jawncode perl/gb/capability_policy.jawncode t/fixtures/jawnql-jawncode-golden.jawncode t/fixtures/jawnql-jawncode-golden.canonical t/fixtures/jawnql-jawncode-emitted.canonical t/fixtures/jawnql-jawncode-index.jawncode t/fixtures/jawnql-jawncode-index.jsonl t/fixtures/jawnql-jawncode-vm.jawncode t/fixtures/jawnql-jawncode-vm.canonical t/fixtures/jawnql-jawncode-vm-cases.txt t/fixtures/jawnql-jawncode-registry.jawncode t/fixtures/jawnql-jawncode-registry.txt t/fixtures/jawnql-jawncode-tick-cases.txt t/fixtures/jawnql-jawncode-programs.jawncode t/fixtures/jawnql-jawncode-programs.canonical
 # covers:    jawnql slice 13 (job 723) part 1: the s-expression reader
 #            (; comments, strings, :keywords, $vars, quasiquote), the
 #            defmacro expander (collected-first, duplicate refusal,
@@ -119,6 +119,13 @@ like($lib, qr/pub fn to_fts_fields\(/, 'the FTS field serializer is public');
 like($lib, qr/pub fn search_text\(/, 'the search-text serializer is public');
 like($lib, qr/registry_cases_match_shared_expectations/, 'the registry cases are exercised in Rust');
 like($lib, qr/whole_registry_lookup_best_returns_plan/, 'the whole-registry one-call lookup is exercised in Rust');
+like($lib, qr/pub struct ProgramDef/, 'the compiled program type is public');
+like($lib, qr/pub enum ProgramStep/, 'the program step vocabulary is public');
+like($lib, qr/pub enum ProgramArg/, 'the program argument type is public');
+like($lib, qr/pub fn compile_source\(/, 'whole-source compile (capabilities + programs) is public');
+like($lib, qr/pub fn compile_programs\(/, 'program compilation is public');
+like($lib, qr/program_fixture_matches_shared_canonical/, 'the shared program fixture is exercised in Rust');
+like($lib, qr/jawnql-jawncode-programs\.jawncode/, 'the Rust test reads the shared program fixture');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {
@@ -301,6 +308,88 @@ sub golden_canonical {
 	return $out;
 }
 
+sub golden_program_arg {
+	my ($v) = @_;
+	return '$' . $v->{result} if ref $v eq 'HASH' && defined $v->{result};
+	return golden_value($v);
+}
+
+sub golden_program_step {
+	my ($st) = @_;
+	my $kind = ref $st eq 'HASH' ? ($st->{kind} // '') : '';
+	if ($kind eq 'fallback') {
+		return '(fallback ' . join(' ', map { golden_program_step($_) } @{ $st->{steps} || [] }) . ')';
+	}
+	if ($kind eq 'optional') {
+		return '(optional ' . golden_program_step($st->{step}) . ')';
+	}
+	if ($kind eq 'retry') {
+		return '(retry ' . ($st->{attempts} // 0) . ' ' . golden_program_step($st->{step}) . ')';
+	}
+	my $args = ref $st->{args} eq 'HASH' ? $st->{args} : {};
+	my $call = '(call ' . golden_quote($st->{capability}) . join('',
+		map { " ($_ " . golden_program_arg($args->{$_}) . ')' } sort keys %$args) . ')';
+	return defined $st->{bind} && length $st->{bind}
+		? '(let ' . $st->{bind} . ' ' . $call . ')' : $call;
+}
+
+sub golden_program_canonical {
+	my ($prog) = @_;
+	my $out = '(program ' . $prog->{name};
+	$out .= ' (effect :' . ($prog->{effect} // 'read') . ')';
+	$out .= ' (fingerprint ' . ($prog->{fingerprint} ? 1 : 0) . ')';
+	my $steps = ref $prog->{steps} eq 'ARRAY' ? $prog->{steps} : [];
+	$out .= ' (steps' . join('', map { ' ' . golden_program_step($_) } @$steps) . ')';
+	my $when = $prog->{when};
+	if (ref $when eq 'HASH' && ref $when->{all} eq 'ARRAY') {
+		my @day_names = qw(sun mon tue wed thu fri sat);
+		my $hm = sub { sprintf('%02d:%02d', int($_[0] / 60), $_[0] % 60) };
+		$out .= ' (when';
+		foreach my $c (@{ $when->{all} }) {
+			my $kind = $c->{kind} // '';
+			if ($kind eq 'time') {
+				$out .= ' (time ' . golden_quote($hm->($c->{from})) . ' ' . golden_quote($hm->($c->{to})) . ')';
+			}
+			elsif ($kind eq 'days') {
+				$out .= ' (days' . join('', map { ' :' . $day_names[$_] } @{ $c->{days} || [] }) . ')';
+			}
+			elsif ($kind eq 'date') {
+				$out .= ' (date ' . golden_quote($c->{date}) . ')';
+			}
+			elsif ($kind eq 'place') {
+				$out .= " (place :$c->{place})";
+			}
+			elsif ($kind eq 'setting') {
+				$out .= ' (setting ' . golden_quote($c->{app}) . ' ' . golden_quote($c->{setting})
+					. ' :' . ($c->{on} ? 'on' : 'off') . ')';
+			}
+		}
+		$out .= ')';
+	}
+	my $schedule = $prog->{schedule};
+	if (ref $schedule eq 'HASH') {
+		my $hm = sub { sprintf('%02d:%02d', int($_[0] / 60), $_[0] % 60) };
+		my $skind = $schedule->{kind} // '';
+		if ($skind eq 'daily') {
+			$out .= ' (every (day ' . golden_quote($hm->($schedule->{at})) . '))';
+		}
+		elsif ($skind eq 'weekday') {
+			$out .= ' (every (weekday ' . golden_quote($hm->($schedule->{at})) . '))';
+		}
+		elsif ($skind eq 'interval') {
+			my $ms = $schedule->{ms};
+			$out .= $ms % 3600000 == 0 ? ' (every (hours ' . int($ms / 3600000) . '))'
+				: $ms % 60000 == 0 ? ' (every (minutes ' . int($ms / 60000) . '))'
+				: " (every (ms $ms))";
+		}
+		elsif ($skind eq 'once') {
+			$out .= " (every (at $schedule->{at}))";
+		}
+	}
+	$out .= ')';
+	return $out;
+}
+
 my $golden_source = slurp("$root/t/fixtures/jawnql-jawncode-golden.jawncode");
 my @golden_lines = grep { length $_ }
 	map { my $l = $_; $l =~ s/\r?\n\z//; $l } slurp("$root/t/fixtures/jawnql-jawncode-golden.canonical") =~ /.*/g;
@@ -326,6 +415,29 @@ foreach my $i (0 .. $#golden_lines) {
 	is(golden_canonical($golden_caps[$i]), $golden_lines[$i],
 		"Perl canonical IR matches golden line " . ($i + 1) . ' (' . $golden_caps[$i]{name} . ')');
 }
+
+# --- program compile parity (job 00000723) --------------------------------
+# (program ...) forms now compile in the Rust crate too; the shared fixture's
+# canonical lines are rendered from Perl's compiled program IR and from
+# Rust's ProgramDef::to_canonical in the crate test.
+my $prog_source = slurp("$root/t/fixtures/jawnql-jawncode-programs.jawncode");
+my @prog_lines = grep { length $_ }
+	map { my $l = $_; $l =~ s/\r?\n\z//; $l } slurp("$root/t/fixtures/jawnql-jawncode-programs.canonical") =~ /.*/g;
+ok(length $prog_source, 'the shared program fixture source is present');
+my $prog_compiled = subs::capability_lang_compile($prog_source);
+is_deeply($prog_compiled->{errors} || [], [], 'the Perl compiler accepts the shared program corpus')
+	or diag explain $prog_compiled->{errors};
+my @prog_defs = @{ $prog_compiled->{programs} || [] };
+is(scalar @prog_defs, scalar @prog_lines, 'Perl compiles one program per golden line');
+foreach my $i (0 .. $#prog_lines) {
+	next unless $prog_defs[$i];
+	is(golden_program_canonical($prog_defs[$i]), $prog_lines[$i],
+		'Perl program canonical IR matches golden line ' . ($i + 1) . ' (' . $prog_defs[$i]{name} . ')');
+}
+is($prog_defs[0]{effect}, 'write', 'evening program effect is the write upper bound');
+is($prog_defs[0]{fingerprint}, 0, 'evening program needs no fingerprint');
+is($prog_defs[1]{effect}, 'compute', 'morning program effect is compute');
+is($prog_defs[1]{fingerprint}, 1, 'morning program needs the fingerprint unlock');
 
 # --- VM parity: structured when/every + schedule cases --------------------
 my $vm_source = slurp("$root/t/fixtures/jawnql-jawncode-vm.jawncode");

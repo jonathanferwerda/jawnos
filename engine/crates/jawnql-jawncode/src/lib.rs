@@ -2423,6 +2423,576 @@ pub fn registry_index_rows(sources: &[&str]) -> Result<Vec<CapabilityIndexRow>, 
     Ok(rows)
 }
 
+/// One argument value of a compiled program step call.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ProgramArg {
+    /// A literal typed value.
+    Literal(CapValue),
+    /// `$name` referencing an earlier top-level `let` result.
+    Result(String),
+}
+
+/// The compiled steps of a `(program …)` definition.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ProgramStep {
+    /// A call to a declared capability, optionally bound by a top-level `let`.
+    Call {
+        /// Capability name (hyphens normalised to underscores).
+        capability: String,
+        /// Named arguments (sorted by slot name in the canonical spelling).
+        args: BTreeMap<String, ProgramArg>,
+        /// Capability effect at compile time (default `read`).
+        effect: String,
+        /// Capability group at compile time (default `records`).
+        group: String,
+        /// Whether the capability needs the fingerprint unlock.
+        fingerprint: bool,
+        /// `let` result binding name, when this call is a top-level `let`.
+        bind: Option<String>,
+    },
+    /// Try the first plain call, else the second.
+    Fallback {
+        /// The two plain-call branches.
+        steps: Vec<ProgramStep>,
+    },
+    /// Run a plain call; a failure does not stop the program.
+    Optional {
+        /// The wrapped call.
+        step: Box<ProgramStep>,
+    },
+    /// Retry a plain call up to `attempts` total tries (1..=5).
+    Retry {
+        /// Total attempts.
+        attempts: u32,
+        /// The wrapped call.
+        step: Box<ProgramStep>,
+    },
+}
+
+/// The compiled program IR (mirrors the Perl `_cap_lang_compile_program`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProgramDef {
+    /// Program name (hyphens normalised to underscores).
+    pub name: String,
+    /// Steps in source order.
+    pub steps: Vec<ProgramStep>,
+    /// Least upper bound of the steps' effects (`read`/`effect`/`write`/`compute`).
+    pub effect: String,
+    /// Whether any step needs the fingerprint unlock.
+    pub fingerprint: bool,
+    /// Provenance source (`jawncode`).
+    pub source: String,
+    /// Structured `when` conditions (all must hold), when declared.
+    pub when: Option<Vec<Condition>>,
+    /// Structured `every` schedule, when declared.
+    pub schedule: Option<Schedule>,
+}
+
+/// A whole compiled source: capabilities and programs in source order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CompiledSource {
+    /// Compiled capabilities.
+    pub capabilities: Vec<CapabilityDef>,
+    /// Compiled programs.
+    pub programs: Vec<ProgramDef>,
+}
+
+fn valid_program_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_lowercase() => {}
+        _ => return false,
+    }
+    let rest: Vec<char> = chars.collect();
+    !rest.is_empty()
+        && rest.len() <= 40
+        && rest
+            .iter()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '_' || *c == '-')
+}
+
+fn valid_result_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_lowercase() => {}
+        _ => return false,
+    }
+    let rest: Vec<char> = chars.collect();
+    rest.len() <= 40
+        && rest
+            .iter()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '_')
+}
+
+fn program_literal(form: &Sexpr) -> Option<CapValue> {
+    match form {
+        Sexpr::Str(text) => Some(CapValue::Text(text.clone())),
+        Sexpr::Keyword(keyword) => Some(CapValue::Keyword(keyword.clone())),
+        Sexpr::Atom(atom) => {
+            if let Ok(int) = atom.parse::<i64>() {
+                Some(CapValue::Int(int))
+            } else if let Ok(real) = atom.parse::<f64>() {
+                Some(CapValue::Real(real))
+            } else {
+                Some(CapValue::Atom(atom.clone()))
+            }
+        }
+        _ => None,
+    }
+}
+
+fn capability_fingerprint(def: &CapabilityDef) -> bool {
+    def.effect.as_deref() == Some("compute")
+        || matches!(def.function.as_deref(), Some("compute") | Some("run_command"))
+}
+
+fn compile_program_call(
+    node: &Sexpr,
+    caps: &BTreeMap<String, &CapabilityDef>,
+    bound: &BTreeSet<String>,
+) -> Result<ProgramStep, JawncodeError> {
+    let bad = |msg: String| JawncodeError::BadCapability(msg);
+    let Sexpr::List(parts) = node else {
+        return Err(bad("unknown_program_step".into()));
+    };
+    let raw_cap = match parts.get(1) {
+        Some(Sexpr::Str(text)) => text.clone(),
+        _ => String::new(),
+    };
+    let cap_name = raw_cap.replace('-', "_");
+    let cap = caps
+        .get(&cap_name)
+        .ok_or_else(|| bad(format!("unknown_capability:{}", cap_name)))?;
+    let mut args: BTreeMap<String, ProgramArg> = BTreeMap::new();
+    for arg in &parts[2..] {
+        let Sexpr::List(pair) = arg else { continue };
+        if pair.len() < 2 {
+            continue;
+        }
+        let slot = match &pair[0] {
+            Sexpr::Atom(atom) => atom.clone(),
+            _ => continue,
+        };
+        if let Sexpr::Var(result) = &pair[1] {
+            if !bound.contains(result) {
+                return Err(bad(format!("unknown_result:{}", result)));
+            }
+            if !slot.is_empty() {
+                args.insert(slot, ProgramArg::Result(result.clone()));
+            }
+            continue;
+        }
+        let value = program_literal(&pair[1])
+            .ok_or_else(|| bad(format!("program_arg_not_literal:{}", slot)))?;
+        if !slot.is_empty() {
+            args.insert(slot, ProgramArg::Literal(value));
+        }
+    }
+    for slot in &cap.slots {
+        if slot.required && !args.contains_key(&slot.name) {
+            return Err(bad(format!("missing_arg:{}/{}", cap_name, slot.name)));
+        }
+    }
+    for slot in args.keys() {
+        if !cap.slots.iter().any(|s| &s.name == slot) {
+            return Err(bad(format!("unknown_arg:{}/{}", cap_name, slot)));
+        }
+    }
+    Ok(ProgramStep::Call {
+        capability: cap_name,
+        args,
+        effect: cap.effect.clone().unwrap_or_else(|| "read".to_string()),
+        group: cap.group.clone().unwrap_or_else(|| "records".to_string()),
+        fingerprint: capability_fingerprint(cap),
+        bind: None,
+    })
+}
+
+fn compile_program_branch(
+    node: &Sexpr,
+    caps: &BTreeMap<String, &CapabilityDef>,
+    bound: &BTreeSet<String>,
+) -> Result<ProgramStep, JawncodeError> {
+    let bad = |msg: &str| JawncodeError::BadCapability(msg.to_string());
+    match node.head_symbol() {
+        Some("call") => compile_program_call(node, caps, bound),
+        Some("let") => Err(bad("let_inside_wrapper")),
+        Some("fallback") | Some("optional") | Some("retry") => Err(bad("nested_wrapper")),
+        Some(other) => Err(bad(&format!("unknown_program_step:{}", other))),
+        None => Err(bad("unknown_program_step")),
+    }
+}
+
+fn program_step_effect(step: &ProgramStep) -> (usize, bool) {
+    match step {
+        ProgramStep::Call { effect, fingerprint, .. } => {
+            let rank = match effect.as_str() {
+                "read" => 0,
+                "effect" => 1,
+                "write" => 2,
+                "compute" => 3,
+                _ => 0,
+            };
+            (rank, *fingerprint)
+        }
+        ProgramStep::Fallback { steps } => {
+            let mut rank = 0usize;
+            let mut fingerprint = false;
+            for step in steps {
+                let (r, f) = program_step_effect(step);
+                if r > rank {
+                    rank = r;
+                }
+                fingerprint |= f;
+            }
+            (rank, fingerprint)
+        }
+        ProgramStep::Optional { step } | ProgramStep::Retry { step, .. } => {
+            program_step_effect(step)
+        }
+    }
+}
+
+fn cap_value_canonical(value: &CapValue) -> String {
+    match value {
+        CapValue::Keyword(keyword) => format!(":{}", keyword),
+        CapValue::Text(text) => format!(
+            "\"{}\"",
+            text.replace('\\', "\\\\")
+                .replace('"', "\\\"")
+                .replace('\n', "\\n")
+        ),
+        CapValue::Int(int) => int.to_string(),
+        CapValue::Real(real) => {
+            if *real == 0.0 {
+                "0".to_string()
+            } else if real.fract() == 0.0 && real.abs() < 1e15 {
+                format!("{}", *real as i64)
+            } else {
+                format!("{}", real)
+            }
+        }
+        CapValue::Atom(atom) => atom.clone(),
+        CapValue::List(items) => format!(
+            "({})",
+            items
+                .iter()
+                .map(cap_value_canonical)
+                .collect::<Vec<_>>()
+                .join(" ")
+        ),
+    }
+}
+
+fn program_arg_canonical(arg: &ProgramArg) -> String {
+    match arg {
+        ProgramArg::Result(name) => format!("${}", name),
+        ProgramArg::Literal(value) => cap_value_canonical(value),
+    }
+}
+
+fn condition_canonical(condition: &Condition) -> String {
+    match condition {
+        Condition::Time { from, to } => format!(
+            "(time \"{}\" \"{}\")",
+            condition_minutes_text(*from),
+            condition_minutes_text(*to)
+        ),
+        Condition::Days { days } => format!(
+            "(days{})",
+            days.iter()
+                .map(|day| format!(" :{}", weekday_name(*day)))
+                .collect::<String>()
+        ),
+        Condition::Date { date } => format!("(date \"{}\")", date),
+        Condition::Place { place } => format!("(place :{})", place),
+        Condition::Setting { app, setting, on } => format!(
+            "(setting \"{}\" \"{}\" :{})",
+            app,
+            setting,
+            if *on { "on" } else { "off" }
+        ),
+    }
+}
+
+fn schedule_canonical(schedule: &Schedule) -> String {
+    match schedule {
+        Schedule::Daily { at } => format!("(day \"{}\")", condition_minutes_text(*at)),
+        Schedule::Weekday { at } => format!("(weekday \"{}\")", condition_minutes_text(*at)),
+        Schedule::Interval { ms } => {
+            if ms % 3_600_000 == 0 {
+                format!("(hours {})", ms / 3_600_000)
+            } else if ms % 60_000 == 0 {
+                format!("(minutes {})", ms / 60_000)
+            } else {
+                format!("(ms {})", ms)
+            }
+        }
+        Schedule::Once { at } => format!("(at {})", at),
+    }
+}
+
+impl ProgramDef {
+    /// Canonical one-line IR spelling shared with the Perl golden renderer.
+    pub fn to_canonical(&self) -> String {
+        let mut out = format!("(program {}", self.name);
+        out.push_str(&format!(" (effect :{})", self.effect));
+        out.push_str(&format!(" (fingerprint {})", if self.fingerprint { 1 } else { 0 }));
+        out.push_str(" (steps");
+        for step in &self.steps {
+            out.push(' ');
+            out.push_str(&self.step_canonical(step));
+        }
+        out.push(')');
+        if let Some(conditions) = &self.when {
+            out.push_str(" (when");
+            for condition in conditions {
+                out.push(' ');
+                out.push_str(&condition_canonical(condition));
+            }
+            out.push(')');
+        }
+        if let Some(schedule) = &self.schedule {
+            out.push_str(" (every ");
+            out.push_str(&schedule_canonical(schedule));
+            out.push(')');
+        }
+        out.push(')');
+        out
+    }
+
+    fn step_canonical(&self, step: &ProgramStep) -> String {
+        match step {
+            ProgramStep::Call { capability, args, bind, .. } => {
+                let mut call = format!(
+                    "(call \"{}\"",
+                    capability.replace('\\', "\\\\").replace('"', "\\\"")
+                );
+                for (slot, arg) in args {
+                    call.push_str(&format!(" ({} {})", slot, program_arg_canonical(arg)));
+                }
+                call.push(')');
+                match bind {
+                    Some(name) => format!("(let {} {})", name, call),
+                    None => call,
+                }
+            }
+            ProgramStep::Fallback { steps } => format!(
+                "(fallback {})",
+                steps
+                    .iter()
+                    .map(|step| self.step_canonical(step))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            ),
+            ProgramStep::Optional { step } => {
+                format!("(optional {})", self.step_canonical(step))
+            }
+            ProgramStep::Retry { attempts, step } => {
+                format!("(retry {} {})", attempts, self.step_canonical(step))
+            }
+        }
+    }
+}
+
+/// Compile one `(program …)` form against the capabilities compiled from the
+/// same source (mirrors `_cap_lang_compile_program` in CapabilityLang.pm).
+pub fn compile_program_form(
+    form: &Sexpr,
+    caps: &BTreeMap<String, &CapabilityDef>,
+) -> Result<ProgramDef, JawncodeError> {
+    let bad = |msg: String| JawncodeError::BadCapability(msg);
+    let Sexpr::List(items) = form else {
+        return Err(bad("bad_program_name".into()));
+    };
+    let raw_name = match items.get(1) {
+        Some(Sexpr::Atom(atom)) => atom.clone(),
+        _ => return Err(bad("bad_program_name".into())),
+    };
+    if !valid_program_name(&raw_name) {
+        return Err(bad(format!("bad_program_name:{}", raw_name)));
+    }
+    let name = raw_name.replace('-', "_");
+    let mut steps: Vec<ProgramStep> = Vec::new();
+    let mut bound: BTreeSet<String> = BTreeSet::new();
+    let mut when: Option<Vec<Condition>> = None;
+    let mut schedule: Option<Schedule> = None;
+    for item in &items[2..] {
+        let Sexpr::List(parts) = item else {
+            return Err(bad("unknown_program_step".into()));
+        };
+        let head = match parts.first() {
+            Some(Sexpr::Atom(atom)) => atom.as_str(),
+            _ => return Err(bad("unknown_program_step".into())),
+        };
+        match head {
+            "when" => {
+                if when.is_some() {
+                    return Err(bad("duplicate_when".into()));
+                }
+                let args = &parts[1..];
+                if args.is_empty() {
+                    return Err(bad("empty_when".into()));
+                }
+                let mut conditions = Vec::new();
+                for condition in args {
+                    conditions.push(compile_condition(condition)?);
+                }
+                if !conditions.is_empty() {
+                    when = Some(conditions);
+                }
+            }
+            "every" => {
+                if schedule.is_some() {
+                    return Err(bad("duplicate_schedule".into()));
+                }
+                let args = &parts[1..];
+                if args.len() != 1 {
+                    return Err(bad("every_needs_schedule".into()));
+                }
+                schedule = Some(compile_schedule(&args[0])?);
+            }
+            "let" => {
+                let args = &parts[1..];
+                let result_name = match args.first() {
+                    Some(Sexpr::Atom(atom)) => atom.clone(),
+                    _ => String::new(),
+                };
+                if !valid_result_name(&result_name) {
+                    return Err(bad(format!("bad_result_name:{}", result_name)));
+                }
+                let body = args
+                    .get(1)
+                    .ok_or_else(|| bad("unknown_program_step".to_string()))?;
+                match body.head_symbol() {
+                    Some("call") => {
+                        let mut step = compile_program_call(body, caps, &bound)?;
+                        if let ProgramStep::Call { bind, .. } = &mut step {
+                            *bind = Some(result_name.clone());
+                        }
+                        steps.push(step);
+                    }
+                    Some("fallback") | Some("optional") | Some("retry") => {
+                        return Err(bad("nested_wrapper".into()));
+                    }
+                    Some(other) => {
+                        return Err(bad(format!("unknown_program_step:{}", other)));
+                    }
+                    None => return Err(bad("unknown_program_step".into())),
+                }
+                bound.insert(result_name);
+            }
+            "fallback" => {
+                let branches = &parts[1..];
+                if branches.len() != 2 {
+                    return Err(bad("fallback_needs_two".into()));
+                }
+                let mut inner = Vec::new();
+                for branch in branches {
+                    inner.push(compile_program_branch(branch, caps, &bound)?);
+                }
+                steps.push(ProgramStep::Fallback { steps: inner });
+            }
+            "optional" | "retry" => {
+                let args = &parts[1..];
+                let (attempts, body) = if head == "retry" {
+                    let count = match args.first() {
+                        Some(Sexpr::Atom(atom)) => {
+                            atom.parse::<i64>().ok().filter(|n| (1..=5).contains(n)).map(|n| n as u32)
+                        }
+                        _ => None,
+                    };
+                    let attempts = count.ok_or_else(|| bad("bad_retry_count".to_string()))?;
+                    let body = args
+                        .get(1)
+                        .ok_or_else(|| bad("unknown_program_step".to_string()))?;
+                    (Some(attempts), body)
+                } else {
+                    let body = args
+                        .first()
+                        .ok_or_else(|| bad("unknown_program_step".to_string()))?;
+                    (None, body)
+                };
+                let inner = compile_program_branch(body, caps, &bound)?;
+                if let Some(attempts) = attempts {
+                    steps.push(ProgramStep::Retry {
+                        attempts,
+                        step: Box::new(inner),
+                    });
+                } else {
+                    steps.push(ProgramStep::Optional {
+                        step: Box::new(inner),
+                    });
+                }
+            }
+            "call" => steps.push(compile_program_call(item, caps, &bound)?),
+            other => return Err(bad(format!("unknown_program_step:{}", other))),
+        }
+    }
+    if steps.is_empty() {
+        return Err(bad("no_steps".into()));
+    }
+    let mut rank = 0usize;
+    let mut fingerprint = false;
+    for step in &steps {
+        let (r, f) = program_step_effect(step);
+        if r > rank {
+            rank = r;
+        }
+        fingerprint |= f;
+    }
+    const EFFECT_ORDER: [&str; 4] = ["read", "effect", "write", "compute"];
+    Ok(ProgramDef {
+        name,
+        steps,
+        effect: EFFECT_ORDER[rank].to_string(),
+        fingerprint,
+        source: "jawncode".to_string(),
+        when,
+        schedule,
+    })
+}
+
+/// Compile one source into its capabilities and programs in source order.
+/// A program may call a capability declared later in the same source (the
+/// capabilities are compiled first, as Perl does).
+pub fn compile_source(text: &str) -> Result<CompiledSource, JawncodeError> {
+    let forms = parse_program(text)?;
+    let (rest, macros) = collect_macros(forms)?;
+    let mut capabilities: Vec<CapabilityDef> = Vec::new();
+    let mut program_forms: Vec<Sexpr> = Vec::new();
+    for form in &rest {
+        let expanded = expand_macros(form, &macros)?;
+        match expanded.head_symbol() {
+            Some("define-capability") => capabilities.push(compile_capability(&expanded)?),
+            Some("program") => program_forms.push(expanded),
+            _ => {}
+        }
+    }
+    let by_name: BTreeMap<String, &CapabilityDef> = capabilities
+        .iter()
+        .map(|cap| (cap.name.clone(), cap))
+        .collect();
+    let mut programs = Vec::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    for form in &program_forms {
+        let program = compile_program_form(form, &by_name)?;
+        if !seen.insert(program.name.clone()) {
+            return Err(JawncodeError::BadCapability(format!(
+                "duplicate_program:{}",
+                program.name
+            )));
+        }
+        programs.push(program);
+    }
+    Ok(CompiledSource { capabilities, programs })
+}
+
+/// Compile one source and return only its programs.
+pub fn compile_programs(text: &str) -> Result<Vec<ProgramDef>, JawncodeError> {
+    Ok(compile_source(text)?.programs)
+}
+
 /// One app-setting value as the caller reports it. `Text` keeps the
 /// Perl truthiness rule (see `setting_on`): empty/`"0"` and the
 /// `0|no|off|false|disabled` spellings read off, anything else on.
@@ -4070,5 +4640,104 @@ mod tests {
                 args: vec![("name".to_string(), ArgExpr::Var("name".to_string()))],
             }
         );
+    }
+
+    #[test]
+    fn program_fixture_matches_shared_canonical() {
+        let source = include_str!("../../../../t/fixtures/jawnql-jawncode-programs.jawncode");
+        let expected = include_str!("../../../../t/fixtures/jawnql-jawncode-programs.canonical");
+        let compiled = compile_source(source).unwrap();
+        assert_eq!(compiled.capabilities.len(), 8, "fixture compiles its capabilities");
+        let programs = compile_programs(source).unwrap();
+        let actual: Vec<String> = programs.iter().map(|p| p.to_canonical()).collect();
+        let expected_lines: Vec<&str> = expected.lines().filter(|l| !l.trim().is_empty()).collect();
+        assert_eq!(actual, expected_lines, "Rust program canonical IR matches the shared fixture");
+    }
+
+    #[test]
+    fn program_compile_derives_effect_fingerprint_and_steps() {
+        let source = include_str!("../../../../t/fixtures/jawnql-jawncode-programs.jawncode");
+        let programs = compile_programs(source).unwrap();
+        assert_eq!(programs.len(), 2);
+        let evening = &programs[0];
+        assert_eq!(evening.name, "evening");
+        assert_eq!(evening.effect, "write");
+        assert!(!evening.fingerprint);
+        assert_eq!(evening.steps.len(), 6);
+        match &evening.steps[0] {
+            ProgramStep::Call { capability, args, bind, effect, group, .. } => {
+                assert_eq!(capability, "inbox_count");
+                assert_eq!(bind.as_deref(), Some("projects"));
+                assert_eq!(effect, "read");
+                assert_eq!(group, "comms");
+                assert_eq!(
+                    args.get("folder"),
+                    Some(&ProgramArg::Literal(CapValue::Text("inbox".into())))
+                );
+            }
+            other => panic!("expected a bound call, got {:?}", other),
+        }
+        match &evening.steps[2] {
+            ProgramStep::Optional { step } => match &**step {
+                ProgramStep::Call { capability, .. } => assert_eq!(capability, "nudge"),
+                other => panic!("expected the nudge call, got {:?}", other),
+            },
+            other => panic!("expected optional, got {:?}", other),
+        }
+        match &evening.steps[3] {
+            ProgramStep::Fallback { steps } => assert_eq!(steps.len(), 2),
+            other => panic!("expected fallback, got {:?}", other),
+        }
+        match &evening.steps[4] {
+            ProgramStep::Retry { attempts, .. } => assert_eq!(*attempts, 2),
+            other => panic!("expected retry, got {:?}", other),
+        }
+        match &evening.steps[5] {
+            ProgramStep::Call { args, .. } => {
+                assert_eq!(args.get("project"), Some(&ProgramArg::Result("projects".into())));
+            }
+            other => panic!("expected the result-referencing call, got {:?}", other),
+        }
+        assert!(evening.when.is_some());
+        assert!(evening.schedule.is_some());
+        let morning = &programs[1];
+        assert_eq!(morning.effect, "compute");
+        assert!(morning.fingerprint);
+    }
+
+    #[test]
+    fn program_compile_refuses_bad_forms_with_perl_codes() {
+        let caps = "(define-capability (cap_a) (effect :read) (slots (id integer \"id\" required \"id\")) (does (app \"a\" \"b\" (id $id)))) (define-capability (cap_b) (effect :read) (does (app \"a\" \"c\")))";
+        let err = |body: &str| {
+            let source = format!("{} (program pp {} )", caps, body);
+            compile_programs(&source).unwrap_err()
+        };
+        assert!(format!("{}", err("(call \"nope\")")).contains("unknown_capability:nope"));
+        assert!(format!("{}", err("(call \"cap_a\")")).contains("missing_arg:cap_a/id"));
+        assert!(format!("{}", err("(call \"cap_b\" (id 1))")).contains("unknown_arg:cap_b/id"));
+        assert!(format!("{}", err("(call \"cap_b\" (nope 1))")).contains("unknown_arg:cap_b/nope"));
+        assert!(format!("{}", err("(call \"cap_a\" (id $missing))")).contains("unknown_result:missing"));
+        assert!(format!("{}", err("(fallback (call \"cap_b\"))")).contains("fallback_needs_two"));
+        assert!(format!("{}", err("(retry 9 (call \"cap_b\"))")).contains("bad_retry_count"));
+        assert!(format!(
+            "{}",
+            err("(optional (fallback (call \"cap_b\") (call \"cap_b\")))")
+        )
+        .contains("nested_wrapper"));
+        assert!(format!("{}", err("(let x (optional (call \"cap_b\")))")).contains("nested_wrapper"));
+        assert!(format!("{}", err("(when)")).contains("empty_when"));
+        assert!(format!("{}", err("(bogus 1)")).contains("unknown_program_step:bogus"));
+        assert!(format!("{}", err("")).contains("no_steps"));
+    }
+
+    #[test]
+    fn program_compile_allows_capability_declared_after_program_and_refuses_duplicates() {
+        let source = "(program early (call \"late_cap\" (id 1))) (define-capability (late_cap) (effect :read) (slots (id integer \"id\")) (does (app \"a\" \"b\" (id $id))))";
+        let programs = compile_programs(source).unwrap();
+        assert_eq!(programs.len(), 1);
+        assert_eq!(programs[0].name, "early");
+        let dup = "(define-capability (c) (effect :read) (does (app \"a\" \"b\"))) (program twice (call \"c\")) (program twice (call \"c\"))";
+        let err = compile_programs(dup).unwrap_err();
+        assert!(format!("{}", err).contains("duplicate_program:twice"));
     }
 }

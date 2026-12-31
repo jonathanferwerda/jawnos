@@ -730,10 +730,16 @@ name-keyed IR does. The tick cadence layer (`tick_enabled`,
 `JawncodeTick.pm`'s pure scheduler helpers and shares
 `t/fixtures/jawnql-jawncode-tick-cases.txt` (76 cases, generated from
 the Perl subs with mocked settings and a fixed clock); the impure cron
-entry point and its database readers stay with the Perl tick. Remaining
-for slice 13: wiring
+entry point and its database readers stay with the Perl tick. Program
+forms compile in Rust too: `ProgramDef`/`ProgramStep`/`ProgramArg` through
+`compile_source`/`compile_programs` mirror `_cap_lang_compile_program`
+(`let` result references, plain-call `fallback`/`optional`/`retry`
+wrappers, effect least-upper-bound and fingerprint propagation), pinned by
+`t/fixtures/jawnql-jawncode-programs.{jawncode,canonical}` (Perl and Rust
+renders) and the crate's program tests. Remaining for slice 13: wiring
 the registry store/search into the slice 5/6 service at the boundary
-(lookup opcode + FTS rows) and the Guide/voice one-call lookup there.
+(lookup opcode + FTS rows), executing compiled program steps/read
+capabilities in the service, and the Guide/voice one-call lookup there.
 
 Structured `when`/`every` and the schedule VM are at parity too:
 `Condition`/`Schedule` in the crate mirror `_cap_lang_condition` /

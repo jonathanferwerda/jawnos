@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8193 - jawnql slice 13: native program compiler (ProgramDef/ProgramStep) + golden parity (job 00000723 partial)
 - v0.1.8192 - utility: record the live F5 parity audit run on the real DB (F10)
 - v0.1.8191 - jawnql slice 6b: jawnql-bench measurement cell for docstore/path-index/B+tree (job 00000926)
 - v0.1.8190 - utility: persistent bridge client in perl/utility_jobs.pl (Slice F8, job 00000923)
