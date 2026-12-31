@@ -22,8 +22,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use jawnql_jawncode::{
-    vm_condition_ok, CapValue, CapabilityIndexRow, Condition, ProgramArg, ProgramDef, ProgramStep,
-    Schedule, VmContext, INDEX_COLLECTION,
+    vm_condition_ok, CapValue, CapabilityDef, CapabilityIndexRow, Condition, ProgramArg,
+    ProgramDef, ProgramStep, Schedule, VmContext, INDEX_COLLECTION,
 };
 use jawnql_planner::{BinOp, Expr, Plan, SearchKind};
 use jawnql_types::Value;
@@ -461,6 +461,107 @@ pub fn lower_program(program: &ProgramDef) -> LoweredProgram {
     }
 }
 
+/// The closed allow-list and confirmation gate carried at the service boundary.
+/// The Perl policy layer decides which capabilities may run and whether a
+/// confirmation was given; the crate only records `requires_confirmation` and
+/// refuses anything outside the list (no arbitrary evaluation). Default is
+/// deny-all; [`CapabilityPolicy::read_only`] allows read capabilities.
+#[derive(Debug, Clone, Default)]
+pub struct CapabilityPolicy {
+    allowed: BTreeSet<String>,
+    confirmed: BTreeSet<String>,
+    allow_all_reads: bool,
+}
+
+/// The policy decision for one capability call: the effect metadata the Perl
+/// layer gates on (carried, never evaluated here).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DispatchDecision {
+    /// Capability name.
+    pub capability: String,
+    /// Effect keyword (`read`/`effect`/`write`/`compute`).
+    pub effect: String,
+    /// Group keyword.
+    pub group: String,
+    /// Whether the fingerprint unlock is required.
+    pub fingerprint: bool,
+    /// Whether a confirmation is required (and was given).
+    pub requires_confirmation: bool,
+}
+
+fn capability_fingerprint(def: &CapabilityDef) -> bool {
+    def.effect.as_deref() == Some("compute")
+        || matches!(def.function.as_deref(), Some("compute") | Some("run_command"))
+}
+
+impl CapabilityPolicy {
+    /// A deny-all policy.
+    pub fn new() -> Self {
+        CapabilityPolicy::default()
+    }
+
+    /// Allow every read capability (effect `read` or absent) without a
+    /// confirmation; non-read capabilities stay denied.
+    pub fn read_only() -> Self {
+        CapabilityPolicy {
+            allow_all_reads: true,
+            ..CapabilityPolicy::default()
+        }
+    }
+
+    /// Allow all read capabilities.
+    pub fn allow_all_reads(&mut self) {
+        self.allow_all_reads = true;
+    }
+
+    /// Allow one capability by name (its allow-list entry).
+    pub fn allow(&mut self, capability: &str) {
+        self.allowed.insert(capability.to_string());
+    }
+
+    /// Record that a capability's confirmation has been given.
+    pub fn confirm(&mut self, capability: &str) {
+        self.confirmed.insert(capability.to_string());
+    }
+
+    /// Whether `def` is inside the closed allow-list.
+    pub fn is_allowed(&self, def: &CapabilityDef) -> bool {
+        if self.allowed.contains(&def.name) {
+            return true;
+        }
+        if !self.allow_all_reads {
+            return false;
+        }
+        matches!(def.effect.as_deref(), Some("read") | None)
+    }
+
+    /// Authorize one capability call: deny-list refusal first
+    /// (`capability_not_allowed:<name>`), then a write/confirm capability
+    /// without a recorded confirmation (`confirmation_required:<name>`).
+    pub fn authorize(&self, def: &CapabilityDef) -> Result<DispatchDecision, ServiceError> {
+        if !self.is_allowed(def) {
+            return Err(ServiceError::Handler(format!(
+                "capability_not_allowed:{}",
+                def.name
+            )));
+        }
+        let requires_confirmation = def.requires_confirmation();
+        if requires_confirmation && !self.confirmed.contains(&def.name) {
+            return Err(ServiceError::Handler(format!(
+                "confirmation_required:{}",
+                def.name
+            )));
+        }
+        Ok(DispatchDecision {
+            capability: def.name.clone(),
+            effect: def.effect.clone().unwrap_or_else(|| "read".to_string()),
+            group: def.group.clone().unwrap_or_else(|| "records".to_string()),
+            fingerprint: capability_fingerprint(def),
+            requires_confirmation,
+        })
+    }
+}
+
 /// One executed capability call recorded for the caller's policy layer: the
 /// resolved arguments and the compile-time effect metadata.
 #[derive(Debug, Clone, PartialEq)]
@@ -475,6 +576,8 @@ pub struct ProgramCallRecord {
     pub group: String,
     /// Whether the capability needs the fingerprint unlock.
     pub fingerprint: bool,
+    /// Whether a confirmation is required (the Perl gate decides it).
+    pub requires_confirmation: bool,
     /// Top-level `let` result binding, when present.
     pub bind: Option<String>,
 }
@@ -518,6 +621,7 @@ fn resolve_lowered_arg(
 fn run_lowered_step(
     step: &LoweredProgramStep,
     index: &JawncodeIndex,
+    policy: &CapabilityPolicy,
     bound: &mut BTreeMap<String, CapValue>,
     calls: &mut Vec<ProgramCallRecord>,
 ) -> Result<CapValue, ServiceError> {
@@ -534,16 +638,23 @@ fn run_lowered_step(
             for (slot, arg) in args {
                 resolved.insert(slot.clone(), resolve_lowered_arg(arg, bound)?);
             }
-            let ir = capability_ir(index, capability);
+            let def = index.registry().plan(capability);
+            let requires_confirmation = def.map(|d| d.requires_confirmation()).unwrap_or(false);
             calls.push(ProgramCallRecord {
                 capability: capability.clone(),
                 args: resolved,
                 effect: effect.clone(),
                 group: group.clone(),
                 fingerprint: *fingerprint,
+                requires_confirmation,
                 bind: bind.clone(),
             });
-            let value = CapValue::Text(ir?);
+            let def = def.ok_or_else(|| {
+                ServiceError::Handler(format!("unknown_capability:{}", capability))
+            })?;
+            policy.authorize(def)?;
+            let ir = capability_ir(index, capability)?;
+            let value = CapValue::Text(ir);
             if let Some(name) = bind {
                 bound.insert(name.clone(), value.clone());
             }
@@ -552,7 +663,7 @@ fn run_lowered_step(
         LoweredProgramStep::Fallback { steps } => {
             let mut last_err: Option<ServiceError> = None;
             for branch in steps {
-                match run_lowered_step(branch, index, bound, calls) {
+                match run_lowered_step(branch, index, policy, bound, calls) {
                     Ok(value) => return Ok(value),
                     Err(err) => last_err = Some(err),
                 }
@@ -562,7 +673,7 @@ fn run_lowered_step(
             }))
         }
         LoweredProgramStep::Optional { step } => {
-            match run_lowered_step(step, index, bound, calls) {
+            match run_lowered_step(step, index, policy, bound, calls) {
                 Ok(value) => Ok(value),
                 Err(_) => Ok(CapValue::Atom("nil".to_string())),
             }
@@ -570,7 +681,7 @@ fn run_lowered_step(
         LoweredProgramStep::Retry { attempts, step } => {
             let mut last_err: Option<ServiceError> = None;
             for _ in 0..(*attempts).max(1) {
-                match run_lowered_step(step, index, bound, calls) {
+                match run_lowered_step(step, index, policy, bound, calls) {
                     Ok(value) => return Ok(value),
                     Err(err) => last_err = Some(err),
                 }
@@ -594,6 +705,17 @@ pub fn run_program(
     index: &JawncodeIndex,
     ctx: &VmContext,
 ) -> Result<ProgramRun, ServiceError> {
+    run_program_with_policy(program, index, ctx, &CapabilityPolicy::read_only())
+}
+
+/// Execute a compiled program under an explicit closed allow-list/confirm
+/// policy.
+pub fn run_program_with_policy(
+    program: &ProgramDef,
+    index: &JawncodeIndex,
+    ctx: &VmContext,
+    policy: &CapabilityPolicy,
+) -> Result<ProgramRun, ServiceError> {
     if !vm_condition_ok(program.when.as_deref(), ctx) {
         return Ok(ProgramRun {
             value: CapValue::Atom("nil".to_string()),
@@ -603,14 +725,25 @@ pub fn run_program(
         });
     }
     let lowered = lower_program(program);
-    run_lowered_program(&lowered, index, ctx)
+    run_lowered_program_with_policy(&lowered, index, ctx, policy)
 }
 
-/// Execute an already lowered program against the native index.
+/// Execute an already lowered program under the default read-only policy.
 pub fn run_lowered_program(
     program: &LoweredProgram,
     index: &JawncodeIndex,
     ctx: &VmContext,
+) -> Result<ProgramRun, ServiceError> {
+    run_lowered_program_with_policy(program, index, ctx, &CapabilityPolicy::read_only())
+}
+
+/// Execute an already lowered program under an explicit closed allow-list /
+/// confirmation policy.
+pub fn run_lowered_program_with_policy(
+    program: &LoweredProgram,
+    index: &JawncodeIndex,
+    ctx: &VmContext,
+    policy: &CapabilityPolicy,
 ) -> Result<ProgramRun, ServiceError> {
     if !vm_condition_ok(program.when.as_deref(), ctx) {
         return Ok(ProgramRun {
@@ -624,7 +757,7 @@ pub fn run_lowered_program(
     let mut calls = Vec::new();
     let mut last = CapValue::Atom("nil".to_string());
     for step in &program.steps {
-        last = run_lowered_step(step, index, &mut bound, &mut calls)?;
+        last = run_lowered_step(step, index, policy, &mut bound, &mut calls)?;
     }
     Ok(ProgramRun {
         value: last,
@@ -634,19 +767,71 @@ pub fn run_lowered_program(
     })
 }
 
+/// Dispatch one capability by name through the closed allow-list and confirm
+/// gate. A read capability runs its lowered name plan; any authorized call
+/// reports its dispatch decision and call record (write app routes stay with
+/// the Perl layer).
+pub fn dispatch_capability(
+    index: &JawncodeIndex,
+    policy: &CapabilityPolicy,
+    capability: &str,
+    args: &BTreeMap<String, CapValue>,
+    ctx: &VmContext,
+) -> Result<ProgramRun, ServiceError> {
+    let def = index
+        .registry()
+        .plan(capability)
+        .ok_or_else(|| ServiceError::Handler(format!("unknown_capability:{}", capability)))?;
+    let decision = policy.authorize(def)?;
+    let program = LoweredProgram {
+        name: format!("dispatch_{}", capability),
+        steps: vec![LoweredProgramStep::Call {
+            capability: capability.to_string(),
+            args: args
+                .iter()
+                .map(|(slot, value)| {
+                    (slot.clone(), LoweredProgramArg::Literal(value.clone()))
+                })
+                .collect(),
+            effect: decision.effect.clone(),
+            group: decision.group.clone(),
+            fingerprint: decision.fingerprint,
+            bind: None,
+        }],
+        effect: decision.effect,
+        fingerprint: decision.fingerprint,
+        when: None,
+        schedule: None,
+    };
+    run_lowered_program_with_policy(&program, index, ctx, policy)
+}
+
 /// Compile program source text and run every program it defines against the
-/// index, returning `(program name, run)` pairs. Used by the service handler
-/// when a caller supplies program source over the wire.
+/// index under the read-only policy.
 pub fn compile_and_run_programs(
     source: &str,
     index: &JawncodeIndex,
     ctx: &VmContext,
 ) -> Result<Vec<(String, ProgramRun)>, ServiceError> {
+    compile_and_run_programs_with_policy(source, index, ctx, &CapabilityPolicy::read_only())
+}
+
+/// Compile program source text and run every program it defines under an
+/// explicit closed allow-list/confirm policy.
+pub fn compile_and_run_programs_with_policy(
+    source: &str,
+    index: &JawncodeIndex,
+    ctx: &VmContext,
+    policy: &CapabilityPolicy,
+) -> Result<Vec<(String, ProgramRun)>, ServiceError> {
     let compiled = jawnql_jawncode::compile_source(source)
         .map_err(|err| ServiceError::Handler(format!("program compile: {}", err)))?;
     let mut out = Vec::new();
     for program in &compiled.programs {
-        out.push((program.name.clone(), run_program(program, index, ctx)?));
+        out.push((
+            program.name.clone(),
+            run_program_with_policy(program, index, ctx, policy)?,
+        ));
     }
     Ok(out)
 }
@@ -991,5 +1176,70 @@ mod tests {
         let err = run_program(&compiled.programs[1], &index, &ctx).unwrap_err();
         assert_eq!(err.code(), "SVC_HANDLER_ERROR");
         assert!(err.to_string().contains("unknown_capability:nope"));
+    }
+
+    #[test]
+    fn dispatch_policy_gates_reads_writes_and_confirmation() {
+        let (index, _) = program_index();
+        let ctx = VmContext::default();
+        let args = BTreeMap::new();
+
+        // Default policy is deny-all.
+        let denied = dispatch_capability(&index, &CapabilityPolicy::new(), "inbox_count", &args, &ctx)
+            .unwrap_err();
+        assert!(denied.to_string().contains("capability_not_allowed:inbox_count"));
+
+        // read_only allows reads and records their effect metadata.
+        let run = dispatch_capability(&index, &CapabilityPolicy::read_only(), "inbox_count", &args, &ctx)
+            .expect("read dispatch");
+        assert_eq!(run.calls.len(), 1);
+        assert_eq!(run.calls[0].effect, "read");
+        assert_eq!(run.calls[0].group, "comms");
+        assert!(!run.calls[0].requires_confirmation);
+
+        // A write capability needs both an allow-list entry and a confirmation.
+        let denied = dispatch_capability(&index, &CapabilityPolicy::read_only(), "nudge", &args, &ctx)
+            .unwrap_err();
+        assert!(denied.to_string().contains("capability_not_allowed:nudge"));
+        let mut policy = CapabilityPolicy::read_only();
+        policy.allow("nudge");
+        let unconfirmed = dispatch_capability(&index, &policy, "nudge", &args, &ctx).unwrap_err();
+        assert!(unconfirmed.to_string().contains("confirmation_required:nudge"));
+        policy.confirm("nudge");
+        let run = dispatch_capability(&index, &policy, "nudge", &args, &ctx)
+            .expect("confirmed write dispatch");
+        assert_eq!(run.effect, "write");
+        assert_eq!(run.calls[0].effect, "write");
+        assert!(run.calls[0].requires_confirmation);
+
+        // Program execution under read_only refuses a write step instead of
+        // silently running it; the optional wrapper swallows the refusal.
+        let compiled = jawnql_jawncode::compile_source(
+            r#"
+(define-capability (nudge)
+  (words "nudge") (desc "nudge")
+  (effect :write) (group :records)
+  (does (app "clock" "nudge"))
+)
+(program write_only
+  (call "nudge")
+)
+"#,
+        )
+        .unwrap();
+        let mut idx = JawncodeIndex::new();
+        idx.registry_mut()
+            .add_source(
+                r#"
+(define-capability (nudge)
+  (words "nudge") (desc "nudge")
+  (effect :write) (group :records)
+  (does (app "clock" "nudge"))
+)
+"#,
+            )
+            .unwrap();
+        let err = run_program(&compiled.programs[0], &idx, &ctx).unwrap_err();
+        assert!(err.to_string().contains("capability_not_allowed:nudge"));
     }
 }

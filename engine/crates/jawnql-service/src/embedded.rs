@@ -309,6 +309,11 @@ const JAWNCODE_INDEX: &str = "jawncode_index";
 /// The durable manifest collection holding every registry row's JSONL.
 const JAWNCODE_META: &str = "jawncode_index_meta";
 const JAWNCODE_MANIFEST_KEY: &str = "rows";
+/// The collection whose committed rows are compiled program definitions (one
+/// canonical `(program-def …)` line per row, key = program name).
+const JAWNCODE_PROGRAMS: &str = "jawncode_programs";
+/// The durable manifest collection holding every program's canonical line.
+const JAWNCODE_PROGRAMS_META: &str = "jawncode_programs_meta";
 
 /// Every registry row as the emitter/change-feed JSONL spelling, in name
 /// order — the durable manifest a reopen rebuilds the registry from.
@@ -371,7 +376,19 @@ fn jawncode_body(
             let mut ctx = jawnql_jawncode::VmContext::default();
             ctx.now_ms = request.now_ms;
             ctx.place = request.place.clone();
-            let runs = crate::jawncode_ir::compile_and_run_programs(&request.source, index, &ctx)?;
+            let mut policy = crate::jawncode_ir::CapabilityPolicy::read_only();
+            for name in &request.allowed {
+                policy.allow(name);
+            }
+            for name in &request.confirmed {
+                policy.confirm(name);
+            }
+            let runs = crate::jawncode_ir::compile_and_run_programs_with_policy(
+                &request.source,
+                index,
+                &ctx,
+                &policy,
+            )?;
             let results: Vec<crate::jawncode_wire::JawncodeProgramResult> = runs
                 .into_iter()
                 .map(|(name, run)| crate::jawncode_wire::JawncodeProgramResult {
@@ -387,6 +404,7 @@ fn jawncode_body(
                             effect: call.effect,
                             group: call.group,
                             fingerprint: call.fingerprint,
+                            requires_confirmation: call.requires_confirmation,
                             bind: call.bind,
                             args: call
                                 .args
@@ -476,11 +494,21 @@ impl ServiceHandler for MemoryHandler {
                         .apply_jsonl_native(text, &mut self.jawncode_fts)
                         .map_err(|e| ServiceError::Handler(e.to_string()))?;
                 }
+                if table == JAWNCODE_PROGRAMS {
+                    let text = std::str::from_utf8(&value)
+                        .map_err(|_| bad("jawncode program row is not UTF-8"))?;
+                    self.jawncode
+                        .put_program_line(text)
+                        .map_err(|e| ServiceError::Handler(e.to_string()))?;
+                }
                 self.rows.insert((table, key), value);
             }
             Request::Delete { table, key } => {
                 if table == JAWNCODE_INDEX {
                     self.jawncode.remove_native(&key, &mut self.jawncode_fts);
+                }
+                if table == JAWNCODE_PROGRAMS {
+                    self.jawncode.remove_program(&key);
                 }
                 self.rows.remove(&(table, key));
             }
@@ -584,6 +612,38 @@ impl DurableHandler {
                 }
             }
         }
+        if let Some(bytes) = self
+            .store
+            .get(&mut txn, JAWNCODE_PROGRAMS_META, JAWNCODE_MANIFEST_KEY)
+        {
+            if let Ok(text) = String::from_utf8(bytes) {
+                if !text.trim().is_empty() {
+                    let _ = self.jawncode.apply_programs_manifest(&text);
+                }
+            }
+        }
+    }
+
+    /// Keep the compiled program store in step with a committed
+    /// `jawncode_programs` row (the change-feed Put/Delete).
+    fn apply_jawncode_program_commit(
+        &mut self,
+        key: &str,
+        value: Option<&[u8]>,
+    ) -> Result<(), ServiceError> {
+        match value {
+            Some(bytes) => {
+                let text = std::str::from_utf8(bytes)
+                    .map_err(|_| bad("jawncode program row is not UTF-8"))?;
+                self.jawncode
+                    .put_program_line(text)
+                    .map_err(|e| ServiceError::Handler(e.to_string()))?;
+            }
+            None => {
+                self.jawncode.remove_program(key);
+            }
+        }
+        Ok(())
     }
 
     /// Keep the capability registry and native index in step with a committed
@@ -1098,6 +1158,16 @@ impl ServiceHandler for DurableHandler {
             self.store
                 .put(&mut txn, JAWNCODE_META, JAWNCODE_MANIFEST_KEY, manifest.into_bytes());
         }
+        if table == JAWNCODE_PROGRAMS {
+            self.apply_jawncode_program_commit(&key, value.as_deref())?;
+            let manifest = self.jawncode.programs_manifest();
+            self.store.put(
+                &mut txn,
+                JAWNCODE_PROGRAMS_META,
+                JAWNCODE_MANIFEST_KEY,
+                manifest.into_bytes(),
+            );
+        }
         let id: CommitId = self.store.commit_txn(txn).map_err(map_durable)?;
         self.commits += 1;
         Ok(id)
@@ -1535,6 +1605,8 @@ mod tests {
             source: SOURCE.to_string(),
             now_ms: None,
             place: None,
+            allowed: Vec::new(),
+            confirmed: Vec::new(),
         };
         let reply = core
             .handle(&Frame::new(
@@ -1686,6 +1758,140 @@ mod tests {
             assert!(crate::jawncode_wire::decode_jawncode_reply(&reply.payload)
                 .unwrap()
                 .is_none());
+        }
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn jawncode_program_wire_enforces_allow_list_and_confirmation() {
+        const CAP: &str = r#"
+(define-capability (nudge)
+  (words "nudge")
+  (desc "nudge")
+  (effect :write)
+  (group :records)
+  (does (app "clock" "nudge"))
+)
+"#;
+        const PROG: &str = r#"
+(define-capability (nudge)
+  (words "nudge")
+  (desc "nudge")
+  (effect :write)
+  (group :records)
+  (does (app "clock" "nudge"))
+)
+(program quiet (call "nudge"))
+"#;
+        let mut core = ServiceCore::new(MemoryHandler::new(), 53);
+        let (session, token) = hello(&mut core);
+        core.handler_mut().jawncode_add_source(CAP).unwrap();
+        let mut request = crate::jawncode_wire::JawncodeProgramRequest {
+            source: PROG.into(),
+            now_ms: None,
+            place: None,
+            allowed: Vec::new(),
+            confirmed: Vec::new(),
+        };
+        let frame = |req: &crate::jawncode_wire::JawncodeProgramRequest, id: u32| {
+            Frame::new(
+                Opcode::Jawncode,
+                id,
+                authenticated_body(session, &token, &crate::jawncode_wire::encode_jawncode_program(req)),
+            )
+        };
+        let denied = core.handle(&frame(&request, 2)).unwrap();
+        assert_eq!(denied.opcode, Opcode::Error);
+        assert!(String::from_utf8_lossy(&denied.payload).contains("capability_not_allowed:nudge"));
+        request.allowed = vec!["nudge".into()];
+        let unconfirmed = core.handle(&frame(&request, 3)).unwrap();
+        assert_eq!(unconfirmed.opcode, Opcode::Error);
+        assert!(String::from_utf8_lossy(&unconfirmed.payload).contains("confirmation_required:nudge"));
+        request.confirmed = vec!["nudge".into()];
+        let ok = core.handle(&frame(&request, 4)).unwrap();
+        assert_eq!(ok.opcode, Opcode::Result);
+        let results = crate::jawncode_wire::decode_jawncode_program_reply(&ok.payload).unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].calls[0].effect, "write");
+        assert!(results[0].calls[0].requires_confirmation);
+    }
+
+    #[test]
+    fn durable_jawncode_programs_persist_across_reopen() {
+        let path = temp_path("jawncode-programs");
+        let key = [13u8; 32];
+        const SRC: &str = r#"
+(define-capability (inbox_count)
+  (words "count threads")
+  (desc "count threads")
+  (effect :read)
+  (group :comms)
+  (slots (folder string "which folder" required "which folder"))
+  (does (app "email" "count" (folder $folder)))
+)
+(program evening
+  (every (day "20:30"))
+  (let projects (call "inbox_count" (folder "inbox")))
+  (call "inbox_count" (folder $projects))
+)
+"#;
+        let compiled = jawnql_jawncode::compile_source(SRC).unwrap();
+        let program_line = crate::jawncode::program_to_line(&compiled.programs[0]);
+        let cap_line = jawnql_jawncode::CapabilityRegistry::from_sources(&[SRC])
+            .unwrap()
+            .get("inbox_count")
+            .unwrap()
+            .to_json_line();
+        {
+            let mut core = ServiceCore::new(DurableHandler::open_default(&path, &key).unwrap(), 41);
+            let (session, token) = hello(&mut core);
+            let put_cap = Frame::new(
+                Opcode::Commit,
+                2,
+                authenticated_body(session, &token, &encode_put(JAWNCODE_INDEX, "inbox_count", cap_line.as_bytes())),
+            );
+            assert_eq!(core.handle(&put_cap).unwrap().opcode, Opcode::Result);
+            let put_prog = Frame::new(
+                Opcode::Commit,
+                3,
+                authenticated_body(
+                    session,
+                    &token,
+                    &encode_put(JAWNCODE_PROGRAMS, "evening", program_line.as_bytes()),
+                ),
+            );
+            assert_eq!(core.handle(&put_prog).unwrap().opcode, Opcode::Result);
+            assert_eq!(core.handler_mut().jawncode_index().program_count(), 1);
+        }
+        // Reopening restores the compiled program from the durable manifest
+        // and the restored program runs against the restored capability.
+        {
+            let mut core = ServiceCore::new(DurableHandler::open_default(&path, &key).unwrap(), 43);
+            {
+                let index = core.handler_mut().jawncode_index();
+                assert_eq!(index.program_count(), 1);
+                let program = index.program("evening").expect("restored program").clone();
+                let run = crate::jawncode_ir::run_program(
+                    &program,
+                    index,
+                    &jawnql_jawncode::VmContext::default(),
+                )
+                .unwrap();
+                assert_eq!(run.calls.len(), 2);
+                assert_eq!(run.calls[0].capability, "inbox_count");
+                assert_eq!(run.calls[1].capability, "inbox_count");
+            }
+            let (session, token) = hello(&mut core);
+            let del = Frame::new(
+                Opcode::Commit,
+                4,
+                authenticated_body(session, &token, &encode_delete(JAWNCODE_PROGRAMS, "evening")),
+            );
+            assert_eq!(core.handle(&del).unwrap().opcode, Opcode::Result);
+        }
+        {
+            let mut core = ServiceCore::new(DurableHandler::open_default(&path, &key).unwrap(), 47);
+            assert_eq!(core.handler_mut().jawncode_index().program_count(), 0);
         }
         let _ = fs::remove_file(&path);
     }

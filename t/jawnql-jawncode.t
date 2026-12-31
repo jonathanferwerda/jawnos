@@ -134,6 +134,13 @@ like($service_ir, qr/pub fn execute_plan\(/, 'the service executes lowered jawnc
 like($service_ir, qr/pub fn lower_program_step\(/, 'compiled program steps lower to service IR');
 like($service_ir, qr/pub fn run_program\(/, 'compiled programs execute in the service with fallback/optional/retry');
 like($service_ir, qr/pub fn program_capabilities\(/, 'the program call set is exposed for the allow-list');
+like($service_ir, qr/pub struct CapabilityPolicy/, 'the service carries the closed allow-list and confirmation gate');
+like($service_ir, qr/pub fn dispatch_capability\(/, 'capability calls dispatch through the policy');
+like($service_ir, qr/fn dispatch_policy_gates_reads_writes_and_confirmation/, 'a crate test pins the read/write/confirm gates');
+my $service_jawncode_programs = slurp("$root/engine/crates/jawnql-service/src/jawncode.rs");
+like($service_jawncode_programs, qr/pub fn program_to_line\(/, 'compiled programs encode for the durable manifest');
+like($service_jawncode_programs, qr/pub fn program_from_line\(/, 'compiled programs restore from the durable manifest');
+like($service_jawncode_programs, qr/fn program_definitions_round_trip_through_the_manifest/, 'a crate test pins program persistence');
 like($lib, qr/registry_cases_match_shared_expectations/, 'the registry cases are exercised in Rust');
 like($lib, qr/whole_registry_lookup_best_returns_plan/, 'the whole-registry one-call lookup is exercised in Rust');
 like($lib, qr/pub struct ProgramDef/, 'the compiled program type is public');

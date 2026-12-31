@@ -317,6 +317,10 @@ pub struct JawncodeProgramRequest {
     pub now_ms: Option<i64>,
     /// Current place (`home`/`away`) for `when` conditions.
     pub place: Option<String>,
+    /// Capability names the Perl policy layer allows beyond reads.
+    pub allowed: Vec<String>,
+    /// Capability names whose confirmation the Perl layer has recorded.
+    pub confirmed: Vec<String>,
 }
 
 /// One recorded call of an executed program (resolved args + effect metadata).
@@ -330,6 +334,8 @@ pub struct JawncodeProgramCall {
     pub group: String,
     /// Fingerprint unlock required.
     pub fingerprint: bool,
+    /// Confirmation required (and given) for this call.
+    pub requires_confirmation: bool,
     /// Top-level `let` binding, when present.
     pub bind: Option<String>,
     /// Resolved arguments as (slot, value text), sorted by slot.
@@ -483,6 +489,26 @@ pub fn decode_jawncode_read_reply(body: &[u8]) -> Result<Vec<JawncodeReadRow>, S
     Ok(rows)
 }
 
+fn put_string_list(out: &mut Vec<u8>, items: &[String]) {
+    out.extend_from_slice(&(items.len() as u16).to_le_bytes());
+    for item in items {
+        put_str(out, item);
+    }
+}
+
+fn get_string_list(body: &[u8], at: &mut usize, what: &str) -> Result<Vec<String>, ServiceError> {
+    let len_bytes = body
+        .get(*at..*at + 2)
+        .ok_or_else(|| bad(format!("short jawncode {what} list")))?;
+    let len = u16::from_le_bytes(len_bytes.try_into().expect("2 bytes")) as usize;
+    *at += 2;
+    let mut items = Vec::with_capacity(len.min(256));
+    for _ in 0..len {
+        items.push(get_str(body, at, what)?);
+    }
+    Ok(items)
+}
+
 /// Encode a program-run request body (op 3).
 pub fn encode_jawncode_program(request: &JawncodeProgramRequest) -> Vec<u8> {
     let mut out = Vec::new();
@@ -496,12 +522,24 @@ pub fn encode_jawncode_program(request: &JawncodeProgramRequest) -> Vec<u8> {
     if request.place.is_some() {
         flags |= 0b0010;
     }
+    if !request.allowed.is_empty() {
+        flags |= 0b0100;
+    }
+    if !request.confirmed.is_empty() {
+        flags |= 0b1000;
+    }
     out.push(flags);
     if let Some(now) = request.now_ms {
         out.extend_from_slice(&now.to_le_bytes());
     }
     if let Some(place) = &request.place {
         put_str(&mut out, place);
+    }
+    if !request.allowed.is_empty() {
+        put_string_list(&mut out, &request.allowed);
+    }
+    if !request.confirmed.is_empty() {
+        put_string_list(&mut out, &request.confirmed);
     }
     out
 }
@@ -522,7 +560,7 @@ pub fn decode_jawncode_program(body: &[u8]) -> Result<JawncodeProgramRequest, Se
     let source = get_str(body, &mut at, "program source")?;
     let flags = body.get(at).copied().ok_or_else(|| bad("short jawncode flags"))?;
     at += 1;
-    if flags & !0b0011 != 0 {
+    if flags & !0b1111 != 0 {
         return Err(bad(format!("unknown jawncode program flags {flags}")));
     }
     let now_ms = if flags & 0b0001 != 0 {
@@ -539,10 +577,26 @@ pub fn decode_jawncode_program(body: &[u8]) -> Result<JawncodeProgramRequest, Se
     } else {
         None
     };
+    let allowed = if flags & 0b0100 != 0 {
+        get_string_list(body, &mut at, "program allowed")?
+    } else {
+        Vec::new()
+    };
+    let confirmed = if flags & 0b1000 != 0 {
+        get_string_list(body, &mut at, "program confirmed")?
+    } else {
+        Vec::new()
+    };
     if at != body.len() {
         return Err(bad("jawncode body has trailing bytes"));
     }
-    Ok(JawncodeProgramRequest { source, now_ms, place })
+    Ok(JawncodeProgramRequest {
+        source,
+        now_ms,
+        place,
+        allowed,
+        confirmed,
+    })
 }
 
 /// Encode the program-run reply.
@@ -560,6 +614,7 @@ pub fn encode_jawncode_program_reply(results: &[JawncodeProgramResult]) -> Vec<u
             put_str(&mut out, &call.effect);
             put_str(&mut out, &call.group);
             out.push(if call.fingerprint { 1 } else { 0 });
+            out.push(if call.requires_confirmation { 1 } else { 0 });
             match &call.bind {
                 Some(bind) => {
                     out.push(1);
@@ -613,6 +668,12 @@ pub fn decode_jawncode_program_reply(
                 .ok_or_else(|| bad("short jawncode call fingerprint"))?
                 != 0;
             at += 1;
+            let requires_confirmation = body
+                .get(at)
+                .copied()
+                .ok_or_else(|| bad("short jawncode call confirmation"))?
+                != 0;
+            at += 1;
             let has_bind = body
                 .get(at)
                 .copied()
@@ -641,6 +702,7 @@ pub fn decode_jawncode_program_reply(
                 effect,
                 group,
                 fingerprint,
+                requires_confirmation,
                 bind,
                 args,
             });
@@ -802,9 +864,11 @@ mod tests {
         }
 
         let program = JawncodeProgramRequest {
-            source: "(program p (call \"a\"))" .into(),
+            source: "(program p (call \"a\"))".into(),
             now_ms: Some(1_700_000_000_000),
             place: Some("home".into()),
+            allowed: vec!["nudge".into()],
+            confirmed: vec!["nudge".into()],
         };
         let body = encode_jawncode_program(&program);
         assert_eq!(decode_jawncode_program(&body).unwrap(), program);
@@ -818,6 +882,7 @@ mod tests {
                 effect: "read".into(),
                 group: "records".into(),
                 fingerprint: false,
+                requires_confirmation: true,
                 bind: Some("x".into()),
                 args: vec![("folder".into(), "\"inbox\"".into())],
             }],

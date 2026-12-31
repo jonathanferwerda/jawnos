@@ -554,6 +554,36 @@ completion trailer): remaining is storing full program definitions in the
 service change feed, write-capability dispatch through the closed allow-list,
 and native FTS/vector retrieval wiring.
 
+**Slice 13 program persistence + policy dispatch (2026-12-31, job 00001029
+increment 2; branch `agent/jawnql-s13-program`).** `jawncode.rs` now owns
+compiled programs beside capabilities: `JawncodeIndex::add_source` stores the
+`ProgramDef`s a source compiles, and each program encodes structurally as one
+canonical `(program-def …)` line (`program_to_line`/`program_from_line`, covering
+steps, literal/`$result` args, cap values, `when` conditions and `every`
+schedules). `Commit` `Put`/`Delete` rows in the `jawncode_programs` collection
+(key = program name) upsert/remove programs, and `DurableHandler` mirrors them
+into the durable `jawncode_programs_meta` manifest (`rows`), restored on open
+alongside the capability manifest. Dispatch now runs through
+`CapabilityPolicy`: a closed allow-list plus confirmation gate carried by the
+service (`new` is deny-all, `read_only` allows read capabilities, `allow(name)`
+and `confirm(name)` record the Perl layer's decisions). `authorize`/`dispatch_capability`
+refuse an unlisted capability (`capability_not_allowed:<name>`) or a
+write/confirm capability without a recorded confirmation
+(`confirmation_required:<name>`) and return a `DispatchDecision` plus
+`ProgramCallRecord` carrying effect/group/fingerprint and
+`requires_confirmation`; no arbitrary evaluation and no write app route runs in
+the crate. `run_program`/`compile_and_run_programs` use the read-only policy by
+default and `*_with_policy` take an explicit policy; the program wire body (op 3)
+now carries optional `allowed`/`confirmed` lists (flags bits 2/3) and its reply
+reports `requires_confirmation` per call. Tests: `jawncode::tests::program_definitions_round_trip_through_the_manifest`,
+`jawncode_ir::tests::dispatch_policy_gates_reads_writes_and_confirmation`,
+`embedded::tests::durable_jawncode_programs_persist_across_reopen` and
+`jawncode_program_wire_enforces_allow_list_and_confirmation`; pinned by
+`t/jawnql-service.t` and `t/jawnql-jawncode.t`. Partial slice-13 progress (no
+completion trailer): remaining is wiring the native FTS/vector retrieval index
+into the read plan and the Perl policy/confirm call sites that feed the
+allow/confirm lists.
+
 **Slice 13 Guide/AgentTools lookup wiring (2026-12-30, job 00000868, branch
 `agent/jawnql-guide-jawncode-lookup`).** The Perl lookup call sites now prefer
 the service-boundary `JawncodeIndex` through a bridge installed with

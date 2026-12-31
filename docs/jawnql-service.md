@@ -247,7 +247,17 @@ These bodies are after the auth prefix.
   `jawncode_wire.rs` codecs and `jawnql_jawncode_lookup`), and
   `AgentTools.pm` installs the one-call lookup bridge lazily when
   `misc/minion_jawnql_socket` or `JAWNQL_SOCKET` is set, falling back to the
-  local snapshot when the daemon is absent, declines or errors.
+  local snapshot when the daemon is absent, declines or errors. The op 3
+  request also carries optional `allowed` and `confirmed` capability-name lists
+  (flag bits 2/3) that build the service's `CapabilityPolicy` (reads always
+  allowed; listed capabilities allowed; write/confirm capabilities require an
+  allow entry and a confirmation), its reply reports `requires_confirmation` per
+  call, and unlisted/unconfirmed calls fail with
+  `capability_not_allowed:<name>` / `confirmation_required:<name>`. Compiled
+  programs are persisted independently: a `Commit` `Put`/`Delete` to the
+  `jawncode_programs` collection (key = program name, value = the canonical
+  `(program-def …)` line) upserts/removes the program and rewrites the durable
+  `jawncode_programs_meta` manifest (`rows`), rebuilt on open.
 - **Power (`Power` opcode):** `[u16 spec_len][utf8 power spec]` using the
   `--power` spelling (`mains`/`ac`, `charging`, `battery`, `battery:<percent>`).
   The core calls the foreground controller: resizes the adaptive cache,

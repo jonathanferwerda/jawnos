@@ -50,6 +50,7 @@ like($ffi_lib, qr/decode_restore_report\(&report\)/, 'the FFI restore decodes th
 my $transport = slurp("$crate/src/transport.rs");
 my $ops_cli = slurp("$crate/tests/ops_cli.rs");
 my $wire = slurp("$crate/src/jawncode_wire.rs");
+my $jawncode = slurp("$crate/src/jawncode.rs");
 my $jawncode_ir = slurp("$crate/src/jawncode_ir.rs");
 my $main = slurp("$crate/src/main.rs");
 my $daemon_test = "$crate/tests/daemon_cli.rs";
@@ -280,6 +281,25 @@ like($wire, qr/fn read_and_program_bodies_round_trip_and_refuse_garbage/, 'a cra
 like($embedded, qr/fn jawncode_read_and_program_ops_run_through_the_core/, 'a test drives read/program ops through ServiceCore');
 like($transport, qr/pub fn jawncode_read\(/, 'the transport client exposes read-plan execution');
 like($transport, qr/pub fn jawncode_run_programs\(/, 'the transport client exposes program execution');
+like($jawncode, qr/pub fn program_to_line\(/, 'program definitions encode to a canonical line');
+like($jawncode, qr/pub fn program_from_line\(/, 'program definitions decode from the canonical line');
+like($jawncode, qr/pub fn put_program_line\(/, 'the index upserts a program from its canonical line');
+like($jawncode, qr/pub fn programs_manifest\(/, 'the index exposes its durable program manifest');
+like($jawncode, qr/pub fn apply_programs_manifest\(/, 'the index restores programs from the manifest');
+like($jawncode, qr/pub fn program_count\(/, 'the index reports its program count');
+like($jawncode, qr/fn program_definitions_round_trip_through_the_manifest/, 'a crate test pins program persistence round-trip');
+like($jawncode_ir, qr/pub struct CapabilityPolicy/, 'the closed capability allow-list/confirm policy is public');
+like($jawncode_ir, qr/pub fn dispatch_capability\(/, 'capability dispatch through the policy is public');
+like($jawncode_ir, qr/pub fn run_program_with_policy\(/, 'program execution with an explicit policy is public');
+like($jawncode_ir, qr/pub fn compile_and_run_programs_with_policy\(/, 'program source execution with a policy is public');
+like($jawncode_ir, qr/pub requires_confirmation: bool/, 'call records carry the confirmation flag');
+like($jawncode_ir, qr/fn dispatch_policy_gates_reads_writes_and_confirmation/, 'a crate test pins the allow-list and confirmation gates');
+like($wire, qr/pub allowed: Vec<String>/, 'the program request carries the allow-list');
+like($wire, qr/pub confirmed: Vec<String>/, 'the program request carries recorded confirmations');
+like($wire, qr/pub requires_confirmation: bool/, 'program reply calls carry the confirmation flag');
+like($embedded, qr/const JAWNCODE_PROGRAMS: &str = "jawncode_programs"/, 'the embedded handlers persist program rows');
+like($embedded, qr/fn jawncode_program_wire_enforces_allow_list_and_confirmation/, 'a test drives the policy gate through ServiceCore');
+like($embedded, qr/fn durable_jawncode_programs_persist_across_reopen/, 'a test pins durable program persistence across reopen');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {
