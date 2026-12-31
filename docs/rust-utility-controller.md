@@ -187,3 +187,34 @@ enabled runner does not exec `jawn-utility` on every tick:
 `t/2317-utility-bridge-client.t` pins the off/on paths with a stub bridge
 script (same pid across plan + apply-run, mid-session death fallback, parsed
 responses); `t/2314-utility-rust-cutover.t` stays green.
+### Live audit run (F10, 2026-12-30 19:21 EST / 2026-12-31T00:21Z)
+
+Ran the landed audit in a fresh worktree from `origin/working` (v0.1.8186) with
+the crate built by `scripts/build_jawn_utility.pl --build` (staged
+`perl/jawn-utility/jawn-utility`, update manifest version 0.1.8186, size 786776
+bytes, sha256 `6d92028e791d...`) against the real house database
+`~/jawnos/database/jawnos.db` (read-only). No code changed in F10.
+
+- **Command:** `perl scripts/jawn_utility_audit.pl --db ~/jawnos/database/jawnos.db --json`
+- **Exit code:** 1 (a mismatch was found)
+- **Report:** `totals: rows=11 ok=10 mismatch=1 jobs=369`; 11 machine rows in the
+  stored blob; `now=1798676500092`
+- **Mismatch (verbatim):** row `0c497c590ff91613af640ab9d6b5e78e` (33 jobs), job
+  `websocket`: field `interval_seconds` `perl=0.5 rust=0`, field
+  `effective_seconds` `perl=0.5 rust=0` (2 mismatches). The Perl runner computes
+  a 500 ms period for the 0.5 s interval while the Rust crate truncates it to 0
+  (`perl_int` -> i64), so the job is never due in the Rust plan. Tracked as the
+  follow-up bug job **00000932** (Slice F11); not fixed in F10.
+- **`--row` check:** `--row 88b05db894ec0bd1804061a9d8a34c78` printed
+  `row 88b05db894ec0bd1804061a9d8a34c78: ok (34 job(s))` and
+  `totals: rows=1 ok=1 mismatch=0 jobs=34`, exit 0; `--row
+  0c497c590ff91613af640ab9d6b5e78e` printed `row
+  0c497c590ff91613af640ab9d6b5e78e: mismatch - first websocket.interval_seconds
+  perl=0.5 rust=0 (2 mismatch(es))`, exit 1; `--row nosuchsig --json` printed an
+  empty `rows: []` report with zero totals, exit 0.
+- **Skip check:** `JAWNOS_UTILITY_BIN=/no/such/jawn-utility` printed `skip: no
+  jawn-utility binary (set JAWNOS_UTILITY_BIN or build
+  perl/jawn-utility/jawn-utility)`, exit 0.
+- **Database unchanged:** size 373821440 bytes before and after, mtime unchanged,
+  SHA-256 `75cfb039a61344dc715a94a371ff3cfb02fcdef0e8bc5d72b8f783fb01b5598e`
+  before and after.
