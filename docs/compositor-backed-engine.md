@@ -4298,6 +4298,7 @@ compiled for Android.
   `canvas_round_rect_clips_the_corners`,
   `canvas_create_pattern_tiles_from_a_canvas` and
   `canvas_breadth_host_functions_cross_the_runtime_seam`.
+- **Canvas 2D draw path fast path landed 2026-12-30 (job 00000967):** `Canvas2D::draw_canvas` now clips the destination once and writes the pixels straight into the buffer instead of calling `fill_rect(1, 1)` per pixel, and `composite_pixel` returns an opaque `SourceOver` source without the blend math — the Manager screensaver blits ~100 scaled sprites and full-screen fills per frame (`public/js/screensaver.js:1174 draw3D`), which measured ~145–152 ms/frame on the page worker. Tests: `composite_pixel_opaque_source_over_copies_without_blending`, `draw_canvas_respects_the_clip_and_leaves_outside_pixels_untouched`, `t/2299-jawn-web-perf-screensaver-draw.t`. Details: `docs/engine-a-compatibility.md`.
 - **A7 breadth closeout landed 2026-12-25 (job 00000234):** all open A7 breadth
   slices 00000217-00000223 are closed: 218 WebAudio, 219 media, 220 RTC, 221
   WebGL and 223 compatibility harness landed in v0.1.7379; 222 image decode and

@@ -248,6 +248,11 @@ fn composite_pixel(op: CompositeOp, dst: Color, src: Color) -> Color {
     if src.a == 0 {
         return dst;
     }
+    // An opaque source-over cover replaces the pixel with no blending math;
+    // the screensaver's full-screen fills and sprite blits are mostly opaque.
+    if src.a == 255 && matches!(op, CompositeOp::SourceOver) {
+        return src;
+    }
     let sa = src.a as f64 / 255.0;
     let da = dst.a as f64 / 255.0;
     let (sr, sg, sb) = (src.r as f64 / 255.0, src.g as f64 / 255.0, src.b as f64 / 255.0);
@@ -1857,23 +1862,76 @@ impl Canvas2D {
         let source_height = source.height() as i32;
         let alpha = self.global_alpha;
         self.apply_clip();
-        for row in 0..height {
-            for column in 0..width {
+        // Clip the destination once and write the pixels directly instead of
+        // going through fill_rect per pixel (bounds, clip and closure per
+        // pixel): the screensaver's 3D view blits ~100 scaled sprites a frame.
+        let (x0, y0, x1, y1) = match self.canvas.clip {
+            Some((cx0, cy0, cx1, cy1)) => (
+                min_x.max(cx0),
+                min_y.max(cy0),
+                (min_x + width).min(cx1),
+                (min_y + height).min(cy1),
+            ),
+            None => (min_x, min_y, min_x + width, min_y + height),
+        };
+        let x0 = x0.max(0);
+        let y0 = y0.max(0);
+        let x1 = x1.min(self.canvas.width as i32);
+        let y1 = y1.min(self.canvas.height as i32);
+        if x1 <= x0 || y1 <= y0 {
+            return;
+        }
+        let source_pixels = source.pixels();
+        let clip_mask = self.canvas.clip_mask.take();
+        let composite = self.canvas.composite;
+        let dst_width = self.canvas.width as usize;
+        for py in y0..y1 {
+            let row = py - min_y;
+            let v = sy + row * sh / height;
+            if v < 0 || v >= source_height {
+                continue;
+            }
+            for px in x0..x1 {
+                let column = px - min_x;
                 let u = sx + column * sw / width;
-                let v = sy + row * sh / height;
-                if u < 0 || v < 0 || u >= source_width || v >= source_height {
+                if u < 0 || u >= source_width {
                     continue;
                 }
-                if let Some(mut color) = source.pixel(u as u32, v as u32) {
-                    if color.a == 0 {
+                let src_index = ((v as u32 * source.width + u as u32) * 4) as usize;
+                let mut color = Color::rgba(
+                    source_pixels[src_index],
+                    source_pixels[src_index + 1],
+                    source_pixels[src_index + 2],
+                    source_pixels[src_index + 3],
+                );
+                if color.a == 0 {
+                    continue;
+                }
+                let dst_index = py as usize * dst_width + px as usize;
+                if let Some(mask) = &clip_mask {
+                    if mask.get(dst_index).copied().unwrap_or(0) == 0 {
                         continue;
                     }
-                    color.a = (color.a as u32 * alpha as u32 / 255) as u8;
-                    self.canvas
-                        .fill_rect(min_x + column, min_y + row, 1, 1, color);
                 }
+                color.a = (color.a as u32 * alpha as u32 / 255) as u8;
+                if color.a == 0 {
+                    continue;
+                }
+                let index = dst_index * 4;
+                let dst = Color::rgba(
+                    self.canvas.pixels[index],
+                    self.canvas.pixels[index + 1],
+                    self.canvas.pixels[index + 2],
+                    self.canvas.pixels[index + 3],
+                );
+                let out = composite_pixel(composite, dst, color);
+                self.canvas.pixels[index] = out.r;
+                self.canvas.pixels[index + 1] = out.g;
+                self.canvas.pixels[index + 2] = out.b;
+                self.canvas.pixels[index + 3] = out.a;
             }
         }
+        self.canvas.clip_mask = clip_mask;
     }
 
     /// `drawImage` from a decoded image bitmap, with the same source/dest
@@ -5597,6 +5655,34 @@ mod tests {
         faded.draw_canvas(source.canvas(), 0, 0, 4, 4, 0, 0, 4, 4);
         let pixel = faded.canvas().pixel(1, 1).unwrap();
         assert!(pixel.a > 0 && pixel.a < 255, "global alpha fades drawImage");
+    }
+
+    #[test]
+    fn composite_pixel_opaque_source_over_copies_without_blending() {
+        let dst = Color::rgba(10, 20, 30, 128);
+        let opaque = Color::rgba(200, 100, 50, 255);
+        assert_eq!(composite_pixel(CompositeOp::SourceOver, dst, opaque), opaque);
+        let faded = composite_pixel(CompositeOp::SourceOver, dst, Color::rgba(200, 100, 50, 128));
+        assert!(
+            faded.a > 128 && faded.a < 255,
+            "a translucent source still blends"
+        );
+    }
+
+    #[test]
+    fn draw_canvas_respects_the_clip_and_leaves_outside_pixels_untouched() {
+        let mut source = Canvas2D::new(4, 4);
+        source.set_fill_style("#ff0000");
+        source.fill_rect(0, 0, 4, 4);
+        let mut dest = Canvas2D::new(8, 8);
+        dest.set_fill_style("#0000ff");
+        dest.fill_rect(0, 0, 8, 8);
+        dest.clip_rect(0, 0, 4, 4);
+        dest.draw_canvas(source.canvas(), 0, 0, 4, 4, 0, 0, 8, 8);
+        assert_eq!(dest.canvas().pixel(0, 0), Some(Color::rgba(255, 0, 0, 255)));
+        assert_eq!(dest.canvas().pixel(3, 3), Some(Color::rgba(255, 0, 0, 255)));
+        assert_eq!(dest.canvas().pixel(4, 4), Some(Color::rgba(0, 0, 255, 255)));
+        assert_eq!(dest.canvas().pixel(7, 7), Some(Color::rgba(0, 0, 255, 255)));
     }
 
     #[test]
