@@ -266,6 +266,39 @@ fn decode_seq(bytes: &[u8]) -> Option<u64> {
     }
 }
 
+/// Encode worker names as `[u32 count]` + u16-length-prefixed UTF-8 each
+/// (the reset path deletes each name's assistant row by key).
+fn encode_name_list(names: &[String]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&(names.len() as u32).to_le_bytes());
+    for name in names {
+        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        out.extend_from_slice(name.as_bytes());
+    }
+    out
+}
+
+fn decode_name_list(bytes: &[u8]) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut at = 0usize;
+    let Some(count_bytes) = bytes.get(..4) else {
+        return names;
+    };
+    let count = u32::from_le_bytes(count_bytes.try_into().expect("4 bytes"));
+    at = 4;
+    for _ in 0..count {
+        let Some(len_bytes) = bytes.get(at..at + 2) else { break };
+        let len = u16::from_le_bytes(len_bytes.try_into().expect("2 bytes")) as usize;
+        at += 2;
+        let Some(raw) = bytes.get(at..at + len) else { break };
+        if let Ok(name) = std::str::from_utf8(raw) {
+            names.push(name.to_string());
+        }
+        at += len;
+    }
+    names
+}
+
 const QUEUE_JOBS: &str = "minion_jobs";
 const QUEUE_META: &str = "minion_meta";
 const QUEUE_ASSISTANTS: &str = "minion_assistants";
@@ -543,7 +576,9 @@ impl DurableHandler {
         }
     }
 
-    /// Record an assistant/worker heartbeat.
+    /// Record an assistant/worker heartbeat. The first record for a worker
+    /// also joins the distinct-worker count and the reset name list, so
+    /// `stats` can report assistants and `reset` can delete their rows.
     pub fn assistant_record(
         &mut self,
         req: &crate::queue::AssistantRequest,
@@ -551,12 +586,38 @@ impl DurableHandler {
         let mut attempts = 0u32;
         loop {
             let mut txn = self.store.begin(Isolation::Snapshot);
+            let known = self.store.get(&mut txn, QUEUE_ASSISTANTS, &req.worker).is_some();
             self.store.put(
                 &mut txn,
                 QUEUE_ASSISTANTS,
                 &req.worker,
                 crate::queue::encode_assistant(req),
             );
+            if !known {
+                let count = self
+                    .store
+                    .get(&mut txn, QUEUE_META, "assistants_n")
+                    .and_then(|b| decode_seq(&b))
+                    .unwrap_or(0);
+                self.store.put(
+                    &mut txn,
+                    QUEUE_META,
+                    "assistants_n",
+                    (count + 1).to_le_bytes().to_vec(),
+                );
+                let mut names = self
+                    .store
+                    .get(&mut txn, QUEUE_META, "assistants_list")
+                    .map(|b| decode_name_list(&b))
+                    .unwrap_or_default();
+                names.push(req.worker.clone());
+                self.store.put(
+                    &mut txn,
+                    QUEUE_META,
+                    "assistants_list",
+                    encode_name_list(&names),
+                );
+            }
             match self.store.commit_txn(txn) {
                 Ok(_) => return Ok(()),
                 Err(e) if e.is_conflict() && attempts < 8 => {
@@ -592,6 +653,198 @@ impl DurableHandler {
                 pending.push(job.id);
                 self.store
                     .put(&mut txn, QUEUE_META, &pkey, crate::queue::encode_id_list(&pending));
+            }
+            match self.store.commit_txn(txn) {
+                Ok(_) => return Ok(()),
+                Err(e) if e.is_conflict() && attempts < 8 => {
+                    attempts += 1;
+                    continue;
+                }
+                Err(e) => return Err(map_durable(e)),
+            }
+        }
+    }
+
+    /// Every stored job newest-first with its pending flag, plus the id
+    /// sequence. Jobs are addressed 1..=seq, so the snapshot walks that
+    /// range and skips ids whose record is gone (finished jobs).
+    fn collect_jobs(
+        &self,
+        txn: &mut jawnql_txn::Transaction<Vec<u8>>,
+    ) -> Result<(u64, Vec<crate::queue::ListedJob>), ServiceError> {
+        let seq = self
+            .store
+            .get(txn, QUEUE_META, "seq")
+            .and_then(|b| decode_seq(&b))
+            .unwrap_or(0);
+        let mut pending_by_queue: BTreeMap<String, Vec<u64>> = BTreeMap::new();
+        let mut jobs = Vec::new();
+        for id in (1..=seq).rev() {
+            let Some(job_bytes) = self.store.get(txn, QUEUE_JOBS, &id.to_string()) else {
+                continue;
+            };
+            let job = crate::queue::decode_job(&job_bytes)?;
+            let pending_ids = pending_by_queue
+                .entry(job.queue.clone())
+                .or_insert_with(|| {
+                    self.store
+                        .get(txn, QUEUE_META, &Self::pending_key(&job.queue))
+                        .map(|b| crate::queue::decode_id_list(&b))
+                        .unwrap_or_default()
+                });
+            let pending = pending_ids.contains(&id);
+            jobs.push(crate::queue::ListedJob { job, pending });
+        }
+        Ok((seq, jobs))
+    }
+
+    fn listed_matches(
+        listed: &crate::queue::ListedJob,
+        req: &crate::queue::ListJobsRequest,
+    ) -> bool {
+        let job = &listed.job;
+        (req.queue.is_empty() || job.queue == req.queue)
+            && (req.task.is_empty() || job.task == req.task)
+            && (req.before == 0 || job.id < req.before)
+            && match req.state.as_str() {
+                "" => true,
+                "inactive" => listed.pending,
+                "active" => !listed.pending,
+                _ => false,
+            }
+    }
+
+    /// One page of the job list, newest id first (see `ListJobsRequest`);
+    /// returns the total number of matches before pagination.
+    pub fn list_jobs(
+        &mut self,
+        req: &crate::queue::ListJobsRequest,
+    ) -> Result<(u64, Vec<crate::queue::ListedJob>), ServiceError> {
+        let mut txn = self.store.begin(Isolation::Snapshot);
+        let (_seq, jobs) = self.collect_jobs(&mut txn)?;
+        let mut matched: Vec<crate::queue::ListedJob> = jobs
+            .into_iter()
+            .filter(|listed| Self::listed_matches(listed, req))
+            .collect();
+        let total = matched.len() as u64;
+        let offset = req.offset as usize;
+        if offset >= matched.len() {
+            matched.clear();
+        } else if req.limit > 0 {
+            matched.truncate(offset.saturating_add(req.limit as usize));
+            matched.drain(..offset);
+        } else {
+            matched.drain(..offset);
+        }
+        Ok((total, matched))
+    }
+
+    /// Queue statistics over the stored jobs.
+    pub fn queue_stats(&mut self) -> Result<crate::queue::StatsReply, ServiceError> {
+        let mut txn = self.store.begin(Isolation::Snapshot);
+        let (seq, jobs) = self.collect_jobs(&mut txn)?;
+        let pending = jobs.iter().filter(|l| l.pending).count() as u64;
+        let total = jobs.len() as u64;
+        let assistants = self
+            .store
+            .get(&mut txn, QUEUE_META, "assistants_n")
+            .and_then(|b| decode_seq(&b))
+            .unwrap_or(0);
+        Ok(crate::queue::StatsReply {
+            enqueued: seq,
+            pending,
+            active: total - pending,
+            total,
+            assistants,
+        })
+    }
+
+    /// Retry one job: requeue it (installing a new budget/queue when given)
+    /// when its used retries (`attempts - 1`, floored at 0) agree with the
+    /// request. Returns false for a missing job or a retries mismatch.
+    pub fn retry_job(
+        &mut self,
+        req: &crate::queue::RetryJobRequest,
+    ) -> Result<bool, ServiceError> {
+        let mut attempts = 0u32;
+        loop {
+            let mut txn = self.store.begin(Isolation::Snapshot);
+            let key = req.id.to_string();
+            let job_bytes = self.store.get(&mut txn, QUEUE_JOBS, &key);
+            let Some(job_bytes) = job_bytes else {
+                return Ok(false);
+            };
+            let mut job = crate::queue::decode_job(&job_bytes)?;
+            if job.attempts.saturating_sub(1) != req.retries {
+                return Ok(false);
+            }
+            if let Some(budget) = req.attempts {
+                job.retries = budget;
+            }
+            let old_queue = job.queue.clone();
+            if !req.queue.is_empty() {
+                job.queue = req.queue.clone();
+            }
+            // Leave every pending list, then wait at the tail of the
+            // (possibly new) queue's list.
+            for queue in [&old_queue, &job.queue] {
+                let pkey = Self::pending_key(queue);
+                let mut pending = self
+                    .store
+                    .get(&mut txn, QUEUE_META, &pkey)
+                    .map(|b| crate::queue::decode_id_list(&b))
+                    .unwrap_or_default();
+                pending.retain(|&id| id != req.id);
+                self.store.put(&mut txn, QUEUE_META, &pkey, crate::queue::encode_id_list(&pending));
+            }
+            let pkey = Self::pending_key(&job.queue);
+            let mut pending = self
+                .store
+                .get(&mut txn, QUEUE_META, &pkey)
+                .map(|b| crate::queue::decode_id_list(&b))
+                .unwrap_or_default();
+            pending.push(req.id);
+            self.store.put(&mut txn, QUEUE_META, &pkey, crate::queue::encode_id_list(&pending));
+            self.store.put(&mut txn, QUEUE_JOBS, &key, crate::queue::encode_job(&job));
+            match self.store.commit_txn(txn) {
+                Ok(_) => return Ok(true),
+                Err(e) if e.is_conflict() && attempts < 8 => {
+                    attempts += 1;
+                    continue;
+                }
+                Err(e) => return Err(map_durable(e)),
+            }
+        }
+    }
+
+    /// Drop every job, pending list and assistant record; ids restart at 1.
+    pub fn reset_queue(&mut self) -> Result<(), ServiceError> {
+        let mut attempts = 0u32;
+        loop {
+            let mut txn = self.store.begin(Isolation::Snapshot);
+            let (seq, jobs) = self.collect_jobs(&mut txn)?;
+            for id in 1..=seq {
+                self.store.delete(&mut txn, QUEUE_JOBS, &id.to_string());
+            }
+            let mut queues: Vec<String> = Vec::new();
+            for listed in &jobs {
+                if !queues.contains(&listed.job.queue) {
+                    queues.push(listed.job.queue.clone());
+                }
+            }
+            for queue in &queues {
+                self.store.delete(&mut txn, QUEUE_META, &Self::pending_key(queue));
+            }
+            let names = self
+                .store
+                .get(&mut txn, QUEUE_META, "assistants_list")
+                .map(|b| decode_name_list(&b))
+                .unwrap_or_default();
+            for name in &names {
+                self.store.delete(&mut txn, QUEUE_ASSISTANTS, name);
+            }
+            for meta_key in ["seq", "assistants_n", "assistants_list"] {
+                self.store.delete(&mut txn, QUEUE_META, meta_key);
             }
             match self.store.commit_txn(txn) {
                 Ok(_) => return Ok(()),
@@ -705,6 +958,30 @@ impl ServiceHandler for DurableHandler {
                 let req = crate::queue::decode_finish(payload)?;
                 self.finish_job(&req)?;
                 Ok(crate::queue::ok_reply())
+            }
+            crate::queue::QUEUE_LIST_JOBS => {
+                let req = crate::queue::decode_list_jobs(payload)?;
+                let (total, jobs) = self.list_jobs(&req)?;
+                Ok(crate::queue::encode_list_jobs_reply(total, &jobs))
+            }
+            crate::queue::QUEUE_STATS => {
+                let stats = self.queue_stats()?;
+                Ok(crate::queue::encode_stats_reply(&stats))
+            }
+            crate::queue::QUEUE_RETRY_JOB => {
+                let req = crate::queue::decode_retry_job(payload)?;
+                let ok = self.retry_job(&req)?;
+                Ok(vec![if ok { 1 } else { 0 }])
+            }
+            crate::queue::QUEUE_RESET => {
+                if crate::queue::decode_reset(payload)? {
+                    self.reset_queue()?;
+                    Ok(crate::queue::ok_reply())
+                } else {
+                    Err(ServiceError::Unsupported(
+                        "scoped queue reset (locks/workers) is caller-local".to_string(),
+                    ))
+                }
             }
             other => Err(bad(format!("unknown queue op {other}"))),
         }
@@ -845,6 +1122,92 @@ mod tests {
         assert_eq!(job.id, 1);
         assert_eq!(job.attempts, 2);
         assert!(handler.dequeue_job("minion").unwrap().is_none());
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn durable_queue_list_stats_retry_and_reset() {
+        let path = temp_path("queue-mgmt");
+        let key = [11u8; 32];
+        let req = crate::queue::EnqueueRequest {
+            queue: "minion".into(),
+            task: "folders_copy".into(),
+            args: b"[]".to_vec(),
+            retries: 3,
+        };
+        let mut handler = DurableHandler::open_default(&path, &key).unwrap();
+        assert_eq!(handler.enqueue_job(&req).unwrap(), 1);
+        assert_eq!(handler.enqueue_job(&req).unwrap(), 2);
+        // Hand out job 1 (active); job 2 stays pending.
+        assert_eq!(handler.dequeue_job("minion").unwrap().unwrap().id, 1);
+        handler
+            .assistant_record(&crate::queue::AssistantRequest {
+                worker: "w1".into(),
+                queue: "minion".into(),
+                state: "active".into(),
+            })
+            .unwrap();
+        handler
+            .assistant_record(&crate::queue::AssistantRequest {
+                worker: "w1".into(),
+                queue: "minion".into(),
+                state: "idle".into(),
+            })
+            .unwrap();
+
+        let all = crate::queue::ListJobsRequest {
+            offset: 0,
+            limit: 0,
+            queue: String::new(),
+            task: String::new(),
+            state: String::new(),
+            before: 0,
+        };
+        let (total, listed) = handler.list_jobs(&all).unwrap();
+        assert_eq!(total, 2);
+        assert_eq!(listed.iter().map(|l| l.job.id).collect::<Vec<_>>(), vec![2, 1]);
+        assert!(listed[0].pending && !listed[1].pending);
+        let active = handler
+            .list_jobs(&crate::queue::ListJobsRequest { state: "active".into(), ..all.clone() })
+            .unwrap();
+        assert_eq!(active.1[0].job.id, 1);
+        let stats = handler.queue_stats().unwrap();
+        assert_eq!(
+            stats,
+            crate::queue::StatsReply { enqueued: 2, pending: 1, active: 1, total: 2, assistants: 1 }
+        );
+
+        // Wrong used-retries refuses; agreeing retries requeues job 1 with
+        // a new budget, and the next dequeue reports it.
+        assert!(!handler
+            .retry_job(&crate::queue::RetryJobRequest {
+                id: 1,
+                retries: 1,
+                attempts: None,
+                queue: String::new(),
+            })
+            .unwrap());
+        assert!(handler
+            .retry_job(&crate::queue::RetryJobRequest {
+                id: 1,
+                retries: 0,
+                attempts: Some(5),
+                queue: String::new(),
+            })
+            .unwrap());
+        assert_eq!(handler.queue_stats().unwrap().pending, 2);
+        let job = handler.dequeue_job("minion").unwrap().unwrap();
+        assert_eq!(job.id, 2, "job 2 was ahead of the retried job 1");
+        let job = handler.dequeue_job("minion").unwrap().unwrap();
+        assert_eq!((job.id, job.retries, job.attempts), (1, 5, 2));
+
+        // Reset drops jobs, pending lists, assistants and the sequence.
+        handler.reset_queue().unwrap();
+        assert_eq!(
+            handler.queue_stats().unwrap(),
+            crate::queue::StatsReply { enqueued: 0, pending: 0, active: 0, total: 0, assistants: 0 }
+        );
+        assert_eq!(handler.enqueue_job(&req).unwrap(), 1, "ids restart after reset");
         let _ = fs::remove_file(&path);
     }
 

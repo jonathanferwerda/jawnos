@@ -169,6 +169,21 @@ These bodies are after the auth prefix.
     heartbeat/state record).
   - Finish `[4][u64 id][u8 ok][u32 result]` → `[u8 1]`; `ok=1` removes the
     job, `ok=0` requeues it while `attempts <= retries`, else removes it.
+  - ListJobs `[5][u32 offset][u32 limit][u16 queue][u16 task][u16 state]
+    [u64 before]` → `[u64 total][u32 count]` + job records each followed by
+    `[u8 pending]`; empty queue/task/state and `before=0` match any,
+    `limit=0` returns every match past `offset`, `state` is `inactive`
+    (pending) or `active` (handed out), newest id first.
+  - Stats `[6]` → `[u64 enqueued][u64 pending][u64 active][u64 total]
+    [u64 assistants]` (distinct workers recorded through Assistant since
+    the last reset).
+  - RetryJob `[7][u64 id][u16 retries][u8 has_attempts][u16 attempts]
+    [u16 queue]` → `[u8 ok]`; requeues the job at its queue tail when its
+    used retries (`attempts - 1`, floored at 0) equal `retries`, optionally
+    installing a new retry budget and/or queue (empty queue = unchanged).
+  - Reset `[8][u8 all]` → `[u8 1]`; `all=1` drops every job, pending list
+    and assistant record and restarts the id sequence at 1 (scoped resets
+    are caller-local and refused).
   String fields are `u16` length-prefixed UTF-8; byte fields `u32`
   length-prefixed. Jobs persist in the encrypted store (`minion_jobs`,
   `minion_meta`, `minion_assistants`) so enqueued work survives a restart.

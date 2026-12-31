@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8253 - jawnql S9: Minion Queue management bodies list_jobs/stats/retry_job/reset (job 00000956)
 - v0.1.8252 - jawnql S4: typed schema migration and live import parity (job 00000953, partial - no trailer)
 - v0.1.8251 - jawn-web canvas 2D: direct blit in draw_canvas + opaque source-over fast path
 - v0.1.8250 - jawnql S9: database_grabber opens through JawnOS::DB house_connection adapter (job 00000954, partial)

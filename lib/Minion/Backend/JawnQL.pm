@@ -14,14 +14,20 @@ package Minion::Backend::JawnQL;
 #   speaks the jawnqld local socket protocol (`docs/jawnql-service.md`, the
 #   owner-only 0600 Unix socket / named pipe) with the Queue=11 opcode from
 #   jawnql-service part 5: Hello session/token, then Enqueue `[1]`, Dequeue
-#   `[2]`, Assistant `[3]` and Finish `[4]` bodies (u16 length-prefixed UTF-8
+#   `[2]`, Assistant `[3]`, Finish `[4]`, ListJobs `[5]`, Stats `[6]`,
+#   RetryJob `[7]` and Reset `[8]` bodies (u16 length-prefixed UTF-8
 #   strings, u32 length-prefixed args/result bytes, little-endian). A job handed
 #   out carries `args` (JSON decoded) and `retries` = attempts already used
 #   (`attempts - 1`); `attempts` enables the service's own retry budget.
-#   Boundary of the v1 Queue opcode: list_jobs/stats/retry_job have no body yet
-#   and are refused with SVC_UNSUPPORTED; worker and lock registries, note
-#   merging, reset and reap stay per-process in memory (the service records
-#   worker heartbeats through Assistant, which dequeue sends).
+#   Boundary of the Queue opcode: the service record carries only
+#   id/queue/task/args/retry-budget/attempts, so DB-backed list_jobs reports
+#   the remaining fields empty/undef, retry_job applies only the attempts
+#   and queue options (delay/expire/lax/parents/priority are not carried,
+#   as on enqueue), and finished/failed jobs are removed by the service
+#   rather than kept for listing. Worker and lock registries, note
+#   merging and reap stay per-process in memory (the service records
+#   worker heartbeats through Assistant, which dequeue sends); a
+#   locks-only reset clears the local locks.
 # * Schedules (schedule/dispatch) are not implemented: dispatch_schedules
 #   returns [] so a worker loop built on this backend stays alive, and
 #   schedule() keeps the base class's not-implemented error.
@@ -51,6 +57,10 @@ my $QUEUE_ENQUEUE   = 1;
 my $QUEUE_DEQUEUE   = 2;
 my $QUEUE_ASSISTANT = 3;
 my $QUEUE_FINISH    = 4;
+my $QUEUE_LIST_JOBS = 5;
+my $QUEUE_STATS     = 6;
+my $QUEUE_RETRY_JOB = 7;
+my $QUEUE_RESET     = 8;
 my $MAX_PAYLOAD     = 16 * 1024 * 1024;
 my $PROTOCOL_VERSION = 1;
 
@@ -308,9 +318,157 @@ sub _db_finish {
     return (defined $reply && length($reply) && unpack('C', substr($reply, 0, 1))) ? 1 : 0;
 }
 
-sub _db_unsupported {
-    my ($self, $what) = @_;
-    croak "SVC_UNSUPPORTED: the jawnqld Queue=11 opcode has no $what body yet";
+sub _db_listed_job {
+    my ($id, $queue, $task, $args_bytes, $budget, $attempts, $pending) = @_;
+    my $args = eval { JSON::PP->new->utf8->allow_nonref->decode($args_bytes) };
+    $args = [] unless ref $args eq 'ARRAY';
+    return {
+        id       => $id,
+        args     => $args,
+        attempts => $budget,
+        children => [],
+        created  => undef,
+        delayed  => undef,
+        expires  => undef,
+        finished => undef,
+        lax      => 0,
+        notes    => {},
+        parents  => [],
+        priority => 0,
+        queue    => $queue,
+        result   => undef,
+        retried  => undef,
+        retries  => $attempts > 0 ? $attempts - 1 : 0,
+        started  => undef,
+        state    => $pending ? 'inactive' : 'active',
+        task     => $task,
+        time     => _now(),
+        worker   => undef,
+    };
+}
+
+sub _db_parse_list_reply {
+    my ($self, $reply) = @_;
+    croak 'SVC_BAD_FRAME: list_jobs reply is too short'
+        if !defined $reply || length($reply) < 12;
+    my ($total, $count) = unpack('Q< V', substr($reply, 0, 12));
+    my $pos = 12;
+    my @jobs;
+    for (1 .. $count) {
+        croak 'SVC_BAD_FRAME: list_jobs job record is too short' if $pos + 8 > length $reply;
+        my ($id) = unpack('Q<', substr($reply, $pos, 8));
+        $pos += 8;
+        my $queue   = _db_take_u16(\$reply, \$pos);
+        my $task    = _db_take_u16(\$reply, \$pos);
+        my $args    = _db_take_u32bytes(\$reply, \$pos);
+        croak 'SVC_BAD_FRAME: list_jobs job record is truncated'
+            if $pos + 5 > length $reply;
+        my ($budget, $attempts, $pending) = unpack('v v C', substr($reply, $pos, 5));
+        $pos += 5;
+        push @jobs, _db_listed_job($id, $queue, $task, $args, $budget, $attempts, $pending);
+    }
+    return ($total, \@jobs);
+}
+
+sub _db_list_jobs {
+    my ($self, $offset, $limit, $options) = @_;
+    $offset  //= 0;
+    $limit   //= 10;
+    $options ||= {};
+    my $queues = $options->{queues};
+    my $tasks  = $options->{tasks};
+    my $states = $options->{states};
+    # The wire filter is single-valued per dimension and has no ids list;
+    # anything richer is fetched whole and filtered/paginated here with
+    # the embedded mode's semantics.
+    my $simple = !defined $options->{ids}
+        && (!defined $queues || @$queues <= 1)
+        && (!defined $tasks  || @$tasks <= 1)
+        && (!defined $states || @$states <= 1);
+    if ($simple) {
+        my $queue  = ($queues && @$queues) ? $queues->[0] : '';
+        my $task   = ($tasks  && @$tasks)  ? $tasks->[0]  : '';
+        my $state  = ($states && @$states) ? $states->[0] : '';
+        my $before = defined $options->{before} ? $options->{before} : 0;
+        my $reply  = $self->_db_queue(pack('C V V', $QUEUE_LIST_JOBS, $offset, $limit)
+            . _db_str16($queue) . _db_str16($task) . _db_str16($state)
+            . pack('Q<', $before));
+        my ($total, $jobs) = $self->_db_parse_list_reply($reply);
+        return { jobs => $jobs, total => $total };
+    }
+    my $reply = $self->_db_queue(pack('C V V', $QUEUE_LIST_JOBS, 0, 0)
+        . _db_str16('') . _db_str16('') . _db_str16('') . pack('Q<', 0));
+    my (undef, $jobs) = $self->_db_parse_list_reply($reply);
+    my @jobs = grep {
+        my $job = $_;
+        my $ok  = 1;
+        $ok &&= $job->{id} < $options->{before} if defined $options->{before};
+        $ok &&= (grep { $_ == $job->{id} } @{ $options->{ids} }) ? 1 : 0
+            if defined $options->{ids};
+        $ok &&= (grep { $_ eq $job->{queue} } @$queues) ? 1 : 0 if defined $queues;
+        $ok &&= (grep { $_ eq $job->{state} } @$states) ? 1 : 0 if defined $states;
+        $ok &&= (grep { $_ eq $job->{task} } @$tasks) ? 1 : 0 if defined $tasks;
+        $ok;
+    } @$jobs;
+    @jobs = sort { $b->{id} <=> $a->{id} } @jobs;
+    my $total = scalar @jobs;
+    if ($limit > 0 && $offset < @jobs) {
+        my $end = $offset + $limit - 1;
+        $end = $#jobs if $end > $#jobs;
+        @jobs = @jobs[$offset .. $end];
+    }
+    @jobs = () if $offset >= $total;
+    return { jobs => \@jobs, total => $total };
+}
+
+sub _db_stats {
+    my ($self) = @_;
+    my $reply = $self->_db_queue(pack('C', $QUEUE_STATS));
+    croak 'SVC_BAD_FRAME: stats reply has wrong length'
+        if !defined $reply || length($reply) != 40;
+    my ($enqueued, $pending, $active, $total, $assistants)
+        = unpack('Q< Q< Q< Q< Q<', $reply);
+    my $now = _now();
+    my $active_locks = 0;
+    foreach my $lock (values %{ $self->locks }) {
+        $active_locks++ if $lock->{expires} > $now;
+    }
+    return {
+        inactive_jobs       => $pending,
+        active_jobs         => $active,
+        failed_jobs         => 0,
+        finished_jobs       => 0,
+        delayed_jobs        => 0,
+        active_locks        => $active_locks,
+        schedules           => 0,
+        inactive_schedules  => 0,
+        active_workers      => $assistants,
+        inactive_workers    => 0,
+        enqueued_jobs       => $enqueued,
+        workers             => $assistants,
+        uptime              => undef,
+    };
+}
+
+sub _db_retry_job {
+    my ($self, $id, $retries, $options) = @_;
+    $options ||= {};
+    my $has_attempts = defined $options->{attempts} ? 1 : 0;
+    my $attempts = $options->{attempts} // 0;
+    $attempts = 0        if $attempts < 0;
+    $attempts = 65535    if $attempts > 65535;
+    my $used = $retries // 0;
+    $used = 0     if $used < 0;
+    $used = 65535 if $used > 65535;
+    my $reply = $self->_db_queue(pack('C Q< v C v', $QUEUE_RETRY_JOB, $id, $used, $has_attempts, $attempts)
+        . _db_str16($options->{queue} // ''));
+    return (defined $reply && length($reply) && unpack('C', substr($reply, 0, 1))) ? 1 : 0;
+}
+
+sub _db_reset_all {
+    my ($self) = @_;
+    my $reply = $self->_db_queue(pack('C C', $QUEUE_RESET, 1));
+    return (defined $reply && length($reply) && unpack('C', substr($reply, 0, 1))) ? 1 : 0;
 }
 
 sub _now { return int(Time::HiRes::time()) }
@@ -449,8 +607,8 @@ sub fail_job {
 
 sub retry_job {
     my ($self, $id, $retries, $options) = @_;
-    $self->_db_unsupported('retry_job') if $self->_db_backed;
     $options ||= {};
+    return $self->_db_retry_job($id, $retries, $options) if $self->_db_backed;
     my $job = $self->_jobs->{$id};
     return 0 unless $job && $job->{retries} == $retries;
     my $now = _now();
@@ -477,12 +635,12 @@ sub remove_job {
 
 sub list_jobs {
     my ($self, $offset, $limit, $options) = @_;
-    $self->_db_unsupported('list_jobs') if $self->_db_backed;
     $offset  //= 0;
     $limit   //= 10;
     $options ||= {};
     croak 'Listing jobs by existence of notes is unimplemented'
         if defined $options->{notes};
+    return $self->_db_list_jobs($offset, $limit, $options) if $self->_db_backed;
 
     my $now = _now();
     my @jobs = grep {
@@ -559,7 +717,7 @@ sub list_jobs {
 
 sub stats {
     my ($self) = @_;
-    $self->_db_unsupported('stats') if $self->_db_backed;
+    return $self->_db_stats if $self->_db_backed;
     my $now  = _now();
     my $jobs = $self->_jobs;
     my %stats = (
@@ -601,10 +759,15 @@ sub stats {
 sub reset {
     my ($self, $options) = @_;
     $options ||= {};
-    $self->_db_unsupported('reset(all)') if $self->_db_backed && $options->{all};
     if ($options->{all}) {
-        $self->store->{jobs} = {};
-        $self->store->{seq}  = 0;
+        if ($self->_db_backed) {
+            $self->_db_reset_all;
+            $self->store->{jobs} = {} if $self->store;
+        }
+        else {
+            $self->store->{jobs} = {};
+            $self->store->{seq}  = 0;
+        }
         $self->locks({});
         $self->workers({});
     }
@@ -740,10 +903,14 @@ Minion::Backend::JawnQL - Minion backend over the JawnOS::DB seam
 
 Embedded mode implements the core Minion queue lifecycle in memory
 (enqueue/dequeue/finish/fail/retry/list/stats/reset, worker and lock
-registries), mirroring C<Minion::Backend::SQLite> semantics. The
-DB-backed mode over C<JawnOS::DB> waits on Fran's adapter seam
-(slice 3) and the service queue opcodes (slice 6); constructing the
-backend with a C<db> option outside embedded mode is refused until
-then. Schedules are not implemented in the skeleton.
+registries), mirroring C<Minion::Backend::SQLite> semantics. DB-backed
+mode (C<socket => PATH>, or C<db> without C<embedded>) speaks the
+jawnqld Queue=11 opcode: enqueue/dequeue/finish/fail/remove,
+list_jobs (offset/limit plus queue/task/state/before filters, or an
+ids list filtered client-side), stats, retry_job (attempts/queue
+options) and reset(all) over the durable service store. The service
+record carries no delay/expire/priority/parents/notes, so DB-backed
+listings report those fields empty/undef and retry_job ignores those
+options, as enqueue does. Schedules are not implemented.
 
 =cut

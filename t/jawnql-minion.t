@@ -2,9 +2,9 @@
 # tests-for: lib/Minion/Backend/JawnQL.pm lib/JawnOS/Domain/Archive.pm
 # covers:    the DB-backed Minion::Backend::JawnQL over the jawnqld Queue=11
 #            opcode (Hello session/token handshake, Enqueue/Dequeue/Assistant/
-#            Finish bodies, job record decoding, SVC_* error mapping) and the
-#            Archive minion_grabber SQLite -> JawnQL switch behind
-#            misc/minion_backend / JAWNOS_MINION_BACKEND.
+#            Finish/ListJobs/Stats/RetryJob/Reset bodies, job record decoding,
+#            SVC_* error mapping) and the Archive minion_grabber SQLite ->
+#            JawnQL switch behind misc/minion_backend / JAWNOS_MINION_BACKEND.
 
 use strict;
 use warnings;
@@ -73,6 +73,7 @@ if (!$pid) {
 	};
 	my $jobs = {};
 	my %pending;
+	my %assistants;
 	my $seq = 0;
 	my $authed = 0;
 	while (1) {
@@ -137,6 +138,7 @@ if (!$pid) {
 				my $l = unpack('v', substr($rest, $pos, 2)); $pos += 2;
 				push @vals, substr($rest, $pos, $l); $pos += $l;
 			}
+			$assistants{$vals[0]} = 1;
 			$note->("assistant worker=$vals[0] queue=$vals[1] state=$vals[2]");
 			$send->(6, $rid, pack('C', 1));
 			next;
@@ -153,6 +155,87 @@ if (!$pid) {
 			else {
 				push @{ $pending{$jobs->{$fid}{queue}} ||= [] }, $fid;
 			}
+			$send->(6, $rid, pack('C', 1));
+			next;
+		}
+		if ($qop == 5) {
+			my $pos = 0;
+			my ($offset, $limit) = unpack('V V', substr($rest, $pos, 8)); $pos += 8;
+			my @f;
+			for (1 .. 3) {
+				my $l = unpack('v', substr($rest, $pos, 2)); $pos += 2;
+				push @f, substr($rest, $pos, $l); $pos += $l;
+			}
+			my ($fq, $ft, $fs) = @f;
+			my $before = unpack('Q<', substr($rest, $pos, 8));
+			my $is_pending = sub {
+				my $id = shift;
+				foreach my $ql (keys %pending) {
+					return 1 if grep { $_ == $id } @{ $pending{$ql} };
+				}
+				return 0;
+			};
+			my @matched = grep {
+				my $j = $jobs->{$_};
+				(!$fq || $j->{queue} eq $fq)
+					&& (!$ft || $j->{task} eq $ft)
+					&& (!$before || $_ < $before)
+					&& (!$fs || ($fs eq 'inactive' ? $is_pending->($_) : $fs eq 'active' ? !$is_pending->($_) : 0))
+			} sort { $b <=> $a } keys %$jobs;
+			my $total = scalar @matched;
+			if ($offset >= @matched) { @matched = () }
+			else {
+				splice(@matched, 0, $offset) if $offset;
+				splice(@matched, $limit) if $limit && @matched > $limit;
+			}
+			my $rec = '';
+			foreach my $id (@matched) {
+				my $j = $jobs->{$id};
+				$rec .= pack('Q<', $j->{id})
+					. pack('v', length $j->{queue}) . $j->{queue}
+					. pack('v', length $j->{task}) . $j->{task}
+					. pack('V', length $j->{args}) . $j->{args}
+					. pack('v', $j->{retries}) . pack('v', $j->{attempts})
+					. pack('C', $is_pending->($id) ? 1 : 0);
+			}
+			$note->("list_jobs offset=$offset limit=$limit queue=$fq task=$ft state=$fs before=$before total=$total");
+			$send->(6, $rid, pack('Q< V', $total, scalar @matched) . $rec);
+			next;
+		}
+		if ($qop == 6) {
+			my $pend_tot = 0;
+			$pend_tot += scalar @$_ foreach values %pending;
+			my $total_jobs = scalar keys %$jobs;
+			$note->("stats enqueued=$seq pending=$pend_tot total=$total_jobs");
+			$send->(6, $rid, pack('Q< Q< Q< Q< Q<', $seq, $pend_tot, $total_jobs - $pend_tot, $total_jobs, scalar keys %assistants));
+			next;
+		}
+		if ($qop == 7) {
+			my ($jid) = unpack('Q<', substr($rest, 0, 8));
+			my ($rretries) = unpack('v', substr($rest, 8, 2));
+			my $has = unpack('C', substr($rest, 10, 1));
+			my ($rattempts) = unpack('v', substr($rest, 11, 2));
+			my $qlen = unpack('v', substr($rest, 13, 2));
+			my $nq = substr($rest, 15, $qlen);
+			my $j = $jobs->{$jid};
+			my $ok = 0;
+			if ($j && ($j->{attempts} > 0 ? $j->{attempts} - 1 : 0) == $rretries) {
+				$j->{retries} = $rattempts if $has;
+				$j->{queue} = $nq if length $nq;
+				foreach my $qq (keys %pending) {
+					$pending{$qq} = [grep { $_ != $jid } @{ $pending{$qq} }];
+				}
+				push @{ $pending{$j->{queue}} ||= [] }, $jid;
+				$ok = 1;
+			}
+			$note->("retry_job id=$jid retries=$rretries has_attempts=$has attempts=$rattempts queue=$nq ok=$ok");
+			$send->(6, $rid, pack('C', $ok));
+			next;
+		}
+		if ($qop == 8) {
+			my $all = unpack('C', substr($rest, 0, 1));
+			if ($all) { $jobs = {}; %pending = (); %assistants = (); $seq = 0 }
+			$note->("reset all=$all");
 			$send->(6, $rid, pack('C', 1));
 			next;
 		}
@@ -196,16 +279,61 @@ like($log_text, qr/^finish id=1 ok=1 result="done"$/m, 'finish_job sends Finish 
 like($log_text, qr/^finish id=2 ok=0 result="nope"$/m, 'fail_job sends Finish ok=0');
 like($log_text, qr/^finish id=2 ok=1 result=$/m, 'remove_job sends Finish ok=1 with an empty result');
 
-for my $call (
-	[ 'retry_job', sub { $backend->retry_job(1, 0) } ],
-	[ 'list_jobs', sub { $backend->list_jobs(0, 10, {}) } ],
-	[ 'stats',     sub { $backend->stats } ],
-	[ 'reset(all)', sub { $backend->reset({ all => 1 }) } ],
-) {
-	my ($name, $code) = @$call;
-	eval { $code->(); 1 };
-	like($@, qr/SVC_UNSUPPORTED/, "DB-backed mode refuses $name (no Queue=11 body yet)");
-}
+# Management bodies (list_jobs/stats/retry_job/reset) over Queue=11.
+my $lid  = $backend->enqueue('hello', [7], { queue => 'default', attempts => 3 });
+my $lid2 = $backend->enqueue('other', [],  { queue => 'default', attempts => 1 });
+
+my $list = $backend->list_jobs(0, 10, {});
+is($list->{total}, 2, 'list_jobs over Queue=11 reports both live jobs');
+is_deeply([map { $_->{id} } @{ $list->{jobs} }], [$lid2, $lid], 'list_jobs is newest first');
+my $first = $list->{jobs}[1];
+is($first->{state}, 'inactive', 'a pending job lists as inactive');
+is($first->{attempts}, 3, 'list_jobs reports the retry budget as attempts');
+is($first->{retries}, 0, 'a never-handed-out job has retries 0');
+is_deeply($first->{args}, [7], 'list_jobs decodes the JSON args');
+is($first->{task}, 'hello', 'list_jobs carries the task');
+
+my $miss = $backend->list_jobs(0, 10, { queues => ['nope'] });
+is($miss->{total}, 0, 'the queue filter narrows list_jobs');
+my $page = $backend->list_jobs(1, 1, {});
+is($page->{total}, 2, 'pagination keeps the unpaged total');
+is($page->{jobs}[0]{id}, $lid, 'offset/limit pages newest-first');
+my $byid = $backend->list_jobs(0, 10, { ids => [$lid] });
+is($byid->{total}, 1, 'an ids list filters client-side');
+is($byid->{jobs}[0]{id}, $lid, 'the ids filter keeps the named job');
+
+my $got = $backend->dequeue(7, 0, { queues => ['default'] });
+is($got->{id}, $lid, 'the older job dequeues first');
+my $act = $backend->list_jobs(0, 10, { states => ['active'] });
+is($act->{total}, 1, 'the active state filter narrows list_jobs');
+is($act->{jobs}[0]{id}, $lid, 'the handed-out job lists active');
+
+my $st = $backend->stats;
+is($st->{enqueued_jobs}, $lid2, 'stats counts every enqueue in the sequence');
+is($st->{inactive_jobs}, 1, 'stats counts the pending job');
+is($st->{active_jobs}, 1, 'stats counts the handed-out job');
+is($st->{workers}, 1, 'stats counts the distinct assistant heartbeat');
+is($st->{active_workers}, 1, 'the recorded assistant is an active worker');
+ok(!defined $st->{uptime}, 'stats uptime is undef in DB-backed mode');
+
+is($backend->retry_job($lid, 9, { attempts => 5 }), 0, 'retry_job refuses a wrong used-retries count');
+is($backend->retry_job($lid, 0, { attempts => 5 }), 1, 'retry_job requeues and installs a new budget');
+my $got2 = $backend->dequeue(7, 0, { queues => ['default'] });
+is($got2->{id}, $lid2, 'the still-pending job is ahead of the retried job');
+my $got3 = $backend->dequeue(7, 0, { queues => ['default'] });
+is($got3->{id}, $lid, 'the retried job hands out again');
+is($got3->{retries}, 1, 'the retried job reports retries 1');
+my $l3 = $backend->list_jobs(0, 10, { ids => [$lid] });
+is($l3->{jobs}[0]{attempts}, 5, 'retry_job installed the new retry budget');
+
+$backend->reset({ all => 1 });
+my $empty = $backend->list_jobs(0, 10, {});
+is($empty->{total}, 0, 'reset(all) drops every job');
+my $st2 = $backend->stats;
+is($st2->{enqueued_jobs}, 0, 'reset returns the enqueue sequence to 0');
+is($st2->{workers}, 0, 'reset drops the assistant records');
+my $nid = $backend->enqueue('hello', [], {});
+is($nid, 1, 'job ids restart at 1 after reset');
 
 my $no_conn = eval { Minion::Backend::JawnQL->new(socket => "$dir/missing.sock"); 1 } ? 0 : 1;
 ok($no_conn, 'a missing daemon socket is refused');
