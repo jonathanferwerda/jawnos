@@ -50,7 +50,7 @@ no warnings 'experimental::args_array_with_signatures';
 use Digest::SHA qw(hmac_sha256_hex sha256_hex);
 use Fcntl qw(:flock O_CREAT O_EXCL O_RDWR O_WRONLY);
 use File::Path qw(make_path);
-use JSON::PP qw(decode_json encode_json);
+use Mojo::JSON qw(decode_json encode_json);
 use MIME::Base64 qw(decode_base64 encode_base64);
 
 our $PRIVACY_FILTER_SCHEMA = 1;

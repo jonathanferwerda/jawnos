@@ -18,7 +18,7 @@ package subs;
 use strict;
 use warnings;
 use utf8;
-use JSON::PP qw(decode_json);
+use Mojo::JSON qw(decode_json);
 use POSIX ();
 
 # Canonical emotions: the feeling a person names, the weather it makes on the

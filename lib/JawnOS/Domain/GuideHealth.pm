@@ -71,7 +71,7 @@ use warnings;
 use utf8;
 no warnings 'experimental::signatures';
 
-use JSON::PP qw(decode_json);
+use Mojo::JSON qw(decode_json);
 
 sub _guide_health_clean {
 	my ($v) = @_;

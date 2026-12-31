@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8332 - jawn-web: switch Domain JSON::PP imports to Mojo::JSON; audit 740 warnings and p2p crash path - lib/JawnOS/Domain/{GuideHealth,HealthSymptom,HealthLogic,Feel,HealthVocabulary,PrivacyFilter}.pm: import encode_json/decode_json from Mojo::JSON (the 320-site convention) instead of JSON::PP, whose encode_json prototype ($) conflicted with Mojo::JSON's none in package subs and emitted "Prototype mismatch: sub subs::encode_json" at Feel.pm:12 / VoiceFunnel.pm:27 on the QA box. JSON::PP stays loaded where needed. - t/2322-json-prototype-clean.t: source pins plus a load probe of all six modules and VoiceFunnel beside Mojo::JSON; 15 assertions pass. - docs/engine-a-compatibility.md: dated 00001032 section — warning audit (Network.pm:112, Device.pm:1380, Ble2 backoff already on trunk), p2p-panel crash-path review (crash build v0.1.7814 lacked document.createElementNS; v0.1.7883 added it; 03_p2p.js:98 uses it), bounded panel JS state, and Cyra's live start-menu trace follow-up. - Focused tests: perl scripts/run_tests.pl --quiet (12 files, 1531 assertions, 33.1 s, PASS). Jawn-Job: 00001032
 - v0.1.8331 - jawnql slice 13: Perl jawnqld jawncode lookup socket bridge
 - v0.1.8330 - jawnql slice 13: execute lowered read capabilities and compiled programs in jawnql-service (job 00001029 partial)
 - v0.1.8329 - docs: record AFTER JAWN_WEB_TRACE Manager numbers for 00000983 (QA box v0.1.8327)

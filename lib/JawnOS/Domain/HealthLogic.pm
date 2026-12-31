@@ -16,7 +16,7 @@ package subs;
 use strict;
 use warnings;
 
-use JSON::PP qw(decode_json);
+use Mojo::JSON qw(decode_json);
 
 my $WINDOW_MS = 7 * 24 * 3600 * 1000;
 my $EXPERIENCE_CAP = 200;

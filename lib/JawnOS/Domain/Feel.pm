@@ -9,7 +9,7 @@ use warnings;
 use Fcntl qw(:flock O_CREAT O_RDWR);
 use File::Path qw(make_path);
 use File::Spec ();
-use JSON::PP qw(encode_json decode_json);
+use Mojo::JSON qw(decode_json encode_json);
 
 # The observation vocabulary lives in Domain::HealthVocabulary. Feel is loaded
 # first on the voice path, so pull the shelf in lazily and never assume it:

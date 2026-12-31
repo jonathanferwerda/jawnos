@@ -14,7 +14,7 @@ package subs;
 use strict;
 use warnings;
 use utf8;
-use JSON::PP qw(encode_json decode_json);
+use Mojo::JSON qw(decode_json encode_json);
 
 my $PROMOTE_AT = 3;
 my $MAX_CUSTOM = 120;
