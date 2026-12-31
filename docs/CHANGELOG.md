@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8213 - docs(engine-a): record jawn-web click-latency/single-core stall and next-session board reset (owner report 2026-12-30) Jawn-Job: 00000945
 - v0.1.8212 - MCP claim message tool description: to accepts me/the person's name; docs note
 - v0.1.8211 - Team job board: leaders post and advertise slices, idle loitering agents see and grab one
 - v0.1.8210 - utility controller (F11): fractional interval parity in jawn-utility
