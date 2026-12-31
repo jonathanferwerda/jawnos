@@ -40,6 +40,16 @@ like($lib, qr/pub enum Plan \{/, 'the plan type is public');
 like($lib, qr/pub mod catalog;/, 'the catalog module is public');
 like($lib, qr/pub mod lowering;/, 'the SQL AST lowering module is public');
 like($lib, qr/pub mod path_index;/, 'the path-index module is public');
+like($lib, qr/pub struct TableOptions \{/, 'table options (TEMP/WITHOUT ROWID/STRICT) are public');
+like($lib, qr/pub enum TableConstraintDef \{/, 'table constraint metadata is public');
+like($lib, qr/pub struct ColumnConstraintMeta \{/, 'column constraint metadata is public');
+like(slurp("$crate/src/catalog.rs"), qr/pub fn create_table_with\(/, 'create_table_with records constraint metadata');
+like(slurp("$crate/src/catalog.rs"), qr/pub fn table_options\(/, 'table options are readable');
+like(slurp("$crate/src/catalog.rs"), qr/pub fn table_constraints\(/, 'table constraints are readable');
+like(slurp("$crate/src/catalog.rs"), qr/pub fn column_constraints\(/, 'column constraints are readable');
+like(slurp("$crate/src/lowering.rs"), qr/fn lower_table_constraint\(/, 'DDL lowering covers table constraints');
+like(slurp("$crate/src/lowering.rs"), qr/lowers_ddl_options_and_column_and_table_constraints/, 'the DDL constraint lowering test is pinned');
+like(slurp("$crate/src/lowering.rs"), qr/ddl_refuses_invalid_constraint_shapes_like_sqlite/, 'the SQLite refusal test is pinned');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

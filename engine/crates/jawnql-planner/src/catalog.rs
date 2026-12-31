@@ -9,7 +9,10 @@ use std::fmt;
 
 use jawnql_types::Value;
 
-use crate::{BinOp, ColumnDef, Expr, IndexDef, IndexKind, OrderKey, Plan, TableDef, UnOp};
+use crate::{
+    BinOp, ColumnConstraintMeta, ColumnDef, Expr, ForeignKeyRefDef, IndexDef, IndexKind,
+    IndexedKeyDef, OrderKey, Plan, TableConstraintDef, TableDef, TableOptions, TableSchema, UnOp,
+};
 
 /// Why a catalog mutation was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,6 +68,8 @@ impl std::error::Error for CatalogError {}
 #[derive(Debug, Clone, Default)]
 pub struct Catalog {
     tables: BTreeMap<String, TableDef>,
+    schemas: BTreeMap<String, TableSchema>,
+    column_constraints: BTreeMap<String, BTreeMap<String, ColumnConstraintMeta>>,
     indexes: BTreeMap<String, IndexDef>,
     generation: u64,
 }
@@ -97,20 +102,115 @@ impl Catalog {
     }
 
     pub fn create_table(&mut self, table: TableDef) -> Result<(), CatalogError> {
+        self.create_table_with(table, TableSchema::default(), BTreeMap::new())
+    }
+
+    /// Create a table together with its recorded DDL options, table constraints
+    /// and per-column constraint metadata. Validation refuses what SQLite
+    /// refuses for the represented shapes (more than one primary key, WITHOUT
+    /// ROWID without a primary key, STRICT column types outside the STRICT set).
+    pub fn create_table_with(
+        &mut self,
+        mut table: TableDef,
+        schema: TableSchema,
+        column_constraints: BTreeMap<String, ColumnConstraintMeta>,
+    ) -> Result<(), CatalogError> {
         validate_table(&table)?;
         if self.tables.contains_key(&table.name) {
             return Err(CatalogError::DuplicateTable(table.name));
         }
-        self.tables.insert(table.name.clone(), table);
+        for name in column_constraints.keys() {
+            if !table.columns.iter().any(|column| &column.name == name) {
+                return Err(CatalogError::InvalidTable(format!(
+                    "column constraint names unknown column {name}"
+                )));
+            }
+        }
+        validate_schema(&table, &schema, &column_constraints)?;
+        if schema.options.without_rowid {
+            let primary: Vec<String> = primary_key_columns(&schema.constraints, &column_constraints);
+            for column in &mut table.columns {
+                if primary.iter().any(|name| name == &column.name) {
+                    column.nullable = false;
+                }
+            }
+        }
+        let name = table.name.clone();
+        self.tables.insert(name.clone(), table);
+        self.schemas.insert(name.clone(), schema);
+        if !column_constraints.is_empty() {
+            self.column_constraints.insert(name, column_constraints);
+        }
         self.changed();
         Ok(())
     }
 
+    /// The recorded DDL metadata for a table, or the default (no options,
+    /// no constraints) when the table was created through the plain API.
+    pub fn table_schema(&self, table: &str) -> Option<&TableSchema> {
+        self.schemas.get(table)
+    }
+
+    pub fn table_options(&self, table: &str) -> TableOptions {
+        self.schemas
+            .get(table)
+            .map(|schema| schema.options)
+            .unwrap_or_default()
+    }
+
+    pub fn table_constraints(&self, table: &str) -> &[TableConstraintDef] {
+        self.schemas
+            .get(table)
+            .map(|schema| schema.constraints.as_slice())
+            .unwrap_or(&[])
+    }
+
+    pub fn column_constraints(
+        &self,
+        table: &str,
+        column: &str,
+    ) -> Option<&ColumnConstraintMeta> {
+        self.column_constraints.get(table)?.get(column)
+    }
+
     pub fn add_column(&mut self, table: &str, column: ColumnDef) -> Result<(), CatalogError> {
+        self.add_column_with(table, column, ColumnConstraintMeta::default())
+    }
+
+    /// ALTER TABLE ADD COLUMN: like SQLite, a new column cannot be PRIMARY KEY
+    /// or UNIQUE, NOT NULL needs a non-NULL default, and STRICT tables accept
+    /// only the STRICT type set.
+    pub fn add_column_with(
+        &mut self,
+        table: &str,
+        column: ColumnDef,
+        constraints: ColumnConstraintMeta,
+    ) -> Result<(), CatalogError> {
         if column.name.is_empty() || column.ty.is_empty() {
             return Err(CatalogError::InvalidTable(
                 "column name and type must be non-empty".to_string(),
             ));
+        }
+        if constraints.primary_key {
+            return Err(CatalogError::InvalidTable(
+                "cannot add a PRIMARY KEY column".to_string(),
+            ));
+        }
+        if constraints.unique {
+            return Err(CatalogError::InvalidTable(
+                "cannot add a UNIQUE column".to_string(),
+            ));
+        }
+        if !column.nullable && constraints.default.is_none() {
+            return Err(CatalogError::InvalidTable(
+                "cannot add a NOT NULL column with default value NULL".to_string(),
+            ));
+        }
+        if self.table_options(table).strict && !strict_type_allowed(&column.ty) {
+            return Err(CatalogError::InvalidTable(format!(
+                "STRICT table column {} has non-STRICT type {}",
+                column.name, column.ty
+            )));
         }
         let definition = self
             .tables
@@ -122,7 +222,14 @@ impl Catalog {
                 column: column.name,
             });
         }
+        let name = column.name.clone();
         definition.columns.push(column);
+        if !constraints.is_default() {
+            self.column_constraints
+                .entry(table.to_string())
+                .or_default()
+                .insert(name, constraints);
+        }
         self.changed();
         Ok(())
     }
@@ -184,6 +291,12 @@ impl Catalog {
                 index.table = new.to_string();
             }
         }
+        if let Some(schema) = self.schemas.remove(old) {
+            self.schemas.insert(new.to_string(), schema);
+        }
+        if let Some(columns) = self.column_constraints.remove(old) {
+            self.column_constraints.insert(new.to_string(), columns);
+        }
         self.changed();
         Ok(())
     }
@@ -192,6 +305,8 @@ impl Catalog {
         if self.tables.remove(name).is_none() {
             return Err(CatalogError::UnknownTable(name.to_string()));
         }
+        self.schemas.remove(name);
+        self.column_constraints.remove(name);
         self.indexes.retain(|_, index| index.table != name);
         self.changed();
         Ok(())
@@ -272,6 +387,127 @@ fn validate_index(index: &IndexDef) -> Result<(), CatalogError> {
         return Err(CatalogError::InvalidIndex(
             "index descending/collations metadata must be parallel to columns".to_string(),
         ));
+    }
+    Ok(())
+}
+
+fn strict_type_allowed(ty: &str) -> bool {
+    matches!(
+        ty.trim().to_ascii_uppercase().as_str(),
+        "INT" | "INTEGER" | "REAL" | "TEXT" | "BLOB" | "ANY"
+    )
+}
+
+fn primary_key_columns(
+    constraints: &[TableConstraintDef],
+    columns: &BTreeMap<String, ColumnConstraintMeta>,
+) -> Vec<String> {
+    let mut keys: Vec<String> = columns
+        .iter()
+        .filter(|(_, meta)| meta.primary_key)
+        .map(|(name, _)| name.clone())
+        .collect();
+    for constraint in constraints {
+        if let TableConstraintDef::PrimaryKey(indexed) = constraint {
+            for key in indexed {
+                keys.push(key.column.clone());
+            }
+        }
+    }
+    keys
+}
+
+fn validate_constraint(db_table: &TableDef, constraint: &TableConstraintDef, primary_keys: &mut usize) -> Result<(), CatalogError> {
+    let has_column = |name: &str| db_table.columns.iter().any(|column| column.name == name);
+    match constraint {
+        TableConstraintDef::PrimaryKey(keys) => {
+            *primary_keys += 1;
+            for key in keys {
+                if !has_column(&key.column) {
+                    return Err(CatalogError::UnknownColumn {
+                        table: db_table.name.clone(),
+                        column: key.column.clone(),
+                    });
+                }
+            }
+        }
+        TableConstraintDef::Unique(keys) => {
+            for key in keys {
+                if !has_column(&key.column) {
+                    return Err(CatalogError::UnknownColumn {
+                        table: db_table.name.clone(),
+                        column: key.column.clone(),
+                    });
+                }
+            }
+        }
+        TableConstraintDef::Check(_) => {}
+        TableConstraintDef::ForeignKey { columns, references } => {
+            for column in columns {
+                if !has_column(column) {
+                    return Err(CatalogError::UnknownColumn {
+                        table: db_table.name.clone(),
+                        column: column.clone(),
+                    });
+                }
+            }
+            if references.table.is_empty() || references.columns.is_empty() {
+                return Err(CatalogError::InvalidTable(
+                    "FOREIGN KEY REFERENCES needs a target table and column".to_string(),
+                ));
+            }
+        }
+        TableConstraintDef::Named { inner, .. } => validate_constraint(db_table, inner, primary_keys)?,
+    }
+    Ok(())
+}
+
+fn validate_schema(
+    db_table: &TableDef,
+    schema: &TableSchema,
+    column_constraints: &BTreeMap<String, ColumnConstraintMeta>,
+) -> Result<(), CatalogError> {
+    let mut primary_keys = 0usize;
+    for (column, meta) in column_constraints {
+        if meta.primary_key {
+            primary_keys += 1;
+            if meta.autoincrement {
+                let ty = db_table
+                    .columns
+                    .iter()
+                    .find(|column_def| &column_def.name == column)
+                    .map(|column_def| column_def.ty.as_str())
+                    .unwrap_or("");
+                if !ty.eq_ignore_ascii_case("INTEGER") || meta.primary_key_desc {
+                    return Err(CatalogError::InvalidTable(format!(
+                        "AUTOINCREMENT is only allowed on an INTEGER PRIMARY KEY column ({column})"
+                    )));
+                }
+            }
+        }
+    }
+    for constraint in &schema.constraints {
+        validate_constraint(db_table, constraint, &mut primary_keys)?;
+    }
+    if primary_keys > 1 {
+        return Err(CatalogError::InvalidTable(
+            "table has more than one primary key".to_string(),
+        ));
+    }
+    if schema.options.without_rowid && primary_keys == 0 {
+        return Err(CatalogError::InvalidTable(
+            "PRIMARY KEY missing on a WITHOUT ROWID table".to_string(),
+        ));
+    }
+    if schema.options.strict {
+        for column in &db_table.columns {
+            if !strict_type_allowed(&column.ty) {
+                return Err(CatalogError::InvalidTable(format!(
+                    "STRICT table column {} has non-STRICT type {}",
+                    column.name, column.ty
+                )));
+            }
+        }
     }
     Ok(())
 }
@@ -782,6 +1018,131 @@ mod tests {
             .unwrap();
         assert_eq!(choice.index.name, "items_doc");
         assert_eq!(choice.equality_keys, vec![Value::Int(5)]);
+    }
+
+    #[test]
+    fn records_table_options_constraints_and_column_meta() {
+        let mut catalog = Catalog::new();
+        let mut table = table();
+        table.name = "docs".to_string();
+        let mut meta = BTreeMap::new();
+        meta.insert(
+            "a".to_string(),
+            ColumnConstraintMeta {
+                primary_key: true,
+                autoincrement: true,
+                default: Some("0".to_string()),
+                ..ColumnConstraintMeta::default()
+            },
+        );
+        meta.insert(
+            "c".to_string(),
+            ColumnConstraintMeta {
+                unique: true,
+                collate: Some("NOCASE".to_string()),
+                check: Some("length(c) > 0".to_string()),
+                references: Some(ForeignKeyRefDef {
+                    table: "items".to_string(),
+                    columns: vec!["a".to_string()],
+                    on_delete: Some("CASCADE".to_string()),
+                    on_update: None,
+                }),
+                ..ColumnConstraintMeta::default()
+            },
+        );
+        let schema = TableSchema {
+            options: TableOptions { temporary: true, without_rowid: false, strict: false },
+            constraints: vec![TableConstraintDef::Check("a >= 0".to_string())],
+        };
+        catalog.create_table_with(table, schema, meta).unwrap();
+        (assert_eq!(catalog.table_options("docs").temporary, true));
+        assert_eq!(catalog.table_constraints("docs").len(), 1);
+        let a = catalog.column_constraints("docs", "a").unwrap();
+        assert!(a.primary_key && a.autoincrement);
+        assert_eq!(a.default.as_deref(), Some("0"));
+        let c = catalog.column_constraints("docs", "c").unwrap();
+        assert!(c.unique);
+        assert_eq!(c.collate.as_deref(), Some("NOCASE"));
+        assert_eq!(c.references.as_ref().unwrap().on_delete.as_deref(), Some("CASCADE"));
+
+        catalog.rename_table("docs", "docs2").unwrap();
+        assert!(catalog.table_schema("docs").is_none());
+        assert!(catalog.table_schema("docs2").is_some());
+        assert!(catalog.column_constraints("docs2", "a").is_some());
+        catalog.drop_table("docs2").unwrap();
+        assert!(catalog.table_schema("docs2").is_none());
+        assert!(catalog.column_constraints("docs2", "a").is_none());
+    }
+
+    #[test]
+    fn without_rowid_strict_and_primary_key_shapes_validate() {
+        let definition = || TableDef {
+            name: "strict_items".to_string(),
+            columns: vec![
+                ColumnDef { name: "id".to_string(), ty: "INTEGER".to_string(), nullable: true },
+                ColumnDef { name: "doc".to_string(), ty: "TEXT".to_string(), nullable: true },
+            ],
+        };
+        let mut catalog = Catalog::new();
+        let mut meta = BTreeMap::new();
+        meta.insert("id".to_string(), ColumnConstraintMeta { primary_key: true, ..Default::default() });
+        let schema = TableSchema {
+            options: TableOptions { temporary: false, without_rowid: true, strict: true },
+            constraints: Vec::new(),
+        };
+        catalog.create_table_with(definition(), schema, meta).unwrap();
+        let stored = catalog.table("strict_items").unwrap();
+        assert!(!stored.columns[0].nullable, "WITHOUT ROWID primary keys are NOT NULL");
+        assert!(catalog.table_options("strict_items").without_rowid);
+        assert!(catalog.table_options("strict_items").strict);
+
+        let mut bad_strict = Catalog::new();
+        let mut bad = definition();
+        bad.name = "bad".to_string();
+        bad.columns[1].ty = "VARCHAR(20)".to_string();
+        let err = bad_strict
+            .create_table_with(bad, TableSchema { options: TableOptions { strict: true, ..Default::default() }, constraints: Vec::new() }, BTreeMap::new())
+            .unwrap_err();
+        assert_eq!(err.code(), "CATALOG_INVALID_TABLE");
+
+        let mut no_pk = Catalog::new();
+        let err = no_pk
+            .create_table_with(definition(), TableSchema { options: TableOptions { without_rowid: true, ..Default::default() }, constraints: Vec::new() }, BTreeMap::new())
+            .unwrap_err();
+        assert!(format!("{err}").contains("WITHOUT ROWID"));
+
+        let mut two_pk = Catalog::new();
+        let mut meta = BTreeMap::new();
+        meta.insert("id".to_string(), ColumnConstraintMeta { primary_key: true, ..Default::default() });
+        let schema = TableSchema {
+            options: TableOptions::default(),
+            constraints: vec![TableConstraintDef::PrimaryKey(vec![IndexedKeyDef {
+                column: "doc".to_string(),
+                collate: None,
+                descending: false,
+            }])],
+        };
+        let err = two_pk.create_table_with(definition(), schema, meta).unwrap_err();
+        assert!(format!("{err}").contains("one primary key"));
+
+        let mut add = Catalog::new();
+        add.create_table(definition()).unwrap();
+        let bad_add = add
+            .add_column_with(
+                "strict_items",
+                ColumnDef { name: "extra".to_string(), ty: "INTEGER".to_string(), nullable: false },
+                ColumnConstraintMeta::default(),
+            )
+            .unwrap_err();
+        assert!(format!("{bad_add}").contains("NOT NULL"));
+        let pk_add = add
+            .add_column_with(
+                "strict_items",
+                ColumnDef { name: "extra".to_string(), ty: "INTEGER".to_string(), nullable: true },
+                ColumnConstraintMeta { primary_key: true, ..Default::default() },
+            )
+            .unwrap_err();
+        assert!(format!("{pk_add}").contains("PRIMARY KEY"));
     }
 
     #[test]

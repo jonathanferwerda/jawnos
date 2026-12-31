@@ -222,6 +222,84 @@ pub struct TableDef {
     pub columns: Vec<ColumnDef>,
 }
 
+/// Table-level DDL options recorded from CREATE TABLE.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TableOptions {
+    pub temporary: bool,
+    pub without_rowid: bool,
+    pub strict: bool,
+}
+
+/// A foreign-key REFERENCES clause recorded from DDL metadata.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForeignKeyRefDef {
+    pub table: String,
+    pub columns: Vec<String>,
+    pub on_delete: Option<String>,
+    pub on_update: Option<String>,
+}
+
+/// A generated column (GENERATED ALWAYS AS ... [STORED]) recorded as text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GeneratedColumn {
+    pub expr: String,
+    pub stored: bool,
+}
+
+/// Column constraints recorded beyond NOT NULL/NULL (DDL metadata).
+/// `default`, `check` and `generated` keep their SQL text until the
+/// constant-expression evaluator and data-definition engine consume them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ColumnConstraintMeta {
+    pub primary_key: bool,
+    pub primary_key_desc: bool,
+    pub autoincrement: bool,
+    pub unique: bool,
+    pub default: Option<String>,
+    pub collate: Option<String>,
+    pub check: Option<String>,
+    pub references: Option<ForeignKeyRefDef>,
+    pub generated: Option<GeneratedColumn>,
+}
+
+impl ColumnConstraintMeta {
+    /// True when no constraint beyond NOT NULL/NULL was recorded.
+    pub fn is_default(&self) -> bool {
+        *self == ColumnConstraintMeta::default()
+    }
+}
+
+/// One key of a table-level PRIMARY KEY/UNIQUE constraint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexedKeyDef {
+    pub column: String,
+    pub collate: Option<String>,
+    pub descending: bool,
+}
+
+/// A table-level constraint recorded from CREATE TABLE.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TableConstraintDef {
+    PrimaryKey(Vec<IndexedKeyDef>),
+    Unique(Vec<IndexedKeyDef>),
+    Check(String),
+    ForeignKey {
+        columns: Vec<String>,
+        references: ForeignKeyRefDef,
+    },
+    Named {
+        name: String,
+        inner: Box<TableConstraintDef>,
+    },
+}
+
+/// DDL metadata stored beside a [`TableDef`]'s columns.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TableSchema {
+    pub options: TableOptions,
+    pub constraints: Vec<TableConstraintDef>,
+}
+
 /// Index family for catalog metadata.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IndexKind {

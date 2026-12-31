@@ -880,6 +880,24 @@ with no gate regression; the cutover gate compares the live house snapshot befor
   pin the BINARY lowering and each named refusal in
   `lowers_binary_collate_and_refuses_unsupported_expression_forms`.
 
+- **Slice 3 DDL constraints increment (2026-12-30, job 00000938):** `jawnql-planner`
+  now records the DDL constraint metadata SQLite accepts instead of refusing it.
+  `TableOptions` (temporary/without_rowid/strict), `TableConstraintDef`
+  (PRIMARY KEY, UNIQUE, CHECK, FOREIGN KEY, named constraints), and per-column
+  `ColumnConstraintMeta` (PRIMARY KEY with direction/AUTOINCREMENT, UNIQUE, DEFAULT,
+  COLLATE, CHECK, REFERENCES with ON DELETE/UPDATE, GENERATED ALWAYS ... STORED/VIRTUAL)
+  are stored by `Catalog::create_table_with`, `Catalog::add_column_with` and the
+  read accessors `table_schema`/`table_options`/`table_constraints`/`column_constraints`;
+  `rename_table` and `drop_table` carry the metadata. `apply_ddl` lowers the parsed
+  constraints, and validation refuses what SQLite refuses for the represented
+  shapes: a second PRIMARY KEY, WITHOUT ROWID without a PRIMARY KEY, STRICT types
+  outside INT/INTEGER/REAL/TEXT/BLOB/ANY, a primary-key column that does not exist,
+  AUTOINCREMENT on a non-INTEGER PRIMARY KEY, and ALTER TABLE ADD COLUMN that adds
+  PRIMARY KEY/UNIQUE or NOT NULL without a default. WITHOUT ROWID primary-key
+  columns are recorded NOT NULL. Constraint expressions (DEFAULT/CHECK/GENERATED)
+  are kept as SQL text until constant evaluation lands. Planner passes 38 unit tests
+  (new DDL constraint and refusal tests).
+
 ### Guide and voice retrieval
 
 Today the Guide and voice touch four derived stores (`docs/memory-index.md`): `Semantic.pm` /

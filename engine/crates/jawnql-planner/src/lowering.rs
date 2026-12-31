@@ -4,19 +4,22 @@
 //! never receive a plan that drops a clause, changes NULL semantics or ignores
 //! a conflict action.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use jawnql_sql_parser::{
     AlterAction, BinaryOp, ColumnConstraint, ColumnDef as SqlColumnDef, DropKind, Expr as SqlExpr,
-    IndexedColumn, Insert as SqlInsert, JoinKind as SqlJoinKind, Literal as SqlLiteral, SortDirection,
-    Statement as SqlStatement, Update as SqlUpdate, Delete as SqlDelete, Select as SqlSelect,
+    ForeignKeyAction as SqlForeignKeyAction, ForeignKeyRef, IndexedColumn, Insert as SqlInsert,
+    JoinKind as SqlJoinKind, Literal as SqlLiteral, SortDirection, Statement as SqlStatement,
+    TableConstraint, Update as SqlUpdate, Delete as SqlDelete, Select as SqlSelect,
     SelectItem as SqlSelectItem, TableSource as SqlTableSource, UnaryOp as SqlUnaryOp,
 };
 use jawnql_types::Value;
 
 use crate::{
-    catalog::Catalog, AggKind, BinOp, ColumnDef, Expr, IndexDef, IndexKind, JoinKind, OrderKey, Plan,
-    TableDef, UnOp,
+    catalog::Catalog, AggKind, BinOp, ColumnConstraintMeta, ColumnDef, Expr, ForeignKeyRefDef,
+    GeneratedColumn, IndexDef, IndexKind, IndexedKeyDef, JoinKind, OrderKey, Plan,
+    TableConstraintDef, TableDef, TableOptions, TableSchema, UnOp,
 };
 
 /// Why SQL AST lowering was refused.
@@ -67,28 +70,49 @@ pub fn lower_statement(statement: &SqlStatement) -> Result<Plan, LowerError> {
 pub fn apply_ddl(catalog: &mut Catalog, statement: &SqlStatement) -> Result<(), LowerError> {
     match statement {
         SqlStatement::CreateTable(create) => {
-            if create.temporary || create.without_rowid || create.strict || !create.constraints.is_empty() {
-                return Err(unsupported("TEMP/WITHOUT ROWID/STRICT/table constraints"));
-            }
             if create.if_not_exists && catalog.table(&create.name).is_some() {
                 return Ok(());
             }
-            let columns = create
-                .columns
+            let mut columns = Vec::with_capacity(create.columns.len());
+            let mut column_constraints = BTreeMap::new();
+            for column in &create.columns {
+                let (definition, constraints) = lower_column_def(column)?;
+                columns.push(definition);
+                if !constraints.is_default() {
+                    column_constraints.insert(column.name.clone(), constraints);
+                }
+            }
+            let constraints = create
+                .constraints
                 .iter()
-                .map(lower_column_def)
+                .map(lower_table_constraint)
                 .collect::<Result<Vec<_>, _>>()?;
+            let schema = TableSchema {
+                options: TableOptions {
+                    temporary: create.temporary,
+                    without_rowid: create.without_rowid,
+                    strict: create.strict,
+                },
+                constraints,
+            };
             catalog
-                .create_table(TableDef {
-                    name: create.name.clone(),
-                    columns,
-                })
+                .create_table_with(
+                    TableDef {
+                        name: create.name.clone(),
+                        columns,
+                    },
+                    schema,
+                    column_constraints,
+                )
                 .map_err(|error| unsupported(format!("catalog: {error}")))
         }
         SqlStatement::AlterTable(alter) => match &alter.action {
-            AlterAction::AddColumn(column) => catalog
-                .add_column(&alter.table, lower_column_def(column)?)
-                .map_err(|error| unsupported(format!("catalog: {error}"))),
+            AlterAction::AddColumn(column) => {
+                let (definition, constraints) = lower_column_def(column)?;
+                catalog
+                    .add_column_with(&alter.table, definition, constraints)
+                    .map_err(|error| unsupported(format!("catalog: {error}")))
+            }
             AlterAction::RenameTo(new) => catalog
                 .rename_table(&alter.table, new)
                 .map_err(|error| unsupported(format!("catalog: {error}"))),
@@ -170,23 +194,136 @@ pub fn apply_ddl(catalog: &mut Catalog, statement: &SqlStatement) -> Result<(), 
     }
 }
 
-fn lower_column_def(column: &SqlColumnDef) -> Result<ColumnDef, LowerError> {
+fn lower_column_def(column: &SqlColumnDef) -> Result<(ColumnDef, ColumnConstraintMeta), LowerError> {
     let mut nullable = true;
+    let mut meta = ColumnConstraintMeta::default();
     for constraint in &column.constraints {
         match constraint {
             ColumnConstraint::NotNull => nullable = false,
             ColumnConstraint::Null => nullable = true,
-            _ => return Err(unsupported("column constraint")),
+            ColumnConstraint::PrimaryKey {
+                direction,
+                autoincrement,
+            } => {
+                meta.primary_key = true;
+                meta.primary_key_desc = matches!(direction, Some(SortDirection::Desc));
+                meta.autoincrement = *autoincrement;
+            }
+            ColumnConstraint::Unique => meta.unique = true,
+            ColumnConstraint::Default(expr) => {
+                meta.default = Some(expr_to_sql_text(expr)?);
+            }
+            ColumnConstraint::Collate(name) => meta.collate = Some(name.clone()),
+            ColumnConstraint::Check(expr) => meta.check = Some(expr_to_sql_text(expr)?),
+            ColumnConstraint::References(reference) => {
+                meta.references = Some(lower_foreign_key_ref(reference));
+            }
+            ColumnConstraint::Generated { expr, stored } => {
+                meta.generated = Some(GeneratedColumn {
+                    expr: expr_to_sql_text(expr)?,
+                    stored: *stored,
+                });
+            }
+            ColumnConstraint::Named { inner, .. } => match inner.as_ref() {
+                ColumnConstraint::NotNull => nullable = false,
+                ColumnConstraint::Null => nullable = true,
+                ColumnConstraint::PrimaryKey {
+                    direction,
+                    autoincrement,
+                } => {
+                    meta.primary_key = true;
+                    meta.primary_key_desc = matches!(direction, Some(SortDirection::Desc));
+                    meta.autoincrement = *autoincrement;
+                }
+                ColumnConstraint::Unique => meta.unique = true,
+                ColumnConstraint::Default(expr) => {
+                    meta.default = Some(expr_to_sql_text(expr)?);
+                }
+                ColumnConstraint::Collate(name) => meta.collate = Some(name.clone()),
+                ColumnConstraint::Check(expr) => meta.check = Some(expr_to_sql_text(expr)?),
+                ColumnConstraint::References(reference) => {
+                    meta.references = Some(lower_foreign_key_ref(reference));
+                }
+                ColumnConstraint::Generated { expr, stored } => {
+                    meta.generated = Some(GeneratedColumn {
+                        expr: expr_to_sql_text(expr)?,
+                        stored: *stored,
+                    });
+                }
+                ColumnConstraint::Named { inner, .. } => {
+                    return Err(unsupported("nested named column constraint"));
+                }
+            },
         }
     }
-    Ok(ColumnDef {
-        name: column.name.clone(),
-        ty: column
-            .type_name
-            .clone()
-            .unwrap_or_else(|| "TEXT".to_string()),
-        nullable,
+    Ok((
+        ColumnDef {
+            name: column.name.clone(),
+            ty: column
+                .type_name
+                .clone()
+                .unwrap_or_else(|| "TEXT".to_string()),
+            nullable,
+        },
+        meta,
+    ))
+}
+
+fn foreign_key_action_name(action: &SqlForeignKeyAction) -> &'static str {
+    match action {
+        SqlForeignKeyAction::SetNull => "SET NULL",
+        SqlForeignKeyAction::SetDefault => "SET DEFAULT",
+        SqlForeignKeyAction::Cascade => "CASCADE",
+        SqlForeignKeyAction::Restrict => "RESTRICT",
+        SqlForeignKeyAction::NoAction => "NO ACTION",
+    }
+}
+
+fn lower_foreign_key_ref(reference: &ForeignKeyRef) -> ForeignKeyRefDef {
+    ForeignKeyRefDef {
+        table: reference.table.clone(),
+        columns: reference.columns.clone(),
+        on_delete: reference.on_delete.as_ref().map(foreign_key_action_name).map(str::to_string),
+        on_update: reference.on_update.as_ref().map(foreign_key_action_name).map(str::to_string),
+    }
+}
+
+fn lower_indexed_key(indexed: &IndexedColumn) -> Result<IndexedKeyDef, LowerError> {
+    let column = match &indexed.expr {
+        SqlExpr::Column { name, .. } => name.clone(),
+        expr => expr_to_sql_text(expr)?,
+    };
+    Ok(IndexedKeyDef {
+        column,
+        collate: indexed.collate.clone(),
+        descending: matches!(indexed.direction, Some(SortDirection::Desc)),
     })
+}
+
+fn lower_table_constraint(constraint: &TableConstraint) -> Result<TableConstraintDef, LowerError> {
+    match constraint {
+        TableConstraint::PrimaryKey { columns } => Ok(TableConstraintDef::PrimaryKey(
+            columns
+                .iter()
+                .map(lower_indexed_key)
+                .collect::<Result<Vec<_>, _>>()?,
+        )),
+        TableConstraint::Unique { columns } => Ok(TableConstraintDef::Unique(
+            columns
+                .iter()
+                .map(lower_indexed_key)
+                .collect::<Result<Vec<_>, _>>()?,
+        )),
+        TableConstraint::Check(expr) => Ok(TableConstraintDef::Check(expr_to_sql_text(expr)?)),
+        TableConstraint::ForeignKey { columns, references } => Ok(TableConstraintDef::ForeignKey {
+            columns: columns.clone(),
+            references: lower_foreign_key_ref(references),
+        }),
+        TableConstraint::Named { name, inner } => Ok(TableConstraintDef::Named {
+            name: name.clone(),
+            inner: Box::new(lower_table_constraint(inner)?),
+        }),
+    }
 }
 
 fn lower_index_key(indexed: &IndexedColumn) -> Result<(String, bool, bool, Option<String>), LowerError> {
@@ -237,6 +374,53 @@ fn expr_to_sql_text(expr: &SqlExpr) -> Result<String, LowerError> {
             expr_to_sql_text(expr)?,
             if *negated { "NOT " } else { "" }
         )),
+        SqlExpr::Unary { op, expr } => {
+            let inner = expr_to_sql_text(expr)?;
+            let text = match op {
+                SqlUnaryOp::Not => format!("NOT ({inner})"),
+                SqlUnaryOp::Neg => format!("-({inner})"),
+                SqlUnaryOp::Pos => format!("+({inner})"),
+                SqlUnaryOp::BitNot => format!("~({inner})"),
+            };
+            Ok(text)
+        }
+        SqlExpr::Function(function) => {
+            let mut args = Vec::with_capacity(function.args.len());
+            for arg in &function.args {
+                match arg {
+                    jawnql_sql_parser::FunctionArg::Expr(expr) => args.push(expr_to_sql_text(expr)?),
+                    jawnql_sql_parser::FunctionArg::Star => args.push("*".to_string()),
+                }
+            }
+            let distinct = if function.distinct { "DISTINCT " } else { "" };
+            Ok(format!("{}({distinct}{})", function.name, args.join(", ")))
+        }
+        SqlExpr::Collate { expr, collation } => {
+            Ok(format!("{} COLLATE {collation}", expr_to_sql_text(expr)?))
+        }
+        SqlExpr::Case {
+            operand,
+            whens,
+            else_expr,
+        } => {
+            let mut text = "CASE".to_string();
+            if let Some(operand) = operand {
+                text.push(' ');
+                text.push_str(&expr_to_sql_text(operand)?);
+            }
+            for (when, then) in whens {
+                text.push_str(" WHEN ");
+                text.push_str(&expr_to_sql_text(when)?);
+                text.push_str(" THEN ");
+                text.push_str(&expr_to_sql_text(then)?);
+            }
+            if let Some(else_expr) = else_expr {
+                text.push_str(" ELSE ");
+                text.push_str(&expr_to_sql_text(else_expr)?);
+            }
+            text.push_str(" END");
+            Ok(text)
+        }
         _ => Err(unsupported("expression index/partial predicate form")),
     }
 }
@@ -1150,10 +1334,103 @@ mod tests {
     }
 
     #[test]
-    fn ddl_rejects_unsupported_constraints() {
+    fn lowers_ddl_options_and_column_and_table_constraints() {
         let mut catalog = Catalog::new();
-        let statement = parse_statement("create table items (a integer primary key)").unwrap();
-        assert!(apply_ddl(&mut catalog, &statement).is_err());
+        let statement = parse_statement(
+            "create table items (a integer primary key autoincrement, b text not null unique collate nocase default 'x' check (length(b) > 0) references other(a) on delete cascade, c text generated always as (b || '!') stored)",
+        )
+        .unwrap();
+        apply_ddl(&mut catalog, &statement).unwrap();
+        let a = catalog.column_constraints("items", "a").unwrap();
+        assert!(a.primary_key && a.autoincrement);
+        let b = catalog.column_constraints("items", "b").unwrap();
+        assert!(b.unique);
+        assert_eq!(b.default.as_deref(), Some("'x'"));
+        assert_eq!(b.collate.as_deref(), Some("nocase"));
+        assert_eq!(b.check.as_deref(), Some("length(b) > 0"));
+        let reference = b.references.as_ref().unwrap();
+        assert_eq!(reference.table, "other");
+        assert_eq!(reference.columns, vec!["a"]);
+        assert_eq!(reference.on_delete.as_deref(), Some("CASCADE"));
+        let c = catalog.column_constraints("items", "c").unwrap();
+        assert_eq!(c.generated.as_ref().unwrap().expr, "b || '!'");
+        assert!(c.generated.as_ref().unwrap().stored);
+        assert!(!catalog.table("items").unwrap().columns[1].nullable);
+
+        let mut table_level = Catalog::new();
+        let statement = parse_statement(
+            "create table pairs (a integer, b text, c integer, primary key (a, b collate nocase desc), unique (b), check (c >= 0), foreign key (a, c) references other (x, y) on update set null, constraint named_chk check (a <> c))",
+        )
+        .unwrap();
+        apply_ddl(&mut table_level, &statement).unwrap();
+        assert_eq!(table_level.table_constraints("pairs").len(), 5);
+        assert!(matches!(
+            &table_level.table_constraints("pairs")[0],
+            TableConstraintDef::PrimaryKey(keys)
+                if keys.len() == 2 && keys[1].collate.as_deref() == Some("nocase") && keys[1].descending
+        ));
+        assert!(matches!(
+            &table_level.table_constraints("pairs")[3],
+            TableConstraintDef::ForeignKey { columns, references }
+                if columns == &vec!["a".to_string(), "c".to_string()]
+                    && references.on_update.as_deref() == Some("SET NULL")
+        ));
+        assert!(matches!(
+            &table_level.table_constraints("pairs")[4],
+            TableConstraintDef::Named { name, .. } if name == "named_chk"
+        ));
+
+        let mut options = Catalog::new();
+        let statement = parse_statement(
+            "create temp table scratch (id integer primary key, body text) without rowid, strict",
+        )
+        .unwrap();
+        apply_ddl(&mut options, &statement).unwrap();
+        let stored = options.table_options("scratch");
+        assert!(stored.temporary && stored.without_rowid && stored.strict);
+        assert!(!options.table("scratch").unwrap().columns[0].nullable);
+
+        let statement = parse_statement("create table kv (k text primary key, v any) strict").unwrap();
+        apply_ddl(&mut options, &statement).unwrap();
+        assert!(options.table_options("kv").strict);
+    }
+
+    #[test]
+    fn ddl_refuses_invalid_constraint_shapes_like_sqlite() {
+        let mut catalog = Catalog::new();
+        for sql in [
+            "create table bad (a varchar(20)) strict",
+            "create table bad (a varchar(20) primary key) without rowid, strict",
+            "create table bad (a integer, b integer, primary key (a), primary key (b))",
+            "create table bad (a integer primary key, primary key (a))",
+            "create table bad (a text primary key autoincrement)",
+            "create table bad (a integer, primary key (missing))",
+        ] {
+            let statement = parse_statement(sql).unwrap();
+            assert!(
+                matches!(apply_ddl(&mut catalog, &statement), Err(LowerError::Unsupported(_))),
+                "{sql} should be refused"
+            );
+        }
+        let create = parse_statement("create table items (a integer)").unwrap();
+        apply_ddl(&mut catalog, &create).unwrap();
+        for sql in [
+            "alter table items add column b integer primary key",
+            "alter table items add column b integer unique",
+            "alter table items add column b integer not null",
+        ] {
+            let statement = parse_statement(sql).unwrap();
+            assert!(
+                matches!(apply_ddl(&mut catalog, &statement), Err(LowerError::Unsupported(_))),
+                "{sql} should be refused"
+            );
+        }
+        let ok = parse_statement("alter table items add column b integer not null default 1").unwrap();
+        apply_ddl(&mut catalog, &ok).unwrap();
+        assert_eq!(
+            catalog.column_constraints("items", "b").unwrap().default.as_deref(),
+            Some("1")
+        );
     }
 
     #[test]
