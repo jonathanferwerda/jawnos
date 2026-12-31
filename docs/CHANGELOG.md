@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8227 - personal messages: notify the first message on an empty board, fix chat log empty state
 - v0.1.8226 - utility controller (F14): compact cached-schedule tick, cached adopt, Perl status arithmetic
 - v0.1.8225 - teams feedback 00000002: fail-fast assign to non-member, MCP peasant return/remove member required, one team per agent, claim stray slice cleanup, doc_append helper (Jawn-Job: 00000959)
 - v0.1.8224 - jawnql S3: slice 3 acceptance audit and closeout note with filed gap jobs Audits job 00000703/00000785 acceptance on origin/working, pins the audit and scorecard row in t/jawnql-planner.t, and files gap jobs 00000962 (latency parity), 00000963 (ALTER RENAME/DROP COLUMN), 00000964 (DataQuery IR). 785/703 stay open; job 00000942 closes. Jawn-Job: 00000942

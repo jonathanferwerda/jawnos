@@ -2358,6 +2358,12 @@ sub intelligence_person_message_tick {
 			return { ok => 1, seeded => 1, sent => 0 };
 		}
 		$notified = '00000000';
+		# Persist the empty mark so the first personal message that arrives
+		# later is notified instead of being seeded as history.
+		if (!$max) {
+			$state->{'notified'} = $notified;
+			$_person_state_write->($dir, $state);
+		}
 	}
 	my $cut = ($notified =~ /^\d+$/) ? int($notified) : 0;
 	my @new = sort { ($a->{'id'} + 0) <=> ($b->{'id'} + 0) }

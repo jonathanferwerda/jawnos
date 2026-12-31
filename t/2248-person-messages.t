@@ -109,6 +109,20 @@ like($notes[0][0]{'dedupe'}, qr/person-message-00000006/, 'the notification is d
 my $tick2 = subs::intelligence_person_message_tick(dir => $ac, name => 'Marie', notify => sub { push @notes, [@_]; 1 });
 is($tick2->{'sent'}, 0, 'a second tick does not notify the same message again');
 
+# A fresh board with no messages persists an empty notified mark, so the first
+# personal message that arrives later is notified instead of seeded as history.
+my $fresh = "$tmp/fresh/agent-claims";
+make_path("$fresh/messages");
+my $fseed = subs::intelligence_person_message_tick(dir => $fresh, name => 'Marie', notify => sub { push @notes, [@_]; 1 });
+ok($fseed->{'ok'}, 'the empty board tick runs');
+is($fseed->{'sent'}, 0, 'an empty board sends nothing');
+put_file("$fresh/messages/00000001.json", $JSON->encode({
+	id => '00000001', from => 'agent-a', to => 'me', person => 1,
+	text => 'first note', time => 1005,
+}));
+my $ffirst = subs::intelligence_person_message_tick(dir => $fresh, name => 'Marie', notify => sub { push @notes, [@_]; 1 });
+is($ffirst->{'sent'}, 1, 'the first personal message on a fresh board is notified');
+
 # ---- team mailbox marks a note to the person --------------------------------
 my $common = "$tmp/common";
 mkdir $common;
@@ -170,6 +184,7 @@ like($js, qr/function ideClaimMessageMarkSeen\b/, 'the seen marker exists');
 like($js, qr{/manager/intelligence/claims/person/messages}, 'the JS reads the person messages');
 like($js, qr{/manager/intelligence/claims/person/messages/seen}, 'the JS marks the person messages seen');
 like($js, qr/function ideClaimMessagePaintBadge\b/, 'the badge painter exists');
+like($js, qr/\Q.prop('hidden', messages.length > 0)\E/, 'the chat log empty state toggles hidden as a boolean property');
 my $help = slurp("$root/perl/help/topics_apps.pl");
 like($help, qr/'No messages from agents yet\.'/, 'the help controls name the chat log empty state');
 like($help, qr/'Messages'/, 'the help controls name the Messages log');

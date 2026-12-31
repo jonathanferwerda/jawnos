@@ -3680,7 +3680,7 @@ function ideClaimMessageLogPaint(box, data) {
 		var bubble = $('<div class="ide_claim_message_bubble"></div>').toggleClass('is_out', out);
 		bubble.attr('data-message-id', m.id || '');
 		var head = $('<div class="ide_claim_message_bubble_head"></div>');
-		head.append($('<b></b>').text(out ? (name || m.from_name || ideAgentT('You')) : (m.from_name || m.from || '?')));
+		head.append($('<b></b>').text(out ? (name || ideAgentT('You')) : (m.from_name || m.from || '?')));
 		var when = ideClaimMessageWhen(m.time);
 		if (when) { head.append($('<span></span>').text(when)); }
 		var prio = String(m.priority || 'normal');
@@ -3691,7 +3691,7 @@ function ideClaimMessageLogPaint(box, data) {
 		bubble.append($('<div class="ide_claim_message_bubble_text"></div>').text(String(m.text || '')));
 		list.append(bubble);
 	}
-	box.find('.ide_claim_message_log_empty').attr('hidden', messages.length ? true : false);
+	box.find('.ide_claim_message_log_empty').prop('hidden', messages.length > 0);
 	if (listEl && (!data || !data.keepScroll || nearBottom)) { listEl.scrollTop = listEl.scrollHeight; }
 	if (data && data.unread !== undefined) { ideClaimMessagePaintBadge(data.unread); }
 }
