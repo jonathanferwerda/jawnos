@@ -82,6 +82,8 @@ use constant MAX_PAYLOAD      => 16 * 1024 * 1024;
 use constant {
     JAWNCODE_WIRE_VERSION => 1,
     JAWNCODE_LOOKUP       => 1,
+    JAWNCODE_READ         => 2,
+    JAWNCODE_PROGRAM      => 3,
     FLAG_SURFACE          => 0b0001,
     FLAG_APP              => 0b0010,
     FLAG_VECTOR           => 0b0100,
@@ -296,6 +298,241 @@ sub _decode_jawncode_reply {
         canonical => $canonical,
         ir        => $ir,
     };
+}
+
+# --- Opcode::Jawncode read (2) and program (3) bodies (jawncode_wire.rs) ---
+# Read request:  u8 version=1 | u8 op=2 | u16 query | u8 flags |
+#                [u16 surface] [u16 app] | u32 limit
+# Read reply:    u32 count | { u16 name | u16 ir } *
+# Program request: u8 version=1 | u8 op=3 | u16 source | u8 flags |
+#                  [i64 now_ms] [u16 place]
+# Program reply:  u32 count | { u16 name | u16 value | u16 effect |
+#                  u8 fingerprint | u32 calls | { u16 capability | u16 effect |
+#                  u16 group | u8 fingerprint | u8 has_bind [u16 bind] |
+#                  u32 args | { u16 slot | u16 value } * } * } *
+
+sub _encode_jawncode_read {
+    my ($request) = @_;
+    my %req = ref $request eq 'HASH' ? %$request : (query => $request);
+    my $query = defined $req{'query'} && !ref $req{'query'} ? "$req{'query'}" : '';
+    my $surface = (defined $req{'surface'} && !ref $req{'surface'} && length "$req{'surface'}")
+        ? "$req{'surface'}" : undef;
+    my $app = (defined $req{'app'} && !ref $req{'app'} && length "$req{'app'}")
+        ? "$req{'app'}" : undef;
+    my $flags = 0;
+    $flags |= FLAG_SURFACE if defined $surface;
+    $flags |= FLAG_APP     if defined $app;
+    my $limit = $req{'limit'};
+    $limit = 5 unless defined $limit && !ref $limit && $limit =~ /^\d+$/ && $limit >= 1;
+    $limit = 0xFFFFFFFF if $limit > 0xFFFFFFFF;
+    my $body = pack('C C', JAWNCODE_WIRE_VERSION, JAWNCODE_READ)
+        . _wire_u16_str($query, 'query') . pack('C', $flags);
+    $body .= _wire_u16_str($surface, 'surface') if defined $surface;
+    $body .= _wire_u16_str($app, 'app') if defined $app;
+    return $body . pack('V', $limit);
+}
+
+sub _decode_jawncode_read {
+    my ($body) = @_;
+    $body = '' unless defined $body;
+    die "SVC_BAD_FRAME: empty jawncode body\n" unless length $body;
+    my $version = ord(substr($body, 0, 1));
+    die "SVC_UNSUPPORTED: jawncode body version $version is not supported\n"
+        if $version != JAWNCODE_WIRE_VERSION;
+    die "SVC_BAD_FRAME: short jawncode body\n" if length($body) < 2;
+    my $op = ord(substr($body, 1, 1));
+    die "SVC_BAD_FRAME: unknown jawncode op $op\n" if $op != JAWNCODE_READ;
+    my $at = 2;
+    my $query = _wire_get_str($body, \$at, 'query');
+    die "SVC_BAD_FRAME: short jawncode flags\n" if $at >= length $body;
+    my $flags = ord(substr($body, $at, 1));
+    $at += 1;
+    die "SVC_BAD_FRAME: unknown jawncode read flags $flags\n"
+        if $flags & ~(FLAG_SURFACE | FLAG_APP);
+    my $surface = ($flags & FLAG_SURFACE) ? _wire_get_str($body, \$at, 'surface') : undef;
+    my $app = ($flags & FLAG_APP) ? _wire_get_str($body, \$at, 'app') : undef;
+    die "SVC_BAD_FRAME: short jawncode limit\n" if $at + 4 > length $body;
+    my ($limit) = unpack('V', substr($body, $at, 4));
+    $at += 4;
+    die "SVC_BAD_FRAME: jawncode body has trailing bytes\n" if $at != length $body;
+    return { query => $query, surface => $surface, app => $app, limit => $limit };
+}
+
+sub _encode_jawncode_read_reply {
+    my ($rows) = @_;
+    $rows = [] unless ref $rows eq 'ARRAY';
+    my $out = pack('V', scalar @$rows);
+    foreach my $row (@$rows) {
+        $row = {} unless ref $row eq 'HASH';
+        $out .= _wire_u16_str($row->{'name'} // '', 'read name')
+            . _wire_u16_str($row->{'ir'} // '', 'read ir');
+    }
+    return $out;
+}
+
+sub _decode_jawncode_read_reply {
+    my ($body) = @_;
+    $body = '' unless defined $body;
+    die "SVC_BAD_FRAME: short jawncode read reply\n" if length($body) < 4;
+    my ($count) = unpack('V', substr($body, 0, 4));
+    my $at = 4;
+    my @rows;
+    for (1 .. $count) {
+        my $name = _wire_get_str($body, \$at, 'read name');
+        my $ir = _wire_get_str($body, \$at, 'read ir');
+        push @rows, { name => $name, ir => $ir };
+    }
+    die "SVC_BAD_FRAME: jawncode read reply has trailing bytes\n"
+        if $at != length $body;
+    return \@rows;
+}
+
+sub _encode_jawncode_program {
+    my ($request) = @_;
+    my %req = ref $request eq 'HASH' ? %$request : (source => $request);
+    my $source = defined $req{'source'} && !ref $req{'source'} ? "$req{'source'}" : '';
+    my $now = $req{'now_ms'};
+    $now = undef unless defined $now && !ref $now && $now =~ /^-?\d+$/;
+    $now = int($now) if defined $now;
+    my $place = (defined $req{'place'} && !ref $req{'place'} && length "$req{'place'}")
+        ? "$req{'place'}" : undef;
+    my $flags = 0;
+    $flags |= 0b0010 if defined $place;
+    $flags |= 0b0001 if defined $now;
+    my $body = pack('C C', JAWNCODE_WIRE_VERSION, JAWNCODE_PROGRAM)
+        . _wire_u16_str($source, 'program source') . pack('C', $flags);
+    $body .= pack('q<', $now) if defined $now;
+    $body .= _wire_u16_str($place, 'program place') if defined $place;
+    return $body;
+}
+
+sub _decode_jawncode_program {
+    my ($body) = @_;
+    $body = '' unless defined $body;
+    die "SVC_BAD_FRAME: empty jawncode body\n" unless length $body;
+    my $version = ord(substr($body, 0, 1));
+    die "SVC_UNSUPPORTED: jawncode body version $version is not supported\n"
+        if $version != JAWNCODE_WIRE_VERSION;
+    die "SVC_BAD_FRAME: short jawncode body\n" if length($body) < 2;
+    my $op = ord(substr($body, 1, 1));
+    die "SVC_BAD_FRAME: unknown jawncode op $op\n" if $op != JAWNCODE_PROGRAM;
+    my $at = 2;
+    my $source = _wire_get_str($body, \$at, 'program source');
+    die "SVC_BAD_FRAME: short jawncode flags\n" if $at >= length $body;
+    my $flags = ord(substr($body, $at, 1));
+    $at += 1;
+    die "SVC_BAD_FRAME: unknown jawncode program flags $flags\n" if $flags & ~0b0011;
+    my $now_ms;
+    if ($flags & 0b0001) {
+        die "SVC_BAD_FRAME: short jawncode program now\n" if $at + 8 > length $body;
+        ($now_ms) = unpack('q<', substr($body, $at, 8));
+        $at += 8;
+    }
+    my $place = ($flags & 0b0010) ? _wire_get_str($body, \$at, 'program place') : undef;
+    die "SVC_BAD_FRAME: jawncode body has trailing bytes\n" if $at != length $body;
+    return { source => $source, now_ms => $now_ms, place => $place };
+}
+
+sub _encode_jawncode_program_reply {
+    my ($results) = @_;
+    $results = [] unless ref $results eq 'ARRAY';
+    my $out = pack('V', scalar @$results);
+    foreach my $result (@$results) {
+        $result = {} unless ref $result eq 'HASH';
+        my $calls = ref $result->{'calls'} eq 'ARRAY' ? $result->{'calls'} : [];
+        $out .= _wire_u16_str($result->{'name'} // '', 'program name')
+            . _wire_u16_str($result->{'value'} // '', 'program value')
+            . _wire_u16_str($result->{'effect'} // '', 'program effect')
+            . pack('C', $result->{'fingerprint'} ? 1 : 0)
+            . pack('V', scalar @$calls);
+        foreach my $call (@$calls) {
+            $call = {} unless ref $call eq 'HASH';
+            my $args = ref $call->{'args'} eq 'ARRAY' ? $call->{'args'} : [];
+            $out .= _wire_u16_str($call->{'capability'} // '', 'call capability')
+                . _wire_u16_str($call->{'effect'} // '', 'call effect')
+                . _wire_u16_str($call->{'group'} // '', 'call group')
+                . pack('C', $call->{'fingerprint'} ? 1 : 0);
+            if (defined $call->{'bind'} && !ref $call->{'bind'} && length "$call->{'bind'}") {
+                $out .= pack('C', 1) . _wire_u16_str($call->{'bind'}, 'call bind');
+            }
+            else {
+                $out .= pack('C', 0);
+            }
+            $out .= pack('V', scalar @$args);
+            foreach my $pair (@$args) {
+                my ($slot, $value) = ref $pair eq 'ARRAY' ? @$pair : ('', '');
+                $out .= _wire_u16_str($slot // '', 'call arg slot')
+                    . _wire_u16_str($value // '', 'call arg value');
+            }
+        }
+    }
+    return $out;
+}
+
+sub _decode_jawncode_program_reply {
+    my ($body) = @_;
+    $body = '' unless defined $body;
+    die "SVC_BAD_FRAME: short jawncode program reply\n" if length($body) < 4;
+    my ($count) = unpack('V', substr($body, 0, 4));
+    my $at = 4;
+    my @results;
+    for (1 .. $count) {
+        my $name = _wire_get_str($body, \$at, 'program name');
+        my $value = _wire_get_str($body, \$at, 'program value');
+        my $effect = _wire_get_str($body, \$at, 'program effect');
+        die "SVC_BAD_FRAME: short jawncode program fingerprint\n" if $at >= length $body;
+        my $fingerprint = ord(substr($body, $at, 1)) != 0 ? 1 : 0;
+        $at += 1;
+        die "SVC_BAD_FRAME: short jawncode program calls\n" if $at + 4 > length $body;
+        my ($call_count) = unpack('V', substr($body, $at, 4));
+        $at += 4;
+        my @calls;
+        for (1 .. $call_count) {
+            my $capability = _wire_get_str($body, \$at, 'call capability');
+            my $ceffect = _wire_get_str($body, \$at, 'call effect');
+            my $group = _wire_get_str($body, \$at, 'call group');
+            die "SVC_BAD_FRAME: short jawncode call fingerprint\n" if $at >= length $body;
+            my $cfp = ord(substr($body, $at, 1)) != 0 ? 1 : 0;
+            $at += 1;
+            die "SVC_BAD_FRAME: short jawncode call bind flag\n" if $at >= length $body;
+            my $has_bind = ord(substr($body, $at, 1));
+            $at += 1;
+            my $bind;
+            if ($has_bind == 1) {
+                $bind = _wire_get_str($body, \$at, 'call bind');
+            }
+            elsif ($has_bind != 0) {
+                die "SVC_BAD_FRAME: bad jawncode call bind flag $has_bind\n";
+            }
+            die "SVC_BAD_FRAME: short jawncode call args\n" if $at + 4 > length $body;
+            my ($arg_count) = unpack('V', substr($body, $at, 4));
+            $at += 4;
+            my @args;
+            for (1 .. $arg_count) {
+                my $slot = _wire_get_str($body, \$at, 'call arg slot');
+                my $avalue = _wire_get_str($body, \$at, 'call arg value');
+                push @args, [ $slot, $avalue ];
+            }
+            push @calls, {
+                capability  => $capability,
+                effect      => $ceffect,
+                group       => $group,
+                fingerprint => $cfp,
+                bind        => $bind,
+                args        => \@args,
+            };
+        }
+        push @results, {
+            name        => $name,
+            value       => $value,
+            effect      => $effect,
+            fingerprint => $fingerprint,
+            calls       => \@calls,
+        };
+    }
+    die "SVC_BAD_FRAME: jawncode program reply has trailing bytes\n"
+        if $at != length $body;
+    return \@results;
 }
 
 sub _authenticated_body {
@@ -614,6 +851,32 @@ sub jawnql_jawncode_lookup {
     };
     die _svc_text_on($self, $@) . "\n" if $@;
     return DBD::JawnQL::_decode_jawncode_reply($payload);
+}
+
+# Read-plan execution (op 2): request hashref { query, surface, app, limit };
+# returns the decoded arrayref of { name, ir } rows.
+sub jawnql_jawncode_read {
+    my ($self, $request) = @_;
+    my $priv = _priv_of($self);
+    my $body = DBD::JawnQL::_encode_jawncode_read($request);
+    my $payload = eval {
+        DBD::JawnQL::_authenticated_request_on($priv, DBD::JawnQL::OP_JAWNCODE(), $body);
+    };
+    die _svc_text_on($self, $@) . "\n" if $@;
+    return DBD::JawnQL::_decode_jawncode_read_reply($payload);
+}
+
+# Program run (op 3): request hashref { source, now_ms, place }; returns the
+# decoded arrayref of { name, value, effect, fingerprint, calls }.
+sub jawnql_jawncode_program {
+    my ($self, $request) = @_;
+    my $priv = _priv_of($self);
+    my $body = DBD::JawnQL::_encode_jawncode_program($request);
+    my $payload = eval {
+        DBD::JawnQL::_authenticated_request_on($priv, DBD::JawnQL::OP_JAWNCODE(), $body);
+    };
+    die _svc_text_on($self, $@) . "\n" if $@;
+    return DBD::JawnQL::_decode_jawncode_program_reply($payload);
 }
 
 # SQL statement bodies are not wired on the service yet (query-core IR

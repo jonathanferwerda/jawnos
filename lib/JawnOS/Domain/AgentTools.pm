@@ -2683,6 +2683,231 @@ sub jawncode_service_socket_lookup {
 	};
 }
 
+# Opcode::Jawncode read plan (op 2) over the local socket; undef when no
+# socket is configured or the service declines/errors so the local snapshot
+# can answer.
+sub jawncode_service_read {
+	my ($query, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $socket = defined $JAWNCODE_SERVICE_SOCKET
+		? "$JAWNCODE_SERVICE_SOCKET" : &jawncode_service_socket_path();
+	return undef unless defined $socket && length $socket;
+	my $limit = $opts->{'limit'};
+	$limit = 5 unless defined $limit && !ref $limit && $limit =~ /^\d+$/ && $limit >= 1;
+	my $request = {
+		query   => defined $query && !ref $query ? "$query" : '',
+		surface => defined $opts->{'surface'} && !ref $opts->{'surface'} ? "$opts->{'surface'}" : '',
+		app     => defined $opts->{'app'} && !ref $opts->{'app'} ? "$opts->{'app'}" : '',
+		limit   => $limit,
+	};
+	my $rows = eval {
+		my $dbh = &_jawncode_service_conn($socket);
+		$dbh->func($request, 'jawnql_jawncode_read');
+	};
+	if ($@) {
+		&_jawncode_service_conn_drop();
+		return undef;
+	}
+	return undef unless ref $rows eq 'ARRAY';
+	return { ok => 1, rows => $rows, service => 1 };
+}
+
+# Opcode::Jawncode program run (op 3) over the local socket; undef when no
+# socket is configured or the service declines/errors so the local VM
+# fallback can answer.
+sub jawncode_service_program {
+	my ($source, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $socket = defined $JAWNCODE_SERVICE_SOCKET
+		? "$JAWNCODE_SERVICE_SOCKET" : &jawncode_service_socket_path();
+	return undef unless defined $socket && length $socket;
+	my $request = {
+		source => defined $source && !ref $source ? "$source" : '',
+	};
+	$request->{'now_ms'} = int($opts->{'now_ms'})
+		if defined $opts->{'now_ms'} && !ref $opts->{'now_ms'} && $opts->{'now_ms'} =~ /^-?\d+$/;
+	$request->{'place'} = "$opts->{'place'}"
+		if defined $opts->{'place'} && !ref $opts->{'place'} && length "$opts->{'place'}";
+	my $results = eval {
+		my $dbh = &_jawncode_service_conn($socket);
+		$dbh->func($request, 'jawnql_jawncode_program');
+	};
+	if ($@) {
+		&_jawncode_service_conn_drop();
+		return undef;
+	}
+	return undef unless ref $results eq 'ARRAY';
+	return { ok => 1, results => $results, service => 1 };
+}
+
+# Local fallback for the read-plan op: search the local snapshot and carry
+# each capability's compiled bundle (canonical JSON) as its ir (service => 0).
+sub jawncode_index_read {
+	my ($query, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $service = &jawncode_service_read($query, $opts);
+	return $service if ref $service eq 'HASH';
+	my $limit = $opts->{'limit'};
+	$limit = 5 unless defined $limit && !ref $limit && $limit =~ /^\d+$/ && $limit >= 1;
+	$limit = 50 if $limit > 50;
+	my $terms = &jawncode_index_terms($query);
+	my $rows = &jawncode_index_search($terms, {
+		%$opts, limit => $limit, no_service => 1,
+	});
+	my @out;
+	foreach my $row (@{ ref $rows eq 'ARRAY' ? $rows : [] }) {
+		next unless ref $row eq 'HASH';
+		my $name = $row->{'name'} // '';
+		next if ref $name || !length $name;
+		my $full = &jawncode_index_get($name);
+		my $ir = '';
+		if (ref $full eq 'HASH') {
+			if (defined $full->{'ir'} && !ref $full->{'ir'}) {
+				$ir = "$full->{'ir'}";
+			}
+			elsif (ref $full->{'compiled'} eq 'HASH') {
+				$ir = JSON::PP->new->canonical->encode($full->{'compiled'});
+			}
+			elsif (defined $full->{'source'} && !ref $full->{'source'}) {
+				$ir = "$full->{'source'}";
+			}
+		}
+		push @out, { name => $name, ir => $ir };
+	}
+	return { ok => 1, rows => \@out, service => 0 };
+}
+
+# Local program VM fallback: compile the source with CapabilityLang and run
+# each program's calls against the compiled capabilities (mirroring the
+# service's lowered run_program: when gate, let bindings, fallback/optional/
+# retry). Returns undef when the source does not compile.
+sub _jawncode_local_program_run {
+	my ($source, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	return undef unless defined $source && !ref $source && length $source;
+	my $compiled = eval { &subs::capability_lang_compile($source) };
+	return undef unless ref $compiled eq 'HASH';
+	return undef if ref $compiled->{'errors'} eq 'ARRAY' && @{ $compiled->{'errors'} };
+	my %caps;
+	foreach my $cap (@{ ref $compiled->{'capabilities'} eq 'ARRAY' ? $compiled->{'capabilities'} : [] }) {
+		next unless ref $cap eq 'HASH';
+		my $name = $cap->{'name'} // '';
+		$caps{$name} = $cap if !ref $name && length $name;
+	}
+	my %ctx;
+	$ctx{'now'} = 0 + $opts->{'now_ms'}
+		if defined $opts->{'now_ms'} && !ref $opts->{'now_ms'} && $opts->{'now_ms'} =~ /^-?\d+$/;
+	$ctx{'place'} = "$opts->{'place'}"
+		if defined $opts->{'place'} && !ref $opts->{'place'} && length "$opts->{'place'}";
+	my @results;
+	foreach my $prog (@{ ref $compiled->{'programs'} eq 'ARRAY' ? $compiled->{'programs'} : [] }) {
+		next unless ref $prog eq 'HASH';
+		my @calls;
+		my $gate = 1;
+		if (defined $prog->{'when'} && eval { defined &subs::jawncode_vm_condition_ok }) {
+			$gate = eval { &subs::jawncode_vm_condition_ok($prog->{'when'}, \%ctx) } ? 1 : 0;
+		}
+		my ($ok, $value) = (1, 'nil');
+		if ($gate) {
+			my %bound;
+			($ok, $value) = &_jawncode_local_program_steps($prog->{'steps'}, \%caps, \%bound, \@calls);
+		}
+		return undef unless $ok;
+		push @results, {
+			name        => $prog->{'name'} // '',
+			value       => defined $value ? "$value" : 'nil',
+			effect      => $prog->{'effect'} // 'read',
+			fingerprint => $prog->{'fingerprint'} ? 1 : 0,
+			calls       => \@calls,
+		};
+	}
+	return { ok => 1, results => \@results, service => 0 };
+}
+
+sub _jawncode_local_program_steps {
+	my ($steps, $caps, $bound, $calls) = @_;
+	my $last = 'nil';
+	foreach my $step (@{ ref $steps eq 'ARRAY' ? $steps : [] }) {
+		my ($ok, $value) = &_jawncode_local_program_step($step, $caps, $bound, $calls);
+		return (0, $value) unless $ok;
+		$last = $value;
+	}
+	return (1, $last);
+}
+
+sub _jawncode_local_program_step {
+	my ($step, $caps, $bound, $calls) = @_;
+	return (0, 'bad_step') unless ref $step eq 'HASH';
+	my $kind = $step->{'kind'} // '';
+	if ($kind eq 'fallback') {
+		my $last = 'fallback had no branch';
+		foreach my $branch (@{ ref $step->{'steps'} eq 'ARRAY' ? $step->{'steps'} : [] }) {
+			my ($ok, $value) = &_jawncode_local_program_step($branch, $caps, $bound, $calls);
+			return (1, $value) if $ok;
+			$last = $value;
+		}
+		return (0, $last);
+	}
+	if ($kind eq 'optional') {
+		my ($ok, $value) = &_jawncode_local_program_step($step->{'step'}, $caps, $bound, $calls);
+		return $ok ? (1, $value) : (1, 'nil');
+	}
+	if ($kind eq 'retry') {
+		my $attempts = $step->{'attempts'};
+		$attempts = 1 unless defined $attempts && !ref $attempts && $attempts =~ /^\d+$/ && $attempts >= 1;
+		my $last = 'retry exhausted';
+		for (1 .. $attempts) {
+			my ($ok, $value) = &_jawncode_local_program_step($step->{'step'}, $caps, $bound, $calls);
+			return (1, $value) if $ok;
+			$last = $value;
+		}
+		return (0, $last);
+	}
+	my $cap_name = $step->{'capability'} // '';
+	my $cap = !ref $cap_name ? $caps->{$cap_name} : undef;
+	return (0, "unknown_capability:$cap_name") unless ref $cap eq 'HASH';
+	my $args = ref $step->{'args'} eq 'HASH' ? $step->{'args'} : {};
+	my @resolved;
+	foreach my $slot (sort keys %$args) {
+		my $arg = $args->{$slot};
+		my $value;
+		if (ref $arg eq 'HASH' && defined $arg->{'result'} && !ref $arg->{'result'}) {
+			return (0, "missing_result:$arg->{'result'}")
+				unless exists $bound->{$arg->{'result'}};
+			$value = $bound->{$arg->{'result'}};
+		}
+		else {
+			$value = $arg;
+		}
+		$value = defined $value && !ref $value ? "$value" : '';
+		push @resolved, [ $slot, $value ];
+	}
+	my $ir = JSON::PP->new->canonical->encode($cap);
+	push @$calls, {
+		capability  => $cap_name,
+		effect      => $step->{'effect'} // 'read',
+		group       => $step->{'group'} // 'records',
+		fingerprint => $step->{'fingerprint'} ? 1 : 0,
+		bind        => (defined $step->{'bind'} && !ref $step->{'bind'} && length "$step->{'bind'}")
+			? "$step->{'bind'}" : undef,
+		args        => \@resolved,
+	};
+	if (defined $step->{'bind'} && !ref $step->{'bind'} && length "$step->{'bind'}") {
+		$bound->{$step->{'bind'}} = $ir;
+	}
+	return (1, $ir);
+}
+
+# Program run entry point: Opcode::Jawncode op 3 over the socket, falling back
+# to the local compiled-program VM when the socket is absent or declines.
+sub jawncode_index_program {
+	my ($source, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $service = &jawncode_service_program($source, $opts);
+	return $service if ref $service eq 'HASH';
+	return &_jawncode_local_program_run($source, $opts);
+}
+
 sub jawncode_service_lookup_get {
 	return $JAWNCODE_SERVICE_LOOKUP if ref $JAWNCODE_SERVICE_LOOKUP eq 'CODE';
 	&jawncode_service_socket_install();

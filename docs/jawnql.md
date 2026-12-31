@@ -621,6 +621,28 @@ also falls back because the wire reply carries one hit).
 `t/jawnql-jawncode.t` pins the bridge install, the socket lookup and every
 fallback.
 
+**Slice 13 Perl jawncode read/program wire ops (2026-12-31, job 00001037).**
+`lib/DBD/JawnQL.pm` adds the `JAWNCODE_READ = 2` and `JAWNCODE_PROGRAM = 3`
+bodies from `jawncode_wire.rs`: `_encode_jawncode_read`/`_decode_jawncode_read`
+(`[u8 version=1][u8 op=2][u16 query][u8 flags][optional surface/app][u32 limit]`),
+`_encode_jawncode_read_reply`/`_decode_jawncode_read_reply` (`[u32 count]` then
+`name`+`ir` rows), `_encode_jawncode_program`/`_decode_jawncode_program`
+(`[u8 version=1][u8 op=3][u16 source][u8 flags][optional i64 now_ms][optional
+place]`), `_encode_jawncode_program_reply`/`_decode_jawncode_program_reply`
+(name, value, effect, fingerprint, calls with capability/effect/group/
+fingerprint/bind/args), plus the db methods `jawnql_jawncode_read` and
+`jawnql_jawncode_program`. `lib/JawnOS/Domain/AgentTools.pm` adds
+`jawncode_service_read`/`jawncode_service_program` (the `Opcode::Jawncode`
+socket calls), `jawncode_index_read` (socket read rows, local snapshot search
+get fallback with the compiled bundle as `ir`, `service => 0`) and
+`jawncode_index_program` (socket run, local `CapabilityLang` compiled-program
+VM fallback honouring `when`, `let`, fallback/optional/retry and call
+records). `lib/JawnOS/Domain/Guide.pm` exposes `guide_capability_read` and
+`guide_capability_program` as the Guide entries. `t/jawnql-dbd-skeleton.t`
+pins the read/program wire bytes/codecs and socket round-trips;
+`t/jawnql-jawncode.t` pins the socket calls, the local read and program
+fallbacks and both Guide entries.
+
 **Slice 11 Guide/voice retrieval migration (2026-12-30, job 00000889).**
 The Perl Guide/voice retrieval call sites now read through the retrieval
 seam landed in job 00000872: `semantic_scope` (Semantic.pm — the shared

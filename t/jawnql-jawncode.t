@@ -686,8 +686,11 @@ eval {
 		jawncode_service_lookup_set jawncode_service_lookup_get
 		jawncode_service_socket_install jawncode_service_socket_installed
 		jawncode_service_socket_path _jawncode_service_conn_drop
+		jawncode_service_read jawncode_service_program
+		jawncode_index_read jawncode_index_program
 		jawncode_index_terms jawncode_index_lookup_best jawncode_index_search
 		jawncode_index_get guide_capability_lookup
+		guide_capability_read guide_capability_program
 	));
 };
 is_deeply(subs::jawncode_index_terms('Count  threads, in a folder!'),
@@ -795,13 +798,30 @@ ok(!subs::jawncode_service_lookup_get(), 'the service bridge is cleared');
 				elsif ($opcode == 15) {
 					my ($sid, $tok) = unpack('Q< a16', substr($payload, 0, 24));
 					my $body = substr($payload, 24);
+					my $op = ord(substr($body, 1, 1));
 					my ($qlen) = unpack('v', substr($body, 2, 2));
 					my $q = substr($body, 4, $qlen);
+					my $str = sub { my ($t) = @_; return pack('v', length $t) . $t; };
 					if ($sid != $session || $tok ne $token) {
 						$send->(7, $id, "SVC_UNAUTHORIZED\0bad session");
 					}
 					elsif ($q eq 'boom') {
 						$send->(7, $id, "SVC_UNSUPPORTED\0jawncode unavailable");
+					}
+					elsif ($op == 2) {
+						if ($q eq 'none') {
+							$send->(6, $id, pack('V', 0));
+						}
+						else {
+							$send->(6, $id, pack('V', 1) . $str->('mailbox_count_threads')
+								. $str->('(define-capability (mailbox_count_threads))'));
+						}
+					}
+					elsif ($op == 3) {
+						my $call = $str->('a') . $str->('read') . $str->('records')
+							. pack('C', 0) . pack('C', 0) . pack('V', 0);
+						$send->(6, $id, pack('V', 1) . $str->('p') . $str->('service-ir')
+							. $str->('read') . pack('C', 0) . pack('V', 1) . $call);
 					}
 					elsif ($q eq 'none') {
 						$send->(6, $id, "\0");
@@ -851,6 +871,40 @@ ok(!subs::jawncode_service_lookup_get(), 'the service bridge is cleared');
 		'the compiled plan carries the canonical IR');
 	is($svc->{row}{'ir'}, '(define-capability (mailbox_count_threads) (ir))',
 		'the hit row carries the stored IR');
+	my $rd = subs::jawncode_service_read('count threads', { surface => 'voice', limit => 3 });
+	is(ref $rd eq 'HASH' ? $rd->{service} : undef, 1,
+		'the socket read op answers with service => 1');
+	is(ref $rd eq 'HASH' ? $rd->{rows}[0]{name} : undef, 'mailbox_count_threads',
+		'the socket read op returns the matching row');
+	is(ref $rd eq 'HASH' ? $rd->{rows}[0]{ir} : undef,
+		'(define-capability (mailbox_count_threads))', 'the socket read op carries the row IR');
+	my $ird = subs::jawncode_index_read('count threads', { surface => 'voice', limit => 3 });
+	is(ref $ird eq 'HASH' ? $ird->{service} : undef, 1,
+		'index_read prefers the socket read op');
+	my $rd_none = subs::jawncode_index_read('none', {});
+	is(ref $rd_none eq 'HASH' && $rd_none->{service} == 1
+		? scalar @{ $rd_none->{rows} || [] } : -1, 0,
+		'an empty service read answer is not a local fallback');
+	my $pr = subs::jawncode_service_program('(program p (call "a"))',
+		{ now_ms => 1700000000000, place => 'home' });
+	is(ref $pr eq 'HASH' ? $pr->{service} : undef, 1,
+		'the socket program op answers with service => 1');
+	is(ref $pr eq 'HASH' ? $pr->{results}[0]{name} : undef, 'p',
+		'the socket program op returns the program name');
+	is(ref $pr eq 'HASH' ? $pr->{results}[0]{value} : undef, 'service-ir',
+		'the socket program op returns the value text');
+	my $ipr = subs::jawncode_index_program('(program p (call "a"))', { place => 'home' });
+	is(ref $ipr eq 'HASH' ? $ipr->{service} : undef, 1,
+		'index_program prefers the socket program op');
+	my $gp = subs::guide_capability_program('(program p (call "a"))', { place => 'home' });
+	is(ref $gp eq 'HASH' ? $gp->{service} : undef, 1,
+		'guide_capability_program runs through the wired entry');
+	my $local_prog_source = '(define-capability (aa) (words "alpha") (desc "alpha")'
+		. ' (effect :read) (surfaces :guide) (slots (folder string required))'
+		. ' (does (say "one"))) (define-capability (bb) (words "beta")'
+		. ' (desc "beta") (effect :read) (surfaces :guide)'
+		. ' (slots (folder string required)) (does (say "two")))'
+		. ' (program both (call "aa" (folder "inbox")) (call "bb" (folder "inbox")))';
 	{
 		local *subs::jawncode_index_search = sub {
 			return [ { name => 'local_cap', words => 'local', desc => 'local', score => 9 } ];
@@ -873,7 +927,32 @@ ok(!subs::jawncode_service_lookup_get(), 'the service bridge is cleared');
 		is(ref $absent eq 'HASH' ? $absent->{name} : undef, 'local_cap',
 			'a missing daemon socket falls back to the local snapshot');
 		is($absent->{service}, 0, 'the local fallback with no daemon is marked local');
+		my $lrd = subs::jawncode_index_read('local words', { limit => 2 });
+		is(ref $lrd eq 'HASH' ? $lrd->{service} : undef, 0,
+			'index_read falls back to the local snapshot when the socket is missing');
+		is(ref $lrd eq 'HASH' ? $lrd->{rows}[0]{name} : undef, 'local_cap',
+			'the local read fallback names the local capability');
+		like(ref $lrd eq 'HASH' ? ($lrd->{rows}[0]{ir} // '') : '', qr/capability/,
+			'the local read fallback carries the compiled bundle');
+		my $grd = subs::guide_capability_read('local words', { limit => 2 });
+		is(ref $grd eq 'HASH' ? $grd->{service} : undef, 0,
+			'guide_capability_read reads through the wired entry');
 	}
+	my $lpr = subs::jawncode_index_program($local_prog_source,
+		{ now_ms => 1700000000000, place => 'home' });
+	ok(ref $lpr eq 'HASH' && $lpr->{service} == 0,
+		'index_program falls back to the local compiled VM when the socket is missing');
+	is(ref $lpr eq 'HASH' ? $lpr->{results}[0]{name} : undef, 'both',
+		'the local program fallback returns the program name');
+	is(ref $lpr eq 'HASH' ? scalar @{ $lpr->{results}[0]{calls} || [] } : -1, 2,
+		'the local program fallback records both calls');
+	is(ref $lpr eq 'HASH' ? $lpr->{results}[0]{calls}[0]{capability} : undef, 'aa',
+		'the local program fallback records the call capability');
+	is_deeply(ref $lpr eq 'HASH' ? $lpr->{results}[0]{calls}[0]{args} : undef,
+		[ [ 'folder', 'inbox' ] ], 'the local program fallback resolves literal args');
+	my $gpr = subs::guide_capability_program($local_prog_source, { place => 'home' });
+	is(ref $gpr eq 'HASH' ? $gpr->{results}[0]{name} : undef, 'both',
+		'guide_capability_program runs through the wired entry');
 	subs::jawncode_service_lookup_set(undef);
 	subs::_jawncode_service_conn_drop();
 	{

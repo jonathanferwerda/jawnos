@@ -2437,6 +2437,26 @@ sub guide_capability_lookup {
 	return ref $hit eq 'HASH' ? $hit : undef;
 }
 
+# The Guide/voice read-plan call site (slice 13): Opcode::Jawncode op 2 over
+# the configured socket, falling back to the local snapshot's read rows.
+sub guide_capability_read {
+	my ($query, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	return undef unless eval { defined &subs::jawncode_index_read };
+	my $out = eval { &subs::jawncode_index_read($query, $opts) };
+	return ref $out eq 'HASH' ? $out : undef;
+}
+
+# The Guide/voice program call site (slice 13): Opcode::Jawncode op 3 over
+# the configured socket, falling back to the local compiled-program VM.
+sub guide_capability_program {
+	my ($source, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	return undef unless eval { defined &subs::jawncode_index_program };
+	my $out = eval { &subs::jawncode_index_program($source, $opts) };
+	return ref $out eq 'HASH' ? $out : undef;
+}
+
 sub guide_terminal_read {
 	my ($verb) = @_;
 	return 0 unless defined $verb && !ref $verb && length $verb;

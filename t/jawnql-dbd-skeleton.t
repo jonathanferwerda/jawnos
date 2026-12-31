@@ -109,7 +109,7 @@ if ($pid == 0) {
                 $send->(6, $id, '{"columns":["id"],"rows":[[7]],"rows_affected":0,"last_insert_id":3}');
             }
         }
-        elsif ($opcode == 15) {   # Jawncode lookup: jawncode_wire.rs body
+        elsif ($opcode == 15) {   # Jawncode lookup/read/program bodies
             my ($sid, $tok) = unpack('Q< a16', substr($payload, 0, 24));
             my $body = substr($payload, 24);
             my $ver = ord(substr($body, 0, 1));
@@ -117,45 +117,81 @@ if ($pid == 0) {
             my ($qlen) = unpack('v', substr($body, 2, 2));
             my $q = substr($body, 4, $qlen);
             my $at = 4 + $qlen;
-            my $flags = ord(substr($body, $at, 1));
-            $at++;
-            my $surface = '';
-            if ($flags & 1) {
-                my ($l) = unpack('v', substr($body, $at, 2));
-                $surface = substr($body, $at + 2, $l);
-                $at += 2 + $l;
-            }
-            my $app = '';
-            if ($flags & 2) {
-                my ($l) = unpack('v', substr($body, $at, 2));
-                $app = substr($body, $at + 2, $l);
-                $at += 2 + $l;
-            }
-            if ($flags & 4) {
-                my ($dim) = unpack('V', substr($body, $at, 4));
-                $at += 4 + $dim * 4;
-            }
-            my ($limit) = unpack('V', substr($body, $at, 4));
+            my $u16 = sub { my ($p) = @_; my ($l) = unpack('v', substr($body, $p, 2)); return (substr($body, $p + 2, $l), $p + 2 + $l); };
+            my $send_u16 = sub { my ($t) = @_; return pack('v', length $t) . $t; };
             if ($sid != $session || $tok ne $token) {
                 $send->(7, $id, "SVC_UNAUTHORIZED\0bad session");
             }
-            elsif ($q eq 'boom') {
-                $send->(7, $id, "SVC_UNSUPPORTED\0jawncode not wired");
+            elsif ($op == 1) {
+                my $flags = ord(substr($body, $at, 1));
+                my $rAt = $at + 1;
+                my $surface = '';
+                if ($flags & 1) { my ($s, $p) = $u16->($rAt); $surface = $s; $rAt = $p; }
+                my $app = '';
+                if ($flags & 2) { my ($s, $p) = $u16->($rAt); $app = $s; $rAt = $p; }
+                if ($flags & 4) {
+                    my ($dim) = unpack('V', substr($body, $rAt, 4));
+                    $rAt += 4 + $dim * 4;
+                }
+                my ($limit) = unpack('V', substr($body, $rAt, 4));
+                if ($q eq 'boom') {
+                    $send->(7, $id, "SVC_UNSUPPORTED\0jawncode not wired");
+                }
+                elsif ($q eq 'none') {
+                    $send->(6, $id, "\0");
+                }
+                elsif ($ver == 1 && $q eq 'count threads' && $surface eq 'voice'
+                    && $app eq 'mailbox' && $limit == 7) {
+                    my $name = 'mailbox_count_threads';
+                    my $canon = '(define-capability (mailbox_count_threads))';
+                    my $ir = 'row-ir';
+                    $send->(6, $id, pack('C', 1) . $send_u16->($name)
+                        . pack('q<', 42) . $send_u16->($canon) . $send_u16->($ir));
+                }
+                else {
+                    $send->(7, $id, "SVC_BAD_FRAME\0unexpected jawncode lookup");
+                }
             }
-            elsif ($q eq 'none') {
-                $send->(6, $id, "\0");
+            elsif ($op == 2) {
+                my $flags = ord(substr($body, $at, 1));
+                my $readAt = $at + 1;
+                my $surface = '';
+                if ($flags & 1) { my ($s, $p) = $u16->($readAt); $surface = $s; $readAt = $p; }
+                my $app = '';
+                if ($flags & 2) { my ($s, $p) = $u16->($readAt); $app = $s; $readAt = $p; }
+                my ($limit) = unpack('V', substr($body, $readAt, 4));
+                if ($ver == 1 && $q eq 'count threads' && $surface eq 'voice'
+                    && $app eq 'mailbox' && $limit == 3) {
+                    $send->(6, $id, pack('V', 1) . $send_u16->('mailbox_count_threads')
+                        . $send_u16->('(define-capability (mailbox_count_threads))'));
+                }
+                else {
+                    $send->(7, $id, "SVC_BAD_FRAME\0unexpected jawncode read");
+                }
             }
-            elsif ($ver == 1 && $op == 1 && $q eq 'count threads'
-                && $surface eq 'voice' && $app eq 'mailbox' && $limit == 7) {
-                my $name = 'mailbox_count_threads';
-                my $canon = '(define-capability (mailbox_count_threads))';
-                my $ir = 'row-ir';
-                $send->(6, $id, pack('C', 1) . pack('v', length $name) . $name
-                    . pack('q<', 42) . pack('v', length $canon) . $canon
-                    . pack('v', length $ir) . $ir);
+            elsif ($op == 3) {
+                my $flags = ord(substr($body, $at, 1));
+                my $readAt = $at + 1;
+                my $now;
+                if ($flags & 1) { $now = (unpack('q<', substr($body, $readAt, 8)))[0]; $readAt += 8; }
+                my $place = '';
+                if ($flags & 2) { my ($s, $p) = $u16->($readAt); $place = $s; $readAt = $p; }
+                if ($ver == 1 && $q =~ /\(program p /
+                    && defined $now && $now == 1700000000000 && $place eq 'home') {
+                    my $call = $send_u16->('a') . $send_u16->('read')
+                        . $send_u16->('records') . pack('C', 0) . pack('C', 1)
+                        . $send_u16->('x') . pack('V', 1)
+                        . $send_u16->('folder') . $send_u16->('"inbox"');
+                    $send->(6, $id, pack('V', 1) . $send_u16->('p')
+                        . $send_u16->('value-text') . $send_u16->('read')
+                        . pack('C', 0) . pack('V', 1) . $call);
+                }
+                else {
+                    $send->(7, $id, "SVC_BAD_FRAME\0unexpected jawncode program");
+                }
             }
             else {
-                $send->(7, $id, "SVC_BAD_FRAME\0unexpected jawncode lookup");
+                $send->(7, $id, "SVC_BAD_FRAME\0unexpected jawncode op");
             }
         }
         elsif ($opcode == 8) {    # Bye
@@ -272,6 +308,93 @@ is($dbh->func({ query => 'none' }, 'jawnql_jawncode_lookup'), undef,
 my $jc_ok = eval { $dbh->func({ query => 'boom' }, 'jawnql_jawncode_lookup'); 1 };
 ok(!$jc_ok && $@ =~ /SVC_UNSUPPORTED/,
     'a Jawncode service refusal surfaces as SVC_UNSUPPORTED') or diag($@);
+
+# Opcode::Jawncode read (2) and program (3) bodies --------------------------
+my $read_enc = DBD::JawnQL::_encode_jawncode_read({ query => 'count threads',
+    surface => 'voice', app => 'mailbox', limit => 3 });
+is($read_enc, pack('C C', 1, 2) . pack('v', 13) . 'count threads' . pack('C', 3)
+    . pack('v', 5) . 'voice' . pack('v', 7) . 'mailbox' . pack('V', 3),
+    'the Jawncode read request bytes match jawncode_wire.rs');
+my $read_dec = DBD::JawnQL::_decode_jawncode_read($read_enc);
+is($read_dec->{query}, 'count threads', 'the read request query decodes');
+is($read_dec->{surface}, 'voice', 'the read request surface decodes');
+is($read_dec->{app}, 'mailbox', 'the read request app decodes');
+is($read_dec->{limit}, 3, 'the read request limit decodes');
+my $read_cut_bad = 0;
+for my $cut (0 .. length($read_enc) - 1) {
+    my $ok = eval { DBD::JawnQL::_decode_jawncode_read(substr($read_enc, 0, $cut)); 1 };
+    $read_cut_bad++ if $ok || $@ !~ /SVC_BAD_FRAME/;
+}
+is($read_cut_bad, 0, 'every truncated Jawncode read request is refused SVC_BAD_FRAME');
+my $read_pad_ok = eval { DBD::JawnQL::_decode_jawncode_read($read_enc . "\0"); 1 };
+ok(!$read_pad_ok && $@ =~ /SVC_BAD_FRAME/, 'a padded Jawncode read request has trailing bytes');
+my $read_bad_flags = DBD::JawnQL::_encode_jawncode_read({ query => 'q' });
+substr($read_bad_flags, 5, 1) = chr(4);
+my $read_flags_ok = eval { DBD::JawnQL::_decode_jawncode_read($read_bad_flags); 1 };
+ok(!$read_flags_ok && $@ =~ /SVC_BAD_FRAME/, 'unknown Jawncode read flags are refused');
+my $read_rows = [ { name => 'a', ir => 'ir-a' }, { name => 'b', ir => 'ir-b' } ];
+my $read_reply = DBD::JawnQL::_encode_jawncode_read_reply($read_rows);
+is_deeply(DBD::JawnQL::_decode_jawncode_read_reply($read_reply), $read_rows,
+    'the Jawncode read reply rows round-trip');
+my $read_reply_cut = 0;
+for my $cut (0 .. length($read_reply) - 1) {
+    my $ok = eval { DBD::JawnQL::_decode_jawncode_read_reply(substr($read_reply, 0, $cut)); 1 };
+    $read_reply_cut++ if $ok || $@ !~ /SVC_BAD_FRAME/;
+}
+is($read_reply_cut, 0, 'every truncated Jawncode read reply is refused SVC_BAD_FRAME');
+my $read_reply_pad = eval { DBD::JawnQL::_decode_jawncode_read_reply($read_reply . "\0"); 1 };
+ok(!$read_reply_pad && $@ =~ /SVC_BAD_FRAME/, 'a padded Jawncode read reply has trailing bytes');
+my $prog_src = '(program p (call "a"))';
+my $prog_enc = DBD::JawnQL::_encode_jawncode_program({ source => $prog_src,
+    now_ms => 1700000000000, place => 'home' });
+is($prog_enc, pack('C C', 1, 3) . pack('v', length $prog_src) . $prog_src
+    . pack('C', 3) . pack('q<', 1700000000000) . pack('v', 4) . 'home',
+    'the Jawncode program request bytes match jawncode_wire.rs');
+my $prog_dec = DBD::JawnQL::_decode_jawncode_program($prog_enc);
+is($prog_dec->{source}, $prog_src, 'the program request source decodes');
+is($prog_dec->{now_ms}, 1700000000000, 'the program request now_ms decodes');
+is($prog_dec->{place}, 'home', 'the program request place decodes');
+my $prog_cut_bad = 0;
+for my $cut (0 .. length($prog_enc) - 1) {
+    my $ok = eval { DBD::JawnQL::_decode_jawncode_program(substr($prog_enc, 0, $cut)); 1 };
+    $prog_cut_bad++ if $ok || $@ !~ /SVC_BAD_FRAME/;
+}
+is($prog_cut_bad, 0, 'every truncated Jawncode program request is refused SVC_BAD_FRAME');
+my $prog_pad_ok = eval { DBD::JawnQL::_decode_jawncode_program($prog_enc . "\0"); 1 };
+ok(!$prog_pad_ok && $@ =~ /SVC_BAD_FRAME/, 'a padded Jawncode program request has trailing bytes');
+my $prog_bad_flags = DBD::JawnQL::_encode_jawncode_program({ source => 'q' });
+substr($prog_bad_flags, 5, 1) = chr(4);
+my $prog_flags_ok = eval { DBD::JawnQL::_decode_jawncode_program($prog_bad_flags); 1 };
+ok(!$prog_flags_ok && $@ =~ /SVC_BAD_FRAME/, 'unknown Jawncode program flags are refused');
+my $prog_results = [ { name => 'p', value => 'value-text', effect => 'read',
+    fingerprint => 0, calls => [ { capability => 'a', effect => 'read',
+        group => 'records', fingerprint => 0, bind => 'x',
+        args => [ [ 'folder', '"inbox"' ] ] } ] } ];
+my $prog_reply = DBD::JawnQL::_encode_jawncode_program_reply($prog_results);
+is_deeply(DBD::JawnQL::_decode_jawncode_program_reply($prog_reply), $prog_results,
+    'the Jawncode program reply results round-trip');
+my $prog_reply_cut = 0;
+for my $cut (0 .. length($prog_reply) - 1) {
+    my $ok = eval { DBD::JawnQL::_decode_jawncode_program_reply(substr($prog_reply, 0, $cut)); 1 };
+    $prog_reply_cut++ if $ok || $@ !~ /SVC_BAD_FRAME/;
+}
+is($prog_reply_cut, 0, 'every truncated Jawncode program reply is refused SVC_BAD_FRAME');
+my $prog_reply_pad = eval { DBD::JawnQL::_decode_jawncode_program_reply($prog_reply . "\0"); 1 };
+ok(!$prog_reply_pad && $@ =~ /SVC_BAD_FRAME/, 'a padded Jawncode program reply has trailing bytes');
+my $rd_live = $dbh->func({ query => 'count threads', surface => 'voice',
+    app => 'mailbox', limit => 3 }, 'jawnql_jawncode_read');
+ok(ref $rd_live eq 'ARRAY' && @$rd_live == 1, 'the Jawncode read op round-trips over the socket');
+is($rd_live->[0]{name}, 'mailbox_count_threads', 'the read op returns the winning name');
+is($rd_live->[0]{ir}, '(define-capability (mailbox_count_threads))', 'the read op carries the compiled IR');
+my $pr_live = $dbh->func({ source => $prog_src, now_ms => 1700000000000,
+    place => 'home' }, 'jawnql_jawncode_program');
+ok(ref $pr_live eq 'ARRAY' && @$pr_live == 1, 'the Jawncode program op round-trips over the socket');
+is($pr_live->[0]{name}, 'p', 'the program op returns the program name');
+is($pr_live->[0]{value}, 'value-text', 'the program op returns the value text');
+is($pr_live->[0]{calls}[0]{capability}, 'a', 'the program op carries the call record');
+is($pr_live->[0]{calls}[0]{bind}, 'x', 'the program op carries the let binding');
+is_deeply($pr_live->[0]{calls}[0]{args}, [ [ 'folder', '"inbox"' ] ],
+    'the program op carries the resolved args');
 $dbh->disconnect;
 
 # --- DBD::JawnQL::Backend (the JawnOS::DB run_ir seam) --------------------

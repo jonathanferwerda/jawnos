@@ -258,6 +258,14 @@ These bodies are after the auth prefix.
   `jawncode_programs` collection (key = program name, value = the canonical
   `(program-def …)` line) upserts/removes the program and rewrites the durable
   `jawncode_programs_meta` manifest (`rows`), rebuilt on open.
+  `jawncode_wire.rs` codecs for lookup, read and program, and
+  `jawnql_jawncode_lookup`/`jawnql_jawncode_read`/`jawnql_jawncode_program`),
+  and `AgentTools.pm` installs the one-call lookup bridge lazily when
+  `misc/minion_jawnql_socket` or `JAWNQL_SOCKET` is set, with
+  `jawncode_index_read`/`jawncode_index_program` and the
+  `guide_capability_read`/`guide_capability_program` entries falling back to
+  the local snapshot or compiled-program VM when the daemon is absent,
+  declines or errors.
 - **Power (`Power` opcode):** `[u16 spec_len][utf8 power spec]` using the
   `--power` spelling (`mains`/`ac`, `charging`, `battery`, `battery:<percent>`).
   The core calls the foreground controller: resizes the adaptive cache,
