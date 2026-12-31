@@ -624,8 +624,41 @@ my $holder_job_path = "$jobs/$holder_job.json";
 my $holder_job_data = json_file($holder_job_path);
 $holder_job_data->{'paths'} = ['lib/Whole/'];
 put_file($holder_job_path, JSON::PP->new->utf8->pretty->encode($holder_job_data));
+# A claim that collides with the broad holder job gets the narrow-to-claim
+# hint while the job's declared paths are broader than its live claim paths.
+($rc) = git_in($repo, 'worktree', 'add', '-q', "$repo/.worktrees/widethree", '-b', 'agent/widethree');
+is($rc, 0, 'worktree widethree');
+my $widethree = "$repo/.worktrees/widethree";
+($rc, $out, $err) = claim_cmd($widethree, 'claim', '--goal', 'holder beta quux',
+	'--paths', 'lib/Whole/Other.pm', '--task', 'whole-dir-holder-again', '--agent', 'agent-x');
+is($rc, 1, 'a title collision with the broad holder job is refused');
+like($out . $err, qr/narrow it: perl scripts\/agent_jobs\.pl update --id \Q$holder_job\E --narrow-to-claim/,
+	'the refusal suggests narrowing the holder job to its live claim');
+# Claim-time path matching is scoped to the holder claim paths too: a new
+# claim on another file under the broad job path still succeeds.
+($rc, $out, $err) = claim_cmd($widethree, 'claim', '--goal', 'third gamma zeta',
+	'--paths', 'lib/Whole/Other.pm', '--task', 'whole-dir-other', '--agent', 'agent-x');
+is($rc, 0, 'a new claim under the broad job path succeeds when the holder claim is disjoint') or diag("$out$err");
 ($rc, $out, $err) = run_aw($wideone, "package Whole::Mine;\n1;\n", 'lib/Whole/Mine.pm');
 is($rc, 0, 'a sibling write is not blocked by the holder job broad board path') or diag("stderr: $err");
+# update --narrow-to-claim narrows the holder job to its live claim paths.
+my ($njrc, $njout) = job_cmd($wideone, 'update', '--id', $holder_job, '--narrow-to-claim', '--json');
+is($njrc, 0, 'update --narrow-to-claim succeeds') or diag($njout);
+my $njob = eval { JSON::PP->new->utf8->decode($njout) };
+is_deeply(ref $njob eq 'HASH' ? $njob->{job}{paths} : undef, ['lib/Whole/Narrow.pm'],
+	'holder job paths narrowed to the claim path');
+my $nje = '';
+($njrc, $njout, $nje) = job_cmd($wideone, 'update', '--id', $holder_job, '--narrow-to-claim', '--json');
+is($njrc, 1, 're-narrowing an already narrow job is refused');
+like($njout . $nje, qr/already as narrow/, 'the refusal says the job is already narrow');
+($rc, $out) = job_cmd($wideone, 'post', '--json', '--title', 'no claim narrow target',
+	'--paths', 'lib/Whole/', '--task', 'no-claim-narrow', '--agent', 'agent-mine');
+my $ncj = eval { JSON::PP->new->utf8->decode($out) };
+my $ncjid = ref $ncj eq 'HASH' && ref $ncj->{job} eq 'HASH' ? ($ncj->{job}{id} // '') : '';
+ok(length $ncjid, 'unclaimed narrow target job posted');
+($njrc, $njout, $nje) = job_cmd($wideone, 'update', '--id', $ncjid, '--narrow-to-claim', '--json');
+is($njrc, 1, 'update --narrow-to-claim refuses a job with no live holder claim');
+like($njout . $nje, qr/no live holder claim/, 'the refusal names the missing holder claim');
 my ($miner_claim) = grep { ($_->{'worktree'} // '') eq $wideone } map { json_file($_) } glob("$claims/*.json");
 my $miner_job = $miner_claim ? ($miner_claim->{'job_id'} // '') : '';
 ok(length $miner_job, 'miner claim links its slice');

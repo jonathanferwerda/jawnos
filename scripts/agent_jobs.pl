@@ -105,6 +105,7 @@ GetOptions(
 	'note=s'        => \$opt{'note'},
 	'label=s@'      => \$opt{'label'},
 	'paths|path=s@' => \$opt{'paths'},
+	'narrow-to-claim' => \$opt{'narrow_to_claim'},
 	'areas=s@'      => \$opt{'areas'},
 	'status=s'      => \$opt{'status'},
 	'vote=s'        => \$opt{'vote'},
@@ -204,7 +205,7 @@ agent_jobs.pl - persistent jobs/issues on the shared claim board
   perl scripts/agent_jobs.pl gate --id N [--json]
   perl scripts/agent_jobs.pl ready --parent JOB_ID [--json]
   perl scripts/agent_jobs.pl update --id N [--title TEXT] [--task SLUG] [--body TEXT]
-                                    [--parent JOB_ID|--parent none] [--paths a,b]
+                                    [--parent JOB_ID|--parent none] [--paths a,b|--narrow-to-claim]
                                     [--acceptance TEXT] [--verify COMMAND]
                                     [--source-ref REF] [--order N] [--depends-on IDS]
                                     [--generated-by NAME] [--source-hash HASH]
@@ -746,14 +747,8 @@ sub take_other_cover {
 		# must not refuse another slice on that board path.
 		my @job_paths_o = @{ $other->{'paths'} || [] };
 		my @other_paths = @job_paths_o;
-		if ($holder_claim && ref $holder_claim->{'paths'} eq 'ARRAY' && @{ $holder_claim->{'paths'} }) {
-			# Narrow to holder claim paths the job itself declares (a claim
-			# scoped within the job): a worktree's unrelated linked claim
-			# must not hide the job's declared coverage.
-			my @scoped = grep {
-				my $cp = $_;
-				scalar grep { job_path_matches($cp, $_) } @job_paths_o;
-			} @{ $holder_claim->{'paths'} };
+		if ($holder_claim) {
+			my @scoped = job_claim_scoped_paths(\@job_paths_o, $holder_claim->{'paths'});
 			@other_paths = @scoped if @scoped;
 		}
 		my @hit;
@@ -770,6 +765,9 @@ sub take_other_cover {
 		next if $seen{"job:$oid"}++;
 		my $who = $other->{'claimed_by'} // '';
 		next if $seen_holder{$who . "\0" . norm_path($other->{'worktree'} // '')};
+		my $reason = "job $oid is already $ost by " . (length $who ? $who : 'another agent');
+		my $narrow = $holder_claim ? job_narrow_to_claim_hint($other, $holder_claim) : '';
+		$reason .= "; $narrow" if length $narrow;
 		push @out, {
 			kind => 'job',
 			id => $oid,
@@ -779,8 +777,9 @@ sub take_other_cover {
 			worktree => ($other->{'worktree'} // ''),
 			claim_id => ($other->{'claim_id'} // ''),
 			paths => \@hit,
-			reason => "job $oid is already $ost by " . (length $who ? $who : 'another agent'),
+			reason => $reason,
 			status => $ost,
+			(length $narrow ? (narrow_hint => $narrow) : ()),
 		};
 	}
 	return @out;
@@ -983,6 +982,42 @@ sub job_path_matches {
 		return 1 if index($a, $b . '/') == 0;
 	}
 	return 0;
+}
+
+# The paths of a live claim that are scoped within a job's declared paths: the
+# files the holder actually works and the job itself declares. An unrelated
+# worktree claim (or a path the job does not declare) contributes nothing, so
+# the job's declared coverage is not hidden by a mismatched claim.
+sub job_claim_scoped_paths {
+	my ($declared, $claim_paths) = @_;
+	my @d = grep { defined && length } @{ (ref $declared eq 'ARRAY') ? $declared : [] };
+	my @c = grep { defined && length } @{ (ref $claim_paths eq 'ARRAY') ? $claim_paths : [] };
+	return () unless @d && @c;
+	my @scoped;
+	for my $cp (@c) {
+		next unless grep { job_path_matches($cp, $_) } @d;
+		push @scoped, $cp unless grep { $_ eq $cp } @scoped;
+	}
+	return @scoped;
+}
+
+# A holder job whose declared paths are broader than its live claim paths can
+# be narrowed to the claim with `update --narrow-to-claim`; return that hint
+# naming the exact command when the job declares something the claim does not.
+sub job_narrow_to_claim_hint {
+	my ($job, $claim) = @_;
+	return '' unless ref $job eq 'HASH' && ref $claim eq 'HASH';
+	my @decl = grep { defined && length } @{ $job->{'paths'} || [] };
+	my @scoped = job_claim_scoped_paths(\@decl, $claim->{'paths'});
+	return '' unless @decl && @scoped;
+	my %d = map { norm_path($_) => 1 } @decl;
+	my %s = map { norm_path($_) => 1 } @scoped;
+	return '' unless scalar(keys %d) != scalar(keys %s) || grep { !$s{norm_path($_)} } @decl;
+	my $jid = $job->{'id'} // '?';
+	my $cid = $claim->{'id'} // '?';
+	return "holder job $jid declares " . join(',', @decl)
+		. " but its live claim $cid holds " . join(',', @scoped)
+		. "; narrow it: perl scripts/agent_jobs.pl update --id $jid --narrow-to-claim";
 }
 
 sub jobs_path_overlap {
@@ -1619,6 +1654,33 @@ sub job_guard_blocker {
 	return undef;
 }
 
+# The live claim linked to a job (its claim_id), or undef.
+sub job_live_holder_claim {
+	my ($board, $job) = @_;
+	return undef unless defined $board && length $board && ref $job eq 'HASH';
+	my $cid = pad_id($job->{'claim_id'} // '');
+	return undef unless length $cid;
+	for my $c (read_claims($board)) {
+		next if take_claim_stale($c);
+		return $c if pad_id($c->{'id'} // '') eq $cid;
+	}
+	return undef;
+}
+
+# Append the narrow-to-claim hint to a claimed-job blocker when the holder job
+# declares broader paths than its live claim.
+sub guard_blocker_with_narrow {
+	my ($board, $job, $b) = @_;
+	return $b unless ref $b eq 'HASH' && ($b->{'kind'} // '') eq 'claimed' && ref $job eq 'HASH';
+	my $claim = job_live_holder_claim($board, $job);
+	return $b unless $claim;
+	my $hint = job_narrow_to_claim_hint($job, $claim);
+	return $b unless length $hint;
+	$b->{'reason'} = ($b->{'reason'} // '') . "; $hint";
+	$b->{'narrow_hint'} = $hint;
+	return $b;
+}
+
 # A title/task match: the same explicit task slug, the same title, one title
 # containing the other, or at least two shared title words.
 sub guard_title_match {
@@ -1653,12 +1715,12 @@ sub guard_matching_jobs {
 	my ($jobs, $probe, $board) = @_;
 	my @probe_paths = @{ (ref $probe->{'paths'} eq 'ARRAY') ? $probe->{'paths'} : [] };
 	my @probe_areas = @{ (ref $probe->{'areas'} eq 'ARRAY') ? $probe->{'areas'} : [] };
-	my %live_areas;
-	if (defined $board && length $board && @probe_areas) {
+	my %live_claim;
+	if (defined $board && length $board) {
 		for my $c (read_claims($board)) {
 			next if take_claim_stale($c);
 			my $cid = pad_id($c->{'id'} // '');
-			$live_areas{$cid} = [ job_claim_areas($c) ] if length $cid;
+			$live_claim{$cid} = $c if length $cid;
 		}
 	}
 	my %cand;
@@ -1673,11 +1735,22 @@ sub guard_matching_jobs {
 		my $is_active = ($st eq 'done') ? 0
 			: (($st =~ /^(?:claimed|planning|building|testing)$/
 				|| ($st eq 'open' && (length($j->{'thread'} // '') || length($j->{'claimed_by'} // '')))) ? 1 : 0);
+		my $ocid = pad_id($j->{'claim_id'} // '');
+		my $holder_claim = length $ocid ? $live_claim{$ocid} : undef;
+		# An active job with a live holder claim covers only the claim paths
+		# the job itself declares, not the board's broader path globs: a
+		# wholesale exec/ or scripts/ job whose holder works one narrow file
+		# must not block a new slice on that board path.
+		my @eff_paths = @{ $j->{'paths'} || [] };
+		if ($is_active && $holder_claim) {
+			my @scoped = job_claim_scoped_paths(\@eff_paths, $holder_claim->{'paths'});
+			@eff_paths = @scoped if @scoped;
+		}
 		# An active job sharing a code path blocks; a done job needs a title/task
 		# match, and an open job of a different title is not the same slice.
 		if (!$hit && $is_active) {
 			for my $a (@probe_paths) {
-				for my $b (@{ $j->{'paths'} || [] }) {
+				for my $b (@eff_paths) {
 					next unless job_path_matches($a, $b);
 					next if job_doc_path($a) && job_doc_path($b);
 					$hit = 1;
@@ -1689,12 +1762,11 @@ sub guard_matching_jobs {
 		# on different areas, so the match must not block the second claim.
 		# A title/task match stays matched - that really is the same slice.
 		if ($hit && !$by_title && $is_active && @probe_areas) {
-			my $ocid = pad_id($j->{'claim_id'} // '');
-			my $holder_areas = length $ocid ? $live_areas{$ocid} : undef;
+			my $holder_areas = $holder_claim ? [ job_claim_areas($holder_claim) ] : undef;
 			if ($holder_areas && @$holder_areas) {
 				my ($saw_pair, $all_disjoint) = (0, 1);
 				for my $a (@probe_paths) {
-					for my $b (@{ $j->{'paths'} || [] }) {
+					for my $b (@eff_paths) {
 						next unless job_path_matches($a, $b);
 						next if job_doc_path($a) && job_doc_path($b);
 						$saw_pair++;
@@ -1751,6 +1823,7 @@ sub cmd_guard {
 			return;
 		}
 		my $b = job_guard_blocker($job, $agent, $wt, $claim_id, $thread);
+		$b = guard_blocker_with_narrow($board, $job, $b) if $b;
 		push @blockers, $b if $b;
 		if (!$b || $b->{'kind'} ne 'done') {
 			my @cover = take_other_cover($board, $job, \@jobs, $agent, $wt, $claim_id, $thread, \@areas);
@@ -1761,6 +1834,7 @@ sub cmd_guard {
 					worktree => ($c->{'worktree'} // ''), claim_id => ($c->{'claim_id'} // ''),
 					paths => ($c->{'paths'} || []), covered_kind => ($c->{'kind'} // ''),
 					reason => ($c->{'reason'} // 'already covered'),
+					(exists $c->{'narrow_hint'} ? (narrow_hint => $c->{'narrow_hint'}) : ()),
 				};
 			}
 		}
@@ -1773,6 +1847,7 @@ sub cmd_guard {
 		my (@usable_mine, @usable_open);
 		for my $m (@matches) {
 			my $b = job_guard_blocker($m, $agent, $wt, $claim_id, $thread);
+			$b = guard_blocker_with_narrow($board, $m, $b) if $b;
 			if ($b) { push @blockers, $b; next; }
 			my $st = lc($m->{'status'} // 'open');
 			if ($st eq 'open') { push @usable_open, $m; }
@@ -2523,6 +2598,9 @@ sub cmd_update {
 	my $jdir  = jobs_dir($board);
 	my $id    = defined $opt{'id'} && length $opt{'id'} ? pad_id($opt{'id'}) : undef;
 	fail(2, 'update wants --id JOB_ID') unless defined $id;
+	if ($opt{'narrow_to_claim'} && @{ $opt{'paths'} || [] }) {
+		fail(2, 'update takes --paths or --narrow-to-claim, not both');
+	}
 	if (defined $opt{'thread'} && length trim_text($opt{'thread'})) {
 		my $t = trim_text($opt{'thread'});
 		fail(2, "thread name '$t' must use letters, digits, _ or -") unless thread_name_ok($t);
@@ -2537,6 +2615,21 @@ sub cmd_update {
 		fail(1, "no job $id") unless $job;
 		my $now = time;
 		my $changed = 0;
+		if ($opt{'narrow_to_claim'}) {
+			my $claim = job_live_holder_claim($board, $job);
+			fail(1, "job $id has no live holder claim to narrow to") unless $claim;
+			my @declared = @{ $job->{'paths'} || [] };
+			my @scoped = job_claim_scoped_paths(\@declared, $claim->{'paths'});
+			fail(1, 'claim ' . ($claim->{'id'} // '?') . " has no paths scoped within job $id; nothing to narrow")
+				unless @scoped;
+			my %d = map { norm_path($_) => 1 } @declared;
+			my %s = map { norm_path($_) => 1 } @scoped;
+			fail(1, "job $id is already as narrow as its live claim " . ($claim->{'id'} // '?')
+				. ' (' . join(',', @scoped) . ')')
+				unless scalar(keys %d) != scalar(keys %s) || grep { !$s{norm_path($_)} } @declared;
+			$job->{'paths'} = \@scoped;
+			$changed = 1;
+		}
 		if (defined $opt{'title'}) {
 			my $title = trim_text($opt{'title'});
 			fail(2, 'update cannot clear --title') unless length $title;
