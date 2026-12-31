@@ -1328,13 +1328,13 @@ sub tool_list {
 		},
 		{
 			name => 'jawnos_team',
-			description => 'Durable leader/worker agent teams on the shared claim/job board (scripts/agent_teams.pl): dynamic roster, correlated assign/ack/result mailboxes, leases and wake. Actions: create (optional id, if_missing to reuse an existing team, and an optional leader; omit leader for a leaderless team), join (any runtime - Zed MCP, opencode, Coding thread or third-party IDE - adds itself to an existing team and notifies the leader), add (with leader+notify for the dynamic "you are leader" join piggyback), remove, leader (make a member, or this agent when member is omitted, the leader; adds it to the roster if absent and a stale leader drops the seat), status, roster, list, name (give this agent a unique human-readable name with name, or list active names and two recommended free names, one female and one male; names are used to address team and claim messages and show in the peasantry and team rosters), send, receive, wait (long-poll up to 600s, exempt from the survey budget, yields after the keep-warm slice for collection with jawnos_run {"job":...}; joins:N waits until N other agents have joined), ack, result, close, heartbeat, reap, cycle (run the leader cycle for a team: find its ready slices, assign one to each loitering member, clear their loitering mark and report awaiting so the lead loiters and awaits messages; id required, optional limit), peasant (op: register/park, await (park and bounded wait up to 1800s; a new team/leader message addressed to the worker wakes it), loiter, context/loop, list, take/conscript, return, heartbeat, reap, remove; register/await/loiter/context accept name and context), feedback (op add with text and optional kind and team id records a recommendation for the team system; op list reads them newest first, with optional kind, status and limit; op status sets open/addressed/dismissed for feedback_id with optional job link; op promote posts an ordinary board job labelled team-feedback for feedback_id, marks it addressed, and with queue:true also queues the job on the feedback team). Peasantry is the idle-worker pool merged into the Teams board; result/close returns a busy peasant to the pool. Team messages reuse the claim high/emergency piggyback and reach this thread at the next tool result; there is no mid-turn inject. A team lead\'s blocking wait return or timeout appends the team status digest (what each agent is doing, who is loitering and for how long, who is waiting for a job); an idle team member with no job sends its leader a waiting reminder. Zed MCP and house Coding threads address the same roster via agent/thread/host. Pass worktree/cwd to target a checkout and scope on every call.',
+			description => 'Durable leader/worker agent teams on the shared claim/job board (scripts/agent_teams.pl): dynamic roster, correlated assign/ack/result mailboxes, leases and wake. Actions: create (optional id, if_missing to reuse an existing team, and an optional leader; omit leader for a leaderless team), join (any runtime - Zed MCP, opencode, Coding thread or third-party IDE - adds itself to an existing team and notifies the leader), add (with leader+notify for the dynamic "you are leader" join piggyback), remove, leader (make a member, or this agent when member is omitted, the leader; adds it to the roster if absent and a stale leader drops the seat), status, roster, list, name (give this agent a unique human-readable name with name, or list active names and two recommended free names, one female and one male; names are used to address team and claim messages and show in the peasantry and team rosters), send, receive, wait (long-poll up to 600s, exempt from the survey budget, yields after the keep-warm slice for collection with jawnos_run {"job":...}; joins:N waits until N other agents have joined), ack, result, close, heartbeat, reap, cycle (run the leader cycle for a team: find its ready slices, assign one to each loitering member, clear their loitering mark and report awaiting so the lead loiters and awaits messages; id required, optional limit), board (op list/post/publish/advertise/grab/withdraw: the team job board; cycle publishes ready slices onto it, a leader posts and advertises a job, an idle agent lists and grabs an available job itself, and a leader can still assign manually), peasant (op: register/park, await (park and bounded wait up to 1800s; a new team/leader message addressed to the worker wakes it), loiter, context/loop, list, take/conscript, return, heartbeat, reap, remove; register/await/loiter/context accept name and context), feedback (op add with text and optional kind and team id records a recommendation for the team system; op list reads them newest first, with optional kind, status and limit; op status sets open/addressed/dismissed for feedback_id with optional job link; op promote posts an ordinary board job labelled team-feedback for feedback_id, marks it addressed, and with queue:true also queues the job on the feedback team). Peasantry is the idle-worker pool merged into the Teams board; result/close returns a busy peasant to the pool. Team messages reuse the claim high/emergency piggyback and reach this thread at the next tool result; there is no mid-turn inject. A team lead\'s blocking wait return or timeout appends the team status digest (what each agent is doing, who is loitering and for how long, who is waiting for a job); an idle team member with no job sends its leader a waiting reminder. Zed MCP and house Coding threads address the same roster via agent/thread/host. Pass worktree/cwd to target a checkout and scope on every call.',
 			inputSchema => {
 				type => 'object',
 				properties => {
-					action => { type => 'string', enum => ['create','join','add','remove','leader','status','roster','list','name','send','reply','receive','wait','ack','result','close','heartbeat','reap','cycle','peasant','feedback'], description => 'team subcommand; list is the default; join adds the acting agent to an existing team; name sets or lists human-readable agent names (name field); reply answers a message in the team mailbox (reply_to, reply_all, status); cycle runs the leader cycle for a team (id required, optional limit: assigns ready slices to loitering members and reports awaiting); peasant wraps the idle-worker pool; feedback records or lists recommendations for the team system' },
+					action => { type => 'string', enum => ['create','join','add','remove','leader','status','roster','list','name','send','reply','receive','wait','ack','result','close','heartbeat','reap','cycle','peasant','feedback','board'], description => 'team subcommand; list is the default; join adds the acting agent to an existing team; name sets or lists human-readable agent names (name field); reply answers a message in the team mailbox (reply_to, reply_all, status); cycle runs the leader cycle for a team (id required, optional limit: assigns ready slices to loitering members, publishes and advertises the team job board, and reports awaiting); board is the team job board (op list/post/publish/advertise/grab/withdraw, team id in id, job in job; an idle agent grabs an available job itself and joins the team if needed); peasant wraps the idle-worker pool; feedback records or lists recommendations for the team system' },
 					name => { type => 'string', description => 'name action/peasant/add: a human-readable name (3-40 letters, digits, spaces, . _ \' -) unique among active agents; on the name action this gives the acting agent that name, and with no name it lists the active names' },
-					op => { type => 'string', description => 'peasant: register/park, await (park and bounded wait; a new team/leader message wakes it), loiter, context/loop, list, take/conscript, return/yield, heartbeat/ping, reap, remove/dismiss' },
+					op => { type => 'string', description => 'peasant: register/park, await (park and bounded wait; a new team/leader message wakes it), loiter, context/loop, list, take/conscript, return/yield, heartbeat/ping, reap, remove/dismiss; board: list, post, publish, advertise, grab, withdraw' },
 					context => { type => 'integer', description => 'peasant await/loiter/context: the agent context percentage (0..100); at or over 70 the loiter loop stops (stop: true)' },
 					character => { type => 'string', description => 'peasant register/await: character id for the work profile and model resolver' },
 					model => { type => 'string', description => 'peasant register/await: requested model; the character resolver names a fallback reason when unreachable' },
@@ -1390,7 +1390,7 @@ sub tool_list {
 				. 'high/emergency note (arriving during the wait) also interrupts any other loiter condition early, while a note already pending is delivered by the normal result piggyback without ending the wait. job: with id waits for that job-board job to reach '
 				. 'status (default done); without id waits for a job assigned to this agent - a new team assign message carrying a '
 				. 'job id, a board job claimed by the agent (status defaults to assigned: claimed, planning, building or '
-				. 'testing), or any other new team/claim message addressed to the agent (a leader note, reply or assign without a '
+				. 'testing), an available job advertised on a team job board (see jawnos_team action "board" op "grab"), or any other new team/claim message addressed to the agent (a leader note, reply or assign without a '
 				. 'job id ends the wait and returns the message with its sender, team, type, correlation and text) so a worker is '
 				. 'never left loitering past an instruction. A job the agent already owned when the wait began is ignored, so '
 				. 'loitering for a job never returns the job it is already on at 0s; only a new assignment or message wakes it. It returns the job id, title, paths and assignment/correlation detail (or the message). landing: waits for a terminal ticket '
@@ -5687,7 +5687,7 @@ sub call_team_tool {
 	return _bad_arg('agent must be a non-empty string') unless is_str($self) && length $self;
 
 	my $do = lc(defined $args->{'action'} && !ref $args->{'action'} ? "$args->{'action'}" : 'list');
-	my @cmds = qw(name create join add remove leader status roster list send reply receive wait ack result close heartbeat reap cycle peasant feedback);
+	my @cmds = qw(name create join add remove leader status roster list send reply receive wait ack result close heartbeat reap cycle peasant feedback board);
 	return _bad_arg("action must be one of: " . join(' ', @cmds))
 		unless grep { $_ eq $do } @cmds;
 
@@ -5744,6 +5744,28 @@ sub call_team_tool {
 			team_member_waiting_reminder($pcommon, $self);
 		}
 		return ($pres, $perr);
+	}
+
+	if ($do eq 'board') {
+		my $op = lc(defined $args->{'op'} && !ref $args->{'op'} ? "$args->{'op'}" : 'list');
+		$op = 'list' unless length $op;
+		my @bops = qw(list post publish advertise grab withdraw remove);
+		return _bad_arg('board op must be one of: ' . join(' ', @bops))
+			unless grep { $_ eq $op } @bops;
+		$op = 'withdraw' if $op eq 'remove';
+		my @bargv = ('board', $op, '--json');
+		push @bargv, '--id', $id if defined $id && length $id;
+		my $bjob = $ts->($args->{'job'});
+		return _bad_arg('job must be a job id (digits)')
+			unless !defined $bjob || !length $bjob || $bjob =~ /^\d{1,12}$/;
+		push @bargv, '--job', $bjob if defined $bjob && length $bjob;
+		push @bargv, '--agent', $self;
+		push @bargv, '--from', $self if $op =~ /^(?:post|publish|advertise)$/;
+		push @bargv, '--all' if $args->{'all'} && "$args->{'all'}" ne '0';
+		push @bargv, '--no-notify' if defined $args->{'notify'} && !$args->{'notify'};
+		my $btext = $ts->($args->{'text'});
+		push @bargv, '--text', $btext if defined $btext && length $btext;
+		return team_run($root, $scope, @bargv);
 	}
 
 	if ($do eq 'feedback') {
@@ -6045,6 +6067,26 @@ sub call_goodbye_tool {
 	$text = "(no output; exit $code)" if !length $text && ($code != 0 || $timed);
 	$text .= "\n(timed out)" if $timed;
 	return (tool_result($text, ($code == 0 && !$timed) ? 0 : 1), undef);
+}
+
+# Best-effort load of the team modules for the job-loiter board wake.
+sub loiter_team_board_module {
+	if (!defined &subs::agent_team_board_dir) {
+		my $p = "$REPO/lib/JawnOS/Domain/AgentTeams.pm";
+		eval { require $p; 1 } if -f $p;
+	}
+	if (!defined &subs::agent_team_board_available) {
+		my $p = "$REPO/lib/JawnOS/Domain/AgentTeamsAssign.pm";
+		eval { require $p; 1 } if -f $p;
+	}
+	return defined &subs::agent_team_board_available ? 1 : 0;
+}
+
+sub loiter_team_board_available {
+	my ($common, $agent) = @_;
+	return undef unless defined $common && length $common && -d "$common/agent-claims";
+	return undef unless loiter_team_board_module();
+	return eval { subs::agent_team_board_available($common, $agent) };
 }
 
 sub call_loiter_tool {
@@ -6612,6 +6654,28 @@ sub call_loiter_tool_inner {
 								claim_delivered_save($agent, $mid_id);
 							}
 						}
+						return (tool_result(privacy_filter_text(join("\n", @lines), $scope), 0), undef);
+					}
+				}
+				{
+					my ($bres) = eval { loiter_team_board_available($common, $agent) };
+					if (ref $bres eq 'HASH' && ref $bres->{'jobs'} eq 'ARRAY' && @{ $bres->{'jobs'} }) {
+						my @lines = ('loiter: ' . scalar(@{ $bres->{'jobs'} }) . ' job(s) available on the team job board for '
+							. $agent . ' after ' . $elapsed_text->() . 's:');
+						my $bn = 0;
+						for my $r (@{ $bres->{'jobs'} }) {
+							last if ++$bn > 10;
+							next unless ref $r eq 'HASH';
+							my $bt = defined $r->{'title'} && !ref $r->{'title'} ? "$r->{'title'}" : '';
+							my @bp = ref $r->{'paths'} eq 'ARRAY'
+								? (grep { defined $_ && !ref $_ && length "$_" } @{ $r->{'paths'} }) : ();
+							push @lines, '  team ' . ($r->{'team'} // '?') . ' job ' . ($r->{'job'} // '?')
+								. (length $bt ? ": $bt" : '')
+								. (@bp ? ' (paths: ' . join(', ', @bp[0 .. ($#bp > 2 ? 2 : $#bp)]) . ')' : '')
+								. (length($r->{'posted_by'} // '') ? ' posted by ' . $r->{'posted_by'} : '');
+						}
+						push @lines, '  more: jawnos_team action:"board" op:"list" shows the whole board.' if scalar(@{ $bres->{'jobs'} }) > 10;
+						push @lines, '  next: grab one yourself with jawnos_team action:"board" op:"grab" job:"<id>" (team optional; Coding: team do:"board" op:"grab" job:"<id>"). A leader can still assign you a job directly.';
 						return (tool_result(privacy_filter_text(join("\n", @lines), $scope), 0), undef);
 					}
 				}

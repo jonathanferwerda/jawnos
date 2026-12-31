@@ -896,6 +896,10 @@ sub agent_peasant_await {
 	$deadline = $cap if $cap < $deadline;
 	my $since = _peasant_mail_since($common, $a{'since_id'});
 	my $msg_state = {};
+	my $board_lib = __FILE__;
+	$board_lib =~ s{[^/]+$}{AgentTeamsAssign.pm};
+	my $team_lib = __FILE__;
+	$team_lib =~ s{[^/]+$}{AgentTeams.pm};
 	my $found;
 	while (1) {
 		my $r = agent_peasant_load($common, $agent);
@@ -946,6 +950,20 @@ sub agent_peasant_await {
 				messages => $mail, woken => 'message', loitering => 1 };
 			last;
 		}
+		# An advertised team job board entry wakes the await so an idle worker
+		# sees the work and can grab one instead of sitting in loitering.
+		{
+			require $team_lib if !defined &subs::agent_team_board_dir && -f $team_lib;
+			require $board_lib if !defined &subs::agent_team_board_available && -f $board_lib;
+			my ($br) = eval { &subs::agent_team_board_available($common, $agent) };
+			if (ref $br eq 'HASH' && ref $br->{'jobs'} eq 'ARRAY' && @{ $br->{'jobs'} }) {
+				my $roster_b = length $team_id ? agent_team_read_json(agent_team_teams_dir($common) . "/$team_id.json") : undef;
+				$found = { peasant => $r, team => $roster_b, team_id => $team_id, status => $status,
+					jobs => $br->{'jobs'}, jobs_count => scalar(@{ $br->{'jobs'} }),
+					woken => 'board', loitering => 1 };
+				last;
+			}
+		}
 		my $t = _peasant_now();
 		if ($t >= $cap || ($r->{'lease_until'} && int($r->{'lease_until'}) <= $t)) {
 			unlink agent_peasant_path($common, $agent);
@@ -965,6 +983,9 @@ sub agent_peasant_await {
 			eval { agent_peasant_loiter_mark($common, $agent); $found->{'loitering'} = 1; };
 		}
 		elsif (($found->{'woken'} // '') eq 'message') {
+			eval { agent_peasant_loiter_mark($common, $agent); $found->{'loitering'} = 1; };
+		}
+		elsif (($found->{'woken'} // '') eq 'board') {
 			eval { agent_peasant_loiter_mark($common, $agent); $found->{'loitering'} = 1; };
 		}
 		elsif (!$found->{'off_lease'}) {

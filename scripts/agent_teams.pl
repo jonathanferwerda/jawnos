@@ -122,7 +122,7 @@ GetOptions(
 
 usage(0) if $opt{'help'};
 
-my @KNOWN = qw(name create join add remove leader status roster list send reply receive ack result close close-team wait heartbeat reap retire prune peasant feedback lead-cycle leader-cycle cycle);
+my @KNOWN = qw(name create join add remove leader status roster list send reply receive ack result close close-team wait heartbeat reap retire prune peasant feedback lead-cycle leader-cycle cycle board);
 unless (grep { $_ eq $cmd } @KNOWN) {
 	fail(2, "unknown command '$cmd' (want @KNOWN)");
 }
@@ -172,7 +172,13 @@ agent_teams.pl - durable leader/worker teams on the claim/job board
   feedback list [--id T] [--from A] [--kind K] [--status open|addressed|dismissed] [--limit N] [--json]
   feedback status --feedback ID --status open|addressed|dismissed [--from A] [--job J] [--json]
   feedback promote --feedback ID [--from A] [--queue] [--json]   # post a board job, mark addressed; --queue also queues it on the feedback's team
-  lead-cycle --id T [--from A] [--limit N] [--json]   # leader cycle: ready team slices -> loitering members; awaiting means loiter and wait
+  lead-cycle --id T [--from A] [--limit N] [--json]   # leader cycle: ready team slices -> loitering members, published/advertised on the team job board
+  board list [--id T] [--job J] [--all] [--json]   # advertised team job slices (available by default)
+  board post --id T --job J [--from A] [--no-notify] [--json]   # advertise one open job on the team board
+  board publish --id T [--from A] [--no-notify] [--json]   # publish every ready team slice on the board
+  board advertise --id T [--from A] [--all] [--json]   # message the team's waiting members about available board jobs
+  board grab [--id T] [--job J] --agent A [--json]   # an idle agent grabs an available board job itself
+  board withdraw --id T --job J [--json]   # take a job off the team board
 
 Peasantry (idle pool, lease capped at 1800s):
   peasant register --agent A [--character C] [--model M] [--thread N] [--host H] [--ttl SECS] [--json]
@@ -512,6 +518,8 @@ elsif ($cmd eq 'peasant') {
 			: $res->{'off_lease'}
 			? "peasant $who off lease: " . ($res->{'reason'} // 'lease_expired')
 			: $res->{'conscripted'} ? "peasant $who conscripted into team " . ($res->{'team_id'} // '?')
+			: (($res->{'woken'} // '') eq 'board')
+				? "peasant $who sees " . ($res->{'jobs_count'} // 0) . ' job(s) on the team job board - grab one: agent_teams.pl board grab --agent ' . $who
 			: "peasant $who loitering (waited " . ($res->{'waited'} // 0) . "s)";
 		emit($res, $msg);
 	}
@@ -819,6 +827,85 @@ elsif ($op eq 'list') {
 		fail(2, "unknown feedback command '$op' (want add, list, status, promote)");
 	}
 }
+elsif ($cmd eq 'board') {
+	# The team job board: a leader posts/advertises open slices, an idle
+	# loitering agent reads the board and grabs an available job itself.
+	my $team_lib = "$root/lib/JawnOS/Domain/AgentTeams.pm";
+	require $team_lib if -f $team_lib && !defined &subs::agent_team_load;
+	my $assign_lib = "$root/lib/JawnOS/Domain/AgentTeamsAssign.pm";
+	fail(2, "cannot load $assign_lib") unless -f $assign_lib;
+	require $assign_lib unless defined &subs::agent_team_board_list;
+	my $peas_lib = "$root/lib/JawnOS/Domain/Peasantry.pm";
+	require $peas_lib if -f $peas_lib && !defined &subs::agent_peasant_hold_in_team;
+	my $op = @ARGV ? shift @ARGV : 'list';
+	$op = 'list' unless defined $op && length $op;
+	my $team = $opt{'id'} // $opt{'team'};
+	my $who = (defined $opt{'agent'} && length $opt{'agent'}) ? $opt{'agent'} : default_agent();
+	my $from = (defined $opt{'from'} && length $opt{'from'}) ? $opt{'from'} : $who;
+	my $adv_on = (defined $opt{'notify'} && !$opt{'notify'}) ? 0 : 1;
+	if ($op eq 'list') {
+		my %o = ();
+		$o{'team'} = $team if defined $team && length $team;
+		$o{'job'} = $opt{'job'} if defined $opt{'job'} && length $opt{'job'};
+		$o{'all'} = 1 if $opt{'all'};
+		my ($res, $err) = subs::agent_team_board_list($common, %o);
+		fail(1, $err) if $err;
+		my @lines = map {
+			'  job ' . $_->{'job'} . ' [' . ($_->{'team'} // '?') . (length($_->{'title'} // '') ? " - $_->{'title'}" : '')
+				. ']' . ($_->{'available'} ? '' : ' (' . ($_->{'reason'} || 'unavailable') . ')')
+				. (@{ $_->{'paths'} || [] } ? ' paths=' . join(',', @{ $_->{'paths'} || [] }) : '')
+		} @{ $res->{'jobs'} || [] };
+		emit($res, 'job board: ' . ($res->{'available_count'} // 0) . ' available of ' . ($res->{'count'} // 0)
+			. (@lines ? "\n" . join("\n", @lines) : ''));
+	}
+	elsif ($op eq 'post') {
+		fail(2, 'board post wants --id TEAM') unless defined $team && length $team;
+		fail(2, 'board post wants --job JOB') unless defined $opt{'job'} && length $opt{'job'};
+		my ($res, $err) = subs::agent_team_board_post($common, $team, $opt{'job'},
+			from => $from, (defined $opt{'text'} ? (note => $opt{'text'}) : ()),
+			($adv_on ? () : (advertise => 0)));
+		fail(1, $err) if $err;
+		my $adv = $res->{'advertise'} || {};
+		emit($res, "team $team board: posted job $res->{'job'}"
+			. (length($res->{'entry'}{'title'} // '') ? " ($res->{'entry'}{'title'})" : '')
+			. ($adv->{'advertised'} ? ', advertised to ' . ($adv->{'sent_count'} // 0) . ' waiting member(s)'
+				: ($adv->{'throttled'} ? ', advertisement throttled' : '')));
+	}
+	elsif ($op eq 'publish') {
+		fail(2, 'board publish wants --id TEAM') unless defined $team && length $team;
+		my ($res, $err) = subs::agent_team_board_publish($common, $team, from => $from,
+			($adv_on ? () : (advertise => 0)));
+		fail(1, $err) if $err;
+		emit($res, "team $team board: published " . ($res->{'posted_count'} // 0) . ' new job(s), '
+			. ($res->{'open_count'} // 0) . ' open');
+	}
+	elsif ($op eq 'advertise') {
+		fail(2, 'board advertise wants --id TEAM') unless defined $team && length $team;
+		my ($res, $err) = subs::agent_team_board_advertise($common, $team, from => $from,
+			($opt{'all'} ? (all => 1) : ()));
+		fail(1, $err) if $err;
+		emit($res, "team $team board: " . ($res->{'count'} // 0) . ' available job(s), advertised to '
+			. ($res->{'sent_count'} // 0) . ' waiting member(s)');
+	}
+	elsif ($op eq 'grab') {
+		my ($res, $err) = subs::agent_team_board_grab($common, $team, $opt{'job'}, $who,
+			(defined $opt{'text'} ? (text => $opt{'text'}) : ()));
+		fail(1, $err) if $err;
+		emit($res, "agent $who grabbed job $res->{'job'} on team $res->{'team'}"
+			. (length($res->{'title'} // '') ? " ($res->{'title'})" : '')
+			. ($res->{'joined'} ? ' (joined the team)' : '') . '; corr=' . ($res->{'corr'} // ''));
+	}
+	elsif ($op eq 'withdraw' || $op eq 'remove') {
+		fail(2, 'board withdraw wants --id TEAM') unless defined $team && length $team;
+		fail(2, 'board withdraw wants --job JOB') unless defined $opt{'job'} && length $opt{'job'};
+		my ($res, $err) = subs::agent_team_board_withdraw($common, $team, $opt{'job'});
+		fail(1, $err) if $err;
+		emit($res, "team $team board: withdrew job $res->{'job'}");
+	}
+	else {
+		fail(2, "unknown board command '$op' (want list, post, publish, advertise, grab, withdraw)");
+	}
+}
 elsif ($cmd eq 'lead-cycle' || $cmd eq 'leader-cycle' || $cmd eq 'cycle') {
 	# The leader's cycle: find the team's ready slices, assign them to loitering
 	# members (one job per member), and say whether the lead should loiter and
@@ -842,6 +929,7 @@ elsif ($cmd eq 'lead-cycle' || $cmd eq 'leader-cycle' || $cmd eq 'cycle') {
 	my $txt = "team $id leader cycle: $n assigned"
 		. ', ' . ($res->{'loitering_count'} // 0) . ' loitering'
 		. ', ' . ($res->{'ready_count'} // 0) . ' ready slice(s) left'
+		. ', ' . ($res->{'board_count'} // 0) . ' board job(s)'
 		. (@lines ? "\n" . join("\n", @lines) : '')
 		. ($res->{'awaiting'} ? '; loiter and await messages' : '');
 	emit($res, $txt);

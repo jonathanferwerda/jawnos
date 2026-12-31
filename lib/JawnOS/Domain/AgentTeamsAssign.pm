@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # AgentTeamsAssign.pm - board-side assignment of a job to a team member with a
@@ -70,8 +71,10 @@ sub agent_team_assign_job {
 		type => 'assign', priority => 'high', correlation_id => $corr, job => $jid);
 	return (undef, $serr) if $serr;
 	# An assigned worker is on a job, not loitering: clear its loitering mark
-	# (pool record and roster row) so the lead does not see it as available.
+	# (pool record and roster row) so the lead does not see it as available, and
+	# take the job off the team's job board so no idle agent grabs it too.
 	eval { &subs::agent_peasant_loiter_clear($common, $worker) };
+	eval { agent_team_board_mark_taken($common, $id, $jid, $worker, $corr) };
 	return ({
 		ok => 1,
 		team => $id,
@@ -831,9 +834,637 @@ sub agent_team_find_slices {
 		root_job => $root, task => $task }, '');
 }
 
+# ---- team job board ---------------------------------------------------------
+# A leader advertises the team's ready slices (or an explicit open job) on the
+# roster's board[] so idle loitering agents can see them and grab one
+# themselves. An entry is { job, title, paths, estimate, posted_at, posted_by,
+# state open|taken|withdrawn, taken_by, taken_at, corr }. Availability is
+# computed live from the shared job board and the team assignments, so a done,
+# claimed, queued or assigned job is never offered twice. The global board lock
+# serializes a grab, and a taken entry blocks another team's grab of the same
+# job while the assignment lands.
+
+sub _team_board_job_load {
+	my ($common, $jid) = @_;
+	return undef unless defined $jid && length $jid;
+	my $dir = agent_team_board_dir($common) . '/jobs';
+	return (-d $dir) ? agent_team_read_json("$dir/$jid.json") : undef;
+}
+
+sub _team_board_entries {
+	my ($roster) = @_;
+	my $b = (ref $roster eq 'HASH' && ref $roster->{'board'} eq 'ARRAY') ? $roster->{'board'} : [];
+	my @out;
+	for my $e (@$b) {
+		next unless ref $e eq 'HASH';
+		my $jid = _assign_job_pad(_assign_trim($e->{'job'}));
+		next unless length $jid;
+		$e->{'job'} = $jid;
+		push @out, $e;
+	}
+	return \@out;
+}
+
+sub _team_board_entry_for {
+	my ($entries, $jid) = @_;
+	$jid = _assign_job_pad(_assign_trim($jid));
+	return undef unless length $jid;
+	for my $e (@{ ref $entries eq 'ARRAY' ? $entries : [] }) {
+		next unless ref $e eq 'HASH';
+		return $e if (_assign_job_pad(_assign_trim($e->{'job'})) // '') eq $jid;
+	}
+	return undef;
+}
+
+sub _team_board_deps_ready {
+	my ($common, $job) = @_;
+	return 1 unless ref $job eq 'HASH';
+	for my $d (@{ ref $job->{'depends_on'} eq 'ARRAY' ? $job->{'depends_on'} : [] }) {
+		my $did = _assign_job_pad(_assign_trim($d));
+		next unless length $did;
+		my $dj = _team_board_job_load($common, $did);
+		return 0 if ref $dj eq 'HASH' && lc($dj->{'status'} // 'open') ne 'done';
+	}
+	return 1;
+}
+
+sub _team_board_busy_map {
+	my ($roster) = @_;
+	my %busy;
+	my $as = (ref $roster eq 'HASH' && ref $roster->{'assignments'} eq 'HASH') ? $roster->{'assignments'} : {};
+	for my $corr (keys %$as) {
+		my $a = $as->{$corr};
+		next unless ref $a eq 'HASH';
+		my $st = lc($a->{'state'} // 'queued');
+		next if $st eq 'replied' || $st eq 'error' || $st eq 'affirmed' || $st eq 'dismissed';
+		my $jid = _assign_job_pad(_assign_trim($a->{'job'}));
+		$busy{$jid} = ($a->{'worker'} // $a->{'last_worker'} // '') if length $jid;
+	}
+	for my $q (@{ (ref $roster eq 'HASH' && ref $roster->{'queue'} eq 'ARRAY') ? $roster->{'queue'} : [] }) {
+		next unless ref $q eq 'HASH';
+		my $st = lc($q->{'state'} // 'queued');
+		next if $st eq 'done' || $st eq 'error';
+		my $jid = _assign_job_pad(_assign_trim($q->{'job'}));
+		$busy{$jid} = 'queue' if length $jid && !exists $busy{$jid};
+	}
+	return \%busy;
+}
+
+sub _team_board_team_files {
+	my ($common) = @_;
+	my $dir = agent_team_teams_dir($common);
+	opendir(my $dh, $dir) or return [];
+	my @names = sort grep { /^[A-Za-z0-9_.-]+\.json$/ } readdir($dh);
+	closedir $dh;
+	return \@names;
+}
+
+sub _team_board_taken_elsewhere {
+	my ($common, $team, $jid, $now) = @_;
+	for my $name (@{ _team_board_team_files($common) }) {
+		my $tid = $name =~ s/\.json$//r;
+		next if defined $team && length $team && $tid eq $team;
+		my $r = agent_team_read_json(agent_team_teams_dir($common) . "/$name");
+		next unless ref $r eq 'HASH';
+		my $busy = _team_board_busy_map($r);
+		if (exists $busy->{$jid}) {
+			my $w = $busy->{$jid};
+			return $w eq 'queue' ? "queued on team $tid" : "assigned to $w on team $tid";
+		}
+		my $e = _team_board_entry_for(_team_board_entries($r), $jid);
+		next unless ref $e eq 'HASH';
+		next unless lc($e->{'state'} // 'open') eq 'taken';
+		my $age = $now - int($e->{'taken_at'} || 0);
+		next if $age >= 120;
+		return 'taken by ' . ($e->{'taken_by'} // 'another agent') . " on team $tid";
+	}
+	return '';
+}
+
+# (available, reason, job row) for one board entry in a loaded roster.
+sub _team_board_entry_state {
+	my ($common, $team, $entry, $roster, %o) = @_;
+	my $now = (defined $o{'now'} && !ref $o{'now'} && "$o{'now'}" =~ /^\d+$/) ? int($o{'now'}) : time();
+	my $jid = _assign_job_pad(_assign_trim($entry->{'job'}));
+	return (0, 'invalid job', undef) unless length $jid;
+	my $state = lc($entry->{'state'} // 'open');
+	return (0, 'withdrawn', undef) if $state eq 'withdrawn';
+	my $busy = _team_board_busy_map($roster);
+	if (exists $busy->{$jid}) {
+		my $w = $busy->{$jid};
+		return (0, ($w eq 'queue' ? 'queued' : 'assigned to ' . $w), undef);
+	}
+	if ($state eq 'taken') {
+		my $age = $now - int($entry->{'taken_at'} || 0);
+		return (0, 'taken by ' . ($entry->{'taken_by'} // 'another agent'), undef) if $age < 120;
+	}
+	my $j = _team_board_job_load($common, $jid);
+	return (0, 'no such job', undef) unless ref $j eq 'HASH';
+	return (0, 'job is done', undef) if lc($j->{'status'} // 'open') eq 'done'
+		|| length($j->{'completed_at'} // '') || length($j->{'completed_by'} // '');
+	return (0, 'job is not open', undef) if lc($j->{'status'} // 'open') ne 'open';
+	return (0, 'job is claimed', undef) if length($j->{'claimed_by'} // '') || length($j->{'claim_id'} // '');
+	return (0, 'job has a thread', undef) if length($j->{'thread'} // '');
+	return (0, 'blocked by an unfinished dependency', undef) unless _team_board_deps_ready($common, $j);
+	my $elsewhere = _team_board_taken_elsewhere($common, $team, $jid, $now);
+	return (0, $elsewhere, undef) if length $elsewhere;
+	return (1, '', $j);
+}
+
+sub _team_board_row {
+	my ($common, $team, $roster, $entry, %o) = @_;
+	my $jid = _assign_job_pad(_assign_trim($entry->{'job'}));
+	my ($avail, $reason, $j) = _team_board_entry_state($common, $team, $entry, $roster, %o);
+	my $title = (ref $j eq 'HASH' && defined $j->{'title'} && !ref $j->{'title'} && length "$j->{'title'}")
+		? "$j->{'title'}" : ($entry->{'title'} // '');
+	my @paths = (ref $j eq 'HASH' && ref $j->{'paths'} eq 'ARRAY')
+		? (grep { defined $_ && !ref $_ && length "$_" } @{ $j->{'paths'} })
+		: (ref $entry->{'paths'} eq 'ARRAY' ? (map { "$_" } grep { defined $_ && !ref $_ } @{ $entry->{'paths'} }) : ());
+	my $est = ref $j eq 'HASH' ? ($j->{'estimate'} // '') : ($entry->{'estimate'} // '');
+	my $order = (ref $j eq 'HASH' && defined $j->{'order'} && "$j->{'order'}" =~ /^-?\d+$/) ? int($j->{'order'}) : 0;
+	my $st = lc($entry->{'state'} // 'open');
+	return {
+		team => $team,
+		job => $jid,
+		title => $title,
+		paths => \@paths,
+		estimate => $est,
+		order => $order,
+		posted_at => int($entry->{'posted_at'} || 0),
+		posted_by => ($entry->{'posted_by'} // ''),
+		available => ($avail ? 1 : 0),
+		state => ($avail ? 'open' : ($st eq 'open' ? 'unavailable' : $st)),
+		reason => $reason,
+		leader => ($roster->{'leader'} // ''),
+		task => ($roster->{'task'} // ''),
+		($entry->{'taken_by'} ? (taken_by => $entry->{'taken_by'}) : ()),
+		($entry->{'corr'} ? (corr => $entry->{'corr'}) : ()),
+	};
+}
+
+# Mark a board entry taken for a job assigned by any path (manual assign, leader
+# cycle or grab). Unknown jobs are a no-op.
+sub agent_team_board_mark_taken {
+	my ($common, $team, $job, $worker, $corr) = @_;
+	$team = _assign_trim($team);
+	my $jid = _assign_job_pad(_assign_trim($job));
+	return (undef, 'team id required') unless length $team;
+	return (undef, 'job required') unless length $jid;
+	return agent_team_with_lock($common, sub {
+		my ($roster, $lerr) = agent_team_load($common, $team);
+		return (undef, $lerr) if $lerr;
+		my $entries = _team_board_entries($roster);
+		my $e = _team_board_entry_for($entries, $jid);
+		return ({ ok => 1, team => $team, job => $jid, marked => 0 }, '') unless ref $e eq 'HASH';
+		$e->{'state'} = 'taken';
+		$e->{'taken_by'} = $worker if defined $worker && !ref $worker && length $worker;
+		$e->{'taken_at'} = time();
+		$e->{'corr'} = $corr if defined $corr && !ref $corr && length $corr;
+		$roster->{'board'} = $entries;
+		agent_team_save($common, $roster);
+		return ({ ok => 1, team => $team, job => $jid, marked => 1 }, '');
+	});
+}
+
+# A leader posts one open job to the team's board. The job must exist and be
+# open, unclaimed and without a thread. Posting again refreshes the entry. An
+# advertisement to the team's waiting members goes out unless advertise => 0.
+sub agent_team_board_post {
+	my ($common, $team, $job, %o) = @_;
+	$team = _assign_trim($team);
+	return (undef, 'team id required') unless length $team;
+	return (undef, "invalid team id $team") unless agent_team_valid_id($team);
+	my $jid = _assign_job_pad(_assign_trim($job));
+	return (undef, 'job required') unless length $jid;
+	return (undef, "invalid job id $job") unless $jid =~ /^\d{8}$/;
+	my $now = (defined $o{'now'} && !ref $o{'now'} && "$o{'now'}" =~ /^\d+$/) ? int($o{'now'}) : time();
+	my ($res, $err) = agent_team_with_lock($common, sub {
+		my ($roster, $lerr) = agent_team_load($common, $team);
+		return (undef, $lerr) if $lerr;
+		my $j = _team_board_job_load($common, $jid);
+		return (undef, "no job $jid") unless ref $j eq 'HASH';
+		my $st = lc($j->{'status'} // 'open');
+		return (undef, "job $jid is done") if $st eq 'done'
+			|| length($j->{'completed_at'} // '') || length($j->{'completed_by'} // '');
+		return (undef, "job $jid is claimed") if length($j->{'claimed_by'} // '') || length($j->{'claim_id'} // '');
+		return (undef, "job $jid is not open") if $st ne 'open';
+		return (undef, "job $jid has a thread") if length($j->{'thread'} // '');
+		my $entries = _team_board_entries($roster);
+		my $e = _team_board_entry_for($entries, $jid);
+		my $posted = 0;
+		my $by = _assign_trim($o{'from'});
+		$by = ($roster->{'leader'} // '') unless length $by;
+		my $note = _assign_trim($o{'note'});
+		my @paths = ref $j->{'paths'} eq 'ARRAY' ? @{ $j->{'paths'} } : ();
+		if ($e) {
+			my $was = lc($e->{'state'} // 'open');
+			$posted = 1 if $was ne 'open';
+			$e->{'title'} = ($j->{'title'} // ($e->{'title'} // ''));
+			$e->{'paths'} = \@paths;
+			$e->{'estimate'} = ($j->{'estimate'} // ($e->{'estimate'} // ''));
+			$e->{'state'} = 'open';
+			$e->{'posted_at'} = $now;
+			$e->{'posted_by'} = $by if length $by;
+			$e->{'note'} = $note if length $note;
+			delete $e->{'taken_by'}; delete $e->{'taken_at'}; delete $e->{'corr'}; delete $e->{'withdrawn_at'};
+		}
+		else {
+			$e = {
+				job => $jid, title => ($j->{'title'} // ''), paths => \@paths,
+				estimate => ($j->{'estimate'} // ''), state => 'open',
+				posted_at => $now, posted_by => $by,
+				($note ? (note => $note) : ()),
+			};
+			push @$entries, $e;
+			$posted = 1;
+		}
+		$roster->{'board'} = $entries;
+		agent_team_save($common, $roster);
+		return ({ ok => 1, team => $team, job => $jid, entry => $e, posted => $posted,
+			board_count => scalar(@$entries) }, '');
+	});
+	return (undef, $err) if $err;
+	if (!defined $o{'advertise'} || "$o{'advertise'}" ne '0') {
+		my ($adv) = eval { agent_team_board_advertise($common, $team, from => $res->{'entry'}{'posted_by'}) };
+		$res->{'advertise'} = $adv if ref $adv eq 'HASH';
+	}
+	return ($res, '');
+}
+
+# Keep the board populated: post every ready slice the team has (from
+# agent_team_find_slices, or a passed slices array) and advertise the board.
+sub agent_team_board_publish {
+	my ($common, $team, %o) = @_;
+	$team = _assign_trim($team);
+	return (undef, 'team id required') unless length $team;
+	return (undef, "invalid team id $team") unless agent_team_valid_id($team);
+	my $now = (defined $o{'now'} && !ref $o{'now'} && "$o{'now'}" =~ /^\d+$/) ? int($o{'now'}) : time();
+	my ($res, $err) = agent_team_with_lock($common, sub {
+		my ($roster, $lerr) = agent_team_load($common, $team);
+		return (undef, $lerr) if $lerr;
+		my @slices;
+		if (ref $o{'slices'} eq 'ARRAY') {
+			@slices = grep { ref $_ eq 'HASH' && length _assign_job_pad(_assign_trim($_->{'id'})) } @{ $o{'slices'} };
+		}
+		else {
+			my ($found) = agent_team_find_slices($common, $team);
+			@slices = @{ (ref $found eq 'HASH' ? ($found->{'slices'} || []) : []) };
+		}
+		my $entries = _team_board_entries($roster);
+		my @posted;
+		my $by = _assign_trim($o{'from'});
+		$by = ($roster->{'leader'} // '') unless length $by;
+		for my $sl (@slices) {
+			my $jid = _assign_job_pad(_assign_trim($sl->{'id'}));
+			next unless length $jid;
+			my $j = _team_board_job_load($common, $jid);
+			next unless ref $j eq 'HASH';
+			my $st = lc($j->{'status'} // 'open');
+			next if $st eq 'done' || $st ne 'open'
+				|| length($j->{'completed_at'} // '') || length($j->{'completed_by'} // '');
+			next if length($j->{'claimed_by'} // '') || length($j->{'claim_id'} // '') || length($j->{'thread'} // '');
+			my @paths = ref $j->{'paths'} eq 'ARRAY' ? @{ $j->{'paths'} } : ();
+			my $e = _team_board_entry_for($entries, $jid);
+			if ($e) {
+				my $was = lc($e->{'state'} // 'open');
+				$e->{'title'} = ($j->{'title'} // ($e->{'title'} // ''));
+				$e->{'paths'} = \@paths;
+				$e->{'estimate'} = ($j->{'estimate'} // ($e->{'estimate'} // ''));
+				$e->{'state'} = 'open';
+				$e->{'posted_at'} = $now if $was ne 'open' || !int($e->{'posted_at'} || 0);
+				$e->{'posted_by'} = $by if length $by && $was ne 'open';
+				delete $e->{'taken_by'}; delete $e->{'taken_at'}; delete $e->{'corr'}; delete $e->{'withdrawn_at'};
+				push @posted, $jid if $was ne 'open';
+			}
+			else {
+				$e = { job => $jid, title => ($j->{'title'} // ''), paths => \@paths,
+					estimate => ($j->{'estimate'} // ''), state => 'open',
+					posted_at => $now, posted_by => $by };
+				push @$entries, $e;
+				push @posted, $jid;
+			}
+		}
+		$roster->{'board'} = $entries;
+		agent_team_save($common, $roster) if @posted;
+		my $open = grep { lc($_->{'state'} // 'open') eq 'open' } @$entries;
+		return ({ ok => 1, team => $team, posted => \@posted, posted_count => scalar(@posted),
+			board_count => scalar(@$entries), open_count => $open }, '');
+	});
+	return (undef, $err) if $err;
+	if (!defined $o{'advertise'} || "$o{'advertise'}" ne '0') {
+		my ($adv) = eval { agent_team_board_advertise($common, $team, from => $o{'from'},
+			throttle => (defined $o{'throttle'} ? $o{'throttle'} : 60)) };
+		$res->{'advertise'} = $adv if ref $adv eq 'HASH';
+	}
+	return ($res, '');
+}
+
+# Advertise the available board jobs to the team's waiting members with a
+# normal 'board' team note, so an idle loitering agent wakes and sees the work.
+sub agent_team_board_advertise {
+	my ($common, $team, %o) = @_;
+	$team = _assign_trim($team);
+	return (undef, 'team id required') unless length $team;
+	my ($roster, $lerr) = agent_team_load($common, $team);
+	return (undef, $lerr || "no team $team") unless ref $roster eq 'HASH';
+	my $now = (defined $o{'now'} && !ref $o{'now'} && "$o{'now'}" =~ /^\d+$/) ? int($o{'now'}) : time();
+	my $leader = $roster->{'leader'} // '';
+	my $from = _assign_trim($o{'from'});
+	$from = $leader unless length $from;
+	$from = 'job-board' unless length $from;
+	my $entries = _team_board_entries($roster);
+	my @avail;
+	for my $e (@$entries) {
+		next unless lc($e->{'state'} // 'open') eq 'open';
+		my ($ok, $reason, $j) = _team_board_entry_state($common, $team, $e, $roster, now => $now);
+		next unless $ok;
+		push @avail, { entry => $e, job => $j };
+	}
+	my @ids = map { $_->{'entry'}{'job'} } @avail;
+	return ({ ok => 1, team => $team, advertised => 0, sent => 0, sent_count => 0,
+		count => 0, jobs => [] }, '') unless @avail;
+	my $sig = join(',', sort @ids);
+	if (defined $o{'throttle'} && "$o{'throttle'}" =~ /^\d+$/ && $o{'throttle'} > 0) {
+		my $last_at = int($roster->{'board_advertised_at'} || 0);
+		my $last_sig = defined $roster->{'board_advertised_sig'} ? "$roster->{'board_advertised_sig'}" : '';
+		if ($last_at > 0 && $last_sig eq $sig && ($now - $last_at) < int($o{'throttle'})) {
+			return ({ ok => 1, team => $team, advertised => 0, throttled => 1, sent => 0,
+				sent_count => 0, count => scalar(@avail), jobs => \@ids }, '');
+		}
+	}
+	my $member = ref $roster->{'members'} eq 'HASH' ? $roster->{'members'} : {};
+	my $open = _team_open_assignments($roster);
+	my @targets;
+	for my $agent (sort keys %$member) {
+		next if length $leader && $agent eq $leader;
+		next if $open->{$agent} && @{ $open->{$agent} };
+		push @targets, $agent;
+	}
+	if ($o{'all'} && "$o{'all'}" ne '0') {
+		my %seen = map { $_ => 1 } @targets;
+		for my $agent (sort keys %$member) {
+			next if length $leader && $agent eq $leader;
+			push @targets, $agent unless $seen{$agent}++;
+		}
+	}
+	my $text = _team_board_advertise_text($team, \@avail, $leader);
+	my @sent;
+	for my $to (@targets) {
+		my ($m, $serr) = eval { agent_team_send($common, $team, $from, "team:$team/$to", $text,
+			type => 'board', priority => 'normal') };
+		next unless ref $m eq 'HASH' && !$serr;
+		push @sent, { agent => $to, message_id => ($m->{'id'} // '') };
+	}
+	eval { agent_team_with_lock($common, sub {
+		my ($r) = agent_team_load($common, $team);
+		return unless ref $r eq 'HASH';
+		$r->{'board_advertised_at'} = $now;
+		$r->{'board_advertised_sig'} = $sig;
+		agent_team_save($common, $r);
+	}) };
+	return ({ ok => 1, team => $team, advertised => 1, sent => \@sent,
+		sent_count => scalar(@sent), count => scalar(@avail), jobs => \@ids,
+		targets => [ map { $_->{'agent'} } @sent ], text => $text }, '');
+}
+
+sub _team_board_advertise_text {
+	my ($team, $avail, $leader) = @_;
+	my @lines = ("Job board for team $team" . (length $leader ? " (leader $leader)" : '')
+		. ': ' . scalar(@$avail) . ' open job(s) you can grab:');
+	my $n = 0;
+	for my $a (@$avail) {
+		last if ++$n > 20;
+		my $e = $a->{'entry'};
+		my $j = $a->{'job'};
+		my $title = (ref $j eq 'HASH' && defined $j->{'title'} && length "$j->{'title'}") ? "$j->{'title'}"
+			: (defined $e->{'title'} && length "$e->{'title'}" ? "$e->{'title'}" : '');
+		my @paths = (ref $j eq 'HASH' && ref $j->{'paths'} eq 'ARRAY') ? @{ $j->{'paths'} }
+			: (ref $e->{'paths'} eq 'ARRAY' ? @{ $e->{'paths'} } : ());
+		@paths = grep { defined $_ && !ref $_ && length "$_" } @paths;
+		my $line = '  job ' . $e->{'job'} . (length $title ? ": $title" : '');
+		$line .= ' (paths: ' . join(', ', @paths[0 .. ($#paths > 2 ? 2 : $#paths)]) . ')' if @paths;
+		my $est = (ref $j eq 'HASH' ? ($j->{'estimate'} // '') : ($e->{'estimate'} // ''));
+		$line .= " [estimate $est]" if defined $est && length $est;
+		push @lines, $line;
+	}
+	push @lines, '  more on the board: run the board list' if scalar(@$avail) > 20;
+	push @lines, "  grab one yourself: jawnos_team action:\"board\" op:\"grab\" job:\"<id>\" (Coding: team do:\"board\" op:\"grab\" job:\"<id>\"; CLI: agent_teams.pl board grab --id $team --job <id> --agent <you>).";
+	push @lines, '  A manual assignment from the leader still works too.';
+	my $text = join("\n", @lines);
+	$text = substr($text, 0, 4000) . "\n... (truncated)" if length $text > 4000;
+	return $text;
+}
+
+# Read the team job board. With team => T only that team, otherwise every team.
+# By default only available jobs are returned; all => 1 also returns taken,
+# withdrawn and unavailable entries with their reason.
+sub agent_team_board_list {
+	my ($common, %o) = @_;
+	my $now = (defined $o{'now'} && !ref $o{'now'} && "$o{'now'}" =~ /^\d+$/) ? int($o{'now'}) : time();
+	my $only = _assign_trim(defined $o{'team'} ? $o{'team'} : $o{'id'});
+	my $only_job = _assign_job_pad(_assign_trim($o{'job'}));
+	my $want_all = ($o{'all'} && "$o{'all'}" ne '0') ? 1 : 0;
+	my @teams;
+	if (length $only) {
+		my ($r, $err) = agent_team_load($common, $only);
+		return (undef, $err || "no team $only") unless ref $r eq 'HASH';
+		push @teams, [ $only, $r ];
+	}
+	else {
+		for my $name (@{ _team_board_team_files($common) }) {
+			my $tid = $name =~ s/\.json$//r;
+			my $r = agent_team_read_json(agent_team_teams_dir($common) . "/$name");
+			next unless ref $r eq 'HASH';
+			push @teams, [ $tid, $r ];
+		}
+	}
+	my @rows;
+	for my $t (@teams) {
+		my ($team, $roster) = @$t;
+		for my $e (@{ _team_board_entries($roster) }) {
+			my $jid = $e->{'job'};
+			next if length $only_job && $jid ne $only_job;
+			my $row = _team_board_row($common, $team, $roster, $e, now => $now);
+			next unless $want_all || $row->{'available'};
+			push @rows, $row;
+		}
+	}
+	@rows = sort {
+		(($b->{'available'} // 0) <=> ($a->{'available'} // 0))
+			|| (($a->{'order'} // 0) <=> ($b->{'order'} // 0))
+			|| (($a->{'posted_at'} // 0) <=> ($b->{'posted_at'} // 0))
+			|| ($a->{'job'} cmp $b->{'job'})
+	} @rows;
+	my $avail = scalar grep { $_->{'available'} } @rows;
+	return ({ ok => 1, team => $only, jobs => \@rows, count => scalar(@rows),
+		available => $avail, available_count => $avail, now => $now }, '');
+}
+
+# The list of available advertised jobs for an idle agent (used by the loiter
+# and peasant await wakes). Read-only and bounded.
+sub agent_team_board_available {
+	my ($common, $agent, %o) = @_;
+	my ($res) = eval { agent_team_board_list($common, %o) };
+	return { ok => 1, jobs => [], count => 0 } unless ref $res eq 'HASH';
+	my @rows = grep { ref $_ eq 'HASH' && $_->{'available'} } @{ ref $res->{'jobs'} eq 'ARRAY' ? $res->{'jobs'} : [] };
+	return { ok => 1, jobs => \@rows, count => scalar(@rows) };
+}
+
+# An idle agent grabs an advertised job itself. The reservation (marking the
+# entry taken, adding the agent to the team when it is new) happens under the
+# shared board lock so two agents cannot grab one job; the actual assignment
+# message is sent outside the lock, and the reservation is released if that
+# fails. job is optional: with none the first available board job is grabbed;
+# team is optional too (any team's board is searched).
+sub agent_team_board_grab {
+	my ($common, $team, $job, $agent, %o) = @_;
+	$team = _assign_trim($team);
+	$agent = _assign_trim($agent);
+	return (undef, 'agent required') unless length $agent;
+	return (undef, 'agent id is too long') if length $agent > 200;
+	my $jid_want = _assign_job_pad(_assign_trim($job));
+	return (undef, "invalid job id $job") if defined $job && !ref $job && length _assign_trim($job) && !length $jid_want;
+	my $now = (defined $o{'now'} && !ref $o{'now'} && "$o{'now'}" =~ /^\d+$/) ? int($o{'now'}) : time();
+	my ($res, $err) = agent_team_with_lock($common, sub {
+		my @cand;
+		if (length $team) {
+			my ($r, $lerr) = agent_team_load($common, $team);
+			return (undef, $lerr) if $lerr;
+			push @cand, [ $team, $r ];
+		}
+		else {
+			for my $name (@{ _team_board_team_files($common) }) {
+				my $tid = $name =~ s/\.json$//r;
+				my $r = agent_team_read_json(agent_team_teams_dir($common) . "/$name");
+				next unless ref $r eq 'HASH';
+				push @cand, [ $tid, $r ];
+			}
+			@cand = sort {
+				my $am = (ref $a->[1]{'members'} eq 'HASH' && $a->[1]{'members'}{$agent}) ? 0 : 1;
+				my $bm = (ref $b->[1]{'members'} eq 'HASH' && $b->[1]{'members'}{$agent}) ? 0 : 1;
+				$am <=> $bm || $a->[0] cmp $b->[0];
+			} @cand;
+		}
+		my $pick;
+		for my $c (@cand) {
+			my ($tid, $roster) = @$c;
+			my $entries = _team_board_entries($roster);
+			for my $e (@$entries) {
+				my $ejid = $e->{'job'};
+				next if length $jid_want && $ejid ne $jid_want;
+				my ($ok, $reason, $j) = _team_board_entry_state($common, $tid, $e, $roster, now => $now);
+				next unless $ok;
+				$pick = { team => $tid, roster => $roster, entries => $entries, entry => $e, job => $j };
+				last;
+			}
+			last if $pick;
+		}
+		return (undef, (length $jid_want ? "job $jid_want is not available on the team board" : 'no available job on the team board'))
+			unless ref $pick eq 'HASH';
+		my $roster = $pick->{'roster'};
+		my $tid = $pick->{'team'};
+		my $e = $pick->{'entry'};
+		my $jid = $e->{'job'};
+		my $members = ref $roster->{'members'} eq 'HASH' ? $roster->{'members'} : {};
+		my $joined = 0;
+		unless ($members->{$agent}) {
+			my $mname = eval { &subs::agent_name_for($common, $agent) } // '';
+			$mname = '' unless defined $mname && !ref $mname;
+			$roster->{'members'} = $members;
+			$members->{$agent} = {
+				agent => $agent, role => 'worker', status => 'joined', last_seen => $now,
+				(defined $mname && length $mname ? (name => $mname) : ()),
+			};
+			$joined = 1;
+		}
+		my $corr = _assign_trim($o{'correlation_id'} // $o{'corr'});
+		$corr = agent_team_correlation_id() unless length $corr;
+		$e->{'state'} = 'taken';
+		$e->{'taken_by'} = $agent;
+		$e->{'taken_at'} = $now;
+		$e->{'corr'} = $corr;
+		$roster->{'board'} = $pick->{'entries'};
+		agent_team_save($common, $roster);
+		for my $c (@cand) {
+			my ($tid2, $r2) = @$c;
+			next if $tid2 eq $tid;
+			my $entries2 = _team_board_entries($r2);
+			my $e2 = _team_board_entry_for($entries2, $jid);
+			next unless ref $e2 eq 'HASH';
+			next unless lc($e2->{'state'} // 'open') eq 'open';
+			$e2->{'state'} = 'taken';
+			$e2->{'taken_by'} = $agent;
+			$e2->{'taken_at'} = $now;
+			$e2->{'corr'} = $corr;
+			$r2->{'board'} = $entries2;
+			agent_team_save($common, $r2);
+		}
+		return ({ ok => 1, team => $tid, job => $jid, corr => $corr,
+			taken_by => $agent, joined => $joined, entry => $e,
+			title => (ref $pick->{'job'} eq 'HASH' ? ($pick->{'job'}{'title'} // '') : ''),
+			paths => (ref $pick->{'job'} eq 'HASH' && ref $pick->{'job'}{'paths'} eq 'ARRAY' ? $pick->{'job'}{'paths'} : []),
+			from => (($roster->{'leader'} // '') || 'job-board') }, '');
+	});
+	return (undef, $err) if $err;
+	my ($as, $aerr) = agent_team_assign_job($common, $res->{'team'},
+		from => $res->{'from'}, worker => $agent, job => $res->{'job'},
+		correlation_id => $res->{'corr'},
+		text => (length _assign_trim($o{'text'}) ? _assign_trim($o{'text'}) : 'grabbed from the team job board'));
+	if ($aerr || ref $as ne 'HASH') {
+		my $tid = $res->{'team'}; my $job = $res->{'job'}; my $corr = $res->{'corr'};
+		eval { agent_team_with_lock($common, sub {
+			my ($r) = agent_team_load($common, $tid);
+			return unless ref $r eq 'HASH';
+			my $entries = _team_board_entries($r);
+			my $e = _team_board_entry_for($entries, $job);
+			return unless ref $e eq 'HASH' && ($e->{'corr'} // '') eq $corr;
+			$e->{'state'} = 'open';
+			delete $e->{'taken_by'}; delete $e->{'taken_at'}; delete $e->{'corr'};
+			$r->{'board'} = $entries;
+			agent_team_save($common, $r);
+		}) };
+		return (undef, $aerr || 'could not assign the grabbed job');
+	}
+	my $plib = __FILE__;
+	$plib =~ s{[^/]+$}{Peasantry.pm};
+	require $plib if !defined &subs::agent_peasant_hold_in_team && -f $plib;
+	eval { &subs::agent_peasant_hold_in_team($common, $agent, $res->{'team'}) }
+		if defined &subs::agent_peasant_hold_in_team;
+	return ({
+		ok => 1, grabbed => 1, team => $res->{'team'}, agent => $agent, job => $res->{'job'},
+		title => ($res->{'title'} // ''), paths => ($res->{'paths'} || []),
+		corr => $res->{'corr'}, correlation_id => $res->{'corr'},
+		taken_by => $agent, joined => ($res->{'joined'} ? 1 : 0),
+		assignment => $as, message => ($as->{'message'} || undef),
+	}, '');
+}
+
+sub agent_team_board_withdraw {
+	my ($common, $team, $job, %o) = @_;
+	$team = _assign_trim($team);
+	my $jid = _assign_job_pad(_assign_trim($job));
+	return (undef, 'team id required') unless length $team;
+	return (undef, 'job required') unless length $jid;
+	return agent_team_with_lock($common, sub {
+		my ($roster, $lerr) = agent_team_load($common, $team);
+		return (undef, $lerr) if $lerr;
+		my $entries = _team_board_entries($roster);
+		my $e = _team_board_entry_for($entries, $jid);
+		return (undef, "job $jid is not on team $team board") unless ref $e eq 'HASH';
+		$e->{'state'} = 'withdrawn';
+		$e->{'withdrawn_at'} = time();
+		$roster->{'board'} = $entries;
+		agent_team_save($common, $roster);
+		return ({ ok => 1, team => $team, job => $jid, withdrawn => 1 }, '');
+	});
+}
+
 # The leader's cycle: find the team's ready slices, assign them to loitering
 # members (one job per member, up to limit), and report whether the lead should
-# loiter and await messages. A member given a job stops being loitering.
+# loiter and await messages. A member given a job stops being loitering. Every
+# ready slice is also published on the team job board and left-over board jobs
+# are advertised to waiting members, who can grab one themselves; a leader can
+# still assign any member manually.
 sub agent_team_leader_cycle {
 	my ($common, $team, %o) = @_;
 	$team = _assign_trim($team);
@@ -843,11 +1474,16 @@ sub agent_team_leader_cycle {
 	my $from = _assign_trim($o{'from'});
 	$from = _assign_trim($roster->{'leader'}) unless length $from;
 	return (undef, 'team has no leader; pass from') unless length $from;
+	my ($found) = eval { agent_team_find_slices($common, $team) };
+	my @slices = @{ (ref $found eq 'HASH' ? ($found->{'slices'} || []) : []) };
+	# Keep the team job board populated while the team runs: advertise every
+	# ready slice so idle loitering agents can see and grab one even when the
+	# lead is busy.
+	my ($pub) = eval { agent_team_board_publish($common, $team, from => $from,
+		slices => \@slices, advertise => 0) };
 	my ($loit) = eval { agent_team_loitering_members($common, $team) };
 	my @loiter = @{ (ref $loit eq 'HASH' ? ($loit->{'loitering'} || []) : []) };
 	my @workers = map { $_->{'agent'} } @loiter;
-	my ($found) = eval { agent_team_find_slices($common, $team) };
-	my @slices = @{ (ref $found eq 'HASH' ? ($found->{'slices'} || []) : []) };
 	my $limit = (defined $o{'limit'} && !ref $o{'limit'} && "$o{'limit'}" =~ /^\d+$/ && $o{'limit'} > 0)
 		? int($o{'limit'}) : 0;
 	my @assigned;
@@ -869,6 +1505,14 @@ sub agent_team_leader_cycle {
 		push @assigned, { worker => $worker, job => $sl->{'id'}, ok => 1,
 			corr => ($res->{'corr'} // ''), message => ($res->{'message'} // undef) };
 	}
+	my ($board) = eval { agent_team_board_list($common, team => $team) };
+	my @open_board = @{ (ref $board eq 'HASH' ? ($board->{'jobs'} || []) : []) };
+	my @open_ids = map { $_->{'job'} } @open_board;
+	my $adv;
+	if (@open_ids) {
+		$adv = eval { agent_team_board_advertise($common, $team, from => $from,
+			throttle => (defined $o{'advertise_throttle'} ? $o{'advertise_throttle'} : 60)) };
+	}
 	my $ok_count = scalar grep { $_->{'ok'} } @assigned;
 	return ({
 		ok => 1, team => $team, from => $from,
@@ -877,6 +1521,9 @@ sub agent_team_leader_cycle {
 		loitering_count => scalar @loiter,
 		ready => [ map { $_->{'id'} } @slices ],
 		ready_count => scalar @slices,
+		board => \@open_ids, board_count => scalar(@open_ids),
+		posted => (ref $pub eq 'HASH' ? ($pub->{'posted'} || []) : []),
+		($adv ? (advertise => $adv) : ()),
 		awaiting => ($ok_count ? 0 : 1),
 		wait => ($ok_count ? 0 : 1),
 	}, '');
@@ -965,7 +1612,7 @@ sub agent_team_waiting_reminder {
 		next if $cooldown > 0 && $last > 0 && ($now - $last) < $cooldown;
 		my $who = (defined $m->{'name'} && !ref $m->{'name'} && length "$m->{'name'}")
 			? "$m->{'name'} ($agent)" : $agent;
-		my $text = "$who has no job and is waiting for a job on team $tid. Run the leader cycle to assign a ready slice.";
+		my $text = "$who has no job and is waiting for a job on team $tid. Run the leader cycle to publish ready slices on the team job board and assign one (or post and advertise a job); an idle agent can also grab an available board job.";
 		my ($msg, $serr) = agent_team_send($common, $tid, $agent, 'leader', $text,
 			type => 'ready', priority => 'normal');
 		next unless ref $msg eq 'HASH' && !$serr;
@@ -1100,11 +1747,24 @@ sub agent_team_lead_status {
 	else {
 		push @lines, 'waiting for a job: none';
 	}
+	my ($board) = eval { agent_team_board_list($common, team => $team, now => $now) };
+	my @bavail = grep { $_->{'available'} } @{ (ref $board eq 'HASH' ? ($board->{'jobs'} || []) : []) };
+	if (@bavail) {
+		push @lines, 'job board: ' . scalar(@bavail) . ' available ('
+			. join(', ', map { 'job ' . $_->{'job'} . (length($_->{'title'} // '') ? " ($_->{'title'})" : '') } @bavail) . ')';
+	}
+	elsif (@waiting) {
+		push @lines, 'job board: empty - publish or post a slice (board publish/post) or assign a waiting member';
+	}
+	else {
+		push @lines, 'job board: empty';
+	}
 	return ({
 		ok => 1, team => $team, leader => $leader,
 		agents => \@agents, count => scalar(@agents),
 		loitering => \@loitering, loitering_count => scalar(@loitering),
 		waiting_for_job => \@waiting, waiting_count => scalar(@waiting),
+		board => \@bavail, board_count => scalar(@bavail),
 		now => $now,
 		text => join("\n", @lines) . "\n",
 	}, '');

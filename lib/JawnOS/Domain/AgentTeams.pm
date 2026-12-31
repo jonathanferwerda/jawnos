@@ -28,7 +28,7 @@ my $LOCK_NAME     = '.lock';
 my $JSON      = JSON::PP->new->utf8->canonical;
 my $JSON_ONE  = JSON::PP->new->utf8->canonical;
 
-my %TYPES = map { $_ => 1 } qw(join assign ack result ready error heartbeat shutdown note reply);
+my %TYPES = map { $_ => 1 } qw(join assign ack result ready error heartbeat shutdown note reply board);
 my %STATUSES = map { $_ => 1 } qw(joined ready busy acked replied affirmed dismissed done lost standby);
 my %ROLES = map { $_ => 1 } qw(leader worker);
 my %REPLY_STATUS = map { $_ => 1 } qw(ack affirm dismiss);

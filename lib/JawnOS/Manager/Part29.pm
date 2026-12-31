@@ -5785,7 +5785,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		my $do = $action->{'do'};
 		$do = 'list' unless defined $do && !ref $do && length "$do";
 		$do = lc "$do";
-		my @team_cmds = qw(create join add start remove leader status roster list name send reply receive wait ack result close heartbeat reap cycle peasant feedback);
+		my @team_cmds = qw(create join add start remove leader status roster list name send reply receive wait ack result close heartbeat reap cycle peasant feedback board);
 		return 'refused: team do must be one of ' . join(', ', @team_cmds)
 			unless grep { $_ eq $do } @team_cmds;
 		my $agent = &subs::coding_claim_agent($claim_scope);
@@ -5845,6 +5845,30 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			else {
 				($out) = $coding_tool_run->([ $^X, $script, @pargv ], 30, $repo);
 			}
+			$out = defined $out ? &subs::coding_text_chars($out) : '';
+			if (length $out > 8000) { $out = substr($out, 0, 8000) . "\n... [trimmed]"; }
+			return $out =~ /\S/ ? $out : '(no output)';
+		}
+		if ($do eq 'board') {
+			my $op = lc(defined $action->{'op'} && !ref $action->{'op'} ? "$action->{'op'}" : 'list');
+			$op = 'list' unless length $op;
+			my @bops = qw(list post publish advertise grab withdraw remove);
+			return 'refused: board op must be one of ' . join(', ', @bops)
+				unless grep { $_ eq $op } @bops;
+			$op = 'withdraw' if $op eq 'remove';
+			my @bargv = ('board', $op, '--json');
+			my $tid = $action->{'id'};
+			$tid = "$tid" if defined $tid && !ref $tid && length "$tid";
+			push @bargv, '--id', $tid if defined $tid && length $tid;
+			my $job = $action->{'job'};
+			$job = "$job" if defined $job && !ref $job && length "$job";
+			push @bargv, '--job', $job if defined $job && length $job;
+			push @bargv, '--agent', $agent;
+			push @bargv, '--from', $agent if $op =~ /^(?:post|publish|advertise)$/;
+			push @bargv, '--all' if $action->{'all'} && "$action->{'all'}" ne '0';
+			push @bargv, '--no-notify' if defined $action->{'notify'} && !$action->{'notify'};
+			local $ENV{'JAWNOS_AGENT'} = $agent;
+			my ($out) = $coding_tool_run->([ $^X, $script, @bargv ], 30, $repo);
 			$out = defined $out ? &subs::coding_text_chars($out) : '';
 			if (length $out > 8000) { $out = substr($out, 0, 8000) . "\n... [trimmed]"; }
 			return $out =~ /\S/ ? $out : '(no output)';
