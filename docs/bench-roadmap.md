@@ -1,6 +1,6 @@
 # Bench — a Pico 2 W as multimeter, logic analyzer and audio-band scope
 
-> **Entry point:** `docs/roadmap.md`. **Status:** planned, 2026-12-31.
+> **Entry point:** `docs/roadmap.md`. **Status:** planned — 2026-12-31; 5 slices seeded with write paths, dependency edges and estimates.
 > **Single home:** the Bench instrument (Pico 2 W probe firmware, transport, measurement model,
 > calibration, Bench page and the Design app hook that promotes a reading to a part field).
 > **Not this season's critical path.** The season plan stays `docs/roadmap.md`.
@@ -70,6 +70,8 @@ job. Nothing here is built yet.
 
 ### Slice 1 — Bench probe firmware and transport
 
+**Estimate:** 4d
+
 - **Firmware:** add `jp/benchprobe` (Pico 2 W), `VERSION`, `board_pins`/range config, a framed
   USB CDC + BLE NUS protocol (mode select, sample burst, trigger, calibration write, device
   info), and OTA staging via the firmware-ota skill (`scripts/stage_firmware.pl`).
@@ -82,6 +84,8 @@ Exit: a Pico 2 W probe enumerates as a Bench device, accepts a mode/config, stre
 to the server, and its firmware is built and staged through the house path.
 
 ### Slice 2 — Measurement model, calibration and the Bench page
+
+**Estimate:** 3d
 
 - **Model:** readings (time, unit, channel, value, device, calibration id, quality) stored as
   `appointments` rows (`app = 'bench'`) with JSON payload; trace bursts as small attachment
@@ -97,6 +101,8 @@ on the Bench page, and an uncalibrated reading is clearly labelled.
 
 ### Slice 3 — Multimeter and logic analyzer
 
+**Estimate:** 4d
+
 - **Meter modes:** DC voltage (divider + clamp), current (shunt/INA226), resistance and
   continuity (current source), temperature; range selection, auto-range where safe, an input
   over-range warning.
@@ -110,6 +116,8 @@ logic capture decodes UART, I²C, SPI and PWM with the transactions beside the t
 
 ### Slice 4 — Audio-band scope and signal source
 
+**Estimate:** 3d
+
 - **Scope:** ADC sampling with a trigger (edge/level), timebase and vertical scale, a 10×
   attenuator path, a measured bandwidth/limit note shown in the UI; trace view with cursors
   (volts, time).
@@ -121,6 +129,8 @@ Exit: an audio-band signal is captured with a stable trigger, scaled correctly w
 attenuator, and the instrument states its bandwidth and input limits.
 
 ### Slice 5 — Design integration and the "measured" rung
+
+**Estimate:** 2d
 
 - **Promote to measured:** from a Bench reading (or a trace's DC/AC summary), attach the value
   to a part field or a design parameter with provenance `measured`, the device and calibration
@@ -137,7 +147,25 @@ time, and the Design analysis re-runs on it showing the change from the datashee
 
 ---
 
-## 5. Verification
+## 5. Build order and parallel tracks
+
+Dependencies live on the board (`scripts/agent_jobs.pl gate` on the slice ids) and are
+repeated here. Bench slice 1 blocks the rest; slices 3 and 4 run in parallel after slice 2.
+
+| Track | Slices | Write window |
+| --- | --- | --- |
+| Firmware/transport (blocks all) | 1 | `jp/benchprobe/` (Pico 2 W sketch), `lib/JawnOS/Domain/Bench.pm` |
+| Model/page (after 1) | 2 → 3, 4 | `templates/bench.html.ep`, `public/js/manager/bench.js`, `public/js/manager/bench/00_page.js`, `lib/JawnOS/Domain/Bench.pm` |
+| Meter/logic UI (after 2) | 3 | `public/js/manager/bench/01_meter.js` |
+| Scope UI (after 2, parallel with 3) | 4 | `public/js/manager/bench/02_scope.js` |
+| Design integration (after Design 5 + 6) | 5 | `lib/JawnOS/Domain/Bench.pm`, `lib/JawnOS/Domain/Design/Parts.pm`, `public/js/manager/design/05_library.js`, `public/js/manager/bench.js` |
+
+- **Edges:** bench 2→1, bench 3→1+2, bench 4→1+2, bench 5→ Design slice 5 (`00001059`),
+  Design slice 6 (`00001060`), bench 2 (`00001074`).
+- **No direct writes into Design:** Bench promotes readings through the Design part-library
+  domain API, so bench slice 5 lands after Design slices 5 and 6.
+
+## 6. Verification
 
 - Each slice ships its `t/` test and the help topic update; firmware changes go through the
   firmware-ota skill and staging.

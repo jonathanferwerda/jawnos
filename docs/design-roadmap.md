@@ -1,6 +1,6 @@
 # Design — a general design workbench inside JawnOS
 
-> **Entry point:** `docs/roadmap.md`. **Status:** active, 2026-12-31.
+> **Entry point:** `docs/roadmap.md`. **Status:** active — planned 2026-12-31; 17 slices seeded with write paths, dependency edges and estimates.
 > **Single home:** the Design app, its kernel (document, sketch, views, analysis, library, packs),
 > the domain packs and the fabric/contract handoff packets. Bench instruments are their own
 > roadmap (`docs/bench-roadmap.md`); Marker owns raster painting; Studio owns audio.
@@ -167,6 +167,8 @@ built yet; they are proposed open work.
 
 ### Slice 1 — Design app shell and shared project record
 
+**Estimate:** 5d
+
 - **App page:** add `templates/design.html.ep`, route `/manager/design`, registry entry and a
   help topic (`perl/help/topics_apps.pl`); JS `public/js/manager/design.js` + lazy parts
   (three.js and heavy editors loaded only when a view opens); the three lazy-app maps
@@ -176,6 +178,9 @@ built yet; they are proposed open work.
   Design document v1 (SI units, per-design unit dropdown default cm, `raster` ref layers and
   one `sketch` layer with geometry/constraints, `entities`, `params`, `pack`, `variants`,
   `exports`).
+- **Pack contract skeleton:** define the kernel↔pack contract (entity schema, primitives,
+  rules, views, libraries, exporters and auto-registration of a pack JS part) so pack slices
+  never edit kernel files; slice 17 verifies and documents it.
 - **Handoff:** Marker gains a **"Design this drawing"** button (opens Design on that record
   with the drawing as underlay); Design has **"Open as drawing"** back. Portfolio/save to
   appointment keep working through the existing routes.
@@ -187,6 +192,8 @@ Exit: a Marker drawing opens in Design as a shared project with its raster under
 and reopens the design document beside it, and "Open as drawing" returns to Marker.
 
 ### Slice 2 — 2D sketch and constraint solver
+
+**Estimate:** 5d
 
 - **Tools:** line, rectangle, circle, arc, polyline, point; grid/snap (grid, endpoint, mid,
   intersection), origin and named-parameter dimensions shown in the design's unit.
@@ -202,6 +209,8 @@ Exit: a sketch drawn with dimensions and constraints solves deterministically, s
 and reload, and an over-constrained sketch is refused with a visible reason.
 
 ### Slice 3 — Sketch ingestion and calibration
+
+**Estimate:** 3d
 
 - **Underlay:** add a picture/photo (Camera app, portfolio, file) as an underlay with
   scale/rotate/translate; **two-point calibration** (pick two points, type the real distance)
@@ -220,6 +229,8 @@ corrected by the person, with the photo kept as the underlay layer.
 
 ### Slice 4 — 3D view and extrude
 
+**Estimate:** 4d
+
 - **Features:** extrude a closed sketch (prism), Boolean add/cut against existing solids,
   sketch planes and origin; the 2.5D scope (not NURBS/freeform).
 - **Viewport:** three.js lazy-loaded (`public/js/three.min.js`), orbit/pan/zoom, section and
@@ -233,6 +244,8 @@ Exit: a sketch extrudes to a solid, a cut subtracts, the three.js view orbits it
 OBJ and GLB export from the same document deterministically.
 
 ### Slice 5 — Quantities, parameters and the analysis kernel
+
+**Estimate:** 5d
 
 - **Quantities/units:** a kernel quantity type (dimension + unit) with SI storage and the
   design's unit dropdown table; a formula cannot mix dimensions.
@@ -252,6 +265,8 @@ results stale, variants compare, and the summary sheet renders into a packet.
 
 ### Slice 6 — Part library and spec capture
 
+**Estimate:** 4d
+
 - **Library:** a synced `parts` table (category, manufacturer, MPN, description, photo,
   electrical/mechanical parameters with units, interfaces/pins, footprint, cost/supplier) with
   **per-field provenance** and source; a blank default plus small shipped starter packs
@@ -270,6 +285,8 @@ quotes and provenance, and analyses/BOM use the saved record.
 
 ### Slice 7 — House plan model and walls
 
+**Estimate:** 4d
+
 - **Pack schema:** walls (centreline, thickness, height, type), rooms (auto-detected closed
   faces with name and area), openings (door/window inserted on a wall with size), storeys.
 - **Editing:** plan drawing with snapping/constraints (H/V, angle, equal spacing), room area
@@ -283,6 +300,8 @@ Exit: a calibrated floorplan is drawn or traced as walls, openings and rooms wit
 advisory checks, saved in the shared design document.
 
 ### Slice 8 — House 3D, analyses and the contractor packet
+
+**Estimate:** 4d
 
 - **3D:** walls extruded with thickness/height, openings cut, floor and simple roof shell,
   dollhouse and section views, GLB export.
@@ -299,6 +318,8 @@ Exit: a house design produces an extruded 3D model, analyzed estimates with assu
 downloadable contractor packet that clearly states what needs licensed review.
 
 ### Slice 9 — Design consultant panel
+
+**Estimate:** 3d
 
 - **Panel:** the AI console pattern (model picker, prompt, Stop/Cancel, status naming the
   model) inside Design, like Marker's AI fold; roles via `subs::ai_chat_parts` and the house
@@ -319,6 +340,8 @@ only as undoable ops, and cannot write a computed value.
 
 ### Slice 10 — Board editor (PCB pack)
 
+**Estimate:** 5d
+
 - **Board model:** outline/edge cuts, copper top, copper bottom, silkscreen, drill; board
   layer stack-up profile (starter: 2-layer fabricator rule profile).
 - **Library and placement:** through-hole-first footprint library (resistor, capacitor,
@@ -335,6 +358,8 @@ netlist and ratsnest, and DRC reports rule violations with locations.
 
 ### Slice 11 — PCB outputs and the enclosure
 
+**Estimate:** 4d
+
 - **Outputs:** Gerber RS-274X per layer, Excellon drill, BOM (from the library), assembly
   drawing PDF; a parser that reads the written Gerber/drill back and checks it agrees with the
   board model; a fabricator-rule profile check (starter: a common 2-layer fab).
@@ -350,6 +375,8 @@ Exit: a board design produces Gerbers, drill, BOM and assembly PDF that round-tr
 a 3D-printable enclosure fitted to the board and its ports.
 
 ### Slice 12 — Graph view and the network pack
+
+**Estimate:** 4d
 
 - **Graph view:** the kernel's entity graph rendered as nodes and edges with automatic layout
   and manual drag; selections and detail panes shared with the table view; export to SVG/PDF
@@ -372,6 +399,8 @@ configs and a diagram.
 
 ### Slice 13 — Measurements, garment blocks and the piece editor (sewing pack)
 
+**Estimate:** 4d
+
 - **Pack schema:** a measurement profile (a person or size: chest, waist, hip, inseam, sleeve,
   neck, height, ease), garment blocks (t-shirt, trousers, backpack panels, simple bag),
   pieces (polygon/curve outline, grainline, notches, labels), seams (which edges join, seam
@@ -389,6 +418,8 @@ grainlines and labels, and the rules catch mismatched seams.
 
 ### Slice 14 — Pattern packet and 3D preview
 
+**Estimate:** 3d
+
 - **Packet:** tiled A4/Letter PDF with page tiles, overlap and crop marks, a 1:1 scale check
   bar, SVG and DXF, an **AAMA/ASTM D6673**-style file, fabric cut list with yardage and a
   simple assembly instruction sheet.
@@ -400,6 +431,8 @@ Exit: a garment design produces printable tiled patterns, SVG/DXF/AAMA files, a 
 instructions a seamstress can cut from, plus a labelled 3D preview.
 
 ### Slice 15 — Tube sweep, assembly tree and purchased-part library
+
+**Estimate:** 4d
 
 - **Tube/beam sweep:** a profile swept along a 3D path (frame, cage, handlebar), with length
   and mass roll-up.
@@ -415,6 +448,8 @@ Exit: an assembly of made and bought parts computes mass, centre of gravity, cle
 lengths, and the motion/power primitives run on a parameter set.
 
 ### Slice 16 — Vehicle pack and workshop-class acceptance
+
+**Estimate:** 4d
 
 - **Pack schema and views:** chassis/panels/brackets/tubes, wheels, motor/controller/battery,
   mounts, port/interface positions; 2D cut sheet, 3D assembly, BOM table.
@@ -433,7 +468,9 @@ packet from the same general primitives, with no product-specific kernel code.
 
 ### Slice 17 — Pack contract extraction and authoring doc
 
-- **Extract the pack contract** from the three shipped packs (house, PCB, network/pattern/
+**Estimate:** 2d
+
+- **Verify the pack contract** fixed in slices 1 and 5 against the three shipped packs (house, PCB, network/pattern/
   vehicle): schema, primitives, rules, views, libraries, generators, exporters; make the
   kernel API documented and tested.
 - **Authoring guide:** `docs/design-pack-authoring.md` plus a small example pack and a test
@@ -447,7 +484,40 @@ test without kernel edits, and the pack contract is documented and pinned.
 
 ---
 
-## 6. Verification
+## 6. Build order and parallel tracks
+
+Dependencies live on the board (`scripts/agent_jobs.pl gate` / `ready --parent 00001054`) and
+are repeated here so the plan has one home. Slice 1 blocks everything; after it the kernel
+splits into two disjoint tracks and the domain packs run in parallel once the pack contract
+is fixed.
+
+| Track | Slices | Write window |
+| --- | --- | --- |
+| Shell (blocks all) | 1 | `templates/design.html.ep`, `public/js/manager/design.js`, `public/js/manager/design/00_shell.js`, `lib/JawnOS/Controller/manager_design.pm`, `lib/JawnOS/Domain/Design.pm`, `lib/JawnOS/Manager/Core1_tables_hooks.pm` (lazy maps), Marker handoff (`lib/JawnOS/Manager/Part35.pm`, `lib/JawnOS/Controller/manager_misc13.pm`, `public/js/manager/marker.js`) |
+| UI (after 1) | 2 → 3, 4 | `public/js/manager/design/01_sketch.js`, `02_ingest.js`, `03_view3d.js` |
+| Numerics (after 1, parallel with UI) | 5 → 6 | `public/js/manager/design/04_analysis.js`, `05_library.js`, `lib/JawnOS/Domain/Design/Analysis.pm`, `lib/JawnOS/Domain/Design/Parts.pm`, `database/schema.sql` (`parts`) |
+| Pack: house | 7 → 8 | `public/js/manager/design/packs/house.js`, `lib/JawnOS/Domain/Design/Pack/House.pm` |
+| Pack: PCB + enclosure | 10 → 11 | `public/js/manager/design/packs/board.js`, `lib/JawnOS/Domain/Design/Pack/Board.pm` |
+| Pack: network | 12 | `public/js/manager/design/graph.js`, `public/js/manager/design/packs/network.js`, `lib/JawnOS/Domain/Design/Pack/Network.pm` |
+| Pack: sewing | 13 → 14 | `public/js/manager/design/packs/sewing.js`, `lib/JawnOS/Domain/Design/Pack/Sewing.pm` |
+| Pack: vehicle | 15 → 16 | `public/js/manager/design/packs/vehicle.js`, `lib/JawnOS/Domain/Design/Pack/Vehicle.pm`, `engine/crates/jawn-geom` |
+| Consultant | 9 | `public/js/manager/design/06_consultant.js`, `lib/JawnOS/Domain/Design/Consultant.pm` |
+| Contract | 17 | `docs/design-pack-authoring.md` |
+
+- **Edges:** 2→1, 3→2, 4→2, 5→1, 6→5, 7→2, 8→7+4+5, 9→8+6+5, 10→2, 11→10+4,
+  12→2, 13→2, 14→13+4+5, 15→4+5+6, 16→15, 17→8+11+12+14+16.
+- **Pack contract early:** the kernel↔pack contract (schema, primitives, rules, views,
+  libraries, exporters and auto-registration of a pack JS part) is fixed in slices 1 and 5 so
+  pack slices never edit kernel files and can run in parallel; slice 17 verifies and documents it.
+- **Single owners for shared files:** the Design document v1 JSON schema (slice 1),
+  `database/schema.sql` (`parts`, slice 6), the packet/export builder (slice 5),
+  `engine/crates/jawn-geom` (slice 15, the first ODE) and the Marker handoff (slice 1). Pack
+  exporters are declared in the pack file, not the shared exporter.
+- **Capacity:** run two heavy tracks at once with peasant workers on child jobs; hot, test and
+  doc path overlaps are allowed, non-hot shared files block.
+- **Bench:** `docs/bench-roadmap.md` slice 5 depends on Design slices 5 and 6.
+
+## 7. Verification
 
 - Each slice carries its own `t/` test claiming the changed paths; a behaviour change ships
   with its test in the same commit.
