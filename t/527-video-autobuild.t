@@ -183,6 +183,58 @@ BUILD
 		'and the log carries the build script answer');
 }
 
+# --- a timed-out build is killed with its whole group ------------------------
+# A build script that starts a compiler-like grandchild and hangs: the timeout
+# must kill both, or an orphaned cargo/rustc keeps the build-dir lock and the
+# machine's memory (seen on the 1.8 GB aarch64 board). The audio supervisor
+# kills the build's process group; the video one used to kill only its pid.
+{
+	my ($dir, $home, $status) = sandbox();
+	my $tree = "$dir/tree";
+	make_path("$tree/perl");
+	copy($video, "$tree/perl/Video.pl") or die "copy $video: $!";
+	my $grand = "$dir/grandchild.pid";
+	my $build = write_script("$dir/build_video.pl", <<'BUILD');
+my $pid = fork();
+if (!defined $pid) { exit 9 }
+if (!$pid) {
+	open(my $fh, '>', $ENV{'VIDEO_TEST_GRANDCHILD'}) or exit 9;
+	print {$fh} "$$\n";
+	close $fh;
+	sleep 600;
+	exit 0;
+}
+sleep 600;
+BUILD
+
+	local $ENV{HOME}                       = $home;
+	local $ENV{JAWNOS_VIDEO_SOCKET}        = "$home/.president/video.sock";
+	local $ENV{JAWNOS_VIDEO_BUILD}         = $build;
+	local $ENV{VIDEO_TEST_GRANDCHILD}      = $grand;
+	local $ENV{JAWNOS_VIDEO_BUILD_TIMEOUT} = 1;
+	delete local $ENV{JAWNOS_VIDEO_BINARY};
+	my $log = "$dir/supervisor.log";
+
+	my $sup = start_supervisor(
+		script => "$tree/perl/Video.pl",
+		log    => $log,
+	);
+	my $gpid = wait_for(sub {
+		my $t = read_text($grand);
+		return $t =~ /(\d+)/ ? $1 : 0;
+	}, 10);
+	ok($gpid, 'the build spawns its grandchild');
+	ok(wait_for(sub { !kill(0, $gpid) }, 15),
+		'the timed-out build kills its grandchild: the group kill, not a pid kill');
+	kill 'KILL', $gpid if $gpid && kill(0, $gpid);
+
+	my $stopped = stop_supervisor($sup);
+	is($stopped, 0, 'the supervisor stops cleanly');
+	like(read_text($log),
+		qr/the engine build timed out after 1s; killed build \d+ and its group/,
+		'and the log names the group kill');
+}
+
 # --- an environment binary never runs the tree's build script ----------------
 
 {

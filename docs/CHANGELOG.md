@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8240 - video supervisor: kill a timed-out engine build with its process group
 - v0.1.8239 - jawn-web board audit: record click-latency/single-core perf outcome for slices 946/947/948/921 Jawn-Job: 00000945
 - v0.1.8238 - privacy filter: strict /home/<user> redaction; t/2293 fake home devhome Jawn-Job: 00000974
 - v0.1.8237 - jawn-web idle: wait on the worker wake pipe (no 1ms UI spin); re-measure live vs fresh + screensaver rAF cost Jawn-Job: 00000921

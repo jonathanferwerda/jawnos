@@ -76,7 +76,11 @@ my $POLL           = 0.25;
 my $ADOPT_POLL     = 1;
 # A build that has not answered in ten minutes is wedged, not slow: the pipe
 # read is bounded by this deadline instead of running to EOF forever.
+# JAWNOS_VIDEO_BUILD_TIMEOUT overrides it (mirrors the audio supervisor).
 my $BUILD_TIMEOUT  = 600;
+$BUILD_TIMEOUT = $ENV{'JAWNOS_VIDEO_BUILD_TIMEOUT'}
+	if defined $ENV{'JAWNOS_VIDEO_BUILD_TIMEOUT'}
+		&& $ENV{'JAWNOS_VIDEO_BUILD_TIMEOUT'} =~ /\A[1-9][0-9]*\z/;
 # A live engine answers in microseconds; one second is long enough to tell a
 # healthy engine from a wedged one.
 my $PROBE_TIMEOUT  = 1;
@@ -491,8 +495,27 @@ sub ensure_video_fresh {
 	# step. A real engine change is noticed within a minute.
 	return if $engine_build_at && time - $engine_build_at < 60;
 	$engine_build_at = time;
-	my $pid = open(my $fh, '-|', $^X, $script, '--if-stale');
-	return unless $pid;
+	# The build script leads its own session/process group, so a timeout or a
+	# stop kills cargo with it instead of orphaning a rustc that keeps the
+	# cargo build-dir lock and the machine's memory (seen on the 1.8 GB
+	# aarch64 board). Mirror of the audio supervisor's ensure_engine_fresh.
+	pipe(my $build_r, my $build_w) or return;
+	my $pid = fork();
+	unless ( defined $pid ) {
+		close $build_r;
+		close $build_w;
+		return;
+	}
+	if ( !$pid ) {
+		close $build_r;
+		eval { POSIX::setsid() };
+		open(STDOUT, '>&', $build_w) or POSIX::_exit(127);
+		open(STDERR, '>&', $build_w) or POSIX::_exit(127);
+		close $build_w;
+		exec $^X, $script, '--if-stale' or POSIX::_exit(127);
+	}
+	close $build_w;
+	my $fh = $build_r;
 	# Bounded pipe read: a wedged build must not hold the supervisor (or a
 	# stop) forever waiting for EOF. Poll with IO::Select in slices, honour
 	# $stop between polls, and give up at $BUILD_TIMEOUT. Lines are split
@@ -530,7 +553,7 @@ sub ensure_video_fresh {
 		}
 	}
 	if ($aborted) {
-		kill 'TERM', $pid;
+		kill 'TERM', -$pid, $pid;
 		my $grace = time + 2;
 		my $reaped = 0;
 		while (time < $grace) {
@@ -541,15 +564,16 @@ sub ensure_video_fresh {
 			sleep 0.05;
 		}
 		unless ($reaped) {
-			kill 'KILL', $pid;
+			kill 'KILL', -$pid, $pid;
 			waitpid($pid, 0);
 		}
 		close $fh;
-		print STDERR "video supervisor: the engine build $aborted; killed build $pid\n";
+		print STDERR "video supervisor: the engine build $aborted; killed build $pid and its group\n";
 		return;
 	}
 	$summary = $buffer if $buffer =~ /^(?:fresh|built):/;
 	close $fh;
+	waitpid($pid, 0);
 	return unless $? == 0 && length $summary;
 	chomp $summary;
 	print "video supervisor: engine $summary\n";

@@ -152,7 +152,8 @@ artifact) beside it, the same manifest shape as the web host; `VERSION` is stamp
   watcher's marker goes stale and the desktop proceeds.
 - **Before the supervisor spawns,** `perl/Audio.pl` and `perl/Video.pl` run the same build script
   (`ensure_engine_fresh` / `ensure_video_fresh`), so the first run is the one that builds a missing
-  binary.
+  binary. The build script leads its own process group and a timeout or a stop kills the whole
+  group, so a wedged build cannot leave a cargo/rustc behind holding the build lock.
 - **A fresh machine with cargo and the source but no staged binary** builds on first boot rather than
   waiting for a person: President starts the audio supervisor when a sound card, the source and a
   Rust toolchain are present, and the video supervisor when the source and a Rust toolchain are
