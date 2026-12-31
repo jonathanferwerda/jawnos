@@ -13,6 +13,13 @@
 #                          row hash + file hash, schema hash, normalization
 #   DIR/objects.json       every sqlite_master object (table/view/index/trigger)
 #   DIR/schema.sql         the object SQL in sqlite_master order
+#   DIR/typed_schema.sql   the typed migration target: VARCHAR epoch/duration/
+#                          money/real columns retyped to INTEGER/REAL (and
+#                          JSON columns to DOCUMENT) per DataCatalog's
+#                          native_type, with cast() expression indexes
+#                          simplified to plain columns where the retype makes
+#                          the cast a no-op (job 00000953). The original
+#                          schema.sql is kept beside it for compatibility.
 #   DIR/data/<name>.jsonl  one canonical typed row per line, ordered by rowid
 #                          (or by primary key column for WITHOUT ROWID tables)
 #
@@ -61,6 +68,7 @@ use Getopt::Long qw(GetOptionsFromArray);
 use DBI;
 use JSON::PP ();
 use Digest::SHA ();
+use Encode ();
 
 my $IMPORT_SCHEMA = 'jawnql-import-sqlite/1';
 my $NORMALIZE_SCHEMA = 'jawnql-import-typed/1';
@@ -232,6 +240,24 @@ sub typed_cell {
 # Walk one table in deterministic order, yielding batches of canonical row docs.
 # With a rowid, keyset pagination (rowid > last) keeps large tables linear; a
 # WITHOUT ROWID table pages by its primary-key (or full) column order.
+# A TEXT cell whose bytes are not valid UTF-8 (binary payloads SQLite stored
+# as text, e.g. cache.data on the live house DB) cannot be a jawnql Text:
+# JSON::PP dies on it. Preserve the exact bytes as a blob instead, so the
+# bundle stays hash-verifiable byte-for-byte.
+sub fixup_text_cell {
+	my ($cell) = @_;
+	return $cell unless ref $cell eq 'HASH' && ($cell->{t} // '') eq 'text' && defined $cell->{v};
+	my $v = $cell->{v};
+	return $cell if utf8::is_utf8($v) && utf8::valid($v);
+	if (utf8::is_utf8($v)) {
+		my $bytes = $v;
+		utf8::encode($bytes);
+		return { t => 'blob', v => unpack('H*', $bytes) };
+	}
+	my $ok = eval { Encode::decode('UTF-8', $v, Encode::FB_CROAK); 1 };
+	return $ok ? $cell : { t => 'blob', v => unpack('H*', $v) };
+}
+
 sub table_iter {
 	my ($dbh, $table, $columns, $batch, $normalizer) = @_;
 	$batch = 1000 unless defined $batch && $batch > 0;
@@ -285,6 +311,7 @@ sub table_iter {
 					? eval { $normalizer->($table, $name, $columns->[$i]{type}, $storage, $raw) }
 					: undef;
 				$cell = typed_cell($storage, $raw) unless ref $cell eq 'HASH';
+				$cell = fixup_text_cell($cell);
 				$values{$name} = $cell;
 			}
 			my $doc = { values => \%values };
@@ -315,6 +342,57 @@ sub resolve_normalizer {
 	return $code;
 }
 
+sub typed_declared_type {
+	my ($native) = @_;
+	return 'INTEGER'  if $native eq 'epoch_ms' || $native eq 'duration_ms' || $native eq 'integer';
+	return 'REAL'     if $native eq 'money' || $native eq 'real' || $native eq 'numeric';
+	return 'DOCUMENT' if $native eq 'document';
+	return undef;
+}
+
+# The typed migration target schema (job 00000953): retype each table column
+# whose catalog native_type maps to a native declared type, and simplify
+# cast(col AS integer|real) index expressions to the plain column. Returns
+# (sql_text, stats). Virtual tables keep their arguments untouched.
+sub typed_schema_sql {
+	my ($dbh, $objects) = @_;
+	my @statements;
+	my ($retyped, $indexes, $casts) = (0, 0, 0);
+	for my $obj (@$objects) {
+		my $sql = $obj->{sql};
+		if ($obj->{type} eq 'table' && $sql !~ /\ACREATE\s+VIRTUAL\s+TABLE\b/is) {
+			for my $col (@{ table_columns($dbh, $obj->{name}) }) {
+				my $target = typed_declared_type($col->{native_type} // '');
+				next unless defined $target;
+				next if uc($col->{type} // '') eq $target;
+				my $name = $col->{name};
+				my $qname = quotemeta($name);
+				my $n = ($sql =~ s/(?<![A-Za-z0-9_"]|\[)((?:"$qname"|\[$qname\]|$qname)(\s+))[A-Za-z_][A-Za-z0-9_]*(?:\s*\(\d+\))?/$1$target/i);
+				$retyped++ if $n;
+			}
+		}
+		elsif ($obj->{type} eq 'index') {
+			my $n = ($sql =~ s/cast\((\w+)\s+as\s+(?:integer|real)\)/$1/gi);
+			if ($n) {
+				$indexes++;
+				$casts += $n;
+			}
+		}
+		push @statements, { type => $obj->{type}, seq => scalar(@statements), sql => ($sql =~ /;\s*\z/) ? $sql : ($sql . ';') };
+	}
+	# Tables first, then indexes/views/triggers, so the typed schema can be
+	# executed as a migration target in file order.
+	my %rank = ('table' => 0, index => 1, view => 2, trigger => 3);
+	my @typed_statements = map { $_->{sql} }
+		sort { ($rank{ $a->{type} } // 9) <=> ($rank{ $b->{type} } // 9) || $a->{seq} <=> $b->{seq} }
+		@statements;
+	return (join("\n", @typed_statements) . "\n", {
+		columns_retyped          => $retyped,
+		cast_indexes_simplified  => $indexes,
+		cast_expressions_removed => $casts,
+	});
+}
+
 sub import_bundle {
 	my (%arg) = @_;
 	my $source = $arg{source};
@@ -331,6 +409,9 @@ sub import_bundle {
 		($sql =~ /;\s*\z/) ? $sql : ($sql . ';');
 	} @$objects;
 	write_bytes("$dest/schema.sql", join("\n", @sql) . "\n");
+	my ($typed_sql, $typed_stats) = typed_schema_sql($dbh, $objects);
+	write_bytes("$dest/typed_schema.sql", $typed_sql);
+	my $typed_schema_sha = Digest::SHA::sha256_hex($typed_sql);
 	my $schema_hash = Digest::SHA::sha256_hex($json->encode($objects));
 
 	my $filter = $arg{tables} ? { map { $_ => 1 } @{ $arg{tables} } } : undef;
@@ -386,6 +467,13 @@ sub import_bundle {
 		},
 		objects     => $objects,
 		schema_hash => $schema_hash,
+		typed_schema => {
+			file                     => 'typed_schema.sql',
+			sha256                   => $typed_schema_sha,
+			columns_retyped          => $typed_stats->{columns_retyped},
+			cast_indexes_simplified  => $typed_stats->{cast_indexes_simplified},
+			cast_expressions_removed => $typed_stats->{cast_expressions_removed},
+		},
 		tables      => \%tables,
 		totals      => {
 			tables => scalar(keys %tables),
@@ -435,6 +523,24 @@ sub verify_bundle {
 		unless $source_schema_hash eq ($manifest->{schema_hash} // '');
 	push @problems, 'schema objects differ from the manifest'
 		unless json_canon($objects) eq json_canon($manifest->{objects} || []);
+
+	# The typed migration target is recomputed from the source: its file hash
+	# and simplification counts must still match the manifest.
+	if (ref $manifest->{typed_schema} eq 'HASH') {
+		my ($typed_sql, $typed_stats) = typed_schema_sql($dbh, $objects);
+		my $typed_path = "$dest/typed_schema.sql";
+		if (!-f $typed_path) {
+			push @problems, "typed_schema.sql bundle file missing: $typed_path";
+		}
+		else {
+			push @problems, 'typed_schema.sql sha256 mismatch'
+				unless Digest::SHA::sha256_hex(read_bytes($typed_path)) eq ($manifest->{typed_schema}->{sha256} // '');
+			push @problems, 'typed_schema.sql differs from the recomputed typed migration'
+				unless Digest::SHA::sha256_hex($typed_sql) eq ($manifest->{typed_schema}->{sha256} // '');
+			push @problems, 'typed_schema cast_indexes_simplified mismatch'
+				unless ($typed_stats->{cast_indexes_simplified} // -1) == ($manifest->{typed_schema}->{cast_indexes_simplified} // -2);
+		}
+	}
 
 	my $mtables = $manifest->{tables} || {};
 	my %source_tables = map { $_->{name} => 1 } grep { $_->{type} eq 'table' } @$objects;

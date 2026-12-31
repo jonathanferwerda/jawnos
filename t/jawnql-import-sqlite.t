@@ -337,6 +337,120 @@ is_deeply($typed_rows[1]->{values}->{total}, { t => 'null' },
 ($rc, $out, $err) = run_import('--verify', '--source', $typed_db, '--dest', $typed_bundle, '--json');
 is($rc, 0, 'verify resolves the recorded catalog normalizer automatically') or diag("$out$err");
 
+# --- typed schema migration + live-schema import parity (job 00000953) -----
+# A VARCHAR-schema source with cast() expression indexes is imported from a
+# COPY; the bundle's typed_schema.sql retypes the epoch/real columns and
+# simplifies the indexes, and plain-column queries on a database built from
+# that typed schema return the same rows as the cast queries on the source.
+
+my $mig_src = "$work/mig_source.db";
+{
+	my $dbh = DBI->connect("dbi:SQLite:dbname=$mig_src", '', '',
+		{ RaiseError => 1, PrintError => 0, AutoCommit => 1, sqlite_unicode => 1 });
+	$dbh->do(q{CREATE TABLE events (
+		id INTEGER PRIMARY KEY, timestamp VARCHAR(25), at VARCHAR(25),
+		latitude VARCHAR(25), total VARCHAR(25), label TEXT, warranty VARCHAR(25))});
+	$dbh->do(q{CREATE INDEX idx_ev_ts ON events (cast(timestamp AS integer))});
+	$dbh->do(q{CREATE INDEX idx_ev_at ON events (label, cast(at AS integer))});
+	$dbh->do(q{CREATE INDEX idx_ev_geo ON events (cast(latitude AS real), cast(timestamp AS integer))});
+	$dbh->do(q{CREATE INDEX idx_ev_w ON events (cast(warranty AS integer))});
+	my $ins = $dbh->prepare('INSERT INTO events VALUES (?, ?, ?, ?, ?, ?, ?)');
+	$ins->execute(1, '1700000000000', '1700000001000', '51.5', '12.50', 'a', '1800000000000');
+	$ins->execute(2, '999999999999', '999999999000', '40.25', '3', 'b', undef);
+	$ins->execute(3, '1700000002000', undef, '-0.5', '0', 'a', undef);
+	# Binary bytes stored as TEXT (like live cache.data): not valid UTF-8, so
+	# the bundle must carry them as blob hex instead of dying in JSON encoding.
+	$dbh->do(q{CREATE TABLE bin_t (id INTEGER PRIMARY KEY, payload TEXT)});
+	$dbh->do(q{INSERT INTO bin_t VALUES (1, CAST(X'f3726c05' AS TEXT))});
+	$dbh->disconnect;
+}
+my $mig_copy = "$work/mig_copy.db";
+copy($mig_src, $mig_copy) or die "copy mig source: $!\n";
+my $mig_bundle = "$work/mig_bundle";
+($rc, $out, $err) = run_import('--source', $mig_copy, '--dest', $mig_bundle,
+	'--normalizer', 'subs::data_catalog_import_normalizer', '--json');
+is($rc, 0, 'typed-migration import exits 0 on the copy') or diag("$out$err");
+my $mig_manifest = $json->decode(slurp_raw("$mig_bundle/manifest.json"));
+is($mig_manifest->{typed_schema}->{cast_indexes_simplified}, 4,
+	'typed schema simplifies all four cast indexes');
+is($mig_manifest->{typed_schema}->{cast_expressions_removed}, 5,
+	'typed schema removes five cast expressions');
+is($mig_manifest->{typed_schema}->{columns_retyped}, 5,
+	'typed schema retypes timestamp/at/latitude/total/warranty');
+like($mig_manifest->{typed_schema}->{sha256}, qr/\A[0-9a-f]{64}\z/, 'typed schema sha256 recorded');
+my $typed_sql_text = slurp_raw("$mig_bundle/typed_schema.sql");
+like($typed_sql_text, qr/timestamp INTEGER/, 'typed schema: epoch VARCHAR becomes INTEGER');
+like($typed_sql_text, qr/"?at"?\s+INTEGER/, 'typed schema: at VARCHAR becomes INTEGER');
+like($typed_sql_text, qr/latitude REAL/, 'typed schema: latitude VARCHAR becomes REAL');
+like($typed_sql_text, qr/total REAL/, 'typed schema: money VARCHAR becomes REAL');
+unlike($typed_sql_text, qr/cast\(/i, 'typed schema has no cast() expression indexes');
+like($typed_sql_text, qr/CREATE INDEX idx_ev_geo ON events \(latitude, timestamp\)/,
+	'typed schema index is a plain-column index');
+like(slurp_raw("$mig_bundle/schema.sql"), qr/cast\(timestamp AS integer\)/i,
+	'the original cast-index schema is kept beside the typed one');
+($rc, $out, $err) = run_import('--verify', '--source', $mig_copy, '--dest', $mig_bundle, '--json');
+is($rc, 0, 'typed-migration bundle verifies against the copy') or diag("$out$err");
+my @bin_rows = map { $json->decode($_) }
+	grep { length } split /\n/, slurp_raw("$mig_bundle/data/bin_t.jsonl");
+is_deeply($bin_rows[0]->{values}->{payload}, { t => 'blob', v => 'f3726c05' },
+	'invalid-UTF-8 TEXT cell is preserved as blob hex');
+
+# Build a database from the typed schema, load the normalized typed rows,
+# and prove the plain-column queries return the source cast-query rows.
+my $typed_mig_db = "$work/mig_typed.db";
+{
+	my $dbh = DBI->connect("dbi:SQLite:dbname=$typed_mig_db", '', '',
+		{ RaiseError => 1, PrintError => 0, AutoCommit => 1, sqlite_unicode => 1 });
+	for my $stmt (grep { /\S/ } split /;\s*\n/, $typed_sql_text) {
+		$dbh->do($stmt);
+	}
+	my @docs = map { $json->decode($_) }
+		grep { length } split /\n/, slurp_raw("$mig_bundle/data/events.jsonl");
+	my $colnames = [qw(id timestamp at latitude total label warranty)];
+	my $ins = $dbh->prepare('INSERT INTO events VALUES (?, ?, ?, ?, ?, ?, ?)');
+	for my $doc (@docs) {
+		my @vals;
+		for my $col (@$colnames) {
+			my $cell = $doc->{values}->{$col};
+			push @vals,
+				$cell->{t} eq 'null'    ? undef
+				: $cell->{t} eq 'integer' ? 0 + $cell->{v}
+				: $cell->{t} eq 'real'    ? 0 + $cell->{v}
+				: $cell->{t} eq 'blob'    ? pack('H*', $cell->{v})
+				: $cell->{v};
+		}
+		$ins->execute(@vals);
+	}
+	$dbh->disconnect;
+}
+my $mig_src_dbh = DBI->connect("dbi:SQLite:dbname=$mig_copy", '', '',
+	{ RaiseError => 1, PrintError => 0, AutoCommit => 1 });
+my $mig_typed_dbh = DBI->connect("dbi:SQLite:dbname=$typed_mig_db", '', '',
+	{ RaiseError => 1, PrintError => 0, AutoCommit => 1 });
+my @parity_pairs = (
+	['epoch range by cast order',
+	 'SELECT id FROM events WHERE cast(timestamp AS integer) BETWEEN 1000000000000 AND 1800000000000 ORDER BY cast(timestamp AS integer), id',
+	 'SELECT id FROM events WHERE timestamp BETWEEN 1000000000000 AND 1800000000000 ORDER BY timestamp, id'],
+	['geo + epoch order',
+	 'SELECT id FROM events ORDER BY cast(latitude AS real), cast(timestamp AS integer), id',
+	 'SELECT id FROM events ORDER BY latitude, timestamp, id'],
+	['label + at range',
+	 "SELECT id FROM events WHERE label = 'a' AND cast(at AS integer) >= 1700000000500 ORDER BY cast(at AS integer), id",
+	 "SELECT id FROM events WHERE label = 'a' AND at >= 1700000000500 ORDER BY at, id"],
+	['warranty range',
+	 'SELECT id FROM events WHERE cast(warranty AS integer) > 0 ORDER BY cast(warranty AS integer), id',
+	 'SELECT id FROM events WHERE warranty > 0 ORDER BY warranty, id'],
+);
+for my $pair (@parity_pairs) {
+	my ($name, $src_sql, $typed_q) = @$pair;
+	my $src_rows = $mig_src_dbh->selectcol_arrayref($src_sql);
+	my $typed_rows = $mig_typed_dbh->selectcol_arrayref($typed_q);
+	is_deeply([map { "$_" } @$typed_rows], [map { "$_" } @$src_rows],
+		"parity: $name returns identical rows on the typed schema");
+}
+$mig_src_dbh->disconnect;
+$mig_typed_dbh->disconnect;
+
 # --- bad arguments ----------------------------------------------------------
 
 ($rc, $out, $err) = run_import('--source', $copy, '--json');

@@ -125,6 +125,7 @@ my %DATA_CATALOG_EPOCH_MS_COLUMN = map { $_ => 1 } qw(
 	created_at updated updated_at started started_at ended_at opened_at
 	closed_at archived_at issued_at initiated warranty verdict_at outcome_at fix_at
 	pin_set_at till_token_at reviewed_at merged_at
+	at bucket_start bucket_end connected
 );
 
 # Durations are milliseconds too: the rollup drops anything at or above a week
@@ -133,6 +134,13 @@ my %DATA_CATALOG_EPOCH_MS_COLUMN = map { $_ => 1 } qw(
 # duration of a day's appointments, so a `sum(total_ms)` plan carries ms too.
 my %DATA_CATALOG_DURATION_MS_COLUMN = map { $_ => 1 } qw(
 	duration duration_ms idle_ms latency_ms total_ms
+);
+
+# Real-valued measurement columns stored as VARCHAR text: geo coordinates the
+# continent cast index orders as REAL. Money names are handled above; these
+# are the remaining plain-real names the typed migration retypes.
+my %DATA_CATALOG_REAL_COLUMN = map { $_ => 1 } qw(
+	latitude longitude
 );
 
 # JSON document columns (jawnql decision 22). The live house schema still
@@ -394,6 +402,7 @@ sub data_catalog_normalized_type($declared_type, $column_name) {
 	return 'epoch_ms'    if $name && $DATA_CATALOG_EPOCH_MS_COLUMN{$name};
 	return 'duration_ms' if $name && $DATA_CATALOG_DURATION_MS_COLUMN{$name};
 	return 'money'       if $name && $DATA_CATALOG_MONEY_COLUMN{$name};
+	return 'real'        if $name && $DATA_CATALOG_REAL_COLUMN{$name};
 	return 'document'    if $name && $DATA_CATALOG_DOCUMENT_COLUMN{$name};
 	return &_data_catalog_type_affinity($declared_type);
 }
