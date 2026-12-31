@@ -112,3 +112,25 @@ Perl logic in `t/2312-jawn-utility.t` and asserted by the crate tests.
 F3 owns the crate's own refinements and F1 owns
 `scripts/build_jawn_utility.pl`. Gate-verdict slot refunds and peer nudges
 remain caller policy in Perl.
+
+## Bridge mode (F7)
+
+`jawn-utility bridge` (alias `--bridge`) keeps one process alive for a
+long-running caller instead of execing the binary on every tick:
+
+- **Protocol:** one JSON request per line on stdin, one flushed JSON
+  response per line on stdout, until EOF. Each request is an object with
+  `mode` (default `plan`) and the mode's usual request fields; a nested
+  `request` value is also accepted (useful for `encode`).
+- **Modes:** the same dispatcher as the single-shot CLI (`plan`,
+  `fingerprint`, `encode`, `window`, `apply-run`, `policy`), so a valid
+  answer is byte-identical to that mode's single-shot output.
+- **Errors:** an empty or whitespace-only line is skipped; a malformed
+  JSON line or an unknown mode answers `{"ok":false,"error":"..."}` and
+  the session continues.
+- **Code:** `src/bridge.rs` (`serve<R: BufRead, W: Write>(reader, writer)
+  -> io::Result<usize>`) is called from `main.rs` when argv[1] is
+  `bridge` or `--bridge`.
+
+`t/2316-jawn-utility-bridge.t` pins the static wiring and, when a built
+binary is present, runs a real two-line session.

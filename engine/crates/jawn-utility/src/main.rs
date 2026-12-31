@@ -16,6 +16,11 @@
 //!   now?, nudge_ms?}` -> the caller-policy pace (`interval`), the gate
 //!   verdict (`gate_verdict`/`gate_hold_ms`), `clamp_due_ms` and
 //!   `nudge_due_ms`. `plan` also accepts an optional `policy` object.
+//! - `bridge` (alias `--bridge`) — persistent line mode: one JSON request
+//!   per line on stdin, one flushed JSON response per line on stdout until
+//!   EOF (see `src/bridge.rs`).
+
+mod bridge;
 
 use jawn_utility::{
     apply_run, clamp_due_ms, controls_fingerprint, encode_canonical, gate_hold_ms,
@@ -204,6 +209,17 @@ fn run_plan(input: &Value) -> Result<Value, String> {
 
 fn main() {
     let mode = std::env::args().nth(1).unwrap_or_else(|| "plan".to_string());
+    if mode == "bridge" || mode == "--bridge" {
+        let stdin = std::io::stdin();
+        let stdout = std::io::stdout();
+        match bridge::serve(stdin.lock(), stdout.lock()) {
+            Ok(_) => return,
+            Err(e) => {
+                eprintln!("jawn-utility: bridge: {e}");
+                std::process::exit(2);
+            }
+        }
+    }
     let mut text = String::new();
     if std::io::stdin().read_to_string(&mut text).is_err() {
         eprintln!("jawn-utility: cannot read stdin");
