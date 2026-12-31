@@ -487,3 +487,123 @@ fn pump_profile_reports_timer_and_raf_phases_and_timer_interval() {
     );
 }
 
+#[test]
+fn sliced_pump_yields_after_one_callback_and_keeps_the_rest_queued() {
+    const PAGE: &str = r#"<html><body><script>
+  globalThis.__fired = 0;
+  setTimeout(function () { globalThis.__fired += 1; }, 10);
+  setTimeout(function () { globalThis.__fired += 1; }, 10);
+  setTimeout(function () { globalThis.__fired += 1; }, 10);
+</script></body></html>"#;
+    let mut page = Page::parse(PAGE);
+    let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+    let policy = PagePolicy::first_party();
+    let start = 1_000_000_000_000u64;
+    let url = "https://box.jawnos.test/manager/clock";
+    let report = page
+        .run_page(url, &mut *runtime, &policy, start)
+        .expect("page runs");
+    assert!(report.ok(), "script failures: {:?}", report.failures);
+
+    let first = page
+        .pump_async_at_sliced(&mut *runtime, 1024, start + 50, 1)
+        .expect("slice");
+    assert_eq!(first, 1, "one callback per slice");
+    assert_eq!(page.timers.pending_count(), 2, "the other two stay queued");
+    let rest = page
+        .pump_async_at_sliced(&mut *runtime, 1024, start + 50, 10)
+        .expect("slice");
+    assert_eq!(rest, 2, "the next slice drains the rest");
+    assert_eq!(page.timers.pending_count(), 0);
+    assert_eq!(
+        eval_string(&mut *runtime, "String(globalThis.__fired)"),
+        "3",
+        "every timer callback ran"
+    );
+}
+
+#[test]
+fn page_worker_runs_js_on_its_own_thread_and_prioritizes_input() {
+    use jawn_web::{PageWorker, PageWorkerConfig};
+    use std::time::Instant;
+
+    const PAGE: &str = r#"<html><body><div id="hit" style="width:200px;height:200px">x</div>
+<script>
+  globalThis.__order = [];
+  globalThis.__clicked = 'no';
+  function busy(ms) { var end = Date.now() + ms; while (Date.now() < end) {} }
+  for (var i = 0; i < 12; i++) {
+    setTimeout(function () { busy(40); globalThis.__order.push('t'); }, 0);
+  }
+  document.getElementById('hit').addEventListener('click', function () {
+    globalThis.__clicked = 'yes';
+    globalThis.__order.push('click');
+  });
+</script></body></html>"#;
+    let mut config = PageWorkerConfig::new(
+        PAGE.to_string(),
+        "https://box.jawnos.test/manager".to_string(),
+        "jawnjs".to_string(),
+        true,
+        false,
+        320,
+        240,
+    );
+    config.max_callbacks_per_slice = 1;
+    let mut worker = PageWorker::spawn(config);
+    worker.wait_ready(Duration::from_secs(20)).expect("worker ready");
+    assert_ne!(
+        worker.thread_id(),
+        Some(std::thread::current().id()),
+        "page JS runs on the worker thread, not the calling host thread"
+    );
+
+    // The host/input thread returns at once even with 12 long timers queued.
+    let start = Instant::now();
+    for pressed in [true, false] {
+        worker.send_input(jawn_ui::InputEvent::PointerButton {
+            x: 10,
+            y: 10,
+            button: jawn_ui::PointerButton::Left,
+            pressed,
+        });
+    }
+    assert!(
+        start.elapsed() < Duration::from_millis(50),
+        "send_input never waits for the page thread"
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let clicked = worker
+            .eval("String(globalThis.__clicked)", Duration::from_secs(2))
+            .unwrap_or_default();
+        if clicked == "yes" {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "click handler never ran: {clicked}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let order = worker
+        .eval("globalThis.__order.join(',')", Duration::from_secs(2))
+        .unwrap();
+    let click_pos = order
+        .split(',')
+        .position(|item| item == "click")
+        .expect("click recorded");
+    let timer_count = order.split(',').filter(|item| *item == "t").count();
+    assert!(
+        click_pos <= 1,
+        "input took priority ahead of the queued timers: {order}"
+    );
+    assert!(timer_count >= 1, "the pump still made progress: {order}");
+    assert!(
+        worker.take_frame().is_some(),
+        "the worker painted a frame off the input thread"
+    );
+    worker.shutdown();
+}
+

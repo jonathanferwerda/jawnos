@@ -1391,6 +1391,30 @@ impl Page {
         chunk_bytes: usize,
         now_ms: u64,
     ) -> Result<(usize, PumpProfile), JsError> {
+        self.pump_async_at_with_budget(runtime, chunk_bytes, now_ms, usize::MAX)
+    }
+
+    /// Cooperatively sliced pump turn (job 00000947): fire at most
+    /// `max_callbacks` due timer/rAF callbacks, leaving the rest queued so a
+    /// host worker can service input between slices.
+    pub fn pump_async_at_sliced(
+        &mut self,
+        runtime: &mut dyn JsRuntime,
+        chunk_bytes: usize,
+        now_ms: u64,
+        max_callbacks: usize,
+    ) -> Result<usize, JsError> {
+        self.pump_async_at_with_budget(runtime, chunk_bytes, now_ms, max_callbacks)
+            .map(|(events, _)| events)
+    }
+
+    pub(crate) fn pump_async_at_with_budget(
+        &mut self,
+        runtime: &mut dyn JsRuntime,
+        chunk_bytes: usize,
+        now_ms: u64,
+        max_callbacks: usize,
+    ) -> Result<(usize, PumpProfile), JsError> {
         let turn_start = Instant::now();
         let mut profile = PumpProfile::default();
         /* Advance the CSS animation timeline first: sampling runs no page
@@ -1457,8 +1481,10 @@ impl Page {
         profile.websocket_events = websocket_events as u32;
         self.timers.set_now(now_ms);
         let mut timer_events = 0usize;
+        let mut budget = max_callbacks;
         let timers_start = Instant::now();
-        for id in self.timers.take_due(now_ms) {
+        for id in self.timers.take_due_limited(now_ms, budget) {
+            budget = budget.saturating_sub(1);
             let interval_ms = self.timers.interval_ms(id).unwrap_or(0) as u32;
             let timer_start = Instant::now();
             let outcome = crate::containment::contain("timer", || {
@@ -1485,7 +1511,8 @@ impl Page {
         }
         profile.timers_us = timers_start.elapsed().as_micros() as u64;
         let raf_start = Instant::now();
-        for id in self.timers.take_animation_frames() {
+        for id in self.timers.take_animation_frames_limited(budget) {
+            budget = budget.saturating_sub(1);
             match crate::containment::contain("raf", || {
                 runtime.call_global(
                     "__jawn_raf_due",

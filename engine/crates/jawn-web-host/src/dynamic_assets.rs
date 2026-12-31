@@ -326,6 +326,31 @@ impl Page {
         Ok((async_events, assets, profile))
     }
 
+    /// One cooperatively sliced host turn (job 00000947): at most
+    /// `max_callbacks` due timer/rAF callbacks plus one dynamic asset pass, so
+    /// the caller can service input between slices.
+    pub fn pump_page_sliced(
+        &mut self,
+        runtime: &mut dyn JsRuntime,
+        url: &str,
+        policy: &ScriptPolicy,
+        chunk_bytes: usize,
+        now: u64,
+        max_callbacks: usize,
+    ) -> Result<(usize, DynamicAssetReport, PumpProfile), JsError> {
+        let start = Instant::now();
+        let mut profile = PumpProfile::default();
+        let (async_events, turn) =
+            self.pump_async_at_with_budget(runtime, chunk_bytes, now, max_callbacks)?;
+        profile.absorb(turn);
+        let pass_start = Instant::now();
+        let pass = self.pump_dynamic_assets(runtime, url, policy, now)?;
+        profile.dynamic_us += pass_start.elapsed().as_micros() as u64;
+        profile.dynamic_passes += 1;
+        profile.total_us = start.elapsed().as_micros() as u64;
+        Ok((async_events, pass, profile))
+    }
+
     fn pump_dynamic_styles(
         &mut self,
         runtime: Option<&mut dyn JsRuntime>,

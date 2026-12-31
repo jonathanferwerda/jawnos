@@ -376,15 +376,22 @@ impl TimerQueue {
     /// Intervals are re-armed; hidden views return nothing and keep their
     /// timers queued.
     pub fn take_due(&self, now_ms: u64) -> Vec<TimerId> {
+        self.take_due_limited(now_ms, usize::MAX)
+    }
+
+    /// Like `take_due`, but fires at most `limit` due timers and leaves the
+    /// rest queued for the next slice (cooperative time slicing, job
+    /// 00000947) so a pump cannot starve input.
+    pub fn take_due_limited(&self, now_ms: u64, limit: usize) -> Vec<TimerId> {
         let mut state = self.lock();
         state.now_ms = now_ms;
-        if !state.visible {
+        if !state.visible || limit == 0 {
             return Vec::new();
         }
         let mut fired: Vec<(u64, TimerId)> = Vec::new();
         let mut keep: Vec<TimerEntry> = Vec::with_capacity(state.timers.len());
         for mut entry in state.timers.drain(..) {
-            if entry.due_ms <= now_ms {
+            if entry.due_ms <= now_ms && fired.len() < limit {
                 let due = entry.due_ms;
                 let id = entry.id;
                 if let Some(period) = entry.interval_ms {
@@ -444,16 +451,25 @@ impl TimerQueue {
     /// pacer holds them until the frame interval has elapsed; hidden views
     /// keep them queued and return nothing.
     pub fn take_animation_frames(&self) -> Vec<u64> {
+        self.take_animation_frames_limited(usize::MAX)
+    }
+
+    /// Like `take_animation_frames`, but takes at most `limit` callbacks and
+    /// only advances the frame pacer when the queue drains (job 00000947).
+    pub fn take_animation_frames_limited(&self, limit: usize) -> Vec<u64> {
         let mut state = self.lock();
-        if !state.visible || state.rafs.is_empty() {
+        if !state.visible || state.rafs.is_empty() || limit == 0 {
             return Vec::new();
         }
         let now = state.now_ms;
         if !state.pacer.is_due(now) {
             return Vec::new();
         }
-        let rafs: Vec<u64> = state.rafs.drain(..).collect();
-        state.pacer.present(now);
+        let take = state.rafs.len().min(limit);
+        let rafs: Vec<u64> = state.rafs.drain(..take).collect();
+        if state.rafs.is_empty() {
+            state.pacer.present(now);
+        }
         rafs
     }
 

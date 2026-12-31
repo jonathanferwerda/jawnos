@@ -4567,6 +4567,14 @@ open on job 00000418.
   `pump_profile_reports_timer_and_raf_phases_and_timer_interval`);
   `t/2191-jawn-web-a47-live-host-loop.t`.
 
+### jawn-web perf P1 — page JS off the input thread with an input-priority sliced pump (2026-12-30, job 00000947)
+
+- **Architecture.** `engine/crates/jawn-web-host/src/page_worker.rs` adds `PageWorker` / `PageWorkerConfig`: a worker thread owns the live `Page`, `JsRuntime`, `SceneCache`, frame buffer and audio; the host/window thread in `run_page_worker_host` (`engine/crates/jawn-web/src/bin/jawn_web.rs`) only polls the window, forwards input/resize/visibility and presents frames. Input and diagnostic `eval` commands are a high-priority queue drained before any pump slice; the worker waits on a condvar to the next timer deadline (zero wakeups idle) and the host polls with a worker wake pipe (`wake_fd`, Wayland `poll_extra`) or a 16 ms cap on X11. `JAWN_WEB_INPROCESS=1` keeps the old in-thread loop.
+- **Cooperative slicing.** `TimerQueue::take_due_limited` / `take_animation_frames_limited` (`engine/crates/jawn-web-shims/src/timers.rs`), `Page::pump_async_at_sliced` / `pump_page_sliced` fire at most `max_callbacks_per_slice` (default 1) due timer/rAF callbacks and leave the rest queued, so the pump cannot monopolise a core or starve input.
+- **Measured on the table (fresh authenticated Manager view, 1366×738, 18 scripts 0 failures).** The P0 click during the screensaver waited `since_poll_ms=290`; through the worker the click logged `queued_us=133430` (~133 ms, behind one rAF slice), `layout_us=41793`, `dispatch_us=49419`, `paint_us=42128`. The 4.7 s boot timer and 69 ms 5 s timer still run on the worker while the host thread only polls and presents.
+- **Tests:** `cargo test --offline --manifest-path engine/Cargo.toml -p jawn-web --features jawnjs --test a47_real_page` (9 passed): `sliced_pump_yields_after_one_callback_and_keeps_the_rest_queued` (3 due timers, one callback per slice, 2 queued then drained) and `page_worker_runs_js_on_its_own_thread_and_prioritizes_input` (12×40 ms due timers plus a click: worker thread id differs from the host thread, `send_input` < 50 ms, the click ran before the queue drained, a frame was painted).
+- **Follow-ups:** P2 00000948 (parallelise off-threadable phases + click-latency regression budget), screensaver rAF 00000967, input `layout_element_boxes` cache 00000968.
+
 
 ### A4.12 asynchronous IndexedDB storage-policy gate (2026-12-30, job 00000887)
 

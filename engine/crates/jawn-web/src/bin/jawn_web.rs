@@ -952,6 +952,186 @@ mod host_wait_timeout_tests {
     }
 }
 
+/// Run the live first-party host with page JS on a dedicated page worker
+/// thread: this thread only polls the window, forwards input and presents
+/// frames (job 00000947).
+#[allow(clippy::too_many_arguments)]
+fn run_page_worker_host(
+    title: &str,
+    url: &str,
+    html: &str,
+    runtime_name: &str,
+    route_bridge: bool,
+    width: u32,
+    height: u32,
+    seconds: Option<f32>,
+    content_view: bool,
+    content_app_id: &str,
+    window_id: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let window_identity = host_window_identity(content_view, content_app_id, window_id);
+    let mut window = if !window_identity.is_empty() {
+        DesktopWindow::open_with_app_id(title, &window_identity, width, height)?
+    } else {
+        DesktopWindow::open(title, width, height)?
+    };
+    let _ = window.take_resize();
+    let compositor_socket = if content_view {
+        compositor_socket_path()
+    } else {
+        None
+    };
+    let content_page_id = content_view_page_id(content_app_id);
+    let mut row_state = PageRowState::default();
+    if content_view {
+        if let Some(socket) = compositor_socket.as_deref() {
+            if let Some(line) = compositor_request(socket, "list") {
+                row_state = page_row_state(&line, &content_page_id);
+            }
+        }
+    }
+    let mut hidden_by_action = false;
+    let mut visible = row_state.visible && !hidden_by_action;
+    let mut last_visible = visible;
+    let trace = std::env::var("JAWN_WEB_TRACE")
+        .map(|value| value != "0" && !value.is_empty())
+        .unwrap_or(false);
+    let trace_slow_ms = std::env::var("JAWN_WEB_TRACE_SLOW_MS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(20);
+    let click_at = std::env::var("JAWN_WEB_CLICK_AT").ok().and_then(|value| {
+        let (x, y) = value.split_once(',')?;
+        Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+    });
+    let click_selector = std::env::var("JAWN_WEB_CLICK_SELECTOR")
+        .ok()
+        .filter(|value| !value.is_empty());
+    let click_after_ms = std::env::var("JAWN_WEB_CLICK_MS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(2000);
+    let click_every_ms = std::env::var("JAWN_WEB_CLICK_EVERY_MS")
+        .ok()
+        .and_then(|value| value.parse().ok());
+    let mut config = jawn_web::PageWorkerConfig::new(
+        html.to_string(),
+        url.to_string(),
+        runtime_name.to_string(),
+        true,
+        route_bridge,
+        width,
+        height,
+    );
+    config.now_ms = unix_ms();
+    config.trace = trace;
+    config.trace_slow_ms = trace_slow_ms;
+    config.click_at = click_at;
+    config.click_selector = click_selector;
+    config.click_after_ms = click_after_ms;
+    config.click_every_ms = click_every_ms;
+    let mut worker = jawn_web::PageWorker::spawn(config);
+    worker.set_visible(visible);
+    if window.width() != width || window.height() != height {
+        worker.resize(window.width(), window.height());
+    }
+    if let Err(error) = worker.wait_ready(Duration::from_secs(60)) {
+        eprintln!("jawn-web: {error}");
+        worker.shutdown();
+        return Err(error.into());
+    }
+    let mut last_cursor = jawn_ui::Cursor::Auto;
+    let deadline = seconds.map(|s| Instant::now() + Duration::from_secs_f32(s.max(0.0)));
+    let content_refresh = Duration::from_millis(500);
+    while window.is_running() {
+        if content_view {
+            if let Some(socket) = compositor_socket.as_deref() {
+                if let Some(line) = compositor_request(socket, "list") {
+                    row_state = page_row_state(&line, &content_page_id);
+                }
+                let command = if content_page_id.is_empty() {
+                    "page-actions".to_string()
+                } else {
+                    format!("page-actions {}", content_page_id)
+                };
+                if let Some(line) = compositor_request(socket, &command) {
+                    for action in actions_for_page(&line, &content_page_id) {
+                        match action {
+                            ViewAction::Close => {
+                                worker.shutdown();
+                                return Ok(());
+                            }
+                            ViewAction::Minimize => {
+                                hidden_by_action = !hidden_by_action;
+                            }
+                            ViewAction::Fullscreen => {}
+                        }
+                    }
+                }
+            }
+        }
+        visible = row_state.visible && !hidden_by_action;
+        if visible != last_visible {
+            worker.set_visible(visible);
+            last_visible = visible;
+        }
+        if let Some((new_width, new_height)) = window.take_resize() {
+            if new_width > 0 && new_height > 0 {
+                worker.resize(new_width, new_height);
+            }
+        }
+        for event in window.take_input() {
+            worker.send_input(event);
+        }
+        while let Some(frame) = worker.take_frame() {
+            if visible && frame.width() == window.width() && frame.height() == window.height() {
+                present_frame(&mut window, &frame)?;
+            }
+        }
+        if let Some(cursor) = worker.take_cursor() {
+            if cursor != last_cursor {
+                let _ = window.set_cursor(cursor);
+                last_cursor = cursor;
+            }
+        }
+        if let Some(error) = worker.take_error() {
+            eprintln!("jawn-web: page worker: {error}");
+            worker.shutdown();
+            return Err(error.into());
+        }
+        let mut timeout = match deadline {
+            Some(deadline) => {
+                let now = Instant::now();
+                if now >= deadline {
+                    break;
+                }
+                Some(deadline - now)
+            }
+            None => None,
+        };
+        if let Some(wake_ms) = worker.next_wakeup_ms() {
+            let wait = Duration::from_millis(wake_ms.saturating_sub(unix_ms()).max(1));
+            timeout = Some(timeout.map(|t| t.min(wait)).unwrap_or(wait));
+        }
+        if worker.audio_running() {
+            let wait = Duration::from_millis(20);
+            timeout = Some(timeout.map(|t| t.min(wait)).unwrap_or(wait));
+        }
+        if content_view {
+            timeout = Some(timeout.map(|t| t.min(content_refresh)).unwrap_or(content_refresh));
+        }
+        if !window.supports_child_exit_fd() && worker.next_wakeup_ms().is_some() {
+            let wait = Duration::from_millis(16);
+            timeout = Some(timeout.map(|t| t.min(wait)).unwrap_or(wait));
+        }
+        window.poll_host(timeout, worker.wake_fd())?;
+        worker.drain_wake();
+    }
+    worker.shutdown();
+    println!("presented {}x{} page in {:?}", window.width(), window.height(), title);
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
     if raw_args.iter().any(|arg| arg == jawn_web::CONTENT_PROCESS_FLAG) {
@@ -1124,6 +1304,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let html = read_html(file.as_deref())?;
+    // The live first-party Manager view runs page JS on a dedicated page
+    // worker thread so window input and frame presentation never wait on the
+    // pump (job 00000947). `JAWN_WEB_INPROCESS=1` keeps the old in-thread loop.
+    let scriptable_runtime = js_runtime
+        .as_ref()
+        .map(|runtime| runtime.name() != "none")
+        .unwrap_or(false);
+    let worker_host = mode == "host"
+        && first_party
+        && scriptable_runtime
+        && url_arg.is_some()
+        && std::env::var("JAWN_WEB_INPROCESS")
+            .map(|value| value.is_empty() || value == "0")
+            .unwrap_or(true);
+    if worker_host {
+        drop(js_runtime);
+        return run_page_worker_host(
+            &title,
+            url_arg.as_deref().unwrap_or(""),
+            &html,
+            runtime_name.as_deref().unwrap_or("jawnjs"),
+            route_bridge,
+            width,
+            height,
+            seconds,
+            content_view,
+            &content_app_id,
+            window_id_arg.as_deref().unwrap_or(""),
+        );
+    }
     // Untrusted content never renders in the host process: `host` mode runs it
     // in a sandboxed content process (A6) with live crash recovery and page
     // scripts executed inside the guest. First-party Manager views keep the

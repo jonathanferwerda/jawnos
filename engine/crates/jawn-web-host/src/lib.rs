@@ -35,6 +35,7 @@ mod process;
 mod sandbox;
 mod scripts;
 mod page_timers;
+mod page_worker;
 pub mod permissions;
 pub mod route_bridge;
 #[cfg(test)]
@@ -47,3 +48,4 @@ mod page;
 
 pub use exports::*;
 pub use page::{ASYNC_POLL_MS, DATE_COMPAT_JS, Page, ProfileBundleCounts, PumpProfile, SceneCache, render_html};
+pub use page_worker::{PageWorker, PageWorkerConfig};
