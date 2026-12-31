@@ -517,7 +517,18 @@ sub legacy_fts_delete_row {
 # $args->{'maintainer'}) is a code ref asked first with ($op, $table, $args);
 # a true return means the native index applied the change and the SQLite
 # external-content FTS path below is skipped.
+#
+# The native change feed is the shadow half of the same wiring: $NOTES_FTS_FEED
+# (or $args->{'feed'}) is called with each normalised row change
+#   { op => insert|update|delete, table => ..., fts => ..., rowid => N,
+#     old => [old field values], new => [new field values] }
+# in legacy_fts_config column order — the trigger's old/new row shape the
+# native FtsChangeFeed records. It never skips the SQLite path and its return
+# value is ignored, so a feed that declines or dies cannot fail the write. A
+# native maintainer that answered the change above already applied it, so the
+# feed is not also told.
 our $NOTES_FTS_MAINTAINER;
+our $NOTES_FTS_FEED;
 sub legacy_fts_maintain {
     my ($op, $table, $args) = @_;
     $args = {} unless ref $args eq 'HASH';
@@ -527,19 +538,55 @@ sub legacy_fts_maintain {
         my $native = eval { $maintainer->($op, $table, $args) };
         return 1 if $native;
     }
+    my $insert_row;
+    my $old;
+    if ($op eq 'insert') {
+        $insert_row = ref $args->{row} eq 'HASH' ? $args->{row} : {};
+        $insert_row->{_fts_rowid} = $args->{rowid} if defined $args->{rowid} && !defined $insert_row->{_fts_rowid};
+    }
+    elsif ($op eq 'update' || $op eq 'delete') {
+        $old = $args->{old_rows};
+        if (!(ref $old eq 'ARRAY' && @$old)) {
+            $old = &legacy_fts_old_rows($table, $args->{where});
+        }
+        $old = [] unless ref $old eq 'ARRAY';
+    }
+
+    my $feed = ref $args->{'feed'} eq 'CODE' ? $args->{'feed'} : $NOTES_FTS_FEED;
+    if (ref $feed eq 'CODE') {
+        my @changes;
+        if ($op eq 'insert') {
+            my @new = map { $insert_row->{$_} } @{$c->{cols}};
+            push @changes, { op => 'insert', table => $table, fts => $c->{fts},
+                rowid => $insert_row->{_fts_rowid}, old => [], new => \@new };
+        }
+        elsif ($op eq 'delete') {
+            for my $r (@$old) {
+                my @o = map { $r->{$_} } @{$c->{cols}};
+                push @changes, { op => 'delete', table => $table, fts => $c->{fts},
+                    rowid => $r->{_fts_rowid}, old => \@o, new => [] };
+            }
+        }
+        elsif ($op eq 'update') {
+            my $data = ref $args->{data} eq 'HASH' ? $args->{data} : {};
+            for my $r (@$old) {
+                my %new = (%$r, %$data);
+                my @o = map { $r->{$_} } @{$c->{cols}};
+                my @n = map { $new{$_} } @{$c->{cols}};
+                push @changes, { op => 'update', table => $table, fts => $c->{fts},
+                    rowid => $r->{_fts_rowid}, old => \@o, new => \@n };
+            }
+        }
+        for my $change (@changes) {
+            eval { $feed->($change) };
+        }
+    }
+
     return 0 unless &legacy_fts_available($table);
 
     if ($op eq 'insert') {
-        my $row = ref $args->{row} eq 'HASH' ? $args->{row} : {};
-        $row->{_fts_rowid} = $args->{rowid} if defined $args->{rowid} && !defined $row->{_fts_rowid};
-        return &legacy_fts_index_row($table, $row);
+        return &legacy_fts_index_row($table, $insert_row);
     }
-
-    my $old = $args->{old_rows};
-    if (($op eq 'update' || $op eq 'delete') && !(ref $old eq 'ARRAY' && @$old)) {
-        $old = &legacy_fts_old_rows($table, $args->{where});
-    }
-    $old = [] unless ref $old eq 'ARRAY';
 
     if ($op eq 'delete') {
         my $ok = 1;

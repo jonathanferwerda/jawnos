@@ -30,11 +30,14 @@
 //! triggers did, without SQL triggers. `Notes.pm` mirrors it with the
 //! `$NOTES_FTS_MAINTAINER` hook.
 
-use crate::{DocId, FtsIndex};
+use std::collections::BTreeMap;
+
+use crate::fts_migration::{FtsMigrationCounts, FtsMigrationReport, FtsMigrationRow};
+use crate::{DocId, FtsError, FtsIndex, SearchHit};
 
 /// A content table whose external-content FTS index the six legacy triggers
 /// kept in step.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum FtsTable {
     /// `notes_fts(text, app)` over `notes`.
     Notes,
@@ -400,6 +403,145 @@ fn merge_changes(first: OwnedFtsChange, next: OwnedFtsChange) -> Option<OwnedFts
     }
 }
 
+/// The three maintained FTS indexes and their change feeds, keyed by
+/// [`FtsTable`]: the single write-path owner the service/exec seam drives.
+/// A row write records against its table ([`record`](FtsIndexSet::record)),
+/// a drain folds that table's queued changes to their net trigger effect
+/// and applies them to its own index, and a content migration builds one
+/// table's index from its legacy rows. Each table's documents, terms and
+/// postings stay separate, so `notes_fts`, `appointments_fts` and
+/// `jawncode_index_fts` each read only their own index.
+#[derive(Debug)]
+pub struct FtsIndexSet {
+    slots: BTreeMap<FtsTable, FtsIndexSlot>,
+}
+
+#[derive(Debug)]
+struct FtsIndexSlot {
+    index: FtsIndex,
+    feed: FtsChangeFeed,
+}
+
+impl Default for FtsIndexSet {
+    fn default() -> Self {
+        FtsIndexSet::new()
+    }
+}
+
+impl FtsIndexSet {
+    /// An empty index set: every maintained table has an empty index and feed.
+    pub fn new() -> Self {
+        let mut slots = BTreeMap::new();
+        for table in FtsTable::ALL {
+            slots.insert(
+                table,
+                FtsIndexSlot {
+                    index: FtsIndex::new(),
+                    feed: FtsChangeFeed::new(table),
+                },
+            );
+        }
+        FtsIndexSet { slots }
+    }
+
+    fn slot(&self, table: FtsTable) -> &FtsIndexSlot {
+        self.slots.get(&table).expect("every maintained table has a slot")
+    }
+
+    fn slot_mut(&mut self, table: FtsTable) -> &mut FtsIndexSlot {
+        self.slots.get_mut(&table).expect("every maintained table has a slot")
+    }
+
+    /// The native index for `table`.
+    pub fn index(&self, table: FtsTable) -> &FtsIndex {
+        &self.slot(table).index
+    }
+
+    /// Changes recorded for `table` and not yet drained.
+    pub fn pending(&self, table: FtsTable) -> usize {
+        self.slot(table).feed.len()
+    }
+
+    /// Record one borrowed row change against `table`; a wrong-width row is
+    /// refused (`false`) and never queued.
+    pub fn record(&mut self, table: FtsTable, change: &FtsChange) -> bool {
+        self.slot_mut(table).feed.record(change)
+    }
+
+    /// Record one owned row change against `table`, with the same width rule.
+    pub fn record_owned(&mut self, table: FtsTable, change: OwnedFtsChange) -> bool {
+        self.slot_mut(table).feed.record_owned(change)
+    }
+
+    /// Fold and apply `table`'s queued changes to its index, clearing its feed.
+    pub fn drain(&mut self, table: FtsTable) -> FtsFeedReport {
+        let slot = self.slot_mut(table);
+        slot.feed.drain(&mut slot.index)
+    }
+
+    /// Drain every table in [`FtsTable::ALL`] order, reporting each drain.
+    pub fn drain_all(&mut self) -> Vec<(FtsTable, FtsFeedReport)> {
+        FtsTable::ALL
+            .iter()
+            .map(|table| (*table, self.drain(*table)))
+            .collect()
+    }
+
+    /// Apply one change to `table`'s index directly (no queue), through that
+    /// table's maintainer.
+    pub fn apply(&mut self, table: FtsTable, change: &FtsChange) -> bool {
+        FtsMaintainer::new(table).apply(&mut self.slot_mut(table).index, change)
+    }
+
+    /// Build `table`'s index from its legacy content rows, replacing any
+    /// previous index for that table, and report the migrated state.
+    pub fn migrate(
+        &mut self,
+        table: FtsTable,
+        rows: &[FtsMigrationRow],
+    ) -> (FtsMigrationReport, FtsMigrationCounts) {
+        let (index, report, counts) = crate::fts_migration::migrate_fts_rows(table, rows);
+        self.slot_mut(table).index = index;
+        (report, counts)
+    }
+
+    /// Run a search over `table`'s index (BM25, the same query grammar as
+    /// [`FtsIndex::search`]).
+    pub fn search(
+        &self,
+        table: FtsTable,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<SearchHit>, FtsError> {
+        self.slot(table).index.search(query, limit)
+    }
+
+    /// Documents indexed for `table`.
+    pub fn document_count(&self, table: FtsTable) -> usize {
+        self.slot(table).index.document_count()
+    }
+
+    /// Documents across all three maintained tables.
+    pub fn total_documents(&self) -> usize {
+        FtsTable::ALL
+            .iter()
+            .map(|table| self.document_count(*table))
+            .sum()
+    }
+
+    /// The measured state of `table`'s index for the scorecard row.
+    pub fn report(&self, table: FtsTable) -> FtsMigrationReport {
+        let index = &self.slot(table).index;
+        FtsMigrationReport {
+            table,
+            documents: index.document_count(),
+            terms: index.term_count(),
+            postings: index.posting_count(),
+            segment_bytes: index.serialize().len(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -721,5 +863,143 @@ mod tests {
         assert!(feed.record(&FtsChange::Delete { rowid: 42, old: &row2 }));
         assert_eq!(feed.drain(&mut jc).applied, 1);
         assert_eq!(jc.document_count(), 0);
+    }
+
+    #[test]
+    fn index_set_drains_each_table_into_its_own_index() {
+        let mut set = FtsIndexSet::default();
+        assert_eq!(set.total_documents(), 0);
+        assert_eq!(set.pending(FtsTable::Notes), 0);
+        // A notes write and an appointments write record against their own
+        // table only.
+        assert!(set.record(
+            FtsTable::Notes,
+            &FtsChange::Insert {
+                rowid: 1,
+                new: &["the kitchen tile", "notes"],
+            }
+        ));
+        assert!(set.record(
+            FtsTable::Notes,
+            &FtsChange::Update {
+                rowid: 1,
+                old: &["the kitchen tile", "notes"],
+                new: &["the bathroom tile", "notes"],
+            }
+        ));
+        assert!(set.record(
+            FtsTable::Appointments,
+            &FtsChange::Insert {
+                rowid: 9,
+                new: &["appointments", "scan.pdf", "dentist follow up"],
+            }
+        ));
+        // A wrong-width row is refused at record time and never queued.
+        assert!(!set.record(
+            FtsTable::JawncodeIndex,
+            &FtsChange::Insert {
+                rowid: 3,
+                new: &["only", "two"],
+            }
+        ));
+        assert_eq!(set.pending(FtsTable::Notes), 2);
+        assert_eq!(set.pending(FtsTable::Appointments), 1);
+        assert_eq!(set.pending(FtsTable::JawncodeIndex), 0);
+
+        let reports = set.drain_all();
+        assert_eq!(reports.len(), 3);
+        assert_eq!(
+            reports[0],
+            (
+                FtsTable::Notes,
+                FtsFeedReport { recorded: 2, coalesced: 1, applied: 1, refused: 0 }
+            )
+        );
+        assert_eq!(
+            reports[1],
+            (
+                FtsTable::Appointments,
+                FtsFeedReport { recorded: 1, coalesced: 0, applied: 1, refused: 0 }
+            )
+        );
+        assert_eq!(
+            reports[2],
+            (FtsTable::JawncodeIndex, FtsFeedReport::default())
+        );
+
+        // Each table's index holds only its own rows; the folded update won.
+        assert_eq!(set.document_count(FtsTable::Notes), 1);
+        assert_eq!(set.document_count(FtsTable::Appointments), 1);
+        assert_eq!(set.document_count(FtsTable::JawncodeIndex), 0);
+        assert_eq!(set.total_documents(), 2);
+        assert!(set.search(FtsTable::Notes, "kitchen", 5).unwrap().is_empty());
+        assert_eq!(
+            set.search(FtsTable::Notes, "bathroom", 5).unwrap()[0].doc_id,
+            1
+        );
+        assert_eq!(
+            set.search(FtsTable::Appointments, "dentist", 5).unwrap()[0].doc_id,
+            9
+        );
+        assert!(set.search(FtsTable::Notes, "dentist", 5).unwrap().is_empty());
+        assert_eq!(set.pending(FtsTable::Notes), 0);
+    }
+
+    #[test]
+    fn index_set_migrates_and_searches_the_three_tables() {
+        let mut set = FtsIndexSet::new();
+        let notes = [FtsMigrationRow {
+            rowid: 1,
+            fields: &["alpha launch notes", "notes"],
+        }];
+        let (report, counts) = set.migrate(FtsTable::Notes, &notes);
+        assert_eq!(counts, FtsMigrationCounts { indexed: 1, refused: 0 });
+        assert_eq!(report.documents, 1);
+        assert!(report.segment_bytes > 0);
+        assert_eq!(set.report(FtsTable::Notes).documents, 1);
+        let jawncode = [FtsMigrationRow {
+            rowid: 42,
+            fields: &[
+                "mailbox_count_threads",
+                "count threads",
+                "count threads",
+                "mailbox",
+                "comms",
+                "voice guide",
+            ],
+        }];
+        let (report, _) = set.migrate(FtsTable::JawncodeIndex, &jawncode);
+        assert_eq!(report.table, FtsTable::JawncodeIndex);
+        assert_eq!(
+            set.search(FtsTable::JawncodeIndex, "threads", 5).unwrap()[0].doc_id,
+            42
+        );
+        assert!(set.search(FtsTable::Appointments, "threads", 5).unwrap().is_empty());
+        // A migration replaces that table's index and leaves the others.
+        let (report, _) = set.migrate(FtsTable::Notes, &[]);
+        assert_eq!(report.documents, 0);
+        assert_eq!(set.total_documents(), 1);
+    }
+
+    #[test]
+    fn index_set_applies_a_single_change_directly() {
+        let mut set = FtsIndexSet::new();
+        assert!(set.apply(
+            FtsTable::Notes,
+            &FtsChange::Insert {
+                rowid: 4,
+                new: &["delta fresh item", "notes"],
+            }
+        ));
+        assert_eq!(set.document_count(FtsTable::Notes), 1);
+        assert_eq!(set.pending(FtsTable::Notes), 0);
+        assert!(set.apply(
+            FtsTable::Notes,
+            &FtsChange::Delete {
+                rowid: 4,
+                old: &["delta fresh item", "notes"],
+            }
+        ));
+        assert_eq!(set.document_count(FtsTable::Notes), 0);
     }
 }

@@ -1351,6 +1351,19 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   with no filter now selects every content row in rowid order (the
   migration row shape) and still narrows when a filter is given;
   `t/jawnql-fts-bm25.t` pins both.
+  `FtsIndexSet` in `maintenance.rs` is the single write-path owner for the
+  three maintained indexes: one [`FtsIndex`] and one `FtsChangeFeed` per
+  `FtsTable`, so a row write records against its own table, `drain`/
+  `drain_all` folds and applies each table's queued changes to that table's
+  index, `apply` takes a single change directly, `migrate` builds a table's
+  index from its legacy content rows (`fts_migration`), and `search`/
+  `report` read one table without touching the others. `Notes.pm` adds the
+  native change-feed hook `$NOTES_FTS_FEED` / `$args->{'feed'}`: every
+  `legacy_fts_maintain` write is normalised to the trigger's old/new row
+  shape (`{ op, table, fts, rowid, old, new }` in column order) and handed
+  to the feed without skipping the SQLite path, a dying feed cannot fail the
+  write, and a change a native maintainer already answered is not also
+  recorded; `t/jawnql-fts-bm25.t` pins the index set and the feed hook.
   `QuantizedVector::to_bytes`/`from_bytes` encode the int8 codec (min/step
   header plus one code per dimension, `encoded_len` bytes);
   `VectorIndex::serialize`/`deserialize` persist the compact codes-only
@@ -1393,7 +1406,7 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   `jawncode_index_fts` remains with the AgentTools/jawncode slice.
   Remaining:
   native service FTS maintenance (the service/exec side that drives
-  `FtsChangeFeed` and the jawncode hook, jobs 00000783/00000723) and the
+  `FtsIndexSet`/`FtsChangeFeed` and the jawncode hook, jobs 00000783/00000723) and the
   slice-11 index call-site switch (the crate change feed, content
   migration and `jawncode_index_fts` table — folded per rowid through
   `FtsMaintainer` and migrated from the three legacy content tables —

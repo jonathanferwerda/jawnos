@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8299 - jawnql slice 5: native FTS index set and change-feed hook (job 00000881)
 - v0.1.8298 - jawnql slice 3 whole-table count fast path (job 00000962): COUNT(*) returns the scan row count directly
 - v0.1.8297 - jawnql S9 (00000954 partial): adapter owns SQLite handle; house_connection opens dbfile
 - v0.1.8296 - teams: resolve name-recorded leader to scoped member id in agent_team_recipients A roster recording its leader by human name (promo-video: leader='Eva') addressed all leader mail to to_agents=['Eva'], which never matches the leader thread's scoped id (mcp:zed/<scope>) under the exact-match mail consumers, stranding joins/results/owner notes. Resolve the leader token through _team_resolve_token in both leader branches (fallback verbatim), with regression assertions in t/2123 and the agent-teams doc updated. Jawn-Job: 00001014

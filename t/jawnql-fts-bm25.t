@@ -6,7 +6,9 @@
 #            that lets the Guide/records reader ask the native index first,
 #            and the native FTS content migration of notes_fts,
 #            appointments_fts and jawncode_index_fts (FtsMigrator /
-#            migrate_fts_rows plus legacy_fts_old_rows all-content selection).
+#            migrate_fts_rows plus legacy_fts_old_rows all-content selection),
+#            the three-table native maintenance index set (FtsIndexSet) and
+#            the Notes.pm change-feed hook ($NOTES_FTS_FEED / feed opt).
 
 use strict;
 use warnings;
@@ -74,6 +76,14 @@ like($maint_src, qr/fn feed_delete_then_insert_replaces/, 'the crate test pins d
 like($maint_src, qr/JawncodeIndex/, 'jawncode_index_fts is a maintained FtsTable');
 like($maint_src, qr/"jawncode_index_fts"/, 'the jawncode FTS table name is pinned');
 like($maint_src, qr/fn feed_drives_appointments_and_jawncode_tables/, 'the crate test pins appointments and jawncode feed parity');
+like($maint_src, qr/pub struct FtsIndexSet \{/, 'the native index set owns the three maintained indexes');
+like($maint_src, qr/pub fn drain_all\(/, 'the index set drains every maintained table');
+like($maint_src, qr/pub fn migrate\(/, 'the index set migrates a table from its content rows');
+like($maint_src, qr/fn index_set_drains_each_table_into_its_own_index/, 'the crate test pins per-table feed draining');
+like($maint_src, qr/fn index_set_migrates_and_searches_the_three_tables/, 'the crate test pins index-set migration and search');
+like($maint_src, qr/fn index_set_applies_a_single_change_directly/, 'the crate test pins a direct single change');
+like($notes_src, qr/our \$NOTES_FTS_FEED;/, 'Notes.pm carries the native change-feed hook');
+like($notes_src, qr/\$args->\{'feed'\}/, 'the change feed can be overridden per call');
 
 like($fts, qr/pub const BM25_BLOCK_SIZE/, 'the block-max block size is public');
 like($fts, qr/pub struct BlockMax \{/, 'the BlockMax summary type is public');
@@ -160,6 +170,76 @@ eval { subs::preload(qw(notes_fts_search notes_fts_available legacy_fts_maintain
 	});
 	is($ok, 1, 'a per-call maintainer option wins over the package hook');
 	is_deeply(\@calls, [ [ 'delete', 'notes', 9 ] ], 'the per-call maintainer receives the change');
+}
+
+# The change feed records every normalised row change; it never skips the
+# SQLite path, a dying feed cannot fail the write, and a native maintainer
+# that already answered the change is not also told.
+{
+	local *subs::legacy_fts_config = sub {
+		return { table => 'notes', fts => 'notes_fts', cols => [ 'text', 'app' ] };
+	};
+	local *subs::legacy_fts_available = sub { return 1 };
+	my @indexed;
+	local *subs::legacy_fts_index_row = sub { push @indexed, [ 'insert', $_[1]{_fts_rowid} ]; return 1 };
+	local *subs::legacy_fts_delete_row = sub { push @indexed, [ 'delete', $_[1]{_fts_rowid} ]; return 1 };
+	my @changes;
+	local $subs::NOTES_FTS_FEED = sub { push @changes, $_[0] };
+
+	my $ok = subs::legacy_fts_maintain('insert', 'notes', {
+		rowid => 7,
+		row   => { text => 'alpha', app => 'notes' },
+	});
+	is($ok, 1, 'the write still takes the SQLite path when a feed is set');
+	is_deeply([ @{$changes[0]}{qw(op table fts rowid)} ], [ 'insert', 'notes', 'notes_fts', 7 ],
+		'the feed receives an insert change');
+	is_deeply($changes[0]{new}, [ 'alpha', 'notes' ], 'the insert new values are in column order');
+	is_deeply($changes[0]{old}, [], 'an insert has no old values');
+	is_deeply(\@indexed, [ [ 'insert', 7 ] ], 'the SQLite index row was written once');
+
+	@changes = ();
+	$ok = subs::legacy_fts_maintain('update', 'notes', {
+		old_rows => [ { _fts_rowid => 9, text => 'old', app => 'notes' } ],
+		data     => { text => 'new' },
+	});
+	is($ok, 1, 'the update still takes the SQLite path with a feed');
+	is_deeply([ @{$changes[0]}{qw(op old new)} ],
+		[ 'update', [ 'old', 'notes' ], [ 'new', 'notes' ] ],
+		'an update change carries the merged old/new values');
+	is($changes[0]{rowid}, 9, 'the update change is keyed by rowid');
+
+	@changes = ();
+	$ok = subs::legacy_fts_maintain('delete', 'notes', {
+		old_rows => [ { _fts_rowid => 9, text => 'new', app => 'notes' } ],
+	});
+	is($ok, 1, 'the delete still takes the SQLite path with a feed');
+	is_deeply([ @{$changes[0]}{qw(op old new)} ], [ 'delete', [ 'new', 'notes' ], [] ],
+		'a delete change carries the old values and no new ones');
+
+	my @opt;
+	$ok = subs::legacy_fts_maintain('delete', 'notes', {
+		old_rows => [ { _fts_rowid => 10, text => 'x', app => 'notes' } ],
+		feed     => sub { push @opt, $_[0]{rowid} },
+	});
+	is_deeply(\@opt, [ 10 ], 'a per-call feed option wins over the package hook');
+	is($ok, 1, 'the per-call feed write still succeeds');
+
+	$ok = subs::legacy_fts_maintain('delete', 'notes', {
+		old_rows => [ { _fts_rowid => 11, text => 'x', app => 'notes' } ],
+		feed     => sub { die "feed down\n" },
+	});
+	is($ok, 1, 'a dying feed cannot fail the write');
+
+	@changes = ();
+	@indexed = ();
+	local $subs::NOTES_FTS_MAINTAINER = sub { return 1 };
+	$ok = subs::legacy_fts_maintain('insert', 'notes', {
+		rowid => 8,
+		row   => { text => 'z', app => 'notes' },
+	});
+	is($ok, 1, 'the native maintainer still answers first');
+	is(scalar @changes, 0, 'an answered native change is not also recorded to the feed');
+	is(scalar @indexed, 0, 'an answered native change skips the SQLite path');
 }
 
 # ---- legacy_fts_old_rows selects every content row when no filter is given ----
