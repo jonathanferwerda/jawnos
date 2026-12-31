@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8339 - docs: record QA-box p2p-panel live repro result for 00000740 / 00000989 (v0.1.8328; no crash, no fresh coredump; sesh_check warning noted)
 - v0.1.8338 - jawnql slice 13: Perl jawncode read/program wire ops + Guide entries
 - v0.1.8337 - docs: QA-box live click/wheel/dblclick + idle findings for job 00000996 (partial)
 - v0.1.8336 - agent teams: resolve feedback 00000003 and 00000004 - holder claim scoping for sibling path cover, leader land build intent (Jawn-Job: 00001033)
