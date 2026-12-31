@@ -278,13 +278,13 @@
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 674,
+               "line" : 1051,
                "text" : "my $dbh = DBI->connect('dbi:JawnQL:' . $dsn, '', '', { RaiseError => 1, PrintError => 0 });"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 710,
+               "line" : 1087,
                "text" : "my $dbh = DBI->connect('dbi:JawnQL:socket=/run/user/1000/jawnqld.sock',"
             }
          ],
@@ -3530,6 +3530,41 @@
       },
       {
          "actual_kinds" : [
+            "dbi"
+         ],
+         "actual_line_counts" : {
+            "dbi" : 2
+         },
+         "area" : "lib",
+         "doc" : 0,
+         "generated" : 0,
+         "help" : 0,
+         "helper" : 0,
+         "kinds" : [
+            "dbi"
+         ],
+         "line_counts" : {
+            "dbi" : 2
+         },
+         "lines" : [
+            {
+               "comment" : 0,
+               "kind" : "dbi",
+               "line" : 476,
+               "text" : "require DBI;"
+            },
+            {
+               "comment" : 0,
+               "kind" : "dbi",
+               "line" : 478,
+               "text" : "DBI->connect('dbi:JawnQL:socket=' . $socket, '', '', { RaiseError => 1, PrintError => 0 });"
+            }
+         ],
+         "path" : "lib/JawnOS/Domain/SemanticIndex.pm",
+         "source" : 1
+      },
+      {
+         "actual_kinds" : [
             "mojo_sqlite"
          ],
          "actual_line_counts" : {
@@ -5052,49 +5087,49 @@
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 5033,
+               "line" : 5037,
                "text" : "my $have_dbi = eval { require DBI; 1 };"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 5036,
+               "line" : 5040,
                "text" : "DBI->connect(\"dbi:SQLite:dbname=$db\", '', '', {"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 5339,
+               "line" : 5343,
                "text" : "return 0 unless eval { require DBI; 1 };"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 5346,
+               "line" : 5350,
                "text" : "DBI->connect(\"dbi:SQLite:dbname=$db\", '', '', {"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 7663,
+               "line" : 7667,
                "text" : "my $have_dbi = eval { require DBI; 1 };"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 7666,
+               "line" : 7670,
                "text" : "DBI->connect(\"dbi:SQLite:dbname=$db\", '', '', {"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 8597,
+               "line" : 8601,
                "text" : "my $have_dbi = eval { require DBI; require POSIX; require Sys::Hostname; 1 };"
             },
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 8628,
+               "line" : 8632,
                "text" : "DBI->connect(\"dbi:SQLite:dbname=$db\", '', '', {"
             }
          ],
@@ -5226,76 +5261,6 @@
             }
          ],
          "path" : "scripts/appointments_time_repair.pl",
-         "source" : 1
-      },
-      {
-         "actual_kinds" : [
-            "dbi"
-         ],
-         "actual_line_counts" : {
-            "dbi" : 2
-         },
-         "area" : "scripts",
-         "doc" : 0,
-         "generated" : 0,
-         "help" : 0,
-         "helper" : 0,
-         "kinds" : [
-            "dbi"
-         ],
-         "line_counts" : {
-            "dbi" : 2
-         },
-         "lines" : [
-            {
-               "comment" : 0,
-               "kind" : "dbi",
-               "line" : 33,
-               "text" : "use DBI;"
-            },
-            {
-               "comment" : 0,
-               "kind" : "dbi",
-               "line" : 72,
-               "text" : "my $dbh = DBI->connect(\"dbi:SQLite:dbname=$database\", '', '', {"
-            }
-         ],
-         "path" : "scripts/cache_clean.pl",
-         "source" : 1
-      },
-      {
-         "actual_kinds" : [
-            "dbi"
-         ],
-         "actual_line_counts" : {
-            "dbi" : 2
-         },
-         "area" : "scripts",
-         "doc" : 0,
-         "generated" : 0,
-         "help" : 0,
-         "helper" : 0,
-         "kinds" : [
-            "dbi"
-         ],
-         "line_counts" : {
-            "dbi" : 2
-         },
-         "lines" : [
-            {
-               "comment" : 0,
-               "kind" : "dbi",
-               "line" : 23,
-               "text" : "use DBI;"
-            },
-            {
-               "comment" : 0,
-               "kind" : "dbi",
-               "line" : 52,
-               "text" : "my $dbh = DBI->connect(\"dbi:SQLite:dbname=$database\", '', '', {"
-            }
-         ],
-         "path" : "scripts/cards_spread_files.pl",
          "source" : 1
       },
       {
@@ -6012,76 +5977,6 @@
       },
       {
          "actual_kinds" : [
-            "dbi"
-         ],
-         "actual_line_counts" : {
-            "dbi" : 2
-         },
-         "area" : "scripts",
-         "doc" : 0,
-         "generated" : 0,
-         "help" : 0,
-         "helper" : 0,
-         "kinds" : [
-            "dbi"
-         ],
-         "line_counts" : {
-            "dbi" : 2
-         },
-         "lines" : [
-            {
-               "comment" : 0,
-               "kind" : "dbi",
-               "line" : 39,
-               "text" : "use DBI;"
-            },
-            {
-               "comment" : 0,
-               "kind" : "dbi",
-               "line" : 72,
-               "text" : "my $dbh = DBI->connect(\"dbi:SQLite:dbname=$database\", '', '', {"
-            }
-         ],
-         "path" : "scripts/model_duplicates.pl",
-         "source" : 1
-      },
-      {
-         "actual_kinds" : [
-            "dbi"
-         ],
-         "actual_line_counts" : {
-            "dbi" : 2
-         },
-         "area" : "scripts",
-         "doc" : 0,
-         "generated" : 0,
-         "help" : 0,
-         "helper" : 0,
-         "kinds" : [
-            "dbi"
-         ],
-         "line_counts" : {
-            "dbi" : 2
-         },
-         "lines" : [
-            {
-               "comment" : 0,
-               "kind" : "dbi",
-               "line" : 22,
-               "text" : "use DBI;"
-            },
-            {
-               "comment" : 0,
-               "kind" : "dbi",
-               "line" : 36,
-               "text" : "my $dbh = DBI->connect(\"dbi:SQLite:dbname=$db\", '', '', {"
-            }
-         ],
-         "path" : "scripts/notifications_dedupe.pl",
-         "source" : 1
-      },
-      {
-         "actual_kinds" : [
             "dbi",
             "sqlite3_cli_check",
             "sqlite3_mention"
@@ -6298,41 +6193,6 @@
             {
                "comment" : 0,
                "kind" : "dbi",
-               "line" : 28,
-               "text" : "use DBI;"
-            },
-            {
-               "comment" : 0,
-               "kind" : "dbi",
-               "line" : 55,
-               "text" : "my $dbh = DBI->connect(\"dbi:SQLite:dbname=$database\", '', '', {"
-            }
-         ],
-         "path" : "scripts/relational_sc_clean.pl",
-         "source" : 1
-      },
-      {
-         "actual_kinds" : [
-            "dbi"
-         ],
-         "actual_line_counts" : {
-            "dbi" : 2
-         },
-         "area" : "scripts",
-         "doc" : 0,
-         "generated" : 0,
-         "help" : 0,
-         "helper" : 0,
-         "kinds" : [
-            "dbi"
-         ],
-         "line_counts" : {
-            "dbi" : 2
-         },
-         "lines" : [
-            {
-               "comment" : 0,
-               "kind" : "dbi",
                "line" : 57,
                "text" : "use DBI ();"
             },
@@ -6433,41 +6293,6 @@
             }
          ],
          "path" : "scripts/settings_image_files.pl",
-         "source" : 1
-      },
-      {
-         "actual_kinds" : [
-            "dbi"
-         ],
-         "actual_line_counts" : {
-            "dbi" : 2
-         },
-         "area" : "scripts",
-         "doc" : 0,
-         "generated" : 0,
-         "help" : 0,
-         "helper" : 0,
-         "kinds" : [
-            "dbi"
-         ],
-         "line_counts" : {
-            "dbi" : 2
-         },
-         "lines" : [
-            {
-               "comment" : 0,
-               "kind" : "dbi",
-               "line" : 23,
-               "text" : "use DBI;"
-            },
-            {
-               "comment" : 0,
-               "kind" : "dbi",
-               "line" : 52,
-               "text" : "my $dbh = DBI->connect(\"dbi:SQLite:dbname=$database\", '', '', {"
-            }
-         ],
-         "path" : "scripts/settings_orphans.pl",
          "source" : 1
       },
       {
@@ -7005,7 +6830,7 @@
    ],
    "schema" : 1,
    "summary" : {
-      "actual_direct_files" : 165,
+      "actual_direct_files" : 160,
       "by_area" : {
          "desktop" : {
             "actual_direct_files" : 1,
@@ -7022,13 +6847,13 @@
             "site_files" : 4
          },
          "lib" : {
-            "actual_direct_files" : 120,
+            "actual_direct_files" : 121,
             "cli_files" : 2,
             "cli_sites" : 2,
-            "direct_files" : 129,
+            "direct_files" : 130,
             "files_scanned" : 647,
             "kinds" : {
-               "dbi" : 15,
+               "dbi" : 16,
                "minion" : 3,
                "mojo_sqlite" : 117,
                "mojo_sqlite_connect" : 1,
@@ -7037,7 +6862,7 @@
                "sqlite3_mention" : 12
             },
             "minion_files" : 3,
-            "site_files" : 137
+            "site_files" : 138
          },
          "perl" : {
             "actual_direct_files" : 3,
@@ -7053,13 +6878,13 @@
             "site_files" : 9
          },
          "scripts" : {
-            "actual_direct_files" : 41,
+            "actual_direct_files" : 35,
             "cli_files" : 3,
             "cli_sites" : 3,
-            "direct_files" : 39,
+            "direct_files" : 33,
             "files_scanned" : 329,
             "kinds" : {
-               "dbi" : 40,
+               "dbi" : 34,
                "minion" : 1,
                "mojo_sqlite" : 6,
                "mojo_sqlite_connect" : 3,
@@ -7068,23 +6893,23 @@
                "sqlite3_mention" : 19
             },
             "minion_files" : 1,
-            "site_files" : 46
+            "site_files" : 40
          }
       },
       "cli_files" : 8,
       "cli_sites" : 8,
       "direct_by_area" : {
          "desktop" : 1,
-         "lib" : 129,
+         "lib" : 130,
          "perl" : 4,
-         "scripts" : 39
+         "scripts" : 33
       },
-      "direct_total" : 173,
+      "direct_total" : 168,
       "files_scanned" : 1238,
       "kinds" : {
          "dbi" : {
-            "files" : 55,
-            "lines" : 154
+            "files" : 50,
+            "lines" : 144
          },
          "minion" : {
             "files" : 4,
@@ -7121,7 +6946,7 @@
       },
       "minion_files" : 4,
       "sanctioned_helper" : "lib/JawnOS/Domain/Key.pm (subs::database_grabber)",
-      "site_files" : 196
+      "site_files" : 191
    },
    "tool" : "scripts/jawnql_sites.pl"
 }

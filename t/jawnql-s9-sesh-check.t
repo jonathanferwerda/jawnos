@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Controller/sesh_check.pm lib/JawnOS/Controller/manager_configure5.pm lib/JawnOS/Domain/Backup.pm lib/JawnOS/Domain/Doctor.pm lib/JawnOS/Domain/Records2.pm lib/JawnOS/Manager/Part17.pm scripts/data_plan_audit.pl scripts/guide_legacy_audit.pl scripts/persona_audit.pl scripts/data_questions_eval.pl scripts/settings_audit.pl scripts/settings_time_repair.pl scripts/appointments_time_repair.pl
+# tests-for: lib/JawnOS/Controller/sesh_check.pm lib/JawnOS/Controller/manager_configure5.pm lib/JawnOS/Domain/Backup.pm lib/JawnOS/Domain/Doctor.pm lib/JawnOS/Domain/Records2.pm lib/JawnOS/Manager/Part17.pm scripts/data_plan_audit.pl scripts/guide_legacy_audit.pl scripts/persona_audit.pl scripts/data_questions_eval.pl scripts/settings_audit.pl scripts/settings_time_repair.pl scripts/appointments_time_repair.pl scripts/cache_clean.pl scripts/cards_spread_files.pl scripts/model_duplicates.pl scripts/notifications_dedupe.pl scripts/relational_sc_clean.pl scripts/settings_orphans.pl
 # covers:    jawnql S9 (job 00000954 remainder, 00001036): sesh_check.pm and the
 #            remaining direct Mojo::SQLite callers (manager_configure5, Backup,
 #            Doctor, Records2, Manager/Part17) open and probe their SQLite
@@ -79,6 +79,31 @@ for my $entry (@migrated_scripts) {
 	unlike($src, qr/Mojo::SQLite->new/, "$rel opens no Mojo::SQLite connection directly");
 	unlike($src, qr/^use Mojo::SQLite;/m, "$rel does not import Mojo::SQLite");
 	like($src, qr/require JawnOS::DB;|use JawnOS::DB;/, "$rel loads the adapter");
+	my $open = () = $src =~ /$re/g;
+	is($open, $count, $label);
+}
+
+my @migrated_dbi_scripts = (
+	[ 'scripts/cache_clean.pl', qr/JawnOS::DB->new\(dbfile => \$database\)/, 1,
+		'cache_clean opens the house database through the adapter' ],
+	[ 'scripts/cards_spread_files.pl', qr/JawnOS::DB->new\(dbfile => \$database\)/, 1,
+		'cards_spread_files opens the house database through the adapter' ],
+	[ 'scripts/model_duplicates.pl', qr/JawnOS::DB->new\(dbfile => \$database\)/, 1,
+		'model_duplicates opens the house database through the adapter' ],
+	[ 'scripts/notifications_dedupe.pl', qr/JawnOS::DB->new\(dbfile => \$db\)/, 1,
+		'notifications_dedupe opens the house database through the adapter' ],
+	[ 'scripts/relational_sc_clean.pl', qr/JawnOS::DB->new\(dbfile => \$database\)/, 1,
+		'relational_sc_clean opens the house database through the adapter' ],
+	[ 'scripts/settings_orphans.pl', qr/JawnOS::DB->new\(dbfile => \$database\)/, 1,
+		'settings_orphans opens the house database through the adapter' ],
+);
+
+for my $entry (@migrated_dbi_scripts) {
+	my ($rel, $re, $count, $label) = @$entry;
+	my $src = slurp_src($rel);
+	unlike($src, qr/DBI->connect/, "$rel opens no DBI connection directly");
+	unlike($src, qr/^use DBI;/m, "$rel does not import DBI");
+	like($src, qr/^use JawnOS::DB;/m, "$rel imports the adapter");
 	my $open = () = $src =~ /$re/g;
 	is($open, $count, $label);
 }

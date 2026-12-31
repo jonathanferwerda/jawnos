@@ -30,7 +30,7 @@ use warnings;
 use FindBin;
 use lib "$FindBin::Bin/../lib";
 
-use DBI;
+use JawnOS::DB;
 use Digest::MD5;
 use File::Find;
 use File::Path qw(make_path);
@@ -69,12 +69,11 @@ $version = '' unless defined $version;
 $version =~ s/\s+$//;
 die "no version in VERSION\n" unless length $version;
 
-my $dbh = DBI->connect("dbi:SQLite:dbname=$database", '', '', {
-	RaiseError => 1,
-	PrintError => 0,
-	AutoCommit => 1,
-	sqlite_busy_timeout => 15000,
-});
+my $adapter = JawnOS::DB->new(dbfile => $database);
+my $dbh = $adapter->dbh;
+$dbh->{RaiseError} = 1;
+$dbh->{PrintError} = 0;
+$dbh->sqlite_busy_timeout(15000);
 $dbh->do('PRAGMA journal_mode=WAL');
 $dbh->do('PRAGMA synchronous=NORMAL');
 

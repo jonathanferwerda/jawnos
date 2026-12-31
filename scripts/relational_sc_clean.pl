@@ -25,7 +25,7 @@ use warnings;
 use FindBin;
 use lib "$FindBin::Bin/../lib";
 
-use DBI;
+use JawnOS::DB;
 use File::Path qw(make_path);
 use POSIX qw(strftime);
 use Time::HiRes qw(time);
@@ -52,13 +52,12 @@ die "no database at $database\n" unless -f $database;
 # migration share one rule; t/113 pins it.
 require "$root/lib/JawnOS/Domain/Name.pm";
 
-my $dbh = DBI->connect("dbi:SQLite:dbname=$database", '', '', {
-	RaiseError => 1,
-	PrintError => 0,
-	AutoCommit => 1,
-	sqlite_busy_timeout => 15000,
-	sqlite_unicode => 1,
-});
+my $adapter = JawnOS::DB->new(dbfile => $database);
+my $dbh = $adapter->dbh;
+$dbh->{RaiseError} = 1;
+$dbh->{PrintError} = 0;
+$dbh->sqlite_busy_timeout(15000);
+$dbh->{sqlite_unicode} = 1;
 $dbh->do('PRAGMA journal_mode=WAL');
 $dbh->do('PRAGMA synchronous=NORMAL');
 

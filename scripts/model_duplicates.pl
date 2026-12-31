@@ -36,7 +36,8 @@ use warnings;
 
 use FindBin qw($Bin);
 use Cwd qw(abs_path);
-use DBI;
+use lib "$Bin/../lib";
+use JawnOS::DB;
 use File::Basename qw(dirname);
 use JSON::PP ();
 use File::Path qw(make_path);
@@ -69,13 +70,12 @@ die "no database at $database\n" unless -f $database;
 $database = abs_path($database);
 
 my $json = JSON::PP->new->utf8->allow_nonref;
-my $dbh = DBI->connect("dbi:SQLite:dbname=$database", '', '', {
-	RaiseError => 1,
-	PrintError => 0,
-	AutoCommit => 1,
-	sqlite_busy_timeout => 15000,
-	sqlite_unicode => 1,
-});
+my $adapter = JawnOS::DB->new(dbfile => $database);
+my $dbh = $adapter->dbh;
+$dbh->{RaiseError} = 1;
+$dbh->{PrintError} = 0;
+$dbh->sqlite_busy_timeout(15000);
+$dbh->{sqlite_unicode} = 1;
 
 sub has_table {
 	my ($table) = @_;

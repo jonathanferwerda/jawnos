@@ -18,8 +18,9 @@
 use strict;
 use warnings;
 use FindBin;
+use lib "$FindBin::Bin/../lib";
 use Getopt::Long qw(GetOptions);
-use DBI;
+use JawnOS::DB;
 
 my $root = "$FindBin::Bin/..";
 my ($db, $window, $apply);
@@ -33,12 +34,11 @@ $db = "$root/database/jawnos.db" unless defined $db && length $db;
 $window = 60 unless defined $window && $window >= 0;
 die "no database at $db\n" unless -e $db;
 
-my $dbh = DBI->connect("dbi:SQLite:dbname=$db", '', '', {
-	RaiseError          => 1,
-	PrintError          => 0,
-	AutoCommit          => 1,
-	sqlite_busy_timeout => 5000,
-});
+my $adapter = JawnOS::DB->new(dbfile => $db);
+my $dbh = $adapter->dbh;
+$dbh->{RaiseError} = 1;
+$dbh->{PrintError} = 0;
+$dbh->sqlite_busy_timeout(5000);
 
 my $all = $dbh->selectall_arrayref(
 	'select rowid, uuid, app, title, message, timestamp, server_time from notifications',

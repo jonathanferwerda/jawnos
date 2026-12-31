@@ -153,7 +153,11 @@ subtest 'live inventory is internally consistent and the doc/fixture carry its s
 	# scripts (data_plan_audit, guide_legacy_audit, persona_audit,
 	# data_questions_eval, settings_audit, settings_time_repair,
 	# appointments_time_repair) onto the adapter, leaving 173 direct files.
-	ok($s->{direct_total} >= 173, 'at least the slice-9 call-site baseline of 173 direct files remains covered');
+	# Job 00001044 moved six house-database cleanup scripts (cache_clean,
+	# cards_spread_files, model_duplicates, notifications_dedupe,
+	# relational_sc_clean, settings_orphans) onto the adapter dbh, leaving 168
+	# direct files on the current trunk.
+	ok($s->{direct_total} >= 168, 'at least the slice-9 call-site baseline of 168 direct files remains covered');
 	ok($helper, 'database_grabber file flagged helper');
 	is(scalar(@{ $live->{cli} }), $s->{cli_sites}, 'cli_sites equals cli records');
 	ok(scalar(@{ $live->{cli} }) > 0, 'sqlite3 CLI sites found');

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8348 - jawnql S9: migrate house-database cleanup scripts onto JawnOS::DB (job 00001044)
 - v0.1.8347 - docs: A11.2 box live-host measurements on QA box v0.1.8340 (job 00000331, partial: box only)
 - v0.1.8346 - jawnql slice 13: resolve lowered read/program FTS plans over the native FTS/vector index (job 00001041)
 - v0.1.8345 - jawn-web start-menu: guard lazy assistant/taskbar helpers in startMenuRender; record [xhr] value is not callable + heap-budget trace (00001034 partial, job stays open)
