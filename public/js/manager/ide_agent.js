@@ -3828,9 +3828,14 @@ function ideClaimMessageMarkSeen(box, data) {
 		}
 	});
 }
+// One poll at a time: when the board host is slow (congestion), the 3s
+// interval must not stack overlapping loads behind it (job 00001000).
+var ideClaimMessageLoadBusy = false;
 function ideClaimMessageLoad(box, opts) {
 	opts = opts || {};
 	if (!box.length || box.attr('hidden')) { return; }
+	if (ideClaimMessageLoadBusy) { return; }
+	ideClaimMessageLoadBusy = true;
 	$.ajax({
 		url: '/manager/intelligence/claims/person/messages',
 		type: 'GET',
@@ -3845,7 +3850,8 @@ function ideClaimMessageLoad(box, opts) {
 				keepScroll: !!opts.keepScroll
 			});
 			if ((r.unread || 0) > 0) { ideClaimMessageMarkSeen(box, r); }
-		}
+		},
+		complete: function () { ideClaimMessageLoadBusy = false; }
 	});
 }
 function ideClaimMessageOpen(win) {

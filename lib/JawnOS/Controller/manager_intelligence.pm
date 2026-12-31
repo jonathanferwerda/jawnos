@@ -556,7 +556,12 @@ sub _claims_team_forward {
 	}
 	$form{'op'} = $op;
 	$form{'no_relay'} = 1;
-	my $reply = eval { &subs::agent_host_forward($host, 'post', '/manager/agent/host/claims', \%form) };
+	# The board host answers claims ops under flock + a full messages-dir
+	# scan; under house congestion that regularly exceeds the relay's 10s
+	# default inactivity timeout, which rendered as a spurious 400
+	# ("the claim board host did not answer") on peer machines (laptop,
+	# 2026-12-31, job 00001000). Wait for the host instead.
+	my $reply = eval { &subs::agent_host_forward($host, 'post', '/manager/agent/host/claims', \%form, { inactivity_timeout => 60, request_timeout => 120 }) };
 	my $ans;
 	if (ref $reply eq 'HASH' && exists $reply->{'ok'}) {
 		$ans = $reply;

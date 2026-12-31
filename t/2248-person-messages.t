@@ -201,6 +201,8 @@ like($js, qr/function ideClaimMessageAutoGrow\b/, 'the message field auto-grow h
 like($js, qr/function ideClaimMessageMarkSent\b/, 'the message sent marker exists');
 like($js, qr/Message sent\./, 'a landed send reports Message sent');
 like($js, qr/\}, 4000\)/, 'the sent state lasts 4s before hiding and resetting the button');
+like($ctrl, qr/agent_host_forward\(\$host, 'post', '\/manager\/agent\/host\/claims', \\%form, \{ inactivity_timeout => 60/, 'the claims relay waits out a congested board host instead of 400ing at the 10s default');
+like($js, qr/ideClaimMessageLoadBusy/, 'the messages panel poll does not overlap itself when the host is slow');
 my $help = slurp("$root/perl/help/topics_apps.pl");
 like($help, qr/'No messages from agents yet\.'/, 'the help controls name the chat log empty state');
 like($help, qr/'Messages'/, 'the help controls name the Messages log');
