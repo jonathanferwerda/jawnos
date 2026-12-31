@@ -17,6 +17,7 @@ no warnings 'uninitialized';
 
 use Mojo::JSON qw(decode_json encode_json);
 use Mojo::UserAgent;
+use Date::Parse qw(str2time);
 
 # The providers with a real implementation below. `manual` writes nothing: the
 # issuer prints the record for a person to add, which is the honest fallback for
@@ -409,6 +410,19 @@ sub dns_check {
 }
 
 # ---- run status, read by the panel -----------------------------------------
+# Days from $now (epoch, default now) to an openssl `notAfter=...` stamp, or
+# undef when the stamp cannot be read or parsed. Used by `tls_issue.pl --check`
+# and its test.
+sub cert_days_remaining {
+	my ($not_after, $now) = @_;
+	return undef unless defined $not_after && length $not_after;
+	$not_after =~ s/^\s*notAfter\s*=\s*//i;
+	$not_after =~ s/\s+$//;
+	my $epoch = str2time($not_after);
+	return undef unless defined $epoch;
+	return int(($epoch - (defined $now ? $now : time)) / 86400);
+}
+
 sub tls_status_path {
 	return ($ENV{'HOME'} || '.') . '/.president/tls_status.json';
 }

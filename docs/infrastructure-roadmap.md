@@ -668,6 +668,21 @@ longer the control URL; it serves the switch. The items below record the 2026-11
   **The apex pair is Caddy-managed on the VPS and expires 2027-02-09**; the older ks5 certbot
   lineage is not what the public apex serves. The control certificate
   (`headscale.jonferwerda.com`, expires 2027-02-09) renews on ks5 by `headscale-tls-renew.timer`.
+- **Expiry watch.** `perl scripts/tls_issue.pl --check` is a read-only report of the days remaining
+  for the three certificates named above and the timer that renews each: the house wildcard
+  (`*.jonathanferwerda.com`, `jawnos-tls.timer` on the `house` container, read from the machine's
+  installed `server/fullchain.pem` or `--out`), the VPS apex pair (`thejunderground.com`, Caddy on
+  the VPS, read over TLS on 443) and the tailnet control certificate
+  (`headscale.jonferwerda.com`, `headscale-tls-renew.timer` on ks5, read over TLS on 443). It never
+  asks ACME, takes the issue lock or writes `tls_status.json`, and exits 1 when a certificate cannot
+  be read or is within 14 days. Run from dev on 2026-12-30 (pointing `--out` at the dev tree's
+  installed pair, which is dev's host certificate rather than the wildcard):
+  `*.jonathanferwerda.com: expires Feb  4 18:25:48 2027 GMT, 35 day(s) remaining; renews via
+  jawnos-tls.timer on the house container` · `thejunderground.com: expires Feb  9 04:18:12 2027 GMT,
+  40 day(s) remaining; renews via Caddy on the VPS` · `headscale.jonferwerda.com: expires
+  Feb  9 03:49:38 2027 GMT, 39 day(s) remaining; renews via headscale-tls-renew.timer on ks5`
+  (exit 0). On the `house` container the first line reads the wildcard expiring 2027-02-01.
+  Pinned by `t/98-tls-issue-hook.t`.
 - **The open certificate risk** was the house's wildcard renewal: the moved GoDaddy credential
   returned `401` and the laptop's credential used a different house key. **Closed 2026-11-02** by
   re-sealing the working key under the house's key; the timer is enabled and the pair now expires

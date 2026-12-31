@@ -8,6 +8,7 @@
 #                                                # this machine's own certificate,
 #                                                # no wildcard and no shared key
 #   perl scripts/tls_issue.pl --client <uuid>    # pick a DNS entry explicitly
+#   perl scripts/tls_issue.pl --check            # read-only expiry report, no ACME
 #   perl scripts/tls_issue.pl hook auth|cleanup # certbot's manual hook (internal)
 #
 # Why DNS-01: a wildcard certificate can only be validated that way, and the
@@ -93,6 +94,7 @@ my $email = '';
 my $client_uuid = '';
 my $manual_ok = 0;
 my $host_mode = 0;
+my $check_mode = 0;
 my $default_out = &subs::server_dir();
 my $out_dir = $default_out;
 for (my $i = 0; $i < @ARGV; $i++) {
@@ -102,6 +104,46 @@ for (my $i = 0; $i < @ARGV; $i++) {
 	$out_dir = $ARGV[$i + 1] if $ARGV[$i] eq '--out' && defined $ARGV[$i + 1];
 	$manual_ok = 1 if $ARGV[$i] eq '--manual';
 	$host_mode = 1 if $ARGV[$i] eq '--host';
+	$check_mode = 1 if $ARGV[$i] eq '--check';
+}
+
+# Read-only expiry report for the three dated certificates
+# (docs/infrastructure-roadmap.md §9): the house wildcard, the VPS apex pair and
+# the tailnet control certificate. It never asks ACME, takes the issue lock or
+# writes the status file; it exits 1 when a certificate cannot be read or is
+# within 14 days, so a missed renewal surfaces before the date.
+if ($check_mode) {
+	my @checks = (
+		{ name => '*.jonathanferwerda.com', role => 'house wildcard', renews => 'jawnos-tls.timer on the house container', path => "$out_dir/fullchain.pem" },
+		{ name => 'thejunderground.com', role => 'VPS apex (switch)', renews => 'Caddy on the VPS', host => 'thejunderground.com' },
+		{ name => 'headscale.jonferwerda.com', role => 'tailnet control plane', renews => 'headscale-tls-renew.timer on ks5', host => 'headscale.jonferwerda.com' },
+	);
+	my $bad = 0;
+	foreach my $c (@checks) {
+		my $raw = '';
+		if ($c->{'path'}) {
+			if (-f $c->{'path'}) {
+				$raw = `openssl x509 -in "$c->{'path'}" -noout -enddate 2>/dev/null`;
+			}
+		}
+		else {
+			my $host = $c->{'host'};
+			$raw = `timeout 8 openssl s_client -connect '$host:443' -servername '$host' </dev/null 2>/dev/null | openssl x509 -noout -enddate 2>/dev/null`;
+		}
+		$raw = '' unless defined $raw;
+		$raw =~ s/\s+$//;
+		my $days = &tls::cert_days_remaining($raw);
+		my $label = $c->{'name'} . ' (' . $c->{'role'} . ')';
+		if (!defined $days) {
+			print "$label: no certificate could be read; renews via $c->{'renews'}\n";
+			$bad = 1;
+			next;
+		}
+		(my $when = $raw) =~ s/^\s*notAfter\s*=\s*//i;
+		print "$label: expires $when, $days day(s) remaining; renews via $c->{'renews'}\n";
+		$bad = 1 if $days < 14;
+	}
+	exit($bad ? 1 : 0);
 }
 
 my $config = eval { &subs::config_reader() } || {};

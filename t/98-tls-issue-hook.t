@@ -10,6 +10,7 @@ use warnings;
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
+use Date::Parse qw(str2time);
 
 require "$FindBin::Bin/../perl/tls.pl";
 
@@ -52,5 +53,27 @@ like($issuer, qr/\$out_dir = \$ARGV\[\$i \+ 1\] if \$ARGV\[\$i\] eq '--out'/,
 	'it can install somewhere other than server/, for a staged rollout');
 like($issuer, qr/copy\(\$full, "\$out_dir\/fullchain\.pem"\)/, 'the pair is installed under --out');
 unlike($issuer, qr/'-d', '\*\.' \. \$domain,\n\t'--email'/, 'the wildcard stays the default branch');
+
+# --- the expiry watch (slice 00000187) ---------------------------------------
+# --check is a read-only report of days remaining for the three dated
+# certificates: the house wildcard, the VPS apex pair and the tailnet control
+# certificate. It must never ask ACME, take the issue lock or write the status.
+like($issuer, qr/\$check_mode = 1 if \$ARGV\[\$i\] eq '--check'/, 'the issuer takes --check');
+like($issuer, qr/jawnos-tls\.timer/, 'the report names the wildcard renewal timer');
+like($issuer, qr/headscale-tls-renew\.timer/, 'the report names the control certificate renewal timer');
+like($issuer, qr/thejunderground\.com/, 'the report covers the VPS apex pair');
+like($issuer, qr/headscale\.jonferwerda\.com/, 'the report covers the control certificate');
+like($issuer, qr/cert_days_remaining/, 'the report computes days remaining');
+my ($check_block) = $issuer =~ /(if \(\$check_mode\) \{.*?\n\}\n)/s;
+ok(defined $check_block && length $check_block, 'the check block is in tls_issue.pl');
+unlike($check_block // '', qr/certbot|certonly|say_status|tls_status_write|flock/,
+	'--check asks no ACME, writes no status and takes no lock');
+
+is(tls::cert_days_remaining('notAfter=Feb  9 04:18:12 2027 GMT', str2time('2027-02-01 04:18:12 GMT')), 8,
+	'days remaining counts from notAfter');
+is(tls::cert_days_remaining('Feb  9 04:18:12 2027 GMT', str2time('2027-02-09 04:18:12 GMT')), 0,
+	'and a bare date stamp reads the same');
+is(tls::cert_days_remaining('', 0), undef, 'an empty stamp is unreadable');
+is(tls::cert_days_remaining('not a date', 0), undef, 'a garbled stamp is unreadable');
 
 done_testing();
