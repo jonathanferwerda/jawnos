@@ -226,3 +226,10 @@ shared filters are `uuid`, `app`, `type`/`kind`, `action_kind`, `from`/`to`
 `app_allow`; pointers keep their live-row read-back and private/sealed/
 tombstone exclusions. `retrieval_search` runs one indexed request across the
 requested indexes and returns one ranked, deduped pointer list.
+Bridge answers are re-read live exactly like local hits:
+`memory_index_retrieve` re-reads each bridge pointer through
+`_memory_index_live_batch` (dropping hidden, private-app, sealed,
+tombstoned and missing rows and refreshing title/excerpt/ts), and
+`code_index_retrieve` re-reads each bridge pointer against the live checkout
+(missing file or store record dropped, excerpt refreshed from the live lines).
+Pinned by `t/2295-jawnql-retrieval-seam.t`.

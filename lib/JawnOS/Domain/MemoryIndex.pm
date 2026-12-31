@@ -1328,7 +1328,31 @@ sub memory_index_retrieve {
 	my ($text, %opts) = @_;
 	my $service = &subs::retrieval_service_query('memory', $text, \%opts,
 		\&memory_index_retrieval_item);
-	return $service if $service;
+	if ($service) {
+		# The bridge only points: re-read each bridge hit live under the same
+		# visibility/privacy rules memory_index_query uses, dropping a hidden,
+		# private, sealed or deleted record and refreshing title/excerpt/ts.
+		my $live = &_memory_index_live_batch($service->{'pointers'}, {
+			device => ($opts{'device'} // ''),
+		});
+		my @kept;
+		for my $item ( @{ $service->{'pointers'} || [] } ) {
+			next unless ref $item eq 'HASH';
+			my $key = ($item->{'source'} // '') . ':' . ($item->{'uuid'} // '');
+			my $row = $live->{$key};
+			next unless ref $row eq 'HASH';
+			my $app = $row->{'app'} // '';
+			next if length $app && &app_private_now($app);
+			$item->{'app'} = $app;
+			$item->{'ts'} = 0 + ($row->{'ts'} || 0);
+			$item->{'title'} = $row->{'title'} if defined $row->{'title'};
+			$item->{'excerpt'} = $row->{'excerpt'} if defined $row->{'excerpt'};
+			$item->{'when'} = $row->{'when'} if defined $row->{'when'};
+			push @kept, $item;
+		}
+		$service->{'pointers'} = \@kept;
+		return $service;
+	}
 	my $res = &memory_index_query($text, \%opts);
 	unless (ref $res eq 'HASH' && $res->{'ok'}) {
 		my $err = (ref $res eq 'HASH' && defined $res->{'error'}) ? "$res->{'error'}" : 'query failed';

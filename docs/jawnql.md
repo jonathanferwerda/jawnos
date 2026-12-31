@@ -580,6 +580,19 @@ memory fallback in Part01, code sense in Part29), the standalone index DBs'
 migration to the native index and change-feed freshness, leaf recent index +
 hub deep lookup, and the retrieval latency/memory scorecard row.
 
+**Slice 11 bridge live-row read-back (2026-12-31, job 00000716, partial).**
+Bridge answers now get the same live-row read-back as local queries instead of
+being trusted verbatim: `memory_index_retrieve` re-reads each bridge pointer
+through `_memory_index_live_batch` (dropping hidden, private-app, sealed,
+tombstoned and missing records and refreshing title/excerpt/ts/when), and
+`code_index_retrieve` re-reads each bridge pointer against the live checkout
+(missing file or store record dropped, excerpt refreshed from the live lines)
+through one shared live-item helper used by both the bridge and local paths.
+`t/2295-jawnql-retrieval-seam.t` (67 assertions) pins both; the native
+jawnql-service hybrid retrieval body + socket/FFI bridge, the Manager-side raw
+sites, the standalone index DB migration/change-feed freshness, the leaf/hub
+lookup split and the retrieval latency/memory scorecard row stay open.
+
 **Slice 13 FTS/vector persistence — `JawncodeFtsIndex` (2026-12-30, job 00000786,
 partial; branch `agent/jawnql-jawncode-fts`).**
 `engine/crates/jawnql-fts/src/jawncode_fts.rs` adds `JawncodeFtsIndex`, the

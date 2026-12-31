@@ -13,6 +13,7 @@ no warnings 'once';
 use FindBin;
 use lib "$FindBin::Bin/../lib", "$FindBin::Bin/lib", "t/lib";
 use Test::More;
+use File::Temp qw(tempdir);
 
 require JawnOS::Domain::Loader;
 require JawnOS::Domain::SemanticIndex;
@@ -152,12 +153,15 @@ is(scalar @{ subs::retrieval_filter_items(\@items, { visible_app => sub { $_[0] 
 # One indexed request merges the seams by score and drops duplicate pointers.
 {
 	local $subs::JAWNQL_RETRIEVAL_SERVICE;
+	local *subs::_memory_index_live_batch = sub {
+		return { 'note:u1' => { ok => 1, source => 'note', uuid => 'u1', app => 'notes', ts => 1, title => 'N', excerpt => 'e' } };
+	};
 	subs::jawnql_retrieval_service_set(sub {
 		my ($method, $index) = @_;
 		return { ok => 1, backend => 'service', pointers => $index eq 'memory'
 			? [ { source => 'note', uuid => 'u1', app => 'notes', ts => 1, title => 'N', excerpt => 'e', score => 0.4 } ]
 			: $index eq 'code'
-			? [ { id => 'lib/A.pm#foo', path => 'lib/A.pm', name => 'foo', kind => 'sub', start => 1, end => 2, score => 0.9 } ]
+			? [ { id => 'job#00000001', kind => 'job', score => 0.9 } ]
 			: [ { id => 'action:x', kind => 'action', app => 'budget', action_kind => 'read', title => 'X', text => 'x', score => 0.6 } ] };
 	});
 	my $all = subs::retrieval_search('anything', limit => 10);
@@ -169,6 +173,53 @@ is(scalar @{ subs::retrieval_filter_items(\@items, { visible_app => sub { $_[0] 
 	ok($one->{ok}, 'a single-index request answers');
 	is_deeply($one->{indexes}, ['semantic'], 'only the requested index answered');
 	is(scalar @{$one->{pointers}}, 1, 'the single index returns its pointer');
+	subs::jawnql_retrieval_service_set(undef);
+}
+
+# Bridge answers get the same live-row read-back as local queries: a memory
+# bridge hit is re-read live (stale title/ts replaced, a hidden/deleted record
+# dropped) and a code bridge hit is read from the live checkout (missing file
+# dropped, excerpt refreshed).
+{
+	local $subs::JAWNQL_RETRIEVAL_SERVICE;
+	subs::jawnql_retrieval_service_set(sub {
+		my ($method, $index) = @_;
+		return { ok => 1, backend => 'service', pointers => $index eq 'memory'
+			? [ { source => 'note', uuid => 'u1', app => 'notes', ts => 1, title => 'stale', excerpt => 'stale', score => 0.9 },
+			    { source => 'note', uuid => 'gone', app => 'notes', ts => 2, title => 'gone', excerpt => 'gone', score => 0.8 } ]
+			: [] };
+	});
+	local *subs::_memory_index_live_batch = sub {
+		return { 'note:u1' => { ok => 1, source => 'note', uuid => 'u1', app => 'notes',
+			ts => 42, title => 'Live title', excerpt => 'live excerpt', when => 'today' } };
+	};
+	my $r = subs::memory_index_retrieve('x');
+	ok($r->{ok}, 'the memory bridge answer is ok');
+	is(scalar @{$r->{pointers}}, 1, 'a memory bridge pointer that is no longer live is dropped');
+	is($r->{pointers}[0]{pointer}, 'note:u1', 'the live memory pointer stays');
+	is($r->{pointers}[0]{title}, 'Live title', 'the live title replaces the bridge title');
+	is($r->{pointers}[0]{excerpt}, 'live excerpt', 'the live excerpt replaces the bridge excerpt');
+	is($r->{pointers}[0]{ts}, 42, 'the live ts replaces the bridge ts');
+	subs::jawnql_retrieval_service_set(undef);
+}
+{
+	local $subs::JAWNQL_RETRIEVAL_SERVICE;
+	my $dir = tempdir(CLEANUP => 1);
+	mkdir "$dir/src" or die $!;
+	open my $fh, '>', "$dir/src/Live.pm" or die $!;
+	print {$fh} "line one\nline two\nline three\n";
+	close $fh;
+	subs::jawnql_retrieval_service_set(sub {
+		return { ok => 1, backend => 'service', pointers => [
+			{ id => 'src/Live.pm#a', path => 'src/Live.pm', name => 'live', kind => 'sub', start => 2, end => 3, excerpt => 'stale', score => 0.9 },
+			{ id => 'src/Gone.pm#b', path => 'src/Gone.pm', name => 'gone', kind => 'sub', start => 1, end => 2, excerpt => 'stale', score => 0.8 },
+		] };
+	});
+	my $r = subs::code_index_retrieve('x', repo => $dir);
+	ok($r->{ok}, 'the code bridge answer is ok');
+	is(scalar @{$r->{pointers}}, 1, 'a code bridge pointer whose file is gone is dropped');
+	is($r->{pointers}[0]{pointer}, 'src/Live.pm:2-3', 'the live code pointer stays');
+	like($r->{pointers}[0]{excerpt}, qr/line two/, 'the code bridge excerpt is refreshed from the live file');
 	subs::jawnql_retrieval_service_set(undef);
 }
 

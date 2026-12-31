@@ -2368,26 +2368,15 @@ sub code_index_retrieval_item {
 	};
 }
 
-# The Guide/Coding retrieval seam (jawnql slice 11, job 00000872): pointers and
-# live excerpts over code_index_query. A source chunk's lines are read back
-# from the live checkout and a missing file is dropped; a job or message chunk
-# whose store record is gone is dropped. Pass `repo` for a checkout other than
-# the current directory.
-sub code_index_retrieve {
-	my ($text, %opts) = @_;
-	my $service = &subs::retrieval_service_query('code', $text, \%opts,
-		\&code_index_retrieval_item);
-	return $service if $service;
-	my $res = &code_index_query($text, \%opts);
-	unless (ref $res eq 'HASH' && $res->{'ok'}) {
-		my $err = (ref $res eq 'HASH' && defined $res->{'error'}) ? "$res->{'error'}" : 'query failed';
-		return { ok => 0, index => 'code', error => $err };
-	}
-	my $repo = (defined $opts{'repo'} && !ref $opts{'repo'} && length $opts{'repo'}) ? $opts{'repo'} : '.';
-	my @pointers;
-	foreach my $m ( @{ $res->{'matches'} || [] } ) {
-		my $item = &code_index_retrieval_item($m);
-		next unless $item;
+# Read back one code pointer live: a source chunk's lines come from the live
+# checkout and a missing file is dropped; a job/message chunk whose store
+# record is gone is dropped.
+my $code_index_live_items = sub {
+	my ($items, $repo) = @_;
+	$repo = '.' unless defined $repo && !ref $repo && length $repo;
+	my @out;
+	foreach my $item ( @{ ref $items eq 'ARRAY' ? $items : [] } ) {
+		next unless ref $item eq 'HASH';
 		my $kind = $item->{'kind'} // '';
 		my $path = $item->{'path'} // '';
 		if ($kind eq 'job' || $kind eq 'message') {
@@ -2410,9 +2399,40 @@ sub code_index_retrieve {
 				$item->{'excerpt'} = $ex if length $ex;
 			}
 		}
-		push @pointers, $item;
+		push @out, $item;
 	}
-	@pointers = @{ &subs::retrieval_filter_items(\@pointers, \%opts) };
+	return \@out;
+};
+
+# The Guide/Coding retrieval seam (jawnql slice 11, job 00000872): pointers and
+# live excerpts over code_index_query. A source chunk's lines are read back
+# from the live checkout and a missing file is dropped; a job or message chunk
+# whose store record is gone is dropped. Pass `repo` for a checkout other than
+# the current directory.
+sub code_index_retrieve {
+	my ($text, %opts) = @_;
+	my $repo = (defined $opts{'repo'} && !ref $opts{'repo'} && length $opts{'repo'}) ? $opts{'repo'} : '.';
+	my $service = &subs::retrieval_service_query('code', $text, \%opts,
+		\&code_index_retrieval_item);
+	if ($service) {
+		# Bridge hits are re-read live and filtered again, so a stale bridge
+		# pointer (missing file or store record) never reaches the Guide.
+		$service->{'pointers'} = &subs::retrieval_filter_items(
+			$code_index_live_items->($service->{'pointers'}, $repo), \%opts);
+		return $service;
+	}
+	my $res = &code_index_query($text, \%opts);
+	unless (ref $res eq 'HASH' && $res->{'ok'}) {
+		my $err = (ref $res eq 'HASH' && defined $res->{'error'}) ? "$res->{'error'}" : 'query failed';
+		return { ok => 0, index => 'code', error => $err };
+	}
+	my @pointers;
+	foreach my $m ( @{ $res->{'matches'} || [] } ) {
+		my $item = &code_index_retrieval_item($m);
+		push @pointers, $item if $item;
+	}
+	@pointers = @{ &subs::retrieval_filter_items(
+		$code_index_live_items->(\@pointers, $repo), \%opts) };
 	return { ok => 1, index => 'code', model => $res->{'model'}, pointers => \@pointers };
 }
 
