@@ -80,6 +80,10 @@ copy("$root/lib/JawnOS/Domain/AgentTeamsFeedback.pm", "$repo/lib/JawnOS/Domain/A
 	or die "copy AgentTeamsFeedback.pm: $!";
 copy("$root/lib/JawnOS/Domain/AgentTeamsAssign.pm", "$repo/lib/JawnOS/Domain/AgentTeamsAssign.pm")
 	or die "copy AgentTeamsAssign.pm: $!";
+copy("$root/lib/JawnOS/Domain/AgentNames.pm", "$repo/lib/JawnOS/Domain/AgentNames.pm")
+	or die "copy AgentNames.pm: $!";
+copy("$root/lib/JawnOS/Domain/Peasantry.pm", "$repo/lib/JawnOS/Domain/Peasantry.pm")
+	or die "copy Peasantry.pm: $!";
 copy_exe("$root/scripts/agent_jobs.pl", "$repo/scripts/agent_jobs.pl");
 
 is(git_in($repo, 'init', '-q'), 0, 'temp repo initialised');
@@ -229,6 +233,30 @@ my ($code, $msgs, $err) = run_mcp_steps($repo, {},
 		action => 'leader', id => 'web',
 		worktree => 'task', scope => 'teamscope01',
 	}),
+	call(17, 'jawnos_team', {
+		action => 'peasant', op => 'register', member => 'pool-worker',
+		worktree => 'task', scope => 'teamscope01',
+	}),
+	call(18, 'jawnos_team', {
+		action => 'peasant', op => 'return',
+		worktree => 'task', scope => 'teamscope01',
+	}),
+	call(19, 'jawnos_team', {
+		action => 'peasant', op => 'remove',
+		worktree => 'task', scope => 'teamscope01',
+	}),
+	call(20, 'jawnos_team', {
+		action => 'peasant', op => 'return', agent => 'pool-worker',
+		worktree => 'task', scope => 'teamscope01',
+	}),
+	call(21, 'jawnos_team', {
+		action => 'peasant', op => 'register', member => 'pool-worker2',
+		worktree => 'task', scope => 'teamscope01',
+	}),
+	call(22, 'jawnos_team', {
+		action => 'peasant', op => 'return', member => 'pool-worker2',
+		worktree => 'task', scope => 'teamscope01',
+	}),
 );
 
 is($code, 0, 'team MCP session exits 0') or diag("stderr: $err");
@@ -305,6 +333,23 @@ like($fb_list2, qr/Second recommendation for promotion/, 'the list includes the 
 my $lead_self = $msgs->[15]{result}{content}[0]{text} // '';
 is($msgs->[15]{result}{isError}, 0, 'leader without member succeeds through MCP') or diag($lead_self);
 like($lead_self, qr/"leader":"[^"]*teamscope01"/, 'leader without member takes the lead as the MCP thread');
+my $preg = $msgs->[16]{result}{content}[0]{text} // '';
+is($msgs->[16]{result}{isError}, 0, 'peasant register through MCP succeeds') or diag($preg);
+like($preg, qr/"status":"idle"/, 'peasant register parks the worker idle');
+my $pret_self = $msgs->[17]{error}{message} // '';
+ok(defined $msgs->[17]{error}, 'member-less peasant return by a leader is refused');
+like($pret_self, qr/peasant return wants member/, 'return refusal asks for a member');
+my $prem_self = $msgs->[18]{error}{message} // '';
+ok(defined $msgs->[18]{error}, 'member-less peasant remove by a leader is refused');
+like($prem_self, qr/peasant remove wants member/, 'remove refusal asks for a member');
+my $pret_self_ok = $msgs->[19]{result}{content}[0]{text} // '';
+is($msgs->[19]{result}{isError}, 0, 'a peasant may return itself') or diag($pret_self_ok);
+like($pret_self_ok, qr/"agent":"pool-worker"/, 'self-return returns the worker to the pool');
+like($pret_self_ok, qr/"status":"idle"/, 'self-returned worker is idle');
+my $prem_named = $msgs->[21]{result}{content}[0]{text} // '';
+is($msgs->[21]{result}{isError}, 0, 'peasant return with an explicit member succeeds') or diag($prem_named);
+like($prem_named, qr/"agent":"pool-worker2"/, 'named return returns the worker to the pool');
+like($prem_named, qr/"status":"idle"/, 'named return marks the worker idle');
 
 my @team_files = glob("$repo/.git/agent-claims/teams/*.json");
 ok(@team_files >= 1, 'team roster persisted to the shared temp board');

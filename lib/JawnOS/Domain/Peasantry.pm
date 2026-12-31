@@ -428,6 +428,8 @@ sub agent_peasant_take {
 			my $where = ($r->{'team_id'} // '') ? " on team $r->{team_id}" : '';
 			return (undef, "peasant $agent is $status$where");
 		}
+		my $on = agent_peasant_team_for($common, $agent);
+		return (undef, "agent $agent is already on team $on; return it or move it first") if length $on;
 		my $now = _peasant_now();
 		$r->{'status'}         = 'reserved';
 		$r->{'team_id'}        = $team;

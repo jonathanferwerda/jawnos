@@ -251,6 +251,27 @@ my $ej = json_file("$jobs/$eid.json");
 is($ej->{'status'}, 'claimed', 'explicit slice is taken');
 is($ej->{'claim_id'}, '00000002', 'explicit slice links the claim');
 
+# 6b. re-claiming an auto-posted slice with an explicit --job removes the stray.
+($rc) = git_in($repo, 'worktree', 'add', '-q', "$repo/.worktrees/stray", '-b', 'agent/stray');
+is($rc, 0, 'worktree stray');
+my $stray = "$repo/.worktrees/stray";
+($rc, $out, $err) = claim_cmd($stray, 'claim', '--goal', 'stray cleanup work',
+	'--paths', 'lib/Stray.pm', '--agent', 'agent-s');
+is($rc, 0, 'stray claim auto-posts a slice') or diag("$out$err");
+my ($stray_job) = $out =~ /slice: (\d+) \(created\)/;
+ok(defined $stray_job && length $stray_job, 'stray slice id named') or diag($out);
+ok(-f "$jobs/$stray_job.json", 'stray slice job exists');
+($rc, $out) = job_cmd($stray, 'post', '--json', '--title', 'real stray target slice',
+	'--paths', 'lib/Stray.pm', '--agent', 'agent-s');
+my $target_job = JSON::PP->new->utf8->decode($out)->{job}{id};
+($rc, $out, $err) = claim_cmd($stray, 'claim', '--goal', 'stray cleanup work',
+	'--paths', 'lib/Stray.pm', '--job', $target_job, '--agent', 'agent-s');
+is($rc, 0, 're-claim with an explicit job succeeds') or diag("$out$err");
+like($out, qr/removed stray slice \Q$stray_job\E/, 're-claim reports the stray slice removed');
+ok(!-f "$jobs/$stray_job.json", 'the auto-posted stray slice is deleted');
+my ($stray_claim) = grep { ($_->{'worktree'} // '') eq $stray } map { json_file($_) } glob("$claims/*.json");
+is($stray_claim->{'job_id'}, $target_job, 'claim now links the explicit slice');
+
 # 7. agent_write requires a claim linked to a live slice.
 ($rc, $out, $err) = run_aw($three, "package Other;\nsub x { return 1; }\n1;\n", 'lib/Other.pm');
 is($rc, 1, 'write without a claim is refused');

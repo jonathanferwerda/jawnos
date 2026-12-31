@@ -656,12 +656,39 @@ sub agent_team_delete {
 	});
 }
 
+# Teams whose roster lists the agent (as a member or its leader seat), other
+# than $except. One agent belongs to one team: taking, adding, joining or
+# leading another team refuses a second membership so a worker is never
+# double-booked or a leader taken as another team's worker.
+sub agent_team_memberships {
+	my ($common, $agent, $except) = @_;
+	return () unless defined $agent && length $agent;
+	my $dir = agent_team_teams_dir($common);
+	opendir(my $dh, $dir) or return ();
+	my @names = sort grep { /^[A-Za-z0-9_.-]+\.json$/ } readdir($dh);
+	closedir $dh;
+	my @out;
+	for my $name (@names) {
+		my $roster = agent_team_read_json("$dir/$name");
+		next unless ref $roster eq 'HASH';
+		my $tid = (defined $roster->{'id'} && !ref $roster->{'id'} && length "$roster->{'id'}")
+			? "$roster->{'id'}" : ($name =~ s/\.json$//r);
+		next if defined $except && length $except && $tid eq "$except";
+		my $lead = (defined $roster->{'leader'} && !ref $roster->{'leader'}) ? "$roster->{'leader'}" : '';
+		my $is_member = ref $roster->{'members'} eq 'HASH' && $roster->{'members'}{$agent};
+		push @out, $tid if (length $lead && $lead eq "$agent") || $is_member;
+	}
+	return @out;
+}
+
 sub agent_team_add_member {
 	my ($common, $id, $agent, %a) = @_;
 	return (undef, 'agent required') unless defined $agent && length $agent;
 	my ($roster, $err) = agent_team_with_lock($common, sub {
 		my ($roster, $err) = agent_team_load($common, $id);
 		return (undef, $err) if $err;
+		my @other = agent_team_memberships($common, $agent, $id);
+		return (undef, "agent $agent is already on team $other[0]; remove it there first") if @other;
 		my $now = time();
 		my $role = $a{'role'} // 'worker';
 		$role = 'worker' unless $ROLES{$role};
@@ -732,6 +759,8 @@ sub agent_team_join {
 	($roster, $err, $added) = agent_team_with_lock($common, sub {
 		my ($r, $e) = agent_team_load($common, $id);
 		return (undef, $e) if $e;
+		my @other = agent_team_memberships($common, $agent, $id);
+		return (undef, "agent $agent is already on team $other[0]; leave it first", 0) if @other;
 		my $now = time();
 		my $is_new = $r->{'members'}{$agent} ? 0 : 1;
 		my $role = $a{'role'} // 'worker';
@@ -905,6 +934,8 @@ sub agent_team_set_leader {
 	my ($roster, $err) = agent_team_with_lock($common, sub {
 		my ($roster, $err) = agent_team_load($common, $id);
 		return (undef, $err) if $err;
+		my @other = agent_team_memberships($common, $agent, $id);
+		return (undef, "agent $agent is already on team $other[0]; remove it there first") if @other;
 		my $now = time();
 		my ($lname, $lnerr) = _team_name_for($common, $agent, $a{'name'});
 		return (undef, $lnerr) if defined $lnerr && length $lnerr;
@@ -1230,6 +1261,15 @@ sub agent_team_send {
 			my $res = _team_resolve_token($common, $roster, $who);
 			$who = $res if defined $res && length $res;
 			@recipients = ($who) if defined $who && length $who;
+		}
+		# An explicit team:<id>/<agent> address names a roster member. A worker
+		# returned to the peasantry after a landed slice is no longer on the
+		# roster, so silently sending would queue a message with no recipient or
+		# an assignment with worker null: fail fast so the sender re-adds the
+		# agent or addresses another member.
+		if (!@recipients && ($parsed->{'kind'} // '') eq 'member' && $type eq 'assign') {
+			my $who = $parsed->{'agent'} // '';
+			return (undef, "team $owner_id: $who is not a member (it may have returned to the peasantry); re-add it or address another member");
 		}
 		my $mdir = agent_team_messages_dir($common);
 		my $mid = agent_team_next_numeric_id($mdir);

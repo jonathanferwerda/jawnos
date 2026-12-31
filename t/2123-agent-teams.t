@@ -191,6 +191,36 @@ ok(!subs::claim_message_matches_agent($hm, 'worker-2'), 'ClaimMessages does not 
 	my ($jn, $jnerr) = subs::agent_team_join($common, 'no-such-team', 'helper-3');
 	ok(!$jn && $jnerr =~ /no team no-such-team/, 'joining a missing team is refused');
 
+	# One agent belongs to one team: add, join and set_leader all refuse a
+	# second membership.
+	my $sc = tempdir(CLEANUP => 1);
+	make_path("$sc/agent-claims");
+	subs::agent_team_create($sc, id => 'alpha', leader => 'alpha-lead');
+	subs::agent_team_create($sc, id => 'beta', leader => 'beta-lead');
+	my ($am, $ame) = subs::agent_team_add_member($sc, 'alpha', 'multi-1');
+	ok(!$ame, 'multi-1 added to alpha') or diag($ame // '');
+	my ($am2, $ame2) = subs::agent_team_add_member($sc, 'beta', 'multi-1');
+	ok(!$am2 && $ame2 && $ame2 =~ /already on team alpha/, 'adding an agent to a second team is refused');
+	my ($mj, $mje) = subs::agent_team_join($sc, 'beta', 'multi-1');
+	ok(!$mj && $mje && $mje =~ /already on team alpha/, 'joining a second team is refused');
+	my ($ml, $mle) = subs::agent_team_set_leader($sc, 'beta', 'multi-1');
+	ok(!$ml && $mle && $mle =~ /already on team alpha/, 'leading a second team is refused');
+	my ($mj2, $mj2e) = subs::agent_team_join($sc, 'alpha', 'multi-2');
+	ok(!$mj2e, 'multi-2 joins alpha') or diag($mj2e // '');
+	my ($ml2, $ml2e) = subs::agent_team_set_leader($sc, 'beta', 'multi-2');
+	ok(!$ml2 && $ml2e && $ml2e =~ /already on team alpha/, 'a worker of one team cannot lead another');
+
+	# A team:<id>/<agent> address for a worker who left the roster (a
+	# completed slice returns workers to the peasantry) fails fast instead of
+	# queuing an assignment with worker null.
+	my ($rm, $rme) = subs::agent_team_remove_member($sc, 'alpha', 'multi-1');
+	ok(!$rme, 'multi-1 removed from alpha');
+	my ($sm, $sme) = subs::agent_team_send($sc, 'alpha', 'alpha-lead', 'team:alpha/multi-1',
+		'do the slice', type => 'assign');
+	ok(!$sm && $sme && $sme =~ /not a member/, 'assign to a former member fails fast') or diag($sme // '');
+	my ($aroster) = subs::agent_team_load($sc, 'alpha');
+	is(scalar(keys %{ $aroster->{assignments} || {} }), 0, 'no assignment queued for a non-member');
+
 	my ($w0, $we0) = subs::agent_team_wait_members($common, 'web', 'lead-web', 3, 0);
 	ok(!$we0 && $w0, 'wait_members answers immediately at timeout 0') or diag($we0 // '');
 	is($w0->{'joined'}, 2, 'two other members joined (the leader excluded)');

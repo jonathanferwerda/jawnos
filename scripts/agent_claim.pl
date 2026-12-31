@@ -1196,6 +1196,48 @@ sub cmd_write_guard {
 	exit 0;
 }
 
+# When an explicit --job replaces a slice this claim auto-posted earlier (a
+# claim-guard "job" slice), delete that stray slice if it is still open and
+# only ours, so re-claiming with the real slice does not leave a duplicate.
+sub cleanup_claim_stray_slice {
+	my ($root, $common, $explicit_job, $claim, $pre_mine, $keep_job, $jobs_script) = @_;
+	return '' unless defined $explicit_job && length $explicit_job;
+	return '' unless ref $pre_mine eq 'HASH';
+	my $old = defined $pre_mine->{'job_id'} && length $pre_mine->{'job_id'} ? pad_id($pre_mine->{'job_id'}) : '';
+	return '' unless length $old;
+	return '' if defined $keep_job && length $keep_job && pad_id($keep_job) eq $old;
+	my $jdir = "$common/$DIR_NAME/jobs";
+	my $jpath = "$jdir/$old.json";
+	return '' unless -f $jpath;
+	my $job = eval {
+		open(my $fh, '<:raw', $jpath) or die $!;
+		local $/;
+		my $d = <$fh>;
+		close $fh;
+		JSON::PP->new->utf8->decode($d);
+	};
+	return '' unless ref $job eq 'HASH';
+	return '' if lc($job->{'status'} // 'open') eq 'done';
+	return '' unless (($job->{'generated_by'} // '') eq 'claim');
+	# Only a slice still held by this very claim (never someone else's work).
+	my $cid = pad_id($claim->{'id'} // '');
+	my $jcid = defined $job->{'claim_id'} && length $job->{'claim_id'} ? pad_id($job->{'claim_id'}) : '';
+	return '' if length $jcid && $jcid ne $cid;
+	my $cby = $job->{'claimed_by'} // '';
+	return '' if length $cby && !same_claim_owner($cby, $claim->{'agent'} // '');
+	# Another live claim referencing it: leave it alone.
+	for my $other (read_claims("$common/$DIR_NAME")) {
+		next if ($other->{'id'} // '') eq ($claim->{'id'} // '');
+		next if stale_reason($other, $DEFAULT_TTL);
+		my $oj = defined $other->{'job_id'} && length $other->{'job_id'} ? pad_id($other->{'job_id'}) : '';
+		return '' if length $oj && $oj eq $old;
+	}
+	return '' unless $jobs_script && length $jobs_script;
+	my ($code, $data) = run_jobs_json($root, $jobs_script, 'delete', '--id', $old,
+		'--agent', ($claim->{'agent'} // ''), '--json');
+	return ($code == 0 && ref $data eq 'HASH' && $data->{'ok'}) ? $old : '';
+}
+
 sub cmd_claim {
 	my ($root, $common) = @_;
 	my $dir    = claims_dir($common);
@@ -1384,6 +1426,7 @@ sub cmd_claim {
 	});
 
 	my $slice_posted;
+	my $stray_deleted = '';
 	if ($status eq 'ok' && $slice_mode && defined $slice_action) {
 		my $need_post = (!defined $slice_job_id || !length $slice_job_id) && $slice_action eq 'post';
 		if ($need_post) {
@@ -1434,6 +1477,10 @@ sub cmd_claim {
 		# skips the post branch above, and write-guard reads job_id from here.
 		with_lock($dir, sub { write_claim($dir, $claim) });
 	}
+	if ($status eq 'ok' && $slice_mode && defined $explicit_job && length $explicit_job) {
+		$stray_deleted = cleanup_claim_stray_slice($root, $common, $explicit_job,
+			$claim, $pre_mine, $slice_job_id, $jobs_script);
+	}
 
 	if ($opt{'json'}) {
 		print $JSON_OUT->encode({
@@ -1470,6 +1517,7 @@ sub cmd_claim {
 	if (defined $claim->{'job_id'} && length $claim->{'job_id'}) {
 		print "  slice: $claim->{'job_id'}", ($slice_posted ? ' (created)' : ''), "\n";
 	}
+	print "  removed stray slice $stray_deleted\n" if length $stray_deleted;
 	my $lease = claim_pulse_lease($claim, claim_pulse_phase($claim));
 	print '  phase: ', claim_pulse_phase($claim),
 		(defined $lease ? ' (lease ' . age_text($lease) . ', pulse refreshes while the agent works)' : ' (no lease yet)'), "\n";

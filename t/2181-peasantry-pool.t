@@ -191,6 +191,25 @@ is($d->{team}{members}{'peasant-cap'}{role}, 'worker', 'member added to leaderle
 like($d->{notice}, qr/no leader to notify/, 'take reports no leader to notify');
 run_cli('peasant', 'return', '--agent', 'peasant-cap', '--json');
 
+# ---- an idle record rostered on another team is still on that team ----------
+{
+	my $rpath = "$common/agent-claims/teams/$tid2.json";
+	open(my $rfh, '<:raw', $rpath) or die "read $rpath: $!";
+	my $raw = do { local $/; <$rfh> };
+	close $rfh;
+	my $roster = $JSON->decode($raw);
+	$roster->{members}{'peasant-1'} = {
+		agent => 'peasant-1', role => 'worker', status => 'joined', last_seen => time(),
+	};
+	open(my $wfh, '>:raw', $rpath) or die "write $rpath: $!";
+	print $wfh $JSON->encode($roster);
+	close $wfh;
+	($rc, $d, $err) = run_cli('peasant', 'take', '--agent', 'peasant-1', '--id', $tid, '--json');
+	is($rc, 1, 'take refuses an agent rostered on another team');
+	like($d->{error}, qr/already on team \Q$tid2\E/, 'take refusal names the other team');
+	run_cli('remove', '--id', $tid2, '--agent', 'peasant-1', '--json');
+}
+
 # ---- heartbeat refreshes the lease, never past the 30-minute ceiling ---------
 ($rc, $d, $err) = run_cli('peasant', 'register', '--agent', 'peasant-hb', '--ttl', '30', '--json');
 is($rc, 0, 'heartbeat peasant registered') or diag('stderr=' . $err);

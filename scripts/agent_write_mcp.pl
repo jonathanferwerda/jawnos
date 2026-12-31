@@ -5589,6 +5589,28 @@ sub team_script_path {
 	return '';
 }
 
+# Whether the calling agent itself holds a peasant record in the target
+# checkout's idle pool. A team leader is not a peasant, so a member-less
+# `peasant return`/`remove` must not silently return the leader; a parked
+# worker may still target itself. Best-effort: 0 when the modules or the
+# record are absent.
+sub team_caller_is_peasant {
+	my ($root, $agent) = @_;
+	return 0 unless defined $agent && length $agent;
+	if (!defined &subs::agent_peasant_load) {
+		agent_peasant_module_loaded();
+		if (!defined &subs::agent_peasant_load && defined $root && length $root) {
+			my $p = "$root/lib/JawnOS/Domain/Peasantry.pm";
+			eval { require $p; 1 } if -f $p;
+		}
+	}
+	return 0 unless defined &subs::agent_peasant_load;
+	my $common = loiter_git_common($root);
+	return 0 unless defined $common && length $common;
+	my $rec = eval { &subs::agent_peasant_load($common, $agent) };
+	return ref $rec eq 'HASH' ? 1 : 0;
+}
+
 sub team_run {
 	my ($root, $scope, @argv) = @_;
 	my $script = team_script_path($root);
@@ -5706,9 +5728,24 @@ sub call_team_tool {
 		return _bad_arg('peasant op must be one of: ' . join(' ', @pops))
 			unless grep { $_ eq $op } @pops;
 		my @pargv = ('peasant', $op, '--json');
-		my $target = defined $member && length $member ? $member : $self;
-		if ($op =~ /^(?:register|park|await|park_and_wait|loiter|context|loop|heartbeat|ping|return|yield|remove|dismiss)$/) {
-			push @pargv, '--agent', $target;
+		my $self_op = $op =~ /^(?:register|park|await|park_and_wait|loiter|context|loop|heartbeat|ping)$/;
+		my $member_op = $op =~ /^(?:return|yield|remove|dismiss)$/;
+		if ($self_op) {
+			push @pargv, '--agent', (defined $member && length $member ? $member : $self);
+		}
+		elsif ($member_op) {
+			# return/remove names the worker. A leader calling with no member must
+			# not return itself to the peasantry: only a caller that is itself
+			# parked in the pool may target itself.
+			if (defined $member && length $member) {
+				push @pargv, '--agent', $member;
+			}
+			elsif (team_caller_is_peasant($root, $self)) {
+				push @pargv, '--agent', $self;
+			}
+			else {
+				return _bad_arg("peasant $op wants member for the worker (the caller is not parked in the peasantry)");
+			}
 		}
 		if ($op =~ /^(?:take|conscript)$/) {
 			return _bad_arg('peasant take wants member for the worker')

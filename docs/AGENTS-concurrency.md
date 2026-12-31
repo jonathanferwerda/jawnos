@@ -75,7 +75,9 @@ worktree and paths the way `jawnos_write` names them:
   another agent/worktree/claim refuses the claim (exit 1, names the slice and holder; `--force`
   overrides), a matching open or own slice is linked, and when none matches claim creates a slice
   job (title from `--goal`, paths, task, label `job`, `generated_by: claim`) and links it. `--job N`
-  links an explicit slice (refused when done or held by someone else); `--no-job` skips the slice
+  links an explicit slice (refused when done or held by someone else) and deletes a slice this claim
+  auto-posted earlier when it is still open and held only by this claim, so a re-claim leaves no
+  stray duplicate on the board; `--no-job` skips the slice
   guard. A job linked to a Coding conversation (`thread`) belongs to that thread: `guard` and
   `take` accept `--thread NAME` and treat a job whose `thread` matches as the caller's own, and
   the Coding agent's `claim` and `job` verbs pass their conversation's thread. Linking or
@@ -114,6 +116,10 @@ worktree and paths the way `jawnos_write` names them:
   `.agents/`, `LICENSE`) is reported as `shares doc path` and allowed, never refused: the docs
   gate makes many agents update the same tracked doc in one commit, and prose rebases cheaply.
   `list --verbose` shows it as `DOC`. A claim that also overlaps a code path still refuses on that path.
+  Docs-only slices appending to one doc otherwise collide on the same last lines: use
+  `perl scripts/doc_append.pl <doc> --section "Heading" --text "..." [--json]` to append
+  inside the slice's own section (idempotent; a missing section is created at the end), so
+  each slice changes its own hunk and the lander merges them without a rebase conflict.
 - **Exclusive when a rewrite must not share.** `claim --exclusive` marks the claim's paths
   exclusive: an overlap with them is refused like a code conflict even where hot, doc or test paths
   would be allowed, and even when both sides pass `--shared`. `list --verbose` shows `exclusive: yes`,
