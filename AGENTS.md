@@ -170,17 +170,18 @@ agent reads the file.
 - `firmware-ota` — build, bump and stage firmware/OTA before commit (`docs/AGENTS-firmware.md`).
 - `app-releases` — build and publish the Android APK store (`docs/AGENTS-app-releases.md`).
 - `web-interface` — UI checks in the real Qt WebEngine, ticket login, labels (`docs/AGENTS-web.md`).
-- `login-ticket` — mint/rotate/apply the login ticket here or the laptop (`--apply`, Zed ssh, terminal `host`).
-- `desktop-webui-diagnostics` — structured diagnostics of the jawnos-desktop page, no screenshots (`docs/AGENTS-web.md`).
-- `laptop-webui-screenshot` — capture the laptop's live Qt WebEngine WebUI over ssh (`docs/AGENTS-web.md`).
-- `remote-machine` — resolve a JawnOS peer by signatorial and ssh to it (`scripts/remote_machine.pl list|resolve|ssh`), not `.secrets/ssh.txt` or an IP.
+- `login-ticket` — mint/rotate/apply the login ticket here or laptop (`--apply`, Zed ssh, `host`).
+- `desktop-webui-diagnostics` — structured jawnos-desktop page facts, not screenshots (`docs/AGENTS-web.md`).
+- `laptop-webui-screenshot` — capture the laptop's live Qt WebEngine WebUI over ssh.
+- `remote-machine` — resolve a peer by signatorial and ssh to it (`scripts/remote_machine.pl list|resolve|ssh`), not `.secrets/ssh.txt` or an IP.
 - `webui-asset-border-diagnostics` — diagnose unexpected borders, white frames and colours on the live WebUI: computed styles, color-less `border: solid`, and the WebP icon-mirror cache.
 - `phone-reception` — screened calls: setup, limits, code (`docs/reception.md`).
-- `update-docs` — keep every doc the change touches current in the same commit (`scripts/docs_for_change.pl`, `docs/roadmap.md` single-home table, release notes).
-- `agent-write` — write or patch a worktree file through `scripts/agent_write.pl` when the editor's edit_file/write_file cannot find the path, with tests/help follow-ups.
-- `small-steps` — how to execute a multi-step build request: one verified step at a time, keep going.
-- `subagent-brief` — the self-contained brief a subagent needs (paths, constraints, output format).
-- `claim-board` — read roadmaps, slices and jobs from the claim board via MCP `jawnos_jobs` or Coding `job` (`docs/roadmap-slices.md`).
+- `update-docs` — keep every doc the change touches current in the same commit (`docs_for_change.pl`, single-home table, release notes).
+- `agent-write` — write or patch a worktree file through `scripts/agent_write.pl` when edit_file/write_file cannot find it.
+- `small-steps` — one verified step at a time for a multi-step build; keep going.
+- `subagent-brief` — the self-contained brief a subagent needs (paths, constraints, output).
+- `claim-board` — read roadmaps, slices and jobs via MCP `jawnos_jobs` or Coding `job` (`docs/roadmap-slices.md`).
+- `team-leader` — brief a team leader ("Your name is Picard, you are team leader for the jawnql team"): cycle, delegate, land, keep boards current.
 - `tidy` — expire stale agents/teams/names, stop stray tests/probes, land work, sweep worktrees.
 
 ## Languages and translation
