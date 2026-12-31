@@ -46,9 +46,10 @@ subs::preload($_) for qw(
 # The balance-source action only reads one param and renders one JSON answer.
 {
 	package FakeSourceController;
-	sub new    { my ($class, $params) = @_; return bless { params => $params || {}, json => undef }, $class }
+	sub new    { my ($class, $params) = @_; return bless { params => $params || {}, json => undef, renders => 0, html => undef }, $class }
 	sub param  { my ($self, $name) = @_; return $self->{'params'}->{$name} }
 	sub render { my ($self, %args) = @_; $self->{'json'} = $args{'json'}; return 1 }
+	sub render_to_string { my ($self, %args) = @_; $self->{'renders'}++; return '<div id="fake_claim_board">' . $self->{'renders'} . '</div>'; }
 }
 {
 	package FakeHashRow;
@@ -562,7 +563,11 @@ like($board->{'jobs'}->[0]{'created_at'}, qr/^\d+$/, 'created_at is an epoch num
 	like($routes, qr/\[\s*92010\s*,\s*'get'\s*,\s*'\/manager\/intelligence\/claims'\s*,\s*'action_92010'\s*\]/,
 		'the claim board live refresh is 92010 GET /manager/intelligence/claims');
 	like($controller, qr/sub\s+action_92010\b/, 'the controller defines the claim board refresh action');
-	like($controller, qr/intelligence_claim_board\(live => 1\)/, 'the Agents pill reads the live claim board');
+	like($controller, qr/intelligence_claim_board\(live => 1, prefer_cache => 1\)/,
+		'the Agents pill prefers the relayed board and only falls back to the coding host');
+	like($controller, qr/\$c->param\('sig'\)/, 'the refresh action reads the signature the pane already holds');
+	like($controller, qr/changed => 0/, 'a matching signature answers unchanged without rendering');
+	like($controller, qr/_claim_board_html/, 'a rendered board is cached by its signature');
 	like($routes, qr/\[\s*92013\s*,\s*'post'\s*,\s*'\/manager\/intelligence\/claims_peer'\s*,\s*'action_92013'\s*\]/,
 		'the remote claim board push is 92013 POST /manager/intelligence/claims_peer');
 	like($controller, qr/sub\s+action_92013\b/, 'the controller defines the claim board peer push action');
@@ -967,6 +972,36 @@ like($board->{'jobs'}->[0]{'created_at'}, qr/^\d+$/, 'created_at is an epoch num
 		raw => { ttl => 3600, claims => [ { id => '00000011', agent => 'local', task => 'mine', worktree => $local, updated => $now - 60 } ] },
 		now => $now, ttl => 3600);
 	is($local_board->{'active'}->[0]->{'id'}, '00000011', 'a checkout with its own claims keeps showing its own board');
+	# A rewritten relayed board is seen at once: the decoded snapshot is memoed
+	# by path and stat/inode, never pinned to the first read.
+	my $rewrite_path = "$dir/rewrite_board.json";
+	&subs::intelligence_claim_board_accept($remote_board, 'sig-server', $rewrite_path);
+	my $first_read = &subs::intelligence_claim_board(live => 1, host => '', remote_path => $rewrite_path, raw => { ttl => 3600 }, now => $now, ttl => 3600);
+	is($first_read->{'active'}->[0]->{'id'}, '00000010', 'the relayed board is read once');
+	my $newer_board = &subs::intelligence_claim_board(
+		raw => { ttl => 3600, claims => [ { id => '00000012', agent => 'zed', task => 'newer', worktree => $local, updated => $now - 30 } ] },
+		now => $now, ttl => 3600);
+	&subs::intelligence_claim_board_accept($newer_board, 'sig-server', $rewrite_path);
+	my $reread = &subs::intelligence_claim_board(live => 1, host => '', remote_path => $rewrite_path, raw => { ttl => 3600 }, now => $now, ttl => 3600);
+	is($reread->{'active'}->[0]->{'id'}, '00000012', 'a rewritten relayed board is read fresh, not from the decode memo');
+	{
+		# A relayed snapshot nobody has pushed for minutes is not preferred over
+		# the coding host: a missed push cannot pin the page to an old board.
+		my $stale_path = "$dir/stale_board.json";
+		my $stale_board = &subs::intelligence_claim_board(
+			raw => { ttl => 3600, claims => [ { id => '00000013', agent => 'zed', task => 'old', worktree => $local, updated => $now - 60 } ] },
+			now => $now, ttl => 3600);
+		open(my $sfh, '>:raw', $stale_path) or die "write $stale_path: $!";
+		print $sfh encode_json({ board => $stale_board, source => 'sig-server', at => time - 300 });
+		close $sfh;
+		my @stale_asked;
+		my $refreshed = &subs::intelligence_claim_board(
+			live => 1, prefer_cache => 1, host => 'sig-devbox', remote_path => $stale_path,
+			raw => { ttl => 3600 }, now => $now, ttl => 3600,
+			fetch => sub { push @stale_asked, $_[0]; return { ok => 1, active => [ { id => '00000014' } ], stale => [] }; });
+		is_deeply(\@stale_asked, ['sig-devbox'], 'a long-silent relayed board falls back to asking the host');
+		is($refreshed->{'active'}->[0]->{'id'}, '00000014', 'and the fresh host board is shown');
+	}
 
 	# A first paint on a machine with no checkout can take the relayed board
 	# without dialling the coding host; the pane's own poll still brings the
@@ -1121,6 +1156,29 @@ like($board->{'jobs'}->[0]{'created_at'}, qr/^\d+$/, 'created_at is an epoch num
 		Manager::action_92014($c_source);
 		is($c_source->{'json'}{'ok'}, 1, 'the source route answers a trusted peer with the board');
 		is($c_source->{'json'}{'board'}{'signature'}, 'sig-source', 'with the current board');
+	}
+	{
+		# The polling page sends the signature it already has: an unchanged board
+		# answers without rendering, and a changed board is rendered once per
+		# signature (a repeat asks for the old signature and hits the cache).
+		my $poll_board = { ok => 1, active => [], stale => [], signature => 'sig-poll-1' };
+		local *subs::intelligence_claim_board = sub { return $poll_board };
+		local *subs::language = sub { 'en' };
+		my $c_same = FakeSourceController->new({ sig => 'sig-poll-1' });
+		Manager::action_92010($c_same);
+		is($c_same->{'json'}{'changed'}, 0, 'a matching signature answers unchanged');
+		is($c_same->{'json'}{'signature'}, 'sig-poll-1', 'with the signature the page already holds');
+		ok(!exists $c_same->{'json'}{'html'}, 'and no HTML');
+		is($c_same->{'renders'}, 0, 'so the template is not rendered');
+		my $c_changed = FakeSourceController->new({ sig => 'sig-older' });
+		Manager::action_92010($c_changed);
+		is($c_changed->{'json'}{'changed'}, 1, 'a different signature asks for the board');
+		is($c_changed->{'renders'}, 1, 'and renders it once');
+		like($c_changed->{'json'}{'html'}, qr/fake_claim_board/, 'returning its HTML');
+		my $c_cached = FakeSourceController->new({ sig => 'sig-older' });
+		Manager::action_92010($c_cached);
+		is($c_cached->{'renders'}, 0, 'the same signature renders no second time');
+		is($c_cached->{'json'}{'html'}, $c_changed->{'json'}{'html'}, 'and the cached HTML is returned');
 	}
 
 	my $js = read_file("$FindBin::Bin/../public/js/manager/intelligence.js");

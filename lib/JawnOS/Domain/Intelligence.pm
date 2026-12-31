@@ -387,13 +387,13 @@ my $_claim_token = sub {
 	closedir $dh;
 	my @parts;
 	for my $name (@names) {
-		open(my $fh, '<:raw', "$dir/$name") or next;
-		local $/;
-		my $raw = <$fh> // '';
-		close $fh;
-		push @parts, $name . ':' . md5_hex($raw);
+		my @st = stat("$dir/$name");
+		next unless @st;
+		# size, mtime and inode: a claim rewrite is written to a temp file and
+		# renamed, so the inode changes even when the same second and size occur.
+		push @parts, $name . ':' . $st[7] . ':' . $st[9] . ':' . $st[1];
 	}
-	return join('|', @parts);
+	return @parts ? join('|', @parts) : 'none';
 };
 
 # A digest of the job files by name, size and mtime: a post, vote, delete or
@@ -408,7 +408,7 @@ my $_jobs_token = sub {
 	for my $name (@names) {
 		my @st = stat("$jdir/$name");
 		next unless @st;
-		push @parts, $name . ':' . $st[7] . ':' . $st[9];
+		push @parts, $name . ':' . $st[7] . ':' . $st[9] . ':' . $st[1];
 	}
 	return join('|', @parts);
 };
@@ -467,12 +467,28 @@ my $_job_exec = sub {
 	return ($? >> 8, $stdout, $stderr);
 };
 
+my %_job_run_cache;
 my $_job_run = sub {
-	my ($repo) = @_;
+	my ($repo, $dir) = @_;
+	$dir = (defined $dir && length $dir) ? $dir
+		: ((ref $repo eq 'HASH' && length($repo->{'dir'} // '')) ? $repo->{'dir'} : '');
+	# The 950 job files take about a second to parse, and a claim, team or
+	# message edit changes the board without touching them: memo the parsed
+	# listing against the job files' own token so only a job write pays again.
+	my $token = length $dir ? $_jobs_token->($dir) : '';
+	if (length $dir) {
+		my $hit = $_job_run_cache{$dir};
+		if (ref $hit eq 'HASH' && ($hit->{'token'} // '') eq $token
+			&& (time - ($hit->{'at'} // 0)) < 300 && ref $hit->{'data'} eq 'HASH') {
+			return $hit->{'data'};
+		}
+	}
 	my ($rc, $stdout) = $_job_exec->($repo, 'list', '--all', '--json');
 	return undef if $rc != 0 && !length $stdout;
 	my $raw = eval { decode_json($stdout) };
-	return (ref $raw eq 'HASH') ? $raw : undef;
+	return undef unless ref $raw eq 'HASH';
+	$_job_run_cache{$dir} = { token => $token, at => time, data => $raw } if length $dir;
+	return $raw;
 };
 
 # A digest of the team rosters and the message files: a roster edit (member
@@ -686,15 +702,23 @@ my $_claim_remote_path = sub {
 	return &subs::home('~/.president/intelligence_claim_board.json');
 };
 
+my %_claim_remote_read_cache;
 my $_claim_remote_read = sub {
 	my ($path) = @_;
 	$path = $_claim_remote_path->($path);
+	my @st = stat($path);
+	unless (@st) { delete $_claim_remote_read_cache{$path}; return undef; }
+	my $token = join(':', @st[1, 7, 9]);
+	my $hit = $_claim_remote_read_cache{$path};
+	return $hit->{'data'} if ref $hit eq 'HASH' && ($hit->{'token'} // '') eq $token;
 	open(my $fh, '<:raw', $path) or return undef;
 	local $/;
 	my $raw = <$fh> // '';
 	close $fh;
 	my $data = eval { decode_json($raw) };
-	return (ref $data eq 'HASH' && ref $data->{'board'} eq 'HASH') ? $data : undef;
+	$data = (ref $data eq 'HASH' && ref $data->{'board'} eq 'HASH') ? $data : undef;
+	$_claim_remote_read_cache{$path} = { token => $token, data => $data };
+	return $data;
 };
 
 my $_claim_remote_write = sub {
@@ -706,7 +730,7 @@ my $_claim_remote_write = sub {
 	my $data = {
 		board => $board,
 		source => (defined $source ? $_claim_text->($source) : ''),
-		at => time,
+		at => int(time),
 	};
 	my $json = eval { JSON::PP->new->utf8->canonical->encode($data) };
 	return 0 unless defined $json;
@@ -1257,6 +1281,19 @@ my $_claim_source_fetch = sub {
 	return $board;
 };
 
+# A relayed board is fresh while the watcher keeps pushing it; a long-silent
+# snapshot falls back to dialling the host so a missed push cannot pin the page
+# to an old board.
+my $_claim_cache_fresh = sub {
+	my ($cached) = @_;
+	return 0 unless ref $cached eq 'HASH';
+	my $b = $cached->{'board'};
+	return 0 unless ref $b eq 'HASH' && ($b->{'ok'} // 1);
+	my $at = $cached->{'at'};
+	return 0 unless defined $at && !ref $at && $at =~ /^\d+(?:\.\d+)?$/ && $at > 0;
+	return (time - int($at + 0)) <= 120 ? 1 : 0;
+};
+
 # Prefer the board of the coding host the panes are pointed at: when the
 # coding agent runs on another machine (a laptop whose coding box is dev),
 # that machine owns the claim files, so its board wins even when this
@@ -1279,8 +1316,8 @@ my $_claim_live = sub {
 	if (length $host) {
 		if ($opts->{'prefer_cache'}) {
 			my $cached = $_claim_remote_read->($path);
-			my $cboard = $cached ? $cached->{'board'} : undef;
-			if (ref $cboard eq 'HASH' && ($cboard->{'ok'} // 1)) {
+			if ($_claim_cache_fresh->($cached)) {
+				my $cboard = $cached->{'board'};
 				return { %{$cboard}, remote => 1, source => ($cached->{'source'} // '') };
 			}
 		}
@@ -1293,8 +1330,8 @@ my $_claim_live = sub {
 		return $local if $local_has;
 		if ($opts->{'prefer_cache'}) {
 			my $cached = $_claim_remote_read->($path);
-			my $cboard = $cached ? $cached->{'board'} : undef;
-			if (ref $cboard eq 'HASH' && ($cboard->{'ok'} // 1)) {
+			if ($_claim_cache_fresh->($cached)) {
+				my $cboard = $cached->{'board'};
 				return { %{$cboard}, remote => 1, source => ($cached->{'source'} // '') };
 			}
 		}
@@ -2237,7 +2274,11 @@ my $_person_state_write = sub {
 
 # Read the person's personal messages (incoming from agents and outgoing notes
 # from the person) newest first for the chat log, with the unread count against
-# the state file's seen mark.
+# the state file's seen mark. The 1,300 message files take about 0.7 s to decode
+# with JSON::PP; the board poll reads them every few seconds, so memo the answer
+# against a digest of the message, names and state files (reading and hashing
+# them costs about 20 ms).
+my %_person_messages_cache;
 sub intelligence_person_messages {
 	my ($dir, %opts) = @_;
 	$dir = (defined $dir && !ref $dir) ? "$dir" : '';
@@ -2245,55 +2286,78 @@ sub intelligence_person_messages {
 	return { ok => 0, error => 'no claim board', name => $name, unread => 0, messages => [] }
 		unless length $dir;
 	my $mdir = "$dir/messages";
+	my @names;
+	if (opendir(my $dh, $mdir)) {
+		@names = sort grep { /^[0-9]+[.]json$/ } readdir($dh);
+		closedir $dh;
+	}
+	my @raw;
+	my @tok_parts;
+	for my $fn (@names) {
+		open(my $fh, '<:raw', "$mdir/$fn") or next;
+		local $/;
+		my $raw = <$fh> // '';
+		close $fh;
+		push @raw, [ $fn, $raw ];
+		push @tok_parts, $fn . ':' . md5_hex($raw);
+	}
+	for my $extra ('names.json', 'person-state.json') {
+		my $raw = '';
+		if (open(my $fh, '<:raw', "$dir/$extra")) {
+			local $/;
+			$raw = <$fh> // '';
+			close $fh;
+		}
+		push @tok_parts, $extra . ':' . md5_hex($raw);
+	}
+	my $token = md5_hex(join("\0", $name, @tok_parts));
+	my $key = $dir . "\0" . $name;
+	my $hit = $_person_messages_cache{$key};
+	if (ref $hit eq 'HASH' && ($hit->{'token'} // '') eq $token && ref $hit->{'result'} eq 'HASH') {
+		return { %{ $hit->{'result'} } };
+	}
 	my $nmap = {};
 	eval { $nmap = $_agent_names_run->($dir) || {} };
 	my @rows;
 	my $max_incoming = 0;
-	if (opendir(my $dh, $mdir)) {
-		my @names = sort grep { /^[0-9]+[.]json$/ } readdir($dh);
-		closedir $dh;
-		for my $fn (@names) {
-			open(my $fh, '<:raw', "$mdir/$fn") or next;
-			local $/;
-			my $raw = <$fh>;
-			close $fh;
-			my $m = eval { decode_json($raw // '') };
-			next unless ref $m eq 'HASH';
-			my $id = (defined $m->{'id'} && !ref $m->{'id'} && length "$m->{'id'}")
-				? "$m->{'id'}" : ($fn =~ /^([0-9]+)\.json$/ ? $1 : '');
-			next unless length $id;
-			$m->{'id'} = $id;
-			my $from = (defined $m->{'from'} && !ref $m->{'from'}) ? "$m->{'from'}" : '';
-			my $outgoing = $_person_target->($from, $name) ? 1 : 0;
-			my $mark = $m->{'person'} ? 1 : 0;
-			if (!$mark) {
-				$mark = 1 if $_person_target->($m->{'to'}, $name);
-				if (!$mark && ref $m->{'to_agents'} eq 'ARRAY') {
-					for my $a (@{ $m->{'to_agents'} }) {
-						$mark = 1 if $_person_target->($a, $name);
-					}
+	for my $pair (@raw) {
+		my ($fn, $raw) = @{$pair};
+		my $m = eval { decode_json($raw) };
+		next unless ref $m eq 'HASH';
+		my $id = (defined $m->{'id'} && !ref $m->{'id'} && length "$m->{'id'}")
+			? "$m->{'id'}" : ($fn =~ /^([0-9]+)\.json$/ ? $1 : '');
+		next unless length $id;
+		$m->{'id'} = $id;
+		my $from = (defined $m->{'from'} && !ref $m->{'from'}) ? "$m->{'from'}" : '';
+		my $outgoing = $_person_target->($from, $name) ? 1 : 0;
+		my $mark = $m->{'person'} ? 1 : 0;
+		if (!$mark) {
+			$mark = 1 if $_person_target->($m->{'to'}, $name);
+			if (!$mark && ref $m->{'to_agents'} eq 'ARRAY') {
+				for my $a (@{ $m->{'to_agents'} }) {
+					$mark = 1 if $_person_target->($a, $name);
 				}
 			}
-			my $incoming = ($mark && !$outgoing) ? 1 : 0;
-			next unless $incoming || $outgoing;
-			my $from_name = $outgoing ? ($name || $from)
-				: (($nmap->{$from} && length "$nmap->{$from}") ? "$nmap->{$from}" : $from);
-			my $idn = $id + 0;
-			$max_incoming = $idn if $incoming && $idn > $max_incoming;
-			push @rows, {
-				id => $id,
-				from => $from,
-				from_name => $from_name,
-				to => (defined $m->{'to'} && !ref $m->{'to'}) ? "$m->{'to'}" : '',
-				text => (defined $m->{'text'} && !ref $m->{'text'}) ? "$m->{'text'}" : '',
-				priority => (defined $m->{'priority'} && !ref $m->{'priority'}) ? "$m->{'priority'}" : 'normal',
-				type => (defined $m->{'type'} && !ref $m->{'type'}) ? "$m->{'type'}" : 'note',
-				time => int($m->{'time'} || 0),
-				team_id => (defined $m->{'team_id'} && !ref $m->{'team_id'}) ? "$m->{'team_id'}" : '',
-				reply_to => (defined $m->{'reply_to'} && !ref $m->{'reply_to'}) ? "$m->{'reply_to'}" : '',
-				outgoing => $outgoing,
-			};
 		}
+		my $incoming = ($mark && !$outgoing) ? 1 : 0;
+		next unless $incoming || $outgoing;
+		my $from_name = $outgoing ? ($name || $from)
+			: (($nmap->{$from} && length "$nmap->{$from}") ? "$nmap->{$from}" : $from);
+		my $idn = $id + 0;
+		$max_incoming = $idn if $incoming && $idn > $max_incoming;
+		push @rows, {
+			id => $id,
+			from => $from,
+			from_name => $from_name,
+			to => (defined $m->{'to'} && !ref $m->{'to'}) ? "$m->{'to'}" : '',
+			text => (defined $m->{'text'} && !ref $m->{'text'}) ? "$m->{'text'}" : '',
+			priority => (defined $m->{'priority'} && !ref $m->{'priority'}) ? "$m->{'priority'}" : 'normal',
+			type => (defined $m->{'type'} && !ref $m->{'type'}) ? "$m->{'type'}" : 'note',
+			time => int($m->{'time'} || 0),
+			team_id => (defined $m->{'team_id'} && !ref $m->{'team_id'}) ? "$m->{'team_id'}" : '',
+			reply_to => (defined $m->{'reply_to'} && !ref $m->{'reply_to'}) ? "$m->{'reply_to'}" : '',
+			outgoing => $outgoing,
+		};
 	}
 	@rows = sort { ($b->{'id'} + 0) <=> ($a->{'id'} + 0) } @rows;
 	my $state = $_person_state_read->($dir);
@@ -2303,11 +2367,18 @@ sub intelligence_person_messages {
 		next if $r->{'outgoing'};
 		$unread++ if ($r->{'id'} + 0) > $seen;
 	}
-	return {
+	my $result = {
 		ok => 1, name => $name, unread => $unread, messages => \@rows,
 		last_id => ($rows[0] ? $rows[0]->{'id'} : ''),
 		last_incoming_id => ($max_incoming ? sprintf('%08d', $max_incoming) : ''),
 	};
+	$_person_messages_cache{$key} = { token => $token, result => $result, at => time };
+	if (keys %_person_messages_cache > 32) {
+		my @old = sort { ($_person_messages_cache{$a}->{'at'} // 0) <=> ($_person_messages_cache{$b}->{'at'} // 0) }
+			keys %_person_messages_cache;
+		delete $_person_messages_cache{$_} for @old[ 0 .. $#old - 31 ];
+	}
+	return { %$result };
 }
 
 # Mark the person's messages as seen up to $id (or the newest incoming message
@@ -3224,7 +3295,7 @@ sub intelligence_claim_board {
 				$raw = $_claim_run->($repo, $ttl);
 				$raw = { ok => 0, error => 'The claim board could not be read.' } unless ref $raw eq 'HASH';
 				if (ref $raw eq 'HASH') {
-					my $jobs_raw = $_job_run->($repo);
+					my $jobs_raw = $_job_run->($repo, $dir);
 					$raw->{'jobs'} = (ref $jobs_raw eq 'HASH' && ref $jobs_raw->{'jobs'} eq 'ARRAY') ? $jobs_raw->{'jobs'} : [];
 						$raw->{'eta_calibration'} = (ref $jobs_raw eq 'HASH' && ref $jobs_raw->{'calibration'} eq 'HASH') ? $jobs_raw->{'calibration'} : {};
 						$raw->{'teams'} = $_teams_run->($dir);

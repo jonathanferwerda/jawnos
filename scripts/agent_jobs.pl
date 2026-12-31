@@ -2026,8 +2026,13 @@ sub cmd_list {
 	my ($root, $common) = @_;
 	my $board = board_dir($common);
 	my $jdir  = jobs_dir($board);
-	reconcile_stale_jobs($board, $jdir);
-	my @jobs  = read_jobs($jdir);
+	# Read the job files once: the reconcile pass and the listing share the
+	# decoded records (950 files took twice the JSON decode when read twice).
+	my @jobs;
+	with_lock($board, sub {
+		@jobs = read_jobs($jdir);
+		reconcile_stale_jobs_unlocked($board, $jdir, \@jobs, time);
+	});
 	my $eta_calibration = eta_annotate_jobs(\@jobs);
 	my $status = defined $opt{'status'} && length $opt{'status'} ? lc $opt{'status'}
 		: ($opt{'all'} ? 'all' : 'active');

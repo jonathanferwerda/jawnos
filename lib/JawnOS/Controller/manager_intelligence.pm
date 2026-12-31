@@ -182,6 +182,13 @@ sub action_92001 {
 	$c->render(json => { window => $contents });
 }
 
+# Rendered board HTML keyed by the board signature (and house language): the
+# poll sends the signature it already holds, so an unchanged board answers with
+# the signature alone and never renders, and a changed board draws once per
+# worker instead of once per poll.
+my %_claim_board_html;
+my @_claim_board_html_order;
+
 # GET /manager/intelligence/claims
 #
 # The Agents pill's claim board, for the live refresh its open page polls. The
@@ -190,15 +197,38 @@ sub action_92001 {
 # changed one replaces the chart in place with no scroll or tab jump.
 sub action_92010 {
 	my $c = shift;
-	my $board = eval { &subs::intelligence_claim_board(live => 1) }
+	my $sig_param = $c->param('sig');
+	my $want = defined $sig_param && !ref $sig_param ? "$sig_param" : '';
+	my $board = eval { &subs::intelligence_claim_board(live => 1, prefer_cache => 1) }
 		|| { ok => 0, error => 'The claim board could not be read.' };
-	my $html = $c->render_to_string(
-		template => 'apps/intelligence/claim_board',
-		board => $board,
-	);
+	my $sig = $board->{'signature'} || '';
+	my $ok = ($board->{'ok'} ? 1 : 0);
+	if (length $want && $want eq $sig) {
+		return $c->render(json => {
+			ok => $ok,
+			signature => $sig,
+			changed => 0,
+		});
+	}
+	my $lang = eval { &subs::language() } || '';
+	my $key = $sig . '|' . $lang;
+	my $html = $_claim_board_html{$key};
+	if (!defined $html) {
+		$html = $c->render_to_string(
+			template => 'apps/intelligence/claim_board',
+			board => $board,
+		);
+		$_claim_board_html{$key} = $html;
+		push @_claim_board_html_order, $key;
+		while (@_claim_board_html_order > 4) {
+			my $old = shift @_claim_board_html_order;
+			delete $_claim_board_html{$old} unless $old eq $key;
+		}
+	}
 	$c->render(json => {
-		ok => ($board->{'ok'} ? 1 : 0),
-		signature => ($board->{'signature'} || ''),
+		ok => $ok,
+		signature => $sig,
+		changed => 1,
 		html => $html,
 	});
 }

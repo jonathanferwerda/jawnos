@@ -1721,10 +1721,13 @@ function ideAgentModeSet(mode, win) {
 // Claims mode polls the same board route the Intelligence Agents pill uses and
 // swaps the partial only when its signature changes. The IDE window redraws
 // server-side on a mode switch, so boot just starts the timer; the pane is
-// re-found each pass because that redraw replaces its contents.
+// re-found each pass because that redraw replaces its contents. The relay
+// watcher pushes a changed board over the websocket (ideClaimsPushed) and a new
+// message nudges it too, so the poll is only a fallback: 15 s keeps the cost of
+// an idle open pane negligible instead of rendering the 950-job board every 3 s.
 var ideClaimsTimer = null;
 var ideClaimsBusy = false;
-var ideClaimsInterval = 3000;
+var ideClaimsInterval = 15000;
 var ideClaimsPanel = '';
 var ideClaimsPanelNames = { claims: 1, progress: 1, teams: 1, land: 1 };
 
@@ -2701,10 +2704,12 @@ function ideClaimsRefresh(win) {
 		url: '/manager/intelligence/claims',
 		type: 'GET',
 		dataType: 'json',
+		data: { sig: (box.attr('data-signature') || '') },
 		cache: false,
 		success: function (response) {
 			var target = w.find('#ide_claims');
-			if (!target.length || !response || !response.ok || typeof response.html !== 'string') { return; }
+			if (!target.length || !response || !response.ok) { return; }
+			if (typeof response.html !== 'string' || !response.html) { return; }
 			var sig = response.signature || '';
 			if (sig && sig === (target.attr('data-signature') || '')) { return; }
 			var searches = target.find('.claim_audit_search, .claim_filter_search');
@@ -2870,7 +2875,7 @@ function ideClaimsPushed(signature) {
 
 // A new agent message arrived on the websocket (a claim or team note, a reply,
 // an ack/affirm/dismiss): refresh an open Claims pane at once so the mailbox and
-// the message list move without waiting for the 3 s poll.
+// the message list move without waiting for the fallback poll.
 function jawnosAgentMessagePushed(msg) {
 	if (typeof ideClaimsPushed === 'function') { ideClaimsPushed(''); }
 }

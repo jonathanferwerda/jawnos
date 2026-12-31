@@ -204,6 +204,9 @@ like($js, qr/function ideRosterSectionSync\b/, 'the mode switch keeps the roster
 like($js, qr/ideRosterSectionSync\(mode\)/, 'every pill boots through the roster section sync');
 like($js, qr/function ideClaimsPushed/, 'a relayed board nudge refreshes an open claims pane');
 like($js, qr{/manager/intelligence/claims}, 'the claims poller reads the shared board route');
+like($js, qr/data: \{ sig: \(box\.attr\('data-signature'\) \|\| ''\) \}/, 'the claims poll sends the signature the pane already holds');
+like($js, qr/var ideClaimsInterval = 15000;/, 'the claims poll is a slow fallback to the websocket push');
+like($js, qr/typeof response\.html !== 'string' \|\| !response\.html/, 'an unchanged answer without HTML leaves the pane alone');
 like($js, qr/mode === 'claims'/, 'the post-redraw boot wait handles claims mode');
 like($js, qr/function ideClaimsPanelPaint/, 'the claims pane paints the chosen pill');
 like($js, qr/ideClaimsPanelNames = \{ claims: 1, progress: 1, teams: 1, land: 1 \}/, 'the panel list includes Progress, Teams and Land');
