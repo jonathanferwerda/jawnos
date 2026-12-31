@@ -134,3 +134,32 @@ long-running caller instead of execing the binary on every tick:
 
 `t/2316-jawn-utility-bridge.t` pins the static wiring and, when a built
 binary is present, runs a real two-line session.
+## Live parity audit (F5)
+
+`scripts/jawn_utility_audit.pl` is a read-only live parity check over the real
+stored `__president` `utility_controller` blob (default `database/jawnos.db`,
+`--db PATH` to point elsewhere). It opens the SQLite database read-only and never
+writes the database, a setting or a file.
+
+It resolves the binary like the cutover seam (`$ENV{JAWNOS_UTILITY_BIN}`,
+`perl/jawn-utility/jawn-utility`, `engine/target/{release,debug}/jawn-utility`),
+printing `skip:` and exiting 0 when none is present. For each machine row
+(`--row SIG` to pick one) it compares:
+
+- `subs::utility_controller_fingerprint` against `jawn-utility fingerprint`;
+- `subs::batch_pools` against the crate's plan `pools`;
+- each job's Perl pace and slot (`subs::batch_interval`, the
+  `last_run`/`last_attempt` anchor, `(int(anchor/period)+1)*period` or now,
+  clamped to now + period) against `jawn-utility plan`'s `interval_seconds`,
+  `effective_seconds`, `anchor_ms` and `due_ms` for `--now` (default
+  `subs::rightNow()`).
+
+It prints one `row <sig>: ok|mismatch` line per row, naming the first differing
+job/field, and a `totals:` line; `--json` prints
+`{db, now, rows:[{row, ok, mismatches, jobs}], totals:{rows, ok, mismatch, jobs}}`.
+It exits 0 when every audited row matches (or the binary is absent), 1 on a
+mismatch so a cutover can gate on it, and 2 on a usage, load or read error.
+
+`t/2315-jawn-utility-audit.t` drives it with a temp SQLite fixture and a stub
+binary (and the real binary when it is built), covering ok/mismatch rows, the
+`--row` filter, the exit code and the database staying byte-for-byte unchanged.
