@@ -73,7 +73,7 @@ like($scheduler, qr/\$controls->\{\$signatorial\}->\{\$t\}->\{'cpu_avg'\} = \$gb
 	my ($ctl) = $scheduler =~ /(sub utility_controller\(\) \{.*?\n\t\})/s;
 	ok($ctl, 'utility_controller is still one sub');
 	SKIP: {
-		skip 'utility_controller did not extract', 19 unless $ctl;
+		skip 'utility_controller did not extract', 24 unless $ctl;
 
 		my $pkg = 'JawnOS::Test::UtilityIdleTick';
 		our %COUNT;
@@ -181,6 +181,37 @@ like($scheduler, qr/\$controls->\{\$signatorial\}->\{\$t\}->\{'cpu_avg'\} = \$gb
 		my @peer = $tick->();
 		is($peer[0], 1, 'a changed stored string is decoded');
 		is($peer[3], 1, 'and its stable change is persisted');
+
+		# The cached tree is the live runtime row after adoption, and
+		# utility_definer attaches subroutine CODE refs to it. The fingerprint
+		# and the stored blob must stay JSON-safe instead of dying every tick.
+		{
+			no warnings 'redefine';
+			no strict 'refs';
+			*{"${pkg}::utility_definer"} = sub {
+				$COUNT{'definer'}++;
+				$gb::timeouts->{'alpha'}->{'subroutine'} = sub { 1 }
+					if ref $gb::timeouts eq 'HASH' && ref $gb::timeouts->{'alpha'} eq 'HASH';
+			};
+		}
+		$clock += 5000;
+		$gb::timeouts->{'__settings'}->{'last_change'} = 999;
+		$gb::utility_adopted = 0;
+		$gb::utility_running = 0;
+		$stored = Mojo::JSON::encode_json({
+			sig => {
+				__settings => { last_change => $clock },
+				alpha => { toggle => 'on', interval => 60, last_run => $clock - 1000 },
+				beta => { toggle => 'off', interval => 60 },
+			},
+		});
+		my $adopt_ok = eval { $controller->({}); 1 };
+		ok($adopt_ok, 'an adopted cached row with live subroutine CODE refs does not kill the tick') or diag($@);
+		unlike($stored, qr/"subroutine"/, 'and the persisted blob never carries the live subroutine refs');
+		my $fp_code = eval { &subs::utility_controller_fingerprint({ sig => { alpha => { toggle => 'on', subroutine => sub { 1 }, last_run => 1 } } }) };
+		is($@, '', 'the controller fingerprint tolerates a subroutine CODE ref');
+		like($fp_code // '', qr/"toggle":"on"/, 'and keeps the stable job fields');
+		unlike($fp_code // '', qr/subroutine/, 'without leaking the subroutine');
 	}
 }
 

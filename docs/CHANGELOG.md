@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8233 - utility: keep cached controls JSON-safe so the 5s scheduler tick stops dying on subroutine CODE refs
 - v0.1.8232 - jawn-web perf P1: page JS on a PageWorker thread with input-priority sliced pump Jawn-Job: 00000947
 - v0.1.8231 - jawnql S4: subqueries (IN/EXISTS/scalar), UNION, row values and bound parameters (partial job 00000952) Lowers and executes uncorrelated EXISTS/IN/scalar subqueries, compound SELECTs (UNION/UNION ALL/INTERSECT/EXCEPT), row-value equality/IN lists and positional/named bound parameters through the typed IR; crate tests, t/jawnql-exec.t pins and docs. Correlated subqueries, row-value IN subqueries and parameters in join/aggregate/DML positions remain open.
 - v0.1.8230 - privacy filter: do not redact a /home/ path component inside a temp path (fixes t/2293 flake) (Jawn-Job: 00000965)

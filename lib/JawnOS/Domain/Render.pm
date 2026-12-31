@@ -1174,11 +1174,13 @@ sub utility_controller_fingerprint {
 		next unless ref $row eq 'HASH';
 		my %out;
 		for my $key (sort keys %{$row}) {
-			next if $key eq '__settings';
+			next if $key eq '__settings' || $key eq 'subroutine';
 			my $v = $row->{$key};
+			next if ref $v eq 'CODE';
 			if (ref $v eq 'HASH') {
 				my %job = %{$v};
-				delete @job{@UTILITY_CONTROLLER_VOLATILE};
+				delete @job{@UTILITY_CONTROLLER_VOLATILE, 'subroutine'};
+				for my $k (keys %job) { delete $job{$k} if ref $job{$k} eq 'CODE'; }
 				$out{$key} = \%job;
 			}
 			else {
@@ -1188,6 +1190,40 @@ sub utility_controller_fingerprint {
 		$stable{$machine} = \%out;
 	}
 	return JSON::PP->new->utf8->canonical->encode(\%stable);
+}
+
+# A JSON-safe copy of the utility controls tree for the stored blob. Adoption
+# aliases the live %gb::timeouts row into this tree, and utility_definer puts
+# job 'subroutine' CODE refs on that row; the cached tree keeps them, so a plain
+# encode_json would die on every tick and stop git_sync. The stored blob never
+# carries a subroutine or any other CODE ref.
+sub utility_controller_json_safe {
+	my ($controls) = @_;
+	return {} unless ref $controls eq 'HASH';
+	my %safe;
+	for my $machine (sort keys %{$controls}) {
+		my $row = $controls->{$machine};
+		next unless ref $row eq 'HASH';
+		my %out;
+		for my $key (sort keys %{$row}) {
+			next if $key eq 'subroutine';
+			my $v = $row->{$key};
+			next if ref $v eq 'CODE';
+			if (ref $v eq 'HASH') {
+				my %job;
+				for my $k (sort keys %{$v}) {
+					next if $k eq 'subroutine' || ref $v->{$k} eq 'CODE';
+					$job{$k} = $v->{$k};
+				}
+				$out{$key} = \%job;
+			}
+			else {
+				$out{$key} = $v;
+			}
+		}
+		$safe{$machine} = \%out;
+	}
+	return \%safe;
 }
 
 # One tick's job costs, as the log names them: `name wall/cpums` for every job

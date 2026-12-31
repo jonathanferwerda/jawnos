@@ -1485,7 +1485,7 @@ sub utility_functions() {
 					$stable_changed = !defined $utility_controls_stable || $stable ne $utility_controls_stable;
 				}
 				if ($maybe_changed && ($dirty || $stable_changed || $stale)) {
-					my $jcontrols = encode_json $controls;
+					my $jcontrols = encode_json &subs::utility_controller_json_safe($controls);
 					# Only persist + broadcast when something actually changed. This used
 					# to rewrite the setting and message every tab several times a minute
 					# even when nothing had moved.
@@ -1500,7 +1500,7 @@ sub utility_functions() {
 						# over the live one - throwing away the last_run/lasted_run a worker had
 						# just set, and re-attaching every job's subroutine, every few seconds.
 						&subs::utility_runtime_stamped($gb::timeouts, $controls->{$signatorial}->{'__settings'}->{'last_change'});
-						$jcontrols = encode_json $controls;
+						$jcontrols = encode_json &subs::utility_controller_json_safe($controls);
 						my $navnow = $controls->{$signatorial}->{'navigation'}->{'toggle'} // '-';
 						if (($utility_nav_seen{$signatorial} // '') ne $navnow) {
 							&subs::log_writer('utility worker store: navigation=' . $navnow . ' for ' . substr($signatorial, 0, 8));

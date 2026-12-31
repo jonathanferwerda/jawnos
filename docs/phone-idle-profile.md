@@ -43,6 +43,17 @@ and the utime/stime ticks in field 14/15 of `stat`.
   With the F9 adoption cutover (job 00000927) the same harness stubs the Rust
   `adopt` helpers (`utility_rust_adopt_row`, `utility_rust_status`,
   `utility_rust_prune`) as unavailable, so it measures the flag-off Perl path.
+- **Cached controls stay JSON-safe (2026-12-31)** — adoption aliases the live
+  `%gb::timeouts` row into the cached `utility_controller` tree and
+  `utility_definer` puts job `subroutine` CODE refs on it. The cached tree kept
+  those refs, so `utility_controller_fingerprint` (JSON::PP) and
+  `encode_json $controls` died on every 5s tick with `encountered CODE(...), but
+  JSON can only represent references to arrays or hashes`, while the cache kept
+  returning the same polluted tree — `git_sync` never ran and the tree stopped
+  auto-updating. The fingerprint now drops `subroutine`/CODE fields, and the
+  stored blob is encoded through `utility_controller_json_safe`;
+  `t/2019-utility-run-cost.t` drives an adoption tick with a live subroutine
+  ref and pins the stored blob without it.
 - **482** — appointments sync keeps the stored baseline even when it equals the
   peer summary and compares by total row count when no baseline exists, so the
   hub no longer reads the whole appointments table every cycle.
