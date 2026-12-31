@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8351 - jawn-web perf 00000981 remainder 2b: absolute-layer relayout and inert in-flow skip (partial, job 00001038)
 - v0.1.8350 - agent jobs: narrow holder job paths to live holder claim paths - claim-time scoping, update --narrow-to-claim, guard narrow hint (Jawn-Job: 00001045)
 - v0.1.8349 - jawnql slice 11: import local index rows into native retrieval_index
 - v0.1.8348 - jawnql S9: migrate house-database cleanup scripts onto JawnOS::DB (job 00001044)

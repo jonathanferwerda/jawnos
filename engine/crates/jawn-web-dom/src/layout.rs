@@ -55,6 +55,17 @@ pub struct CanvasPlacement {
     pub image: Arc<ImageData>,
 }
 
+/// One out-of-flow positioned element's laid-out paints plus the containing
+/// block used for its layout, so its subtree can be relaid out in isolation
+/// without a full page walk (job 00001038).
+#[derive(Clone, Debug)]
+pub struct PositionedRecord {
+    pub z_index: i32,
+    /// `(x, y, width, height)` of the containing block used in layout.
+    pub containing: (i32, i32, i32, Option<i32>),
+    pub nodes: Vec<Node>,
+}
+
 /// Like [`render_scene`], also painting `<canvas data-jawn-canvas="N">`
 /// elements from the page's canvas hub.
 pub fn render_scene_with_canvases(
@@ -340,7 +351,7 @@ pub fn render_scene_boxes_and_positioned_blocks_with_filtered_stylesheet_and_sty
     Scene,
     Vec<CanvasPlacement>,
     Vec<ElementBox>,
-    HashMap<u64, (i32, Vec<Node>)>,
+    HashMap<u64, PositionedRecord>,
 ) {
     let width = width.max(1);
     let height = height.max(1);
@@ -439,6 +450,8 @@ pub struct FlowInfo {
     pub fixed: bool,
     /// The element's `z-index`.
     pub z_index: i32,
+    /// Some ancestor establishes a containing block (`position` not static).
+    pub positioned_ancestor: bool,
 }
 
 /// Flow facts for the snapshot element whose live DOM node id is `dom_node`.
@@ -453,6 +466,7 @@ pub fn element_flow_info(
         parent: &ComputedStyle,
         sheet: &StyleSheet,
         ancestor_hidden: bool,
+        ancestor_positioned: bool,
         target: u64,
     ) -> Option<FlowInfo> {
         for node in children {
@@ -466,15 +480,21 @@ pub fn element_flow_info(
                         out_of_flow: matches!(style.position, Position::Absolute | Position::Fixed),
                         fixed: matches!(style.position, Position::Fixed),
                         z_index: style.z_index,
+                        positioned_ancestor: ancestor_positioned,
                     });
                 }
                 ancestors.push(element);
+                let positioned = matches!(
+                    style.position,
+                    Position::Relative | Position::Absolute | Position::Sticky | Position::Fixed
+                );
                 let found = walk(
                     &element.children,
                     ancestors,
                     &style,
                     sheet,
                     ancestor_hidden || hidden,
+                    ancestor_positioned || positioned,
                     target,
                 );
                 ancestors.pop();
@@ -487,7 +507,7 @@ pub fn element_flow_info(
     }
     let mut ancestors: Vec<&Element> = Vec::new();
     let root = ComputedStyle::initial();
-    walk(&document.children, &mut ancestors, &root, filtered, false, dom_node)
+    walk(&document.children, &mut ancestors, &root, filtered, false, false, dom_node)
 }
 
 /// The live DOM node ids from the document root down to `dom_node`
@@ -523,16 +543,20 @@ pub struct PositionedSubtree {
     pub z_index: i32,
 }
 
-/// Lay out only a `position: fixed` element's subtree against the viewport for
-/// the host's incremental SceneCache show/relayout path (job 00001038). Returns
-/// `None` unless the element exists, is visible, is fixed, and has a resolvable
-/// horizontal and vertical offset (its static position would need the flow).
-pub fn relayout_fixed_subtree(
+/// Lay out only an `position: absolute | fixed` element's subtree against
+/// `containing` for the host's incremental SceneCache show/relayout path (job
+/// 00001038). `containing` is the recorded containing block for an owned
+/// element; `None` uses the viewport for a fixed element or an absolute one
+/// with no positioned ancestor. Returns `None` unless the element exists, is
+/// visible, is out-of-flow, and has a resolvable horizontal and vertical
+/// offset (its static position would need the flow).
+pub fn relayout_positioned_subtree(
     document: &Document,
     filtered: &StyleSheet,
     width: i32,
     height: i32,
     dom_node: u64,
+    containing: Option<(i32, i32, i32, Option<i32>)>,
     canvases: Option<&CanvasHub>,
     images: Option<&ImageCache>,
     animations: Option<&AnimationOverrides>,
@@ -567,11 +591,17 @@ pub fn relayout_fixed_subtree(
     let root = ComputedStyle::initial();
     let (element, style, chain) =
         locate(&document.children, &mut ancestors, &root, filtered, dom_node)?;
-    if style.display == Display::None || !matches!(style.position, Position::Fixed) {
+    if style.display == Display::None
+        || !matches!(style.position, Position::Absolute | Position::Fixed)
+    {
         return None;
     }
-    let cw = width;
-    let ch = Some(height);
+    let (cx, cy, cw, ch) = match containing {
+        Some(containing) => containing,
+        // Callers only pass `None` for a fixed element or an absolute one with
+        // no positioned ancestor: both use the viewport as containing block.
+        None => (0, 0, width, Some(height)),
+    };
     let vertical_basis = ch.unwrap_or(cw);
     let left = style.left.map(|value| resolve_offset_length(value, cw));
     let right = style.right.map(|value| resolve_offset_length(value, cw));
@@ -616,16 +646,16 @@ pub fn relayout_fixed_subtree(
     };
     let atomic = layout.inline_block_atomic(element, &chain, &positioned_style, cw);
     let ax = if let Some(left) = left {
-        left
+        cx + left
     } else if let Some(right) = right {
-        cw - right - atomic.width
+        cx + cw - right - atomic.width
     } else {
         return None;
     };
     let ay = if let Some(top) = top {
-        top
+        cy + top
     } else if let Some(bottom) = bottom {
-        ch.unwrap_or(0) - bottom - atomic.height
+        cy + ch.unwrap_or(0) - bottom - atomic.height
     } else {
         return None;
     };
@@ -1083,7 +1113,7 @@ pub struct BoxRecorder {
     /// Scene node blocks laid out for out-of-flow positioned elements, keyed
     /// by live DOM node id, so the host's SceneCache can drop a hidden layer
     /// without relaying out the whole page (job 00001001).
-    positioned_blocks: RefCell<HashMap<u64, (i32, Vec<Node>)>>,
+    positioned_blocks: RefCell<HashMap<u64, PositionedRecord>>,
 }
 
 impl BoxRecorder {
@@ -1212,16 +1242,27 @@ impl BoxRecorder {
     /// Remember the paints laid out for an out-of-flow positioned element so a
     /// later hide can drop them from the cached scene without a full relayout
     /// (job 00001001).
-    pub fn record_positioned_block(&self, dom_node: u64, z_index: i32, nodes: &[Node]) {
+    pub fn record_positioned_block(
+        &self,
+        dom_node: u64,
+        z_index: i32,
+        containing: (i32, i32, i32, Option<i32>),
+        nodes: &[Node],
+    ) {
         if !self.enabled || dom_node == 0 || nodes.is_empty() {
             return;
         }
-        self.positioned_blocks
-            .borrow_mut()
-            .insert(dom_node, (z_index, nodes.to_vec()));
+        self.positioned_blocks.borrow_mut().insert(
+            dom_node,
+            PositionedRecord {
+                z_index,
+                containing,
+                nodes: nodes.to_vec(),
+            },
+        );
     }
 
-    pub fn finish_positioned_blocks(&self) -> HashMap<u64, (i32, Vec<Node>)> {
+    pub fn finish_positioned_blocks(&self) -> HashMap<u64, PositionedRecord> {
         self.positioned_blocks.borrow().clone()
     }
 }
@@ -2362,7 +2403,7 @@ impl<'a> Layout<'a> {
         let mut inline: Vec<InlineItem> = Vec::new();
         let mut spans: Vec<InlineSpan> = Vec::new();
         let mut prev_margin_bottom = 0i32;
-        let mut positioned_nodes: Vec<(i32, u64, Vec<Node>)> = Vec::new();
+        let mut positioned_nodes: Vec<(i32, u64, (i32, i32, i32, Option<i32>), Vec<Node>)> = Vec::new();
         if let Some(owner) = element {
             let owner_ancestors = if ancestors.last().map_or(false, |a| std::ptr::eq(*a, owner)) {
                 &ancestors[..ancestors.len() - 1]
@@ -2497,7 +2538,7 @@ impl<'a> Layout<'a> {
                             shift_node(&mut node, ax, ay);
                             z_nodes.push(node);
                         }
-                        positioned_nodes.push((style.z_index, element.dom_node, z_nodes));
+                        positioned_nodes.push((style.z_index, element.dom_node, (cx, cy, cw, ch), z_nodes));
                         self.recorder.merge_shifted(atomic.boxes, ax, ay);
                         continue;
                     }
@@ -2676,9 +2717,9 @@ impl<'a> Layout<'a> {
                 out,
             );
         }
-        positioned_nodes.sort_by_key(|(z, _, _)| *z);
-        for (z, dom_node, nodes) in positioned_nodes {
-            self.recorder.record_positioned_block(dom_node, z, &nodes);
+        positioned_nodes.sort_by_key(|(z, _, _, _)| *z);
+        for (z, dom_node, containing, nodes) in positioned_nodes {
+            self.recorder.record_positioned_block(dom_node, z, containing, &nodes);
             out.extend(nodes);
         }
         cursor

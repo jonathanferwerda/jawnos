@@ -354,3 +354,120 @@ fn adding_a_row_inside_an_open_fixed_layer_skips_the_full_layout_walk() {
         "the in-layer relayout ({prepaint_us} us) is not a cheap patch against a {rebuild_us} us full rebuild"
     );
 }
+
+/// Job 00001038: an `position: absolute` menu inside a `position: relative`
+/// host (a real containing block, not the viewport).
+fn absolute_menu_page() -> String {
+    let mut html = String::from(
+        "<html><head><style>body{margin:0} div{display:block;height:20px}</style></head><body>",
+    );
+    for i in 0..400 {
+        html.push_str(&format!(
+            "<div id=\"row-{i}\" style=\"color:#{c:02x}{d:02x}{e:02x}\">row {i} text here</div>",
+            c = i % 255,
+            d = (i * 7) % 255,
+            e = (i * 13) % 255
+        ));
+    }
+    html.push_str(
+        "<div id=\"host\" style=\"position:relative;margin-left:20px;width:500px;height:300px\">\
+         <div id=\"amenu\" style=\"position:absolute;left:10px;top:10px;width:300px;height:200px;z-index:9999\">\
+         <div id=\"aitem-0\" style=\"height:20px\">aitem 0</div></div></div>",
+    );
+    html.push_str("</body></html>");
+    html
+}
+
+#[test]
+fn adding_a_row_inside_an_open_absolute_layer_skips_the_full_layout_walk() {
+    use jawn_web::{select_runtime, PagePolicy};
+    let mut page = Page::parse(&absolute_menu_page());
+    let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+    let policy = PagePolicy::first_party();
+    page.run_page("https://box.jawnos.test/manager", &mut *runtime, &policy, 1_000_000_000_000)
+        .expect("page runs");
+    let mut cache = SceneCache::new();
+    let mut frame = jawn_ui::FrameBuffer::new(WIDTH as u32, HEIGHT as u32);
+    let rebuild_start = Instant::now();
+    cache.paint_frame(&mut page, WIDTH, HEIGHT, &mut frame);
+    let rebuild_us = rebuild_start.elapsed().as_micros() as u64;
+    assert_eq!(cache.rebuild_count(), 1);
+
+    let _ = page.eval_with_dom(
+        &mut *runtime,
+        "document.getElementById('amenu').innerHTML += '<div id=\"aitem-1\" style=\"height:20px\">aitem 1</div>'; 'ok'",
+    );
+    let start = Instant::now();
+    let prepared = cache.prepare_frame(&mut page, WIDTH, HEIGHT);
+    let prepaint_us = start.elapsed().as_micros() as u64;
+    assert!(prepared.is_some(), "adding a row changed the frame");
+    assert_eq!(
+        cache.rebuild_count(),
+        1,
+        "adding a row inside an open absolute layer must not relayout the page"
+    );
+    let scene = cache.scene(&mut page, WIDTH, HEIGHT);
+    let aitem_words = scene
+        .nodes()
+        .filter(|(_, node)| matches!(&node.paint, jawn_ui::Paint::Text { text, .. } if text == "aitem"))
+        .count();
+    assert!(aitem_words >= 2, "both absolute-layer rows painted (got {aitem_words})");
+    eprintln!(
+        "job 00001038 absolute in-layer row add: rebuild_us={rebuild_us} prepaint_us={prepaint_us} rebuilds={}",
+        cache.rebuild_count()
+    );
+    assert!(
+        prepaint_us * 3 < rebuild_us,
+        "the absolute in-layer relayout ({prepaint_us} us) is not a cheap patch against a {rebuild_us} us full rebuild"
+    );
+}
+
+fn hidden_in_flow_page() -> String {
+    let mut html = String::from(
+        "<html><head><style>body{margin:0} div{display:block;height:20px}</style></head><body>",
+    );
+    for i in 0..400 {
+        html.push_str(&format!(
+            "<div id=\"row-{i}\" style=\"color:#{c:02x}{d:02x}{e:02x}\">row {i} text here</div>",
+            c = i % 255,
+            d = (i * 7) % 255,
+            e = (i * 13) % 255
+        ));
+    }
+    html.push_str("<div id=\"hid\" style=\"display:none\"><div id=\"hid-0\">hidden row</div></div>");
+    html.push_str("</body></html>");
+    html
+}
+
+#[test]
+fn in_flow_changes_inside_a_hidden_subtree_skip_the_rebuild() {
+    use jawn_web::{select_runtime, PagePolicy};
+    let mut page = Page::parse(&hidden_in_flow_page());
+    let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+    let policy = PagePolicy::first_party();
+    page.run_page("https://box.jawnos.test/manager", &mut *runtime, &policy, 1_000_000_000_000)
+        .expect("page runs");
+    let mut cache = SceneCache::new();
+    let mut frame = jawn_ui::FrameBuffer::new(WIDTH as u32, HEIGHT as u32);
+    cache.paint_frame(&mut page, WIDTH, HEIGHT, &mut frame);
+    assert_eq!(cache.rebuild_count(), 1);
+
+    let _ = page.eval_with_dom(
+        &mut *runtime,
+        "document.getElementById('hid').innerHTML += '<div id=\"hid-1\">hidden two</div>'; 'ok'",
+    );
+    let prepared = cache.prepare_frame(&mut page, WIDTH, HEIGHT);
+    assert!(
+        prepared.is_none(),
+        "editing a display:none in-flow subtree changes nothing painted"
+    );
+    assert_eq!(
+        cache.rebuild_count(),
+        1,
+        "an in-flow change inside a hidden subtree must not relayout the page"
+    );
+    eprintln!(
+        "job 00001038 hidden in-flow subtree edit: rebuilds={}",
+        cache.rebuild_count()
+    );
+}

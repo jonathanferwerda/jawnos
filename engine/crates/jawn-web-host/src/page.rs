@@ -786,7 +786,7 @@ impl Page {
         Vec<layout::CanvasPlacement>,
         Vec<crate::layout::ElementBox>,
         Document,
-        std::collections::HashMap<u64, (i32, Vec<jawn_ui::Node>)>,
+        std::collections::HashMap<u64, layout::PositionedRecord>,
     ) {
         use std::sync::atomic::Ordering::Relaxed;
         self.set_viewport(width, height);
@@ -846,11 +846,12 @@ impl Page {
         layout::element_dom_node_chain(&document, dom_node)
     }
 
-    /// Re-lay out only the `position: fixed` element `dom_node`'s subtree
-    /// (job 00001038 incremental scene cache).
-    pub(crate) fn relayout_fixed_subtree(
+    /// Re-lay out only the out-of-flow element `dom_node`'s subtree against
+    /// `containing` (job 00001038 incremental scene cache).
+    pub(crate) fn relayout_positioned_subtree(
         &self,
         dom_node: u64,
+        containing: Option<(i32, i32, i32, Option<i32>)>,
         width: i32,
         height: i32,
     ) -> Option<layout::PositionedSubtree> {
@@ -858,12 +859,13 @@ impl Page {
         self.preload_page_images_for(&document);
         let sheet = self.filtered_stylesheet(width, height);
         let overrides = self.sample_css_animations(&document);
-        layout::relayout_fixed_subtree(
+        layout::relayout_positioned_subtree(
             &document,
             sheet.as_ref(),
             width,
             height,
             dom_node,
+            containing,
             Some(&self.canvases),
             Some(&self.image_cache),
             Some(&overrides),
@@ -2583,6 +2585,8 @@ pub struct SceneCache {
     owned_nodes: std::collections::HashMap<u64, Vec<jawn_ui::NodeId>>,
     /// z-index of each owned out-of-flow element (job 00001038 append-order guard).
     owned_z: std::collections::HashMap<u64, i32>,
+    /// Containing block each owned out-of-flow element was laid out against.
+    owned_containing: std::collections::HashMap<u64, (i32, i32, i32, Option<i32>)>,
     /// Length of `dom.pending_mutations()` at the last scene rebuild, so the
     /// incremental path only inspects mutations since then.
     mutation_mark: usize,
@@ -2607,6 +2611,7 @@ impl SceneCache {
         self.canvas_slots.clear();
         self.owned_nodes.clear();
         self.owned_z.clear();
+        self.owned_containing.clear();
         self.mutation_mark = 0;
     }
 
@@ -2687,6 +2692,7 @@ impl SceneCache {
         let mut remove: Vec<jawn_ui::NodeId> = Vec::new();
         for target in targets {
             self.owned_z.remove(&target);
+            self.owned_containing.remove(&target);
             if let Some(ids) = self.owned_nodes.remove(&target) {
                 remove.extend(ids);
             }
@@ -2758,7 +2764,7 @@ impl SceneCache {
         if all_in_layer {
             let layer = layer?;
             let info = page.flow_info(layer, width, height)?;
-            if info.in_hidden_subtree || !info.fixed {
+            if info.in_hidden_subtree || !info.out_of_flow {
                 return None;
             }
             return self.relayout_owned_layer(page, layer, width, height);
@@ -2767,11 +2773,16 @@ impl SceneCache {
         // show it by laying out just its subtree and appending its paints.
         for target in &targets {
             let info = page.flow_info(*target, width, height)?;
-            if info.in_hidden_subtree || !info.fixed || self.owned_nodes.contains_key(target) {
+            let viewport_containing =
+                info.fixed || (info.out_of_flow && !info.positioned_ancestor);
+            if info.in_hidden_subtree
+                || !viewport_containing
+                || self.owned_nodes.contains_key(target)
+            {
                 return None;
             }
         }
-        self.show_fixed_layers(page, &targets, width, height)
+        self.show_positioned_layers(page, &targets, width, height)
     }
 
     /// The cached scene matches this viewport and stylesheet generation.
@@ -2803,7 +2814,7 @@ impl SceneCache {
     /// Lay out each newly shown fixed layer and append its paints (job
     /// 00001038). Only used when its z-index exceeds every owned layer so
     /// appending keeps paint order.
-    fn show_fixed_layers(
+    fn show_positioned_layers(
         &mut self,
         page: &mut Page,
         targets: &std::collections::BTreeSet<u64>,
@@ -2818,7 +2829,7 @@ impl SceneCache {
                 return None;
             }
             prev_z = info.z_index;
-            let subtree = page.relayout_fixed_subtree(*target, width, height)?;
+            let subtree = page.relayout_positioned_subtree(*target, None, width, height)?;
             results.push((*target, info.z_index, subtree));
         }
         let revision = page.dom.revision();
@@ -2842,6 +2853,8 @@ impl SceneCache {
         for (target, z, ids) in inserted {
             self.owned_nodes.insert(target, ids);
             self.owned_z.insert(target, z);
+            self.owned_containing
+                .insert(target, (0, 0, width, Some(height)));
         }
         if !all_slots.is_empty() {
             let mapped = Self::map_canvas_slots(&self.cached.as_ref().unwrap().4, all_slots);
@@ -2867,7 +2880,8 @@ impl SceneCache {
         height: i32,
     ) -> Option<PreparedFrame> {
         let old_ids = self.owned_nodes.get(&layer)?.clone();
-        let subtree = page.relayout_fixed_subtree(layer, width, height)?;
+        let containing = self.owned_containing.get(&layer).copied()?;
+        let subtree = page.relayout_positioned_subtree(layer, Some(containing), width, height)?;
         let revision = page.dom.revision();
         let style_generation = page.style_generation();
         page.take_invalidation();
@@ -2990,6 +3004,56 @@ impl SceneCache {
         mapped
     }
 
+    /// Mutations confined to already-hidden (`display: none`) subtrees that
+    /// cannot reveal them (child-list / character-data edits) leave the painted
+    /// scene unchanged, so skip the rebuild entirely (job 00001038). Attribute
+    /// edits could change `display`, so they fall back to the full rebuild.
+    fn try_skip_inert_mutations(&mut self, page: &Page, width: i32, height: i32) -> bool {
+        if !self.can_patch(page, width, height) {
+            return false;
+        }
+        let records = page.dom.pending_mutations();
+        let start = if records.len() < self.mutation_mark {
+            0
+        } else {
+            self.mutation_mark
+        };
+        if start >= records.len() {
+            return false;
+        }
+        for record in &records[start..] {
+            if record.kind == crate::dom::MutationKind::Attributes {
+                return false;
+            }
+            let target_hidden = page
+                .flow_info(record.target as u64, width, height)
+                .is_some_and(|info| info.in_hidden_subtree);
+            if target_hidden {
+                continue;
+            }
+            // Adding only already-hidden nodes to a visible flow is inert too.
+            if record.kind == crate::dom::MutationKind::ChildList
+                && record.removed.is_empty()
+                && !record.added.is_empty()
+            {
+                let all_hidden = record.added.iter().all(|node| {
+                    page.flow_info(*node as u64, width, height)
+                        .is_some_and(|info| info.in_hidden_subtree)
+                });
+                if all_hidden {
+                    continue;
+                }
+            }
+            return false;
+        }
+        let revision = page.dom.revision();
+        let style_generation = page.style_generation();
+        self.cached.as_mut().unwrap().2 = revision;
+        self.cached.as_mut().unwrap().3 = style_generation;
+        self.mutation_mark = page.dom.pending_mutations().len();
+        true
+    }
+
     fn rebuild(&mut self, page: &mut Page, width: i32, height: i32) {
         let revision = page.dom.revision();
         let style_generation = page.style_generation();
@@ -2998,9 +3062,11 @@ impl SceneCache {
         page.take_invalidation();
         self.canvas_slots = Self::map_canvas_slots(&scene, placements);
         self.canvas_generation = page.canvases.generation();
-        let (owned_nodes, owned_z) = Self::map_positioned_blocks(&scene, positioned_blocks);
+        let (owned_nodes, owned_z, owned_containing) =
+            Self::map_positioned_blocks(&scene, positioned_blocks);
         self.owned_nodes = owned_nodes;
         self.owned_z = owned_z;
+        self.owned_containing = owned_containing;
         self.cached = Some((width, height, revision, style_generation, scene));
         page.adopt_input_layout(
             revision,
@@ -3020,19 +3086,23 @@ impl SceneCache {
     /// skipped, which falls back to a full rebuild.
     fn map_positioned_blocks(
         scene: &Scene,
-        blocks: std::collections::HashMap<u64, (i32, Vec<jawn_ui::Node>)>,
+        blocks: std::collections::HashMap<u64, layout::PositionedRecord>,
     ) -> (
         std::collections::HashMap<u64, Vec<jawn_ui::NodeId>>,
         std::collections::HashMap<u64, i32>,
+        std::collections::HashMap<u64, (i32, i32, i32, Option<i32>)>,
     ) {
         let mut mapped: std::collections::HashMap<u64, Vec<jawn_ui::NodeId>> =
             std::collections::HashMap::new();
         let mut mapped_z: std::collections::HashMap<u64, i32> = std::collections::HashMap::new();
+        let mut mapped_containing: std::collections::HashMap<u64, (i32, i32, i32, Option<i32>)> =
+            std::collections::HashMap::new();
         if blocks.is_empty() {
-            return (mapped, mapped_z);
+            return (mapped, mapped_z, mapped_containing);
         }
         let scene_nodes: Vec<(jawn_ui::NodeId, &jawn_ui::Node)> = scene.nodes().collect();
-        for (dom_node, (z_index, block)) in blocks {
+        for (dom_node, record) in blocks {
+            let block = &record.nodes;
             if block.is_empty() || block.len() > scene_nodes.len() {
                 continue;
             }
@@ -3049,12 +3119,13 @@ impl SceneCache {
                             .map(|(id, _)| *id)
                             .collect(),
                     );
-                    mapped_z.insert(dom_node, z_index);
+                    mapped_z.insert(dom_node, record.z_index);
+                    mapped_containing.insert(dom_node, record.containing);
                     break;
                 }
             }
         }
-        (mapped, mapped_z)
+        (mapped, mapped_z, mapped_containing)
     }
 
     fn sync_style(page: &mut Page) {
@@ -3094,11 +3165,13 @@ impl SceneCache {
             if let Some(prepared) = self.try_patch_layer_change(page, width, height) {
                 return Some(prepared);
             }
-            self.rebuild(page, width, height);
-            let scene = &mut self.cached.as_mut().unwrap().4;
-            let snapshot = scene.clone();
-            let _ = scene.take_damage();
-            return Some(PreparedFrame::Full(snapshot));
+            if !self.try_skip_inert_mutations(page, width, height) {
+                self.rebuild(page, width, height);
+                let scene = &mut self.cached.as_mut().unwrap().4;
+                let snapshot = scene.clone();
+                let _ = scene.take_damage();
+                return Some(PreparedFrame::Full(snapshot));
+            }
         }
         page.take_invalidation();
         let generation = page.canvases.generation();
