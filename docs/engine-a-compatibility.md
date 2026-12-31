@@ -2748,8 +2748,14 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   (start-menu app list, timeline, taskbar wheel). `Page::handle_input_to_js`
   already forwards `dom.handle_input` events to JS through its wildcard arm,
   so the in-process first-party host needs no `bin/jawn_web.rs` or
-  `content_process.rs` change; the sandbox content-process IPC `pointer-axis`
-  arm and host dblclick synthesis remain follow-ups. Test:
+  `content_process.rs` change. (Updated 2026-12-30, job `00000600`: both
+  follow-ups above have since landed — the sandbox content-process IPC
+  `pointer-axis` arm round-trips `InputEvent::PointerAxis`
+  (`encode_input_event`/`decode_input_event`, `content_process.rs`), and host
+  dblclick synthesis landed with job `00000660`'s press+release click:
+  `Dom::handle_input`'s release arm fires `click_at`, then `double_click`
+  within 500 ms on the same node, and `Page::handle_input_to_js` routes host
+  pointer events through it.) Tests:
   `pointer_axis_dispatches_wheel_to_the_hit_element` and
   `t/2105-jawn-web-engine.t`.
 
@@ -4635,3 +4641,28 @@ open on job 00000418.
 - **Verification:** `cargo test --offline --manifest-path engine/Cargo.toml -p jawn-web-net --lib` (163 passed), `-p jawn-web-shims --lib` (20 passed), and `-p jawn-web --features jawnjs --test a47_real_page` (15 passed, including slow-fetch and timer-preemption regressions).
 - **Live measurement (before, v0.1.8256):** on the unlocked Manager page (trace18) pump turn 123 measured `total_ms=6243.9` with `xhr_ms=6051.2`; one-shot timer callbacks measured 869.7/1095.0/395.5/549.2 ms and a 3 s interval timer 413-425 ms, each blocking input.
 - **Live measurement (after):** pending. The QA box is held for live QA by Aoife (job 00000989), so she runs the traced Manager (`JAWN_WEB_TRACE=1`, click selector `#start_menu_toggle`, 1366x738) on a `jawn-web` host rebuilt from >= v0.1.8259 (the box was on v0.1.8256, before this fix); its pump-turn and input lines are recorded here before closing job 00000983.
+- **Live measurement:** pending. Rerun the traced Manager with `JAWN_WEB_TRACE=1` and click selector `#start_menu_toggle`; record the before/after XHR and timer timings here before closing job 00000983.
+
+
+## Job 00000600 live-table interaction re-check (2026-12-30)
+
+Code-side re-verification of the desktop pointer/wheel/double-click slice
+(job `00000600`, claimed by Cyra from the jawn-web team board):
+
+- **Click / dblclick:** `canvas_gets_mouse_events_scaled_offsets_and_release_click`
+  passes through the real host path (`Page::handle_input_to_js`): press inside,
+  drag outside, release outside fires mouseup but no click; two full
+  press+release cycles inside 500 ms fire `click` then `dblclick`.
+  `host_input_clicks_focuses_types_and_composes` passes at the DOM layer.
+- **Wheel:** `pointer_axis_dispatches_wheel_to_the_hit_element` passes.
+- **Sandbox IPC:** `input_events_round_trip_through_kind_and_detail` passes;
+  the `pointer-axis` arm exists, so the 2026-12-28 follow-up note above is
+  corrected in place.
+
+Live remainder (tracked as a follow-up child of `00000600`): on-the-box
+click/scroll/double-click against the start menu, app list and timeline plus
+an idle CPU/mem sample still need a coordinated slot on the QA box (Aoife
+holds the live-QA slot for job `00000989`; a read-only recon on 2026-12-30
+showed the `jawn-web` host running a since-replaced build with concurrent
+`rustc` builds, so idle numbers that night would be contaminated). No live
+input was injected outside that slot.

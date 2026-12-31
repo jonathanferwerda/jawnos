@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8273 - jawn-web 00000600: code-side pointer/wheel/dblclick re-verified, stale follow-up note corrected
 - v0.1.8272 - jawnql S10 (00000957 partial): dualread --rollback-drill tested on a copy, live dual-read recorded (ROW_EXPORT_PENDING, zero mismatches), opt-in runbook
 - v0.1.8271 - jawn-web perf 00000983: record live before numbers (XHR pump 6051.2 ms, timer callbacks) and QA-box after-measurement handoff in docs/engine-a-compatibility.md; verified jawn-web-net 163 passed on the worktree
 - v0.1.8270 - jawnql slice 3 index seek (job 00000962, partial): cached sorted-index dispatch in jawnql-exec
