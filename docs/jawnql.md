@@ -951,6 +951,18 @@ RENAME/DROP COLUMN, DataQuery IR lowering); jobs 00000785 and 00000703 stay open
 with child gap jobs 00000962/00000963/00000964. Job 00000942 closes with this
 audit.
 
+**Slice 3 hot-query streaming increment (2026-12-30, job 00000962, partial).**
+`jawnql-exec` streams borrowed rows through scan/filter/project/limit/sort
+(`scan_filter`, `materialize_borrowed`), stops a `Limit` once offset+count rows
+match, and evaluates column-vs-literal filter predicates (and AND chains)
+through `eval_scan_predicate`/`fast_compare` with SQLite semantics. On a copy of
+the house database the supported bench queries dropped 3-100x (for example
+`settings_lookup` 22.3 -> 2.1 ms, `appointments_json` 185.8 -> 2.0 ms,
+`websockets_by_app` 6.5 -> 0.004 ms). The lookup queries remain above SQLite
+parity; the open remainder on 00000962 is index-plan dispatch (catalog indexes
+plus an in-memory/storage index lookup to avoid the full scan) and storage
+page-backed cursors, with no gate regression.
+
 ### Guide and voice retrieval
 
 Today the Guide and voice touch four derived stores (`docs/memory-index.md`): `Semantic.pm` /

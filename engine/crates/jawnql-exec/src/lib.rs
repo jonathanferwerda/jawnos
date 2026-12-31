@@ -849,6 +849,147 @@ fn execute_with_bindings(
     Ok(execute_inner(plan, tables, bindings, None)?.0)
 }
 
+fn find_table<'a>(tables: &'a [Table], name: &str) -> Result<&'a Table, ExecError> {
+    tables
+        .iter()
+        .find(|table| &table.name == name)
+        .ok_or_else(|| ExecError::UnknownTable(name.to_string()))
+}
+
+/// Recognise a scan with an optional single filter and return its table name
+/// and predicate.
+fn scan_filter<'a>(plan: &'a Plan) -> Option<(&'a str, Option<&'a Expr>)> {
+    match plan {
+        Plan::Scan(name) => Some((name.as_str(), None)),
+        Plan::Filter { input, predicate } => match input.as_ref() {
+            Plan::Scan(name) => Some((name.as_str(), Some(predicate))),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Compare a row value with a literal using SQLite comparison semantics; the
+/// caller has already resolved the column operand. `None` means the operator
+/// needs the general expression evaluator.
+fn fast_compare(left: &Value, op: BinOp, right: &Value) -> Option<bool> {
+    if left.is_null() || right.is_null() {
+        return match op {
+            BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => Some(false),
+            _ => None,
+        };
+    }
+    match op {
+        BinOp::Eq => Some(values_equal(left, right)),
+        BinOp::Ne => Some(!values_equal(left, right)),
+        BinOp::Lt => Some(cmp_values(left, right) == Ordering::Less),
+        BinOp::Le => Some(cmp_values(left, right) != Ordering::Greater),
+        BinOp::Gt => Some(cmp_values(left, right) == Ordering::Greater),
+        BinOp::Ge => Some(cmp_values(left, right) != Ordering::Less),
+        _ => None,
+    }
+}
+
+/// Evaluate a scan predicate directly over a borrowed row. Column-vs-literal
+/// comparisons and their AND chains avoid the general expression evaluator;
+/// every other shape falls back to it unchanged.
+fn eval_scan_predicate(
+    predicate: &Expr,
+    row: &[Value],
+    tables: &[Table],
+    bindings: &Bindings,
+    outer: Option<&[Value]>,
+) -> Result<bool, ExecError> {
+    match predicate {
+        Expr::Binary(left, BinOp::And, right) => {
+            if !eval_scan_predicate(left, row, tables, bindings, outer)? {
+                return Ok(false);
+            }
+            eval_scan_predicate(right, row, tables, bindings, outer)
+        }
+        Expr::Binary(left, op, right) => {
+            let resolved = match (left.as_ref(), right.as_ref()) {
+                (Expr::Column(idx), Expr::Literal(value)) => row
+                    .get(*idx)
+                    .map(|actual| (actual, *op, value))
+                    .ok_or(ExecError::ColumnOutOfRange(*idx))?,
+                (Expr::Literal(value), Expr::Column(idx)) => {
+                    let actual = row.get(*idx).ok_or(ExecError::ColumnOutOfRange(*idx))?;
+                    let reversed = match op {
+                        BinOp::Lt => BinOp::Gt,
+                        BinOp::Le => BinOp::Ge,
+                        BinOp::Gt => BinOp::Lt,
+                        BinOp::Ge => BinOp::Le,
+                        other => *other,
+                    };
+                    (actual, reversed, value)
+                }
+                _ => {
+                    return Ok(eval_expr_ctx(predicate, row, tables, bindings, outer)?.truthy()
+                        == Some(true));
+                }
+            };
+            let (actual, op, value) = resolved;
+            match fast_compare(actual, op, value) {
+                Some(result) => Ok(result),
+                None => Ok(eval_expr_ctx(predicate, row, tables, bindings, outer)?.truthy()
+                    == Some(true)),
+            }
+        }
+        _ => Ok(eval_expr_ctx(predicate, row, tables, bindings, outer)?.truthy() == Some(true)),
+    }
+}
+
+/// Materialize a scan/filter/project chain while borrowing the table rows, so
+/// rejected rows are never cloned.
+fn materialize_borrowed(
+    plan: &Plan,
+    tables: &[Table],
+    bindings: &Bindings,
+    outer: Option<&[Value]>,
+) -> Result<Option<(Vec<Vec<Value>>, usize)>, ExecError> {
+    match plan {
+        Plan::Scan(name) => {
+            let table = find_table(tables, name)?;
+            Ok(Some((table.rows.clone(), table.columns.len())))
+        }
+        Plan::Filter { input, predicate } => {
+            let Plan::Scan(name) = input.as_ref() else {
+                return Ok(None);
+            };
+            let table = find_table(tables, name)?;
+            let mut out = Vec::new();
+            for row in &table.rows {
+                if eval_scan_predicate(predicate, row, tables, bindings, outer)? {
+                    out.push(row.clone());
+                }
+            }
+            Ok(Some((out, table.columns.len())))
+        }
+        Plan::Project { input, exprs } => {
+            let Some((name, predicate)) = scan_filter(input) else {
+                return Ok(None);
+            };
+            let table = find_table(tables, name)?;
+            let mut out = Vec::new();
+            for row in &table.rows {
+                if let Some(predicate) = predicate {
+                    if !eval_scan_predicate(predicate, row, tables, bindings, outer)? {
+                        continue;
+                    }
+                }
+                let mut projected = Vec::with_capacity(exprs.len());
+                for expr in exprs {
+                    projected.push(eval_expr_ctx(expr, row, tables, bindings, outer)?);
+                }
+                out.push(projected);
+            }
+            Ok(Some((out, exprs.len())))
+        }
+        _ => Ok(None),
+    }
+}
+
 fn execute_inner(
     plan: &Plan,
     tables: &[Table],
@@ -857,10 +998,7 @@ fn execute_inner(
 ) -> Result<(Vec<Vec<Value>>, usize), ExecError> {
     match plan {
         Plan::Scan(name) => {
-            let table = tables
-                .iter()
-                .find(|t| &t.name == name)
-                .ok_or_else(|| ExecError::UnknownTable(name.clone()))?;
+            let table = find_table(tables, name)?;
             Ok((table.rows.clone(), table.columns.len()))
         }
         Plan::Compound { op, left, right } => {
@@ -912,6 +1050,16 @@ fn execute_inner(
             Ok((out, left_width))
         }
         Plan::Filter { input, predicate } => {
+            if let Plan::Scan(name) = input.as_ref() {
+                let table = find_table(tables, name)?;
+                let mut out = Vec::new();
+                for row in &table.rows {
+                    if eval_scan_predicate(predicate, row, tables, bindings, outer)? {
+                        out.push(row.clone());
+                    }
+                }
+                return Ok((out, table.columns.len()));
+            }
             let (rows, width) = execute_inner(input, tables, bindings, outer)?;
             let mut out = Vec::new();
             for row in rows {
@@ -922,6 +1070,23 @@ fn execute_inner(
             Ok((out, width))
         }
         Plan::Project { input, exprs } => {
+            if let Some((name, predicate)) = scan_filter(input) {
+                let table = find_table(tables, name)?;
+                let mut out = Vec::new();
+                for row in &table.rows {
+                    if let Some(predicate) = predicate {
+                        if !eval_scan_predicate(predicate, row, tables, bindings, outer)? {
+                            continue;
+                        }
+                    }
+                    let mut projected = Vec::with_capacity(exprs.len());
+                    for expr in exprs {
+                        projected.push(eval_expr_ctx(expr, row, tables, bindings, outer)?);
+                    }
+                    out.push(projected);
+                }
+                return Ok((out, exprs.len()));
+            }
             let (rows, _) = execute_inner(input, tables, bindings, outer)?;
             let mut out = Vec::with_capacity(rows.len());
             for row in &rows {
@@ -1053,7 +1218,10 @@ fn execute_inner(
             Ok((out, group_by.len() + aggregates.len()))
         }
         Plan::Sort { input, keys } => {
-            let (mut rows, width) = execute_inner(input, tables, bindings, outer)?;
+            let (mut rows, width) = match materialize_borrowed(input, tables, bindings, outer)? {
+                Some(materialized) => materialized,
+                None => execute_inner(input, tables, bindings, outer)?,
+            };
             for (col, _) in keys {
                 if width > 0 && *col >= width {
                     return Err(ExecError::ColumnOutOfRange(*col));
@@ -1076,6 +1244,62 @@ fn execute_inner(
             count,
             offset,
         } => {
+            match input.as_ref() {
+                Plan::Scan(name) => {
+                    let table = find_table(tables, name)?;
+                    let rows = table.rows.iter().skip(*offset).take(*count).cloned().collect();
+                    return Ok((rows, table.columns.len()));
+                }
+                Plan::Project { input: inner, exprs } => {
+                    if let Some((name, predicate)) = scan_filter(inner) {
+                        let table = find_table(tables, name)?;
+                        let mut out = Vec::new();
+                        let mut skipped = 0usize;
+                        for row in &table.rows {
+                            if let Some(predicate) = predicate {
+                                if !eval_scan_predicate(predicate, row, tables, bindings, outer)? {
+                                    continue;
+                                }
+                            }
+                            if skipped < *offset {
+                                skipped += 1;
+                                continue;
+                            }
+                            if out.len() >= *count {
+                                break;
+                            }
+                            let mut projected = Vec::with_capacity(exprs.len());
+                            for expr in exprs {
+                                projected.push(eval_expr_ctx(expr, row, tables, bindings, outer)?);
+                            }
+                            out.push(projected);
+                        }
+                        return Ok((out, exprs.len()));
+                    }
+                }
+                Plan::Filter { input: inner, predicate } => {
+                    if let Plan::Scan(name) = inner.as_ref() {
+                        let table = find_table(tables, name)?;
+                        let mut out = Vec::new();
+                        let mut skipped = 0usize;
+                        for row in &table.rows {
+                            if !eval_scan_predicate(predicate, row, tables, bindings, outer)? {
+                                continue;
+                            }
+                            if skipped < *offset {
+                                skipped += 1;
+                                continue;
+                            }
+                            if out.len() >= *count {
+                                break;
+                            }
+                            out.push(row.clone());
+                        }
+                        return Ok((out, table.columns.len()));
+                    }
+                }
+                _ => {}
+            }
             let (rows, width) = execute_inner(input, tables, bindings, outer)?;
             Ok((
                 rows.into_iter().skip(*offset).take(*count).collect(),
@@ -1150,6 +1374,42 @@ mod tests {
         assert_eq!(CRATE_NAME, "jawnql-exec");
         assert!(!VERSION.is_empty());
         assert_eq!(jawnql_types::CRATE_NAME, "jawnql-types");
+    }
+
+    #[test]
+    fn streaming_filter_project_limit_matches_generic_plans() {
+        let plan = Plan::Limit {
+            count: 2,
+            offset: 1,
+            input: Box::new(Plan::Project {
+                exprs: vec![col(1), bin(col(2), BinOp::Gt, lit(Value::Int(20)))],
+                input: Box::new(Plan::Filter {
+                    input: Box::new(Plan::Scan("users".to_string())),
+                    predicate: bin(col(2), BinOp::Ge, lit(Value::Int(17))),
+                }),
+            }),
+        };
+        let rows = execute(&plan, &[users()]).unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                vec![t("bo"), Value::Int(0)],
+                vec![t("cy"), Value::Int(1)],
+            ]
+        );
+
+        let filtered = Plan::Filter {
+            input: Box::new(Plan::Scan("users".to_string())),
+            predicate: bin(col(2), BinOp::Gt, lit(Value::Int(30))),
+        };
+        let rows = execute(&filtered, &[users()]).unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                vec![Value::Int(1), t("amy"), Value::Int(34), t("lyon")],
+                vec![Value::Int(3), t("cy"), Value::Int(52), t("oslo")],
+            ]
+        );
     }
 
     #[test]

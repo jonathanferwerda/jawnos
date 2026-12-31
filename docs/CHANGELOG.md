@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8248 - jawnql S3: streaming scan/filter/project/limit fast paths and fast scan predicate (job 00000962, partial)
 - v0.1.8247 - test(cursor): follow the cached input snapshot in the host cursor call Jawn-Job: 00000968
 - jawn-web click-to-paint: preempt rAF on input, reuse scene layout boxes for input, fix trace metrics Jawn-Job: 00000968
 - v0.1.8246 - jawnql S4: DML predicate parameter bindings and IN table_name (job 00000976)
