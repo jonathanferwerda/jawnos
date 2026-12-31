@@ -1763,7 +1763,9 @@ name = "jawnql-service"
 version = "0.1.0"
 dependencies = [
  "jawnql-crypto",
+ "jawnql-exec",
  "jawnql-fts",
+ "jawnql-functions",
  "jawnql-jawncode",
  "jawnql-page",
  "jawnql-planner",
@@ -1771,6 +1773,7 @@ dependencies = [
  "jawnql-storage",
  "jawnql-txn",
  "jawnql-types",
+ "serde_json",
  "zeroize",
 ]
 

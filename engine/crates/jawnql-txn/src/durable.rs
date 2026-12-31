@@ -413,6 +413,12 @@ impl DurableTxnStore {
         self.mvcc.delete(txn, table, key);
     }
 
+    /// Every live `(key, value)` row of one collection at the current
+    /// snapshot, in key order (for the service IR table scan).
+    pub fn scan_table(&self, table: &str) -> Vec<(String, Vec<u8>)> {
+        self.mvcc.scan_table(self.mvcc.last_commit(), table)
+    }
+
     /// The value visible at `snapshot` (in-memory view, includes recovered
     /// and committed versions).
     pub fn visible_at(&self, snapshot: CommitId, table: &str, key: &str) -> Option<&Vec<u8>> {

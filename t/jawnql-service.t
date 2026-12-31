@@ -52,6 +52,7 @@ my $ops_cli = slurp("$crate/tests/ops_cli.rs");
 my $wire = slurp("$crate/src/jawncode_wire.rs");
 my $jawncode = slurp("$crate/src/jawncode.rs");
 my $jawncode_ir = slurp("$crate/src/jawncode_ir.rs");
+my $ir_query = slurp("$crate/src/ir_query.rs");
 my $main = slurp("$crate/src/main.rs");
 my $daemon_test = "$crate/tests/daemon_cli.rs";
 ok(-f $daemon_test, 'the daemon integration test exists');
@@ -308,6 +309,16 @@ like($jawncode_ir, qr/fn native_index_serves_ranked_read_plan_with_vector_and_ro
 like($wire, qr/pub vector: Option<Vec<f32>>/, 'the read request carries an optional query vector');
 like($embedded, qr/read_capability_rows_native\(/, 'the handler executes read plans over the native index');
 like($embedded, qr/NativeJawncodeSource::new\(index, fts\)/, 'the handler runs programs with the native read source');
+like($ir_query, qr/pub fn execute_ir_body/, 'the IrQuery body executor is public');
+like($ir_query, qr/pub fn execute_ir_json/, 'the JSON plan executor is public');
+like($ir_query, qr/pub fn plan_from_json/, 'canonical-JSON plan decoding is public');
+like($ir_query, qr/pub fn expr_from_json/, 'canonical-JSON expr decoding is public');
+like($ir_query, qr/fn scan_filter_project_order_limit_reply_shape/, 'a crate test pins the row-returning JSON reply');
+like($ir_query, qr/fn scan_star_and_aggregate_count_sum/, 'a crate test pins scan star and aggregate');
+like($ir_query, qr/fn unsupported_plan_nodes_and_bad_json_are_refused/, 'a crate test pins SVC_UNSUPPORTED refusals');
+like($embedded, qr/fn ir_query_executes_plans_over_memory_and_durable_rows/, 'a test drives IrQuery through both embedded handlers');
+like($embedded, qr/pub fn ir_rows\(/, 'both embedded handlers expose row scans');
+like($lib, qr/pub mod ir_query/, 'the ir_query module is wired');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

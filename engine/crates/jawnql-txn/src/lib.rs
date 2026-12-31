@@ -230,6 +230,27 @@ impl<V: Clone> MvccStore<V> {
         None
     }
 
+    /// Every visible `(key, value)` row of one collection at `snapshot`, in
+    /// key order (tombstoned and absent rows excluded). Used by the service
+    /// IR executor to scan a table's stored rows.
+    pub fn scan_table(&self, snapshot: CommitId, table: &str) -> Vec<(String, V)> {
+        let mut out = Vec::new();
+        for (row_key, versions) in &self.versions {
+            if row_key.0 != table {
+                continue;
+            }
+            for version in versions.iter().rev() {
+                if version.commit <= snapshot {
+                    if let Some(value) = &version.value {
+                        out.push((row_key.1.clone(), value.clone()));
+                    }
+                    break;
+                }
+            }
+        }
+        out
+    }
+
     /// The newest committed version id for a key (0 when never written).
     fn newest_commit(&self, row_key: &RowKey) -> CommitId {
         self.versions

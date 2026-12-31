@@ -463,6 +463,16 @@ impl MemoryHandler {
         self.rows.get(&(table.to_string(), key.to_string()))
     }
 
+    /// Every live `(key, value bytes)` row of one collection, in key order
+    /// (the IR query table scan).
+    pub fn ir_rows(&self, table: &str) -> Vec<(String, Vec<u8>)> {
+        self.rows
+            .iter()
+            .filter(|((name, _), _)| name == table)
+            .map(|((_, key), value)| (key.clone(), value.clone()))
+            .collect()
+    }
+
     /// Seed the native jawncode index from registry source text (the
     /// `perl/gb` registry spelling); returns the compiled capability count.
     pub fn jawncode_add_source(&mut self, source: &str) -> Result<usize, ServiceError> {
@@ -579,6 +589,16 @@ impl ServiceHandler for MemoryHandler {
     fn retrieval(&mut self, payload: &[u8]) -> Result<Vec<u8>, ServiceError> {
         retrieval_search_body(&self.retrieval, payload)
     }
+
+    fn ir_query(&mut self, payload: &[u8]) -> Result<Vec<u8>, ServiceError> {
+        let rows = &self.rows;
+        crate::ir_query::execute_ir_body(payload, |table| {
+            rows.iter()
+                .filter(|((name, _), _)| name == table)
+                .map(|((_, key), value)| (key.clone(), value.clone()))
+                .collect()
+        })
+    }
 }
 
 /// The storage-backed embedded handler: the durable MVCC store behind the
@@ -649,6 +669,12 @@ impl DurableHandler {
     /// The underlying durable store (read-only).
     pub fn store(&self) -> &DurableTxnStore {
         &self.store
+    }
+
+    /// Every live `(key, value bytes)` row of one collection, in key order
+    /// (the IR query table scan).
+    pub fn ir_rows(&self, table: &str) -> Vec<(String, Vec<u8>)> {
+        self.store.scan_table(table)
     }
 
     /// Rebuild the capability registry and native index from the durable
@@ -1398,16 +1424,8 @@ impl ServiceHandler for DurableHandler {
     }
 
     fn ir_query(&mut self, payload: &[u8]) -> Result<Vec<u8>, ServiceError> {
-        let (version, plan) = crate::queue::decode_ir_body(payload)?;
-        if version != crate::queue::IR_BODY_VERSION {
-            return Err(ServiceError::Unsupported(format!(
-                "IR body version {version} is not supported"
-            )));
-        }
-        let _ = plan;
-        Err(ServiceError::Unsupported(
-            "IR query execution awaits the query core (jawnql-planner/exec)".to_string(),
-        ))
+        let store = &self.store;
+        crate::ir_query::execute_ir_body(payload, |table| store.scan_table(table))
     }
 }
 
@@ -2016,6 +2034,119 @@ mod tests {
         {
             let mut core = ServiceCore::new(DurableHandler::open_default(&path, &key).unwrap(), 47);
             assert_eq!(core.handler_mut().jawncode_index().program_count(), 0);
+        }
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn ir_query_executes_plans_over_memory_and_durable_rows() {
+        let plan = serde_json::json!({
+            "plan": "limit",
+            "limit": 10,
+            "offset": 0,
+            "input": {
+                "plan": "order",
+                "keys": [ { "expr": { "type": "column", "name": "id" }, "desc": 0 } ],
+                "input": {
+                    "plan": "project",
+                    "columns": [
+                        { "type": "column", "name": "id" },
+                        { "type": "column", "name": "name" }
+                    ],
+                    "input": {
+                        "plan": "filter",
+                        "predicate": {
+                            "type": "binary", "op": "Ge",
+                            "left": { "type": "column", "name": "id" },
+                            "right": { "type": "literal", "value": 2 }
+                        },
+                        "input": { "plan": "scan", "table": "people", "columns": [] }
+                    }
+                }
+            }
+        });
+        let body = crate::queue::encode_ir_body(&serde_json::to_vec(&plan).unwrap()).unwrap();
+        let rows = [
+            ("p1", r#"{"id":1,"name":"ada"}"#),
+            ("p2", r#"{"id":2,"name":"grace"}"#),
+            ("p3", r#"{"id":3,"name":"ada"}"#),
+        ];
+        let check = |reply: &[u8]| {
+            let json: serde_json::Value = serde_json::from_slice(reply).unwrap();
+            assert_eq!(json["columns"], serde_json::json!(["id", "name"]));
+            assert_eq!(json["rows"], serde_json::json!([[2, "grace"], [3, "ada"]]));
+            assert_eq!(json["rows_affected"], 0);
+            assert_eq!(json["last_insert_id"], 0);
+        };
+
+        let mut core = ServiceCore::new(MemoryHandler::new(), 61);
+        let (session, token) = hello(&mut core);
+        for (key, value) in rows {
+            let put = Frame::new(
+                Opcode::Commit,
+                2,
+                authenticated_body(session, &token, &encode_put("people", key, value.as_bytes())),
+            );
+            assert_eq!(core.handle(&put).unwrap().opcode, Opcode::Result);
+        }
+        let reply = core
+            .handle(&Frame::new(
+                Opcode::IrQuery,
+                3,
+                authenticated_body(session, &token, &body),
+            ))
+            .unwrap();
+        assert_eq!(reply.opcode, Opcode::Result);
+        check(&reply.payload);
+
+        // The durable handler scans its committed MVCC collections too, and
+        // the rows/executor survive a reopen.
+        let path = temp_path("ir-query");
+        let key = [21u8; 32];
+        {
+            let mut core = ServiceCore::new(DurableHandler::open_default(&path, &key).unwrap(), 63);
+            let (session, token) = hello(&mut core);
+            for (key, value) in rows {
+                let put = Frame::new(
+                    Opcode::Commit,
+                    2,
+                    authenticated_body(session, &token, &encode_put("people", key, value.as_bytes())),
+                );
+                assert_eq!(core.handle(&put).unwrap().opcode, Opcode::Result);
+            }
+            let reply = core
+                .handle(&Frame::new(
+                    Opcode::IrQuery,
+                    3,
+                    authenticated_body(session, &token, &body),
+                ))
+                .unwrap();
+            assert_eq!(reply.opcode, Opcode::Result);
+            check(&reply.payload);
+        }
+        {
+            let mut core = ServiceCore::new(DurableHandler::open_default(&path, &key).unwrap(), 67);
+            let (session, token) = hello(&mut core);
+            let reply = core
+                .handle(&Frame::new(
+                    Opcode::IrQuery,
+                    2,
+                    authenticated_body(session, &token, &body),
+                ))
+                .unwrap();
+            assert_eq!(reply.opcode, Opcode::Result);
+            check(&reply.payload);
+            // An unsupported plan node is refused with SVC_UNSUPPORTED.
+            let bad = crate::queue::encode_ir_body(br#"{"plan":"insert","table":"people"}"#).unwrap();
+            let reply = core
+                .handle(&Frame::new(
+                    Opcode::IrQuery,
+                    3,
+                    authenticated_body(session, &token, &bad),
+                ))
+                .unwrap();
+            assert_eq!(reply.opcode, Opcode::Error);
+            assert!(String::from_utf8_lossy(&reply.payload).contains("SVC_UNSUPPORTED"));
         }
         let _ = fs::remove_file(&path);
     }

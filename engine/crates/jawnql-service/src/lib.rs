@@ -49,6 +49,8 @@ pub mod jawncode;
 pub mod jawncode_ir;
 /// Wire bodies for the service-boundary jawncode lookup (slice 13).
 pub mod jawncode_wire;
+/// Service-side IR query execution (slice 10, job 00001046).
+pub mod ir_query;
 /// Native retrieval documents and hybrid search at the service boundary (slice 11).
 pub mod retrieval;
 /// Wire bodies for the service-boundary retrieval search (slice 11).

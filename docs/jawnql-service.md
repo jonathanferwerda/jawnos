@@ -292,6 +292,17 @@ These bodies are after the auth prefix.
   `ServiceHandler::retrieval` has an `SVC_UNSUPPORTED` default and
   `PeerHandler` forwards it; the transport client exposes
   `Client::retrieval_search`.
+- **IrQuery (`IrQuery` opcode):** `[u16 version=1][u32 plan_len][plan]`
+  canonical-JSON logical IR plan (the `DBD::JawnQL::Backend::run_ir` shape).
+  The service decodes scan/filter/project/order/limit/aggregate plans into
+  `jawnql_planner::Plan`, materialises the referenced collections from the
+  embedded handler's live rows (`MemoryHandler::ir_rows` / `DurableHandler::ir_rows`
+  over `MvccStore::scan_table`; JSON object rows map by key, array/raw rows use
+  `cN` or `{key, value}` columns), compiles and executes them with
+  `jawnql-exec`, and replies with JSON
+  `{columns, rows, rows_affected, last_insert_id}` (plain JSON row arrays,
+  the bench/dual-read shape). Unsupported plan nodes/expressions are refused
+  with `SVC_UNSUPPORTED` and malformed JSON with `SVC_BAD_FRAME`.
 - **Power (`Power` opcode):** `[u16 spec_len][utf8 power spec]` using the
   `--power` spelling (`mains`/`ac`, `charging`, `battery`, `battery:<percent>`).
   The core calls the foreground controller: resizes the adaptive cache,

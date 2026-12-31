@@ -1324,7 +1324,8 @@ mod tests {
         let reply = client
             .ir_query(session, &token, &crate::queue::encode_ir_body(b"plan").unwrap())
             .unwrap_err();
-        assert!(reply.to_string().contains("SVC_UNSUPPORTED"), "err: {reply}");
+        assert!(reply.to_string().contains("SVC_BAD_FRAME"), "err: {reply}");
+        assert!(reply.to_string().contains("not valid JSON"), "err: {reply}");
         client.bye(session, &token).unwrap();
         drop(client);
         handle.join().unwrap();
