@@ -8,6 +8,7 @@
 //! then yields, so a long pump chain cannot starve clicks or the UI thread.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -15,8 +16,8 @@ use std::time::{Duration, Instant};
 use jawn_ui::{Cursor, FrameBuffer, InputEvent};
 
 use crate::{
-    device_sink_command, host_page_policy, layout_element_boxes, select_runtime, CommandAudioSink,
-    JsValue, LineRouteTransport, Page, PagePolicy, PreparedFrame, PumpProfile, SceneCache,
+    device_sink_command, host_page_policy, select_runtime, CommandAudioSink, JsValue,
+    LineRouteTransport, Page, PagePolicy, PreparedFrame, PumpProfile, SceneCache,
 };
 
 fn unix_ms() -> u64 {
@@ -135,6 +136,9 @@ struct WorkerSync {
     ready: bool,
     thread_id: Option<std::thread::ThreadId>,
     page_os_tid: Option<i64>,
+    interrupt_handle: Option<Arc<AtomicBool>>,
+    trace: bool,
+    click_pending: Option<Instant>,
     error: Option<String>,
     #[cfg(unix)]
     wake_writer: Option<std::os::unix::net::UnixStream>,
@@ -155,6 +159,9 @@ impl Default for WorkerSync {
             ready: false,
             thread_id: None,
             page_os_tid: None,
+            interrupt_handle: None,
+            trace: false,
+            click_pending: None,
             error: None,
             #[cfg(unix)]
             wake_writer: None,
@@ -278,6 +285,14 @@ fn spawn_raster_thread(
                 let (lock, cv) = &*frames;
                 if let Ok(mut sync) = lock.lock() {
                     sync.frame = Some(snapshot);
+                    if let Some(since) = sync.click_pending.take() {
+                        if sync.trace {
+                            eprintln!(
+                                "jawn-web trace: click-to-frame_ms={:.1}",
+                                since.elapsed().as_secs_f64() * 1000.0
+                            );
+                        }
+                    }
                     wake_host(&mut sync);
                     cv.notify_all();
                 }
@@ -294,6 +309,9 @@ pub struct PageWorker {
     join: Option<JoinHandle<()>>,
     raster: RasterHandle,
     raster_join: Option<JoinHandle<()>>,
+    /// True while the page worker is inside a rAF callback; input then sets
+    /// the runtime interrupt so the frame yields to the click (job 00000968).
+    raf_active: Arc<AtomicBool>,
     #[cfg(unix)]
     wake_reader: Option<std::os::unix::net::UnixStream>,
 }
@@ -317,20 +335,24 @@ impl PageWorker {
                 {
                     sync.wake_writer = wake_writer;
                 }
+                sync.trace = config.trace;
             }
         }
         let thread_shared = Arc::clone(&shared);
         let (raster, raster_join) = spawn_raster_thread(Arc::clone(&shared));
         let thread_raster = raster.clone();
+        let raf_active = Arc::new(AtomicBool::new(false));
+        let thread_raf_active = Arc::clone(&raf_active);
         let join = thread::Builder::new()
             .name("jawn-web-page".to_string())
-            .spawn(move || run_worker(config, thread_shared, thread_raster))
+            .spawn(move || run_worker(config, thread_shared, thread_raster, thread_raf_active))
             .ok();
         PageWorker {
             shared,
             join,
             raster,
             raster_join,
+            raf_active,
             #[cfg(unix)]
             wake_reader,
         }
@@ -363,6 +385,11 @@ impl PageWorker {
         let (lock, cv) = &*self.shared;
         if let Ok(mut sync) = lock.lock() {
             sync.input.push_back((event, Instant::now()));
+            if self.raf_active.load(Ordering::SeqCst) {
+                if let Some(handle) = sync.interrupt_handle.as_ref() {
+                    handle.store(true, Ordering::SeqCst);
+                }
+            }
             wake_host(&mut sync);
             cv.notify_all();
         }
@@ -448,6 +475,33 @@ impl PageWorker {
         self.raster.os_tid()
     }
 
+    /// Whether the page worker is currently inside a rAF callback (preemption
+    /// diagnostics, job 00000968).
+    pub fn raf_active(&self) -> bool {
+        self.raf_active.load(Ordering::SeqCst)
+    }
+
+    /// Whether the runtime exposed an interrupt handle for preemption.
+    pub fn interrupt_ready(&self) -> bool {
+        let (lock, _) = &*self.shared;
+        lock.lock()
+            .map(|sync| sync.interrupt_handle.is_some())
+            .unwrap_or(false)
+    }
+
+    /// The current value of the runtime interrupt flag (diagnostics).
+    pub fn interrupt_flag(&self) -> bool {
+        let (lock, _) = &*self.shared;
+        lock.lock()
+            .ok()
+            .and_then(|sync| {
+                sync.interrupt_handle
+                    .as_ref()
+                    .map(|handle| handle.load(Ordering::SeqCst))
+            })
+            .unwrap_or(false)
+    }
+
     /// Wait until the worker has parsed the page and produced its first frame.
     pub fn wait_ready(&self, timeout: Duration) -> Result<(), String> {
         let (lock, cv) = &*self.shared;
@@ -496,8 +550,13 @@ impl Drop for PageWorker {
     }
 }
 
-fn run_worker(config: PageWorkerConfig, shared: Arc<(Mutex<WorkerSync>, Condvar)>, raster: RasterHandle) {
-    if let Err(error) = worker_main(&config, &shared, &raster) {
+fn run_worker(
+    config: PageWorkerConfig,
+    shared: Arc<(Mutex<WorkerSync>, Condvar)>,
+    raster: RasterHandle,
+    raf_active: Arc<AtomicBool>,
+) {
+    if let Err(error) = worker_main(&config, &shared, &raster, &raf_active) {
         let (lock, cv) = &*shared;
         if let Ok(mut sync) = lock.lock() {
             sync.error = Some(error);
@@ -533,10 +592,22 @@ fn publish_state(
     }
 }
 
+fn answer_evals(page: &mut Page, js_runtime: &mut dyn crate::JsRuntime, evals: VecDeque<EvalRequest>) {
+    for request in evals {
+        let reply = match page.eval_with_dom(js_runtime, &request.expr) {
+            Ok(JsValue::String(text)) => Ok(text),
+            Ok(other) => Ok(format!("{other:?}")),
+            Err(error) => Err(error.to_string()),
+        };
+        let _ = request.reply.send(reply);
+    }
+}
+
 fn worker_main(
     config: &PageWorkerConfig,
     shared: &Arc<(Mutex<WorkerSync>, Condvar)>,
     raster: &RasterHandle,
+    raf_active: &Arc<AtomicBool>,
 ) -> Result<(), String> {
     {
         let (lock, _) = &**shared;
@@ -551,7 +622,14 @@ fn worker_main(
     if js_runtime.name() == "none" {
         return Err("the requested JS runtime is unavailable".to_string());
     }
+    if let Some(handle) = js_runtime.interrupt_handle() {
+        let (lock, _) = &**shared;
+        if let Ok(mut sync) = lock.lock() {
+            sync.interrupt_handle = Some(handle);
+        }
+    }
     let mut page = Page::parse(&config.html);
+    page.set_raf_active_flag(Arc::clone(raf_active));
     let mut width = config.width;
     let mut height = config.height;
     page.set_viewport(width as i32, height as i32);
@@ -768,13 +846,24 @@ fn worker_main(
         }
 
         if !inputs.is_empty() {
+            if let Some(handle) = shared.0.lock().ok().and_then(|sync| sync.interrupt_handle.clone()) {
+                handle.store(false, Ordering::SeqCst);
+            }
+            let queued_us = inputs
+                .front()
+                .map(|(_, queued)| queued.elapsed().as_micros() as u64)
+                .unwrap_or(0);
+            let is_click = inputs
+                .iter()
+                .any(|(event, _)| matches!(event, InputEvent::PointerButton { .. }));
+            let click_since = inputs.front().map(|(_, queued)| *queued);
             let layout_start = Instant::now();
             let (w, h) = (width as i32, height as i32);
-            let document = page.document();
-            let boxes = layout_element_boxes(&document, &page.stylesheet, w, h);
+            let (document, boxes) = page.input_snapshot(w, h);
             let layout_us = layout_start.elapsed().as_micros() as u64;
             let dispatch_start = Instant::now();
             let mut handled = false;
+            let mut event_us: Vec<u64> = Vec::new();
             for (event, _queued) in &inputs {
                 match event {
                     InputEvent::PointerMove { x, y }
@@ -783,11 +872,16 @@ fn worker_main(
                     }
                     _ => {}
                 }
-                handled |= page.handle_input_to_js(&mut *js_runtime, &boxes, event);
+                let event_start = Instant::now();
+                handled |= page.handle_input_to_js(&mut *js_runtime, boxes.as_slice(), event);
+                event_us.push(event_start.elapsed().as_micros() as u64);
             }
             let dispatch_us = dispatch_start.elapsed().as_micros() as u64;
+            let mut cursor_us = 0u64;
             if let Some((px, py)) = pointer_at {
-                let next_cursor = page.cursor_at(&document, &boxes, w, h, px, py);
+                let cursor_start = Instant::now();
+                let next_cursor = page.cursor_at(document.as_ref(), boxes.as_slice(), w, h, px, py);
+                cursor_us = cursor_start.elapsed().as_micros() as u64;
                 if next_cursor != cursor {
                     cursor = next_cursor;
                     publish_state(shared, &page, None, Some(cursor));
@@ -802,6 +896,11 @@ fn worker_main(
                         page.refresh_styles();
                     }
                     if let Some(prepared) = retained.prepare_frame(&mut page, w, h) {
+                        if is_click {
+                            if let (Some(since), Ok(mut sync)) = (click_since, shared.0.lock()) {
+                                sync.click_pending = Some(since);
+                            }
+                        }
                         raster.submit(prepared, width, height);
                     }
                     paint_us = paint_start.elapsed().as_micros() as u64;
@@ -811,31 +910,32 @@ fn worker_main(
                 }
             }
             if config.trace {
-                let queued_us = inputs
-                    .front()
-                    .map(|(_, queued)| queued.elapsed().as_micros() as u64)
-                    .unwrap_or(0);
+                let (doc_us, boxes_us) = page.input_snapshot_breakdown();
                 eprintln!(
-                    "jawn-web trace: input events={} queued_us={} layout_us={} dispatch_us={} prepaint_us={}",
+                    "jawn-web trace: input events={} queued_us={} layout_us={} layout_recomputes={} layout_doc_us={} layout_boxes_us={} dispatch_us={} event_us={:?} cursor_us={} prepaint_us={}",
                     inputs.len(),
                     queued_us,
                     layout_us,
+                    page.input_layout_recomputes(),
+                    doc_us,
+                    boxes_us,
                     dispatch_us,
+                    event_us,
+                    cursor_us,
                     paint_us
                 );
+            }
+            if !evals.is_empty() {
+                answer_evals(&mut page, &mut *js_runtime, evals);
             }
             continue;
         }
 
         if !evals.is_empty() {
-            for request in evals {
-                let reply = match page.eval_with_dom(&mut *js_runtime, &request.expr) {
-                    Ok(JsValue::String(text)) => Ok(text),
-                    Ok(other) => Ok(format!("{other:?}")),
-                    Err(error) => Err(error.to_string()),
-                };
-                let _ = request.reply.send(reply);
+            if let Some(handle) = shared.0.lock().ok().and_then(|sync| sync.interrupt_handle.clone()) {
+                handle.store(false, Ordering::SeqCst);
             }
+            answer_evals(&mut page, &mut *js_runtime, evals);
         }
 
         // No priority work: run one cooperative pump slice if due.
@@ -886,6 +986,13 @@ fn worker_main(
             }
             if let Some(turn) = profile {
                 trace_turns += 1;
+                if config.trace && turn.preempted_raf != 0 {
+                    eprintln!(
+                        "jawn-web trace: preempted raf id={} total_ms={:.1}",
+                        turn.preempted_raf,
+                        turn.total_us as f64 / 1000.0
+                    );
+                }
                 if config.trace && turn.total_us >= config.trace_slow_ms * 1000 {
                     eprintln!(
                         "jawn-web trace: pump turn={} total_ms={:.1} anim_ms={:.1} xhr_ms={:.1} ws_ms={:.1} timers_ms={:.1} timers={} raf_ms={:.1} raf={} jobs_ms={:.1} gc_ms={:.1} dynamic_ms={:.1} passes={} slow_timer={} slow_timer_ms={:.1} slow_timer_interval={} prepaint_ms={:.1} next_wakeup_ms={:?}",

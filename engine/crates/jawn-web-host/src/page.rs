@@ -40,6 +40,8 @@ pub struct PumpProfile {
     pub slow_timer_id: u32,
     pub slow_timer_us: u64,
     pub slow_timer_interval_ms: u32,
+    /// A rAF callback interrupted because input arrived (job 00000968).
+    pub preempted_raf: u32,
 }
 
 impl PumpProfile {
@@ -63,6 +65,7 @@ impl PumpProfile {
             self.slow_timer_us = other.slow_timer_us;
             self.slow_timer_interval_ms = other.slow_timer_interval_ms;
         }
+        self.preempted_raf += other.preempted_raf;
     }
 }
 
@@ -91,6 +94,16 @@ struct ViewportSheetCache {
     width: i32,
     height: i32,
     sheet: Arc<StyleSheet>,
+}
+
+/// One cached pointer-input layout snapshot (job 00000968).
+struct InputLayoutCache {
+    revision: u64,
+    style_generation: u64,
+    width: i32,
+    height: i32,
+    document: Arc<Document>,
+    boxes: Arc<Vec<crate::layout::ElementBox>>,
 }
 
 /// A parsed page: its live DOM and the CSS collected from `<style>` elements.
@@ -169,6 +182,14 @@ pub struct Page {
     /// Animation events sampled during a frame/scene turn, waiting for the
     /// next `pump_async_at` to dispatch them to DOM and JS listeners.
     pending_animation_events: Arc<Mutex<Vec<(crate::dom::NodeId, &'static str)>>>,
+    /// Cached DOM snapshot + hit-test boxes for pointer input (job 00000968).
+    input_layout: Option<InputLayoutCache>,
+    input_layout_recomputes: u64,
+    input_doc_us: u64,
+    input_boxes_us: u64,
+    /// Shared "a rAF callback is executing" marker; the input thread sets the
+    /// runtime interrupt when input arrives during a rAF callback.
+    raf_active: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 /// Best-effort local timezone offset in minutes east of UTC (the host's zone).
@@ -324,6 +345,11 @@ impl Default for Page {
             visible: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             css_animations: Arc::new(Mutex::new(crate::anim::CssAnimations::new())),
             pending_animation_events: Arc::new(Mutex::new(Vec::new())),
+            input_layout: None,
+            input_layout_recomputes: 0,
+            input_doc_us: 0,
+            input_boxes_us: 0,
+            raf_active: None,
         }
     }
 }
@@ -391,6 +417,11 @@ impl Page {
             visible: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             css_animations: Arc::new(Mutex::new(crate::anim::CssAnimations::new())),
             pending_animation_events: Arc::new(Mutex::new(Vec::new())),
+            input_layout: None,
+            input_layout_recomputes: 0,
+            input_doc_us: 0,
+            input_boxes_us: 0,
+            raf_active: None,
         }
     }
 
@@ -534,6 +565,79 @@ impl Page {
         self.dom.to_document()
     }
 
+    /// Cached DOM snapshot and hit-test boxes for a pointer point at
+    /// `width`×`height`, keyed by the live DOM revision, stylesheet generation
+    /// and viewport. Hit testing and cursor lookup reach for this instead of
+    /// re-laying out the whole page on every input event (job 00000968: ~42 ms
+    /// per click on the live Manager page).
+    pub fn input_snapshot(
+        &mut self,
+        width: i32,
+        height: i32,
+    ) -> (Arc<Document>, Arc<Vec<crate::layout::ElementBox>>) {
+        if self.dom.invalidation().style {
+            self.refresh_styles();
+        }
+        let width = width.max(1);
+        let height = height.max(1);
+        let revision = self.revision();
+        let style_generation = self.style_generation();
+        let hit = self.input_layout.as_ref().map_or(false, |cache| {
+            cache.revision == revision
+                && cache.style_generation == style_generation
+                && cache.width == width
+                && cache.height == height
+        });
+        if !hit {
+            self.prepare_style_cache(width, height);
+            let doc_start = Instant::now();
+            let document = Arc::new(self.document());
+            self.input_doc_us = doc_start.elapsed().as_micros() as u64;
+            let sheet = self.filtered_stylesheet(width, height);
+            let boxes_start = Instant::now();
+            let boxes = Arc::new(
+                crate::layout::layout_element_boxes_with_filtered_animations_and_style_cache(
+                    &document,
+                    sheet.as_ref(),
+                    width,
+                    height,
+                    None,
+                    Some(self.style_cache.as_ref()),
+                ),
+            );
+            self.input_boxes_us = boxes_start.elapsed().as_micros() as u64;
+            self.input_layout_recomputes += 1;
+            self.input_layout = Some(InputLayoutCache {
+                revision,
+                style_generation,
+                width,
+                height,
+                document,
+                boxes,
+            });
+        }
+        let cache = self.input_layout.as_ref().unwrap();
+        (Arc::clone(&cache.document), Arc::clone(&cache.boxes))
+    }
+
+    /// How many times `input_snapshot` recomputed the DOM snapshot/layout
+    /// (tests and diagnostics; job 00000968).
+    pub fn input_layout_recomputes(&self) -> u64 {
+        self.input_layout_recomputes
+    }
+
+    /// The last input snapshot recompute split: `(document_snapshot_us,
+    /// hit_test_layout_us)` (job 00000968).
+    pub fn input_snapshot_breakdown(&self) -> (u64, u64) {
+        (self.input_doc_us, self.input_boxes_us)
+    }
+
+    /// Mark a shared flag while a rAF callback is executing so the input
+    /// thread can interrupt a long animation frame (job 00000968).
+    pub fn set_raf_active_flag(&mut self, flag: Arc<std::sync::atomic::AtomicBool>) {
+        self.raf_active = Some(flag);
+    }
+
     /// The CSS `cursor` at viewport point `(x, y)` for the document snapshot
     /// and element boxes the host hit-tests with.
     pub fn cursor_at(
@@ -615,6 +719,61 @@ impl Page {
             Some(&overrides),
             Some(self.style_cache.as_ref()),
         )
+    }
+
+    /// Lay the page out into a retained scene, report each live canvas
+    /// placement, and record the input hit-test boxes from the same layout
+    /// pass (job 00000968).
+    pub fn scene_with_canvas_slots_and_boxes(
+        &self,
+        width: i32,
+        height: i32,
+    ) -> (
+        Scene,
+        Vec<layout::CanvasPlacement>,
+        Vec<crate::layout::ElementBox>,
+        Document,
+    ) {
+        self.set_viewport(width, height);
+        self.prepare_style_cache(width, height);
+        self.preload_page_images();
+        let document = self.document();
+        let sheet = self.filtered_stylesheet(width, height);
+        let overrides = self.sample_css_animations(&document);
+        let (scene, slots, boxes) =
+            layout::render_scene_and_boxes_with_filtered_stylesheet_and_style_cache(
+                &document,
+                sheet.as_ref(),
+                width,
+                height,
+                Some(&self.canvases),
+                Some(&self.image_cache),
+                Some(&overrides),
+                Some(self.style_cache.as_ref()),
+            );
+        (scene, slots, boxes, document)
+    }
+
+    /// Adopt the DOM snapshot and hit-test boxes recorded by a scene rebuild
+    /// so the next pointer input hits the cache without a second layout pass
+    /// (job 00000968).
+    pub(crate) fn adopt_input_layout(
+        &mut self,
+        revision: u64,
+        style_generation: u64,
+        width: i32,
+        height: i32,
+        document: Arc<Document>,
+        boxes: Arc<Vec<crate::layout::ElementBox>>,
+    ) {
+        self.input_layout = Some(InputLayoutCache {
+            revision,
+            style_generation,
+            width,
+            height,
+            document,
+            boxes,
+        });
     }
 
     /// Remember which URL this page was loaded from so relative `<img src>`
@@ -1513,17 +1672,53 @@ impl Page {
         let raf_start = Instant::now();
         for id in self.timers.take_animation_frames_limited(budget) {
             budget = budget.saturating_sub(1);
-            match crate::containment::contain("raf", || {
+            let pending_before = self.timers.pending_raf_count();
+            if let Some(flag) = &self.raf_active {
+                flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            let outcome = crate::containment::contain("raf", || {
                 runtime.call_global(
                     "__jawn_raf_due",
                     &[JsValue::Number(id as f64), JsValue::Number(now_ms as f64)],
                 )
-            }) {
+            });
+            if let Some(flag) = &self.raf_active {
+                flag.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
+            match outcome {
                 Ok(Ok(_)) => {
                     timer_events += 1;
                     profile.raf_fired += 1;
                 }
                 Ok(Err(error)) => {
+                    let interrupted = runtime
+                        .interrupt_handle()
+                        .map(|handle| handle.load(std::sync::atomic::Ordering::SeqCst))
+                        .unwrap_or(false);
+                    if interrupted {
+                        if let Some(handle) = runtime.interrupt_handle() {
+                            handle.store(false, std::sync::atomic::Ordering::SeqCst);
+                        }
+                        profile.preempted_raf = id as u32;
+                        let pending_after = self.timers.pending_raf_count();
+                        if pending_after > pending_before {
+                            // The callback scheduled its next frame before being
+                            // interrupted (screensaver-style): drop the stale entry.
+                            let _ = runtime.call_global(
+                                "__jawn_raf_forget",
+                                &[JsValue::Number(id as f64)],
+                            );
+                        } else {
+                            // It reschedules after painting: re-arm the same
+                            // callback so the animation resumes next frame.
+                            self.timers.request_animation_frame(id);
+                        }
+                        break;
+                    }
+                    let _ = runtime.call_global(
+                        "__jawn_raf_forget",
+                        &[JsValue::Number(id as f64)],
+                    );
                     pump_errors.push(format!("[raf id={:?}] {}", id, pump_error_text(&error)));
                 }
                 Err(message) => {
@@ -2277,17 +2472,22 @@ impl SceneCache {
     }
 
     fn rebuild(&mut self, page: &mut Page, width: i32, height: i32) {
-        let (scene, placements) = page.scene_with_canvas_slots(width, height);
+        let revision = page.dom.revision();
+        let style_generation = page.style_generation();
+        let (scene, placements, boxes, document) =
+            page.scene_with_canvas_slots_and_boxes(width, height);
         page.take_invalidation();
         self.canvas_slots = Self::map_canvas_slots(&scene, placements);
         self.canvas_generation = page.canvases.generation();
-        self.cached = Some((
+        self.cached = Some((width, height, revision, style_generation, scene));
+        page.adopt_input_layout(
+            revision,
+            style_generation,
             width,
             height,
-            page.dom.revision(),
-            page.style_generation(),
-            scene,
-        ));
+            Arc::new(document),
+            Arc::new(boxes),
+        );
         self.rebuilds += 1;
     }
 

@@ -340,6 +340,12 @@ impl TimerQueue {
         self.lock().timers.len()
     }
 
+    /// How many animation-frame callbacks are queued (job 00000968: tells a
+    /// preempted callback that rescheduled from one that did not).
+    pub fn pending_raf_count(&self) -> usize {
+        self.lock().rafs.len()
+    }
+
     /// The repeating interval in ms for a timer id still in the queue, or
     /// `None` for a one-shot timer. Used by the click-stall profile (job
     /// 00000946) to tell a periodic tick from a boot one-shot.
@@ -585,7 +591,6 @@ pub const TIMER_SHIM_JS: &str = r#"
     var key = Number(id);
     var entry = rafCallbacks[key];
     if (entry) {
-      delete rafCallbacks[key];
       if (globalThis.__jawn_trace_callbacks) {
         var started = Number(__jawn_perf_now());
         entry.fn(Number(now));
@@ -596,7 +601,15 @@ pub const TIMER_SHIM_JS: &str = r#"
       } else {
         entry.fn(Number(now));
       }
+      delete rafCallbacks[key];
     }
+  };
+  // Drop a rAF callback without running it: the host uses this after an
+  // input-preempted callback already scheduled its replacement frame (job
+  // 00000968 follow-up). A callback that reschedules after painting is re-armed
+  // by the host and keeps its entry.
+  globalThis.__jawn_raf_forget = function (id) {
+    delete rafCallbacks[Number(id)];
   };
   if (typeof globalThis.queueMicrotask !== 'function') {
     globalThis.queueMicrotask = function (handler) {

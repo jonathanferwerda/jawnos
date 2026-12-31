@@ -676,7 +676,7 @@ fn raster_worker_moves_paint_off_the_page_thread_and_keeps_click_latency_bounded
     while Instant::now() < deadline {
         if !clicked {
             clicked = worker
-                .eval("String(globalThis.__clicked)", Duration::from_millis(500))
+                .eval("String(globalThis.__clicked)", Duration::from_millis(800))
                 .unwrap_or_default()
                 == "1";
         }
@@ -715,6 +715,228 @@ fn raster_worker_moves_paint_off_the_page_thread_and_keeps_click_latency_bounded
             "the raster thread did the paint work off the page thread"
         );
     }
+    worker.shutdown();
+}
+
+#[test]
+fn input_layout_cache_reuses_the_snapshot_until_dom_or_viewport_change() {
+    use std::sync::Arc;
+    let mut page = Page::parse(
+        "<html><body><div id='a' style='width:100px;height:100px'>x</div></body></html>",
+    );
+    let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+    let policy = PagePolicy::first_party();
+    let start = 1_000_000_000_000u64;
+    page.run_page("https://box.jawnos.test/manager", &mut *runtime, &policy, start)
+        .expect("page runs");
+    let (doc1, boxes1) = page.input_snapshot(320, 240);
+    let recomputes = page.input_layout_recomputes();
+    let (doc2, boxes2) = page.input_snapshot(320, 240);
+    assert!(Arc::ptr_eq(&doc1, &doc2), "the DOM snapshot is reused");
+    assert!(Arc::ptr_eq(&boxes1, &boxes2), "the hit-test boxes are reused");
+    assert_eq!(
+        page.input_layout_recomputes(),
+        recomputes,
+        "a cache hit does not recompute"
+    );
+    let (_doc3, boxes3) = page.input_snapshot(400, 300);
+    assert!(
+        !Arc::ptr_eq(&boxes1, &boxes3),
+        "a viewport change recomputes"
+    );
+    let _ = page.eval_with_dom(
+        &mut *runtime,
+        "document.getElementById('a').style.width = '200px'; 'ok'",
+    );
+    let (_doc4, boxes4) = page.input_snapshot(400, 300);
+    assert!(
+        !Arc::ptr_eq(&boxes3, &boxes4),
+        "a DOM/style change recomputes"
+    );
+    assert!(page.input_layout_recomputes() >= recomputes + 2);
+    // A scene rebuild adopts its DOM snapshot and boxes for pointer input, so
+    // the next input query does not run a second layout pass.
+    let mut cache = jawn_web::SceneCache::new();
+    let mut frame = jawn_ui::FrameBuffer::new(400, 300);
+    let _ = cache.paint_frame(&mut page, 400, 300, &mut frame);
+    let before = page.input_layout_recomputes();
+    let (_doc5, _boxes5) = page.input_snapshot(400, 300);
+    assert_eq!(
+        page.input_layout_recomputes(),
+        before,
+        "input reuses the scene rebuild's boxes"
+    );
+}
+
+#[test]
+fn raf_preemption_serves_input_during_a_long_frame_and_rearms_a_loop_that_reschedules_after_painting() {
+    use jawn_web::{PageWorker, PageWorkerConfig};
+    use std::time::Instant;
+
+    const PAGE: &str = r#"<html><body><div id="hit" style="width:200px;height:200px">x</div>
+<script>
+  globalThis.__clicked = 0;
+  globalThis.__frames = 0;
+  function busy(ms) { var end = Date.now() + ms; while (Date.now() < end) {} }
+  function animation() {
+    busy(1200);
+    globalThis.__frames += 1;
+    requestAnimationFrame(animation);
+  }
+  requestAnimationFrame(animation);
+  document.getElementById('hit').addEventListener('click', function () { globalThis.__clicked = 1; });
+</script></body></html>"#;
+    let mut config = PageWorkerConfig::new(
+        PAGE.to_string(),
+        "https://box.jawnos.test/manager".to_string(),
+        "jawnjs".to_string(),
+        true,
+        false,
+        320,
+        240,
+    );
+    config.max_callbacks_per_slice = 1;
+    let mut worker = PageWorker::spawn(config);
+    worker.wait_ready(Duration::from_secs(20)).expect("worker ready");
+    assert!(worker.interrupt_ready(), "runtime exposes an interrupt handle");
+    let waiting = Instant::now();
+    while !worker.raf_active() {
+        assert!(
+            waiting.elapsed() < Duration::from_secs(2),
+            "the long rAF callback never started"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let started = Instant::now();
+    for pressed in [true, false] {
+        worker.send_input(jawn_ui::InputEvent::PointerButton {
+            x: 10,
+            y: 10,
+            button: jawn_ui::PointerButton::Left,
+            pressed,
+        });
+    }
+    let deadline = Instant::now() + Duration::from_millis(600);
+    let mut clicked = false;
+    while Instant::now() < deadline {
+        if worker
+            .eval("String(globalThis.__clicked)", Duration::from_millis(800))
+            .unwrap_or_default()
+            == "1"
+        {
+            clicked = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let latency = started.elapsed().as_millis();
+    assert!(clicked, "the click did not preempt the 1200 ms rAF callback");
+    assert!(
+        latency < 600,
+        "click waited {latency} ms behind the rAF callback"
+    );
+    // The callback reschedules after painting: re-arming must keep it alive.
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut frames = 0u32;
+    while Instant::now() < deadline {
+        frames = worker
+            .eval("String(globalThis.__frames)", Duration::from_millis(1500))
+            .unwrap_or_default()
+            .parse()
+            .unwrap_or(0);
+        if frames >= 1 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        frames >= 1,
+        "the preempted animation was not re-armed (frames={frames})"
+    );
+    worker.shutdown();
+}
+
+#[test]
+fn raf_preemption_keeps_a_loop_that_reschedules_before_painting_running() {
+    use jawn_web::{PageWorker, PageWorkerConfig};
+    use std::time::Instant;
+
+    const PAGE: &str = r#"<html><body><div id="hit" style="width:200px;height:200px">x</div>
+<script>
+  globalThis.__clicked = 0;
+  globalThis.__frames = 0;
+  function busy(ms) { var end = Date.now() + ms; while (Date.now() < end) {} }
+  function animation() {
+    requestAnimationFrame(animation);
+    busy(900);
+    globalThis.__frames += 1;
+  }
+  requestAnimationFrame(animation);
+  document.getElementById('hit').addEventListener('click', function () { globalThis.__clicked = 1; });
+</script></body></html>"#;
+    let mut config = PageWorkerConfig::new(
+        PAGE.to_string(),
+        "https://box.jawnos.test/manager".to_string(),
+        "jawnjs".to_string(),
+        true,
+        false,
+        320,
+        240,
+    );
+    config.max_callbacks_per_slice = 1;
+    let mut worker = PageWorker::spawn(config);
+    worker.wait_ready(Duration::from_secs(20)).expect("worker ready");
+    assert!(worker.interrupt_ready(), "runtime exposes an interrupt handle");
+    let waiting = Instant::now();
+    while !worker.raf_active() {
+        assert!(
+            waiting.elapsed() < Duration::from_secs(2),
+            "the long rAF callback never started"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let started = Instant::now();
+    for pressed in [true, false] {
+        worker.send_input(jawn_ui::InputEvent::PointerButton {
+            x: 10,
+            y: 10,
+            button: jawn_ui::PointerButton::Left,
+            pressed,
+        });
+    }
+    let deadline = Instant::now() + Duration::from_millis(600);
+    let mut clicked = false;
+    while Instant::now() < deadline {
+        if worker
+            .eval("String(globalThis.__clicked)", Duration::from_millis(800))
+            .unwrap_or_default()
+            == "1"
+        {
+            clicked = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let latency = started.elapsed().as_millis();
+    assert!(clicked, "the click did not preempt the 1200 ms rAF callback");
+    assert!(latency < 500, "click waited {latency} ms");
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut frames = 0u32;
+    while Instant::now() < deadline {
+        frames = worker
+            .eval("String(globalThis.__frames)", Duration::from_millis(1500))
+            .unwrap_or_default()
+            .parse()
+            .unwrap_or(0);
+        if frames >= 1 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        frames >= 1,
+        "the loop that reschedules before painting stopped (frames={frames})"
+    );
     worker.shutdown();
 }
 

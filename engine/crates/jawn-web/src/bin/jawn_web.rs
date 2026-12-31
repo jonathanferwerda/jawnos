@@ -1007,13 +1007,17 @@ fn run_page_worker_host(
     let click_selector = std::env::var("JAWN_WEB_CLICK_SELECTOR")
         .ok()
         .filter(|value| !value.is_empty());
-    let click_after_ms = std::env::var("JAWN_WEB_CLICK_MS")
+    let click_after_ms: u64 = std::env::var("JAWN_WEB_CLICK_MS")
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(2000);
-    let click_every_ms = std::env::var("JAWN_WEB_CLICK_EVERY_MS")
+    let click_every_ms: Option<u64> = std::env::var("JAWN_WEB_CLICK_EVERY_MS")
         .ok()
         .and_then(|value| value.parse().ok());
+    let click_move_ms: u64 = std::env::var("JAWN_WEB_CLICK_MOVE_MS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(120);
     let mut config = jawn_web::PageWorkerConfig::new(
         html.to_string(),
         url.to_string(),
@@ -1026,10 +1030,8 @@ fn run_page_worker_host(
     config.now_ms = unix_ms();
     config.trace = trace;
     config.trace_slow_ms = trace_slow_ms;
-    config.click_at = click_at;
-    config.click_selector = click_selector;
-    config.click_after_ms = click_after_ms;
-    config.click_every_ms = click_every_ms;
+    // Synthetic clicks are injected from the host thread below, through the
+    // same send_input path a real click takes (job 00000968 preemption).
     let mut worker = jawn_web::PageWorker::spawn(config);
     worker.set_visible(visible);
     if window.width() != width || window.height() != height {
@@ -1041,9 +1043,104 @@ fn run_page_worker_host(
         return Err(error.into());
     }
     let mut last_cursor = jawn_ui::Cursor::Auto;
-    let deadline = seconds.map(|s| Instant::now() + Duration::from_secs_f32(s.max(0.0)));
     let content_refresh = Duration::from_millis(500);
-    while window.is_running() {
+    let click_stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let result: Result<(), Box<dyn std::error::Error>> = std::thread::scope(|scope| {
+        if click_at.is_some() || click_selector.is_some() {
+            let worker_ref = &worker;
+            let stop = std::sync::Arc::clone(&click_stop);
+            let selector = click_selector.clone();
+            scope.spawn(move || {
+                let point = |worker_ref: &jawn_web::PageWorker| -> Option<(i32, i32)> {
+                    if let Some((x, y)) = click_at {
+                        return Some((x, y));
+                    }
+                    if let Some(selector) = selector.as_deref() {
+                        let expr = format!(
+                            "(function(){{var e=document.querySelector({}); if(!e) return 'none'; var r=e.getBoundingClientRect(); return r.left+','+r.top+','+r.width+','+r.height;}})()",
+                            format!("{selector:?}")
+                        );
+                        match worker_ref.eval(&expr, Duration::from_secs(2)) {
+                            Ok(text) => {
+                                let parts: Vec<f64> = text
+                                    .split(',')
+                                    .filter_map(|part| part.trim().parse::<f64>().ok())
+                                    .collect();
+                                if parts.len() == 4 && parts[2] > 0.0 && parts[3] > 0.0 {
+                                    return Some((
+                                        (parts[0] + parts[2] / 2.0).round() as i32,
+                                        (parts[1] + parts[3] / 2.0).round() as i32,
+                                    ));
+                                }
+                            }
+                            Err(error) => {
+                                if trace {
+                                    eprintln!("jawn-web trace: click selector eval: {error}");
+                                }
+                            }
+                        }
+                    }
+                    None
+                };
+                let start = Instant::now();
+                let sleep_until = |at_ms: u64| -> bool {
+                    loop {
+                        if stop.load(std::sync::atomic::Ordering::SeqCst) {
+                            return false;
+                        }
+                        let elapsed = start.elapsed().as_millis() as u64;
+                        if elapsed >= at_ms {
+                            return true;
+                        }
+                        let remain = (at_ms - elapsed).min(50).max(1);
+                        std::thread::sleep(Duration::from_millis(remain));
+                    }
+                };
+                let mut scheduled = click_after_ms;
+                loop {
+                    let move_at = scheduled.saturating_sub(click_move_ms);
+                    if click_move_ms > 0 && move_at > 0 {
+                        if !sleep_until(move_at) {
+                            break;
+                        }
+                        if let Some((cx, cy)) = point(worker_ref) {
+                            worker_ref.send_input(jawn_ui::InputEvent::PointerMove { x: cx, y: cy });
+                            if trace {
+                                eprintln!("jawn-web trace: injected move at {cx},{cy}");
+                            }
+                        }
+                    }
+                    if !sleep_until(scheduled) {
+                        break;
+                    }
+                    if let Some((cx, cy)) = point(worker_ref) {
+                        worker_ref.send_input(jawn_ui::InputEvent::PointerButton {
+                            x: cx,
+                            y: cy,
+                            button: jawn_ui::PointerButton::Left,
+                            pressed: true,
+                        });
+                        worker_ref.send_input(jawn_ui::InputEvent::PointerButton {
+                            x: cx,
+                            y: cy,
+                            button: jawn_ui::PointerButton::Left,
+                            pressed: false,
+                        });
+                        if trace {
+                            eprintln!(
+                                "jawn-web trace: injected click at {cx},{cy} (scheduled {scheduled}ms)"
+                            );
+                        }
+                    }
+                    match click_every_ms {
+                        Some(every) if every > 0 => scheduled += every,
+                        _ => break,
+                    }
+                }
+            });
+        }
+        let deadline = seconds.map(|s| Instant::now() + Duration::from_secs_f32(s.max(0.0)));
+        while window.is_running() {
         if content_view {
             if let Some(socket) = compositor_socket.as_deref() {
                 if let Some(line) = compositor_request(socket, "list") {
@@ -1058,7 +1155,6 @@ fn run_page_worker_host(
                     for action in actions_for_page(&line, &content_page_id) {
                         match action {
                             ViewAction::Close => {
-                                worker.shutdown();
                                 return Ok(());
                             }
                             ViewAction::Minimize => {
@@ -1096,7 +1192,6 @@ fn run_page_worker_host(
         }
         if let Some(error) = worker.take_error() {
             eprintln!("jawn-web: page worker: {error}");
-            worker.shutdown();
             return Err(error.into());
         }
         let mut timeout = match deadline {
@@ -1125,6 +1220,10 @@ fn run_page_worker_host(
         window.poll_host(timeout, worker.wake_fd())?;
         worker.drain_wake();
     }
+    Ok(())
+    });
+    click_stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    result?;
     worker.shutdown();
     println!("presented {}x{} page in {:?}", window.width(), window.height(), title);
     Ok(())
@@ -1735,8 +1834,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .unwrap_or(0);
             let layout_start = Instant::now();
             let (w, h) = (window.width() as i32, window.height() as i32);
-            let document = page.document();
-            let boxes = jawn_web::layout_element_boxes(&document, &page.stylesheet, w, h);
+            let (document, boxes) = page.input_snapshot(w, h);
             let layout_us = layout_start.elapsed().as_micros() as u64;
             let dispatch_start = Instant::now();
             let mut handled = false;
@@ -1750,15 +1848,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 if scriptable {
                     if let Some(rt) = js_runtime.as_mut() {
-                        handled |= page.handle_input_to_js(&mut **rt, &boxes, event);
+                        handled |= page.handle_input_to_js(&mut **rt, boxes.as_slice(), event);
                     }
                 } else {
-                    handled |= page.dom.handle_input(&boxes, event);
+                    handled |= page.dom.handle_input(boxes.as_slice(), event);
                 }
             }
             let dispatch_us = dispatch_start.elapsed().as_micros() as u64;
             if let Some((px, py)) = pointer_at {
-                let cursor = page.cursor_at(&document, &boxes, w, h, px, py);
+                let cursor = page.cursor_at(document.as_ref(), boxes.as_slice(), w, h, px, py);
                 if cursor != last_cursor {
                     let _ = window.set_cursor(cursor);
                     last_cursor = cursor;

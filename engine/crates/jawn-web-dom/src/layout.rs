@@ -295,6 +295,62 @@ pub fn render_scene_with_filtered_stylesheet_and_style_cache(
     (scene, slots)
 }
 
+/// Like [`render_scene_with_filtered_stylesheet_and_style_cache`], also
+/// returning the element hit-test boxes recorded during the same layout pass
+/// (job 00000968: input hit-testing reuses the scene's layout instead of
+/// paying a second full layout pass).
+pub fn render_scene_and_boxes_with_filtered_stylesheet_and_style_cache(
+    document: &Document,
+    filtered: &StyleSheet,
+    width: i32,
+    height: i32,
+    canvases: Option<&CanvasHub>,
+    images: Option<&ImageCache>,
+    animations: Option<&AnimationOverrides>,
+    style_cache: Option<&std::sync::Mutex<StyleCache>>,
+) -> (Scene, Vec<CanvasPlacement>, Vec<ElementBox>) {
+    let width = width.max(1);
+    let height = height.max(1);
+    let mut nodes = Vec::new();
+    nodes.push(Node::fill(
+        Rect::new(0, 0, width, height),
+        canvas_background(document, filtered),
+    ));
+    let mut slots = Vec::new();
+    let mut layout = Layout {
+        sheet: filtered,
+        style_cache,
+        floats: RefCell::new(FloatContext::new()),
+        pending_marker: None,
+        positioned: None,
+        parent_height: None,
+        recorder: BoxRecorder::recording(),
+        canvases,
+        canvas_slots: Some(&mut slots),
+        images,
+        viewport: (width, height),
+        animations,
+    };
+    let root_style = ComputedStyle::initial();
+    layout.layout_children(
+        &document.children,
+        0,
+        0,
+        width,
+        &[],
+        &root_style,
+        None,
+        None,
+        &mut nodes,
+    );
+    let boxes = finish_element_boxes(&layout.recorder, document);
+    let mut scene = Scene::new();
+    for node in nodes {
+        scene.insert(node);
+    }
+    (scene, slots, boxes)
+}
+
 /// Render a document into a CPU frame (the fallback target).
 pub fn render_frame(
     document: &Document,
@@ -932,8 +988,6 @@ pub fn layout_element_boxes_with_filtered_animations_and_style_cache(
 ) -> Vec<ElementBox> {
     let width = width.max(1);
     let height = height.max(1);
-    let mut paths: HashMap<usize, Vec<usize>> = HashMap::new();
-    collect_element_paths(&document.children, &mut Vec::new(), &mut paths);
     let recorder = BoxRecorder::recording();
     let mut layout = Layout {
         sheet: filtered,
@@ -962,10 +1016,17 @@ pub fn layout_element_boxes_with_filtered_animations_and_style_cache(
         None,
         &mut nodes,
     );
-    let boxes = layout.recorder.finish();
-    let scrolls = layout.recorder.finish_scrolls();
-    let transforms = layout.recorder.finish_transforms();
-    let pointer_events = layout.recorder.finish_pointer_events();
+    let boxes = finish_element_boxes(&layout.recorder, document);
+    boxes
+}
+
+fn finish_element_boxes(recorder: &BoxRecorder, document: &Document) -> Vec<ElementBox> {
+    let mut paths: HashMap<usize, Vec<usize>> = HashMap::new();
+    collect_element_paths(&document.children, &mut Vec::new(), &mut paths);
+    let boxes = recorder.finish();
+    let scrolls = recorder.finish_scrolls();
+    let transforms = recorder.finish_transforms();
+    let pointer_events = recorder.finish_pointer_events();
     let mut parents: HashMap<usize, Option<usize>> = HashMap::new();
     collect_element_parents(&document.children, None, &mut parents);
     let mut memo: HashMap<usize, jawn_ui::Affine2D> = HashMap::new();
