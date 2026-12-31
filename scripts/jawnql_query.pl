@@ -31,6 +31,11 @@ use File::Spec ();
 use Getopt::Long qw(GetOptionsFromArray);
 use JSON::PP ();
 
+# The rows and JSON this CLI prints are UTF-8 text; declare it so the output
+# audit sees a text CLI (no double encoding: JSON::PP->new encodes characters).
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
+
 my $root = dirname(dirname(File::Spec->rel2abs(__FILE__)));
 
 sub usage {
