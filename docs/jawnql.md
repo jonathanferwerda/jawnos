@@ -1167,8 +1167,15 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   (`jawnql-cold-profile/1`: cold/plain ratio, encodings, full/projected/pruned
   scans, per-collection recommendation) and the slice 8b scorecard row
   recorded; the query-compatible read path (projection, zone-map pruning,
-  delta/tombstone overlay) is pinned by the crate tests. Remaining: enabling
-  per collection after the typed schema/page compression work.
+  delta/tombstone overlay) is pinned by the crate tests. The crate now also
+  carries the per-collection enablement path: `ColdPolicy` mirrors the bench
+  thresholds (`rows < 1000` => `do_not_enable`, `cold/plain <= 0.875` =>
+  `enable_candidate`, otherwise `defer`), records the operator-measurement,
+  typed-schema, page-compression and SQL-read gates, and `ColdEnablement`
+  accepts only a decision with no blockers. This is policy/registry support,
+  not live enablement: every House collection still uses its existing path;
+  writer/domain/schema and normal SQL integration remain before enabling a
+  collection.
 - **Slice 8 chunk part 2 (708 child 798, 2026-12-29):** `jawnql-chunk` gains
   the hybrid-role policy layer above the part-1 chunk store — `NodeRole`
   assignment from measured facts (`assign_role`, decision 11),

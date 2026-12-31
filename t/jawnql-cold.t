@@ -3,7 +3,8 @@
 #            columnar segments with dictionary/RLE/delta/bitpacked/plain
 #            encodings chosen by measured size, null bitmaps, zone maps
 #            with predicate pruning, column projection scans, the delta
-#            overlay (updates/tombstones), and segment bytes round-trip,
+#            overlay (updates/tombstones), segment bytes round-trip, and a
+#            threshold/readiness-gated per-collection enablement registry,
 #            plus the crate's unit tests.
 
 use strict;
@@ -47,6 +48,15 @@ like($lib, qr/zone map/i, 'zone-map pruning is documented');
 like($lib, qr/fn projection_decodes_only_requested_columns/, 'a crate test pins lazy column projection');
 like($lib, qr/fn delta_overlay_updates_and_tombstones_without_rewrite/, 'a crate test pins the delta/tombstone overlay');
 like($lib, qr/fn nulls_round_trip_and_zone_counts_and_predicate_prunes/, 'a crate test pins zone-map pruning');
+like($lib, qr/pub struct ColdPolicy/, 'the cold policy is public');
+like($lib, qr/pub enum ColdRecommendation/, 'measurement recommendations are public');
+like($lib, qr/pub struct EnablementDecision/, 'enablement decisions are public');
+like($lib, qr/pub struct ColdEnablement/, 'the per-collection enablement registry is public');
+like($lib, qr/COLD_GATE_SQL_READ_PATH/, 'the SQL read-path gate is explicit');
+like($lib, qr/COLD_COMPRESSION_FLOOR/, 'the compression-floor blocker has a stable code');
+like($lib, qr/fn policy_thresholds_match_bench_recommendation/, 'a crate test pins bench threshold parity');
+like($lib, qr/fn enablement_requires_every_readiness_gate/, 'a crate test pins all readiness gates');
+like($lib, qr/fn registry_accepts_only_a_ready_candidate/, 'a crate test pins registry enablement');
 
 # The reproducible cold profile (job 00000884): scripts/jawnql_bench.pl
 # exports the append-only collections from a read-only copy, runs the crate

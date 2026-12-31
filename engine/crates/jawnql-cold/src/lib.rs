@@ -296,15 +296,16 @@ pub struct ColumnarSegment {
 }
 
 fn null_bit(bitmap: &[u8], row: usize) -> bool {
-    bitmap.get(row / 8).map(|byte| (byte >> (row % 8)) & 1 == 1).unwrap_or(false)
+    bitmap
+        .get(row / 8)
+        .map(|byte| (byte >> (row % 8)) & 1 == 1)
+        .unwrap_or(false)
 }
 
 fn write_plain_value(buf: &mut Vec<u8>, kind: ColumnKind, value: &ColumnValue) {
     match (kind, value) {
         (ColumnKind::Int, ColumnValue::Int(v)) => buf.extend_from_slice(&v.to_le_bytes()),
-        (ColumnKind::Float, ColumnValue::Float(v)) => {
-            buf.extend_from_slice(&v.to_le_bytes())
-        }
+        (ColumnKind::Float, ColumnValue::Float(v)) => buf.extend_from_slice(&v.to_le_bytes()),
         (ColumnKind::Text, ColumnValue::Text(s)) => {
             buf.extend_from_slice(&(s.len() as u32).to_le_bytes());
             buf.extend_from_slice(s.as_bytes());
@@ -314,7 +315,11 @@ fn write_plain_value(buf: &mut Vec<u8>, kind: ColumnKind, value: &ColumnValue) {
     }
 }
 
-fn read_plain_value(bytes: &[u8], pos: &mut usize, kind: ColumnKind) -> Result<ColumnValue, ColdError> {
+fn read_plain_value(
+    bytes: &[u8],
+    pos: &mut usize,
+    kind: ColumnKind,
+) -> Result<ColumnValue, ColdError> {
     let take = |pos: &mut usize, n: usize| -> Result<&[u8], ColdError> {
         let slice = bytes
             .get(*pos..*pos + n)
@@ -325,11 +330,15 @@ fn read_plain_value(bytes: &[u8], pos: &mut usize, kind: ColumnKind) -> Result<C
     match kind {
         ColumnKind::Int => {
             let raw = take(pos, 8)?;
-            Ok(ColumnValue::Int(i64::from_le_bytes(raw.try_into().expect("8 bytes"))))
+            Ok(ColumnValue::Int(i64::from_le_bytes(
+                raw.try_into().expect("8 bytes"),
+            )))
         }
         ColumnKind::Float => {
             let raw = take(pos, 8)?;
-            Ok(ColumnValue::Float(f64::from_le_bytes(raw.try_into().expect("8 bytes"))))
+            Ok(ColumnValue::Float(f64::from_le_bytes(
+                raw.try_into().expect("8 bytes"),
+            )))
         }
         ColumnKind::Text => {
             let len_raw = take(pos, 4)?;
@@ -429,12 +438,16 @@ fn unpack_codes(bytes: &[u8], count: usize, width: usize) -> Result<Vec<u64>, Co
     let mut acc: u64 = 0;
     let mut acc_bits = 0usize;
     let mut pos = 0usize;
-    let mask = if width >= 64 { u64::MAX } else { (1u64 << width) - 1 };
+    let mask = if width >= 64 {
+        u64::MAX
+    } else {
+        (1u64 << width) - 1
+    };
     while out.len() < count {
         while acc_bits < width {
-            let byte = *bytes
-                .get(pos)
-                .ok_or_else(|| ColdError::CorruptSegment("truncated bitpacked codes".to_string()))?;
+            let byte = *bytes.get(pos).ok_or_else(|| {
+                ColdError::CorruptSegment("truncated bitpacked codes".to_string())
+            })?;
             pos += 1;
             acc |= (byte as u64) << acc_bits;
             acc_bits += 8;
@@ -530,93 +543,93 @@ fn decode_column(
     row_count: usize,
 ) -> Result<Vec<ColumnValue>, ColdError> {
     let non_null = row_count - column.zone.null_count;
-    let values: Vec<ColumnValue> = match column.encoding {
-        Encoding::Plain => {
-            let mut pos = 0;
-            let mut out = Vec::with_capacity(non_null);
-            for _ in 0..non_null {
-                out.push(read_plain_value(&column.payload, &mut pos, kind)?);
-            }
-            out
-        }
-        Encoding::Dictionary => {
-            let mut pos = 0;
-            let count_raw = column
-                .payload
-                .get(pos..pos + 4)
-                .ok_or_else(|| ColdError::CorruptSegment("truncated dictionary".to_string()))?;
-            pos += 4;
-            let dict_len = u32::from_le_bytes(count_raw.try_into().expect("4 bytes")) as usize;
-            let width = *column
-                .payload
-                .get(pos)
-                .ok_or_else(|| ColdError::CorruptSegment("truncated dictionary".to_string()))? as usize;
-            pos += 1;
-            let mut dict = Vec::with_capacity(dict_len);
-            for _ in 0..dict_len {
-                dict.push(read_plain_value(&column.payload, &mut pos, kind)?);
-            }
-            let codes = unpack_codes(&column.payload[pos..], non_null, width)?;
-            codes
-                .into_iter()
-                .map(|code| {
-                    dict.get(code as usize)
-                        .cloned()
-                        .ok_or_else(|| ColdError::CorruptSegment("dictionary code out of range".to_string()))
-                })
-                .collect::<Result<Vec<_>, _>>()?
-        }
-        Encoding::Rle => {
-            let mut pos = 0;
-            let mut out = Vec::with_capacity(non_null);
-            while out.len() < non_null {
-                let run = read_varint(&column.payload, &mut pos)? as usize;
-                let value = read_plain_value(&column.payload, &mut pos, kind)?;
-                for _ in 0..run {
-                    out.push(value.clone());
+    let values: Vec<ColumnValue> =
+        match column.encoding {
+            Encoding::Plain => {
+                let mut pos = 0;
+                let mut out = Vec::with_capacity(non_null);
+                for _ in 0..non_null {
+                    out.push(read_plain_value(&column.payload, &mut pos, kind)?);
                 }
+                out
             }
-            out
-        }
-        Encoding::Delta => {
-            let mut pos = 0;
-            let mut out = Vec::with_capacity(non_null);
-            let mut prev = 0i64;
-            for idx in 0..non_null {
-                let value = if idx == 0 {
-                    let raw = column
-                        .payload
-                        .get(pos..pos + 8)
-                        .ok_or_else(|| ColdError::CorruptSegment("truncated delta".to_string()))?;
-                    pos += 8;
-                    i64::from_le_bytes(raw.try_into().expect("8 bytes"))
-                } else {
-                    prev + unzigzag(read_varint(&column.payload, &mut pos)?)
-                };
-                prev = value;
-                out.push(ColumnValue::Int(value));
+            Encoding::Dictionary => {
+                let mut pos = 0;
+                let count_raw = column
+                    .payload
+                    .get(pos..pos + 4)
+                    .ok_or_else(|| ColdError::CorruptSegment("truncated dictionary".to_string()))?;
+                pos += 4;
+                let dict_len = u32::from_le_bytes(count_raw.try_into().expect("4 bytes")) as usize;
+                let width =
+                    *column.payload.get(pos).ok_or_else(|| {
+                        ColdError::CorruptSegment("truncated dictionary".to_string())
+                    })? as usize;
+                pos += 1;
+                let mut dict = Vec::with_capacity(dict_len);
+                for _ in 0..dict_len {
+                    dict.push(read_plain_value(&column.payload, &mut pos, kind)?);
+                }
+                let codes = unpack_codes(&column.payload[pos..], non_null, width)?;
+                codes
+                    .into_iter()
+                    .map(|code| {
+                        dict.get(code as usize).cloned().ok_or_else(|| {
+                            ColdError::CorruptSegment("dictionary code out of range".to_string())
+                        })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
             }
-            out
-        }
-        Encoding::BitPacked => {
-            let mut pos = 0;
-            let raw = column
-                .payload
-                .get(pos..pos + 8)
-                .ok_or_else(|| ColdError::CorruptSegment("truncated bitpacked".to_string()))?;
-            pos += 8;
-            let min = i64::from_le_bytes(raw.try_into().expect("8 bytes"));
-            let width = *column
-                .payload
-                .get(pos)
-                .ok_or_else(|| ColdError::CorruptSegment("truncated bitpacked".to_string()))? as usize;
-            pos += 1;
-            unpack_codes(&column.payload[pos..], non_null, width)?
-                .into_iter()
-                .map(|offset| ColumnValue::Int(min + offset as i64))
-                .collect()
-        }
-    };
+            Encoding::Rle => {
+                let mut pos = 0;
+                let mut out = Vec::with_capacity(non_null);
+                while out.len() < non_null {
+                    let run = read_varint(&column.payload, &mut pos)? as usize;
+                    let value = read_plain_value(&column.payload, &mut pos, kind)?;
+                    for _ in 0..run {
+                        out.push(value.clone());
+                    }
+                }
+                out
+            }
+            Encoding::Delta => {
+                let mut pos = 0;
+                let mut out = Vec::with_capacity(non_null);
+                let mut prev = 0i64;
+                for idx in 0..non_null {
+                    let value = if idx == 0 {
+                        let raw = column.payload.get(pos..pos + 8).ok_or_else(|| {
+                            ColdError::CorruptSegment("truncated delta".to_string())
+                        })?;
+                        pos += 8;
+                        i64::from_le_bytes(raw.try_into().expect("8 bytes"))
+                    } else {
+                        prev + unzigzag(read_varint(&column.payload, &mut pos)?)
+                    };
+                    prev = value;
+                    out.push(ColumnValue::Int(value));
+                }
+                out
+            }
+            Encoding::BitPacked => {
+                let mut pos = 0;
+                let raw = column
+                    .payload
+                    .get(pos..pos + 8)
+                    .ok_or_else(|| ColdError::CorruptSegment("truncated bitpacked".to_string()))?;
+                pos += 8;
+                let min = i64::from_le_bytes(raw.try_into().expect("8 bytes"));
+                let width =
+                    *column.payload.get(pos).ok_or_else(|| {
+                        ColdError::CorruptSegment("truncated bitpacked".to_string())
+                    })? as usize;
+                pos += 1;
+                unpack_codes(&column.payload[pos..], non_null, width)?
+                    .into_iter()
+                    .map(|offset| ColumnValue::Int(min + offset as i64))
+                    .collect()
+            }
+        };
     let mut rows = Vec::with_capacity(row_count);
     let mut values = values.into_iter();
     for row in 0..row_count {
@@ -687,10 +700,7 @@ fn seal_column(schema: &ColumnSchema, cells: &[ColumnValue]) -> EncodedColumn {
 impl ColumnarSegment {
     /// Seal rows into one immutable segment. Every row must match the
     /// schema width and per-column kinds (NULL always allowed).
-    pub fn seal(
-        schema: &[ColumnSchema],
-        rows: &[Vec<ColumnValue>],
-    ) -> Result<Self, ColdError> {
+    pub fn seal(schema: &[ColumnSchema], rows: &[Vec<ColumnValue>]) -> Result<Self, ColdError> {
         for (row_idx, row) in rows.iter().enumerate() {
             if row.len() != schema.len() {
                 return Err(ColdError::InvalidRow(format!(
@@ -797,7 +807,10 @@ impl ColumnarSegment {
                 .columns
                 .get(col)
                 .ok_or_else(|| ColdError::InvalidRow(format!("column {col} out of range")))?;
-            decoded.push((col, decode_column(column, self.schema[col].kind, self.row_count)?));
+            decoded.push((
+                col,
+                decode_column(column, self.schema[col].kind, self.row_count)?,
+            ));
         }
         let predicate_col = predicate.map(|(col, _)| col);
         let mut rows = Vec::new();
@@ -1101,12 +1114,7 @@ impl ColdTable {
                     continue;
                 }
                 if let Some(updated) = self.updates.get(&row_id) {
-                    out.push(
-                        projection
-                            .iter()
-                            .map(|col| updated[*col].clone())
-                            .collect(),
-                    );
+                    out.push(projection.iter().map(|col| updated[*col].clone()).collect());
                 } else {
                     out.push(row);
                 }
@@ -1117,12 +1125,456 @@ impl ColdTable {
         // appended) surface at the end, in id order.
         for (row_id, updated) in &self.updates {
             if *row_id >= base {
-                out.push(
-                    projection.iter().map(|col| updated[*col].clone()).collect(),
-                );
+                out.push(projection.iter().map(|col| updated[*col].clone()).collect());
             }
         }
         Ok(out)
+    }
+}
+
+/// Default minimum row count before cold segment metadata/delta cost is
+/// worthwhile. This mirrors `scripts/jawnql_bench.pl cold_recommendation`.
+pub const DEFAULT_MIN_ROWS: u64 = 1_000;
+
+/// Decision-14 compression floor: cold/plain payload must be at most 0.875
+/// (at least 12.5% saved).
+pub const DEFAULT_MAX_COLD_OVER_PLAIN: f64 = 0.875;
+
+/// Append-only collections named by slice 8b and measured in the scorecard.
+pub const DOCUMENTED_COLLECTIONS: &[&str] = &[
+    "continent",
+    "mcp_calls",
+    "where_calls",
+    "window_events",
+    "power_sample",
+    "power_bucket",
+    "webui_latency",
+    "agent_step",
+];
+
+/// Measured storage profile for one collection.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CollectionProfile {
+    /// Rows exported for the measurement.
+    pub rows: u64,
+    /// Encoded cold payload divided by plain payload.
+    pub cold_over_plain: f64,
+}
+
+impl CollectionProfile {
+    /// Create a measured collection profile.
+    pub fn new(rows: u64, cold_over_plain: f64) -> Self {
+        Self {
+            rows,
+            cold_over_plain,
+        }
+    }
+}
+
+/// The measurement-only recommendation used by the cold profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColdRecommendation {
+    /// Too small/hot for cold storage.
+    DoNotEnable,
+    /// Large enough but below the compression floor.
+    Defer,
+    /// Meets row-count and compression thresholds.
+    EnableCandidate,
+}
+
+impl ColdRecommendation {
+    /// Stable wire/scorecard token.
+    pub fn code(self) -> &'static str {
+        match self {
+            ColdRecommendation::DoNotEnable => "do_not_enable",
+            ColdRecommendation::Defer => "defer",
+            ColdRecommendation::EnableCandidate => "enable_candidate",
+        }
+    }
+}
+
+/// Readiness gates beyond the storage measurement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EnablementGate {
+    /// An operator measurement exists for this collection.
+    OperatorMeasurement,
+    /// Numeric/typed schema migration has landed where needed.
+    TypedSchema,
+    /// Page-layer zstd/overflow compression is available.
+    PageCompression,
+    /// The normal SQL read path can query cold segments.
+    SqlReadPath,
+}
+
+impl EnablementGate {
+    /// Stable machine-readable gate code.
+    pub fn code(self) -> &'static str {
+        match self {
+            EnablementGate::OperatorMeasurement => "COLD_GATE_OPERATOR_MEASUREMENT",
+            EnablementGate::TypedSchema => "COLD_GATE_TYPED_SCHEMA",
+            EnablementGate::PageCompression => "COLD_GATE_PAGE_COMPRESSION",
+            EnablementGate::SqlReadPath => "COLD_GATE_SQL_READ_PATH",
+        }
+    }
+}
+
+/// Current integration readiness for a measured collection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CollectionReadiness {
+    /// The collection has a current operator measurement.
+    pub operator_measurement: bool,
+    /// Typed schema/writer support is present.
+    pub typed_schema: bool,
+    /// Page compression/overflow support is present.
+    pub page_compression: bool,
+    /// The SQL surface can read cold segments.
+    pub sql_read_path: bool,
+}
+
+impl CollectionReadiness {
+    /// Every integration gate is ready.
+    pub fn all_ready() -> Self {
+        Self {
+            operator_measurement: true,
+            typed_schema: true,
+            page_compression: true,
+            sql_read_path: true,
+        }
+    }
+
+    /// Gates that are still missing.
+    pub fn missing_gates(self) -> Vec<EnablementGate> {
+        let mut missing = Vec::new();
+        if !self.operator_measurement {
+            missing.push(EnablementGate::OperatorMeasurement);
+        }
+        if !self.typed_schema {
+            missing.push(EnablementGate::TypedSchema);
+        }
+        if !self.page_compression {
+            missing.push(EnablementGate::PageCompression);
+        }
+        if !self.sql_read_path {
+            missing.push(EnablementGate::SqlReadPath);
+        }
+        missing
+    }
+}
+
+/// Why a collection cannot yet be enabled.
+#[derive(Debug, Clone, PartialEq)]
+pub enum EnablementBlocker {
+    /// The collection has fewer than the policy minimum rows.
+    BelowMinimumRows { rows: u64, min_rows: u64 },
+    /// The measured ratio does not meet the compression floor.
+    CompressionFloorNotMet {
+        cold_over_plain: f64,
+        max_cold_over_plain: f64,
+    },
+    /// An integration/readiness gate is still open.
+    MissingGate(EnablementGate),
+}
+
+impl EnablementBlocker {
+    /// Stable machine-readable blocker code.
+    pub fn code(&self) -> &'static str {
+        match self {
+            EnablementBlocker::BelowMinimumRows { .. } => "COLD_BELOW_MIN_ROWS",
+            EnablementBlocker::CompressionFloorNotMet { .. } => "COLD_COMPRESSION_FLOOR",
+            EnablementBlocker::MissingGate(gate) => gate.code(),
+        }
+    }
+}
+
+/// A per-collection enablement evaluation.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnablementDecision {
+    collection: String,
+    profile: CollectionProfile,
+    readiness: CollectionReadiness,
+    recommendation: ColdRecommendation,
+    blockers: Vec<EnablementBlocker>,
+}
+
+impl EnablementDecision {
+    /// Collection this decision applies to.
+    pub fn collection(&self) -> &str {
+        &self.collection
+    }
+
+    /// Measured profile used by the decision.
+    pub fn profile(&self) -> CollectionProfile {
+        self.profile
+    }
+
+    /// Readiness state used by the decision.
+    pub fn readiness(&self) -> CollectionReadiness {
+        self.readiness
+    }
+
+    /// Measurement recommendation.
+    pub fn recommendation(&self) -> ColdRecommendation {
+        self.recommendation
+    }
+
+    /// Blockers preventing live enablement.
+    pub fn blockers(&self) -> &[EnablementBlocker] {
+        &self.blockers
+    }
+
+    /// True when the measurement and every integration gate pass.
+    pub fn can_enable(&self) -> bool {
+        self.blockers.is_empty()
+    }
+}
+
+/// Thresholds and gate evaluation for cold collection enablement.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ColdPolicy {
+    /// Minimum rows for a non-tiny cold collection.
+    pub min_rows: u64,
+    /// Maximum cold/plain ratio accepted by the compression floor.
+    pub max_cold_over_plain: f64,
+}
+
+impl Default for ColdPolicy {
+    fn default() -> Self {
+        Self {
+            min_rows: DEFAULT_MIN_ROWS,
+            max_cold_over_plain: DEFAULT_MAX_COLD_OVER_PLAIN,
+        }
+    }
+}
+
+impl ColdPolicy {
+    /// Create a policy with explicit thresholds.
+    pub fn new(min_rows: u64, max_cold_over_plain: f64) -> Self {
+        Self {
+            min_rows,
+            max_cold_over_plain,
+        }
+    }
+
+    /// Measurement recommendation using the same order as the Perl bench.
+    pub fn recommendation(&self, profile: CollectionProfile) -> ColdRecommendation {
+        if profile.rows < self.min_rows {
+            ColdRecommendation::DoNotEnable
+        } else if profile.cold_over_plain <= self.max_cold_over_plain {
+            ColdRecommendation::EnableCandidate
+        } else {
+            ColdRecommendation::Defer
+        }
+    }
+
+    /// Evaluate a named collection against measurement and integration gates.
+    pub fn evaluate(
+        &self,
+        collection: &str,
+        profile: CollectionProfile,
+        readiness: CollectionReadiness,
+    ) -> EnablementDecision {
+        let recommendation = self.recommendation(profile);
+        let mut blockers = Vec::new();
+        match recommendation {
+            ColdRecommendation::DoNotEnable => blockers.push(EnablementBlocker::BelowMinimumRows {
+                rows: profile.rows,
+                min_rows: self.min_rows,
+            }),
+            ColdRecommendation::Defer => blockers.push(EnablementBlocker::CompressionFloorNotMet {
+                cold_over_plain: profile.cold_over_plain,
+                max_cold_over_plain: self.max_cold_over_plain,
+            }),
+            ColdRecommendation::EnableCandidate => {}
+        }
+        blockers.extend(
+            readiness
+                .missing_gates()
+                .into_iter()
+                .map(EnablementBlocker::MissingGate),
+        );
+        EnablementDecision {
+            collection: collection.to_string(),
+            profile,
+            readiness,
+            recommendation,
+            blockers,
+        }
+    }
+}
+
+/// A collection accepted into the cold registry.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnabledColdCollection {
+    /// Collection name.
+    pub name: String,
+    /// Measured row count at enablement time.
+    pub rows: u64,
+    /// Measured cold/plain ratio at enablement time.
+    pub cold_over_plain: f64,
+}
+
+/// Per-collection cold enablement registry. This is the in-crate path that a
+/// later writer/domain/SQL integration can consult; it does not itself change
+/// SQLite or enable a live House collection.
+#[derive(Debug, Default)]
+pub struct ColdEnablement {
+    enabled: BTreeMap<String, EnabledColdCollection>,
+}
+
+impl ColdEnablement {
+    /// Empty registry.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Enable a collection only when its decision has no blockers.
+    pub fn enable(
+        &mut self,
+        decision: EnablementDecision,
+    ) -> Result<EnabledColdCollection, EnablementDecision> {
+        if !decision.can_enable() {
+            return Err(decision);
+        }
+        let record = EnabledColdCollection {
+            name: decision.collection.clone(),
+            rows: decision.profile.rows,
+            cold_over_plain: decision.profile.cold_over_plain,
+        };
+        self.enabled.insert(record.name.clone(), record.clone());
+        Ok(record)
+    }
+
+    /// Remove a collection from the registry.
+    pub fn disable(&mut self, collection: &str) -> Option<EnabledColdCollection> {
+        self.enabled.remove(collection)
+    }
+
+    /// Whether a collection is registered as enabled.
+    pub fn is_enabled(&self, collection: &str) -> bool {
+        self.enabled.contains_key(collection)
+    }
+
+    /// Enabled collection names in stable lexicographic order.
+    pub fn names(&self) -> Vec<String> {
+        self.enabled.keys().cloned().collect()
+    }
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+
+    #[test]
+    fn policy_thresholds_match_bench_recommendation() {
+        let policy = ColdPolicy::default();
+        assert_eq!(
+            policy.recommendation(CollectionProfile::new(72, 0.3866)),
+            ColdRecommendation::DoNotEnable
+        );
+        assert_eq!(
+            policy.recommendation(CollectionProfile::new(16_635, 0.8760)),
+            ColdRecommendation::Defer
+        );
+        assert_eq!(
+            policy.recommendation(CollectionProfile::new(23_589, 0.3383)),
+            ColdRecommendation::EnableCandidate
+        );
+        // The bench uses strict `< 1000` and `<= 0.875`.
+        assert_eq!(
+            policy.recommendation(CollectionProfile::new(999, 0.1)),
+            ColdRecommendation::DoNotEnable
+        );
+        assert_eq!(
+            policy.recommendation(CollectionProfile::new(1_000, 0.875)),
+            ColdRecommendation::EnableCandidate
+        );
+    }
+
+    #[test]
+    fn enablement_requires_every_readiness_gate() {
+        let policy = ColdPolicy::default();
+        let decision = policy.evaluate(
+            "window_events",
+            CollectionProfile::new(23_589, 0.3383),
+            CollectionReadiness::default(),
+        );
+        assert_eq!(
+            decision.recommendation(),
+            ColdRecommendation::EnableCandidate
+        );
+        assert!(!decision.can_enable());
+        assert_eq!(decision.blockers().len(), 4);
+        let codes: Vec<&str> = decision.blockers().iter().map(|b| b.code()).collect();
+        assert!(codes.contains(&"COLD_GATE_OPERATOR_MEASUREMENT"));
+        assert!(codes.contains(&"COLD_GATE_TYPED_SCHEMA"));
+        assert!(codes.contains(&"COLD_GATE_PAGE_COMPRESSION"));
+        assert!(codes.contains(&"COLD_GATE_SQL_READ_PATH"));
+
+        let mut registry = ColdEnablement::new();
+        let rejected = registry.enable(decision).unwrap_err();
+        assert!(!rejected.can_enable());
+        assert!(registry.names().is_empty());
+    }
+
+    #[test]
+    fn registry_accepts_only_a_ready_candidate() {
+        let policy = ColdPolicy::default();
+        let decision = policy.evaluate(
+            "window_events",
+            CollectionProfile::new(23_589, 0.3383),
+            CollectionReadiness::all_ready(),
+        );
+        assert!(decision.can_enable());
+
+        let mut registry = ColdEnablement::new();
+        let record = registry.enable(decision).unwrap();
+        assert_eq!(record.name, "window_events");
+        assert_eq!(record.rows, 23_589);
+        assert!(registry.is_enabled("window_events"));
+        assert_eq!(registry.names(), vec!["window_events".to_string()]);
+
+        let removed = registry.disable("window_events").unwrap();
+        assert_eq!(removed.cold_over_plain, 0.3383);
+        assert!(!registry.is_enabled("window_events"));
+    }
+
+    #[test]
+    fn defer_and_small_profiles_keep_policy_blockers() {
+        let policy = ColdPolicy::default();
+        let deferred = policy.evaluate(
+            "where_calls",
+            CollectionProfile::new(16_635, 0.8760),
+            CollectionReadiness::all_ready(),
+        );
+        assert_eq!(deferred.recommendation(), ColdRecommendation::Defer);
+        assert_eq!(deferred.blockers().len(), 1);
+        assert_eq!(deferred.blockers()[0].code(), "COLD_COMPRESSION_FLOOR");
+
+        let tiny = policy.evaluate(
+            "webui_latency",
+            CollectionProfile::new(72, 0.3866),
+            CollectionReadiness::all_ready(),
+        );
+        assert_eq!(tiny.recommendation(), ColdRecommendation::DoNotEnable);
+        assert_eq!(tiny.blockers().len(), 1);
+        assert_eq!(tiny.blockers()[0].code(), "COLD_BELOW_MIN_ROWS");
+    }
+
+    #[test]
+    fn documented_collection_catalog_matches_scorecard() {
+        assert_eq!(DOCUMENTED_COLLECTIONS.len(), 8);
+        for name in [
+            "continent",
+            "mcp_calls",
+            "where_calls",
+            "window_events",
+            "power_sample",
+            "power_bucket",
+            "webui_latency",
+            "agent_step",
+        ] {
+            assert!(DOCUMENTED_COLLECTIONS.contains(&name), "missing {name}");
+        }
     }
 }
 
@@ -1162,7 +1614,10 @@ mod tests {
             .collect();
         let segment = ColumnarSegment::seal(&text_schema(), &rows).unwrap();
         assert!(
-            matches!(segment.encoding(0), Some(Encoding::Rle) | Some(Encoding::Dictionary)),
+            matches!(
+                segment.encoding(0),
+                Some(Encoding::Rle) | Some(Encoding::Dictionary)
+            ),
             "column compresses, got {:?}",
             segment.encoding(0)
         );
@@ -1180,14 +1635,16 @@ mod tests {
             .collect();
         let run_segment = ColumnarSegment::seal(&schema, &runs).unwrap();
         assert!(
-            matches!(run_segment.encoding(0), Some(Encoding::Rle) | Some(Encoding::Dictionary)),
+            matches!(
+                run_segment.encoding(0),
+                Some(Encoding::Rle) | Some(Encoding::Dictionary)
+            ),
             "long runs compress, got {:?}",
             run_segment.encoding(0)
         );
 
-        let monotonic: Vec<Vec<ColumnValue>> = (0..300)
-            .map(|i| vec![ColumnValue::Int(i * 7)])
-            .collect();
+        let monotonic: Vec<Vec<ColumnValue>> =
+            (0..300).map(|i| vec![ColumnValue::Int(i * 7)]).collect();
         let mono_segment = ColumnarSegment::seal(&schema, &monotonic).unwrap();
         assert!(
             matches!(
@@ -1221,30 +1678,44 @@ mod tests {
 
         let mut scanned_segments = 0usize;
         let misses = segment
-            .scan(&[0], Some((0, &Predicate::Gt(ColumnValue::Int(100)))), Some(&mut scanned_segments))
+            .scan(
+                &[0],
+                Some((0, &Predicate::Gt(ColumnValue::Int(100)))),
+                Some(&mut scanned_segments),
+            )
             .unwrap();
         assert!(misses.is_empty());
         assert_eq!(scanned_segments, 0, "zone map prunes without decoding");
 
         let hits = segment
-            .scan(&[0], Some((0, &Predicate::Gt(ColumnValue::Int(12)))), Some(&mut scanned_segments))
+            .scan(
+                &[0],
+                Some((0, &Predicate::Gt(ColumnValue::Int(12)))),
+                Some(&mut scanned_segments),
+            )
             .unwrap();
         assert_eq!(scanned_segments, 1);
         assert_eq!(
             hits,
             vec![vec![ColumnValue::Int(20)], vec![ColumnValue::Int(15)]]
         );
-        let nulls = segment.scan(&[0], Some((0, &Predicate::IsNull)), None).unwrap();
+        let nulls = segment
+            .scan(&[0], Some((0, &Predicate::IsNull)), None)
+            .unwrap();
         assert_eq!(nulls.len(), 2);
     }
 
     #[test]
     fn projection_decodes_only_requested_columns() {
-        let rows: Vec<Vec<ColumnValue>> = (0..50).map(|i| row("k", i, i as f64, i % 2 == 0)).collect();
+        let rows: Vec<Vec<ColumnValue>> =
+            (0..50).map(|i| row("k", i, i as f64, i % 2 == 0)).collect();
         let segment = ColumnarSegment::seal(&text_schema(), &rows).unwrap();
         let scanned = segment.scan(&[1, 3], None, None).unwrap();
         assert_eq!(scanned.len(), 50);
-        assert_eq!(scanned[3], vec![ColumnValue::Int(3), ColumnValue::Bool(false)]);
+        assert_eq!(
+            scanned[3],
+            vec![ColumnValue::Int(3), ColumnValue::Bool(false)]
+        );
     }
 
     #[test]
@@ -1252,9 +1723,19 @@ mod tests {
         let rows: Vec<Vec<ColumnValue>> = (0..120)
             .map(|i| {
                 if i % 17 == 0 {
-                    vec![ColumnValue::Null, ColumnValue::Int(-3), ColumnValue::Float(2.5), ColumnValue::Bool(true)]
+                    vec![
+                        ColumnValue::Null,
+                        ColumnValue::Int(-3),
+                        ColumnValue::Float(2.5),
+                        ColumnValue::Bool(true),
+                    ]
                 } else {
-                    row(&format!("s{}", i % 3), i * 3 - 100, i as f64 * 0.5, i % 5 == 0)
+                    row(
+                        &format!("s{}", i % 3),
+                        i * 3 - 100,
+                        i as f64 * 0.5,
+                        i % 5 == 0,
+                    )
                 }
             })
             .collect();
@@ -1274,7 +1755,9 @@ mod tests {
         );
         assert!(ColumnarSegment::from_bytes(&bytes[..20]).is_err());
         assert_eq!(
-            ColumnarSegment::from_bytes(&bytes[..20]).unwrap_err().code(),
+            ColumnarSegment::from_bytes(&bytes[..20])
+                .unwrap_err()
+                .code(),
             "COLD_CORRUPT_SEGMENT"
         );
     }
@@ -1333,11 +1816,19 @@ mod tests {
             ColumnSchema::new("seq", ColumnKind::Int),
         ];
         let rows: Vec<Vec<ColumnValue>> = (0..2000)
-            .map(|i| vec![ColumnValue::Text("window_events".to_string()), ColumnValue::Int(i)])
+            .map(|i| {
+                vec![
+                    ColumnValue::Text("window_events".to_string()),
+                    ColumnValue::Int(i),
+                ]
+            })
             .collect();
         let segment = ColumnarSegment::seal(&schema, &rows).unwrap();
         assert!(
-            matches!(segment.encoding(0), Some(Encoding::Rle) | Some(Encoding::Dictionary)),
+            matches!(
+                segment.encoding(0),
+                Some(Encoding::Rle) | Some(Encoding::Dictionary)
+            ),
             "column compresses, got {:?}",
             segment.encoding(0)
         );

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8195 - jawnql-cold: add collection enablement policy
 - v0.1.8194 - jawnql(s4): add json_array_length parity
 - v0.1.8193 - jawnql slice 13: native program compiler (ProgramDef/ProgramStep) + golden parity (job 00000723 partial)
 - v0.1.8192 - utility: record the live F5 parity audit run on the real DB (F10)
