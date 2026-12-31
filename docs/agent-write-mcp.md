@@ -593,7 +593,10 @@ Write and patch results are the tool's JSON object (or stderr on a crash):
 changed write, `agent_write.pl` runs `agent_claim.pl write-guard`: the writing worktree must have
 an active claim linked to a live slice job (not done, not held by another agent/worktree/claim),
 otherwise the write is refused (`ok:false` / exit 1) and nothing is written; `.shots/` and
-gitignored files are exempt.`warnings` is the same list`warnings` is the same list `agent_write.pl` prints as `warning:` lines: the
+gitignored files are exempt. The guard's slice check narrows a sibling job with a live holder
+claim to the holder claim paths the job itself declares, rather than the board's broader path
+globs, so a wholesale board job whose holder works one file does not refuse a disjoint sibling
+write. `warnings` is the same list`warnings` is the same list `agent_write.pl` prints as `warning:` lines: the
 claim board's `warn` answer for every other worktree's active claim on the
 written file (its claim id, agent, task and goal, with the `jawnos_claim
 message --to <id>` command), ignoring the writing worktree's own claim; and
@@ -707,7 +710,9 @@ refusal names the allowance while requests remain. The scope answer names
 original time; `jawnos_land` passes the scope id, that original epoch, and the
 thread's survey summary (`McpSurvey::mcp_survey_summary`: lifetime turns and
 minutes, owner top-ups, declared intent) to `scripts/land_enqueue.pl`
-(`--task-scope`, `--task-original`, `--task-survey-*`, `--task-intent`). The enqueue
+(`--task-scope`, `--task-original`, `--task-survey-*`, `--task-intent`). A team leader's
+survey intent is `leader` (survey-exempt); `jawnos_land` passes `build` because
+`land_enqueue.pl` accepts only build or research. The enqueue
 snapshots the worktree's claim (id, start, task, paths, pulse count) into the ticket's
 optional `task` record. Callers that know the model speed pass `--task-model`,
 `--task-provider`, `--task-tokens-in`, `--task-tokens-out`, `--task-tokens-cached` and

@@ -90,7 +90,10 @@ worktree and paths the way `jawnos_write` names them:
 - **Writes require a claimed slice.** `agent_write.pl`, `jawnos_write`, `jawnos_patch` and `jawnos_cat` run
   `agent_claim.pl write-guard` before changing a file: the writing worktree must hold an active
   claim whose linked slice is not done and not held by another agent/worktree/claim, otherwise the
-  write is refused (exit 1) before anything is written. The Coding agent's own `write` and `patch`
+  write is refused (exit 1) before anything is written. The slice check narrows a sibling job
+  with a live holder claim to the holder claim paths the job itself declares, rather than its
+  broader board path globs, so a wholesale board job whose holder works one file does not
+  refuse a disjoint sibling write. The Coding agent's own `write` and `patch`
   verbs run the same guard (`lib/JawnOS/Manager/Part29.pm`); its `job` verb `take` first calls
   `agent_claim.pl claim --job N`, which runs the job guard (refusing a done job or one active for
   another agent/worktree/claim) and creates or refreshes the worktree claim with the job linked

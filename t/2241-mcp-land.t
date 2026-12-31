@@ -382,4 +382,28 @@ unlink "$tmp/land-enqueue.log";
 	like($log, qr/--task-intent build/, 'with the declared intent');
 }
 
+# --- a team leader scope lands as build (survey intent leader) --------------
+put_file("$WT/lib/Leader.txt", "leader\n");
+put_file("$tmp/.land-mode", "landed\n");
+unlink "$tmp/land-enqueue.log";
+{
+	make_path("$repo/.git/agent-claims/teams");
+	put_file("$repo/.git/agent-claims/teams/leadland.json", JSON::PP->new->utf8->encode({
+		id => 'leadland', leader => "mcp:zed/$S",
+		members => { "mcp:zed/$S" => { agent => "mcp:zed/$S", role => 'leader', status => 'joined' } },
+	}));
+	local $ENV{'JAWNOS_AGENT'} = 'zed';
+	my ($code, $msgs, $err) = run_mcp_steps($repo,
+		call(1, 'jawnos_privacy_scope', { id => $S }),
+		call(2, 'jawnos_land', { worktree => 'task', message => 'leader landing', scope => $S }),
+	);
+	unlink "$repo/.git/agent-claims/teams/leadland.json";
+	is($code, 0, 'leader land session exits 0') or diag("stderr: $err");
+	like(text($msgs->[0]), qr/status: leader/, 'the scope starts as a team leader') or diag(text($msgs->[0]));
+	is($msgs->[1]{result}{isError}, 0, 'the leader branch lands') or diag(text($msgs->[1]));
+	my $log = read_raw("$tmp/land-enqueue.log");
+	like($log, qr/--task-intent build\b/, 'a leader passes --task-intent build to land_enqueue');
+	unlike($log, qr/--task-intent leader\b/, 'land_enqueue never receives the leader intent');
+}
+
 done_testing();

@@ -3395,7 +3395,11 @@ sub call_land_tool {
 					push @task_args, '--task-survey-turns', $sum->{'turns'};
 					push @task_args, '--task-survey-minutes', $sum->{'minutes'};
 					push @task_args, '--task-survey-topups', $sum->{'topups'};
-					push @task_args, '--task-intent', $sum->{'intent'};
+					# A team leader's survey intent is 'leader'; land_enqueue accepts
+					# only build or research, so a leader lands as build.
+					my $intent = $sum->{'intent'};
+					$intent = 'build' unless defined $intent && $intent =~ /^(?:build|research)$/;
+					push @task_args, '--task-intent', $intent;
 				}
 			}
 		}

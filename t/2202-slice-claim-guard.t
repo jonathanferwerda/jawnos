@@ -601,6 +601,43 @@ is(JSON::PP->new->utf8->decode($out)->{action}, 'use', 'guard action is use for 
 is($rc, 1, 'explicit guard with an overlapping probe area refuses');
 is(JSON::PP->new->utf8->decode($out)->{action}, 'refuse', 'guard action is refuse for the overlapping probe');
 
+# 13b. A sibling job with a live holder claim covers only the holder claim
+# paths the job itself declares, not the board's broader path globs: a
+# wholesale job (lib/Whole/) whose holder works one narrow file does not
+# block a disjoint sibling write, while an overlapping holder claim still does.
+($rc) = git_in($repo, 'worktree', 'add', '-q', "$repo/.worktrees/wideone", '-b', 'agent/wideone');
+is($rc, 0, 'worktree wideone');
+($rc) = git_in($repo, 'worktree', 'add', '-q', "$repo/.worktrees/widetwo", '-b', 'agent/widetwo');
+is($rc, 0, 'worktree widetwo');
+my $wideone = "$repo/.worktrees/wideone";
+my $widetwo = "$repo/.worktrees/widetwo";
+($rc, $out, $err) = claim_cmd($wideone, 'claim', '--goal', 'miner alpha frobnicate',
+	'--paths', 'lib/Whole/Mine.pm', '--task', 'whole-dir-mine', '--agent', 'agent-mine');
+is($rc, 0, 'miner claim succeeds') or diag("$out$err");
+($rc, $out, $err) = claim_cmd($widetwo, 'claim', '--goal', 'holder beta quux',
+	'--paths', 'lib/Whole/Narrow.pm', '--task', 'whole-dir-holder', '--agent', 'agent-holder');
+is($rc, 0, 'narrow holder claim succeeds') or diag("$out$err");
+my ($holder_claim) = grep { ($_->{'worktree'} // '') eq $widetwo } map { json_file($_) } glob("$claims/*.json");
+ok($holder_claim && $holder_claim->{'job_id'}, 'holder claim links its slice');
+my $holder_job = $holder_claim ? $holder_claim->{'job_id'} : '';
+my $holder_job_path = "$jobs/$holder_job.json";
+my $holder_job_data = json_file($holder_job_path);
+$holder_job_data->{'paths'} = ['lib/Whole/'];
+put_file($holder_job_path, JSON::PP->new->utf8->pretty->encode($holder_job_data));
+($rc, $out, $err) = run_aw($wideone, "package Whole::Mine;\n1;\n", 'lib/Whole/Mine.pm');
+is($rc, 0, 'a sibling write is not blocked by the holder job broad board path') or diag("stderr: $err");
+my ($miner_claim) = grep { ($_->{'worktree'} // '') eq $wideone } map { json_file($_) } glob("$claims/*.json");
+my $miner_job = $miner_claim ? ($miner_claim->{'job_id'} // '') : '';
+ok(length $miner_job, 'miner claim links its slice');
+my $miner_job_data = json_file("$jobs/$miner_job.json");
+$miner_job_data->{'paths'} = ['lib/Whole/Mine.pm', 'lib/Whole/Narrow.pm'];
+put_file("$jobs/$miner_job.json", JSON::PP->new->utf8->pretty->encode($miner_job_data));
+($rc, $out) = job_cmd($wideone, 'guard', '--job', $miner_job, '--agent', 'agent-mine',
+	'--worktree', $wideone, '--claim', ($miner_claim ? $miner_claim->{'id'} : ''), '--json');
+is($rc, 1, 'a slice that really overlaps the holder claim path is still refused');
+my $mgd = eval { JSON::PP->new->utf8->decode($out) };
+is(ref $mgd eq 'HASH' ? $mgd->{action} : '', 'refuse', 'guard refusal names refuse');
+
 # 14. Sibling checkouts with no scripts/ of their own (junderground root and
 # *-worktrees worktree paths) get slice linking from the house jobs script
 # beside agent_claim.pl, on the sibling repo's own board.

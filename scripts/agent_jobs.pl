@@ -740,9 +740,25 @@ sub take_other_cover {
 			$holder_claim = $live_claim{$ocid};
 			next if $my_shared && $live_claim{$ocid}{'shared'};
 		}
+		# A job with a live holder claim covers only the paths that claim
+		# actually holds, not the job board's broader declared globs: a
+		# wholesale exec/ or scripts/ job whose holder works one narrow file
+		# must not refuse another slice on that board path.
+		my @job_paths_o = @{ $other->{'paths'} || [] };
+		my @other_paths = @job_paths_o;
+		if ($holder_claim && ref $holder_claim->{'paths'} eq 'ARRAY' && @{ $holder_claim->{'paths'} }) {
+			# Narrow to holder claim paths the job itself declares (a claim
+			# scoped within the job): a worktree's unrelated linked claim
+			# must not hide the job's declared coverage.
+			my @scoped = grep {
+				my $cp = $_;
+				scalar grep { job_path_matches($cp, $_) } @job_paths_o;
+			} @{ $holder_claim->{'paths'} };
+			@other_paths = @scoped if @scoped;
+		}
 		my @hit;
 		for my $a (@jpaths) {
-			for my $b (@{ $other->{'paths'} || [] }) {
+			for my $b (@other_paths) {
 				next unless job_path_matches($a, $b);
 				next if take_path_shared($a) && take_path_shared($b);
 				next if $holder_claim && norm_path($a) eq norm_path($b)
