@@ -275,4 +275,30 @@ is(scalar @{ subs::retrieval_filter_items(\@items, { visible_app => sub { $_[0] 
 	subs::jawnql_retrieval_service_set(undef);
 }
 
+# Index freshness signal: freshness => 1 reports each local index's watermark and
+# stale flag in the result without changing the query.
+{
+	local $subs::JAWNQL_RETRIEVAL_SERVICE;
+	local *subs::memory_index_report = sub { { ok => 1, chunks => 3, built_at => 10, source_watermark => 20 } };
+	local *subs::memory_index_due = sub { 1 };
+	local *subs::memory_index_source_watermark = sub { 30 };
+	local *subs::code_index_report = sub { { ok => 1, chunks => 5, commit => 'abc' } };
+	local *subs::code_index_due = sub { 0 };
+	local *subs::semantic_index_report = sub { { at => 40, model => 'm' } };
+	local *subs::semantic_index_due = sub { 0 };
+	subs::jawnql_retrieval_service_set(sub { return { ok => 1, backend => 'service', pointers => [] } });
+	my $plain = subs::retrieval_search('q');
+	ok(!exists $plain->{freshness}, 'freshness is absent unless requested');
+	my $r = subs::retrieval_search('q', freshness => 1);
+	ok($r->{ok}, 'the freshness search answers');
+	is($r->{freshness}{memory}{stale}, 1, 'a due memory index reports stale');
+	is($r->{freshness}{memory}{indexed_watermark}, 20, 'the memory indexed watermark is reported');
+	is($r->{freshness}{memory}{source_watermark}, 30, 'the memory source watermark is reported');
+	is($r->{freshness}{code}{stale}, 0, 'a current code index reports not stale');
+	is($r->{freshness}{code}{chunks}, 5, 'the code chunk count is reported');
+	is($r->{freshness}{semantic}{built_at}, 40, 'the semantic built_at is reported');
+	is($r->{freshness}{semantic}{model}, 'm', 'the semantic model is reported');
+	subs::jawnql_retrieval_service_set(undef);
+}
+
 done_testing();

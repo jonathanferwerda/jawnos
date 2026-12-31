@@ -543,7 +543,7 @@ sub retrieval_search {
 		my $key = lc(defined $name ? "$name" : '');
 		next unless $known{$key};
 		my %call = %opts;
-		delete @call{qw(indexes index limit recent_ms now hub deep)};
+		delete @call{qw(indexes index limit recent_ms now hub deep freshness)};
 		$call{'limit'} = $limit;
 		my $res = eval {
 			no strict 'refs';
@@ -573,7 +573,7 @@ sub retrieval_search {
 	my $hub_asked = 0;
 	if ($hub && ($opts{'deep'} || $withheld > 0 || @pointers < $limit)) {
 		my %hopt = %opts;
-		delete @hopt{qw(indexes index limit recent_ms now hub deep)};
+		delete @hopt{qw(indexes index limit recent_ms now hub deep freshness)};
 		$hopt{'limit'} = $limit;
 		my $answer = eval { $hub->('deep', $text, %hopt) };
 		$hub_asked = 1;
@@ -596,7 +596,39 @@ sub retrieval_search {
 			|| ($a->{'pointer'} // '') cmp ($b->{'pointer'} // '')
 	} @pointers;
 	@pointers = @pointers[ 0 .. $limit - 1 ] if @pointers > $limit;
-	return {
+	# Change-feed freshness signal for the local fallback (slice 11): when
+	# freshness => 1, report each local index's own watermark/due state so a
+	# consumer can tell a stale local index from a maintained native one.
+	# Never part of the query: the native bridge reports its own maintenance.
+	my %freshness;
+	if ($opts{'freshness'}) {
+		my $mrep = eval { &subs::memory_index_report(\%opts) } || {};
+		my $mdue = eval { &subs::memory_index_due(\%opts) };
+		$freshness{'memory'} = {
+			ok => (ref $mrep eq 'HASH' && ($mrep->{'chunks'} // 0) > 0) ? 1 : 0,
+			stale => $mdue ? 1 : 0,
+			built_at => 0 + ($mrep->{'built_at'} // 0),
+			indexed_watermark => 0 + ($mrep->{'source_watermark'} // 0),
+			source_watermark => 0 + (eval { &subs::memory_index_source_watermark(\%opts) } // 0),
+		};
+		my $crep = eval { &subs::code_index_report(\%opts) } || {};
+		my $cdue = eval { &subs::code_index_due(\%opts) };
+		$freshness{'code'} = {
+			ok => (ref $crep eq 'HASH' && $crep->{'ok'}) ? 1 : 0,
+			stale => $cdue ? 1 : 0,
+			chunks => 0 + ($crep->{'chunks'} // 0),
+			commit => ($crep->{'commit'} // ''),
+		};
+		my $srep = eval { &subs::semantic_index_report() } || {};
+		my $sd = eval { &subs::semantic_index_due() };
+		$freshness{'semantic'} = {
+			ok => (ref $srep eq 'HASH' && %$srep) ? 1 : 0,
+			stale => $sd ? 1 : 0,
+			built_at => 0 + ($srep->{'at'} // $srep->{'built_at'} // 0),
+			model => ($srep->{'model'} // ''),
+		};
+	}
+	my $out = {
 		ok => (@answered || $hub_asked ? 1 : 0),
 		indexes => \@answered,
 		pointers => \@pointers,
@@ -605,6 +637,8 @@ sub retrieval_search {
 		withheld => $withheld,
 		hub_asked => $hub_asked,
 	};
+	$out->{'freshness'} = \%freshness if $opts{'freshness'};
+	return $out;
 }
 
 1;

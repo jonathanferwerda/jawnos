@@ -621,6 +621,17 @@ assertions) pins the window, the hub call and the merge/dedupe/filter. The
 standalone index DB migration and change-feed freshness and the retrieval
 latency/memory scorecard row stay open.
 
+**Slice 11 retrieval freshness signal (2026-12-31, job 00000716, partial).**
+`retrieval_search` takes `freshness => 1` to report each local index's own
+maintenance state without changing the query: `memory` gives `ok`, `stale`
+(from `memory_index_due`), `built_at`, `indexed_watermark` and the current
+`source_watermark`; `code` gives `ok`, `stale` (from `code_index_due`),
+`chunks` and `commit`; `semantic` gives `ok`, `stale` (cadence due), `built_at`
+and `model`. The native bridge reports its own change-feed maintenance, so
+`freshness` is stripped from the bridge/seam call opts. `t/2295-jawnql-retrieval-seam.t`
+(85 assertions) pins the stub-driven freshness report; the standalone index DB
+migration/change-feed and the retrieval latency/memory scorecard row stay open.
+
 **Slice 13 FTS/vector persistence — `JawncodeFtsIndex` (2026-12-30, job 00000786,
 partial; branch `agent/jawnql-jawncode-fts`).**
 `engine/crates/jawnql-fts/src/jawncode_fts.rs` adds `JawncodeFtsIndex`, the
