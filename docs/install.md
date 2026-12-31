@@ -244,6 +244,23 @@ Before any default cutover, run the rollback drill (full procedure in `docs/jawn
 
 See `docs/jawnql.md` (slice 10, jobs 00000710 and 00000890).
 
+## SQLite runtime-dependency removal prep (slice 10)
+
+Runtime SQLite removal is the final slice-10 step and is gated on the default flip, which waits on the engine row-returning read dispatch and the `count(*)` lowering (`docs/jawnql.md`, slice 10; job 00000957). This is the prepared inventory the flip will drive to zero; the default and fallback stay SQLite until then, and every entry below must stay installed while they do.
+
+| Area | File | Entries to remove after the flip |
+| --- | --- | --- |
+| CI portable (Linux) | `.github/workflows/platform-p0.yml` | `Mojo::SQLite`, `Minion::Backend::SQLite` and `DBD::SQLite` CPAN modules; the `sqlite3` apt package; the `sqlite3 database/jawnos.db < database/schema.sql` seed step (replace with the jawnql seed/importer). |
+| CI test suite | `.github/workflows/test-suite.yml` | `libsqlite3-dev` and `sqlite3` packages; `Mojo::SQLite`, `Minion::Backend::SQLite` and `DBD::SQLite` CPAN modules; the `sqlite3` schema seed. |
+| CI Windows release | `.github/workflows/windows-release.yml` | `Mojo::SQLite`, `Minion::Backend::SQLite` and `DBD::SQLite` CPAN modules in the Strawberry Perl/test bundle. |
+| Windows installer | `installer/windows/install.ps1` (`installer/windows/README.md` seed note) | the `-MMojo::SQLite` and `-MDBD::SQLite` module checks; the first-run seed note that mentions `sqlite3`. |
+| Docs install lists | `docs/install.md` | `Mojo::SQLite`, `Minion::Backend::SQLite`, `sqlite3` and `libsqlite3-dev` entries in the Linux/Debian/Arch package lists. |
+| Runtime parts | `docs/runtime-parts.md` | the core boot set `sqlite3` (the Android/Termux runtime prefix is built from this list). |
+
+Not in this list by design: the jawnql importer/dual-read tools (`scripts/jawnql_*.pl`) and the read-only query client's SQLite fallback stay until the default flip; `docs/jawnql-sites.md` records the remaining `sqlite3` CLI sites (VACUUM, the doctor cross-version check, the on-phone `app_migrate.pl` path).
+
+Gate before removal: `perl scripts/jawnql_dualread.pl --live --require-jawnql` on the house read workload exits 0 with zero `jawnql_pending`/`mismatch`/`jawnql_error` (every query digest- or row-matched), the tested rollback drill (`--rollback-drill`) exits 0, and the scorecard budgets pass. Until then this section is the removal checklist, not a removal.
+
 ## Minion queue opt-in (jawnql backend, slice 9, job 00000888)
 
 Minion queues stay on SQLite (`~/.president/minion.db`) by default. To use the jawnql backend, set the setting `misc/minion_backend` to `jawnql` (or `JAWNOS_MINION_BACKEND=jawnql` for one process): `Archive.pm minion_grabber` then builds `Minion::Backend::JawnQL` in DB-backed mode over the local `jawnqld` Queue=11 socket. The socket is `misc/minion_jawnql_socket` or `JAWNQL_SOCKET`, else the daemon default (`$XDG_RUNTIME_DIR/jawnqld.sock`, else `~/.president/jawnqld.sock`). The DB-backed backend covers enqueue/dequeue/finish/fail/remove through the Queue opcode; `list_jobs`, `stats` and `retry_job` return `SVC_UNSUPPORTED` until their Queue bodies land (`docs/jawnql.md`, slice 9).
