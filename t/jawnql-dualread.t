@@ -1,9 +1,10 @@
-# tests-for: scripts/jawnql_dualread.pl
+# tests-for: scripts/jawnql_dualread.pl scripts/jawnql_dualread_adapter.pl t/fixtures/jawnql-dualread-queries.sql
 use strict;
 use warnings;
 use utf8;
 use Test::More;
 use File::Temp qw(tempdir);
+use IPC::Open2 qw(open2);
 use JSON::PP ();
 use DBI;
 use FindBin;
@@ -13,6 +14,22 @@ ok(-f $script, 'jawnql_dualread.pl exists');
 
 my $c = system($^X, '-c', $script);
 is($c >> 8, 0, 'perl -c jawnql_dualread.pl');
+
+my $adapter = "$FindBin::Bin/../scripts/jawnql_dualread_adapter.pl";
+ok(-f $adapter, 'jawnql_dualread_adapter.pl exists');
+my $ac = system($^X, '-c', $adapter);
+is($ac >> 8, 0, 'perl -c jawnql_dualread_adapter.pl');
+
+my $fixture = "$FindBin::Bin/fixtures/jawnql-dualread-queries.sql";
+ok(-f $fixture, 'house read workload fixture exists');
+{
+	open my $ffh, '<:encoding(UTF-8)', $fixture or die "fixture: $!";
+	local $/;
+	my $text = <$ffh>;
+	close $ffh;
+	like($text // '', qr/SELECT count\(\*\) FROM appointments/, 'fixture carries house read queries');
+	unlike($text // '', qr/\?/, 'fixture queries carry no bind placeholders');
+}
 
 my $dir  = tempdir(CLEANUP => 1, TMPDIR => 1);
 my $db   = "$dir/probe.db";
@@ -56,6 +73,57 @@ STUB
 open my $sfh, '>:encoding(UTF-8)', $stub or die "stub: $!";
 print {$sfh} $stub_code;
 close $sfh;
+
+# Stub jawnql engine CLI for the live adapter path (job 00000890): answers
+# --version and bench --help, and a single-query bench run with a synthetic
+# jawnql-bench/1 document. JAWNQL_STUB_BENCH_MODE=ok|pending|error and
+# JAWNQL_STUB_NO_BENCH=1 select the shape.
+my $jq_stub = "$dir/jawnql_stub.pl";
+my $jq_stub_code = "#!$^X\n" . <<'JQSTUB';
+use strict;
+use warnings;
+use JSON::PP;
+my @a = @ARGV;
+if (@a && $a[0] eq '--version') { print "jawnql 0.1.9999\n"; exit 0; }
+if ($a[0] && $a[0] eq 'bench' && $a[1] && $a[1] eq '--help') {
+	if ($ENV{JAWNQL_STUB_NO_BENCH}) { print STDERR "jawnql: unknown command 'bench'\n"; exit 2; }
+	print "jawnql bench --db PATH --queries FILE --profile NAME [--repeat N] [--writes N] [--json]\n";
+	exit 0;
+}
+if ($a[0] && $a[0] eq 'bench') {
+	my %f;
+	for (my $i = 1; $i < @a; $i++) {
+		$f{$a[$i]} = $a[$i + 1] if $a[$i] =~ /^--/ && defined $a[$i + 1] && $a[$i + 1] !~ /^--/;
+	}
+	my $qf = $f{'--queries'} or do { print STDERR "jawnql: bench needs --queries\n"; exit 2; };
+	open my $fh, '<', $qf or do { print STDERR "cannot read $qf\n"; exit 2; };
+	local $/;
+	my $doc = JSON::PP->new->decode(<$fh>);
+	close $fh;
+	my $sql = $doc->{profiles}{single}{queries}[0]{sql} // '';
+	my $mode = $ENV{JAWNQL_STUB_BENCH_MODE} // 'ok';
+	my $entry;
+	if ($mode eq 'pending') {
+		$entry = { kind => 'query', status => 'pending', pending_code => 'UNSUPPORTED',
+			pending_reason => "stub engine does not lower this shape: $sql" };
+	} elsif ($mode eq 'error') {
+		$entry = { kind => 'query', status => 'error', error_code => 'EXEC_FUNCTION', error => 'stub engine error' };
+	} else {
+		$entry = { kind => 'query', status => 'ok', rows => 2, result_sha256 => 'a' x 64 };
+	}
+	my $out = { schema => 'jawnql-bench/1', engine => 'jawnql', engine_version => '0.1.9999',
+		engine_path => 'stub jawnql-sql-parser -> jawnql-planner -> jawnql-exec',
+		queries => { q1 => $entry } };
+	print JSON::PP->new->canonical->encode($out), "\n";
+	exit 0;
+}
+print STDERR "jawnql stub: unsupported args\n";
+exit 2;
+JQSTUB
+open my $jqfh, '>:encoding(UTF-8)', $jq_stub or die "jq stub: $!";
+print {$jqfh} $jq_stub_code;
+close $jqfh;
+chmod 0755, $jq_stub or die "chmod $jq_stub: $!";
 
 my $json = JSON::PP->new;
 
@@ -128,5 +196,92 @@ is($j4->{results}[0]{status}, 'jawnql_error', 'status jawnql_error');
 my $r5 = "$dir/r5.json";
 my $e5 = run_harness(report => $r5, require => 1);
 isnt($e5, 0, 'require-jawnql while pending fails');
+
+sub run_live {
+	my (%a) = @_;
+	local $ENV{JAWNQL_STUB_BENCH_MODE} = $a{mode} // 'ok';
+	local $ENV{JAWNQL_STUB_NO_BENCH} = $a{no_bench} ? 1 : 0;
+	my @args = ($^X, $script,
+		'--sqlite-db', $db, '--queries', $qf,
+		'--live', '--jawnql-bin', $a{bin} // $jq_stub,
+		'--report', $a{report}, '--json');
+	push @args, '--require-jawnql' if $a{require};
+	push @args, '--jawnql-db', $a{db} if defined $a{db};
+	my $rc = system(@args);
+	return $rc >> 8;
+}
+
+# 6. live jawnql leg (job 00000890): the real adapter runs the engine bench
+#    query path over the copy; an engine-ok query is reported pending
+#    ROW_EXPORT_PENDING (row-returning read dispatch pending), never green.
+my $r6 = "$dir/r6.json";
+my $e6 = run_live(report => $r6, mode => 'ok');
+is($e6, 0, 'live pending row-export leg exits 0');
+my $j6 = read_report($r6);
+is($j6->{jawnql_leg}, 'ran', 'live leg ran');
+is($j6->{summary}{jawnql_pending}, 1, 'one live pending query');
+is($j6->{summary}{matched}, 0, 'no false match from a pending engine result');
+is($j6->{results}[0]{status}, 'jawnql_pending', 'live status jawnql_pending');
+is($j6->{results}[0]{pending_code}, 'ROW_EXPORT_PENDING', 'pending code names the pending row export');
+like($j6->{results}[0]{blocker} // '', qr/row-returning read dispatch is pending/, 'blocker names the pending read dispatch');
+is($j6->{results}[0]{rows}, 2, 'engine bench row count recorded');
+ok($j6->{results}[0]{result_sha256}, 'engine bench digest recorded');
+is($j6->{results}[0]{engine_version}, '0.1.9999', 'engine version recorded');
+ok(ref $j6->{blockers} eq 'ARRAY' && @{ $j6->{blockers} } == 1, 'blockers array records the pending blocker');
+is($j6->{blockers}[0]{code}, 'ROW_EXPORT_PENDING', 'blocker code recorded');
+
+# 7. engine shape pending: the engine's UNSUPPORTED code and reason are recorded.
+my $r7 = "$dir/r7.json";
+my $e7 = run_live(report => $r7, mode => 'pending');
+is($e7, 0, 'engine pending shape exits 0');
+my $j7 = read_report($r7);
+is($j7->{summary}{jawnql_pending}, 1, 'engine pending counted');
+is($j7->{results}[0]{pending_code}, 'UNSUPPORTED', 'engine pending code recorded');
+like($j7->{results}[0]{blocker} // '', qr/stub engine does not lower/, 'engine pending reason recorded');
+
+# 8. engine error: a real engine query error is still drift.
+my $r8 = "$dir/r8.json";
+my $e8 = run_live(report => $r8, mode => 'error');
+isnt($e8, 0, 'engine error exits nonzero');
+my $j8 = read_report($r8);
+is($j8->{summary}{jawnql_errors}, 1, 'engine error counted');
+is($j8->{results}[0]{status}, 'jawnql_error', 'status jawnql_error');
+like($j8->{results}[0]{jawnql_error} // '', qr/EXEC_FUNCTION/, 'engine error code recorded');
+
+# 9. --require-jawnql turns a pending live leg into a hard failure.
+my $r9 = "$dir/r9.json";
+my $e9 = run_live(report => $r9, mode => 'ok', require => 1);
+isnt($e9, 0, 'require-jawnql fails while the live leg is pending');
+
+# 10. older engine binary without the bench query path: recorded blocker.
+my $r10 = "$dir/r10.json";
+my $e10 = run_live(report => $r10, mode => 'ok', no_bench => 1);
+is($e10, 0, 'engine without a query path is a pending blocker, not drift');
+my $j10 = read_report($r10);
+is($j10->{results}[0]{pending_code}, 'ENGINE_QUERY_PATH_PENDING', 'missing bench subcommand names ENGINE_QUERY_PATH_PENDING');
+like($j10->{results}[0]{blocker} // '', qr/no SQL query path/, 'older-engine blocker names the missing query path');
+
+# 11. no engine binary: recorded blocker.
+my $r11 = "$dir/r11.json";
+my $e11 = run_live(report => $r11, mode => 'ok', bin => "$dir/no-such-jawnql");
+is($e11, 0, 'missing engine binary is a pending blocker, not drift');
+my $j11 = read_report($r11);
+is($j11->{results}[0]{pending_code}, 'ENGINE_UNAVAILABLE', 'missing binary names ENGINE_UNAVAILABLE');
+
+# 12. adapter protocol directly: one JSON line in, one JSON line out.
+{
+	local $ENV{JAWNQL_STUB_BENCH_MODE} = 'ok';
+	my ($out, $in);
+	my $pid = open2($out, $in, $^X, $adapter, '--jawnql-bin', $jq_stub, '--jawnql-db', $db);
+	print {$in} JSON::PP->new->encode({ sql => 'SELECT id FROM dualread_probe' }), "\n";
+	close $in;
+	my $line = <$out>;
+	close $out;
+	waitpid $pid, 0;
+	my $resp = $json->decode($line // '');
+	ok($resp->{pending}, 'adapter answers pending for an engine-ok query');
+	is($resp->{code}, 'ROW_EXPORT_PENDING', 'adapter pending code');
+	is($resp->{engine}{version}, '0.1.9999', 'adapter reports the engine version');
+}
 
 done_testing();

@@ -232,12 +232,15 @@ The jawnql encrypted engine is an opt-in shadow/cutover track. Through slice 10 
 
 Before any default cutover, run the rollback drill (full procedure in `docs/jawnql.md`, slice 10 dual-read section):
 
-1. Keep a sealed SQLite backup and a verified migration bundle (`perl scripts/jawnql_import_sqlite.pl --verify --dest DIR`); do not remove SQLite before the drill passes.
-2. Enable the `database_engine=jawnql` opt-in only for a shadow/non-default profile. The dual-read comparison (`scripts/jawnql_dualread.pl`, `t/jawnql-dualread.t`) reports per-query SQLite-vs-jawnql mismatches and skips the jawnql side until the importer/engine read path lands.
-3. Roll back by disabling the opt-in (engine selection returns to the SQLite default), restarting (`perl scripts/restart.pl`), and confirming the Manager and storage reads serve from SQLite with no data loss.
-4. Re-run the read workload / dual-read check on SQLite; retain the sealed `.enc` backup and the `jawnql-import-sqlite/1` bundle as recovery copies.
+1. Keep SQLite the default and keep a sealed SQLite backup plus a verified migration bundle: build the bundle with `perl scripts/jawnql_import_sqlite.pl --source database/jawnos.db --dest DIR` and verify it with `--verify --source database/jawnos.db --dest DIR`; do not remove SQLite before the drill passes. Run the shadow comparison on a copy, never on the live SQLite file.
+2. Run the live dual-read shadow against a copy (the jawnql leg is enabled through `scripts/jawnql_dualread_adapter.pl`):
+   `perl scripts/jawnql_dualread.pl --sqlite-db COPY --queries t/fixtures/jawnql-dualread-queries.sql --live --jawnql-bin engine/target/release/jawnql --json --report REPORT`
+   plus `perl scripts/run_tests.pl t/jawnql-dualread.t`. Every `mismatch`, `jawnql_error` or `sqlite_error` is a cutover blocker; every `jawnql_pending` records its blocker (`ROW_EXPORT_PENDING` while the row-returning read dispatch is pending, `PLAN_LOWER_UNSUPPORTED` for shapes the engine cannot lower, `ENGINE_*` when the engine binary/bench path is absent). Add `--require-jawnql` to make any pending query fail the gate.
+3. Enable the `database_engine=jawnql` opt-in only for a shadow/non-default profile after the dual-read is green with no pending/mismatch/error (the exact opt-in key and read-dispatch location are finalised with the query/storage cutover).
+4. To roll back, disable the opt-in (engine selection returns to the SQLite default), restart with `perl scripts/restart.pl --reason "rollback: database_engine=sqlite"`, and confirm the Manager and storage reads serve from SQLite with no data loss.
+5. Re-run the read workload / dual-read check on SQLite; retain the sealed `.enc` backup and the `jawnql-import-sqlite/1` bundle as recovery copies until the drill passes on a copy.
 
-The exact opt-in setting key and read-dispatch path are finalised with the query/storage cutover; this section is updated in the same change. See `docs/jawnql.md` (slice 10, job 00000710).
+See `docs/jawnql.md` (slice 10, jobs 00000710 and 00000890).
 
 ## Minion queue opt-in (jawnql backend, slice 9, job 00000888)
 

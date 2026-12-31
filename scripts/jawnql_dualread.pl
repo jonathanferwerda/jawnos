@@ -7,6 +7,8 @@
 #   perl scripts/jawnql_dualread.pl --sqlite-db copy.db \
 #       --engine jawnql --jawnql-cmd 'perl scripts/some_jawnql_adapter.pl' \
 #       --report /tmp/dualread.json
+#   perl scripts/jawnql_dualread.pl --sqlite-db copy.db --live \
+#       --queries t/fixtures/jawnql-dualread-queries.sql --json --report /tmp/dualread.json
 #
 # Slice 10 keeps SQLite as the source of truth while the jawnql engine and the
 # database_engine=jawnql read dispatch land. The same read workload runs against
@@ -47,6 +49,7 @@ my %opt;
 my $ok = GetOptionsFromArray(\@ARGV, \%opt,
 	'sqlite-db=s', 'schema=s', 'queries=s',
 	'engine=s', 'jawnql-cmd=s', 'require-jawnql',
+	'live', 'jawnql-db=s', 'jawnql-bin=s', 'jawnql-adapter=s',
 	'json', 'report=s', 'verbose', 'help|h',
 );
 
@@ -59,6 +62,11 @@ usage: perl scripts/jawnql_dualread.pl [OPTIONS]
   --queries FILE      read workload, ;-separated SELECT statements (default: SELECT 1)
   --engine NAME       sqlite (default) or jawnql to enable the engine leg
   --jawnql-cmd CMD    external jawnql adapter for --engine jawnql (JSON stdin/stdout)
+  --live              enable the jawnql leg through scripts/jawnql_dualread_adapter.pl
+                      against --jawnql-db (default the --sqlite-db copy)
+  --jawnql-db PATH    SQLite copy/store the live jawnql adapter reads (implies --live)
+  --jawnql-bin PATH   jawnql engine binary for the live adapter (default JAWNQL_BIN/staged)
+  --jawnql-adapter PATH  live adapter script (default scripts/jawnql_dualread_adapter.pl)
   --require-jawnql    fail if the jawnql leg is pending/unavailable (future cutover gate)
   --json              print the report object as JSON
   --report PATH       also write the JSON report to PATH
@@ -89,6 +97,27 @@ my $as_json    = $opt{'json'} ? 1 : 0;
 my $verbose    = $opt{'verbose'} ? 1 : 0;
 my $json = JSON::PP->new->canonical->utf8;
 
+my $live       = ($opt{'live'} || (defined $opt{'jawnql-db'} && length $opt{'jawnql-db'})) ? 1 : 0;
+my $jq_db      = $opt{'jawnql-db'};
+my $jq_bin     = $opt{'jawnql-bin'};
+my $jq_adapter = $opt{'jawnql-adapter'} // "$FindBin::Bin/jawnql_dualread_adapter.pl";
+$engine = 'jawnql' if $live;
+
+sub shell_quote {
+	my ($s) = @_;
+	$s = '' unless defined $s;
+	$s =~ s/'/'\\''/g;
+	return "'$s'";
+}
+
+if ($live && !(defined $jawnql_cmd && length $jawnql_cmd)) {
+	my $copy = (defined $jq_db && length $jq_db) ? $jq_db : $db_path;
+	$jq_db = $copy;
+	my @cmd = ($^X, $jq_adapter, '--jawnql-db', $copy);
+	push @cmd, '--jawnql-bin', $jq_bin if defined $jq_bin && length $jq_bin;
+	$jawnql_cmd = join(' ', map { shell_quote($_) } @cmd);
+}
+
 sub infer_type {
 	my ($v) = @_;
 	return 'null' unless defined $v;
@@ -110,10 +139,12 @@ sub result_sha {
 sub split_queries {
 	my ($text) = @_;
 	my @out;
-	for my $chunk (split /;/, $text) {
+	# Strip whole-line comments before splitting on `;`, so a comment that names a
+	# semicolon (like the house workload header) cannot become a fake statement.
+	my $clean = join("\n", grep { !/^\s*--/ } split /\n/, $text);
+	for my $chunk (split /;/, $clean) {
 		my @lines;
 		for my $line (split /\n/, $chunk) {
-			next if $line =~ /^\s*--/;
 			push @lines, $line;
 		}
 		my $sql = join("\n", @lines);
@@ -239,11 +270,12 @@ my $pending_reason;
 if ($engine ne 'jawnql') {
 	$pending_reason = "engine=$engine (database_engine=jawnql read dispatch not enabled; slice 10 remainder)";
 } elsif (!$jawnql_enabled) {
-	$pending_reason = 'engine=jawnql but no --jawnql-cmd adapter (JawnOS::DB/read path pending)';
+	$pending_reason = 'engine=jawnql but no --jawnql-cmd/--live adapter (JawnOS::DB/read path pending)';
 }
 
-my ($sqlite_ok, $sqlite_errors, $jq_ran, $jq_match, $jq_mismatch, $jq_errors, $jq_skipped) = (0) x 7;
-my @results;
+my ($sqlite_ok, $sqlite_errors, $jq_ran, $jq_match, $jq_mismatch, $jq_errors, $jq_skipped, $jq_pending) = (0) x 8;
+my (@results, @blockers);
+my %blocker_seen;
 
 for my $i (0 .. $#queries) {
 	my $sql = $queries[$i];
@@ -264,7 +296,23 @@ for my $i (0 .. $#queries) {
 	if ($jawnql_enabled) {
 		$jq_ran++;
 		my $jq = run_jawnql($jawnql_cmd, $sql);
-		if (exists $jq->{error}) {
+		if ($jq->{pending}) {
+			# Live leg reached the jawnql engine but this query is blocked (an
+			# unsupported shape or the pending row-returning read dispatch): record
+			# the per-query status and blocker instead of calling it drift.
+			$jq_pending++;
+			$rec->{status} = 'jawnql_pending';
+			$rec->{pending_code} = $jq->{code} // 'PENDING';
+			$rec->{blocker} = $jq->{blocker} // $jq->{error} // 'jawnql leg blocked';
+			$rec->{jawnql_error} = $jq->{error} if defined $jq->{error};
+			$rec->{rows} = $jq->{rows} if defined $jq->{rows};
+			$rec->{result_sha256} = $jq->{result_sha256} if defined $jq->{result_sha256};
+			$rec->{engine_version} = $jq->{engine_version} if defined $jq->{engine_version};
+			$rec->{engine_path} = $jq->{engine_path} if defined $jq->{engine_path};
+			my $key = $rec->{pending_code} . '|' . $rec->{blocker};
+			push @blockers, { query => $rec->{id}, code => $rec->{pending_code}, message => $rec->{blocker} }
+				unless $blocker_seen{$key}++;
+		} elsif (exists $jq->{error}) {
 			# SQLite succeeded, so an engine/adapter error is a reported mismatch, not parity.
 			$jq_errors++;
 			$rec->{status} = 'jawnql_error';
@@ -311,7 +359,9 @@ my $report = {
 		mismatched => $jq_mismatch,
 		jawnql_errors => $jq_errors,
 		jawnql_skipped => $jq_skipped,
+		jawnql_pending => $jq_pending,
 	},
+	blockers => \@blockers,
 	results => \@results,
 };
 
@@ -325,12 +375,16 @@ if (defined $opt{report} && length $opt{report}) {
 unless ($as_json) {
 	print "jawnql dual-read: $sqlite_ok sqlite ok, $sqlite_errors errors; ";
 	if ($jawnql_enabled) {
-		print "jawnql $jq_match match / $jq_mismatch mismatch / $jq_errors error across $jq_ran\n";
+		print "jawnql $jq_match match / $jq_mismatch mismatch / $jq_errors error / $jq_pending pending across $jq_ran\n";
 	} else {
 		print "jawnql leg $leg_status ($jq_skipped pending) - $pending_reason\n";
 	}
 	for my $rec (@results) {
-		next if $rec->{status} eq 'ok' || $rec->{status} eq 'match' || $rec->{status} eq 'jawnql_pending';
+		next if $rec->{status} eq 'ok' || $rec->{status} eq 'match';
+		if ($rec->{status} eq 'jawnql_pending') {
+			print "  [$rec->{id}] jawnql_pending ($rec->{pending_code}): " . ($rec->{blocker} // '') . "\n";
+			next;
+		}
 		print "  [$rec->{id}] $rec->{status}: " . ($rec->{first_diff} || $rec->{error} || $rec->{jawnql_error} || '') . "\n";
 	}
 } else {
@@ -340,6 +394,9 @@ unless ($as_json) {
 my $drift = ($sqlite_errors || $jq_mismatch || $jq_errors) ? 1 : 0;
 if ($require_jq && !$jawnql_enabled) {
 	print STDERR "jawnql_dualread: --require-jawnql but the jawnql leg is unavailable: $pending_reason\n";
+	$drift = 1;
+} elsif ($require_jq && ($jq_pending || $jq_skipped)) {
+	print STDERR "jawnql_dualread: --require-jawnql but $jq_pending pending / $jq_skipped skipped jawnql query/queries are blocked\n";
 	$drift = 1;
 }
 exit($drift ? 1 : 0);

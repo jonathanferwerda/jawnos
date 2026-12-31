@@ -3,6 +3,10 @@
 Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 (`v<version> - ...`) mark the points where `VERSION` was bumped.
 
+## 2026-12-31
+
+- v0.1.8177 - jawnql s10: live dual-read adapter + rollback drill runbook (job 00000890)
+
 ## 2026-12-30
 
 - v0.1.8176 - A4.13 form controls: resolve :focus/:focus-visible/:focus-within from the live DOM snapshot, paint a UA focus ring and a caret in the focused control (job 00000886 remainder; host preedit end to end still open)
