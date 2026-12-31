@@ -309,6 +309,26 @@ const QUEUE_ASSISTANTS: &str = "minion_assistants";
 pub struct MemoryHandler {
     rows: BTreeMap<(String, String), Vec<u8>>,
     next_commit: u64,
+    jawncode: crate::jawncode::JawncodeIndex,
+    jawncode_fts: jawnql_fts::jawncode_fts::JawncodeFtsIndex,
+}
+
+/// Run one `Opcode::Jawncode` lookup body over a capability index and its
+/// native FTS/vector index: the Guide/voice one-call best-capability lookup.
+fn jawncode_lookup_body(
+    index: &crate::jawncode::JawncodeIndex,
+    fts: &jawnql_fts::jawncode_fts::JawncodeFtsIndex,
+    payload: &[u8],
+) -> Result<Vec<u8>, ServiceError> {
+    let request = crate::jawncode_wire::decode_jawncode_lookup(payload)?;
+    let hit = index.lookup_best_native(
+        fts,
+        &request.query,
+        request.surface.as_deref(),
+        request.app.as_deref(),
+        request.vector.as_deref(),
+    );
+    Ok(crate::jawncode_wire::encode_jawncode_reply(hit.as_ref()))
 }
 
 impl MemoryHandler {
@@ -330,6 +350,35 @@ impl MemoryHandler {
     /// Read one row directly (tests).
     pub fn row(&self, table: &str, key: &str) -> Option<&Vec<u8>> {
         self.rows.get(&(table.to_string(), key.to_string()))
+    }
+
+    /// Seed the native jawncode index from registry source text (the
+    /// `perl/gb` registry spelling); returns the compiled capability count.
+    pub fn jawncode_add_source(&mut self, source: &str) -> Result<usize, ServiceError> {
+        let count = self
+            .jawncode
+            .add_source(source)
+            .map_err(|e| ServiceError::Handler(e.to_string()))?;
+        self.jawncode.sync_native(&mut self.jawncode_fts);
+        Ok(count)
+    }
+
+    /// Import a JSONL batch of capability rows (the change-feed/emitter
+    /// spelling) into the registry and the native FTS/vector index.
+    pub fn jawncode_apply_jsonl(&mut self, text: &str) -> Result<usize, ServiceError> {
+        self.jawncode
+            .apply_jsonl_native(text, &mut self.jawncode_fts)
+            .map_err(|e| ServiceError::Handler(e.to_string()))
+    }
+
+    /// Remove a capability from the registry and the native index.
+    pub fn jawncode_remove(&mut self, name: &str) -> bool {
+        self.jawncode.remove_native(name, &mut self.jawncode_fts)
+    }
+
+    /// The service-boundary capability index (read-only).
+    pub fn jawncode_index(&self) -> &crate::jawncode::JawncodeIndex {
+        &self.jawncode
     }
 }
 
@@ -368,6 +417,10 @@ impl ServiceHandler for MemoryHandler {
             wakeups: 0,
         }
     }
+
+    fn jawncode(&mut self, payload: &[u8]) -> Result<Vec<u8>, ServiceError> {
+        jawncode_lookup_body(&self.jawncode, &self.jawncode_fts, payload)
+    }
 }
 
 /// The storage-backed embedded handler: the durable MVCC store behind the
@@ -381,6 +434,8 @@ pub struct DurableHandler {
     house_key: jawnql_crypto::HouseKey,
     queries: u64,
     commits: u64,
+    jawncode: crate::jawncode::JawncodeIndex,
+    jawncode_fts: jawnql_fts::jawncode_fts::JawncodeFtsIndex,
 }
 
 impl fmt::Debug for DurableHandler {
@@ -409,6 +464,8 @@ impl DurableHandler {
             house_key,
             queries: 0,
             commits: 0,
+            jawncode: crate::jawncode::JawncodeIndex::new(),
+            jawncode_fts: jawnql_fts::jawncode_fts::JawncodeFtsIndex::new(),
         })
     }
 
@@ -429,6 +486,35 @@ impl DurableHandler {
     /// The underlying durable store (read-only).
     pub fn store(&self) -> &DurableTxnStore {
         &self.store
+    }
+
+    /// Seed the native jawncode index from registry source text (the
+    /// `perl/gb` registry spelling); returns the compiled capability count.
+    pub fn jawncode_add_source(&mut self, source: &str) -> Result<usize, ServiceError> {
+        let count = self
+            .jawncode
+            .add_source(source)
+            .map_err(|e| ServiceError::Handler(e.to_string()))?;
+        self.jawncode.sync_native(&mut self.jawncode_fts);
+        Ok(count)
+    }
+
+    /// Import a JSONL batch of capability rows (the change-feed/emitter
+    /// spelling) into the registry and the native FTS/vector index.
+    pub fn jawncode_apply_jsonl(&mut self, text: &str) -> Result<usize, ServiceError> {
+        self.jawncode
+            .apply_jsonl_native(text, &mut self.jawncode_fts)
+            .map_err(|e| ServiceError::Handler(e.to_string()))
+    }
+
+    /// Remove a capability from the registry and the native index.
+    pub fn jawncode_remove(&mut self, name: &str) -> bool {
+        self.jawncode.remove_native(name, &mut self.jawncode_fts)
+    }
+
+    /// The service-boundary capability index (read-only).
+    pub fn jawncode_index(&self) -> &crate::jawncode::JawncodeIndex {
+        &self.jawncode
     }
 
     /// The underlying durable store (mutable).
@@ -871,6 +957,10 @@ impl ServiceHandler for DurableHandler {
         }
     }
 
+    fn jawncode(&mut self, payload: &[u8]) -> Result<Vec<u8>, ServiceError> {
+        jawncode_lookup_body(&self.jawncode, &self.jawncode_fts, payload)
+    }
+
     fn commit(&mut self, payload: &[u8]) -> Result<u64, ServiceError> {
         let (table, key, value) = match decode_request(payload)? {
             Request::Put { table, key, value } => (table, key, Some(value)),
@@ -1091,6 +1181,94 @@ mod tests {
         assert_eq!(decode_value(&reply.payload).unwrap(), None);
         assert_eq!(core.status().queries, 2);
         assert_eq!(core.status().commits, 2);
+    }
+
+    #[test]
+    fn jawncode_opcode_serves_the_one_call_lookup_through_the_core() {
+        const SOURCE: &str = r#"
+(define-capability (mailbox_count_threads)
+  (words "count threads in a folder")
+  (desc "count threads in a folder")
+  (effect :read)
+  (group :comms)
+  (route "/manager/mailbox/count")
+  (method "get")
+  (surfaces :voice :guide)
+  (returns "the count, spoken")
+  (does (app "mailbox" "count_threads" (folder $folder)))
+  (slots (folder string "which folder" required "which folder"))
+)
+"#;
+        let mut core = ServiceCore::new(MemoryHandler::new(), 13);
+        assert_eq!(core.handler_mut().jawncode_add_source(SOURCE).unwrap(), 1);
+        let (session, token) = hello(&mut core);
+
+        let mut request = crate::jawncode_wire::JawncodeLookupRequest::new("how many threads in my inbox");
+        request.surface = Some("voice".into());
+        let reply = core
+            .handle(&Frame::new(
+                Opcode::Jawncode,
+                2,
+                authenticated_body(
+                    session,
+                    &token,
+                    &crate::jawncode_wire::encode_jawncode_lookup(&request),
+                ),
+            ))
+            .unwrap();
+        assert_eq!(reply.opcode, Opcode::Result);
+        let hit = crate::jawncode_wire::decode_jawncode_reply(&reply.payload)
+            .unwrap()
+            .expect("a capability hit");
+        assert_eq!(hit.name, "mailbox_count_threads");
+        assert!(hit.canonical.contains("mailbox_count_threads"));
+        assert!(!hit.ir.is_empty());
+
+        // A filter that matches nothing answers found=0, not an error.
+        let mut none = crate::jawncode_wire::JawncodeLookupRequest::new("threads");
+        none.app = Some("notes".into());
+        let reply = core
+            .handle(&Frame::new(
+                Opcode::Jawncode,
+                3,
+                authenticated_body(
+                    session,
+                    &token,
+                    &crate::jawncode_wire::encode_jawncode_lookup(&none),
+                ),
+            ))
+            .unwrap();
+        assert_eq!(reply.opcode, Opcode::Result);
+        assert!(crate::jawncode_wire::decode_jawncode_reply(&reply.payload)
+            .unwrap()
+            .is_none());
+
+        // The change-feed delete reaches the native index.
+        assert!(core.handler_mut().jawncode_remove("mailbox_count_threads"));
+        let reply = core
+            .handle(&Frame::new(
+                Opcode::Jawncode,
+                4,
+                authenticated_body(
+                    session,
+                    &token,
+                    &crate::jawncode_wire::encode_jawncode_lookup(&request),
+                ),
+            ))
+            .unwrap();
+        assert!(crate::jawncode_wire::decode_jawncode_reply(&reply.payload)
+            .unwrap()
+            .is_none());
+
+        // An unauthenticated frame is refused before the handler runs.
+        let denied = core
+            .handle(&Frame::new(
+                Opcode::Jawncode,
+                5,
+                crate::jawncode_wire::encode_jawncode_lookup(&request),
+            ))
+            .unwrap();
+        assert_eq!(denied.opcode, Opcode::Error);
     }
 
     #[test]

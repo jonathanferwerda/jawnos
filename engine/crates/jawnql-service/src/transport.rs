@@ -378,6 +378,22 @@ impl<S: Read + Write> Client<S> {
         Ok(Self::expect_result(reply)?.payload)
     }
 
+    /// Run a native jawncode one-call capability lookup (the Guide/voice
+    /// lookup): the best capability and its compiled plan over
+    /// `Opcode::Jawncode`.
+    pub fn jawncode_lookup(
+        &mut self,
+        session: u64,
+        token: &[u8],
+        request: &crate::jawncode_wire::JawncodeLookupRequest,
+    ) -> Result<Option<crate::jawncode_wire::JawncodeLookupReply>, TransportError> {
+        let body = crate::jawncode_wire::encode_jawncode_lookup(request);
+        let (_, reply) = self.send(Opcode::Jawncode, authenticated_body(session, token, &body))?;
+        let payload = Self::expect_result(reply)?.payload;
+        crate::jawncode_wire::decode_jawncode_reply(&payload)
+            .map_err(|e| TransportError::Io(e.to_string()))
+    }
+
     /// Report a power change to the running daemon; returns the resolved
     /// cache policy after the foreground controller resized the adaptive cache
     /// and rewrote its state file.

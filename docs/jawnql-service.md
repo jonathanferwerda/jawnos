@@ -117,6 +117,7 @@ splits. Every reply echoes the request id.
 | `IrQuery` | 12 | request | Binary IR query plan envelope. |
 | `Peer` | 13 | request | Opaque signed peer envelope (`JQPEER1` bytes) proxied from the signed peer edge. |
 | `Power` | 14 | request | Report a runtime power change to the foreground controller; reply `[u64 cache_bytes][u8 maintenance_allowed][u8 interactive_compression]`. Body: `[u16 spec_len][utf8 power spec]` (`mains`/`ac`, `charging`, `battery`, `battery:<percent>`), using the `--power` spelling. Refused with `SVC_UNSUPPORTED` when the daemon has no foreground controller (started without `--state-file`). |
+| `Jawncode` | 15 | request | Native jawncode one-call capability lookup (best capability plus compiled plan); body `[u8 version=1][u8 op=1][u16 query_len][query][u8 flags][optional surface][optional app][optional f32 vector][u32 limit]`; reply `[u8 found]` or `[u8 1][u16 name_len][name][i64 score][u16 canonical_len][canonical][u16 ir_len][ir]`. See `engine/crates/jawnql-service/src/jawncode_wire.rs`. |
 
 Every request except `Hello` prefixes its body with `u64 session_id` and the
 16-byte token. A missing or wrong token is `SVC_UNAUTHORIZED`; a handler
@@ -208,6 +209,19 @@ These bodies are after the auth prefix.
   the Perl sync/peer process proxies frames to each peer's local `jawnqld`
   socket. No frame chunking in v1 (16 MiB payload cap; repl caps batches and
   oversized feed/outbox data stays in the durable segments).
+- **Jawncode (`Jawncode` opcode):** the Guide/voice one-call lookup: the best
+  capability for a natural-language query plus its compiled plan, served over
+  the native capability FTS/vector index (`jawncode_wire.rs`). Request
+  `[u8 version=1][u8 op=1][u16 query_len][query][u8 flags]` where bit 0/1/2
+  mean a surface filter / app filter / dense `f32` query vector follows,
+  then those optional fields and `[u32 limit]`. Reply `[u8 found]` (0 = no
+  capability scored) or `[u8 1][u16 name_len][name][i64 score]
+  [u16 canonical_len][canonical plan IR][u16 ir_len][row ir]`. Truncated,
+  unknown-version, unknown-op and trailing-garbage bodies are refused
+  (`SVC_BAD_FRAME` / `SVC_UNSUPPORTED`); `ServiceHandler::jawncode` has an
+  `SVC_UNSUPPORTED` default and `PeerHandler` forwards it. The embedded
+  handlers seed the registry from `perl/gb` source text or change-feed JSONL
+  (`jawncode_add_source`/`jawncode_apply_jsonl`/`jawncode_remove`).
 - **Power (`Power` opcode):** `[u16 spec_len][utf8 power spec]` using the
   `--power` spelling (`mains`/`ac`, `charging`, `battery`, `battery:<percent>`).
   The core calls the foreground controller: resizes the adaptive cache,

@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-service/ engine/crates/jawnql-service/src/lib.rs engine/crates/jawnql-service/src/peer.rs engine/crates/jawnql-ffi/src/lib.rs engine/crates/jawnql-ffi/Cargo.toml engine/crates/jawnql-service/src/jawncode.rs engine/crates/jawnql-service/src/jawncode_ir.rs
+# tests-for: engine/crates/jawnql-service/ engine/crates/jawnql-service/src/lib.rs engine/crates/jawnql-service/src/peer.rs engine/crates/jawnql-ffi/src/lib.rs engine/crates/jawnql-ffi/Cargo.toml engine/crates/jawnql-service/src/jawncode.rs engine/crates/jawnql-service/src/jawncode_ir.rs engine/crates/jawnql-service/src/jawncode_wire.rs
 # covers:    jawnql slice 6 part 1 (job 768, child of 706): length-prefixed
 #            binary framing with incremental decoding, per-process session
 #            tokens stored as hashes only, the ServiceHandler embedded-mode
@@ -48,6 +48,7 @@ like($ffi_lib, qr/pub extern "C" fn jawnql_ffi_doctor/, 'the FFI boundary expose
 like($ffi_lib, qr/decode_backup_report\(&report\)/, 'the FFI backup decodes the daemon report');
 like($ffi_lib, qr/decode_restore_report\(&report\)/, 'the FFI restore decodes the daemon report');
 my $transport = slurp("$crate/src/transport.rs");
+my $wire = slurp("$crate/src/jawncode_wire.rs");
 my $main = slurp("$crate/src/main.rs");
 my $daemon_test = "$crate/tests/daemon_cli.rs";
 ok(-f $daemon_test, 'the daemon integration test exists');
@@ -106,6 +107,18 @@ like($lib, qr/Peer = 13/, 'Peer opcode is defined');
 like($lib, qr/fn peer_envelope\(&mut self/, 'handler seam has a peer envelope default');
 like($lib, qr/fn queue\(&mut self, payload: &\[u8\]\)/, 'handler seam has a queue default');
 like($lib, qr/fn ir_query\(&mut self, payload: &\[u8\]\)/, 'handler seam has an IR query default');
+like($lib, qr/Jawncode = 15/, 'Jawncode opcode is defined');
+like($lib, qr/fn jawncode\(&mut self, payload: &\[u8\]\)/, 'handler seam has a jawncode default');
+like($lib, qr/pub mod jawncode_wire/, 'the jawncode wire module is wired');
+like($service_doc_text, qr/`Jawncode`/, 'the contract documents the Jawncode opcode');
+like($wire, qr/pub fn encode_jawncode_lookup/, 'the jawncode lookup body codec is public');
+like($wire, qr/pub fn decode_jawncode_lookup/, 'the jawncode lookup body decoder is public');
+like($wire, qr/pub fn encode_jawncode_reply/, 'the jawncode reply codec is public');
+like($wire, qr/pub fn decode_jawncode_reply/, 'the jawncode reply decoder is public');
+like($wire, qr/fn malformed_lookup_bodies_are_refused/, 'a crate test pins malformed lookup refusal');
+like($transport, qr/pub fn jawncode_lookup/, 'the transport client exposes the one-call lookup');
+like($peer, qr/fn jawncode\(&mut self, payload: &\[u8\]\)/, 'PeerHandler forwards the jawncode body');
+like($embedded, qr/fn jawncode_opcode_serves_the_one_call_lookup_through_the_core/, 'a test drives Jawncode=15 through ServiceCore');
 like($lib, qr/pub fn handler_mut/, 'the core exposes its handler for embedded tools');
 like($foreground, qr/pub struct ForegroundService/, 'foreground controller is public');
 like($foreground, qr/pub struct ForegroundState/, 'foreground state is public');

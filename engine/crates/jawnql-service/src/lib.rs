@@ -47,6 +47,8 @@ use std::path::PathBuf;
 pub mod jawncode;
 /// Native jawncode read lowering to the query IR (slice 13).
 pub mod jawncode_ir;
+/// Wire bodies for the service-boundary jawncode lookup (slice 13).
+pub mod jawncode_wire;
 #[cfg(feature = "service")]
 pub mod embedded;
 #[cfg(feature = "service")]
@@ -114,6 +116,8 @@ pub enum Opcode {
     Peer = 13,
     /// Runtime power report for the foreground controller.
     Power = 14,
+    /// Native jawncode one-call capability lookup (best capability plus plan).
+    Jawncode = 15,
 }
 
 impl Opcode {
@@ -133,6 +137,7 @@ impl Opcode {
             12 => Some(Opcode::IrQuery),
             13 => Some(Opcode::Peer),
             14 => Some(Opcode::Power),
+            15 => Some(Opcode::Jawncode),
             _ => None,
         }
     }
@@ -532,6 +537,15 @@ pub trait ServiceHandler {
         let _ = payload;
         Err(ServiceError::Unsupported(
             "IR query is not supported by this handler".to_string(),
+        ))
+    }
+    /// Run one native jawncode capability lookup body (see [`crate::jawncode_wire`]):
+    /// the best capability and its compiled plan. Handlers without a native
+    /// jawncode index refuse with `SVC_UNSUPPORTED`.
+    fn jawncode(&mut self, payload: &[u8]) -> Result<Vec<u8>, ServiceError> {
+        let _ = payload;
+        Err(ServiceError::Unsupported(
+            "jawncode lookup is not supported by this handler".to_string(),
         ))
     }
     /// Run one opaque signed peer envelope (JQPEER1 bytes) proxied from the
@@ -993,6 +1007,13 @@ impl<H: ServiceHandler> ServiceCore<H> {
             },
             Opcode::IrQuery => match self.authenticated_payload(frame) {
                 Ok((_, body)) => match self.handler.ir_query(&body) {
+                    Ok(reply) => Ok(Frame::new(Opcode::Result, frame.request_id, reply)),
+                    Err(error) => Ok(self.error_frame(frame.request_id, &error)),
+                },
+                Err(error) => Ok(self.error_frame(frame.request_id, &error)),
+            },
+            Opcode::Jawncode => match self.authenticated_payload(frame) {
+                Ok((_, body)) => match self.handler.jawncode(&body) {
                     Ok(reply) => Ok(Frame::new(Opcode::Result, frame.request_id, reply)),
                     Err(error) => Ok(self.error_frame(frame.request_id, &error)),
                 },

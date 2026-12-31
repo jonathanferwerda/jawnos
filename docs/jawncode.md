@@ -824,6 +824,22 @@ vector filters; `CapabilityRegistry::hit` returns a row's compiled plan by
 name. `jawnql-service` depends on `jawnql-fts` for that native index.
 Pinned by the crate tests and `t/jawnql-jawncode.t`.
 
+**Lookup opcode (job 00000723).** `jawnql-service` exposes the one-call
+lookup on the wire: `Opcode::Jawncode = 15` carries the
+`jawncode_wire` request `[u8 version=1][u8 op=1][u16 query_len][query][u8
+flags][surface][app][f32 vector][u32 limit]` and reply `[u8 found]` or `[u8
+1][name][i64 score][canonical plan IR][row ir]`. `ServiceHandler::jawncode`
+has an `SVC_UNSUPPORTED` default, `PeerHandler` forwards it, the transport
+client has `jawncode_lookup(request) -> Option<jawncode_wire::JawncodeLookupReply>`,
+and both embedded handlers (`MemoryHandler`/`DurableHandler`) seed the registry
+(`jawncode_add_source`/`jawncode_apply_jsonl`/`jawncode_remove`) and answer from
+`lookup_best_native` over the native index. Malformed bodies (truncated,
+unknown version/op/flags, trailing bytes) are refused with `SVC_BAD_FRAME` /
+`SVC_UNSUPPORTED`. Pinned by `jawncode_wire::tests`, the embedded handler test
+through `ServiceCore`, `t/jawnql-service.t`, and `docs/jawnql-service.md`; the
+daemon still starts with an empty registry (persisted store wiring and the
+Perl/AgentTools call sites remain).
+
 The same pipeline is pinned separately by
 `scripts/jawncode_emit_registry.pl`: the checked-in
 `perl/gb/app_actions.jawncode` is the input. It compiles to the canonical
