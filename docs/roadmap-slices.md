@@ -97,6 +97,9 @@ parent; pass `--allow-duplicate` to post anyway.
 - The modal lives beside `#ide_claims` in `templates/ide.html.ep`, not inside
   the 3-second board poll target (`public/js/manager/ide_agent.js`,
   `ideClaimsRefresh`), so a board swap never wipes an open job or its slice tree.
+  While open, `ideClaimDetailOpen` portals the overlay to `<body>` (carrying
+  `--ide-accent`), so a zoomed or clipped window contents cannot scale or crop
+  the card past the screen.
 - Switching pills paints a loading pane with a spinner at once
   (`ideModeLoadingPaint` in `public/js/manager/ide_agent.js`, styled in
   `templates/ide.html.ep`) while the window redraws. On a machine without the
@@ -141,7 +144,11 @@ read is added and the 3-second poll swap keeps it current.
   board payload) that has children or carries the `roadmap` label; a root job
   with no children is listed under the collapsed **other jobs** section.
 - Each project card shows a done / total count and percentage for its whole
-  subtree, a progress bar, and done, in progress and open counts. A project
+  subtree, a progress bar, and done, in progress and open counts. The domain
+  rolls each job's full subtree up before trimming the done tail from the live
+  payload (the newest 40 done jobs stay on the board), so the card and the
+  overall summary count every slice, not only the kept done tail; the rollup is
+  carried as each job's `progress` and the overall `job_progress`. A project
   whose subtree is all done reads Complete and sorts after the active ones;
   progress never depends on the root job's own status, so a roadmap root that
   stays open still shows completion.
@@ -203,8 +210,9 @@ read is added and the 3-second poll swap keeps it current.
   down), or by date, Newest or Oldest. A filter keeps the ancestor path of any
   matching slice. A done project shows only when the explicit Done or All chips
   are active.
-- The overall summary at the top totals every job on the board (done / total,
-  percentage, root jobs, in progress, open).
+- The overall summary at the top totals every job in the workboard (`job_progress`,
+  computed before the done tail is trimmed; done / total, percentage, root jobs,
+  in progress, open).
 ## Similar-job search (duplicate guard)
 
 `scripts/agent_jobs.pl similar --title/--body/--paths/--label/--task [--all]

@@ -2909,6 +2909,12 @@ function ideClaimDetailOpen(id, win) {
 	if (!id) { return; }
 	var box = ideClaimDetailBox(win);
 	if (!box.length) { return; }
+	// The card is fixed to the viewport; a zoomed or clipped window contents would
+	// scale and crop it, so the overlay lives on body while it is open.
+	if (box.parent()[0] !== document.body) {
+		$('body > #ide_claim_detail').not(box).remove();
+		box.appendTo(document.body);
+	}
 	var seq = ++ideClaimDetailSeq;
 	ideClaimDetailId = id;
 	ideClaimProposal = { id: id, slices: [] };
@@ -4258,7 +4264,7 @@ $(document).on('click', '.claim_job_thread_open', function (e) {
 $(document).on('click', '.claim_job_send_agent', function (e) {
 	e.preventDefault();
 	e.stopPropagation();
-	var box = $(this).closest('.wind').find('#ide_claim_detail');
+	var box = ideClaimDetailBox(this);
 	var panel = box.find('.claim_job_thread_panel');
 	var prompt = '';
 	if (panel.length && !panel.prop('hidden')) { prompt = panel.find('.claim_job_thread_text').val() || ''; }
@@ -4267,7 +4273,7 @@ $(document).on('click', '.claim_job_send_agent', function (e) {
 $(document).on('click', '.claim_job_prompt_agent', function (e) {
 	e.preventDefault();
 	e.stopPropagation();
-	var box = $(this).closest('.wind').find('#ide_claim_detail');
+	var box = ideClaimDetailBox(this);
 	var panel = box.find('.claim_job_thread_panel');
 	var prompt = '';
 	if (panel.length && !panel.prop('hidden')) { prompt = panel.find('.claim_job_thread_text').val() || ''; }

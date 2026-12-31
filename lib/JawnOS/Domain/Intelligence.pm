@@ -915,6 +915,54 @@ my $_claim_view = sub {
 			eta_factor_samples => (defined $j->{'eta_factor_samples'} && $j->{'eta_factor_samples'} =~ /^\d+$/ ? int($j->{'eta_factor_samples'}) : 0),
 		};
 	}
+	# Roll the full job tree up before the done tail is trimmed for display, so a
+	# project's progress (and the board total) counts every slice, not only the
+	# newest 40 done jobs. Each job carries its own subtree rollup.
+	my %job_by_id = map { ($_->{'id'} => $_) } grep { length($_->{'id'} // '') } @jobs;
+	my %job_kids;
+	for my $j (@jobs) {
+		my $p = $j->{'parent_id'} // '';
+		push @{ $job_kids{$p} }, $j if length $p && $job_by_id{$p};
+	}
+	my (%job_roll, %job_visiting);
+	my $job_rollup;
+	$job_rollup = sub {
+		my ($j) = @_;
+		my $id = $j->{'id'} // '';
+		return @{ $job_roll{$id} } if length($id) && $job_roll{$id};
+		return (0, 0, 0, 0) if length($id) && $job_visiting{$id};
+		$job_visiting{$id} = 1 if length $id;
+		my ($d, $a, $o, $t) = (0, 0, 0, 0);
+		for my $k ( @{ $job_kids{$id} || [] } ) {
+			my ($kd, $ka, $ko, $kt) = $job_rollup->($k);
+			$d += $kd; $a += $ka; $o += $ko; $t += $kt;
+		}
+		my $st = lc($j->{'status'} // 'open');
+		$d++ if $st eq 'done';
+		$a++ if $st ne 'done' && $st ne 'open';
+		$o++ if $st eq 'open';
+		$t++;
+		delete $job_visiting{$id} if length $id;
+		$job_roll{$id} = [ $d, $a, $o, $t ] if length $id;
+		return ($d, $a, $o, $t);
+	};
+	my ($job_all_done, $job_all_active, $job_all_open, $job_all_total) = (0, 0, 0, 0);
+	for my $j (@jobs) {
+		my ($d, $a, $o, $t) = $job_rollup->($j);
+		$j->{'progress'} = {
+			done => $d, active => $a, open => $o, total => $t,
+			pct => ($t > 0 ? int($d * 100 / $t + 0.5) : 0),
+		};
+		my $st = lc($j->{'status'} // 'open');
+		$job_all_done++ if $st eq 'done';
+		$job_all_active++ if $st ne 'done' && $st ne 'open';
+		$job_all_open++ if $st eq 'open';
+		$job_all_total++;
+	}
+	my $job_progress = {
+		done => $job_all_done, active => $job_all_active, open => $job_all_open, total => $job_all_total,
+		pct => ($job_all_total > 0 ? int($job_all_done * 100 / $job_all_total + 0.5) : 0),
+	};
 	# The whiteboard shows every active job and the newest completed ones; an
 	# unbounded done history would bloat the live board's payload and signature.
 	my @active_jobs = grep { ($_->{'status'} // 'open') ne 'done' } @jobs;
@@ -1117,6 +1165,7 @@ my $_claim_view = sub {
 		overlaps => \@overlaps,
 		worktrees => \@worktrees,
 		jobs => \@jobs,
+		job_progress => $job_progress,
 		eta_calibration => $eta_calibration,
 		teams => \@teams,
 		peasants => \@peasants,
@@ -1136,6 +1185,7 @@ my $_claim_view = sub {
 		overlaps => \@overlaps,
 		worktrees => \@worktrees,
 		jobs => \@jobs,
+		job_progress => $job_progress,
 		eta_calibration => $eta_calibration,
 		teams => \@teams,
 		peasants => \@peasants,

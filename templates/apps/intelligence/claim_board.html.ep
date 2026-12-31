@@ -117,6 +117,14 @@ foreach my $pid ( keys %prog_kids ) {
 	$prog_kids{$pid} = [ sort { (defined($a->{'order'}) ? $a->{'order'} : 999999) <=> (defined($b->{'order'}) ? $b->{'order'} : 999999) || ($a->{'id'} <=> $b->{'id'}) } @{ $prog_kids{$pid} } ];
 }
 my %prog_roll;
+# The domain rolls each job's full subtree up before trimming the done tail from
+# the payload, so a project's done/total counts every slice, not only the
+# newest 40 done jobs. Seed that rollup here; the template tree is the fallback.
+foreach my $jid ( keys %prog_by ) {
+	my $jp = $prog_by{$jid}{'progress'};
+	next unless ref $jp eq 'HASH';
+	$prog_roll{$jid} = [ int($jp->{'done'} || 0), int($jp->{'active'} || 0), int($jp->{'open'} || 0), int($jp->{'total'} || 0) ];
+}
 my %prog_visiting;
 my $prog_rollup;
 $prog_rollup = sub {
@@ -193,12 +201,20 @@ my @prog_singles = grep {
 		&& !( length($_->{'parent_id'} // '') && $prog_by{$_->{'parent_id'}} )
 } @prog_roots;
 my ($prog_all_done, $prog_all_active, $prog_all_open, $prog_all_total) = (0, 0, 0, 0);
-foreach my $pj ( values %prog_by ) {
-	my $st = lc($pj->{'status'} // 'open');
-	$prog_all_done++ if $st eq 'done';
-	$prog_all_active++ if $st ne 'done' && $st ne 'open';
-	$prog_all_open++ if $st eq 'open';
-	$prog_all_total++;
+my $jp_all = (ref $b->{'job_progress'} eq 'HASH') ? $b->{'job_progress'} : undef;
+if ($jp_all) {
+	$prog_all_done = int($jp_all->{'done'} || 0);
+	$prog_all_active = int($jp_all->{'active'} || 0);
+	$prog_all_open = int($jp_all->{'open'} || 0);
+	$prog_all_total = int($jp_all->{'total'} || 0);
+} else {
+	foreach my $pj ( values %prog_by ) {
+		my $st = lc($pj->{'status'} // 'open');
+		$prog_all_done++ if $st eq 'done';
+		$prog_all_active++ if $st ne 'done' && $st ne 'open';
+		$prog_all_open++ if $st eq 'open';
+		$prog_all_total++;
+	}
 }
 my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_total + 0.5) : 0; %>
 

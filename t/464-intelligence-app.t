@@ -295,6 +295,21 @@ like($board->{'jobs'}->[0]{'created_at'}, qr/^\d+$/, 'created_at is an epoch num
 	is($phases->{'jobs'}->[0]->{'status'}, 'planning', 'an in-progress phase is carried');
 	is($phases->{'jobs'}->[1]->{'status'}, 'done', 'a completed job is carried');
 	is($phases->{'jobs'}->[1]->{'completed_by'}, 'a', 'completed_by is carried');
+
+	# The done tail is trimmed for the live payload, but progress counts every slice.
+	my @done_kids = map {
+		{ id => sprintf('00000%03d', 100 + $_), title => "done kid $_", status => 'done', labels => [], parent_id => '00000090', claim_id => undef, claimed_by => 'a', completed_by => 'a' }
+	} (1 .. 45);
+	my $big = &subs::intelligence_claim_board(raw => { ttl => 100, jobs => [
+		{ id => '00000090', title => 'project', status => 'open', labels => [ 'roadmap' ], parent_id => undef, claim_id => undef, claimed_by => undef, completed_by => undef },
+		{ id => '00000091', title => 'open kid', status => 'open', labels => [], parent_id => '00000090', claim_id => undef, claimed_by => undef, completed_by => undef },
+		@done_kids,
+	] }, now => $now, ttl => 100);
+	is(scalar @{ $big->{'jobs'} }, 42, 'the done tail is still trimmed on the board');
+	is_deeply([ @{ $big->{'job_progress'} }{qw(done total)} ], [ 45, 47 ], 'the board total counts every done job, not only the kept tail');
+	is($big->{'job_progress'}->{'pct'}, 96, 'the board percentage is the actual done share');
+	my ($root) = grep { ($_->{'id'} // '') eq '00000090' } @{ $big->{'jobs'} };
+	is_deeply([ @{ $root->{'progress'} }{qw(done total pct)} ], [ 45, 47, 96 ], 'a project progress rollup counts all its slices');
 }
 
 # ---------------------------------------------------------------- role groups

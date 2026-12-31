@@ -335,6 +335,8 @@ like($js, qr/keydown[^\n]*wb_card\[data-job-detail\]/, 'a roadmap card is keyboa
 like($js, qr/claim_slice_open, \.claim_job_ancestor/, 'slice and ancestor rows open their own job');
 like($js, qr/\.claim_job_close/, 'the detail drawer has a close control');
 like($js, qr/#ide_claim_detail/, 'the drawer is a separate stable element');
+like($js, qr/appendTo\(document\.body\)/, 'the detail modal portals to body so a zoomed window does not crop it');
+like($ide, qr/#ide_claim_detail \{[^}]*--ide-accent/, 'the portaled modal carries the IDE accent');
 like($js, qr/function ideClaimDecompose/, 'Break into slices has one open function');
 like($js, qr/function ideClaimProposalAccept/, 'the proposal has one accept function');
 like($js, qr/function ideClaimProposalCancel/, 'the proposal has one cancel function');
