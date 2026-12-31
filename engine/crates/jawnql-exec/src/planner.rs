@@ -177,7 +177,7 @@ fn compile_node(plan: &PlanNode, ctx: &CompileCtx) -> Result<CompiledNode, ExecE
         PlanNode::Order { input, keys } => compile_order(input, keys, ctx),
         PlanNode::With { ctes, body } => compile_with(ctes, body, ctx),
         PlanNode::Values { columns, rows } => compile_values(columns, rows),
-        PlanNode::Pragma { name, args } => compile_pragma(name, args, ctx.catalog),
+        PlanNode::Pragma { name, args } => compile_pragma(name, args, ctx),
         PlanNode::Limit {
             input,
             limit,
@@ -472,22 +472,96 @@ fn table_pk_columns(catalog: &Catalog, table: &str) -> Vec<String> {
     keys
 }
 
-fn compile_pragma(name: &str, args: &[String], catalog: &Catalog) -> Result<CompiledNode, ExecError> {
+fn pragma_columns(name: &str) -> Option<&'static [&'static str]> {
+    match name {
+        "table_info" | "table_xinfo" => Some(&["cid", "name", "type", "notnull", "dflt_value", "pk"]),
+        "table_list" => Some(&["schema", "name", "type", "ncol", "wr", "strict"]),
+        "index_list" => Some(&["seq", "name", "unique", "origin", "partial"]),
+        "index_info" => Some(&["seqno", "cid", "name"]),
+        "foreign_key_list" => Some(&["id", "seq", "table", "from", "to", "on_update", "on_delete", "match"]),
+        _ => None,
+    }
+}
+
+fn collect_constraint_fk(
+    constraint: &TableConstraintDef,
+    keys: &mut Vec<(String, String, Option<String>, String, String)>,
+) {
+    match constraint {
+        TableConstraintDef::ForeignKey { columns, references } => {
+            for (seq, from) in columns.iter().enumerate() {
+                keys.push((
+                    references.table.clone(),
+                    from.clone(),
+                    references.columns.get(seq).cloned(),
+                    references.on_update.clone().unwrap_or_else(|| "NO ACTION".to_string()),
+                    references.on_delete.clone().unwrap_or_else(|| "NO ACTION".to_string()),
+                ));
+            }
+        }
+        TableConstraintDef::Named { inner, .. } => collect_constraint_fk(inner, keys),
+        _ => {}
+    }
+}
+
+fn pragma_result(
+    rows: Vec<Vec<Value>>,
+    columns: &[&str],
+) -> CompiledNode {
+    CompiledNode {
+        plan: Plan::Values {
+            rows,
+            width: columns.len(),
+        },
+        columns: columns.iter().map(|name| Some(name.to_string())).collect(),
+        computed: Vec::new(),
+        qualified: false,
+    }
+}
+
+fn compile_pragma(name: &str, args: &[PlanExpr], ctx: &CompileCtx) -> Result<CompiledNode, ExecError> {
+    let catalog = ctx.catalog;
+    let columns = pragma_columns(name)
+        .ok_or_else(|| ExecError::UnsupportedPlan(format!("PRAGMA {name}")))?;
+    if name == "table_list" {
+        let mut rows = Vec::new();
+        for definition in catalog.tables() {
+            let options = catalog.table_options(&definition.name);
+            rows.push(vec![
+                Value::Text("main".to_string()),
+                Value::Text(definition.name.clone()),
+                Value::Text("table".to_string()),
+                Value::Int(definition.columns.len() as i64),
+                Value::Int(u8::from(options.without_rowid) as i64),
+                Value::Int(u8::from(options.strict) as i64),
+            ]);
+        }
+        for view in catalog.views() {
+            rows.push(vec![
+                Value::Text("main".to_string()),
+                Value::Text(view.name.clone()),
+                Value::Text("view".to_string()),
+                Value::Int(view.columns.len() as i64),
+                Value::Int(0),
+                Value::Int(0),
+            ]);
+        }
+        return Ok(pragma_result(rows, columns));
+    }
+    let mut keyed: Vec<Vec<Value>> = Vec::new();
     match name {
         "table_info" | "table_xinfo" => {
-            let table = args.first().map(String::as_str).unwrap_or("");
-            let columns = ["cid", "name", "type", "notnull", "dflt_value", "pk"];
-            let mut rows = Vec::new();
-            if let Some(definition) = catalog.table(table) {
-                let primary = table_pk_columns(catalog, table);
+            for definition in catalog.tables() {
+                let primary = table_pk_columns(catalog, &definition.name);
                 for (idx, column) in definition.columns.iter().enumerate() {
-                    let meta = catalog.column_constraints(table, &column.name);
+                    let meta = catalog.column_constraints(&definition.name, &column.name);
                     let pk = match primary.iter().position(|key| key == &column.name) {
                         Some(position) => (position + 1) as i64,
                         None if meta.map(|meta| meta.primary_key).unwrap_or(false) => 1,
                         None => 0,
                     };
-                    rows.push(vec![
+                    keyed.push(vec![
+                        Value::Text(definition.name.clone()),
                         Value::Int(idx as i64),
                         Value::Text(column.name.clone()),
                         Value::Text(column.ty.clone()),
@@ -500,52 +574,108 @@ fn compile_pragma(name: &str, args: &[String], catalog: &Catalog) -> Result<Comp
                     ]);
                 }
             }
-            Ok(CompiledNode {
-                plan: Plan::Values {
-                    rows,
-                    width: columns.len(),
-                },
-                columns: columns.iter().map(|name| Some(name.to_string())).collect(),
-                computed: Vec::new(),
-                qualified: false,
-            })
         }
-        "table_list" => {
-            let columns = ["schema", "name", "type", "ncol", "wr", "strict"];
-            let mut rows = Vec::new();
+        "index_list" => {
             for definition in catalog.tables() {
-                let options = catalog.table_options(&definition.name);
-                rows.push(vec![
-                    Value::Text("main".to_string()),
-                    Value::Text(definition.name.clone()),
-                    Value::Text("table".to_string()),
-                    Value::Int(definition.columns.len() as i64),
-                    Value::Int(u8::from(options.without_rowid) as i64),
-                    Value::Int(u8::from(options.strict) as i64),
-                ]);
+                for (seq, index) in catalog.indexes_for(&definition.name).enumerate() {
+                    keyed.push(vec![
+                        Value::Text(definition.name.clone()),
+                        Value::Int(seq as i64),
+                        Value::Text(index.name.clone()),
+                        Value::Int(u8::from(index.kind == jawnql_planner::IndexKind::Unique) as i64),
+                        Value::Text("c".to_string()),
+                        Value::Int(u8::from(index.kind == jawnql_planner::IndexKind::Partial) as i64),
+                    ]);
+                }
             }
-            for view in catalog.views() {
-                rows.push(vec![
-                    Value::Text("main".to_string()),
-                    Value::Text(view.name.clone()),
-                    Value::Text("view".to_string()),
-                    Value::Int(view.columns.len() as i64),
-                    Value::Int(0),
-                    Value::Int(0),
-                ]);
-            }
-            Ok(CompiledNode {
-                plan: Plan::Values {
-                    rows,
-                    width: columns.len(),
-                },
-                columns: columns.iter().map(|name| Some(name.to_string())).collect(),
-                computed: Vec::new(),
-                qualified: false,
-            })
         }
-        other => Err(ExecError::UnsupportedPlan(format!("PRAGMA {other}"))),
+        "index_info" => {
+            for index in catalog.indexes() {
+                let definition = catalog.table(&index.table);
+                for (seqno, key) in index.columns.iter().enumerate() {
+                    let cid = definition
+                        .and_then(|definition| definition.columns.iter().position(|column| &column.name == key))
+                        .map(|position| position as i64)
+                        .unwrap_or(-1);
+                    keyed.push(vec![
+                        Value::Text(index.name.clone()),
+                        Value::Int(seqno as i64),
+                        Value::Int(cid),
+                        Value::Text(key.clone()),
+                    ]);
+                }
+            }
+        }
+        "foreign_key_list" => {
+            for definition in catalog.tables() {
+                let mut fks: Vec<(String, String, Option<String>, String, String)> = Vec::new();
+                for column in &definition.columns {
+                    if let Some(meta) = catalog.column_constraints(&definition.name, &column.name) {
+                        if let Some(reference) = &meta.references {
+                            fks.push((
+                                reference.table.clone(),
+                                column.name.clone(),
+                                reference.columns.first().cloned(),
+                                reference.on_update.clone().unwrap_or_else(|| "NO ACTION".to_string()),
+                                reference.on_delete.clone().unwrap_or_else(|| "NO ACTION".to_string()),
+                            ));
+                        }
+                    }
+                }
+                for constraint in catalog.table_constraints(&definition.name) {
+                    collect_constraint_fk(constraint, &mut fks);
+                }
+                let mut id = 0i64;
+                for (ref_table, from, to, on_update, on_delete) in fks {
+                    keyed.push(vec![
+                        Value::Text(definition.name.clone()),
+                        Value::Int(id),
+                        Value::Int(0),
+                        Value::Text(ref_table),
+                        Value::Text(from),
+                        match to {
+                            Some(column) => Value::Text(column),
+                            None => Value::Null,
+                        },
+                        Value::Text(on_update),
+                        Value::Text(on_delete),
+                        Value::Text("NONE".to_string()),
+                    ]);
+                    id += 1;
+                }
+            }
+        }
+        _ => unreachable!(),
     }
+    let arg = args
+        .first()
+        .ok_or_else(|| ExecError::UnsupportedPlan(format!("PRAGMA {name} needs one argument")))?;
+    let arg_scope = Scope {
+        columns: &[],
+        computed: &[],
+    };
+    let arg_expr = compile_expr_in(arg, &arg_scope, ctx)?;
+    let width = columns.len() + 1;
+    let exprs = (0..columns.len()).map(|idx| Expr::Column(idx + 1)).collect();
+    Ok(CompiledNode {
+        plan: Plan::Project {
+            input: Box::new(Plan::Filter {
+                input: Box::new(Plan::Values {
+                    rows: keyed,
+                    width,
+                }),
+                predicate: Expr::Binary(
+                    Box::new(Expr::Column(0)),
+                    BinOp::Eq,
+                    Box::new(arg_expr),
+                ),
+            }),
+            exprs,
+        },
+        columns: columns.iter().map(|name| Some(name.to_string())).collect(),
+        computed: Vec::new(),
+        qualified: false,
+    })
 }
 
 fn plan_uses_rowid(plan: &PlanNode) -> bool {
@@ -2177,5 +2307,91 @@ mod tests {
             ),
             vec![vec![t("amy"), Value::Int(52)]]
         );
+    }
+
+    #[test]
+    fn table_valued_pragma_functions_and_index_shims_execute() {
+        let mut catalog = Catalog::new();
+        ddl(&mut catalog, "create table parent (id integer primary key, code text unique)");
+        ddl(
+            &mut catalog,
+            "create table child (id integer primary key, parent_id integer references parent(id) on delete cascade, name text, unique(name))",
+        );
+        ddl(&mut catalog, "create index child_parent on child(parent_id)");
+        ddl(&mut catalog, "create index child_name_partial on child(name) where name is not null");
+
+        let rows = run_sql(
+            "select cid, name, type, notnull, pk from pragma_table_info('child') order by cid",
+            &catalog,
+            &[],
+        );
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0][1], t("id"));
+        assert_eq!(rows[0][4], Value::Int(1));
+        assert_eq!(rows[1][1], t("parent_id"));
+        assert_eq!(rows[2][1], t("name"));
+
+        let bound = plan_sql("select name from pragma_table_info(?) order by cid").unwrap();
+        let compiled = compile_plan(&bound, &catalog).unwrap();
+        let rows = crate::execute_with_params(&compiled.plan, &[], &[t("child")]).unwrap();
+        assert_eq!(rows, vec![vec![t("id")], vec![t("parent_id")], vec![t("name")]]);
+
+        let empty = run_sql(
+            "select name from pragma_table_info('missing')",
+            &catalog,
+            &[],
+        );
+        assert!(empty.is_empty());
+
+        let rows = run_sql(
+            "select name, unique, partial from pragma_index_list('child') order by seq",
+            &catalog,
+            &[],
+        );
+        assert_eq!(
+            rows,
+            vec![
+                vec![t("child_name_partial"), Value::Int(0), Value::Int(1)],
+                vec![t("child_parent"), Value::Int(0), Value::Int(0)],
+            ]
+        );
+        assert_eq!(
+            run_sql(
+                "select seqno, cid, name from pragma_index_info('child_parent') order by seqno",
+                &catalog,
+                &[],
+            ),
+            vec![vec![Value::Int(0), Value::Int(1), t("parent_id")]]
+        );
+        let rows = run_sql(
+            "select * from pragma_foreign_key_list('child')",
+            &catalog,
+            &[],
+        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0],
+            vec![
+                Value::Int(0),
+                Value::Int(0),
+                t("parent"),
+                t("parent_id"),
+                t("id"),
+                t("NO ACTION"),
+                t("CASCADE"),
+                t("NONE"),
+            ]
+        );
+
+        let rows = run_sql("pragma index_list(child)", &catalog, &[]);
+        assert_eq!(rows.len(), 2);
+        let rows = run_sql("pragma index_info(child_parent)", &catalog, &[]);
+        assert_eq!(rows, vec![vec![Value::Int(0), Value::Int(1), t("parent_id")]]);
+        let rows = run_sql("pragma foreign_key_list(child)", &catalog, &[]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0][6], t("CASCADE"));
+
+        let bad = jawnql_sql_parser::parse_statement("select * from pragma_unknown('x')").unwrap();
+        assert!(jawnql_planner::lowering::lower_statement(&bad).is_err());
     }
 }

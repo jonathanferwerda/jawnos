@@ -246,10 +246,12 @@ pub enum Plan {
         rows: Vec<Vec<Value>>,
     },
     /// `PRAGMA table_info(...)` / `PRAGMA table_list` named metadata shim,
-    /// resolved against the catalog by the executor compiler.
+    /// resolved against the catalog by the executor compiler. Arguments keep
+    /// their lowered expression shape so bound parameters and literals both
+    /// work (table-valued `pragma_table_info(?)` uses the same node).
     Pragma {
         name: String,
-        args: Vec<String>,
+        args: Vec<Expr>,
     },
 }
 

@@ -117,6 +117,13 @@ like($lib, qr/Expr::Param/, 'parameter expressions are in the executor');
 like($lib, qr/pub fn execute_with_params\(/, 'positional bindings are public');
 like($lib, qr/pub fn execute_with_named\(/, 'named bindings are public');
 like($lib, qr/EXEC_UNBOUND_PARAMETER/, 'unbound-parameter stable code is carried');
+like(slurp("$crate/src/planner.rs"), qr/fn compile_pragma\(/, 'pragma compilation is pinned');
+like(slurp("$crate/src/planner.rs"), qr/"index_list"/, 'the index_list pragma shim is present');
+like(slurp("$crate/src/planner.rs"), qr/"index_info"/, 'the index_info pragma shim is present');
+like(slurp("$crate/src/planner.rs"), qr/"foreign_key_list"/, 'the foreign_key_list pragma shim is present');
+like(slurp("$crate/src/planner.rs"), qr/table_valued_pragma_functions_and_index_shims_execute/, 'the table-valued pragma test is pinned');
+like(slurp("$crate/../jawnql-planner/src/lowering.rs"), qr/fn lower_pragma_table_function\(/, 'FROM pragma_table_* table functions lower');
+like(slurp("$crate/../jawnql-planner/src/lowering.rs"), qr/pragma_function_name/, 'table-valued pragma function names are mapped');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

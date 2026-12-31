@@ -1036,11 +1036,21 @@ fn lower_select(select: &SqlSelect) -> Result<Plan, LowerError> {
     if from.indexed_by.is_some() {
         return Err(unsupported("INDEXED BY"));
     }
-    let base_table = table_source(&from.source, "FROM")?;
+    let (base_table, mut plan) = match &from.source {
+        SqlTableSource::TableFunction { name, args } => {
+            let plan = lower_pragma_table_function(name, args)?;
+            let name_text = from.alias.clone().unwrap_or_else(|| name.clone());
+            (name_text, plan)
+        }
+        other => {
+            let base_table = table_source(other, "FROM")?;
+            let plan = Plan::scan(&base_table);
+            (base_table, plan)
+        }
+    };
     let mut sources = Vec::new();
     let base = push_source(&mut sources, base_table, from.alias.clone());
     let joined = !from.joins.is_empty();
-    let mut plan = Plan::scan(&base.table);
     for join in &from.joins {
         if join.natural || !join.using.is_empty() || join.indexed_by.is_some() {
             return Err(unsupported("NATURAL/USING/INDEXED BY join"));
@@ -1191,35 +1201,67 @@ fn lower_select(select: &SqlSelect) -> Result<Plan, LowerError> {
     Ok(plan)
 }
 
-fn lower_pragma(pragma: &PragmaStatement) -> Result<Plan, LowerError> {
-    let name = pragma.name.to_ascii_lowercase();
-    let args: Vec<String> = match &pragma.value {
-        None => Vec::new(),
-        Some(PragmaValue::Call(exprs)) => {
-            let mut out = Vec::with_capacity(exprs.len());
-            for expr in exprs {
-                let text = match expr {
-                    SqlExpr::Column { name, .. } => name.clone(),
-                    SqlExpr::Literal(SqlLiteral::String(text)) => text.clone(),
-                    SqlExpr::Literal(SqlLiteral::Integer(value)) => value.to_string(),
-                    _ => return Err(unsupported("PRAGMA argument form")),
-                };
-                out.push(text);
-            }
-            out
-        }
-        Some(PragmaValue::Assign(_)) => return Err(unsupported("PRAGMA assignment")),
-    };
-    match name.as_str() {
-        "table_info" | "table_xinfo" => {
+fn lower_pragma_argument(expr: &SqlExpr) -> Result<Expr, LowerError> {
+    match expr {
+        SqlExpr::Parameter(name) => Ok(Expr::Param(name.clone())),
+        SqlExpr::Literal(literal) => Ok(Expr::Literal(lower_literal(literal)?)),
+        SqlExpr::Column { name, .. } => Ok(Expr::Literal(Value::Text(name.clone()))),
+        _ => Err(unsupported("PRAGMA argument form")),
+    }
+}
+
+fn pragma_function_name(name: &str) -> Option<&'static str> {
+    match name.to_ascii_lowercase().as_str() {
+        "pragma_table_info" | "pragma_table_xinfo" => Some("table_info"),
+        "pragma_table_list" => Some("table_list"),
+        "pragma_index_list" => Some("index_list"),
+        "pragma_index_info" => Some("index_info"),
+        "pragma_foreign_key_list" => Some("foreign_key_list"),
+        _ => None,
+    }
+}
+
+fn lower_pragma_table_function(name: &str, args: &[SqlExpr]) -> Result<Plan, LowerError> {
+    let pragma = pragma_function_name(name)
+        .ok_or_else(|| unsupported(format!("table-valued function {name}")))?;
+    let args = args
+        .iter()
+        .map(lower_pragma_argument)
+        .collect::<Result<Vec<_>, _>>()?;
+    pragma_plan(pragma, args)
+}
+
+fn pragma_plan(name: &str, args: Vec<Expr>) -> Result<Plan, LowerError> {
+    match name {
+        "table_info" | "table_xinfo" | "index_list" | "index_info" | "foreign_key_list" => {
             if args.len() != 1 {
-                return Err(unsupported("PRAGMA table_info needs one table name"));
+                return Err(unsupported(format!("PRAGMA {name} needs one argument")));
             }
         }
-        "table_list" => {}
+        "table_list" => {
+            if !args.is_empty() {
+                return Err(unsupported("PRAGMA table_list takes no argument"));
+            }
+        }
         _ => return Err(unsupported(format!("PRAGMA {name}"))),
     }
-    Ok(Plan::Pragma { name, args })
+    Ok(Plan::Pragma {
+        name: name.to_string(),
+        args,
+    })
+}
+
+fn lower_pragma(pragma: &PragmaStatement) -> Result<Plan, LowerError> {
+    let name = pragma.name.to_ascii_lowercase();
+    let args: Vec<Expr> = match &pragma.value {
+        None => Vec::new(),
+        Some(PragmaValue::Call(exprs)) => exprs
+            .iter()
+            .map(lower_pragma_argument)
+            .collect::<Result<Vec<_>, _>>()?,
+        Some(PragmaValue::Assign(_)) => return Err(unsupported("PRAGMA assignment")),
+    };
+    pragma_plan(&name, args)
 }
 
 fn lower_insert(insert: &SqlInsert) -> Result<Plan, LowerError> {
@@ -1901,7 +1943,7 @@ mod tests {
             lower_statement(&pragma).unwrap(),
             Plan::Pragma {
                 name: "table_info".to_string(),
-                args: vec!["users".to_string()],
+                args: vec![Expr::Literal(Value::Text("users".to_string()))],
             }
         );
         let unsupported = parse_statement("pragma journal_mode = wal").unwrap();
